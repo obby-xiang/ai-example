@@ -304,7 +304,7 @@ public class DefinitionSelectionForm extends HostForm {
     }
 
     private static Optional<List<String>> submittedDefinitionCodes(List<PendingToolCall> settledBatch) {
-        for (PendingToolCall pending : ObjectUtils.defaultIfNull(settledBatch, List.<PendingToolCall>of())) {
+        for (PendingToolCall pending : ObjectUtils.getIfNull(settledBatch, List.<PendingToolCall>of())) {
             if (pending == null || !GenerativeFormRules.TOOL_NAME.equals(pending.getName()) || !pending.resolved()
                     || !PendingToolCall.KIND_FRONTEND.equals(pending.getKind())
                     || !PendingToolCall.FRONTEND_RESULT.equals(pending.getStatus())
@@ -523,7 +523,7 @@ public class DefinitionSelectionForm extends HostForm {
      */
     private static boolean hostSelectionFormHandled(String runId, List<PendingToolCall> settledBatch, long taskId) {
         String expected = toolCallId(runId, taskId);
-        for (PendingToolCall pending : ObjectUtils.defaultIfNull(settledBatch, List.<PendingToolCall>of())) {
+        for (PendingToolCall pending : ObjectUtils.getIfNull(settledBatch, List.<PendingToolCall>of())) {
             if (pending != null && pending.isHostIssued() && GenerativeFormRules.TOOL_NAME.equals(pending.getName())
                     && expected.equals(pending.getToolCallId()) && pending.resolved()
                     && pending.effectiveOutcome() == ToolOutcome.OK) {
@@ -537,7 +537,7 @@ public class DefinitionSelectionForm extends HostForm {
      * 本批是否已有模型选择 GF 的结算记录（OK/取消/拒绝均可）；只认 SELECT_DEFINITIONS 用途。
      */
     private static boolean selectionFormSettled(List<PendingToolCall> settledBatch) {
-        for (PendingToolCall pending : ObjectUtils.defaultIfNull(settledBatch, List.<PendingToolCall>of())) {
+        for (PendingToolCall pending : ObjectUtils.getIfNull(settledBatch, List.<PendingToolCall>of())) {
             if (pending == null || !GenerativeFormRules.TOOL_NAME.equals(pending.getName()) || !pending.resolved()) {
                 continue;
             }
@@ -608,7 +608,7 @@ public class DefinitionSelectionForm extends HostForm {
      */
     private static List<String> normalizedDefaults(List<String> codes, Set<String> catalogCodes) {
         Set<String> defaults = new LinkedHashSet<>();
-        for (String code : ObjectUtils.defaultIfNull(codes, List.<String>of())) {
+        for (String code : ObjectUtils.getIfNull(codes, List.<String>of())) {
             if (StringUtils.isNotBlank(code) && catalogCodes.contains(code)) {
                 defaults.add(code);
             }
