@@ -18,7 +18,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <h2>要解决的问题</h2>
  * "这个 toolCallId 执行过没有"原先靠 {@code LRANGE 0 -1} 全表扫描（{@link RunStore#ledgerFor}）：
  * 一轮几十次工具调用时台账不长，但续跑/重试路径每次都要扫全部记录，而且<b>扫描不是判据的替代品</b> ——
- * 真正的判据是"有没有这条记录"，索引只是把它变成 O(1)。
+ * 真正的判据是"有没有这条记录"，索引命中通过 LINDEX 以 O(N) 取回记录，
+ * N 为到达目标下标需要遍历的列表前缀长度。
  *
  * <h2>三条不变量（本类逐条钉住）</h2>
  * <ol>
@@ -53,7 +54,7 @@ class RunStoreIdempotencyIndexTest {
 		this.fake.resetCounters();
 	}
 
-	// ── I2：O(1) 命中 ───────────────────────────────────────────────────────
+	// ── I2：O(N) 命中（N = 到达目标下标需遍历的列表前缀长度） ─────────────────
 
 	@Test
 	void indexHitsWithoutScanningTheLedger() {
@@ -66,7 +67,7 @@ class RunStoreIdempotencyIndexTest {
 
 		assertThat(record).as("索引命中：取回原记录").isNotNull();
 		assertThat(record).containsEntry("toolCallId", "c-2").containsEntry("resultText", "结果 2");
-		assertThat(this.fake.listIndexCalls.get()).as("命中读口 = LINDEX（O(1)）").isEqualTo(1);
+		assertThat(this.fake.listIndexCalls.get()).as("命中读口 = LINDEX（O(N)，N = 到达目标下标需遍历的列表前缀长度）").isEqualTo(1);
 		assertThat(this.fake.listRangeCalls.get()).as("命中不得回落 LRANGE 全表扫描").isZero();
 	}
 
@@ -243,7 +244,8 @@ class RunStoreIdempotencyIndexTest {
 	 * 同一份认领表与同一份幂等索引 ——
 	 * <ol>
 	 * <li>B 的认领必须失败（{@code HSETNX} 的"首写者胜"跨实例成立），因此不会出现第二次执行；</li>
-	 * <li>B 读幂等索引命中 A 那一条（O(1)，不回落全表扫描），台账仍然只有 1 条。</li>
+	 * <li>B 读幂等索引命中 A 那一条（LINDEX 为 O(N)，N 为到达目标下标需要遍历的列表前缀长度，
+	 * 不回落全表扫描），台账仍然只有 1 条。</li>
 	 * </ol>
 	 */
 	@Test
@@ -262,7 +264,7 @@ class RunStoreIdempotencyIndexTest {
 
 		assertThat(record).as("B 侧读到的就是 A 侧那一条（同一份 Redis）").isNotNull();
 		assertThat(record).containsEntry("toolCallId", "c-1").containsEntry("executedBy", "inst-a");
-		assertThat(this.fake.listIndexCalls.get()).as("索引命中 = LINDEX（O(1)）").isEqualTo(1);
+		assertThat(this.fake.listIndexCalls.get()).as("索引命中 = LINDEX（O(N)，N = 到达目标下标需遍历的列表前缀长度）").isEqualTo(1);
 		assertThat(this.fake.listRangeCalls.get()).as("命中不得回落 LRANGE 全表扫描").isZero();
 		assertThat(instanceB.ledger(RUN_ID)).as("台账只 1 条（B 的认领失败 ⇒ 不会追加第二条）").hasSize(1);
 		assertThat(instanceB.claimedBy(RUN_ID, "c-1")).as("认领者仍是 A").isEqualTo("inst-a");

@@ -1150,7 +1150,7 @@ public class ConfirmGate {
      *
      * <p><b>轻量状态口</b>：回答"是否终态"若走 {@link RunStore#get}，要反序列化整份快照
      * （含整窗 {@code messageJson}），而这个判据在<b>续租线程</b>上每 {@code lease.renew-interval}
-     * （默认 10s）跑一拍。这里改调 {@link RunStore#snapshotNotTerminal(String, TenantUser)}：
+     * （默认 10s）跑一拍。这里改调 {@link RunStore#isSnapshotNotTerminal(String, TenantUser)}：
      * 只读轻量状态键（{@code ai:runstate:}，缺失才回退快照原文的顶层 {@code status}），口径不变 ——
      * <b>不存在/终态</b> ⇒ false；<b>读失败</b> ⇒ true（保守）。
      *

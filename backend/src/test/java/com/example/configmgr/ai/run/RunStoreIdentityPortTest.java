@@ -6,6 +6,7 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.messages.UserMessage;
 
 import java.util.List;
 import java.util.Map;
@@ -130,6 +131,34 @@ class RunStoreIdentityPortTest {
 		}
 
 		assertThat(this.fake.strings.keySet()).as("拒绝不得留下任何键").noneMatch(key -> key.contains(RUN_ID));
+	}
+
+	@Test
+	void saveSuspendedUnderTheWrongIdentityRejectsBeforeWritingPending() {
+		createRun(TENANT_A, USER_A);
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("call-suspended-identity");
+		pending.setName("navigate_to");
+		pending.setKind(PendingToolCall.KIND_FRONTEND);
+		pending.setStatus(PendingToolCall.PENDING);
+		pending.setArguments("{}");
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B, USER_B)) {
+			assertThatThrownBy(() -> this.store.saveSuspended(RUN_ID, "", List.of(pending),
+					List.of(new UserMessage("hi")), this.codec))
+				.as("错误身份下快照拒绝必须发生在 pending 写之前")
+				.isInstanceOf(IllegalStateException.class);
+			assertThat(this.fake.hashTables)
+				.as("错误身份不得留下自己的 pending 表")
+				.doesNotContainKey(this.store.pendingKey(RUN_ID));
+		}
+
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A, USER_A)) {
+			this.store.saveSuspended(RUN_ID, "", List.of(pending), List.of(new UserMessage("hi")), this.codec);
+			assertThat(this.store.pendings(RUN_ID)).extracting(PendingToolCall::getToolCallId)
+				.containsExactly("call-suspended-identity");
+			assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+		}
 	}
 
 	private void createRun(long tenantId, long userId) {

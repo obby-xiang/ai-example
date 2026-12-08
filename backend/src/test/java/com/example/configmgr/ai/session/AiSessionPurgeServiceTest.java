@@ -224,31 +224,29 @@ class AiSessionPurgeServiceTest {
 	}
 
 	@Test
-	void currentIndexValueFromAnotherSessionIsNotDeleted() {
-		// 1001 的 current 索引里放着另一会话（id=10012）的会话记录 JSON：销毁 1001 时必须跳过它。
+	void currentIndexValueFromAnotherSessionFailsClosedWithoutCollisionSkip() {
+		// 1001 的 current 索引里放着另一会话的会话记录 JSON：该值不是 runId，枚举必须失败关闭，
+		// 不得再以“前缀碰撞”名义静默跳过并继续删除其他键。
 		String foreignCurrentKey = this.fixture.store.sessionCurrentKey("1001");
 		this.fixture.fake.strings.put(foreignCurrentKey,
 				"{\"sessionId\":\"10012\",\"lastActivity\":\"2026-10-25T00:00:00Z\",\"rounds\":1}");
-		// "10012" 自己的会话记录（身份段在键里，与上面的 current 索引不同键）。
 		String ownRecordKey = AiSessionService.keyFor("10012");
 		this.fixture.fake.strings.put(ownRecordKey, "{\"sessionId\":\"10012\",\"rounds\":1}");
 
 		AiSessionPurgeService.PurgeResult first = this.fixture.service.purge("1001", "test");
 
-		assertThat(first.phase()).isNull();
-		assertThat(first.complete()).as("没有删到他会话的数据，本会话也没有残留").isTrue();
-		assertThat(first.runs()).as("JSON 值不是 runId，不得被当成活跃轮次").isEmpty();
-		assertThat(first.warnings()).as("前缀碰撞必须留痕").anyMatch(warning -> warning.contains("sessionCurrent"));
-		assertThat(this.fixture.fake.strings).as("他会话（10012）的会话记录不得被 1001 的销毁删掉")
-			.containsKey(foreignCurrentKey);
-		assertThat(this.fixture.fake.strings).as("同理会话记录也不得被 1001 删掉").containsKey(ownRecordKey);
+		assertThat(first.phase()).as("损坏 current 值导致枚举失败关闭").isEqualTo("enumerate");
+		assertThat(first.complete()).isFalse();
+		assertThat(first.warnings()).as("不再误判前缀碰撞").noneMatch(warning -> warning.contains("前缀碰撞"));
+		assertThat(this.fixture.fake.strings).as("失败关闭不得误删本会话或他会话的键")
+			.containsKey(foreignCurrentKey).containsKey(ownRecordKey);
 
 		AiSessionPurgeService.PurgeResult second = this.fixture.service.purge("10012", "test");
 
 		assertThat(second.complete()).isTrue();
 		assertThat(this.fixture.fake.strings).as("按自己的 sessionId 销毁时，才删自己的会话记录")
 			.doesNotContainKey(ownRecordKey);
-		assertThat(this.fixture.fake.strings).as("1001 的 current 索引仍不是 10012 的所有物")
+		assertThat(this.fixture.fake.strings).as("1001 的损坏 current 索引仍不是 10012 的所有物")
 			.containsKey(foreignCurrentKey);
 	}
 
@@ -373,7 +371,7 @@ class AiSessionPurgeServiceTest {
 	void enumerationFailureDeletesNothing() throws Exception {
 		seedFullSession(SESSION_A, "run-a", "call-a");
 		RunStore spyStore = org.mockito.Mockito.spy(this.fixture.store);
-		when(spyStore.sessionRunIds(SESSION_A))
+		when(spyStore.sessionRunIds(SESSION_A, AiSessionPurgeService.MAX_ENUMERATED_RUNS))
 			.thenThrow(new com.example.configmgr.common.AiStateUnavailableException("模拟索引读失败", null));
 		AiSessionPurgeService service = serviceWithStore(spyStore);
 
@@ -599,9 +597,9 @@ class AiSessionPurgeServiceTest {
 	}
 
 	/**
-	 * 全局会话 run 索引已退役：本会话索引是<b>唯一</b>候选发现面。
+	 * 全局会话 run 索引已退役：session→runs、session:active、gate/current 共同构成 purge 候选面。
 	 *
-	 * <p>因此"索引里没有"就是"本轮不删"（不再回退全局枚举）。这一条钉住当前口径：
+	 * <p>因此不在 session→runs 且未被其他候选面点名的 run 本轮不删（不回退全局枚举）。这一条钉住当前口径：
 	 * 升级/补写由快照写入方回填索引，销毁不在枚举阶段做全量扫描。
 	 */
 	@Test
@@ -626,7 +624,7 @@ class AiSessionPurgeServiceTest {
 		seedRun("run-old", SESSION_A, RunSnapshot.DONE);
 		seedRun("run-new", SESSION_A, RunSnapshot.DONE);
 		RunStore spyStore = org.mockito.Mockito.spy(this.fixture.store);
-		when(spyStore.sessionRunIds(SESSION_A))
+		when(spyStore.sessionRunIds(SESSION_A, AiSessionPurgeService.MAX_ENUMERATED_RUNS))
 			.thenThrow(new com.example.configmgr.common.AiStateUnavailableException("模拟索引读失败", null));
 		AiSessionPurgeService service = serviceWithStore(spyStore);
 
@@ -809,7 +807,7 @@ class AiSessionPurgeServiceTest {
 		int attempts = this.fixture.pendingStore.current(SESSION_A).attempts();
 
 		RunStore spyStore = org.mockito.Mockito.spy(this.fixture.store);
-		when(spyStore.sessionRunIds(SESSION_A))
+		when(spyStore.sessionRunIds(SESSION_A, AiSessionPurgeService.MAX_ENUMERATED_RUNS))
 			.thenThrow(new com.example.configmgr.common.AiStateUnavailableException("模拟索引读失败", null));
 		AiSessionPurgeService failing = serviceWithStore(spyStore);
 		AiSessionPurgeService.PurgeResult second = failing.purge(SESSION_A, "test");

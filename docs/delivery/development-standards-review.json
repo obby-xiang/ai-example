@@ -36648,6 +36648,33 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码、SSE 或流式解析。"},
         "verification-review": {"status":"checked","reason":"施工日志含 test-compile BUILD SUCCESS 与 3 个单方法 GREEN，主仓格式化后 test-compile 再次通过；4 个失败、未直测文件、全量/整类及真实环境均保留 NOT_RUN/未复跑边界，双审仅静态核对未冒充实测。"}
       }
+    },
+    {
+      "fingerprint": "sha256:640f082e6990f22dbfb79d288d89dff150d64b6e43ee64bd4139689080ac6cc2",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 Task6c 销毁与写链最终9文件494+/77-，原worktree diff SHA-256=02bd38125ebc2b3b7b8b293aeb19ed59e70125a13990133f071699a3ff80cf8b。saveSuspended先核对快照归属再写pending；purge以1024上限分别枚举session-run与active并限制合并候选，active-only纳入、超限/异常失败关闭；删除三处旧'{'嗅探及snapshotNotTerminal死重载，ConfirmGate/LeaseService仅注释改名。DeepSeek与K3.1 Pro最终APPROVED，三项Important和全部Minor均关闭。过程NON-COMPLIANT：返修及两项收尾误派K3.1 Pro，未按DeepSeek施工要求执行；仅接受已由真正DeepSeek独立复审和K3终审的最终交付，不追认过程合规或作为后续豁免。初始01–10与返修r2-01…r2-11日志在<RUNTIME_LOG_DIR>/task6-purge-write/，8个返修单点及最终malformed单点GREEN，r2-09实际编译378生产及798测试源并BUILD SUCCESS。所有purge行为证据来自PurgeFakeRedis，真实Redis/Cluster/多实例/整类全量/服务/模型/前端NOT_RUN，返修RED未运行。主仓合并后4个生产Java执行IDEA Reformat均为ok，并再次test-compile通过；Inspect未执行。",
+      "reviewedAt": "2026-12-08T15:04:33+08:00",
+      "reviewer": "施工：DeepSeek初实施；过程NON-COMPLIANT：返修/收尾误派K3.1 Pro；独立复审：DeepSeek APPROVED；K3.1 Pro 终审 APPROVED；主控交付核对",
+      "specChanges": [
+        {"change":"saveSuspended在pending写入前读取并核对run快照归属，缺失或身份不符直接拒绝。","reason":"避免错误身份或无归属挂起先留下pending脏数据。","impact":"合法挂起写序的对外结果不变，非法归属由可能残留pending改为写前失败关闭。"},
+        {"change":"purge候选由session-run单路枚举改为session-run与active两路strict有界枚举，单路及合并均最多1024。","reason":"active-only活轮也需进入既有取消/等待/deferred流程，扫描超限或异常不得误删。","impact":"上限内正常销毁不变；active-only可被发现，超限/扫描异常在guard与删除前以enumerate失败关闭。"},
+        {"change":"删除current、record及sessionCurrent删除前的旧'{'前缀嗅探与兼容跳过。","reason":"项目不保留旧数据兼容，合法JSON不再以旧前缀规则判断碰撞。","impact":"畸形current/record仍在枚举/guard失败关闭；删除前改写只按当前会话精确键处理，不做旧前缀碰撞跳过。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RunStore.java","status":"checked","reason":"saveSuspended读序、新增activeRunIdsStrict、删除死重载及候选面/LINDEX注释均已复核，lease/fence判活算法未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java","status":"checked","reason":"两路有界枚举、active并入、合并上限、异常阶段和三处嗅探删除均与批准方案一致。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java","status":"checked","reason":"仅Javadoc将旧死方法名改为isSnapshotNotTerminal，可执行逻辑未变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java","status":"checked","reason":"仅Javadoc同步判活方法名，租约/续租/epoch逻辑未变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有Redis扫描、Lua、集合及项目键作用域能力，无新增依赖。"},
+        "java-api-style": {"status":"checked","reason":"删除无用重载与旧注释，生产Java在主仓合并后统一IDEA Reformat。"},
+        "logging-exception-safety": {"status":"checked","reason":"枚举异常和超限均失败关闭且不伪装销毁成功，既有异常出口与日志保留。"},
+        "toc-interaction": {"status":"not-affected","reason":"无用户文案、前端或交互变化。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"严格有界双路发现避免无界扫描，归属/租约/fence不变；真实Cluster尚未运行。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码、SSE或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审最终批准；目标单方法、实际编译与diff check有日志，fake不冒充真实Redis，RED及未执行场景均保留边界。"}
+      }
     }
   ]
 }
