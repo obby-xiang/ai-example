@@ -60,3 +60,22 @@
 - [ ] **Step 2:** 用项目现有 `ElMessageBox.confirm` 替换 `window.confirm`，安全取消优先，异常可观测且不得误覆盖；更新旧注释。
 - [ ] **Step 3:** 分别单跑确认和取消用例，再运行 typecheck、lint、build。
 - [ ] **Step 4:** 独立 DeepSeek 与 K3 逐 hunk 审查后交付，并在浏览器验证空输入、确认、取消和 Esc。
+
+### Task 3: 配置名称/简称目录校准提示词
+
+> 本片只改模型可见的创建前校准顺序与 `defCodes` 取值文案；工具名、schema、注册、scope、方法体和筛选条件文案不变。
+
+**Files:**
+- Modify: `backend/src/main/resources/ai/tools.yaml`
+- Modify: `backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java`
+- Modify: `backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java`
+- Modify: `backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java`
+- Modify: 本计划文档（仅追加本 Task 3 记录）
+
+**Interfaces:** `list_config_defs` 用于定义问答及创建前名称/简称校准；创建顺序统一为：准确配置编码直接 `create_task`；完全未指定配置直接 `create_task` 且 `defCodes=[]`，不摸底；明确名称/简称先 `list_config_defs` 校准权威编码与名称，再以编码 `create_task`。一个配置一个 `defCodes` 元素，不合并多个配置；校准无唯一匹配时保留用户原引用（不猜编码）、不阻断，由选择卡兜底。清除“仅在定义问题才用 `list_config_defs` / 导出创建不得先查”的冲突句，保留“不用 KB / `get_config_def` 做创建前置”，不恢复 KB 前置或强制 `get_config_def`。
+
+- [x] **Step 1:** 统一四文件中的校准顺序、权威编码、一配置一元素、未点配置不摸底和未唯一命中兜底文案；筛选条件文字不改。
+- [x] **Step 2:** 清除与“名称/简称先校准”冲突的旧句，保留防猜测、KB 边界和既有确认卡/启动收尾规则。
+- [x] **Step 3:** 后端 `test-compile`（不运行测试方法、不启动服务、不调用真实模型）；本轮 `EXIT=0`。
+- [ ] **Step 4:** 独立 DeepSeek 复审已完成并按 3 条 Important + 2 条 Minor 返修；K3 终审待执行。
+- [ ] **Step 5:** 最新服务逐个真实验证“明确名称/简称”“准确编码”“未点配置”“无唯一命中”四类输入。（NOT_RUN：本轮未运行模型/服务）
