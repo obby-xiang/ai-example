@@ -36675,6 +36675,26 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码、SSE或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审最终批准；目标单方法、实际编译与diff check有日志，fake不冒充真实Redis，RED及未执行场景均保留边界。"}
       }
+    },
+    {
+      "fingerprint": "sha256:d5452da4f04cb6af52314ac276c36975e53108fdf7374dfca0421f24f1797527",
+      "status": "reviewed",
+      "reason": "仅新增子智能体模型身份门禁：任何操作前必须以可核验运行时元数据自证实际模型，任务名/描述/提示词/自称不算证明；无法确认或不匹配立即停止，主控不得让非指定模型操作或私自换模型，确需更换须用户明确授权。针对本次误派问题补强制约束，无产品代码或功能逻辑变化；文档静态审查与diff check，测试/编译/服务NOT_RUN。",
+      "reviewedAt": "2026-12-08T15:13:31+08:00",
+      "reviewer": "Kimi Code主控按用户明确指令登记",
+      "specChanges": [],
+      "files": [
+        {"path":"AGENTS.md","status":"checked","reason":"新增可核验模型身份、自证失败停止、禁止非指定模型操作及更换模型须用户授权，置于子智能体调度规则之后。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"仅流程文档，无依赖变化。"},
+        "java-api-style": {"status":"not-affected","reason":"无Java或前端代码变化。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"无日志、异常或错误出口变化。"},
+        "toc-interaction": {"status":"not-affected","reason":"无用户可见文案或交互变化。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"无协议、Redis、数据库或并发变化。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"无编码或流式解析变化。"},
+        "verification-review": {"status":"checked","reason":"按用户原话精确新增流程门禁；仅静态文档审查和diff check，动态验证不适用且未执行。"}
+      }
     }
   ]
 }
