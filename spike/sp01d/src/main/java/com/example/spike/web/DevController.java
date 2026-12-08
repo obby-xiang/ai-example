@@ -27,6 +27,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 @RestController
 @RequestMapping("/api")
@@ -145,7 +146,7 @@ public class DevController {
         return frontendToolLoop.start(
                 String.valueOf(body.getOrDefault("sessionId", "ftl")),
                 String.valueOf(body.getOrDefault("message", "现在几点？")),
-                body.get("system") == null ? null : String.valueOf(body.get("system")));
+                Objects.toString(body.get("system"), null));
     }
 
     @PostMapping("/fronttool/{runId}/result")

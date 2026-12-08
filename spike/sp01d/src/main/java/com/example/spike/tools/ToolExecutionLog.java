@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -74,7 +75,7 @@ public class ToolExecutionLog {
     public boolean hasExecutionsForRun(String runId) {
         synchronized (entries) {
             for (Map<String, Object> e : entries) {
-                if (runId.equals(e.get("runId"))) {
+                if (Objects.equals(runId, e.get("runId"))) {
                     return true;
                 }
             }

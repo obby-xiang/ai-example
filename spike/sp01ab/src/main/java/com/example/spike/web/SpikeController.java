@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import com.example.spike.bus.EventHub;
 import com.example.spike.bus.SessionEvents;
@@ -21,6 +22,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -108,7 +110,7 @@ public class SpikeController {
     }
 
     private ResponseEntity<Map<String, Object>> start(ChatRequest request, boolean streaming) {
-        if (request.sessionId() == null || request.sessionId().isBlank()) {
+        if (!StringUtils.hasText(request.sessionId())) {
             return ResponseEntity.badRequest().body(Map.of("error", "sessionId is required"));
         }
         SessionState session = this.hub.session(request.sessionId());
@@ -196,7 +198,7 @@ public class SpikeController {
                         return;
                     }
                     String delta = response.getResult().getOutput().getText();
-                    if (delta != null && !delta.isEmpty()) {
+                    if (StringUtils.hasLength(delta)) {
                         full.append(delta);
                         Map<String, Object> data = new LinkedHashMap<>();
                         data.put("content", delta);
@@ -241,6 +243,9 @@ public class SpikeController {
 
     @PostMapping("/frontend-tool-result")
     public ResponseEntity<Map<String, Object>> frontendToolResult(@RequestBody FrontendToolResultRequest request) {
+        if (!StringUtils.hasText(request.sessionId())) {
+            return ResponseEntity.badRequest().body(Map.of("error", "sessionId is required"));
+        }
         SessionState session = this.hub.find(request.sessionId());
         if (session == null) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "unknown sessionId"));
@@ -255,7 +260,7 @@ public class SpikeController {
         }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("result", request.result());
-        payload.put("source", request.source() == null ? "http-post" : request.source());
+        payload.put("source", Objects.toString(request.source(), "http-post"));
         boolean accepted = gate.complete(payload);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("accepted", accepted);
@@ -266,6 +271,9 @@ public class SpikeController {
 
     @PostMapping("/confirm")
     public ResponseEntity<Map<String, Object>> confirm(@RequestBody ConfirmRequest request) {
+        if (!StringUtils.hasText(request.sessionId())) {
+            return ResponseEntity.badRequest().body(Map.of("error", "sessionId is required"));
+        }
         SessionState session = this.hub.find(request.sessionId());
         if (session == null) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "unknown sessionId"));

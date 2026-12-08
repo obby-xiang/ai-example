@@ -17,6 +17,8 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.util.CollectionUtils;
+import org.springframework.util.StringUtils;
 import reactor.core.scheduler.Schedulers;
 
 /**
@@ -223,7 +225,7 @@ public class ExplicitLoopRunner {
                 .subscribeOn(Schedulers.boundedElastic())
                 .collectList()
                 .block();
-        if (elements == null || elements.isEmpty()) {
+        if (CollectionUtils.isEmpty(elements)) {
             throw new IllegalStateException("upstream returned empty stream");
         }
 
@@ -234,7 +236,7 @@ public class ExplicitLoopRunner {
                 continue;
             }
             AssistantMessage output = element.getResult().getOutput();
-            if (output.getText() != null && !output.getText().isEmpty()) {
+            if (StringUtils.hasLength(output.getText())) {
                 texts.add(output.getText());
             }
             if (output.hasToolCalls()) {
@@ -251,12 +253,12 @@ public class ExplicitLoopRunner {
             runtime.emit("delta", Map.of("content", piece, "runId", runId, "form", form.name()));
         }
 
-        ChatResponse last = elements.get(elements.size() - 1);
+        ChatResponse last = elements.getLast();
         round.finishReason = last.getResult() == null || last.getResult().getMetadata() == null ? null
                 : last.getResult().getMetadata().getFinishReason();
         round.assistant = lastWithTools != null ? lastWithTools.getResult().getOutput()
                 : last.getResult().getOutput();
-        round.toolCalls = round.assistant.getToolCalls() == null || round.assistant.getToolCalls().isEmpty()
+        round.toolCalls = CollectionUtils.isEmpty(round.assistant.getToolCalls())
                 ? List.of() : round.assistant.getToolCalls();
 
         Map<String, Object> report = new LinkedHashMap<>();

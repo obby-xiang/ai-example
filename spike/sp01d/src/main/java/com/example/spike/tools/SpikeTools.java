@@ -11,10 +11,11 @@ import org.springframework.stereotype.Component;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 官方 @Tool 注解工具（Schema 由 Spring AI 自动生成）。
- *
+ * <p>
  * 说明：官方工具方法签名里拿不到"当前 toolCallId"——ToolContext 只暴露
  * getContext() 与 getToolCallHistory()，所以 in-loop 执行台账里 toolCallId 记 null，
  * 重复判定改用 (runId, name, arguments, 顺序) 对账，或从 ToolExecutionResult 侧取响应 id。
@@ -59,7 +60,7 @@ public class SpikeTools {
 
         long start = System.currentTimeMillis();
         String runId = runId(toolContext);
-        boolean coop = cooperative == null || cooperative;
+        boolean coop = Objects.requireNonNullElse(cooperative, Boolean.TRUE);
         int slices = 0;
         beacon.enter(runId, "longTask", "seconds=" + seconds + ",cooperative=" + coop);
 
@@ -109,6 +110,6 @@ public class SpikeTools {
         }
         Map<String, Object> ctx = toolContext.getContext();
         Object v = ctx == null ? null : ctx.get("runId");
-        return v == null ? "unknown" : String.valueOf(v);
+        return Objects.toString(v, "unknown");
     }
 }

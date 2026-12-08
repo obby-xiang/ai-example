@@ -15,12 +15,14 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -30,7 +32,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 前端执行工具（暂停-恢复）架构下的显式循环：官方 ChatModel 关掉"内部工具执行"
  * （OpenAiChatOptions.internalToolExecutionEnabled=false）后，把 tool_calls 交给调用方，
  * 由调用方执行并回灌 tool-result。
- *
+ * <p>
  * 该架构下"同一 toolCallId 的结果被重复提交"才成为真实的攻击面；
  * 官方循环（内部执行）根本没有这个 HTTP 注入面（见决策卡 V-d2 卡点定位）。
  * 去重由本类自建的 pending 注册表完成 —— 官方无此能力。
@@ -98,8 +100,8 @@ public class FrontendToolLoop {
         String runId = "ftl-" + runSeq.incrementAndGet();
         Run r = new Run(runId, sessionId);
         runs.put(runId, r);
-        r.messages.add(new SystemMessage(systemPrompt == null || systemPrompt.isBlank()
-                ? "你必须调用工具来完成任务。回复使用中文。" : systemPrompt));
+        r.messages.add(new SystemMessage(StringUtils.hasText(systemPrompt)
+                ? systemPrompt : "你必须调用工具来完成任务。回复使用中文。"));
         r.messages.add(new UserMessage(message));
         callModel(r);
         Map<String, Object> out = state(runId);
@@ -247,7 +249,7 @@ public class FrontendToolLoop {
         out.put("submitted", new LinkedHashMap<>(r.submitted));
         out.put("submissions", new ArrayList<>(r.submissions));
         out.put("messageSequence", messageSeq(r));
-        out.put("toolExecLogForRun", execLog.all().stream().filter(e -> runId.equals(e.get("runId"))).toList());
+        out.put("toolExecLogForRun", execLog.all().stream().filter(e -> Objects.equals(runId, e.get("runId"))).toList());
         return out;
     }
 

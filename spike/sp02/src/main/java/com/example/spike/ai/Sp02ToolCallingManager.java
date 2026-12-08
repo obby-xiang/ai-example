@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import com.example.spike.core.PendingToolCall;
 import com.example.spike.core.RunSnapshot;
@@ -134,7 +135,7 @@ public class Sp02ToolCallingManager implements ToolCallingManager {
     private String runIdOf(Prompt prompt) {
         if (prompt.getOptions() instanceof ToolCallingChatOptions options && options.getToolContext() != null) {
             Object runId = options.getToolContext().get("runId");
-            return runId == null ? null : String.valueOf(runId);
+            return Objects.toString(runId, null);
         }
         return null;
     }

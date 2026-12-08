@@ -13,6 +13,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import java.lang.management.ManagementFactory;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 
 @RestController
 @RequestMapping("/api")
@@ -24,13 +25,15 @@ public class ChatController {
         this.chat = chat;
     }
 
-    /** SseEmitter 流式对话：strategy = guarded（默认）/ ref（参照实现原序）/ plain（无超时无重试） */
+    /**
+     * SseEmitter 流式对话：strategy = guarded（默认）/ ref（参照实现原序）/ plain（无超时无重试）
+     */
     @PostMapping(path = "/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter chat(@RequestBody Map<String, Object> body) {
         String sessionId = String.valueOf(body.getOrDefault("sessionId", "s-" + System.currentTimeMillis()));
         String message = String.valueOf(body.getOrDefault("message", "你好"));
         String strategy = String.valueOf(body.getOrDefault("strategy", "guarded"));
-        String system = body.get("system") == null ? null : String.valueOf(body.get("system"));
+        String system = Objects.toString(body.get("system"), null);
         return chat.chat(sessionId, message, strategy, system);
     }
 

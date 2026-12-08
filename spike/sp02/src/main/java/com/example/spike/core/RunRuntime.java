@@ -7,6 +7,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
@@ -55,7 +56,7 @@ public class RunRuntime {
         envelope.put("runId", this.runId);
         envelope.put("instanceId", this.store.instanceId());
         envelope.put("event", event);
-        envelope.put("data", data == null ? Map.of() : data);
+        envelope.put("data", Objects.requireNonNullElse(data, Map.of()));
         this.timeline.add(envelope);
         this.store.appendEvent(this.runId, envelope);
         return envelope;

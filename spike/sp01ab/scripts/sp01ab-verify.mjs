@@ -1,6 +1,6 @@
 // SP-01a / SP-01b 验证脚本：用 HTTP + SSE 模拟“前端”，驱动官方循环里的挂起-恢复。
 //
-//   node sp01ab-verify.mjs <outDir> [all|A|B|C|D]
+//   node sp01ab-verify.mjs <outDir> [all|A|B|C|D|E|F|G]
 //
 // 产出（全部为原始证据，不含任何密钥）：
 //   <outDir>/sp01ab-<场景>-sse-raw.txt   SSE 逐帧原文（含客户端到达时间戳，心跳帧可见）
@@ -321,6 +321,96 @@ async function scenarioD() {
   return { scenario: 'D', sid, content, checks, timeline: c.timeline, sse };
 }
 
+// ---------------------------------------------------------------- C3：result:null 回灌
+async function scenarioE() {
+  const sid = `sp01ab-E-${fmt()}`;
+  log(`\n=== C3 前端工具 result:null 回灌  sessionId=${sid} ===`);
+  const sse = new SseClient('E', join(OUT, 'sp01ab-E-sse-raw.txt'));
+  await sse.open(sid);
+  await sleep(800);
+
+  const checks = [];
+  const chat = await post(CHAT_PATH, {
+    sessionId: sid,
+    message: '请调用 get_user_profile 工具获取用户 u-1024 的会员资料。必须调用工具，不要直接回答。',
+  });
+  log(`  POST ${CHAT_PATH} -> ${chat.status} ${chat.text}`);
+  record(checks, 'E1', chat.status === 202, `POST ${CHAT_PATH} 受理 ${chat.status}（streaming=${chat.json?.streaming}）`);
+
+  let req = null;
+  try {
+    req = await sse.waitFor((e) => e.event === 'frontend_tool_request', 45000, 'frontend_tool_request');
+  } catch (e) {
+    record(checks, 'E2', false, String(e.message));
+    const c = await collect(sid, 'E', sse, checks);
+    return { scenario: 'E', sid, content: '', checks, timeline: c.timeline, sse };
+  }
+  record(checks, 'E2', !!req.data.toolCallId,
+    `收到透出请求 name=${req.data.name} toolCallId=${req.data.toolCallId}`);
+
+  const res = await post('/api/frontend-tool-result', {
+    sessionId: sid, toolCallId: req.data.toolCallId, result: null, source: 'browser-localStorage',
+  });
+  log(`  POST /api/frontend-tool-result(result=null) -> ${res.status} ${res.text}`);
+  record(checks, 'E3', res.status === 200 && res.json?.accepted === true, `回灌被受理 ${res.text}`);
+
+  let echo = null;
+  try {
+    echo = await sse.waitFor((e) => e.event === 'frontend_tool_result', 30000, 'frontend_tool_result');
+  } catch (e) {
+    record(checks, 'E4', false, String(e.message));
+    const c = await collect(sid, 'E', sse, checks);
+    return { scenario: 'E', sid, content: '', checks, timeline: c.timeline, sse };
+  }
+  record(checks, 'E4', echo.data.result === '',
+    `循环内回灌正文期望空串，实际=${JSON.stringify(echo.data.result)}`);
+
+  let done = null;
+  try {
+    done = await sse.waitFor((e) => e.event === 'done', 90000, 'done');
+    record(checks, 'E5', done.data.failed === false, `循环正常结束 elapsedMs=${done.data.elapsedMs}`);
+  } catch (e) {
+    record(checks, 'E5', false, String(e.message));
+  }
+
+  const c = await collect(sid, 'E', sse, checks);
+  const errors = c.timeline.filter((e) => e.event === 'error');
+  record(checks, 'E6', errors.length === 0, `无 error 事件（${errors.length}）`);
+  return { scenario: 'E', sid, content: done?.data?.content ?? '', checks, timeline: c.timeline, sse };
+}
+
+// ---------------------------------------------------------------- C12：HTTP-only 端点
+async function c12EndpointScenario(name, path) {
+  const shapes = [
+    ['missing', {}],
+    ['empty', { sessionId: '' }],
+    ['blank', { sessionId: '   ' }],
+    ['unknown', { sessionId: 'no-such' }],
+  ];
+  const checks = [];
+  const requests = [];
+  for (const [shape, body] of shapes) {
+    const res = await post(path, body);
+    const expectedStatus = shape === 'unknown' ? 404 : 400;
+    const expectedError = shape === 'unknown' ? 'unknown sessionId' : 'sessionId is required';
+    requests.push({ shape, request: body, status: res.status, body: res.json ?? res.text });
+    record(checks, `${name}-${shape}`,
+      res.status === expectedStatus && res.json?.error === expectedError,
+      `期望 ${expectedStatus} ${expectedError}，实际 ${res.status} ${res.text}`);
+  }
+  writeFileSync(join(OUT, `sp01ab-${name}-checks.json`),
+    JSON.stringify({ endpoint: path, requests, checks }, null, 2));
+  return { scenario: name, sid: null, content: '', checks, requests };
+}
+
+async function scenarioF() {
+  return c12EndpointScenario('F', '/api/frontend-tool-result');
+}
+
+async function scenarioG() {
+  return c12EndpointScenario('G', '/api/confirm');
+}
+
 // ---------------------------------------------------------------- main
 const summary = { base: BASE, startedAt: new Date().toISOString(), scenarios: [] };
 const runAll = WHICH === 'ALL';
@@ -329,6 +419,9 @@ const runners = [
   ['B', scenarioB, runAll || WHICH === 'B'],
   ['C', scenarioC, runAll || WHICH === 'C'],
   ['D', scenarioD, runAll || WHICH === 'D'],
+  ['E', scenarioE, WHICH === 'E'],
+  ['F', scenarioF, WHICH === 'F'],
+  ['G', scenarioG, WHICH === 'G'],
 ];
 for (const [name, fn, enabled] of runners) {
   if (!enabled) continue;

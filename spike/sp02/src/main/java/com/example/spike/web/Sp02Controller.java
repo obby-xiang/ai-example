@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 
@@ -31,6 +32,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -109,7 +111,7 @@ public class Sp02Controller {
 
     @PostMapping("/chat")
     public ResponseEntity<Map<String, Object>> chat(@RequestBody ChatRequest request) {
-        if (request.sessionId() == null || request.sessionId().isBlank()) {
+        if (!StringUtils.hasText(request.sessionId())) {
             return ResponseEntity.badRequest().body(Map.of("error", "sessionId is required"));
         }
         String mode = request.mode() == null ? "blocking" : request.mode().toLowerCase();
@@ -197,7 +199,7 @@ public class Sp02Controller {
             for (PendingToolCall item : snap.inFlightToolCalls) {
                 // 以 Redis 里的条目为准（快照里的 in-flight 副本可能停留在“未落定”时刻）
                 PendingToolCall fresh = this.store.pending(runId, item.toolCallId);
-                PendingToolCall effective = fresh == null ? item : fresh;
+                PendingToolCall effective = Objects.requireNonNullElse(fresh, item);
                 responses.add(this.executor.resolve(runId, prompt, effective, "resume-rebuild"));
                 String who = !effective.executed ? ":reused"
                         : (this.store.instanceId().equals(effective.executedBy) ? ":executed-here"
@@ -284,7 +286,7 @@ public class Sp02Controller {
         }
         pending.status = PendingToolCall.FRONTEND_RESULT;
         pending.resultText = request.result();
-        pending.reason = "source=" + (request.source() == null ? "http-post" : request.source());
+        pending.reason = "source=" + Objects.requireNonNullElse(request.source(), "http-post");
         pending.resolvedAtMs = System.currentTimeMillis();
         this.store.putPending(request.runId(), pending);
 
@@ -329,8 +331,8 @@ public class Sp02Controller {
         }
         boolean approved = Boolean.TRUE.equals(request.approved());
         pending.status = approved ? PendingToolCall.APPROVED : PendingToolCall.REJECTED;
-        pending.reason = request.reason() == null ? (approved ? "用户在确认门中批准" : "用户在确认门中拒绝")
-                : request.reason();
+        pending.reason = Objects.requireNonNullElse(request.reason(),
+                approved ? "用户在确认门中批准" : "用户在确认门中拒绝");
         pending.resolvedAtMs = System.currentTimeMillis();
         pending.executed = false;
         pending.resultText = approved ? null : "用户拒绝了该操作，工具未执行。拒绝原因：" + pending.reason;
@@ -571,7 +573,7 @@ public class Sp02Controller {
             List<Map<String, Object>> responses = new ArrayList<>();
             for (PendingToolCall item : snap.inFlightToolCalls) {
                 PendingToolCall fresh = this.store.pending(snap.runId, item.toolCallId);
-                PendingToolCall e = fresh == null ? item : fresh;
+                PendingToolCall e = Objects.requireNonNullElse(fresh, item);
                 Map<String, Object> response = new LinkedHashMap<>();
                 response.put("id", e.toolCallId);
                 response.put("name", e.name);
