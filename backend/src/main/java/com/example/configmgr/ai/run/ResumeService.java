@@ -1159,7 +1159,7 @@ public class ResumeService {
     static boolean toolPairsComplete(List<Message> history) {
         Set<String> calls = new LinkedHashSet<>();
         Set<String> responses = new LinkedHashSet<>();
-        for (Message message : ObjectUtils.defaultIfNull(history, List.<Message>of())) {
+        for (Message message : ObjectUtils.getIfNull(history, List.<Message>of())) {
             if (message instanceof AssistantMessage assistant && assistant.hasToolCalls()) {
                 for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
                     if (call.id() != null) {
@@ -1628,7 +1628,7 @@ public class ResumeService {
     private RebuildItem rebuildResumeTool(ResumeState state, Prompt prompt, PendingToolCall item,
                                           PendingToolCall haltedBy) {
         PendingToolCall fresh = this.store.pending(state.runId, item.getToolCallId());
-        PendingToolCall effective = ObjectUtils.defaultIfNull(fresh, item);
+        PendingToolCall effective = ObjectUtils.getIfNull(fresh, item);
         if (haltedBy != null && isUnsettled(effective)) {
             return new RebuildItem(null, this.toolCallingManager.skipAsUpstreamFailed(state.runId, effective, haltedBy),
                     effective.getToolCallId() + ":" + PendingToolCall.SKIPPED + ":not-executed", null);
@@ -1668,7 +1668,7 @@ public class ResumeService {
             return new RebuildItem(cancel, null, null, null);
         }
         PendingToolCall settled = this.store.pending(state.runId, effective.getToolCallId());
-        PendingToolCall source = ObjectUtils.defaultIfNull(settled, effective);
+        PendingToolCall source = ObjectUtils.getIfNull(settled, effective);
         ToolResponseMessage.ToolResponse response = new ToolResponseMessage.ToolResponse(effective.getToolCallId(),
                 effective.getName(), ToolResultEnvelope.of(source.effectiveOutcome(), source.effectiveCode(), text,
                 effective.getArguments(), source.getCreatedTaskId(), source.getCreatedJobId()).toModelJson(this.limiter, effective.getName()));
@@ -1874,7 +1874,7 @@ public class ResumeService {
             }
             ProviderRuntime runtime = this.chatService == null ? null : this.chatService.runtimeForCompaction(state.runId);
             Runnable onSummaryStart = keepalive == null ? null : () -> keepalive.phase(TurnKeepalive.PHASE_COMPACTING);
-            int maxOutput = Math.max(0, ObjectUtils.defaultIfNull(state.snapshot.getMaxTokens(), 0));
+            int maxOutput = Math.max(0, ObjectUtils.getIfNull(state.snapshot.getMaxTokens(), 0));
             ContextCompactor.Request request = new ContextCompactor.Request(state.sessionId, state.runId,
                     state.snapshot.getModelId(), state.snapshot.getProviderId(), input, contextState.usedTokens(),
                     contextState.completionTokens(), 0, state.rebuiltToolTokens, systemTokens,
@@ -2259,7 +2259,7 @@ public class ResumeService {
         }
         try {
             AiContext enriched = this.taskSlotResolver.enrich(context, null, history);
-            return ObjectUtils.defaultIfNull(enriched, context);
+            return ObjectUtils.getIfNull(enriched, context);
         } catch (RuntimeException ex) {
             log.warn("pre-handoff task slot recompute failed, keeping old slots (resume unaffected) runId={}", runId, ex);
             return context;
@@ -2396,7 +2396,7 @@ public class ResumeService {
     private void markDriveFailureLocked(RunSnapshot snapshot, Exception ex, Runnable emitError) {
         try {
             RunSnapshot latest = this.store.get(snapshot.getRunId());
-            RunSnapshot target = ObjectUtils.defaultIfNull(latest, snapshot);
+            RunSnapshot target = ObjectUtils.getIfNull(latest, snapshot);
             if (RunSnapshot.isTerminal(target.getStatus())) {
                 // 取消是终态里唯一"终帧归别人发"的一种；DONE/FAILED 维持旧口径（写终态失败照发 error）。
                 boolean cancelled = RunSnapshot.CANCELLED.equals(target.getStatus()) || target.isCancelled();
@@ -3012,7 +3012,7 @@ public class ResumeService {
                 return;
             }
             RunSnapshot latest = this.store.get(runId);
-            RunSnapshot target = ObjectUtils.defaultIfNull(latest, snapshot);
+            RunSnapshot target = ObjectUtils.getIfNull(latest, snapshot);
             if (target == null || RunSnapshot.isTerminal(target.getStatus())) {
                 return;
             }
@@ -3078,7 +3078,7 @@ public class ResumeService {
             List<ToolResponseMessage.ToolResponse> responses = new ArrayList<>();
             for (PendingToolCall item : target.getInFlightToolCalls()) {
                 PendingToolCall persisted = this.store.pending(target.getRunId(), item.getToolCallId());
-                PendingToolCall source = ObjectUtils.defaultIfNull(persisted, item);
+                PendingToolCall source = ObjectUtils.getIfNull(persisted, item);
                 responses.add(new ToolResponseMessage.ToolResponse(item.getToolCallId(), item.getName(),
                         ToolResultEnvelope.of(source.effectiveOutcome(), source.effectiveCode(),
                                         source.getResultText(), item.getArguments(), source.getCreatedTaskId(),
@@ -3190,7 +3190,7 @@ public class ResumeService {
         List<AssistantMessage.ToolCall> calls = new ArrayList<>();
         for (PendingToolCall item : snapshot.getInFlightToolCalls()) {
             calls.add(new AssistantMessage.ToolCall(item.getToolCallId(),
-                    ObjectUtils.defaultIfNull(item.getType(), "function"), item.getName(), item.getArguments()));
+                    ObjectUtils.getIfNull(item.getType(), "function"), item.getName(), item.getArguments()));
         }
         AssistantMessage.Builder builder = AssistantMessage.builder()
                 .content(StringUtils.defaultString(snapshot.getAssistantContent()));
