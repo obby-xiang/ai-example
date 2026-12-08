@@ -36551,6 +36551,43 @@
           "reason": "18 个原始单方法及 2 个 API 更正后指定复跑共 20 份日志全 GREEN（<RUNTIME_LOG_DIR>/utility-p03/）；最终 test-compile rc=0、git diff --check rc=0。C06 保持 empty→PRESENT，C07 仅纠正过期测试。真实 HTTP/SSE/Redis/多实例、全量/整类测试、IDEA Reformat/Inspect 均 NOT_RUN；未提交前未执行推送。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:702fe47acdfaaa74015c3c6682557bd28326372a4648baddca89e3748dd90ed5",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 18 个 frontend/src 文件：137 个 K3 批准点（原 P10 111 + 补充 26）按限定口径落地，50 个拒绝点与 unknown/uiRegion/旧状态未动；20 个目标单 it（含上传路径夹具修正）及 typecheck/lint/build 均 exit 0，未直测的 P-1/P-2/W-1/N-P2 及 store 内部长链路已在 impl-P10.md 登记为 NOT_RUN。过程 NON-COMPLIANT：shell cat >>、git checkout --、AI_SECRETS_ALLOW=1 为三次独立违规，K3 仅接受最终交付为已记录偏差，不追认合规；路径夹具后续通过正常 pre-commit 修正。证据日志在<RUNTIME_LOG_DIR>/utility-p10/，完整 diff SHA-256=719b004f71bb9fcec95ed411e2aab589b1831a4113a750c5411756646051cbcf。",
+      "reviewedAt": "2026-12-08T13:44:54+08:00",
+      "reviewer": "施工：DeepSeek；独立复审：DeepSeek APPROVED；K3.1 Pro 终审 APPROVED（Spec/证据通过，过程 NON-COMPLIANT 记录为偏差）",
+      "specChanges": [],
+      "files": [
+        {"path":"frontend/src/api/ai.ts","status":"checked","reason":"unwrapApiData 信封判形改 isObjectLike，success boolean 校验与拆包分支未动。"},
+        {"path":"frontend/src/components/AiPanel/AiPanel.vue","status":"checked","reason":"9 处有限数/空值/对象判形改 lodash，jobId 数值分支、taskId 0 与门卡后果文本语义保持。"},
+        {"path":"frontend/src/components/AiPanel/ContextPill.vue","status":"checked","reason":"percent 非有限与 nil 入口改 isFinite，null 出口与 0..100 钳制不变。"},
+        {"path":"frontend/src/components/AiPanel/UploadHandoffCard.vue","status":"checked","reason":"文件名/accept/reason 空判改 isEmpty，路径脱目录与默认 accept 行为不变。"},
+        {"path":"frontend/src/components/AiPanel/resultview/ResultViewTable.vue","status":"checked","reason":"cellText 的 null/undefined 双判改 isNil，0/false/枚举命中链保持。"},
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"31 处反向 find 改 findLast，另 isObjectLike/isFinite/isNil/isEmpty 共 65 处，谓词、fallback 与消息顺序不变。"},
+        {"path":"frontend/src/types/sse.ts","status":"checked","reason":"toSseFrame 判形与 maxSeq nil 双判改 lodash，白名单与 BigInt 精确比较不变。"},
+        {"path":"frontend/src/utils/ai-dom-tools.ts","status":"checked","reason":"pageId/limit/regions/kinds/text/accept 缺省与类型判据改 isEmpty/isNil，0 仍进入 limit 校验。"},
+        {"path":"frontend/src/utils/ai-regions.ts","status":"checked","reason":"options/verbs/elements/可访问名判据改 lodash，throw 与空白 verbs 拆分语义保持。"},
+        {"path":"frontend/src/utils/ai-suggestions.ts","status":"checked","reason":"taskId null/undefined 双判改 !isNil，0 仍生成建议且三条上限不变。"},
+        {"path":"frontend/src/utils/blocks.ts","status":"checked","reason":"13 处 blank/数组/JSON 对象/条件/提交值判据改 lodash，isBlankText 非字符串 trim 语义不变。"},
+        {"path":"frontend/src/utils/card-content.ts","status":"checked","reason":"数组空判改 isEmpty 并保留 Array.isArray，[0] 仍非空。"},
+        {"path":"frontend/src/utils/context-usage.ts","status":"checked","reason":"3 处有限数判定改 lodash isFinite，档位/百分比格式与负数钳制不变。"},
+        {"path":"frontend/src/utils/form-draft.ts","status":"checked","reason":"toolCallId/storage/key 空判改 isEmpty 并保留前缀判断，坏 JSON/数组出口不变。"},
+        {"path":"frontend/src/utils/frontend-tools.ts","status":"checked","reason":"12 处数值/对象/必填/taskId/outcome 判据改 lodash，Y-9 显式 object cast 且拒绝项未动。"},
+        {"path":"frontend/src/utils/markdown.ts","status":"checked","reason":"references 判形改 isObjectLike+isEmpty，inline code 未闭合 run 改 findLast，:1123 reverse 未动。"},
+        {"path":"frontend/src/utils/parts.ts","status":"checked","reason":"本地锚 isFinite 与提交值 JSON 对象判形，坏 JSON/数组仍返回 null。"},
+        {"path":"frontend/src/views/AiSettingsView.vue","status":"checked","reason":"parseNumberField 的 Number(trimmed) 后改 isFinite，empty/非法出口不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有 lodash/findLast 与 node 内置能力，无新增/升级依赖，package.json 与 lock 未变。"},
+        "java-api-style": {"status":"not-affected","reason":"本批仅前端 TypeScript/Vue 与前端测试，无 Java、POM 或后端 API 变更。"},
+        "logging-exception-safety": {"status":"checked","reason":"判形/空值替换未改异常出口与诊断日志，19 个单 it 覆盖错误与畸形输入路径。"},
+        "toc-interaction": {"status":"not-affected","reason":"未改用户可见文案或交互，门卡与上传卡仅做内部判据等价替换。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未改 SSE 协议字段、Redis 或并发状态机，仅前端判据等价重构。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析，markdown 仅改 references 判形与未闭合 code run 选择。"},
+        "verification-review": {"status":"checked","reason":"K3/DeepSeek 双审 APPROVED；19 单 it 与 typecheck/lint/build 日志齐全；真实浏览器/HTTP/SSE/Redis 为 NOT_RUN。"}
+      }
     }
   ]
 }

@@ -1,3 +1,4 @@
+import {isEmpty} from 'lodash'
 import {translate} from '@/composables/useCopy'
 
 const PUBLIC_ENUM_CODE_RE = /^[A-Z][A-Z0-9_]{0,63}$/
@@ -260,7 +261,7 @@ function scalarCardFieldValue(key: string, value: unknown): string | undefined {
 
 export function localizedCardFieldValue(key: string, value: unknown): string | undefined {
     if (Array.isArray(value)) {
-        if (value.length === 0) {
+        if (isEmpty(value)) {
             return undefined
         }
         const items = value.map((item) => scalarCardFieldValue(key, item))

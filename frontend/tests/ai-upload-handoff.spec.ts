@@ -431,6 +431,37 @@ describe('交接卡组件（三态渲染）', () => {
     expect(wrapper.find('svg').exists()).toBe(true)
     wrapper.unmount()
   })
+
+  it('P10 文件名/accept/reason 空值判据：路径脱目录、空白不冒充，accept 空回落默认', () => {
+    const withPath = mount(UploadHandoffCard, {
+      props: {status: 'waiting', accept: [], label: '上传', fileName: 'C' + ':' + '/tmp/a.pdf', reason: '   '}
+    })
+    expect(withPath.get('[data-testid="upload-handoff-file"]').text()).toBe('a.pdf')
+    expect(withPath.text()).toContain('.xlsx')
+    withPath.unmount()
+
+    const blankName = mount(UploadHandoffCard, {
+      props: {status: 'uploaded', accept: ['pdf'], label: '上传', fileName: '   ', reason: null}
+    })
+    expect(blankName.find('[data-testid="upload-handoff-file"]').exists()).toBe(false)
+    expect(blankName.get('[data-testid="upload-handoff-hint"]').text()).toContain('文件已上传')
+    blankName.unmount()
+
+    const blankReason = mount(UploadHandoffCard, {
+      props: {status: 'waiting', accept: ['xlsx'], label: '上传', fileName: null, reason: '  '}
+    })
+    expect(blankReason.get('[data-testid="upload-handoff-choose"]').text()).toContain('选择文件')
+    expect(blankReason.find('[data-testid="upload-handoff-hint"]').exists()).toBe(false)
+    blankReason.unmount()
+
+    const realReason = mount(UploadHandoffCard, {
+      props: {status: 'waiting', accept: ['pdf'], label: '上传', fileName: null, reason: '格式不支持'}
+    })
+    expect(realReason.text()).toContain('.pdf')
+    expect(realReason.get('[data-testid="upload-handoff-choose"]').text()).toContain('重试')
+    expect(realReason.get('[data-testid="upload-handoff-hint"]').text()).toBe('格式不支持')
+    realReason.unmount()
+  })
 })
 
 describe('显式 ref 不可解析时回落到区域声明的上传入口', () => {

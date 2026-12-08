@@ -383,3 +383,15 @@ describe('E2 建议条（DOM 面）', () => {
     wrapper.unmount()
   })
 })
+
+describe('P10 建议槽位 taskId 值域', () => {
+  it('0 仍生成任务进度建议；null/undefined 不生成；条数上限仍为 3', () => {
+    const zero = buildFollowups(ctx({page: 'export', taskType: 'EXPORT', step: 'EXPORT', taskId: 0}))
+    expect(zero.some((item) => item.id === 'taskProgress')).toBe(true)
+    for (const taskId of [null, undefined]) {
+      const items = buildFollowups(ctx({page: 'export', taskType: 'EXPORT', taskId: taskId as number | null}))
+      expect(items.some((item) => item.id === 'taskProgress')).toBe(false)
+      expect(items.length).toBeLessThanOrEqual(3)
+    }
+  })
+})

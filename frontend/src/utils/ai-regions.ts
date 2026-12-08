@@ -1,4 +1,4 @@
-import {head} from 'lodash'
+import {head, isEmpty, isObjectLike} from 'lodash'
 
 /**
  * AI 可视可操作专项 · 区域注册表（设计稿 §3.4.1 / §3.5 围栏①）。
@@ -146,7 +146,7 @@ export function registerAiRegion(options: AiRegionOptions): AiRegion {
 }
 
 function assertRegionOptions(options: AiRegionOptions): void {
-    if (!options || typeof options !== 'object') {
+    if (!isObjectLike(options)) {
         throw new Error('registerAiRegion: options are required')
     }
     if (typeof options.id !== 'string' || options.id.trim() === '') {
@@ -204,8 +204,8 @@ export function riskOfElement(el: HTMLElement, region: AiRegion): AiRisk {
 
 /** 元素声明的动词子集（`data-ai-verbs="click,fill"`；缺省 = 不限）。 */
 export function verbsOfElement(el: HTMLElement): AiVerb[] | null {
-    const raw = el.getAttribute('data-ai-verbs')
-    if (!raw) {
+    const raw = el.getAttribute('data-ai-verbs') ?? ''
+    if (isEmpty(raw)) {
         return null
     }
     const allowed = raw.split(',').map((item) => item.trim()).filter((item): item is AiVerb =>
@@ -412,7 +412,7 @@ function auditRegionScope(
         })
         return
     }
-    if (elements.length === 0) {
+    if (isEmpty(elements)) {
         issues.push({
             code: 'region-empty',
             regionId: region.id,
@@ -461,9 +461,9 @@ export function warnAiRegionAudit(targets?: readonly AiRegionAuditTarget[]): AiR
 /** 可访问名（与快照的 label 推导链同序，但不做 24 字截断）。 */
 function accessibleNameOf(el: HTMLElement): string {
     for (const attr of ['data-ai-label', 'aria-label', 'title']) {
-        const value = el.getAttribute(attr)
-        if (value && value.trim() !== '') {
-            return value.trim()
+        const value = el.getAttribute(attr)?.trim() ?? ''
+        if (!isEmpty(value)) {
+            return value
         }
     }
     return (el.textContent ?? '').replace(/\s+/g, ' ').trim()

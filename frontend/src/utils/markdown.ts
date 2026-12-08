@@ -49,6 +49,7 @@
  *   ③ **>10000 字符的降级提示按条只出一次**：`renderMarkdown` 产物带 `degraded` 与 `degradeNotice`；
  *      同一消息（`blockKey` 去掉段号）的首个降级帧给文案，后续帧为 null，下一条消息不粘滞。
  */
+import {findLast, isEmpty, isObjectLike} from 'lodash'
 import MarkdownIt from 'markdown-it'
 import type { MarkdownIt as MarkdownItInstance } from 'markdown-it'
 import DOMPurify from 'dompurify'
@@ -929,7 +930,7 @@ function probePrefix(text: string): PrefixProbe {
   }
   const parsed: ParsedSource = { tokens, env }
   const references = env.references
-  if (references !== null && typeof references === 'object' && Object.keys(references).length > 0) {
+  if (isObjectLike(references) && !isEmpty(references)) {
     return { length: -1, parsed, structure: '' }
   }
   let lastStart = -1
@@ -1066,7 +1067,7 @@ function inlineCodeSourceRanges(
       return null
     }
   }
-  const unclosed = runs.slice().reverse().find((run) => !used.has(run))
+  const unclosed = findLast(runs, (run) => !used.has(run))
   if (unclosed !== undefined) {
     ranges.push({ start: unclosed.start, end: source.length, unclosed: true })
   }

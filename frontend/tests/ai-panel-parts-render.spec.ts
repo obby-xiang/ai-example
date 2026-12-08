@@ -6850,3 +6850,33 @@ describe('TOOL_ALREADY_CLAIMED 仅按结构化 userTextCode 隐藏', () => {
     expect(wrapper.find('[data-testid="tool-card-claim-code"]').exists()).toBe(false)
   })
 })
+
+describe('P10 门卡字段/后果值域（P-3…P-6）', () => {
+  it('taskId=0 仍出行；空白 impact 不出后果；0/false/空串/对象/数组按原口径渲染', async () => {
+    const wrapper = await mountPanel([buildMessage([
+      {
+        kind: 'tool', seg: 0, toolCallId: 'p10-gate', name: 'start_publish', kind2: 'CONFIRM', status: 'pending',
+        args: '{"obj":{"a":1},"n":0,"b":false,"empty":"","arr":[1,2]}',
+        timeoutSeconds: 120, requiresAction: true,
+        preflight: {target: {taskId: 0, type: 'IMPORT', title: '订单配置导入'}, impact: '   '}
+      }
+    ])])
+    const gate = wrapper.find('[data-testid="pending-card-p10-gate"]').find('[data-testid="hitl-gate"]')
+    expect(gate.exists()).toBe(true)
+    expect(gate.find('[data-testid="gate-consequence"]').exists()).toBe(false)
+    const rows = gate.find('[data-testid="gate-rows"]').text()
+    expect(rows).toContain('0')
+    expect(rows).toContain('否')
+    expect(rows).toContain('（空）')
+
+    const withImpact = await mountPanel([buildMessage([
+      {
+        kind: 'tool', seg: 0, toolCallId: 'p10-gate-2', name: 'start_publish', kind2: 'CONFIRM', status: 'pending',
+        args: '{}', timeoutSeconds: 120, requiresAction: true,
+        preflight: {target: {taskId: 0, type: 'IMPORT', title: '订单配置导入'}, impact: '将发布 3 个配置定义'}
+      }
+    ])])
+    const gateWithImpact = withImpact.find('[data-testid="pending-card-p10-gate-2"]').find('[data-testid="hitl-gate"]')
+    expect(gateWithImpact.find('[data-testid="gate-consequence"]').text()).toBe('将发布 3 个配置定义')
+  })
+})

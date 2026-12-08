@@ -22,6 +22,7 @@
  * "打开表单看到上次的脏值"的困惑，也扩大了敏感输入在本机的驻留面。
  */
 
+import { isEmpty, isObjectLike } from 'lodash'
 import { AI_FORM_DRAFT_PREFIX, formDraftPrefix, formDraftStorageKey } from '@/utils/ai-identity'
 import { logCaughtError } from '@/utils/log-caught-error'
 
@@ -163,7 +164,7 @@ function bindExitFlush(): void {
  * 不做任何截断 —— 截断会让"恢复出来少几个字"变成新的数据损坏。
  */
 export function scheduleFormDraft(toolCallId: string, values: Record<string, unknown>): void {
-  if (!toolCallId) {
+  if (isEmpty(toolCallId)) {
     return
   }
   const key = formDraftKey(toolCallId)
@@ -220,7 +221,7 @@ export function flushAllFormDrafts(): void {
 
 /** 读草稿：不存在 / 非法 JSON / 非对象一律 null（不把畸形值塞进受控控件）。 */
 export function loadFormDraft(toolCallId: string): Record<string, unknown> | null {
-  if (!toolCallId) {
+  if (isEmpty(toolCallId)) {
     return null
   }
   const target = storage()
@@ -231,12 +232,12 @@ export function loadFormDraft(toolCallId: string): Record<string, unknown> | nul
   const key = formDraftKey(toolCallId)
   flushFormDraft(toolCallId)
   try {
-    const raw = target.getItem(key)
-    if (!raw) {
+    const raw = target.getItem(key) ?? ''
+    if (isEmpty(raw)) {
       return null
     }
     const parsed: unknown = JSON.parse(raw)
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    if (!isObjectLike(parsed) || Array.isArray(parsed)) {
       return null
     }
     return { ...(parsed as Record<string, unknown>) }
@@ -256,7 +257,7 @@ export function loadFormDraft(toolCallId: string): Record<string, unknown> | nul
  * <p>写失败不推进 {@link lastWriteAt}：否则下一次键入会被节流窗口当成"刚写过"而跳过落盘。
  */
 export function saveFormDraft(toolCallId: string, values: Record<string, unknown>): void {
-  if (!toolCallId) {
+  if (isEmpty(toolCallId)) {
     return
   }
   discardPendingFor(toolCallId)
@@ -279,7 +280,7 @@ export function saveFormDraft(toolCallId: string, values: Record<string, unknown
  * 表单会凭空"复活"一份草稿（跨身份也按 toolCallId 一并取消，不依赖键形）。
  */
 export function clearFormDraft(toolCallId: string): void {
-  if (!toolCallId) {
+  if (isEmpty(toolCallId)) {
     return
   }
   discardPendingFor(toolCallId)
@@ -334,8 +335,8 @@ export function pruneFormDrafts(present: Iterable<string>): number {
   const doomed: string[] = []
   try {
     for (let i = 0; i < target.length; i += 1) {
-      const key = target.key(i)
-      if (!key || !key.startsWith(prefix)) {
+      const key = target.key(i) ?? ''
+      if (isEmpty(key) || !key.startsWith(prefix)) {
         continue
       }
       const toolCallId = key.slice(prefix.length)

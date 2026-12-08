@@ -14,6 +14,7 @@
  * 本文件按后端实测帧集定义。
  */
 
+import { isNil, isObjectLike } from 'lodash'
 import type { ResultView } from './resultview'
 import type { ExportFilterItemInput, ExportFilterSchema } from './export-filter'
 
@@ -634,7 +635,7 @@ export function isTerminalFrame(frame: SseFrame): frame is SseDoneFrame | SseErr
 
 /** 运行时校验：把任意 JSON 值收窄为 SseFrame（只认后端白名单，未知帧丢弃）。 */
 export function toSseFrame(value: unknown): SseFrame | null {
-  if (!value || typeof value !== 'object') {
+  if (!isObjectLike(value)) {
     return null
   }
   const candidate = value as { type?: unknown }
@@ -670,10 +671,10 @@ export function compareSeq(left: string, right: string): number {
 
 /** 取较大序号（null/undefined = 无锚点）；身份原串返回。 */
 export function maxSeq(left: string | null | undefined, right: string | null | undefined): string | null {
-  if (left === null || left === undefined) {
+  if (isNil(left)) {
     return right ?? null
   }
-  if (right === null || right === undefined) {
+  if (isNil(right)) {
     return left
   }
   return compareSeq(left, right) >= 0 ? left : right

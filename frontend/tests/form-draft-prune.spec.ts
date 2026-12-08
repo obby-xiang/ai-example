@@ -2,7 +2,15 @@
  * 批次6B（N10）：表单草稿孤儿键清理只按前缀 + 在场白名单，**禁止** `sessionStorage.clear()`。
  */
 import { beforeEach, describe, expect, it } from 'vitest'
-import { FORM_DRAFT_PREFIX, formDraftKey, pruneFormDrafts } from '@/utils/form-draft'
+import {
+  FORM_DRAFT_PREFIX,
+  clearFormDraft,
+  formDraftKey,
+  loadFormDraft,
+  pruneFormDrafts,
+  saveFormDraft,
+  scheduleFormDraft
+} from '@/utils/form-draft'
 import { AI_IDENTITY_KEY, resetAiIdentityCache, writeAiIdentity } from '@/utils/ai-identity'
 
 beforeEach(() => {
@@ -40,5 +48,29 @@ describe('pruneFormDrafts', () => {
     expect(sessionStorage.getItem(formDraftKey('b'))).toBeNull()
     expect(sessionStorage.getItem(FORM_DRAFT_PREFIX + 'b')).toBe('{}')
     expect(sessionStorage.getItem(AI_IDENTITY_KEY)).toBe('{"tenantId":7,"userId":71}')
+  })
+})
+
+describe('P10 草稿值域（F-1…F-4）', () => {
+  it('空 toolCallId 全部 no-op；坏 JSON/数组/空对象读回按原出口；清理按 id 收口', () => {
+    const before = sessionStorage.length
+    scheduleFormDraft('', {a: 1})
+    saveFormDraft('', {a: 1})
+    clearFormDraft('')
+    expect(loadFormDraft('')).toBeNull()
+    expect(sessionStorage.length).toBe(before)
+
+    saveFormDraft('tc-p10', {a: 1})
+    expect(loadFormDraft('tc-p10')).toEqual({a: 1})
+
+    sessionStorage.setItem(formDraftKey('tc-bad'), 'not-json')
+    expect(loadFormDraft('tc-bad')).toBeNull()
+    sessionStorage.setItem(formDraftKey('tc-arr'), '[1,2]')
+    expect(loadFormDraft('tc-arr')).toBeNull()
+    sessionStorage.setItem(formDraftKey('tc-empty'), '{}')
+    expect(loadFormDraft('tc-empty')).toEqual({})
+
+    clearFormDraft('tc-p10')
+    expect(loadFormDraft('tc-p10')).toBeNull()
   })
 })

@@ -21,9 +21,13 @@ import { useAiStore } from '@/stores/ai'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { aiApi } from '@/api/ai'
 import {
+  FRONTEND_TOOL_TIMEOUT_BUDGET_MS,
+  deriveFrontendToolBudgetMs,
+  executeFrontendTool,
   registerFrontendToolExecutor,
   unregisterFrontendToolExecutor
 } from '@/utils/frontend-tools'
+import { registerPageHandler, unregisterPageHandler } from '@/stores/workspace'
 
 const api = vi.hoisted(() => ({
   getTask: vi.fn(),
@@ -256,6 +260,56 @@ describe('同一助手消息内 frontend_tool_request 串行', () => {
     expect(vi.mocked(aiApi.frontendToolResult)).not.toHaveBeenCalled()
     expect(store.stopped).toBe(true)
 
+    unregisterFrontendToolExecutor('download_export_files')
+  })
+})
+
+describe('P10 前端工具参数值域（Y-1/Y-4/Y-6/Y-9）', () => {
+  it('number 收窄、非法数字拒绝、0 仍已提供；非有限预算回落默认；畸形 handler 返回落 unknown', async () => {
+    const seen: unknown[] = []
+    registerFrontendToolExecutor('download_export_files', async (call) => {
+      seen.push(call.args.taskId)
+      return 'ok'
+    })
+    enterExport()
+    const ok = await executeFrontendTool({
+      name: 'download_export_files',
+      args: {taskId: '7', defCodes: ['A']},
+      budgetMs: 1000
+    })
+    expect(ok.outcome).toBe('ok')
+    expect(seen).toEqual([7])
+
+    const zero = await executeFrontendTool({
+      name: 'download_export_files',
+      args: {taskId: 0, defCodes: ['A']},
+      budgetMs: 1000
+    })
+    expect(zero.outcome).toBe('ok')
+
+    const bad = await executeFrontendTool({
+      name: 'download_export_files',
+      args: {taskId: 'abc', defCodes: ['A']},
+      budgetMs: 1000
+    })
+    expect(bad.outcome).toBe('failed')
+    expect(bad.result).toContain('参数不合法')
+
+    const emptyCodes = await executeFrontendTool({
+      name: 'download_export_files',
+      args: {taskId: 1, defCodes: []},
+      budgetMs: 1000
+    })
+    expect(emptyCodes.outcome).toBe('failed')
+    expect(deriveFrontendToolBudgetMs(Number.POSITIVE_INFINITY)).toBe(FRONTEND_TOOL_TIMEOUT_BUDGET_MS)
+
+    registerPageHandler('probe.p10-outcome', async () => ({ok: null}))
+    const malformed = await executeFrontendTool({name: 'probe.p10-outcome', args: {}, budgetMs: 1000})
+    expect(malformed.outcome).toBe('unknown')
+    expect(malformed.availability).toBe('degraded')
+    expect(malformed.result).toContain('未确认')
+
+    unregisterPageHandler('probe.p10-outcome')
     unregisterFrontendToolExecutor('download_export_files')
   })
 })

@@ -16,6 +16,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   DEGRADE_AT_CHARS,
   highlightLanguages,
+  markdownCodeRanges,
   renderMarkdown,
   resetDegradeNotices,
   resetStreamDebounce
@@ -198,5 +199,15 @@ describe('批次 7C：高亮语言白名单（文档口径锁）', () => {
         'kotlin'
       ].sort()
     )
+  })
+
+  it('P10 引用定义与未闭合围栏：references 非空不命中前缀缓存，未闭合取最后一段 run', () => {
+    const withRefs = renderMarkdown('[a][ref]\n\n[ref]: https://example.com', false)
+    expect(withRefs.html).toContain('href="https://example.com"')
+
+    const open = markdownCodeRanges('a `x` b `')
+    expect(open.some((range) => range.unclosed === true)).toBe(true)
+    const closed = markdownCodeRanges('a `x` b')
+    expect(closed.every((range) => range.unclosed !== true)).toBe(true)
   })
 })
