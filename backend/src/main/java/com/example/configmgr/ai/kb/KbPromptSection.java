@@ -13,6 +13,7 @@ public class KbPromptSection {
 
     static final String RULES = """
             ### 知识库使用规则
+            知识库只用于解释术语、制度、流程、规范、口径；导出、筛选、下载、创建或续接任务是操作请求，不使用 KB 作为前置，也不把 KB 结果作为任务参数或进度来源。
             1. 只查某个术语的含义、定义或别名（正式术语、简称、口头叫法）时先调用 kb_lookup_term；未命中再调用 kb_search。
             2. 制度、流程、规范、口径、操作步骤、系统使用说明、FAQ 类问题不得先调用 kb_lookup_term，应直接调用 kb_search；无需检索的问题不强制调用。
             3. snippet 不足时用 kb_read_doc 按 next_offset 连续翻页，不得仅凭片段推测。
