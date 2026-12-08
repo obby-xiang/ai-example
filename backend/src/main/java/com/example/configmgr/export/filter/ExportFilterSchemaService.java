@@ -92,7 +92,6 @@ public class ExportFilterSchemaService {
 
     public String executionQueryKey(@NonNull String defCode, @NonNull String fieldCode) {
         Objects.requireNonNull(defCode, "defCode");
-        Objects.requireNonNull(fieldCode, "fieldCode");
         SlotDefinition definition = definitionFor(this.catalog.list(), defCode);
         List<String> rowFields = definition == null ? List.of()
                 : CollectionUtils.emptyIfNull(definition.fields()).stream()

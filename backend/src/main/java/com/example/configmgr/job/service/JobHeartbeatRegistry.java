@@ -7,6 +7,7 @@ import com.example.configmgr.job.repo.JobRepository;
 import com.google.common.util.concurrent.MoreExecutors;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -708,7 +709,7 @@ public class JobHeartbeatRegistry {
                 log.warn("Dead-judgement lease unavailable (SET NX returned null) jobId={}", jobId);
                 return JudgeLease.UNAVAILABLE;
             }
-            return acquired ? JudgeLease.ACQUIRED : JudgeLease.HELD;
+            return BooleanUtils.isTrue(acquired) ? JudgeLease.ACQUIRED : JudgeLease.HELD;
         } catch (RuntimeException e) {
             log.warn("Dead-judgement lease unavailable (Redis error) jobId={}", jobId, e);
             return JudgeLease.UNAVAILABLE;

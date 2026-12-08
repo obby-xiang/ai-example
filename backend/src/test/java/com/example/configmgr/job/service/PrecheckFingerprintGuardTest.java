@@ -2,6 +2,7 @@ package com.example.configmgr.job.service;
 
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ErrorCodes;
+import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.excel.ExcelWriter;
@@ -82,6 +83,8 @@ class PrecheckFingerprintGuardTest {
     private FileStorageService fileStorage;
     @Autowired
     private DefinitionService definitionService;
+    @Autowired
+    private com.example.configmgr.definition.repo.ConfigDefinitionRepository definitionRepository;
 
     // ── ① 未替换上传件 → IMPORT 放行 ──
 
@@ -207,6 +210,7 @@ class PrecheckFingerprintGuardTest {
     // ───────────────────────── helpers ─────────────────────────
 
     private long importTask(String title) {
+        ensureSysParamDefinition();
         Task task = taskService.create(Task.TaskType.IMPORT, title);
         taskService.selectDefs(task.getId(), List.of(SYS_PARAM));
         return task.getId();
@@ -317,5 +321,31 @@ class PrecheckFingerprintGuardTest {
 
     private List<Map<String, Object>> rows(String paramValue) {
         return List.of(row("paramKey", "t3b.key.1", "paramValue", paramValue, "paramType", "STRING", "editable", "true"));
+    }
+
+    private void ensureSysParamDefinition() {
+        if (definitionRepository.existsByCode(SYS_PARAM)) {
+            return;
+        }
+        ConfigDefinition definition = new ConfigDefinition();
+        definition.setCode(SYS_PARAM);
+        definition.setName("系统参数");
+        definition.setLevel(ConfigDefinition.ConfigLevel.GLOBAL);
+        ConfigField key = field("paramKey", "参数键", true);
+        ConfigField value = field("paramValue", "参数值", false);
+        ConfigField type = field("paramType", "参数类型", false);
+        ConfigField editable = field("editable", "可编辑", false);
+        definition.setFields(List.of(key, value, type, editable));
+        definitionService.save(definition);
+    }
+
+    private static ConfigField field(String code, String label, boolean key) {
+        ConfigField field = new ConfigField();
+        field.setCode(code);
+        field.setLabel(label);
+        field.setFieldType(ConfigField.FieldType.STRING);
+        field.setRequired(key);
+        field.setKey(key);
+        return field;
     }
 }

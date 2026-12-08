@@ -32,6 +32,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -291,7 +292,7 @@ public class ImportJobRunner {
                 sb.append("|");
             }
             Object v = row.get(f.getCode());
-            sb.append(v != null ? v.toString() : "");
+            sb.append(Objects.toString(v, ""));
         }
         return sb.toString();
     }

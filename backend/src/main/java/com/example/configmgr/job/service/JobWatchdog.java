@@ -9,6 +9,7 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
@@ -406,7 +407,7 @@ public class JobWatchdog {
                 : "作业看门狗判死：作业心跳失联超过 " + heartbeatInterval().multipliedBy(deadMultiplier())
                 + "（app.job.heartbeat-interval × dead-multiplier），作业标记 FAILED；"
                 + "执行线程将在下一个分片边界自行止步，不自动重排队";
-        if (writeIssue) {
+        if (BooleanUtils.isTrue(writeIssue)) {
             writeJudgementIssue(job, reason);
         }
         applyJudgement(job, timeout);

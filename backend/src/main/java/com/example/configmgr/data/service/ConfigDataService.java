@@ -20,6 +20,7 @@ import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.data.domain.Page;
@@ -125,7 +126,7 @@ public class ConfigDataService {
      * 条件涉及的字段类型（字段类型上下文只由定义提供；未涉及/无条件时返回空表）。
      */
     private Map<String, ConfigField.FieldType> fieldTypes(String defCode, QueryCondition condition) {
-        if (condition == null || condition.getFields() == null || condition.getFields().isEmpty()) {
+        if (condition == null || CollectionUtils.isEmpty(condition.getFields())) {
             return Map.of();
         }
         ConfigDefinition definition;

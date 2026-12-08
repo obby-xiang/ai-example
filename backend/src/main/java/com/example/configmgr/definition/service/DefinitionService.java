@@ -74,19 +74,17 @@ public class DefinitionService {
         validateDefinitionIdentity(definition.getCode(), definition.getName());
         validateFields(definition);
         // 定义身份/字段结构先于任何仓库调用校验；这里只拦"已存在的编码"
-        if (definition.getCode() != null && definitionRepository.findByCode(definition.getCode()).isPresent()) {
+        if (definitionRepository.existsByCode(definition.getCode())) {
             throw new ConflictException(ErrorCodes.DEFINITION_CODE_DUPLICATE,
                     "Configuration definition code " + definition.getCode()
                             + " already exists (DEFINITION_CODE_DUPLICATE); use a different code or the update endpoint");
         }
         validateDependencies(definition);
         // Set defCode on all fields
-        if (definition.getFields() != null) {
-            for (int i = 0; i < definition.getFields().size(); i++) {
-                ConfigField f = definition.getFields().get(i);
-                f.setDefCode(definition.getCode());
-                f.setSortOrder(i);
-            }
+        for (int i = 0; i < definition.getFields().size(); i++) {
+            ConfigField f = definition.getFields().get(i);
+            f.setDefCode(definition.getCode());
+            f.setSortOrder(i);
         }
         ConfigDefinition saved = definitionRepository.save(definition);
         log.info("audit action=CREATE_DEFINITION object=def#{} summary=name={} level={} fields={} source=ui/api at={}",

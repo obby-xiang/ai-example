@@ -332,11 +332,9 @@ public class FileStorageService {
     }
 
     private static String extensionOf(String filename) {
-        if (filename == null) {
-            return "";
-        }
-        int dot = filename.lastIndexOf('.');
-        return dot < 0 ? "" : filename.substring(dot);
+        String name = StringUtils.defaultString(filename);
+        int dot = name.lastIndexOf('.');
+        return dot < 0 ? "" : name.substring(dot);
     }
 
     /**

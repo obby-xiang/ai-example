@@ -1,6 +1,13 @@
 package com.example.configmgr.job.service;
 
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
+import com.example.configmgr.definition.entity.ConfigDefinition;
+import com.example.configmgr.definition.entity.ConfigField;
+import com.example.configmgr.definition.repo.ConfigDefinitionRepository;
+import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.export.filter.ExportJobInput;
+import com.example.configmgr.export.filter.ExportJobInputStore;
 import com.example.configmgr.file.FileStorageService;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.entity.JobItem;
@@ -17,6 +24,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.UnexpectedRollbackException;
@@ -74,6 +82,12 @@ class ExportJobRunnerStorageLifecycleTest {
     private JobItemRepository jobItemRepository;
     @MockitoSpyBean
     private ConfigDataRowRepository dataRowRepository;
+    @MockitoBean
+    private ExportJobInputStore inputStore;
+    @Autowired
+    private DefinitionService definitionService;
+    @Autowired
+    private ConfigDefinitionRepository definitionRepository;
     @Autowired
     private TaskFileRepository taskFileRepository;
     @Autowired
@@ -211,14 +225,40 @@ class ExportJobRunnerStorageLifecycleTest {
     // ───────────────────────────── helpers ─────────────────────────────
 
     private long task(String title) {
+        ensureRoleDictDefinition();
         Task task = this.taskService.create(Task.TaskType.EXPORT, title);
         this.taskService.selectDefs(task.getId(), List.of(DEF_CODE));
         return task.getId();
     }
 
+    private void ensureRoleDictDefinition() {
+        if (definitionRepository.existsByCode(DEF_CODE)) {
+            return;
+        }
+        ConfigDefinition definition = new ConfigDefinition();
+        definition.setCode(DEF_CODE);
+        definition.setName("角色字典");
+        definition.setLevel(ConfigDefinition.ConfigLevel.GLOBAL);
+        ConfigField code = new ConfigField();
+        code.setCode("roleCode");
+        code.setLabel("角色编码");
+        code.setFieldType(ConfigField.FieldType.STRING);
+        code.setRequired(true);
+        code.setKey(true);
+        definition.setFields(List.of(code));
+        definitionService.save(definition);
+    }
+
     private Job runExport(long taskId) {
         Job job = createJob(taskId);
-        this.exportJobRunner.run(job);
+        try (var ignored = RequestContextUtils.useContext(1L, 101L)) {
+            org.mockito.Mockito.when(this.inputStore.read(
+                    org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(),
+                    org.mockito.ArgumentMatchers.anyLong()))
+                    .thenReturn(new ExportJobInput(taskId,
+                            List.of(new ExportJobInput.Item(DEF_CODE, java.util.Map.of())), 0, "test-fingerprint"));
+            this.exportJobRunner.run(job);
+        }
         return job;
     }
 

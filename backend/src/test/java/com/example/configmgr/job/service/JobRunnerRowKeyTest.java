@@ -20,7 +20,7 @@ class JobRunnerRowKeyTest {
 
         String rowKey = ReflectionTestUtils.invokeMethod(runner, "buildRowKey", row(), keyFields());
 
-        assertThat(rowKey).isEqualTo("HE|100");
+        assertThat(rowKey).isEqualTo("HE||100");
     }
 
     @Test
@@ -29,7 +29,7 @@ class JobRunnerRowKeyTest {
 
         String rowKey = ReflectionTestUtils.invokeMethod(runner, "buildRowKey", row(), keyFields());
 
-        assertThat(rowKey).isEqualTo("HE|100");
+        assertThat(rowKey).isEqualTo("HE||100");
     }
 
     private static Map<String, Object> row() {
@@ -42,8 +42,10 @@ class JobRunnerRowKeyTest {
     private static List<ConfigField> keyFields() {
         ConfigField region = new ConfigField();
         region.setCode("regionCode");
+        ConfigField project = new ConfigField();
+        project.setCode("projectCode");
         ConfigField bandwidth = new ConfigField();
         bandwidth.setCode("bandwidthMbps");
-        return List.of(region, bandwidth);
+        return List.of(region, project, bandwidth);
     }
 }

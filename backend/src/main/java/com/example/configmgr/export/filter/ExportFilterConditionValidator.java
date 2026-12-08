@@ -183,7 +183,6 @@ public class ExportFilterConditionValidator {
     }
 
     public ExportJobInput.Item normalizeLaunchItem(@NonNull ExportJobInput.Item item) {
-        Objects.requireNonNull(item, "item");
         List<ExportFilterDefinition> schema = this.schemaService.schemaFor(item.defCode());
         List<Map<String, Object>> fields = new ArrayList<>();
         for (NormalizedField field : normalizeValues(item.defCode(), schema, item.conditions())) {

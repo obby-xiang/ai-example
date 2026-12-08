@@ -7,6 +7,7 @@ import com.example.configmgr.ai.config.AiJsonUtils;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -524,7 +525,7 @@ public class RedisTaskEventBus implements TaskEventBus {
      * 其它任务的投递）。丢帧计数 + 首次/每 100 次 WARN，不静默。
      */
     private Executor dispatchExecutor() {
-        Executor target = this.dispatchExecutor != null ? this.dispatchExecutor : this.ownedDispatchExecutor;
+        Executor target = ObjectUtils.getIfNull(this.dispatchExecutor, this.ownedDispatchExecutor);
         return new DropFrameExecutor(target, this.dispatchRejections, this.dispatchFailures);
     }
 
@@ -535,7 +536,7 @@ public class RedisTaskEventBus implements TaskEventBus {
      * 订阅任务被丢会让容器内部的等待悬挂，重连后也补不回来。
      */
     private Executor subscriptionExecutor() {
-        Executor target = this.subscriptionExecutor != null ? this.subscriptionExecutor : this.ownedSubscriptionExecutor;
+        Executor target = ObjectUtils.getIfNull(this.subscriptionExecutor, this.ownedSubscriptionExecutor);
         return new InlineOnRejectExecutor(target, this.subscriptionRejections);
     }
 

@@ -35,7 +35,6 @@ public class ExportLaunchService {
 
     @Transactional
     public Job launch(@NonNull ExportJobInput submitted) {
-        Objects.requireNonNull(submitted, "submitted");
         return launch(submitted, jobId -> {
         });
     }
@@ -48,7 +47,6 @@ public class ExportLaunchService {
      */
     @Transactional
     public Job launch(@NonNull ExportJobInput submitted, @NonNull LongConsumer onJobCreated) {
-        Objects.requireNonNull(submitted, "submitted");
         Objects.requireNonNull(onJobCreated, "onJobCreated");
         ExportFilterDraftStore.Draft confirmed = validate(submitted);
         TenantUser identity = RequestContextUtils.require();
