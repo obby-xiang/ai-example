@@ -3,7 +3,6 @@
     <div v-if="job" class="flex items-center gap-3">
       <el-tag :type="statusType(job.status)" effect="dark">{{ statusLabel(job.status) }}</el-tag>
       <span v-if="running && currentDefCode" class="text-[#606266] text-[13px]">{{ t('job.processing', { code: currentDefCode }) }}</span>
-      <span v-if="channelHint" class="text-[#909399] text-xs">{{ channelHint }}</span>
       <span class="ml-auto text-[#909399] text-[13px]">{{ progressText }}</span>
       <!-- 只读壳内「取消作业」一律隐藏 —— 异类型作业并发态下
            任务 CANCELLED 时本组件仍可能有 PENDING/RUNNING 作业，按钮可见性只看作业态不够 -->
@@ -75,14 +74,12 @@ import { useI18n } from 'vue-i18n'
  *
  * - total 未知（后端约定 -1）→ 不显示百分比，走 indeterminate 的"处理中"形态；
  * - 明细展开：按配置项分组展示 `GET /api/jobs/{id}/issues` 的行级校验问题
- *   （发布冲突的 Q4 文案也从这里读，见 ImportWizardView 第 4 步）；
- * - `channel` 显示进度通道状态（当前固定为轮询），让"进度停了"可解释。
+ *   （发布冲突的 Q4 文案也从这里读，见 ImportWizardView 第 4 步）。
  */
 import { computed } from 'vue'
 import { findLast, orderBy } from 'lodash'
 import type { Job, JobStatus, Severity, ValidationIssue } from '@/types/job'
 import { progressView } from '@/utils/format'
-import type { JobChannelState } from '@/utils/job-watch'
 
 const { t } = useI18n()
 
@@ -91,8 +88,6 @@ const props = withDefaults(
     job: Job | null
     /** 该作业的校验问题（行级明细来源） */
     issues?: readonly ValidationIssue[]
-    /** 进度通道状态（轮询） */
-    channel?: JobChannelState | null
     /** 作业失败时的错误文案（无 issue 时兜底） */
     errorMessage?: string | null
     /** 只读壳（任务已终态）：隐藏「取消作业」，与两向导「仅供查看」口径一致 */
@@ -100,7 +95,6 @@ const props = withDefaults(
   }>(),
   {
     issues: () => [],
-    channel: null,
     errorMessage: null,
     readOnly: false
   }
@@ -120,13 +114,6 @@ const progressText = computed(() => {
     return t('job.progressUnknown', { processed: props.job.progress })
   }
   return `${props.job.progress} / ${props.job.total}`
-})
-
-const channelHint = computed(() => {
-  if (!running.value) {
-    return ''
-  }
-  return props.channel === 'polling' ? t('job.channelPolling') : ''
 })
 
 const items = computed(() =>

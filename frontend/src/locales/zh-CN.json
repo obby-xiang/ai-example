@@ -1052,8 +1052,8 @@
     "message": "说明",
     "definition": "配置项",
     "statusLabel": "状态",
-    "processed": "已处理",
-    "totalRows": "总行数",
+    "processed": "已扫描",
+    "totalRows": "扫描总量",
     "failedRows": "失败",
     "processing": "正在处理：{code}",
     "noDetail": "无明细",
@@ -1071,8 +1071,7 @@
       "WARNING": "警告",
       "INFO": "提示"
     },
-    "progressUnknown": "处理中 · 已处理 {processed} 行（总量待定）",
-    "channelPolling": "（任务进度轮询中）"
+    "progressUnknown": "处理中 · 已扫描 {processed} 行（总量待定）"
   },
   "api": {
     "error": {
@@ -1277,11 +1276,6 @@
         "retry": "重试读取",
         "files": "导出文件清单：{reason}",
         "jobs": "作业清单：{reason}"
-      },
-      "staleResults": {
-        "text": "下面显示的是第 {batch} 次导出的结果（旧结果，共 {count} 个文件）；第 {jobBatch} 次导出作业（#{jobId}，{status}）完成并载入新文件后才会替换。在此之前下载 / 保存拿到的是这一批旧文件。",
-        "unknownStatus": "未知",
-        "tabSuffix": " · 第 {batch} 次（旧结果）"
       },
       "msg": {
         "defsLoadFailed": "配置定义未能加载，当前选择和筛选条件已保留。请重试。",

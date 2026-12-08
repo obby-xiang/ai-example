@@ -121,7 +121,6 @@
           v-if="jobsKnown || checkJob"
           :job="checkJob"
           :issues="checkIssues"
-          :channel="checkChannel"
           :error-message="errorMessageOf(checkJob, checkIssues)"
           :read-only="isReadOnly"
           @cancel="cancelJob(checkJob)"
@@ -158,7 +157,6 @@
           v-if="jobsKnown || importJob"
           :job="importJob"
           :issues="importIssues"
-          :channel="importChannel"
           :error-message="errorMessageOf(importJob, importIssues)"
           :read-only="isReadOnly"
           @cancel="cancelJob(importJob)"
@@ -258,7 +256,6 @@
           v-if="jobsKnown || publishJob"
           :job="publishJob"
           :issues="publishIssues"
-          :channel="publishChannel"
           :error-message="errorMessageOf(publishJob, publishIssues)"
           :read-only="isReadOnly"
           @cancel="cancelJob(publishJob)"
@@ -296,7 +293,7 @@ import {useWorkspaceStore} from '@/stores/workspace'
 import {buildTemplateWorkbookJson, downloadBlob, excelIssueText, xlsxFileName, type ExcelRowIssue} from '@/utils/excel'
 import {toTaskIdText} from '@/utils/task-id'
 import type {SheetAdapter} from '@/utils/sheet-tools'
-import {watchJob, type JobChannelState} from '@/utils/job-watch'
+import {watchJob} from '@/utils/job-watch'
 import {userFacingErrorText} from '@/utils/ui-error'
 import {logCaughtError} from '@/utils/log-caught-error'
 import {confirmIrreversible, confirmPublishByMode} from '@/utils/confirm-irreversible'
@@ -372,9 +369,6 @@ const publishJob = ref<Job | null>(null)
 const checkIssues = ref<ValidationIssue[]>([])
 const importIssues = ref<ValidationIssue[]>([])
 const publishIssues = ref<ValidationIssue[]>([])
-const checkChannel = ref<JobChannelState | null>(null)
-const importChannel = ref<JobChannelState | null>(null)
-const publishChannel = ref<JobChannelState | null>(null)
 const publishConflict = ref<PublishConflictAsync | null>(null)
 /**
  * 作业清单状态：只有**当前代次**的 `listJobs` 成功才是 `known`；默认与换任务后都是 `loading`，
@@ -906,9 +900,6 @@ function resetTaskScopedState(): void {
   checkIssues.value = []
   importIssues.value = []
   publishIssues.value = []
-  checkChannel.value = null
-  importChannel.value = null
-  publishChannel.value = null
   publishConflict.value = null
   staging.value = []
   stagingOpen.value = []
@@ -2122,12 +2113,6 @@ function beginWatchJob(
       }
       setJob(kind, job)
     },
-    onChannel: (state) => {
-      if (generation !== taskGeneration) {
-        return
-      }
-      setChannel(kind, state)
-    },
     onFinal: async (job) => {
       if (generation !== taskGeneration) {
         return
@@ -2225,16 +2210,6 @@ function setJob(kind: 'check' | 'import' | 'publish', job: Job): void {
     importJob.value = job
   } else {
     publishJob.value = job
-  }
-}
-
-function setChannel(kind: 'check' | 'import' | 'publish', state: JobChannelState): void {
-  if (kind === 'check') {
-    checkChannel.value = state
-  } else if (kind === 'import') {
-    importChannel.value = state
-  } else {
-    publishChannel.value = state
   }
 }
 

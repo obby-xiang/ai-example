@@ -74,15 +74,10 @@
       <JobProgress
           :job="exportJob"
           :issues="currentIssues"
-          :channel="channelState"
           :error-message="jobErrorMessage"
           :read-only="isReadOnly"
           @cancel="cancelJob"
       />
-
-      <el-alert v-if="resultsStale" type="warning" :closable="false" show-icon class="my-3">
-        <div class="text-[13px]">{{ staleResultsText }}</div>
-      </el-alert>
 
       <template v-if="exportResults.length">
         <el-alert
@@ -179,7 +174,7 @@ import {formatUiReceipt} from '@/utils/ui-receipt'
 import {useAiStore} from '@/stores/ai'
 import {stepLabel} from '@/utils/format'
 import {definitionCodesProblem, normalizeDefinitionCodes} from '@/utils/definition-codes'
-import {watchJob, type JobChannelState} from '@/utils/job-watch'
+import {watchJob} from '@/utils/job-watch'
 import {userFacingErrorText} from '@/utils/ui-error'
 import {logCaughtError} from '@/utils/log-caught-error'
 import {confirmIrreversible} from '@/utils/confirm-irreversible'
@@ -312,7 +307,6 @@ function releaseDownloadSlot(slot: DownloadSlot): void {
 
 const exportJob = ref<Job | null>(null)
 const currentIssues = ref<ValidationIssue[]>([])
-const channelState = ref<JobChannelState | null>(null)
 const exportResults = ref<ExportResultItem[]>([])
 const checkedDefs = ref<string[]>([])
 const activeTab = ref('')
@@ -320,9 +314,9 @@ const activeTab = ref('')
 /**
  * 导出批次（代次）与"当前展示的是哪一批"。
  *
- * 重导出**不再**在建作业成功时清空结果面（那会让用户在作业跑完前既看不到旧结果、也不知道
- * 下载到的是哪一批文件）：旧结果继续展示，只把 `jobBatch` 推进；`jobBatch > resultsBatch`
- * 即"下面是旧结果"，模板据此标明代次，等新作业完成、`refreshResults` 重新铺开文件后追平。
+ * 重导出不在建作业成功时清空结果面（作业跑完前旧文件仍可下载/回读）：旧结果继续展示，
+ * 只把 `jobBatch` 推进；等新作业完成、`refreshResults` 重新铺开文件后由 `resultsBatch` 追平。
+ * 两个批次号只服务文件替换与下载/回读的批次绑定，不再驱动任何旧结果提示。
  */
 const jobBatch = ref(1)
 const resultsBatch = ref(1)
@@ -381,18 +375,6 @@ let gridDirtyBy: 'user' | 'ai' = 'user'
 
 const jobRunning = computed(() => exportJob.value !== null && ['PENDING', 'RUNNING'].includes(exportJob.value.status))
 
-/** 下面展示的结果是否属于**上一批**（新作业已启动但还没成功换掉文件）。 */
-const resultsStale = computed(() => resultsBatch.value < jobBatch.value)
-/** 旧结果横幅（含代次与作业状态；切语言即重算）。 */
-const staleResultsText = computed(() =>
-    t('views.export.staleResults.text', {
-      batch: resultsBatch.value,
-      count: exportResults.value.length,
-      jobBatch: jobBatch.value,
-      jobId: exportJob.value?.id ?? '—',
-      status: exportJob.value?.status ?? t('views.export.staleResults.unknownStatus')
-    })
-)
 /** 清单读取失败的可见原因（文件清单优先，两处都失败则并列）。 */
 const listsLoadError = computed(() => {
   const parts: string[] = []
@@ -934,13 +916,10 @@ function fieldsUnavailableUiReason(code: string): string | null {
 }
 
 /**
- * 结果标签文案：旧批次（新作业已启动、还没换文件）在标签上点明代次，避免把上一批文件当成本次结果。
+ * 结果标签文案：配置名 + 文件行数（rowCount 是导出命中行，不是作业扫描进度）。
  */
 function tabLabel(item: ExportResultItem): string {
-  const base = t('views.export.optionLabel', {name: defName(item.defCode), rows: item.rowCount})
-  return resultsStale.value
-      ? `${base}${t('views.export.staleResults.tabSuffix', {batch: resultsBatch.value})}`
-      : base
+  return t('views.export.optionLabel', {name: defName(item.defCode), rows: item.rowCount})
 }
 
 function setGridRef(code: string, el: unknown): void {
@@ -1326,14 +1305,13 @@ async function canAttachJob(job: Job, generation: number = taskGeneration): Prom
     return false
   }
   if (job.status === 'PENDING' || job.status === 'RUNNING') {
-    // 恢复的是**在途**作业：服务端此刻仍是上一批文件（作业在终态才写文件）⇒ 推进批次号，
-    // 让 `resultsStale` 成立。否则刷新/重进页面后，旧文件会被当成"本次结果"展示与下载。
+    // 恢复的是**在途**作业：服务端此刻仍是上一批文件（作业在终态才写文件）⇒ 推进作业批次号，
+    // 让在途作业代次与已展示结果批次分离（下载/回读仍按 resultsBatch 判作废）。
     jobBatch.value = Math.max(jobBatch.value, resultsBatch.value + 1)
     beginWatchJob(jobId, generation)
   } else {
     stopWatchJob?.()
     stopWatchJob = null
-    channelState.value = null
   }
   return true
 }
@@ -1365,8 +1343,8 @@ async function canLoadExistingResults(): Promise<boolean> {
           rowCount: file.rowCount ?? 0
         }))
     filesLoadError.value = null
-    // 作业在途时服务端仍是**上一批**文件（导出作业在终态才写文件）：此时读到的是旧批次，
-    // 不能把旧结果贴上"本批"的标签（否则"重导出前保留旧结果 + 标明代次"就名存实亡）。
+    // 作业在途时服务端仍是**上一批**文件（导出作业在终态才写文件）：本批结果号不得前移，
+    // 否则下载/回读会把上一批文件当成在途作业的新批次。
     resultsBatch.value = jobRunning.value ? Math.max(1, jobBatch.value - 1) : jobBatch.value
     if (!isEmpty(exportResults.value) && !activeTab.value) {
       activeTab.value = head(exportResults.value)?.defCode ?? ''
@@ -1469,7 +1447,6 @@ function stopJobWatchForTaskSwitch(): void {
   stopWatchJob = null
   exportJob.value = null
   currentIssues.value = []
-  channelState.value = null
 }
 
 /**
@@ -1823,12 +1800,6 @@ function beginWatchJob(rawJobId: number | string, generation: number = taskGener
         return
       }
       exportJob.value = job
-    },
-    onChannel: (state) => {
-      if (generation !== taskGeneration || exportJob.value?.id !== jobId) {
-        return
-      }
-      channelState.value = state
     },
     onFinal: async (job) => {
       if (generation !== taskGeneration || exportJob.value?.id !== jobId) {
