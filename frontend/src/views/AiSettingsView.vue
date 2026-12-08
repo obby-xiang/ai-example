@@ -19,7 +19,7 @@ import { useCopy } from '@/composables/useCopy'
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { head } from 'lodash'
+import { head, isFinite } from 'lodash'
 import { aiApi } from '@/api/ai'
 import type { AiHealth } from '@/types/ai'
 import { aiConfigApi, type AiDefaults, type AiModelRow, type AiProbeResult, type AiProviderView } from '@/api/aiConfig'
@@ -721,7 +721,7 @@ function parseNumberField(raw: string): NumberFieldResult {
     return {kind: 'empty'}
   }
   const parsed = Number(trimmed)
-  return Number.isFinite(parsed) ? {kind: 'valid', value: parsed} : {kind: 'invalid'}
+  return isFinite(parsed) ? {kind: 'valid', value: parsed} : {kind: 'invalid'}
 }
 
 async function addManualModel(): Promise<void> {

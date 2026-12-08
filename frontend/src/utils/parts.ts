@@ -10,7 +10,7 @@
  *
  * 本文件**不依赖 store**（纯函数：入参 message 就地改写、返回 void），便于仓内 vitest 直测。
  */
-import { isNil, uniq } from 'lodash'
+import { isFinite, isNil, isObjectLike, uniq } from 'lodash'
 import { toTaskIdText } from '@/utils/task-id'
 import { toSafeEpochMs } from '@/utils/safe-time'
 import {
@@ -157,7 +157,7 @@ export function reasoningElapsedMs(part: ReasoningPart, nowMs: number): number |
   const lastFrameAt = toSafeEpochMs(part.lastFrameAt)
   const confirmed = lastFrameAt !== null ? Math.max(0, lastFrameAt - startedAt) : 0
   if (part.streaming) {
-    if (typeof part.lastFrameLocalAt === 'number' && Number.isFinite(part.lastFrameLocalAt)) {
+    if (typeof part.lastFrameLocalAt === 'number' && isFinite(part.lastFrameLocalAt)) {
       return confirmed + Math.max(0, nowMs - part.lastFrameLocalAt)
     }
     return confirmed
@@ -770,7 +770,7 @@ export function submittedValuesFromResult(name: string, result: string | null | 
       logCaughtError(error, 'utils/parts.ts:771')
     return null
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+  if (!isObjectLike(parsed) || Array.isArray(parsed)) {
     return null
   }
   return parsed as Record<string, unknown>

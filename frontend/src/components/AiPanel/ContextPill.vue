@@ -25,6 +25,7 @@
  * - 与发送钮的间距 = 父容器 `gap-[6px]` + 本组件 `mr-[18px]` = 24px（父容器不归本组件改）。
  */
 import { computed } from 'vue'
+import { isFinite } from 'lodash'
 import { useI18n } from 'vue-i18n'
 import { useAiStore } from '@/stores/ai'
 import { contextTier, formatPercent, formatTokens, tierClass } from '@/utils/context-usage'
@@ -41,7 +42,7 @@ const tier = computed(() => contextTier(ai.contextUsage?.percent ?? null))
  */
 const value = computed<number | null>(() => {
   const percent = ai.contextUsage?.percent
-  if (percent === null || percent === undefined || !Number.isFinite(percent)) {
+  if (percent === null || percent === undefined || !isFinite(percent)) {
     return null
   }
   return Math.min(100, Math.max(0, percent))

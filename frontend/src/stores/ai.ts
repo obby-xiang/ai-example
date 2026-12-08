@@ -14,7 +14,8 @@
 
 import {defineStore, getActivePinia} from 'pinia'
 import {markRaw, watch} from 'vue'
-import {head, isEmpty, last, uniq} from 'lodash'
+import {findLast, head, isEmpty, isFinite, isNil, isObjectLike, last, uniq} from 'lodash'
+import {isBlankText} from '@/utils/blocks'
 import {ApiError, FRONTEND_ERROR_CODES} from '@/api/http'
 import {aiApi, type AiHistoryPage} from '@/api/ai'
 import {
@@ -1336,7 +1337,7 @@ function isCancelledTerminalError(frame: unknown): boolean {
  * 面板只渲染收窄后的数据（模型/后端返回畸形数据不该让下拉崩掉）。
  */
 function normalizeTenantEntry(raw: unknown): TenantUsersEntry | null {
-    if (!raw || typeof raw !== 'object') {
+    if (!isObjectLike(raw)) {
         return null
     }
     const candidate = raw as { tenantId?: unknown; tenantName?: unknown; users?: unknown }
@@ -1346,7 +1347,7 @@ function normalizeTenantEntry(raw: unknown): TenantUsersEntry | null {
     }
     const users = candidate.users
         .map((item) => {
-            if (!item || typeof item !== 'object') {
+            if (!isObjectLike(item)) {
                 return null
             }
             const user = item as { userId?: unknown; displayName?: unknown; userName?: unknown }
@@ -2156,8 +2157,8 @@ function readMirror(sessionId: string): AiSessionMirror | null {
     }
     const key = mirrorStorageKey(sessionId, identity)
     try {
-        const raw = sessionStorage.getItem(key)
-        if (!raw) {
+        const raw = sessionStorage.getItem(key) ?? ''
+        if (isEmpty(raw)) {
             return null
         }
         return JSON.parse(raw) as AiSessionMirror
@@ -2314,7 +2315,7 @@ const START_JOB_SYNC: Readonly<Record<string, string>> = {
  * @returns `{ reason }`（`reason === null` = 页面没给原因）；`null` = 成功
  */
 function startJobSyncFailure(outcome: unknown): { reason: string | null } | null {
-    if (outcome === null || typeof outcome !== 'object' || !('ok' in outcome)) {
+    if (!isObjectLike(outcome) || !('ok' in (outcome as object))) {
         return null
     }
     const structured = outcome as { ok: unknown; reason?: unknown }
@@ -2591,7 +2592,7 @@ function isExpiredLocalRecord(
     try {
         const parsed = JSON.parse(raw) as Record<string, unknown>
         const stamp = parsed[field]
-        return typeof stamp === 'number' && Number.isFinite(stamp) && now - stamp > ttlMs
+        return typeof stamp === 'number' && isFinite(stamp) && now - stamp > ttlMs
     } catch (error) {
         logCaughtError(error, 'stores/ai.ts:local-record-expiry')
         return false
@@ -3119,7 +3120,7 @@ function assistantMessageId(runId: string): string {
 }
 
 function hasMessageTimestamp(message: ChatMessage): boolean {
-    return message.timestamp !== undefined && message.timestamp !== null && message.timestamp !== ''
+    return !isNil(message.timestamp) && message.timestamp !== ''
 }
 
 function messageTimestampMs(message: ChatMessage): number | null {
@@ -3311,7 +3312,7 @@ function stripReasoningLocalAnchors(parts: MessagePart[]): MessagePart[] {
  * 因此计入真实已用时长，且不落任何新持久化字段。已有的运行时锚（同一次页面会话）不覆盖。
  */
 function seedReasoningLocalAnchors(messages: ChatMessage[], savedAtMs: unknown): void {
-    if (typeof savedAtMs !== 'number' || !Number.isFinite(savedAtMs)) {
+    if (typeof savedAtMs !== 'number' || !isFinite(savedAtMs)) {
         return
     }
     for (const message of messages) {
@@ -3714,8 +3715,8 @@ function hasOutcomeMarkers(message: ChatMessage): boolean {
 }
 
 function isSameUserRound(historical: ChatMessage[], mirrorMessages: ChatMessage[]): boolean {
-    const mirrorUser = [...mirrorMessages].reverse().find((item) => item.role === 'user')
-    const historyUser = [...historical].reverse().find((item) => item.role === 'user')
+    const mirrorUser = findLast(mirrorMessages, (item) => item.role === 'user')
+    const historyUser = findLast(historical, (item) => item.role === 'user')
     return mirrorUser !== undefined && historyUser !== undefined
         && normalizeUserText(messageText(mirrorUser)) === normalizeUserText(messageText(historyUser))
 }
@@ -4195,7 +4196,7 @@ function historyTruncationFields(
     source: unknown,
     options: { includeTruncated?: boolean } = {}
 ): Partial<MessageTruncationFields> {
-    if (source === null || typeof source !== 'object') {
+    if (!isObjectLike(source)) {
         return {}
     }
     const value = source as {
@@ -4744,13 +4745,13 @@ function sameCodeSet(left: readonly string[], right: ReadonlySet<string>): boole
  * 绝不再发一次选择保存。
  */
 function authoritativeTaskFromAck(ack: unknown, forTask: string): Task | null {
-    if (ack === null || typeof ack !== 'object') {
+    if (!isObjectLike(ack)) {
         return null
     }
     const record = ack as Record<string, unknown>
     for (const key of ['task', 'savedTask', 'taskDetail']) {
         const candidate = record[key]
-        if (candidate === null || typeof candidate !== 'object') {
+        if (!isObjectLike(candidate)) {
             continue
         }
         const task = candidate as {id?: unknown; items?: unknown}
@@ -5592,7 +5593,7 @@ export const useAiStore = defineStore('ai', {
                         return
                     }
                     const record = payload as { event?: unknown; handled?: unknown; message?: unknown } | null
-                    if (!record || typeof record.event !== 'string') {
+                    if (record === null || !isObjectLike(record) || typeof record.event !== 'string') {
                         return
                     }
                     // 无噪声成功：这类动作的成功不写回执位（见 SILENT_SUCCESS_UI_EVENTS）。
@@ -5890,7 +5891,7 @@ export const useAiStore = defineStore('ai', {
                 if (mirrorInFlight) {
                     // 写镜像时该轮还在途：末条助手消息保持"流式未收尾"，供静默续收就地续写
                     // （否则 G2 找不到宿主，只能新起一条气泡）
-                    const host = [...this.messages].reverse().find((item) => item.role === 'assistant')
+                    const host = findLast(this.messages, (item) => item.role === 'assistant')
                     if (host) {
                         host.done = false
                         host.streaming = true
@@ -6102,15 +6103,15 @@ export const useAiStore = defineStore('ai', {
                 this.followupReady = false
                 return
             }
-            const tail = [...this.messages].reverse().find((item) => item.role !== 'system')
+            const tail = findLast(this.messages, (item) => item.role !== 'system')
             if (!tail || tail.role !== 'assistant') {
                 // 末条不是助手（本轮还没答复 / 只有提问）⇒ 没有可承接的完成轮
                 this.followupReady = false
                 return
             }
-            const mirrorTail = [...mirrorMessages].reverse().find((item) => item.role === 'assistant') ?? null
-            const mirrorUser = [...mirrorMessages].reverse().find((item) => item.role === 'user') ?? null
-            const historyUser = [...this.messages].reverse().find((item) => item.role === 'user') ?? null
+            const mirrorTail = findLast(mirrorMessages, (item) => item.role === 'assistant') ?? null
+            const mirrorUser = findLast(mirrorMessages, (item) => item.role === 'user') ?? null
+            const historyUser = findLast(this.messages, (item) => item.role === 'user') ?? null
             const sameRoundWithoutRunId = tail.runId === undefined && mirrorTail?.runId === mirrorLastRunId
                 && mirrorUser !== null && historyUser !== null
                 && normalizeUserText(messageText(mirrorUser)) === normalizeUserText(messageText(historyUser))
@@ -6164,7 +6165,7 @@ export const useAiStore = defineStore('ai', {
             const windowCallIds = new Set<string>()
             for (const item of pairingWindow) {
                 for (const call of item.toolCalls ?? []) {
-                    if (call.id !== null && call.id !== undefined && call.id !== '') {
+                    if (!isNil(call.id) && call.id !== '') {
                         windowCallIds.add(call.id)
                     }
                 }
@@ -6177,7 +6178,7 @@ export const useAiStore = defineStore('ai', {
             const silentSystemRejectIds = new Set<string>()
             for (const item of pairingWindow) {
                 for (const call of item.toolCalls ?? []) {
-                    const state = call.id !== null && call.id !== undefined && call.id !== ''
+                    const state = !isNil(call.id) && call.id !== ''
                         ? item.toolCallStates?.[call.id]
                         : undefined
                     if (call.id && isSystemRejectPhantom(call.name, state?.code)) {
@@ -6192,7 +6193,7 @@ export const useAiStore = defineStore('ai', {
                     }
                     for (const response of item.toolResponses ?? []) {
                         const id = response.id
-                        if (id === null || id === undefined || id === '') {
+                        if (isNil(id) || id === '') {
                             continue
                         }
                         if (silentSystemRejectIds.has(id) || !windowCallIds.has(id)) {
@@ -6239,7 +6240,7 @@ export const useAiStore = defineStore('ai', {
                         typeof call.id === 'string' && call.id !== '' && !silentSystemRejectIds.has(call.id)
                 )
                 const validCallIds = new Set(calls.map((call) => call.id))
-                const blankText = (item.text ?? '').trim() === ''
+                const blankText = isBlankText(item.text)
                 const historyErrorCode = typeof item.errorCode === 'string' ? item.errorCode : ''
                 const historyErrorMessage = typeof item.errorMessage === 'string' ? item.errorMessage : ''
                 const transcriptDegraded = role === 'assistant' && isCompletedTranscriptDegraded(item)
@@ -6274,7 +6275,7 @@ export const useAiStore = defineStore('ai', {
                         : []),
                     ...calls.map((call, toolIndex): ToolPart => {
                         const name = call.name ?? '未知工具'
-                        const state = call.id !== null && call.id !== undefined && call.id !== ''
+                        const state = !isNil(call.id) && call.id !== ''
                             ? item.toolCallStates?.[call.id]
                             : undefined
                         // 治理 P0-1：结局八态 **outcome 优先**（新载荷）—— 有合法 outcome 即用，缺/域外值才
@@ -6287,7 +6288,7 @@ export const useAiStore = defineStore('ai', {
                             : outcomeStatus(state?.outcome) ?? statusDerived
                         const kind = state?.kind
                         let matched: NonNullable<AiHistoryMessage['toolResponses']>[number] | undefined
-                        if (call.id !== null && call.id !== undefined && call.id !== '') {
+                        if (!isNil(call.id) && call.id !== '') {
                             const hit = responseIndex.get(call.id)
                             if (hit) {
                                 responseIndex.delete(call.id) // consume-on-match：命中即从索引摘除
@@ -6467,7 +6468,7 @@ export const useAiStore = defineStore('ai', {
                 // 只带思考正文或失败事实的 assistant 都不是可丢弃的"空白条目"。
                 const blankReasoning = typeof item.reasoningContent !== 'string'
                     || item.reasoningContent.trim().length === 0
-                if (calls.length === 0 && (item.text ?? '').trim().length === 0 && blankReasoning
+                if (calls.length === 0 && isBlankText(item.text) && blankReasoning
                     && message.errorCard == null && message.code == null && message.transcriptDegraded !== true) {
                     continue // 空白条目仅丢弃，不额外断开同 run 合并窗
                 }
@@ -6488,7 +6489,7 @@ export const useAiStore = defineStore('ai', {
          * 未知 run 不补节点（I13）。重复调用/与实时帧重叠由 `insertCompactionEvent` 的 eventId 去重兜住。
          */
         applyHistoryCompactionEvents(events?: AiHistory['events']): void {
-            if (!events || events.length === 0) {
+            if (isNil(events) || isEmpty(events)) {
                 return
             }
             // 先 atMs，同毫秒按 eventId 的数值序号（c2 < c10）；解析失败才回退字符串序
@@ -6692,7 +6693,7 @@ export const useAiStore = defineStore('ai', {
             if (!source || source.role !== 'assistant') {
                 return historical
             }
-            const mirrorUser = [...mirrorMessages].reverse().find((item) => item.role === 'user') ?? null
+            const mirrorUser = findLast(mirrorMessages, (item) => item.role === 'user') ?? null
             const roundRunId = typeof source.runId === 'string' && source.runId !== ''
                 ? source.runId
                 : (mirrorUser?.runId ?? null)
@@ -6968,7 +6969,7 @@ export const useAiStore = defineStore('ai', {
                 }
                 let probe: RecoveryProbe | null = null
                 const preloadedInFlightHost = !current.found || !current.runId
-                    ? [...this.messages].reverse().find((item) => item.role === 'assistant'
+                    ? findLast(this.messages, (item) => item.role === 'assistant'
                     && !item.done
                     && item.runId !== undefined
                     && item.runId !== '') ?? null
@@ -7140,7 +7141,8 @@ export const useAiStore = defineStore('ai', {
                 rememberRecoveryEntries(current.runId, current)
                 const appliedSeq = appliedSeqOfRun(this.runSeq, this.messages, current.runId)
                 // 宿主只认本轮；绝不把新一轮帧写进上一轮已经完成的回答。
-                const sameRunHost = [...this.messages].reverse().find(
+                const sameRunHost = findLast(
+                    this.messages,
                     (item) => item.role === 'assistant' && item.runId === current.runId
                 ) ?? null
                 const inFlightHost = this.findInFlightHost() ?? sameRunHost
@@ -7276,7 +7278,7 @@ export const useAiStore = defineStore('ai', {
             const normalized = cancelled ? 'CANCELLED' : explicitStatus !== '' ? explicitStatus
                 : frame?.type === 'done' ? 'DONE' : 'FAILED'
             const hosts = this.messages.filter((item) => item.role === 'assistant' && item.runId === runId
-                && (hostMessageId === undefined || hostMessageId === null || item.id === hostMessageId))
+                && (isNil(hostMessageId) || item.id === hostMessageId))
             const hasUnconfirmed = unconfirmed || hosts.some((host) => host.unconfirmed === true)
             const hasTranscriptDegraded = transcriptDegraded || hosts.some((host) => host.transcriptDegraded === true)
             const failed = normalized === 'FAILED' || normalized === 'REJECTED' || hasUnconfirmed
@@ -7392,7 +7394,7 @@ export const useAiStore = defineStore('ai', {
                 this.sealLeftoverInFlight()
                 return
             }
-            const unconfirmedHost = [...this.messages].reverse().find((item) => item.role === 'assistant'
+            const unconfirmedHost = findLast(this.messages, (item) => item.role === 'assistant'
                 && item.runId === runId && item.unconfirmed === true)
             if (unconfirmedHost) {
                 this.activeRunId = runId
@@ -7414,7 +7416,8 @@ export const useAiStore = defineStore('ai', {
             if (this.canJoinRunStream(runId) || !this.canDriveRunStream(runId)) {
                 return
             }
-            let host = this.findInFlightHost() ?? [...this.messages].reverse().find(
+            let host = this.findInFlightHost() ?? findLast(
+                this.messages,
                 (item) => item.role === 'assistant' && item.runId === runId
             ) ?? null
             if (!host) {
@@ -7543,7 +7546,8 @@ export const useAiStore = defineStore('ai', {
                 ?? (activeRoundHostId !== null
                     ? this.messages.find((item) => item.id === activeRoundHostId)
                     : undefined)
-                ?? [...this.messages].reverse().find(
+                ?? findLast(
+                    this.messages,
                     (item) => item.role === 'assistant' && !item.done && isSameRun(item)
                 )
             if (!host || host.role !== 'assistant' || host.done) {
@@ -7634,7 +7638,7 @@ export const useAiStore = defineStore('ai', {
             ))
             this.currentError = error
             const host = this.messages.find((item) => item.id === activeRoundHostId)
-                ?? [...this.messages].reverse().find((item) => item.interrupted === true)
+                ?? findLast(this.messages, (item) => item.interrupted === true)
             if (host) {
                 host.interrupted = true
                 host.interruptedReason = reason
@@ -7708,7 +7712,7 @@ export const useAiStore = defineStore('ai', {
             }
             this.markRecoveryGap('archive-window', {fromSeq: signal.fromSeq, toSeq: signal.toSeq})
             const host = this.messages.find((item) => item.id === activeRoundHostId)
-                ?? [...this.messages].reverse().find((item) => item.role === 'assistant')
+                ?? findLast(this.messages, (item) => item.role === 'assistant')
             if (host) {
                 host.recoveryGap = true
                 host.recoveryGapReason = 'archive-window'
@@ -7759,7 +7763,8 @@ export const useAiStore = defineStore('ai', {
                 this.reconcileArchiveRecovery()
                 return
             }
-            const pending = pendingAtStart ?? [...this.messages].reverse().find(
+            const pending = pendingAtStart ?? findLast(
+                this.messages,
                 (item) => item.unconfirmed === true || item.transcriptDegraded === true
             )
             if (pending) {
@@ -7812,7 +7817,7 @@ export const useAiStore = defineStore('ai', {
         },
 
         hasRunDone(sessionId: string, runId: string | null | undefined, afterGeneration: number): boolean {
-            if (runId === null || runId === undefined) {
+            if (isNil(runId)) {
                 return false
             }
             return (historyDoneRequestGenerations.get(historyRunKey(sessionId, runId)) ?? 0) > afterGeneration
@@ -7821,7 +7826,7 @@ export const useAiStore = defineStore('ai', {
         reconcileUnconfirmedTerminal(message: ChatMessage, publish: boolean, afterGeneration: number): boolean {
             const runId = message.runId
             const current = this.messages.find((item) => item.id === message.id)
-                ?? [...this.messages].reverse().find((item) => item.runId === runId)
+                ?? findLast(this.messages, (item) => item.runId === runId)
                 ?? message
             if (!this.hasRunDone(this.sessionId, runId, afterGeneration)) {
                 current.unconfirmed = true
@@ -7847,7 +7852,7 @@ export const useAiStore = defineStore('ai', {
                 }
             }
             current.unconfirmed = false
-            if (runId !== null && runId !== undefined) {
+            if (!isNil(runId)) {
                 clearUnconfirmedHistoryMarkers(this.sessionId, runId)
             }
             this.lastRoundOutcome = 'ok'
@@ -7869,7 +7874,7 @@ export const useAiStore = defineStore('ai', {
 
         reconcilePendingTranscriptDegradedTerminal(followup: TerminalHistoryFollowup, publish: boolean): boolean {
             const message = this.messages.find((item) => item.id === followup.messageId)
-                ?? [...this.messages].reverse().find((item) => item.runId === followup.runId)
+                ?? findLast(this.messages, (item) => item.runId === followup.runId)
             if (!message) {
                 return this.keepTranscriptDegradedRecovery(publish)
             }
@@ -7880,7 +7885,7 @@ export const useAiStore = defineStore('ai', {
         reconcileTranscriptDegradedTerminal(message: ChatMessage, publish: boolean, afterGeneration: number): boolean {
             const runId = message.runId
             const current = this.messages.find((item) => item.id === message.id)
-                ?? [...this.messages].reverse().find((item) => item.runId === runId)
+                ?? findLast(this.messages, (item) => item.runId === runId)
                 ?? message
             if (!this.hasRunDone(this.sessionId, runId, afterGeneration)) {
                 current.transcriptDegraded = true
@@ -7897,7 +7902,7 @@ export const useAiStore = defineStore('ai', {
                 delete item.transcriptDegraded
                 clearTranscriptErrorPresentation(item)
             }
-            if (runId !== null && runId !== undefined) {
+            if (!isNil(runId)) {
                 clearUnconfirmedHistoryMarkers(this.sessionId, runId)
             }
             this.lastRoundOutcome = hasOtherFailurePresentation(current) ? 'error' : 'ok'
@@ -7982,7 +7987,7 @@ export const useAiStore = defineStore('ai', {
                 message = activeHost
             }
             if (!message && runId !== '') {
-                message = [...this.messages].reverse().find((item) =>
+                message = findLast(this.messages, (item) =>
                     (item.unconfirmed === true || item.transcriptDegraded === true) && (item.runId ?? '') === runId)
             }
             if (!message) {
@@ -8082,7 +8087,7 @@ export const useAiStore = defineStore('ai', {
             const targetRunId = followup === undefined ? this.activeRunId ?? '' : followup.runId
             const targetMessageId = followup?.messageId ?? activeRoundHostId ?? ''
             const pendingAtStart = followup === undefined
-                ? [...this.messages].reverse().find((item) => item.unconfirmed === true || item.transcriptDegraded === true)
+                ? findLast(this.messages, (item) => item.unconfirmed === true || item.transcriptDegraded === true)
                 : undefined
             const chain = followup ?? (pendingAtStart
                 ? {
@@ -8203,16 +8208,16 @@ export const useAiStore = defineStore('ai', {
         },
 
         hasRunTerminal(runId: string | null | undefined): boolean {
-            return runId !== null && runId !== undefined && this.historyWindowEntries.some((entry) =>
+            return !isNil(runId) && this.historyWindowEntries.some((entry) =>
                 entry.type.toUpperCase() === 'ASSISTANT' && entry.runId === runId
                 && typeof entry.outcome === 'string' && entry.outcome.trim() !== '' && entry.outcome !== 'UNCONFIRMED'
                 && (!isTranscriptDegraded(entry) || entry.outcome === 'DONE'))
         },
 
         settleInterruptedRecovery(reason: 'interrupted' | 'first-frame'): boolean {
-            const host = [...this.messages].reverse().find((item) => item.interrupted === true)
+            const host = findLast(this.messages, (item) => item.interrupted === true)
             const runId = host?.runId ?? this.activeRunId
-            const attached = runId !== null && runId !== undefined
+            const attached = !isNil(runId)
                 ? this.activeStreamRunId === runId || (this.activeStreamParked && this.activeRunId === runId)
                 : this.activeStreamRunId !== null || this.activeStreamParked
             const terminal = this.hasRunTerminal(runId)
@@ -8270,17 +8275,17 @@ export const useAiStore = defineStore('ai', {
                 this.reconcileArchiveRecovery()
                 return
             }
-            const transcriptDegraded = [...this.messages].reverse().find((item) => item.transcriptDegraded === true)
+            const transcriptDegraded = findLast(this.messages, (item) => item.transcriptDegraded === true)
             if (transcriptDegraded) {
                 this.recoverTranscriptDegradedTerminal(transcriptDegraded)
                 return
             }
-            const unconfirmed = [...this.messages].reverse().find((item) => item.unconfirmed === true)
+            const unconfirmed = findLast(this.messages, (item) => item.unconfirmed === true)
             if (unconfirmed) {
                 this.recoverUnconfirmedTerminal(unconfirmed)
                 return
             }
-            const interrupted = [...this.messages].reverse().find((item) => item.interrupted === true)
+            const interrupted = findLast(this.messages, (item) => item.interrupted === true)
             if (interrupted) {
                 this.settleInterruptedRecovery(interrupted.interruptedReason ?? 'interrupted')
             }
@@ -8399,7 +8404,7 @@ export const useAiStore = defineStore('ai', {
         forgetRunStreamDrive(runId?: string): void {
             if (runId === undefined) {
                 completedSnapshotRestores.clear()
-                if (Object.keys(this.streamDrives).length > 0) {
+                if (!isEmpty(this.streamDrives)) {
                     this.streamDrives = {}
                 }
                 return
@@ -8595,7 +8600,7 @@ export const useAiStore = defineStore('ai', {
             let host = this.messages.find((item) => item.parts.some(
                     (part): boolean => part.kind === 'tool' && part.toolCallId === entry.toolCallId
                 ))
-                ?? [...this.messages].reverse().find((item) => item.role === 'assistant')
+                ?? findLast(this.messages, (item) => item.role === 'assistant')
                 ?? null
             if (!host) {
                 host = this.appendAssistantMessage('')
@@ -9027,7 +9032,7 @@ export const useAiStore = defineStore('ai', {
             const host = this.messages.find((item) => item.parts.some(
                 (part): boolean => part.kind === 'tool' && part.toolCallId === toolCallId
             )) ?? (recoveryEntriesByRun.get(runId)?.byToolCallId.has(toolCallId)
-                ? [...this.messages].reverse().find((item) => item.role === 'assistant' && item.runId === runId)
+                ? findLast(this.messages, (item) => item.role === 'assistant' && item.runId === runId)
                 : undefined)
             if (!host) {
                 return
@@ -9056,7 +9061,7 @@ export const useAiStore = defineStore('ai', {
          */
         async send(text: string): Promise<AiSendResult> {
             const content = text.trim()
-            if (!content) {
+            if (isEmpty(content)) {
                 // 空内容依旧静默（面板层已用 trim 拦过，此处只是防御）
                 return {outcome: 'not-sent', userMessageId: null}
             }
@@ -9710,7 +9715,8 @@ export const useAiStore = defineStore('ai', {
             }
             const host = options.hostMessageId
                 ? this.messages.find((item) => item.id === options.hostMessageId)
-                : [...this.messages].reverse().find(
+                : findLast(
+                    this.messages,
                     (item) => item.role === 'assistant' && !item.done
                         && (item.runId === undefined || item.runId === targetRunId)
                 )
@@ -9949,7 +9955,7 @@ export const useAiStore = defineStore('ai', {
             disarmAllGateSync()
             // 批4-D：勾选态与提交态同寿 —— 轮/会话收口时一并清（勾选不得跨轮沿用）
             this.clearGateAcks()
-            if (Object.keys(this.gateSubmissions).length === 0) {
+            if (isEmpty(this.gateSubmissions)) {
                 return
             }
             this.gateSubmissions = {}
@@ -10012,7 +10018,7 @@ export const useAiStore = defineStore('ai', {
 
         /** 撤全部勾选态（会话/轮次收口）。 */
         clearGateAcks(): void {
-            if (Object.keys(this.gateAcks).length === 0) {
+            if (isEmpty(this.gateAcks)) {
                 return
             }
             this.gateAcks = {}
@@ -10321,7 +10327,7 @@ export const useAiStore = defineStore('ai', {
         ): void {
             let host = this.messages.find((item) => item.parts.some(
                 (part): boolean => part.kind === 'tool' && part.toolCallId === entry.toolCallId
-            )) ?? [...this.messages].reverse().find((item) => item.role === 'assistant') ?? null
+            )) ?? findLast(this.messages, (item) => item.role === 'assistant') ?? null
             if (!host) {
                 host = this.appendAssistantMessage('')
             }
@@ -10684,7 +10690,7 @@ export const useAiStore = defineStore('ai', {
                     // 但语义是"缩短可重试"——挂起仍在等待，表单不得被吞成终态失败。
                     const body = error.bodyAs<{ message?: unknown; reasons?: unknown }>()
                     const reasons = body?.reasons
-                    const detail = Array.isArray(reasons) && reasons.length > 0
+                    const detail = Array.isArray(reasons) && !isEmpty(reasons)
                         ? reasons.map((item) => String(item)).join('；')
                         : typeof body?.message === 'string' && body.message !== ''
                             ? body.message
@@ -10696,13 +10702,13 @@ export const useAiStore = defineStore('ai', {
                     // 用户改值后用同一 toolCallId 重发，或改发取消
                     const body = error.bodyAs<{ reasons?: unknown; issues?: unknown; retryable?: unknown }>()
                     const reasons = body?.reasons
-                    const detail = Array.isArray(reasons) && reasons.length > 0
+                    const detail = Array.isArray(reasons) && !isEmpty(reasons)
                         ? reasons.map((item) => String(item)).join('；')
                         : error.message
                     // G-A：结构化错误随拒绝体下发 —— 抽出 {key, code, message} 供表单按字段点亮
                     const issues: FormValueIssue[] = Array.isArray(body?.issues)
                         ? body.issues
-                            .filter((item): item is Record<string, unknown> => !!item && typeof item === 'object')
+                            .filter((item): item is Record<string, unknown> => isObjectLike(item))
                             .map((item) => ({
                                 key: typeof item.key === 'string' ? item.key : '',
                                 code: typeof item.code === 'string' ? item.code : 'FORM_RESULT_REJECTED',
@@ -11965,7 +11971,7 @@ export const useAiStore = defineStore('ai', {
                 // 表单提交窗口内（POST 已发出）：`stop()` 会把提交值写回段，保持"已提交"只读态。
                 if (part.name === GENERATIVE_FORM_TOOL && part.kind2 === 'FRONTEND'
                     && (part.status === 'pending' || part.status === 'running')
-                    && part.submittedValues !== undefined && part.submittedValues !== null) {
+                    && !isNil(part.submittedValues)) {
                     return true
                 }
                 // 已批准的确认门（决策已送达，后端开始执行）：其结果仍属于这一段的真实结局。
@@ -12598,7 +12604,7 @@ export const useAiStore = defineStore('ai', {
                     const submitted = this.gateSubmissions[part.toolCallId] !== undefined
                         || (part.decision === 'approved' && part.status === 'running')
                         || (part.name === GENERATIVE_FORM_TOOL && part.kind2 === 'FRONTEND'
-                            && part.submittedValues !== undefined && part.submittedValues !== null)
+                            && !isNil(part.submittedValues))
                     if (submitted) {
                         if (part.requiresAction) {
                             message.parts.splice(index, 1, {...part, requiresAction: false})
@@ -12641,7 +12647,8 @@ export const useAiStore = defineStore('ai', {
             // 宿主判定只认本轮：刷新的准备中阶段可能一条本轮消息都还没有 —— 此时不能回落到
             // "最后一条助手消息"（那是上一轮已完成的回答，标成已停止会连带排除它的恢复入口）。
             const stoppedRunHost = this.stoppedRunId !== null
-                ? [...this.messages].reverse().find(
+                ? findLast(
+                this.messages,
                 (message) => message.role === 'assistant' && message.runId === this.stoppedRunId
             ) ?? null
                 : null
@@ -13746,7 +13753,7 @@ export const useAiStore = defineStore('ai', {
              */
             const sealedRoundHost = (): ChatMessage | null =>
                 this.messages.find((item) => item.id === activeRoundHostId && item.role === 'assistant')
-                ?? [...this.messages].reverse().find((item) => item.role === 'assistant')
+                ?? findLast(this.messages, (item) => item.role === 'assistant')
                 ?? null
             const foundHost = assistantId ? this.messages.find((item) => item.id === assistantId) : undefined
             const backendOutcomeHost = backendStopOutcome && frame.type === 'tool_result'

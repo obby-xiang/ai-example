@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue'
+import { isEmpty } from 'lodash'
 import { useI18n } from 'vue-i18n'
 import BusinessCardHeader from '@/components/AiPanel/BusinessCardHeader.vue'
 import { UPLOAD_ACCEPT, UPLOAD_MAX_BYTES } from '@/constants/upload'
@@ -65,8 +66,8 @@ const statusTone = computed<HeaderTone>(() => {
 
 const entryLabel = computed(() => props.label ?? t('ai.uploadHandoff.fallbackEntry'))
 const displayFileName = computed(() => {
-  const raw = props.fileName?.trim()
-  if (!raw) {
+  const raw = props.fileName?.trim() ?? ''
+  if (isEmpty(raw)) {
     return ''
   }
   return raw.split(/[\\/]/).pop() ?? ''
@@ -79,13 +80,13 @@ const acceptText = computed(() => {
     : typeof raw === 'string' && raw !== ''
       ? raw.split(',').map((item) => item.trim()).filter((item) => item !== '')
       : UPLOAD_ACCEPT.split(',')
-  const effective = list.length > 0 ? list : UPLOAD_ACCEPT.split(',')
+  const effective = !isEmpty(list) ? list : UPLOAD_ACCEPT.split(',')
   return effective.map((item) => `.${item.replace(/^\./, '')}`).join(' / ')
 })
 const maxSizeText = `${UPLOAD_MAX_BYTES / 1024 / 1024}MB`
 const maxFilesPerSelection = 1
 
-const hasReason = computed(() => Boolean(props.reason?.trim()))
+const hasReason = computed(() => !isEmpty(props.reason?.trim()))
 const isRetry = computed(() => props.status === 'failed' || (props.status === 'waiting' && hasReason.value))
 const chooseDisabled = computed(() => props.disabled === true || props.status === 'unsupported' || props.status === 'missing')
 const showChoose = computed(() => props.interactive && ['waiting', 'failed', 'unsupported', 'missing'].includes(props.status))
@@ -102,7 +103,7 @@ const hint = computed(() => {
   if (props.status === 'failed' || (props.status === 'waiting' && hasReason.value)) {
     return hasReason.value ? props.reason : t('ai.uploadHandoff.hintFailed')
   }
-  if (props.status === 'uploaded' && displayFileName.value === '') {
+  if (props.status === 'uploaded' && isEmpty(displayFileName.value)) {
     return t('ai.uploadHandoff.hintUploaded')
   }
   return null

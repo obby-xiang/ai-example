@@ -11,7 +11,7 @@
  * 本文件**不依赖 store**（纯函数层，循 utils/parts.ts 分层自述）；展开态三态判定在
  * {@link resolveBlockExpanded}，用户触碰记录存 store 的 `expandedBlocks`（D4：会话内内存态）。
  */
-import {last} from 'lodash'
+import {isEmpty, isFinite, isNil, isObjectLike, last} from 'lodash'
 import {GENERATIVE_FORM_TOOL, type MessagePart, type ReasoningPart, type ToolPart, type ToolRunStatus} from '@/types/ai'
 import type {SseExportFilterPending} from '@/types/sse'
 import {DEFINITION_DISPLAY_SNAPSHOT_KEY, parseFormSchema, type FormSpec} from '@/types/form-schema'
@@ -160,7 +160,7 @@ export interface ConflictRow {
 
 /** 空文本判据：undefined / 空串 / 全空白一律为空（`'{}'` 之外的第二类空兜底）。 */
 export function isBlankText(text: string | undefined | null): boolean {
-    return text === undefined || text === null || text.trim() === ''
+    return isNil(text) || text.trim() === ''
 }
 
 /** 敏感键名：口令、密钥、令牌及身份证件号在所有人读字段中统一掩码。 */
@@ -180,9 +180,9 @@ export function readableValue(value: unknown): string {
     }
     if (Array.isArray(value)) {
         const separator = translate('ai.value.listSeparator')
-        return value.length > 0 ? value.map((item) => readableValue(item)).join(separator) : translate('ai.value.empty')
+        return !isEmpty(value) ? value.map((item) => readableValue(item)).join(separator) : translate('ai.value.empty')
     }
-    if (value === null || value === undefined || value === '') {
+    if (isNil(value) || value === '') {
         return translate('ai.value.empty')
     }
     if (typeof value === 'number') {
@@ -209,7 +209,7 @@ function fileBasename(value: string): string {
  * 用于把「条件参数」与普通对象参数分开：后者继续走通用可读化（（复杂值）），不冒充条件。
  */
 export function isConditionShape(value: unknown): boolean {
-    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    if (!isObjectLike(value) || Array.isArray(value)) {
         return false
     }
     const condition = value as FieldQueryCondition
@@ -243,11 +243,11 @@ function parseArgObject(args: string | null | undefined): Record<string, unknown
     }
     try {
         const parsed = JSON.parse(args as string) as unknown
-        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        if (!isObjectLike(parsed) || Array.isArray(parsed)) {
             return null
         }
         const keys = Object.keys(parsed as Record<string, unknown>)
-        return keys.length === 0 ? null : (parsed as Record<string, unknown>)
+        return isEmpty(keys) ? null : (parsed as Record<string, unknown>)
     } catch (error) {
         logCaughtError(error, 'utils/blocks.ts:248')
         return null
@@ -266,7 +266,7 @@ function parseArgObject(args: string | null | undefined): Record<string, unknown
 
 /** 段判据：只对真正的工具段走 WeakMap（普通对象参数不会被误当段）。 */
 function isToolPart(value: unknown): value is ToolPart {
-    return typeof value === 'object' && value !== null && (value as { kind?: unknown }).kind === 'tool'
+    return isObjectLike(value) && (value as { kind?: unknown }).kind === 'tool'
 }
 
 interface ParsedArgsEntry {
@@ -396,7 +396,7 @@ function argValueText(key: string, value: unknown): string {
         if (isConditionShape(value) && isConditionEmpty(value as FieldQueryCondition)) {
             return translate('conditions.none')
         }
-        if (value !== null && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0) {
+        if (isObjectLike(value) && !Array.isArray(value) && isEmpty(value)) {
             return translate('conditions.none')
         }
     }
@@ -452,7 +452,7 @@ function displayableScalar(value: unknown): string | null {
         return value.trim() === '' ? null : value
     }
     if (typeof value === 'number') {
-        return Number.isFinite(value) ? String(value) : null
+        return isFinite(value) ? String(value) : null
     }
     if (typeof value === 'boolean') {
         return String(value)
@@ -479,14 +479,14 @@ function knownConditionOperator(value: unknown): ConditionOperator | null {
  * 畸形元素、未知算子、需要值但没有任何有效标量的子句一律跳过；无任何可展示子句返回 null。
  */
 function safeConditionView(value: unknown): ConditionSummaryView | null {
-    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    if (!isObjectLike(value) || Array.isArray(value)) {
         return null
     }
     const source = value as Record<string, unknown>
     const fields: ConditionSummaryView['fields'] = []
     if (Array.isArray(source['fields'])) {
         for (const rawField of source['fields']) {
-            if (rawField === null || typeof rawField !== 'object' || Array.isArray(rawField)) {
+            if (!isObjectLike(rawField) || Array.isArray(rawField)) {
                 continue
             }
             const field = rawField as Record<string, unknown>
@@ -686,7 +686,7 @@ function submitValueText(field: FormFieldLite, value: unknown): string {
 /** GF 摘要的唯一人读值出口；敏感键与 idcard 格式在卡头、title 和卡体前统一掩码。 */
 export function submitRows(part: ToolPart): FieldRow[] {
     const values = part.submittedValues
-    if (!values || Object.keys(values).length === 0) {
+    if (isNil(values) || isEmpty(values)) {
         return []
     }
     const cached = submitRowsCache.get(part)
@@ -729,7 +729,7 @@ function optionLabel(field: FormFieldLite, value: unknown): string {
         typeof item === 'string' && labels.has(item) ? (labels.get(item) as string) : readableValue(item)
     if (Array.isArray(value)) {
         const separator = translate('ai.value.listSeparator')
-        return value.length > 0 ? value.map(pick).join(separator) : translate('ai.value.empty')
+        return !isEmpty(value) ? value.map(pick).join(separator) : translate('ai.value.empty')
     }
     return pick(value)
 }

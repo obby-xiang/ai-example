@@ -17,6 +17,7 @@ import type { SseFrame } from '@/types/sse'
 const api = vi.hoisted(() => ({
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  tenantUsers: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
   cancel: vi.fn(),
@@ -641,5 +642,72 @@ describe('批次2 · unconfirmed 的显式协议字段', () => {
     const host = assistantHosts(store.messages)[0]
     expect(host?.unconfirmed ?? false).toBe(false)
     expect(store.lastRoundOutcome).toBe('error')
+  })
+})
+
+describe('P10 store 值域（S-1…S-5 / N-S7…N-S9）', () => {
+  function host(id: string, runId: string, overrides: Partial<ChatMessage> = {}): ChatMessage {
+    return {
+      id,
+      role: 'assistant',
+      content: '',
+      parts: [],
+      reasoning: '',
+      toolRuns: [],
+      pendingCall: null,
+      runId,
+      ...overrides
+    } as ChatMessage
+  }
+
+  it('findLast 语义：两条 interrupted 宿主只收口最后一条（原数组顺序不变）', () => {
+    const store = freshStore()
+    store.messages = [
+      host('m1', 'r1', {interrupted: true, interruptedReason: 'interrupted'}),
+      host('m2', 'r2', {interrupted: true, interruptedReason: 'interrupted'})
+    ]
+    store.historyWindowEntries = [{type: 'ASSISTANT', runId: 'r2', outcome: 'DONE'}] as never
+    store.activeStreamRunId = 'r2'
+
+    expect(store.settleInterruptedRecovery('interrupted')).toBe(true)
+    expect(store.messages.map((message) => message.id)).toEqual(['m1', 'm2'])
+    expect(store.messages[0]?.interrupted).toBe(true)
+    expect(store.messages[1]?.interrupted).toBeUndefined()
+  })
+
+  it('nil/空值：run 标识为 nil 不匹配；空 compaction events 不触碰消息', () => {
+    const store = freshStore()
+    store.messages = [host('m1', 'r1')]
+    expect(store.hasRunDone('sess', null, 0)).toBe(false)
+    expect(store.hasRunDone('sess', undefined, 0)).toBe(false)
+    expect(store.hasRunTerminal(null)).toBe(false)
+    expect(store.hasRunTerminal(undefined)).toBe(false)
+
+    store.applyHistoryCompactionEvents(undefined)
+    store.applyHistoryCompactionEvents([])
+    expect(store.messages).toHaveLength(1)
+    expect(store.messages[0]?.id).toBe('m1')
+  })
+
+  it('租户目录收窄（N-S1）：非对象/缺 users/非法 id 丢弃，合法行与用户保留', async () => {
+    const store = freshStore()
+    api.tenantUsers.mockResolvedValue([
+      null,
+      'x',
+      {tenantId: 0, users: [{userId: 1}]},
+      {tenantId: 7, users: 'bad'},
+      {
+        tenantId: 7,
+        tenantName: '甲',
+        users: [{userId: 71, displayName: '甲'}, {userId: 0}, {userId: 72}]
+      }
+    ])
+    await store.loadTenantDirectory()
+    expect(store.tenantDirectory).toEqual([{
+      tenantId: '7',
+      tenantName: '甲',
+      users: [{userId: '71', displayName: '甲'}, {userId: '72', displayName: '72'}]
+    }])
+    expect(store.directoryStatus).toBe('ready')
   })
 })

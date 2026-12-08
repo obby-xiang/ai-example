@@ -49,7 +49,7 @@
  * （**异步挂起类**不再迟到 / 丢失；**同步阻塞主线程类**的边界见 `runWithBudget` 的说明）。
  */
 
-import {isFinite, isNumber} from 'lodash'
+import {isFinite, isNil, isNumber, isObjectLike} from 'lodash'
 import {HTTP_TIMEOUT_MS} from '@/utils/time-constants'
 import {toSafeEpochMs} from '@/utils/safe-time'
 import {
@@ -202,7 +202,7 @@ type CoercedArg = { ok: true; value: unknown } | { ok: false; reason: string }
 function coerceArgValue(spec: FrontendToolDescriptor['args'][number], value: unknown): CoercedArg {
     if (spec.type === 'number') {
         const num = typeof value === 'number' ? value : Number(value)
-        return Number.isFinite(num)
+        return isFinite(num)
             ? {ok: true, value: num}
             : {ok: false, reason: `参数 ${spec.name} 应为数字，实际为 ${String(value)}`}
     }
@@ -210,12 +210,12 @@ function coerceArgValue(spec: FrontendToolDescriptor['args'][number], value: unk
         return {ok: true, value: String(value)}
     }
     if (spec.type === 'object') {
-        return value && typeof value === 'object' && !Array.isArray(value)
+        return isObjectLike(value) && !Array.isArray(value)
             ? {ok: true, value}
             : {ok: false, reason: `参数 ${spec.name} 应为对象，实际为 ${String(value)}`}
     }
     if (spec.type === 'object[]') {
-        return Array.isArray(value) && value.every((item) => item && typeof item === 'object' && !Array.isArray(item))
+        return Array.isArray(value) && value.every((item) => isObjectLike(item) && !Array.isArray(item))
             ? {ok: true, value}
             : {ok: false, reason: `参数 ${spec.name} 应为对象数组`}
     }
@@ -242,7 +242,7 @@ function validateArgs(
     const coerced: Record<string, unknown> = {...args}
     for (const spec of descriptor.args) {
         const value = args[spec.name]
-        if (value === undefined || value === null || value === '') {
+        if (isNil(value) || value === '') {
             if (spec.required) {
                 return {ok: false, reason: `缺少必填参数 ${spec.name}（${spec.description}）`}
             }
@@ -266,7 +266,7 @@ export function parseToolArgs(raw: string | undefined | null): Readonly<Record<s
     }
     try {
         const parsed: unknown = JSON.parse(raw)
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        if (isObjectLike(parsed) && !Array.isArray(parsed)) {
             return parsed as Record<string, unknown>
         }
         return EMPTY_TOOL_ARGS
@@ -343,12 +343,12 @@ export function deriveFrontendToolBudgetMs(
     if (absoluteMs !== null) {
         return absoluteMs
     }
-    const serverBudgetMs = typeof timeoutSeconds === 'number' && Number.isFinite(timeoutSeconds) && timeoutSeconds > 0
+    const serverBudgetMs = typeof timeoutSeconds === 'number' && isFinite(timeoutSeconds) && timeoutSeconds > 0
         ? timeoutSeconds * 1000
         : null
     // 溢出防线：`timeoutSeconds` 有限但 ×1000 溢出为 Infinity（如 1e307）时同样判非法 ——
     // 否则预算 = Infinity，`setTimeout(Infinity)` 被引擎钳到 ~1ms，等于**瞬间判超时（假超时）**。
-    if (serverBudgetMs === null || !Number.isFinite(serverBudgetMs)) {
+    if (serverBudgetMs === null || !isFinite(serverBudgetMs)) {
         return FRONTEND_TOOL_TIMEOUT_BUDGET_MS
     }
     const usableMs = serverBudgetMs - FRONTEND_TOOL_RESULT_HEADROOM_MS
@@ -389,11 +389,11 @@ const TIMER_MAX_DELAY_MS = 2_147_483_647
 
 function absoluteFrontendToolBudgetMs(expiresAt: number | string | null | undefined, nowMs: number): number | null {
     const expiresAtMs = toSafeEpochMs(expiresAt)
-    if (expiresAtMs === null || expiresAtMs <= 0 || !Number.isFinite(nowMs)) {
+    if (expiresAtMs === null || expiresAtMs <= 0 || !isFinite(nowMs)) {
         return null
     }
     const remainingMs = expiresAtMs - nowMs
-    if (!Number.isFinite(remainingMs)) {
+    if (!isFinite(remainingMs)) {
         return null
     }
     return Math.min(Math.max(0, remainingMs - FRONTEND_TOOL_RESULT_HEADROOM_MS), TIMER_MAX_DELAY_MS)
@@ -405,7 +405,7 @@ function normalizeBudgetMs(value: number | undefined, expiresAt: number | string
     if (absoluteMs !== null) {
         return absoluteMs
     }
-    const requestedMs = typeof value === 'number' && Number.isFinite(value) && value > 0
+    const requestedMs = typeof value === 'number' && isFinite(value) && value > 0
         ? value
         : FRONTEND_TOOL_TIMEOUT_BUDGET_MS
     return Math.min(requestedMs, TIMER_MAX_DELAY_MS)
@@ -1243,7 +1243,7 @@ function resolveNavigateIntent(args: Record<string, unknown>): { page: Workspace
         return null
     }
     const rawTaskId = args.taskId
-    const hasTaskId = rawTaskId !== undefined && rawTaskId !== null && rawTaskId !== ''
+    const hasTaskId = !isNil(rawTaskId) && rawTaskId !== ''
     const taskId = toTaskIdText(rawTaskId)
     if (hasTaskId && taskId === null) {
         return null
@@ -1581,7 +1581,7 @@ function interpretHandlerOutcome(
     if (typeof outcome === 'string') {
         return {result: outcome, outcome: 'ok'}
     }
-    if (outcome !== null && typeof outcome === 'object' && 'ok' in outcome) {
+    if (isObjectLike(outcome) && 'ok' in (outcome as object)) {
         const structured = outcome as { ok: unknown; reason?: unknown; result?: unknown }
         if (structured.ok === true) {
             const result = typeof structured.result === 'string' ? structured.result : `${label}已执行`

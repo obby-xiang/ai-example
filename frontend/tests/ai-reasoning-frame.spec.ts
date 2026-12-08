@@ -22,7 +22,7 @@ import type { ChatMessage, MessagePart } from '@/types/ai'
 import { useAiStore } from '@/stores/ai'
 import ReasoningHeader from '@/components/AiPanel/ReasoningHeader.vue'
 import { installIdentityFixture } from './ai-identity-fixture'
-import { toSseFrame } from '@/types/sse'
+import { maxSeq, toSseFrame } from '@/types/sse'
 
 const api = vi.hoisted(() => ({
   health: vi.fn(),
@@ -977,5 +977,20 @@ describe('批次6A 思考段计时：ReasoningHeader 局部秒表', () => {
       expect(wrapper.find('[data-testid="reasoning-timer-timer"]').exists()).toBe(false)
       wrapper.unmount()
     })
+  })
+})
+
+describe('P10 帧判形与 maxSeq 值域（T-1/T-2）', () => {
+  it('非对象/未知 type 拒绝；nil 组合取另一侧；大整数按十进制精确比较', () => {
+    expect(toSseFrame(null)).toBeNull()
+    expect(toSseFrame('x')).toBeNull()
+    expect(toSseFrame([])).toBeNull()
+    expect(toSseFrame({type: 'unknown'})).toBeNull()
+    expect(toSseFrame({type: 'done'})).toEqual({type: 'done'})
+
+    expect(maxSeq(null, '7')).toBe('7')
+    expect(maxSeq('5', undefined)).toBe('5')
+    expect(maxSeq('10', '9')).toBe('10')
+    expect(maxSeq('9007199254740993', '9007199254740992')).toBe('9007199254740993')
   })
 })

@@ -72,6 +72,24 @@ describe('POST /api/ai/session · 单字段字符串会话号', () => {
     await expect(aiApi.createSession()).rejects.toThrow(/sessionId/)
   })
 
+  it('P10 信封判形：success 为 boolean 才拆包，裸对象与非 boolean 原样读取', async () => {
+    sessionBody = { success: true, data: { sessionId: AUTHORITATIVE } }
+    await expect(aiApi.createSession()).resolves.toBe(AUTHORITATIVE)
+
+    sessionBody = { sessionId: AUTHORITATIVE }
+    await expect(aiApi.createSession()).resolves.toBe(AUTHORITATIVE)
+
+    // 非 boolean 的 success 不构成信封：不拆 data，按裸对象读取顶层 sessionId。
+    sessionBody = { success: 'yes', data: { sessionId: '999' }, sessionId: AUTHORITATIVE }
+    await expect(aiApi.createSession()).resolves.toBe(AUTHORITATIVE)
+
+    // 标量 / null 体保持原样透传 ⇒ 缺 sessionId 时仍显式失败。
+    sessionBody = 'x'
+    await expect(aiApi.createSession()).rejects.toThrow(/sessionId/)
+    sessionBody = null
+    await expect(aiApi.createSession()).rejects.toThrow(/sessionId/)
+  })
+
   it('store 原样落字符串：ensureSession 不做 Number 往返', async () => {
     const store = useAiStore()
     await store.loadTenantDirectory()

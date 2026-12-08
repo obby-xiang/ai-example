@@ -6,6 +6,7 @@
  */
 
 import type {AxiosRequestConfig} from 'axios'
+import {isObjectLike} from 'lodash'
 import {ApiError, del, get, post} from './http'
 import {reattach, streamChat} from './sse'
 import {logCaughtError} from '@/utils/log-caught-error'
@@ -185,7 +186,7 @@ export function history(
 
 /** 信封拆包：业务端点 `{success,data}` 取 `data`；AI 域的裸对象原样返回（与 http.ts 拦截器同口径）。 */
 function unwrapApiData(body: unknown): unknown {
-    if (body && typeof body === 'object' && typeof (body as { success?: unknown }).success === 'boolean') {
+    if (isObjectLike(body) && typeof (body as { success?: unknown }).success === 'boolean') {
         return (body as { data?: unknown }).data
     }
     return body

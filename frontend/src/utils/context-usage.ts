@@ -1,3 +1,5 @@
+import { isFinite } from 'lodash'
+
 /**
  * 上下文占用的展示口径（上下文统计与压缩专项批①；设计稿 §3.4(c)）。
  *
@@ -28,7 +30,7 @@ export type ContextTier = 'none' | 'safe' | 'warn' | 'high' | 'danger'
 
 /** token 数的缩写（见文件头"数字纪律"）。 */
 export function formatTokens(tokens: number): string {
-  const value = Number.isFinite(tokens) ? Math.max(0, Math.trunc(tokens)) : 0
+  const value = isFinite(tokens) ? Math.max(0, Math.trunc(tokens)) : 0
   if (value < 1000) {
     return String(value)
   }
@@ -43,7 +45,7 @@ export function formatTokens(tokens: number): string {
  * @param percent 服务端给的百分比；null = 上限未知/未测 ⇒ `none`（不换色、不显示百分比）
  */
 export function contextTier(percent: number | null): ContextTier {
-  if (percent === null || !Number.isFinite(percent)) {
+  if (percent === null || !isFinite(percent)) {
     return 'none'
   }
   if (percent >= CONTEXT_TIER_DANGER) {
@@ -76,7 +78,7 @@ export function tierClass(tier: ContextTier): string {
 
 /** 百分比展示：整数不带小数（66%），非整数保留一位（65.8%）。 */
 export function formatPercent(percent: number): string {
-  if (!Number.isFinite(percent)) {
+  if (!isFinite(percent)) {
     return '0'
   }
   const rounded = Math.round(percent * 10) / 10

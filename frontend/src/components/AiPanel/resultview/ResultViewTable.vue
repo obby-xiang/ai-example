@@ -9,6 +9,7 @@
  * 全部 Tailwind 类，无手写 style。
  */
 import { computed } from 'vue'
+import { isNil } from 'lodash'
 import { useI18n } from 'vue-i18n'
 import { SCROLLBAR_CLASS } from '@/utils/markdown'
 import { resolveViewText } from '@/utils/resultview'
@@ -44,7 +45,7 @@ function columnLabel(column: ResultViewColumn): string {
 
 function cellText(row: Record<string, unknown>, column: ResultViewColumn): string {
   const value = row[column.key]
-  if (value === null || value === undefined) {
+  if (isNil(value)) {
     return ''
   }
   if (typeof value === 'boolean') {

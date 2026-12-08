@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { MessagePart, ReasoningPart, ToolPart, ToolRunStatus } from '@/types/ai'
+import { localizedCardFieldValue } from '@/utils/card-content'
 import {
   MASKED_VALUE,
   argRows,
@@ -16,13 +17,17 @@ import {
   createTaskSummaryRows,
   formSpecOf,
   groupParts,
+  hasConditionContent,
   hasToolBody,
+  isBlankText,
+  isConditionShape,
   isReadOnlyCard,
   parsePublishConflicts,
   readableValue,
   readOnlyStateOf,
   reasonHeadline,
   resolveBlockExpanded,
+  submitRows,
   type CardTone
 } from '@/utils/blocks'
 
@@ -825,5 +830,48 @@ describe('卡片三类型统一判据（tool / hitl / form）', () => {
     expect(cardStatusOf(makeTool({ name: 'generative_form', kind2: 'FRONTEND', status: 'unknown' }))).toEqual({
       key: 'unknown', label: '需人工核对', tone: 'neutral'
     })
+  })
+})
+
+describe('P10 空值判据（B-1…B-9 值域）', () => {
+  it('nil/空白/0/false/NaN、JSON 形态、空条件与空提交值保持原语义', () => {
+    expect(isBlankText(null)).toBe(true)
+    expect(isBlankText(undefined)).toBe(true)
+    expect(isBlankText('')).toBe(true)
+    expect(isBlankText('  ')).toBe(true)
+    expect(isBlankText('0')).toBe(false)
+
+    expect(readableValue(null)).toBe('（空）')
+    expect(readableValue(undefined)).toBe('（空）')
+    expect(readableValue('')).toBe('（空）')
+    expect(readableValue(0)).toBe('0')
+    expect(readableValue(false)).toBe('否')
+    expect(readableValue([])).toBe('（空）')
+    expect(readableValue([0, false])).toBe('0、否')
+    expect(readableValue(Number.NaN)).toBe('NaN')
+
+    expect(argRows('{}')).toEqual([])
+    expect(argRows('[]')).toEqual([])
+    expect(argRows('x')).toEqual([])
+    expect(isConditionShape([])).toBe(false)
+    expect(isConditionShape(null)).toBe(false)
+    expect(isConditionShape({fields: []})).toBe(true)
+    expect(hasConditionContent({})).toBe(false)
+    expect(hasConditionContent({fields: []})).toBe(false)
+
+    expect(submitRows(makeTool({submittedValues: {}}))).toEqual([])
+    expect(submitRows(makeTool({submittedValues: {a: ''}}))).toHaveLength(1)
+  })
+})
+
+describe('P10 卡面数组值域（K-1）', () => {
+  it('空数组 undefined，非空数组逐项映射后拼接，非数组回落标量出口', () => {
+    expect(localizedCardFieldValue('page', [])).toBeUndefined()
+    expect(localizedCardFieldValue('page', null)).toBeUndefined()
+    const joined = localizedCardFieldValue('page', ['import', 'export'])
+    expect(joined).toBeTruthy()
+    expect(joined).toContain('、')
+    expect(localizedCardFieldValue('page', ['import'])).toBeTruthy()
+    expect(localizedCardFieldValue('page', 'import')).toBeTruthy()
   })
 })

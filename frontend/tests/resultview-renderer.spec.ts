@@ -11,6 +11,7 @@ import { createPinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import zhCN from '@/locales/zh-CN.json'
 import ResultViewRenderer from '@/components/AiPanel/resultview/ResultViewRenderer.vue'
+import ResultViewTable from '@/components/AiPanel/resultview/ResultViewTable.vue'
 import type { ResultView } from '@/types/resultview'
 
 const i18n = createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': zhCN } })
@@ -211,6 +212,29 @@ describe('ResultViewRenderer · 安全与 a11y', () => {
   it('a11y：表格带 aria-label（取 a11y.label → i18n）', () => {
     const wrapper = mountView(table)
     expect(wrapper.find('[data-testid="resultview-table"]').attributes('aria-label')).toBe('发布冲突明细表')
+    wrapper.unmount()
+  })
+})
+
+describe('ResultViewTable · P10 单元格值域', () => {
+  it('nil 渲染空串，0/false 仍有值，枚举按选项命中', () => {
+    const view: ResultView = {
+      ...table,
+      columns: [
+        {key: 'a', type: 'string', label: 'A'},
+        {key: 'b', type: 'string', label: 'B'},
+        {key: 'c', type: 'boolean', label: 'C'},
+        {key: 'd', type: 'number', label: 'D'},
+        {key: 'e', type: 'string', label: 'E'},
+        {key: 'f', type: 'enum', label: 'F', options: [{value: 'E1', label: '枚举一'}]}
+      ]
+    }
+    const wrapper = mount(ResultViewTable, {
+      props: {view, rows: [{a: null, b: undefined, c: false, d: 0, e: 'x', f: 'E1'}]},
+      global: {plugins: [i18n]}
+    })
+    expect(wrapper.findAll('tbody td').map((cell) => cell.text()))
+      .toEqual(['', '', '否', '0', 'x', '枚举一'])
     wrapper.unmount()
   })
 })

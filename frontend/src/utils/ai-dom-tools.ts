@@ -18,6 +18,7 @@
  * <li><b>不猜</b>：ref 只做属性逐字比对（不拼选择器），入参不接受任何路径/选择器类键。</li>
  * </ol>
  */
+import {isEmpty, isNil} from 'lodash'
 import {useWorkspaceStore} from '@/stores/workspace'
 import type {FrontendToolOutcome} from '@/types/tools'
 import {translate} from '@/composables/useCopy'
@@ -491,10 +492,11 @@ const PAGE_LABELS: Readonly<Record<string, string>> = {
 }
 
 function pageLabelOf(pageId: string | null): string {
-    if (!pageId) {
+    const key = pageId ?? ''
+    if (isEmpty(key)) {
         return '未知页面'
     }
-    return PAGE_LABELS[pageId] ?? pageId
+    return PAGE_LABELS[key] ?? key
 }
 
 // ── 快照 ──────────────────────────────────────────────────────────────────────
@@ -509,7 +511,7 @@ interface SnapshotArgs {
 type SnapshotParse<T> = { ok: true; value: T } | { ok: false; reason: string }
 
 function parseSnapshotLimit(raw: unknown): SnapshotParse<number> {
-    if (raw === undefined || raw === null) {
+    if (isNil(raw)) {
         return {ok: true, value: UI_SNAPSHOT_DEFAULT_ROWS}
     }
     const numeric = typeof raw === 'number' ? raw : Number(raw)
@@ -520,7 +522,7 @@ function parseSnapshotLimit(raw: unknown): SnapshotParse<number> {
 }
 
 function parseSnapshotRegions(raw: unknown): SnapshotParse<string[] | null> {
-    if (raw === undefined || raw === null) {
+    if (isNil(raw)) {
         return {ok: true, value: null}
     }
     if (!Array.isArray(raw)) {
@@ -530,7 +532,7 @@ function parseSnapshotRegions(raw: unknown): SnapshotParse<string[] | null> {
 }
 
 function parseSnapshotKinds(raw: unknown): SnapshotParse<readonly UiRole[]> {
-    if (raw === undefined || raw === null) {
+    if (isNil(raw)) {
         return {ok: true, value: ROLE_FILTER_DEFAULT}
     }
     if (!Array.isArray(raw)) {
@@ -551,7 +553,7 @@ function parseSnapshotKinds(raw: unknown): SnapshotParse<readonly UiRole[]> {
 }
 
 function parseSnapshotText(raw: unknown): SnapshotParse<boolean> {
-    if (raw === undefined || raw === null) return {ok: true, value: false}
+    if (isNil(raw)) return {ok: true, value: false}
     if (typeof raw === 'boolean') return {ok: true, value: raw}
     if (raw === 'true' || raw === 'false') return {ok: true, value: raw === 'true'}
     return {ok: false, reason: `text 必须是布尔值（收到 ${String(raw)}）。`}
@@ -1152,7 +1154,7 @@ export function validateUploadArgs(
     }
     const ref = asString(args.ref)
     let accept: string[] | null = null
-    if (args.accept !== undefined && args.accept !== null) {
+    if (!isNil(args.accept)) {
         if (!Array.isArray(args.accept)) {
             return {
                 ok: false,

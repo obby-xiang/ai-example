@@ -1398,7 +1398,7 @@
  */
 import {computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch} from 'vue'
 import type {ComponentPublicInstance} from 'vue'
-import {head} from 'lodash'
+import {head, isEmpty, isFinite, isNil, isObjectLike} from 'lodash'
 import {ArrowRight} from '@element-plus/icons-vue'
 import {ElMessageBox} from 'element-plus'
 import {useAiStore} from '@/stores/ai'
@@ -2003,7 +2003,7 @@ function isErrorCardActionDisabled(message: ChatMessage): boolean {
  *  分派按 **variant**（i18n L-69 后 `action` 文案随 UI 语言变，字符串比对会断；variant → 动作是一对一）。 */
 function runErrorCardAction(message: ChatMessage): void {
   const card = message.errorCard
-  if (card === null || card === undefined) {
+  if (isNil(card)) {
     return
   }
   if (card.variant === 'quota') {
@@ -3039,8 +3039,8 @@ function mermaidNaturalSize(svg: SVGElement | null): { width: number; height: nu
   const width = Number(box[2])
   const height = Number(box[3])
   return {
-    width: Number.isFinite(width) && width > 0 ? width : 0,
-    height: Number.isFinite(height) && height > 0 ? height : 0
+    width: isFinite(width) && width > 0 ? width : 0,
+    height: isFinite(height) && height > 0 ? height : 0
   }
 }
 
@@ -4205,7 +4205,7 @@ const failedExportJobIds = computed(() => {
         continue
       }
       const jobId = parseToolArgs(part.args).jobId
-      if ((typeof jobId === 'number' && Number.isFinite(jobId)) || (typeof jobId === 'string' && jobId !== '')) {
+      if ((typeof jobId === 'number' && isFinite(jobId)) || (typeof jobId === 'string' && jobId !== '')) {
         ids.add(String(jobId))
       }
     }
@@ -4343,7 +4343,7 @@ function jsonRecordText(record: Record<string, unknown>, depth: number): string 
     return ''
   }
   const rows: string[] = []
-  if (record.message !== null && record.message !== undefined && record.message !== '') {
+  if (!isNil(record.message) && record.message !== '') {
     const message = jsonValueText(record.message, depth + 1, false).trim()
     if (message) {
       rows.push(message)
@@ -4367,14 +4367,14 @@ function jsonValueText(value: unknown, depth: number, sensitive: boolean): strin
   if (sensitive) {
     return MASKED_VALUE
   }
-  if (value === null || value === undefined || value === '') {
+  if (isNil(value) || value === '') {
     return t('ai.value.empty')
   }
   if (typeof value === 'boolean') {
     return t(value ? 'ai.value.yes' : 'ai.value.no')
   }
   if (typeof value === 'number') {
-    return Number.isFinite(value) ? String(value) : ''
+    return isFinite(value) ? String(value) : ''
   }
   if (typeof value === 'string') {
     const trimmed = value.trim()
@@ -4394,7 +4394,7 @@ function jsonValueText(value: unknown, depth: number, sensitive: boolean): strin
   if (Array.isArray(value)) {
     return value.map((item) => jsonValueText(item, depth + 1, false)).filter(Boolean).join('\n')
   }
-  if (typeof value === 'object') {
+  if (isObjectLike(value)) {
     return jsonRecordText(value as Record<string, unknown>, depth)
   }
   return ''
@@ -4605,8 +4605,8 @@ function gateConsequenceText(part: ToolPart): string | null {
         ? t(`ai.hitl.createTaskConsequence.${type}`)
         : null
   }
-  const impact = part.preflight?.impact?.trim()
-  return impact !== undefined && impact !== '' ? impact : null
+  const impact = part.preflight?.impact?.trim() ?? ''
+  return !isEmpty(impact) ? impact : null
 }
 
 /** 门卡卡体展示确认时的参数与 preflight 快照；权威快照覆盖同义参数，避免重复。 */
@@ -4626,7 +4626,7 @@ function gateRows(part: ToolPart): FieldRow[] {
         }
         const target = preflight.target
         const targetRows: FieldRow[] = [
-          ...(target.taskId !== undefined && target.taskId !== null && `${target.taskId}` !== ''
+          ...(!isNil(target.taskId) && `${target.taskId}` !== ''
               ? [{key: 'taskId', label: cardFieldLabel('taskId'), value: String(target.taskId)}]
               : []),
           {

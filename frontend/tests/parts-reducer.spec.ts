@@ -24,6 +24,7 @@ import {
   openStreamPart,
   reasoningElapsedMs,
   sealTrailingStreamPart,
+  submittedValuesFromResult,
   upsertToolPart
 } from '@/utils/parts'
 import { cardStatusOf, readOnlyStateOf } from '@/utils/blocks'
@@ -1058,5 +1059,19 @@ describe('批次6A 返修：reasoningElapsedMs 的接收锚换算', () => {
 
   it('无接收锚的旧段只报服务端已确认时长（不拿本地 now 猜，宁可偏低）', () => {
     expect(reasoningElapsedMs(part({ startedAt: 1_000, lastFrameAt: 4_000 }), 999_999)).toBe(3_000)
+  })
+
+  it('P10 本地锚非有限/字符串不收；提交值 JSON 只认对象', () => {
+    const base = part({ startedAt: 1_000, lastFrameAt: 3_000, lastFrameLocalAt: 8_000 })
+    expect(reasoningElapsedMs(base, 8_500)).toBe(2_500)
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, '8000']) {
+      const live = part({ startedAt: 1_000, lastFrameAt: 3_000, lastFrameLocalAt: bad as never })
+      expect(reasoningElapsedMs(live, 8_500)).toBe(2_000)
+    }
+
+    expect(submittedValuesFromResult(GENERATIVE_FORM_TOOL, '{"a":1}')).toEqual({a: 1})
+    expect(submittedValuesFromResult(GENERATIVE_FORM_TOOL, '[]')).toBeNull()
+    expect(submittedValuesFromResult(GENERATIVE_FORM_TOOL, 'null')).toBeNull()
+    expect(submittedValuesFromResult(GENERATIVE_FORM_TOOL, 'x')).toBeNull()
   })
 })

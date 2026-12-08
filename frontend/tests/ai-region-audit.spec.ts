@@ -17,9 +17,10 @@ import { join, relative } from 'node:path'
 import {
   auditAiRegions,
   registerAiRegion,
+  verbsOfElement,
   warnAiRegionAudit
 } from '@/utils/ai-regions'
-import { aiSnapshot } from '@/utils/ai-dom-tools'
+import { aiSnapshot, validateUploadArgs } from '@/utils/ai-dom-tools'
 import { enterImportPage, makeRoot, registerRegion, resetAiTestState } from './ai-fixtures'
 
 const SRC_ROOT = join(process.cwd(), 'src')
@@ -286,5 +287,50 @@ describe('B-06：运行期结构审计（root / 空区域 / ref 重复 / 缺可�
     } finally {
       warn.mockRestore()
     }
+  })
+})
+
+describe('P10 区域判据值域', () => {
+  it('options 非对象抛错；verbs 空白/缺省为 null；空白 label 回落 aria-label；空区域报 region-empty', () => {
+    expect(() => registerAiRegion(null as never)).toThrow(/options are required/)
+    expect(() => registerAiRegion('x' as never)).toThrow(/options are required/)
+
+    enterImportPage()
+    const root = makeRoot(
+      '<button data-ai-ref="import.upload.v" data-ai-verbs="" data-ai-label="   " aria-label="上传入口">上传</button>'
+    )
+    registerRegion(root)
+    const button = root.querySelector('button') as HTMLElement
+    expect(verbsOfElement(button)).toBeNull()
+    button.setAttribute('data-ai-verbs', '   ')
+    expect(verbsOfElement(button)).toEqual([])
+    button.setAttribute('data-ai-verbs', 'click,fill')
+    expect(verbsOfElement(button)).toEqual(['click', 'fill'])
+    expect(auditAiRegions().map((issue) => issue.code)).not.toContain('missing-name')
+
+    registerAiRegion({id: 'import.empty', root: makeRoot(''), risk: 'read', page: 'import'})
+    expect(auditAiRegions().map((issue) => issue.code)).toContain('region-empty')
+  })
+})
+
+describe('P10 快照/上传参数值域（D-1…D-3）', () => {
+  it('limit 缺省与字符串数字、非法类型；regions 数组/nil；accept nil/数组/标量', () => {
+    enterImportPage()
+    registerRegion(makeRoot('<button data-ai-ref="import.upload.choose" aria-label="上传">上传</button>'))
+
+    expect(aiSnapshot({}).outcome).toBe('ok')
+    expect(aiSnapshot({limit: '2'}).outcome).toBe('ok')
+    expect(aiSnapshot({limit: 0}).outcome).toBe('failed')
+    expect(aiSnapshot({limit: 'abc'}).outcome).toBe('failed')
+    expect(aiSnapshot({regions: []}).outcome).toBe('ok')
+    expect(aiSnapshot({regions: 'x'}).outcome).toBe('failed')
+    expect(aiSnapshot({kinds: ['all']}).outcome).toBe('ok')
+    expect(aiSnapshot({text: 'true'}).outcome).toBe('ok')
+
+    expect(validateUploadArgs({}).ok).toBe(true)
+    expect(validateUploadArgs({accept: null}).ok).toBe(true)
+    expect(validateUploadArgs({accept: ['xlsx']})).toEqual({ok: true, value: {ref: null, accept: ['xlsx']}})
+    expect(validateUploadArgs({accept: 'xlsx'}).ok).toBe(false)
+    expect(validateUploadArgs({path: '/tmp/x'}).ok).toBe(false)
   })
 })

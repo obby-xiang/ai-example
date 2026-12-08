@@ -95,6 +95,25 @@ describe('formatPercent（C-31）', () => {
   })
 })
 
+describe('P10 数值边界（X-1…X-3）', () => {
+  it('token 非有限/负数、百分比 null/NaN/Infinity 与档位边界保持原出口', () => {
+    expect(formatTokens(Number.NaN)).toBe('0')
+    expect(formatTokens(Number.POSITIVE_INFINITY)).toBe('0')
+    expect(formatTokens(-5)).toBe('0')
+    expect(formatTokens(999)).toBe('999')
+    expect(formatTokens(1000)).toBe('1k')
+    expect(contextTier(null)).toBe('none')
+    expect(contextTier(Number.NaN)).toBe('none')
+    expect(contextTier(Number.POSITIVE_INFINITY)).toBe('none')
+    expect(contextTier(0)).toBe('safe')
+    expect(contextTier(70)).toBe('warn')
+    expect(contextTier(95)).toBe('danger')
+    expect(formatPercent(Number.NaN)).toBe('0')
+    expect(formatPercent(Number.NEGATIVE_INFINITY)).toBe('0')
+    expect(formatPercent(65.8)).toBe('65.8')
+  })
+})
+
 describe('组件（C-33 / C-34 的 DOM 面）', () => {
   beforeAll(async () => {
     await import('@/components/AiPanel/ContextPill.vue')
@@ -217,6 +236,27 @@ describe('组件（C-33 / C-34 的 DOM 面）', () => {
     expect(wrapper.find('[data-testid="context-ring-tip"]').text()).toBe('上下文占用 约65.8%')
     expect(pill.text()).toBe('')
     wrapper.unmount()
+  })
+
+  it('P10 percent 值域：null/undefined/NaN/Infinity 不确定态，0 与超界钳制不变', async () => {
+    const store = useAiStore()
+    const base = measured(0, 100)
+    for (const percent of [null, undefined, Number.NaN, Number.POSITIVE_INFINITY]) {
+      store.contextUsage = {...base, percent: percent as number | null}
+      const wrapper = mount(ContextPill)
+      await flushPromises()
+      const pill = wrapper.find('[data-testid="context-pill"]')
+      expect(pill.element.hasAttribute('value')).toBe(false)
+      expect(pill.attributes('data-tier')).toBe('none')
+      wrapper.unmount()
+    }
+    for (const [percent, expected] of [[0, '0'], [150, '100']] as const) {
+      store.contextUsage = {...base, percent}
+      const wrapper = mount(ContextPill)
+      await flushPromises()
+      expect(wrapper.find('[data-testid="context-pill"]').attributes('value')).toBe(expected)
+      wrapper.unmount()
+    }
   })
 
   it('英文界面 tooltip 走 en-US 一行文案', async () => {
