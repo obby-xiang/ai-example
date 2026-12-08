@@ -27,6 +27,13 @@ const api = vi.hoisted(() => ({
 
 vi.mock('@/api/ai', () => ({ aiApi: api }))
 
+const confirmMock = vi.hoisted(() => vi.fn())
+
+vi.mock('element-plus', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('element-plus')>()
+  return { ...actual, ElMessageBox: { confirm: confirmMock } }
+})
+
 const stubs = {
   'el-alert': true,
   'el-button': { template: '<button><slot /></button>' },
@@ -48,6 +55,7 @@ beforeEach(() => {
   for (const fn of Object.values(api)) {
     fn.mockReset()
   }
+  confirmMock.mockReset()
   api.health.mockResolvedValue({
     available: true,
     code: 'OK',
@@ -255,15 +263,19 @@ describe('2026-10-30 补充：编辑的覆盖保护（草稿非空先确认）',
   it('草稿非空 + 取消：不复制、不聚焦，输入框与消息完全不变', async () => {
     const { wrapper, store, input, before } = await mountWithDraft('还没发出去的草稿')
     const focusSpy = vi.spyOn(input, 'focus')
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    confirmMock.mockRejectedValueOnce('cancel').mockRejectedValueOnce('close')
     const sendSpy = vi.spyOn(store, 'send')
     api.chat.mockClear()
 
     await wrapper.find('[data-testid="edit-msg-u-1"]').trigger('click')
     await flushPromises()
 
-    expect(confirmSpy).toHaveBeenCalledTimes(1)
-    expect(String(confirmSpy.mock.calls[0]?.[0])).toContain('覆盖')
+    expect(confirmMock).toHaveBeenCalledTimes(1)
+    expect(confirmMock).toHaveBeenCalledWith(
+      '输入框已有内容，继续编辑将覆盖现有输入。是否覆盖？',
+      '编辑该条消息（回填到输入框）',
+      { type: 'warning', confirmButtonText: '确认', cancelButtonText: '取消' }
+    )
     // 取消 = 什么都不做：草稿原样、焦点不动、消息数组逐字不变、没有任何请求
     expect(input.value).toBe('还没发出去的草稿')
     expect(focusSpy).not.toHaveBeenCalled()
@@ -271,7 +283,17 @@ describe('2026-10-30 补充：编辑的覆盖保护（草稿非空先确认）',
     expect(sendSpy).not.toHaveBeenCalled()
     expect(api.chat).not.toHaveBeenCalled()
 
-    confirmSpy.mockRestore()
+    // 关闭（Esc / close）同样静默：不产生未处理拒绝，也不回填
+    await wrapper.find('[data-testid="edit-msg-u-1"]').trigger('click')
+    await flushPromises()
+
+    expect(confirmMock).toHaveBeenCalledTimes(2)
+    expect(input.value).toBe('还没发出去的草稿')
+    expect(focusSpy).not.toHaveBeenCalled()
+    expect(snapshot(store)).toEqual(before)
+    expect(sendSpy).not.toHaveBeenCalled()
+    expect(api.chat).not.toHaveBeenCalled()
+
     sendSpy.mockRestore()
     wrapper.unmount()
   })
@@ -279,14 +301,19 @@ describe('2026-10-30 补充：编辑的覆盖保护（草稿非空先确认）',
   it('草稿非空 + 确认：复制该条正文并聚焦（消息仍不变、不发送）', async () => {
     const { wrapper, store, input, before } = await mountWithDraft('还没发出去的草稿')
     const focusSpy = vi.spyOn(input, 'focus')
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    confirmMock.mockResolvedValue(undefined)
     const sendSpy = vi.spyOn(store, 'send')
     api.chat.mockClear()
 
     await wrapper.find('[data-testid="edit-msg-u-1"]').trigger('click')
     await flushPromises()
 
-    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    expect(confirmMock).toHaveBeenCalledTimes(1)
+    expect(confirmMock).toHaveBeenCalledWith(
+      '输入框已有内容，继续编辑将覆盖现有输入。是否覆盖？',
+      '编辑该条消息（回填到输入框）',
+      { type: 'warning', confirmButtonText: '确认', cancelButtonText: '取消' }
+    )
     expect(input.value).toBe('原始提问')
     expect(focusSpy.mock.calls.some((call) => call[0]?.preventScroll === true)).toBe(true)
     // 覆盖保护只决定「敢不敢覆盖草稿」：不发送、不重跑、不删/不截断、不设锚点
@@ -294,7 +321,6 @@ describe('2026-10-30 补充：编辑的覆盖保护（草稿非空先确认）',
     expect(sendSpy).not.toHaveBeenCalled()
     expect(api.chat).not.toHaveBeenCalled()
 
-    confirmSpy.mockRestore()
     sendSpy.mockRestore()
     wrapper.unmount()
   })
@@ -302,20 +328,18 @@ describe('2026-10-30 补充：编辑的覆盖保护（草稿非空先确认）',
   it('草稿全是空白字符：不弹确认，直接复制并聚焦', async () => {
     const { wrapper, store, input, before } = await mountWithDraft('  \n\t  ')
     const focusSpy = vi.spyOn(input, 'focus')
-    const confirmSpy = vi.spyOn(window, 'confirm')
     api.chat.mockClear()
 
     await wrapper.find('[data-testid="edit-msg-u-1"]').trigger('click')
     await flushPromises()
 
     // 全空白不算「用户真的有草稿」：不打扰，直接回填
-    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(confirmMock).not.toHaveBeenCalled()
     expect(input.value).toBe('原始提问')
     expect(focusSpy.mock.calls.some((call) => call[0]?.preventScroll === true)).toBe(true)
     expect(snapshot(store)).toEqual(before)
     expect(api.chat).not.toHaveBeenCalled()
 
-    confirmSpy.mockRestore()
     wrapper.unmount()
   })
 })

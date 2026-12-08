@@ -1400,6 +1400,7 @@ import {computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch} f
 import type {ComponentPublicInstance} from 'vue'
 import {head} from 'lodash'
 import {ArrowRight} from '@element-plus/icons-vue'
+import {ElMessageBox} from 'element-plus'
 import {useAiStore} from '@/stores/ai'
 import {useI18n} from 'vue-i18n'
 import {formatProgressiveTs} from '@/utils/format'
@@ -4780,13 +4781,30 @@ async function loadEarlierHistory(): Promise<void> {
  * 仅用户消息可编辑（模板 v-if role 过滤）。正文口径与「复制该条消息正文」同源
  * （`deriveCopyText`：parts 的 text 段，段间空行）。
  *
- * <p>覆盖保护（同日补充规格）：输入框**含任何非空白字符**时先弹 `window.confirm`
- * （`ai.panel.overwriteConfirm`）—— 确认才复制并聚焦，取消则输入框与消息完全不变；
+ * <p>覆盖保护（同日补充规格）：输入框**含任何非空白字符**时先弹
+ * `ElMessageBox.confirm`（`ai.panel.overwriteConfirm`）—— 确认才复制并聚焦；
+ * 取消/关闭静默返回，输入框与消息完全不变；其他异常记录后同样不回填。
  * 空 / 全空白字符不打扰，直接复制聚焦。确认只决定"敢不敢覆盖草稿"，与发送/重跑无关。
  */
-function editMessage(m: ChatMessage): void {
-  if (inputText.value.trim() !== '' && !window.confirm(t('ai.panel.overwriteConfirm'))) {
-    return
+async function editMessage(m: ChatMessage): Promise<void> {
+  if (inputText.value.trim() !== '') {
+    try {
+      await ElMessageBox.confirm(
+        t('ai.panel.overwriteConfirm'),
+        t('ai.panel.editMessage'),
+        {
+          type: 'warning',
+          confirmButtonText: t('common.action.confirm'),
+          cancelButtonText: t('common.action.cancel')
+        }
+      )
+    } catch (error) {
+      if (error === 'cancel' || error === 'close') {
+        return
+      }
+      logCaughtError(error, 'components/AiPanel/AiPanel.vue:editMessage')
+      return
+    }
   }
   inputText.value = deriveCopyText(m)
   composerRef.value?.focus({preventScroll: true})
