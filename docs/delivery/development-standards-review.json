@@ -36889,6 +36889,28 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改UTF-8、SSE帧格式或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审最终批准，32最终单点、5失败迭代、实际编译与有限基线真实；sed/类级违规登记，真实环境NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:94f5c589cabee7ec026607530434ea710800dee1cba5da2ebde26a0e13944a74",
+      "status": "reviewed",
+      "reason": "R1b仅LeaseService 3行：epochTtlMillis唯一来源由口子TTL改内容TTL，两注释同步；覆盖ACQUIRE per-run计数器/新建fence、NEXT_EPOCH全局计数器及无fence路径，acquire/renew/release/fence/跨epoch算法与30s租约/xack/锁不变。DeepSeek与K3身份自证后APPROVED。4单点GREEN（48→26/默认26/6→8/重入），378/810实际编译；diff SHA-256=05654e3f73e39e1f024089d157f57a63b60c5c7d681dcb9a21c08880cd85e341。真实自然过期/Cluster/多实例/服务/完整回归NOT_RUN。主仓合并后执行IDEA Reformat与编译。",
+      "reviewedAt": "2026-12-08T17:15:16+08:00",
+      "reviewer": "施工：DeepSeek agent-301；独立复审：DeepSeek agent-293；K3.1 Pro agent-1629终审APPROVED；主控交付核对",
+      "specChanges": [
+        {"change":"epoch计数器及新建fence写时TTL由口子24h改为内容TTL（口子+2h，默认26h）。","reason":"与R1会话内容生命周期对齐，避免epoch/fence先于内容过期。","impact":"默认26h、较小口子6h为8h；租约30s和其他短TTL、续租/fence算法不变。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java","status":"checked","reason":"epochTtlMillis唯一来源改内容TTL，两注释同步，其他算法与短TTL零改动。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用R1 AiProperties内容TTL派生，无新增依赖。"},
+        "java-api-style": {"status":"checked","reason":"仅1个getter与2注释，主仓合并后格式化。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"未改日志或异常出口。"},
+        "toc-interaction": {"status":"not-affected","reason":"无用户交互变化。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"epoch/fence TTL与内容对齐，租约/fence/owner算法不变；真实到期NOT_RUN。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，4单点与378/810编译真实，未把fake参数断言冒充自然过期。"}
+      }
     }
   ]
 }

@@ -73,12 +73,33 @@ class LeaseServiceTest {
 		assertThat(acquired.get().epoch()).as("epoch 由 per-run INCR 发放，从 1 起").isPositive();
 		assertThat(acquired.get().owner()).isEqualTo("inst-a");
 		assertThat(this.fake.expiry(KEY)).as("租约 TTL = 传入的 30s").isEqualTo(Duration.ofSeconds(30));
-		assertThat(this.fake.expiry(EPOCH_KEY)).as("计数器 TTL 与会话同寿（48h 配置压到 24h）")
-			.isEqualTo(Duration.ofHours(24));
+		assertThat(this.fake.expiry(EPOCH_KEY)).as("计数器 TTL = 会话内容 TTL（48h 口子先压 24h，再 +2h）")
+			.isEqualTo(Duration.ofHours(26));
 		assertThat(this.fake.string(KEY)).isEqualTo(acquired.get().epoch() + "|inst-a");
 		assertThat(this.fake.string(EPOCH_KEY)).as("per-run 计数器（与租约键同槽）").isEqualTo(
 				String.valueOf(acquired.get().epoch()));
 		assertThat(this.fake.string(LeaseService.EPOCH_KEY)).as("旧全局计数器不再参与 run 租约取号").isNull();
+	}
+
+	/** L1b：默认口子 24h ⇒ 计数器写时 TTL = 内容 26h。 */
+	@Test
+	void epochCounterUsesTheDefaultContentTtl() {
+		Optional<LeaseService.Lease> acquired = this.service.tryAcquireFenced(KEY, FENCE_KEY, this.ttl);
+
+		assertThat(acquired).isPresent();
+		assertThat(this.fake.expiry(EPOCH_KEY)).as("默认口子 24h + 2h ⇒ 26h")
+			.isEqualTo(Duration.ofHours(26));
+	}
+
+	/** L1c：较小口子仍固定 +2h ⇒ 6h 口子的计数器 TTL 为 8h。 */
+	@Test
+	void epochCounterFollowsASmallerConfiguredContentTtl() {
+		this.properties.setSessionTtl(Duration.ofHours(6));
+
+		Optional<LeaseService.Lease> acquired = this.service.tryAcquireFenced(KEY, FENCE_KEY, this.ttl);
+
+		assertThat(acquired).isPresent();
+		assertThat(this.fake.expiry(EPOCH_KEY)).as("6h 口子 + 2h ⇒ 8h").isEqualTo(Duration.ofHours(8));
 	}
 
 	/** L2：已被他实例占用 ⇒ 拒绝且不覆盖原值、不消耗新 epoch。 */
