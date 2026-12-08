@@ -187,7 +187,7 @@ public class RedisContextStateStore implements ContextStateStore {
     }
 
     private long writeState(String sessionId, ContextState state, String compactionId, String pendingJson) {
-        ContextState base = ObjectUtils.defaultIfNull(state, ContextState.EMPTY);
+        ContextState base = ObjectUtils.getIfNull(state, ContextState.EMPTY);
         List<String> args = new ArrayList<>();
         args.add(String.valueOf(base.version()));
         args.add(String.valueOf(ttlMillis()));
@@ -198,7 +198,7 @@ public class RedisContextStateStore implements ContextStateStore {
             args.add(value);
         });
         Long applied = this.redis.execute(CAS_WRITE, List.of(contextKey(sessionId)), args.toArray());
-        return ObjectUtils.defaultIfNull(applied, 0L);
+        return ObjectUtils.getIfNull(applied, 0L);
     }
 
     @Override

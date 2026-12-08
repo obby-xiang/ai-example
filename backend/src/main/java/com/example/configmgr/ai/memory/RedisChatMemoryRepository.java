@@ -570,7 +570,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
         }
         String versionKey = versionKey(finalKey);
         String generationKey = generationKey(finalKey);
-        List<Message> incoming = ObjectUtils.defaultIfNull(messages, List.of());
+        List<Message> incoming = ObjectUtils.getIfNull(messages, List.of());
         Optional<Set<String>> pinnedRunIds = pinnedRunIds(conversationId);
         // 代次只读一次：本次写回启动之后发生的任何清空，都会让下面每一次 CAS（含重试）作废。
         String expectedGeneration = readCounter(generationKey);
@@ -675,7 +675,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
         }
         try {
             Set<String> active = lookup.apply(conversationId);
-            return Optional.of(ObjectUtils.defaultIfNull(active, Set.of()));
+            return Optional.of(ObjectUtils.getIfNull(active, Set.of()));
         } catch (RuntimeException ex) {
             log.warn("active run lookup failed, skipping message trim in this merge conversationId={}", conversationId, ex);
             return Optional.empty();
@@ -725,7 +725,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
             log.warn("session purged (purge guard active), refusing whole-window memory write-back conversationId={} key={}", conversationId, finalKey);
             return false;
         }
-        List<String> payload = this.codec.serializeAll(ObjectUtils.defaultIfNull(messages, List.of()));
+        List<String> payload = this.codec.serializeAll(ObjectUtils.getIfNull(messages, List.of()));
         String stagingToken = payload.isEmpty() ? "" : UUID.randomUUID().toString();
         String stagingKey = payload.isEmpty() ? null : stagingKey(conversationId, stagingToken);
         if (stagingKey != null) {
@@ -870,7 +870,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
      */
     private List<String> rawWindow(String finalKey) {
         List<String> raw = this.redis.opsForList().range(finalKey, 0, -1);
-        return ObjectUtils.defaultIfNull(raw, List.of());
+        return ObjectUtils.getIfNull(raw, List.of());
     }
 
     private void stagePayload(String conversationId, String stagingKey, String stagingToken, List<String> payload) {
