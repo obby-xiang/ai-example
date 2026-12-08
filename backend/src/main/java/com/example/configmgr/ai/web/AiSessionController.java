@@ -2,11 +2,15 @@ package com.example.configmgr.ai.web;
 
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ApiResponse;
+import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.common.id.IdGenerator;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -89,9 +93,32 @@ public class AiSessionController {
 		this.sessionService = sessionService;
 	}
 
+	/**
+	 * 只读会话状态：{@code ALIVE | EXPIRED | PURGED}；Redis/服务异常 503，不得冒充过期。
+	 *
+	 * <p>
+	 * 只读投影：不 ensure/register/refreshUserActivity/touchActiveRun，不续 TTL。
+	 */
+	@GetMapping("/session/{sessionId}/status")
+	public ResponseEntity<ApiResponse<Map<String, Object>>> status(@PathVariable String sessionId) {
+		if (!AiSessionService.isValidSessionId(sessionId)) {
+			return ResponseEntity.badRequest()
+				.body(ApiResponse.error(ErrorCodes.BAD_REQUEST, "sessionId 必须是正十进制 Long 字符串"));
+		}
+		try {
+			AiSessionService.SessionState state = this.sessionService.status(sessionId);
+			Map<String, Object> data = new LinkedHashMap<>();
+			data.put("state", state.name());
+			return ResponseEntity.ok(ApiResponse.ok(data));
+		}
+		catch (AiStateUnavailableException ex) {
+			return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+				.body(ApiResponse.error(ErrorCodes.AI_REDIS_UNAVAILABLE, "会话状态暂不可确认，请稍后重试"));
+		}
+	}
+
 	@PostMapping("/session")
-	public ResponseEntity<ApiResponse<Map<String, Object>>> create() {
-		// 身份缺失即失败（不落默认身份）；HTTP 边界已校验，这里再取一次保证"无上下文不登记"。
+	public ResponseEntity<ApiResponse<Map<String, Object>>> create() {		// 身份缺失即失败（不落默认身份）；HTTP 边界已校验，这里再取一次保证"无上下文不登记"。
 		long tenantId = RequestContextUtils.getTenantId();
 		long userId = RequestContextUtils.getUserId();
 		for (int attempt = 0; attempt < SESSION_ID_ATTEMPTS; attempt++) {

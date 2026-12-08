@@ -46,6 +46,7 @@ import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.web.AiChatRequest;
 import com.example.configmgr.common.AiStateUnavailableException;
+import com.example.configmgr.common.SessionExpiredException;
 import com.example.configmgr.common.ErrorCodes;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
@@ -561,7 +562,12 @@ public class ResilientChatService {
     private FirstTurnMemory prepareFirstTurnMemory(String runId, AiChatRequest request) {
         String sessionId = request.sessionId();
         AiContext context = toContext(request.context());
-        boolean existed = this.sessionService.ensure(sessionId);
+        boolean expectExisting = Boolean.TRUE.equals(request.expectExistingSession());
+        boolean existed = expectExisting ? this.sessionService.ensureExisting(sessionId)
+                : this.sessionService.ensure(sessionId);
+        if (expectExisting && !existed) {
+            throw new SessionExpiredException(sessionId);
+        }
         boolean firstTurn = false;
         try {
             firstTurn = this.store.sessionRunIds(sessionId).isEmpty();

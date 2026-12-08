@@ -74,7 +74,7 @@ class AiControllerChatModelTest {
 				org.mockito.ArgumentMatchers.eq("ghost-model"))).thenReturn(Optional.empty());
 
 		ResponseEntity<?> response = this.controller.chat(
-				new AiChatRequest(SESSION, "你好", null, "ghost-model", 7L, null, null, null));
+				new AiChatRequest(SESSION, "你好", null, "ghost-model", 7L, null, null, null, null));
 
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
 		assertThat(body(response)).containsEntry("code", "MODEL_NOT_FOUND");
@@ -87,7 +87,7 @@ class AiControllerChatModelTest {
 				org.mockito.ArgumentMatchers.eq("deepseek-pro"))).thenReturn(Optional.of(target("deepseek-pro")));
 
 		ResponseEntity<?> response = this.controller.chat(
-				new AiChatRequest(SESSION, "你好", null, "deepseek-pro", 7L, null, null, null));
+				new AiChatRequest(SESSION, "你好", null, "deepseek-pro", 7L, null, null, null, null));
 
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
 		ArgumentCaptor<AiChatRequest> captor = ArgumentCaptor.forClass(AiChatRequest.class);
@@ -101,7 +101,7 @@ class AiControllerChatModelTest {
 				new AiChatRequest.Params(2.5d, null, null), new AiChatRequest.Params(null, 1.5d, null),
 				new AiChatRequest.Params(null, null, 0) }) {
 			ResponseEntity<?> response = this.controller.chat(
-					new AiChatRequest(SESSION, "你好", null, null, null, params, null, null));
+					new AiChatRequest(SESSION, "你好", null, null, null, params, null, null, null));
 
 			assertThat(response.getStatusCode()).as("越界参数：%s", params).isEqualTo(HttpStatus.BAD_REQUEST);
 			assertThat(body(response)).containsEntry("code", "INVALID_PARAM");
@@ -111,7 +111,7 @@ class AiControllerChatModelTest {
 	@Test
 	void legacyBodyWithoutModelFieldsStillOpensTheStream() {
 		// 旧前端（三键体）在新后端上零影响：不查模型、不看参数
-		ResponseEntity<?> response = this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null));
+		ResponseEntity<?> response = this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null, null));
 
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
 	}

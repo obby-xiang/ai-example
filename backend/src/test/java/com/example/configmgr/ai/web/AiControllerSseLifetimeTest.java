@@ -67,7 +67,7 @@ class AiControllerSseLifetimeTest {
 	void chatEmitterSurvivesPastTheMachineBudgetWhileTheTurnIsSuspended() throws Exception {
 		this.properties.getResilience().setTotalBudget(Duration.ofMillis(50));
 
-		ResponseEntity<?> response = this.controller.chat(new AiChatRequest("1001", "等人确认", null, null, null, null, null, null));
+		ResponseEntity<?> response = this.controller.chat(new AiChatRequest("1001", "等人确认", null, null, null, null, null, null, null));
 
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
 		SseEmitter emitter = (SseEmitter) response.getBody();

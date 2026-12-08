@@ -68,6 +68,12 @@ public final class ErrorCodes {
      */
     public static final String SESSION_PURGED = "SESSION_PURGED";
     /**
+     * 410：已有会话已自然过期（口子不存在且未被销毁），不能继续以同 id 开新轮。
+     *
+     * <p>与 {@link #SESSION_PURGED} 区分：过期不是销毁；与 503 区分：Redis 不可读属状态未知，不得冒充过期。
+     */
+    public static final String SESSION_EXPIRED = "SESSION_EXPIRED";
+    /**
      * 409：未知或已过期的 runId。
      */
     public static final String UNKNOWN_RUN = "UNKNOWN_RUN";

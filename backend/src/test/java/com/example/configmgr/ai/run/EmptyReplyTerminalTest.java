@@ -397,7 +397,7 @@ class EmptyReplyTerminalTest {
 		SseChatEmitter out = this.registry.of(RUN_ID);
 
 		productionService.chat(RUN_ID, new com.example.configmgr.ai.web.AiChatRequest(SESSION_ID, "本轮问题", null, null,
-				null, null, null, null), out);
+				null, null, null, null, null), out);
 
 		assertThat(initialModel.prompts).hasSize(2);
 		List<Message> secondUpstream = initialModel.prompts.get(1).getInstructions();

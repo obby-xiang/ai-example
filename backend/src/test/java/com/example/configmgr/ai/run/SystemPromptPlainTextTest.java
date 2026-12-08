@@ -183,7 +183,7 @@ class SystemPromptPlainTextTest {
 
 	private String runTurnAndCaptureSystemText() {
 		AiChatRequest request = new AiChatRequest(SESSION_ID, "你好",
-				new AiChatRequest.Context("chat", null, null, null, Map.of()), null, null, null, null, null);
+				new AiChatRequest.Context("chat", null, null, null, Map.of()), null, null, null, null, null, null);
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
 		this.service.chat(RUN_ID, request, out);

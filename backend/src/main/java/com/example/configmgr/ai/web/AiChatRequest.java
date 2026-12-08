@@ -35,6 +35,9 @@ import java.util.Map;
  * @param params          本轮参数覆盖（null = 全部用全局默认）
  * @param clientRequestId 客户端请求 id（停止闭环 additive 字段；前端发送前生成并持久化，
  *                        后端据此在 run 创建前绑定/识别取消墓碑。null = 旧客户端，行为不变）
+ * @param expectExistingSession 已有会话发送的显式契约：true 时服务端在真实口子创建链路
+ *                        失败关闭（过期 410 SESSION_EXPIRED、purge SESSION_PURGED），
+ *                        不用旧 id 静默重建；null/false = 未提供（首次创建行为不变）
  */
 public record AiChatRequest(@JsonProperty("sessionId") String sessionId,
                             @JsonProperty("message") String message, @JsonProperty("context") Context context,
@@ -42,7 +45,8 @@ public record AiChatRequest(@JsonProperty("sessionId") String sessionId,
                             @JsonProperty("providerId") @JsonFormat(shape = JsonFormat.Shape.STRING) Long providerId,
                             @JsonProperty("params") Params params,
                             @JsonProperty("clientRequestId") String clientRequestId,
-                            @JsonProperty("displayText") String displayText) {
+                            @JsonProperty("displayText") String displayText,
+                            @JsonProperty("expectExistingSession") Boolean expectExistingSession) {
 
     @Override
     public String toString() {

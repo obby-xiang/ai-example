@@ -113,7 +113,7 @@ class AiControllerDeniedLogTraceTest {
 	void sessionBusyDenialNamesTheRunThatHoldsTheSession() {
 		when(this.sessionGate.acquire(any(), any())).thenReturn(new SessionGate.Busy("run-holder", false));
 
-		ResponseEntity<?> response = this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null));
+		ResponseEntity<?> response = this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null, null));
 
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
 		assertThat(line("turn_denied")).contains("status=409").contains("code=SESSION_BUSY")
@@ -127,7 +127,7 @@ class AiControllerDeniedLogTraceTest {
 		when(this.aiConfigService.resolveChatTarget(anyString())).thenReturn(Optional.empty());
 
 		ResponseEntity<?> response = this.controller.chat(
-				new AiChatRequest(SESSION, "你好", null, "model-gone", null, null, null, null));
+				new AiChatRequest(SESSION, "你好", null, "model-gone", null, null, null, null, null));
 
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
 		assertThat(line("turn_denied")).contains("status=400").contains("code=MODEL_NOT_FOUND")
@@ -140,7 +140,7 @@ class AiControllerDeniedLogTraceTest {
 	void tooLongMessageDenialCarriesTheNumbers() {
 		String tooLong = "中".repeat(this.properties.getInput().getMaxChars() + 1);
 
-		ResponseEntity<?> response = this.controller.chat(new AiChatRequest(SESSION, tooLong, null, null, null, null, null, null));
+		ResponseEntity<?> response = this.controller.chat(new AiChatRequest(SESSION, tooLong, null, null, null, null, null, null, null));
 
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
 		String line = line("turn_denied");
@@ -154,7 +154,7 @@ class AiControllerDeniedLogTraceTest {
 	void unavailableDenialIsTracedWithoutAnyRunId() {
 		when(this.availability.isAvailable()).thenReturn(false);
 
-		ResponseEntity<?> response = this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null));
+		ResponseEntity<?> response = this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null, null));
 
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
 		String line = line("turn_denied");
@@ -168,7 +168,7 @@ class AiControllerDeniedLogTraceTest {
 		doThrow(new IllegalStateException("memory write blew up")).when(this.service)
 			.chat(anyString(), any(AiChatRequest.class), any(SseChatEmitter.class));
 
-		this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null));
+		this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null, null));
 
 		String line = awaitLine("turn_exception");
 		assertThat(line).as("每轮必有终态行：环外异常也写一条").contains("code=UNCAUGHT")

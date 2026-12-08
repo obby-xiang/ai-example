@@ -190,7 +190,7 @@ class FirstTurnDriveOwnershipTest {
 
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
-		this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null), out);
+		this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null, null), out);
 
 		assertThat(epochAtModelCall.get()).as("模型调用前必须已取得续跑权（epoch > 0）").isPositive();
 		assertThat(otherInstanceTookOver.get()).as("持租期间另一实例不得抢到（否则僵尸扫描可接管并双驱动）")
@@ -214,7 +214,7 @@ class FirstTurnDriveOwnershipTest {
 		FrameWire.attachTo(out);
 
 		org.assertj.core.api.Assertions.assertThatThrownBy(
-				() -> this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null), out))
+				() -> this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null, null), out))
 			.isInstanceOf(com.example.configmgr.common.AiStateUnavailableException.class)
 			.extracting("code")
 			.isEqualTo(com.example.configmgr.common.ErrorCodes.AI_REDIS_UNAVAILABLE);
@@ -237,7 +237,7 @@ class FirstTurnDriveOwnershipTest {
 		SseChatEmitter out = this.registry.of(RUN_ID);
 
 		org.assertj.core.api.Assertions.assertThatThrownBy(
-				() -> this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null), out))
+				() -> this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null, null), out))
 			.isInstanceOf(com.example.configmgr.common.AiStateUnavailableException.class);
 
 		verify(this.chatClient, never()).prompt();
@@ -251,7 +251,7 @@ class FirstTurnDriveOwnershipTest {
 		SseChatEmitter out = this.registry.of(RUN_ID);
 
 		org.assertj.core.api.Assertions.assertThatThrownBy(
-				() -> this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null), out))
+				() -> this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null, null), out))
 			.isInstanceOf(com.example.configmgr.common.AiStateUnavailableException.class);
 
 		verify(this.chatModel, never()).call(any(org.springframework.ai.chat.prompt.Prompt.class));
@@ -270,7 +270,7 @@ class FirstTurnDriveOwnershipTest {
 		});
 		SseChatEmitter out = this.registry.of(RUN_ID);
 
-		this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null), out);
+		this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null, null), out);
 
 		assertThat(this.compactionPlan.get().action())
 			.as("reason=%s nextEst=%s limit=%s prefixDominated=%s", this.compactionPlan.get().reason(),
@@ -334,7 +334,7 @@ class FirstTurnDriveOwnershipTest {
 		ExecutorService worker = Executors.newSingleThreadExecutor();
 		try {
 			Future<?> turn = worker.submit(
-					() -> this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null), out));
+					() -> this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null, null), out));
 			assertThat(preflightEntered.await(10, TimeUnit.SECONDS)).as("首轮必须走到预检那一笔").isTrue();
 
 			assertThat(this.store.heldRunEpoch(RUN_ID)).as("预检期本实例持租").isPositive();
@@ -379,7 +379,7 @@ class FirstTurnDriveOwnershipTest {
 		ExecutorService worker = Executors.newSingleThreadExecutor();
 		try {
 			Future<?> turn = worker.submit(
-					() -> this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null), out));
+					() -> this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null, null), out));
 			assertThat(modelEntered.await(10, TimeUnit.SECONDS)).isTrue();
 			assertThat(this.service.isDriving(RUN_ID)).as("legacy 模型期间必须保留本地驱动登记").isTrue();
 
@@ -419,7 +419,7 @@ class FirstTurnDriveOwnershipTest {
 
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
-		this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null), out);
+		this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null, null), out);
 
 		verify(this.chatClient, never()).prompt();
 		assertThat(this.store.get(RUN_ID).getStatus()).as("取消落库").isEqualTo(RunSnapshot.CANCELLED);
@@ -450,7 +450,7 @@ class FirstTurnDriveOwnershipTest {
 		ExecutorService worker = Executors.newSingleThreadExecutor();
 		try {
 			Future<?> turn = worker.submit(
-					() -> this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null), out));
+					() -> this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null, null), out));
 			assertThat(modelEntered.await(10, TimeUnit.SECONDS)).as("首轮必须走到模型调用").isTrue();
 			long firstEpoch = this.store.heldRunEpoch(RUN_ID);
 			assertThat(firstEpoch).isPositive();
