@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.tool;
 
 import com.example.configmgr.common.ErrorCodes;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.math.NumberUtils;
 
@@ -176,7 +177,7 @@ public final class ToolResultUserText {
     }
 
     private static ToolOutcome effectiveOutcome(ToolOutcome outcome) {
-        return outcome == null ? ToolOutcome.UNKNOWN : outcome;
+        return ObjectUtils.getIfNull(outcome, ToolOutcome.UNKNOWN);
     }
 
     public static Map<String, Object> preflightUserTextArgs(Map<String, Object> preflight) {

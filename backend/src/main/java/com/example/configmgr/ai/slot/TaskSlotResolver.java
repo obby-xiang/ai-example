@@ -11,7 +11,9 @@ import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.service.TaskService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.BooleanUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -96,7 +98,7 @@ public class TaskSlotResolver {
      * @param historyUserMessages 历史用户原文（按时间顺序；只看用户说过的话）
      */
     public TaskSlots resolve(AiContext context, String currentMessage, List<String> historyUserMessages) {
-        AiContext ctx = context == null ? AiContext.empty() : context;
+        AiContext ctx = ObjectUtils.getIfNull(context, AiContext::empty);
         String taskType = StringUtils.defaultIfBlank(ctx.getTaskType(), null);
         Task task;
         try {
@@ -126,10 +128,9 @@ public class TaskSlotResolver {
      * （currentMessage/history 保留形参兼容；自然语言只由模型工具调用输出结构化意图）。
      */
     public AiContext enrich(AiContext context, String currentMessage, List<Message> history) {
-        AiContext source = context == null ? AiContext.empty() : context;
+        AiContext source = ObjectUtils.getIfNull(context, AiContext::empty);
         TaskSlots slots = resolve(source, null, List.of());
-        Map<String, Object> extra = source.getExtra() == null ? new LinkedHashMap<>()
-                : new LinkedHashMap<>(source.getExtra());
+        Map<String, Object> extra = new LinkedHashMap<>(MapUtils.emptyIfNull(source.getExtra()));
         if (slots.isEmpty()) {
             extra.remove(TaskSlots.EXTRA_KEY);
         } else {
@@ -154,7 +155,7 @@ public class TaskSlotResolver {
      */
     public PageSelection pageSelection(AiContext context) {
         Map<String, Object> extra = context.getExtra();
-        if (extra == null) {
+        if (MapUtils.isEmpty(extra)) {
             return PageSelection.absent();
         }
         // 类型口径与 ContextBuilder#pageSelectedDefs 统一为 String.valueOf。

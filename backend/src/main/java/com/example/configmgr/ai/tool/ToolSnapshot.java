@@ -1,10 +1,12 @@
 package com.example.configmgr.ai.tool;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.commons.collections4.MapUtils;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 工具定义的**只读快照**（启动加载一次，请求路径零 IO）。
@@ -14,10 +16,11 @@ import java.util.Map;
  * 改文案会让"tools → system → messages"整段缓存失效，故版本变化必须可观测。
  */
 public record ToolSnapshot(@JsonProperty("byToolKey") Map<String, ToolDefinitionOverride> byToolKey,
-        @JsonProperty("version") String version, @JsonProperty("lang") String lang) {
+                           @JsonProperty("version") String version, @JsonProperty("lang") String lang) {
 
     public ToolSnapshot {
-        byToolKey = byToolKey == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(byToolKey));
+        byToolKey = MapUtils.isEmpty(byToolKey) ? Map.of()
+                : Collections.unmodifiableMap(new LinkedHashMap<>(byToolKey));
     }
 
     public static ToolSnapshot empty() {
@@ -32,7 +35,7 @@ public record ToolSnapshot(@JsonProperty("byToolKey") Map<String, ToolDefinition
             return null;
         }
         for (ToolDefinitionOverride override : byToolKey.values()) {
-            if (modelName.equals(override.effectiveModelName()) && override.isPublished()) {
+            if (Objects.equals(modelName, override.effectiveModelName()) && override.isPublished()) {
                 return override;
             }
         }

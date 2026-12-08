@@ -2,12 +2,29 @@ package com.example.configmgr.ai.slot;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class TaskSlotsTest {
+
+    @Test
+    void nullDefCodesNormalizeToImmutableEmpty() {
+        TaskSlots nullCodes = new TaskSlots("EXPORT", null);
+        assertThat(nullCodes.defCodes()).isEmpty();
+        assertThatThrownBy(() -> nullCodes.defCodes().add("X"))
+                .isInstanceOf(UnsupportedOperationException.class);
+
+        List<String> source = new ArrayList<>(List.of("A", "B"));
+        TaskSlots copied = new TaskSlots("EXPORT", source);
+        source.add("C");
+        assertThat(copied.defCodes()).containsExactly("A", "B");
+        assertThatThrownBy(() -> copied.defCodes().add("C"))
+                .isInstanceOf(UnsupportedOperationException.class);
+    }
 
     @Test
     void selectionInitializedSurvivesMapRoundTrip() {

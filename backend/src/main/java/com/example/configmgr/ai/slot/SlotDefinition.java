@@ -2,6 +2,7 @@ package com.example.configmgr.ai.slot;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.commons.collections4.ListUtils;
 
 import java.util.List;
 
@@ -49,7 +50,7 @@ public record SlotDefinition(@JsonProperty("code") String code, @JsonProperty("n
 
         public SlotField(String code, String label, boolean isKey, List<String> optionValues) {
             this(code, label, isKey, optionValues,
-                    optionValues == null ? List.of() : optionValues.stream().map(value -> new SlotOption(value, value)).toList(),
+                    ListUtils.emptyIfNull(optionValues).stream().map(value -> new SlotOption(value, value)).toList(),
                     false);
         }
 
@@ -58,8 +59,8 @@ public record SlotDefinition(@JsonProperty("code") String code, @JsonProperty("n
         }
 
         public SlotField {
-            optionValues = optionValues == null ? List.of() : List.copyOf(optionValues);
-            options = options == null ? List.of() : List.copyOf(options);
+            optionValues = List.copyOf(ListUtils.emptyIfNull(optionValues));
+            options = List.copyOf(ListUtils.emptyIfNull(options));
         }
 
         @JsonIgnore

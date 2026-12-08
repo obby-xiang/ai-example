@@ -86,6 +86,14 @@ class ToolResultUserTextTest {
     }
 
     @Test
+    void nullOutcomeBehavesAsUnknown() {
+        assertThat(ToolResultUserText.userTextCode(null, "run_job", null, null))
+                .isEqualTo(ToolResultUserText.TOOL_RESULT_UNCERTAIN);
+        assertThat(ToolResultUserText.forUser(null, "run_job", null, "原文", null))
+                .contains("结果尚未确认");
+    }
+
+    @Test
     void unknownAndTimeoutOutcomesPreferUncertainCopy() {
         String raw = "UI_BUDGET_EXHAUSTED：已滚动/高亮后预算耗尽，不要重复执行同一调用。";
 

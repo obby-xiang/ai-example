@@ -96,6 +96,17 @@ class AiToolsWorkspaceFactsTest {
                 .contains("等 10 个");
     }
 
+    @Test
+    void nullFileListShowsNoFiles() {
+        when(this.taskService.findById(TASK_ID)).thenReturn(task());
+        when(this.jobService.findByTaskId(TASK_ID)).thenReturn(List.of());
+        when(this.taskService.getFiles(TASK_ID)).thenReturn(null);
+
+        String text = this.tools.workspaceState(TASK_ID, null);
+
+        assertThat(text).contains("导出文件: 无导出文件");
+    }
+
     private static Task task() {
         Task task = new Task();
         task.setId(TASK_ID);

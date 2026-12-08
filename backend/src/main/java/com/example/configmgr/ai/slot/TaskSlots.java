@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.slot;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.commons.collections4.ListUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
 
@@ -18,79 +19,79 @@ public record TaskSlots(@JsonProperty("taskType") String taskType,
                         @JsonProperty("unavailable") boolean isUnavailable,
                         @JsonProperty("selectionInitialized") boolean selectionInitialized) {
 
-	public static final String EXTRA_KEY = "taskSlots";
+    public static final String EXTRA_KEY = "taskSlots";
 
-	public TaskSlots {
-		taskType = StringUtils.defaultIfBlank(taskType, null);
-		defCodes = defCodes == null ? List.of() : List.copyOf(defCodes);
-	}
+    public TaskSlots {
+        taskType = StringUtils.defaultIfBlank(taskType, null);
+        defCodes = List.copyOf(ListUtils.emptyIfNull(defCodes));
+    }
 
     public TaskSlots(String taskType, List<String> defCodes) {
         this(taskType, defCodes, false, false);
-	}
+    }
 
-	public TaskSlots(String taskType, List<String> defCodes, boolean isUnavailable) {
-		this(taskType, defCodes, isUnavailable, false);
-	}
+    public TaskSlots(String taskType, List<String> defCodes, boolean isUnavailable) {
+        this(taskType, defCodes, isUnavailable, false);
+    }
 
-	public static TaskSlots empty() {
+    public static TaskSlots empty() {
         return new TaskSlots(null, List.of(), false, false);
-	}
+    }
 
-	public static TaskSlots unavailable(String taskType) {
+    public static TaskSlots unavailable(String taskType) {
         return new TaskSlots(taskType, List.of(), true, false);
-	}
+    }
 
-	public boolean isEmpty() {
+    public boolean isEmpty() {
         return taskType == null && defCodes.isEmpty() && !isUnavailable && !selectionInitialized;
-	}
+    }
 
-	public boolean hasDefCodes() {
-		return !defCodes.isEmpty();
-	}
+    public boolean hasDefCodes() {
+        return !defCodes.isEmpty();
+    }
 
-	public Map<String, Object> toMap() {
-		Map<String, Object> out = new LinkedHashMap<>();
-		if (taskType != null) {
-			out.put("taskType", taskType);
-		}
-		if (!defCodes.isEmpty()) {
-			out.put("defCodes", defCodes);
-		}
-		if (isUnavailable) {
-			out.put("unavailable", true);
-		}
-		if (selectionInitialized) {
-			out.put("selectionInitialized", true);
-		}
-		return out;
-	}
+    public Map<String, Object> toMap() {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (taskType != null) {
+            out.put("taskType", taskType);
+        }
+        if (!defCodes.isEmpty()) {
+            out.put("defCodes", defCodes);
+        }
+        if (isUnavailable) {
+            out.put("unavailable", true);
+        }
+        if (selectionInitialized) {
+            out.put("selectionInitialized", true);
+        }
+        return out;
+    }
 
-	public static TaskSlots fromExtra(Map<String, Object> extra) {
-		return extra == null ? empty() : fromValue(extra.get(EXTRA_KEY));
-	}
+    public static TaskSlots fromExtra(Map<String, Object> extra) {
+        return extra == null ? empty() : fromValue(extra.get(EXTRA_KEY));
+    }
 
-	public static TaskSlots fromValue(Object raw) {
-		if (!(raw instanceof Map<?, ?> map)) {
-			return empty();
-		}
-		String taskType = text(map.get("taskType"));
-		List<String> defCodes = new ArrayList<>();
-		if (map.get("defCodes") instanceof List<?> list) {
-			for (Object element : list) {
-				String code = text(element);
-				if (code != null && !defCodes.contains(code)) {
-					defCodes.add(code);
-				}
-			}
-		}
+    public static TaskSlots fromValue(Object raw) {
+        if (!(raw instanceof Map<?, ?> map)) {
+            return empty();
+        }
+        String taskType = text(map.get("taskType"));
+        List<String> defCodes = new ArrayList<>();
+        if (map.get("defCodes") instanceof List<?> list) {
+            for (Object element : list) {
+                String code = text(element);
+                if (code != null && !defCodes.contains(code)) {
+                    defCodes.add(code);
+                }
+            }
+        }
         boolean unavailable = map.get("unavailable") instanceof Boolean value && BooleanUtils.isTrue(value);
         boolean initialized = map.get("selectionInitialized") instanceof Boolean value && BooleanUtils.isTrue(value);
         return new TaskSlots(taskType, defCodes, unavailable, initialized);
-	}
+    }
 
-	private static String text(Object raw) {
-		return StringUtils.trimToNull(Objects.toString(raw, null));
-	}
+    private static String text(Object raw) {
+        return StringUtils.trimToNull(Objects.toString(raw, null));
+    }
 
 }
