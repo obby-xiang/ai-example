@@ -37454,6 +37454,26 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或文本流解析。"},
         "verification-review": {"status":"checked","reason":"双审批准窄修复，单点与编译真实，整体partial及长多轮NOT_RUN明确。"}
       }
+    },
+    {
+      "fingerprint": "sha256:77760f54508f093900123f4db73284cd694235b204b497119cbf2cbb784ffaed",
+      "status": "reviewed",
+      "reason": "主仓对ReasoningAwareOpenAiChatModel执行IDEA Reformat，Tab转空格、缩进和import空行对齐，165+/166-均为格式，无功能逻辑变化；其余9个后端生产文件格式化无差异。格式化后后端test-compile与前端build通过。",
+      "reviewedAt": "2026-12-09T01:10:54+08:00",
+      "reviewer": "主控逐段核对IDEA格式化差异与最终构建",
+      "specChanges": [],
+      "files": [
+        {"path":"backend/src/main/java/org/springframework/ai/openai/ReasoningAwareOpenAiChatModel.java","status":"checked","reason":"IDEA仅空格缩进、构造器参数对齐和import空行，请求校验逻辑不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"格式化未改依赖或工具调用。"},
+        "java-api-style": {"status":"checked","reason":"Tab清理为空格并统一IDEA后端格式。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"异常、日志字段和级别不变。"},
+        "toc-interaction": {"status":"not-affected","reason":"无用户交互或文案变化。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"回放协议与并发逻辑不变。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"可见格式化diff逐段核对，主线test-compile与前端build成功。"}
+      }
     }
   ]
 }

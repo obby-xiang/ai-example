@@ -11,7 +11,6 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -40,170 +39,170 @@ import org.springframework.util.StringUtils;
  */
 public class ReasoningAwareOpenAiChatModel extends OpenAiChatModel {
 
-	private static final Logger logger = LoggerFactory.getLogger(ReasoningAwareOpenAiChatModel.class);
+    private static final Logger logger = LoggerFactory.getLogger(ReasoningAwareOpenAiChatModel.class);
 
-	/**
-	 * 当前实例所属供应方主键；{@code null} = 未接线，回放按 fail-closed 处理。
-	 */
-	private final Long currentProviderId;
+    /**
+     * 当前实例所属供应方主键；{@code null} = 未接线，回放按 fail-closed 处理。
+     */
+    private final Long currentProviderId;
 
-	private final boolean supportsReasoning;
+    private final boolean supportsReasoning;
 
-	public ReasoningAwareOpenAiChatModel(OpenAiApi openAiApi, OpenAiChatOptions defaultOptions,
-			ToolCallingManager toolCallingManager, RetryTemplate retryTemplate,
-			ObservationRegistry observationRegistry) {
-		this(openAiApi, defaultOptions, toolCallingManager, retryTemplate, observationRegistry, null);
-	}
+    public ReasoningAwareOpenAiChatModel(OpenAiApi openAiApi, OpenAiChatOptions defaultOptions,
+                                         ToolCallingManager toolCallingManager, RetryTemplate retryTemplate,
+                                         ObservationRegistry observationRegistry) {
+        this(openAiApi, defaultOptions, toolCallingManager, retryTemplate, observationRegistry, null);
+    }
 
-	public ReasoningAwareOpenAiChatModel(OpenAiApi openAiApi, OpenAiChatOptions defaultOptions,
-			ToolCallingManager toolCallingManager, RetryTemplate retryTemplate,
-			ObservationRegistry observationRegistry, Long currentProviderId) {
-		this(openAiApi, defaultOptions, toolCallingManager, retryTemplate, observationRegistry, currentProviderId, false);
-	}
+    public ReasoningAwareOpenAiChatModel(OpenAiApi openAiApi, OpenAiChatOptions defaultOptions,
+                                         ToolCallingManager toolCallingManager, RetryTemplate retryTemplate,
+                                         ObservationRegistry observationRegistry, Long currentProviderId) {
+        this(openAiApi, defaultOptions, toolCallingManager, retryTemplate, observationRegistry, currentProviderId, false);
+    }
 
-	public ReasoningAwareOpenAiChatModel(OpenAiApi openAiApi, OpenAiChatOptions defaultOptions,
-			ToolCallingManager toolCallingManager, RetryTemplate retryTemplate,
-			ObservationRegistry observationRegistry, Long currentProviderId, boolean supportsReasoning) {
-		super(openAiApi, defaultOptions, toolCallingManager, retryTemplate, observationRegistry);
-		this.currentProviderId = currentProviderId;
-		this.supportsReasoning = supportsReasoning;
-	}
+    public ReasoningAwareOpenAiChatModel(OpenAiApi openAiApi, OpenAiChatOptions defaultOptions,
+                                         ToolCallingManager toolCallingManager, RetryTemplate retryTemplate,
+                                         ObservationRegistry observationRegistry, Long currentProviderId, boolean supportsReasoning) {
+        super(openAiApi, defaultOptions, toolCallingManager, retryTemplate, observationRegistry);
+        this.currentProviderId = currentProviderId;
+        this.supportsReasoning = supportsReasoning;
+    }
 
-	public boolean isReasoningReplayEnabled() {
-		return this.supportsReasoning;
-	}
+    public boolean isReasoningReplayEnabled() {
+        return this.supportsReasoning;
+    }
 
-	/**
-	 * 当前实例的供应方主键（诊断/接线断言用；{@code null} = 未接线）。
-	 */
-	public Long currentProviderId() {
-		return this.currentProviderId;
-	}
+    /**
+     * 当前实例的供应方主键（诊断/接线断言用；{@code null} = 未接线）。
+     */
+    public Long currentProviderId() {
+        return this.currentProviderId;
+    }
 
-	/**
-	 * 父类负责标准消息、工具及 options；此处只替换 assistant 消息并保留完整请求。
-	 */
-	@Override
-	ChatCompletionRequest createRequest(Prompt prompt, boolean stream) {
-		ChatCompletionRequest parent = super.createRequest(prompt, stream);
-		Iterator<AssistantMessage> assistants = prompt.getInstructions().stream()
-			.filter(message -> message.getMessageType() == MessageType.ASSISTANT)
-			.map(AssistantMessage.class::cast)
-			.iterator();
-		if (requiresReasoningReplay(parent)) {
-			requireReasoningForEveryReplayableAssistant(prompt);
-		}
-		List<ChatCompletionMessage> messages = parent.messages().stream().map(message -> {
-			if (message.role() != ChatCompletionMessage.Role.ASSISTANT) {
-				return message;
-			}
-			Assert.isTrue(assistants.hasNext(), "Parent request has more assistant messages than the prompt");
-			return withReasoning(message, assistants.next(), prompt);
-		}).toList();
-		Assert.isTrue(!assistants.hasNext(), "Prompt has more assistant messages than the parent request");
-		ChatCompletionRequest increment = new ChatCompletionRequest(messages, stream);
-		ChatCompletionRequest merged = ModelOptionsUtils.merge(increment, parent, ChatCompletionRequest.class);
-		return ModelOptionsUtils.merge(OpenAiChatOptions.builder().extraBody(parent.extraBody()).build(), merged,
-				ChatCompletionRequest.class);
-	}
+    /**
+     * 父类负责标准消息、工具及 options；此处只替换 assistant 消息并保留完整请求。
+     */
+    @Override
+    ChatCompletionRequest createRequest(Prompt prompt, boolean stream) {
+        ChatCompletionRequest parent = super.createRequest(prompt, stream);
+        Iterator<AssistantMessage> assistants = prompt.getInstructions().stream()
+                .filter(message -> message.getMessageType() == MessageType.ASSISTANT)
+                .map(AssistantMessage.class::cast)
+                .iterator();
+        if (requiresReasoningReplay(parent)) {
+            requireReasoningForEveryReplayableAssistant(prompt);
+        }
+        List<ChatCompletionMessage> messages = parent.messages().stream().map(message -> {
+            if (message.role() != ChatCompletionMessage.Role.ASSISTANT) {
+                return message;
+            }
+            Assert.isTrue(assistants.hasNext(), "Parent request has more assistant messages than the prompt");
+            return withReasoning(message, assistants.next(), prompt);
+        }).toList();
+        Assert.isTrue(!assistants.hasNext(), "Prompt has more assistant messages than the parent request");
+        ChatCompletionRequest increment = new ChatCompletionRequest(messages, stream);
+        ChatCompletionRequest merged = ModelOptionsUtils.merge(increment, parent, ChatCompletionRequest.class);
+        return ModelOptionsUtils.merge(OpenAiChatOptions.builder().extraBody(parent.extraBody()).build(), merged,
+                ChatCompletionRequest.class);
+    }
 
-	/**
-	 * 请求级门槛：当前目标声明 reasoning 能力、实际请求的 thinking 未被显式关闭，且请求带 tools。
-	 *
-	 * <p>
-	 * thinking 状态取父类已合并好的 {@code request.extraBody()}——即真正发往上游的同一份扩展；
-	 * 目标级 {@code requestExtraBody} 已由装配层合并进默认 options，这里不另读配置。
-	 */
-	private boolean requiresReasoningReplay(ChatCompletionRequest request) {
-		return this.supportsReasoning && thinkingEnabled(request.extraBody())
-				&& CollectionUtils.isNotEmpty(request.tools());
-	}
+    /**
+     * 请求级门槛：当前目标声明 reasoning 能力、实际请求的 thinking 未被显式关闭，且请求带 tools。
+     *
+     * <p>
+     * thinking 状态取父类已合并好的 {@code request.extraBody()}——即真正发往上游的同一份扩展；
+     * 目标级 {@code requestExtraBody} 已由装配层合并进默认 options，这里不另读配置。
+     */
+    private boolean requiresReasoningReplay(ChatCompletionRequest request) {
+        return this.supportsReasoning && thinkingEnabled(request.extraBody())
+                && CollectionUtils.isNotEmpty(request.tools());
+    }
 
-	/**
-	 * {@code thinking.type=disabled} 视为关闭；未配置或其它值按开启处理（能力已声明）。
-	 */
-	private static boolean thinkingEnabled(Map<String, Object> extraBody) {
-		Object thinking = MapUtils.emptyIfNull(extraBody).get("thinking");
-		if (thinking instanceof Map<?, ?> config) {
-			Object type = config.get("type");
-			return !(type instanceof String text && "disabled".equalsIgnoreCase(text));
-		}
-		return true;
-	}
+    /**
+     * {@code thinking.type=disabled} 视为关闭；未配置或其它值按开启处理（能力已声明）。
+     */
+    private static boolean thinkingEnabled(Map<String, Object> extraBody) {
+        Object thinking = MapUtils.emptyIfNull(extraBody).get("thinking");
+        if (thinking instanceof Map<?, ?> config) {
+            Object type = config.get("type");
+            return !(type instanceof String text && "disabled".equalsIgnoreCase(text));
+        }
+        return true;
+    }
 
-	/**
-	 * thinking + tools 的请求级不变量：仅对<b>同源可回放</b>的历史 assistant 要求携带自身非空
-	 * reasoning。跨 provider/model 或来源未知的消息维持既有"不可回放则省略"策略，不升级为失败。
-	 *
-	 * <p>
-	 * 缺失时在发 HTTP 之前以本地确定性异常失败（不重试），并记录定位字段
-	 * （序号/turn/toolCalls/来源/长度），不记录推理正文。
-	 */
-	private void requireReasoningForEveryReplayableAssistant(Prompt prompt) {
-		int assistantIndex = 0;
-		int turn = 0;
-		int messageIndex = 0;
-		for (var message : prompt.getInstructions()) {
-			if (message instanceof UserMessage) {
-				turn++;
-			}
-			if (!(message instanceof AssistantMessage assistant)) {
-				messageIndex++;
-				continue;
-			}
-			if (replayEligible(assistant, prompt) && replayableReasoning(assistant, prompt) == null) {
-				logger.warn("Reasoning replay missing for thinking+tools request assistantIndex={} messageIndex={} turn={} "
-								+ "toolCalls={} origin={} length={}",
-						assistantIndex, messageIndex, turn, assistant.hasToolCalls() ? assistant.getToolCalls().size() : 0,
-						originSource(assistant), reasoningLength(assistant));
-				throw new ReasoningReplayMissingException("Reasoning replay missing for thinking+tools request: assistantIndex="
-						+ assistantIndex + ", turn=" + turn);
-			}
-			assistantIndex++;
-			messageIndex++;
-		}
-	}
+    /**
+     * thinking + tools 的请求级不变量：仅对<b>同源可回放</b>的历史 assistant 要求携带自身非空
+     * reasoning。跨 provider/model 或来源未知的消息维持既有"不可回放则省略"策略，不升级为失败。
+     *
+     * <p>
+     * 缺失时在发 HTTP 之前以本地确定性异常失败（不重试），并记录定位字段
+     * （序号/turn/toolCalls/来源/长度），不记录推理正文。
+     */
+    private void requireReasoningForEveryReplayableAssistant(Prompt prompt) {
+        int assistantIndex = 0;
+        int turn = 0;
+        int messageIndex = 0;
+        for (var message : prompt.getInstructions()) {
+            if (message instanceof UserMessage) {
+                turn++;
+            }
+            if (!(message instanceof AssistantMessage assistant)) {
+                messageIndex++;
+                continue;
+            }
+            if (replayEligible(assistant, prompt) && replayableReasoning(assistant, prompt) == null) {
+                logger.warn("Reasoning replay missing for thinking+tools request assistantIndex={} messageIndex={} turn={} "
+                                + "toolCalls={} origin={} length={}",
+                        assistantIndex, messageIndex, turn, assistant.hasToolCalls() ? assistant.getToolCalls().size() : 0,
+                        originSource(assistant), reasoningLength(assistant));
+                throw new ReasoningReplayMissingException("Reasoning replay missing for thinking+tools request: assistantIndex="
+                        + assistantIndex + ", turn=" + turn);
+            }
+            assistantIndex++;
+            messageIndex++;
+        }
+    }
 
-	private static String originSource(AssistantMessage message) {
-		Object provider = message.getMetadata().get(ReasoningOrigin.KEY_PROVIDER_ID);
-		Object model = message.getMetadata().get(ReasoningOrigin.KEY_MODEL_ID);
-		if (provider == null && model == null) {
-			return "none";
-		}
-		return provider + "/" + model;
-	}
+    private static String originSource(AssistantMessage message) {
+        Object provider = message.getMetadata().get(ReasoningOrigin.KEY_PROVIDER_ID);
+        Object model = message.getMetadata().get(ReasoningOrigin.KEY_MODEL_ID);
+        if (provider == null && model == null) {
+            return "none";
+        }
+        return provider + "/" + model;
+    }
 
-	private static int reasoningLength(AssistantMessage message) {
-		Object reasoning = message.getMetadata().get("reasoningContent");
-		return reasoning instanceof String text ? text.length() : -1;
-	}
+    private static int reasoningLength(AssistantMessage message) {
+        Object reasoning = message.getMetadata().get("reasoningContent");
+        return reasoning instanceof String text ? text.length() : -1;
+    }
 
-	private ChatCompletionMessage withReasoning(ChatCompletionMessage target, AssistantMessage source, Prompt prompt) {
-		String reasoningContent = replayableReasoning(source, prompt);
-		if (reasoningContent == null) {
-			return target;
-		}
-		return new ChatCompletionMessage(target.rawContent(), target.role(), target.name(), target.toolCallId(),
-				target.toolCalls(), target.refusal(), target.audioOutput(), target.annotations(), reasoningContent);
-	}
+    private ChatCompletionMessage withReasoning(ChatCompletionMessage target, AssistantMessage source, Prompt prompt) {
+        String reasoningContent = replayableReasoning(source, prompt);
+        if (reasoningContent == null) {
+            return target;
+        }
+        return new ChatCompletionMessage(target.rawContent(), target.role(), target.name(), target.toolCallId(),
+                target.toolCalls(), target.refusal(), target.audioOutput(), target.annotations(), reasoningContent);
+    }
 
-	private boolean replayEligible(AssistantMessage source, Prompt prompt) {
-		return this.supportsReasoning && ReasoningOrigin.replayAllowed(source.getMetadata(),
-				this.currentProviderId, currentModelId(prompt));
-	}
+    private boolean replayEligible(AssistantMessage source, Prompt prompt) {
+        return this.supportsReasoning && ReasoningOrigin.replayAllowed(source.getMetadata(),
+                this.currentProviderId, currentModelId(prompt));
+    }
 
-	private String replayableReasoning(AssistantMessage source, Prompt prompt) {
-		Object reasoning = source.getMetadata().get("reasoningContent");
-		boolean replay = replayEligible(source, prompt);
-		if (logger.isDebugEnabled() && !replay && reasoning instanceof String) {
-			logger.debug("Skipped reasoning content replay because capability or origin does not allow it (currentProviderId={})",
-					this.currentProviderId);
-		}
-		return replay && reasoning instanceof String text && StringUtils.hasText(text) ? text : null;
-	}
+    private String replayableReasoning(AssistantMessage source, Prompt prompt) {
+        Object reasoning = source.getMetadata().get("reasoningContent");
+        boolean replay = replayEligible(source, prompt);
+        if (logger.isDebugEnabled() && !replay && reasoning instanceof String) {
+            logger.debug("Skipped reasoning content replay because capability or origin does not allow it (currentProviderId={})",
+                    this.currentProviderId);
+        }
+        return replay && reasoning instanceof String text && StringUtils.hasText(text) ? text : null;
+    }
 
-	private static String currentModelId(Prompt prompt) {
-		return ((OpenAiChatOptions) prompt.getOptions()).getModel();
-	}
+    private static String currentModelId(Prompt prompt) {
+        return ((OpenAiChatOptions) prompt.getOptions()).getModel();
+    }
 
 }
