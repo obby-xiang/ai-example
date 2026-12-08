@@ -447,7 +447,7 @@ public class CancellationRegistry {
     private boolean isWriteRedisFlag(String runId, String requestedBy) {
         Duration ttl = cancelFlagTtl();
         try {
-            this.redis.opsForValue().set(keyFor(runId), ObjectUtils.defaultIfNull(requestedBy, "unknown"), ttl);
+            this.redis.opsForValue().set(keyFor(runId), ObjectUtils.getIfNull(requestedBy, "unknown"), ttl);
             return true;
         } catch (Exception ex) {
             this.degraded = true;

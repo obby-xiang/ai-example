@@ -1686,7 +1686,7 @@ public class AiController {
                 return 0L;
             }
             Long atMs = com.example.configmgr.common.jackson.JsonValues.longValue(head.getFirst().get("atMs"));
-            return ObjectUtils.defaultIfNull(atMs, 0L);
+            return ObjectUtils.getIfNull(atMs, 0L);
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("archive-head-read")) {
                 log.warn("reading first archived frame failed runId={} (reporting elapsedMs=0)", runId, ex);

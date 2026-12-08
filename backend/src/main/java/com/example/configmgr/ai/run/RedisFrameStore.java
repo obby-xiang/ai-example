@@ -710,7 +710,7 @@ public class RedisFrameStore implements FrameStore {
         this.redis = redis;
         this.properties = properties;
         this.streamWindow = streamWindow > 0 ? streamWindow : STREAM_WINDOW;
-        this.clock = ObjectUtils.defaultIfNull(clock, System::currentTimeMillis);
+        this.clock = ObjectUtils.getIfNull(clock, (LongSupplier) System::currentTimeMillis);
         this.lastSweepMs.set(this.clock.getAsLong());
     }
 
@@ -1695,7 +1695,7 @@ public class RedisFrameStore implements FrameStore {
                 }
                 return max;
             });
-            return new StreamTail(ObjectUtils.defaultIfNull(tail, 0L), true);
+            return new StreamTail(ObjectUtils.getIfNull(tail, 0L), true);
         } catch (Exception ex) {
             // A4：末号探测失败按"未知"表达（ok=false），不再伪装成"末号 0"。
             // 调用方据此区分"空流"与"读失败"；readFrom 会退化为不夹窗口的 XRANGE，而不是直接空。
@@ -1962,7 +1962,7 @@ public class RedisFrameStore implements FrameStore {
     private long issuedSeqOf(String runId) {
         try {
             String raw = this.redis.opsForValue().get(seqKey(runId));
-            return Math.max(0L, Long.parseLong(ObjectUtils.defaultIfNull(raw, "0")));
+            return Math.max(0L, Long.parseLong(ObjectUtils.getIfNull(raw, "0")));
         } catch (Exception ex) {
             return 0L;
         }
