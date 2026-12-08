@@ -144,7 +144,7 @@ import {useI18n} from 'vue-i18n'
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {ElMessage} from 'element-plus'
-import {debounce, head, uniq} from 'lodash'
+import {compact, debounce, difference, find, head, isEmpty, isString, uniq} from 'lodash'
 import DefSelector from '@/components/wizard/DefSelector.vue'
 import ExportFilterLaunchDialog from '@/components/export/ExportFilterLaunchDialog.vue'
 import JobProgress from '@/components/JobProgress.vue'
@@ -805,7 +805,7 @@ function onUserSelectionChanged(codes: readonly string[]): void {
     return
   }
   // 用户取消最后一项时保持最后已选：空数组不写本地/工作区/草稿，也不调度保存。
-  if (codes.length === 0) {
+  if (isEmpty(codes)) {
     return
   }
   selectedDefs.value = [...codes]
@@ -839,10 +839,8 @@ function createTaskCandidateDefCodes(forTask: string): string[] {
         if (!Array.isArray(parsed.defCodes)) {
           return []
         }
-        const codes = parsed.defCodes
-            .map((item) => String(item).trim())
-            .filter((code) => code !== '')
-        return codes.length > 0 ? [...new Set(codes)] : []
+        const codes = compact(parsed.defCodes.map((item) => String(item).trim()))
+        return uniq(codes)
       } catch (error) {
         logCaughtError(error, 'views/ExportWizardView.vue:createTaskCandidateDefCodes')
         return []
@@ -860,7 +858,7 @@ function applyDefaultSelectionIfDue(): void {
   if (selectionInitialized.value || taskId.value === null || !taskDetailReady.value) {
     return
   }
-  if (isReadOnly.value || defsLoading.value || defs.value.length === 0) {
+  if (isReadOnly.value || defsLoading.value || isEmpty(defs.value)) {
     return
   }
   if (stepIndex.value !== 0) {
@@ -870,7 +868,7 @@ function applyDefaultSelectionIfDue(): void {
   const known = new Set(allCodes)
   const candidate = createTaskCandidateDefCodes(taskId.value).filter((code) => known.has(code))
   const codes = candidate.length > 0 ? candidate : allCodes
-  if (selectedDefs.value.length > 0) {
+  if (!isEmpty(selectedDefs.value)) {
     // 未初始化时非空选中只可能是本函数上一轮写入的系统默认：候选晚到（刷新后历史/镜像先慢）
     // 时允许把"默认全选"收敛成候选。用户/AI 改选已置 selectionInitialized，不会走到这里。
     if (!sameCodeSnapshot(selectedDefs.value, allCodes)) {
@@ -919,7 +917,7 @@ function fieldsUnavailableReason(code: string): string | null {
   if (defOf(code) === null) {
     return `配置定义 ${code} 不在当前定义列表里（定义列表可能尚未加载或加载失败）`
   }
-  if (fieldsOf(code).length === 0) {
+  if (isEmpty(fieldsOf(code))) {
     return `配置定义 ${code} 没有字段`
   }
   return null
@@ -929,7 +927,7 @@ function fieldsUnavailableUiReason(code: string): string | null {
   if (defOf(code) === null) {
     return t('views.export.msg.definitionMissing', {code})
   }
-  if (fieldsOf(code).length === 0) {
+  if (isEmpty(fieldsOf(code))) {
     return t('views.export.msg.definitionFieldsEmpty', {code})
   }
   return null
@@ -1029,7 +1027,7 @@ async function canAwaitDefinitionsReady(timeoutMs = DEFINITIONS_READY_TIMEOUT_MS
  * 只在导出结果步且有结果时动作；已载入的跳过（不重载用户正在编辑的表）。
  */
 async function recoverGridsAfterDefinitions(): Promise<void> {
-  if (stepIndex.value !== 1 || exportResults.value.length === 0) {
+  if (stepIndex.value !== 1 || isEmpty(exportResults.value)) {
     return
   }
   const code = activeTab.value || head(exportResults.value)?.defCode || ''
@@ -1065,7 +1063,7 @@ function restoreExportTaskState(loaded: Task): void {
   selectedDefs.value = pendingCodes ?? serverCodes
   selectionInitialized.value = pendingCodes !== null
       || readSelectionInitialized(loaded)
-      || selectedDefs.value.length > 0
+      || !isEmpty(selectedDefs.value)
   const restoredStep = STEP_KEYS.indexOf(loaded.currentStep as (typeof STEP_KEYS)[number])
   stepIndex.value = restoredStep >= 0 ? restoredStep : 0
   workspace.enterPage({
@@ -1100,7 +1098,7 @@ function restoreFilterDraftIfDue(): void {
   }
   const revision = envelope.revision
   const fingerprint = envelope.fingerprint
-  if (typeof revision !== 'string' || revision === '' || typeof fingerprint !== 'string' || fingerprint === '') {
+  if (!isString(revision) || isEmpty(revision) || !isString(fingerprint) || isEmpty(fingerprint)) {
     clearWizardDraft('export-filter', forTask)
     return
   }
@@ -1302,7 +1300,7 @@ async function resumeJobs(): Promise<void> {
     return
   }
   jobsLoadError.value = null
-  const job = head(jobs.filter((item) => item.jobType === 'EXPORT'))
+  const job = find(jobs, (item) => item.jobType === 'EXPORT')
   if (job) {
     await canAttachJob(job, generation)
   }
@@ -1370,7 +1368,7 @@ async function canLoadExistingResults(): Promise<boolean> {
     // 作业在途时服务端仍是**上一批**文件（导出作业在终态才写文件）：此时读到的是旧批次，
     // 不能把旧结果贴上"本批"的标签（否则"重导出前保留旧结果 + 标明代次"就名存实亡）。
     resultsBatch.value = jobRunning.value ? Math.max(1, jobBatch.value - 1) : jobBatch.value
-    if (exportResults.value.length > 0 && !activeTab.value) {
+    if (!isEmpty(exportResults.value) && !activeTab.value) {
       activeTab.value = head(exportResults.value)?.defCode ?? ''
       await nextTick()
       await ensureGridLoaded(activeTab.value)
@@ -1650,7 +1648,7 @@ async function syncStepToBackend(
  * 保存仍在途或失败时不得打开；取消只关窗，任务仍停在 SELECT_DEFS。
  */
 async function saveSelectionAndOpenFilter(guard?: () => boolean): Promise<StepAdvanceOutcome> {
-  if (selectedDefs.value.length === 0) {
+  if (isEmpty(selectedDefs.value)) {
     return {
       ok: false,
       reason: '未选择任何配置项',
@@ -2008,7 +2006,7 @@ async function loadGrid(code: string): Promise<{ ok: boolean; error: string }> {
     }
     // 内容真的进了表格才置位（在下载前就置位会让在途保存写空工作簿）
     loadedGrids.add(code)
-    if (missingHeaders.length > 0) {
+    if (!isEmpty(missingHeaders)) {
       ElMessage.warning(t('views.export.msg.missingHeaders', {code, headers: missingHeaders.join(', ')}))
     }
     return {ok: true, error: ''}
@@ -2134,7 +2132,7 @@ async function buildGridXlsx(
 }
 
 async function buildXlsx(code: string): Promise<XlsxSource> {
-  const item = exportResults.value.find((entry) => entry.defCode === code)
+  const item = find(exportResults.value, (entry) => entry.defCode === code)
   const fileName = item?.fileName ?? xlsxFileName(code, defName(code))
   const rowCount = item?.rowCount ?? 0
   // 字段闸（fail-closed）：0 字段时表格里没有任何列，`toXlsxBlob()` 是空工作簿；服务端回落
@@ -2165,7 +2163,7 @@ async function buildXlsx(code: string): Promise<XlsxSource> {
 
 /** 逐码的字节来源说明（AI 回执用：发起时即可区分"在线编辑内容 / 回落服务端 / 0 行"）。 */
 function describeDownloadSource(code: string): string {
-  const item = exportResults.value.find((entry) => entry.defCode === code)
+  const item = find(exportResults.value, (entry) => entry.defCode === code)
   const rows = item === undefined
       ? '服务端行数未知'
       : item.rowCount === 0
@@ -2381,7 +2379,7 @@ function startBatchDownloadInBackground(codes: readonly string[]): void {
 }
 
 async function downloadChecked(): Promise<void> {
-  if (checkedDefs.value.length === 0) {
+  if (isEmpty(checkedDefs.value)) {
     ElMessage.warning(t('views.export.msg.pickZipDefs'))
     return
   }
@@ -2411,7 +2409,7 @@ async function downloadChecked(): Promise<void> {
 }
 
 async function downloadAll(): Promise<void> {
-  if (exportResults.value.length === 0) {
+  if (isEmpty(exportResults.value)) {
     ElMessage.warning(t('views.export.msg.noResults'))
     return
   }
@@ -2507,7 +2505,7 @@ async function saveEdits(): Promise<SaveOutcome> {
         continue
       }
       const issues = grid.validateLocal()
-      if (issues.length > 0) {
+      if (!isEmpty(issues)) {
         invalid.push(item.defCode)
         const first = head(issues)
         ElMessage.warning(t('views.export.msg.localIssues', {
@@ -2543,16 +2541,16 @@ async function saveEdits(): Promise<SaveOutcome> {
   const incomplete = skipped.length + invalid.length + unsupported.length
   if (failed !== null || incomplete > 0) {
     const parts: string[] = []
-    if (saved.length > 0) {
+    if (!isEmpty(saved)) {
       parts.push(t('views.export.msg.savePartSaved', {count: saved.length, codes: saved.join('、')}))
     }
-    if (unsupported.length > 0) {
+    if (!isEmpty(unsupported)) {
       parts.push(`${unsupported.join('、')} 的配置定义字段不可用（未写回，避免空文件覆盖服务端导出结果）`)
     }
-    if (invalid.length > 0) {
+    if (!isEmpty(invalid)) {
       parts.push(t('views.export.msg.savePartInvalid', {count: invalid.length, codes: invalid.join('、')}))
     }
-    if (skipped.length > 0) {
+    if (!isEmpty(skipped)) {
       parts.push(t('views.export.msg.savePartSkipped', {count: skipped.length, codes: skipped.join('、')}))
     }
     if (failed !== null) {
@@ -2684,10 +2682,10 @@ function downloadingLabel(slot: DownloadSlot): string {
  */
 function downloadCodesProblem(defCodes: readonly string[]): string | null {
   const available = exportResults.value.map((item) => item.defCode)
-  if (available.length === 0 && filesLoadError.value) {
+  if (isEmpty(available) && filesLoadError.value) {
     return `任务 #${taskId.value} 的导出文件清单读取失败（${filesLoadError.value}），无法确认 ${defCodes.join('、')} 是否有导出文件。请稍后重试（或让用户点导出向导里的「重试读取」）；本次未触发下载`
   }
-  const invalid = defCodes.filter((code) => !available.includes(code))
+  const invalid = difference(defCodes, available)
   if (invalid.length > 0) {
     return `无效码 ${invalid.join('、')}；可用码清单 = ${available.join('、') || '（无）'}。`
         + `请在任务 #${taskId.value} 上完成上述配置的导出后重试，或核对传入的 taskId 与 defCodes；本次未触发下载`
@@ -3069,7 +3067,7 @@ watch(() => workspace.selectedDefs, (codes) => {
     return
   }
   const forTask = taskId.value
-  if (!selectionInitialized.value && forTask !== null && codes.length > 0) {
+  if (!selectionInitialized.value && forTask !== null && !isEmpty(codes)) {
     selectedDefs.value = [...codes]
     confirmedSelection.value = [...codes]
     selectionInitialized.value = true

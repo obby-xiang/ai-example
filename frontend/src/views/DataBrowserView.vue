@@ -67,7 +67,7 @@
     />
 
     <div
-        v-if="conditionIssues.length > 0"
+        v-if="!isEmpty(conditionIssues)"
         role="alert"
         aria-live="polite"
         class="mb-3 rounded-[6px] border border-[#f56c6c] bg-[#fef0f0] px-3 py-2 text-xs leading-5 text-[#f56c6c]"
@@ -159,7 +159,7 @@ import {useI18n} from 'vue-i18n'
  * - 行数据来自 `dataJson` 字符串，渲染时按定义字段做中文标签转换（ENUM/BOOLEAN）。
  */
 import {computed, onMounted, ref} from 'vue'
-import {head} from 'lodash'
+import {find, head, isEmpty, isSafeInteger, isString} from 'lodash'
 import {useRoute} from 'vue-router'
 import {ElMessage} from 'element-plus'
 import {Refresh} from '@element-plus/icons-vue'
@@ -204,7 +204,7 @@ const page = ref(0)
 const size = ref(20)
 const loading = ref(false)
 
-const currentDef = computed(() => defs.value.find((item) => item.code === defCode.value) ?? null)
+const currentDef = computed(() => find(defs.value, (item) => item.code === defCode.value) ?? null)
 const currentFields = computed<readonly ConfigField[]>(() => currentDef.value?.fields ?? [])
 
 const conditionOutcome = computed(() => buildConditionOutcome(draftModel.value))
@@ -242,7 +242,7 @@ function scopeTypeLabel(scopeType: ScopeType | string): string {
 
 /** 非法条件输入的成文；词条 `conditions.issues.*` 由 B11 locale 同集成提供，不显示技术码。 */
 function inputIssueText(issue: ConditionInputIssue): string {
-  const field = currentFields.value.find((item) => item.code === issue.fieldCode)?.label ?? issue.fieldCode
+  const field = find(currentFields.value, (item) => item.code === issue.fieldCode)?.label ?? issue.fieldCode
   const key = issue.code === 'EMPTY_IN' ? 'conditions.issues.emptyIn' : 'conditions.issues.emptyValue'
   return t(key, {field})
 }
@@ -333,7 +333,7 @@ async function loadData(): Promise<void> {
     }
     rows.value = result.content ?? []
     const totalElements = Number(result.totalElements)
-    total.value = Number.isSafeInteger(totalElements) && totalElements >= 0 ? totalElements : 0
+    total.value = isSafeInteger(totalElements) && totalElements >= 0 ? totalElements : 0
   } catch (error) {
     if (seq !== loadSeq) {
       return
@@ -359,7 +359,7 @@ async function refreshDefinitions(): Promise<void> {
   if (defCode.value && list.some((item) => item.code === defCode.value)) {
     return
   }
-  const queryDef = typeof route.query.defCode === 'string' ? route.query.defCode : ''
+  const queryDef = isString(route.query.defCode) ? route.query.defCode : ''
   const next = queryDef || head(list)?.code || ''
   defCode.value = next
   applyDefSelection(next)

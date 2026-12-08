@@ -264,6 +264,7 @@ import {useI18n} from 'vue-i18n'
  * —— 因此字段的增删改与定义属性一次提交，无需逐字段接口。
  */
 import {computed, onMounted, reactive, ref} from 'vue'
+import {compact, find, isEmpty, uniq} from 'lodash'
 import {useRouter} from 'vue-router'
 import {ElMessage} from 'element-plus'
 import {Plus, Refresh} from '@element-plus/icons-vue'
@@ -348,7 +349,7 @@ function levelLabel(level: ConfigLevel): string {
 }
 
 function typeLabel(type: FieldType): string {
-  return FIELD_TYPES.value.find((item) => item.value === type)?.label ?? type
+  return find(FIELD_TYPES.value, (item) => item.value === type)?.label ?? type
 }
 
 function keyFieldsOf(def: ConfigDefinition): string[] {
@@ -356,16 +357,10 @@ function keyFieldsOf(def: ConfigDefinition): string[] {
 }
 
 function dependenciesOf(def: ConfigDefinition): string[] {
-  const codes = new Set<string>()
-  if (def.deps) {
-    codes.add(def.deps)
-  }
-  for (const field of def.fields ?? []) {
-    if (field.fieldType === 'REFERENCE' && field.refDefCode) {
-      codes.add(field.refDefCode)
-    }
-  }
-  return [...codes]
+  const fieldCodes = (def.fields ?? [])
+      .filter((field) => field.fieldType === 'REFERENCE' && field.refDefCode)
+      .map((field) => field.refDefCode as string)
+  return uniq([...(def.deps ? [def.deps] : []), ...fieldCodes])
 }
 
 /**
@@ -466,17 +461,16 @@ function addField(): void {
 
 /** `值=标签` 列表 → optionsJson（同时接受只有值的写法，标签默认等于值）。 */
 function buildOptionsJson(text: string): string | null {
-  const items = text
+  const items = compact(text
       .split(/[,，]/)
-      .map((item) => item.trim())
-      .filter((item) => item !== '')
+      .map((item) => item.trim()))
       .map((item) => {
         const [value, label] = item.split(/[=:：]/)
         const safeValue = (value ?? '').trim()
         return {value: safeValue, label: (label ?? safeValue).trim() || safeValue}
       })
       .filter((item) => item.value !== '')
-  return items.length > 0 ? JSON.stringify(items) : null
+  return !isEmpty(items) ? JSON.stringify(items) : null
 }
 
 function validateForm(): string | null {

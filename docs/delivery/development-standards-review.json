@@ -36003,6 +36003,29 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审通过，8条独立日志exit0且diff未变；真实集群和全量测试NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:a73e58a4c7ba87ec6a6ecb2a4934d3f59ce3c49bba6096d0cc25a4c040a78e05",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核P11 G9-G11公共工具整改：DataBrowser/Definitions仅批准find/isSafeInteger/isString/isEmpty/uniq/compact，ExportWizard与ImportWizard共52处保持显式空集、下载顺序和重复、Map分组及job id语义；原生some/filter等REJECT未动。4个生产文件+1个新增表征测试，最终完整diff SHA-256=33a3b166e60bf00684964fbd27b3b1deb0f8b2f7580a54af856baf36b3e79b7b，与最新主线交付分支一致。DeepSeek与K3终审APPROVED，无功能逻辑变化。13个focused单it分别运行通过，typecheck/lint/build EXIT=0；export-wizard-download-batch-binding基线红已独立归因且不属本批，全量/E2E/真实导入导出NOT_RUN。无新增依赖，前端未用IDEA。",
+      "reviewedAt": "2026-12-08T12:28:11+08:00",
+      "reviewer": "施工：DeepSeek；独立复审：DeepSeek APPROVED；K3.1 Pro 终审 APPROVED；主控核对最新主线完整diff",
+      "specChanges": [],
+      "files": [
+        {"path":"frontend/src/views/DataBrowserView.vue","status":"checked","reason":"仅批准查询/路由/数组工具替换，非法条件不查询和原生some保留。"},
+        {"path":"frontend/src/views/DefinitionsView.vue","status":"checked","reason":"依赖去重保序且deps优先，原生filter和重复码Set校验不变。"},
+        {"path":"frontend/src/views/ExportWizardView.vue","status":"checked","reason":"26处批准工具替换，草稿/显式空集/下载与选择顺序不变。"},
+        {"path":"frontend/src/views/ImportWizardView.vue","status":"checked","reason":"26处批准工具替换，editorDefs只去undefined、Map和job id语义不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有lodash，无新增依赖。"},
+        "java-api-style": {"status":"checked","reason":"Vue/TS保持现有格式，前端未用IDEA。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"未改异常或日志语义。"},
+        "toc-interaction": {"status":"not-affected","reason":"无用户文案或交互变化。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未改API、状态机或Redis。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审通过、13单it和构建通过，基线红与真实环境NOT_RUN如实保留。"}
+      }
     }
   ]
 }
