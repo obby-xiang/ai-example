@@ -756,6 +756,23 @@ class TerminalTranscriptRecoveryTest {
         assertThat(out.transcriptSegments(RUN_ID + ":assistant:second", calls, "正文", "")).isNull();
     }
 
+    /**
+     * 工具结果回放的前提是"确实有工具调用"：null / 空表返回 null（没有可回放的段），
+     * 单条匹配调用仍返回非空内容。
+     */
+    @Test
+    void transcriptToolContentRequiresAtLeastOneCall() {
+        SseChatEmitter out = emitter();
+        emitText(out, "正文");
+        out.toolStart(pending("host-1"));
+        List<TranscriptEntry.ToolCallView> calls = List.of(
+                new TranscriptEntry.ToolCallView("host-1", "function", AiToolNames.CREATE_TASK, "{}"));
+
+        assertThat(out.transcriptToolContent(null, "正文", "")).isNull();
+        assertThat(out.transcriptToolContent(List.of(), "正文", "")).isNull();
+        assertThat(out.transcriptToolContent(calls, "正文", "")).isNotNull();
+    }
+
     @Test
     void toolCandidateStartsAfterClaimedEntryAndBridgesOrdinaryTool() {
         PendingToolCall host = pending("host-1");

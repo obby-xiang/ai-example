@@ -516,7 +516,7 @@ public class ResumeService {
                           @JsonProperty("nextOffset") long nextOffset, @JsonProperty("complete") boolean complete) {
 
         public RunPage {
-            items = items == null ? List.of() : List.copyOf(items);
+            items = List.copyOf(CollectionUtils.emptyIfNull(items));
         }
 
     }
@@ -2284,7 +2284,7 @@ public class ResumeService {
         if (rewritten == null) {
             rewritten = this.chatService.systemPromptText(context, toolsAllowed);
         }
-        if (!StringUtils.isNotBlank(rewritten)) {
+        if (StringUtils.isBlank(rewritten)) {
             throw new AiStateUnavailableException("Rebuilt authoritative SYSTEM is empty runId=" + runId);
         }
         if (rewritten.equals(history.getFirst().getText())) {
@@ -2303,7 +2303,7 @@ public class ResumeService {
      */
     static String replaceDynamicSections(String systemText, String capabilityRules, String workspace,
                                          boolean toolsAllowed) {
-        if (systemText == null || capabilityRules == null || !StringUtils.isNotBlank(workspace)) {
+        if (systemText == null || capabilityRules == null || StringUtils.isBlank(workspace)) {
             return null;
         }
         DynamicSectionPositions positions = findDynamicSections(systemText, toolsAllowed);

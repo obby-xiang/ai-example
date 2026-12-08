@@ -3369,7 +3369,7 @@ public class SseChatEmitter {
                 log.debug("transcript segment candidate source=archive entryId={} calls={} expectedTextChars={} "
                                 + "expectedReasoningChars={} result={}",
                         entryId, expectedCalls.size(), StringUtils.length(text), StringUtils.length(reasoning),
-                        archived == null ? 0 : archived.size());
+                        CollectionUtils.size(archived));
             }
             if (archived != null) {
                 return archived;
@@ -3382,7 +3382,7 @@ public class SseChatEmitter {
                 log.debug("transcript segment candidate source=local entryId={} calls={} expectedTextChars={} "
                                 + "expectedReasoningChars={} result={}",
                         entryId, expectedCalls.size(), StringUtils.length(text), StringUtils.length(reasoning),
-                        local == null ? 0 : local.size());
+                        CollectionUtils.size(local));
             }
             if (local != null) {
                 return local;
@@ -3397,7 +3397,7 @@ public class SseChatEmitter {
             log.debug("transcript segment candidate source=archive-fallback entryId={} calls={} "
                             + "expectedTextChars={} expectedReasoningChars={} result={}",
                     entryId, expectedCalls.size(), StringUtils.length(text), StringUtils.length(reasoning),
-                    archivedFallback == null ? 0 : archivedFallback.size());
+                    CollectionUtils.size(archivedFallback));
         }
         return archivedFallback;
     }
@@ -3481,7 +3481,7 @@ public class SseChatEmitter {
             TranscriptSegment segment = this.transcriptTimeline.get(i);
             Map<String, Object> view = new LinkedHashMap<>();
             view.put("kind", segment.kind);
-            view.put("textChars", segment.text == null ? 0 : segment.text.length());
+            view.put("textChars", StringUtils.length(segment.text));
             view.put("toolCallId", segment.toolCallId);
             view.put("entryId", segment.entryId);
             view.put("seq", segment.seq);
@@ -3509,7 +3509,7 @@ public class SseChatEmitter {
 
     public TranscriptContent transcriptToolContent(List<TranscriptEntry.ToolCallView> calls, String text,
                                                    String reasoning, CorrectionEvidence correctionEvidence) {
-        if (calls == null || calls.isEmpty()) {
+        if (CollectionUtils.isEmpty(calls)) {
             return null;
         }
         List<TranscriptSegment> archived = archivedTranscriptTimeline();
@@ -4338,7 +4338,7 @@ public class SseChatEmitter {
         return segment.kind + ":" + segment.seq
                 + ":entry=" + segment.entryId
                 + ":mb=" + segment.messageBoundary
-                + ":chars=" + (segment.text == null ? 0 : segment.text.length());
+                + ":chars=" + StringUtils.length(segment.text);
     }
 
     private static boolean isTranscriptCandidateComplete(List<TranscriptSegment> candidate,
