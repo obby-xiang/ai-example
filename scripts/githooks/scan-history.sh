@@ -140,10 +140,7 @@ while IFS="$TAB" read -r sha path; do
 done < "$TMP_LIST"
 
 text_total=$(LC_ALL=C wc -l < "$TMP_SCAN" | tr -d ' ')
-jobs=${SCAN_JOBS:-}
-if [ -z "$jobs" ]; then
-  if command -v nproc >/dev/null 2>&1; then jobs=$(nproc 2>/dev/null || echo 4); else jobs=4; fi
-fi
+jobs=${SCAN_JOBS:-4}
 case "$jobs" in
   ''|*[!0-9]*) jobs=4 ;;
 esac

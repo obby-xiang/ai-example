@@ -8,7 +8,8 @@
 #        PATH    本机绝对路径（盘符路径、Git Bash 挂载路径）
 #        USER    个人用户名（动态取 git config user.name，不写死）
 #      误报放行：AI_SECRETS_ALLOW=1 git commit ...  —— 降级为警告并在输出中明示
-#      （该逃生口**只**对敏感信息扫描生效，不影响统一开发规范审查）
+#      （该逃生口**只**对敏感信息扫描的真实命中生效，不影响统一开发规范审查；
+#        扫描器缺失或扫描执行失败不可豁免，必须失败关闭）
 #
 #   ② 统一开发规范审查（scripts/ci/check-d6-sync.mjs 的 --standards 模式）
 #      全部暂存变更都必须在 docs/delivery/development-standards-review.json
@@ -44,16 +45,50 @@ done
 # ── ① 敏感信息扫描 ─────────────────────────────────────────────────────────
 secret_scan() {
   if [ ! -f "$hook_dir/scan-lib.sh" ]; then
-    echo "WARN [pre-commit] scan engine scan-lib.sh not found ($hook_dir); skipping the secret scan this time"
-    secret_skipped=1
-    return 0
+    echo "" >&2
+    echo "FAIL [pre-commit] scan engine scan-lib.sh not found ($hook_dir); the mandatory secret scan cannot run" >&2
+    echo "   Restore scripts/githooks/scan-lib.sh; this gate has no bypass." >&2
+    return 1
   fi
 
-  hits=$(git -c core.quotepath=false diff --cached --unified=0 --no-color \
-           --no-ext-diff --no-textconv --diff-filter=ACMR 2>/dev/null \
-         | LC_ALL=C awk "$SCAN_DIFF_AWK" \
-         | scan_engine_stream \
-         | LC_ALL=C sort -u)
+  scan_tmp=$(mktemp -d 2>/dev/null) || {
+    echo "" >&2
+    echo "FAIL [pre-commit] could not create a temporary directory for the secret scan" >&2
+    return 1
+  }
+  if ! git -c core.quotepath=false diff --cached --unified=0 --no-color \
+         --no-ext-diff --no-textconv --diff-filter=ACMR 2>/dev/null \
+       > "$scan_tmp/diff"; then
+    rm -rf "$scan_tmp"
+    echo "" >&2
+    echo "FAIL [pre-commit] git diff --cached failed; the secret scan cannot be trusted" >&2
+    return 1
+  fi
+  if ! LC_ALL=C awk "$SCAN_DIFF_AWK" < "$scan_tmp/diff" > "$scan_tmp/extracted"; then
+    rm -rf "$scan_tmp"
+    echo "" >&2
+    echo "FAIL [pre-commit] staged diff extraction failed; the secret scan cannot be trusted" >&2
+    return 1
+  fi
+  if ! scan_engine_stream < "$scan_tmp/extracted" > "$scan_tmp/hits"; then
+    rm -rf "$scan_tmp"
+    echo "" >&2
+    echo "FAIL [pre-commit] secret scan engine failed; the secret scan cannot be trusted" >&2
+    return 1
+  fi
+  if ! LC_ALL=C sort -u < "$scan_tmp/hits" > "$scan_tmp/hits.sorted"; then
+    rm -rf "$scan_tmp"
+    echo "" >&2
+    echo "FAIL [pre-commit] sorting secret scan results failed; the secret scan cannot be trusted" >&2
+    return 1
+  fi
+  if ! hits=$(cat "$scan_tmp/hits.sorted"); then
+    rm -rf "$scan_tmp"
+    echo "" >&2
+    echo "FAIL [pre-commit] reading sorted secret scan results failed; the secret scan cannot be trusted" >&2
+    return 1
+  fi
+  rm -rf "$scan_tmp"
 
   if [ -z "$hits" ]; then
     echo "OK [pre-commit] secret scan passed (no hits in the staged index)"
@@ -129,7 +164,6 @@ standards_review_check() {
 }
 
 secret_status=0
-secret_skipped=0
 standards_status=0
 
 secret_scan || secret_status=$?
@@ -140,11 +174,7 @@ if [ "$secret_status" -ne 0 ] || [ "$standards_status" -ne 0 ]; then
 fi
 
 echo ""
-if [ "$secret_skipped" -eq 1 ]; then
-  echo "WARN [pre-commit] done: secret scan=skipped, standards review=passed (skips are not passes)"
-else
-  echo "OK [pre-commit] both checks passed (secret scan + development standards review)"
-fi
+echo "OK [pre-commit] both checks passed (secret scan + development standards review)"
 
 if [ -f "$hook_dir/scan-lib.sh" ]; then
   scan_user_note
