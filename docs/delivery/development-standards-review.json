@@ -35300,6 +35300,167 @@
           "reason": "DeepSeek 与 K3 终审均 APPROVED；归档 diff/stat 哈希逐字节复现；交付阶段 typecheck/lint/build EXIT=0；单 it 证据沿用验证报告；真实浏览器/导出/视觉/GF NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:e6af6db32bc8e599bee2a3607fb2a809a845fd575ac61176426fd6288d872697",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 D14 的 19 个纳管 Java：归档差异 scripts-D14.diff SHA-256 为 e50887fa…437b、scripts-D14.stat SHA-256 为 793eb917…b7f，与任务给定一致；在主仓基于 9f136104 新建交付分支应用后，git diff 复算 SHA-256 仍为 e50887fa…437b，19 文件/21 hunks/+2172−2132，git apply --check 与 git diff --check 均干净。语义面逐处核对：RunStore.appendEvent 空 catch 改为 AtomicLong 计数 + WARN（首次/每 100 次采样，log.isDebugEnabled()||isTraceEnabled() 时每次记录），失败仍不影响主流程；events() 坏条目仍跳过，新增 failures/firstFailure 与 WARN，verbose 时逐条记录；ExplicitLoopRunner 5 处 store.get 改为 requireSnapshot，null 抛 IllegalStateException('run state not found')；Sp02ToolCallingManager 执行后 snapshot null 抛 IllegalStateException('run state disappeared during tool execution')；ToolCallExecutor 工具失败对外文本由 '工具执行失败：'+ex.getMessage() 改为 TOOL_EXECUTION_FAILED，原始异常仅服务端 log.warn Throwable 末位；Sp02Controller drive catch 与 handle 的 error/message/snap.error 统一 RUN_FAILED 并新增服务端 WARN（Throwable 末位），run_error 帧名/字段、FAILED 迁移/save、订阅关闭、HTTP 500 与正常路径不变。随后仅对这 19 个 Java 执行 IDEA Reformat Code，增量逐文件核对为纯布局：import 分组空行移除、参数/链式续行对齐、匿名 ThreadFactory 缩进、}/catch 合并、单行 Javadoc 展开；对每个文件做去空白 token 流比对，差异仅为 Javadoc 展开新增的注释 *（ExplicitLoopRunner +2、Gate +1、MessageJsonCodec +1、PendingToolCall +6、PendingUnresolvedException +1、RunSnapshot +3、RunStore +3、Sp02Controller +2、SpikeConfig +1、SpikeProperties +1、ToolCallExecutor +3、ToolRegistry +3，其余 6 文件完全一致），无代码 token、字符串、import 集合或语句变化；Sp02Controller.SYSTEM_PROMPT 文本块按 Java 最小公共缩进剥离后的运行时字符串前后完全一致；19 文件均无 Tab、UTF-8、CRLF。最终暂存 19 文件/+2210−2140 为批准语义 + Reformat 布局，未复用父记录指纹。验证：在 spike/sp02 执行离线 IDEA Maven -o -q -DskipTests package，EXIT=0，jar 生成于 08:23:19（仅编译/打包证据）。证据边界：真实 Redis、真实模型、挂起/续跑/重启恢复、sp02-*.mjs、HTTP 500/run_error 帧/日志频率、索引规模与 SMEMBERS、线程池饱和/关闭均 NOT_RUN；离线 package 不外推为续跑协议通过。FROZEN 未关闭：ExecutorConfig new Thread/ThreadFactory、SpikeConfig ObjectMapper Bean、sp02:runs 无 TTL 且 allRunIds 全量 SMEMBERS+hasKey；首个 get null 官方回落与 parseArgs._raw 按指令未扩；pom/18306/6h/5 rounds/16 pool/脚本豁免头零改动。",
+      "reviewedAt": "2026-12-08T08:23:30+08:00",
+      "reviewer": "施工：K3.1 Pro；独立复审：DeepSeek 最终 APPROVED；独立复核：K3.1 Pro 终审 APPROVED；交付门禁：主控逐 hunk/token 复核 + IDEA Reformat（仅 19 个 Java）+ 离线 package",
+      "specChanges": [
+        {
+          "change": "19 个 sp02 Java 行首 Tab 改为 4 空格，并按交付要求执行 IDEA Reformat Code。",
+          "reason": "规范 §1.7 要求空格缩进、禁止 Tab；纳管后端代码须经 IDEA 格式化。",
+          "impact": "仅缩进与布局（import 空行、参数/链式对齐、匿名类缩进、}/catch 合并、Javadoc 展开）；token 流除注释 * 外一致，代码 token、字符串、import 集合与语句未变；SYSTEM_PROMPT 文本块运行时字符串一致。"
+        },
+        {
+          "change": "RunStore.appendEvent 空 catch 改为计数 + 有界 WARN；events() 逐项反序列化失败增加 failures/firstFailure 与 WARN。",
+          "reason": "事件留档与坏条目反序列化失败原先完全静默，违反异常可观测要求。",
+          "impact": "失败仍不影响主流程，坏条目仍跳过并返回其余事件；非 verbose 首次/每 100 次或每次调用最多一条 WARN，DEBUG/TRACE 配置时逐条记录不限流；Redis 写/trim/expire/TTL 与正常事件顺序未变。"
+        },
+        {
+          "change": "未知 run 显式失败：ExplicitLoopRunner 5 处 store.get 改走 requireSnapshot，null 抛 IllegalStateException；Sp02ToolCallingManager 工具执行后 snapshot null 抛 IllegalStateException。",
+          "reason": "原路径在 run 状态缺失时触发 NPE，未知状态必须真实失败而非静默。",
+          "impact": "正常存在 run 时读取、状态流转、事件与循环结果不变；异常消息只含 runId；controller 既有 404/exists=false/跳过/snapshot:null 处理与工具执行前 WARN+官方回落分支未改。"
+        },
+        {
+          "change": "ToolCallExecutor 工具失败对外文本由 '工具执行失败：'+ex.getMessage() 改为 TOOL_EXECUTION_FAILED，原始异常仅服务端 log.warn（Throwable 末位）。",
+          "reason": "规范 §4.1/§4.2 禁止把原始异常 message 写入台账或返回给模型/用户。",
+          "impact": "台账 resultText、事件 result、pending.resultText 与 role:tool 响应使用安全通用码；executed/executedBy/executedAtMs 语义与写入顺序不变；未知结果仍 ok=false/executed=false，不静默成功。"
+        },
+        {
+          "change": "Sp02Controller.drive catch 与 handle 的 snap.error、run_error error/message、HTTP 500 error/message 统一为 RUN_FAILED，并新增服务端 WARN（Throwable 末位）。",
+          "reason": "原实现把异常类名与 getMessage() 写入状态、SSE 帧与 HTTP 响应，泄露内部细节。",
+          "impact": "run_error 帧名与既有字段、FAILED 状态迁移/save、订阅关闭、HTTP 500 状态与两字段、正常成功路径均不变；未新增第二套错误协议；异常堆栈仅服务端日志。"
+        }
+      ],
+      "files": [
+        {
+          "path": "spike/sp02/src/main/java/com/example/spike/SpikeApplication.java",
+          "status": "checked",
+          "reason": "纯格式；token 流完全一致，无 Tab。"
+        },
+        {
+          "path": "spike/sp02/src/main/java/com/example/spike/ai/Sp02ToolCallingManager.java",
+          "status": "checked",
+          "reason": "格式 + 执行后 snapshot null 显式 IllegalStateException；其余逻辑未变，token 流完全一致。"
+        },
+        {
+          "path": "spike/sp02/src/main/java/com/example/spike/ai/SpikeEligibilityPredicate.java",
+          "status": "checked",
+          "reason": "纯格式；token 流完全一致。"
+        },
+        {
+          "path": "spike/sp02/src/main/java/com/example/spike/config/ExecutorConfig.java",
+          "status": "checked",
+          "reason": "纯格式（匿名 ThreadFactory 缩进）；new Thread/容量/拒绝策略 FROZEN 未改，token 流完全一致。"
+        },
+        {
+          "path": "spike/sp02/src/main/java/com/example/spike/config/SpikeConfig.java",
+          "status": "checked",
+          "reason": "纯格式（参数对齐、Javadoc 展开）；ObjectMapper Bean FROZEN 未改，token 流差异仅 1 个注释 *。"
+        },
+        {
+          "path": "spike/sp02/src/main/java/com/example/spike/config/SpikeProperties.java",
+          "status": "checked",
+          "reason": "纯格式（Javadoc 展开）；默认值未变，token 流差异仅 1 个注释 *。"
+        },
+        {
+          "path": "spike/sp02/src/main/java/com/example/spike/core/ExplicitLoopRunner.java",
+          "status": "checked",
+          "reason": "格式 + 5 处 requireSnapshot 与 helper；正常循环/状态/事件未变，token 流差异仅 2 个注释 *。"
+        },
+        {
+          "path": "spike/sp02/src/main/java/com/example/spike/core/Gate.java",
+          "status": "checked",
+          "reason": "纯格式；token 流差异仅 1 个注释 *。"
+        },
+        {
+          "path": "spike/sp02/src/main/java/com/example/spike/core/PendingToolCall.java",
+          "status": "checked",
+          "reason": "纯格式（Javadoc 展开）；字段未变，token 流差异仅 6 个注释 *。"
+        },
+        {
+          "path": "spike/sp02/src/main/java/com/example/spike/core/PendingUnresolvedException.java",
+          "status": "checked",
+          "reason": "纯格式；token 流差异仅 1 个注释 *。"
+        },
+        {
+          "path": "spike/sp02/src/main/java/com/example/spike/core/RunRuntime.java",
+          "status": "checked",
+          "reason": "纯格式；token 流完全一致。"
+        },
+        {
+          "path": "spike/sp02/src/main/java/com/example/spike/core/RunSnapshot.java",
+          "status": "checked",
+          "reason": "纯格式；字段未变，token 流差异仅 3 个注释 *。"
+        },
+        {
+          "path": "spike/sp02/src/main/java/com/example/spike/core/RunStore.java",
+          "status": "checked",
+          "reason": "格式 + appendEvent/events 可观测性；索引/SMEMBERS/TTL FROZEN 未改，token 流差异仅 3 个注释 *。"
+        },
+        {
+          "path": "spike/sp02/src/main/java/com/example/spike/core/RuntimeRegistry.java",
+          "status": "checked",
+          "reason": "纯格式；token 流完全一致。"
+        },
+        {
+          "path": "spike/sp02/src/main/java/com/example/spike/core/ToolCallExecutor.java",
+          "status": "checked",
+          "reason": "格式 + 失败文案 TOOL_EXECUTION_FAILED；台账/成功路径未变，token 流差异仅 3 个注释 *。"
+        },
+        {
+          "path": "spike/sp02/src/main/java/com/example/spike/memory/MessageJsonCodec.java",
+          "status": "checked",
+          "reason": "纯格式；JSON 字段/格式未变，token 流差异仅 1 个注释 *。"
+        },
+        {
+          "path": "spike/sp02/src/main/java/com/example/spike/tools/SpikeTools.java",
+          "status": "checked",
+          "reason": "纯格式；token 流完全一致。"
+        },
+        {
+          "path": "spike/sp02/src/main/java/com/example/spike/tools/ToolRegistry.java",
+          "status": "checked",
+          "reason": "纯格式；token 流差异仅 3 个注释 *。"
+        },
+        {
+          "path": "spike/sp02/src/main/java/com/example/spike/web/Sp02Controller.java",
+          "status": "checked",
+          "reason": "格式 + drive/handle 统一 RUN_FAILED 与服务端 WARN；SYSTEM_PROMPT 文本块运行时字符串一致，帧/状态/HTTP 语义未变，token 流差异仅 2 个注释 *。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "pom.xml 零 diff；新增仅 JDK AtomicLong 与既有 SLF4J，未新增/升级依赖。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "19 个 Java 无 Tab、UTF-8、空格缩进并经 IDEA Reformat；token 流除注释 * 外一致，方法签名/import/语句未变。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "留档/反序列化失败可观测且 DEBUG/TRACE 不限流；对外异常文本统一 TOOL_EXECUTION_FAILED/RUN_FAILED，原始 Throwable 仅服务端 WARN 末位；未知 run 显式失败。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端、对外用户文案或交互流程；RUN_FAILED 为既有字段值。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "run_error 帧名/字段、FAILED 迁移、订阅关闭与正常 SSE 路径未变；Redis 写/trim/expire/TTL 未变；线程池容量/拒绝策略与索引/TTL 按冻结未动，风险仍开放。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改流式分帧/编码；SYSTEM_PROMPT 文本块剥离后运行时字符串一致，JSON 字段/格式未变。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 与 K3 终审均 APPROVED；归档 diff/stat 哈希逐字节复现；Reformat 增量经逐 hunk/token 核对为纯布局；离线 package EXIT=0；真实 Redis/模型/续跑/HTTP 500/池饱和 NOT_RUN。"
+        }
+      }
     }
   ]
 }

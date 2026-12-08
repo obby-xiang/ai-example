@@ -20,67 +20,73 @@ import java.util.Map;
  */
 public class RunSnapshot {
 
-	public static final String RUNNING = "RUNNING";
+    public static final String RUNNING = "RUNNING";
 
-	public static final String SUSPENDED = "SUSPENDED";
+    public static final String SUSPENDED = "SUSPENDED";
 
-	public static final String DONE = "DONE";
+    public static final String DONE = "DONE";
 
-	public static final String FAILED = "FAILED";
+    public static final String FAILED = "FAILED";
 
-	public String runId;
+    public String runId;
 
-	public String sessionId;
+    public String sessionId;
 
-	public String mode;
+    public String mode;
 
-	public String status = RUNNING;
+    public String status = RUNNING;
 
-	public int round;
+    public int round;
 
-	public String systemPrompt;
+    public String systemPrompt;
 
-	/** 已完成上下文：每条消息的 JSON（MessageJsonCodec 格式）。 */
-	public List<String> messageJson = new ArrayList<>();
+    /**
+     * 已完成上下文：每条消息的 JSON（MessageJsonCodec 格式）。
+     */
+    public List<String> messageJson = new ArrayList<>();
 
-	/** 挂起中的 assistant 消息文本正文。 */
-	public String assistantContent;
+    /**
+     * 挂起中的 assistant 消息文本正文。
+     */
+    public String assistantContent;
 
-	/** 挂起中的 assistant(tool_calls)（顺序即模型给出的顺序）。 */
-	public List<PendingToolCall> inFlightToolCalls = new ArrayList<>();
+    /**
+     * 挂起中的 assistant(tool_calls)（顺序即模型给出的顺序）。
+     */
+    public List<PendingToolCall> inFlightToolCalls = new ArrayList<>();
 
-	public String finalText;
+    public String finalText;
 
-	public String error;
+    public String error;
 
-	public int emittedChars;
+    public int emittedChars;
 
-	public String createdBy;
+    public String createdBy;
 
-	public long createdAtMs;
+    public long createdAtMs;
 
-	public long updatedAtMs;
+    public long updatedAtMs;
 
-	public List<String> resumedBy = new ArrayList<>();
+    public List<String> resumedBy = new ArrayList<>();
 
-	public Map<String, Object> asMap() {
-		Map<String, Object> out = new LinkedHashMap<>();
-		out.put("runId", this.runId);
-		out.put("sessionId", this.sessionId);
-		out.put("mode", this.mode);
-		out.put("status", this.status);
-		out.put("round", this.round);
-		out.put("messageCount", this.messageJson.size());
-		out.put("inFlight", this.inFlightToolCalls.size());
-		out.put("assistantContent", this.assistantContent);
-		out.put("finalText", this.finalText);
-		out.put("error", this.error);
-		out.put("emittedChars", this.emittedChars);
-		out.put("createdBy", this.createdBy);
-		out.put("createdAtMs", this.createdAtMs);
-		out.put("updatedAtMs", this.updatedAtMs);
-		out.put("resumedBy", this.resumedBy);
-		return out;
-	}
+    public Map<String, Object> asMap() {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("runId", this.runId);
+        out.put("sessionId", this.sessionId);
+        out.put("mode", this.mode);
+        out.put("status", this.status);
+        out.put("round", this.round);
+        out.put("messageCount", this.messageJson.size());
+        out.put("inFlight", this.inFlightToolCalls.size());
+        out.put("assistantContent", this.assistantContent);
+        out.put("finalText", this.finalText);
+        out.put("error", this.error);
+        out.put("emittedChars", this.emittedChars);
+        out.put("createdBy", this.createdBy);
+        out.put("createdAtMs", this.createdAtMs);
+        out.put("updatedAtMs", this.updatedAtMs);
+        out.put("resumedBy", this.resumedBy);
+        return out;
+    }
 
 }

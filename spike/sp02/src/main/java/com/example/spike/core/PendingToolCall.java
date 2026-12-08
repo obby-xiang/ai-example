@@ -13,68 +13,80 @@ import java.util.Map;
  */
 public class PendingToolCall {
 
-	/** 等待外部输入。 */
-	public static final String PENDING = "PENDING";
+    /**
+     * 等待外部输入。
+     */
+    public static final String PENDING = "PENDING";
 
-	/** 前端工具结果已回灌。 */
-	public static final String FRONTEND_RESULT = "FRONTEND_RESULT";
+    /**
+     * 前端工具结果已回灌。
+     */
+    public static final String FRONTEND_RESULT = "FRONTEND_RESULT";
 
-	/** 人工已放行（未必已执行）。 */
-	public static final String APPROVED = "APPROVED";
+    /**
+     * 人工已放行（未必已执行）。
+     */
+    public static final String APPROVED = "APPROVED";
 
-	/** 人工已拒绝。 */
-	public static final String REJECTED = "REJECTED";
+    /**
+     * 人工已拒绝。
+     */
+    public static final String REJECTED = "REJECTED";
 
-	/** 确认门超时（未执行）。 */
-	public static final String TIMEOUT = "TIMEOUT";
+    /**
+     * 确认门超时（未执行）。
+     */
+    public static final String TIMEOUT = "TIMEOUT";
 
-	public String toolCallId;
+    public String toolCallId;
 
-	public String name;
+    public String name;
 
-	/** {@code AssistantMessage.ToolCall.type()} 原文（OpenAI 协议下为 function）。 */
-	public String type = "function";
+    /**
+     * {@code AssistantMessage.ToolCall.type()} 原文（OpenAI 协议下为 function）。
+     */
+    public String type = "function";
 
-	public String kind;
+    public String kind;
 
-	public String arguments;
+    public String arguments;
 
-	public String status = PENDING;
+    public String status = PENDING;
 
-	public String reason;
+    public String reason;
 
-	public String resultText;
+    public String resultText;
 
-	public boolean executed;
+    public boolean executed;
 
-	public String executedBy;
+    public String executedBy;
 
-	public long executedAtMs;
+    public long executedAtMs;
 
-	public long requestedAtMs;
+    public long requestedAtMs;
 
-	public long resolvedAtMs;
+    public long resolvedAtMs;
 
-	public Map<String, Object> asMap() {
-		Map<String, Object> out = new LinkedHashMap<>();
-		out.put("toolCallId", this.toolCallId);
-		out.put("name", this.name);
-		out.put("type", this.type);
-		out.put("kind", this.kind);
-		out.put("arguments", this.arguments);
-		out.put("status", this.status);
-		out.put("reason", this.reason);
-		out.put("resultText", this.resultText);
-		out.put("executed", this.executed);
-		out.put("executedBy", this.executedBy);
-		out.put("executedAtMs", this.executedAtMs);
-		out.put("requestedAtMs", this.requestedAtMs);
-		out.put("resolvedAtMs", this.resolvedAtMs);
-		return out;
-	}
+    public Map<String, Object> asMap() {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("toolCallId", this.toolCallId);
+        out.put("name", this.name);
+        out.put("type", this.type);
+        out.put("kind", this.kind);
+        out.put("arguments", this.arguments);
+        out.put("status", this.status);
+        out.put("reason", this.reason);
+        out.put("resultText", this.resultText);
+        out.put("executed", this.executed);
+        out.put("executedBy", this.executedBy);
+        out.put("executedAtMs", this.executedAtMs);
+        out.put("requestedAtMs", this.requestedAtMs);
+        out.put("resolvedAtMs", this.resolvedAtMs);
+        return out;
+    }
 
-	public boolean resolved() {
-		return !PENDING.equals(this.status);
-	}
+    public boolean resolved() {
+        return !PENDING.equals(this.status);
+    }
 
 }

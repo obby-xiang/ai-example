@@ -11,55 +11,56 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public final class Gate<T> {
 
-	private final String key;
+    private final String key;
 
-	private final CountDownLatch latch = new CountDownLatch(1);
+    private final CountDownLatch latch = new CountDownLatch(1);
 
-	private final AtomicReference<T> value = new AtomicReference<>();
+    private final AtomicReference<T> value = new AtomicReference<>();
 
-	private final long createdAt = System.currentTimeMillis();
+    private final long createdAt = System.currentTimeMillis();
 
-	private volatile long releasedAt;
+    private volatile long releasedAt;
 
-	public Gate(String key) {
-		this.key = key;
-	}
+    public Gate(String key) {
+        this.key = key;
+    }
 
-	public String key() {
-		return this.key;
-	}
+    public String key() {
+        return this.key;
+    }
 
-	/** 返回 null 表示超时。 */
-	public T await(int seconds) {
-		try {
-			if (!this.latch.await(seconds, TimeUnit.SECONDS)) {
-				return null;
-			}
-		}
-		catch (InterruptedException ex) {
-			Thread.currentThread().interrupt();
-			return null;
-		}
-		return this.value.get();
-	}
+    /**
+     * 返回 null 表示超时。
+     */
+    public T await(int seconds) {
+        try {
+            if (!this.latch.await(seconds, TimeUnit.SECONDS)) {
+                return null;
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
+        return this.value.get();
+    }
 
-	public boolean complete(T result) {
-		if (this.latch.getCount() == 0L) {
-			return false;
-		}
-		this.value.set(result);
-		this.releasedAt = System.currentTimeMillis();
-		this.latch.countDown();
-		return true;
-	}
+    public boolean complete(T result) {
+        if (this.latch.getCount() == 0L) {
+            return false;
+        }
+        this.value.set(result);
+        this.releasedAt = System.currentTimeMillis();
+        this.latch.countDown();
+        return true;
+    }
 
-	public boolean isDone() {
-		return this.latch.getCount() == 0L;
-	}
+    public boolean isDone() {
+        return this.latch.getCount() == 0L;
+    }
 
-	public long waitedMs() {
-		long end = this.releasedAt == 0L ? System.currentTimeMillis() : this.releasedAt;
-		return end - this.createdAt;
-	}
+    public long waitedMs() {
+        long end = this.releasedAt == 0L ? System.currentTimeMillis() : this.releasedAt;
+        return end - this.createdAt;
+    }
 
 }
