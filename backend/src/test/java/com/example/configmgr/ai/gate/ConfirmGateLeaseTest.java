@@ -215,6 +215,78 @@ class ConfirmGateLeaseTest {
 			.isEqualTo(1);
 	}
 
+	// ── 排队期续租与提交拒绝收尾 ────────────────────────────────────────
+
+	@Test
+	void queuedDispatchKeepsFreshLeaseUntilHandoff() {
+		seedSuspended(PendingToolCall.PENDING);
+
+		ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "同意");
+
+		assertThat(submission.resumeTrigger().outcome()).isEqualTo("SCHEDULED");
+		assertThat(this.dispatched).as("fake executor 只捕获任务、不运行").hasSize(1);
+		String leaseKey = this.store.runLeaseKey(RUN_ID);
+		assertThat(this.fake.string(leaseKey)).as("fresh 租约已创建").isNotNull();
+		assertThat(this.renewScheduler.activeCount()).as("入池前已登记续租").isEqualTo(1);
+		int renewalsBefore = this.fake.renewCalls.get();
+		assertThat(this.renewScheduler.tick()).as("排队期续租任务可执行").isEqualTo(1);
+		assertThat(this.fake.renewCalls.get()).as("排队期确实续租").isEqualTo(renewalsBefore + 1);
+
+		LeaseService.Lease held = this.leases.heldLease(leaseKey).orElseThrow();
+		this.leases.release(held);
+		assertThat(this.renewScheduler.activeCount()).as("释放后停止续租").isZero();
+
+		InMemoryRunStore rejectingStore = new InMemoryRunStore(true);
+		rejectingStore.useLeaseFacility(this.leases);
+		seedSuspended(rejectingStore);
+		ConfirmGate rejecting = new ConfirmGate(rejectingStore, this.registry, this.properties, this.cancellations,
+				this.beacon, List.of(), this.provider, runnable -> {
+					throw new java.util.concurrent.RejectedExecutionException("trigger pool saturated");
+				}, this.leases, this.retry);
+
+		ConfirmGate.Submission rejected = rejecting.submitDecision(RUN_ID, TOOL_CALL_ID, true, "同意");
+
+		assertThat(rejected.resumeTrigger().outcome()).isEqualTo("EXECUTOR_SATURATED");
+		assertThat(this.fake.string(leaseKey)).as("提交拒绝后 fresh 租约归还").isNull();
+		assertThat(this.renewScheduler.activeCount()).as("提交拒绝后续租任务停止").isZero();
+	}
+
+	@Test
+	void dispatchReleaseFailureStopsPreciseRenewalAndDoesNotLeak() {
+		java.util.concurrent.atomic.AtomicBoolean releaseTried = new java.util.concurrent.atomic.AtomicBoolean();
+		LeaseService failingRelease = new LeaseService(this.fake.redis, this.properties, this.renewScheduler, "inst-a") {
+			@Override
+			public boolean isReleased(Lease lease) {
+				releaseTried.set(true);
+				throw new IllegalStateException("release unavailable");
+			}
+		};
+		InMemoryRunStore releaseStore = new InMemoryRunStore(true);
+		releaseStore.useLeaseFacility(failingRelease);
+		seedSuspended(releaseStore);
+		when(this.resumeService.resume(eq(RUN_ID), eq(false), any())).thenReturn(new ResumeService.ResumeResult(
+				ResumeService.Outcome.POOL_SATURATED, Map.of("runId", RUN_ID, "resumed", false)));
+		ConfirmGate releasing = new ConfirmGate(releaseStore, this.registry, this.properties, this.cancellations,
+				this.beacon, List.of(), this.provider, this.dispatched::add, failingRelease, this.retry);
+
+		ConfirmGate.Submission submission = releasing.submitDecision(RUN_ID, TOOL_CALL_ID, true, "同意");
+		assertThat(submission.resumeTrigger().outcome()).isEqualTo("SCHEDULED");
+		assertThat(this.dispatched).hasSize(1);
+		assertThat(this.renewScheduler.activeCount()).as("排队期已有续租登记").isEqualTo(1);
+		long epoch = releaseStore.heldRunEpoch(RUN_ID);
+		String leaseKey = releaseStore.runLeaseKey(RUN_ID);
+		assertThat(epoch).isPositive();
+
+		this.drainDispatch();
+
+		assertThat(releaseTried).as("releasable 结局尝试了释放").isTrue();
+		assertThat(this.renewScheduler.activeCount()).as("释放未确认后精确停止本 epoch 续租").isZero();
+		int renewalsBefore = this.fake.renewCalls.get();
+		this.renewScheduler.tick();
+		assertThat(this.fake.renewCalls.get()).as("停止后不再续租").isEqualTo(renewalsBefore);
+		assertThat(this.fake.string(leaseKey)).as("未确认释放时保留租约等待 TTL").isNotNull();
+	}
+
 	// ── G3 抢不到分支 ──────────────────────────────────────────────────────
 
 	@Test
