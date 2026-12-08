@@ -3,7 +3,6 @@ package com.example.spike.ai;
 import java.util.List;
 
 import com.example.spike.tools.ToolRegistry;
-
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.model.tool.DefaultToolExecutionEligibilityPredicate;
@@ -27,37 +26,37 @@ import org.springframework.ai.model.tool.ToolExecutionEligibilityPredicate;
  */
 public class SpikeEligibilityPredicate implements ToolExecutionEligibilityPredicate {
 
-	private final DefaultToolExecutionEligibilityPredicate delegate = new DefaultToolExecutionEligibilityPredicate();
+    private final DefaultToolExecutionEligibilityPredicate delegate = new DefaultToolExecutionEligibilityPredicate();
 
-	private volatile boolean suppressExternal;
+    private volatile boolean suppressExternal;
 
-	public SpikeEligibilityPredicate(boolean suppressExternal) {
-		this.suppressExternal = suppressExternal;
-	}
+    public SpikeEligibilityPredicate(boolean suppressExternal) {
+        this.suppressExternal = suppressExternal;
+    }
 
-	public boolean isSuppressExternal() {
-		return this.suppressExternal;
-	}
+    public boolean isSuppressExternal() {
+        return this.suppressExternal;
+    }
 
-	public void setSuppressExternal(boolean suppressExternal) {
-		this.suppressExternal = suppressExternal;
-	}
+    public void setSuppressExternal(boolean suppressExternal) {
+        this.suppressExternal = suppressExternal;
+    }
 
-	@Override
-	public boolean test(ChatOptions options, ChatResponse response) {
-		if (!this.suppressExternal) {
-			return this.delegate.test(options, response);
-		}
-		if (response == null || !response.hasToolCalls()) {
-			return false;
-		}
-		var output = response.getResult() == null ? null : response.getResult().getOutput();
-		if (output == null || output.getToolCalls() == null || output.getToolCalls().isEmpty()) {
-			return false;
-		}
-		List<String> names = output.getToolCalls().stream().map(tc -> tc.name()).toList();
-		boolean hasExternal = names.stream().anyMatch(name -> ToolRegistry.kindOf(name) != ToolRegistry.Kind.BACKEND);
-		return !hasExternal;
-	}
+    @Override
+    public boolean test(ChatOptions options, ChatResponse response) {
+        if (!this.suppressExternal) {
+            return this.delegate.test(options, response);
+        }
+        if (response == null || !response.hasToolCalls()) {
+            return false;
+        }
+        var output = response.getResult() == null ? null : response.getResult().getOutput();
+        if (output == null || output.getToolCalls() == null || output.getToolCalls().isEmpty()) {
+            return false;
+        }
+        List<String> names = output.getToolCalls().stream().map(tc -> tc.name()).toList();
+        boolean hasExternal = names.stream().anyMatch(name -> ToolRegistry.kindOf(name) != ToolRegistry.Kind.BACKEND);
+        return !hasExternal;
+    }
 
 }

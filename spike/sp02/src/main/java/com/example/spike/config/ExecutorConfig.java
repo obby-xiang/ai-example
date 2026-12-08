@@ -17,20 +17,20 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class ExecutorConfig {
 
-	@Bean(name = "sp02Executor", destroyMethod = "shutdown")
-	public ExecutorService sp02Executor(SpikeProperties properties) {
-		ThreadPoolExecutor executor = new ThreadPoolExecutor(0, properties.getSuspendPoolSize(), 60L, TimeUnit.SECONDS,
-				new SynchronousQueue<>(), new java.util.concurrent.ThreadFactory() {
-					private final java.util.concurrent.atomic.AtomicInteger seq = new java.util.concurrent.atomic.AtomicInteger();
+    @Bean(name = "sp02Executor", destroyMethod = "shutdown")
+    public ExecutorService sp02Executor(SpikeProperties properties) {
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(0, properties.getSuspendPoolSize(), 60L, TimeUnit.SECONDS,
+                new SynchronousQueue<>(), new java.util.concurrent.ThreadFactory() {
+            private final java.util.concurrent.atomic.AtomicInteger seq = new java.util.concurrent.atomic.AtomicInteger();
 
-					@Override
-					public Thread newThread(Runnable runnable) {
-						Thread thread = new Thread(runnable, "sp02-run-" + this.seq.incrementAndGet());
-						thread.setDaemon(true);
-						return thread;
-					}
-				}, new ThreadPoolExecutor.AbortPolicy());
-		return executor;
-	}
+            @Override
+            public Thread newThread(Runnable runnable) {
+                Thread thread = new Thread(runnable, "sp02-run-" + this.seq.incrementAndGet());
+                thread.setDaemon(true);
+                return thread;
+            }
+        }, new ThreadPoolExecutor.AbortPolicy());
+        return executor;
+    }
 
 }
