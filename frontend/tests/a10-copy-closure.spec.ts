@@ -35,7 +35,7 @@ vi.mock('element-plus', async (importOriginal) => {
   }
 })
 
-import { normalizeError } from '@/api/http'
+import { ApiError, get, normalizeError } from '@/api/http'
 import { confirmIrreversible, confirmPublishByMode } from '@/utils/confirm-irreversible'
 import DefinitionsView from '@/views/DefinitionsView.vue'
 import JobProgress from '@/components/JobProgress.vue'
@@ -223,6 +223,50 @@ describe('R-06 HTTP 兜底走 api.error.*，技术细节只进 console', () => {
   it('非 Error 兜底也不吐硬编码中文', () => {
     applyLocale('en-US')
     expect(normalizeError('weird').message).toBe('Something went wrong. Try again later.')
+  })
+
+  it('P14 对象判形：bodyAs / 信封与裸对象 / readBodyField 边界保持原语义', async () => {
+    applyLocale('en-US')
+
+    // #1 bodyAs：对象与数组放行（同一引用），标量与 null 返回 null。
+    const objBody = { runId: 'r-1' }
+    expect(new ApiError('m', 409, 'SESSION_BUSY', objBody).bodyAs()).toBe(objBody)
+    const arrBody = [{ runId: 'r-2' }]
+    expect(new ApiError('m', 409, 'SESSION_BUSY', arrBody).bodyAs()).toBe(arrBody)
+    for (const scalar of [null, undefined, 'x', 0, false]) {
+      expect(new ApiError('m', 409, 'SESSION_BUSY', scalar).bodyAs()).toBeNull()
+    }
+
+    // #2 信封判形：success 为 boolean 才拆包；裸对象与 success 非 boolean 的响应原样返回。
+    const envelope = await get<{ ok: number }>('/p14/envelope', {
+      adapter: async (config) => ({ data: { success: true, data: { ok: 1 } }, status: 200, statusText: 'OK', headers: {}, config })
+    })
+    expect(envelope).toEqual({ ok: 1 })
+    const naked = await get<{ code: string }>('/p14/naked', {
+      adapter: async (config) => ({ data: { code: 'SESSION_BUSY' }, status: 200, statusText: 'OK', headers: {}, config })
+    })
+    expect(naked).toEqual({ code: 'SESSION_BUSY' })
+    const nonBoolean = await get<{ success: string; data: number }>('/p14/non-boolean', {
+      adapter: async (config) => ({ data: { success: 'yes', data: 7 }, status: 200, statusText: 'OK', headers: {}, config })
+    })
+    expect(nonBoolean).toEqual({ success: 'yes', data: 7 })
+
+    // #3 readBodyField（经 normalizeError，普通字符串收窄保留）：非空 code/message 读出；
+    // 空串、String 包装对象与非对象体一律落回状态码/兜底文案。
+    const failed = (data: unknown) => normalizeError(new AxiosError(
+      'Request failed with status code 409',
+      'ERR_BAD_RESPONSE',
+      { url: '/api/x' } as never,
+      undefined,
+      { status: 409, statusText: 'Conflict', headers: {}, config: { url: '/api/x' }, data } as never
+    ))
+    const withMessage = failed({ code: 'SESSION_BUSY', message: 'boom' })
+    expect(withMessage.code).toBe('SESSION_BUSY')
+    expect(withMessage.message).toBe('boom')
+    expect(failed({ code: 'SESSION_BUSY', message: '' }).code).toBe('SESSION_BUSY')
+    expect(failed({ code: new String('SESSION_BUSY') }).code).toBe('409')
+    expect(failed('plain').code).toBe('409')
+    expect(failed(null).code).toBe('409')
   })
 })
 

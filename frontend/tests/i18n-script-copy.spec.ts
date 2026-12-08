@@ -18,7 +18,7 @@ import { applyLocale } from '@/locales'
 import { translate } from '@/composables/useCopy'
 import { cardStatusOf, readableValue } from '@/utils/blocks'
 import { buildErrorCard } from '@/utils/error-card'
-import { describeAiConfigError, useAiSettingsCopy } from '@/constants/ai-settings-copy'
+import { aiConfigErrorKey, describeAiConfigError, errorCodeOf, useAiSettingsCopy } from '@/constants/ai-settings-copy'
 import { useAiStore } from '@/stores/ai'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { ApiError } from '@/api/http'
@@ -230,5 +230,23 @@ describe('L-69-⑤ AI 设置文案键表（ai-settings-copy）随语言', () => 
     expect(en.toLowerCase()).toContain('re-enter the key')
     expect(en).not.toBe(describeAiConfigError({ code: 'INVALID_PARAM' }))
     expect(en).not.toBe('Operation failed; please retry.')
+  })
+
+  it('P14 错误码判形：空码/nil 无键，数字与 String 包装码不被当成 code', () => {
+    // #9 aiConfigErrorKey：空串/null/undefined 一律无文案键；已知码照旧命中，未知码仍 null。
+    expect(aiConfigErrorKey('')).toBeNull()
+    expect(aiConfigErrorKey(null)).toBeNull()
+    expect(aiConfigErrorKey(undefined)).toBeNull()
+    expect(aiConfigErrorKey('KEY_EMPTY')).toBe('ai.settings.errors.KEY_EMPTY')
+    expect(aiConfigErrorKey('NO_SUCH_CODE')).toBeNull()
+    // #10 errorCodeOf：ApiError / 自有 code / 原型继承 code 可读；无 code、空 code、数字、包装对象、原始字符串不可读。
+    expect(errorCodeOf(new ApiError('m', 409, 'SESSION_BUSY', null))).toBe('SESSION_BUSY')
+    expect(errorCodeOf({ code: 'PROVIDER_GONE' })).toBe('PROVIDER_GONE')
+    expect(errorCodeOf(Object.create({ code: 'INHERITED_CODE' }))).toBe('INHERITED_CODE')
+    expect(errorCodeOf({})).toBeNull()
+    expect(errorCodeOf({ code: '' })).toBeNull()
+    expect(errorCodeOf({ code: 42 })).toBeNull()
+    expect(errorCodeOf({ code: new String('WRAPPED') })).toBeNull()
+    expect(errorCodeOf('RAW_STRING')).toBeNull()
   })
 })

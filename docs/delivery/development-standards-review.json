@@ -35979,6 +35979,30 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码、JSON或流式解析。"},
         "verification-review": {"status":"checked","reason":"最终diff双审通过、test-compile通过；真实模型四输入明确NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:0e1c8715592da156be31182e06f5b128ee41cf0d3230e08a4fe857e732c1040b",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核P14公共工具整改：前端4文件按K3限定使用lodash对象判形/空集合判断，保留原始字符串收窄、in和SSR/null哨兵；cluster3-probe复用Node Object.hasOwn/isDeepStrictEqual/matchAll并删除逐字重复helper，HOLD的NaN/undefined深比较、稳定指纹和失败关闭语义未动。最终9文件含5个纳管文件和4个既有测试，diff SHA-256=92e06c6b497d4be062eff7eed53d9f98689aa91edc7352a2d01563e893d23b08，与最新主线交付分支逐字节一致；DeepSeek与K3交付确认均APPROVED。4个单it、LF等价副本self-check 40/40、typecheck/lint/build均独立原始日志exit0，证据目录<RUNTIME_LOG_DIR>/p14/；CRLF仅为本机检出环境，未改配置或无关shell。真实集群、多实例、浏览器/模型和全量测试NOT_RUN，无新增依赖，前端未用IDEA。",
+      "reviewedAt": "2026-12-08T12:28:11+08:00",
+      "reviewer": "施工：DeepSeek；独立复审：DeepSeek APPROVED；K3.1 Pro 交付确认 APPROVED；主控核对最新主线diff哈希",
+      "specChanges": [],
+      "files": [
+        {"path":"frontend/src/api/http.ts","status":"checked","reason":"仅API响应对象判形复用isObjectLike，success布尔校验和字符串字段收窄不变。"},
+        {"path":"frontend/src/api/tasks.ts","status":"checked","reason":"模板下载codes空判断复用isEmpty，请求参数语义不变。"},
+        {"path":"frontend/src/constants/ai-settings-copy.ts","status":"checked","reason":"错误码空值和对象判形复用lodash，错误投影不变。"},
+        {"path":"frontend/src/locales/index.ts","status":"checked","reason":"locale字符串类型判断复用isString，SSR和列表校验不变。"},
+        {"path":"scripts/ci/cluster3-probe.mjs","status":"checked","reason":"复用Node通用能力并删除重复helper，HOLD与机器错误码/失败关闭不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有lodash和Node内置模块，无新增依赖。"},
+        "java-api-style": {"status":"checked","reason":"TS/MJS保持现有格式，前端禁止IDEA；无Java diff。"},
+        "logging-exception-safety": {"status":"checked","reason":"探针错误码、诊断和失败关闭保留，预期stderr不静默。"},
+        "toc-interaction": {"status":"not-affected","reason":"无用户文案或交互变化。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未改运行协议、Redis或集群产品代码，仅验证探针与前端类型工具。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审通过，8条独立日志exit0且diff未变；真实集群和全量测试NOT_RUN。"}
+      }
     }
   ]
 }
