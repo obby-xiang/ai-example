@@ -822,6 +822,22 @@ public final class FakeLeaseRedis {
 			touchTtl(key, Duration.ofMillis(Long.parseLong(str(args.get(2)))));
 			return 1L;
 		}
+		if (body.contains("if (not current and ARGV[2] ~= '') or (current and current ~= ARGV[2])")) {
+			// CreateTaskDraftStore.CAS_DRAFT_SCRIPT：期望原文相等才写合并值并续 TTL。
+			String key = str(keys.get(0));
+			String field = str(args.get(0));
+			String expected = str(args.get(1));
+			String merged = str(args.get(2));
+			Duration ttl = Duration.ofMillis(Long.parseLong(str(args.get(3))));
+			Map<String, String> draft = table(key);
+			String current = draft.get(field);
+			if ((current == null && !expected.isEmpty()) || (current != null && !current.equals(expected))) {
+				return 0L;
+			}
+			draft.put(field, merged);
+			touchTtl(key, ttl);
+			return 1L;
+		}
 		if (body.contains(SESSION_RUNS_REGISTER_MARK)) {
 			if (this.failSessionRunsRegister) {
 				throw new IllegalStateException("会话→run 索引不可用（模拟）");

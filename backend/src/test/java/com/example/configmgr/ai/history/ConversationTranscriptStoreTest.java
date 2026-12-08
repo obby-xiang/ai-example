@@ -45,7 +45,7 @@ class ConversationTranscriptStoreTest {
 
 	private static final long USER = 101L;
 
-	private static final Duration TTL = Duration.ofHours(24);
+	private static final Duration TTL = Duration.ofHours(26);
 
 	private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
 

@@ -37,7 +37,7 @@ class CreateTaskDraftStoreAtomicTtlTest {
 
     private static final Duration TTL = Duration.ofHours(48);
 
-    private static final Duration EXPECTED_TTL = Duration.ofHours(24);
+    private static final Duration EXPECTED_TTL = Duration.ofHours(26);
 
     private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 

@@ -74,7 +74,7 @@ public class CreateTaskDraftStore {
                                 @NonNull AiProperties properties, ObjectProvider<RunStore> runStoreProvider) {
         this.redisProvider = redisProvider;
         this.runStoreProvider = runStoreProvider;
-        this.ttl = Objects.requireNonNull(Objects.requireNonNull(properties, "properties").getEffectiveSessionTtl(),
+        this.ttl = Objects.requireNonNull(Objects.requireNonNull(properties, "properties").getEffectiveSessionContentTtl(),
                 "session TTL");
     }
 

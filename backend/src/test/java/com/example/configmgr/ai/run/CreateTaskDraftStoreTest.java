@@ -3,6 +3,7 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -31,8 +32,11 @@ class CreateTaskDraftStoreTest {
 
     private CreateTaskDraftStore store;
 
+    private RequestContextUtils.SafeCloseable identity;
+
     @BeforeEach
     void setUp() {
+        this.identity = RequestContextUtils.useContext(1L, 101L);
         ObjectProvider<StringRedisTemplate> redisProvider = mock(ObjectProvider.class);
         when(redisProvider.getIfAvailable()).thenReturn(this.fake.redis);
         ObjectProvider<RunStore> runStoreProvider = mock(ObjectProvider.class);
@@ -45,6 +49,14 @@ class CreateTaskDraftStoreTest {
         when(this.runStore.snapshotOwner("run-unreadable")).thenReturn(new RunStore.SnapshotOwner(
                 RunStore.SnapshotOwner.State.UNREADABLE, null));
         this.store = new CreateTaskDraftStore(redisProvider, new AiProperties(), runStoreProvider);
+    }
+
+    @AfterEach
+    void releaseIdentity() {
+        if (this.identity != null) {
+            this.identity.close();
+            this.identity = null;
+        }
     }
 
     @Test
@@ -61,7 +73,7 @@ class CreateTaskDraftStoreTest {
         assertThat(second.defCodes()).containsExactly("FX_RATE");
 
         assertThat(this.store.read("run-3", TASK_ID + 99)).isNull();
-        assertThat(this.fake.expiry(CreateTaskDraftStore.sessionKey(SESSION_ID))).isEqualTo(Duration.ofHours(24));
+        assertThat(this.fake.expiry(CreateTaskDraftStore.sessionKey(SESSION_ID))).isEqualTo(Duration.ofHours(26));
     }
 
     @Test

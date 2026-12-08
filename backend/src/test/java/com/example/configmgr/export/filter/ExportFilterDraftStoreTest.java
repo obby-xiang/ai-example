@@ -53,7 +53,7 @@ class ExportFilterDraftStoreTest {
             assertThat(otherInstance.read("session-1", "run-1")).isEqualTo(revised);
             assertThat(store.read("session-1", "run-2")).isNull();
             assertThat(store.read("session-2", "run-1")).isNull();
-            assertThat(fake.ttls.values()).containsExactly(Duration.ofMinutes(5));
+            assertThat(fake.ttls.values()).containsExactly(Duration.ofMinutes(125));
             assertThat(fake.permanentKeys()).isEmpty();
         }
     }
@@ -96,7 +96,7 @@ class ExportFilterDraftStoreTest {
             assertThat(store.readConfirmed("run-2", "tool-1")).isNull();
             assertThat(store.readConfirmed("run-1", "tool-2")).isNull();
             assertThat(store.readConfirmed("run-1", "tool-1").items()).containsExactlyElementsOf(confirmedItems);
-            assertThat(fake.ttls.values()).containsOnly(Duration.ofMinutes(5));
+            assertThat(fake.ttls.values()).containsOnly(Duration.ofMinutes(125));
             assertThat(fake.permanentKeys()).isEmpty();
         }
     }
@@ -121,8 +121,8 @@ class ExportFilterDraftStoreTest {
                     ExportFilterDraftStore.confirmedKey("run-1", "tool-1"));
             assertThat(hashTag(keys.get(0))).isEqualTo(hashTag(keys.get(1)));
             assertThat(fake.ttls)
-                    .containsEntry(keys.get(0), Duration.ofMinutes(5))
-                    .containsEntry(keys.get(1), Duration.ofMinutes(5));
+                    .containsEntry(keys.get(0), Duration.ofMinutes(125))
+                    .containsEntry(keys.get(1), Duration.ofMinutes(125));
             assertThat(store.read("session-1", "run-1")).isEqualTo(confirmed);
             assertThat(store.readConfirmed("run-1", "tool-1")).isEqualTo(confirmed);
         }

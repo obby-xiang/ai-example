@@ -36,7 +36,7 @@ class RunStoreTouchTest {
 
 	private static final String SESSION_KEY = RunStore.SESSION_CURRENT_PREFIX + SESSION_ID;
 
-	private static final Duration SESSION_TTL = Duration.ofHours(24);
+	private static final Duration SESSION_TTL = Duration.ofHours(26);
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
@@ -186,7 +186,8 @@ class RunStoreTouchTest {
 	 * <ol>
 	 * <li>挂起现场写入后<b>没有任何心跳</b>，30 分钟时键仍在（不被提前过期）；</li>
 	 * <li>另一实例（读侧，即 {@code GET /runs/current} 的调用点）touch 一次 ⇒ 续满；</li>
-	 * <li>累计 65 分钟（已超初始 40 分钟）仍活着，而<b>没人读的对照轮</b>按原 TTL 到期 ——
+	 * <li>再走到累计 175 分钟：已超对照轮的<b>内容 TTL</b>（40 分钟口子 + 固定 2h 宽限 = 2h40m，
+	 *     到 160 分钟到期），但被读侧续过的轮（30 分钟时续满，到 190 分钟到期）仍活着 ——
 	 *     证明确实是读侧续期救的这一轮，不是时钟没走。</li>
 	 * </ol>
 	 */
@@ -219,8 +220,8 @@ class RunStoreTouchTest {
 		assertThat(readerInstance.touchActiveRun(RUN_ID)).as("另一实例的读侧续期（/runs/current 的调用点）")
 			.isTrue();
 
-		// 再走 35 分钟：累计 65 分钟，已超初始 40 分钟
-		this.fake.advanceTime(Duration.ofMinutes(35));
+		// 再走到累计 175 分钟：已超对照轮的内容 TTL（2h40m），但未超 30 分钟时被续满的这一轮（到 3h10m）
+		this.fake.advanceTime(this.properties.getEffectiveSessionContentTtl().minusMinutes(15));
 
 		assertThat(this.store.get(RUN_ID)).as("靠读侧续期活着（不依赖挂起线程）").isNotNull();
 		assertThat(this.store.pendings(RUN_ID)).as("卡的后台数据同样续上").isNotEmpty();

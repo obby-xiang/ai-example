@@ -278,7 +278,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
                                      SessionPurgeGuard purgeGuard, Function<String, Set<String>> activeRunLookup) {
         this.redis = redis;
         this.codec = codec;
-        this.ttl = AiProperties.effectiveSessionTtl(ttl);
+        this.ttl = AiProperties.effectiveSessionContentTtl(ttl);
         this.purgeGuard = purgeGuard;
         this.activeRunLookup = activeRunLookup;
     }
@@ -327,7 +327,18 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
     }
 
     public static String stagingIndexKey(String conversationId) {
-        return STAGING_INDEX_PREFIX + TenantKeyScope.currentSegment() + "{" + escapedId(conversationId) + "}";
+        return stagingIndexKey(conversationId, TenantKeyScope.currentSegment());
+    }
+
+    /**
+     * 显式身份版本的 staging 索引键：续期等<b>异步/跨上下文</b>路径不得依赖 ThreadLocal 身份。
+     */
+    public static String stagingIndexKey(String conversationId, long tenantId, long userId) {
+        return stagingIndexKey(conversationId, TenantKeyScope.segmentOf(tenantId, userId));
+    }
+
+    private static String stagingIndexKey(String conversationId, String segment) {
+        return STAGING_INDEX_PREFIX + segment + "{" + escapedId(conversationId) + "}";
     }
 
     public List<String> stagingKeys(String conversationId) {

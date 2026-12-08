@@ -47,12 +47,14 @@ class RedisChatMemoryRepositoryClusterSafetyTest {
 
 	private static final String TENANT_SEGMENT = "1:101:";
 
-	private static final Duration TTL = Duration.ofHours(6);
+	private static final Duration GATE_TTL = Duration.ofHours(6);
+
+	private static final Duration CONTENT_TTL = Duration.ofHours(8);
 
 	private final FakeMemoryRedis fake = new FakeMemoryRedis();
 
 	private final RedisChatMemoryRepository repository = new RedisChatMemoryRepository(this.fake.redis,
-			new MessageJsonCodec(), TTL);
+			new MessageJsonCodec(), GATE_TTL);
 
 	private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
 
@@ -153,7 +155,7 @@ class RedisChatMemoryRepositoryClusterSafetyTest {
 				"staging 与 final 必须同槽");
 		assertFalse(this.fake.hasKey(this.fake.lastRenameSource), "提交后 staging 应消失");
 		assertTrue(this.fake.hasKey(finalKey()));
-		assertEquals(TTL, this.fake.expiry(finalKey()), "提交后 final TTL 必须等于配置值");
+		assertEquals(CONTENT_TTL, this.fake.expiry(finalKey()), "提交后 final TTL 必须等于内容 TTL（口子 + 2h）");
 		assertTrue(this.fake.hasKey(bareLegacy), "裸 legacy 不在当前命名空间，保存不得删除它");
 		assertTrue(this.fake.deletedKeys.isEmpty(), "当前保存不迁移/删除裸 legacy");
 		assertEquals(1, this.fake.indexAdds.get(), "STAGE_WRITE 必须 SADD staging token");
@@ -245,7 +247,7 @@ class RedisChatMemoryRepositoryClusterSafetyTest {
 
 		assertEquals(List.of("旧"), texts(this.repository.findByConversationId(CID)), "旧历史仍可读");
 		assertTrue(this.fake.hasKey(this.fake.lastStageKey), "finally DEL 失败时 staging 会残留");
-		assertEquals(TTL, this.fake.expiry(this.fake.lastStageKey), "残留 staging 必须带 TTL，不能永久孤儿");
+		assertEquals(CONTENT_TTL, this.fake.expiry(this.fake.lastStageKey), "残留 staging 必须带内容 TTL，不能永久孤儿");
 		this.fake.failRename = false;
 		this.fake.failDelete = false;
 		this.fake.redis.delete(this.fake.lastStageKey);

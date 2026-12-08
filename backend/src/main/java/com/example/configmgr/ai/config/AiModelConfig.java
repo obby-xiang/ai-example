@@ -76,7 +76,7 @@ public class AiModelConfig {
     @ConditionalOnMissingBean
     public ChatMemoryRepository chatMemoryRepository(StringRedisTemplate redisTemplate, MessageJsonCodec codec,
                                                      AiProperties properties, SessionPurgeGuard purgeGuard, RunStore runStore) {
-        return new RedisChatMemoryRepository(redisTemplate, codec, properties.getSessionTtl(), purgeGuard,
+        return new RedisChatMemoryRepository(redisTemplate, codec, properties.getEffectiveSessionTtl(), purgeGuard,
                 runStore::activeRunIds);
     }
 

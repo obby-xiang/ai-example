@@ -93,8 +93,8 @@ class RunStoreSlidingTtlTest {
 		this.store.touchActivity(runId);
 
 		assertThat(capturedTtl(this.store.beatKey(runId)))
-				.as("滑动续期：心跳把键重新养满 24h，不再有创建时刻封顶")
-				.isEqualTo(Duration.ofHours(24));
+				.as("滑动续期：心跳把键重新养满内容 TTL（26h = 口子 24h + 2h）")
+				.isEqualTo(Duration.ofHours(26));
 	}
 
 	@Test
@@ -105,8 +105,8 @@ class RunStoreSlidingTtlTest {
 		this.store.save(snapshot);
 
 		assertThat(capturedTtl(this.store.runKey(runId)))
-				.as("轮快照每次写入整额续期（已过 24h 的旧轮也不回落成最小正 TTL）")
-				.isEqualTo(Duration.ofHours(24));
+				.as("轮快照每次写入整额续期（内容 TTL 26h；已过 24h 的旧轮也不回落成最小正 TTL）")
+				.isEqualTo(Duration.ofHours(26));
 	}
 
 	@Test
@@ -127,8 +127,8 @@ class RunStoreSlidingTtlTest {
 		verify(this.redis).expire(org.mockito.ArgumentMatchers.eq(this.store.pendingKey(runId)), pendingTtl.capture());
 		ArgumentCaptor<Duration> ledgerTtl = ArgumentCaptor.forClass(Duration.class);
 		verify(this.redis).expire(org.mockito.ArgumentMatchers.eq(this.store.ledgerKey(runId)), ledgerTtl.capture());
-		assertThat(pendingTtl.getValue()).isEqualTo(Duration.ofHours(24));
-		assertThat(ledgerTtl.getValue()).isEqualTo(Duration.ofHours(24));
+		assertThat(pendingTtl.getValue()).isEqualTo(Duration.ofHours(26));
+		assertThat(ledgerTtl.getValue()).isEqualTo(Duration.ofHours(26));
 	}
 
 	@Test
@@ -139,13 +139,13 @@ class RunStoreSlidingTtlTest {
 
 		// 断言口径 = "每个应续的键都续到了"，不锁调用次数形态（L-139：逐键 try 后，
 		// 单键失败不应改变其余键的续期；times(5) 会在"一个键失败"时变成假红）。
-		verify(this.redis).expire(this.store.runKey(runId), Duration.ofHours(24));
-		verify(this.redis).expire(this.store.runStateKey(runId), Duration.ofHours(24));
-		verify(this.redis).expire(this.store.pendingKey(runId), Duration.ofHours(24));
-		verify(this.redis).expire(this.store.seqKey(runId), Duration.ofHours(24));
+		verify(this.redis).expire(this.store.runKey(runId), Duration.ofHours(26));
+		verify(this.redis).expire(this.store.runStateKey(runId), Duration.ofHours(26));
+		verify(this.redis).expire(this.store.pendingKey(runId), Duration.ofHours(26));
+		verify(this.redis).expire(this.store.seqKey(runId), Duration.ofHours(26));
 		// B23L1 批①：事件日志 Stream 与其余卡的后台数据同寿（挂起期无 append，靠心跳续期）
 		// （旧 LIST 事件键 ai:events 已退役，心跳面只剩 5 键：快照/状态/待决/seq/xevents）
-		verify(this.redis).expire(this.store.xeventsKey(runId), Duration.ofHours(24));
+		verify(this.redis).expire(this.store.xeventsKey(runId), Duration.ofHours(26));
 	}
 
 	/**
@@ -161,10 +161,10 @@ class RunStoreSlidingTtlTest {
 
 		this.store.renewSuspensionTtl(runId);
 
-		verify(this.redis).expire(this.store.runKey(runId), Duration.ofHours(24));
-		verify(this.redis).expire(this.store.runStateKey(runId), Duration.ofHours(24));
-		verify(this.redis).expire(this.store.seqKey(runId), Duration.ofHours(24));
-		verify(this.redis).expire(this.store.xeventsKey(runId), Duration.ofHours(24));
+		verify(this.redis).expire(this.store.runKey(runId), Duration.ofHours(26));
+		verify(this.redis).expire(this.store.runStateKey(runId), Duration.ofHours(26));
+		verify(this.redis).expire(this.store.seqKey(runId), Duration.ofHours(26));
+		verify(this.redis).expire(this.store.xeventsKey(runId), Duration.ofHours(26));
 		assertThat(RedisDegradation.count(RedisDegradation.L139_RENEW_KEY))
 			.as("单键失败必须计数（否则静默丢续期）")
 			.isGreaterThan(before);
@@ -180,12 +180,12 @@ class RunStoreSlidingTtlTest {
 
 		this.store.renewSuspensionTtl(runId);
 
-		verify(this.redis).expire(this.store.runKey(runId), Duration.ofHours(24));
+		verify(this.redis).expire(this.store.runKey(runId), Duration.ofHours(26));
 		verify(this.redis, org.mockito.Mockito.never())
-			.expire(this.store.pendingKey(runId), Duration.ofHours(24));
+			.expire(this.store.pendingKey(runId), Duration.ofHours(26));
 		assertThat(RedisDegradation.count(RedisDegradation.L139_RENEW_NOT_ATTEMPTED) - notAttemptedBefore)
-			.as("连接类失败后剩余 4 个键不尝试（不逐个等超时）")
-			.isEqualTo(4L);
+			.as("连接类失败后剩余 5 个键不尝试（心跳面 = 5 + xtrim；不逐个等超时）")
+			.isEqualTo(5L);
 	}
 
 	/** I-3 / Minor4：连接类异常被包装时也要沿 cause 链快速停止。 */
@@ -199,8 +199,8 @@ class RunStoreSlidingTtlTest {
 		this.store.renewSuspensionTtl(runId);
 
 		verify(this.redis, org.mockito.Mockito.never())
-			.expire(this.store.pendingKey(runId), Duration.ofHours(24));
-		assertThat(RedisDegradation.count(RedisDegradation.L139_RENEW_NOT_ATTEMPTED) - before).isEqualTo(4L);
+			.expire(this.store.pendingKey(runId), Duration.ofHours(26));
+		assertThat(RedisDegradation.count(RedisDegradation.L139_RENEW_NOT_ATTEMPTED) - before).isEqualTo(5L);
 	}
 
 	// ───────────────────────── 辅助 ─────────────────────────

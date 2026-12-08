@@ -32,7 +32,7 @@ import static org.mockito.Mockito.when;
  * 记"已落库的最大 epoch"，写入要求 {@code fence ≤ 本次 epoch}，并在同一步把 fence 推到本次 epoch。
  *
  * <p><b>红线 E3</b>：<b>不持租</b>（epoch = 0）时不得被 fence 写拒之门外 —— 单实例/降级路径的
- * 既有语义（同一个快照键、TTL 24h、无 fence 键）一点不变，快照写仍照落；只是非取消状态改为过一次
+ * 既有语义（同一个快照键、内容 TTL 26h、无 fence 键）一点不变，快照写仍照落；只是非取消状态改为过一次
  * 单键取消守卫 Lua（{@code TERMINAL_SET_IF_NOT_CANCELLED}），"无租约不拒写"仍是对"租约设施故障
  * 即全面停写"的拒绝。
  */
@@ -94,7 +94,7 @@ class RunStoreFencedWriteTest {
 		assertThat(this.fake.string(FENCE_KEY)).as("fence 推到本次 epoch").isEqualTo(String.valueOf(lease.epoch()));
 		assertThat(load().getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
 		assertThat(load().getRunEpoch()).as("快照记下写入者的 epoch").isEqualTo(lease.epoch());
-		assertThat(this.fake.expiry(FENCE_KEY)).as("fence 键 TTL 随快照").isEqualTo(Duration.ofHours(24));
+		assertThat(this.fake.expiry(FENCE_KEY)).as("fence 键 TTL 随快照（内容 TTL 26h）").isEqualTo(Duration.ofHours(26));
 	}
 
 	/** E2：陈旧 epoch 写被拒 —— Redis 原值不变，且留 STALE_EPOCH 日志。 */
@@ -178,7 +178,7 @@ class RunStoreFencedWriteTest {
 	}
 
 	/**
-	 * E3（红线）：不持租 ⇒ 不进 fence 写（无 fence 键、TTL 仍 24h）；但非取消状态的写要过一次
+	 * E3（红线）：不持租 ⇒ 不进 fence 写（无 fence 键、内容 TTL 仍 26h）；但非取消状态的写要过一次
 	 * 单键取消守卫 Lua（{@code TERMINAL_SET_IF_NOT_CANCELLED}），不再是不经脚本的 plain SET。
 	 */
 	@Test
@@ -202,7 +202,7 @@ class RunStoreFencedWriteTest {
 			.noneMatch(body -> body.contains("FENCED_TERMINAL_SET") || body.contains("LEASE_FENCE_SET"));
 		assertThat(this.fake.string(FENCE_KEY)).as("无租约 ⇒ 不产生 fence 键").isNull();
 		assertThat(this.fake.string(RUN_KEY)).isNotNull();
-		assertThat(this.fake.expiry(RUN_KEY)).as("TTL 仍是 session-ttl（24h）").isEqualTo(Duration.ofHours(24));
+		assertThat(this.fake.expiry(RUN_KEY)).as("TTL 仍是内容 TTL（26h）").isEqualTo(Duration.ofHours(26));
 		assertThat(load().getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
 	}
 

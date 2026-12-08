@@ -368,12 +368,12 @@ public class RedisContextStateStore implements ContextStateStore {
     }
 
     private long ttlMillis() {
-        return this.properties.getEffectiveSessionTtl().toMillis();
+        return this.properties.getEffectiveSessionContentTtl().toMillis();
     }
 
     private void touchQuietly(String key) {
         try {
-            this.redis.expire(key, this.properties.getEffectiveSessionTtl());
+            this.redis.expire(key, this.properties.getEffectiveSessionContentTtl());
         } catch (RuntimeException ex) {
             // 续期失败不影响本次读取；后续真实活动会重试续期。
             if (LogSampling.canAcquire("context-ttl-touch")) {

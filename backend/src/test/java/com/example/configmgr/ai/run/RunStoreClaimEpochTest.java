@@ -23,6 +23,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class RunStoreClaimEpochTest {
 
+	static {
+		// 类初始化即计算 run 键：先建立身份作用域，避免静态初始化阶段被 fail-closed 拒绝。
+		com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
+	}
+
 	private static final String RUN_ID = "run-claim-epoch";
 
 	private static final String CALL_ID = "call-1";
@@ -78,13 +83,15 @@ class RunStoreClaimEpochTest {
 		assertThat(this.store.claimedBy(RUN_ID, CALL_ID)).isEqualTo("instance-legacy-host-pid1-abc123");
 	}
 
-	/** claim 键仍按 session-ttl 滑动续期（既有口径不变）。 */
+	/** claim 键按会话内容 TTL 滑动续期（默认 26h）。 */
 	@Test
 	void claimKeyKeepsTheSessionTtl() {
+		seedPending();
+
 		this.store.claimExecution(RUN_ID, CALL_ID, this.store.instanceId());
 
-		assertThat(this.fake.expiry(CLAIM_KEY)).as("claim 键 TTL 随 session-ttl")
-				.isEqualTo(Duration.ofHours(24));
+		assertThat(this.fake.expiry(CLAIM_KEY)).as("claim 键 TTL 随会话内容 TTL")
+				.isEqualTo(Duration.ofHours(26));
 	}
 
 	private void seedPending() {

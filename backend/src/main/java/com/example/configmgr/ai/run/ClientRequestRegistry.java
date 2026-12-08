@@ -42,7 +42,7 @@ import java.util.regex.Pattern;
  * <li>所有操作都是<b>单键</b> HGET/HSET/HDEL/PEXPIRE/HSCAN 或单键 Lua（KEYS 恰好一个）—— Redis
  *     Cluster 下天然同槽，不存在跨键脚本；取消旗标 {@code ai:cancel:{<t>:<u>:run:<runId>}} 由调用方另做
  *     一次单键写，不放进本脚本（避免 CROSSSLOT）；</li>
- * <li>TTL = {@code app.ai.session-ttl}（缺省 24h），每次 claim/cancel/complete 整键续期；会话销毁时由
+ * <li>TTL = 会话内容 TTL（{@code app.ai.session-ttl} 口子 + 2h 宽限，默认 26h），每次 claim/cancel/complete 整键续期；会话销毁时由
  *     {@code AiSessionPurgeService} 按同一键拼接口精确 DEL（见 {@link #sessionKey(String)}）；</li>
  * <li><b>没有新键族、没有后台任务</b>：终态由 {@code ResilientChatService#clearTerminalRunState}
  *     （统一终态出口）用 {@link RunSnapshot#getClientRequestId()} / {@link RunSnapshot#getSessionId()}
@@ -78,7 +78,7 @@ public class ClientRequestRegistry {
      * 已完成字段的<b>短保留期</b>：这段时间内重复到达的同一请求仍按 runId 重挂（网络抖动重发、
      * 刷新后补发），超过即视为"旧请求"，在后续 claim/cancel 时回收。
      *
-     * <p>必须远小于整键 TTL（会话 24h）：否则每次发送都在这张 HASH 里留一条永久字段。
+     * <p>必须远小于整键的内容 TTL（口子 + 2h，默认 26h）：否则每次发送都在这张 HASH 里留一条永久字段。
      * 取消墓碑（{@code CANCELLED*}）与活跃绑定（{@code RUN:*}）<b>不受</b>本保留期约束。
      */
     public static final Duration COMPLETED_RETENTION = Duration.ofMinutes(10);
@@ -471,7 +471,7 @@ public class ClientRequestRegistry {
     }
 
     private Duration ttl() {
-        return this.properties.getEffectiveSessionTtl();
+        return this.properties.getEffectiveSessionContentTtl();
     }
 
     /**

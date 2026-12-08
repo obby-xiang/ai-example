@@ -1,7 +1,10 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -41,6 +44,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ExtendWith(OutputCaptureExtension.class)
 class RedisFrameStoreAtomicAppendTest {
 	private static final String RUN_ID = "run-atomic";
+
+	private RequestContextUtils.SafeCloseable identity;
+
+	@BeforeEach
+	void bindIdentity() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
+	}
+
+	@AfterEach
+	void releaseIdentity() {
+		if (this.identity != null) {
+			this.identity.close();
+			this.identity = null;
+		}
+	}
 
 	private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
@@ -358,9 +376,9 @@ class RedisFrameStoreAtomicAppendTest {
 		FrameStore.AppendResult result = store.appendAndAllocateSeq(RUN_ID, frame("delta", "回包丢了"), payloadFactory(), 0L);
 
 		assertThat(result.seq()).as("幂等命中：回传的是已归档的号").isEqualTo(1L);
-		assertThat(redis.expiry(store.streamKey(RUN_ID))).as("事件日志 TTL 必须在幂等命中时续上")
-			.isEqualTo(java.time.Duration.ofHours(24));
-		assertThat(redis.expiry(store.seqKey(RUN_ID))).as("序号键 TTL 同理").isEqualTo(java.time.Duration.ofHours(24));
+		assertThat(redis.expiry(store.streamKey(RUN_ID))).as("事件日志 TTL 必须在幂等命中时续上（内容 26h）")
+			.isEqualTo(java.time.Duration.ofHours(26));
+		assertThat(redis.expiry(store.seqKey(RUN_ID))).as("序号键 TTL 同理").isEqualTo(java.time.Duration.ofHours(26));
 	}
 
 	/**

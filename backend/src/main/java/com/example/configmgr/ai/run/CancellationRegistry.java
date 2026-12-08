@@ -56,8 +56,8 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <h2>键的清理</h2>
  * 取消标志<b>故意不随轮终态删除</b>：它要在 TTL 内继续可见（取证），并且"取消后立刻重启"
- * 时仍然拦得住续跑。TTL = {@code app.ai.session-ttl} 的有效值（统一压到 24h 上限；缺省 24h；
- * 超时面治理批①第 11 项改述 —— 原为 {@code total-budget × 2 = 600s}，见 {@link #cancelFlagTtl()}）。
+ * 时仍然拦得住续跑。TTL = <b>会话内容 TTL</b>（{@code app.ai.session-ttl} 有效值 + 固定 2h 宽限，
+ * 默认 26h；超时面治理批①第 11 项改述 —— 原为 {@code total-budget × 2 = 600s}，见 {@link #cancelFlagTtl()}）。
  */
 @Slf4j
 @Component
@@ -457,18 +457,18 @@ public class CancellationRegistry {
     }
 
     /**
-     * 取消标志的存活期 = {@code app.ai.session-ttl} 的有效值（统一压到 24h 上限；缺省 24h），只在真实读写时续期。
+     * 取消标志的存活期 = {@code app.ai.session-ttl} 的有效值（口子 + 固定 2h 宽限，默认 26h），只在真实读写时续期。
      *
      * <p>
-     * 取消标志与会话同寿：若只按 {@code total-budget × 2 = 600s}，
-     * 取消标志只保证"10 分钟内可见"，而会话本身有 24h —— 一次挂起 15 分钟后取消的轮次，其取消标志可能已
-     * 先于会话消失（续跑/重挂在 10min~24h 之间读到的是"未取消"，会把已取消的轮重新捡起来）。
+     * 取消标志与会话内容键同寿：若只按 {@code total-budget × 2 = 600s}，
+     * 取消标志只保证"10 分钟内可见"，而会话内容本身默认 26h —— 一次挂起 15 分钟后取消的轮次，其取消标志可能已
+     * 先于会话消失（续跑/重挂在 10min~26h 之间读到的是"未取消"，会把已取消的轮重新捡起来）。
      * 取消标志与 run 快照/待决条目/帧归档同寿；它同时登记在
      * {@link SessionKeyRegistry} 的读侧续期面（{@code touchActiveRun} 会像其他会话级键一样整额续期）。
      */
     @NonNull
     private Duration cancelFlagTtl() {
-        return Objects.requireNonNull(this.properties.getEffectiveSessionTtl(), "app.ai.session-ttl");
+        return Objects.requireNonNull(this.properties.getEffectiveSessionContentTtl(), "app.ai.session-ttl");
     }
 
     /**

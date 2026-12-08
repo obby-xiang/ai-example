@@ -421,10 +421,10 @@ class RedisFrameStoreTest {
 		nextAndAppend(store, "start");
 
 		assertThat(redis.expiry(store.streamKey(RUN_ID)))
-				.as("事件日志与会话同寿（每次 append 续满统一后的 session-ttl）")
-				.isEqualTo(Duration.ofHours(24));
+				.as("事件日志与会话内容同寿（每次 append 续满内容 TTL = 24h + 2h）")
+				.isEqualTo(Duration.ofHours(26));
 		assertThat(redis.expiry(store.seqKey(RUN_ID)))
-				.as("序号键同口径续期").isEqualTo(Duration.ofHours(24));
+				.as("序号键同口径续期").isEqualTo(Duration.ofHours(26));
 	}
 
 	// ── 目标部署 Redis 5.0.14：排他区间（`(id`）不可用 ──────────────────────

@@ -41,8 +41,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * Cluster 下天然同槽）。<b>无身份上下文时不拼键</b>：{@link TenantKeyScope#scoped} 直接抛
  * {@link IllegalStateException}（fail-closed），不存在无身份键形或 legacy 命名空间；
  * <b>跨租户同 runId 不共享观测位</b>（身份段进键，进程内退化表也按整键分槽）；</li>
- * <li><b>TTL</b>：{@code app.ai.session-ttl}，取 {@link AiProperties#getEffectiveSessionTtl()}
- * （含 24h clamp）。<b>抢位与置 TTL 在同一把单键脚本里</b>
+ * <li><b>TTL</b>：<b>会话内容 TTL</b>，取 {@link AiProperties#getEffectiveSessionContentTtl()}
+ * （口子有效值 + 固定 2h 宽限，默认 26h）。<b>抢位与置 TTL 在同一把单键脚本里</b>
  * （见 {@link #OBSERVE_SCRIPT}）：不存在"键写进去了但没有 TTL"的中间态；脚本之外每拍还做一次
  * 自愈 {@code EXPIRE}，把旧版本/半途失败留下的无 TTL 墓碑补回来（{@link #claim}）；</li>
  * <li><b>purge</b>：<b>会话销毁必须删</b>（绑定要求：删除全部 AI 归属数据，不能只等 TTL）。
@@ -222,7 +222,7 @@ public class SettlementObservationStore {
 
 	private void ensureTtl(String key) {
 		try {
-			this.redis.expire(key, this.properties.getEffectiveSessionTtl());
+			this.redis.expire(key, this.properties.getEffectiveSessionContentTtl());
 		}
 		catch (RuntimeException ex) {
 			// 自愈失败只降级：脚本本身已（原子地）置过 TTL，这里只是兜底修复旧墓碑
@@ -233,7 +233,7 @@ public class SettlementObservationStore {
 	}
 
 	private long ttlSeconds() {
-		Duration ttl = this.properties.getEffectiveSessionTtl();
+		Duration ttl = this.properties.getEffectiveSessionContentTtl();
 		long seconds = ttl.toSeconds();
 		return seconds > 0L ? seconds : 1L;
 	}

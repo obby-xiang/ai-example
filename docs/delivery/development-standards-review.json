@@ -35949,6 +35949,49 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码、JSON字段或流式分帧。"},
         "verification-review": {"status":"checked","reason":"最终diff双审通过，单点日志和构建/编译齐全；非阻断缺口、未归属红测及真实环境NOT_RUN均保留。"}
       }
+    },
+    {
+      "fingerprint": "sha256:2e78661bda4f4328eed494cf97b353be8c54577a9ba74422a64f43ffcfe7b9b7",
+      "status": "reviewed",
+      "reason": "R1会话口子24h滑动续期、内容由有效口子+2h派生（默认26h）且只派生一次；覆盖run/pending/ledger/context/transcript/frame/form/staging/index/cancel/client-request/observed等写口与同owner有界游标续期，主dataKey缺失FAILED、成功页游标保留、compare-delete释放60s窗口且不改主响应，lease/lock/xack短键不变。DeepSeek与K3身份自证后最终APPROVED。最终45段1514+/373-，SHA-256=74fa250812c39152fdad5cd800c1a715dfef09599e7fa184371bb2249173ab13；32份m2最终单点GREEN、5份失败迭代保留，378/792实际编译通过。一次sed-i和类级测试为NON-COMPLIANT，仅单点作合规证据；有限基线6类62测试5红类，3仍红2测试夹具转绿；真实Redis/Cluster/自然过期/多实例/服务/完整回归/60s重入NOT_RUN。主仓合并后执行16生产文件IDEA Reformat、编译和门禁。",
+      "reviewedAt": "2026-12-08T16:53:27+08:00",
+      "reviewer": "施工：DeepSeek agent-1539/agent-301；独立复审：DeepSeek agent-293；K3.1 Pro agent-1629终审APPROVED；主控交付核对",
+      "specChanges": [
+        {"change":"会话口子保持24h，会话内容TTL统一由有效口子+2h派生，默认26h，无新增YAML。","reason":"避免口子仍有效时内容键先过期，并保证较小口子只派生一次。","impact":"内容写时TTL由24h/10min等改为26h或口子+2h，口子仍24h；真实短租约键不变。"},
+        {"change":"访问续期按同owner有界游标覆盖全部run/表单/staging/索引等内容，最后续口子。","reason":"部分键未续期会造成活跃会话数据提前消失。","impact":"主dataKey缺失FAILED，失败保留成功页游标，owner不匹配不释放，主操作响应不变；无固定64页或全库扫描。"},
+        {"change":"ai:cancel防重驱事实随内容TTL保存，心跳登记面加入xtrim低水位。","reason":"短取消键会导致旧运行重驱，xtrim键遗漏会提前失效。","impact":"取消事实默认26h，心跳键数由5类扩为6类，其他短键不变。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/config/AiModelConfig.java","status":"checked","reason":"向记忆仓储传有效口子TTL，由构造器单次派生内容TTL。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/config/AiProperties.java","status":"checked","reason":"新增内容TTL派生，口子24h上限及零/负值校验保持。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/context/RedisContextStateStore.java","status":"checked","reason":"context/ledger/events/safety写口使用内容TTL。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/history/ConversationTranscriptConfig.java","status":"checked","reason":"配置入口传口子TTL，避免重复+2h。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/history/ConversationTranscriptStore.java","status":"checked","reason":"历史内容单次派生并写内容TTL。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/memory/RedisChatMemoryRepository.java","status":"checked","reason":"记忆内容TTL及显式tenant/user staging拼键，续期不依赖ambient identity。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/observe/SettlementObservationStore.java","status":"checked","reason":"observed Lua与ensureTtl使用内容TTL。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/CancellationRegistry.java","status":"checked","reason":"ai:cancel防重驱事实使用内容TTL并同步注释。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ClientRequestRegistry.java","status":"checked","reason":"映射/墓碑写时使用内容TTL，注释对齐26h。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/CreateTaskDraftStore.java","status":"checked","reason":"创建草案索引使用内容TTL。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java","status":"checked","reason":"帧流、序号和xtrim低水位使用内容TTL并同步注释。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RunStore.java","status":"checked","reason":"run/pending/ledger/index等内容键及续期键面使用内容TTL，租约短键未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java","status":"checked","reason":"同owner有界游标、实际基数+非零游标预算、失败保留游标、compare-delete释放与口子最后续。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SessionKeyRegistry.java","status":"checked","reason":"登记17/23等内容键面，心跳包含xtrim共6类。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/AiController.java","status":"checked","reason":"访问入口接续期，FAILED/SKIPPED不改主响应，probe不续期。"},
+        {"path":"backend/src/main/java/com/example/configmgr/export/filter/ExportFilterDraftStore.java","status":"checked","reason":"筛选草案/确认副本按口子+2h派生TTL。"},
+        {"path":"docs/02-需求设计文档-v2.2-冻结版.md","status":"checked","reason":"同步24h口子、26h内容及访问续期规格。"},
+        {"path":"docs/03-技术方案文档-v2.1.md","status":"checked","reason":"同步游标预算、owner、键面和失败语义，无固定64页。"},
+        {"path":"docs/delivery/development-standards.md","status":"checked","reason":"同步会话内容TTL和续期实现边界。"},
+        {"path":"docs/superpowers/plans/2026-12-08-ai-session-redis-lifecycle.md","status":"checked","reason":"记录真实施工/单点状态及保留NOT_RUN，不再写无Maven全未跑。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有Redis Lua/扫描/游标、Spring Duration与公共工具，无新增依赖。"},
+        "java-api-style": {"status":"checked","reason":"显式身份重载、单次TTL派生、renewAll拆分≤50行；主仓合并后16生产文件IDEA格式化。"},
+        "logging-exception-safety": {"status":"checked","reason":"主dataKey缺失与扫描异常失败关闭，续期失败不改主响应且不伪装成功，失败迭代和基线红保留。"},
+        "toc-interaction": {"status":"checked","reason":"不新增410/503或用户提示，既有主操作与probe行为保持。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"同owner游标、compare-delete、内容最后口子、显式身份与短键边界符合多实例/Cluster设计；真实环境NOT_RUN。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改UTF-8、SSE帧格式或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审最终批准，32最终单点、5失败迭代、实际编译与有限基线真实；sed/类级违规登记，真实环境NOT_RUN。"}
+      }
     }
   ]
 }

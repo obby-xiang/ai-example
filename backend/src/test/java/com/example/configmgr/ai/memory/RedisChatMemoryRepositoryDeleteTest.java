@@ -3,7 +3,10 @@ package com.example.configmgr.ai.memory;
 import java.time.Duration;
 import java.util.List;
 
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -29,6 +32,21 @@ class RedisChatMemoryRepositoryDeleteTest {
 	private final RedisChatMemoryRepository repository = new RedisChatMemoryRepository(this.fake.redis,
 			new MessageJsonCodec(), Duration.ofHours(6));
 
+	private RequestContextUtils.SafeCloseable identity;
+
+	@BeforeEach
+	void bindIdentity() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
+	}
+
+	@AfterEach
+	void releaseIdentity() {
+		if (this.identity != null) {
+			this.identity.close();
+			this.identity = null;
+		}
+	}
+
 	@Test
 	void deleteClearsTaggedLegacyAndIndexAndKeepsTombstoneCounters() {
 		this.fake.enableClusterMode();
@@ -42,21 +60,21 @@ class RedisChatMemoryRepositoryDeleteTest {
 		this.repository.deleteByConversationId(CID);
 
 		assertFalse(this.fake.hasKey(this.repository.keyFor(CID)), "tagged 键应删除");
-		assertFalse(this.fake.hasKey(LEGACY_KEY), "legacy 键应删除");
+		assertTrue(this.fake.hasKey(LEGACY_KEY), "裸 legacy 键不属于当前命名空间，删除不再触碰它");
 		assertEquals(1, this.fake.scriptCalls.get(),
 				"清空必须是一条同槽脚本（删数据 + 推进代次/版本 + 续 TTL 原子完成），不得拆成多条命令");
-		assertEquals(List.of(this.repository.keyFor(CID), LEGACY_KEY), this.fake.deletedKeys,
-				"只删数据键与 legacy；计数器不删");
+		assertEquals(List.of(this.repository.keyFor(CID)), this.fake.deletedKeys,
+				"只删当前命名空间的数据键；计数器与裸 legacy 不删");
 		assertEquals("8", this.fake.values.get(versionKey), "清空要推进合并版本：清空前的 expected 版本一律失效");
 		assertEquals("1", this.fake.values.get(generationKey), "清空要推进代次（tombstone）");
-		assertEquals(java.time.Duration.ofHours(6), this.fake.expiry(versionKey), "版本键保留并续会话 TTL");
-		assertEquals(java.time.Duration.ofHours(6), this.fake.expiry(generationKey), "代次键保留并续会话 TTL");
+		assertEquals(java.time.Duration.ofHours(8), this.fake.expiry(versionKey), "版本键保留并续内容 TTL");
+		assertEquals(java.time.Duration.ofHours(8), this.fake.expiry(generationKey), "代次键保留并续内容 TTL");
 	}
 
 
 	@Test
 	void dataKeyCarriesSessionHashTag() {
-		assertEquals("chat:mem:{s-1}", this.repository.keyFor(CID));
+		assertEquals("chat:mem:1:101:{s-1}", this.repository.keyFor(CID));
 	}
 
 	@Test

@@ -69,10 +69,13 @@ import java.util.function.Function;
  * {@code PEXPIRE} 条数，{@link #KEYS_PER_PASS} 是正常路径的整拍键预算（由各来源配额决定，与返回大小无关）。
  *
  * <h2>失败与 TTL</h2>
- * 任一批 {@code PEXPIRE} 失败、扫描失败或游标写入失败都返回 {@code FAILED}；失败不写任何状态、不释放节流窗，
- * 下一窗从同一位置重试。所有游标与 pending 都存在会话级 HASH
- * {@code ai:session:user-activity-shard:<tenantId>:<userId>:<sessionId>}，TTL 取
- * {@link AiProperties#getEffectiveSessionTtl()}（≤24h），每拍随会话键续期；会话销毁按同一键删除。
+ * 一次活动在 60s 窗口内由<b>唯一 owner</b>执行：同轮按有界游标把 run / 表单 / 暂存页走完，
+ * 每成功一页才落游标；任一页失败即停止（口子不续），并用 owner 原子 compare-delete 释放本拍节流窗，
+ * 下一次真实访问可立即从失败页重试。{@code SKIPPED} 不释放别人的窗口。
+ * 内容是<b>内容 TTL</b>（{@link AiProperties#getEffectiveSessionContentTtl()}，口子 + 固定 2h 宽限），
+ * 会话口子 {@code ai:session:<t>:<u>:<sid>} 在全部内容成功后<b>最后</b>按
+ * {@link AiProperties#getEffectiveSessionTtl()}（≤24h）续一次。所有游标与 pending 都存在会话级 HASH
+ * {@code ai:session:user-activity-shard:<tenantId>:<userId>:<sessionId>}（内容 TTL），会话销毁按同一键删除。
  */
 @Slf4j
 @Component
@@ -219,6 +222,12 @@ public class SessionActivityRenewal {
         private final Map<String, String> updates = new LinkedHashMap<>();
 
         private boolean oversized;
+
+        /**
+         * 本页观察到的"还需继续的表单页"数：表单 HSCAN 返回非零游标即计一页；
+         * 由实际游标推导，不是固定页数。
+         */
+        private long extraPages;
     }
 
     /**
@@ -301,37 +310,224 @@ public class SessionActivityRenewal {
         if (Boolean.FALSE.equals(acquired)) {
             return Result.SKIPPED;
         }
-        return renewAll(tenantId, userId, sessionId, runId, dataKey) ? Result.RENEWED : Result.FAILED;
+        if (!renewAll(tenantId, userId, sessionId, runId, dataKey)) {
+            releaseOwner(throttleKey, ownerToken, sessionId);
+            return Result.FAILED;
+        }
+        return Result.RENEWED;
+    }
+
+    /**
+     * 失败时释放<b>本 owner</b> 的节流键：下一次真实访问可立即重试，不必等 60s 窗口自然过期。
+     *
+     * <p>值不匹配（窗口已被别的实例接管）时不删；释放本身失败只记 WARN，由 60s TTL 兜底。
+     * {@code SKIPPED} 路径不走这里 —— 别人的窗口不得释放。
+     */
+    private void releaseOwner(String throttleKey, String ownerToken, String sessionId) {
+        try {
+            this.redis.execute(RELEASE_OWNER, List.of(throttleKey), ownerToken);
+        } catch (RuntimeException ex) {
+            if (LogSampling.canAcquire("session-activity-release-owner")) {
+                log.warn("session activity owner release failed sessionId={} (60s window backstop)", sessionId, ex);
+            }
+        }
+    }
+
+    /**
+     * 本次活动的页数上界：由会话自身基数推导，而不是写死常数。
+     *
+     * <p>基数 = {@code SCARD ai:session:runs} + {@code ZCARD ai:session:active} +
+     * {@code SCARD staging 索引} + 2（触发 run 与 current run 的额外页）；再叠加各族按现有配额
+     * （{@link #RUNS_PER_PASS} / {@link #ACTIVE_RUNS_PER_PASS} / {@link #STAGING_TOKENS_PER_PASS}）
+     * 需要的页数。基数读取失败（回包 {@code null}）与"游标不动"一样按失败上报，绝不无限循环。
+     */
+    private long pageBudget(long tenantId, long userId, String sessionId) {
+        Long runs = this.redis.opsForSet().size(runsIndexKey(tenantId, userId, sessionId));
+        Long active = this.redis.opsForZSet()
+                .size(TenantKeyScope.scoped(RunStore.SESSION_ACTIVE_PREFIX, tenantId, userId, sessionId));
+        Long staging = this.redis.opsForSet()
+                .size(RedisChatMemoryRepository.stagingIndexKey(sessionId, tenantId, userId));
+        if (runs == null || active == null || staging == null) {
+            if (LogSampling.canAcquire("session-activity-budget")) {
+                log.warn("session activity renewal base size unavailable sessionId={}", sessionId);
+            }
+            return 0L;
+        }
+        long base = runs + active + staging + 2L;
+        return base
+                + ceilDiv(runs, RUNS_PER_PASS)
+                + ceilDiv(active, ACTIVE_RUNS_PER_PASS)
+                + ceilDiv(staging, STAGING_TOKENS_PER_PASS)
+                + 4L;
+    }
+
+    private static long ceilDiv(long value, long divisor) {
+        return (value + divisor - 1L) / divisor;
+    }
+
+    /**
+     * 本页的"推进签名"：只含 run / 暂存游标与按 run 的表单游标，<b>不含</b>活动 ZSET 的滚动页码
+     * （它每拍自增，会把"原地打转"伪装成推进）。签名与上一页相同 ⇒ 游标没动 ⇒ 立即失败。
+     */
+    private static String progressSignature(Map<String, String> updates) {
+        StringBuilder signature = new StringBuilder();
+        for (String field : List.of(RUNS_PAGES.cursorField(), RUNS_PAGES.nextField(), RUNS_PAGES.pendingField(),
+                RUNS_OFFSET_FIELD, STAGING_PAGES.cursorField(), STAGING_PAGES.nextField(),
+                STAGING_PAGES.pendingField())) {
+            signature.append(field).append('=').append(updates.getOrDefault(field, "")).append(';');
+        }
+        updates.entrySet().stream()
+                .filter(entry -> entry.getKey().startsWith(FORM_CURSOR_PREFIX)
+                        || entry.getKey().startsWith(FORM_NEXT_PREFIX)
+                        || entry.getKey().startsWith(FORM_PENDING_PREFIX))
+                .sorted(Map.Entry.comparingByKey())
+                .forEach(entry -> signature.append(entry.getKey()).append('=').append(entry.getValue()).append(';'));
+        return signature.toString();
+    }
+
+    /**
+     * 本页是否仍留有按 run 的待决确认积压（{@code formPending:<runId>} 非空）。
+     */
+    private static boolean hasFormBacklog(Map<String, String> updates) {
+        return updates.entrySet().stream()
+                .anyMatch(entry -> entry.getKey().startsWith(FORM_PENDING_PREFIX)
+                        && StringUtils.isNotBlank(entry.getValue()));
     }
 
     private boolean renewAll(long tenantId, long userId, String sessionId, String runId, String dataKey) {
+        String cursorKey = shardCursorKey(tenantId, userId, sessionId);
+        String gateKey = TenantKeyScope.scoped("ai:session:", tenantId, userId, sessionId);
+        Duration contentTtl = this.properties.getEffectiveSessionContentTtl();
+        Duration gateTtl = this.properties.getEffectiveSessionTtl();
         try {
-            Duration ttl = this.properties.getEffectiveSessionTtl();
-            String cursorKey = shardCursorKey(tenantId, userId, sessionId);
-            Map<String, String> fixed = readFields(cursorKey, FIXED_FIELDS);
-            RenewalPlan plan = new RenewalPlan();
-            try (RunIdentityScope.Scope ignored = RunIdentityScope.open(tenantId, userId)) {
-                plan.keys.addAll(sessionKeys(tenantId, userId, sessionId, dataKey));
-                planRuns(tenantId, userId, sessionId, runId, cursorKey, fixed, plan);
-                planStaging(tenantId, userId, sessionId, fixed, plan);
-            }
-            if (plan.oversized && LogSampling.canAcquire("session-activity-oversized-page")) {
-                log.warn("session activity oversized scan page processed with a bounded budget sessionId={} keys={}",
-                        sessionId, plan.keys.size());
-            }
-            if (plan.keys.size() > KEYS_PER_PASS && !plan.oversized) {
-                log.error("session activity renewal pass exceeds the key budget sessionId={} keys={} cap={}",
-                        sessionId, plan.keys.size(), KEYS_PER_PASS);
+            long pagesBound = pageBudget(tenantId, userId, sessionId);
+            if (pagesBound <= 0L) {
                 return false;
             }
-            if (!renewKeys(new ArrayList<>(plan.keys), ttl, sessionId, dataKey)) {
-                return false;
-            }
-            persistState(cursorKey, plan.updates, ttl, sessionId);
-            return true;
+            return runRenewalPages(tenantId, userId, sessionId, runId, dataKey, cursorKey, gateKey,
+                    contentTtl, gateTtl, pagesBound);
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("session-activity-renew-all")) {
                 log.warn("session activity renewal failed sessionId={} runId={}", sessionId, runId, ex);
+            }
+            return false;
+        }
+    }
+
+    /**
+     * 同轮把游标走完：每页规划 → 续期并落游标 → 判完成/推进；预算按本页实际观察到的
+     * 表单后续页与积压增长（不使用固定页数，也不无条件递增）。
+     */
+    private boolean runRenewalPages(long tenantId, long userId, String sessionId, String runId, String dataKey,
+                                    String cursorKey, String gateKey, Duration contentTtl, Duration gateTtl,
+                                    long pagesBound) {
+        String previousProgress = null;
+        long page = 0L;
+        while (page < pagesBound) {
+            RenewalPlan plan = planPage(tenantId, userId, sessionId, runId, dataKey, gateKey, cursorKey);
+            if (!renewPage(plan, contentTtl, cursorKey, sessionId, dataKey)) {
+                return false;
+            }
+            if (isDrained(plan.updates)) {
+                return renewGate(gateKey, gateTtl, sessionId);
+            }
+            String progress = progressSignature(plan.updates);
+            if (progress.equals(previousProgress)) {
+                logNoProgress(sessionId, page, progress);
+                return false;
+            }
+            previousProgress = progress;
+            pagesBound += plan.extraPages + (hasFormBacklog(plan.updates) ? 1L : 0L);
+            page++;
+        }
+        if (LogSampling.canAcquire("session-activity-page-budget")) {
+            log.warn("session activity renewal page budget exhausted sessionId={} pages={}", sessionId, pagesBound);
+        }
+        return false;
+    }
+
+    private RenewalPlan planPage(long tenantId, long userId, String sessionId, String runId, String dataKey,
+                                 String gateKey, String cursorKey) {
+        Map<String, String> fixed = readFields(cursorKey, FIXED_FIELDS);
+        RenewalPlan plan = new RenewalPlan();
+        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(tenantId, userId)) {
+            plan.keys.addAll(contentKeys(tenantId, userId, sessionId, dataKey, gateKey));
+            planRuns(tenantId, userId, sessionId, runId, cursorKey, fixed, plan);
+            planStaging(tenantId, userId, sessionId, fixed, plan);
+        }
+        return plan;
+    }
+
+    private boolean renewPage(RenewalPlan plan, Duration contentTtl, String cursorKey, String sessionId,
+                              String dataKey) {
+        if (plan.oversized && LogSampling.canAcquire("session-activity-oversized-page")) {
+            log.warn("session activity oversized scan page processed with a bounded budget sessionId={} keys={}",
+                    sessionId, plan.keys.size());
+        }
+        if (plan.keys.size() > KEYS_PER_PASS && !plan.oversized) {
+            log.error("session activity renewal page exceeds the key budget sessionId={} keys={} cap={}",
+                    sessionId, plan.keys.size(), KEYS_PER_PASS);
+            return false;
+        }
+        if (!renewContentKeys(new ArrayList<>(plan.keys), contentTtl, sessionId, dataKey)) {
+            return false;
+        }
+        // 成功页先落游标：失败页不推进，下一窗从同一位置继续。
+        persistState(cursorKey, plan.updates, contentTtl, sessionId);
+        return true;
+    }
+
+    private void logNoProgress(String sessionId, long page, String progress) {
+        if (LogSampling.canAcquire("session-activity-no-progress")) {
+            log.warn("session activity renewal made no cursor progress sessionId={} page={} sig={}", sessionId,
+                    page, progress);
+        }
+    }
+
+    /**
+     * 本页是否已把所有游标走完：run 页与暂存页的游标字段全部为空（终态/已无更多成员）。
+     *
+     * <p>活动 run 的滑动页码 {@link #ACTIVE_PAGE_FIELD} 不参与判定 —— 它是一个滚动窗口，
+     * 正常会话里永远不会"归零"；终态 run 由全量 run SET 覆盖，不靠它。
+     */
+    private static boolean isDrained(Map<String, String> updates) {
+        if (StringUtils.isNotBlank(updates.get(RUNS_OFFSET_FIELD))) {
+            return false;
+        }
+        for (PageFields fields : List.of(RUNS_PAGES, STAGING_PAGES)) {
+            for (String field : fields.all()) {
+                if (StringUtils.isNotBlank(updates.get(field))) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 口子（会话锚点）续期：只对现存键 PEXPIRE，绝不重建。
+     *
+     * @return {@code false} = 锚点已不存在（本次不宣称 RENEWED）
+     */
+    private boolean renewGate(String gateKey, Duration ttl, String sessionId) {
+        try {
+            List<Object> results = this.redis.executePipelined((RedisCallback<Object>) connection -> {
+                connection.pExpire(bytes(gateKey), ttl.toMillis());
+                return null;
+            });
+            if (results == null || results.size() != 1 || !(results.getFirst() instanceof Boolean renewed)) {
+                return false;
+            }
+            if (!Boolean.TRUE.equals(renewed)) {
+                if (log.isDebugEnabled()) {
+                    log.debug("session activity gate missing sessionId={} (not renewed)", sessionId);
+                }
+                return false;
+            }
+            return true;
+        } catch (RuntimeException ex) {
+            if (LogSampling.canAcquire("session-activity-gate-renew")) {
+                log.warn("session activity gate renewal failed sessionId={}", sessionId, ex);
             }
             return false;
         }
@@ -359,9 +555,19 @@ public class SessionActivityRenewal {
     }
 
     /**
-     * 把本拍游标更新原子写入会话游标键；空字符串值删除字段，不产生空切片。
+     * 只删除<b>本 owner</b> 的节流键：值仍等于本拍 token 才 DEL（失败释放不误删别人的窗口）。
+     */
+    private static final RedisScript<Long> RELEASE_OWNER = new DefaultRedisScript<>("""
+            if redis.call('GET', KEYS[1]) == ARGV[1] then
+                return redis.call('DEL', KEYS[1])
+            end
+            return 0
+            """, Long.class);
+
+    /**
+     * 把本页游标更新原子写入会话游标键；空字符串值删除字段，不产生空切片。
      *
-     * @throws IllegalStateException 游标没有写成功（本拍按失败上报，下一窗从同一位置重试）
+     * @throws IllegalStateException 游标没有写成功（本页按失败上报，下一窗从同一位置重试）
      */
     private void persistState(String cursorKey, Map<String, String> updates, Duration ttl, String sessionId) {
         if (updates.isEmpty()) {
@@ -506,6 +712,7 @@ public class SessionActivityRenewal {
         if (!page.pending().isEmpty() && !fitsPending(page.pending())) {
             addFormKeys(plan, runId, page.pending());
             boolean finished = INITIAL_CURSOR.equals(page.next());
+            countFormPage(plan, page.next(), finished);
             recordPage(plan, fields, new PageState(valueOrZero(page.next()), INITIAL_CURSOR, List.of()));
             plan.oversized = true;
             return finished;
@@ -516,6 +723,7 @@ public class SessionActivityRenewal {
             if (!fitsPending(fetched.toolCallIds())) {
                 addFormKeys(plan, runId, fetched.toolCallIds());
                 boolean finished = INITIAL_CURSOR.equals(fetched.nextCursor());
+                countFormPage(plan, fetched.nextCursor(), finished);
                 recordPage(plan, fields,
                         new PageState(valueOrZero(fetched.nextCursor()), INITIAL_CURSOR, List.of()));
                 plan.oversized = true;
@@ -523,6 +731,7 @@ public class SessionActivityRenewal {
             }
             if (fetched.toolCallIds().isEmpty()) {
                 boolean finished = INITIAL_CURSOR.equals(fetched.nextCursor());
+                countFormPage(plan, fetched.nextCursor(), finished);
                 recordPage(plan, fields,
                         new PageState(valueOrZero(fetched.nextCursor()), INITIAL_CURSOR, List.of()));
                 return finished;
@@ -533,11 +742,24 @@ public class SessionActivityRenewal {
         addFormKeys(plan, runId, slice);
         boolean consumedAll = slice.size() == page.pending().size();
         boolean finished = consumedAll && INITIAL_CURSOR.equals(page.next());
+        if (consumedAll) {
+            countFormPage(plan, page.next(), finished);
+        }
         recordPage(plan, fields, consumedAll
                 ? new PageState(valueOrZero(page.next()), INITIAL_CURSOR, List.of())
                 : new PageState(page.cursor(), page.next(), page.pending().subList(slice.size(),
                 page.pending().size())));
         return finished;
+    }
+
+    /**
+     * 把"还有后续表单页"计入本页预算增量：只要后续游标非零就至少还有一页要续，
+     * 与本页是否形成 {@code formPending} 积压无关（空 HSCAN 页同样计入）。
+     */
+    private static void countFormPage(RenewalPlan plan, String nextCursor, boolean finished) {
+        if (!finished && !INITIAL_CURSOR.equals(valueOrZero(nextCursor))) {
+            plan.extraPages++;
+        }
     }
 
     /**
@@ -600,7 +822,7 @@ public class SessionActivityRenewal {
                              RenewalPlan plan) {
         String prefix = "chat:mem:staging:" + TenantKeyScope.segmentOf(tenantId, userId)
                 + SessionKeyCodec.hashTag(sessionId) + ":";
-        planSetFamily(fixed, RedisChatMemoryRepository.stagingIndexKey(sessionId), STAGING_PAGES,
+        planSetFamily(fixed, RedisChatMemoryRepository.stagingIndexKey(sessionId, tenantId, userId), STAGING_PAGES,
                 STAGING_TOKENS_PER_PASS, sessionId, plan, token -> {
                     if (StringUtils.isNotBlank(token)) {
                         plan.keys.add(prefix + token);
@@ -665,7 +887,7 @@ public class SessionActivityRenewal {
     }
 
     /**
-     * 单个 run 的 17 条续期键：16 条登记键 + 1 条导出草稿键。
+     * 单个 run 的 18 条续期键：17 条登记键 + 1 条导出草稿键。
      */
     private void addRunKeysFor(RenewalPlan plan, String sessionId, String runId) {
         addRunKeys(plan.keys, SessionKeyRegistry.Renewal.HEARTBEAT, runId);
@@ -842,12 +1064,16 @@ public class SessionActivityRenewal {
     }
 
     /**
-     * 单次会话活动只续该会话及其 run 的键；跨会话恢复索引和身份 run 列表索引由真实 run 写入/恢复活动维护。
+     * 单次会话活动续该会话的<b>内容</b>键（不含口子）：口子由 {@link #renewGate} 在全部内容成功后单独续。
+     *
+     * <p>{@code dataKey} 仅在它不是口子时并入内容集合（极少数调用方传入非锚点键），
+     * 以免同一键在一拍里被续两次、也避免把口子按内容 TTL 续长。
      */
-    private Set<String> sessionKeys(long tenantId, long userId, String sessionId, String dataKey) {
+    private Set<String> contentKeys(long tenantId, long userId, String sessionId, String dataKey, String gateKey) {
         Set<String> keys = new LinkedHashSet<>();
-        keys.add(dataKey);
-        keys.add(TenantKeyScope.scoped("ai:session:", tenantId, userId, sessionId));
+        if (StringUtils.isNotBlank(dataKey) && !dataKey.equals(gateKey)) {
+            keys.add(dataKey);
+        }
         keys.add(TenantKeyScope.scoped(RunStore.SESSION_CURRENT_PREFIX, tenantId, userId, sessionId));
         keys.add(TenantKeyScope.scoped(RunStore.SESSION_RUNS_PREFIX, tenantId, userId, sessionId));
         keys.add(TenantKeyScope.scoped(RunStore.SESSION_ACTIVE_PREFIX, tenantId, userId, sessionId));
@@ -868,7 +1094,7 @@ public class SessionActivityRenewal {
         keys.add(ConversationTranscriptStore.orderKey(sessionId, tenantId, userId));
         keys.add(ConversationTranscriptStore.metaKey(sessionId, tenantId, userId));
         keys.add(ConversationTranscriptStore.truncatedKey(sessionId, tenantId, userId));
-        keys.add(RedisChatMemoryRepository.stagingIndexKey(sessionId));
+        keys.add(RedisChatMemoryRepository.stagingIndexKey(sessionId, tenantId, userId));
         return keys;
     }
 
@@ -878,8 +1104,14 @@ public class SessionActivityRenewal {
         }
     }
 
-    private boolean renewKeys(List<String> ordered, Duration ttl, String sessionId, String dataKey) {
+    /**
+     * 内容键续期：逐批 {@code PEXPIRE}，只在键存在时生效（缺失即跳过，绝不重建）。
+     *
+     * <p>缺键不是失败（可选键、已过期键都属正常）；命令失败或回包形状不符才算本页失败。
+     */
+    private boolean renewContentKeys(List<String> ordered, Duration ttl, String sessionId, String dataKey) {
         boolean success = true;
+        boolean dataKeyPlanned = StringUtils.isNotBlank(dataKey) && ordered.contains(dataKey);
         boolean dataKeyRenewed = false;
         int missingKeys = 0;
         for (int from = 0; from < ordered.size(); from += PIPELINE_BATCH_SIZE) {
@@ -900,15 +1132,10 @@ public class SessionActivityRenewal {
                     String key = batch.get(index);
                     if (!(result instanceof Boolean)) {
                         success = false;
-                    } else if (Boolean.TRUE.equals(result)) {
-                        if (dataKey.equals(key)) {
-                            dataKeyRenewed = true;
-                        }
-                    } else {
+                    } else if (Boolean.FALSE.equals(result)) {
                         missingKeys++;
-                        if (dataKey.equals(key)) {
-                            success = false;
-                        }
+                    } else if (dataKeyPlanned && key.equals(dataKey)) {
+                        dataKeyRenewed = true;
                     }
                 }
             } catch (RuntimeException ex) {
@@ -919,8 +1146,10 @@ public class SessionActivityRenewal {
             }
         }
         if (missingKeys > 0 && log.isDebugEnabled()) {
-            log.debug("session activity renewal skipped missing keys sessionId={} count={}", sessionId, missingKeys);
+            log.debug("session activity renewal skipped missing keys sessionId={} count={} dataKey={}", sessionId,
+                    missingKeys, dataKey);
         }
-        return success && dataKeyRenewed;
+        // 主 dataKey 由本页承载时，它消失即本轮失败（口子自身由 renewGate 单独把关）。
+        return success && (!dataKeyPlanned || dataKeyRenewed);
     }
 }

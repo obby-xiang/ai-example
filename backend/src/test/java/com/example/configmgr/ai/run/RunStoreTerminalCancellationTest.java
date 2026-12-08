@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,9 +36,11 @@ class RunStoreTerminalCancellationTest {
 	private RunStore fencedStore;
 	private LeaseService leases;
 	private LeaseService.Lease held;
+	private RequestContextUtils.SafeCloseable identity;
 
 	@BeforeEach
 	void setUp() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
 		RedisStandaloneConfiguration configuration = new RedisStandaloneConfiguration(REDIS_HOST, REDIS_PORT);
 		configuration.setDatabase(REDIS_DB);
 		this.factory = new LettuceConnectionFactory(configuration);
@@ -60,6 +63,10 @@ class RunStoreTerminalCancellationTest {
 			this.fencedStore.deleteRun(runId);
 		}
 		this.factory.destroy();
+		if (this.identity != null) {
+			this.identity.close();
+			this.identity = null;
+		}
 	}
 
 	@Test
@@ -78,8 +85,9 @@ class RunStoreTerminalCancellationTest {
 		// 证明本用例确实走持租分支（fenced）：authority=HELD 且 epoch>0 ⇒ save 选 FENCED_TERMINAL_SET 脚本
 		assertThat(this.fencedStore.runLeaseAuthority(FENCED)).isEqualTo(LeaseService.LeaseAuthority.HELD);
 		assertThat(this.fencedStore.heldRunEpoch(FENCED)).isGreaterThan(0L);
-		this.redis.opsForValue().set(RunStore.runScopedKey(RunStore.RUN_PREFIX, FENCED),
-				this.mapper.writeValueAsString(snapshot(FENCED, RunSnapshot.CANCELLED, true)));
+		// 取消态必须经正常写口落库：快照与轻量状态键在同一脚本里同步写成 CANCELLED，
+		// 终态写入的守卫读的正是状态键（只改快照 JSON 会留下状态键 = RUNNING，守卫被绕过）
+		this.fencedStore.save(snapshot(FENCED, RunSnapshot.CANCELLED, true));
 		this.fencedStore.save(snapshot(FENCED, RunSnapshot.DONE, false));
 
 		assertThat(this.fencedStore.get(FENCED).getStatus()).isEqualTo(RunSnapshot.CANCELLED);
@@ -152,6 +160,8 @@ class RunStoreTerminalCancellationTest {
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId(runId);
 		snapshot.setSessionId("session-" + runId);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setStatus(status);
 		snapshot.setCancelled(cancelled);
 		snapshot.setMessageJson(List.of());
