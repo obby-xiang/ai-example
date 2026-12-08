@@ -1420,9 +1420,9 @@ public class SseChatEmitter {
     public ReplayResult replayAndAttachWithStatus(SseEmitter emitter, Long lastSeq, boolean terminal) {
         Subscription sub = new Subscription(emitter, false);
         // 本订阅者的补帧下界 = 客户端已收到的最大 seq（?lastSeq）：唤醒补帧只投 > 它的帧。
-        sub.wakeFloor = Math.max(0L, ObjectUtils.defaultIfNull(lastSeq, 0L));
+        sub.wakeFloor = Math.max(0L, ObjectUtils.getIfNull(lastSeq, 0L));
         sub.terminalExpected = terminal;
-        long startCursor = Math.max(0L, ObjectUtils.defaultIfNull(lastSeq, 0L));
+        long startCursor = Math.max(0L, ObjectUtils.getIfNull(lastSeq, 0L));
         // I-1 + 资源修复批：唤醒订阅<b>先于回放读</b>建立，且在<b>锁外</b>（订阅是 Redis 容器级 I/O）。
         // I4：分页 Redis 读也在<b>锁外</b>完成 —— 读之后才回锁挂订阅并入队；回放游标覆盖读取期间
         // 新归档的帧，唤醒订阅覆盖"读之后、入队之前"的实时帧。
@@ -1662,7 +1662,7 @@ public class SseChatEmitter {
      */
     public ReplayResult replayToWithStatus(SseEmitter emitter, Long lastSeq) {
         Subscription sub = new Subscription(emitter, true);
-        long startCursor = Math.max(0L, ObjectUtils.defaultIfNull(lastSeq, 0L));
+        long startCursor = Math.max(0L, ObjectUtils.getIfNull(lastSeq, 0L));
         // I4：首页读在锁外，回锁只做校验 + 有界入队。
         ReplayStart start = readReplayStart(sub, lastSeq);
         ReplayResult plan;
@@ -1812,7 +1812,7 @@ public class SseChatEmitter {
     }
 
     private ReplayStart readReplayStartScoped(Subscription sub, Long lastSeq) {
-        long afterSeq = Math.max(0L, ObjectUtils.defaultIfNull(lastSeq, 0L));
+        long afterSeq = Math.max(0L, ObjectUtils.getIfNull(lastSeq, 0L));
         sub.replayOrphanFloor = lastSeq;
         sub.replayCursor = afterSeq;
         sub.wakeFloor = Math.max(sub.wakeFloor, afterSeq);
@@ -3361,7 +3361,7 @@ public class SseChatEmitter {
 
     public List<TranscriptEntry.SegmentView> transcriptSegments(String entryId, List<TranscriptEntry.ToolCallView> calls,
                                                                 String text, String reasoning, CorrectionEvidence correctionEvidence) {
-        List<TranscriptEntry.ToolCallView> expectedCalls = ObjectUtils.defaultIfNull(calls, List.of());
+        List<TranscriptEntry.ToolCallView> expectedCalls = ObjectUtils.getIfNull(calls, List.of());
         if (expectedCalls.isEmpty()) {
             List<TranscriptEntry.SegmentView> archived = archivedTranscriptSegments(entryId, expectedCalls, text, reasoning,
                     correctionEvidence);
@@ -4049,7 +4049,7 @@ public class SseChatEmitter {
             if (firstMissing >= 0L) {
                 List<TranscriptSegment> localAt = localBySeq.get(firstMissing);
                 if (CollectionUtils.isNotEmpty(localAt)) {
-                    kind = ObjectUtils.defaultIfNull(localAt.getFirst().kind, "-");
+                    kind = ObjectUtils.getIfNull(localAt.getFirst().kind, "-");
                     localTextLen = transcriptSegmentTextLength(localAt);
                 }
                 segmentOffset = transcriptTextLengthBeforeSeq(local, firstMissing);
