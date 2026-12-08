@@ -188,7 +188,7 @@ class SessionPurgeRetryRunnerTest {
 	}
 
 	private static AiSessionPurgeService.PurgeResult completedPurge() {
-		return new AiSessionPurgeService.PurgeResult(SESSION, "purge-real", true, false, null, null, null,
+		return new AiSessionPurgeService.PurgeResult(SESSION, "purge-real", true, false, null,
 				new AiSessionPurgeService.MemoryView(false, 0, true),
 				new AiSessionPurgeService.TranscriptView(false, 0L, false),
 				List.of(), List.of(),

@@ -30,7 +30,7 @@ class ContextFieldGateTest {
 
 	@Test
 	void importAndSettingsPagesAreKept() {
-		for (String page : new String[]{"import", "settings_ai", "settings_ai_feedback"}) {
+		for (String page : new String[]{"import", "settings_ai"}) {
 			ContextFieldGate.Result result = gate.sanitize(
 					new AiChatRequest.Context(page, null, null, null, null));
 

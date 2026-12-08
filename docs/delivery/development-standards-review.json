@@ -37062,6 +37062,47 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审批准，编译真实，非null单点与null回退NOT_RUN边界准确。"}
       }
+    },
+    {
+      "fingerprint": "sha256:4420be786350db558711b0ad98711f1223ab11ab2cac4ca93a25905466ed895a",
+      "status": "reviewed",
+      "reason": "R2后端反馈Redis-only：每会话HASH ai:fb:tenant:user:session、field=messageId、单键Lua HSET/HDEL+PEXPIRE内容26h，POST统一续期，反馈键纳入有界续期与精确purge；删除GET列表、JPA实体/repo/SessionPurgeDatabase/DATABASE阶段，H2/PG V8 drop ai_feedback，DB例外仅模型配置。DeepSeek与K3最终APPROVED。anchorExists原始Redis异常503，pre/post TDD RED→GREEN，exists死方法删除。43绿日志/41现行方法、6失败迭代保留，376/817实际编译；原36段724+/894-，SHA3741422d02d8c4a9b50aafc268ca841d211b7d7a8e4b0398083d01c98aed7d33。真实Redis/PG/Cluster/多实例/服务/完整回归/E2E NOT_RUN；前端E2E和旧文档残留另批。主仓与默认API批自动合并无代码冲突，9个现存生产Java IDEA Reformat均为ok，合并后test-compile再次通过；Inspect未执行。",
+      "reviewedAt": "2026-12-08T18:32:24+08:00",
+      "reviewer": "施工：DeepSeek agent-301；独立复审：DeepSeek agent-293；K3.1 Pro agent-1636终审APPROVED；主控交付核对",
+      "specChanges": [
+        {"change":"对话赞踩由数据库改为每会话Redis HASH，写时内容TTL默认26h。","reason":"用户裁定反馈只存Redis并随会话生命周期失效。","impact":"POST正常赞踩/取消保留，无列表/身份索引/扫描；Redis故障真实503。"},
+        {"change":"删除反馈GET列表及AiFeedback实体、repository和数据库purge阶段。","reason":"反馈列表页和DB存储均不再需要。","impact":"purge仅Redis精确删除，无DATABASE阶段或database结果段。"},
+        {"change":"H2/PG新增V8 DROP TABLE IF EXISTS ai_feedback。","reason":"移除未上线系统的反馈表结构，不做旧数据兼容。","impact":"V1不改、不repair；真实PG执行NOT_RUN。"},
+        {"change":"反馈HASH纳入统一活动续期与精确销毁。","reason":"确保活跃访问续完全部反馈键且销毁无残留。","impact":"Registry 24/17/7，口子最后续，真实Cluster/自然过期NOT_RUN。"}
+      ],
+      "files": [
+        {"path":"AGENTS.md","status":"checked","reason":"AI DB例外仅模型配置，反馈明确Redis-only。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/feedback/AiFeedback.java","status":"checked","reason":"JPA实体删除，无生产引用。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/feedback/AiFeedbackRepository.java","status":"checked","reason":"repository删除，无生产引用。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/feedback/RedisFeedbackStore.java","status":"checked","reason":"每会话HASH、单键Lua、内容TTL、精确删除与503异常，无列表/扫描。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java","status":"checked","reason":"反馈键加入内容续期面，口子最后续。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SessionKeyRegistry.java","status":"checked","reason":"反馈键登记，计数24/17/7。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java","status":"checked","reason":"反馈HASH精确枚举/删除，DATABASE阶段移除。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/session/AiSessionService.java","status":"checked","reason":"anchorExists只读不续，Redis原始异常包装503，参数校验不混转。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/session/SessionPurgeDatabase.java","status":"checked","reason":"数据库purge类删除。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/ContextBuilder.java","status":"checked","reason":"删除反馈页工具目标标签。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java","status":"checked","reason":"navigate_to描述删除反馈页，其他页面保留。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/AiController.java","status":"checked","reason":"POST改Redis、写前/后检查与统一续期，GET列表删除。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/AiSessionPurgeController.java","status":"checked","reason":"删除失效H2失败注释，算法不变。"},
+        {"path":"backend/src/main/resources/ai/tools.yaml","status":"checked","reason":"页面枚举删除反馈项。"},
+        {"path":"backend/src/main/resources/db/migration/V8__drop_ai_feedback.sql","status":"checked","reason":"H2 V8仅DROP ai_feedback。"},
+        {"path":"backend/src/main/resources/db/postgresql/V8__drop_ai_feedback.sql","status":"checked","reason":"PG V8仅DROP ai_feedback。"},
+        {"path":"docs/delivery/development-standards.md","status":"checked","reason":"反馈DB旧例外改Redis-only，模型配置例外保留。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有Redis Lua、统一续期/purge与AiJson契约，无新增依赖。"},
+        "java-api-style": {"status":"checked","reason":"删除死代码，新增RedisStore遵循既有结构；主仓合并后后端格式化。"},
+        "logging-exception-safety": {"status":"checked","reason":"Redis原始异常真实503，写后竞态精确清理，失败迭代保留，不伪装成功。"},
+        "toc-interaction": {"status":"checked","reason":"对话赞踩正常路径保留，列表入口清退，无额外提示。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"身份隔离HASH、统一续期/精确purge/口子最后续，无DB残留；真实多实例/Cluster NOT_RUN。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审最终批准，43绿41方法、6失败迭代和376/817编译真实，E2E/真实环境NOT_RUN及后续残留明确。"}
+      }
     }
   ]
 }

@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.session;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.feedback.RedisFeedbackStore;
 import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.ClientRequestRegistry;
@@ -77,8 +78,8 @@ import java.util.concurrent.CompletableFuture;
  * {@code sessionId} 与租户身份；任一索引读失败 ⇒ 枚举整次中止（一个数据键都还没删）；</li>
  * <li>{@code ai:ctx:<sid>} / {@code ai:ctx:ledger:<sid>} / {@code ai:ctx:events:<sid>} /
  * {@code ai:safety:<sid>}；</li>
- * <li>{@code ai_feedback} 表<b>该身份 + 该会话</b>的行（H2 先行；按 {@code sessionId + tenantId + userId}
- * 三元组定位，跨租户同 sessionId 不误删）；</li>
+ * <li>{@code ai:fb:<sid>} 会话反馈 HASH（按 {@code sessionId + tenantId + userId} 精确键删除，
+ * 跨租户同 sessionId 不误删；失败进 {@code errors} ⇒ {@code complete=false}）；</li>
  * <li>{@code ai:session:<sid>} 会话记录；<b>会话级 {@code create_task} 候选草案</b>
  * （{@code ai:ctdraft:{<t>:<u>:session:<sid>}}，单键 HASH，字段 = taskId）：按同一份键拼接口精确
  * {@code DEL}，<b>不扫描</b>；失败进 {@code errors} ⇒ {@code complete=false} + pending 保留；</li>
@@ -101,14 +102,14 @@ import java.util.concurrent.CompletableFuture;
  * 以及<b>其它会话</b>的任何键/行/文件。本类没有任何通配删除、没有目录清空、没有 {@code FLUSHDB}。
  *
  * <h2>顺序</h2>
- * <b>先枚举 → 登记 durable pending → 装守卫 → H2 删 → 取消活跃 run → Redis 按 run 删 →
- * 上下文/会话记录/草稿 →（仅主体无 errors/deferred 时）发现键 → 守卫保留期 + 移除 pending</b>。
- * 枚举失败<b>一个键都不删</b>；H2 删失败也不进入 Redis 删除（反馈表 DELETE 在自己的本地事务里）。
+ * <b>先枚举 → 登记 durable pending → 装守卫 → 取消活跃 run → Redis 按 run 删 →
+ * 上下文/会话记录（含反馈 HASH）/草稿 →（仅主体无 errors/deferred 时）发现键 → 守卫保留期 + 移除 pending</b>。
+ * 枚举失败<b>一个键都不删</b>。
  * 重复 DELETE <b>复用已有 pending</b>（同一 purgeId/owner，不重置 attempts）；中止回滚只撤销
  * "本次新建"的台账，不会抹掉上一轮留下的 deferred 义务。
- * Redis/H2 的后续失败或活跃 run 延后 → {@code complete=false}、pending 保留，
+ * 后续 Redis 失败或活跃 run 延后 → {@code complete=false}、pending 保留，
  * 由 {@link SessionPurgeRetryRunner} 有界自动重试（或再次 DELETE 手动重试）。
- * <b>不新建分布式事务</b>：H2 本地事务 + Redis 单键/多键命令，顺序由本类保证。
+ * <b>不新建分布式事务</b>：全部为 Redis 单键/多键命令，顺序由本类保证。
  *
  * <h2>活跃 run</h2>
  * 非终态快照（或会话门仍指向它）= 活跃：先 {@link CancellationRegistry#cancel}（已取消则跳过，
@@ -208,8 +209,6 @@ public class AiSessionPurgeService {
 
     private final ChatMemoryRepository chatMemoryRepository;
 
-    private final SessionPurgeDatabase database;
-
     private final SessionPurgeGuard guard;
 
     private final SessionPurgePendingStore pendingStore;
@@ -224,9 +223,8 @@ public class AiSessionPurgeService {
     @Autowired
     public AiSessionPurgeService(StringRedisTemplate redis, RunStore runStore, SessionGate sessionGate,
                                  CancellationRegistry cancellations, ChatMemoryRepository chatMemoryRepository,
-                                 SessionPurgeDatabase database,
                                  SessionPurgeGuard guard, SessionPurgePendingStore pendingStore, AiProperties properties) {
-        this(redis, runStore, sessionGate, cancellations, chatMemoryRepository, database,
+        this(redis, runStore, sessionGate, cancellations, chatMemoryRepository,
                 guard, pendingStore, properties, DEFAULT_ACTIVE_WAIT);
     }
 
@@ -235,7 +233,6 @@ public class AiSessionPurgeService {
      */
     public AiSessionPurgeService(StringRedisTemplate redis, RunStore runStore, SessionGate sessionGate,
                                  CancellationRegistry cancellations, ChatMemoryRepository chatMemoryRepository,
-                                 SessionPurgeDatabase database,
                                  SessionPurgeGuard guard, SessionPurgePendingStore pendingStore, AiProperties properties,
                                  Duration activeWait) {
         this.redis = redis;
@@ -243,7 +240,6 @@ public class AiSessionPurgeService {
         this.sessionGate = sessionGate;
         this.cancellations = cancellations;
         this.chatMemoryRepository = chatMemoryRepository;
-        this.database = database;
         this.guard = guard;
         this.pendingStore = pendingStore;
         this.properties = ObjectUtils.getIfNull(properties, AiProperties::new);
@@ -298,8 +294,6 @@ public class AiSessionPurgeService {
      * 一次销毁的完整结果（{@code complete=false} 时看 {@code errors}/{@code deferred}）。
      */
     public record PurgeResult(String sessionId, String purgeId, boolean complete, boolean found, String phase,
-                              SessionPurgeDatabase.Snapshot databaseSnapshot,
-                              SessionPurgeDatabase.Deleted databaseDeleted,
                               MemoryView memory, TranscriptView transcript, List<RunView> runs,
                               List<DeferredView> deferred,
                               ContextView context, SessionView session,
@@ -316,10 +310,6 @@ public class AiSessionPurgeService {
             body.put("found", this.found);
             body.put("aborted", this.phase != null);
             body.put("phase", this.phase);
-            Map<String, Object> db = new LinkedHashMap<>();
-            db.put("feedbackRows", this.databaseSnapshot == null ? 0 : this.databaseSnapshot.feedbackRows());
-            db.put("feedbackDeleted", this.databaseDeleted == null ? 0 : this.databaseDeleted.feedbackRows());
-            body.put("database", db);
             body.put("memory", Map.of("existed", this.memory.existed(), "messages", this.memory.messages(),
                     "deleted", this.memory.deleted()));
             body.put("transcript", Map.of("existed", this.transcript.existed(), "entries", this.transcript.entries(),
@@ -414,11 +404,10 @@ public class AiSessionPurgeService {
         if (preparation.aborted() != null) {
             return preparation.aborted();
         }
-        return executeDeletion(execution, purgeId, owner, preparation.enumeration(), preparation.dbDeleted());
+        return executeDeletion(execution, purgeId, owner, preparation.enumeration());
     }
 
-    private record DeletionPreparation(Enumeration enumeration, SessionPurgeDatabase.Deleted dbDeleted,
-                                       PurgeResult aborted) {
+    private record DeletionPreparation(Enumeration enumeration, PurgeResult aborted) {
     }
 
     private DeletionPreparation prepareDeletion(PurgeExecution execution, String sessionId, String purgeId,
@@ -431,7 +420,7 @@ public class AiSessionPurgeService {
             isRecordFailureQuietly(execution, "enumerate: " + safeFailure());
             log.warn("Session purge: enumeration failed, nothing deleted sessionId={} purgeId={}", sessionId,
                     purgeId, ex);
-            return new DeletionPreparation(null, null,
+            return new DeletionPreparation(null,
                     aborted(sessionId, purgeId, "enumerate", enumerationForFailure(sessionId, identity), ex));
         }
 
@@ -442,20 +431,10 @@ public class AiSessionPurgeService {
             isRecordFailureQuietly(execution, "guard: " + safeFailure());
             log.warn("Session purge: guard arm failed, nothing deleted sessionId={} purgeId={}", sessionId,
                     purgeId, ex);
-            return new DeletionPreparation(null, null, aborted(sessionId, purgeId, "guard", enumeration, ex));
+            return new DeletionPreparation(null, aborted(sessionId, purgeId, "guard", enumeration, ex));
         }
 
-        SessionPurgeDatabase.Deleted dbDeleted;
-        try {
-            execution.checkpoint("DATABASE");
-            dbDeleted = deleteFeedback(sessionId);
-        } catch (RuntimeException ex) {
-            isRecordFailureQuietly(execution, "database: " + safeFailure());
-            log.warn("Session purge: H2 delete failed, Redis untouched sessionId={} purgeId={}", sessionId,
-                    purgeId, ex);
-            return new DeletionPreparation(null, null, aborted(sessionId, purgeId, "database", enumeration, ex));
-        }
-        return new DeletionPreparation(enumeration, dbDeleted, null);
+        return new DeletionPreparation(enumeration, null);
     }
 
     /**
@@ -493,22 +472,13 @@ public class AiSessionPurgeService {
                     enumerationForFailure(sessionId, pending.identity()), ex);
         }
 
-        SessionPurgeDatabase.Deleted dbDeleted;
-        try {
-            execution.checkpoint("DATABASE");
-            dbDeleted = deleteFeedback(sessionId);
-        } catch (RuntimeException ex) {
-            isRecordFailureQuietly(execution, "database: " + safeFailure());
-            return aborted(sessionId, purgeId, "database", enumeration, ex);
-        }
-
-        return executeDeletion(execution, purgeId, actor, enumeration, dbDeleted);
+        return executeDeletion(execution, purgeId, actor, enumeration);
     }
 
     private PurgeResult executeDeletion(PurgeExecution execution, String purgeId, String actor,
-                                        Enumeration enumeration, SessionPurgeDatabase.Deleted dbDeleted) {
+                                        Enumeration enumeration) {
         try {
-            return executeDeletionChecked(execution, purgeId, actor, enumeration, dbDeleted);
+            return executeDeletionChecked(execution, purgeId, actor, enumeration);
         } catch (RuntimeException ex) {
             isRecordFailureQuietly(execution, "delete: " + safeFailure());
             return aborted(execution.sessionId(), purgeId, "delete", enumeration, ex);
@@ -548,7 +518,7 @@ public class AiSessionPurgeService {
      * 删除主体（首轮与自动重试共用）；complete 仅在全部删除 + 守卫收尾 + pending 移除都成功时为 true。
      */
     private PurgeResult executeDeletionChecked(PurgeExecution execution, String purgeId, String actor,
-                                               Enumeration enumeration, SessionPurgeDatabase.Deleted dbDeleted) {
+                                               Enumeration enumeration) {
         execution.checkpoint("CANCELLING");
         // 活跃 run 先取消（已取消不重复取消），并给收尾一个短窗口。
         List<String> errors = new ArrayList<>();
@@ -559,7 +529,7 @@ public class AiSessionPurgeService {
         Enumeration current = reloadRunStatuses(enumeration, warnings);
 
         DeletionViews views = deleteAllTargets(execution, current, errors, warnings);
-        return finalizeDeletion(execution, purgeId, actor, current, views, errors, warnings, dbDeleted);
+        return finalizeDeletion(execution, purgeId, actor, current, views, errors, warnings);
     }
 
     private boolean isRecordFailureQuietly(PurgeExecution execution, String reason) {
@@ -587,13 +557,12 @@ public class AiSessionPurgeService {
                     com.example.configmgr.ai.history.ConversationTranscriptStore.orderKey(sessionId));
             transcriptEntries = ObjectUtils.getIfNull(size, 0L);
         }
-        SessionPurgeDatabase.Snapshot db = snapshotFeedback(sessionId);
         boolean found = memory.hasMemory() || existence.hasTranscript() || !runEnumeration.runs().isEmpty()
-                || existence.context().any() || db.feedbackRows() > 0
+                || existence.context().any() || existence.hasFeedback()
                 || existence.hasSessionCurrent() || existence.hasSessionRecord() || existence.hasDraft();
         ClientCleanup cleanup = clientCleanup(sessionId, runEnumeration.toolCallIds(), RequestContextUtils.require());
         return new Enumeration(runEnumeration.runs(), Map.of(), existence.context(), memory.hasMemory(),
-                memory.messages(), existence.hasTranscript(), transcriptEntries, List.copyOf(memory.staging()), db,
+                memory.messages(), existence.hasTranscript(), transcriptEntries, List.copyOf(memory.staging()),
                 existence.hasSessionCurrent(), existence.hasSessionRecord(), found, cleanup,
                 List.copyOf(runEnumeration.warnings()));
     }
@@ -696,7 +665,8 @@ public class AiSessionPurgeService {
                 this.runStore.contextKey(sessionId), this.runStore.contextLedgerKey(sessionId),
                 TenantKeyScope.scoped(RunStore.SAFETY_PREFIX, sessionId), this.runStore.contextEventsKey(sessionId),
                 this.runStore.sessionCurrentKey(sessionId), AiSessionService.keyFor(sessionId),
-                CreateTaskDraftStore.sessionKey(sessionId));
+                CreateTaskDraftStore.sessionKey(sessionId),
+                TenantKeyScope.scoped(RedisFeedbackStore.KEY_PREFIX, sessionId));
     }
 
     private ExistenceEnumeration readExistencePipeline(List<Boolean> existence) {
@@ -705,7 +675,7 @@ public class AiSessionPurgeService {
         ContextTargets context = new ContextTargets(existence.get(4), existence.get(5), existence.get(6),
                 existence.get(7));
         return new ExistenceEnumeration(context, transcriptData, transcript, existence.get(8), existence.get(9),
-                existence.get(10));
+                existence.get(10), existence.get(11));
     }
 
     private ExistenceEnumeration readExistenceIndividually(String sessionId) {
@@ -724,7 +694,8 @@ public class AiSessionPurgeService {
         return new ExistenceEnumeration(context, transcriptData, transcript,
                 Boolean.TRUE.equals(this.redis.hasKey(this.runStore.sessionCurrentKey(sessionId))),
                 Boolean.TRUE.equals(this.redis.hasKey(AiSessionService.keyFor(sessionId))),
-                Boolean.TRUE.equals(this.redis.hasKey(CreateTaskDraftStore.sessionKey(sessionId))));
+                Boolean.TRUE.equals(this.redis.hasKey(CreateTaskDraftStore.sessionKey(sessionId))),
+                Boolean.TRUE.equals(this.redis.hasKey(TenantKeyScope.scoped(RedisFeedbackStore.KEY_PREFIX, sessionId))));
     }
 
     private record RunEnumeration(List<RunTarget> runs, List<String> toolCallIds, List<String> warnings) {
@@ -735,7 +706,7 @@ public class AiSessionPurgeService {
 
     private record ExistenceEnumeration(ContextTargets context, boolean hasTranscriptData,
                                         boolean hasTranscript, boolean hasSessionCurrent, boolean hasSessionRecord,
-                                        boolean hasDraft) {
+                                        boolean hasDraft, boolean hasFeedback) {
     }
 
     /**
@@ -1301,22 +1272,6 @@ public class AiSessionPurgeService {
     }
 
     /**
-     * 枚举 H2 面的反馈行：<b>当前身份</b>（销毁主体在入口身份的上下文里）。
-     */
-    private SessionPurgeDatabase.Snapshot snapshotFeedback(String sessionId) {
-        TenantUser identity = RequestContextUtils.require();
-        return this.database.snapshot(sessionId, identity.tenantId(), identity.userId());
-    }
-
-    /**
-     * 删除 H2 面的反馈行：按 sessionId + 身份三元组（见 {@link SessionPurgeDatabase}）。
-     */
-    private SessionPurgeDatabase.Deleted deleteFeedback(String sessionId) {
-        TenantUser identity = RequestContextUtils.require();
-        return this.database.delete(sessionId, identity.tenantId(), identity.userId());
-    }
-
-    /**
      * B2：删除用户展示历史（精确键 + 类型校验）。
      *
      * <p>只处理当前 HASH+:order+:meta；任一已知键类型冲突或删除不可知均记入 errors。
@@ -1460,6 +1415,8 @@ public class AiSessionPurgeService {
         deleteKeyIfType(execution,
                 TenantKeyScope.scoped(SessionActivityRenewal.SHARD_CURSOR_PREFIX, sessionId), DataType.HASH,
                 errors, warnings, "activityShardCursor");
+        deleteKeyIfType(execution, TenantKeyScope.scoped(RedisFeedbackStore.KEY_PREFIX, sessionId), DataType.HASH,
+                errors, warnings, "feedback");
         return new SessionView(false, false);
     }
 
@@ -1511,8 +1468,7 @@ public class AiSessionPurgeService {
     }
 
     private PurgeResult finalizeDeletion(PurgeExecution execution, String purgeId, String actor,
-                                         Enumeration current, DeletionViews views, List<String> errors, List<String> warnings,
-                                         SessionPurgeDatabase.Deleted dbDeleted) {
+                                         Enumeration current, DeletionViews views, List<String> errors, List<String> warnings) {
         String sessionId = execution.sessionId();
         MemoryView memory = views.memory();
         TranscriptView transcriptView = views.transcriptView();
@@ -1534,11 +1490,11 @@ public class AiSessionPurgeService {
         }
         complete = errors.isEmpty() && deferred.isEmpty();
         PurgeResult result = new PurgeResult(sessionId, purgeId, complete, current.found(), null,
-                current.database(), dbDeleted, memory, transcriptView, runViews, deferred, context,
+                memory, transcriptView, runViews, deferred, context,
                 session, current.clientCleanup(), errors, warnings);
         log.info("Session purge completed sessionId={} purgeId={} complete={} runs={} deferred={} errors={} "
-                        + "memoryExisted={} feedbackDeleted={}", sessionId, purgeId, complete, runViews.size(),
-                deferred.size(), errors.size(), memory.existed(), dbDeleted.feedbackRows());
+                        + "memoryExisted={}", sessionId, purgeId, complete, runViews.size(),
+                deferred.size(), errors.size(), memory.existed());
         return result;
     }
 
@@ -1591,7 +1547,7 @@ public class AiSessionPurgeService {
                                    TenantUser identity) {
         Enumeration enumeration = enumerationForFailure(sessionId, identity);
         String phase = pending == null || pending.phase() == null ? "inProgress" : "inProgress:" + pending.phase();
-        return new PurgeResult(sessionId, purgeId, false, pending != null, phase, enumeration.database(), null,
+        return new PurgeResult(sessionId, purgeId, false, pending != null, phase,
                 new MemoryView(false, 0, false), new TranscriptView(false, 0L, false), List.of(), List.of(),
                 new ContextView(false, false, false, 0),
                 new SessionView(false, false), enumeration.clientCleanup(), List.of(), List.of());
@@ -1614,13 +1570,13 @@ public class AiSessionPurgeService {
      */
     private static Enumeration enumerationForFailure(String sessionId, TenantUser identity) {
         return new Enumeration(List.of(), Map.of(), new ContextTargets(false, false, false, false),
-                false, 0, false, 0L, List.of(), new SessionPurgeDatabase.Snapshot(0), false, false, false,
+                false, 0, false, 0L, List.of(), false, false, false,
                 clientCleanup(sessionId, List.of(), identity), List.of());
     }
 
     private static PurgeResult aborted(String sessionId, String purgeId, String phase, Enumeration enumeration,
                                        RuntimeException error) {
-        return new PurgeResult(sessionId, purgeId, false, enumeration.found(), phase, enumeration.database(), null,
+        return new PurgeResult(sessionId, purgeId, false, enumeration.found(), phase,
                 new MemoryView(enumeration.memoryExisted(), enumeration.memoryMessages(), false),
                 new TranscriptView(enumeration.transcriptExisted(), enumeration.transcriptEntries(), false),
                 List.of(), List.of(),
@@ -1703,14 +1659,14 @@ public class AiSessionPurgeService {
                                boolean memoryExisted,
                                int memoryMessages, boolean transcriptExisted, long transcriptEntries,
                                List<String> stagingKeys,
-                               SessionPurgeDatabase.Snapshot database, boolean sessionCurrentExisted,
+                               boolean sessionCurrentExisted,
                                boolean sessionRecordExisted,
                                boolean found, ClientCleanup clientCleanup, List<String> warnings) {
 
         Enumeration withRuns(List<RunTarget> refreshed, Map<String, RunSnapshot> settled) {
             return new Enumeration(refreshed, settled, this.context, this.memoryExisted,
                     this.memoryMessages, this.transcriptExisted, this.transcriptEntries, this.stagingKeys,
-                    this.database, this.sessionCurrentExisted, this.sessionRecordExisted, this.found,
+                    this.sessionCurrentExisted, this.sessionRecordExisted, this.found,
                     this.clientCleanup, this.warnings);
         }
 

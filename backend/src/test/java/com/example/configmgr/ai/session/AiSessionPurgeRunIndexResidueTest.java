@@ -59,8 +59,6 @@ class AiSessionPurgeRunIndexResidueTest {
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
-	private final SessionPurgeDatabase database = mock(SessionPurgeDatabase.class);
-
 	private final SessionPurgeGuard guard = new SessionPurgeGuard(this.fake.redis);
 
 	private final SessionPurgePendingStore pendingStore = new SessionPurgePendingStore(this.fake.redis,
@@ -72,7 +70,7 @@ class AiSessionPurgeRunIndexResidueTest {
 			Duration.ofHours(24), this.guard);
 
 	private final AiSessionPurgeService service = new AiSessionPurgeService(this.fake.redis, this.store, this.gate,
-			this.cancellations, this.memory, this.database, this.guard,
+			this.cancellations, this.memory, this.guard,
 			this.pendingStore, this.properties, Duration.ZERO);
 
 	private RequestContextUtils.SafeCloseable identity;
@@ -84,8 +82,6 @@ class AiSessionPurgeRunIndexResidueTest {
 		when(this.cancellations.keyFor(anyString())).thenAnswer(invocation -> "ai:cancel:test:" + invocation.getArgument(0));
 		when(this.cancellations.cancelState(anyString()))
 			.thenReturn(CancellationRegistry.CancelState.CANCELLED);
-		when(this.database.snapshot(anyString(), anyLong(), anyLong())).thenReturn(new SessionPurgeDatabase.Snapshot(0));
-		when(this.database.delete(anyString(), anyLong(), anyLong())).thenReturn(new SessionPurgeDatabase.Deleted(0));
 	}
 
 	@AfterEach
@@ -451,7 +447,7 @@ class AiSessionPurgeRunIndexResidueTest {
 
 	private AiSessionPurgeService serviceWith(RunStore runStore) {
 		return new AiSessionPurgeService(this.fake.redis, runStore, this.gate, this.cancellations, this.memory,
-				this.database, this.guard, this.pendingStore, this.properties, Duration.ZERO);
+				this.guard, this.pendingStore, this.properties, Duration.ZERO);
 	}
 
 	private void seedBusinessKeys(String runId) {

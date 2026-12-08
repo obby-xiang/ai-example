@@ -10,7 +10,6 @@ import com.example.configmgr.ai.session.AiSessionPurgeService.PurgeResult;
 import com.example.configmgr.ai.session.AiSessionPurgeService.RunView;
 import com.example.configmgr.ai.session.AiSessionPurgeService.SessionView;
 import com.example.configmgr.ai.session.AiSessionPurgeService.TranscriptView;
-import com.example.configmgr.ai.session.SessionPurgeDatabase;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -69,7 +68,6 @@ class AiSessionPurgeControllerTest {
 			.andExpect(jsonPath("$.transcript.entries").value(7))
 			.andExpect(jsonPath("$.context.deletedKeys").value(5))
 			.andExpect(jsonPath("$.session.recordDeleted").value(true))
-			.andExpect(jsonPath("$.database.feedbackDeleted").value(1))
 			.andExpect(jsonPath("$.runs[0].runId").value("r-1"))
 			.andExpect(jsonPath("$.runs[0].deleted").value(true))
 			.andExpect(jsonPath("$.clientCleanup.mirrorKey").value("ai-mirror:1001"))
@@ -206,7 +204,6 @@ class AiSessionPurgeControllerTest {
 
 	private static PurgeResult result(boolean complete, List<DeferredView> deferred) {
 		return new PurgeResult("1001", "purge-1", complete, true, null,
-				new SessionPurgeDatabase.Snapshot(1), new SessionPurgeDatabase.Deleted(1),
 				new MemoryView(true, 2, true),
 				new TranscriptView(true, 7L, true),
 				List.of(new RunView("r-1", "DONE", false, true, false)), deferred,

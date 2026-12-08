@@ -85,7 +85,8 @@ class ContextBuilderExtraTest {
         assertThat(ContextBuilder.pageLabel("definitions")).isEqualTo("配置定义（definitions）");
         assertThat(ContextBuilder.pageLabel("data")).isEqualTo("数据浏览（data）");
         assertThat(ContextBuilder.pageLabel("settings_ai")).isEqualTo("AI 设置（settings_ai）");
-        assertThat(ContextBuilder.pageLabel("settings_ai_feedback")).isEqualTo("AI 反馈（settings_ai_feedback）");
+        assertThat(ContextBuilder.pageLabel("settings_ai_feedback")).as("反馈页已删除，不再有标签")
+            .isEqualTo(ContextBuilder.UNKNOWN_PAGE_LABEL);
         // 空/未上报 → 既有回落文案（不带 id）
         assertThat(ContextBuilder.pageLabel(null)).isEqualTo("任务中心");
         assertThat(ContextBuilder.pageLabel("  ")).isEqualTo("任务中心");

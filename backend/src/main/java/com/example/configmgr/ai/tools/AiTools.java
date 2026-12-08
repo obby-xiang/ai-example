@@ -621,7 +621,7 @@ public class AiTools {
      * 目标页面的合法性由前端动作表白名单（{@code allowPages}）兜底校验。
      */
     @Tool(name = AiToolNames.NAVIGATE_TO, description = "跳转页面（前端执行）。目标页面：tasks（任务中心）/export（导出向导）/definitions（配置定义）/data（数据浏览）；"
-            + "settings_ai（AI 设置）/settings_ai_feedback（AI 反馈）/import（导入向导）是纯页面目标，不绑定任务、不读取设置表单、不恢复 AI 导入。"
+            + "settings_ai（AI 设置）/import（导入向导）是纯页面目标，不绑定任务、不读取设置表单、不恢复 AI 导入。"
             + "export 可带 taskId 打开已有任务向导；create_task 返回任务 id 后用它打开该任务。"
             + "只打开任务时，页面、任务绑定与详情就绪后即可收尾；完整执行时下一批按最新披露继续，不要在同一批里并排调用后续动作。同一目标页不要重复导航。")
     @ToolScope("*")
@@ -629,7 +629,7 @@ public class AiTools {
     @ToolCategory(ToolMeta.Category.U)
     @ToolChannel(ToolMeta.Channel.FRONTEND)
     public String navigateTo(
-            @ToolParam(description = "目标页面：tasks（任务中心）/export（导出向导）/definitions（配置定义）/data（数据浏览）；settings_ai/settings_ai_feedback/import 为纯页面目标，不绑定任务") String page,
+            @ToolParam(description = "目标页面：tasks（任务中心）/export（导出向导）/definitions（配置定义）/data（数据浏览）；settings_ai/import 为纯页面目标，不绑定任务") String page,
             @ToolParam(description = "任务ID：打开已有任务的导出向导时必填（可从 list_tasks 或任务中心获得）；纯页面目标忽略", required = false) Long taskId) {
         return FRONTEND_STUB;
     }

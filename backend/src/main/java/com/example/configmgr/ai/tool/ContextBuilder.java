@@ -125,8 +125,7 @@ public class ContextBuilder {
             "import", "导入向导",
             "definitions", "配置定义",
             "data", "数据浏览",
-            "settings_ai", "AI 设置",
-            "settings_ai_feedback", "AI 反馈");
+            "settings_ai", "AI 设置");
 
     /**
      * 单个 extra 值序列化后的上限（字符）。

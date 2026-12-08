@@ -89,7 +89,7 @@ class PromptRulePacksTest {
         for (Tool annotation : annotations) {
             assertThat(annotation.description()).doesNotContain("set_conditions", "QUERY_COND", "SET_CONDITIONS");
         }
-        assertThat(yamlSource.version()).isEqualTo("2026-12-07.5");
+        assertThat(yamlSource.version()).isEqualTo("2026-12-07.6");
     }
 
     @Test
@@ -135,15 +135,15 @@ class PromptRulePacksTest {
                 .getAnnotation(Tool.class);
 
         assertThat(override.description()).contains("settings_ai")
-                .contains("settings_ai_feedback")
+                .doesNotContain("settings_ai_feedback")
                 .contains("import")
                 .contains("纯页面")
                 .contains("不绑定任务");
         assertThat(annotation.description()).contains("settings_ai")
-                .contains("settings_ai_feedback")
+                .doesNotContain("settings_ai_feedback")
                 .contains("import")
                 .contains("纯页面")
                 .contains("不绑定任务");
-        assertThat(yamlSource.version()).isEqualTo("2026-12-07.5");
+        assertThat(yamlSource.version()).isEqualTo("2026-12-07.6");
     }
 }

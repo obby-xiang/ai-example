@@ -30,8 +30,8 @@ import java.util.Map;
  * <li><b>幂等 200</b>：删除不存在的会话、重复删除都返回 200；{@code complete=true} 时无残留；</li>
  * <li><b>部分成功/活跃 run 延后</b>：仍 200，{@code complete=false} + {@code errors}/{@code deferred}
  * 明细（可重试；所有删除幂等）。<b>不恒 true</b>；</li>
- * <li><b>枚举失败/守卫失败/H2 删除失败</b>：200 + {@code aborted=true} + {@code phase}
- * （枚举失败时一个键都没删，H2 失败时 Redis 面未动）；</li>
+ * <li><b>枚举失败/守卫失败</b>：200 + {@code aborted=true} + {@code phase}
+ * （枚举失败时一个键都没删）；</li>
  * <li><b>Redis 不可用</b>：503 {@code AI_REDIS_UNAVAILABLE}（与全仓 AI 端点同口径）；</li>
  * <li>响应是<b>裸对象</b>（与 {@code /cancel} 同族），不套 {@code ApiResponse} 信封；</li>
  * <li>不查 AI key（销毁是纯存储面操作，无 key 时也必须能删干净）。</li>
@@ -45,7 +45,7 @@ import java.util.Map;
  *
  * <p><b>身份</b>：本端点自己不解析身份头 —— 身份由 {@code TenantIdentityFilter} 建立的上下文提供，
  * {@link AiSessionPurgeService} 在入口固定它并贯穿全部键族（跨租户同 sessionId 互不可见），
- * <b>包括 H2 面</b>：{@code ai_feedback} 按 {@code sessionId + tenantId + userId} 删除（V11）。
+ * <b>包括反馈 HASH</b>：{@code ai:fb:<tenantId>:<userId>:<sessionId>} 按同一身份精确删除（R2）。
  * 响应里的 {@code identity} 是这次身份的快照。
  */
 @RestController
