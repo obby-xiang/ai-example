@@ -39,7 +39,7 @@ import { useI18n } from 'vue-i18n'
  * 失败态提供「重新加载表格」重试（重跑 `loadSpreadCore`），旧一轮晚到结果由代数闸丢弃。
  */
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { head, sortBy } from 'lodash'
+import { head, isEmpty, sortBy } from 'lodash'
 import type GC from '@grapecity/spread-sheets'
 import {
   applyColumnsToSheet,
@@ -456,7 +456,7 @@ async function loadFromJson(json: string, fieldDefs: readonly ConfigField[]): Pr
       instance.fromJSON(json)
       const sheet = findDataSheet(instance) ?? instance.getActiveSheet()
       fields = fieldDefs
-      if (fieldDefs.length > 0) {
+      if (!isEmpty(fieldDefs)) {
         applyColumnsToSheet(spreadNs, sheet, fieldDefs)
       }
     } finally {
@@ -479,7 +479,7 @@ async function loadFromXlsx(blob: Blob, fieldDefs: readonly ConfigField[]): Prom
     const json = await blobToWorkbookJson(blob)
     await loadFromJson(json, fieldDefs)
     const instance = workbook.value
-    if (!instance || fieldDefs.length === 0) {
+    if (!instance || isEmpty(fieldDefs)) {
       return { missingHeaders: fieldDefs.map((field) => field.label) }
     }
     const sheet = findDataSheet(instance) ?? instance.getActiveSheet()
@@ -492,7 +492,7 @@ async function loadFromXlsx(blob: Blob, fieldDefs: readonly ConfigField[]): Prom
 /** 读回非空行（字段编码 → 字符串值），全空行自动跳过。 */
 function collectRows(): Array<Record<string, string>> {
   const sheet = activeSheet()
-  if (!sheet || fields.length === 0) {
+  if (!sheet || isEmpty(fields)) {
     return []
   }
   return readRows(sheet, fields).rows
@@ -653,7 +653,7 @@ function buildSheetAdapter(initial: SpreadWorksheet): SheetAdapter {
     return bound
   }
   const rowCount = (): number => Math.max(0, live().getRowCount() - 1)
-  const colCount = (): number => (fields.length > 0 ? fields.length : live().getColumnCount())
+  const colCount = (): number => (!isEmpty(fields) ? fields.length : live().getColumnCount())
   return {
     rowCount,
     colCount,
@@ -676,13 +676,13 @@ function buildSheetAdapter(initial: SpreadWorksheet): SheetAdapter {
       let cols: number
       try {
         rows = Math.max(0, sheet.getRowCount() - 1)
-        cols = fields.length > 0 ? fields.length : sheet.getColumnCount()
+        cols = !isEmpty(fields) ? fields.length : sheet.getColumnCount()
       } catch (error) {
           logCaughtError(error, 'components/SpreadGrid.vue:655')
         return { applied, error }
       }
       const list = updates.filter((update) => update.row >= 0 && update.row < rows && update.col >= 0 && update.col < cols)
-      if (list.length === 0) {
+      if (isEmpty(list)) {
         return { applied }
       }
       let failed = false
@@ -745,7 +745,7 @@ function buildSheetAdapter(initial: SpreadWorksheet): SheetAdapter {
           }
         }
       }
-      if (applied.length > 0) {
+      if (!isEmpty(applied)) {
         // AI 落笔：表内内容版本 +1，事件来源 = ai（页面据此把工作区动作记给 AI）
         sheetContentVersion += 1
         emit('data-changed', 'ai')
@@ -760,7 +760,7 @@ function buildSheetAdapter(initial: SpreadWorksheet): SheetAdapter {
     // 屏幕态标记（AI 表格工具治理 §5.4）：只设底色，不碰 cell style 的持久结构、
     // 不调 conditionalFormats —— 后者会进 toWorkbookJson()，而导出链只读值（collectRows）。
     markCells: (cells, tone) => {
-      if (cells.length === 0) {
+      if (isEmpty(cells)) {
         return
       }
       const sheet = live()
@@ -782,7 +782,7 @@ function buildSheetAdapter(initial: SpreadWorksheet): SheetAdapter {
       }
     },
     clearMarks: (tone) => {
-      if (markedCells.length === 0) {
+      if (isEmpty(markedCells)) {
         return
       }
       const sheet = live()

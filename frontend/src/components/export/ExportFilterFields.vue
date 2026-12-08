@@ -157,6 +157,7 @@
 <script setup lang="ts">
 import {computed, onMounted, reactive, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
+import {isEmpty, isString, uniq} from 'lodash'
 import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
 import {exportFilterApi} from '@/api/export-filter'
 import {logCaughtError} from '@/utils/log-caught-error'
@@ -295,17 +296,17 @@ function commonTaxUnitValue(): string[] {
   for (const item of props.modelValue) {
     const value = item.conditions.taxCalcCommunityCode
     if (Array.isArray(value)) {
-      return [...new Set(value)]
+      return uniq(value)
     }
   }
   return []
 }
 
 function updateCommonTaxUnits(value: string[]): void {
-  const selected = [...new Set(value)]
+  const selected = uniq(value)
   const items = props.modelValue.map((item) => {
     const conditions = {...item.conditions}
-    if (selected.length > 0) {
+    if (!isEmpty(selected)) {
       conditions.taxCalcCommunityCode = selected
     } else {
       delete conditions.taxCalcCommunityCode
@@ -321,7 +322,7 @@ function inputId(defCode: string, key: string): string {
 
 function textValue(defCode: string, key: string): string {
   const value = props.modelValue.find((item) => item.defCode === defCode)?.conditions[key]
-  return typeof value === 'string' ? value : ''
+  return isString(value) ? value : ''
 }
 
 function multiValue(defCode: string, key: string): string[] {
@@ -362,7 +363,7 @@ function validate(): boolean {
       const stateKey = `${entry.defCode}:${field.key}`
       const text = textValue(entry.defCode, field.key)
       const selected = multiValue(entry.defCode, field.key)
-      if (field.required && (field.control === 'MULTI_SELECT' ? selected.length === 0 : text.trim() === '')) {
+      if (field.required && (field.control === 'MULTI_SELECT' ? isEmpty(selected) : isEmpty(text.trim()))) {
         fieldErrors[stateKey] = t('exportFilter.required', {label: field.label})
         continue
       }
@@ -381,13 +382,13 @@ function validate(): boolean {
     const field = commonTaxUnitField.value
     const stateKey = `__common__:${field.key}`
     const selected = commonTaxUnitValue()
-    if (field.required && selected.length === 0) {
+    if (field.required && isEmpty(selected)) {
       fieldErrors[stateKey] = t('exportFilter.required', {label: field.label})
     } else if (selected.some((value) => !optionsFor('__common__', field).some((option) => option.value === value))) {
       fieldErrors[stateKey] = t('exportFilter.invalidOption', {value: selected.join(', ')})
     }
   }
-  return Object.keys(fieldErrors).length === 0
+  return isEmpty(fieldErrors)
 }
 
 function updateValue(defCode: string, key: string, value: string | string[]): void {

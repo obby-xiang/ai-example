@@ -1,3 +1,4 @@
+import {isEmpty, isString, uniq} from 'lodash'
 import type {
     ExportFilterItemInput,
     ExportFilterSchema,
@@ -37,10 +38,10 @@ export function createExportFilterFormPlan(
         const value = currentValues.find((item) => item.defCode === entry.defCode)
             ?.conditions.taxCalcCommunityCode
         normalizedCommonValues.set(entry.defCode,
-            JSON.stringify(Array.isArray(value) ? [...new Set(value)] : value ?? ''))
+            JSON.stringify(Array.isArray(value) ? uniq(value) : value ?? ''))
         return Array.isArray(value) ? value.length > 0 : value !== undefined && value !== ''
     })
-    const firstCommonValue = commonOwners.length > 0
+    const firstCommonValue = !isEmpty(commonOwners)
         ? normalizedCommonValues.get(commonOwners[0]!.defCode)
         : undefined
     const hasDistinctCommonValues = commonOwners
@@ -55,7 +56,7 @@ export function createExportFilterFormPlan(
         ? [{formKey: 'common_tax_unit', defCode: null, conditionKey: 'taxCalcCommunityCode'}]
         : []
     const commonTargets = useCommonField
-        ? (commonOwners.length > 0 ? commonOwners : taxUnitSchema).map((entry) => entry.defCode)
+        ? (!isEmpty(commonOwners) ? commonOwners : taxUnitSchema).map((entry) => entry.defCode)
         : []
     selectedSchema.forEach((entry, entryIndex) => {
         let sectionPending = true
@@ -157,9 +158,9 @@ export function exportFilterItems(
 }
 
 function writeCondition(item: ExportFilterItemInput, key: string, value: unknown): void {
-    const normalized = Array.isArray(value) ? [...new Set(value)] : value
-    if ((typeof normalized === 'string' && normalized.trim() !== '')
-        || (Array.isArray(normalized) && normalized.length > 0)) {
+    const normalized = Array.isArray(value) ? uniq(value) : value
+    if ((isString(normalized) && normalized.trim() !== '')
+        || (Array.isArray(normalized) && !isEmpty(normalized))) {
         item.conditions[key] = normalized as string | string[]
     } else {
         delete item.conditions[key]

@@ -31,6 +31,7 @@
 
 <script setup lang="ts">
 import {computed, ref} from 'vue'
+import {uniq} from 'lodash'
 import {ElOption, ElSelect} from 'element-plus'
 import type {ExportFilterOption} from '@/types/export-filter'
 
@@ -78,7 +79,7 @@ function filterOptions(value: string): void {
 }
 
 function updateValue(values: string[]): void {
-  emit('update:modelValue', [...new Set(values)])
+  emit('update:modelValue', uniq(values))
 }
 </script>
 
