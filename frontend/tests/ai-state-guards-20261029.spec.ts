@@ -178,7 +178,7 @@ describe('M-17 历史重载的轮次守卫', () => {
     const loading = store.loadHistory()
     const { sending, transport } = await startRound(store, '新问题')
 
-    history.resolve({ sessionId: 'sess-m17-empty', count: 0, messages: [] } as AiHistory)
+    history.resolve({ sessionId: 'sess-m17-empty', count: 0, feedbacks: {}, messages: [] } as AiHistory)
     await loading
 
     expect(host.parts.find((part) => part.kind === 'tool')).toMatchObject({

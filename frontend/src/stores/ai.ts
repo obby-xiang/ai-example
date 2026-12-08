@@ -163,6 +163,7 @@ import {
 import {translate} from '@/composables/useCopy'
 import {userFacingErrorText} from '@/utils/ui-error'
 import {logCaughtError} from '@/utils/log-caught-error'
+import {feedbackMessageId} from '@/utils/feedback'
 
 /** sessionStorage 键：会话 id 与镜像前缀（Task 4 起带身份时追加 `tenantId:userId` 指纹）。 */
 export const SESSION_ID_KEY = AI_SESSION_ID_KEY
@@ -6062,7 +6063,7 @@ export const useAiStore = defineStore('ai', {
                     }
                     return
                 }
-                const mergedMessages = this.buildHistoryMessages(pageEntries, pageOffset)
+                const mergedMessages = this.buildHistoryMessages(pageEntries, pageOffset, [], history.feedbacks)
                 this.messages = this.mergeMirrorInFlightRound(mergedMessages, mirrorMessages, mirrorInFlight,
                     this.shouldPreserveStoppedRound(pageEntries, mirrorMessages)
                     || this.shouldPreserveUnconfirmedRound(pageEntries, mirrorMessages)
@@ -6157,7 +6158,8 @@ export const useAiStore = defineStore('ai', {
         buildHistoryMessages(
             entries: AiHistoryMessage[],
             idBase = 0,
-            pairingEntries: AiHistoryMessage[] = []
+            pairingEntries: AiHistoryMessage[] = [],
+            feedbacks: AiHistory['feedbacks'] = {}
         ): ChatMessage[] {
             // 批3③b D7(B)（R-141②）注记 **R-144 改判 (A)**（依据 = docs/evidence/补档-CHATTIMELINE-批3③b-决策卡-K3.md:180
             // 「R-144 落地 ⇒ 本项必须改判 (A)（读真实状态）」）：后端历史载荷按 toolCallId 携载
@@ -6417,6 +6419,10 @@ export const useAiStore = defineStore('ai', {
                     // R-154 #17：历史路时间戳 = 后端条目 metadata.timestamp（原样透传，仅展示用途）
                     timestamp: item.timestamp,
                     ...(logicalMessageId !== null ? {messageId: logicalMessageId} : {}),
+                    // 历史反馈按稳定 messageId（assistant-{runId}）回填；缺省 = 未评价/读取不可用。
+                    ...(logicalMessageId !== null && feedbacks[logicalMessageId] !== undefined
+                        ? {feedback: feedbacks[logicalMessageId]}
+                        : {}),
                     ...(hasHistoryError ? {
                         code: historyErrorCode.trim() !== '' ? historyErrorCode : null,
                         errorCard: buildErrorCard(historyErrorCode, historyErrorMessage)
@@ -6563,7 +6569,7 @@ export const useAiStore = defineStore('ai', {
                 const pageMessages = [...(page.messages ?? [])]
                 const start = Math.max(0, this.historyOffset - pageMessages.length)
                 const older = pageMessages.length > 0
-                    ? this.buildHistoryMessages(pageMessages, start, this.historyWindowEntries)
+                    ? this.buildHistoryMessages(pageMessages, start, this.historyWindowEntries, page.feedbacks)
                     : []
                 this.prependHistoryMessages(older)
                 if (pageMessages.length > 0) {
@@ -12741,9 +12747,10 @@ export const useAiStore = defineStore('ai', {
             if (sessionId === '') {
                 return false
             }
-            const feedbackMessageId = this.messages.find((message) => message.id === messageId)?.messageId || messageId
+            const target = this.messages.find((message) => message.id === messageId)
+            const feedbackTargetId = target !== undefined ? feedbackMessageId(target) : messageId
             try {
-                await aiApi.feedbackSubmit({messageId: feedbackMessageId, sessionId, rating, excerpt})
+                await aiApi.feedbackSubmit({messageId: feedbackTargetId, sessionId, rating, excerpt})
                 return true
             } catch (error) {
                 logCaughtError(error, 'ai:feedback')

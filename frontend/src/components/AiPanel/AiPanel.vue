@@ -981,9 +981,9 @@
                       v-if="m.role === 'assistant'"
                       type="button"
                       :data-testid="'feedback-up-' + m.id"
-                      :aria-label="feedbackOf(m.id) === 1 ? t('ai.panel.unlike') : t('ai.panel.like')"
-                      :aria-pressed="feedbackOf(m.id) === 1"
-                      :class="[ICON_BTN_CLASS, feedbackOf(m.id) === 1 ? ICON_BTN_ON_BLUE : ICON_BTN_IDLE]"
+                      :aria-label="feedbackOf(m) === 1 ? t('ai.panel.unlike') : t('ai.panel.like')"
+                      :aria-pressed="feedbackOf(m) === 1"
+                      :class="[ICON_BTN_CLASS, feedbackOf(m) === 1 ? ICON_BTN_ON_BLUE : ICON_BTN_IDLE]"
                       @click="rateMessage(m, 1)"
                   >
                     <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -991,16 +991,16 @@
                       <path d="M7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"></path>
                     </svg>
                     <span
-                        :class="TIP_CLASS">{{ feedbackOf(m.id) === 1 ? t('ai.panel.unlike') : t('ai.panel.like') }}<span
+                        :class="TIP_CLASS">{{ feedbackOf(m) === 1 ? t('ai.panel.unlike') : t('ai.panel.like') }}<span
                         :class="TIP_ARROW_CLASS" aria-hidden="true"></span></span>
                   </button>
                   <button
                       v-if="m.role === 'assistant'"
                       type="button"
                       :data-testid="'feedback-down-' + m.id"
-                      :aria-label="feedbackOf(m.id) === -1 ? t('ai.panel.undislike') : t('ai.panel.dislike')"
-                      :aria-pressed="feedbackOf(m.id) === -1"
-                      :class="[ICON_BTN_CLASS, feedbackOf(m.id) === -1 ? ICON_BTN_ON_RED : ICON_BTN_IDLE]"
+                      :aria-label="feedbackOf(m) === -1 ? t('ai.panel.undislike') : t('ai.panel.dislike')"
+                      :aria-pressed="feedbackOf(m) === -1"
+                      :class="[ICON_BTN_CLASS, feedbackOf(m) === -1 ? ICON_BTN_ON_RED : ICON_BTN_IDLE]"
                       @click="rateMessage(m, -1)"
                   >
                     <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -1008,7 +1008,7 @@
                       <path d="M17 2h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17"></path>
                     </svg>
                     <span :class="TIP_CLASS">{{
-                        feedbackOf(m.id) === -1 ? t('ai.panel.undislike') : t('ai.panel.dislike')
+                        feedbackOf(m) === -1 ? t('ai.panel.undislike') : t('ai.panel.dislike')
                       }}<span
                           :class="TIP_ARROW_CLASS" aria-hidden="true"></span></span>
                   </button>
@@ -1463,6 +1463,7 @@ import type {ExportFilterItemInput, ExportJobInput} from '@/types/export-filter'
 import type {ErrorCardVariant} from '@/utils/error-card'
 import {logCaughtError} from '@/utils/log-caught-error'
 import {takeGraphemePrefix} from '@/utils/graphemes'
+import {feedbackMessageId} from '@/utils/feedback'
 
 const {t, locale} = useI18n()
 const ai = useAiStore()
@@ -2744,6 +2745,9 @@ watch(
     () => {
       clearStreamMdCache()
       clearHistoryMdCache()
+      // 赞踩的本地覆盖同属会话/身份现场：`history-N` 这类展示 id 会在新会话复用到同一键，
+      // 不清会把上一个会话/身份的选中态带过去（也无界驻留）。
+      feedbackState.value = new Map()
     }
 )
 
@@ -4038,7 +4042,7 @@ function messageBaseDeps(message: ChatMessage, index: number): unknown[] {
     recoveryErrorVisible.value,
     canShowContinue(message),
     isErrorCardContinueVisible(message),
-    feedbackOf(message.id),
+    feedbackOf(message),
     isMsgCopied(message.id),
     copyState.value?.id === message.id ? copyState.value?.ok ?? null : null,
     copyState.value?.id === message.id ? copyState.value?.empty === true : null,
@@ -4871,26 +4875,31 @@ const ICON_BTN_ON_RED = 'is-on text-[#c0392b] bg-[#fdf1ef]'
 /**
  * 赞踩本地态（选中互斥、可取消）+ 上报（ rating=0=取消，幂等 upsert 在后端）。
  *
+ * 键 = `feedbackMessageId(m)`（messageId → 有 runId 时 assistant-{runId} → 展示 id，与 POST/历史
+ * 同一身份）；历史恢复的评分挂在
+ * `ChatMessage.feedback`，本 Map 只作**当前组件**的交互覆盖层 —— 覆盖值 0（取消）同样保留，
+ * 压住同组件内旧 history 评分回跳。
+ *
  * 上报失败 ⇒ **回退选中态** + 一条人话提示。若乐观置位后
  * `void` 掉结果，失败时按钮停在"已赞"而服务端什么都没记 —— 用户以为记上了。
  * 回退目标取**点击前**的本地态（可能是"没选"或反向选中），不是简单置 0。
  */
-const feedbackState = ref<Map<string, 1 | -1>>(new Map())
+const feedbackState = ref<Map<string, 1 | -1 | 0>>(new Map())
 
-function feedbackOf(messageId: string): 1 | -1 | 0 {
-  return feedbackState.value.get(messageId) ?? 0
+/** 优先当前交互覆盖，其次历史恢复的评分，最后未选。 */
+function feedbackOf(m: ChatMessage): 1 | -1 | 0 {
+  const key = feedbackMessageId(m)
+  return feedbackState.value.has(key) ? feedbackState.value.get(key)! : m.feedback ?? 0
 }
 
 async function rateMessage(m: ChatMessage, rating: 1 | -1): Promise<void> {
+  const key = feedbackMessageId(m)
   const before = new Map(feedbackState.value)
   const next = new Map(feedbackState.value)
-  const current = next.get(m.id)
+  const current = feedbackOf(m)
   const finalRating = current === rating ? 0 : rating // 选中互斥 + 再点取消
-  if (finalRating === 0) {
-    next.delete(m.id)
-  } else {
-    next.set(m.id, finalRating)
-  }
+  // 取消也写 0（而不是删键）：否则同组件内 history 再次恢复旧评分会回跳。
+  next.set(key, finalRating)
   feedbackState.value = next
   // 上报携被评价消息正文前 200 字符快照（人工复盘可读摘要）
   const saved = await ai.submitFeedback(m.id, finalRating, takeGraphemePrefix(m.content, 200).text)
