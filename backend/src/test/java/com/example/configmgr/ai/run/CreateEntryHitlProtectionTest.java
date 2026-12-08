@@ -408,6 +408,38 @@ class CreateEntryHitlProtectionTest {
     }
 
     @Test
+    void toolHopReasoningIsRestoredWhenAggregatedMetadataIsEmpty() {
+        useRealChatClient();
+        String arguments = "{\"type\":\"EXPORT\",\"title\":\"raw title\",\"defCodes\":[\"税制配置\"],"
+                + "\"conditions\":{\"fields\":[{\"fieldCode\":\"taxCalcCommunityCode\",\"operator\":\"IN\","
+                + "\"value\":[\"Synthetic Tax Unit 000\"]}]}}";
+        when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
+                .thenReturn(Flux.just(reasoningDeltaChunk("DIAG-REASONING-B"),
+                                toolCallChunk(CALL_ID, AiToolNames.CREATE_TASK, arguments)),
+                        Flux.just(textChunk("已创建任务")));
+
+        chat();
+
+        RunSnapshot snapshot = this.store.get(RUN_ID);
+        assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+        assertThat(snapshot.getAssistantMetadata()).as("聚合 metadata 为空时用当前捕获的 B 恢复")
+                .containsEntry("reasoningContent", "DIAG-REASONING-B");
+
+        stubCreatedTask();
+        submitDecision(RUN_ID, CALL_ID, true);
+        org.mockito.Mockito.verify(this.api, org.mockito.Mockito.times(2))
+                .chatCompletionStream(any(ChatCompletionRequest.class), any());
+    }
+
+    private static ChatCompletionChunk reasoningDeltaChunk(String reasoning) {
+        ChatCompletionMessage delta = new ChatCompletionMessage("", ChatCompletionMessage.Role.ASSISTANT, null,
+                null, null, null, null, null, reasoning);
+        ChatCompletionChunk.ChunkChoice choice = new ChatCompletionChunk.ChunkChoice(null, 0, delta, null);
+        return new ChatCompletionChunk("cmpl-diagnostic-reasoning", List.of(choice), 1750000000L, "test-model",
+                null, null, "chat.completion.chunk", null);
+    }
+
+    @Test
     void enumLabelsCanonicalizeAcrossBothConfigurationsWithoutCorrection() {
         useRealChatClient();
         String arguments = "{\"type\":\"EXPORT\",\"title\":\"raw title\","

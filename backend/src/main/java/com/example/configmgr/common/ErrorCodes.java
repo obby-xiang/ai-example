@@ -563,6 +563,14 @@ public final class ErrorCodes {
     public static final String TOOL_BUDGET_EXHAUSTED_AFTER_TOOL_SIDE_EFFECT =
             "TOOL_BUDGET_EXHAUSTED_AFTER_TOOL_SIDE_EFFECT";
     /**
+     * SSE error 帧：本轮需要同源 reasoning 回放，但历史 assistant 缺失。
+     *
+     * <p>
+     * 本地确定性失败（不重试、不发 HTTP），与上游错误族分开；用户文案见
+     * {@code ResilientChatService} 的失败白名单。
+     */
+    public static final String AI_REASONING_REPLAY_MISSING = "AI_REASONING_REPLAY_MISSING";
+    /**
      * SSE error 帧：轮次未捕获异常。
      */
     public static final String AI_RUN_FAILED = "AI_RUN_FAILED";
