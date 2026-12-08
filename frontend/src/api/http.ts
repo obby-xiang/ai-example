@@ -8,6 +8,7 @@
  */
 
 import axios, { AxiosError, type AxiosInstance, type AxiosRequestConfig } from 'axios'
+import { isObjectLike } from 'lodash'
 import type { ApiErrorBody, ApiResponse } from '@/types/api'
 import { acceptLanguage } from '@/locales'
 import { translate } from '@/composables/useCopy'
@@ -42,17 +43,17 @@ export class ApiError extends Error {
 
   /** 响应体收窄为对象（供读取 runId 等附加字段）。 */
   bodyAs<T>(): T | null {
-    return this.body && typeof this.body === 'object' ? (this.body as T) : null
+    return isObjectLike(this.body) ? (this.body as T) : null
   }
 }
 
 /** 判断是否为业务信封（AI 裸对象没有 success 字段）。 */
 function isApiResponse(body: unknown): body is ApiResponse<unknown> {
-  return !!body && typeof body === 'object' && typeof (body as ApiResponse<unknown>).success === 'boolean'
+  return isObjectLike(body) && typeof (body as ApiResponse<unknown>).success === 'boolean'
 }
 
 function readBodyField(body: unknown, key: 'code' | 'message'): string | null {
-  if (!body || typeof body !== 'object') {
+  if (!isObjectLike(body)) {
     return null
   }
   const value = (body as ApiErrorBody)[key]

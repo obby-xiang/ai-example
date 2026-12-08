@@ -1,3 +1,4 @@
+import { isEmpty, isObjectLike } from 'lodash'
 import { translate } from '@/composables/useCopy'
 
 /**
@@ -160,7 +161,7 @@ const ERROR_FALLBACK_KEY = 'ai.settings.errors.UNKNOWN_ERROR'
 
 /** 已知 code 的文案键；未知 code 返回 null（调用方使用本地 UNKNOWN_ERROR，不回显后端 message）。 */
 export function aiConfigErrorKey(code: string | null | undefined): string | null {
-  return code ? ERROR_KEYS[code] ?? null : null
+  return isEmpty(code) ? null : ERROR_KEYS[code as string] ?? null
 }
 
 /** 已知 code 的用户可读文案（未知 code 返回兜底文案）。 */
@@ -182,7 +183,7 @@ export function softDeleteHint(modelCount: number): string {
 
 /** 读一个错误的稳定 code（`ApiError` 有 code；普通 Error 没有）。 */
 export function errorCodeOf(error: unknown): string | null {
-  if (error && typeof error === 'object' && 'code' in error) {
+  if (isObjectLike(error) && 'code' in (error as object)) {
     const code = (error as { code?: unknown }).code
     if (typeof code === 'string' && code.length > 0) {
       return code

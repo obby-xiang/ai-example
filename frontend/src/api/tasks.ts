@@ -1,5 +1,6 @@
 /** 任务域 client（/api/tasks）。 */
 
+import { isEmpty } from 'lodash'
 import { del, get, getBlob, post, put, upload } from './http'
 import type { PageResult } from '@/types/api'
 import type { Job, JobType } from '@/types/job'
@@ -92,7 +93,7 @@ export function downloadSelected(id: number | string, codes: string[]): Promise<
 
 /** 下载导入模板（单个 xlsx 或 zip）。 */
 export function downloadTemplates(id: number | string, codes?: string[]): Promise<Blob> {
-  return getBlob(`/tasks/${id}/files/templates`, codes && codes.length > 0 ? { params: { codes } } : undefined)
+  return getBlob(`/tasks/${id}/files/templates`, isEmpty(codes) ? undefined : { params: { codes } })
 }
 
 export const tasksApi = {

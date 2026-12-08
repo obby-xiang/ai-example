@@ -95,6 +95,7 @@ import crypto from 'node:crypto'
 import os from 'node:os'
 import { spawn, execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 
 // ── 常量：端口段 231xx（与产品默认端口 / 前端端口无交集）────────────────────
 
@@ -457,6 +458,12 @@ function check(condition, message) {
 
 function checkEq(actual, expected, label) {
   if (actual !== expected) {
+    throw new Error(`${label}：期望 ${showValue(expected)}，实得 ${showValue(actual)}`)
+  }
+}
+
+function checkDeepEq(actual, expected, label) {
+  if (!isDeepStrictEqual(actual, expected)) {
     throw new Error(`${label}：期望 ${showValue(expected)}，实得 ${showValue(actual)}`)
   }
 }
@@ -1220,7 +1227,7 @@ class SseStream {
   }
 
   types() {
-    return this.frames.map((f) => f.type)
+    return typesOf(this.frames)
   }
 
   close() {
@@ -2301,10 +2308,6 @@ async function waitRunStatus(key, runId, expected, timeoutMs = 60000) {
   throw new Error(`run ${runId} 在 ${timeoutMs}ms 内未到 ${expected}（最后：${JSON.stringify(last && last.snapshot ? last.snapshot.status : last)}）`)
 }
 
-function frameCount(frames, type, toolCallId = null) {
-  return frames.filter((f) => f.type === type && (toolCallId === null || f.toolCallId === toolCallId)).length
-}
-
 function ledgerFor(detail, toolCallId) {
   return (detail.ledger || []).filter((entry) => entry.toolCallId === toolCallId)
 }
@@ -3008,9 +3011,7 @@ async function caseSameTcpAcrossAbc() {
   while (Date.now() < logDeadline) {
     logs = haproxyLogs()
     servers = []
-    let match
-    pattern.lastIndex = 0
-    while ((match = pattern.exec(logs)) !== null) servers.push(match[1])
+    for (const match of logs.matchAll(pattern)) servers.push(match[1])
     if (servers.length >= 3) break
     await sleep(500)
   }
@@ -3065,7 +3066,7 @@ async function caseReattachAnyInstance() {
   const fullB = await fullReplayToTerminal('b', run.runId)
   const seqsB = seqsOf(fullB, 'B 全量回放 seq')
   checkStrictlyIncreasing(seqsB, 'B 全量回放 seq')
-  checkEq(JSON.stringify(seqsB), JSON.stringify(run.seqs), 'B 全量回放与 A 实时流 seq 列表')
+  checkDeepEq(seqsB, run.seqs, 'B 全量回放与 A 实时流 seq 列表')
 
   const cut = run.seqs[Math.floor(run.seqs.length / 2)]
   const diffC = await fullReplayToTerminal('c', run.runId, 60000)
@@ -3079,7 +3080,7 @@ async function caseReattachAnyInstance() {
     streamC.close()
   }
   const expected = run.seqs.filter((seq) => seqBig(seq) > seqBig(cut))
-  checkEq(JSON.stringify(diffSeqs), JSON.stringify(expected), `C 侧 lastSeq=${cut} 差量`)
+  checkDeepEq(diffSeqs, expected, `C 侧 lastSeq=${cut} 差量`)
   checkStrictlyIncreasing(diffSeqs, 'C 侧差量 seq')
 
   const historyA = await historyStable('a', run.sessionId, '三实例连通性')
@@ -3135,11 +3136,11 @@ async function caseSeqCrossInstance() {
       checkStrictlyIncreasing(seqsB, `B 增量重挂 seq（lastSeq=${cut}）`)
       check(seqBig(seqsB[0]) > seqBig(cut), 'B 增量起始 seq 必须 > lastSeq')
       const expectedB = seqsA.filter((seq) => seqBig(seq) > seqBig(cut))
-      checkEq(JSON.stringify(seqsB), JSON.stringify(expectedB), 'B 增量 seq 必须是 A 的连续后缀（不重不漏）')
+      checkDeepEq(seqsB, expectedB, 'B 增量 seq 必须是 A 的连续后缀（不重不漏）')
 
       const fullC = await fullReplayToTerminal('c', runId, 90000)
       const seqsC = seqsOf(fullC, 'C 全量回放 seq')
-      checkEq(JSON.stringify(seqsC), JSON.stringify(seqsA), 'C 全量回放 seq 与 A 实时流')
+      checkDeepEq(seqsC, seqsA, 'C 全量回放 seq 与 A 实时流')
       saveFrames('A-live.jsonl', streamA.frames)
       saveFrames('B-diff.jsonl', streamB.frames)
       saveFrames('C-full.jsonl', fullC)
@@ -3377,7 +3378,7 @@ async function caseIdempotencyCrossInstance() {
     confirmOn('c', { runId: run2.runId, toolCallId: run2.toolCallId, reason: 'concurrent C' })
   ])
   const statuses = [rB.record.status, rC.record.status].sort((x, y) => x - y)
-  checkEq(JSON.stringify(statuses), JSON.stringify([200, 409]), `并发双决策状态码（B=${rB.record.status} C=${rC.record.status}）`)
+  checkDeepEq(statuses, [200, 409], `并发双决策状态码（B=${rB.record.status} C=${rC.record.status}）`)
   const winner = rB.record.status === 200 ? rB : rC
   const loser = rB.record.status === 409 ? rB : rC
   check(winner.body && winner.body.accepted === true, `并发胜方未返回 accepted=true：${winner.record.text.slice(0, 400)}`)
@@ -3385,8 +3386,8 @@ async function caseIdempotencyCrossInstance() {
 
   const full2 = await fullReplayToTerminal('a', run2.runId, 120000)
   checkEq(terminalType(full2), 'done', '并发决策后的终帧类型')
-  checkEq(frameCount(full2, 'confirm_decision', run2.toolCallId), 1, '并发决策 confirm_decision 恰一次')
-  checkEq(frameCount(full2, 'tool_start', run2.toolCallId), 1, '并发决策 tool_start 恰一次')
+  checkEq(countOf(full2, 'confirm_decision', run2.toolCallId), 1, '并发决策 confirm_decision 恰一次')
+  checkEq(countOf(full2, 'tool_start', run2.toolCallId), 1, '并发决策 tool_start 恰一次')
   const detail2 = await runDetail('c', run2.runId)
   checkEq(Number(detail2.ledgerCounts.start_export), 1, '并发决策后台账 start_export 恰一次')
   const jobs2 = await jobsOf('c', task2.id)
@@ -3970,9 +3971,9 @@ async function caseSuspendKillA() {
   })
   saveEvidence('takeover.json', takeover)
   checkEq(terminalType(full), 'done', 'C 侧全量回放终帧')
-  checkEq(frameCount(full, 'tool_start', run.toolCallId), 1, '接管后 tool_start 恰一次')
-  checkEq(frameCount(full, 'tool_result', run.toolCallId), 1, '接管后 tool_result 恰一次')
-  checkEq(frameCount(full, 'confirm_decision', run.toolCallId), 1, '接管后 confirm_decision 恰一次')
+  checkEq(countOf(full, 'tool_start', run.toolCallId), 1, '接管后 tool_start 恰一次')
+  checkEq(countOf(full, 'tool_result', run.toolCallId), 1, '接管后 tool_result 恰一次')
+  checkEq(countOf(full, 'confirm_decision', run.toolCallId), 1, '接管后 confirm_decision 恰一次')
 
   // 证据优先（复审 N1）：run-detail / ledger 先落盘，再断言（takeover.json 增量补齐）。
   const detail = await runDetail('c', run.runId)
@@ -4090,7 +4091,7 @@ async function caseStreamingKillA() {
   const fullSeqs = seqsOf(full, '全量回放 seq')
   checkStrictlyIncreasing(fullSeqs, '全量回放 seq')
   const captured = streamA.seqs()
-  checkEq(JSON.stringify(fullSeqs.slice(0, captured.length)), JSON.stringify(captured), 'kill 前已收帧必须是全量回放的前缀')
+  checkDeepEq(fullSeqs.slice(0, captured.length), captured, 'kill 前已收帧必须是全量回放的前缀')
   checkEq(fullSeqs[fullSeqs.length - 1], takeoverLastSeq, '全量回放末号必须等于接管流末号')
 
   const detail = await runDetail('c', runId)
@@ -4801,7 +4802,7 @@ async function executionStateOf(key, runId, toolCallId) {
  * 线上 `PendingToolCall.asMap()` 恒写十进制字符串（`Long.toString`），未认领/未执行时为 `"0"`。
  */
 function checkAbsentEvidence(entry, field, label) {
-  check(entry && Object.prototype.hasOwnProperty.call(entry, field),
+  check(entry && Object.hasOwn(entry, field),
     `${label}：条目缺少 ${field} 键（缺键不得按 0 放过）`)
   if (entry[field] === null) return
   checkEqNumber(entry[field], 0, `${label}：${field} 必须是 null 或 0`)
@@ -6198,6 +6199,67 @@ function selfExpectThrow(fn, label) {
 }
 
 /**
+ * `checkDeepEq` 口径（T-P14-C）：在**普通字符串/数字数组**上与旧 `JSON.stringify` 判据逐项一致。
+ *
+ * <p>只覆盖已批准的那 10 处值域（seq/状态码/顺序记录）；NaN/undefined/键序等差异面仍由
+ * 两处 HOLD 的旧式 JSON 比较承担，不因引入深比较而改变。
+ */
+function selfTestDeepEq() {
+  const samePairs = [
+    [['5', '6', '7', '8'], ['5', '6', '7', '8']],
+    [[200, 409], [200, 409]],
+    [[], []]
+  ]
+  for (const [actual, expected] of samePairs) {
+    checkDeepEq(actual, expected, '自检深比较同值')
+    checkEq(JSON.stringify(actual), JSON.stringify(expected), '自检深比较同值（旧 JSON 判据）')
+  }
+  const diffPairs = [
+    [['6', '5'], ['5', '6']],
+    [[409, 200], [200, 409]],
+    [['5', '6', '7', '8', '8'], ['5', '6', '7', '8']],
+    [['5', '6', '7'], ['5', '6', '7', '8']]
+  ]
+  for (const [actual, expected] of diffPairs) {
+    selfExpectThrow(() => checkDeepEq(actual, expected, '自检深比较异值'), '自检：深比较异值必须红')
+    check(JSON.stringify(actual) !== JSON.stringify(expected), '自检：旧 JSON 判据必须同样判异')
+  }
+  return `${samePairs.length} 正例 + ${diffPairs.length} 个反例`
+}
+
+/**
+ * T-P14-A：缺键判据（缺键必红、显式 null/0 放行）与 kill 观测的自有字段。
+ */
+function selfTestAbsentEvidence() {
+  checkAbsentEvidence({ claimedAtMs: 0 }, 'claimedAtMs', '自检缺键判据 0')
+  checkAbsentEvidence({ claimedAtMs: null }, 'claimedAtMs', '自检缺键判据 null')
+  selfExpectThrow(() => checkAbsentEvidence({}, 'claimedAtMs', '自检缺键判据缺键'), '自检：缺键必须红')
+  selfExpectThrow(() => checkAbsentEvidence(null, 'claimedAtMs', '自检缺键判据条目缺失'), '自检：条目缺失必须红')
+  check(Object.hasOwn({ toolStartBackfilled: null }, 'toolStartBackfilled'), '自检：自有字段存在时 hasOwn 必须为真')
+  check(!Object.hasOwn(killToolStartObservation(parkedFixture(), SELF_TOOL_CALL_ID), 'toolStartBackfilled'),
+    '自检：kill 观测不得含"谁补发"的自有字段')
+  return '2 正例 + 2 反例 + hasOwn 两态'
+}
+
+/**
+ * T-P14-B：`countOf` 的两级过滤与 `typesOf` 顺序（`SseStream#types()` 的委托面由 SSE 自检覆盖）。
+ */
+function selfTestCountOfAndTypes() {
+  const frames = [
+    { type: 'start' },
+    { type: 'tool_start', toolCallId: 'a' },
+    { type: 'tool_start', toolCallId: 'b' },
+    { type: 'tool_start', toolCallId: 'a' },
+    { type: 'done' }
+  ]
+  checkEq(countOf(frames, 'tool_start'), 3, '自检 countOf：不指定 toolCallId 按帧型计数')
+  checkEq(countOf(frames, 'tool_start', 'a'), 2, '自检 countOf：指定 toolCallId 只计该调用')
+  checkEq(countOf(frames, 'tool_start', 'missing'), 0, '自检 countOf：无匹配为 0')
+  checkDeepEq(typesOf(frames), ['start', 'tool_start', 'tool_start', 'tool_start', 'done'], '自检 typesOf：帧型按原顺序')
+  return 'countOf 3 态 + typesOf'
+}
+
+/**
  * 证据优先（复审 B1）：先落盘"当时看到的快照"，再跑可能失败的断言；
  * 断言抛错时证据已经在磁盘上。
  */
@@ -6218,7 +6280,7 @@ function selfTestEvidenceBeforeAssertions() {
     threw = true
   }
   check(threw, '自检：断言抛错必须向外传播（不得被证据写吞掉）')
-  checkEq(JSON.stringify(order), JSON.stringify(['write:4', 'assert']), '自检：写证据必须先于断言')
+  checkDeepEq(order, ['write:4', 'assert'], '自检：写证据必须先于断言')
 
   // 正例：断言成功时同样先写。
   const okOrder = []
@@ -6231,7 +6293,7 @@ function selfTestEvidenceBeforeAssertions() {
     }
   )
   checkEq(result, 'value', '自检：evidenceFirst 必须返回断言结果')
-  checkEq(JSON.stringify(okOrder), JSON.stringify(['write:snapshot', 'assert']), '自检：正例顺序')
+  checkDeepEq(okOrder, ['write:snapshot', 'assert'], '自检：正例顺序')
   return '失败留存 + 正常返回'
 }
 
@@ -6504,9 +6566,9 @@ function selfTestStateEvidenceOrder() {
     }
     check(threw, `自检：${tag} 的断言必须抛错（用于验证失败留存）`)
   }
-  checkEq(
-    JSON.stringify(order),
-    JSON.stringify([
+  checkDeepEq(
+    order,
+    [
       'write:current:{"archiveMaxSeq":4,"snapshotStatus":"SUSPENDED"}',
       'assert:current',
       'write:detail:{"ledger":[{"outcome":"ok"}],"status":"DONE"}',
@@ -6515,7 +6577,7 @@ function selfTestStateEvidenceOrder() {
       'assert:jobs',
       'write:history:{"total":3}',
       'assert:history'
-    ]),
+    ],
     '自检：四项状态证据都必须先写后断言'
   )
   return '4 项状态证据的顺序'
@@ -6545,7 +6607,7 @@ function selfTestKillObservation() {
   checkEq(withoutStart.toolStartSeenBeforeKill, false, '自检：kill 前未见 tool_start')
   checkEq(withoutStart.toolStartNotObservedBeforeKill, true, '自检：kill 前未见的反义字段')
   check(
-    !Object.prototype.hasOwnProperty.call(withStart, 'toolStartBackfilled'),
+    !Object.hasOwn(withStart, 'toolStartBackfilled'),
     '自检：观测对象不得包含"谁补发"的推断字段'
   )
   return 'kill 前已见/未见两态'
@@ -6558,7 +6620,7 @@ function selfTestDeltaContiguous() {
     { type: 'delta', seq: 7, text: 'x' },
     { type: 'done', seq: 8 }
   ]
-  checkEq(JSON.stringify(assertDeltaContiguous(delta, 5, '自检差量')), JSON.stringify(['5', '6', '7', '8']), '自检差量 seq')
+  checkDeepEq(assertDeltaContiguous(delta, 5, '自检差量'), ['5', '6', '7', '8'], '自检差量 seq')
   selfExpectThrow(
     () => assertDeltaContiguous([delta[0], delta[2], delta[3]], 5, '自检差量缺帧'),
     '自检：差量中间缺帧（5,7）必须红'
@@ -7583,6 +7645,9 @@ async function selfCheckMain() {
   selfCheck('会话号契约（单一字符串字段 / 十进制正整数 / 503 撞号有界重试）', selfTestSessionIdContract)
   selfCheck('端口段 231xx 且禁用端口不出现', selfTestPortHygiene)
   selfCheck('静态 import 全部为 node: 内置模块', selfTestStaticImports)
+  selfCheck('深比较口径（字符串/数字数组与旧 JSON 判据一致）', selfTestDeepEq)
+  selfCheck('缺键判据（Object.hasOwn 与显式 null/0 哨兵）', selfTestAbsentEvidence)
+  selfCheck('帧计数与帧型（countOf 两级过滤 / typesOf 顺序）', selfTestCountOfAndTypes)
   selfCheck('seq 断言（递增/乱序/重复）', selfTestSeqAndAssertions)
   selfCheck('线帧 seq 十进制字符串契约（BigInt 精确比较）', selfTestWireStringSeq)
   selfCheck('park 边界帧集契约（含 tool_start 与终帧禁止）', selfTestParkBoundaryContract)

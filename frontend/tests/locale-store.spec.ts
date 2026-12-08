@@ -7,7 +7,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import dayjs from 'dayjs'
-import i18n, { LOCALE_STORAGE_KEY, readStoredLocale } from '@/locales'
+import i18n, { LOCALE_STORAGE_KEY, isAppLocale, readStoredLocale } from '@/locales'
 import { useLocaleStore } from '@/stores/locale'
 import { http } from '@/api/http'
 
@@ -83,5 +83,19 @@ describe('语言 store（A3/A4/A5/A6）', () => {
     expect(store.locale).toBe('en-US')
     store.toggle()
     expect(store.locale).toBe('zh-CN')
+  })
+
+  it('P14 isAppLocale 白名单：中英接受，大小写/未知/非字符串/String 包装对象拒绝', () => {
+    expect(isAppLocale('zh-CN')).toBe(true)
+    expect(isAppLocale('en-US')).toBe(true)
+    expect(isAppLocale('ZH-CN')).toBe(false)
+    expect(isAppLocale('en-us')).toBe(false)
+    expect(isAppLocale('fr-FR')).toBe(false)
+    expect(isAppLocale(null)).toBe(false)
+    expect(isAppLocale(undefined)).toBe(false)
+    expect(isAppLocale(0)).toBe(false)
+    expect(isAppLocale({ locale: 'zh-CN' })).toBe(false)
+    // String 包装对象：isString 认它，但 includes 的身份比较不认 ⇒ 仍拒绝（与旧式逐值一致）。
+    expect(isAppLocale(new String('zh-CN'))).toBe(false)
   })
 })

@@ -11,13 +11,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const httpUpload = vi.hoisted(() => vi.fn())
+const httpGetBlob = vi.hoisted(() => vi.fn())
 
 vi.mock('@/api/http', async (importOriginal) => ({
   ...(await importOriginal<object>()) as object,
-  upload: httpUpload
+  upload: httpUpload,
+  getBlob: httpGetBlob
 }))
 
-import { uploadFile } from '@/api/tasks'
+import { downloadTemplates, uploadFile } from '@/api/tasks'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -43,5 +45,25 @@ describe('tasksApi.uploadFile · defCodes 随请求携带', () => {
     expect(form.get('file')).toBe(file)
     // 修复前（RED）：FormData 里只有 file ⇒ 后端只能退回"按已写入的 TaskItem 匹配"
     expect(form.getAll('defCodes')).toEqual(['CURRENCY', 'COUNTRY'])
+  })
+})
+
+describe('tasksApi.downloadTemplates · codes 空值不带 params', () => {
+  it('缺省与空数组都传 undefined，非空数组原身份放进 params', async () => {
+    httpGetBlob.mockResolvedValue(new Blob(['tpl']))
+
+    await downloadTemplates(7)
+    expect(httpGetBlob).toHaveBeenLastCalledWith('/tasks/7/files/templates', undefined)
+
+    await downloadTemplates(7, [])
+    expect(httpGetBlob).toHaveBeenLastCalledWith('/tasks/7/files/templates', undefined)
+
+    const codes = ['CURRENCY']
+    await downloadTemplates(7, codes)
+    const call = httpGetBlob.mock.calls.at(-1) ?? []
+    expect(call[0]).toBe('/tasks/7/files/templates')
+    expect(call[1]).toEqual({ params: { codes } })
+    // 非空数组按原身份传递，不做拷贝或再包装。
+    expect((call[1] as { params: { codes: string[] } }).params.codes).toBe(codes)
   })
 })
