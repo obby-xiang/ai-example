@@ -8,6 +8,7 @@ import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.history.TranscriptEntries;
 import com.example.configmgr.ai.history.TranscriptEntry;
+import com.example.configmgr.ai.feedback.RedisFeedbackStore;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
@@ -69,6 +70,22 @@ class AiControllerHistoryTranscriptTest {
 
 	private final ContextStateStore contextStateStore = mock(ContextStateStore.class);
 
+	private final RedisFeedbackStore feedbackStore = mock(RedisFeedbackStore.class);
+
+	private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
+
+	@org.junit.jupiter.api.BeforeEach
+	void bindIdentity() {
+		this.identity = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
+	}
+
+	@org.junit.jupiter.api.AfterEach
+	void releaseIdentity() {
+		if (this.identity != null) {
+			this.identity.close();
+		}
+	}
+
 	private List<com.example.configmgr.ai.resultview.ToolResultViewProvider> resultViewProviders = List.of();
 
 	private MockMvc mockMvc() {
@@ -79,6 +96,7 @@ class AiControllerHistoryTranscriptTest {
 				mock(com.example.configmgr.job.service.JobWatchdog.class));
 		ReflectionTestUtils.setField(controller, "transcript", this.transcript);
 		ReflectionTestUtils.setField(controller, "contextStateStore", this.contextStateStore);
+		ReflectionTestUtils.setField(controller, "feedbackStore", this.feedbackStore);
 		ReflectionTestUtils.setField(controller, "resultViewProviders", this.resultViewProviders);
 		return com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
 	}
@@ -332,6 +350,33 @@ class AiControllerHistoryTranscriptTest {
 			.andExpect(jsonPath("$.data.events[0].eventId").value("r:c1"))
 			.andExpect(jsonPath("$.data.events[0].anchorToolCallId").value("c-1"))
 			.andExpect(jsonPath("$.data.events[1].eventId").value("r:c2"));
+	}
+
+	@Test
+	void historyExposesStoredFeedbackRatings() throws Exception {
+		stubPage(List.of(TranscriptEntries.user("run-a", 1L, 10L, "q")), 1L, null, false);
+		when(this.feedbackStore.ratingsByMessage("1001", 1L, 101L))
+			.thenReturn(Map.of("assistant-run-a", 1, "assistant-run-b", -1));
+
+		mockMvc().perform(get("/api/ai/history/1001"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data.feedbacks.assistant-run-a").value(1))
+			.andExpect(jsonPath("$.data.feedbacks.assistant-run-b").value(-1));
+
+		org.mockito.Mockito.verify(this.feedbackStore, org.mockito.Mockito.times(1))
+			.ratingsByMessage("1001", 1L, 101L);
+	}
+
+	@Test
+	void feedbackReadFailureReturnsEmptyMapAndKeepsHistoryOk() throws Exception {
+		stubPage(List.of(TranscriptEntries.user("run-a", 1L, 10L, "q")), 1L, null, false);
+		when(this.feedbackStore.ratingsByMessage("1001", 1L, 101L))
+			.thenThrow(new IllegalStateException("feedback redis down"));
+
+		mockMvc().perform(get("/api/ai/history/1001"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data.feedbacks").isEmpty())
+			.andExpect(jsonPath("$.data.messages.length()").value(1));
 	}
 
 	@Test

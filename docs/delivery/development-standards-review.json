@@ -37248,6 +37248,30 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"冲突解决后JSON有效、staged diff check通过，最终主线test-compile真实成功，测试未批量执行。"}
       }
+    },
+    {
+      "fingerprint": "sha256:a9ad1c47535b05d2dd14dc425d0a64b4861d8d31c17b59340a86a047200d7837",
+      "status": "reviewed",
+      "reason": "赞踩history后端读取：精确tenant/user/session键一次HGETALL，响应新增messageId→1/-1映射；按用户最新裁定，仅反馈读取/解析失败时WARN并返回200+空映射，transcript等其他异常不变。无列表/DB/新端点/N+1/扫描/额外TTL续期。DeepSeek与K3终审APPROVED_FOR_MERGE；3自然RED、5单点GREEN、378主源/821测试源编译通过。真实Redis/浏览器/前端联调NOT_RUN；主仓合并后IDEA格式化。",
+      "reviewedAt": "2026-12-08T20:47:02+08:00",
+      "reviewer": "施工DeepSeek agent-301；独立DeepSeek agent-294；K3.1 Pro agent-1639终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"history新增feedbacks映射恢复当前用户赞踩。","reason":"Redis已保存但刷新无读取恢复链路。","impact":"一次HGETALL，只输出1/-1，无反馈为空对象。"},
+        {"change":"反馈读取/解析失败按未赞踩展示且history继续200。","reason":"用户明确反馈为非关键信息，不得出现错误提示。","impact":"仅反馈分支WARN降级，transcript等其他错误保持原出口。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/feedback/RedisFeedbackStore.java","status":"checked","reason":"精确身份键单次HGETALL，复用AiJsonUtils，只返回1/-1且不续TTL。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/AiController.java","status":"checked","reason":"history组装feedbacks，仅反馈异常LogSampling WARN并空映射降级。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有keyFor、AiJsonUtils、LogSampling和history出口，无新增依赖。"},
+        "java-api-style": {"status":"checked","reason":"公共Map/Json能力复用且无旧兼容；主仓合并后后端IDEA格式化。"},
+        "logging-exception-safety": {"status":"checked","reason":"用户指定非关键反馈降级有WARN可观测，其他history异常不吞。"},
+        "toc-interaction": {"status":"checked","reason":"读取失败按未选，无错误提示；正常history内容保留。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"tenant/user/session精确键一次读取，无N+1、扫描、索引或额外续期。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，3 RED/5 GREEN与378/821编译真实，真实环境NOT_RUN。"}
+      }
     }
   ]
 }
