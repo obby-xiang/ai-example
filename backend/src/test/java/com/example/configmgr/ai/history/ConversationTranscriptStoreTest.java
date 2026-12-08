@@ -5,6 +5,7 @@ import com.example.configmgr.ai.run.PendingToolCall;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
@@ -31,6 +32,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentCaptor.forClass;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -228,6 +230,26 @@ class ConversationTranscriptStoreTest {
 			return true;
 		});
 		this.store = new ConversationTranscriptStore(this.redis, TTL);
+	}
+
+	/** 分页 limit：null ⇒ 默认 200；0/负数 ⇒ 0；500 不变；501 截到 500。 */
+	@Test
+	@SuppressWarnings("unchecked")
+	void pageSizeDefaultsWhenLimitIsNullAndClampsToTheHardMaximum() {
+		this.store.append("s-page", TENANT, USER, List.of(TranscriptEntries.tool("run-a", 100L, 1_000L, "c-1",
+				"list_tasks", PendingToolCall.KIND_BACKEND, PendingToolCall.EXECUTED, "结果")), 1L);
+
+		this.store.readPage("s-page", TENANT, USER, null, null);
+		this.store.readPage("s-page", TENANT, USER, null, 0);
+		this.store.readPage("s-page", TENANT, USER, null, -5);
+		this.store.readPage("s-page", TENANT, USER, null, 500);
+		this.store.readPage("s-page", TENANT, USER, null, 501);
+
+		ArgumentCaptor<Object[]> args = ArgumentCaptor.forClass(Object[].class);
+		verify(this.redis, times(6)).execute(any(RedisScript.class), anyList(), args.capture());
+		// 读页脚本的可变参数是 ttl/mode/before/limit（4 个）；追加脚本参数更多，按长度排除。
+		assertThat(args.getAllValues()).filteredOn(values -> values.length == 4)
+			.extracting(values -> values[3]).containsExactly("200", "0", "0", "500", "500");
 	}
 
 	@Test

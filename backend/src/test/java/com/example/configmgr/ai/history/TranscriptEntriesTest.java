@@ -36,6 +36,19 @@ class TranscriptEntriesTest {
 			.isEqualTo("模型思考");
 	}
 
+	/** null statuses 与缺失 id 同口径：不产状态，返回空 Map（不抛）。 */
+	@Test
+	void statesFromToleratesNullStatuses() {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("c-1");
+		pending.setName("list_tasks");
+
+		assertThat(TranscriptEntries.statesFrom(List.of(pending), null)).isEmpty();
+		assertThat(TranscriptEntries.statesFrom(null, Map.of("c-1", PendingToolCall.PENDING))).isEmpty();
+		assertThat(TranscriptEntries.statesFrom(List.of(pending), Map.of("c-1", PendingToolCall.PENDING)))
+			.containsOnlyKeys("c-1");
+	}
+
 	@Test
 	void toolResultPrefersPendingOriginalOverClearedHistory() {
 		PendingToolCall pending = new PendingToolCall();

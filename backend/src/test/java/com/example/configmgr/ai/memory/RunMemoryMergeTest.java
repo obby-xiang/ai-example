@@ -108,6 +108,20 @@ class RunMemoryMergeTest {
 		assertThat(RunMemoryMerge.runIdOf(again.get(0))).as("已经带归属的消息不得被重新盖章").isEqualTo(A.runId());
 	}
 
+	/** metadata 为 null 的消息也能盖章：原消息不变，新消息带 runId/本轮起点。 */
+	@Test
+	void nullMetadataMessageGetsOwnershipWithoutMutatingTheOriginal() {
+		UserMessage original = new MetadataLessUserMessage("无 metadata 消息");
+
+		Message stamped = RunMemoryMerge.stamp(original, B);
+
+		assertThat(original.getMetadata()).isNull();
+		assertThat(stamped).isNotSameAs(original);
+		assertThat(RunMemoryMerge.runIdOf(stamped)).isEqualTo(B.runId());
+		assertThat(RunMemoryMerge.turnStartedAtOf(stamped)).isEqualTo(B.turnStartedAtMs());
+		assertThat(stamped.getText()).isEqualTo("无 metadata 消息");
+	}
+
 	@Test
 	void emptyHistoryRemovesOnlyThisRunsBlock() {
 		List<Message> window = RunMemoryMerge.merge(List.of(), history("A问", "A答"), A, true, WINDOW);
@@ -527,6 +541,20 @@ class RunMemoryMergeTest {
 		return ToolResponseMessage.builder()
 			.responses(List.of(new ToolResponseMessage.ToolResponse(callId, "start_export", text)))
 			.build();
+	}
+
+	/** 外部反序列化边界可能给出 metadata 为 null 的消息；Java 框架消息本身不允许。 */
+	private static final class MetadataLessUserMessage extends UserMessage {
+
+		private MetadataLessUserMessage(String text) {
+			super(text);
+		}
+
+		@Override
+		public Map<String, Object> getMetadata() {
+			return null;
+		}
+
 	}
 
 }

@@ -8,6 +8,7 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 模型生成的 assistant 消息的<b>中性来源标记</b>（跨供应方推理元数据隔离批）。
@@ -34,7 +35,7 @@ import java.util.Map;
  * {@code supportsReasoning=true}，两个条件缺一不可。
  *
  * @param providerId 产出该消息的供应方主键（{@code null} = env 合成行，部署内唯一）
- * @param modelId 产出该消息的模型名（回放时必须与当前生效模型一致）
+ * @param modelId    产出该消息的模型名（回放时必须与当前生效模型一致）
  */
 public record ReasoningOrigin(
         @JsonProperty("providerId") @JsonFormat(shape = JsonFormat.Shape.STRING) Long providerId,
@@ -54,17 +55,17 @@ public record ReasoningOrigin(
      * 请求层判定：该 assistant 消息的推理元数据能否回放到当前 provider + model 的请求里。
      * 来源任一字段缺失、provider 不同或 model 不同都失败关闭。
      *
-     * @param metadata assistant 消息的 metadata（可 null）
+     * @param metadata          assistant 消息的 metadata（可 null）
      * @param currentProviderId 当前目标的供应方主键（null = 未知/未接线）
-     * @param currentModelId 当前请求的生效模型名（null = 未接线）
+     * @param currentModelId    当前请求的生效模型名（null = 未接线）
      */
     public static boolean replayAllowed(Map<String, Object> metadata, Long currentProviderId, String currentModelId) {
         ReasoningOrigin origin = fromMetadata(metadata);
         if (origin == null || currentModelId == null) {
             return false;
         }
-        return java.util.Objects.equals(currentProviderId, origin.providerId())
-                && currentModelId.equals(origin.modelId());
+        return Objects.equals(currentProviderId, origin.providerId())
+                && Objects.equals(currentModelId, origin.modelId());
     }
 
     /**
@@ -90,8 +91,7 @@ public record ReasoningOrigin(
         if (raw instanceof String text) {
             try {
                 return Long.valueOf(text);
-            }
-            catch (NumberFormatException ex) {
+            } catch (NumberFormatException ex) {
                 return null;
             }
         }
@@ -128,8 +128,8 @@ public record ReasoningOrigin(
             merged.put(KEY_MODEL_ID, modelId);
         }
         AssistantMessage.Builder builder = AssistantMessage.builder()
-            .content(message.getText())
-            .properties(merged);
+                .content(message.getText())
+                .properties(merged);
         if (message.hasToolCalls()) {
             builder.toolCalls(message.getToolCalls());
         }

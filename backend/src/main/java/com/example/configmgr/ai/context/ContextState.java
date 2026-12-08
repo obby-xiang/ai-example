@@ -4,7 +4,9 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.math.NumberUtils;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -134,13 +136,13 @@ public record ContextState(@JsonProperty("usedTokens") int usedTokens,
         if (this.model != null) {
             fields.put("model", this.model);
         }
-        fields.put("level", this.level == null ? "none" : this.level);
+        fields.put("level", ObjectUtils.getIfNull(this.level, "none"));
         fields.put("turns", String.valueOf(this.compactedTurns));
         fields.put("lost", String.valueOf(this.lostTokens));
         if (this.reason != null) {
             fields.put("reason", this.reason);
         }
-        fields.put("circuit", this.circuit == null ? "closed" : this.circuit);
+        fields.put("circuit", ObjectUtils.getIfNull(this.circuit, "closed"));
         fields.put("fails", String.valueOf(this.fuseFails));
         fields.put("systemTokens", String.valueOf(this.systemTokens));
         fields.put("toolsTokens", String.valueOf(this.toolsTokens));
@@ -168,27 +170,11 @@ public record ContextState(@JsonProperty("usedTokens") int usedTokens,
     }
 
     private static int intOf(Map<String, String> raw, String key, int fallback) {
-        String value = raw.get(key);
-        if (value == null) {
-            return fallback;
-        }
-        try {
-            return Integer.parseInt(value.trim());
-        } catch (NumberFormatException ex) {
-            return fallback;
-        }
+        return NumberUtils.toInt(StringUtils.trim(raw.get(key)), fallback);
     }
 
     private static long longOf(Map<String, String> raw, String key, long fallback) {
-        String value = raw.get(key);
-        if (value == null) {
-            return fallback;
-        }
-        try {
-            return Long.parseLong(value.trim());
-        } catch (NumberFormatException ex) {
-            return fallback;
-        }
+        return NumberUtils.toLong(StringUtils.trim(raw.get(key)), fallback);
     }
 
     /**

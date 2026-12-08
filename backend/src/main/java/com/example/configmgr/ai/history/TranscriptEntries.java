@@ -15,6 +15,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.ListUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -130,7 +131,7 @@ public final class TranscriptEntries {
         if (CollectionUtils.isEmpty(messages) || StringUtils.isBlank(runId)) {
             return List.of();
         }
-        Map<String, String> statuses = resolvedStatusByToolCallId == null ? Map.of() : resolvedStatusByToolCallId;
+        Map<String, String> statuses = MapUtils.emptyIfNull(resolvedStatusByToolCallId);
         int lastAssistant = lastAssistantIndex(messages);
         int currentRunStart = currentRunStart(messages);
         List<TranscriptEntry> out = new ArrayList<>();
@@ -200,7 +201,7 @@ public final class TranscriptEntries {
     public static String visibleReasoning(AssistantMessage assistant, List<TranscriptEntry.ToolCallView> calls,
                                           Map<String, Object> states) {
         String reasoning = stringOf(assistant.getMetadata(), REASONING_KEY);
-        List<TranscriptEntry.ToolCallView> effectiveCalls = calls == null ? List.of() : calls;
+        List<TranscriptEntry.ToolCallView> effectiveCalls = ListUtils.emptyIfNull(calls);
         if (reasoning == null || effectiveCalls.isEmpty()) {
             return reasoning;
         }
@@ -301,7 +302,7 @@ public final class TranscriptEntries {
         if (pendings == null) {
             return Map.of();
         }
-        Map<String, String> resolved = statuses == null ? Map.of() : statuses;
+        Map<String, String> resolved = MapUtils.emptyIfNull(statuses);
         for (PendingToolCall pending : pendings) {
             if (pending == null || pending.getToolCallId() == null) {
                 continue;

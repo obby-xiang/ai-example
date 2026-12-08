@@ -714,6 +714,24 @@ class DefinitionSelectionFormTest {
 		verify(this.store, times(2)).saveSuspended(anyString(), any(), any(), any(), any(), any(), any());
 	}
 
+	/** context.taskId 为 null/不匹配/匹配：createdTaskId 前置非空不变，导航结论分别为 false/false/true。 */
+	@Test
+	void navigationDecisionIsUnchangedForNullMismatchedAndMatchingContextTask() {
+		Map<String, Object> createRecord = createTaskRecord(TASK_ID);
+		createRecord.put(PendingToolCall.CREATED_TASK_ID, TASK_ID);
+		when(this.store.ledger(RUN_ID)).thenReturn(List.of(createRecord));
+
+		assertThat(this.form.parkNavigateIfDue(RUN_ID,
+				AiContext.of("tasks", "EXPORT", "SELECT_DEFS", null, "ACTIVE", Map.of()),
+				List.of(createdTask()), history())).as("context 未绑定任务 ⇒ 不导航").isFalse();
+		assertThat(this.form.parkNavigateIfDue(RUN_ID,
+				AiContext.of("tasks", "EXPORT", "SELECT_DEFS", TASK_ID + 1, "ACTIVE", Map.of()),
+				List.of(createdTask()), history())).as("任务不匹配 ⇒ 不导航").isFalse();
+		assertThat(this.form.parkNavigateIfDue(RUN_ID,
+				AiContext.of("tasks", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", Map.of()),
+				List.of(createdTask()), history())).as("任务匹配 ⇒ 导航").isTrue();
+	}
+
 	private static PendingToolCall submittedForm(List<String> codes) {
 		PendingToolCall pending = entry("call-form", GenerativeFormRules.TOOL_NAME,
 				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"title\":\"选择\",\"fields\":[]}}",

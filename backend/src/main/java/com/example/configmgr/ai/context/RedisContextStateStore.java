@@ -266,7 +266,7 @@ public class RedisContextStateStore implements ContextStateStore {
 
     private String pendingRaw(String sessionId) {
         Object raw = this.redis.opsForHash().get(contextKey(sessionId), "pendingCompaction");
-        return raw == null ? null : String.valueOf(raw);
+        return Objects.toString(raw, null);
     }
 
     private String pendingJson(PendingCompaction pending) {

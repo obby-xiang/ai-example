@@ -56,6 +56,17 @@ class ToolResultClearingTest {
 		return out;
 	}
 
+	/** null 历史 ⇒ 空方案（空消息表、未清任何结果、省 0 token），不抛异常。 */
+	@Test
+	void nullMessagesYieldEmptyPlan() {
+		ToolResultClearing.Plan plan = ToolResultClearing.plan(null, 3, Set.of(), Set.of());
+
+		assertThat(plan.messages()).isEmpty();
+		assertThat(plan.cleared()).isEmpty();
+		assertThat(plan.savedTokens()).isZero();
+		assertThat(plan.changed()).isFalse();
+	}
+
 	/** C-15：6 对、keep=5 ⇒ 只清最旧 1 对；<b>消息条数不变</b>。kill：实现成删消息 ⇒ 条数断言红。 */
 	@Test
 	void c15OnlyTheOldestPairIsClearedAndNoMessageIsDropped() {

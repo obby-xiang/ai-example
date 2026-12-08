@@ -203,7 +203,7 @@ public class DefinitionSelectionForm extends HostForm {
         }
         try {
             Long createdTaskId = createdTaskInRun(runId);
-            if (createdTaskId == null || !createdTaskId.equals(context.getTaskId())) {
+            if (createdTaskId == null || ObjectUtils.notEqual(createdTaskId, context.getTaskId())) {
                 // 不是本轮新建并已绑定的任务：不改既有页面（旧 run 恢复同口径）
                 return false;
             }

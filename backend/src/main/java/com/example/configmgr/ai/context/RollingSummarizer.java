@@ -5,6 +5,7 @@ import com.example.configmgr.ai.history.SyntheticMessages;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.tool.PromptDelimiters;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -216,7 +217,7 @@ public final class RollingSummarizer {
     public static Plan plan(List<Message> messages, int keepRecentTurns, int chunkTokens,
                             Set<String> protectedToolCallIds, ProviderRuntime runtime, Summarizer summarizer, long nowMs) {
         if (CollectionUtils.isEmpty(messages)) {
-            return unchanged(messages == null ? List.of() : messages, 0, REASON_NOTHING_TO_SUMMARIZE);
+            return unchanged(ObjectUtils.getIfNull(messages, List.of()), 0, REASON_NOTHING_TO_SUMMARIZE);
         }
         if (summarizer == null || runtime == null) {
             return unchanged(messages, 0, REASON_SUMMARY_FAILED);

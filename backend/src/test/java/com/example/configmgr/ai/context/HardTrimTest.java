@@ -33,6 +33,17 @@ class HardTrimTest {
 		return messages;
 	}
 
+	/** null 历史 ⇒ 空方案（空消息表、零丢弃、nothing_to_trim），不抛异常。 */
+	@Test
+	void nullMessagesYieldEmptyNothingToTrimPlan() {
+		HardTrim.Plan plan = HardTrim.plan(null, 2, Set.of());
+
+		assertThat(plan.messages()).isEmpty();
+		assertThat(plan.droppedTurns()).isZero();
+		assertThat(plan.changed()).isFalse();
+		assertThat(plan.reason()).isEqualTo(HardTrim.REASON_NOTHING_TO_TRIM);
+	}
+
 	/** C-25：9 轮 keep 6 ⇒ 丢最旧 3 轮；切口落在 UserMessage 上。 */
 	@Test
 	void dropsOldestTurnsAndCutsAtUserBoundary() {

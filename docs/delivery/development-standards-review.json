@@ -36588,6 +36588,42 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析，markdown 仅改 references 判形与未闭合 code run 选择。"},
         "verification-review": {"status":"checked","reason":"K3/DeepSeek 双审 APPROVED；19 单 it 与 typecheck/lint/build 日志齐全；真实浏览器/HTTP/SSE/Redis 为 NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:91f218131e13e00d1c13a8e3fa4ccb0b3ed9d2352ef246f4a6222670eaa618ea",
+      "status": "reviewed",
+      "reason": "P02 上下文/历史/记忆空值公共方法整改：17 个生产文件落地 K3 批准的 19 项（C01–C06、C08–C12、C14–C21），C07 MemoryWindow、C13 ExportStartForm 按裁决零 diff；11 个候选的 15 处两参 ObjectUtils.defaultIfNull 全部改为非废弃 getIfNull，默认值与提前求值、longOrNull、PendingCompaction 反序列化边界、supplier 惰性均不变。返修后 12 个受影响单方法日志均在<RUNTIME_LOG_DIR>/utility-p02/（r2-01…r2-12，含 CMD/Tests run 1/0/BUILD SUCCESS/EXIT_CODE=0），最终 test-compile 非空日志 r2-99 亦 BUILD SUCCESS、EXIT_CODE=0；主仓合并后再次 test-compile 通过。首轮未受 API 影响的 C01/C05/C08/C12/C16/C18/C19/C21 共 8 项未在返修轮重跑，首轮部分日志为空文件，不能宣称 19 项全部重新单测通过；两项基线红（l2FailureKeepsHistoryAndCountsAFuseFailure 的 fuseFails 双重递增、HostFormParkAllTest#partialFeedbackKeepsTheModelUndriven）仅有施工者基线复现声明，K3/DeepSeek 未独立复核，本批未修复，不宣称全量测试全绿。主仓合并后已执行后端 IDEA Reformat，未执行 Inspect、全量测试与真实服务回归。",
+      "reviewedAt": "2026-12-08T14:10:00+08:00",
+      "reviewer": "施工：Kimi Code；独立复审：DeepSeek（两轮）；K3.1 Pro 终审 APPROVED（P02 scoped，非全量全绿）",
+      "specChanges": [],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/context/ContextBreakdown.java","status":"checked","reason":"C01：total 改 MapUtils.getInteger(values,key,0)，null Map/缺键/null value 均为 0；非 Integer 原始值的异常语义只在 Map<String,Integer> 声明契约内保持。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/context/ContextBreakdownService.java","status":"checked","reason":"C02：compaction.level/circuit 改两参 ObjectUtils.getIfNull，null→none/closed，非空原值与快照 JSON 形状不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/context/ContextCompactor.java","status":"checked","reason":"C03/C21：noopPlan/failurePlan 的 messages 改两参 getIfNull，null→不可变空表、非 null 同引用；suspended 改 CollectionUtils.isNotEmpty，null/empty 不降级、非空仍限 L1；既有 supplier 未动。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/context/ContextState.java","status":"checked","reason":"C04/C05：toFields 的 level/circuit 改 getIfNull；intOf/longOf 改 NumberUtils.toInt/toLong(StringUtils.trim(...),fallback)，保留 null/空白/非法/超范围回落与 trim；longOrNull 未动。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/context/HardTrim.java","status":"checked","reason":"C06：null messages 改 getIfNull(messages,List.of())，返回空 Plan、零丢弃、nothing_to_trim；非 null 引用不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/context/RedisContextStateStore.java","status":"checked","reason":"C08：pendingRaw 改 Objects.toString(raw,null)，null→null、非 null 同字符串化；PendingCompaction 紧凑构造器 requireNonNull 反序列化边界保留。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/context/RollingSummarizer.java","status":"checked","reason":"C09：null messages 改 getIfNull，得到空 unchanged Plan、nothing_to_summarize；正常摘要路径未变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/context/ToolResultClearing.java","status":"checked","reason":"C10：null messages 改 getIfNull，空 Plan、cleared 空、savedTokens=0；保护集判空与清除逻辑未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/context/ToolResultShrink.java","status":"checked","reason":"C11：null messages 改 getIfNull，空 Plan；limiter 与保护集前置条件、收窄阈值未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java","status":"checked","reason":"C12：createdTaskId 非空前置保留，比较改 ObjectUtils.notEqual；context.taskId null/不匹配/匹配三例导航结论不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/HostForm.java","status":"checked","reason":"C14：metadata 改 getIfNull(metadata,Map.of()) 后仍 new LinkedHashMap，null 得到可变空表并写 toolCallStates，非 null 浅拷贝与顺序不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/history/ConversationTranscriptStore.java","status":"checked","reason":"C15：pageSize 在 clamp 内改 getIfNull(limit,DEFAULT_PAGE_SIZE)，null→200、0/负数→0、500/501 上限不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java","status":"checked","reason":"C16：fromRunTerminal/visibleReasoning/statesFrom 改 MapUtils.emptyIfNull 与 ListUtils.emptyIfNull；非 null 同引用、null 为不可变空实现。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntry.java","status":"checked","reason":"C17：withOutcome 的 errorCode/errorMessage 改 getIfNull(new,old)，null 保留旧值、非 null 覆盖。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/memory/IdentityBoundChatMemoryAdvisor.java","status":"checked","reason":"C18：toolContext 改 MapUtils.emptyIfNull，无 options/toolContext 时 advisor 正常执行且信封读空 Map。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/memory/ReasoningOrigin.java","status":"checked","reason":"C19：providerId/model 均 Objects.equals，保留 currentModelId null 早退与失败关闭；null/null 不误判为可回放。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/memory/RunMemoryMerge.java","status":"checked","reason":"C20：stamp 的 metadata 改 getIfNull 后仍 new LinkedHashMap，null 可盖章、原消息不变、新 metadata 为独立可变副本。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用的仍是项目既有 commons-lang3/commons-collections4/Java Objects；15 处新 API 为两参 getIfNull，无新增废弃 defaultIfNull、无新增依赖或手搓工具。"},
+        "java-api-style": {"status":"checked","reason":"17 个生产文件仅做空值/默认值/相等/求和公共方法替换；未改签名、record/JSON 字段、集合可变性、非空引用或 supplier 惰性；主仓合并后已执行后端 IDEA Reformat，并复核格式化差异。"},
+        "logging-exception-safety": {"status":"checked","reason":"未改异常类型、出口、日志级别或用户文案；空输入分支不吞错、不伪造成功；两项既有基线红未修复亦未掩盖。"},
+        "toc-interaction": {"status":"not-affected","reason":"无前端、SSE、卡片或用户可见文案改动；C12 仅导航判定的等价比较。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未改 Redis 键/TTL/脚本、并发 fence、状态机或工具协议；C08 只改 HASH 原始值读取的字符串化，C04/C05 的字段与解析口径不变。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改 UTF-8/SSE 分帧/字素截断或流式解析；只做对象空值归一与默认值替换。"},
+        "verification-review": {"status":"checked","reason":"12 个受 API 更正影响的单方法各自单跑，日志 <RUNTIME_LOG_DIR>/utility-p02/r2-01…r2-12 均含 CMD/Tests run:1,Failures:0/BUILD SUCCESS/EXIT_CODE=0；最终 test-compile 非空日志 r2-99 亦 BUILD SUCCESS，主仓合并后 test-compile 再次通过。首轮 C01/C05/C08/C12/C16/C18/C19/C21 共 8 项未重跑、部分旧日志为空，两项基线红仅施工者声明且未独立复核；全量/整类测试、真实 HTTP/SSE/Redis/多实例及 IDEA Inspect 均 NOT_RUN，IDEA Reformat 已在主仓执行。"}
+      }
     }
   ]
 }

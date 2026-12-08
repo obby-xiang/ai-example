@@ -19,6 +19,7 @@ import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.mockito.InOrder;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -73,6 +74,30 @@ class HostFormFullTextTest {
 		ToolResponseMessage response = (ToolResponseMessage) persisted.get(1);
 		assertThat(assistant.getToolCalls()).extracting(AssistantMessage.ToolCall::id).containsExactly("create-1");
 		assertThat(response.getResponses()).extracting(ToolResponseMessage.ToolResponse::id).containsExactly("create-1");
+	}
+
+	/** 快照里的 assistantMetadata 为 null（或没有快照）时仍能正常挂起，并写入 toolCallStates。 */
+	@Test
+	void nullAssistantMetadataStillWritesToolCallStates() {
+		RunStore store = mock(RunStore.class);
+		RunSnapshot snapshot = new RunSnapshot();
+		when(store.get(RUN_ID)).thenReturn(snapshot);
+		SseChatEmitter emitter = mock(SseChatEmitter.class);
+		when(emitter.transcriptFullText()).thenReturn("正文");
+		RunRegistry registry = mock(RunRegistry.class);
+		when(registry.of(RUN_ID)).thenReturn(emitter);
+		MessageJsonCodec codec = new MessageJsonCodec();
+		List<List<Message>> persisted = new ArrayList<>();
+		doAnswer(invocation -> {
+			persisted.add(invocation.getArgument(4));
+			return null;
+		}).when(store).saveSuspended(eq(RUN_ID), any(), any(), anyList(), anyList(), eq(codec), any());
+		TestHostForm form = new TestHostForm(store, registry, mock(ConfirmGate.class), codec);
+
+		assertThat(form.park(List.of(new UserMessage("问")), pending("call-1"))).isTrue();
+
+		AssistantMessage assistant = (AssistantMessage) persisted.get(0).get(1);
+		assertThat(assistant.getMetadata()).containsKey("toolCallStates");
 	}
 
 	@Test
