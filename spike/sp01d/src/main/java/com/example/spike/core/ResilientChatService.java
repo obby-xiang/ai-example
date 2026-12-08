@@ -39,9 +39,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 三种流式策略的对照实现：
- *  - PLAIN  : 无超时、无重试（基线：上游静默时完全无界）
- *  - REF    : 参照分支 AiRuntimeService 的原序 —— takeUntil → timeout(单一值) → retry(1) → doOnNext
- *  - GUARDED: 本 spike 提出的有界方案 —— 首包/事件间双超时 + 有界重试 + "已产出即不重试"
+ * - PLAIN  : 无超时、无重试（基线：上游静默时完全无界）
+ * - REF    : 参照分支 AiRuntimeService 的原序 —— takeUntil → timeout(单一值) → retry(1) → doOnNext
+ * - GUARDED: 本 spike 提出的有界方案 —— 首包/事件间双超时 + 有界重试 + "已产出即不重试"
  * 三者共用同一个官方 ChatClient / 官方工具循环，只改韧性包装。
  */
 @Service
@@ -67,11 +67,11 @@ public class ResilientChatService {
     private final Map<String, Session> sessions = new ConcurrentHashMap<>();
 
     public ResilientChatService(ChatClient chatClient, ChatModel chatModel,
-                               @Qualifier("bareChatClient") ChatClient bareChatClient,
-                               SpikeProperties props,
-                               CancellationRegistry cancelRegistry, ToolExecutionLog toolExecLog,
-                               SpikeTools spikeTools, ToolActivityBeacon beacon,
-                               @Qualifier("spikeExecutor") TaskExecutor executor) {
+                                @Qualifier("bareChatClient") ChatClient bareChatClient,
+                                SpikeProperties props,
+                                CancellationRegistry cancelRegistry, ToolExecutionLog toolExecLog,
+                                SpikeTools spikeTools, ToolActivityBeacon beacon,
+                                @Qualifier("spikeExecutor") TaskExecutor executor) {
         this.chatClient = chatClient;
         this.chatModel = chatModel;
         this.bareChatClient = bareChatClient;
@@ -99,7 +99,8 @@ public class ResilientChatService {
             s.clientAborted = true;
             s.cancelled.set(true);
             cancelRegistry.cancel(runId);
-            log.info("CLIENT_ABORT sessionId={} runId={} err={}", sessionId, runId, ex.toString());
+            log.info("CLIENT_ABORT sessionId={} runId={} err={}", sessionId, runId,
+                    ex == null ? "null" : ex.getClass().getSimpleName(), ex);
         });
         emitter.onTimeout(() -> {
             s.clientAborted = true;
@@ -183,8 +184,9 @@ public class ResilientChatService {
             }
             try {
                 emitter.complete();
-            } catch (Exception ignored) {
-                // 客户端已断开
+            } catch (Exception ex) {
+                log.warn("SSE_COMPLETE_FAILED sessionId={} runId={} err={}", s.sessionId, runId,
+                        ex.getClass().getSimpleName(), ex);
             }
             log.info("RUN_END sessionId={} runId={} terminal={} attempts={} elapsedMs={} deltas={} emittedChars={} contentLen={}",
                     s.sessionId, runId, s.terminal, s.attempts.get(), s.elapsedMs(), s.deltas.get(),
@@ -241,7 +243,8 @@ public class ResilientChatService {
 
     // ------------------------------------------------------------------ PLAIN：无超时无重试
 
-    private void runPlain(Session s, SseEmitter emitter, String msg, String sys) {        try {
+    private void runPlain(Session s, SseEmitter emitter, String msg, String sys) {
+        try {
             baseRequest(s, msg, sys).stream().chatResponse()
                     .doOnNext(cr -> onItem(s, emitter, cr))
                     .blockLast();
@@ -445,7 +448,7 @@ public class ResilientChatService {
     }
 
     private Map<String, Object> attemptRecord(int attempt, String outcome, long costMs,
-                                             boolean emitted, String reason) {
+                                              boolean emitted, String reason) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("attempt", attempt);
         m.put("outcome", outcome);
@@ -461,7 +464,9 @@ public class ResilientChatService {
         } catch (Exception e) {
             try {
                 emitter.completeWithError(e);
-            } catch (Exception ignored) {
+            } catch (Exception ex) {
+                log.warn("SSE_COMPLETE_WITH_ERROR_FAILED event={} err={}", event,
+                        ex.getClass().getSimpleName(), ex);
             }
         }
     }
@@ -482,7 +487,9 @@ public class ResilientChatService {
         return m;
     }
 
-    /** 每会话一次运行的状态（证据出口）。 */
+    /**
+     * 每会话一次运行的状态（证据出口）。
+     */
     public final class Session {
 
         public final String sessionId;
