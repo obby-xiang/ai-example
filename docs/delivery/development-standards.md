@@ -28,6 +28,8 @@
 5. **手搓**：只有上述能力确实不满足时才自行实现，并在审查理由中说明已核对的库能力和缺口。
 
 - 字符串、集合、Map、数组及其他常见数据结构的处理必须优先使用上述公共工具能力。判空通常使用 `StringUtils`、`CollectionUtils`、`MapUtils`、`ArrayUtils` 等工具方法，并根据业务区分 `null`、空值和空白值，不得只用 `== null` 代替空容器或空字符串判断。确有只需判断 `null` 的特殊语义时可以例外，但必须有明确依据并在审查中说明。
+- 空值归一、默认值和包装同样必须复用语义匹配的公共方法，不得手写 `x == null ? empty : x` 等同义分支。例如按实际类型使用 `CollectionUtils.emptyIfNull`、`ListUtils.emptyIfNull`、`ListUtils.defaultIfNull`、`MapUtils.emptyIfNull`、`ObjectUtils.defaultIfNull`；使用前必须核对空实现的可变性、默认值类型和返回契约，不得为套工具方法改变原有语义。
+- 对象值相等比较优先使用 `Objects.equals(xxx, yyy)`，不等比较优先使用 Apache Commons Lang 的 `ObjectUtils.notEqual(xxx, yyy)`，不得重复手写一方判空后再调用 `equals` 的模板逻辑。基本类型、枚举和明确的引用同一性比较不受此限，不得把值相等与引用相等混用。
 - 对象复制、资源与线程池关闭等常见能力同样先查公共库。例如当前 Guava 提供 `MoreExecutors.shutdownAndAwaitTermination` 时，不得另写一套相同关闭流程；库能力不能满足本项目的异常保序或多资源释放要求时，只补缺口，不重复实现已有部分。
 - 不得复制库源码、另写同名工具类或引入第二套并行工具库来绕过该顺序。
 
@@ -104,6 +106,7 @@
 
 - 对可能为 `null` 的参数、返回值、字段、集合元素、Map 值、反序列化结果和外部调用结果，必须在使用前进行判空或采用具有明确空值语义的安全 API，避免空指针异常；不得仅凭调用惯例、字段名称或历史数据推断非空。
 - Null 性注解只能使用 Spring 的 `@NonNull` / `@Nullable`，禁止使用 Lombok、JetBrains、JSpecify、SpotBugs 等其他组件的 Null 性注解，也不得新增另一套注解依赖。已确认非空的参数、返回值、字段和 record 组件应使用 Spring `@NonNull` 显式标记；注解不能替代外部输入、持久化数据和反序列化边界的实际校验。
+- 对已经具有明确 Spring `@NonNull` 契约的内部参数，调用方不得传 `null`，被调方法内部不再重复添加仅校验该契约的冗余分支、异常或默认值包装；不得为保留重复校验而省略必要注解。外部输入、HTTP/RPC、持久化、反序列化、框架反射及不受项目约束的第三方调用边界仍须按实际风险校验，契约不稳定或调用链尚未核实前不得删除现有防护。精简目标是消除重复而非削弱校验，每处删除都必须核对完整调用链和失败语义。
 - 基本类型与包装类型之间发生拆箱、比较、算术、条件判断或方法引用时，必须先处理包装类型为 `null` 的场景；包装对象比较不得误用引用相等代替值相等。
 - `Boolean` 不得直接用于 `if`、三元表达式或其他布尔条件。优先使用 Apache Commons Lang 的 `BooleanUtils.isTrue`、`isFalse`、`isNotTrue`、`isNotFalse` 等工具，并根据业务明确 `null` 应表示 false、true 还是独立未知状态；不得通过未经判空的 `booleanValue()` 拆箱。
 - 基本类型本身不可能为 `null`，不得增加无意义的判空；将包装类型转换为基本类型前必须完成空值归一或显式拒绝，且不得把未知状态静默伪造成确定事实。

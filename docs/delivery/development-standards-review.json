@@ -35679,6 +35679,67 @@
           "reason": "4 文件最终 diff 经 DeepSeek 与 K3 双审；typecheck/lint/build 通过，task3 先存红灯和 E2E/真实浏览器 NOT_RUN 均如实保留，不宣称全量测试通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:e48c8799b86ca6231b29c7755a2e0dadd34c8e283ba02ea06af7367cde7bd4d3",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核公共工具与空值语义规范新增：后端明确 Objects.equals/ObjectUtils.notEqual、CollectionUtils/ListUtils/MapUtils/ObjectUtils 的 empty/default 包装优先级及基本类型、枚举、引用同一性例外；前端继续按 lodash 真实语义复用。Nullness 规则补充 Spring @NonNull 内部契约下不得传 null、被调方不重复冗余校验，同时保留 HTTP/RPC、持久化、反序列化、框架反射及第三方边界必要校验，删除防护前必须核对完整调用链。AGENTS.md 与详细规范同步，避免治理口径漂移。仅两份非测试文档变化，无代码、配置、依赖或测试修改；git diff --check 通过，运行验证不适用。",
+      "reviewedAt": "2026-12-08T10:58:45+08:00",
+      "reviewer": "主控按用户明确裁决逐 hunk 复核并同步 AGENTS 与详细开发规范",
+      "specChanges": [
+        {
+          "change": "对象值相等优先 Objects.equals，不等优先 ObjectUtils.notEqual；空值归一和默认值包装必须复用语义匹配的 Commons 工具，不手写同义三元分支。",
+          "reason": "用户要求完整复用公共能力，减少重复模板并统一对象比较与集合/字典空值处理。",
+          "impact": "后续整改必须逐处证明 null/empty/blank、可变性、异常和提前求值语义不变；基本类型、枚举和引用同一性比较例外。"
+        },
+        {
+          "change": "明确 Spring @NonNull 内部契约与边界校验分工，删除真正重复的内部 null 校验，保留外部及不受控边界防护。",
+          "reason": "用户要求既避免空指针和校验缺失，也避免过度判空与重复校验。",
+          "impact": "仅在完整调用链证明内部契约后可精简；外部输入、持久化、反序列化和第三方边界仍需按风险校验。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "核心红线同步 equals/notEqual、empty/default 工具和 @NonNull 内外边界，保持与详细规范一致。"
+        },
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "§2.1 与 §3.5 增加公共工具选择、提前求值/可变性例外及完整调用链要求，无代码行为直接变化。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "规范明确 Commons→Guava→Spring→既有通用库顺序及 lodash 语义核对，不新增依赖。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "补充对象比较、空值包装和 @NonNull 契约写法，保留基本类型、枚举与引用同一性例外。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "规范要求替换不得改变异常和失败语义，外部边界必要校验不得借精简删除。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "仅治理文档变化，未修改用户文案、页面、提示或交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未修改 API、Redis、并发或配置代码；要求后续替换保持原有协议与语义。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改编码、流式解析或 JSON 行为。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "两份文档逐 hunk 复核且 diff check 通过；无代码变更，编译/测试不适用，不宣称运行验证。"
+        }
+      }
     }
   ]
 }
