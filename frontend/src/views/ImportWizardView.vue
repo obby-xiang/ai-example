@@ -283,7 +283,7 @@ import {useI18n} from 'vue-i18n'
 import {computed, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
 import {onBeforeRouteLeave, useRoute, useRouter} from 'vue-router'
 import {ElMessage, ElMessageBox, type UploadFile} from 'element-plus'
-import {head} from 'lodash'
+import {compact, find, head, isEmpty, isNil, isObjectLike} from 'lodash'
 import DefSelector from '@/components/wizard/DefSelector.vue'
 import JobProgress from '@/components/JobProgress.vue'
 import SpreadGrid from '@/components/SpreadGrid.vue'
@@ -463,9 +463,8 @@ let filesInFlight: Promise<boolean> | null = null
 const jobWatchDisposes = new Map<string, () => void>()
 
 const editorDefs = computed(() =>
-    selectedDefs.value
-        .map((code) => defs.value.find((item) => item.code === code))
-        .filter((item): item is ConfigDefinition => item !== undefined)
+    compact(selectedDefs.value
+        .map((code) => find(defs.value, (item) => item.code === code)))
 )
 
 const taskSubtitle = computed(() => {
@@ -533,7 +532,7 @@ function fieldsUnavailableReason(code: string): string | null {
   if (defOf(code) === null) {
     return `配置定义 ${code} 不在当前定义列表里（定义列表可能尚未加载或加载失败）`
   }
-  if (fieldsOf(code).length === 0) {
+  if (isEmpty(fieldsOf(code))) {
     return `配置定义 ${code} 没有字段`
   }
   return null
@@ -559,14 +558,14 @@ function errorMessageOf(job: Job | null, issues: readonly ValidationIssue[]): st
   if (!job || job.status !== 'FAILED') {
     return null
   }
-  const first = issues.find((issue) => issue.severity === 'ERROR')
+  const first = find(issues, (issue) => issue.severity === 'ERROR')
   return first ? first.message : t('views.import.jobFailed', {count: job.errorCount})
 }
 
 function cellValue(row: ConfigStagingRow, fieldCode: string): string {
   const data = parseRowData(row)
   const value = data[fieldCode]
-  return value === null || value === undefined ? '' : String(value)
+  return isNil(value) ? '' : String(value)
 }
 
 // ── 选中集 → 工作区（本页唯一写入口） ────────────────────────────────────────────
@@ -662,7 +661,7 @@ async function canLoadDefinitions(): Promise<boolean> {
  */
 async function canAwaitDefinitionsReady(timeoutMs = DEFINITIONS_READY_TIMEOUT_MS): Promise<boolean> {
   if (defsInFlight === null) {
-    return defsLoaded.value && defs.value.length > 0
+    return defsLoaded.value && !isEmpty(defs.value)
   }
   const elapsed = defsAttemptStartedAt === 0 ? 0 : Date.now() - defsAttemptStartedAt
   const remaining = Math.max(0, timeoutMs - elapsed)
@@ -675,7 +674,7 @@ async function canAwaitDefinitionsReady(timeoutMs = DEFINITIONS_READY_TIMEOUT_MS
   })
   try {
     const ok = await Promise.race([defsInFlight, expired])
-    return ok === true && defs.value.length > 0
+    return ok === true && !isEmpty(defs.value)
   } finally {
     if (timer !== null) {
       clearTimeout(timer)
@@ -691,7 +690,7 @@ async function canAwaitDefinitionsReady(timeoutMs = DEFINITIONS_READY_TIMEOUT_MS
  * 这一动作触发，且同一失败后有 5s 冷却（不是轮询、也不是每次工具调用都重发）。
  */
 async function ensureDefinitionsForEditors(): Promise<void> {
-  if (defs.value.length > 0) {
+  if (!isEmpty(defs.value)) {
     return
   }
   if (defsInFlight !== null) {
@@ -716,7 +715,7 @@ function resetDefinitionsRetryCooldown(): void {
  * 定义到达后的自动恢复：第 1 步有选中项时补载尚未载入的编辑区（`loadEditors` 只补未载入的）。
  */
 async function recoverEditorsAfterDefinitions(): Promise<void> {
-  if (stepIndex.value !== 0 || taskId.value === null || selectedDefs.value.length === 0) {
+  if (stepIndex.value !== 0 || taskId.value === null || isEmpty(selectedDefs.value)) {
     return
   }
   await loadEditors()
@@ -953,7 +952,7 @@ async function resumeJobs(): Promise<JobsResumeOutcome> {
     return 'stale'
   }
   const latest = (type: 'PRECHECK' | 'IMPORT' | 'PUBLISH'): Job | undefined =>
-      head(jobs.filter((job) => job.jobType === type))
+      find(jobs, (job) => job.jobType === type)
   try {
     const check = latest('PRECHECK')
     if (check) {
@@ -1117,7 +1116,7 @@ async function canConfirmDiscardEdits(title: string, message: string, confirmTex
  * @returns false = 用户取消本次上传（调用方必须中止，一个字节都不发）
  */
 async function canConfirmDirtyBeforeUpload(): Promise<boolean> {
-  if (dirtyDefs.size === 0) {
+  if (isEmpty(dirtyDefs)) {
     return true
   }
   return await canConfirmDiscardEdits(
@@ -1138,7 +1137,7 @@ function applyUploadedMatches(matched: Array<{ defCode: string; fileName: string
 }
 
 async function showUnmatchedFiles(files: string[] | undefined): Promise<void> {
-  if (!files || files.length === 0) {
+  if (!files || isEmpty(files)) {
     return
   }
   await ElMessageBox.alert(
@@ -1166,7 +1165,7 @@ async function uploadOne(file: File): Promise<string> {
     ElMessage.warning(message)
     return `未上传：${message}`
   }
-  if (taskId.value === null || selectedDefs.value.length === 0) {
+  if (taskId.value === null || isEmpty(selectedDefs.value)) {
     ElMessage.warning(t('views.import.msg.pickDefs'))
     return '未上传：请先勾选配置项'
   }
@@ -1271,12 +1270,12 @@ async function loadEditorsNow(force: boolean, only?: readonly string[]): Promise
   await nextTick()
   // 定义闸：选中项里有人"定义还没到"时，先等（在途）/ 补一次（首轮失败）再算 targets。
   // 否则 `editorDefs` 为空 ⇒ 一次什么都没载入就结束（首轮失败后换任务时还永不重试）。
-  if (selectedDefs.value.some((code) => defOf(code) === null) && defs.value.length === 0) {
+  if (selectedDefs.value.some((code) => defOf(code) === null) && isEmpty(defs.value)) {
     await ensureDefinitionsForEditors()
     if (generation !== taskGeneration) {
       return
     }
-    if (selectedDefs.value.length === 0) {
+    if (isEmpty(selectedDefs.value)) {
       return
     }
   }
@@ -1312,7 +1311,7 @@ async function loadEditorsNow(force: boolean, only?: readonly string[]): Promise
           return
         }
         const {missingHeaders} = await grid.loadFromXlsx(blob, def.fields)
-        if (missingHeaders.length > 0) {
+        if (!isEmpty(missingHeaders)) {
           ElMessage.warning(t('views.import.msg.missingHeaders', {code: def.code, headers: missingHeaders.join(', ')}))
         }
         if (generation !== taskGeneration) {
@@ -1387,7 +1386,7 @@ interface FlushOutcome {
 }
 
 async function flushEditors(): Promise<FlushOutcome> {
-  if (taskId.value === null || selectedDefs.value.length === 0) {
+  if (taskId.value === null || isEmpty(selectedDefs.value)) {
     ElMessage.warning(t('views.import.msg.pickDefs'))
     return {ok: false, savedDefs: [], reason: t('views.import.msg.pickDefs')}
   }
@@ -1452,7 +1451,7 @@ async function flushEditors(): Promise<FlushOutcome> {
         continue
       }
       const issues = grid.validateLocal()
-      if (issues.length > 0) {
+      if (!isEmpty(issues)) {
         const first = head(issues)
         ElMessage.warning(t('views.import.msg.localIssues', {
           code: def.code,
@@ -1477,7 +1476,7 @@ async function flushEditors(): Promise<FlushOutcome> {
       dirtyDefs.delete(def.code)
       written.push(def.code)
     }
-    if (skipped.length > 0) {
+    if (!isEmpty(skipped)) {
       ok = false
       const skippedReason = `${skipped.join('、')} 的编辑区未载入（文件读取失败或载入未完成），本次未写回`
           + ' —— 请先重试打开对应编辑区，再推进'
@@ -1512,7 +1511,7 @@ async function flushDirtyDefs(
     codes: readonly string[],
     generation: number
 ): Promise<{ ok: boolean; reason?: string }> {
-  if (codes.length === 0) {
+  if (isEmpty(codes)) {
     return {ok: true}
   }
   busy.value = 'flush'
@@ -1551,7 +1550,7 @@ async function flushDirtyDefs(
         continue
       }
       const issues = grid.validateLocal()
-      if (issues.length > 0) {
+      if (!isEmpty(issues)) {
         const first = head(issues)
         failed.push(t('views.import.msg.localIssuesDetail', {
           code,
@@ -1578,7 +1577,7 @@ async function flushDirtyDefs(
       }
     }
     // 尽量写回后仍失败的那些：把「丢数据」的决定交回用户（reason 逐项点名，不统一甩锅）
-    return failed.length === 0 ? {ok: true} : {ok: false, reason: failed.join('；')}
+    return isEmpty(failed) ? {ok: true} : {ok: false, reason: failed.join('；')}
   } catch (error) {
     return {ok: false, reason: userFacingErrorText(error, t('views.import.msg.draftSaveFailed'))}
   } finally {
@@ -1606,7 +1605,7 @@ async function canSettleDirtyOrConfirm(
     confirmText: string,
     message: (reason: string) => string
 ): Promise<boolean> {
-  if (codes.length === 0) {
+  if (isEmpty(codes)) {
     return true
   }
   const generation = taskGeneration
@@ -1813,7 +1812,7 @@ function goPrev(): void {
 }
 
 async function nextStep(): Promise<void> {
-  if (stepIndex.value === 0 && selectedDefs.value.length === 0) {
+  if (stepIndex.value === 0 && isEmpty(selectedDefs.value)) {
     ElMessage.warning(t('views.import.msg.pickAtLeastOne'))
     return
   }
@@ -2359,7 +2358,7 @@ async function onImportModeChange(): Promise<void> {
     if (generation !== taskGeneration || taskId.value !== forTask) {
       return
     }
-    if (task.value && updated !== null && typeof updated === 'object') {
+    if (task.value && isObjectLike(updated)) {
       task.value = {...task.value, ...updated}
     }
     workspace.setImportMode(requested)
@@ -2410,7 +2409,7 @@ onBeforeUnmount(() => {
  */
 onBeforeRouteLeave(async () => {
   const forTask = taskId.value
-  if (forTask === null || dirtyDefs.size === 0) {
+  if (forTask === null || isEmpty(dirtyDefs)) {
     return true
   }
   const codes = [...dirtyDefs]
@@ -2540,7 +2539,7 @@ watch(selectedDefs, async (next, previous) => {
   syncSelectedDefsToWorkspace()
   const previousCodes = previous ?? []
   const removedDirty = previousCodes.filter((code) => !next.includes(code) && dirtyDefs.has(code))
-  if (removedDirty.length === 0) {
+  if (isEmpty(removedDirty)) {
     await syncEditorsWithSelection(next)
     return
   }
