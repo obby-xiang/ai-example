@@ -50,95 +50,98 @@ import org.springframework.data.redis.core.StringRedisTemplate;
  */
 public class RedisChatMemoryRepository implements ChatMemoryRepository {
 
-	public static final String KEY_PREFIX = "chat:mem:";
+    public static final String KEY_PREFIX = "chat:mem:";
 
-	static final String CONVERSATION_IDS_KEY = "chat:mem:__ids__";
+    static final String CONVERSATION_IDS_KEY = "chat:mem:__ids__";
 
-	private final StringRedisTemplate redis;
+    private final StringRedisTemplate redis;
 
-	private final MessageJsonCodec codec;
+    private final MessageJsonCodec codec;
 
-	private volatile Duration ttl;
+    private volatile Duration ttl;
 
-	public RedisChatMemoryRepository(StringRedisTemplate redis, MessageJsonCodec codec, Duration ttl) {
-		this.redis = redis;
-		this.codec = codec;
-		this.ttl = ttl;
-	}
+    public RedisChatMemoryRepository(StringRedisTemplate redis, MessageJsonCodec codec, Duration ttl) {
+        this.redis = redis;
+        this.codec = codec;
+        this.ttl = ttl;
+    }
 
-	/** 运行期覆盖默认 TTL（V-c2 短 TTL 实验使用）。 */
-	public void setTtl(Duration ttl) {
-		this.ttl = ttl;
-	}
+    /**
+     * 运行期覆盖默认 TTL（V-c2 短 TTL 实验使用）。
+     */
+    public void setTtl(Duration ttl) {
+        this.ttl = ttl;
+    }
 
-	public Duration getTtl() {
-		return this.ttl;
-	}
+    public Duration getTtl() {
+        return this.ttl;
+    }
 
-	/** 暴露内部键名，供实验脚本核对键结构。 */
-	public String keyFor(String conversationId) {
-		return key(conversationId);
-	}
+    /**
+     * 暴露内部键名，供实验脚本核对键结构。
+     */
+    public String keyFor(String conversationId) {
+        return key(conversationId);
+    }
 
-	private String key(String conversationId) {
-		return KEY_PREFIX + conversationId;
-	}
+    private String key(String conversationId) {
+        return KEY_PREFIX + conversationId;
+    }
 
-	@Override
-	public List<String> findConversationIds() {
-		Set<String> stored = this.redis.opsForSet().members(CONVERSATION_IDS_KEY);
-		if (stored == null || stored.isEmpty()) {
-			return List.of();
-		}
-		List<String> live = new ArrayList<>(stored.size());
-		List<String> expired = new ArrayList<>();
-		for (String conversationId : stored) {
-			if (Boolean.TRUE.equals(this.redis.hasKey(key(conversationId)))) {
-				live.add(conversationId);
-			}
-			else {
-				expired.add(conversationId);
-			}
-		}
-		if (!expired.isEmpty()) {
-			this.redis.opsForSet().remove(CONVERSATION_IDS_KEY, expired.toArray());
-		}
-		return live;
-	}
+    @Override
+    public List<String> findConversationIds() {
+        Set<String> stored = this.redis.opsForSet().members(CONVERSATION_IDS_KEY);
+        if (stored == null || stored.isEmpty()) {
+            return List.of();
+        }
+        List<String> live = new ArrayList<>(stored.size());
+        List<String> expired = new ArrayList<>();
+        for (String conversationId : stored) {
+            if (Boolean.TRUE.equals(this.redis.hasKey(key(conversationId)))) {
+                live.add(conversationId);
+            } else {
+                expired.add(conversationId);
+            }
+        }
+        if (!expired.isEmpty()) {
+            this.redis.opsForSet().remove(CONVERSATION_IDS_KEY, expired.toArray());
+        }
+        return live;
+    }
 
-	@Override
-	public List<Message> findByConversationId(String conversationId) {
-		List<String> rawMessages = this.redis.opsForList().range(key(conversationId), 0, -1);
-		if (rawMessages == null || rawMessages.isEmpty()) {
-			return List.of();
-		}
-		return this.codec.deserializeAll(rawMessages);
-	}
+    @Override
+    public List<Message> findByConversationId(String conversationId) {
+        List<String> rawMessages = this.redis.opsForList().range(key(conversationId), 0, -1);
+        if (rawMessages == null || rawMessages.isEmpty()) {
+            return List.of();
+        }
+        return this.codec.deserializeAll(rawMessages);
+    }
 
-	@Override
-	public void saveAll(String conversationId, List<Message> messages) {
-		String redisKey = key(conversationId);
-		this.redis.delete(redisKey);
-		if (messages == null || messages.isEmpty()) {
-			this.redis.opsForSet().remove(CONVERSATION_IDS_KEY, conversationId);
-			return;
-		}
-		this.redis.opsForList().rightPushAll(redisKey, this.codec.serializeAll(messages));
-		applyTtl(redisKey);
-		this.redis.opsForSet().add(CONVERSATION_IDS_KEY, conversationId);
-	}
+    @Override
+    public void saveAll(String conversationId, List<Message> messages) {
+        String redisKey = key(conversationId);
+        this.redis.delete(redisKey);
+        if (messages == null || messages.isEmpty()) {
+            this.redis.opsForSet().remove(CONVERSATION_IDS_KEY, conversationId);
+            return;
+        }
+        this.redis.opsForList().rightPushAll(redisKey, this.codec.serializeAll(messages));
+        applyTtl(redisKey);
+        this.redis.opsForSet().add(CONVERSATION_IDS_KEY, conversationId);
+    }
 
-	@Override
-	public void deleteByConversationId(String conversationId) {
-		this.redis.delete(key(conversationId));
-		this.redis.opsForSet().remove(CONVERSATION_IDS_KEY, conversationId);
-	}
+    @Override
+    public void deleteByConversationId(String conversationId) {
+        this.redis.delete(key(conversationId));
+        this.redis.opsForSet().remove(CONVERSATION_IDS_KEY, conversationId);
+    }
 
-	private void applyTtl(String redisKey) {
-		Duration current = this.ttl;
-		if (current != null && !current.isZero() && !current.isNegative()) {
-			this.redis.expire(redisKey, current);
-		}
-	}
+    private void applyTtl(String redisKey) {
+        Duration current = this.ttl;
+        if (current != null && !current.isZero() && !current.isNegative()) {
+            this.redis.expire(redisKey, current);
+        }
+    }
 
 }

@@ -29,7 +29,7 @@ logging:
     com.example.spike: INFO
 
 ---
-# 证据用 profile：把 OpenAI 兼容协议的请求/响应体打到日志，供"是否有 400"逐轮取证
+# 证据用 profile：把上游请求的方法/路径/状态/耗时/字节数/SHA-256 摘要打到日志，供"是否有 400"逐轮取证
 spring:
   config:
     activate:
