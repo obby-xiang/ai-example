@@ -86,7 +86,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <li>{@code ai:runstate:<runId>} STRING —— <b>轻量状态键</b>（值 = 状态串，如 {@code RUNNING}）：
  * 与快照<b>同 hash tag、同 TTL</b>，在每一条状态写 Lua 里与快照一起落库（创建 / 条件创建 /
  * fence 写 / 取消优先守卫），{@code deleteRun} 一并删除、心跳与读侧续期面一并续期。
- * <b>存在的意义</b>：判活（{@code activeRunIds} / {@code snapshotNotTerminal}）只需要一个状态串，
+ * <b>存在的意义</b>：判活（{@code activeRunIds} / {@code isSnapshotNotTerminal}）只需要一个状态串，
  * 不必把整份快照（含整窗 {@code messageJson}）反序列化成对象图。取消优先守卫也先读它，
  * <b>缺失时回退 cjson 解析现存快照</b>（写失败/被淘汰），因此不是正确性依赖面；</li>
  * <li>{@code ai:recovery:due} ZSET —— 全局恢复候选，成员为 {@code tenantId/userId/runId}，
@@ -120,7 +120,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * <li>{@code ai:idem:<runId>} HASH（B23L1 批③a）—— 工具执行的<b>幂等索引</b>：
  * field={@code <runId>:<toolCallId>}，value={@code <listIndex>|<outcome>|<code>|<executedBy>|<atMs>}，
  * 与台账记录在<b>同一条 Lua</b> 里写入（{@code RPUSH} + {@code HSETNX}）；读口 {@link #idemFor}
- * 命中即 {@code LINDEX} 取回原记录（O(1)），未命中回落 {@link #ledgerFor} 扫描（索引不完整对账）。
+ * 命中即 {@code LINDEX} 取回原记录（O(N)，N 为到达该索引需遍历的元素数，即索引位置），
+ * 未命中回落 {@link #ledgerFor} 扫描（索引不完整对账）。
  * 同一个 HASH 里还以保留字段 {@code ~meta:<listIndex>} 存<b>元数据投影</b>
  * （{@code name/atMs/toolCallId}，不含 {@code resultText}），供 {@link #ledgerCounts}/{@link #ledgerCountSince}
  * 免读正文；它与索引同槽、同 TTL、同一次 {@code DEL}，不改变索引 field/value 任何一位；</li>
@@ -311,7 +312,7 @@ public class RunStore {
      *
      * <p>field = {@code <runId>:<toolCallId>}，value = {@code <listIndex>|<outcome>|<code>|<executedBy>|<atMs>}。
      * <b>不复制 {@code resultText}</b>：结果正文可以很大（帧上限 64KB），索引只是"哪条台账记录"的
-     * 指针；正文留在 LIST 里（{@code LINDEX} 取回原记录，O(1)），两份正文会出现"索引与台账不一致"。
+     * 指针；正文留在 LIST 里（{@code LINDEX} 取回原记录，O(N)，N 为索引位置），两份正文会出现"索引与台账不一致"。
      *
      * <p>同一个 HASH 还承载<b>元数据投影</b>（{@link #IDEM_META_FIELD_PREFIX}）：每个台账下标一个
      * {@code ~meta:<index>} 字段，只含 {@code name/atMs/toolCallId}。放在这里（而不是另起一个键）是刻意的：
@@ -376,7 +377,8 @@ public class RunStore {
      *
      * <p>为什么要它：会话销毁要枚举"本会话的轮次"，而 {@code ai:runs} 是全局集合；
      * 只靠它就得对所有快照逐个反序列化再比对 sessionId（生产上可能是成百上千轮）。
-     * 本索引是销毁的<b>唯一发现面</b>：首轮创建必须在<b>首笔快照之前</b>用同一原子步完成
+     * 本索引负责销毁的<b>终态轮发现</b>，并与 session:active、gate/current 共同构成 purge 候选面；
+     * 无全局 {@code ai:runs} 回退。首轮创建必须在<b>首笔快照之前</b>用同一原子步完成
      * SADD + 设 TTL，写不进去就 fail-closed（此时没有快照，不会留下不可发现的轮）。
      *
      * <p>生命周期：{@link #create} 用单键脚本 SADD + PEXPIRE，快照写入后的联动段
@@ -1013,7 +1015,8 @@ public class RunStore {
     /**
      * 会话→run 索引的<b>单键原子登记</b>：SADD 与 PEXPIRE 在同一个脚本步里完成。
      *
-     * <p>为什么必须原子：索引是会话销毁的唯一发现面（全局 {@code ai:runs} 回退已删除）。
+     * <p>为什么必须原子：session→runs 负责 purge 的终态轮发现，并与 session:active、gate/current
+     * 共同构成候选面（无全局 {@code ai:runs} 回退）。
      * 拆成 {@code SADD → EXPIRE} 时，进程在两步之间死掉会留下<b>无 TTL 的索引</b>；
      * 反过来先 EXPIRE 后 SADD 则可能"TTL 已设、成员未落"。同一步写入让"有成员就有 TTL"始终成立。
      *
@@ -1941,8 +1944,8 @@ public class RunStore {
         }
         String sessionId = snapshot.getSessionId();
         if (StringUtils.isNotBlank(sessionId)) {
-            // 会话→run 索引是销毁的唯一发现面：这里用同一原子脚本补登记 + 续期，
-            // 覆盖"首轮 SADD 漏写 / createIfAbsent 恢复 / 后续 save"三种自愈入口。
+            // session→runs 负责 purge 的终态轮发现，与 session:active、gate/current 共同构成候选面；
+            // 这里用同一原子脚本补登记 + 续期，覆盖"首轮 SADD 漏写 / createIfAbsent 恢复 / 后续 save"三种自愈入口。
             registerSessionRunIndexBestEffort(sessionId, snapshot.getTenantId(), snapshot.getUserId(), runId,
                     ttlFor(runId));
         }
@@ -2514,6 +2517,47 @@ public class RunStore {
     }
 
     /**
+     * <b>严格、有界</b>读取会话活跃索引（会话销毁枚举专用）。
+     *
+     * <p>与 {@link #activeRunIds(String)} 的区别：本方法<b>不降级</b> —— 扫描异常、游标缺失、
+     * 成员数超过 {@code maxRuns} 都抛 {@link AiStateUnavailableException}；空集只表示确实没有成员。
+     * 使用 {@code ZSCAN} 分批读取，禁止 {@code ZRANGE 0 -1} 整键读取。上限由调用方传入，
+     * 与 {@link #sessionRunIds(String, int)} 共用同一容量口径；会话销毁超限即整次中止。
+     *
+     * @param maxRuns 允许读取的成员上限（必须为正）
+     */
+    public Set<String> activeRunIdsStrict(String sessionId, int maxRuns) {
+        if (StringUtils.isBlank(sessionId)) {
+            return Set.of();
+        }
+        if (maxRuns < 1) {
+            throw new IllegalArgumentException("maxRuns must be positive");
+        }
+        Set<String> members = new LinkedHashSet<>();
+        ScanOptions options = ScanOptions.scanOptions().count(Math.min(maxRuns, 100)).build();
+        try (Cursor<ZSetOperations.TypedTuple<String>> cursor =
+                     this.redis.opsForZSet().scan(sessionActiveKey(sessionId), options)) {
+            if (cursor == null) {
+                throw new AiStateUnavailableException("Failed to scan session active index " + sessionId);
+            }
+            while (cursor.hasNext()) {
+                ZSetOperations.TypedTuple<String> tuple = cursor.next();
+                if (tuple != null && StringUtils.isNotBlank(tuple.getValue())) {
+                    members.add(tuple.getValue());
+                }
+                if (members.size() > maxRuns) {
+                    throw new AiStateUnavailableException("Session active index exceeds read limit " + sessionId);
+                }
+            }
+        } catch (AiStateUnavailableException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new AiStateUnavailableException("Failed to scan session active index " + sessionId, ex);
+        }
+        return Set.copyOf(members);
+    }
+
+    /**
      * 判活用的轻量状态结论（见 {@link #readRunLites(List)}）。
      */
     private enum RunLite {
@@ -2681,7 +2725,8 @@ public class RunStore {
      * 本会话候选 runId（只读，不触发全量快照反序列化）。
      *
      * <p><b>fail-closed</b>：读失败抛 {@link AiStateUnavailableException}，调用方（会话销毁）
-     * 必须整次中止 —— 本索引是唯一发现面，把"读不出来"当成"没有轮次"会静默漏删。
+     * 必须整次中止 —— 本索引与 session:active、gate/current 共同构成 purge 候选面，且无全局
+     * {@code ai:runs} 回退，把"读不出来"当成"没有轮次"会静默漏删。
      * 空集只表示确实没有成员（新会话 / 索引已过期）。
      */
     public Set<String> sessionRunIds(String sessionId) {
@@ -2760,7 +2805,8 @@ public class RunStore {
     /**
      * 续期"会话 → 全部 runId"索引（{@code ai:session:runs:<...>:<sessionId>}）。
      *
-     * <p>为什么需要它：这个索引是会话销毁的<b>唯一发现面</b>，它的 TTL 由写入路径和明确用户读侧的
+     * <p>为什么需要它：这个索引负责 purge 的终态轮发现，与 session:active、gate/current 共同构成
+     * 候选面，且无全局 {@code ai:runs} 回退；它的 TTL 由写入路径和明确用户读侧的
      * 续期路径推进。ConfirmGate 后台心跳不调用本方法，避免把进程存活冒充成用户活动。
      *
      * <p><b>单键 SISMEMBER + PEXPIRE Lua</b>（Cluster 安全；不引入 {@code CROSSSLOT}）：只有 runId
@@ -3174,14 +3220,6 @@ public class RunStore {
      */
     public boolean isSnapshotNotTerminal(String runId) {
         return isSnapshotNotTerminal(runId, RequestContextUtils.currentOrNull());
-    }
-
-    public boolean snapshotNotTerminal(String runId, TenantUser identity) {
-        return isSnapshotNotTerminal(runId, identity);
-    }
-
-    public boolean snapshotNotTerminal(String runId) {
-        return isSnapshotNotTerminal(runId);
     }
 
     /**
@@ -4099,6 +4137,10 @@ public class RunStore {
         if (!isWritePermitted(runId, "suspended snapshot")) {
             throw new AiStateUnavailableException("Cannot confirm resume authority; refusing to write parked state " + runId);
         }
+        RunSnapshot snapshot = get(runId);
+        if (snapshot == null) {
+            throw new IllegalStateException("Run snapshot not found before parking " + runId);
+        }
         for (PendingToolCall pending : pendings) {
             // 只给真正挂起的条目打"请求时刻"：预检失败等已结算条目（非 PENDING）在挂起前就写了
             // requestedAtMs/resolvedAtMs，这里再覆写会造出 resolvedAtMs < requestedAtMs 的时间倒挂。
@@ -4107,10 +4149,6 @@ public class RunStore {
             }
             pending.setRequestedAtMs(System.currentTimeMillis());
             putPending(runId, pending);
-        }
-        RunSnapshot snapshot = get(runId);
-        if (snapshot == null) {
-            throw new IllegalStateException("Run snapshot not found before parking " + runId);
         }
         CorrectionPrefixes.recordParkedFullText(snapshot, fullText);
         snapshot.setAssistantContent(assistantContent);
@@ -4674,7 +4712,7 @@ public class RunStore {
      * <h2>索引是什么、不是什么</h2>
      * 索引 {@code ai:idem:<runId>} 只回答"这个 toolCallId 已经在<b>第几条</b>台账记录里执行过"，
      * <b>不复制 resultText</b>（正文可能很大，且两份正文会出现"索引与台账不一致"）；读侧按
-     * {@link #idemFor} 用 {@code LINDEX} 取回原记录，O(1)。
+     * {@link #idemFor} 用 {@code LINDEX} 取回原记录，O(N)，N 为索引位置。
      *
      * <h2>原子性</h2>
      * {@code RPUSH} 与 {@code HSETNX}（含两个键的 {@code PEXPIRE}）在一条 Lua 里
@@ -4833,7 +4871,7 @@ public class RunStore {
      *
      * <p>三条路径：
      * <ol>
-     * <li>索引命中 → {@code LINDEX} 取回原记录（一次 {@code HGET} + 一次 {@code LINDEX}，与台账长度无关）；</li>
+     * <li>索引命中 → {@code LINDEX} 取回原记录（一次 {@code HGET} + 一次 {@code LINDEX}，O(N)，N 为到达该索引需遍历的元素数；索引之后的元素不增加成本，但成本随台账前缀线性增长）；</li>
      * <li>索引未命中（索引写入失败 / 键被淘汰）→ {@link #ledgerFor} 扫描（结果与索引路径同形）；</li>
      * <li>索引命中但取不回（下标越界/记录被删/JSON 坏）→ 同样回落扫描：索引只是加速面，
      * <b>台账才是判据</b>，索引坏掉不能把"已执行"报成"没执行"（那会导致重复副作用）；</li>

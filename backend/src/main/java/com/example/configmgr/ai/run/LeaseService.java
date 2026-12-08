@@ -377,7 +377,7 @@ public class LeaseService {
     /**
      * 存活判据的降频间隔（按续租拍数计）：每 N 拍才真的执行一次调用方判据。
      *
-     * <p>为什么可以降频：判据通常是"读一次快照/状态"（{@code snapshotNotTerminal}），而续租本身
+     * <p>为什么可以降频：判据通常是"读一次快照/状态"（{@code isSnapshotNotTerminal}），而续租本身
      * 每 {@code renew-interval}（10s）就发生一次 —— 每拍都判是多付一份读。轮次收尾后最迟
      * {@code N × renew-interval}（默认 30s）就会停续租并归还租约：这里<b>只影响"主动归还"的时点</b>，
      * 与租约 TTL（默认 30s）同量级；即便判据延后一拍，租约自然到期同样能让接管发生，

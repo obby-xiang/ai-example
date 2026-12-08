@@ -35,6 +35,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
 import java.nio.charset.StandardCharsets;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -89,6 +90,15 @@ final class PurgeFakeRedis {
 
 	volatile boolean failScan;
 
+	/** 模拟会话销毁的 {@code SSCAN}（session→runs 有界枚举）失败。 */
+	volatile boolean failSetScan;
+
+	/** 模拟会话销毁的 {@code ZSCAN}（session:active 有界枚举）失败。 */
+	volatile boolean failZsetScan;
+
+	/** 模拟 session:active 的 {@code ZSCAN} 返回 null 游标。 */
+	volatile boolean nullZsetScanCursor;
+
 	/** 模拟判活读（{@code HASKEY}）失败：删后复核"读不出来"不得当成已删净。 */
 	volatile boolean failHasKey;
 
@@ -121,6 +131,11 @@ final class PurgeFakeRedis {
 	volatile int standaloneCursorCloses;
 
 	volatile Runnable beforeHasNext;
+
+	private final Map<String, AtomicInteger> stringReadCounts = new ConcurrentHashMap<>();
+
+	/** 在指定 key 的第 N 次 GET 前执行测试回调（N 从 1 开始）。 */
+	volatile BiConsumer<String, Integer> beforeStringRead;
 
 	final AtomicInteger hasNextCalls = new AtomicInteger();
 
@@ -157,7 +172,14 @@ final class PurgeFakeRedis {
 		installZSetOps();
 		installPipelines();
 
-		when(this.values.get(anyString())).thenAnswer(invocation -> this.strings.get(invocation.getArgument(0)));
+		when(this.values.get(anyString())).thenAnswer(invocation -> {
+			String key = invocation.getArgument(0);
+			int read = this.stringReadCounts.computeIfAbsent(key, ignored -> new AtomicInteger()).incrementAndGet();
+			if (this.beforeStringRead != null) {
+				this.beforeStringRead.accept(key, read);
+			}
+			return this.strings.get(key);
+		});
 		doAnswer(invocation -> {
 			this.strings.put(invocation.getArgument(0), invocation.getArgument(1));
 			Duration ttl = invocation.getArgument(2);
@@ -291,6 +313,13 @@ final class PurgeFakeRedis {
 		when(this.setOps.members(anyString())).thenAnswer(invocation -> {
 			Set<String> members = this.sets.get(invocation.getArgument(0));
 			return members == null ? Set.of() : new LinkedHashSet<>(members);
+		});
+		when(this.setOps.scan(anyString(), any(ScanOptions.class))).thenAnswer(invocation -> {
+			if (this.failSetScan) {
+				throw new IllegalStateException("模拟 SET SCAN 失败");
+			}
+			Set<String> members = this.sets.get(invocation.getArgument(0));
+			return new ListCursor<>(members == null ? List.of() : new ArrayList<>(members));
 		});
 		when(this.setOps.isMember(anyString(), (Object) any())).thenAnswer(invocation -> {
 			Set<String> members = this.sets.get(invocation.getArgument(0));
@@ -615,6 +644,23 @@ final class PurgeFakeRedis {
 		when(this.zsetOps.score(anyString(), any())).thenAnswer(invocation -> {
 			Map<String, Double> members = this.zsets.get(invocation.getArgument(0));
 			return members == null ? null : members.get(String.valueOf((Object) invocation.getArgument(1)));
+		});
+		when(this.zsetOps.scan(anyString(), any(ScanOptions.class))).thenAnswer(invocation -> {
+			if (this.failZsetScan) {
+				throw new IllegalStateException("模拟 ZSET SCAN 失败");
+			}
+			if (this.nullZsetScanCursor) {
+				return null;
+			}
+			Map<String, Double> members = this.zsets.get(invocation.getArgument(0));
+			List<ZSetOperations.TypedTuple<String>> tuples = new ArrayList<>();
+			if (members != null) {
+				for (Map.Entry<String, Double> entry : members.entrySet()) {
+					tuples.add(new org.springframework.data.redis.core.DefaultTypedTuple<>(entry.getKey(),
+							entry.getValue()));
+				}
+			}
+			return new ListCursor<>(tuples);
 		});
 	}
 
@@ -1060,6 +1106,56 @@ final class PurgeFakeRedis {
 			default:
 				return pc == c ? p + 1 : 0;
 		}
+	}
+
+	/**
+	 * 进程内 {@link Cursor} 替身：一次返回快照列表（SSCAN/ZSCAN 的语义面）。
+	 */
+	private static final class ListCursor<T> implements Cursor<T> {
+
+		private final Iterator<T> iterator;
+
+		private boolean closed;
+
+		ListCursor(List<T> values) {
+			this.iterator = values.iterator();
+		}
+
+		@Override
+		public boolean hasNext() {
+			return !this.closed && this.iterator.hasNext();
+		}
+
+		@Override
+		public T next() {
+			return this.iterator.next();
+		}
+
+		@Override
+		public void close() {
+			this.closed = true;
+		}
+
+		@Override
+		public boolean isClosed() {
+			return this.closed;
+		}
+
+		@Override
+		public long getCursorId() {
+			return 0;
+		}
+
+		@Override
+		public Cursor.CursorId getId() {
+			return Cursor.CursorId.of(0);
+		}
+
+		@Override
+		public long getPosition() {
+			return 0;
+		}
+
 	}
 
 	private static final class BytesCursor implements Cursor<byte[]> {

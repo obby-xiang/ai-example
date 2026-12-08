@@ -48,8 +48,8 @@ import java.util.concurrent.CompletableFuture;
  * <h2>身份隔离（2026-10-30，租户任务 2）</h2>
  * 销毁是<b>身份内</b>的操作：run/session 数据键都带 {@code tenantId/userId}（{@link TenantKeyScope}，
  * run 级键是带身份的 hash tag），跨租户/跨用户即使 sessionId 相同也互不可见、互不删除。
- * 销毁<b>不读</b>全局 {@code ai:runs}：轮次候选只来自本身份的会话索引
- * （{@code ai:session:runs:<t>:<u>:<sid>}，键面已带身份）与会话门/current 点名，
+ * 销毁<b>不读</b>全局 {@code ai:runs}：轮次候选来自本身份的 session→runs SET、
+ * session:active ZSET 与会话门/current 点名（键面均已带身份），
  * 因此既不需要扫描租户列表，也没有跨身份过滤面。
  * <ul>
  * <li><b>入口身份</b>：{@link #purge(String, String)} 取当前 {@link RequestContextUtils} 上下文
@@ -71,9 +71,10 @@ import java.util.concurrent.CompletableFuture;
  * 不使用 KEYS/通配删除）；观测/取消键与 xtrim/固定 xack 以逐 run 单键 DEL pipeline 精确销毁；
  * 同一 run 的导出筛选 draft 与 pending toolCallId 对应的 confirmed 键也在删除 run 发现键前精确销毁，
  * 失败保留 run 与 pending 供重试；</li>
- * <li><b>会话→run 索引</b>：{@code ai:session:runs:<sid>} 是轮次候选的唯一发现面（首轮创建时
- * 原子登记、写失败 fail-closed；删除轮次 SREM）。本类只读本会话候选，并对每个候选核对快照的
- * {@code sessionId} 与租户身份；索引读失败 ⇒ 枚举整次中止（一个数据键都还没删）；</li>
+ * <li><b>会话轮次索引</b>：session→runs SET 负责终态轮发现（首轮创建时原子登记、写失败
+ * fail-closed；删除轮次 SREM），session:active ZSET 补充活跃轮；二者与会话门/current 点名共同构成
+ * purge 候选面，无全局 {@code ai:runs} 回退。本类只读本会话候选，并对每个候选核对快照的
+ * {@code sessionId} 与租户身份；任一索引读失败 ⇒ 枚举整次中止（一个数据键都还没删）；</li>
  * <li>{@code ai:ctx:<sid>} / {@code ai:ctx:ledger:<sid>} / {@code ai:ctx:events:<sid>} /
  * {@code ai:safety:<sid>}；</li>
  * <li>{@code ai_feedback} 表<b>该身份 + 该会话</b>的行（H2 先行；按 {@code sessionId + tenantId + userId}
@@ -88,11 +89,11 @@ import java.util.concurrent.CompletableFuture;
  * {@code clientCleanup}（镜像键 + 草稿键前缀 + 本轮 toolCallId 清单），由前端执行删除。</li>
  * </ol>
  *
- * <h2>轮次候选（会话索引 + 点名）</h2>
- * 只读 {@code ai:session:runs:<sid>}（create 原子 SADD+PEXPIRE / deleteRun SREM）拿本会话候选，
- * 再补上会话门与 {@code ai:session:current:<sid>} 点名的轮次；<b>不再回退</b>全局 {@code ai:runs}
- * （那需要对海量快照逐个反序列化，且会把他会话的轮次带进归属判定）。索引读失败按 fail-closed
- * 中止枚举；索引为空只表示本会话没有轮次。
+ * <h2>轮次候选（两路会话索引 + 点名）</h2>
+ * 读取 session→runs SET（create 原子 SADD+PEXPIRE / deleteRun SREM）与 session:active ZSET，
+ * 再补上会话门与 {@code ai:session:current:<sid>} 点名的轮次；<b>不回退</b>全局 {@code ai:runs}
+ * （那需要对海量快照逐个反序列化，且会把他会话的轮次带进归属判定）。任一索引读失败按 fail-closed
+ * 中止枚举；两路索引为空且没有点名只表示本会话没有轮次。
  *
  * <h2>绝不碰（负向清单）</h2>
  * 业务作业（{@code jobs}/{@code job_items}）、{@code task_files}、{@code config_staging_rows}、
@@ -151,6 +152,17 @@ public class AiSessionPurgeService {
     private static final Duration EXECUTION_BUDGET = Duration.ofSeconds(10);
 
     private static final int REDIS_BATCH_SIZE = 64;
+
+    /**
+     * 单会话销毁枚举的固定硬上限（{@code session->runs} SET 与 {@code session:active} ZSET 共用）。
+     *
+     * <p>取值沿用同一会话既有的容量口径：会话活动续期的整拍键预算
+     * {@code SessionActivityRenewal.KEYS_PER_PASS = 1024}，以及有界扫描的缺省键上限
+     * {@code RedisClusterScanSupport.DEFAULT_MAX_KEYS = 1024}。两路各自受本上限约束，
+     * 合并后的候选总数（含 gate/current 点名）同受本上限约束；任一读取异常或超限都整次失败关闭，
+     * 不引入分页状态机。
+     */
+    static final int MAX_ENUMERATED_RUNS = 1024;
 
     private static final RedisScript<Long> TYPE_DEL = new DefaultRedisScript<>("""
             -- PURGE_TYPE_DEL
@@ -587,26 +599,33 @@ public class AiSessionPurgeService {
     }
 
     private String currentRunId(String sessionId) {
-        String currentRunId = this.redis.opsForValue().get(this.runStore.sessionCurrentKey(sessionId));
-        if (currentRunId != null && currentRunId.trim().startsWith("{")) {
-            return null;
-        }
-        return currentRunId;
+        return this.redis.opsForValue().get(this.runStore.sessionCurrentKey(sessionId));
     }
 
     private Set<String> enumerateCandidates(String sessionId, String gateRunId, String currentRunId) {
         Set<String> candidates = new LinkedHashSet<>();
         try {
-            candidates.addAll(this.runStore.sessionRunIds(sessionId));
+            candidates.addAll(this.runStore.sessionRunIds(sessionId, MAX_ENUMERATED_RUNS));
         } catch (RuntimeException ex) {
             throw new AiStateUnavailableException(
                     "Session purge enumeration: failed to read session->run index (fail-closed; aborted)", ex);
+        }
+        try {
+            candidates.addAll(this.runStore.activeRunIdsStrict(sessionId, MAX_ENUMERATED_RUNS));
+        } catch (RuntimeException ex) {
+            throw new AiStateUnavailableException(
+                    "Session purge enumeration: failed to read session active index (fail-closed; aborted)", ex);
         }
         if (gateRunId != null) {
             candidates.add(gateRunId);
         }
         if (currentRunId != null) {
             candidates.add(currentRunId);
+        }
+        if (candidates.size() > MAX_ENUMERATED_RUNS) {
+            throw new AiStateUnavailableException(
+                    "Session purge enumeration: run candidates exceed limit " + MAX_ENUMERATED_RUNS
+                            + " (fail-closed; aborted) sessionId=" + sessionId);
         }
         return candidates;
     }
@@ -1447,17 +1466,12 @@ public class AiSessionPurgeService {
     /**
      * 仅在最终完成判定为 true 后删除会话锚点；失败或 deferred 时不得触碰 purging 标记。
      */
-    private SessionView deleteSessionAnchor(PurgeExecution execution, SessionView session, List<String> errors,
-                                            List<String> warnings) {
+    private SessionView deleteSessionAnchor(PurgeExecution execution, SessionView session, List<String> errors) {
         String recordKey = AiSessionService.keyFor(execution.sessionId());
         boolean recordDeleted = session.recordDeleted();
         try {
             String value = this.redis.opsForValue().get(recordKey);
             if (value == null) {
-                return session;
-            }
-            if (!value.trim().startsWith("{")) {
-                warnings.add("session[" + recordKey + "]: 键实际是另一会话的 current 索引（前缀碰撞），跳过");
                 return session;
             }
             recordDeleted = Boolean.TRUE.equals(this.redis.delete(recordKey));
@@ -1483,8 +1497,6 @@ public class AiSessionPurgeService {
             String value = this.redis.opsForValue().get(currentKey);
             if (value == null) {
                 currentDeleted = false;
-            } else if (value.trim().startsWith("{")) {
-                warnings.add("sessionCurrent[" + currentKey + "]: 键被另一会话的会话记录占用（前缀碰撞），跳过");
             } else {
                 currentDeleted = Boolean.TRUE.equals(this.redis.delete(currentKey));
             }
@@ -1515,7 +1527,7 @@ public class AiSessionPurgeService {
         }
         boolean complete = errors.isEmpty() && deferred.isEmpty();
         if (complete) {
-            session = deleteSessionAnchor(execution, session, errors, warnings);
+            session = deleteSessionAnchor(execution, session, errors);
             if (!errors.isEmpty()) {
                 recordIncompleteDeletion(execution, deferred, errors);
             }
