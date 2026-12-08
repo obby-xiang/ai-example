@@ -8,6 +8,7 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 模型生成的 assistant 消息的<b>中性来源标记</b>（跨供应方推理元数据隔离批）。
@@ -63,8 +64,8 @@ public record ReasoningOrigin(
         if (origin == null || currentModelId == null) {
             return false;
         }
-        return java.util.Objects.equals(currentProviderId, origin.providerId())
-                && currentModelId.equals(origin.modelId());
+        return Objects.equals(currentProviderId, origin.providerId())
+                && Objects.equals(currentModelId, origin.modelId());
     }
 
     /**

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.commons.lang3.ObjectUtils;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -186,7 +187,7 @@ public record TranscriptEntry(@JsonProperty("entryId") String entryId, @JsonProp
 				this.text, this.reasoning, this.stopped, this.truncated, this.toolCalls, this.toolCallStates,
 				this.toolCallId, this.name, this.kind2, this.status, this.result, this.code,
 				this.toolTruncated, this.toolStrategy, this.toolOriginalChars, this.toolReturnedChars,
-				errorCode == null ? this.errorCode : errorCode, errorMessage == null ? this.errorMessage : errorMessage,
+				ObjectUtils.getIfNull(errorCode, this.errorCode), ObjectUtils.getIfNull(errorMessage, this.errorMessage),
 				outcome, errorCardKey, unconfirmed, this.segments,
 				this.toolCallsPresent, this.toolCallStatesPresent, this.segmentsPresent, this.origin);
 	}

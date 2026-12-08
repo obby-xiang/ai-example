@@ -217,10 +217,7 @@ public final class ContextBreakdown {
 	public static int total(Map<String, Integer> values) {
 		int sum = 0;
 		for (String key : USED_KEYS) {
-			Integer value = values == null ? null : values.get(key);
-			if (value != null) {
-				sum += value;
-			}
+			sum += MapUtils.getInteger(values, key, 0);
 		}
 		return sum;
 	}

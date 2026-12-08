@@ -20,6 +20,7 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import reactor.core.publisher.Flux;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -82,6 +83,40 @@ class RunScopedAdvisorConvergenceTest {
 				.containsExactly("A问", "A答", "B问", "B答");
 			assertThat(RunMemoryMerge.runIdOf(window.get(2))).as("advisor 的写必须带本轮归属").isEqualTo(RUN_B);
 			assertThat(RunMemoryMerge.runIdOf(window.get(0))).isEqualTo(RUN_A);
+		}
+	}
+
+	/** 无 options / toolContext 为 null：advisor 正常跑完，不伪造归属（无信封 ⇒ 不落无主正文）。 */
+	@Test
+	void advisorRunsWithNoOptionsAndWithoutToolContext() {
+		ChatClient client = ChatClient.builder(new EchoModel())
+			.defaultAdvisors(new AiModelConfig().messageChatMemoryAdvisor(this.memory))
+			.build();
+		String noOptionsSession = SESSION + "-no-options";
+		String nullToolContextSession = SESSION + "-null-tool-context";
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT, USER)) {
+			List<ChatResponse> noOptions = client.prompt()
+				.user("无选项")
+				.advisors(advisors -> advisors.param(ChatMemory.CONVERSATION_ID, noOptionsSession))
+				.stream()
+				.chatResponse()
+				.collectList()
+				.block(Duration.ofSeconds(10));
+			assertThat(noOptions).isNotNull().hasSize(1);
+			assertThat(this.repository.findByConversationId(noOptionsSession))
+				.as("无信封不得写无主正文").isEmpty();
+
+			List<ChatResponse> nullToolContext = client.prompt()
+				.user("空工具上下文")
+				.options(ToolCallingChatOptions.builder().build())
+				.advisors(advisors -> advisors.param(ChatMemory.CONVERSATION_ID, nullToolContextSession))
+				.stream()
+				.chatResponse()
+				.collectList()
+				.block(Duration.ofSeconds(10));
+			assertThat(nullToolContext).isNotNull().hasSize(1);
+			assertThat(this.repository.findByConversationId(nullToolContextSession))
+				.as("toolContext 为 null 时信封读空 Map，同样不得写无主正文").isEmpty();
 		}
 	}
 

@@ -330,6 +330,17 @@ class RollingSummarizerTest {
 		assertThat(plan.messages().get(1).getText()).isEqualTo("第 2 轮问题（挂起待审批）");
 	}
 
+	/** null 历史 ⇒ 空方案（空消息表、零摘要轮、nothing_to_summarize），不抛异常。 */
+	@Test
+	void nullMessagesYieldEmptyNothingToSummarizePlan() {
+		RollingSummarizer.Plan plan = plan(null, 2, 8000, Set.of(), new Capturing(SUMMARY));
+
+		assertThat(plan.messages()).isEmpty();
+		assertThat(plan.summarizedTurns()).isZero();
+		assertThat(plan.changed()).isFalse();
+		assertThat(plan.reason()).isEqualTo(RollingSummarizer.REASON_NOTHING_TO_SUMMARIZE);
+	}
+
 	/** 没有可摘要的旧轮（全部在 keep 窗口内）⇒ 明确报 nothing_to_summarize，不写框架。 */
 	@Test
 	void nothingToSummarizeIsReported() {

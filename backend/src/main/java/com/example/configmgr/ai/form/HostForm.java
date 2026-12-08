@@ -241,7 +241,8 @@ abstract class HostForm {
             return history;
         }
         List<Message> out = new ArrayList<>(history);
-        Map<String, Object> properties = metadata == null ? new LinkedHashMap<>() : new LinkedHashMap<>(metadata);
+        Map<String, Object> properties = new LinkedHashMap<>(
+                ObjectUtils.getIfNull(metadata, Map.<String, Object>of()));
         Object previous = properties.get("toolCallStates");
         if (previous instanceof Map<?, ?> oldStates) {
             Map<String, Object> merged = new LinkedHashMap<>();

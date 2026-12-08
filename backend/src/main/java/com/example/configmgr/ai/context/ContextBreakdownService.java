@@ -2,6 +2,7 @@ package com.example.configmgr.ai.context;
 
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.ai.chat.messages.Message;
 
 import java.util.LinkedHashMap;
@@ -94,13 +95,13 @@ public final class ContextBreakdownService {
 
     private Map<String, Object> compaction(ContextState state) {
         Map<String, Object> compaction = new LinkedHashMap<>();
-        compaction.put("level", state.level() == null ? "none" : state.level());
+        compaction.put("level", ObjectUtils.getIfNull(state.level(), "none"));
         compaction.put("compactedTurns", state.compactedTurns());
         compaction.put("lostTokens", state.lostTokens());
         compaction.put("lastAtMs", state.atMs() > 0L ? Long.toString(state.atMs()) : null);
         compaction.put("reason", state.reason());
         // 熔断态由 CompactionFuse 维护（closed/open/half_open）
-        compaction.put("circuit", state.circuit() == null ? "closed" : state.circuit());
+        compaction.put("circuit", ObjectUtils.getIfNull(state.circuit(), "closed"));
         compaction.put("fuseFails", state.fuseFails());
         return compaction;
     }

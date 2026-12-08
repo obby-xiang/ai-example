@@ -57,6 +57,21 @@ class ContextBreakdownTest {
 		assertThat(ContextBreakdown.total(ContextBreakdown.normalizeTo(Map.of(), 500))).isEqualTo(500);
 	}
 
+	/** 守恒求和：null Map、缺键、null value 一律按 0，普通整数正常累加。 */
+	@Test
+	void totalTreatsNullMapAndNullValuesAsZero() {
+		assertThat(ContextBreakdown.total(null)).isZero();
+
+		Map<String, Integer> values = new LinkedHashMap<>();
+		values.put(ContextBreakdown.HISTORY, 10);
+		values.put(ContextBreakdown.TOOL_RESULTS, null);
+		values.put(ContextBreakdown.SUMMARY, 5);
+		values.put("free", 999);
+		assertThat(ContextBreakdown.total(values)).isEqualTo(15);
+
+		assertThat(ContextBreakdown.total(Map.of(ContextBreakdown.INPUT, 7))).isEqualTo(7);
+	}
+
 	/** C-12：四类消息各造体量 ⇒ 每项只吃自己那类（tool 不算进 history，input 只数末条 user）。 */
 	@Test
 	void c12CategoriesDoNotBleedIntoEachOther() {

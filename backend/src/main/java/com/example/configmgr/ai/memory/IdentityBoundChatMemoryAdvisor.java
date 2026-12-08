@@ -9,6 +9,7 @@ import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
+import org.apache.commons.collections4.MapUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClientRequest;
@@ -208,8 +209,7 @@ public final class IdentityBoundChatMemoryAdvisor implements BaseChatMemoryAdvis
         if (!(options instanceof ToolCallingChatOptions toolCalling)) {
             return Map.of();
         }
-        Map<String, Object> toolContext = toolCalling.getToolContext();
-        return toolContext == null ? Map.of() : toolContext;
+        return MapUtils.emptyIfNull(toolCalling.getToolContext());
     }
 
     /**

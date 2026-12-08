@@ -479,8 +479,7 @@ public final class ContextCompactor {
             target = MAX_LEVEL;
         }
         // P7：有未决 HITL 条目（挂起期）只允许 L1 —— 用户还要在卡片上决策，摘要会改写卡片上下文
-        boolean suspended = request.protectedToolCallIds() != null
-                && !request.protectedToolCallIds().isEmpty();
+        boolean suspended = CollectionUtils.isNotEmpty(request.protectedToolCallIds());
         if (suspended && target.ordinal() > ContextTrigger.Level.L1.ordinal()) {
             target = ContextTrigger.Level.L1;
         }
@@ -818,7 +817,7 @@ public final class ContextCompactor {
                     request.runId(), reason, decision.limitTokens(), String.format(Locale.ROOT, "%.3f",
                             decision.ratio()));
         }
-        return new Plan(state, ContextTrigger.Level.NONE, request.messages() == null ? List.of() : request.messages(), before, before, 0,
+        return new Plan(state, ContextTrigger.Level.NONE, ObjectUtils.getIfNull(request.messages(), List.of()), before, before, 0,
                 new ToolResultClearing.Plan(List.of(), List.of(), 0), 0, 0, 0, reason, System.currentTimeMillis(),
                 false, false, false, false, decision);
     }
@@ -830,7 +829,7 @@ public final class ContextCompactor {
                              String reason) {
         log.error("context summary failed sessionId={} runId={} reason={} (history unchanged, turn continues)", request.sessionId(),
                 request.runId(), reason);
-        return new Plan(state, ContextTrigger.Level.NONE, request.messages() == null ? List.of() : request.messages(), before, before, 0,
+        return new Plan(state, ContextTrigger.Level.NONE, ObjectUtils.getIfNull(request.messages(), List.of()), before, before, 0,
                 new ToolResultClearing.Plan(List.of(), List.of(), 0), 0, 0, 0, reason, System.currentTimeMillis(),
                 true, false, true, false, decision);
     }

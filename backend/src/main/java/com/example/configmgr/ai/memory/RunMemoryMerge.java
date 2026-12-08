@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -157,8 +158,8 @@ public final class RunMemoryMerge {
         if (message == null || turn == null || runIdOf(message) != null || isCompactionDigest(message)) {
             return message;
         }
-        Map<String, Object> metadata = message.getMetadata() == null
-                ? new LinkedHashMap<>() : new LinkedHashMap<>(message.getMetadata());
+        Map<String, Object> metadata = new LinkedHashMap<>(
+                ObjectUtils.getIfNull(message.getMetadata(), Map.<String, Object>of()));
         metadata.put(RUN_ID_KEY, turn.runId());
         metadata.put(TURN_STARTED_AT_KEY, turn.turnStartedAtMs());
         return rebuild(message, metadata);

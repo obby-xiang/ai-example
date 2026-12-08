@@ -1,0 +1,57 @@
+package com.example.configmgr.ai.context;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * {@link ContextState} 的 Redis HASH 投影：空值字段的缺省/往返，以及脏值的宽松解析。
+ */
+class ContextStateTest {
+
+	@Test
+	void toFieldsDefaultsNullLevelAndCircuitAndRoundTrips() {
+		ContextState bare = new ContextState(0, 0, 0, false, 0L, null, null, 0, 0, null, null, 0, 0, 0, 0, 0L,
+				null, 0L);
+
+		Map<String, String> fields = bare.toFields();
+
+		assertThat(fields).containsEntry("level", "none").containsEntry("circuit", "closed");
+		ContextState roundTrip = ContextState.fromFields(fields);
+		assertThat(roundTrip.level()).isEqualTo("none").isEqualTo(bare.toFields().get("level"));
+		assertThat(roundTrip.circuit()).isEqualTo("closed").isEqualTo(bare.toFields().get("circuit"));
+
+		ContextState nonNull = ContextState.EMPTY
+			.withCompaction(ContextTrigger.Level.L2, 3, 120, "l2_summary", 5L)
+			.withFuse("open", 2, 9L);
+		assertThat(nonNull.toFields()).containsEntry("level", "L2").containsEntry("circuit", "open");
+	}
+
+	@Test
+	void fromFieldsCoversNullBlankInvalidOverflowAndTrimmedNumbers() {
+		Map<String, String> raw = new LinkedHashMap<>();
+		raw.put("used", null);
+		raw.put("turnNo", "   ");
+		raw.put("turns", "not-a-number");
+		raw.put("lost", "2147483648");
+		raw.put("systemTokens", " 42 ");
+		raw.put("atMs", " 1700000000000 ");
+		raw.put("openUntil", "9223372036854775808");
+		raw.put("version", " 7 ");
+
+		ContextState state = ContextState.fromFields(raw);
+
+		assertThat(state.usedTokens()).as("null 值回落 fallback").isZero();
+		assertThat(state.turnNo()).as("空白回落 fallback").isZero();
+		assertThat(state.compactedTurns()).as("非法文本回落 fallback").isZero();
+		assertThat(state.lostTokens()).as("int 超范围回落 fallback").isZero();
+		assertThat(state.systemTokens()).as("int 前后空白内正常解析").isEqualTo(42);
+		assertThat(state.atMs()).as("long 前后空白内正常解析").isEqualTo(1_700_000_000_000L);
+		assertThat(state.openUntilMs()).as("long 超范围回落 fallback").isZero();
+		assertThat(state.version()).as("version 走同一 long 解析").isEqualTo(7L);
+	}
+
+}

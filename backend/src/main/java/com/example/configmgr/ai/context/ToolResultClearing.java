@@ -105,7 +105,7 @@ public final class ToolResultClearing {
     public static Plan plan(List<Message> messages, int keepToolPairs, Set<String> protectedToolCallIds,
                             Set<String> protectedRunIds) {
         if (CollectionUtils.isEmpty(messages)) {
-            return new Plan(messages == null ? List.of() : messages, List.of(), 0);
+            return new Plan(ObjectUtils.getIfNull(messages, List.of()), List.of(), 0);
         }
         List<Slot> slots = collectSlots(messages);
         if (slots.isEmpty()) {

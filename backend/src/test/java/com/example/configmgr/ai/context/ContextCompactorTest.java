@@ -451,6 +451,23 @@ class ContextCompactorTest {
 			.containsEntry("fuseFails", 0);
 	}
 
+	/** 已记账的 level/circuit 原值必须原样进端点载荷（与 null 缺省值对照）。 */
+	@Test
+	@SuppressWarnings("unchecked")
+	void breakdownServicePassesStoredLevelAndCircuitThrough() {
+		long now = System.currentTimeMillis();
+		this.store.write(SESSION_ID, ContextState.EMPTY
+			.withUsage(5000, 0, 1, false, now, "deepseek-flash", 0, 0, 0)
+			.withCompaction(ContextTrigger.Level.L2, 2, 100, "l2_summary", now)
+			.withFuse("open", 1, now + 1_000L));
+		ContextBreakdownService service = new ContextBreakdownService(this.compactor, this.store);
+
+		Map<String, Object> snapshot = service.snapshot(SESSION_ID, turns(2), false);
+
+		Map<String, Object> compaction = (Map<String, Object>) snapshot.get("compaction");
+		assertThat(compaction).containsEntry("level", "L2").containsEntry("circuit", "open");
+	}
+
 	/** 会话从未记账：端点回"未测"（source=none、percent=null），而不是"用了 0 / 0%"的谎。 */
 	@Test
 	void unmeasuredSessionReportsNone() {
@@ -836,6 +853,20 @@ class ContextCompactorTest {
 
 		assertThat(outcome.changed()).isTrue();
 		assertThat(outcome.level()).isEqualTo(ContextTrigger.Level.L1);
+	}
+
+	/** 保护集为 null（读不到）与空集同口径：不按挂起降级，L2 照常执行。 */
+	@Test
+	void nullProtectedToolCallIdsStillAllowsL2() {
+		seed("L1", 70000);
+		ContextCompactor.Request request = new ContextCompactor.Request(SESSION_ID, RUN_ID, "deepseek-flash", 1L,
+				longTurns(), 70000, 25000, 0, 0, 3000, 4000, null, TestProviderRuntime.runtime(), Set.of(), 4096,
+				false, null, null);
+
+		ContextCompactor.Outcome outcome = compactorWith((system, user, runtime) -> "摘要正文").compact(request);
+
+		assertThat(outcome.changed()).isTrue();
+		assertThat(outcome.level()).isEqualTo(ContextTrigger.Level.L2);
 	}
 
 	/**

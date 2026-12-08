@@ -4,6 +4,7 @@ import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
@@ -104,7 +105,7 @@ public final class ToolResultShrink {
     public static Plan plan(List<Message> messages, int currentTokens, int limitTokens,
                             Set<String> protectedToolCallIds, ToolResultLimiter limiter) {
         if (CollectionUtils.isEmpty(messages) || limiter == null || protectedToolCallIds == null) {
-            return new Plan(messages == null ? List.of() : messages, List.of(), 0);
+            return new Plan(ObjectUtils.getIfNull(messages, List.of()), List.of(), 0);
         }
         int target = Math.max(0, limitTokens - 1);
         int needToSave = currentTokens - target;

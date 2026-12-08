@@ -11,6 +11,7 @@ import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -434,7 +435,7 @@ public class ConversationTranscriptStore {
                 || this.ttl.isNegative()) {
             return ReadPage.EMPTY;
         }
-        int pageSize = limit == null ? DEFAULT_PAGE_SIZE : Math.min(MAX_PAGE_SIZE, Math.max(0, limit));
+        int pageSize = Math.min(MAX_PAGE_SIZE, Math.max(0, ObjectUtils.getIfNull(limit, DEFAULT_PAGE_SIZE)));
         String mode = before != null ? "before" : "latest";
         List<?> raw = this.redis.execute(READ_PAGE_SCRIPT,
                 List.of(dataKey(sessionId, tenantId, userId), orderKey(sessionId, tenantId, userId),

@@ -37,6 +37,17 @@ class ToolResultShrinkTest {
 
 	private final ToolResultLimiter limiter = new ToolResultLimiter(this.properties);
 
+	/** 非 null limiter / 保护集下传 null 历史 ⇒ 空方案，不抛异常。 */
+	@Test
+	void nullMessagesWithNonNullLimiterAndProtectionYieldEmptyPlan() {
+		ToolResultShrink.Plan plan = ToolResultShrink.plan(null, 20_000, 10_000, Set.of(), this.limiter);
+
+		assertThat(plan.messages()).isEmpty();
+		assertThat(plan.shrunkIds()).isEmpty();
+		assertThat(plan.savedTokens()).isZero();
+		assertThat(plan.changed()).isFalse();
+	}
+
 	@Test
 	void shrinksTheNewestUnprotectedResultAndKeepsPairing() {
 		List<Message> history = historyWithResults(20_000, "旧结果：", "中结果：", "最新结果：");
