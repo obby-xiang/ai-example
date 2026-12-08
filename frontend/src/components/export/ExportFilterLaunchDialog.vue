@@ -57,7 +57,6 @@
             class="min-h-[36px] rounded-[8px] bg-[#2563eb] px-[13px] text-[13px] font-semibold text-white disabled:bg-[#8b949e]"
             :disabled="launching || activeRevision === null"
             data-testid="export-filter-submit"
-            @click="submit"
         >{{ launching ? t('exportFilter.launching') : t('exportFilter.launch') }}
         </button>
       </div>

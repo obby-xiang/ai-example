@@ -327,6 +327,79 @@ describe('ExportFilterFields', () => {
     expect(wrapper.get('[data-testid="current-DOC_TYPE-category"]').text()).toContain('UNKNOWN')
   })
 
+  it('schema 变更后移除失效字段错误并保留当前有效错误', async () => {
+    const wrapper = mount(ExportFilterFields, {
+      props: {
+        schema: [
+          { defCode: 'CURRENCY', fields: [{ key: 'code', label: '编码', control: 'EXACT_TEXT', required: true }] },
+          { defCode: 'DOC_TYPE', fields: [{ key: 'category', label: '分类', control: 'EXACT_TEXT', required: true }] }
+        ],
+        modelValue: [
+          { defCode: 'CURRENCY', conditions: {} },
+          { defCode: 'DOC_TYPE', conditions: {} }
+        ]
+      }
+    })
+    const validate = (): boolean => (wrapper.vm as unknown as { validate: () => boolean }).validate()
+    expect(validate()).toBe(false)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="field-error-CURRENCY-code"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="field-error-DOC_TYPE-category"]').exists()).toBe(true)
+
+    await wrapper.setProps({
+      schema: [
+        { defCode: 'DOC_TYPE', fields: [{ key: 'category', label: '分类', control: 'EXACT_TEXT', required: true }] }
+      ]
+    })
+    await wrapper.vm.$nextTick()
+    expect(validate()).toBe(false)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="field-error-DOC_TYPE-category"]').exists()).toBe(true)
+
+    await wrapper.setProps({ modelValue: [{ defCode: 'DOC_TYPE', conditions: { category: 'INVOICE' } }] })
+    await wrapper.vm.$nextTick()
+    expect(validate()).toBe(true)
+  })
+
+  it('选项加载连续失败时每次都产生安全诊断（不受同 key 去重影响）', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      optionApi.list
+          .mockRejectedValueOnce(new Error('offline-1'))
+          .mockRejectedValueOnce(new Error('offline-2'))
+      const wrapper = mount(ExportFilterFields, {
+        props: {
+          schema: [{
+            defCode: 'DOC_TYPE',
+            fields: [{
+              key: 'category', label: '单据分类', control: 'SINGLE_SELECT', required: false,
+              optionProvider: 'dynamic:category'
+            }]
+          }],
+          modelValue: [{ defCode: 'DOC_TYPE', conditions: {} }]
+        }
+      })
+      await wrapper.vm.$nextTick()
+      await flushPromises()
+      expect(wrapper.find('[data-testid="options-error-DOC_TYPE-category"]').exists()).toBe(true)
+
+      await wrapper.get('[data-testid="options-retry-DOC_TYPE-category"]').trigger('click')
+      await flushPromises()
+      expect(optionApi.list).toHaveBeenCalledTimes(2)
+
+      const diagnostics = errorSpy.mock.calls
+          .filter((call) => call[0] === '[ui] caught error')
+          .map((call) => call[1] as Record<string, unknown>)
+      expect(diagnostics).toHaveLength(2)
+      for (const projection of diagnostics) {
+        expect(projection.name).toBe('Error')
+        expect(projection).not.toHaveProperty('message')
+      }
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
+
   /**
    * 公共分组（各配置共享的计税单元）只能有一个"字段名"：`legend` 是**分组标题**（通用条件），
    * 字段名只出现在 `<label for=控件>` 上。旧实现两者都渲染 `field.label`，界面上「计税单元」出现两次。

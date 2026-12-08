@@ -83,17 +83,10 @@ function updateValue(values: string[]): void {
 </script>
 
 <style>
-.tax-unit-select {
-  width: 100%;
-  font-size: 13px;
-}
-
 .tax-unit-select .el-select__wrapper {
-  box-sizing: border-box;
   block-size: 32px;
   min-block-size: 32px;
   max-block-size: 32px;
-  flex-wrap: nowrap;
   gap: 4px;
   overflow: hidden;
   padding: 3px 8px;
@@ -125,26 +118,20 @@ function updateValue(values: string[]): void {
 }
 
 .tax-unit-select .el-select__selection {
-  box-sizing: border-box;
   block-size: 24px;
   min-block-size: 24px;
   max-block-size: 24px;
-  min-width: 0;
-  align-items: center;
   flex-wrap: nowrap;
   gap: 4px;
   overflow: hidden;
 }
 
 .tax-unit-select .el-select__tags-text {
-  overflow: hidden;
   font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .tax-unit-select__dropdown {
-  margin-top: 4px !important;
+  margin-top: 4px;
   border-radius: 6px;
 }
 

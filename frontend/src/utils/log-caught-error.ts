@@ -54,14 +54,24 @@ function rememberLogKey(key: string, now: number): void {
   }
 }
 
-export function logCaughtError(error: unknown, key?: string): void {
+interface LogCaughtErrorOptions {
+  /**
+   * 是否参与同 key 的 5 秒去重。默认启用（既有调用方行为不变）；
+   * 显式 `false` 仅用于必须逐次可观测的调用点，避免连续失败被静默聚合成一条。
+   */
+  dedupe?: boolean
+}
+
+export function logCaughtError(error: unknown, key?: string, options?: LogCaughtErrorOptions): void {
   const projection = errorLogProjection(error)
   const stableKey = key ?? `${projection.name}:${projection.code ?? ''}:${projection.status ?? ''}`
-  const now = Date.now()
-  const previous = recentLogKeys.get(stableKey)
-  if (previous !== undefined && now >= previous && now - previous < LOG_DEDUP_INTERVAL_MS) {
-    return
+  if (options?.dedupe !== false) {
+    const now = Date.now()
+    const previous = recentLogKeys.get(stableKey)
+    if (previous !== undefined && now >= previous && now - previous < LOG_DEDUP_INTERVAL_MS) {
+      return
+    }
+    rememberLogKey(stableKey, now)
   }
-  rememberLogKey(stableKey, now)
   console.error('[ui] caught error', projection)
 }
