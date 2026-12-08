@@ -7,7 +7,6 @@ import com.example.configmgr.ai.observe.LogSampling;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ArrayUtils;
-import org.apache.commons.lang3.math.NumberUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.annotation.Tool;
@@ -599,9 +598,8 @@ public class ToolRegistry implements SmartInitializingSingleton {
      * 批 A（D8-①）：{@code ui:on} 标签的唯一判据 —— 本页是否有已注册的 AI 区域。
      *
      * <p>
-     * 语义：{@code extra.uiRegionCount} <b>缺失即视为存在</b>（fail-open；旧客户端 / curl /
-     * E2E 桩不带该键时工具不得静默消失），<b>显式 0 才不产标签</b>。非数字/非法值同样按
-     * "缺失"处理（宁可多披露，不可误关）。
+     * 语义（前后端同口径）：只有<b>有限数值 {@code > 0}</b> 才视为有 UI；{@code extra.uiRegionCount}
+     * 缺失、{@code null}、非数字、NaN/Infinity、{@code <= 0} 一律不产标签。
      *
      * <p>
      * 该标签只用于<b>收窄</b>披露面，永远不能用于授权：伪造 {@code uiRegionCount} 最多让工具
@@ -609,15 +607,14 @@ public class ToolRegistry implements SmartInitializingSingleton {
      */
     private static boolean hasUiRegions(AiContext ctx) {
         if (ctx == null || ctx.getExtra() == null) {
-            return true;
+            return false;
         }
         Object raw = ctx.getExtra().get("uiRegionCount");
-        if (raw == null) {
-            return true;
+        if (!(raw instanceof Number number)) {
+            return false;
         }
-        double value = raw instanceof Number number ? number.doubleValue()
-                : NumberUtils.toDouble(StringUtils.trim(String.valueOf(raw)), Double.NaN);
-        return value != 0d;
+        double value = number.doubleValue();
+        return Double.isFinite(value) && value > 0d;
     }
 
     private static boolean containsAnyPattern(String[] patterns, Set<String> tags) {

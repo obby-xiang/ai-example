@@ -573,9 +573,9 @@ public class RunContextRefresher {
     /**
      * 页面事实：只在真的换页时改写，并清掉旧页的 {@code uiRegionCount}。
      *
-     * <p>为什么是"删键"而不是写 0：{@code ToolRegistry#hasUiRegions} 把<b>缺失</b>当"存在"
-     * （fail-open，旧客户端/桩不带该键时工具不得静默消失），写 0 会变成确定的"本页没有 AI 区域"，
-     * 那是拿旧页的数字冒充新页的事实。
+     * <p>为什么是"删键"而不是写 0：新语义下 {@code ToolRegistry#hasUiRegions} 只认真实上送的
+     * 有限数值 >0；删键 = 换页后本 run 剩余步骤暂无可确认的 UI 区域，直到客户端上送新页上下文。
+     * 写 0 会拿旧页的数字冒充新页事实，也会在后续上送前制造一个假的"确定无 UI"。
      */
     private static void applyPage(AiContext base, String page) {
         if (StringUtils.isBlank(page) || page.equals(base.getPage())) {

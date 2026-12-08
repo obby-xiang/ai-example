@@ -70,6 +70,41 @@ describe('批3③a T5：runPageHandler 结局解读（A3）', () => {
     unregisterPageHandler('probe.string-ok')
   })
 
+  it('handler 返回畸形/缺省结构 ⇒ outcome unknown（不伪造成功；合法三态不变）', async () => {
+    const malformed: Array<[string, () => unknown]> = [
+      ['undefined', () => undefined],
+      ['null', () => null],
+      ['{}', () => ({})],
+      ['{ok:null}', () => ({ ok: null })],
+      ["{ok:'false'}", () => ({ ok: 'false' })],
+      ['{ok:1}', () => ({ ok: 1 })]
+    ]
+    for (const [name, handler] of malformed) {
+      registerPageHandler('probe.malformed', handler)
+      const execution = await executeFrontendTool({ name: 'probe.malformed', args: {}, budgetMs: 5_000 })
+      expect(execution.outcome, name).toBe('unknown')
+      expect(execution.availability, name).toBe('degraded')
+      expect(execution.result, name).not.toContain('已执行')
+      expect(execution.result, name).toContain('执行结果未确认')
+      unregisterPageHandler('probe.malformed')
+    }
+
+    registerPageHandler('probe.string-ok-control', () => '已完成某事')
+    expect((await executeFrontendTool({ name: 'probe.string-ok-control', args: {}, budgetMs: 5_000 })))
+      .toMatchObject({ outcome: 'ok', availability: 'available', result: '已完成某事' })
+    unregisterPageHandler('probe.string-ok-control')
+
+    registerPageHandler('probe.structured-ok', () => ({ ok: true, result: '结构化成功' }))
+    expect((await executeFrontendTool({ name: 'probe.structured-ok', args: {}, budgetMs: 5_000 })))
+      .toMatchObject({ outcome: 'ok', availability: 'available', result: '结构化成功' })
+    unregisterPageHandler('probe.structured-ok')
+
+    registerPageHandler('probe.structured-fail-control', () => ({ ok: false, reason: '确定性失败' }))
+    expect((await executeFrontendTool({ name: 'probe.structured-fail-control', args: {}, budgetMs: 5_000 })))
+      .toMatchObject({ outcome: 'failed', availability: 'degraded', result: '确定性失败' })
+    unregisterPageHandler('probe.structured-fail-control')
+  })
+
 })
 
 describe('批3③a T6：执行器返回 FrontendToolExecution 的结构化解读（A4）', () => {

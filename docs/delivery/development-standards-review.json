@@ -35903,6 +35903,52 @@
           "reason": "批准diff逐字节一致、双审通过、IDEA零变化和test-compile通过；单方法负向充分，真实停止/真实失败明确NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:d3ac00a004615eefdd0c4ba619681b23a6586b44c2dfce20826748d778cb6b38",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核前端工具结果与UI区域协议收口：严格字符串/ok:true成功、ok:false失败，其余内部unknown；unknown不显示状态标签、不触发通知、不自动重试，failed提示不变。TOOL_ALREADY_CLAIMED只认结构化userTextCode；删除无生产者的SUCCEEDED/SHEET_DISABLED映射和旧类型；前后端uiRegionCount仅有限数值>0启用UI工具，数值字符串不再接受；四处旧fail-open注释同步。最终18文件含12个纳管生产文件和6个测试文件，批准diff SHA-256=d46ce2a267f00c6db0e8ab5af7c043a79950b7a5ee2ba7f765e3f084b71376ea；DeepSeek scoped与K3终审均APPROVED。各行为单it/单方法RED/GREEN及最终typecheck/lint/build、后端test-compile证据见施工报告和<RUNTIME_LOG_DIR>/task5-contract-cleanup/。主线交付前对5个后端生产Java执行IDEA Reformat并复核增量，前端禁止IDEA。reason未端到端落段、failed通知无新增直测、navigator stub未恢复和6个未归属tool-i18n失败保留披露；真实浏览器/服务及全量测试NOT_RUN。",
+      "reviewedAt": "2026-12-08T12:10:03+08:00",
+      "reviewer": "施工：DeepSeek；独立复审：DeepSeek scoped APPROVED；K3.1 Pro 终审 APPROVED；主控核对最终diff与格式/编译门禁",
+      "specChanges": [
+        {
+          "change": "畸形页面handler结果由默认成功改为内部unknown，卡面不显示未知标签且不产生通知，不自动重试。",
+          "reason": "未知结局不得包装成功，也不应以技术状态干扰用户。",
+          "impact": "合法字符串、严格ok:true/false不变；内部结果仍可观测，failed/unavailable提示路径不变。"
+        },
+        {
+          "change": "TOOL_ALREADY_CLAIMED只用结构化userTextCode隐藏，旧SUCCEEDED/SHEET_DISABLED映射删除。",
+          "reason": "禁止文本猜语义和未上线旧协议兼容。",
+          "impact": "仅文本含token的blocked段不再误隐藏；现行状态映射不变，旧值走现有null路径。"
+        },
+        {
+          "change": "前后端uiRegionCount仅有限Number且>0视为有UI。",
+          "reason": "移除为旧客户端保留的fail-open，非法/缺失上下文不得披露或匹配UI工具。",
+          "impact": "合法正数和显式0语义不变，缺失/null/非法/NaN/Infinity/负数不启用；不是授权规则变化。"
+        }
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ContextFieldGate.java","status":"checked","reason":"仅同步uiRegion缺失不启用的注释，无执行逻辑diff。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java","status":"checked","reason":"仅同步uiRegion上下文注释，无运行逻辑变化。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/ContextBuilder.java","status":"checked","reason":"仅修正UI数量注释口径。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java","status":"checked","reason":"hasUiRegions仅接受有限Number>0，披露和匹配共用buildTags。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/ToolScope.java","status":"checked","reason":"仅删除旧fail-open描述并同步当前语义。"},
+        {"path":"frontend/src/components/AiPanel/AiPanel.vue","status":"checked","reason":"unknown状态标签为空，blocked隐藏只认结构化userTextCode。"},
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"unknown不触发通知，删除旧SUCCEEDED映射并同步本地同步handler注释。"},
+        {"path":"frontend/src/types/api.ts","status":"checked","reason":"删除仅为旧SHEET_DISABLED保留的类型联合项。"},
+        {"path":"frontend/src/types/sse.ts","status":"checked","reason":"删除旧SUCCEEDED类型联合项。"},
+        {"path":"frontend/src/utils/frontend-tools.ts","status":"checked","reason":"严格handler三态和有限正数uiRegion判断，无自动重试。"},
+        {"path":"frontend/src/utils/parts.ts","status":"checked","reason":"删除旧状态映射，保留现行工具状态与历史解析。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有lodash isNumber/isFinite与既有协议组件，无新增依赖。"},
+        "java-api-style": {"status":"checked","reason":"后端保持显式分支和既有格式，交付前执行IDEA Reformat；前端未使用IDEA。"},
+        "logging-exception-safety": {"status":"checked","reason":"unknown不伪报成功或隐藏内部结果，failed/异常提示和日志保持真实。"},
+        "toc-interaction": {"status":"checked","reason":"未知状态无标签、无通知、无技术话术，不增加用户心智负担或盲目重试。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"仅收紧工具结果和UI披露匹配，不改Redis/API状态机、锁或并发。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码、JSON字段或流式分帧。"},
+        "verification-review": {"status":"checked","reason":"最终diff双审通过，单点日志和构建/编译齐全；非阻断缺口、未归属红测及真实环境NOT_RUN均保留。"}
+      }
     }
   ]
 }

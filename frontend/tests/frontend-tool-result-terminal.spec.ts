@@ -634,7 +634,7 @@ describe('批3③b D12：X1 dev 断言的 DEV 门', () => {
 
 /**
  * 批3③b D9（R-141④）：两翻译表 / 两终态枚举的防漂移一致性锁。
- * 唯一真实分叉 = SUCCEEDED（仅帧路表收录；响应体表不翻译 ⇒ null），显式登记。
+ * 旧 SUCCEEDED 已无生产者并删除映射，两表在实发交集上同映射。
  */
 describe('批3③b D9：两表 / 两枚举防漂移一致性锁', () => {
   it('两枚举成员集合一致（8 态）：段侧 localTerminal == store 侧 isFrameDecidedPendingStatus', () => {
@@ -660,7 +660,7 @@ describe('批3③b D9：两表 / 两枚举防漂移一致性锁', () => {
     expect([...partSide].sort()).toEqual([...storeSide].sort())
   })
 
-  it('两翻译表逐一对账 + 唯一真实分叉 SUCCEEDED 显式登记（CANCELLED 依据注释实存，两表同收 cancelled）', () => {
+  it('两翻译表逐一对账（实发交集同映射，CANCELLED 依据注释实存）', () => {
     const SHARED: Array<[string, ToolRunStatus]> = [
       ['FRONTEND_RESULT', 'succeeded'],
       ['FRONTEND_CANCELLED', 'cancelled'],
@@ -677,9 +677,8 @@ describe('批3③b D9：两表 / 两枚举防漂移一致性锁', () => {
       expect(frontendResultStatus(frameStatus)).toBe(expected)
       expect(frameStatusToPendingStatus(frameStatus)).toBe(expected)
     }
-    // 唯一真实分叉（R-141④ 台账误述订正后剩下的全部差异）：
-    // 帧路表收录 SUCCEEDED（ConfirmGate#cancel 竞态带出的已决值同形映射）；响应体表不翻译。
-    expect(frontendResultStatus('SUCCEEDED')).toBe('succeeded')
+    // 旧 SUCCEEDED 已删除（后端零生产者，不做旧协议兼容）：两表同返回 null。
+    expect(frontendResultStatus('SUCCEEDED')).toBeNull()
     expect(frameStatusToPendingStatus('SUCCEEDED')).toBeNull()
     // 契约增量（skipped）：SKIPPED 只走后端批次停走的 tool_result 帧，不经
     // frontend_tool_result / 409 响应体通道 —— 两表同返回 null（显式登记，非第二处分叉）。

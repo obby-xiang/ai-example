@@ -8,6 +8,7 @@ import {
   FRONTEND_TOOL_TIMEOUT_BUDGET_MS,
   deriveFrontendToolBudgetMs,
   executeFrontendTool,
+  matchesScope,
   parseToolArgs
 } from '@/utils/frontend-tools'
 import { registerPageHandler, unregisterPageHandler } from '@/stores/workspace'
@@ -92,5 +93,23 @@ describe('executeFrontendTool 统一超时预算（包⑤）', () => {
     expect(parseToolArgs('{"a":1}')).toEqual({ a: 1 })
     expect(parseToolArgs('{oops')).toEqual({})
     expect(parseToolArgs(undefined)).toEqual({})
+  })
+})
+
+describe('matchesScope 的 ui:on：仅有限正数视为有 UI', () => {
+  it('缺失/null/非法/NaN/Infinity/<=0 不匹配；有限正数匹配（非授权规则不变）', () => {
+    const scopeWith = (value: unknown) => ({
+      page: 'tasks',
+      taskType: null,
+      step: null,
+      uiRegionCount: value as number | null | undefined
+    })
+    expect(matchesScope(['ui:on'], { page: 'tasks', taskType: null, step: null })).toBe(false)
+    for (const value of [null, '2', 'abc', Number.NaN, Infinity, -Infinity, 0, -1]) {
+      expect(matchesScope(['ui:on'], scopeWith(value)), String(value)).toBe(false)
+    }
+    for (const value of [1, 2.5, Number.MIN_VALUE]) {
+      expect(matchesScope(['ui:on'], scopeWith(value)), String(value)).toBe(true)
+    }
   })
 })

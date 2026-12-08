@@ -16,9 +16,9 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import type { AiRunCurrent, ChatMessage, ToolPart } from '@/types/ai'
-import { applyFrameToParts, deriveProjections, historyToolCallStatus, outcomeStatus } from '@/utils/parts'
+import { applyFrameToParts, deriveProjections, frontendResultStatus, historyToolCallStatus, outcomeStatus } from '@/utils/parts'
 import { cardStatusOf } from '@/utils/blocks'
-import { useAiStore } from '@/stores/ai'
+import { frameStatusToPendingStatus, useAiStore } from '@/stores/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
 
 const api = vi.hoisted(() => ({
@@ -633,12 +633,21 @@ describe('治理 P0-1 M2：blocked 卡面 reason 按 code 选择', () => {
   })
 })
 
-describe('契约增量：SHEET_DISABLED 历史终态（治理批）', () => {
-  it('历史 toolCallStates 的 SHEET_DISABLED（无 outcome）⇒ 刷新后段状态 failed，不是占位 succeeded', () => {
-    expect(historyToolCallStatus('SHEET_DISABLED')).toBe('failed')
-    // 其余既有映射不回退（只增不改）
+describe('旧状态映射已删除（零生产者，不保留旧协议）', () => {
+  it('SUCCEEDED / SHEET_DISABLED 不再映射为成功或失败；现行相邻状态不变', () => {
+    const REMOVED: Array<[string, () => unknown]> = [
+      ['frontendResultStatus(SUCCEEDED)', () => frontendResultStatus('SUCCEEDED')],
+      ['frameStatusToPendingStatus(SUCCEEDED)', () => frameStatusToPendingStatus('SUCCEEDED')],
+      ['historyToolCallStatus(SHEET_DISABLED)', () => historyToolCallStatus('SHEET_DISABLED')]
+    ]
+    for (const [name, read] of REMOVED) {
+      expect(read(), name).toBeNull()
+    }
+
     expect(historyToolCallStatus('PRECHECK_FAILED')).toBe('failed')
     expect(historyToolCallStatus('BLOCKED')).toBe('blocked')
     expect(historyToolCallStatus('EXECUTED')).toBe('succeeded')
+    expect(frontendResultStatus('FRONTEND_RESULT')).toBe('succeeded')
+    expect(frameStatusToPendingStatus('FRONTEND_RESULT')).toBe('succeeded')
   })
 })

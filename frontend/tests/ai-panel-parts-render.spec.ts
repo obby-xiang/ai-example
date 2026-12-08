@@ -6825,3 +6825,28 @@ describe('#14 思考正文复用 Markdown 管线', () => {
     wrapper.unmount()
   })
 })
+
+describe('畸形 handler unknown：内部结局保留，UI 不显示未知状态标签', () => {
+  it('status=unknown 的工具卡不渲染状态徽标；相邻 succeeded 仍显示已完成', async () => {
+    const wrapper = await mountPanel([buildMessage([
+      { kind: 'tool', seg: 0, toolCallId: 'u-unknown', name: 'probe.tool', kind2: 'BACKEND', status: 'unknown', args: '{}', result: '执行结果未确认', requiresAction: false },
+      { kind: 'tool', seg: 1, toolCallId: 'u-ok', name: 'probe.tool', kind2: 'BACKEND', status: 'succeeded', args: '{}', result: 'ok', requiresAction: false }
+    ])])
+
+    expect(wrapper.find('[data-testid="tool-card-u-unknown"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="card-status-u-unknown"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="card-status-u-ok"]').text()).toBe('已完成')
+  })
+})
+
+describe('TOOL_ALREADY_CLAIMED 仅按结构化 userTextCode 隐藏', () => {
+  it('文本含 token 但无 userTextCode 的 blocked 段可见；带结构化码才隐藏', async () => {
+    const wrapper = await mountPanel([buildMessage([
+      { kind: 'tool', seg: 0, toolCallId: 'claim-text', name: 'probe.tool', kind2: 'BACKEND', status: 'blocked', args: '{}', result: 'TOOL_ALREADY_CLAIMED', requiresAction: false },
+      { kind: 'tool', seg: 1, toolCallId: 'claim-code', name: 'probe.tool', kind2: 'BACKEND', status: 'blocked', args: '{}', result: '', userTextCode: 'TOOL_ALREADY_CLAIMED', requiresAction: false }
+    ])])
+
+    expect(wrapper.find('[data-testid="tool-card-claim-text"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="tool-card-claim-code"]').exists()).toBe(false)
+  })
+})

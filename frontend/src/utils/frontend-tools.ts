@@ -49,6 +49,7 @@
  * （**异步挂起类**不再迟到 / 丢失；**同步阻塞主线程类**的边界见 `runWithBudget` 的说明）。
  */
 
+import {isFinite, isNumber} from 'lodash'
 import {HTTP_TIMEOUT_MS} from '@/utils/time-constants'
 import {toSafeEpochMs} from '@/utils/safe-time'
 import {
@@ -173,9 +174,10 @@ export function matchesScope(
             return true
         }
         if (pattern === 'ui:on') {
-            // 批 A：按区域存在性披露。缺失（旧客户端 / E2E 桩）⇒ 披露（fail-open）；
-            // 显式 0 ⇒ 不披露。该标签只用于收窄，永远不能用来授权。
-            return scope.uiRegionCount === undefined || scope.uiRegionCount === null || scope.uiRegionCount > 0
+            // 仅有限正数视为有 UI；缺失/null/非数字/NaN/Infinity/<=0 均不匹配。
+            // 该标签只用于收窄，永远不能用来授权。
+            const uiRegionCount = scope.uiRegionCount
+            return isNumber(uiRegionCount) && isFinite(uiRegionCount) && uiRegionCount > 0
         }
         if (pattern.startsWith('page:')) {
             return pattern.slice(5) === page
@@ -1546,7 +1548,7 @@ async function runPageHandler(
         // lifetime = 本次执行的存活标记：页面 handler 在 await 之后读它，已作废就不写工作区/
         // 步骤/选中集（停止或预算到点后，"超时回执"不得被页面迟到的写入推翻）。
         const outcome = await handler(args, lifetime)
-        // 批3③a A3：handler 可返回结构化 `{ ok:false, reason }` 如实报失败（D2：确定性失败，
+        // handler 可返回结构化 `{ ok:false, reason }` 如实报失败（D2：确定性失败，
         // 不得再包成 ok:true）；字符串保持成功兼容解读（D3(iii) 登记面不动）。
         const interpreted = interpretHandlerOutcome(outcome, label)
         return makeExecution({
@@ -1566,12 +1568,11 @@ async function runPageHandler(
 }
 
 /**
- * 页面 handler 返回值解读（批3③a A3/A5 共用）：
- * - 字符串 = 成功 + 该文本（兼容解读不变）—— 只用于**已执行后的事实陈述**；
- *   参数错误 / 确定性失败必须返回结构化 `{ ok:false, reason }`，否则缺参会变成假成功；
- * - 结构化 `{ ok:false, reason }` = **确定性失败**（D2：如编辑器引擎加载失败 —— 落 failed，
- *   不得误入 unknown，也不得被包装层折回成功）；
- * - `{ ok:true, result? }` = 成功；其它非字符串值保持旧兜底「<label>已执行」。
+ * 页面 handler 返回值解读：
+ * - 字符串 = 成功 + 该文本（只用于**已执行后的事实陈述**；参数错误/确定性失败必须返回结构化 `{ ok:false, reason }`）；
+ * - 严格 `{ ok:true, result? }` = 成功；严格 `{ ok:false, reason }` = **确定性失败**；
+ * - 其余（undefined/null/`{}`/`{ok:null}`/`{ok:'false'}` 等）一律 `unknown`：结果未确认，
+ *   不映射成功、不自动重试，reason 保留给模型/排障。
  */
 function interpretHandlerOutcome(
     outcome: unknown,
@@ -1582,16 +1583,23 @@ function interpretHandlerOutcome(
     }
     if (outcome !== null && typeof outcome === 'object' && 'ok' in outcome) {
         const structured = outcome as { ok: unknown; reason?: unknown; result?: unknown }
+        if (structured.ok === true) {
+            const result = typeof structured.result === 'string' ? structured.result : `${label}已执行`
+            return {result, outcome: 'ok'}
+        }
         if (structured.ok === false) {
             const reason = typeof structured.reason === 'string' && structured.reason !== ''
                 ? structured.reason
                 : `${label}执行失败`
             return {result: reason, outcome: 'failed', reason}
         }
-        const result = typeof structured.result === 'string' ? structured.result : `${label}已执行`
-        return {result, outcome: 'ok'}
     }
-    return {result: `${label}已执行`, outcome: 'ok'}
+    const result = `${label}执行结果未确认`
+    const rawReason = outcome !== null && typeof outcome === 'object' && 'reason' in outcome
+        ? (outcome as { reason?: unknown }).reason
+        : undefined
+    const reason = typeof rawReason === 'string' && rawReason !== '' ? rawReason : result
+    return {result, outcome: 'unknown', reason}
 }
 
 function isUiEventType(name: string): name is UiEvent['type'] {

@@ -20,6 +20,7 @@ import type { SseFrame } from '@/types/sse'
 import { ApiError } from '@/api/http'
 import { useAiStore } from '@/stores/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
+import { FakeLockManager } from './tab-ownership-fixtures'
 
 const api = vi.hoisted(() => ({
   health: vi.fn(),
@@ -259,5 +260,37 @@ describe('F6 回灌未被受理（非 duplicate）：不盲写本地终态，保
     await store.runFrontendTool(host, requestFrame('tc-f6b', 'run-f6b'))
 
     expect(toolPart(host, 'tc-f6b')).toMatchObject({ status: 'succeeded', result: '已执行' })
+  })
+})
+
+describe('unknown 结局：内部保留、用户界面无额外通知', () => {
+  it('executeFrontendTool 返回 unknown+degraded ⇒ 段 unknown/result 保留，notice 为空', async () => {
+    vi.stubGlobal('navigator', { ...navigator, locks: new FakeLockManager() })
+    frontendTools.executeFrontendTool.mockResolvedValue({
+      outcome: 'unknown',
+      availability: 'degraded',
+      result: 'probe.tool执行结果未确认',
+      reason: '未识别的 handler 返回'
+    })
+    const store = useAiStore()
+    store.activeRunId = 'run-unknown'
+    const host = store.appendAssistantMessage('')
+    host.runId = 'run-unknown'
+    store.upsertToolPart(host, {
+      toolCallId: 'tc-unknown',
+      name: 'probe.tool',
+      kind2: 'FRONTEND',
+      status: 'running',
+      args: '{}',
+      requiresAction: false
+    })
+
+    await store.runFrontendTool(host, requestFrame('tc-unknown', 'run-unknown'))
+
+    const part = toolPart(host, 'tc-unknown')
+    expect(part.status).toBe('unknown')
+    expect(part.result).toBe('probe.tool执行结果未确认')
+    expect(store.notice).toBeNull()
+    expect(store.noticeCode).toBeNull()
   })
 })
