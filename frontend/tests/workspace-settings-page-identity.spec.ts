@@ -1,5 +1,5 @@
 /**
- * 真实设置页身份（P5 前端半）：AI 设置 / AI 反馈必须声明真实 pageId，
+ * 真实设置页身份（P5 前端半）：AI 设置必须声明真实 pageId，
  * 且进入时清空上一页残留的任务态。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -7,13 +7,12 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 
 const api = vi.hoisted(() => ({
-  feedbackList: vi.fn(),
   health: vi.fn(),
   listProviders: vi.fn(),
   getDefaults: vi.fn()
 }))
 
-vi.mock('@/api/ai', () => ({ aiApi: { feedbackList: api.feedbackList, health: api.health } }))
+vi.mock('@/api/ai', () => ({ aiApi: { health: api.health } }))
 vi.mock('@/api/aiConfig', () => ({
   aiConfigApi: {
     listProviders: api.listProviders,
@@ -40,7 +39,6 @@ vi.mock('element-plus', async (importOriginal) => {
 
 import { useWorkspaceStore } from '@/stores/workspace'
 import AiSettingsView from '@/views/AiSettingsView.vue'
-import AiFeedbackView from '@/views/AiFeedbackView.vue'
 
 function seedStaleExportTask(): void {
   useWorkspaceStore().enterPage({
@@ -60,7 +58,6 @@ beforeEach(() => {
   api.health.mockResolvedValue({ available: true, providers: [], models: [], code: 'AI_AVAILABLE' })
   api.listProviders.mockResolvedValue([])
   api.getDefaults.mockResolvedValue({ providerId: null, modelId: null })
-  api.feedbackList.mockResolvedValue([])
 })
 
 describe('真实设置页身份', () => {
@@ -71,20 +68,6 @@ describe('真实设置页身份', () => {
     const workspace = useWorkspaceStore()
     expect(workspace.pageId).toBe('settings_ai')
     expect(workspace.page).toBe('settings_ai')
-    expect(workspace.taskId).toBeNull()
-    expect(workspace.taskType).toBeNull()
-    expect(workspace.step).toBeNull()
-    expect(workspace.taskStatus ?? null).toBeNull()
-    wrapper.unmount()
-  })
-
-  it('AI 反馈：pageId=settings_ai_feedback 且清空任务态', async () => {
-    seedStaleExportTask()
-    const wrapper = mount(AiFeedbackView)
-    await flushPromises()
-    const workspace = useWorkspaceStore()
-    expect(workspace.pageId).toBe('settings_ai_feedback')
-    expect(workspace.page).toBe('settings_ai_feedback')
     expect(workspace.taskId).toBeNull()
     expect(workspace.taskType).toBeNull()
     expect(workspace.step).toBeNull()

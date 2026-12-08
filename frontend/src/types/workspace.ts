@@ -60,10 +60,10 @@ export interface WorkspaceSnapshot {
     /**
      * 当前页面标签（ToolScope 的 page:* 口径）：上报给后端的页面维度，
      * **实现上与 `pageId` 同值**（路由页 id 的镜像，见 `stores/workspace.ts#enterPage` 的回退）；
-     * 合法值域 = tasks / export / import / definitions / data / settings_ai / settings_ai_feedback。
+     * 合法值域 = tasks / export / import / definitions / data / settings_ai。
      *
-     * <p>设置类页面使用真实 id（`settings_ai` / `settings_ai_feedback`），不再复位成任务中心；
-     * 后端 page 白名单需同批登记这两个 id（未同步时按未知页降级属联调边界）。
+     * <p>设置类页面使用真实 id（`settings_ai`），不再复位成任务中心；
+     * 后端 page 白名单需同批登记该 id（未同步时按未知页降级属联调边界）。
      */
     page: string
     /**

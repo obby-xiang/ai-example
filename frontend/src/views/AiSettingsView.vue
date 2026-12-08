@@ -8,7 +8,7 @@ import { useCopy } from '@/composables/useCopy'
  *
  * <h2>交互口径</h2>
  * <ul>
- * <li>三态仿 `AiFeedbackView`：loading / error / empty（错误文案按 <b>code</b> 查表，不显示后端中文）；</li>
+ * <li>三态：loading / error / empty（错误文案按 <b>code</b> 查表，不显示后端中文）；</li>
  * <li>密钥输入 `type=password` + `autocomplete="new-password"`，<b>不做</b>显示明文；输入框留空 =
  * 不修改（提交体里<b>根本不带</b> `apiKey` 键）；</li>
  * <li>删除 / 停用 / 清除密钥都要二次确认；</li>

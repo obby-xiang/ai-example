@@ -219,8 +219,7 @@
         "import": "Import wizard",
         "definitions": "Definitions",
         "data": "Data browser",
-        "settings_ai": "AI settings",
-        "settings_ai_feedback": "AI feedback"
+        "settings_ai": "AI settings"
       },
       "task": "Task #{id}",
       "step": "Step {label}",
@@ -824,7 +823,6 @@
     "definitions": "Definitions",
     "data": "Data",
     "aiSettings": "AI Settings",
-    "aiFeedback": "AI Feedback",
     "showAiPanel": "Show AI panel",
     "hideAiPanel": "Hide AI panel",
     "langZh": "中文",
@@ -836,8 +834,7 @@
     "importWizard": "Import wizard",
     "definitions": "Definitions",
     "dataBrowser": "Data browser",
-    "aiSettings": "AI Settings",
-    "aiFeedback": "AI Feedback"
+    "aiSettings": "AI Settings"
   },
   "tool": {
     "list_config_defs": {
@@ -1121,22 +1118,6 @@
     }
   },
   "views": {
-    "aiFeedback": {
-      "title": "AI feedback",
-      "subtitle": "Review your latest 100 thumbs-up/down records and message excerpts. Records are visible only to you.",
-      "loading": "Loading…",
-      "time": "Time",
-      "messageSummary": "Message summary",
-      "rating": "Rating",
-      "reason": "Reason",
-      "loadFailed": "AI feedback could not be loaded. The current page is preserved; please retry.",
-      "unknownError": "AI feedback could not be loaded. The current page is preserved; please retry.",
-      "retry": "Retry",
-      "like": "Like",
-      "dislike": "Dislike",
-      "noExcerpt": "No message excerpt is available",
-      "empty": "No feedback yet"
-    },
     "aiSettings": {
       "endpoints": "Endpoints",
       "modelCount": "{count} models"

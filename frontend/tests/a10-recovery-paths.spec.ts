@@ -1,7 +1,7 @@
 /**
- * A10 恢复路径（Y-55 / Y-56 / Y-57 / Y-58）回归锁。
+ * A10 恢复路径（Y-56 / Y-57 / Y-58）回归锁。
  *
- * <p>四条都是"错误之后无路可走"：错误态必须给**可点击的重试**，且重试真的重跑失败那一步。
+ * <p>三条都是"错误之后无路可走"：错误态必须给**可点击的重试**，且重试真的重跑失败那一步。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -9,7 +9,6 @@ import { defineComponent } from 'vue'
 import { applyLocale } from '@/locales'
 
 const api = vi.hoisted(() => ({
-  feedbackList: vi.fn(),
   health: vi.fn(),
   listProviders: vi.fn(),
   getDefaults: vi.fn(),
@@ -22,7 +21,7 @@ const spread = vi.hoisted(() => ({
   resolveFn: null as ((value: unknown) => void) | null
 }))
 
-vi.mock('@/api/ai', () => ({ aiApi: { feedbackList: api.feedbackList, health: api.health } }))
+vi.mock('@/api/ai', () => ({ aiApi: { health: api.health } }))
 vi.mock('@/api/aiConfig', () => ({
   aiConfigApi: {
     listProviders: api.listProviders,
@@ -70,7 +69,6 @@ vi.mock('@/utils/spreadjs', () => ({
   loadSpreadExcelIO: () => new Promise(() => {})
 }))
 
-import AiFeedbackView from '@/views/AiFeedbackView.vue'
 import AiSettingsView from '@/views/AiSettingsView.vue'
 import DataBrowserView from '@/views/DataBrowserView.vue'
 import SpreadGrid from '@/components/SpreadGrid.vue'
@@ -171,47 +169,6 @@ beforeEach(() => {
   api.listData.mockResolvedValue({ content: [], totalElements: 0 })
   spread.mode = 'reject'
   spread.resolveFn = null
-})
-
-describe('Y-55 AI 反馈页错误态可重试，兜底中文走 locale', () => {
-  it('失败后出现「重试」；点击重跑加载并渲染表格', async () => {
-    api.feedbackList
-      .mockRejectedValueOnce(new Error('boom'))
-      .mockResolvedValueOnce([
-        {
-          messageId: 'm-1',
-          sessionId: 's-1',
-          rating: 1,
-          reason: null,
-          excerpt: 'hello',
-          updatedAt: '2026-10-24T10:00:00'
-        }
-      ])
-
-    const wrapper = mount(AiFeedbackView, { global: { stubs } })
-    await flushPromises()
-    expect(wrapper.find('.alert-stub').exists()).toBe(true)
-
-    await wrapper.find('[data-testid="ai-feedback-retry"]').trigger('click')
-    await flushPromises()
-
-    expect(api.feedbackList).toHaveBeenCalledTimes(2)
-    expect(wrapper.find('[data-testid="ai-feedback-table"]').exists()).toBe(true)
-    expect(wrapper.find('.alert-stub').exists()).toBe(false)
-    wrapper.unmount()
-  })
-
-  it('非 Error 兜底在英文界面不出现中文', async () => {
-    applyLocale('en-US')
-    api.feedbackList.mockRejectedValueOnce('plain failure')
-    const wrapper = mount(AiFeedbackView, { global: { stubs } })
-    await flushPromises()
-
-    const text = wrapper.find('.alert-stub').text()
-    expect(text).toContain('Unknown error')
-    expect(text).not.toMatch(/[\u4e00-\u9fff]/)
-    wrapper.unmount()
-  })
 })
 
 describe('Y-56 AI 设置页错误块复用已备的 T.retry', () => {
