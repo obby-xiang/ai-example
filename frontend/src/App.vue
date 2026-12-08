@@ -16,7 +16,6 @@
             <el-menu-item :index="ROUTE_NAMES.definitions" :route="{ name: ROUTE_NAMES.definitions }">{{ t('nav.definitions') }}</el-menu-item>
             <el-menu-item :index="ROUTE_NAMES.dataBrowser" :route="{ name: ROUTE_NAMES.dataBrowser }">{{ t('nav.data') }}</el-menu-item>
             <el-menu-item :index="ROUTE_NAMES.aiSettings" :route="{ name: ROUTE_NAMES.aiSettings }">{{ t('nav.aiSettings') }}</el-menu-item>
-            <el-menu-item :index="ROUTE_NAMES.aiFeedback" :route="{ name: ROUTE_NAMES.aiFeedback }">{{ t('nav.aiFeedback') }}</el-menu-item>
           </el-menu>
         </div>
         <div class="flex items-center gap-3 whitespace-nowrap max-[1079px]:shrink-0">

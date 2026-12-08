@@ -15,7 +15,6 @@ export const ROUTE_NAMES = {
   importWizard: 'import-wizard',
   definitions: 'definitions',
   dataBrowser: 'data-browser',
-  aiFeedback: 'ai-feedback',
   aiSettings: 'ai-settings'
 } as const
 
@@ -58,12 +57,6 @@ const routes: RouteRecordRaw[] = [
     name: ROUTE_NAMES.aiSettings,
     component: () => import('@/views/AiSettingsView.vue'),
     meta: { titleKey: 'route.aiSettings', pageId: 'settings_ai' }
-  },
-  {
-    path: '/settings/ai-feedback',
-    name: ROUTE_NAMES.aiFeedback,
-    component: () => import('@/views/AiFeedbackView.vue'),
-    meta: { titleKey: 'route.aiFeedback', pageId: 'settings_ai_feedback' }
   },
   { path: '/:pathMatch(.*)*', redirect: { name: ROUTE_NAMES.taskCenter } }
 ]

@@ -36964,6 +36964,39 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审批准，4单点与378/810编译真实，未把fake参数断言冒充自然过期。"}
       }
+    },
+    {
+      "fingerprint": "sha256:a9267ce8a764ee19662b3649c8c41401622949b7574e274a02078073016dc41a",
+      "status": "reviewed",
+      "reason": "R2前端19文件仅删除反馈列表页/菜单/路由/设置入口/页面工具目标/locale/GET列表API及死引用，对话内赞踩POST/互斥/取消/失败回滚不变。DeepSeek与K3身份自证后APPROVED。typecheck/lint/build通过，3单it通过；identity-header改POST单it未跑，navigate日志未记录过滤串，E2E仍有列表/DB反馈残留，均留R2后端合批清理与验证，真实浏览器/E2E NOT_RUN。npm临时lock已清理。",
+      "reviewedAt": "2026-12-08T17:42:31+08:00",
+      "reviewer": "施工：DeepSeek agent-1539；独立复审：DeepSeek agent-294；K3.1 Pro agent-1636终审APPROVED；主控交付核对",
+      "specChanges": [
+        {"change":"删除AI反馈列表页及所有入口、GET列表API和页面工具目标。","reason":"用户裁定只保留对话内赞踩，反馈仅Redis保存，不再需要列表页。","impact":"设置中不再出现反馈列表；对话内赞踩与POST提交不变。"}
+      ],
+      "files": [
+        {"path":"frontend/src/App.vue","status":"checked","reason":"仅删除AI反馈菜单项。"},
+        {"path":"frontend/src/api/ai.ts","status":"checked","reason":"删除feedbackList/Entry GET列表死代码，feedbackSubmit POST保留。"},
+        {"path":"frontend/src/locales/zh-CN.json","status":"checked","reason":"仅删除反馈列表相关中文文案。"},
+        {"path":"frontend/src/locales/en-US.json","status":"checked","reason":"仅删除反馈列表相关英文文案。"},
+        {"path":"frontend/src/router/index.ts","status":"checked","reason":"删除aiFeedback路由和懒加载，其他路由不变。"},
+        {"path":"frontend/src/stores/workspace.ts","status":"checked","reason":"删除反馈页三张映射和注释。"},
+        {"path":"frontend/src/types/tools.ts","status":"checked","reason":"WorkspacePageId删除settings_ai_feedback。"},
+        {"path":"frontend/src/types/workspace.ts","status":"checked","reason":"设置页类型与注释同步删除反馈项。"},
+        {"path":"frontend/src/utils/ai-dom-tools.ts","status":"checked","reason":"删除反馈页标签。"},
+        {"path":"frontend/src/utils/frontend-tools.ts","status":"checked","reason":"删除反馈页probe/allowPages/PAGE_IDS/提示。"},
+        {"path":"frontend/src/views/AiFeedbackView.vue","status":"checked","reason":"整文件删除，无生产或单测残留引用。"},
+        {"path":"frontend/src/views/AiSettingsView.vue","status":"checked","reason":"仅清理一行指向已删除页面的悬空注释。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"仅删除能力，无新增依赖或lock变化。"},
+        "java-api-style": {"status":"not-affected","reason":"无Java；前端未使用IDEA。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"未改日志或异常出口。"},
+        "toc-interaction": {"status":"checked","reason":"反馈列表入口清退，对话内赞踩和失败回滚保持。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"仅删除GET列表前端，POST反馈协议保留；Redis后端由R2后端批实现。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，构建与3单it真实，未跑身份单点和E2E残留均明确NOT_RUN及后续待办。"}
+      }
     }
   ]
 }

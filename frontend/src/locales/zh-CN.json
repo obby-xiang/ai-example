@@ -219,8 +219,7 @@
         "import": "导入向导",
         "definitions": "配置定义",
         "data": "数据浏览",
-        "settings_ai": "AI 设置",
-        "settings_ai_feedback": "AI 反馈"
+        "settings_ai": "AI 设置"
       },
       "task": "任务 #{id}",
       "step": "步骤 {label}",
@@ -824,7 +823,6 @@
     "definitions": "配置定义",
     "data": "数据浏览",
     "aiSettings": "AI 设置",
-    "aiFeedback": "AI 反馈",
     "showAiPanel": "显示 AI 栏",
     "hideAiPanel": "隐藏 AI 栏",
     "langZh": "中文",
@@ -836,8 +834,7 @@
     "importWizard": "导入向导",
     "definitions": "配置定义",
     "dataBrowser": "数据浏览",
-    "aiSettings": "AI 设置",
-    "aiFeedback": "AI 反馈"
+    "aiSettings": "AI 设置"
   },
   "tool": {
     "list_config_defs": {
@@ -1121,22 +1118,6 @@
     }
   },
   "views": {
-    "aiFeedback": {
-      "title": "AI 反馈",
-      "subtitle": "查看最近 100 条赞踩记录和对应消息摘要，仅当前用户可见，用于人工复盘。",
-      "loading": "加载中…",
-      "time": "时间",
-      "messageSummary": "消息摘要",
-      "rating": "评价",
-      "reason": "原因",
-      "loadFailed": "AI 反馈记录未能加载，当前页面内容保留，请重试。",
-      "unknownError": "AI 反馈记录未能加载，当前页面内容保留，请重试。",
-      "retry": "重试",
-      "like": "赞",
-      "dislike": "踩",
-      "noExcerpt": "暂无消息摘要",
-      "empty": "暂无反馈记录"
-    },
     "aiSettings": {
       "endpoints": "端点",
       "modelCount": "{count} 个"
