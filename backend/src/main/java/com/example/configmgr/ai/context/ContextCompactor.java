@@ -301,7 +301,7 @@ public final class ContextCompactor {
      * @param onSummaryStart    第一次真正调用摘要模型之前的回调（null = 不回调）
      */
     public Plan plan(Request request, Runnable onSummaryProgress, Runnable onSummaryStart) {
-        List<Message> allMessages = ObjectUtils.defaultIfNull(request.messages(), List.of());
+        List<Message> allMessages = ObjectUtils.getIfNull(request.messages(), List.of());
         List<Message> original = previousRunMessages(request);
         AiProperties.Context config = this.properties.getContext();
         ContextTrigger trigger = new ContextTrigger(config);
@@ -392,7 +392,7 @@ public final class ContextCompactor {
 
     private static List<Message> previousRunMessages(Request request) {
         if (request.runId() == null || CollectionUtils.isEmpty(request.messages())) {
-            return ObjectUtils.defaultIfNull(request.messages(), List.of());
+            return ObjectUtils.getIfNull(request.messages(), List.of());
         }
         return request.messages().stream()
                 .filter(message -> !request.runId().equals(message.getMetadata().get(RunMemoryMerge.RUN_ID_KEY)))
@@ -719,7 +719,7 @@ public final class ContextCompactor {
         event.put("compactionId", compactionId);
         event.put("runId", runId);
         event.put("atMs", Long.toString(now));
-        event.put("cause", ObjectUtils.defaultIfNull(request.cause(), "unknown"));
+        event.put("cause", ObjectUtils.getIfNull(request.cause(), "unknown"));
         event.put("level", plan.action().wire());
         event.put("anchorToolCallId", request.anchorToolCallId());
         event.put("turns", plan.turns());
@@ -779,7 +779,7 @@ public final class ContextCompactor {
 
     private ContextState readStateForUpdate(String sessionId) {
         ContextState state = this.store.readStrict(sessionId);
-        return ObjectUtils.defaultIfNull(state, ContextState.EMPTY);
+        return ObjectUtils.getIfNull(state, ContextState.EMPTY);
     }
 
     /**
@@ -788,7 +788,7 @@ public final class ContextCompactor {
     public ContextState readState(String sessionId) {
         try {
             ContextState state = this.store.read(sessionId);
-            return ObjectUtils.defaultIfNull(state, ContextState.EMPTY);
+            return ObjectUtils.getIfNull(state, ContextState.EMPTY);
         } catch (RuntimeException ex) {
             log.warn("context state read failed sessionId={} (treating as empty)", sessionId, ex);
             return ContextState.EMPTY;
@@ -880,7 +880,7 @@ public final class ContextCompactor {
         if (!plan.changed()) {
             return new Outcome(ContextTrigger.Level.NONE, request.messages(), plan.before(), plan.before(), 0, 0,
                     List.of(), plan.reason(), plan.decision().limitTokens(), request.usedTokens(), false,
-                    ObjectUtils.defaultIfNull(stateAfter, ContextState.EMPTY).circuit(), plan.decision().ratio(),
+                    ObjectUtils.getIfNull(stateAfter, ContextState.EMPTY).circuit(), plan.decision().ratio(),
                     plan.decision().nextEst(), 0, 0, 0, committed, null, request.runId(), request.cause(),
                     request.anchorToolCallId(), 0L);
         }
@@ -908,7 +908,7 @@ public final class ContextCompactor {
         event.put("reason", reason);
         event.put("clearedPairs", plan.cleared().size());
         event.put("clearedToolCallIds", plan.clearedIds());
-        event.put("circuit", ObjectUtils.defaultIfNull(circuit, CompactionFuse.CLOSED));
+        event.put("circuit", ObjectUtils.getIfNull(circuit, CompactionFuse.CLOSED));
         return event;
     }
 
@@ -927,7 +927,7 @@ public final class ContextCompactor {
         event.put("est", false);
         event.put("atMs", Long.toString(now));
         event.put("reason", reason);
-        event.put("circuit", ObjectUtils.defaultIfNull(state.circuit(), CompactionFuse.CLOSED));
+        event.put("circuit", ObjectUtils.getIfNull(state.circuit(), CompactionFuse.CLOSED));
         event.put("fails", state.fuseFails());
         return event;
     }
