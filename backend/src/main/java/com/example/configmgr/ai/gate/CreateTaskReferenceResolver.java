@@ -17,6 +17,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -769,8 +770,8 @@ public class CreateTaskReferenceResolver {
         }
 
         public Resolution {
-            discardedConditions = discardedConditions == null ? List.of() : List.copyOf(discardedConditions);
-            resolutionAudits = resolutionAudits == null ? List.of() : List.copyOf(resolutionAudits);
+            discardedConditions = List.copyOf(CollectionUtils.emptyIfNull(discardedConditions));
+            resolutionAudits = List.copyOf(CollectionUtils.emptyIfNull(resolutionAudits));
         }
     }
 
@@ -806,8 +807,8 @@ public class CreateTaskReferenceResolver {
         }
 
         public UnresolvedReference {
-            options = options == null ? List.of() : List.copyOf(options);
-            resolvedValues = resolvedValues == null ? List.of() : List.copyOf(resolvedValues);
+            options = List.copyOf(CollectionUtils.emptyIfNull(options));
+            resolvedValues = List.copyOf(CollectionUtils.emptyIfNull(resolvedValues));
         }
     }
 }

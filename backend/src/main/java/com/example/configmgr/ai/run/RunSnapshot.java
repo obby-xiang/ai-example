@@ -7,6 +7,8 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
@@ -431,13 +433,13 @@ public class RunSnapshot {
     }
 
     public List<String> getMessageJson() {
-        return this.messageJson == null || this.messageJson.isEmpty() ? List.of()
+        return CollectionUtils.isEmpty(this.messageJson) ? List.of()
                 : Collections.unmodifiableList(new ArrayList<>(this.messageJson));
     }
 
     public void setMessageJson(List<String> messageJson) {
         this.messageJsonPresent = messageJson != null;
-        this.messageJson = messageJson == null || messageJson.isEmpty() ? List.of()
+        this.messageJson = CollectionUtils.isEmpty(messageJson) ? List.of()
                 : Collections.unmodifiableList(new ArrayList<>(messageJson));
     }
 
@@ -447,13 +449,13 @@ public class RunSnapshot {
     }
 
     public List<PendingToolCall> getInFlightToolCalls() {
-        return this.inFlightToolCalls == null || this.inFlightToolCalls.isEmpty() ? List.of()
+        return CollectionUtils.isEmpty(this.inFlightToolCalls) ? List.of()
                 : Collections.unmodifiableList(new ArrayList<>(this.inFlightToolCalls));
     }
 
     public void setInFlightToolCalls(List<PendingToolCall> inFlightToolCalls) {
         this.inFlightToolCallsPresent = inFlightToolCalls != null;
-        this.inFlightToolCalls = inFlightToolCalls == null || inFlightToolCalls.isEmpty() ? List.of()
+        this.inFlightToolCalls = CollectionUtils.isEmpty(inFlightToolCalls) ? List.of()
                 : Collections.unmodifiableList(new ArrayList<>(inFlightToolCalls));
     }
 
@@ -463,13 +465,13 @@ public class RunSnapshot {
     }
 
     public Map<String, Object> getContext() {
-        return this.context == null || this.context.isEmpty() ? Map.of()
+        return MapUtils.isEmpty(this.context) ? Map.of()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(this.context));
     }
 
     public void setContext(Map<String, Object> context) {
         this.contextPresent = context != null;
-        this.context = context == null || context.isEmpty() ? Map.of()
+        this.context = MapUtils.isEmpty(context) ? Map.of()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(context));
     }
 
@@ -479,13 +481,13 @@ public class RunSnapshot {
     }
 
     public List<String> getResumedBy() {
-        return this.resumedBy == null || this.resumedBy.isEmpty() ? List.of()
+        return CollectionUtils.isEmpty(this.resumedBy) ? List.of()
                 : Collections.unmodifiableList(new ArrayList<>(this.resumedBy));
     }
 
     public void setResumedBy(List<String> resumedBy) {
         this.resumedByPresent = resumedBy != null;
-        this.resumedBy = resumedBy == null || resumedBy.isEmpty() ? List.of()
+        this.resumedBy = CollectionUtils.isEmpty(resumedBy) ? List.of()
                 : Collections.unmodifiableList(new ArrayList<>(resumedBy));
     }
 
@@ -495,13 +497,13 @@ public class RunSnapshot {
     }
 
     public Map<String, Object> getAssistantMetadata() {
-        return this.assistantMetadata == null || this.assistantMetadata.isEmpty() ? Map.of()
+        return MapUtils.isEmpty(this.assistantMetadata) ? Map.of()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(this.assistantMetadata));
     }
 
     public void setAssistantMetadata(Map<String, Object> assistantMetadata) {
         this.assistantMetadataPresent = assistantMetadata != null;
-        this.assistantMetadata = assistantMetadata == null || assistantMetadata.isEmpty() ? Map.of()
+        this.assistantMetadata = MapUtils.isEmpty(assistantMetadata) ? Map.of()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(assistantMetadata));
     }
 

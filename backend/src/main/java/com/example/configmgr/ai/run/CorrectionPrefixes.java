@@ -121,7 +121,7 @@ public final class CorrectionPrefixes {
                     continue;
                 }
                 String text = assistant.getText();
-                if (text == null || !text.startsWith(prefix)) {
+                if (!StringUtils.startsWith(text, prefix)) {
                     sanitized.add(assistant);
                     continue;
                 }

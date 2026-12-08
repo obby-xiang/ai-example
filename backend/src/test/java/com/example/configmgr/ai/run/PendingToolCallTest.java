@@ -8,6 +8,7 @@ import java.lang.reflect.Method;
 import java.util.Arrays;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class PendingToolCallTest {
 
@@ -48,5 +49,26 @@ class PendingToolCallTest {
         boolean getterAnnotated = PendingToolCall.class.getMethod("isPreflightPresent")
                 .isAnnotationPresent(com.fasterxml.jackson.annotation.JsonProperty.class);
         assertThat(fieldAnnotated ^ getterAnnotated).as("只能保留一处 @JsonProperty").isTrue();
+    }
+
+    @Test
+    void preflightNullAndEmptyKeepPresenceAndDefensiveCopy() {
+        PendingToolCall call = new PendingToolCall();
+
+        call.setPreflight(null);
+        assertThat(call.isPreflightPresent()).as("null → present=false").isFalse();
+        assertThat(call.getPreflight()).isEmpty();
+
+        call.setPreflight(java.util.Map.of());
+        assertThat(call.isPreflightPresent()).as("empty → present=true").isTrue();
+        assertThat(call.getPreflight()).isEmpty();
+
+        java.util.Map<String, Object> source = new java.util.LinkedHashMap<>();
+        source.put("target", java.util.Map.of("taskId", 7L));
+        call.setPreflight(source);
+        source.clear();
+        assertThat(call.getPreflight()).as("源 Map 后改不影响条目").containsKey("target");
+        assertThatThrownBy(() -> call.getPreflight().put("other", 1))
+                .isInstanceOf(UnsupportedOperationException.class);
     }
 }

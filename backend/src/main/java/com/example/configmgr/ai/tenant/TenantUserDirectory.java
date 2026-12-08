@@ -3,6 +3,7 @@ package com.example.configmgr.ai.tenant;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.commons.collections4.CollectionUtils;
 
 import java.util.List;
 
@@ -35,7 +36,7 @@ public final class TenantUserDirectory {
                              @JsonProperty("users") @JsonInclude(JsonInclude.Include.NON_EMPTY) List<UserView> users) {
 
         public TenantView {
-            users = users == null ? List.of() : List.copyOf(users);
+            users = List.copyOf(CollectionUtils.emptyIfNull(users));
         }
 
     }

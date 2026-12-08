@@ -235,6 +235,88 @@ class SpToolCallingManagerHostStartCallbackTest {
 		assertThat(settled.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
 	}
 
+	/**
+	 * C07 回退分支：scope 从未记录作业 id（launch 返回不可识别 Job），pending 自身带 id ⇒
+	 * {@code freshForSettlement} 回退使用 pending 的值。
+	 *
+	 * <p>fresh 用独立副本且<b>不带</b> createdJobId：若移除回退，结算条目只能保持 null，断言即失败。
+	 */
+	@Test
+	void settlementFallsBackToPendingCreatedJobIdWhenScopeNeverRecordedOne() {
+		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+		pending.setCreatedJobId(JOB_ID);
+		PendingToolCall fresh = pending(pending.getToolCallId(), PendingToolCall.KIND_CONFIRM,
+				PendingToolCall.APPROVED);
+		fresh.setHostIssued(true);
+		this.store.settlementCopy = fresh;
+		when(this.launchService.launch(any(ExportJobInput.class), any()))
+				.thenAnswer(invocation -> unidentifiedJob());
+
+		assertThat(fresh.getCreatedJobId()).as("fresh 副本初始无 id").isNull();
+		String text = this.manager.resolvePending(RUN_ID, prompt(), pending);
+
+		assertThat(text).isEqualTo(SpToolCallingManager.HOST_START_UNRECOGNIZABLE_TEXT);
+		PendingToolCall settled = settled(pending);
+		assertThat(settled).as("结算写回的是独立 fresh 副本").isSameAs(fresh);
+		assertThat(settled.getCreatedJobId()).as("只有回退 pending 才能得到该 id").isEqualTo(JOB_ID);
+		verify(this.launchService, times(1)).launch(any(ExportJobInput.class), any());
+	}
+
+	/**
+	 * C07 两者皆 null：fresh 副本上原有的 createdJobId 不得被写回或清除。
+	 */
+	@Test
+	void settlementKeepsFreshCreatedJobIdWhenBothScopeAndPendingAreNull() {
+		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
+		PendingToolCall fresh = pending(pending.getToolCallId(), PendingToolCall.KIND_CONFIRM,
+				PendingToolCall.APPROVED);
+		fresh.setHostIssued(true);
+		fresh.setCreatedJobId(900L);
+		this.store.settlementCopy = fresh;
+		when(this.launchService.launch(any(ExportJobInput.class), any()))
+				.thenAnswer(invocation -> unidentifiedJob());
+
+		this.manager.resolvePending(RUN_ID, prompt(), pending);
+
+		PendingToolCall settled = settled(pending);
+		assertThat(settled.getCreatedJobId()).as("两者皆 null ⇒ 不写回也不清除 fresh 原值").isEqualTo(900L);
+	}
+
+	/**
+	 * C07：{@code takeCreatedJobId()} 在结算里恰好调用一次——用计数 AtomicReference 替身构造真实的
+	 * {@code JobExecutionScope}，直接调用产品的 {@code freshForSettlement}。
+	 */
+	@Test
+	void freshSettlementTakesScopeCreatedJobIdExactlyOnce() throws Exception {
+		PendingToolCall pending = pending("call-take-once", PendingToolCall.KIND_CONFIRM,
+				PendingToolCall.APPROVED);
+		pending.setHostIssued(true);
+		this.store.putPending(RUN_ID, pending);
+		java.util.concurrent.atomic.AtomicInteger takes = new java.util.concurrent.atomic.AtomicInteger();
+		@SuppressWarnings("unchecked")
+		java.util.concurrent.atomic.AtomicReference<Long> holder = mock(java.util.concurrent.atomic.AtomicReference.class);
+		when(holder.getAndSet(any())).thenAnswer(invocation -> takes.getAndIncrement() == 0 ? 700L : null);
+		Class<?> scopeType = Class.forName("com.example.configmgr.ai.gate.SpToolCallingManager$JobExecutionScope");
+		java.lang.reflect.Constructor<?> scopeConstructor = scopeType
+				.getDeclaredConstructor(Prompt.class, java.util.concurrent.atomic.AtomicReference.class);
+		scopeConstructor.setAccessible(true);
+		Object scope = scopeConstructor.newInstance(prompt(), holder);
+		Class<?> executionType = Class.forName("com.example.configmgr.ai.gate.SpToolCallingManager$ToolExecution");
+		java.lang.reflect.Constructor<?> executionConstructor = executionType
+				.getDeclaredConstructor(String.class, boolean.class, boolean.class, boolean.class);
+		executionConstructor.setAccessible(true);
+		Object execution = executionConstructor.newInstance("导出作业已启动", true, false, false);
+		java.lang.reflect.Method freshMethod = SpToolCallingManager.class.getDeclaredMethod("freshForSettlement",
+				String.class, Prompt.class, PendingToolCall.class, executionType, scopeType);
+		freshMethod.setAccessible(true);
+
+		PendingToolCall fresh = (PendingToolCall) freshMethod.invoke(this.manager, RUN_ID, prompt(), pending,
+				execution, scope);
+
+		assertThat(fresh.getCreatedJobId()).isEqualTo(700L);
+		assertThat(takes.get()).as("takeCreatedJobId 恰好一次").isEqualTo(1);
+	}
+
 	@Test
 	void jobLaunchSurvivesCancellationAfterClaim() {
 		PendingToolCall pending = hostPending(PendingToolCall.APPROVED);
@@ -521,6 +603,15 @@ class SpToolCallingManagerHostStartCallbackTest {
 		return job;
 	}
 
+	/** 同步返回但无 id 的作业行：launch 未记录 createdJobId，结算只得走回退路径。 */
+	private static Job unidentifiedJob() {
+		Job job = new Job();
+		job.setTaskId(TASK_ID);
+		job.setJobType(Job.JobType.EXPORT);
+		job.setStatus(Job.JobStatus.RUNNING);
+		return job;
+	}
+
 	private PendingToolCall hostPending(String status) {
 		PendingToolCall pending = pending(ExportStartForm.toolCallId(RUN_ID, TASK_ID),
 				PendingToolCall.KIND_CONFIRM, status);
@@ -563,6 +654,18 @@ class SpToolCallingManagerHostStartCallbackTest {
 		private volatile Map<String, Object> deferredLedger;
 
 		private volatile boolean revealDeferredLedger;
+
+		/** 结算读回的 fresh 副本（null = 与 pending 同实例）。 */
+		private volatile PendingToolCall settlementCopy;
+
+		@Override
+		public PendingToolCall pendingLenient(String runId, String toolCallId) {
+			PendingToolCall copy = this.settlementCopy;
+			if (copy != null && copy.getToolCallId().equals(toolCallId)) {
+				return copy;
+			}
+			return super.pendingLenient(runId, toolCallId);
+		}
 
 		@Override
 		public void completeExecution(String runId, PendingToolCall pending, long claimedEpoch, String claimedBy) {

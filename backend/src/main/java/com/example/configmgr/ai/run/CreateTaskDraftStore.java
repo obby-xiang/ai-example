@@ -269,7 +269,7 @@ public class CreateTaskDraftStore {
     public record Draft(List<String> defCodes, long atMs) {
 
         public Draft {
-            defCodes = defCodes == null ? List.of() : List.copyOf(defCodes);
+            defCodes = List.copyOf(CollectionUtils.emptyIfNull(defCodes));
         }
 
     }

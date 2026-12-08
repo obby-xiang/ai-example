@@ -11,6 +11,7 @@ import org.apache.commons.lang3.StringUtils;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 本轮<b>权威执行信封</b>：首轮请求边界冻结下来的那份"这一轮是谁、跑在哪个上下文、已经用掉多少预算"
@@ -209,7 +210,7 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
         if (expectedRunId != null && !expectedRunId.equals(this.runId)) {
             return false;
         }
-        return this.createdBy.equals(instanceId);
+        return Objects.equals(this.createdBy, instanceId);
     }
 
     private static RunSnapshot.FrozenParams frozenOf(Object raw) {

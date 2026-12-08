@@ -4836,7 +4836,7 @@ public class RunStore {
     public List<Map<String, Object>> ledger(String runId) {
         List<String> raw = this.redis.opsForList().range(ledgerKey(runId), 0, -1);
         List<Map<String, Object>> out = new ArrayList<>();
-        if (raw == null) {
+        if (CollectionUtils.isEmpty(raw)) {
             return out;
         }
         for (String item : raw) {

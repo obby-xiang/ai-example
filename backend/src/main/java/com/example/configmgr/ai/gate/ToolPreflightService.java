@@ -1193,7 +1193,7 @@ public class ToolPreflightService {
                     : "continuationOfTaskId 必须是有效的任务号");
         }
         Long currentTaskId = context == null ? null : context.getTaskId();
-        if (currentTaskId == null || !currentTaskId.equals(taskId)) {
+        if (ObjectUtils.notEqual(currentTaskId, taskId)) {
             return ContinuationTarget.failed(english
                     ? "Task #" + taskId + " is not the task bound to the current context; nothing was continued"
                     : "任务 #" + taskId + " 不是当前上下文绑定的任务，本次未续接");

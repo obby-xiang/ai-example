@@ -36909,6 +36909,39 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审批准，378/808编译和4单点真实，未覆盖分支与真实环境NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:12ab34b1d7449881e7f8b4974d5d5d926043c07e3d4fd05e02d25a4ae9142bf6",
+      "status": "reviewed",
+      "reason": "P01-G1按K3批准完成14生产文件21处C01-C10/C12/C14/C16公共工具/nullness整改，C15拒绝项零改动，C07使用两参getIfNull，无default迁移或功能变化。原生产30hunk SHA-256=ca8a68810bbd17316a49936cdcea0a2def2f444035be87ab4743fc0224a17b8c；DeepSeek与K3最终APPROVED。C07独立fresh/fallback/both-null/take一次均有真实单点，C04/C12/C05边界闭合；prod-compile-378实际378生产编译，final-test-compile实际813测试编译。C05不可达组合、整类/全量/服务/真实Redis/HTTP/E2E均NOT_RUN。主仓与R1自动合并无代码冲突，14生产文件IDEA Reformat均为ok，合并后test-compile再次通过；Inspect未执行。",
+      "reviewedAt": "2026-12-08T17:08:19+08:00",
+      "reviewer": "施工：DeepSeek agent-1539/agent-297；独立复审：DeepSeek agent-293/agent-294；K3.1 Pro agent-1631终审APPROVED；主控交付核对",
+      "specChanges": [],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java","status":"checked","reason":"C01/C02集合空归一与判空，不可变复制和size比较保留。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ContextFieldGate.java","status":"checked","reason":"C03直接读取taskId，不新增校验。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java","status":"checked","reason":"C04列表组件空归一+不可变复制。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/CreateTaskDraftStore.java","status":"checked","reason":"C04草案record列表空归一与不可变复制。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tenant/TenantUserDirectory.java","status":"checked","reason":"C04目录record列表空归一与不可变复制。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java","status":"checked","reason":"C04/C06注入列表与C07 createdJobId两参getIfNull，take一次及结算语义不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java","status":"checked","reason":"C05 Objects.equals，requireTask路径不可达组合未扩大容忍。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ToolExecutionEnvelope.java","status":"checked","reason":"C08 Objects.equals且createdBy前置守卫保留。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java","status":"checked","reason":"C09 ObjectUtils.notEqual，taskId前置校验保留。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/DispatchRetryBackoff.java","status":"checked","reason":"C10仅Spring NonNull静态契约，无新增运行时校验。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/CorrectionPrefixes.java","status":"checked","reason":"C12 StringUtils.startsWith，prefix早退与text null语义不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RunSnapshot.java","status":"checked","reason":"C14五组集合/Map判空，present/不可变/源隔离保持。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java","status":"checked","reason":"C14 preflight判空；C15 isKind拒绝项零改动。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RunStore.java","status":"checked","reason":"C16 ledger CollectionUtils.isEmpty早退，非空解析不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有Commons Collections/Lang、JDK Objects与Spring NonNull，无新增依赖。"},
+        "java-api-style": {"status":"checked","reason":"仅批准21处及测试，主仓合并后14生产文件IDEA格式化。"},
+        "logging-exception-safety": {"status":"checked","reason":"异常/NPE/失败出口与日志语义不变，C07真实分支测试防止空洞证据。"},
+        "toc-interaction": {"status":"not-affected","reason":"无用户文案或交互变化。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未改协议、Redis、TTL或并发。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审最终批准，378生产/813测试编译及批准单点齐全，不可达与真实环境NOT_RUN。"}
+      }
     }
   ]
 }

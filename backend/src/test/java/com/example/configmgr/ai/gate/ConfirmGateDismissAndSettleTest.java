@@ -95,6 +95,36 @@ class ConfirmGateDismissAndSettleTest {
 	}
 
 	@Test
+	void guardTableIsDefensivelyCopiedAndNullTableStillSubmits() {
+		java.util.concurrent.atomic.AtomicInteger inspected = new java.util.concurrent.atomic.AtomicInteger();
+		java.util.List<FrontendToolGuard> guards = new java.util.ArrayList<>();
+		guards.add(new FrontendToolGuard() {
+			@Override
+			public boolean supports(String toolName) {
+				return "generative_form".equals(toolName);
+			}
+
+			@Override
+			public Verdict inspectResult(String argumentsJson, String resultJson) {
+				inspected.incrementAndGet();
+				return Verdict.reject("TEST_REJECTED", "not accepted", List.of());
+			}
+		});
+		ConfirmGate copied = new ConfirmGate(this.store, this.registry, new AiProperties(), this.cancellations,
+				this.beacon, guards);
+		guards.clear();
+
+		ConfirmGate.Submission rejected = GateCalls.submit(copied, RUN_ID, CALL_ID, "{}", "http-post", false);
+		assertThat(rejected.outcome()).as("源列表清空后门内仍持有构造时的守卫").isEqualTo(ConfirmGate.Outcome.REJECTED);
+		assertThat(inspected.get()).as("守卫被调用恰好一次").isEqualTo(1);
+
+		ConfirmGate noGuards = new ConfirmGate(this.store, this.registry, new AiProperties(), this.cancellations,
+				this.beacon, null);
+		assertThat(GateCalls.submit(noGuards, RUN_ID, CALL_ID, "{}", "http-post", true).outcome())
+				.as("null 守卫表可正常走完一次回灌").isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+	}
+
+	@Test
 	void dismissAfterLosingToAGuardlessWriterKeepsTheWrittenOutcomeAndEmitsNoFrame() {
 		FrameWire wire = FrameWire.attachTo(this.out);
 		// LateWriterStore 在原子决策写入前模拟"不带 guard 的写者"把条目写成 REJECTED（超时收敛）
