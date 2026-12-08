@@ -35461,6 +35461,87 @@
           "reason": "DeepSeek 与 K3 终审均 APPROVED；归档 diff/stat 哈希逐字节复现；Reformat 增量经逐 hunk/token 核对为纯布局；离线 package EXIT=0；真实 Redis/模型/续跑/HTTP 500/池饱和 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:08d8e4fafa24468a1971cf83b68592d5ca0a2b4287160215574390cace08001a",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 B23 前后端原子交付：归档差异 biz-B23.diff SHA-256 为 9373eff2…8b1e、biz-B23.stat SHA-256 为 aa86e1c9…932f，与任务给定一致；在主仓基于 61f9c3fc 新建交付分支应用后，git diff 复算 SHA-256 仍为 9373eff2…8b1e，6 文件/13 hunks/+118−49，backend-only diff SHA-256 精确为 7417694c3c47afeffb5a8850762b8fc9d13bf0b5b460c719d16ba449d6733cad（与此前批准一致）；git apply --check 与 git diff --check 均干净。生产差异逐处核对：TaskService.selectDefs 在 lockForUpdate/assertTaskNotFinalized 之后、readSettings 之前以 CollectionUtils.isEmpty 拒绝空集并抛 CodedIllegalArgumentException(BAD_REQUEST)，不再走 deleteAllByTaskId；重复编码用 LinkedHashSet 去重保序，差集删除与插入循环共用去重列表；TaskService.setImportMode 删除自建解析与空 HashMap 重建，改用既有 readSettings，不可读时抛 CodedIllegalStateException(TASK_SETTINGS_UNREADABLE) 且原 settingsJson 不变；TaskSseService.publish 改用 ObjectNode，data==null 时 putNull、否则 valueToTree，仍用唯一 AiJsonUtils.OBJECT_MAPPER 序列化一次，本机扇出/跨实例/失败口径不变；ExportWizardView 仅把 DefSelector 改为 :model-value 单向绑定，并在 onUserSelectionChanged 只读/无任务守卫之后、任何本地写入之前对空数组直接 return，保持最后已选且不写 workspace/草稿、不调度保存、不发 API、无新增提示；非空保存链与 B10 修复未变。测试差异仅替换/新增 K3 指定用例，未保留旧空集兼容语义。仅对 TaskService.java、TaskSseService.java 两个后端生产文件执行 IDEA Reformat Code，返回 ok 且与备份逐字节相同（零改动）；前端与测试未格式化。验证：backend 执行离线 IDEA Maven -o -q -s maven-settings.xml -DskipTests test-compile，EXIT=0；frontend 执行 npm run typecheck、npm run lint、npm run build，均 EXIT=0（build ✓ built in 29.44s）。测试未重跑：沿用施工报告的后端 4 个单方法 RED/GREEN 与前端单 it RED→GREEN 及 surefire 证据；既有 TaskSseServiceTest#taskFrameFormatIsUnchanged 为基线红，未写成 PASS。证据边界：真实浏览器、真实 HTTP POST/PUT、真实 SSE/Redis/Cluster/多实例、PostgreSQL、全量测试均 NOT_RUN；build/compile 仅证明可编译可构建。deleteAllByTaskId 死方法、下游显式空集、publish 的 type==null 按指令未扩；RedisTaskEventBus、delete N+1、锁顺序、409、重试、回声与帧终态未改。",
+      "reviewedAt": "2026-12-08T08:35:22+08:00",
+      "reviewer": "施工：DeepSeek；独立复审：DeepSeek 最终 APPROVED；独立复核：K3.1 Pro 终审 APPROVED；交付门禁：主控逐 hunk 复核 + 后端 IDEA Reformat（仅 2 个生产 Java，零改动）+ test-compile + 前端 typecheck/lint/build",
+      "specChanges": [
+        {
+          "change": "TaskService.selectDefs：空选择由删除全部条目并标记已初始化改为拒绝（CodedIllegalArgumentException/BAD_REQUEST），不落任何变更。",
+          "reason": "AGENTS.md 要求区分“尚未初始化的空集”与“用户明确清空的空集”；用户裁决配置项至少选择一项。",
+          "impact": "空集在行锁与终态守卫之后、readSettings 与任何写之前失败；既有 items、settings、currentStep 不变；终态任务仍优先返回 TASK_FINALIZED；非空选择路径不变。"
+        },
+        {
+          "change": "TaskService.selectDefs：重复编码按首次出现顺序去重（LinkedHashSet），差集删除与插入循环共用去重列表。",
+          "reason": "同一请求内重复编码会触发 task_items 唯一索引冲突并返回 500。",
+          "impact": "无重复请求输出逐项不变；已存在编码不重复插入、sortOrder 不改；不 trim、不改写编码，空白/未知编码仍走原校验。"
+        },
+        {
+          "change": "TaskService.setImportMode：设置不可读由 WARN 后空 Map 重建改为复用 readSettings fail-closed（TASK_SETTINGS_UNREADABLE），原 settingsJson 保留。",
+          "reason": "幂等键 aiCreateKey/aiCreateRun 是创建重放的事实源，不得因解析失败被静默丢弃。",
+          "impact": "失败时不进入写入与 save；MERGE/REPLACE 白名单校验与顺序不变；可解析设置只覆盖 importMode 并保留其他键，序列化失败仍抛 TASK_SETTINGS_UNREADABLE。"
+        },
+        {
+          "change": "TaskSseService.publish：data == null 时由 Map.of NPE 后丢帧改为 ObjectNode.putNull，发送 {\"type\":...,\"data\":null} 两字段帧。",
+          "reason": "null data 是合法状态投影；静默丢帧会让前端停在旧状态，且 WARN 把未发送伪装成序列化噪声。",
+          "impact": "非 null 帧内容、本机扇出、跨实例发布与序列化失败口径不变；始终两字段信封，data 为显式 JSON null；type==null 未扩展。"
+        },
+        {
+          "change": "ExportWizardView：DefSelector 由 v-model 改为 :model-value 单向绑定；onUserSelectionChanged 对空数组在只读/无任务守卫后、任何本地写入前直接返回。",
+          "reason": "v-model 会在 handler 前把父状态写成空数组并触发空自动保存，与新后端空集拒绝冲突。",
+          "impact": "用户取消最后一项时保持最后已选，不写本地/workspace/草稿、不调度保存、不发 selectDefs、无新增提示；非空选择的赋值、workspace 同步、草稿与防抖保存顺序不变；B10 导出修复未回退。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskService.java",
+          "status": "checked",
+          "reason": "仅 selectDefs 空集拒绝/去重与 setImportMode fail-closed，删除 HashMap import；IDEA Reformat 零改动，无 Tab；正常 CRUD 与锁顺序未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskSseService.java",
+          "status": "checked",
+          "reason": "仅 publish 的 null data 改为 ObjectNode 显式 null；唯一 mapper、扇出/跨实例/失败口径未变；IDEA Reformat 零改动。"
+        },
+        {
+          "path": "frontend/src/views/ExportWizardView.vue",
+          "status": "checked",
+          "reason": "单向绑定 + 空选守卫 + 注释同步；非空保存链与 B10 修复未变，未格式化。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未新增/升级依赖；ObjectNode/valueToTree 来自既有 Jackson 与唯一 AiJsonUtils.OBJECT_MAPPER。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "两个后端生产文件经 IDEA Reformat 返回 ok（零改动），无 Tab、4 空格缩进；集合去重复用 JDK LinkedHashSet，判空复用 CollectionUtils。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "空集/坏 settings 显式抛出既有业务码，不落入静默重建；SSE 序列化失败仍 WARN 并丢帧；未新增原始异常外发。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "取消最后一项保持最后已选且无新增提示；非空选择交互与保存顺序不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "SSE 帧名/字段与发布路径、任务状态机、task→job/task→child 锁顺序、409 与重试/回声未变；RedisTaskEventBus 与 delete N+1 冻结未动。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改流式分帧/编码或 JSON 字段名；仅 null data 的显式表达。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 与 K3 终审均 APPROVED；归档 diff/stat 与 backend-only SHA 逐字节复现；后端 test-compile 与前端 typecheck/lint/build EXIT=0；测试未重跑，基线红测试未写成 PASS，真实环境 NOT_RUN。"
+        }
+      }
     }
   ]
 }

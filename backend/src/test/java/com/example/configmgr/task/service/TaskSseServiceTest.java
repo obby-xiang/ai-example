@@ -184,6 +184,22 @@ class TaskSseServiceTest {
     }
 
     @Test
+    void nullDataPublishesExplicitJsonNull() throws Exception {
+        TaskSseService service = new TaskSseService(propertiesWithWriteTimeout(2_000L));
+        RecordingEmitter healthy = new RecordingEmitter();
+        subscribersOf(service, TASK_ID).add(healthy);
+
+        service.publish(TASK_ID, "JOB_PROGRESS", null);
+
+        assertThat(healthy.awaitPayloads(1, 5L)).isTrue();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> parsed = MAPPER.readValue(healthy.payloads().getFirst(), Map.class);
+        assertThat(parsed).as("null data 仍使用 type/data 两字段信封")
+                .containsEntry("type", "JOB_PROGRESS").containsKey("data");
+        assertThat(parsed.get("data")).as("显式 JSON null，不是缺字段或空对象").isNull();
+    }
+
+    @Test
     void failedFrameHonorsDebugSwitchAndStillRemovesEmitter() throws Exception {
         Logger logger = (Logger) LoggerFactory.getLogger(TaskSseService.class);
         Level previous = logger.getLevel();

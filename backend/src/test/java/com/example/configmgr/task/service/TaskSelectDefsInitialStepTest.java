@@ -1,12 +1,14 @@
 package com.example.configmgr.task.service;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.repo.JobRepository;
 import com.example.configmgr.task.entity.Task;
+import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.repo.TaskRepository;
 import org.junit.jupiter.api.Test;
@@ -100,37 +102,72 @@ class TaskSelectDefsInitialStepTest {
     }
 
     @Test
-    void emptySelectionAlsoMarksSelectionInitialized() throws Exception {
-        Task task = this.taskService.create(Task.TaskType.EXPORT, "AI导出-显式清空");
+    void emptySelectionIsRejectedAndPreservesExistingSelection() throws Exception {
+        Task task = this.taskService.create(Task.TaskType.EXPORT, "AI导出-空选择拒绝");
+        this.taskService.selectDefs(task.getId(), List.of("SYS_PARAM"));
+        Task before = this.taskService.findById(task.getId());
+        Map<String, Object> settingsBefore = settingsOf(task.getId());
 
-        Task updated = this.taskService.selectDefs(task.getId(), List.of());
+        assertThatThrownBy(() -> this.taskService.selectDefs(task.getId(), List.of()))
+                .isInstanceOfSatisfying(CodedIllegalArgumentException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo(ErrorCodes.BAD_REQUEST));
 
-        assertThat(updated.getItems()).isEmpty();
-        assertThat(settingsOf(task.getId())).containsEntry("selectionInitialized", true);
+        Task after = this.taskService.findById(task.getId());
+        assertThat(after.getItems()).extracting(TaskItem::getDefCode).containsExactly("SYS_PARAM");
+        assertThat(after.getCurrentStep()).isEqualTo(before.getCurrentStep());
+        assertThat(settingsOf(task.getId())).isEqualTo(settingsBefore);
     }
 
-    /**
-     * 用户明确清空<b>已有选择</b>：返回对象与落库的 {@code task_items} 必须都为空，且
-     * {@code selectionInitialized=true}（"已初始化空集"与"尚未初始化"是两种状态）。
-     *
-     * <p>与 {@link #emptySelectionAlsoMarksSelectionInitialized()} 的区别是本用例先建出非空选择，
-     * 因此真正走到"删除既有条目"的分支 —— 新建任务直接清空时删除无事可做，覆盖不到该路径。
-     */
     @Test
-    void clearingExistingSelectionEmptiesPersistedItemsAndMarksInitialized() throws Exception {
-        Task task = this.taskService.create(Task.TaskType.EXPORT, "AI导出-清空已有选择");
-        this.taskService.selectDefs(task.getId(), List.of("SYS_PARAM", "ROLE_DICT"));
-        assertThat(this.taskItemRepository.findByTaskIdOrderBySortOrder(task.getId()))
-                .as("前置：先落两条选择")
-                .hasSize(2);
+    void duplicateCodesAreDedupedKeepingFirstOccurrenceOrder() {
+        Task task = this.taskService.create(Task.TaskType.EXPORT, "AI导出-重复编码去重");
 
-        Task updated = this.taskService.selectDefs(task.getId(), List.of());
+        Task updated = this.taskService.selectDefs(task.getId(),
+                List.of("SYS_PARAM", "ROLE_DICT", "SYS_PARAM", "ROLE_DICT"));
 
-        assertThat(updated.getItems()).as("响应里的 items 必须为空").isEmpty();
+        assertThat(updated.getItems()).extracting(TaskItem::getDefCode)
+                .containsExactly("SYS_PARAM", "ROLE_DICT");
+        assertThat(updated.getItems()).extracting(TaskItem::getSortOrder).containsExactly(0, 1);
         assertThat(this.taskItemRepository.findByTaskIdOrderBySortOrder(task.getId()))
-                .as("task_items 实际行必须为空（不是只在响应对象上清）")
-                .isEmpty();
-        assertThat(settingsOf(task.getId())).containsEntry("selectionInitialized", true);
+                .extracting(TaskItem::getDefCode)
+                .containsExactly("SYS_PARAM", "ROLE_DICT");
+    }
+
+    @Test
+    void unreadableSettingsFailClosedAndPreserveRawJson() {
+        Task task = this.taskService.create(Task.TaskType.EXPORT, "AI导出-导入模式设置不可读");
+        Task stored = this.taskRepository.findById(task.getId()).orElseThrow();
+        stored.setSettingsJson("{not-json");
+        this.taskRepository.save(stored);
+
+        assertThatThrownBy(() -> this.taskService.setImportMode(task.getId(), "MERGE"))
+                .isInstanceOfSatisfying(CodedIllegalStateException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo(ErrorCodes.TASK_SETTINGS_UNREADABLE));
+
+        Task reloaded = this.taskService.findByIdRaw(task.getId()).orElseThrow();
+        assertThat(reloaded.getSettingsJson()).isEqualTo("{not-json");
+    }
+
+    @Test
+    void validModesUpdateOnlyImportModeAndPreserveMarkers() throws Exception {
+        Task task = this.taskService.create(Task.TaskType.EXPORT, "AI导出-导入模式合并");
+        Task stored = this.taskRepository.findById(task.getId()).orElseThrow();
+        stored.setSettingsJson("{\"aiCreateKey\":\"key-1\",\"aiCreateRun\":\"run-1\"}");
+        this.taskRepository.save(stored);
+
+        this.taskService.setImportMode(task.getId(), "REPLACE");
+
+        Map<String, Object> settings = settingsOf(task.getId());
+        assertThat(settings)
+                .containsEntry("aiCreateKey", "key-1")
+                .containsEntry("aiCreateRun", "run-1")
+                .containsEntry("importMode", "REPLACE");
+
+        this.taskService.setImportMode(task.getId(), "MERGE");
+        assertThat(settingsOf(task.getId()))
+                .containsEntry("importMode", "MERGE")
+                .containsEntry("aiCreateKey", "key-1")
+                .containsEntry("aiCreateRun", "run-1");
     }
 
     /**

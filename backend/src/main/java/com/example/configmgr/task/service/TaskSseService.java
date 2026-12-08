@@ -5,6 +5,7 @@ import com.example.configmgr.common.sse.SseWriteBudget;
 import com.example.configmgr.common.sse.SseWriteResource;
 import com.example.configmgr.config.AppProperties;
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -292,7 +293,14 @@ public class TaskSseService {
     public void publish(Long taskId, String type, Object data) {
         final String json;
         try {
-            json = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(Map.of("type", type, "data", data));
+            ObjectNode frame = AiJsonUtils.OBJECT_MAPPER.createObjectNode();
+            frame.put("type", type);
+            if (data == null) {
+                frame.putNull("data");
+            } else {
+                frame.set("data", AiJsonUtils.OBJECT_MAPPER.valueToTree(data));
+            }
+            json = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(frame);
         } catch (Exception e) {
             log.warn("SSE frame serialization failed, frame not sent taskId={} type={}",
                     taskId, type, e);
