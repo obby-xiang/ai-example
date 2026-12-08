@@ -254,48 +254,111 @@ public class JobService {
         try {
             asyncJobExecutor.execute(savedJob);
         } catch (RuntimeException e) {
-            heartbeatRegistry.endRunner(savedJob.getId());
-            heartbeatRegistry.clear(savedJob.getId());
-            cancellationRegistry.unregister(savedJob.getId());
-            log.error("Failed to start async job execution, converged to FAILED jobId={}", savedJob.getId(), e);
-            markRunnerStartFailed(savedJob);
+            log.error("Failed to start async job execution jobId={}", savedJob.getId(), e);
+            try {
+                heartbeatRegistry.endRunner(savedJob.getId());
+            } catch (RuntimeException cleanup) {
+                if (cleanup != e) {
+                    e.addSuppressed(cleanup);
+                }
+                log.error("Runner-start cleanup failed: endRunner jobId={}", savedJob.getId(), cleanup);
+            }
+            try {
+                heartbeatRegistry.clear(savedJob.getId());
+            } catch (RuntimeException cleanup) {
+                if (cleanup != e) {
+                    e.addSuppressed(cleanup);
+                }
+                log.error("Runner-start cleanup failed: clear heartbeat jobId={}", savedJob.getId(), cleanup);
+            }
+            try {
+                cancellationRegistry.unregister(savedJob.getId());
+            } catch (RuntimeException cleanup) {
+                if (cleanup != e) {
+                    e.addSuppressed(cleanup);
+                }
+                log.error("Runner-start cleanup failed: unregister cancellation jobId={}", savedJob.getId(), cleanup);
+            }
+            if (markRunnerStartFailed(savedJob, e)) {
+                Job persisted = null;
+                try {
+                    persisted = jobRepository.findById(savedJob.getId()).orElse(null);
+                } catch (RuntimeException reRead) {
+                    if (reRead != e) {
+                        e.addSuppressed(reRead);
+                    }
+                    log.error("Runner-start failure state re-read failed jobId={}", savedJob.getId(), reRead);
+                }
+                if (persisted != null) {
+                    savedJob.setStatus(persisted.getStatus());
+                    savedJob.setFinishedAt(persisted.getFinishedAt());
+                    savedJob.setErrorCount(persisted.getErrorCount());
+                    if (persisted.getStatus() == Job.JobStatus.PENDING) {
+                        log.warn("Runner-start failure convergence left job PENDING, job watchdog will converge jobId={}",
+                                savedJob.getId());
+                    }
+                }
+            }
+            if (e.getSuppressed().length > 0) {
+                log.error("Runner-start failure convergence had secondary failures jobId={}", savedJob.getId(), e);
+            }
         }
     }
 
     /**
      * 异步启动失败（如线程池拒绝，作业已提交）的终态收敛：沿用 JobTerminalWriter 的
      * REQUIRES_NEW + 条件 finish（取消/其它终态先到者胜），并落一条作业级 issue 让失败可见。
+     *
+     * <p>二级失败不阻断后续收敛：每一步独立 catch，异常挂到原始启动失败的 suppressed 链并记录；
+     * 终态写失败后由调用方重读真实行，只同步持久化状态，只有确认 PENDING 才交既有看门狗。
+     *
+     * @return 预读成功且确认作业已删除或已终态时返回 false；预读失败仍返回 true 并尝试补偿
      */
-    private void markRunnerStartFailed(Job job) {
-        Job current = jobRepository.findById(job.getId()).orElse(null);
-        if (current == null || !IN_FLIGHT.contains(current.getStatus())) {
+    private boolean markRunnerStartFailed(Job job, RuntimeException failure) {
+        Long jobId = job.getId();
+        boolean preReadFailed = false;
+        Job current = null;
+        try {
+            current = jobRepository.findById(jobId).orElse(null);
+        } catch (RuntimeException e) {
+            preReadFailed = true;
+            if (e != failure) {
+                failure.addSuppressed(e);
+            }
+            log.error("Runner-start failure pre-read failed jobId={}", jobId, e);
+        }
+        if (!preReadFailed && (current == null || !IN_FLIGHT.contains(current.getStatus()))) {
             log.info("Job left in-flight state, runner-start failure convergence skipped jobId={} state={}",
-                    job.getId(), current == null ? "DELETED" : current.getStatus());
-            return;
+                    jobId, current == null ? "DELETED" : current.getStatus());
+            return false;
         }
         try {
             ValidationIssue issue = new ValidationIssue();
-            issue.setJobId(job.getId());
+            issue.setJobId(jobId);
             issue.setDefCode("-");
             issue.setSeverity(ValidationIssue.Severity.ERROR);
-            issue.setMessage("作业异步启动失败（如线程池拒绝），作业未执行，已收敛为 FAILED");
+            issue.setMessage("作业异步启动失败（如线程池拒绝），作业未执行，处理结果以作业当前状态为准");
             // afterCommit 里不能复用已完成的旧事务；issue 必须显式 REQUIRES_NEW 才真正落库。
             TransactionTemplate issueTx = new TransactionTemplate(transactionManager);
             issueTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
             issueTx.executeWithoutResult(status -> issueRepository.save(issue));
         } catch (Exception e) {
-            log.error("Runner-start failure issue write failed jobId={}", job.getId(), e);
+            if (e != failure) {
+                failure.addSuppressed(e);
+            }
+            log.error("Runner-start failure issue write failed jobId={}", jobId, e);
         }
-        terminalWriter.completeNow(job, Job.JobStatus.FAILED, 1, 0, 0, 0,
-                Map.of("jobId", job.getId(), "jobType", job.getJobType(),
-                        "status", Job.JobStatus.FAILED, "errors", 1));
-        // afterCommit 已把库里的 job 收敛；把返回值对象同步成最终态，避免 201 响应仍显示 PENDING。
-        Job persisted = jobRepository.findById(job.getId()).orElse(null);
-        if (persisted != null) {
-            job.setStatus(persisted.getStatus());
-            job.setFinishedAt(persisted.getFinishedAt());
-            job.setErrorCount(persisted.getErrorCount());
+        try {
+            terminalWriter.completeNow(job, Job.JobStatus.FAILED, 1, 0, 0, 0,
+                    Map.of("jobId", jobId, "jobType", job.getJobType(),
+                            "status", Job.JobStatus.FAILED, "errors", 1));
+        } catch (RuntimeException e) {
+            if (e != failure) {
+                failure.addSuppressed(e);
+            }
+            log.error("Runner-start failure terminal write unconfirmed jobId={}", jobId, e);
         }
+        return true;
     }
 
     public Job findById(Long jobId) {

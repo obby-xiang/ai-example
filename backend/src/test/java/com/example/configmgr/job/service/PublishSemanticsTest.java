@@ -1,9 +1,13 @@
 package com.example.configmgr.job.service;
 
+import com.example.configmgr.config.AppProperties;
 import com.example.configmgr.data.entity.ConfigDataRow;
 import com.example.configmgr.data.entity.ConfigStagingRow;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
+import com.example.configmgr.data.service.ConfigDataService;
+import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.definition.service.DependencyResolver;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.entity.ValidationIssue;
 import com.example.configmgr.job.repo.JobRepository;
@@ -12,15 +16,28 @@ import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.repo.TaskRepository;
+import com.example.configmgr.task.service.TaskService;
+import com.example.configmgr.task.service.TaskSseService;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * S4.3 §1 发布模块行为对照用例（Q14：行级 upsert + 范围差集删除 + 单事务）。
@@ -147,6 +164,44 @@ class PublishSemanticsTest {
         assertThat(stagingRowRepository.findByTaskIdAndDefCode(task.getId(), DEF))
                 .as("回滚后暂存行仍为 STAGED（PUBLISHED 写入未提交）")
                 .allMatch(sr -> "STAGED".equals(sr.getStatus()));
+    }
+
+    // ── 用例 5：失败补记的 total 使用 task count，不水合暂存行实体 ──
+
+    @Test
+    void failureBookkeepingUsesTaskCountWithoutLoadingStagingRows() {
+        ConfigStagingRowRepository staging = mock(ConfigStagingRowRepository.class);
+        TransactionTemplate transactionTemplate = mock(TransactionTemplate.class);
+        JobTerminalWriter terminalWriter = mock(JobTerminalWriter.class);
+        ValidationIssueRepository issues = mock(ValidationIssueRepository.class);
+        TaskService taskService = mock(TaskService.class);
+        JobProgressService progress = mock(JobProgressService.class);
+        TaskItemRepository taskItems = mock(TaskItemRepository.class);
+        PublishJobRunner runner = new PublishJobRunner(mock(DefinitionService.class), mock(DependencyResolver.class),
+                mock(ConfigDataRowRepository.class), staging, taskItems, mock(TaskRepository.class), issues,
+                mock(TaskSseService.class), mock(AppProperties.class), mock(JobCancellationRegistry.class),
+                taskService, mock(ConfigDataService.class), transactionTemplate, progress, terminalWriter,
+                mock(JobHeartbeatRegistry.class));
+        TaskItem item = new TaskItem();
+        item.setTaskId(41L);
+        item.setDefCode(DEF);
+        when(taskItems.findByTaskIdOrderBySortOrder(41L)).thenReturn(List.of(item));
+        when(transactionTemplate.execute(any())).thenThrow(new RuntimeException("publish aborted"));
+        when(staging.countByTaskId(41L)).thenReturn(7L);
+        Job job = new Job();
+        job.setId(31L);
+        job.setTaskId(41L);
+        job.setJobType(Job.JobType.PUBLISH);
+
+        runner.run(job);
+
+        verify(staging, never()).findByTaskId(anyLong());
+        ArgumentCaptor<Integer> total = ArgumentCaptor.forClass(Integer.class);
+        verify(terminalWriter).complete(eq(job), eq(Job.JobStatus.FAILED), eq(1), eq(0), eq(0),
+                total.capture(), anyMap());
+        assertThat(total.getValue()).as("total 取 task count").isEqualTo(7);
+        verify(issues).save(any(ValidationIssue.class));
+        verify(taskService, never()).updateItemStatus(anyLong(), anyString(), anyString());
     }
 
     // ───────────────────────── helpers ─────────────────────────

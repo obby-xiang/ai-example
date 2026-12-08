@@ -34644,6 +34644,92 @@
           "reason": "DeepSeek 与 K3 终审均 APPROVED；批准差异逐字节应用，格式化后暂存 7 文件/+196−28（差值纯格式）；新测试 blob 一致；package EXIT=0；六个单方法证据与 FROZEN/NOT_RUN 边界保留。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:3b242926fcbcfc112f72c0e3a4113d229bf27ff63c400d60e29e9056e942058e",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核业务 B18 的 5 个生产文件（4 个测试文件按 v3 规则排除出指纹，含 2 个新增并已实际 git add）：① PrecheckJobRunner.run 把 dependencyResolver.sort、分母计算与 progressService.markRunning 移入既有 try/catch，依赖环等异常由同一 catch 记录 totalErrors 并 complete(FAILED)，不再悬置 PENDING；正常 sort→denominator→markRunning→processItems 顺序、0 条目 FAILED、回滚补写、指纹摘要未改。② JobController.createJob 在 valueOf 前守卫 body==null 或 jobType==null，返回既有 IllegalArgumentException→400，正常 EXPORT/非 EXPORT 201 与 input/taskId 校验不变。③ JobService.executeJob 对 endRunner、clear、unregister、预读、issue、completeNow、末次重读逐步独立 catch，二级异常挂到原始启动异常的 suppressed 链并记录，单步失败不阻断后续；markRunnerStartFailed 返回 boolean，预读成功且已删除/已终态返回 false，预读失败仍补偿；issue 文案改为中性“作业异步启动失败（如线程池拒绝），作业未执行，处理结果以作业当前状态为准”，不再提前声称 FAILED；completeNow 失败记录终态未确认，末次重读只同步真实 status/finishedAt/errorCount，只有真实 PENDING 才 warn 交看门狗。④ PublishJobRunner.recordFailure 用 (int) stagingRowRepository.countByTaskId 替换 findByTaskId().size()，并新增派生 count；errors=1、issue、FAILED、item/task 补偿与 total 数值口径不变。⑤ #4 assertNoRunnerInFlight 与 JobRepository、StaleJobRecoveryRunner 零改动，维持 FROZEN，性能缺口（全历史水合+N 次 Redis GET）未关闭。锁顺序/task→job 事务/afterCommit 登记/正常创建取消/恢复活 runner 跳过均未改。格式：IDEA Reformat 仅 5 个生产文件，仅 JobService 三处单行 if 体被展开为显式块（git diff -w 仅剩该布局变化），5 文件去空白 token 流与格式化前逐一相同、无 Tab、git diff --check 干净；最终暂存 9 文件/+463−26（批准 +457−26，差值即三处展开的 +6 行），两个新测试 blob 0a209a96/c183e645 与归档 new file 段一致。最终 -DskipTests package（不 clean、不跑测试）EXIT=0。证据边界：4 个最终 GREEN 有持久 XML 1/0/0（dependencySortFailureIsConvergedByRunCatch、createJobRejectsNullBodyAndNullJobTypeWithBadRequest、completeNowFailureRemainsObservableAndDoesNotInventTerminalState、failureBookkeepingUsesTaskCountWithoutLoadingStagingRows），其余 RED/中间 GREEN 仅施工记录；清理/issue/重读失败、denominator/markRunning 失败、Publish defCode!=null 分支为静态 NOT_RUN；SYS_PARAM 既有失败、真实 H2/PG/Redis/Cluster/HTTP/多实例与全量测试 NOT_RUN。",
+      "reviewedAt": "2026-12-08T07:59:52+08:00",
+      "reviewer": "施工：K3.1 Pro（worktree std-biz-b18）；独立复审：DeepSeek 返修后最终 APPROVED；独立复核：K3.1 Pro 最终 APPROVED（报告计数/证据说明已修正）；交付门禁：主控逐 hunk 复核 + IDEA Reformat + 实际 package",
+      "specChanges": [
+        {
+          "change": "PrecheckJobRunner.run 将依赖排序、分母计算与 markRunning 移入既有 try/catch，异常时记录并收敛为 FAILED，不再让作业停在 PENDING。",
+          "reason": "依赖环是确定性数据错误，不能悬置到看门狗；与既有 ImportJobRunner 的收敛方式一致。",
+          "impact": "正常预检顺序 sort→denominator→markRunning→processItems 不变；0 条目 FAILED、回滚补写、进度/警告/指纹摘要与定向 UPDATE 未改；sort 失败时不再调用 markRunning。"
+        },
+        {
+          "change": "JobController.createJob 在 Job.JobType.valueOf 前拒绝 null body 与 null jobType，返回既有 IllegalArgumentException→HTTP 400。",
+          "reason": "请求形状错误不应被读成服务端 500。",
+          "impact": "正常 EXPORT（input 校验、taskId 匹配、201、launch）与非 EXPORT（createAndStart、201）不变；未新增错误码或文案规格，响应信封与其他状态码未改。"
+        },
+        {
+          "change": "JobService.executeJob 与 markRunnerStartFailed 的二级异常改为独立保护并挂 suppressed；markRunnerStartFailed 返回 boolean；issue 文案改为中性；completeNow 失败后由末次重读同步真实状态，只有真实 PENDING 才交看门狗。",
+          "reason": "二级失败不能阻断后续清理/补偿，也不能把未知结局伪报为 FAILED 或 PENDING；issue 不得在终态写之前声称已收敛。",
+          "impact": "正常异步提交与创建成功路径、task→job 锁顺序、afterCommit 登记、issue 的 REQUIRES_NEW 与落库时机不变；预读成功且已删除/已终态仍跳过补偿；未新增状态机或事务边界。"
+        },
+        {
+          "change": "PublishJobRunner.recordFailure 的 total 由 findByTaskId().size() 改为 ConfigStagingRowRepository.countByTaskId 派生计数。",
+          "reason": "只为取计数不应水合全部暂存行实体。",
+          "impact": "FAILED、errors=1、作业级 issue、compensateItemFailure/updateItemStatus 与 total 数值不变；仅新增一个只读派生查询，其他 repository 与调用路径未改。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/data/repo/ConfigStagingRowRepository.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅新增 countByTaskId 派生查询；既有 countByTaskIdAndDefCode、delete 与查询未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/controller/JobController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 null body/jobType 守卫位于 valueOf 之前；正常 EXPORT/非 EXPORT 创建与其他端点未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核清理/预读/issue/completeNow/重读的独立 catch 与 suppressed 链、boolean 返回值、中性 issue 文案与真实状态同步；锁顺序/事务/afterCommit/状态机未改；Reformat 仅展开三处单行 if 体。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/PrecheckJobRunner.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 sort/分母/markRunning 移入 try；正常顺序、0 条目、回滚与指纹逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/PublishJobRunner.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅 total 取值改为 countByTaskId；errors/issue/FAILED/补偿与 doPublish/processItem 未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用 Spring Data JPA 派生 count 查询与既有异常/日志/事务能力，未新增依赖或自写工具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "markRunnerStartFailed 改为返回 boolean 并同步 Javadoc；无新增死代码；5 个生产文件 IDEA Reformat 后无 Tab，去空白 token 流与格式化前一致。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "二级异常记录 error 并挂 suppressed，末尾汇总日志保留因果链；completeNow 失败不伪报终态，只有真实 PENDING 才交看门狗；未新增吞异常或静默降级。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "JobController 的 null/非法 jobType 从 500 收敛为既有 400 映射，正常 201 与响应信封不变；未改前端文案或字段。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "endRunner/clear/unregister 清理与看门狗交接仅在真实 PENDING 时发生，锁顺序/task→job 事务/afterCommit/终态吸收与恢复活 runner 跳过未改；未新增 Redis 键或状态机。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 与 K3 最终均 APPROVED；批准差异逐字节应用，格式化后暂存 9 文件/+463−26（差值纯格式）；两个新测试 blob 一致；package EXIT=0；4 个持久 XML 与其余 NOT_RUN 边界保留。"
+        }
+      }
     }
   ]
 }
