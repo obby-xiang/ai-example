@@ -1052,8 +1052,8 @@
     "message": "Message",
     "definition": "Definition",
     "statusLabel": "Status",
-    "processed": "Processed",
-    "totalRows": "Total rows",
+    "processed": "Scanned",
+    "totalRows": "Scan total",
     "failedRows": "Failed",
     "processing": "Processing: {code}",
     "noDetail": "No details",
@@ -1071,8 +1071,7 @@
       "WARNING": "Warning",
       "INFO": "Info"
     },
-    "progressUnknown": "Processing · {processed} rows processed (total pending)",
-    "channelPolling": "Progress polling"
+    "progressUnknown": "Processing · {processed} rows scanned (total pending)"
   },
   "api": {
     "error": {
@@ -1277,11 +1276,6 @@
         "retry": "Retry loading",
         "files": "Export file list: {reason}",
         "jobs": "Job list: {reason}"
-      },
-      "staleResults": {
-        "text": "The results below are from export run {batch} (old results, {count} file(s)); they are replaced only after run {jobBatch} (job #{jobId}, {status}) finishes and its files are loaded. Until then, downloads / saves use this old batch.",
-        "unknownStatus": "unknown",
-        "tabSuffix": " · run {batch} (old results)"
       },
       "msg": {
         "defsLoadFailed": "Definitions could not be loaded. Your current selections and conditions are preserved; please retry.",

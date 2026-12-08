@@ -10,8 +10,6 @@
  * - hidden 停表、visible 错峰补刷；撞在途守卫由 dirty flag 收尾补发，不丢弃；
  * - 同 job 不并发重复取数（in-flight 守卫）；终态快照落地即自制 dispose（`onFinal` 一次）；
  * - dispose 幂等：停表、abort 在途请求、`onDisposed` 一次。
- *
- * `onChannel` 保留为“当前为轮询模式”的提示（启动时一次）；不再有 realtime 态。
  */
 
 import { jobsApi } from '@/api/jobs'
@@ -23,9 +21,6 @@ import { toTaskIdText } from '@/utils/task-id'
 /** 任务快照轮询间隔（3s）。 */
 export const JOB_FALLBACK_POLL_MS = 3000
 
-/** 任务进度通道状态：当前实现只有轮询。 */
-export type JobChannelState = 'polling'
-
 export interface JobWatchOptions {
   taskId: number | string
   jobId: number | string
@@ -33,8 +28,6 @@ export interface JobWatchOptions {
   onSnapshot?: (job: Job) => void
   /** 作业进入终态（快照为准） */
   onFinal?: (job: Job) => void | Promise<void>
-  /** 通道状态（当前实现固定为 polling；启动时通知一次） */
-  onChannel?: (state: JobChannelState) => void
   /** 轮询间隔（缺省 JOB_FALLBACK_POLL_MS = 3s） */
   pollIntervalMs?: number
   /** 快照失败时的回调（网络抖动不该打断跟踪） */
@@ -66,7 +59,6 @@ export function watchJob(options: JobWatchOptions): () => void {
     run: () => syncSnapshot()
   })
   poller.start()
-  options.onChannel?.('polling')
 
   /**
    * 在途那一发的 promise：撞在途守卫时**把在途这一发交回** controller，

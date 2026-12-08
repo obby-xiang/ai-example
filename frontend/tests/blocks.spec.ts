@@ -344,7 +344,7 @@ describe('S6 批1：回执独立块退役（groupParts 不再派生第二块）+
     }
   })
 
-  it('export filter 拒绝卡保持 rejected（不得合并为 cancelled）', () => {
+  it('export filter 拒绝卡：key 保持 rejected，标签按取消呈现（不并入 cancelled 语义）', () => {
     const part = makeTool({
       name: 'start_export',
       kind2: 'CONFIRM',
@@ -355,7 +355,7 @@ describe('S6 批1：回执独立块退役（groupParts 不再派生第二块）+
 
     expect(part.submittedValues).toBeUndefined()
     expect(readOnlyStateOf(part)).toBe('rejected')
-    expect(cardStatusOf(part)).toMatchObject({ key: 'rejected', label: '提交未通过', tone: 'danger' })
+    expect(cardStatusOf(part)).toMatchObject({ key: 'rejected', label: '已取消', tone: 'neutral' })
   })
 
   it('export filter 取消卡保持 cancelled（与拒绝区分）', () => {

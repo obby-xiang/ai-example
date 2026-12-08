@@ -5915,6 +5915,8 @@ export const useAiStore = defineStore('ai', {
                 // 读取侧收口存量镜像残留的 requiresAction=true，须在 writeMirror 回写之前完成 ——
                 // 否则刷新复活挂起语义。在途轮保留原样（它还没收尾，挂起语义可能是真的）。
                 const sanitized = mirrorInFlight ? false : canSanitizeMirrorResidues(this.messages)
+                // 只读 GF 卡从本机草稿回填展示值（过期/停止后草稿仍在；不写 submittedValues）。
+                this.hydrateReadOnlyFormDrafts(this.messages)
                 // 镜像里的投影一律按段重算（历史双写期的镜像可能仍留着旧口径的投影）
                 this.messages.forEach((message) => deriveProjections(message))
                 mirrorMessages = this.messages
@@ -6072,6 +6074,8 @@ export const useAiStore = defineStore('ai', {
                     || this.shouldPreserveTranscriptRound(pageEntries, mirrorMessages),
                     preloaded.error !== null)
                 this.carryMirrorOutcomeMarkers(this.messages, mirrorMessages)
+                // history-only（无镜像）恢复同样复用同一回填入口（只处理 expired 只读卡）。
+                this.hydrateReadOnlyFormDrafts(this.messages)
                 this.applyHistoryCompactionEvents(history.events)
             }
             await this.restoreSnapshotGuarded(preloaded, commitHistory, historyGuard)
@@ -10520,6 +10524,37 @@ export const useAiStore = defineStore('ai', {
                 if (!isStillLive()) {
                     return
                 }
+                const expiry = error instanceof ApiError
+                    ? (error.code === ErrorCode.SESSION_EXPIRED ? 'expired'
+                        : error.code === ErrorCode.SESSION_PURGED ? 'purged' : null)
+                    : null
+                if (expiry !== null) {
+                    // 410：服务端已判定会话过期/销毁，决策不可能送达 —— 落过期态并收口为只读卡，
+                    // 不回退成待决（否则再点仍是同一失败），也不自动重试。
+                    this.sessionExpiryState = expiry
+                    this.noteSessionExpiredOnce()
+                    this.clearGateSubmission(toolCallId)
+                    this.clearGateAck(toolCallId)
+                    if (host) {
+                        this.upsertToolPart(host, {
+                            toolCallId,
+                            name,
+                            kind2: kind,
+                            status: 'expired',
+                            decision: undefined,
+                            decidedAt: undefined,
+                            submittedValues: undefined,
+                            // 过期卡不得展示上一次失败的原因/结果。
+                            reason: null,
+                            userTextCode: null,
+                            result: null,
+                            requiresAction: false
+                        })
+                        deriveProjections(host)
+                    }
+                    this.clearSuspendedIfNoOtherConfirms(toolCallId)
+                    return
+                }
                 if (error instanceof ApiError && error.code === ErrorCode.DUPLICATE_TOOL_CALL_ID) {
                     // R-166 口径③：409 只说"这条已有决策"，**不说是哪一个** —— 旧口径一律硬写
                     // `approved`+`running`，于是"其实已被拒/已超时"也会被显示成「已批准」（诚实性缺陷）。
@@ -10630,6 +10665,8 @@ export const useAiStore = defineStore('ai', {
              * 可重复提交，只能保持「已提交、结果待确认」并由后续刷新/结局帧收敛。
              */
             uncertain?: boolean
+            /** 410 会话已过期/销毁：回灌未被受理，调用方不得回退成可重复提交。 */
+            expired?: boolean
             /** 成功受理的回包体（选择卡据此只读同步后端已写入的权威任务）。 */
             ack?: FrontendToolResultAck
         }> {
@@ -10705,6 +10742,16 @@ export const useAiStore = defineStore('ai', {
                 // 换身份/换轮之后的旧回灌包 —— 整段作废（不写通知、不改新身份的卡/挂起态）。
                 if (!isStillLive()) {
                     return {ok: false}
+                }
+                const expiry = error instanceof ApiError
+                    ? (error.code === ErrorCode.SESSION_EXPIRED ? 'expired'
+                        : error.code === ErrorCode.SESSION_PURGED ? 'purged' : null)
+                    : null
+                if (expiry !== null) {
+                    // 410：会话已过期/销毁 —— 回灌不可能被受理；提示过期，由调用方保留输入、停止重试。
+                    this.sessionExpiryState = expiry
+                    this.noteSessionExpiredOnce()
+                    return {ok: false, expired: true}
                 }
                 if (error instanceof ApiError && error.code === ErrorCode.DUPLICATE_TOOL_CALL_ID) {
                     // T2a-D#4：409 DUPLICATE 是中性终态（不报错）：按响应体携带的条目 status
@@ -11715,11 +11762,93 @@ export const useAiStore = defineStore('ai', {
                         : translate('ai.notice.formRejected', {reason: outcome.rejected})
                 return
             }
+            if (outcome.expired) {
+                // 会话已过期：回灌未被受理 —— 卡落只读过期态（复用只读卡展示），值/草稿保留，
+                // 不再回到可填态，也不叠加"提交失败"文案；入口提交守卫保留作双保险。
+                this.expireGenerativeFormCard(form.toolCallId, {...values})
+                return
+            }
             form.status = 'filling'
             // 泛化文案并入后端具体原因，表单卡内可见真实失败点
             form.error = outcome.message
                 ? translate('ai.notice.formSubmitFailed', {message: outcome.message})
                 : translate('ai.notice.formSubmitFailedPlain')
+        },
+
+        /**
+         * 刷新恢复：**expired** 只读 GF 卡从本机草稿回填**展示用**值（不写 submittedValues、不复活表单；
+         * cancelled/failed 等其它终态卡不改动）。
+         */
+        hydrateReadOnlyFormDrafts(messages: ChatMessage[]): void {
+            for (const message of messages) {
+                for (const part of message.parts) {
+                    if (part.kind !== 'tool' || part.name !== GENERATIVE_FORM_TOOL
+                        || part.status !== 'expired' || part.requiresAction) {
+                        continue
+                    }
+                    if (part.submittedValues !== undefined && part.submittedValues !== null) {
+                        continue
+                    }
+                    const draft = loadFormDraft(part.toolCallId)
+                    if (draft !== null && Object.keys(draft).length > 0) {
+                        this.unsubmittedFormValues[part.toolCallId] = draft
+                    }
+                }
+            }
+        },
+
+        /**
+         * 会话已过期/销毁时把一张 GF 卡收口为**只读过期态**（草稿保留）。
+         *
+         * <p>复用既有只读卡与 `unsubmittedFormValues` 展示回退：值只作只读展示，绝不写入
+         * `submittedValues`、不伪造提交或取消裁决；传入的当前值先写实到 sessionStorage 草稿并保留，
+         * 刷新后由 {@link hydrateReadOnlyFormDrafts} 回填只读卡。提交入口守卫仍是双保险。
+         */
+        expireGenerativeFormCard(toolCallId: string, values?: Record<string, unknown>): void {
+            // 传入值可能从未经过 updateFormDraft（默认值/程序化赋值）：先写实草稿，刷新才读得回。
+            if (values !== undefined) {
+                saveFormDraft(toolCallId, values)
+            }
+            // 合并窗口里的最终值再冲刷一次；不清草稿。
+            flushFormDraft(toolCallId)
+            const draft = values ?? loadFormDraft(toolCallId)
+            if (draft !== null) {
+                this.unsubmittedFormValues[toolCallId] = {...draft}
+            }
+            let host: ChatMessage | undefined
+            for (let i = this.messages.length - 1; i >= 0; i--) {
+                const message = this.messages[i]
+                if (message && message.parts.some(
+                    (part) => part.kind === 'tool' && part.toolCallId === toolCallId)) {
+                    host = message
+                    break
+                }
+            }
+            if (host) {
+                this.upsertToolPart(host, {
+                    toolCallId,
+                    name: GENERATIVE_FORM_TOOL,
+                    kind2: 'FRONTEND',
+                    status: 'expired',
+                    decision: undefined,
+                    decidedAt: undefined,
+                    submittedValues: undefined,
+                    // 过期卡不得沿用上一次失败的展示字段（reason/result 会进只读卡原因区）。
+                    reason: null,
+                    userTextCode: null,
+                    result: null,
+                    requiresAction: false
+                })
+                deriveProjections(host)
+            }
+            if (this.activeForm?.toolCallId === toolCallId) {
+                this.activeForm = null
+            }
+            this.queuedForms = this.queuedForms.filter((entry) => entry.toolCallId !== toolCallId)
+            this.restoredPendingQueue = this.restoredPendingQueue.filter(
+                (entry) => entry.toolCallId !== toolCallId)
+            frontendToolsInFlight.delete(toolCallId)
+            this.clearSuspendedIfNoOtherConfirms(toolCallId)
         },
 
         /**
@@ -11731,6 +11860,16 @@ export const useAiStore = defineStore('ai', {
          */
         async cancelGenerativeForm(toolCallId?: string): Promise<void> {
             if (this.businessWriteBlocked) {
+                return
+            }
+            if (this.sessionExpiryState === 'expired' || this.sessionExpiryState === 'purged') {
+                // 已知过期：不再发取消回灌、不清草稿 —— 只把卡收口为只读过期态并提示一次。
+                this.noteSessionExpiredOnce()
+                if (toolCallId !== undefined) {
+                    this.expireGenerativeFormCard(toolCallId)
+                } else if (this.activeForm !== null) {
+                    this.expireGenerativeFormCard(this.activeForm.toolCallId, {...this.activeForm.values})
+                }
                 return
             }
             // 问题7：停止已经收口了表单卡与回灌，不再补发取消请求。
@@ -11757,6 +11896,12 @@ export const useAiStore = defineStore('ai', {
             // 取消 / 超时收尾记决策时刻（数据层记录，卡面不渲染）
             this.markFormDecided(form.toolCallId)
             const outcome = await this.submitFrontendToolResult(form.toolCallId, '', 'http-post', true, form.runId)
+            if (outcome.expired) {
+                // 回灌时才判定过期：不清草稿、不写取消失败 —— 无条件按原卡落只读过期态
+                // （helper 自行处理 active/queue；请求期间 activeForm 可能已被队列推进/清空）。
+                this.expireGenerativeFormCard(form.toolCallId, values)
+                return
+            }
             if (outcome.uncertain) {
                 // 请求可能未到达：不得把本地乐观取消当确定取消（卡消失/队列推进），
                 // 也不得立刻恢复可填/可重发 —— 保持结果待确认，等结局帧或刷新后权威对账。
@@ -11796,6 +11941,12 @@ export const useAiStore = defineStore('ai', {
             if (this.businessWriteBlocked) {
                 return
             }
+            if (this.sessionExpiryState === 'expired' || this.sessionExpiryState === 'purged') {
+                // 已知过期：队列取消同样零请求、不清草稿，只落只读过期卡并提示一次。
+                this.noteSessionExpiredOnce()
+                this.expireGenerativeFormCard(toolCallId)
+                return
+            }
             // 问题7：停止已整队作废并以本地取消收口，不再补发回灌。
             if (this.stopped) {
                 return
@@ -11813,6 +11964,11 @@ export const useAiStore = defineStore('ai', {
             try {
                 // 队列卡没有可见操作面，先等回灌结果：未知结局时保持排队/PENDING，不伪记确定取消。
                 const outcome = await this.submitFrontendToolResult(toolCallId, '', 'http-post', true, entry.runId)
+                if (outcome.expired) {
+                    // 回灌时才判定过期：队列项与草稿都保留，只落只读过期卡（不写 formCancelFailed）。
+                    this.expireGenerativeFormCard(toolCallId)
+                    return
+                }
                 if (outcome.uncertain) {
                     // 未收敛前保持锁定：再次点取消不会重发；刷新后由权威快照收敛。
                     keepLock = true

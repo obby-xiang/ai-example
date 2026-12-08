@@ -4,7 +4,6 @@
  * 收尾、终态自收、jobId 归一。
  *
  * 新增行为的 RED/GREEN 见 `job-watch-direct-poll.spec.ts`；本 spec 锁**不回退**的纪律：
- * - 启动只通知一次 `polling`（无 realtime 态）；
  * - 每次都按归一后的 jobId 取快照（不得混入 taskId）；
  * - 回可见补刷撞在途 ⇒ 收尾补发恰好 1 次（不丢刷新、不并发）；
  * - 终态快照落地 ⇒ onFinal 一次、计时器归零、不再取数。
@@ -100,19 +99,6 @@ afterEach(() => {
 })
 
 describe('utils/job-watch.ts · 轮询通道纪律（SSE / 看门狗退休后的保留面）', () => {
-  it('onChannel-polling-once：启动只通知一次 polling，周期快照不再重复通知（无 realtime 态）', async () => {
-    const onChannel = vi.fn()
-    startWatch({ taskId: 1, jobId: 101, onChannel })
-    await flush()
-
-    expect(onChannel).toHaveBeenCalledTimes(1)
-    expect(onChannel).toHaveBeenCalledWith('polling')
-
-    await vi.advanceTimersByTimeAsync(JOB_FALLBACK_POLL_MS * 2)
-    expect(pollCount()).toBe(3)
-    expect(onChannel).toHaveBeenCalledTimes(1)
-  })
-
   it('jobid-normalized-string：所有快照拉取都用归一后的 jobId（taskId 不得混入）', async () => {
     startWatch({ taskId: 999, jobId: 101 })
     await flush()

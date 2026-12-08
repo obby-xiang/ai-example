@@ -494,3 +494,31 @@ describe('筛选中提交态取值（K3 契约）', () => {
     expect((field(wrapper, 'def0_taxRegimeCode').element as HTMLInputElement).value).toBe('R1')
   })
 })
+
+describe('R03 · 筛选卡取消只传决策', () => {
+  it('取消筛选卡不携带导出筛选 input（拒绝只传决策）', async () => {
+    const store = useAiStore()
+    store.historyLoaded = true
+    store.activeRunId = 'run-export'
+    api.confirm.mockResolvedValue({})
+    const wrapper = mount(AiPanel)
+
+    store.handleFrame({
+      type: 'confirm_request',
+      toolCallId: 'export-terminal',
+      name: 'start_export',
+      args: args(),
+      runId: 'run-export',
+      seq: '1'
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="gf-cancel"]').trigger('click')
+    await flushPromises()
+
+    expect(api.confirm).toHaveBeenCalledTimes(1)
+    const payload = api.confirm.mock.calls[0]![0] as Record<string, unknown>
+    expect(payload.approved).toBe(false)
+    expect(payload.input).toBeUndefined()
+  })
+})

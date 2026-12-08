@@ -37391,6 +37391,39 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审批准，边界单点与编译真实，端到端NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:14fe75ed8c8cf42349f13e7edcbd9fb778cd6e068f50248a5f7033df402dc1a8",
+      "status": "reviewed",
+      "reason": "前端批准项R01/R03/R07/R08/R09/R11：过期确认/回灌/GF提交及取消统一只读、草稿保存与history/镜像恢复，清旧失败；筛选取消已取消；轮询技术链和旧结果提示彻底清退；扫描文案修正；过期赞踩早退。DeepSeek多轮独立审查与K3分项终审APPROVED_FOR_MERGE；所有新增/返修用例单it RED/GREEN，回归及最终typecheck/lint/build通过，真实浏览器NOT_RUN。R06主仓已合入，R10未动。",
+      "reviewedAt": "2026-12-09T00:58:12+08:00",
+      "reviewer": "施工DeepSeek agent-1539；独立DeepSeek agent-293/agent-294；K3.1 Pro agent-1640/agent-1642终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"过期会话卡全部只读且草稿保留。","reason":"过期继续会话操作必须暂停。","impact":"提交/取消无业务副作用，无通用失败，刷新只读恢复。"},
+        {"change":"筛选取消显示已取消。","reason":"取消不是提交校验失败。","impact":"不传筛选input，其他卡状态不变。"},
+        {"change":"删除轮询技术和旧结果提示。","reason":"用户明确清退无价值提示。","impact":"轮询/批次/下载功能不变。"},
+        {"change":"进度显示扫描口径。","reason":"扫描数与文件行数含义不同。","impact":"仅中英文文案，指标不变。"}
+      ],
+      "files": [
+        {"path":"frontend/src/components/AiPanel/AiPanel.vue","status":"checked","reason":"筛选取消载荷与过期赞踩早退。"},
+        {"path":"frontend/src/components/JobProgress.vue","status":"checked","reason":"删除轮询技术提示，进度功能不变。"},
+        {"path":"frontend/src/locales/en-US.json","status":"checked","reason":"英文死文案清理与扫描口径。"},
+        {"path":"frontend/src/locales/zh-CN.json","status":"checked","reason":"中文死文案清理与扫描口径。"},
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"过期只读、草稿持久化/恢复及取消收口。"},
+        {"path":"frontend/src/utils/blocks.ts","status":"checked","reason":"仅筛选取消状态文案与中性色。"},
+        {"path":"frontend/src/utils/job-watch.ts","status":"checked","reason":"删除纯通知channel接口，轮询纪律保留。"},
+        {"path":"frontend/src/views/ExportWizardView.vue","status":"checked","reason":"删除旧结果展示和channel接线，文件逻辑不变。"},
+        {"path":"frontend/src/views/ImportWizardView.vue","status":"checked","reason":"仅删除channel提示接线，人工导入不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有Pinia、表单草稿和只读卡，无新增依赖。"},
+        "java-api-style": {"status":"not-affected","reason":"仅前端Vue/TypeScript，未使用IDEA。"},
+        "logging-exception-safety": {"status":"checked","reason":"过期不伪装提交/取消失败，正常异常语义不变。"},
+        "toc-interaction": {"status":"checked","reason":"只读草稿保留，技术与旧结果提示清退。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"前端410状态收口配合后端，不改存储/并发协议。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，单it证据与最终构建真实，浏览器NOT_RUN。"}
+      }
     }
   ]
 }

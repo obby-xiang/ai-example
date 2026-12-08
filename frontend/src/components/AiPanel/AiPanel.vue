@@ -746,7 +746,7 @@
                                       :business-write-blocked="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId)"
                                       :launch-handler="(input) => decide(true, part.toolCallId, input)"
                                       @update:model-value="part.exportFilterDraft = $event"
-                                      @cancel="decide(false, part.toolCallId, $event)"
+                                      @cancel="decide(false, part.toolCallId)"
                                   />
                                 </template>
 
@@ -4893,6 +4893,11 @@ function feedbackOf(m: ChatMessage): 1 | -1 | 0 {
 }
 
 async function rateMessage(m: ChatMessage, rating: 1 | -1): Promise<void> {
+  if (ai.sessionExpiryState === 'expired' || ai.sessionExpiryState === 'purged') {
+    // 过期后赞踩不进入提交链：不写本地选中态、不上报，只提示会话过期。
+    ai.noteSessionExpiredOnce()
+    return
+  }
   const key = feedbackMessageId(m)
   const before = new Map(feedbackState.value)
   const next = new Map(feedbackState.value)

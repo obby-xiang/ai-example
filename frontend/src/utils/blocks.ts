@@ -920,6 +920,8 @@ const READ_ONLY_LABEL_KEY: Record<ReadOnlyState, string> = {
 
 function readOnlyLabelKeyOf(part: ToolPart, state: ReadOnlyState): string {
     if (cardTypeOf(part) === 'form') {
+        // 导出筛选卡没有独立"提交审核"步骤：用户点取消/拒绝即一次撤销，按取消呈现而非"提交未通过"。
+        if (exportFilterPendingOf(part) !== null && state === 'rejected') return 'ai.card.status.cancelled'
         if (state === 'failed') return 'ai.card.readonly.formFailed'
         if (state === 'rejected') return 'ai.card.status.submissionRejected'
     }
@@ -939,6 +941,14 @@ const READ_ONLY_TONE: Record<ReadOnlyState, CardTone> = {
     cancelled: 'danger',
     notApproved: 'neutral',
     notExecuted: 'warning'
+}
+
+/** 已决只读色族：导出筛选卡的用户取消（按 cancelled 呈现）走中性，不染失败红。 */
+function readOnlyToneOf(part: ToolPart, state: ReadOnlyState): CardTone {
+    if (cardTypeOf(part) === 'form' && exportFilterPendingOf(part) !== null && state === 'rejected') {
+        return 'neutral'
+    }
+    return READ_ONLY_TONE[state]
 }
 
 /**
@@ -980,7 +990,7 @@ function toolStatusLabelOf(status: Exclude<ToolRunStatus, 'pending'>): string {
 export function cardStatusOf(part: ToolPart, options: CardStatusOptions = {}): CardStatus {
     if (isReadOnlyCard(part)) {
         const state = readOnlyStateOf(part)
-        return {key: state, label: translate(readOnlyLabelKeyOf(part, state)), tone: READ_ONLY_TONE[state]}
+        return {key: state, label: translate(readOnlyLabelKeyOf(part, state)), tone: readOnlyToneOf(part, state)}
     }
     if (isFormAwaitingOutcome(part)) {
         return {key: 'submitted', label: translate(READ_ONLY_LABEL_KEY.submitted), tone: READ_ONLY_TONE.submitted}

@@ -129,7 +129,7 @@ describe('R-01 Definitions 取消按钮复用 common.action.cancel', () => {
 describe('R-02 JobProgress 状态 / 严重度 / 进度 / 通道提示走 locale', () => {
   it('JobProgress 不再渲染恒空的 sortOrder 列', () => {
     const wrapper = mount(JobProgress, {
-      props: { job: jobFixture(), issues: [], channel: null },
+      props: { job: jobFixture(), issues: [] },
       global: { stubs }
     })
 
@@ -141,7 +141,7 @@ describe('R-02 JobProgress 状态 / 严重度 / 进度 / 通道提示走 locale'
     applyLocale('en-US')
     const unknown = { ...issueFixture(), severity: 'SEVERITY' as ValidationIssue['severity'], message: 'odd row' }
     const wrapper = mount(JobProgress, {
-      props: { job: jobFixture(), issues: [issueFixture(), unknown], channel: null },
+      props: { job: jobFixture(), issues: [issueFixture(), unknown] },
       global: { stubs }
     })
     await flushPromises()
@@ -154,23 +154,62 @@ describe('R-02 JobProgress 状态 / 严重度 / 进度 / 通道提示走 locale'
   it('英文界面四块全换英文；切回中文按现有术语还原', async () => {
     applyLocale('en-US')
     const wrapper = mount(JobProgress, {
-      props: { job: jobFixture(), issues: [issueFixture()], channel: 'polling' },
+      props: { job: jobFixture(), issues: [issueFixture()] },
       global: { stubs }
     })
     await flushPromises()
 
     expect(wrapper.text()).toContain('Running')
     expect(wrapper.text()).toContain('Error')
-    expect(wrapper.text()).toContain('Processing · 3 rows processed (total pending)')
-    expect(wrapper.text()).toContain('Progress polling')
+    expect(wrapper.text()).toContain('Processing · 3 rows scanned (total pending)')
     expect(wrapper.text()).not.toMatch(/[\u4e00-\u9fff]/)
 
     applyLocale('zh-CN')
     await flushPromises()
     expect(wrapper.text()).toContain('运行中')
     expect(wrapper.text()).toContain('错误')
-    expect(wrapper.text()).toContain('处理中 · 已处理 3 行（总量待定）')
-    expect(wrapper.text()).toContain('（任务进度轮询中）')
+    expect(wrapper.text()).toContain('处理中 · 已扫描 3 行（总量待定）')
+    wrapper.unmount()
+  })
+
+  it('R07：作业进度不再显示轮询提示，进度照常推进', async () => {
+    const wrapper = mount(JobProgress, {
+      props: { job: jobFixture(), issues: [] },
+      global: { stubs }
+    })
+
+    expect(wrapper.text()).not.toContain('任务进度轮询中')
+    await wrapper.setProps({ job: { ...jobFixture(), progress: 2, total: 4 } })
+    expect(wrapper.text()).toContain('2 / 4')
+    wrapper.unmount()
+  })
+
+  it('R09：扫描口径显示已扫描/扫描总量，不出现已处理/总行数', () => {
+    const wrapper = mount(JobProgress, {
+      props: {
+        job: {
+          ...jobFixture(),
+          status: 'COMPLETED',
+          progress: 5,
+          total: 5,
+          items: [{ jobId: 1, defCode: 'DEMO', status: 'COMPLETED', processed: 5, total: 5 }]
+        },
+        issues: []
+      },
+      global: {
+        stubs: {
+          ...stubs,
+          'el-table': { template: '<div><slot /></div>' },
+          'el-table-column': { props: ['label'], template: '<span class="col-label">{{ label }}</span>' }
+        }
+      }
+    })
+
+    expect(wrapper.text()).toContain('已扫描')
+    expect(wrapper.text()).toContain('扫描总量')
+    expect(wrapper.text()).not.toContain('已处理')
+    expect(wrapper.text()).not.toContain('总行数')
+    expect(wrapper.text()).toContain('5 / 5')
     wrapper.unmount()
   })
 })
