@@ -8,10 +8,13 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 
@@ -121,6 +124,26 @@ class RunListPagingContractTest {
 		assertThat(page.items()).isEmpty();
 		assertThat(page.offset()).isEqualTo(Long.MAX_VALUE);
 		assertThat(page.complete()).isTrue();
+	}
+
+	/**
+	 * 服务端投影缺失（{@code items = null}）时契约仍是不可变空表，JSON 序列化为 {@code []}；
+	 * 非 null 源列表只做防御复制，之后改源不影响页对象。
+	 */
+	@Test
+	void nullItemsBecomeAnImmutableEmptyList() throws Exception {
+		List<Map<String, Object>> source = new ArrayList<>();
+		source.add(Map.of("runId", "run-1"));
+		ResumeService.RunPage page = new ResumeService.RunPage(source, 0L, 20, 1L, true);
+		ResumeService.RunPage empty = new ResumeService.RunPage(null, 0L, 20, 0L, true);
+
+		source.add(Map.of("runId", "run-2"));
+
+		assertThat(page.items()).as("源列表隔离").containsExactly(Map.of("runId", "run-1"));
+		assertThat(empty.items()).as("null items ⇒ 不可变空表").isEmpty();
+		assertThatThrownBy(() -> empty.items().add(Map.of()))
+			.isInstanceOf(UnsupportedOperationException.class);
+		assertThat(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(empty)).contains("\"items\":[]");
 	}
 
 	private void seedLiveRun(String runId, long updatedAtMs) throws Exception {

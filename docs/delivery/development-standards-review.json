@@ -36715,6 +36715,27 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"无编码或流式解析变化。"},
         "verification-review": {"status":"checked","reason":"已用DeepSeek成功自证实例核对步骤可操作性，仅文档变更，无产品测试范围。"}
       }
+    },
+    {
+      "fingerprint": "sha256:26d36eb6a187773958b226d114daff6e269b36e62a33ce2e10b5c76c4f9890db",
+      "status": "reviewed",
+      "reason": "P01-G2按K3批准清单完成ResumeService/SseChatEmitter共9行C17/C18/C19/C20/C22公共工具替换，C21拒绝项零diff，无defaultIfNull迁移或功能变化；diff SHA-256=adbb39a23fbf881278b3d2bfca050d2fcefdde78c23b2a9c3d2aa636f42cb82f。DeepSeek与K3身份自证后APPROVED。实际378/807编译成功，8单方法GREEN；C19 local/fallback非空未分别覆盖、C21负例及整类/全量/服务/真实Redis/Cluster/E2E均NOT_RUN。主仓合并后执行IDEA Reformat与编译。",
+      "reviewedAt": "2026-12-08T16:08:28+08:00",
+      "reviewer": "施工：DeepSeek agent-297；独立复审：DeepSeek agent-293 APPROVED；K3.1 Pro agent-1631终审APPROVED；主控交付核对",
+      "specChanges": [],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java","status":"checked","reason":"C17列表空归一与C18两处isBlank替换，异常/不可变/JSON语义不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java","status":"checked","reason":"C19三处size、C20两处length、C22isEmpty均按批准；C21游标表达式零改动。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有Commons Collections/Lang，无依赖变化。"},
+        "java-api-style": {"status":"checked","reason":"仅9行批准替换，主仓合并后后端格式化。"},
+        "logging-exception-safety": {"status":"checked","reason":"异常类型/出口和诊断摘要语义不变，测试覆盖null/blank/length。"},
+        "toc-interaction": {"status":"not-affected","reason":"无用户文案或交互变化。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未改SSE协议、Redis或并发。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，378/807编译和8单点齐全，局部与真实环境NOT_RUN明确。"}
+      }
     }
   ]
 }

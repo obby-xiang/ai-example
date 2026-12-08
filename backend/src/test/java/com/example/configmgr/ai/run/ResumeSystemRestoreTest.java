@@ -6,8 +6,10 @@ import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.tool.AiContext;
+import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.common.AiStateUnavailableException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,6 +28,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -177,6 +180,53 @@ class ResumeSystemRestoreTest {
 			.anySatisfy(message -> assertThat(message.getText()).isEqualTo("继续"));
 		verify(this.chatService, org.mockito.Mockito.atLeastOnce()).systemPromptText(any(AiContext.class),
 				org.mockito.ArgumentMatchers.anyBoolean());
+	}
+
+	/**
+	 * 重建结果连 null 都没有（{@code systemPromptText} 返回 null）：必须按 {@code AiStateUnavailableException}
+	 * 失败，不能把无权威 SYSTEM 的历史交给模型。
+	 */
+	@Test
+	void nullRebuiltSystemFailsWithStateUnavailable() {
+		seedSuspendedWithoutSystem(List.of(new SystemMessage("ORIGINAL-SYSTEM"), new UserMessage("继续")));
+		when(this.chatService.systemPromptText(any(AiContext.class),
+				org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(null);
+
+		assertThatThrownBy(() -> this.service.resume(RUN_ID))
+			.isInstanceOf(AiStateUnavailableException.class)
+			.hasMessageContaining("Rebuilt authoritative SYSTEM is empty");
+	}
+
+	/**
+	 * 重建结果为纯空白：与空串/ null 同口径失败（{@code StringUtils.isBlank}），异常类型与文案不变。
+	 */
+	@Test
+	void blankRebuiltSystemFailsWithStateUnavailable() {
+		seedSuspendedWithoutSystem(List.of(new SystemMessage("ORIGINAL-SYSTEM"), new UserMessage("继续")));
+		when(this.chatService.systemPromptText(any(AiContext.class),
+				org.mockito.ArgumentMatchers.anyBoolean())).thenReturn("   ");
+
+		assertThatThrownBy(() -> this.service.resume(RUN_ID))
+			.isInstanceOf(AiStateUnavailableException.class)
+			.hasMessageContaining("Rebuilt authoritative SYSTEM is empty");
+	}
+
+	/**
+	 * 动态段替换的输入口径：workspace 为 null / 空串 / 纯空白都返回 null（调用方完整重建）；
+	 * 非空白 workspace 在合法当前协议文本上只替换工作区段，其余文本原样保留。
+	 */
+	@Test
+	void replaceDynamicSectionsRejectsBlankWorkspaceAndReplacesNonBlank() {
+		assertThat(ResumeService.replaceDynamicSections("SYSTEM", "rules", null, false)).isNull();
+		assertThat(ResumeService.replaceDynamicSections("SYSTEM", "rules", "", false)).isNull();
+		assertThat(ResumeService.replaceDynamicSections("SYSTEM", "rules", "   ", false)).isNull();
+
+		String system = ContextBuilder.WORKSPACE_SECTION_HEADING + "notice\n"
+				+ ContextBuilder.WORKSPACE_STATE_OPEN + "\n页面：旧\n" + ContextBuilder.WORKSPACE_STATE_CLOSE + "\n尾部";
+		String workspace = ContextBuilder.WORKSPACE_SECTION_HEADING + "页面：新\n";
+
+		assertThat(ResumeService.replaceDynamicSections(system, "rules", workspace, false))
+			.isEqualTo(workspace + "尾部");
 	}
 
 	private RunSnapshot seedSuspendedWithoutSystem(List<Message> history) {

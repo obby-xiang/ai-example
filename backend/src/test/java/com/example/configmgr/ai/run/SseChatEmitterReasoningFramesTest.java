@@ -177,12 +177,43 @@ class SseChatEmitterReasoningFramesTest {
 					&& message.contains("runId=" + RUN_ID) && message.contains("entryId=entry-safe")
 					&& message.contains("expectedTextChars=0") && message.contains("expectedReasoningChars=8")
 					&& message.contains("localSegments=2") && message.contains("kind=reasoning")
-					&& message.contains("toolCallId=call-safe") && message.contains("messageBoundary="));
+					&& message.contains("toolCallId=call-safe") && message.contains("messageBoundary=")
+					&& message.contains("textChars=8") && message.contains("textChars=0"));
+				assertThat(messages).anyMatch(message -> message.contains("summary=total=2")
+						&& message.contains(":chars=8") && message.contains(":chars=0"));
 			assertThat(String.join("\n", messages))
 					.doesNotContain("敏感实际思考正文", "敏感预期思考正文", "{}");
 		} finally {
 			logger.detachAppender(logs);
 			logger.setLevel(previousLevel);
+		}
+	}
+
+	@Test
+	void transcriptCandidateLogsResultCountsForNullAndNonEmpty() {
+		try (CapturedEmitterLogs logs = new CapturedEmitterLogs()) {
+			assertThat(this.emitter.transcriptSegments("missing-entry", List.of(), "", ""))
+					.as("归档时间线为空且期望文本为空 ⇒ 完成但无段").isEmpty();
+
+			SseChatEmitter unsupported = newEmitter(mock(FrameStore.class));
+			assertThat(unsupported.transcriptSegments("missing-entry", List.of(), "正文", ""))
+					.as("无归档读口且本地无匹配段 ⇒ null").isNull();
+
+			this.emitter.reasoningDelta("先想一步");
+			this.emitter.textStart();
+			org.springframework.test.util.ReflectionTestUtils.setField(this.emitter, "transcriptTimeline",
+					new java.util.ArrayList<>());
+			assertThat(this.emitter.transcriptSegments("history-reasoning", List.of(), "", "先想一步")).hasSize(1);
+
+			List<String> messages = logs.messages();
+			assertThat(messages).anyMatch(message -> message.contains("source=archive")
+					&& message.contains("entryId=missing-entry") && message.contains("result=0"));
+			assertThat(messages).anyMatch(message -> message.contains("source=local")
+					&& message.contains("entryId=missing-entry") && message.contains("result=0"));
+			assertThat(messages).anyMatch(message -> message.contains("source=archive-fallback")
+					&& message.contains("entryId=missing-entry") && message.contains("result=0"));
+			assertThat(messages).anyMatch(message -> message.contains("source=archive")
+					&& message.contains("entryId=history-reasoning") && message.contains("result=1"));
 		}
 	}
 
