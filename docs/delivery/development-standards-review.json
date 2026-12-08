@@ -35047,6 +35047,67 @@
           "reason": "DeepSeek 与 K3 均 APPROVED；批准差异逐字节应用；Reformat 增量经逐 hunk/token 核对为纯布局；离线 package EXIT=0；真实模型/SSE/JSON/池化线程 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:9bc17fa62adbbfdccd5a3200a8b3306ca27a26840f230c99e2dd8b64518df6a9",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 D13 唯一纳管文件 ResilientChatService.java：归档差异 scripts-D13.diff 的 SHA-256 为 cc6197dd…bb209，与任务给定一致；在主仓基于 0d118cc4 新建交付分支后应用，git diff 复算 SHA-256 仍为 cc6197dd…bb209，1 文件/+8−4、3 hunks，git apply --check 与 git diff --check 均干净。三处语义改动逐行核对：CLIENT_ABORT 的上游取消日志由 ex.toString() 改为安全类名 + Throwable 末位参数；SSE_COMPLETE_FAILED、SSE_COMPLETE_WITH_ERROR_FAILED 两处 complete 失败由空吞改为 WARN（安全类名 + Throwable 末位参数），每 catch 至多一条、无采样/限频，正常 SSE 事件、终态 complete/onError 与控制流未变。随后仅对该文件执行 IDEA Reformat Code，增量逐 hunk 核对为纯格式：Javadoc 列表续行缩进、构造器/方法参数续行对齐、runPlain 首行 } 与 try 拆行、单行 Javadoc 展开为多行块；逐字节检查格式化前后 tr -d ''[:space:]'' 的 token 流，唯一差异是 Javadoc 展开新增的 1 个行首 *，无任何代码 token、字符串字面量、import 集合或语句变化；文件无 Tab、UTF-8、无 CR。最终暂存 1 文件/+22−15 为批准语义 + Reformat 布局，未复用父记录指纹。验证：在 spike/sp01d 执行离线 IDEA Maven -o -q -DskipTests package，EXIT=0，jar 生成于 08:14:06（仅编译/打包证据）。证据边界：真实模型/SSE 流式、上游断开频率、实际日志量/采样效果、取消时序均 NOT_RUN；离线 package 不外推为 spike 运行行为通过；spike 既有风险（ObjectMapper/sleep/ThreadLocal 等）本批未改、未关闭。",
+      "reviewedAt": "2026-12-08T08:14:30+08:00",
+      "reviewer": "施工：K3.1 Pro；独立复审：DeepSeek 最终 APPROVED；独立复核：K3.1 Pro 终审 APPROVED；交付门禁：主控逐 hunk/token 复核 + IDEA Reformat + 离线 package",
+      "specChanges": [
+        {
+          "change": "CLIENT_ABORT 的上游取消日志由 ex.toString() 改为安全类名 + Throwable 作为末位参数。",
+          "reason": "避免异常消息文本进入日志，统一安全类名与堆栈输出。",
+          "impact": "仅日志内容变化；取消判定、SSE 出口与返回内容不变。"
+        },
+        {
+          "change": "SSE_COMPLETE_FAILED / SSE_COMPLETE_WITH_ERROR_FAILED 的 complete/completeWithError 失败由静默空吞改为各记一条 WARN（安全类名 + Throwable 末位参数）。",
+          "reason": "终态发送失败必须真实可观测，不得被包装成成功或无声消失。",
+          "impact": "失败时新增 WARN 日志；不采样、不限频，每个 catch 至多一条；成功路径与终态语义不变。"
+        },
+        {
+          "change": "正常 SSE 事件发送、done/error 终态、取消与重试控制流保持原样。",
+          "reason": "本批只补齐可观测性，不改变流式协议与状态机。",
+          "impact": "正常 SSE 事件数量、done/error 终态与取消/重试分支均按原逻辑执行，未新增分支、未新增日志；逐 hunk 核对确认这些代码行未被改动。"
+        }
+      ],
+      "files": [
+        {
+          "path": "spike/sp01d/src/main/java/com/example/spike/core/ResilientChatService.java",
+          "status": "checked",
+          "reason": "3 处日志/异常出口改动符合规格；其余为 IDEA Reformat 纯布局（Javadoc 展开、参数对齐、} 与 try 拆行）；token 流仅多 1 个注释 *，无代码 token 变化，无 Tab。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "未改 pom、未新增/升级依赖，仅用既有 SLF4J 记录异常。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "IDEA Reformat 仅产生 Javadoc 列表缩进、参数续行对齐、} 与 try 拆行、单行 Javadoc 展开；token 流除注释 * 外一致，无 Tab、UTF-8。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "CLIENT_ABORT 与两处 complete 失败改用安全类名 + Throwable 末位参数；不再输出 ex.toString() 文本、不再静默吞掉 complete 失败；每 catch 至多一条且无采样。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端、对外文案或 API/JSON 契约。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "SSE 事件发送、终态 complete/onError、取消与重试控制流逐字未变；未改 Redis、线程池或并发参数。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改流式分帧、编码或解析逻辑；仅日志参数与格式布局变化。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 与 K3 终审均 APPROVED；归档差异哈希逐字节复现；Reformat 增量经逐 hunk/token 核对为纯布局；离线 package EXIT=0；真实模型/SSE/断开频率/日志量/取消时序 NOT_RUN。"
+        }
+      }
     }
   ]
 }
