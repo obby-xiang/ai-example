@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.config;
 
 import com.example.configmgr.common.ErrorCodes;
-
 import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -104,7 +103,7 @@ public class AiKeyCipher {
      * kid 的字符集与长度约束：只允许进信封点分段而不破坏分段完整性的字符。
      */
     private static final Pattern KID_PATTERN = Pattern
-        .compile("[A-Za-z0-9_-]{1,16}");
+            .compile("[A-Za-z0-9_-]{1,16}");
 
     private final String kekBase64;
 
@@ -140,7 +139,7 @@ public class AiKeyCipher {
      * 密钥混淆），并由 {@link #isKidValid(String)} 的返回值给调用方留复核口。
      */
     private static String normalizeKid(String kid) {
-        if (!StringUtils.isNotBlank(kid)) {
+        if (StringUtils.isBlank(kid)) {
             return DEFAULT_KID;
         }
         String trimmed = kid.trim();
@@ -168,15 +167,15 @@ public class AiKeyCipher {
     /**
      * 加密并返回信封串。
      *
-     * @param plaintext key 明文（只在本方法内存在，绝不落日志）
+     * @param plaintext    key 明文（只在本方法内存在，绝不落日志）
      * @param providerCode 行标识（AAD 第一段）
-     * @param keyRef key 位置（AAD 第二段，{@code DB}/{@code ENV}/{@code NONE}）
+     * @param keyRef       key 位置（AAD 第二段，{@code DB}/{@code ENV}/{@code NONE}）
      * @throws KeyCipherException {@code KEY_EMPTY}（明文为空：入参错误，先于 KEK 判定）或
-     * {@code AI_SECRET_KEK_MISSING}（KEK 缺失/格式不对）
+     *                            {@code AI_SECRET_KEK_MISSING}（KEK 缺失/格式不对）
      */
     public String encrypt(String plaintext, String providerCode, String keyRef) {
         // M6：空明文先判 —— 它是"调用方传错了"，不是"部署没配 KEK"（两者的修法完全不同）
-        if (!StringUtils.isNotBlank(plaintext)) {
+        if (StringUtils.isBlank(plaintext)) {
             throw new KeyCipherException(CODE_KEY_EMPTY, "The key to encrypt is empty; provide a key or use clearKey");
         }
         byte[] kek = requireKek();
@@ -190,8 +189,7 @@ public class AiKeyCipher {
             Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();
             return ENVELOPE_VERSION + "." + this.kid + "." + encoder.encodeToString(iv) + "."
                     + encoder.encodeToString(sealed);
-        }
-        catch (Exception ex) {
+        } catch (Exception ex) {
             // 不回显任何密文/明文片段：异常消息只描述失败类别，原始异常仅作为 cause 供内部日志使用。
             throw new KeyCipherException(CODE_KEY_UNREADABLE, "Encryption failed because AES/GCM is unavailable", ex);
         }
@@ -201,7 +199,7 @@ public class AiKeyCipher {
      * 解密信封串。
      *
      * @throws KeyCipherException {@code KEY_UNREADABLE}（信封损坏 / AAD 不匹配 / KEK 不同 / kid 不认识）
-     * 或 {@code AI_SECRET_KEK_MISSING}（本进程没有 KEK）
+     *                            或 {@code AI_SECRET_KEK_MISSING}（本进程没有 KEK）
      */
     public String decrypt(String envelope, String providerCode, String keyRef) {
         byte[] kek = requireKek();
@@ -221,8 +219,7 @@ public class AiKeyCipher {
             cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(kek, "AES"), new GCMParameterSpec(TAG_BITS, iv));
             cipher.updateAAD(aad(providerCode, keyRef));
             return new String(cipher.doFinal(sealed), StandardCharsets.UTF_8);
-        }
-        catch (Exception ex) {
+        } catch (Exception ex) {
             throw new KeyCipherException(CODE_KEY_UNREADABLE,
                     "Ciphertext cannot be decrypted because the KEK or kid changed, or the ciphertext belongs to another provider row", ex);
         }
@@ -242,8 +239,7 @@ public class AiKeyCipher {
                     .getBytes(StandardCharsets.UTF_8));
             String hex = Hex.encodeHexString(digest);
             return hex.substring(0, FINGERPRINT_HEX_CHARS);
-        }
-        catch (Exception ex) {
+        } catch (Exception ex) {
             throw new KeyCipherException(CODE_KEK_MISSING, "Failed to compute the key fingerprint", ex);
         }
     }
@@ -252,7 +248,7 @@ public class AiKeyCipher {
      * key 末 4 位（唯一允许出库/出口的 key 片段；短于 4 位原样返回）。
      */
     public static String last4(String key) {
-        if (!StringUtils.isNotBlank(key)) {
+        if (StringUtils.isBlank(key)) {
             return null;
         }
         return key.length() <= 4 ? key : key.substring(key.length() - 4);
@@ -270,14 +266,13 @@ public class AiKeyCipher {
     }
 
     private byte[] resolveKek() {
-        if (!StringUtils.isNotBlank(this.kekBase64)) {
+        if (StringUtils.isBlank(this.kekBase64)) {
             return new byte[0];
         }
         try {
             byte[] decoded = Base64.getDecoder().decode(this.kekBase64.trim());
             return decoded.length == KEK_BYTES ? decoded : new byte[0];
-        }
-        catch (IllegalArgumentException ex) {
+        } catch (IllegalArgumentException ex) {
             return new byte[0];
         }
     }

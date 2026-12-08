@@ -82,6 +82,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.math.NumberUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.web.HttpMediaTypeNotAcceptableException;
@@ -389,7 +390,7 @@ public class AiController {
      */
     private ChatPreRead preReadChat(AiChatRequest request) {
         if (request == null || !AiSessionService.isValidSessionId(request.sessionId())
-                || !StringUtils.isNotBlank(request.message())) {
+                || StringUtils.isBlank(request.message())) {
             deny(HttpStatus.BAD_REQUEST, ErrorCodes.BAD_REQUEST, request == null ? null : request.sessionId(), null,
                     "reason", "invalid_session_id_or_missing_message");
             return new ChatPreRead(json(HttpStatus.BAD_REQUEST,
@@ -446,7 +447,7 @@ public class AiController {
                     request.sessionId(), sanitized.originalLength(), sanitized.text().length(), sanitized.removedFormat(),
                     sanitized.removedControl());
         }
-        if (!StringUtils.isNotBlank(sanitized.text())) {
+        if (StringUtils.isBlank(sanitized.text())) {
             deny(HttpStatus.BAD_REQUEST, ErrorCodes.BAD_REQUEST, request.sessionId(), null, "reason",
                     "empty_after_sanitize", "chars", sanitized.text().length());
             return new ChatInput(json(HttpStatus.BAD_REQUEST,
@@ -846,7 +847,7 @@ public class AiController {
         AiContext server;
         try {
             effective = sanitizedWorkspaceContext(raw);
-            if (effective == null || !StringUtils.isNotBlank(effective.page())) {
+            if (effective == null || StringUtils.isBlank(effective.page())) {
                 return null;
             }
             snapshot = this.runStore.get(runId);
@@ -867,7 +868,7 @@ public class AiController {
         try {
             AiContext merged = mergeWorkspaceFacts(runId, server, effective);
             Map<String, Object> mergedContext = merged.toMap();
-            if (!mergedContext.equals(snapshot.getContext())) {
+            if (ObjectUtils.notEqual(mergedContext, snapshot.getContext())) {
                 snapshot.setContext(mergedContext);
                 this.runStore.save(snapshot);
                 log.info("workspace context written back to snapshot during suspension runId={} page={} taskId={} step={}",
@@ -892,13 +893,13 @@ public class AiController {
         Long entryTaskId = pendingTaskId(entry);
         boolean intendedNavigation = isIntendedNavigateSwitch(expectedKind, entry, entryTaskId, effective);
         if (!intendedNavigation && snapshotTaskId != null && entryTaskId != null
-                && !snapshotTaskId.equals(entryTaskId)) {
+                && ObjectUtils.notEqual(snapshotTaskId, entryTaskId)) {
             return workspaceTaskMismatch(runId);
         }
         Long originalTaskId = intendedNavigation ? entryTaskId
                 : snapshotTaskId != null ? snapshotTaskId : entryTaskId;
         if (originalTaskId == null && !AiToolNames.CREATE_TASK.equals(entry.getName())
-                || originalTaskId != null && !originalTaskId.equals(effective.taskId())) {
+                || originalTaskId != null && ObjectUtils.notEqual(originalTaskId, effective.taskId())) {
             return workspaceTaskMismatch(runId);
         }
         return null;
@@ -988,9 +989,8 @@ public class AiController {
      * 同一任务的重复回灌仍保留服务端任务事实与已有发布模式，避免无意翻转预检输入。
      */
     private AiContext mergeWorkspaceFacts(String runId, AiContext server, AiChatRequest.Context client) {
-        Map<String, Object> clientExtra = client.extra() == null ? Map.of() : client.extra();
-        boolean taskChanged = server.getTaskId() == null ? client.taskId() != null
-                : !server.getTaskId().equals(client.taskId());
+        Map<String, Object> clientExtra = MapUtils.emptyIfNull(client.extra());
+        boolean taskChanged = ObjectUtils.notEqual(server.getTaskId(), client.taskId());
         AiContext merged = AiContext.of(client.page(),
                 taskChanged ? client.taskType() : server.getTaskType(), client.step(), client.taskId(),
                 taskChanged ? client.taskStatus() : server.getTaskStatus(), new LinkedHashMap<>(server.getExtra()));
@@ -1032,8 +1032,8 @@ public class AiController {
 
     @PostMapping("/confirm")
     public ResponseEntity<?> confirm(@RequestBody(required = false) ConfirmRequest request) {
-        if (request == null || !StringUtils.isNotBlank(request.runId())
-                || !StringUtils.isNotBlank(request.toolCallId())) {
+        if (request == null || StringUtils.isBlank(request.runId())
+                || StringUtils.isBlank(request.toolCallId())) {
             return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST, "runId 与 toolCallId 均为必填"));
         }
         ConfirmationReason confirmationReason = confirmationReason(request);
@@ -1133,8 +1133,8 @@ public class AiController {
 
     @PostMapping("/frontend-tool-result")
     public ResponseEntity<?> frontendToolResult(@RequestBody(required = false) FrontendToolResultRequest request) {
-        if (request == null || !StringUtils.isNotBlank(request.runId())
-                || !StringUtils.isNotBlank(request.toolCallId())) {
+        if (request == null || StringUtils.isBlank(request.runId())
+                || StringUtils.isBlank(request.toolCallId())) {
             return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST, "runId 与 toolCallId 均为必填"));
         }
         this.runStore.touchActiveRun(request.runId());
@@ -1170,7 +1170,7 @@ public class AiController {
         int callbackMaxChars = this.properties.getResultBudget().getCallback().getMaxChars();
         int limit = resultLimitFor(entry, callbackMaxChars);
         String result = request.result();
-        int originalChars = result == null ? 0 : result.length();
+        int originalChars = StringUtils.length(result);
         if (result != null && originalChars > limit && isStructuredOversize(entry, result) && !cancelled) {
             deny(HttpStatus.BAD_REQUEST, ErrorCodes.FRONTEND_RESULT_TOO_LARGE, null, request.runId(),
                     "chars", originalChars, "limit", limit, "name", entry.getName(), "kind", entry.getKind());
@@ -1674,7 +1674,7 @@ public class AiController {
                 return 0L;
             }
             Long atMs = com.example.configmgr.common.jackson.JsonValues.longValue(head.getFirst().get("atMs"));
-            return atMs == null ? 0L : atMs;
+            return ObjectUtils.defaultIfNull(atMs, 0L);
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("archive-head-read")) {
                 log.warn("reading first archived frame failed runId={} (reporting elapsedMs=0)", runId, ex);
@@ -1827,7 +1827,7 @@ public class AiController {
     @PostMapping("/cancel/client-request")
     public ResponseEntity<?> cancelClientRequest(@RequestBody(required = false) ClientRequestCancelRequest request) {
         if (request == null || !AiSessionService.isValidSessionId(request.sessionId())
-                || !StringUtils.isNotBlank(request.clientRequestId())) {
+                || StringUtils.isBlank(request.clientRequestId())) {
             return json(HttpStatus.BAD_REQUEST,
                     errorBody(ErrorCodes.BAD_REQUEST,
                             "sessionId 必须是正十进制 Long 字符串，clientRequestId 必填"));

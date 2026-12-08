@@ -173,6 +173,22 @@ class AiControllerFrontendResultTest {
 	}
 
 	@Test
+	void nullResultReportsZeroOriginalChars() throws Exception {
+		PendingToolCall pending = pending(PendingToolCall.FRONTEND_RESULT);
+		when(this.runStore.instanceId()).thenReturn("test-instance");
+		when(this.gate.submitFrontendResult("r-1", "c-1", null, "frontend", false, null, null))
+				.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED, pending, true, null));
+
+		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+			.content(body("r-1", "c-1", null, "frontend", false)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.truncated").value(false))
+			.andExpect(jsonPath("$.originalChars").doesNotExist());
+
+		verify(this.gate).submitFrontendResult("r-1", "c-1", null, "frontend", false, null, null);
+	}
+
+	@Test
 	void shortResultIsPassedThroughUntruncated() throws Exception {
 		PendingToolCall pending = pending(PendingToolCall.FRONTEND_RESULT);
 		when(this.runStore.instanceId()).thenReturn("test-instance");

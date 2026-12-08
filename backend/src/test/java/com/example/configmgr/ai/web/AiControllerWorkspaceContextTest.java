@@ -15,6 +15,7 @@ import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.slot.TaskSlots;
 import com.example.configmgr.ai.tool.AiContext;
+import com.example.configmgr.ai.tool.AiToolNames;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -113,6 +114,68 @@ class AiControllerWorkspaceContextTest {
 		AiContext stored = AiContext.fromMap(snapshot.getContext());
 		assertThat(stored.getStep()).isEqualTo("EXPORT");
 		assertThat(stored.getExtra().get("selectedDefs")).isEqualTo(List.of());
+		verify(this.runStore).save(snapshot);
+	}
+
+	@Test
+	void blankWorkspacePageSkipsWriteBackButKeepsDecision() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pending(PendingToolCall.KIND_CONFIRM);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		when(this.runStore.instanceId()).thenReturn("inst-a");
+		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
+		AiChatRequest.Context context = new AiChatRequest.Context("   ", "EXPORT", "EXPORT", 42L, "ACTIVE",
+				Map.of("pageId", "export"));
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context, null))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.accepted").value(true));
+
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
+	}
+
+	@Test
+	void nullClientExtraMergesAsEmptyWithoutChangingTaskFacts() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pending(PendingToolCall.KIND_CONFIRM);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		when(this.runStore.instanceId()).thenReturn("inst-a");
+		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
+		AiChatRequest.Context context = new AiChatRequest.Context("export", "EXPORT", "EXPORT", 42L, "ACTIVE", null);
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context, null))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.accepted").value(true));
+
+		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
+		verify(this.runStore).save(snapshot);
+	}
+
+	@Test
+	void nullServerTaskWithCreateTaskEntryLetsClientTaskSwitchClearImportMode() throws Exception {
+		RunSnapshot snapshot = suspendedSnapshot();
+		snapshot.setContext(AiContext.of("export", "EXPORT", "SELECT_DEFS", null, "ACTIVE",
+				Map.of("pageId", "export", "importMode", "MERGE")).toMap());
+		when(this.runStore.get(RUN)).thenReturn(snapshot);
+		PendingToolCall pending = pending(PendingToolCall.KIND_CONFIRM);
+		pending.setName(AiToolNames.CREATE_TASK);
+		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
+		when(this.runStore.instanceId()).thenReturn("inst-a");
+		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
+
+		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null,
+					contextWithTask(7L), null))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.accepted").value(true));
+
+		AiContext stored = AiContext.fromMap(snapshot.getContext());
+		assertThat(stored.getTaskId()).isEqualTo(7L);
+		assertThat(stored.getExtra()).doesNotContainKey("importMode");
 		verify(this.runStore).save(snapshot);
 	}
 

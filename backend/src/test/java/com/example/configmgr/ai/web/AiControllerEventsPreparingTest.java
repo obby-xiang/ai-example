@@ -112,6 +112,18 @@ class AiControllerEventsPreparingTest {
 	}
 
 	@Test
+	void missingStartAtMsReportsZeroElapsed() {
+		armArchive(List.of(FrameContract.fixture("start", 1L, "runId", RUN_ID, "sessionId", SESSION_ID)), 1L);
+
+		ResponseEntity<?> response = this.controller.events(RUN_ID, null);
+
+		assertThat(response.getStatusCode().value()).isEqualTo(202);
+		@SuppressWarnings("unchecked")
+		Map<String, Object> body = (Map<String, Object>) response.getBody();
+		assertThat(((Number) body.get("elapsedMs")).longValue()).isZero();
+	}
+
+	@Test
 	void reattachWhenTheArchiveAlreadyEndsWithATerminalReplaysInsteadOfPreparing() {
 		// 快照被 TTL 先回收，但归档里已经有终帧：回放 > "准备中"（客户端还能拿到真正的结局）
 		when(this.frameStore.lastSeqIfKnown(RUN_ID)).thenReturn(OptionalLong.of(3L));

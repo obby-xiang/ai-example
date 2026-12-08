@@ -2,6 +2,7 @@ package com.example.configmgr.ai.kb;
 
 import com.example.configmgr.common.ApiResponse;
 import lombok.RequiredArgsConstructor;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -55,8 +56,8 @@ public class AiKbController {
             item.put("title", doc.title());
             item.put("tags", doc.tags());
             item.put("updated_at", doc.updatedAt());
-            item.put("sha", doc.sha() == null || doc.sha().length() <= 12
-                    ? doc.sha() : doc.sha().substring(0, 12) + "…");
+            String sha = doc.sha();
+            item.put("sha", StringUtils.length(sha) <= 12 ? sha : sha.substring(0, 12) + "…");
             items.add(item);
         }
         return ApiResponse.ok(items);

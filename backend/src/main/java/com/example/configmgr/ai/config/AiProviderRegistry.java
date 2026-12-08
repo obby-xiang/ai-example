@@ -186,9 +186,9 @@ public class AiProviderRegistry {
                         lockedVersion, afterBuild, resolved.providerCode(), resolved.modelId());
                 return rebuilt;
             }
-            this.runtimes.keySet().removeIf(existing -> !existing.equals(key));
+            this.runtimes.keySet().removeIf(existing -> ObjectUtils.notEqual(existing, key));
             this.runtimes.put(key, rebuilt);
-            this.apis.keySet().removeIf(existing -> !existing.equals(key));
+            this.apis.keySet().removeIf(existing -> ObjectUtils.notEqual(existing, key));
             this.apis.put(key, api);
             this.lastEvictedConfigVersion.set(lockedVersion);
             log.info("AI provider runtime {} provider={} model={} providerId={} configVersion={}",
@@ -419,7 +419,7 @@ public class AiProviderRegistry {
             if (api == null) {
                 api = newApi(resolved);
             }
-            this.apis.keySet().removeIf(existing -> !existing.equals(key));
+            this.apis.keySet().removeIf(existing -> ObjectUtils.notEqual(existing, key));
             this.apis.put(key, api);
             return api;
         }

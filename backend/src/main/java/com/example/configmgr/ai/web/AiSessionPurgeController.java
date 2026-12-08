@@ -7,6 +7,7 @@ import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.ai.tenant.TenantUser;
+import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -51,70 +52,69 @@ import java.util.Map;
 @RequestMapping("/api/ai")
 public class AiSessionPurgeController {
 
-	private static final Logger log = LoggerFactory.getLogger(AiSessionPurgeController.class);
+    private static final Logger log = LoggerFactory.getLogger(AiSessionPurgeController.class);
 
-	private final AiSessionPurgeService purgeService;
+    private final AiSessionPurgeService purgeService;
 
-	private final RedisAvailability redisAvailability;
+    private final RedisAvailability redisAvailability;
 
-	public AiSessionPurgeController(AiSessionPurgeService purgeService, RedisAvailability redisAvailability) {
-		this.purgeService = purgeService;
-		this.redisAvailability = redisAvailability;
-	}
+    public AiSessionPurgeController(AiSessionPurgeService purgeService, RedisAvailability redisAvailability) {
+        this.purgeService = purgeService;
+        this.redisAvailability = redisAvailability;
+    }
 
-	/**
-	 * 完整会话销毁：{@code DELETE /session/{sid}}。
-	 *
-	 * <p>响应字段即 {@link AiSessionPurgeService.PurgeResult#toBody()} 的当前契约
-	 * （{@code complete/deferred/errors/clientCleanup/...}），另附 {@code identity} 身份快照。
-	 */
-	@DeleteMapping("/session/{sessionId}")
-	public ResponseEntity<Map<String, Object>> purge(@PathVariable String sessionId) {
-		if (!AiSessionService.isValidSessionId(sessionId)) {
-			return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-				.body(errorBody("BAD_REQUEST", "sessionId 必须是正十进制 Long 字符串"));
-		}
-		if (!this.redisAvailability.isAvailable()) {
-			return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(redisUnavailable());
-		}
-		// 无身份 fail-closed：销毁是身份内的操作（键族带身份段、反馈行按三元组删）。
-		// 没有身份上下文时"删谁的会话"没有答案 ⇒ 拒绝，不回落"默认租户"、更不按 sessionId 全量删。
-		// 生产入口由 TenantIdentityFilter 保证有身份；这里兜住任何绕过过滤器的直达调用。
-		if (RequestContextUtils.currentOrNull() == null) {
-			return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-				.body(errorBody(ErrorCodes.TENANT_IDENTITY_REQUIRED, "缺少租户/用户身份上下文，会话销毁不可跨身份执行"));
-		}
-		AiSessionPurgeService.PurgeResult result;
-		try {
-			result = this.purgeService.purge(sessionId, InstanceId.get());
-		}
-		catch (IllegalArgumentException ex) {
-			return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-				.body(errorBody("BAD_REQUEST", "会话销毁请求无效，请检查请求后重试"));
-		}
-		Map<String, Object> body = new LinkedHashMap<>(result.toBody());
-		// 身份快照（纯 additive）：反馈行的删除面 = sessionId + tenantId + userId（V11），
-		// 调用方据此可核对"这次销毁动的是哪个身份的会话数据"。
-		TenantUser identity = RequestContextUtils.currentOrNull();
-		body.put("identity", identity == null ? null
-				: Map.of("tenantId", identity.tenantId(), "userId", identity.userId()));
-		log.info("session purge endpoint sessionId={} complete={} deferred={} errors={}", sessionId,
-				result.complete(), result.deferred().size(), result.errors().size());
-		return ResponseEntity.ok(body);
-	}
+    /**
+     * 完整会话销毁：{@code DELETE /session/{sid}}。
+     *
+     * <p>响应字段即 {@link AiSessionPurgeService.PurgeResult#toBody()} 的当前契约
+     * （{@code complete/deferred/errors/clientCleanup/...}），另附 {@code identity} 身份快照。
+     */
+    @DeleteMapping("/session/{sessionId}")
+    public ResponseEntity<Map<String, Object>> purge(@PathVariable String sessionId) {
+        if (!AiSessionService.isValidSessionId(sessionId)) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(errorBody("BAD_REQUEST", "sessionId 必须是正十进制 Long 字符串"));
+        }
+        if (!this.redisAvailability.isAvailable()) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(redisUnavailable());
+        }
+        // 无身份 fail-closed：销毁是身份内的操作（键族带身份段、反馈行按三元组删）。
+        // 没有身份上下文时"删谁的会话"没有答案 ⇒ 拒绝，不回落"默认租户"、更不按 sessionId 全量删。
+        // 生产入口由 TenantIdentityFilter 保证有身份；这里兜住任何绕过过滤器的直达调用。
+        if (RequestContextUtils.currentOrNull() == null) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(errorBody(ErrorCodes.TENANT_IDENTITY_REQUIRED, "缺少租户/用户身份上下文，会话销毁不可跨身份执行"));
+        }
+        AiSessionPurgeService.PurgeResult result;
+        try {
+            result = this.purgeService.purge(sessionId, InstanceId.get());
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(errorBody("BAD_REQUEST", "会话销毁请求无效，请检查请求后重试"));
+        }
+        Map<String, Object> body = new LinkedHashMap<>(result.toBody());
+        // 身份快照（纯 additive）：反馈行的删除面 = sessionId + tenantId + userId（V11），
+        // 调用方据此可核对"这次销毁动的是哪个身份的会话数据"。
+        TenantUser identity = RequestContextUtils.currentOrNull();
+        body.put("identity", identity == null ? null
+                : Map.of("tenantId", identity.tenantId(), "userId", identity.userId()));
+        log.info("session purge endpoint sessionId={} complete={} deferred={} errors={}", sessionId,
+                result.complete(), result.deferred().size(), result.errors().size());
+        return ResponseEntity.ok(body);
+    }
 
-	private static Map<String, Object> errorBody(String code, String message) {
-		Map<String, Object> body = new LinkedHashMap<>();
-		body.put("code", code);
-		body.put("message", message);
-		return body;
-	}
+    private static Map<String, Object> errorBody(String code, String message) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("code", code);
+        body.put("message", message);
+        return body;
+    }
 
-	private Map<String, Object> redisUnavailable() {
-		Map<String, Object> body = errorBody(RedisAvailability.code(),
-				this.redisAvailability.reason() == null ? "Redis 不可用" : this.redisAvailability.reason());
-		body.put("redis", this.redisAvailability.describeForResponse());
-		return body;
-	}
+    private Map<String, Object> redisUnavailable() {
+        Map<String, Object> body = errorBody(RedisAvailability.code(),
+                StringUtils.defaultString(this.redisAvailability.reason(), "Redis 不可用"));
+        body.put("redis", this.redisAvailability.describeForResponse());
+        return body;
+    }
 
 }

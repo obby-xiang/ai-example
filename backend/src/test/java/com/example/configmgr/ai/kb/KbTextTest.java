@@ -10,6 +10,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class KbTextTest {
 
     @Test
+    void nullTextBecomesEmptyAndKeepsNeutralization() {
+        assertThat(KbText.sanitize(null)).isEmpty();
+        assertThat(KbText.sanitize("<knowledge>x</knowledge>"))
+                .doesNotContain("<knowledge>").doesNotContain("</knowledge>")
+                .contains("＜knowledge＞");
+        assertThat(KbText.normalizeTerm(null)).isEmpty();
+        assertThat(KbText.normalizeTerm("  Ａ  B ")).isEqualTo("a b");
+    }
+
+    @Test
     void snippetRejectsNegativeMaxCharsAndKeepsZeroBehavior() {
         assertThatThrownBy(() -> KbText.snippet("ae\u0301Z", List.of(), -1))
                 .isInstanceOf(IllegalArgumentException.class);

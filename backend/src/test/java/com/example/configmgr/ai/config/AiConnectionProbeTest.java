@@ -191,6 +191,29 @@ class AiConnectionProbeTest {
 	}
 
 	@Test
+	void blankSuccessfulBodyMapsToModelsInvalid() {
+		AiConnectionProbe probe = probe(true, Duration.ofSeconds(2));
+
+		AiConnectionProbe.ProbeResult nullBody = probe.interpret(200, null, 1L);
+		assertThat(nullBody.ok()).isFalse();
+		assertThat(nullBody.status()).isEqualTo(200);
+		assertThat(nullBody.code()).isEqualTo(AiConnectionProbe.CODE_MODELS_INVALID);
+		assertThat(nullBody.models()).isEmpty();
+
+		AiConnectionProbe.ProbeResult emptyBody = probe.interpret(200, "", 1L);
+		assertThat(emptyBody.ok()).isFalse();
+		assertThat(emptyBody.status()).isEqualTo(200);
+		assertThat(emptyBody.code()).isEqualTo(AiConnectionProbe.CODE_MODELS_INVALID);
+		assertThat(emptyBody.models()).isEmpty();
+
+		AiConnectionProbe.ProbeResult blankBody = probe.interpret(200, " \t\r\n", 1L);
+		assertThat(blankBody.ok()).isFalse();
+		assertThat(blankBody.status()).isEqualTo(200);
+		assertThat(blankBody.code()).isEqualTo(AiConnectionProbe.CODE_MODELS_INVALID);
+		assertThat(blankBody.models()).isEmpty();
+	}
+
+	@Test
 	void emptyModelListIsStillOkWithZeroCount() {
 		AiConnectionProbe.ProbeResult result = probe(true, Duration.ofSeconds(2)).fetchModels(this.baseUrl,
 				"/models-empty/models", "probe-key", false);
