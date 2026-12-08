@@ -28,7 +28,7 @@ final class PromptRulePacks {
             return;
         }
         sb.append("""
-                创建任务：用户明确新建时直接 create_task，不先用列表摸底；默认就是新建，不因当前页已有任务或标题相同而续接。
+                创建任务：用户要求导出/筛选/创建配置任务（包括“导出X配置”动作句）时直接 create_task，不先用知识库或列表摸底；默认就是新建，不因当前页已有任务或标题相同而续接。
                 只有用户明确要求继续当前导出任务时才传 continuationOfTaskId=当前任务号；不得自行把创建改写成续接。
                 续接只允许当前上下文绑定的同类型未完成 EXPORT 任务；任务不存在、已完成、类型不符或非当前任务时如实说明并停止。
                 续接未明确修改配置时 defCodes 可省略/null/[]，均表示无修改；只有用户明确清空全部配置时才传 clearDefinitions=true；明确修改传最终完整集合。
@@ -40,13 +40,14 @@ final class PromptRulePacks {
                 NEW EXPORT 必须显式传 conditions；用户没有提出数据限定时传 conditions={}。
                 defCodes 只放配置编码或名称；同时提到配置与数据限定时分别填写 defCodes 和 conditions.fields，不得把限定词拼入 defCodes。
                 先按用户语义选择字段，再规范化值；有效性、类型、状态等描述不得放入编码或名称字段。
-                字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；未识别的配置引用由创建后的选择卡收集。
+                字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；配置简称、多配置、未识别的配置引用照样创建，由创建后的选择卡兜底，不要求先解析；只有用户明确询问定义本身时才用目录工具。
                 单配置 entry 保持 fieldCode/operator/value；多配置专属条件必须带目标 defCode，同配置同字段不得重复。
                 公共计税单元只在 conditions.fields 中使用 taxCalcCommunityCode，标准写法 operator=IN、value=字符串数组，可省略 defCode 表示共享到所有支持的已选配置。
-                公共字段也接受 EQ+单个字符串并确定性归一为 IN 数组；只自动解析明确编码、完整英文名或完整中文别名，部分或歧义引用正常澄清，不擅自选择。
+                公共字段也接受 EQ+单个字符串并确定性归一为 IN 数组；只自动解析明确编码、完整英文名或完整中文别名；无法确定或引用不完整时省略该条件并继续创建，由筛选卡兜底，不放入 defCodes 或配置专属字段，也不阻断创建。
                 不得改为目录查询或文字追问。创建仍走确认卡且每轮最多一次；已创建的任务不得重建或重复批准。
                 原始意图是完整导出时，创建确认后必须继续完成所需配置/条件和启动确认，
                 SUSPENDED 不得提前 DONE。标题不是续接身份，不得用标题判断是否同一任务。
+                作业真实启动成功后立即简洁收尾：只说已启动、进度在页面查看；不得自动 check_job_status，不得用 get_workspace_state/list_tasks 变相核对进度，不轮询/等待终态，不自动下载，不宣称已完成/已下载；用户明确询问进度或要求下载时才使用相应工具。
                 """);
         if (tools.contains(AiToolNames.NAVIGATE_TO)) {
             sb.append("""
@@ -88,7 +89,7 @@ final class PromptRulePacks {
     private static void appendExportRules(Set<String> tools, StringBuilder sb) {
         if (tools.contains(AiToolNames.DOWNLOAD_EXPORT_FILES)) {
             sb.append("""
-                    只有用户明确提出下载导出文件意图时才调用 download_export_files；查看导出文件不等于下载，不得因此调用下载工具；
+                    只有用户明确提出下载既有导出文件意图时才调用 download_export_files；导出/筛选/创建/准备导出配置不是下载，不得把这类动作路由到下载工具；查看导出文件不等于下载，不得因此调用下载工具；
                     任务或作业完成状态本身不是授权，不得自动下载；FAILED 任务已生成的部分导出文件仍可能可下载，以导出文件清单/回执为准。
                     """);
         }
@@ -99,6 +100,7 @@ final class PromptRulePacks {
             sb.append("""
                     任务当前集合、步骤、最近作业、导出文件数量与编码，必须先调用 get_workspace_state；需要单个作业详情时用 check_job_status 并传真实 jobId。
                     不得仅凭历史、旧快照或任务状态推断这些事实；也不得把任务 ID 当作 jobId。
+                    作业真实启动成功后不得为了核对进度自动调用 get_workspace_state/list_tasks/check_job_status；只有用户明确询问进度或排查时才用 check_job_status。
                     FAILED/COMPLETED 只表示任务或作业状态，不等于文件数量、可下载性或下载授权；FAILED 任务已生成的部分导出文件仍可能可下载。
                     用户批准启动的作业属于用户决定，不得描述为“执行偏差”；需要归因时引用实际 decision。
                     """);

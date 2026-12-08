@@ -35542,6 +35542,92 @@
           "reason": "DeepSeek 与 K3 终审均 APPROVED；归档 diff/stat 与 backend-only SHA 逐字节复现；后端 test-compile 与前端 typecheck/lint/build EXIT=0；测试未重跑，基线红测试未写成 PASS，真实环境 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:a9af07c99b4e6cd9264a8f5ed37f52c4e12d02120ac9ac85b326d7d3cf0a357e",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AI 导出提示词与工具描述整改：最终 6 个后端文件仅修改模型可见文本块、@Tool description 与 tools.yaml description，工具名、参数/schema、注册、scope、方法体、状态机、API、Redis/DB 均未变化；计划文档记录两片范围与真实验证状态。独立 DeepSeek 首轮指出 check_job_status 下载前核对越界、get_workspace_state 双端不一致及防猜测保护丢失，K3 逐项裁决后完成精确返修；scoped DeepSeek 与 K3 终审均 APPROVED。最终归档 ai-export-prompt-copy.diff SHA-256=2e83b72eb65646b97248621c89908bafbd68a577a58beafaa2755a23ccffd973，stat SHA-256=20e4920fba025d9b045af436be8cf1853bfd7c52cff30b85179bae97492848dc，与当前工作区一致。5 个生产 Java 已执行 IDEA Reformat Code，返回 ok、零格式变化；YAML 和计划不做 IDEA 格式化。返修后离线 Maven -DskipTests test-compile EXIT=0，git diff --check EXIT=0。真实模型两个导出例句、启动后不自动查状态、HTTP/SSE、Redis 与真实导出均 NOT_RUN，不以静态审查或编译冒充实测。",
+      "reviewedAt": "2026-12-08T10:06:57+08:00",
+      "reviewer": "施工：DeepSeek；独立复审：DeepSeek scoped APPROVED；独立复核：K3.1 Pro 终审 APPROVED；交付门禁：主控逐 hunk 复核 + 5 个后端 Java IDEA Reformat 零改动 + test-compile",
+      "specChanges": [
+        {
+          "change": "自然语言导出/筛选/准备导出配置动作直接 create_task，简称、多配置和未识别引用不再先查知识库或目录，也不以纯文字澄清阻断；明确下载既有导出文件仍走 download_export_files。",
+          "reason": "消除创建前置查询规则冲突，恢复用户批准的双卡兜底流程，同时保持既有文件下载路由不变。",
+          "impact": "仅改变模型路由提示，不改任何后端执行逻辑；0021 仍只进入 conditions.fields.taxCalcCommunityCode，未识别条件省略并继续创建。"
+        },
+        {
+          "change": "作业真实启动成功后立即收尾，不自动 check_job_status，不借 get_workspace_state/list_tasks 轮询终态，不自动下载或宣称已完成。",
+          "reason": "用户明确要求启动后由页面展示进度，避免多余工具调用和状态误述。",
+          "impact": "仅改变模型收尾提示；用户主动询问进度或排查时仍可使用现有只读工具，任务与作业状态机不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbPromptSection.java",
+          "status": "checked",
+          "reason": "仅新增 KB 不作为任务前置、参数或进度来源的文本；IDEA Reformat 零变化，无 Java 逻辑 diff。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbTools.java",
+          "status": "checked",
+          "reason": "3 个 @Tool description 仅补 KB 使用边界；方法签名、方法体、转换器和 scope 未变，IDEA Reformat 零变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java",
+          "status": "checked",
+          "reason": "任务、导出与事实规则文本同步直接创建、既有文件下载及启动后收尾口径；append 控制流未变，IDEA Reformat 零变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "SYSTEM_PROMPT 文本块明确双卡兜底、目录/KB 边界和启动后禁止轮询；Java 执行语句未变，IDEA Reformat 零变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "仅 @Tool fallback description 与 YAML 同口径；已删除下载前状态核对扩张并恢复编码防猜测保护，方法体和注册不变，IDEA Reformat 零变化。"
+        },
+        {
+          "path": "backend/src/main/resources/ai/tools.yaml",
+          "status": "checked",
+          "reason": "仅 description 标量文本变化，YAML 键、层级和工具配置不变；get_workspace_state 与 Java 负向边界一致。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-08-ai-export-prompt-and-edit-dialog.md",
+          "status": "checked",
+          "reason": "记录导出与编辑框两片目标、白名单、单测试约束和 NOT_RUN 边界；Task 1 施工步骤据实勾选，双审与真实模型验证不伪写完成。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "pom.xml、package.json 和锁文件零 diff，未新增或升级依赖，未新增工具类。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "5 个 Java 仅字符串内容变化并经 IDEA Reformat 返回 ok；无 API、注解结构、控制流、集合或空值语义变化。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未修改日志语句、异常类型、catch、重试或错误出口；仅提示模型不得把已启动误述为已完成。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "模型提示收敛为现有双卡流程和启动后简洁收尾，不新增用户提示、按钮、卡片、确认或技术话术。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "工具注册、参数 schema、SSE/API、Redis/DB、租约、线程池和状态机零执行逻辑 diff。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改流式分帧、编码或 JSON 序列化；仅 Java 文本块与 YAML 中文描述变化。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "最终 diff/stat 哈希经 scoped DeepSeek 与 K3 终审批准；IDEA Reformat 零变化、返修后 test-compile 和 diff check 通过，真实模型三场景明确 NOT_RUN。"
+        }
+      }
     }
   ]
 }
