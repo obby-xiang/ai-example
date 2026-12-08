@@ -37298,6 +37298,29 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审批准，单it RED/GREEN与构建真实，真实刷新联调NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:ec10c33aa603a8d83d9ca07bd1494ea5d9a93c3b96773e9eb0ab29d13212bf3c",
+      "status": "reviewed",
+      "reason": "修复DeepSeek真实复测发现的会话状态信封误解析：sessionStatus复用unwrapApiData，仅对象中的ALIVE/EXPIRED/PURGED有效，裸值/非法载荷UNKNOWN，网络/503仍不冒充过期；store仅补probe UNKNOWN类型。DeepSeek独立复核与K3终审APPROVED_FOR_MERGE。解析和裸值自然RED→GREEN，发送拦截验证confirm=1、消息不增、chat=0、草稿保留，定向mutation性质如实；typecheck/lint/build通过。真实后端+浏览器回归NOT_RUN，合并后仅DeepSeek复测。",
+      "reviewedAt": "2026-12-08T21:18:13+08:00",
+      "reviewer": "施工DeepSeek agent-297；独立DeepSeek agent-294；K3.1 Pro agent-1638终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"会话状态只接受当前信封对象中的三态，裸状态不再兼容。","reason":"真实复测证明信封误当裸字符串导致UNKNOWN并放行过期发送。","impact":"EXPIRED发送前拦截且无气泡、草稿保留；非法或故障仍UNKNOWN。"}
+      ],
+      "files": [
+        {"path":"frontend/src/api/ai.ts","status":"checked","reason":"复用unwrapApiData，仅对象状态白名单，无裸响应兼容。"},
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"probe联合类型补UNKNOWN，既有状态守卫与异常分支不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有unwrapApiData和会话状态守卫，无新增依赖。"},
+        "java-api-style": {"status":"not-affected","reason":"仅前端TypeScript，未使用IDEA格式化。"},
+        "logging-exception-safety": {"status":"checked","reason":"非法/裸值UNKNOWN，网络与503不伪装过期，后端410保持兜底。"},
+        "toc-interaction": {"status":"checked","reason":"过期发送前弹既有新建提示，无消息气泡、不丢草稿、不自动重发。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"仅修正当前状态API信封契约，不改Redis、TTL或多实例行为。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，单it RED/GREEN与构建真实，真实浏览器回归待合并后DeepSeek执行。"}
+      }
     }
   ]
 }
