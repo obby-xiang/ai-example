@@ -267,7 +267,7 @@ describe('选择用途复用 DefSelector', () => {
     expect(api.listDefinitions).not.toHaveBeenCalled()
   })
 
-  it('已决只读卡缺快照时按现状回退且不反查定义', async () => {
+  it('已决只读卡缺快照时仍用表格并由 options 派生且不反查定义', async () => {
     api.listDefinitions.mockRejectedValue(new Error('must not refetch definitions'))
     const wrapper = mount(FormRenderer, {
       props: {
@@ -280,7 +280,7 @@ describe('选择用途复用 DefSelector', () => {
     })
     await flushPromises()
 
-    expect(wrapper.find('.def-selector-stub').exists()).toBe(false)
+    expect(renderedStub(wrapper)).toMatchObject({defs: ['A', 'B'], names: ['甲', '乙'], value: ['A'], disabled: true})
     expect(wrapper.text()).toContain('甲')
     expect(api.listDefinitions).not.toHaveBeenCalled()
   })

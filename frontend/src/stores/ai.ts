@@ -4908,6 +4908,17 @@ export const useAiStore = defineStore('ai', {
          * 一起消失；排队等于**让实时路径与恢复路径同构**。不提供"批量一次提交"：仍逐张确认（HITL 语义）。
          */
         queuedForms: [] as QueuedGenerativeForm[],
+
+        /**
+         * 未提交草稿的**只读展示副本**（toolCallId → values）。
+         *
+         * <p>停止/显式取消/队列取消/过期收口把用户已填值从这里保留下来，供只读卡继续展示；
+         * 它**不是**提交值（永不写入 `submittedValues`、不参与已提交判断），提交成功或换会话即清。
+         */
+        unsubmittedFormValues: {} as Record<string, Record<string, unknown>>,
+
+        /** 会话过期的本地展示状态（仅本页签；不持久化、不跨页签共享）。 */
+        sessionExpiryState: 'unknown' as 'unknown' | 'alive' | 'expired' | 'purged',
         /**
          * 快照恢复时**尚未呈现**的同批待决条目。
          *
@@ -9029,6 +9040,7 @@ export const useAiStore = defineStore('ai', {
                 || hasStoppedRun(this.sessionId, runId, this.sessionIdentity)) {
                 return
             }
+            void this.checkSessionExpiryOnReconnect()
             const host = this.messages.find((item) => item.parts.some(
                 (part): boolean => part.kind === 'tool' && part.toolCallId === toolCallId
             )) ?? (recoveryEntriesByRun.get(runId)?.byToolCallId.has(toolCallId)
@@ -9065,6 +9077,9 @@ export const useAiStore = defineStore('ai', {
                 // 空内容依旧静默（面板层已用 trim 拦过，此处只是防御）
                 return {outcome: 'not-sent', userMessageId: null}
             }
+            // 本轮是否“已有历史”：只看本地实际历史（发号/乐观消息之前捕获）。
+            // 已发号本身不等于续聊——首轮新会话必须为 false。
+            const expectExistingSession = this.messages.length > 0
             // O02：同 tick 的「停止 + 发送」—— 停止是一个决策，必须**先落地**（本地收敛同步生效，
             // 这里等 cancel 送达）再判断能不能发、是不是忙态：否则 /chat 会撞上停止尚未传播的
             // 残留 409，界面随即谎报"上一轮仍在进行中"。等待有界（见 waitForStopSettlement）。
@@ -9317,7 +9332,7 @@ export const useAiStore = defineStore('ai', {
                 for (; ;) {
                     try {
                         await aiApi.chat(
-                            {sessionId, message: content, context, clientRequestId},
+                            {sessionId, message: content, context, clientRequestId, expectExistingSession},
                             handlers,
                             options
                         )
@@ -9383,6 +9398,7 @@ export const useAiStore = defineStore('ai', {
                 logCaughtError(error, 'stores/ai.ts:7307')
                 const busyConflict = error instanceof ApiError && error.code === ErrorCode.SESSION_BUSY
                 const sessionPurged = error instanceof ApiError && error.code === ErrorCode.SESSION_PURGED
+                const sessionExpired = error instanceof ApiError && error.code === ErrorCode.SESSION_EXPIRED
                 // 409 回执里的 runId 只作**手动**"回到进行中的回答"入口。
                 // 不自动重挂、不轮询；持有者不可知（unknown=true / 无 runId）时不登记，绝不编造地址。
                 // O02：还必须是**权威活动运行** —— 本端刚停止的那一轮、已收到终态的轮都不是
@@ -9395,7 +9411,17 @@ export const useAiStore = defineStore('ai', {
                     // 因此这里照旧：能证明是本端已停的轮（stoppedRunId）或已终态的轮才不算"仍在进行中"。
                     this.busyRun = this.isAuthoritativeBusyRun(busy) ? busy : null
                 }
-                if (sessionPurged) {
+                if (sessionExpired) {
+                    // 410 SESSION_EXPIRED = 本地有历史但服务端口子已自然过期：不清本地旧内容、
+                    // 不 adoptFreshSession（不自动重建旧 id）、不自动重发；提示后由用户显式新建。
+                    if (isCurrentRound()) {
+                        // 先走通用错误收口（清乐观气泡/错误卡），再落过期状态与提示 ——
+                        // 顺序保证过期提示不被 handleChatError 的通用文案覆盖。
+                        this.handleChatError(error, assistant.id)
+                        this.sessionExpiryState = 'expired'
+                        setNotice(this, 'ai.notice.sessionExpired')
+                    }
+                } else if (sessionPurged) {
                     // 410 SESSION_PURGED = 服务端已销毁该 sessionId（`/chat` 开新轮前的销毁守卫）。
                     // 唯一出路是**本地**换新 id：复用 adoptFreshSession（换 id + 清现场：镜像/乐观气泡/在途轮），
                     // 不再 DELETE 已销毁的会话、不自动重发；用户原稿由面板既有的"失败回稿"留在输入框一处。
@@ -9627,6 +9653,7 @@ export const useAiStore = defineStore('ai', {
         ): Promise<void> {
             const entrySessionEpoch = sessionEpoch
             const entryRoundEpoch = roundEpoch
+            void this.checkSessionExpiryOnReconnect()
             const explicit = typeof runId === 'string' && runId.trim() !== '' ? runId : null
             const targetRunId = explicit ?? this.activeRunId
             // 问题2：在首个 await 之前同步登记"正在接管的 run"—— 同一 tick 的 stop 才停得到它。
@@ -10360,6 +10387,11 @@ export const useAiStore = defineStore('ai', {
             if (this.businessWriteBlocked) {
                 return
             }
+            if (this.sessionExpiryState === 'expired' || this.sessionExpiryState === 'purged') {
+                // 过期后继续会话的操作统一拦截：不提交、不写决策，只提示。
+                this.noteSessionExpiredOnce()
+                return
+            }
             const runId = this.activeRunId
             let host: ChatMessage | null = null
             let name: string
@@ -10925,6 +10957,7 @@ export const useAiStore = defineStore('ai', {
                 return
             }
             clearFormDraft(toolCallId)
+            delete this.unsubmittedFormValues[toolCallId]
             frontendToolsInFlight.delete(toolCallId)
             this.activeForm = null
             this.promoteNextForm()
@@ -10984,10 +11017,15 @@ export const useAiStore = defineStore('ai', {
             // 那几个字会随卡一起消失（恢复出来是 250ms 前的样子）。
             const form = this.activeForm
             if (form) {
+                this.unsubmittedFormValues[form.toolCallId] = {...form.values}
                 flushFormDraft(form.toolCallId)
                 frontendToolsInFlight.delete(form.toolCallId)
             }
             for (const entry of this.queuedForms) {
+                const draft = loadFormDraft(entry.toolCallId)
+                if (draft !== null && Object.keys(draft).length > 0) {
+                    this.unsubmittedFormValues[entry.toolCallId] = draft
+                }
                 flushFormDraft(entry.toolCallId)
                 frontendToolsInFlight.delete(entry.toolCallId)
             }
@@ -11537,6 +11575,11 @@ export const useAiStore = defineStore('ai', {
             if (this.businessWriteBlocked) {
                 return
             }
+            if (this.sessionExpiryState === 'expired' || this.sessionExpiryState === 'purged') {
+                // 过期后继续会话的提交统一拦截：不发请求、不写提交值、草稿原样保留。
+                this.noteSessionExpiredOnce()
+                return
+            }
             const form = this.activeForm
             // 问题7：停止后表单已收起（且可能已被标记取消）—— 不再发起提交请求。
             if (!form || form.status !== 'filling' || this.stopped || this.stoppedRunId === form.runId) {
@@ -11564,6 +11607,8 @@ export const useAiStore = defineStore('ai', {
                 return
             }
             const resultText = JSON.stringify(values)
+            form.values = {...values}
+            form.cancelling = false
             form.status = 'submitting'
             form.error = null
             form.fieldErrors = []
@@ -11697,6 +11742,7 @@ export const useAiStore = defineStore('ai', {
             const values = {...form.values}
             // 复用既有在途态：请求期间表单保持可见但禁用，避免双击/重入发出第二个取消。
             form.status = 'submitting'
+            form.cancelling = true
             // T2a-D#2（A2）：本地 cancel 仅乐观置位 —— 只收敛仍处 pending 的 pendingCall 投影；
             // 帧终态为最终裁决，后到帧可覆盖此乐观 cancelled（他端先提交时翻为 succeeded，不降级）
             this.applyPendingTerminal(form.toolCallId, 'cancelled')
@@ -11712,7 +11758,8 @@ export const useAiStore = defineStore('ai', {
                 return
             }
             if (this.activeForm?.toolCallId === form.toolCallId) {
-                // 已有可判定结局：按原口径清草稿、收卡（明确失败只落原因）。
+                // 已有可判定结局：先留只读展示副本，再按原口径清草稿、收卡（明确失败只落原因）。
+                this.unsubmittedFormValues[form.toolCallId] = {...values}
                 clearFormDraft(form.toolCallId)
                 form.values = {}
                 form.status = 'cancelled'
@@ -11767,6 +11814,10 @@ export const useAiStore = defineStore('ai', {
                     return
                 }
                 this.restoredPendingQueue = this.restoredPendingQueue.filter((item) => item.toolCallId !== toolCallId)
+                const queuedDraft = loadFormDraft(toolCallId)
+                if (queuedDraft !== null && Object.keys(queuedDraft).length > 0) {
+                    this.unsubmittedFormValues[toolCallId] = queuedDraft
+                }
                 this.discardQueuedForm(toolCallId)
                 if (!this.hasDecidedPendingResidue(toolCallId)) {
                     this.applyPendingTerminal(toolCallId, 'cancelled')
@@ -12522,7 +12573,8 @@ export const useAiStore = defineStore('ai', {
             // 问题5：表单 POST 已发出（status='submitting'）⇒ 把用户提交的值快照到段上，
             // 让这一段保持既有「✓ 已提交 / 结果待确认」只读态，而不是被下面伪记成取消。
             const submittingForm = this.activeForm
-            if (submittingForm !== null && submittingForm.status === 'submitting') {
+            if (submittingForm !== null && submittingForm.status === 'submitting'
+                && submittingForm.cancelling !== true) {
                 this.holdSubmittedFormPart(submittingForm.toolCallId, submittingForm.values)
             }
             // 停止只收起表单卡，**保留未提交草稿**（只有明确放弃才清 —— 见
@@ -12677,6 +12729,11 @@ export const useAiStore = defineStore('ai', {
          */
         async submitFeedback(messageId: string, rating: 1 | -1 | 0, excerpt?: string): Promise<boolean> {
             if (rating !== 1 && rating !== -1 && rating !== 0) {
+                return false
+            }
+            if (this.sessionExpiryState === 'expired' || this.sessionExpiryState === 'purged') {
+                // 过期后不再写反馈（避免孤儿反馈），只提示；本地赞踩态由面板回滚。
+                this.noteSessionExpiredOnce()
                 return false
             }
             // Task 4 引导门：反馈属于对话域（带身份头 + 会话号），未就绪不发空 id。
@@ -12964,6 +13021,77 @@ export const useAiStore = defineStore('ai', {
          * <li>发号失败 ⇒ 返回 '' 并给出可见提示；绝不本地生成、绝不用空 id 兜底。</li>
          * </ul>
          */
+        async checkSessionStatus(): Promise<'ALIVE' | 'EXPIRED' | 'PURGED' | 'UNKNOWN'> {
+            const sessionId = this.sessionId
+            if (sessionId === '') {
+                return 'ALIVE'
+            }
+            const probe = (aiApi as { sessionStatus?: (id: string) => Promise<'ALIVE' | 'EXPIRED' | 'PURGED'> })
+                .sessionStatus
+            if (typeof probe !== 'function') {
+                return 'UNKNOWN'
+            }
+            try {
+                const state = await probe(sessionId)
+                if (state === 'ALIVE') {
+                    this.sessionExpiryState = 'alive'
+                    // ALIVE：清掉当前会话的去重键，之后的再次过期可以重新提示一次。
+                    const identity = this.identity
+                    const key = `${sessionId}\0${identity?.tenantId ?? ''}:${identity?.userId ?? ''}`
+                    this.sessionExpiryPrompted = this.sessionExpiryPrompted.filter((item) => item !== key)
+                    return state
+                }
+                if (state === 'PURGED') {
+                    this.sessionExpiryState = 'purged'
+                    return state
+                }
+                if (state === 'EXPIRED') {
+                    this.sessionExpiryState = 'expired'
+                    return state
+                }
+                // 白名单之外的值（含后端未来新增状态）一律未知，不得冒充过期。
+                this.sessionExpiryState = 'unknown'
+                return 'UNKNOWN'
+            } catch (error) {
+                logCaughtError(error, 'ai:session-status')
+                this.sessionExpiryState = 'unknown'
+                return 'UNKNOWN'
+            }
+        },
+
+        /** 换会话/接手后清过期展示状态；只清该会话自己的过期提示，不 blanket 清其他通知。 */
+        clearSessionExpiryState(): void {
+            this.sessionExpiryState = 'unknown'
+            this.sessionExpiryPrompted = []
+            if (this.noticeCode === 'ai.notice.sessionExpired') {
+                clearNotice(this)
+            }
+        },
+
+        /** 被动检查发现过期后的单条提示（本页签按会话去重；不持久化、不跨页签共享）。 */
+        sessionExpiryPrompted: [] as string[],
+
+        /** SSE 重连/重挂时补一次只读检查（过期只提示，不自动重置、不自动重发）。 */
+        async checkSessionExpiryOnReconnect(): Promise<void> {
+            const state = await this.checkSessionStatus()
+            if (state === 'EXPIRED' || state === 'PURGED') {
+                this.noteSessionExpiredOnce()
+            }
+        },
+
+        noteSessionExpiredOnce(): void {
+            const identity = this.identity
+            const key = `${this.sessionId}\0${identity?.tenantId ?? ''}:${identity?.userId ?? ''}`
+            if (this.sessionExpiryPrompted.includes(key)) {
+                return
+            }
+            if (this.sessionExpiryPrompted.length >= 32) {
+                this.sessionExpiryPrompted.shift()
+            }
+            this.sessionExpiryPrompted.push(key)
+            setNotice(this, 'ai.notice.sessionExpired')
+        },
+
         async ensureSession(): Promise<string> {
             const entryEpoch = sessionEpoch
             if (this.sessionId !== '') {
@@ -13170,6 +13298,8 @@ export const useAiStore = defineStore('ai', {
             // 换会话/换身份 ⇒ 上一次发号失败的结论不带走（新窗口重新判定）。
             this.sessionIssueFailed = false
             this.messages = []
+            this.unsubmittedFormValues = {}
+            this.clearSessionExpiryState()
             this.composerDraftOwnerKey = null
             ensureComposerDraftOwner(this)
             this.activeRunId = null
@@ -13595,6 +13725,8 @@ export const useAiStore = defineStore('ai', {
             this.sessionId = sessionId
             this.sessionIdentity = this.identity
             this.sessionIssueFailed = false
+            this.unsubmittedFormValues = {}
+            this.clearSessionExpiryState()
             // 接手让渡会话 = 放弃本页签的空白旧会话（指针已被新会话覆盖，旧 id 不再可恢复）：
             // 回收其请求代次，避免每次接手让渡都留下一条永不删除的 sessionId 键。
             if (previous !== '' && previous !== sessionId) {
@@ -13644,7 +13776,12 @@ export const useAiStore = defineStore('ai', {
                 // 用户主动新建对话 = 本页签自己的会话意图 ⇒ 复制来源的接手资格作废
                 // （此后原会话让渡也不接手，防"新建完之后又被换回原会话"的串会话）。
                 clearHandoffOrigin()
+                // 输入框草稿跨会话保留：先捕获，换会话后立即恢复，再由首次发号继承到新会话。
+                const draft = this.composerDraft
                 this.adoptFreshSession()
+                if (draft !== '') {
+                    this.setComposerDraft(draft)
+                }
                 void purgeSession(oldSessionId, purgeIdentity)
                 // 发号与所有权认领保持既有 ensureSession 口径；失败时不以空 id 发请求。
                 await this.ensureSession()

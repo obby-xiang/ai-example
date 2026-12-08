@@ -322,7 +322,7 @@ import {definitionsApi} from '@/api/definitions'
 import {logCaughtError} from '@/utils/log-caught-error'
 import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
 import DefSelector from '@/components/wizard/DefSelector.vue'
-import type {ConfigDefinition, ConfigLevel} from '@/types/definition'
+import type {ConfigDefinition, ConfigLevel, SelectorDefRow} from '@/types/definition'
 
 type FormModelValue = string | undefined | string[]
 
@@ -620,15 +620,29 @@ const readonlySnapshotRows = computed<ConfigDefinition[]>(() => {
   return rows
 })
 
-const useSnapshotTable = computed(() => props.readonly === true && isSelectionForm.value
-    && readonlySnapshotRows.value.length > 0)
+/**
+ * 只读选择卡的行来源：快照优先；快照缺失时由 `schema.options` 派生 code/name
+ * （无层级/描述 ⇒ DefSelector 隐藏对应列），绝不反查定义、不补假数据。
+ */
+const readonlyOptionRows = computed<SelectorDefRow[]>(() => {
+  if (props.readonly !== true || !isSelectionForm.value) {
+    return []
+  }
+  if (readonlySnapshotRows.value.length > 0) {
+    return readonlySnapshotRows.value
+  }
+  return (selectionField.value?.options ?? []).map((option) => ({
+    code: option.value,
+    name: option.label ?? option.value
+  }))
+})
 
 function isInteractiveSelection(field: FormFieldSpec): boolean {
-  return isSelectionField(field) && (props.readonly !== true || useSnapshotTable.value)
+  return isSelectionField(field)
 }
 
-function selectionRowsFor(): readonly ConfigDefinition[] {
-  return props.readonly === true ? readonlySnapshotRows.value : selectionRows.value
+function selectionRowsFor(): readonly SelectorDefRow[] {
+  return props.readonly === true ? readonlyOptionRows.value : selectionRows.value
 }
 
 async function loadSelectionDefinitions(): Promise<void> {

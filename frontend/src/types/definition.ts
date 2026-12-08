@@ -65,6 +65,21 @@ export interface ConfigDefinition {
     updatedAt?: string
 }
 
+/**
+ * 选择器行：人工导入/导出与快照回填带完整 `ConfigDefinition`；
+ * AI 只读卡在快照缺失时只能用 `schema.options` 派生（无层级/描述 ⇒ 隐藏对应列）。
+ */
+export interface SelectorDefRow {
+    code: string
+    name: string
+    level?: ConfigLevel
+    description?: string | null
+    sortOrder?: number
+    deps?: string | null
+    keyword?: string | null
+    fields?: readonly ConfigField[]
+}
+
 /** 定义列表查询参数。 */
 export interface DefinitionQuery {
     /** 层级过滤：GLOBAL/COUNTRY/TAX_UNIT */

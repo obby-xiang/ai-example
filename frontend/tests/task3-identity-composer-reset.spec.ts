@@ -169,3 +169,43 @@ describe('Task 3 · 跨身份草稿', () => {
     wrapper.unmount()
   })
 })
+
+/**
+ * 2026-12-08：新建对话（resetSession）不得丢输入框草稿。
+ *
+ * <p>草稿在 `adoptFreshSession()` 之前捕获、之后立即恢复，再由首次发号继承到新会话；
+ * 发号失败同样保留草稿（不自动重发）。
+ */
+describe('2026-12-08 · 新建对话保留草稿', () => {
+  async function freshStore(): Promise<ReturnType<typeof import('@/stores/ai')['useAiStore']>> {
+    const { useAiStore } = await import('@/stores/ai')
+    const store = useAiStore()
+    store.identity = { tenantId: 7, userId: 71 }
+    return store
+  }
+
+  it('新建成功：草稿在换会话后恢复并沿用首次发号继承', async () => {
+    const store = await freshStore()
+    store.sessionId = '7001'
+    store.setComposerDraft('还没发出去的草稿')
+    api.createSession.mockResolvedValue('7002')
+
+    await store.resetSession()
+
+    expect(store.sessionId).toBe('7002')
+    expect(store.composerDraft).toBe('还没发出去的草稿')
+  })
+
+  it('新建发号失败：草稿仍保留，会话保持为空', async () => {
+    const store = await freshStore()
+    store.sessionId = '7001'
+    store.setComposerDraft('还没发出去的草稿')
+    api.createSession.mockRejectedValue(new Error('down'))
+
+    await store.resetSession()
+
+    expect(store.sessionId).toBe('')
+    expect(store.composerDraft).toBe('还没发出去的草稿')
+    expect(store.sessionIssueFailed).toBe(true)
+  })
+})

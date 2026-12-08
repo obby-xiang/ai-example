@@ -194,6 +194,7 @@
       "staleConfirmCard": "Expired. This turn has ended and the action was not executed.",
       "mirrorQuotaExceeded": "This browser cannot save this turn's draft. You may not see the recent conversation after refreshing.",
       "sessionPurged": "The conversation was updated automatically. Your last message was not sent; its content is preserved in the input box. Send it again.",
+      "sessionExpired": "This conversation has expired; old content is visible only on this device and sending is paused. Start a new conversation — your draft is kept.",
       "formSubmittedElsewhere": "This form was submitted in another window; local editing has stopped",
       "upstreamRetry": "Connection interrupted; restoring",
       "turnError": "This turn did not complete. Generated content and your entries are preserved; please retry.",
@@ -443,6 +444,7 @@
         "description": "The current conversation will be cleared and cannot be recovered.",
         "runningNote": "The current response is still being generated. Its contents will not be kept if you clear the conversation.",
         "pendingNote": "There are actions awaiting confirmation or forms awaiting input. These will not be kept if you clear the conversation.",
+        "draftNote": "Your composer draft will be kept.",
         "cancel": "Cancel",
         "confirm": "Confirm"
       },
@@ -466,7 +468,15 @@
       "taskTarget": "{type} task #{taskId} “{title}”",
       "taskTargetUntitled": "{type} task #{taskId}",
       "taskActionTarget": "{action}: {target}",
+      "overwriteTitle": "Overwrite input",
       "overwriteConfirm": "The input box already has content. Editing will overwrite it. Continue?",
+      "presetOverwriteConfirm": "The input box already has content. Continuing will overwrite it. Continue?",
+      "sessionExpired": {
+        "title": "Conversation expired",
+        "message": "This conversation has expired and the message was not sent. Starting a new conversation keeps your draft.",
+        "newChat": "New conversation (keep draft)",
+        "readOnly": "This conversation has expired. The content below is visible only on this device (read-only); sending and continuing actions are paused."
+      },
       "sendNotSentInline": "(this message was not sent: {message})",
       "degradeUnknown": "AI availability has not been detected yet. Try again later or contact your administrator.",
       "composer": {

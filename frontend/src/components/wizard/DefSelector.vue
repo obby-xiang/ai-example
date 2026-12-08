@@ -67,7 +67,7 @@
       <el-table-column v-if="props.showIndex" type="index" :label="t('wizard.defs.index')" width="64"/>
       <el-table-column prop="code" :label="t('wizard.defs.code')" width="160"/>
       <el-table-column prop="name" :label="t('wizard.defs.name')" min-width="140"/>
-      <el-table-column :label="t('wizard.defs.level')" width="90">
+      <el-table-column v-if="hasLevel" :label="t('wizard.defs.level')" width="90">
         <template #default="{ row }">
           <el-tag size="small" :type="levelType(row.level)">{{ levelLabel(row.level) }}</el-tag>
         </template>
@@ -81,7 +81,7 @@
           <span v-else class="text-[#c0c4cc]">{{ t('wizard.defs.none') }}</span>
         </template>
       </el-table-column>
-      <el-table-column prop="description" :label="t('wizard.defs.description')" min-width="160" show-overflow-tooltip/>
+      <el-table-column v-if="hasDescription" prop="description" :label="t('wizard.defs.description')" min-width="160" show-overflow-tooltip/>
       <template #empty>
         <el-empty :description="t('wizard.defs.empty')" :image-size="60"/>
       </template>
@@ -103,13 +103,13 @@ import {useI18n} from 'vue-i18n'
  */
 import {computed, nextTick, ref, watch} from 'vue'
 import {isEmpty} from 'lodash'
-import type {ConfigDefinition, ConfigLevel} from '@/types/definition'
+import type {ConfigLevel, SelectorDefRow} from '@/types/definition'
 
 const {t} = useI18n()
 
 const props = withDefaults(
     defineProps<{
-      defs: readonly ConfigDefinition[]
+      defs: readonly SelectorDefRow[]
       /** 已选配置项编码（v-model） */
       modelValue: readonly string[]
       loading?: boolean
@@ -190,7 +190,11 @@ function clearPendingAfterRender(): void {
 
 const selectedSet = computed(() => new Set(effectiveSelection.value))
 
-function isSelected(row: ConfigDefinition): boolean {
+/** 行里没有层级/描述（AI 只读卡由 options 派生）⇒ 隐藏对应列，不补假值。 */
+const hasLevel = computed(() => props.defs.some((def) => def.level !== undefined))
+const hasDescription = computed(() => props.defs.some((def) => (def.description ?? '') !== ''))
+
+function isSelected(row: SelectorDefRow): boolean {
   return selectedSet.value.has(row.code)
 }
 
@@ -222,7 +226,7 @@ const partiallyVisibleSelected = computed(() => {
  * 行勾选框：选中集由 `effectiveSelection` 决定（同 tick 内先读待落盘的
  * `pendingSelection`），筛选隐藏的行保留原状态。
  */
-function toggleRow(row: ConfigDefinition): void {
+function toggleRow(row: SelectorDefRow): void {
   if (props.disabled) {
     return
   }
@@ -249,7 +253,7 @@ function toggleAllVisible(): void {
 }
 
 /** 依赖：REFERENCE 字段引用的配置编码（去重、排除自身） */
-function dependenciesOf(def: ConfigDefinition): string[] {
+function dependenciesOf(def: SelectorDefRow): string[] {
   const codes = new Set<string>()
   if (def.deps && def.deps !== def.code) {
     codes.add(def.deps)
@@ -262,11 +266,11 @@ function dependenciesOf(def: ConfigDefinition): string[] {
   return [...codes]
 }
 
-function levelType(level: ConfigLevel): 'success' | 'warning' | 'primary' | 'info' {
+function levelType(level?: ConfigLevel): 'success' | 'warning' | 'primary' | 'info' {
   return level === 'GLOBAL' ? 'success' : level === 'COUNTRY' ? 'warning' : 'primary'
 }
 
-function levelLabel(level: ConfigLevel): string {
-  return t(`views.definitions.${level.toLowerCase()}`)
+function levelLabel(level?: ConfigLevel): string {
+  return level ? t(`views.definitions.${level.toLowerCase()}`) : ''
 }
 </script>
