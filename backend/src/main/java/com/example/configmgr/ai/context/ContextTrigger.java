@@ -167,8 +167,8 @@ public final class ContextTrigger {
      * 连"原始占比已经要求更高一级"也一起挡掉。升级的判据只能看<b>原始目标级</b>与谱系位置。
      */
     public static boolean isUpgradeAllowed(Level raw, Level lineage) {
-        Level target = ObjectUtils.defaultIfNull(raw, Level.NONE);
-        Level current = ObjectUtils.defaultIfNull(lineage, Level.NONE);
+        Level target = ObjectUtils.getIfNull(raw, Level.NONE);
+        Level current = ObjectUtils.getIfNull(lineage, Level.NONE);
         return target.ordinal() > current.ordinal();
     }
 
