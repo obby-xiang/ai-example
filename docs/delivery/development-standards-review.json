@@ -36342,6 +36342,32 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未修改编码、SSE 流式解析或 JSON 序列化逻辑；文件名默认值仅是字符串 null 归一。"},
         "verification-review": {"status":"checked","reason":"9 个必补单方法 PASS（含三条覆盖删除路径）、最终 test-compile EXIT=0、diff check 通过；Htax 两项仍 BLOCKED/NOT_RUN，日志见 <RUNTIME_LOG_DIR>/p07-p09/。"}
       }
+    },
+    {
+      "fingerprint": "sha256:ba04b5ae979d8f0ebd4ac27e1dab09f5d2d011bf3339174b0ffe78c027425d9c",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核未知配置提示口径对齐：无唯一命中时不猜测、不反复查询、不阻断，create_task传defCodes=[]，选择卡按既有默认全选规则兜底且用户可修改；清除保留原引用表述。明确名称/简称先list校准、准确编码复用、未指定配置及一配置一元素不变；筛选/KB/下载/启动/schema/方法体零变化。最终5文件diff SHA-256=1c4476473972584b11f4b0f2319ebc6682e0616974dadf811dbfc2d32be8b313，与最新主线交付分支一致；DeepSeek和K3终审APPROVED，test-compile EXIT=0，主线交付前对3个Java执行IDEA Reformat。原场景4按裁决改判PASS，未冒充新文案实测；S4新文案真实模型NOT_RUN。",
+      "reviewedAt": "2026-12-08T13:05:48+08:00",
+      "reviewer": "施工：DeepSeek；独立复审：DeepSeek APPROVED；K3.1 Pro 终审 APPROVED；主控核对最新主线diff",
+      "specChanges": [
+        {"change":"配置校准无唯一命中时由保留原引用改为defCodes=[]并走既有默认全选选择卡。","reason":"与用户既定未识别默认全选兜底规格一致，消除提示矛盾。","impact":"仅模型参数文案变化，不猜编码、不阻断，后端执行逻辑不变。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java","status":"checked","reason":"无唯一命中默认空候选口径同步，其他规则不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java","status":"checked","reason":"系统提示清除原引用并要求默认选择卡兜底。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java","status":"checked","reason":"工具及参数description同步，无方法体变化。"},
+        {"path":"backend/src/main/resources/ai/tools.yaml","status":"checked","reason":"YAML描述同步，配置结构不变。"},
+        {"path":"docs/superpowers/plans/2026-12-08-ai-export-prompt-and-edit-dialog.md","status":"checked","reason":"记录S4裁决、返修与真实验证边界。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"pom.xml与锁文件零diff，仅复用现有list_config_defs工具，不引入新库。"},
+        "java-api-style": {"status":"checked","reason":"3个Java仅字符串变化，交付前IDEA Reformat。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"未改异常或日志。"},
+        "toc-interaction": {"status":"checked","reason":"按既定选择卡默认规则兜底，不新增提示。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"执行协议和Redis不变。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或JSON。"},
+        "verification-review": {"status":"checked","reason":"双审通过、编译通过；新文案真实模型NOT_RUN，历史改判真实。"}
+      }
     }
   ]
 }

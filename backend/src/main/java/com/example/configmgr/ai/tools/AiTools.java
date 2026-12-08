@@ -154,7 +154,7 @@ public class AiTools {
     @Tool(name = AiToolNames.LIST_CONFIG_DEFS, description = "列出配置定义目录，用于定义问答及创建前名称/简称校准：用户明确询问配置定义本身时可查询；用户点到明确配置名称或简称时，创建前必须调用本工具校准权威编码与名称；完全未指定配置时不得摸底；"
             + "返回编码、名称、层级和完整说明，按 sortOrder、code 稳定排序。"
             + "始终给出权威总数、本次返回数和层级分布，回答数量与层级统计必须使用这些值，不自行估算；始终返回完整目录，不省略条目。"
-            + "无匹配时返回“没有找到配置定义”。已确知编码且需要字段详情时改用 get_config_def；用户要求导出/筛选/创建任务且完全未指定配置时，不得先用本工具摸底；用户点到明确配置名称或简称时，必须先调用本工具校准权威编码与名称，再以编码调用 create_task；校准无唯一匹配时仍按原引用创建，由选择卡兜底；不得用本工具代替创建任务。",
+            + "无匹配时返回“没有找到配置定义”。已确知编码且需要字段详情时改用 get_config_def；用户要求导出/筛选/创建任务且完全未指定配置时，不得先用本工具摸底；用户点到明确配置名称或简称时，必须先调用本工具校准权威编码与名称，再以编码调用 create_task；校准无唯一匹配时不猜测、不反复查询、不阻断，create_task 传 defCodes=[]，由选择卡按既有默认全选规则兜底且用户可修改；不得用本工具代替创建任务。",
             resultConverter = PlainTextToolResultConverter.class)
     @ToolScope("*")
     @ToolRisk(ToolMeta.RiskLevel.READ)
@@ -492,8 +492,8 @@ public class AiTools {
             + "续接未明确修改条件时必须整个省略 conditions，不得传 null，也不得以 {} 表示不修改；只有用户明确清空全部条件时才传 {}。"
             + "续接明确修改时仍传最终完整集合/完整条件；非空 conditions 只对明确点名的 defCode 整体替换其完整条件，未点名配置保留，省略字段视为删除。"
             + "续接草稿更新后刷新选择卡、筛选卡，用户提交后继续，不直接启动导出。标题不是续接身份。"
-            + "固定创建 EXPORT 任务；NEW（未传 continuationOfTaskId）必须显式传 defCodes：用户点名或引用的配置必须包含且不得为空；明确名称/简称先经 list_config_defs 校准，defCodes 传校准后的权威编码，一个配置一个数组元素，不合并多个配置；准确编码可直接复用；校准无唯一匹配时不猜测、不反复查询、不阻断，按原引用创建并由选择卡兜底；只有用户完全未指定配置时才传 []。NEW EXPORT 必须显式传 conditions（无筛选传 {}）。"
-            + "defCodes 只放配置编码；无法唯一校准时保留用户原引用（不猜编码）；用户同时提到配置与数据限定时，必须分别填写 defCodes 和 conditions.fields，不得把限定词拼入 defCodes。先按用户语义选择字段，再规范化值；有效性、类型、状态等描述不得放入编码或名称字段。字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；未识别的配置引用交给创建后的选择卡，不得清空 fields。"
+            + "固定创建 EXPORT 任务；NEW（未传 continuationOfTaskId）必须显式传 defCodes：用户点名或引用的配置必须包含且不得为空；明确名称/简称先经 list_config_defs 校准，defCodes 传校准后的权威编码，一个配置一个数组元素，不合并多个配置；准确编码可直接复用；校准无唯一匹配时不猜测、不反复查询、不阻断，create_task 传 defCodes=[]，由选择卡按既有默认全选规则兜底且用户可修改；用户完全未指定配置时同样传 []。NEW EXPORT 必须显式传 conditions（无筛选传 {}）。"
+            + "defCodes 只放配置编码；无法唯一校准时传 defCodes=[]（不猜编码），由选择卡按既有默认全选规则兜底且用户可修改；用户同时提到配置与数据限定时，必须分别填写 defCodes 和 conditions.fields，不得把限定词拼入 defCodes。先按用户语义选择字段，再规范化值；有效性、类型、状态等描述不得放入编码或名称字段。字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；未识别的配置引用交给创建后的选择卡，不得清空 fields。"
             + "单配置条件 entry 保持 fieldCode/operator/value；多配置专属条件必须额外带属于 defCodes 的 defCode，同配置同字段不得重复；公共计税单元只在 conditions.fields 中使用 taxCalcCommunityCode，标准写法为 operator=IN、value=字符串数组，可省略 defCode 表示共享到所有支持的已选配置，不支持时必须拒绝。"
             + "公共计税单元编码是四位数字字符串（含前导零）；配置名称前出现该编码且未明确指定其他业务字段时，必须放入 taxCalcCommunityCode，不得放入配置专属编码字段。"
             + "字段必须属于目标配置的固定导出筛选 schema；EXACT_TEXT 与 SINGLE_SELECT 按等值、FUZZY_TEXT 按包含、MULTI_SELECT 按多值处理。公共 taxCalcCommunityCode 也接受 EQ+单个字符串，宿主确定性归一为 IN 数组；只自动解析明确编码、完整英文名或完整中文别名；无法确定或引用不完整时省略该条件并继续创建，由筛选卡兜底，不放入 defCodes 或配置专属字段，也不阻断创建。"
@@ -508,7 +508,7 @@ public class AiTools {
     @ToolCategory(ToolMeta.Category.W)
     public String createTask(
             @ToolParam(description = "任务标题，不传则按导出任务生成默认标题", required = false) String title,
-            @ToolParam(description = "NEW 必传：配置定义编码的结构化数组；明确名称/简称须先经 list_config_defs 校准为权威编码，一个配置一个元素，不合并多个配置；准确编码可直接复用；无法唯一校准时保留原引用。用户点名或引用的配置必须包含且不得为空，只有完全未指定配置才传 []。续接未明确修改配置时可省略/null/[]，均表示无修改；明确修改传最终完整集合；明确清空传 clearDefinitions=true。仅作宿主槽位候选，不在创建时隐式落库", required = false) String[] defCodes,
+            @ToolParam(description = "NEW 必传：配置定义编码的结构化数组；明确名称/简称须先经 list_config_defs 校准为权威编码，一个配置一个元素，不合并多个配置；准确编码可直接复用；无法唯一校准时传 defCodes=[]，由选择卡按既有默认全选规则兜底且用户可修改。用户点名或引用的配置必须包含且不得为空，完全未指定配置时同样传 []。续接未明确修改配置时可省略/null/[]，均表示无修改；明确修改传最终完整集合；明确清空传 clearDefinitions=true。仅作宿主槽位候选，不在创建时隐式落库", required = false) String[] defCodes,
             @ToolParam(description = "NEW 必传条件对象；无筛选传 {}。续接未明确修改条件时整个省略 conditions，不得传 null，也不得以 {} 表示不修改；只有明确清空全部条件才传 {}；非清空修改传最终完整条件，只对明确点名的 defCode 整体替换其条件，未点名配置保留。先按用户语义选择字段，再规范化值；有效性、类型、状态不得放入编码或名称字段。多配置专属 entry 必须带 defCode；公共计税单元只使用 taxCalcCommunityCode，IN 传数组，EQ 单值会归一为 IN。字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；未识别的配置引用交给创建后的选择卡", required = false) CreateTaskFieldQueryCondition conditions,
             @ToolParam(description = "仅续接时明确清空全部配置才传 true；默认 false。false/省略且 defCodes 缺失/null/[] 表示不修改；true 时 defCodes 必须缺失/null/[]，非空冲突。NEW 不得传 true", required = false) Boolean clearDefinitions,
             @ToolParam(description = "续接当前导出任务时才传当前任务号；不传=新建。只有当前上下文绑定的同类型未完成 EXPORT 任务可续接；标题不作为续接身份", required = false) Long continuationOfTaskId,
