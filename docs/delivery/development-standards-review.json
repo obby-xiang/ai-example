@@ -34730,6 +34730,51 @@
           "reason": "DeepSeek 与 K3 最终均 APPROVED；批准差异逐字节应用，格式化后暂存 9 文件/+463−26（差值纯格式）；两个新测试 blob 一致；package EXIT=0；4 个持久 XML 与其余 NOT_RUN 边界保留。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:ed0eadcebda54660bb8c19aa006533fdfe74bb12a425330dc32de5f225c4fbc9",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 D07 的唯一改动：frontend/playwright.config.ts 第 10 行注释由“默认 18399 / 18330 / 18401，绝不占用常开的 8081 / 5202”改为“默认 18399 / 18330 / 18401，不占用后端 8081、Vite 默认前端 5200 或本机真实回归脚本显式指定的 5202”，仅拆分并校正端口事实（后端 application.yml 8081、vite.config.ts DEFAULT_DEV_PORT 5200、本机真实回归脚本 --port 5202），无功能逻辑变化。E2E 默认端口 18399/18330/18401、E2E_APP_PORT 默认、域端口段、testMatch/testIgnore、grep、globalSetup/globalTeardown、Redis DB、桩脚本与环境变量默认值均未改；hgta config/support 与 forbidOnly:false 按 FROZEN 保留。前端未使用 IDEA 格式化；git diff --check 干净；最终暂存 1 文件/+1−1，与批准差异 6857beec 逐字节一致。最终暂存内容实测 npm run typecheck（vue-tsc --noEmit）exit 0（非测试）。证据边界：未运行 E2E/--list/globalSetup/Chromium/CI/测试；真实 Playwright、Chromium、CI 与运行时行为 NOT_RUN；hgta 无自动消费者的风险仍 FROZEN、未处理。",
+      "reviewedAt": "2026-12-08T08:02:52+08:00",
+      "reviewer": "施工：K3.1 Pro（worktree std-scripts-d07）；独立复审：DeepSeek APPROVED；独立复核：K3.1 Pro 终审 APPROVED；交付门禁：主控逐 hunk 复核 + typecheck",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "frontend/playwright.config.ts",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅第 10 行注释变化，端口事实与事实源一致；E2E 端口/选择/setup/env/hgta 均未改，无运行行为变化。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅改注释，未新增/升级依赖或改工具链。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "前端 TypeScript 配置注释，无 Java 代码或 API 变更。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改日志、异常或错误处理；注释不参与运行时。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端 UI、文案、交互或 API/JSON 契约；仅 E2E 配置注释。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 E2E 端口段、Redis DB、setup/teardown、并发或运行时协议配置。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8/流式解析或字素处理。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 与 K3 均 APPROVED；批准差异 6857beec 逐字节应用；npm run typecheck exit 0；E2E/Chromium/CI/测试均 NOT_RUN，hgta FROZEN 保留。"
+        }
+      }
     }
   ]
 }
