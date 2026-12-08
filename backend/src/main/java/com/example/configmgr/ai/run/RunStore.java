@@ -24,6 +24,7 @@ import com.example.configmgr.ai.config.AiJsonUtils;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectReader;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
@@ -47,10 +48,13 @@ import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -586,6 +590,51 @@ public class RunStore {
             redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[3])
             redis.call('SET', KEYS[2], ARGV[2], 'PX', ARGV[3])
             redis.call('SET', KEYS[3], ARGV[4], 'PX', ARGV[3])
+            return 1
+            """, Long.class);
+
+    /**
+     * 挂起 context 的原子条件写：当前快照仍是 {@code SUSPENDED}、{@code runEpoch}/{@code updatedAtMs}
+     * 仍是调用方读取时的值，且原始 JSON 与本次读取逐字节一致（SHA-1）时，才替换 context。
+     *
+     * <p><b>为什么同时比较状态与原始版本</b>：只比较毫秒时间戳不足以区分同毫秒内的其他写；
+     * 状态校验挡住同毫秒落库的 DONE/FAILED/CANCELLED，原始 JSON 哈希挡住读取与脚本执行之间的任何写
+     * （包括同毫秒的 SUSPENDED 字段推进）。脚本只接受调用方从当前版本构造的 JSON，其他字段不会被
+     * 更旧的视图覆盖。
+     *
+     * @param KEYS[1] 快照键 / {@code KEYS[2]} 轻量状态键
+     * @param ARGV[1] 已替换 context 的快照 JSON / {@code ARGV[2]} 期望 runEpoch /
+     * {@code ARGV[3]} 期望 updatedAtMs / {@code ARGV[4]} TTL 毫秒 /
+     * {@code ARGV[5]} 原始快照 SHA-1
+     */
+    private static final RedisScript<Long> CONTEXT_SET_IF_SUSPENDED_SCRIPT = new DefaultRedisScript<>("""
+            -- RUN_CONTEXT_CAS_IF_SUSPENDED
+            local raw = redis.call('GET', KEYS[1])
+            if not raw then
+              return 0
+            end
+            if redis.sha1hex(raw) ~= ARGV[5] then
+              return 0
+            end
+            local state = redis.call('GET', KEYS[2])
+            if state == 'CANCELLED' then
+              return 0
+            end
+            local ok, snapshot = pcall(cjson.decode, raw)
+            if not ok or type(snapshot) ~= 'table' then
+              return 0
+            end
+            if snapshot.status ~= 'SUSPENDED' then
+              return 0
+            end
+            if tonumber(snapshot.runEpoch) ~= tonumber(ARGV[2]) then
+              return 0
+            end
+            if tonumber(snapshot.updatedAtMs) ~= tonumber(ARGV[3]) then
+              return 0
+            end
+            redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[4])
+            redis.call('SET', KEYS[2], 'SUSPENDED', 'PX', ARGV[4])
             return 1
             """, Long.class);
 
@@ -1635,6 +1684,119 @@ public class RunStore {
      */
     public boolean isStatusSavedUnlessCancelled(RunSnapshot snapshot) {
         return isPersist(snapshot);
+    }
+
+    /**
+     * 挂起期 context 的原子条件写（{@code /confirm}、{@code /frontend-tool-result} 与确认门失败回写共用）。
+     *
+     * <p>只替换 {@code context}，不重写调用方持有的整份快照：先读取当前快照并校验仍为
+     * {@code SUSPENDED}、{@code runEpoch}/{@code updatedAtMs} 与调用方读取值一致；请求字段由
+     * 当前版本构造（其他字段原样保留），再以原始 JSON 的 SHA-1 做条件写。脚本在 Redis 内再次校验
+     * 状态、代次、时间戳与原始版本；任一不一致即返回 false，不落库。
+     *
+     * <p>成功时刷新快照/状态键 TTL，并调用一次 {@link #afterSnapshotWrite} 保持现有索引联动；
+     * 失败只返回 false；Redis 读写失败按 {@link AiStateUnavailableException} 失败关闭。
+     *
+     * @param snapshot 调用方读取到的快照（期望值来源；本方法不修改它）
+     * @param context  要写入的完整 context；空 Map 表示清空 context
+     * @return true = 已按读取版本写入；false = 快照已推进、已非挂起或原始版本变化，未写
+     */
+    public boolean isContextUpdatedIfSuspended(RunSnapshot snapshot, Map<String, Object> context) {
+        if (snapshot == null || context == null) {
+            return false;
+        }
+        long expectedEpoch = snapshot.getRunEpoch();
+        long expectedUpdatedAtMs = snapshot.getUpdatedAtMs();
+        try (RunIdentityScope.Scope ignored = openSnapshotWriteScope(snapshot)) {
+            String runId = snapshot.getRunId();
+            String raw = readRunSnapshotRaw(runId);
+            if (raw == null) {
+                return false;
+            }
+            ObjectNode stored = suspendedSnapshotAtVersion(raw, runId, expectedEpoch, expectedUpdatedAtMs);
+            if (stored == null) {
+                return false;
+            }
+            String json = contextUpdatedJson(stored, context, runId);
+            if (!isContextCasWritten(runId, json, raw, expectedEpoch, expectedUpdatedAtMs)) {
+                return false;
+            }
+            afterSnapshotWrite(snapshot, runId);
+            return true;
+        }
+    }
+
+    private String readRunSnapshotRaw(String runId) {
+        try {
+            return this.redis.opsForValue().get(runKey(runId));
+        } catch (RuntimeException ex) {
+            throw new AiStateUnavailableException("Failed to read run snapshot for context CAS " + runId, ex);
+        }
+    }
+
+    private ObjectNode suspendedSnapshotAtVersion(String raw, String runId, long expectedEpoch, long expectedUpdatedAtMs) {
+        JsonNode stored;
+        try {
+            stored = AiJsonUtils.OBJECT_MAPPER.readTree(raw);
+        } catch (Exception ex) {
+            log.warn("suspended context CAS skipped: snapshot unreadable runId={}", runId, ex);
+            return null;
+        }
+        if (stored == null || !stored.isObject()
+                || !RunSnapshot.SUSPENDED.equals(stored.path("status").asText(null))
+                || exactSnapshotLong(stored, "runEpoch") != expectedEpoch
+                || exactSnapshotLong(stored, "updatedAtMs") != expectedUpdatedAtMs) {
+            return null;
+        }
+        return (ObjectNode) stored;
+    }
+
+    private String contextUpdatedJson(ObjectNode stored, Map<String, Object> context, String runId) {
+        if (MapUtils.isEmpty(context)) {
+            stored.remove("context");
+        } else {
+            stored.set("context", AiJsonUtils.OBJECT_MAPPER.valueToTree(context));
+        }
+        stored.put("contextPresent", true);
+        try {
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(stored);
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to serialize run snapshot " + runId, ex);
+        }
+    }
+
+    private boolean isContextCasWritten(String runId, String json, String raw, long expectedEpoch,
+                                        long expectedUpdatedAtMs) {
+        Long written;
+        try {
+            written = this.redis.execute(CONTEXT_SET_IF_SUSPENDED_SCRIPT,
+                    List.of(runKey(runId), runStateKey(runId)),
+                    json, String.valueOf(expectedEpoch), String.valueOf(expectedUpdatedAtMs),
+                    String.valueOf(ttlFor(runId).toMillis()), sha1Hex(raw));
+        } catch (Exception ex) {
+            throw new AiStateUnavailableException("Failed to write suspended context " + runId, ex);
+        }
+        return written != null && written > 0L;
+    }
+
+    private static long exactSnapshotLong(JsonNode snapshot, String field) {
+        JsonNode value = snapshot.get(field);
+        if (value == null || value.isNull()) {
+            return Long.MIN_VALUE;
+        }
+        if (value.isTextual()) {
+            return NumberUtils.toLong(value.textValue(), Long.MIN_VALUE);
+        }
+        return value.isIntegralNumber() ? value.longValue() : Long.MIN_VALUE;
+    }
+
+    private static String sha1Hex(String raw) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-1")
+                    .digest(raw.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-1 is unavailable", ex);
+        }
     }
 
     /**

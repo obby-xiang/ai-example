@@ -17,6 +17,7 @@ import com.example.configmgr.ai.slot.TaskSlots;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
@@ -70,6 +71,16 @@ class AiControllerWorkspaceContextTest {
 
 	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(this.controller).build();
 
+	@BeforeEach
+	void contextWriteSucceeds() {
+		when(this.runStore.isContextUpdatedIfSuspended(any(RunSnapshot.class), any()))
+			.thenAnswer(invocation -> {
+				RunSnapshot target = invocation.getArgument(0);
+				target.setContext(invocation.getArgument(1));
+				return true;
+			});
+	}
+
 	@Test
 	void confirmPersistsSanitizedWorkspaceContextBeforeDecision() throws Exception {
 		RunSnapshot snapshot = suspendedSnapshot();
@@ -92,7 +103,7 @@ class AiControllerWorkspaceContextTest {
 		assertThat(stored.getExtra().get("selectionSynced")).as("保持布尔原值").isEqualTo(true);
 		assertThat(stored.getExtra()).as("未知键（旧 taskSlots）被闸门丢弃，不得覆盖页面事实")
 			.doesNotContainKey("taskSlots");
-		verify(this.runStore).save(snapshot);
+		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
 	}
 
 	@Test
@@ -114,7 +125,7 @@ class AiControllerWorkspaceContextTest {
 		AiContext stored = AiContext.fromMap(snapshot.getContext());
 		assertThat(stored.getStep()).isEqualTo("EXPORT");
 		assertThat(stored.getExtra().get("selectedDefs")).isEqualTo(List.of());
-		verify(this.runStore).save(snapshot);
+		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
 	}
 
 	@Test
@@ -302,7 +313,7 @@ class AiControllerWorkspaceContextTest {
 			.andExpect(status().isOk());
 
 		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
-		verify(this.runStore).save(snapshot);
+		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
 	}
 
 	@Test
@@ -515,18 +526,19 @@ class AiControllerWorkspaceContextTest {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.accepted").value(true));
 
-		verify(this.runStore).save(snapshot);
+		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
 		verify(this.gate).submitDecision(RUN, CALL, true, null);
 	}
 
 	@Test
-	void snapshotSaveFailureStillAllowsDecision() throws Exception {
+	void contextWriteFailureStillAllowsDecision() throws Exception {
 		RunSnapshot snapshot = suspendedSnapshot();
 		when(this.runStore.get(RUN)).thenReturn(snapshot);
 		PendingToolCall pending = pending(PendingToolCall.KIND_CONFIRM);
 		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
 		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
-		org.mockito.Mockito.doThrow(new IllegalStateException("snapshot save failed")).when(this.runStore).save(snapshot);
+		org.mockito.Mockito.doThrow(new IllegalStateException("snapshot save failed"))
+			.when(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
 			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null, context(), null))))
@@ -554,7 +566,7 @@ class AiControllerWorkspaceContextTest {
 
 		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(43L);
 		assertThat(AiContext.fromMap(snapshot.getContext()).getExtra().get("selectedDefs")).isEqualTo(List.of());
-		verify(this.runStore).save(snapshot);
+		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
 		verify(this.gate).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any());
 	}
 
@@ -691,7 +703,7 @@ class AiControllerWorkspaceContextTest {
 		assertThat(first.getArguments()).isEqualTo("{\"page\":\"export\",\"taskId\":43}");
 		assertThat(second.getArguments()).isEqualTo("{\"page\":\"export\",\"taskId\":44}");
 		assertThat(second.getStatus()).isEqualTo(PendingToolCall.PENDING);
-		verify(this.runStore, times(2)).save(snapshot);
+		verify(this.runStore, times(2)).isContextUpdatedIfSuspended(eq(snapshot), any());
 		verify(this.gate, times(1)).submitFrontendResult(eq(RUN), eq(firstCall), eq("ok"), any(), eq(false), any(), any());
 		verify(this.gate, times(1)).submitFrontendResult(eq(RUN), eq(secondCall), eq("ok"), any(), eq(false), any(), any());
 	}
@@ -732,7 +744,7 @@ class AiControllerWorkspaceContextTest {
 			.content(this.mapper.writeValueAsString(frontendResult(CALL, taskContext(43L)))))
 			.andExpect(status().isOk());
 
-		verify(this.runStore, times(1)).save(snapshot);
+		verify(this.runStore, times(1)).isContextUpdatedIfSuspended(eq(snapshot), any());
 	}
 
 	/**
