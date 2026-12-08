@@ -42,9 +42,10 @@ import java.util.function.BooleanSupplier;
  * —— 全仓的 epoch 比较只发生在<b>同一个 run 内</b>（{@code fence ≤ epoch}），所以 per-run 计数器语义等价；</li>
  * <li><b>抢</b>（{@link #tryAcquire} / {@link #acquireFenced}）：<b>三键</b> Lua（租约 / 计数器 / fence）
  * 内 {@code GET} → 命中<b>有效</b>现值（epoch ≥ fence）则原样返回（Java 侧据 owner 判
- * "可重入 / 占用拒"）并顺手补齐计数器；命中<b>陈旧</b>现值（epoch &lt; fence）或无现值则
- * {@code INCR} 取号、必要时抬到 {@code fence+1}，再 {@code SET PX}。整段是一个原子步
- * （计数器先死也能自愈）；无 hash tag 的租约（资源锁）走单键变体 + 脚本外取号
+ * "可重入 / 占用拒"）并顺手补齐计数器，<b>不写 fence</b>；命中<b>陈旧</b>现值（epoch &lt; fence）或无现值则
+ * {@code INCR} 取号、必要时抬到 {@code fence+1}，同一脚本把 fence 推到新 epoch（与计数器同 TTL）
+ * 再 {@code SET PX} 租约 —— 新租约创建成功即围栏旧 owner（旧 owner 不再等到新 owner 首写才失败）。
+ * 整段是一个原子步（计数器先死也能自愈）；无 hash tag 的租约（资源锁）走单键变体 + 脚本外取号
  * （它们的 epoch 不参与 fencing）；</li>
  * <li><b>续</b>（{@link #renew}）与<b>放</b>（{@link #release}）：Lua 内 {@code GET} 比对
  * {@code <epoch>|<owner>} 后再 {@code PEXPIRE} / {@code DEL}。这正是
@@ -70,7 +71,8 @@ import java.util.function.BooleanSupplier;
  * <h2>运维前提</h2>
  * <ul>
  * <li><b>run 租约</b>：号源是 per-slot 计数器，<b>三键脚本会在取号时与 fence 对账</b>
- * （{@code epoch = max(INCR, fence + 1)}，见 {@link #ACQUIRE_SCRIPT}）⇒ 计数器先过期、
+ * （{@code epoch = max(INCR, fence + 1)}），并在创建新租约的同一脚本把 fence 推到该 epoch
+ * （见 {@link #ACQUIRE_SCRIPT}）⇒ 计数器先过期、
  * 被 maxmemory 淘汰、甚至迁移时没搬，下一次 acquire 都会自愈。因此
  * <b>不再需要</b>"某个全局键必须 noeviction"这条硬约束，也<b>不需要</b>预置任何全局 epoch；</li>
  * <li><b>资源锁</b>：仍用旧全局键 {@link #EPOCH_KEY}。它只作 token 的可读编号，不参与比较，
@@ -144,13 +146,16 @@ public class LeaseService {
      * <h2>语义</h2>
      * <ol>
      * <li><b>命中的是有效租约</b>（现值 epoch ≥ fence）：原样返回（Java 侧按 owner 判"同主重入 /
-     * 他主占用"），<b>不推进</b>号；同时把计数器补到 ≥ 该 epoch 并刷新它的 TTL —— 计数器若已过期，
-     * 这次重入就把它救回来（否则下一次真正的取号仍从 1 起）；</li>
+     * 他主占用"），<b>不推进</b>号，<b>也不写 fence</b>；同时把计数器补到 ≥ 该 epoch 并刷新它的
+     * TTL —— 计数器若已过期，这次重入就把它救回来（否则下一次真正的取号仍从 1 起）；</li>
      * <li><b>无租约 / 陈旧租约</b>（现值 epoch &lt; fence，本来就写不进去）：{@code INCR} 取号，
-     * 若仍 ≤ fence 则抬到 {@code fence+1} 并写回计数器，再写新租约。⇒ 陈旧租约被新号替换，
-     * 有效高号租约永远不会被覆盖（它走第 1 条）；</li>
+     * 若仍 ≤ fence 则抬到 {@code fence+1} 并写回计数器；同一脚本内把 fence 原子推到新 epoch
+     * （与计数器同 TTL），再写新租约。⇒ 新租约创建成功的那一刻旧 owner 即被围栏，不再等首写；
+     * 陈旧租约被新号替换，有效高号租约永远不会被覆盖（它走第 1 条）；</li>
      * <li><b>fence / 计数器缺失</b>：都按 0 处理（{@code tonumber(...) or 0}），全新一轮从 1 起；</li>
-     * <li><b>SET 失败</b>（OOM 等）：Lua 无回滚，号已推进 —— 只跳号，不影响单调性（下一位取号更大）。</li>
+     * <li><b>SET 失败</b>（OOM 等）：Lua 无回滚，号已推进 —— 只跳号，不影响单调性（下一位取号更大）。
+     * fence 先于租约写入：租约 SET 失败时旧 owner 保持被围栏（fail-closed），不会留下"新租约已建、
+     * fence 未推进"的可写窗口。</li>
      * </ol>
      *
      * <p>返回值末段是<b>本次是否由我创建</b>（{@code |1} 创建 / {@code |0} 命中现值）——
@@ -185,6 +190,10 @@ public class LeaseService {
               redis.call('SET', KEYS[2], tostring(epoch))
             end
             redis.call('PEXPIRE', KEYS[2], ARGV[3])
+            -- 新租约创建即抬 fence（与计数器同 TTL）：旧 owner 从这一刻起失败关闭，
+            -- 不再等新 owner 首写。先写 fence 再写租约：SET 失败时宁可旧主被围栏，
+            -- 也不留"新租约已建、fence 未推进"的窗口。
+            redis.call('SET', KEYS[3], tostring(epoch), 'PX', ARGV[3])
             local value = tostring(epoch) .. '|' .. ARGV[1]
             redis.call('SET', KEYS[1], value, 'PX', ARGV[2])
             return value .. '|1'
