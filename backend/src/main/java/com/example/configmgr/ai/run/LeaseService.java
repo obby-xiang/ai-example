@@ -1234,7 +1234,7 @@ public class LeaseService {
         if (lease == null) {
             return;
         }
-        BooleanSupplier check = ObjectUtils.defaultIfNull(alive, ALWAYS_ALIVE);
+        BooleanSupplier check = ObjectUtils.getIfNull(alive, ALWAYS_ALIVE);
         BooleanSupplier throttled = throttled(check);
         Duration interval = this.properties.getLease().getRenewInterval();
         String viewKey = viewKey(lease.key(), lease.owner());

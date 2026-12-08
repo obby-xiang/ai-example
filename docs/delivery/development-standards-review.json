@@ -37042,6 +37042,26 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审批准，编译真实，GREEN/基线红/相邻回归/最终cast无运行证据及NOT_RUN均明确。"}
       }
+    },
+    {
+      "fingerprint": "sha256:b8507836d1b38c5ece1304b65fb8a1028fb5b0cbe75279eb85ec977d3ae95ec3",
+      "status": "reviewed",
+      "reason": "wave4-lease仅LeaseService:1237一处两参defaultIfNull(alive,ALWAYS_ALIVE)→getIfNull，R1b TTL/acquire/renew/release/fence不变。DeepSeek与K3最终APPROVED。378/816实际编译，单点仅覆盖非null路径，alive null回退NOT_RUN，其他路径及真实环境NOT_RUN。主仓合并后IDEA Reformat为ok，并再次test-compile通过；Inspect未执行。",
+      "reviewedAt": "2026-12-08T18:14:53+08:00",
+      "reviewer": "施工：DeepSeek agent-1539；独立复审：DeepSeek agent-297；K3.1 Pro agent-1637终审APPROVED；主控交付核对",
+      "specChanges": [],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java","status":"checked","reason":"仅1处两参API改名，默认对象和R1b算法不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用Commons3.18非废弃API，无依赖变化。"},
+        "java-api-style": {"status":"checked","reason":"仅1行API改名，主仓合并后格式化。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"未改日志或异常出口。"},
+        "toc-interaction": {"status":"not-affected","reason":"无用户交互变化。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未改租约、TTL或fence。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，编译真实，非null单点与null回退NOT_RUN边界准确。"}
+      }
     }
   ]
 }
