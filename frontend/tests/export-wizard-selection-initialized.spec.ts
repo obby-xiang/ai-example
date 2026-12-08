@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
+import { ElMessage } from 'element-plus'
 import type { VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import ExportWizardView from '@/views/ExportWizardView.vue'
@@ -221,22 +222,29 @@ describe('默认全选与显式空集', () => {
     expect(workspace.selectionInitialized).toBe(true)
   })
 
-  it('用户清空后防抖保存空集（真实落库）', async () => {
+  it('用户取消最后一项时保持已选状态且不发送空自动保存', async () => {
     const wrapper = await mountWizard(exportTask({items: [{defCode: 'DEF_A'}]}))
     const workspace = useWorkspaceStore()
+    const selector = wrapper.findComponent({name: 'DefSelector'})
+    expect(selector.props('modelValue')).toEqual(['DEF_A'])
+    expect(workspace.selectedDefs).toEqual(['DEF_A'])
+    const warningsBefore = vi.mocked(ElMessage.warning).mock.calls.length
+    const errorsBefore = vi.mocked(ElMessage.error).mock.calls.length
     vi.useFakeTimers()
     try {
       await wrapper.get('.def-selector-stub').trigger('click')
       await flushPromises()
-      expect(workspace.selectionInitialized).toBe(true)
-
       await vi.advanceTimersByTimeAsync(600)
       await flushPromises()
     } finally {
       vi.useRealTimers()
     }
 
-    expect(api.selectDefs).toHaveBeenCalledWith('7', [])
+    expect(selector.props('modelValue')).toEqual(['DEF_A'])
+    expect(workspace.selectedDefs).toEqual(['DEF_A'])
+    expect(api.selectDefs).not.toHaveBeenCalled()
+    expect(vi.mocked(ElMessage.warning).mock.calls.length).toBe(warningsBefore)
+    expect(vi.mocked(ElMessage.error).mock.calls.length).toBe(errorsBefore)
   })
 })
 

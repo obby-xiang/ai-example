@@ -31,7 +31,7 @@
         </el-button>
       </el-alert>
       <div ref="aiExportSelectDefsRef">
-        <DefSelector v-model="selectedDefs" :defs="defs" :loading="defsLoading" :disabled="isReadOnly"
+        <DefSelector :model-value="selectedDefs" :defs="defs" :loading="defsLoading" :disabled="isReadOnly"
                      :show-meta="false"
                      ai-ref-prefix="export.selectDefs"
                      @update:model-value="onUserSelectionChanged"/>
@@ -234,8 +234,9 @@ const selectedDefs = ref<string[]>([])
 /**
  * 选择是否已初始化（本页派生事实，不是新存储）。
  *
- * 恢复自服务端：`settingsJson.selectionInitialized` 或已有非空条目；用户/AI 明确改选、清空后置真。
- * 默认全选**不**置真，也不写库。显式空集因此能在刷新后保持为空，而不会被再次默认全选。
+ * 恢复自服务端：`settingsJson.selectionInitialized` 或已有非空条目；用户/AI 明确改选后置真。
+ * 默认全选**不**置真，也不写库。用户取消最后一项时不发空数组、保持最后已选；服务端显式空集
+ * 仍可恢复并保持为空，不会被再次默认全选。
  */
 const selectionInitialized = ref(false)
 /** 最近一次服务端确认的选中集快照：浏览器镜像据此判断“pending 是否仍建立在该权威之上”。 */
@@ -801,6 +802,10 @@ async function waitForSelectionSave(): Promise<void> {
 function onUserSelectionChanged(codes: readonly string[]): void {
   const forTask = taskId.value
   if (isReadOnly.value || forTask === null) {
+    return
+  }
+  // 用户取消最后一项时保持最后已选：空数组不写本地/工作区/草稿，也不调度保存。
+  if (codes.length === 0) {
     return
   }
   selectedDefs.value = [...codes]

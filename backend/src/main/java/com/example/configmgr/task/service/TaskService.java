@@ -45,7 +45,6 @@ import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -514,21 +513,25 @@ public class TaskService {
         // 选择变更会回落权威步骤，终态任务上做这件事等于把已结束的任务重新拉回向导。
         // 只拦"选择变更"，不改在途作业语义（FAILED/ACTIVE 照旧）。
         assertTaskNotFinalized(task);
+        // 用户裁决：配置项至少选择一项；空集不得删除既有选择。
+        if (CollectionUtils.isEmpty(defCodes)) {
+            throw new CodedIllegalArgumentException(ErrorCodes.BAD_REQUEST,
+                    "At least one configuration code must be selected");
+        }
         // 设置不可解析时先失败：选择初始化事实必须与其他设置键同源，不能丢弃后重建。
         Map<String, Object> settings = readSettings(task);
 
+        // 重复编码按集合幂等去重，保留首次出现顺序；不 trim、不改写编码。
+        List<String> uniqueDefCodes = new ArrayList<>(new LinkedHashSet<>(defCodes));
+
         // Remove items not in new selection
-        if (!defCodes.isEmpty()) {
-            taskItemRepository.deleteByTaskIdAndDefCodeNotIn(taskId, defCodes);
-        } else {
-            taskItemRepository.deleteAllByTaskId(taskId);
-        }
+        taskItemRepository.deleteByTaskIdAndDefCodeNotIn(taskId, uniqueDefCodes);
 
         // Add new items
         List<TaskItem> existing = taskItemRepository.findByTaskIdOrderBySortOrder(taskId);
         List<String> existingCodes = existing.stream().map(TaskItem::getDefCode).toList();
-        for (int i = 0; i < defCodes.size(); i++) {
-            String code = defCodes.get(i);
+        for (int i = 0; i < uniqueDefCodes.size(); i++) {
+            String code = uniqueDefCodes.get(i);
             if (!existingCodes.contains(code)) {
                 TaskItem item = new TaskItem();
                 item.setTaskId(taskId);
@@ -670,16 +673,8 @@ public class TaskService {
         Task task = taskRepository.findById(taskId)
                 .orElseThrow(() -> ResourceNotFoundException.of("Task", taskId));
 
-        Map<String, Object> settings = new HashMap<>();
-        if (StringUtils.isNotBlank(task.getSettingsJson())) {
-            try {
-                @SuppressWarnings("unchecked")
-                Map<String, Object> parsed = AiJsonUtils.OBJECT_MAPPER.readValue(task.getSettingsJson(), Map.class);
-                settings.putAll(parsed);
-            } catch (Exception e) {
-                log.warn("Task settings unparseable, rebuilding taskId={}", taskId, e);
-            }
-        }
+        // settings 不可解析时 fail-closed：不得以空 Map 重建并丢掉 aiCreateKey/aiCreateRun 等幂等标记。
+        Map<String, Object> settings = readSettings(task);
         settings.put("importMode", mode);
         try {
             task.setSettingsJson(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(settings));
