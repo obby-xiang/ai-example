@@ -13,7 +13,6 @@ import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.export.filter.ExportJobInput;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
@@ -134,26 +133,23 @@ class ConfirmGateExportRejectionTest {
     }
 
     @Test
-    void rejectionPersistsEditedValuesWithoutConfirmedDraftOrExecution() throws Exception {
+    void rejectionDoesNotPersistEditedValuesOrTouchDraft() throws Exception {
         List<ExportJobInput.Item> edited = List.of(new ExportJobInput.Item("CURRENCY",
                 Map.of("code", "EUR", "name", "欧元")));
         ExportJobInput input = new ExportJobInput(TASK_ID, edited, this.current.revision(),
                 ToolPreflightService.exportFingerprint(TASK_ID, this.current.items()));
+        String original = this.store.pending(RUN_ID, TOOL_CALL_ID).getArguments();
 
-        ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, false, "用户拒绝", input);
+        ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, false, "用户取消", input);
 
         assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
         assertThat(submission.resumeTrigger().triggered()).isFalse();
         PendingToolCall rejected = this.store.pending(RUN_ID, TOOL_CALL_ID);
         assertThat(rejected.getStatus()).isEqualTo(PendingToolCall.REJECTED);
         assertThat(rejected.isExecuted()).isFalse();
-        JsonNode arguments = this.mapper.readTree(rejected.getArguments());
-        assertThat(arguments.path("revision").asLong()).isEqualTo(5L);
-        assertThat(arguments.path("currentValues").get(0).path("conditions").path("code").asText())
-                .isEqualTo("EUR");
-        assertThat(arguments.path("currentValues").get(0).path("conditions").path("name").asText())
-                .isEqualTo("欧元");
-        verify(this.draftStore).write(SESSION_ID, RUN_ID, edited);
+        assertThat(rejected.getArguments()).isEqualTo(original);
+        verify(this.draftStore, never()).read(anyString(), anyString());
+        verify(this.draftStore, never()).write(anyString(), anyString(), anyList());
         verify(this.draftStore, never()).confirm(anyString(), anyString(), anyString());
     }
 
@@ -173,20 +169,20 @@ class ConfirmGateExportRejectionTest {
     }
 
     @Test
-    void invalidRejectionInputStillRejectsWithoutSavingEdits() {
+    void invalidRejectionInputStillRejectsWithoutDraftAccess() {
         String original = this.store.pending(RUN_ID, TOOL_CALL_ID).getArguments();
         List<ExportJobInput.Item> edited = List.of(new ExportJobInput.Item("CURRENCY",
                 Map.of("code", "EUR", "name", "欧元")));
         ExportJobInput invalid = new ExportJobInput(TASK_ID, edited, this.current.revision() - 1L,
                 ToolPreflightService.exportFingerprint(TASK_ID, this.current.items()));
 
-        ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, false, "用户拒绝", invalid);
+        ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, false, "用户取消", invalid);
 
         assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
         PendingToolCall rejected = this.store.pending(RUN_ID, TOOL_CALL_ID);
         assertThat(rejected.getStatus()).isEqualTo(PendingToolCall.REJECTED);
         assertThat(rejected.getArguments()).isEqualTo(original);
-        verify(this.draftStore).read(SESSION_ID, RUN_ID);
+        verify(this.draftStore, never()).read(anyString(), anyString());
         verify(this.draftStore, never()).write(anyString(), anyString(), anyList());
         verify(this.draftStore, never()).confirm(anyString(), anyString(), anyString());
     }
@@ -199,6 +195,8 @@ class ConfirmGateExportRejectionTest {
                 ToolPreflightService.exportFingerprint(TASK_ID, this.current.items()));
         ExportFilterDraftStore.Draft confirmed = new ExportFilterDraftStore.Draft(edited, 5L);
         when(this.draftStore.confirm(SESSION_ID, RUN_ID, TOOL_CALL_ID)).thenReturn(confirmed);
+        when(this.preflight.inspect(anyString(), anyString(), any(), any())).thenReturn(
+                new ToolPreflightService.PreflightReport(true, Map.of(), List.of(), "valid", null, "", null, "valid"));
 
         ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "用户批准", input);
 

@@ -1926,9 +1926,6 @@ public class ConfirmGate {
                 return rejected;
             }
         }
-        if (!approved && input != null && AiToolNames.START_EXPORT.equals(pending.getName())) {
-            preserveRejectedExport(runId, pending, input);
-        }
         String decidedStatus = approved ? PendingToolCall.APPROVED : PendingToolCall.REJECTED;
         pending.setStatus(decidedStatus);
         pending.setReason(StringUtils.isBlank(reason)
@@ -1976,7 +1973,7 @@ public class ConfirmGate {
 
     private Submission prepareExportConfirmation(String runId, PendingToolCall pending, ExportJobInput input) {
         try {
-            ExportSubmission prepared = writeExportSubmission(runId, pending, input, true);
+            ExportSubmission prepared = writeExportSubmission(runId, pending, input);
             ExportFilterDraftStore.Draft confirmed = this.exportFilterDraftStore.confirm(prepared.sessionId(), runId,
                     pending.getToolCallId());
             assertConfirmedDraft(prepared.taskId(), prepared.written(), confirmed);
@@ -2015,27 +2012,14 @@ public class ConfirmGate {
         }
     }
 
-    private void preserveRejectedExport(String runId, PendingToolCall pending, ExportJobInput input) {
-        try {
-            ExportSubmission prepared = writeExportSubmission(runId, pending, input, true);
-            refreshExportDraft(runId, pending, prepared.written());
-        } catch (RuntimeException ex) {
-            log.warn("export filter rejection draft was not saved; rejection continues runId={} toolCallId={}",
-                    runId, pending.getToolCallId(), ex);
-        }
-    }
-
-    private ExportSubmission writeExportSubmission(String runId, PendingToolCall pending, ExportJobInput input,
-                                                   boolean validateBeforeWrite) {
+    private ExportSubmission writeExportSubmission(String runId, PendingToolCall pending, ExportJobInput input) {
         Long taskId = ToolTargetResolver.taskIdOf(pending.getArguments());
         String sessionId = snapshotSessionId(runId);
         ExportFilterDraftStore.Draft current = this.exportFilterDraftStore == null ? null
                 : this.exportFilterDraftStore.read(sessionId, runId);
         ExportJobInput pendingInput = ToolPreflightService.readExportInput(pending.getArguments());
         assertExportSubmission(taskId, current, input, pendingInput);
-        if (validateBeforeWrite) {
-            validateExportSubmission(runId, pending, input);
-        }
+        validateExportSubmission(runId, pending, input);
         ExportFilterDraftStore.Draft written = this.exportFilterDraftStore.write(sessionId, runId, input.items());
         if (written == null || written.revision() != current.revision() + 1L
                 || !sameDefinitions(current.items(), written.items())) {

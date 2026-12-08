@@ -545,6 +545,39 @@ public class AiController {
     }
 
     /**
+     * 已有挂起轮入口的失败关闭：按 run 反查所属会话（{@link #ownedRun(String)} 先核归属），
+     * {@code status} 只读不续期。过期/已销毁复用 410 既有码；状态读失败 ⇒ 503，不冒充过期；
+     * 他人/不存在的 run 返回 {@code null}，维持各入口既有出口。
+     */
+    private ResponseEntity<?> sessionExpiredRejectionForRun(String runId) {
+        if (this.aiSessionService == null) {
+            return null;
+        }
+        RunSnapshot snapshot = ownedRun(runId);
+        if (snapshot == null || StringUtils.isBlank(snapshot.getSessionId())) {
+            return null;
+        }
+        String sessionId = snapshot.getSessionId();
+        AiSessionService.SessionState state;
+        try {
+            state = this.aiSessionService.status(sessionId);
+        } catch (AiStateUnavailableException ex) {
+            deny(HttpStatus.SERVICE_UNAVAILABLE, RedisAvailability.code(), sessionId, runId,
+                    "reason", "session_status_unreadable");
+            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
+        }
+        if (state == AiSessionService.SessionState.EXPIRED) {
+            deny(HttpStatus.GONE, ErrorCodes.SESSION_EXPIRED, sessionId, runId, "action", "NEW_SESSION");
+            return json(HttpStatus.GONE, sessionExpired(sessionId));
+        }
+        if (state == AiSessionService.SessionState.PURGED) {
+            deny(HttpStatus.GONE, ErrorCodes.SESSION_PURGED, sessionId, runId, "action", "NEW_SESSION");
+            return json(HttpStatus.GONE, sessionPurged(sessionId));
+        }
+        return null;
+    }
+
+    /**
      * 410：已有会话自然过期（不是销毁）。不静默改 id，提示新建对话。
      */
     private Map<String, Object> sessionExpired(String sessionId) {
@@ -1114,6 +1147,10 @@ public class AiController {
         if (confirmationReason.rejection() != null) {
             return confirmationReason.rejection();
         }
+        ResponseEntity<?> sessionRejection = sessionExpiredRejectionForRun(request.runId());
+        if (sessionRejection != null) {
+            return sessionRejection;
+        }
         this.runStore.touchActiveRun(request.runId());
         PendingToolCall entry = this.runStore.pendingLenient(request.runId(), request.toolCallId());
         PendingToolCall wrongKind = wrongKindEntry(entry, PendingToolCall.KIND_CONFIRM);
@@ -1210,6 +1247,10 @@ public class AiController {
         if (request == null || StringUtils.isBlank(request.runId())
                 || StringUtils.isBlank(request.toolCallId())) {
             return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST, "runId 与 toolCallId 均为必填"));
+        }
+        ResponseEntity<?> sessionRejection = sessionExpiredRejectionForRun(request.runId());
+        if (sessionRejection != null) {
+            return sessionRejection;
         }
         this.runStore.touchActiveRun(request.runId());
         boolean cancelled = Boolean.TRUE.equals(request.cancelled());
@@ -2494,6 +2535,10 @@ public class AiController {
         // R4：续跑同样必须"快速失败"（它读快照/台账/待决条目，全是 Redis 操作）
         if (!this.redisAvailability.isAvailable()) {
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
+        }
+        ResponseEntity<?> sessionRejection = sessionExpiredRejectionForRun(runId);
+        if (sessionRejection != null) {
+            return sessionRejection;
         }
         ResumeService.ResumeResult result = service.resume(runId, ErrorBodyFactory.requestLocale());
         return switch (result.outcome()) {
