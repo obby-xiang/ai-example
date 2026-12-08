@@ -14484,6 +14484,13 @@ export const useAiStore = defineStore('ai', {
                     this.lastRoundOutcome = 'error'
                     // 批 E · E2：出错轮不出建议（用户下一步是"继续"，不是换话题）
                     this.followupReady = false
+                    if (frame.code === ErrorCode.SESSION_EXPIRED) {
+                        // SSE error 帧的 SESSION_EXPIRED：与 `/chat` 的 410 路径同口径 —— 先走通用错误收口，
+                        // 再落过期状态与提示（顺序保证过期提示不被通用文案覆盖）。不 adoptFreshSession、
+                        // 不自动重发；旧内容只读保留，后续发送/继续由 sessionExpiryState 拦截。
+                        this.sessionExpiryState = 'expired'
+                        setNotice(this, 'ai.notice.sessionExpired')
+                    }
                     // R-166：与 done 同口径收口提交在途态
                     this.clearGateSubmissions()
                     break
