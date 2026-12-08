@@ -13,9 +13,9 @@
 | `scripts/verification/ai-response-boundary-api.mjs` | 响应边界独立驱动：每次一个 CASE，支持仓外临时 H2 + 后端 + 桩受管起停，核对公开 SSE/history/run、业务副作用与清理；用法见 `docs/verification/AI响应边界独立验证.md` |
 | `scripts/ci/stub-routes.json` | 桩的路由表（提示词 → 工具调用/表单）+ `usageShapes` + `faults.switches`（§4.6 桩开关清单的唯一取数点），与 `GenerativeFormRules` 白名单**事实源逐值对账** |
 | `scripts/githooks/` | 提交前两道检查：敏感信息扫描（DC-08）+ **统一开发规范审查**，详见 `scripts/githooks/README.md` |
-| `scripts/ci/check-d6-sync.mjs` | **统一开发规范门禁**：`--standards` 覆盖全部暂存变更并要求 `development-standards-review.json`，CI 可逐提交检查；默认 D6 模式仅保留为历史工具，不由 pre-commit 或 CI 调用 |
+| `scripts/ci/check-d6-sync.mjs` | **统一开发规范门禁**：`--standards` 按当前 `development-standards/v3` 覆盖暂存的非测试代码与非测试文档（测试路径排除；测试代码/测试文档/测试结果-only 且无 covered 变更时无需记录），CI 可逐提交检查；默认 D6 模式仅保留为历史工具，不由 pre-commit 或 CI 调用 |
 | `docs/delivery/d6-review.json` | D6 历史审查记录，仅作历史参考并保留已有内容；不再要求新增记录，也不参与提交或 CI 门禁 |
-| `docs/delivery/development-standards-review.json` | 统一开发规范逐 hunk 审查记录，含全变更 v2 指纹、逐文件与七域理由、三字段 `specChanges`；父 ledger 必须严格 append-only |
+| `docs/delivery/development-standards-review.json` | 统一开发规范逐 hunk 审查记录：当前为 `development-standards/v3` 指纹（非测试代码/非测试文档范围），含逐文件与七域理由、三字段 `specChanges`；父 ledger 的 `reviews` 必须是当前 `reviews` 的严格前缀（仅在同一提交追加，历史条目不删不改不重排） |
 
 ---
 
@@ -289,13 +289,13 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/b23l1-dual-insta
 
 两条防线（`pre-commit` 扫暂存区新增行、`scan-history.sh` 扫全历史 blob），规则共用 `scan-lib.sh`。启用方式、三条规则、豁免清单与自测方法见 **`scripts/githooks/README.md`**。
 
-**扫描性能（2026-10-24，笔 `904cd20`/`784f0ce`）**：`scan-history.sh` 改**并行扫历史 blob**、NUL 走 `printf`（避开 awk 实现差异）⇒ 修复后一次全历史扫描 **4m26s**；**扫描面未缩小**（仍是全历史 blob × 三条规则，命中语义不变），CI 里 `scan-history` job 已随 run `40099230125` 绿。
+**扫描性能（历史记录：2026-10-24，笔 `904cd20`/`784f0ce`）**：`scan-history.sh` 改**并行扫历史 blob**、NUL 走 `printf`（避开 awk 实现差异）⇒ 修复后一次全历史扫描 **4m26s**；**扫描面未缩小**（仍是全历史 blob × 三条规则，命中语义不变），CI 里 `scan-history` job 已随 run `40099230125` 绿。
 
 ---
 
 ## 5. Redis 目标形态面：集群冒烟 / 静态守卫（2026-10-24 批增补）
 
-> **一句话边界**：这两件是**环境与键形态**的验证设施，不构成"产品已在 Cluster 上验收"的证据。**当前事实（2026-10-24）**：脚本已入库（`882e6c5` 冒烟网 + 守卫 + ci 接线 / `b38a95a` 冒烟网改用容器 IP 建 5.0 集群 / `03dbb84` 冒烟网等待 3 主 3 从落定并修 Pub/Sub 缓冲）；**真集群环境级已通过** = run `40097120796`（`completed/success`，headSha `c2f8b2f`）**PASS 73 / FAIL 0 / KNOWN-LIMIT 1 / SKIP 3**（GitHub Actions Ubuntu + Docker `redis:5.0.14` 临时 3 主 3 从）；整仓 CI run `40099230125`（`784f0ce`）**success、全部 job 绿**。**范围限定**：这不是生产连接验证，也不是产品 `available`/503 的证明（网内该条 SKIP、且网内不启动后端）；**双 JVM runner 删除/恢复仍未验证**。守卫 `--self-check` 通过（22 正向样例）。
+> **一句话边界**：这两件是**环境与键形态**的验证设施，不构成"产品已在 Cluster 上验收"的证据。**当时事实（2026-10-24；以下为该时点历史证据，非当前状态）**：脚本已入库（`882e6c5` 冒烟网 + 守卫 + ci 接线 / `b38a95a` 冒烟网改用容器 IP 建 5.0 集群 / `03dbb84` 冒烟网等待 3 主 3 从落定并修 Pub/Sub 缓冲）；**当时真集群环境级已通过** = run `40097120796`（`completed/success`，headSha `c2f8b2f`）**PASS 73 / FAIL 0 / KNOWN-LIMIT 1 / SKIP 3**（GitHub Actions Ubuntu + Docker `redis:5.0.14` 临时 3 主 3 从）；当时整仓 CI run `40099230125`（`784f0ce`）**success、全部 job 绿**。**范围限定**：这不是生产连接验证，也不是产品 `available`/503 的证明（网内该条 SKIP、且网内不启动后端）；**双 JVM runner 删除/恢复仍未验证**。当时守卫 `--self-check` 通过（22 正向样例）。
 
 ### 5.1 `redis5-cluster-smoke.sh` —— 3 主 3 从真集群冒烟
 
@@ -306,7 +306,7 @@ bash scripts/redis5-cluster-smoke.sh --static   # 只跑静态检查（无 Docke
 
 - **退出码**：`0` 全绿 / `1` 有 FAIL / `2` 环境或参数错误。
 - **证据目录**（默认 `backend/target/redis5-smoke`，已被 `.gitignore` 覆盖）：`summary.md` / `commands.log` / `cluster-*.txt` / `failover-*.txt` / `log-scan.txt` / `redis-*.log` / `pubsub-subscriber.log` / `slot-map.txt`。
-- **口径（必须如实交代）**：①`--static` 模式**不连接任何 Redis**，不得用来声称"5.0.14 集群已验证"；②故障注入只断言确定性事实（死节点探针的连接失败证据、存活主 PONG、超时内收敛、收敛后可写读），**不对** `RedisAvailability.available` 做瞬时单值预期（取决于连接落点与重连时序，是 flaky 源）；③节点 `docker logs` 只落盘备查、不设门禁，窄门禁只针对 `commands.log` 里三条预期探针之外的错误；④只用公共镜像、容器间走 user-defined network、**不映射宿主端口**（从根上消除端口冲突）；⑤CI 载体 = `.github/workflows/redis-5-smoke.yml`（先 `bash -n` 静态检查，再跑真集群）；产品契约门 = 主代码不得出现 `Range.Bound.exclusive` / 字符串 `(123-0`（5.0 会报非法 stream ID）——该门**修前必红、修后转绿**；⑥**结论（如实，含留痕）** = 最终跑 `40097120796`（headSha `c2f8b2f`）：**PASS 73 / FAIL 0 / KNOWN-LIMIT 1 / SKIP 3**，产品契约静态门已随 `c2f8b2f` 转绿。**历史两跑非当前状态**：`03dbb84` 环境面 72 PASS + 旧后端产品契约门 1 FAIL（`XRANGE` 排他区间）；更早 `40096255321` 集群创建失败。**SKIP 两条要记住**：`RedisAvailability.available` 未在本网验证、未提供 `SMOKE_BACKEND_LOG`（本网不启动后端）。
+- **口径（必须如实交代）**：①`--static` 模式**不连接任何 Redis**，不得用来声称"5.0.14 集群已验证"；②故障注入只断言确定性事实（死节点探针的连接失败证据、存活主 PONG、超时内收敛、收敛后可写读），**不对** `RedisAvailability.available` 做瞬时单值预期（取决于连接落点与重连时序，是 flaky 源）；③节点 `docker logs` 只落盘备查、不设门禁，窄门禁只针对 `commands.log` 里三条预期探针之外的错误；④只用公共镜像、容器间走 user-defined network、**不映射宿主端口**（从根上消除端口冲突）；⑤CI 载体 = `.github/workflows/redis-5-smoke.yml`（先 `bash -n` 静态检查，再跑真集群）；产品契约门 = 主代码不得出现 `Range.Bound.exclusive` / 字符串 `(123-0`（5.0 会报非法 stream ID）——该门**修前必红、修后转绿**；⑥**当时结论（如实，含留痕）** = 当时最终跑 `40097120796`（headSha `c2f8b2f`）：**PASS 73 / FAIL 0 / KNOWN-LIMIT 1 / SKIP 3**，产品契约静态门已随 `c2f8b2f` 转绿。**历史两跑非当前状态**：`03dbb84` 环境面 72 PASS + 旧后端产品契约门 1 FAIL（`XRANGE` 排他区间）；更早 `40096255321` 集群创建失败。**SKIP 两条要记住**：`RedisAvailability.available` 未在本网验证、未提供 `SMOKE_BACKEND_LOG`（本网不启动后端）。
 
 ### 5.2 `ci/forbid-redis-cluster-unsafe.mjs` —— 静态守卫
 
@@ -331,4 +331,4 @@ node scripts/ci/check-d6-sync.mjs --standards
 node scripts/ci/check-d6-sync.mjs --standards --base <base> --head <head>
 ```
 
-规范、七域记录格式、merge/PR 范围和 append-only 约束见 `docs/delivery/development-standards.md` 与 `scripts/githooks/README.md` §4.2。结构校验不证明语义真实；本轮新增场景均为静态复核 `NOT_RUN`。
+规范、七域记录格式、merge/PR 范围和 append-only 约束见 `docs/delivery/development-standards.md` 与 `scripts/githooks/README.md` §4.2。结构校验不证明语义真实；该轮新增场景均为静态复核 `NOT_RUN`（历史验证边界，不构成当前实测）。

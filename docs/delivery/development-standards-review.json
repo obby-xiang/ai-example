@@ -34902,6 +34902,51 @@
           "reason": "DeepSeek 与 K3 最终均 APPROVED；批准差异 2be06bbe 逐字节应用；分次 sh -n 均 EXIT=0；正常提交 pre-commit 通过；真实目标仓全历史/CI NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:a65b08a2a49caf304c0438349d1eb6f6381bed563350f0bde64c958ea3aa20c9",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 D10 的唯一改动：scripts/README.md 4 个 hunk、+6−6，全部为文档当前事实与历史标识校正，无功能逻辑变化。① check-d6-sync.mjs 行由“--standards 覆盖全部暂存变更并要求 review.json”改为“按当前 development-standards/v3 覆盖暂存的非测试代码与非测试文档（测试路径排除；测试代码/测试文档/测试结果-only 且无 covered 变更时无需记录）”；② development-standards-review.json 行由“全变更 v2 指纹……必须严格 append-only”改为“当前为 v3 指纹（非测试代码/非测试文档范围）……父 ledger 的 reviews 必须是当前 reviews 的严格前缀（仅在同一提交追加，历史条目不删不改不重排）”；③ §4 扫描性能标题加“历史记录：”；④ §5 边界/口径与 §6 末句把“当前事实/已通过/结论/本轮”改为“当时事实/当时……历史证据”“该轮……历史验证边界，不构成当前实测”。历史 run ID、日期、提交号、耗时、PASS/FAIL/KNOWN-LIMIT/SKIP 数值与引用路径均未改；端口/版本/命令/用例数未改。v3 口径与 check-d6-sync.mjs 的 STANDARDS_RULE_VERSION 及规范 §9.1 一致。文档为 CRLF（334 行、无 lone LF、无 BOM），保持原行尾；git diff --check 干净；最终暂存 1 文件/+6−6，与批准差异 28dca342 逐字节一致。证据边界：check-docs/CI docs job/测试/构建/历史 run 原始证据均 NOT_RUN，本记录仅覆盖静态逐 hunk 与文档事实核对。",
+      "reviewedAt": "2026-12-08T08:08:21+08:00",
+      "reviewer": "施工：K3.1 Pro（worktree std-scripts-d10）；独立复审：DeepSeek APPROVED；独立复核：K3.1 Pro 终审 APPROVED；交付门禁：主控逐 hunk 复核",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "scripts/README.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核 4 处：v3 覆盖范围/测试排除/测试-only 无需记录、父 ledger 严格前缀、历史性能段与历史 run 证据的“当时/历史”标识；数值、引用、命令与端口未改，CRLF 保持。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅文档文字，未新增/升级依赖或改脚本。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "未改 Java/前端源码或 API。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改日志、异常或门禁实现；仅同步文档口径。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端 UI、文案或 API/JSON 契约。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 Redis/SSE/并发或运行时配置；历史 run 证据仅加标识未改数值。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8/流式解析；文档保持 CRLF、无 BOM。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 与 K3 均 APPROVED；批准差异 28dca342 逐字节应用；v3 口径与脚本常量/规范 §9.1 一致；check-docs/CI/测试/构建/历史原始证据 NOT_RUN。"
+        }
+      }
     }
   ]
 }
