@@ -37424,6 +37424,36 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审批准，单it证据与最终构建真实，浏览器NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:0cb76f41c7dc1d2d70839709d2734ee038ac4b6ae2a2899a609aa13207a45bf3",
+      "status": "reviewed",
+      "reason": "R02 Phase1仅对实际thinking+tools的同源历史校验自身reasoning，跨源/disabled/空tools保持原行为，缺失本地非重试码与中性文案；写侧诊断定位工具执行早于capture排空，park收尾仅恢复当前attempt累加器B，未猜改HostForm/Resume/failure。DeepSeek独立审查与K3批准Phase1+挂起工具跳窄修复；自然RED/GREEN、第二次HTTP及379主源/821测试源编译真实。全快照RMW同代覆盖微窗口、架构时序未消除及真实长多轮NOT_RUN保留，R02不宣称完整修复。",
+      "reviewedAt": "2026-12-09T00:58:13+08:00",
+      "reviewer": "施工DeepSeek agent-297；独立DeepSeek agent-294/agent-293；K3.1 Pro agent-1641终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"缺失同源思考内容时本地失败关闭。","reason":"避免必然上游400并提高可诊断性。","impact":"非重试本地码和中性文案，不发送HTTP、不复制思考。"},
+        {"change":"挂起工具跳恢复当前响应思考载体。","reason":"capture未排空导致快照metadata空。","impact":"仅SUSPENDED+空metadata+当前attempt非空，租约/fence保持。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/memory/ReasoningReplayMissingException.java","status":"checked","reason":"本地缺失专用异常，不含思考正文。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java","status":"checked","reason":"本地文案与挂起工具跳当前B窄恢复，RMW边界保留。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/UpstreamErrorClassifier.java","status":"checked","reason":"专用异常映射非重试本地码。"},
+        {"path":"backend/src/main/java/com/example/configmgr/common/ErrorCodes.java","status":"checked","reason":"新增AI_REASONING_REPLAY_MISSING。"},
+        {"path":"backend/src/main/java/org/springframework/ai/openai/ReasoningAwareOpenAiChatModel.java","status":"checked","reason":"实际thinking/tools/同源门槛与缺失诊断，不补伪造值。"},
+        {"path":"backend/src/main/resources/messages_en.properties","status":"checked","reason":"新增error.AI_REASONING_REPLAY_MISSING英文消息键，与ErrorCodes常量对应。"},
+        {"path":"backend/src/main/resources/messages_zh.properties","status":"checked","reason":"新增error.AI_REASONING_REPLAY_MISSING中文消息键，与ErrorCodes常量对应。"},
+        {"path":"frontend/src/types/api.ts","status":"checked","reason":"前端错误码镜像新增，无UI扩展。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有origin、extraBody、错误映射和RunStore，无版本/依赖变化。"},
+        "java-api-style": {"status":"checked","reason":"CollectionUtils/MapUtils复用，主仓合并后后端IDEA格式化。"},
+        "logging-exception-safety": {"status":"checked","reason":"诊断无思考正文，本地失败不伪装上游，非重试。"},
+        "toc-interaction": {"status":"checked","reason":"缺失时中性提示重新发送，不暴露技术细节。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"同源回放与fence保持，RMW同代微窗口如实登记。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或文本流解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准窄修复，单点与编译真实，整体partial及长多轮NOT_RUN明确。"}
+      }
     }
   ]
 }

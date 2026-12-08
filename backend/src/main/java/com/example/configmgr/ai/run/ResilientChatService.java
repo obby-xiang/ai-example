@@ -1401,6 +1401,7 @@ public class ResilientChatService {
     private AttemptStep handleAttemptError(AttemptLoopState state, AttemptRound round, Throwable error) {
         flushCorrectionPrefixBeforeFailure(state, round, error);
         if (error instanceof RunParkedException parked) {
+            restoreParkedReasoning(state, round);
             stopKeepalive(state.keepalive);
             parkTurn(state.runId, state.sessionId, parked);
             return AttemptStep.RETURN;
@@ -5944,6 +5945,40 @@ public class ResilientChatService {
     }
 
     /**
+     * 挂起收尾时补齐当前 assistant 的 reasoning。
+     *
+     * <p>
+     * 工具执行点构造 {@code assistant(tool_calls)} 时，下游消费（{@code consume}）可能还没收到
+     * 与工具调用同批到达的最后一个 reasoning 分片（ChatClient 的 {@code publishOn} 会让消费落后于
+     * 模型内部的工具执行），于是快照 metadata 的 {@code reasoningContent} 为空；但本轮累加器已经
+     * 拿到完整 B。这里只把<b>当前尝试</b>的 B 回填到仍为空的 metadata，供续跑重建；
+     * 不复制上一响应、不跨源，写入沿用 {@link RunStore#save} 的租约/fence 守卫。
+     */
+    private void restoreParkedReasoning(AttemptLoopState state, AttemptRound round) {
+        String reasoning = round.accumulator.reasoningText();
+        if (StringUtils.isEmpty(reasoning)) {
+            return;
+        }
+        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(state.upstreamIdentity)) {
+            RunSnapshot snapshot = this.store.get(state.runId);
+            if (snapshot == null || !RunSnapshot.SUSPENDED.equals(snapshot.getStatus())) {
+                return;
+            }
+            Map<String, Object> metadata = snapshot.getAssistantMetadata();
+            Object existing = metadata.get(REASONING_METADATA_KEY);
+            if (existing instanceof String text && StringUtils.isNotEmpty(text)) {
+                return;
+            }
+            Map<String, Object> restored = new LinkedHashMap<>(metadata);
+            restored.put(REASONING_METADATA_KEY, reasoning);
+            snapshot.setAssistantMetadata(restored);
+            this.store.save(snapshot);
+        } catch (RuntimeException ex) {
+            log.warn("failed to restore parked assistant reasoning runId={}", state.runId, ex);
+        }
+    }
+
+    /**
      * 人工等待 park 的收尾（{@link RunParkedException} 的唯一处理点）。
      *
      * <h2>为什么这里<b>什么都不写</b></h2>
@@ -6467,6 +6502,7 @@ public class ResilientChatService {
             Map.entry(ErrorCodes.AI_TRANSCRIPT_WRITE_FAILED, "对话已完成，但部分历史记录未能保存"),
             Map.entry(ErrorCodes.EMPTY_REPLY, "本轮未返回内容，请重试。"),
             Map.entry(ErrorCodes.AI_RESUME_FAILED, "续跑失败，请重试。"),
+            Map.entry(ErrorCodes.AI_REASONING_REPLAY_MISSING, "本轮上下文无法安全续跑，请重新发送"),
             Map.entry(ErrorCodes.AI_RUN_FAILED, "AI 服务暂时不可用，请稍后重试。"));
 
     /**

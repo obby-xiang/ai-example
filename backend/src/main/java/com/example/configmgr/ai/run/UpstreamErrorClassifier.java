@@ -9,6 +9,7 @@ import java.util.Locale;
 import java.util.concurrent.TimeoutException;
 
 import com.example.configmgr.ai.context.ContextOverflow;
+import com.example.configmgr.ai.memory.ReasoningReplayMissingException;
 import com.example.configmgr.common.ErrorCodes;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.retry.NonTransientAiException;
@@ -123,6 +124,9 @@ public final class UpstreamErrorClassifier {
      * @param error 上游/管道抛出的异常
      */
     public static Outcome classify(Throwable error) {
+        if (error instanceof ReasoningReplayMissingException) {
+            return new Outcome(ErrorCodes.AI_REASONING_REPLAY_MISSING, false, null, null);
+        }
         if (error instanceof StreamViolationException violation) {
             return new Outcome(violation.getCode(), violation.isBrokenStream(), null, null);
         }

@@ -2,6 +2,9 @@ package org.springframework.ai.openai;
 
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.memory.ReasoningOrigin;
+import com.example.configmgr.ai.memory.ReasoningReplayMissingException;
+import com.example.configmgr.ai.run.UpstreamErrorClassifier;
+import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.observation.ObservationRegistry;
 import org.junit.jupiter.api.Test;
@@ -14,6 +17,7 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.content.Media;
 import org.springframework.ai.model.tool.ToolCallingManager;
 import org.springframework.ai.openai.api.OpenAiApi;
+import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.util.MimeTypeUtils;
@@ -28,8 +32,11 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -389,6 +396,218 @@ class ReasoningReplayRequestTest {
 	private static long providerIdOf(Map<String, Object> metadata) {
 		Object value = metadata.get(ReasoningOrigin.KEY_PROVIDER_ID);
 		return value instanceof Number number ? number.longValue() : -1L;
+	}
+
+	@Test
+	void consecutiveToolSubTurnsReplayTheirOwnReasoningInOrder() {
+		String reasoningA = "子回合A的思考";
+		String reasoningB = "子回合B的思考";
+		List<Message> history = List.of(
+				new UserMessage("开始"),
+				toolAssistant("call-a", reasoningA),
+				ToolResponseMessage.builder().responses(List.of(new ToolResponseMessage.ToolResponse("call-a", "t", "ok-a"))).build(),
+				toolAssistant("call-b", reasoningB),
+				ToolResponseMessage.builder().responses(List.of(new ToolResponseMessage.ToolResponse("call-b", "t", "ok-b"))).build());
+
+		OpenAiApi api = mock(OpenAiApi.class);
+		ArgumentCaptor<ChatCompletionRequest> captor = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+		when(api.chatCompletionStream(captor.capture(), any())).thenReturn(Flux.just(doneChunk()));
+		ReasoningAwareOpenAiChatModel model = new ReasoningAwareOpenAiChatModel(api,
+				OpenAiChatOptions.builder().model("model-a").toolCallbacks(List.of(toolCallback())).build(),
+				toolManager(), RetryTemplate.defaultInstance(), ObservationRegistry.NOOP, 7L, true);
+
+		model.stream(new Prompt(history, OpenAiChatOptions.builder().model("model-a")
+			.toolCallbacks(List.of(toolCallback())).build())).collectList().block();
+
+		verify(api).chatCompletionStream(captor.capture(), any());
+		List<String> reasoning = captor.getValue().messages().stream()
+			.filter(message -> message.role() == ChatCompletionMessage.Role.ASSISTANT)
+			.map(ChatCompletionMessage::reasoningContent)
+			.toList();
+		assertThat(reasoning).as("A、B 各自回传自己的 reasoning，不能被同 turn 前值覆盖成 A,A")
+			.containsExactly(reasoningA, reasoningB);
+	}
+
+	@Test
+	void missingReasoningOnSecondToolSubTurnFailsBeforeHttp() {
+		List<Message> history = List.of(
+				new UserMessage("开始"),
+				toolAssistant("call-c", "子回合C的思考"),
+				ToolResponseMessage.builder().responses(List.of(new ToolResponseMessage.ToolResponse("call-c", "t", "ok-c"))).build(),
+				toolAssistant("call-d", ""),
+				ToolResponseMessage.builder().responses(List.of(new ToolResponseMessage.ToolResponse("call-d", "t", "ok-d"))).build());
+
+		OpenAiApi api = mock(OpenAiApi.class);
+		when(api.chatCompletionStream(any(), any())).thenReturn(Flux.just(doneChunk()));
+		ReasoningAwareOpenAiChatModel model = new ReasoningAwareOpenAiChatModel(api,
+				OpenAiChatOptions.builder().model("model-a").toolCallbacks(List.of(toolCallback())).build(),
+				toolManager(), RetryTemplate.defaultInstance(), ObservationRegistry.NOOP, 7L, true);
+
+		assertThatThrownBy(() -> model.stream(new Prompt(history, OpenAiChatOptions.builder().model("model-a")
+			.toolCallbacks(List.of(toolCallback())).build())).collectList().block())
+			.as("缺失 B 必须在发 HTTP 前本地失败关闭")
+			.isInstanceOf(ReasoningReplayMissingException.class);
+		verify(api, never()).chatCompletionStream(any(), any());
+	}
+
+	@Test
+	void supportsReasoningFalseWithToolsKeepsOriginalPath() {
+		List<Message> history = List.of(
+				new UserMessage("开始"),
+				toolAssistant("call-e", ""),
+				ToolResponseMessage.builder().responses(List.of(new ToolResponseMessage.ToolResponse("call-e", "t", "ok-e"))).build());
+
+		OpenAiApi api = mock(OpenAiApi.class);
+		ArgumentCaptor<ChatCompletionRequest> captor = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+		when(api.chatCompletionStream(captor.capture(), any())).thenReturn(Flux.just(doneChunk()));
+		ReasoningAwareOpenAiChatModel model = new ReasoningAwareOpenAiChatModel(api,
+				OpenAiChatOptions.builder().model("model-a").toolCallbacks(List.of(toolCallback())).build(),
+				toolManager(), RetryTemplate.defaultInstance(), ObservationRegistry.NOOP, 7L, false);
+
+		model.stream(new Prompt(history, OpenAiChatOptions.builder().model("model-a")
+			.toolCallbacks(List.of(toolCallback())).build())).collectList().block();
+
+		verify(api).chatCompletionStream(captor.capture(), any());
+		assertThat(onlyAssistant(captor.getValue()).reasoningContent())
+			.as("未声明 reasoning 能力时不得启用缺失守卫").isNull();
+	}
+
+	@Test
+	void thinkingDisabledWithToolsKeepsOriginalPath() {
+		Map<String, Object> disabledThinking = Map.of("thinking", Map.of("type", "disabled"));
+		List<Message> history = List.of(
+				new UserMessage("开始"),
+				toolAssistant("call-f", ""),
+				ToolResponseMessage.builder().responses(List.of(new ToolResponseMessage.ToolResponse("call-f", "t", "ok-f"))).build());
+
+		OpenAiApi api = mock(OpenAiApi.class);
+		ArgumentCaptor<ChatCompletionRequest> captor = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+		when(api.chatCompletionStream(captor.capture(), any())).thenReturn(Flux.just(doneChunk()));
+		ReasoningAwareOpenAiChatModel model = new ReasoningAwareOpenAiChatModel(api,
+				OpenAiChatOptions.builder().model("model-a").toolCallbacks(List.of(toolCallback()))
+					.extraBody(disabledThinking).build(),
+				toolManager(), RetryTemplate.defaultInstance(), ObservationRegistry.NOOP, 7L, true);
+
+		model.stream(new Prompt(history, OpenAiChatOptions.builder().model("model-a")
+			.toolCallbacks(List.of(toolCallback())).build())).collectList().block();
+
+		verify(api).chatCompletionStream(captor.capture(), any());
+		assertThat(captor.getValue().extraBody()).as("目标级 thinking 关闭必须在实际请求体里生效")
+			.containsEntry("thinking", Map.of("type", "disabled"));
+		assertThat(onlyAssistant(captor.getValue()).reasoningContent())
+			.as("thinking 关闭时保持原路径，不做缺失守卫").isNull();
+	}
+
+	@Test
+	void crossOriginAssistantWithToolsIsOmittedWithoutFailure() {
+		List<Message> history = List.of(
+				new UserMessage("开始"),
+				toolAssistant("call-g", "跨源A的思考"),
+				ToolResponseMessage.builder().responses(List.of(new ToolResponseMessage.ToolResponse("call-g", "t", "ok-g"))).build(),
+				toolAssistant("call-h", ""),
+				ToolResponseMessage.builder().responses(List.of(new ToolResponseMessage.ToolResponse("call-h", "t", "ok-h"))).build());
+
+		OpenAiApi api = mock(OpenAiApi.class);
+		ArgumentCaptor<ChatCompletionRequest> captor = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+		when(api.chatCompletionStream(captor.capture(), any())).thenReturn(Flux.just(doneChunk()));
+		ReasoningAwareOpenAiChatModel model = new ReasoningAwareOpenAiChatModel(api,
+				OpenAiChatOptions.builder().model("model-b").toolCallbacks(List.of(toolCallback())).build(),
+				toolManager(), RetryTemplate.defaultInstance(), ObservationRegistry.NOOP, 8L, true);
+
+		model.stream(new Prompt(history, OpenAiChatOptions.builder().model("model-b")
+			.toolCallbacks(List.of(toolCallback())).build())).collectList().block();
+
+		verify(api).chatCompletionStream(captor.capture(), any());
+		List<String> reasoning = captor.getValue().messages().stream()
+			.filter(message -> message.role() == ChatCompletionMessage.Role.ASSISTANT)
+			.map(ChatCompletionMessage::reasoningContent)
+			.toList();
+		assertThat(reasoning).as("跨源历史维持省略策略，不因缺失升级为本地失败")
+			.hasSize(2).containsOnlyNulls();
+	}
+
+	@Test
+	void emptyToolsSkipsGuard() {
+		List<Message> history = List.of(new UserMessage("你好"),
+				AssistantMessage.builder().content("旧答案")
+					.properties(Map.of(ReasoningOrigin.KEY_PROVIDER_ID, 7L, ReasoningOrigin.KEY_MODEL_ID, "model-a"))
+					.build());
+
+		OpenAiApi api = mock(OpenAiApi.class);
+		ArgumentCaptor<ChatCompletionRequest> captor = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+		when(api.chatCompletionStream(captor.capture(), any())).thenReturn(Flux.just(doneChunk()));
+		ReasoningAwareOpenAiChatModel model = new ReasoningAwareOpenAiChatModel(api,
+				OpenAiChatOptions.builder().model("model-a").build(), mock(ToolCallingManager.class),
+				RetryTemplate.defaultInstance(), ObservationRegistry.NOOP, 7L, true);
+
+		model.stream(new Prompt(history, OpenAiChatOptions.builder().model("model-a").build()))
+			.collectList().block();
+
+		verify(api).chatCompletionStream(captor.capture(), any());
+		assertThat(onlyAssistant(captor.getValue()).reasoningContent())
+			.as("无 tools 时维持原路径").isNull();
+	}
+
+	@Test
+	void missingReasoningMapsToNonRetryableLocalCodeWithoutDiagnosticBody() {
+		String sensitiveReasoning = "SENSITIVE-REASONING-CONTENT";
+		List<Message> history = List.of(
+				new UserMessage("开始"),
+				toolAssistant("call-i", sensitiveReasoning),
+				ToolResponseMessage.builder().responses(List.of(new ToolResponseMessage.ToolResponse("call-i", "t", "ok-i"))).build(),
+				toolAssistant("call-j", ""),
+				ToolResponseMessage.builder().responses(List.of(new ToolResponseMessage.ToolResponse("call-j", "t", "ok-j"))).build());
+
+		OpenAiApi api = mock(OpenAiApi.class);
+		ReasoningAwareOpenAiChatModel model = new ReasoningAwareOpenAiChatModel(api,
+				OpenAiChatOptions.builder().model("model-a").toolCallbacks(List.of(toolCallback())).build(),
+				toolManager(), RetryTemplate.defaultInstance(), ObservationRegistry.NOOP, 7L, true);
+
+		Throwable error = catchThrowable(() -> model.stream(new Prompt(history, OpenAiChatOptions.builder()
+			.model("model-a").toolCallbacks(List.of(toolCallback())).build())).collectList().block());
+
+		assertThat(error).isInstanceOf(ReasoningReplayMissingException.class);
+		UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier.classify(error);
+		assertThat(outcome.code()).isEqualTo(ErrorCodes.AI_REASONING_REPLAY_MISSING);
+		assertThat(outcome.retryable()).isFalse();
+		assertThat(ErrorCodes.ALL).contains(ErrorCodes.AI_REASONING_REPLAY_MISSING);
+		assertThat(error.getMessage())
+			.as("诊断只含定位序号，不带推理正文")
+			.doesNotContain(sensitiveReasoning)
+			.doesNotContain("子回合");
+		verify(api, never()).chatCompletionStream(any(), any());
+	}
+
+	private static ToolCallingManager toolManager() {
+		ToolCallingManager manager = mock(ToolCallingManager.class);
+		when(manager.resolveToolDefinitions(any())).thenReturn(List.of(toolCallback().getToolDefinition()));
+		return manager;
+	}
+
+	private static AssistantMessage toolAssistant(String callId, String reasoning) {
+		Map<String, Object> metadata = new LinkedHashMap<>();
+		metadata.put("reasoningContent", reasoning);
+		metadata.put(ReasoningOrigin.KEY_PROVIDER_ID, 7L);
+		metadata.put(ReasoningOrigin.KEY_MODEL_ID, "model-a");
+		return AssistantMessage.builder()
+			.content("")
+			.toolCalls(List.of(new AssistantMessage.ToolCall(callId, "function", "t", "{}")))
+			.properties(metadata)
+			.build();
+	}
+
+	private static ToolCallback toolCallback() {
+		return new ToolCallback() {
+			@Override
+			public ToolDefinition getToolDefinition() {
+				return ToolDefinition.builder().name("t").description("d").inputSchema("{}").build();
+			}
+
+			@Override
+			public String call(String toolInput) {
+				return "ok";
+			}
+		};
 	}
 
 	private static ChatCompletionChunk doneChunk() {
