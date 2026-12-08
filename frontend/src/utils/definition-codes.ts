@@ -10,6 +10,8 @@
  * 也不能说成"没有可用编码"（那会把一次未校验写成事实）。
  */
 
+import {difference, uniq} from 'lodash'
+
 /** 校验上下文（只影响加载中/不可用的措辞，不改变判据）。 */
 export interface DefinitionCodesContext {
   /** 定义列表仍在加载（true ⇒ 文案说"仍在加载"；否则说"不可用"） */
@@ -51,8 +53,7 @@ export function definitionCodesProblem(
     return `配置定义列表${context.loading === true ? '仍在加载' : '不可用'}，无法校验 ${codes.join('、')} 是否为可用编码`
       + '（当前拿不到可用编码清单）。本次未改动所选配置项，也未落库。'
   }
-  const known = new Set(available)
-  const invalid = codes.filter((code) => !known.has(code))
+  const invalid = difference(codes, available)
   if (invalid.length === 0) {
     return null
   }
@@ -62,15 +63,5 @@ export function definitionCodesProblem(
 
 /** 编码归一：字符串化、去空、去重（保持首次出现的顺序）。 */
 export function normalizeDefinitionCodes(codes: readonly unknown[]): string[] {
-  const normalized: string[] = []
-  const seen = new Set<string>()
-  for (const raw of codes) {
-    const code = String(raw)
-    if (code === '' || seen.has(code)) {
-      continue
-    }
-    seen.add(code)
-    normalized.push(code)
-  }
-  return normalized
+  return uniq(codes.map((code) => String(code)).filter((code) => code !== ''))
 }

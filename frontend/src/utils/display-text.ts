@@ -1,6 +1,7 @@
 import { markdownCodeRanges } from '@/utils/markdown'
 import { logCaughtError } from '@/utils/log-caught-error'
 import { translate } from '@/composables/useCopy'
+import {isEmpty, isBoolean, isInteger, isNil, isObjectLike, isPlainObject, isString} from 'lodash'
 
 
 const PROTOCOL_TAG_RE = /<\s*\/?\s*(knowledge_catalog|knowledge|tool_result)\s*>/gi
@@ -120,25 +121,25 @@ function containsOwn(value: Record<string, unknown>, key: string): boolean {
 }
 
 function isEnvelopeScalarShape(value: Record<string, unknown>): boolean {
-  return typeof value.ok === 'boolean' && typeof value.outcome === 'string' && OUTCOMES.has(value.outcome)
-    && typeof value.retryable === 'boolean' && typeof value.message === 'string'
-    && typeof value.truncated === 'boolean' && Number.isInteger(value.originalChars)
+  return isBoolean(value.ok) && isString(value.outcome) && OUTCOMES.has(value.outcome)
+    && isBoolean(value.retryable) && isString(value.message)
+    && isBoolean(value.truncated) && isInteger(value.originalChars)
     && Number.isInteger(value.returnedChars) && (value.originalChars as number) >= 0
     && (value.returnedChars as number) >= 0
 }
 
 function isEnvelopeOptionalFieldValid(value: Record<string, unknown>): boolean {
-  if (containsOwn(value, 'code') && value.code !== null && typeof value.code !== 'string') {
+  if (containsOwn(value, 'code') && !isNil(value.code) && !isString(value.code)) {
     return false
   }
-  if (containsOwn(value, 'target') && value.target !== null
-    && (typeof value.target !== 'object' || Array.isArray(value.target))) {
+  if (containsOwn(value, 'target') && !isNil(value.target)
+    && (!isObjectLike(value.target) || Array.isArray(value.target))) {
     return false
   }
-  if (containsOwn(value, 'strategy') && value.strategy !== null && typeof value.strategy !== 'string') {
+  if (containsOwn(value, 'strategy') && !isNil(value.strategy) && !isString(value.strategy)) {
     return false
   }
-  return !containsOwn(value, 'notice') || value.notice === null || typeof value.notice === 'string'
+  return !containsOwn(value, 'notice') || isNil(value.notice) || isString(value.notice)
 }
 
 function isEnvelope(value: Record<string, unknown>): boolean {
@@ -166,11 +167,11 @@ function isReadToolResultShape(value: Record<string, unknown>): value is Record<
       return false
     }
   }
-  if (typeof value.toolCallId !== 'string' || value.toolCallId === '' || typeof value.name !== 'string'
+  if (!isString(value.toolCallId) || value.toolCallId === '' || !isString(value.name)
     || !isNonNegativeInteger(value.offset) || !Number.isInteger(value.maxChars)
     || (value.maxChars as number) < 2 || (value.maxChars as number) > 8000
     || !isNonNegativeInteger(value.originalChars) || !isNonNegativeInteger(value.returnedChars)
-    || typeof value.content !== 'string') {
+    || !isString(value.content)) {
     return false
   }
   return value.nextOffset === null || isNonNegativeInteger(value.nextOffset)
@@ -202,7 +203,7 @@ function readToolResultPage(text: string): EnvelopeRead {
   }
   try {
     const value = JSON.parse(text.slice(start, end)) as Record<string, unknown>
-    if (value === null || typeof value !== 'object' || Array.isArray(value) || !isReadToolResultShape(value)) {
+    if (!isPlainObject(value) || !isReadToolResultShape(value)) {
       return { status: 'notProtocol', end }
     }
     const contentEnd = (value.offset as number) + (value.returnedChars as number)
@@ -241,7 +242,7 @@ function readEnvelope(text: string): EnvelopeRead {
   }
   try {
     const value = JSON.parse(text.slice(start, end)) as Record<string, unknown>
-    if (value === null || typeof value !== 'object' || Array.isArray(value) || !isEnvelope(value)) {
+    if (!isPlainObject(value) || !isEnvelope(value)) {
       return { status: 'notProtocol', end }
     }
     return { status: 'valid', display: projectDisplayText(value.message as string), end }
@@ -277,7 +278,7 @@ function maskToken(unavailable: Set<string>): string | null {
 
 function maskMarkdownCode(text: string): MarkdownMask {
   const ranges = markdownCodeRanges(text)
-  if (ranges.length === 0) {
+  if (isEmpty(ranges)) {
     return { text, characters: [], exhausted: false }
   }
   const unavailable = new Set(text)
@@ -330,7 +331,7 @@ function plainSegment(text: string, protocol = false): string {
 
 function projectLine(line: string, protocol: boolean): string | null {
   const trimmed = line.trim()
-  if (trimmed === '' || !protocol) {
+  if (isEmpty(trimmed) || !protocol) {
     return line
   }
   if (PROTOCOL_NOTICE_RE.test(trimmed) || trimmed.startsWith('app.ai.') || trimmed.startsWith('/api/ai/')) {
@@ -346,7 +347,7 @@ function projectLine(line: string, protocol: boolean): string | null {
 function joinDisplaySegments(segments: string[]): string {
   let text = ''
   for (const segment of segments) {
-    if (segment === '') {
+    if (isEmpty(segment)) {
       continue
     }
     if (text !== '' && !text.endsWith('\n') && !segment.startsWith('\n')) {
@@ -372,7 +373,7 @@ function partialTagSuffix(text: string): string {
 }
 
 export function projectDisplayText(text: string | null | undefined): string {
-  if (text == null || text === '') {
+  if (!isString(text) || isEmpty(text)) {
     return text ?? ''
   }
   const masked = maskMarkdownCode(text)

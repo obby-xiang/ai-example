@@ -9,7 +9,7 @@
  * 安全边界：文案一律文本插值渲染，永不 v-html；选项只做成员比较，不执行表达式。
  */
 
-import { head } from 'lodash'
+import { head, isEmpty, isNil, isPlainObject, isString, uniq } from 'lodash'
 
 /** 共享渲染支持的字段类型（生成式表单只使用 multi_select）。 */
 export type FormFieldType = 'text' | 'enum' | 'multi_select'
@@ -73,24 +73,24 @@ export interface FormValueIssue {
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value)
+  return isPlainObject(value)
 }
 
 function parseOptions(raw: unknown): FormFieldOption[] | null {
-  if (!Array.isArray(raw) || raw.length === 0) {
+  if (!Array.isArray(raw) || isEmpty(raw)) {
     return null
   }
   const values = new Set<string>()
   const options: FormFieldOption[] = []
   for (const item of raw) {
-    if (!isRecord(item) || typeof item.value !== 'string' || item.value === '') {
+    if (!isRecord(item) || !isString(item.value) || item.value === '') {
       return null
     }
     if (values.has(item.value)) {
       return null
     }
     values.add(item.value)
-    options.push(typeof item.label === 'string' ? { value: item.value, label: item.label } : { value: item.value })
+    options.push(isString(item.label) ? { value: item.value, label: item.label } : { value: item.value })
   }
   return options
 }
@@ -102,7 +102,7 @@ function parseSelectionField(raw: unknown): FormFieldSpec | null {
   if (raw.key !== SELECTION_FIELD_KEY || raw.type !== 'multi_select' || raw.required !== true) {
     return null
   }
-  if (typeof raw.label !== 'string' || raw.label === '') {
+  if (!isString(raw.label) || raw.label === '') {
     return null
   }
   const options = parseOptions(raw.options)
@@ -158,7 +158,7 @@ export function parseFormSchema(raw: unknown): FormSpec | null {
   if (raw.purpose !== SELECTION_FORM_PURPOSE) {
     return null
   }
-  if (raw.title !== undefined && typeof raw.title !== 'string') {
+  if (raw.title !== undefined && !isString(raw.title)) {
     return null
   }
   if (!Array.isArray(raw.fields) || raw.fields.length !== 1) {
@@ -191,9 +191,9 @@ function initialValueOf(field: FormFieldSpec): unknown {
       return typeof candidate === 'string' ? candidate : ''
     case 'enum':
       if (field.variant === 'radio') {
-        return candidate === '' || (typeof candidate === 'string' && isInOptions(field, candidate)) ? candidate : ''
+        return candidate === '' || (isString(candidate) && isInOptions(field, candidate)) ? candidate : ''
       }
-      if (typeof candidate === 'string' && isInOptions(field, candidate)) {
+      if (isString(candidate) && isInOptions(field, candidate)) {
         return candidate
       }
       return head(field.options)?.value ?? ''
@@ -209,7 +209,7 @@ function isInOptions(field: FormFieldSpec, value: string): boolean {
 }
 
 function isFilled(value: unknown): boolean {
-  if (value === undefined || value === null || value === '') {
+  if (isNil(value) || value === '') {
     return false
   }
   if (typeof value === 'string') {
@@ -278,7 +278,7 @@ function fieldValueIssues(
   }
   switch (field.type) {
     case 'text': {
-      if (typeof value !== 'string') {
+      if (!isString(value)) {
         push('VALUE_TYPE_MISMATCH', `「${field.label}」应为文本`)
       } else if (value.length > MAX_TEXT_VALUE_CHARS) {
         push('VALUE_TOO_LONG', `「${field.label}」过长：${value.length} 字符（上限 ${MAX_TEXT_VALUE_CHARS}）`)
@@ -287,7 +287,7 @@ function fieldValueIssues(
     }
     case 'enum': {
       const options = field.options ?? externalOptions?.[field.key]
-      if (typeof value !== 'string') {
+      if (!isString(value)) {
         push('VALUE_TYPE_MISMATCH', `「${field.label}」应为单选值`)
       } else if (options !== undefined && !options.some((option) => option.value === value)) {
         push('VALUE_OUT_OF_OPTIONS', `「${field.label}」的取值不在选项内`)
@@ -296,7 +296,7 @@ function fieldValueIssues(
     }
     case 'multi_select': {
       const options = field.options ?? externalOptions?.[field.key]
-      if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
+      if (!Array.isArray(value) || value.some((item) => !isString(item))) {
         push('VALUE_TYPE_MISMATCH', `「${field.label}」应为多选值数组`)
         break
       }
@@ -304,7 +304,7 @@ function fieldValueIssues(
       if (options !== undefined && list.some((item) => !options.some((option) => option.value === item))) {
         push('VALUE_OUT_OF_OPTIONS', `「${field.label}」的取值应在选项内`)
       }
-      if (new Set(list).size !== list.length) {
+      if (uniq(list).length !== list.length) {
         push('VALUE_DUPLICATE', `「${field.label}」的取值不得重复`)
       }
       break

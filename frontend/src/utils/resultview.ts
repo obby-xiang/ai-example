@@ -19,6 +19,7 @@ import type {
     ResultViewStatus
 } from '@/types/resultview'
 import {logCaughtError} from '@/utils/log-caught-error'
+import {isEmpty, isObjectLike, isString} from 'lodash'
 
 
 /** 契约版本（major-only：major 不同即不兼容，走 fallback）。 */
@@ -73,20 +74,20 @@ export interface NormalizedResultView {
 
 /** 是否含禁形（HTML 可执行标签 / 事件处理器 / 伪协议）。 */
 export function containsForbiddenMarkup(text: string | null | undefined): boolean {
-    return typeof text === 'string' && FORBIDDEN_MARKUP_TEST.test(text)
+    return isString(text) && FORBIDDEN_MARKUP_TEST.test(text)
 }
 
 /** 自由文本消毒：命中的片段替换为 {@link RESULTVIEW_REDACTED}。 */
 export function sanitizeResultViewText(text: string | null | undefined): string {
-    if (typeof text !== 'string' || text.length === 0) {
-        return typeof text === 'string' ? text : ''
+    if (!isString(text) || isEmpty(text)) {
+        return isString(text) ? text : ''
     }
     return text.replace(FORBIDDEN_MARKUP, RESULTVIEW_REDACTED)
 }
 
 /** i18n 解析：`i18n:` 前缀走 `t()`，其余按原文（业务字段码 / 用户数据不翻译）。 */
 export function resolveViewText(translate: (key: string) => string, text: string | null | undefined): string {
-    if (typeof text !== 'string' || text.length === 0) {
+    if (!isString(text) || isEmpty(text)) {
         return ''
     }
     if (!text.startsWith('i18n:')) {
@@ -101,7 +102,7 @@ export function resolveViewText(translate: (key: string) => string, text: string
 
 /** RFC6901 指针求值（`/` = 整份；`~1` → `/`，`~0` → `~`；越界 / 形状不符返回 undefined）。 */
 export function resolveJsonPointer(document: unknown, ref: string): unknown {
-    if (typeof ref !== 'string' || ref.length === 0 || ref === '/') {
+    if (!isString(ref) || isEmpty(ref) || ref === '/') {
         return document
     }
     if (!ref.startsWith('/')) {
@@ -118,7 +119,7 @@ export function resolveJsonPointer(document: unknown, ref: string): unknown {
             cursor = cursor[index]
             continue
         }
-        if (cursor === null || typeof cursor !== 'object' || !(token in (cursor as object))) {
+        if (!isObjectLike(cursor) || !(token in (cursor as object))) {
             return undefined
         }
         cursor = (cursor as Record<string, unknown>)[token]
@@ -133,7 +134,7 @@ function rowsOf(document: unknown): readonly Record<string, unknown>[] {
     let source: unknown[] | null = null
     if (Array.isArray(document)) {
         source = document
-    } else if (document !== null && typeof document === 'object') {
+    } else if (isObjectLike(document)) {
         for (const key of ['rows', 'issues', 'items'] as const) {
             const candidate = (document as Record<string, unknown>)[key]
             if (Array.isArray(candidate)) {
@@ -145,8 +146,8 @@ function rowsOf(document: unknown): readonly Record<string, unknown>[] {
     if (source === null) {
         return EMPTY_RESULT_ROWS
     }
-    const rows = source.filter((row): row is Record<string, unknown> => row !== null && typeof row === 'object')
-    return rows.length === 0 ? EMPTY_RESULT_ROWS : rows
+    const rows = source.filter((row): row is Record<string, unknown> => isObjectLike(row))
+    return isEmpty(rows) ? EMPTY_RESULT_ROWS : rows
 }
 
 /**
@@ -167,7 +168,7 @@ export function resolveViewRows(
         return rowsOf(data.inline)
     }
     if (typeof data.ref === 'string') {
-        if (typeof documentText !== 'string' || documentText.trim().length === 0) {
+        if (!isString(documentText) || isEmpty(documentText.trim())) {
             return null
         }
         let document: unknown
@@ -186,11 +187,11 @@ export function resolveViewRows(
 // ── 归一化（白名单 + 规模收敛 + 降级） ────────────────────────────────────
 
 function fallbackTextOf(raw: unknown): string {
-    if (raw !== null && typeof raw === 'object') {
+    if (isObjectLike(raw)) {
         const fallback = (raw as Record<string, unknown>).fallback
-        if (fallback !== null && typeof fallback === 'object') {
+        if (isObjectLike(fallback)) {
             const text = (fallback as Record<string, unknown>).text
-            if (typeof text === 'string' && text.trim().length > 0) {
+            if (isString(text) && !isEmpty(text.trim())) {
                 return text
             }
         }
@@ -199,7 +200,7 @@ function fallbackTextOf(raw: unknown): string {
 }
 
 function majorOf(version: unknown): string | null {
-    if (typeof version !== 'string') {
+    if (!isString(version)) {
         return null
     }
     const [major] = version.split('.')
@@ -217,13 +218,13 @@ function viewBytes(view: ResultView): number {
 }
 
 function isColumn(raw: unknown): raw is ResultViewColumn {
-    if (raw === null || typeof raw !== 'object') {
+    if (!isObjectLike(raw)) {
         return false
     }
     const column = raw as Record<string, unknown>
-    return typeof column.key === 'string'
-        && column.key.length > 0
-        && typeof column.type === 'string'
+    return isString(column.key)
+        && !isEmpty(column.key)
+        && isString(column.type)
         && (COLUMN_TYPES as readonly string[]).includes(column.type)
 }
 
@@ -239,7 +240,7 @@ function repairEmptyText(view: ResultView): ResultView {
         return view
     }
     const current = view.empty?.text
-    const usable = typeof current === 'string' && current.trim().length > 0 && current !== view.fallback?.text
+    const usable = isString(current) && !isEmpty(current.trim()) && current !== view.fallback?.text
     return usable ? view : {...view, empty: {...(view.empty ?? {}), text: RESULTVIEW_EMPTY_TEXT}}
 }
 
@@ -255,15 +256,15 @@ function repairEmptyText(view: ResultView): ResultView {
  * @param documentText `result` 原文（供 `data.ref` 求值；缺省 = 只有 inline 能解）
  */
 function resultViewCandidate(raw: unknown): Record<string, unknown> | null {
-    if (raw === null || typeof raw !== 'object') {
+    if (!isObjectLike(raw)) {
         return null
     }
     const candidate = raw as Record<string, unknown>
-    if (majorOf(candidate.version) !== '1' || typeof candidate.kind !== 'string'
+    if (majorOf(candidate.version) !== '1' || !isString(candidate.kind)
         || !(IMPLEMENTED_KINDS as readonly string[]).includes(candidate.kind)) {
         return null
     }
-    if (typeof candidate.status !== 'string' || !(STATUSES as readonly string[]).includes(candidate.status)) {
+    if (!isString(candidate.status) || !(STATUSES as readonly string[]).includes(candidate.status)) {
         return null
     }
     // 规格：TEXT 只允许 ERROR（正常 text 造口已删除）；table 的任意合法 status 保持原语义。
@@ -271,9 +272,9 @@ function resultViewCandidate(raw: unknown): Record<string, unknown> | null {
         return null
     }
     const fallback = candidate.fallback
-    return fallback !== null && typeof fallback === 'object'
-    && typeof (fallback as Record<string, unknown>).text === 'string'
-    && ((fallback as Record<string, unknown>).text as string).trim().length > 0
+    return isObjectLike(fallback)
+    && isString((fallback as Record<string, unknown>).text)
+    && !isEmpty(((fallback as Record<string, unknown>).text as string).trim())
         ? candidate
         : null
 }
@@ -324,7 +325,7 @@ export function normalizeResultView(raw: unknown, documentText?: string | null):
     let columns: ResultViewColumn[] | undefined
     if (kind === 'table') {
         const rawColumns = candidate.columns
-        if (!Array.isArray(rawColumns) || rawColumns.length === 0 || !rawColumns.every(isColumn)) {
+        if (!Array.isArray(rawColumns) || isEmpty(rawColumns) || !rawColumns.every(isColumn)) {
             return {view: null, fallbackText}
         }
         columns = rawColumns.slice(0, RESULTVIEW_LIMITS.maxColumns)

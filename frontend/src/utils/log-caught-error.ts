@@ -1,4 +1,5 @@
 import { sanitizeUrl } from '@/utils/url-sanitize'
+import { isObjectLike } from 'lodash'
 
 const LOG_DEDUP_INTERVAL_MS = 5000
 const LOG_KEY_LIMIT = 512
@@ -25,7 +26,7 @@ function sanitizeStack(stack: string): string | undefined {
 }
 
 function errorLogProjection(error: unknown): ErrorLogProjection {
-  const source = error !== null && typeof error === 'object'
+  const source = isObjectLike(error)
     ? error as { name?: unknown; stack?: unknown; code?: unknown; status?: unknown; response?: { status?: unknown } }
     : null
   const name = typeof source?.name === 'string' && source.name !== ''
