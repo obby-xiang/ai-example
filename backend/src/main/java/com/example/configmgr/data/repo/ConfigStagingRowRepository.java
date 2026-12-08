@@ -24,6 +24,8 @@ public interface ConfigStagingRowRepository extends JpaRepository<ConfigStagingR
 
     long countByTaskIdAndDefCode(Long taskId, String defCode);
 
+    long countByTaskId(Long taskId);
+
     @Modifying
     @Query("DELETE FROM ConfigStagingRow r WHERE r.taskId = :taskId AND r.defCode = :defCode")
     void deleteByTaskIdAndDefCode(@Param("taskId") Long taskId, @Param("defCode") String defCode);

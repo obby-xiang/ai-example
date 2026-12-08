@@ -339,7 +339,7 @@ public class PublishJobRunner {
             log.error("Publish job failure bookkeeping failed jobId={}", job.getId(), e);
         }
         terminalWriter.complete(job, Job.JobStatus.FAILED, errors, 0, 0,
-                stagingRowRepository.findByTaskId(job.getTaskId()).size(),
+                (int) stagingRowRepository.countByTaskId(job.getTaskId()),
                 Map.of("jobId", job.getId(), "jobType", "PUBLISH",
                         "status", Job.JobStatus.FAILED, "errors", errors));
     }

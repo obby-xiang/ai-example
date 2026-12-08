@@ -53,6 +53,9 @@ public class JobController {
     @PostMapping("/tasks/{taskId}/jobs")
     public ResponseEntity<ApiResponse<Job>> createJob(@PathVariable Long taskId,
                                                       @RequestBody CreateJobRequest body) {
+        if (body == null || body.jobType() == null) {
+            throw new IllegalArgumentException("A job type is required");
+        }
         Job.JobType jobType = Job.JobType.valueOf(body.jobType());
         if (jobType == Job.JobType.EXPORT) {
             if (body.input() == null) {

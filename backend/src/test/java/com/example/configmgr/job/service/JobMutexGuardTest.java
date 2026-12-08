@@ -129,6 +129,31 @@ class JobMutexGuardTest {
                 .andExpect(status().isCreated());
     }
 
+    // ── 反例：请求体缺失 / jobType 为空（必须是 400，不是 500）──
+
+    @Test
+    void createJobRejectsNullBodyAndNullJobTypeWithBadRequest() throws Exception {
+        long taskId = exportTask("S5F-空请求体");
+        long before = jobRepository.count();
+
+        mockMvc.perform(post("/api/tasks/{id}/jobs", taskId)
+                        .header("X-Tenant-Id", "1")
+                        .header("X-User-Id", "101")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("null"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/api/tasks/{id}/jobs", taskId)
+                        .header("X-Tenant-Id", "1")
+                        .header("X-User-Id", "101")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"jobType\":null}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false));
+
+        assertThat(jobRepository.count()).as("被拒的请求不得留作业行").isEqualTo(before);
+    }
+
     // ───────────────────────── helpers ─────────────────────────
 
     private long exportTask(String title) {
