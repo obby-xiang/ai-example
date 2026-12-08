@@ -379,4 +379,16 @@ class CachedKbSourceTest {
         assertThat(source.fetchContent(fetched.manifest().docs().get(0))).contains("降级内容");
         assertThat(fake.manifestCalls.get()).isEqualTo(1);
     }
+
+    @Test
+    void shaMatchKeepsNullCachedFalseAndBlankManifestBranch() {
+        assertThat((Boolean) org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                CachedKbSource.class, "isShaMatch", null, "ABC")).isFalse();
+        assertThat((Boolean) org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                CachedKbSource.class, "isShaMatch", "abc", "ABC")).isTrue();
+        assertThat((Boolean) org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                CachedKbSource.class, "isShaMatch", "abc", " ")).isTrue();
+        assertThat((Boolean) org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                CachedKbSource.class, "isShaMatch", null, " ")).isFalse();
+    }
 }

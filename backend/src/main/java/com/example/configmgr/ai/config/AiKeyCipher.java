@@ -140,7 +140,7 @@ public class AiKeyCipher {
      * 密钥混淆），并由 {@link #isKidValid(String)} 的返回值给调用方留复核口。
      */
     private static String normalizeKid(String kid) {
-        if (!StringUtils.isNotBlank(kid)) {
+        if (StringUtils.isBlank(kid)) {
             return DEFAULT_KID;
         }
         String trimmed = kid.trim();
@@ -176,7 +176,7 @@ public class AiKeyCipher {
      */
     public String encrypt(String plaintext, String providerCode, String keyRef) {
         // M6：空明文先判 —— 它是"调用方传错了"，不是"部署没配 KEK"（两者的修法完全不同）
-        if (!StringUtils.isNotBlank(plaintext)) {
+        if (StringUtils.isBlank(plaintext)) {
             throw new KeyCipherException(CODE_KEY_EMPTY, "The key to encrypt is empty; provide a key or use clearKey");
         }
         byte[] kek = requireKek();
@@ -252,7 +252,7 @@ public class AiKeyCipher {
      * key 末 4 位（唯一允许出库/出口的 key 片段；短于 4 位原样返回）。
      */
     public static String last4(String key) {
-        if (!StringUtils.isNotBlank(key)) {
+        if (StringUtils.isBlank(key)) {
             return null;
         }
         return key.length() <= 4 ? key : key.substring(key.length() - 4);
@@ -270,7 +270,7 @@ public class AiKeyCipher {
     }
 
     private byte[] resolveKek() {
-        if (!StringUtils.isNotBlank(this.kekBase64)) {
+        if (StringUtils.isBlank(this.kekBase64)) {
             return new byte[0];
         }
         try {

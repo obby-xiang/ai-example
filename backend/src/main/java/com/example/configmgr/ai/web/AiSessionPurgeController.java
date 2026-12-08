@@ -7,6 +7,7 @@ import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.ai.tenant.TenantUser;
+import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -112,7 +113,7 @@ public class AiSessionPurgeController {
 
 	private Map<String, Object> redisUnavailable() {
 		Map<String, Object> body = errorBody(RedisAvailability.code(),
-				this.redisAvailability.reason() == null ? "Redis 不可用" : this.redisAvailability.reason());
+				StringUtils.defaultString(this.redisAvailability.reason(), "Redis 不可用"));
 		body.put("redis", this.redisAvailability.describeForResponse());
 		return body;
 	}

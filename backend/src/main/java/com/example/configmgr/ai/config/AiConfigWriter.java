@@ -328,7 +328,7 @@ public class AiConfigWriter {
 
     private ProviderUpdate prepareProviderUpdate(Long providerId, ProviderCommand command) {
         AiProvider existing = requireProvider(providerId);
-        if (StringUtils.isNotBlank(command.code()) && !command.code().trim().equals(existing.getCode())) {
+        if (StringUtils.isNotBlank(command.code()) && ObjectUtils.notEqual(command.code().trim(), existing.getCode())) {
             throw new AiConfigException(CODE_CODE_IMMUTABLE,
                     "Provider code is immutable because it is part of the key ciphertext AAD; changing it would make the existing ciphertext undecryptable");
         }
@@ -344,7 +344,7 @@ public class AiConfigWriter {
                 ? requirePath(command.modelsPath(), "/models", "modelsPath") : existing.getModelsPath();
         KeyMaterial key = providerKey(command, existing);
         if (key == null && existing.isKeyDeclared()
-                && !originOf(existing.getBaseUrl()).equals(originOf(baseUrl))) {
+                && ObjectUtils.notEqual(originOf(existing.getBaseUrl()), originOf(baseUrl))) {
             throw new AiConfigException(CODE_KEY_BOUND_TO_HOST,
                     "Changing the origin requires re-entering or clearing the key; the existing key is sent only to its original host (old "
                             + originOf(existing.getBaseUrl()) + " to " + originOf(baseUrl) + ")");
@@ -371,8 +371,8 @@ public class AiConfigWriter {
         existing.setBaseUrl(update.baseUrl());
         existing.setCompletionsPath(update.completionsPath());
         existing.setModelsPath(update.modelsPath());
-        existing.setEnabled(update.enabled() == null ? existing.isEnabled() : update.enabled());
-        existing.setSortOrder(update.sortOrder() == null ? existing.getSortOrder() : update.sortOrder());
+        existing.setEnabled(ObjectUtils.defaultIfNull(update.enabled(), existing.isEnabled()));
+        existing.setSortOrder(ObjectUtils.defaultIfNull(update.sortOrder(), existing.getSortOrder()));
         if (!AiProvider.SOURCE_DB.equals(existing.getSource())) {
             existing.setSource(AiProvider.SOURCE_DB);
         }
@@ -481,7 +481,7 @@ public class AiConfigWriter {
             AiProviderModel existing = this.modelRepository.findByProviderIdAndModelId(providerId, modelId)
                     .orElseThrow(() -> new AiConfigException(CODE_MODEL_NOT_FOUND,
                             "Model not found: " + providerId + "/" + modelId));
-            if (StringUtils.isNotBlank(command.modelId()) && !command.modelId().trim().equals(modelId)) {
+            if (StringUtils.isNotBlank(command.modelId()) && ObjectUtils.notEqual(command.modelId().trim(), modelId)) {
                 throw new AiConfigException(CODE_INVALID_MODEL,
                         "modelId is immutable because provider_id + model_id is the unique key; delete it and create a new entry");
             }
@@ -748,7 +748,7 @@ public class AiConfigWriter {
     }
 
     private static String requireCode(String code) {
-        if (!StringUtils.isNotBlank(code)) {
+        if (StringUtils.isBlank(code)) {
             throw invalidParam("code is required; use a stable machine-readable identifier such as custom-1");
         }
         String trimmed = code.trim();
@@ -759,7 +759,7 @@ public class AiConfigWriter {
     }
 
     private static String requireText(String value, String field, int maxLength) {
-        if (!StringUtils.isNotBlank(value)) {
+        if (StringUtils.isBlank(value)) {
             throw invalidParam(field + " is required");
         }
         String trimmed = value.trim();
@@ -770,7 +770,7 @@ public class AiConfigWriter {
     }
 
     private static String requirePath(String path, String fallback, String field) {
-        if (!StringUtils.isNotBlank(path)) {
+        if (StringUtils.isBlank(path)) {
             return fallback;
         }
         String trimmed = path.trim();
@@ -784,7 +784,7 @@ public class AiConfigWriter {
     }
 
     private static String requireModelId(String modelId) {
-        if (!StringUtils.isNotBlank(modelId)) {
+        if (StringUtils.isBlank(modelId)) {
             throw new AiConfigException(CODE_INVALID_MODEL, "modelId is required");
         }
         String trimmed = modelId.trim();

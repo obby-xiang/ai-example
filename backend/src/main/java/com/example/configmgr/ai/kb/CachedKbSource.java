@@ -515,7 +515,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
         if (isBlank(manifestSha)) {
             return !isBlank(cachedSha);
         }
-        return cachedSha != null && cachedSha.equalsIgnoreCase(manifestSha);
+        return StringUtils.equalsIgnoreCase(cachedSha, manifestSha);
     }
 
     private boolean isHttp() {

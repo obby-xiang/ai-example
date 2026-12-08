@@ -54,7 +54,7 @@ public record KbDocMeta(
      * 文档在源侧的相对路径（缺省 {@code <id>.md}）。
      */
     public String effectiveFile() {
-        return StringUtils.isBlank(file) ? id + ".md" : file;
+        return StringUtils.defaultIfBlank(file, id + ".md");
     }
 
     /**
@@ -75,6 +75,6 @@ public record KbDocMeta(
      * 摘要的展示文本：优先 summary，其次标题（目录里不出现空摘要行）。
      */
     public String displaySummary() {
-        return StringUtils.isBlank(summary) ? title : summary;
+        return StringUtils.defaultIfBlank(summary, title);
     }
 }

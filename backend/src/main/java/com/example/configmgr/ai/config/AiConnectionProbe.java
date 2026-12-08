@@ -248,7 +248,7 @@ public class AiConnectionProbe {
      * @return {@code empty} = 200 但不是模型数组（MODELS_INVALID）
      */
     private Optional<List<String>> parseModelIds(String body) {
-        if (!StringUtils.isNotBlank(body)) {
+        if (StringUtils.isBlank(body)) {
             return Optional.empty();
         }
         try {

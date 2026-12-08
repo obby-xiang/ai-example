@@ -5,6 +5,7 @@ import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.RemovalCause;
 import com.google.common.cache.RemovalNotification;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.ArrayUtils;
 import org.slf4j.Logger;
 
 import java.time.Duration;
@@ -86,7 +87,7 @@ public final class LogThrottler {
     }
 
     private static Object[] withSuppressedCount(Object[] args, long suppressedCount) {
-        int length = args == null ? 0 : args.length;
+        int length = ArrayUtils.getLength(args);
         Object[] result = new Object[length + 1];
         boolean hasThrowable = length > 0 && args[length - 1] instanceof Throwable;
         int countIndex = hasThrowable ? length - 1 : length;

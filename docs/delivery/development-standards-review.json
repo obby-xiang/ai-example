@@ -36164,6 +36164,142 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或SSE解析。"},
         "verification-review": {"status":"checked","reason":"双审通过，C3/C12/C18原始RED/GREEN证据齐全；其他运行边界NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:c898fc0c34ac32a995e6b8e9ef7d1969a34e72b40fa21ab4760fc7c8c75ec9ae",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 P04–P06 的 18 个纳管生产文件（17 个测试文件按 v3 排除）：C2-a 将 validatedOrigins 改为 ArrayUtils.nullToEmpty(parts) 并删除 parts!=null 外层，null 与空白配置仍得到空 origins 且不开放跨源；ConfigSnapshot、FetchModelsView、ProviderView 的 Lombok @NonNull 改为 Spring @NonNull 并删除不可达的空列表降级；种子、Writer、Probe、KeyCipher、KB、控制器与日志的判空和不等比较改为 ObjectUtils、StringUtils、ArrayUtils、MapUtils 公共工具。唯一真实低层差异是 models=null 的 NPE 消息可能由 Lombok 文案变为 JDK/List.copyOf 文案，异常类型不变；Writer code/modelId 右侧 null 的新旧业务分支一致，不构成功能变化。证据边界：全部改动后 test-compile EXIT=0；CORS blank、Probe blank、Seeder 五字段、Writer sortOrder 四个单方法分别运行 EXIT=0 且 Tests run:1、Failures:0，日志位于 <RUNTIME_LOG_DIR>/p04-p06/；既有 Writer RED providerProbeCannotSendRetainedKeyToChangedHost 仍 NOT_GREEN，原因是测试事务替身下版本 bump 未回滚，本批不扩修；Htax 与真实 Redis/HTTP/SSE、服务启动、全量或整类测试、IDEA Reformat/Inspect 均 NOT_RUN。未新增依赖，未改 Jackson/AiJsonUtils、数据库或配置值，指纹与最终暂存内容一致。",
+      "reviewedAt": "2026-12-08T12:49:21+08:00",
+      "reviewer": "施工：Kimi Code 主控；独立复审：DeepSeek scoped APPROVED；交付终审：K3.1 Pro APPROVED",
+      "specChanges": [
+        {
+          "change": "ConfigSnapshot、FetchModelsView、ProviderView 的 Lombok @NonNull 改为 Spring @NonNull，两个 View 删除不可达的 models==null 空列表降级并直接 List.copyOf。",
+          "reason": "统一 Null 注解来源并删除真正不可达的降级分支。",
+          "impact": "models=null 仍抛 NPE 且异常类型不变，消息可能由 Lombok 文案变为 JDK/List.copyOf 文案；正常 JSON 字段名与顺序、不可变复制和 sanitizeBaseUrl 不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigSeeder.java",
+          "status": "checked",
+          "reason": "五项种子判据改 ObjectUtils.notEqual，移除未使用 Objects import；null 判据、no-op 与恰好一次 bump 语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigService.java",
+          "status": "checked",
+          "reason": "ConfigSnapshot 的 Lombok @NonNull 改 Spring @NonNull；构造参数契约和不可变列表语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigWriter.java",
+          "status": "checked",
+          "reason": "code/origin/modelId 改 ObjectUtils.notEqual，enabled/sortOrder 改 defaultIfNull，四处 blank 改 isBlank；baseUrl 三元与既有业务码、trim 语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConnectionProbe.java",
+          "status": "checked",
+          "reason": "parseModelIds 改 StringUtils.isBlank；200 空白体与非数组 JSON 仍映射 MODELS_INVALID，其余状态码映射不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiKeyCipher.java",
+          "status": "checked",
+          "reason": "normalizeKid/encrypt/last4/resolveKek 改 isBlank；空明文仍 KEY_EMPTY，缺 KEK 仍 KEY_KEK_MISSING。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProviderRegistry.java",
+          "status": "checked",
+          "reason": "三处不等比较改 ObjectUtils.notEqual；缓存键、版本淘汰和运行态 options 语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/AiKbController.java",
+          "status": "checked",
+          "reason": "docs 长度改 StringUtils.length；null sha 仍输出 null，长度大于 12 才截断。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/CachedKbSource.java",
+          "status": "checked",
+          "reason": "isShaMatch 非 blank 分支改 StringUtils.equalsIgnoreCase；null 缓存仍 false，blank manifest 分支保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbDocMeta.java",
+          "status": "checked",
+          "reason": "effectiveFile/displaySummary 改 defaultIfBlank；title 为 null 时仍保持 null，不伪造回退。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbHashing.java",
+          "status": "checked",
+          "reason": "normalizeText 改 defaultString；null 为空串、CRLF 与 BOM 归一契约不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbManifest.java",
+          "status": "checked",
+          "reason": "parse 改 ArrayUtils.isEmpty；null 与空字节仍抛同一 source 异常，blank 分支保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/kb/KbText.java",
+          "status": "checked",
+          "reason": "sanitize/normalizeTerm 改 defaultIfBlank/defaultString；NFKC、空白合并和定界中和行为不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "八处 blank 与四处 notEqual、MapUtils/StringUtils/defaultIfNull 替换；:901 的 originalTaskId!=null 保留，HTTP 码、稳定文案、任务清理和分页不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiSessionPurgeController.java",
+          "status": "checked",
+          "reason": "reason 改 StringUtils.defaultString 且仍为 null-only 默认；空串保持空串，身份读取 fail-closed 不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/dto/FetchModelsView.java",
+          "status": "checked",
+          "reason": "Lombok @NonNull 改 Spring 注解，删除不可达降级并 List.copyOf；null models 仍 NPE，JSON 形状不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/dto/ProviderView.java",
+          "status": "checked",
+          "reason": "同上改 Spring @NonNull 与 List.copyOf；sanitizeBaseUrl 与 toString 白名单、字段顺序不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/LogThrottler.java",
+          "status": "checked",
+          "reason": "suppressed count 长度改 ArrayUtils.getLength；Object[] null 仍为 0，copy、计数插入和 Throwable 末位不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/config/WebConfig.java",
+          "status": "checked",
+          "reason": "validatedOrigins 改 ArrayUtils.nullToEmpty(parts) 并删除 parts!=null 外层，null/空白配置仍得空 origins 且不开放跨源；isAnyHostPattern 改 ArrayUtils.getLength，拒绝文案与空白过滤顺序不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "仅复用既有 Commons Lang 3.18.0 的 ArrayUtils/StringUtils/ObjectUtils/MapUtils、Spring @NonNull 与 JDK List.copyOf；无新增依赖或第二套工具库，未改前端依赖。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "替换符合 ObjectUtils.notEqual 与 empty/default 工具复用顺序，ArrayUtils.nullToEmpty 只读迭代不泄漏共享空数组，List.copyOf 保持不可变；未改方法签名、record 或 JSON 显式字段名。IDEA Reformat 尚未执行，属后续提交门禁。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未改日志级别与脱敏，LogThrottler 保持 Throwable 末位与计数插入；NPE 仍真实抛出且类型不变，仅消息可能变化，无吞异常或降级。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅后端配置、知识库与控制器内部工具替换，未改前端、模型可见文案、确认卡或渲染交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "CORS origin 校验、种子版本 bump、配置写比较均等价；未改 Redis key/TTL、SSE 帧、取消幂等、状态机或模型并发上限。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 增量解码、SSE 分帧或字素截断；KbHashing/KbText 仅默认值工具替换且 CRLF/BOM 契约不变。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 复核 18 个生产文件；全部改动后 test-compile EXIT=0；CORS blank、Probe blank、Seeder 五字段、Writer sortOrder 四个单方法分别运行 EXIT=0 且 Tests run:1、Failures:0，日志在 <RUNTIME_LOG_DIR>/p04-p06/；既有 Writer RED providerProbeCannotSendRetainedKeyToChangedHost 仍 NOT_GREEN；Htax、真实 Redis/HTTP/SSE、服务启动与全量/整类测试 NOT_RUN。"
+        }
+      }
     }
   ]
 }

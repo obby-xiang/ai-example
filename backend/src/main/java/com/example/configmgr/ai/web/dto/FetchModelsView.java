@@ -1,7 +1,7 @@
 package com.example.configmgr.ai.web.dto;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import lombok.NonNull;
+import org.springframework.lang.NonNull;
 
 import java.util.List;
 
@@ -17,6 +17,6 @@ public record FetchModelsView(@JsonProperty("ok") boolean ok, @JsonProperty("mod
         @JsonProperty("message") String message) {
 
     public FetchModelsView {
-        models = models == null ? List.of() : List.copyOf(models);
+        models = List.copyOf(models);
     }
 }

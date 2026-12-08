@@ -3,6 +3,7 @@ package com.example.configmgr.config;
 import com.example.configmgr.ai.tenant.TenantIdentityFilter;
 import com.example.configmgr.ai.web.AiController;
 import com.google.common.net.InternetDomainName;
+import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -87,16 +88,14 @@ public class WebConfig implements WebMvcConfigurer {
     private static List<String> validatedOrigins(String configuredOrigins) {
         List<String> origins = new ArrayList<>();
         String[] parts = StringUtils.split(StringUtils.defaultString(configuredOrigins), ',');
-        if (parts != null) {
-            for (String origin : parts) {
-                if (StringUtils.isNotBlank(origin)) {
-                    String value = origin.strip();
-                    if (isAnyHostPattern(value)) {
-                        throw new IllegalStateException("app.web.cors.allowed-origins must not contain '*' or a"
-                                + " host pattern that is too broad while credentials are enabled: " + value);
-                    }
-                    origins.add(value);
+        for (String origin : ArrayUtils.nullToEmpty(parts)) {
+            if (StringUtils.isNotBlank(origin)) {
+                String value = origin.strip();
+                if (isAnyHostPattern(value)) {
+                    throw new IllegalStateException("app.web.cors.allowed-origins must not contain '*' or a"
+                            + " host pattern that is too broad while credentials are enabled: " + value);
                 }
+                origins.add(value);
             }
         }
         return List.copyOf(origins);
@@ -121,7 +120,7 @@ public class WebConfig implements WebMvcConfigurer {
             return true;
         }
         String[] labels = StringUtils.split(suffix, '.');
-        if (labels == null || labels.length < 2) {
+        if (ArrayUtils.getLength(labels) < 2) {
             return true;
         }
         try {

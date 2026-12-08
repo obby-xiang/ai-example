@@ -101,6 +101,106 @@ class AiConfigSeederConvergenceTest {
 	}
 
 	@Test
+	void nullSeedProviderFieldRewritesAndBumpsOnce() {
+		StringRedisTemplate redis = redis();
+		AiConfigService seederSide = this.fixture.service();
+		AiConfigSeeder seeder = seeder(seederSide, redis);
+		assertThat(seeder.seed()).isTrue();
+		int versionAfterSeed = this.fixture.version();
+		this.fixture.providers.get(0).setBaseUrl(null);
+		when(this.fixture.providerRepository.count()).thenReturn(0L);
+
+		assertThat(seeder.seed()).as("五项种子判据之一为 null ⇒ 必须补写").isTrue();
+		assertThat(this.fixture.version()).isEqualTo(versionAfterSeed + 1);
+		assertThat(this.fixture.providers.get(0).getBaseUrl()).isNotBlank();
+	}
+
+	@Test
+	void eachSeedFieldIndependentlyRewritesAndBumpsOnce() {
+		PlatformTransactionManager tx = mock(PlatformTransactionManager.class);
+		when(tx.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+
+		// 1) displayName=null
+		AiConfigTestFixture displayNameFixture = new AiConfigTestFixture();
+		AiConfigService displayNameService = displayNameFixture.service();
+		AiConfigSeeder displayNameSeeder = new AiConfigSeeder(displayNameFixture.providerRepository,
+				displayNameFixture.modelRepository, displayNameService, displayNameFixture.properties, tx,
+				new AiConfigVersionPublisher(displayNameFixture.settingRepository, displayNameService, null),
+				AiConfigTestFixture.idGenerator());
+		assertThat(displayNameSeeder.seed()).isTrue();
+		int displayNameVersion = displayNameFixture.version();
+		displayNameFixture.providers.get(0).setDisplayName(null);
+		when(displayNameFixture.providerRepository.count()).thenReturn(0L);
+		assertThat(displayNameSeeder.seed()).isTrue();
+		assertThat(displayNameFixture.version()).isEqualTo(displayNameVersion + 1);
+		assertThat(displayNameFixture.providers.get(0).getDisplayName())
+			.isEqualTo(AiConfigService.ENV_PROVIDER_DISPLAY_NAME);
+
+		// 2) baseUrl=null
+		AiConfigTestFixture baseUrlFixture = new AiConfigTestFixture();
+		AiConfigService baseUrlService = baseUrlFixture.service();
+		AiConfigSeeder baseUrlSeeder = new AiConfigSeeder(baseUrlFixture.providerRepository,
+				baseUrlFixture.modelRepository, baseUrlService, baseUrlFixture.properties, tx,
+				new AiConfigVersionPublisher(baseUrlFixture.settingRepository, baseUrlService, null),
+				AiConfigTestFixture.idGenerator());
+		assertThat(baseUrlSeeder.seed()).isTrue();
+		int baseUrlVersion = baseUrlFixture.version();
+		baseUrlFixture.providers.get(0).setBaseUrl(null);
+		when(baseUrlFixture.providerRepository.count()).thenReturn(0L);
+		assertThat(baseUrlSeeder.seed()).isTrue();
+		assertThat(baseUrlFixture.version()).isEqualTo(baseUrlVersion + 1);
+		assertThat(baseUrlFixture.providers.get(0).getBaseUrl()).isEqualTo("http://env-endpoint:1234");
+
+		// 3) completionsPath=null
+		AiConfigTestFixture completionsPathFixture = new AiConfigTestFixture();
+		AiConfigService completionsPathService = completionsPathFixture.service();
+		AiConfigSeeder completionsPathSeeder = new AiConfigSeeder(completionsPathFixture.providerRepository,
+				completionsPathFixture.modelRepository, completionsPathService, completionsPathFixture.properties,
+				tx,
+				new AiConfigVersionPublisher(completionsPathFixture.settingRepository, completionsPathService, null),
+				AiConfigTestFixture.idGenerator());
+		assertThat(completionsPathSeeder.seed()).isTrue();
+		int completionsPathVersion = completionsPathFixture.version();
+		completionsPathFixture.providers.get(0).setCompletionsPath(null);
+		when(completionsPathFixture.providerRepository.count()).thenReturn(0L);
+		assertThat(completionsPathSeeder.seed()).isTrue();
+		assertThat(completionsPathFixture.version()).isEqualTo(completionsPathVersion + 1);
+		assertThat(completionsPathFixture.providers.get(0).getCompletionsPath()).isEqualTo("/chat/completions");
+
+		// 4) keyLast4=null
+		AiConfigTestFixture keyLast4Fixture = new AiConfigTestFixture();
+		AiConfigService keyLast4Service = keyLast4Fixture.service();
+		AiConfigSeeder keyLast4Seeder = new AiConfigSeeder(keyLast4Fixture.providerRepository,
+				keyLast4Fixture.modelRepository, keyLast4Service, keyLast4Fixture.properties, tx,
+				new AiConfigVersionPublisher(keyLast4Fixture.settingRepository, keyLast4Service, null),
+				AiConfigTestFixture.idGenerator());
+		assertThat(keyLast4Seeder.seed()).isTrue();
+		int keyLast4Version = keyLast4Fixture.version();
+		keyLast4Fixture.providers.get(0).setKeyLast4(null);
+		when(keyLast4Fixture.providerRepository.count()).thenReturn(0L);
+		assertThat(keyLast4Seeder.seed()).isTrue();
+		assertThat(keyLast4Fixture.version()).isEqualTo(keyLast4Version + 1);
+		assertThat(keyLast4Fixture.providers.get(0).getKeyLast4()).isEqualTo("1111");
+
+		// 5) 已种模型的 requestExtraBody=null
+		AiConfigTestFixture extraBodyFixture = new AiConfigTestFixture();
+		extraBodyFixture.properties.getConfig().setSeedRequestExtraBody("{\"thinking\":{\"type\":\"enabled\"}}");
+		AiConfigService extraBodyService = extraBodyFixture.service();
+		AiConfigSeeder extraBodySeeder = new AiConfigSeeder(extraBodyFixture.providerRepository,
+				extraBodyFixture.modelRepository, extraBodyService, extraBodyFixture.properties, tx,
+				new AiConfigVersionPublisher(extraBodyFixture.settingRepository, extraBodyService, null),
+				AiConfigTestFixture.idGenerator());
+		assertThat(extraBodySeeder.seed()).isTrue();
+		int extraBodyVersion = extraBodyFixture.version();
+		extraBodyFixture.models.get(0).setRequestExtraBody(null);
+		when(extraBodyFixture.providerRepository.count()).thenReturn(0L);
+		assertThat(extraBodySeeder.seed()).isTrue();
+		assertThat(extraBodyFixture.version()).isEqualTo(extraBodyVersion + 1);
+		assertThat(extraBodyFixture.models.get(0).getRequestExtraBody())
+			.isEqualTo("{\"thinking\":{\"type\":\"enabled\"}}");
+	}
+
+	@Test
 	void seedForceRewritesAndBumpsTheVersionOnce() {
 		StringRedisTemplate redis = redis();
 		AiConfigService seederSide = this.fixture.service();

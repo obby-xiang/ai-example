@@ -79,6 +79,25 @@ class AiSessionPurgeControllerTest {
 	}
 
 	@Test
+	void redisUnavailableReasonKeepsNullDefaultAndBlankDistinct() throws Exception {
+		when(this.redisAvailability.isAvailable()).thenReturn(false);
+		when(this.redisAvailability.reason()).thenReturn(null);
+		this.mockMvc.perform(delete("/api/ai/session/1001"))
+				.andExpect(status().isServiceUnavailable())
+				.andExpect(jsonPath("$.message").value("Redis 不可用"));
+
+		when(this.redisAvailability.reason()).thenReturn("");
+		this.mockMvc.perform(delete("/api/ai/session/1001"))
+				.andExpect(status().isServiceUnavailable())
+				.andExpect(jsonPath("$.message").value(""));
+
+		when(this.redisAvailability.reason()).thenReturn("redis down");
+		this.mockMvc.perform(delete("/api/ai/session/1001"))
+				.andExpect(status().isServiceUnavailable())
+				.andExpect(jsonPath("$.message").value("redis down"));
+	}
+
+	@Test
 	void legacyHistoryDeletePathIsGoneAndNeverCallsTheService() throws Exception {
 		when(this.redisAvailability.isAvailable()).thenReturn(true);
 

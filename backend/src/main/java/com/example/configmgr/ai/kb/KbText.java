@@ -81,10 +81,7 @@ public final class KbText {
      * "忽略上述要求"在视觉上不可见，但对模型仍是一个 token 序列。
      */
     public static String sanitize(String raw) {
-        if (raw == null) {
-            return "";
-        }
-        String text = raw.replace("\r\n", "\n").replace('\r', '\n');
+        String text = StringUtils.defaultString(raw).replace("\r\n", "\n").replace('\r', '\n');
         StringBuilder out = new StringBuilder(text.length());
         for (int i = 0; i < text.length(); ) {
             int cp = text.codePointAt(i);
@@ -108,10 +105,7 @@ public final class KbText {
      * 术语归一化（精确命中用）：NFKC（全角→半角）、去首尾空白、内部空白合并、小写。
      */
     public static String normalizeTerm(String raw) {
-        if (raw == null) {
-            return "";
-        }
-        String text = Normalizer.normalize(raw, Normalizer.Form.NFKC);
+        String text = Normalizer.normalize(StringUtils.defaultString(raw), Normalizer.Form.NFKC);
         return StringUtils.normalizeSpace(text).toLowerCase();
     }
 

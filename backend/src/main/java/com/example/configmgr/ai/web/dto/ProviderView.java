@@ -3,7 +3,7 @@ package com.example.configmgr.ai.web.dto;
 import com.example.configmgr.ai.config.AiConfigService;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import lombok.NonNull;
+import org.springframework.lang.NonNull;
 
 import java.util.List;
 
@@ -34,7 +34,7 @@ public record ProviderView(@JsonProperty("id") @JsonFormat(shape = JsonFormat.Sh
 
     public ProviderView {
         baseUrl = AiConfigService.sanitizeBaseUrl(baseUrl);
-        models = models == null ? List.of() : List.copyOf(models);
+        models = List.copyOf(models);
     }
 
     @Override

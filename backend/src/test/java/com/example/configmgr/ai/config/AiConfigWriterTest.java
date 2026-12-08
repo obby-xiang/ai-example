@@ -255,6 +255,54 @@ class AiConfigWriterTest {
 		assertThat(updated.getKeyCipher()).isEqualTo(created.getKeyCipher());
 	}
 
+	@Test
+	void providerUpdateWithoutBaseUrlKeepsExistingAndNullDefaults() {
+		AiConfigWriter writer = writer(AiConfigTestFixture.KEK_A);
+		AiProvider created = writer.createProvider(provider("custom-1", "https://api.deepseek.com",
+				"probe-key-1234abcd"));
+		boolean enabled = created.isEnabled();
+		int sortOrder = created.getSortOrder();
+
+		AiProvider updated = writer.updateProvider(created.getId(),
+				new AiConfigWriter.ProviderCommand(null, null, null, null, null, null, null, null, null));
+
+		assertThat(updated.getBaseUrl()).isEqualTo("https://api.deepseek.com");
+		assertThat(updated.isEnabled()).isEqualTo(enabled);
+		assertThat(updated.getSortOrder()).isEqualTo(sortOrder);
+		assertThat(updated.getKeyCipher()).isEqualTo(created.getKeyCipher());
+	}
+
+	@Test
+	void nonNullSortOrderOverridesExistingValue() {
+		AiConfigWriter writer = writer(AiConfigTestFixture.KEK_A);
+		AiProvider created = writer.createProvider(provider("custom-1", "https://api.deepseek.com", null));
+		int originalSortOrder = created.getSortOrder();
+		assertThat(originalSortOrder).isNotEqualTo(7);
+
+		AiProvider updated = writer.updateProvider(created.getId(),
+				new AiConfigWriter.ProviderCommand(null, null, null, null, null, null, null, null, 7));
+
+		assertThat(updated.getSortOrder()).isEqualTo(7);
+		assertThat(this.fixture.providers.get(0).getSortOrder()).isEqualTo(7);
+	}
+
+	@Test
+	void blankRequiredValuesKeepOriginalCodes() {
+		AiConfigWriter writer = writer(AiConfigTestFixture.KEK_A);
+		assertThatThrownBy(() -> writer.createProvider(new AiConfigWriter.ProviderCommand(" ", "n",
+				"https://api.deepseek.com", null, null, "probe-key-1234abcd", null, null, null)))
+				.isInstanceOfSatisfying(AiConfigException.class,
+						ex -> assertThat(ex.getCode()).isEqualTo("INVALID_PARAM"));
+
+		AiProvider created = writer.createProvider(provider("custom-2", "https://api.deepseek.com",
+				"probe-key-1234abcd"));
+		assertThatThrownBy(() -> writer.addModel(created.getId(),
+				new AiConfigWriter.ModelCommand("   ", "m", null, null, null, null, null, null, null)))
+				.isInstanceOfSatisfying(AiConfigException.class,
+						ex -> assertThat(ex.getCode()).isEqualTo(AiConfigWriter.CODE_INVALID_MODEL));
+	}
+
+
 	// ── 复核 ID-03：供应商 key 的主机边界（探测不得把旧 key 发往新主机） ──────────
 
 	/**

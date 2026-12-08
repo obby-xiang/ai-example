@@ -3,6 +3,7 @@ package com.example.configmgr.ai.kb;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 
@@ -34,7 +35,7 @@ public record KbManifest(
      * 解析 manifest 原文；任何结构问题（坏 JSON / 空字节 / docs 为空 / id 重复）都视为源不可用。
      */
     public static KbManifest parse(byte[] json) throws KbSourceException {
-        if (json == null || json.length == 0) {
+        if (ArrayUtils.isEmpty(json)) {
             throw new KbSourceException("manifest.json is missing or empty; expected an object");
         }
         try {

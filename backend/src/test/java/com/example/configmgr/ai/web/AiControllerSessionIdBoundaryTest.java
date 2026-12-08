@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.AiAvailability;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.RedisAvailability;
 import com.example.configmgr.ai.gate.ConfirmGate;
+import com.example.configmgr.ai.gate.InputSanitizer;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.ResilientChatService;
@@ -109,6 +110,56 @@ class AiControllerSessionIdBoundaryTest {
                 .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
 
         verify(this.availability, never()).isAvailable();
+    }
+
+    @Test
+    void chatRejectsBlankMessageBeforeAvailability() throws Exception {
+        when(this.availability.isAvailable()).thenReturn(true);
+        ReflectionTestUtils.setField(this.controller, "chatService",
+                providerOf(mock(ResilientChatService.class)));
+
+        this.mockMvc.perform(post("/api/ai/chat").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sessionId\":\"1001\",\"message\":\"   \"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+    }
+
+    @Test
+    void chatRejectsMessageThatSanitizesToEmpty() throws Exception {
+        when(this.availability.isAvailable()).thenReturn(true);
+        when(this.redisAvailability.isAvailable()).thenReturn(true);
+        ReflectionTestUtils.setField(this.controller, "chatService",
+                providerOf(mock(ResilientChatService.class)));
+        ReflectionTestUtils.setField(this.controller, "inputSanitizer", new InputSanitizer());
+
+        this.mockMvc.perform(post("/api/ai/chat").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sessionId\":\"1001\",\"message\":\"\\u200B\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+    }
+
+    @Test
+    void confirmAndFrontendResultRejectBlankIdsBeforeStateReads() throws Exception {
+        this.mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"runId\":\"   \",\"toolCallId\":\"c-1\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+        this.mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"runId\":\"r-1\",\"toolCallId\":\"   \",\"result\":\"ok\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+
+        verifyNoInteractions(this.runStore);
+    }
+
+    @Test
+    void cancelRejectsBlankClientRequestIdBeforeStateReads() throws Exception {
+        this.mockMvc.perform(post("/api/ai/cancel/client-request").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sessionId\":\"1001\",\"clientRequestId\":\"   \"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+
+        verifyNoInteractions(this.runStore);
     }
 
     @Test
