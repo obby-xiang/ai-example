@@ -36117,6 +36117,30 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码、JSON或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审通过，单点RED/GREEN与编译日志齐全；三个残余和真实环境NOT_RUN保留。"}
       }
+    },
+    {
+      "fingerprint": "sha256:8af5911a6f95a572d45bb05d96085dba844ffba0678393a0d3d571e7c1292768",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核挂起context原子CAS：RunStore以状态/runEpoch/updatedAtMs/原始JSON hash校验当前SUSPENDED快照，只替换context/contextPresent并保留当前其他字段，TTL与afterSnapshotWrite一次；AiController失败有界记录不阻断，ConfirmGate不写旧blocked context并保留原异常/suppressed。最终8文件含3生产+5测试，diff SHA-256=b3cc9a8db8746d8b1794aacec6e8a3d708b46fb9d45441372d8cb0f1f7a9c0ee；DeepSeek和K3终审APPROVED，updatedAt不推进及hash先到者成功/旧读取后到者拒绝语义已修正。单方法RED/GREEN和test-compile日志在<RUNTIME_LOG_DIR>/task6-context-cas/，真实Redis/Cluster Lua、环外FAILED和全量测试NOT_RUN。主线交付前对3个生产Java执行IDEA Reformat并复核增量。",
+      "reviewedAt": "2026-12-08T13:32:14+08:00",
+      "reviewer": "施工：DeepSeek；独立复审：DeepSeek APPROVED；K3.1 Pro 终审 APPROVED；主控核对diff与格式门禁",
+      "specChanges": [
+        {"change":"两处挂起context读改写由全量save改为状态+epoch+版本+原始hash的原子context-only CAS。","reason":"旧SUSPENDED全量快照可能覆盖其他owner已推进的状态、消息和工具进度。","impact":"快照未变时正常写回，已推进时跳过旧context写回；Controller不阻断决策，ConfirmGate保留原异常出口，TTL/索引语义不变。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RunStore.java","status":"checked","reason":"新增context CAS脚本和条件写，只替换context，其他写口和环外FAILED不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/AiController.java","status":"checked","reason":"applyWorkspaceContext改CAS，失败不阻断确认/回灌。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java","status":"checked","reason":"回退写改CAS，失败不写旧blocked context并保留原异常。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"复用既有Redis Lua/Jackson/TTL与索引能力，无新增依赖。"},
+        "java-api-style": {"status":"checked","reason":"3个生产Java交付前执行IDEA Reformat并审查增量。"},
+        "logging-exception-safety": {"status":"checked","reason":"CAS失败/异常可观测且不覆盖新状态，ConfirmGate原异常保留。"},
+        "toc-interaction": {"status":"not-affected","reason":"不新增用户提示或交互。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"原子防止陈旧全量快照覆盖，同槽TTL/索引一次，环外写口未扩。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析，仅context JSON字段更新。"},
+        "verification-review": {"status":"checked","reason":"双审通过、单点测试与编译证据齐全，真实Lua明确NOT_RUN。"}
+      }
     }
   ]
 }

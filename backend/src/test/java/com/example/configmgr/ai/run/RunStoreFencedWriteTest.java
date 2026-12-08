@@ -15,6 +15,7 @@ import org.springframework.data.redis.core.ValueOperations;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -178,6 +179,78 @@ class RunStoreFencedWriteTest {
 	}
 
 	/**
+	 * 挂起 context 条件写：owner 已经写入 DONE（epoch/updatedAt 前进）后，旧读视图不得覆盖它。
+	 * 同毫秒 DONE（epoch/updatedAt 都未前进）证明拒绝不是只靠毫秒时间戳。
+	 */
+	@Test
+	void staleContextWriteIsRejectedAfterOwnerTerminalWrite() {
+		long epoch = 3L;
+		long updatedAt = 1_000L;
+		seedSnapshot(RunSnapshot.SUSPENDED, epoch, updatedAt, 4, "old-text",
+				Map.of("page", "export", "step", "SELECT_DEFS"), List.of("m1"), "s-1");
+		RunSnapshot caller = load();
+
+		seedSnapshot(RunSnapshot.DONE, epoch + 1L, updatedAt + 1L, 9, "owner-done",
+				Map.of("page", "owner"), List.of("owner-message"), "s-1");
+
+		boolean written = this.storeA.isContextUpdatedIfSuspended(caller,
+				Map.of("page", "stale", "step", "EXPORT"));
+
+		assertThat(written).as("owner 已写 DONE ⇒ 旧 context 写必须被拒").isFalse();
+		RunSnapshot stored = load();
+		assertThat(stored.getStatus()).isEqualTo(RunSnapshot.DONE);
+		assertThat(stored.getFinalText()).isEqualTo("owner-done");
+		assertThat(stored.getRound()).isEqualTo(9);
+		assertThat(stored.getMessageJson()).containsExactly("owner-message");
+		assertThat(stored.getContext()).containsEntry("page", "owner");
+
+		seedSnapshot(RunSnapshot.SUSPENDED, epoch, updatedAt, 4, "old-text",
+				Map.of("page", "export", "step", "SELECT_DEFS"), List.of("m1"), "s-1");
+		RunSnapshot sameMsCaller = load();
+		seedSnapshot(RunSnapshot.DONE, epoch, updatedAt, 8, "same-ms-done",
+				Map.of("page", "owner-same-ms"), List.of("same-ms-message"), "s-1");
+
+		boolean sameMsWritten = this.storeA.isContextUpdatedIfSuspended(sameMsCaller,
+				Map.of("page", "stale-same-ms"));
+
+		assertThat(sameMsWritten).as("同毫秒 DONE 必须由状态校验拒绝，不能只看 updatedAtMs").isFalse();
+		RunSnapshot sameMsStored = load();
+		assertThat(sameMsStored.getStatus()).isEqualTo(RunSnapshot.DONE);
+		assertThat(sameMsStored.getFinalText()).isEqualTo("same-ms-done");
+		assertThat(sameMsStored.getContext()).containsEntry("page", "owner-same-ms");
+	}
+
+	/**
+	 * 正常未变路径：只替换 context，其他字段、runEpoch、updatedAtMs 保持读取值；
+	 * TTL 刷新，索引联动只执行一次。
+	 */
+	@Test
+	void contextWriteReplacesOnlyContextWhenSnapshotUnchanged() {
+		seedSnapshot(RunSnapshot.SUSPENDED, 3L, 1_000L, 4, "keep-text",
+				Map.of("page", "export", "step", "SELECT_DEFS"), List.of("m1", "m2"), "s-1");
+		RunSnapshot caller = load();
+		this.fake.scriptBodies.clear();
+
+		boolean written = this.storeA.isContextUpdatedIfSuspended(caller,
+				Map.of("page", "export", "step", "EXPORT", "taskId", 42L));
+
+		assertThat(written).isTrue();
+		RunSnapshot stored = load();
+		assertThat(stored.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+		assertThat(stored.getContext()).containsEntry("page", "export").containsEntry("step", "EXPORT");
+		assertThat(stored.getMessageJson()).containsExactly("m1", "m2");
+		assertThat(stored.getRound()).isEqualTo(4);
+		assertThat(stored.getFinalText()).isEqualTo("keep-text");
+		assertThat(stored.getRunEpoch()).as("runEpoch 保持读取值").isEqualTo(3L);
+		assertThat(stored.getUpdatedAtMs()).as("updatedAtMs 保持读取值（只替换 context）").isEqualTo(1_000L);
+		assertThat(this.fake.expiry(RUN_KEY)).as("TTL 刷新").isEqualTo(Duration.ofHours(24));
+		assertThat(this.fake.string(this.storeA.runStateKey(RUN_ID))).isEqualTo(RunSnapshot.SUSPENDED);
+		long registrations = this.fake.scriptBodies.stream()
+			.filter(body -> body.contains(FakeLeaseRedis.SESSION_RUNS_REGISTER_MARK)).count();
+		assertThat(registrations).as("写后索引联动只执行一次").isEqualTo(1L);
+	}
+
+	/**
 	 * E3（红线）：不持租 ⇒ 不进 fence 写（无 fence 键、TTL 仍 24h）；但非取消状态的写要过一次
 	 * 单键取消守卫 Lua（{@code TERMINAL_SET_IF_NOT_CANCELLED}），不再是不经脚本的 plain SET。
 	 */
@@ -315,6 +388,29 @@ class RunStoreFencedWriteTest {
 		snapshot.setStatus(RunSnapshot.RUNNING);
 		snapshot.setCreatedBy("inst-seed");
 		this.storeA.save(snapshot);
+	}
+
+	private void seedSnapshot(String status, long epoch, long updatedAtMs, int round, String finalText,
+							  Map<String, Object> context, List<String> messageJson, String sessionId) {
+		RunSnapshot snapshot = new RunSnapshot();
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		snapshot.setModelId("test-model");
+		snapshot.setRunId(RUN_ID);
+		snapshot.setSessionId(sessionId);
+		snapshot.setStatus(status);
+		snapshot.setCreatedBy("inst-seed");
+		snapshot.setRunEpoch(epoch);
+		snapshot.setUpdatedAtMs(updatedAtMs);
+		snapshot.setRound(round);
+		snapshot.setFinalText(finalText);
+		snapshot.setContext(context);
+		snapshot.setMessageJson(messageJson);
+		try {
+			this.fake.strings.put(RUN_KEY, this.mapper.writeValueAsString(snapshot));
+		} catch (Exception ex) {
+			throw new IllegalStateException("seed snapshot failed", ex);
+		}
 	}
 
 	private RunSnapshot load() {

@@ -142,6 +142,9 @@ public final class FakeLeaseRedis {
 	/** 会话→run 索引登记（{@code SADD} + {@code PEXPIRE}，同脚本原子）。 */
 	static final String SESSION_RUNS_REGISTER_MARK = "SESSION_RUNS_REGISTER";
 
+	/** 挂起 context 条件写（状态/代次/时间戳 + 原始 JSON 哈希）。 */
+	static final String CONTEXT_CAS_MARK = "RUN_CONTEXT_CAS_IF_SUSPENDED";
+
 	/** STRING 键面（快照 JSON、租约现值、全局 epoch 计数）。 */
 	final Map<String, String> strings = new ConcurrentHashMap<>();
 
@@ -732,6 +735,11 @@ public final class FakeLeaseRedis {
 		if (body.contains(CREATE_IF_ABSENT_MARK) || body.contains(FENCED_CREATE_IF_ABSENT_MARK)
 				|| body.contains(TERMINAL_SET_IF_NOT_CANCELLED_MARK) || body.contains(FENCED_TERMINAL_SET_MARK)) {
 			runSnapshotWriteHook();
+		}
+		if (body.contains(CONTEXT_CAS_MARK)) {
+			return contextCasIfSuspended(str(keys.get(0)), str(keys.get(1)), str(args.get(0)),
+					Long.parseLong(str(args.get(1))), Long.parseLong(str(args.get(2))),
+					Duration.ofMillis(Long.parseLong(str(args.get(3)))), str(args.get(4)));
 		}
 		if (body.contains(ACQUIRE_UNTAGGED_MARK)) {
 			runAcquireHook();
@@ -1358,6 +1366,42 @@ public final class FakeLeaseRedis {
 		touchTtl(runKey, ttl);
 		this.sets.incrementAndGet();
 		return 1L;
+	}
+
+	/** {@code -- RUN_CONTEXT_CAS_IF_SUSPENDED}：原始哈希 + 状态/代次/时间戳全部匹配才写 context。 */
+	private Long contextCasIfSuspended(String runKey, String stateKey, String json, long epoch, long updatedAtMs,
+									   Duration ttl, String expectedHash) {
+		String raw = this.strings.get(runKey);
+		if (raw == null || !sha1Hex(raw).equals(expectedHash)) {
+			return 0L;
+		}
+		if (RunSnapshot.CANCELLED.equals(this.strings.get(stateKey))) {
+			return 0L;
+		}
+		try {
+			JsonNode snapshot = MAPPER.readTree(raw);
+			if (snapshot == null || !RunSnapshot.SUSPENDED.equals(snapshot.path("status").asText(null))
+					|| !Long.toString(epoch).equals(snapshot.path("runEpoch").asText())
+					|| !Long.toString(updatedAtMs).equals(snapshot.path("updatedAtMs").asText())) {
+				return 0L;
+			}
+		} catch (Exception ex) {
+			return 0L;
+		}
+		this.strings.put(runKey, json);
+		touchTtl(runKey, ttl);
+		this.strings.put(stateKey, RunSnapshot.SUSPENDED);
+		touchTtl(stateKey, ttl);
+		return 1L;
+	}
+
+	private static String sha1Hex(String raw) {
+		try {
+			return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-1")
+					.digest(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+		} catch (java.security.NoSuchAlgorithmException ex) {
+			throw new IllegalStateException("SHA-1 is unavailable", ex);
+		}
 	}
 
 	/** Lua 侧 {@code cjson.decode} 的替身：解不开的旧值不冒充取消态（与脚本的 pcall 口径一致）。 */

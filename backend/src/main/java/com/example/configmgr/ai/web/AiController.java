@@ -868,10 +868,13 @@ public class AiController {
             AiContext merged = mergeWorkspaceFacts(runId, server, effective);
             Map<String, Object> mergedContext = merged.toMap();
             if (!mergedContext.equals(snapshot.getContext())) {
-                snapshot.setContext(mergedContext);
-                this.runStore.save(snapshot);
-                log.info("workspace context written back to snapshot during suspension runId={} page={} taskId={} step={}",
-                        runId, merged.getPage(), merged.getTaskId(), merged.getStep());
+                if (this.runStore.isContextUpdatedIfSuspended(snapshot, mergedContext)) {
+                    log.info("workspace context written back to snapshot during suspension runId={} page={} taskId={} step={}",
+                            runId, merged.getPage(), merged.getTaskId(), merged.getStep());
+                } else if (LogSampling.canAcquire("workspace-context-cas-miss")) {
+                    log.info("workspace context write skipped (snapshot changed during suspension; resume keeps previous context) runId={}",
+                            runId);
+                }
             }
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("workspace-context-writeback")) {

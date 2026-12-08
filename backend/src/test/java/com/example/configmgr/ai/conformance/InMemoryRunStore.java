@@ -354,6 +354,26 @@ public class InMemoryRunStore extends RunStore {
 	}
 
 	/**
+	 * 挂起 context 条件写的进程内复刻：仍 SUSPENDED 且 runEpoch/updatedAtMs 与读取值一致才替换 context。
+	 */
+	@Override
+	public boolean isContextUpdatedIfSuspended(RunSnapshot snapshot, Map<String, Object> context) {
+		if (snapshot == null || context == null) {
+			return false;
+		}
+		RunSnapshot stored = this.runs.get(snapshot.getRunId());
+		if (stored == null
+				|| !RunSnapshot.SUSPENDED.equals(stored.getStatus())
+				|| stored.getRunEpoch() != snapshot.getRunEpoch()
+				|| stored.getUpdatedAtMs() != snapshot.getUpdatedAtMs()) {
+			return false;
+		}
+		stored.setContext(new LinkedHashMap<>(context));
+		markSessionCurrent(stored.getSessionId(), stored.getRunId());
+		return true;
+	}
+
+	/**
 	 * {@code COMPLETE_EXECUTION_WITH_LEDGER} 的进程内复刻（取消条件、完成态、台账/幂等索引同一原子步）。
 	 *
 	 * <p>判据与生产脚本一致：写权（只读视为不可确认）→ claim 值必须等于 {@code epoch|instance}

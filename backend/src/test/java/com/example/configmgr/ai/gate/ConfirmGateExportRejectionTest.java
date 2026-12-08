@@ -9,6 +9,7 @@ import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.export.filter.ExportJobInput;
@@ -220,6 +221,22 @@ class ConfirmGateExportRejectionTest {
         assertThat(this.mapper.readTree(approved.getArguments()).path("revision").asLong()).isEqualTo(5L);
         verify(this.draftStore).write(SESSION_ID, RUN_ID, edited);
         verify(this.draftStore).confirm(SESSION_ID, RUN_ID, TOOL_CALL_ID);
+    }
+
+    @Test
+    void failedApprovalWithAdvancedSnapshotKeepsOriginalExceptionWithoutBlockedContext() throws Exception {
+        List<ExportJobInput.Item> edited = List.of(new ExportJobInput.Item("CURRENCY",
+                Map.of("code", "EUR", "name", "欧元")));
+        ExportJobInput input = new ExportJobInput(TASK_ID, edited, this.current.revision(),
+                ToolPreflightService.exportFingerprint(TASK_ID, this.current.items()));
+
+        assertThatThrownBy(() -> this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "用户批准", input))
+                .isInstanceOf(RunContextRefresher.ExportFilterDraftWriteException.class);
+
+        RunSnapshot stored = this.store.get(RUN_ID);
+        assertThat(AiContext.fromMap(stored.getContext()).getExtra())
+                .as("快照已非 SUSPENDED ⇒ blocked context 不得写回")
+                .doesNotContainKey(RunContextRefresher.EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED);
     }
 
     private String arguments(List<ExportJobInput.Item> items, long revision) throws Exception {

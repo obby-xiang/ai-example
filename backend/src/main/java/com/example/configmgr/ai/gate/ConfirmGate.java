@@ -1992,12 +1992,25 @@ public class ConfirmGate {
             AiContext context = snapshot == null ? AiContext.empty() : AiContext.fromMap(snapshot.getContext());
             RunContextRefresher.ExportFilterDraftWriteException failure =
                     RunContextRefresher.exportFilterDraftWriteFailure(context, ex);
+            boolean blockedContextWritten = false;
             if (snapshot != null) {
-                snapshot.setContext(failure.context().toMap());
-                this.store.save(snapshot);
+                try {
+                    blockedContextWritten = this.store.isContextUpdatedIfSuspended(snapshot, failure.context().toMap());
+                } catch (RuntimeException casFailure) {
+                    failure.addSuppressed(casFailure);
+                    if (LogSampling.canAcquire("confirm-blocked-context-cas")) {
+                        log.warn("export filter draft write failed; blocked context CAS failed runId={} toolCallId={}",
+                                runId, pending.getToolCallId(), casFailure);
+                    }
+                }
             }
-            log.warn("export filter draft write failed; blocked context saved runId={} toolCallId={}", runId,
-                    pending.getToolCallId(), failure);
+            if (blockedContextWritten) {
+                log.warn("export filter draft write failed; blocked context saved runId={} toolCallId={}", runId,
+                        pending.getToolCallId(), failure);
+            } else if (LogSampling.canAcquire("confirm-blocked-context-skip")) {
+                log.warn("export filter draft write failed; blocked context not saved (snapshot changed or context CAS failed) runId={} toolCallId={}",
+                        runId, pending.getToolCallId(), failure);
+            }
             throw failure;
         }
     }
