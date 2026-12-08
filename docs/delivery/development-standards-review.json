@@ -37341,6 +37341,30 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审批准，结构RED/GREEN与构建真实，行为回归性质和浏览器NOT_RUN如实。"}
       }
+    },
+    {
+      "fingerprint": "sha256:90f0ea4cad613c828a39ede8544bc8e0c4c300d70e674e49d9bd04b709b4ca9c",
+      "status": "reviewed",
+      "reason": "R01后端confirm/frontendToolResult/resume在副作用前按ownedRun+只读status拦截EXPIRED/PURGED/503，ALIVE和归属出口不变；R03删除取消写草稿/pending参数刷新及死validate参数，批准路径不变。DeepSeek两轮审查与K3终审APPROVED_FOR_MERGE；逐方法RED/GREEN、pendingLenient无副作用断言及822测试源编译真实。毫秒竞态、生产恒注入和真实联调NOT_RUN保留。",
+      "reviewedAt": "2026-12-09T00:58:10+08:00",
+      "reviewer": "施工DeepSeek agent-301；独立DeepSeek agent-297/agent-293；K3.1 Pro agent-1640终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"过期会话禁止确认、回灌和续跑。","reason":"实测过期HITL仍创建任务。","impact":"410先于决策族409且无业务副作用，取消回灌同样拦截。"},
+        {"change":"筛选取消不再保存草稿或改写pending参数。","reason":"取消不应走提交校验。","impact":"仅REJECTED且参数原值，批准写草稿逻辑不变。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java","status":"checked","reason":"删除取消保存与死参数，批准验证保持。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/AiController.java","status":"checked","reason":"三入口统一只读会话守卫与410/503映射。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用ownedRun、status和既有错误响应，无新增依赖。"},
+        "java-api-style": {"status":"checked","reason":"私有守卫与死代码删除符合规范，主仓合并后IDEA格式化。"},
+        "logging-exception-safety": {"status":"checked","reason":"过期/销毁/503真实分流，未知run不虚构状态。"},
+        "toc-interaction": {"status":"checked","reason":"过期操作无副作用，正常ALIVE流程不变。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"身份归属与只读状态检查，不宣称消除执行竞态。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，单点和822测试源编译真实，运行态NOT_RUN。"}
+      }
     }
   ]
 }
