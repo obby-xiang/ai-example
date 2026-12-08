@@ -2427,7 +2427,7 @@ public class ResilientChatService {
         // additive 明确字段：这条 error 的语义是"终态暂不可确认"，不是普通失败。
         // code 仍是既有的 AI_REDIS_UNAVAILABLE（真实故障码不动）；前端只能凭本键（或 turn_end=unconfirmed）
         // 进入中性视图，不得自行拿故障码猜"可能成功"。
-        RunSnapshot transcriptSnapshot = ObjectUtils.defaultIfNull(persisted, localSnapshot);
+        RunSnapshot transcriptSnapshot = ObjectUtils.getIfNull(persisted, localSnapshot);
         List<Message> transcriptHistory = persisted != null && persisted.getMessageJson() != null
                 ? this.codec.deserializeAll(persisted.getMessageJson()) : localHistory;
         if (transcriptSnapshot != null && transcriptHistory != null) {
@@ -2502,7 +2502,7 @@ public class ResilientChatService {
         long totalMs = Math.max(0L, System.currentTimeMillis() - turn.turnStartedAtMs());
         long gateWaitMs = Math.max(0L, this.beacon.gateWaitMs(runId));
         Map<String, Object> usage = accumulator == null ? Map.of() : accumulator.usage(turn.promptEstimate());
-        List<Object> event = new ArrayList<>(Arrays.asList("status", status, "code", ObjectUtils.defaultIfNull(code, "none"),
+        List<Object> event = new ArrayList<>(Arrays.asList("status", status, "code", ObjectUtils.getIfNull(code, "none"),
                 "attempts", attempts,
                 // 终态所在尝试序号（与 turn_start/turn_retry 的 attempt 同一口径）
                 "attempt", attempts,
@@ -2942,7 +2942,7 @@ public class ResilientChatService {
             String arguments = missing.settled() != null && StringUtils.isNotBlank(missing.settled().getArguments())
                     ? missing.settled().getArguments() : missing.item().getArguments();
             calls.add(new AssistantMessage.ToolCall(missing.item().getToolCallId(),
-                    ObjectUtils.defaultIfNull(missing.item().getType(), "function"), missing.item().getName(),
+                    ObjectUtils.getIfNull(missing.item().getType(), "function"), missing.item().getName(),
                     arguments));
             responses.add(terminalToolResponse(missing, userStopped));
         }
@@ -2981,7 +2981,7 @@ public class ResilientChatService {
     private TerminalToolPairing terminalToolPairing(List<Message> history, RunSnapshot snapshot) {
         List<TerminalToolCall> linked = new ArrayList<>();
         List<TerminalToolCall> missing = new ArrayList<>();
-        List<PendingToolCall> inFlight = ObjectUtils.defaultIfNull(snapshot.getInFlightToolCalls(), List.of());
+        List<PendingToolCall> inFlight = ObjectUtils.getIfNull(snapshot.getInFlightToolCalls(), List.of());
         for (PendingToolCall item : inFlight) {
             if (item.getToolCallId() == null || isHistoryHasToolResponseId(history, item.getToolCallId())) {
                 continue;
@@ -3968,7 +3968,7 @@ public class ResilientChatService {
                 completeTranscriptPendings(runId, assistant, pendings);
             }
         }
-        for (PendingToolCall inFlight : ObjectUtils.defaultIfNull(snapshot.getInFlightToolCalls(),
+        for (PendingToolCall inFlight : ObjectUtils.getIfNull(snapshot.getInFlightToolCalls(),
                 List.<PendingToolCall>of())) {
             if (inFlight != null && StringUtils.isNotBlank(inFlight.getToolCallId())
                     && !pendings.containsKey(inFlight.getToolCallId())) {
@@ -6226,7 +6226,7 @@ public class ResilientChatService {
      * @param level 实际级别（{@code none}/{@code L1}/{@code L2}/{@code L3}）；{@code null} 按 {@code none}
      */
     public void noteCompaction(String runId, String level) {
-        this.compactionLevels.put(LocalRunKey.of(runId), ObjectUtils.defaultIfNull(level, "none"));
+        this.compactionLevels.put(LocalRunKey.of(runId), ObjectUtils.getIfNull(level, "none"));
     }
 
     /**
@@ -6341,7 +6341,7 @@ public class ResilientChatService {
         payload.put("percent", turn.limitTokens() > 0 ? ContextBreakdownService.percent(used, turn.limitTokens()) : null);
         payload.put("level", level);
         payload.put("est", est);
-        payload.put("circuit", ObjectUtils.defaultIfNull(before.circuit(), "closed"));
+        payload.put("circuit", ObjectUtils.getIfNull(before.circuit(), "closed"));
         return payload;
     }
 
