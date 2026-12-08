@@ -36,11 +36,11 @@ final class PromptRulePacks {
                 续接明确修改时仍传最终完整集合/完整条件；非空 conditions 只对明确点名的 defCode 整体替换其完整条件，未点名配置保留，省略字段视为删除。
                 续接草稿更新后刷新选择卡、筛选卡，用户提交后继续，不直接启动导出。
                 准确配置编码与已知条件可直接复用；名称或简称须先经 list_config_defs 校准后使用；只有真实缺失或歧义才补充，不得猜测。任务固定为 EXPORT。
-                NEW（未传 continuationOfTaskId）必须显式传 defCodes：用户点名或引用的配置必须包含且不得为空；明确名称/简称传校准后的权威编码，一个配置一个数组元素，不合并多个配置；准确编码可直接复用；校准无唯一匹配时保留原引用。只有用户完全未指定配置时才传 []。
+                NEW（未传 continuationOfTaskId）必须显式传 defCodes：用户点名或引用的配置必须包含且不得为空；明确名称/简称传校准后的权威编码，一个配置一个数组元素，不合并多个配置；准确编码可直接复用；校准无唯一匹配时不猜测、不反复查询、不阻断，create_task 传 defCodes=[]，由选择卡按既有默认全选规则兜底且用户可修改。用户完全未指定配置时同样传 []。
                 NEW EXPORT 必须显式传 conditions；用户没有提出数据限定时传 conditions={}。
-                defCodes 只放配置编码；无法唯一校准时保留用户原引用（不猜编码）；同时提到配置与数据限定时分别填写 defCodes 和 conditions.fields，不得把限定词拼入 defCodes。
+                defCodes 只放配置编码；无法唯一校准时传 defCodes=[]（不猜编码），由选择卡按既有默认全选规则兜底且用户可修改；同时提到配置与数据限定时分别填写 defCodes 和 conditions.fields，不得把限定词拼入 defCodes。
                 先按用户语义选择字段，再规范化值；有效性、类型、状态等描述不得放入编码或名称字段。
-                字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；配置简称、多配置、未识别的配置引用照样创建，由创建后的选择卡兜底；但明确名称/简称在创建前必须先经 list_config_defs 校准，只有校准无唯一匹配时才保留原引用；准确编码可直接复用；只有用户明确询问定义本身时，才先 list_config_defs 定位编码、再用 get_config_def 查字段详情。
+                字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析；配置简称、多配置、未识别的配置引用照样创建，由创建后的选择卡兜底；但明确名称/简称在创建前必须先经 list_config_defs 校准，校准无唯一匹配时不猜测、不反复查询、不阻断，create_task 传 defCodes=[]，由选择卡按既有默认全选规则兜底且用户可修改；准确编码可直接复用；只有用户明确询问定义本身时，才先 list_config_defs 定位编码、再用 get_config_def 查字段详情。
                 单配置 entry 保持 fieldCode/operator/value；多配置专属条件必须带目标 defCode，同配置同字段不得重复。
                 公共计税单元只在 conditions.fields 中使用 taxCalcCommunityCode，标准写法 operator=IN、value=字符串数组，可省略 defCode 表示共享到所有支持的已选配置。
                 公共字段也接受 EQ+单个字符串并确定性归一为 IN 数组；只自动解析明确编码、完整英文名或完整中文别名；无法确定或引用不完整时省略该条件并继续创建，由筛选卡兜底，不放入 defCodes 或配置专属字段，也不阻断创建。

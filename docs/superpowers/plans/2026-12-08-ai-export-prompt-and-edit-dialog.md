@@ -72,10 +72,11 @@
 - Modify: `backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java`
 - Modify: 本计划文档（仅追加本 Task 3 记录）
 
-**Interfaces:** `list_config_defs` 用于定义问答及创建前名称/简称校准；创建顺序统一为：准确配置编码直接 `create_task`；完全未指定配置直接 `create_task` 且 `defCodes=[]`，不摸底；明确名称/简称先 `list_config_defs` 校准权威编码与名称，再以编码 `create_task`。一个配置一个 `defCodes` 元素，不合并多个配置；校准无唯一匹配时保留用户原引用（不猜编码）、不阻断，由选择卡兜底。清除“仅在定义问题才用 `list_config_defs` / 导出创建不得先查”的冲突句，保留“不用 KB / `get_config_def` 做创建前置”，不恢复 KB 前置或强制 `get_config_def`。
+**Interfaces:** `list_config_defs` 用于定义问答及创建前名称/简称校准；创建顺序统一为：准确配置编码直接 `create_task`；完全未指定配置直接 `create_task` 且 `defCodes=[]`，不摸底；明确名称/简称先 `list_config_defs` 校准权威编码与名称，再以编码 `create_task`。一个配置一个 `defCodes` 元素，不合并多个配置；校准无唯一匹配时不猜测、不反复查询、不阻断，`create_task` 传 `defCodes=[]`，由选择卡按既有默认全选规则兜底且用户可修改。清除“仅在定义问题才用 `list_config_defs` / 导出创建不得先查”的冲突句，保留“不用 KB / `get_config_def` 做创建前置”，不恢复 KB 前置或强制 `get_config_def`。
 
 - [x] **Step 1:** 统一四文件中的校准顺序、权威编码、一配置一元素、未点配置不摸底和未唯一命中兜底文案；筛选条件文字不改。
 - [x] **Step 2:** 清除与“名称/简称先校准”冲突的旧句，保留防猜测、KB 边界和既有确认卡/启动收尾规则。
 - [x] **Step 3:** 后端 `test-compile`（不运行测试方法、不启动服务、不调用真实模型）；本轮 `EXIT=0`。
-- [ ] **Step 4:** 独立 DeepSeek 复审已完成并按 3 条 Important + 2 条 Minor 返修；K3 终审待执行。
-- [ ] **Step 5:** 最新服务逐个真实验证“明确名称/简称”“准确编码”“未点配置”“无唯一命中”四类输入。（NOT_RUN：本轮未运行模型/服务）
+- [x] **Step 4:** 独立 DeepSeek 复审已完成并按 3 条 Important + 2 条 Minor 返修；K3 终审已执行并 APPROVED。
+- [x] **Step 5:** 最新服务逐个真实验证“明确名称/简称”“准确编码”“未点配置”“无唯一命中”四类输入；真实复测见 `catalog-calibration-real-verification.md`，场景 4 经 K3 裁决改判 PASS。
+- [x] **Step 6（S4 裁决返修）:** 按 `catalog-calibration-s4-ruling.md` 将四文件中“无唯一匹配仍按/保留原引用”统一为“不猜测、不反复查询、不阻断，`create_task` 传 `defCodes=[]`，由选择卡按既有默认全选规则兜底且用户可修改”；其他分支、筛选/KB/下载/启动/schema/方法体不变。后端 `test-compile` 与 `git diff --check` 通过。
