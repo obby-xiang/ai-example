@@ -52,10 +52,10 @@ public class DependencyResolver {
 
         for (String code : defCodes) {
             ConfigDefinition def = defMap.get(code);
-            if (def == null || def.getFields() == null) {
+            if (def == null) {
                 continue;
             }
-            def.getFields().forEach(f -> {
+            CollectionUtils.emptyIfNull(def.getFields()).forEach(f -> {
                 // 定义级自引用不提供跨定义先后信息；自身边忽略，多节点环仍由拓扑排序失败。
                 if (f.getRefDefCode() != null && !code.equals(f.getRefDefCode())
                         && defCodes.contains(f.getRefDefCode())) {

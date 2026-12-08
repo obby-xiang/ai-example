@@ -36300,6 +36300,48 @@
           "reason": "逐 hunk 复核 18 个生产文件；全部改动后 test-compile EXIT=0；CORS blank、Probe blank、Seeder 五字段、Writer sortOrder 四个单方法分别运行 EXIT=0 且 Tests run:1、Failures:0，日志在 <RUNTIME_LOG_DIR>/p04-p06/；既有 Writer RED providerProbeCannotSendRetainedKeyToChangedHost 仍 NOT_GREEN；Htax、真实 Redis/HTTP/SSE、服务启动与全量/整类测试 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:fb74821b45f09324c310b1a937d3c5228d03e3d64937b6b50bb5e5192e40da5f",
+      "status": "reviewed",
+      "reason": "P07–P09 公共工具与空值语义整改：逐 hunk 复核 23 个生产文件的 8 项内部 NPE 文案变化、getIfNull 修正与集合/字符串工具替换；7 个测试文件按 v3 排除；P09 零 diff；9 个必补单方法（含三条覆盖删除路径）PASS，Htax 两项 BLOCKED/NOT_RUN；指纹覆盖暂存区 23 个非测试文件。",
+      "reviewedAt": "2026-12-08T12:53:00+08:00",
+      "reviewer": "K3.1 Pro 交付终审与 DeepSeek 独立 scoped 复审（主控交付）",
+      "specChanges": [],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/data/service/ConditionEvaluator.java","status":"checked","reason":"C8/C9/C10/C14：MapUtils.isEmpty、CollectionUtils.isNotEmpty、Map.copyOf 与 Objects.equals 逐 hunk 等价，空 Map 与 null 分支的条件求值结果不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/data/service/ConfigDataService.java","status":"checked","reason":"C7：condition.getFields() 判空改用 CollectionUtils.isEmpty，null 与空集合仍返回同一结果，方法出口不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/definition/service/ConfigRowIdentity.java","status":"checked","reason":"C1：删除 requireWritable 对 definition 的重复显式校验，null 仍在 definition.getFields() 处抛 NPE；业务异常与主键路径不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/definition/service/ConfigScope.java","status":"checked","reason":"C2/C3/C13：删除 scopeType/scopeKey 的 definition 重复校验，Objects.toString 保持 null 仍为 null；GLOBAL 与 null row 语义不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/definition/service/DefinitionService.java","status":"checked","reason":"C4/C5：findByCode 的 isPresent 改 existsByCode 仅查询投影变化；删除 validateFields 后的 fields 死判断，null fields 仍由 validateFields 抛 ILLEGAL_ARGUMENT。"},
+        {"path":"backend/src/main/java/com/example/configmgr/definition/service/DependencyResolver.java","status":"checked","reason":"C6：CollectionUtils.emptyIfNull 包装 def.getFields() 并保留 def==null 前置，空与 null fields 的依赖解析结果不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/export/filter/ExportFilterConditionValidator.java","status":"checked","reason":"normalizeLaunchItem 删除 item 显式校验；Item 紧凑构造器与合法归一结果不变，非法内部 null 仍为 NPE。"},
+        {"path":"backend/src/main/java/com/example/configmgr/export/filter/ExportFilterSchemaService.java","status":"checked","reason":"executionQueryKey 删除 fieldCode 显式校验；固定 schema 的合法查询键映射与 defCode 守卫不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/export/filter/ExportJobInputStore.java","status":"checked","reason":"freeze 仅删除 confirmed 显式校验；注入校验、read/renew/delete 与 Redis 写前失败边界不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/export/filter/ExportLaunchService.java","status":"checked","reason":"删除两个重载的 submitted 入口校验并保留 onJobCreated；HTTP 与 AI 输入仍由控制器及 record 校验，事务、冻结与回调不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/export/filter/StaticExportFilterOptionProvider.java","status":"checked","reason":"删除 values 的重复 Objects.requireNonNull；逐元素校验与 List.copyOf 保留，唯一生产调用已过滤 null 与空集合。"},
+        {"path":"backend/src/main/java/com/example/configmgr/export/filter/TaxUnitCatalog.java","status":"checked","reason":"删除 selected 显式校验与无用 Objects import；NPE 类型保留而文案变为 JVM 文案，未知与禁用编码的异常消息不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/file/FileStorageMultiInstanceGuard.java","status":"checked","reason":"C11：datasourceUrl 判空改 StringUtils.isNotBlank；空白与 null 仍视为单实例守卫，非空数据源路径不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/file/FileStorageService.java","status":"checked","reason":"C12：filename 默认值改 StringUtils.defaultString；null 归一为空串、非 null 原样，落盘路径与异常出口不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/job/service/ExportJobRunner.java","status":"checked","reason":"旧 key 删除判断改 ObjectUtils.notEqual 并保留 previousKey != null；null 旧 key 不删除，提交后删除顺序不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/job/service/ImportJobRunner.java","status":"checked","reason":"复合行键 null 列改 JDK Objects.toString 空串；HE 双分隔符空段与 Import 行键输出完全一致。"},
+        {"path":"backend/src/main/java/com/example/configmgr/job/service/JobHeartbeatRegistry.java","status":"checked","reason":"acquired 判真改 BooleanUtils.isTrue；null→UNAVAILABLE、false→HELD、true→HELD 的既有三态与方法出口不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/job/service/JobService.java","status":"checked","reason":"P07-M2 保留 expectedSha==null 短路，仅非空比较改 ObjectUtils.notEqual；stale 文案、size 比较与双 null 行为不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/job/service/JobWatchdog.java","status":"checked","reason":"writeIssue 判真改 BooleanUtils.isTrue；null 提前返回与 false/true 分支、看门狗节拍均不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/job/service/PrecheckJobRunner.java","status":"checked","reason":"复合行键 null 列改 JDK Objects.toString 空串；Precheck 行键与 Import 同口径，分隔符与空段不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/task/controller/FileController.java","status":"checked","reason":"两处覆盖删除判断改 ObjectUtils.notEqual 并保留 previousKey != null；上传与保存的删除路径及顺序不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/task/service/RedisTaskEventBus.java","status":"checked","reason":"两处执行器选择由废弃 defaultIfNull 改为 ObjectUtils.getIfNull；注入池优先、owned 回落、拒绝/内联与关闭所有权不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/task/service/TaskService.java","status":"checked","reason":"requestedDefCodes 判空改 CollectionUtils.isEmpty；clearDefinitions 与 expectedJobIds 的 null/空语义不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"仅复用既有 commons-lang3 3.18.0 的 ObjectUtils.getIfNull/notEqual 与 StringUtils、commons-collections4；无新增依赖或 pom 变化。"},
+        "java-api-style": {"status":"checked","reason":"判空、默认值与相等比较统一为工具方法及 getIfNull，按调用链删除内部重复 @NonNull 校验；NPE 类型保留，公开签名与 schema 未变。"},
+        "logging-exception-safety": {"status":"checked","reason":"8 项内部 NPE 文案变化逐文件登记；业务异常码、stale 文案与日志级别不变，未新增吞异常、静默降级或提前返回。"},
+        "toc-interaction": {"status":"not-affected","reason":"未修改用户文案、页面、卡片或交互流程；仅后端工具替换与内部校验精简。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"执行器选择、看门狗节拍、心跳三态与任务事件语义逐 hunk 核对不变；未改 Redis 键/脚本、协议字段或并发闸门。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未修改编码、SSE 流式解析或 JSON 序列化逻辑；文件名默认值仅是字符串 null 归一。"},
+        "verification-review": {"status":"checked","reason":"9 个必补单方法 PASS（含三条覆盖删除路径）、最终 test-compile EXIT=0、diff check 通过；Htax 两项仍 BLOCKED/NOT_RUN，日志见 <RUNTIME_LOG_DIR>/p07-p09/。"}
+      }
     }
   ]
 }

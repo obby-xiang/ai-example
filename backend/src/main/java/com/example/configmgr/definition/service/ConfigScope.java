@@ -12,13 +12,11 @@ public final class ConfigScope {
     }
 
     public static String scopeType(@NonNull ConfigDefinition definition) {
-        Objects.requireNonNull(definition, "definition");
         ConfigDefinition.ConfigLevel level = Objects.requireNonNull(definition.getLevel(), "definition.level");
         return level.name();
     }
 
     public static String scopeKey(@NonNull ConfigDefinition definition, Map<String, Object> row) {
-        Objects.requireNonNull(definition, "definition");
         ConfigDefinition.ConfigLevel level = Objects.requireNonNull(definition.getLevel(), "definition.level");
         if (level == ConfigDefinition.ConfigLevel.GLOBAL) {
             return null;
@@ -27,6 +25,6 @@ public final class ConfigScope {
         String fieldCode = level == ConfigDefinition.ConfigLevel.COUNTRY
                 ? "territoryCode" : "taxUnitCode";
         Object value = row.get(fieldCode);
-        return value == null ? null : String.valueOf(value);
+        return Objects.toString(value, null);
     }
 }

@@ -184,7 +184,7 @@ public class FileController {
         tf.setFileName(fileName);
         taskFileRepository.save(tf);
         // 换引用的旧件只在本次投递提交成功后清（失败/回滚时旧件仍是当前引用的兜底）。
-        if (previousKey != null && !previousKey.equals(storageKey)) {
+        if (previousKey != null && ObjectUtils.notEqual(previousKey, storageKey)) {
             fileStorage.deleteAfterCommit(previousKey);
         }
     }
@@ -286,7 +286,7 @@ public class FileController {
             fileStorage.delete(stored.key());
             throw ResourceNotFoundException.of("Task", taskId);
         }
-        if (previousKey != null && !previousKey.equals(stored.key())) {
+        if (previousKey != null && ObjectUtils.notEqual(previousKey, stored.key())) {
             fileStorage.deleteAfterCommit(previousKey);
         }
         return ApiResponse.ok();

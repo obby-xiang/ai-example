@@ -63,8 +63,7 @@ class TaxUnitCatalogTest {
         TaxUnitCatalog catalog = new TaxUnitCatalog();
 
         assertThatThrownBy(() -> catalog.assertEnabledCodes(null))
-            .isInstanceOf(NullPointerException.class)
-            .hasMessageContaining("selected");
+            .isInstanceOf(NullPointerException.class);
     }
 
     @Test

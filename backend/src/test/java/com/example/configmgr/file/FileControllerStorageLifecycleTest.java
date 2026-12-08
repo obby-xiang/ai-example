@@ -1,6 +1,10 @@
 package com.example.configmgr.file;
 
 import com.example.configmgr.task.controller.FileController;
+import com.example.configmgr.definition.entity.ConfigDefinition;
+import com.example.configmgr.definition.entity.ConfigField;
+import com.example.configmgr.definition.repo.ConfigDefinitionRepository;
+import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskFile;
 import com.example.configmgr.task.repo.TaskFileRepository;
@@ -79,6 +83,10 @@ class FileControllerStorageLifecycleTest {
     private PlatformTransactionManager transactionManager;
     @Autowired
     private MockMvc mockMvc;
+    @Autowired
+    private DefinitionService definitionService;
+    @Autowired
+    private ConfigDefinitionRepository definitionRepository;
 
     @AfterAll
     static void removeStorageRoot() throws IOException {
@@ -238,9 +246,28 @@ class FileControllerStorageLifecycleTest {
     // ───────────────────────────── helpers ─────────────────────────────
 
     private long taskWithDef(String title) {
+        ensureRoleDictDefinition();
         Task task = this.taskService.create(Task.TaskType.EXPORT, title);
         this.taskService.selectDefs(task.getId(), List.of(DEF_CODE));
         return task.getId();
+    }
+
+    private void ensureRoleDictDefinition() {
+        if (definitionRepository.existsByCode(DEF_CODE)) {
+            return;
+        }
+        ConfigDefinition definition = new ConfigDefinition();
+        definition.setCode(DEF_CODE);
+        definition.setName("角色字典");
+        definition.setLevel(ConfigDefinition.ConfigLevel.GLOBAL);
+        ConfigField code = new ConfigField();
+        code.setCode("roleCode");
+        code.setLabel("角色编码");
+        code.setFieldType(ConfigField.FieldType.STRING);
+        code.setRequired(true);
+        code.setKey(true);
+        definition.setFields(List.of(code));
+        definitionService.save(definition);
     }
 
     private void upload(long taskId, String content) throws Exception {

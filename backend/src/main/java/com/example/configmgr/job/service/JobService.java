@@ -21,6 +21,7 @@ import com.example.configmgr.ai.config.AiJsonUtils;
 import com.fasterxml.jackson.databind.node.MissingNode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -521,7 +522,8 @@ public class JobService {
             }
             String expectedSha = recorded.path("sha256").asText(null);
             long expectedSize = recorded.path("size").asLong(-1L);
-            if (expectedSha == null || !expectedSha.equals(current.sha256()) || expectedSize != current.size()) {
+            if (expectedSha == null || ObjectUtils.notEqual(expectedSha, current.sha256())
+                    || expectedSize != current.size()) {
                 return stale(defCode, IMPORT_FILE_TYPE + " file was replaced (precheck sha256="
                         + StringUtils.left(expectedSha, 12)
                         + " size=" + expectedSize + "; current sha256="

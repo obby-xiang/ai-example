@@ -12,7 +12,6 @@ public final class StaticExportFilterOptionProvider implements ExportFilterOptio
     private final List<Map<String, String>> options;
 
     public StaticExportFilterOptionProvider(@NonNull List<String> values) {
-        Objects.requireNonNull(values, "values");
         List<Map<String, String>> declared = new ArrayList<>(values.size());
         for (String value : values) {
             Objects.requireNonNull(value, "value");

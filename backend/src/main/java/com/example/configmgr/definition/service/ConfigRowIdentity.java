@@ -15,7 +15,6 @@ public final class ConfigRowIdentity {
     }
 
     public static void requireWritable(@NonNull ConfigDefinition definition) {
-        Objects.requireNonNull(definition, "definition");
         boolean hasKey = CollectionUtils.emptyIfNull(definition.getFields()).stream()
                 .filter(Objects::nonNull)
                 .anyMatch(ConfigField::isKey);

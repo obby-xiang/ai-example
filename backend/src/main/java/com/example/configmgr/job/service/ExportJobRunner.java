@@ -28,6 +28,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.interceptor.TransactionAspectSupport;
@@ -322,7 +323,7 @@ public class ExportJobRunner {
         tf.setRowCount(filtered.size());
         taskFileRepository.save(tf);
         item.persisted = true;
-        if (previousKey != null && !previousKey.equals(item.storageKey)) {
+        if (previousKey != null && ObjectUtils.notEqual(previousKey, item.storageKey)) {
             fileStorage.deleteAfterCommit(previousKey);
         }
     }

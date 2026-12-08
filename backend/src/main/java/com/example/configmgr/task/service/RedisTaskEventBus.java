@@ -7,6 +7,7 @@ import com.example.configmgr.ai.config.AiJsonUtils;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -198,8 +199,7 @@ public class RedisTaskEventBus implements TaskEventBus {
             dispatchThreads.setDaemon(true);
             this.ownedDispatchExecutor = new ThreadPoolExecutor(2, 2, 60L, TimeUnit.SECONDS,
                     new LinkedBlockingQueue<>(256), dispatchThreads, new ThreadPoolExecutor.AbortPolicy());
-        }
-        else {
+        } else {
             this.ownedDispatchExecutor = null;
         }
         if (subscriptionExecutor == null) {
@@ -208,8 +208,7 @@ public class RedisTaskEventBus implements TaskEventBus {
             subscriptionThreads.setDaemon(true);
             this.ownedSubscriptionExecutor = new ThreadPoolExecutor(1, 2, 60L, TimeUnit.SECONDS,
                     new LinkedBlockingQueue<>(64), subscriptionThreads, new ThreadPoolExecutor.AbortPolicy());
-        }
-        else {
+        } else {
             this.ownedSubscriptionExecutor = null;
         }
         this.instanceId = "taskbus-" + hostName() + "-pid" + ProcessHandle.current().pid()
@@ -388,15 +387,12 @@ public class RedisTaskEventBus implements TaskEventBus {
             if (current != null) {
                 current.destroy();
             }
-        }
-        catch (Exception e) {
+        } catch (Exception e) {
             log.warn("Task SSE cross-instance container shutdown failed", e);
-        }
-        finally {
+        } finally {
             try {
                 shutdownOwned(this.ownedDispatchExecutor, "dispatch");
-            }
-            finally {
+            } finally {
                 shutdownOwned(this.ownedSubscriptionExecutor, "subscription");
             }
         }
@@ -421,16 +417,13 @@ public class RedisTaskEventBus implements TaskEventBus {
                     log.warn("Task SSE owned {} executor did not terminate after bounded wait", role);
                 }
             }
-        }
-        catch (InterruptedException e) {
+        } catch (InterruptedException e) {
             interrupted = true;
             executor.shutdownNow();
             log.warn("Task SSE owned {} executor shutdown interrupted, forced shutdownNow", role, e);
-        }
-        catch (RuntimeException e) {
+        } catch (RuntimeException e) {
             log.warn("Task SSE owned {} executor shutdown failed", role, e);
-        }
-        finally {
+        } finally {
             if (interrupted) {
                 Thread.currentThread().interrupt();
             }
@@ -524,7 +517,7 @@ public class RedisTaskEventBus implements TaskEventBus {
      * 其它任务的投递）。丢帧计数 + 首次/每 100 次 WARN，不静默。
      */
     private Executor dispatchExecutor() {
-        Executor target = this.dispatchExecutor != null ? this.dispatchExecutor : this.ownedDispatchExecutor;
+        Executor target = ObjectUtils.getIfNull(this.dispatchExecutor, this.ownedDispatchExecutor);
         return new DropFrameExecutor(target, this.dispatchRejections, this.dispatchFailures);
     }
 
@@ -535,7 +528,7 @@ public class RedisTaskEventBus implements TaskEventBus {
      * 订阅任务被丢会让容器内部的等待悬挂，重连后也补不回来。
      */
     private Executor subscriptionExecutor() {
-        Executor target = this.subscriptionExecutor != null ? this.subscriptionExecutor : this.ownedSubscriptionExecutor;
+        Executor target = ObjectUtils.getIfNull(this.subscriptionExecutor, this.ownedSubscriptionExecutor);
         return new InlineOnRejectExecutor(target, this.subscriptionRejections);
     }
 

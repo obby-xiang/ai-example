@@ -313,7 +313,7 @@ public class TaskService {
         if (clearDefinitions) {
             return List.of();
         }
-        if (requestedDefCodes == null || requestedDefCodes.isEmpty()) {
+        if (CollectionUtils.isEmpty(requestedDefCodes)) {
             return savedDefCodes(task);
         }
         LinkedHashSet<String> finalCodes = new LinkedHashSet<>();

@@ -48,7 +48,6 @@ public class ExportJobInputStore {
 
     public ExportJobInput freeze(long tenantId, long userId, long jobId, long taskId,
                                  @NonNull ExportFilterDraftStore.Draft confirmed) {
-        Objects.requireNonNull(confirmed, "confirmed");
         ExportJobInput input = new ExportJobInput(taskId, confirmed.items(), confirmed.revision(),
                 fingerprint(taskId, confirmed));
         try {

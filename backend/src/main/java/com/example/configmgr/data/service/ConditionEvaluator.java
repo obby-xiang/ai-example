@@ -7,6 +7,7 @@ import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 
@@ -164,7 +165,7 @@ public final class ConditionEvaluator {
      */
     public static void validate(QueryCondition cond, Map<String, ConfigField.FieldType> fieldTypes) {
         validate(cond);
-        if (fieldTypes == null || fieldTypes.isEmpty() || cond.getFields() == null) {
+        if (MapUtils.isEmpty(fieldTypes) || cond.getFields() == null) {
             return;
         }
         for (QueryCondition.FieldCondition fc : cond.getFields()) {
@@ -309,7 +310,7 @@ public final class ConditionEvaluator {
                 types.put(field.getCode(), field.getFieldType());
             }
         }
-        return types.isEmpty() ? Map.of() : Map.copyOf(types);
+        return Map.copyOf(types);
     }
 
     /**
@@ -331,7 +332,7 @@ public final class ConditionEvaluator {
         }
 
         // 2. 字段级过滤（AND）
-        if (cond.getFields() != null) {
+        if (CollectionUtils.isNotEmpty(cond.getFields())) {
             for (QueryCondition.FieldCondition fc : cond.getFields()) {
                 if (fc == null) {
                     // 非法条件必须失败关闭；跳过 null 条件会把范围放宽
@@ -483,7 +484,7 @@ public final class ConditionEvaluator {
         if (expectedValue instanceof List<?> list) {
             return list.stream().anyMatch(x -> x != null && x.toString().equals(actual));
         }
-        return actual.equals(expect);
+        return Objects.equals(actual, expect);
     }
 
     private static boolean isComparisonMatch(String actual, String expect, String op) {

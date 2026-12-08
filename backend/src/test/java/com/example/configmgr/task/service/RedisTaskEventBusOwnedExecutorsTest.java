@@ -7,9 +7,12 @@ import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
 
 import java.lang.reflect.Field;
+import java.util.concurrent.Executor;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.doThrow;
@@ -44,6 +47,11 @@ class RedisTaskEventBusOwnedExecutorsTest {
 			assertThat(subscription.getKeepAliveTime(TimeUnit.SECONDS)).isEqualTo(60L);
 			assertThat(subscription.getThreadFactory()).isInstanceOf(CustomizableThreadFactory.class);
 			assertThat(subscription.getPoolSize()).isZero();
+
+			Executor selectedDispatch = ReflectionTestUtils.invokeMethod(bus, "dispatchExecutor");
+			Executor selectedSubscription = ReflectionTestUtils.invokeMethod(bus, "subscriptionExecutor");
+			assertThat(delegate(selectedDispatch)).as("null 注入池回落到自有分发池").isSameAs(dispatch);
+			assertThat(delegate(selectedSubscription)).as("null 注入池回落到自有订阅池").isSameAs(subscription);
 		}
 		finally {
 			bus.stop();
@@ -61,6 +69,11 @@ class RedisTaskEventBusOwnedExecutorsTest {
 		try {
 			assertThat(owned(bus, "ownedDispatchExecutor")).isNull();
 			assertThat(owned(bus, "ownedSubscriptionExecutor")).isNull();
+
+			Executor selectedDispatch = ReflectionTestUtils.invokeMethod(bus, "dispatchExecutor");
+			Executor selectedSubscription = ReflectionTestUtils.invokeMethod(bus, "subscriptionExecutor");
+			assertThat(delegate(selectedDispatch)).as("注入分发池优先").isSameAs(injectedDispatch);
+			assertThat(delegate(selectedSubscription)).as("注入订阅池优先").isSameAs(injectedSubscription);
 
 			bus.stop();
 
@@ -112,6 +125,12 @@ class RedisTaskEventBusOwnedExecutorsTest {
 		Field field = RedisTaskEventBus.class.getDeclaredField(name);
 		field.setAccessible(true);
 		return (ThreadPoolExecutor) field.get(bus);
+	}
+
+	private static Executor delegate(Executor executor) throws Exception {
+		Field field = executor.getClass().getDeclaredField("delegate");
+		field.setAccessible(true);
+		return (Executor) field.get(executor);
 	}
 
 	private static void setOwned(RedisTaskEventBus bus, String name, ThreadPoolExecutor executor) throws Exception {

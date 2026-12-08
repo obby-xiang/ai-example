@@ -119,7 +119,7 @@ public class FileStorageMultiInstanceGuard {
                 }
             }
             String datasourceUrl = environment.getProperty("spring.datasource.url");
-            if (datasourceUrl != null) {
+            if (StringUtils.isNotBlank(datasourceUrl)) {
                 String normalized = datasourceUrl.trim().toLowerCase(Locale.ROOT);
                 if (normalized.startsWith(H2TCP_DATASOURCE_PREFIX)) {
                     reasons.add("datasource=" + H2TCP_DATASOURCE_PREFIX);
