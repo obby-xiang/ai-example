@@ -36715,6 +36715,31 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"无编码或流式解析变化。"},
         "verification-review": {"status":"checked","reason":"已用DeepSeek成功自证实例核对步骤可操作性，仅文档变更，无产品测试范围。"}
       }
+    },
+    {
+      "fingerprint": "sha256:3b53ffe6c26a7f149f666139a23bf9723b840bd0ec39d8bbeba87d0d03658b73",
+      "status": "reviewed",
+      "reason": "wave3-context 6文件15处两参ObjectUtils.defaultIfNull→同参数getIfNull，逐hunk仅方法名变化，3个既有Supplier未动，Commons Lang 3.18语义等价，无功能逻辑变化。当前diff与归档SHA-256=fecc206e9050409c1f42c668039764813866b671734baddb9f15086cf1c06a5d一致。DeepSeek与K3.1 Pro均完成运行时身份自证并APPROVED。实际编译378生产/807测试源成功，8个单方法GREEN，日志<RUNTIME_LOG_DIR>/defaultifnull-wave3-context/；完整测试、真实Redis/Cluster/服务运行态NOT_RUN。主仓合并后6文件IDEA Reformat均为ok，并再次test-compile通过；Inspect未执行。",
+      "reviewedAt": "2026-12-08T15:43:31+08:00",
+      "reviewer": "施工：DeepSeek agent-1539；独立复审：DeepSeek agent-293 APPROVED；K3.1 Pro agent-1630终审APPROVED；主控交付核对",
+      "specChanges": [],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/context/CompactionFuse.java","status":"checked","reason":"4处纯API等价替换，Supplier保持不动。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/context/ContextMeter.java","status":"checked","reason":"3处计数默认值纯API等价替换。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/context/ContextTrigger.java","status":"checked","reason":"2处等级默认值纯API等价替换，Supplier保持不动。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/context/ConversationTurns.java","status":"checked","reason":"2处保护集合默认值纯API等价替换。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/context/MemoryWindow.java","status":"checked","reason":"2处消息/集合默认值纯API等价替换，Supplier保持不动。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/context/SystemMessages.java","status":"checked","reason":"2处消息默认值纯API等价替换。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有Commons Lang 3.18非废弃两参getIfNull，无依赖变化。"},
+        "java-api-style": {"status":"checked","reason":"15处仅方法名替换，参数、泛型、默认值预求值与Supplier惰性不变；主仓合并后格式化。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"未改日志、异常或出口。"},
+        "toc-interaction": {"status":"not-affected","reason":"无用户文案或交互变化。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未改协议、Redis、TTL或并发。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审身份自证及批准齐全，实际编译与8单点有日志，完整套件和真实环境NOT_RUN。"}
+      }
     }
   ]
 }

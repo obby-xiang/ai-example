@@ -56,7 +56,7 @@ public final class SystemMessages {
     public static List<Message> body(List<Message> messages) {
         int count = leadingCount(messages);
         if (count == 0) {
-            return ObjectUtils.defaultIfNull(messages, List.of());
+            return ObjectUtils.getIfNull(messages, List.of());
         }
         return messages.subList(count, messages.size());
     }
@@ -65,7 +65,7 @@ public final class SystemMessages {
      * 把系统段复位到 body 之前；系统段为空时返回 body 本身（同引用）。
      */
     public static List<Message> reattach(List<Message> system, List<Message> body) {
-        List<Message> safeBody = ObjectUtils.defaultIfNull(body, List.of());
+        List<Message> safeBody = ObjectUtils.getIfNull(body, List.of());
         if (CollectionUtils.isEmpty(system)) {
             return safeBody;
         }

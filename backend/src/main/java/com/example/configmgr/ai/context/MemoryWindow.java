@@ -156,7 +156,7 @@ public final class MemoryWindow {
 
     public static Plan plan(List<Message> messages, Budget budget, Set<String> protectedToolCallIds,
                             Set<String> protectedRunIds) {
-        List<Message> original = ObjectUtils.defaultIfNull(messages, List.of());
+        List<Message> original = ObjectUtils.getIfNull(messages, List.of());
         int beforeTokens = ContextEstimator.estimateMessages(original);
         int beforeCount = original.size();
         if (original.isEmpty()) {
@@ -237,7 +237,7 @@ public final class MemoryWindow {
         if (segments.size() <= 1) {
             return new Drop(messages, 0);
         }
-        Set<String> activeRuns = ObjectUtils.defaultIfNull(protectedRunIds, Set.of());
+        Set<String> activeRuns = ObjectUtils.getIfNull(protectedRunIds, Set.of());
         int cut = 0;
         while (cut < segments.size() - 1) {
             ConversationTurns.Segment next = segments.get(cut);

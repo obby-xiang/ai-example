@@ -86,13 +86,13 @@ public final class ConversationTurns {
         }
         int cut = Math.max(0, segments.size() - Math.max(0, keepRecentTurns));
         cut = Math.min(cut, segments.size() - 1);
-        Set<String> activeRuns = ObjectUtils.defaultIfNull(protectedRunIds, Set.of());
+        Set<String> activeRuns = ObjectUtils.getIfNull(protectedRunIds, Set.of());
         for (int i = 0; i < cut; i++) {
             if (containsRun(messages, segments.get(i), activeRuns)) {
                 return i;
             }
         }
-        Set<String> protectedIds = ObjectUtils.defaultIfNull(protectedToolCallIds, Set.of());
+        Set<String> protectedIds = ObjectUtils.getIfNull(protectedToolCallIds, Set.of());
         if (protectedIds.isEmpty()) {
             return cut;
         }

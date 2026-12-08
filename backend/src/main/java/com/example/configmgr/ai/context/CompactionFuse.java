@@ -56,7 +56,7 @@ public final class CompactionFuse {
         if (state == null) {
             return true;
         }
-        String circuit = ObjectUtils.defaultIfNull(state.circuit(), CLOSED);
+        String circuit = ObjectUtils.getIfNull(state.circuit(), CLOSED);
         if (OPEN.equals(circuit)) {
             return state.openUntilMs() > 0L && nowMs >= state.openUntilMs();
         }
@@ -67,7 +67,7 @@ public final class CompactionFuse {
      * 摘要成功：清零并闭合。
      */
     public ContextState onSuccess(ContextState state, long nowMs) {
-        ContextState base = ObjectUtils.defaultIfNull(state, ContextState.EMPTY);
+        ContextState base = ObjectUtils.getIfNull(state, ContextState.EMPTY);
         return base.withFuse(CLOSED, 0, 0L);
     }
 
@@ -75,7 +75,7 @@ public final class CompactionFuse {
      * 冷却到点：标记半开（只放一次摘要尝试）。
      */
     public ContextState halfOpen(ContextState state, long nowMs) {
-        ContextState base = ObjectUtils.defaultIfNull(state, ContextState.EMPTY);
+        ContextState base = ObjectUtils.getIfNull(state, ContextState.EMPTY);
         return base.withFuse(HALF_OPEN, base.fuseFails(), base.openUntilMs());
     }
 
@@ -83,7 +83,7 @@ public final class CompactionFuse {
      * 摘要失败：计数 +1，达阈值即打开并给出冷却窗。
      */
     public ContextState onFailure(ContextState state, long nowMs) {
-        ContextState base = ObjectUtils.defaultIfNull(state, ContextState.EMPTY);
+        ContextState base = ObjectUtils.getIfNull(state, ContextState.EMPTY);
         int fails = base.fuseFails() + 1;
         if (fails >= Math.max(1, this.config.getFuseThreshold())) {
             long openUntil = nowMs + this.config.getFuseCooldown().toMillis();

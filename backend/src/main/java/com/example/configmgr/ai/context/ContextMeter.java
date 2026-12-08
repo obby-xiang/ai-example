@@ -117,9 +117,9 @@ public final class ContextMeter {
         if (prompt == null && completion == null && total == null) {
             return;
         }
-        int pv = ObjectUtils.defaultIfNull(prompt, 0);
-        int cv = ObjectUtils.defaultIfNull(completion, 0);
-        int tv = ObjectUtils.defaultIfNull(total, 0);
+        int pv = ObjectUtils.getIfNull(prompt, 0);
+        int cv = ObjectUtils.getIfNull(completion, 0);
+        int tv = ObjectUtils.getIfNull(total, 0);
         // R1：空帧（0/0/0）不参与 —— 这是"末帧 0/0/0"失真的第一道闸
         if (pv <= 0 && cv <= 0 && tv <= 0) {
             return;
