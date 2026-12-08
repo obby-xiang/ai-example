@@ -36695,6 +36695,26 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"无编码或流式解析变化。"},
         "verification-review": {"status":"checked","reason":"按用户原话精确新增流程门禁；仅静态文档审查和diff check，动态验证不适用且未执行。"}
       }
+    },
+    {
+      "fingerprint": "sha256:e2cdcb1049cac94ca6a68d5329a54f42ab97f483cc46b1b41a68119248c33a61",
+      "status": "reviewed",
+      "reason": "补充子智能体模型身份自证的可执行步骤：定位当前agent自己的wire.jsonl，核对最新profile.bind的agentId/modelAlias及无后续换模型，再核对本回合新usage.record的agentId/model/时间戳，报告证据；缺失/过期/不符即停止。主控任务元数据只交叉核验，不代替自证；禁止读取其他agent日志或密钥。依据已成功自证的DeepSeek运行时记录编写，无产品功能变化；文档静态审查与diff check，动态测试不适用。",
+      "reviewedAt": "2026-12-08T15:17:45+08:00",
+      "reviewer": "Kimi Code主控按用户明确指令登记",
+      "specChanges": [],
+      "files": [
+        {"path":"AGENTS.md","status":"checked","reason":"身份门禁新增5步wire.jsonl自证流程，明确profile.bind与当轮usage.record双重匹配及失败停止。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"仅流程文档，无依赖变化。"},
+        "java-api-style": {"status":"not-affected","reason":"无生产代码变化。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"无应用日志或异常出口变化。"},
+        "toc-interaction": {"status":"not-affected","reason":"无用户可见交互变化。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"无协议、Redis或并发变化。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"无编码或流式解析变化。"},
+        "verification-review": {"status":"checked","reason":"已用DeepSeek成功自证实例核对步骤可操作性，仅文档变更，无产品测试范围。"}
+      }
     }
   ]
 }
