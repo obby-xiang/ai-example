@@ -37165,6 +37165,28 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审最终批准，构建与单点真实，过程违规/TDD缺口及真实环境NOT_RUN均保留。"}
       }
+    },
+    {
+      "fingerprint": "sha256:d0526f1877da3b5c4998fb8c056f34bdb27f9450615a28e4911ce8d2b1bc9cfa",
+      "status": "reviewed",
+      "reason": "前端handleFrame error新增SESSION_EXPIRED识别，在通用错误收口后设置expired与既有过期提示，不重建会话、不清草稿、不自动重发。DeepSeek与K3最终APPROVED。单个SSE帧it RED→GREEN，typecheck/lint/build通过；2文件40行，diff SHA-256=81ee974e3c37803616d49b2b1d360ef77e491b862108b27452e0ce49e4c8300f。额外整文件10测试为NON-COMPLIANT仅过程记录，不作合规证据。真实浏览器/E2E/后端SSE联调NOT_RUN。",
+      "reviewedAt": "2026-12-08T19:29:16+08:00",
+      "reviewer": "施工：DeepSeek agent-1539；独立复审：DeepSeek agent-293；K3.1 Pro agent-1638终审APPROVED；主控交付核对",
+      "specChanges": [
+        {"change":"SSE error帧code=SESSION_EXPIRED进入统一过期只读态。","reason":"覆盖HTTP预检后、真实ensure时过期的SSE竞态分支。","impact":"保留草稿和旧sessionId、显示过期提示，不自动重试或重发。"}
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"通用error收口后识别SESSION_EXPIRED并复用现有状态与提示。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有ErrorCode/notice/state，无新增依赖。"},
+        "java-api-style": {"status":"not-affected","reason":"仅前端TypeScript，无IDEA。"},
+        "logging-exception-safety": {"status":"checked","reason":"过期提示不被通用错误覆盖，不伪造其他错误为过期。"},
+        "toc-interaction": {"status":"checked","reason":"过期提示与草稿保留，无自动重发。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"补齐SSE错误码契约，真实后端联调NOT_RUN。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，单it RED/GREEN与构建真实，10测试违规及真实环境NOT_RUN明确。"}
+      }
     }
   ]
 }

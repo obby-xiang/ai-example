@@ -213,6 +213,39 @@ describe('2026-12-08 · /chat SESSION_EXPIRED 兜底', () => {
   })
 })
 
+describe('2026-12-08 · SSE error 帧 SESSION_EXPIRED', () => {
+  it('SSE error 帧 SESSION_EXPIRED 识别为过期', async () => {
+    api.sessionStatus.mockResolvedValue('ALIVE')
+    const wrapper = await mountPanel()
+    const { useAiStore } = await import('@/stores/ai')
+    const store = useAiStore()
+    const before = store.sessionId
+    store.composerDraft = '还没发出去的草稿'
+    const assistant = {
+      id: 'a-expired', role: 'assistant' as const, content: '旧内容',
+      parts: [{ kind: 'text' as const, seg: 0, text: '旧内容', streaming: true }],
+      reasoning: '', toolRuns: [], pendingCall: null, streaming: true, done: false
+    }
+    store.messages = [assistant]
+    const adopt = vi.spyOn(store, 'adoptFreshSession')
+
+    store.handleFrame({ type: 'error', runId: 'run-expired', code: 'SESSION_EXPIRED', message: '会话已过期' })
+    await flushPromises()
+
+    expect(store.sessionExpiryState).toBe('expired')
+    expect(store.noticeCode).toBe('ai.notice.sessionExpired')
+    expect(store.sessionId).toBe(before)
+    expect(store.composerDraft).toBe('还没发出去的草稿')
+    expect(adopt).not.toHaveBeenCalled()
+    expect(api.chat).not.toHaveBeenCalled()
+    expect(assistant.streaming).toBe(false)
+    expect(assistant.done).toBe(true)
+    expect(wrapper.find('[data-testid="notice-bar"]').text()).toContain('本次对话已过期')
+    expect(wrapper.find('[data-testid="session-expired-readonly"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+})
+
 describe('2026-12-08 · 新建对话统一确认框', () => {
   it('新建对话走 ElMessageBox：保留运行说明与草稿提示，取消/确认语义不变', async () => {
     const wrapper = await mountPanel()
