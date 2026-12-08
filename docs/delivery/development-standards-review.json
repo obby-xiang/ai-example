@@ -35949,6 +35949,36 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码、JSON字段或流式分帧。"},
         "verification-review": {"status":"checked","reason":"最终diff双审通过，单点日志和构建/编译齐全；非阻断缺口、未归属红测及真实环境NOT_RUN均保留。"}
       }
+    },
+    {
+      "fingerprint": "sha256:f5feaaaeeadc1df2d944c273b39fbd78d320aef139b058e22a6b1ad81160d07c",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核创建任务前配置目录校准提示：明确名称/简称必须先list_config_defs校准权威编码后再create_task，准确编码直接复用，完全未指定直接创建且defCodes=[]，无唯一命中不猜、不反复查询、不阻断并由选择卡兜底；多个配置一个数组元素。清除此前禁止创建前目录查询与强制校准的冲突，YAML/Java/系统提示语义一致。筛选条件、KB边界、下载、启动收尾、双卡、工具schema/注册/scope和方法体均未改。最终5文件diff SHA-256=1cf636a76f713ae023cfc0ca53dd685b6619708c48a15febab0e1b7bdd6c248c，DeepSeek scoped与K3终审均APPROVED；返修后test-compile EXIT=0，主线交付前对3个后端Java执行IDEA Reformat并复核增量。真实模型名称/简称、准确编码、未指定、无唯一命中四类输入NOT_RUN。",
+      "reviewedAt": "2026-12-08T12:22:48+08:00",
+      "reviewer": "施工：DeepSeek；独立复审：DeepSeek scoped APPROVED；K3.1 Pro 终审 APPROVED；主控核对最终diff和格式/编译门禁",
+      "specChanges": [
+        {
+          "change": "配置名称/简称由直接create_task原样传递改为先list_config_defs校准权威编码再创建。",
+          "reason": "直接传递简称会被宿主精确解析丢弃，偶尔目录查询又能成功，行为不稳定。",
+          "impact": "仅模型工具调用顺序和defCodes取值文案变化；准确编码/未指定/无唯一命中按既定分支，后端执行逻辑和筛选条件不变。"
+        }
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java","status":"checked","reason":"任务规则拆分准确编码、未指定和名称/简称校准分支，消除列表摸底冲突，无方法体逻辑变化。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java","status":"checked","reason":"SYSTEM_PROMPT明确先校准后创建和数组形状，其他提示不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java","status":"checked","reason":"仅list/get/create描述同步目录校准与权威编码，无方法体/schema变化。"},
+        {"path":"backend/src/main/resources/ai/tools.yaml","status":"checked","reason":"仅工具description同步四分支，YAML键和参数结构不变。"},
+        {"path":"docs/superpowers/plans/2026-12-08-ai-export-prompt-and-edit-dialog.md","status":"checked","reason":"追加Task3目录校准施工范围、双审与真实模型NOT_RUN状态。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"复用现有list_config_defs，不新增依赖或解析器。"},
+        "java-api-style": {"status":"checked","reason":"3个Java仅字符串内容变化，交付前执行IDEA Reformat并审查增量。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"未改异常、日志或重试代码。"},
+        "toc-interaction": {"status":"checked","reason":"通过现有目录提高预选与摘要准确性，不新增用户提示或澄清。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"工具schema、注册、API、Redis和状态机执行逻辑不变。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码、JSON或流式解析。"},
+        "verification-review": {"status":"checked","reason":"最终diff双审通过、test-compile通过；真实模型四输入明确NOT_RUN。"}
+      }
     }
   ]
 }
