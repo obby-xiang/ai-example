@@ -124,7 +124,7 @@ abstract class HostForm {
             log.warn("could not read pending entry; host skips the form runId={}", runId, ex);
             return true;
         }
-        for (PendingToolCall pending : ObjectUtils.defaultIfNull(pendings, List.<PendingToolCall>of())) {
+        for (PendingToolCall pending : ObjectUtils.getIfNull(pendings, List.<PendingToolCall>of())) {
             if (pending != null && toolCallId.equals(pending.getToolCallId()) && pending.isHostIssued()) {
                 return true;
             }
@@ -232,7 +232,7 @@ abstract class HostForm {
                 continue;
             }
             calls.add(new AssistantMessage.ToolCall(pending.getToolCallId(),
-                    ObjectUtils.defaultIfNull(pending.getType(), "function"), pending.getName(),
+                    ObjectUtils.getIfNull(pending.getType(), "function"), pending.getName(),
                     StringUtils.defaultString(pending.getArguments())));
             states.put(pending.getToolCallId(), TranscriptEntries.toolCallState(pending,
                     StringUtils.defaultIfBlank(pending.getStatus(), PendingToolCall.PENDING)));

@@ -36762,6 +36762,28 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审批准；4GREEN与4失败/错误、未覆盖分支及真实环境NOT_RUN完整披露。"}
       }
+    },
+    {
+      "fingerprint": "sha256:f77221091f5558b14383857e1070a7c7165db068725572da6091b2e37d444023",
+      "status": "reviewed",
+      "reason": "wave3-forms 3文件10处两参defaultIfNull→同参数getIfNull，既有两参及Supplier未动，Commons3.18等价，无功能变化；diff SHA-256=a9ecce21f296afd54728ba7be6901a81b11d96446a7e75a5b5f7068dd1fab61e。DeepSeek与K3身份自证后APPROVED。实际378/807编译成功；5个GREEN有XML独立证据，t2/t6施工报告称GREEN但现有日志/XML不足独立确认，不计入独立通过数；t3在HEAD基线同样RED，非本批引入。完整回归、服务、真实Redis/Cluster/环境NOT_RUN。主仓合并后3文件IDEA Reformat均为ok，并再次test-compile通过；Inspect未执行。",
+      "reviewedAt": "2026-12-08T15:50:12+08:00",
+      "reviewer": "施工：DeepSeek agent-301；独立复审：DeepSeek agent-293 APPROVED；K3.1 Pro agent-1630终审APPROVED；主控交付核对",
+      "specChanges": [],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/HostForm.java","status":"checked","reason":"2处仅API改名，既有两参getIfNull未动。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java","status":"checked","reason":"4处仅API改名，Supplier未动。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java","status":"checked","reason":"4处仅API改名，表单选择行为不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有Commons3.18非废弃API，无依赖变化。"},
+        "java-api-style": {"status":"checked","reason":"10处仅方法名替换，主仓合并后格式化。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"未改日志或异常出口。"},
+        "toc-interaction": {"status":"not-affected","reason":"表单用户交互与文案不变。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未改协议、Redis或并发。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准；5个独立GREEN、2个证据不足、1个基线RED及真实环境NOT_RUN均明确记录。"}
+      }
     }
   ]
 }

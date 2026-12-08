@@ -164,7 +164,7 @@ public class ExportStartForm extends HostForm {
     private Optional<PendingToolCall> prepareLaunch(String runId, long taskId, String toolCallId, AiContext context,
                                                     boolean definitionSelectionCompleted, boolean strict) {
         if (hasIssued(runId, toolCallId)
-                || !ObjectUtils.defaultIfNull(this.store.ledgerFor(runId, toolCallId), Map.<String, Object>of()).isEmpty()
+                || !ObjectUtils.getIfNull(this.store.ledgerFor(runId, toolCallId), Map.<String, Object>of()).isEmpty()
                 || hasJobConflict(taskId)) {
             return Optional.empty();
         }
@@ -343,7 +343,7 @@ public class ExportStartForm extends HostForm {
      * 且结局不是已成功/已拒绝/已失败。
      */
     private PendingToolCall reusableHostLaunch(List<PendingToolCall> pendings, String runId, String toolCallId) {
-        for (PendingToolCall pending : ObjectUtils.defaultIfNull(pendings, List.<PendingToolCall>of())) {
+        for (PendingToolCall pending : ObjectUtils.getIfNull(pendings, List.<PendingToolCall>of())) {
             if (pending == null || !toolCallId.equals(pending.getToolCallId())) {
                 continue;
             }
@@ -371,7 +371,7 @@ public class ExportStartForm extends HostForm {
      */
     private static boolean hasConflictingStartExport(List<PendingToolCall> pendings, long taskId,
                                                      String toolCallId) {
-        for (PendingToolCall pending : ObjectUtils.defaultIfNull(pendings, List.<PendingToolCall>of())) {
+        for (PendingToolCall pending : ObjectUtils.getIfNull(pendings, List.<PendingToolCall>of())) {
             if (pending == null || !AiToolNames.START_EXPORT.equals(pending.getName())) {
                 continue;
             }
@@ -402,7 +402,7 @@ public class ExportStartForm extends HostForm {
     }
 
     private static boolean hasStartExport(List<PendingToolCall> pendings, Long taskId, String toolCallId) {
-        for (PendingToolCall pending : ObjectUtils.defaultIfNull(pendings, List.<PendingToolCall>of())) {
+        for (PendingToolCall pending : ObjectUtils.getIfNull(pendings, List.<PendingToolCall>of())) {
             if (pending == null || !AiToolNames.START_EXPORT.equals(pending.getName())) {
                 continue;
             }
