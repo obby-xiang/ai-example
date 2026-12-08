@@ -631,7 +631,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             if (prompt == null || !(prompt.getOptions() instanceof ToolCallingChatOptions options)) {
                 return prompt;
             }
-            List<ToolCallback> frozen = ObjectUtils.defaultIfNull(options.getToolCallbacks(), List.of());
+            List<ToolCallback> frozen = ObjectUtils.getIfNull(options.getToolCallbacks(), List.of());
             if (frozen.stream().anyMatch(callback -> callback != null && toolName != null
                     && toolName.equals(toolNameOf(callback)))) {
                 return prompt;
@@ -1166,7 +1166,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (candidate == null || !isKnowledgeReadTool(candidate.getName())) {
             return null;
         }
-        for (PendingToolCall previous : ObjectUtils.defaultIfNull(history, List.<PendingToolCall>of())) {
+        for (PendingToolCall previous : ObjectUtils.getIfNull(history, List.<PendingToolCall>of())) {
             if (previous != null && !candidate.getToolCallId().equals(previous.getToolCallId())
                     && candidate.getName().equals(previous.getName())
                     && StringUtils.equals(candidate.getArguments(), previous.getArguments())
@@ -1440,7 +1440,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             }
             settled = pending;
         }
-        return ObjectUtils.defaultIfNull(settled, pending);
+        return ObjectUtils.getIfNull(settled, pending);
     }
 
     private ToolExecutionResult settleBatch(ToolBatchState state, ChatResponse chatResponse,
@@ -2327,7 +2327,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         event.put("reason", TurnBudgetPlan.REASON_TRIM);
         event.put("clearedPairs", 0);
         event.put("clearedToolCallIds", List.of());
-        event.put("circuit", ObjectUtils.defaultIfNull(circuit, CompactionFuse.CLOSED));
+        event.put("circuit", ObjectUtils.getIfNull(circuit, CompactionFuse.CLOSED));
         return event;
     }
 
@@ -2349,7 +2349,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         event.put("reason", TurnBudgetPlan.REASON_L1);
         event.put("clearedPairs", plan.cleared().size());
         event.put("clearedToolCallIds", plan.clearedIds());
-        event.put("circuit", ObjectUtils.defaultIfNull(circuit, CompactionFuse.CLOSED));
+        event.put("circuit", ObjectUtils.getIfNull(circuit, CompactionFuse.CLOSED));
         return event;
     }
 
@@ -2865,7 +2865,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             return executeOnce(runId, prompt, resolved, context);
         }
         throwIfUserDecision(resolved);
-        String text = ObjectUtils.defaultIfNull(resolved.getResultText(), "该操作未执行。");
+        String text = ObjectUtils.getIfNull(resolved.getResultText(), "该操作未执行。");
         this.registry.of(runId).toolResult(resolved, false, text);
         return text;
     }
@@ -4068,7 +4068,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      */
     String delegateSingle(Prompt prompt, PendingToolCall pending) {
         AssistantMessage.ToolCall call = new AssistantMessage.ToolCall(pending.getToolCallId(),
-                ObjectUtils.defaultIfNull(pending.getType(), "function"), pending.getName(), pending.getArguments());
+                ObjectUtils.getIfNull(pending.getType(), "function"), pending.getName(), pending.getArguments());
         AssistantMessage single = AssistantMessage.builder().toolCalls(List.of(call)).build();
         // 动态披露：本批请求边界之外的"新披露工具"不在旧 options 的 callbacks 里，官方委托按名字
         // 找不到就会抛 No ToolCallback found —— 用当前披露面的 callbacks 副本保证可解析（集合可随披露面
@@ -4366,7 +4366,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             PendingToolCall pending = new PendingToolCall();
             pending.setToolCallId(call.id());
             pending.setName(call.name());
-            pending.setType(ObjectUtils.defaultIfNull(call.type(), "function"));
+            pending.setType(ObjectUtils.getIfNull(call.type(), "function"));
             pending.setArguments(call.arguments());
             pending.setKind(kindOf(call.name()));
             // 不可撤销 = 确认卡 + 复选框。判据是执行类别
@@ -4661,7 +4661,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                 continue;
             }
             calls.add(new TranscriptEntry.ToolCallView(pending.getToolCallId(),
-                    ObjectUtils.defaultIfNull(pending.getType(), "function"), pending.getName(),
+                    ObjectUtils.getIfNull(pending.getType(), "function"), pending.getName(),
                     pending.getArguments()));
         }
         return calls;
@@ -4832,7 +4832,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     private static AssistantMessage assistantWithoutText(AssistantMessage assistant) {
         AssistantMessage.Builder builder = AssistantMessage.builder()
                 .content("")
-                .properties(ObjectUtils.defaultIfNull(assistant.getMetadata(), Map.of()));
+                .properties(ObjectUtils.getIfNull(assistant.getMetadata(), Map.of()));
         if (assistant.hasToolCalls()) {
             builder.toolCalls(assistant.getToolCalls());
         }
@@ -4879,7 +4879,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             return assistant;
         }
         Map<String, Object> metadata = new LinkedHashMap<>(
-                ObjectUtils.defaultIfNull(assistant.getMetadata(), Map.of()));
+                ObjectUtils.getIfNull(assistant.getMetadata(), Map.of()));
         if (removeReasoning) {
             metadata.remove("reasoningContent");
         }
@@ -5056,7 +5056,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         AssistantMessage subset = AssistantMessage.builder()
                 .content(assistant.getText())
-                .properties(ObjectUtils.defaultIfNull(assistant.getMetadata(), Map.of()))
+                .properties(ObjectUtils.getIfNull(assistant.getMetadata(), Map.of()))
                 .toolCalls(allowed)
                 .build();
         ToolExecutionResult partial = this.delegate.executeToolCalls(prompt,

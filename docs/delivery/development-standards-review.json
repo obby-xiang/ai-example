@@ -36588,6 +36588,30 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析，markdown 仅改 references 判形与未闭合 code run 选择。"},
         "verification-review": {"status":"checked","reason":"K3/DeepSeek 双审 APPROVED；19 单 it 与 typecheck/lint/build 日志齐全；真实浏览器/HTTP/SSE/Redis 为 NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:f14c6899ae168766dc9d993e3206d3ed07ce510ad6c1d4891ffa7a88a1e2f51d",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核默认空值 API 第二波 5 个生产文件、17 处两参 ObjectUtils.defaultIfNull(T,T)→getIfNull(T,T) 纯方法名替换；Commons Lang 3.18 两者实参预求值、null 分支、泛型与返回语义一致，Supplier 重载未动，范围外零改动，功能逻辑无变化。DeepSeek 与 K3.1 Pro 均 APPROVED。test-compile 与 3 个单方法 GREEN；另外 4 个单方法失败按施工报告保留，未归因基线复跑且不计入通过。SpToolCallingManager 无可用单方法 GREEN，MemoryWindowSnapshot 无直接测试；全量/整类测试、真实 Redis/模型/HTTP 与服务均 NOT_RUN。施工 worktree 未执行 IDEA Reformat/Inspect，主仓合并后补做后端 Reformat 与编译。",
+      "reviewedAt": "2026-12-08T14:20:47+08:00",
+      "reviewer": "施工：DeepSeek；独立复审：DeepSeek APPROVED；K3.1 Pro 终审 APPROVED；主控交付核对",
+      "specChanges": [],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/ToolResultEnvelope.java","status":"checked","reason":":160 一处两参默认值 API 等价替换，信封字段与拆包行为不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java","status":"checked","reason":"12 处两参默认值 API 等价替换，两处 Supplier getIfNull 未动，门控与模型调用行为不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java","status":"checked","reason":":380 一处两参默认值 API 等价替换，挂起工具调用状态不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RunRegistry.java","status":"checked","reason":":343/:350 两处两参默认值 API 等价替换，运行注册与回收行为不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/memory/MemoryWindowSnapshot.java","status":"checked","reason":":24 一处两参默认值 API 等价替换，记忆窗口快照默认值不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有 Commons Lang 3.18 非废弃 getIfNull，无新增或升级依赖。"},
+        "java-api-style": {"status":"checked","reason":"17 处仅方法名替换，参数、泛型、返回类型、默认值预求值及 Supplier 惰性不变。"},
+        "logging-exception-safety": {"status":"checked","reason":"未改日志、异常类型或出口，四个既有失败未隐藏或包装为通过。"},
+        "toc-interaction": {"status":"not-affected","reason":"无用户文案、前端或交互变更。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未改 API/JSON、Redis、TTL、锁、并发或状态机。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码、SSE 或流式解析。"},
+        "verification-review": {"status":"checked","reason":"施工日志含 test-compile BUILD SUCCESS 与 3 个单方法 GREEN；4 个失败、未直测文件、全量/整类及真实环境均保留 NOT_RUN/未复跑边界，双审仅静态核对未冒充实测。"}
+      }
     }
   ]
 }
