@@ -56,6 +56,7 @@ import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
+import com.example.configmgr.export.filter.ExportJobInput;
 import com.example.configmgr.export.filter.ExportLaunchService;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
@@ -3344,7 +3345,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             recordCreatedJobId(prompt, job.getId());
             pending.setOutcome(ToolOutcome.OK.wire());
             pending.setCode(null);
-            return new ToolExecution(launchStartedText(job), true, false);
+            return new ToolExecution(launchStartedText(job, pending), true, false);
         } catch (ToolExecutionTimeoutException ex) {
             return reconcileHostStartTimeout(runId, prompt, pending, claimedAtMs, ex);
         } catch (ToolExecutorSaturatedException ex) {
@@ -3371,11 +3372,51 @@ public class SpToolCallingManager implements ToolCallingManager {
         return executeBounded(call, timeout, pending.getName(), pending.getToolCallId());
     }
 
-    private static String launchStartedText(Job job) {
+    private String launchStartedText(Job job, PendingToolCall pending) {
         if (job == null || job.getId() == null) {
             return "导出作业已启动";
         }
-        return String.format("导出作业已启动（作业 #%d），进度由页面展示", job.getId());
+        String base = "导出作业已启动（作业 #" + job.getId() + "）";
+        if (pending == null) {
+            return base;
+        }
+        ExportJobInput input;
+        try {
+            input = ToolPreflightService.readExportInput(pending.getArguments());
+        } catch (RuntimeException ex) {
+            return base;
+        }
+        if (CollectionUtils.isEmpty(input.items())) {
+            return base;
+        }
+        boolean confirmed = PendingToolCall.KIND_CONFIRM.equals(pending.getKind())
+                && (PendingToolCall.APPROVED.equals(pending.getStatus())
+                || PendingToolCall.EXECUTED.equals(pending.getStatus()));
+        String codes = String.join("、", input.items().stream()
+                .map(ExportJobInput.Item::defCode)
+                .filter(StringUtils::isNotBlank)
+                .toList());
+        String filters = null;
+        if (this.preflight != null) {
+            try {
+                filters = this.preflight.exportAppliedConditionSummary(input);
+            } catch (RuntimeException ex) {
+                filters = null;
+            }
+        }
+        if (StringUtils.isBlank(filters)) {
+            filters = "筛选条件见确认卡";
+        }
+        StringBuilder text = new StringBuilder();
+        if (confirmed) {
+            text.append("经用户确认后");
+        }
+        text.append(base);
+        if (StringUtils.isNotBlank(codes)) {
+            text.append("；配置项：").append(codes);
+        }
+        text.append("；筛选：").append(filters).append("；进度由页面展示");
+        return text.toString();
     }
 
     private static void recordCreatedJobId(Prompt prompt, Long jobId) {
@@ -3476,7 +3517,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             pending.setCode(null);
             log.info("host start_export timeout reconciled by exact created job runId={} taskId={} jobId={}",
                     runId, taskId, job.getId());
-            return new ToolExecution(launchStartedText(job), true, false);
+            return new ToolExecution(launchStartedText(job, pending), true, false);
         }
         log.warn("host start_export timeout found created job id but could not confirm it; outcome stays unknown "
                 + "runId={} jobId={}", runId, exactJobId);

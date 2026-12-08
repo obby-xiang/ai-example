@@ -3246,7 +3246,7 @@ public class ResilientChatService {
         snapshot.setCancelled(true);
         snapshot.setAttempts(attempts);
         clearExportCorrectionPrefix(snapshot);
-        snapshot.setError("AI_RUN_CANCELLED：本轮由用户取消（上游连接已断开，工具未再继续）");
+        snapshot.setError("AI_RUN_CANCELLED：本轮已取消");
         // RT-20：取消态快照/记忆同样是答案面 —— 旧驱动（丢租/fence 已被接管）不得写入。
         // 判定必须与写入是同一步：persistAllowed 只回答"这一拍有没有写权限"，它与 void save 之间
         // 还有一次 Redis 往返（可能被推进后的 fence / 取消优先守卫拒掉），而 save 不返回结果 ⇒

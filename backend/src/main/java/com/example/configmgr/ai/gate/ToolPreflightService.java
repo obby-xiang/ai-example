@@ -43,6 +43,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -1472,6 +1473,57 @@ public class ToolPreflightService {
             return new ConditionView(english ? "Review filter values in the confirmation card" : "在确认卡中核对筛选条件",
                     "editable");
         }
+    }
+
+    /**
+     * 已确认导出输入的筛选摘要：字段/算子/值复用 {@link #conditionSummaryClause(JsonNode, List, boolean)}
+     * 的同一口径，不新增第二套渲染。只有“非空 items 且全部条件项为空”才是“不筛选（全部数据）”；
+     * null/空 items、未知字段、Map/嵌套集合、空白值等任一条件不可解析时，整段退回“在确认卡中核对筛选条件”，
+     * 不把未知写成无筛选，也不输出部分解析结果。
+     */
+    public String exportAppliedConditionSummary(ExportJobInput input) {
+        String hint = "在确认卡中核对筛选条件";
+        if (input == null || CollectionUtils.isEmpty(input.items())) {
+            return hint;
+        }
+        List<String> defCodes = input.items().stream().map(ExportJobInput.Item::defCode).toList();
+        List<String> clauses = new ArrayList<>();
+        boolean hasConditions = false;
+        for (ExportJobInput.Item item : input.items()) {
+            if (item == null || StringUtils.isBlank(item.defCode())) {
+                return hint;
+            }
+            if (MapUtils.isEmpty(item.conditions())) {
+                continue;
+            }
+            hasConditions = true;
+            for (Map.Entry<String, Object> condition : item.conditions().entrySet()) {
+                if (StringUtils.isBlank(condition.getKey())) {
+                    return hint;
+                }
+                List<String> values = conditionValues(
+                        AiJsonUtils.OBJECT_MAPPER.valueToTree(condition.getValue()));
+                if (values == null || values.isEmpty()) {
+                    return hint;
+                }
+                ObjectNode entry = AiJsonUtils.OBJECT_MAPPER.createObjectNode();
+                entry.put("fieldCode", condition.getKey());
+                entry.put("operator", values.size() > 1 ? "IN" : "EQ");
+                entry.put("defCode", item.defCode());
+                if (values.size() > 1) {
+                    var array = entry.putArray("value");
+                    values.forEach(array::add);
+                } else {
+                    entry.put("value", values.getFirst());
+                }
+                String clause = conditionSummaryClause(entry, defCodes, false);
+                if (clause == null) {
+                    return hint;
+                }
+                clauses.add(clause);
+            }
+        }
+        return hasConditions ? String.join("；", clauses) : "不筛选（全部数据）";
     }
 
     private static ConditionView continuationConditionViewOf(Task task) {

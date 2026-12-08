@@ -96,6 +96,9 @@ final class PromptRulePacks {
     }
 
     private static void appendFactRules(Set<String> tools, StringBuilder sb) {
+        sb.append("""
+                配置项、筛选条件（有无及具体值）与是否经用户批准，只能复述当前工具结果中明确返回的事实；没有结构化依据时只报作业号并指向确认卡/结果卡，不得推断、改写或猜测。
+                """);
         if (tools.contains(AiToolNames.GET_WORKSPACE_STATE) || tools.contains(AiToolNames.CHECK_JOB_STATUS)) {
             sb.append("""
                     任务当前集合、步骤、最近作业、导出文件数量与编码，必须先调用 get_workspace_state；需要单个作业详情时用 check_job_status 并传真实 jobId。
