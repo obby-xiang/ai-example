@@ -1163,7 +1163,7 @@ class TerminalTranscriptRecoveryTest {
         assertThat(this.appendCalls).isZero();
         assertThat(this.removeCalls).isZero();
         assertThat(this.recoveryLogs.list).map(ILoggingEvent::getFormattedMessage)
-                .anyMatch(line -> line.contains("stage=final_text_mismatch"))
+                .anyMatch(line -> line.contains("stage=final_text_mismatch") && line.contains("count=2"))
                 .noneMatch(line -> line.contains("不一致") || line.contains("正文"));
     }
 

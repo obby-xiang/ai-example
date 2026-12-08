@@ -240,6 +240,44 @@ class EmptyReplyTerminalTest {
 	}
 
 	@Test
+	void blankOnlyTextTerminalBecomesFailedWithEmptyReplyCode() {
+		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(chunk("   "), terminal("stop")));
+
+		FrameWire wire = runTurn();
+
+		List<Map<String, Object>> frames = clientView(wire);
+		assertThat(FrameContract.oneOfType(frames, "error")).as("纯空白正文与空串同口径：EMPTY_REPLY 终帧")
+				.containsEntry("code", ResilientChatService.EMPTY_REPLY_CODE);
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.FAILED);
+		assertThat(snapshot.getError()).contains(ResilientChatService.EMPTY_REPLY_CODE);
+	}
+
+	/**
+	 * 分片结果列表为空 ⇒ 不算工具调用，仍按空回复收口。
+	 *
+	 * <p>
+	 * {@code ChatResponse} 构造器用 {@code List.copyOf} 复制结果列表，null 列表与 null 元素在
+	 * 构造期即被拒绝，因此"results=null / [null]"不是本消费面可能出现的输入；列表内的
+	 * {@code item != null} 守卫保留为防御。
+	 */
+	@Test
+	void emptyGenerationListDoesNotCountAsToolCalls() {
+		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(
+				new ChatResponse(List.of()),
+				terminal("stop")));
+
+		FrameWire wire = runTurn();
+
+		List<Map<String, Object>> frames = clientView(wire);
+		assertThat(FrameContract.types(frames)).as("结果列表为空 ⇒ 不算工具调用，仍按空回复收口")
+				.containsExactly("start", "retry", "error");
+		assertThat(FrameContract.oneOfType(frames, "error"))
+				.containsEntry("code", ResilientChatService.EMPTY_REPLY_CODE);
+		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
+	}
+
+	@Test
 	void emptyLengthReplyRetriesOnceBeforeTruncatedFailure() {
 		this.properties.getResilience().setMaxAttempts(3);
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(terminal("length")));
