@@ -259,7 +259,7 @@ public class GlobalExceptionHandler {
         boolean localizeByCode = true;
         if (e instanceof ResponseStatusException statusException) {
             HttpStatus resolved = HttpStatus.resolve(statusException.getStatusCode().value());
-            status = ObjectUtils.defaultIfNull(resolved, HttpStatus.INTERNAL_SERVER_ERROR);
+            status = ObjectUtils.getIfNull(resolved, HttpStatus.INTERNAL_SERVER_ERROR);
             code = codeOfStatus(status);
             message = statusMessage(status, ErrorBodyFactory.requestLocale());
             localizeByCode = false;

@@ -43,10 +43,10 @@ public record KbDocMeta(
         @JsonProperty("aliases_en") List<String> aliasesEn) {
 
     public KbDocMeta {
-        tags = List.copyOf(ObjectUtils.defaultIfNull(tags, List.of()));
-        aliases = List.copyOf(ObjectUtils.defaultIfNull(aliases, List.of()));
-        terms = List.copyOf(ObjectUtils.defaultIfNull(terms, List.of()));
-        aliasesEn = List.copyOf(ObjectUtils.defaultIfNull(aliasesEn, List.of()));
+        tags = List.copyOf(ObjectUtils.getIfNull(tags, List.of()));
+        aliases = List.copyOf(ObjectUtils.getIfNull(aliases, List.of()));
+        terms = List.copyOf(ObjectUtils.getIfNull(terms, List.of()));
+        aliasesEn = List.copyOf(ObjectUtils.getIfNull(aliasesEn, List.of()));
         summary = StringUtils.defaultString(summary);
     }
 

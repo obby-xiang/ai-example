@@ -38,250 +38,249 @@ import java.util.Map;
  * {@link #fromToolContext(Map)} 是执行点的读取口（同时兼容对象与 Map 两种承载形态）。
  */
 public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
-		@JsonProperty("sessionId") String sessionId,
-		@JsonProperty("tenantId") @JsonFormat(shape = JsonFormat.Shape.STRING) long tenantId,
-		@JsonProperty("userId") @JsonFormat(shape = JsonFormat.Shape.STRING) long userId,
-		@JsonProperty("providerId") @JsonFormat(shape = JsonFormat.Shape.STRING) Long providerId,
-		@JsonProperty("modelId") String modelId,
-		@JsonProperty("context") @JsonInclude(JsonInclude.Include.NON_EMPTY) Map<String, Object> context,
-		@JsonProperty("frozen") RunSnapshot.FrozenParams frozen, @JsonProperty("round") int round,
-		@JsonProperty("toolSteps") int toolSteps,
-		@JsonProperty("budgetArmedAtMs") @JsonFormat(shape = JsonFormat.Shape.STRING) long budgetArmedAtMs,
-		@JsonProperty("budgetSkippedBatches") int budgetSkippedBatches,
-		@JsonProperty("createdAtMs") @JsonFormat(shape = JsonFormat.Shape.STRING) long createdAtMs,
-		@JsonProperty("createdBy") String createdBy,
-		@JsonProperty("seqFloor") @JsonFormat(shape = JsonFormat.Shape.STRING) long seqFloor,
-		@JsonProperty("requestExtraBody") @JsonInclude(JsonInclude.Include.NON_EMPTY) Map<String, Object> requestExtraBody,
-		@JsonProperty("requestExtraBodyPresent") boolean requestExtraBodyPresent) {
+                                    @JsonProperty("sessionId") String sessionId,
+                                    @JsonProperty("tenantId") @JsonFormat(shape = JsonFormat.Shape.STRING) long tenantId,
+                                    @JsonProperty("userId") @JsonFormat(shape = JsonFormat.Shape.STRING) long userId,
+                                    @JsonProperty("providerId") @JsonFormat(shape = JsonFormat.Shape.STRING) Long providerId,
+                                    @JsonProperty("modelId") String modelId,
+                                    @JsonProperty("context") @JsonInclude(JsonInclude.Include.NON_EMPTY) Map<String, Object> context,
+                                    @JsonProperty("frozen") RunSnapshot.FrozenParams frozen,
+                                    @JsonProperty("round") int round,
+                                    @JsonProperty("toolSteps") int toolSteps,
+                                    @JsonProperty("budgetArmedAtMs") @JsonFormat(shape = JsonFormat.Shape.STRING) long budgetArmedAtMs,
+                                    @JsonProperty("budgetSkippedBatches") int budgetSkippedBatches,
+                                    @JsonProperty("createdAtMs") @JsonFormat(shape = JsonFormat.Shape.STRING) long createdAtMs,
+                                    @JsonProperty("createdBy") String createdBy,
+                                    @JsonProperty("seqFloor") @JsonFormat(shape = JsonFormat.Shape.STRING) long seqFloor,
+                                    @JsonProperty("requestExtraBody") @JsonInclude(JsonInclude.Include.NON_EMPTY) Map<String, Object> requestExtraBody,
+                                    @JsonProperty("requestExtraBodyPresent") boolean requestExtraBodyPresent) {
 
-	/**
-	 * {@code toolContext} 里的键名（写入方与读取方共用这一个常量）。
-	 */
-	public static final String TOOL_CONTEXT_KEY = "executionEnvelope";
+    /**
+     * {@code toolContext} 里的键名（写入方与读取方共用这一个常量）。
+     */
+    public static final String TOOL_CONTEXT_KEY = "executionEnvelope";
 
-	public ToolExecutionEnvelope {
-		context = copyOf(context);
-		requestExtraBody = copyOf(requestExtraBody);
-	}
+    public ToolExecutionEnvelope {
+        context = copyOf(context);
+        requestExtraBody = copyOf(requestExtraBody);
+    }
 
-	/**
-	 * 从轮次快照冻结一份执行信封（<b>生产构造口</b>；调用点 = 请求边界）。
-	 *
-	 * @param snapshot 本轮快照（{@code null} 或 runId 为空 ⇒ 返回 {@code null}，不造无主信封）
-	 * @param seqFloor 本写出器已处置到的最大业务 seq（{@code null} = 未知，归一为 0）
-	 */
-	public static ToolExecutionEnvelope fromSnapshot(RunSnapshot snapshot, Long seqFloor) {
-		if (snapshot == null || StringUtils.isBlank(snapshot.getRunId())) {
-			return null;
-		}
-		return new ToolExecutionEnvelope(snapshot.getRunId(), snapshot.getSessionId(), snapshot.getTenantId(),
-				snapshot.getUserId(), snapshot.getProviderId(), snapshot.getModelId(),
-				copyOf(snapshot.getContext()), snapshot.frozenParams(), snapshot.getRound(),
-				snapshot.getToolSteps(), snapshot.getBudgetArmedAtMs(), snapshot.getBudgetSkippedBatches(),
-				snapshot.getCreatedAtMs(), snapshot.getCreatedBy(), Math.max(0L, ObjectUtils.defaultIfNull(seqFloor, 0L)),
-				snapshot.getRequestExtraBody(), snapshot.isRequestExtraBodyPresent());
-	}
+    /**
+     * 从轮次快照冻结一份执行信封（<b>生产构造口</b>；调用点 = 请求边界）。
+     *
+     * @param snapshot 本轮快照（{@code null} 或 runId 为空 ⇒ 返回 {@code null}，不造无主信封）
+     * @param seqFloor 本写出器已处置到的最大业务 seq（{@code null} = 未知，归一为 0）
+     */
+    public static ToolExecutionEnvelope fromSnapshot(RunSnapshot snapshot, Long seqFloor) {
+        if (snapshot == null || StringUtils.isBlank(snapshot.getRunId())) {
+            return null;
+        }
+        return new ToolExecutionEnvelope(snapshot.getRunId(), snapshot.getSessionId(), snapshot.getTenantId(),
+                snapshot.getUserId(), snapshot.getProviderId(), snapshot.getModelId(),
+                copyOf(snapshot.getContext()), snapshot.frozenParams(), snapshot.getRound(),
+                snapshot.getToolSteps(), snapshot.getBudgetArmedAtMs(), snapshot.getBudgetSkippedBatches(),
+                snapshot.getCreatedAtMs(), snapshot.getCreatedBy(), Math.max(0L, ObjectUtils.getIfNull(seqFloor, 0L)),
+                snapshot.getRequestExtraBody(), snapshot.isRequestExtraBodyPresent());
+    }
 
-	/**
-	 * 从 {@code toolContext} 读取信封（<b>执行点读取口</b>）。
-	 *
-	 * <p>承载形态兼容两种：本类实例（生产写入方的形态）或同名键的 Map（跨进程/序列化转手的形态）。
-	 * 任何缺字段/类型不可解析 ⇒ 返回 {@code null}（调用方按"不可恢复"失败关闭），
-	 * <b>绝不抛异常</b> —— 一个坏信封不能把整轮工具执行打断。
-	 *
-	 * <p>{@code requestExtraBodyPresent} 是当前协议的<b>必需字段</b>：Map 形态缺该键（或不是布尔）
-	 * 即判为坏信封，不猜测"继承当前扩展"。
-	 */
-	public static ToolExecutionEnvelope fromToolContext(Map<String, Object> toolContext) {
-		if (toolContext == null) {
-			return null;
-		}
-		Object raw = toolContext.get(TOOL_CONTEXT_KEY);
-		if (raw instanceof ToolExecutionEnvelope envelope) {
-			return envelope;
-		}
-		if (raw instanceof Map<?, ?> map) {
-			return fromMap(map);
-		}
-		return null;
-	}
+    /**
+     * 从 {@code toolContext} 读取信封（<b>执行点读取口</b>）。
+     *
+     * <p>承载形态兼容两种：本类实例（生产写入方的形态）或同名键的 Map（跨进程/序列化转手的形态）。
+     * 任何缺字段/类型不可解析 ⇒ 返回 {@code null}（调用方按"不可恢复"失败关闭），
+     * <b>绝不抛异常</b> —— 一个坏信封不能把整轮工具执行打断。
+     *
+     * <p>{@code requestExtraBodyPresent} 是当前协议的<b>必需字段</b>：Map 形态缺该键（或不是布尔）
+     * 即判为坏信封，不猜测"继承当前扩展"。
+     */
+    public static ToolExecutionEnvelope fromToolContext(Map<String, Object> toolContext) {
+        if (toolContext == null) {
+            return null;
+        }
+        Object raw = toolContext.get(TOOL_CONTEXT_KEY);
+        if (raw instanceof ToolExecutionEnvelope envelope) {
+            return envelope;
+        }
+        if (raw instanceof Map<?, ?> map) {
+            return fromMap(map);
+        }
+        return null;
+    }
 
-	private static ToolExecutionEnvelope fromMap(Map<?, ?> map) {
-		String runId = text(map.get("runId"));
-		String createdBy = text(map.get("createdBy"));
-		if (StringUtils.isBlank(runId) || StringUtils.isBlank(createdBy)) {
-			return null;
-		}
-		Object presence = map.get("requestExtraBodyPresent");
-		if (!(presence instanceof Boolean requestExtraBodyPresent)) {
-			// 必需字段缺失/类型不符 ⇒ 坏信封（不冒充 present=false 去继承当前扩展）。
-			return null;
-		}
-		String sessionId = text(map.get("sessionId"));
-		long tenantId = longOrZero(map.get("tenantId"));
-		long userId = longOrZero(map.get("userId"));
-		Long providerId = longOrNull(map.get("providerId"));
-		String modelId = text(map.get("modelId"));
-		Map<String, Object> context = copyOf(asMap(map.get("context")));
-		RunSnapshot.FrozenParams frozen = frozenOf(map.get("frozen"));
-		int round = intOrZero(map.get("round"));
-		int toolSteps = intOrZero(map.get("toolSteps"));
-		long budgetArmedAtMs = longOrZero(map.get("budgetArmedAtMs"));
-		int budgetSkippedBatches = intOrZero(map.get("budgetSkippedBatches"));
-		long createdAtMs = longOrZero(map.get("createdAtMs"));
-		long seqFloor = longOrZero(map.get("seqFloor"));
-		Map<String, Object> requestExtraBody = copyOf(asMap(map.get("requestExtraBody")));
-		return new ToolExecutionEnvelope(runId, sessionId, tenantId, userId, providerId, modelId, context, frozen,
-				round, toolSteps, budgetArmedAtMs, budgetSkippedBatches, createdAtMs, createdBy,
-				Math.max(0L, seqFloor), requestExtraBody, requestExtraBodyPresent);
-	}
+    private static ToolExecutionEnvelope fromMap(Map<?, ?> map) {
+        String runId = text(map.get("runId"));
+        String createdBy = text(map.get("createdBy"));
+        if (StringUtils.isBlank(runId) || StringUtils.isBlank(createdBy)) {
+            return null;
+        }
+        Object presence = map.get("requestExtraBodyPresent");
+        if (!(presence instanceof Boolean requestExtraBodyPresent)) {
+            // 必需字段缺失/类型不符 ⇒ 坏信封（不冒充 present=false 去继承当前扩展）。
+            return null;
+        }
+        String sessionId = text(map.get("sessionId"));
+        long tenantId = longOrZero(map.get("tenantId"));
+        long userId = longOrZero(map.get("userId"));
+        Long providerId = longOrNull(map.get("providerId"));
+        String modelId = text(map.get("modelId"));
+        Map<String, Object> context = copyOf(asMap(map.get("context")));
+        RunSnapshot.FrozenParams frozen = frozenOf(map.get("frozen"));
+        int round = intOrZero(map.get("round"));
+        int toolSteps = intOrZero(map.get("toolSteps"));
+        long budgetArmedAtMs = longOrZero(map.get("budgetArmedAtMs"));
+        int budgetSkippedBatches = intOrZero(map.get("budgetSkippedBatches"));
+        long createdAtMs = longOrZero(map.get("createdAtMs"));
+        long seqFloor = longOrZero(map.get("seqFloor"));
+        Map<String, Object> requestExtraBody = copyOf(asMap(map.get("requestExtraBody")));
+        return new ToolExecutionEnvelope(runId, sessionId, tenantId, userId, providerId, modelId, context, frozen,
+                round, toolSteps, budgetArmedAtMs, budgetSkippedBatches, createdAtMs, createdBy,
+                Math.max(0L, seqFloor), requestExtraBody, requestExtraBodyPresent);
+    }
 
-	/**
-	 * 恢复成一份轮次快照（只含运行事实：身份/上下文/冻结参数与请求扩展/轮次/步数/预算/创建者/创建时刻）。
-	 *
-	 * <p>{@code requestExtraBodyPresent=false} 不是可恢复状态（当前协议在创建快照时恒冻结 presence）：
-	 * 直接拒绝，绝不恢复成一份"未冻结扩展 ⇒ 续跑继承当前配置"的快照。
-	 *
-	 * <p>{@code createdAtMs}（以及 identity）原值带回 —— 恢复不是"新建一轮"，不能拿当前钟冒充；
-	 * {@code updatedAtMs} 才是本次落库时刻。
-	 *
-	 * <p>刻意<b>不</b>带：{@code messageJson}（挂起时会由 {@code RunStore#saveSuspended} 用模型真正
-	 * 看到的完整历史覆盖）、{@code inFlightToolCalls}、任何条目的审批/认领/台账状态 —— 于是"恢复"
-	 * 不可能伪造审批。状态写 {@code RUNNING}（调用点正在驱动这一轮），取消标志不置。
-	 */
-	public RunSnapshot toSnapshot() {
-		if (!this.requestExtraBodyPresent) {
-			throw new IllegalStateException("Execution envelope lacks frozen request-extension presence runId="
-					+ this.runId + " (required field; refusing to inherit the current extension on resume)");
-		}
-		RunSnapshot snapshot = new RunSnapshot();
-		snapshot.setRunId(this.runId);
-		snapshot.setSessionId(this.sessionId);
-		snapshot.setTenantId(this.tenantId);
-		snapshot.setUserId(this.userId);
-		snapshot.setProviderId(this.providerId);
-		snapshot.setModelId(this.modelId);
-		snapshot.setContext(copyOf(this.context));
-		snapshot.setRound(this.round);
-		snapshot.setToolSteps(this.toolSteps);
-		snapshot.setBudgetArmedAtMs(this.budgetArmedAtMs);
-		snapshot.setBudgetSkippedBatches(this.budgetSkippedBatches);
-		snapshot.setCreatedBy(this.createdBy);
-		snapshot.setStatus(RunSnapshot.RUNNING);
-		// 创建时刻是本轮事实：原值带回（缺省 = 0 时只能落到当前钟，用于诊断）。
-		long now = System.currentTimeMillis();
-		snapshot.setCreatedAtMs(this.createdAtMs > 0L ? this.createdAtMs : now);
-		snapshot.setUpdatedAtMs(now);
-		if (this.frozen != null) {
-			snapshot.freezeParams(this.frozen);
-		}
-		snapshot.freezeRequestExtraBody(this.requestExtraBody);
-		return snapshot;
-	}
+    /**
+     * 恢复成一份轮次快照（只含运行事实：身份/上下文/冻结参数与请求扩展/轮次/步数/预算/创建者/创建时刻）。
+     *
+     * <p>{@code requestExtraBodyPresent=false} 不是可恢复状态（当前协议在创建快照时恒冻结 presence）：
+     * 直接拒绝，绝不恢复成一份"未冻结扩展 ⇒ 续跑继承当前配置"的快照。
+     *
+     * <p>{@code createdAtMs}（以及 identity）原值带回 —— 恢复不是"新建一轮"，不能拿当前钟冒充；
+     * {@code updatedAtMs} 才是本次落库时刻。
+     *
+     * <p>刻意<b>不</b>带：{@code messageJson}（挂起时会由 {@code RunStore#saveSuspended} 用模型真正
+     * 看到的完整历史覆盖）、{@code inFlightToolCalls}、任何条目的审批/认领/台账状态 —— 于是"恢复"
+     * 不可能伪造审批。状态写 {@code RUNNING}（调用点正在驱动这一轮），取消标志不置。
+     */
+    public RunSnapshot toSnapshot() {
+        if (!this.requestExtraBodyPresent) {
+            throw new IllegalStateException("Execution envelope lacks frozen request-extension presence runId="
+                    + this.runId + " (required field; refusing to inherit the current extension on resume)");
+        }
+        RunSnapshot snapshot = new RunSnapshot();
+        snapshot.setRunId(this.runId);
+        snapshot.setSessionId(this.sessionId);
+        snapshot.setTenantId(this.tenantId);
+        snapshot.setUserId(this.userId);
+        snapshot.setProviderId(this.providerId);
+        snapshot.setModelId(this.modelId);
+        snapshot.setContext(copyOf(this.context));
+        snapshot.setRound(this.round);
+        snapshot.setToolSteps(this.toolSteps);
+        snapshot.setBudgetArmedAtMs(this.budgetArmedAtMs);
+        snapshot.setBudgetSkippedBatches(this.budgetSkippedBatches);
+        snapshot.setCreatedBy(this.createdBy);
+        snapshot.setStatus(RunSnapshot.RUNNING);
+        // 创建时刻是本轮事实：原值带回（缺省 = 0 时只能落到当前钟，用于诊断）。
+        long now = System.currentTimeMillis();
+        snapshot.setCreatedAtMs(this.createdAtMs > 0L ? this.createdAtMs : now);
+        snapshot.setUpdatedAtMs(now);
+        if (this.frozen != null) {
+            snapshot.freezeParams(this.frozen);
+        }
+        snapshot.freezeRequestExtraBody(this.requestExtraBody);
+        return snapshot;
+    }
 
-	/**
-	 * 冻结的披露上下文（副本，外部修改不改本对象）。
-	 */
-	@Override
-	public Map<String, Object> context() {
-		return copyOf(this.context);
-	}
+    /**
+     * 冻结的披露上下文（副本，外部修改不改本对象）。
+     */
+    @Override
+    public Map<String, Object> context() {
+        return copyOf(this.context);
+    }
 
-	@Override
-	public String toString() {
-		return "ToolExecutionEnvelope[runId=" + this.runId + ", sessionId=" + this.sessionId
-				+ ", tenantId=" + this.tenantId + ", userId=" + this.userId + ", providerId=" + this.providerId
-				+ ", modelId=" + this.modelId + ", contextCount=" + this.context.size() + ", round=" + this.round
-				+ ", toolSteps=" + this.toolSteps + ", budgetArmedAtMs=" + this.budgetArmedAtMs
-				+ ", budgetSkippedBatches=" + this.budgetSkippedBatches + ", createdAtMs=" + this.createdAtMs
-				+ ", createdBy=" + this.createdBy + ", seqFloor=" + this.seqFloor + "]";
-	}
+    @Override
+    public String toString() {
+        return "ToolExecutionEnvelope[runId=" + this.runId + ", sessionId=" + this.sessionId
+                + ", tenantId=" + this.tenantId + ", userId=" + this.userId + ", providerId=" + this.providerId
+                + ", modelId=" + this.modelId + ", contextCount=" + this.context.size() + ", round=" + this.round
+                + ", toolSteps=" + this.toolSteps + ", budgetArmedAtMs=" + this.budgetArmedAtMs
+                + ", budgetSkippedBatches=" + this.budgetSkippedBatches + ", createdAtMs=" + this.createdAtMs
+                + ", createdBy=" + this.createdBy + ", seqFloor=" + this.seqFloor + "]";
+    }
 
-	/**
-	 * 该信封是否可用于恢复指定轮次：runId 对得上，且由本实例创建。
-	 */
-	@JsonIgnore
-	public boolean isRestorableBy(String expectedRunId, String instanceId) {
-		if (this.runId == null || this.createdBy == null) {
-			return false;
-		}
-		if (expectedRunId != null && !expectedRunId.equals(this.runId)) {
-			return false;
-		}
-		return this.createdBy.equals(instanceId);
-	}
+    /**
+     * 该信封是否可用于恢复指定轮次：runId 对得上，且由本实例创建。
+     */
+    @JsonIgnore
+    public boolean isRestorableBy(String expectedRunId, String instanceId) {
+        if (this.runId == null || this.createdBy == null) {
+            return false;
+        }
+        if (expectedRunId != null && !expectedRunId.equals(this.runId)) {
+            return false;
+        }
+        return this.createdBy.equals(instanceId);
+    }
 
-	private static RunSnapshot.FrozenParams frozenOf(Object raw) {
-		if (raw instanceof RunSnapshot.FrozenParams frozen) {
-			return frozen;
-		}
-		if (!(raw instanceof Map<?, ?> map)) {
-			return null;
-		}
-		Double temperature = doubleOrNull(map.get("temperature"));
-		Double topP = doubleOrNull(map.get("topP"));
-		Integer maxTokens = intOrNull(map.get("maxTokens"));
-		boolean paramsLocked = Boolean.TRUE.equals(map.get("paramsLocked"));
-		return new RunSnapshot.FrozenParams(temperature, topP, maxTokens, paramsLocked);
-	}
+    private static RunSnapshot.FrozenParams frozenOf(Object raw) {
+        if (raw instanceof RunSnapshot.FrozenParams frozen) {
+            return frozen;
+        }
+        if (!(raw instanceof Map<?, ?> map)) {
+            return null;
+        }
+        Double temperature = doubleOrNull(map.get("temperature"));
+        Double topP = doubleOrNull(map.get("topP"));
+        Integer maxTokens = intOrNull(map.get("maxTokens"));
+        boolean paramsLocked = Boolean.TRUE.equals(map.get("paramsLocked"));
+        return new RunSnapshot.FrozenParams(temperature, topP, maxTokens, paramsLocked);
+    }
 
-	@SuppressWarnings("unchecked")
-	private static Map<String, Object> asMap(Object raw) {
-		return raw instanceof Map<?, ?> map ? (Map<String, Object>) map : null;
-	}
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> asMap(Object raw) {
+        return raw instanceof Map<?, ?> map ? (Map<String, Object>) map : null;
+    }
 
-	private static Map<String, Object> copyOf(Map<String, Object> source) {
-		return source == null || source.isEmpty() ? Map.of()
-				: Collections.unmodifiableMap(new LinkedHashMap<>(source));
-	}
+    private static Map<String, Object> copyOf(Map<String, Object> source) {
+        return source == null || source.isEmpty() ? Map.of()
+                : Collections.unmodifiableMap(new LinkedHashMap<>(source));
+    }
 
-	private static String text(Object raw) {
-		return ObjectUtils.toString(raw, (String) null);
-	}
+    private static String text(Object raw) {
+        return ObjectUtils.toString(raw, (String) null);
+    }
 
-	private static Long longOrNull(Object raw) {
-		if (raw instanceof Number number) {
-			return number.longValue();
-		}
-		if (raw == null) {
-			return null;
-		}
-		try {
-			return Long.valueOf(String.valueOf(raw));
-		}
-		catch (NumberFormatException ex) {
-			return null;
-		}
-	}
+    private static Long longOrNull(Object raw) {
+        if (raw instanceof Number number) {
+            return number.longValue();
+        }
+        if (raw == null) {
+            return null;
+        }
+        try {
+            return Long.valueOf(String.valueOf(raw));
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
 
-	private static long longOrZero(Object raw) {
-		Long value = longOrNull(raw);
-		return ObjectUtils.defaultIfNull(value, 0L);
-	}
+    private static long longOrZero(Object raw) {
+        Long value = longOrNull(raw);
+        return ObjectUtils.getIfNull(value, 0L);
+    }
 
-	private static Integer intOrNull(Object raw) {
-		Long value = longOrNull(raw);
-		return value == null ? null : value.intValue();
-	}
+    private static Integer intOrNull(Object raw) {
+        Long value = longOrNull(raw);
+        return value == null ? null : value.intValue();
+    }
 
-	private static int intOrZero(Object raw) {
-		Integer value = intOrNull(raw);
-		return ObjectUtils.defaultIfNull(value, 0);
-	}
+    private static int intOrZero(Object raw) {
+        Integer value = intOrNull(raw);
+        return ObjectUtils.getIfNull(value, 0);
+    }
 
-	private static Double doubleOrNull(Object raw) {
-		if (raw instanceof Number number) {
-			return number.doubleValue();
-		}
-		if (raw == null) {
-			return null;
-		}
-		try {
-			return Double.valueOf(String.valueOf(raw));
-		}
-		catch (NumberFormatException ex) {
-			return null;
-		}
-	}
+    private static Double doubleOrNull(Object raw) {
+        if (raw instanceof Number number) {
+            return number.doubleValue();
+        }
+        if (raw == null) {
+            return null;
+        }
+        try {
+            return Double.valueOf(String.valueOf(raw));
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
 
 }

@@ -43,7 +43,7 @@ public final class AiModelResolver {
         if (StringUtils.hasText(explicitModelId)) {
             return explicitModelId.trim();
         }
-        Collection<AiProviderModel> models = ObjectUtils.defaultIfNull(providerModels, List.of());
+        Collection<AiProviderModel> models = ObjectUtils.getIfNull(providerModels, List.of());
         Optional<AiProviderModel> flagged = models.stream()
                 .filter(AiProviderModel::isEnabled)
                 .filter(AiProviderModel::isDefault)

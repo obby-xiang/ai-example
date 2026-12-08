@@ -162,6 +162,6 @@ public class ErrorBodyFactory {
     public static Locale requestLocale() {
         LocaleContext context = LocaleContextHolder.getLocaleContext();
         Locale locale = context == null ? null : context.getLocale();
-        return ObjectUtils.defaultIfNull(locale, Locale.SIMPLIFIED_CHINESE);
+        return ObjectUtils.getIfNull(locale, Locale.SIMPLIFIED_CHINESE);
     }
 }

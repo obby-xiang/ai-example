@@ -26,24 +26,24 @@ import java.util.List;
  * @param error      可行动错误消息（不含堆栈）
  */
 public record KbReadResult(@JsonProperty("state") State state, @JsonProperty("docId") String docId,
-        @JsonProperty("title") String title, @JsonProperty("section") String section,
-        @JsonProperty("text") String text, @JsonProperty("toc") List<String> toc,
-        @JsonProperty("truncated") boolean truncated, @JsonProperty("nextOffset") int nextOffset,
-        @JsonProperty("candidates") List<String> candidates, @JsonProperty("error") String error) {
+                           @JsonProperty("title") String title, @JsonProperty("section") String section,
+                           @JsonProperty("text") String text, @JsonProperty("toc") List<String> toc,
+                           @JsonProperty("truncated") boolean truncated, @JsonProperty("nextOffset") int nextOffset,
+                           @JsonProperty("candidates") List<String> candidates, @JsonProperty("error") String error) {
 
     public enum State {
         OK, DOC_NOT_FOUND, SECTION_NOT_FOUND, NOT_READY, DISABLED, ERROR
     }
 
     public KbReadResult {
-        toc = List.copyOf(ObjectUtils.defaultIfNull(toc, List.of()));
-        candidates = List.copyOf(ObjectUtils.defaultIfNull(candidates, List.of()));
+        toc = List.copyOf(ObjectUtils.getIfNull(toc, List.of()));
+        candidates = List.copyOf(ObjectUtils.getIfNull(candidates, List.of()));
         text = StringUtils.defaultString(text);
         error = StringUtils.defaultString(error);
     }
 
     public static KbReadResult ok(String docId, String title, String section, String text,
-            List<String> toc, boolean truncated, int nextOffset) {
+                                  List<String> toc, boolean truncated, int nextOffset) {
         return new KbReadResult(State.OK, docId, title, section, text, toc, truncated, nextOffset,
                 List.of(), "");
     }
@@ -54,7 +54,7 @@ public record KbReadResult(@JsonProperty("state") State state, @JsonProperty("do
     }
 
     public static KbReadResult sectionNotFound(String docId, String title, String section,
-            List<String> candidates) {
+                                               List<String> candidates) {
         return new KbReadResult(State.SECTION_NOT_FOUND, docId, title, section, "", List.of(), false, -1,
                 candidates, "");
     }

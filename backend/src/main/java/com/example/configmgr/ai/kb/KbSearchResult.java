@@ -23,17 +23,18 @@ import java.util.List;
  * </ul>
  */
 public record KbSearchResult(@JsonProperty("state") State state, @JsonProperty("hits") List<KbSearchHit> hits,
-        @JsonProperty("searchedTerms") List<String> searchedTerms,
-        @JsonProperty("suggestions") List<String> suggestions, @JsonProperty("error") String error) {
+                             @JsonProperty("searchedTerms") List<String> searchedTerms,
+                             @JsonProperty("suggestions") List<String> suggestions,
+                             @JsonProperty("error") String error) {
 
     public enum State {
         OK, LOW_CONFIDENCE, NO_MATCH, ERROR, NOT_READY, DISABLED, INVALID_QUERY
     }
 
     public KbSearchResult {
-        hits = List.copyOf(ObjectUtils.defaultIfNull(hits, List.of()));
-        searchedTerms = List.copyOf(ObjectUtils.defaultIfNull(searchedTerms, List.of()));
-        suggestions = List.copyOf(ObjectUtils.defaultIfNull(suggestions, List.of()));
+        hits = List.copyOf(ObjectUtils.getIfNull(hits, List.of()));
+        searchedTerms = List.copyOf(ObjectUtils.getIfNull(searchedTerms, List.of()));
+        suggestions = List.copyOf(ObjectUtils.getIfNull(suggestions, List.of()));
         error = StringUtils.defaultString(error);
     }
 

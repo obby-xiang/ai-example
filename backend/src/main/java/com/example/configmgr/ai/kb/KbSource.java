@@ -106,17 +106,17 @@ public interface KbSource {
     /**
      * manifest 拉取结果。
      *
-     * @param manifest    解析后的 manifest（{@code notModified=true} 时可为 null）
-     * @param etag        本次响应的 ETag（可空）
-     * @param notModified 304 / 整份未变
+     * @param manifest      解析后的 manifest（{@code notModified=true} 时可为 null）
+     * @param etag          本次响应的 ETag（可空）
+     * @param notModified   304 / 整份未变
      * @param corpusVersion 缓存内内容寻址的不可变语料版本（直连源可空）
-     * @param contents 本轮已经读取的正文（按文档 id 索引，避免重复 I/O）
+     * @param contents      本轮已经读取的正文（按文档 id 索引，避免重复 I/O）
      */
     record ManifestFetch(KbManifest manifest, String etag, boolean notModified, String corpusVersion,
-            java.util.Map<String, String> contents) {
+                         java.util.Map<String, String> contents) {
 
         public ManifestFetch {
-            contents = java.util.Map.copyOf(ObjectUtils.defaultIfNull(contents, java.util.Map.of()));
+            contents = java.util.Map.copyOf(ObjectUtils.getIfNull(contents, java.util.Map.of()));
         }
 
         public ManifestFetch(KbManifest manifest, String etag, boolean notModified) {
@@ -136,7 +136,7 @@ public interface KbSource {
         }
 
         public static ManifestFetch modified(KbManifest manifest, String etag, String corpusVersion,
-                java.util.Map<String, String> contents) {
+                                             java.util.Map<String, String> contents) {
             return new ManifestFetch(manifest, etag, false, corpusVersion, contents);
         }
 

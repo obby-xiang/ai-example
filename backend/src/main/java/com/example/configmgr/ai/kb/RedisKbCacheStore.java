@@ -262,7 +262,7 @@ public class RedisKbCacheStore implements KbCacheStore {
         try {
             // 单条 HDEL：单键、无跨槽问题；不用 KEYS/SCAN
             Long removed = this.redis.opsForHash().delete(key, fields.toArray());
-            return ObjectUtils.defaultIfNull(removed, 0L);
+            return ObjectUtils.getIfNull(removed, 0L);
         } catch (RuntimeException e) {
             throw failure("Failed to delete cache HASH fields", key, e);
         }
@@ -290,7 +290,7 @@ public class RedisKbCacheStore implements KbCacheStore {
     public long incr(String key) {
         try {
             Long value = this.redis.execute(INCR_AND_EXPIRE, List.of(key), ttlMillis());
-            return ObjectUtils.defaultIfNull(value, 0L);
+            return ObjectUtils.getIfNull(value, 0L);
         } catch (RuntimeException e) {
             throw failure("Failed to increment cache version", key, e);
         }
