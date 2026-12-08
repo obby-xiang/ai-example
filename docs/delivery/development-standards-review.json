@@ -36942,6 +36942,27 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审最终批准，378生产/813测试编译及批准单点齐全，不可达与真实环境NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:a3103bb6db2aca88ff2d736fe9120e37345c49e0eaf511ab4c042748a1928956",
+      "status": "reviewed",
+      "reason": "wave4-run-core仅RunStore15处+ConfirmGate5处两参defaultIfNull→同参数getIfNull，ConfirmGate两Supplier不动，无purge/lease/fence/TTL/Redis/控制流变化。DeepSeek与K3身份自证后APPROVED。378/816实际编译；6个GREEN中仅4行直接覆盖3648/6151/6178/1391，run1/run7为相邻回归，3身份前置失败及4573/4676/4799/842/1193/1333/1436等未覆盖均如实NOT_RUN。主仓合并后执行IDEA Reformat与编译。",
+      "reviewedAt": "2026-12-08T17:37:35+08:00",
+      "reviewer": "施工：DeepSeek agent-297；独立复审：DeepSeek agent-296；K3.1 Pro agent-1633终审APPROVED；主控交付核对",
+      "specChanges": [],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RunStore.java","status":"checked","reason":"15处仅两参API改名，参数与运行存储/续期逻辑不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java","status":"checked","reason":"5处仅两参API改名，两Supplier及确认门逻辑不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用Commons3.18非废弃API，无依赖变化。"},
+        "java-api-style": {"status":"checked","reason":"20处仅方法名替换，主仓合并后格式化。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"未改日志或异常出口。"},
+        "toc-interaction": {"status":"not-affected","reason":"无用户交互变化。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未改Redis、TTL、fence或并发。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，编译真实，4行直接覆盖与相邻回归/失败/NOT_RUN边界准确，无虚假全绿。"}
+      }
     }
   ]
 }
