@@ -381,6 +381,23 @@ class CancelTranscriptRecoveryTest {
 		verify(transcript, never()).append(anyString(), anyLong(), anyLong(), any(), anyLong());
 	}
 
+	@Test
+	void cancelledSnapshotCopyIsNeutralAndKeepsCancellationState() {
+		SseChatEmitter emitter = emitter(new InMemoryFrameStore());
+		RunSnapshot snapshot = snapshot(List.of(new UserMessage("原话"),
+			assistant("call-stop", "create_task", "stop-reasoning", "")));
+		snapshot.setInFlightToolCalls(List.of(pending("call-stop", "create_task", PendingToolCall.PENDING)));
+		ResilientChatService service = service(snapshot, emitter, transcript(), List.of(), null);
+
+		ReflectionTestUtils.invokeMethod(service, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1,
+			snapshot, "", false);
+
+		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.CANCELLED);
+		assertThat(snapshot.isCancelled()).isTrue();
+		assertThat(snapshot.getInFlightToolCalls()).isEmpty();
+		assertThat(snapshot.getError()).isEqualTo("AI_RUN_CANCELLED：本轮已取消");
+	}
+
 	private ResilientChatService service(RunSnapshot snapshot, SseChatEmitter emitter,
 	                                     ConversationTranscriptStore transcript, List<PendingToolCall> batch,
 	                                     PendingToolCall single) {

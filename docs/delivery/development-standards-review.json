@@ -37365,6 +37365,32 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审批准，单点和822测试源编译真实，运行态NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:cd497d170575a449f094509d2e36f08dd27a2f25da8ff3368de00b606fffb6db",
+      "status": "reviewed",
+      "reason": "R04取消快照仅改中性“本轮已取消”；R05导出成功结果回显批准、配置与具体筛选并加通用事实规则，null/空items/部分不可解析/Map嵌套/未知不伪造，IN与精确超时对账覆盖，死english参数删除。DeepSeek独立复审与K3终审APPROVED_FOR_MERGE；逐方法单点和主源/823测试源编译真实，真实模型终答及执行器NOT_RUN。",
+      "reviewedAt": "2026-12-09T00:58:11+08:00",
+      "reviewer": "施工DeepSeek agent-301；独立DeepSeek agent-294/agent-293；K3.1 Pro agent-1641终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"取消快照使用中性文案。","reason":"原快照错误推断用户和上游断线。","impact":"状态/终帧/协议不变。"},
+        {"change":"导出工具结果携带已确认事实。","reason":"模型只能看到作业号导致误报筛选和批准。","impact":"正常结果含配置/条件/批准，未知和拒绝不得伪报。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java","status":"checked","reason":"正常与精确超时共用事实结果生成，未知安全。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java","status":"checked","reason":"标量条件摘要与不可解析整段回退，无伪值。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java","status":"checked","reason":"仅通用工具事实约束，无关键词匹配。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java","status":"checked","reason":"仅取消快照中性文案。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用AiJson与既有条件摘要，无新存储或依赖。"},
+        "java-api-style": {"status":"checked","reason":"死参数删除，主仓合并后后端IDEA格式化。"},
+        "logging-exception-safety": {"status":"checked","reason":"未知/拒绝不伪装批准启动，取消不错误归因。"},
+        "toc-interaction": {"status":"checked","reason":"AI获得真实确认事实，无新增提示或UI。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未改Redis、锁、TTL或并发协议。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，边界单点与编译真实，端到端NOT_RUN。"}
+      }
     }
   ]
 }
