@@ -4,11 +4,13 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.common.AiStateUnavailableException;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -90,6 +92,46 @@ class RedisFeedbackStoreTest {
         when(this.redis.delete("ai:fb:1:101:1001")).thenReturn(true);
 
         assertThat(this.store.deleteSession(SESSION, TENANT, USER)).isTrue();
+    }
+
+    @Test
+    void ratingsByMessageReturnsOnlyStoredOneAndMinusOneWithoutRenewingTtl() {
+        HashOperations<String, Object, Object> hash = hashOps();
+        when(hash.entries("ai:fb:1:101:1001")).thenReturn(Map.of(
+                "m-1", "{\"r\":1,\"q\":\"ok\"}",
+                "m-2", "{\"r\":-1}",
+                "m-3", "{\"r\":0}",
+                "m-4", "{\"q\":\"no rating\"}"));
+
+        assertThat(this.store.ratingsByMessage(SESSION, TENANT, USER))
+            .containsExactlyInAnyOrderEntriesOf(Map.of("m-1", 1, "m-2", -1));
+        org.mockito.Mockito.verify(this.redis, org.mockito.Mockito.never())
+            .expire(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(Duration.class));
+    }
+
+    @Test
+    void ratingsByMessageThrowsUnavailableWhenRedisFails() {
+        HashOperations<String, Object, Object> hash = hashOps();
+        when(hash.entries("ai:fb:1:101:1001")).thenThrow(new IllegalStateException("redis down"));
+
+        assertThatThrownBy(() -> this.store.ratingsByMessage(SESSION, TENANT, USER))
+            .isInstanceOf(AiStateUnavailableException.class);
+    }
+
+    @Test
+    void ratingsByMessagePropagatesMalformedJsonForTheCallerToDegrade() {
+        HashOperations<String, Object, Object> hash = hashOps();
+        when(hash.entries("ai:fb:1:101:1001")).thenReturn(Map.of("m-1", "not-json"));
+
+        assertThatThrownBy(() -> this.store.ratingsByMessage(SESSION, TENANT, USER))
+            .isInstanceOf(IllegalStateException.class);
+    }
+
+    @SuppressWarnings("unchecked")
+    private HashOperations<String, Object, Object> hashOps() {
+        HashOperations<String, Object, Object> hash = mock(HashOperations.class);
+        when(this.redis.opsForHash()).thenReturn(hash);
+        return hash;
     }
 
     @Test

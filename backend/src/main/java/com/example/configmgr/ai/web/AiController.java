@@ -2654,7 +2654,33 @@ public class AiController {
         }
         // B3：已提交压缩事实（有效 atMs 升序、非法/缺失 atMs 排最后；同时间按 eventId）；读失败只降级为空事件，不拖垮历史正文。
         body.put("events", historyCompactionEvents(sessionId));
+        body.put("feedbacks", historyFeedbacks(sessionId));
         return ResponseEntity.ok(ApiResponse.ok(body));
+    }
+
+    /**
+     * 当前请求身份下的会话反馈映射（{@code messageId -> 1/-1}，一次 HGETALL）。
+     *
+     * <p>读取/解析失败按用户口径降级为 {@code {}}，history 继续 200；但必须留 WARN，
+     * 不得静默吞异常。其他 history 读失败（如 transcript）不受此影响，仍按各自出口处理。
+     */
+    private Map<String, Integer> historyFeedbacks(String sessionId) {
+        RedisFeedbackStore store = this.feedbackStore;
+        if (store == null) {
+            return Map.of();
+        }
+        TenantUser identity = RequestContextUtils.currentOrNull();
+        if (identity == null) {
+            return Map.of();
+        }
+        try {
+            return store.ratingsByMessage(sessionId, identity.tenantId(), identity.userId());
+        } catch (RuntimeException ex) {
+            if (LogSampling.canAcquire("history-feedback-read")) {
+                log.warn("history feedback read failed sessionId={} (returning empty feedbacks)", sessionId, ex);
+            }
+            return Map.of();
+        }
     }
 
     private List<Map<String, Object>> historyCompactionEvents(String sessionId) {

@@ -132,6 +132,37 @@ public class RedisFeedbackStore {
         }
     }
 
+    /**
+     * 读取会话内已存评分（一次 {@code HGETALL}；不续 TTL、不建索引、不逐消息查询）。
+     *
+     * <p>只返回 {@code 1}/{@code -1}：未评价、取消（{@code 0}）或缺少 {@code r} 的条目一律不输出。
+     * 值 JSON 解析失败按读取异常抛出，由 history 侧统一降级为空映射并留 WARN。
+     */
+    public Map<String, Integer> ratingsByMessage(String sessionId, long tenantId, long userId) {
+        Map<Object, Object> raw;
+        try {
+            raw = this.redis.opsForHash().entries(keyFor(sessionId, tenantId, userId));
+        } catch (RuntimeException ex) {
+            throw new AiStateUnavailableException("Failed to read session feedback", ex);
+        }
+        if (raw == null || raw.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Integer> ratings = new LinkedHashMap<>();
+        for (Map.Entry<Object, Object> entry : raw.entrySet()) {
+            int rating;
+            try {
+                rating = this.mapper.readTree(String.valueOf(entry.getValue())).path("r").asInt(0);
+            } catch (JsonProcessingException ex) {
+                throw new IllegalStateException("Failed to parse session feedback", ex);
+            }
+            if (rating == 1 || rating == -1) {
+                ratings.put(String.valueOf(entry.getKey()), rating);
+            }
+        }
+        return ratings.isEmpty() ? Map.of() : ratings;
+    }
+
     private String valueJson(int rating, String reason, String excerpt) {
         Map<String, Object> value = new LinkedHashMap<>();
         value.put("r", rating);
