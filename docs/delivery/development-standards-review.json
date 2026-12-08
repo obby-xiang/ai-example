@@ -34775,6 +34775,67 @@
           "reason": "DeepSeek 与 K3 均 APPROVED；批准差异 6857beec 逐字节应用；npm run typecheck exit 0；E2E/Chromium/CI/测试均 NOT_RUN，hgta FROZEN 保留。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:3d9044b248a4e61fd25bfd8e81de99b5a027f0e4a0f0213d564d1eb6842deebb",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 D08 的 2 个 CI 脚本（16 hunks，+67−34）：① cluster3-probe.mjs 删除 instanceArgs 的 apiKey 死参数与 void apiKey、createSuspendedRun 的 contextPage 死参数（page 固定为原默认值 tasks）、CTX 的 cold/proxyConfig/file 只写字段及三处赋值；用例列表/顺序、断言、证据 saveEvidence 载荷、三实例启动参数/端口/HAProxy/Redis/H2 入口与实例 env 注入均未改，无正常行为变化。② gate.mjs 将 shell/step/mvnInBackend/selectStep/前端 yarn/check-docs/check-i18n 改为参数数组：非 Windows 直接 spawnSync(exe,args,shell:false)，Windows 仅对 .cmd/.bat 与裸 mvn/yarn 生成 cmd 包装；--base 显式值与默认 merge-base 均严格 40/64 位 hex；--mvn/MVN 做非空、非 flag、禁 shell 元字符、路径存在性校验，非法输入在启动任何步骤前抛错并由顶层 catch 退出 3；resolveMvn 探测改为固定命令串 spawnSync('mvn -v', {shell:true})，不传 args 以避免 Node DEP0190，同时保留 Windows/POSIX 探测与 bundled Maven 回退。合法两级门禁步骤、参数顺序、select-tests fail-open、日志/汇总/退出码 0/1/3 协议与 CI 阻断面未改。冻结：check-d6-sync.mjs 的 v3 指纹/测试路径/append-only/merge 范围、D6 历史模式、源码扫描与 stripComments、其他 9 个 Brief 文件与 CI 配置零 diff。两文件分别 node --check 均 EXIT=0，git diff --check 干净；最终暂存 2 文件/+67−34，与批准差异 707478d8 逐字节一致。证据边界：未运行真实 gate/--tier/--shadow/自检/测试/CI/集群；合法与非法输入实际退出码、Windows .cmd 包装 argv、三实例/Redis Cluster/HAProxy/H2/Playwright 均 NOT_RUN，语法检查不证明行为。",
+      "reviewedAt": "2026-12-08T08:04:37+08:00",
+      "reviewer": "施工：K3.1 Pro（worktree std-scripts-d08）；独立复审：DeepSeek APPROVED（返修前 diff，I-1 已由最终树关闭）；独立复核：K3.1 Pro 最终 APPROVED（707478d8，I-1 关闭）；交付门禁：主控逐 hunk 复核 + 逐文件 node --check",
+      "specChanges": [
+        {
+          "change": "gate.mjs 的命令执行改为参数数组（POSIX shell:false；Windows 仅对 .cmd/.bat 与裸 mvn/yarn 做 cmd 包装），并对 --base 做 40/64 位 hex 校验、对 --mvn/MVN 做可执行路径/命令名适用校验；非法输入在启动步骤前退出 3；resolveMvn 探测改为固定命令串 spawnSync('mvn -v', {shell:true}) 以避免 DEP0190。",
+          "reason": "消除 --base/--mvn 经字符串命令拼接的本地注入面，并避免 Node ≥22.12 对 shell:true+args 的弃用模式；非法输入应 fail-closed 而不是拼进 shell。",
+          "impact": "合法 40/64 hex --base、合法 --mvn/MVN 下两级门禁步骤、参数顺序、select-tests fail-open、日志/汇总/退出码 0/1/3 协议与 CI 阻断面不变；Windows/POSIX 探测与 bundled Maven 回退不变；真实 gate/Windows 包装/实际退出码 NOT_RUN。"
+        },
+        {
+          "change": "cluster3-probe.mjs 删除 instanceArgs 的 apiKey 死参数、createSuspendedRun 的 contextPage 死参数以及 CTX 的 cold/proxyConfig/file 只写字段与赋值。",
+          "reason": "这些参数/状态无读取消费者，属死代码与压制未使用变量的写法，删除以减少误导性内部接口。",
+          "impact": "无正常行为变化：用例列表/顺序、断言、证据载荷、三实例启动参数/端口/HAProxy/Redis/H2 入口与 env 注入均未改；真实探针与集群行为 NOT_RUN。"
+        }
+      ],
+      "files": [
+        {
+          "path": "scripts/ci/cluster3-probe.mjs",
+          "status": "checked",
+          "reason": "逐 hunk 复核 7 处删除均为无读取的死参数/只写状态；调用点、默认值、断言与证据载荷未改；node --check EXIT=0。"
+        },
+        {
+          "path": "scripts/ci/gate.mjs",
+          "status": "checked",
+          "reason": "逐 hunk 复核 9 处 argv 化、--base hex、--mvn 适用校验、exit 3 与 resolveMvn 固定命令串；合法门禁流程/参数顺序/阻断面未改；node --check EXIT=0。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "仅使用 Node 内置 child_process/path/fs 与既有工具，未新增依赖或自写替代库。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批为 Node CI 脚本，无 Java 代码或 API 变更。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "非法 --base/--mvn 在启动步骤前抛错并由顶层 catch 退出 3，不吞异常；gate 的步骤日志、汇总与退出码协议未改。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端 UI、文案、交互或 API/JSON 契约。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "cluster3-probe 仅删除无读取的内部参数/状态，三实例端口、Redis/HAProxy/H2 入口与证据未改；真实集群行为 NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8/流式解析或字素处理。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 与 K3 最终均 APPROVED；批准差异 707478d8 逐字节应用；两脚本 node --check 均 EXIT=0；真实 gate/CI/集群/测试 NOT_RUN，语法检查不外推。"
+        }
+      }
     }
   ]
 }

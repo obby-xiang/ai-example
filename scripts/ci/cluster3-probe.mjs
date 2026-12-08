@@ -1517,7 +1517,7 @@ function instanceEnv(apiKey = PLACEHOLDER_KEY) {
   }
 }
 
-function instanceArgs(key, { apiKey = PLACEHOLDER_KEY, extraArgs = [] } = {}) {
+function instanceArgs(key, { extraArgs = [] } = {}) {
   const inst = INSTANCES.find((i) => i.key === key)
   check(inst, `未知实例 ${key}`)
   // h2tcp profile 提供共享库形态的固定口径（graceful shutdown、H2 console 关闭、10 连接池）；
@@ -1541,7 +1541,6 @@ function instanceArgs(key, { apiKey = PLACEHOLDER_KEY, extraArgs = [] } = {}) {
     ...COMMON_JAVA_ARGS,
     ...extraArgs
   ]
-  void apiKey
   return args
 }
 
@@ -2346,10 +2345,10 @@ async function settleParkBoundary(stream, { toolCallId, timeoutMs = PARK_SETTLE_
  */
 async function createSuspendedRun(
   key,
-  { prefix, taskId, messageSuffix = '', contextPage = 'tasks', waitForPark = true, evidenceName = null, identity = null }
+  { prefix, taskId, messageSuffix = '', waitForPark = true, evidenceName = null, identity = null }
 ) {
   const sessionId = await newSession(key, prefix, { identity })
-  const context = { page: contextPage, taskType: 'EXPORT', step: 'EXPORT', taskId }
+  const context = { page: 'tasks', taskType: 'EXPORT', step: 'EXPORT', taskId }
   const message = `start_export 帮我导出 taskId=${taskId}${messageSuffix}`
   const evidence = evidenceName || (waitForPark ? 'A-parked.jsonl' : 'A-park-transition.jsonl')
   const stream = await chatOn(key, { sessionId, message, context }, { identity })
@@ -2678,10 +2677,7 @@ const CASES = [
 ]
 
 const CTX = {
-  cold: null,
-  plainRun: null,
-  file: null,
-  proxyConfig: null
+  plainRun: null
 }
 
 // ── 证据落盘 ───────────────────────────────────────────────────────────────
@@ -2871,7 +2867,6 @@ async function verifyColdState() {
   const taskC = await getTask('c', task.id)
   checkEq(taskB.title, title, 'B 侧读 A 创建的任务标题')
   checkEq(taskC.title, title, 'C 侧读 A 创建的任务标题')
-  CTX.cold = { taskId: task.id, instanceIds: ids, defCounts }
   return { ids, defCounts, taskId: task.id }
 }
 
@@ -2919,7 +2914,6 @@ async function caseColdStart3() {
 function assertProxyConfigHasNoStickiness() {
   check(RUN.haproxyConfig && fs.existsSync(RUN.haproxyConfig), `HAProxy 配置文件不存在：${RUN.haproxyConfig}`)
   const cfg = fs.readFileSync(RUN.haproxyConfig, 'utf8')
-  CTX.proxyConfig = cfg
   check(/^\s*balance\s+roundrobin\s*$/m.test(cfg), '代理未配置 balance roundrobin')
   check(!/^\s*stick-table\s/m.test(cfg), '代理配置出现 stick-table（违反无粘滞）')
   check(!/^\s*cookie\s/m.test(cfg), '代理配置出现 cookie 粘滞')
@@ -3799,7 +3793,6 @@ async function caseSharedFileDownload() {
     await sleep(300)
   }
   check(storedLine, `A 实例日志未出现共享目录的 Stored file 行（sharedFiles=${RUN.sharedFiles}）`)
-  CTX.file = { taskId: task.id, sha256: uploadedSha, bytes: template.body.length }
   saveEvidence('file-download.json', { taskId: task.id, uploadedSha, bytes: template.body.length, results, storedLine })
   caseLog(`taskId=${task.id} sha256=${uploadedSha}；B/C/代理下载一致；共享目录=${RUN.sharedFiles}`)
 }
