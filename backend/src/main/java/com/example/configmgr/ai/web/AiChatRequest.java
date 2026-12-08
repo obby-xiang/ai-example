@@ -26,15 +26,18 @@ import java.util.Map;
  * 可选且部署顺序是"后端先上"。旧前端（不带这两个键）在新后端上照旧工作：两个字段为 null，
  * 解析口径退化成批③ 之前的同一条链（行为等价由 {@code AiChatTargetResolutionTest} 锁）。
  *
- * @param sessionId       页签会话 id（记忆窗口的 CONVERSATION_ID）：必须是正十进制 {@code long}
- *                        字符串，由 {@code AiSessionService#requireValidSessionId} 在入口校验；
- *                        空白、花括号、非数字、0/负数或越界一律 400
- * @param message         用户本轮输入
- * @param context         工作区上下文（可空）：决定本轮披露给模型的工具子集
- * @param modelId         本轮模型名（null/空白 = 用默认解析链）
- * @param params          本轮参数覆盖（null = 全部用全局默认）
- * @param clientRequestId 客户端请求 id（停止闭环 additive 字段；前端发送前生成并持久化，
- *                        后端据此在 run 创建前绑定/识别取消墓碑。null = 旧客户端，行为不变）
+ * @param sessionId             页签会话 id（记忆窗口的 CONVERSATION_ID）：必须是正十进制 {@code long}
+ *                              字符串，由 {@code AiSessionService#requireValidSessionId} 在入口校验；
+ *                              空白、花括号、非数字、0/负数或越界一律 400
+ * @param message               用户本轮输入
+ * @param context               工作区上下文（可空）：决定本轮披露给模型的工具子集
+ * @param modelId               本轮模型名（null/空白 = 用默认解析链）
+ * @param params                本轮参数覆盖（null = 全部用全局默认）
+ * @param clientRequestId       客户端请求 id（停止闭环 additive 字段；前端发送前生成并持久化，
+ *                              后端据此在 run 创建前绑定/识别取消墓碑。null = 旧客户端，行为不变）
+ * @param expectExistingSession 已有会话发送的显式契约：true 时服务端在真实口子创建链路
+ *                              失败关闭（过期 410 SESSION_EXPIRED、purge SESSION_PURGED），
+ *                              不用旧 id 静默重建；null/false = 未提供（首次创建行为不变）
  */
 public record AiChatRequest(@JsonProperty("sessionId") String sessionId,
                             @JsonProperty("message") String message, @JsonProperty("context") Context context,
@@ -42,7 +45,8 @@ public record AiChatRequest(@JsonProperty("sessionId") String sessionId,
                             @JsonProperty("providerId") @JsonFormat(shape = JsonFormat.Shape.STRING) Long providerId,
                             @JsonProperty("params") Params params,
                             @JsonProperty("clientRequestId") String clientRequestId,
-                            @JsonProperty("displayText") String displayText) {
+                            @JsonProperty("displayText") String displayText,
+                            @JsonProperty("expectExistingSession") Boolean expectExistingSession) {
 
     @Override
     public String toString() {

@@ -69,10 +69,10 @@ class AiChatRequestCompatTest {
 	void canonicalConstructorIsTheOnlyPublicConstructionContract() {
 		var publicConstructors = java.util.Arrays.stream(AiChatRequest.class.getConstructors()).toList();
 
-		assertThat(publicConstructors).as("写构造器只保留 8 组件 canonical 一个").hasSize(1);
+		assertThat(publicConstructors).as("写构造器只保留 9 组件 canonical 一个").hasSize(1);
 		assertThat(publicConstructors.getFirst().getParameterTypes()).containsExactly(
 				String.class, String.class, AiChatRequest.Context.class, String.class, Long.class,
-				AiChatRequest.Params.class, String.class, String.class);
+				AiChatRequest.Params.class, String.class, String.class, Boolean.class);
 	}
 
 	@Test

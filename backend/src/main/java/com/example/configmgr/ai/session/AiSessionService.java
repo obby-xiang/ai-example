@@ -8,6 +8,7 @@ import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ErrorCodes;
+import com.example.configmgr.common.SessionPurgedException;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
@@ -275,6 +276,91 @@ public class AiSessionService {
         } catch (RuntimeException ex) {
             throw new AiStateUnavailableException("Failed to read session anchor", ex);
         }
+    }
+
+    /**
+     * 只读会话状态投影（{@code GET /api/ai/session/{sessionId}/status} 的唯一实现点）。
+     *
+     * <p>
+     * 语义边界：<b>不</b>调用 ensure/register/refreshUserActivity/touchActiveRun，不写任何键、不续 TTL；
+     * 只读 purge guard（guard/pending）与当前身份下的会话口子。
+     *
+     * @throws AiStateUnavailableException Redis 读失败（状态未知，调用方不得按 EXPIRED 处理）
+     */
+    public SessionState status(String sessionId) {
+        requireValidSessionId(sessionId);
+        TenantUser identity = RequestContextUtils.require();
+        try {
+            if (isPurgeGuarded(sessionId, identity)) {
+                return SessionState.PURGED;
+            }
+            return Boolean.TRUE.equals(this.redis.hasKey(keyFor(sessionId, identity)))
+                    ? SessionState.ALIVE : SessionState.EXPIRED;
+        } catch (RuntimeException ex) {
+            throw new AiStateUnavailableException("Failed to read session status", ex);
+        }
+    }
+
+    /**
+     * 已有会话的续期口令：<b>不创建</b>、只确认并续期已存在的口子。
+     *
+     * <p>
+     * 与 {@link #ensure(String)} 的区别：口子不存在时返回 {@code false} 且不写任何键
+     * （不复活已过期会话）；存在时按既有口径续期，续期后再确认 purge guard 与口子仍在
+     * （缩短窗口并失败关闭，不是原子消除）。
+     *
+     * @return true = 口子存在、续期后仍在且未 purge；false = 口子不存在（不得重建）
+     * @throws SessionPurgedException      续期期间开始 purge
+     * @throws AiStateUnavailableException Redis 读/续期失败
+     */
+    public boolean ensureExisting(String sessionId) {
+        requireValidSessionId(sessionId);
+        TenantUser identity = RequestContextUtils.require();
+        boolean exists;
+        try {
+            exists = Boolean.TRUE.equals(this.redis.hasKey(keyFor(sessionId, identity)));
+        } catch (RuntimeException ex) {
+            throw new AiStateUnavailableException("Failed to read session anchor", ex);
+        }
+        if (!exists) {
+            return false;
+        }
+        try {
+            refreshUserActivity(sessionId, identity);
+        } catch (RuntimeException ex) {
+            throw new AiStateUnavailableException("Failed to renew session anchor", ex);
+        }
+        // 续期期间口子可能已消失或被 purge：返回前再确认一次，失败关闭（缩短窗口，非原子消除）。
+        boolean purged;
+        try {
+            purged = isPurgeGuarded(sessionId, identity);
+        } catch (RuntimeException ex) {
+            throw new AiStateUnavailableException("Failed to re-read purge guard", ex);
+        }
+        if (purged) {
+            throw new SessionPurgedException(sessionId);
+        }
+        boolean stillExists;
+        try {
+            stillExists = Boolean.TRUE.equals(this.redis.hasKey(keyFor(sessionId, identity)));
+        } catch (RuntimeException ex) {
+            throw new AiStateUnavailableException("Failed to re-read session anchor", ex);
+        }
+        return stillExists;
+    }
+
+    /**
+     * 会话状态的三个可观测值。Redis/服务异常不在此列：异常必须上抛为
+     * {@link AiStateUnavailableException}（503/UNKNOWN），不得冒充 {@link #EXPIRED}。
+     */
+    public enum SessionState {
+
+        ALIVE,
+
+        EXPIRED,
+
+        PURGED
+
     }
 
     private void refreshUserActivity(String sessionId, TenantUser identity) {

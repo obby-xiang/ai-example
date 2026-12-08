@@ -37187,6 +37187,67 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审批准，单it RED/GREEN与构建真实，10测试违规及真实环境NOT_RUN明确。"}
       }
+    },
+    {
+      "fingerprint": "sha256:017a958c8446b3fed002b7516805373d9d75e5b41805e36df0d39c7feab9b3af",
+      "status": "reviewed",
+      "reason": "会话过期后端：新增只读状态端点、续聊存在性契约和真实ensure失败关闭，区分EXPIRED/PURGED并补HTTP/SSE映射；首次创建保持ensure，预期终态info无堆栈而未知异常error；AiChatRequest仅9参canonical，79处旧调用补第9参null。DeepSeek独立复审与K3.1 Pro终审APPROVED_FOR_MERGE。44文件879+/87-，其中35测试文件；378主源/821测试源真实编译通过，关键单点及定向mutation证据齐，临时mutation无残留。早期先实现后补测试NON-COMPLIANT保留，不伪称完整TDD；真实Redis/Cluster/多实例/服务/HTTP/SSE E2E NOT_RUN。主仓合并后执行后端IDEA Reformat与最终编译。",
+      "reviewedAt": "2026-12-08T20:20:04+08:00",
+      "reviewer": "施工：DeepSeek agent-297；独立复审：DeepSeek agent-294；K3.1 Pro agent-1638终审APPROVED_FOR_MERGE；主控交付核对",
+      "specChanges": [
+        {"change":"新增GET /api/ai/session/{id}/status只读返回ALIVE/EXPIRED/PURGED。","reason":"前端发送前需要识别已过期会话且不得续期。","impact":"非法id 400，Redis读取异常503；状态查询不ensure、不refresh。"},
+        {"change":"ChatRequest新增第9组件expectExistingSession且仅保留canonical构造器。","reason":"续聊必须失败关闭，首轮仍创建，不保留旧协议兼容。","impact":"续聊缺失不静默复活；79处测试调用仅末尾补null。"},
+        {"change":"过期与purge在预检和真实ensure竞态中分别映射SESSION_EXPIRED/SESSION_PURGED。","reason":"避免旧会话复活并保持前端恢复语义准确。","impact":"均在占门、建run和记忆写入前收口；Redis异常为503，窗口仅缩短非原子。"},
+        {"change":"预期SessionExpired/Purged日志改info无堆栈，未知异常仍error。","reason":"预期业务结局不应制造误导性ERROR。","impact":"SSE帧和失败终态写入不变；Purged/未知日志直接测试与UNCAUGHT trace语义保留为Minor边界。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java","status":"checked","reason":"真实ensure点按expectExisting分流，purge异常原样传播且首次创建不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/session/AiSessionService.java","status":"checked","reason":"只读状态投影与ensureExisting二次guard/key检查，Redis异常失败关闭。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/AiChatRequest.java","status":"checked","reason":"仅9组件canonical，expectExistingSession Javadoc完整。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/AiController.java","status":"checked","reason":"预检410/503、SSE错误码分流及预期终态日志级别。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/AiSessionController.java","status":"checked","reason":"状态端点200/400/503，不新增续期或存储。"},
+        {"path":"backend/src/main/java/com/example/configmgr/common/ErrorCodes.java","status":"checked","reason":"新增SESSION_EXPIRED错误码，复用既有SESSION_PURGED。"},
+        {"path":"backend/src/main/java/com/example/configmgr/common/SessionExpiredException.java","status":"checked","reason":"过期专用异常，无旧逻辑兼容。"},
+        {"path":"backend/src/main/java/com/example/configmgr/common/SessionPurgedException.java","status":"checked","reason":"purge专用异常，避免真实竞态误报EXPIRED。"},
+        {"path":"docs/superpowers/plans/2026-12-08-ai-session-expiry-backend.md","status":"checked","reason":"只读状态、失败关闭、单点和真实环境边界与实现一致。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有Redis、续期、purge、异常和SSE出口，无新增依赖。"},
+        "java-api-style": {"status":"checked","reason":"record第9组件、Spring异常结构与块注释符合规范；主仓合并后后端IDEA格式化。"},
+        "logging-exception-safety": {"status":"checked","reason":"状态与ensure异常不伪装，预期终态info，未知异常保留error和堆栈。"},
+        "toc-interaction": {"status":"checked","reason":"过期续聊失败关闭，不静默重建；真实前端联调NOT_RUN。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"身份隔离、只读状态、二次guard/key和purge分流；非原子及pending-only TTL边界已登记。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式文本解析，仅复用既有SSE错误帧。"},
+        "verification-review": {"status":"checked","reason":"DeepSeek与K3终审批准，单点、定向mutation和378/821编译真实；NON-COMPLIANT及NOT_RUN完整保留。"}
+      }
+    },
+    {
+      "fingerprint": "sha256:4b77b5b39fa53f1b8e596b163ab96b95064e3a8f275e2e5f0dc1b68b980d6a50",
+      "status": "reviewed",
+      "reason": "主仓合并会话过期后端：ledger冲突仅保留双方既有追加记录并接入本批记录；8个后端生产文件执行IDEA Reformat，6个文件产生catch/Javadoc对齐及Tab转空格，无功能逻辑变化，另2个文件已符合格式。格式化后逐段核对，主线mvn -DskipTests test-compile通过；既有DeepSeek/K3批准、单点与真实环境NOT_RUN边界不变。",
+      "reviewedAt": "2026-12-08T20:25:22+08:00",
+      "reviewer": "主控合并与格式化后逐hunk核对；DeepSeek agent-294及K3.1 Pro agent-1638已批准功能变更",
+      "specChanges": [],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java","status":"checked","reason":"IDEA无格式差异，合入后真实ensure分流行不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/session/AiSessionService.java","status":"checked","reason":"仅catch位置和Javadoc空格对齐，状态与ensureExisting逻辑不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/AiChatRequest.java","status":"checked","reason":"仅@param对齐，9组件canonical不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/AiController.java","status":"checked","reason":"仅catch/else格式对齐，HTTP/SSE与日志分支不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/AiSessionController.java","status":"checked","reason":"Tab转空格及缩进对齐，状态端点逻辑不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/common/ErrorCodes.java","status":"checked","reason":"IDEA无格式差异，错误码集合不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/common/SessionExpiredException.java","status":"checked","reason":"Tab转空格，异常构造逻辑不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/common/SessionPurgedException.java","status":"checked","reason":"Tab转空格，异常构造逻辑不变。"},
+        {"path":"docs/superpowers/plans/2026-12-08-ai-session-expiry-backend.md","status":"checked","reason":"合入计划使用仓内相对规格路径，无本机绝对路径。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"合并与格式化未改依赖或工具调用。"},
+        "java-api-style": {"status":"checked","reason":"8个生产Java文件经主仓IDEA Reformat，空格缩进与catch/Javadoc对齐符合规范。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"格式化未改日志级别、异常类型或出口。"},
+        "toc-interaction": {"status":"not-affected","reason":"合并未新增提示或交互变化，仍沿用已批准会话过期口径。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"仅ledger冲突与格式变化，状态键、竞态和SSE协议保持已审实现。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"冲突解决后JSON有效、staged diff check通过，最终主线test-compile真实成功，测试未批量执行。"}
+      }
     }
   ]
 }

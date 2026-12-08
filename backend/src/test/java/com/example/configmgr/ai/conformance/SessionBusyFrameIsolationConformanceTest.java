@@ -225,7 +225,7 @@ class SessionBusyFrameIsolationConformanceTest {
 		CountDownLatch releaseFirstTurn = new CountDownLatch(1);
 		scriptTurns(firstTurnStarted, releaseFirstTurn);
 
-		ResponseEntity<?> first = this.controller.chat(new AiChatRequest(SESSION_ID, "第一轮", null, null, null, null, null, null));
+		ResponseEntity<?> first = this.controller.chat(new AiChatRequest(SESSION_ID, "第一轮", null, null, null, null, null, null, null));
 		assertThat(first.getStatusCode()).isEqualTo(HttpStatus.OK);
 		assertThat(firstTurnStarted.await(5, TimeUnit.SECONDS)).as("第一轮已开跑（start 帧已出）").isTrue();
 		FrameWire running = awaitWire(1);
@@ -233,7 +233,7 @@ class SessionBusyFrameIsolationConformanceTest {
 		assertThat(running.types()).containsExactly("start");
 
 		// 同一 sessionId 的第二轮：必须被拒，runId 足以让前端经既有 events 客户端重挂
-		ResponseEntity<?> second = this.controller.chat(new AiChatRequest(SESSION_ID, "第二轮", null, null, null, null, null, null));
+		ResponseEntity<?> second = this.controller.chat(new AiChatRequest(SESSION_ID, "第二轮", null, null, null, null, null, null, null));
 		assertThat(second.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
 		assertThat(second.getBody()).isInstanceOf(Map.class);
 		Map<String, Object> busy = bodyOf(second);
@@ -266,14 +266,14 @@ class SessionBusyFrameIsolationConformanceTest {
 		CountDownLatch noWait = new CountDownLatch(0);
 		scriptTurns(noWait, noWait);
 
-		assertThat(this.controller.chat(new AiChatRequest(SESSION_ID, "第一轮", null, null, null, null, null, null)).getStatusCode())
+		assertThat(this.controller.chat(new AiChatRequest(SESSION_ID, "第一轮", null, null, null, null, null, null, null)).getStatusCode())
 				.isEqualTo(HttpStatus.OK);
 		FrameWire firstWire = awaitWire(1);
 		firstWire.awaitType("done", 5000L);
 		String firstRunId = this.lastStartedRunId;
 		awaitSessionRelease();
 
-		assertThat(this.controller.chat(new AiChatRequest(SESSION_ID, "第二轮", null, null, null, null, null, null)).getStatusCode())
+		assertThat(this.controller.chat(new AiChatRequest(SESSION_ID, "第二轮", null, null, null, null, null, null, null)).getStatusCode())
 				.isEqualTo(HttpStatus.OK);
 		FrameWire secondWire = theWireOfANewRun(firstRunId);
 		secondWire.awaitType("done", 5000L);

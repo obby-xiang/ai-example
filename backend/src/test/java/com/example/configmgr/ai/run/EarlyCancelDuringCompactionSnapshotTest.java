@@ -152,7 +152,7 @@ class EarlyCancelDuringCompactionSnapshotTest {
 			SseChatEmitter out = this.registry.of(RUN_ID);
 			FrameWire wire = FrameWire.attachTo(out);
 
-			this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null), out);
+			this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null, null), out);
 
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		assertThat(snapshot).as("取消也必须有持久面：runId 的权威状态不能只是'不存在'").isNotNull();
@@ -185,7 +185,7 @@ class EarlyCancelDuringCompactionSnapshotTest {
 	void reattachAfterAnEarlyCancelReplaysTheSingleCancellationTerminal() {
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
 			SseChatEmitter out = this.registry.of(RUN_ID);
-			this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null), out);
+			this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null, null), out);
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.CANCELLED);
 
 		// 另一条连接（同一份外置状态）：这就是 GET /api/ai/events/{runId} 的回放路径

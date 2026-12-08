@@ -60,6 +60,8 @@ import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.TruncationContract;
 import com.example.configmgr.common.ApiResponse;
 import com.example.configmgr.common.AiStateUnavailableException;
+import com.example.configmgr.common.SessionExpiredException;
+import com.example.configmgr.common.SessionPurgedException;
 import com.example.configmgr.common.ErrorBodyFactory;
 import com.example.configmgr.job.service.JobWatchdog;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -387,6 +389,10 @@ public class AiController {
         if (rejection != null) {
             return rejection;
         }
+        rejection = sessionExpiredRejection(effective);
+        if (rejection != null) {
+            return rejection;
+        }
         String runId = UUID.randomUUID().toString();
         SessionGate.Busy busy = acquireSessionGate(effective.sessionId(), runId);
         if (busy != null) {
@@ -489,7 +495,8 @@ public class AiController {
             this.securityEvents.contextDowngraded(gated.downgraded());
         }
         return new AiChatRequest(request.sessionId(), modelText, effectiveContext, request.modelId(),
-                request.providerId(), request.params(), clientRequestId, request.message());
+                request.providerId(), request.params(), clientRequestId, request.message(),
+                request.expectExistingSession());
     }
 
     private ResponseEntity<?> validateEffectiveChatRequest(AiChatRequest effective) {
@@ -507,6 +514,47 @@ public class AiController {
             return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.INVALID_PARAM, paramsRejection));
         }
         return null;
+    }
+
+    /**
+     * 已有会话发送的失败关闭：{@code expectExistingSession=true} 且口子已自然过期 ⇒ 410
+     * {@code SESSION_EXPIRED}；已被 purge ⇒ 410 {@code SESSION_PURGED}（均发生在占会话门/建 run 之前）；
+     * 状态读失败 ⇒ 503，不冒充过期或销毁。
+     */
+    private ResponseEntity<?> sessionExpiredRejection(AiChatRequest request) {
+        if (!Boolean.TRUE.equals(request.expectExistingSession()) || this.aiSessionService == null) {
+            return null;
+        }
+        AiSessionService.SessionState state;
+        try {
+            state = this.aiSessionService.status(request.sessionId());
+        } catch (AiStateUnavailableException ex) {
+            deny(HttpStatus.SERVICE_UNAVAILABLE, RedisAvailability.code(), request.sessionId(), null,
+                    "reason", "session_status_unreadable");
+            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
+        }
+        if (state == AiSessionService.SessionState.EXPIRED) {
+            deny(HttpStatus.GONE, ErrorCodes.SESSION_EXPIRED, request.sessionId(), null, "action", "NEW_SESSION");
+            return json(HttpStatus.GONE, sessionExpired(request.sessionId()));
+        }
+        if (state == AiSessionService.SessionState.PURGED) {
+            deny(HttpStatus.GONE, ErrorCodes.SESSION_PURGED, request.sessionId(), null, "action", "NEW_SESSION");
+            return json(HttpStatus.GONE, sessionPurged(request.sessionId()));
+        }
+        return null;
+    }
+
+    /**
+     * 410：已有会话自然过期（不是销毁）。不静默改 id，提示新建对话。
+     */
+    private Map<String, Object> sessionExpired(String sessionId) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("code", ErrorCodes.SESSION_EXPIRED);
+        body.put("message", localize(ErrorCodes.SESSION_EXPIRED,
+                "本次对话已过期，不能继续以同一 sessionId 发送；请新建对话后重试"));
+        body.put("sessionId", sessionId);
+        body.put("action", "NEW_SESSION");
+        return body;
     }
 
     /**
@@ -652,19 +700,28 @@ public class AiController {
      */
     private void handleOutsideTurnException(ResilientChatService service, SseChatEmitter out, String sessionId,
                                             String runId, Exception ex) {
-        if (LogSampling.canAcquire("outside-turn-exception")) {
+        String errorCode = ex instanceof SessionPurgedException ? ErrorCodes.SESSION_PURGED
+                : ex instanceof SessionExpiredException ? ErrorCodes.SESSION_EXPIRED
+                : ex instanceof AiStateUnavailableException ? ErrorCodes.AI_REDIS_UNAVAILABLE : ErrorCodes.AI_RUN_FAILED;
+        if (ex instanceof SessionExpiredException || ex instanceof SessionPurgedException) {
+            log.info("session terminal state before model call sessionId={} runId={} code={}", sessionId, runId,
+                    errorCode);
+        } else if (LogSampling.canAcquire("outside-turn-exception")) {
             log.error("uncaught exception in AI turn sessionId={} runId={}", sessionId, runId, ex);
         }
         AiTrace.eventOn(runId, sessionId, "turn_exception", "code", "UNCAUGHT",
                 "type", ex.getClass().getSimpleName(), "msg", "Uncaught exception in AI turn");
-        String errorCode = ex instanceof AiStateUnavailableException ? ErrorCodes.AI_REDIS_UNAVAILABLE : ErrorCodes.AI_RUN_FAILED;
+        String fallbackMessage = ErrorCodes.SESSION_EXPIRED.equals(errorCode)
+                ? "本次对话已过期，请新建对话后重试"
+                : ErrorCodes.SESSION_PURGED.equals(errorCode)
+                ? "该会话已被销毁，请新建对话后重试" : "AI 服务暂时不可用，请稍后重试。";
         writeOutsideTurnFailure(runId, errorCode, () -> {
             service.clearTerminalRunState(runId);
             if (Boolean.TRUE.equals(out.terminalFrameArchivedSinceDriveStart())) {
                 log.info("failure terminal frame already archived for this drive; skipping outside-turn error runId={}", runId);
                 return;
             }
-            out.error(errorCode, localize(errorCode, "AI 服务暂时不可用，请稍后重试。"));
+            out.error(errorCode, localize(errorCode, fallbackMessage));
         });
     }
 

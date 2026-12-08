@@ -73,7 +73,7 @@ class AiControllerRingOutExitTest {
 			.chat(anyString(), any(AiChatRequest.class), eq(this.out));
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 
-		var response = this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null));
+		var response = this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null, null));
 
 		assertThat(response.getStatusCode()).as("异步提交：HTTP 仍是 200，失败由 SSE 表达")
 			.isEqualTo(HttpStatus.OK);
@@ -88,7 +88,7 @@ class AiControllerRingOutExitTest {
 			.chat(anyString(), any(AiChatRequest.class), eq(this.out));
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 
-		var response = this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null));
+		var response = this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null, null));
 
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
 		verify(this.out, timeout(5000)).error(eq(ErrorCodes.AI_REDIS_UNAVAILABLE), anyString());
@@ -102,7 +102,7 @@ class AiControllerRingOutExitTest {
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.out.terminalFrameArchivedSinceDriveStart()).thenReturn(Boolean.TRUE);
 
-		this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null));
+		this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null, null));
 
 		// 先等到"判据被问过"，再断言没有补第二条终帧
 		verify(this.out, timeout(5000)).terminalFrameArchivedSinceDriveStart();

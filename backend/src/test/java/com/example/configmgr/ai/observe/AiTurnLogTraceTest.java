@@ -374,7 +374,7 @@ class AiTurnLogTraceTest {
 
 	/** 跑一轮（首轮入口 {@code chat()}：{@code ChatClient} 链 → 上游流由 {@link #upstream} 提供）。 */
 	private void runTurn() {
-		this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, USER_TEXT, null, null, null, null, null, null), this.registry.of(RUN_ID));
+		this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, USER_TEXT, null, null, null, null, null, null, null), this.registry.of(RUN_ID));
 	}
 
 	/** 续跑入口（{@code runtime.chatModel().stream(...)} 直连，不经 ChatClient）。 */

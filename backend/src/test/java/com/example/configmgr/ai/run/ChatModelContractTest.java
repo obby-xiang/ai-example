@@ -139,7 +139,7 @@ class ChatModelContractTest {
 				terminal()));
 
 		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "deepseek-flash",
-				null, new AiChatRequest.Params(0.1d, 0.2d, 512), null, null));
+				null, new AiChatRequest.Params(0.1d, 0.2d, 512), null, null, null));
 
 		assertThat(FrameContract.oneOfType(frames, "done")).containsEntry("paramsLocked", true);
 	}
@@ -156,7 +156,7 @@ class ChatModelContractTest {
 				terminal()));
 
 		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "deepseek-flash",
-				null, new AiChatRequest.Params(0.1d, 0.2d, 512), null, null));
+				null, new AiChatRequest.Params(0.1d, 0.2d, 512), null, null, null));
 
 		assertThat(FrameContract.oneOfType(frames, "done")).doesNotContainKey("paramsLocked");
 	}
@@ -177,7 +177,7 @@ class ChatModelContractTest {
 		when(this.streamSpec.chatResponse()).thenAnswer(invocation -> reactor.core.publisher.Flux.just(chunk("纯问答"),
 				terminal()));
 
-		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "plain-model", null, null, null, null));
+		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "plain-model", null, null, null, null, null));
 
 		// 断言的是"交给模型的工具面"而不是内部读取：导出收尾的披露探测（disclosedStartExport）
 		// 会读一次 registry 的披露面，那不是把工具交给模型。
@@ -198,7 +198,7 @@ class ChatModelContractTest {
 		when(this.streamSpec.chatResponse()).thenAnswer(invocation -> reactor.core.publisher.Flux.just(
 				chunkWithModel("好了", "deepseek-pro-0715"), terminalWithModel("deepseek-pro-0715")));
 
-		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "deepseek-pro", null, null, null, null));
+		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "deepseek-pro", null, null, null, null, null));
 
 		assertThat(FrameContract.oneOfType(frames, "done")).containsEntry("model", "deepseek-pro-0715");
 	}
@@ -212,7 +212,7 @@ class ChatModelContractTest {
 		when(this.streamSpec.chatResponse()).thenAnswer(invocation -> reactor.core.publisher.Flux.just(chunk("好了"),
 				terminal()));
 
-		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "deepseek-pro", null, null, null, null));
+		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "deepseek-pro", null, null, null, null, null));
 
 		assertThat(FrameContract.oneOfType(frames, "done")).as("上游不回显时必须以本轮解析值兜底").containsEntry("model",
 				"deepseek-pro");
