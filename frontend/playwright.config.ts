@@ -7,7 +7,7 @@ import { defineConfig, devices } from '@playwright/test'
  * - 只跑 Chromium，不做浏览器兼容矩阵；
  * - trace / screenshot 仅失败时保留，全部产物落 frontend/test-results（.gitignore 已排除）；
  * - 自起三件套（桩上游 + 独立后端 + 前端 dev server）由 globalSetup 负责，端口全部可参数化，
- *   默认 18399 / 18330 / 18401，**绝不占用常开的 8081 / 5202**；
+ *   默认 18399 / 18330 / 18401，不占用后端 8081、Vite 默认前端 5200 或本机真实回归脚本显式指定的 5202；
  * - 真模型模式由 E2E_MODE=real + AI_API_KEY/AI_BASE_URL/AI_MODEL 注入，用例按 @real 标记筛选。
  * - 本配置只收**主栈可跑切片**（00–10、11a/11b、17-unlock）；域专用 spec 由各自 config 承载
  *   （L-107：主 config 曾跨域收集 13 系 / 14 系 / 15 / 16-kqc 系 / 17b，CI 的 `--grep @stub` 会在缺域环境时必红）。
