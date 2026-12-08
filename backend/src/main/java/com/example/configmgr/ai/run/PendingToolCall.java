@@ -8,6 +8,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
+import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 
@@ -355,13 +356,13 @@ public class PendingToolCall {
     }
 
     public Map<String, Object> getPreflight() {
-        return this.preflight == null || this.preflight.isEmpty() ? Map.of()
+        return MapUtils.isEmpty(this.preflight) ? Map.of()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(this.preflight));
     }
 
     public void setPreflight(Map<String, Object> preflight) {
         this.preflightPresent = preflight != null;
-        this.preflight = preflight == null || preflight.isEmpty() ? Map.of()
+        this.preflight = MapUtils.isEmpty(preflight) ? Map.of()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(preflight));
     }
 

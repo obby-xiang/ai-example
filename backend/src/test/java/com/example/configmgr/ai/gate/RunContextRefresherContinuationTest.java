@@ -29,6 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -165,6 +166,27 @@ class RunContextRefresherContinuationTest {
         verify(this.draftStore).write(org.mockito.ArgumentMatchers.eq("session-1"),
                 org.mockito.ArgumentMatchers.eq(RUN_ID), captor.capture());
         assertThat(captor.getValue()).extracting(ExportJobInput.Item::defCode).containsExactly("ROLE");
+    }
+
+    @Test
+    void taskSwitchClearsScopedStateOnlyWhenTheAuthoritativeTaskIdChanges() {
+        stubTask("ORDER");
+        String settled = "{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"defCodes\":[\"ORDER\"],\"conditions\":{}}";
+
+        this.refresher.next(RUN_ID, contextWithTaskId(null), settled(settled));
+        verify(this.draftStore).delete("session-1", RUN_ID);
+
+        clearInvocations(this.draftStore);
+        this.refresher.next(RUN_ID, contextWithTaskId(TASK_ID), settled(settled));
+        verify(this.draftStore, never()).delete(anyString(), anyString());
+
+        clearInvocations(this.draftStore);
+        this.refresher.next(RUN_ID, contextWithTaskId(6L), settled(settled));
+        verify(this.draftStore).delete("session-1", RUN_ID);
+    }
+
+    private static AiContext contextWithTaskId(Long taskId) {
+        return AiContext.of("export", "EXPORT", "SELECT_DEFS", taskId, "ACTIVE", Map.of());
     }
 
     private AiContext next(String defCodes, String conditions) {

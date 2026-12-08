@@ -439,7 +439,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      */
     @Autowired(required = false)
     public void setResultViewProviders(List<ToolResultViewProvider> providers) {
-        this.resultViewProviders = providers == null ? List.of() : List.copyOf(providers);
+        this.resultViewProviders = List.copyOf(CollectionUtils.emptyIfNull(providers));
     }
 
     /**
@@ -483,7 +483,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         this.beacon = beacon;
         this.cancellations = cancellations;
         this.limiter = limiter;
-        this.frontendGuards = frontendGuards == null ? List.of() : List.copyOf(frontendGuards);
+        this.frontendGuards = List.copyOf(CollectionUtils.emptyIfNull(frontendGuards));
         this.preflight = preflight;
         this.resourceLocks = resourceLocks;
         this.targetResolver = targetResolver;
@@ -3608,10 +3608,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             fresh.setCreatedTaskId(createdTaskIdOf(((ToolCallingChatOptions) prompt.getOptions()).getToolContext()
                     .get(PendingToolCall.CREATED_TASK_ID)));
         }
-        Long createdJobId = jobScope.takeCreatedJobId();
-        if (createdJobId == null) {
-            createdJobId = pending.getCreatedJobId();
-        }
+        Long createdJobId = ObjectUtils.getIfNull(jobScope.takeCreatedJobId(), pending.getCreatedJobId());
         if (createdJobId != null) {
             fresh.setCreatedJobId(createdJobId);
         }
@@ -4552,7 +4549,7 @@ public class SpToolCallingManager implements ToolCallingManager {
 
     private record SettledBatchRead(boolean isComplete, List<PendingToolCall> entries) {
         private SettledBatchRead {
-            entries = entries == null ? List.of() : List.copyOf(entries);
+            entries = List.copyOf(CollectionUtils.emptyIfNull(entries));
         }
 
         private static SettledBatchRead incomplete() {

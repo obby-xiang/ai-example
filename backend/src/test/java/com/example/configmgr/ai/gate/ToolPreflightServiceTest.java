@@ -63,6 +63,38 @@ class ToolPreflightServiceTest {
 	// ── 通过路径 ────────────────────────────────────────────────────────────
 
 	@Test
+	void continuationTaskBindingKeepsNullAndMismatchedContextFailures() {
+		Task task = new Task();
+		task.setId(5L);
+		task.setType(Task.TaskType.EXPORT);
+		task.setStatus(Task.TaskStatus.ACTIVE);
+		task.setTitle("导出任务");
+		task.setCurrentStep("SELECT_DEFS");
+		when(this.jobService.findTask(5L)).thenReturn(Optional.of(task));
+		String args = "{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"defCodes\":[\"CURRENCY\"]}";
+
+		assertThat(continuationCheck(this.service.inspect("create_task", args, null)).pass())
+				.as("context null ⇒ 不视为当前任务").isFalse();
+		assertThat(continuationCheck(this.service.inspect("create_task", args,
+				AiContext.of("export", "EXPORT", "SELECT_DEFS", null, null, Map.of()))).pass())
+				.as("context.taskId null ⇒ 不视为当前任务").isFalse();
+		assertThat(continuationCheck(this.service.inspect("create_task", args,
+				AiContext.of("export", "EXPORT", "SELECT_DEFS", 6L, null, Map.of()))).pass())
+				.as("不同任务 ⇒ 不视为当前任务").isFalse();
+		assertThat(continuationCheck(this.service.inspect("create_task", args,
+				AiContext.of("export", "EXPORT", "SELECT_DEFS", 5L, null, Map.of()))).pass())
+				.as("同一任务 ⇒ 通过绑定检查").isTrue();
+	}
+
+	private static ToolPreflightService.PreflightReport.Check continuationCheck(
+			ToolPreflightService.PreflightReport report) {
+		return report.checks().stream()
+				.filter(check -> ToolPreflightService.CheckCode.CREATE_CONTINUATION.code().equals(check.code()))
+				.findFirst()
+				.orElseThrow();
+	}
+
+	@Test
 	void publishPassesWithAllChecksImpactAndFingerprint() {
 		stubTask(task(Task.TaskType.IMPORT, Task.TaskStatus.ACTIVE));
 		when(this.stagingRowRepository.countByTaskIdAndDefCode(5L, "ORDER")).thenReturn(5_000L);

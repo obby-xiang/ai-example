@@ -17,6 +17,23 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ToolExecutionEnvelopeIdentityTest {
 
 	@Test
+	void isRestorableByTreatsNullInstanceIdAsNotRestorableAndSameInstanceAsRestorable() {
+		RunSnapshot snapshot = new RunSnapshot();
+		snapshot.setRunId("run-envelope-restore");
+		snapshot.setSessionId("s-envelope-restore");
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		snapshot.setCreatedBy("instance-a");
+		snapshot.setCreatedAtMs(1L);
+		ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromSnapshot(snapshot, 1L);
+
+		assertThat(envelope.isRestorableBy("run-envelope-restore", "instance-a")).isTrue();
+		assertThat(envelope.isRestorableBy("run-envelope-restore", null)).as("instanceId null ⇒ 不可恢复").isFalse();
+		assertThat(envelope.isRestorableBy("other-run", "instance-a")).as("runId 不同 ⇒ 不可恢复").isFalse();
+		assertThat(envelope.isRestorableBy("run-envelope-restore", "instance-b")).as("非本实例创建 ⇒ 不可恢复").isFalse();
+	}
+
+	@Test
 	void snapshotAndMapRoundTripPreserveTenantIdentity() {
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId("run-envelope-identity");

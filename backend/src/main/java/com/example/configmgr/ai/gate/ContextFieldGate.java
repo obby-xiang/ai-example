@@ -75,7 +75,7 @@ public class ContextFieldGate {
         String page = page(raw.page(), reasons);
         String taskType = taskType(raw.taskType(), reasons);
         String step = step(raw.step(), reasons);
-        Long taskId = raw.taskId() == null ? null : raw.taskId();
+        Long taskId = raw.taskId();
         if (taskId != null && taskId <= 0) {
             taskId = null;
             reasons.add("taskId");

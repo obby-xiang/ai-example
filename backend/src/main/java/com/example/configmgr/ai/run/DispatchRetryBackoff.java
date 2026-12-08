@@ -1,5 +1,7 @@
 package com.example.configmgr.ai.run;
 
+import org.springframework.lang.NonNull;
+
 import java.time.Duration;
 
 /**
@@ -27,7 +29,7 @@ public final class DispatchRetryBackoff {
      * @param base    首次重试间隔（非 null；0/负值按 1ms 下限）
      * @param cap     后续档位的上限（非 null；0/负值按 1ms 下限）
      */
-    public static Duration delay(int attempt, Duration base, Duration cap) {
+    public static Duration delay(int attempt, @NonNull Duration base, @NonNull Duration cap) {
         long capMs = Math.max(1L, cap.toMillis());
         long delayMs = Math.max(1L, base.toMillis());
         for (int i = 1; i < attempt && delayMs < capMs; i++) {

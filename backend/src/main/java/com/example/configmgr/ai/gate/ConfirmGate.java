@@ -395,7 +395,7 @@ public class ConfirmGate {
         this.properties = properties;
         this.cancellations = cancellations;
         this.beacon = beacon;
-        this.frontendGuards = frontendGuards == null ? List.of() : List.copyOf(frontendGuards);
+        this.frontendGuards = List.copyOf(CollectionUtils.emptyIfNull(frontendGuards));
         this.resumeServiceProvider = resumeServiceProvider;
         this.resumeTriggerExecutor = resumeTriggerExecutor;
         this.leaseService = leaseService;
@@ -2107,7 +2107,8 @@ public class ConfirmGate {
     }
 
     private static boolean sameDefinitions(List<ExportJobInput.Item> expected, List<ExportJobInput.Item> actual) {
-        if (expected == null || actual == null || expected.isEmpty() || expected.size() != actual.size()) {
+        if (CollectionUtils.isEmpty(expected) || CollectionUtils.isEmpty(actual)
+                || expected.size() != actual.size()) {
             return false;
         }
         for (int index = 0; index < expected.size(); index++) {

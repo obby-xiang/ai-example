@@ -85,6 +85,19 @@ class ContextFieldGateTest {
 	}
 
 	@Test
+	void nullTaskIdStaysAbsentWithoutReasonAndZeroIsStillRecorded() {
+		ContextFieldGate.Result absent = gate.sanitize(new AiChatRequest.Context("tasks", null, null, null, null));
+
+		assertThat(absent.context().taskId()).isNull();
+		assertThat(absent.reasons()).doesNotContain("taskId");
+
+		ContextFieldGate.Result zero = gate.sanitize(new AiChatRequest.Context("tasks", null, null, 0L, null));
+
+		assertThat(zero.context().taskId()).isNull();
+		assertThat(zero.reasons()).contains("taskId");
+	}
+
+	@Test
 	void nonPositiveTaskIdIsTreatedAsAbsent() {
 		ContextFieldGate.Result result = gate.sanitize(new AiChatRequest.Context("tasks", null, null, -3L, null));
 

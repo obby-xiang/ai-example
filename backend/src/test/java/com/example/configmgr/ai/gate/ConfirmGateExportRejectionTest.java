@@ -93,6 +93,47 @@ class ConfirmGateExportRejectionTest {
     }
 
     @Test
+    void definitionComparisonTreatsEmptySizeAndCodeMismatchesAsRejection() throws Exception {
+        this.current = new ExportFilterDraftStore.Draft(List.of(), 4L);
+        when(this.draftStore.read(SESSION_ID, RUN_ID)).thenReturn(this.current);
+        ExportJobInput emptyDraft = new ExportJobInput(TASK_ID, List.of(), 4L,
+                ToolPreflightService.exportFingerprint(TASK_ID, List.of()));
+        assertThatThrownBy(() -> this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "批准", emptyDraft))
+                .as("双方空表 ⇒ 定义不一致")
+                .isInstanceOf(RunContextRefresher.ExportFilterDraftWriteException.class)
+                .hasCauseInstanceOf(IllegalArgumentException.class);
+
+        List<ExportJobInput.Item> currency = List.of(new ExportJobInput.Item("CURRENCY",
+                Map.of("code", "CNY", "name", "旧名称")));
+        this.current = new ExportFilterDraftStore.Draft(currency, 4L);
+        when(this.draftStore.read(SESSION_ID, RUN_ID)).thenReturn(this.current);
+        ExportJobInput twoItems = new ExportJobInput(TASK_ID,
+                List.of(currency.getFirst(), new ExportJobInput.Item("ROLE", Map.of("roleCode", "R"))), 4L,
+                ToolPreflightService.exportFingerprint(TASK_ID, List.of(currency.getFirst(),
+                        new ExportJobInput.Item("ROLE", Map.of("roleCode", "R")))));
+        assertThatThrownBy(() -> this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "批准", twoItems))
+                .as("条数不同 ⇒ 定义不一致")
+                .isInstanceOf(RunContextRefresher.ExportFilterDraftWriteException.class);
+
+        List<ExportJobInput.Item> role = List.of(new ExportJobInput.Item("ROLE", Map.of("roleCode", "R")));
+        ExportJobInput otherCode = new ExportJobInput(TASK_ID, role, 4L,
+                ToolPreflightService.exportFingerprint(TASK_ID, role));
+        assertThatThrownBy(() -> this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "批准", otherCode))
+                .as("同长不同 defCode ⇒ 定义不一致")
+                .isInstanceOf(RunContextRefresher.ExportFilterDraftWriteException.class);
+
+        ExportJobInput same = new ExportJobInput(TASK_ID, currency, 4L,
+                ToolPreflightService.exportFingerprint(TASK_ID, currency));
+        when(this.preflight.inspect(anyString(), anyString(), any(), any())).thenReturn(
+                new ToolPreflightService.PreflightReport(true, Map.of(), List.of(), "valid", null, "", null, "valid"));
+        when(this.draftStore.confirm(anyString(), anyString(), anyString()))
+                .thenReturn(new ExportFilterDraftStore.Draft(currency, 5L));
+        assertThat(this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "批准", same).outcome())
+                .as("同长同 defCode ⇒ 正常进入批准路径")
+                .isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+    }
+
+    @Test
     void rejectionPersistsEditedValuesWithoutConfirmedDraftOrExecution() throws Exception {
         List<ExportJobInput.Item> edited = List.of(new ExportJobInput.Item("CURRENCY",
                 Map.of("code", "EUR", "name", "欧元")));

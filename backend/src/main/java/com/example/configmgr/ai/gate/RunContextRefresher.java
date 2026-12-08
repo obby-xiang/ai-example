@@ -31,6 +31,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -520,7 +521,7 @@ public class RunContextRefresher {
         base.setTaskType(task.getType() == null ? null : task.getType().name());
         base.setStep(task.getCurrentStep());
         base.setTaskStatus(task.getStatus() == null ? null : task.getStatus().name());
-        if (previous == null || !previous.equals(task.getId())) {
+        if (!Objects.equals(previous, task.getId())) {
             clearTaskScopedState(runId, base);
         }
     }
