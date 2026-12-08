@@ -1160,7 +1160,7 @@ public class ResilientChatService {
         if (target == null) {
             throw new ProviderGoneException(runId, providerId, modelId);
         }
-        if (providerId != null && !providerId.equals(target.provider().providerId())) {
+        if (providerId != null && ObjectUtils.notEqual(providerId, target.provider().providerId())) {
             // 防御：精确解析不应返回别家；真出现说明解析实现漂移，宁可失败也不跨家
             throw new ProviderGoneException(runId, providerId, modelId,
                     "Resolved provider=" + target.provider().providerId() + " does not match the snapshot provider");
@@ -1882,7 +1882,7 @@ public class ResilientChatService {
             failLengthTruncated(runId, sessionId, accumulator, attempts, attemptStartedAtMs, beaconBefore, out, turn);
             return true;
         }
-        if (!StringUtils.isNotBlank(text)) {
+        if (StringUtils.isBlank(text)) {
             boolean lengthTruncated = finish == UpstreamErrorClassifier.Finish.LENGTH;
             boolean retryable = !isReasoningExhaustedOutput(accumulator, turn, finish)
                     && isModelStepRetryable(runId, accumulator, attempts, turn.turnStartedAtMs(),
@@ -3097,8 +3097,7 @@ public class ResilientChatService {
         if (prefix.isEmpty() && parkedFullText.isEmpty()) {
             return new CorrectionResume("", "");
         }
-        if (snapshot != null && snapshot.getInFlightToolCalls() != null
-                && !snapshot.getInFlightToolCalls().isEmpty()) {
+        if (snapshot != null && CollectionUtils.isNotEmpty(snapshot.getInFlightToolCalls())) {
             return new CorrectionResume(StringUtils.defaultIfEmpty(parkedFullText, prefix), "");
         }
         int lastRealUser = -1;
@@ -3408,7 +3407,7 @@ public class ResilientChatService {
             if (!(state instanceof Map<?, ?> values) || !(values.get("status") instanceof String status)) {
                 return null;
             }
-            if (target != null && !target.equals(status)) {
+            if (target != null && ObjectUtils.notEqual(target, status)) {
                 return null;
             }
             target = status;
@@ -4403,7 +4402,7 @@ public class ResilientChatService {
             }
             if (!trailingCompletes && !persistedEq) {
                 return terminalRecoveryFailure(snapshot, "final_text_mismatch", null,
-                        history == null ? 0 : history.size());
+                        CollectionUtils.size(history));
             }
         }
         if (CollectionUtils.isEmpty(history)) {
@@ -5490,7 +5489,7 @@ public class ResilientChatService {
             this.lastResponse.set(response);
             this.meter.accept(response);
             Generation generation = response.getResult();
-            boolean hasToolCalls = response.getResults() != null && response.getResults().stream()
+            boolean hasToolCalls = CollectionUtils.isNotEmpty(response.getResults()) && response.getResults().stream()
                     .anyMatch(item -> item != null && item.getOutput() != null && item.getOutput().hasToolCalls());
             if (hasToolCalls) {
                 this.sawToolCalls = true;
@@ -6064,7 +6063,7 @@ public class ResilientChatService {
         collectPendingIds(ids, runId);
         try {
             String current = this.store.sessionCurrentRunId(sessionId);
-            if (current != null && !current.equals(runId)) {
+            if (current != null && ObjectUtils.notEqual(current, runId)) {
                 collectPendingIds(ids, current);
             }
         } catch (RuntimeException ex) {
@@ -6399,7 +6398,7 @@ public class ResilientChatService {
             return zhFallback;
         }
         boolean english = ReplyLanguage.current().english();
-        boolean derived = !baseCode(code).equals(code);
+        boolean derived = !StringUtils.equals(baseCode(code), code);
         if (!english && !derived) {
             // 中文 + 基础码：白名单短句（既有文案逐字不变）
             return zhFallback;
