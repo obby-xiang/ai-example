@@ -27,6 +27,7 @@
  */
 
 import { defineStore } from 'pinia'
+import { find, isEmpty, isSafeInteger, isString } from 'lodash'
 import { ElMessage } from 'element-plus'
 import { ApiError } from '@/api/http'
 import { jobsApi } from '@/api/jobs'
@@ -126,7 +127,7 @@ export const TASK_CENTER_REFRESH_EVENTS: ReadonlySet<string> = new Set([
 
 /** 事件名是否在白名单内（视图订阅 `ui_event_result` 时的唯一判据）。 */
 export function isTaskCenterRefreshEvent(event: unknown): event is string {
-  return typeof event === 'string' && TASK_CENTER_REFRESH_EVENTS.has(event)
+  return isString(event) && TASK_CENTER_REFRESH_EVENTS.has(event)
 }
 
 /**
@@ -320,7 +321,7 @@ export const useTaskStore = defineStore('task', {
         }
         this.items = result.content ?? []
         const totalElements = Number(result.totalElements)
-        this.total = Number.isSafeInteger(totalElements) && totalElements >= 0 ? totalElements : 0
+        this.total = isSafeInteger(totalElements) && totalElements >= 0 ? totalElements : 0
         this.lastLoadedAt = Date.now()
         // 列表已是最新：隐藏期攒下的那次补刷不再需要（手动刷新 / 事件刷新都从这里收口）
         this.autoRefreshPending = false
@@ -639,7 +640,7 @@ export const useTaskStore = defineStore('task', {
       }
       // 冲突项 = ERROR 级（沿袭原 publishConflict.issueKeys 口径）；无 ERROR 条目时降级用全量清单
       const conflictIssues = issues.filter((issue) => issue.severity === 'ERROR')
-      const counted = conflictIssues.length > 0 ? conflictIssues : issues
+      const counted = !isEmpty(conflictIssues) ? conflictIssues : issues
       notifyJobWatch(translate('views.tasks.msg.conflictSummary', { count: counted.length }))
       handlers.onConflict?.(formatPublishConflictSummary(jobId, counted), counted)
     },
@@ -672,7 +673,7 @@ export const useTaskStore = defineStore('task', {
     resolveWizardRoute(taskId: number | string, taskType?: TaskType): WizardRouteTarget {
       const cached = taskType
         ?? this.knownTaskTypes[String(taskId)]
-        ?? this.items.find((item) => String(item.task.id) === String(taskId))?.task.type
+        ?? find(this.items, (item) => String(item.task.id) === String(taskId))?.task.type
         ?? 'EXPORT'
       if (cached === 'IMPORT') {
         return { name: ROUTE_NAMES.importWizard, query: { taskId: String(taskId) } }
@@ -688,7 +689,7 @@ export const useTaskStore = defineStore('task', {
      */
     knownWizardType(taskId: number | string): TaskType | null {
       return this.knownTaskTypes[String(taskId)]
-        ?? this.items.find((item) => String(item.task.id) === String(taskId))?.task.type
+        ?? find(this.items, (item) => String(item.task.id) === String(taskId))?.task.type
         ?? null
     },
 

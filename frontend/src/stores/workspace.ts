@@ -20,7 +20,7 @@
  */
 
 import { defineStore } from 'pinia'
-import { head, uniq } from 'lodash'
+import { find, isEmpty, isNil, uniq } from 'lodash'
 import { isNavigationFailure, NavigationFailureType } from 'vue-router'
 import router, { ROUTE_NAMES } from '@/router'
 import { saveBlob } from '@/api/http'
@@ -96,7 +96,7 @@ type WorkspacePageState = Pick<WorkspaceSnapshot,
 function resetWorkspacePage(store: WorkspacePageState, init: Partial<WorkspaceSnapshot>): void {
   store.taskType = init.taskType ?? null
   store.step = init.step ?? null
-  store.taskId = init.taskId == null ? null : toTaskIdText(init.taskId)
+  store.taskId = isNil(init.taskId) ? null : toTaskIdText(init.taskId)
   store.taskStatus = init.taskStatus ?? null
   store.selectedDefs = init.selectedDefs === undefined ? [] : [...init.selectedDefs]
   store.selectionInitialized = init.selectionInitialized === true
@@ -111,7 +111,7 @@ function patchWorkspacePage(store: WorkspacePageState, init: Partial<WorkspaceSn
     store.step = init.step
   }
   if (init.taskId !== undefined) {
-    store.taskId = init.taskId == null ? null : toTaskIdText(init.taskId)
+    store.taskId = isNil(init.taskId) ? null : toTaskIdText(init.taskId)
   }
   if (init.taskStatus !== undefined) {
     store.taskStatus = init.taskStatus
@@ -185,7 +185,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       if (state.step) {
         parts.push(translate('ai.workspace.step', { label: taskStepText(state.step) }))
       }
-      if (state.selectedDefs.length > 0) {
+      if (!isEmpty(state.selectedDefs)) {
         parts.push(translate('ai.workspace.defsSelected', { count: state.selectedDefs.length }))
       }
       return parts.join(' · ')
@@ -594,7 +594,7 @@ async function isCurrentTaskReadOnly(workspace: ReturnType<typeof useWorkspaceSt
     logCaughtError(error, 'workspace:jobs:list')
     return null
   })
-  const latest = head(jobs?.filter((job) => job.jobType === finalJobType))
+  const latest = find(jobs, (job) => job.jobType === finalJobType)
   return latest?.status === 'COMPLETED'
 }
 

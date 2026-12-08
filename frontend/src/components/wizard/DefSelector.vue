@@ -43,7 +43,7 @@
           <el-checkbox
               :model-value="allVisibleSelected"
               :indeterminate="partiallyVisibleSelected"
-              :disabled="props.disabled || filteredDefs.length === 0"
+              :disabled="props.disabled || isEmpty(filteredDefs)"
               :aria-label="t('wizard.defs.selectAllAria')"
               @change="toggleAllVisible"
           />
@@ -102,6 +102,7 @@ import {useI18n} from 'vue-i18n'
  * 带 `data-ai-*`；行勾选框与表头全选由本组件渲染，选中集以 `modelValue` 为权威。
  */
 import {computed, nextTick, ref, watch} from 'vue'
+import {isEmpty} from 'lodash'
 import type {ConfigDefinition, ConfigLevel} from '@/types/definition'
 
 const {t} = useI18n()
@@ -209,7 +210,7 @@ const filteredDefs = computed(() => {
 
 const visibleCodes = computed(() => filteredDefs.value.map((item) => item.code))
 
-const allVisibleSelected = computed(() => visibleCodes.value.length > 0
+const allVisibleSelected = computed(() => !isEmpty(visibleCodes.value)
     && visibleCodes.value.every((code) => selectedSet.value.has(code)))
 
 const partiallyVisibleSelected = computed(() => {

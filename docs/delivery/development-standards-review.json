@@ -36057,6 +36057,33 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审通过、单it与构建通过；基线红和覆盖缺口如实保留。"}
       }
+    },
+    {
+      "fingerprint": "sha256:800d6c279aba9a46132832834ef13598c16b60e615da2c8905d67d8f7de7c2ce",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核P11 G6-G8：8个前端生产文件46个批准点，税号uniq保序返回新数组，export-filter标量0/false复合判据保留，Excel数值0与Map首次顺序不变，task原生some及workspace null/undefined两态保留。最终diff SHA-256=e0ca43784ecbf58be6fcd8d9ff004ecfdafde0f37426a7154ed6bab565f185dd，与最新主线交付分支一致；DeepSeek/K3均APPROVED，无功能逻辑变化。15条绿色为风险抽样而非逐点/全量覆盖，两个K3点名it已运行且属基线红，报告已纠正；typecheck/lint/build EXIT=0，真实浏览器/导入导出和全量测试NOT_RUN。无新增依赖，前端未用IDEA。",
+      "reviewedAt": "2026-12-08T12:37:31+08:00",
+      "reviewer": "施工：DeepSeek；独立复审：DeepSeek APPROVED；K3.1 Pro 终审 APPROVED；主控核对最新主线diff和报告修正",
+      "specChanges": [],
+      "files": [
+        {"path":"frontend/src/components/SpreadGrid.vue","status":"checked","reason":"真实数组判空工具化，Map数字键和顺序不变。"},
+        {"path":"frontend/src/components/export/ExportFilterFields.vue","status":"checked","reason":"uniq/isString/isEmpty按批准点替换，外部数组校验不变。"},
+        {"path":"frontend/src/components/export/TaxUnitMultiSelect.vue","status":"checked","reason":"uniq返回新数组并保序，emit不变。"},
+        {"path":"frontend/src/components/wizard/DefSelector.vue","status":"checked","reason":"数组空态工具化，Set依赖和选择顺序不变。"},
+        {"path":"frontend/src/stores/task.ts","status":"checked","reason":"批准事件/数值/find/数组工具替换，原生some保留。"},
+        {"path":"frontend/src/stores/workspace.ts","status":"checked","reason":"null/undefined两态和jobs首个命中语义不变。"},
+        {"path":"frontend/src/utils/excel.ts","status":"checked","reason":"数值保真、0单元格、XML清洗和Map缓存不变。"},
+        {"path":"frontend/src/utils/export-filter-form.ts","status":"checked","reason":"结果去重保序，标量0/false复合判据不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有lodash，无新增依赖。"},
+        "java-api-style": {"status":"checked","reason":"TS/Vue保持现有格式，前端未用IDEA。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"未改异常或日志语义。"},
+        "toc-interaction": {"status":"not-affected","reason":"无用户文案或交互变化。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未改API、状态机或Redis。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审通过、风险抽样与构建通过；基线红和未覆盖分支如实保留。"}
+      }
     }
   ]
 }

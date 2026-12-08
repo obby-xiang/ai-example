@@ -16,7 +16,7 @@
  */
 
 import JSZip from 'jszip'
-import { head, uniq } from 'lodash'
+import { find, head, isEmpty, isNil, isObjectLike, uniq } from 'lodash'
 import type GC from '@grapecity/spread-sheets'
 import { parseFieldOptions, type ConfigField } from '@/types/definition'
 import { loadSpreadCore, loadSpreadExcelIO, type SpreadSheets } from '@/utils/spreadjs'
@@ -107,7 +107,7 @@ export function numericCellValue(text: string): number | string {
 
 /** 逐类型的取值规范化：空串 → null；布尔 → true/false；数值 → 数字串（保真优先）。 */
 export function normalizeCellValue(field: ConfigField, value: unknown): string {
-  if (value === null || value === undefined) {
+  if (isNil(value)) {
     return ''
   }
   const text = String(value).trim()
@@ -155,7 +155,7 @@ export function enumValues(field: ConfigField): readonly string[] {
  * - REFERENCE 不做本地校验（引用完整性由后端预检查的 DependencyResolver 把关）。
  */
 export function validateCell(field: ConfigField, rawValue: unknown): ExcelCellIssue | null {
-  const value = rawValue === null || rawValue === undefined ? '' : String(rawValue).trim()
+  const value = isNil(rawValue) ? '' : String(rawValue).trim()
   if (value === '') {
     return field.required
       ? { code: 'REQUIRED', params: { fieldLabel: field.label }, reason: `必填字段 [${field.label}] 不能为空` }
@@ -180,7 +180,7 @@ export function validateCell(field: ConfigField, rawValue: unknown): ExcelCellIs
     }
     case 'ENUM': {
       const allowed = enumValues(field)
-      if (allowed.length === 0) {
+      if (isEmpty(allowed)) {
         return null
       }
       if (allowed.includes(value)) {
@@ -225,7 +225,7 @@ export function validateRows(fields: readonly ConfigField[], rows: readonly Reco
           rowIndex,
           fieldCode: field.code,
           fieldLabel: field.label,
-          value: row[field.code] === null || row[field.code] === undefined ? '' : String(row[field.code]),
+          value: isNil(row[field.code]) ? '' : String(row[field.code]),
           code: issue.code,
           params: issue.params,
           reason: issue.reason
@@ -377,7 +377,7 @@ function buildValidator(
   switch (field.fieldType) {
     case 'ENUM': {
       const list = enumValues(field).filter((value) => !value.includes(','))
-      if (list.length === 0) {
+      if (isEmpty(list)) {
         return null
       }
       validator = DataValidation.createListValidator(list.join(','))
@@ -460,12 +460,12 @@ export function readRows(
 
   for (let column = 0; column < columnCount; column += 1) {
     const raw = sheet.getValue(0, column)
-    if (raw === null || raw === undefined || String(raw).trim() === '') {
+    if (isNil(raw) || String(raw).trim() === '') {
       continue
     }
     const normalized = normalizeHeader(raw)
     seenHeaders.add(normalized)
-    const hit = fields.find(
+    const hit = find(fields,
       (field) => normalizeHeader(field.label) === normalized || normalizeHeader(field.code) === normalized
     )
     if (hit) {
@@ -489,7 +489,7 @@ export function readRows(
     }
     for (const [column, field] of columnToField) {
       const raw = sheet.getValue(row, column)
-      const text = raw === null || raw === undefined ? '' : String(raw).trim()
+      const text = isNil(raw) ? '' : String(raw).trim()
       if (text !== '') {
         hasValue = true
       }
@@ -651,7 +651,7 @@ async function buildXlsx(sheets: readonly XlsxSheet[]): Promise<Blob> {
       .map((cells, rowIndex) => {
         const cellsXml = cells
           .map((cell, columnIndex) => {
-            if (cell === null || cell === undefined || cell === '') {
+            if (isNil(cell) || cell === '') {
               return ''
             }
             const ref = `${columnLetter(columnIndex)}${rowIndex + 1}`
@@ -740,7 +740,7 @@ export async function blobToWorkbookJson(blob: Blob): Promise<string> {
 }
 
 function describeExcelError(error: unknown): string {
-  if (error && typeof error === 'object' && 'errorMessage' in error) {
+  if (isObjectLike(error) && 'errorMessage' in (error as object)) {
     return String((error as { errorMessage?: unknown }).errorMessage ?? 'Unknown error')
   }
   if (error instanceof Error) {
@@ -910,10 +910,11 @@ export function downloadBlob(blob: Blob, fileName: string): void {
 
 /** 从响应头解析文件名（后端用 `filename*=UTF-8''` 形态）。 */
 export function parseContentDisposition(header: string | null | undefined, fallback: string): string {
-  if (!header) {
+  if (isEmpty(header)) {
     return fallback
   }
-  const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(header)
+  const value = header ?? ''
+  const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(value)
   if (utf8 && utf8[1]) {
     try {
       return decodeURIComponent(utf8[1])
@@ -922,6 +923,6 @@ export function parseContentDisposition(header: string | null | undefined, fallb
       return utf8[1]
     }
   }
-  const plain = /filename="?([^";]+)"?/i.exec(header)
+  const plain = /filename="?([^";]+)"?/i.exec(value)
   return plain && plain[1] ? plain[1] : fallback
 }
