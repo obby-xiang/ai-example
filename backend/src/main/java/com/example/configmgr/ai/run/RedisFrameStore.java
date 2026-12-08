@@ -50,10 +50,10 @@ import java.util.function.LongSupplier;
  * seq <n> frame <json>}（近似裁剪；<b>窗口 = min(条数窗口 {@link #STREAM_WINDOW}, 字节预算推导的等效窗口)</b>，
  * 见 {@link #windowForPayload(long)}；<b>entry ID = {@code seq}-0</b>），
  * 字段 {@code seq} + {@code frame}（帧 JSON 原文，已含截断结果，与实时投递同一份）；
- * 每次追加后 {@code EXPIRE}= {@code app.ai.session-ttl} 的有效值（统一压到 24h 上限；仅真实读写续期，不保留永久键）；</li>
+ * 每次追加后 {@code EXPIRE}= 会话内容 TTL（口子 + 2h 宽限，默认 26h；仅真实读写续期，不保留永久键）；</li>
  * <li>{@code ai:seq:<runId>} STRING —— 业务序号发放口（{@code INCR}，跨实例原子）；
  * 键缺失/过期/降级后恢复时按"已落档末号"自修复抬回（{@code repairRollback}），
- * 保证 24h 后键过期不会让号从 1 重来；</li>
+ * 保证 26h 后键过期不会让号从 1 重来；</li>
  * <li>{@code ai:xack:<runId>} HASH —— <b>每 run 固定的出帧幂等表</b>（field={@code token}，value={@code seq}，
  * 整表短 TTL {@link #ACK_TTL_SECONDS}，同 tag 同槽；本类只读写这一固定 HASH，不读、不扫、不迁移旧键形）。它让"XADD 成功但回包丢失"的重试能按
  * <b>精确 ID + 本次帧体</b>认出"这一帧已经落档"，而不是靠查表尾猜（表尾已是别人的帧）；</li>
@@ -740,7 +740,7 @@ public class RedisFrameStore implements FrameStore {
      * 取号（<b>一次原子脚本</b>）：{@code INCR} → 必要时按归档末号抬号 → {@code EXPIRE}。
      *
      * <h2>为什么必须是脚本而不是"INCR + 修复"两条命令（资源/帧序号修复批）</h2>
-     * {@code ai:seq} 键可能因 24h 无写而过期、被 {@code deleteRun} 删掉，或 Redis 抖动期改走了
+     * {@code ai:seq} 键可能因 26h 无写而过期、被 {@code deleteRun} 删掉，或 Redis 抖动期改走了
      * 进程内降级号 —— 三种情形都会让 {@code INCR} 从 1 重来，于是新帧与历史帧同号：
      * {@code mergeBySeq} 同号合并丢一帧、前端 {@code lastSeq} 倒退（M-1）。
      *
@@ -1970,7 +1970,7 @@ public class RedisFrameStore implements FrameStore {
 
     @NonNull
     private Duration ttl() {
-        return this.properties.getEffectiveSessionTtl();
+        return this.properties.getEffectiveSessionContentTtl();
     }
 
     private static long seqOf(Map<String, Object> frame) {

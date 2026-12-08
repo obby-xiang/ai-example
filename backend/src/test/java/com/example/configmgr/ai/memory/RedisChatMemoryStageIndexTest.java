@@ -24,7 +24,7 @@ class RedisChatMemoryStageIndexTest {
 
 	private static final String CID = "s-stage-index";
 
-	private static final Duration TTL = Duration.ofHours(6);
+	private static final Duration TTL = Duration.ofHours(26);
 
 	private final FakeMemoryRedis fake = new FakeMemoryRedis();
 

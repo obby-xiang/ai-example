@@ -33,11 +33,20 @@ public class AiProperties {
     public static final Duration SESSION_ACTIVITY_TTL = Duration.ofHours(24);
 
     /**
+     * 会话内容相对"口子"的固定宽限：内容 TTL = 口子有效 TTL + 本值。
+     *
+     * <p>口子是 24h 的滑动失效点；内容多留 2h，保证"口子刚过期、清理尚未跑"的窗口里，
+     * 归档/快照等仍然可读，不会先于会话锚点消失。本值<b>固定</b>，不暴露为配置键。
+     */
+    public static final Duration SESSION_CONTENT_GRACE = Duration.ofHours(2);
+
+    /**
      * 会话记忆滑动 TTL（写入刷新；默认 24h）。
      *
      * <p>滑动续期 = 活跃即续；目标为最后真实用户活动起 24 小时。{@link #effectiveSessionTtl}
      * 把所有配置值统一压到 {@link #SESSION_ACTIVITY_TTL}（24h）以内，不存在更长的会话键期限。
-     * run 级外置键（快照/待决/台账/帧/序号/心跳）的 TTL 同取本值且每次写/心跳都整额续期。
+     * 该值仍是<b>口子</b>（会话记录键）的有效期；内容键使用
+     * {@link #effectiveSessionContentTtl(Duration)}（口子 + 固定 2h 宽限）。
      */
     private Duration sessionTtl = Duration.ofHours(24);
 
@@ -48,8 +57,23 @@ public class AiProperties {
         return configured.compareTo(SESSION_ACTIVITY_TTL) > 0 ? SESSION_ACTIVITY_TTL : configured;
     }
 
+    /**
+     * 内容 TTL = 口子有效 TTL + {@link #SESSION_CONTENT_GRACE}（默认 26h；口子 6h ⇒ 内容 8h）。
+     *
+     * <p>本方法<b>只允许调用一次</b>：入参必须是<b>口子有效 TTL</b>（配置入口传
+     * {@link #getEffectiveSessionTtl()}，store 构造器再派生）。它<b>不是</b>通用幂等函数 ——
+     * 把已是内容口径的值再传进来会再加一次 2h。
+     */
+    public static Duration effectiveSessionContentTtl(Duration configured) {
+        return effectiveSessionTtl(configured).plus(SESSION_CONTENT_GRACE);
+    }
+
     public Duration getEffectiveSessionTtl() {
         return effectiveSessionTtl(this.sessionTtl);
+    }
+
+    public Duration getEffectiveSessionContentTtl() {
+        return effectiveSessionContentTtl(this.sessionTtl);
     }
 
     public static Duration effectiveModelsCacheTtl(Duration configured) {

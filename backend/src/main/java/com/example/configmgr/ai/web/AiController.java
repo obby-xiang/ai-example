@@ -45,6 +45,7 @@ import com.example.configmgr.ai.run.RunLiveness;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SecurityEvents;
+import com.example.configmgr.ai.run.SessionActivityRenewal;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.StartupResumeRunner;
 import com.example.configmgr.ai.session.SessionGate;
@@ -265,6 +266,14 @@ public class AiController {
      */
     @Autowired(required = false)
     private ClientRequestRegistry clientRequests;
+
+    /**
+     * R1 会话内容 TTL：取消/续跑成功后的统一活动续期入口（字段注入保持构造器签名不变）。
+     *
+     * <p>只在这些"真实用户操作"成功后调用；续期结果 {@code SKIPPED/FAILED} 一律不影响主操作响应。
+     */
+    @Autowired(required = false)
+    private SessionActivityRenewal sessionActivityRenewal;
 
     /**
      * 模型配置专项批①：配置快照（{@code /health} 的 additive 扩展面）。同为**字段注入**：
@@ -1811,7 +1820,53 @@ public class AiController {
             return json(HttpStatus.NOT_FOUND, Map.of("code", ErrorCodes.UNKNOWN_RUN, "runId", runId, "cancelled",
                     false));
         }
-        return ResponseEntity.ok(cancelKnownRun(runId, snapshot));
+        Map<String, Object> body = cancelKnownRun(runId, snapshot);
+        renewSessionActivity(snapshot == null ? null : snapshot.getSessionId(), runId);
+        return ResponseEntity.ok(body);
+    }
+
+    /**
+     * 取消/续跑成功后的统一活动续期（R1）：只对<b>已成功的权威主操作</b>补一次"真实用户活动"。
+     *
+     * <p>{@code SKIPPED}（别人持有 60s 窗口，属正常并发）与 {@code FAILED}（记 WARN，不静默）、
+     * 以及任何异常都只影响续期本身，不改变调用方已确定的 HTTP 结果。
+     */
+    private void renewSessionActivity(String sessionId, String runId) {
+        SessionActivityRenewal renewal = this.sessionActivityRenewal;
+        if (renewal == null || StringUtils.isBlank(sessionId) || !AiSessionService.isValidSessionId(sessionId)) {
+            return;
+        }
+        TenantUser identity = RequestContextUtils.currentOrNull();
+        if (identity == null) {
+            return;
+        }
+        try {
+            SessionActivityRenewal.Result result = renewal.renewActivity(identity.tenantId(), identity.userId(),
+                    sessionId, StringUtils.trimToNull(runId), AiSessionService.keyFor(sessionId, identity));
+            if (result == SessionActivityRenewal.Result.FAILED
+                    && LogSampling.canAcquire("ai-controller-activity-renew-result")) {
+                log.warn("session activity renewal after user action did not renew sessionId={} runId={} result={}",
+                        sessionId, runId, result);
+            }
+        } catch (RuntimeException ex) {
+            if (LogSampling.canAcquire("ai-controller-activity-renew")) {
+                log.warn("session activity renewal after user action failed sessionId={} runId={}", sessionId, runId, ex);
+            }
+        }
+    }
+
+    /**
+     * 按 runId 反查所属会话后补一次活动续期（续跑入口没有 sessionId 入参）。
+     */
+    private void renewSessionActivityForRun(String runId) {
+        if (StringUtils.isBlank(runId)) {
+            return;
+        }
+        RunSnapshot snapshot = ownedRun(runId);
+        if (snapshot == null) {
+            return;
+        }
+        renewSessionActivity(snapshot.getSessionId(), runId);
     }
 
     /**
@@ -1861,8 +1916,10 @@ public class AiController {
         if (outcome.runId() == null) {
             body.put("pendingRun", true);
             body.put("note", "取消墓碑已写入；若该请求随后到达，会在压缩/建快照/模型调用前直接按取消收尾");
+            renewSessionActivity(request.sessionId(), null);
             return ResponseEntity.ok(body);
         }
+        renewSessionActivity(request.sessionId(), outcome.runId());
         return cancelBoundClientRequest(outcome, body);
     }
 
@@ -2378,7 +2435,10 @@ public class AiController {
         }
         ResumeService.ResumeResult result = service.resume(runId, ErrorBodyFactory.requestLocale());
         return switch (result.outcome()) {
-            case ACCEPTED -> ResponseEntity.accepted().contentType(MediaType.APPLICATION_JSON).body(result.body());
+            case ACCEPTED -> {
+                renewSessionActivityForRun(runId);
+                yield ResponseEntity.accepted().contentType(MediaType.APPLICATION_JSON).body(result.body());
+            }
             case ALREADY_DONE, ALREADY_CANCELLED ->
                     ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(result.body());
             case NOT_FOUND -> json(HttpStatus.NOT_FOUND, result.body());

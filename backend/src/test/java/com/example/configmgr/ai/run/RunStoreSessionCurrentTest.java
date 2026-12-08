@@ -1,7 +1,10 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.SetOperations;
@@ -70,6 +73,21 @@ class RunStoreSessionCurrentTest {
 
 	private final RunStore store = new RunStore(this.redis, this.properties);
 
+	private RequestContextUtils.SafeCloseable identity;
+
+	@BeforeEach
+	void bindIdentity() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
+	}
+
+	@AfterEach
+	void releaseIdentity() {
+		if (this.identity != null) {
+			this.identity.close();
+			this.identity = null;
+		}
+	}
+
 	RunStoreSessionCurrentTest() {
 		when(this.redis.opsForValue()).thenReturn(this.valueOps);
 		doAnswer(invocation -> {
@@ -111,7 +129,7 @@ class RunStoreSessionCurrentTest {
 		assertEquals("r-1", this.store.sessionCurrentRunId("s-1"));
 		// TTL 期望值从测试所用的 AiProperties 实例实读（P2-3：取值源 app.ai.session-ttl，
 		// 与会话/快照同寿；不再复用会话锁的 10m），不硬编码默认值（红队 S3-7）
-		verify(this.valueOps).set(eq("ai:session:current:s-1"), eq("r-1"), eq(expectedIndexTtl()));
+		verify(this.valueOps).set(eq("ai:session:current:1:101:s-1"), eq("r-1"), eq(expectedIndexTtl()));
 	}
 
 	@Test
@@ -142,13 +160,13 @@ class RunStoreSessionCurrentTest {
 		this.store.save(snapshot("r-1", "s-1", RunSnapshot.RUNNING));
 
 		assertEquals("r-1", this.store.sessionCurrentRunId("s-1"));
-		verify(this.valueOps).set(eq("ai:session:current:s-1"), eq("r-1"), eq(expectedIndexTtl()));
+		verify(this.valueOps).set(eq("ai:session:current:1:101:s-1"), eq("r-1"), eq(expectedIndexTtl()));
 	}
 
 	@Test
 	void renewOnlyExtendsMatchingRunId() {
 		this.store.markSessionCurrent("s-1", "r-1");
-		String key = "ai:session:current:s-1";
+		String key = "ai:session:current:1:101:s-1";
 		int before = ttlTouchCount(key);
 
 		this.store.renewSessionCurrent("s-1", "r-2");
@@ -276,7 +294,7 @@ class RunStoreSessionCurrentTest {
 
 	/** 索引 TTL 的期望值：与实现同源实读（P2-3：app.ai.session-ttl），不用字面量锁死默认值。 */
 	private Duration expectedIndexTtl() {
-		return this.properties.getSessionTtl();
+		return this.properties.getEffectiveSessionContentTtl();
 	}
 
 	private int ttlTouchCount(String key) {
@@ -332,7 +350,7 @@ class RunStoreSessionCurrentTest {
 
 		this.store.clearSessionCurrent("s-1", "r-2");
 		assertEquals("r-1", this.store.sessionCurrentRunId("s-1"));
-		verify(this.redis, never()).delete("ai:session:current:s-1");
+		verify(this.redis, never()).delete("ai:session:current:1:101:s-1");
 
 		this.store.clearSessionCurrent("s-1", "r-1");
 		assertNull(this.store.sessionCurrentRunId("s-1"));
@@ -402,6 +420,8 @@ class RunStoreSessionCurrentTest {
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId(runId);
 		snapshot.setSessionId(sessionId);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setStatus(status);
 		return snapshot;
 	}

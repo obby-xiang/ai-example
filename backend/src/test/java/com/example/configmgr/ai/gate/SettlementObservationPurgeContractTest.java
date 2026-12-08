@@ -51,7 +51,7 @@ class SettlementObservationPurgeContractTest {
 		assertThat(store.claim(RUN_ID, CALL_ID).claimed()).as("销毁后重新可抢").isTrue();
 	}
 
-	/** STO-02：观测位 TTL 与其余会话数据同取 clamp 后的 {@code getEffectiveSessionTtl()}。 */
+	/** STO-02：观测位 TTL 与其余会话内容键同取 clamp 后的 {@code getEffectiveSessionContentTtl()}。 */
 	@Test
 	void observationTtlUsesTheClampedEffectiveSessionTtl() {
 		FakeObservationRedis fake = new FakeObservationRedis();
@@ -62,7 +62,7 @@ class SettlementObservationPurgeContractTest {
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
 			store.claim(RUN_ID, CALL_ID);
 
-			assertThat(fake.ttlMillis).containsEntry(store.observedKey(RUN_ID), Duration.ofHours(24).toMillis());
+			assertThat(fake.ttlMillis).containsEntry(store.observedKey(RUN_ID), Duration.ofHours(26).toMillis());
 		}
 	}
 

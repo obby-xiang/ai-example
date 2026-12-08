@@ -17,7 +17,7 @@ public class ConversationTranscriptConfig {
     @Bean
     public ConversationTranscriptStore conversationTranscriptStore(StringRedisTemplate redisTemplate,
                                                                    AiProperties properties) {
-        return new ConversationTranscriptStore(redisTemplate, properties.getSessionTtl());
+        return new ConversationTranscriptStore(redisTemplate, properties.getEffectiveSessionTtl());
     }
 
 }

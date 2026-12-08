@@ -69,7 +69,7 @@ import java.util.concurrent.atomic.AtomicLong;
 /**
  * 挂起态与台账的 Redis 外置存储（S4.2 §2 {@code run/RunStore}，移植自 SP-02 同名实现）。
  *
- * <h2>键结构（run 级键<b>全部带滑动 TTL</b> = {@code app.ai.session-ttl}，默认 24h，前缀 {@code ai:}）</h2>
+ * <h2>键结构（run 级键<b>全部带滑动 TTL</b> = 会话内容 TTL〔口子 + 固定 2h，默认 26h〕，前缀 {@code ai:}）</h2>
  * <p>
  * <b>无绝对上限</b>：每次写键/心跳都把该键重新养满一个 TTL，
  * 挂起等待期间的心跳按<b>约 60s 的资源档</b>续期（2s 那一拍只管心跳帧/取消发现/租约）——
@@ -2317,9 +2317,9 @@ public class RunStore {
 
     /**
      * 记录"该 session 当前挂起可重建的轮"：{@code SET ai:session:current:<sessionId> <runId>}，
-     * TTL 对齐 {@code app.ai.session-ttl}（默认 24h）—— 挂起期由 {@code ConfirmGate} 心跳续期
+     * TTL 对齐会话内容 TTL（口子 + 2h，默认 26h）—— 挂起期由 {@code ConfirmGate} 心跳续期
      * （与快照/归档同寿）。<b>P2-3</b>：不再用会话锁的 10m —— 进程崩溃后索引与挂起态同寿，
-     * 重启后仍能定位到那一轮；自然过期（24h 无活动）后才由
+     * 重启后仍能定位到那一轮；自然过期（26h 无活动）后才由
      * {@code GET /api/ai/runs/current} 返回明确空态（三分支语义之一）。
      *
      * <p>
@@ -3021,18 +3021,18 @@ public class RunStore {
     }
 
     /**
-     * 索引 TTL = <b>会话 TTL</b>（{@code app.ai.session-ttl}，默认 24h）—— 与快照/归档/待决同寿。
+     * 索引 TTL = <b>会话内容 TTL</b>（口子 + 2h，默认 26h）—— 与快照/归档/待决同寿。
      *
      * <p>取值不复用会话锁 watchdog 的 {@code app.ai.session.lock.ttl}
      * （10m）：锁 TTL 只约束"一轮的互斥窗口"，不是"进程死后索引该活多久"。进程在挂起期崩溃后，
-     * 心跳随进程一起停摆；索引若只活 10m，就会比同轮的快照/归档（24h）先消失，
+     * 心跳随进程一起停摆；索引若只活 10m，就会比同轮的快照/归档（26h）先消失，
      * 重启后的 {@code GET /api/ai/runs/current} 于是报"无当前轮"——正是"索引孤儿"。
      * 取值因此与会话同寿：仅明确用户读侧的续期路径调用
      * {@link #renewSessionCurrent(String, String)}，ConfirmGate 后台心跳不调用；轮落到终态由
      * {@link #clearSessionCurrent(String, String)} 主动删除。
      */
     private Duration sessionCurrentTtl() {
-        return this.properties.getEffectiveSessionTtl();
+        return this.properties.getEffectiveSessionContentTtl();
     }
 
     /**
@@ -5688,7 +5688,7 @@ public class RunStore {
 
     /**
      * 挂起数据自有 TTL 面：轮快照、轻量状态、待决条目、事件日志和已发放序号。
-     * 仅供明确用户读侧的续期路径使用；ConfirmGate 后台心跳不得调用本方法续期 24 小时会话数据。
+     * 仅供明确用户读侧的续期路径使用；ConfirmGate 后台心跳不得调用本方法续期 26 小时会话内容数据。
      *
      * <p>Redis {@code EXPIRE} 对不存在的键是无操作（不报错），故本方法对"尚未写出"的键安全。
      * 单个键失败已在 {@link #renew} 内逐键隔离（I-3：连接类失败提前收手），本方法不再整面抛出。
@@ -5722,7 +5722,7 @@ public class RunStore {
      *
      * <p><b>I-3：连接类失败立即收手。</b>连接挂死时每次 Redis 往返都要等到
      * {@code spring.data.redis.timeout}（2s）；分组后最坏是「组数 × 超时」（心跳面 1 组、
-     * 读取面 2 组），不分组则 10 个键 = 20s，会把确认门心跳和请求线程拖垮。因此识别到连接类异常
+     * 读取面 2 组），不分组则 11 个键 = 22s，会把确认门心跳和请求线程拖垮。因此识别到连接类异常
      * （{@link DataAccessResourceFailureException} / {@link QueryTimeoutException}）后不再尝试，
      * 剩余键计入 {@link RedisDegradation#L139_RENEW_NOT_ATTEMPTED}；其它单键异常仍继续。
      */
@@ -5877,8 +5877,9 @@ public class RunStore {
      * 从"挂起线程的心跳"改为"任何实例的用户读/决策都 touch 一次"。本方法自带<b>终态判据</b>：
      * 快照不存在或已终态 ⇒ <b>不续期</b>（读侧不得把已收尾/已删除的轮重新养出孤儿键），返回 false。
      *
-     * <p>续期面 = 心跳同款的五类键（{@link #renewSuspensionTtl}，本体不动）+ session → current 索引
-     * + 两个契约位键（{@code ai:req} / {@code ai:decided}）：req 位若先于待决条目过期，
+     * <p>续期面 = 心跳同款的六类键（{@link #renewSuspensionTtl}，本体不动）+ 读侧追加的五键
+     * （{@code ai:req} / {@code ai:decided} / {@code ai:fence:run} / 取号计数器 / {@code ai:cancel}）
+     * + session → current 索引：req 位若先于待决条目过期，
      * 刷新恢复会拿不到卡（L0 修复的那个洞会换个形式复发）。
      *
      * @return true = 已续期或处于有效节流窗口；false = 缺失/终态或续期失败
@@ -6233,7 +6234,7 @@ public class RunStore {
     // ── TTL（滑动续期：活跃即续，无绝对上限） ─────────────────────────────────────
 
     /**
-     * 该轮运行态键（{@code ai:run:<runId>}）的<b>权威剩余毫秒</b>（AR-10：24h 只可见化）。
+     * 该轮运行态键（{@code ai:run:<runId>}）的<b>权威剩余毫秒</b>（AR-10：26h 只可见化）。
      *
      * <p>
      * <b>只读</b>：{@code PTTL} 不改该键、不续期、不延长、不缩短 —— AR-10 第 2 条禁止"顺手加续期"。
@@ -6244,7 +6245,7 @@ public class RunStore {
      * 只问快照键：它与会话/待决条目/归档同寿，是"这一轮还在不在"的寿命锚点。
      *
      * @return 剩余毫秒（&gt;0）；键不存在 / 无过期（-1）/ 读失败 ⇒ {@code null}。
-     * {@code null} 是"未知"，调用方不得折算成 0 或某个默认 24h。
+     * {@code null} 是"未知"，调用方不得折算成 0 或某个默认 26h。
      */
     public Long runKeyTtlRemainingMs(String runId) {
         if (StringUtils.isEmpty(runId)) {
@@ -6263,7 +6264,7 @@ public class RunStore {
     }
 
     /**
-     * 本次写入/续期应使用的 TTL：<b>整额 {@code app.ai.session-ttl}（默认 24h）</b>。
+     * 本次写入/续期应使用的 TTL：<b>整额会话内容 TTL（口子 + 固定 2h，默认 26h）</b>。
      *
      * <p>滑动续期：每一次写键（业务帧、心跳、台账、待决条目、
      * 序号、轮快照）都把该键重新养满一个 TTL —— 挂起等待期间的心跳按约 60s 的资源档续期 run 键，
@@ -6272,7 +6273,7 @@ public class RunStore {
      * 它的外置态不会被 6h 的创建时刻封顶掐断。整条会话的寿命由会话记忆键自己的滑动 TTL 承载。
      */
     private Duration ttlFor(String runId) {
-        return this.properties.getEffectiveSessionTtl();
+        return this.properties.getEffectiveSessionContentTtl();
     }
 
     // ── 上下文计量与压缩的三个键族（上下文统计与压缩专项批①） ──────────────────────
@@ -6308,7 +6309,7 @@ public class RunStore {
             Long stored = this.redis.execute(APPEND_SAFETY_EVENT_SCRIPT, List.of(key),
                     AiJsonUtils.OBJECT_MAPPER.writeValueAsString(event),
                     String.valueOf(SAFETY_LEDGER_MAX),
-                    String.valueOf(this.properties.getEffectiveSessionTtl().toMillis()));
+                    String.valueOf(this.properties.getEffectiveSessionContentTtl().toMillis()));
             if (stored == null) {
                 throw new IllegalStateException("Safety ledger append was not acknowledged");
             }

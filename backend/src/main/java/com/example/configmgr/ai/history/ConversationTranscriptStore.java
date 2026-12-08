@@ -325,7 +325,7 @@ public class ConversationTranscriptStore {
     ConversationTranscriptStore(StringRedisTemplate redis, Duration ttl, int maxEntries,
                                 long maxBytes) {
         this.redis = redis;
-        this.ttl = AiProperties.effectiveSessionTtl(ttl);
+        this.ttl = AiProperties.effectiveSessionContentTtl(ttl);
         this.maxEntries = Math.max(1, maxEntries);
         this.maxBytes = Math.max(1L, maxBytes);
     }

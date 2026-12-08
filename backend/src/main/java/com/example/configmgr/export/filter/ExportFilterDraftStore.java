@@ -71,7 +71,7 @@ public class ExportFilterDraftStore {
     @org.springframework.beans.factory.annotation.Autowired
     public ExportFilterDraftStore(@NonNull StringRedisTemplate redis, @NonNull AiProperties properties) {
         this.redis = Objects.requireNonNull(redis, "redis");
-        this.ttl = Objects.requireNonNull(properties, "properties").getEffectiveSessionTtl();
+        this.ttl = Objects.requireNonNull(properties, "properties").getEffectiveSessionContentTtl();
     }
 
     public Draft write(String sessionId, String runId, @NonNull List<ExportJobInput.Item> items) {

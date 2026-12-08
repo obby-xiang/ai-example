@@ -23,6 +23,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.RedisCallback;
+import org.springframework.data.redis.core.SetOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.ZSetOperations;
@@ -131,11 +132,10 @@ class SessionActivityRenewalTest {
     }
 
     /**
-     * C-1：全量 run 页只有"页内所有 run（含待决确认）都续期成功"才推进 SSCAN 游标；
-     * 页内确认键未扫完时保留页内未完成列表，下一拍继续，多拍并集覆盖整页与后续页。
+     * 新规格：一次真实活动在同一 owner 内走完全部 run 页与页内待决确认，结束时不留任何游标字段。
      */
     @Test
-    void runPageCursorAdvancesOnlyAfterTheWholePageIsRenewed() {
+    void runPageDrainsAllRunsAndPendingFormsInOneActivity() {
         RenewalFake fake = new RenewalFake();
         List<String> runs = runs(24);
         fake.setIndex(runsKey(), runs, 8);
@@ -145,62 +145,49 @@ class SessionActivityRenewalTest {
 
         assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-0", DATA_KEY))
                 .isEqualTo(SessionActivityRenewal.Result.RENEWED);
-        Set<String> firstPass = new LinkedHashSet<>(fake.takeRenewed());
-        assertThat(fake.cursorState.get("runsPending")).as("run-0 的待决确认还没扫完").contains("run-0");
-        assertThat(fake.cursorState.get("runsNext")).as("下一页游标已取到但页未完成").isEqualTo("1");
-        assertThat(fake.cursorState.get("formCursor:run-0")).as("确认游标保留在页内继续").isEqualTo("1");
-        assertThat(fake.cursorState).doesNotContainKey("runsCursor");
-        for (int index = 0; index < 8; index++) {
-            assertThat(firstPass).contains(RunStore.runScopedKey(RunStore.RUN_PREFIX, "run-" + index));
+        Set<String> renewed = new LinkedHashSet<>(fake.takeRenewed());
+
+        assertThat(fake.cursorState).as("同轮走完 ⇒ 不残留任何游标字段").isEmpty();
+        for (String runId : runs) {
+            assertThat(renewed).contains(RunStore.runScopedKey(RunStore.RUN_PREFIX, runId));
         }
-
-        assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-0", DATA_KEY))
-                .isEqualTo(SessionActivityRenewal.Result.RENEWED);
-        assertThat(fake.cursorState).doesNotContainKey("runsPending").doesNotContainKey("formCursor:run-0");
-        assertThat(fake.cursorState.get("runsCursor")).as("整页完成才推进到下一页").isEqualTo("1");
-
-        assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-0", DATA_KEY))
-                .isEqualTo(SessionActivityRenewal.Result.RENEWED);
-        assertThat(fake.cursorState.get("runsCursor")).as("第二页完成，推进到第三页").isEqualTo("2");
-
-        assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-0", DATA_KEY))
-                .isEqualTo(SessionActivityRenewal.Result.RENEWED);
-        Set<String> lastPass = new LinkedHashSet<>(fake.takeRenewed());
-        assertThat(fake.cursorState).doesNotContainKey("runsCursor");
-        assertThat(lastPass).contains(RunStore.runScopedKey(RunStore.RUN_PREFIX, "run-23"));
+        assertThat(renewed).contains(ExportFilterDraftStore.confirmedKey("run-0", "call-0"),
+                ExportFilterDraftStore.confirmedKey("run-0", "call-1"));
+        assertThat(fake.maxKeysPerPage).as("每页键预算 ≤ 1024").isLessThanOrEqualTo(1024);
     }
 
     /**
-     * C-1：某一拍的续期失败必须返回 FAILED，且不推进任何游标；重试从同一位置继续。
+     * 失败页不推进：失败后不落任何游标、只释放本 owner 的 60s 窗口；重试从同一位置一次走完。
      */
     @Test
-    void failedPassKeepsTheRunCursorAndReportsFailure() {
+    void failedPageReportsFailureAndRetryCompletesFromTheSamePage() {
         RenewalFake fake = new RenewalFake();
-        fake.setIndex(runsKey(), runs(24), 8);
+        List<String> runs = runs(24);
+        fake.setIndex(runsKey(), runs, 8);
         SessionActivityRenewal renewal = new SessionActivityRenewal(fake.template, new AiProperties());
-
-        assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-0", DATA_KEY))
-                .isEqualTo(SessionActivityRenewal.Result.RENEWED);
-        assertThat(fake.cursorState.get("runsCursor")).isEqualTo("1");
 
         fake.failNextPipeline = true;
         assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-0", DATA_KEY))
                 .as("失败不得包装成成功").isEqualTo(SessionActivityRenewal.Result.FAILED);
-        assertThat(fake.cursorState.get("runsCursor")).as("失败保留位置，不回退也不推进").isEqualTo("1");
+        assertThat(fake.cursorState).as("失败页不推进").isEmpty();
+        assertThat(fake.throttleDeletes).as("失败只释放本 owner 的 60s 窗口").isEqualTo(1);
+        fake.takeRenewed();
 
         assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-0", DATA_KEY))
                 .isEqualTo(SessionActivityRenewal.Result.RENEWED);
         Set<String> retried = new LinkedHashSet<>(fake.takeRenewed());
-        assertThat(fake.cursorState.get("runsCursor")).as("重试推进到下一页").isEqualTo("2");
-        assertThat(retried).contains(RunStore.runScopedKey(RunStore.RUN_PREFIX, "run-8"));
+        assertThat(fake.cursorState).as("重试从失败页继续并一次走完").isEmpty();
+        for (String runId : runs) {
+            assertThat(retried).contains(RunStore.runScopedKey(RunStore.RUN_PREFIX, runId));
+        }
     }
 
     /**
-     * C-1：单次 SSCAN 合法地返回超过 COUNT / 原硬上限的整页（64 run，cursor=0）；必须分拍处理完、
-     * 不得整拍永久失败、不得丢成员，且每拍键数不超过 1024。
+     * 单次 SSCAN 合法返回超过 COUNT 的整页（64 run，cursor=0）：同一活动内全部处理完、不丢成员，
+     * 且每页键数不超过 1024。
      */
     @Test
-    void oversizedRunPageIsProcessedAcrossPassesWithoutLosingMembers() {
+    void oversizedRunPageDrainsInOneActivityWithoutLosingMembers() {
         RenewalFake fake = new RenewalFake();
         List<String> runs = runs(64);
         fake.setSinglePage(runsKey(), runs);
@@ -208,37 +195,20 @@ class SessionActivityRenewalTest {
 
         assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-0", DATA_KEY))
                 .as("大页不得让整拍失败").isEqualTo(SessionActivityRenewal.Result.RENEWED);
-        List<String> firstPass = fake.takeRenewed();
-        assertThat(firstPass).hasSizeLessThanOrEqualTo(1024);
-        assertThat(fake.cursorState).as("页未处理完，SSCAN 游标不得推进").doesNotContainKey("runsCursor");
-        assertThat(fake.cursorState.get("runsPending")).isNotNull();
-        Set<String> renewed = new LinkedHashSet<>(firstPass);
+        Set<String> renewed = new LinkedHashSet<>(fake.takeRenewed());
 
-        int passes = 1;
-        while (!fake.cursorState.isEmpty()) {
-            assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-0", DATA_KEY))
-                    .as("第 %s 拍必须继续成功", passes + 1)
-                    .isEqualTo(SessionActivityRenewal.Result.RENEWED);
-            List<String> passKeys = fake.takeRenewed();
-            assertThat(passKeys).hasSizeLessThanOrEqualTo(1024);
-            renewed.addAll(passKeys);
-            passes++;
-            if (passes > 20) {
-                fail("oversized run page did not converge within 20 passes");
-            }
-        }
-
-        assertThat(fake.cursorState).as("全部成员处理完才清空状态").isEmpty();
+        assertThat(fake.cursorState).as("全部成员在同一活动内处理完").isEmpty();
+        assertThat(fake.maxKeysPerPage).as("每页键预算 ≤ 1024").isLessThanOrEqualTo(1024);
         for (String runId : runs) {
             assertThat(renewed).contains(RunStore.runScopedKey(RunStore.RUN_PREFIX, runId));
         }
     }
 
     /**
-     * C-1：单次 HSCAN 合法返回 64 条待决确认（超过 COUNT 与每拍配额）；分拍处理完才让 run 页推进。
+     * 单次 HSCAN 合法返回 64 条待决确认（超过 COUNT 与每页配额）：同一活动内走完，不丢成员。
      */
     @Test
-    void oversizedFormPageIsProcessedAcrossPassesWithoutLosingMembers() {
+    void oversizedFormPageDrainsInOneActivityWithoutLosingMembers() {
         RenewalFake fake = new RenewalFake();
         fake.setSinglePage(runsKey(), List.of("run-a"));
         Map<String, String> entries = new LinkedHashMap<>();
@@ -250,35 +220,20 @@ class SessionActivityRenewalTest {
 
         assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-a", DATA_KEY))
                 .isEqualTo(SessionActivityRenewal.Result.RENEWED);
-        List<String> firstPass = fake.takeRenewed();
-        assertThat(firstPass).hasSizeLessThanOrEqualTo(1024);
-        assertThat(fake.cursorState).containsKey("runsPending");
-        assertThat(fake.cursorState).containsKey("formPending:run-a");
-        Set<String> renewed = new LinkedHashSet<>(firstPass);
+        Set<String> renewed = new LinkedHashSet<>(fake.takeRenewed());
 
-        int passes = 1;
-        while (!fake.cursorState.isEmpty()) {
-            assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-a", DATA_KEY))
-                    .isEqualTo(SessionActivityRenewal.Result.RENEWED);
-            List<String> passKeys = fake.takeRenewed();
-            assertThat(passKeys).hasSizeLessThanOrEqualTo(1024);
-            renewed.addAll(passKeys);
-            passes++;
-            if (passes > 30) {
-                fail("oversized form page did not converge within 30 passes");
-            }
-        }
-
+        assertThat(fake.cursorState).as("64 条待决确认在同一活动内走完").isEmpty();
+        assertThat(fake.maxKeysPerPage).as("每页键预算 ≤ 1024").isLessThanOrEqualTo(1024);
         for (int index = 0; index < 64; index++) {
             assertThat(renewed).contains(ExportFilterDraftStore.confirmedKey("run-a", "call-" + index));
         }
     }
 
     /**
-     * C-1：单次 SSCAN 合法返回 100 个暂存 token（超过 COUNT 与每拍配额）；分拍处理完才推进游标。
+     * 单次 SSCAN 合法返回 100 个暂存 token（超过 COUNT 与每页配额）：同一活动内走完。
      */
     @Test
-    void oversizedStagingPageIsProcessedAcrossPassesWithoutLosingMembers() {
+    void oversizedStagingPageDrainsInOneActivityWithoutLosingMembers() {
         RenewalFake fake = new RenewalFake();
         List<String> tokens = new ArrayList<>();
         for (int index = 0; index < 100; index++) {
@@ -376,11 +331,11 @@ class SessionActivityRenewalTest {
     }
 
     /**
-     * 超容量 run 页每拍最多处理 8 个 run、每个 run 最多一次 HSCAN 响应；首个确认未完成的 run
-     * 停止本拍窗口并保留确认游标待下一拍，失败原位；多拍后才完成整页并覆盖全部 run。
+     * 513 run 的超容量页在同一活动内走完：每个 run 最多一次 HSCAN 响应，每页键预算 ≤ 1024，
+     * 全部成员都续到（不丢成员）。
      */
     @Test
-    void oversizedRunPageProcessesEightRunsPerWindowWithOneScanPerRun() {
+    void oversizedRunPageDrains513RunsWithOneScanPerPendingRun() {
         RenewalFake fake = new RenewalFake();
         List<String> runs = runs(513);
         fake.setSinglePage(runsKey(), runs);
@@ -391,39 +346,16 @@ class SessionActivityRenewalTest {
         assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-0", DATA_KEY))
                 .isEqualTo(SessionActivityRenewal.Result.RENEWED);
         Set<String> renewed = new LinkedHashSet<>(fake.takeRenewed());
-        assertThat(fake.takeHscanCalls()).as("首拍停在首个 run，只发一次 HSCAN").isEqualTo(1);
-        assertThat(fake.cursorState).as("游标非 0 时保留确认游标")
-                .containsKey("runsOffset")
-                .containsKey("formCursor:run-0")
-                .doesNotContainKey("runsCursor");
+        assertThat(fake.takeHscanCalls()).as("每个 run 的待决项按其页数各一次 HSCAN 响应")
+                .isBetween(1, 513 + 3);
+        assertThat(fake.cursorState).as("一次活动内走完全部 513 个 run").isEmpty();
+        assertThat(fake.maxKeysPerPage).as("每页键预算 ≤ 1024").isLessThanOrEqualTo(1024);
 
-        String offsetBefore = fake.cursorState.get("runsOffset");
-        String formBefore = fake.cursorState.get("formCursor:run-0");
-        fake.failNextPipeline = true;
-        assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-0", DATA_KEY))
-                .isEqualTo(SessionActivityRenewal.Result.FAILED);
-        fake.takeHscanCalls();
-        fake.takeRenewed();
-        assertThat(fake.cursorState.get("runsOffset")).as("失败原位").isEqualTo(offsetBefore);
-        assertThat(fake.cursorState.get("formCursor:run-0")).as("失败原位").isEqualTo(formBefore);
-
-        int passes = 1;
-        while (!fake.cursorState.isEmpty()) {
-            assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-0", DATA_KEY))
-                    .isEqualTo(SessionActivityRenewal.Result.RENEWED);
-            assertThat(fake.takeHscanCalls()).as("每拍最多 8 个 HSCAN 响应").isLessThanOrEqualTo(8);
-            List<String> passKeys = fake.takeRenewed();
-            assertThat(passKeys).hasSizeLessThanOrEqualTo(1024);
-            renewed.addAll(passKeys);
-            passes++;
-            if (passes > 700) {
-                fail("oversized run page did not converge within 700 passes");
-            }
-        }
-
-        assertThat(fake.cursorState).as("整页完成才清空状态").isEmpty();
         for (String runId : runs) {
             assertThat(renewed).contains(RunStore.runScopedKey(RunStore.RUN_PREFIX, runId));
+        }
+        for (String call : List.of("c0", "c1", "c2")) {
+            assertThat(renewed).contains(ExportFilterDraftStore.confirmedKey("run-0", call));
         }
     }
 
@@ -469,49 +401,252 @@ class SessionActivityRenewalTest {
      * 每拍 HSCAN ≤ 8、失败原位、最终全覆盖。
      */
     @Test
-    void oversizedRunPageCompletesAtEightRunsPerPassWithinTheTtlWindow() {
+    void oversizedRunPageCompletesInOneActivityWithoutLosingMembers() {
         RenewalFake fake = new RenewalFake();
         List<String> runs = runs(1441);
         fake.setSinglePage(runsKey(), runs);
         SessionActivityRenewal renewal = new SessionActivityRenewal(fake.template, new AiProperties());
 
-        Set<String> renewed = new LinkedHashSet<>();
-        int successfulPasses = 0;
-        int maxHscanPerPass = 0;
-        boolean failedOnce = false;
-        while (!fake.cursorState.isEmpty() || successfulPasses == 0) {
-            if (!failedOnce && successfulPasses == 10) {
-                String offsetBefore = fake.cursorState.get("runsOffset");
-                fake.failNextPipeline = true;
-                assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-0", DATA_KEY))
-                        .as("失败不得包装成成功").isEqualTo(SessionActivityRenewal.Result.FAILED);
-                fake.takeHscanCalls();
-                fake.takeRenewed();
-                assertThat(fake.cursorState.get("runsOffset")).as("失败原位").isEqualTo(offsetBefore);
-                failedOnce = true;
-                continue;
-            }
-            assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-0", DATA_KEY))
-                    .isEqualTo(SessionActivityRenewal.Result.RENEWED);
-            maxHscanPerPass = Math.max(maxHscanPerPass, fake.takeHscanCalls());
-            List<String> passKeys = fake.takeRenewed();
-            assertThat(passKeys).hasSizeLessThanOrEqualTo(1024);
-            renewed.addAll(passKeys);
-            successfulPasses++;
-            if (successfulPasses > 200) {
-                fail("oversized run page did not converge within 200 successful passes");
-            }
-        }
+        assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-0", DATA_KEY))
+                .isEqualTo(SessionActivityRenewal.Result.RENEWED);
+        Set<String> renewed = new LinkedHashSet<>(fake.takeRenewed());
 
-        assertThat(successfulPasses).as("1441 run / 每拍 8 个 = 181 拍").isEqualTo(181);
-        assertThat(maxHscanPerPass).as("每拍最多 8 个 HSCAN 响应").isLessThanOrEqualTo(8);
-        assertThat(successfulPasses * SessionActivityRenewal.THROTTLE_WINDOW.toMinutes())
-                .as("181 × 60s = 181 分钟 < 24h 滑动 TTL")
-                .isLessThan(Duration.ofDays(1).toMinutes());
-        assertThat(fake.cursorState).as("整页完成才清空状态").isEmpty();
+        assertThat(fake.cursorState).as("一次活动内走完全部 1441 个 run").isEmpty();
+        assertThat(fake.maxKeysPerPage).as("每页键预算 ≤ 1024").isLessThanOrEqualTo(1024);
+        assertThat(fake.takeHscanCalls()).as("每个 run 最多一次 HSCAN 响应").isLessThanOrEqualTo(1441);
         for (String runId : runs) {
             assertThat(renewed).contains(RunStore.runScopedKey(RunStore.RUN_PREFIX, runId));
         }
+    }
+
+    /**
+     * 同轮全量：内容键按 26h（内容 TTL）续，口子只在最后按 24h 续一次。
+     */
+    @Test
+    void contentKeysUseContentTtlAndTheGateIsRenewedLast() {
+        RenewalFake fake = new RenewalFake();
+        fake.setSinglePage(runsKey(), List.of("run-a"));
+        SessionActivityRenewal renewal = new SessionActivityRenewal(fake.template, new AiProperties());
+
+        assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-a", DATA_KEY))
+                .isEqualTo(SessionActivityRenewal.Result.RENEWED);
+
+        String gate = TenantKeyScope.scoped("ai:session:", TENANT, USER, SESSION);
+        assertThat(fake.ttlMillisByKey.get(gate)).as("口子 = 24h").isEqualTo(Duration.ofHours(24).toMillis());
+        assertThat(fake.ttlMillisByKey.get(DATA_KEY)).as("内容 = 26h").isEqualTo(Duration.ofHours(26).toMillis());
+        assertThat(fake.ttlMillisByKey.get(RunStore.runScopedKey(RunStore.RUN_PREFIX, "run-a")))
+                .as("run 内容 = 26h").isEqualTo(Duration.ofHours(26).toMillis());
+        assertThat(fake.renewed).as("口子在最后才续").endsWith(gate);
+    }
+
+    /**
+     * SKIPPED：别人持有窗口时既不续期、也不释放别人的窗口。
+     */
+    @Test
+    void skippedWindowIsNotReleasedAndNothingIsRenewed() {
+        RenewalFake fake = new RenewalFake();
+        fake.skipWindow = true;
+        SessionActivityRenewal renewal = new SessionActivityRenewal(fake.template, new AiProperties());
+
+        assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-a", DATA_KEY))
+                .isEqualTo(SessionActivityRenewal.Result.SKIPPED);
+        assertThat(fake.throttleDeletes).as("SKIPPED 不得删除别人的窗口").isZero();
+        assertThat(fake.renewed).as("SKIPPED 不续任何键").isEmpty();
+    }
+
+    /**
+     * 主 dataKey 消失：本轮失败、口子不续（不得无依据放宽）。
+     */
+    @Test
+    void missingMainDataKeyFailsWithoutRenewingTheGate() {
+        RenewalFake fake = new RenewalFake();
+        fake.setSinglePage(runsKey(), List.of("run-a"));
+        fake.missingKey = DATA_KEY;
+        SessionActivityRenewal renewal = new SessionActivityRenewal(fake.template, new AiProperties());
+
+        assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-a", DATA_KEY))
+                .isEqualTo(SessionActivityRenewal.Result.FAILED);
+        assertThat(fake.throttleDeletes).as("失败释放本 owner 窗口").isEqualTo(1);
+        assertThat(fake.renewed).as("口子未续").doesNotContain(TenantKeyScope.scoped("ai:session:", TENANT, USER, SESSION));
+    }
+
+    /**
+     * 口子消失：即使内容全部成功也不得报 RENEWED。
+     */
+    @Test
+    void missingGateFailsEvenWhenContentSucceeds() {
+        RenewalFake fake = new RenewalFake();
+        fake.setSinglePage(runsKey(), List.of("run-a"));
+        String gate = TenantKeyScope.scoped("ai:session:", TENANT, USER, SESSION);
+        fake.missingKey = gate;
+        SessionActivityRenewal renewal = new SessionActivityRenewal(fake.template, new AiProperties());
+
+        assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-a", DATA_KEY))
+                .isEqualTo(SessionActivityRenewal.Result.FAILED);
+    }
+
+    /**
+     * xtrim 低水位在 HEARTBEAT 内容面：真实活动会续它（缺失时 PEXPIRE 不重建）。
+     */
+    @Test
+    void xtrimLowWatermarkIsRenewedOnActivity() {
+        RenewalFake fake = new RenewalFake();
+        fake.setSinglePage(runsKey(), List.of("run-a"));
+        SessionActivityRenewal renewal = new SessionActivityRenewal(fake.template, new AiProperties());
+
+        assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-a", DATA_KEY))
+                .isEqualTo(SessionActivityRenewal.Result.RENEWED);
+        assertThat(fake.renewed).contains(RunStore.runScopedKey("ai:xtrim:", "run-a"));
+    }
+
+    /**
+     * 单 run 的表单扫描跨 9 个单成员/空 HSCAN 页：同一活动内全部续完、游标清空，口子最后续。
+     *
+     * <p>覆盖"每个非零后续游标都计入剩余工作量"：固定 8 页的预算必须按实际表单页增长，
+     * 否则第 9 页会被页预算截断，留下游标并丢掉该页的确认键。
+     */
+    @Test
+    void singleMemberAndEmptyFormPagesDrainInOneActivityAndTheGateIsLast() {
+        RenewalFake fake = new RenewalFake();
+        fake.setSinglePage(runsKey(), List.of("run-a"));
+        List<Map<String, String>> pages = new ArrayList<>();
+        List<String> expectedCalls = new ArrayList<>();
+        for (int index = 0; index < 9; index++) {
+            if (index % 2 == 0) {
+                pages.add(Map.of("call-" + index, "{}"));
+                expectedCalls.add("call-" + index);
+            } else {
+                pages.add(Map.of());
+            }
+        }
+        fake.hashIndex(RunStore.runScopedKey(RunStore.PENDING_PREFIX, "run-a"), pages);
+        SessionActivityRenewal renewal = new SessionActivityRenewal(fake.template, new AiProperties());
+
+        assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-a", DATA_KEY))
+                .isEqualTo(SessionActivityRenewal.Result.RENEWED);
+
+        String gate = TenantKeyScope.scoped("ai:session:", TENANT, USER, SESSION);
+        assertThat(fake.cursorState).as("9 页全部走完 ⇒ 不残留任何游标字段").isEmpty();
+        for (String call : expectedCalls) {
+            assertThat(fake.renewed).contains(ExportFilterDraftStore.confirmedKey("run-a", call));
+        }
+        assertThat(fake.renewed).as("口子在全部内容之后才续").endsWith(gate);
+        assertThat(fake.ttlMillisByKey.get(gate)).as("口子 = 24h").isEqualTo(Duration.ofHours(24).toMillis());
+        assertThat(fake.ttlMillisByKey.get(DATA_KEY)).as("内容 = 26h").isEqualTo(Duration.ofHours(26).toMillis());
+    }
+
+    /**
+     * 第二页失败：第一页已落盘的游标不得被覆盖，口子不续；重试从第二页继续并一次走完。
+     */
+    @Test
+    void secondPageFailureKeepsTheFirstPageCursorAndRetryResumesThere() {
+        RenewalFake fake = new RenewalFake();
+        List<String> runs = runs(24);
+        fake.setIndex(runsKey(), runs, 8);
+        fake.failPipelineContaining = RunStore.runScopedKey(RunStore.RUN_PREFIX, "run-8");
+        SessionActivityRenewal renewal = new SessionActivityRenewal(fake.template, new AiProperties());
+
+        assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-0", DATA_KEY))
+                .as("失败不得包装成成功").isEqualTo(SessionActivityRenewal.Result.FAILED);
+
+        String gate = TenantKeyScope.scoped("ai:session:", TENANT, USER, SESSION);
+        assertThat(fake.cursorState.get("runsCursor")).as("第一页已落盘的游标不被失败页覆盖").isEqualTo("1");
+        assertThat(fake.renewed).as("失败本拍不续口子").doesNotContain(gate);
+        assertThat(fake.throttleDeletes).as("失败只释放本 owner 的 60s 窗口").isEqualTo(1);
+        fake.takeRenewed();
+
+        assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-0", DATA_KEY))
+                .isEqualTo(SessionActivityRenewal.Result.RENEWED);
+        Set<String> retried = new LinkedHashSet<>(fake.takeRenewed());
+        assertThat(fake.cursorState).as("重试从第二页继续并一次走完").isEmpty();
+        for (String runId : runs.subList(8, runs.size())) {
+            assertThat(retried).contains(RunStore.runScopedKey(RunStore.RUN_PREFIX, runId));
+        }
+        assertThat(retried).as("重试成功后口子最后续").contains(gate);
+    }
+
+    /**
+     * 没有预绑身份：预算与暂存扫描仍按显式 tenant/user 拼键，不依赖 ThreadLocal。
+     */
+    @Test
+    void renewalWithoutBoundIdentityUsesTheExplicitIdentityForBudgetAndStaging() {
+        this.identity.close();
+        this.identity = null;
+        RenewalFake fake = new RenewalFake();
+        List<String> tokens = List.of("tok-a", "tok-b");
+        fake.setSinglePage(RedisChatMemoryRepository.stagingIndexKey(SESSION, TENANT, USER), tokens);
+        SessionActivityRenewal renewal = new SessionActivityRenewal(fake.template, new AiProperties());
+
+        assertThat(renewal.renewActivity(TENANT, USER, SESSION, null, DATA_KEY))
+                .as("无上下文也必须能按显式身份完成续期").isEqualTo(SessionActivityRenewal.Result.RENEWED);
+
+        assertThat(fake.sizedKeys).as("预算的暂存基数用显式身份键")
+                .contains(RedisChatMemoryRepository.stagingIndexKey(SESSION, TENANT, USER));
+        for (String token : tokens) {
+            assertThat(fake.renewed).contains(stagingKey(token));
+        }
+    }
+
+    /**
+     * 预绑了别的身份：本次续期仍只用入参的显式 tenant/user，不得串到线程上下文身份。
+     */
+    @Test
+    void renewalIgnoresADifferentBoundIdentityAndUsesTheExplicitOne() {
+        RenewalFake fake = new RenewalFake();
+        List<String> tokens = List.of("tok-a");
+        fake.setSinglePage(RedisChatMemoryRepository.stagingIndexKey(SESSION, TENANT, USER), tokens);
+        SessionActivityRenewal renewal = new SessionActivityRenewal(fake.template, new AiProperties());
+
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(2L, 202L)) {
+            assertThat(renewal.renewActivity(TENANT, USER, SESSION, null, DATA_KEY))
+                    .isEqualTo(SessionActivityRenewal.Result.RENEWED);
+        }
+
+        assertThat(fake.sizedKeys).as("预算的暂存基数用入参身份键")
+                .contains(RedisChatMemoryRepository.stagingIndexKey(SESSION, TENANT, USER));
+        assertThat(fake.sizedKeys).noneMatch(key -> key.contains(TenantKeyScope.segmentOf(2L, 202L)));
+        for (String token : tokens) {
+            assertThat(fake.renewed).contains(stagingKey(token));
+        }
+        assertThat(fake.renewed).as("不得续到线程上下文身份的键")
+                .noneMatch(key -> key.contains(TenantKeyScope.segmentOf(2L, 202L)));
+    }
+
+    /**
+     * 释放只删本拍自己写的窗口：键值仍等于本拍 token 时才 DEL。
+     */
+    @Test
+    void failedPageReleasesTheOwnerTokenItAcquired() {
+        RenewalFake fake = new RenewalFake();
+        fake.setSinglePage(runsKey(), List.of("run-a"));
+        fake.missingKey = DATA_KEY;
+        SessionActivityRenewal renewal = new SessionActivityRenewal(fake.template, new AiProperties());
+
+        assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-a", DATA_KEY))
+                .isEqualTo(SessionActivityRenewal.Result.FAILED);
+
+        assertThat(fake.throttleWrites).isEqualTo(1);
+        assertThat(fake.throttleDeletes).as("token 相等才删").isEqualTo(1);
+        assertThat(fake.throttleTokens).as("本拍自己的窗口已释放").isEmpty();
+    }
+
+    /**
+     * 窗口已被别的实例接管（键值不再等于本拍 token）：释放不得删别人的窗口。
+     */
+    @Test
+    void releaseKeepsAWindowAlreadyTakenOverByAnotherOwner() {
+        RenewalFake fake = new RenewalFake();
+        fake.setSinglePage(runsKey(), List.of("run-a"));
+        fake.missingKey = DATA_KEY;
+        fake.windowTakenOverBeforeRelease = true;
+        SessionActivityRenewal renewal = new SessionActivityRenewal(fake.template, new AiProperties());
+
+        assertThat(renewal.renewActivity(TENANT, USER, SESSION, "run-a", DATA_KEY))
+                .isEqualTo(SessionActivityRenewal.Result.FAILED);
+
+        assertThat(fake.throttleDeletes).as("值不匹配不得删除").isZero();
+        assertThat(fake.throttleTokens).as("别人的窗口原样保留")
+                .containsValue("another-instance-token");
     }
 
     private static List<String> runs(int count) {
@@ -553,6 +688,18 @@ class SessionActivityRenewalTest {
 
         private boolean failNextPipeline;
 
+        private String failPipelineContaining;
+
+        private boolean skipWindow;
+
+        private boolean windowTakenOverBeforeRelease;
+
+        private final Map<String, String> throttleTokens = new LinkedHashMap<>();
+
+        private final List<String> sizedKeys = new ArrayList<>();
+
+        private String missingKey;
+
         private boolean entriesCalled;
 
         private int multiGetCalls;
@@ -560,6 +707,14 @@ class SessionActivityRenewalTest {
         private int hscanCalls;
 
         private int throttleWrites;
+
+        private int throttleDeletes;
+
+        private final Map<String, Long> ttlMillisByKey = new LinkedHashMap<>();
+
+        private int keysSincePersist;
+
+        private int maxKeysPerPage;
 
         private final Map<String, ValueScanCursor<byte[]>> setPageCache = new LinkedHashMap<>();
 
@@ -570,11 +725,27 @@ class SessionActivityRenewalTest {
             HashOperations<String, Object, Object> hashes = mock(HashOperations.class);
             ZSetOperations<String, String> zsets = mock(ZSetOperations.class);
             when(this.template.opsForValue()).thenReturn(values);
+            SetOperations<String, String> sets = mock(SetOperations.class);
+            when(this.template.opsForSet()).thenReturn(sets);
+            when(sets.size(anyString())).thenAnswer(invocation -> {
+                String key = invocation.getArgument(0);
+                this.sizedKeys.add(key);
+                List<List<String>> pages = this.setPages.get(key);
+                if (pages == null) {
+                    return 0L;
+                }
+                long total = 0L;
+                for (List<String> page : pages) {
+                    total += page.size();
+                }
+                return total;
+            });
             when(this.template.opsForHash()).thenReturn(hashes);
             when(this.template.opsForZSet()).thenReturn(zsets);
             when(values.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenAnswer(invocation -> {
                 this.throttleWrites++;
-                return true;
+                this.throttleTokens.put(invocation.getArgument(0), invocation.getArgument(1));
+                return !this.skipWindow;
             });
             when(values.get(anyString())).thenAnswer(invocation -> this.currentRunId);
             when(hashes.entries(anyString())).thenAnswer(invocation -> {
@@ -607,7 +778,14 @@ class SessionActivityRenewalTest {
             when(this.template.execute(any(RedisCallback.class)))
                     .thenAnswer(invocation -> ((RedisCallback<?>) invocation.getArgument(0)).doInRedis(connection));
             when(this.template.execute(any(RedisScript.class), anyList(), any(Object[].class)))
-                    .thenAnswer(this::applyState);
+                    .thenAnswer(invocation -> {
+                        RedisScript<?> script = invocation.getArgument(0);
+                        String body = script == null ? null : script.getScriptAsString();
+                        if (body != null && body.contains("redis.call('DEL', KEYS[1])")) {
+                            return releaseOwner(invocation);
+                        }
+                        return applyState(invocation);
+                    });
             when(this.template.executePipelined(any(RedisCallback.class))).thenAnswer(this::pipeline);
         }
 
@@ -644,6 +822,8 @@ class SessionActivityRenewalTest {
         }
 
         private Object applyState(InvocationOnMock invocation) {
+            this.maxKeysPerPage = Math.max(this.maxKeysPerPage, this.keysSincePersist);
+            this.keysSincePersist = 0;
             Object[] arguments = invocation.getArguments();
             List<Object> flat = new ArrayList<>();
             for (int index = 2; index < arguments.length; index++) {
@@ -672,14 +852,57 @@ class SessionActivityRenewalTest {
             }
             RedisCallback<Object> callback = invocation.getArgument(0);
             RedisConnection connection = mock(RedisConnection.class);
-            List<String> batch = new ArrayList<>();
+            Map<String, Long> pageTtl = new LinkedHashMap<>();
             doAnswer(command -> {
-                batch.add(text(command.getArgument(0)));
+                pageTtl.put(text(command.getArgument(0)), command.getArgument(1));
                 return true;
             }).when(connection).pExpire(any(byte[].class), anyLong());
             callback.doInRedis(connection);
+            if (this.failPipelineContaining != null && pageTtl.containsKey(this.failPipelineContaining)) {
+                String failingKey = this.failPipelineContaining;
+                this.failPipelineContaining = null;
+                throw new IllegalStateException("simulated pipeline failure for " + failingKey);
+            }
+            List<String> batch = new ArrayList<>(pageTtl.keySet());
+            for (Map.Entry<String, Long> entry : pageTtl.entrySet()) {
+                this.ttlMillisByKey.put(entry.getKey(), entry.getValue());
+                this.keysSincePersist++;
+            }
             this.renewed.addAll(batch);
-            return Collections.nCopies(batch.size(), Boolean.TRUE);
+            List<Boolean> results = new ArrayList<>(batch.size());
+            for (String key : batch) {
+                results.add(!key.equals(this.missingKey));
+            }
+            return results;
+        }
+
+        /**
+         * 建模 {@code RELEASE_OWNER}：只有键值仍等于本拍 token 才删（模拟 {@code GET == ARGV[1]}）。
+         */
+        private Object releaseOwner(InvocationOnMock invocation) {
+            List<?> keys = invocation.getArgument(1);
+            String key = String.valueOf(keys.getFirst());
+            String provided = String.valueOf(firstScriptArgument(invocation));
+            if (this.windowTakenOverBeforeRelease) {
+                this.throttleTokens.put(key, "another-instance-token");
+            }
+            if (provided.equals(this.throttleTokens.get(key))) {
+                this.throttleTokens.remove(key);
+                this.throttleDeletes++;
+                return 1L;
+            }
+            return 0L;
+        }
+
+        private static Object firstScriptArgument(InvocationOnMock invocation) {
+            Object[] arguments = invocation.getArguments();
+            for (int index = 2; index < arguments.length; index++) {
+                if (arguments[index] instanceof Object[] nested) {
+                    return nested.length == 0 ? null : nested[0];
+                }
+                return arguments[index];
+            }
+            return null;
         }
 
         private Object completedSetPage(String key, String cursor) {

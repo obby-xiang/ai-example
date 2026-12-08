@@ -3,6 +3,8 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.observe.RedisDegradation;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.data.redis.RedisSystemException;
@@ -35,6 +37,21 @@ class CancellationRegistryFailClosedTest {
 	private static final String RUN_ID = "run-cancel-a5";
 
 	private final AiProperties properties = new AiProperties();
+
+	private RequestContextUtils.SafeCloseable identity;
+
+	@BeforeEach
+	void bindIdentity() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
+	}
+
+	@AfterEach
+	void releaseIdentity() {
+		if (this.identity != null) {
+			this.identity.close();
+			this.identity = null;
+		}
+	}
 
 	@Test
 	void readFailureIsUnknownAndRefusesToAnswerNotCancelled() {
@@ -95,8 +112,8 @@ class CancellationRegistryFailClosedTest {
 
 		ArgumentCaptor<Duration> ttl = ArgumentCaptor.forClass(Duration.class);
 		verify(values).set(anyString(), anyString(), ttl.capture());
-		assertThat(ttl.getValue()).as("取消旗标与会话同寿：统一压到 24h")
-			.isEqualTo(Duration.ofHours(24));
+		assertThat(ttl.getValue()).as("取消旗标与会话内容同寿（口子 24h + 2h 宽限）")
+			.isEqualTo(Duration.ofHours(26));
 	}
 
 	@Test
@@ -173,7 +190,7 @@ class CancellationRegistryFailClosedTest {
 	@Test
 	void cancelStateDoesNotCreateALocalFlagForAnUnregisteredRun() {
 		FakeLeaseRedis fake = new FakeLeaseRedis();
-		fake.strings.put(CancellationRegistry.CANCEL_PREFIX + RUN_ID, "inst-a");
+		fake.strings.put(CancellationRegistry.cancelKey(RUN_ID), "inst-a");
 		CancellationRegistry registry = new CancellationRegistry(fake.redis, this.properties);
 
 		assertThat(registry.cancelState(RUN_ID)).isEqualTo(CancellationRegistry.CancelState.CANCELLED);

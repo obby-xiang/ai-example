@@ -37,7 +37,7 @@ class RedisChatMemoryCounterTtlTest {
 
 	private static final String GENERATION_KEY = "chat:mem:1:101:{" + CID + "}:gen";
 
-	private static final Duration TTL = Duration.ofHours(6);
+	private static final Duration TTL = Duration.ofHours(26);
 
 	private static final int WINDOW = 40;
 

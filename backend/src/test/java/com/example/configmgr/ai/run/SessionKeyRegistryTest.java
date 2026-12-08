@@ -10,9 +10,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 会话级键族登记表（超时面治理批① 第 11 项）。
  *
- * <p>锁三件事：<b>清点不缺项</b>（run 级 16 + session 级 6）、<b>续期面口径不变</b>
- * （心跳 exactly 5；读侧 = 心跳 5 + 契约位 3 + 取消 1 = 9 个<b>新增</b>面）、
- * <b>取消信号的 TTL 与会话同寿</b>（600s → 24h）。
+ * <p>锁三件事：<b>清点不缺项</b>（run 级 17 + session 级 6）、<b>续期面口径不变</b>
+ * （心跳 exactly 6〔含 {@code ai:xtrim}；读侧在此之外追加 5 个面〕）、
+ * <b>取消信号的 TTL 与会话同寿</b>（600s → 会话内容 TTL，默认 26h）。
  */
 class SessionKeyRegistryTest {
 
@@ -24,27 +24,27 @@ class SessionKeyRegistryTest {
 
 	@Test
 	void registryCoversRunAndSessionScopesWithoutGaps() {
-		assertThat(SessionKeyRegistry.entries()).hasSize(22);
+		assertThat(SessionKeyRegistry.entries()).hasSize(23);
 		assertThat(SessionKeyRegistry.entries()).filteredOn(e -> e.scope() == SessionKeyRegistry.Scope.RUN)
-			.as("run 级 16 条（含轻量状态键、claim、per-run 取号计数器与业务活动锚点）")
-			.hasSize(16);
+			.as("run 级 17 条（含轻量状态键、claim、xtrim 低水位、per-run 取号计数器与业务活动锚点）")
+			.hasSize(17);
 		assertThat(SessionKeyRegistry.entries()).filteredOn(e -> e.scope() == SessionKeyRegistry.Scope.SESSION)
 			.as("session 级 6 条（session:current + ctx 两件套 + safety + create_task 草案 + 活动续期游标）")
 			.hasSize(6);
 		assertThat(SessionKeyRegistry.entries()).extracting(SessionKeyRegistry.Entry::prefix)
-			.contains("ai:run:", "ai:runstate:", "ai:pending:", "ai:seq:", "ai:xevents:", "ai:req:", "ai:decided:",
-					"ai:fence:run:", "ai:lease:epoch:", "ai:cancel:", "ai:beat:", "ai:activity:", "ai:ledger:",
-					"ai:idem:", "ai:claim:", "ai:observed:", "ai:session:current:", "ai:ctx:", "ai:ctx:ledger:",
-					"ai:safety:", "ai:ctdraft:", "ai:session:user-activity-shard:");
+			.contains("ai:run:", "ai:runstate:", "ai:pending:", "ai:seq:", "ai:xevents:", "ai:xtrim:", "ai:req:",
+					"ai:decided:", "ai:fence:run:", "ai:lease:epoch:", "ai:cancel:", "ai:beat:", "ai:activity:",
+					"ai:ledger:", "ai:idem:", "ai:claim:", "ai:observed:", "ai:session:current:", "ai:ctx:",
+					"ai:ctx:ledger:", "ai:safety:", "ai:ctdraft:", "ai:session:user-activity-shard:");
 	}
 
 	@Test
-	void heartbeatFaceStaysAtExactlyFiveKeys() {
-		// 红线：RunStoreSlidingTtlTest 断言 renewSuspensionTtl 的 5 个键都续到
+	void heartbeatFaceIncludesXtrimAlongsideTheOriginalFive() {
+		// 红线：RunStoreSlidingTtlTest 断言 renewSuspensionTtl 的 5 个键都续到；R1 追加 ai:xtrim（内容键）
 		// （L-139 后逐键 try，不再锁"恰好 5 次调用"的形态）
 		assertThat(SessionKeyRegistry.renewalPrefixes(SessionKeyRegistry.Renewal.HEARTBEAT)).containsExactly(
-				"ai:run:", "ai:runstate:", "ai:pending:", "ai:seq:", "ai:xevents:");
-		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.HEARTBEAT)).hasSize(5);
+				"ai:run:", "ai:runstate:", "ai:pending:", "ai:seq:", "ai:xevents:", "ai:xtrim:");
+		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.HEARTBEAT)).hasSize(6);
 	}
 
 	@Test
@@ -54,9 +54,9 @@ class SessionKeyRegistryTest {
 	}
 
 	@Test
-	void heartbeatAndReadFacesTogetherCoverTheTenTouchKeys() {
-		// touchActiveRun = 心跳 5 + 读侧 5（cancel 之前是 5+3；取号计数器与 fence 同面后是 5+5）
-		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.HEARTBEAT)).hasSize(5);
+	void heartbeatAndReadFacesTogetherCoverTheElevenTouchKeys() {
+		// touchActiveRun = 心跳 6（含 xtrim）+ 读侧 5（cancel 之前是 5+3；取号计数器与 fence 同面后是 5+5）
+		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.HEARTBEAT)).hasSize(6);
 		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.READ)).hasSize(5);
 	}
 
@@ -78,7 +78,7 @@ class SessionKeyRegistryTest {
 		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.HEARTBEAT))
 			.extracting(builder -> builder.apply("r1"))
 			.containsExactly(store.runKey("r1"), store.runStateKey("r1"), store.pendingKey("r1"), store.seqKey("r1"),
-					store.xeventsKey("r1"));
+					store.xeventsKey("r1"), RunStore.runScopedKey(RedisFrameStore.XTRIM_PREFIX, "r1"));
 	}
 
 	@Test
@@ -92,10 +92,10 @@ class SessionKeyRegistryTest {
 			.doesNotContain("ai:activity:");
 	}
 
-	// ── 取消信号：600s → session-ttl（24h） ────────────────────────────────
+	// ── 取消信号：600s → 会话内容 TTL（默认 26h） ──────────────────────────
 
 	@Test
-	void cancelFlagTtlEqualsTheSessionTtl() {
+	void cancelFlagTtlEqualsTheSessionContentTtl() {
 		FakeLeaseRedis fake = new FakeLeaseRedis();
 		CancellationRegistry registry = new CancellationRegistry(fake.redis, this.properties);
 
@@ -104,12 +104,12 @@ class SessionKeyRegistryTest {
 		assertThat(fake.string(CancellationRegistry.cancelKey("run-cancel"))).as("权威标志已写")
 			.isEqualTo("inst-a");
 		assertThat(fake.expiry(CancellationRegistry.cancelKey("run-cancel")))
-			.as("取消信号随会话共亡（原 600s = total-budget×2）")
-			.isEqualTo(Duration.ofHours(24));
+			.as("取消信号随会话共亡（原 600s = total-budget×2；现为口子 24h + 固定 2h 宽限）")
+			.isEqualTo(Duration.ofHours(26));
 	}
 
 	@Test
-	void cancelFlagTtlFollowsAConfiguredSessionTtl() {
+	void cancelFlagTtlFollowsAConfiguredSessionContentTtl() {
 		AiProperties custom = new AiProperties();
 		custom.setSessionTtl(Duration.ofHours(6));
 		FakeLeaseRedis fake = new FakeLeaseRedis();
@@ -117,7 +117,9 @@ class SessionKeyRegistryTest {
 
 		registry.cancel("run-cancel-2", "inst-a");
 
-		assertThat(fake.expiry(CancellationRegistry.cancelKey("run-cancel-2"))).isEqualTo(Duration.ofHours(6));
+		assertThat(fake.expiry(CancellationRegistry.cancelKey("run-cancel-2")))
+			.as("口子 6h ⇒ 内容 8h（固定 2h 宽限）")
+			.isEqualTo(Duration.ofHours(8));
 	}
 
 }
