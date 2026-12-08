@@ -35628,6 +35628,57 @@
           "reason": "最终 diff/stat 哈希经 scoped DeepSeek 与 K3 终审批准；IDEA Reformat 零变化、返修后 test-compile 和 diff check 通过，真实模型三场景明确 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:f3dcd1022c593fa2514929a1e558ba4c3a0576555a55b054a9d7d60db36f2f35",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 AiPanel 编辑消息覆盖保护由原生 window.confirm 改为既有 Element Plus ElMessageBox.confirm：非空草稿仅在确认后回填并聚焦，cancel/close 静默保留草稿，其他异常经现有 logCaughtError 后停止回填；空/全空白路径、消息、发送和焦点语义不变。复用现有 i18n 键与 element-plus 依赖，不新增组件、样式或文案 key。最终变更含 1 个生产文件及 3 个既有测试文件的最小适配，测试文件按 v3 门禁排除 covered files；独立 DeepSeek 首轮发现两处既有测试仍依赖原生确认，K3 批准精确扩范围后完成适配，scoped DeepSeek 与 K3 静态终审均 APPROVED。最终 diff SHA-256=05bbd793ca6483aba8a247a9d33e3be295803d6b7f7515e945378fe9485ca7fe，stat SHA-256=c7fd1167afff0dacf2674154e8cf5e64499608320c73084a788644f4f21348c4；前端未使用 IDEA。原三个目标 it 分别逐单 RED→GREEN；task3 适配段确认框一次与回填断言已通过，但目标 it 随后因基线已无 user-select 控件而 FAILED，经 HEAD 与52b09364历史证实为先存红灯，不写成通过。typecheck/lint/build EXIT=0，E2E-F06、真实浏览器确认/取消/Esc及异常分支 NOT_RUN。",
+      "reviewedAt": "2026-12-08T10:15:02+08:00",
+      "reviewer": "施工：DeepSeek；独立复审：DeepSeek scoped APPROVED；独立复核：K3.1 Pro 静态终审 APPROVED；交付门禁：主控逐 hunk 复核 + 前端 typecheck/lint/build，前端禁止 IDEA",
+      "specChanges": [
+        {
+          "change": "编辑用户消息且输入框含非空白草稿时，覆盖确认由阻塞式 window.confirm 改为项目异步 ElMessageBox.confirm，复用现有正文、标题、确认/取消和 warning 样式。",
+          "reason": "用户明确要求使用项目统一对话框，消除浏览器原生交互并保留草稿覆盖保护。",
+          "impact": "确认后仍只回填正文并聚焦，不发送、不修改消息；取消、关闭和 Esc 静默保留原输入，其他异常可观测且不误覆盖；空/全空白草稿仍不弹框。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "仅新增既有 ElMessageBox import、editMessage 异步确认/异常收口及同步注释；空输入、回填、聚焦、不发送和消息不变路径保持不变，未做 IDEA 格式化。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用现有 element-plus 2.9.3 与项目 i18n/logCaughtError，package.json 和锁文件零 diff，无新增依赖或同义组件。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "Vue/TypeScript 变更保持现有格式、显式大括号与既有异常处理模式；前端未使用 IDEA Reformat。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "cancel/close 为正常出口不记错误；其他异常对象交现有 logCaughtError，停止回填且无未处理 Promise 拒绝，不伪造成功。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "只在非空草稿将被覆盖时请求用户决策，复用既有 i18n 文案；取消/关闭静默，空草稿不打扰，不新增技术话术。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未修改 API、SSE、Redis、任务状态或工具协议；仅本地编辑输入框确认交互变化。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改流式解析、Unicode 或 JSON；deriveCopyText 仍复用原有正文提取。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "4 文件最终 diff 经 DeepSeek 与 K3 双审；typecheck/lint/build 通过，task3 先存红灯和 E2E/真实浏览器 NOT_RUN 均如实保留，不宣称全量测试通过。"
+        }
+      }
     }
   ]
 }

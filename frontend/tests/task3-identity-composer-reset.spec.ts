@@ -33,6 +33,13 @@ vi.mock('@/router', () => ({
   ROUTE_NAMES: new Proxy({}, { get: (_target, key) => String(key) })
 }))
 
+const confirmMock = vi.hoisted(() => vi.fn())
+
+vi.mock('element-plus', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('element-plus')>()
+  return { ...actual, ElMessageBox: { confirm: confirmMock } }
+})
+
 const stubs = {
   'el-alert': true,
   'el-button': { template: '<button><slot /></button>' },
@@ -74,6 +81,7 @@ beforeEach(() => {
   for (const fn of Object.values(api)) {
     fn.mockReset()
   }
+  confirmMock.mockReset()
   installIdentityFixture({ sessionId: 7001 })
   api.tenantUsers.mockResolvedValue(DIRECTORY)
   api.createSession.mockResolvedValue('7002')
@@ -114,11 +122,12 @@ describe('Task 3 · 跨身份草稿', () => {
 
     // 先打一份草稿，再点「编辑」：覆盖保护要求先确认，确认后只回填该条正文。
     await wrapper.find('[data-testid="composer-input"]').setValue('还没发出去的草稿')
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    confirmMock.mockResolvedValue(undefined)
     await wrapper.find('[data-testid="edit-msg-u-1"]').trigger('click')
+    await flushPromises()
+    expect(confirmMock).toHaveBeenCalledTimes(1)
     expect((wrapper.find('[data-testid="composer-input"]').element as HTMLTextAreaElement).value)
       .toBe('原始问题')
-    confirmSpy.mockRestore()
 
     // 同租户换用户 → 换身份/换会话。
     await wrapper.find('[data-testid="user-select"]').setValue('72')

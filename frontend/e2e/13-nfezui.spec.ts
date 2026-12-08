@@ -501,7 +501,7 @@ test.describe('@stub 13a · F 反馈与消息操作', () => {
     await expect(page.locator('[data-testid="ai-feedback-view"]')).toContainText('暂无')
   })
 
-  test('E2E-F06 编辑用户消息（2026-10-30 直裁：只回填）：不弹确认、不删其后消息；随后发送是普通新消息', async ({ page }) => {
+  test('E2E-F06 编辑用户消息（2026-10-30 直裁：只回填）：非空草稿先确认、全空白草稿不弹确认、不删其后消息；随后发送是普通新消息', async ({ page }) => {
     await openPanel(page)
     await seedRound(page, 'F06-一')
     await seedRound(page, 'F06-二')
@@ -512,26 +512,22 @@ test.describe('@stub 13a · F 反馈与消息操作', () => {
     const originalText = (await firstUser.innerText()).trim()
     const editId = ((await firstUser.getAttribute('data-testid')) ?? '').replace('msg-bubble-', '')
 
-    // 覆盖保护（2026-10-30 补充规格）：输入框有非空白草稿 ⇒ 先弹**一次**「覆盖」确认；
+    // 覆盖保护（2026-10-30 补充规格）：输入框有非空白草稿 ⇒ 先弹**一次** Element Plus「覆盖」确认；
     // 删除提示已随重跑入口退役，这里不再有第二道确认。
     await page.locator('[data-testid="composer-input"]').fill('草稿占位')
-    const dialogs: string[] = []
-    const onDialog = async (dialog: { message(): string; accept(): Promise<void> }): Promise<void> => {
-      dialogs.push(dialog.message())
-      await dialog.accept()
-    }
-    page.on('dialog', onDialog)
     await page.locator(`[data-testid="edit-msg-${editId}"]`).click()
-    await expect.poll(async () => dialogs.length).toBe(1)
-    expect(dialogs[0]).toContain('覆盖')
+    const messageBox = page.locator('.el-message-box')
+    await expect(messageBox).toHaveCount(1)
+    await expect(messageBox.locator('.el-message-box__message')).toContainText('覆盖')
+    await messageBox.locator('.el-message-box__btns .el-button--primary').click()
+    await expect(messageBox).toHaveCount(0)
     await expect(page.locator('[data-testid="composer-input"]')).toHaveValue(originalText)
 
     // 全空白草稿不算「用户真的有草稿」：不弹确认，直接回填
     await page.locator('[data-testid="composer-input"]').fill('   ')
     await page.locator(`[data-testid="edit-msg-${editId}"]`).click()
     await expect(page.locator('[data-testid="composer-input"]')).toHaveValue(originalText)
-    page.off('dialog', onDialog)
-    expect(dialogs).toHaveLength(1)
+    await expect(page.locator('.el-message-box')).toHaveCount(0)
     // 其后消息一条不删：两轮对话原样在屏上
     expect(await userBubbles(page).count()).toBe(2)
     await expect(assistantBubbles(page)).toHaveCount(2)
