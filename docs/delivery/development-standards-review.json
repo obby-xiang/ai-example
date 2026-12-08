@@ -35852,6 +35852,57 @@
           "reason": "批准diff逐字节复现，双审APPROVED，IDEA增量仅布局且test-compile通过；两个单方法RED/GREEN和真实环境NOT_RUN均如实记录。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:3c3c11c9ac8262dd71ad921543351f1383846fc5d0dd6b52fbd3c789cca8049a",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 Reactor dropped-error 窄归类：新增AI装配组件在@PostConstruct仅安装一次Hook，只把外层CompletionException且cause解包为CancellationException的丢弃异常归为独立计数+中性DEBUG；直接CancellationException、其他包装和真实异常仍以Operators日志输出ERROR及完整Throwable。Hook在Reactor 3.7.18为组合而非覆盖，未改连接器、取消传播、StreamWatchdog、SSE、业务终态或依赖。主线两个新文件与双审批准task4-stop-log.diff SHA-256=a38c684755af29b3c661429880fac9ad8a412e08114ef1a63a521c4963bd8081逐字节一致；DeepSeek scoped与K3交付确认APPROVED。生产Java主线IDEA Reformat返回ok零变化，最终离线test-compile EXIT=0。单方法测试真实复现旧默认ERROR后验证归类及四类负向，最终GREEN日志<RUNTIME_LOG_DIR>/task4-stop-log-green.log。真实停止和真实非取消上游失败NOT_RUN，进程级同形包装取消会被全局归类的残余影响已披露。",
+      "reviewedAt": "2026-12-08T12:06:52+08:00",
+      "reviewer": "施工：DeepSeek；独立复审：DeepSeek scoped APPROVED；K3.1 Pro 交付确认 APPROVED；主线交付：主控逐字节核对 + IDEA零变化 + test-compile",
+      "specChanges": [
+        {
+          "change": "仅dropped CompletionException(CancellationException)由默认ERROR改为独立计数+DEBUG，其他dropped异常保持Operators ERROR和完整堆栈。",
+          "reason": "JDK HttpClient正常取消的包装异常被Reactor误判为dropped error，但整通道静音会掩盖真实失败。",
+          "impact": "只改变日志/计数归类，不改变取消和业务结果；该Hook为进程级，同形包装取消无论来源均归类，其他异常不受影响。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiReactorDroppedErrorClassifier.java",
+          "status": "checked",
+          "reason": "新增唯一安装点、窄谓词、取消计数/中性DEBUG及非取消Operators ERROR；主线IDEA零格式变化。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用现有Reactor Hooks/Exceptions、SLF4J和JDK原子类，无新增依赖。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "生产类经主线IDEA Reformat零变化，使用既有组件装配和显式分支。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "仅窄取消归类，真实异常保留ERROR/Throwable；DEBUG无用户停止误归因，未整通道静音。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未修改用户提示、页面或交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未修改API、SSE、Redis、线程池、连接器或取消传播，仅安装日志归类Hook。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改编码、JSON或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "批准diff逐字节一致、双审通过、IDEA零变化和test-compile通过；单方法负向充分，真实停止/真实失败明确NOT_RUN。"
+        }
+      }
     }
   ]
 }
