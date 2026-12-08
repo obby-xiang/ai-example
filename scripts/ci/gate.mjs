@@ -48,6 +48,8 @@ const SUREFIRE = 'backend/target/surefire-reports'
 // §7.3-③：影子期判据（O4）= 漏检 ≤ 1 笔 / 300 笔。
 const SHADOW_WINDOW = 300
 const SHADOW_MAX_MISSED = 1
+const YARN = process.platform === 'win32' ? 'yarn.cmd' : 'yarn'
+const SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i
 
 // ------------------------------------------------------------------ 参数
 
@@ -56,13 +58,20 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--tier') opts.tier = argv[++i]
-    else if (a === '--base') opts.base = argv[++i]
+    else if (a === '--base') opts.base = argv[++i] ?? ''
     else if (a === '--shadow') opts.shadow = true
-    else if (a === '--mvn') opts.mvn = argv[++i]
+    else if (a === '--mvn') opts.mvn = argv[++i] ?? ''
     else if (a === '--help' || a === '-h') opts.help = true
     else throw new Error(`unknown argument: ${a}`)
   }
   return opts
+}
+
+function requireHexSha(value, flag) {
+  if (typeof value !== 'string' || !SHA_RE.test(value)) {
+    throw new Error(`${flag} must be a 40- or 64-character hexadecimal SHA`)
+  }
+  return value
 }
 
 function usage() {
@@ -135,9 +144,27 @@ function bundledMaven() {
   return null
 }
 
+function requireMvn(value, label = '--mvn') {
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new Error(`${label} must be a non-empty executable path or command`)
+  }
+  if (value.startsWith('-')) {
+    throw new Error(`${label} must be an executable path or command, not a flag`)
+  }
+  if (/[\0\r\n"&|<>^%!;]/.test(value)) {
+    throw new Error(`${label} contains characters that are not allowed`)
+  }
+  const normalized = normalizeExe(value)
+  if (/[\\/]/.test(normalized) && !existsSync(normalized)) {
+    throw new Error(`${label} does not exist: ${value}`)
+  }
+  return normalized
+}
+
 function resolveMvn(explicit) {
-  const fromEnv = explicit || process.env.MVN
-  if (fromEnv) return normalizeExe(fromEnv)
+  if (explicit !== null) return requireMvn(explicit, '--mvn')
+  const fromEnv = process.env.MVN
+  if (fromEnv) return requireMvn(fromEnv, 'MVN')
   const probe = spawnSync('mvn -v', { shell: true, stdio: 'ignore' })
   if (probe.status === 0) return 'mvn'
   const bundled = bundledMaven()
@@ -163,12 +190,20 @@ const steps = []
  * 跑一条命令，输出全量落到日志文件（不进终端，避免把 Maven/vitest 的整屏灌进对话），
  * 失败时由调用方决定是否 tail。返回 { code, seconds, logFile }。
  */
-function shell(name, command, cwd = REPO) {
+function shell(name, commandArgs, cwd = REPO) {
+  if (!Array.isArray(commandArgs) || commandArgs.length === 0) {
+    throw new Error(`empty command for step ${name}`)
+  }
   mkdirSync(LOG_ROOT, { recursive: true })
   const logFile = path.join(LOG_ROOT, `${name}.log`)
   const fd = openSync(logFile, 'w')
   const t0 = process.hrtime.bigint()
-  const r = spawnSync(command, { cwd, shell: true, stdio: ['ignore', fd, fd], env: process.env })
+  const [exe, ...args] = commandArgs
+  const windowsWrapper = process.platform === 'win32'
+    && (/(\.cmd|\.bat)$/i.test(exe) || /^(mvn|yarn)$/i.test(exe))
+  const r = windowsWrapper
+    ? spawnSync([exe, ...args].map(quote).join(' '), { cwd, shell: true, stdio: ['ignore', fd, fd], env: process.env })
+    : spawnSync(exe, args, { cwd, shell: false, stdio: ['ignore', fd, fd], env: process.env })
   closeSync(fd)
   const seconds = Number(process.hrtime.bigint() - t0) / 1e9
   return { code: r.status ?? -1, seconds, logFile }
@@ -182,9 +217,9 @@ function tail(logFile, n = 30) {
 }
 
 /** 一步 = 一条命令 + 一行结果。note 供汇总表使用。 */
-function step(name, command, { cwd = REPO, note = '' } = {}) {
+function step(name, commandArgs, { cwd = REPO, note = '' } = {}) {
   process.stdout.write(`[gate] ${name} ... `)
-  const r = shell(name, command, cwd)
+  const r = shell(name, commandArgs, cwd)
   const ok = r.code === 0
   console.log(`${ok ? 'ok' : 'RED'} ${fmt(r.seconds)}${note ? `  ${note}` : ''}`)
   steps.push({ name, ...r, ok, note })
@@ -195,15 +230,15 @@ function step(name, command, { cwd = REPO, note = '' } = {}) {
 // ------------------------------------------------------------------ 后端
 
 function mvnInBackend({ includes, enUS }) {
-  const parts = [quote(MVN), '-o', '-B', 'test']
+  const parts = [MVN, '-o', '-B', 'test']
   if (includes) {
     parts.push(`-Dsurefire.includesFile=${includes}`)
     // §3.8：清单里若有陈旧条目（测试已删/改名），surefire 不得因此红。
     parts.push('-Dsurefire.failIfNoSpecifiedTests=false')
   }
   // L-61 口径：MAVEN_OPTS 只作用于 Maven 自身 JVM，surefire fork 只认 -DargLine。
-  if (enUS) parts.push('-DargLine="-Duser.language=en -Duser.country=US"')
-  return parts.join(' ')
+  if (enUS) parts.push('-DargLine=-Duser.language=en -Duser.country=US')
+  return parts
 }
 
 /** 读 surefire XML（口径 = TEST-*.xml 求和，与看板既有门禁口径一致）。 */
@@ -295,8 +330,8 @@ function shadowVerdict(ledger) {
 
 function selectStep() {
   process.stdout.write('[gate] selection set (select-tests.mjs) ... ')
-  const cmd = ['node scripts/ci/select-tests.mjs',
-    `--base ${quote(BASE)}`, `--map ${MAP}`, `--out ${INCLUDES}`, `--audit ${AUDIT}`, '--quiet'].join(' ')
+  const cmd = ['node', 'scripts/ci/select-tests.mjs',
+    '--base', BASE, '--map', MAP, '--out', INCLUDES, '--audit', AUDIT, '--quiet']
   const r = shell('select', cmd)
   const inc = readIncludes()
   const audit = readAudit()
@@ -465,23 +500,23 @@ function staticAndFrontend({ withBuild }) {
   let red = false
   const frontend = path.join(REPO, 'frontend')
 
-  const t = step('frontend unit tests (full vitest)', 'yarn test', { cwd: frontend })
+  const t = step('frontend unit tests (full vitest)', [YARN, 'test'], { cwd: frontend })
   const vitestCount = countVitest(t.logFile)
   if (vitestCount) steps[steps.length - 1].note = vitestCount
   if (!t.ok) red = true
 
-  const tc = step('frontend type check (vue-tsc --noEmit)', 'yarn typecheck', { cwd: frontend })
+  const tc = step('frontend type check (vue-tsc --noEmit)', [YARN, 'typecheck'], { cwd: frontend })
   if (!tc.ok) red = true
 
   if (withBuild) {
-    const bd = step('frontend build (vite build)', 'yarn build', { cwd: frontend })
+    const bd = step('frontend build (vite build)', [YARN, 'build'], { cwd: frontend })
     if (!bd.ok) red = true
   }
 
-  const docs = step('doc consistency gate (check-docs)', 'node scripts/ci/check-docs.mjs')
+  const docs = step('doc consistency gate (check-docs)', ['node', 'scripts/ci/check-docs.mjs'])
   if (!docs.ok) red = true
 
-  const i18n = step('i18n residue (--strict ratchet)', 'node scripts/ci/check-i18n-residue.mjs --strict')
+  const i18n = step('i18n residue (--strict ratchet)', ['node', 'scripts/ci/check-i18n-residue.mjs', '--strict'])
   if (!i18n.ok) red = true
 
   return red
@@ -538,11 +573,16 @@ function main() {
   }
   console.log(`[gate] tier=${opts.tier}${opts.shadow ? ' (shadow mode)' : ''}`)
   console.log(`[gate] mvn=${displayExe(MVN)}`)
-  try {
-    BASE = opts.base || git(['merge-base', 'origin/main', 'HEAD']).trim()
-  } catch {
-    console.error('[gate] cannot resolve a diff base (no origin/main: shallow clone or fresh repo). Pass --base <sha> explicitly')
-    return 3
+  if (opts.base !== null) {
+    BASE = requireHexSha(opts.base, '--base')
+  } else {
+    try {
+      BASE = git(['merge-base', 'origin/main', 'HEAD']).trim()
+    } catch {
+      console.error('[gate] cannot resolve a diff base (no origin/main: shallow clone or fresh repo). Pass --base <sha> explicitly')
+      return 3
+    }
+    BASE = requireHexSha(BASE, 'merge-base')
   }
   console.log(`[gate] base=${BASE}`)
 
