@@ -122,6 +122,17 @@
       </button>
     </div>
 
+    <!-- 过期后旧内容只读标识：内容保留可见，发送与继续会话操作被拦截。 -->
+    <div
+        v-if="sessionExpiredReadOnly"
+        class="m-2 flex items-center gap-[8px] rounded-[9px] border border-solid border-[#f0d5d0] bg-[#fdf1ef] px-[11px] py-[8px] text-[12.2px] leading-[1.6] text-[#1f2328]"
+        data-testid="session-expired-readonly"
+    >
+      <span class="flex-[0_0_14px] w-[14px] h-[14px] rounded-[50%] border-solid border-[1.3px] border-[#c0392b] text-[#c0392b] text-[9px] font-bold flex items-center justify-center"
+            aria-hidden="true">!</span>
+      <span class="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{{ t('ai.panel.sessionExpired.readOnly') }}</span>
+    </div>
+
     <!-- 单行通知槽——普通通知 = demo v7 `.notice`（虚线灰底 + — 描边圆），取消 / 重试 / 幂等等通知的承载位；
          R-165 S3a（R11 指挥官裁决）：error 级通知改走 v7 `.enotice` 红族（浅红底 + 浅红描边 + 圆角 9 + ! 圆标）。
          上方已有池饱和专属 Alert 时，本槽不再叠一遍同义文案。 -->
@@ -1291,40 +1302,6 @@
         </div>
       </div>
     </div>
-
-    <dialog
-        ref="newChatDialogRef"
-        class="m-auto max-h-[calc(100dvh-32px)] w-[min(360px,calc(100vw-32px))] overflow-auto overscroll-contain rounded-[14px] border border-solid border-[#e3e6ea] bg-white p-0 text-[#1f2328] shadow-[0_24px_64px_rgba(16,24,40,0.24)] backdrop:bg-[rgba(15,23,42,0.4)]"
-        aria-labelledby="new-chat-title"
-        aria-describedby="new-chat-desc new-chat-note"
-        data-testid="new-chat-dialog"
-        @close="onNewChatDialogClose"
-    >
-      <form method="dialog" class="px-[18px] pb-[16px] pt-[18px]">
-        <span
-            class="grid h-[30px] w-[30px] place-items-center rounded-full border border-solid border-[#f0d5d0] bg-[#fdf1ef] text-[15px] font-bold leading-none text-[#c0392b]"
-            aria-hidden="true">!</span>
-        <h2 id="new-chat-title" class="m-0 mt-[10px] text-[15.5px] leading-[1.45] [font-weight:650]">{{
-            t('ai.panel.newChatConfirm.title')
-          }}</h2>
-        <p id="new-chat-desc" class="m-0 mt-[6px] text-[12.8px] leading-[1.7] text-[#57606a]">{{
-            t('ai.panel.newChatConfirm.description')
-          }}</p>
-        <p v-show="newChatNote !== null" id="new-chat-note"
-           class="m-0 mt-[8px] rounded-[8px] border border-solid border-[#fde68a] bg-[#fffbeb] px-[9px] py-[7px] text-[12.2px] leading-[1.65] text-[#b45309]">
-          {{ newChatNote }}</p>
-        <div class="mt-[16px] flex justify-end gap-[8px]">
-          <button type="submit" value="cancel" autofocus
-                  class="rounded-[8px] border border-solid border-[#e3e6ea] bg-white px-[14px] py-[6px] text-[12.8px] leading-[1.5] text-[#57606a] transition-all duration-[150ms] hover:border-[#8b949e] hover:text-[#1f2328]">
-            {{ t('ai.panel.newChatConfirm.cancel') }}
-          </button>
-          <button type="submit" value="confirm"
-                  class="rounded-[8px] border border-solid border-transparent bg-[#c0392b] px-[14px] py-[6px] text-[12.8px] font-semibold leading-[1.5] text-white transition-all duration-[150ms] hover:brightness-[1.06]">
-            {{ t('ai.panel.newChatConfirm.confirm') }}
-          </button>
-        </div>
-      </form>
-    </dialog>
   </div>
 </template>
 
@@ -1477,6 +1454,10 @@ import {UI_HANDOFF_TOOLS} from '@/types/tools'
 import {resolveAiRef} from '@/utils/ai-regions'
 import {identityFingerprint} from '@/utils/ai-identity'
 import {parseToolArgs} from '@/utils/frontend-tools'
+import {
+  readOnlyFormValues as readOnlyFormValuesOf,
+  readonlyFilterCurrentValues as readonlyFilterCurrentValuesOf
+} from '@/utils/ai-panel-readonly-values'
 import type {FormSpec} from '@/types/form-schema'
 import type {ExportFilterItemInput, ExportJobInput} from '@/types/export-filter'
 import type {ErrorCardVariant} from '@/utils/error-card'
@@ -2222,8 +2203,45 @@ const visibleEmptyStateChips = [
   {id: 'knowledgeQa', title: 'knowledgeQaTitle', prompt: 'knowledgeQaPrompt', hint: 'knowledgeQaHint', icon: '?'}
 ] as const
 
-function fillPreset(text: string): void {
+/**
+ * 输入覆盖的统一确认：返回 `true` = 可以写入 `nextText`。
+ *
+ * <p>同文不弹（没有覆盖，也无需打扰）；当前草稿全空白视作没有草稿，直接写入；
+ * 其余先 `ElMessageBox.confirm`，取消/关闭保持原文。快捷消息与「编辑」共用这一处，
+ * 标题/正文由入口传入（编辑沿用既有文案，快捷消息用中性文案）。
+ */
+async function confirmComposerOverwrite(nextText: string, title: string, message: string): Promise<boolean> {
+  if (nextText === inputText.value) {
+    return false
+  }
+  if (inputText.value.trim() === '') {
+    return true
+  }
+  try {
+    await ElMessageBox.confirm(
+      message,
+      title,
+      {
+        type: 'warning',
+        confirmButtonText: t('common.action.confirm'),
+        cancelButtonText: t('common.action.cancel')
+      }
+    )
+    return true
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') {
+      return false
+    }
+    logCaughtError(error, 'components/AiPanel/AiPanel.vue:confirmComposerOverwrite')
+    return false
+  }
+}
+
+async function fillPreset(text: string): Promise<void> {
   if (!chipsAvailable.value) {
+    return
+  }
+  if (!(await confirmComposerOverwrite(text, t('ai.panel.overwriteTitle'), t('ai.panel.presetOverwriteConfirm')))) {
     return
   }
   inputText.value = text
@@ -4571,6 +4589,8 @@ const noticeCoveredByAlert = computed(() => (ai.poolSaturated !== null
     || (healthBlocksSend.value && ai.noticeCode === 'ai.notice.aiDisabled'))
 
 /** 自动恢复通知静默；最终恢复失败由 recoveryErrorVisible 单独呈现。 */
+const sessionExpiredReadOnly = computed(() => ai.sessionExpiryState === 'expired'
+    || ai.sessionExpiryState === 'purged')
 const noticeBarVisible = computed(() => ai.notice !== null
     && ai.noticeCode !== 'ai.notice.upstreamRetry'
     && !noticeCoveredByAlert.value)
@@ -4786,26 +4806,11 @@ async function loadEarlierHistory(): Promise<void> {
  * 空 / 全空白字符不打扰，直接复制聚焦。确认只决定"敢不敢覆盖草稿"，与发送/重跑无关。
  */
 async function editMessage(m: ChatMessage): Promise<void> {
-  if (inputText.value.trim() !== '') {
-    try {
-      await ElMessageBox.confirm(
-        t('ai.panel.overwriteConfirm'),
-        t('ai.panel.editMessage'),
-        {
-          type: 'warning',
-          confirmButtonText: t('common.action.confirm'),
-          cancelButtonText: t('common.action.cancel')
-        }
-      )
-    } catch (error) {
-      if (error === 'cancel' || error === 'close') {
-        return
-      }
-      logCaughtError(error, 'components/AiPanel/AiPanel.vue:editMessage')
-      return
-    }
+  const next = deriveCopyText(m)
+  if (!(await confirmComposerOverwrite(next, t('ai.panel.editMessage'), t('ai.panel.overwriteConfirm')))) {
+    return
   }
-  inputText.value = deriveCopyText(m)
+  inputText.value = next
   composerRef.value?.focus({preventScroll: true})
 }
 
@@ -4909,35 +4914,18 @@ function cardFormSpec(part: ToolPart): FormSpec | null {
   return spec
 }
 
-/** 已受理的提交值持续回填；后续执行结局不再清空卡体快照。 */
+/** 已受理的提交值优先；未提交的停止/取消保留值只作只读展示回退（不冒充已提交）。 */
 function readOnlyFormValues(part: ToolPart): Record<string, unknown> | null {
-  return part.submittedValues ?? null
+  return readOnlyFormValuesOf(part, cardFormSpec(part), ai.unsubmittedFormValues)
 }
 
 /**
  * 只读筛选卡取值：**提交快照优先**；本端刚提交且批准帧/回包尚未衔接快照的窗口用本地 draft；
- * 其余（409 syncing、他端、拒绝/取消、无 submission）一律回退 pending 的权威 currentValues。
- * 取的是同一份 `submittedValues.items`/`exportFilterDraft`，不另建存储。
+ * 未提交（停止/取消/过期）仍待动作时回退本卡 `exportFilterDraft`（仅展示）；
+ * 其余已决卡以 pending 的权威 currentValues 为准。取值规则见 `ai-panel-readonly-values`。
  */
 function readonlyFilterCurrentValues(part: ToolPart): ExportFilterItemInput[] {
-  const submitted = part.submittedValues?.items
-  if (Array.isArray(submitted)) {
-    return submitted as ExportFilterItemInput[]
-  }
-  // 仅本端提交在途（gateSubmission approved 且非 syncing、段 approved+running+非待动作）才用 draft；
-  // pending/同步中/已拒绝不得把本地草稿当成已提交事实。
-  const gate = ai.gateSubmissions[part.toolCallId]
-  if (gate?.decision === 'approved' && gate.syncing === false
-      && part.decision === 'approved' && part.status === 'running' && part.requiresAction === false
-      && Array.isArray(part.exportFilterDraft)) {
-    return part.exportFilterDraft
-  }
-  // 已决只读卡：权威 args 是该卡的唯一显示来源；本地草稿只是未提交编辑，不得覆盖已决入参。
-  const authoritative = exportFilterPending(part)?.currentValues
-  if (Array.isArray(authoritative)) {
-    return authoritative
-  }
-  return []
+  return readonlyFilterCurrentValuesOf(part, ai.gateSubmissions[part.toolCallId])
 }
 
 /**
@@ -4959,6 +4947,35 @@ watch(
     {flush: 'sync'}
 )
 
+/**
+ * 发送前的会话权威检查：过期/已销毁时**不发送、不清输入**，弹统一确认。
+ * 确认只新建会话（Task 1 会保留草稿），不自动重发；网络/服务异常归为 UNKNOWN，照常发送。
+ */
+async function confirmSessionAliveBeforeSend(): Promise<boolean> {
+  const state = await ai.checkSessionStatus()
+  if (state !== 'EXPIRED' && state !== 'PURGED') {
+    return true
+  }
+  try {
+    await ElMessageBox.confirm(
+      t('ai.panel.sessionExpired.message'),
+      t('ai.panel.sessionExpired.title'),
+      {
+        type: 'warning',
+        confirmButtonText: t('ai.panel.sessionExpired.newChat'),
+        cancelButtonText: t('common.action.cancel')
+      }
+    )
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      logCaughtError(error, 'components/AiPanel/AiPanel.vue:sessionExpired')
+    }
+    return false
+  }
+  await ai.resetSession()
+  return false
+}
+
 async function send(): Promise<void> {
   const draft = inputText.value
   const text = draft.trim()
@@ -4973,6 +4990,10 @@ async function send(): Promise<void> {
   }
   // 身份目录不可用 / 尚未发号 ⇒ 发送闸关闭（按钮已 disabled，这里兜住回车路径）。
   if (identityBlocked.value) {
+    return
+  }
+  // 过期保护：在清空输入、创建乐观气泡之前确认会话仍存在；不过期才继续。
+  if (!(await confirmSessionAliveBeforeSend())) {
     return
   }
   // 发送即统一 pinBottom 强制钉底（上滑暂停不挡住主动发送）。
@@ -5081,7 +5102,6 @@ async function copyMessage(message: ChatMessage): Promise<void> {
  * 新建对话（会话销毁口径）：确认后清屏 + 换新 sessionId +
  * 完整销毁旧会话（服务端 purge；前端按响应 clientCleanup 精确清镜像/草稿）。
  */
-const newChatDialogRef = ref<HTMLDialogElement | null>(null)
 const newChatWaiting = computed(() => ai.suspended
     || ai.pendingConfirm !== null
     || ai.activeForm !== null
@@ -5094,7 +5114,11 @@ const newChatNote = computed(() => {
   return ai.loading ? t('ai.panel.newChatConfirm.runningNote') : null
 })
 
-function newChat(): void {
+/**
+ * 新建对话：与“覆盖输入”共用 `ElMessageBox.confirm`，正文保留运行中/等待操作说明，
+ * 并明确“输入草稿会保留”；确认只新建（Task 1 保留草稿），不自动发送。
+ */
+async function newChat(): Promise<void> {
   if (ai.restoringRecovery) {
     return
   }
@@ -5102,17 +5126,28 @@ function newChat(): void {
     void ai.resetSession()
     return
   }
-  newChatDialogRef.value?.showModal()
-}
-
-function onNewChatDialogClose(): void {
-  const dialog = newChatDialogRef.value
-  if (!dialog) {
+  const lines = [t('ai.panel.newChatConfirm.description')]
+  if (newChatNote.value !== null) {
+    lines.push(newChatNote.value)
+  }
+  lines.push(t('ai.panel.newChatConfirm.draftNote'))
+  try {
+    await ElMessageBox.confirm(
+      lines.join('\n'),
+      t('ai.panel.newChatConfirm.title'),
+      {
+        type: 'warning',
+        confirmButtonText: t('common.action.confirm'),
+        cancelButtonText: t('common.action.cancel')
+      }
+    )
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      logCaughtError(error, 'components/AiPanel/AiPanel.vue:newChat')
+    }
     return
   }
-  const choice = dialog.returnValue
-  dialog.returnValue = ''
-  if (choice === 'confirm' && !ai.restoringRecovery) {
+  if (!ai.restoringRecovery) {
     void ai.resetSession()
   }
 }
@@ -5564,6 +5599,18 @@ function retryIdentity(): void {
   void ai.retryIdentitySession()
 }
 
+/** 打开/刷新/回前台：只读检查一次，过期只提示（不自动重置、不自动重发、不重复弹）。 */
+async function checkPassiveSessionExpiry(): Promise<void> {
+  const state = await ai.checkSessionStatus()
+  if (state === 'EXPIRED' || state === 'PURGED') {
+    ai.noteSessionExpiredOnce()
+  }
+}
+
+function onWindowPageShow(): void {
+  void checkPassiveSessionExpiry()
+}
+
 onMounted(async () => {
   // 所有权是所有会话读写的启动闸：复制页签先清继承现场，再装镜像/工作区订阅、发探测、
   // 读目录、重挂或恢复工具。无 Web Locks 时同步按恢复处理，不增加额外等待。
@@ -5578,6 +5625,8 @@ onMounted(async () => {
   if (!ai.messages.length) {
     await ai.loadHistory()
   }
+  await checkPassiveSessionExpiry()
+  window.addEventListener('pageshow', onWindowPageShow)
   // 收起态挂载时没有消息树可观测；展开 watch 会在新 DOM 落地后补绑。
   if (ai.expanded) {
     attachMessageViewObservers()
@@ -5591,6 +5640,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('pageshow', onWindowPageShow)
   if (copyTimer !== null) {
     clearTimeout(copyTimer)
     copyTimer = null

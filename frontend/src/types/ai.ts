@@ -92,6 +92,11 @@ export interface AiChatRequest {
    */
   clientRequestId?: string
   /**
+   * 本地已有历史/会话指针时置 `true`：后端据此在“检查时 ALIVE、发送时已过期”的竞态中
+   * 返回 `SESSION_EXPIRED`，而不是静默用同一 id 重建口子。首轮不传（或 false）。
+   */
+  expectExistingSession?: boolean
+  /**
    * 模型覆盖（可选）：缺省按后端默认解析链（is_default → 首个 enabled → 全局默认 → env）；
    * 显式 modelId 必须同时携带所属 providerId。当前对话界面不发送本键。
    */
@@ -966,6 +971,8 @@ export interface ActiveGenerativeForm {
   /** 已过防御性解析的表单 schema */
   form: FormSpec
   status: GenerativeFormStatus
+  /** 取消意图在途（与真正提交区分）：停止/收口不得把取消未知冻结成「已提交」。 */
+  cancelling?: boolean
   /** 客户端复核 / 后端 FORM_RESULT_REJECTED 的提示（null = 无） */
   error: string | null
   /**

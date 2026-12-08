@@ -37018,6 +37018,43 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审批准，构建与3单it真实，未跑身份单点和E2E残留均明确NOT_RUN及后续待办。"}
       }
+    },
+    {
+      "fingerprint": "sha256:0ea4d23df634fa49ae50195f621f2c1c0151071f21ae050ddbc048275e9f79bf",
+      "status": "reviewed",
+      "reason": "四项前端交互按批准设计完成：统一覆盖/新建ElMessageBox与composer草稿保留；未提交展示值/DefSelector表格/筛选草稿/cancelling；只读状态、被动提示、发送前与SESSION_EXPIRED兜底、expectExistingSession首轮false续聊true、确认/表单/赞踩拦截和状态复位。DeepSeek与K3最终APPROVED。K3-1..6及T1/T2/T3对应单点RED/GREEN，typecheck/lint/build通过；18段14tracked513+/110-+4新增。过程NON-COMPLIANT：一次Python改DefSelector不追认；T2-g仅模块导入RED，T2-h与补充回归仅GREEN不冒充完整TDD。真实浏览器/E2E/完整套件/后端联调NOT_RUN。",
+      "reviewedAt": "2026-12-08T19:08:19+08:00",
+      "reviewer": "施工：DeepSeek agent-1539；独立复审：DeepSeek agent-293；K3.1 Pro agent-1634终审APPROVED；主控交付核对",
+      "specChanges": [
+        {"change":"快捷消息和编辑消息统一覆盖确认，新建对话保留composer草稿。","reason":"防止无提示覆盖和新建丢输入。","impact":"同文/空白不弹，取消保留原文；新建成功或失败草稿均保留且不自动发送。"},
+        {"change":"停止/取消后选择卡保持DefSelector表格并展示未提交草稿，筛选卡保留exportFilterDraft。","reason":"避免布局退化、默认值误全选和未提交内容丢失。","impact":"未提交值不写submittedValues，取消中停止不冻结为已提交。"},
+        {"change":"新增会话状态提示和发送前/响应过期拦截。","reason":"过期后不得误发或丢草稿，网络异常不得误报。","impact":"旧内容只读，过期弹窗新建并保留草稿，不自动重发；UNKNOWN不显示过期。"},
+        {"change":"续聊请求携带expectExistingSession=true，首轮为false。","reason":"配合服务端防止检查与发送间旧会话静默重建。","impact":"按实际本地历史判定，新建/切换清旧过期状态。"}
+      ],
+      "files": [
+        {"path":"docs/superpowers/plans/2026-12-08-ai-composer-card-expiry.md","status":"checked","reason":"四项任务、接口、TDD和审查边界计划。"},
+        {"path":"docs/superpowers/specs/2026-12-08-ai-composer-card-expiry-design.md","status":"checked","reason":"用户批准的四项交互规格。"},
+        {"path":"frontend/src/api/ai.ts","status":"checked","reason":"新增只读sessionStatus API，无反馈列表回扩。"},
+        {"path":"frontend/src/components/AiPanel/AiPanel.vue","status":"checked","reason":"统一guard/ElMessageBox、新建草稿、发送前检查、过期提示和只读卡片。"},
+        {"path":"frontend/src/components/AiPanel/FormRenderer.vue","status":"checked","reason":"只读选择字段始终DefSelector，options派生且无默认全选。"},
+        {"path":"frontend/src/components/wizard/DefSelector.vue","status":"checked","reason":"SelectorDefRow类型与空列处理；Python过程违规已登记不追认。"},
+        {"path":"frontend/src/locales/en-US.json","status":"checked","reason":"覆盖/新建/过期英文文案。"},
+        {"path":"frontend/src/locales/zh-CN.json","status":"checked","reason":"覆盖/新建/过期中文文案。"},
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"草稿保留、未提交展示、取消状态、过期检查/提示/响应和expectExisting请求。"},
+        {"path":"frontend/src/types/ai.ts","status":"checked","reason":"表单展示/取消状态与ChatRequest expectExisting字段。"},
+        {"path":"frontend/src/types/api.ts","status":"checked","reason":"新增SESSION_EXPIRED错误码和状态类型。"},
+        {"path":"frontend/src/types/definition.ts","status":"checked","reason":"选择表展示行类型。"},
+        {"path":"frontend/src/utils/ai-panel-readonly-values.ts","status":"checked","reason":"提交值优先、未提交/筛选草稿只读回退，未提交不伪装已提交。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用ElMessageBox、现有composer镜像/DefSelector/Store，无新增依赖。"},
+        "java-api-style": {"status":"not-affected","reason":"仅前端与文档，未使用IDEA前端格式化。"},
+        "logging-exception-safety": {"status":"checked","reason":"UNKNOWN不伪装过期，SESSION_EXPIRED提示不被通用错误覆盖，未提交不伪成功。"},
+        "toc-interaction": {"status":"checked","reason":"静默保留草稿和原卡布局，必要确认统一，无自动重发或技术话术。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"只读状态与expectExisting契约配合后端，多页签不共享永久过期标志；真实联调NOT_RUN。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审最终批准，构建与单点真实，过程违规/TDD缺口及真实环境NOT_RUN均保留。"}
+      }
     }
   ]
 }

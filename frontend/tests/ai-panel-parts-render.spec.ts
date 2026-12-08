@@ -6880,3 +6880,58 @@ describe('P10 门卡字段/后果值域（P-3…P-6）', () => {
     expect(gateWithImpact.find('[data-testid="gate-consequence"]').text()).toBe('将发布 3 个配置定义')
   })
 })
+
+/**
+ * 2026-12-08：停止后未提交 GF 只读卡 —— DefSelector 表格、草稿选中、无 default 全选、不显示已提交。
+ */
+describe('2026-12-08 · 停止后的未提交选择卡', () => {
+  it('停止后只读卡保持表格并显示草稿选中，不显示已提交', async () => {
+    const message = buildMessage([
+      {
+        kind: 'tool', seg: 0, toolCallId: 'g-stop', name: 'generative_form', kind2: 'FRONTEND',
+        status: 'expired', requiresAction: false,
+        args: JSON.stringify({
+          form: {
+            purpose: 'SELECT_DEFINITIONS',
+            fields: [{
+              key: 'defCodes',
+              label: '导出范围',
+              type: 'multi_select',
+              required: true,
+              options: [{ value: 'HB', label: '华北' }, { value: 'HD', label: '华东' }]
+            }]
+          }
+        })
+      }
+    ])
+    message.id = 'a-gf-stop'
+    useAiStore().unsubmittedFormValues['g-stop'] = { defCodes: ['HB'] }
+
+    const wrapper = await mountPanel([message], {
+      realForm: true,
+      stubs: {
+        DefSelector: {
+          props: ['defs', 'modelValue', 'disabled'],
+          template: '<div class="def-selector-stub" :data-defs="JSON.stringify(defs)" '
+              + ':data-value="JSON.stringify(modelValue)" :data-disabled="String(disabled)" />'
+        }
+      }
+    })
+    const receipt = wrapper.find('[data-testid="hitl-receipt"]')
+    expect(receipt.exists()).toBe(true)
+    expect(receipt.text()).not.toContain('已提交')
+
+    await wrapper.find('[data-testid="ro-toggle-g-stop"]').trigger('click')
+    const body = wrapper.find('[data-testid="ro-body-g-stop"]')
+    expect(body.find('[data-testid="ro-form-g-stop"]').exists()).toBe(true)
+    const selector = body.find('.def-selector-stub')
+    expect(selector.exists()).toBe(true)
+    expect(JSON.parse(selector.attributes('data-defs') ?? '[]')).toEqual([
+      { code: 'HB', name: '华北' },
+      { code: 'HD', name: '华东' }
+    ])
+    expect(JSON.parse(selector.attributes('data-value') ?? '[]')).toEqual(['HB'])
+    expect(selector.attributes('data-disabled')).toBe('true')
+    wrapper.unmount()
+  })
+})

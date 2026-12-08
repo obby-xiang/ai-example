@@ -194,6 +194,7 @@
       "staleConfirmCard": "已失效，本轮已结束，未执行。",
       "mirrorQuotaExceeded": "当前浏览器无法保存本轮草稿，刷新后可能看不到刚才的对话。",
       "sessionPurged": "对话已自动更新。刚才那条消息没有发出，内容已保留在输入框，请重新发送。",
+      "sessionExpired": "本次对话已过期，旧内容仅本机可见；发送已暂停。可新建对话，输入草稿会保留。",
       "formSubmittedElsewhere": "该表单已在其他窗口提交，本地填写已停止",
       "upstreamRetry": "连接中断，正在恢复",
       "turnError": "本轮未完成，已生成和已填写的内容保留。请重试。",
@@ -443,6 +444,7 @@
         "description": "当前对话将被清空，且无法恢复。",
         "runningNote": "当前回答仍在生成，清空后本轮内容将不会保留。",
         "pendingNote": "当前对话还有待确认或填写的操作，清空后这些内容将不会保留。",
+        "draftNote": "输入框草稿会保留。",
         "cancel": "取消",
         "confirm": "确认"
       },
@@ -466,7 +468,15 @@
       "taskTarget": "{type}任务 #{taskId}『{title}』",
       "taskTargetUntitled": "{type}任务 #{taskId}",
       "taskActionTarget": "{action}：{target}",
+      "overwriteTitle": "覆盖输入",
       "overwriteConfirm": "输入框已有内容，继续编辑将覆盖现有输入。是否覆盖？",
+      "presetOverwriteConfirm": "输入框已有内容，继续将覆盖现有输入。是否覆盖？",
+      "sessionExpired": {
+        "title": "对话已过期",
+        "message": "本次对话已过期，消息未发送；新建对话会保留输入草稿。",
+        "newChat": "新建对话（保留草稿）",
+        "readOnly": "本次对话已过期，以下内容仅本机可见（只读）；发送与继续会话操作已暂停。"
+      },
       "sendNotSentInline": "（这条消息没有发出去：{message}）",
       "degradeUnknown": "未检测到 AI 可用性，请稍后重试或联系管理员。",
       "composer": {

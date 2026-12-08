@@ -343,3 +343,53 @@ describe('2026-10-30 补充：编辑的覆盖保护（草稿非空先确认）',
     wrapper.unmount()
   })
 })
+
+/**
+ * 2026-12-08：快捷消息（suggestion chip）复用与「编辑」同一套覆盖确认。
+ *
+ * <p>草稿非空时先 `ElMessageBox.confirm`；取消/关闭保留原文；同文不弹；确认才写入示例。
+ */
+describe('2026-12-08：快捷消息复用统一覆盖确认', { timeout: 20_000 }, () => {
+  async function mountEmptyWithDraft(draft: string): Promise<{
+    wrapper: ReturnType<typeof mount>
+    input: HTMLTextAreaElement
+  }> {
+    const wrapper = await mountPanel()
+    await waitForSelector(wrapper, '[data-testid="suggestion-chip"]')
+    const box = wrapper.find('[data-testid="composer-input"]')
+    await box.setValue(draft)
+    return { wrapper, input: box.element as HTMLTextAreaElement }
+  }
+
+  it('草稿非空 + 取消：保留原文，不写入示例', async () => {
+    const { wrapper, input } = await mountEmptyWithDraft('还没发出去的草稿')
+    confirmMock.mockRejectedValueOnce('cancel')
+
+    await wrapper.find('[data-testid="suggestion-chip"]').trigger('click')
+    await flushPromises()
+
+    expect(confirmMock).toHaveBeenCalledTimes(1)
+    expect(input.value).toBe('还没发出去的草稿')
+
+    wrapper.unmount()
+  })
+
+  it('同文不弹；异文确认后写入示例', async () => {
+    const { wrapper, input } = await mountEmptyWithDraft('列出全部配置定义')
+
+    await wrapper.find('[data-testid="suggestion-chip"]').trigger('click')
+    await flushPromises()
+    expect(confirmMock).not.toHaveBeenCalled()
+    expect(input.value).toBe('列出全部配置定义')
+
+    await wrapper.find('[data-testid="composer-input"]').setValue('别的草稿')
+    confirmMock.mockResolvedValue(undefined)
+    await wrapper.find('[data-testid="suggestion-chip"]').trigger('click')
+    await flushPromises()
+
+    expect(confirmMock).toHaveBeenCalledTimes(1)
+    expect(input.value).toBe('列出全部配置定义')
+
+    wrapper.unmount()
+  })
+})

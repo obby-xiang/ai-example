@@ -266,7 +266,16 @@ export const aiApi = {
     health,
     runsCurrent,
     resumeRun,
-    feedbackSubmit
+    feedbackSubmit,
+    sessionStatus
+}
+
+/** 会话权威状态（只读，不续 TTL）：EXPIRED/PURGED 需要用户显式新建，UNKNOWN 不得当作过期。 */
+export type SessionStatus = 'ALIVE' | 'EXPIRED' | 'PURGED'
+
+/** GET /api/ai/session/{sessionId}/status（只读投影；网络/服务异常向上抛，由调用方归为 UNKNOWN）。 */
+export function sessionStatus(sessionId: string): Promise<SessionStatus> {
+    return get<SessionStatus>(`/ai/session/${encodeURIComponent(sessionId)}/status`)
 }
 
 /** R-163 T5：赞踩上报（rating ∈ 1/-1/0，0=取消；后端幂等 upsert）。 */
