@@ -212,17 +212,15 @@ public class AiTools {
             sb.append("说明: ").append(def.getDescription()).append("\n");
         }
         sb.append("字段:\n");
-        if (def.getFields() != null) {
-            def.getFields().forEach(f -> {
-                sb.append("  - ").append(f.getCode()).append("（").append(f.getLabel()).append("）")
-                        .append(" 类型:").append(f.getFieldType())
-                        .append(f.isRequired() ? " [必填]" : "")
-                        .append(f.isKey() ? " [主键]" : "")
-                        .append(f.getRefDefCode() != null ? " 引用:" + f.getRefDefCode() : "")
-                        .append(configFieldOptions(f))
-                        .append("\n");
-            });
-        }
+        CollectionUtils.emptyIfNull(def.getFields()).forEach(f -> {
+            sb.append("  - ").append(f.getCode()).append("（").append(f.getLabel()).append("）")
+                    .append(" 类型:").append(f.getFieldType())
+                    .append(f.isRequired() ? " [必填]" : "")
+                    .append(f.isKey() ? " [主键]" : "")
+                    .append(f.getRefDefCode() != null ? " 引用:" + f.getRefDefCode() : "")
+                    .append(configFieldOptions(f))
+                    .append("\n");
+        });
         return sb.toString();
     }
 
@@ -380,7 +378,7 @@ public class AiTools {
 
     private void appendExportFiles(StringBuilder sb, Long taskId) {
         List<TaskFile> files = this.taskService.getFiles(taskId);
-        List<String> codes = files == null ? List.of() : files.stream()
+        List<String> codes = CollectionUtils.emptyIfNull(files).stream()
                 .filter(file -> "EXPORT".equals(file.getFileType()))
                 .map(TaskFile::getDefCode)
                 .filter(StringUtils::isNotBlank)

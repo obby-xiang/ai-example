@@ -49,13 +49,11 @@ public class DefinitionSlotCatalog implements DefinitionCatalog {
 
     private SlotDefinition toSlot(ConfigDefinition definition) {
         List<SlotDefinition.SlotField> fields = new ArrayList<>();
-        if (definition.getFields() != null) {
-            for (ConfigField field : definition.getFields()) {
-                List<SlotDefinition.SlotOption> options = options(field.getOptionsJson());
-                fields.add(new SlotDefinition.SlotField(field.getCode(), field.getLabel(), field.isKey(),
-                        options.stream().map(SlotDefinition.SlotOption::value).toList(), options,
-                        field.getFieldType() == ConfigField.FieldType.STRING));
-            }
+        for (ConfigField field : CollectionUtils.emptyIfNull(definition.getFields())) {
+            List<SlotDefinition.SlotOption> options = options(field.getOptionsJson());
+            fields.add(new SlotDefinition.SlotField(field.getCode(), field.getLabel(), field.isKey(),
+                    options.stream().map(SlotDefinition.SlotOption::value).toList(), options,
+                    field.getFieldType() == ConfigField.FieldType.STRING));
         }
         return new SlotDefinition(definition.getCode(), definition.getName(),
                 definition.getLevel() == null ? null : definition.getLevel().name(), fields);

@@ -6,6 +6,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.ListUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
@@ -177,8 +178,8 @@ public interface FrontendToolGuard {
                    @JsonProperty("issues") List<FormIssue> issues) {
 
         public Verdict {
-            reasons = reasons == null ? List.of() : List.copyOf(reasons);
-            issues = issues == null ? List.of() : List.copyOf(issues);
+            reasons = List.copyOf(ListUtils.emptyIfNull(reasons));
+            issues = List.copyOf(ListUtils.emptyIfNull(issues));
         }
 
         public static Verdict accept() {

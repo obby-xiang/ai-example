@@ -4,9 +4,11 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * P0-1 统一信封的单元用例：字段面、目标资源提取、重试表、以及"先裁剪 message 再组装"的裁剪顺序。
@@ -38,13 +40,42 @@ class ToolResultEnvelopeTest {
 	}
 
 	@Test
-	void targetIsNullWhenArgumentsHaveNoKnownKeysOrAreInvalid() {
-		assertThat(ToolResultEnvelope.targetOf(null)).isNull();
-		assertThat(ToolResultEnvelope.targetOf("")).isNull();
-		assertThat(ToolResultEnvelope.targetOf("不是 JSON")).isNull();
-		assertThat(ToolResultEnvelope.targetOf("[1,2]")).isNull();
-		assertThat(ToolResultEnvelope.targetOf("{\"level\":\"GLOBAL\"}")).isNull();
-		assertThat(ToolResultEnvelope.targetOf("{\"taskId\":7}")).isEqualTo(Map.of("taskId", 7));
+	void targetOfMissingOrInvalidArgumentsReturnsEmptyMap() {
+		assertThat(ToolResultEnvelope.targetOf(null)).isEqualTo(Map.of());
+		assertThat(ToolResultEnvelope.targetOf("")).isEqualTo(Map.of());
+		assertThat(ToolResultEnvelope.targetOf("不是 JSON")).isEqualTo(Map.of());
+		assertThat(ToolResultEnvelope.targetOf("[1,2]")).isEqualTo(Map.of());
+		assertThat(ToolResultEnvelope.targetOf("{\"level\":\"GLOBAL\"}")).isEqualTo(Map.of());
+		assertThat(ToolResultEnvelope.targetOf("{\"taskId\":7}")).isEqualTo(Map.of("taskId", "7"));
+	}
+
+	@Test
+	void constructorNormalizesNullAndEmptyTarget() {
+		ToolResultEnvelope nullTarget = new ToolResultEnvelope(true, null, ToolOutcome.OK.wire(), false,
+				null, null, "msg", false, null, 0, 0, null);
+		ToolResultEnvelope emptyTarget = new ToolResultEnvelope(true, null, ToolOutcome.OK.wire(), false,
+				Map.of(), null, "msg", false, null, 0, 0, null);
+
+		assertThat(nullTarget.target()).isEqualTo(Map.of());
+		assertThat(nullTarget.targetStatus()).isEqualTo(ToolResultEnvelope.TargetStatus.MISSING);
+		assertThat(emptyTarget.target()).isEqualTo(Map.of());
+
+		Map<String, Object> ordered = new LinkedHashMap<>();
+		ordered.put("b", 2);
+		ordered.put("a", 1);
+		ToolResultEnvelope nonEmpty = new ToolResultEnvelope(true, null, ToolOutcome.OK.wire(), false,
+				ordered, null, "msg", false, null, 0, 0, null);
+		assertThat(nonEmpty.target()).containsExactly(Map.entry("b", 2), Map.entry("a", 1));
+		assertThatThrownBy(() -> nonEmpty.target().put("c", 3))
+				.isInstanceOf(UnsupportedOperationException.class);
+	}
+
+	@Test
+	void targetOfNonEmptyMapIsUnmodifiable() {
+		Map<String, Object> target = ToolResultEnvelope.targetOf("{\"taskId\":7}");
+
+		assertThat(target).containsExactly(Map.entry("taskId", "7"));
+		assertThatThrownBy(() -> target.put("other", 1)).isInstanceOf(UnsupportedOperationException.class);
 	}
 
 	@Test
@@ -141,9 +172,11 @@ class ToolResultEnvelopeTest {
 		ToolResultEnvelope withJob = ToolResultEnvelope.of(ToolOutcome.OK, null, "作业 #42", "", 42L);
 		ToolResultEnvelope withoutJob = ToolResultEnvelope.of(ToolOutcome.OK, null, "作业 #42", "");
 
-		assertThat(withJob.target()).containsEntry("jobId", "42");
+		assertThat(withJob.target()).containsOnly(Map.entry("jobId", "42"));
 		assertThat(withJob.targetStatus()).isEqualTo(ToolResultEnvelope.TargetStatus.PRESENT);
 		assertThat(withJob.isTargetPresent()).isTrue();
+		assertThatThrownBy(() -> withJob.target().put("other", 1))
+				.isInstanceOf(UnsupportedOperationException.class);
 		assertThat(withoutJob.targetStatus()).isEqualTo(ToolResultEnvelope.TargetStatus.MISSING);
 		assertThat(withoutJob.isTargetPresent()).isFalse();
 	}

@@ -264,6 +264,37 @@ class TaskSlotResolverTest {
         assertThat(slots.defCodes()).isEmpty();
     }
 
+    @Test
+    void nullContextResolvesAndEnrichesAsEmpty() {
+        TaskSlots slots = this.resolver.resolve(null, null, List.of());
+        assertThat(slots.isEmpty()).isTrue();
+
+        AiContext enriched = this.resolver.enrich(null, null, List.of());
+        assertThat(enriched.getExtra()).isEmpty();
+    }
+
+    @Test
+    void enrichHandlesNullExtra() {
+        AiContext source = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, null);
+        source.setExtra(null);
+
+        AiContext enriched = this.resolver.enrich(source, null, List.of());
+
+        assertThat(enriched.getExtra()).isNotNull();
+        assertThat(TaskSlots.fromExtra(enriched.getExtra()).defCodes()).isEmpty();
+    }
+
+    @Test
+    void emptyExtraPageSelectionIsAbsent() {
+        AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, null);
+        context.setExtra(new LinkedHashMap<>());
+
+        TaskSlotResolver.PageSelection selection = this.resolver.pageSelection(context);
+
+        assertThat(selection.isPresent()).isFalse();
+        assertThat(selection.defCodes()).isEmpty();
+    }
+
     private static AiContext createTaskContext(long taskId, String... defCodes) {
         Map<String, Object> extra = new LinkedHashMap<>();
         extra.put(TaskSlotResolver.CREATE_TASK_DEF_CODES_KEY, List.of(defCodes));

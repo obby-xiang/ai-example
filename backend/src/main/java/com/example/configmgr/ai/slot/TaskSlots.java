@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.slot;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.commons.collections4.ListUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
 
@@ -22,7 +23,7 @@ public record TaskSlots(@JsonProperty("taskType") String taskType,
 
 	public TaskSlots {
 		taskType = StringUtils.defaultIfBlank(taskType, null);
-		defCodes = defCodes == null ? List.of() : List.copyOf(defCodes);
+		defCodes = List.copyOf(ListUtils.emptyIfNull(defCodes));
 	}
 
     public TaskSlots(String taskType, List<String> defCodes) {

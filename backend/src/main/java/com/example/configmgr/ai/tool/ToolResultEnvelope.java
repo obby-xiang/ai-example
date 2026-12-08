@@ -62,7 +62,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
 
     public ToolResultEnvelope {
         targetStatus = targetStatus == null ? (target == null ? TargetStatus.MISSING : TargetStatus.PRESENT) : targetStatus;
-        target = target == null || target.isEmpty() ? Map.of()
+        target = MapUtils.isEmpty(target) ? Map.of()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(target));
     }
 
@@ -190,10 +190,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
         if ((createdTaskId == null || createdTaskId <= 0L) && (createdJobId == null || createdJobId <= 0L)) {
             return target;
         }
-        Map<String, Object> copy = new LinkedHashMap<>();
-        if (target != null) {
-            copy.putAll(target);
-        }
+        Map<String, Object> copy = new LinkedHashMap<>(MapUtils.emptyIfNull(target));
         if (createdTaskId != null && createdTaskId > 0L) {
             copy.put("taskId", String.valueOf(createdTaskId));
         }
@@ -251,7 +248,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
 
     private record TargetRead(TargetStatus status, Map<String, Object> value) {
         private TargetRead {
-            value = value == null || value.isEmpty() ? Map.of()
+            value = MapUtils.isEmpty(value) ? Map.of()
                     : Collections.unmodifiableMap(new LinkedHashMap<>(value));
         }
     }

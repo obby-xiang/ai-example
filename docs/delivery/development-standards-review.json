@@ -36414,6 +36414,101 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析，仅context JSON字段更新。"},
         "verification-review": {"status":"checked","reason":"双审通过、单点测试与编译证据齐全，真实Lua明确NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:40aefffbc0dc3bac98c2e01d1726c336f449858cb5ec155bab16202b518a094e",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 P03 最终交付 11 个生产 Java：C01/C13 AiContext 的 MapUtils 空归一；C02/C03/C15 TaskSlotResolver 的 supplier getIfNull、extra 空归一与 empty extra absent；C04 DefinitionSlotCatalog、C09/C10 AiTools 的 emptyIfNull；C05 SlotDefinition 两处构造器、K3-P03-01 TaskSlots、K3-P03-02 FrontendToolGuard.Verdict 的 List.copyOf(ListUtils.emptyIfNull)；C06/C07/C14 ToolResultEnvelope 的 Map 空归一；C08 ToolRegistry 与 C11 ToolResultUserText 的三处两参 ObjectUtils.getIfNull；C12/K3-P03-03 ToolSnapshot 的 Objects.equals 与 byToolKey 空归一。18 项加 3 项扩充全部落地；C06 保持 null target→MISSING、非 null empty→PRESENT 的基线契约，C07 仅纠正过期测试；未改工具 schema/披露/确认门、uiRegion 语义或 Redis/并发。最终生产 diff SHA-256=694681c46d00ac5a39f8d917f7d844cf43c81f9cd33b7bde94614e30b76bd59a；完整 22 文件 staged diff SHA-256=dfef23850eb4209f6d5382fea2c15450d37c0850e1c3a6625490af5b47418918。20 份单方法日志均 GREEN，最终 test-compile rc=0、diff check rc=0；真实 HTTP/SSE/Redis/多实例、全量/整类测试、IDEA Reformat/Inspect 均 NOT_RUN，日志在 <RUNTIME_LOG_DIR>/utility-p03/。",
+      "reviewedAt": "2026-12-08T13:44:07+08:00",
+      "reviewer": "施工：DeepSeek；独立复审：DeepSeek APPROVED；K3.1 Pro 终审 APPROVED；主控按最新 main 携带 22 文件交付",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/DefinitionSlotCatalog.java",
+          "status": "checked",
+          "reason": "C04：definition.getFields() 改 CollectionUtils.emptyIfNull 迭代；null fields 不迭代，非空字段映射、options 解析和 SlotDefinition 构造逐项不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/SlotDefinition.java",
+          "status": "checked",
+          "reason": "C05：三参构造用 ListUtils.emptyIfNull(optionValues) 后映射；canonical 的 optionValues/options 用 List.copyOf(ListUtils.emptyIfNull)。null 归空、非空源隔离和不可变顺序保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/TaskSlotResolver.java",
+          "status": "checked",
+          "reason": "C02/C03/C15：两处 supplier getIfNull(context, AiContext::empty) 保持惰性；enrich extra 用 MapUtils.emptyIfNull 后仍新建可变副本；pageSelection 空 extra 改 MapUtils.isEmpty；任务读取、候选绑定和 absent 语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/TaskSlots.java",
+          "status": "checked",
+          "reason": "K3-P03-01：defCodes 改 List.copyOf(ListUtils.emptyIfNull(defCodes))；null→不可变空表，非空源隔离、顺序和不可修改性保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/AiContext.java",
+          "status": "checked",
+          "reason": "C01/C13：toMap 的 extra 用 MapUtils.isEmpty；of 的 extra 用 putAll(MapUtils.emptyIfNull(extra))。空 Map、非空 LinkedHashMap 防御复制、顺序与不可修改性不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/FrontendToolGuard.java",
+          "status": "checked",
+          "reason": "K3-P03-02：Verdict 的 reasons/issues 改 List.copyOf(ListUtils.emptyIfNull)；null 归不可变空表，非空防御复制，accept/reject/rejectIssues 出口与文案不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java",
+          "status": "checked",
+          "reason": "C08：isContextMatched 用 supplier getIfNull；riskOf/channelOf 保留 meta==null 外层并改两参 ObjectUtils.getIfNull。READ/BACKEND 默认不变，未改 buildTags/hasUiRegions/uiRegionCount。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultEnvelope.java",
+          "status": "checked",
+          "reason": "C06/C07/C14：target、TargetRead.value 用 MapUtils.isEmpty；withCreatedIds 用 LinkedHashMap(MapUtils.emptyIfNull(target))。null/空 Map 归一、非空保序复制、ID 写入和不可变包装不变；targetStatus 推导保持基线。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultUserText.java",
+          "status": "checked",
+          "reason": "C11：effectiveOutcome 改两参 ObjectUtils.getIfNull(outcome, ToolOutcome.UNKNOWN)；null→UNKNOWN，非 null 枚举及用户文案选择不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolSnapshot.java",
+          "status": "checked",
+          "reason": "C12/K3-P03-03：find 改 Objects.equals(modelName, override.effectiveModelName())，保留 modelName null 早退与 published；byToolKey 用 MapUtils.isEmpty，null/empty 不可变空、非空独立保序副本。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "C09/C10：getConfigDef 字段遍历改 CollectionUtils.emptyIfNull(def.getFields()).forEach；appendExportFiles 改 CollectionUtils.emptyIfNull(files).stream。null 输入空迭代/空流，非空字段与 EXPORT 过滤不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用现有 Commons Collections4 MapUtils/ListUtils/CollectionUtils 与 Commons Lang3 ObjectUtils；三处新 API 为两参 getIfNull，未新增废弃 defaultIfNull，未新增依赖或手搓工具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "11 个生产文件仅空值/默认值/相等公共方法替换；Map/List 空归一保留不可变复制、顺序和源隔离，supplier 惰性不变；未改方法签名、schema、披露或确认门。按用户本次指令未执行 IDEA Reformat。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改异常类型、异常出口、日志级别或用户文案；C15/C09 等只消除空输入的分支，不吞错、不伪造成功。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端、SSE 帧、卡片、交互或用户可见文案；ToolResultUserText 仅默认 outcome 取 UNKNOWN，文案映射不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 Redis 键/TTL/脚本、并发 fence、工具 schema/披露、确认门或作业协议；ToolRegistry 仅默认值与空上下文归一，uiRegion 语义未回退。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 UTF-8 解码、SSE 分帧、字素截断或流式解析；仅对象空值归一与默认值替换。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "18 个原始单方法及 2 个 API 更正后指定复跑共 20 份日志全 GREEN（<RUNTIME_LOG_DIR>/utility-p03/）；最终 test-compile rc=0、git diff --check rc=0。C06 保持 empty→PRESENT，C07 仅纠正过期测试。真实 HTTP/SSE/Redis/多实例、全量/整类测试、IDEA Reformat/Inspect 均 NOT_RUN；未提交前未执行推送。"
+        }
+      }
     }
   ]
 }

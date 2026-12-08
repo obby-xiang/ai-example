@@ -11,6 +11,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.TestPropertySource;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -290,6 +291,30 @@ class ToolRegistryDisclosureTest {
                         .as("上下文 %s 下 %s 的执行兜底判定应与披露集一致", context.getContextKey(), tool)
                         .isEqualTo(disclosed.contains(tool));
             }
+        }
+    }
+
+    @Test
+    void nullContextAndNullMetadataDefaultsAreStable() throws Exception {
+        assertThat(toolRegistry.isContextMatched("list_tasks", null))
+                .isEqualTo(toolRegistry.isContextMatched("list_tasks", AiContext.empty()));
+        assertThat(toolRegistry.riskOf("missing-risk-channel")).isEqualTo(ToolMeta.RiskLevel.READ);
+        assertThat(toolRegistry.channelOf("missing-risk-channel")).isEqualTo(ToolMeta.Channel.BACKEND);
+
+        ToolMeta meta = new ToolMeta();
+        meta.setName("null-risk-channel");
+        meta.setRiskLevel(null);
+        meta.setChannel(null);
+        Field metaMapField = ToolRegistry.class.getDeclaredField("metaMap");
+        metaMapField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        Map<String, ToolMeta> metaMap = (Map<String, ToolMeta>) metaMapField.get(toolRegistry);
+        metaMap.put(meta.getName(), meta);
+        try {
+            assertThat(toolRegistry.riskOf(meta.getName())).isEqualTo(ToolMeta.RiskLevel.READ);
+            assertThat(toolRegistry.channelOf(meta.getName())).isEqualTo(ToolMeta.Channel.BACKEND);
+        } finally {
+            metaMap.remove(meta.getName());
         }
     }
 

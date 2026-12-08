@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
+import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.Collections;
@@ -62,9 +63,7 @@ public class AiContext {
 		context.setStep(step);
 		context.setTaskId(taskId);
 		context.setTaskStatus(taskStatus);
-		if (extra != null) {
-			context.getExtra().putAll(extra);
-		}
+		context.getExtra().putAll(MapUtils.emptyIfNull(extra));
 		return context;
 	}
 
@@ -97,7 +96,7 @@ public class AiContext {
 		out.put("taskType", taskType);
 		out.put("taskStatus", taskStatus);
 		out.put("step", step);
-		out.put("extra", extra == null || extra.isEmpty() ? Map.of()
+		out.put("extra", MapUtils.isEmpty(extra) ? Map.of()
 				: Collections.unmodifiableMap(new LinkedHashMap<>(extra)));
 		return out;
 	}

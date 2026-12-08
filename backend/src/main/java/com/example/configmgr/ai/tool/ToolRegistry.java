@@ -7,6 +7,7 @@ import com.example.configmgr.ai.observe.LogSampling;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.annotation.Tool;
@@ -528,7 +529,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
      * @return true = 该工具在当前上下文内本就被披露（可执行）；false = 越 scope（必须拦截）
      */
     public boolean isContextMatched(String name, AiContext ctx) {
-        AiContext effective = ctx == null ? AiContext.empty() : ctx;
+        AiContext effective = ObjectUtils.getIfNull(ctx, AiContext::empty);
         ToolMeta meta = metaMap.get(name);
         boolean scopeOk = meta == null || isScopeAllowed(meta, buildTags(effective));
         return scopeOk && isKbAllowed(name);
@@ -560,7 +561,8 @@ public class ToolRegistry implements SmartInitializingSingleton {
      */
     public ToolMeta.RiskLevel riskOf(String name) {
         ToolMeta meta = metaMap.get(name);
-        return meta == null || meta.getRiskLevel() == null ? ToolMeta.RiskLevel.READ : meta.getRiskLevel();
+        return meta == null ? ToolMeta.RiskLevel.READ
+                : ObjectUtils.getIfNull(meta.getRiskLevel(), ToolMeta.RiskLevel.READ);
     }
 
     /**
@@ -569,7 +571,8 @@ public class ToolRegistry implements SmartInitializingSingleton {
      */
     public ToolMeta.Channel channelOf(String name) {
         ToolMeta meta = metaMap.get(name);
-        return meta == null || meta.getChannel() == null ? ToolMeta.Channel.BACKEND : meta.getChannel();
+        return meta == null ? ToolMeta.Channel.BACKEND
+                : ObjectUtils.getIfNull(meta.getChannel(), ToolMeta.Channel.BACKEND);
     }
 
     /**
