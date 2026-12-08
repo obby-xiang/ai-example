@@ -4,7 +4,7 @@
 
 | 脚本 | 作用 | 退出码 |
 | --- | --- | --- |
-| `pre-commit` | 依次扫描**暂存区新增/修改的行**（敏感信息）、跑**统一开发规范审查**；任一不过即阻断 | 0 通过 / 1 有命中、确认缺失或环境失败 |
+| `pre-commit` | 依次扫描**暂存区新增/修改的行**（敏感信息）、跑**统一开发规范审查**；任一不过即阻断；扫描器缺失或扫描管道任一级失败同样阻断 | 0 通过 / 1 有命中、扫描器缺失或环境/管道失败 |
 | `scan-history.sh` | 用 `git rev-list --objects --all` 遍历**全部历史 blob** 复查 | 0 无命中 / 1 有命中 / 2 参数或环境错误 |
 
 ## 1. 启用
@@ -59,7 +59,8 @@ git commit --allow-secrets -m "..."
 ```
 
 - 放行只对本次提交生效，不会修改仓库配置；
-- `AI_SECRETS_ALLOW=1` 与 `--allow-secrets` **只对敏感信息扫描生效**，不影响统一开发规范审查；
+- `AI_SECRETS_ALLOW=1` 与 `--allow-secrets` **只对敏感信息扫描的真实命中生效**，不影响统一开发规范审查；
+- 缺少 `scan-lib.sh` 或扫描管道任一级失败（`git diff --cached`、diff 抽取、扫描引擎、排序）时，`pre-commit` 直接失败并退出 1，**不能被上述逃生口豁免**；只有各级全部成功且无命中才输出 `secret scan passed`；
 - 不得绕过本仓库钩子；两道检查缺一即不能形成合规提交。
 
 ## 4.1 D6 历史资料（非提交门禁）
@@ -107,13 +108,14 @@ CI 在 `.github/workflows/ci.yml` 的 `docs` job 中执行范围模式：push �
 scripts/githooks/scan-history.sh              # 全量：命中路径清单 + 明细
 scripts/githooks/scan-history.sh --files-only # 只列命中路径与条数
 scripts/githooks/scan-history.sh --max-size 512   # 跳过 >512KB 的 blob（默认 2048KB）
+SCAN_JOBS=2 scripts/githooks/scan-history.sh  # 显式并行度（默认 4，按 1–8 截断）
 ```
 
-实现要点：`git rev-list --objects --all` 枚举全部可达对象 → 按 sha 取首个可见路径 → 只保留 blob 类型且体积达标的对象 → 逐个 `git cat-file blob` 读内容跑同样三条规则。因为是 blob 粒度，**历史中被删除或改写掉的内容同样会被发现**。
+实现要点：`git rev-list --objects --all` 枚举全部可达对象 → 按 sha 取首个可见路径 → 只保留 blob 类型且体积达标的对象 → 文本 blob 交给并行 worker，每个 worker 仍以 `git cat-file blob` 读内容跑同样三条规则。并行度由 `SCAN_JOBS` 控制：未设置时固定为 4；显式值按整数解析，非数字/空值回退 4，数值截断到 1–8。因为是 blob 粒度，**历史中被删除或改写掉的内容同样会被发现**。
 
 输出中每条命中附该历史版本的 blob 短 sha，可用 `git cat-file blob <sha>` 复核；行号对应该 blob 内容，与当前工作树行号可能不同。命中退出码为 1（脚本自身语义不变；CI 侧按**报告制**解读，见第 6 节）。
 
-性能：串行逐个 blob 读取，本仓库唯一 blob 约 2000 个（2026-10-08 实测：`git rev-list --objects --all` 可达对象 4172 个 —— blob 1987 / tree 1939 / commit 246；1987 个 blob 全部在默认 2048KB 体积上限内），需数分钟；`--files-only` 不改变扫描耗时，`--max-size` 调小可跳过体积较大的文档快照。
+性能：按 `SCAN_JOBS` 并行（默认 4，范围 1–8）逐个 blob 读取；本仓库唯一 blob 约 2000 个（2026-10-08 实测：`git rev-list --objects --all` 可达对象 4172 个 —— blob 1987 / tree 1939 / commit 246；1987 个 blob 全部在默认 2048KB 体积上限内），按 `SCAN_JOBS` 配置的并行度执行；`--files-only` 不改变扫描耗时，`--max-size` 调小可跳过体积较大的文档快照。
 
 ## 5.1 与 DC-08 已知冲突点（合流前必看）
 

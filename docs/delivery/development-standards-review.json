@@ -34836,6 +34836,72 @@
           "reason": "DeepSeek 与 K3 最终均 APPROVED；批准差异 707478d8 逐字节应用；两脚本 node --check 均 EXIT=0；真实 gate/CI/集群/测试 NOT_RUN，语法检查不外推。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:e5165be8ce4f17748a30e774b434698418b5fc4427a3f00ea6d016a4116cbf97",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 D09 的 3 个 githooks 文件（8 hunks，+52−23，三文件均保持 LF、无 BOM、无 CR；两个 shell 仍为 100755）：① pre-commit 在 scan-lib.sh 缺失时由 WARN+skipped+return 0 改为明确 FAIL 并 return 1；扫描管道拆为 git diff --cached、awk 抽取、扫描引擎、sort -u、读取 hits.sorted 五级，各自写入临时目录并逐级检查退出状态，任一级失败（含最终读取）清理临时目录、打印对应 FAIL 并 return 1，只有五级全部成功且无命中才输出 secret scan passed；删除 secret_skipped 与“跳过但完成”的成功口径；AI_SECRETS_ALLOW/--allow-secrets 仍只在真实命中后生效，不能豁免扫描器缺失或执行失败；第二道 standards_review_check 未改。② scan-history.sh 删除 nproc 动态探测，改为 jobs=${SCAN_JOBS:-4}，沿用非数字/空值回退 4、1–8 截断；blob 枚举、二进制跳过、worker、输出与 0/1/2 退出码未改。③ README 同步失败关闭、逃生口仅真实命中、SCAN_JOBS 默认 4/1–8 与非数字回退，并把未实测的性能比较改为中性并行描述。冻结：scan-lib.sh 与 .gitattributes 零 diff，SECRET/PATH/USER 规则、第二道 standards、v3 指纹、CI 报告制均未改。最终暂存 3 文件/+52−23，与批准差异 2be06bbe 逐字节一致，git diff --check 干净。交付验证：分次执行 sh -n scripts/githooks/pre-commit、scan-lib.sh、scan-history.sh 均 EXIT=0；正常 git commit 触发修改后的 pre-commit 并通过（详见提交输出）。证据边界：独立临时索引的扫描器缺失/五级失败/逃生口/默认与 SCAN_JOBS=2 场景来自施工报告；真实目标仓全历史扫描、CI scan-history/e2e-real、check-docs/构建与批量场景 NOT_RUN，sh -n 与本次提交钩子不证明目标仓全历史或 CI。",
+      "reviewedAt": "2026-12-08T08:06:32+08:00",
+      "reviewer": "施工：K3.1 Pro（worktree std-scripts-d09）；独立复审：DeepSeek 返修后最终 APPROVED；独立复核：K3.1 Pro 最终 APPROVED；交付门禁：主控逐 hunk 复核 + 分次 sh -n + 正常提交 pre-commit",
+      "specChanges": [
+        {
+          "change": "pre-commit 的敏感信息扫描改为失败关闭：scan-lib.sh 缺失、临时目录创建失败、git diff --cached/抽取/扫描引擎/sort/最终读取任一级失败均清理并 return 1；逃生口只对真实命中生效；删除 secret_skipped 与“跳过但完成”的成功出口。",
+          "reason": "文件头与 README 均声明两道检查缺一不可；缺脚本或管道失败不得伪装成空命中通过，逃生口也不能豁免环境/执行失败。",
+          "impact": "正常存在 scan-lib.sh 时的规则、掩码、命中阻断与 AI_SECRETS_ALLOW/--allow-secrets 的真实命中降级不变；第二道 standards 门禁独立执行且未改；只有五级全部成功且无命中才输出 secret scan passed。"
+        },
+        {
+          "change": "scan-history.sh 的并行度由 nproc 动态探测改为 SCAN_JOBS 环境变量，未设置时固定 4，显式值按整数解析并在 1–8 截断，非数字/空值回退 4。",
+          "reason": "维护脚本并行度改为固定、可审计的值，不依赖运行机器资源探测。",
+          "impact": "blob 枚举、二进制/图片跳过、worker 内容与输出格式、0/1/2 退出码与 CI 报告制不变；README 与实现同步。"
+        }
+      ],
+      "files": [
+        {
+          "path": "scripts/githooks/README.md",
+          "status": "checked",
+          "reason": "逐 hunk 复核扫描器缺失/管道失败阻断、逃生口仅真实命中、SCAN_JOBS 默认 4/1–8/非数字回退与中性并行描述；两道缺一不可与其他条款未改。"
+        },
+        {
+          "path": "scripts/githooks/pre-commit",
+          "status": "checked",
+          "reason": "逐 hunk 复核五级管道逐个检查、缺失/临时目录/读取失败 return 1、删除 secret_skipped 成功口径与逃生口位置；standards 第二道与正常命中路径未改；LF/100755 保持。"
+        },
+        {
+          "path": "scripts/githooks/scan-history.sh",
+          "status": "checked",
+          "reason": "逐 hunk 复核仅并行度来源改为 SCAN_JOBS 默认 4；case 归一、1–8 截断、worker 与退出码未改；LF/100755 保持。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "仅使用 POSIX sh、mktemp、git 与现有 scan_engine_stream，未新增依赖或自写扫描器。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批为 shell/文档，无 Java 或前端源码。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "每个失败阶段打印明确英文 FAIL 并 return 1，不吞错、不以空命中假绿；逃生口仅在真实命中后生效。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端 UI、文案或 API/JSON 契约。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改 Redis/SSE/并发或运行时协议；仅提交钩子与历史扫描并行度来源。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "三个文件保持 LF、无 CR、无 BOM（README 153 行、pre-commit 182 行、scan-history 211 行），未引入行尾或编码噪声。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 与 K3 最终均 APPROVED；批准差异 2be06bbe 逐字节应用；分次 sh -n 均 EXIT=0；正常提交 pre-commit 通过；真实目标仓全历史/CI NOT_RUN。"
+        }
+      }
     }
   ]
 }
