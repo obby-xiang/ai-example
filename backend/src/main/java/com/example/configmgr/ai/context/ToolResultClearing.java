@@ -139,8 +139,8 @@ public final class ToolResultClearing {
 
     private static ClearingPlan planClearing(List<Message> messages, List<Slot> slots, int keepToolPairs,
                                              Set<String> protectedToolCallIds, Set<String> protectedRunIds) {
-        Set<String> protectedIds = ObjectUtils.defaultIfNull(protectedToolCallIds, Set.of());
-        Set<String> protectedRuns = ObjectUtils.defaultIfNull(protectedRunIds, Set.of());
+        Set<String> protectedIds = ObjectUtils.getIfNull(protectedToolCallIds, Set.of());
+        Set<String> protectedRuns = ObjectUtils.getIfNull(protectedRunIds, Set.of());
         // pin 窗口 = 最后 keepToolPairs 条（按"工具结果条数"数对，与 keep-tool-pairs 的键名一致）
         int pinnedFrom = keepToolPairs <= 0 ? slots.size() : Math.max(0, slots.size() - keepToolPairs);
         List<Cleared> cleared = new ArrayList<>();

@@ -113,7 +113,7 @@ public record ReasoningOrigin(
         if (message == null) {
             return null;
         }
-        Map<String, Object> metadata = ObjectUtils.defaultIfNull(message.getMetadata(), Map.of());
+        Map<String, Object> metadata = ObjectUtils.getIfNull(message.getMetadata(), Map.of());
         if (metadata.containsKey(KEY_PROVIDER_ID) || metadata.containsKey(KEY_MODEL_ID)) {
             return message;
         }
