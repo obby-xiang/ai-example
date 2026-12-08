@@ -2962,7 +2962,7 @@ public class RunStore {
             if (candidateId == null) {
                 continue;
             }
-            double score = ObjectUtils.defaultIfNull(entry.getScore(), 0d);
+            double score = ObjectUtils.getIfNull(entry.getScore(), 0d);
             if (tieScore == null || score != tieScore) {
                 RunSnapshot picked = pickActive(sessionId, tied, excludeRunId);
                 if (picked != null) {
@@ -3645,7 +3645,7 @@ public class RunStore {
         }
         LeaseService.LeaseAuthority authority = facility.authority(runLeaseKey(runId));
         // 替身/测试子类可能给出 null（"没意见"）：按"无租约语义"放行，不让判定本身 NPE。
-        return ObjectUtils.defaultIfNull(authority, LeaseService.LeaseAuthority.NEVER_HELD);
+        return ObjectUtils.getIfNull(authority, LeaseService.LeaseAuthority.NEVER_HELD);
     }
 
     /**
@@ -4008,7 +4008,7 @@ public class RunStore {
         }
         try {
             Long cardinality = this.redis.opsForZSet().zCard(RECOVERY_DUE_INDEX);
-            long total = ObjectUtils.defaultIfNull(cardinality, 0L);
+            long total = ObjectUtils.getIfNull(cardinality, 0L);
             if (total == 0L) {
                 this.recoveryReconcileOffset.set(0L);
                 return 0;
@@ -4380,7 +4380,7 @@ public class RunStore {
     private Map<Object, Object> decisionMarkers(String runId) {
         try {
             Map<Object, Object> markers = this.redis.opsForHash().entries(decidedKey(runId));
-            return ObjectUtils.defaultIfNull(markers, Map.of());
+            return ObjectUtils.getIfNull(markers, Map.of());
         } catch (Exception ex) {
             RedisDegradation.record(RedisDegradation.A6_DECISION_GUARD_READ, ex);
             log.warn("decision guard read failed runId={} (batch read side fail-closed: refusing to rebuild the card as undecided)", runId, ex);
@@ -4394,7 +4394,7 @@ public class RunStore {
     private Map<Object, Object> decisionMarkersLenient(String runId) {
         try {
             Map<Object, Object> markers = this.redis.opsForHash().entries(decidedKey(runId));
-            return ObjectUtils.defaultIfNull(markers, Map.of());
+            return ObjectUtils.getIfNull(markers, Map.of());
         } catch (Exception ex) {
             RedisDegradation.record(RedisDegradation.A6_DECISION_GUARD_READ, ex);
             if (LogSampling.canAcquire("decision-guard-batch-read-lenient")) {
@@ -4494,7 +4494,7 @@ public class RunStore {
     private Map<Object, Object> requestMarkers(String runId) {
         try {
             Map<Object, Object> markers = this.redis.opsForHash().entries(reqKey(runId));
-            return ObjectUtils.defaultIfNull(markers, Map.of());
+            return ObjectUtils.getIfNull(markers, Map.of());
         } catch (Exception ex) {
             if (LogSampling.canAcquire("request-frame-markers-read")) {
                 log.warn("request frame marker read failed runId={}", runId, ex);
@@ -4570,7 +4570,7 @@ public class RunStore {
         }
         try {
             PendingToolCall fresh = pending(runId, toolCallId);
-            return ObjectUtils.defaultIfNull(fresh, pending);
+            return ObjectUtils.getIfNull(fresh, pending);
         } catch (AiStateUnavailableException ex) {
             log.warn("post-set request frame recheck failed runId={} toolCallId={} "
                     + "(keeping known entry, not blocking this turn)", runId, toolCallId, ex);
@@ -4673,7 +4673,7 @@ public class RunStore {
     public long fenceEpoch(String runId) {
         try {
             String raw = this.redis.opsForValue().get(fenceKey(runId));
-            return Long.parseLong(ObjectUtils.defaultIfNull(raw, "0"));
+            return Long.parseLong(ObjectUtils.getIfNull(raw, "0"));
         } catch (Exception ex) {
             RedisDegradation.record(RedisDegradation.A1_FENCE_READ, ex);
             log.warn("fence read failed runId={} (claim side fail-closed: refusing claim, no fence=0 pass)", runId, ex);
@@ -4796,7 +4796,7 @@ public class RunStore {
         long atMs = System.currentTimeMillis();
         String toolCallId = pending.getToolCallId();
         String idemField = idemField(runId, toolCallId);
-        String executedBy = ObjectUtils.defaultIfNull(pending.getExecutedBy(), this.instanceId);
+        String executedBy = ObjectUtils.getIfNull(pending.getExecutedBy(), this.instanceId);
         String outcome = pending.effectiveOutcome().wire();
         String code = pending.effectiveCode();
         Map<String, Object> record = new LinkedHashMap<>();
@@ -4920,8 +4920,8 @@ public class RunStore {
                 || StringUtils.isBlank(toolCallId)) {
             throw new ConflictException(ToolOutcome.CODE_ILLEGAL_ARGUMENT, "Run, session, or tool call identifier required for result read-back is missing");
         }
-        int from = ObjectUtils.defaultIfNull(offset, 0);
-        int limit = ObjectUtils.defaultIfNull(maxChars, 4000);
+        int from = ObjectUtils.getIfNull(offset, 0);
+        int limit = ObjectUtils.getIfNull(maxChars, 4000);
         if (from < 0 || limit < 2 || limit > 8000) {
             throw new ConflictException(ToolOutcome.CODE_ILLEGAL_ARGUMENT,
                     "Invalid page cursor: offset must be >=0 and page size must be between 2 and 8000 characters");
@@ -5540,7 +5540,7 @@ public class RunStore {
     public long lastIssuedSeq(String runId) {
         try {
             String raw = this.redis.opsForValue().get(seqKey(runId));
-            return Long.parseLong(ObjectUtils.defaultIfNull(raw, "0"));
+            return Long.parseLong(ObjectUtils.getIfNull(raw, "0"));
         } catch (Exception ex) {
             if (LogSampling.canAcquire("issued-seq-read")) {
                 log.warn("issued seq read failed runId={}", runId, ex);
@@ -6148,7 +6148,7 @@ public class RunStore {
     private long activityAnchorAtMs(String runId) {
         try {
             String raw = this.redis.opsForValue().get(activityKey(runId));
-            return Long.parseLong(ObjectUtils.defaultIfNull(raw, "0"));
+            return Long.parseLong(ObjectUtils.getIfNull(raw, "0"));
         } catch (Exception ex) {
             if (LogSampling.canAcquire("business-activity-anchor-read")) {
                 log.warn("business activity anchor read failed runId={}", runId, ex);
@@ -6175,7 +6175,7 @@ public class RunStore {
                 }
                 return result;
             });
-            return ObjectUtils.defaultIfNull(max, 0L);
+            return ObjectUtils.getIfNull(max, 0L);
         } catch (Exception ex) {
             // 读失败 ≠ 没有活动：调用方还会看业务活动锚点键，这里按 0 容错。
             if (LogSampling.canAcquire("event-log-tail-activity-read")) {
@@ -6224,7 +6224,7 @@ public class RunStore {
     public long lastBeatAtMs(String runId) {
         try {
             String raw = this.redis.opsForValue().get(beatKey(runId));
-            return Long.parseLong(ObjectUtils.defaultIfNull(raw, "0"));
+            return Long.parseLong(ObjectUtils.getIfNull(raw, "0"));
         } catch (Exception ex) {
             return 0L;
         }

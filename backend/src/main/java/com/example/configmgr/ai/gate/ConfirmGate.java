@@ -839,7 +839,7 @@ public class ConfirmGate {
             log.warn("park wait interrupted (entry stays pending; no timeout outcome written) runId={} toolCallId={}",
                     state.runId, state.pending.getToolCallId(), ex);
             PendingToolCall fresh = this.store.pendingLenient(state.runId, state.pending.getToolCallId());
-            return ObjectUtils.defaultIfNull(fresh, state.pending);
+            return ObjectUtils.getIfNull(fresh, state.pending);
         } finally {
             finishAwait(state);
         }
@@ -1190,7 +1190,7 @@ public class ConfirmGate {
      */
     private int leaseRenewEveryTicks() {
         Duration interval = this.properties.getLease().getRenewInterval();
-        long millis = ObjectUtils.defaultIfNull(interval, Duration.ZERO).toMillis();
+        long millis = ObjectUtils.getIfNull(interval, Duration.ZERO).toMillis();
         return (int) Math.max(1L, Math.round(millis / (HEARTBEAT_SECONDS * 1000.0)));
     }
 
@@ -1330,7 +1330,7 @@ public class ConfirmGate {
             fresh.setResultText("本轮对话已被用户取消，该工具未执行。");
             if (!this.store.cancelPending(runId, fresh)) {
                 PendingToolCall current = this.store.pendingLenient(runId, pending.getToolCallId());
-                return ObjectUtils.defaultIfNull(current, pending);
+                return ObjectUtils.getIfNull(current, pending);
             }
         }
         SseChatEmitter out = this.registry.of(runId);
@@ -1388,7 +1388,7 @@ public class ConfirmGate {
         }
         if (!claim.won()) {
             PendingToolCall current = this.store.pendingLenient(runId, pending.getToolCallId());
-            PendingToolCall entry = ObjectUtils.defaultIfNull(current, pending);
+            PendingToolCall entry = ObjectUtils.getIfNull(current, pending);
             if (PendingToolCall.PENDING.equals(entry.getStatus()) && isStaleExpiryClaim(claim.recorded())) {
                 PendingToolCall raw = rawOr(entry, runId, pending.getToolCallId());
                 if (PendingToolCall.PENDING.equals(raw.getStatus())) {
@@ -1433,7 +1433,7 @@ public class ConfirmGate {
     private PendingToolCall rawOr(PendingToolCall fallback, String runId, String toolCallId) {
         try {
             PendingToolCall raw = this.store.pendingRaw(runId, toolCallId);
-            return ObjectUtils.defaultIfNull(raw, fallback);
+            return ObjectUtils.getIfNull(raw, fallback);
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("confirm-raw-pending-read")) {
                 log.warn("could not read raw pending entry; using the copy already read runId={} toolCallId={}", runId, toolCallId, ex);
