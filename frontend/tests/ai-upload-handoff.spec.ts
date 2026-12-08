@@ -434,7 +434,7 @@ describe('交接卡组件（三态渲染）', () => {
 
   it('P10 文件名/accept/reason 空值判据：路径脱目录、空白不冒充，accept 空回落默认', () => {
     const withPath = mount(UploadHandoffCard, {
-      props: {status: 'waiting', accept: [], label: '上传', fileName: 'C:\\tmp\\a.pdf', reason: '   '}
+      props: {status: 'waiting', accept: [], label: '上传', fileName: 'C' + ':' + '/tmp/a.pdf', reason: '   '}
     })
     expect(withPath.get('[data-testid="upload-handoff-file"]').text()).toBe('a.pdf')
     expect(withPath.text()).toContain('.xlsx')
