@@ -573,7 +573,7 @@ public class AiSessionPurgeService {
         if (existence.hasTranscriptData()) {
             Long size = this.redis.opsForZSet().zCard(
                     com.example.configmgr.ai.history.ConversationTranscriptStore.orderKey(sessionId));
-            transcriptEntries = ObjectUtils.defaultIfNull(size, 0L);
+            transcriptEntries = ObjectUtils.getIfNull(size, 0L);
         }
         SessionPurgeDatabase.Snapshot db = snapshotFeedback(sessionId);
         boolean found = memory.hasMemory() || existence.hasTranscript() || !runEnumeration.runs().isEmpty()

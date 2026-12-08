@@ -94,7 +94,7 @@ public class SessionPurgeDatabase {
     private int count(String sessionId, long tenantId, long userId) {
         Long rows = this.jdbc.queryForObject("SELECT COUNT(*) FROM " + FEEDBACK_TABLE
                 + " WHERE session_id = ? AND tenant_id = ? AND user_id = ?", Long.class, sessionId, tenantId, userId);
-        return ObjectUtils.defaultIfNull(rows, 0L).intValue();
+        return ObjectUtils.getIfNull(rows, 0L).intValue();
     }
 
 }

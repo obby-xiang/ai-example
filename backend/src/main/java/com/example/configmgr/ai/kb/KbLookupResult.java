@@ -33,7 +33,7 @@ public record KbLookupResult(@JsonProperty("found") boolean found, @JsonProperty
         @JsonProperty("disabled") boolean disabled, @JsonProperty("error") String error) {
 
     public KbLookupResult {
-        suggestions = List.copyOf(ObjectUtils.defaultIfNull(suggestions, List.of()));
+        suggestions = List.copyOf(ObjectUtils.getIfNull(suggestions, List.of()));
         answer = StringUtils.defaultString(answer);
         error = StringUtils.defaultString(error);
     }

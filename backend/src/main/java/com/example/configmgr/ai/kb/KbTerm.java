@@ -24,7 +24,7 @@ public record KbTerm(@JsonProperty("name") String name, @JsonProperty("aliases")
         @JsonProperty("section") String section, @JsonProperty("answer") String answer) {
 
     public KbTerm {
-        aliases = List.copyOf(ObjectUtils.defaultIfNull(aliases, List.of()));
+        aliases = List.copyOf(ObjectUtils.getIfNull(aliases, List.of()));
         answer = StringUtils.defaultString(answer);
     }
 }

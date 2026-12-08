@@ -368,7 +368,7 @@ public class RunContextRefresher {
     private List<ExportJobInput.Item> mergedDraftItems(String runId, Task task, List<String> defCodes,
                                                        JsonNode conditions) {
         Map<String, Map<String, Object>> conditionsByCode = new LinkedHashMap<>();
-        for (TaskItem item : ObjectUtils.defaultIfNull(task.getItems(), List.<TaskItem>of())) {
+        for (TaskItem item : ObjectUtils.getIfNull(task.getItems(), List.<TaskItem>of())) {
             if (item != null && StringUtils.isNotBlank(item.getDefCode())) {
                 conditionsByCode.put(item.getDefCode(), Map.of());
             }

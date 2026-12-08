@@ -307,7 +307,7 @@ public class AiConfigWriter {
             provider.setKeyRef(key.keyRef());
             provider.setSource(AiProvider.SOURCE_DB);
             provider.setEnabled(BooleanUtils.isNotFalse(command.enabled()));
-            provider.setSortOrder(ObjectUtils.defaultIfNull(command.sortOrder(), 0));
+            provider.setSortOrder(ObjectUtils.getIfNull(command.sortOrder(), 0));
             this.providerRepository.saveAndFlush(provider);
             audit(ACTION_PROVIDER_CREATE, "provider", String.valueOf(provider.getId()),
                     diffOf("code", code, "baseUrl", baseUrl, "key", key.action(), "last4", key.last4()));
@@ -371,8 +371,8 @@ public class AiConfigWriter {
         existing.setBaseUrl(update.baseUrl());
         existing.setCompletionsPath(update.completionsPath());
         existing.setModelsPath(update.modelsPath());
-        existing.setEnabled(ObjectUtils.defaultIfNull(update.enabled(), existing.isEnabled()));
-        existing.setSortOrder(ObjectUtils.defaultIfNull(update.sortOrder(), existing.getSortOrder()));
+        existing.setEnabled(ObjectUtils.getIfNull(update.enabled(), existing.isEnabled()));
+        existing.setSortOrder(ObjectUtils.getIfNull(update.sortOrder(), existing.getSortOrder()));
         if (!AiProvider.SOURCE_DB.equals(existing.getSource())) {
             existing.setSource(AiProvider.SOURCE_DB);
         }
@@ -459,7 +459,7 @@ public class AiConfigWriter {
             model.setRequestExtraBody(requestExtraBodyJson(command.requestExtraBody()));
             model.setEnabled(BooleanUtils.isNotFalse(command.enabled()));
             model.setDefault(Boolean.TRUE.equals(command.isDefault()));
-            model.setSortOrder(ObjectUtils.defaultIfNull(command.sortOrder(), 0));
+            model.setSortOrder(ObjectUtils.getIfNull(command.sortOrder(), 0));
             if (model.isDefault()) {
                 clearDefaultFlag(providerId, null);
             }

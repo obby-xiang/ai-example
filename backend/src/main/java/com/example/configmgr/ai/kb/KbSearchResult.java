@@ -31,9 +31,9 @@ public record KbSearchResult(@JsonProperty("state") State state, @JsonProperty("
     }
 
     public KbSearchResult {
-        hits = List.copyOf(ObjectUtils.defaultIfNull(hits, List.of()));
-        searchedTerms = List.copyOf(ObjectUtils.defaultIfNull(searchedTerms, List.of()));
-        suggestions = List.copyOf(ObjectUtils.defaultIfNull(suggestions, List.of()));
+        hits = List.copyOf(ObjectUtils.getIfNull(hits, List.of()));
+        searchedTerms = List.copyOf(ObjectUtils.getIfNull(searchedTerms, List.of()));
+        suggestions = List.copyOf(ObjectUtils.getIfNull(suggestions, List.of()));
         error = StringUtils.defaultString(error);
     }
 

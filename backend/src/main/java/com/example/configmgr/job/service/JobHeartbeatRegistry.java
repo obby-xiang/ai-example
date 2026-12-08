@@ -815,7 +815,7 @@ public class JobHeartbeatRegistry {
         }
         try {
             String value = redis.opsForValue().get(key(jobId));
-            String ownerValue = ObjectUtils.defaultIfNull(value, indexedValue);
+            String ownerValue = ObjectUtils.getIfNull(value, indexedValue);
             if (ownerValue != null && ownerValue.startsWith(REVOKED_VALUE_PREFIX)) {
                 removeRunnerIndex(jobId, generationPrefixOfValue(indexedValue));
                 return false;

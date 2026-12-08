@@ -36414,6 +36414,48 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析，仅context JSON字段更新。"},
         "verification-review": {"status":"checked","reason":"双审通过、单点测试与编译证据齐全，真实Lua明确NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:2388efd833d5f3c2ae207a713897c60289b94984e6d109bb8e0e01e2ba284d3b",
+      "status": "reviewed",
+      "reason": "逐文件逐hunk复核23个允许范围文件、40处 ObjectUtils.defaultIfNull(T,T) -> getIfNull(T,T) 纯方法名替换；Commons Lang 3.18 中 defaultIfNull 为 @Deprecated 委托、getIfNull 实现 object!=null?object:defaultValue，实参/求值/null/泛型语义不变。范围外0改动，允许范围剩余0；全仓剩余28文件留后续wave。9个既有单方法测试通过，test-compile通过；13个改动文件未直测，真实模型/Redis/HTTP链路NOT_RUN。K3终审APPROVED。",
+      "reviewedAt": "2026-12-08T13:43:10+08:00",
+      "reviewer": "施工：DeepSeek；独立复审：DeepSeek APPROVED；K3.1 Pro 终审 APPROVED（k3-defaultifnull-wave1-final.md）；主控交付核对",
+      "specChanges": [],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/config/AiConfigWriter.java","status":"checked","reason":"4处 :310/:374/:375/:462 的 sortOrder 与 update enabled 默认值替换为 getIfNull；默认0、existing getter 与 null 语义不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/config/AiModelResolver.java","status":"checked","reason":":46 providerModels 默认 List.of() 替换为 getIfNull；未提供模型集合时遍历空列表不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/config/AiProviderRegistry.java","status":"checked","reason":":314 overrides 默认 Overrides.NONE、:533 extraBody 默认 Map.of() 替换为 getIfNull；缓存与合并语义不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java","status":"checked","reason":":371 task.getItems() 默认 List.of() 替换为 getIfNull；草稿合并遍历空列表不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ToolExecutionEnvelope.java","status":"checked","reason":":81 seqFloor 默认0L、:259 longOrZero、:269 intOrZero 替换为 getIfNull；0L/0 默认与拆箱不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java","status":"checked","reason":":1337/:1537 task.getItems() 默认 List.of()、:1503 fromContext 默认 MERGE 替换为 getIfNull；检查与影响面不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ToolTargetResolver.java","status":"checked","reason":":178 task.getItems() 默认 List.of() 替换为 getIfNull；checkDefCode 空项遍历不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/kb/KbDoc.java","status":"checked","reason":":21 sections、:22 chunks 默认 List.of() 替换为 getIfNull；List.copyOf 输入与不可变副本不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/kb/KbDocMeta.java","status":"checked","reason":":46-49 tags/aliases/terms/aliasesEn 默认 List.of() 替换为 getIfNull；copyOf 与 summary 默认不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/kb/KbLookupResult.java","status":"checked","reason":":36 suggestions 默认 List.of() 替换为 getIfNull；命中与未命中响应不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/kb/KbManifest.java","status":"checked","reason":":31 docs 默认 List.of() 替换为 getIfNull；空清单校验语义不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/kb/KbReadResult.java","status":"checked","reason":":39 toc、:40 candidates 默认 List.of() 替换为 getIfNull；分页与候选响应不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/kb/KbSearchResult.java","status":"checked","reason":":34-36 hits/searchedTerms/suggestions 默认 List.of() 替换为 getIfNull；状态与结果不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/kb/KbService.java","status":"checked","reason":":490 日志参数 e.getCause() 默认 e 替换为 getIfNull；Throwable 选择与 WARN 文案不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/kb/KbSource.java","status":"checked","reason":":119 contents 默认 java.util.Map.of() 替换为 getIfNull；Map.copyOf 与空内容语义不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/kb/KbTerm.java","status":"checked","reason":":27 aliases 默认 List.of() 替换为 getIfNull；术语别名空集合不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/kb/RedisKbCacheStore.java","status":"checked","reason":":265 HDEL 返回值默认0L、:293 INCR 返回值默认0L 替换为 getIfNull；Lua/TTL/返回值不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java","status":"checked","reason":":576 zCard 默认0L 替换为 getIfNull；transcriptEntries 统计与后续判定不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/session/SessionPurgeDatabase.java","status":"checked","reason":":97 COUNT(*) 返回值默认0L 替换为 getIfNull；intValue 计数不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/session/SessionPurgePendingStore.java","status":"checked","reason":":374 status 默认 BUSY、:475 文本解析默认0 替换为 getIfNull；获取/续期状态与 epoch 解析不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/common/ErrorBodyFactory.java","status":"checked","reason":":165 locale 默认 Locale.SIMPLIFIED_CHINESE 替换为 getIfNull；无上下文时中文兜底不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/common/GlobalExceptionHandler.java","status":"checked","reason":":262 resolved 默认 INTERNAL_SERVER_ERROR 替换为 getIfNull；ResponseStatusException 状态映射不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/job/service/JobHeartbeatRegistry.java","status":"checked","reason":":818 owner value 默认 indexedValue 替换为 getIfNull；runner 归属与清理判定不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"沿用既有 Commons Lang 3.18 ObjectUtils.getIfNull，未新增或升级依赖；40处均绑定非废弃两参 (T,T) 重载。"},
+        "java-api-style": {"status":"checked","reason":"40处仅方法名替换，实参、泛型、返回类型不变；无 import 删除、方法规模/命名/JSON 契约变化。"},
+        "logging-exception-safety": {"status":"checked","reason":"KbService:490 仅替换日志实参选择方法，Throwable 与 WARN 级别不变；其余无异常/日志出口变化。"},
+        "toc-interaction": {"status":"not-affected","reason":"未改用户文案、ToC、卡片、交互或前端协议。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"Redis KB缓存 HDEL/INCR 与 session purge zCard/COUNT 默认值仍为0L；无 key/TTL/Lua/并发语义变化。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改 UTF-8、流式解析、拼帧或二次转码逻辑。"},
+        "verification-review": {"status":"checked","reason":"9个既有单方法测试各1方法通过，日志在<RUNTIME_LOG_DIR>/defaultifnull-wave1/；test-compile通过；13个改动文件未直测，28个范围外文件留后续wave，均保持NOT_RUN边界。"}
+      }
     }
   ]
 }

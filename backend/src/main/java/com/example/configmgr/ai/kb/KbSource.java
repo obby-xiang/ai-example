@@ -116,7 +116,7 @@ public interface KbSource {
             java.util.Map<String, String> contents) {
 
         public ManifestFetch {
-            contents = java.util.Map.copyOf(ObjectUtils.defaultIfNull(contents, java.util.Map.of()));
+            contents = java.util.Map.copyOf(ObjectUtils.getIfNull(contents, java.util.Map.of()));
         }
 
         public ManifestFetch(KbManifest manifest, String etag, boolean notModified) {

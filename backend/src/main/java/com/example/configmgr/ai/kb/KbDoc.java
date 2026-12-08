@@ -18,8 +18,8 @@ public record KbDoc(@JsonProperty("meta") KbDocMeta meta,
                     @JsonProperty("chunks") List<KbChunk> chunks) {
 
     public KbDoc {
-        sections = List.copyOf(ObjectUtils.defaultIfNull(sections, List.of()));
-        chunks = List.copyOf(ObjectUtils.defaultIfNull(chunks, List.of()));
+        sections = List.copyOf(ObjectUtils.getIfNull(sections, List.of()));
+        chunks = List.copyOf(ObjectUtils.getIfNull(chunks, List.of()));
     }
 
     /**

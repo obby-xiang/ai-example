@@ -1334,7 +1334,7 @@ public class ToolPreflightService {
             return PreflightReport.check(CheckCode.HAS_ITEMS, false, argsOf("taskId", taskId),
                     english ? "Task not found; configuration items cannot be checked" : "任务不存在，无法检查配置项");
         }
-        List<TaskItem> items = ObjectUtils.defaultIfNull(task.getItems(), List.of());
+        List<TaskItem> items = ObjectUtils.getIfNull(task.getItems(), List.of());
         Map<String, Object> args = argsOf("taskId", taskId, "itemCount", items.size());
         if (items.isEmpty()) {
             return PreflightReport.check(CheckCode.HAS_ITEMS, false, args,
@@ -1500,7 +1500,7 @@ public class ToolPreflightService {
         }
         Object raw = context == null || context.getExtra() == null ? null : context.getExtra().get("importMode");
         String fromContext = normalizeImportMode(ObjectUtils.toString(raw, (String) null));
-        return ObjectUtils.defaultIfNull(fromContext, "MERGE");
+        return ObjectUtils.getIfNull(fromContext, "MERGE");
     }
 
     private static String importModeOf(Task task) {
@@ -1534,7 +1534,7 @@ public class ToolPreflightService {
         if (task == null) {
             return new Impact(IMPACT_UNKNOWN, "unknown");
         }
-        List<TaskItem> items = ObjectUtils.defaultIfNull(task.getItems(), List.of());
+        List<TaskItem> items = ObjectUtils.getIfNull(task.getItems(), List.of());
         int defs = items.size();
         if (defs == 0) {
             return new Impact(IMPACT_UNKNOWN, "unknown");

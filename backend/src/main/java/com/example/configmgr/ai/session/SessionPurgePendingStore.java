@@ -371,7 +371,7 @@ public class SessionPurgePendingStore {
         if (CollectionUtils.isEmpty(result) || number(result.getFirst()) != 1L) {
             String raw = result != null && result.size() > 2 ? text(result.get(2)) : null;
             Pending pending = StringUtils.isBlank(raw) ? null : parse(sessionId, raw);
-            return new AcquireResult(null, pending, ObjectUtils.defaultIfNull(status, "BUSY"));
+            return new AcquireResult(null, pending, ObjectUtils.getIfNull(status, "BUSY"));
         }
         long epoch = Long.parseLong(status);
         Pending pending = parse(sessionId, text(result.get(2)));
@@ -472,7 +472,7 @@ public class SessionPurgePendingStore {
         if (value instanceof Number number) {
             return number.longValue();
         }
-        return Long.parseLong(ObjectUtils.defaultIfNull(text(value), "0"));
+        return Long.parseLong(ObjectUtils.getIfNull(text(value), "0"));
     }
 
     private static String text(List<?> values, int index) {

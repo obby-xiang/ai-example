@@ -28,7 +28,7 @@ public record KbManifest(
     public KbManifest {
         version = StringUtils.defaultString(version);
         generatedAt = StringUtils.defaultString(generatedAt);
-        docs = List.copyOf(ObjectUtils.defaultIfNull(docs, List.of()));
+        docs = List.copyOf(ObjectUtils.getIfNull(docs, List.of()));
     }
 
     /**

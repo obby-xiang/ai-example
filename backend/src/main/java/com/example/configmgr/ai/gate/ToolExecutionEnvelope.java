@@ -78,7 +78,7 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
 				snapshot.getUserId(), snapshot.getProviderId(), snapshot.getModelId(),
 				copyOf(snapshot.getContext()), snapshot.frozenParams(), snapshot.getRound(),
 				snapshot.getToolSteps(), snapshot.getBudgetArmedAtMs(), snapshot.getBudgetSkippedBatches(),
-				snapshot.getCreatedAtMs(), snapshot.getCreatedBy(), Math.max(0L, ObjectUtils.defaultIfNull(seqFloor, 0L)),
+				snapshot.getCreatedAtMs(), snapshot.getCreatedBy(), Math.max(0L, ObjectUtils.getIfNull(seqFloor, 0L)),
 				snapshot.getRequestExtraBody(), snapshot.isRequestExtraBodyPresent());
 	}
 
@@ -256,7 +256,7 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
 
 	private static long longOrZero(Object raw) {
 		Long value = longOrNull(raw);
-		return ObjectUtils.defaultIfNull(value, 0L);
+		return ObjectUtils.getIfNull(value, 0L);
 	}
 
 	private static Integer intOrNull(Object raw) {
@@ -266,7 +266,7 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
 
 	private static int intOrZero(Object raw) {
 		Integer value = intOrNull(raw);
-		return ObjectUtils.defaultIfNull(value, 0);
+		return ObjectUtils.getIfNull(value, 0);
 	}
 
 	private static Double doubleOrNull(Object raw) {

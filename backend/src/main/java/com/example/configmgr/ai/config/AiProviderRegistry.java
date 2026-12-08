@@ -311,7 +311,7 @@ public class AiProviderRegistry {
         ensureConfigVersion();
         ProviderRuntime base = runtimeFor(resolved);
         String effectiveModel = StringUtils.isNotBlank(modelId) ? modelId.trim() : base.modelId();
-        Overrides effectiveOverrides = ObjectUtils.defaultIfNull(overrides, Overrides.NONE);
+        Overrides effectiveOverrides = ObjectUtils.getIfNull(overrides, Overrides.NONE);
         if (effectiveModel.equals(base.modelId()) && effectiveOverrides.isEmpty()) {
             return base;
         }
@@ -530,7 +530,7 @@ public class AiProviderRegistry {
         if (requestExtraBody == null || requestExtraBody.isEmpty()) {
             return;
         }
-        Map<String, Object> merged = new LinkedHashMap<>(ObjectUtils.defaultIfNull(options.getExtraBody(), Map.of()));
+        Map<String, Object> merged = new LinkedHashMap<>(ObjectUtils.getIfNull(options.getExtraBody(), Map.of()));
         deepMerge(merged, requestExtraBody);
         options.setExtraBody(merged);
     }

@@ -487,7 +487,7 @@ public class KbService {
                 clearReloadRunning();
             }
             this.lastError = "KB refresh failed; retry later";
-            log.warn("KB refresh execution failed", ObjectUtils.defaultIfNull(e.getCause(), e));
+            log.warn("KB refresh execution failed", ObjectUtils.getIfNull(e.getCause(), e));
             return false;
         } catch (KbSourceException e) {
             cancelAwaitedRefresh(submission);

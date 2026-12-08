@@ -36,8 +36,8 @@ public record KbReadResult(@JsonProperty("state") State state, @JsonProperty("do
     }
 
     public KbReadResult {
-        toc = List.copyOf(ObjectUtils.defaultIfNull(toc, List.of()));
-        candidates = List.copyOf(ObjectUtils.defaultIfNull(candidates, List.of()));
+        toc = List.copyOf(ObjectUtils.getIfNull(toc, List.of()));
+        candidates = List.copyOf(ObjectUtils.getIfNull(candidates, List.of()));
         text = StringUtils.defaultString(text);
         error = StringUtils.defaultString(error);
     }

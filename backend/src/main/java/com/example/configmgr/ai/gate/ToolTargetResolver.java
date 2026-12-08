@@ -175,7 +175,7 @@ public class ToolTargetResolver {
         if (task == null) {
             return Verdict.invalid("缺任务，无法校验配置定义 " + defCode);
         }
-        List<TaskItem> items = ObjectUtils.defaultIfNull(task.getItems(), List.of());
+        List<TaskItem> items = ObjectUtils.getIfNull(task.getItems(), List.of());
         boolean belongs = items.stream()
                 .anyMatch(item -> item != null && item.getDefCode() != null
                         && item.getDefCode().equalsIgnoreCase(defCode));
