@@ -104,7 +104,7 @@ watch(
   },
 )
 
-/** 两向导页无独立菜单项；进入后高亮归算到任务中心，AI 设置/反馈各有独立菜单项。 */
+/** 两向导页无独立菜单项；进入后高亮归算到任务中心，AI 设置有独立菜单项。 */
 const MENU_FALLBACK_NAMES: string[] = [ROUTE_NAMES.exportWizard, ROUTE_NAMES.importWizard]
 const activeRoute = computed(() => {
   const name = String(route.name ?? ROUTE_NAMES.taskCenter)

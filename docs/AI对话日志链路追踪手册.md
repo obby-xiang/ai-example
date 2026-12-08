@@ -414,7 +414,7 @@ curl -s "$BASE/api/ai/runs/<R>" | jq '.ledger'
 
 - 事件行**只记元数据**：标识、计数、耗时、状态码、工具名、规则名、token 数。
 - **不记**：用户问句、模型答复、工具入参 JSON、工具出参全文、密钥片段。
-- 既有 `ai_feedback` 的正文摘录是人工复盘用的**库内**快照；日志**不复刻**这条路径。
+- 对话内反馈（赞踩）的正文摘录存在每会话 Redis HASH（`ai:fb:<t>:<u>:<sid>` 的 `x` 字段，26h 内容 TTL）；日志**不复刻**这条路径。
 - 需要正文时走 `/api/ai/events/{runId}`（24h 内）或记忆窗口 `/api/ai/history/{sessionId}`，不要指望日志。
 - 单轮新增 INFO 行上限约 15 行；事件**不在** delta 循环里打（只在边界与终态）。
 
@@ -484,9 +484,9 @@ event=turn_end runId=.. sessionId=.. status=done code=none attempts=1 attempt=1 
 |---|---|---|
 | 日志（本手册对象） | 由部署侧日志轮转决定，**不属本仓 TTL** | 有日志就能回溯；**没有日志就无法用本手册还原** |
 | Redis 运行态 / 记忆 / 事件日志 | **24h 滑动 TTL**（活跃即续、无绝对上限） | `/api/ai/events/{runId}` 的逐帧回放**只在 24h 内**可用；超期后帧面归零 |
-| 对话正文（业务数据库） | **不落库**：`ai_chat_message` 与完整历史端点已于 2026-10-30 整条移除，表已由 `V10__drop_ai_chat_message.sql` 删除 | **没有 DB 兜底**：`GET /api/ai/history/{sessionId}` 只读 Redis 记忆窗口，键到期即空；`ai_feedback` 仍保留（只有反馈记录，没有正文） |
+| 对话正文（业务数据库） | **不落库**：`ai_chat_message` 与完整历史端点已于 2026-10-30 整条移除，表已由 `V10__drop_ai_chat_message.sql` 删除；反馈也不再落库（R2：Redis HASH，26h） | **没有 DB 兜底**：`GET /api/ai/history/{sessionId}` 只读 Redis 记忆窗口，键到期即空；反馈只有 Redis HASH（`ai:fb:<t>:<u>:<sid>`，26h 内容 TTL，无列表/GET），V8 已删 `ai_feedback` 表 |
 
-> **因此**：§6「需要正文时走 `/api/ai/events/{runId}`（24h 内）或记忆窗口」仍然成立，但**要补一句**：24h 之后**既看不到逐帧现场，也看不到对话正文**（业务数据库不再有对话历史，Redis 键已到期）；能留下的只有反馈行（`ai_feedback`）与部署侧日志。不得把"日志里还有"读成"历史还在"。
+> **因此**：§6「需要正文时走 `/api/ai/events/{runId}`（24h 内）或记忆窗口」仍然成立，但**要补一句**：24h 之后**既看不到逐帧现场，也看不到对话正文**（业务数据库不再有对话历史，Redis 键已到期）；能留下的只有 26h 内的反馈 HASH 与部署侧日志。不得把"日志里还有"读成"历史还在"。
 
 ### 8.5 压缩：日志面无"压缩开始"事件（补 §2.7 / §3.8）
 
