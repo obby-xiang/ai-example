@@ -20,8 +20,8 @@ import org.springframework.ai.chat.messages.Message;
  */
 public record MemoryWindowSnapshot(long version, long generation, List<Message> messages) {
 
-	public MemoryWindowSnapshot {
-		messages = List.copyOf(ObjectUtils.defaultIfNull(messages, List.of()));
-	}
+    public MemoryWindowSnapshot {
+        messages = List.copyOf(ObjectUtils.getIfNull(messages, List.of()));
+    }
 
 }

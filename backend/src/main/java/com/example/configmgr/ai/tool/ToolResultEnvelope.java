@@ -157,7 +157,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
 
     public static ToolResultEnvelope of(ToolOutcome outcome, String code, String message, String argumentsJson,
                                         Long createdTaskId, Long createdJobId) {
-        ToolOutcome effective = ObjectUtils.defaultIfNull(outcome, ToolOutcome.UNKNOWN);
+        ToolOutcome effective = ObjectUtils.getIfNull(outcome, ToolOutcome.UNKNOWN);
         String text = StringUtils.defaultString(message);
         TargetRead target = readTarget(argumentsJson);
         Map<String, Object> effectiveTarget = withCreatedIds(target.value(), createdTaskId, createdJobId);

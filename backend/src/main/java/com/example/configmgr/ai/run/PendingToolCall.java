@@ -377,7 +377,7 @@ public class PendingToolCall {
      */
     public ToolOutcome effectiveOutcome() {
         ToolOutcome persisted = ToolOutcome.fromWire(this.outcome);
-        return ObjectUtils.defaultIfNull(persisted, ToolOutcome.UNKNOWN);
+        return ObjectUtils.getIfNull(persisted, ToolOutcome.UNKNOWN);
     }
 
     /**

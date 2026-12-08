@@ -340,14 +340,14 @@ public class RunRegistry {
      * 包内可见：收紧空闲窗口（用例把 30 分钟压到毫秒级）。
      */
     void setIdleRecycleAfter(java.time.Duration idle) {
-        this.idleRecycleAfterMs = Math.max(0L, ObjectUtils.defaultIfNull(idle, java.time.Duration.ZERO).toMillis());
+        this.idleRecycleAfterMs = Math.max(0L, ObjectUtils.getIfNull(idle, java.time.Duration.ZERO).toMillis());
     }
 
     /**
      * 包内可见：收紧扫描间隔（{@code of()} 摊还扫描的节流）。
      */
     void setSweepInterval(java.time.Duration interval) {
-        this.sweepIntervalMs = Math.max(0L, ObjectUtils.defaultIfNull(interval, java.time.Duration.ZERO).toMillis());
+        this.sweepIntervalMs = Math.max(0L, ObjectUtils.getIfNull(interval, java.time.Duration.ZERO).toMillis());
     }
 
     /**
