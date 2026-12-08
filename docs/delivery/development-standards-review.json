@@ -35108,6 +35108,107 @@
           "reason": "DeepSeek 与 K3 终审均 APPROVED；归档差异哈希逐字节复现；Reformat 增量经逐 hunk/token 核对为纯布局；离线 package EXIT=0；真实模型/SSE/断开频率/日志量/取消时序 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:c505732e645e8064c2c9c54f037492c605b363c38909dd447370546f4336d6bc",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 D12 的 9 个纳管文件：归档差异 scripts-D12.diff SHA-256 为 1a6be535…4e16、scripts-D12.stat SHA-256 为 101cc74b…9044，与任务给定一致；在主仓基于 6ea9f22a 新建交付分支应用后，git diff 复算 SHA-256 仍为 1a6be535…4e16，9 文件/+583−574、10 hunks，git apply --check 与 git diff --check 均干净。语义面逐处核对：UpstreamHttpLoggingConfig 删除 UPSTREAM_REQUEST_BODY/UPSTREAM_RESPONSE_BODY 两条正文明文日志及截断逻辑，改为单条 UPSTREAM 摘要（method、getURI().getPath()、status、耗时、请求/响应字节数、SHA-256，NoSuchAlgorithmException 记 unavailable）；@ConditionalOnProperty、logger 名、execution.execute、StreamUtils 读取、ReplayableClientHttpResponse 回放、状态/异常传播未变；application.yml 仅 verbose 注释 1 行同步，ttl 6h、max-messages 40、端口 18302、Redis 127.0.0.1:6379 与 evidence-logging 均未动。其余 7 个 Java 在忽略空白后与基线一致（Tab→空格）。随后仅对 8 个 Java 执行 IDEA Reformat Code（yml 不格式化），格式化差异 254 行、19 hunks 逐行核对为纯布局：import 分组空行移除、参数/链式续行对齐、} 与 catch/else 合并、单行 Javadoc 展开为多行块；对每个文件做去空白 token 流比对，差异仅为 Javadoc 展开新增的注释 *（SpikeMemoryProperties +2、UpstreamHttpLoggingConfig +1、MessageJsonCodec +1、RedisChatMemoryRepository +2、ChatController +1，其余 3 文件完全一致），无代码 token、字符串字面量、import 集合或语句变化；8 文件均无 Tab、UTF-8、CRLF。最终暂存 9 文件/+604−588（批准语义 + Reformat 布局），未复用父记录指纹。验证：在 spike/sp01c 执行离线 IDEA Maven -o -q -DskipTests package，EXIT=0，jar 生成于 08:16:53（仅编译/打包证据）。证据边界：真实 Redis、真实模型、spike 启动、spike-verify.mjs、TTL 到期、SMEMBERS 规模、saveAll 失败注入、verbose profile 实际日志输出与哈希值均 NOT_RUN；离线 package 不外推为运行验收。FROZEN 未关闭：ObjectMapper Bean 仍注入 Boot mapper、chat:mem:__ids__ 无 TTL 且 findConversationIds 全量 SMEMBERS+hasKey、saveAll 仍 DEL→rightPushAll→SADD 非原子；本批未改也未宣称整改完成。",
+      "reviewedAt": "2026-12-08T08:17:05+08:00",
+      "reviewer": "施工：K3.1 Pro；独立复审：DeepSeek APPROVED；独立复核：K3.1 Pro 终审 APPROVED；交付门禁：主控逐 hunk/token 复核 + IDEA Reformat（仅 8 个 Java）+ 离线 package",
+      "specChanges": [
+        {
+          "change": "删除上游请求/响应正文明文日志（UPSTREAM_REQUEST_BODY / UPSTREAM_RESPONSE_BODY 及 4000 字符截断），改为单条 UPSTREAM 安全摘要：method、路径、status、耗时、请求/响应字节数、请求/响应 SHA-256。",
+          "reason": "规范 §4.1 禁止日志打印原始上游请求/响应体与实体 JSON；证据用途不构成例外。",
+          "impact": "日志不再包含正文、headers、query 或实体 JSON；条件装配（spike.evidence-logging=true）、logger 名 spike.upstream-http、请求执行、响应回放与状态/异常传播保持不变；SHA-256 理论缺失时记 unavailable 且不阻断调用。"
+        },
+        {
+          "change": "application.yml 的 verbose profile 注释由“请求/响应体打到日志”改为“方法/路径/状态/耗时/字节数/SHA-256 摘要打到日志”。",
+          "reason": "注释必须与当前日志行为一致。",
+          "impact": "仅注释文本变化；on-profile、evidence-logging、各 logger level、ttl 6h、max-messages 40、端口 18302、Redis 默认 host/port 均未变。"
+        },
+        {
+          "change": "8 个 Java 文件行首 Tab 改为 4 空格，并按交付要求执行 IDEA Reformat Code。",
+          "reason": "规范 §1.7 要求空格缩进、禁止 Tab；纳管后端代码须经 IDEA 格式化。",
+          "impact": "仅缩进与布局（import 空行、参数/链式对齐、}/catch 合并、Javadoc 展开）；token 流除注释 * 外一致，代码 token、字符串、import 集合、JSON 字段与接口语义均未变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "spike/sp01c/src/main/java/com/example/spike/SpikeApplication.java",
+          "status": "checked",
+          "reason": "Tab→空格 + Reformat（import 分组空行移除）；token 流完全一致，无逻辑变化，无 Tab。"
+        },
+        {
+          "path": "spike/sp01c/src/main/java/com/example/spike/config/SpikeConfig.java",
+          "status": "checked",
+          "reason": "Tab→空格 + 参数/链式续行对齐；ObjectMapper 接线未动，token 流完全一致。"
+        },
+        {
+          "path": "spike/sp01c/src/main/java/com/example/spike/config/SpikeMemoryProperties.java",
+          "status": "checked",
+          "reason": "Tab→空格 + 两处单行 Javadoc 展开；ttl/maxMessages 默认值未动，token 流差异仅 2 个注释 *。"
+        },
+        {
+          "path": "spike/sp01c/src/main/java/com/example/spike/config/UpstreamHttpLoggingConfig.java",
+          "status": "checked",
+          "reason": "删除正文明文日志与截断逻辑，保留安全摘要；正常 HTTP 执行/回放未变；Reformat 仅展开类 Javadoc；token 流差异仅 1 个注释 *。"
+        },
+        {
+          "path": "spike/sp01c/src/main/java/com/example/spike/memory/MessageJsonCodec.java",
+          "status": "checked",
+          "reason": "Tab→空格 + import 空行、}/catch 合并、匿名类与 builder 缩进、Javadoc 展开；JSON 字段与解析分支未变，token 流差异仅 1 个注释 *。"
+        },
+        {
+          "path": "spike/sp01c/src/main/java/com/example/spike/memory/RedisChatMemoryRepository.java",
+          "status": "checked",
+          "reason": "Tab→空格 + 两处 Javadoc 展开、} else 合并；索引 TTL/SMEMBERS/saveAll 逻辑未动，token 流差异仅 2 个注释 *。"
+        },
+        {
+          "path": "spike/sp01c/src/main/java/com/example/spike/tools/SpikeTools.java",
+          "status": "checked",
+          "reason": "Tab→空格 + 注解参数续行对齐；工具定义与计数未变，token 流完全一致。"
+        },
+        {
+          "path": "spike/sp01c/src/main/java/com/example/spike/web/ChatController.java",
+          "status": "checked",
+          "reason": "Tab→空格 + import 空行、构造器/链式对齐、自检对象缩进、Javadoc 展开；接口与语义未变，token 流差异仅 1 个注释 *。"
+        },
+        {
+          "path": "spike/sp01c/src/main/resources/application.yml",
+          "status": "checked",
+          "reason": "仅 verbose 注释 1 行同步；所有键值与默认值未变，未做格式化。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "pom.xml 零改动；SHA-256 使用 JDK 自带 MessageDigest/HexFormat，未新增或升级依赖。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "8 个 Java 无 Tab、UTF-8、空格缩进；IDEA Reformat 仅布局变化；token 流除注释 * 外一致，方法与 import 语义未变。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "删除正文明文日志，仅保留 method/path/status/耗时/字节数/SHA-256；不含 body、headers、query、实体 JSON 或密钥；SHA-256 缺失时可观测为 unavailable 且不阻断。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改前端、对外文案或 API/JSON 契约。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "上游 HTTP 请求执行、响应缓冲回放与状态/异常传播未变；Redis 索引 TTL、SMEMBERS、saveAll 原子性按冻结未动，风险仍开放。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "MessageJsonCodec 仅布局变化，JSON 字段名、序列化/解析分支与工具响应文案未变；未改流式解码。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "DeepSeek 与 K3 终审均 APPROVED；归档 diff/stat 哈希逐字节复现；Reformat 增量经逐 hunk/token 核对为纯布局；离线 package EXIT=0；真实 Redis/模型/日志输出/TTL/SMEMBERS/saveAll/验证脚本 NOT_RUN。"
+        }
+      }
     }
   ]
 }

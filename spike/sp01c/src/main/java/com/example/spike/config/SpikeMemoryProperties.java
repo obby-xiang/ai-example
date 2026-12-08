@@ -10,26 +10,30 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties(prefix = "spike.chat-memory")
 public class SpikeMemoryProperties {
 
-	/** 会话键 TTL（滑动过期：每次写入刷新）。生产建议见决策卡"生产化注意事项"。 */
-	private Duration ttl = Duration.ofHours(6);
+    /**
+     * 会话键 TTL（滑动过期：每次写入刷新）。生产建议见决策卡"生产化注意事项"。
+     */
+    private Duration ttl = Duration.ofHours(6);
 
-	/** MessageWindowChatMemory 窗口大小，由官方实现负责裁剪。 */
-	private int maxMessages = 40;
+    /**
+     * MessageWindowChatMemory 窗口大小，由官方实现负责裁剪。
+     */
+    private int maxMessages = 40;
 
-	public Duration getTtl() {
-		return ttl;
-	}
+    public Duration getTtl() {
+        return ttl;
+    }
 
-	public void setTtl(Duration ttl) {
-		this.ttl = ttl;
-	}
+    public void setTtl(Duration ttl) {
+        this.ttl = ttl;
+    }
 
-	public int getMaxMessages() {
-		return maxMessages;
-	}
+    public int getMaxMessages() {
+        return maxMessages;
+    }
 
-	public void setMaxMessages(int maxMessages) {
-		this.maxMessages = maxMessages;
-	}
+    public void setMaxMessages(int maxMessages) {
+        this.maxMessages = maxMessages;
+    }
 
 }

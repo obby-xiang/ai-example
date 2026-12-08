@@ -4,7 +4,6 @@ import com.example.spike.memory.MessageJsonCodec;
 import com.example.spike.memory.RedisChatMemoryRepository;
 import com.example.spike.tools.SpikeTools;
 import com.fasterxml.jackson.databind.ObjectMapper;
-
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -27,38 +26,38 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 @Configuration
 public class SpikeConfig {
 
-	@Bean
-	public MessageJsonCodec messageJsonCodec(ObjectMapper objectMapper) {
-		return new MessageJsonCodec(objectMapper);
-	}
+    @Bean
+    public MessageJsonCodec messageJsonCodec(ObjectMapper objectMapper) {
+        return new MessageJsonCodec(objectMapper);
+    }
 
-	@Bean
-	public ChatMemoryRepository chatMemoryRepository(StringRedisTemplate redisTemplate, MessageJsonCodec codec,
-			SpikeMemoryProperties properties) {
-		return new RedisChatMemoryRepository(redisTemplate, codec, properties.getTtl());
-	}
+    @Bean
+    public ChatMemoryRepository chatMemoryRepository(StringRedisTemplate redisTemplate, MessageJsonCodec codec,
+                                                     SpikeMemoryProperties properties) {
+        return new RedisChatMemoryRepository(redisTemplate, codec, properties.getTtl());
+    }
 
-	@Bean
-	public ChatMemory chatMemory(ChatMemoryRepository chatMemoryRepository, SpikeMemoryProperties properties) {
-		return MessageWindowChatMemory.builder()
-			.chatMemoryRepository(chatMemoryRepository)
-			.maxMessages(properties.getMaxMessages())
-			.build();
-	}
+    @Bean
+    public ChatMemory chatMemory(ChatMemoryRepository chatMemoryRepository, SpikeMemoryProperties properties) {
+        return MessageWindowChatMemory.builder()
+                .chatMemoryRepository(chatMemoryRepository)
+                .maxMessages(properties.getMaxMessages())
+                .build();
+    }
 
-	@Bean
-	public SpikeTools spikeTools() {
-		return new SpikeTools();
-	}
+    @Bean
+    public SpikeTools spikeTools() {
+        return new SpikeTools();
+    }
 
-	@Bean
-	public ToolCallbackProvider spikeToolCallbackProvider(SpikeTools spikeTools) {
-		return MethodToolCallbackProvider.builder().toolObjects(spikeTools).build();
-	}
+    @Bean
+    public ToolCallbackProvider spikeToolCallbackProvider(SpikeTools spikeTools) {
+        return MethodToolCallbackProvider.builder().toolObjects(spikeTools).build();
+    }
 
-	@Bean
-	public ChatClient chatClient(ChatClient.Builder builder, ChatMemory chatMemory) {
-		return builder.defaultAdvisors(MessageChatMemoryAdvisor.builder(chatMemory).build()).build();
-	}
+    @Bean
+    public ChatClient chatClient(ChatClient.Builder builder, ChatMemory chatMemory) {
+        return builder.defaultAdvisors(MessageChatMemoryAdvisor.builder(chatMemory).build()).build();
+    }
 
 }
