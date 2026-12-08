@@ -139,7 +139,7 @@ public class LeaseService {
      * <h2>为什么必须三键</h2>
      * 两键版（租约+计数器）挡住了"取号与占用不同序"，但挡不住<b>计数器比 fence 先死</b>：
      * {@code fence} 会被每笔 {@code save} 的 {@code FENCED_SET} 反复续期，计数器只有取号/读侧才被动到
-     * ⇒ 长跑 24h 或 maxmemory 淘汰后，计数器从 1 重来，残留 fence（比如 40）把这一轮<b>永久拒写</b>。
+     * ⇒ 长跑 26h 或 maxmemory 淘汰后，计数器从 1 重来，残留 fence（比如 40）把这一轮<b>永久拒写</b>。
      * 把 fence 拉进同一个原子步，脚本就能在取号时对账（"号至少要比 fence 大"），
      * 于是 TTL 差、淘汰、重入、迁移预置这四类入口一次消掉。
      *
@@ -1591,12 +1591,12 @@ public class LeaseService {
     }
 
     /**
-     * 计数器 TTL = {@code app.ai.session-ttl} 的有效值（统一压到 24h 上限），至少 1ms；真实取号时续期。
+     * 计数器 TTL = 会话内容 TTL（口子 + 固定 2h，默认 26h），至少 1ms；真实取号时续期。
      */
     private long epochTtlMillis() {
         // 下限 1ms：{@code session-ttl} 被配成 0/负时，{@code PEXPIRE 0} 会当场删掉计数器 ——
         // 那正是 N-1 要消灭的"计数器比 fence 先死"。与其它 TTL 口径统一为"至少 1ms"。
-        return Math.max(1L, this.properties.getEffectiveSessionTtl().toMillis());
+        return Math.max(1L, this.properties.getEffectiveSessionContentTtl().toMillis());
     }
 
     /**

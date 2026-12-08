@@ -209,7 +209,7 @@ class LeaseEpochPerRunTest {
 			.as("重入必须把计数器补回到当前 epoch").isEqualTo(String.valueOf(first.epoch()));
 		assertThat(this.fake.expiry(this.storeA.runLeaseEpochKey(RUN_ID)))
 			.as("重入必须刷新计数器 TTL（否则它仍会比 fence 先死）")
-			.isEqualTo(this.properties.getSessionTtl());
+			.isEqualTo(this.properties.getEffectiveSessionContentTtl());
 	}
 
 	/**
