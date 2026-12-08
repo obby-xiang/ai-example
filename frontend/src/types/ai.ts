@@ -412,6 +412,11 @@ export interface AiHistory {
   total?: string
   /** 本次切片之前还有更早条目；有则通过 nextCursor 继续向前读取。 */
   hasMore?: boolean
+  /**
+   * 当前用户对消息的赞踩映射（稳定 messageId → 1/-1，如 assistant-{runId}）。
+   * 后端契约始终返回：无反馈或读取失败一律为空对象，前端按未选展示。
+   */
+  feedbacks: Record<string, 1 | -1>
 }
 
 /**
@@ -490,6 +495,11 @@ export interface ChatMessage {
   role: 'user' | 'assistant' | 'system'
   /** 助手在实时/history/镜像间复用的逻辑身份；当前为 assistant-{runId}。 */
   messageId?: string
+  /**
+   * 当前用户在该消息上的赞踩（1 = 赞 / -1 = 踩；缺省 = 未评价或历史反馈读取不可用）。
+   * 只由 history 的 `feedbacks` 按稳定 messageId 回填，用于刷新后恢复按钮选中态。
+   */
+  feedback?: 1 | -1
   /**
    * 这条消息所属的 **run**（后端 `start` / `message_start` 帧的 `runId`）。
    *

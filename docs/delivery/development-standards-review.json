@@ -37248,6 +37248,32 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"冲突解决后JSON有效、staged diff check通过，最终主线test-compile真实成功，测试未批量执行。"}
       }
+    },
+    {
+      "fingerprint": "sha256:f017f571265b2abd5ecb10fcfa85ba28f9eac8d5d01c92c21b639d4c2612c335",
+      "status": "reviewed",
+      "reason": "赞踩前端历史恢复：history必填feedbacks并在首屏/分页按稳定messageId回填；显示与POST共用messageId→assistant-runId→id键，session+tenant+user切换清本地覆盖，取消0防回跳，POST失败回滚保留。读取失败空map按未选，不新增提示、列表、DB或第二持久事实源。DeepSeek与K3终审APPROVED_FOR_MERGE；首轮刷新及两个边界均单it RED→GREEN，三个回归单点、typecheck/lint/build通过。真实浏览器/后端联调NOT_RUN。",
+      "reviewedAt": "2026-12-08T20:47:03+08:00",
+      "reviewer": "施工DeepSeek agent-1539；独立DeepSeek agent-293；K3.1 Pro agent-1639终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"刷新及向前分页恢复当前会话赞踩选中态。","reason":"原组件Map刷新即空且history无回填。","impact":"稳定messageId映射，空map全部未选，无错误提示。"},
+        {"change":"本地反馈覆盖按会话/身份清理并统一实时稳定键。","reason":"避免history-N串状态和start前后选中丢失。","impact":"切换session/tenant/user清空，显示与POST使用同一helper。"}
+      ],
+      "files": [
+        {"path":"frontend/src/components/AiPanel/AiPanel.vue","status":"checked","reason":"历史评分显示、0取消覆盖、身份/会话清理与失败回滚。"},
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"首屏/分页透传feedbacks，历史构建与POST共用稳定键。"},
+        {"path":"frontend/src/types/ai.ts","status":"checked","reason":"AiHistory.feedbacks必填，ChatMessage.feedback按消息可选。"},
+        {"path":"frontend/src/utils/feedback.ts","status":"checked","reason":"messageId→assistant-runId→id统一键，无重复解析分支。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有Store、组件watcher和小型共享helper，无新增依赖。"},
+        "java-api-style": {"status":"not-affected","reason":"仅前端TypeScript/Vue，未使用IDEA格式化。"},
+        "logging-exception-safety": {"status":"checked","reason":"读取失败由后端空map降级，前端不伪造选中或新增错误提示。"},
+        "toc-interaction": {"status":"checked","reason":"刷新静默恢复，取消和失败回滚保持，无额外心智负担。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"会话/身份切换清本地覆盖，稳定messageId与后端HASH field对齐。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，单it RED/GREEN与构建真实，真实刷新联调NOT_RUN。"}
+      }
     }
   ]
 }

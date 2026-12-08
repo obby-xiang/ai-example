@@ -125,6 +125,7 @@ describe('R04：未起轮 409 不否决旧历史恢复', () => {
     history.resolve({
       sessionId: 's-r04',
       count: 1,
+      feedbacks: {},
       messages: [{ type: 'USER', text: '上一轮的问题' }]
     })
     await loading
@@ -158,6 +159,7 @@ describe('R04：未起轮 409 不否决旧历史恢复', () => {
     history.resolve({
       sessionId: 's-r04b',
       count: 1,
+      feedbacks: {},
       messages: [{ type: 'USER', text: '历史里的问题' }]
     })
     await loading
@@ -192,6 +194,7 @@ describe('R04：未起轮 409 不否决旧历史恢复', () => {
     history.resolve({
       sessionId: 's-r04c',
       count: 2,
+      feedbacks: {},
       messages: [
         { type: 'USER', text: '旧问题' },
         { type: 'ASSISTANT', text: '旧回答' }

@@ -12,7 +12,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import type { ActiveGenerativeForm, ChatMessage, MessagePart, PendingToolCall, ToolPart } from '@/types/ai'
+import type { ActiveGenerativeForm, AiHistoryMessage, ChatMessage, MessagePart, PendingToolCall, ToolPart } from '@/types/ai'
 import type { FormSpec } from '@/types/form-schema'
 import { useAiStore } from '@/stores/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
@@ -3397,6 +3397,93 @@ describe('R-163：Markdown 正文链路 / 白名单 / 工具摘要 / 赞踩 / �
     const notice = wrapper.find('[data-testid="notice-bar"]')
     expect(notice.exists()).toBe(true)
     expect(notice.text()).toContain('反馈')
+    wrapper.unmount()
+  })
+
+  it('刷新恢复：history.feedbacks 按稳定 messageId 恢复赞踩，取消覆盖不被历史回跳', async () => {
+    const store = useAiStore()
+    const entries: AiHistoryMessage[] = [
+      { type: 'ASSISTANT', text: '赞过的回答', runId: 'run-9', segments: [{ kind: 'text', text: '赞过的回答', seq: '1' }] },
+      { type: 'ASSISTANT', text: '踩过的回答', runId: 'run-10', segments: [{ kind: 'text', text: '踩过的回答', seq: '1' }] }
+    ]
+    const feedbacks = { 'assistant-run-9': 1, 'assistant-run-10': -1 } as const
+    const built = store.buildHistoryMessages(entries, 0, [], feedbacks)
+    expect(built[0]!.messageId).toBe('assistant-run-9')
+    expect(built[0]!.feedback).toBe(1)
+    expect(built[1]!.feedback).toBe(-1)
+    // 实时气泡的临时 id 与稳定 messageId 不同：恢复态必须按稳定 id 认，而不是按 m.id
+    built[0]!.id = 'a-temp-9'
+    built[1]!.id = 'a-temp-10'
+    const wrapper = await mountPanel(built)
+    const up = wrapper.find('[data-testid="feedback-up-a-temp-9"]')
+    const down = wrapper.find('[data-testid="feedback-down-a-temp-10"]')
+    expect(up.attributes('aria-pressed')).toBe('true')
+    expect(down.attributes('aria-pressed')).toBe('true')
+    // 取消：历史基线 1 也要变成 0，并按稳定 messageId 上报
+    await up.trigger('click')
+    await flushPromises()
+    expect(up.attributes('aria-pressed')).toBe('false')
+    expect(api.feedbackSubmit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ messageId: 'assistant-run-9', rating: 0 }))
+    // 同组件内 history 再次恢复旧评分（消息对象被重建）—— 本地取消覆盖必须压住，不得回跳
+    store.messages = store.buildHistoryMessages(entries, 0, [], feedbacks)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="feedback-up-assistant-run-9"]').attributes('aria-pressed')).toBe('false')
+    expect(wrapper.find('[data-testid="feedback-down-assistant-run-10"]').attributes('aria-pressed')).toBe('true')
+    wrapper.unmount()
+  })
+
+  it('跨会话/身份：history-N 的选中态不跨会话或身份继承', async () => {
+    const store = useAiStore()
+    const historyWithoutRun = (text: string): ChatMessage => store.buildHistoryMessages(
+      [{ type: 'ASSISTANT', text, segments: [{ kind: 'text', text, seq: '1' }] }], 0, [], {})[0]!
+    const upOf = () => wrapper.find('[data-testid="feedback-up-history-0"]')
+    const first = historyWithoutRun('旧会话的回答')
+    first.feedback = 1
+    expect(first.id).toBe('history-0')
+    const wrapper = await mountPanel([first])
+    expect(upOf().attributes('aria-pressed')).toBe('true')
+    // 再点一次踩回赞，让组件 Map 里留下 history-0 的本地覆盖
+    await upOf().trigger('click') // 历史 1 → 取消 0
+    await flushPromises()
+    await upOf().trigger('click') // 0 → 赞 1
+    await flushPromises()
+    expect(upOf().attributes('aria-pressed')).toBe('true')
+
+    // 切身份（sessionId 不变）：新身份的无 runId 历史同样落到 history-0，但不得继承旧选中
+    store.identity = { tenantId: 7, userId: 72 }
+    await flushPromises()
+    store.messages = [historyWithoutRun('新身份的回答')]
+    await flushPromises()
+    expect(upOf().attributes('aria-pressed')).toBe('false')
+
+    // 切会话：同样不得继承上一个会话的 history-0 选中
+    await upOf().trigger('click')
+    await flushPromises()
+    expect(upOf().attributes('aria-pressed')).toBe('true')
+    store.sessionId = '7002'
+    await flushPromises()
+    store.messages = [historyWithoutRun('新会话的回答')]
+    await flushPromises()
+    expect(upOf().attributes('aria-pressed')).toBe('false')
+    wrapper.unmount()
+  })
+
+  it('实时无 messageId 但有 runId：点击与后续稳定化使用同一 assistant-runId 键', async () => {
+    const msg = buildMessage([{ kind: 'text', seg: 0, text: '实时回答', streaming: false }])
+    msg.id = 'a-live'
+    msg.runId = 'run-7'
+    const wrapper = await mountPanel([msg])
+    const upOf = (id: string) => wrapper.find(`[data-testid="feedback-up-${id}"]`)
+    await upOf('a-live').trigger('click')
+    await flushPromises()
+    expect(upOf('a-live').attributes('aria-pressed')).toBe('true')
+    expect(api.feedbackSubmit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ messageId: 'assistant-run-7', rating: 1 }))
+    // start 帧落定 messageId：键保持 assistant-run-7，选中态不丢
+    msg.messageId = 'assistant-run-7'
+    await flushPromises()
+    expect(upOf('a-live').attributes('aria-pressed')).toBe('true')
     wrapper.unmount()
   })
 
