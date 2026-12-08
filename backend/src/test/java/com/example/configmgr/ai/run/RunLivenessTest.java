@@ -31,6 +31,14 @@ class RunLivenessTest {
 	}
 
 	@Test
+	void missingSnapshotWithHeldLeaseIsNotDead() {
+		assertThat(RunLiveness.isDead(null, 0L, 0L, true, false, WINDOW, NOW)).isFalse();
+		assertThat(RunLiveness.isDead(null, 0L, 0L, false, true, WINDOW, NOW)).isFalse();
+		assertThat(RunLiveness.isDead(null, 0L, 0L, false, false, WINDOW, NOW)).isTrue();
+		assertThat(RunLiveness.isDead(RunSnapshot.DONE, NOW, NOW, true, true, WINDOW, NOW)).isTrue();
+	}
+
+	@Test
 	void unknownStatusIsDead() {
 		assertThat(RunLiveness.isDead("WEIRD", NOW, NOW, false, false, WINDOW, NOW)).isTrue();
 	}

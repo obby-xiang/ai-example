@@ -10,6 +10,7 @@ import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
+import com.example.configmgr.common.AiStateUnavailableException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -28,6 +29,8 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class HostFormFullTextTest {
@@ -94,6 +97,24 @@ class HostFormFullTextTest {
 		order.verify(store).saveSuspended(eq(RUN_ID), any(), any(), anyList(), anyList(), eq(codec), any());
 	}
 
+	@Test
+	void strictReadFailureDoesNotReissue() {
+		RunStore failingStore = mock(RunStore.class);
+		when(failingStore.pendings(RUN_ID)).thenThrow(new AiStateUnavailableException("redis down"));
+		TestHostForm failingForm = new TestHostForm(failingStore, mock(RunRegistry.class), mock(ConfirmGate.class),
+				new MessageJsonCodec());
+
+		assertThat(failingForm.issued(RUN_ID, "call-1")).isTrue();
+		verify(failingStore, never()).pendingsLenient(RUN_ID);
+
+		RunStore emptyStore = mock(RunStore.class);
+		when(emptyStore.pendings(RUN_ID)).thenReturn(List.of());
+		TestHostForm emptyForm = new TestHostForm(emptyStore, mock(RunRegistry.class), mock(ConfirmGate.class),
+				new MessageJsonCodec());
+
+		assertThat(emptyForm.issued(RUN_ID, "call-1")).isFalse();
+	}
+
 	private static PendingToolCall pending(String id) {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(id);
@@ -112,6 +133,10 @@ class HostFormFullTextTest {
 		private boolean park(List<Message> history, PendingToolCall pending) {
 			this.properties.getPark().setEnabled(true);
 			return shouldParkAll(RUN_ID, history, List.of(pending));
+		}
+
+		private boolean issued(String runId, String toolCallId) {
+			return hasIssued(runId, toolCallId);
 		}
 	}
 }

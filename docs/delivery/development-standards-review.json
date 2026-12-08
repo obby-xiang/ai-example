@@ -35791,6 +35791,67 @@
           "reason": "批准diff与主线逐字节一致，双审通过，IDEA零变化和test-compile通过；单方法RED/GREEN及未覆盖/真实环境NOT_RUN均如实保留。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:4df1f341f27dbaf904592d3ce3113fb4a2e2c2101298c43f3c2f0f2d4e6410cc",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核两项独立AI运行正确性修复：RunLiveness 空快照不再无视有效租约/真实订阅直接判死，终态仍优先判死；HostForm 防重复发卡改用严格 pendings，读异常保留有界WARN并不发卡，真实空pending仍允许发卡，其他pendingsLenient消费者不变。交付前主线4文件diff与双审批准的task3-liveness-hostform.diff SHA-256=f4e96426757e8f05a0b2338e8c4831d0f85879930fcbd4d9ec5128845d1283ae逐字节一致；DeepSeek与K3终审均APPROVED。主线对HostForm和RunLiveness执行IDEA Reformat Code：HostForm零增量，RunLiveness仅Tab→空格和Javadoc对齐的布局变化，主控逐hunk确认无token/语义变化；最终离线test-compile EXIT=0。两个新增测试方法分别真实RED→GREEN且逐单执行，未跑整类/全量。真实Redis严格读失败、真实会话门409和多实例NOT_RUN。",
+      "reviewedAt": "2026-12-08T12:01:25+08:00",
+      "reviewer": "施工：DeepSeek；独立复审：DeepSeek APPROVED；K3.1 Pro 终审 APPROVED；主线交付：主控核对批准diff + IDEA格式增量逐hunk复核 + test-compile",
+      "specChanges": [
+        {
+          "change": "空快照但仍有租约或本进程真实订阅时不再判死；空快照且无负责方仍判死，终态优先不变。",
+          "reason": "快照暂时不可读但仍有负责方时，旧逻辑会放行同会话新轮次。",
+          "impact": "有负责方时保留会话门，无负责方时仍可自动恢复；不修改状态机或锁协议。"
+        },
+        {
+          "change": "HostForm 防重复判断由宽松读改严格读，Redis异常时本次不发卡。",
+          "reason": "宽松读把异常折成空列表会重复发卡或覆盖待决卡。",
+          "impact": "读取成功和真实空pending行为不变；异常仅保留WARN并失败关闭，不伪造发卡成功。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/HostForm.java",
+          "status": "checked",
+          "reason": "仅hasIssued调用pendingsLenient→pendings；catch/WARN/true出口不变，IDEA零格式增量。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunLiveness.java",
+          "status": "checked",
+          "reason": "空快照分支返回!leaseHeld&&!liveInProcess；其余逻辑不变，IDEA仅空格/Javadoc布局变化。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "复用既有RunStore严格读和判活参数，无新增依赖或工具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "两个生产Java经主线IDEA Reformat；RunLiveness布局差异已逐hunk核对，HostForm无格式变化。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "HostForm严格读异常保留原WARN和Throwable，本次不发卡；未吞错或伪造成功。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "不新增用户提示或卡片；只防止异常路径重复发卡。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "空快照负责方判定与严格pending读收窄失败语义；终态、租约、会话门和其他消费者不变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未修改JSON、编码或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "批准diff逐字节复现，双审APPROVED，IDEA增量仅布局且test-compile通过；两个单方法RED/GREEN和真实环境NOT_RUN均如实记录。"
+        }
+      }
     }
   ]
 }

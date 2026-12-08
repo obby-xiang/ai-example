@@ -119,7 +119,7 @@ abstract class HostForm {
     protected boolean hasIssued(String runId, String toolCallId) {
         List<PendingToolCall> pendings;
         try {
-            pendings = this.store.pendingsLenient(runId);
+            pendings = this.store.pendings(runId);
         } catch (RuntimeException ex) {
             log.warn("could not read pending entry; host skips the form runId={}", runId, ex);
             return true;

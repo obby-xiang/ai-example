@@ -26,38 +26,38 @@ package com.example.configmgr.ai.run;
  */
 public final class RunLiveness {
 
-	private RunLiveness() {
-	}
+    private RunLiveness() {
+    }
 
-	/**
-	 * @param status 快照状态（null = 快照已消失）
-	 * @param updatedAtMs 快照最后写入时刻（epoch 毫秒，0 = 未知）
-	 * @param lastActivityAtMs 最近<b>业务</b>活动时刻（epoch 毫秒，0 = 无活动记录）。RUNNING 与
-	 * SUSPENDED 都传业务活动（不含心跳）；SUSPENDED 的锚点由读侧 touch 刷新
-	 * @param leaseHeld 续跑租约是否仍被持有（跨实例"还有人负责这一轮"的最强证据）
-	 * @param liveInProcess 本进程是否仍有该轮的<b>真实订阅者</b>（活连接；空写出器不算）
-	 * @param thresholdMs 僵尸窗口（无活动超过本值才判死）
-	 * @param nowMs 判定时刻
-	 */
-	public static boolean isDead(String status, long updatedAtMs, long lastActivityAtMs,
-			boolean leaseHeld, boolean liveInProcess, long thresholdMs, long nowMs) {
-		if (status == null) {
-			return true;
-		}
-		if (RunSnapshot.isTerminal(status)) {
-			return true;
-		}
-		boolean activeStatus = RunSnapshot.RUNNING.equals(status) || RunSnapshot.SUSPENDED.equals(status);
-		if (!activeStatus) {
-			return true;
-		}
-		if (leaseHeld || liveInProcess) {
-			return false;
-		}
-		long activeAt = Math.max(updatedAtMs, lastActivityAtMs);
-		if (activeAt <= 0L) {
-			return true;
-		}
-		return nowMs - activeAt > thresholdMs;
-	}
+    /**
+     * @param status           快照状态（null = 快照已消失）
+     * @param updatedAtMs      快照最后写入时刻（epoch 毫秒，0 = 未知）
+     * @param lastActivityAtMs 最近<b>业务</b>活动时刻（epoch 毫秒，0 = 无活动记录）。RUNNING 与
+     *                         SUSPENDED 都传业务活动（不含心跳）；SUSPENDED 的锚点由读侧 touch 刷新
+     * @param leaseHeld        续跑租约是否仍被持有（跨实例"还有人负责这一轮"的最强证据）
+     * @param liveInProcess    本进程是否仍有该轮的<b>真实订阅者</b>（活连接；空写出器不算）
+     * @param thresholdMs      僵尸窗口（无活动超过本值才判死）
+     * @param nowMs            判定时刻
+     */
+    public static boolean isDead(String status, long updatedAtMs, long lastActivityAtMs,
+                                 boolean leaseHeld, boolean liveInProcess, long thresholdMs, long nowMs) {
+        if (status == null) {
+            return !leaseHeld && !liveInProcess;
+        }
+        if (RunSnapshot.isTerminal(status)) {
+            return true;
+        }
+        boolean activeStatus = RunSnapshot.RUNNING.equals(status) || RunSnapshot.SUSPENDED.equals(status);
+        if (!activeStatus) {
+            return true;
+        }
+        if (leaseHeld || liveInProcess) {
+            return false;
+        }
+        long activeAt = Math.max(updatedAtMs, lastActivityAtMs);
+        if (activeAt <= 0L) {
+            return true;
+        }
+        return nowMs - activeAt > thresholdMs;
+    }
 }
