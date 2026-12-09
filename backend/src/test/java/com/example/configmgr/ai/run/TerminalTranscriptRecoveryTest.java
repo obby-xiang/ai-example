@@ -56,6 +56,8 @@ class TerminalTranscriptRecoveryTest {
 
     private InMemoryFrameStore frames;
 
+    private final ChatMemory chatMemory = mock(ChatMemory.class);
+
     private List<TranscriptEntry> persisted;
 
     private int appendCalls;
@@ -127,6 +129,115 @@ class TerminalTranscriptRecoveryTest {
 
         assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ALREADY_DONE);
         assertThat(result.body()).containsEntry("resumed", true).containsEntry("historyComplete", true);
+        assertThat(this.persisted).extracting(TranscriptEntry::text).contains("正文");
+    }
+
+    @Test
+    void degradedWriteFailureWithExplicitFlagIsRecovered() {
+        SseChatEmitter out = emitter();
+        emitText(out, "正文");
+        out.error(ErrorCodes.AI_TRANSCRIPT_WRITE_FAILED, "write failed",
+                Map.of("transcriptDegraded", true));
+
+        Object result = recover(snapshot(List.of(new UserMessage("问"), assistant("正文", "plain")), "正文"));
+
+        assertThat(historyComplete(result)).isTrue();
+        assertThat(this.persisted).extracting(TranscriptEntry::text).contains("正文");
+    }
+
+    @Test
+    void degradedRedisUnavailableWithFlagIsRecovered() {
+        SseChatEmitter out = emitter();
+        emitText(out, "正文");
+        out.error(ErrorCodes.AI_REDIS_UNAVAILABLE, "redis unavailable",
+                Map.of("transcriptDegraded", true));
+
+        Object result = recover(snapshot(List.of(new UserMessage("问"), assistant("正文", "plain")), "正文"));
+
+        assertThat(historyComplete(result)).isTrue();
+        assertThat(this.persisted).extracting(TranscriptEntry::text).contains("正文");
+    }
+
+    @Test
+    void ordinaryRedisErrorWithoutDegradedFlagIsNotRecovered() {
+        SseChatEmitter out = emitter();
+        emitText(out, "正文");
+        out.error(ErrorCodes.AI_REDIS_UNAVAILABLE, "redis unavailable");
+
+        Object result = recover(snapshot(List.of(new UserMessage("问"), assistant("正文", "plain")), "正文"));
+
+        assertThat(historyComplete(result)).isFalse();
+        assertThat(this.appendCalls).isZero();
+    }
+
+    @Test
+    void resumeEndpointRecoversDegradedWriteFailure() {
+        SseChatEmitter out = emitter();
+        emitText(out, "正文");
+        out.error(ErrorCodes.AI_TRANSCRIPT_WRITE_FAILED, "write failed",
+                Map.of("transcriptDegraded", true));
+        RunSnapshot snapshot = snapshot(List.of(new UserMessage("问"), assistant("正文", "plain")), "正文");
+        when(this.store.get(RUN_ID)).thenReturn(snapshot);
+        ResumeService resumeService = new ResumeService(this.store, this.registry,
+                new MessageJsonCodec(), this.chatService, null, null, new AiProperties(),
+                mock(CancellationRegistry.class), null);
+
+        ResumeService.ResumeResult result;
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            result = resumeService.resume(RUN_ID);
+        }
+
+        assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ALREADY_DONE);
+        assertThat(result.body()).containsEntry("resumed", true).containsEntry("historyComplete", true);
+        assertThat(this.persisted).extracting(TranscriptEntry::text).contains("正文");
+    }
+
+    @Test
+    void resumeEndpointDegradedConvergesMemoryIdempotently() {
+        SseChatEmitter out = emitter();
+        emitText(out, "正文");
+        out.error(ErrorCodes.AI_TRANSCRIPT_WRITE_FAILED, "write failed",
+                Map.of("transcriptDegraded", true));
+        RunSnapshot snapshot = snapshot(List.of(new UserMessage("问"), assistant("正文", "plain")), "正文");
+        when(this.store.get(RUN_ID)).thenReturn(snapshot);
+        com.example.configmgr.ai.memory.RunUpsertChatMemoryRepository repository =
+                mock(com.example.configmgr.ai.memory.RunUpsertChatMemoryRepository.class);
+        List<List<Message>> upserts = new java.util.ArrayList<>();
+        when(repository.upsertRun(anyString(), any(), org.mockito.ArgumentMatchers.anyList(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyBoolean()))
+                .thenAnswer(invocation -> {
+                    upserts.add(List.copyOf(invocation.<List<Message>>getArgument(2)));
+                    return true;
+                });
+        ResilientChatService service = serviceWithRepository(repository);
+        ResumeService resumeService = new ResumeService(this.store, this.registry,
+                new MessageJsonCodec(), service, null, null, new AiProperties(),
+                mock(CancellationRegistry.class), null);
+
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            resumeService.resume(RUN_ID);
+            resumeService.resume(RUN_ID);
+        }
+
+        org.mockito.Mockito.verify(repository, org.mockito.Mockito.times(2))
+                .upsertRun(anyString(), any(), org.mockito.ArgumentMatchers.anyList(),
+                        org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyBoolean());
+        assertThat(upserts).hasSize(2);
+        assertThat(upserts.get(0)).hasSize(2);
+        assertThat(upserts.get(1)).hasSize(2);
+        assertThat(upserts.get(0)).isEqualTo(upserts.get(1));
+    }
+
+    @Test
+    void recoveryTranscriptCurrentMemoryFailureDoesNotDowngradeHistoryComplete() {
+        SseChatEmitter out = emitter();
+        emitText(out, "正文");
+        out.error(ErrorCodes.AI_TRANSCRIPT_INCOMPLETE, "incomplete");
+        org.mockito.Mockito.when(this.store.get(RUN_ID))
+                .thenThrow(new IllegalStateException("memory read failed"));
+
+        Object result = recover(snapshot(List.of(new UserMessage("问"), assistant("正文", "plain")), "正文"));
+
+        assertThat(historyComplete(result)).isTrue();
         assertThat(this.persisted).extracting(TranscriptEntry::text).contains("正文");
     }
 
@@ -2244,10 +2355,20 @@ class TerminalTranscriptRecoveryTest {
 
     private ResilientChatService service(RunStore runStore, RunRegistry runRegistry) {
         AiProperties properties = new AiProperties();
-        ResilientChatService service = new ResilientChatService(mock(AiProviderRegistry.class), mock(ChatMemory.class),
+        ResilientChatService service = new ResilientChatService(mock(AiProviderRegistry.class), this.chatMemory,
                 new MessageJsonCodec(), runStore, runRegistry, mock(ToolRegistry.class),
                 mock(ContextBuilder.class), mock(AiSessionService.class), properties, mock(CancellationRegistry.class),
                 mock(ToolActivityBeacon.class), null);
+        ReflectionTestUtils.setField(service, "transcript", this.transcript);
+        return service;
+    }
+
+    private ResilientChatService serviceWithRepository(
+            com.example.configmgr.ai.memory.RunUpsertChatMemoryRepository repository) {
+        ResilientChatService service = new ResilientChatService(mock(AiProviderRegistry.class), this.chatMemory,
+                repository, new MessageJsonCodec(), this.store, this.registry, mock(ToolRegistry.class),
+                mock(ContextBuilder.class), mock(AiSessionService.class), new AiProperties(),
+                mock(CancellationRegistry.class), mock(ToolActivityBeacon.class), null);
         ReflectionTestUtils.setField(service, "transcript", this.transcript);
         return service;
     }

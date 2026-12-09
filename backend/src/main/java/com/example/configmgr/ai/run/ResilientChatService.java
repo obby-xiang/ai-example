@@ -1998,6 +1998,13 @@ public class ResilientChatService {
         }
         TerminalTranscriptResult transcriptResult = isRecordTerminalTranscript(runId, sessionId, history);
         if (!transcriptResult.isSuccess()) {
+            // transcript 失败仍收敛记忆：DONE 已持久化，degraded 历史可经 /resume 补齐；
+            // 记忆按 run 合并，重复收尾幂等。记忆读失败不得吞掉 degraded 终帧。
+            try {
+                convergeMemory(runId, sessionId, history);
+            } catch (RuntimeException ex) {
+                log.warn("degraded memory convergence failed runId={} (degraded terminal still emitted)", runId, ex);
+            }
             emitTranscriptDegradedTerminal(runId, sessionId, accumulator, attempts, out, turn, persisted,
                     transcriptResult.errorCode());
             return new SuccessPersistence(null, history, true);
@@ -4347,7 +4354,9 @@ public class ResilientChatService {
             if (!terminal.isReadable()) {
                 return terminalRecoveryFailure(snapshot, "archive_unreadable", null, 0);
             }
-            if (!ErrorCodes.AI_TRANSCRIPT_INCOMPLETE.equals(terminal.errorCode())) {
+            if (!terminal.transcriptDegraded()
+                    || !java.util.Set.of(ErrorCodes.AI_TRANSCRIPT_INCOMPLETE, ErrorCodes.AI_TRANSCRIPT_WRITE_FAILED,
+                    ErrorCodes.AI_REDIS_UNAVAILABLE).contains(terminal.errorCode())) {
                 return new TerminalTranscriptRecovery(false, false);
             }
             String archivedText = out.archivedTranscriptFullText();
@@ -4471,6 +4480,12 @@ public class ResilientChatService {
         persisted = readPersistedEntries(snapshot.getSessionId(), snapshot);
         if (persisted == null || !isRecoveredTranscriptCurrent(expected, persisted)) {
             return terminalRecoveryFailure(snapshot, "reread_failed", null, expected.size());
+        }
+        try {
+            convergeMemory(runId, snapshot.getSessionId(), history);
+        } catch (RuntimeException ex) {
+            log.warn("recovered transcript memory convergence failed runId={} (historyComplete unchanged)",
+                    runId, ex);
         }
         return new TerminalTranscriptRecovery(true, true);
     }
