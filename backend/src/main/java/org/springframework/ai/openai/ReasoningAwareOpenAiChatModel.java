@@ -90,7 +90,7 @@ public class ReasoningAwareOpenAiChatModel extends OpenAiChatModel {
                 .map(AssistantMessage.class::cast)
                 .iterator();
         if (requiresReasoningReplay(parent)) {
-            requireReasoningForEveryReplayableAssistant(prompt);
+            requireReasoningForMarkedReplayableAssistant(prompt);
         }
         List<ChatCompletionMessage> messages = parent.messages().stream().map(message -> {
             if (message.role() != ChatCompletionMessage.Role.ASSISTANT) {
@@ -131,14 +131,16 @@ public class ReasoningAwareOpenAiChatModel extends OpenAiChatModel {
     }
 
     /**
-     * thinking + tools 的请求级不变量：仅对<b>同源可回放</b>的历史 assistant 要求携带自身非空
-     * reasoning。跨 provider/model 或来源未知的消息维持既有"不可回放则省略"策略，不升级为失败。
+     * thinking + tools 的请求级不变量：仅对同源、且 metadata 明确带有 {@code reasoningContent}
+     * 键的历史 assistant 要求非空值。
      *
      * <p>
-     * 缺失时在发 HTTP 之前以本地确定性异常失败（不重试），并记录定位字段
-     * （序号/turn/toolCalls/来源/长度），不记录推理正文。
+     * 键不存在 = 该 assistant 没有产生/未携带 reasoning（普通“没想过”或宿主注入 assistant），
+     * 维持 {@link #withReasoning} 的省略策略，不升级为本地失败；键存在但值为空/空白 =
+     * 载体丢失（例如工具跳捕获滞后），在发 HTTP 前以本地确定性异常失败（不重试）。
+     * 记录定位字段（序号/turn/toolCalls/来源/长度），不记录推理正文。
      */
-    private void requireReasoningForEveryReplayableAssistant(Prompt prompt) {
+    private void requireReasoningForMarkedReplayableAssistant(Prompt prompt) {
         int assistantIndex = 0;
         int turn = 0;
         int messageIndex = 0;
@@ -150,7 +152,9 @@ public class ReasoningAwareOpenAiChatModel extends OpenAiChatModel {
                 messageIndex++;
                 continue;
             }
-            if (replayEligible(assistant, prompt) && replayableReasoning(assistant, prompt) == null) {
+            if (replayEligible(assistant, prompt)
+                    && assistant.getMetadata().containsKey("reasoningContent")
+                    && replayableReasoning(assistant, prompt) == null) {
                 logger.warn("Reasoning replay missing for thinking+tools request assistantIndex={} messageIndex={} turn={} "
                                 + "toolCalls={} origin={} length={}",
                         assistantIndex, messageIndex, turn, assistant.hasToolCalls() ? assistant.getToolCalls().size() : 0,
