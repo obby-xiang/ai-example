@@ -691,7 +691,7 @@
                                             class="mt-[2px] flex-none cursor-pointer accent-[#2563eb]"
                                             data-testid="gate-ack-box"
                                             :checked="isGateAcked(part.toolCallId)"
-                                            :disabled="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId)"
+                                            :disabled="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId) || sessionExpiredReadOnly"
                                             @change="onGateAckChange(part.toolCallId, $event)"
                                         />
                                         <span class="min-w-0 break-words">{{ gateAckText(part) }}</span>
@@ -711,13 +711,13 @@
                                 <button
                                     type="button"
                                     class="flex-none whitespace-nowrap min-w-[56px] rounded-[8px] px-[13px] py-[5px] text-[12.6px] border border-solid border-[#e3e6ea] transition-all duration-[150ms] bg-white text-[#57606a] hover:border-[#8b949e] hover:text-[#1f2328] disabled:opacity-50 disabled:cursor-default"
-                                    :disabled="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId)"
+                                    :disabled="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId) || sessionExpiredReadOnly"
                                     @click="decide(false, part.toolCallId)"
                                 >{{ t('ai.panel.reject') }}</button>
                                 <button
                                     type="button"
                                     class="flex-none whitespace-nowrap min-w-[72px] rounded-[8px] px-[13px] py-[5px] text-[12.6px] border border-solid border-transparent transition-all duration-[150ms] bg-[#2563eb] text-white font-semibold hover:brightness-[1.08] disabled:opacity-50 disabled:cursor-default disabled:bg-[#8b949e] disabled:font-normal"
-                                    :disabled="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId) || hasGateAckRequirement(part)"
+                                    :disabled="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId) || hasGateAckRequirement(part) || sessionExpiredReadOnly"
                                     @click="decide(true, part.toolCallId)"
                                 >
                                   <span
@@ -762,6 +762,7 @@
                                       :key="liveForm.toolCallId"
                                       :schema="liveForm.form"
                                       :submitting="liveForm.status === 'submitting'"
+                                      :readonly="sessionExpiredReadOnly"
                                       :disabled="ai.restoringRecovery"
                                       :business-write-blocked="ai.businessWriteBlocked"
                                       :error="liveForm.error"
@@ -804,7 +805,7 @@
                                           type="button"
                                           class="flex-none whitespace-nowrap rounded-[8px] border border-solid border-[#e3e6ea] bg-white px-[11px] py-[4px] text-[12.2px] text-[#57606a] transition-colors duration-[150ms] hover:border-[#8b949e] hover:text-[#1f2328]"
                                           data-testid="gf-queue-cancel"
-                                          :disabled="ai.businessWriteBlocked"
+                                          :disabled="ai.businessWriteBlocked || sessionExpiredReadOnly"
                                           @click="onQueuedFormCancel(part.toolCallId)"
                                       >{{ t('ai.panel.gfQueue.cancel') }}
                                       </button>
@@ -823,7 +824,7 @@
                                       :reason="uploadHandoffReason(part)"
                                       :file-name="uploadHandoffFileName(part)"
                                       :interactive="part.requiresAction"
-                                      :disabled="ai.businessWriteBlocked"
+                                      :disabled="ai.businessWriteBlocked || sessionExpiredReadOnly"
                                       @choose="onUploadHandoffChoose"
                                       @cancel="onUploadHandoffCancel(part.toolCallId)"
                                   />

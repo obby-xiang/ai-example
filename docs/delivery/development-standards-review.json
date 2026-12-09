@@ -37497,6 +37497,28 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析规则。"},
         "verification-review": {"status":"checked","reason":"文档仅记录用户批准方案，代码效果和测试不得据此预审通过。"}
       }
+    },
+    {
+      "fingerprint": "sha256:35606bb624bb3ddff8e5fb9dabedc049256c23c184f0f9465982452740389b06",
+      "status": "reviewed",
+      "reason": "N03仅AiPanel五处展示绑定复用sessionExpiredReadOnly，过期/销毁时HITL、活动/队列GF和上传交接禁用或只读；Store/后端/草稿不动，ALIVE/UNKNOWN不变。DeepSeek独立审查与K3终审APPROVED_FOR_MERGE；EXPIRED/PURGED单it RED/GREEN、ALIVE/UNKNOWN基线及typecheck/lint/build通过，真实浏览器NOT_RUN。",
+      "reviewedAt": "2026-12-09T09:05:00+08:00",
+      "reviewer": "施工DeepSeek agent-1539；独立DeepSeek agent-293；K3.1 Pro agent-1640终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"过期会话恢复卡立即只读。","reason":"原按钮恢复后可点但与只读横幅不一致。","impact":"无请求无副作用，输入与草稿保留，正常/未知状态不禁用。"}
+      ],
+      "files": [
+        {"path":"frontend/src/components/AiPanel/AiPanel.vue","status":"checked","reason":"现有过期computed并入五处disabled/readonly，无新状态。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有computed和FormRenderer readonly，无新增依赖。"},
+        "java-api-style": {"status":"not-affected","reason":"仅前端Vue绑定，未使用IDEA。"},
+        "logging-exception-safety": {"status":"checked","reason":"UNKNOWN不误报过期，既有入口守卫保留。"},
+        "toc-interaction": {"status":"checked","reason":"过期立即只读且草稿保留，无新增提示。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未改协议、Redis或并发行为。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，单it与构建真实，上传直测和浏览器NOT_RUN不冒充。"}
+      }
     }
   ]
 }
