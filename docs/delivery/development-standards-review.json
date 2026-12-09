@@ -37721,6 +37721,31 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"仅表单值与快照队列，未改编码或流式文本解析。"},
         "verification-review": {"status":"checked","reason":"双审批准；fix1原始RED/GREEN、4处旧测试单点更新及build真实，浏览器NOT_RUN明确。"}
       }
+    },
+    {
+      "fingerprint": "sha256:9dadd8a1b2c13b7831bff5bde8d243e9267aa0ea2ee2087c51f080c92d6063f2",
+      "status": "reviewed",
+      "reason": "保持原DONE-first与取消语义，打通transcript永久degraded后的真实恢复：归档记录transcriptDegraded证据，recover仅接受INCOMPLETE及带标志的WRITE_FAILED/REDIS_UNAVAILABLE，普通Redis/unconfirmed拒绝；degraded和resume后幂等收敛模型记忆，记忆异常不吞degraded或降级historyComplete。DeepSeek复审与K3终审APPROVED_FOR_MERGE；真实degraded→ResumeService.resume、生产upsertRun重复幂等、取消/最终编译及BASE对照真实，短暂DONE→transcript窗口、多实例与真实故障注入NOT_RUN。",
+      "reviewedAt": "2026-12-09T21:11:36+08:00",
+      "reviewer": "施工DeepSeek agent-301；独立DeepSeek agent-296；K3.1 Pro agent-1646终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"扩展DONE degraded的transcript恢复准入。","reason":"完整final事实已在DONE快照，但原recover只认INCOMPLETE，WRITE_FAILED/REDIS导致历史永久缺失。","impact":"带明确degraded证据的失败可经既有/resume恢复，普通Redis错误不误恢复。"},
+        {"change":"degraded与恢复后幂等收敛模型记忆。","reason":"只修transcript会让下一轮模型上下文缺本轮回答。","impact":"重复/resume不增长不重复，记忆异常不阻断已确认恢复。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java","status":"checked","reason":"保持DONE-first，扩展recover白名单并为degraded/recover记忆收敛增加异常边界。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java","status":"checked","reason":"归档terminal增加transcriptDegraded证据，普通错误不误标。"},
+        {"path":"docs/superpowers/plans/2026-12-09-ai-terminal-transcript-order.md","status":"checked","reason":"记录终态恢复目标、取消/fence与单方法验证边界；预写路线未纳入最终代码。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有DONE快照、ResumeService、recoverTerminalTranscript与upsertRun，无新协议或依赖。"},
+        "java-api-style": {"status":"checked","reason":"Java终态代码保持既有结构，合入主仓后执行IDEA Reformat并复核diff。"},
+        "logging-exception-safety": {"status":"checked","reason":"记忆异常明确WARN，degraded和historyComplete不被吞；普通错误恢复拒绝。"},
+        "toc-interaction": {"status":"checked","reason":"永久历史缺失可恢复，无新增用户提示；短暂DONE窗口明确保留。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"沿用DONE CAS、租约/fence与Redis归档，重复/resume幂等，不改DB或current策略。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改帧文本、Unicode或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准；最终源码I3/M1/E2、取消和编译证据真实，reasoning BASE/最终失败及多实例NOT_RUN如实。"}
+      }
     }
   ]
 }

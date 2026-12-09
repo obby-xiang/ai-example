@@ -3549,21 +3549,24 @@ public class SseChatEmitter {
                 log.warn("transcript terminal archive read failed runId={} stage=archive_read entryId=- count=0",
                         this.runId, ex);
             }
-            return new ArchivedTranscriptTerminal(false, null);
+            return new ArchivedTranscriptTerminal(false, null, false);
         }
         if (archived == null || archived.degraded() || archived.truncated()
                 || CollectionUtils.isEmpty(archived.frames())) {
-            return new ArchivedTranscriptTerminal(false, null);
+            return new ArchivedTranscriptTerminal(false, null, false);
         }
         Map<String, Object> terminal = archived.frames().getLast();
         if (terminal == null) {
-            return new ArchivedTranscriptTerminal(false, null);
+            return new ArchivedTranscriptTerminal(false, null, false);
         }
         if (!"error".equals(terminal.get("type"))) {
-            return new ArchivedTranscriptTerminal(true, null);
+            return new ArchivedTranscriptTerminal(true, null, false);
         }
         Object code = terminal.get("code");
-        return new ArchivedTranscriptTerminal(true, code instanceof String value ? value : null);
+        String errorCode = code instanceof String value ? value : null;
+        boolean transcriptDegraded = Boolean.TRUE.equals(terminal.get("transcriptDegraded"))
+                || ErrorCodes.AI_TRANSCRIPT_INCOMPLETE.equals(errorCode);
+        return new ArchivedTranscriptTerminal(true, errorCode, transcriptDegraded);
     }
 
     public String archivedTranscriptFullText() {
@@ -3575,7 +3578,7 @@ public class SseChatEmitter {
         return archived == null ? null : transcriptFullText(archived);
     }
 
-    public record ArchivedTranscriptTerminal(boolean isReadable, String errorCode) {
+    public record ArchivedTranscriptTerminal(boolean isReadable, String errorCode, boolean transcriptDegraded) {
     }
 
     private static String transcriptFullText(List<TranscriptSegment> timeline) {
