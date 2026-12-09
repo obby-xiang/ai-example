@@ -37771,6 +37771,31 @@
         "unicode-stream-parsing": {"status":"checked","reason":"非空宿主不从0追加正文，空宿主重放按真实帧序号去重。"},
         "verification-review": {"status":"checked","reason":"双审批准，fix2及final-test单it/build真实，五例BASE同败和浏览器NOT_RUN披露。"}
       }
+    },
+    {
+      "fingerprint": "sha256:d133f74da5c9b54efc542a3e13e1342f8fdc440c718a2794b34e739eb704cb2c",
+      "status": "reviewed",
+      "reason": "选择配置项卡片新增轻量已选数量：有副标题时同行右侧显示，无标题时独立一行，非选择卡不渲染；数量与实际表格行集合求交，勾选/全选/取消/草稿恢复及只读提交值实时一致，部分定义不虚报。DeepSeek复审与K3终审APPROVED_FOR_MERGE；无标题/部分定义/原数量及只读回归单it和build真实，浏览器截图合入后复核。",
+      "reviewedAt": "2026-12-09T23:20:42+08:00",
+      "reviewer": "施工DeepSeek agent-1539；独立DeepSeek agent-294；K3.1 Pro agent-1648终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"选择配置项卡片显示已选x/总数项配置。","reason":"用户需要不逐行清点即可确认选择范围。","impact":"仅展示受控选择与实际行集合，提交、冻结快照、草稿和表格布局不变。"}
+      ],
+      "files": [
+        {"path":"frontend/src/components/AiPanel/FormRenderer.vue","status":"checked","reason":"仅选择表单渲染计数computed与轻量展示，非选择卡不渲染。"},
+        {"path":"frontend/src/locales/zh-CN.json","status":"checked","reason":"新增选择计数中文文案。"},
+        {"path":"frontend/src/locales/en-US.json","status":"checked","reason":"新增选择计数英文文案。"},
+        {"path":"docs/superpowers/plans/2026-12-09-ai-selection-count.md","status":"checked","reason":"记录数量来源、无标题与部分定义边界及单it验证。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有受控模型、行集合和i18n，无新增依赖或状态。"},
+        "java-api-style": {"status":"not-affected","reason":"仅前端Vue/JSON与计划文档，未改Java且未使用IDEA格式化前端。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"纯展示计算，无异常或日志路径变化。"},
+        "toc-interaction": {"status":"checked","reason":"轻量显示选择范围，不新增提示、确认或操作，部分定义不虚报。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未改提交载荷、API、存储或并发。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改文本编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，fix1原始RED/GREEN和build真实，浏览器截图NOT_RUN。"}
+      }
     }
   ]
 }
