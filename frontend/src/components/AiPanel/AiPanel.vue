@@ -3971,7 +3971,9 @@ function partMemo(part: MessagePart, block: Block): unknown[] {
       ai.gateSubmissionOf(part.toolCallId),
       ai.gateAckOf(part.toolCallId),
       ai.sessionId,
-      ai.businessWriteBlocked
+      ai.businessWriteBlocked,
+      // 过期/销毁由异步 status 探测置位：本行已渲染时只有并入 memo，控件才会随横幅一起失效/恢复。
+      sessionExpiredReadOnly.value
   )
   if (part.name === GENERATIVE_FORM_TOOL) {
     // 队列面只入**标量**（本卡位次 + 队列总数）：整条 `queuedForms` 数组身份入 memo，
