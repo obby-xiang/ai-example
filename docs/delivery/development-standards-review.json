@@ -37497,6 +37497,30 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析规则。"},
         "verification-review": {"status":"checked","reason":"文档仅记录用户批准方案，代码效果和测试不得据此预审通过。"}
       }
+    },
+    {
+      "fingerprint": "sha256:976f70e1b704792e4d78c5ca4e3182f8b5d19e5e8d5b6e1db43d6859d6dedb47",
+      "status": "reviewed",
+      "reason": "N01真实DeepSeek流式/非流式探针证明无reasoning键/空串均200；guard收窄为同源且metadata明确标记reasoningContent键但空/空白/null才本地失败，普通/宿主无键放行，挂起B恢复保留。N02仅一条通用后续确认授权规则。DeepSeek两轮审查与K3终审APPROVED_FOR_MERGE；plain/host后置mutation RED→GREEN、空白/null/错误码/A/B单点及379主源824测试源编译真实，原施工非完整TDD和既有PromptRulePacks红如实，真实长多轮/模型遵循NOT_RUN。",
+      "reviewedAt": "2026-12-09T09:20:17+08:00",
+      "reviewer": "施工DeepSeek agent-297；独立DeepSeek agent-294；K3.1 Pro agent-1641终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"普通无思考回复不再被本地回放守卫拦截。","reason":"无键代表未产生思考，不等于真实载体丢失。","impact":"普通多轮/宿主assistant放行，有键空白仍失败关闭。"},
+        {"change":"后续确认卡批准覆盖此前自动执行限制。","reason":"新的明确授权不得被模型称为未经确认或偏差。","impact":"仅通用提示规则，业务与协议不变，模型残差仍可能存在。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java","status":"checked","reason":"仅合并一条通用后续批准事实规则，无新存储/后处理。"},
+        {"path":"backend/src/main/java/org/springframework/ai/openai/ReasoningAwareOpenAiChatModel.java","status":"checked","reason":"仅标记键空白触发本地缺失，方法名同步收窄语义。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有metadata和guard，无新依赖/marker体系。"},
+        "java-api-style": {"status":"checked","reason":"私有方法准确命名，主仓合并后IDEA格式化。"},
+        "logging-exception-safety": {"status":"checked","reason":"真实空白载体仍非重试失败，无键不再误报。"},
+        "toc-interaction": {"status":"checked","reason":"普通多轮恢复可用，提示词不向用户增加技术话术。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"同源回放/跨源/disabled/挂起B不变，无复制伪造。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式文本解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，真实探针/单点/编译和TDD边界如实，长链NOT_RUN。"}
+      }
     }
   ]
 }

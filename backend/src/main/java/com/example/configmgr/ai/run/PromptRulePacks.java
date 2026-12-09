@@ -98,6 +98,7 @@ final class PromptRulePacks {
     private static void appendFactRules(Set<String> tools, StringBuilder sb) {
         sb.append("""
                 配置项、筛选条件（有无及具体值）与是否经用户批准，只能复述当前工具结果中明确返回的事实；没有结构化依据时只报作业号并指向确认卡/结果卡，不得推断、改写或猜测。
+                用户批准启动的作业属于用户决定，不得描述为“执行偏差”；确认卡（包括创建、配置选择、启动等后续确认卡）上的用户批准是用户新的、明确的授权，覆盖此前“不要自动执行/不要直接执行/停在上一步”等限定，不得称“未经确认/不应发生/不一致”；需要归因时引用实际 decision。
                 """);
         if (tools.contains(AiToolNames.GET_WORKSPACE_STATE) || tools.contains(AiToolNames.CHECK_JOB_STATUS)) {
             sb.append("""
@@ -105,7 +106,6 @@ final class PromptRulePacks {
                     不得仅凭历史、旧快照或任务状态推断这些事实；也不得把任务 ID 当作 jobId。
                     作业真实启动成功后不得为了核对进度自动调用 get_workspace_state/list_tasks/check_job_status；只有用户明确询问进度或排查时才用 check_job_status。
                     FAILED/COMPLETED 只表示任务或作业状态，不等于文件数量、可下载性或下载授权；FAILED 任务已生成的部分导出文件仍可能可下载。
-                    用户批准启动的作业属于用户决定，不得描述为“执行偏差”；需要归因时引用实际 decision。
                     """);
         }
         if (tools.contains(AiToolNames.NAVIGATE_TO)) {

@@ -451,6 +451,119 @@ class ReasoningReplayRequestTest {
 	}
 
 	@Test
+	void plainAssistantWithoutReasoningKeyIsAllowedWithTools() {
+		List<Message> history = List.of(new UserMessage("开始"),
+				AssistantMessage.builder().content("旧答案")
+						.properties(Map.of(ReasoningOrigin.KEY_PROVIDER_ID, 7L,
+								ReasoningOrigin.KEY_MODEL_ID, "model-a"))
+						.build());
+
+		OpenAiApi api = mock(OpenAiApi.class);
+		ArgumentCaptor<ChatCompletionRequest> captor = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+		when(api.chatCompletionStream(captor.capture(), any())).thenReturn(Flux.just(doneChunk()));
+		ReasoningAwareOpenAiChatModel model = new ReasoningAwareOpenAiChatModel(api,
+				OpenAiChatOptions.builder().model("model-a").toolCallbacks(List.of(toolCallback())).build(),
+				toolManager(), RetryTemplate.defaultInstance(), ObservationRegistry.NOOP, 7L, true);
+
+		model.stream(new Prompt(history, OpenAiChatOptions.builder().model("model-a")
+			.toolCallbacks(List.of(toolCallback())).build())).collectList().block();
+
+		verify(api).chatCompletionStream(captor.capture(), any());
+		assertThat(onlyAssistant(captor.getValue()).reasoningContent())
+			.as("键不存在表示没产生过 reasoning，普通历史必须放行").isNull();
+	}
+
+	@Test
+	void hostInjectedToolAssistantWithoutReasoningKeyIsAllowedWithTools() {
+		AssistantMessage hostAssistant = AssistantMessage.builder().content("")
+				.toolCalls(List.of(new AssistantMessage.ToolCall("host-nav-1", "function", "t", "{}")))
+				.properties(Map.of(ReasoningOrigin.KEY_PROVIDER_ID, 7L,
+						ReasoningOrigin.KEY_MODEL_ID, "model-a"))
+				.build();
+		List<Message> history = List.of(new UserMessage("开始"), hostAssistant,
+				ToolResponseMessage.builder().responses(List.of(
+						new ToolResponseMessage.ToolResponse("host-nav-1", "t", "ok"))).build(),
+				new UserMessage("继续"));
+
+		OpenAiApi api = mock(OpenAiApi.class);
+		ArgumentCaptor<ChatCompletionRequest> captor = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+		when(api.chatCompletionStream(captor.capture(), any())).thenReturn(Flux.just(doneChunk()));
+		ReasoningAwareOpenAiChatModel model = new ReasoningAwareOpenAiChatModel(api,
+				OpenAiChatOptions.builder().model("model-a").toolCallbacks(List.of(toolCallback())).build(),
+				toolManager(), RetryTemplate.defaultInstance(), ObservationRegistry.NOOP, 7L, true);
+
+		model.stream(new Prompt(history, OpenAiChatOptions.builder().model("model-a")
+			.toolCallbacks(List.of(toolCallback())).build())).collectList().block();
+
+		verify(api).chatCompletionStream(captor.capture(), any());
+		assertThat(onlyAssistant(captor.getValue()).reasoningContent())
+			.as("宿主注入 assistant 没有 reasoning 键，必须放行").isNull();
+	}
+
+	@Test
+	void emptyReasoningKeyFailsBeforeHttp() {
+		List<Message> history = List.of(new UserMessage("开始"),
+				AssistantMessage.builder().content("旧答案")
+						.properties(Map.of("reasoningContent", "",
+								ReasoningOrigin.KEY_PROVIDER_ID, 7L,
+								ReasoningOrigin.KEY_MODEL_ID, "model-a"))
+						.build());
+
+		OpenAiApi api = mock(OpenAiApi.class);
+		ReasoningAwareOpenAiChatModel model = new ReasoningAwareOpenAiChatModel(api,
+				OpenAiChatOptions.builder().model("model-a").toolCallbacks(List.of(toolCallback())).build(),
+				toolManager(), RetryTemplate.defaultInstance(), ObservationRegistry.NOOP, 7L, true);
+
+		assertThatThrownBy(() -> model.stream(new Prompt(history, OpenAiChatOptions.builder().model("model-a")
+			.toolCallbacks(List.of(toolCallback())).build())).collectList().block())
+			.as("键存在但为空表示载体丢失，必须本地失败且不发 HTTP")
+			.isInstanceOf(ReasoningReplayMissingException.class);
+		verify(api, never()).chatCompletionStream(any(), any());
+	}
+
+	@Test
+	void blankReasoningKeyFailsBeforeHttp() {
+		List<Message> history = List.of(new UserMessage("开始"),
+				AssistantMessage.builder().content("旧答案")
+						.properties(Map.of("reasoningContent", "   ",
+								ReasoningOrigin.KEY_PROVIDER_ID, 7L,
+								ReasoningOrigin.KEY_MODEL_ID, "model-a"))
+						.build());
+
+		OpenAiApi api = mock(OpenAiApi.class);
+		ReasoningAwareOpenAiChatModel model = new ReasoningAwareOpenAiChatModel(api,
+				OpenAiChatOptions.builder().model("model-a").toolCallbacks(List.of(toolCallback())).build(),
+				toolManager(), RetryTemplate.defaultInstance(), ObservationRegistry.NOOP, 7L, true);
+
+		assertThatThrownBy(() -> model.stream(new Prompt(history, OpenAiChatOptions.builder().model("model-a")
+			.toolCallbacks(List.of(toolCallback())).build())).collectList().block())
+			.as("键存在但为纯空白表示载体丢失，必须本地失败且不发 HTTP")
+			.isInstanceOf(ReasoningReplayMissingException.class);
+		verify(api, never()).chatCompletionStream(any(), any());
+	}
+
+	@Test
+	void nullReasoningKeyFailsBeforeHttp() {
+		Map<String, Object> metadata = new LinkedHashMap<>();
+		metadata.put("reasoningContent", null);
+		metadata.put(ReasoningOrigin.KEY_PROVIDER_ID, 7L);
+		metadata.put(ReasoningOrigin.KEY_MODEL_ID, "model-a");
+		List<Message> history = List.of(new UserMessage("开始"),
+				AssistantMessage.builder().content("旧答案").properties(metadata).build());
+
+		OpenAiApi api = mock(OpenAiApi.class);
+		ReasoningAwareOpenAiChatModel model = new ReasoningAwareOpenAiChatModel(api,
+				OpenAiChatOptions.builder().model("model-a").toolCallbacks(List.of(toolCallback())).build(),
+				toolManager(), RetryTemplate.defaultInstance(), ObservationRegistry.NOOP, 7L, true);
+
+		assertThatThrownBy(() -> model.stream(new Prompt(history, OpenAiChatOptions.builder().model("model-a")
+			.toolCallbacks(List.of(toolCallback())).build())).collectList().block())
+			.as("键存在但值为 null 表示载体丢失，必须本地失败且不发 HTTP")
+			.isInstanceOf(ReasoningReplayMissingException.class);
+		verify(api, never()).chatCompletionStream(any(), any());
+	}
+
+	@Test
 	void supportsReasoningFalseWithToolsKeepsOriginalPath() {
 		List<Message> history = List.of(
 				new UserMessage("开始"),
