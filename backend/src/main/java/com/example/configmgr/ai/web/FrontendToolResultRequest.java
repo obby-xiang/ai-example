@@ -1,6 +1,8 @@
 package com.example.configmgr.ai.web;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import com.fasterxml.jackson.databind.deser.std.StringDeserializer;
 
 import java.util.regex.Pattern;
 
@@ -25,7 +27,7 @@ import java.util.regex.Pattern;
  */
 public record FrontendToolResultRequest(@JsonProperty("runId") String runId,
                                         @JsonProperty("toolCallId") String toolCallId,
-                                        @JsonProperty("result") String result,
+                                        @JsonProperty("result") @JsonDeserialize(using = StringDeserializer.class) String result,
                                         @JsonProperty("source") String source,
                                         @JsonProperty("cancelled") Boolean cancelled,
                                         @JsonProperty("outcome") String outcome,

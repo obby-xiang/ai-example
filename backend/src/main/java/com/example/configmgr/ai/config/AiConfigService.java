@@ -11,8 +11,6 @@ import com.example.configmgr.ai.observe.LogSampling;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectReader;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
@@ -118,12 +116,7 @@ public class AiConfigService {
     public static final String BOUND_PROVIDER_MISSING_REASON =
             "AI 默认供应商不存在：请在「设置 → AI」重新选择默认模型";
 
-    private static final TypeReference<LinkedHashMap<String, Object>> REQUEST_EXTRA_BODY_TYPE = new TypeReference<>() {
-    };
-
-    private static final ObjectReader REQUEST_EXTRA_BODY_READER = AiJsonUtils.OBJECT_MAPPER
-            .readerFor(REQUEST_EXTRA_BODY_TYPE)
-            .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+    private static final ObjectReader REQUEST_EXTRA_BODY_READER = ProtocolJson.EXTRA_BODY_READER;
 
     private final AiProviderRepository providerRepository;
 
