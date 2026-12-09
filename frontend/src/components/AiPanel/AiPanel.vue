@@ -742,10 +742,11 @@
                                       :current-values="part.exportFilterDraft ?? exportFilterPending(part)!.currentValues"
                                       :revision="exportFilterPending(part)!.revision"
                                       :fingerprint="exportFilterPending(part)!.fingerprint"
+                                      :restore-draft="storedExportFilterDraft(part)"
                                       :server-error="part.reason"
                                       :business-write-blocked="ai.businessWriteBlocked || isGateSubmitting(part.toolCallId)"
                                       :launch-handler="(input) => decide(true, part.toolCallId, input)"
-                                      @update:model-value="part.exportFilterDraft = $event"
+                                      @update:model-value="onExportFilterDraftChange(part, $event)"
                                       @cancel="decide(false, part.toolCallId)"
                                   />
                                 </template>
@@ -1456,6 +1457,7 @@ import {resolveAiRef} from '@/utils/ai-regions'
 import type {AiIdentity} from '@/utils/ai-identity'
 import {identityFingerprint} from '@/utils/ai-identity'
 import {parseToolArgs} from '@/utils/frontend-tools'
+import {peekFormDraft, scheduleFormDraft} from '@/utils/form-draft'
 import {
   readOnlyFormValues as readOnlyFormValuesOf,
   readonlyFilterCurrentValues as readonlyFilterCurrentValuesOf
@@ -2913,6 +2915,54 @@ interface LocaleCacheEntry<T> {
   locale: string
   stamp: readonly unknown[]
   value: T
+}
+
+/**
+ * inline 筛选草稿信封：复用 `cm.ai.form.draft.<toolCallId>`（既有表单草稿存储，不新增存储规格）。
+ *
+ * <p>镜像缺失或首次恢复后镜像被重写时，`part.exportFilterDraft` 会消失；只要服务端 revision /
+ * fingerprint 未变，草稿就仍能按同一 toolCallId 回填，服务端方案变化则整份作废。
+ */
+interface ExportFilterDraftEnvelope {
+  values: ExportFilterItemInput[]
+  revision: string
+  fingerprint: string
+}
+
+function storedExportFilterDraft(part: ToolPart): ExportFilterDraftEnvelope | null {
+  const pending = exportFilterPending(part)
+  if (pending === null) {
+    return null
+  }
+  // 渲染期只读：不得在此 flush 合并窗口（否则每次键入都同步写盘）。
+  const stored = peekFormDraft(part.toolCallId)
+  if (stored === null) {
+    return null
+  }
+  const values = stored.values
+  const revision = stored.revision
+  const fingerprint = stored.fingerprint
+  if (!Array.isArray(values) || typeof revision !== 'string' || typeof fingerprint !== 'string') {
+    return null
+  }
+  if ((pending.revision ?? null) !== revision || pending.fingerprint !== fingerprint) {
+    // 服务端筛选方案已变化：旧草稿不再适用（作废由卡片终态后的孤儿清理收口）。
+    return null
+  }
+  return {values: values as ExportFilterItemInput[], revision, fingerprint}
+}
+
+function onExportFilterDraftChange(part: ToolPart, values: ExportFilterItemInput[]): void {
+  part.exportFilterDraft = values
+  const pending = exportFilterPending(part)
+  if (pending === null || pending.revision === null) {
+    return
+  }
+  scheduleFormDraft(part.toolCallId, {
+    values,
+    revision: pending.revision,
+    fingerprint: pending.fingerprint
+  })
 }
 
 const parameterRowsCache = new WeakMap<ToolPart, LocaleCacheEntry<FieldRow[]>>()

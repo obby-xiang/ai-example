@@ -120,11 +120,12 @@ describe('GF 草稿镜像（sessionStorage，按 toolCallId）', () => {
     expect(store.activeForm?.values ?? {}).toEqual({})
   })
 
-  it('取消后镜像无残留', async () => {
+  it('取消后保留只读草稿，不写提交值', async () => {
     const store = useAiStore()
     store.openGenerativeForm(message(), frame(FORM))
     store.updateFormDraft({defCodes: ['A']})
     await store.cancelGenerativeForm()
-    expect(loadFormDraft('call-1')).toBeNull()
+    expect(loadFormDraft('call-1')).toEqual({defCodes: ['A']})
+    expect(store.unsubmittedFormValues['call-1']).toEqual({defCodes: ['A']})
   })
 })

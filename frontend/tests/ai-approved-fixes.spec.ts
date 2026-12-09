@@ -403,7 +403,7 @@ describe('R01 round2 · 草稿持久化 / 旧失败清理 / 边界', () => {
     expect(loadFormDraft('gf-mismatch')).toEqual({ defCodes: ['A'] })
   })
 
-  it('hydrate 只回填 expired 卡：cancelled/failed 的既有展示不被改动', async () => {
+  it('hydrate 回填 expired/cancelled 卡；failed 的既有展示不被改动', async () => {
     const { useAiStore } = await import('@/stores/ai')
     const store = useAiStore()
     const formPart = (toolCallId: string, status: 'expired' | 'cancelled' | 'failed'): ToolPart => ({
@@ -427,7 +427,7 @@ describe('R01 round2 · 草稿持久化 / 旧失败清理 / 边界', () => {
     store.hydrateReadOnlyFormDrafts(store.messages)
 
     expect(store.unsubmittedFormValues['gf-exp']).toEqual({ defCodes: ['A'] })
-    expect(store.unsubmittedFormValues['gf-cancel']).toBeUndefined()
+    expect(store.unsubmittedFormValues['gf-cancel']).toEqual({ defCodes: ['B'] })
     expect(store.unsubmittedFormValues['gf-failed']).toBeUndefined()
   })
 })

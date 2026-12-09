@@ -1147,7 +1147,8 @@ describe('刷新校正：权威已取消且同轮其他卡仍待填', () => {
     await reloaded.loadHistory()
 
     expect(findPart(reloaded, 'gf-a')).toMatchObject({status: 'cancelled', requiresAction: false})
-    expect(loadFormDraft('gf-a')).toBeNull()
+    // 取消保留未提交值：只读回退可读，刷新不清存储
+    expect(loadFormDraft('gf-a')).toEqual({currency: 'EUR'})
     expect(reloaded.activeForm).toMatchObject({toolCallId: 'gf-b', status: 'filling'})
     expect(reloaded.queuedForms).toEqual([])
     expect(reloaded.hasOtherPendingCards('gf-b')).toBe(false)

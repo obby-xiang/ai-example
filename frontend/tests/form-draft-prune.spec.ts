@@ -1,12 +1,13 @@
 /**
  * 批次6B（N10）：表单草稿孤儿键清理只按前缀 + 在场白名单，**禁止** `sessionStorage.clear()`。
  */
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   FORM_DRAFT_PREFIX,
   clearFormDraft,
   formDraftKey,
   loadFormDraft,
+  peekFormDraft,
   pruneFormDrafts,
   saveFormDraft,
   scheduleFormDraft
@@ -72,5 +73,17 @@ describe('P10 草稿值域（F-1…F-4）', () => {
 
     clearFormDraft('tc-p10')
     expect(loadFormDraft('tc-p10')).toBeNull()
+  })
+
+  it('peekFormDraft 只读不 flush：合并窗口内的值仍由 loadFormDraft 写实', () => {
+    vi.useFakeTimers()
+    try {
+      scheduleFormDraft('tc-peek', {a: 1})
+      scheduleFormDraft('tc-peek', {a: 2})
+      expect(peekFormDraft('tc-peek')).toEqual({a: 1})
+      expect(loadFormDraft('tc-peek')).toEqual({a: 2})
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
