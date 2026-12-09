@@ -37594,6 +37594,28 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"可见格式diff核对，主线test-compile与前端build成功。"}
       }
+    },
+    {
+      "fingerprint": "sha256:b983b46890740389abb5c13192adfb428c0a802f3d87ce78768f38c576db27d2",
+      "status": "reviewed",
+      "reason": "N03真实复验发现partMemo缺过期依赖，仅追加sessionExpiredReadOnly.value使同一行随异步过期/恢复失效刷新；绑定/Store/后端不变。DeepSeek独立审查与K3终审APPROVED_FOR_MERGE；测试不重建messages，HITL/GF/PURGED/UNKNOWN-ALIVE恢复同一行更新、零请求和值保留，单it RED/GREEN及typecheck/lint/build通过，真实浏览器复验待合并。",
+      "reviewedAt": "2026-12-09T10:08:25+08:00",
+      "reviewer": "施工DeepSeek agent-1539；独立DeepSeek agent-293；K3.1 Pro agent-1640终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"卡片memo包含过期状态布尔值。","reason":"横幅更新但已渲染卡片保留旧props。","impact":"同一卡立即只读并可随正常状态恢复，无新状态机。"}
+      ],
+      "files": [
+        {"path":"frontend/src/components/AiPanel/AiPanel.vue","status":"checked","reason":"partMemo依赖追加computed.value，非稳定ComputedRef对象。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有computed.value和memo，无新增依赖。"},
+        "java-api-style": {"status":"not-affected","reason":"仅前端Vue依赖数组，未使用IDEA。"},
+        "logging-exception-safety": {"status":"checked","reason":"UNKNOWN/ALIVE恢复可用，无异常掩盖。"},
+        "toc-interaction": {"status":"checked","reason":"过期立即只读、草稿值保留，正常状态恢复交互。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未改协议、Redis或并发行为。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，真实时序单点和构建通过，浏览器复验另行。"}
+      }
     }
   ]
 }
