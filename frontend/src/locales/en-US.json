@@ -408,6 +408,7 @@
       },
       "definitionSelection": {
         "label": "Configuration items",
+        "selectedCount": "Selected {selected}/{total} items",
         "unavailable": "Definitions could not be loaded or do not match this form. Please retry."
       },
       "cancel": "Cancel",

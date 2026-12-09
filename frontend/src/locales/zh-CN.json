@@ -408,6 +408,7 @@
       },
       "definitionSelection": {
         "label": "配置项",
+        "selectedCount": "已选 {selected}/{total} 项配置",
         "unavailable": "配置定义加载失败或与当前表单不一致，请重试"
       },
       "cancel": "取消",

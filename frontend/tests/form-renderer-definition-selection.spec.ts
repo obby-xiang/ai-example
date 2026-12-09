@@ -498,6 +498,90 @@ describe('选择卡默认值、草稿与增量基准', () => {
     expect(renderedStub(wrapper).value).toEqual(['B'])
   })
 
+  it('无 fullTitle 的选择卡仍独立显示数量', async () => {
+    api.listDefinitions.mockResolvedValue(DEFS)
+    const wrapper = mount(FormRenderer, {
+      props: {schema: selectionSchemaWith(['A', 'B']), submitting: false, error: null}
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="gf-full-title"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="gf-selection-count"]').text()).toBe('已选 2/2 项配置')
+  })
+
+  it('部分定义集合：数量按实际表格行计算，不出现 2/1', async () => {
+    api.listDefinitions.mockResolvedValue(DEFS.slice(0, 1))
+    const wrapper = mount(FormRenderer, {
+      props: {
+        schema: selectionSchemaWith(['A', 'B']),
+        submitting: false,
+        error: null,
+        fullTitle: '选择要导出的配置项'
+      }
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="gf-selection-error"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="gf-selection-count"]').text()).toBe('已选 1/1 项配置')
+  })
+
+  it('选择数量：默认全选、部分勾选与只读提交值实时一致', async () => {
+    api.listDefinitions.mockResolvedValue(DEFS)
+    const fullTitle = '选择要导出的配置项'
+    const editable = mount(FormRenderer, {
+      props: {schema: selectionSchemaWith(['A', 'B']), submitting: false, error: null, fullTitle}
+    })
+    await flushPromises()
+
+    expect(editable.get('[data-testid="gf-selection-count"]').text()).toBe('已选 2/2 项配置')
+    expect(editable.get('[data-testid="gf-full-title"]').element.parentElement)
+      .toBe(editable.get('[data-testid="gf-selection-count"]').element.parentElement)
+
+    editable.findComponent({name: 'DefSelector'}).vm.$emit('update:modelValue', ['A'])
+    await flushPromises()
+    expect(editable.get('[data-testid="gf-selection-count"]').text()).toBe('已选 1/2 项配置')
+
+    editable.findComponent({name: 'DefSelector'}).vm.$emit('update:modelValue', ['A', 'B'])
+    await flushPromises()
+    expect(editable.get('[data-testid="gf-selection-count"]').text()).toBe('已选 2/2 项配置')
+
+    editable.findComponent({name: 'DefSelector'}).vm.$emit('update:modelValue', [])
+    await flushPromises()
+    expect(editable.get('[data-testid="gf-selection-count"]').text()).toBe('已选 0/2 项配置')
+
+    const draft = mount(FormRenderer, {
+      props: {
+        schema: selectionSchemaWith(['A', 'B']),
+        submitting: false,
+        error: null,
+        fullTitle,
+        initialValues: {defCodes: ['B']}
+      }
+    })
+    await flushPromises()
+    expect(draft.get('[data-testid="gf-selection-count"]').text()).toBe('已选 1/2 项配置')
+
+    const readonly = mount(FormRenderer, {
+      props: {
+        schema: selectionSchemaWith(['A', 'B']),
+        readonly: true,
+        submitting: false,
+        error: null,
+        fullTitle,
+        initialValues: {
+          defCodes: ['A'],
+          definitionDisplaySnapshot: [
+            {code: 'A', name: '甲', level: 'GLOBAL', description: '甲说明', selected: true},
+            {code: 'B', name: '乙', level: 'TAX_UNIT', description: '乙说明', selected: false}
+          ]
+        }
+      }
+    })
+    await flushPromises()
+
+    expect(readonly.get('[data-testid="gf-selection-count"]').text()).toBe('已选 1/2 项配置')
+  })
+
   it('卡内清空到 0 项：不回落默认全选，且禁止提交', async () => {
     api.listDefinitions.mockResolvedValue(DEFS)
     const wrapper = mountSelection(selectionSchemaWith(['A']))
