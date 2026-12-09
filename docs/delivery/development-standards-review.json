@@ -37474,6 +37474,29 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"可见格式化diff逐段核对，主线test-compile与前端build成功。"}
       }
+    },
+    {
+      "fingerprint": "sha256:85847f5faf3d8cb5b9ccadf462028cac7d95022362bf63d5772f0facd6422c44",
+      "status": "reviewed",
+      "reason": "用户批准模型协议无损分层规范：模型接口、模型记忆及恢复数据以Spring AI ModelOptionsUtils只读reader/writer为基准，用户展示及非模型状态保留AiJsonUtils；Redis按数据用途划界，混合快照按字段处理，禁止新mapper/Bean/copy/configure及双写。仅文档规则变更，代码施工另批双审。",
+      "reviewedAt": "2026-12-09T08:41:15+08:00",
+      "reviewer": "主控按用户裁定整合DeepSeek与K3架构分析，文档差异核对",
+      "specChanges": [
+        {"change":"模型协议与用户展示JSON分层。","reason":"项目trim/空转null/数字字符串化不得污染模型协议及恢复数据。","impact":"模型相关数据Spring AI无损，用户出口保留现有定制。"}
+      ],
+      "files": [
+        {"path":"AGENTS.md","status":"checked","reason":"同步模型协议/用户展示mapper边界与禁止新增实例。"},
+        {"path":"docs/delivery/development-standards.md","status":"checked","reason":"§3.4激活无损协议、Redis用途划界和出口投影规则。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"仅允许只读复用现有Spring AI与项目mapper，不新增依赖或实例。"},
+        "java-api-style": {"status":"not-affected","reason":"本笔仅规范文档，无代码风格变化。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"未改日志或异常规则。"},
+        "toc-interaction": {"status":"checked","reason":"用户展示出口契约保留，模型协议变化不直接增加提示。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"按模型恢复与用户状态用途明确JSON及Redis边界，禁止双写。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析规则。"},
+        "verification-review": {"status":"checked","reason":"文档仅记录用户批准方案，代码效果和测试不得据此预审通过。"}
+      }
     }
   ]
 }

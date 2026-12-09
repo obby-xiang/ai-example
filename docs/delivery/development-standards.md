@@ -94,13 +94,16 @@
 - 禁止使用 Lombok 自动生成 `equals` / `hashCode`：不得使用 `@EqualsAndHashCode`，也不得使用 `@Data`、`@Value` 等会隐式生成这两个方法的组合注解。业务确实涉及相等性判断时，必须手动覆写 `equals` 和 `hashCode` 并保持二者契约一致；不涉及相等性判断时不得覆写，也不得通过 Lombok 或 IDE 模板额外生成。
 - JSON 序列化和 `toString`（包括 Lombok、record 或其他框架自动生成）不得泄露明文密钥、密码、令牌、私钥、证书、连接串、会话凭据、个人信息或其他敏感信息。敏感字段必须从 JSON 输出中排除，可使用 `@JsonIgnore`；`toString` 默认按白名单输出安全字段，Lombok 使用 `@ToString(onlyExplicitlyIncluded = true)` 配合 `@ToString.Include`，或使用 `@ToString.Exclude` 排除敏感字段。record 自动 `toString` 会包含全部组件，存在敏感组件时必须手动提供安全的 `toString`。
 - 不得仅依赖字段命名、全局 Jackson 配置或“不会记录日志”的假设防止泄露；新增或修改实体时必须检查序列化、继承、派生属性和 `toString` 的实际输出面。确需持久化敏感配置时必须经过既有加密边界，不得把明文序列化结果用于 API、日志、异常或排障输出。
-- 项目唯一的 `ObjectMapper` 是 `com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER` 静态常量。REST 自动响应、SSE、Redis/内部 JSON 及测试必须共用该实例；`AiJsonUtils` 是普通工具类，不是 Spring Bean。
+- 项目业务数据、用户展示数据及非模型状态的 JSON 序列化统一使用 `com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER` 静态常量。REST 自动响应、SSE、页面 Transcript、反馈、会话口子及普通业务状态必须共用该实例；`AiJsonUtils` 是普通工具类，不是 Spring Bean。
+- 模型协议数据必须使用 Spring AI 的无损协议口径，以 `ModelOptionsUtils.OBJECT_MAPPER` 为基准，只读使用其派生的 `ObjectReader` / `ObjectWriter`。范围包括模型接口出入参、模型记忆、工具调用参数与结果中的模型协议部分、`reasoningContent`、模型 options / `extraBody`、工具 schema，以及 Redis 中会重新用于模型调用或恢复模型上下文的消息和快照字段。禁止让 `AiJsonUtils` 的 trim、空白转 `null`、数字字符串化、日期格式化或非空省略策略改变模型协议数据。
+- 模型 HTTP 请求与响应必须交给 Spring AI 原生 `OpenAiApi` 链路处理，不得由项目手工序列化请求体，也不得把 `ModelOptionsUtils.OBJECT_MAPPER` 强行注册为 Spring Web converter；需要显式处理 `extraBody`、工具 schema 或其他 wire 前 payload 时，才使用上述 Spring AI 只读 reader/writer。
+- Redis 使用哪种序列化口径由数据用途决定，不由“是否写入 Redis”决定。模型记忆和恢复数据必须协议无损；用户展示及非模型状态继续使用 `AiJsonUtils`。混合快照按字段划界，不得为换 mapper 重构整个快照；同一份协议数据同时供模型和用户使用时，保存协议无损的 canonical 数据，只在用户出口投影为展示 DTO，禁止双写第二份事实。
 - 禁止声明、`@Bean`/`@Primary` 暴露、`@Autowired`/`@Inject`/构造器注入、`@MockBean`/`@MockitoBean` 注入、从 `ApplicationContext` 获取或以任何形式声明/使用 `ObjectMapper` Bean；测试配置同样禁止。必须排除 Spring Boot `JacksonAutoConfiguration` 以及会自建默认 `ObjectMapper` 的自动配置（如 `SpringDataWebAutoConfiguration`）；MVC/SSE 显式绑定 `AiJsonUtils.OBJECT_MAPPER`，其他类不得要求该 Bean。
-- 除 `AiJsonUtils.createMapper()` 中的唯一创建外，禁止 `new ObjectMapper()`、`ObjectMapper.copy()`、`JsonMapper.builder()` 或任何其他方式创建/派生 `ObjectMapper` 实例。`ObjectMapperCustomizers.createCustomizer()` 只用于配置这个实例，不得用于创建第二个实例。
-- `long` / `Long` 的 JSON 表示由 `AiJsonUtils.OBJECT_MAPPER` 全局统一为十进制字符串，静态初始化只实现一次；显式 `@JsonFormat(shape = JsonFormat.Shape.STRING)` 仍兼容。反序列化必须保留字符串到 `long` / `Long` 的恢复能力。内部读取经 JSON 往返的 Long 时，统一使用 `JsonValues.longValue` 入口，不得散落转换特判。
-- 项目未上线，不保留仅为旧 number、旧协议或旧兼容逻辑准备的第二套 JSON 实现、兼容分支或 canonical writer；发现后应直接删除。
-- canonical 指纹等需要稳定键序的场景，只能使用 `AiJsonUtils.OBJECT_MAPPER.writer().with(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)`，不得为此创建第二个 mapper。
-- 对可能存在跨语言精度丢失或格式歧义的其他数值、日期时间、枚举、二进制及自定义值类型，也必须显式评估并固定 JSON 格式和转换器，不得只处理 `long` 而忽略同类风险；新增或修改转换器时须同时覆盖序列化和反序列化方向及 `null`、非法值和边界值语义。
+- 除 `AiJsonUtils.createMapper()` 中的唯一创建外，禁止 `new ObjectMapper()`、`ObjectMapper.copy()`、`JsonMapper.builder()` 或任何其他方式创建/派生 `ObjectMapper` 实例。`ObjectMapperCustomizers.createCustomizer()` 只用于配置这个项目展示实例，不得用于创建第二个实例。Spring AI mapper 仅允许只读复用既有实例及派生不可变 reader/writer，禁止 `configure()`、重新注册模块或其他运行期修改。
+- `long` / `Long`、日期时间、字符串 trim、空白转 `null` 及 `NON_NULL` 的项目定制规则只适用于 `AiJsonUtils` 负责的用户展示和业务数据。模型协议数据保持 Spring AI 原始类型和值语义；用户出口需要 Long 十进制字符串时，通过展示投影完成，不得污染 canonical 模型数据。
+- 项目未上线，不保留仅为旧 number、旧协议或旧兼容逻辑准备的第二套 JSON 实现、兼容分支或 canonical writer；发现后应直接删除。模型协议与项目展示两类既有 mapper 的按用途使用不属于旧数据兼容或双写。
+- canonical 指纹等需要稳定键序的场景，必须按数据归属从对应既有 mapper 派生只读 writer，并显式启用 `SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS`；不得为此创建第三个 mapper。模型协议指纹使用 Spring AI 口径，业务/展示指纹使用 `AiJsonUtils` 口径。
+- 对可能存在跨语言精度丢失或格式歧义的其他数值、日期时间、枚举、二进制及自定义值类型，也必须按模型协议或用户展示边界显式评估并固定 JSON 格式和转换器；新增或修改转换器时须同时覆盖序列化和反序列化方向及 `null`、空串、空白、非法值和边界值语义。模型协议侧必须通过真实往返单点证明正文、metadata、工具调用、思考内容和数值类型没有变形。
 
 ### 3.5 可空值、包装类型与 Boolean
 

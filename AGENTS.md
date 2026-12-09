@@ -43,7 +43,7 @@ AI 对话数据库边界是重点审查项：只有模型配置允许访问数�
 
 详细规则及例外边界以 `docs/delivery/development-standards.md` 为准。
 
-JSON 序列化只允许使用唯一静态常量 `AiJsonUtils.OBJECT_MAPPER`（REST/SSE/内部/测试共用）。禁止任何 `ObjectMapper` Bean（声明、`@Bean`、注入、`@MockBean`、容器获取）及唯一创建点之外的 `new ObjectMapper()`/`copy()`/派生实例；禁止会让 Boot 自动创建 mapper 的自动配置。详细规则见 `docs/delivery/development-standards.md` §3.4。
+JSON 序列化按数据用途分界：模型接口出入参、模型记忆、工具调用、思考内容、options 及 Redis 中会重新用于模型调用或恢复的数据，必须以 Spring AI `ModelOptionsUtils.OBJECT_MAPPER` 为基准，只读使用其派生 reader/writer，禁止项目定制转换改变协议值；用户展示、REST/SSE、页面 Transcript 及非模型状态统一使用 `AiJsonUtils.OBJECT_MAPPER`。模型 HTTP 交给 Spring AI 原生 `OpenAiApi` 链路，不强塞 converter。禁止任何 `ObjectMapper` Bean、新实例、`copy()`、`configure()` 或自动配置创建的 mapper；混合快照按字段划界，不双写第二份事实。详细规则见 `docs/delivery/development-standards.md` §3.4。
 
 K3.1 Pro 子智能体按任务关系和上下文长度调度，不得机械地每批新建。同一小任务、连续短返修或短复核且上下文较短时优先复用，原则上单实例不超过 4 轮对话；达到第 5 轮、开始无关任务或上下文明显膨胀时新建。独立审查必须独立于施工者，但同一审查者可承接本批短返修的连续复核。DeepSeek 子智能体不受此轮数限制，可以复用。
 
