@@ -1,6 +1,6 @@
 package com.example.configmgr.ai.tool;
 
-import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.config.ProtocolJson;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -56,7 +56,7 @@ public final class ToolSchemaNormalizer {
         }
         JsonNode parsed;
         try {
-            parsed = AiJsonUtils.OBJECT_MAPPER.readTree(inputSchema);
+            parsed = ProtocolJson.readTree(inputSchema);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Tool " + toolName + " inputSchema is not valid JSON", e);
         }
@@ -189,7 +189,7 @@ public final class ToolSchemaNormalizer {
 
     private static String write(String toolName, ObjectNode document) {
         try {
-            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(document);
+            return ProtocolJson.write(document);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Tool " + toolName + " inputSchema could not be serialized", e);
         }

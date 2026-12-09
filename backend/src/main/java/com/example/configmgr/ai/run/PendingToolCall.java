@@ -5,6 +5,8 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import com.fasterxml.jackson.databind.deser.std.StringDeserializer;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
@@ -163,6 +165,7 @@ public class PendingToolCall {
     private String kind;
 
     @JsonProperty("arguments")
+    @JsonDeserialize(using = StringDeserializer.class)
     private String arguments;
 
     @JsonProperty("conditionPrefillAudit")
@@ -212,6 +215,7 @@ public class PendingToolCall {
     private String reason;
 
     @JsonProperty("resultText")
+    @JsonDeserialize(using = StringDeserializer.class)
     private String resultText;
 
     /**

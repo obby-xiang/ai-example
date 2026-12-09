@@ -1,9 +1,13 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.config.ProtocolJson;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.fasterxml.jackson.databind.deser.std.StringDeserializer;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
@@ -167,6 +171,7 @@ public class RunSnapshot {
      * 挂起中那一轮的 assistant 正文（通常为空串：工具轮的 assistant 正文就是空的）。
      */
     @JsonProperty("assistantContent")
+    @JsonDeserialize(using = StringDeserializer.class)
     private String assistantContent;
 
     /**
@@ -270,6 +275,8 @@ public class RunSnapshot {
      */
     @JsonProperty("requestExtraBody")
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    @JsonSerialize(using = ProtocolJson.MapSerializer.class)
+    @JsonDeserialize(using = ProtocolJson.ExtraBodyMapDeserializer.class)
     private Map<String, Object> requestExtraBody;
 
     /**
@@ -305,6 +312,8 @@ public class RunSnapshot {
      */
     @JsonProperty("assistantMetadata")
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    @JsonSerialize(using = ProtocolJson.MapSerializer.class)
+    @JsonDeserialize(using = ProtocolJson.MapDeserializer.class)
     private Map<String, Object> assistantMetadata;
 
     @JsonProperty("assistantMetadataPresent")

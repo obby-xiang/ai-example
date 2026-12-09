@@ -37497,6 +37497,36 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析规则。"},
         "verification-review": {"status":"checked","reason":"文档仅记录用户批准方案，代码效果和测试不得据此预审通过。"}
       }
+    },
+    {
+      "fingerprint": "sha256:44ab22a7b4694aadbb1e984e80b51ceee1ec72dfc205b16f0aa3eba0f6bf5fe3",
+      "status": "reviewed",
+      "reason": "模型协议无损整改：ProtocolJson仅从ModelOptionsUtils派生reader/writer；extraBody/schema/消息codec、RunSnapshot与Pending协议字段、前端回灌原文按边界切换，非法工具载体显式失败；Transcript/SSE/普通状态保留AiJson，无新mapper/Bean/copy/configure/双写/旧兼容。DeepSeek两轮审查与K3终审APPROVED_FOR_MERGE；自然RED/GREEN、性质锁、回归及380主源831测试源编译真实，中间RED和测试注释已校准，真实模型E2E/Cluster NOT_RUN。",
+      "reviewedAt": "2026-12-09T09:45:06+08:00",
+      "reviewer": "施工DeepSeek agent-301；独立DeepSeek agent-294；K3.1 Pro agent-1641终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"模型协议数据使用Spring AI无损序列化。","reason":"项目trim/空转null/数字字符串化不得改变模型输入输出及恢复数据。","impact":"extraBody/schema/codec/恢复字段保留原值与类型，用户出口仍AiJson。"},
+        {"change":"非法Redis工具载体在解码时失败。","reason":"避免全null工具调用延迟到模型请求才失败。","impact":"必填字段/容器严格校验，合法可选name和空responseData保留。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/config/AiConfigService.java","status":"checked","reason":"extraBody读取使用协议reader并保留trailing/scale。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/config/AiConfigWriter.java","status":"checked","reason":"extraBody写侧使用协议writer，不改配置业务。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/config/ProtocolJson.java","status":"checked","reason":"统一只读派生Spring AI reader/writer与字段桥接，无新mapper。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/memory/MessageJsonCodec.java","status":"checked","reason":"消息内容/metadata/思考无损，非法工具载体显式失败。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java","status":"checked","reason":"arguments/resultText字段不被trim或空转null。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RunSnapshot.java","status":"checked","reason":"assistantMetadata/requestExtraBody字段协议桥接，assistantContent保留空白。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/ToolSchemaNormalizer.java","status":"checked","reason":"$defs树读写协议无损，无$defs原串不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/FrontendToolResultRequest.java","status":"checked","reason":"result原样回灌，不被全局字符串反序列化修剪。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"只读复用Spring AI既有mapper，无新依赖/实例/Bean/converter。"},
+        "java-api-style": {"status":"checked","reason":"字段级桥接遵循混合快照边界，主仓合并后IDEA格式化。"},
+        "logging-exception-safety": {"status":"checked","reason":"非法工具数据明确失败，不静默变全null或伪造值。"},
+        "toc-interaction": {"status":"checked","reason":"用户REST/SSE和Transcript展示契约保持。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"模型记忆与恢复字段无损，无双写第二事实或旧兼容。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准，单点与编译真实，中间失败披露，端到端NOT_RUN。"}
+      }
     }
   ]
 }

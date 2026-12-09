@@ -12,7 +12,9 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -688,6 +690,34 @@ class AiConfigWriterTest {
 		assertThat(afterForce.getKeyLast4()).as("key_last4 的 seed-force 赋值同属 ENV_SEED 分支 ⇒ 一并跳过")
 			.isEqualTo("1111");
 		assertThat(afterForce.getSource()).isEqualTo(AiProvider.SOURCE_DB);
+	}
+
+	/**
+	 * extraBody 是不透明上游扩展：写入与读回都必须保持 Spring AI 协议类型，不能按展示规则
+	 * trim 字符串、把 Long 变成字符串或改写 BigDecimal。
+	 */
+	@Test
+	void requestExtraBodyKeepsProtocolValuesVerbatim() {
+		AiConfigWriter writer = writer(AiConfigTestFixture.KEK_A);
+		AiProvider provider = writer.createProvider(provider("protocol-provider", "https://api.deepseek.com", null));
+		Map<String, Object> extra = new LinkedHashMap<>();
+		extra.put("label", "  keep  ");
+		extra.put("big", 9007199254740993L);
+		extra.put("ratio", 1.20d);
+		extra.put("nil", null);
+		writer.addModel(provider.getId(), new AiConfigWriter.ModelCommand("protocol-model", null, 8000, 2048,
+				true, false, true, true, 0, extra));
+
+		Map<String, Object> body = this.fixture.service(AiConfigTestFixture.KEK_A)
+			.requestExtraBody(provider.getId(), "protocol-model");
+
+		assertThat(body.get("label")).as("字符串不得被 trim").isEqualTo("  keep  ");
+		assertThat(body.get("big")).as("Long 必须是数值而不是字符串").isInstanceOf(Long.class)
+			.isEqualTo(9007199254740993L);
+		assertThat(body.get("ratio")).as("浮点保持协议数值类型").isInstanceOf(Number.class);
+		assertThat(((Number) body.get("ratio")).doubleValue()).isEqualTo(1.2d);
+		assertThat(body).as("显式 null 必须保留").containsKey("nil");
+		assertThat(body.get("nil")).isNull();
 	}
 
 	private AiConfigSeeder seeder(AiConfigService service) {

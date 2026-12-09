@@ -500,7 +500,7 @@ public class AiConfigWriter {
             return null;
         }
         try {
-            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(requestExtraBody);
+            return ProtocolJson.WRITER.writeValueAsString(requestExtraBody);
         } catch (JsonProcessingException ex) {
             throw invalidParam("requestExtraBody must be serializable as a JSON object");
         }
