@@ -143,7 +143,7 @@ describe('restoreSuspendedSnapshot：只重建请求帧已发的待决卡', () =
     expect(toolSegments(store.messages).map((part) => part.toolCallId)).toEqual(['c1'])
     expect(store.suspended).toBe(true)
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '5', awaitingInput: true })
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '0', awaitingInput: true })
   }, 15000)
 
   it('全 BACKEND 批（awaitingExternal=false）⇒ 不建卡、不置挂起，按在途轮静默全量续收（批G · G2）', async () => {
@@ -158,17 +158,16 @@ describe('restoreSuspendedSnapshot：只重建请求帧已发的待决卡', () =
 
     await store.restoreSuspendedSnapshot(() => true)
 
-    // 旧口径「不挂流」把这类轮判成死局（实证 C2：后端继续跑完、UI 12s 仍空）；
-    // 新口径 = 与 RUNNING 同路：无卡、无横幅、无占位文案，appliedSeq=0 ⇒ 回落 archiveMaxSeq(5) 续收。
+    // 新口径 = 与 RUNNING 同路：无卡、无横幅、无占位文案；无本端锚点/物化边界 ⇒ 从 0 全量重放。
     expect(toolSegments(store.messages)).toHaveLength(0)
     expect(store.suspended).toBe(false)
     expect(store.notice).toBeNull()
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '5' })
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '0' })
     expect(api.reattachRun.mock.calls[0]?.[2]?.awaitingInput ?? false).toBe(false)
   }, 15000)
 
-  it('全部 req=false ⇒ 不伪造挂起，activeRunId 指向该轮、照常挂流（I-1）', async () => {
+  it('全部 req=false 的交互卡也按快照重建；首张即挂起，其余入队', async () => {
     const store = await freshStore()
     store.sessionId = 'sess-l0-suspend'
     store.historyLoaded = true
@@ -179,12 +178,13 @@ describe('restoreSuspendedSnapshot：只重建请求帧已发的待决卡', () =
 
     await store.restoreSuspendedSnapshot(() => true)
 
-    expect(store.suspended).toBe(false)
+    expect(store.suspended).toBe(true)
     expect(store.activeRunId).toBe('run-l0')
-    expect(toolSegments(store.messages)).toHaveLength(0)
-    // I-1（收口修）：无卡 ≠ 无后续帧 —— 仍以 archiveMaxSeq 挂差量续收，等请求帧实时到达
+    expect(toolSegments(store.messages).map((part) => part.toolCallId)).toEqual(['c1'])
+    expect(store.restoredPendingQueue).toHaveLength(1)
+    // 无本端已应用序号且无物化边界 ⇒ 从 0 全量重放，等迟到请求帧按 id 合并
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '5', awaitingInput: false })
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '0', awaitingInput: true })
   }, 15000)
 
   it('I-1 回归：卡 1 已决 + 卡 2 未发卡的窗口刷新 → 无卡但已挂流，卡 2 请求帧随后到达即渲染', async () => {
@@ -198,17 +198,18 @@ describe('restoreSuspendedSnapshot：只重建请求帧已发的待决卡', () =
 
     await store.restoreSuspendedSnapshot(() => true)
 
-    // 刷新瞬间：无卡、无假等待锁，但连接已经挂上（旧行为 = 直接返回、无连接 ⇒ 死胡同）
-    expect(toolSegments(store.messages)).toHaveLength(0)
-    expect(store.suspended).toBe(false)
+    // 新口径：req=false 的交互卡也按快照重建；请求帧晚到按 id 合并
+    expect(toolSegments(store.messages).map((part) => part.toolCallId)).toEqual(['c2'])
+    expect(pendingCallHosts(store.messages)).toHaveLength(1)
+    expect(store.suspended).toBe(true)
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '5', awaitingInput: false })
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '0', awaitingInput: true })
     const handlers = api.reattachRun.mock.calls[0]?.[1] as {
       onFrame: (frame: Record<string, unknown>) => void
     }
     expect(handlers?.onFrame).toBeTypeOf('function')
 
-    // 卡 2 的请求帧沿这条连接实时到达 ⇒ 按实时路径建卡（不是恢复路径的 req 判据）
+    // 卡 2 的迟到请求帧沿这条连接到达 ⇒ 合并到同一 toolCallId，不重复建卡
     handlers.onFrame({
       type: 'confirm_request',
       runId: 'run-l0',
@@ -223,17 +224,18 @@ describe('restoreSuspendedSnapshot：只重建请求帧已发的待决卡', () =
     expect(store.messages.at(-1)?.pendingCall).toMatchObject({ toolCallId: 'c2', status: 'pending' })
   }, 15000)
 
-  it('GF 表单：req=false 不武装 activeForm；req=true 才武装（表单一直可填，只认后端结局帧）', async () => {
+  it('GF 表单：req=false 也重建为可填；req=true 同样可填', async () => {
     const notRequested = await freshStore()
     notRequested.sessionId = 'sess-l0-gf-a'
     notRequested.historyLoaded = true
     api.runsCurrent.mockResolvedValue(snapshot([gfEntry('g1', { req: false })]))
 
     await notRequested.restoreSuspendedSnapshot(() => true)
-    expect(notRequested.activeForm).toBeNull()
-    expect(toolSegments(notRequested.messages)).toHaveLength(0)
-    expect(notRequested.suspended).toBe(false)
+    expect(notRequested.activeForm).toMatchObject({ toolCallId: 'g1', runId: 'run-l0', status: 'filling' })
+    expect(toolSegments(notRequested.messages)).toHaveLength(1)
+    expect(notRequested.suspended).toBe(true)
 
+    setActivePinia(createPinia())
     const requested = await freshStore()
     requested.sessionId = 'sess-l0-gf-b'
     requested.historyLoaded = true

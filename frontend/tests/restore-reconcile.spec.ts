@@ -190,10 +190,10 @@ describe('restoreSuspendedSnapshot 的 await 后二次对账', () => {
     })
     // 快照条目无 preflight ⇒ 重建段不产生该键（旧载荷形态一字不变）
     expect(host?.parts[1]).not.toHaveProperty('preflight')
-    // 增量续收：lastSeq 取快照的 archiveMaxSeq
+    // 增量续收：本端无已应用序号、宿主无持久工具物化边界 ⇒ 从 0 全量重放（帧/toolCallId 去重）
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
     expect(api.reattachRun.mock.calls[0]?.[0]).toBe('run-old')
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '7' })
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '0' })
   }, 15000)
 
   it('正例②：runs/current 条目带 preflight → 重建段保留预检摘要（MAJOR-1 回归锁）', async () => {

@@ -402,7 +402,7 @@ describe('M-d（fix2）：结局帧先于 POST 时不得丢续收（含 req=fals
   it('confirm_decision 帧先到 ⇒ 决策送达仍要续收；随后的下一张请求帧能建卡', async () => {
     const store = useAiStore()
     store.sessionId = 'sess'
-    // 第二张 `req=false`（请求帧还没发）⇒ 按设计不进恢复队列：唯一的下发通道是实时帧
+    // 第二张 `req=false`（请求帧还没发）也按快照进恢复队列；迟到请求帧按 id 合并
     api.runsCurrent.mockResolvedValue(suspendedSnapshot([
       confirmEntry('c1'),
       { ...formEntry('g2'), req: false }
@@ -412,7 +412,7 @@ describe('M-d（fix2）：结局帧先于 POST 时不得丢续收（含 req=fals
     await store.restoreSuspendedSnapshot(() => true)
     await Promise.resolve()
     await Promise.resolve()
-    expect(store.restoredPendingQueue).toHaveLength(0)
+    expect(store.restoredPendingQueue).toHaveLength(1)
     expect(store.loading).toBe(false)
 
     api.reattachRun.mockClear()

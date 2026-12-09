@@ -6,7 +6,6 @@ import { mirrorStorageKey, sessionLockName } from '@/utils/ai-identity'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { buildErrorCard } from '@/utils/error-card'
 import type { AiRunCurrent, AiRunCurrentEntry, ChatMessage } from '@/types/ai'
-import type { SseFrame } from '@/types/sse'
 import { channels, FakeBroadcastChannel, FakeLockManager, seedTab } from './tab-ownership-fixtures'
 
 const api = vi.hoisted(() => ({
@@ -109,12 +108,13 @@ describe('AI store 恢复与重试收口', () => {
     expect(api.deleteHistory).not.toHaveBeenCalled()
   })
 
-  it('自动工具与未发卡条目不伪造挂起，续流恢复宿主活动事实并由 done 收口', async () => {
+  it('正文+PENDING 且无可靠边界 ⇒ await-history：不重建卡、不建连、现场保留', async () => {
     const store = useAiStore()
     store.sessionId = 'sess-recovery'
     store.historyLoaded = true
     const host = historicalHost()
     store.messages = [host]
+    vi.spyOn(store, 'scheduleHistoryRecovery').mockReturnValue(false)
     api.runsCurrent.mockResolvedValue(snapshot([
       pendingEntry('auto-1', 'FRONTEND', 'navigate_to'),
       pendingEntry('backend-1', 'BACKEND', 'read_tasks'),
@@ -123,19 +123,16 @@ describe('AI store 恢复与重试收口', () => {
 
     await store.restoreSuspendedSnapshot(() => true)
 
+    // 有正文现场但无正数已应用序号/物化边界：保留正文与队列，不建卡、不建连，等 history 补齐
     expect(store.suspended).toBe(false)
     expect(store.pendingToolCall).toBeNull()
     expect(host.parts.filter((part) => part.kind === 'tool')).toHaveLength(0)
-    expect(host.streaming).toBe(true)
-    expect(host.done).toBe(false)
-    expect(api.reattachRun).toHaveBeenCalledTimes(1)
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '7', awaitingInput: false })
-
-    const handlers = api.reattachRun.mock.calls[0]?.[1] as { onFrame: (frame: SseFrame) => void }
-    handlers.onFrame({ type: 'done', runId: 'run-recovery', seq: '8' } as SseFrame)
+    expect(host.content).toBe('已有正文')
     expect(host.streaming).toBe(false)
     expect(host.done).toBe(true)
-    expect(store.suspended).toBe(false)
+    expect(host.recoveryGap).toBe(true)
+    expect(store.recoveryGap?.reason).toBe('history-unavailable')
+    expect(api.reattachRun).not.toHaveBeenCalled()
   })
 
   it('恢复读取失败保留本地待决锁和部分正文现场', async () => {

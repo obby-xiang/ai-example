@@ -103,7 +103,7 @@ describe('C-163 · park 收流后的重复快照恢复', () => {
       businessAttemptCount: businessAttempts.mock.calls.length
     }
     expect(evidence).toEqual({
-      lastSeq: ['7'],
+      lastSeq: ['0'],
       probeCount: 2,
       resumeSnapshotStreamCount: 1,
       reattachActiveCount: 0,
@@ -114,7 +114,7 @@ describe('C-163 · park 收流后的重复快照恢复', () => {
     current.archiveMaxSeq = '8'
     store.runSeq[RUN_ID] = '8'
     await store.restoreSuspendedSnapshot(() => true)
-    expect(api.reattachRun.mock.calls.map((call) => call[2]?.lastSeq)).toEqual(['7', '8'])
+    expect(api.reattachRun.mock.calls.map((call) => call[2]?.lastSeq)).toEqual(['0', '8'])
     expect(businessAttempts).toHaveBeenCalledTimes(2)
 
     current.pendingEntries = []

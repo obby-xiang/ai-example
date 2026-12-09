@@ -143,7 +143,10 @@ export function writeMirrorFixture(
       reasoning: message.reasoning,
       toolRuns: message.toolRuns,
       pendingCall: message.pendingCall,
-      ...(message.stopped ? { stopped: true } : {})
+      ...(message.stopped ? { stopped: true } : {}),
+      // 与生产 writeMirror 同源：run 归属必须活过刷新，否则合并无法按 runId 定位宿主。
+      ...(message.runId ? { runId: message.runId } : {}),
+      ...(message.messageId ? { messageId: message.messageId } : {})
     }))
   }))
 }

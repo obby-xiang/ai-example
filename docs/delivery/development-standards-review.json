@@ -37746,6 +37746,31 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改帧文本、Unicode或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审批准；最终源码I3/M1/E2、取消和编译证据真实，reasoning BASE/最终失败及多实例NOT_RUN如实。"}
       }
+    },
+    {
+      "fingerprint": "sha256:c9f4aefd074d6bc4e0fa3fed02fa7b13e1af5ae0e3ea4a3db5077342ad04de04",
+      "status": "reviewed",
+      "reason": "恢复采用三模式：正数appliedSeq或持久工具物化边界增量续收，真正空宿主从0重放，有现场无可靠边界await-history保留现场并有界重试；req=false交互PENDING卡按权威kind/args重建，自动工具仍req=true才驱动。runSeq只由真实正数帧更新，撤回清段重建与archiveMaxSeq冒充锚点。DeepSeek复审与K3终审APPROVED_FOR_MERGE；post-park/决策/真实重试/卡唯一等单it及build通过，五例BASE同败，post-park可能等待下一持久化写点。",
+      "reviewedAt": "2026-12-09T23:01:25+08:00",
+      "reviewer": "施工DeepSeek agent-297；独立DeepSeek agent-294；K3.1 Pro agent-1647终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"无可靠恢复边界时保留现场等待history。","reason":"从0清段重建会重复正文和控制副作用，archiveMaxSeq会跳过post-park。","impact":"已有正文/工具/event不清不建连，等下一持久化边界后增量恢复，不伪造立即完整。"},
+        {"change":"req=false不再阻止交互卡重建。","reason":"权威PENDING已含kind/args，请求标记丢失不应让确认/表单消失。","impact":"CONFIRM/GF等卡可恢复，迟到帧按toolCallId合并；自动工具不擅自驱动。"},
+        {"change":"runSeq只在真实正数帧应用后记账。","reason":"连接请求lastSeq=0不是已应用事实。","impact":"重试不会把synthetic zero当锚点，空宿主可安全从0恢复。"}
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"统一三模式恢复、await早退和交互卡重建，未改后端协议或新增状态机。"},
+        {"path":"docs/superpowers/plans/2026-12-09-ai-resume-anchor-pending.md","status":"checked","reason":"记录物化边界、await-history、交互卡和自动工具验证边界。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用persistentMaterializedToolSeq、history重试和toolCallId幂等，无新依赖或存储。"},
+        "java-api-style": {"status":"not-affected","reason":"仅前端TypeScript与计划文档，未改Java且未使用IDEA格式化前端。"},
+        "logging-exception-safety": {"status":"checked","reason":"无边界标history-unavailable，不伪装archive-window或恢复成功，自动重试有界。"},
+        "toc-interaction": {"status":"checked","reason":"保留正文、卡片和草稿，不重复导航/POST；post-park延迟恢复边界明确。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"按真实帧和toolCallId去重，自动工具req=true才驱动，不改后端/Redis/协议。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"非空宿主不从0追加正文，空宿主重放按真实帧序号去重。"},
+        "verification-review": {"status":"checked","reason":"双审批准，fix2及final-test单it/build真实，五例BASE同败和浏览器NOT_RUN披露。"}
+      }
     }
   ]
 }

@@ -194,7 +194,7 @@ describe('M-2b：req 缺键（孤儿轮）无感恢复', () => {
     expect(store.activeUploadHandoff).toMatchObject({ toolCallId: 'u1', status: 'missing' })
   }, 15000)
 
-  it('⑥ 活轮不变：req=true 才重建；req=false 等实时帧，不提前出卡', async () => {
+  it('⑥ req=false 也按快照重建：首张可见、次张入队；迟到请求帧按 id 不重复', async () => {
     const store = await freshStore()
     store.sessionId = 'sess-m2b-live'
     store.historyLoaded = true
@@ -205,10 +205,10 @@ describe('M-2b：req 缺键（孤儿轮）无感恢复', () => {
 
     await store.restoreSuspendedSnapshot(() => true)
     expect(visiblePendingIds(store.messages)).toEqual(['c1'])
+    expect(store.restoredPendingQueue).toHaveLength(1)
 
     await store.confirm(true, undefined, 'c1')
-    // 卡 2 的请求帧还没发：不得凭快照提前画卡（与升级前实时路径一致）
-    expect(visiblePendingIds(store.messages)).toEqual([])
+    // 卡 2 已按快照排在队列里；迟到请求帧合并到同一 toolCallId，不得重复
     expect(store.notice).toBeNull()
 
     const handlers = api.reattachRun.mock.calls.at(-1)?.[1] as {
@@ -223,5 +223,9 @@ describe('M-2b：req 缺键（孤儿轮）无感恢复', () => {
       seq: '10'
     })
     expect(visiblePendingIds(store.messages)).toEqual(['c2'])
+    const c2Parts = store.messages
+      .flatMap((message) => message.parts)
+      .filter((part) => part.kind === 'tool' && part.toolCallId === 'c2')
+    expect(c2Parts).toHaveLength(1)
   }, 15000)
 })
