@@ -37796,6 +37796,26 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改文本编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审批准，fix1原始RED/GREEN和build真实，浏览器截图NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:3324f4a52cca1389e34b33a5fb30296245566a5daec43feff351cd3357c45e0b",
+      "status": "reviewed",
+      "reason": "沉淀AI刷新恢复官方源码调研：逐项核对Vercel、CopilotKit、AG-UI官方仓库commit与实现，明确内存buffer、无续传、非持久存储等边界；形成项目自建版本化快照+序号续收、被动重放、结果复用、表单状态分离和Redis同槽outbox目标架构及迁移顺序，不宣称三者已有统一完整方案。K3综合评审确认方向适用且边界准确，仅文档变更，未施工。",
+      "reviewedAt": "2026-12-10T00:00:20+08:00",
+      "reviewer": "DeepSeek agent-296/294/293源码调研；K3.1 Pro agent-1647综合评审",
+      "specChanges": [],
+      "files": [
+        {"path":"docs/research/AI对话刷新恢复官方开源实现调研与目标架构-2026-12-09.md","status":"checked","reason":"官方commit与源码链接齐全，适用/不适用边界、目标快照字段、outbox和迁移顺序明确。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"仅调研现有开源实现并提出项目自建方向，不新增依赖或框架。"},
+        "java-api-style": {"status":"not-affected","reason":"仅调研文档，无Java或前端代码变更。"},
+        "logging-exception-safety": {"status":"checked","reason":"明确终态与恢复不得伪装成功，错误和缺口需显式可恢复。"},
+        "toc-interaction": {"status":"checked","reason":"重放只读、保留用户草稿与待决卡，避免重复操作和心智负担。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"提出同槽版本化快照、序号续收、幂等和outbox，未宣称已实现。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析实现。"},
+        "verification-review": {"status":"checked","reason":"K3综合评审确认调研证据和边界，目标架构与迁移未施工未标PASS。"}
+      }
     }
   ]
 }
