@@ -156,8 +156,8 @@ describe('AR-07 单活动表单 + 同批排队', () => {
     await store.cancelGenerativeForm()
     expect(store.activeForm?.toolCallId).toBe('call-2')
     expect(store.activeForm?.values).toEqual({defCodes: ['B']})
-    // 第一张结算即清自己的镜像；第二张的镜像还在（它尚未提交/取消）
-    expect(loadFormDraft('call-1')).toBeNull()
+    // 取消保留第一张的只读草稿；第二张的镜像仍在（它尚未提交/取消），两者不串值
+    expect(loadFormDraft('call-1')).toEqual({defCodes: ['A']})
     expect(loadFormDraft('call-2')).toEqual({defCodes: ['B']})
   })
 
@@ -173,7 +173,8 @@ describe('AR-07 单活动表单 + 同批排队', () => {
     expect(store.activeForm?.toolCallId).toBe('call-1')
     expect(store.activeForm?.status).toBe('filling')
     expect(queuedIds(store)).toEqual([])
-    expect(loadFormDraft('call-2')).toBeNull()
+    expect(store.unsubmittedFormValues['call-2']).toEqual({defCodes: ['B']})
+    expect(loadFormDraft('call-2')).toEqual({defCodes: ['B']})
     expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
   })
 

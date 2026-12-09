@@ -4465,6 +4465,40 @@ function isFrameDecidedPendingStatus(status: PendingToolCall['status'] | ToolRun
 }
 
 /**
+ * 快照中仍 PENDING 的条目，按 batchIndex 排列（未知序的条目保持原相对顺序并排在有索引的之后）。
+ *
+ * <p>同一份快照的挂起签名既用于去重，也用于判断本次恢复是否需要清空上一条恢复留下的队列；
+ * 两处必须使用同一份条目序列，避免去重与清理口径分叉。
+ */
+function snapshotPendingEntries(current: AiRunCurrent): AiRunCurrentEntry[] {
+    return current.pendingEntries
+        .filter((entry) => entry.entryStatus === 'PENDING')
+        .sort((left, right) => {
+            const leftKnown = typeof left.batchIndex === 'number' && Number.isInteger(left.batchIndex)
+            const rightKnown = typeof right.batchIndex === 'number' && Number.isInteger(right.batchIndex)
+            if (leftKnown && rightKnown) {
+                return (left.batchIndex as number) - (right.batchIndex as number)
+            }
+            return leftKnown ? -1 : rightKnown ? 1 : 0
+        })
+}
+
+/** 挂起签名：同 session/run/签名 = 同一份快照现场；任何条目状态/参数变化都会改变签名。 */
+function snapshotPendingSignature(entries: readonly AiRunCurrentEntry[]): string {
+    return JSON.stringify(entries.map((entry) => [
+        entry.toolCallId, entry.entryStatus, entry.req, entry.kind, entry.name, entry.arguments
+    ]))
+}
+
+/**
+ * 最近一次成功恢复的挂起签名（模块级，页签生命周期内有效）。
+ *
+ * <p>用于把“同一份快照的重复恢复”与“快照真的变了/换轮”分开：只有后者才允许清空
+ * `restoredPendingQueue` 与排队表单草稿。
+ */
+let lastSnapshotRestoreSignature: {sessionId: string, runId: string | null, signature: string} | null = null
+
+/**
  * 快照条目是否可重建为挂起卡。
  *
  * - `PENDING` + `kind === 'CONFIRM'`，或确实需要用户操作的 FRONTEND 条目；
@@ -7094,8 +7128,17 @@ export const useAiStore = defineStore('ai', {
                         return false
                     }
                     this.clearPreparingRun()
-                    this.restoredPendingQueue = []
-                    this.clearQueuedForms()
+                    // 同一份快照的重复恢复不得清掉上一次恢复留下的队列/排队表单（否则第二张卡与
+                    // 其草稿在去重早退前就被删掉，且不再回来）；只有签名变化或换轮才清。
+                    const signature = snapshotPendingSignature(snapshotPendingEntries(current))
+                    const sameSnapshot = lastSnapshotRestoreSignature !== null
+                        && lastSnapshotRestoreSignature.sessionId === sid
+                        && lastSnapshotRestoreSignature.runId === (current.runId ?? null)
+                        && lastSnapshotRestoreSignature.signature === signature
+                    if (!sameSnapshot) {
+                        this.restoredPendingQueue = []
+                        this.clearQueuedForms()
+                    }
                     this.currentError = null
                     if (current.found && current.runId) {
                         this.clearRecoveryGap()
@@ -7217,12 +7260,16 @@ export const useAiStore = defineStore('ai', {
                     if (mapped && correctable) {
                         this.applyFrontendToolTerminal(entry.toolCallId, mapped)
                         if (generativeForm) {
-                            // 同一份快照同步收口本地表单面：活动/排队卡、恢复队列、草稿与在途锁一起收，
-                            // 只改段会留下"没有卡体却仍占着待人位"的残段。
+                            // 同一份快照同步收口本地表单面：活动/排队卡、恢复队列与在途锁一起收；
+                            // 草稿按终态决定（成功清、取消/过期留只读回退），由 settleActiveForm 统一处理。
                             this.restoredPendingQueue = this.restoredPendingQueue
                                 .filter((item) => item.toolCallId !== entry.toolCallId)
                             this.settleActiveForm(entry.toolCallId)
-                            clearFormDraft(entry.toolCallId)
+                            // 既非活动也不在队列的成功终态不会经过 settle 的清理分支：
+                            // 这里补清孤儿草稿，避免只剩一个用户不可见的 sessionStorage 键。
+                            if (!this.keepsUnsubmittedDraftOnTerminal(entry.toolCallId)) {
+                                clearFormDraft(entry.toolCallId)
+                            }
                             frontendToolsInFlight.delete(entry.toolCallId)
                         }
                     }
@@ -7247,16 +7294,7 @@ export const useAiStore = defineStore('ai', {
                 // - kind：BACKEND 与自动 FRONTEND 工具不弹卡；表单、表格预览、上传交接与 CONFIRM 才等人；
                 // - req：显式 false 的同批条目等实时帧，不进队列（活轮行为不变）。
                 // 串行呈现：只建第一张，其余进 `restoredPendingQueue`，决完一张补一张。
-                const pendingEntries = current.pendingEntries
-                    .filter((entry) => entry.entryStatus === 'PENDING')
-                    .sort((left, right) => {
-                        const leftKnown = typeof left.batchIndex === 'number' && Number.isInteger(left.batchIndex)
-                        const rightKnown = typeof right.batchIndex === 'number' && Number.isInteger(right.batchIndex)
-                        if (leftKnown && rightKnown) {
-                            return (left.batchIndex as number) - (right.batchIndex as number)
-                        }
-                        return leftKnown ? -1 : rightKnown ? 1 : 0
-                    })
+                const pendingEntries = snapshotPendingEntries(current)
                 const restorable = pendingEntries.filter(isRestorablePendingEntry)
                 // 本页签已点过（提交值/决策/迁移中的提交态）的条目：可能快照仍报 PENDING，
                 // 但不能再当成"第一张待人卡"，否则后面的真未决卡永远补不出来。
@@ -7305,14 +7343,17 @@ export const useAiStore = defineStore('ai', {
                     return
                 }
                 const restoreKey = JSON.stringify([this.sessionId, current.runId, resumeAnchor])
-                const pendingSignature = JSON.stringify(pendingEntries.map((entry) => [
-                    entry.toolCallId, entry.entryStatus, entry.req, entry.kind, entry.name, entry.arguments
-                ]))
+                const pendingSignature = snapshotPendingSignature(pendingEntries)
                 if (completedSnapshotRestores.get(restoreKey) === pendingSignature) {
                     return
                 }
                 const noteRestored = (): void => {
                     completedSnapshotRestores.set(restoreKey, pendingSignature)
+                    lastSnapshotRestoreSignature = {
+                        sessionId: this.sessionId,
+                        runId: current.runId ?? null,
+                        signature: pendingSignature
+                    }
                 }
                 const host = first ? this.rebuildPendingCard(first, current.runId) : null
                 this.restoredPendingQueue = restorable.filter((entry) => entry !== first
@@ -10631,6 +10672,8 @@ export const useAiStore = defineStore('ai', {
                         revision: input.revision,
                         fingerprint: input.fingerprint
                     })
+                    // 提交已受理：inline 筛选草稿的浏览器临时态到此结束，后续以权威 args 为准。
+                    clearFormDraft(toolCallId)
                 }
                 // 决策送达 ⇒ 勾选态复位（该卡已收尾，不留"已同意"的残影）
                 this.clearGateAck(toolCallId)
@@ -11102,16 +11145,54 @@ export const useAiStore = defineStore('ai', {
             }
         },
 
-        /** 队列里的一张已在他处结算（结局帧 / 他端提交）⇒ 出队清草稿，不留死卡。 */
-        discardQueuedForm(toolCallId: string): void {
+        /**
+         * 队列里的一张出队。
+         *
+         * <p>`preserveDraft` = 取消/过期收口：用户填过的值要留成只读回退（sessionStorage 草稿 +
+         * `unsubmittedFormValues`），因此只出队不清草稿；已决/他端结算仍按原口径清掉。
+         */
+        discardQueuedForm(toolCallId: string, preserveDraft = false): void {
             const hit = this.queuedForms.find((entry) => entry.toolCallId === toolCallId)
             if (!hit) {
                 return
             }
             this.queuedForms = this.queuedForms.filter((entry) => entry !== hit)
-            clearFormDraft(toolCallId)
+            if (preserveDraft) {
+                const draft = loadFormDraft(toolCallId)
+                if (draft !== null && Object.keys(draft).length > 0) {
+                    this.unsubmittedFormValues[toolCallId] = draft
+                }
+            } else {
+                clearFormDraft(toolCallId)
+            }
             // 队列项已收敛/被移除 ⇒ 取消在途锁随之释放（未收敛的未知结局不走到这里）。
             frontendToolsInFlight.delete(toolCallId)
+        },
+
+        /**
+         * 终态是否属于“取消/过期”这类要保留未提交值的收口。
+         *
+         * <p>同一 toolCallId 可能有多宿主段（{@link writeSubmittedValues} 明确支持）：只要有一处
+         * 已落成功/失败等**非取消终态**，就不得凭另一处陈旧的 cancelled/expired 段保留草稿。
+         * pending/running 不构成判断证据（另一宿主尚未收敛）。
+         */
+        keepsUnsubmittedDraftOnTerminal(toolCallId: string): boolean {
+            let sawCancelOrExpire = false
+            for (const message of this.messages) {
+                const part = findToolPart(message, toolCallId)
+                if (part?.kind !== 'tool') {
+                    continue
+                }
+                if (part.status === 'cancelled' || part.status === 'expired') {
+                    sawCancelOrExpire = true
+                    continue
+                }
+                if (part.status === 'succeeded' || part.status === 'rejected' || part.status === 'blocked'
+                    || part.status === 'failed' || part.status === 'unknown' || part.status === 'skipped') {
+                    return false
+                }
+            }
+            return sawCancelOrExpire
         },
 
         /** 整队收口（换轮 / 停止 / 换会话 / 快照权威覆盖）—— 队列与各自的草稿一起清。 */
@@ -11131,13 +11212,24 @@ export const useAiStore = defineStore('ai', {
          * （他端提交 / 超时先到）走 {@link discardQueuedForm}，不惊动正在填的那张。
          */
         settleActiveForm(toolCallId: string): void {
+            const preserve = this.keepsUnsubmittedDraftOnTerminal(toolCallId)
             const form = this.activeForm
             if (!form || form.toolCallId !== toolCallId) {
-                this.discardQueuedForm(toolCallId)
+                this.discardQueuedForm(toolCallId, preserve)
                 return
             }
-            clearFormDraft(toolCallId)
-            delete this.unsubmittedFormValues[toolCallId]
+            if (preserve) {
+                // 取消/过期不是“用户放弃了已填内容”：草稿留在既有 sessionStorage 键，
+                // 并提供当前会话内的只读回退（不写 submittedValues、不复活 requiresAction）。
+                const values = Object.keys(form.values).length > 0 ? form.values : loadFormDraft(toolCallId)
+                if (values !== null && Object.keys(values).length > 0) {
+                    saveFormDraft(toolCallId, values)
+                    this.unsubmittedFormValues[toolCallId] = {...values}
+                }
+            } else {
+                clearFormDraft(toolCallId)
+                delete this.unsubmittedFormValues[toolCallId]
+            }
             frontendToolsInFlight.delete(toolCallId)
             this.activeForm = null
             this.promoteNextForm()
@@ -11234,9 +11326,19 @@ export const useAiStore = defineStore('ai', {
             for (const entry of this.queuedForms) {
                 present.add(entry.toolCallId)
             }
+            // 已排队但尚未呈现的恢复卡：草稿同样要留到它被呈现/决出为止。
+            for (const entry of this.restoredPendingQueue) {
+                present.add(entry.toolCallId)
+            }
             for (const message of this.messages) {
                 for (const part of message.parts) {
-                    if (part.kind === 'tool' && part.requiresAction) {
+                    if (part.kind !== 'tool') {
+                        continue
+                    }
+                    // 判据与 hydrateReadOnlyFormDrafts 对齐（只认 name，不要求 kind2 存在）：
+                    // 仍在等人的段；以及本会话里已取消/过期的表单段（只读回退仍要读草稿）。
+                    if (part.requiresAction || ((part.status === 'cancelled' || part.status === 'expired')
+                        && part.name === GENERATIVE_FORM_TOOL)) {
                         present.add(part.toolCallId)
                     }
                 }
@@ -11907,8 +12009,10 @@ export const useAiStore = defineStore('ai', {
         hydrateReadOnlyFormDrafts(messages: ChatMessage[]): void {
             for (const message of messages) {
                 for (const part of message.parts) {
+                    // 过期/取消都保留只读回退：用户填过的内容不因末端收口而消失。
                     if (part.kind !== 'tool' || part.name !== GENERATIVE_FORM_TOOL
-                        || part.status !== 'expired' || part.requiresAction) {
+                        || (part.status !== 'expired' && part.status !== 'cancelled')
+                        || part.requiresAction) {
                         continue
                     }
                     if (part.submittedValues !== undefined && part.submittedValues !== null) {
@@ -12038,7 +12142,10 @@ export const useAiStore = defineStore('ai', {
             if (this.activeForm?.toolCallId === form.toolCallId) {
                 // 已有可判定结局：先留只读展示副本，再按原口径清草稿、收卡（明确失败只落原因）。
                 this.unsubmittedFormValues[form.toolCallId] = {...values}
-                clearFormDraft(form.toolCallId)
+                // 取消保留用户已填内容：草稿写实而不清（只读回退与刷新恢复都读它）。
+                if (Object.keys(values).length > 0) {
+                    saveFormDraft(form.toolCallId, values)
+                }
                 form.values = {}
                 form.status = 'cancelled'
                 if (!outcome.ok && !outcome.duplicate) {
@@ -12107,7 +12214,7 @@ export const useAiStore = defineStore('ai', {
                 if (queuedDraft !== null && Object.keys(queuedDraft).length > 0) {
                     this.unsubmittedFormValues[toolCallId] = queuedDraft
                 }
-                this.discardQueuedForm(toolCallId)
+                this.discardQueuedForm(toolCallId, true)
                 if (!this.hasDecidedPendingResidue(toolCallId)) {
                     this.applyPendingTerminal(toolCallId, 'cancelled')
                     this.markFormDecided(toolCallId)

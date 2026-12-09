@@ -37693,6 +37693,34 @@
         "unicode-stream-parsing": {"status":"checked","reason":"合法segments帧序不变，缺段不伪造seq并保守披露，正文和工具不重复。"},
         "verification-review": {"status":"checked","reason":"双审批准，fix2日志逐单it及build真实，BASE既有红和浏览器NOT_RUN如实披露。"}
       }
+    },
+    {
+      "fingerprint": "sha256:c128440f06fcda9e996bbebb18b981a9195de98e1a605b893e674c87542325d3",
+      "status": "reviewed",
+      "reason": "修复快照重复恢复和表单草稿生命周期：同签名去重先于队列清理；活动/队列取消及取消帧先到保留只读草稿，cancelled/expired hydrate与prune保留当前会话值，成功仍清；inline筛选复用既有toolCallId草稿，渲染peek不写盘，输入提交后权威args接管。DeepSeek复审与K3终审APPROVED_FOR_MERGE；4处旧断言按新规格更新并单点复跑，故障RED/GREEN及build真实，浏览器合入后复测。",
+      "reviewedAt": "2026-12-09T20:56:57+08:00",
+      "reviewer": "施工DeepSeek agent-1539；独立DeepSeek agent-294；K3.1 Pro agent-1645终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"取消/过期表单保留未提交值作只读展示。","reason":"取消操作不等于丢弃用户已填内容，刷新后仍需可见。","impact":"复用既有草稿和unsubmittedFormValues，不写submittedValues、不复活表单，成功提交仍清理。"},
+        {"change":"inline筛选使用既有toolCallId表单草稿。","reason":"真实无镜像和连续刷新时仅part.exportFilterDraft不足。","impact":"复用cm.ai.form.draft，不新增键/协议；提交后权威args接管。"},
+        {"change":"同签名快照去重先于破坏性清队列。","reason":"重复恢复不得清掉第二张等待卡及草稿。","impact":"相同快照保留队列，变化签名/换轮/换会话仍清理。"}
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"统一快照签名清理、取消终态草稿保留、hydrate/prune和提交清理，未改anchor或后端。"},
+        {"path":"frontend/src/components/AiPanel/AiPanel.vue","status":"checked","reason":"inline草稿写既有信封并用peek读取，渲染不再同步flush。"},
+        {"path":"frontend/src/components/export/ExportFilterLaunchDialog.vue","status":"checked","reason":"inline初始化按revision/fingerprint恢复既有toolCallId草稿，提交仍走原确认链。"},
+        {"path":"frontend/src/utils/form-draft.ts","status":"checked","reason":"新增peek只读，load仍先flush，保留250ms合并。"},
+        {"path":"docs/superpowers/plans/2026-12-09-ai-snapshot-form-drafts.md","status":"checked","reason":"记录队列、取消、prune和inline草稿的单it验证范围。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有form-draft、快照签名和part终态能力，无新存储/依赖。"},
+        "java-api-style": {"status":"not-affected","reason":"仅前端TypeScript/Vue与文档，未改Java且未使用IDEA格式化前端。"},
+        "logging-exception-safety": {"status":"checked","reason":"未吞异常；无权威history时不prune，测试mock异常在报告中披露。"},
+        "toc-interaction": {"status":"checked","reason":"取消和刷新保留用户已填值且只读，不复活卡、不增加提示或重复提交。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"草稿按tenant/user/toolCallId隔离，签名含session/run；未改API/Redis/作业。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"仅表单值与快照队列，未改编码或流式文本解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准；fix1原始RED/GREEN、4处旧测试单点更新及build真实，浏览器NOT_RUN明确。"}
+      }
     }
   ]
 }

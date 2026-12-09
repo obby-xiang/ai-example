@@ -132,7 +132,24 @@ function cloneItems(items: readonly ExportFilterItemInput[]): ExportFilterItemIn
   return cloneDeep(items as ExportFilterItemInput[])
 }
 
-const draft = ref<ExportFilterItemInput[]>(cloneItems(props.currentValues))
+/**
+ * inline 卡片的草稿恢复：父级从既有表单草稿存储取得信封，profile 未变才采用。
+ *
+ * <p>inline 模式拿的是快照里的 schema/revision，不走 {@link initializeSchema}；因此恢复必须在
+ * 初始化 ref 时完成，否则第二次刷新后 `part.exportFilterDraft` 缺失就只剩权威空值。
+ */
+function restoredInlineValues(): ExportFilterItemInput[] | null {
+  const restore = props.restoreDraft
+  if (!props.inline || restore === null) {
+    return null
+  }
+  if ((props.revision ?? null) !== restore.revision || props.fingerprint !== restore.fingerprint) {
+    return null
+  }
+  return cloneItems(restore.values)
+}
+
+const draft = ref<ExportFilterItemInput[]>(cloneItems(restoredInlineValues() ?? props.currentValues))
 /** 服务端返回（或父级提供）的权威值：草稿与它相等即视为“没有未提交编辑”。 */
 const baselineValues = ref<ExportFilterItemInput[]>(cloneItems(props.currentValues))
 const activeSchema = ref<ExportFilterSchema[]>(props.schema ?? [])
@@ -147,6 +164,10 @@ let schemaLoaded = props.schema !== undefined
 let schemaRequestSeq = 0
 
 onMounted(() => {
+  if (props.inline && props.restoreDraft !== null && restoredInlineValues() === null) {
+    // 服务端方案已变化：草稿作废，由父级清存储。
+    emit('draftRejected')
+  }
   void initializeSchema()
   void syncOpenState()
 })

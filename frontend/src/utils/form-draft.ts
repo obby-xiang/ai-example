@@ -219,8 +219,28 @@ export function flushAllFormDrafts(): void {
   }
 }
 
+/**
+ * 只读草稿：不 flush 合并窗口。
+ *
+ * <p>渲染期取值（例如筛选卡按 toolCallId 读取草稿信封）必须用它 —— `loadFormDraft` 会把待写值
+ * 同步落盘，放在模板/计算里就等于每次键入都 `JSON.stringify` + sessionStorage 写，打穿 250ms 合并。
+ * 刷新恢复、提交前等需要“最后输入”的出口仍用 {@link loadFormDraft}。
+ */
+export function peekFormDraft(toolCallId: string): Record<string, unknown> | null {
+  return readFormDraft(toolCallId)
+}
+
 /** 读草稿：不存在 / 非法 JSON / 非对象一律 null（不把畸形值塞进受控控件）。 */
 export function loadFormDraft(toolCallId: string): Record<string, unknown> | null {
+  if (isEmpty(toolCallId)) {
+    return null
+  }
+  // 读回前先写实待写值：刷新恢复读到的必须是用户**最后**的输入，而不是 250ms 前的样子
+  flushFormDraft(toolCallId)
+  return readFormDraft(toolCallId)
+}
+
+function readFormDraft(toolCallId: string): Record<string, unknown> | null {
   if (isEmpty(toolCallId)) {
     return null
   }
@@ -228,9 +248,7 @@ export function loadFormDraft(toolCallId: string): Record<string, unknown> | nul
   if (!target) {
     return null
   }
-  // 读回前先写实待写值：刷新恢复读到的必须是用户**最后**的输入，而不是 250ms 前的样子
   const key = formDraftKey(toolCallId)
-  flushFormDraft(toolCallId)
   try {
     const raw = target.getItem(key) ?? ''
     if (isEmpty(raw)) {

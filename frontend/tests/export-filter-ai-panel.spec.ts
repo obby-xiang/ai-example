@@ -8,6 +8,7 @@ import { useAiStore } from '@/stores/ai'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { ChatMessage, ToolPart } from '@/types/ai'
 import { mirrorStorageKey } from '@/utils/ai-identity'
+import { flushFormDraft, loadFormDraft, saveFormDraft } from '@/utils/form-draft'
 import { installIdentityFixture } from './ai-identity-fixture'
 
 const api = vi.hoisted(() => ({
@@ -495,6 +496,73 @@ describe('筛选中提交态取值（K3 契约）', () => {
   })
 })
 
+describe('2026-12-09 · inline 筛选草稿提交收口', () => {
+  it('真实输入写入信封，提交受理后清空并由权威值接管', async () => {
+    const store = useAiStore()
+    store.historyLoaded = true
+    store.activeRunId = 'run-export'
+    api.confirm.mockResolvedValue({ accepted: true })
+    const wrapper = mount(AiPanel)
+    store.handleFrame({
+      type: 'confirm_request',
+      toolCallId: 'export-terminal',
+      name: 'start_export',
+      args: args(),
+      runId: 'run-export',
+      seq: '1'
+    })
+    await flushPromises()
+
+    await field(wrapper, 'def0_taxRegimeCode').setValue('R9')
+    await flushPromises()
+    flushFormDraft('export-terminal')
+
+    const envelope = loadFormDraft('export-terminal')
+    expect(envelope?.revision).toBe('4')
+    expect(envelope?.fingerprint).toBe('fp-pending')
+    expect(envelope?.values).toEqual([{
+      defCode: 'MERP_HTAX_SS_040',
+      conditions: { taxRegimeCode: 'R9', taxCalcCommunityCode: ['TU0001'] }
+    }])
+
+    wrapper.get('[data-testid="gf-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(loadFormDraft('export-terminal')).toBeNull()
+    const part = store.messages
+      .flatMap((message) => message.parts)
+      .find((item) => item.kind === 'tool' && item.toolCallId === 'export-terminal') as ToolPart
+    expect(part.submittedValues?.items).toEqual([{
+      defCode: 'MERP_HTAX_SS_040',
+      conditions: { taxRegimeCode: 'R9', taxCalcCommunityCode: ['TU0001'] }
+    }])
+  })
+
+  it('提交受理后清 toolCallId 草稿并由权威 args 接管', async () => {
+    const store = useAiStore()
+    store.messages = [message('pending')]
+    store.historyLoaded = true
+    store.activeRunId = 'run-export'
+    saveFormDraft('export-terminal', {
+      values: finalItems,
+      revision: '4',
+      fingerprint: 'fp-pending'
+    })
+    api.confirm.mockResolvedValue({ accepted: true })
+
+    await store.confirm(true, undefined, 'export-terminal', {
+      taskId: '7',
+      items: finalItems,
+      revision: '4',
+      fingerprint: 'fp-pending'
+    })
+
+    const part = store.messages[0]?.parts[0] as ToolPart
+    expect(part.submittedValues?.items).toEqual(finalItems)
+    expect(loadFormDraft('export-terminal')).toBeNull()
+  })
+})
+
 describe('R03 · 筛选卡取消只传决策', () => {
   it('取消筛选卡不携带导出筛选 input（拒绝只传决策）', async () => {
     const store = useAiStore()
@@ -520,5 +588,52 @@ describe('R03 · 筛选卡取消只传决策', () => {
     const payload = api.confirm.mock.calls[0]![0] as Record<string, unknown>
     expect(payload.approved).toBe(false)
     expect(payload.input).toBeUndefined()
+  })
+
+  it('inline 筛选真无镜像：toolCallId 表单草稿连续两次挂载仍恢复', async () => {
+    const store = useAiStore()
+    store.historyLoaded = true
+    store.activeRunId = 'run-export'
+    saveFormDraft('export-terminal', {
+      values: finalItems,
+      revision: '4',
+      fingerprint: 'fp-pending'
+    })
+    expect(Object.keys(sessionStorage).some((key) => key.startsWith('ai-mirror:'))).toBe(false)
+
+    const first = mount(AiPanel)
+    store.handleFrame({
+      type: 'confirm_request',
+      toolCallId: 'export-terminal',
+      name: 'start_export',
+      args: args(),
+      runId: 'run-export',
+      seq: '1'
+    })
+    await flushPromises()
+
+    expect((field(first, 'def0_taxRegimeCode').element as HTMLInputElement).value).toBe('R2')
+    expect(first.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0002'])
+    first.unmount()
+
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith('ai-mirror:')) {
+        sessionStorage.removeItem(key)
+      }
+    }
+    store.messages = []
+    const second = mount(AiPanel)
+    store.handleFrame({
+      type: 'confirm_request',
+      toolCallId: 'export-terminal',
+      name: 'start_export',
+      args: args(),
+      runId: 'run-export',
+      seq: '2'
+    })
+    await flushPromises()
+
+    expect((field(second, 'def0_taxRegimeCode').element as HTMLInputElement).value).toBe('R2')
+    expect(second.findComponent(TaxUnitMultiSelect).props('modelValue')).toEqual(['TU0002'])
   })
 })
