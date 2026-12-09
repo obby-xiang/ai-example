@@ -37616,6 +37616,30 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审批准，真实时序单点和构建通过，浏览器复验另行。"}
       }
+    },
+    {
+      "fingerprint": "sha256:babb8af2441bcaa88209a563dde355fe276702637aca69e78dd5ab52de56db3e",
+      "status": "reviewed",
+      "reason": "修复流式回复中本地镜像不可用时以archiveMaxSeq冒充已应用锚点导致正文前缀丢失：无appliedSeq且无本地进度从0重放，有本地进度维持归档尾与recoveryGap，有appliedSeq维持差量。挂起卡重建不记本地进度，rebuildPendingCard禁止复用上一轮assistant，持久工具物化防重保留。DeepSeek独立复审与K3终审APPROVED_FOR_MERGE；单it RED/GREEN、相邻保护和build真实，真实浏览器合入后复验。",
+      "reviewedAt": "2026-12-09T12:56:04+08:00",
+      "reviewer": "施工DeepSeek agent-301；独立DeepSeek agent-294；K3.1 Pro agent-1642终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"无本地镜像和已应用帧锚点时从0全量重放。","reason":"archiveMaxSeq是服务端归档尾，不代表空镜像客户端已接收位置。","impact":"恢复完整正文前缀，正常差量续收和旧镜像缺口语义不变。"},
+        {"change":"挂起卡恢复不再复用上一轮assistant。","reason":"全量重放需要当前轮独立宿主，避免污染上一轮回答。","impact":"上一轮内容保持不变，当前轮正文与待决卡独立恢复。"}
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"新增纯函数统一候选重放锚点，两处恢复复用；挂起卡宿主按当前runId收窄，物化守卫不变。"},
+        {"path":"docs/superpowers/plans/2026-12-09-ai-stream-refresh-anchor.md","status":"checked","reason":"记录单it TDD、正常差量和工具防重保护及真实浏览器验证边界。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用appliedSeqOfRun、hasProgressMessage、现有帧去重和工具物化守卫，无新依赖。"},
+        "java-api-style": {"status":"not-affected","reason":"仅前端TypeScript与计划文档，未改Java且未使用IDEA格式化前端。"},
+        "logging-exception-safety": {"status":"checked","reason":"无新增catch或异常降级，recoveryGap仅用于确有本地进度但缺帧锚点的旧镜像。"},
+        "toc-interaction": {"status":"checked","reason":"空镜像刷新恢复完整当前轮且不污染旧轮，不增加用户提示或新交互。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"仅调整既有SSE重放lastSeq候选值，后端协议、Redis、锁与TTL均未改。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"正文仍由既有帧去重与append链路处理，新增用例验证完整且不重复。"},
+        "verification-review": {"status":"checked","reason":"双审批准；fix1日志含两个新场景、三个相邻单点和build，保护性invariant自然PASS如实披露，E2E为NOT_RUN。"}
+      }
     }
   ]
 }

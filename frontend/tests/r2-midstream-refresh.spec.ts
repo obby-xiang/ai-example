@@ -22,7 +22,7 @@
  * 修 2 之后"找不到本轮宿主"只允许新建（绝不触碰已收尾的上一轮）。
  */
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import type { ChatMessage, MessagePart, ToolPart } from '@/types/ai'
+import type { ChatMessage, MessagePart, ToolPart, AiRunCurrentEntry } from '@/types/ai'
 import { reopenRecoveredStreamPart } from '@/utils/parts'
 import { compareSeq } from '@/types/sse'
 import { mirrorStorageKey } from '@/utils/ai-identity'
@@ -260,6 +260,93 @@ describe('R2 修 1：启动期不得用空态覆盖持久化镜像', () => {
 })
 
 describe('R2 修 2：在途轮的宿主只认本轮，绝不回落上一轮', () => {
+  it('无镜像且空宿主、archiveMaxSeq>0 时从 lastSeq=0 全量重放，正文完整且不重复', async () => {
+    const store = await freshStore()
+    store.sessionId = SESSION
+    // 空宿主现场：历史只有前一轮 + 本轮 USER（流中转录不落 assistant 正文），镜像无 runSeq/appliedSeq。
+    api.history.mockResolvedValue(twoRoundsHistory())
+    api.runsCurrent.mockResolvedValue(snapshotOf({ archiveMaxSeq: '5' }))
+    api.reattachRun.mockImplementation(
+      (runId: string, handlers: { onFrame: (incoming: unknown) => void }, options?: { lastSeq?: string }) => {
+        // 服务端差量桩：只有 lastSeq=0 才补全量；若错误地拿 archiveMaxSeq=5 作锚点，只补尾部。
+        if (options?.lastSeq === '0') {
+          handlers.onFrame({ type: 'start', runId, sessionId: SESSION, seq: '1' })
+          handlers.onFrame({ type: 'delta', runId, text: '前半段。', seq: '2' })
+          handlers.onFrame({ type: 'delta', runId, text: '后半段。', seq: '3' })
+        } else {
+          handlers.onFrame({ type: 'delta', runId, text: '后半段。', seq: '6' })
+        }
+        return new Promise(() => {})
+      }
+    )
+
+    await store.loadHistory()
+    await flush()
+
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '0' })
+    const assistants = store.messages.filter((message) => message.role === 'assistant')
+    const current = assistants.at(-1)
+    expect(current?.content).toBe('前半段。后半段。')
+    expect(current?.content.match(/前半段。/g)).toHaveLength(1)
+  })
+
+  it('空镜像 + 旧轮回答 + 服务器 pending：从 0 恢复当前轮完整正文，旧轮不变、工具不重复', async () => {
+    const store = await freshStore()
+    store.sessionId = SESSION
+    store.tabOwnership = 'owner'
+    const oldUser = textMessage('u-old', 'user', '旧轮提问') as unknown as ChatMessage
+    const oldAnswer = assistantFixture(
+      [{ kind: 'text', seg: 0, text: '旧轮回答', streaming: false }],
+      { id: 'a-old', content: '旧轮回答', runId: 'run-old', streaming: false, done: true }
+    )
+    const currentUser = textMessage('u-2', 'user', '新轮提问') as unknown as ChatMessage
+    store.messages = [oldUser, oldAnswer, currentUser]
+    const pending: AiRunCurrentEntry[] = [{
+      toolCallId: 'tc-pending',
+      entryStatus: 'PENDING',
+      kind: 'CONFIRM',
+      name: 'start_export',
+      arguments: '{}',
+      req: true
+    }]
+    api.runsCurrent.mockResolvedValue(snapshotOf({
+      snapshotStatus: 'SUSPENDED',
+      pendingEntries: pending,
+      awaitingExternal: true,
+      archiveMaxSeq: '5'
+    }))
+    api.reattachRun.mockImplementation(
+      (runId: string, handlers: { onFrame: (incoming: unknown) => void }, options?: { lastSeq?: string }) => {
+        if (options?.lastSeq === '0') {
+          handlers.onFrame({ type: 'start', runId, sessionId: SESSION, seq: '1' })
+          handlers.onFrame({ type: 'delta', runId, text: '新轮完整正文。', seq: '2', messageId: 'assistant-run-2' })
+        } else {
+          handlers.onFrame({ type: 'delta', runId, text: '正文。', seq: '6', messageId: 'assistant-run-2' })
+        }
+        return new Promise(() => {})
+      }
+    )
+
+    await store.restoreSuspendedSnapshot(() => true)
+    await flush()
+
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '0' })
+    // 旧轮回答原样保留（内容、runId、工具段都不得被当前轮改写）
+    expect(oldAnswer.content).toBe('旧轮回答')
+    expect(oldAnswer.runId).toBe('run-old')
+    expect(oldAnswer.parts).toHaveLength(1)
+    // 当前轮使用独立宿主，正文完整且不重复
+    const currentAssistants = store.messages.filter((message) => message.role === 'assistant'
+      && message.runId === 'run-2')
+    expect(currentAssistants).toHaveLength(1)
+    expect(currentAssistants[0]?.content).toBe('新轮完整正文。')
+    expect(currentAssistants[0]?.content.match(/新轮完整正文。/g)).toHaveLength(1)
+    // 待决卡只物化一次，工具不重复
+    const pendingParts = store.messages.flatMap((message) => message.parts)
+      .filter((part) => part.kind === 'tool' && part.toolCallId === 'tc-pending')
+    expect(pendingParts).toHaveLength(1)
+  })
+
   it('镜像被清空（老实现现场）时第 2 轮刷新：第 1 轮回答不被覆盖、回答排在第二问之后', async () => {
     const store = await freshStore()
     store.sessionId = SESSION
@@ -807,7 +894,7 @@ describe('C193-2：重放锚点 = 已应用 ∪ 持久历史完整物化', () =>
     )
   }
 
-  async function resumeWith(host: ChatMessage): Promise<{
+  async function resumeWith(host: ChatMessage, anchor = '66'): Promise<{
     store: Awaited<ReturnType<typeof freshStore>>
     lastSeq: string | undefined
   }> {
@@ -815,7 +902,7 @@ describe('C193-2：重放锚点 = 已应用 ∪ 持久历史完整物化', () =>
     store.sessionId = SESSION
     store.tabOwnership = 'owner'
     store.messages = [host]
-    void store.resumeSnapshotStream('run-2', '66', 'a-2')
+    void store.resumeSnapshotStream('run-2', anchor, 'a-2')
     await flush()
     const options = api.reattachRun.mock.calls[0]?.[2] as {lastSeq?: string} | undefined
     return {store, lastSeq: options?.lastSeq}
@@ -837,6 +924,25 @@ describe('C193-2：重放锚点 = 已应用 ∪ 持久历史完整物化', () =>
     expect(reasoningParts[0].text).toHaveLength(536)
     expect(reasoningParts[0]).toMatchObject({kind: 'reasoning', seq: '3', text: PERSISTED_REASONING})
     expect(host.parts.map((part) => part.kind)).toEqual(['reasoning', 'tool'])
+  }, 20_000)
+
+  it('0 锚点遇当前轮持久物化工具段：仍抬到 seq 68，段前正文与工具不重复', async () => {
+    const host = persistedHost()
+    replayOnlyNewer([
+      {type: 'delta', kind: 'reasoning', text: REPLAY_TAIL, seq: '67', atMs: 3000}
+    ])
+
+    const {store, lastSeq} = await resumeWith(host, '0')
+
+    expect(lastSeq).toBe('68')
+    expect(store.runSeq['run-2']).toBe('68')
+    const reasoningParts = host.parts.filter((part) => part.kind === 'reasoning')
+    expect(reasoningParts).toHaveLength(1)
+    expect(reasoningParts[0].text).toHaveLength(536)
+    expect(reasoningParts[0].text).toBe(PERSISTED_REASONING)
+    const toolParts = host.parts.filter((part) => part.kind === 'tool')
+    expect(toolParts).toHaveLength(1)
+    expect(toolParts[0]).toMatchObject({toolCallId: 'call_1', seq: '68', entryId: 'run-2:assistant:call_1'})
   }, 20_000)
 
   it('持久物化守卫：无 entryId / 降级 / 截断 / 缺口任一为真时保持原 lastSeq', async () => {

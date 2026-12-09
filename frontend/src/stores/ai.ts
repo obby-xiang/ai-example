@@ -541,6 +541,24 @@ function appliedSeqOfRun(runSeq: Record<string, string>, messages: ChatMessage[]
 }
 
 /**
+ * 无镜像锚点时的重放位置：只有本地已有正文/工具进度才从归档尾续收；本地没有任何进度时
+ * 必须从 0 全量重放，否则已归档的前缀不会补发。
+ *
+ * @param appliedSeq      本页签已应用的帧序号；非 null 时永远优先
+ * @param hasLocalProgress 当前宿主是否已有正文或工具段
+ * @param archiveMaxSeq   服务端归档最大序号
+ * @returns lastSeq 与实际展示缺口标记（只有“本地有进度但缺前缀”才为 true）
+ */
+function recoveryReplayAnchor(appliedSeq: string | null, hasLocalProgress: boolean,
+                              archiveMaxSeq: string): { lastSeq: string; recoveryGap: boolean } {
+    const hasArchive = archiveMaxSeq !== '' && compareSeq(archiveMaxSeq, '0') > 0
+    return {
+        lastSeq: appliedSeq ?? (hasLocalProgress ? archiveMaxSeq : '0'),
+        recoveryGap: appliedSeq === null && hasLocalProgress && hasArchive
+    }
+}
+
+/**
  * 持久历史**完整物化**的重放边界（窄口径，只服务 `resumeSnapshotStream`）。
  *
  * <p>触发场景（C193-2）：镜像 `runSeq` 停在思考段最后一个 delta 之前（如 66），而历史转录已在
@@ -7169,11 +7187,13 @@ export const useAiStore = defineStore('ai', {
                     (item) => item.role === 'assistant' && item.runId === current.runId
                 ) ?? null
                 const inFlightHost = this.findInFlightHost() ?? sameRunHost
-                // 老镜像没有帧锚点时，不能清段后全量重放。保留现有正文，从服务端已确认的位置继续，
-                // 并明确标出展示缺口；快照负责恢复待决卡，不把请求帧重放成副作用。
-                const resumeAnchor = appliedSeq ?? current.archiveMaxSeq
-                if (appliedSeq === null && inFlightHost !== null
-                    && current.archiveMaxSeq !== '' && compareSeq(current.archiveMaxSeq, '0') > 0) {
+                // 本页有帧锚点就用实际序号；只有本地已有正文/工具进度才从归档尾续收并标缺口；
+                // 空宿主（无镜像、无本地进度）必须从 0 全量重放，否则已归档的前缀不会补发。
+                // 锚点在 rebuildPendingCard 之前选择：快照重建卡只证明服务端待决，不算本页已应用进度。
+                const hasLocalProgress = inFlightHost !== null && hasProgressMessage(inFlightHost)
+                const replay = recoveryReplayAnchor(appliedSeq, hasLocalProgress, current.archiveMaxSeq)
+                const resumeAnchor = replay.lastSeq
+                if (replay.recoveryGap && inFlightHost !== null) {
                     inFlightHost.recoveryGap = true
 
                 }
@@ -7455,9 +7475,9 @@ export const useAiStore = defineStore('ai', {
             delete host.interruptedReason
             rememberRecoveryEntries(runId, current)
             const appliedSeq = appliedSeqOfRun(this.runSeq, this.messages, runId)
-            const lastSeq = appliedSeq ?? current.archiveMaxSeq
-            if (appliedSeq === null && current.archiveMaxSeq !== ''
-                && compareSeq(current.archiveMaxSeq, '0') > 0 && hasProgressMessage(host)) {
+            const replay = recoveryReplayAnchor(appliedSeq, hasProgressMessage(host), current.archiveMaxSeq)
+            const lastSeq = replay.lastSeq
+            if (replay.recoveryGap) {
                 host.recoveryGap = true
 
             }
@@ -8623,7 +8643,8 @@ export const useAiStore = defineStore('ai', {
             let host = this.messages.find((item) => item.parts.some(
                     (part): boolean => part.kind === 'tool' && part.toolCallId === entry.toolCallId
                 ))
-                ?? findLast(this.messages, (item) => item.role === 'assistant')
+                ?? this.findInFlightHost()
+                ?? findLast(this.messages, (item) => item.role === 'assistant' && item.runId === runId)
                 ?? null
             if (!host) {
                 host = this.appendAssistantMessage('')
