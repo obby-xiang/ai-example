@@ -3383,7 +3383,7 @@ describe('R-163：Markdown 正文链路 / 白名单 / 工具摘要 / 赞踩 / �
     wrapper.unmount()
   })
 
-  it('T3（L-80）：上报失败 ⇒ 回退本地选中态 + 一条人话提示（不静默假装成功）', async () => {
+  it('T3（L-80）：上报失败 ⇒ 回退本地选中态、缓存不残留且没有评价失败提示', async () => {
     api.feedbackSubmit.mockRejectedValueOnce(new Error('network down'))
     const msg = buildMessage([{ kind: 'text', seg: 0, text: '回答', streaming: false }])
     msg.id = 'a-fb-fail'
@@ -3393,11 +3393,179 @@ describe('R-163：Markdown 正文链路 / 白名单 / 工具摘要 / 赞踩 / �
     await flushPromises()
     // ① 回退：服务端没有记录，按钮不能停在"已选中"（否则用户以为赞过了）
     expect(up.attributes('aria-pressed')).toBe('false')
-    // ② 有提示：失败必须说出来（此前 catch 静默，用户无从知道这次评价没记上）
-    const notice = wrapper.find('[data-testid="notice-bar"]')
-    expect(notice.exists()).toBe(true)
-    expect(notice.text()).toContain('反馈')
+    // ② 缓存不残留：失败后点击生成的选中值不得留在本会话的页签缓存里
+    const cachedIds = Object.keys(sessionStorage)
+      .filter((key) => key.startsWith('ai-feedback:'))
+      .flatMap((key) => Object.keys(JSON.parse(sessionStorage.getItem(key) ?? '{}') as Record<string, unknown>))
+    expect(cachedIds).not.toContain('a-fb-fail')
+    // ③ 不提示：评价失败静默回退，不打断对话主链
+    expect(wrapper.find('[data-testid="notice-bar"]').exists()).toBe(false)
     wrapper.unmount()
+  })
+
+  it('刷新缓存恢复：同身份同会话立即恢复赞与取消 0，切换会话/身份不继承', async () => {
+    const store = useAiStore()
+    const originalSession = store.sessionId
+    const originalIdentity = store.identity === null ? null : { ...store.identity }
+    const first = buildMessage([{ kind: 'text', seg: 0, text: '缓存回答', streaming: false }])
+    first.id = 'a-fb-cache'
+    const wrapper = await mountPanel([first])
+    const upOf = (target: Awaited<ReturnType<typeof mountPanel>>) => target.find('[data-testid="feedback-up-a-fb-cache"]')
+    await upOf(wrapper).trigger('click')
+    await flushPromises()
+    expect(upOf(wrapper).attributes('aria-pressed')).toBe('true')
+    wrapper.unmount()
+
+    // 历史尚未返回：重挂的消息没有 feedback 基线，赞仍要立即恢复
+    const reloaded = buildMessage([{ kind: 'text', seg: 0, text: '缓存回答', streaming: false }])
+    reloaded.id = 'a-fb-cache'
+    const remounted = await mountPanel([reloaded])
+    expect(upOf(remounted).attributes('aria-pressed')).toBe('true')
+
+    // 切换会话：另一个会话不得继承本会话的选中态
+    store.sessionId = '7002'
+    await flushPromises()
+    expect(upOf(remounted).attributes('aria-pressed')).toBe('false')
+
+    // 回到原会话：该会话自己的缓存仍在
+    store.sessionId = originalSession
+    await flushPromises()
+    expect(upOf(remounted).attributes('aria-pressed')).toBe('true')
+
+    // 切换字符串身份：同会话号也不得继承另一身份自己的缓存
+    store.identity = { tenantId: '8', userId: '72' }
+    await flushPromises()
+    expect(upOf(remounted).attributes('aria-pressed')).toBe('false')
+    store.identity = originalIdentity
+    await flushPromises()
+    expect(upOf(remounted).attributes('aria-pressed')).toBe('true')
+
+    // 取消（0）同样落缓存：重挂消息带 feedback=1 历史基线，0 仍要压住旧赞
+    await upOf(remounted).trigger('click')
+    await flushPromises()
+    expect(upOf(remounted).attributes('aria-pressed')).toBe('false')
+    remounted.unmount()
+    const afterCancel = buildMessage([{ kind: 'text', seg: 0, text: '缓存回答', streaming: false }])
+    afterCancel.id = 'a-fb-cache'
+    afterCancel.feedback = 1
+    const third = await mountPanel([afterCancel])
+    expect(upOf(third).attributes('aria-pressed')).toBe('false')
+  })
+
+  it('失败回滚只撤销本次操作：同消息连点、跨消息并发、切会话后失败都不覆盖现场', async () => {
+    const store = useAiStore()
+    const originalSession = store.sessionId
+    const originalIdentity = store.identity === null ? null : { ...store.identity }
+    const deferred = () => {
+      let resolve!: (value: { saved: boolean; cancelled: boolean }) => void
+      let reject!: (reason: unknown) => void
+      const promise = new Promise<{ saved: boolean; cancelled: boolean }>((res, rej) => {
+        resolve = res
+        reject = rej
+      })
+      return { promise, resolve, reject }
+    }
+    const cacheOf = (sessionId: string): Record<string, unknown> => {
+      if (originalIdentity === null) {
+        return {}
+      }
+      const raw = sessionStorage.getItem(
+        `ai-feedback:${String(originalIdentity.tenantId)}:${String(originalIdentity.userId)}:${sessionId}`
+      )
+      return raw === null ? {} : JSON.parse(raw) as Record<string, unknown>
+    }
+    const msgA = buildMessage([{ kind: 'text', seg: 0, text: '并发回答 A', streaming: false }])
+    msgA.id = 'a-fb-race-a'
+    const msgB = buildMessage([{ kind: 'text', seg: 0, text: '并发回答 B', streaming: false }])
+    msgB.id = 'a-fb-race-b'
+    const wrapper = await mountPanel([msgA, msgB])
+    const upA = () => wrapper.find('[data-testid="feedback-up-a-fb-race-a"]')
+    const downA = () => wrapper.find('[data-testid="feedback-down-a-fb-race-a"]')
+    const upB = () => wrapper.find('[data-testid="feedback-up-a-fb-race-b"]')
+
+    // ① 同一消息连续点击：先发的请求失败不得撤销后来的点击结果
+    const firstA = deferred()
+    api.feedbackSubmit.mockReturnValueOnce(firstA.promise)
+    await upA().trigger('click')
+    const secondA = deferred()
+    api.feedbackSubmit.mockReturnValueOnce(secondA.promise)
+    await downA().trigger('click')
+    expect(downA().attributes('aria-pressed')).toBe('true')
+    firstA.reject(new Error('first down'))
+    await flushPromises()
+    expect(downA().attributes('aria-pressed')).toBe('true')
+    expect(upA().attributes('aria-pressed')).toBe('false')
+    expect(cacheOf(originalSession)['a-fb-race-a']).toBe(-1)
+    secondA.resolve({ saved: true, cancelled: false })
+    await flushPromises()
+
+    // ② 不同消息并发：B 失败只回滚 B，A 的选中与缓存保持
+    const pendingB = deferred()
+    api.feedbackSubmit.mockReturnValueOnce(pendingB.promise)
+    await upB().trigger('click')
+    const pendingA = deferred()
+    api.feedbackSubmit.mockReturnValueOnce(pendingA.promise)
+    await upA().trigger('click')
+    expect(upA().attributes('aria-pressed')).toBe('true')
+    pendingB.reject(new Error('b down'))
+    await flushPromises()
+    expect(upB().attributes('aria-pressed')).toBe('false')
+    expect(upA().attributes('aria-pressed')).toBe('true')
+    expect(cacheOf(originalSession)['a-fb-race-b']).toBeUndefined()
+    expect(cacheOf(originalSession)['a-fb-race-a']).toBe(1)
+    pendingA.resolve({ saved: true, cancelled: false })
+    await flushPromises()
+
+    // ③ 同消息 1→0→1：第一次迟到失败不得把第三次的新值回滚掉
+    const tri1 = deferred()
+    api.feedbackSubmit.mockReturnValueOnce(tri1.promise)
+    await upB().trigger('click')
+    const tri2 = deferred()
+    api.feedbackSubmit.mockReturnValueOnce(tri2.promise)
+    await upB().trigger('click')
+    const tri3 = deferred()
+    api.feedbackSubmit.mockReturnValueOnce(tri3.promise)
+    await upB().trigger('click')
+    expect(upB().attributes('aria-pressed')).toBe('true')
+    tri1.reject(new Error('tri 1 down'))
+    await flushPromises()
+    expect(upB().attributes('aria-pressed')).toBe('true')
+    expect(cacheOf(originalSession)['a-fb-race-b']).toBe(1)
+    tri2.reject(new Error('tri 2 down'))
+    await flushPromises()
+    expect(upB().attributes('aria-pressed')).toBe('true')
+    expect(cacheOf(originalSession)['a-fb-race-b']).toBe(1)
+    tri3.reject(new Error('tri 3 down'))
+    await flushPromises()
+    expect(upB().attributes('aria-pressed')).toBe('false')
+    expect(cacheOf(originalSession)['a-fb-race-b']).toBe(0)
+
+    // ④ 回包期间切到 T 并对同键点击，再切回 S：S 的失败仍要回滚 S 现场，T 的同键点击不干扰
+    const pendingS = deferred()
+    api.feedbackSubmit.mockReturnValueOnce(pendingS.promise)
+    await downA().trigger('click')
+    expect(cacheOf(originalSession)['a-fb-race-a']).toBe(-1)
+    store.sessionId = '7002'
+    await flushPromises()
+    expect(upA().attributes('aria-pressed')).toBe('false')
+    const pendingT = deferred()
+    api.feedbackSubmit.mockReturnValueOnce(pendingT.promise)
+    await upA().trigger('click')
+    expect(store.sessionId).toBe('7002')
+    expect(upA().attributes('aria-pressed')).toBe('true')
+    expect(cacheOf('7002')['a-fb-race-a']).toBe(1)
+    store.sessionId = originalSession
+    await flushPromises()
+    expect(upA().attributes('aria-pressed')).toBe('false')
+    pendingS.reject(new Error('s down'))
+    await flushPromises()
+    // S 的失败只按 S 自己的代次回滚到点击前的 1（T 的同键点击不得让它被跳过）
+    expect(upA().attributes('aria-pressed')).toBe('true')
+    expect(cacheOf(originalSession)['a-fb-race-a']).toBe(1)
+    // T 现场的同键缓存不被 S 的回滚触碰
+    expect(cacheOf('7002')['a-fb-race-a']).toBe(1)
+    pendingT.resolve({ saved: true, cancelled: false })
+    await flushPromises()
   })
 
   it('刷新恢复：history.feedbacks 按稳定 messageId 恢复赞踩，取消覆盖不被历史回跳', async () => {

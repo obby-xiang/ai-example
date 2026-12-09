@@ -5211,7 +5211,7 @@ export const useAiStore = defineStore('ai', {
 
     actions: {
         /**
-         * 写一条**原文**通知（i18n L-69）：调用方已按当前语言取好文案（如面板的即时反馈提示），
+         * 写一条**原文**通知（i18n L-69）：调用方已按当前语言取好文案（如面板已本地化的业务提示），
          * 或文案本身是后端/工具原文 —— 同时清掉 `noticeCode`，否则旧模板会在渲染时盖掉这条。
          */
         showRawNotice(text: string, severity: NoticeSeverity = 'info'): void {
@@ -12887,9 +12887,9 @@ export const useAiStore = defineStore('ai', {
          * 赞踩上报（本地态在面板）。携正文快照 excerpt。
          *
          * <p>返回值 = **是否真的记上了** —— 若 `catch {}` 吞错，面板的选中态
-         * 停在"已赞"，用户以为服务端收到了。失败如实返回 `false`，由面板回退本地态并给一条提示
-         * （文案走 i18n，面板持有 `t`）。不在这里写 notice：store 的 notice 是**单槽**且与轮次结局
-         * 同面，反馈失败不该覆盖对话主链的通知；且提示需要本地化文案，store 没有 `t`。
+         * 停在"已赞"，用户以为服务端收到了。失败如实返回 `false`，由面板静默回退本地态
+         * 并同步页签缓存（评价不是对话主链，不向用户展示失败提示）。不在这里写 notice：store
+         * 的 notice 是**单槽**且与轮次结局同面，反馈失败不该覆盖对话主链的通知。
          */
         async submitFeedback(messageId: string, rating: 1 | -1 | 0, excerpt?: string): Promise<boolean> {
             if (rating !== 1 && rating !== -1 && rating !== 0) {

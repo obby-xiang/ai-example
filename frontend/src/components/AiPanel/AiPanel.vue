@@ -1453,6 +1453,7 @@ import {
 import type {ActiveUploadHandoff} from '@/types/ui-handoff'
 import {UI_HANDOFF_TOOLS} from '@/types/tools'
 import {resolveAiRef} from '@/utils/ai-regions'
+import type {AiIdentity} from '@/utils/ai-identity'
 import {identityFingerprint} from '@/utils/ai-identity'
 import {parseToolArgs} from '@/utils/frontend-tools'
 import {
@@ -1464,7 +1465,7 @@ import type {ExportFilterItemInput, ExportJobInput} from '@/types/export-filter'
 import type {ErrorCardVariant} from '@/utils/error-card'
 import {logCaughtError} from '@/utils/log-caught-error'
 import {takeGraphemePrefix} from '@/utils/graphemes'
-import {feedbackMessageId} from '@/utils/feedback'
+import {feedbackMessageId, feedbackSiteKey, readFeedbackCache, rollbackFeedbackCache, writeFeedbackCache, type FeedbackRating} from '@/utils/feedback'
 
 const {t, locale} = useI18n()
 const ai = useAiStore()
@@ -2737,19 +2738,51 @@ function clearHistoryMdCache(): void {
 }
 
 /**
+ * 赞踩本地覆盖层（选中互斥、可取消；0 = 取消）。
+ *
+ * <p>键 = `feedbackMessageId(m)`（messageId → 有 runId 时 assistant-{runId} → 展示 id，与 POST/历史
+ * 同一身份）；历史恢复的评分挂在 `ChatMessage.feedback`，本 Map 只作**当前页签**的交互覆盖层 ——
+ * 覆盖值 0（取消）同样保留，压住旧 history 评分回跳。现场按租户/用户/会话写入 sessionStorage，
+ * 刷新时由下方 watch 立即恢复；Redis 历史仍是评价事实源，缓存读写失败只保留内存态。
+ *
+ * 上报失败 ⇒ 回退点击前的本地态并同步缓存，不提示（评价不是对话主链）。
+ */
+const feedbackState = ref<Map<string, FeedbackRating>>(new Map())
+
+/**
+ * 每消息的点击代次：失败回包只处理仍是本次点击产出的值。
+ *
+ * <p>键 = `归一现场(tenantId:userId:sessionId)` + 消息 key —— 代次必须按现场隔离：
+ * 同一消息在别的会话/身份里点击不得顶掉本现场的代次；同一现场的迟到失败也不得回滚
+ * 后来的点击（1→0→1）。Map 回滚与旧缓存回滚共用这份代次门控。
+ */
+const feedbackOpSeq = new Map<string, number>()
+let feedbackOpCounter = 0
+
+/** 点击现场（身份/会话）是否仍是当前现场；与缓存键用同一 {@link feedbackSiteKey} 归一。 */
+function isSameFeedbackSite(identity: Pick<AiIdentity, 'tenantId' | 'userId'> | null, sessionId: string): boolean {
+  if (identity === null || ai.identity === null) {
+    return false
+  }
+  const current = feedbackSiteKey(ai.identity, ai.sessionId)
+  return !isNil(current) && current === feedbackSiteKey(identity, sessionId)
+}
+
+/**
  * 会话/身份切换：两张 Markdown 缓存与降级提示都不跨会话 —— 缓存键含消息 id 与净化后的
  * HTML，上一身份的内容驻留到组件卸载没有复用价值，只会白占 8MB 预算。
  * （身份与 sessionId 通常一起变；任一侧先落地都清一次，重复清是幂等的。）
+ * 赞踩覆盖层按“目标身份的当前会话”重新加载：缓存按 tenantId+userId+sessionId 隔离，
+ * 切换后既不会继承上一现场，也能在本会话刷新时立即恢复自己的选中态。
  */
 watch(
     () => `${ai.sessionId ?? ''}\u0000${ai.identity?.tenantId ?? ''}\u0000${ai.identity?.userId ?? ''}`,
     () => {
       clearStreamMdCache()
       clearHistoryMdCache()
-      // 赞踩的本地覆盖同属会话/身份现场：`history-N` 这类展示 id 会在新会话复用到同一键，
-      // 不清会把上一个会话/身份的选中态带过去（也无界驻留）。
-      feedbackState.value = new Map()
-    }
+      feedbackState.value = readFeedbackCache(ai.identity, ai.sessionId)
+    },
+    {immediate: true}
 )
 
 /**
@@ -4875,26 +4908,18 @@ const ICON_BTN_ON_BLUE = 'is-on text-[#2563eb] bg-[#eff4ff]'
 /** 踩选中（红族 —— R-163 T3 赞蓝/踩红语义保留，不随 v7 统一蓝）。 */
 const ICON_BTN_ON_RED = 'is-on text-[#c0392b] bg-[#fdf1ef]'
 
-/**
- * 赞踩本地态（选中互斥、可取消）+ 上报（ rating=0=取消，幂等 upsert 在后端）。
- *
- * 键 = `feedbackMessageId(m)`（messageId → 有 runId 时 assistant-{runId} → 展示 id，与 POST/历史
- * 同一身份）；历史恢复的评分挂在
- * `ChatMessage.feedback`，本 Map 只作**当前组件**的交互覆盖层 —— 覆盖值 0（取消）同样保留，
- * 压住同组件内旧 history 评分回跳。
- *
- * 上报失败 ⇒ **回退选中态** + 一条人话提示。若乐观置位后
- * `void` 掉结果，失败时按钮停在"已赞"而服务端什么都没记 —— 用户以为记上了。
- * 回退目标取**点击前**的本地态（可能是"没选"或反向选中），不是简单置 0。
- */
-const feedbackState = ref<Map<string, 1 | -1 | 0>>(new Map())
-
 /** 优先当前交互覆盖，其次历史恢复的评分，最后未选。 */
-function feedbackOf(m: ChatMessage): 1 | -1 | 0 {
+function feedbackOf(m: ChatMessage): FeedbackRating {
   const key = feedbackMessageId(m)
   return feedbackState.value.has(key) ? feedbackState.value.get(key)! : m.feedback ?? 0
 }
 
+/**
+ * 赞踩上报（rating=0=取消，幂等 upsert 在后端）。
+ *
+ * <p>点击即写本地覆盖与页签缓存；失败回退**点击前**的本地态（可能是"没选"或反向选中），
+ * 不是简单置 0，缓存同步写回，不提示。
+ */
 async function rateMessage(m: ChatMessage, rating: 1 | -1): Promise<void> {
   if (ai.sessionExpiryState === 'expired' || ai.sessionExpiryState === 'purged') {
     // 过期后赞踩不进入提交链：不写本地选中态、不上报，只提示会话过期。
@@ -4903,18 +4928,42 @@ async function rateMessage(m: ChatMessage, rating: 1 | -1): Promise<void> {
   }
   const key = feedbackMessageId(m)
   const before = new Map(feedbackState.value)
+  const beforeRating = before.get(key) ?? null
   const next = new Map(feedbackState.value)
   const current = feedbackOf(m)
   const finalRating = current === rating ? 0 : rating // 选中互斥 + 再点取消
+  // 点击所在的现场（身份/会话切换前）是缓存的归属；迟到回滚也只作用于这个现场。
+  const cacheIdentity = ai.identity === null ? null : {tenantId: ai.identity.tenantId, userId: ai.identity.userId}
+  const cacheSessionId = ai.sessionId
+  // 每消息点击代次（现场 + 消息 key）：迟到失败只回滚仍属于本次点击的值。
+  const opKey = `${feedbackSiteKey(cacheIdentity, cacheSessionId) ?? ''}\u0000${key}`
+  const opSeq = feedbackOpCounter + 1
+  feedbackOpCounter = opSeq
+  feedbackOpSeq.set(opKey, opSeq)
   // 取消也写 0（而不是删键）：否则同组件内 history 再次恢复旧评分会回跳。
   next.set(key, finalRating)
   feedbackState.value = next
+  writeFeedbackCache(cacheIdentity, cacheSessionId, next)
   // 上报携被评价消息正文前 200 字符快照（人工复盘可读摘要）
   const saved = await ai.submitFeedback(m.id, finalRating, takeGraphemePrefix(m.content, 200).text)
   if (!saved) {
-    // 服务端没记上 ⇒ 本地态不得停在"已选中"
-    feedbackState.value = before
-    ai.showRawNotice(t('ai.panel.feedbackFailed'))
+    // 本次点击仍是该现场该消息的最新操作，才允许回滚（旧迟到失败不得覆盖后续操作）。
+    const opLatest = feedbackOpSeq.get(opKey) === opSeq
+    // Map 回滚：现场已切走时不动当前 Map，只回滚该 key 且当前值仍是本次乐观值。
+    if (opLatest && isSameFeedbackSite(cacheIdentity, cacheSessionId)
+      && feedbackState.value.get(key) === finalRating) {
+      const rolledBack = new Map(feedbackState.value)
+      if (isNil(beforeRating)) {
+        rolledBack.delete(key)
+      } else {
+        rolledBack.set(key, beforeRating)
+      }
+      feedbackState.value = rolledBack
+    }
+    // 旧缓存条件读改写同样先过代次门控，再按键值条件写回点击前状态，不覆盖后续操作。
+    if (opLatest) {
+      rollbackFeedbackCache(cacheIdentity, cacheSessionId, key, finalRating, beforeRating)
+    }
   }
 }
 

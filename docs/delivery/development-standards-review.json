@@ -37616,6 +37616,35 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审批准，真实时序单点和构建通过，浏览器复验另行。"}
       }
+    },
+    {
+      "fingerprint": "sha256:83071c0a7e596dffb4bce930fda9a6b851ba8eb210514390cb2d69aa7ff342f0",
+      "status": "reviewed",
+      "reason": "AI消息赞踩覆盖层增加sessionStorage页签缓存，按tenant/user/session归一隔离并保存取消0；失败静默按现场和消息操作代次回滚，避免同值三连点及跨现场迟到失败覆盖新状态。Redis历史与上报API不变。DeepSeek独立复审和K3终审APPROVED_FOR_MERGE；单it RED/GREEN、相邻用例及前端build真实，浏览器F5复验合入后执行。",
+      "reviewedAt": "2026-12-09T12:46:00+08:00",
+      "reviewer": "施工DeepSeek agent-297；独立DeepSeek agent-296；K3.1 Pro agent-1643终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"赞踩状态增加sessionStorage页签展示缓存。","reason":"刷新历史返回前避免已评价状态闪成未选。","impact":"同页签刷新立即恢复，身份和会话隔离，Redis仍为事实源。"},
+        {"change":"评价上报失败改为静默回滚。","reason":"评价非关键对话链路，失败提示增加用户干扰。","impact":"恢复点击前状态且不弹评价失败提示，会话过期提示不变。"}
+      ],
+      "files": [
+        {"path":"frontend/src/components/AiPanel/AiPanel.vue","status":"checked","reason":"评价Map加载页签缓存，点击与失败按现场和消息代次条件回写，正常上报序列不变。"},
+        {"path":"frontend/src/utils/feedback.ts","status":"checked","reason":"使用lodash与toTaskIdText实现身份归一、缓存读写和条件回滚，非法条目跳过且存储异常不影响对话。"},
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"仅同步submitFeedback及showRawNotice注释，未改store运行逻辑。"},
+        {"path":"frontend/src/locales/zh-CN.json","status":"checked","reason":"删除不再使用的feedbackFailed中文文案，其余评价文案保留。"},
+        {"path":"frontend/src/locales/en-US.json","status":"checked","reason":"删除不再使用的feedbackFailed英文文案，其余评价文案保留。"},
+        {"path":"docs/superpowers/specs/2026-12-09-ai-feedback-session-storage-design.md","status":"checked","reason":"记录用户批准的sessionStorage展示缓存、Redis事实源和失败静默边界。"},
+        {"path":"docs/superpowers/plans/2026-12-09-ai-feedback-session-storage.md","status":"checked","reason":"记录单it TDD、隔离与回滚施工步骤，未扩散后端或协议。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"feedback.ts复用lodash和现有toTaskIdText，未新增依赖或手造ID归一。"},
+        "java-api-style": {"status":"not-affected","reason":"仅前端TypeScript/Vue与文档，未改Java且前端未使用IDEA格式化。"},
+        "logging-exception-safety": {"status":"checked","reason":"Storage异常仅降级展示缓存，上报失败仍logCaughtError并真实回滚，不伪造服务端成功。"},
+        "toc-interaction": {"status":"checked","reason":"刷新选中态稳定，失败无干扰提示，取消和互斥交互保持。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"缓存仅浏览器页签展示层，Redis/API不变；现场和消息代次防迟到失败覆盖。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"仅评价状态Map和Storage键值，未改Unicode或流式解析。"},
+        "verification-review": {"status":"checked","reason":"双审批准；logs/06-10含单it RED/GREEN及build，未跑全量与真实F5已明确NOT_RUN。"}
+      }
     }
   ]
 }
