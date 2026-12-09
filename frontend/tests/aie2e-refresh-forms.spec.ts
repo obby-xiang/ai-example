@@ -156,15 +156,26 @@ function executedCalls() {
   }))
 }
 
-function fiveCardsHistory() {
+function fiveCardsHistory(runId?: string) {
   const calls = executedCalls()
   const states: Record<string, unknown> = {}
   for (const call of calls) {
     states[call.id] = { status: 'EXECUTED', kind: 'BACKEND' }
   }
   return [
-    { type: 'USER', text: '查完这五项就发布' },
-    { type: 'ASSISTANT', text: '我先把这几项查完了。', toolCalls: calls, toolCallStates: states },
+    { type: 'USER', text: '查完这五项就发布', ...(runId ? { runId, entryId: `${runId}:user` } : {}) },
+    {
+      type: 'ASSISTANT', text: '我先把这几项查完了。', toolCalls: calls, toolCallStates: states,
+      // 可选持久边界：runId + entryId + segments 的 tool seq 才构成“历史已完整物化”的证据。
+      ...(runId ? {
+        runId,
+        entryId: `${runId}:assistant`,
+        segments: [
+          { kind: 'text', text: '我先把这几项查完了。', seq: '5' },
+          ...calls.map((call, index) => ({ kind: 'tool', toolCallId: call.id, seq: String(6 + index) }))
+        ]
+      } : {})
+    },
     {
       type: 'TOOL',
       text: '',
@@ -174,9 +185,13 @@ function fiveCardsHistory() {
 }
 
 /** 五张已执行卡（succeeded）的镜像形态。 */
-function fiveCardsMirrorHost(): ChatMessage {
+function fiveCardsMirrorHost(runId?: string): ChatMessage {
   return {
-    ...textMessage('a-2', 'assistant', '我先把这几项查完了。', { streaming: true, done: false }),
+    ...textMessage('a-2', 'assistant', '我先把这几项查完了。', {
+      streaming: true,
+      done: false,
+      ...(runId ? { runId, messageId: `assistant-${runId}` } : {})
+    }),
     parts: [
       { kind: 'text', seg: 0, text: '我先把这几项查完了。', streaming: false },
       ...Array.from({ length: 5 }, (_, index) => toolPart(`x${index + 1}`, index + 1, {
@@ -321,12 +336,12 @@ describe('A2（R-06 · P0）：HITL 挂起中刷新的三部分形态', () => {
   it('刷新后批准：决策带 runId/toolCallId 送达，后续帧到达即本轮跑完（卡转终态、挂起收口）', async () => {
     const store = await freshStoreClean()
     store.sessionId = SESSION
-    api.history.mockResolvedValue({ sessionId: SESSION, count: 3, messages: fiveCardsHistory() })
+    api.history.mockResolvedValue({ sessionId: SESSION, count: 3, messages: fiveCardsHistory('run-a2b') })
     api.runsCurrent.mockResolvedValue(snapshot({
       runId: 'run-a2b',
       snapshotStatus: 'SUSPENDED',
       awaitingExternal: true,
-      pendingEntries: [pendingConfirm('c6')]
+      pendingEntries: [pendingConfirm('c6', { batchIndex: 6 })]
     }))
     let continued: FrameHandlers | null = null
     api.reattachRun.mockImplementation((_runId: string, handlers: FrameHandlers) => {
@@ -340,7 +355,7 @@ describe('A2（R-06 · P0）：HITL 挂起中刷新的三部分形态', () => {
       }))
       handlers.onFrame(frame({
         type: 'tool_result', runId: 'run-a2b', seq: '14', toolCallId: 'c6', name: 'start_export',
-        kind: 'CONFIRM', executed: true, status: 'EXECUTED', result: '作业 42'
+        kind: 'CONFIRM', executed: true, status: 'EXECUTED', outcome: 'ok', result: '作业 42'
       }))
       handlers.onFrame(frame({ type: 'delta', runId: 'run-a2b', seq: '15', text: '已发布。' }))
       handlers.onFrame(frame({ type: 'done', runId: 'run-a2b', seq: '16', cancelled: false }))
@@ -369,11 +384,12 @@ describe('A2（R-06 · P0）：HITL 挂起中刷新的三部分形态', () => {
   it('镜像 + 快照 + 帧三件套：确认帧重放（语义重投 / 同序号重投）不产生第二张卡', async () => {
     const store = await freshStoreClean()
     store.sessionId = SESSION
-    api.history.mockResolvedValue({ sessionId: SESSION, count: 3, messages: fiveCardsHistory() })
+    api.history.mockResolvedValue({ sessionId: SESSION, count: 3, messages: fiveCardsHistory('run-a2c') })
     writeMirrorFixture(SESSION, {
       inFlight: true,
       lastRunId: 'run-a2c',
-      messages: [textMessage('u-2', 'user', '查完这五项就发布'), fiveCardsMirrorHost()]
+      runSeq: { 'run-a2c': '12' },
+      messages: [textMessage('u-2', 'user', '查完这五项就发布'), fiveCardsMirrorHost('run-a2c')]
     })
     api.runsCurrent.mockResolvedValue(snapshot({
       runId: 'run-a2c',
@@ -1037,10 +1053,16 @@ describe('R-07 三件套：镜像里 APPROVED 卡 + 快照 RUNNING + 结局帧',
     writeMirrorFixture(SESSION, {
       inFlight: true,
       lastRunId: 'run-sp2',
+      runSeq: { 'run-sp2': '4' },
       messages: [
         textMessage('u-sp2', 'user', '批准后就跑'),
         {
-          ...textMessage('a-sp2', 'assistant', '已批准，正在跑。', { streaming: true, done: false }),
+          ...textMessage('a-sp2', 'assistant', '已批准，正在跑。', {
+            streaming: true,
+            done: false,
+            runId: 'run-sp2',
+            messageId: 'assistant-run-sp2'
+          }),
           parts: [
             { kind: 'text', seg: 0, text: '已批准，正在跑。', streaming: false },
             toolPart('c7', 1, { name: 'start_export', kind2: 'CONFIRM', status: 'running' })
@@ -1053,11 +1075,10 @@ describe('R-07 三件套：镜像里 APPROVED 卡 + 快照 RUNNING + 结局帧',
       pendingEntries: [{ toolCallId: 'c7', entryStatus: 'APPROVED', kind: 'CONFIRM', name: 'start_export', req: true }]
     }))
     api.reattachRun.mockImplementation((_runId: string, handlers: FrameHandlers) => {
-      // 全量重放：镜像正文被清空后由归档补齐（含卡前那句说明文字）
-      handlers.onFrame(frame({ type: 'delta', runId: 'run-sp2', seq: '4', text: '已批准，正在跑。' }))
+      // 增量续收：seq≤4 已在镜像，服务端只补 5+（不重放卡前正文）
       handlers.onFrame(frame({
         type: 'tool_result', runId: 'run-sp2', seq: '5', toolCallId: 'c7', name: 'start_export',
-        kind: 'CONFIRM', executed: true, status: 'EXECUTED', result: '作业 42'
+        kind: 'CONFIRM', executed: true, status: 'EXECUTED', outcome: 'ok', result: '作业 42'
       }))
       handlers.onFrame(frame({ type: 'delta', runId: 'run-sp2', seq: '6', text: '跑完了。' }))
       handlers.onFrame(frame({ type: 'done', runId: 'run-sp2', seq: '7', cancelled: false }))

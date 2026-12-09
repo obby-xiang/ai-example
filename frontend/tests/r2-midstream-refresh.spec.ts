@@ -917,8 +917,8 @@ describe('C193-2：重放锚点 = 已应用 ∪ 持久历史完整物化', () =>
     const {store, lastSeq} = await resumeWith(host)
 
     expect(lastSeq).toBe('68')
-    // 单调闸的锚点同步为 68：即使服务端误投 seq=67，也会被 `appliedAnchor` 丢弃。
-    expect(store.runSeq['run-2']).toBe('68')
+    // 连接建立不预写 runSeq：锚点只体现在本次请求参数上，等真实正数帧才记入本端台账。
+    expect(store.runSeq['run-2']).toBeUndefined()
     const reasoningParts = host.parts.filter((part) => part.kind === 'reasoning')
     expect(reasoningParts).toHaveLength(1)
     expect(reasoningParts[0].text).toHaveLength(536)
@@ -935,7 +935,7 @@ describe('C193-2：重放锚点 = 已应用 ∪ 持久历史完整物化', () =>
     const {store, lastSeq} = await resumeWith(host, '0')
 
     expect(lastSeq).toBe('68')
-    expect(store.runSeq['run-2']).toBe('68')
+    expect(store.runSeq['run-2']).toBeUndefined()
     const reasoningParts = host.parts.filter((part) => part.kind === 'reasoning')
     expect(reasoningParts).toHaveLength(1)
     expect(reasoningParts[0].text).toHaveLength(536)

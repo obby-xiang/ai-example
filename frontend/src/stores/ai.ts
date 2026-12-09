@@ -540,22 +540,35 @@ function appliedSeqOfRun(runSeq: Record<string, string>, messages: ChatMessage[]
     return applied
 }
 
+type RecoveryReplayMode = 'incremental' | 'replay-empty' | 'await-history'
+
 /**
- * 无镜像锚点时的重放位置：只有本地已有正文/工具进度才从归档尾续收；本地没有任何进度时
- * 必须从 0 全量重放，否则已归档的前缀不会补发。
- *
- * @param appliedSeq      本页签已应用的帧序号；非 null 时永远优先
- * @param hasLocalProgress 当前宿主是否已有正文或工具段
- * @param archiveMaxSeq   服务端归档最大序号
- * @returns lastSeq 与实际展示缺口标记（只有“本地有进度但缺前缀”才为 true）
+ * 恢复重放模式（K3 最终裁决）：
+ * - 正数 `appliedSeq` 或持久工具物化边界 → `incremental`（两者取大）；
+ * - 真正空宿主（无任何正文/工具/event）→ `replay-empty`，从 0 重放；
+ * - 有任何现场但无边界 → `await-history`：不建连、不清段，等 history 补齐。
+ * 历史 `'0'` 一律归一为“无锚点”，不当作已应用序号。
  */
-function recoveryReplayAnchor(appliedSeq: string | null, hasLocalProgress: boolean,
-                              archiveMaxSeq: string): { lastSeq: string; recoveryGap: boolean } {
-    const hasArchive = archiveMaxSeq !== '' && compareSeq(archiveMaxSeq, '0') > 0
-    return {
-        lastSeq: appliedSeq ?? (hasLocalProgress ? archiveMaxSeq : '0'),
-        recoveryGap: appliedSeq === null && hasLocalProgress && hasArchive
+function positiveSeq(value: string | null | undefined): string | null {
+    return !isNil(value) && value !== '' && compareSeq(value, '0') > 0 ? value : null
+}
+
+function recoveryReplayPlan(appliedSeq: string | null, materializedSeq: string | null,
+                            hasScene: boolean): { mode: RecoveryReplayMode; lastSeq: string } {
+    const applied = positiveSeq(appliedSeq)
+    const materialized = positiveSeq(materializedSeq)
+    if (applied !== null || materialized !== null) {
+        const lastSeq = maxSeq(applied, materialized) ?? applied ?? materialized ?? '0'
+        return {mode: 'incremental', lastSeq}
     }
+    return {mode: hasScene ? 'await-history' : 'replay-empty', lastSeq: '0'}
+}
+
+/** 宿主是否已有可保留的现场（正文/思考非空，或存在工具/事件段）。 */
+function hasRecoverableScene(message: ChatMessage): boolean {
+    return message.parts.some((part) => (part.kind === 'text' || part.kind === 'reasoning')
+        ? part.text.trim() !== ''
+        : true)
 }
 
 /**
@@ -4089,19 +4102,6 @@ function findHistoryRoundUserIndex(
 }
 
 /**
- * 镜像 tail 是否已经"开流"：正文/思考有非空文本，或存在工具/事件等非文本段。
- * 只有空正文段（或完全没有段）不算开流 —— 空 tail 仍按旧口径补宿主。
- */
-function hasProgressMessage(message: ChatMessage): boolean {
-    return message.parts.some((part) => {
-        if (part.kind === 'text' || part.kind === 'reasoning') {
-            return part.text.trim() !== ''
-        }
-        return true
-    })
-}
-
-/**
  * 镜像工具段是否带“历史不可能携带”的本地事实；这类段即使 seq 缺失也必须保留，不能以顺序不确定为由丢弃。
  */
 function mirrorPartHasLocalFacts(part: ToolPart): boolean {
@@ -4501,14 +4501,13 @@ let lastSnapshotRestoreSignature: {sessionId: string, runId: string | null, sign
 /**
  * 快照条目是否可重建为挂起卡。
  *
- * - `PENDING` + `kind === 'CONFIRM'`，或确实需要用户操作的 FRONTEND 条目；
- * - `req !== false`：`true` = 请求帧已发；**缺键 = 无法判定的遗留轮**——
- *   按可建处理，否则刷新后整轮从界面消失、输入框永久禁用。显式 `false`（同批请求帧
- *   还没轮到）不建卡，等实时帧到达（活轮行为不变）。
- * 自动前端工具不走挂起卡恢复：它们的后续请求帧仍由续收路径处理，不伪造等待确认。
+ * - `PENDING` + `kind === 'CONFIRM'`，或确实需要用户操作的 FRONTEND 条目（GF/上传交接）；
+ * - `req` 只描述“请求帧是否已发”，**不再作为交互卡的建卡门槛**：请求帧丢失/晚到时，
+ *   仍按权威 kind+args 重建卡，迟到的请求帧按 toolCallId 合并进同一段；
+ * - 自动前端工具（navigate_to 等）不在本集合内，仍不重建、不驱动。
  */
 function isRestorablePendingEntry(entry: AiRunCurrentEntry): boolean {
-    if (entry.entryStatus !== 'PENDING' || entry.req === false) {
+    if (entry.entryStatus !== 'PENDING') {
         return false
     }
     if (entry.kind === 'CONFIRM') {
@@ -6991,18 +6990,17 @@ export const useAiStore = defineStore('ai', {
          * **规则：本函数内任何新增 await 之后、写回之前都必须重新对账**（对账口径见下方守卫）。
          *
          * **孤儿轮也重建，且串行呈现。** 判据 ——
-         * `entryStatus === 'PENDING'`、真实需要用户操作的 CONFIRM/FRONTEND 条目、`req !== false`。
-         * `BACKEND` 与自动前端工具直接续跑、从不弹卡；`req === true` = 请求帧已发；
-         * **缺键 = 无法判定的遗留轮**（是否发过帧已不可知）—— 按可建处理，否则整轮从界面消失、
-         * 输入框永久禁用。显式 `req === false`（同批里请求帧还没轮到）不建卡，
-         * 等实时帧到达（活轮行为不变）。
+         * `entryStatus === 'PENDING'` 且确实需要用户操作的 CONFIRM/FRONTEND 条目（GF/表格预览/上传交接）。
+         * `req` 只描述“请求帧是否已发”，**不再作为建卡门槛**：请求帧丢失/晚到时仍按权威 kind+args
+         * 重建卡，迟到的请求帧按 toolCallId 合并进同一段；`BACKEND` 与自动前端工具不弹卡。
          *
          * 串行呈现与实时路径一致：本函数**只重建第一张**，同批其余待决条目排进
          * `restoredPendingQueue`；当前卡决完后由 {@link revealNextRestoredPendingCard} 就地补下一张。
          * 未发卡条目不渲染、不新增占位 UI；`suspended` 只按可重建的待人卡置位。
          *
-         * **续收锚点 = 本页签在该 run 上实际已应用的 seq**（{@link appliedSeqOfRun}），不是快照的
-         * `archiveMaxSeq`（服务端归档末号）：本端没收到的 `suspended` / 请求帧必须能补发回来。
+         * **恢复模式（K3）**：正数已应用序号或持久物化边界 ⇒ 增量续收（两者取大）；真正空宿主
+         * ⇒ 从 0 全量重放；已有正文/工具/event 现场但无边界 ⇒ `await-history`（保留现场与待决卡，
+         * 不建连，等 history 补齐）。`archiveMaxSeq`（服务端归档末号）不是本端已收事实，不冒充锚点。
          * 连接语义的 `awaitingInput` 另算：无卡的自动前端工具（`navigate_to` 等）同样是 park
          * （见 {@link isAwaitingClientEntry}），但**不**据此锁输入（`suspended` 仍只认待人卡）。
          */
@@ -7151,6 +7149,34 @@ export const useAiStore = defineStore('ai', {
                         this.runExpiry = expiryAnchor
                     }
                     return true
+                }
+                // history-only（无镜像）时提交前 messages 可能为空：先并入历史，再做模式判定。
+                // 模式判定必须在 commitHistory 之后、applySnapshotFacts/建卡/入队/建连之前。
+                if (current.found && current.runId
+                    && this.stoppedRunId !== current.runId
+                    && !hasStoppedRun(sid, current.runId, this.sessionIdentity)) {
+                    commitHistory?.(null)
+                }
+                // await-history 必须发生在任何快照对账/建卡/队列清理/建连之前：保留全部现场与 req=false 卡。
+                if (current.found && current.runId) {
+                    const hostForPlan = this.findInFlightHost() ?? findLast(
+                        this.messages,
+                        (item) => item.role === 'assistant' && item.runId === current.runId
+                    ) ?? null
+                    const appliedForPlan = appliedSeqOfRun(this.runSeq, this.messages, current.runId)
+                    const materializedForPlan = persistentMaterializedToolSeq(hostForPlan ?? undefined, current.runId)
+                    const plan = recoveryReplayPlan(appliedForPlan, materializedForPlan,
+                        hostForPlan !== null && hasRecoverableScene(hostForPlan))
+                    if (plan.mode === 'await-history') {
+                        if (hostForPlan) {
+                            hostForPlan.recoveryGap = true
+                            noteRecoveryGapSource(hostForPlan, 'history-unavailable')
+                        }
+                        // gap 标记必须在 commitHistory 之后：commit 成功会清 history 来源的缺口。
+                        this.markRecoveryGap('history-unavailable')
+                        this.scheduleHistoryRecovery()
+                        return
+                    }
                 }
                 if (preloaded === undefined && !applySnapshotFacts()) {
                     return
@@ -7329,16 +7355,11 @@ export const useAiStore = defineStore('ai', {
                     (item) => item.role === 'assistant' && item.runId === current.runId
                 ) ?? null
                 const inFlightHost = this.findInFlightHost() ?? sameRunHost
-                // 本页有帧锚点就用实际序号；只有本地已有正文/工具进度才从归档尾续收并标缺口；
-                // 空宿主（无镜像、无本地进度）必须从 0 全量重放，否则已归档的前缀不会补发。
-                // 锚点在 rebuildPendingCard 之前选择：快照重建卡只证明服务端待决，不算本页已应用进度。
-                const hasLocalProgress = inFlightHost !== null && hasProgressMessage(inFlightHost)
-                const replay = recoveryReplayAnchor(appliedSeq, hasLocalProgress, current.archiveMaxSeq)
+                // 模式只在这里复核：await-history 已在函数入口返回；此处只可能是 incremental / replay-empty。
+                const materializedSeq = persistentMaterializedToolSeq(inFlightHost ?? undefined, current.runId)
+                const replay = recoveryReplayPlan(appliedSeq, materializedSeq,
+                    inFlightHost !== null && hasRecoverableScene(inFlightHost))
                 const resumeAnchor = replay.lastSeq
-                if (replay.recoveryGap && inFlightHost !== null) {
-                    inFlightHost.recoveryGap = true
-
-                }
                 if (!isOwner()) {
                     return
                 }
@@ -7566,10 +7587,9 @@ export const useAiStore = defineStore('ai', {
         /**
          * 在途轮续收只补有序差量；既有历史/镜像段永不清空后重放。
          *
-         * <p>边界（C193-2 窄方案）：本入口**不**把锚点抬到持久物化边界 ——
-         * `persistentMaterializedToolSeq` 只在 {@link resumeSnapshotStream} 生效。这里没有快照补卡，
-         * 宿主末尾仍是文本段时重放 delta 走 `openStreamPart` 的续写口径；保持原 `appliedSeq` 锚点，
-         * 不扩大行为面。
+         * <p>重放模式见 {@link recoveryReplayPlan}：有正数已应用序号/持久工具物化边界才增量；
+         * 空宿主从 0 重放；有任何现场却无边界时 **await-history** —— 保留现场、不建连、不设
+         * loading/streaming，等 history 补齐（有界重试）。
          */
         async restoreInFlightRound(current: AiRunCurrent): Promise<void> {
             const runId = current.runId
@@ -7596,6 +7616,24 @@ export const useAiStore = defineStore('ai', {
                 this.sealAuthoritativeTerminal(runId, {snapshotStatus: current.snapshotStatus})
                 return
             }
+            // 任何现场变动/建连之前先定模式：await-history 不得改 loading/streaming/done。
+            const existingHost = this.findInFlightHost() ?? findLast(
+                this.messages,
+                (item) => item.role === 'assistant' && item.runId === runId
+            ) ?? null
+            const appliedSeq = appliedSeqOfRun(this.runSeq, this.messages, runId)
+            const materializedSeq = persistentMaterializedToolSeq(existingHost ?? undefined, runId)
+            const plan = recoveryReplayPlan(appliedSeq, materializedSeq,
+                existingHost !== null && hasRecoverableScene(existingHost))
+            if (plan.mode === 'await-history') {
+                if (existingHost) {
+                    existingHost.recoveryGap = true
+                    noteRecoveryGapSource(existingHost, 'history-unavailable')
+                }
+                this.markRecoveryGap('history-unavailable')
+                this.scheduleHistoryRecovery()
+                return
+            }
             this.activeRunId = runId
             this.stopped = false
             this.streamInterrupted = false
@@ -7604,10 +7642,7 @@ export const useAiStore = defineStore('ai', {
             if (this.canJoinRunStream(runId) || !this.canDriveRunStream(runId)) {
                 return
             }
-            let host = this.findInFlightHost() ?? findLast(
-                this.messages,
-                (item) => item.role === 'assistant' && item.runId === runId
-            ) ?? null
+            let host = existingHost
             if (!host) {
                 host = this.appendAssistantMessage('')
             }
@@ -7619,14 +7654,7 @@ export const useAiStore = defineStore('ai', {
             delete host.interrupted
             delete host.interruptedReason
             rememberRecoveryEntries(runId, current)
-            const appliedSeq = appliedSeqOfRun(this.runSeq, this.messages, runId)
-            const replay = recoveryReplayAnchor(appliedSeq, hasProgressMessage(host), current.archiveMaxSeq)
-            const lastSeq = replay.lastSeq
-            if (replay.recoveryGap) {
-                host.recoveryGap = true
-
-            }
-            await this.reattachActive(runId, {hostMessageId: host.id, lastSeq})
+            await this.reattachActive(runId, {hostMessageId: host.id, lastSeq: plan.lastSeq})
         },
 
         /**
@@ -9038,7 +9066,6 @@ export const useAiStore = defineStore('ai', {
                 if (pendingAttachRunId === runId) {
                     pendingAttachRunId = null
                 }
-                this.runSeq = recordRunSeq(this.runSeq, runId, effectiveLastSeq)
                 this.loading = true
                 this.streamInterrupted = false
                 const joined = hostMessageId ? this.messages.find((item) => item.id === hostMessageId) : null
@@ -9061,7 +9088,6 @@ export const useAiStore = defineStore('ai', {
                 return
             }
             const previous = currentAbort
-            this.runSeq = recordRunSeq(this.runSeq, runId, effectiveLastSeq)
             this.loading = true
             this.streamInterrupted = false
             // 新连接 ≠ 被停止的那条连接 —— `stop()` 留下的 stopped 置位只该
@@ -9239,10 +9265,21 @@ export const useAiStore = defineStore('ai', {
                 }
             }
             const awaitingInput = this.hasOtherPendingCards(toolCallId)
+            const appliedSeq = appliedSeqOfRun(this.runSeq, this.messages, runId)
+            const materializedSeq = persistentMaterializedToolSeq(host, runId)
+            const plan = recoveryReplayPlan(appliedSeq, materializedSeq, hasRecoverableScene(host))
+            if (plan.mode === 'await-history') {
+                // 无可靠边界：不得用 runSeq 空值当作 0 重放（会重放请求帧、触发导航/回灌/队列副作用）。
+                host.recoveryGap = true
+                noteRecoveryGapSource(host, 'history-unavailable')
+                this.markRecoveryGap('history-unavailable')
+                this.scheduleHistoryRecovery()
+                return
+            }
             // M08-R2：决策送达是**显式动作** —— 重新接管该 run 的驱动（重置预算；挂起语义连接
             // 不再代表后续帧）。决不能让"单飞/预算"把决策后的合法续跑吞掉。
             this.restartRunStreamDrive(runId)
-            void this.resumeSnapshotStream(runId, this.runSeq[runId] ?? '0', host.id, awaitingInput)
+            void this.resumeSnapshotStream(runId, plan.lastSeq, host.id, awaitingInput)
         },
 
         /**
@@ -9883,8 +9920,6 @@ export const useAiStore = defineStore('ai', {
                 if (pendingAttachRunId === targetRunId) {
                     pendingAttachRunId = null
                 }
-                const joinedSeq = options.lastSeq ?? this.runSeq[targetRunId] ?? '0'
-                this.runSeq = recordRunSeq(this.runSeq, targetRunId, joinedSeq)
                 this.loading = true
                 this.streamInterrupted = false
                 const joinedHost = options.hostMessageId
@@ -9915,9 +9950,6 @@ export const useAiStore = defineStore('ai', {
             this.clearQueuedForms()
             const previous = currentAbort
             const lastSeq = options.lastSeq ?? this.runSeq[targetRunId]
-            if (lastSeq !== undefined) {
-                this.runSeq = recordRunSeq(this.runSeq, targetRunId, lastSeq)
-            }
             const host = options.hostMessageId
                 ? this.messages.find((item) => item.id === options.hostMessageId)
                 : findLast(

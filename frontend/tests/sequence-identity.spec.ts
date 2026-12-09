@@ -106,7 +106,7 @@ describe('S5 · 帧序号十进制字符串身份', () => {
     expect(store.runSeq['run-arc']).toBe('9007199254740995')
   })
 
-  it('S5-archive-zero：本端无已收序号时按 archiveMaxSeq 原串续收并记锚', async () => {
+  it('S5-archive-zero：空宿主从 0 重放，archiveMaxSeq 不冒充本端已收序号', async () => {
     const store = useAiStore()
     store.sessionId = 'sess-archive-zero'
 
@@ -116,8 +116,9 @@ describe('S5 · 帧序号十进制字符串身份', () => {
     expect(api.reattachRun).toHaveBeenCalledWith(
       'run-arc',
       expect.anything(),
-      expect.objectContaining({ lastSeq: '9007199254740995' })
+      expect.objectContaining({ lastSeq: '0' })
     )
-    expect(store.runSeq['run-arc']).toBe('9007199254740995')
+    // 连接建立不预写 runSeq；归档序号只是服务端窗口，不是本端已应用事实。
+    expect(store.runSeq['run-arc']).toBeUndefined()
   })
 })
