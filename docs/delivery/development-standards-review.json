@@ -37669,6 +37669,30 @@
         "unicode-stream-parsing": {"status":"checked","reason":"正文仍由既有帧去重与append链路处理，新增用例验证完整且不重复。"},
         "verification-review": {"status":"checked","reason":"双审批准；fix1日志含两个新场景、三个相邻单点和build，保护性invariant自然PASS如实披露，E2E为NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:17d6f9f7a59318ae52e8afa81ffe822159ea0144c4edfdb0532b109adde0e709",
+      "status": "reviewed",
+      "reason": "统一AI刷新时history与镜像同轮合并：history滞后不再丢完成轮，无segments保留工具段，状态/result/args决定覆盖，name与args占位不反写，seq空但含本地事实的筛选段保留；补完成轮旧宿主门禁、在途pre-transcript保护与跨消息toolCallId去重。DeepSeek复审与K3终审APPROVED_FOR_MERGE；D1-D5及各保护单it RED/GREEN和build真实，两条R5在BASE同样失败，真实浏览器合入后复测。",
+      "reviewedAt": "2026-12-09T19:44:12+08:00",
+      "reviewer": "施工DeepSeek agent-297；独立DeepSeek agent-294；K3.1 Pro agent-1645终审APPROVED_FOR_MERGE",
+      "specChanges": [
+        {"change":"history未完整覆盖时保留并合并镜像当前轮。","reason":"异步history滞后或缺段不得销毁正文、工具和本地草稿。","impact":"完整history仍权威，同轮按状态与字段合并，不按inFlight一刀切。"},
+        {"change":"恢复合并增加新旧轮与占位值保护。","reason":"避免旧完成轮复活、跨消息重复卡和未知工具/空参数反写真实值。","impact":"在途用户气泡保留，完成旧轮不追加，合法状态单调与requiresAction终态不变。"}
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"仅既有buildHistoryMessages/mergeMirrorInFlightRound/part合并链调整，无卡类型分支或新状态机。"},
+        {"path":"docs/superpowers/plans/2026-12-09-ai-history-mirror-merge.md","status":"checked","reason":"记录五类故障、正常权威与去重保护及单it验证边界。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有toolStatusRank、lodash isNil/isEmpty及part合并函数，未新增依赖。"},
+        "java-api-style": {"status":"not-affected","reason":"仅前端TypeScript与计划文档，未改Java且未使用IDEA格式化前端。"},
+        "logging-exception-safety": {"status":"checked","reason":"无新增异常吞没；无segments/顺序未知继续recoveryGap，测试mock异常已清理。"},
+        "toc-interaction": {"status":"checked","reason":"刷新保留正文、卡片、筛选草稿和用户提问，不新增提示或卡类型交互。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"未改API/Redis/协议；同run/toolCallId去重，状态单调且不复活requiresAction。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"合法segments帧序不变，缺段不伪造seq并保守披露，正文和工具不重复。"},
+        "verification-review": {"status":"checked","reason":"双审批准，fix2日志逐单it及build真实，BASE既有红和浏览器NOT_RUN如实披露。"}
+      }
     }
   ]
 }

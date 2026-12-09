@@ -3611,7 +3611,13 @@ function preferMergedValue<T>(
 ): T | undefined {
     const primary = mirrorWins ? mirrorValue : historyValue
     const secondary = mirrorWins ? historyValue : mirrorValue
-    return primary ?? secondary ?? undefined
+    if (!isNil(primary)) {
+        return primary
+    }
+    if (!isNil(secondary)) {
+        return secondary
+    }
+    return undefined
 }
 
 /**
@@ -3648,8 +3654,23 @@ function syncHistoryPlaceholderStatus(
     }
 }
 
+/** 历史工具段缺 name 时的占位；合并时允许被镜像的真实 name 覆盖。 */
+const HISTORY_UNKNOWN_TOOL_NAME = '未知工具'
+
 function mergeToolPartFields(target: ToolPart, source: ToolPart, mirrorWins: boolean, status: ToolPart['status']): void {
-    target.args = target.args ?? source.args
+    // args 跟随状态胜者；空串/空白视为占位，不得用它反写对方的真实 args。
+    const mirrorArgs = isEmpty(source.args?.trim()) ? undefined : source.args
+    const historyArgs = isEmpty(target.args?.trim()) ? undefined : target.args
+    target.args = mirrorWins
+        ? (mirrorArgs ?? historyArgs ?? target.args)
+        : (historyArgs ?? mirrorArgs ?? target.args)
+    // name 同理：镜像的占位名（空/空白/“未知工具”）不得覆盖历史真实名；历史仍是占位时由镜像补真实名。
+    const sourceName = source.name?.trim() ?? ''
+    const mirrorName = isEmpty(sourceName) || sourceName === HISTORY_UNKNOWN_TOOL_NAME ? undefined : sourceName
+    const targetName = target.name?.trim() ?? ''
+    if ((mirrorWins || isEmpty(targetName) || targetName === HISTORY_UNKNOWN_TOOL_NAME) && !isNil(mirrorName)) {
+        target.name = mirrorName
+    }
     if (target.kind2 === 'UNKNOWN' && source.kind2 !== 'UNKNOWN') {
         target.kind2 = source.kind2
     }
@@ -3876,7 +3897,12 @@ function insertMirrorPart(parts: MessagePart[], addition: MessagePart, previousA
 }
 
 /** 保留唯一 parts；镜像内部按 seq/锚点插入，history 只吸收顺序可证明的新段。 */
-function canMergeMirrorRoundParts(target: ChatMessage, source: ChatMessage, historyAuthoritative = true): boolean {
+function canMergeMirrorRoundParts(
+    target: ChatMessage,
+    source: ChatMessage,
+    historyAuthoritative = true,
+    roundToolIds?: ReadonlySet<string>
+): boolean {
     if (target.parts.length === 0 && source.parts.length === 0) {
         return false
     }
@@ -3921,6 +3947,10 @@ function canMergeMirrorRoundParts(target: ChatMessage, source: ChatMessage, hist
                 previousAnchor = existing
             } else {
                 const addition = {...sourcePart}
+                // 同 run 的其他历史消息已带同一 toolCallId 时不再插卡，避免同轮跨消息重复。
+                if (roundToolIds?.has(addition.toolCallId)) {
+                    continue
+                }
                 if (addition.kind2 === 'UNKNOWN' && isInheritedPlaceholderLike(addition)) {
                     historyPlaceholderStatusIds.add(addition.toolCallId)
                 } else {
@@ -3928,7 +3958,7 @@ function canMergeMirrorRoundParts(target: ChatMessage, source: ChatMessage, hist
                 }
                 const uncertain = seq === null
                     || (latestTargetSeq !== null && compareSeq(seq, latestTargetSeq) < 0)
-                if (!historyAuthoritative || !uncertain) {
+                if (!historyAuthoritative || !uncertain || mirrorPartHasLocalFacts(sourcePart)) {
                     insertMirrorPart(mergedParts, addition, previousAnchor)
                     targetTools.set(addition.toolCallId, addition)
                     previousAnchor = addition
@@ -4072,6 +4102,14 @@ function hasProgressMessage(message: ChatMessage): boolean {
 }
 
 /**
+ * 镜像工具段是否带“历史不可能携带”的本地事实；这类段即使 seq 缺失也必须保留，不能以顺序不确定为由丢弃。
+ */
+function mirrorPartHasLocalFacts(part: ToolPart): boolean {
+    return part.submittedValues !== undefined || part.exportFilterDraft !== undefined
+        || part.decision !== undefined || part.decidedAt !== undefined
+}
+
+/**
  * 镜像段上只在本地产生的已决/编辑事实（提交值、筛选草稿、决策与时刻）。
  *
  * <p>历史载荷只在 FRONTEND 条目投影 `submittedValues`，且结算前仍是旧 args —— 这些事实
@@ -4088,7 +4126,37 @@ function mirrorPartAddsLocalFacts(mirrorPart: ToolPart, targetPart: ToolPart | u
 }
 
 /**
+ * 工具段“已覆盖”判定：历史必须不落后于镜像 —— 状态秩不低于镜像、镜像有结果/参数时历史不得缺失或不同。
+ *
+ * <p>只看本地事实存在与否会把 pending/旧 args 的历史段误判成“已覆盖”，从而跳过合并，
+ * 让旧状态压过镜像里更新的成功态。
+ */
+function isMirrorToolCovered(targetTool: ToolPart | undefined, mirrorTool: ToolPart): boolean {
+    if (!targetTool) {
+        return false
+    }
+    if (mirrorPartAddsLocalFacts(mirrorTool, targetTool)) {
+        return false
+    }
+    const targetPlaceholder = isHistoryPlaceholderStatus(targetTool.toolCallId, targetTool.status)
+    if (toolStatusRank(targetTool.status, targetPlaceholder) < toolStatusRank(mirrorTool.status)) {
+        return false
+    }
+    if (!isNil(mirrorTool.result) && isNil(targetTool.result)) {
+        return false
+    }
+    if (!isNil(mirrorTool.args) && !isNil(targetTool.args) && mirrorTool.args !== targetTool.args) {
+        return false
+    }
+    return true
+}
+
+/**
  * 有 part 身份时按 part 判断覆盖；镜像没有 part 身份时仅用正文前缀判断版本新旧，且不据此创建 part。
+ *
+ * <p>工具段覆盖边界：本地事实（submittedValues/exportFilterDraft/decision/decidedAt）存在即未覆盖；
+ * 否则还要求历史状态秩不低于镜像、镜像有 result 时历史不为空、双方 args 均非空时一致。
+ * 文本段仍按 seq/正文前缀判断，不在此处重排。
  *
  * <p>例外：镜像工具段带历史不可能携带的本地事实（`submittedValues` / `exportFilterDraft` /
  * `decision` / `decidedAt`）而历史对应段缺失时判未覆盖 —— 结构覆盖不等于内容覆盖；直接走合并让
@@ -4113,7 +4181,7 @@ function hasHistoryCoveredMirrorRound(target: ChatMessage, mirror: ChatMessage):
             return true
         }
         if (part.kind === 'tool') {
-            return !mirrorPartAddsLocalFacts(part, toolParts.get(part.toolCallId))
+            return isMirrorToolCovered(toolParts.get(part.toolCallId), part)
         }
         if (partSeq(part) === null) {
             return legacyTextCovered
@@ -6311,7 +6379,7 @@ export const useAiStore = defineStore('ai', {
                         } as MessagePart]
                         : []),
                     ...calls.map((call, toolIndex): ToolPart => {
-                        const name = call.name ?? '未知工具'
+                        const name = call.name ?? HISTORY_UNKNOWN_TOOL_NAME
                         const state = !isNil(call.id) && call.id !== ''
                             ? item.toolCallStates?.[call.id]
                             : undefined
@@ -6420,7 +6488,16 @@ export const useAiStore = defineStore('ai', {
                     ?? legacyParts.find((part) => part.kind === 'reasoning' && !isEmpty(part.text.trim()))
                     ?? legacyParts.find((part) => part.kind === 'text')
                     ?? legacyParts.find((part) => part.kind === 'reasoning')
-                const parts = ordered ?? (fallbackPart ? [{...fallbackPart, seg: 0}] : [])
+                // 无 segments 时按保守顺序保留已构造的工具段：正文/思考在前、工具段追加；
+                // 顺序无帧序证据，不伪造 seq，由消息级 recoveryGap 披露。
+                const unorderedTools = ordered === null
+                    ? legacyParts.filter((part): part is ToolPart => part.kind === 'tool')
+                    : []
+                const fallbackParts: MessagePart[] = fallbackPart ? [{...fallbackPart, seg: 0}] : []
+                unorderedTools.forEach((part) => {
+                    fallbackParts.push({...part, seg: fallbackParts.length})
+                })
+                const parts = ordered ?? fallbackParts
                 if (parts.length === 0) {
                     // 本条的段全被隐藏（例如整条只带一张槽位放行的幻影表单卡）⇒ 不产空消息；
                     // 下标登记给 R-150 合并 pass，保证"按位游标"与 `entries` 不错位。
@@ -6452,6 +6529,7 @@ export const useAiStore = defineStore('ai', {
                         errorCard: buildErrorCard(historyErrorCode, historyErrorMessage)
                     } : {}),
                     ...(transcriptDegraded ? {transcriptDegraded: true} : {}),
+                    ...(unorderedTools.length > 0 ? {recoveryGap: true} : {}),
                     ...(item.unconfirmed === true || item.outcome === 'UNCONFIRMED' ? {unconfirmed: true} : {}),
                     // 服务端条目带 runId 时落消息，保留恢复链路的 run 归属（40 条记忆窗口通常无此键）
                     ...(runId !== null ? {runId} : {}),
@@ -6715,10 +6793,12 @@ export const useAiStore = defineStore('ai', {
         },
 
         /**
-         * G3 / 刷新回归：把镜像里**仍在途**的那一轮对账进历史。
+         * G3 / 刷新回归：把镜像里**仍在途或历史尚未追上**的那一轮对账进历史。
          *
          * <p>runId/messageId 定位唯一 UI 助手，part seq/toolCallId 对账内容。历史已有本轮助手时
-         * 只更新这一条，未匹配的镜像版本不得克隆；历史没有本轮助手时才保留最新的一份镜像 tail。
+         * 只更新这一条，未匹配的镜像版本不得克隆；历史没有本轮助手时，仅在“history 尚无任何轮次”
+         * 或“本轮的 USER 已在 history 中”时保留镜像 tail —— 否则（history 已有更新轮）保留 history，
+         * 不把旧轮复活到末尾。
          */
         mergeMirrorInFlightRound(
             historical: ChatMessage[],
@@ -6727,7 +6807,7 @@ export const useAiStore = defineStore('ai', {
             preserveStoppedRound = false,
             preserveUncertainMirror = false
         ): ChatMessage[] {
-            if ((!inFlight && !preserveStoppedRound) || mirrorMessages.length === 0) {
+            if (mirrorMessages.length === 0) {
                 return historical
             }
             const source = last(mirrorMessages)
@@ -6760,6 +6840,19 @@ export const useAiStore = defineStore('ai', {
                 ?? assistantMessageByToolCallId(roundTargets, source)
                 ?? head(roundTargets)
                 ?? null
+            // 无宿主时的旧轮门禁只用于**非在途完成轮**：在途/挂起/未定镜像仍按 BASE 语义补用户气泡与宿主，
+            // 否则 pre-transcript（当前轮 USER 未落 transcript）与“不同提问照补”会被误伤。
+            const historyHasRounds = historical.some((message) => message.role !== 'system')
+            if (!inFlight && !preserveStoppedRound && !preserveUncertainMirror
+                && target === null && historyHasRounds && historyUserIndex < 0) {
+                return historical
+            }
+            // 完成轮不再一律让 history 整条胜出：只有 history 已完整覆盖本轮才保持历史权威；
+            // 历史尚未追上（缺本轮 assistant / 内容更短 / 工具状态更旧）时继续走统一合并。
+            if (!inFlight && !preserveStoppedRound && !preserveUncertainMirror
+                && target !== null && hasHistoryCoveredMirrorRound(target, source)) {
+                return historical
+            }
             if (mirrorUser && historyUserIndex < 0 && !merged.some((message) => message.id === mirrorUser.id)) {
                 if (target) {
                     const targetIndex = merged.indexOf(target)
@@ -6796,7 +6889,18 @@ export const useAiStore = defineStore('ai', {
             copyRecoveryGapSources(source, target)
             const completedByHistory = hasHistoryCoveredMirrorRound(target, source)
             if (!completedByHistory) {
-                canMergeMirrorRoundParts(target, source, !preserveUncertainMirror)
+                const roundToolIds = new Set<string>()
+                for (const message of merged) {
+                    if (message.role !== 'assistant' || (message.runId ?? null) !== roundRunId) {
+                        continue
+                    }
+                    for (const part of message.parts) {
+                        if (part.kind === 'tool') {
+                            roundToolIds.add(part.toolCallId)
+                        }
+                    }
+                }
+                canMergeMirrorRoundParts(target, source, !preserveUncertainMirror, roundToolIds)
             }
             if (preserveStoppedRound) {
                 target.stopped = true
