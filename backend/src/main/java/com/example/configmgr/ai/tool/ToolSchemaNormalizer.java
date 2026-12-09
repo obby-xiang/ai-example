@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.tool;
 
 import com.example.configmgr.ai.config.ProtocolJson;
-
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;

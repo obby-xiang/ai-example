@@ -37573,6 +37573,27 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
         "verification-review": {"status":"checked","reason":"双审批准，单点与编译真实，中间失败披露，端到端NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:5ab3ac47613f7a9260b6ade24b10bf253b3b96d15db20c7e7cfa589b3a3b548f",
+      "status": "reviewed",
+      "reason": "主仓IDEA格式化MessageJsonCodec和ToolSchemaNormalizer：Tab转空格、catch/缩进及import空行对齐，201+/207-均为格式，无功能逻辑变化；其余8个后端生产文件无格式差异。格式化后后端test-compile和前端build通过。",
+      "reviewedAt": "2026-12-09T09:50:12+08:00",
+      "reviewer": "主控逐段核对IDEA格式化差异与最终构建",
+      "specChanges": [],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/memory/MessageJsonCodec.java","status":"checked","reason":"仅空格缩进/catch对齐，协议codec与工具校验不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tool/ToolSchemaNormalizer.java","status":"checked","reason":"仅import空行格式，schema逻辑不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"格式化未改依赖或工具调用。"},
+        "java-api-style": {"status":"checked","reason":"后端IDEA格式和空格缩进统一。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"异常和日志不变。"},
+        "toc-interaction": {"status":"not-affected","reason":"无用户交互或文案变化。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"序列化、Redis与恢复逻辑不变。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析。"},
+        "verification-review": {"status":"checked","reason":"可见格式diff核对，主线test-compile与前端build成功。"}
+      }
     }
   ]
 }
