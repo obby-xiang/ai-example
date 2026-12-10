@@ -38419,6 +38419,28 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未修改SSE分块、UTF-8或Unicode解析。"},
         "verification-review": {"status":"checked","reason":"先RED后GREEN：基线1F/8P（显式空集回填DEF_A），修复后9/9；typecheck通过；全量与E2E为NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:ac58b34a9824bc764fc5c0e25ae3104e97eae4f450a124308d5fa54b09678d49",
+      "status": "reviewed",
+      "reason": "按K3批次3(A3)修复换轮后旧前端工具段永久running：执行返回后的第一处轮次复检（isStillSameRound为假）原来直接return，现补settleAbandonedToolPart把旧段pending/running收敛为内部unknown再返回；仍不写completed台账、不回灌旧结果，后续同类出口(execution为null/回灌前/回灌后)行为不变。settleUnfinishedToolPart只改pending/running，already failed/unknown/cancelled不变；新轮与activeRunId不受影响。frontend单文件基线1F/8P转9/9，vue-tsc通过；全量与E2E为NOT_RUN。",
+      "reviewedAt": "2026-12-11T04:39:22+08:00",
+      "reviewer": "DeepSeek施工agent-404（wire自证）；K3.1 Pro agent-1648 批次3（A3）APPROVED",
+      "specChanges": [
+        {"change":"执行期间换轮时，旧轮仍占场的pending/running前端工具段收敛为内部unknown，不再永久running。","reason":"执行返回后的轮次复检只有直接return，没有中性收敛，旧卡停留running且结局未知。","impact":"仅旧段状态收敛；不回灌旧结果、不写completed台账、不动新轮与已终态failed/unknown；unknown卡面仍不显示状态标签。"}
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"仅执行返回后的换轮分支新增settleAbandonedToolPart调用与注释，其余出口、台账写点与回灌路径未改。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有settleAbandonedToolPart/settleUnfinishedToolPart与isStillSameRound轮次守卫，无新增依赖或平行状态。"},
+        "java-api-style": {"status":"checked","reason":"前端TypeScript仅新增两行调用与注释，未用IDEA格式化，无新API或新类型。"},
+        "logging-exception-safety": {"status":"checked","reason":"不新增日志分支也不吞错；结局未知仍以内部unknown可观测，不伪装成功或失败。"},
+        "toc-interaction": {"status":"checked","reason":"旧轮卡片不再永久显示执行中；unknown卡面不显示状态标签的既有规则未改，无新增提示。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"仅本地轮次判定后的段收敛，不改协议字段、Redis或并发行为，不回灌旧结果。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未修改SSE分块、UTF-8或Unicode解析。"},
+        "verification-review": {"status":"checked","reason":"先RED后GREEN：基线1F/8P（expected running to be unknown），修复后9/9；typecheck通过；全量与E2E为NOT_RUN。"}
+      }
     }
   ]
 }

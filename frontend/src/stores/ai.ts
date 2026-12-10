@@ -15903,6 +15903,9 @@ export const useAiStore = defineStore('ai', {
                 }
             }
             if (!isStillSameRound(round, this.sessionId, this.activeRunId ?? null)) {
+                // #4：执行期间已换轮 ⇒ 旧段中性收敛为 unknown（结局未知），不留永久 running；
+                // 旧轮结局一律不回灌（下面直接返回，不写 completed 台账）。
+                this.settleAbandonedToolPart(message, frame.toolCallId)
                 return false
             }
             canWriteFrontendToolJournal({
