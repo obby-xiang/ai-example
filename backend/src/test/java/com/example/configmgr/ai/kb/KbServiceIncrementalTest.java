@@ -44,7 +44,8 @@ class KbServiceIncrementalTest {
 
         assertThat(service.refreshNow()).isTrue();
         int firstBuildFetches = source.fetches.get();
-        assertThat(firstBuildFetches).isEqualTo(20);
+        assertThat(firstBuildFetches).as("本地源随 manifest 交付正文，首建不逐篇回源").isZero();
+        assertThat(service.status().docCount()).as("样例 20 篇全部建索引").isEqualTo(20);
         KbDoc before = service.document("region-tariff");
 
         assertThat(service.refreshNow()).isFalse();
@@ -66,11 +67,24 @@ class KbServiceIncrementalTest {
         KbDoc untouchedBefore = service.document("region-tariff");
 
         Path target = dir.resolve("14-currency-scope.md");
-        Files.writeString(target, Files.readString(target, StandardCharsets.UTF_8)
-                + "\n补充一句：币种编码不允许包含小写字母。\n", StandardCharsets.UTF_8);
+        String updated = Files.readString(target, StandardCharsets.UTF_8)
+                + "\n补充一句：币种编码不允许包含小写字母。\n";
+        Files.writeString(target, updated, StandardCharsets.UTF_8);
+        // 本地源要求 manifest 声明与归一化正文实算一致：内容变更时同步更新该篇 sha（维护者的正常动作）。
+        Path manifest = dir.resolve("manifest.json");
+        var mapper = KbTestSupport.mapper();
+        var parsed = mapper.readTree(Files.readString(manifest, StandardCharsets.UTF_8));
+        for (var docNode : parsed.get("docs")) {
+            if ("currency-scope".equals(docNode.get("id").asText())) {
+                ((com.fasterxml.jackson.databind.node.ObjectNode) docNode)
+                        .put("sha", KbHashing.sha256Text(updated));
+            }
+        }
+        Files.writeString(manifest, mapper.writeValueAsString(parsed), StandardCharsets.UTF_8);
 
         assertThat(service.refreshNow()).isTrue();
-        assertThat(source.fetches.get()).isEqualTo(baseFetches + 1);
+        assertThat(source.fetches.get()).as("内容随 manifest 交付，增量不逐篇回源").isEqualTo(baseFetches);
+        assertThat(service.status().docCount()).isEqualTo(20);
         assertThat(service.document("currency-scope").meta().sha())
                 .isNotEqualTo(changedBefore.meta().sha());
         assertThat(service.document("currency-scope").chunks())

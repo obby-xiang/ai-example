@@ -16,31 +16,38 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class KbToolsTest {
 
     @Test
-    void notReadyToolsFailOpenWithLoadingMessage() throws Exception {
+    void notReadyToolsFailClosedWithPublicEnglishSummary() throws Exception {
         KbTools tools = new KbTools(KbTestSupport.notReadyService());
 
-        assertThat(tools.kbSearch("费率", 5)).contains("知识库加载中");
-        assertThat(tools.kbReadDoc("region-tariff", null, null, null)).contains("知识库加载中");
-        assertThat(tools.kbLookupTerm("标准费率")).contains("知识库加载中");
+        assertThatThrownBy(() -> tools.kbSearch("费率", 5))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Knowledge base is temporarily unavailable");
+        assertThatThrownBy(() -> tools.kbReadDoc("region-tariff", null, null, null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Knowledge base is temporarily unavailable");
+        assertThatThrownBy(() -> tools.kbLookupTerm("标准费率"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Knowledge base is temporarily unavailable");
     }
 
     @Test
-    void notReadyWithoutErrorReadsAsFirstIndexInProgress() throws Exception {
-        // lastError 为空 = 首次建索引还在跑（启动异步建索引的正常窗口）
+    void notReadyPublicSummaryCarriesNoInternalFixHints() throws Exception {
+        // lastError 为空 = 首次建索引还在跑；失败与未就绪都只给公开摘要，不给内部修复指引
         KbTools tools = new KbTools(KbTestSupport.notReadyService());
 
-        String search = tools.kbSearch("费率", 5);
-        String lookup = tools.kbLookupTerm("标准费率");
-
-        assertThat(search).contains("首次建索引进行中");
-        assertThat(lookup).contains("首次建索引进行中");
-        // 这个状态下没有"原因"/"怎么修"可讲 —— 不得凭空给修复指引
-        assertThat(search).doesNotContain("app.ai.kb.dir").doesNotContain("/api/ai/kb/reload");
+        assertThatThrownBy(() -> tools.kbSearch("费率", 5))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Knowledge base is temporarily unavailable")
+                .hasMessageNotContaining("app.ai.kb.dir")
+                .hasMessageNotContaining("/api/ai/kb/reload");
+        assertThatThrownBy(() -> tools.kbLookupTerm("标准费率"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Knowledge base is temporarily unavailable");
     }
 
     @Test
-    void notReadyAfterAFailedBuildCarriesTheReasonAndTheFix() throws Exception {
-        // 坏 manifest ⇒ refreshNow 失败：ready=false 且 lastError 非空（"首次建索引"的误导面）
+    void failedBuildKeepsReasonServerSideButToolsReturnOnlyPublicSummary() throws Exception {
+        // 坏 manifest ⇒ refreshNow 失败：ready=false 且 lastError 非空（原因只留服务端）
         Path dir = KbTestSupport.tempDir("kb-broken-");
         KbTestSupport.write(dir, "manifest.json", "{bad");
         KbService service = new KbService(KbTestSupport.props(dir, KbTestSupport.tempDir("kb-broken-idx-")),
@@ -50,18 +57,17 @@ class KbToolsTest {
         assertThat(service.status().lastError()).isNotBlank();
 
         KbTools tools = new KbTools(service);
-        String search = tools.kbSearch("费率", 5);
-        String read = tools.kbReadDoc("region-tariff", null, null, null);
-        String lookup = tools.kbLookupTerm("标准费率");
-
-        for (String output : List.of(search, read, lookup)) {
-            assertThat(output).contains("知识库索引未建成");
-            assertThat(output).contains(service.status().lastError());
-            assertThat(output).contains("app.ai.kb.dir");
-            assertThat(output).contains("POST /api/ai/kb/reload");
-            // 双语：英文提问的模型/用户同样要能读懂"到底哪一步坏了"
-            assertThat(output).contains("Knowledge base index is unavailable");
-            assertThat(output).doesNotContain("首次建索引进行中");
+        for (Runnable call : List.<Runnable>of(
+                () -> tools.kbSearch("费率", 5),
+                () -> tools.kbReadDoc("region-tariff", null, null, null),
+                () -> tools.kbLookupTerm("标准费率"))) {
+            assertThatThrownBy(call::run)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("Knowledge base is temporarily unavailable")
+                    .hasMessageNotContaining(service.status().lastError())
+                    .hasMessageNotContaining("app.ai.kb.dir")
+                    .hasMessageNotContaining("/api/ai/kb/reload")
+                    .hasMessageNotContaining("首次建索引进行中");
         }
     }
 
@@ -71,7 +77,9 @@ class KbToolsTest {
 
         assertThatThrownBy(() -> tools.kbSearch("  ", 5))
                 .isInstanceOf(ConflictException.class)
-                .hasMessageContaining("检索词");
+                .hasMessageContaining("Search query is required")
+                .extracting(ex -> ((ConflictException) ex).getCode())
+                .isEqualTo(com.example.configmgr.ai.tool.ToolOutcome.CODE_ILLEGAL_ARGUMENT);
     }
 
     @Test

@@ -26,23 +26,40 @@ class KbLocalSourceTest {
         for (KbDocMeta doc : manifest.docs()) {
             Path file = dir.resolve(doc.effectiveFile());
             assertThat(Files.isRegularFile(file)).as(doc.id()).isTrue();
-            String actual = KbHashing.sha256Hex(Files.readAllBytes(file));
+            String actual = KbHashing.sha256Text(Files.readString(file, StandardCharsets.UTF_8));
             assertThat(doc.sha()).as("manifest sha 必须与文件一致：" + doc.id()).isEqualTo(actual);
         }
     }
 
+    /**
+     * PM-9：manifest 的 sha 口径是生产归一化（去 BOM、CRLF/CR → LF），LF/CRLF 语义相同；
+     * 内容变化必须改变 sha，否则增量判据会漏重建。
+     */
     @Test
-    void declaredShaMismatchIsOverriddenByActualContent() throws Exception {
+    void shaIsLineEndingInsensitiveButContentSensitive() {
+        String lf = "# A\n正文\n";
+
+        assertThat(KbHashing.sha256Text(lf))
+                .as("LF 与 CRLF 归一后同 sha").isEqualTo(KbHashing.sha256Text(lf.replace("\n", "\r\n")));
+        assertThat(KbHashing.sha256Text("\uFEFF" + lf))
+                .as("首个 BOM 不计入 sha").isEqualTo(KbHashing.sha256Text(lf));
+        assertThat(KbHashing.sha256Text(lf))
+                .as("内容变化必须改变 sha").isNotEqualTo(KbHashing.sha256Text("# A\n正文改\n"));
+    }
+
+    @Test
+    void declaredShaMismatchIsRejectedByNormalizedActualContent() throws Exception {
         Path root = KbTestSupport.tempDir("kb-sha-");
         KbTestSupport.write(root, "a.md", "# A\n正文\n");
         KbTestSupport.write(root, "manifest.json", """
                 {"version":"v1","docs":[{"id":"a","title":"A","sha":"deadbeef","updated_at":"2026-01-01","file":"a.md"}]}
                 """);
 
-        KbSource.ManifestFetch fetch = new LocalDirKbSource(root).fetchManifest(null);
-
-        String actual = KbHashing.sha256Hex(new String(Files.readAllBytes(root.resolve("a.md")), StandardCharsets.UTF_8));
-        assertThat(fetch.manifest().docs().get(0).sha()).isEqualTo(actual).isNotEqualTo("deadbeef");
+        // 现行契约：声明 sha 必须与"归一化后的正文实算"一致，否则整轮 fail-fast（不再静默覆写声明）。
+        assertThatThrownBy(() -> new LocalDirKbSource(root).fetchManifest(null))
+                .isInstanceOf(KbSourceException.class)
+                .hasMessageContaining("does not match manifest")
+                .hasMessageContaining("a");
     }
 
     @Test
@@ -71,7 +88,7 @@ class KbLocalSourceTest {
                 """);
         assertThatThrownBy(() -> new LocalDirKbSource(root).fetchManifest(null))
                 .isInstanceOf(KbSourceException.class)
-                .hasMessageContaining("越界");
+                .hasMessageContaining("escapes the knowledge directory");
     }
 
     @Test
@@ -82,6 +99,6 @@ class KbLocalSourceTest {
                 """);
         assertThatThrownBy(() -> new LocalDirKbSource(root).fetchManifest(null))
                 .isInstanceOf(KbSourceException.class)
-                .hasMessageContaining("不存在");
+                .hasMessageContaining("does not exist");
     }
 }

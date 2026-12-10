@@ -591,7 +591,7 @@ class ContextSummaryClientTest {
 		try {
 			assertThatThrownBy(() -> client.summarize("系统", "用户", null))
 				.isInstanceOf(IllegalStateException.class)
-				.hasMessageContaining("本轮");
+				.hasMessageContaining("turn provider runtime unavailable");
 		}
 		finally {
 			client.close();
@@ -620,7 +620,7 @@ class ContextSummaryClientTest {
 		try {
 			assertThatThrownBy(() -> client.summarize("系统", "用户", TestProviderRuntime.runtime()))
 				.isInstanceOf(IllegalStateException.class)
-				.hasMessageContaining("定界");
+				.hasMessageContaining("must be closed exactly once");
 		}
 		finally {
 			client.close();
@@ -636,7 +636,7 @@ class ContextSummaryClientTest {
 			assertThatThrownBy(() -> client.summarize("系统", "用户",
 					TestProviderRuntime.runtime("turn-model", model)))
 				.isInstanceOf(IllegalStateException.class)
-				.hasMessageContaining("截断");
+				.hasMessageContaining("summary truncated");
 		}
 		finally {
 			client.close();
@@ -652,7 +652,7 @@ class ContextSummaryClientTest {
 			assertThatThrownBy(() -> client.summarize("系统", "用户",
 					TestProviderRuntime.runtime("turn-model", model)))
 				.isInstanceOf(IllegalStateException.class)
-				.hasMessageContaining("空");
+				.hasMessageContaining("blank text");
 		}
 		finally {
 			client.close();

@@ -23,14 +23,6 @@ class KbCitationIdConformanceTest {
     private static final Pattern READABLE_SLUG = Pattern.compile("^[a-z][a-z0-9]*(-[a-z0-9]+)*$");
 
     /**
-     * 真实示例形态：{@code [<slug> §<章节路径>]}。
-     *
-     * <p>占位形态 {@code [doc_id §章节]} 因下划线不匹配 slug 而被排除 —— 本模式取到的就是
-     * "必须可被工具返回"的那一条。
-     */
-    private static final Pattern CITATION_EXAMPLE = Pattern.compile("\\[([a-z][a-z0-9-]*) §([^\\]]+)]");
-
-    /**
      * 判据①：目录里每一篇的 {@code id} 都是可读 slug（不含哈希形态、不含下划线/大写、不为纯数字）。
      */
     @Test
@@ -70,73 +62,59 @@ class KbCitationIdConformanceTest {
     }
 
     /**
-     * 判据③（A3-Y2）：提示词里的引用**示例**必须是"真实 doc_id + 真实章节路径 + 中文原标题"。
+     * 判据③：目录移出提示词后，提示词只保留通用引用格式，不再携带任何真实文档示例。
      *
-     * <p>修复前的示例是 {@code [region-tariff §区域费率管理口径 > 计算规则 · 区域费率管理口径]}：
-     * {@code region-tariff} 没有"计算规则"章（它在另一篇 {@code region-tariff-long} 里），
-     * 末尾还拼了一段多余标题。KB 规则 4 要求"只引用工具实际返回过的内容"，示例却示范了一个
-     * 工具永远返回不出来的形状 —— 模型逐字模仿示例，就会产出不存在的章节路径。
+     * <p>行为不丢：格式仍是 {@code [doc_id §章节]}，且规则要求只引用工具实际返回的命中内容，
+     * 未命中不得编造。真实示例不再进提示词，避免把某一篇的章节路径固化成模型模仿对象。
      */
     @Test
-    void promptCitationExampleUsesARealDocId() throws Exception {
+    void promptKeepsGenericCitationFormatWithoutRealExample() throws Exception {
         KbService service = KbTestSupport.samplesService();
         String prompt = new KbPromptSection(service).render();
 
-        List<String> catalogIds = service.catalog().stream().map(KbDocMeta::id).toList();
-        Citation example = citationExample(prompt);
-
-        assertThat(catalogIds).as("示例 doc_id 必须是真实文档：%s", example.docId()).contains(example.docId());
-        assertThat(example.section()).as("示例必须给完整章节路径（文档标题 > 二级 > …），不是裸小节名")
-                .contains(" > ");
+        assertThat(prompt).as("通用引用格式仍保留")
+                .contains("[doc_id §章节]");
+        assertThat(prompt).as("只引用工具实际返回的命中内容")
+                .contains("只引用工具实际返回的命中内容")
+                .contains("禁止编造");
+        assertThat(prompt).as("提示词不再携带真实目录/示例")
+                .doesNotContain("region-tariff")
+                .doesNotContain("区域费率管理口径（样例）");
     }
 
     /**
-     * 判据④（A3-Y2 的"完整路径可检索"）：示例的 doc_id + 章节路径必须能被
-     * {@code kb_read_doc} 按原样解析（OK，且命中的就是这条路径）。
+     * 判据④：工具真实返回的 doc_id/章节必须仍能生成可解析引用（doc_id 可回查、章节可逐字读回）。
      */
     @Test
-    void promptCitationExampleSectionResolvesThroughKbReadDoc() throws Exception {
+    void toolReturnedHitResolvesToAParseableCitation() throws Exception {
         KbService service = KbTestSupport.samplesService();
-        Citation example = citationExample(new KbPromptSection(service).render());
+        KbSearchResult result = service.search("区域费率", 5);
 
-        KbReadResult read = service.readDoc(example.docId(), example.section(), null, 2000);
+        assertThat(result.hits()).as("样例语料里必须有命中").isNotEmpty();
+        KbSearchHit hit = result.hits().stream()
+                .filter(candidate -> candidate.section().contains(" > "))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("样例检索应包含可回查的章节路径命中"));
+        KbReadResult read = service.readDoc(hit.docId(), hit.section(), null, 2000);
 
-        assertThat(read.state()).as("示例章节必须可读：%s", example.section()).isEqualTo(KbReadResult.State.OK);
-        assertThat(read.section()).as("解析到的章节路径必须与示例逐字相同（否则模型照抄的是近似路径）")
-                .isEqualTo(example.section());
-        assertThat(read.text()).as("读到的是该章正文（不是空页）").contains("区域费率");
+        assertThat(read.state()).as("命中的 doc_id/章节必须可读：%s §%s", hit.docId(), hit.section())
+                .isEqualTo(KbReadResult.State.OK);
+        assertThat(read.section()).as("解析到的章节路径必须与工具返回逐字相同")
+                .isEqualTo(hit.section());
+        assertThat(read.text()).isNotBlank();
     }
 
     /**
-     * 判据⑤（A3-Y2）：示例章节必须出现在同一篇文档的首屏目录里 —— 那是模型学习"章节路径长什么样"
-     * 的唯一来源；示例与目录不一致，模型就会把两篇文档的字段拼着抄。
+     * 判据⑤：未知 doc_id 与跨文档拼接的章节不得“近似通过” —— 引用只能来自真实命中。
      */
     @Test
-    void promptCitationExampleSectionAppearsInTheDocumentToc() throws Exception {
+    void unknownDocIdAndCrossDocumentSectionDoNotResolve() throws Exception {
         KbService service = KbTestSupport.samplesService();
-        Citation example = citationExample(new KbPromptSection(service).render());
 
-        KbReadResult firstScreen = service.readDoc(example.docId(), null, null, 2000);
-
-        assertThat(firstScreen.state()).isEqualTo(KbReadResult.State.OK);
-        assertThat(firstScreen.toc()).as("首屏目录里必须有示例里的完整章节路径：%s", example.section())
-                .anyMatch(line -> line.contains("[§" + example.section() + "]"));
-    }
-
-    /**
-     * 判据⑥（A3-Y2）：示例后附的中文原标题必须是目录里的真实标题（不得自造或漏掉后缀）。
-     */
-    @Test
-    void promptCitationExampleCarriesTheRealChineseTitle() throws Exception {
-        KbService service = KbTestSupport.samplesService();
-        String prompt = new KbPromptSection(service).render();
-        Citation example = citationExample(prompt);
-
-        String title = service.catalog().stream().filter(meta -> meta.id().equals(example.docId()))
-                .findFirst().orElseThrow().title();
-
-        assertThat(prompt).as("示例必须紧随真实中文标题：%s", title).contains("（" + title + "）");
-        assertThat(example.section()).as("章节路径以文档标题开头（与切块口径一致）").startsWith(title + " > ");
+        assertThat(service.readDoc("no-such-doc", null, null, 2000).state())
+                .as("未知 doc_id").isEqualTo(KbReadResult.State.DOC_NOT_FOUND);
+        assertThat(service.readDoc("region-tariff", "区域费率管理口径（样例） > 计算规则", null, 2000).state())
+                .as("跨文档拼接的章节路径不得命中").isEqualTo(KbReadResult.State.SECTION_NOT_FOUND);
     }
 
     /**
@@ -152,7 +130,7 @@ class KbCitationIdConformanceTest {
     }
 
     /**
-     * 判据⑧（A3-Y1，用户裁决 4B）：KB 规则 8 不再另立一套语言政策 ——
+     * 判据⑥（A3-Y1，用户裁决 4B）：KB 规则不再另立一套语言政策 ——
      * 不再出现与主提示相反的"回答按用户所用语言生成"，改为统一指向系统提示的语言要求。
      */
     @Test
@@ -162,22 +140,11 @@ class KbCitationIdConformanceTest {
         assertThat(prompt).as("反口径必须消失（它与主提示规则 1 直接相反）")
                 .doesNotContain("回答按用户所用语言生成");
         assertThat(prompt).as("语言政策只声明一处：KB 规则指向系统提示的本轮语言段")
-                .contains("回答语言遵循系统提示")
-                .contains("回答语言（本轮）")
-                .contains("此处不另行规定");
-        assertThat(prompt).as("规则 8 的保留部分：英文检索桥接 + 引用锚定中文标题")
-                .contains("aliases_en")
-                .contains("引用仍锚定中文 doc_id §章节")
-                .contains("附中文原标题");
-    }
-
-    /** 从渲染后的提示词里取第一条真实示例（占位形态 {@code [doc_id §章节]} 的下划线不匹配 slug）。 */
-    private static Citation citationExample(String prompt) {
-        java.util.regex.Matcher matcher = CITATION_EXAMPLE.matcher(prompt);
-        assertThat(matcher.find()).as("提示词必须含 [doc_id §章节] 形态的示例").isTrue();
-        return new Citation(matcher.group(1), matcher.group(2).strip());
-    }
-
-    private record Citation(String docId, String section) {
+                .contains("回答语言遵循「回答语言（本轮）」段")
+                .contains("统一优先级");
+        assertThat(prompt).as("英文检索桥接 + 引用锚定原始标题")
+                .contains("英文提问先用英文术语检索")
+                .contains("引用仍锚定原始 doc_id §章节")
+                .contains("附原始标题");
     }
 }
