@@ -12,11 +12,13 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.tenant.TenantContextExtension;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 
@@ -51,6 +53,7 @@ import static org.mockito.Mockito.when;
  * {@link #persistentUnknownAcrossOverlappingChainsStaysBounded()} 与
  * {@link #exhaustedCycleIsRearmedOnlyByAnExternalTrigger()} 钉这两点。
  */
+@ExtendWith(TenantContextExtension.class)
 class ResumeDispatchRetryTest {
 
 	private static final String RUN_ID = "run-dispatch-retry";
@@ -95,6 +98,11 @@ class ResumeDispatchRetryTest {
 		};
 		this.gate = gateWith(immediate);
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		// 续跑派发按本轮记录身份建立作用域（ConfirmGate.dispatchResume → RunIdentityScope.open）：
+		// 记录里没有身份时作用域是"显式无身份"，hasActiveLatch/LocalRunKey 会 fail-closed。
+		// 与 TenantContextExtension 的测试身份一致，且不依赖线程上残留的身份。
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		snapshot.setContext(AiContext.empty().toMap());
 		this.store.save(snapshot);
@@ -434,7 +442,7 @@ class ResumeDispatchRetryTest {
 			assertThat(this.resumeCalls.get()).as("%d 次首发 + 上述有界重试", triggers)
 				.isEqualTo(triggers + expectedRetries);
 			long exhaustedLogs = logs.list.stream()
-				.filter(event -> event.getFormattedMessage().contains("次有界重试后仍未成功"))
+				.filter(event -> event.getFormattedMessage().contains("bounded retries in this trigger cycle"))
 				.count();
 			assertThat(exhaustedLogs).as("耗尽 ERROR 恰一条（它之后确实没有再排期，日志不再说谎）").isEqualTo(1);
 		}
