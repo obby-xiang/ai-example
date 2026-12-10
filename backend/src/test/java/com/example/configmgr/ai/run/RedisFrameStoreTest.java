@@ -343,7 +343,9 @@ class RedisFrameStoreTest {
 		for (int i = 0; i < 12; i++) {
 			nextAndAppend(store, "delta");
 		}
-		assertThat(redis.stream(store.streamKey(RUN_ID))).as("快照未覆盖的 delta 尾部不得裁剪").hasSize(12);
+		assertThat(redis.stream(store.streamKey(RUN_ID)))
+			.as("无检查点请求时 store 不裁剪 delta 尾部（阈值检查点由 emitter 触发，见 SseChatEmitterDeltaCheckpointTest）")
+			.hasSize(12);
 
 		long boundarySeq = store.appendAndAllocateSeq(RUN_ID, frame("message_end", 0L), payloadFactory(),
 				candidate(1L), -1L).seq();
@@ -373,7 +375,8 @@ class RedisFrameStoreTest {
 			nextAndAppend(store, "delta");
 		}
 
-		assertThat(redis.stream(store.streamKey(RUN_ID))).as("delta 不裁剪：15 条全部保留").hasSize(15);
+		assertThat(redis.stream(store.streamKey(RUN_ID))).as("无检查点请求：15 条全部保留（裁剪只随检查点接受发生）")
+			.hasSize(15);
 		assertThat(seqs(store.readFrom(RUN_ID, 0L, 0))).as("全量回放取最新窗口，含末帧")
 				.containsExactly(8L, 9L, 10L, 11L, 12L, 13L, 14L, 15L);
 		assertThat(seqs(store.readFrom(RUN_ID, 9L, 0))).as("落后但仍在窗口内的读者只补差量")
@@ -399,6 +402,81 @@ class RedisFrameStoreTest {
 	}
 
 	// ── M-4：降级路径（取号/落档失败不中断出帧） ────────────────────────────
+
+	/**
+	 * 防御分支 {@code SEQUENCE_UNCONFIRMED}（INCR 后探测失败）：<b>瞬时一次</b>的拒绝必须
+	 * ① 给刚 INCR 出来的计数器补 TTL；② 绝不移交"无法证明唯一"的 1；③ 下一拍（forceRepair）
+	 * 探测恢复后正常落档。
+	 *
+	 * <p>只锁 Java 处理与 TTL；该分支在生产基本不可达（同一脚本内表尾读成功、探测失败），
+	 * 本用例不声称证明生产网络路径可达。
+	 */
+	@Test
+	void sequenceUnconfirmedRefusesTheUnprovenFirstSeqThenRepairs() {
+		FakeFrameRedis redis = new FakeFrameRedis();
+		RedisFrameStore store = store(redis);
+		long a4Before = RedisDegradation.count(RedisDegradation.A4_FRAME_TAIL_READ);
+		redis.degradeProbeTimes = 1;
+
+		FrameStore.AppendResult result = store.appendAndAllocateSeq(RUN_ID, frame("delta", 0L),
+				payloadFactory(), 0L);
+
+		assertThat(result.seq()).as("拒绝交出无法证明的 1；重试后拿到 2").isEqualTo(2L);
+		assertThat(redis.atomicAppendCalls).as("第一次被拒 + forceRepair 重试一次").isEqualTo(2);
+		assertThat(redis.streamIds(store.streamKey(RUN_ID))).as("流里没有 1 号（拒绝的号不得落档）")
+			.containsExactly("2-0");
+		assertThat(redis.expiry(store.seqKey(RUN_ID))).as("拒绝前必须给刚 INCR 出来的键补 TTL").isNotNull();
+		assertThat(RedisDegradation.count(RedisDegradation.A4_FRAME_TAIL_READ)).isGreaterThan(a4Before);
+	}
+
+	/**
+	 * 防御分支 {@code SEQUENCE_UNCONFIRMED}：<b>持续</b>探测失败 ⇒ 仍然绝不移交 1，
+	 * 计数器与被拒的那一拍都留 TTL；第二拍在 degraded 标记下落档到 2（生产语义：抬号锚点
+	 * 来自表尾读，只有"刚重建且无锚点"的 1 会被拒绝，见 {@code APPEND_BODY}）。
+	 */
+	@Test
+	void sequenceUnconfirmedPersistentFailureNeverHandsOutTheUnprovenFirstSeq(CapturedOutput output) {
+		FakeFrameRedis redis = new FakeFrameRedis();
+		RedisFrameStore store = store(redis);
+		long a4Before = RedisDegradation.count(RedisDegradation.A4_FRAME_TAIL_READ);
+		redis.degradeProbeTimes = 99;
+
+		FrameStore.AppendResult result = store.appendAndAllocateSeq(RUN_ID, frame("delta", 0L),
+				payloadFactory(), 0L);
+
+		assertThat(result.seq()).as("持续降级下也不会把 1 交出去").isEqualTo(2L);
+		assertThat(redis.streamIds(store.streamKey(RUN_ID))).containsExactly("2-0");
+		assertThat(RedisDegradation.count(RedisDegradation.A4_FRAME_TAIL_READ))
+			.as("两次尝试都记录了末号探测降级").isGreaterThanOrEqualTo(a4Before + 2);
+		assertThat(redis.expiry(store.seqKey(RUN_ID))).as("拒绝路径不得留下无 TTL 的计数器").isNotNull();
+		assertThat(output.getAll()).contains("archive degraded").contains(RUN_ID);
+	}
+
+	/**
+	 * 可选检查点被"确定未归档"拒绝（{@code SNAPSHOT_STALE}，XADD 之前返回）⇒ 结局是
+	 * {@code SNAPSHOT_REJECTED}，<b>不</b>记 A7、<b>不</b>声称未交付（调用方可以普通落档回退）；
+	 * 流与低水位原样。
+	 */
+	@Test
+	void provablyUnarchivedSnapshotCandidateIsNotCountedAsAppendFailure(CapturedOutput output) {
+		FakeFrameRedis redis = new FakeFrameRedis();
+		RedisFrameStore store = store(redis);
+		redis.rawValues.put(RunStore.runScopedKey(RunStore.UI_SNAPSHOT_PREFIX, RUN_ID),
+				"{\"coveredSeq\":\"1\",\"snapshotVersion\":\"5\"}");
+		redis.counters.put(RunStore.runScopedKey(RunStore.UI_SNAPSHOT_VERSION_PREFIX, RUN_ID), 5L);
+		long a7Before = RedisDegradation.count(RedisDegradation.A7_FRAME_APPEND);
+
+		FrameStore.AppendResult rejected = store.appendAndAllocateSeq(RUN_ID, frame("delta", 0L),
+				payloadFactory(), candidate(1L), -1L);
+
+		assertThat(rejected.outcome()).isEqualTo(FrameStore.AppendOutcome.SNAPSHOT_REJECTED);
+		assertThat(rejected.seq()).isZero();
+		assertThat(rejected.snapshotFailed()).isTrue();
+		assertThat(redis.stream(store.streamKey(RUN_ID))).as("确定未归档：流里没有这条").isEmpty();
+		assertThat(RedisDegradation.count(RedisDegradation.A7_FRAME_APPEND))
+			.as("可回退的拒绝不得记落档失败").isEqualTo(a7Before);
+		assertThat(output.getAll()).doesNotContain("ui snapshot materialization failed");
+	}
 
 	/** {@code INCR} 失败 ⇒ 进程内单调计数兜底，不抛异常；恢复后不得回退到降级号之下。 */
 	@Test

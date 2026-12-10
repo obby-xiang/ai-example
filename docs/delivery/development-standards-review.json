@@ -38183,6 +38183,34 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"仅调整已解析工具帧的恢复编排，不修改SSE分块、UTF-8或Unicode解析。"},
         "verification-review": {"status":"checked","reason":"多轮直接RED/GREEN覆盖单飞、失败、终态/reset、新epoch和帧先到，目标27/27及typecheck0，独立DeepSeek和K3批准；真实B1+B2 E2E合入后必做。"}
       }
+    },
+    {
+      "fingerprint": "sha256:682a0b454ddd62a137c8ecb0a61ab71f1757e0cb3359636635de98f07de3d336",
+      "status": "reviewed",
+      "reason": "实施帧流容量P0+P1：Lua返回真实trimmed/lenBeforeTrim/lowWater，区分窗口收窄与真实XTRIM计数和日志；emitter复用有效回放窗口作为delta检查点阈值，快照接受后沿用既有XTRIM，只有确定未归档或补偿完整才普通append回退，未知/回滚失败不盲重试。可回退拒绝不再误记A7或未交付，边界帧失败仍真实记录。真实隔离Lua3/3、E1-E6变异、常态测试与编译通过，独立DeepSeek最终PASS，K3终审APPROVED；Redis5.0和真实分片/持续stale压测后续验证。",
+      "reviewedAt": "2026-12-10T23:11:07+08:00",
+      "reviewer": "DeepSeek施工agent-301；独立DeepSeek agent-384与agent-368最终PASS；K3.1 Pro agent-1648终审APPROVED",
+      "specChanges": [
+        {"change":"APPEND成功回包增加真实trimmed、裁剪前长度和低水位。","reason":"原观测在窗口收窄但未XTRIM时误报不可回放。","impact":"窗口收窄每run一次计数，真实裁剪按次计数并限频日志，未裁不再误报；XADD/XTRIM/TTL/decided不变。"},
+        {"change":"累积delta达到有效回放窗口后在第N+1帧请求普通快照检查点。","reason":"两个物化边界之间的delta突发没有配置上界。","impact":"复用同一effective window，接受后归零并沿用Lua裁剪，hydrate按backlog初始化，无新配置键。"},
+        {"change":"仅确定未归档/补偿完整的可选检查点失败可普通append回退。","reason":"避免检查点失败丢正文，同时禁止未知结果盲重试。","impact":"回退正文完整且不重复交付；未知/回滚失败不重试，可回退拒绝不误记A7，边界帧失败仍WARN。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/observe/RedisDegradation.java","status":"checked","reason":"新增c1.streamTrimmed并纳入KNOWN，窗口收窄与真实裁剪语义和注释同步。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/FrameStore.java","status":"checked","reason":"内部SPI增加effectiveReplayWindow和SNAPSHOT_REJECTED，供emitter安全检查点与回退，无外部API变化。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java","status":"checked","reason":"真实trim回包、有效窗口、回退映射和观测拆分经双审；原子归档与TTL不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java","status":"checked","reason":"delta检查点、backlog计数、安全回退和A7/日志归属经E1-E6及直接测试验证。"},
+        {"path":"backend/src/main/resources/application.yml","status":"checked","reason":"仅更新容量与计数注释，明确26h为空闲回收，配置值零变化。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有UiRunProjector、Append Lua、有效窗口与RedisDegradation，无新依赖、配置键或第三套指标。"},
+        "java-api-style": {"status":"checked","reason":"4个后端Java生产文件IDEA Reformat，最终test-compile BUILD SUCCESS；Javadoc同步刷新。"},
+        "logging-exception-safety": {"status":"checked","reason":"未裁不误报、真裁精确计数；回退不误记未交付，未知/回滚失败仍A7+WARN且不盲重试。"},
+        "toc-interaction": {"status":"checked","reason":"后台容量治理不增加用户提示，正文不丢不重复，失败语义保持真实。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"真实trimmed与低水位来自同一Lua条件，检查点接受后XTRIM，未覆盖尾部仍禁止直接裁剪；内部SPI无外部协议变化。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"仅调整归档容量和检查点时机，不修改SSE分块、UTF-8或Unicode解析。"},
+        "verification-review": {"status":"checked","reason":"真实隔离Memurai3/3 Skipped0、E1-E6变异及常态12/8/24/16等测试通过，独立DeepSeek和K3批准；默认CI真IT、Redis5.0、压测和Cluster NOT_RUN。"}
+      }
     }
   ]
 }

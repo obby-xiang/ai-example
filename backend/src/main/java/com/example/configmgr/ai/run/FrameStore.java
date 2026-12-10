@@ -94,7 +94,13 @@ public interface FrameStore {
         TERMINAL_IDEMPOTENT,
         TERMINAL_CONFLICT,
         TERMINAL_AFTER,
-        SKIPPED
+        SKIPPED,
+        /**
+         * <b>可选快照候选被明确拒绝/已回滚，且该帧确定未归档</b>（候选 stale、快照键类型非法、
+         * 快照写入失败但 XADD 已被补偿删除）。调用方对<b>可选检查点</b>（delta）可以安全地用
+         * 同一条出帧链重试普通落档；未知回包、回滚失败等无法证明未归档的形态<b>不得</b>映射到这里。
+         */
+        SNAPSHOT_REJECTED
     }
 
     /**
@@ -173,6 +179,18 @@ public interface FrameStore {
      */
     default boolean supportsUiSnapshotMaterialization() {
         return false;
+    }
+
+    /**
+     * 本轮当前的<b>有效回放窗口</b>（条）：生产实现返回与本轮落档同一个值
+     * （条数窗口经字节预算收窄后的等效窗口）。调用方据此把"自上次成功检查点以来累积的 delta 条目"
+     * 限制在同一量级，避免只有边界帧才裁剪导致尾部无界。
+     *
+     * <p>{@code <= 0} = 无法提供（测试替身/只归档帧的适配器）⇒ 调用方<b>不启用</b> delta 检查点，
+     * 行为与引入该能力前一致。
+     */
+    default int effectiveReplayWindow(String runId) {
+        return 0;
     }
 
     /**

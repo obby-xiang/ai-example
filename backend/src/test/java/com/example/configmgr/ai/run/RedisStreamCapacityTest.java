@@ -130,11 +130,12 @@ class RedisStreamCapacityTest {
 		assertThat(expectedWindow).as("前置：字节预算确实比条数窗口更紧").isLessThan(2000);
 
 		long before = RedisDegradation.count(RedisDegradation.C1_STREAM_BYTE_CAP);
+		long trimmedBefore = RedisDegradation.count(RedisDegradation.C1_STREAM_TRIMMED);
 		for (int i = 1; i <= 1500; i++) {
 			nextAndAppend(store, text);
 		}
 		assertThat(this.fake.stream(store.streamKey(RUN_ID)))
-			.as("快照物化前 delta 不裁剪（它是唯一可恢复的尾部，裁掉就永久缺帧）").hasSize(1500);
+			.as("无检查点请求时 store 不裁剪 delta 尾部（阈值检查点由 emitter 触发，接受后才 XTRIM）").hasSize(1500);
 
 		// 边界帧带快照候选：帧归档、快照与版本同拍推进后才允许精确裁剪。
 		FrameStore.AppendResult boundary = store.appendAndAllocateSeq(RUN_ID,
@@ -148,9 +149,47 @@ class RedisStreamCapacityTest {
 		assertThat(replayed).as("回放拿到的是最新窗口，末帧不丢").hasSize(expectedWindow);
 		assertThat(seqs(replayed).getLast()).isEqualTo(1501L);
 		assertThat(RedisDegradation.count(RedisDegradation.C1_STREAM_BYTE_CAP))
-			.as("每次落档只要被字节预算约束就必须计数").isEqualTo(before + 1501);
-		assertThat(occurrences(output.getAll(), "trimmed by byte budget"))
-			.as("日志每轮只吼一次（计数负责量级，日志只负责'有这回事'）").isEqualTo(1);
+			.as("窗口被收窄是轮级事实：每 run 只记一次（不按帧数放大）").isEqualTo(before + 1);
+		assertThat(RedisDegradation.count(RedisDegradation.C1_STREAM_TRIMMED))
+			.as("边界快照被接受后真的裁了一次").isEqualTo(trimmedBefore + 1);
+		assertThat(occurrences(output.getAll(), "replay window narrowed"))
+			.as("收窄日志每轮只吼一次").isEqualTo(1);
+		assertThat(output.getAll()).as("真实裁剪必须带条数/窗口/低水位证据")
+			.contains("event log trimmed runId=" + RUN_ID)
+			.contains("trimmedEntries=")
+			.contains("window=")
+			.contains("lowWater=")
+			.contains("earlier frames no longer replayable");
+	}
+
+	/**
+	 * <b>未裁剪不得误报</b>：字节预算把窗口收窄，但 delta 尾部既没到窗口也没有快照检查点
+	 * ⇒ 本次落档<b>没有</b> XTRIM，不得计 `streamTrimmed`，也不得声称"earlier frames no longer
+	 * replayable"；收窄本身每 run 只记一次。
+	 */
+	@Test
+	void narrowedWindowWithoutTrimNeverReportsTrimOrUnreplayable(CapturedOutput output) {
+		String text = "n".repeat(400);
+		long payload = payloadBytes(1500L, text);
+		this.properties.getStream().setByteBudget(1000L * (payload + OVERHEAD));
+		RedisFrameStore store = store(2000);
+
+		long narrowedBefore = RedisDegradation.count(RedisDegradation.C1_STREAM_BYTE_CAP);
+		long trimmedBefore = RedisDegradation.count(RedisDegradation.C1_STREAM_TRIMMED);
+		for (int i = 1; i <= 200; i++) {
+			nextAndAppend(store, text);
+		}
+
+		assertThat(this.fake.stream(store.streamKey(RUN_ID))).as("未到窗口：一条都不裁").hasSize(200);
+		assertThat(RedisDegradation.count(RedisDegradation.C1_STREAM_TRIMMED))
+			.as("没有 XTRIM 就不得计真实裁剪").isEqualTo(trimmedBefore);
+		assertThat(RedisDegradation.count(RedisDegradation.C1_STREAM_BYTE_CAP))
+			.as("窗口被收窄只记一次（每 run 一次，不按帧数放大）").isEqualTo(narrowedBefore + 1);
+		assertThat(output.getAll()).contains("replay window narrowed");
+		assertThat(output.getAll()).as("未裁剪不得声称已有区间不可回放")
+			.doesNotContain("earlier frames no longer replayable");
+		assertThat(output.getAll()).as("未裁剪不得出现 'trimmed by byte budget' 诱导文案")
+			.doesNotContain("trimmed by byte budget");
 	}
 
 	/**
@@ -224,7 +263,7 @@ class RedisStreamCapacityTest {
 			nextAndAppend(store, text);
 		}
 
-		assertThat(redis.stream(store.streamKey(RUN_ID))).as("delta 不被近似 MAXLEN 裁掉（未覆盖尾部必须保留）")
+		assertThat(redis.stream(store.streamKey(RUN_ID))).as("无检查点请求时 store 不裁剪 delta 尾部（未被近似 MAXLEN 裁掉）")
 			.hasSize(1500);
 		List<Long> replayed = seqs(store.readFrom(RUN_ID, 0L, 0));
 		assertThat(replayed).as("读侧夹到同一个窗口，且 5.0 闭区间可读（排他下限会被替身拒绝）")

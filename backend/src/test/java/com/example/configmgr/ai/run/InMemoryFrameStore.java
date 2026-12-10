@@ -98,6 +98,20 @@ final class InMemoryFrameStore implements FrameStore {
 	/** 候选快照是否被“脚本接受”（I3：false 时 emitter 不得采纳候选）。 */
 	private volatile boolean acceptSnapshots = true;
 
+	/** 测试用有效窗口（0 = 不启用 delta 检查点，与默认实现一致）。 */
+	volatile int effectiveReplayWindowOverride;
+
+	/** 收到快照候选的次数（delta 检查点用例据它断言"阈值处才物化"）。 */
+	volatile int snapshotCandidateCalls;
+
+	/**
+	 * 可注入的有效回放窗口：P1 的 delta 检查点阈值来源（生产 = 字节预算收窄后的窗口）。
+	 */
+	@Override
+	public int effectiveReplayWindow(String runId) {
+		return this.effectiveReplayWindowOverride;
+	}
+
 	/**
 	 * 物化快照的权威读侧：绑定后快照写回同一个 {@link InMemoryRunStore}，由它读回
 	 * （与生产 Redis 快照键同语义，供新写出器 hydrate）。
@@ -126,6 +140,7 @@ final class InMemoryFrameStore implements FrameStore {
 	@Override
 	public AppendResult appendAndAllocateSeq(String runId, Map<String, Object> frame, PayloadFactory payloadFactory,
 			SnapshotCandidate snapshot, long expectedEpoch) {
+		this.snapshotCandidateCalls++;
 		AppendResult result = appendAndAllocateSeq(runId, frame, payloadFactory, expectedEpoch);
 		if (result.seq() <= 0L || snapshot == null) {
 			return result;
