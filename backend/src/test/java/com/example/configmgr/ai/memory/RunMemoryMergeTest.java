@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.example.configmgr.ai.context.ToolResultClearing;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -14,6 +15,7 @@ import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 会话记忆窗口的按轮合并（纯函数）：<b>挂起轮 A 与新轮 B 的整窗覆盖互删</b>。
@@ -37,7 +39,7 @@ class RunMemoryMergeTest {
 
 	private static final int WINDOW = 40;
 
-	private static final String CLEARED_PLACEHOLDER = "[工具结果已清除：get_config_def · ≈12 tokens · toolCallId=c-b]";
+	private static final String CLEARED_PLACEHOLDER = ToolResultClearing.PLACEHOLDER_TEXT;
 
 	@Test
 	void earlierRunConvergingAfterTheLaterOneKeepsBothBlocksInStartOrder() {
@@ -236,7 +238,7 @@ class RunMemoryMergeTest {
 		List<Message> after = RunMemoryMerge.merge(window, history, A, true, WINDOW);
 
 		assertThat(toolResponse(after, "c-b")).as("占位符是会话级单调事实，不得被旧块还原成原文")
-			.startsWith("[工具结果已清除：");
+			.isEqualTo(CLEARED_PLACEHOLDER);
 		assertThat(texts(after)).as("原文不得在窗口里留下第二份").doesNotContain("原文结果");
 	}
 
@@ -253,7 +255,7 @@ class RunMemoryMergeTest {
 		List<Message> after = RunMemoryMerge.merge(window, staleHistory, A, true, WINDOW);
 
 		assertThat(toolResponse(after, "c-b")).as("迟到的原文不得覆盖已清除的占位符")
-			.startsWith("[工具结果已清除：");
+			.isEqualTo(CLEARED_PLACEHOLDER);
 	}
 
 	@Test
@@ -267,7 +269,7 @@ class RunMemoryMergeTest {
 		List<Message> after = RunMemoryMerge.merge(clearedWindow, staleSameRun, A, true, WINDOW);
 
 		assertThat(toolResponse(after, "c-a")).as("本 run 块被替换时也不得恢复已清除原文")
-			.startsWith("[工具结果已清除：");
+			.isEqualTo(CLEARED_PLACEHOLDER);
 	}
 
 	/**
@@ -351,13 +353,16 @@ class RunMemoryMergeTest {
 	}
 
 	@Test
-	void unknownTurnStartIsOrderedAsNewRatherThanAsTheOldest() {
+	void unknownTurnStartIsNotWrittenAsTheOldestBlock() {
 		List<Message> window = RunMemoryMerge.merge(List.of(), history("A问", "A答"), A, true, WINDOW);
+		MemoryTurn unknown = MemoryTurn.of("run-b", 0L);
 
-		window = RunMemoryMerge.merge(window, history("B问", "B答"), new MemoryTurn("run-b", 0L), true, WINDOW);
-
-		assertThat(texts(window)).as("起点未知（旧信封/无归属）不得把新块插到最前面")
-			.containsExactly("A问", "A答", "B问", "B答");
+		assertThat(unknown).as("起点必须为正；0 不构造轮次归属").isNull();
+		assertThatThrownBy(() -> RunMemoryMerge.merge(window, history("B问", "B答"), unknown, true, WINDOW))
+			.as("无归属/无起点不得被插成最旧块，也不得收养")
+			.isInstanceOf(IllegalArgumentException.class)
+			.hasMessageContaining("unowned messages must not be adopted");
+		assertThat(texts(window)).as("拒绝写入后原窗口不变").containsExactly("A问", "A答");
 	}
 
 	@Test

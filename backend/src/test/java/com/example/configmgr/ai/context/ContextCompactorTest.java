@@ -422,7 +422,9 @@ class ContextCompactorTest {
 	void recordTurnSwallowsWriteFailure() {
 		InMemoryContextStateStore broken = new InMemoryContextStateStore() {
 			@Override
-			public void write(String sessionId, ContextState state) {
+			public void recordTurn(String sessionId, Long providerId, String model, int usedTokens,
+					int completionTokens, int turnNo, boolean estimated, long atMs, int systemTokens,
+					int toolsTokens, int inputTokens) {
 				throw new IllegalStateException("Redis 不可用");
 			}
 		};

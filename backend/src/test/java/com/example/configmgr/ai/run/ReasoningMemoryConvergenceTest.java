@@ -148,8 +148,9 @@ class ReasoningMemoryConvergenceTest {
 		snapshot.setUserId(USER_ID);
 		// 首笔快照必须冻结模型身份：续跑只按快照的 provider/model 精确绑定。
 		snapshot.setModelId("test-model");
-		// 按轮记忆写回要求本轮起点：0 会被当成"无归属"而跳过写回。
+		// 按轮记忆写回要求本轮起点：0 会被当成"无归属"而跳过写回；终态 transcript 排序也读它。
 		snapshot.setCreatedAtMs(1_000L);
+		snapshot.setTurnStartedAtMs(999L);
 		snapshot.setContext(AiContext.empty().toMap());
 		this.store.save(snapshot);
 	}
@@ -290,6 +291,7 @@ class ReasoningMemoryConvergenceTest {
 
 	private FrameWire runTurn() {
 		this.store.seedArchive(RUN_ID, FrameContract.fixture("start", 1L, "runId", RUN_ID, "sessionId", SESSION_ID));
+		UiSnapshotTestWiring.seedSnapshotForArchive(this.store, RUN_ID, TENANT_ID, USER_ID);
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
 		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("1+1 为什么等于 2？")),
