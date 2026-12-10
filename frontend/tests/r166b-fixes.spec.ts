@@ -16,6 +16,7 @@ import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import type { ChatMessage, ToolPart } from '@/types/ai'
 import {
+  HISTORY_PAGE_SIZE,
   LOCK_PROBE_ATTEMPTS,
   LOCK_PROBE_RETRY_MS,
   OWNERSHIP_CHANNEL_NAME,
@@ -538,7 +539,7 @@ describe('RC-4：复制页签三层握手（pageId + Web Locks + BroadcastChanne
     expect(store.tabOwnership).toBe('owner')
     expect(store.sessionId).toBe('9401')
     expect(sessionStorage.getItem(PAGE_ID_KEY)).toBeTruthy()
-    expect(seen).toMatchObject([{ kind: 'claim', sessionId: '9401', pageId: sessionStorage.getItem(PAGE_ID_KEY), tenantId: 7, userId: 71 }])
+    expect(seen).toMatchObject([{ kind: 'claim', sessionId: '9401', pageId: sessionStorage.getItem(PAGE_ID_KEY), tenantId: '7', userId: '71' }])
 
     // 幂等：判定过就不再重复探活/换身份
     await store.ensureTabOwnership()
@@ -604,7 +605,7 @@ describe('RC-4：复制页签三层握手（pageId + Web Locks + BroadcastChanne
     expect(store.sessionId).toBe('9404')
     expect(store.tabOwnership).toBe('owner')
     expect(sessionStorage.getItem(sessionIdStorageKey())).toBe('9404')
-    expect(api.history).toHaveBeenCalledWith('9404', { offset: 0, limit: 1 })
+    expect(api.history).toHaveBeenCalledWith('9404', { latest: HISTORY_PAGE_SIZE })
     expect(locks.isHeld(sessionLockName('9404'))).toBe(true)
     // 静默接手：不新增提示，也不删原会话的后端记忆
     expect(store.notice).toBeNull()
@@ -661,7 +662,7 @@ describe('RC-4：复制页签三层握手（pageId + Web Locks + BroadcastChanne
 
     const store = useAiStore()
     await store.ensureTabOwnership()
-    expect(seen).toMatchObject([{ kind: 'claim', sessionId: '9407', pageId: sessionStorage.getItem(PAGE_ID_KEY), tenantId: 7, userId: 71 }])
+    expect(seen).toMatchObject([{ kind: 'claim', sessionId: '9407', pageId: sessionStorage.getItem(PAGE_ID_KEY), tenantId: '7', userId: '71' }])
 
     window.dispatchEvent(new Event('pagehide'))
     await flushPromises()

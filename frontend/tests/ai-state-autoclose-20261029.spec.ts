@@ -27,6 +27,7 @@ import {
   useAiStore
 } from '@/stores/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
+import { recoveryPair } from './ai-recovery-fixture'
 import type { SseFrameHandlers, SseStreamOptions } from '@/api/sse'
 import type { AiRunCurrent } from '@/types/ai'
 import type { SseFrame } from '@/types/sse'
@@ -353,6 +354,14 @@ describe('3 · 权威快照恢复成功清恢复缺口', () => {
     store.activeRunId = 'run-gap'
     store.recoveryGap = { reason: 'snapshot-unavailable', fromSeq: null, toSeq: null, at: 1 }
     api.runsCurrent.mockResolvedValue(runningRun('run-gap', '2'))
+    api.uiSnapshot.mockResolvedValue(recoveryPair({
+      runId: 'run-gap',
+      sessionId: 'sess-gap-clear',
+      status: 'RUNNING',
+      coveredSeq: '2',
+      parts: [{kind: 'text', text: '半截', seq: '2'}],
+      pending: []
+    }).view)
     vi.spyOn(store, 'reattachActive').mockResolvedValue(undefined)
 
     await store.restoreSnapshotGuarded()
@@ -557,7 +566,8 @@ describe('8 · 共用有界自动恢复（零副作用面）', () => {
     vi.useFakeTimers()
     try {
       // 旧会话号：身份键下的存量指针（会话号契约是十进制长整）
-      installIdentityFixture({ sessionId: 4401 })
+      // 旧会话号：身份键下的存量指针（会话号契约是十进制**字符串**；数字会被 normalizeSessionId 丢弃）
+      installIdentityFixture({ sessionId: '4401' })
       const store = freshStore()
       expect(store.sessionId).toBe('4401')
       // 换会话必须拿到**新**号（后端发号）
@@ -606,6 +616,14 @@ describe('R1 · I-1 缺口只清"读快照能解决"的那一类', () => {
       store.activeRunId = 'run-arch'
       store.recoveryGap = { reason, fromSeq: 3, toSeq: 5, at: 1 }
       api.runsCurrent.mockResolvedValue(runningRun('run-arch', '6'))
+      api.uiSnapshot.mockResolvedValue(recoveryPair({
+        runId: 'run-arch',
+        sessionId: `sess-gap-${reason}`,
+        status: 'RUNNING',
+        coveredSeq: '6',
+        parts: [{kind: 'text', text: '缺了中间帧的半截', seq: '6'}],
+        pending: []
+      }).view)
       vi.spyOn(store, 'reattachActive').mockResolvedValue(undefined)
 
       await store.restoreSnapshotGuarded()

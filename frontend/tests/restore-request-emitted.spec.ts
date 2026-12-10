@@ -20,7 +20,12 @@
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import type { AiRunCurrent, AiRunCurrentEntry, ChatMessage } from '@/types/ai'
+import type { AiRunCurrent, AiRunCurrentEntry, ChatMessage, UiSnapshotPending, UiSnapshotTool } from '@/types/ai'
+import {
+  recoveryPair,
+  recoveryPendingOf,
+  recoveryToolPartOf
+} from './ai-recovery-fixture'
 
 const api = vi.hoisted(() => ({
   history: vi.fn(),
@@ -74,6 +79,39 @@ function gfEntry(toolCallId: string, extra: Partial<AiRunCurrentEntry> = {}): Ai
   return { toolCallId, entryStatus: 'PENDING', kind: 'FRONTEND', name: 'generative_form', arguments: GF_ARGS, ...extra }
 }
 
+/**
+ * 权威配对：`runs/current` 与 `ui-snapshot` 必须同源（同一 coveredSeq/runEpoch/snapshotVersion）。
+ *
+ * <p>`projected` 指定要投影成工具段的条目下标 —— 快照 `parts` 才是卡的事实来源；
+ * 未投影的待决条目只留在 `pending`（请求帧还没发/后端还没走到），进恢复队列但不画卡。
+ * `decided` 里的下标投影为**只读回执**段（带 decision/decidedAt/submittedValues）。
+ */
+function pairOf(
+  sessionId: string,
+  entries: AiRunCurrentEntry[],
+  projected: number[],
+  overrides: Partial<AiRunCurrent> = {},
+  toolOverrides: Record<number, Partial<UiSnapshotTool>> = {},
+  pendingOverrides: Record<number, Partial<UiSnapshotPending>> = {}
+) {
+  const pending = entries.map((entry, index) => recoveryPendingOf(entry, pendingOverrides[index] ?? {}))
+  const pair = recoveryPair({
+    runId: 'run-l0',
+    sessionId,
+    status: overrides.snapshotStatus ?? 'SUSPENDED',
+    coveredSeq: '5',
+    runEpoch: '2',
+    snapshotVersion: '7',
+    pending,
+    parts: projected.map((index) => recoveryToolPartOf(
+      pending[index]!,
+      String(index + 1),
+      toolOverrides[index] ?? {}
+    ))
+  })
+  return {view: pair.view, current: {...pair.current, ...overrides}}
+}
+
 async function freshStore() {
   // 模块级状态（currentAbort 等）随 resetModules 归零：每个用例从干净现场起跑
   vi.resetModules()
@@ -112,11 +150,13 @@ describe('restoreSuspendedSnapshot：只重建请求帧已发的待决卡', () =
     const store = await freshStore()
     store.sessionId = 'sess-l0'
     store.historyLoaded = true
-    api.runsCurrent.mockResolvedValue(snapshot([
+    const pair = pairOf('sess-l0', [
       confirmEntry('c1', { req: true }),
       confirmEntry('c2', { req: false }), // 请求帧还没发（后端逐条发帧，尚未轮到它）
       confirmEntry('c3', { kind: 'BACKEND', name: 'read_tasks', req: true }) // 后端直接执行，从不弹卡
-    ]))
+    ], [0])
+    api.runsCurrent.mockResolvedValue(pair.current)
+    api.uiSnapshot.mockResolvedValue(pair.view)
 
     await store.restoreSuspendedSnapshot(() => true)
 
@@ -134,10 +174,12 @@ describe('restoreSuspendedSnapshot：只重建请求帧已发的待决卡', () =
     store.sessionId = 'sess-l0-backend'
     store.historyLoaded = true
     // 真实可达形态：同批一条 CONFIRM（未决 ⇒ awaitingExternal=true）+ 一条后端条目
-    api.runsCurrent.mockResolvedValue(snapshot([
+    const pair = pairOf('sess-l0-backend', [
       confirmEntry('c1', { req: true }),
       confirmEntry('b1', { kind: 'BACKEND', name: 'read_tasks', req: true })
-    ]))
+    ], [0])
+    api.runsCurrent.mockResolvedValue(pair.current)
+    api.uiSnapshot.mockResolvedValue(pair.view)
 
     await store.restoreSuspendedSnapshot(() => true)
 
@@ -145,7 +187,8 @@ describe('restoreSuspendedSnapshot：只重建请求帧已发的待决卡', () =
     expect(toolSegments(store.messages).map((part) => part.toolCallId)).toEqual(['c1'])
     expect(store.suspended).toBe(true)
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '0', awaitingInput: true })
+    // 续收锚点 = 权威快照 coveredSeq（不再用 0 当锚点）
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '5', awaitingInput: true })
   }, 15000)
 
   it('全 BACKEND 批（awaitingExternal=false）⇒ 不建卡、不置挂起，按在途轮静默全量续收（批G · G2）', async () => {
@@ -153,19 +196,21 @@ describe('restoreSuspendedSnapshot：只重建请求帧已发的待决卡', () =
     store.sessionId = 'sess-l0-backend-only'
     store.historyLoaded = true
     // 生产口径：awaitingExternal = SUSPENDED && unresolvedExternal 非空，而 BACKEND 不计入后者
-    api.runsCurrent.mockResolvedValue(snapshot([
+    const pair = pairOf('sess-l0-backend-only', [
       confirmEntry('b1', { kind: 'BACKEND', name: 'read_tasks', req: true }),
       confirmEntry('b2', { kind: 'BACKEND', name: 'read_jobs', req: true })
-    ], { awaitingExternal: false, unresolvedExternal: [] }))
+    ], [], { awaitingExternal: false, unresolvedExternal: [] })
+    api.runsCurrent.mockResolvedValue(pair.current)
+    api.uiSnapshot.mockResolvedValue(pair.view)
 
     await store.restoreSuspendedSnapshot(() => true)
 
-    // 新口径 = 与 RUNNING 同路：无卡、无横幅、无占位文案；无本端锚点/物化边界 ⇒ 从 0 全量重放。
+    // 新口径 = 与 RUNNING 同路：无卡、无横幅、无占位文案；按权威快照 coveredSeq 差量续收。
     expect(toolSegments(store.messages)).toHaveLength(0)
     expect(store.suspended).toBe(false)
     expect(store.notice).toBeNull()
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '0' })
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '5' })
     expect(api.reattachRun.mock.calls[0]?.[2]?.awaitingInput ?? false).toBe(false)
   }, 15000)
 
@@ -173,10 +218,12 @@ describe('restoreSuspendedSnapshot：只重建请求帧已发的待决卡', () =
     const store = await freshStore()
     store.sessionId = 'sess-l0-suspend'
     store.historyLoaded = true
-    api.runsCurrent.mockResolvedValue(snapshot([
+    const pair = pairOf('sess-l0-suspend', [
       confirmEntry('c1', { req: false }),
       confirmEntry('c2', { req: false })
-    ]))
+    ], [0])
+    api.runsCurrent.mockResolvedValue(pair.current)
+    api.uiSnapshot.mockResolvedValue(pair.view)
 
     await store.restoreSuspendedSnapshot(() => true)
 
@@ -184,28 +231,44 @@ describe('restoreSuspendedSnapshot：只重建请求帧已发的待决卡', () =
     expect(store.activeRunId).toBe('run-l0')
     expect(toolSegments(store.messages).map((part) => part.toolCallId)).toEqual(['c1'])
     expect(store.restoredPendingQueue).toHaveLength(1)
-    // 无本端已应用序号且无物化边界 ⇒ 从 0 全量重放，等迟到请求帧按 id 合并
+    // 续收锚点 = 权威快照 coveredSeq；未投影的第二张卡等实时请求帧按 id 合并
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '0', awaitingInput: true })
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '5', awaitingInput: true })
   }, 15000)
 
   it('I-1 回归：卡 1 已决 + 卡 2 未发卡的窗口刷新 → 无卡但已挂流，卡 2 请求帧随后到达即渲染', async () => {
     const store = await freshStore()
     store.sessionId = 'sess-l0-i1'
     store.historyLoaded = true
-    api.runsCurrent.mockResolvedValue(snapshot([
+    const pair = pairOf('sess-l0-i1', [
       confirmEntry('c1', { entryStatus: 'APPROVED', req: true }), // 卡 1 已决（其后端工具可能还在执行）
       confirmEntry('c2', { req: false }) // 卡 2 的请求帧还没发：这一窗口的真实形态
-    ]))
+    ], [0, 1], {}, {
+      0: {executed: true, result: '已导出 3 行', outcome: 'ok'}
+    }, {
+      // 已决条目的权威回执：decision/decidedAt/submittedValues 缺一不可，恢复后必须是只读事实
+      0: {decision: 'approved', decidedAt: 1700000000000, submittedValues: '{"taskId":1}', outcome: 'ok', result: '已导出 3 行'}
+    })
+    api.runsCurrent.mockResolvedValue(pair.current)
+    api.uiSnapshot.mockResolvedValue(pair.view)
 
     await store.restoreSuspendedSnapshot(() => true)
 
-    // 新口径：req=false 的交互卡也按快照重建；请求帧晚到按 id 合并
-    expect(toolSegments(store.messages).map((part) => part.toolCallId)).toEqual(['c2'])
+    // 新口径：快照 parts 是唯一投影 —— 已决条目的只读回执与待决卡都在段里，只有待决那张可操作
+    expect(toolSegments(store.messages).map((part) => part.toolCallId)).toEqual(['c1', 'c2'])
+    expect(toolSegments(store.messages)[0]).toMatchObject({
+      toolCallId: 'c1',
+      // 已 APPROVED、后端工具可能还在执行 ⇒ 段状态 running（不是 succeeded）；回执字段必须完整
+      status: 'running',
+      decision: 'approved',
+      decidedAt: 1700000000000,
+      submittedValues: {taskId: 1},
+      requiresAction: false
+    })
     expect(pendingCallHosts(store.messages)).toHaveLength(1)
     expect(store.suspended).toBe(true)
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '0', awaitingInput: true })
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '5', awaitingInput: true })
     const handlers = api.reattachRun.mock.calls[0]?.[1] as {
       onFrame: (frame: Record<string, unknown>) => void
     }
@@ -221,7 +284,7 @@ describe('restoreSuspendedSnapshot：只重建请求帧已发的待决卡', () =
       seq: '6'
     })
 
-    expect(toolSegments(store.messages).map((part) => part.toolCallId)).toEqual(['c2'])
+    expect(toolSegments(store.messages).map((part) => part.toolCallId)).toEqual(['c1', 'c2'])
     expect(pendingCallHosts(store.messages)).toHaveLength(1)
     expect(store.messages.at(-1)?.pendingCall).toMatchObject({ toolCallId: 'c2', status: 'pending' })
   }, 15000)
@@ -230,7 +293,9 @@ describe('restoreSuspendedSnapshot：只重建请求帧已发的待决卡', () =
     const notRequested = await freshStore()
     notRequested.sessionId = 'sess-l0-gf-a'
     notRequested.historyLoaded = true
-    api.runsCurrent.mockResolvedValue(snapshot([gfEntry('g1', { req: false })]))
+    const notRequestedPair = pairOf('sess-l0-gf-a', [gfEntry('g1', { req: false })], [0])
+    api.runsCurrent.mockResolvedValue(notRequestedPair.current)
+    api.uiSnapshot.mockResolvedValue(notRequestedPair.view)
 
     await notRequested.restoreSuspendedSnapshot(() => true)
     expect(notRequested.activeForm).toMatchObject({ toolCallId: 'g1', runId: 'run-l0', status: 'filling' })
@@ -241,7 +306,9 @@ describe('restoreSuspendedSnapshot：只重建请求帧已发的待决卡', () =
     const requested = await freshStore()
     requested.sessionId = 'sess-l0-gf-b'
     requested.historyLoaded = true
-    api.runsCurrent.mockResolvedValue(snapshot([gfEntry('g2', { req: true })]))
+    const requestedPair = pairOf('sess-l0-gf-b', [gfEntry('g2', { req: true })], [0])
+    api.runsCurrent.mockResolvedValue(requestedPair.current)
+    api.uiSnapshot.mockResolvedValue(requestedPair.view)
 
     await requested.restoreSuspendedSnapshot(() => true)
     expect(requested.activeForm).toMatchObject({ toolCallId: 'g2', runId: 'run-l0', status: 'filling' })
@@ -253,7 +320,9 @@ describe('restoreSuspendedSnapshot：只重建请求帧已发的待决卡', () =
     store.sessionId = 'sess-l0-legacy'
     store.historyLoaded = true
     // 不带 req / reqAtMs：本口径引入前的载荷（升级前遗留的挂起轮）
-    api.runsCurrent.mockResolvedValue(snapshot([confirmEntry('legacy')]))
+    const pair = pairOf('sess-l0-legacy', [confirmEntry('legacy')], [0])
+    api.runsCurrent.mockResolvedValue(pair.current)
+    api.uiSnapshot.mockResolvedValue(pair.view)
 
     await store.restoreSuspendedSnapshot(() => true)
 
@@ -285,14 +354,19 @@ describe('restoreSuspendedSnapshot：只重建请求帧已发的待决卡', () =
     const store = await freshStore()
     store.sessionId = 'sess-l0-mixed'
     store.historyLoaded = true
-    api.runsCurrent.mockResolvedValue(snapshot([
+    const pair = pairOf('sess-l0-mixed', [
       confirmEntry('done', { entryStatus: 'APPROVED', req: true }),
       confirmEntry('live', { req: true })
-    ]))
+    ], [0, 1])
+    api.runsCurrent.mockResolvedValue(pair.current)
+    api.uiSnapshot.mockResolvedValue(pair.view)
 
     await store.restoreSuspendedSnapshot(() => true)
 
-    expect(toolSegments(store.messages).map((part) => part.toolCallId)).toEqual(['live'])
+    // 已决条目以只读回执留在段里（不可操作），只有未决那张建待决卡
+    expect(toolSegments(store.messages).map((part) => part.toolCallId)).toEqual(['done', 'live'])
+    expect(toolSegments(store.messages)[0]?.requiresAction).toBe(false)
+    expect(toolSegments(store.messages)[1]?.requiresAction).toBe(true)
     expect(store.suspended).toBe(true)
   }, 15000)
 })
