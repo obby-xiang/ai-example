@@ -481,6 +481,11 @@ async function saveProvider(provider: AiProviderView): Promise<void> {
       clearCardKey(provider.id)
       ElMessage.success(T.saved)
       await refreshProviders().catch((error) => logCaughtError(error, 'ai-settings:providers'))
+      // 保存端点可能改写「默认模型」的解析结果：默认参数区必须跟随一次。
+      // 脏字段由 fillDefaults 的基线判脏保留；refreshDefaults 内部已吞错并置 defaultsError，
+      // 失败只在默认参数区可见可重试，不会把已成功的保存改报为失败。刻意不调用 load()：
+      // 那会多请求 health 并重置 loadError，超出本动作范围。
+      await refreshDefaults()
     } catch (error) {
       logCaughtError(error, 'ai-settings:request')
       ElMessage.error(describeAiConfigError(error))
