@@ -103,7 +103,7 @@ describe('Task 4：身份切换的会话发号与存储隔离', () => {
 
     // ① 载入目录：默认取第一项；会话号由后端发（前端不自造）。
     await store.loadTenantDirectory()
-    expect(store.identity).toEqual({ tenantId: 7, userId: 71 })
+    expect(store.identity).toEqual({ tenantId: '7', userId: '71' })
     expect(api.createSession).toHaveBeenCalledTimes(1)
     expect(store.sessionId).toBe('1001')
 
@@ -132,13 +132,13 @@ describe('Task 4：身份切换的会话发号与存储隔离', () => {
     // ④ 切换身份：后端发新号，展示清空；旧会话的浏览器镜像随切换清掉（本页签已不可达），
     //   新身份下不存在；后端历史不删（Task 3 口径：旧后端历史保留）。
     await store.switchIdentity(8, 81)
-    expect(store.identity).toEqual({ tenantId: 8, userId: 81 })
+    expect(store.identity).toEqual({ tenantId: '8', userId: '81' })
     expect(api.createSession).toHaveBeenCalledTimes(2)
     expect(store.sessionId).toBe('1002')
     expect(store.messages).toEqual([])
     expect(sessionStorage.getItem(oldMirrorKey)).toBeNull()
     expect(sessionStorage.getItem('ai-mirror:8:81:1002')).toBeNull()
-    expect(sessionStorage.getItem('ai-identity')).toContain('"userId":81')
+    expect(sessionStorage.getItem('ai-identity')).toContain('"userId":"81"')
 
     // ⑤ 旧响应迟到：不得写进新会话（消息与镜像都不变）。
     releaseOld()
@@ -165,7 +165,7 @@ describe('Task 4：身份切换的会话发号与存储隔离', () => {
   it('切回旧身份也由后端重新发号：不恢复旧指针，失效旧镜像随切换清掉', async () => {
     const store = useAiStore()
     await store.loadTenantDirectory()
-    expect(store.identity).toEqual({ tenantId: 7, userId: 71 })
+    expect(store.identity).toEqual({ tenantId: '7', userId: '71' })
     expect(store.sessionId).toBe('1001')
 
     store.historyLoaded = true
@@ -177,7 +177,7 @@ describe('Task 4：身份切换的会话发号与存储隔离', () => {
     // 7:71 → 8:81：新号；离开时本页签会话指针清掉，旧会话的浏览器镜像一并清掉（不可达）。
     await store.switchIdentity(8, 81)
     expect(api.createSession).toHaveBeenCalledTimes(2)
-    expect(store.identity).toEqual({ tenantId: 8, userId: 81 })
+    expect(store.identity).toEqual({ tenantId: '8', userId: '81' })
     expect(store.sessionId).toBe('1002')
     expect(sessionStorage.getItem('ai-session-id:7:71')).toBeNull()
     expect(sessionStorage.getItem('ai-session-id:8:81')).toBe('1002')
@@ -189,7 +189,7 @@ describe('Task 4：身份切换的会话发号与存储隔离', () => {
     const callsBefore = api.createSession.mock.calls.length
     await store.switchIdentity(7, 71)
     expect(api.createSession.mock.calls.length).toBe(callsBefore + 1)
-    expect(store.identity).toEqual({ tenantId: 7, userId: 71 })
+    expect(store.identity).toEqual({ tenantId: '7', userId: '71' })
     expect(store.sessionId).toBe('1003')
     expect(store.sessionId).not.toBe('1001')
     expect(store.sessionId).not.toBe('9999')
@@ -209,7 +209,7 @@ describe('Task 4：身份切换的会话发号与存储隔离', () => {
   it('同租户换用户：后端发新号，失效旧用户镜像清掉，新用户头锁镜像独立', async () => {
     const store = useAiStore()
     await store.loadTenantDirectory()
-    expect(store.identity).toEqual({ tenantId: 7, userId: 71 })
+    expect(store.identity).toEqual({ tenantId: '7', userId: '71' })
     expect(store.sessionId).toBe('1001')
 
     const oldPointerKey = 'ai-session-id:7:71'
@@ -222,7 +222,7 @@ describe('Task 4：身份切换的会话发号与存储隔离', () => {
 
     // 同 tenant 8 换用户 72：仍是换身份，必须由后端重新发号。
     await store.switchIdentity(7, 72)
-    expect(store.identity).toEqual({ tenantId: 7, userId: 72 })
+    expect(store.identity).toEqual({ tenantId: '7', userId: '72' })
     expect(api.createSession).toHaveBeenCalledTimes(2)
     expect(store.sessionId).toBe('1002')
     expect(store.messages).toEqual([])

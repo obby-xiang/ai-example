@@ -69,7 +69,8 @@ afterEach(() => {
 
 describe('Task 4 返修：身份守卫单点', () => {
   it('目录失败 ⇒ 明确不可用态、发送禁用（不发请求）；重试成功后恢复身份与发号', async () => {
-    api.tenantUsers.mockRejectedValueOnce(new Error('directory down'))
+    // 目录加载自带一次重试；持续拒绝才能稳定落在不可用态（只拒一次会被重试“救回”）。
+    api.tenantUsers.mockRejectedValue(new Error('directory down'))
     const store = useAiStore()
 
     await store.loadTenantDirectory()
@@ -87,7 +88,7 @@ describe('Task 4 返修：身份守卫单点', () => {
     api.tenantUsers.mockResolvedValueOnce(DIRECTORY)
     await store.retryLoadTenantDirectory()
     expect(store.directoryStatus).toBe('ready')
-    expect(store.identity).toEqual({ tenantId: 7, userId: 71 })
+    expect(store.identity).toEqual({ tenantId: '7', userId: '71' })
     expect(store.sessionId).toBe('1001')
     expect(api.createSession).toHaveBeenCalledTimes(1)
   })
@@ -132,18 +133,18 @@ describe('Task 4 返修：身份守卫单点', () => {
   })
 
   it('发号成功后补判所有权（启动期无号跳过的判定不会永久关闭）', async () => {
-    api.createSession
-      .mockRejectedValueOnce(new Error('session endpoint down'))
-      .mockResolvedValueOnce('3001')
+    // 目录加载会在引导门内发号（含一次重试）；持续拒绝才能稳定停在“有身份、无会话”。
+    api.createSession.mockRejectedValue(new Error('session endpoint down'))
     const store = useAiStore()
     await store.loadTenantDirectory()
     // 首次发号失败：有身份、无会话，目录本身是就绪的。
     expect(store.directoryStatus).toBe('ready')
-    expect(store.identity).toEqual({ tenantId: 7, userId: 71 })
+    expect(store.identity).toEqual({ tenantId: '7', userId: '71' })
     expect(store.sessionId).toBe('')
     expect(store.tabOwnership).toBe('unknown')
 
     const ownership = vi.spyOn(store, 'ensureTabOwnership')
+    api.createSession.mockResolvedValueOnce('3001')
     const issued = await store.ensureSession()
 
     expect(issued).toBe('3001')
@@ -161,7 +162,7 @@ describe('Task 4 返修：身份守卫单点', () => {
     await Promise.all([directory, history])
 
     expect(store.directoryStatus).toBe('ready')
-    expect(store.identity).toEqual({ tenantId: 7, userId: 71 })
+    expect(store.identity).toEqual({ tenantId: '7', userId: '71' })
     expect(store.sessionId).toBe('1001')
     expect(api.createSession).toHaveBeenCalledTimes(1)
     expect(api.history).toHaveBeenCalledTimes(1)

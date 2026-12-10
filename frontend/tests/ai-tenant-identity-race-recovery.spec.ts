@@ -101,9 +101,9 @@ describe('Task 4 返修 round 2：身份切换竞态 / 发号失败重试', () =
     await Promise.all([toB, backToA])
 
     // 最终只能是"A 身份 + A 的新会话号"，绝不能出现 A 会话配 B 身份。
-    expect(store.identity).toEqual({ tenantId: 7, userId: 71 })
+    expect(store.identity).toEqual({ tenantId: '7', userId: '71' })
     expect(store.sessionId).toBe('1003')
-    expect(store.sessionIdentity).toEqual({ tenantId: 7, userId: 71 })
+    expect(store.sessionIdentity).toEqual({ tenantId: '7', userId: '71' })
     expect(identityHeaders()).toEqual({ 'X-Tenant-Id': '7', 'X-User-Id': '71' })
     // B 的切换已被后一次切换作废：它的号不得落到任何身份指针上。
     expect(sessionStorage.getItem('ai-session-id:8:81')).toBeNull()
@@ -121,10 +121,8 @@ describe('Task 4 返修 round 2：身份切换竞态 / 发号失败重试', () =
   })
 
   it('发号失败 → 可见重试（先重载目录再发号）→ 恢复后可发送', async () => {
-    api.createSession
-      .mockRejectedValueOnce(new Error('session endpoint down'))
-      .mockRejectedValueOnce(new Error('session endpoint still down'))
-      .mockResolvedValue('5001')
+    // 发号持续失败（含每次发号的内部重试与失败后发送的再尝试），直到显式重试才恢复。
+    api.createSession.mockRejectedValue(new Error('session endpoint down'))
     api.chat.mockImplementation((_request: unknown, handlers: any) => {
       handlers.onFrame?.({ type: 'done', runId: 'run-r', seq: '1', cancelled: false })
       return Promise.resolve({ terminal: true })
@@ -135,7 +133,7 @@ describe('Task 4 返修 round 2：身份切换竞态 / 发号失败重试', () =
 
     // 目录就绪、身份已落，但发号失败 ⇒ 不可发送（面板横幅据此出现，重试按钮走同一动作）。
     expect(store.directoryStatus).toBe('ready')
-    expect(store.identity).toEqual({ tenantId: 7, userId: 71 })
+    expect(store.identity).toEqual({ tenantId: '7', userId: '71' })
     expect(store.sessionId).toBe('')
     expect(store.sessionReady).toBe(false)
     // 失败态显式置位（横幅只认它；发号窗口不会因 sessionReady=false 闪红）。
@@ -144,16 +142,18 @@ describe('Task 4 返修 round 2：身份切换竞态 / 发号失败重试', () =
     const failed = await store.send('你好')
     expect(failed.outcome).toBe('not-sent')
     expect(api.chat).not.toHaveBeenCalled()
-    expect(api.createSession).toHaveBeenCalledTimes(2)
+    // 目录加载（1+1 次重试）与失败后的发送（再 1+1 次）都保持可见失败，不静默放行。
+    expect(api.createSession).toHaveBeenCalledTimes(4)
     expect(api.tenantUsers).toHaveBeenCalledTimes(1)
 
     // 重试：目录已就绪 ⇒ **不再重载目录**，直接重新发号。
+    api.createSession.mockResolvedValueOnce('5001')
     const recovered = await store.retryIdentitySession()
     expect(recovered).toBe('5001')
     expect(store.sessionReady).toBe(true)
     expect(store.sessionId).toBe('5001')
     expect(api.tenantUsers).toHaveBeenCalledTimes(1)
-    expect(api.createSession).toHaveBeenCalledTimes(3)
+    expect(api.createSession).toHaveBeenCalledTimes(5)
     // 失败态与失败通知一起清除（横幅消失、红字不残留）。
     expect(store.sessionIssueFailed).toBe(false)
     expect(store.noticeCode).not.toBe('ai.notice.sessionIssueFailed')
@@ -178,7 +178,7 @@ describe('Task 4 返修 round 2：身份切换竞态 / 发号失败重试', () =
 
     await store.loadTenantDirectory()
 
-    expect(store.identity).toEqual({ tenantId: 7, userId: 71 })
+    expect(store.identity).toEqual({ tenantId: '7', userId: '71' })
     expect(store.sessionId).toBe('1001')
     expect(api.createSession).not.toHaveBeenCalled()
     expect(store.tabOwnership).toBe('owner')
@@ -188,7 +188,8 @@ describe('Task 4 返修 round 2：身份切换竞态 / 发号失败重试', () =
   })
 
   it('目录失败详情使用本地化兜底（非 ApiError 的原文不上屏）', async () => {
-    api.tenantUsers.mockRejectedValueOnce(new Error('boom raw stack text'))
+    // 目录加载自带一次重试；持续拒绝才能稳定落在不可用态。
+    api.tenantUsers.mockRejectedValue(new Error('boom raw stack text'))
     const store = useAiStore()
 
     await store.loadTenantDirectory()
