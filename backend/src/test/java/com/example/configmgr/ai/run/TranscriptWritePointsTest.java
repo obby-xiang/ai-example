@@ -6,17 +6,14 @@ import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.gate.SpToolCallingManagerTestFactory;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
-import com.example.configmgr.ai.history.TranscriptEntries;
 import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
-import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import org.junit.jupiter.api.BeforeEach;
+import com.example.configmgr.common.sse.SseWriteBudget;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -27,6 +24,7 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ScheduledExecutorService;
@@ -40,15 +38,18 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * B2 写点接线：轮首 / 终态（成功、取消）/ 失败 / 挂起都必须真的把条目交给
- * {@link ConversationTranscriptStore}，且终态写点要补写同 entryId 的用户原文（P1）。
+ * 终态 transcript 写点的**现行契约**：条目只来自 {@link UiRunProjector} 的唯一投影，
+ * 经 {@link TerminalOutbox} / {@link TerminalOutboxRelay} 落展示历史。
  *
- * <p>这些写点是 private 的（公开入口是整轮驱动），这里直接调用写点本身并断言它交给存储的条目，
- * 避免为了展示面再起一套模型流；断言语义与生产调用点逐条对应。
+ * <p>旧 {@code ResilientChatService} 私有写点（recordTranscriptUser / isRecordTranscript /
+ * recordTranscriptFromSnapshot / appendTerminalEntries）已删除，本类不再反射调用它们；
+ * 只保留仍描述用户可见/持久化语义的场景：用户原文回填与 entryId、取消/拒绝回执与 segments
+ * 归属、纯思考时间线、模型/宿主工具归属，以及 outbox 按 entryId 幂等转发。
  */
 class TranscriptWritePointsTest {
 
@@ -60,629 +61,277 @@ class TranscriptWritePointsTest {
 
 	private static final long USER = 101L;
 
-	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
-
-	private final MessageJsonCodec codec = new MessageJsonCodec();
-
 	private final RunStore store = mock(RunStore.class);
 
 	private final ConversationTranscriptStore transcript = mock(ConversationTranscriptStore.class);
 
+	private final MessageJsonCodec codec = new MessageJsonCodec();
+
 	private final AiProperties properties = new AiProperties();
 
-	private ResilientChatService service;
+	@Test
+	void terminalProjectionBackfillsUserTextWithStableEntryIdAndTurnOrder() {
+		UiRunProjector projector = new UiRunProjector(RUN_ID);
+		projector.recordFrame(frame("start", "sessionId", SESSION_ID), 1L);
+		projector.recordFrame(frame("message_start", "kind", "text"), 2L);
+		projector.recordFrame(frame("delta", "kind", "text", "text", "答"), 3L);
+		projector.recordFrame(frame("message_end", "kind", "text"), 4L);
 
-	@BeforeEach
-	void setUp() {
-		this.service = new ResilientChatService(mock(AiProviderRegistry.class), mock(ChatMemory.class), this.codec,
-				this.store, mock(RunRegistry.class), mock(ToolRegistry.class), mock(ContextBuilder.class),
-				mock(AiSessionService.class), this.properties, mock(CancellationRegistry.class),
-				mock(ToolActivityBeacon.class), mock(ScheduledExecutorService.class));
-		ReflectionTestUtils.setField(this.service, "transcript", this.transcript);
-		when(this.store.isWritePermitted(anyString(), eq("transcript"))).thenReturn(true);
-		when(this.store.get(RUN_ID)).thenReturn(snapshot());
-		// create-entry 起终态写点先读持久化页做 superseded 对账；默认返回完整空页，让 append 可发生。
-		when(this.transcript.readPage(anyString(), anyLong(), anyLong(), any(), any()))
-			.thenReturn(ConversationTranscriptStore.ReadPage.EMPTY);
+		List<TranscriptEntry> entries = projector.terminalEntries(
+				new UiRunProjector.TerminalEntryRequest(RunSnapshot.DONE, null, null, false, "原话", 600L, 500L));
+
+		assertThat(entries).extracting(TranscriptEntry::kind).containsExactly("user", "assistant");
+		TranscriptEntry user = entries.getFirst();
+		assertThat(user.entryId()).isEqualTo(RUN_ID + ":user");
+		assertThat(user.text()).isEqualTo("原话");
+		assertThat(user.turnStartedAtMs())
+			.as("用户条目排序键早于终态建快照时刻（终态补写不排到工具卡之后）")
+			.isEqualTo(500L);
+		assertThat(entries.get(1).text()).isEqualTo("答");
 	}
 
 	@Test
-	void turnStartWritesTheUserEntryWithStableEntryId() {
-		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT, USER)) {
-			ReflectionTestUtils.invokeMethod(this.service, "recordTranscriptUser", RUN_ID, SESSION_ID, "原话", 1000L);
-		}
+	void cancelledProjectionKeepsStoppedAssistantRejectedToolAndSegments() {
+		UiRunProjector projector = new UiRunProjector(RUN_ID);
+		projector.recordFrame(frame("start", "sessionId", SESSION_ID), 1L);
+		projector.recordFrame(frame("message_start", "kind", "reasoning"), 2L);
+		projector.recordFrame(frame("delta", "kind", "reasoning", "text", "前置思考"), 3L);
+		projector.recordFrame(frame("message_end", "kind", "reasoning"), 4L);
+		projector.recordFrame(frame("message_start", "kind", "text"), 5L);
+		projector.recordFrame(frame("delta", "kind", "text", "text", "半截"), 6L);
+		projector.recordFrame(frame("message_end", "kind", "text"), 7L);
+		projector.recordFrame(frame("tool_start", "toolCallId", "call-rejected", "name", "create_task",
+				"kind", PendingToolCall.KIND_CONFIRM, "args", "{\"revision\":3}"), 8L);
+		projector.recordFrame(frame("tool_result", "toolCallId", "call-rejected", "result", "已拒绝",
+				"status", PendingToolCall.REJECTED, "outcome", "rejected", "executed", false), 9L);
 
-		@SuppressWarnings("unchecked")
-		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
-		assertThat(entries.getValue()).singleElement()
-			.extracting(TranscriptEntry::entryId, TranscriptEntry::kind, TranscriptEntry::text)
-			.containsExactly(RUN_ID + ":user", "user", "原话");
+		List<TranscriptEntry> entries = projector.terminalEntries(
+				new UiRunProjector.TerminalEntryRequest(RunSnapshot.CANCELLED, null, null, false, "原话", 600L, 500L));
+
+		assertThat(entries).extracting(TranscriptEntry::kind).containsExactly("user", "assistant", "tool");
+		TranscriptEntry assistant = entries.get(1);
+		assertThat(assistant.stopped()).as("取消终态保留已停止的 assistant").isTrue();
+		assertThat(assistant.text()).isEqualTo("半截");
+		assertThat(assistant.reasoning()).isEqualTo("前置思考");
+		assertThat(assistant.segments()).extracting(TranscriptEntry.SegmentView::kind)
+			.containsExactly("reasoning", "text", "tool");
+		assertThat(assistant.toolCalls()).singleElement()
+			.satisfies(call -> assertThat(call.id()).isEqualTo("call-rejected"));
+		assertThat(assistant.toolCallStates().get("call-rejected")).asString().contains("REJECTED");
+		TranscriptEntry tool = entries.get(2);
+		assertThat(tool).extracting(TranscriptEntry::toolCallId, TranscriptEntry::status, TranscriptEntry::result)
+			.containsExactly("call-rejected", PendingToolCall.REJECTED, "已拒绝");
 	}
 
 	@Test
-	void turnStartWithoutIdentitySkipsWrite() {
-		ReflectionTestUtils.invokeMethod(this.service, "recordTranscriptUser", RUN_ID, SESSION_ID, "原话", 1000L);
+	void cancelledReasoningOnlyProjectionKeepsStoppedAssistantAndSingleToolCard() {
+		UiRunProjector projector = new UiRunProjector(RUN_ID);
+		projector.recordFrame(frame("start", "sessionId", SESSION_ID), 1L);
+		projector.recordFrame(frame("message_start", "kind", "reasoning"), 2L);
+		projector.recordFrame(frame("delta", "kind", "reasoning", "text", "只想了没答"), 3L);
+		projector.recordFrame(frame("message_end", "kind", "reasoning"), 4L);
+		projector.recordFrame(frame("tool_start", "toolCallId", "call-reasoning", "name", "list_tasks",
+				"kind", PendingToolCall.KIND_BACKEND, "args", "{}"), 5L);
 
-		verify(this.transcript, never()).append(anyString(), anyLong(), anyLong(), any(), anyLong());
-	}
+		List<TranscriptEntry> entries = projector.terminalEntries(
+				new UiRunProjector.TerminalEntryRequest(RunSnapshot.CANCELLED, null, null, false, "原话", 600L, 500L));
 
-	@Test
-	void successTerminalBackfillsTheUserTextWithTheSameEntryId() {
-		RunSnapshot snapshot = snapshot();
-		when(this.store.get(RUN_ID)).thenReturn(snapshot);
-		List<Message> history = List.of(new UserMessage("原话"), new AssistantMessage("答"));
-
-		ReflectionTestUtils.invokeMethod(this.service, "isRecordTranscript", RUN_ID, SESSION_ID, history, true);
-
-		@SuppressWarnings("unchecked")
-		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
-		assertThat(entries.getValue()).extracting(TranscriptEntry::kind)
-			.containsExactly("user", "assistant");
-		assertThat(entries.getValue().get(0).entryId()).isEqualTo(RUN_ID + ":user");
-		assertThat(entries.getValue().get(0).text()).isEqualTo("原话");
-		assertThat(entries.getValue().get(0).turnStartedAtMs())
-			.as("用户条目排序键早于建快照时刻（终态补写不排到工具卡之后）")
-			.isEqualTo(snapshot.transcriptUserTurnStartedAtMs());
-	}
-
-	@Test
-	void cancelTerminalKeepsTheStoppedAssistantAndTheUserText() {
-		RunSnapshot snapshot = snapshot();
-		when(this.store.get(RUN_ID)).thenReturn(snapshot);
-		AssistantMessage stopped = AssistantMessage.builder().content("半截").build();
-		List<Message> history = List.of(new UserMessage("原话"), stopped);
-
-		ReflectionTestUtils.invokeMethod(this.service, "isRecordTranscript", RUN_ID, SESSION_ID, history, true);
-
-		@SuppressWarnings("unchecked")
-		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
-		assertThat(entries.getValue()).extracting(TranscriptEntry::text).containsExactly("原话", "半截");
-	}
-
-	@Test
-	void cancelAfterToolsPersistsReasoningOnlyStoppedAssistantWithoutDuplicatingHistory() throws Exception {
-		PendingToolCall completed = new PendingToolCall();
-		completed.setToolCallId("tool-done");
-		completed.setName("list_tasks");
-		completed.setKind(PendingToolCall.KIND_BACKEND);
-		completed.setStatus(PendingToolCall.EXECUTED);
-		completed.setOutcome("ok");
-		completed.setResultText("工具结果");
-		when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(completed));
-		when(this.store.pendings(RUN_ID)).thenReturn(List.of(completed));
-		// 轻装配没有 emitter：持久化 PENDING 自带完整工具/推理段，取消只覆盖状态。
-		when(this.transcript.readPage(anyString(), anyLong(), anyLong(), any(), any())).thenReturn(
-				new ConversationTranscriptStore.ReadPage(List.of(pendingParkEntry("tool-done", "list_tasks", "{}",
-						"前置思考", List.of(new TranscriptEntry.SegmentView("reasoning", "前置思考", null, 2L),
-								new TranscriptEntry.SegmentView("tool", "", "tool-done", 3L)))), 1L, 1L, null,
-						false, false));
-		AssistantMessage toolAssistant = AssistantMessage.builder().content("")
-			.properties(Map.of("reasoningContent", "前置思考"))
-			.toolCalls(List.of(new AssistantMessage.ToolCall("tool-done", "function", "list_tasks", "{}")))
-			.build();
-		List<Message> history = List.of(new UserMessage("原话"), toolAssistant,
-				org.springframework.ai.chat.messages.ToolResponseMessage.builder()
-					.responses(List.of(new org.springframework.ai.chat.messages.ToolResponseMessage.ToolResponse(
-							"tool-done", "list_tasks", "工具结果")))
-					.build());
-		RunSnapshot snapshot = cancellationSnapshot(history);
-		Object accumulator = accumulator("第二段纯思考");
-
-		ReflectionTestUtils.invokeMethod(this.service, "persistCancelledSnapshot", RUN_ID, SESSION_ID,
-				accumulator, 1, snapshot, "", true, null);
-
-		List<Message> cancelled = this.codec.deserializeAll(snapshot.getMessageJson());
-		assertThat(cancelled).hasSize(4);
-		assertThat(cancelled).filteredOn(message -> message instanceof AssistantMessage assistant
-				&& assistant.hasToolCalls()).hasSize(1);
-		AssistantMessage stopped = (AssistantMessage) cancelled.getLast();
-		assertThat(stopped.getText()).isEmpty();
-		assertThat(stopped.hasToolCalls()).isFalse();
-		assertThat(stopped.getMetadata()).containsEntry("reasoningContent", "第二段纯思考")
-			.containsEntry("stopped", true);
-		assertThat(cancelled).filteredOn(message -> message.getMetadata().get("reasoningContent") != null)
-			.hasSize(2);
-
-		@SuppressWarnings("unchecked")
-		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
-		assertThat(entries.getValue()).filteredOn(entry -> Boolean.TRUE.equals(entry.stopped()))
-			.singleElement().satisfies(entry -> {
-				assertThat(entry.text()).isEmpty();
-				assertThat(entry.reasoning()).isEqualTo("第二段纯思考");
-				assertThat(entry.toolCalls()).isEmpty();
-			});
-		assertThat(entries.getValue()).filteredOn(entry -> "tool-done".equals(entry.toolCallId()))
+		assertThat(entries).extracting(TranscriptEntry::kind).containsExactly("user", "assistant", "tool");
+		TranscriptEntry assistant = entries.get(1);
+		assertThat(assistant.stopped()).isTrue();
+		assertThat(assistant.text()).isEmpty();
+		assertThat(assistant.reasoning()).isEqualTo("只想了没答");
+		assertThat(assistant.segments()).extracting(TranscriptEntry.SegmentView::kind)
+			.containsExactly("reasoning", "tool");
+		assertThat(assistant.toolCalls()).singleElement()
+			.satisfies(call -> assertThat(call.id()).isEqualTo("call-reasoning"));
+		assertThat(entries).filteredOn(entry -> "call-reasoning".equals(entry.toolCallId()))
+			.as("取消后只思考的轮次不得重复工具条目")
 			.hasSize(1);
 	}
 
 	@Test
-	void cancelUsesLatestRejectedPendingArgumentsInsteadOfStaleSnapshot() throws Exception {
-		String stale = "{\"taskId\":7,\"items\":[{\"defCode\":\"CURRENCY\",\"conditions\":{\"code\":\"CNY\",\"name\":\"旧名称\"}}],\"revision\":2}";
-		String latest = "{\"taskId\":7,\"items\":[{\"defCode\":\"CURRENCY\",\"conditions\":{\"code\":\"EUR\",\"name\":\"欧元\"}}],\"currentValues\":[{\"defCode\":\"CURRENCY\",\"conditions\":{\"code\":\"EUR\",\"name\":\"欧元\"}}],\"revision\":3}";
-		PendingToolCall inFlight = new PendingToolCall();
-		inFlight.setToolCallId("export-rejected");
-		inFlight.setName("start_export");
-		inFlight.setKind(PendingToolCall.KIND_CONFIRM);
-		inFlight.setStatus(PendingToolCall.PENDING);
-		inFlight.setArguments(stale);
-		PendingToolCall settled = new PendingToolCall();
-		settled.setToolCallId("export-rejected");
-		settled.setName("start_export");
-		settled.setKind(PendingToolCall.KIND_CONFIRM);
-		settled.setStatus(PendingToolCall.REJECTED);
-		settled.setOutcome("rejected");
-		settled.setArguments(latest);
-		settled.setResultText("用户拒绝，未执行");
-		RunSnapshot snapshot = cancellationSnapshot(List.of(new UserMessage("原话")));
-		snapshot.setInFlightToolCalls(List.of(inFlight));
-		when(this.store.pending(RUN_ID, "export-rejected")).thenReturn(settled);
-		when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(settled));
-		when(this.store.pendings(RUN_ID)).thenReturn(List.of(settled));
-		when(this.transcript.readPage(anyString(), anyLong(), anyLong(), any(), any())).thenReturn(
-				new ConversationTranscriptStore.ReadPage(List.of(pendingParkEntry("export-rejected", "start_export",
-						latest, "", List.of(new TranscriptEntry.SegmentView("tool", "", "export-rejected", 4L)))),
-						1L, 1L, null, false, false));
+	void rejectedToolKeepsAuthoritativeArgumentsAndEntryId() {
+		UiRunProjector projector = new UiRunProjector(RUN_ID);
+		projector.recordFrame(frame("start", "sessionId", SESSION_ID), 1L);
+		projector.recordFrame(frame("tool_start", "toolCallId", "export-rejected", "name", "start_export",
+				"kind", PendingToolCall.KIND_CONFIRM,
+				"args", "{\"taskId\":7,\"revision\":3,\"items\":[{\"defCode\":\"CURRENCY\"}]}"), 2L);
+		projector.recordFrame(frame("tool_result", "toolCallId", "export-rejected", "result", "用户拒绝，未执行",
+				"status", PendingToolCall.REJECTED, "outcome", "rejected", "executed", false), 3L);
 
-		ReflectionTestUtils.invokeMethod(this.service, "persistCancelledSnapshot", RUN_ID, SESSION_ID,
-				accumulator(""), 1, snapshot, "", true, null);
+		List<TranscriptEntry> entries = projector.terminalEntries(
+				new UiRunProjector.TerminalEntryRequest(RunSnapshot.CANCELLED, null, null, false, "原话", 600L, 500L));
 
-		List<Message> cancelled = this.codec.deserializeAll(snapshot.getMessageJson());
-		AssistantMessage assistant = cancelled.stream().filter(message -> message instanceof AssistantMessage candidate
-				&& candidate.hasToolCalls()).map(AssistantMessage.class::cast).findFirst().orElseThrow();
-		assertThat(assistant.getToolCalls().getFirst().arguments()).isEqualTo(latest);
-		assertThat(settled.getStatus()).isEqualTo(PendingToolCall.REJECTED);
-		assertThat(settled.getCreatedJobId()).isNull();
-		@SuppressWarnings("unchecked")
-		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
-		TranscriptEntry transcriptAssistant = entries.getValue().stream()
-				.filter(entry -> "assistant".equals(entry.kind()) && !entry.toolCalls().isEmpty())
-				.findFirst().orElseThrow();
-		assertThat(transcriptAssistant.toolCalls().getFirst().arguments()).isEqualTo(latest);
-		assertThat(transcriptAssistant.toolCallStates().get("export-rejected")).asString().contains("REJECTED");
-	}
-
-	@Test
-	void cancelAfterRejectedParkRepairsMissingBatchPendingWithoutChangingEntryId() throws Exception {
-		String toolCallId = "call-reject-park";
-		PendingToolCall inFlight = new PendingToolCall();
-		inFlight.setToolCallId(toolCallId);
-		inFlight.setName("create_task");
-		inFlight.setKind(PendingToolCall.KIND_CONFIRM);
-		inFlight.setStatus(PendingToolCall.PENDING);
-		inFlight.setArguments("{\"type\":\"EXPORT\"}");
-		Map<String, Object> parkedState = new java.util.LinkedHashMap<>();
-		parkedState.put("status", PendingToolCall.PENDING);
-		parkedState.put("transcriptSegmentRequired", true);
-		parkedState.put("transcriptReasoningVisible", true);
-		parkedState.put("kind", PendingToolCall.KIND_CONFIRM);
-		AssistantMessage parkedAssistant = AssistantMessage.builder()
-			.content("")
-			.properties(Map.of("reasoningContent", "先想", "toolCallStates", Map.of(toolCallId, parkedState)))
-			.toolCalls(List.of(new AssistantMessage.ToolCall(toolCallId, "function", "create_task",
-					"{\"type\":\"EXPORT\"}")))
-			.build();
-		PendingToolCall rejected = new PendingToolCall();
-		rejected.setToolCallId(toolCallId);
-		rejected.setName("create_task");
-		rejected.setKind(PendingToolCall.KIND_CONFIRM);
-		rejected.setStatus(PendingToolCall.REJECTED);
-		rejected.setOutcome("rejected");
-		rejected.setReason("用户拒绝");
-		rejected.setResultText("用户拒绝了该操作");
-		RunSnapshot snapshot = cancellationSnapshot(List.of(new UserMessage("原话"), parkedAssistant));
-		snapshot.setInFlightToolCalls(List.of(inFlight));
-		// 现场等价：批量 pending 读取漏掉该 id，但同 run/toolCallId 的单条 pending 仍是 REJECTED。
-		when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of());
-		when(this.store.pendingLenient(RUN_ID, toolCallId)).thenReturn(rejected);
-		// 轻装配没有 emitter：park 已持久化同 entryId 的 PENDING 条目（无段）且内容/工具身份逐字一致，
-		// 取消只允许覆盖状态，段由存储合并保留。
-		when(this.transcript.readPage(anyString(), anyLong(), anyLong(), any(), any())).thenReturn(
-				new ConversationTranscriptStore.ReadPage(List.of(pendingParkEntry(toolCallId, "create_task",
-						"{\"type\":\"EXPORT\"}", "先想", List.of())), 1L, 1L, null, false, false));
-
-		ReflectionTestUtils.invokeMethod(this.service, "persistCancelledSnapshot", RUN_ID, SESSION_ID,
-				accumulator(""), 1, snapshot, "", false, null);
-
-		@SuppressWarnings("unchecked")
-		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
-		verify(this.store).pendingLenient(RUN_ID, toolCallId);
-		assertThat(entries.getValue()).extracting(TranscriptEntry::entryId)
-			.as("captured terminal entries").contains(RUN_ID + ":assistant:" + toolCallId);
-		TranscriptEntry terminal = entries.getValue().stream()
-			.filter(entry -> entry.entryId().equals(RUN_ID + ":assistant:" + toolCallId))
-			.findFirst()
-			.orElse(null);
-		assertThat(terminal).as("terminal cancel must keep the park assistant entryId").isNotNull();
-		assertThat(terminal.toolCalls()).extracting(TranscriptEntry.ToolCallView::id)
-			.containsExactly(toolCallId);
-		assertThat(terminal.toolCallStates().get(toolCallId)).asString().contains("REJECTED");
-	}
-
-	@Test
-	void cancelWithoutSettledPendingKeepsSnapshotArguments() throws Exception {
-		PendingToolCall inFlight = new PendingToolCall();
-		inFlight.setToolCallId("snapshot-only");
-		inFlight.setName("start_export");
-		inFlight.setKind(PendingToolCall.KIND_CONFIRM);
-		inFlight.setStatus(PendingToolCall.PENDING);
-		inFlight.setArguments("{\"revision\":2,\"code\":\"CNY\"}");
-		RunSnapshot snapshot = cancellationSnapshot(List.of(new UserMessage("原话")));
-		snapshot.setInFlightToolCalls(List.of(inFlight));
-		when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(inFlight));
-		when(this.store.pendings(RUN_ID)).thenReturn(List.of(inFlight));
-
-		ReflectionTestUtils.invokeMethod(this.service, "persistCancelledSnapshot", RUN_ID, SESSION_ID,
-				accumulator(""), 1, snapshot, "", true, null);
-
-		List<Message> cancelled = this.codec.deserializeAll(snapshot.getMessageJson());
-		AssistantMessage assistant = cancelled.stream().filter(message -> message instanceof AssistantMessage candidate
-				&& candidate.hasToolCalls()).map(AssistantMessage.class::cast).findFirst().orElseThrow();
-		assertThat(assistant.getToolCalls().getFirst().arguments()).isEqualTo(inFlight.getArguments());
-	}
-
-	@Test
-	void cancelWithoutTextReasoningOrInFlightDoesNotAppendAssistant() throws Exception {
-		RunSnapshot snapshot = cancellationSnapshot(List.of(new UserMessage("原话")));
-		Object accumulator = accumulator("");
-
-		ReflectionTestUtils.invokeMethod(this.service, "persistCancelledSnapshot", RUN_ID, SESSION_ID,
-				accumulator, 1, snapshot, "", true, null);
-
-		List<Message> cancelled = this.codec.deserializeAll(snapshot.getMessageJson());
-		assertThat(cancelled).singleElement().isInstanceOf(UserMessage.class);
-		@SuppressWarnings("unchecked")
-		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
-		assertThat(entries.getValue()).noneMatch(entry -> "assistant".equals(entry.kind()));
-	}
-
-	/**
-	 * 失败终态：用户原文必须补写；<b>可见正文</b>的历史 assistant 也保留（当前契约：
-	 * {@code includeLastAssistant} 只决定"无正文/无失败事实的空 assistant"是否写入，不裁可见历史）。
-	 */
-	@Test
-	void failureTerminalBackfillsTheUserTextAndKeepsVisibleHistory() {
-		RunSnapshot snapshot = snapshot();
-		when(this.store.get(RUN_ID)).thenReturn(snapshot);
-
-		ReflectionTestUtils.invokeMethod(this.service, "isRecordTranscript", RUN_ID, SESSION_ID,
-				List.of(new UserMessage("原话"), new AssistantMessage("上一轮终稿")), false);
-
-		@SuppressWarnings("unchecked")
-		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
-		assertThat(entries.getValue()).extracting(TranscriptEntry::kind, TranscriptEntry::text)
-			.containsExactly(org.assertj.core.groups.Tuple.tuple("user", "原话"),
-					org.assertj.core.groups.Tuple.tuple("assistant", "上一轮终稿"));
-	}
-
-	@Test
-	void failureWritePointReadsTheSnapshotHistory() {
-		RunSnapshot snapshot = snapshot();
-		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("原话"))));
-		when(this.store.get(RUN_ID)).thenReturn(snapshot);
-
-		ReflectionTestUtils.invokeMethod(this.service, "recordTranscriptFromSnapshot", RUN_ID, SESSION_ID);
-
-		@SuppressWarnings("unchecked")
-		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
-		assertThat(entries.getValue()).extracting(TranscriptEntry::text).containsExactly("原话");
-	}
-
-	@Test
-	void terminalWriteKeepsOnlyTheToolOwnerForASharedTextSegment() {
-		TranscriptEntry plain = assistantWithTextSegment(RUN_ID, "同一正文", null, 27L);
-		TranscriptEntry tool = assistantWithTextSegment(RUN_ID, "同一正文", "create-1", 27L);
-		when(this.transcript.readPage(SESSION_ID, TENANT, USER, null, 500))
-			.thenReturn(ConversationTranscriptStore.ReadPage.EMPTY);
-		when(this.transcript.append(eq(SESSION_ID), eq(TENANT), eq(USER), anyList(), eq(1L))).thenReturn(true);
-
-		ReflectionTestUtils.invokeMethod(this.service, "appendTerminalEntries", RUN_ID, SESSION_ID, snapshot(),
-				List.of(plain, tool), null, false, false);
-
-		@SuppressWarnings("unchecked")
-		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), eq(1L));
-		assertThat(entries.getValue()).extracting(TranscriptEntry::entryId)
-			.containsExactly(RUN_ID + ":user", tool.entryId());
-		assertThat(entries.getValue().get(0).kind()).isEqualTo("user");
-		assertThat(entries.getValue().get(0).text()).isEqualTo("原话");
-	}
-
-	@Test
-	void terminalWriteRemovesOnlyTheSupersededPersistedPlainEntryBeforeAppending() {
-		TranscriptEntry oldPlain = assistantWithTextSegment(RUN_ID, "同一正文", null, 27L);
-		TranscriptEntry tool = assistantWithTextSegment(RUN_ID, "同一正文", "create-1", 27L);
-		when(this.transcript.readPage(SESSION_ID, TENANT, USER, null, 500)).thenReturn(
-				new ConversationTranscriptStore.ReadPage(List.of(oldPlain, tool), 2L, 1L, null, false, false));
-		when(this.transcript.remove(SESSION_ID, TENANT, USER, java.util.Set.of(oldPlain.entryId()), 1L)).thenReturn(true);
-		when(this.transcript.append(eq(SESSION_ID), eq(TENANT), eq(USER), anyList(), eq(1L))).thenReturn(true);
-
-		ReflectionTestUtils.invokeMethod(this.service, "appendTerminalEntries", RUN_ID, SESSION_ID, snapshot(),
-				List.of(tool), null, false, false);
-
-		org.mockito.InOrder order = org.mockito.Mockito.inOrder(this.transcript);
-		order.verify(this.transcript).remove(SESSION_ID, TENANT, USER, java.util.Set.of(oldPlain.entryId()), 1L);
-		order.verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), anyList(), eq(1L));
-	}
-
-	@Test
-	void terminalWriteFindsSupersededPlainAfterTheFirstFiveHundredEntries() {
-		TranscriptEntry oldPlain = assistantWithTextSegment(RUN_ID, "同一正文", null, 27L);
-		TranscriptEntry tool = assistantWithTextSegment(RUN_ID, "同一正文", "create-1", 27L);
-		List<TranscriptEntry> firstPage = new ArrayList<>();
-		for (int i = 0; i < 500; i++) {
-			firstPage.add(TranscriptEntries.user("run-old-" + i, i, i, "旧问题" + i));
-		}
-		when(this.transcript.readPage(SESSION_ID, TENANT, USER, null, 500)).thenReturn(
-				new ConversationTranscriptStore.ReadPage(firstPage, 501L, 1L, "500", true, false));
-		when(this.transcript.readPage(SESSION_ID, TENANT, USER, 500L, 500)).thenReturn(
-				new ConversationTranscriptStore.ReadPage(List.of(oldPlain, tool), 501L, 2L, null, false, false));
-		when(this.transcript.remove(SESSION_ID, TENANT, USER, java.util.Set.of(oldPlain.entryId()), 1L)).thenReturn(true);
-		when(this.transcript.append(eq(SESSION_ID), eq(TENANT), eq(USER), anyList(), eq(1L))).thenReturn(true);
-
-		ReflectionTestUtils.invokeMethod(this.service, "appendTerminalEntries", RUN_ID, SESSION_ID, snapshot(),
-				List.of(tool), null, false, false);
-
-		verify(this.transcript).remove(SESSION_ID, TENANT, USER, java.util.Set.of(oldPlain.entryId()), 1L);
-	}
-
-	@Test
-	void terminalWriteKeepsPlainWithSegmentsNotOwnedByTheTool() {
-		TranscriptEntry plain = assistantWithTextSegment(RUN_ID, "共享", null, 27L)
-			.withContent("共享独立", "独立推理")
-			.withSegments(List.of(
-					new TranscriptEntry.SegmentView("text", "共享", null, 27L),
-					new TranscriptEntry.SegmentView("text", "独立", null, 28L),
-					new TranscriptEntry.SegmentView("reasoning", "独立推理", null, 29L)));
-		TranscriptEntry tool = assistantWithTextSegment(RUN_ID, "共享", "create-1", 27L);
-		when(this.transcript.readPage(SESSION_ID, TENANT, USER, null, 500)).thenReturn(
-				new ConversationTranscriptStore.ReadPage(List.of(plain, tool), 2L, 1L, null, false, false));
-		when(this.transcript.append(eq(SESSION_ID), eq(TENANT), eq(USER), anyList(), eq(1L))).thenReturn(true);
-
-		ReflectionTestUtils.invokeMethod(this.service, "appendTerminalEntries", RUN_ID, SESSION_ID, snapshot(),
-				List.of(plain, tool), null, false, false);
-
-		@SuppressWarnings("unchecked")
-		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), eq(1L));
-		assertThat(entries.getValue()).extracting(TranscriptEntry::entryId)
-			.containsExactly(RUN_ID + ":user", plain.entryId(), tool.entryId());
-		verify(this.transcript, never()).remove(anyString(), anyLong(), anyLong(), any(), anyLong());
-	}
-
-	private static TranscriptEntry assistantWithTextSegment(String runId, String text, String toolCallId, long seq) {
-		List<TranscriptEntry.ToolCallView> calls = toolCallId == null ? List.of()
-				: List.of(new TranscriptEntry.ToolCallView(toolCallId, "function", "create_task", "{}"));
-		return TranscriptEntries.assistant(runId, 0L, 1L, text, calls, null)
-			.withSegments(List.of(new TranscriptEntry.SegmentView("text", text, null, seq)));
-	}
-
-	@Test
-	void pendingReasoningOnlyToolUsesCompleteLocalTimelineWhenArchiveIsTruncated() {
-		RunRegistry runRegistry = mock(RunRegistry.class);
-		SseChatEmitter out = new SseChatEmitter(RUN_ID, this.store, new InMemoryFrameStore(),
-				Runnable::run, AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
-				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
-				com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null,
-				new ToolResultLimiter(this.properties));
-		ReflectionTestUtils.setField(out, "deliveryIdentity",
-				new com.example.configmgr.ai.tenant.TenantUser(TENANT, USER));
-		when(runRegistry.find(RUN_ID)).thenReturn(out);
-		SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, runRegistry,
-				mock(ConfirmGate.class), mock(ToolRegistry.class), this.codec, mock(ToolActivityBeacon.class),
-				mock(CancellationRegistry.class), new ToolResultLimiter(this.properties), List.of());
-		manager.setConversationTranscriptStore(this.transcript);
-		RunSnapshot snapshot = snapshot();
-		PendingToolCall pending = pending("create-reasoning-only");
-		String reasoning = "首个创建前的真实长思考".repeat(600);
-		int split = reasoning.length() / 2;
-		AssistantMessage assistant = AssistantMessage.builder().content("")
-			.properties(Map.of("reasoningContent", reasoning))
-			.toolCalls(List.of(new AssistantMessage.ToolCall("create-reasoning-only", "function", "create_task", "{}")))
-			.build();
-		out.reasoningDelta(reasoning.substring(0, split));
-		out.reasoningDelta(reasoning.substring(split));
-		out.toolStart(pending);
-		FrameStore truncated = mock(FrameStore.class);
-		when(truncated.readFromWithStatus(anyString(), any(Long.class), any(Integer.class)))
-			.thenReturn(new FrameStore.ReadResult(List.of(), false, true, 0L, 0L));
-		ReflectionTestUtils.setField(out, "frames", truncated);
-
-		ReflectionTestUtils.invokeMethod(manager, "recordPendingTranscript", RUN_ID, snapshot,
-				new Prompt(List.of(new UserMessage("原话"))), assistant, List.of(pending));
-
-		@SuppressWarnings("unchecked")
-		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
-		TranscriptEntry persisted = entries.getValue().getFirst();
-		assertThat(persisted.text()).isEmpty();
-		assertThat(persisted.reasoning()).isEqualTo(reasoning);
-		assertThat(persisted.segments()).extracting(TranscriptEntry.SegmentView::kind)
-			.containsExactly("reasoning", "tool");
-		assertThat(persisted.segments().getFirst().text()).isEqualTo(reasoning);
-		assertThat(persisted.segments().getFirst().startedAt()).isNotNull();
-		assertThat(persisted.segments().getFirst().lastFrameAt()).isNotNull();
-	}
-
-	@Test
-	void pendingToolTranscriptsKeepReasoningOwnershipAcrossModelHostModelEntries() throws Exception {
-		RunRegistry runRegistry = mock(RunRegistry.class);
-		SseChatEmitter out = new SseChatEmitter(RUN_ID, this.store, new InMemoryFrameStore(),
-				Runnable::run, AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
-				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
-				com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null,
-				new ToolResultLimiter(this.properties));
-		ReflectionTestUtils.setField(out, "deliveryIdentity",
-				new com.example.configmgr.ai.tenant.TenantUser(TENANT, USER));
-		when(runRegistry.find(RUN_ID)).thenReturn(out);
-		SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, runRegistry,
-				mock(ConfirmGate.class), mock(ToolRegistry.class), this.codec, mock(ToolActivityBeacon.class),
-				mock(CancellationRegistry.class), new ToolResultLimiter(this.properties), List.of());
-		manager.setConversationTranscriptStore(this.transcript);
-		RunSnapshot snapshot = snapshot();
-		PendingToolCall firstModel = pending("model-1");
-		AssistantMessage firstAssistant = toolAssistant("model-1", "模型正文一", "模型思考一");
-		out.reasoningDelta("模型思考一");
-		out.textStart();
-		out.delta("模型正文一");
-		out.textEnd(5);
-		out.toolStart(firstModel);
-		ReflectionTestUtils.invokeMethod(manager, "recordPendingTranscript", RUN_ID, snapshot,
-				new Prompt(List.of(new UserMessage("原话"))), firstAssistant, List.of(firstModel));
-
-		PendingToolCall host = ReflectionTestUtils.invokeMethod(
-				Class.forName("com.example.configmgr.ai.form.HostForm"), "frontendTool",
-				"host-nav", "navigate_to", "{}");
-		AssistantMessage hostAssistant = toolAssistant("host-nav", "", "模型思考一");
-		out.toolStart(host);
-		ReflectionTestUtils.invokeMethod(manager, "recordPendingTranscript", RUN_ID, snapshot,
-				new Prompt(List.of(new UserMessage("原话"))), hostAssistant, List.of(host));
-
-		PendingToolCall secondModel = pending("model-2");
-		AssistantMessage secondAssistant = toolAssistant("model-2", "模型正文二", "模型思考二");
-		out.reasoningDelta("模型思考二");
-		out.textStart();
-		out.delta("模型正文二");
-		out.textEnd(5);
-		out.toolStart(secondModel);
-		ReflectionTestUtils.invokeMethod(manager, "recordPendingTranscript", RUN_ID, snapshot,
-				new Prompt(List.of(new UserMessage("原话"))), secondAssistant, List.of(secondModel));
-
-		@SuppressWarnings("unchecked")
-		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript, org.mockito.Mockito.times(3))
-			.append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
-		TranscriptEntry first = entries.getAllValues().get(0).getFirst();
-		TranscriptEntry hostEntry = entries.getAllValues().get(1).getFirst();
-		TranscriptEntry secondModelEntry = entries.getAllValues().get(2).getFirst();
-		assertThat(first.reasoning()).isEqualTo("模型思考一");
-		assertThat(first.segments()).extracting(TranscriptEntry.SegmentView::kind)
-			.containsExactly("reasoning", "text", "tool");
-		assertThat(first.segments().getFirst().startedAt()).isNotNull();
-		assertThat(first.segments().getFirst().endedAt()).isNotNull();
-		assertThat(first.segments().getFirst().lastFrameAt()).isNotNull();
-		assertThat(hostEntry.reasoning()).isNull();
-		assertThat(hostEntry.text()).isEmpty();
-		assertThat(hostEntry.segments()).extracting(TranscriptEntry.SegmentView::kind)
+		TranscriptEntry assistant = entries.stream()
+			.filter(entry -> "assistant".equals(entry.kind()) && !entry.toolCalls().isEmpty())
+			.findFirst().orElseThrow();
+		assertThat(assistant.entryId()).isEqualTo(RUN_ID + ":assistant:export-rejected");
+		assertThat(assistant.text()).as("host 工具条目只有工具段，没有正文").isEmpty();
+		assertThat(assistant.reasoning()).as("host 工具条目不得携带思考").isEmpty();
+		assertThat(assistant.segments()).extracting(TranscriptEntry.SegmentView::kind)
 			.containsExactly("tool");
-		assertThat(hostEntry.segments().getFirst().toolCallId()).isEqualTo("host-nav");
-		assertThat(secondModelEntry.reasoning()).isEqualTo("模型思考二");
-		assertThat(secondModelEntry.segments()).extracting(TranscriptEntry.SegmentView::kind)
-			.containsExactly("reasoning", "text", "tool");
-		assertThat(secondModelEntry.segments().getFirst().text()).isEqualTo("模型思考二");
-
-		com.example.configmgr.ai.gate.ToolPreflightService.PreflightReport report =
-				mock(com.example.configmgr.ai.gate.ToolPreflightService.PreflightReport.class);
-		when(report.asMap()).thenReturn(Map.of());
-		PendingToolCall exportHost = ReflectionTestUtils.invokeMethod(
-				com.example.configmgr.ai.form.ExportStartForm.class, "confirm", "host-export", "{}", report);
-		assertThat(TranscriptEntries.toolCallState(exportHost, PendingToolCall.PENDING))
-			.containsEntry("transcriptReasoningVisible", false);
-	}
-
-	private static PendingToolCall pending(String id) {
-		PendingToolCall pending = new PendingToolCall();
-		pending.setToolCallId(id);
-		pending.setName("list_tasks");
-		pending.setKind(PendingToolCall.KIND_BACKEND);
-		pending.setStatus(PendingToolCall.PENDING);
-		return pending;
-	}
-
-	private static AssistantMessage toolAssistant(String id, String text, String reasoning) {
-		return AssistantMessage.builder().content(text).properties(Map.of("reasoningContent", reasoning))
-			.toolCalls(List.of(new AssistantMessage.ToolCall(id, "function", "list_tasks", "{}")))
-			.build();
+		assertThat(assistant.segments().getFirst().toolCallId()).isEqualTo("export-rejected");
+		assertThat(assistant.toolCalls().getFirst().arguments()).contains("\"revision\":3");
+		assertThat(assistant.toolCallStates().get("export-rejected")).asString().contains("REJECTED");
+		assertThat(entries).filteredOn(entry -> "export-rejected".equals(entry.toolCallId())).hasSize(1);
 	}
 
 	@Test
-	void suspendWritesThePendingToolCardToo() {
-		SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, mock(RunRegistry.class),
-				mock(ConfirmGate.class), mock(ToolRegistry.class), this.codec, mock(ToolActivityBeacon.class),
-				mock(CancellationRegistry.class), new ToolResultLimiter(this.properties), List.of());
-		manager.setConversationTranscriptStore(this.transcript);
-		RunSnapshot snapshot = snapshot();
-		PendingToolCall pending = new PendingToolCall();
-		pending.setToolCallId("c-1");
-		pending.setName("list_tasks");
-		pending.setKind(PendingToolCall.KIND_BACKEND);
-		pending.setStatus(PendingToolCall.PENDING);
-		AssistantMessage assistant = AssistantMessage.builder()
-			.content("")
-			.toolCalls(List.of(new AssistantMessage.ToolCall("c-1", "function", "list_tasks", "{}")))
-			.build();
+	void cancelledWithoutVisibleContentWritesOnlyTheUserEntry() {
+		UiRunProjector projector = new UiRunProjector(RUN_ID);
+		projector.recordFrame(frame("start", "sessionId", SESSION_ID), 1L);
 
-		ReflectionTestUtils.invokeMethod(manager, "recordPendingTranscript", RUN_ID, snapshot,
-				new Prompt(List.of(new UserMessage("原话"))), assistant, List.of(pending));
+		List<TranscriptEntry> entries = projector.terminalEntries(
+				new UiRunProjector.TerminalEntryRequest(RunSnapshot.CANCELLED, null, null, false, "原话", 600L, 500L));
 
-		@SuppressWarnings("unchecked")
-		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(this.transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), entries.capture(), anyLong());
-		assertThat(entries.getValue()).extracting(TranscriptEntry::kind)
-			.containsExactly("assistant", "tool");
-		assertThat(entries.getValue().getFirst().reasoning()).isNull();
-		assertThat(entries.getValue().getFirst().segments()).isEmpty();
-		assertThat(entries.getValue().get(1).toolCallId()).isEqualTo("c-1");
+		assertThat(entries).singleElement().satisfies(entry -> {
+			assertThat(entry.kind()).isEqualTo("user");
+			assertThat(entry.text()).isEqualTo("原话");
+		});
 	}
 
-	private RunSnapshot cancellationSnapshot(List<Message> history) {
-		RunSnapshot snapshot = snapshot();
-		snapshot.setStatus(RunSnapshot.RUNNING);
-		snapshot.setModelId("test-model");
-		snapshot.setMessageJson(this.codec.serializeAll(history));
-		snapshot.setInFlightToolCalls(List.of());
-		when(this.store.get(RUN_ID)).thenReturn(snapshot);
-		when(this.store.isStatusSavedUnlessCancelled(snapshot)).thenReturn(true);
-		return snapshot;
+	@Test
+	void reasoningOnlyToolKeepsCompleteTimelineAndFrameTimesWithoutArchive() {
+		UiRunProjector projector = new UiRunProjector(RUN_ID);
+		projector.recordFrame(frame("start", "sessionId", SESSION_ID), 1L);
+		projector.recordFrame(frame("message_start", "kind", "reasoning"), 2L);
+		projector.recordFrame(frame("delta", "kind", "reasoning", "text", "首个创建前的真实长思考"), 3L);
+		projector.recordFrame(frame("delta", "kind", "reasoning", "text", "（续）"), 4L);
+		projector.recordFrame(frame("message_end", "kind", "reasoning"), 5L);
+		projector.recordFrame(frame("tool_start", "toolCallId", "create-reasoning-only", "name", "create_task",
+				"kind", PendingToolCall.KIND_CONFIRM, "args", "{}"), 6L);
+
+		List<TranscriptEntry> entries = projector.terminalEntries(
+				new UiRunProjector.TerminalEntryRequest(RunSnapshot.DONE, null, null, false, "原话", 600L, 500L));
+
+		TranscriptEntry assistant = entries.stream()
+			.filter(entry -> "assistant".equals(entry.kind()) && !entry.toolCalls().isEmpty())
+			.findFirst().orElseThrow();
+		assertThat(assistant.text()).isEmpty();
+		assertThat(assistant.reasoning()).isEqualTo("首个创建前的真实长思考（续）");
+		assertThat(assistant.segments()).extracting(TranscriptEntry.SegmentView::kind)
+			.containsExactly("reasoning", "tool");
+		TranscriptEntry.SegmentView reasoning = assistant.segments().getFirst();
+		assertThat(reasoning.text()).isEqualTo("首个创建前的真实长思考（续）");
+		assertThat(reasoning.startedAt()).isEqualTo(1000L);
+		assertThat(reasoning.endedAt()).isEqualTo(1000L);
+		assertThat(reasoning.lastFrameAt()).isEqualTo(1000L);
 	}
 
-	private static Object accumulator(String reasoning) throws Exception {
-		Class<?> type = Class.forName("com.example.configmgr.ai.run.ResilientChatService$Accumulator");
-		java.lang.reflect.Constructor<?> constructor = type.getDeclaredConstructor(String.class);
-		constructor.setAccessible(true);
-		Object accumulator = constructor.newInstance(RUN_ID);
-		if (!reasoning.isEmpty()) {
-			java.lang.reflect.Method append = type.getDeclaredMethod("reasoning", String.class, boolean.class);
-			append.setAccessible(true);
-			append.invoke(accumulator, reasoning, true);
-		}
-		return accumulator;
+	@Test
+	void reasoningTailAfterToolIsNotLostAndEachAssistantOwnsItsTool() {
+		UiRunProjector projector = new UiRunProjector(RUN_ID);
+		projector.recordFrame(frame("start", "sessionId", SESSION_ID), 1L);
+		projector.recordFrame(frame("message_start", "kind", "reasoning"), 2L);
+		projector.recordFrame(frame("delta", "kind", "reasoning", "text", "思考一"), 3L);
+		projector.recordFrame(frame("message_end", "kind", "reasoning"), 4L);
+		projector.recordFrame(frame("message_start", "kind", "text"), 5L);
+		projector.recordFrame(frame("delta", "kind", "text", "text", "正文一"), 6L);
+		projector.recordFrame(frame("message_end", "kind", "text"), 7L);
+		projector.recordFrame(frame("tool_start", "toolCallId", "call-1", "name", "list_tasks",
+				"kind", PendingToolCall.KIND_BACKEND, "args", "{}"), 8L);
+		// park 尾段：工具已 start 后仍到达的 reasoning，不得因归档前缀/切段而丢失。
+		projector.recordFrame(frame("delta", "kind", "reasoning", "text", "思考二"), 9L);
+		projector.recordFrame(frame("message_start", "kind", "text"), 10L);
+		projector.recordFrame(frame("delta", "kind", "text", "text", "正文二"), 11L);
+		projector.recordFrame(frame("message_end", "kind", "text"), 12L);
+		projector.recordFrame(frame("tool_start", "toolCallId", "call-2", "name", "list_tasks",
+				"kind", PendingToolCall.KIND_BACKEND, "args", "{}"), 13L);
+
+		List<TranscriptEntry> entries = projector.terminalEntries(
+				new UiRunProjector.TerminalEntryRequest(RunSnapshot.DONE, null, null, false, "原话", 600L, 500L));
+		List<TranscriptEntry> assistants = entries.stream()
+			.filter(entry -> "assistant".equals(entry.kind())).toList();
+
+		assertThat(assistants).hasSize(2);
+		assertThat(assistants.get(0).reasoning()).isEqualTo("思考一");
+		assertThat(assistants.get(0).toolCalls()).singleElement()
+			.satisfies(call -> assertThat(call.id()).isEqualTo("call-1"));
+		assertThat(assistants.get(0).segments()).extracting(TranscriptEntry.SegmentView::kind)
+			.containsExactly("reasoning", "text", "tool");
+		assertThat(assistants.get(1).reasoning()).isEqualTo("思考二");
+		assertThat(assistants.get(1).text()).isEqualTo("正文二");
+		assertThat(assistants.get(1).toolCalls()).singleElement()
+			.satisfies(call -> assertThat(call.id()).isEqualTo("call-2"));
+		assertThat(assistants.get(1).segments()).extracting(TranscriptEntry.SegmentView::kind)
+			.containsExactly("reasoning", "text", "tool");
 	}
 
-	private static TranscriptEntry pendingParkEntry(String toolCallId, String name, String arguments,
-	                                                String reasoning, List<TranscriptEntry.SegmentView> segments) {
-		PendingToolCall pending = new PendingToolCall();
-		pending.setToolCallId(toolCallId);
-		pending.setType("function");
-		pending.setName(name);
-		pending.setKind(PendingToolCall.KIND_CONFIRM);
-		pending.setStatus(PendingToolCall.PENDING);
-		pending.setArguments(arguments);
-		Map<String, Object> states = Map.of(toolCallId,
-				TranscriptEntries.toolCallState(pending, PendingToolCall.PENDING));
-		return TranscriptEntries.assistant(RUN_ID, 0L, 1L, "",
-				List.of(new TranscriptEntry.ToolCallView(toolCallId, "function", name, arguments)), states)
-			.withContent("", reasoning)
-			.withSegments(segments);
+	@Test
+	void pendingToolStartProjectsAssistantAndPendingToolCard() {
+		UiRunProjector projector = new UiRunProjector(RUN_ID);
+		projector.recordFrame(frame("start", "sessionId", SESSION_ID), 1L);
+		projector.recordFrame(frame("tool_start", "toolCallId", "call-pending", "name", "list_tasks",
+				"kind", PendingToolCall.KIND_BACKEND, "args", "{}"), 2L);
+
+		List<TranscriptEntry> entries = projector.terminalEntries(
+				new UiRunProjector.TerminalEntryRequest(RunSnapshot.DONE, null, null, false, "原话", 600L, 500L));
+
+		assertThat(entries).extracting(TranscriptEntry::kind).containsExactly("user", "assistant", "tool");
+		TranscriptEntry assistant = entries.get(1);
+		assertThat(assistant.toolCalls()).singleElement()
+			.satisfies(call -> assertThat(call.id()).isEqualTo("call-pending"));
+		assertThat(assistant.toolCallStates().get("call-pending")).asString()
+			.contains(PendingToolCall.PENDING);
+		TranscriptEntry tool = entries.get(2);
+		assertThat(tool).extracting(TranscriptEntry::toolCallId, TranscriptEntry::status)
+			.containsExactly("call-pending", PendingToolCall.PENDING);
+	}
+
+	@Test
+	void terminalOutboxRelayWritesProjectorEntriesIdempotentlyByEntryId() {
+		UiRunProjector projector = new UiRunProjector(RUN_ID);
+		projector.recordFrame(frame("start", "sessionId", SESSION_ID), 1L);
+		projector.recordFrame(frame("message_start", "kind", "text"), 2L);
+		projector.recordFrame(frame("delta", "kind", "text", "text", "答"), 3L);
+		projector.recordFrame(frame("message_end", "kind", "text"), 4L);
+		List<TranscriptEntry> entries = projector.terminalEntries(
+				new UiRunProjector.TerminalEntryRequest(RunSnapshot.DONE, null, null, false, "原话", 600L, 500L));
+		TerminalOutbox outbox = new TerminalOutbox(RUN_ID, SESSION_ID, TENANT, USER, 0L, RunSnapshot.DONE, 2L,
+				entries, false, 1L);
+		RunStore store = mock(RunStore.class);
+		ConversationTranscriptStore transcript = mock(ConversationTranscriptStore.class);
+		TerminalOutboxRelay relay = new TerminalOutboxRelay(store, transcript);
+
+		when(transcript.readPage(SESSION_ID, TENANT, USER, null, 500))
+			.thenReturn(page(List.of(entries.getFirst())));
+		when(transcript.append(eq(SESSION_ID), eq(TENANT), eq(USER), any(), eq(0L))).thenReturn(true);
+
+		TerminalOutboxRelay.Result partial = relay.relay(outbox, false);
+
+		assertThat(partial.completed()).isFalse();
+		ArgumentCaptor<List<TranscriptEntry>> appended = ArgumentCaptor.forClass(List.class);
+		verify(transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), appended.capture(), eq(0L));
+		assertThat(appended.getValue()).extracting(TranscriptEntry::entryId)
+			.as("已确认的用户条目不得重复写入，只补缺失的 assistant")
+			.containsExactly(entries.get(1).entryId());
+
+		when(transcript.readPage(SESSION_ID, TENANT, USER, null, 500))
+			.thenReturn(page(entries));
+		when(store.markTerminalOutboxHistoryWritten(RUN_ID)).thenReturn(true);
+		when(store.clearSessionCurrentStrict(SESSION_ID, RUN_ID)).thenReturn(true);
+		when(store.deleteTerminalOutbox(RUN_ID, 0L)).thenReturn(true);
+
+		TerminalOutboxRelay.Result completed = relay.relay(outbox, false);
+
+		assertThat(completed.completed()).isTrue();
+		assertThat(completed.historyComplete()).isTrue();
+		verify(store).markTerminalOutboxHistoryWritten(RUN_ID);
+		verify(store).clearSessionCurrentStrict(SESSION_ID, RUN_ID);
+		verify(store).deleteTerminalOutbox(RUN_ID, 0L);
+		verify(transcript, times(1)).append(eq(SESSION_ID), eq(TENANT), eq(USER), any(), eq(0L));
 	}
 
 	@Test
 	void parkBatchFlushesReasoningTailBeforeSuspendSaveAndTranscript() throws Exception {
 		InMemoryFrameStore frames = new InMemoryFrameStore();
+		UiSnapshotTestWiring.readSnapshotsFrom(this.store, frames);
 		RunRegistry runRegistry = mock(RunRegistry.class);
 		SseChatEmitter out = new SseChatEmitter(RUN_ID, this.store, frames,
 				Runnable::run, AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
 				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
-				com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null,
-				new ToolResultLimiter(this.properties));
+				SseWriteBudget.direct(), null, null, new ToolResultLimiter(this.properties));
 		ReflectionTestUtils.setField(out, "deliveryIdentity",
 				new com.example.configmgr.ai.tenant.TenantUser(TENANT, USER));
 		when(runRegistry.find(RUN_ID)).thenReturn(out);
@@ -695,6 +344,7 @@ class TranscriptWritePointsTest {
 		manager.setConversationTranscriptStore(this.transcript);
 		RunSnapshot snapshot = snapshot();
 		when(this.store.get(RUN_ID)).thenReturn(snapshot);
+		when(this.store.isWritePermitted(eq(RUN_ID), eq("transcript"))).thenReturn(true);
 		String reasoningPrefix = "推".repeat(366);
 		String reasoningTail = "理".repeat(32);
 		String reasoning = reasoningPrefix + reasoningTail;
@@ -739,12 +389,127 @@ class TranscriptWritePointsTest {
 
 		assertThat(saveLengths).singleElement().satisfies(lengths -> {
 			assertThat(lengths[0]).as("saveSuspended 前归档 reasoning 已含尾段").isEqualTo(398);
-			assertThat(lengths[1]).isZero();
+			assertThat(lengths[1]).as("saveSuspended 前尚无正文").isZero();
 		});
 		assertThat(appendLengths).singleElement().satisfies(lengths -> {
 			assertThat(lengths[0]).as("park transcript 回调时归档 reasoning 已含尾段").isEqualTo(398);
-			assertThat(lengths[1]).isZero();
+			assertThat(lengths[1]).as("park transcript 回调时尚无正文").isZero();
 		});
+	}
+
+	@Test
+	void parkTranscriptIsSkippedWhenSnapshotHasNoIdentity() {
+		SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, mock(RunRegistry.class),
+				mock(ConfirmGate.class), mock(ToolRegistry.class), this.codec, mock(ToolActivityBeacon.class),
+				mock(CancellationRegistry.class), new ToolResultLimiter(this.properties), List.of());
+		manager.setConversationTranscriptStore(this.transcript);
+		RunSnapshot snapshot = new RunSnapshot();
+		snapshot.setRunId(RUN_ID);
+		snapshot.setSessionId(SESSION_ID);
+		snapshot.setTenantId(0L);
+		snapshot.setUserId(0L);
+		snapshot.setStatus(RunSnapshot.RUNNING);
+		PendingToolCall pending = pending("anon-park");
+		AssistantMessage assistant = AssistantMessage.builder().content("")
+				.toolCalls(List.of(new AssistantMessage.ToolCall("anon-park", "function", "list_tasks", "{}")))
+				.build();
+
+		ReflectionTestUtils.invokeMethod(manager, "recordPendingTranscript", RUN_ID, snapshot,
+				new Prompt(List.of(new UserMessage("原话"))), assistant, List.of(pending));
+
+		verify(this.transcript, never()).append(anyString(), anyLong(), anyLong(), any(), anyLong());
+	}
+
+	@Test
+	void cancelUsesLatestRejectedPendingArgumentsInsteadOfStaleSnapshot() throws Exception {
+		String stale = "{\"taskId\":7,\"items\":[{\"defCode\":\"CURRENCY\",\"conditions\":{\"code\":\"CNY\",\"name\":\"旧名称\"}}],\"revision\":2}";
+		String latest = "{\"taskId\":7,\"items\":[{\"defCode\":\"CURRENCY\",\"conditions\":{\"code\":\"EUR\",\"name\":\"欧元\"}}],\"currentValues\":[{\"defCode\":\"CURRENCY\",\"conditions\":{\"code\":\"EUR\",\"name\":\"欧元\"}}],\"revision\":3}";
+		PendingToolCall inFlight = new PendingToolCall();
+		inFlight.setToolCallId("export-rejected");
+		inFlight.setName("start_export");
+		inFlight.setKind(PendingToolCall.KIND_CONFIRM);
+		inFlight.setStatus(PendingToolCall.PENDING);
+		inFlight.setArguments(stale);
+		PendingToolCall settled = new PendingToolCall();
+		settled.setToolCallId("export-rejected");
+		settled.setName("start_export");
+		settled.setKind(PendingToolCall.KIND_CONFIRM);
+		settled.setStatus(PendingToolCall.REJECTED);
+		settled.setOutcome("rejected");
+		settled.setArguments(latest);
+		settled.setResultText("用户拒绝，未执行");
+		RunSnapshot snapshot = cancellationSnapshot(List.of(new UserMessage("原话")));
+		snapshot.setInFlightToolCalls(List.of(inFlight));
+		when(this.store.pending(RUN_ID, "export-rejected")).thenReturn(settled);
+
+		ReflectionTestUtils.invokeMethod(newChatService(), "persistCancelledSnapshot", RUN_ID, SESSION_ID,
+				accumulator(""), 1, snapshot, "", true, null);
+
+		List<Message> cancelled = this.codec.deserializeAll(snapshot.getMessageJson());
+		AssistantMessage assistant = cancelled.stream().filter(message -> message instanceof AssistantMessage candidate
+				&& candidate.hasToolCalls()).map(AssistantMessage.class::cast).findFirst().orElseThrow();
+		assertThat(assistant.getToolCalls().getFirst().arguments()).isEqualTo(latest);
+		assertThat(settled.getStatus()).isEqualTo(PendingToolCall.REJECTED);
+		assertThat(settled.getCreatedJobId()).isNull();
+	}
+
+	@Test
+	void cancelWithoutSettledPendingKeepsSnapshotArguments() throws Exception {
+		PendingToolCall inFlight = new PendingToolCall();
+		inFlight.setToolCallId("snapshot-only");
+		inFlight.setName("start_export");
+		inFlight.setKind(PendingToolCall.KIND_CONFIRM);
+		inFlight.setStatus(PendingToolCall.PENDING);
+		inFlight.setArguments("{\"revision\":2,\"code\":\"CNY\"}");
+		RunSnapshot snapshot = cancellationSnapshot(List.of(new UserMessage("原话")));
+		snapshot.setInFlightToolCalls(List.of(inFlight));
+
+		ReflectionTestUtils.invokeMethod(newChatService(), "persistCancelledSnapshot", RUN_ID, SESSION_ID,
+				accumulator(""), 1, snapshot, "", true, null);
+
+		List<Message> cancelled = this.codec.deserializeAll(snapshot.getMessageJson());
+		AssistantMessage assistant = cancelled.stream().filter(message -> message instanceof AssistantMessage candidate
+				&& candidate.hasToolCalls()).map(AssistantMessage.class::cast).findFirst().orElseThrow();
+		assertThat(assistant.getToolCalls().getFirst().arguments()).isEqualTo(inFlight.getArguments());
+	}
+
+	private ResilientChatService newChatService() {
+		return new ResilientChatService(mock(AiProviderRegistry.class), mock(ChatMemory.class), this.codec,
+				this.store, mock(RunRegistry.class), mock(ToolRegistry.class), mock(ContextBuilder.class),
+				mock(AiSessionService.class), this.properties, mock(CancellationRegistry.class),
+				mock(ToolActivityBeacon.class), mock(ScheduledExecutorService.class));
+	}
+
+	private RunSnapshot cancellationSnapshot(List<Message> history) {
+		RunSnapshot snapshot = snapshot();
+		snapshot.setStatus(RunSnapshot.RUNNING);
+		snapshot.setModelId("test-model");
+		snapshot.setMessageJson(this.codec.serializeAll(history));
+		snapshot.setInFlightToolCalls(List.of());
+		when(this.store.get(RUN_ID)).thenReturn(snapshot);
+		return snapshot;
+	}
+
+	private static Object accumulator(String reasoning) throws Exception {
+		Class<?> type = Class.forName("com.example.configmgr.ai.run.ResilientChatService$Accumulator");
+		java.lang.reflect.Constructor<?> constructor = type.getDeclaredConstructor(String.class);
+		constructor.setAccessible(true);
+		Object accumulator = constructor.newInstance(RUN_ID);
+		if (!reasoning.isEmpty()) {
+			java.lang.reflect.Method append = type.getDeclaredMethod("reasoning", String.class, boolean.class);
+			append.setAccessible(true);
+			append.invoke(accumulator, reasoning, true);
+		}
+		return accumulator;
+	}
+
+	private static PendingToolCall pending(String id) {
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId(id);
+		pending.setName("list_tasks");
+		pending.setKind(PendingToolCall.KIND_BACKEND);
+		pending.setStatus(PendingToolCall.PENDING);
+		return pending;
 	}
 
 	private static List<String> chunks(String text, int parts) {
@@ -752,8 +517,8 @@ class TranscriptWritePointsTest {
 		int base = text.length() / parts;
 		int remainder = text.length() % parts;
 		int offset = 0;
-		for (int i = 0; i < parts; i++) {
-			int size = base + (i < remainder ? 1 : 0);
+		for (int index = 0; index < parts; index++) {
+			int size = base + (index < remainder ? 1 : 0);
 			chunks.add(text.substring(offset, offset + size));
 			offset += size;
 		}
@@ -782,11 +547,23 @@ class TranscriptWritePointsTest {
 		snapshot.setTenantId(TENANT);
 		snapshot.setUserId(USER);
 		snapshot.setCreatedAtMs(500L);
-		// 终态补写用户原文的当前判据：快照里必须有请求原文与轮首时刻。
 		snapshot.setRequestText("原话");
 		snapshot.setTurnStartedAtMs(600L);
 		snapshot.setRunEpoch(1L);
 		return snapshot;
 	}
 
+	private static ConversationTranscriptStore.ReadPage page(List<TranscriptEntry> entries) {
+		return new ConversationTranscriptStore.ReadPage(entries, entries.size(), 1L, null, false, false);
+	}
+
+	private static Map<String, Object> frame(String type, Object... pairs) {
+		Map<String, Object> frame = new LinkedHashMap<>();
+		frame.put("type", type);
+		frame.put("atMs", 1000L);
+		for (int index = 0; index + 1 < pairs.length; index += 2) {
+			frame.put(String.valueOf(pairs[index]), pairs[index + 1]);
+		}
+		return frame;
+	}
 }
