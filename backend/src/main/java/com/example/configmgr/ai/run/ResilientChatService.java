@@ -1954,6 +1954,9 @@ public class ResilientChatService {
     private record TerminalCommitOutcome(boolean committed, Boolean historyComplete, String reason) {
     }
 
+    private record TerminalAttempt(SseChatEmitter.TerminalMaterial material, TerminalOutbox outbox) {
+    }
+
     /**
      * 环外异常出口的失败终态：统一 {@code commitTerminal}（原子五键）；relay 存在时同步推进，
      * 缺席时仍提交终态并由调用方发明确 error（historyComplete=false/degraded）。
@@ -2007,14 +2010,33 @@ public class ResilientChatService {
         if (snapshot == null) {
             return new TerminalCommitOutcome(false, false, "NO_SNAPSHOT");
         }
-        SseChatEmitter.TerminalMaterial material = terminalMaterial(snapshot, out, status, code, message, unconfirmed);
-        if (material == null) {
+        TerminalAttempt attempt = terminalAttempt(snapshot, out, status, code, message, unconfirmed);
+        if (attempt == null) {
             return new TerminalCommitOutcome(false, false, "PROJECTION_FAILED");
+        }
+        return commitTerminal(snapshot, attempt, out);
+    }
+
+    private TerminalAttempt terminalAttempt(RunSnapshot snapshot, SseChatEmitter out, String status,
+                                            String code, String message, boolean unconfirmed) {
+        return terminalAttempt(snapshot, out, status, code, message, unconfirmed, null);
+    }
+
+    private TerminalAttempt terminalAttempt(RunSnapshot snapshot, SseChatEmitter out, String status,
+                                            String code, String message, boolean unconfirmed, String stoppedText) {
+        SseChatEmitter.TerminalMaterial material = terminalMaterial(snapshot, out, status, code, message, unconfirmed,
+                stoppedText);
+        if (material == null) {
+            return null;
         }
         TerminalOutbox outbox = new TerminalOutbox(snapshot.getRunId(), snapshot.getSessionId(), snapshot.getTenantId(),
                 snapshot.getUserId(), snapshot.getRunEpoch(), status, material.snapshotVersion(), material.entries(),
                 false, System.currentTimeMillis());
-        RunStore.TerminalCommitResult committed = isTerminalCommitted(snapshot, material, outbox);
+        return new TerminalAttempt(material, outbox);
+    }
+
+    private TerminalCommitOutcome commitTerminal(RunSnapshot snapshot, TerminalAttempt attempt, SseChatEmitter out) {
+        RunStore.TerminalCommitResult committed = isTerminalCommitted(snapshot, attempt.material(), attempt.outbox());
         if (committed == null) {
             return new TerminalCommitOutcome(false, false, "COMMIT_FAILED");
         }
@@ -2024,7 +2046,7 @@ public class ResilientChatService {
         if (this.terminalRelay == null) {
             return new TerminalCommitOutcome(true, false, "RELAY_ABSENT");
         }
-        TerminalOutboxRelay.Result relay = this.terminalRelay.relay(outbox, false);
+        TerminalOutboxRelay.Result relay = this.terminalRelay.relay(attempt.outbox(), false);
         if (!relay.completed()) {
             log.warn("terminal outbox relay incomplete runId={} reason={} confirmed={}/{} (kept for reentry)",
                     snapshot.getRunId(), relay.reason(), relay.confirmedEntries(), relay.totalEntries());
@@ -2034,11 +2056,19 @@ public class ResilientChatService {
 
     private SseChatEmitter.TerminalMaterial terminalMaterial(RunSnapshot snapshot, SseChatEmitter out, String status,
                                                              String code, String message, boolean unconfirmed) {
+        return terminalMaterial(snapshot, out, status, code, message, unconfirmed, null);
+    }
+
+    private SseChatEmitter.TerminalMaterial terminalMaterial(RunSnapshot snapshot, SseChatEmitter out, String status,
+                                                             String code, String message, boolean unconfirmed,
+                                                             String stoppedText) {
         if (out != null) {
             try {
-                return out.terminalMaterial(new UiRunProjector.TerminalEntryRequest(
+                UiRunProjector.TerminalEntryRequest request = new UiRunProjector.TerminalEntryRequest(
                         status, code, message, unconfirmed, snapshot.getRequestText(), snapshot.getTurnStartedAtMs(),
-                        snapshot.transcriptUserTurnStartedAtMs()));
+                        snapshot.transcriptUserTurnStartedAtMs());
+                return stoppedText == null ? out.terminalMaterial(request)
+                        : out.terminalMaterial(request, stoppedText);
             } catch (RuntimeException ex) {
                 // emitter 已装配但 hydrate/投影失败：不得用空 parts 覆盖权威快照，也不得建空 outbox。
                 log.warn("terminal projection failed runId={} reason=PROJECTION_FAILED (no terminal commit)",
@@ -3303,6 +3333,26 @@ public class ResilientChatService {
     }
 
     /**
+     * 归档里是否存在<b>正确的取消终帧</b>（{@code done{cancelled:true}}）。
+     *
+     * <p>与 {@link #cancelTerminalArchived(String)} 的分工：后者回答"整轮有没有任意终帧"（取消收尾幂等），
+     * 本方法只服务 `cancelConfirmed` 的最终复查 —— 异终态不得被误判 FINALIZED。
+     */
+    public Boolean cancelDoneArchived(String runId) {
+        if (runId == null) {
+            return null;
+        }
+        try {
+            return this.registry.of(runId).cancelDoneArchived();
+        } catch (RuntimeException ex) {
+            if (LogSampling.canAcquire("resilient-chat-runtime-catch")) {
+                log.warn("cancel done archive probe failed runId={}", runId, ex);
+            }
+            return null;
+        }
+    }
+
+    /**
      * 取消终局：快照转 CANCELLED，未决条目落 CANCELLED **并补裁决帧**，终帧
      * {@code done{cancelled:true}}。主动停止整轮的半截正文带 {@code stopped}；HITL 拒绝或放弃
      * 当前动作虽复用 CANCELLED run 终态，但不写该标记，工具配对与零副作用语义不变。
@@ -3333,14 +3383,19 @@ public class ResilientChatService {
     }
 
     private record CancelledPersistence(RunSnapshot snapshot, List<Message> history, boolean persisted,
-                                        boolean transcriptWritten) {
+                                        boolean transcriptWritten, TerminalOutbox repairOutbox) {
     }
 
     private CancelledPersistence persistCancelledSnapshot(String runId, String sessionId, Accumulator accumulator,
                                                           int attempts, RunSnapshot snapshot, String partial,
                                                           boolean userStopped, SseChatEmitter out) {
         if (snapshot == null) {
-            return new CancelledPersistence(null, List.of(), false, false);
+            return new CancelledPersistence(null, List.of(), false, false, null);
+        }
+        long heldEpoch = this.store.heldRunEpoch(runId);
+        if (heldEpoch > 0L) {
+            // 仅内存对象：让 attempt 的 outbox JSON 与 repair Lua 写入的 HASH runEpoch 同值。
+            snapshot.setRunEpoch(heldEpoch);
         }
         List<Message> history = new ArrayList<>(this.codec.deserializeAll(snapshot.getMessageJson()));
         // 纠正前缀已含在 partial 里：先移除旧前缀 assistant，避免取消时历史出现重复前缀；
@@ -3366,12 +3421,40 @@ public class ResilientChatService {
         // 调用方会把"根本没落库的本地快照"当成终态交给 clearTerminalRunState/completeClientRequest，
         // 把仍在跑的轮标成"已完成"。故改用 saveStatusUnlessCancelled：与 save 同一条写路径
         // （租约只读 / fence 陈旧 / 拒写判据逐字不变），但把这一笔到底有没有落库如实返回。
-        TerminalCommitOutcome outcome = commitTerminal(snapshot, out, RunSnapshot.CANCELLED,
+        TerminalAttempt attempt = terminalAttempt(snapshot, out, RunSnapshot.CANCELLED,
                 ErrorCodes.AI_RUN_CANCELLED, "本轮已取消", false);
-        if (!outcome.committed()) {
-            return new CancelledPersistence(null, history, false, false);
+        if (attempt == null) {
+            return new CancelledPersistence(null, history, false, false, null);
         }
-        return new CancelledPersistence(snapshot, history, true, outcome.historyComplete());
+        TerminalCommitOutcome outcome = commitTerminal(snapshot, attempt, out);
+        if (!outcome.committed()) {
+            return cancelledRepairPersistence(snapshot, out, partial, history, outcome);
+        }
+        return new CancelledPersistence(snapshot, history, true, outcome.historyComplete(), null);
+    }
+
+    /**
+     * 同终态缺终帧：用权威停止正文重建 outbox（不承接成功 accumulator），再交给专用 repair
+     * 在同一次 Lua 内按 fence → current → outbox 原子判定。
+     */
+    private CancelledPersistence cancelledRepairPersistence(RunSnapshot snapshot, SseChatEmitter out, String partial,
+                                                            List<Message> history, TerminalCommitOutcome outcome) {
+        if ("ALREADY_TERMINAL".equals(outcome.reason()) && RunSnapshot.CANCELLED.equals(snapshot.getStatus())) {
+            TerminalAttempt repairAttempt = terminalAttempt(snapshot, out, RunSnapshot.CANCELLED,
+                    ErrorCodes.AI_RUN_CANCELLED, "本轮已取消", false, partial);
+            if (repairAttempt == null) {
+                return new CancelledPersistence(null, history, false, false, null);
+            }
+            RunStore.TerminalRepair repair = this.store.commitCancelledTerminalRepair(snapshot,
+                    repairAttempt.material().uiSnapshotJson(), repairAttempt.material().snapshotVersion(),
+                    repairAttempt.outbox().toJson());
+            if (repair.outbox() != null
+                    && (repair.result() == RunStore.TerminalRepairResult.CLAIMED
+                        || repair.result() == RunStore.TerminalRepairResult.RESUMED)) {
+                return new CancelledPersistence(snapshot, history, false, false, repair.outbox().payload());
+            }
+        }
+        return new CancelledPersistence(null, history, false, false, null);
     }
 
     private void cancelTerminalLocked(String runId, String sessionId, Accumulator accumulator, int attempts,
@@ -3430,6 +3513,11 @@ public class ResilientChatService {
                 partial, userStopped, out);
         terminalSnapshot = persistence.snapshot();
         List<Message> history = persistence.history();
+        if (persistence.repairOutbox() != null) {
+            repairCancelledTerminal(runId, sessionId, accumulator, attempts, watchdog, out, turn, userStopped,
+                    partialChars, cancelledPendings, history, persistence.repairOutbox());
+            return;
+        }
         if (persistence.persisted()) {
             convergeMemory(runId, sessionId, history);
         } else if (this.cancelFinalizer != null) {
@@ -3476,6 +3564,49 @@ public class ResilientChatService {
             // F：统一终态出口的进程内清理（终帧之后；幂等，失败只 WARN）。落库过的取消态直接交出。
             clearTerminalRunState(runId, terminalSnapshot);
         }
+    }
+
+    /**
+     * 同终态缺终帧的窄修复：只有正确的 {@code done{cancelled:true}} 落档后才做幂等 park 结算、
+     * 按 run upsert 的记忆收敛与既有 relay；冲突/未落档不记忆、不清场、不伪装成功，outbox 保留供
+     * 下一次取消 repair 重入。
+     */
+    private void repairCancelledTerminal(String runId, String sessionId, Accumulator accumulator, int attempts,
+                                         StreamWatchdog watchdog, SseChatEmitter out, TurnContext turn,
+                                         boolean userStopped, int partialChars,
+                                         List<PendingToolCall> cancelledPendings, List<Message> history,
+                                         TerminalOutbox repairOutbox) {
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put("cancelled", true);
+        extra.put("userStopped", userStopped);
+        extra.put("attempts", attempts);
+        extra.put("upstreamEvents", watchdog == null ? 0 : watchdog.upstreamEvents());
+        extra.put("partialChars", partialChars);
+        putParamsLocked(extra, turn);
+        Map<String, Object> context = contextTelemetry(sessionId, turn, accumulator);
+        SseChatEmitter.TerminalEmitOutcome emitted = out.doneWithOutcome(
+                accumulator == null ? Map.of() : accumulator.usage(turn.promptEstimate()),
+                doneModel(accumulator, turn), extra, context);
+        if (emitted != SseChatEmitter.TerminalEmitOutcome.APPENDED
+                && emitted != SseChatEmitter.TerminalEmitOutcome.TERMINAL_IDEMPOTENT) {
+            log.warn("cancel repair terminal not archived runId={} outcome={} (no memory convergence, outbox kept for retry)",
+                    runId, emitted);
+            return;
+        }
+        settleCancelledFromPark(runId, cancelledPendings);
+        convergeMemory(runId, sessionId, history);
+        if (this.terminalRelay != null) {
+            TerminalOutboxRelay.Result relay = this.terminalRelay.relay(repairOutbox, false);
+            if (!relay.completed()) {
+                log.warn("cancel repair outbox relay incomplete runId={} reason={} confirmed={}/{} (kept for reentry)",
+                        runId, relay.reason(), relay.confirmedEntries(), relay.totalEntries());
+            }
+        }
+        AiTrace.event("turn_cancelled", "attempts", attempts, "partialChars", partialChars, "upstreamEvents",
+                watchdog == null ? 0 : watchdog.upstreamEvents());
+        emitTurnEnd(runId, sessionId, "cancelled", StreamViolationException.CANCELLED, attempts, accumulator, turn,
+                watchdog);
+        clearTerminalRunState(runId, null);
     }
 
     /**

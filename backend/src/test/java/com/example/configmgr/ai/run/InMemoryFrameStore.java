@@ -79,9 +79,38 @@ final class InMemoryFrameStore implements FrameStore {
 		log(runId).put(seq, new LinkedHashMap<>(frame));
 	}
 
+	/** 置非空 = 下一次 done 帧的原子落档直接返回该受控结局（不落档；repair 负例用）。 */
+	private volatile FrameStore.AppendResult forcedTerminalResult;
+
+	/** 置非空 = 下一次 done 帧的原子落档直接抛出该异常（repair 负例用）。 */
+	private volatile RuntimeException terminalAppendFailure;
+
+	void forceTerminalResult(FrameStore.AppendResult result) {
+		this.forcedTerminalResult = result;
+	}
+
+	void failTerminalAppend(RuntimeException failure) {
+		this.terminalAppendFailure = failure;
+	}
+
 	@Override
 	public AppendResult appendAndAllocateSeq(String runId, Map<String, Object> frame, PayloadFactory payloadFactory,
 			long expectedEpoch) {
+		if ("done".equals(String.valueOf(frame.get("type")))) {
+			if (this.terminalAppendFailure != null) {
+				throw this.terminalAppendFailure;
+			}
+			FrameStore.AppendResult forced = this.forcedTerminalResult;
+			if (forced != null) {
+				if (forced.outcome() == FrameStore.AppendOutcome.TERMINAL_IDEMPOTENT
+						|| forced.outcome() == FrameStore.AppendOutcome.IDEMPOTENT) {
+					// 幂等正例：受控结局表示"终帧已在归档"；替身把该帧记入日志，供 done 恰一条断言。
+					frame.put("seq", nextSeq(runId));
+					append(runId, frame);
+				}
+				return forced;
+			}
+		}
 		long seq = nextSeq(runId);
 		if (seq <= 0L) {
 			return AppendResult.skipped();

@@ -868,6 +868,14 @@ public final class UiRunProjector {
      * 工具结果各自成 {@code tool} 条目。条目顺序严格等于投影时间线顺序，不扫描 Stream。
      */
     public List<TranscriptEntry> terminalEntries(TerminalEntryRequest request) {
+        return terminalEntries(request, null);
+    }
+
+    /**
+     * 同一终态投影，但 {@code stoppedText} 非空且状态为 CANCELLED 时，以<b>权威半截正文</b>覆盖最后
+     * 一条 assistant 条目的正文与 text 段：repair 的 outbox/transcript 不得承接成功 accumulator 正文。
+     */
+    public List<TranscriptEntry> terminalEntries(TerminalEntryRequest request, String stoppedText) {
         List<TranscriptEntry> entries = new ArrayList<>();
         if (request == null) {
             return entries;
@@ -897,7 +905,30 @@ public final class UiRunProjector {
                 }
             }
         }
+        if (RunSnapshot.CANCELLED.equals(request.status()) && StringUtils.isNotBlank(stoppedText)) {
+            applyStoppedText(entries, stoppedText);
+        }
         return entries;
+    }
+
+    /**
+     * 用权威停止正文覆盖最后一条 assistant 条目：主 text 与 text 段同步替换，其他段（reasoning/工具）保留。
+     */
+    private static void applyStoppedText(List<TranscriptEntry> entries, String stoppedText) {
+        for (int index = entries.size() - 1; index >= 0; index--) {
+            TranscriptEntry entry = entries.get(index);
+            if (!"assistant".equals(entry.kind())) {
+                continue;
+            }
+            List<TranscriptEntry.SegmentView> segments = entry.segments() == null ? null : entry.segments().stream()
+                    .map(segment -> "text".equals(segment.kind())
+                            ? new TranscriptEntry.SegmentView(segment.kind(), stoppedText, segment.toolCallId(),
+                                    segment.seq(), segment.startedAt(), segment.endedAt(), segment.lastFrameAt())
+                            : segment)
+                    .toList();
+            entries.set(index, entry.withContent(stoppedText, entry.reasoning()).withSegments(segments));
+            return;
+        }
     }
 
     private TranscriptEntry plainAssistantEntry(List<TranscriptSegment> content, long turnStartedAtMs) {

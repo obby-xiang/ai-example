@@ -480,6 +480,53 @@ public class RunStore {
     }
 
     /**
+     * CANCELLED 同终态缺 done 的窄修复结果。
+     */
+    public enum TerminalRepairResult {
+
+        /**
+         * 本次创建了同一条 CANCELLED 修复 outbox（只写 UI 投影与 outbox）。
+         */
+        CLAIMED,
+
+        /**
+         * 已存在同身份、同终态的修复 outbox：保留原 payload/state，零写。
+         */
+        RESUMED,
+
+        /**
+         * 当前状态不是 CANCELLED（DONE/FAILED/非终态）：不写、不补帧。
+         */
+        STATE_MISMATCH,
+
+        /**
+         * outbox 已存在但不属于同一次 CANCELLED 修复：不覆盖、不补帧。
+         */
+        OUTBOX_CONFLICT,
+
+        /**
+         * fence 已推进到更高 epoch：陈旧驱动不写。
+         */
+        STALE_EPOCH,
+
+        /**
+         * 本实例已无续跑权（丢租 / 不可确认）：只读，不写。
+         */
+        READ_ONLY,
+
+        /**
+         * 脚本/连接失败或落定后 outbox 读不回：保留现场，交由重试。
+         */
+        UNAVAILABLE
+    }
+
+    /**
+     * 修复结果 + 存储的 outbox；仅 CLAIMED/RESUMED 时 outbox 非空（RESUMED 以存储 payload 为准）。
+     */
+    public record TerminalRepair(TerminalRepairResult result, TerminalOutboxState outbox) {
+    }
+
+    /**
      * 本实例标识：区分"崩溃前的旧实例"与"续跑的新实例"。
      */
     private final String instanceId;
@@ -673,13 +720,16 @@ public class RunStore {
      * {@code KEYS[5]} outbox / {@code KEYS[6]} fence
      * @param ARGV[1] 快照 JSON / {@code ARGV[2]} 状态串 / {@code ARGV[3]} TTL 毫秒 /
      * {@code ARGV[4]} UI 快照 JSON / {@code ARGV[5]} UI 版本 / {@code ARGV[6]} outbox JSON /
-     * {@code ARGV[7]} runEpoch
+     * {@code ARGV[7]} runEpoch / {@code ARGV[8]} repairMode（{@code "1"} 仅限
+     * {@code current=requested=CANCELLED} 的窄修复：不写快照/状态/fence，只写 UI 投影与 outbox；
+     * 同身份同终态 outbox 返回 2，异 outbox 返回 4，current 不匹配返回 0）
      */
     private static final RedisScript<Long> TERMINAL_COMMIT_OUTBOX_SCRIPT = new DefaultRedisScript<>("""
             -- TERMINAL_COMMIT_OUTBOX
             local ttl = tonumber(ARGV[3])
             local state = ARGV[2]
             local epoch = tonumber(ARGV[7])
+            local repairMode = tonumber(ARGV[8]) or 0
             local fence = redis.call('GET', KEYS[6])
             if fence and epoch > 0 and tonumber(fence) > epoch then
               return -1
@@ -697,6 +747,35 @@ public class RunStore {
                   end
                 end
               end
+            end
+            -- 窄修复：仅 current=requested=CANCELLED；不写快照/状态/fence，只写 UI 投影与 outbox。
+            -- 顺序与普通提交一致：fence 在上方先判，current 在此先判，最后才看 outbox。
+            if repairMode == 1 then
+              if state ~= 'CANCELLED' or current ~= 'CANCELLED' then
+                return 0
+              end
+              local existing = redis.call('HGET', KEYS[5], 'payload')
+              if existing then
+                local okOld, old = pcall(cjson.decode, existing)
+                local okNew, new = pcall(cjson.decode, ARGV[6])
+                if not okOld or not okNew or type(old) ~= 'table' or type(new) ~= 'table'
+                    or old.status ~= 'CANCELLED' or new.status ~= 'CANCELLED'
+                    or old.runId ~= new.runId or old.sessionId ~= new.sessionId
+                    or tostring(old.tenantId) ~= tostring(new.tenantId)
+                    or tostring(old.userId) ~= tostring(new.userId)
+                    or tostring(old.runEpoch) ~= tostring(new.runEpoch) then
+                  return 4
+                end
+                return 2
+              end
+              local previousVersion = tonumber(redis.call('GET', KEYS[4])) or 0
+              if tonumber(ARGV[5]) >= previousVersion then
+                redis.call('SET', KEYS[3], ARGV[4], 'PX', ttl)
+                redis.call('SET', KEYS[4], ARGV[5], 'PX', ttl)
+              end
+              redis.call('HSET', KEYS[5], 'payload', ARGV[6], 'state', 'PENDING', 'runEpoch', ARGV[7])
+              redis.call('PEXPIRE', KEYS[5], ttl)
+              return 1
             end
             if current == 'DONE' or current == 'FAILED' or current == 'CANCELLED' then
               return 0
@@ -1880,7 +1959,7 @@ public class RunStore {
             Duration ttl = ttlFor(runId);
             // 先登记发现面再提交：即使提交成功后进程崩溃，startup 仍能看到待 relay 的轮次。
             markTerminalOutboxDue(snapshot, ttl);
-            Long result = executeTerminalCommit(snapshot, uiSnapshotJson, snapshotVersion, outboxJson, epoch, ttl);
+            Long result = executeTerminalCommit(snapshot, uiSnapshotJson, snapshotVersion, outboxJson, epoch, ttl, false);
             if (result < 0L) {
                 return TerminalCommitResult.STALE_EPOCH;
             }
@@ -1894,8 +1973,79 @@ public class RunStore {
         }
     }
 
+    /**
+     * <b>CANCELLED 同终态缺 done 的窄修复</b>：仅当 runstate 与请求都仍是 CANCELLED、且没有同/异终态
+     * outbox 冲突时，复用终态提交脚本的同一次 run 槽原子能力补写 UI 投影与 outbox；不写
+     * {@code ai:run}/{@code ai:runstate}/lease/fence。
+     *
+     * <p>repairMode 的判据顺序与普通提交一致：<b>fence → current → outbox</b>。匹配 outbox 也不能绕过
+     * DONE/FAILED/非终态或 stale fence。仅 CLAIMED/RESUMED 后读存储 outbox；读失败返回 UNAVAILABLE，
+     * 调用方不得发帧（RESUMED 必须以存储 payload 为准）。
+     */
+    public TerminalRepair commitCancelledTerminalRepair(RunSnapshot snapshot, String uiSnapshotJson,
+                                                        long snapshotVersion, String outboxJson) {
+        if (snapshot == null || !RunSnapshot.CANCELLED.equals(snapshot.getStatus())) {
+            return new TerminalRepair(TerminalRepairResult.STATE_MISMATCH, null);
+        }
+        if (StringUtils.isBlank(uiSnapshotJson) || StringUtils.isBlank(outboxJson)) {
+            return new TerminalRepair(TerminalRepairResult.UNAVAILABLE, null);
+        }
+        try (RunIdentityScope.Scope ignored = openSnapshotWriteScope(snapshot)) {
+            return repairCancelledTerminalInScope(snapshot, uiSnapshotJson, snapshotVersion, outboxJson);
+        }
+    }
+
+    private TerminalRepair repairCancelledTerminalInScope(RunSnapshot snapshot, String uiSnapshotJson,
+                                                          long snapshotVersion, String outboxJson) {
+        String runId = snapshot.getRunId();
+        LeaseService.LeaseAuthority authority = runLeaseAuthority(runId);
+        if (authority.isReadOnly()) {
+            warnReadOnly(runId, authority, "cancelled terminal repair");
+            return new TerminalRepair(TerminalRepairResult.READ_ONLY, null);
+        }
+        long epoch = heldRunEpoch(runId);
+        if (epoch > 0L) {
+            snapshot.setRunEpoch(epoch);
+        }
+        snapshot.setUpdatedAtMs(System.currentTimeMillis());
+        Duration ttl = ttlFor(runId);
+        // 与普通提交同序：先登记发现面，再执行脚本；拒写/冲突留下的 ABSENT due 由现有 sweep 观察。
+        markTerminalOutboxDue(snapshot, ttl);
+        Long result;
+        try {
+            result = executeTerminalCommit(snapshot, uiSnapshotJson, snapshotVersion, outboxJson, epoch, ttl, true);
+        }
+        catch (RuntimeException ex) {
+            log.warn("cancelled terminal repair script failed runId={} (kept for retry)", runId, ex);
+            return new TerminalRepair(TerminalRepairResult.UNAVAILABLE, null);
+        }
+        TerminalRepairResult mapped = switch (result.intValue()) {
+            case 1 -> TerminalRepairResult.CLAIMED;
+            case 2 -> TerminalRepairResult.RESUMED;
+            case 4 -> TerminalRepairResult.OUTBOX_CONFLICT;
+            case -1 -> TerminalRepairResult.STALE_EPOCH;
+            default -> TerminalRepairResult.STATE_MISMATCH;
+        };
+        if (mapped != TerminalRepairResult.CLAIMED && mapped != TerminalRepairResult.RESUMED) {
+            return new TerminalRepair(mapped, null);
+        }
+        TerminalOutboxState stored;
+        try {
+            stored = readTerminalOutbox(runId);
+        }
+        catch (RuntimeException ex) {
+            log.warn("cancelled terminal repair outbox reread failed runId={} (no frame from this attempt)", runId, ex);
+            return new TerminalRepair(TerminalRepairResult.UNAVAILABLE, null);
+        }
+        if (stored == null) {
+            log.warn("cancelled terminal repair outbox missing after claim runId={} (no frame from this attempt)", runId);
+            return new TerminalRepair(TerminalRepairResult.UNAVAILABLE, null);
+        }
+        return new TerminalRepair(mapped, stored);
+    }
+
     private Long executeTerminalCommit(RunSnapshot snapshot, String uiSnapshotJson, long snapshotVersion,
-                                       String outboxJson, long epoch, Duration ttl) {
+                                       String outboxJson, long epoch, Duration ttl, boolean repairMode) {
         String runId = snapshot.getRunId();
         String json;
         try {
@@ -1906,7 +2056,7 @@ public class RunStore {
         List<String> keys = List.of(runKey(runId), runStateKey(runId), uiSnapshotKey(runId),
                 uiSnapshotVersionKey(runId), terminalOutboxKey(runId), fenceKey(runId));
         Object[] args = {json, stateOf(snapshot), String.valueOf(ttl.toMillis()), uiSnapshotJson,
-                String.valueOf(snapshotVersion), outboxJson, String.valueOf(epoch)};
+                String.valueOf(snapshotVersion), outboxJson, String.valueOf(epoch), repairMode ? "1" : "0"};
         for (int attempt = 0; attempt < 3; attempt++) {
             try {
                 Long result = this.redis.execute(TERMINAL_COMMIT_OUTBOX_SCRIPT, keys, args);

@@ -38581,6 +38581,51 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未修改SSE分块、UTF-8或Unicode解析。"},
         "verification-review": {"status":"checked","reason":"各单批均经DeepSeek独立复审和K3终审；组合已逐hunk复核，主仓组合测试/typecheck/build为合并后必验，本记录不冒称已完成。"}
       }
+    },
+    {
+      "fingerprint": "sha256:3413b3c9ba3417516a7c606539a755a40aabad55b0c3e643b9e6e2ed5bfb33dd",
+      "status": "reviewed",
+      "reason": "按K3唯一返修方案完成B5返修（原v2主体不变）：repair仍不写ai:run/ai:runstate/lease/fence，也不新增普通CANCELLED commit；取消历史的权威事实由outbox/transcript承接。UiRunProjector/SseChatEmitter新增权威停止正文覆盖（仅repair传入stoppedText），ResilientChatService的repair outbox用该正文重建，避免成功accumulator正文进入outbox/transcript。真实pre-fix RED已在HEAD 51fa1522的仅测试补丁上取得（B1两条outbox缺失、CF目标PERSIST_DENIED），修复后同目标GREEN。受控AppendOutcome测试覆盖APPENDED、TERMINAL_IDEMPOTENT、IDEMPOTENT三类正例与TERMINAL_CONFLICT、TERMINAL_AFTER、SKIPPED、异常四类负例；CopyStore分离normalCancelledCommits与cancelledRepairClaims。证据：原始目标RED→GREEN；B1 9/9、CancelFinalizeHandoff 12/12、原子7/7、受控outcome 7/7，合并35/35；相关transcript/relay/emitter 64/64；JDK21 test-compile BUILD SUCCESS；IDEA Reformat 5文件无差异。真实证据仅为RedisStandalone+Memurai 8.2单机（端口6391/db14，10/10）；Redis5、Cluster、跨进程/跨节点真实多实例均为NOT_RUN，保留为发布前门禁。全量/E2E/前端NOT_RUN。",
+      "reviewedAt": "2026-12-11T05:45:00+08:00",
+      "reviewer": "DeepSeek施工agent-385（wire自证 agentId=385 / deepseek-flash）；规格依据为K3唯一返修方案与APPROVED设计文档",
+      "specChanges": [
+        {
+          "change": "CANCELLED同终态缺done时，取消收尾从“交棒后反复重试仍无终帧”改为在同一run槽Lua内原子CLAIMED/RESUMED并补发done{cancelled:true}。",
+          "reason": "原实现commitTerminal对已CANCELLED返回ALREADY_TERMINAL，终帧缺失无人补写，用户看到取消卡永久pending。",
+          "impact": "仅current=requested=CANCELLED且无outbox冲突时补UI/outbox；DONE/FAILED/非终态、stale fence、异身份outbox一律零写零帧；repair不写ai:run/ai:runstate/lease/fence。"
+        },
+        {
+          "change": "repair的终帧落档结局保留FrameStore原始AppendOutcome，只有APPENDED/TERMINAL_IDEMPOTENT才继续记忆收敛、park结算、relay与清场。",
+          "reason": "不能用seq/terminalSettled反推成功，否则CONFLICT/NOT_ARCHIVED会被误当成终帧已落档。",
+          "impact": "普通done(...)行为与帧内容不变；冲突/未落档只写WARN，outbox保留供下次repair重入。"
+        },
+        {
+          "change": "repair outbox/transcript中的assistant正文改用权威停止正文（stoppedText），不再承接成功accumulator正文。",
+          "reason": "快照已CANCELLED但终帧缺失时，UI投影时间线仍是成功流；直接复用会把成功正文经outbox/transcript持久化，与取消历史冲突。",
+          "impact": "仅repair传入stoppedText时覆盖最后一条assistant条目的text与text段；普通DONE/FAILED/普通取消与无stoppedText路径保持不变，ai:run仍不写。"
+        },
+        {
+          "change": "ResumeService.cancelConfirmed的最终复查从“任意终帧”改为“done{cancelled:true}”。",
+          "reason": "DONE/FAILED或done{cancelled:false}的存在不能证明取消终帧已补齐，旧判据会误报FINALIZED。",
+          "impact": "admission/lease/sessionGate/retry顺序与取消交棒路径不变；只有终帧类型判据收紧。"
+        }
+      ],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java", "status": "checked", "reason": "新增TerminalRepairResult/TerminalRepair与commitCancelledTerminalRepair，Lua仅新增ARGV[8] repair分支；普通commitTerminal传false，其余五键写入语义未改；长方法已拆出repairCancelledTerminalInScope。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/UiRunProjector.java", "status": "checked", "reason": "terminalEntries新增stoppedText重载：仅CANCELLED且非空时覆盖最后一条assistant条目的text与text段，其他段和普通路径不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java", "status": "checked", "reason": "新增TerminalEmitOutcome/doneWithOutcome/archiveTerminal/cancelDoneArchived与terminalMaterial重载；普通terminalMaterial仍调用单参投影，done(...)仍走原emit。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java", "status": "checked", "reason": "抽取TerminalAttempt复用投影/outbox；ALREADY_TERMINAL+CANCELLED时用stoppedText重建repair outbox并调用repair；repairCancelledTerminal按落档结局决定是否结算/记忆/relay/清场；persistCancelledSnapshot拆出cancelledRepairPersistence保持方法不超过50行。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java", "status": "checked", "reason": "cancelConfirmed仅把最终复查换成cancelDoneArchived，一处调用修改，其余admission/lease/sessionGate/retry未动。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"未新增依赖；复用既有RunStore终态脚本、UiRunProjector、archiveWithStableHydration/finishBoundaryFrame、RunIdentityScope与terminalRelay。"},
+        "java-api-style": {"status":"checked","reason":"新增enum/record与JDK21 switch；新增/修改方法均不超过50行（persistCancelledSnapshot拆出cancelledRepairPersistence后46行）；无废弃API；5个后端文件经IDEA Reformat无差异。"},
+        "logging-exception-safety": {"status":"checked","reason":"repair失败/冲突/未落档分别保留STATE_MISMATCH/OUTBOX_CONFLICT/STALE_EPOCH/READ_ONLY/UNAVAILABLE并WARN；受控异常负例证明不记忆/不结算/不relay/不清场。"},
+        "toc-interaction": {"status":"checked","reason":"取消终帧仍为done{cancelled:true}，无新增提示；outbox/transcript承接权威半截正文，刷新后历史不再出现成功正文。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"复用一个run槽Lua，判据顺序fence→current→outbox；同身份outbox返回RESUMED零写，并发/重复由Redis串行保证；不写lease/fence；真实证据仅Memurai单机。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改SSE分块、UTF-8或Unicode解析，仅复用既有帧构造。"},
+        "verification-review": {"status":"checked","reason":"pre-fix RED：HEAD 51fa1522仅测试补丁上B1两条outbox为null、CF目标PERSIST_DENIED；同目标修复后GREEN。B1 9/9、CF 12/12、原子7/7、受控outcome 7/7，合并35/35；相关transcript/relay/emitter 64/64；JDK21编译通过；Memurai 8.2单机10/10；Redis5/Cluster/真实多实例NOT_RUN。"}
+      }
     }
   ]
 }
