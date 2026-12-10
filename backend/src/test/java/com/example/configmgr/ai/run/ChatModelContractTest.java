@@ -27,6 +27,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.chat.metadata.ChatResponseMetadata;
+import org.springframework.ai.openai.OpenAiChatOptions;
 
 import java.util.List;
 import java.util.Map;
@@ -252,7 +253,7 @@ class ChatModelContractTest {
 
 	private ProviderRuntime runtime(String modelId) {
 		return new ProviderRuntime(7L, "deepseek", modelId, "http://placeholder", "/chat/completions", "7|fp|u|p",
-				null, null, this.chatModel, this.chatClient);
+				OpenAiChatOptions.builder().build(), null, this.chatModel, this.chatClient);
 	}
 
 	private List<Map<String, Object>> runChat(AiChatRequest request) {

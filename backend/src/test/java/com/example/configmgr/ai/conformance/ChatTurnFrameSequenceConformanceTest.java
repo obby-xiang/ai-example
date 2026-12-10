@@ -32,6 +32,7 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Flux;
 
@@ -109,8 +110,8 @@ class ChatTurnFrameSequenceConformanceTest {
 	private final AiProviderRegistry providerRegistry = mock(AiProviderRegistry.class);
 
 	private final ProviderRuntime runtime = new ProviderRuntime(null, "test-provider", "test-model",
-			"http://localhost", "/chat/completions", "test|runtime", null, null, this.chatModel,
-			this.chatClient);
+			"http://localhost", "/chat/completions", "test|runtime", OpenAiChatOptions.builder().build(), null,
+			this.chatModel, this.chatClient);
 
 	private final ChatMemory chatMemory = mock(ChatMemory.class);
 
