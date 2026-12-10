@@ -45,10 +45,10 @@ class KbI18nTest {
     void promptCarriesEnglishBridgeRule() throws Exception {
         String prompt = new KbPromptSection(KbTestSupport.samplesService()).render();
 
-        assertThat(prompt).contains("用户用英文提问");
-        assertThat(prompt).contains("aliases_en");
-        assertThat(prompt).contains("中文 doc_id §章节");
-        assertThat(prompt).contains("附中文原标题");
+        assertThat(prompt).contains("英文提问先用英文术语检索");
+        assertThat(prompt).contains("回答语言遵循「回答语言（本轮）」段");
+        assertThat(prompt).contains("引用仍锚定原始 doc_id §章节");
+        assertThat(prompt).contains("附原始标题");
     }
 
     @Test

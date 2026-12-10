@@ -102,8 +102,8 @@ class AiPropertiesMemoryGuardTest {
 		assertThat(appender.list.get(0).getLevel()).isEqualTo(Level.WARN);
 		assertThat(appender.list.get(0).getFormattedMessage())
 			.contains("min-messages == max-messages")
-			.contains("工具结果清理")
-			.contains("整轮淘汰不可达");
+			.contains("tool-result cleanup (ContextCompactor L1)")
+			.contains("whole-turn eviction is unreachable");
 	}
 
 	/** 负预算 = 每轮都判越线。 */
