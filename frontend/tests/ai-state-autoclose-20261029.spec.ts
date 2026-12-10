@@ -7,9 +7,9 @@
  *     无 UI 调用点），恢复不能靠不存在的入口；</li>
  * <li>重挂 / 续收断流收尾要**封口旧消息**：`done=false + streaming=true` 挂着就是"永久工作中"；</li>
  * <li>权威快照（`/runs/current`）读成功 ⇒ 之前的恢复缺口（全局 + 逐消息）作废；</li>
- * <li>重连 / 续收的"正在第 N 次重试"进度通知在 onOpen / 首业务帧 / done 到达时清掉；
+ * <li>重连不再广播全局进度通知（`/chat` 传输不注册重连回调）；start/done 到达时不得残留横幅；
  *     空回复（`emptyReply`）重试**不得**说成"连接中断"；</li>
- * <li>停止生成保留未提交表单草稿（sessionStorage 既有键），只有明确放弃（取消表单）才清；</li>
+ * <li>停止生成保留未提交表单草稿（sessionStorage 既有键），取消同样保留供只读回退与刷新恢复；</li>
  * <li>`uiAnnouncement` 按轮收口（终态 / 新发送）；</li>
  * <li>`readActionRecord` 保留 `display`（面板 chip 按语言重译），`source` 原样保留不丢；</li>
  * <li>确定零副作用的三类失败（首帧超时 / 历史读取失败 / 410 已换会话）走**共用有界**自动恢复，
@@ -380,27 +380,27 @@ describe('3 · 权威快照恢复成功清恢复缺口', () => {
   })
 })
 
-describe('4 · 重连进度通知与空回复重试口径', () => {
-  it('onOpen / 首业务帧 / done 都清"正在第 N 次重连"进度通知', async () => {
+describe('4 · 重连静默与空回复重试口径', () => {
+  it('/chat 传输不再注册重连回调；start/done 都不留"正在重连"横幅', async () => {
     const store = freshStore()
     store.sessionId = 'sess-notice'
     store.historyLoaded = true
     const transport = await startRound(store, '跑一个长任务')
 
-    transport.handlers.onReconnect?.(2, 1_000)
-    expect(store.noticeCode).toBe('ai.notice.reconnect')
-    transport.handlers.onOpen?.()
+    // /chat 传输没有重连公告面：不再有"正在第 N 次重连"回调。
+    expect(transport.handlers.onReconnect).toBeUndefined()
+    expect(transport.handlers.onOpen).toBeUndefined()
     expect(store.noticeCode).toBeNull()
+    expect(store.noticeText).toBeNull()
 
-    transport.handlers.onReconnect?.(3, 2_000)
-    expect(store.noticeCode).toBe('ai.notice.reconnect')
+    // 旧进度提示若还残留，start 必须清掉。
+    store.noticeCode = 'ai.notice.upstreamRetry'
     transport.emit(asFrame({ type: 'start', runId: 'run-notice' }))
     expect(store.noticeCode).toBeNull()
 
-    transport.handlers.onReconnect?.(4, 3_000)
-    expect(store.noticeCode).toBe('ai.notice.reconnect')
     transport.emit(asFrame({ type: 'done', runId: 'run-notice' }))
     expect(store.noticeCode).toBeNull()
+    expect(store.noticeText).toBeNull()
   })
 
   it('空回复重试帧（emptyReply）不得说成"连接中断"；真正的断流重试才那样说', async () => {
@@ -430,7 +430,7 @@ describe('4 · 重连进度通知与空回复重试口径', () => {
 })
 
 describe('5 · 停止生成保留未提交表单草稿', () => {
-  it('停止只收起表单卡；草稿留在既有 sessionStorage 键，明确放弃才清', async () => {
+  it('停止只收起表单卡；草稿留在既有 sessionStorage 键，取消也保留供只读回退', async () => {
     const store = freshStore()
     store.sessionId = 'sess-form-stop'
     store.historyLoaded = true
@@ -454,8 +454,11 @@ describe('5 · 停止生成保留未提交表单草稿', () => {
     expect(store.activeForm).toBeNull()
     expect(sessionStorage.getItem(formDraftKey('call-stop'))).toContain('HB')
 
-    // 明确放弃（取消表单）才清草稿
-    store.activeForm = {
+    // 取消（非停止态）也保留用户已填内容：草稿写实，只读回退与刷新恢复都读它。
+    const cancelStore = freshStore()
+    cancelStore.sessionId = 'sess-form-cancel'
+    cancelStore.activeRunId = 'run-form'
+    cancelStore.activeForm = {
       toolCallId: 'call-abandon',
       runId: 'run-form',
       form: { title: '表单', fields: [] } as never,
@@ -464,10 +467,12 @@ describe('5 · 停止生成保留未提交表单草稿', () => {
       values: {},
       fieldErrors: []
     }
-    store.updateFormDraft({ region: 'BJ' })
+    cancelStore.updateFormDraft({ region: 'BJ' })
     expect(sessionStorage.getItem(formDraftKey('call-abandon'))).toContain('BJ')
-    await store.cancelGenerativeForm('call-abandon')
-    expect(sessionStorage.getItem(formDraftKey('call-abandon'))).toBeNull()
+    await cancelStore.cancelGenerativeForm('call-abandon')
+    expect(cancelStore.activeForm).toBeNull()
+    expect(sessionStorage.getItem(formDraftKey('call-abandon'))).toContain('BJ')
+    expect(cancelStore.unsubmittedFormValues['call-abandon']).toEqual({ region: 'BJ' })
   })
 })
 
@@ -504,6 +509,14 @@ describe('8 · 共用有界自动恢复（零副作用面）', () => {
       store.historyLoaded = true
       const transport = await startRound(store, '跑一个长任务')
       api.runsCurrent.mockResolvedValue(runningRun('run-ff', '4'))
+      api.uiSnapshot.mockResolvedValue(recoveryPair({
+        runId: 'run-ff',
+        sessionId: 'sess-first-frame',
+        status: 'RUNNING',
+        coveredSeq: '4',
+        parts: [],
+        pending: []
+      }).view)
       let reattachSink: SseFrameHandlers | null = null
       api.reattachRun.mockImplementation((_runId: string, sink: SseFrameHandlers) => {
         reattachSink = sink
@@ -513,7 +526,10 @@ describe('8 · 共用有界自动恢复（零副作用面）', () => {
       transport.close({ terminal: false, timeoutStage: 'first-frame', reason: '首帧超时' })
       await flushPromises()
       expect(store.loading).toBe(true)
-      expect(store.noticeCode).toBe('ai.notice.firstFrameTimeout')
+      // 首帧超时走静默有界自动恢复：不写全局通知，也不抢先挂错误卡/手动出口。
+      expect(store.noticeCode).toBeNull()
+      expect(store.noticeText).toBeNull()
+      expect(store.manualRecovery).toBeNull()
 
       await vi.advanceTimersByTimeAsync(AUTO_RECOVERY_DELAY_MS)
       await flushPromises()
@@ -718,8 +734,12 @@ describe('R1 · M-2 首帧超时恢复以"真接回"为判据', () => {
       expect(store.loading).toBe(false)
       expect(host?.done).toBe(true)
       expect(host?.streaming).toBe(false)
-      // 手动出口保留：首帧超时提示仍在
-      expect(store.noticeCode).toBe('ai.notice.firstFrameTimeout')
+      // 手动出口保留：错误卡 + 手动恢复可见；不再写全局通知。
+      expect(store.noticeCode).toBeNull()
+      expect(store.currentError?.code).toBe('FIRST_FRAME_TIMEOUT')
+      expect(store.manualRecovery).toMatchObject({ scope: 'current', reason: 'first-frame' })
+      expect(host?.interrupted).toBe(true)
+      expect(host?.interruptedReason).toBe('first-frame')
     } finally {
       vi.useRealTimers()
     }
@@ -751,15 +771,15 @@ describe('R1 · M-4 封口兜底只封本轮宿主', () => {
 
 /**
  * 2026-10-29 返修（复审 I-1）：`restoringRecovery` 是"恢复在途"的**唯一**呈现层判据
- * （`turnStillOpen` 用它把"恢复期"从"本轮未终态"里排除）。而它原先只在 4 个**手动**包装层
- * 置位；两条**自动恢复**路径直接调 `restoreSnapshotGuarded()`，标志全程为假 ⇒ 恢复期仍把
- * 末条已决只读卡先展开、快照回来再折。本组用例只锁"自动恢复 attempt 也置位 / finally 复位"。
+ * （`turnStillOpen` 用它把"恢复期"从"本轮未终态"里排除）。现行链路在**排期**时就取得整链
+ * operation 并置位，直到成功、耗尽或取消才释放；本组用例锁"排期即置位 / 结束 finally 复位"。
  */
 describe('9 · 恢复期标志覆盖自动恢复入口（2026-10-29 返修 I-1）', () => {
-  /** 可挂起的 `runs/current`：让 `restoreSnapshotGuarded` 停在"恢复在途"（返回 release）。 */
+  /** 可挂起的 `runs/current`：首调用挂起，后续 attempt 立即返回"无轮"（让恢复链在推进计时器后自然耗尽）。 */
   function pendingRunsCurrent(): (value: AiRunCurrent) => void {
     let release: (value: AiRunCurrent) => void = () => {}
-    api.runsCurrent.mockImplementation(() => new Promise<AiRunCurrent>((resolve) => {
+    api.runsCurrent.mockResolvedValue(noRun())
+    api.runsCurrent.mockImplementationOnce(() => new Promise<AiRunCurrent>((resolve) => {
       release = resolve
     }))
     return (value) => release(value)
@@ -776,9 +796,11 @@ describe('9 · 恢复期标志覆盖自动恢复入口（2026-10-29 返修 I-1�
       host.runId = 'run-i1-prep'
       store.activeRunId = 'run-i1-prep'
       const release = pendingRunsCurrent()
+      expect(store.restoringRecovery).toBe(false)
 
       store.notePreparingState('run-i1-prep', 1_000)
-      expect(store.restoringRecovery).toBe(false)
+      // 排期即取得整链 operation：延时窗口同样算恢复期。
+      expect(store.restoringRecovery).toBe(true)
 
       await vi.advanceTimersByTimeAsync(AUTO_RECOVERY_DELAY_MS)
       await flushPromises()
@@ -788,6 +810,7 @@ describe('9 · 恢复期标志覆盖自动恢复入口（2026-10-29 返修 I-1�
 
       release(noRun())
       await flushPromises()
+      // 无轮 ⇒ 准备中现场已被恢复收口，整链结束。
       expect(store.restoringRecovery).toBe(false)
       store.resetAutoRecovery('preparing')
     } finally {
@@ -803,10 +826,12 @@ describe('9 · 恢复期标志覆盖自动恢复入口（2026-10-29 返修 I-1�
       store.historyLoaded = true
       const transport = await startRound(store, '跑一个长任务')
       const release = pendingRunsCurrent()
+      expect(store.restoringRecovery).toBe(false)
 
       transport.close({ terminal: false, timeoutStage: 'first-frame', reason: '首帧超时' })
       await flushPromises()
-      expect(store.restoringRecovery).toBe(false)
+      // 排期即置位：首帧超时的延时窗口同样算恢复期。
+      expect(store.restoringRecovery).toBe(true)
 
       await vi.advanceTimersByTimeAsync(AUTO_RECOVERY_DELAY_MS)
       await flushPromises()
@@ -815,6 +840,10 @@ describe('9 · 恢复期标志覆盖自动恢复入口（2026-10-29 返修 I-1�
       expect(store.restoringRecovery).toBe(true)
 
       release(noRun())
+      await flushPromises()
+      // 一次 attempt 未接回：整链仍在退避重试 ⇒ 恢复期保持置位。
+      expect(store.restoringRecovery).toBe(true)
+      await vi.advanceTimersByTimeAsync(AUTO_RECOVERY_DELAY_MS * AUTO_RECOVERY_MAX_ATTEMPTS)
       await flushPromises()
       expect(store.restoringRecovery).toBe(false)
       store.resetAutoRecovery('first-frame')

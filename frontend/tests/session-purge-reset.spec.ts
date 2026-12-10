@@ -1,9 +1,8 @@
 /**
  * 新建对话 = 完整会话销毁：前端必须消费服务端 `clientCleanup`，且 `complete=false` 不得当成功。
  *
- * <p>证红：把 `resetSession` 改回"只调 deleteHistory 不清理"⇒ 精确清理用例红；把
- * `complete=false` 当成功 ⇒ 部分完成提示用例红；用 `sessionStorage.clear()` 代替精确键
- * ⇒ "不能清掉别的键"断言红。
+ * <p>`complete/deferred/errors` 只是后台销毁进度，**不再据此打扰用户**：换会话与本地精确清理照常完成，
+ * 不写全局提示（见 `types/ai.ts` 的会话销毁契约）。前端仍必须真正消费 `clientCleanup`，不静默跳过清理。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
@@ -84,7 +83,7 @@ describe('resetSession 消费 purge clientCleanup', () => {
     expect(store.noticeCode).toBeNull()
   })
 
-  it('complete=false（deferred）按整会话未删净提示，且仍立即换新会话', async () => {
+  it('complete=false（deferred）不打扰用户：仍立即换新会话并完成本地精确清理', async () => {
     const store = oldSessionWithArtifacts()
     api.deleteHistory.mockResolvedValue({
       complete: false,
@@ -100,14 +99,14 @@ describe('resetSession 消费 purge clientCleanup', () => {
 
     expect(store.sessionId).not.toBe(OLD_SESSION)
     expect(store.messages).toHaveLength(0)
-    expect(store.noticeCode).toBe('ai.notice.sessionPurgeIncomplete')
-    // 部分完成不等于不清本地残留：该删的精确键仍要删
+    // 后台销毁未完成不再弹全局提示，但仍要真的换会话并清本地残留。
+    expect(store.noticeCode).toBeNull()
     expect(sessionStorage.getItem(mirrorStorageKey(OLD_SESSION))).toBeNull()
     expect(sessionStorage.getItem(formDraftStorageKey('call-1'))).toBeNull()
     expect(sessionStorage.getItem(BUSINESS_KEY)).toBe('keep-business')
   })
 
-  it('errors 非空同样视为未删净（即便 complete 缺失/为 true）', async () => {
+  it('errors 非空同样不打扰用户：仍换新会话并完成本地清理', async () => {
     const store = oldSessionWithArtifacts()
     api.deleteHistory.mockResolvedValue({
       errors: ['run[run-old]: 13 键删除失败（可重试）']
@@ -116,7 +115,10 @@ describe('resetSession 消费 purge clientCleanup', () => {
     await store.resetSession()
 
     expect(store.sessionId).not.toBe(OLD_SESSION)
-    expect(store.noticeCode).toBe('ai.notice.sessionPurgeIncomplete')
+    expect(store.noticeCode).toBeNull()
+    expect(sessionStorage.getItem(mirrorStorageKey(OLD_SESSION))).toBeNull()
+    expect(sessionStorage.getItem(formDraftStorageKey('call-1'))).toBeNull()
+    expect(sessionStorage.getItem(BUSINESS_KEY)).toBe('keep-business')
   })
 
   it('响应缺 clientCleanup 时只清该会话镜像（旧后端兼容），草稿按换会话口径清孤儿', async () => {

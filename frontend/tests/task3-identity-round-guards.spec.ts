@@ -11,6 +11,7 @@ import { reattach } from '@/api/sse'
 import { OWNERSHIP_CHANNEL_NAME, RETURN_INTENT_KEY, heldSessionLockName, useAiStore } from '@/stores/ai'
 import { formDraftStorageKey, resetAiIdentityCache, sessionLockName, writeAiIdentity } from '@/utils/ai-identity'
 import { installIdentityFixture } from './ai-identity-fixture'
+import { translate } from '@/composables/useCopy'
 import { createFakeChat, type FakeChat } from './ai-fake-transport'
 import { FakeBroadcastChannel, FakeLockManager } from './tab-ownership-fixtures'
 import type { ChatMessage } from '@/types/ai'
@@ -204,8 +205,11 @@ describe('Task 3 · 异步回包的轮次与身份守卫', () => {
 
     api.confirm.mockRejectedValue(new Error('internal confirm detail 42'))
     await store.confirm(true, undefined, 'tc-1')
-    expect(store.noticeCode).toBe('ai.notice.decisionFailed')
-    expect(store.notice ?? '').not.toContain('internal confirm detail 42')
+    // HITL 失败落卡内本地化兜底（宿主卡存在），不写全局通知，也不上屏内部原文。
+    const confirmPart = store.messages[0]?.parts[0] as { reason?: string } | undefined
+    expect(confirmPart?.reason).toBe(translate('ai.notice.decisionFailed'))
+    expect(store.noticeCode).toBeNull()
+    expect(confirmPart?.reason ?? '').not.toContain('internal confirm detail 42')
 
     api.frontendToolResult.mockRejectedValue(new Error('internal result detail 7'))
     const outcome = await store.submitFrontendToolResult('tc-1', '{"ok":true}')

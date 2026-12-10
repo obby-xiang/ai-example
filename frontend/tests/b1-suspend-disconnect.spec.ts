@@ -135,7 +135,7 @@ describe('B1 裁决 8：挂起收流 = 正常收尾（不判断流）', () => {
     expect(store.runSeq['run-1']).toBe('2')
   }, 20_000)
 
-  it('普通断流（无挂起）仍按 ADR-6 报「结果可能不完整」（负控制）', async () => {
+  it('普通断流（无挂起）仍落断流事实：统一恢复条可见（负控制）', async () => {
     const { useAiStore } = await import('@/stores/ai')
     const store = useAiStore()
     api.chat.mockImplementation(async (
@@ -152,7 +152,13 @@ describe('B1 裁决 8：挂起收流 = 正常收尾（不判断流）', () => {
     const result = await store.send('查一下')
     expect(result.outcome).toBe('interrupted')
     expect(store.streamInterrupted).toBe(true)
-    expect(store.notice).toContain('结果可能不完整')
+    // 断流不再写全局通知；用户可见面是统一恢复条 + 宿主断流事实。
+    expect(store.notice).toBeNull()
+    expect(store.currentError?.code).toBe('STREAM_INTERRUPTED')
+    expect(store.manualRecovery).toMatchObject({ scope: 'current', reason: 'interrupted' })
+    const assistant = store.messages.find((message) => message.role === 'assistant') as ChatMessage
+    expect(assistant.done).toBe(true)
+    expect(assistant.interrupted).toBe(true)
   }, 20_000)
 })
 

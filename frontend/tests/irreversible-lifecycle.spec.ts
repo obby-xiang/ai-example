@@ -20,6 +20,7 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import type { ChatMessage, MessagePart, ToolPart } from '@/types/ai'
 import { useAiStore } from '@/stores/ai'
+import { translate } from '@/composables/useCopy'
 import { installIdentityFixture } from './ai-identity-fixture'
 
 const api = vi.hoisted(() => ({
@@ -165,9 +166,10 @@ describe('B10-02 提交：拒绝不受勾选限制，批准必须已勾选', () 
     const part = store.messages[0]!.parts[0] as ToolPart
     expect(part.requiresAction).toBe(true)
     expect(part.status).toBe('pending')
-    // Task 3：非后端错误（裸 Error）的原文不上屏 —— 落本地化兜底文案。
-    expect(store.noticeCode).toBe('ai.notice.decisionFailed')
-    expect(store.notice ?? '').not.toContain('网络中断')
+    // Task 3：非后端错误（裸 Error）的原文不上屏 —— 落卡内本地化兜底文案，不写全局通知。
+    expect(part.reason).toBe(translate('ai.notice.decisionFailed'))
+    expect(store.noticeCode).toBeNull()
+    expect(part.reason ?? '').not.toContain('网络中断')
   })
 })
 

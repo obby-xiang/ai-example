@@ -176,18 +176,20 @@ describe('1 · 同一事实只留一个提示面', () => {
     wrapper.unmount()
   })
 
-  it('接续耗尽路径的短断流通知同样由断流 Alert 承接', async () => {
+  it('接续耗尽路径的短断流同样由统一恢复条承接（不另出通知槽）', async () => {
     const store = useAiStore()
     store.streamInterrupted = true
     store.lastRoundOutcome = 'interrupted'
-    store.noticeCode = 'ai.notice.interruptedKeepShort'
-    store.noticeArgs = { reason: '断流' }
-    store.noticeSeverity = 'warning'
-    store.notice = '连接中断，结果可能不完整（断流）。已生成的内容保留。'
+    // 现行出口：断流耗尽发布 current/manualRecovery(interrupted)，由统一恢复条呈现。
+    const error = { scope: 'current' as const, code: 'STREAM_INTERRUPTED', status: 0, at: Date.now() }
+    store.currentError = error
+    store.manualRecovery = { scope: 'current', reason: 'interrupted', error }
 
     const wrapper = await mountPanel([buildMessage([{ kind: 'text', seg: 0, text: '部分回答', streaming: false }])])
-    expect(wrapper.find('[data-testid="alert-interrupted"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="alert-history-error"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="notice-bar"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('连接中断')
+    expect(wrapper.find('[data-testid="retry-history"]').exists()).toBe(true)
     wrapper.unmount()
   })
 })

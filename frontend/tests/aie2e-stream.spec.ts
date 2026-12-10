@@ -31,7 +31,7 @@ let SESSION = ''
 
 interface FrameHandlers {
   onFrame: (incoming: unknown) => void
-  onClose?: (info: { terminal: boolean; reason?: string; suspended?: boolean }) => void
+  onClose?: (info: { terminal: boolean; reason?: string; suspended?: boolean; lastFrame?: unknown }) => void
   onReconnect?: (attempt: number, delayMs: number) => void
 }
 
@@ -119,7 +119,8 @@ describe('S-02（P0）：文本/工具交错的回放段序 == 实时段序', ()
 describe('S-03（P2）：建连看门狗到点后必须有可重试面，不得"已发送但零状态变化"', () => {
   /**
    * 行为锁（计时器本身已由 `sse-watchdog.spec.ts` 锁死 15s/45s；本用例锁的是**它之后**）：
-   * 接管建连失败 ⇒ `streamInterrupted` + 可重试提示 + `loading` 复位 + 已收正文保留。
+   * 接管建连失败 ⇒ `streamInterrupted` + 宿主流式失误（可出「继续」）+ `loading` 复位 + 已收正文保留。
+   * 断流不再写全局通知，用户可见的手动出口是失败末条的「继续」入口。
    */
   it('接管在建连阶段失败（15s 无 onopen）⇒ 显式可重试面，不是静默挂死', async () => {
     const store = await freshStore()
@@ -136,11 +137,14 @@ describe('S-03（P2）：建连看门狗到点后必须有可重试面，不得"
 
     expect(store.streamInterrupted).toBe(true)
     expect(store.lastRoundOutcome).toBe('interrupted')
-    expect(store.notice).not.toBeNull()
-    expect(store.notice).toContain('连接中断')
+    expect(store.notice).toBeNull()
     expect(store.loading).toBe(false)
-    // 已收正文保留（断流不是"清屏"）
-    expect(store.messages[0]?.content).toContain('已经收到的半截正文')
+    // 已收正文保留（断流不是"清屏"）；宿主封口并落断流事实 ⇒ 末条可出「继续」。
+    const host = store.messages[0]
+    expect(host?.content).toContain('已经收到的半截正文')
+    expect(host?.done).toBe(true)
+    expect(host?.streaming).toBe(false)
+    expect(host?.interrupted).toBe(true)
   }, 20_000)
 })
 
@@ -190,7 +194,7 @@ describe('S-06（P0）：上游中途断流 ⇒ 终态可见、正文保留、�
    * 行为锁：`done` 前收到终态错误；已收正文保留；页面可继续发下一条。
    * （蓝本另一断言 `turn_end` 有 `status`/`code` 是后端帧面，见后端 `UpstreamBreakTerminalTest`。）
    */
-  it('流式 3 帧后上游断连：正文保留 + 断流提示 + 下一条能发出（loading 复位）', async () => {
+  it('流式 3 帧后上游断连：正文保留 + 断流事实可见 + 处理恢复条后可继续发', async () => {
     const store = await freshStore()
     store.sessionId = SESSION
     store.historyLoaded = true
@@ -205,19 +209,36 @@ describe('S-06（P0）：上游中途断流 ⇒ 终态可见、正文保留、�
     expect(first.outcome).toBe('interrupted')
     expect(store.messages.at(-1)?.content).toBe('已经写了一半')
     expect(store.streamInterrupted).toBe(true)
-    expect(store.notice).toContain('结果可能不完整')
+    // 断流不再写全局通知；用户可见面迁到统一恢复条（current/STREAM_INTERRUPTED）与宿主断流事实。
+    expect(store.notice).toBeNull()
+    expect(store.currentError?.code).toBe('STREAM_INTERRUPTED')
+    expect(store.manualRecovery).toMatchObject({ scope: 'current', reason: 'interrupted' })
+    const host = store.messages.at(-1)
+    expect(host?.done).toBe(true)
+    expect(host?.interrupted).toBe(true)
+    expect(host?.interruptedReason).toBe('interrupted')
     expect(store.loading).toBe(false)
 
+    // 恢复条未处理前禁写：不在未恢复现场上再起一轮（not-sent，不是 409）。
+    expect(store.canSend).toBe(false)
+    const blocked = await store.send('再来一次')
+    expect(blocked.outcome).toBe('not-sent')
+    expect(api.chat).toHaveBeenCalledTimes(1)
+
+    // 用户处理掉恢复条（重试/继续成功）后即可正常发下一条。
+    store.clearManualRecovery('interrupted')
     // 页面可继续发下一条：第二次发送照常走网络（不是 409 / 不是本地拦截）
     api.chat.mockImplementation((_request: unknown, handlers: FrameHandlers) => {
       handlers.onFrame(frame({ type: 'start', runId: 'run-s6b', sessionId: SESSION, seq: '1' }))
-      handlers.onFrame(frame({ type: 'done', runId: 'run-s6b', seq: '2', cancelled: false }))
-      handlers.onClose?.({ terminal: true })
+      const done = frame({ type: 'done', runId: 'run-s6b', seq: '2', cancelled: false })
+      handlers.onFrame(done)
+      // 真实 sse 的 onClose 会带 lastFrame：终态封口据此判 DONE，不得当成无事实的 FAILED。
+      handlers.onClose?.({ terminal: true, lastFrame: done })
       return Promise.resolve({ terminal: true })
     })
     const second = await store.send('再来一次')
-    expect(second.outcome).toBe('ok')
     expect(api.chat).toHaveBeenCalledTimes(2)
+    expect(second.outcome).toBe('ok')
     expect(store.streamInterrupted).toBe(false)
   }, 20_000)
 })

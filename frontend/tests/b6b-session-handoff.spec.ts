@@ -8,15 +8,16 @@
  * <li><b>新会话残留</b>：`adoptFreshSession()` 清掉工作区 chip（`contextSync`）、ui_event 回执
  *   （`lastUiEventResult`）与上一轮结局（`lastRoundOutcome`），notice 级别不继承旧轮；</li>
  * <li><b>陈旧确认卡</b>：后端 `UNKNOWN_TOOL_CALL` 不把卡改回可点，也不把含 `runId/toolCallId`
- *   的后端原文当通知；卡片落只读终态；</li>
+ *   的后端原文当通知；卡片落只读终态并把本地化人话写进卡内 `reason`；</li>
  * <li><b>草稿孤儿键</b>：换会话按 `cm.ai.form.draft.` 前缀 + 在场白名单清，禁用整份 clear。</li>
  * </ul>
  *
- * <p>复制页签不再写通知；陈旧确认卡仍断言 `noticeCode` 而不是译文，避免绑定具体语言。
+ * <p>复制页签不再写通知；陈旧确认卡的人话断言用 `translate` 取当前语言，不绑定具体译文。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { ApiError } from '@/api/http'
+import { translate } from '@/composables/useCopy'
 import { useAiStore } from '@/stores/ai'
 import {
   AI_IDENTITY_KEY,
@@ -178,17 +179,20 @@ describe('陈旧确认卡：按码给人话、落只读、不回可点', () => {
     expect(part.status).toBe('expired')
     expect(part.requiresAction).toBe(false)
     expect(part.decision).toBeUndefined()
-    expect(store.noticeCode).toBe('ai.notice.staleConfirmCard')
-    expect(store.notice ?? '').not.toContain('run-b6b-stale')
-    expect(store.notice ?? '').not.toContain('call-b6b-stale')
-    expect(store.notice ?? '').not.toContain('UNKNOWN_TOOL_CALL')
-    expect(store.notice ?? '').not.toContain('未知或已过期')
+    // 人话落到卡内 reason；全局通知面不再参与。
+    expect(part.reason).toBe(translate('ai.notice.staleConfirmCard'))
+    expect(store.noticeCode).toBeNull()
+    expect(store.notice).toBeNull()
+    expect(part.reason ?? '').not.toContain('run-b6b-stale')
+    expect(part.reason ?? '').not.toContain('call-b6b-stale')
+    expect(part.reason ?? '').not.toContain('UNKNOWN_TOOL_CALL')
+    expect(part.reason ?? '').not.toContain('未知或已过期')
     expect(store.gateSubmissions['call-b6b-stale']).toBeUndefined()
 
-    // 再点一次不会重新提交：卡已不是待决态
+    // 再点一次不会重新提交：卡已不是待决态，且不再写误导性的"没有待决决策"提示。
     await store.confirm(true, undefined, 'call-b6b-stale')
     expect(api.confirm).toHaveBeenCalledTimes(1)
-    expect(store.noticeCode).toBe('ai.notice.noPendingDecision')
+    expect(store.noticeCode).toBeNull()
   })
 })
 
