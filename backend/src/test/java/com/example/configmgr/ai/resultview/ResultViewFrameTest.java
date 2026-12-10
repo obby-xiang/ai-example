@@ -4,6 +4,7 @@ import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tool.ToolOutcome;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -148,6 +149,7 @@ class ResultViewFrameTest {
 		pending.setKind(PendingToolCall.KIND_BACKEND);
 		pending.setArguments("{\"taskId\":7}");
 		pending.setStatus(PendingToolCall.EXECUTED);
+		pending.setOutcome(ToolOutcome.OK.wire());
 		return pending;
 	}
 }

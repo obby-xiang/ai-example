@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.common.jackson.JsonValues;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -232,7 +233,7 @@ class SseChatEmitterDeliveryTest {
 		List<String> liveTypes = new ArrayList<>();
 		for (Map<String, Object> frame : delivered) {
 			if ("tool_start".equals(frame.get("type"))) {
-				replaySeqs.add(((Number) frame.get("seq")).longValue());
+				replaySeqs.add(JsonValues.longValue(frame.get("seq")));
 			}
 			else {
 				liveTypes.add(String.valueOf(frame.get("type")));
@@ -245,7 +246,7 @@ class SseChatEmitterDeliveryTest {
 		Map<String, Object> liveDelta = delivered.stream()
 			.filter(frame -> "delta".equals(frame.get("type")))
 			.findFirst().orElseThrow();
-		assertThat(((Number) liveDelta.get("seq")).longValue())
+		assertThat(JsonValues.longValue(liveDelta.get("seq")))
 			.as("实时业务帧续接归档末帧号（归档末帧 3000 ⇒ 3001）").isEqualTo(3001L);
 	}
 
@@ -320,7 +321,7 @@ class SseChatEmitterDeliveryTest {
 		// 单订阅者 FIFO + 锁内入队 ⇒ 到达顺序恒等于 seq 顺序，一帧不丢、一帧不重
 		List<Long> seqs = new ArrayList<>();
 		for (Map<String, Object> frame : frames) {
-			seqs.add(((Number) frame.get("seq")).longValue());
+			seqs.add(JsonValues.longValue(frame.get("seq")));
 		}
 		assertThat(seqs).containsExactlyElementsOf(java.util.stream.LongStream.rangeClosed(1, producers * framesEach)
 				.boxed().toList());
@@ -354,7 +355,7 @@ class SseChatEmitterDeliveryTest {
 		awaitSize(reattached, 5, 5_000L);
 		List<Long> seqs = new ArrayList<>();
 		for (Map<String, Object> frame : FrameWire.normalize(reattached.frames())) {
-			seqs.add(((Number) frame.get("seq")).longValue());
+			seqs.add(JsonValues.longValue(frame.get("seq")));
 		}
 		assertThat(seqs).containsExactly(2L, 3L, 4L, 5L, 6L);
 	}
