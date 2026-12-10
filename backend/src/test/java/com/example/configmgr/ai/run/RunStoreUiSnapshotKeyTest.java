@@ -1,0 +1,113 @@
+package com.example.configmgr.ai.run;
+
+import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.common.AiStateUnavailableException;
+import org.junit.jupiter.api.Test;
+
+import java.time.Duration;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * UI 快照键 {@code ai:uisnap:} / {@code ai:uiver:} 的生命周期：同槽、同 TTL、随 run 删除、可读。
+ */
+class RunStoreUiSnapshotKeyTest {
+
+	private static final String RUN_ID = "run-ui-1";
+
+	private final AiProperties properties = new AiProperties();
+
+	@Test
+	void uiSnapshotKeysAreRunScopedAndShareTheRunSlot() {
+		RunStore store = new RunStore(new FakeLeaseRedis().redis, this.properties);
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			String snapshotKey = store.uiSnapshotKey(RUN_ID);
+			String versionKey = store.uiSnapshotVersionKey(RUN_ID);
+
+			assertThat(snapshotKey).isEqualTo("ai:uisnap:{1:101:run:" + RUN_ID + "}");
+			assertThat(versionKey).isEqualTo("ai:uiver:{1:101:run:" + RUN_ID + "}");
+			assertThat(FakeLeaseRedis.slot(snapshotKey))
+				.as("UI 快照与 ai:run 同槽").isEqualTo(FakeLeaseRedis.slot(store.runKey(RUN_ID)));
+			assertThat(FakeLeaseRedis.slot(versionKey))
+				.as("UI 快照版本与 ai:run 同槽").isEqualTo(FakeLeaseRedis.slot(store.runKey(RUN_ID)));
+		}
+	}
+
+	@Test
+	void renewSuspensionTtlRenewsUiSnapshotKeysWithTheRunTtl() {
+		FakeLeaseRedis fake = new FakeLeaseRedis();
+		RunStore store = store(fake);
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			fake.strings.put(store.runKey(RUN_ID), "{}");
+			fake.strings.put(store.uiSnapshotKey(RUN_ID), "{\"runId\":\"" + RUN_ID + "\"}");
+			fake.strings.put(store.uiSnapshotVersionKey(RUN_ID), "3");
+
+			store.renewSuspensionTtl(RUN_ID);
+
+			Duration expected = this.properties.getEffectiveSessionContentTtl();
+			assertThat(fake.expiry(store.uiSnapshotKey(RUN_ID)))
+				.as("UI 快照与 ai:run 同额续期").isEqualTo(expected);
+			assertThat(fake.expiry(store.uiSnapshotVersionKey(RUN_ID))).isEqualTo(expected);
+			assertThat(fake.expiry(store.uiSnapshotKey(RUN_ID)))
+				.isEqualTo(fake.expiry(store.runKey(RUN_ID)));
+		}
+	}
+
+	@Test
+	void deleteRunRemovesUiSnapshotKeysInTheSameDelete() {
+		FakeLeaseRedis fake = new FakeLeaseRedis();
+		RunStore store = store(fake);
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			fake.strings.put(store.uiSnapshotKey(RUN_ID), "{\"runId\":\"" + RUN_ID + "\"}");
+			fake.strings.put(store.uiSnapshotVersionKey(RUN_ID), "5");
+
+			fake.resetCounters();
+			store.deleteRun(RUN_ID);
+
+			assertThat(fake.strings).doesNotContainKeys(store.uiSnapshotKey(RUN_ID), store.uiSnapshotVersionKey(RUN_ID));
+			assertThat(fake.templateDeletes).as("仍是一条多键 DEL").hasValue(1);
+			assertThat(fake.lastDeletedKeys).hasSize(15)
+				.contains(store.uiSnapshotKey(RUN_ID), store.uiSnapshotVersionKey(RUN_ID));
+		}
+	}
+
+	@Test
+	void readUiSnapshotReturnsStoredPayloadAndKeepsMissingDistinct() {
+		FakeLeaseRedis fake = new FakeLeaseRedis();
+		RunStore store = store(fake);
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			assertThat(store.readUiSnapshot(RUN_ID)).as("缺失 = null").isNull();
+			assertThat(store.readUiSnapshotVersion(RUN_ID)).isNull();
+			fake.strings.put(store.uiSnapshotKey(RUN_ID), "{\"runId\":\"" + RUN_ID + "\",\"coveredSeq\":\"9\"}");
+			fake.strings.put(store.uiSnapshotVersionKey(RUN_ID), "9");
+
+			assertThat(store.readUiSnapshot(RUN_ID)).contains("\"coveredSeq\":\"9\"");
+			assertThat(store.readUiSnapshotVersion(RUN_ID)).isEqualTo(9L);
+
+			store.deleteUiSnapshot(RUN_ID);
+
+			assertThat(store.readUiSnapshot(RUN_ID)).isNull();
+			assertThat(store.readUiSnapshotVersion(RUN_ID)).isNull();
+		}
+	}
+
+	@Test
+	void readUiSnapshotVersionRejectsCorruptedValue() {
+		FakeLeaseRedis fake = new FakeLeaseRedis();
+		RunStore store = store(fake);
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			fake.strings.put(store.uiSnapshotVersionKey(RUN_ID), "not-a-version");
+
+			assertThatThrownBy(() -> store.readUiSnapshotVersion(RUN_ID))
+				.as("损坏的版本键不得伪装成缺失")
+				.isInstanceOf(AiStateUnavailableException.class);
+		}
+	}
+
+	private RunStore store(FakeLeaseRedis fake) {
+		return new RunStore(fake.redis, this.properties);
+	}
+
+}

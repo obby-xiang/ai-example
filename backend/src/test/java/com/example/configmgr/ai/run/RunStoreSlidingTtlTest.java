@@ -11,6 +11,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.script.RedisScript;
 
 import java.time.Duration;
 import java.util.HashMap;
@@ -18,6 +19,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -144,12 +146,12 @@ class RunStoreSlidingTtlTest {
 		verify(this.redis).expire(this.store.pendingKey(runId), Duration.ofHours(26));
 		verify(this.redis).expire(this.store.seqKey(runId), Duration.ofHours(26));
 		// B23L1 批①：事件日志 Stream 与其余卡的后台数据同寿（挂起期无 append，靠心跳续期）
-		// （旧 LIST 事件键 ai:events 已退役，心跳面只剩 5 键：快照/状态/待决/seq/xevents）
+		// （旧 LIST 事件键 ai:events 已退役，心跳面 = 8 键：快照/状态/待决/seq/xevents/xtrim/uisnap/uiver）
 		verify(this.redis).expire(this.store.xeventsKey(runId), Duration.ofHours(26));
 	}
 
 	/**
-	 * L-139：13 键续期必须<b>逐键隔离</b>。原实现首个键抛错即整面退出，排在后面的键全部不续期 ——
+	 * L-139：8 键心跳续期面必须<b>逐键隔离</b>。原实现首个键抛错即整面退出，排在后面的键全部不续期 ——
 	 * 长挂起（&gt;24h）的卡会在 Redis 里过期，人点批准时"挂起态不存在"。
 	 */
 	@Test
@@ -184,8 +186,8 @@ class RunStoreSlidingTtlTest {
 		verify(this.redis, org.mockito.Mockito.never())
 			.expire(this.store.pendingKey(runId), Duration.ofHours(26));
 		assertThat(RedisDegradation.count(RedisDegradation.L139_RENEW_NOT_ATTEMPTED) - notAttemptedBefore)
-			.as("连接类失败后剩余 5 个键不尝试（心跳面 = 5 + xtrim；不逐个等超时）")
-			.isEqualTo(5L);
+			.as("连接类失败后心跳面 8 键里首键失败、其余 7 键不尝试（不逐个等超时）")
+			.isEqualTo(7L);
 	}
 
 	/** I-3 / Minor4：连接类异常被包装时也要沿 cause 链快速停止。 */
@@ -200,7 +202,26 @@ class RunStoreSlidingTtlTest {
 
 		verify(this.redis, org.mockito.Mockito.never())
 			.expire(this.store.pendingKey(runId), Duration.ofHours(26));
-		assertThat(RedisDegradation.count(RedisDegradation.L139_RENEW_NOT_ATTEMPTED) - before).isEqualTo(5L);
+		assertThat(RedisDegradation.count(RedisDegradation.L139_RENEW_NOT_ATTEMPTED) - before).isEqualTo(7L);
+	}
+
+	/**
+	 * 同槽脚本路径：心跳 8 键同 tag 合成一条脚本，脚本连接失败时<b>整组</b>都未尝试（8），
+	 * 与逐键回退路径（首键失败后剩 7）区分开 —— 两者都不得静默丢续期。
+	 */
+	@Test
+	void sameSlotBatchConnectionFailureCountsTheWholeGroupAsNotAttempted() {
+		String runId = "run-suspended-same-slot-failure";
+		when(this.redis.execute(any(RedisScript.class), anyList(), anyString()))
+			.thenThrow(new RedisConnectionFailureException("模拟同槽脚本连接失败"));
+		long before = RedisDegradation.count(RedisDegradation.L139_RENEW_NOT_ATTEMPTED);
+
+		this.store.renewSuspensionTtl(runId);
+
+		assertThat(RedisDegradation.count(RedisDegradation.L139_RENEW_NOT_ATTEMPTED) - before)
+			.as("脚本是一条命令，整组 8 键都未尝试").isEqualTo(8L);
+		verify(this.redis, org.mockito.Mockito.never())
+			.expire(this.store.runKey(runId), Duration.ofHours(26));
 	}
 
 	// ───────────────────────── 辅助 ─────────────────────────

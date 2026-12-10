@@ -135,8 +135,7 @@ class SseChatEmitterReasoningFramesTest {
 		this.emitter.textStart();
 
 		List<Map<String, Object>> archived = archivedFrames();
-		org.springframework.test.util.ReflectionTestUtils.setField(this.emitter, "transcriptTimeline",
-				new java.util.ArrayList<>());
+		this.emitter.projector().transcriptTimeline().clear();
 		List<com.example.configmgr.ai.history.TranscriptEntry.SegmentView> segments =
 				this.emitter.transcriptSegments("history-reasoning", List.of(), "", "先想一步");
 
@@ -201,8 +200,7 @@ class SseChatEmitterReasoningFramesTest {
 
 			this.emitter.reasoningDelta("先想一步");
 			this.emitter.textStart();
-			org.springframework.test.util.ReflectionTestUtils.setField(this.emitter, "transcriptTimeline",
-					new java.util.ArrayList<>());
+			this.emitter.projector().transcriptTimeline().clear();
 			assertThat(this.emitter.transcriptSegments("history-reasoning", List.of(), "", "先想一步")).hasSize(1);
 
 			List<String> messages = logs.messages();
@@ -223,8 +221,7 @@ class SseChatEmitterReasoningFramesTest {
 		this.frames.seed(RUN_ID,
 				frame(Map.of("type", "delta", "kind", "reasoning", "text", expectedReasoning, "seq", 1L)),
 				frame(Map.of("type", "tool_start", "toolCallId", "call-churn", "name", "create_task", "seq", 2L)));
-		org.springframework.test.util.ReflectionTestUtils.setField(this.emitter, "transcriptTimeline",
-				new java.util.ArrayList<>());
+		this.emitter.projector().transcriptTimeline().clear();
 
 		java.util.concurrent.atomic.AtomicInteger hookCalls = new java.util.concurrent.atomic.AtomicInteger();
 		Runnable[] hook = new Runnable[1];
@@ -285,8 +282,7 @@ class SseChatEmitterReasoningFramesTest {
 		String expectedReasoning = "r".repeat(311);
 		this.frames.seed(RUN_ID,
 				frame(Map.of("type", "delta", "kind", "reasoning", "text", expectedReasoning, "seq", 1L)));
-		org.springframework.test.util.ReflectionTestUtils.setField(this.emitter, "transcriptTimeline",
-				new java.util.ArrayList<>());
+		this.emitter.projector().transcriptTimeline().clear();
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId("call-suffix");
 		pending.setName("create_task");

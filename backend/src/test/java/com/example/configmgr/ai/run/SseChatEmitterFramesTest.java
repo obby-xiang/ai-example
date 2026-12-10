@@ -595,7 +595,7 @@ class SseChatEmitterFramesTest {
 
     @Test
     void transcriptSegmentSummaryIsBoundedToLogLimit() throws Exception {
-        Class<?> segmentClass = Class.forName("com.example.configmgr.ai.run.SseChatEmitter$TranscriptSegment");
+        Class<?> segmentClass = Class.forName("com.example.configmgr.ai.run.UiRunProjector$TranscriptSegment");
         Constructor<?> ctor = segmentClass.getDeclaredConstructor(String.class, String.class, String.class,
                 long.class, String.class);
         ctor.setAccessible(true);

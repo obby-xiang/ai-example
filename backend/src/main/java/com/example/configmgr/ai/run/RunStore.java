@@ -16,6 +16,7 @@ import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ResourceNotFoundException;
+import com.example.configmgr.common.jackson.JsonValues;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
@@ -74,11 +75,11 @@ import java.util.concurrent.atomic.AtomicLong;
  * <b>无绝对上限</b>：每次写键/心跳都把该键重新养满一个 TTL，
  * 挂起等待期间的心跳按<b>约 60s 的资源档</b>续期（2s 那一拍只管心跳帧/取消发现/租约）——
  * 会话活着，卡的后台数据就活着。
- * <p><b>hash tag（B23L1 批① Cluster 硬阻断；租户任务2 起 tag 含身份）</b>：run 级键的"一轮 13 键"<b>全部</b>带
+ * <p><b>hash tag（B23L1 批① Cluster 硬阻断；租户任务2 起 tag 含身份）</b>：run 级键的"一轮 15 键"<b>全部</b>带
  * {@code {<tenantId>:<userId>:run:<runId>}} tag（如 {@code ai:run:{1:101:run:<runId>}}），
  * 见 {@link #runTag(String)} —— 身份不可用时拼键直接失败，不存在无身份 run 键；
  * 既是 {@code FENCED_SET} / {@code IDEM_PUSH} 两条多键脚本的同槽前提，也让 {@link #deleteRun}
- * 的 13 键 {@code DEL} 回到"一条命令、原子生效"。{@code ai:cancel:} 与认领共用同一 tag，
+ * 的 15 键 {@code DEL} 回到"一条命令、原子生效"。{@code ai:cancel:} 与认领共用同一 tag，
  * 供取消检查与 claim 原子推进；{@code ai:beat:} 只进单键命令、不加 tag。下文的键形为可读性省去 tag。</p>
  * <ul>
  * <li>{@code ai:run:<runId>} STRING（JSON）—— {@link RunSnapshot}：完整请求历史 +
@@ -143,6 +144,10 @@ import java.util.concurrent.atomic.AtomicLong;
  * 序号时 {@code SET} 一次并随帧刷新 TTL=session-ttl（与归档同寿）。delta 帧跳过归档后
  * "归档末帧"不再是可靠的续号锚点，跨进程续号改由本键接管（候选 = max(归档末帧, ai:seq) + 1）。
  * <b>B23L1 批① 起本键是取号口</b>（{@code INCR}，跨实例原子），不再是"发放后登记"；</li>
+ * <li>{@code ai:uisnap:<runId>} STRING（JSON）—— <b>UI 恢复快照</b>（{@code UiRunSnapshot}）：
+ * 整体替换、与 {@code ai:run} 同 tag/同槽/同 TTL，{@code deleteRun} 一并删除；
+ * 原子物化由后续批次在同一 run 槽脚本内完成；</li>
+ * <li>{@code ai:uiver:<runId>} STRING —— <b>UI 快照版本</b>：CAS/fence 对账用，与快照同槽同寿；</li>
  * <li>{@code ai:session:current:<sessionId>} STRING（value=runId，T2b-D#1）——
  * session → 当前挂起轮的索引：挂起写入、轮终态清除、TTL 对齐 session-ttl（与会话/快照同寿）；
  * 仅供 {@code GET /api/ai/runs/current} 重建挂起态，<b>不承诺同 session 多页签共享</b>。</li>
@@ -416,6 +421,21 @@ public class RunStore {
      * 已发放最大业务序号的键前缀（T3-2 的续号锚点，TTL 与归档同寿）。
      */
     public static final String SEQ_PREFIX = "ai:seq:";
+
+    /**
+     * UI 恢复快照键前缀（{@code ai:uisnap:{run:<runId>}}）。
+     *
+     * <p>与 {@code ai:run} <b>同 tag、同槽、同 TTL</b>：快照整体替换，读方只认这一份；
+     * 写入的原子物化由后续批次在同一 run 槽脚本里完成，本批只落地键与生命周期。
+     */
+    public static final String UI_SNAPSHOT_PREFIX = "ai:uisnap:";
+
+    /**
+     * UI 快照版本键前缀（{@code ai:uiver:{run:<runId>}}）。
+     *
+     * <p>与快照同槽同寿：CAS/fence 对账读它，避免"快照已换、版本没动"的假新鲜。
+     */
+    public static final String UI_SNAPSHOT_VERSION_PREFIX = "ai:uiver:";
 
     /**
      * 本实例标识：区分"崩溃前的旧实例"与"续跑的新实例"。
@@ -1208,7 +1228,7 @@ public class RunStore {
      *
      * <p><b>为什么 tag 里必须有身份</b>：runId 不是跨租户唯一性证明 —— 两个租户各自生成同形 runId
      * 是合法且必然的。tag 只有 runId 时，后建的一方会读到别人的快照、{@link #deleteRun} 会删掉
-     * 别人那一轮的 13 键。身份进 tag 之后，同 id 不同身份落在两个键上，读写删天然分开。
+     * 别人那一轮的 15 键。身份进 tag 之后，同 id 不同身份落在两个键上，读写删天然分开。
      *
      * <p><b>无身份上下文</b>：拼键直接失败（不存在无身份 run 键）。
      */
@@ -1309,6 +1329,67 @@ public class RunStore {
     }
 
     /**
+     * UI 恢复快照键名（{@code ai:uisnap:{run:<runId>}}；与 {@code ai:run} 同槽同寿）。
+     */
+    public String uiSnapshotKey(String runId) {
+        return runScopedKey(UI_SNAPSHOT_PREFIX, runId);
+    }
+
+    /**
+     * UI 快照版本键名（{@code ai:uiver:{run:<runId>}}；与快照同槽同寿）。
+     */
+    public String uiSnapshotVersionKey(String runId) {
+        return runScopedKey(UI_SNAPSHOT_VERSION_PREFIX, runId);
+    }
+
+    /**
+     * 读取 UI 恢复快照原文。
+     *
+     * <p><b>缺失与不可用必须可区分</b>：键不存在返回 {@code null}；Redis 读失败<b>直接抛出</b>，
+     * 不得伪装成"空快照"（那会让读方把不可恢复当成可恢复）。API 层如何映射失败由后续批次决定。
+     */
+    public String readUiSnapshot(String runId) {
+        if (this.redis == null || runId == null) {
+            return null;
+        }
+        return this.redis.opsForValue().get(uiSnapshotKey(runId));
+    }
+
+    /**
+     * 读取 UI 快照版本（缺失返回 {@code null}）。
+     *
+     * <p>存在但不是十进制长整型 ⇒ 键已损坏：抛 {@link AiStateUnavailableException}（失败关闭），
+     * 不得静默返回 {@code null} 把"损坏"伪装成"没有"。
+     */
+    public Long readUiSnapshotVersion(String runId) {
+        if (this.redis == null || runId == null) {
+            return null;
+        }
+        String value = this.redis.opsForValue().get(uiSnapshotVersionKey(runId));
+        if (StringUtils.isBlank(value)) {
+            return null;
+        }
+        try {
+            return JsonValues.longValue(value);
+        } catch (IllegalArgumentException ex) {
+            throw new AiStateUnavailableException("UI snapshot version key is corrupted", ex);
+        }
+    }
+
+    /**
+     * 删除一轮的 UI 快照与版本（同槽，一条 {@code DEL}）。
+     *
+     * <p>常规轮次回收走 {@link #deleteRun}（与其余 run 键同一条原子 DEL）；本方法供只清理快照的
+     * 显式入口使用。
+     */
+    public void deleteUiSnapshot(String runId) {
+        if (this.redis == null || runId == null) {
+            return;
+        }
+        this.redis.delete(List.of(uiSnapshotKey(runId), uiSnapshotVersionKey(runId)));
+    }
+
+    /**
      * 请求帧已发位的 HASH 键名（{@code ai:req:{run:<runId>}}）。
      */
     public String reqKey(String runId) {
@@ -1326,7 +1407,7 @@ public class RunStore {
      * 续跑权租约键名（{@code ai:lease:run:{run:<runId>}}；批②b 的 ResumeService 接线用同一个入口）。
      *
      * <p>租约只进<b>单键</b>脚本（ACQUIRE/RENEW/VERIFY/RELEASE），本不需要同槽；带 tag 是因为它属于
-     * {@link #deleteRun} 的"一轮 13 键"—— 同 tag 才能把轮次回收收成<b>一条</b>原子的 {@code DEL}。
+     * {@link #deleteRun} 的"一轮 15 键"—— 同 tag 才能把轮次回收收成<b>一条</b>原子的 {@code DEL}。
      * 键形里含 runId 之外的字符，反解必须走 {@link #runIdFromLeaseKey(String)}（只认带身份的当前键形），
      * 不要在别处 {@code substring} 猜。
      */
@@ -3268,7 +3349,7 @@ public class RunStore {
      *     {@code UNKNOWN}/active 语义，对其余死成员跳过；</li>
      * <li>{@link SnapshotOwner.State#ABSENT}：键在、JSON 合法，但<b>没有可用的 sessionId</b>
      *     （字段缺失，或显式 {@code null}）—— 只能"无法归属"，<b>不得</b>因此把它当死成员
-     *     删掉 13 键（那可能是他会话、甚至本会话的老轮次），也不得断言"属于别的会话"；</li>
+     *     删掉 15 键（那可能是他会话、甚至本会话的老轮次），也不得断言"属于别的会话"；</li>
      * <li>{@link SnapshotOwner.State#UNREADABLE}：Redis 读失败、JSON 坏值、或 {@code sessionId}
      *     存在但不是字符串/不是 null（数字/对象/数组…）—— <b>不得</b>当作"另一个会话"
      *     （那会漏删本会话的键），也不得当"本会话"（那可能删到他会话）。枚举侧必须中止，复核侧记
@@ -3383,23 +3464,24 @@ public class RunStore {
     }
 
     /**
-     * 池饱和回滚：删掉本轮<b>需要同生同死</b>的 13 个业务状态键。
+     * 池饱和回滚：删掉本轮<b>需要同生同死</b>的 15 个业务状态键。
      *
      * <p><b>不是"这一轮的全部键"</b>：{@code ai:beat:<runId>}（心跳戳）、
      * {@code ai:activity:<runId>}（业务活动锚点）与 {@code ai:cancel:{<tenantId>:<userId>:run:<runId>}}（取消标志）刻意不在其中
      * —— 前两者是观测/判据面（裸前缀、单键命令）、后者要活到驱动线程看见它，各自按 TTL 走；
      * {@code ai:lock:* }（taskId 维度）更不在，资源锁的寿命与 run 的生死无关。
      *
-     * <p><b>删后语义 = 原子性恢复</b>：13 键全部带 {@code {run:<runId>}} tag ⇒ 同槽 ⇒
+     * <p><b>删后语义 = 原子性恢复</b>：15 键全部带 {@code {<tenantId>:<userId>:run:<runId>}} tag ⇒ 同槽 ⇒
      * 这一条 {@code DEL} 在真集群里是"一条命令、原子生效"。注意这不是"不加 tag 就会 CROSSSLOT"——
      * 真实 Lettuce 的 {@code del(Iterable)} 会按槽分区、<b>静默拆成 N 条</b>，故障形态是
      * <b>原子性丢失</b>（删到一半崩 = 半截状态），不是报错；测试替身对多键跨槽抛异常比真客户端更严，
      * 属刻意选择（把"悄悄不原子"变成可见的红）。
      *
-     * <p>13 键 = 快照 / 轻量状态 / 待决 / 认领 / 台账 / 幂等索引 / seq / 事件 Stream / 续跑租约 /
-     * fence / req 位 / 决策 guard / <b>取号计数器</b>。最后那个是 per-run 计数器（无业务语义，
-     * 但不删就会随轮次永久留存）；轻量状态键必须与快照同生同死，否则删除后残留的状态串会让
-     * 同 id 的新一轮被判成旧状态。
+     * <p>15 键 = 快照 / 轻量状态 / 待决 / 认领 / 台账 / 幂等索引 / seq / 事件 Stream / 续跑租约 /
+     * fence / req 位 / 决策 guard / <b>取号计数器</b> / UI 快照 / UI 快照版本。最后两个是 UI 恢复面
+     * （{@code ai:uisnap:}、{@code ai:uiver:}）：随轮次同生同死，避免刷新读到一条已回收轮次的旧快照。
+     * 取号计数器是 per-run 计数器（无业务语义，但不删就会随轮次永久留存）；轻量状态键必须与快照同生同死，
+     * 否则删除后残留的状态串会让同 id 的新一轮被判成旧状态。
      */
     public void deleteRun(String runId) {
         deleteRun(runId, RequestContextUtils.require());
@@ -3408,7 +3490,7 @@ public class RunStore {
     /**
      * 按<b>记录身份</b>删除这一轮的键族（系统路径：会话销毁、租户注销）。
      *
-     * <p>键名由身份拼出（13 键 + 全局索引成员），因此"传给谁"决定"删到谁"：用错身份时
+     * <p>键名由身份拼出（15 键 + 全局索引成员），因此"传给谁"决定"删到谁"：用错身份时
      * {@code DEL} 会打在不存在的键上、{@code SREM} 摘不存在的成员，<b>既不抛错也不打日志</b> ——
      * 销毁报告成功而数据仍在。本重载把身份做成入参（来自记录/索引成员），并对不匹配<b>响亮失败</b>：
      * <ul>
@@ -3490,20 +3572,21 @@ public class RunStore {
         // 留着它们会让下一轮同 id 的运行继承前任的 fence 与决策（且 fence 只增不减 ⇒ 新租约写不进去）。
         // 批③a：幂等索引随台账一起删（索引是台账的指针，台账没了它只会指向空气）。
         // C65：台账的计数用元数据投影（~meta:<index>）就在这个索引 HASH 里 —— 随同一把键删净，
-        // 不需要第 14 个键，也不会破坏 deleteRun 的"一条 DEL、同槽、原子"契约。
+        // 不需要额外的键，也不会破坏 deleteRun 的"一条 DEL、同槽、原子"契约。
         // 注意：ai:lock:*（LeaseKeys，按 taskId 记）**不在这里** —— 资源锁的寿命与 run 的生死无关，
         // 由 app.ai.lease.resource-ttl 自清；在轮次回收里删锁会把别人的业务互斥一起放掉。
-        // 13 键全部带 {run:<runId>} tag ⇒ 同槽 ⇒ 这一条 DEL 在 Cluster 下
+        // 15 键全部带 {<tenantId>:<userId>:run:<runId>} tag ⇒ 同槽 ⇒ 这一条 DEL 在 Cluster 下
         // 仍是"一条命令、原子生效"（跨槽的 DEL 会被客户端拆成 N 条，原子性随之消失）。
         // 取号计数器与 fence 必须一起删：留下计数器而删掉 fence 只是浪费一个键；反过来（删计数器留 fence）
         // 才会让下一任租约从 1 起算、被残留的 fence 拒死 —— 所以两者在同一条命令里。
         // 轻量状态键随快照一起删：残留状态串会让同 id 的新一轮按旧状态被判活/判终态。
         this.redis.delete(List.of(runKey(runId), runStateKey(runId), pendingKey(runId), claimKey(runId),
                 ledgerKey(runId), idemKey(runId), seqKey(runId), xeventsKey(runId), runLeaseKey(runId),
-                fenceKey(runId), reqKey(runId), decidedKey(runId), runLeaseEpochKey(runId)));
+                fenceKey(runId), reqKey(runId), decidedKey(runId), runLeaseEpochKey(runId),
+                uiSnapshotKey(runId), uiSnapshotVersionKey(runId)));
         // 全局索引成员是复合成员（{@code tenantId/userId/runId}）：只摘<b>本身份这一条</b>，
         // 同 runId 的其它租户/用户成员原样保留。
-        // 13 键已经删成功时，索引清理失败<b>不得</b>把整次删除报成失败（会误报"13 键删除失败"并
+        // 15 键已经删成功时，索引清理失败<b>不得</b>把整次删除报成失败（会误报"15 键删除失败"并
         // 把已删净的轮次重新 deferred）。stale 成员由 prune / 恢复面按快照缺失跳过，best-effort 即可。
         if (!isCleanupRunIndexesPipelined(runId, snapshot, identity)) {
             cleanupRunIndexesSeparately(runId, snapshot, identity);
@@ -5877,7 +5960,7 @@ public class RunStore {
      * 从"挂起线程的心跳"改为"任何实例的用户读/决策都 touch 一次"。本方法自带<b>终态判据</b>：
      * 快照不存在或已终态 ⇒ <b>不续期</b>（读侧不得把已收尾/已删除的轮重新养出孤儿键），返回 false。
      *
-     * <p>续期面 = 心跳同款的六类键（{@link #renewSuspensionTtl}，本体不动）+ 读侧追加的五键
+     * <p>续期面 = 心跳同款的八类键（{@link #renewSuspensionTtl}，本体不动）+ 读侧追加的五键
      * （{@code ai:req} / {@code ai:decided} / {@code ai:fence:run} / 取号计数器 / {@code ai:cancel}）
      * + session → current 索引：req 位若先于待决条目过期，
      * 刷新恢复会拿不到卡（L0 修复的那个洞会换个形式复发）。
