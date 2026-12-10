@@ -20,7 +20,9 @@ import com.example.configmgr.ai.context.ContextBreakdownService;
 import com.example.configmgr.ai.resultview.ToolResultViewProvider;
 import com.example.configmgr.ai.resultview.ResultView;
 import com.example.configmgr.ai.run.ReplyLanguage;
+import com.example.configmgr.ai.run.UiRunSnapshot;
 import com.example.configmgr.ai.run.LeaseService;
+import com.example.configmgr.ai.web.dto.UiSnapshotView;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.session.SessionPurgeGuard;
 import com.example.configmgr.ai.gate.ConfirmGate;
@@ -2306,6 +2308,39 @@ public class AiController {
     }
 
     /**
+     * 权威 UI 快照：只返回<b>完整快照</b>，读取/损坏/版本不一致一律 {@code 503 AI_SNAPSHOT_UNAVAILABLE}。
+     *
+     * <p>不提供 {@code coveredSeq=0}、{@code complete=false} 或 history 回退形态：前端拿到本端点失败后
+     * 必须重新取快照，不得把空投影当成恢复事实。身份隔离按"不存在"处理。
+     */
+    @GetMapping("/runs/{runId}/ui-snapshot")
+    public ResponseEntity<?> uiSnapshot(@PathVariable String runId) {
+        if (ownedRun(runId) == null) {
+            return json(HttpStatus.NOT_FOUND, errorBody(ErrorCodes.UNKNOWN_RUN, "轮次不存在"));
+        }
+        try {
+            String json = this.runStore.readUiSnapshot(runId);
+            Long version = this.runStore.readUiSnapshotVersion(runId);
+            if (StringUtils.isBlank(json) || version == null) {
+                return snapshotUnavailable();
+            }
+            UiRunSnapshot snapshot = AiJsonUtils.OBJECT_MAPPER.readValue(json, UiRunSnapshot.class);
+            if (snapshot.snapshotVersion() != version) {
+                return snapshotUnavailable();
+            }
+            return ResponseEntity.ok(ApiResponse.ok(UiSnapshotView.from(snapshot)));
+        } catch (Exception ex) {
+            log.warn("ui snapshot unavailable runId={} (read/parse failed, no zero coveredSeq fallback)", runId, ex);
+            return snapshotUnavailable();
+        }
+    }
+
+    private ResponseEntity<?> snapshotUnavailable() {
+        return json(HttpStatus.SERVICE_UNAVAILABLE, errorBody(ErrorCodes.AI_SNAPSHOT_UNAVAILABLE,
+                "AI 恢复快照暂不可用，请重新加载会话。"));
+    }
+
+    /**
      * <b>归档窗口完整性</b>（批次2 / Task 4 Step 3）—— 只读，<b>绝不</b>因缺口伪造轮失败。
      *
      * <h2>为什么需要它</h2>
@@ -2416,7 +2451,7 @@ public class AiController {
         body.put("unresolvedExternal", projection.unresolvedExternal());
         body.put("awaitingExternal",
                 RunSnapshot.SUSPENDED.equals(snapshot.getStatus()) && !projection.unresolvedExternal().isEmpty());
-        return currentRunArchiveResponse(runId, body);
+        return currentRunSnapshotResponse(runId, snapshot, body);
     }
 
     private PendingEntriesProjection pendingEntriesProjection(String runId, RunSnapshot snapshot) {
@@ -2476,33 +2511,47 @@ public class AiController {
         return entry;
     }
 
-    private ResponseEntity<?> currentRunArchiveResponse(String runId, Map<String, Object> body) {
-        Long maxSeq = archiveMaxSeq(runId);
-        if (maxSeq == null) {
-            Map<String, Object> error = new LinkedHashMap<>(errorBody(ErrorCodes.AI_REDIS_UNAVAILABLE,
-                    "AI 运行时依赖的 Redis 暂不可用，请稍后重试。"));
-            error.put("degraded", true);
-            return json(HttpStatus.SERVICE_UNAVAILABLE, error);
+    private ResponseEntity<?> currentRunSnapshotResponse(String runId, RunSnapshot runSnapshot,
+                                                         Map<String, Object> body) {
+        try {
+            String json = this.runStore.readUiSnapshot(runId);
+            Long version = this.runStore.readUiSnapshotVersion(runId);
+            java.util.OptionalLong last = this.frameStore == null ? java.util.OptionalLong.empty()
+                    : this.frameStore.lastSeqIfKnown(runId);
+            if (last == null) {
+                last = java.util.OptionalLong.empty();
+            }
+            if (last.isEmpty()) {
+                return snapshotUnavailable();
+            }
+            if (StringUtils.isBlank(json)) {
+                if (version != null || last.getAsLong() > 0L) {
+                    // 已有版本或 Stream 历史却缺快照：不能伪装成 coveredSeq=0 的可回放锚点。
+                    return snapshotUnavailable();
+                }
+                body.put("runEpoch", Long.toString(runSnapshot.getRunEpoch()));
+                body.put("snapshotVersion", null);
+                body.put("coveredSeq", null);
+                return ResponseEntity.ok(ApiResponse.ok(body));
+            }
+            if (version == null) {
+                return snapshotUnavailable();
+            }
+            UiRunSnapshot snapshot = AiJsonUtils.OBJECT_MAPPER.readValue(json, UiRunSnapshot.class);
+            if (snapshot.snapshotVersion() != version) {
+                return snapshotUnavailable();
+            }
+            body.put("runEpoch", Long.toString(snapshot.runEpoch()));
+            body.put("snapshotVersion", Long.toString(snapshot.snapshotVersion()));
+            body.put("coveredSeq", Long.toString(snapshot.coveredSeq()));
+            return ResponseEntity.ok(ApiResponse.ok(body));
+        } catch (Exception ex) {
+            log.warn("current run snapshot unavailable runId={} (no archiveMaxSeq fallback)", runId, ex);
+            return snapshotUnavailable();
         }
-        body.put("archiveMaxSeq", maxSeq);
-        return ResponseEntity.ok(ApiResponse.ok(body));
     }
 
     private record PendingEntriesProjection(List<Map<String, Object>> entries, List<String> unresolvedExternal) {
-    }
-
-    /**
-     * 该轮事件日志的已落档末号（前端 {@code restoreSuspendedSnapshot} 拿它当 {@code lastSeq}，
-     * 只收增量、禁全量回放）。
-     *
-     * <p>
-     * B23L1 批①：事件日志真值在 Stream（{@code ai:xevents:}）—— 末号必须问事件日志
-     * （{@link FrameStore#lastSeqIfKnown}；读失败返回 empty 而不是 0），不能另读第二套归档
-     * （前端会把 0 当全量回放锚点）。
-     */
-    private Long archiveMaxSeq(String runId) {
-        OptionalLong known = this.frameStore.lastSeqIfKnown(runId);
-        return known.isPresent() ? known.getAsLong() : null;
     }
 
     /**
@@ -2516,7 +2565,9 @@ public class AiController {
         body.put("pendingEntries", List.of());
         body.put("unresolvedExternal", List.of());
         body.put("awaitingExternal", false);
-        body.put("archiveMaxSeq", 0L);
+        body.put("runEpoch", null);
+        body.put("snapshotVersion", null);
+        body.put("coveredSeq", null);
         // AR-10（additive）：空态没有运行态可言 ⇒ 寿命键恒为 null（"未知"，不是 0）
         body.put("snapshotRemainingMs", null);
         body.put("snapshotExpiresAt", null);

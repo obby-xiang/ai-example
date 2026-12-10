@@ -21,7 +21,7 @@ import static org.mockito.Mockito.when;
 class RedisFrameStoreTerminalKeyTest {
 
     @Test
-    void appendScriptUsesSevenKeysInTheSameRunSlot() {
+    void appendScriptUsesNineKeysInTheSameRunSlot() {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
         AtomicReference<List<String>> scriptKeys = new AtomicReference<>();
         when(redis.execute(any(RedisScript.class), anyList(), any(Object[].class))).thenAnswer(invocation -> {
@@ -41,7 +41,9 @@ class RedisFrameStoreTerminalKeyTest {
                     RunStore.runScopedKey(RedisFrameStore.ACK_PREFIX, "run-slot"), store.trimKey("run-slot"),
                     RunStore.runScopedKey(RunStore.FENCE_RUN_PREFIX, "run-slot"),
                     RunStore.runScopedKey(RunStore.RUN_STATE_PREFIX, "run-slot"),
-                    RunStore.runScopedKey(RunStore.RUN_PREFIX, "run-slot"));
+                    RunStore.runScopedKey(RunStore.RUN_PREFIX, "run-slot"),
+                    RunStore.runScopedKey(RunStore.UI_SNAPSHOT_PREFIX, "run-slot"),
+                    RunStore.runScopedKey(RunStore.UI_SNAPSHOT_VERSION_PREFIX, "run-slot"));
             int slot = FakeLeaseRedis.slot(store.streamKey("run-slot"));
             assertThat(scriptKeys.get()).allSatisfy(key -> assertThat(FakeLeaseRedis.slot(key)).isEqualTo(slot));
         }

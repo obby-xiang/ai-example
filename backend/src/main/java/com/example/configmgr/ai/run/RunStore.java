@@ -426,7 +426,7 @@ public class RunStore {
      * UI 恢复快照键前缀（{@code ai:uisnap:{run:<runId>}}）。
      *
      * <p>与 {@code ai:run} <b>同 tag、同槽、同 TTL</b>：快照整体替换，读方只认这一份；
-     * 写入的原子物化由后续批次在同一 run 槽脚本里完成，本批只落地键与生命周期。
+     * 写入与帧归档由原子落档脚本在同一次执行里完成（候选快照随帧号占位一起提交，失败不物化）。
      */
     public static final String UI_SNAPSHOT_PREFIX = "ai:uisnap:";
 

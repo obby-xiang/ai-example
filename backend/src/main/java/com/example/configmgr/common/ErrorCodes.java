@@ -110,6 +110,11 @@ public final class ErrorCodes {
      * 503：AI 运行时依赖的 Redis 不可用。
      */
     public static final String AI_REDIS_UNAVAILABLE = "AI_REDIS_UNAVAILABLE";
+
+    /**
+     * 权威 UI 快照不可读/损坏：前端必须重新取快照，不得用 coveredSeq=0 或 history 回退冒充恢复。
+     */
+    public static final String AI_SNAPSHOT_UNAVAILABLE = "AI_SNAPSHOT_UNAVAILABLE";
     /**
      * 对话已完成，但终态历史时间线构造失败；不是 Redis 专用错误码。
      */

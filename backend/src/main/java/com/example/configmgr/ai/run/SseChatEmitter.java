@@ -715,6 +715,32 @@ public class SseChatEmitter {
     private final AtomicBoolean identityFailureWarned = new AtomicBoolean();
 
     /**
+     * 投影是否已完成"权威快照 + Stream 尾部"重建（新写出器首次出帧前必须完成）。
+     */
+    private volatile boolean hydrated;
+
+    /**
+     * hydrate 代次：每次完成重建或重置 {@link #hydrated} 都递增。出帧线程在等
+     * {@code emitLock} 期间据此发现"等锁期间投影已被重置/替换"，不得在旧 live 上继续候选物化。
+     */
+    private volatile long hydrationGeneration;
+
+    /**
+     * hydrate 单飞锁：Redis 读必须在 {@code emitLock} 之外完成，锁内只检查 {@link #hydrated} 完成态。
+     */
+    private final Object hydrationLock = new Object();
+
+    /**
+     * 重建失败的首条告警标记（同一写出器只吼一次，失败期间仍逐帧拒绝出帧）。
+     */
+    private final AtomicBoolean hydrateWarned = new AtomicBoolean();
+
+    /**
+     * “构建期间投影被重置、临时投影被丢弃”的告警标记（一次为限；非终帧也不得静默丢失）。
+     */
+    private final AtomicBoolean hydrationRaceWarned = new AtomicBoolean();
+
+    /**
      * 回放帧序列化/解析失败的首次告警标记：每一条丢弃都会在回放序列上留下 seq 洞，
      * 所以<b>首次必须 WARN</b>（带 type/seq），重复异常按稳定类别采样 WARN。
      */
@@ -2862,7 +2888,7 @@ public class SseChatEmitter {
         frame.put("stateKey", stateKey);
         frame.put("pendingKey", pendingKey);
         frame.put("writtenBy", writtenBy);
-        emitAndProject(frame, () -> this.projector.recordPendings(pendings));
+        emitAndProject(frame, projector -> projector.recordPendings(pendings));
     }
 
     /**
@@ -2916,7 +2942,7 @@ public class SseChatEmitter {
         frame.put("name", pending.getName());
         frame.put("kind", pending.getKind());
         frame.put("args", pending.getArguments());
-        emitAndProject(frame, () -> this.projector.recordPending(pending));
+        emitAndProject(frame, projector -> projector.recordPending(pending));
     }
 
     /**
@@ -3076,7 +3102,7 @@ public class SseChatEmitter {
             frame.put("preflight", preflight);
         }
         markModelView(frame, pending.getName(), result);
-        return emitAndProject(frame, () -> this.projector.recordPending(pending));
+        return emitAndProject(frame, projector -> projector.recordPending(pending));
     }
 
     /**
@@ -3096,7 +3122,7 @@ public class SseChatEmitter {
         // 不可撤销位随帧下发（additive；false 也显式给，
         // 前端据此决定是否在卡上叠加复选框 —— 普通确认卡因此一字不动）。
         frame.put("irreversible", pending.isIrreversible());
-        emitAndProject(frame, () -> this.projector.recordPending(pending));
+        emitAndProject(frame, projector -> projector.recordPending(pending));
     }
 
     public void confirmDecision(PendingToolCall pending, String decision, String reason, long waitedMs) {
@@ -3110,7 +3136,7 @@ public class SseChatEmitter {
         // F5 批准绑定：决策回执带同一份预检指纹（审计上"批准的是哪一版预检"可自证）
         frame.put("preflightHash", pending.getPreflight() == null ? null
                 : pending.getPreflight().get("reportHash"));
-        emitAndProject(frame, () -> this.projector.recordPending(pending));
+        emitAndProject(frame, projector -> projector.recordPending(pending));
     }
 
     /**
@@ -3132,7 +3158,7 @@ public class SseChatEmitter {
             // T4 同口径（纯增量）：有时限的前端工具一并给出绝对时钟，前端不必用本地常量推断到期时刻。
             frame.put("expiresAt", expiresAtEpochMs(frame, timeoutSeconds));
         }
-        emitAndProject(frame, () -> this.projector.recordPending(pending));
+        emitAndProject(frame, projector -> projector.recordPending(pending));
     }
 
     /**
@@ -3160,7 +3186,7 @@ public class SseChatEmitter {
         frame.put("result", ToolResultUserText.forUser(outcome, pending.getName(), code, result, target));
         frame.put("userTextCode", ToolResultUserText.userTextCode(outcome, pending.getName(), code, target));
         markModelView(frame, pending.getName(), result);
-        emitAndProject(frame, () -> this.projector.recordPending(pending));
+        emitAndProject(frame, projector -> projector.recordPending(pending));
     }
 
     /**
@@ -4533,10 +4559,186 @@ public class SseChatEmitter {
         return UiRunProjector.toolSegment(timeline, toolCallId);
     }
 
+    /**
+     * 终帧遇到 hydrate 失败：给订阅者明确 typed error 并收流，不得让连接挂到看门狗超时。
+     */
+    private void closeSubscribersAfterSnapshotFailure() {
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put("degraded", true);
+        extra.put("retryable", true);
+        extra.put("snapshotUnavailable", true);
+        closeSubscribersAfterUnarchivedTerminal(extra, "terminal frame not archived: ui snapshot hydrate failed");
+    }
+
+    /**
+     * 终帧遇到边界候选投影失败：同样走明确失败链收流，不伪装归档发生。
+     */
+    private void closeSubscribersAfterProjectionFailure() {
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put("degraded", true);
+        extra.put("retryable", true);
+        extra.put("projectionFailed", true);
+        closeSubscribersAfterUnarchivedTerminal(extra, "terminal frame not archived: boundary projection failed");
+    }
+
     private void recordTranscriptFrame(Map<String, Object> frame, long seq) {
         this.transcriptFrameGeneration++;
         this.archivedTranscriptTimeline = null;
         this.projector.recordFrame(frame, seq);
+    }
+
+    /**
+     * 物化快照的边界帧类型：{@code delta} 只由 Stream 增量承担，不物化。
+     */
+    private static final java.util.Set<String> MATERIALIZED_FRAME_TYPES = java.util.Set.of(
+            "start", "message_start", "message_end", "tool_start", "tool_result", "confirm_request",
+            "confirm_decision", "frontend_tool_request", "frontend_tool_result", "suspended", "done", "error");
+
+    /**
+     * 在投影副本上应用当前帧与 pending 更新，产出<b>候选快照</b>；归档失败时副本丢弃，实际投影不受污染。
+     */
+    private UiRunProjector prepareMaterializedCandidate(Map<String, Object> frame, String frameType,
+                                                        java.util.function.Consumer<UiRunProjector> onArchived) {
+        if (!MATERIALIZED_FRAME_TYPES.contains(frameType)) {
+            return null;
+        }
+        long placeholder = newSnapshotPlaceholder();
+        UiRunProjector candidate = this.projector.copy();
+        frame.put("seq", placeholder);
+        candidate.recordFrame(frame, placeholder);
+        if (onArchived != null) {
+            onArchived.accept(candidate);
+        }
+        return candidate;
+    }
+
+    /**
+     * 候选快照的存储载荷：号占位由原子落档脚本替换为最终归档号，版本随同一次脚本推进。
+     */
+    private FrameStore.SnapshotCandidate snapshotCandidate(UiRunProjector candidate, TenantUser identity,
+                                                           Map<String, Object> frame) {
+        long tenantId = identity == null ? 0L : identity.tenantId();
+        long userId = identity == null ? 0L : identity.userId();
+        UiRunSnapshot snapshot = candidate.snapshot(this.store.heldRunEpoch(this.runId), tenantId, userId);
+        Long placeholder = JsonValues.longValue(frame.get("seq"));
+        if (placeholder == null || snapshot.coveredSeq() != placeholder) {
+            throw new IllegalStateException("ui snapshot coveredSeq must equal the frame seq placeholder runId="
+                    + this.runId);
+        }
+        try {
+            String json = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot);
+            return new FrameStore.SnapshotCandidate(snapshot.coveredSeq(), json, snapshot.snapshotVersion());
+        } catch (Exception ex) {
+            throw new IllegalStateException("ui snapshot serialization failed runId=" + this.runId, ex);
+        }
+    }
+
+    private static long newSnapshotPlaceholder() {
+        return java.util.concurrent.ThreadLocalRandom.current()
+                .nextLong(100_000_000_000_000_000L, 1_000_000_000_000_000_000L);
+    }
+
+    private void adoptProjection(UiRunProjector candidate) {
+        this.transcriptFrameGeneration++;
+        this.archivedTranscriptTimeline = null;
+        this.projector.adopt(candidate);
+    }
+
+    /**
+     * 新写出器首次出帧前，必须先以权威快照为底、再按 Stream 尾部重建投影；失败则拒绝出帧。
+     *
+     * <p><b>真正的空开始只有一个条件</b>：Stream 无帧（{@code lastSeq==0}）且没有快照版本。
+     * 已有 Stream 或版本而快照缺失、快照损坏/版本不一致、尾部被裁剪或被降级读，一律失败关闭；
+     * 禁止把已有轮次当新轮、用空投影重放冒充 hydrate。
+     *
+     * <p><b>锁范围</b>：Redis 读在 {@code hydrationLock}（单飞）内、{@code emitLock} 之外完成并写入临时投影；
+     * {@code emitLock} 内只按 hydrate 代次做一次性采纳，读取方不会看到半投影。
+     */
+    private HydrationState ensureHydratedState(TenantUser identity) {
+        if (this.hydrated) {
+            return HydrationState.READY;
+        }
+        synchronized (this.hydrationLock) {
+            if (this.hydrated) {
+                return HydrationState.READY;
+            }
+            long expectedGeneration = this.hydrationGeneration;
+            UiRunProjector rebuilt;
+            try {
+                rebuilt = buildHydratedProjector(identity);
+            }
+            catch (Exception ex) {
+                if (this.hydrateWarned.compareAndSet(false, true)) {
+                    log.warn("ui snapshot hydrate failed runId={} (business frames refused until readable)", this.runId, ex);
+                }
+                return HydrationState.FAILED;
+            }
+            return adoptHydratedProjector(rebuilt, expectedGeneration);
+        }
+    }
+
+    /**
+     * 在 {@code emitLock} 内一次性采纳重建结果：读取方要么看到旧投影、要么看到完整新投影，
+     * 不会看到清空到一半的 parts/pending。
+     *
+     * <p>采纳前必须比较代次：构建期间若发生 reset（另一帧归档失败/重置投影），临时投影已过期，
+     * 直接丢弃并返回 {@link HydrationState#RETRY}，绝不能用旧结果覆盖 reset。
+     */
+    private HydrationState adoptHydratedProjector(UiRunProjector rebuilt, long expectedGeneration) {
+        synchronized (this.emitLock) {
+            if (this.hydrationGeneration != expectedGeneration) {
+                return HydrationState.RETRY;
+            }
+            this.projector.adopt(rebuilt);
+            this.hydrationGeneration++;
+            this.hydrated = true;
+            this.transcriptFrameGeneration++;
+            this.archivedTranscriptTimeline = null;
+        }
+        return HydrationState.READY;
+    }
+
+    /**
+     * 构建重建投影（只在临时对象上写，不触碰活动投影）。
+     *
+     * <p><b>真正的空开始只有一个条件</b>：Stream 无帧（{@code lastSeq==0}）且没有快照版本。
+     * 已有 Stream 或版本而快照缺失、快照损坏/版本不一致、尾部被裁剪或被降级读，一律失败关闭；
+     * 禁止把已有轮次当新轮、用空投影重放冒充 hydrate。
+     */
+    private UiRunProjector buildHydratedProjector(TenantUser identity) throws Exception {
+        String json = this.store.readUiSnapshot(this.runId);
+        Long version = this.store.readUiSnapshotVersion(this.runId);
+        UiRunProjector rebuilt = new UiRunProjector(this.runId);
+        if (StringUtils.isBlank(json)) {
+            java.util.OptionalLong last = this.frames.lastSeqIfKnown(this.runId);
+            if (last.isPresent() && last.getAsLong() == 0L && version == null) {
+                return rebuilt;
+            }
+            throw new IllegalStateException("ui snapshot missing for existing run (stream/version present)");
+        }
+        UiRunSnapshot snapshot = AiJsonUtils.OBJECT_MAPPER.readValue(json, UiRunSnapshot.class);
+        if (version == null || snapshot.snapshotVersion() != version) {
+            throw new IllegalStateException("ui snapshot version missing or mismatched");
+        }
+        if (identity != null && (snapshot.tenantId() != 0L || snapshot.userId() != 0L)
+                && (snapshot.tenantId() != identity.tenantId() || snapshot.userId() != identity.userId())) {
+            throw new IllegalStateException("ui snapshot identity mismatch");
+        }
+        FrameStore.ReadResult tail = this.frames.readFromWithStatus(this.runId, snapshot.coveredSeq(), 0);
+        if (tail.degraded()) {
+            throw new IllegalStateException("ui snapshot tail read degraded");
+        }
+        if (tail.truncated() || tail.trimmedFromSeq() != 0L || tail.trimmedToSeq() != 0L) {
+            throw new IllegalStateException("ui snapshot tail has unrecoverable gap");
+        }
+        rebuilt.hydrate(snapshot);
+        for (Map<String, Object> frame : tail.frames()) {
+            Long seq = JsonValues.longValue(frame.get("seq"));
+            if (seq != null && seq > snapshot.coveredSeq()) {
+                rebuilt.recordFrame(frame, seq);
+            }
+        }
+        return rebuilt;
     }
 
     /**
@@ -4678,10 +4880,10 @@ public class SseChatEmitter {
      * 出帧并在<b>归档成功后</b>更新 UI 投影。
      *
      * <p>锁边界与普通出帧完全一致：身份/租约授权预检在锁外，投影回调进入
-     * {@link #isFrameArchivedInternal(Map, Runnable)} 既有的内层 {@code emitLock} 归档成功段，
+     * {@link #isFrameArchivedInternal(Map, java.util.function.Consumer)} 既有的内层 {@code emitLock} 归档成功段，
      * 订阅收尾在锁外。归档失败（身份不可确认/无写权限/Redis 失败）不执行回调。
      */
-    private boolean emitAndProject(Map<String, Object> frame, Runnable projectionUpdate) {
+    private boolean emitAndProject(Map<String, Object> frame, java.util.function.Consumer<UiRunProjector> projectionUpdate) {
         return isFrameArchived(frame, projectionUpdate);
     }
 
@@ -4689,7 +4891,8 @@ public class SseChatEmitter {
         return isFrameArchived(frame, null);
     }
 
-    private boolean isFrameArchived(Map<String, Object> frame, Runnable onArchived) {
+    private boolean isFrameArchived(Map<String, Object> frame,
+                                    java.util.function.Consumer<UiRunProjector> onArchived) {
         this.emitting.incrementAndGet();
         try {
             TenantUser identity = deliveryIdentity();
@@ -4713,7 +4916,7 @@ public class SseChatEmitter {
                 return false;
             }
             try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
-                return isFrameArchivedInternal(frame, onArchived);
+                return isFrameArchivedInternal(frame, onArchived, identity);
             }
         } finally {
             this.emitting.decrementAndGet();
@@ -4802,25 +5005,40 @@ public class SseChatEmitter {
     private record ArchiveOutcome(byte[] payloadBytes, long liveSeq, boolean archivedOk,
                                   boolean terminalUnarchived, boolean touchHeartbeatActivity,
                                   boolean touchBusinessActivity,
-                                  long businessActivityStamp, boolean terminalSettled) {
+                                  long businessActivityStamp, boolean terminalSettled,
+                                  boolean snapshotAccepted, long snapshotVersion, boolean snapshotFailed) {
     }
 
     private ArchiveOutcome archiveHeartbeat(Map<String, Object> frame) {
         frame.put("heartbeatSeq", this.heartbeatSeq.incrementAndGet());
         boolean touch = isHeartbeatActivityDue();
         try {
-            return new ArchiveOutcome(AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(frame), 0L, true, false, touch, false, 0L, false);
+            return new ArchiveOutcome(AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(frame), 0L, true, false, touch, false, 0L, false, false, 0L, false);
         } catch (Exception ex) {
             log.error("SSE frame serialization failed runId={} type={}", this.runId, frame.get("type"), ex);
-            return new ArchiveOutcome(null, 0L, false, false, false, false, 0L, false);
+            return new ArchiveOutcome(null, 0L, false, false, false, false, 0L, false, false, 0L, false);
         }
     }
 
-    private ArchiveOutcome archiveBusinessFrame(Map<String, Object> frame, String frameType) {
+    private ArchiveOutcome archiveBusinessFrame(Map<String, Object> frame, String frameType,
+                                               FrameStore.SnapshotCandidate snapshot) {
         FrameStore.PayloadFactory payloadFactory = f ->
                 FrameSizeLimiter.apply(f, this.maxFrameBytes);
-        FrameStore.AppendResult archived = this.frames.appendAndAllocateSeq(this.runId, frame,
-                payloadFactory, this.store.heldRunEpoch(this.runId));
+        long heldEpoch = this.store.heldRunEpoch(this.runId);
+        FrameStore.AppendResult archived = snapshot == null
+                ? this.frames.appendAndAllocateSeq(this.runId, frame, payloadFactory, heldEpoch)
+                : this.frames.appendAndAllocateSeq(this.runId, frame, payloadFactory, snapshot, heldEpoch);
+        if (archived == null) {
+            // 替身/默认实现未支持原子物化：回退普通落档（生产实现永不返回 null）。
+            if (log.isDebugEnabled()) {
+                log.debug("frame store does not materialize ui snapshot runId={} type={} (falling back to append)",
+                        this.runId, frameType);
+            }
+            archived = this.frames.appendAndAllocateSeq(this.runId, frame, payloadFactory, heldEpoch);
+        }
+        if (archived == null) {
+            archived = FrameStore.AppendResult.skipped();
+        }
         if (archived.outcome() == FrameStore.AppendOutcome.TERMINAL_CONFLICT
                 || archived.outcome() == FrameStore.AppendOutcome.TERMINAL_AFTER) {
             this.terminalFrameSeen.set(true);
@@ -4829,7 +5047,7 @@ public class SseChatEmitter {
                         this.runId, frameType);
             }
             this.lastFanoutSeq.accumulateAndGet(archived.seq(), Math::max);
-            return new ArchiveOutcome(archived.payload(), archived.seq(), false, false, false, false, 0L, true);
+            return new ArchiveOutcome(archived.payload(), archived.seq(), false, false, false, false, 0L, true, false, 0L, false);
         }
         if (archived.seq() <= 0L || archived.payload() == null) {
             if (this.archiveFailureWarned.compareAndSet(false, true)) {
@@ -4840,34 +5058,38 @@ public class SseChatEmitter {
                     log.debug("event frame not archived, not delivered runId={} type={}", this.runId, frame.get("type"));
             }
             boolean terminal = "done".equals(frameType) || "error".equals(frameType);
-            return new ArchiveOutcome(null, 0L, false, terminal, false, false, 0L, false);
+            return new ArchiveOutcome(null, 0L, false, terminal, false, false, 0L, false, false, 0L,
+                    archived.snapshotFailed());
         }
         long frameSeq = archived.seq();
         frame.put("seq", frameSeq);
-        recordTranscriptFrame(frame, frameSeq);
         long stamp = epochMs(frame.get("atMs"));
         boolean touch = isBusinessActivityDue(stamp);
         this.lastFanoutSeq.accumulateAndGet(frameSeq, Math::max);
         if ("done".equals(frameType) || "error".equals(frameType)) {
             this.terminalFrameSeen.set(true);
         }
-        return new ArchiveOutcome(archived.payload(), frameSeq, true, false, false, touch, stamp, false);
+        return new ArchiveOutcome(archived.payload(), frameSeq, true, false, false, touch, stamp, false,
+                archived.snapshotAccepted(), archived.snapshotVersion(), archived.snapshotFailed());
     }
 
-    private ArchiveOutcome archiveFrame(Map<String, Object> frame, String frameType) {
+    private ArchiveOutcome archiveFrame(Map<String, Object> frame, String frameType,
+                                        FrameStore.SnapshotCandidate snapshot) {
         if (RunStore.HEARTBEAT_TYPE.equals(frameType)) {
             return archiveHeartbeat(frame);
         }
-        return archiveBusinessFrame(frame, frameType);
+        return archiveBusinessFrame(frame, frameType, snapshot);
     }
 
     private record EmissionOutcome(long wakeSeq, boolean archivedOk, boolean terminalUnarchived,
                                    boolean touchHeartbeatActivity, boolean touchBusinessActivity,
-                                   long businessActivityStamp, boolean terminalSettled) {
+                                   long businessActivityStamp, boolean terminalSettled,
+                                   boolean snapshotAccepted, long snapshotVersion, boolean snapshotFailed) {
     }
 
-    private EmissionOutcome archiveAndFanOut(Map<String, Object> frame, String frameType) {
-        ArchiveOutcome archived = archiveFrame(frame, frameType);
+    private EmissionOutcome archiveAndFanOut(Map<String, Object> frame, String frameType,
+                                             FrameStore.SnapshotCandidate snapshot) {
+        ArchiveOutcome archived = archiveFrame(frame, frameType, snapshot);
         long wakeSeq;
         if (!archived.archivedOk() && !archived.terminalSettled()) {
             wakeSeq = 0L;
@@ -4881,7 +5103,8 @@ public class SseChatEmitter {
         }
         return new EmissionOutcome(wakeSeq, archived.archivedOk(), archived.terminalUnarchived(),
                 archived.touchHeartbeatActivity(), archived.touchBusinessActivity(), archived.businessActivityStamp(),
-                archived.terminalSettled());
+                archived.terminalSettled(), archived.snapshotAccepted(), archived.snapshotVersion(),
+                archived.snapshotFailed());
     }
 
     private void completeSubscribersDeliveredThrough(long terminalSeq) {
@@ -4900,51 +5123,201 @@ public class SseChatEmitter {
         return isFrameArchivedInternal(frame, null);
     }
 
-    private boolean isFrameArchivedInternal(Map<String, Object> frame, Runnable onArchived) {
+    private boolean isFrameArchivedInternal(Map<String, Object> frame,
+                                            java.util.function.Consumer<UiRunProjector> onArchived) {
+        return isFrameArchivedInternal(frame, onArchived, deliveryIdentity());
+    }
+
+    private boolean isFrameArchivedInternal(Map<String, Object> frame,
+                                            java.util.function.Consumer<UiRunProjector> onArchived,
+                                            TenantUser identity) {
         frame.putIfAbsent("runId", this.runId);
         String frameType = String.valueOf(frame.get("type"));
-        if (!RunStore.HEARTBEAT_TYPE.equals(frameType) && !canEmitBusinessFrame(frameType)) {
+        boolean heartbeat = RunStore.HEARTBEAT_TYPE.equals(frameType);
+        boolean terminal = "done".equals(frameType) || "error".equals(frameType);
+        if (!heartbeat && !canEmitBusinessFrame(frameType)) {
             return false;
+        }
+        LockedArchive locked = archiveWithStableHydration(frame, frameType, onArchived, identity, terminal);
+        if (locked == null || locked.suppressed()) {
+            return false;
+        }
+        finishBoundaryFrame(heartbeat, terminal, locked);
+        return locked.outcome().archivedOk();
+    }
+
+    /**
+     * 锁前 hydrate、锁内候选与归档。
+     *
+     * <p>出帧入锁后必须复核 {@code hydrated} 与 hydrate 代次：等待 {@code emitLock} 期间若投影被
+     * 重置/替换，不得在旧 live 上继续候选物化；退出锁完成重建后<b>有界重试一次</b>，
+     * 仍不稳定则明确拒绝本帧（终帧走既有的快照失败收流链）。
+     */
+    private LockedArchive archiveWithStableHydration(Map<String, Object> frame, String frameType,
+                                                     java.util.function.Consumer<UiRunProjector> onArchived,
+                                                     TenantUser identity, boolean terminal) {
+        boolean heartbeat = RunStore.HEARTBEAT_TYPE.equals(frameType);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            HydrationState hydration = heartbeat ? HydrationState.READY : ensureHydratedState(identity);
+            if (hydration == HydrationState.FAILED) {
+                if (terminal) {
+                    closeSubscribersAfterSnapshotFailure();
+                }
+                return null;
+            }
+            if (hydration == HydrationState.RETRY) {
+                continue;
+            }
+            long generation = this.hydrationGeneration;
+            LockedArchive locked;
+            try {
+                synchronized (this.emitLock) {
+                    boolean hydrationMoved = !heartbeat
+                            && (!this.hydrated || this.hydrationGeneration != generation);
+                    locked = hydrationMoved ? null : archiveInsideLock(frame, frameType, onArchived, identity);
+                }
+            } finally {
+                flushWakeSyncIfUnlocked();
+            }
+            if (locked != null) {
+                return locked;
+            }
+        }
+        if (this.hydrationRaceWarned.compareAndSet(false, true)) {
+            log.warn("ui snapshot hydration generation moved during rebuild; frame rejected after bounded retry "
+                    + "runId={} type={}", this.runId, frameType);
+        }
+        if (terminal) {
+            closeSubscribersAfterSnapshotFailure();
+        }
+        return null;
+    }
+
+    /**
+     * 持 {@code emitLock} 的候选构建、原子归档与投影落账；调用方已复核 hydrate 稳定。
+     */
+    private LockedArchive archiveInsideLock(Map<String, Object> frame, String frameType,
+                                            java.util.function.Consumer<UiRunProjector> onArchived,
+                                            TenantUser identity) {
+        if (RunStore.HEARTBEAT_TYPE.equals(frameType)
+                && (this.terminalFrameSeen.get() || this.terminating.get())) {
+            return new LockedArchive(null, true, null);
+        }
+        flushPendingReasoning();
+        RuntimeException projectionFailure = null;
+        UiRunProjector candidate = null;
+        FrameStore.SnapshotCandidate snapshot = null;
+        try {
+            candidate = prepareMaterializedCandidate(frame, frameType, onArchived);
+            if (candidate != null) {
+                snapshot = snapshotCandidate(candidate, identity, frame);
+            }
+        } catch (RuntimeException ex) {
+            projectionFailure = ex;
         }
         EmissionOutcome outcome;
-        RuntimeException projectionFailure = null;
-        try {
-            synchronized (this.emitLock) {
-                if (RunStore.HEARTBEAT_TYPE.equals(frameType)
-                        && (this.terminalFrameSeen.get() || this.terminating.get())) {
-                    return false;
-                }
-                flushPendingReasoning();
-                outcome = archiveAndFanOut(frame, frameType);
-                if (outcome.archivedOk() && onArchived != null) {
-                    try {
-                        onArchived.run();
-                    } catch (RuntimeException ex) {
-                        // 投影失败不得让已归档帧的 activity/唤醒/收尾被静默跳过；异常在锁外如实上抛。
-                        projectionFailure = ex;
-                    }
-                }
+        if (projectionFailure != null) {
+            outcome = new EmissionOutcome(0L, false, false, false, false, 0L, false, false, 0L, false);
+        } else {
+            outcome = archiveAndFanOut(frame, frameType, snapshot);
+            if (outcome.snapshotFailed()) {
+                markHydrationReset();
             }
-        } finally {
-            flushWakeSyncIfUnlocked();
+            if (outcome.archivedOk()) {
+                projectionFailure = applyArchivedProjection(candidate, outcome, frame, onArchived);
+            }
         }
-        if (RunStore.HEARTBEAT_TYPE.equals(frameType) && !outcome.archivedOk()) {
-            return false;
+        return new LockedArchive(outcome, false, projectionFailure);
+    }
+
+    /**
+     * 锁外收尾：activity、终帧异常收流、唤醒发布与投影异常上抛。
+     */
+    private void finishBoundaryFrame(boolean heartbeat, boolean terminal, LockedArchive locked) {
+        EmissionOutcome outcome = locked.outcome();
+        if (heartbeat && !outcome.archivedOk()) {
+            return;
         }
         scheduleActivityTouch(outcome.touchHeartbeatActivity(), outcome.touchBusinessActivity(),
                 outcome.businessActivityStamp());
         if (outcome.terminalUnarchived()) {
             closeSubscribersAfterUnarchivedTerminal();
+        } else if (terminal && outcome.snapshotFailed()) {
+            closeSubscribersAfterSnapshotFailure();
         }
-        boolean terminal = "done".equals(frameType) || "error".equals(frameType);
         if (terminal || outcome.terminalSettled()) {
             stopAttachKeepalive();
         }
         requestWakePublish(outcome.wakeSeq(), terminal || outcome.terminalSettled());
+        RuntimeException projectionFailure = locked.projectionFailure();
         if (projectionFailure != null) {
+            if (terminal) {
+                closeSubscribersAfterProjectionFailure();
+            }
             throw projectionFailure;
         }
-        return outcome.archivedOk();
+    }
+
+    private record LockedArchive(EmissionOutcome outcome, boolean suppressed, RuntimeException projectionFailure) {
+    }
+
+    /**
+     * hydrate 结果：{@code RETRY} = 构建期间代次变化，临时投影已丢弃，需按有界重试重建。
+     */
+    private enum HydrationState {
+
+        READY,
+
+        RETRY,
+
+        FAILED
+
+    }
+
+    /**
+     * 投影已不可信：必须由下一帧在锁外重新 hydrate；代次递增让等锁的帧发现变化。
+     */
+    private void markHydrationReset() {
+        this.hydrated = false;
+        this.hydrationGeneration++;
+    }
+
+    /**
+     * 归档成功后的投影落账：物化帧整体采纳候选投影；非物化帧只追加段并按需应用 pending 更新。
+     *
+     * @return 投影异常（由调用方在锁外如实上抛）；无异常返回 {@code null}
+     */
+    private RuntimeException applyArchivedProjection(UiRunProjector candidate, EmissionOutcome outcome,
+                                                     Map<String, Object> frame,
+                                                     java.util.function.Consumer<UiRunProjector> onArchived) {
+        Long finalSeq = JsonValues.longValue(frame.get("seq"));
+        if (finalSeq == null) {
+            return null;
+        }
+        if (candidate != null) {
+            boolean candidateWon = !this.frames.supportsUiSnapshotMaterialization()
+                    || outcome.snapshotAccepted()
+                            && outcome.snapshotVersion() == candidate.snapshotVersion();
+            if (candidateWon) {
+                candidate.rebaseSeq(candidate.coveredSeq(), finalSeq);
+                adoptProjection(candidate);
+            } else {
+                // 物化实现未确认本候选获胜：不得采纳低版本投影；live 保持不动，下一帧锁外重新 hydrate。
+                markHydrationReset();
+            }
+            return null;
+        }
+        recordTranscriptFrame(frame, finalSeq);
+        if (onArchived == null) {
+            return null;
+        }
+        try {
+            onArchived.accept(this.projector);
+            return null;
+        } catch (RuntimeException ex) {
+            // 投影失败不得让已归档帧的 activity/唤醒/收尾被静默跳过；异常在锁外如实上抛。
+            return ex;
+        }
     }
 
     /**

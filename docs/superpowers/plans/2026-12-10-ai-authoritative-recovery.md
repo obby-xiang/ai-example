@@ -83,11 +83,17 @@
 - Modify: `backend/src/main/java/com/example/configmgr/ai/run/UiRunProjector.java`
 - Modify: `backend/src/main/java/com/example/configmgr/ai/run/RunStore.java`
 - Modify: `backend/src/main/java/com/example/configmgr/ai/web/AiController.java`
+- Modify as required for the new error code: `backend/src/main/java/com/example/configmgr/common/ErrorCodes.java`
 - Create: `backend/src/main/java/com/example/configmgr/ai/web/dto/UiSnapshotView.java`
 - Test: `backend/src/test/java/com/example/configmgr/ai/run/RedisFrameStoreUiSnapshotAtomicTest.java`
 - Test: `backend/src/test/java/com/example/configmgr/ai/run/SseChatEmitterUiSnapshotMaterializationTest.java`
 - Test: `backend/src/test/java/com/example/configmgr/ai/run/UiRunProjectorTest.java`
+- Test: `backend/src/test/java/com/example/configmgr/ai/run/InMemoryFrameStore.java`
+- Test fixture required by the APPEND script marker: `backend/src/test/java/com/example/configmgr/ai/run/FakeFrameRedis.java`
+- Test: `backend/src/test/java/com/example/configmgr/ai/run/RedisFrameStoreTerminalKeyTest.java`
 - Test: `backend/src/test/java/com/example/configmgr/ai/web/AiControllerUiSnapshotTest.java`
+- Test: `backend/src/test/java/com/example/configmgr/ai/web/AiControllerRunsCurrentTest.java`
+- Test: `backend/src/test/java/com/example/configmgr/ai/conformance/ReattachLastSeqConformanceTest.java`
 
 **Interfaces:**
 - Consumes: Task 1 的 `UiRunProjector`、`UiRunSnapshot` 和快照键。

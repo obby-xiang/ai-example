@@ -528,7 +528,7 @@ class UiRunProjectorTest {
 			Map<String, Object> frame = frame("context", Map.of());
 
 			assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(emitter, "isFrameArchivedInternal", frame,
-					(Runnable) () -> {
+					(java.util.function.Consumer<UiRunProjector>) projector -> {
 						throw new IllegalStateException("projection boom");
 					}))
 				.as("投影异常必须真实上抛").hasMessageContaining("projection boom");
@@ -750,6 +750,121 @@ class UiRunProjectorTest {
 			assertThat(emitter.uiSnapshot().pending().getFirst().expiresAt())
 				.as("终态后不得再延长到期时刻").isEqualTo(5000L);
 		}
+	}
+
+	/**
+	 * hydrate 必须以权威快照为底恢复完整 parts/pending/结果/回执/版本/覆盖序号/终态，
+	 * 不允许留下"只有段、没有回执"的半投影。
+	 */
+	@Test
+	void hydrateRestoresPartsPendingResultReceiptAndTerminal() {
+		UiRunSnapshot.Tool tool = new UiRunSnapshot.Tool("create_task", PendingToolCall.KIND_CONFIRM,
+				"{\"a\":1}", "已创建 3 项", true, Map.of("target", Map.of("title", "任务")),
+				PendingToolCall.EXECUTED, "ok", null);
+		List<UiRunSnapshot.Part> parts = List.of(
+				new UiRunSnapshot.Part("text", "已有正文", null, 2L, 1000L, 1500L, 1500L, true, "entry-1", null),
+				new UiRunSnapshot.Part("tool", null, "call-h", 5L, 1600L, null, 1700L, false, null, tool));
+		UiRunSnapshot.Pending pending = new UiRunSnapshot.Pending(0, "call-h", "create_task",
+				PendingToolCall.KIND_CONFIRM, "{\"a\":1}", PendingToolCall.EXECUTED, true, "approved",
+				2000L, null, "ok", null, "已创建 3 项", Map.of("target", Map.of("title", "任务")),
+				true, "worker-a", 111L, 222L, 5000L, true);
+		UiRunSnapshot.Terminal terminal = new UiRunSnapshot.Terminal("done", false, null, null,
+				"deepseek-flash", Map.of("output", 3));
+		UiRunSnapshot snapshot = new UiRunSnapshot("run-hydrate", "session-h", 1L, 101L, 3L, 7L, 42L,
+				RunSnapshot.DONE, parts, List.of(pending), terminal, 9000L);
+
+		UiRunProjector projector = new UiRunProjector("run-hydrate");
+		projector.hydrate(snapshot);
+
+		UiRunSnapshot rebuilt = projector.snapshot(3L, 1L, 101L);
+		assertThat(rebuilt.coveredSeq()).isEqualTo(42L);
+		assertThat(rebuilt.snapshotVersion()).isEqualTo(7L);
+		assertThat(rebuilt.sessionId()).isEqualTo("session-h");
+		assertThat(rebuilt.status()).isEqualTo(RunSnapshot.DONE);
+		assertThat(rebuilt.terminal()).isEqualTo(terminal);
+		assertThat(rebuilt.parts()).hasSize(2);
+		assertThat(rebuilt.parts().getFirst().text()).isEqualTo("已有正文");
+		assertThat(rebuilt.parts().getFirst().messageBoundary()).isTrue();
+		assertThat(rebuilt.parts().getFirst().entryId()).isEqualTo("entry-1");
+		assertThat(rebuilt.parts().getLast().tool()).isEqualTo(tool);
+		UiRunSnapshot.Pending rebuiltPending = rebuilt.pending().getFirst();
+		assertThat(rebuiltPending.decision()).isEqualTo("approved");
+		assertThat(rebuiltPending.decidedAt()).isEqualTo(2000L);
+		assertThat(rebuiltPending.status()).isEqualTo(PendingToolCall.EXECUTED);
+		assertThat(rebuiltPending.result()).isEqualTo("已创建 3 项");
+		assertThat(rebuiltPending.claimedAtMs()).isEqualTo(111L);
+		assertThat(rebuiltPending.claimedEpoch()).isEqualTo(222L);
+		assertThat(rebuiltPending.expiresAt()).isEqualTo(5000L);
+	}
+
+	/**
+	 * 结果帧先于待决条目到达（Task 1 deferred）：hydrate 后重放结果帧，再由权威条目建立 pending 时，
+	 * Pending 的 result/outcome/status 必须与 Tool 同源，不得留下"Tool 有结果、Pending 空"。
+	 */
+	@Test
+	void hydrateThenResultFirstTailKeepsPendingAndToolSameSource() {
+		UiRunSnapshot.Tool tool = new UiRunSnapshot.Tool("create_task", PendingToolCall.KIND_CONFIRM,
+				"{\"a\":1}", null, false, null, PendingToolCall.PENDING, null, null);
+		UiRunSnapshot.Part toolPart = new UiRunSnapshot.Part("tool", null, "call-tail", 1L, 1000L, null,
+				1000L, false, null, tool);
+		UiRunSnapshot base = new UiRunSnapshot("run-tail", "session-tail", 1L, 101L, 0L, 1L, 1L,
+				RunSnapshot.RUNNING, List.of(toolPart), List.of(), null, 1000L);
+
+		UiRunProjector projector = new UiRunProjector("run-tail");
+		projector.hydrate(base);
+		projector.recordFrame(frame("tool_result", Map.of("toolCallId", "call-tail", "executed", true,
+				"outcome", "ok", "result", "已创建")), 2L);
+		PendingToolCall lagging = pending("call-tail", "create_task", PendingToolCall.KIND_CONFIRM);
+		lagging.setStatus(PendingToolCall.APPROVED);
+		lagging.setCode("OLD_FAILURE");
+		projector.recordPending(lagging);
+
+		UiRunSnapshot rebuilt = projector.snapshot(0L, 1L, 101L);
+		UiRunSnapshot.Pending projected = rebuilt.pending().getFirst();
+		UiRunSnapshot.Tool rebuiltTool = rebuilt.parts().getLast().tool();
+		assertThat(projected.result()).as("Pending.result 必须从权威 Tool 补齐").isEqualTo("已创建")
+			.isEqualTo(rebuiltTool.result());
+		assertThat(projected.outcome()).isEqualTo("ok").isEqualTo(rebuiltTool.outcome());
+		assertThat(projected.code()).as("Tool 首个终态的 null 必须清掉滞后旧码").isNull();
+		assertThat(rebuiltTool.code()).isNull();
+		assertThat(projected.status()).isEqualTo(PendingToolCall.EXECUTED)
+			.isEqualTo(rebuiltTool.status());
+		assertThat(projected.executed()).isTrue();
+		assertThat(rebuilt.coveredSeq()).isEqualTo(2L);
+	}
+
+	/**
+	 * B3 反例：结果帧先到即锁定终态；滞后 canonical 携带冲突 outcome/code/result 时整体无效。
+	 */
+	@Test
+	void resultFirstTerminalWinsOverConflictingLaggingCanonical() {
+		UiRunSnapshot.Tool tool = new UiRunSnapshot.Tool("create_task", PendingToolCall.KIND_CONFIRM,
+				"{\"a\":1}", null, false, null, PendingToolCall.PENDING, null, null);
+		UiRunSnapshot.Part toolPart = new UiRunSnapshot.Part("tool", null, "call-conflict", 1L, 1000L, null,
+				1000L, false, null, tool);
+		UiRunSnapshot base = new UiRunSnapshot("run-conflict", "session-conflict", 1L, 101L, 0L, 1L, 1L,
+				RunSnapshot.RUNNING, List.of(toolPart), List.of(), null, 1000L);
+
+		UiRunProjector projector = new UiRunProjector("run-conflict");
+		projector.hydrate(base);
+		projector.recordFrame(frame("tool_result", Map.of("toolCallId", "call-conflict", "executed", true,
+				"outcome", "ok", "result", "已创建")), 2L);
+		PendingToolCall lagging = pending("call-conflict", "create_task", PendingToolCall.KIND_CONFIRM);
+		lagging.setStatus(PendingToolCall.EXECUTED);
+		lagging.setOutcome("failed");
+		lagging.setCode("OLD_FAILURE");
+		lagging.setResultText("失败结果");
+		projector.recordPending(lagging);
+
+		UiRunSnapshot rebuilt = projector.snapshot(0L, 1L, 101L);
+		UiRunSnapshot.Pending projected = rebuilt.pending().getFirst();
+		UiRunSnapshot.Tool rebuiltTool = rebuilt.parts().getLast().tool();
+		assertThat(projected.status()).as("结果帧的终态获胜").isEqualTo(PendingToolCall.EXECUTED)
+			.isEqualTo(rebuiltTool.status());
+		assertThat(projected.outcome()).isEqualTo("ok").isEqualTo(rebuiltTool.outcome());
+		assertThat(projected.result()).isEqualTo("已创建").isEqualTo(rebuiltTool.result());
+		assertThat(projected.code()).isNull();
+		assertThat(rebuiltTool.code()).isNull();
 	}
 
 	private static PendingToolCall pending(String toolCallId, String name, String kind) {

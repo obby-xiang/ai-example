@@ -130,6 +130,32 @@ final class FakeFrameRedis {
 	/** 置 true = 模拟 {@code XRANGE} 读失败（真实连接层异常，不是"读不到"）。 */
 	volatile boolean failRangeRead;
 
+	/** 置 true = 模拟快照 SET 失败（WRONGTYPE/OOM/ACL 形态；脚本随后做 XDEL 补偿）。 */
+	volatile boolean failSnapshotSet;
+
+	/**
+	 * 置 true = 只让“版本 SET”失败（快照 SET 已成功），脚本随后按写前旧快照/版本做补偿。
+	 */
+	volatile boolean failSnapshotVersionSet;
+
+	/** 置 true = 版本 SET 失败后的快照恢复也失败（不得宣称回滚成功）。 */
+	volatile boolean failSnapshotRestore;
+
+	/** 置非空 = 快照补偿返回前执行一次（并发交错的确定性闸门）。 */
+	volatile Runnable snapshotFailureGate;
+
+	/** 置 true = 模拟补偿 XDEL 也失败（不得宣称成功）。 */
+	volatile boolean failXdel;
+
+	/** 置 true = 下一次原子落档故意不写快照（用于构造“已归档但快照缺失”的幂等修复现场）。 */
+	volatile boolean skipSnapshotOnce;
+
+	/** 置 true = 快照键类型错误（非 string），脚本必须在 XADD 前拒绝。 */
+	volatile boolean wrongTypeSnapshotKey;
+
+	/** 置 true = 回包丢失时把已有快照版本抬到更高（构造“同 token 重试时已有更高版本”现场）。 */
+	volatile boolean bumpVersionOnLostReply;
+
 	/** 置 true = 模拟末号探测 {@code XREVRANGE} 读失败。 */
 	volatile boolean failTailRead;
 
@@ -629,9 +655,9 @@ final class FakeFrameRedis {
 		}
 		String seqKey = String.valueOf(keys.get(0));
 		String streamKey = String.valueOf(keys.get(1));
-		String ackKey = String.valueOf(keys.get(3));
-		String trimKey = String.valueOf(keys.get(4));
-		String fenceKey = String.valueOf(keys.get(5));
+		String ackKey = String.valueOf(keys.get(2));
+		String trimKey = String.valueOf(keys.get(3));
+		String fenceKey = String.valueOf(keys.get(4));
 		String snapshotKey = String.valueOf(keys.get(6));
 		this.atomicAppendCalls++;
 		this.lastAppendScriptKeys = List.of(seqKey, streamKey, String.valueOf(keys.get(2)), ackKey);
@@ -647,6 +673,12 @@ final class FakeFrameRedis {
 		long expectedEpoch = Long.parseLong(String.valueOf(args.get(9)));
 		String incomingTerminal = String.valueOf(args.get(10));
 		long exactSeq = Long.parseLong(String.valueOf(args.get(11)));
+		String uiSnapKey = keys.size() > 7 ? String.valueOf(keys.get(7)) : "";
+		String uiVerKey = keys.size() > 8 ? String.valueOf(keys.get(8)) : "";
+		String snapJson = args.size() > 12 ? String.valueOf(args.get(12)) : "";
+		String snapPlaceholder = args.size() > 13 ? String.valueOf(args.get(13)) : "";
+		long candVer = args.size() > 14 ? Long.parseLong(String.valueOf(args.get(14))) : 0L;
+		boolean hasSnapshot = !uiSnapKey.isEmpty() && this.rawValues.containsKey(uiSnapKey);
 		long fence = this.counters.getOrDefault(fenceKey, 0L);
 		if (exactSeq > 0L) {
 			String snapshotJson = this.rawValues.get(snapshotKey);
@@ -682,13 +714,30 @@ final class FakeFrameRedis {
 			return scriptResult(-1L, 0L, "STALE_FENCE", "");
 		}
 
+		if (!snapJson.isEmpty() && this.wrongTypeSnapshotKey) {
+			return scriptResult(0L, 1L, "SNAPSHOT_STATE_INVALID", "");
+		}
 		String prev = this.acks.get(ackKey + token);
 		if (prev != null) {
 			String expected = head + prev + tail;
 			Entry exact = exactEntry(streamKey, prev + "-0");
 			if (exact != null && expected.equals(str(field(exact, RedisFrameStore.FIELD_FRAME)))) {
+				long acceptedVer = 0L;
+				if (!snapJson.isEmpty()) {
+					long knownVer = this.counters.getOrDefault(uiVerKey, 0L);
+					if (this.rawValues.containsKey(uiSnapKey) && knownVer >= candVer) {
+						acceptedVer = 0L;
+					}
+					else if (writeFakeSnapshot(snapJson, snapPlaceholder, Long.parseLong(prev), uiSnapKey, uiVerKey,
+							candVer, ttlSeconds)) {
+						acceptedVer = candVer;
+					}
+					else {
+						return scriptResult(0L, 1L, "SNAPSHOT_WRITE_FAILED", "");
+					}
+				}
 				renewTtls(seqKey, streamKey, ackKey, trimKey, ttlSeconds, ackTtl);
-				return scriptResult(Long.parseLong(prev), 0L, "IDEMPOTENT", expected);
+				return scriptResult(Long.parseLong(prev), 0L, "IDEMPOTENT", expected, acceptedVer > 0L, acceptedVer);
 			}
 		}
 
@@ -733,9 +782,23 @@ final class FakeFrameRedis {
 		}
 		if (!tailTerminal.isEmpty()) {
 			if (incomingTerminal.equals(tailTerminal)) {
+				long acceptedVer = 0L;
+				if (!snapJson.isEmpty()) {
+					long knownVer = this.counters.getOrDefault(uiVerKey, 0L);
+					if (this.rawValues.containsKey(uiSnapKey) && knownVer >= candVer) {
+						acceptedVer = 0L;
+					}
+					else if (writeFakeSnapshot(snapJson, snapPlaceholder, tailMs, uiSnapKey, uiVerKey, candVer,
+							ttlSeconds)) {
+						acceptedVer = candVer;
+					}
+					else {
+						return scriptResult(0L, 1L, "SNAPSHOT_WRITE_FAILED", "");
+					}
+				}
 				this.acks.put(ackKey + token, String.valueOf(tailMs));
 				renewTtls(seqKey, streamKey, ackKey, trimKey, ttlSeconds, ackTtl);
-				return scriptResult(tailMs, 0L, "TERMINAL_IDEMPOTENT", tailBody);
+				return scriptResult(tailMs, 0L, "TERMINAL_IDEMPOTENT", tailBody, acceptedVer > 0L, acceptedVer);
 			}
 			if (!incomingTerminal.isEmpty()) {
 				return scriptResult(tailMs, 0L, "TERMINAL_CONFLICT", tailBody);
@@ -743,6 +806,12 @@ final class FakeFrameRedis {
 			return scriptResult(tailMs, 0L, "TERMINAL_AFTER", tailBody);
 		}
 
+		if (!snapJson.isEmpty()) {
+			long knownVer = this.counters.getOrDefault(uiVerKey, 0L);
+			if (knownVer > 0L && knownVer >= candVer) {
+				return scriptResult(0L, 0L, "SNAPSHOT_STALE", "", false, knownVer);
+			}
+		}
 		long cur = exactSeq;
 		long degraded = 0L;
 		if (exactSeq == 0L) {
@@ -781,17 +850,86 @@ final class FakeFrameRedis {
 		fields.put(RedisFrameStore.FIELD_SEQ.getBytes(StandardCharsets.UTF_8),
 				String.valueOf(cur).getBytes(StandardCharsets.UTF_8));
 		fields.put(RedisFrameStore.FIELD_FRAME.getBytes(StandardCharsets.UTF_8), body.getBytes(StandardCharsets.UTF_8));
+		boolean emptyBefore;
 		synchronized (entries) {
-			if (!entries.isEmpty() && compareIds(idToken, entries.get(entries.size() - 1).id()) <= 0) {
+			emptyBefore = entries.isEmpty();
+			if (!emptyBefore && compareIds(idToken, entries.get(entries.size() - 1).id()) <= 0) {
 				throw new IllegalStateException(
 						"ERR The ID specified in XADD is equal or smaller than the target stream top item");
 			}
 			entries.add(new Entry(idToken, fields));
-			if (window > 0) {
+			// I1：只有真正空流（新轮首帧前）才允许近似裁剪；无快照但已有历史一律不裁剪。
+			if (emptyBefore && window > 0) {
 				long limit = window + Math.max(0, this.retainExtra);
 				while (entries.size() > limit) {
 					entries.remove(0);
 				}
+			}
+		}
+		this.acks.put(ackKey + token, String.valueOf(cur));
+		boolean snapshotAccepted = false;
+		boolean skipSnapshot = this.skipSnapshotOnce;
+		if (skipSnapshot) {
+			this.skipSnapshotOnce = false;
+		}
+		if (!snapJson.isEmpty() && !skipSnapshot) {
+			if (this.failSnapshotSet) {
+				boolean removed = removeEntry(entries, idToken);
+				this.acks.remove(ackKey + token);
+				boolean xdelFails = this.failXdel;
+				runSnapshotFailureGate();
+				if (!removed || xdelFails) {
+					return scriptResult(0L, 1L, "SNAPSHOT_ROLLBACK_FAILED", "");
+				}
+				return scriptResult(0L, 1L, "SNAPSHOT_WRITE_FAILED", "");
+			}
+			if (this.failSnapshotVersionSet) {
+				String oldSnap = this.rawValues.get(uiSnapKey);
+				Duration oldSnapTtl = this.expiries.get(uiSnapKey);
+				Long oldVer = this.counters.get(uiVerKey);
+				Duration oldVerTtl = this.expiries.get(uiVerKey);
+				writeFakeSnapshot(snapJson, snapPlaceholder, cur, uiSnapKey, uiVerKey, candVer, ttlSeconds);
+				if (this.failSnapshotRestore) {
+					removeEntry(entries, idToken);
+					this.acks.remove(ackKey + token);
+					runSnapshotFailureGate();
+					return scriptResult(0L, 1L, "SNAPSHOT_ROLLBACK_FAILED", "");
+				}
+				restoreSnapshotValue(uiSnapKey, oldSnap, oldSnapTtl);
+				if (oldVer != null) {
+					this.counters.put(uiVerKey, oldVer);
+				}
+				else {
+					this.counters.remove(uiVerKey);
+				}
+				if (oldVerTtl != null) {
+					this.expiries.put(uiVerKey, oldVerTtl);
+				}
+				else {
+					this.expiries.remove(uiVerKey);
+				}
+				boolean removed = removeEntry(entries, idToken);
+				this.acks.remove(ackKey + token);
+				boolean xdelFails = this.failXdel;
+				runSnapshotFailureGate();
+				if (!removed || xdelFails) {
+					return scriptResult(0L, 1L, "SNAPSHOT_ROLLBACK_FAILED", "");
+				}
+				return scriptResult(0L, 1L, "SNAPSHOT_WRITE_FAILED", "");
+			}
+			long knownVer = this.counters.getOrDefault(uiVerKey, 0L);
+			if (candVer > knownVer) {
+				writeFakeSnapshot(snapJson, snapPlaceholder, cur, uiSnapKey, uiVerKey, candVer, ttlSeconds);
+				snapshotAccepted = true;
+				if (window > 0) {
+					while (entries.size() > window) {
+						entries.remove(0);
+					}
+				}
+			}
+			else if (this.rawValues.containsKey(uiSnapKey)) {
+				this.expiries.put(uiSnapKey, Duration.ofSeconds(ttlSeconds));
+				this.expiries.put(uiVerKey, Duration.ofSeconds(ttlSeconds));
 			}
 		}
 		long headAfter = entries(streamKey).isEmpty() ? -1L : seqFieldOfEntry(entries(streamKey).get(0));
@@ -802,17 +940,113 @@ final class FakeFrameRedis {
 			}
 			this.expiries.put(trimKey, Duration.ofSeconds(ttlSeconds));
 		}
-		this.acks.put(ackKey + token, String.valueOf(cur));
 		this.expiries.put(ackKey, Duration.ofSeconds(ackTtl));
 		this.expiries.put(streamKey, Duration.ofSeconds(ttlSeconds));
+		if (hasSnapshot) {
+			this.expiries.put(uiSnapKey, Duration.ofSeconds(ttlSeconds));
+			this.expiries.put(uiVerKey, Duration.ofSeconds(ttlSeconds));
+		}
 		if (this.failAppendReplyTimes > 0) {
 			this.failAppendReplyTimes--;
+			if (this.bumpVersionOnLostReply && !snapJson.isEmpty()) {
+				this.counters.put(uiVerKey, candVer + 1000L);
+			}
 			if (this.clearExpiriesOnLostReply) {
 				this.expiries.clear();
 			}
 			throw new IllegalStateException("原子落档回包丢失（模拟连接在回包前断开，XADD 已生效）");
 		}
-		return scriptResult(cur, degraded, "APPENDED", body);
+		return scriptResult(cur, degraded, "APPENDED", body, snapshotAccepted,
+				snapshotAccepted ? candVer : 0L);
+	}
+
+	/**
+	 * 快照补偿返回前的确定性闸门（并发用例用它固定“A 仍持 emitLock、B 已在等锁”的交错）。
+	 */
+	private void runSnapshotFailureGate() {
+		Runnable gate = this.snapshotFailureGate;
+		if (gate != null) {
+			this.snapshotFailureGate = null;
+			gate.run();
+		}
+	}
+
+	/** 恢复写前快照值与 TTL（{@code null} = 写前不存在）。 */
+	private void restoreSnapshotValue(String key, String oldValue, Duration oldTtl) {
+		if (oldValue != null) {
+			this.rawValues.put(key, oldValue);
+		}
+		else {
+			this.rawValues.remove(key);
+		}
+		if (oldTtl != null) {
+			this.expiries.put(key, oldTtl);
+		}
+		else {
+			this.expiries.remove(key);
+		}
+	}
+
+	/**
+	 * 结构化替换快照里的号占位：只改 seq/coveredSeq/snapshotVersion 白名单字段且值等于占位，
+	 * 正文与 args 中的同值文本保持不变（I4）。
+	 */
+	private boolean writeFakeSnapshot(String snapJson, String placeholder, long finalSeq, String uiSnapKey,
+			String uiVerKey, long candVer, long ttlSeconds) {
+		Map<String, Object> snapshot = readJsonObject(snapJson);
+		if (snapshot == null) {
+			return false;
+		}
+		replacePlaceholderFields(snapshot, placeholder, finalSeq);
+		String body;
+		try {
+			body = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot);
+		}
+		catch (Exception ex) {
+			return false;
+		}
+		this.rawValues.put(uiSnapKey, body);
+		this.counters.put(uiVerKey, candVer);
+		this.expiries.put(uiSnapKey, Duration.ofSeconds(ttlSeconds));
+		this.expiries.put(uiVerKey, Duration.ofSeconds(ttlSeconds));
+		return true;
+	}
+
+	private static void replacePlaceholderFields(Map<?, ?> node, String placeholder, long finalSeq) {
+		replaceField(node, "coveredSeq", placeholder, finalSeq);
+		replaceField(node, "snapshotVersion", placeholder, finalSeq);
+		Object parts = node.get("parts");
+		if (parts instanceof List<?> list) {
+			for (Object item : list) {
+				if (item instanceof Map<?, ?> part) {
+					replaceField(part, "seq", placeholder, finalSeq);
+				}
+			}
+		}
+	}
+
+	private static void replaceField(Map<?, ?> node, String field, String placeholder, long finalSeq) {
+		Object value = node.get(field);
+		if (value instanceof String text && text.equals(placeholder)) {
+			putBack(node, field, String.valueOf(finalSeq));
+		}
+		else if (value instanceof Number number && placeholder.equals(String.valueOf(number))) {
+			putBack(node, field, finalSeq);
+		}
+	}
+
+	@SuppressWarnings("unchecked")
+	private static void putBack(Map<?, ?> node, String key, Object value) {
+		((Map<String, Object>) node).put(key, value);
+	}
+
+	private boolean removeEntry(List<Entry> entries, String idToken) {
+		if (this.failXdel) {
+			return false;
+		}
+		synchronized (entries) {
+			return entries.removeIf(entry -> entry.id().equals(idToken));
+		}
 	}
 
 	private void renewTtls(String seqKey, String streamKey, String ackKey, String trimKey, long ttlSeconds,
@@ -824,8 +1058,13 @@ final class FakeFrameRedis {
 	}
 
 	private static List<Object> scriptResult(long seq, long degraded, String outcome, String body) {
+		return scriptResult(seq, degraded, outcome, body, false, 0L);
+	}
+
+	private static List<Object> scriptResult(long seq, long degraded, String outcome, String body,
+			boolean snapshotAccepted, long snapshotVersion) {
 		return List.of(seq, degraded, "IDEMPOTENT".equals(outcome) || "TERMINAL_IDEMPOTENT".equals(outcome) ? 1L : 0L,
-				outcome, body);
+				outcome, body, snapshotAccepted ? 1L : 0L, snapshotVersion);
 	}
 
 	private static String terminalIdentity(String body) {

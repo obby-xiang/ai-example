@@ -37852,6 +37852,41 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"本批仅消费既有frame Map和文本段，未改SseChunkParser、UTF-8解码、Unicode拆帧或SSE帧白名单。"},
         "verification-review": {"status":"checked","reason":"逐方法RED/GREEN及C1-C4复验有原始日志；K3 B1-B4返修后最终lateConfirmDecision与staleSuspendedFrame各1/0，格式化后835测试源test-compile成功；整类/全量/服务/真实环境NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:761380bc983d32f8aa564394c1e849a1771cc5f92c59d50b75405ec6cbee2350",
+      "status": "reviewed",
+      "reason": "Task 2在现有APPEND脚本原子物化版本化UI快照，保护未覆盖尾部不被裁剪，实现权威hydrate、锁外临时投影与代次采纳、完整快照API和current非零锚点语义。独立DeepSeek复审PASS，K3 B1-B4及B2-R返修后复终审PASS并批准提交；最终20个相关单方法1/0，IDEA Reformat无差异，格式化后838测试源test-compile成功。真实Redis PTTL/故障注入、整类/全量、前端、服务与真实模型NOT_RUN。",
+      "reviewedAt": "2026-12-10T15:34:05+08:00",
+      "reviewer": "DeepSeek施工agent-1658/1660；独立DeepSeek agent-1653复审PASS；K3.1 Pro agent-1650复终审PASS并批准提交",
+      "specChanges": [
+        {"change":"边界帧XADD、ui快照和独立版本在同一Lua物化，coveredSeq为最终seq。","reason":"快照与事件必须共享精确覆盖边界。","impact":"delta仅写Stream；SET部分失败通过旧值恢复、XDEL/ack补偿、幂等修复和失败不交付收敛，不宣称Redis运行期错误回滚。"},
+        {"change":"只有获胜边界快照可精确裁剪，delta及无快照非空流不裁剪。","reason":"未覆盖尾部不得被MAXLEN近似裁剪。","impact":"Stream可在delta阶段短时超窗口，xtrim仅记录真实幸存首条。"},
+        {"change":"新emitter以权威快照为底加完整尾部hydrate，锁外构建临时投影并在emitLock内按代次采纳。","reason":"禁止空投影重放、半状态和reset被旧构建覆盖。","impact":"缺快照但已有事件、truncated或代次失配均失败/有界重试；Redis读保持锁外，终帧失败typed error收流。"},
+        {"change":"新增GET /api/ai/runs/{runId}/ui-snapshot并调整/runs/current。","reason":"提供唯一完整恢复快照，删除archiveMaxSeq。","impact":"current返回runEpoch/snapshotVersion/coveredSeq，未物化为null、已有事件缺快照或损坏为503 AI_SNAPSHOT_UNAVAILABLE，不返回0锚点或history回退。"},
+        {"change":"候选版本CAS、显式物化capability和结构化占位替换。","reason":"陈旧候选不得回退或裁剪，非物化替身不得冒充生产。","impact":"stale在XADD前拒绝，只有本候选获胜才adopt；仅顶层版本/coveredSeq及parts.seq替换，业务args/preflight不变。"},
+        {"change":"快照超过既有stream字节预算或0配置下默认64MiB上限时归档前失败。","reason":"完整快照不可用必须明确失败，不静默截断或无限增长。","impact":"正常大小快照不变，不新增配置或第二套展示裁剪。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/FrameStore.java","status":"checked","reason":"定义快照候选、物化capability和accepted语义，默认非物化实现不冒充生产，原帧序/幂等接口保持。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java","status":"checked","reason":"九键同槽Lua物化、旧值/TTL恢复、失败补偿、候选CAS、精确安全裁剪和结构化占位，显式失败不假成功。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RunStore.java","status":"checked","reason":"仅同步原子归档键数注释，快照读取/删除/TTL仍复用Task 1入口。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java","status":"checked","reason":"候选副本物化、锁外单飞临时hydrate、代次锁内采纳、失败复位及终帧收流；K3拆分方法均低于50行。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/UiRunProjector.java","status":"checked","reason":"实现hydrate/copy/adopt/rebaseSeq和result-first同源，含迟到canonical清旧code与完整回执恢复。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/AiController.java","status":"checked","reason":"新增归属校验的完整快照端点，current改权威版本字段并对缺失/损坏失败关闭，不新增SSE通道。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/dto/UiSnapshotView.java","status":"checked","reason":"完整透出tenant/user/runEpoch/version/coveredSeq/parts/pending/terminal，Long字符串且不含partial/complete回退。"},
+        {"path":"backend/src/main/java/com/example/configmgr/common/ErrorCodes.java","status":"checked","reason":"集中定义AI_SNAPSHOT_UNAVAILABLE，供快照读取/版本/缺失故障共用。"},
+        {"path":"docs/superpowers/plans/2026-12-10-ai-authoritative-recovery.md","status":"checked","reason":"补充直接测试替身、错误码文件及K3指定的hydrate/result-first和Task3 emitter义务，不改变已批准架构。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有FrameStore/APPEND Lua、RunStore、UiRunProjector和AiJsonUtils，无新依赖、事件日志或序列化器。"},
+        "java-api-style": {"status":"checked","reason":"record/DTO与集合工具沿用项目风格，K3终审后相关helper均低于50行，8个后端生产文件IDEA Reformat返回ok。"},
+        "logging-exception-safety": {"status":"checked","reason":"快照写/补偿/代次失败明确WARN或ERROR且不交付，done/error失败typed error收流，不吞异常或伪装完整。"},
+        "toc-interaction": {"status":"checked","reason":"后端恢复失败可观测且可重入，不增加技术提示或重复业务动作，正常实时出帧与确认路径不变。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"同槽版本CAS、旧值恢复、幂等修复、未覆盖尾部保护和锁外hydrate/锁内代次采纳均有定向审查与单方法证据。"},
+        "unicode-stream-parsing": {"status":"checked","reason":"占位按快照schema字段替换，正文/args同数字不变；未改SSE帧型、UTF-8解码或Unicode解析。"},
+        "verification-review": {"status":"checked","reason":"最终20个单方法1/0含两互斥场景，BASE四FAIL单独证实；K3复终审PASS，格式化后838测试源编译成功，真实Redis/全量/前端/服务NOT_RUN。"}
+      }
     }
   ]
 }
