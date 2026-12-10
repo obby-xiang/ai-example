@@ -384,7 +384,7 @@ describe('views/TaskCenterView.vue · 全静止 + 手动刷新（M1+F2）', () =
     expect(api.listTasks).toHaveBeenCalledTimes(1)
 
     // ①+②+③ 同时成立（AI 经 ui_event 起了作业）⇒ 恰好刷一次
-    emitWorkspaceEvent('ui_event_result', { event: 'run_job', handled: true, message: '作业已启动：EXPORT（作业 #10）' })
+    emitWorkspaceEvent('ui_event_result', { event: 'start_export', handled: true, message: '作业已启动：EXPORT（作业 #10）' })
     await flushPromises()
     expect(api.listTasks).toHaveBeenCalledTimes(2)
 
@@ -430,12 +430,12 @@ describe('views/TaskCenterView.vue · 全静止 + 手动刷新（M1+F2）', () =
     expect(api.listTasks).toHaveBeenCalledTimes(1)
 
     api.listTasks.mockRejectedValueOnce(new Error('网络中断'))
-    emitWorkspaceEvent('ui_event_result', { event: 'run_job', handled: true, message: '作业已启动：EXPORT（作业 #10）' })
+    emitWorkspaceEvent('ui_event_result', { event: 'start_export', handled: true, message: '作业已启动：EXPORT（作业 #10）' })
     await flushPromises()
 
     expect(api.listTasks).toHaveBeenCalledTimes(2)
-    expect(useTaskStore().loadError).toContain('网络中断')
-    expect(wrapper.find('.alert-render').text()).toContain('任务列表加载失败')
+    expect(useTaskStore().loadError).toContain('任务列表未能加载')
+    expect(wrapper.find('.alert-render').text()).toContain('任务列表未能加载')
     expect(wrapper.text()).toContain('任务 1') // 失败不改写已有列表
     wrapper.unmount()
   })

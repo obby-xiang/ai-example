@@ -238,7 +238,7 @@ describe('B1 裁决 9：决策 POST 成功后带 lastSeq 重连收流', () => {
     expect(store.activeForm?.toolCallId).toBe('gf-1')
     const before = store.messages.length
 
-    await store.submitGenerativeForm({ k: 'v' })
+    await store.submitGenerativeForm({ defCodes: ['A'] })
 
     expect(api.frontendToolResult).toHaveBeenCalledWith(
       expect.objectContaining({ runId: 'run-1', toolCallId: 'gf-1' }),
@@ -309,7 +309,7 @@ describe('B1 裁决 10：挂起中停止按钮可见 + 停止收口', () => {
     store.loading = false
     store.suspended = true
     await wrapper.vm.$nextTick()
-    expect(wrapper.find('[data-composer-tip="stop"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="stop-btn"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="send-btn"]').exists()).toBe(false)
     wrapper.unmount()
   }, 30_000)
@@ -321,7 +321,7 @@ describe('B1 裁决 10：挂起中停止按钮可见 + 停止收口', () => {
     store.loading = false
     store.suspended = false
     await wrapper.vm.$nextTick()
-    expect(wrapper.find('[data-composer-tip="stop"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="stop-btn"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="send-btn"]').exists()).toBe(true)
     wrapper.unmount()
   }, 30_000)
@@ -410,7 +410,7 @@ describe('B1：sse.ts 不再为挂起收流自动重连', () => {
       const encoder = new TextEncoder()
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
-          controller.enqueue(encoder.encode('data: {"type":"start","runId":"run-1","sessionId":"s-1","seq":1}\n\n'))
+          controller.enqueue(encoder.encode('data: {"type":"start","runId":"run-1","sessionId":"s-1","seq":"1"}\n\n'))
           controller.close()
         }
       })
@@ -430,7 +430,7 @@ describe('B1：sse.ts 不再为挂起收流自动重连', () => {
         { signal: controller.signal }
       )
       await flushPromises()
-      const reattachUrls = requestedUrls.filter((url) => url.includes('/api/ai/events/'))
+      const reattachUrls = requestedUrls.filter((url) => url.includes('/api/ai/events/') && !url.includes('probe=1'))
       expect(reattachUrls).toHaveLength(1) // 断流 ⇒ 自动重挂（既有行为不变）
       expect(reattachUrls[0]).toContain('/api/ai/events/run-1?lastSeq=1')
       controller.abort()
