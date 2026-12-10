@@ -31,7 +31,7 @@ vi.mock('element-plus', () => ({
 
 import AiSettingsView from '@/views/AiSettingsView.vue'
 
-function provider(id: number, code: string) {
+function provider(id: string, code: string) {
   return {
     id,
     code,
@@ -50,7 +50,7 @@ function provider(id: number, code: string) {
   }
 }
 
-const PROVIDERS = [provider(7, 'alpha'), provider(8, 'beta')]
+const PROVIDERS = [provider('7', 'alpha'), provider('8', 'beta')]
 
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let resolve!: (value: T) => void
@@ -89,10 +89,10 @@ describe('pullModels 按 provider 归属', () => {
 
     await wrapper.find('[data-testid="pull-models"]').trigger('click')
     await flushPromises()
-    expect(api.fetchModels).toHaveBeenCalledWith(7, true)
+    expect(api.fetchModels).toHaveBeenCalledWith('7', true)
 
     // 在途期间切到 provider 8
-    await wrapper.find('[data-testid="provider-select"]').setValue(8)
+    await wrapper.find('[data-testid="provider-select"]').setValue('8')
     await flushPromises()
 
     pending.resolve({ ok: true, models: ['alpha-large'], cached: false })
@@ -112,7 +112,7 @@ describe('pullModels 按 provider 归属', () => {
     await flushPromises()
     expect(fetched(wrapper).join('')).toContain('alpha-large')
 
-    await wrapper.find('[data-testid="provider-select"]').setValue(8)
+    await wrapper.find('[data-testid="provider-select"]').setValue('8')
     await flushPromises()
     expect(fetched(wrapper)).toEqual([])
   })
@@ -127,7 +127,7 @@ describe('pullModels 按 provider 归属', () => {
     await wrapper.find('[data-testid="pull-models"]').trigger('click')
     await flushPromises()
 
-    await wrapper.find('[data-testid="provider-select"]').setValue(8)
+    await wrapper.find('[data-testid="provider-select"]').setValue('8')
     await flushPromises()
 
     const button = wrapper.find('[data-testid="pull-models"]')

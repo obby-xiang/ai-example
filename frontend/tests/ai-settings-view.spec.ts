@@ -50,7 +50,7 @@ import AiSettingsView from '@/views/AiSettingsView.vue'
 
 const providersFixture = () => [
   {
-    id: 7,
+    id: '7',
     code: 'deepseek',
     displayName: 'DeepSeek',
     protocol: 'OPENAI_COMPAT',
@@ -65,7 +65,7 @@ const providersFixture = () => [
     enabled: true,
     models: [
       {
-        id: 9,
+        id: '9',
         modelId: 'deepseek-flash',
         displayName: 'deepseek-flash',
         supportsToolCalling: true,
@@ -82,7 +82,7 @@ const providersFixture = () => [
 
 const defaultsFixture = () => ({
   modelId: 'deepseek-flash',
-  providerId: 7,
+  providerId: '7',
   temperature: 0.3,
   topP: 0.9,
   maxTokens: 1024,
@@ -190,7 +190,7 @@ describe('F2 密钥掩码与「留空不改」', () => {
 
     expect(api.updateProvider).toHaveBeenCalledTimes(1)
     const [id, body] = api.updateProvider.mock.calls[0]
-    expect(id).toBe(7)
+    expect(id).toBe('7')
     expect(body).not.toHaveProperty('apiKey')
     // 批③ I-3：<b>没改过的字段一律不提交</b>（原断言是"总是带 baseUrl"，那正是"改不动"的成因——
     // 后端会对没变的私网地址重跑 URL 闸）。口径收紧而非放宽：见下面两条"只带变化字段"用例。
@@ -249,8 +249,8 @@ describe('F2 密钥掩码与「留空不改」', () => {
     await wrapper.find('[data-testid="remove-provider"]').trigger('click')
     await flushPromises()
 
-    expect(api.deleteProvider).toHaveBeenNthCalledWith(1, 7, true)
-    expect(api.deleteProvider).toHaveBeenNthCalledWith(2, 7, false)
+    expect(api.deleteProvider).toHaveBeenNthCalledWith(1, '7', true)
+    expect(api.deleteProvider).toHaveBeenNthCalledWith(2, '7', false)
     const warned = toast.warning.mock.calls.map((call: unknown[]) => String(call[0])).join(' ')
     expect(warned).toContain('1 个模型引用')
     expect(warned).toContain('停用')
@@ -265,7 +265,7 @@ describe('F2 密钥掩码与「留空不改」', () => {
     await flushPromises()
 
     expect(api.deleteProvider).toHaveBeenCalledTimes(1)
-    expect(api.deleteProvider).toHaveBeenCalledWith(7, true)
+    expect(api.deleteProvider).toHaveBeenCalledWith('7', true)
     expect(toast.warning).not.toHaveBeenCalled()
   })
 
@@ -336,19 +336,19 @@ describe('F4 默认目标是 (providerId, modelId) 二元组', () => {
     const primary = providersFixture()[0]
     const secondary = {
       ...primary,
-      id: 8,
+      id: '8',
       code: 'backup',
       displayName: 'Backup',
       baseUrl: 'https://backup.example.com',
-      models: primary.models.map((model) => ({ ...model, id: 12 }))
+      models: primary.models.map((model) => ({ ...model, id: '12' }))
     }
     return [primary, secondary]
   }
 
   it('同名模型不冲突：选项值带 providerId，保存提交二元组', async () => {
     api.listProviders.mockResolvedValue(twoProvidersWithSameModel())
-    api.getDefaults.mockResolvedValue({ ...defaultsFixture(), providerId: 7 })
-    api.updateDefaults.mockResolvedValue({ ...defaultsFixture(), providerId: 8 })
+    api.getDefaults.mockResolvedValue({ ...defaultsFixture(), providerId: '7' })
+    api.updateDefaults.mockResolvedValue({ ...defaultsFixture(), providerId: '8' })
 
     const wrapper = await mountView()
     const select = wrapper.find('[data-testid="default-model"]')
@@ -365,7 +365,7 @@ describe('F4 默认目标是 (providerId, modelId) 二元组', () => {
 
     expect(api.updateDefaults).toHaveBeenCalledTimes(1)
     expect(api.updateDefaults.mock.calls[0][0]).toEqual(
-      expect.objectContaining({ providerId: 8, modelId: 'deepseek-flash' })
+      expect.objectContaining({ providerId: '8', modelId: 'deepseek-flash' })
     )
     // 回显：用后端返回的二元组还原选中项（不是"猜排序第一的 provider"）
     expect((wrapper.find('[data-testid="default-model"]').element as HTMLSelectElement).value).toBe(
@@ -397,7 +397,7 @@ describe('F4 默认目标是 (providerId, modelId) 二元组', () => {
 
   it('旧配置只有 modelId：唯一所有者时仍能回显并保存为绑定后的二元组', async () => {
     api.getDefaults.mockResolvedValue({ ...defaultsFixture(), providerId: null })
-    api.updateDefaults.mockResolvedValue({ ...defaultsFixture(), providerId: 7 })
+    api.updateDefaults.mockResolvedValue({ ...defaultsFixture(), providerId: '7' })
 
     const wrapper = await mountView()
 
@@ -407,7 +407,7 @@ describe('F4 默认目标是 (providerId, modelId) 二元组', () => {
     await wrapper.find('[data-testid="save-defaults"]').trigger('click')
     await flushPromises()
     expect(api.updateDefaults.mock.calls[0][0]).toEqual(
-      expect.objectContaining({ providerId: 7, modelId: 'deepseek-flash' })
+      expect.objectContaining({ providerId: '7', modelId: 'deepseek-flash' })
     )
   })
 
@@ -432,7 +432,7 @@ describe('F4 默认目标是 (providerId, modelId) 二元组', () => {
     const list = twoProvidersWithSameModel()
     list[1].enabled = false
     api.listProviders.mockResolvedValue(list)
-    api.getDefaults.mockResolvedValue({ ...defaultsFixture(), providerId: 8 })
+    api.getDefaults.mockResolvedValue({ ...defaultsFixture(), providerId: '8' })
 
     const wrapper = await mountView()
     const select = wrapper.find('[data-testid="default-model"]')
@@ -445,7 +445,7 @@ describe('F4 默认目标是 (providerId, modelId) 二元组', () => {
     await wrapper.find('[data-testid="save-defaults"]').trigger('click')
     await flushPromises()
     expect(api.updateDefaults.mock.calls[0][0]).toEqual(
-      expect.objectContaining({ providerId: 8, modelId: 'deepseek-flash' })
+      expect.objectContaining({ providerId: '8', modelId: 'deepseek-flash' })
     )
   })
 
@@ -453,7 +453,7 @@ describe('F4 默认目标是 (providerId, modelId) 二元组', () => {
     const list = providersFixture()
     list[0].models = [{ ...list[0].models[0], enabled: false }]
     api.listProviders.mockResolvedValue(list)
-    api.getDefaults.mockResolvedValue({ ...defaultsFixture(), providerId: 7 })
+    api.getDefaults.mockResolvedValue({ ...defaultsFixture(), providerId: '7' })
 
     const wrapper = await mountView()
 

@@ -177,7 +177,7 @@ describe('Y-56 AI 设置页错误块复用已备的 T.retry', () => {
       .mockRejectedValueOnce(new Error('boom'))
       .mockResolvedValueOnce([
         {
-          id: 7,
+          id: '7',
           code: 'deepseek',
           displayName: 'DeepSeek',
           protocol: 'OPENAI_COMPAT',
