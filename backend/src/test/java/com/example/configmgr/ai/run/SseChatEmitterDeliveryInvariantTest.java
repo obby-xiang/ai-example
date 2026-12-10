@@ -315,7 +315,7 @@ class SseChatEmitterDeliveryInvariantTest {
 
 		assertThat(seqs(wireB.frames())).as("B 的订阅者必须先收到归档里的 1，再收到 2（顺序与完整性都不由'谁先醒'决定）")
 			.containsExactly(1L, 2L);
-		assertThat(seqs(framesA.readFrom(RUN_ID, 0L, 0))).as("两帧都已归档").containsExactly(1L, 2L);
+		assertThat(seqs(FrameWire.normalize(framesA.readFrom(RUN_ID, 0L, 0)))).as("两帧都已归档").containsExactly(1L, 2L);
 
 		// 迟到的唤醒：1 号已经交付过，不得重复；也不得再补任何帧。
 		instanceB.onWake(RUN_ID, 1L);
