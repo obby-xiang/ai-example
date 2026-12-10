@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises } from '@vue/test-utils'
-import type { AiRunCurrent, AiRunCurrentEntry, ChatMessage, ToolPart } from '@/types/ai'
+import type { AiRunCurrent, AiRunCurrentEntry, ChatMessage, ToolPart, UiSnapshotView } from '@/types/ai'
 import { useAiStore } from '@/stores/ai'
 import { ApiError } from '@/api/http'
 import { ErrorCode } from '@/types/api'
@@ -234,6 +234,49 @@ function suspendedGenerativeSnapshot(entries: AiRunCurrentEntry[]): AiRunCurrent
     awaitingExternal: true,
     coveredSeq: '3'
   } as AiRunCurrent
+}
+
+/**
+ * 与 {@link suspendedGenerativeSnapshot} 同源的权威 UI 快照（run-1/coveredSeq 3）。
+ *
+ * <p>取消/终态必须由快照条目投影（`FRONTEND_CANCELLED → cancelled`），不能用 runs/current 的非
+ * PENDING 终态去改已物化卡 —— 那是未批准的“可选 C”路径。
+ */
+function generativeSnapshotView(entries: AiRunCurrentEntry[]): UiSnapshotView {
+  return {
+    runId: 'run-1',
+    sessionId: SESSION,
+    runEpoch: '1',
+    snapshotVersion: '1',
+    coveredSeq: '3',
+    status: 'SUSPENDED',
+    parts: entries.map((entry, index) => ({
+      kind: 'tool',
+      toolCallId: entry.toolCallId,
+      seq: String(index + 2),
+      tool: {
+        name: entry.name,
+        kind: entry.kind,
+        args: entry.arguments ?? '{}',
+        status: entry.entryStatus,
+        executed: false,
+        result: null
+      }
+    })),
+    pending: entries.map((entry, index) => ({
+      batchIndex: entry.batchIndex ?? index,
+      toolCallId: entry.toolCallId,
+      name: entry.name,
+      kind: entry.kind,
+      args: entry.arguments ?? '{}',
+      status: entry.entryStatus,
+      req: true,
+      executed: false,
+      claimedAtMs: '0',
+      claimedEpoch: '0'
+    })),
+    terminal: null
+  } as UiSnapshotView
 }
 
 function historyConfirmRound(toolCallIds: string[]): Record<string, unknown> {
@@ -915,7 +958,7 @@ describe('刷新收敛未受理的本地尝试', () => {
     expect(findPart(store, 'gf-1')?.decidedAt).toBe(1_700_000_000_000)
   })
 
-  it('筛选确认回包丢失：权威仍 PENDING ⇒ 决策快照回滚，草稿可再次提交', async () => {
+  it('筛选确认回包丢失：权威仍 PENDING + 本地有提交证据 ⇒ 保持只读待确认，不回退可重复提交', async () => {
     const store = useAiStore()
     store.sessionId = SESSION
     api.history.mockResolvedValue({
@@ -1005,12 +1048,23 @@ describe('刷新收敛未受理的本地尝试', () => {
 
     await store.loadHistory()
 
-    expect(findPart(store, 'filter-1')).toMatchObject({status: 'pending', requiresAction: true})
-    expect(findPart(store, 'filter-1')?.decision).toBeUndefined()
-    expect(findPart(store, 'filter-1')?.decidedAt).toBeUndefined()
-    expect(findPart(store, 'filter-1')?.submittedValues).toBeUndefined()
+    // F 契约（已批准）：权威 PENDING + 本地已有提交证据 ⇒ 结果未知，保持只读待确认；
+    // 不得回退成可重复提交，也不得清除 decision/submittedValues 证据。
+    expect(findPart(store, 'filter-1')).toMatchObject({
+      status: 'running',
+      requiresAction: false,
+      decision: 'approved',
+      decidedAt: 1_700_000_000_000
+    })
+    expect(findPart(store, 'filter-1')?.submittedValues).toEqual({
+      taskId: '7',
+      items: FINAL,
+      revision: '5',
+      fingerprint: 'fp-5'
+    })
     expect(findPart(store, 'filter-1')?.exportFilterDraft).toEqual(FINAL)
-    expect(store.pendingConfirms.map((pending) => pending.toolCallId)).toEqual(['filter-1'])
+    // 屏上不得出现可再次提交的确认入口。
+    expect(store.pendingConfirms.map((pending) => pending.toolCallId)).toEqual([])
   })
 })
 
@@ -1227,10 +1281,12 @@ describe('刷新校正：权威已取消且同轮其他卡仍待填', () => {
       count: 2,
       messages: [{type: 'USER', text: '填一下'}, historyGenerativeRound(['gf-a', 'gf-b'])]
     })
-    api.runsCurrent.mockResolvedValue(suspendedGenerativeSnapshot([
+    const entries = [
       generativeEntry('gf-a', 'FRONTEND_CANCELLED', 0),
       generativeEntry('gf-b', 'PENDING', 1)
-    ]))
+    ]
+    api.runsCurrent.mockResolvedValue(suspendedGenerativeSnapshot(entries))
+    api.uiSnapshot.mockResolvedValue(generativeSnapshotView(entries))
 
     // 真实刷新 = 新 store：镜像只带段落事实（pending + requiresAction），权威快照负责纠正。
     setActivePinia(createPinia())
@@ -1266,10 +1322,12 @@ describe('刷新校正：权威已取消且同轮其他卡仍待填', () => {
       count: 2,
       messages: [{type: 'USER', text: '填一下'}, historyGenerativeRound(['gf-c', 'gf-d'])]
     })
-    api.runsCurrent.mockResolvedValue(suspendedGenerativeSnapshot([
+    const entries = [
       generativeEntry('gf-c', 'PENDING', 0),
       generativeEntry('gf-d', 'FRONTEND_CANCELLED', 1)
-    ]))
+    ]
+    api.runsCurrent.mockResolvedValue(suspendedGenerativeSnapshot(entries))
+    api.uiSnapshot.mockResolvedValue(generativeSnapshotView(entries))
 
     setActivePinia(createPinia())
     const reloaded = useAiStore()
@@ -1283,7 +1341,7 @@ describe('刷新校正：权威已取消且同轮其他卡仍待填', () => {
     expect(reloaded.suspended).toBe(true)
   })
 
-  it('权威仍 PENDING：本地取消未知不得伪记取消，刷新后仍按权威重建为可填卡', async () => {
+  it('权威仍 PENDING：本地取消未知保持只读待确认，不重开可填卡', async () => {
     const store = useAiStore()
     store.sessionId = SESSION
     armGenerativeForm(store, 'gf-e')
@@ -1305,11 +1363,14 @@ describe('刷新校正：权威已取消且同轮其他卡仍待填', () => {
     reloaded.sessionId = SESSION
     await reloaded.loadHistory()
 
-    expect(findPart(reloaded, 'gf-e')).toMatchObject({status: 'pending', requiresAction: true})
+    // F 契约：本地取消回包未知 = 结果未知 ⇒ 保持只读待确认，不伪记取消，也不重开可编辑。
+    expect(findPart(reloaded, 'gf-e')).toMatchObject({status: 'pending', requiresAction: false})
+    // 未收到裁决：不得伪记 decision/decidedAt。
     expect(findPart(reloaded, 'gf-e')?.decision).toBeUndefined()
     expect(findPart(reloaded, 'gf-e')?.decidedAt).toBeUndefined()
-    expect(reloaded.activeForm).toMatchObject({toolCallId: 'gf-e', status: 'filling'})
-    expect(reloaded.activeForm?.values).toEqual({currency: 'EUR'})
+    // 不重开 filling；草稿仍在既有键里（保留用户输入，但不自动重发取消/提交）。
+    expect(reloaded.activeForm).toBeNull()
+    expect(loadFormDraft('gf-e')).toEqual({currency: 'EUR'})
   })
 })
 
