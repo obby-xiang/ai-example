@@ -117,7 +117,7 @@ async function mountPanel(messages: ChatMessage[]): Promise<ReturnType<typeof mo
 }
 
 describe('create_task 确认卡：预检 target 无任务号 ⇒ 用「创建」句式', () => {
-  it('待决卡头是「待你确认：创建导出配置任务『月报』」，不出现 undefined 任务号', async () => {
+  it('待决卡头只表达短动作「创建任务」，不出现 undefined 任务号', async () => {
     const wrapper = await mountPanel([
       hitlMessage({
         kind: 'tool',
@@ -134,7 +134,8 @@ describe('create_task 确认卡：预检 target 无任务号 ⇒ 用「创建」
     ])
 
     const title = wrapper.find('[data-testid="card-title-c-create"]').text()
-    expect(title).toBe('待你确认：创建导出配置任务『月报』')
+    // 卡头只表达短动作（业务对象由卡体承担），不再拼「待你确认：创建导出配置任务『月报』」。
+    expect(title).toBe('创建任务')
     expect(title).not.toContain('undefined')
     expect(title).not.toContain('#')
     // 普通确认卡不展示知情摘要或额外三字段。
@@ -160,7 +161,8 @@ describe('create_task 确认卡：预检 target 无任务号 ⇒ 用「创建」
     ])
 
     const title = wrapper.find('[data-testid="card-title-c-create-done"]').text()
-    expect(title).toBe('创建导出配置任务『月报』')
+    // 已决卡头同样是短动作，不带「待你确认：」前缀，也不套任务号模板。
+    expect(title).toBe('创建任务')
     expect(title).not.toContain('undefined')
     wrapper.unmount()
   })
