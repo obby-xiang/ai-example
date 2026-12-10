@@ -19,6 +19,7 @@ const api = vi.hoisted(() => ({
   health: vi.fn(),
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
   frontendToolResult: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
@@ -105,6 +106,7 @@ beforeEach(() => {
   })
   api.reattachRun.mockImplementation(() => new Promise(() => {}))
   api.cancel.mockResolvedValue({ cancelled: true, alreadyCancelled: false })
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   api.feedbackSubmit.mockResolvedValue({ saved: true })
   api.deleteHistory.mockResolvedValue({})
   installIdentityFixture()
@@ -160,6 +162,16 @@ describe('批G · G8：刷新后在途轮恢复停止入口', () => {
     api.runsCurrent.mockResolvedValue({
       found: true, runId: 'run-g8', snapshotStatus: 'RUNNING', pendingEntries: [],
       unresolvedExternal: [], awaitingExternal: false, coveredSeq: '3'
+    })
+    // 权威恢复读 ui-snapshot（不再从 runs/current 条目重建）：RUNNING 快照给一段可续写正文。
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-g8',
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '3',
+      status: 'RUNNING',
+      parts: [{ kind: 'text', text: '半截正文', seq: '3' }],
+      pending: []
     })
 
     const { wrapper, store } = await mountPanel()

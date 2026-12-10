@@ -148,8 +148,8 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('批G · S13：停止后确认卡是「✗ 已取消」，不是「! 已超时」', () => {
-  it('挂起中 stop：段落 cancelled + decision=cancel ⇒ 只读态 cancelled、文案「✗ 已取消」', async () => {
+describe('批G · S13：停止后确认卡是「已取消」，不是「已超时」', () => {
+  it('挂起中 stop：段落 cancelled + decision=cancel ⇒ 只读态 cancelled、文案「已取消」', async () => {
     const store = await freshStore()
     store.sessionId = 's-s13'
     store.messages = [userMessage('u-s13', '帮我导出'), cardOnlyHost(toolPart({ toolCallId: 'tc-export' }))]
@@ -164,7 +164,8 @@ describe('批G · S13：停止后确认卡是「✗ 已取消」，不是「! �
     expect(part !== undefined && part.kind === 'tool' ? part.decision : null).toBe('cancel')
     expect(part !== undefined && part.kind === 'tool' ? part.requiresAction : true).toBe(false)
     expect(readOnlyStateOf(part as never)).toBe('cancelled')
-    expect(cardStatusOf(part as never)).toMatchObject({ key: 'cancelled', label: '✗ 已取消' })
+    // 现行卡面把图形（✗/!）放在独立图标层，label 只表达状态文案。
+    expect(cardStatusOf(part as never)).toMatchObject({ key: 'cancelled', label: '已取消' })
   })
 
   it('停止标记是消息级事实：迟到的 done{cancelled} 帧不得抹掉「已停止」', async () => {

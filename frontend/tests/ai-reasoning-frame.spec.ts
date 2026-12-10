@@ -333,14 +333,26 @@ describe('#3 思考卡独立滚动', () => {
   }
 
   function reasoningPartOf(_wrapper: ReturnType<typeof mount>, messageId: string) {
-    const part = useAiStore().messages.find((message) => message.id === messageId)?.parts
-      .find((item) => item.kind === 'reasoning')
-    if (part?.kind !== 'reasoning') throw new Error('reasoning part missing')
+    const message = useAiStore().messages.find((item) => item.id === messageId)
+    const part = message?.parts.find((item) => item.kind === 'reasoning')
+    if (part?.kind !== 'reasoning') {
+      throw new Error(`reasoning part missing (id=${messageId}, sid=${useAiStore().sessionId}, ids=${useAiStore().messages.map((item) => item.id).join(',')}, parts=${message?.parts.map((item) => item.kind).join(',') ?? 'none'})`)
+    }
     return part
   }
 
   it('流式展开贴底跟随，上滚 32px 暂停，回底恢复，钉底回声不解除跟随', async () => {
     const wrapper = await mountPanel([streamingMessage('第一段思考', '答案', 'a-3-follow')])
+    const store = useAiStore()
+    // 本节断言的是滚动行为，直接绑定 mount 时的 store：不依赖后续任何 active pinia 切换。
+    const reasoning = () => {
+      const part = store.messages.find((message) => message.id === 'a-3-follow')
+        ?.parts.find((item) => item.kind === 'reasoning')
+      if (part?.kind !== 'reasoning') {
+        throw new Error(`reasoning part missing: ${store.messages.map((message) => message.id).join(',')}`)
+      }
+      return part
+    }
     const scroll = scrollOf(wrapper, 'a-3-follow')
     mockMetrics(scroll, 100)
     await toggle(wrapper, 'a-3-follow')
@@ -350,7 +362,7 @@ describe('#3 思考卡独立滚动', () => {
     // 程序化钉底的 scroll 回声与落点相差 ≤1px：不得解除跟随
     scroll.dispatchEvent(new Event('scroll'))
     await wrapper.vm.$nextTick()
-    reasoningPartOf(wrapper, 'a-3-follow').text += '，继续思考更多内容'
+    reasoning().text += '，继续思考更多内容'
     await settle(wrapper)
     expect(atBottom(scroll)).toBe(true)
     expect(scroll.scrollTop).toBeGreaterThan(topAfterExpand)
@@ -359,7 +371,7 @@ describe('#3 思考卡独立滚动', () => {
     scroll.scrollTop = 0
     scroll.dispatchEvent(new Event('scroll'))
     await wrapper.vm.$nextTick()
-    reasoningPartOf(wrapper, 'a-3-follow').text += '，这一段不应把视图拽回底部'
+    reasoning().text += '，这一段不应把视图拽回底部'
     await settle(wrapper)
     expect(scroll.scrollTop).toBe(0)
 
@@ -367,7 +379,7 @@ describe('#3 思考卡独立滚动', () => {
     scroll.scrollTop = scroll.scrollHeight - scroll.clientHeight - 20
     scroll.dispatchEvent(new Event('scroll'))
     await wrapper.vm.$nextTick()
-    reasoningPartOf(wrapper, 'a-3-follow').text += '，恢复跟随'
+    reasoning().text += '，恢复跟随'
     await settle(wrapper)
     expect(atBottom(scroll)).toBe(true)
     wrapper.unmount()

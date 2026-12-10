@@ -61,9 +61,14 @@ function automaticEntry(toolCallId = 'tool-auto'): AiRunCurrentEntry {
   }
 }
 
-function seedTool(store: ReturnType<typeof useAiStore>, toolCallId: string, status: ToolPart['status'] = 'pending'): ChatMessage {
+function seedTool(
+    store: ReturnType<typeof useAiStore>,
+    toolCallId: string,
+    status: ToolPart['status'] = 'pending',
+    runId = 'run-freeze'
+): ChatMessage {
   const host = store.appendAssistantMessage('')
-  host.runId = 'run-freeze'
+  host.runId = runId
   store.upsertToolPart(host, {
     toolCallId,
     name: 'navigate_to',
@@ -72,17 +77,17 @@ function seedTool(store: ReturnType<typeof useAiStore>, toolCallId: string, stat
     args: '{"page":"export"}',
     requiresAction: false
   })
-  store.activeRunId = 'run-freeze'
+  store.activeRunId = runId
   return host
 }
 
-function requestFrame(toolCallId: string) {
+function requestFrame(toolCallId: string, runId = 'run-freeze') {
   return {
     type: 'frontend_tool_request' as const,
     toolCallId,
     name: 'navigate_to',
     args: '{"page":"export"}',
-    runId: 'run-freeze'
+    runId
   }
 }
 
@@ -213,20 +218,26 @@ describe('K3.1 store/SSE 冻结回归', () => {
     expect(api.reattachRun.mock.calls.at(-1)?.[2]).toMatchObject({awaitingInput: false})
   })
 
-  it('无 Web Locks 时不自动执行，回灌 unknown 并收口卡片', async () => {
+  it('无 Web Locks：实时无快照锚的 navigate_to 允许页面令牌安全重放，恰好执行一次并回灌真实 ok', async () => {
     Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true })
     const store = useAiStore()
     store.sessionId = 'session-no-locks'
-    const host = seedTool(store, 'tool-no-locks')
+    const host = seedTool(store, 'tool-no-locks', 'pending', 'run-nolocks')
 
-    await store.runFrontendTool(host, requestFrame('tool-no-locks'))
+    await store.runFrontendTool(host, requestFrame('tool-no-locks', 'run-nolocks'))
 
-    expect(frontendTools.executeFrontendTool).not.toHaveBeenCalled()
-    expect(api.frontendToolResult).toHaveBeenCalledWith(
-      expect.objectContaining({ toolCallId: 'tool-no-locks', outcome: 'unknown' }),
-      expect.objectContaining({ headers: expect.any(Object) })
-    )
-    expect(toolPart(host, 'tool-no-locks')).toMatchObject({ status: 'unknown', requiresAction: false })
+    // 唯一出口（K3 终审）：本用例是实时无 snapshot anchor 的幂等 navigate_to，指南明确允许在
+    // 锁能力不可用时用页面令牌安全重放以取得真实结局；不进入恢复 claim、不 reissue、不伪造 unknown。
+    expect(frontendTools.executeFrontendTool).toHaveBeenCalledTimes(1)
+    expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
+    expect(api.frontendToolResult.mock.calls[0]?.[0]).toMatchObject({
+      toolCallId: 'tool-no-locks',
+      outcome: 'ok',
+      result: '已执行'
+    })
+    expect(toolPart(host, 'tool-no-locks')?.status).toBe('succeeded')
+    expect(api.frontendToolClaim).not.toHaveBeenCalled()
+    expect(api.reissueFrontendToolRequests).not.toHaveBeenCalled()
   })
 
   it('工具锁竞争失败时只等待持锁方权威结果：不执行、不回灌 unknown、不本地结算', async () => {
@@ -245,7 +256,7 @@ describe('K3.1 store/SSE 冻结回归', () => {
     expect(toolPart(host, 'tool-contended')).toMatchObject({ status: 'pending', requiresAction: false })
   })
 
-  it('历史占位 succeeded 遇真实 PENDING 快照时翻回 pending 可操作卡', async () => {
+  it('历史占位 unknown 遇真实 PENDING 快照时翻回 pending 可操作卡', async () => {
     const store = useAiStore()
     store.sessionId = 'session-placeholder'
     api.history.mockResolvedValue({
@@ -256,7 +267,9 @@ describe('K3.1 store/SSE 冻结回归', () => {
         {
           type: 'ASSISTANT',
           text: '',
-          runId: 'run-freeze',
+          runId: 'run-placeholder',
+          entryId: 'entry-placeholder',
+          segments: [{ kind: 'tool', toolCallId: 'tool-placeholder', seq: '4' }],
           toolCalls: [{ id: 'tool-placeholder', name: 'start_export', arguments: '{"taskId":7}' }]
         }
       ]
@@ -268,7 +281,40 @@ describe('K3.1 store/SSE 冻结回归', () => {
       name: 'start_export',
       arguments: '{"taskId":7}',
       req: true
-    }]))
+    }], {runId: 'run-placeholder'}))
+    // 卡的权威来源是 ui-snapshot（不是 runs/current 的条目）：PENDING 条目据此重建可操作卡。
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-placeholder',
+      sessionId: 'session-placeholder',
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '4',
+      status: 'SUSPENDED',
+      parts: [{
+        kind: 'tool',
+        toolCallId: 'tool-placeholder',
+        seq: '4',
+        tool: {
+          name: 'start_export',
+          kind: 'CONFIRM',
+          args: '{"taskId":7}',
+          status: 'PENDING',
+          executed: false,
+          result: null
+        }
+      }],
+      pending: [{
+        batchIndex: 0,
+        toolCallId: 'tool-placeholder',
+        name: 'start_export',
+        kind: 'CONFIRM',
+        args: '{"taskId":7}',
+        status: 'PENDING',
+        req: true,
+        executed: false,
+        claimedAtMs: '0'
+      }]
+    })
 
     await store.loadHistory()
 
@@ -280,18 +326,53 @@ describe('K3.1 store/SSE 冻结回归', () => {
   it('runs/current 的条目 outcome=skipped 按同一结局词表消费', async () => {
     const store = useAiStore()
     store.sessionId = 'session-outcome'
-    const host = seedTool(store, 'tool-skipped', 'running')
     api.runsCurrent.mockResolvedValue(current([{
       toolCallId: 'tool-skipped',
       entryStatus: 'SKIPPED',
       kind: 'FRONTEND',
       name: 'navigate_to',
       outcome: 'skipped'
-    } as AiRunCurrentEntry], { awaitingExternal: false, unresolvedExternal: [] }))
+    } as AiRunCurrentEntry], { runId: 'run-skipped', awaitingExternal: false, unresolvedExternal: [] }))
+    // 结局词表由权威快照的条目状态消费：SKIPPED 不得折成 failed/succeeded。
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-skipped',
+      sessionId: 'session-outcome',
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '4',
+      status: 'SUSPENDED',
+      parts: [{
+        kind: 'tool',
+        toolCallId: 'tool-skipped',
+        seq: '4',
+        tool: {
+          name: 'navigate_to',
+          kind: 'FRONTEND',
+          args: '{"page":"export"}',
+          status: 'SKIPPED',
+          outcome: 'skipped',
+          executed: false,
+          result: null
+        }
+      }],
+      pending: [{
+        batchIndex: 0,
+        toolCallId: 'tool-skipped',
+        name: 'navigate_to',
+        kind: 'FRONTEND',
+        args: '{"page":"export"}',
+        status: 'SKIPPED',
+        outcome: 'skipped',
+        req: false,
+        executed: false,
+        claimedAtMs: '0'
+      }]
+    })
 
     await store.restoreSuspendedSnapshot(() => true)
 
-    expect(toolPart(host, 'tool-skipped')).toMatchObject({ status: 'skipped', requiresAction: false })
+    const restored = store.messages.find((message) => toolPart(message, 'tool-skipped') !== undefined) as ChatMessage
+    expect(toolPart(restored, 'tool-skipped')).toMatchObject({ status: 'skipped', requiresAction: false })
   })
 
   it('换会话后不复用旧 ownershipProbe，新会话完成新代次认领', async () => {
@@ -388,10 +469,11 @@ describe('K3.1 store/SSE 冻结回归', () => {
     const store = useAiStore()
 
     const messages = store.buildHistoryMessages([
-      { type: 'ASSISTANT', text: '已生成的半截正文' },
+      { type: 'ASSISTANT', text: '已生成的半截正文', runId: 'run-merge-error' },
       {
         type: 'ASSISTANT',
         text: '',
+        runId: 'run-merge-error',
         errorCode: 'UPSTREAM_STREAM_INCOMPLETE_AFTER_PARTIAL',
         errorMessage: '缺少终帧'
       }
@@ -410,7 +492,7 @@ describe('K3.1 store/SSE 冻结回归', () => {
     Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true })
     const store = useAiStore()
     store.sessionId = 'session-uncertain-duplicate'
-    const host = seedTool(store, 'tool-uncertain-duplicate')
+    const host = seedTool(store, 'tool-uncertain-duplicate', 'pending', 'run-dup409')
     api.frontendToolResult.mockRejectedValue(new ApiError(
       '该工具调用已有裁决',
       409,
@@ -418,7 +500,7 @@ describe('K3.1 store/SSE 冻结回归', () => {
       { status: 'FRONTEND_RESULT' }
     ))
 
-    await store.runFrontendTool(host, requestFrame('tool-uncertain-duplicate'))
+    await store.runFrontendTool(host, requestFrame('tool-uncertain-duplicate', 'run-dup409'))
 
     expect(toolPart(host, 'tool-uncertain-duplicate')).toMatchObject({
       status: 'succeeded',

@@ -302,8 +302,8 @@ describe('批G · R5/R2：判重按"同口径归一化"（后端 InputSanitizer 
       inFlight: true,
       runSeq: {},
       messages: [
-        userMessage('u-mirror', FULL_WIDTH),
-        assistantMessage('a-mirror', [textPart('正在组织答案…')], '正在组织答案…')
+        { ...userMessage('u-mirror', FULL_WIDTH), runId: 'run-r5' },
+        { ...assistantMessage('a-mirror', [textPart('正在组织答案…')], '正在组织答案…'), runId: 'run-r5' }
       ]
     }))
     api.history.mockResolvedValue({
@@ -330,8 +330,8 @@ describe('批G · R5/R2：判重按"同口径归一化"（后端 InputSanitizer 
       inFlight: true,
       runSeq: {},
       messages: [
-        userMessage('u-mirror', '换成另一种讲法：先说边界条件'),
-        assistantMessage('a-mirror', [textPart('好的…')], '好的…')
+        { ...userMessage('u-mirror', '换成另一种讲法：先说边界条件'), runId: 'run-r5b' },
+        { ...assistantMessage('a-mirror', [textPart('好的…')], '好的…'), runId: 'run-r5b' }
       ]
     }))
     api.history.mockResolvedValue({
@@ -407,10 +407,12 @@ describe('C-161 · history 缺 segments 时的唯一精确 seq 回填', () => {
     return store
   }
 
-  it('text3→tool4→text7→GF8：第二条 assistant 缺 segments 也回填唯一精确 entryId+seq', async () => {
+  it('text3→tool4→text7→GF8：第二条 assistant 缺 segments 时文本回填精确 seq，工具段保留原段序但不补造 seq', async () => {
     const store = await loadWithMirror()
     const assistant = store.messages.find((message) => message.role === 'assistant' && message.runId === RUN_ID)
     expect(assistant).toBeDefined()
+    // 文本段按镜像是唯一候选回填精确 seq；工具段没有可证明的帧序证据（缺 segments），
+    // 只按原段序展示，不伪造 seq —— 顺序本身仍是 text3→tool4→text7→GF8。
     expect(assistant?.parts.map((part) => [part.kind,
       part.kind === 'tool' ? part.toolCallId : part.kind === 'text' || part.kind === 'reasoning' ? part.text : part.kind,
       part.seq]))
@@ -418,7 +420,7 @@ describe('C-161 · history 缺 segments 时的唯一精确 seq 回填', () => {
         ['text', '甲', '3'],
         ['tool', 'tool-c161', '4'],
         ['text', '乙', '7'],
-        ['tool', 'gf-c161', '8']
+        ['tool', 'gf-c161', undefined]
       ])
     expect(assistant?.parts[2]?.entryId).toBe(ENTRY_ID)
   })
