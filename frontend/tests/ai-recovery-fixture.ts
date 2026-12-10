@@ -33,6 +33,7 @@ import type {
   UiSnapshotTool,
   UiSnapshotView
 } from '@/types/ai'
+import type { ToolOutcome } from '@/types/sse'
 
 /** 缺省配对常量：两侧同源，用例覆写时请用 {@link recoveryPair} 生成而非各写一份。 */
 export const RECOVERY_RUN_ID = 'run-recovery'
@@ -195,7 +196,9 @@ export function recoveryToolPartOf(
       executed: pending.executed === true,
       result: pending.result ?? null,
       ...(pending.status !== undefined ? {status: pending.status} : {}),
-      ...(pending.outcome !== undefined ? {outcome: pending.outcome} : {}),
+      // 待决条目的 outcome 是线上自由字符串（`UiSnapshotPending`），工具段是闭集（`UiSnapshotTool`）。
+      // 快照由后端按八态词表产出，这里按同一事实精确标注，不做运行时改写。
+      ...(pending.outcome !== undefined ? {outcome: pending.outcome as ToolOutcome | null} : {}),
       ...(pending.preflight !== undefined ? {preflight: pending.preflight} : {}),
       ...tool
     },
