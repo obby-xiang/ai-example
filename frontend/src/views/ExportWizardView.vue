@@ -229,9 +229,9 @@ const selectedDefs = ref<string[]>([])
 /**
  * 选择是否已初始化（本页派生事实，不是新存储）。
  *
- * 恢复自服务端：`settingsJson.selectionInitialized` 或已有非空条目；用户/AI 明确改选后置真。
- * 默认全选**不**置真，也不写库。用户取消最后一项时不发空数组、保持最后已选；服务端显式空集
- * 仍可恢复并保持为空，不会被再次默认全选。
+ * 恢复自服务端：`settingsJson.selectionInitialized` 或已有非空条目；用户/AI 明确改选（**含清空为空集**）
+ * 后置真。默认全选**不**置真，也不写库。显式空集作为「未提交的选择状态」保留在页面与本地镜像里，
+ * 刷新按镜像恢复为空、不会被再次默认全选；它不落 `selectDefs`（最终提交仍要求至少一项）。
  */
 const selectionInitialized = ref(false)
 /** 最近一次服务端确认的选中集快照：浏览器镜像据此判断“pending 是否仍建立在该权威之上”。 */
@@ -786,17 +786,22 @@ function onUserSelectionChanged(codes: readonly string[]): void {
   if (isReadOnly.value || forTask === null) {
     return
   }
-  // 用户取消最后一项时保持最后已选：空数组不写本地/工作区/草稿，也不调度保存。
-  if (isEmpty(codes)) {
-    return
+  const next = [...codes]
+  // 明确清空也是一次已作出的选择：页面/工作区/镜像照常写入，刷新按镜像恢复为空；
+  // 但不向 selectDefs 提交空集 —— 服务端与下一步提交门（saveSelectionAndOpenFilter）都要求至少一项，
+  // 空集只作为「未提交的选择状态」保留。同时取消旧防抖，避免清空前最后已选的快照被写回。
+  if (isEmpty(next)) {
+    cancelScheduledSelectionSave()
   }
-  selectedDefs.value = [...codes]
+  selectedDefs.value = next
   selectionInitialized.value = true
   workspace.setSelectionInitialized(true)
   syncSelectedDefsToWorkspace()
-  // 刷新兜底：先落本地镜像，再等 500ms 防抖真正落库。
-  saveSelectionDraft(forTask, codes)
-  scheduleSelectionSave()
+  // 刷新兜底：先落本地镜像，再等 500ms 防抖真正落库（空集不调度落库，见上）。
+  saveSelectionDraft(forTask, next)
+  if (!isEmpty(next)) {
+    scheduleSelectionSave()
+  }
 }
 
 /**
@@ -1715,6 +1720,11 @@ async function persistStepData(
   }
   if (!taskDetailReady.value) {
     return {ok: false, reason: '任务详情尚未恢复，本次未保存或推进', displayReason: t('views.export.msg.taskLoadFailed')}
+  }
+  // 显式空集是合法的「未提交选择」，但不是合法的最终提交：第 1 步推进/切步前就地拦住，
+  // 反馈与「下一步」同一口径，不把空集发给 selectDefs（服务端契约同样要求至少一项）。
+  if (stepIndex.value === 0 && isEmpty(selectedDefs.value)) {
+    return {ok: false, reason: '未选择任何配置项', displayReason: t('views.export.msg.pickAtLeastOne')}
   }
   return await persistCurrentSelectionStable(generation, forTask, guard)
 }
