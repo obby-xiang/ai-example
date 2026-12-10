@@ -83,7 +83,13 @@ class ToolPreflightGateTest {
 
 	private static final String REPORT_HASH = "3a9f2b1c";
 
-	private final InMemoryRunStore store = new InMemoryRunStore();
+	/**
+	 * 往返模式（真实 {@code RunStore} 从 Redis 反序列化的语义）：每次读都是新对象。
+	 *
+	 * <p>引用模式下决策入口"先就地改状态、再读库复核"会读到自己刚改的那份 ⇒ 被误判成重复提交
+	 * （{@code DUPLICATE}），{@code confirm_decision} 永不发出，hash 绑定断言测不到。
+	 */
+	private final InMemoryRunStore store = new InMemoryRunStore(true);
 
 	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 
@@ -125,7 +131,13 @@ class ToolPreflightGateTest {
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
+		// 防线③与预检前置都读 isContextMatched（matchesContext 只是它的别名）：只桩别名会让预检被跳过、
+		// 工具直落确认门，本用例目标路径因此消失。两个入口按同一事实对齐。
+		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
+		// create_task 引用解析用真实 resolver + 空目录：缺失该依赖会先落 REFERENCE_RESOLUTION_FAILED，
+		// 单轮上限拒绝就测不到了；不 mock resolver 的其它失败分支。
+		this.manager.setCreateTaskReferenceResolver(new CreateTaskReferenceResolver(() -> List.of()));
 		when(this.toolRegistry.channelOf(anyString())).thenReturn(ToolMeta.Channel.BACKEND);
 		when(this.toolRegistry.riskOf("start_import")).thenReturn(ToolMeta.RiskLevel.DANGER);
 		when(this.toolRegistry.riskOf("check_job_status")).thenReturn(ToolMeta.RiskLevel.READ);
@@ -168,7 +180,9 @@ class ToolPreflightGateTest {
 			.containsEntry("retryable", true)
 			.containsEntry("status", PendingToolCall.PRECHECK_FAILED)
 			.containsEntry("executed", false);
-		assertThat(String.valueOf(frame.get("result"))).contains("预检未通过").contains("无在途作业");
+		// 卡面文案走用户面（ToolResultUserText）：先说"未执行"，再逐条列出未通过的前置项
+		assertThat(String.valueOf(frame.get("result"))).contains("本次操作未执行，请先完成以下准备")
+			.contains("已有作业正在执行");
 
 		// 闸门零残留：没有 arm、没有进入等待
 		assertThat(this.gate.hasActiveLatch(RUN_ID)).isFalse();
@@ -194,15 +208,26 @@ class ToolPreflightGateTest {
 	@Test
 	void preflightPassCarriesReportAndBindsHashOnApproval() throws Exception {
 		when(this.preflight.inspect(eq("start_import"), anyString(), any(AiContext.class))).thenReturn(passingReport());
+		// 批准后的"执行前复核"走 4 参 inspect（带 step policy）：同样返回同 hash 的一份新报告，
+		// 否则复核以 PRECHECK_UNAVAILABLE 兜底挡下，台账里就不会有这条执行记录。
+		when(this.preflight.inspect(eq("start_import"), anyString(), any(AiContext.class),
+				any(ToolPreflightService.ExportStepPolicy.class))).thenAnswer(invocation -> passingReport());
 		FrameWire wire = attach();
 		Future<ConfirmGate.Submission> decision = this.decisionThread.submit(() -> {
-			wire.awaitType("confirm_request", 5000L);
-			return this.gate.submitDecision(RUN_ID, CALL_ID, true, "用户在确认卡片上放行");
+			// 决策线程不继承测试主线程的身份作用域；缺身份时 SSE 帧不归档（confirm_decision 被丢弃），
+			// hash 绑定断言就永远等不到回执。在这条线程内自带作用域，等价于真实的另一请求线程。
+			try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
+					 com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
+				wire.awaitType("confirm_request", 5000L);
+				return this.gate.submitDecision(RUN_ID, CALL_ID, true, "用户在确认卡片上放行");
+			}
 		});
 
 		ToolExecutionResult result = this.manager.executeToolCalls(prompt("start_import", "{\"taskId\":7}"),
 				response("start_import", "{\"taskId\":7}"));
-		decision.get(10, TimeUnit.SECONDS);
+		ConfirmGate.Submission submitted = decision.get(10, TimeUnit.SECONDS);
+		assertThat(submitted.outcome()).as("批准必须被确认门接受并唤醒等待方").isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+		assertThat(submitted.woke()).isTrue();
 		finish();
 
 		List<Map<String, Object>> frames = clientView(wire);
@@ -263,6 +288,7 @@ class ToolPreflightGateTest {
 
 	@Test
 	void outOfScopeStartToolSkipsPreflightAndBlocksAsScopeViolation() {
+		when(this.toolRegistry.isContextMatched(eq("start_import"), any(AiContext.class))).thenReturn(false);
 		when(this.toolRegistry.matchesContext(eq("start_import"), any(AiContext.class))).thenReturn(false);
 		FrameWire wire = attach();
 
@@ -324,8 +350,8 @@ class ToolPreflightGateTest {
 			.containsEntry("retryable", true)
 			.containsEntry("status", PendingToolCall.PRECHECK_FAILED)
 			.containsEntry("executed", false);
-		assertThat(String.valueOf(frame.get("result"))).contains("预检暂不可用")
-			.contains("不代表条件已满足");
+		assertThat(String.valueOf(frame.get("result"))).contains("暂时无法完成预检，本次未执行")
+			.contains("请稍后重试");
 		assertThat(this.gate.hasActiveLatch(RUN_ID)).isFalse();
 		assertThat(this.gate.pendingGates()).isZero();
 		assertThat(this.startImport.invocations.get()).isZero();
@@ -336,6 +362,8 @@ class ToolPreflightGateTest {
 		assertThat(envelope.outcome()).isEqualTo(ToolOutcome.FAILED.wire());
 		assertThat(envelope.code()).isEqualTo(ToolOutcome.CODE_PRECHECK_UNAVAILABLE);
 		assertThat(envelope.retryable()).isTrue();
+		// 模型面仍须拿到"暂不可用 ≠ 条件已满足"的显式判读（卡面文案已改用户面，该判读只在信封里）
+		assertThat(envelope.message()).contains("这不代表条件已满足");
 	}
 
 	// ── ⑦ AR-03：单轮第二次 create_task 直接拒绝（不弹第二张卡、不执行） ──────────
