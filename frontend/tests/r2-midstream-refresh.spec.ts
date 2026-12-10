@@ -799,9 +799,9 @@ describe('C-185 #12：思考中刷新后续写同一张思考卡', () => {
     const assistant = [...store.messages].reverse().find((message) => message.role === 'assistant')
     const textParts = assistant?.parts.filter((part) => part.kind === 'text') ?? []
     expect(textParts).toHaveLength(1)
-    // 只断言用户可见与顺序语义；`seg` 的映射口径（现行快照以 Number(seq) 作 seg）由快照映射批
-    // 以局部序号重新钉定，本批不固化任何猜测值。
-    expect(textParts[0]).toMatchObject({seq: '3', text: '刷新前正文继续写', streaming: true})
+    // 快照段使用局部展示下标（本快照 parts 下标 0）；seq 仍是帧号字符串，二者不混用。
+    // 以局部序号钉定 seg=0；不再保留“待映射批”的临时说明。
+    expect(textParts[0]).toMatchObject({seg: 0, seq: '3', text: '刷新前正文继续写', streaming: true})
   }, 20_000)
 
   it('非在途消息保持现状：streaming=false 或 done=true 都不重开末尾段', () => {
@@ -1257,5 +1257,274 @@ describe('R2 修 3：coveredSeq 内整体替换，之后保留 live 增量（失
         {kind: 'reasoning', seq: '1', text: '在途思考'}
       ])
     expect(api.history).not.toHaveBeenCalled()
+  })
+})
+
+describe('快照段映射：seq/seg、计时与 messageBoundary（coveredSeq 已覆盖）', () => {
+  async function restoreWith(
+    store: Awaited<ReturnType<typeof freshStore>>,
+    parts: Array<Record<string, unknown>>,
+    options: {coveredSeq: string; status?: string}
+  ): Promise<ChatMessage> {
+    store.sessionId = SESSION
+    store.historyLoaded = true
+    store.messages = [textMessage('u-r2-snap', 'user', '问', {runId: 'run-2'}) as never]
+    api.runsCurrent.mockResolvedValue(snapshotOf({coveredSeq: options.coveredSeq, snapshotStatus: options.status ?? 'RUNNING'}))
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-2',
+      sessionId: SESSION,
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: options.coveredSeq,
+      status: options.status ?? 'RUNNING',
+      parts,
+      pending: [],
+      terminal: null
+    })
+    await store.restoreSuspendedSnapshot(() => true)
+    await flush()
+    const assistant = store.messages.find((message) => message.role === 'assistant')
+    expect(assistant).toBeDefined()
+    return assistant as ChatMessage
+  }
+
+  it('已完成思考：coveredSeq 内保留三时间值、局部 seg，后续 delta 另起新段', async () => {
+    const store = await freshStore()
+    const assistant = await restoreWith(store, [
+      {kind: 'text', text: '正文', seq: '1'},
+      {
+        kind: 'reasoning',
+        text: '想完',
+        seq: '3',
+        startedAt: 1000,
+        endedAt: 2500,
+        lastFrameAt: 2000,
+        messageBoundary: true
+      }
+    ], {coveredSeq: '3'})
+
+    const first = assistant.parts.filter((part) => part.kind === 'reasoning')
+    expect(first).toHaveLength(1)
+    expect(first[0]).toMatchObject({
+      kind: 'reasoning',
+      seg: 1,
+      seq: '3',
+      startedAt: 1000,
+      endedAt: 2500,
+      lastFrameAt: 2000,
+      streaming: false
+    })
+
+    store.handleFrame({type: 'delta', runId: 'run-2', kind: 'reasoning', text: '新想', atMs: 3000, seq: '4'} as never)
+    await flush()
+    const parts = assistant.parts.filter((part) => part.kind === 'reasoning')
+    expect(parts).toHaveLength(2)
+    expect(parts[0]).toMatchObject({seg: 1, seq: '3', text: '想完', streaming: false})
+    expect(parts[1]).toMatchObject({kind: 'reasoning', text: '新想', streaming: true})
+  })
+
+  it('在途思考：最后一个 RUNNING 无 endedAt/无 boundary 段可续写，计时与 seg 保真', async () => {
+    const store = await freshStore()
+    const assistant = await restoreWith(store, [
+      {kind: 'text', text: '正文', seq: '1'},
+      {
+        kind: 'reasoning',
+        text: '想',
+        seq: '3',
+        startedAt: 1000,
+        lastFrameAt: 2000,
+        messageBoundary: false
+      }
+    ], {coveredSeq: '3'})
+
+    const reasoning = assistant.parts.filter((part) => part.kind === 'reasoning')
+    expect(reasoning).toHaveLength(1)
+    expect(reasoning[0]).toMatchObject({
+      seg: 1,
+      seq: '3',
+      startedAt: 1000,
+      lastFrameAt: 2000,
+      streaming: true
+    })
+    expect(reasoning[0]).not.toHaveProperty('lastFrameLocalAt')
+
+    store.handleFrame({type: 'delta', runId: 'run-2', kind: 'reasoning', text: '续想', atMs: 3000, seq: '4'} as never)
+    await flush()
+    const after = assistant.parts.filter((part) => part.kind === 'reasoning')
+    expect(after).toHaveLength(1)
+    expect(after[0]).toMatchObject({
+      seg: 1,
+      seq: '3',
+      text: '想续想',
+      startedAt: 1000,
+      lastFrameAt: 3000,
+      streaming: true
+    })
+  })
+
+  it('messageBoundary 且无 endedAt：不得重开续写，后续 delta 另起新段', async () => {
+    const store = await freshStore()
+    const assistant = await restoreWith(store, [
+      {kind: 'text', text: '正文', seq: '1'},
+      {
+        kind: 'reasoning',
+        text: '已封口',
+        seq: '3',
+        startedAt: 1000,
+        lastFrameAt: 2000,
+        messageBoundary: true
+      }
+    ], {coveredSeq: '3'})
+
+    const reasoning = assistant.parts.filter((part) => part.kind === 'reasoning')
+    expect(reasoning).toHaveLength(1)
+    expect(reasoning[0]).toMatchObject({
+      seg: 1,
+      startedAt: 1000,
+      lastFrameAt: 2000,
+      streaming: false
+    })
+
+    store.handleFrame({type: 'delta', runId: 'run-2', kind: 'reasoning', text: '边界后', atMs: 3000, seq: '4'} as never)
+    await flush()
+    const parts = assistant.parts.filter((part) => part.kind === 'reasoning')
+    expect(parts).toHaveLength(2)
+    expect(parts[0]).toMatchObject({seq: '3', text: '已封口', streaming: false})
+    expect(parts[1]).toMatchObject({text: '边界后', streaming: true})
+  })
+
+  it('大序号：seq 字符串逐字保留，seg 仍为局部下标，末段可续写', async () => {
+    const store = await freshStore()
+    const bigSeq = '9007199254740993'
+    const assistant = await restoreWith(store, [
+      {kind: 'text', text: '大号正文', seq: bigSeq},
+      {
+        kind: 'reasoning',
+        text: '大号思考',
+        seq: '9007199254740994',
+        startedAt: 1000,
+        lastFrameAt: 2000
+      }
+    ], {coveredSeq: '9007199254740994'})
+
+    const text = assistant.parts.filter((part) => part.kind === 'text')
+    const reasoning = assistant.parts.filter((part) => part.kind === 'reasoning')
+    expect(text[0]).toMatchObject({seg: 0, seq: bigSeq})
+    expect(reasoning[0]).toMatchObject({seg: 1, seq: '9007199254740994', streaming: true})
+  })
+
+  it('工具段使用局部 seg；SUSPENDED 快照所有段 streaming=false', async () => {
+    const store = await freshStore()
+    const assistant = await restoreWith(store, [
+      {kind: 'text', text: '前文', seq: '5'},
+      {
+        kind: 'tool',
+        toolCallId: 'tc-snap',
+        seq: '6',
+        tool: {name: 'navigate_to', kind: 'FRONTEND', args: '{}', status: 'PENDING', executed: false, result: null}
+      }
+    ], {coveredSeq: '6', status: 'SUSPENDED'})
+
+    const text = assistant.parts.filter((part) => part.kind === 'text')
+    const tool = assistant.parts.filter((part) => part.kind === 'tool') as ToolPart[]
+    expect(text[0]).toMatchObject({seg: 0, seq: '5', streaming: false})
+    expect(tool[0]).toMatchObject({seg: 1, seq: '6', toolCallId: 'tc-snap'})
+  })
+
+  it('endedAt 非法但存在：按原始 presence 封口，不因归一失败当缺失', async () => {
+    const store = await freshStore()
+    const assistant = await restoreWith(store, [
+      {kind: 'text', text: '正文', seq: '1'},
+      {
+        kind: 'reasoning',
+        text: '已封口',
+        seq: '3',
+        startedAt: 1000,
+        endedAt: 'not-a-time',
+        lastFrameAt: 2000
+      }
+    ], {coveredSeq: '3'})
+
+    const reasoning = assistant.parts.filter((part) => part.kind === 'reasoning')
+    expect(reasoning).toHaveLength(1)
+    expect(reasoning[0]).toMatchObject({seg: 1, streaming: false, startedAt: 1000, lastFrameAt: 2000})
+    // 非法值只不写数值，不得当作“endedAt 缺失”重开。
+    expect(reasoning[0]).not.toHaveProperty('endedAt')
+
+    store.handleFrame({type: 'delta', runId: 'run-2', kind: 'reasoning', text: '新段', atMs: 3000, seq: '4'} as never)
+    await flush()
+    const parts = assistant.parts.filter((part) => part.kind === 'reasoning')
+    expect(parts).toHaveLength(2)
+    expect(parts[0]).toMatchObject({seq: '3', text: '已封口', streaming: false})
+    expect(parts[1]).toMatchObject({text: '新段', streaming: true})
+  })
+
+  it('RUNNING 下 reasoning 后面还有 tool：非 parts 末段不得 streaming', async () => {
+    const store = await freshStore()
+    const assistant = await restoreWith(store, [
+      {kind: 'reasoning', text: '想', seq: '3', startedAt: 1000, lastFrameAt: 2000},
+      {
+        kind: 'tool',
+        toolCallId: 'tc-after',
+        seq: '4',
+        tool: {name: 'navigate_to', kind: 'FRONTEND', args: '{}', status: 'PENDING', executed: false, result: null}
+      }
+    ], {coveredSeq: '4'})
+
+    const reasoning = assistant.parts.filter((part) => part.kind === 'reasoning')
+    const tool = assistant.parts.filter((part) => part.kind === 'tool') as ToolPart[]
+    expect(reasoning[0]).toMatchObject({seg: 0, seq: '3', streaming: false})
+    expect(tool[0]).toMatchObject({seg: 1, seq: '4', toolCallId: 'tc-after'})
+  })
+
+  it('快照可流段后接 live 段：快照段封口，delta 只续写实际末段', async () => {
+    const store = await freshStore()
+    store.sessionId = SESSION
+    store.historyLoaded = true
+    const live: MessagePart = {
+      kind: 'reasoning',
+      seg: 0,
+      text: '已有续写',
+      streaming: true,
+      startedAt: 2500,
+      lastFrameAt: 3000,
+      seq: '4'
+    }
+    store.messages = [
+      textMessage('u-live', 'user', '问', {runId: 'run-2'}) as never,
+      assistantFixture([live], {id: 'a-live', runId: 'run-2'})
+    ]
+    api.runsCurrent.mockResolvedValue(snapshotOf({coveredSeq: '3'}))
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-2',
+      sessionId: SESSION,
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '3',
+      status: 'RUNNING',
+      parts: [{kind: 'reasoning', text: '快照想', seq: '3', startedAt: 1000, lastFrameAt: 2000}],
+      pending: [],
+      terminal: null
+    })
+
+    await store.restoreSuspendedSnapshot(() => true)
+    await flush()
+
+    const assistant = store.messages.find((message) => message.id === 'a-live')
+    expect(assistant).toBeDefined()
+    const reasoning = assistant?.parts.filter((part) => part.kind === 'reasoning') ?? []
+    expect(reasoning).toHaveLength(2)
+    // 快照段后面还有 live 段 ⇒ 它不是 mergedParts 实际末段，必须封口，不能与 live 双在流。
+    expect(reasoning[0]).toMatchObject({seg: 0, seq: '3', text: '快照想', streaming: false})
+    expect(reasoning[1]).toMatchObject({seq: '4', text: '已有续写', streaming: true})
+    expect(reasoning.filter((part) => part.streaming)).toHaveLength(1)
+
+    store.handleFrame({type: 'delta', runId: 'run-2', kind: 'reasoning', text: '接着', atMs: 3500, seq: '5'} as never)
+    await flush()
+    const after = assistant?.parts.filter((part) => part.kind === 'reasoning') ?? []
+    expect(after).toHaveLength(2)
+    expect(after[0]).toMatchObject({seq: '3', text: '快照想', streaming: false})
+    expect(after[1]).toMatchObject({seq: '4', text: '已有续写接着', streaming: true})
+    expect(after.filter((part) => part.streaming)).toHaveLength(1)
   })
 })
