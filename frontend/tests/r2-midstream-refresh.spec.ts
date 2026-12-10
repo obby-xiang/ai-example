@@ -135,17 +135,6 @@ async function freshStore() {
   return store
 }
 
-/** 第 2 轮在途：重放两帧（start + delta），连接保持挂着（不触发轮次复位）。 */
-function replaySecondRound(text: string): void {
-  api.reattachRun.mockImplementation(
-    (runId: string, handlers: { onFrame: (incoming: unknown) => void }) => {
-      handlers.onFrame({ type: 'start', runId, sessionId: SESSION, seq: '1' })
-      handlers.onFrame({ type: 'delta', runId, text, seq: '2' })
-      return new Promise(() => {})
-    }
-  )
-}
-
 /** 后端历史：老会话两轮，第 2 轮只落了用户消息（开轮即写 ChatMemory，实证口径）。 */
 function twoRoundsHistory() {
   return {
@@ -237,16 +226,28 @@ describe('R2 修 1：启动期不得用空态覆盖持久化镜像', () => {
         messages: [
           textMessage('u-2', 'user', '第二问'),
           textMessage('a-2', 'assistant', '第二答写到一半', {
+            runId: 'run-2',
             streaming: true,
             done: false,
-            parts: [{ kind: 'text', seg: 0, text: '第二答写到一半', streaming: true }]
+            parts: [{ kind: 'text', seg: 0, seq: '2', text: '第二答写到一半', streaming: true }]
           })
         ]
       })
     )
     api.history.mockResolvedValue(twoRoundsHistory())
     api.runsCurrent.mockResolvedValue(snapshotOf())
-    replaySecondRound('第二答')
+    // 现行协议：在途轮正文由权威快照恢复（coveredSeq 之后才走 live），不再靠 0 锚点重放。
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-2',
+      sessionId: SESSION,
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '3',
+      status: 'RUNNING',
+      parts: [{kind: 'text', text: '第二答', seq: '3'}],
+      pending: [],
+      terminal: null
+    })
 
     store.startMirror()
     store.tabOwnership = 'owner'
@@ -367,7 +368,18 @@ describe('R2 修 2：在途轮的宿主只认本轮，绝不回落上一轮', ()
     // 报实现场：启动期空写把镜像清成空 / 读不到镜像
     api.history.mockResolvedValue(twoRoundsHistory())
     api.runsCurrent.mockResolvedValue(snapshotOf())
-    replaySecondRound('第二答')
+    // 现行协议：第 2 轮正文由权威快照恢复；history 只做展示，不再被当作恢复权威。
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-2',
+      sessionId: SESSION,
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '3',
+      status: 'RUNNING',
+      parts: [{kind: 'text', text: '第二答', seq: '3'}],
+      pending: [],
+      terminal: null
+    })
 
     await store.loadHistory()
     await flush()
@@ -404,7 +416,18 @@ describe('R2 修 2：在途轮的宿主只认本轮，绝不回落上一轮', ()
     )
     api.history.mockResolvedValue(twoRoundsHistory())
     api.runsCurrent.mockResolvedValue(snapshotOf())
-    replaySecondRound('第二答')
+    // 现行协议：新宿主与正文都来自权威快照；镜像末条只有 user 时不再靠重放补本轮回答。
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-2',
+      sessionId: SESSION,
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '3',
+      status: 'RUNNING',
+      parts: [{kind: 'text', text: '第二答', seq: '3'}],
+      pending: [],
+      terminal: null
+    })
 
     await store.loadHistory()
     await flush()
@@ -434,16 +457,28 @@ describe('R2 修 2：在途轮的宿主只认本轮，绝不回落上一轮', ()
         messages: [
           textMessage('u-2', 'user', '第二问'),
           textMessage('a-2', 'assistant', '写到一半', {
+            runId: 'run-2',
             streaming: true,
             done: false,
-            parts: [{ kind: 'text', seg: 0, text: '写到一半', streaming: true }]
+            parts: [{ kind: 'text', seg: 0, seq: '2', text: '写到一半', streaming: true }]
           })
         ]
       })
     )
     api.history.mockResolvedValue({ sessionId: SESSION, count: 0, messages: [] })
     api.runsCurrent.mockResolvedValue(snapshotOf())
-    replaySecondRound('第二答')
+    // 现行协议：history 为空时，本轮的完整正文仍由权威快照恢复并复用镜像宿主（不新起气泡）。
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-2',
+      sessionId: SESSION,
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '3',
+      status: 'RUNNING',
+      parts: [{kind: 'text', text: '第二答', seq: '3'}],
+      pending: [],
+      terminal: null
+    })
 
     await store.loadHistory()
     await flush()
@@ -495,6 +530,19 @@ describe('C-185 #12：思考中刷新后续写同一张思考卡', () => {
     )
     api.history.mockResolvedValue(twoRoundsHistory())
     api.runsCurrent.mockResolvedValue(snapshotOf())
+    // 现行协议：快照覆盖到 2（思考段尚未物化），seq 3 的思考段作为 post-coveredSeq live 保留
+    // （计时锚不被快照重写）；seq 8 的 live delta 续写同一段。
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-2',
+      sessionId: SESSION,
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '2',
+      status: 'RUNNING',
+      parts: [],
+      pending: [],
+      terminal: null
+    })
     api.reattachRun.mockImplementation(
       (runId: string, handlers: { onFrame: (incoming: unknown) => void }) => {
         handlers.onFrame({type: 'start', runId, sessionId: SESSION, seq: '7', atMs: 2500})
@@ -560,6 +608,19 @@ describe('C-185 #12：思考中刷新后续写同一张思考卡', () => {
     )
     api.history.mockResolvedValue(twoRoundsHistory())
     api.runsCurrent.mockResolvedValue(snapshotOf())
+    // 现行协议：快照覆盖到 2（思考段未物化），seq 3 已封口思考段作为 post-coveredSeq live 保留；
+    // seq 8 的 live delta 不重开已封口段，另起新段。
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-2',
+      sessionId: SESSION,
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '2',
+      status: 'RUNNING',
+      parts: [],
+      pending: [],
+      terminal: null
+    })
     api.reattachRun.mockImplementation(
       (runId: string, handlers: { onFrame: (incoming: unknown) => void }) => {
         handlers.onFrame({type: 'start', runId, sessionId: SESSION, seq: '7', atMs: 2500})
@@ -615,6 +676,7 @@ describe('C-185 #12：思考中刷新后续写同一张思考卡', () => {
               {
                 kind: 'tool',
                 seg: 1,
+                seq: '5',
                 toolCallId: 'tc-c185',
                 name: 'start_export',
                 kind2: 'CONFIRM',
@@ -634,6 +696,27 @@ describe('C-185 #12：思考中刷新后续写同一张思考卡', () => {
     )
     api.history.mockResolvedValue(twoRoundsHistory())
     api.runsCurrent.mockResolvedValue(snapshotOf())
+    // 现行协议：快照给出「思考段 + 工具段」；末尾是工具段时 live 思考另起新段（不跨业务边界）。
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-2',
+      sessionId: SESSION,
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '5',
+      status: 'SUSPENDED',
+      parts: [
+        {kind: 'reasoning', text: '刷新前思考', seq: '3', startedAt: 1000, lastFrameAt: 2000},
+        {
+          kind: 'tool', toolCallId: 'tc-c185', seq: '5',
+          tool: {name: 'start_export', kind: 'CONFIRM', args: '{}', status: 'PENDING', executed: false, result: null}
+        }
+      ],
+      pending: [{
+        batchIndex: 0, toolCallId: 'tc-c185', name: 'start_export', kind: 'CONFIRM',
+        args: '{}', status: 'PENDING', req: true, executed: false, claimedAtMs: '0', claimedEpoch: '0'
+      }],
+      terminal: null
+    })
     api.reattachRun.mockImplementation(
       (runId: string, handlers: { onFrame: (incoming: unknown) => void }) => {
         handlers.onFrame({type: 'start', runId, sessionId: SESSION, seq: '7', atMs: 2500})
@@ -690,6 +773,18 @@ describe('C-185 #12：思考中刷新后续写同一张思考卡', () => {
     )
     api.history.mockResolvedValue(twoRoundsHistory())
     api.runsCurrent.mockResolvedValue(snapshotOf())
+    // 现行协议：正文段来自权威快照；coveredSeq 之后的 live delta 续写同一段（不新起第二段）。
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-2',
+      sessionId: SESSION,
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '5',
+      status: 'RUNNING',
+      parts: [{kind: 'text', text: '刷新前正文', seq: '3'}],
+      pending: [],
+      terminal: null
+    })
     api.reattachRun.mockImplementation(
       (runId: string, handlers: { onFrame: (incoming: unknown) => void }) => {
         handlers.onFrame({type: 'start', runId, sessionId: SESSION, seq: '7', atMs: 2500})
@@ -704,7 +799,9 @@ describe('C-185 #12：思考中刷新后续写同一张思考卡', () => {
     const assistant = [...store.messages].reverse().find((message) => message.role === 'assistant')
     const textParts = assistant?.parts.filter((part) => part.kind === 'text') ?? []
     expect(textParts).toHaveLength(1)
-    expect(textParts[0]).toMatchObject({seg: 0, seq: '3', text: '刷新前正文继续写', streaming: true})
+    // 只断言用户可见与顺序语义；`seg` 的映射口径（现行快照以 Number(seq) 作 seg）由快照映射批
+    // 以局部序号重新钉定，本批不固化任何猜测值。
+    expect(textParts[0]).toMatchObject({seq: '3', text: '刷新前正文继续写', streaming: true})
   }, 20_000)
 
   it('非在途消息保持现状：streaming=false 或 done=true 都不重开末尾段', () => {
@@ -858,7 +955,7 @@ describe('C-185 #12：思考中刷新后续写同一张思考卡', () => {
  * <p>边界：`restoreInFlightRound` 不改（无快照补卡，宿主末尾仍是文本段时走既有续写口径），
  * 持久物化抬高只在 `resumeSnapshotStream` 生效；降级 / 截断 / 恢复缺口任一为真时保持原锚点。
  */
-describe('C193-2：重放锚点 = 已应用 ∪ 持久历史完整物化', () => {
+describe('C193-2：重放锚点 = 调用方 coveredSeq（不与持久物化取大）', () => {
   /** 历史条目 [1] 的形态：完整 536 字符思考段 + seq=68 的持久工具段（同 `entryId`）。 */
   const PERSISTED_REASONING = '持久思考'.repeat(134)
   const REPLAY_TAIL = '重放尾巴'.repeat(67).slice(0, 265)
@@ -922,7 +1019,7 @@ describe('C193-2：重放锚点 = 已应用 ∪ 持久历史完整物化', () =>
     return {store, lastSeq: options?.lastSeq}
   }
 
-  it('重放锚点抬到持久工具段 seq：delta 67 不在 seq>lastSeq 里，思考卡唯一 536 字符', async () => {
+  it('重放锚点保持调用方 coveredSeq（不抬到持久物化 seq）：尾部只重放一次、不重复', async () => {
     const host = persistedHost()
     replayOnlyNewer([
       {type: 'delta', kind: 'reasoning', text: REPLAY_TAIL, seq: '67', atMs: 3000}
@@ -930,34 +1027,31 @@ describe('C193-2：重放锚点 = 已应用 ∪ 持久历史完整物化', () =>
 
     const {store, lastSeq} = await resumeWith(host)
 
-    expect(lastSeq).toBe('68')
-    // 连接建立不预写 runSeq：锚点只体现在本次请求参数上，等真实正数帧才记入本端台账。
-    expect(store.runSeq['run-2']).toBeUndefined()
+    // 现行契约：锚点只由调用方传入的 coveredSeq 决定，绝不与持久物化/已应用序号取大。
+    expect(lastSeq).toBe('66')
+    // 连接建立不预写 runSeq：只有真实正数帧落账才推进本端台账（本次应用了 seq 67）。
+    expect(store.runSeq['run-2']).toBe('67')
     const reasoningParts = host.parts.filter((part) => part.kind === 'reasoning')
-    expect(reasoningParts).toHaveLength(1)
-    expect(reasoningParts[0].text).toHaveLength(536)
+    // 旧思考段不被重复追加（仍是 536 字符）；seq 67 的尾部恰好出现一次（不丢、不重复）。
     expect(reasoningParts[0]).toMatchObject({kind: 'reasoning', seq: '3', text: PERSISTED_REASONING})
-    expect(host.parts.map((part) => part.kind)).toEqual(['reasoning', 'tool'])
-  }, 20_000)
-
-  it('0 锚点遇当前轮持久物化工具段：仍抬到 seq 68，段前正文与工具不重复', async () => {
-    const host = persistedHost()
-    replayOnlyNewer([
-      {type: 'delta', kind: 'reasoning', text: REPLAY_TAIL, seq: '67', atMs: 3000}
-    ])
-
-    const {store, lastSeq} = await resumeWith(host, '0')
-
-    expect(lastSeq).toBe('68')
-    expect(store.runSeq['run-2']).toBeUndefined()
-    const reasoningParts = host.parts.filter((part) => part.kind === 'reasoning')
-    expect(reasoningParts).toHaveLength(1)
     expect(reasoningParts[0].text).toHaveLength(536)
-    expect(reasoningParts[0].text).toBe(PERSISTED_REASONING)
+    expect(reasoningParts.filter((part) => part.text === REPLAY_TAIL)).toHaveLength(1)
+    // 工具段恰好一条、身份不被重放改写（本场景的既有保护，不因删除旧 0 锚点用例而减弱）。
     const toolParts = host.parts.filter((part) => part.kind === 'tool')
     expect(toolParts).toHaveLength(1)
-    expect(toolParts[0]).toMatchObject({toolCallId: 'call_1', seq: '68', entryId: 'run-2:assistant:call_1'})
+    expect(toolParts[0]).toMatchObject({
+      toolCallId: 'call_1',
+      seq: '68',
+      entryId: 'run-2:assistant:call_1'
+    })
+    // 尾部续写按接收序追加在工具段之后（不做乱序插入）。这是现行可观察结果，
+    // 但不是唯一理想 UI 形态；如需把 67 插回工具前，应另立排序/合并设计，不得恢复锚点抬升。
+    expect(host.parts.map((part) => part.kind)).toEqual(['reasoning', 'tool', 'reasoning'])
   }, 20_000)
+
+  // 已删除：旧「0 锚点遇持久物化工具段 ⇒ 抬到 68」用例。它断言的正是现行契约禁止的
+  // max(0 锚点, 物化 seq) 抬升（数据会跳过未被快照覆盖的帧），且无新的业务断言价值；
+  // “锚点保持调用方 coveredSeq”由上方正例与下方持久物化守卫用例覆盖。
 
   it('持久物化守卫：无 entryId / 降级 / 截断 / 缺口任一为真时保持原 lastSeq', async () => {
     const variants: Array<{name: string; message?: Partial<ChatMessage>; tool?: Partial<ToolPart>}> = [
@@ -974,7 +1068,7 @@ describe('C193-2：重放锚点 = 已应用 ∪ 持久历史完整物化', () =>
     }
   }, 30_000)
 
-  it('合法 message_start seq 90 仍开第二段思考（锚点只挡已物化的重放尾巴）', async () => {
+  it('合法 message_start seq 90 仍开第二段思考（锚点保持 coveredSeq）', async () => {
     const host = persistedHost()
     replayOnlyNewer([
       {type: 'message_start', kind: 'reasoning', seq: '90', atMs: 4000},
@@ -983,7 +1077,8 @@ describe('C193-2：重放锚点 = 已应用 ∪ 持久历史完整物化', () =>
 
     const {lastSeq} = await resumeWith(host)
 
-    expect(lastSeq).toBe('68')
+    // 锚点保持调用方 coveredSeq；message_start 是显式新段边界，仍然开第二段思考。
+    expect(lastSeq).toBe('66')
     const reasoningParts = host.parts.filter((part) => part.kind === 'reasoning')
     expect(reasoningParts).toHaveLength(2)
     expect(reasoningParts[0]).toMatchObject({seq: '3', text: PERSISTED_REASONING})
