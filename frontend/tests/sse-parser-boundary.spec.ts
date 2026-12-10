@@ -446,20 +446,28 @@ describe('集成位（streamChat + fetch mock ReadableStream）', () => {
     expect(info.terminal).toBe(true)
   })
 
-  it('I-02 乱序/重复帧在 store 的落点：按到达序应用、重复 seq 幂等、runSeq 取最大', async () => {
+  it('I-02 低号迟到帧按有序增量闸门丢弃、重复 seq 幂等、后续增量照常应用、runSeq 取最大', async () => {
     const store = await freshStore()
     store.sessionId = 's-order'
     store.messages = [textMessage('a-order', 'assistant', '', { streaming: true, done: false })]
 
     store.handleFrame(frame({ type: 'delta', runId: 'run-o', seq: '5', text: 'A' }))
-    store.handleFrame(frame({ type: 'delta', runId: 'run-o', seq: '3', text: 'B' }))
+    store.handleFrame(frame({ type: 'delta', runId: 'run-o', seq: '3', text: 'B3' }))
     store.handleFrame(frame({ type: 'delta', runId: 'run-o', seq: '5', text: 'A' }))
 
-    // 乱序帧照常落地（解析层不做重排），重复 seq 只应用一次
-    expect(store.messages[0]?.content).toBe('AB')
-    expect(store.messages[0]?.appliedSeqs).toEqual(['5', '3'])
-    // 重挂锚点取最大序号：回退帧不得把已确认的位点拉低
+    // 解析层按到达序投递，store 只应用严格大于已应用锚点的 seq：
+    // 低号 3 被丢弃、重复 5 幂等；乱序覆盖或删除去重都会在这里失败。
+    expect(store.messages[0]?.content).toBe('A')
+    expect(store.messages[0]?.content).not.toContain('B3')
+    expect(store.messages[0]?.appliedSeqs).toEqual(['5'])
+    // 低号 3 与重复 5 均不得推进重挂锚点。
     expect(store.runSeq['run-o']).toBe('5')
+
+    // 合法后续增量未被单调闸门误伤（允许跳号，不要求 +1）。
+    store.handleFrame(frame({ type: 'delta', runId: 'run-o', seq: '6', text: 'B6' }))
+    expect(store.messages[0]?.content).toBe('AB6')
+    expect(store.messages[0]?.appliedSeqs).toEqual(['5', '6'])
+    expect(store.runSeq['run-o']).toBe('6')
   })
 
   it('I-03 两个 runId 的序号账本相互独立（同一宿主上交错投递不串号）', async () => {
