@@ -40,6 +40,8 @@ import java.util.concurrent.ScheduledExecutorService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
@@ -148,8 +150,8 @@ class LanguageDirectiveWiringTest {
 		String systemText = runTurnAndCaptureSystemText(RUN_ZH, Locale.SIMPLIFIED_CHINESE);
 
 		assertThat(systemText).contains(DIRECTIVE_HEADING);
-		assertThat(systemText).as("默认中文：请求 locale 为中文时目标语言是中文").contains("默认用中文回答");
-		assertThat(systemText).doesNotContain("默认用英文回答");
+		assertThat(systemText).as("默认中文：请求 locale 为中文时语言段给 zh-CN").contains("当前 UI locale：zh-CN");
+		assertThat(systemText).doesNotContain("当前 UI locale：en-US");
 	}
 
 	@Test
@@ -157,18 +159,20 @@ class LanguageDirectiveWiringTest {
 		String systemText = runTurnAndCaptureSystemText(RUN_EN, Locale.US);
 
 		assertThat(systemText).contains(DIRECTIVE_HEADING);
-		assertThat(systemText).as("A3-Y7：界面英文 ⇒ 本轮语言段的目标语言是英文").contains("默认用英文回答");
+		assertThat(systemText).as("A3-Y7：界面英文 ⇒ 本轮语言段给 en-US").contains("当前 UI locale：en-US");
 		assertThat(systemText).as("语言段要点名来源，便于排障时对账 Accept-Language").contains("en-US");
 	}
 
 	@Test
 	void directiveProtectsInternalIdentifiersInBothLanguages() {
 		assertThat(runTurnAndCaptureSystemText(RUN_ZH, Locale.SIMPLIFIED_CHINESE))
-			.contains("工具名、参数名、错误码")
-			.contains("不得翻译");
+			.contains("工具名")
+			.contains("错误码")
+			.contains("不翻译或改写");
 		assertThat(runTurnAndCaptureSystemText(RUN_EN, Locale.US))
-			.contains("工具名、参数名、错误码")
-			.contains("不得翻译");
+			.contains("工具名")
+			.contains("错误码")
+			.contains("不翻译或改写");
 	}
 
 	@Test
@@ -181,7 +185,7 @@ class LanguageDirectiveWiringTest {
 		assertThat(systemText)
 			.as("回填/续跑读的是快照里的系统消息：语言段必须已经在里面，否则换线程后续跑会回落中文")
 			.contains(DIRECTIVE_HEADING)
-			.contains("默认用英文回答");
+			.contains("当前 UI locale：en-US");
 	}
 
 	@Test
@@ -197,7 +201,7 @@ class LanguageDirectiveWiringTest {
 		assertThat(snapshotHistory.get(0)).isInstanceOf(SystemMessage.class);
 		assertThat(((SystemMessage) snapshotHistory.get(0)).getText())
 			.as("记忆回放轮仍用本轮声明的语言")
-			.contains("默认用中文回答");
+			.contains("当前 UI locale：zh-CN");
 	}
 
 	/**
@@ -208,8 +212,8 @@ class LanguageDirectiveWiringTest {
 		String first = runTurnAndCaptureSystemText(RUN_EN, Locale.US);
 		String second = runTurnAndCaptureSystemText(RUN_EN + "-2", Locale.US);
 
-		assertThat(first).contains("默认用英文回答");
-		assertThat(second).contains("默认用英文回答").doesNotContain("默认用中文回答");
+		assertThat(first).contains("当前 UI locale：en-US");
+		assertThat(second).contains("当前 UI locale：en-US").doesNotContain("当前 UI locale：zh-CN");
 	}
 
 	// ── 装配与取证 ──────────────────────────────────────────────────────────
@@ -239,12 +243,13 @@ class LanguageDirectiveWiringTest {
 		return systemText.getValue();
 	}
 
-	/** 取本轮 {@code store.create(..)} 收到的完整历史（与 {@code RunSnapshot#messageJson} 同一份）。 */
+	/** 取本轮 {@code store.createWithReasoningPolicy(..)} 收到的完整历史（与 {@code RunSnapshot#messageJson} 同一份）。 */
 	private List<Message> capturedSnapshotHistory(String runId) {
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<Message>> history = ArgumentCaptor.forClass(List.class);
-		verify(this.store).create(eq(runId), eq(SESSION_ID), any(AiContext.class), history.capture(),
-				any(MessageJsonCodec.class), any(), any(), any());
+		verify(this.store).createWithReasoningPolicy(eq(runId), eq(SESSION_ID), any(AiContext.class),
+				history.capture(), any(MessageJsonCodec.class), any(), any(), any(), any(), any(), any(),
+				anyLong(), any(), anyBoolean());
 		return history.getValue();
 	}
 
