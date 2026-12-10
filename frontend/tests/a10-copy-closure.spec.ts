@@ -232,16 +232,16 @@ describe('R-03 TaskWizard 默认按钮与任务状态标签走 locale', () => {
 })
 
 describe('R-06 HTTP 兜底走 api.error.*，技术细节只进 console', () => {
-  it('网络不可达：英文短句不含 VITE_API_BASE / HTTP 码', () => {
+  it('网络不可达：英文统一长句不含 VITE_API_BASE / HTTP 码', () => {
     applyLocale('en-US')
     const error = normalizeError(new AxiosError('Network Error', 'ERR_NETWORK'))
-    expect(error.message).toBe('Cannot reach the backend. Check your network and try again.')
+    expect(error.message).toBe('The action did not complete. The current page is preserved; check the network and retry, or contact an administrator if this happens again.')
     expect(error.message).not.toContain('VITE_API_BASE')
     expect(error.code).toBe('NETWORK_ERROR')
     expect(console.warn).toHaveBeenCalled()
   })
 
-  it('5xx：用户只看到可行动短句，HTTP 状态只进 console', () => {
+  it('5xx：用户只看到本地化可行动长句，HTTP 状态只进 console', () => {
     applyLocale('en-US')
     const response = {
       status: 502,
@@ -253,7 +253,7 @@ describe('R-06 HTTP 兜底走 api.error.*，技术细节只进 console', () => {
     const error = normalizeError(
       new AxiosError('Request failed with status code 502', 'ERR_BAD_RESPONSE', { url: '/api/x' } as never, undefined, response as never)
     )
-    expect(error.message).toBe('The backend service is temporarily unavailable. Try again later.')
+    expect(error.message).toBe('The action did not complete. The current page is preserved; the service is temporarily unavailable, so refresh later to check the state before deciding whether to retry.')
     expect(error.message).not.toContain('502')
     const logged = JSON.stringify((console.warn as unknown as { mock: { calls: unknown[][] } }).mock.calls)
     expect(logged).toContain('502')
@@ -261,7 +261,7 @@ describe('R-06 HTTP 兜底走 api.error.*，技术细节只进 console', () => {
 
   it('非 Error 兜底也不吐硬编码中文', () => {
     applyLocale('en-US')
-    expect(normalizeError('weird').message).toBe('Something went wrong. Try again later.')
+    expect(normalizeError('weird').message).toBe('The action did not complete and its result is unconfirmed. The current page is preserved; refresh to check the state before deciding whether to retry, or contact an administrator if this happens again.')
   })
 
   it('P14 对象判形：bodyAs / 信封与裸对象 / readBodyField 边界保持原语义', async () => {

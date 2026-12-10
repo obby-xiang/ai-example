@@ -502,11 +502,12 @@ describe('RC-3：前端工具参数错误文案人话化（任何路径不内嵌
     expect(text).not.toContain('\"')
   }
 
-  it('工作区动作 set_condition 缺参 ⇒ 「缺少 defCode 或 conditions」', async () => {
+  it('已退场的 set_condition ⇒ 明确「没有浏览器侧执行器」，不恢复旧动作', async () => {
     useWorkspaceStore().enterPage({ pageId: 'export', page: 'export', taskType: 'EXPORT', step: 'EXPORT', taskId: 7 })
     const execution = await executeFrontendTool({ name: 'set_condition', args: {} })
     expect(execution.outcome).toBe('failed')
-    expectHumanText(execution.result, '设置查询条件的参数不完整：缺少 defCode 或 conditions（查询条件对象；清空条件请显式传空对象）')
+    expect(execution.availability).toBe('unavailable')
+    expectHumanText(execution.result, '未知前端工具 set_condition：该工具没有浏览器侧执行器，请改用后端工具完成。')
   })
 
   it('工作区动作 navigate_to 缺参 ⇒ 指名 page（不再回显参数对象）', async () => {
@@ -514,7 +515,7 @@ describe('RC-3：前端工具参数错误文案人话化（任何路径不内嵌
     const execution = await executeFrontendTool({ name: 'navigate_to', args: {} })
     expectHumanText(
       execution.result,
-      '页面导航的参数不完整：缺少 page（页面标识：tasks / export / definitions / data）'
+      '页面导航的参数不完整：缺少 page（页面标识：tasks / export / import / definitions / data / settings_ai）'
     )
   })
 
