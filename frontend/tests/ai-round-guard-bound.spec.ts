@@ -80,7 +80,7 @@ beforeEach(() => {
   api.getContext.mockResolvedValue({ source: 'none' })
 })
 
-describe('B2-02 confirm：提交失败不得把已取消的卡改回待决', () => {
+describe('B2-02 confirm：提交失败不得把已提交的卡改回待决', () => {
   function armGate(store: ReturnType<typeof useAiStore>): ChatMessage {
     const assistant = store.appendAssistantMessage()
     store.handleFrame({
@@ -112,13 +112,18 @@ describe('B2-02 confirm：提交失败不得把已取消的卡改回待决', () 
     const pending = store.confirm(true, undefined, 'c1')
     await vi.waitFor(() => expect(api.confirm).toHaveBeenCalled())
     await store.stop()
-    expect(toolPartOf(assistant, 'c1')?.status).toBe('cancelled')
+    // 已提交确认 POST 的段在停止后保持 running：不是 cancelled，也不是 pending。
+    expect(toolPartOf(assistant, 'c1')?.status).toBe('running')
+    expect(toolPartOf(assistant, 'c1')?.status).not.toBe('pending')
+    expect(toolPartOf(assistant, 'c1')?.requiresAction).toBe(false)
 
     gate.release()
     await pending
 
     const part = toolPartOf(assistant, 'c1')
-    expect(part?.status).toBe('cancelled')
+    // 失败回退不得复活挂起卡：仍为 running，且不再要求用户动作。
+    expect(part?.status).toBe('running')
+    expect(part?.status).not.toBe('pending')
     expect(part?.requiresAction).toBe(false)
   })
 
