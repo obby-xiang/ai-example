@@ -2755,7 +2755,7 @@ public class ResumeService {
             // 取消收尾由独立执行体（触发池/定时重试线程）接管：身份只从本轮记录恢复。
             identityScope = RunIdentityScope.open(admission.snapshot().getTenantId(), admission.snapshot().getUserId());
             this.chatService.cancelParked(runId);
-            Boolean after = this.chatService.cancelTerminalArchived(runId);
+            Boolean after = this.chatService.cancelDoneArchived(runId);
             if (Boolean.TRUE.equals(after)) {
                 return CancelFinalize.FINALIZED;
             }

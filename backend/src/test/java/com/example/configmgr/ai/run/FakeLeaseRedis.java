@@ -1595,7 +1595,7 @@ public final class FakeLeaseRedis {
 		return 1L;
 	}
 
-	/** {@code -- TERMINAL_COMMIT_OUTBOX}：fence → 首个终态 → 取消优先，然后一次写五键。 */
+	/** {@code -- TERMINAL_COMMIT_OUTBOX}：fence → 首个终态 → 取消优先，然后一次写五键；repairMode 只补 UI/outbox。 */
 	private Long terminalCommitOutbox(List<?> keys, List<Object> args) {
 		String runKey = str(keys.get(0));
 		String stateKey = str(keys.get(1));
@@ -1610,6 +1610,7 @@ public final class FakeLeaseRedis {
 		String uiVersion = str(args.get(4));
 		String payload = str(args.get(5));
 		long epoch = Long.parseLong(str(args.get(6)));
+		String repairMode = args.size() > 7 ? str(args.get(7)) : "0";
 		String fence = this.strings.get(fenceKey);
 		if (fence != null && epoch > 0L && Long.parseLong(fence) > epoch) {
 			return -1L;
@@ -1627,6 +1628,9 @@ public final class FakeLeaseRedis {
 					current = null;
 				}
 			}
+		}
+		if ("1".equals(repairMode)) {
+			return terminalRepairOutbox(keys, state, ttl, uiSnapshot, uiVersion, payload, epoch, current, outboxKey);
 		}
 		if (RunSnapshot.DONE.equals(current) || RunSnapshot.FAILED.equals(current)
 				|| RunSnapshot.CANCELLED.equals(current)) {
@@ -1656,7 +1660,55 @@ public final class FakeLeaseRedis {
 		return 1L;
 	}
 
-	/** {@code -- TERMINAL_OUTBOX_MARK_WRITTEN}：存在且未推进才写，重复幂等。 */
+	/**
+	 * {@code repairMode=1}：仅 {@code current=requested=CANCELLED}；不写 run/runstate/fence，
+	 * 只写 UI 投影与 outbox。同身份同终态 outbox ⇒ 2（零写），异 outbox ⇒ 4（零写）。
+	 */
+	private Long terminalRepairOutbox(List<?> keys, String state, Duration ttl, String uiSnapshot,
+			String uiVersion, String payload, long epoch, String current, String outboxKey) {
+		if (!RunSnapshot.CANCELLED.equals(state) || !RunSnapshot.CANCELLED.equals(current)) {
+			return 0L;
+		}
+		Map<String, String> existingTable = this.hashTables.get(outboxKey);
+		String existing = existingTable == null ? null : existingTable.get("payload");
+		if (existing != null) {
+			return sameCancelledOutbox(existing, payload) ? 2L : 4L;
+		}
+		String uiVersionKey = str(keys.get(3));
+		long previousVersion = Long.parseLong(this.strings.getOrDefault(uiVersionKey, "0"));
+		if (Long.parseLong(uiVersion) >= previousVersion) {
+			String uiKey = str(keys.get(2));
+			this.strings.put(uiKey, uiSnapshot);
+			touchTtl(uiKey, ttl);
+			this.strings.put(uiVersionKey, uiVersion);
+			touchTtl(uiVersionKey, ttl);
+		}
+		Map<String, String> table = table(outboxKey);
+		table.clear();
+		table.put("payload", payload);
+		table.put("state", "PENDING");
+		table.put("runEpoch", String.valueOf(epoch));
+		touchTtl(outboxKey, ttl);
+		return 1L;
+	}
+
+	private static boolean sameCancelledOutbox(String existing, String incoming) {
+		try {
+			JsonNode old = MAPPER.readTree(existing);
+			JsonNode now = MAPPER.readTree(incoming);
+			return old != null && now != null
+					&& "CANCELLED".equals(old.path("status").asText())
+					&& "CANCELLED".equals(now.path("status").asText())
+					&& old.path("runId").asText().equals(now.path("runId").asText())
+					&& old.path("sessionId").asText().equals(now.path("sessionId").asText())
+					&& old.path("tenantId").asText().equals(now.path("tenantId").asText())
+					&& old.path("userId").asText().equals(now.path("userId").asText())
+					&& old.path("runEpoch").asText().equals(now.path("runEpoch").asText());
+		}
+		catch (Exception ex) {
+			return false;
+		}
+	}
 	private Long terminalOutboxMarkWritten(String key, Duration ttl) {
 		Map<String, String> table = this.hashTables.get(key);
 		if (table == null) {

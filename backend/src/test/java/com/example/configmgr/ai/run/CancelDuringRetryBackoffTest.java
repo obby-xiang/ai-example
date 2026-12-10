@@ -6,6 +6,8 @@ import com.example.configmgr.ai.config.ProviderRuntime;
 import com.example.configmgr.ai.conformance.FrameContract;
 import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
+import com.example.configmgr.ai.history.ConversationTranscriptStore;
+import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tool.AiContext;
@@ -43,13 +45,18 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
 /**
@@ -277,7 +284,8 @@ class CancelDuringRetryBackoffTest {
 		assertThat(archived.get(0)).containsEntry("cancelled", false);
 		assertThat(doneFrames(wire)).as("实时通道同样只能有一条 done").hasSize(1);
 		assertThat(((CopyStore) this.store).doneCommits()).as("DONE ⇒ 终态提交恰一次").isEqualTo(1);
-		assertThat(((CopyStore) this.store).cancelledCommits()).as("DONE ⇒ 取消侧终态保护，不再提交 CANCELLED").isZero();
+		assertThat(((CopyStore) this.store).normalCancelledCommits()).as("DONE ⇒ 取消侧终态保护，不再提交 CANCELLED").isZero();
+		assertThat(((CopyStore) this.store).cancelledRepairClaims()).as("DONE ⇒ 不得进入 repair").isZero();
 	}
 
 	/**
@@ -316,7 +324,8 @@ class CancelDuringRetryBackoffTest {
 		assertThat(doneFrames(wire)).as("补齐的终帧仍是取消态").allSatisfy(
 				frame -> assertThat(frame).containsEntry("cancelled", true));
 		assertThat(((CopyStore) this.store).doneCommits()).as("取消先落定 ⇒ DONE 一次都不提交").isZero();
-		assertThat(((CopyStore) this.store).cancelledCommits()).as("取消收尾提交 CANCELLED 恰一次").isEqualTo(1);
+		assertThat(((CopyStore) this.store).normalCancelledCommits()).as("取消收尾提交 CANCELLED 恰一次").isEqualTo(1);
+		assertThat(((CopyStore) this.store).cancelledRepairClaims()).as("普通首取消不进入 repair").isZero();
 	}
 
 	/**
@@ -347,7 +356,8 @@ class CancelDuringRetryBackoffTest {
 		assertThat(doneFrames(wire)).as("不得再发 done{cancelled:false}").hasSize(1)
 			.allSatisfy(frame -> assertThat(frame).containsEntry("cancelled", true));
 		assertThat(((CopyStore) this.store).doneCommits()).as("DONE 被状态 CAS 拒写：这一笔不得提交").isZero();
-		assertThat(((CopyStore) this.store).cancelledCommits()).as("复读发现取消 ⇒ 取消收尾提交 CANCELLED").isEqualTo(1);
+		assertThat(((CopyStore) this.store).normalCancelledCommits()).as("复读发现取消 ⇒ 不得再走普通 CANCELLED 提交").isZero();
+		assertThat(((CopyStore) this.store).cancelledRepairClaims()).as("复读发现取消 ⇒ 取消修复 claim 恰一次").isEqualTo(1);
 	}
 
 	/**
@@ -453,11 +463,29 @@ class CancelDuringRetryBackoffTest {
 		// 快照 messageJson 是 JSON 字符串列表（不是 Message 对象）：直接按正文字面量断言
 		List<String> snapshotJson = after.getMessageJson();
 		assertThat(snapshotJson).as("成功正文不得被合成进停止历史").noneMatch(json -> json.contains("完整回答"));
-		assertThat(snapshotJson).as("停止历史取权威半截正文").anyMatch(json -> json.contains("半截正文"));
+		// repair 不写 ai:run：取消历史的权威事实由 outbox→transcript 承接，直接断言其内容。
+		RunStore.TerminalOutboxState outbox = this.store.readTerminalOutbox(RUN_ID);
+		assertThat(outbox).as("repair 必须留下承接取消历史的 outbox").isNotNull();
+		assertThat(outboxText(outbox)).as("outbox 必须承接权威半截正文").contains("半截正文");
+		assertThat(outboxText(outbox)).as("outbox 不得承接成功 accumulator 正文").doesNotContain("完整回答");
+		// 重入 RESUMED 不得再计一次 repair claim。
+		RunStore.TerminalRepair resumed = ((CopyStore) this.store).commitCancelledTerminalRepair(
+				this.store.get(RUN_ID), "{\"runId\":\"" + RUN_ID + "\"}", outbox.payload().snapshotVersion(),
+				outbox.payload().toJson());
+		assertThat(resumed.result()).isEqualTo(RunStore.TerminalRepairResult.RESUMED);
+		assertThat(((CopyStore) this.store).cancelledRepairClaims()).as("RESUMED 不算新 claim").isEqualTo(1);
+		// outbox→transcript 链必须真正写入权威半截正文（relay 用受控 transcript 捕获 append）。
+		List<TranscriptEntry> appended = replayOutboxToTranscript(outbox.payload());
+		assertThat(appended.stream().map(CancelDuringRetryBackoffTest::entryText).toList())
+			.as("transcript 必须承接权威半截正文").anySatisfy(text -> assertThat(text).contains("半截正文"));
+		assertThat(appended.stream().map(CancelDuringRetryBackoffTest::entryText).toList())
+			.as("transcript 不得承接成功正文").noneMatch(text -> text.contains("完整回答"));
 		List<String> memoryTexts = memoryWrites.stream().flatMap(List::stream).map(Message::getText)
 			.filter(Objects::nonNull).toList();
 		assertThat(memoryTexts).as("chat memory 是整窗覆盖：不得把成功正文写进去")
 			.noneMatch(text -> text.contains("完整回答"));
+		assertThat(memoryTexts).as("停止记忆取权威半截正文，而不是成功 accumulator")
+			.anyMatch(text -> text.contains("半截正文"));
 		assertThat(doneFrames(frames.readFrom(RUN_ID, 0, 0))).as("取消终帧仍恰一条")
 			.hasSize(1)
 			.allSatisfy(frame -> assertThat(frame).containsEntry("cancelled", true));
@@ -493,7 +521,15 @@ class CancelDuringRetryBackoffTest {
 		RunSnapshot after = this.store.get(RUN_ID);
 		assertThat(after.getStatus()).isEqualTo(RunSnapshot.CANCELLED);
 		assertThat(after.getMessageJson()).noneMatch(json -> json.contains("迟到成功正文"));
-		assertThat(after.getMessageJson()).anyMatch(json -> json.contains("权威半截"));
+		// repair 不写 ai:run：权威取消历史由 outbox 承接；记忆断言仍保留。
+		RunStore.TerminalOutboxState outbox = this.store.readTerminalOutbox(RUN_ID);
+		assertThat(outbox).as("repair 必须留下承接取消历史的 outbox").isNotNull();
+		assertThat(outboxText(outbox)).as("outbox 必须承接权威半截正文").contains("权威半截");
+		assertThat(outboxText(outbox)).as("outbox 不得承接迟到成功正文").doesNotContain("迟到成功正文");
+		assertThat(((CopyStore) this.store).normalCancelledCommits())
+			.as("纯 repair 场景不得有普通取消终态提交").isZero();
+		assertThat(((CopyStore) this.store).cancelledRepairClaims())
+			.as("纯 repair 场景只允许一次修复 claim").isEqualTo(1);
 		assertThat(memoryWrites).as("记忆收敛必须实际发生，不能空断言").isNotEmpty();
 		List<String> memoryTexts = memoryWrites.stream().flatMap(List::stream).map(Message::getText)
 			.filter(Objects::nonNull).toList();
@@ -505,6 +541,43 @@ class CancelDuringRetryBackoffTest {
 	}
 
 	// ───────────────────────── 辅助 ─────────────────────────
+	/** outbox 条目正文：主 text + 各段 text（防止成功正文藏在 segments 里）。 */
+	private static String entryText(TranscriptEntry entry) {
+		StringBuilder text = new StringBuilder(entry.text() == null ? "" : entry.text());
+		if (entry.segments() != null) {
+			for (TranscriptEntry.SegmentView segment : entry.segments()) {
+				if (segment.text() != null) {
+					text.append('\n').append(segment.text());
+				}
+			}
+		}
+		return text.toString();
+	}
+
+	private static String outboxText(RunStore.TerminalOutboxState outbox) {
+		return String.join("\n", outbox.payload().entries().stream()
+			.map(CancelDuringRetryBackoffTest::entryText).toList());
+	}
+
+	/** 用受控 transcript 真跑一遍 outbox relay，返回实际 append 的条目。 */
+	private List<TranscriptEntry> replayOutboxToTranscript(TerminalOutbox outbox) {
+		ConversationTranscriptStore transcript = mock(ConversationTranscriptStore.class);
+		AtomicReference<List<TranscriptEntry>> appended = new AtomicReference<>(List.of());
+		when(transcript.readPage(anyString(), anyLong(), anyLong(), any(), anyInt())).thenAnswer(invocation ->
+			new ConversationTranscriptStore.ReadPage(appended.get(), appended.get().size(), 1L, null, false, false));
+		when(transcript.append(anyString(), anyLong(), anyLong(), anyList(), anyLong())).thenAnswer(invocation -> {
+			List<TranscriptEntry> entries = invocation.getArgument(3);
+			appended.set(List.copyOf(entries));
+			return true;
+		});
+		// B1 的替身不维护 session→current：按"他轮/已清理"口径放行 relay 的严格清理步骤。
+		RunStore relayStore = spy(this.store);
+		doReturn(true).when(relayStore).clearSessionCurrentStrict(anyString(), anyString());
+		TerminalOutboxRelay.Result relayed = new TerminalOutboxRelay(relayStore, transcript).relay(outbox, false);
+		assertThat(relayed.completed()).as("outbox→transcript relay 必须完成").isTrue();
+		return appended.get();
+	}
+
 	/** 真实交棒器（生产同款：{@link CancelledRunFinalizer#finalizeMonitor} 条带化、per-run 恒定）。 */
 	private CancelledRunFinalizer newFinalizer() {
 		@SuppressWarnings("unchecked")
@@ -554,7 +627,9 @@ class CancelDuringRetryBackoffTest {
 		/** DONE / CANCELLED 终态实际提交次数（终态归谁所有）。 */
 		private final AtomicInteger doneCommits = new AtomicInteger();
 
-		private final AtomicInteger cancelledCommits = new AtomicInteger();
+		private final AtomicInteger normalCancelledCommits = new AtomicInteger();
+
+		private final AtomicInteger cancelledRepairClaims = new AtomicInteger();
 
 		private CopyStore(ObjectMapper mapper) {
 			this.mapper = mapper;
@@ -605,10 +680,24 @@ class CancelDuringRetryBackoffTest {
 					armRereadFailure();
 				}
 				else if (RunSnapshot.CANCELLED.equals(snapshot.getStatus())) {
-					this.cancelledCommits.incrementAndGet();
+					this.normalCancelledCommits.incrementAndGet();
 				}
 			}
 			return result;
+		}
+
+		/**
+		 * 同终态缺终帧的 repair 属于独立来源：只有实际 CLAIMED 才计新 claim；RESUMED/冲突/失败不增加。
+		 */
+		@Override
+		public RunStore.TerminalRepair commitCancelledTerminalRepair(RunSnapshot snapshot, String uiSnapshotJson,
+				long snapshotVersion, String outboxJson) {
+			RunStore.TerminalRepair repair = super.commitCancelledTerminalRepair(snapshot, uiSnapshotJson,
+					snapshotVersion, outboxJson);
+			if (repair.result() == RunStore.TerminalRepairResult.CLAIMED) {
+				this.cancelledRepairClaims.incrementAndGet();
+			}
+			return repair;
 		}
 
 		private void blockNextDoneCommitIfArmed(boolean done) {
@@ -641,8 +730,12 @@ class CancelDuringRetryBackoffTest {
 			return this.doneCommits.get();
 		}
 
-		private int cancelledCommits() {
-			return this.cancelledCommits.get();
+		private int normalCancelledCommits() {
+			return this.normalCancelledCommits.get();
+		}
+
+		private int cancelledRepairClaims() {
+			return this.cancelledRepairClaims.get();
 		}
 
 		private void armRereadFailure() {

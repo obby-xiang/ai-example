@@ -336,6 +336,9 @@ class CancelFinalizeHandoffTest {
 		RunSnapshot snapshot = seedRunWithStatus(RUN_ID, RunSnapshot.CANCELLED);
 		seedPending(snapshot);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
+		// B5：先补时间锚与同源 UI 快照，让取消终态投影可完成（隔离 PROJECTION_FAILED）。
+		anchorRun(snapshot);
+		anchorAndSeedUiSnapshot(RUN_ID, SESSION_ID);
 
 		assertThat(this.resumeService.cancelConfirmed(RUN_ID))
 			.as("快照终态不等于终帧已发：必须补收尾")

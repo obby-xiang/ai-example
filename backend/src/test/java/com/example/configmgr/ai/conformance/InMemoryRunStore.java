@@ -6,7 +6,10 @@ import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore.TerminalCommitResult;
 import com.example.configmgr.ai.run.RunStore.TerminalOutboxState;
+import com.example.configmgr.ai.run.RunStore.TerminalRepair;
+import com.example.configmgr.ai.run.RunStore.TerminalRepairResult;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.run.TerminalOutbox;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -17,6 +20,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -123,6 +127,60 @@ public class InMemoryRunStore extends RunStore {
 				com.example.configmgr.ai.run.TerminalOutbox.fromJson(outboxJson),
 				com.example.configmgr.ai.run.TerminalOutbox.PENDING, snapshot.getRunEpoch()));
 		return TerminalCommitResult.COMMITTED;
+	}
+
+	private final Map<String, Object> repairLocks = new ConcurrentHashMap<>();
+
+	/**
+	 * 同终态缺终帧的窄修复镜像：current/outbox/epoch 在同一把 per-run 锁内判定，不在 Java 侧
+	 * 预读短路。只写 UI 投影与 outbox，不写 run/runstate/fence/lease。
+	 */
+	@Override
+	public TerminalRepair commitCancelledTerminalRepair(RunSnapshot snapshot, String uiSnapshotJson,
+														long snapshotVersion, String outboxJson) {
+		if (snapshot == null || !RunSnapshot.CANCELLED.equals(snapshot.getStatus())) {
+			return new TerminalRepair(TerminalRepairResult.STATE_MISMATCH, null);
+		}
+		if (uiSnapshotJson == null || uiSnapshotJson.isBlank() || outboxJson == null || outboxJson.isBlank()) {
+			return new TerminalRepair(TerminalRepairResult.UNAVAILABLE, null);
+		}
+		String runId = snapshot.getRunId();
+		synchronized (this.repairLocks.computeIfAbsent(runId, key -> new Object())) {
+			RunSnapshot current = this.runs.get(runId);
+			if (current == null || !RunSnapshot.CANCELLED.equals(current.getStatus())) {
+				return new TerminalRepair(TerminalRepairResult.STATE_MISMATCH, null);
+			}
+			long epoch = this.heldEpochs.getOrDefault(this.runLeaseKey(runId), 0L);
+			long fence = this.fenceEpochs.getOrDefault(runId, 0L);
+			if (epoch > 0L && fence > epoch) {
+				return new TerminalRepair(TerminalRepairResult.STALE_EPOCH, null);
+			}
+			TerminalOutbox incoming = TerminalOutbox.fromJson(outboxJson);
+			TerminalOutboxState existing = this.terminalOutboxes.get(runId);
+			if (existing != null) {
+				if (!sameCancelledRepair(existing.payload(), incoming)) {
+					return new TerminalRepair(TerminalRepairResult.OUTBOX_CONFLICT, null);
+				}
+				return new TerminalRepair(TerminalRepairResult.RESUMED, existing);
+			}
+			if (this.uiVersions.getOrDefault(runId, 0L) <= snapshotVersion) {
+				this.uiSnapshots.put(runId, uiSnapshotJson);
+				this.uiVersions.put(runId, snapshotVersion);
+			}
+			TerminalOutboxState state = new TerminalOutboxState(incoming, TerminalOutbox.PENDING, incoming.runEpoch());
+			this.terminalOutboxes.put(runId, state);
+			return new TerminalRepair(TerminalRepairResult.CLAIMED, state);
+		}
+	}
+
+	private static boolean sameCancelledRepair(TerminalOutbox stored, TerminalOutbox incoming) {
+		return stored != null && incoming != null
+				&& "CANCELLED".equals(stored.status()) && "CANCELLED".equals(incoming.status())
+				&& Objects.equals(stored.runId(), incoming.runId())
+				&& Objects.equals(stored.sessionId(), incoming.sessionId())
+				&& stored.tenantId() == incoming.tenantId()
+				&& stored.userId() == incoming.userId()
+				&& stored.runEpoch() == incoming.runEpoch();
 	}
 
 	private final Map<String, Map<String, PendingToolCall>> pendings = new ConcurrentHashMap<>();

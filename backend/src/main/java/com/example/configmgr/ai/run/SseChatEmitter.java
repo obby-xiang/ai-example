@@ -875,6 +875,14 @@ public class SseChatEmitter {
      * 由调用方给出的终态请求覆盖；模型/用量等 done 载荷仍由随后归档的终帧补齐。
      */
     public TerminalMaterial terminalMaterial(UiRunProjector.TerminalEntryRequest request) {
+        return terminalMaterial(request, null);
+    }
+
+    /**
+     * 同一终态投影；{@code stoppedText} 非空时由投影器用权威停止正文覆盖 assistant 正文
+     * （repair 的 outbox/transcript 不得承接成功 accumulator 正文）。
+     */
+    public TerminalMaterial terminalMaterial(UiRunProjector.TerminalEntryRequest request, String stoppedText) {
         // 跨实例/重启后的新写出器投影为空：先走既有 ensureHydratedState（锁外读、锁内采纳），
         // 否则 outbox 只含 user 条目并把缺失的历史误报为完整。
         HydrationState hydrated = ensureHydratedState(deliveryIdentity());
@@ -885,7 +893,8 @@ public class SseChatEmitter {
             throw new IllegalStateException("terminal material requires hydrated ui projector runId=" + this.runId);
         }
         synchronized (this.emitLock) {
-            List<com.example.configmgr.ai.history.TranscriptEntry> entries = this.projector.terminalEntries(request);
+            List<com.example.configmgr.ai.history.TranscriptEntry> entries =
+                    this.projector.terminalEntries(request, stoppedText);
             UiRunSnapshot base = uiSnapshot();
             UiRunSnapshot.Terminal terminal = terminalFacts(request);
             UiRunSnapshot snapshot = new UiRunSnapshot(base.runId(), base.sessionId(), base.tenantId(),
@@ -1691,6 +1700,29 @@ public class SseChatEmitter {
         ArchiveScan scan = scanArchive(terminalScanStart(0L), ARCHIVE_SCAN_BUDGET,
                 frame -> "done".equals(String.valueOf(frame.get("type")))
                         || "error".equals(String.valueOf(frame.get("type"))));
+        return switch (scan) {
+            case FOUND -> Boolean.TRUE;
+            case NOT_FOUND -> Boolean.FALSE;
+            case UNKNOWN -> null;
+        };
+    }
+
+    /**
+     * 归档里是否存在<b>正确的取消终帧</b>（{@code done{cancelled:true}}）。
+     *
+     * <p>与 {@link #terminalFrameArchived()} 的分工：后者回答"整轮有没有任意终帧"（取消收尾幂等），
+     * 本方法只服务 {@code ResumeService.cancelConfirmed} 的最终复查 —— 只有正确的取消 done 才能
+     * 声称 FINALIZED；异终态（DONE/FAILED/{@code done{cancelled:false}}）不得被误判成功。
+     *
+     * @return {@code TRUE} 已落档 / {@code FALSE} 确认没有 / {@code null} 读不出来
+     */
+    public Boolean cancelDoneArchived() {
+        if (this.frames == null) {
+            return null;
+        }
+        ArchiveScan scan = scanArchive(terminalScanStart(0L), ARCHIVE_SCAN_BUDGET,
+                frame -> "done".equals(String.valueOf(frame.get("type")))
+                        && Boolean.TRUE.equals(frame.get("cancelled")));
         return switch (scan) {
             case FOUND -> Boolean.TRUE;
             case NOT_FOUND -> Boolean.FALSE;
@@ -3346,6 +3378,33 @@ public class SseChatEmitter {
     }
 
     /**
+     * 终帧的落档结局（仅取消 repair 用）：保留 FrameStore 的原始 AppendOutcome 语义，
+     * 不以 seq/terminalSettled 反推。
+     */
+    public enum TerminalEmitOutcome {
+
+        /**
+         * 本次补帧成功落档。
+         */
+        APPENDED,
+
+        /**
+         * 同身份终帧（含同 token 幂等）已存在，零新增。
+         */
+        TERMINAL_IDEMPOTENT,
+
+        /**
+         * 异终态/终态之后：拒绝，不得收敛记忆或声称成功。
+         */
+        CONFLICT,
+
+        /**
+         * 身份/权限/hydrate/写失败：未落档，保留现场重试。
+         */
+        NOT_ARCHIVED
+    }
+
+    /**
      * 终帧：{@code done}（带上下文计量子对象）。
      *
      * <p>
@@ -3356,6 +3415,19 @@ public class SseChatEmitter {
      * @param context 上下文计量快照（{@code ContextTelemetry}）；null = 本进程未装配计量
      */
     public void done(Map<String, Object> usage, String model, Map<String, Object> extra, Map<String, Object> context) {
+        emit(doneFrame(usage, model, extra, context));
+    }
+
+    /**
+     * 与 {@link #done} 相同的帧构造；取消 repair 用它拿到真实落档结局。
+     */
+    public TerminalEmitOutcome doneWithOutcome(Map<String, Object> usage, String model,
+                                               Map<String, Object> extra, Map<String, Object> context) {
+        return archiveTerminal(doneFrame(usage, model, extra, context));
+    }
+
+    private Map<String, Object> doneFrame(Map<String, Object> usage, String model,
+                                          Map<String, Object> extra, Map<String, Object> context) {
         Map<String, Object> frame = frame("done");
         frame.put("runId", this.runId);
         if (MapUtils.isNotEmpty(usage)) {
@@ -3370,7 +3442,7 @@ public class SseChatEmitter {
         if (MapUtils.isNotEmpty(context)) {
             frame.put("context", context);
         }
-        emit(frame);
+        return frame;
     }
 
     /**
@@ -3924,6 +3996,52 @@ public class SseChatEmitter {
     }
 
     /**
+     * 终帧恢复补写：与普通出帧同一条归档路径，但把真实 {@link FrameStore.AppendOutcome}
+     * 暴露给调用方；普通 {@code done(...)} 行为不变。
+     */
+    private TerminalEmitOutcome archiveTerminal(Map<String, Object> frame) {
+        this.emitting.incrementAndGet();
+        try {
+            TenantUser identity = deliveryIdentity();
+            if (identity == null) {
+                log.warn("SSE repair terminal identity unconfirmed, frame not archived/delivered runId={}", this.runId);
+                Map<String, Object> extra = new LinkedHashMap<>();
+                extra.put("unarchivedTerminal", true);
+                extra.put("identityUnconfirmed", true);
+                closeSubscribersAfterUnarchivedTerminal(extra, "terminal frame not archived: delivery identity unconfirmed");
+                return TerminalEmitOutcome.NOT_ARCHIVED;
+            }
+            try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+                frame.putIfAbsent("runId", this.runId);
+                if (!canEmitBusinessFrame("done")) {
+                    return TerminalEmitOutcome.NOT_ARCHIVED;
+                }
+                LockedArchive locked = archiveWithStableHydration(frame, "done", null, identity, true);
+                if (locked == null || locked.suppressed()) {
+                    return TerminalEmitOutcome.NOT_ARCHIVED;
+                }
+                finishBoundaryFrame(false, true, locked);
+                return terminalOutcome(locked.outcome().appendOutcome());
+            }
+        } finally {
+            this.emitting.decrementAndGet();
+            closeDeferredSubscriptions();
+        }
+    }
+
+    private static TerminalEmitOutcome terminalOutcome(FrameStore.AppendOutcome outcome) {
+        if (outcome == null) {
+            return TerminalEmitOutcome.NOT_ARCHIVED;
+        }
+        return switch (outcome) {
+            case APPENDED -> TerminalEmitOutcome.APPENDED;
+            case TERMINAL_IDEMPOTENT, IDEMPOTENT -> TerminalEmitOutcome.TERMINAL_IDEMPOTENT;
+            case TERMINAL_CONFLICT, TERMINAL_AFTER -> TerminalEmitOutcome.CONFLICT;
+            default -> TerminalEmitOutcome.NOT_ARCHIVED;
+        };
+    }
+
+    /**
      * 最后一个在飞 emit 退出后，补做被让位的收尾（否则那个订阅者会一直悬挂到前端看门狗）。
      *
      * <p>只在计数归零时执行：若仍有别的 emit 在飞，由最后退出的那个线程负责。
@@ -4006,17 +4124,18 @@ public class SseChatEmitter {
                                   boolean touchBusinessActivity,
                                   long businessActivityStamp, boolean terminalSettled,
                                   boolean snapshotAccepted, long snapshotVersion, boolean snapshotFailed,
-                                  boolean snapshotRejected) {
+                                  boolean snapshotRejected,
+                                  FrameStore.AppendOutcome appendOutcome) {
     }
 
     private ArchiveOutcome archiveHeartbeat(Map<String, Object> frame) {
         frame.put("heartbeatSeq", this.heartbeatSeq.incrementAndGet());
         boolean touch = isHeartbeatActivityDue();
         try {
-            return new ArchiveOutcome(AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(frame), 0L, true, false, touch, false, 0L, false, false, 0L, false, false);
+            return new ArchiveOutcome(AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(frame), 0L, true, false, touch, false, 0L, false, false, 0L, false, false, null);
         } catch (Exception ex) {
             log.error("SSE frame serialization failed runId={} type={}", this.runId, frame.get("type"), ex);
-            return new ArchiveOutcome(null, 0L, false, false, false, false, 0L, false, false, 0L, false, false);
+            return new ArchiveOutcome(null, 0L, false, false, false, false, 0L, false, false, 0L, false, false, null);
         }
     }
 
@@ -4048,7 +4167,8 @@ public class SseChatEmitter {
                         this.runId, frameType);
             }
             this.lastFanoutSeq.accumulateAndGet(archived.seq(), Math::max);
-            return new ArchiveOutcome(archived.payload(), archived.seq(), false, false, false, false, 0L, true, false, 0L, false, false);
+            return new ArchiveOutcome(archived.payload(), archived.seq(), false, false, false, false, 0L, true, false, 0L, false, false,
+                    archived.outcome());
         }
         if (archived.seq() <= 0L || archived.payload() == null) {
             boolean rejectedOptional = optionalCheckpoint
@@ -4074,7 +4194,8 @@ public class SseChatEmitter {
             }
             boolean terminal = "done".equals(frameType) || "error".equals(frameType);
             return new ArchiveOutcome(null, 0L, false, terminal, false, false, 0L, false, false, 0L,
-                    archived.snapshotFailed(), archived.outcome() == FrameStore.AppendOutcome.SNAPSHOT_REJECTED);
+                    archived.snapshotFailed(), archived.outcome() == FrameStore.AppendOutcome.SNAPSHOT_REJECTED,
+                    archived.outcome());
         }
         long frameSeq = archived.seq();
         frame.put("seq", frameSeq);
@@ -4085,7 +4206,8 @@ public class SseChatEmitter {
             this.terminalFrameSeen.set(true);
         }
         return new ArchiveOutcome(archived.payload(), frameSeq, true, false, false, touch, stamp, false,
-                archived.snapshotAccepted(), archived.snapshotVersion(), archived.snapshotFailed(), false);
+                archived.snapshotAccepted(), archived.snapshotVersion(), archived.snapshotFailed(), false,
+                archived.outcome());
     }
 
     private ArchiveOutcome archiveFrame(Map<String, Object> frame, String frameType,
@@ -4100,7 +4222,8 @@ public class SseChatEmitter {
                                    boolean touchHeartbeatActivity, boolean touchBusinessActivity,
                                    long businessActivityStamp, boolean terminalSettled,
                                    boolean snapshotAccepted, long snapshotVersion, boolean snapshotFailed,
-                                   boolean snapshotRejected) {
+                                   boolean snapshotRejected,
+                                   FrameStore.AppendOutcome appendOutcome) {
     }
 
     private EmissionOutcome archiveAndFanOut(Map<String, Object> frame, String frameType,
@@ -4120,7 +4243,7 @@ public class SseChatEmitter {
         return new EmissionOutcome(wakeSeq, archived.archivedOk(), archived.terminalUnarchived(),
                 archived.touchHeartbeatActivity(), archived.touchBusinessActivity(), archived.businessActivityStamp(),
                 archived.terminalSettled(), archived.snapshotAccepted(), archived.snapshotVersion(),
-                archived.snapshotFailed(), archived.snapshotRejected());
+                archived.snapshotFailed(), archived.snapshotRejected(), archived.appendOutcome());
     }
 
     private void completeSubscribersDeliveredThrough(long terminalSeq) {
@@ -4240,7 +4363,7 @@ public class SseChatEmitter {
         }
         EmissionOutcome outcome;
         if (projectionFailure != null) {
-            outcome = new EmissionOutcome(0L, false, false, false, false, 0L, false, false, 0L, false, false);
+            outcome = new EmissionOutcome(0L, false, false, false, false, 0L, false, false, 0L, false, false, null);
         } else {
             outcome = archiveAndFanOut(frame, frameType, snapshot, deltaCheckpoint);
             if (deltaCheckpoint && outcome.snapshotRejected()) {
