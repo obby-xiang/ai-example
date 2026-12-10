@@ -13,6 +13,7 @@ import com.example.configmgr.ai.slot.DefinitionCatalog;
 import com.example.configmgr.ai.slot.SlotDefinition;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
+import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.common.ResourceNotFoundException;
@@ -145,9 +146,15 @@ class SpToolCallingManagerPendingArgumentsTest {
     }
 
     @Test
-    void unknownDefCodesFailPreflight() {
+    void unknownDefCodesAreDroppedAndPreflightPasses() {
         PendingToolCall pending = bind("{\"type\":\"EXPORT\",\"defCodes\":[\"NOT_REAL\"],\"conditions\":{}}", "普通问答");
-        assertThat(this.preflight.inspect("create_task", pending.getArguments(), AiContext.empty()).pass()).isFalse();
+        assertThat(read(pending.getArguments()).path("defCodes")).isEmpty();
+        assertThat(pending.getCode()).isNull();
+        assertThat(pending.getConditionPrefillAudit()).isNotNull();
+        List<?> inferences = (List<?>) pending.getConditionPrefillAudit().get("inferences");
+        assertThat(inferences).anySatisfy(entry -> assertThat(((Map<?, ?>) entry).get("reason"))
+                .isEqualTo("DROPPED_NOT_FOUND"));
+        assertThat(this.preflight.inspect("create_task", pending.getArguments(), AiContext.empty()).pass()).isTrue();
     }
 
     @Test
@@ -189,8 +196,14 @@ class SpToolCallingManagerPendingArgumentsTest {
         assertThat(canonical.path("defCodes")).isEmpty();
         assertThat(canonical.path("conditions")).isEmpty();
         PendingToolCall pending = capturedPending();
+        // resolver 已丢弃未知引用（不是 fail-closed），本次红只因 stub 报告预检未通过
+        assertThat(pending.getCode()).isEqualTo(ToolOutcome.CODE_PRECHECK_FAILED);
         assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PRECHECK_FAILED);
         assertThat(pending.isExecuted()).isFalse();
+        assertThat(pending.getConditionPrefillAudit()).isNotNull();
+        List<?> inferences = (List<?>) pending.getConditionPrefillAudit().get("inferences");
+        assertThat(inferences).anySatisfy(entry -> assertThat(((Map<?, ?>) entry).get("reason"))
+                .isEqualTo("DROPPED_NOT_FOUND"));
         verify(this.gate, never()).awaitDecision(anyString(), any(PendingToolCall.class));
     }
 
@@ -282,15 +295,15 @@ class SpToolCallingManagerPendingArgumentsTest {
     }
 
     @Test
-    void missingDefCodesFailClosedBeforePreflightOrHitl() {
+    void missingDefCodesEnterPreflightAsEmptySelection() {
         installResolver(List::of);
-        assertDefCodesOmissionBlocked("{\"type\":\"EXPORT\",\"conditions\":{}}");
+        assertDefCodesOmissionEntersPreflight("{\"type\":\"EXPORT\",\"conditions\":{}}");
     }
 
     @Test
-    void nullDefCodesFailClosedBeforePreflightOrHitl() {
+    void nullDefCodesEnterPreflightAsEmptySelection() {
         installResolver(List::of);
-        assertDefCodesOmissionBlocked("{\"type\":\"EXPORT\",\"defCodes\":null,\"conditions\":{}}");
+        assertDefCodesOmissionEntersPreflight("{\"type\":\"EXPORT\",\"defCodes\":null,\"conditions\":{}}");
     }
 
     @Test
@@ -405,17 +418,21 @@ class SpToolCallingManagerPendingArgumentsTest {
         return captor.getValue();
     }
 
-    private void assertDefCodesOmissionBlocked(String original) {
+    private void assertDefCodesOmissionEntersPreflight(String original) {
         when(this.preflightProbe.inspect(eq("create_task"), anyString(), any(AiContext.class)))
                 .thenReturn(failingReport());
         execute(original);
 
-        verify(this.preflightProbe, never()).inspect(anyString(), anyString(), any(AiContext.class));
+        ArgumentCaptor<String> arguments = ArgumentCaptor.forClass(String.class);
+        verify(this.preflightProbe).inspect(eq("create_task"), arguments.capture(), any(AiContext.class));
+        JsonNode canonical = read(arguments.getValue());
+        assertThat(canonical.path("defCodes").isArray()).isTrue();
+        assertThat(canonical.path("defCodes").isEmpty()).isTrue();
         verify(this.gate, never()).awaitDecision(anyString(), any(PendingToolCall.class));
         PendingToolCall pending = capturedPending();
-        assertThat(pending.getCode()).isEqualTo(CreateTaskReferenceResolver.FAILED_CODE);
+        // 预检失败由报告决定，不是 resolver 的 fail-closed 出口
+        assertThat(pending.getCode()).isEqualTo(ToolOutcome.CODE_PRECHECK_FAILED);
         assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PRECHECK_FAILED);
-        assertThat(pending.getArguments()).isEqualTo(original);
         assertThat(pending.isExecuted()).isFalse();
     }
 
