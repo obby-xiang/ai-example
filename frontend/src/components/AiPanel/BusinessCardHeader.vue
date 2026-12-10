@@ -11,12 +11,21 @@ const props = withDefaults(defineProps<{
   tone?: BusinessCardTone
   expanded: boolean
   controls: string
+  disabled?: boolean
 }>(), {
   status: '',
-  tone: 'neutral'
+  tone: 'neutral',
+  disabled: false
 })
 
 const emit = defineEmits<{ toggle: [] }>()
+
+function onClick(): void {
+  if (props.disabled) {
+    return
+  }
+  emit('toggle')
+}
 
 const paths = computed(() => cardIconPaths(props.icon))
 const statusClass = computed(() => ({
@@ -33,12 +42,13 @@ const statusClass = computed(() => ({
 <template>
   <button
     type="button"
-    class="@container flex w-full cursor-pointer items-center gap-[6px] whitespace-nowrap border-0 bg-transparent px-[10px] py-[8px] text-left font-[inherit] transition-colors duration-[150ms] hover:bg-[#f6f7f9] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#2563eb]/40 motion-reduce:transition-none"
-    :class="$attrs.class"
+    class="@container flex w-full items-center gap-[6px] whitespace-nowrap border-0 bg-transparent px-[10px] py-[8px] text-left font-[inherit] transition-colors duration-[150ms] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#2563eb]/40 motion-reduce:transition-none"
+    :class="[disabled ? 'cursor-default' : 'cursor-pointer hover:bg-[#f6f7f9]', $attrs.class]"
     :data-testid="$attrs['data-testid']"
-    :aria-expanded="expanded"
-    :aria-controls="controls"
-    @click="emit('toggle')"
+    :disabled="disabled"
+    :aria-expanded="disabled ? undefined : expanded"
+    :aria-controls="disabled ? undefined : controls"
+    @click="onClick"
   >
     <span
       class="flex h-[24px] w-[24px] flex-none items-center justify-center text-[#57606a]"
@@ -64,6 +74,7 @@ const statusClass = computed(() => ({
       :title="status"
     >{{ status }}</span>
     <svg
+      v-if="!disabled"
       class="h-[12px] w-[12px] flex-none text-[#8b949e] transition-transform duration-[180ms] motion-reduce:transition-none"
       :class="[expanded ? 'rotate-90' : '', status ? '' : 'ml-auto']"
       viewBox="0 0 12 12"

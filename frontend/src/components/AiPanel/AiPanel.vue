@@ -466,6 +466,7 @@
                               :tone="cardStatusTone(part)"
                               :expanded="isBlockExpanded(block)"
                               :controls="'business-card-body-' + block.id"
+                              :disabled="isCardHeaderDisabled(part)"
                               :class="isReadOnlyLike(part) ? 'ro-hd' : ''"
                               :data-testid="cardToggleTestId(part, block)"
                               :data-icon-type="cardTypeOf(part)"
@@ -477,7 +478,7 @@
                           />
                           <!-- 已决 HITL / GF 保持原字段或表单只读，不另建回执卡。 -->
                           <div
-                              v-if="isReadOnlyLike(part)"
+                              v-if="isReadOnlyLike(part) && hasCardBodyContent(part)"
                               :id="'business-card-body-' + block.id"
                               v-show="isBlockExpanded(block)"
                               class="px-[10px] pb-[10px]"
@@ -565,7 +566,7 @@
                               </div>
                             </template>
                           </div>
-                          <template v-else-if="canShowCardBody(part)">
+                          <template v-else-if="hasCardBodyContent(part)">
                             <div
                                 :id="'business-card-body-' + block.id"
                                 v-show="hasIndependentCardHeader(part) || isBlockExpanded(block)"
@@ -1030,6 +1031,7 @@
                                                                                   aria-hidden="true"></span></span>
                   </button>
                   <button
+                      v-if="hasCopyableContent(m)"
                       type="button"
                       :class="[ICON_BTN_CLASS, ICON_BTN_IDLE, COPY_STATE_CLASS, isMsgCopied(m.id) ? 'is-copied' : '']"
                       :data-testid="'copy-msg-' + m.id"
@@ -4149,9 +4151,34 @@ function messageMemo(message: ChatMessage, index: number): unknown[] {
   return deps
 }
 
-/** 所有正式卡片都保留可访问的折叠控件和受控卡体。 */
-function canShowCardBody(_part: ToolPart): boolean {
-  return true
+/**
+ * 卡体是否含真实内容。空卡不创建卡体、卡头也不可交互；
+ * requiresAction / GF / 真实参数、结果、表体、原因与诊断仍保留卡体。
+ */
+function hasCardBodyContent(part: ToolPart): boolean {
+  if (part.requiresAction || hasIndependentCardHeader(part) || isFormAwaitingOutcome(part)) {
+    return true
+  }
+  if (isReadOnlyLike(part)) {
+    if (part.name === GENERATIVE_FORM_TOOL) {
+      return true
+    }
+    return gateRows(part).length > 0
+        || gateConsequenceText(part) !== null
+        || readOnlyReasonText(part) !== ''
+        || diagnosticOf(part) !== null
+  }
+  return paramRows(part).length > 0
+      || !isBlankText(toolResultText(part))
+      || part.resultView != null
+      || conflictRows(part).length > 0
+      || faceReasonText(part) !== ''
+      || diagnosticOf(part) !== null
+}
+
+/** 卡头仅在无卡体时禁用；待动作门卡保持原卡头/chevron/展开行为。 */
+function isCardHeaderDisabled(part: ToolPart): boolean {
+  return !hasCardBodyContent(part)
 }
 
 type UploadHandoffCardStatus = 'waiting' | 'uploading' | 'uploaded' | 'failed' | 'unsupported' | 'missing' | 'cancelled'
@@ -4286,9 +4313,33 @@ function formCardTitle(part: ToolPart): string {
   return spec?.title?.trim() || t('ai.gf.title')
 }
 
+/** 仅已知安全的 start_publish + pending CONFIRM + 完整 preflight target 生成业务标题。 */
+function pendingBusinessTitle(part: ToolPart): string | null {
+  if (part.name !== 'start_publish' || part.kind2 !== 'CONFIRM' || part.status !== 'pending') {
+    return null
+  }
+  const target = part.preflight?.target
+  const taskId = target?.taskId
+  const title = typeof target?.title === 'string' ? target.title.trim() : ''
+  const type = typeof target?.type === 'string' ? target.type.toUpperCase() : ''
+  if ((taskId === undefined || taskId === null || String(taskId) === '') || title === ''
+      || (type !== 'IMPORT' && type !== 'EXPORT')) {
+    return null
+  }
+  return t('ai.hitl.pendingTaskTitle', {
+    type: t(`ai.hitl.taskType.${type}`), taskId: String(taskId), title
+  })
+}
+
 /** 卡头只表达短动作或用途；完整业务对象由卡体字段承担。 */
 function cardTitle(part: ToolPart): string {
-  return cachedForLocale(cardTitleCache, part, 'cardTitle', [part.name, part.kind2, part.args], () => {
+  return cachedForLocale(cardTitleCache, part, 'cardTitle',
+      [part.name, part.kind2, part.args, part.status, part.decision, part.requiresAction,
+        part.preflight?.target?.taskId, part.preflight?.target?.type, part.preflight?.target?.title], () => {
+    const businessTitle = pendingBusinessTitle(part)
+    if (businessTitle !== null) {
+      return businessTitle
+    }
     if (isUploadHandoffTool(part)) {
       return t('ai.uploadHandoff.title')
     }
@@ -4382,7 +4433,10 @@ function cardStatusTone(part: ToolPart): BusinessCardTone {
   return businessCardStatusTone(cardPresentationStatusKey(part), cardFamilyOf(part))
 }
 
-function onCardHeadClick(block: Block, _part: ToolPart): void {
+function onCardHeadClick(block: Block, part: ToolPart): void {
+  if (isCardHeaderDisabled(part)) {
+    return
+  }
   toggleBlock(block)
 }
 
@@ -4642,8 +4696,12 @@ function faceReasonText(part: ToolPart): string {
  * 工具展示名：`tool.<name>.title` 是唯一来源（zh 值与既有 `TOOL_LABELS` 逐字一致）。
  * 缺键时使用业务化通用名称，不渲染内部工具名或资源键。
  */
+const SAFE_TOOL_LABEL_KEYS: Record<string, string> = {
+  start_publish: 'tool.import.startPublish.title'
+}
+
 function toolLabel(name: string): string {
-  const key = `tool.${name}.title`
+  const key = SAFE_TOOL_LABEL_KEYS[name] ?? `tool.${name}.title`
   const value = t(key)
   return value === key ? t('tool.unknown.title') : value
 }
@@ -5187,6 +5245,11 @@ function messageCopyText(message: ChatMessage): string {
         .map((part) => toolSummary(part))
   ]
   return sections.filter((section) => section.trim() !== '').join('\n\n')
+}
+
+/** 复制按钮显示判据与复制内容同源：parts 正文 + 可见工具摘要非空才显示。 */
+function hasCopyableContent(message: ChatMessage): boolean {
+  return messageCopyText(message).trim() !== ''
 }
 
 function setCopyFeedback(id: string, ok: boolean, empty = false): void {

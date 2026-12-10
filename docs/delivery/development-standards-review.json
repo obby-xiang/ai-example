@@ -38281,6 +38281,33 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"仅调整上传交接状态恢复，不修改SSE分块、UTF-8或Unicode解析。"},
         "verification-review": {"status":"checked","reason":"先RED后GREEN，upload6/6、forms25/25、typecheck0及独立双审通过；真实浏览器、自然文件对话框和全量NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:6c2ed066b08d63839937d8865233db915771efe2384705304c9c1bdc04ab3c0a",
+      "status": "reviewed",
+      "reason": "按最终规格白名单修复面板三个明确问题：真正无内容卡原生disabled且无hover/chevron/展开ARIA/空体；复制按钮与messageCopyText(parts)非空同源，非空仍常显；start_publish仅安全别名与受控preflight业务标题，未知工具仍其他操作。requiresAction门卡、cancelled已选值、skipped默认隐藏、unknown无标签、CONFIRM atMs、诊断隐私和fillPreset均保持BASE。focused14/14、相邻21/21、typecheck/build通过，独立DeepSeek与K3批准；真实浏览器键盘/HITL/窄屏/双语后续复验。",
+      "reviewedAt": "2026-12-11T03:09:03+08:00",
+      "reviewer": "DeepSeek施工agent-384；独立DeepSeek agent-382终审PASS；K3.1 Pro agent-1648终审APPROVED",
+      "specChanges": [
+        {"change":"仅真正无内容卡禁用展开且不显示chevron和空体。","reason":"空卡可点击会产生无效交互。","impact":"Header新增disabled属性统一原生禁用/ARIA/toggle守卫，requiresAction门卡完全不变。"},
+        {"change":"复制按钮仅在parts正文或可见摘要非空时显示。","reason":"空内容复制是无效操作，常显不等于空消息也显示。","impact":"与copyMessage同源，不回退m.content，非空按钮样式与常显不变。"},
+        {"change":"start_publish显示受控业务标题。","reason":"缺locale别名与preflight标题会退化为其他操作。","impact":"仅安全工具别名和taskId/title/type完整preflight，缺字段回退启动发布作业，未知工具仍其他操作。"}
+      ],
+      "files": [
+        {"path":"frontend/src/components/AiPanel/AiPanel.vue","status":"checked","reason":"空卡内容判据、复制同源显示和安全发布标题/缓存依赖经双审，无撤回行为混入。"},
+        {"path":"frontend/src/components/AiPanel/BusinessCardHeader.vue","status":"checked","reason":"仅新增disabled属性控制原生禁用、hover、chevron、ARIA和toggle，待决门卡不变。"},
+        {"path":"frontend/src/locales/en-US.json","status":"checked","reason":"仅新增发布确认任务标题与任务类型英文文案。"},
+        {"path":"frontend/src/locales/zh-CN.json","status":"checked","reason":"仅新增发布确认任务标题与任务类型中文文案，无skipped/unknown新提示。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有messageCopyText、preflight、Tailwind和原生button disabled，无新依赖或交互框架。"},
+        "java-api-style": {"status":"not-affected","reason":"仅Vue/TypeScript/locale，未用IDEA格式化前端。"},
+        "logging-exception-safety": {"status":"checked","reason":"不引入提示或隐藏错误，复制与标题来自真实内容，未知工具不回显原名。"},
+        "toc-interaction": {"status":"checked","reason":"去除空卡无效交互和空复制，发布操作名清晰；待决门卡、取消值、skipped和unknown保持用户既定规格。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"仅展示与可访问性，不修改运行状态、Redis、SSE或工具协议。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未修改SSE、UTF-8或Unicode解析。"},
+        "verification-review": {"status":"checked","reason":"focused RED/GREEN14/14、相邻21/21、typecheck/build0及独立双审通过；真实浏览器视觉/键盘/屏幕阅读器NOT_RUN。"}
+      }
     }
   ]
 }
