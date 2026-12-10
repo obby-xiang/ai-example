@@ -88,6 +88,44 @@ function uploadHistory(args: string = UPLOAD_ARGS) {
   ]
 }
 
+/** 权威快照：`parts[].tool.args` 与 `pending[].args` 必须同源（A09 用 NO_REF 版本）。 */
+function uploadSnapshot(args: string = UPLOAD_ARGS) {
+  return {
+    runId: 'run-up',
+    sessionId: SESSION,
+    runEpoch: '1',
+    snapshotVersion: '1',
+    coveredSeq: '12',
+    status: 'SUSPENDED',
+    parts: [{
+      kind: 'tool',
+      toolCallId: 'u1',
+      seq: '12',
+      tool: {
+        name: 'ui_request_upload',
+        kind: 'FRONTEND',
+        args,
+        status: 'PENDING',
+        executed: false,
+        result: null
+      }
+    }],
+    pending: [{
+      batchIndex: 0,
+      toolCallId: 'u1',
+      name: 'ui_request_upload',
+      kind: 'FRONTEND',
+      args,
+      status: 'PENDING',
+      req: true,
+      executed: false,
+      claimedAtMs: '0',
+      claimedEpoch: '0'
+    }],
+    terminal: null
+  }
+}
+
 function toolSegments(message: ChatMessage | undefined) {
   return (message?.parts ?? []).filter(
     (part): part is Extract<ChatMessage['parts'][number], { kind: 'tool' }> => part.kind === 'tool'
@@ -160,40 +198,7 @@ beforeEach(() => {
   api.runsCurrent.mockResolvedValue(snapshot({
     runId: 'run-up', awaitingExternal: true, pendingEntries: [uploadEntry()]
   }))
-  api.uiSnapshot.mockResolvedValue({
-    runId: 'run-up',
-    sessionId: SESSION,
-    runEpoch: '1',
-    snapshotVersion: '1',
-    coveredSeq: '12',
-    status: 'SUSPENDED',
-    parts: [{
-      kind: 'tool',
-      toolCallId: 'u1',
-      seq: '12',
-      tool: {
-        name: 'ui_request_upload',
-        kind: 'FRONTEND',
-        args: UPLOAD_ARGS,
-        status: 'PENDING',
-        executed: false,
-        result: null
-      }
-    }],
-    pending: [{
-      batchIndex: 0,
-      toolCallId: 'u1',
-      name: 'ui_request_upload',
-      kind: 'FRONTEND',
-      args: UPLOAD_ARGS,
-      status: 'PENDING',
-      req: true,
-      executed: false,
-      claimedAtMs: '0',
-      claimedEpoch: '0'
-    }],
-    terminal: null
-  })
+  api.uiSnapshot.mockResolvedValue(uploadSnapshot())
   api.getContext.mockResolvedValue({
     sessionId: SESSION, model: 'm', turnNo: 1, measuredAtMs: null, limitTokens: 128000,
     usedTokens: 0, percent: null, source: 'none', estimated: false, breakdown: [],
@@ -279,6 +284,8 @@ describe('A09：刷新恢复时 ref 落 null（懒加载路由页晚于历史回
     api.runsCurrent.mockResolvedValue(snapshot({
       runId: 'run-up', awaitingExternal: true, pendingEntries: [uploadEntry(UPLOAD_ARGS_NO_REF)]
     }))
+    // 恢复以权威快照为准：parts[].tool.args 与 pending[].args 必须同为 NO_REF。
+    api.uiSnapshot.mockResolvedValue(uploadSnapshot(UPLOAD_ARGS_NO_REF))
     await store.loadHistory()
     return store
   }
@@ -286,9 +293,14 @@ describe('A09：刷新恢复时 ref 落 null（懒加载路由页晚于历史回
   it('区域随后注册 ⇒ availability 复原为 waiting（主按钮可点），不被 ref=null 判死', async () => {
     const store = await restoreWithoutRegion()
 
-    // 重建那一刻：模型没给 ref、区域也还没注册 ⇒ ref=null 属实；此刻不可操作也是对的。
-    expect(store.activeUploadHandoff).toMatchObject({ toolCallId: 'u1', ref: null })
+    // 重建那一刻：模型没给 ref、区域也还没注册 ⇒ ref=null、missing；卡仍待决、恢复零回灌。
+    expect(store.activeUploadHandoff).toMatchObject({
+      toolCallId: 'u1', ref: null, status: 'missing', reason: '请先打开导入向导第 1 步'
+    })
     expect(store.uploadHandoffAvailability()).toBe('missing')
+    expect(toolSegments(store.messages[1]).find((part) => part.toolCallId === 'u1'))
+      .toMatchObject({ status: 'pending', requiresAction: true })
+    expect(api.frontendToolResult).not.toHaveBeenCalled()
 
     registerUploadRegion() // 懒加载路由页挂载：区域注册（ref 仍为 null）
 
@@ -298,6 +310,8 @@ describe('A09：刷新恢复时 ref 落 null（懒加载路由页晚于历史回
 
   it('区域随后注册 ⇒ 「选择文件」真的把文件交给页面（不是只有卡面变绿）', async () => {
     const store = await restoreWithoutRegion()
+    expect(store.activeUploadHandoff).toMatchObject({ toolCallId: 'u1', status: 'missing' })
+    expect(api.frontendToolResult).not.toHaveBeenCalled() // 恢复本身零回灌
     const received: File[] = []
     registerUploadRegion(received)
     const file = new File(['bytes'], '币种.xlsx')
@@ -308,14 +322,24 @@ describe('A09：刷新恢复时 ref 落 null（懒加载路由页晚于历史回
 
     expect(picker).toHaveBeenCalledTimes(1)
     expect(received.map((item) => item.name)).toEqual(['币种.xlsx'])
-    const submitted = api.frontendToolResult.mock.calls[0]?.[0] as { result?: string } | undefined
+    expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
+    const submitted = api.frontendToolResult.mock.calls[0]?.[0] as {
+      result?: string; outcome?: string; cancelled?: boolean
+    } | undefined
     expect(submitted?.result).toContain('用户已选择文件')
     expect(submitted?.result).toContain('匹配 1 个配置项')
+    expect(submitted?.outcome).toBe('ok')
+    expect(submitted?.cancelled ?? false).toBe(false) // 成功不携带 cancelled=true
     expect(store.activeUploadHandoff).toBeNull()
   }, 20_000)
 
   it('区域始终未注册 ⇒ 仍 missing（判据不放宽）：不弹 picker，以 failed + 指路收口', async () => {
     const store = await restoreWithoutRegion()
+    // 恢复后、用户主动选择前：仍是待决卡，且没有任何自动失败回灌。
+    expect(store.activeUploadHandoff).toMatchObject({ toolCallId: 'u1', status: 'missing' })
+    expect(toolSegments(store.messages[1]).find((part) => part.toolCallId === 'u1'))
+      .toMatchObject({ status: 'pending', requiresAction: true })
+    expect(api.frontendToolResult).not.toHaveBeenCalled()
     const picker = vi.fn()
     ;(window as unknown as { showOpenFilePicker?: unknown }).showOpenFilePicker = picker
 
@@ -325,8 +349,27 @@ describe('A09：刷新恢复时 ref 落 null（懒加载路由页晚于历史回
     expect(picker).not.toHaveBeenCalled()
     const submitted = api.frontendToolResult.mock.calls[0]?.[0] as { result?: string; outcome?: string } | undefined
     expect(submitted?.result).toContain('导入向导')
-    expect(submitted?.result).toContain('本次未执行上传')
+    expect(submitted?.result).toBe('请先打开导入向导第 1 步') // 缺区域指路，不冒充“已执行/只读未上传”
     expect(submitted?.outcome).toBe('failed')
     expect(store.activeUploadHandoff).toBeNull()
+  }, 20_000)
+
+  it('区域始终未注册 ⇒ 用户放弃：恰一次 cancelled=true，卡转 cancelled，不伪造成功', async () => {
+    const store = await restoreWithoutRegion()
+    expect(store.activeUploadHandoff).toMatchObject({ toolCallId: 'u1', status: 'missing' })
+    expect(api.frontendToolResult).not.toHaveBeenCalled()
+
+    await store.cancelUploadHandoff()
+
+    expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
+    const submitted = api.frontendToolResult.mock.calls[0]?.[0] as {
+      runId?: string; toolCallId?: string; cancelled?: boolean; outcome?: string
+    } | undefined
+    expect(submitted).toMatchObject({ runId: 'run-up', toolCallId: 'u1', cancelled: true })
+    expect(submitted?.outcome).toBeUndefined() // 取消不是成功，也不冒充 failed 结局
+    expect(store.activeUploadHandoff).toBeNull()
+    expect(toolSegments(store.messages[1]).find((part) => part.toolCallId === 'u1'))
+      .toMatchObject({ status: 'cancelled', requiresAction: false })
+    expect(visiblePendingIds(store)).toEqual([])
   }, 20_000)
 })
