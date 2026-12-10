@@ -799,6 +799,16 @@ function cancelMirrorSchedule(): void {
     }
 }
 
+/**
+ * 仅测试用：复位模块级镜像生命周期（订阅标志 / 待写计时 / 上次落盘时刻）。
+ * 未被测试调用时零运行时行为；不写盘、不重建订阅。
+ */
+export function resetSessionMirrorForTests(): void {
+    cancelMirrorSchedule()
+    mirrorStarted = false
+    mirrorLastWriteAt = 0
+}
+
 /** 把一次（已经节流过的）落盘放到浏览器空闲期；没有 idle API 时同步执行。 */
 function writeMirrorWhenIdle(run: () => void): void {
     const requestIdle = (window as unknown as {

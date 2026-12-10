@@ -38463,6 +38463,28 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未修改 SSE 分块、UTF-8 或 Unicode 解析。"},
         "verification-review": {"status":"checked","reason":"先RED后GREEN：目标文件 3F/7P（getDefaults 1≠2、0.3≠0.7、失败用例 1≠2）→10/10；ai-settings-view 26/26；yarn typecheck 通过；全量与 E2E 为 NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:f5f4715d14ac9fb2b2e16d975d9a657c36cc0fdc4981bdbca8b463f46338d79a",
+      "status": "reviewed",
+      "reason": "按 K3 方案修复 A7 125/127/131 的顺序隔离：仅在 frontend/src/stores/ai.ts 增加测试支持出口 resetSessionMirrorForTests()，复用既有 cancelMirrorSchedule 并复位模块级 mirrorStarted/mirrorLastWriteAt；未被测试调用时零运行时行为，不改镜像键/内容、300ms 节流、draftMirrorWarned 或身份键逻辑。测试侧仅在三份既有 spec 的 beforeEach 调用该复位（125/127），以及清 ElMessage 模块级 mock 历史（131），三例业务断言零改。",
+      "reviewedAt": "2026-12-11T05:36:00+08:00",
+      "reviewer": "DeepSeek施工agent-398（wire自证：agentId/usageAgentId=agent-398，modelAlias/usageModel=DeepSeek/deepseek-flash）；K3.1 Pro agent-300 方案APPROVED（frontend-a7-order-isolation-k3-plan.md）",
+      "specChanges": [
+        {"change":"无运行时功能变化：新增仅测试调用的 resetSessionMirrorForTests()，复位模块级镜像订阅标志、待写计时与上次落盘时刻。","reason":"125/127 的整文件红来自模块级 mirrorStarted + detached 订阅绑定首个 store，后续用例 startMirror 早退；需要一个不重建模块图的受控复位口。","impact":"仅显式测试调用时生效；生产启动/发送/镜像写入路径不调用，镜像内容、键、节流窗口、pagehide flush 与警告逻辑均不变。"}
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"仅在 cancelMirrorSchedule 之后新增约 6 行导出函数：调用既有 cancelMirrorSchedule、复位 mirrorStarted/mirrorLastWriteAt；未改 startMirror、writeMirror、flush handler 或任何业务分支。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有 cancelMirrorSchedule 清 timer/idle 句柄，无新增依赖、新状态字段或平行实现。"},
+        "java-api-style": {"status":"checked","reason":"前端 TypeScript 仅新增一个测试支持导出函数，未用 IDEA 格式化，无类型、签名或对外 API 变化。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"不新增日志或异常分支，不吞错；reset 不写盘、不触发补偿写。"},
+        "toc-interaction": {"status":"not-affected","reason":"无用户可见文案、提示或交互变化；生产路径不调用该出口。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"不改请求协议、Redis 键/脚本或并发语义；reset 仅在测试 beforeEach 调用。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未修改 SSE 分块、UTF-8 或 Unicode 解析。"},
+        "verification-review": {"status":"checked","reason":"三目标单例 1/1；整文件 export-filter-ai-panel 14/14、export-filter-draft-mirror 6/6、export-filter-launch-dialog 37P/1F（仅既有 DefSelector 红，不属本批）；npm run typecheck 退出码 0；真实浏览器/全量/E2E 为 NOT_RUN。"}
+      }
     }
   ]
 }

@@ -159,11 +159,18 @@ const taxUnitOnlySchema: ExportFilterSchema[] = [{
   fields: [{ key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }]
 }]
 
+const elMessageMock = ElMessage as unknown as Record<'warning' | 'error' | 'success' | 'info', { mockClear(): void }>
+
 beforeEach(() => {
   api.options.mockReset()
   api.taxUnits.mockReset()
   api.launch.mockReset()
   api.schema.mockReset()
+  // 模块级 ElMessage mock 会在本文件各用例间累计调用历史；每例从空调账开始。
+  elMessageMock.warning.mockClear()
+  elMessageMock.error.mockClear()
+  elMessageMock.success.mockClear()
+  elMessageMock.info.mockClear()
   HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
     this.setAttribute('open', '')
   })
