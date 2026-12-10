@@ -38581,6 +38581,58 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未修改SSE分块、UTF-8或Unicode解析。"},
         "verification-review": {"status":"checked","reason":"各单批均经DeepSeek独立复审和K3终审；组合已逐hunk复核，主仓组合测试/typecheck/build为合并后必验，本记录不冒称已完成。"}
       }
+    },
+    {
+      "fingerprint": "sha256:21b4fca84f13e0abb39a2a6091b4d9dc2a8ffaa2840dfb104d7281b810aef31c",
+      "status": "reviewed",
+      "reason": "purge 提示后即时人工重发窄修逐文件逐 hunk 审查：stores/ai.ts 在 currentAutoRecoveryOperation 旁新增只读 purgeManualSendGate（复用 currentAutoRecoveryOperation/autoRecoveryInFlight/activeRecoveryOperations，不新增恢复字段），并新增 per-store WeakMap<object, operationToken> 临时 claim；send() 在 stopping 等待之后、原 loading/businessWriteBlocked 守卫之前插入窄分支：in-flight 仅 setNotice(ai.notice.purgeRecoveryRunning) 后 not-sent，scheduled 先占 claim、只 cancelAutoRecovery('purged')，再用 try/finally 包住原守卫/ensureSession/第二守卫并以 token 核对释放；purge attempt 的 loadHistory 后与 onExhausted 各加一处“noticeCode 仍为该键才 clearNotice”。NOTICE_SEVERITY 与 zh/en 各新增一个 notice 键。未移动全局 cancelAutoRecovery，未改其它恢复 kind/manualRecovery/loading，未新增排队、自动重放或第二发送链。验证：新增 7 条用例先 RED（<400ms 重发 not-sent、同 tick 双发、在途提示缺失）后 GREEN 7/7；session-purged 整文件 12/12；vue-tsc --noEmit 通过；全量/E2E/真实浏览器 NOT_RUN。",
+      "reviewedAt": "2026-12-11T05:55:25+08:00",
+      "reviewer": "DeepSeek施工agent-370（wire自证：agentId/usageAgentId=agent-370，modelAlias/usageModel=DeepSeek/deepseek-flash）；K3.1 Pro agent-300 方案APPROVED（frontend-purge-immediate-resend-k3-plan.md）",
+      "specChanges": [
+        {"change":"purge 提示后 400ms 内的人工重发：仅当 purged 对账已排期且是唯一恢复 operation 时，本次 send 作废该 purged 对账并继续既有发送链；attempt 在途时不放行，返回 not-sent 并显示“恢复中，完成后可重发，草稿已保留”的双语 notice。","reason":"此前 send 前置守卫在 purge 排期期间直接 not-sent，用户按提示立即重发被静默忽略；attempt 已开始则不能撤销 loadHistory 提交，只能可见反馈。","impact":"只取消 purged 一种恢复；history/preparing/first-frame/manualRecovery/loading/expired 会话仍按原守卫 not-sent 且不取消、不加新提示；不排队、不自动重发旧句、不新增第二 /chat 调用点；成功发送沿用新 sid/身份/代次与既有 clearNotice。"},
+        {"change":"同 tick 双发只允许一次 purge 例外：按 store+operation token 的 WeakMap 临时 claim，占不到直接 not-sent；try/finally 覆盖守卫拒绝、ensureSession 空号/异常等早退并按 token 释放。","reason":"取消 purged 后到 ensureSession 返回、loading 置位之间存在 await 窗口，仅靠 operation 已删除无法阻止同 tick 第二次 send 进入同一发送链。","impact":"claim 只存在于内存 WeakMap，不进入 Pinia 状态/镜像/跨会话存储，不阻塞其它 store；进入既有 loading 轮次后仍由原 loading 守卫负责；不宣称修复通用发送并发。"},
+        {"change":"purge 对账 attempt 成功或耗尽出口在 noticeCode 仍为 ai.notice.purgeRecoveryRunning 时清理该提示；失败耗尽后由既有 manualRecovery 接管。","reason":"避免“恢复中”提示在恢复完成后残留，或覆盖既有 manualRecovery 出口。","impact":"仅条件清理本键；sessionPurged 等其它提示不受影响，成功人工发送仍走既有 clearNotice。"}
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"新增 purgeManualSendGate 只读判定与 WeakMap claim；send() 插入约 30 行窄分支并用 try/finally 释放 claim；purge 闭包成功/onExhausted 各一处条件清提示；另加 NOTICE_SEVERITY 一行。未改其它恢复 kind、通用 send 串行化、取消/重放路径或 loading 语义。"},
+        {"path":"frontend/src/locales/zh-CN.json","status":"checked","reason":"仅在 ai.notice 下新增 purgeRecoveryRunning 一条中文文案，说明恢复完成后可重发、草稿保留；其余键未动。"},
+        {"path":"frontend/src/locales/en-US.json","status":"checked","reason":"与 zh-CN 同键位新增英文文案，英文界面不回退中文；其余键未动。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有 currentAutoRecoveryOperation/autoRecoveryInFlight/activeRecoveryOperations/cancelAutoRecovery 与 setNotice/clearNotice，未新增依赖、恢复状态机或平行调度实现；claim 用内置 WeakMap。"},
+        "java-api-style": {"status":"checked","reason":"前端 TypeScript 仅新增局部类型、函数与一个可选 WeakMap；未用 IDEA 格式化，无公开 API/类型破坏，send 返回契约不变。"},
+        "logging-exception-safety": {"status":"checked","reason":"不新增吞错：in-flight 从静默 not-sent 改为可见 notice；try/finally 保证 claim 在异常/早退时释放；恢复失败仍由既有 manualRecovery 可观测。"},
+        "toc-interaction": {"status":"checked","reason":"仅 purge 已排期时允许本次人工重发；在途给一次可行动的双语提示且草稿保留；其它恢复/loading 仍静默禁发，无排队或第二提示通道。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"不改协议字段、Redis 或后端调用次数：人工发送仍只新增一次既有 /chat，作废 purged 只推进其 epoch/清 timer；不自动重放 410 原句。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未修改 SSE 分块、UTF-8 或 Unicode 解析，仅新增本地 notice 文案与发送前判定。"},
+        "verification-review": {"status":"checked","reason":"先RED后GREEN：新增 7 条用例中 4 条先失败（not-sent、缺在途提示），实现后 7/7；session-purged 整文件 12/12；vue-tsc --noEmit 通过；全量与 E2E 为 NOT_RUN。"}
+      }
+    },
+    {
+      "fingerprint": "sha256:94a58c54bf246a2c178541849fa5d5467c34ed3c97fb6664bfd82047f9e53839",
+      "status": "reviewed",
+      "reason": "purge 即时重发返修（同 tick claim 竞态）逐文件逐 hunk 复审：send() 在 stopping 等待之后、purgeManualSendGate 之前新增无条件 purgeManualSendClaims.has(this) 检查，命中立即 not-sent（不再依赖 gate/token，A 取消 operation 后 B gate=null 也被拦截）；首次 scheduled 仍是 gate 判定后先 WeakMap.set(store, token) 再 cancelAutoRecovery('purged')；本次 send 使用局部 claimedPurgeToken，finally 仅在 !purgeHandedOff 且 token 匹配时释放，成功路径把 purgeHandedOff=true 后保留 claim 到原发送链 loading=true 轮次交接时再按 token 释放。gate/in-flight notice/双语/purged-only 唯一发送链未改。测试强化同 tick 用例：spy ensureSession 用 deferred 挂起 A，B 立即 not-sent 且 ensureSpy 仅 1 次，A 完成后 C 普通发送成功证明 claim 释放；新用例在未修生产时稳定 RED（B 进入 ensureSession 导致 5s 超时）。验证：remediation/tick-green.log 1 passed/12 skipped；session-purged 整文件 13/13；remediation/typecheck.log 非空（命令 + typecheck_exit=0）；全量/E2E/真实浏览器 NOT_RUN。",
+      "reviewedAt": "2026-12-11T06:04:13+08:00",
+      "reviewer": "DeepSeek施工agent-370（wire自证：agentId/usageAgentId=agent-370，modelAlias/usageModel=DeepSeek/deepseek-flash）；K3.1 Pro agent-300 返修APPROVED（frontend-purge-immediate-resend-k3-remediation.md）",
+      "specChanges": [
+        {"change":"purge manual claim 的检查前移到 gate 计算之前且无条件执行：当前 store 已有 claim 时任何 send 立即 not-sent。","reason":"A 持有 claim 并取消 purged operation 后，B 的 gate 为 null；若 claim 检查只在 gate 非空分支，B 会进入 ensureSession 并建立第二条发送链，破坏同 tick 只一次。","impact":"仅当前 store 有进行中的 purge claim 时阻断；不 cancel、不 ensureSession、不建立气泡/轮次、不调用 /chat；其它 store、claim 释放后的普通发送与既有 loading 守卫不变。"},
+        {"change":"claim 生命周期改为本次 send 的局部 claimedPurgeToken：首次 scheduled 先 set 再 cancel；早退/异常在 finally 按 token 释放；成功保留到 loading=true 轮次交接后释放。","reason":"finally 若依赖可能变化的 gate.operation.token，会在 cancel 后 token 不可比对或误删后来 claim 的锁；成功路径提前释放则留下 loading 置位前的空窗。","impact":"释放只删本 token，不清 WeakMap/其它 store；无 TTL、无 Pinia/镜像/存储状态；not-sent/空号/异常不误伤后续重试；普通双发仍由原 loading 守卫负责。"},
+        {"change":"同 tick 测试改为受控 deferred：A 挂起 ensureSession，B 立即 not-sent 且 ensureSpy=1；A 完成后 C 成功证明 claim 释放。","reason":"原测试依赖真实 microtask 让 A 先置 loading，无法证明 claim 生效；必须证明 B 在进入 ensureSession 前被拒。","impact":"断言 api.chat 总计 2（原 410 + A）、A 载荷新 sid/文本、B 无气泡；整文件既有 history/in-flight/换会话/manual/loading/耗尽用例保持。"}
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"send() 仅调整 purge claim 检查顺序、局部 token 与释放时机（loading=true 后）；新增无条件 has(claim) 早退；purgeManualSendGate、in-flight notice、purge 闭包清提示、NOTICE_SEVERITY 与其它恢复/发送路径未改。"},
+        {"path":"frontend/src/locales/zh-CN.json","status":"checked","reason":"本轮未再改文案；上一轮新增的 purgeRecoveryRunning 中文键保留。"},
+        {"path":"frontend/src/locales/en-US.json","status":"checked","reason":"本轮未再改文案；上一轮新增的 purgeRecoveryRunning 英文键保留，不回退中文。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"继续复用 purgeManualSendGate/WeakMap claim/既有 cancelAutoRecovery 与 send 链；无新依赖、无第二锁或恢复状态机。"},
+        "java-api-style": {"status":"checked","reason":"前端 TypeScript 仅调整局部变量与判断顺序；未用 IDEA 格式化，无公开 API/返回契约变化。"},
+        "logging-exception-safety": {"status":"checked","reason":"早退/异常 finally 按 token 释放，避免 claim 滞留；in-flight 仍可见 notice；无新增吞错或静默路径。"},
+        "toc-interaction": {"status":"checked","reason":"同 tick 第二次发送立即 not-sent 且无气泡/无提示；首次 scheduled 重发仍走既有链；其它恢复/loading 门禁不变。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"不改协议/Redis/后端；每次人工发送仍只新增一次既有 /chat，purged-only cancel 与 epoch 守卫保持。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未修改 SSE 分块、UTF-8 或 Unicode 解析。"},
+        "verification-review": {"status":"checked","reason":"同 tick 强化用例未修生产时 RED（超时证明 B 进入 ensureSession），修复后 GREEN；整文件 13/13；typecheck 非空日志 exit=0；全量与 E2E 为 NOT_RUN。"}
+      }
     }
   ]
 }

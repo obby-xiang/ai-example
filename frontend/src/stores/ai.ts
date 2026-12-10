@@ -894,6 +894,57 @@ function currentAutoRecoveryOperation(
     && operation.epoch === autoRecoveryEpoch(kind) ? operation : undefined
 }
 
+type PurgeManualSendGate = { operation: AutoRecoveryOperation; phase: 'scheduled' | 'in-flight' }
+
+/**
+ * purge 提示后即时人工重发的窄 gate（只读现有 operation/epoch/in-flight 状态）。
+ *
+ * <p>仅当 purged 对账是**唯一**持有恢复门禁者、且当前不在 loading/manualRecovery/过期会话时返回：
+ * - `scheduled`：timer 尚未触发，本次人工发送可作废这一条 purged 对账后继续既有发送链；
+ * - `in-flight`：attempt 已开始（可能在 loadHistory），不放行，只给可见反馈。
+ *
+ * <p>其它恢复类型（preparing/first-frame/history）任一在场即返回 null，保持既有禁发；
+ * 不取消其它 kind、不移动全局 cancelAutoRecovery。
+ */
+function purgeManualSendGate(store: {
+    sessionId: string
+    loading: boolean
+    manualRecovery: AiManualRecoveryView | null
+    sessionExpiryState: 'unknown' | 'alive' | 'expired' | 'purged'
+}): PurgeManualSendGate | null {
+    const operation = currentAutoRecoveryOperation(store, 'purged')
+    if (operation === undefined) {
+        return null
+    }
+    if (store.loading || store.manualRecovery !== null) {
+        return null
+    }
+    if (store.sessionExpiryState === 'expired' || store.sessionExpiryState === 'purged') {
+        return null
+    }
+    for (const kind of ['preparing', 'first-frame', 'history'] as const) {
+        if (currentAutoRecoveryOperation(store, kind) !== undefined) {
+            return null
+        }
+    }
+    // 只允许 purged 是当前唯一恢复 operation（排除并发的手动 loadHistory 等）。
+    // attempt 在途时 loadHistory 自身会再开嵌套 operation，因此以 in-flight 事实为准；
+    // 嵌套 operation 属于本次 purged attempt，不是“其它恢复类型”。
+    const inFlight = autoRecoveryInFlight.get('purged') === operation
+    if (!inFlight && (activeRecoveryOperations.size !== 1 || !activeRecoveryOperations.has(operation.token))) {
+        return null
+    }
+    return {operation, phase: inFlight ? 'in-flight' : 'scheduled'}
+}
+
+/**
+ * 同 tick 防双发：按 store 隔离的临时 claim（operation token）。
+ *
+ * <p>只覆盖“取消 purged 后、ensureSession await 期间 loading 尚未置位”的窗口；
+ * 不进入 Pinia 状态、镜像或跨会话存储；WeakMap 随 store 回收。
+ */
+const purgeManualSendClaims = new WeakMap<object, number>()
+
 function hasTerminalFollowupRecovery(
     store: { sessionId: string; manualRecovery: AiManualRecoveryView | null },
     runId: string
@@ -4889,6 +4940,7 @@ const NOTICE_SEVERITY: Readonly<Record<string, NoticeSeverity>> = {
     'ai.notice.historyEarlierFailed': 'error',
     'ai.notice.healthProbeFailed': 'warning',
     'ai.notice.sessionPurged': 'warning',
+    'ai.notice.purgeRecoveryRunning': 'warning',
     'ai.notice.decisionPending': 'warning',
     'ai.notice.runExpired': 'warning',
     'ai.notice.decisionSubmitting': 'warning',
@@ -9633,16 +9685,47 @@ export const useAiStore = defineStore('ai', {
             if (this.stopping) {
                 await waitForStopSettlement()
             }
-            if (this.loading || this.businessWriteBlocked) {
-                // 在途轮或恢复对账期间输入框可输入，但回车/发送**不响应且零提示**：
-                // 不弹 notice、不写占位气泡、不清草稿。恢复完成后才按权威状态重新开放发送。
+            // 当前 store 有进行中的 purge manual claim：立即拒绝，且必须在计算 gate 之前。
+            // A 已取消 purged operation 后 B 的 gate 会是 null，仍不得进入 ensureSession/发送链。
+            if (purgeManualSendClaims.has(this)) {
                 return {outcome: 'not-sent', userMessageId: null}
             }
-            // Task 4 引导门：会话必须由后端发号；拿不到号（身份未就绪/发号失败）就**不发请求**，
-            // 也绝不把空 id 交给后端（前端已在入口处拒绝，服务端 identity/session 校验才有意义）。
-            const sessionId = await this.ensureSession()
-            if (sessionId === '' || this.loading || this.businessWriteBlocked) {
+            const purgeGate = purgeManualSendGate(this)
+            if (purgeGate?.phase === 'in-flight') {
+                // purged attempt 已开始（可能在 loadHistory）：不放行，但给可见反馈、草稿不动。
+                setNotice(this, 'ai.notice.purgeRecoveryRunning')
                 return {outcome: 'not-sent', userMessageId: null}
+            }
+            let claimedPurgeToken: number | null = null
+            let purgeHandedOff = false
+            if (purgeGate !== null) {
+                // 先占 claim 再 cancel：同 tick 第二次 send 即使 gate 已变 null，也会被上面的检查拦住。
+                purgeManualSendClaims.set(this, purgeGate.operation.token)
+                claimedPurgeToken = purgeGate.operation.token
+                // 只作废这一条**已排期未执行**的 purged 对账；不改其它恢复类型，不重复取消。
+                cancelAutoRecovery('purged')
+            }
+            let sessionId = ''
+            try {
+                if (this.loading || this.businessWriteBlocked) {
+                    // 在途轮或恢复对账期间输入框可输入，但回车/发送**不响应且零提示**：
+                    // 不弹 notice、不写占位气泡、不清草稿。恢复完成后才按权威状态重新开放发送。
+                    return {outcome: 'not-sent', userMessageId: null}
+                }
+                // Task 4 引导门：会话必须由后端发号；拿不到号（身份未就绪/发号失败）就**不发请求**，
+                // 也绝不把空 id 交给后端（前端已在入口处拒绝，服务端 identity/session 校验才有意义）。
+                sessionId = await this.ensureSession()
+                if (sessionId === '' || this.loading || this.businessWriteBlocked) {
+                    return {outcome: 'not-sent', userMessageId: null}
+                }
+                purgeHandedOff = true
+            } finally {
+                // 早退/异常立即释放本次 claim（以本次 send 的局部 token 为准）；
+                // 成功路径保留到 loading=true 的轮次交接后再释放，由原 loading 守卫接管双发。
+                if (!purgeHandedOff && claimedPurgeToken !== null
+                    && purgeManualSendClaims.get(this) === claimedPurgeToken) {
+                    purgeManualSendClaims.delete(this)
+                }
             }
             const workspace = useWorkspaceStore()
             // 新消息 = 真正换轮：上一轮"正在接管但未登记"的 run 不再属于当前轮（问题2）。
@@ -9659,6 +9742,11 @@ export const useAiStore = defineStore('ai', {
             const userMessageId = userMessage.id
             const assistant = this.appendAssistantMessage()
             this.loading = true
+            // 轮次交接完成：释放本次 purge claim；此后普通双发由既有 loading 守卫负责。
+            if (claimedPurgeToken !== null && purgeManualSendClaims.get(this) === claimedPurgeToken) {
+                purgeManualSendClaims.delete(this)
+                claimedPurgeToken = null
+            }
             this.stopped = false
             clearNotice(this)
             this.clearManualRecovery()
@@ -9986,8 +10074,14 @@ export const useAiStore = defineStore('ai', {
                         // 绝不把用户那句话再发一遍（那是第二次真实副作用，且与面板的失败回稿叠成重复文本）。
                         this.canStartAutoRecovery('purged', async () => {
                             await this.loadHistory()
+                            if (this.noticeCode === 'ai.notice.purgeRecoveryRunning') {
+                                clearNotice(this)
+                            }
                             return this.historyError === null && this.currentError === null
                         }, () => {
+                            if (this.noticeCode === 'ai.notice.purgeRecoveryRunning') {
+                                clearNotice(this)
+                            }
                             const error = this.historyError ?? this.currentError
                             if (error !== null) {
                                 this.sealRecordedRecovery()

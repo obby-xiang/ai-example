@@ -194,6 +194,7 @@
       "staleConfirmCard": "已失效，本轮已结束，未执行。",
       "mirrorQuotaExceeded": "当前浏览器无法保存本轮草稿，刷新后可能看不到刚才的对话。",
       "sessionPurged": "对话已自动更新。刚才那条消息没有发出，内容已保留在输入框，请重新发送。",
+      "purgeRecoveryRunning": "正在为新会话做一次恢复对账，完成后即可重新发送；输入草稿已保留。",
       "sessionExpired": "本次对话已过期，旧内容仅本机可见；发送已暂停。可新建对话，输入草稿会保留。",
       "formSubmittedElsewhere": "该表单已在其他窗口提交，本地填写已停止",
       "upstreamRetry": "连接中断，正在恢复",
