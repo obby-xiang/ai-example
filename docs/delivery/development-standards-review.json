@@ -38441,6 +38441,28 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未修改SSE分块、UTF-8或Unicode解析。"},
         "verification-review": {"status":"checked","reason":"先RED后GREEN：基线1F/8P（expected running to be unknown），修复后9/9；typecheck通过；全量与E2E为NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:6da6c1b908442620d80cdf5117b82a6c48087463cda5229df5396077bb62c0fe",
+      "status": "reviewed",
+      "reason": "按K3终审与设计修复「保存 provider 后默认参数不刷新」：AiSettingsView.vue 的 saveProvider 成功分支在既有 await refreshProviders().catch(...) 之后新增一行 await refreshDefaults() 与四行说明注释（仅此一处 hunk）；PUT 失败路径不触发任何刷新，未恢复 load()（故不新增 health 请求、不重置 loadError），未改 refreshDefaults/fillDefaults/defaultsBaseline。保存成功后默认参数区跟随一次：脏字段由既有基线判脏保留、干净字段与干净 target 跟随新服务端；defaults 读取失败只在既有 ai-settings-defaults-error 区段可见可重试，保存成功 toast 保留，不把已成功的保存改报为失败。测试侧同步去真空：I2 原始 加 getDefaults=2/health=1/脏温0.95/干净topP0.5，新增失败用例并实际点击重试验证第三次请求成功与错误块消失。目标文件基线3F/7P转10/10，ai-settings-view.spec.ts 26/26，yarn typecheck 通过；全量与 E2E 为 NOT_RUN。",
+      "reviewedAt": "2026-12-11T05:17:30+08:00",
+      "reviewer": "DeepSeek施工agent-388（wire自证：agentId/usageAgentId=agent-388，modelAlias/usageModel=DeepSeek/deepseek-flash）；K3.1 Pro agent-300 方案APPROVED（frontend-settings-defaults-refresh-k3-plan.md）",
+      "specChanges": [
+        {"change":"AI 设置页保存 provider 成功后增加一次默认参数（defaults）刷新。","reason":"e4947950 把 saveProvider 的 await load() 收窄为只 refreshProviders 后，默认模型/参数区停在旧值；他端改动或保存后新的默认模型无法回显，且 I2 原始因“根本没有重载”而真空通过。","impact":"保存成功路径多一次 GET /defaults；默认参数区干净字段跟随新值、脏字段按既有 defaultsBaseline 保留；PUT 失败路径与其它设置动作（启停/删除/模型管理/清密钥）不变；defaults 读取失败只在默认参数区显示既有错误块与重试，保存成功 toast 保留。"}
+      ],
+      "files": [
+        {"path":"frontend/src/views/AiSettingsView.vue","status":"checked","reason":"仅 saveProvider 成功分支新增一行 await refreshDefaults() 与说明注释；refreshProviders、refreshDefaults、fillDefaults、defaultsBaseline、load 及失败 catch 分支均未改。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有 refreshDefaults 与 fillDefaults 的基线判脏，无新增依赖、状态字段或平行实现。"},
+        "java-api-style": {"status":"checked","reason":"前端 TypeScript 仅新增一次既有函数调用与注释，未用 IDEA 格式化，无新 API、新类型或签名变化。"},
+        "logging-exception-safety": {"status":"checked","reason":"不新增吞错：refreshDefaults 既有内部 catch 记日志并置 defaultsError，保存成功与刷新失败双事实各自可见，不伪装成功或失败。"},
+        "toc-interaction": {"status":"checked","reason":"保存后默认参数区静默跟随一次，不新增提示或确认；失败沿用既有区段错误块与重试按钮，无技术话术。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"不改协议字段、Redis 或并发语义；多出的一次 GET /defaults 由既有 defaultsLoadSeq 守卫，连续保存以最后一次结果为准。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未修改 SSE 分块、UTF-8 或 Unicode 解析。"},
+        "verification-review": {"status":"checked","reason":"先RED后GREEN：目标文件 3F/7P（getDefaults 1≠2、0.3≠0.7、失败用例 1≠2）→10/10；ai-settings-view 26/26；yarn typecheck 通过；全量与 E2E 为 NOT_RUN。"}
+      }
     }
   ]
 }

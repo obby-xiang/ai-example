@@ -13,6 +13,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { ApiError } from '@/api/http'
 
 const api = vi.hoisted(() => ({
   listProviders: vi.fn(),
@@ -269,18 +270,27 @@ describe('I1 保存/清除成功后密钥不得留在表单或回滚', () => {
 })
 
 describe('I2 默认参数区的脏值同样不被任何 load 清空', () => {
-  it('I2 原始：改了温度后其它卡片触发重载 ⇒ 温度输入框保持用户值', async () => {
+  it('I2 原始：改了温度后其它卡片触发重载 ⇒ 温度保持用户值，干净字段跟随新服务端', async () => {
+    // 首次挂载返回基线 0.3/0.9；保存后的重载带来"他端改过"的 0.7/0.5（须在 mount 前排队）
+    api.getDefaults
+      .mockResolvedValueOnce(defaultsFixture())
+      .mockResolvedValue({ ...defaultsFixture(), temperature: 0.7, topP: 0.5 })
     const wrapper = await mountView()
     api.updateProvider.mockResolvedValue(providerFixture('8', 'qwen', 'Qwen'))
     const temperature = wrapper.find('[data-testid="default-temperature"]')
     await temperature.setValue('0.95')
 
-    // B 卡保存 = 一次 load()（会重建卡片表单与默认参数区）
+    // B 卡保存 ⇒ providers + defaults 各刷新一次（不是整份 load：health 仍只有挂载那一次）
     await wrapper.findAll('[data-testid="save-provider"]')[1]!.trigger('click')
     await flushPromises()
 
+    expect(api.getDefaults).toHaveBeenCalledTimes(2)
+    expect(api.health).toHaveBeenCalledTimes(1)
+    // 脏值保留；干净字段跟随新服务端值（证明"重载发生了但脏值仍未被覆盖"）
     expect((wrapper.find('[data-testid="default-temperature"]').element as HTMLInputElement).value)
       .toBe('0.95')
+    expect((wrapper.find('[data-testid="default-top-p"]').element as HTMLInputElement).value)
+      .toBe('0.5')
     wrapper.unmount()
   })
 
@@ -294,6 +304,40 @@ describe('I2 默认参数区的脏值同样不被任何 load 清空', () => {
 
     expect((wrapper.find('[data-testid="default-temperature"]').element as HTMLInputElement).value)
       .toBe('0.7')
+    wrapper.unmount()
+  })
+
+  it('I2 失败：保存成功但 defaults 重载失败 ⇒ 双事实各自可见，点击重试后恢复', async () => {
+    // 挂载成功 → 保存后那次失败 → 重试成功（三次响应须在 mount 前排队）
+    api.getDefaults
+      .mockResolvedValueOnce(defaultsFixture())
+      .mockRejectedValueOnce(new ApiError('defaults unavailable', 503, 'UNREACHABLE', null))
+      .mockResolvedValueOnce({ ...defaultsFixture(), temperature: 0.6, topP: 0.5 })
+    const wrapper = await mountView()
+    api.updateProvider.mockResolvedValue(providerFixture('8', 'qwen', 'Qwen'))
+
+    await wrapper.findAll('[data-testid="save-provider"]')[1]!.trigger('click')
+    await flushPromises()
+
+    // 双事实：provider 保存成功保留；defaults 读取失败独立可见、不并入保存失败
+    expect(toast.success).toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(api.getDefaults).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-testid="ai-settings-defaults-error"]').exists()).toBe(true)
+    // 失败不伪造服务端值：保持最后一次已知值
+    expect((wrapper.find('[data-testid="default-temperature"]').element as HTMLInputElement).value)
+      .toBe('0.3')
+
+    // 区段重试：第三次请求成功 ⇒ 错误块消失、干净字段显示新值
+    await wrapper.find('[data-testid="ai-settings-defaults-retry"]').trigger('click')
+    await flushPromises()
+
+    expect(api.getDefaults).toHaveBeenCalledTimes(3)
+    expect(wrapper.find('[data-testid="ai-settings-defaults-error"]').exists()).toBe(false)
+    expect((wrapper.find('[data-testid="default-temperature"]').element as HTMLInputElement).value)
+      .toBe('0.6')
+    expect((wrapper.find('[data-testid="default-top-p"]').element as HTMLInputElement).value)
+      .toBe('0.5')
     wrapper.unmount()
   })
 })
