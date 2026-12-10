@@ -182,12 +182,12 @@ class SystemPromptHitlConfirmTest {
 			.contains("不得要求用户另发一轮")
 			.contains("不得代替用户确认")
 			.contains("宿主筛选确认卡批准前不得真实执行");
-		assertThat(toolRules).as("配置选择由宿主平铺选择卡完成，模型不得代选")
-			.contains("配置选择由宿主选择卡完成")
+		assertThat(toolRules).as("配置选择由宿主选择卡完成，模型不得代选")
+			.contains("首次/未初始化选择仍由宿主选择卡负责")
 			.contains("不使用 generative_form 代选");
 		assertThat(toolRules).as("启动导出与下载旧结果严格分离")
-			.contains("只有用户明确提出下载导出文件意图时才调用 download_export_files")
-			.contains("查看或编辑导出文件不等于下载")
+			.contains("只有用户明确提出下载既有导出文件意图时才调用 download_export_files")
+			.contains("查看导出文件不等于下载")
 			.contains("任务或作业完成状态本身不是授权");
 		assertThat(toolRules).as("高危动作由确认卡承接，用户批准后才执行；模型不再直调 start_export")
 			.contains("创建仍走确认卡")

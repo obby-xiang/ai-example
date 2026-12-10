@@ -12,15 +12,20 @@ class SystemPromptNewTaskCreationTest {
     @Test
     void creationPromptKeepsActionPriorityWithoutReadOnlyPrerequisites() {
         String prompt = ResilientChatService.SYSTEM_PROMPT;
+        String rules = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK));
 
-        assertThat(prompt).contains("用户明确要求创建任务时直接调用 create_task")
-                .contains("已知配置名和条件直接复用")
-                .contains("不得以任何只读工具作为创建前置")
+        assertThat(prompt).contains("用户要求导出、筛选或准备导出配置")
+                .contains("准确配置编码直接调用 create_task")
+                .contains("已知信息复用")
+                .contains("直接用于对应工具")
+                .contains("不得用知识库或 get_config_def 作为创建前置")
                 .contains("list_config_defs")
                 .contains("get_config_def")
-                .contains("用户提及的配置传编码或名称，未提及时 defCodes=[]")
-                .contains("字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析")
+                .contains("完全未指定配置直接 create_task 并传 defCodes=[]")
                 .doesNotContain("即使需要确认配置编码也先创建任务，由宿主继续选择/补充");
+        assertThat(rules).as("字段兜底与新建优先级已迁到能力包文本")
+                .contains("字段未知时省略 fieldCode 或传 null，宿主按公共计税单元解析")
+                .contains("默认就是新建");
     }
 
     @Test

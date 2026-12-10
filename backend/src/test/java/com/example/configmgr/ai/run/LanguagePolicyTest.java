@@ -36,10 +36,13 @@ class LanguagePolicyTest {
 	@Test
 	void mainPromptDeclaresDefaultChineseAndFollowsUserLanguage() {
 		assertThat(ResilientChatService.SYSTEM_PROMPT)
-			.as("4B 的前半：默认中文")
-			.contains("默认使用中文回复")
-			.as("4B 的后半：用户用其它语言则从其语言")
-			.contains("按其语言回答");
+			.as("主提示声明跟随用户语言，最终裁决交给本轮语言段")
+			.contains("跟随用户语言")
+			.contains("回答语言（本轮）");
+		assertThat(new ReplyLanguage(ReplyLanguage.ZH_CN).directive())
+			.as("4B：未指定语言 / 无法判定时回退 zh-CN（默认中文）")
+			.contains("用户明确指定回答语言时服从该要求")
+			.contains("最终回退 zh-CN");
 	}
 
 	@Test
@@ -51,12 +54,16 @@ class LanguagePolicyTest {
 
 	@Test
 	void mainPromptProtectsInternalProtocolIdentifiers() {
-		String prompt = ResilientChatService.SYSTEM_PROMPT;
+		String directive = new ReplyLanguage(ReplyLanguage.ZH_CN).directive();
 
-		assertThat(prompt).contains("工具名").contains("参数名").contains("错误码").contains("doc_id");
-		assertThat(prompt).as("必须显式禁止翻译，否则'随用户语言'会把协议标识一起翻掉")
-			.contains("保持原样")
-			.contains("不要翻译");
+		assertThat(directive).as("语言段点名内部标识并禁止翻译")
+			.contains("工具名")
+			.contains("错误码")
+			.contains("不翻译或改写");
+		assertThat(ResilientChatService.SYSTEM_PROMPT)
+			.as("主提示把标识口径交给本轮语言段统一裁决")
+			.contains("回答语言（本轮）")
+			.contains("工具调用和引用所需的标识除外");
 	}
 
 	/**
@@ -76,11 +83,11 @@ class LanguagePolicyTest {
 			.doesNotContain("允许用户给出下一步指令")
 			.doesNotContain("请回复「继续」")
 			.doesNotContain("引导用户回复继续指令")
-			.contains("不要要求用户给出下一步指令");
+			.contains("不得要求用户另发一轮");
 		assertThat(prompt)
-			.as("续作由模型在同一运行内按批接续，不靠用户补指令")
-			.contains("下一批按最新披露")
-			.contains("一批只做一步");
+			.as("续作由模型在同一运行内连续推进，跨批以最新披露为准")
+			.contains("所有能同轮完成的步骤必须连续推进")
+			.contains("跨批后以最新披露");
 		assertThat(new ReplyLanguage(ReplyLanguage.ZH_CN).directive())
 			.as("zh-CN 语言段不得索取继续指令")
 			.doesNotContain("下一步指令")
