@@ -248,6 +248,9 @@ class CancelLedgerConformanceTest {
 	 */
 	@Test
 	void cancelledPartialReplyIsPersistedWithTheStoppedMarker() {
+		// 快照读口按真实 Redis 语义返回副本：取消收尾先原地改终态再 commitTerminal，
+		// 同一引用会让替身把它读成"已是终态"而拒绝提交，记忆收敛因此被跳过。
+		this.store.setDeepCopySnapshot(true);
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.concat(
 				Flux.just(chunk("区域费率是按区域")),
 				Flux.error(new StreamViolationException(StreamViolationException.CANCELLED, "本轮对话已被取消"))));
