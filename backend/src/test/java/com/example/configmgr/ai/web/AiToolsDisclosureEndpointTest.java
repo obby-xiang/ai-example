@@ -57,7 +57,8 @@ class AiToolsDisclosureEndpointTest {
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.context").value("page:tasks"))
                 .andExpect(jsonPath("$.data.toolNames").value(hasItem("list_config_defs")))
-                .andExpect(jsonPath("$.data.toolNames").value(hasItem("start_export")))
+                .andExpect(jsonPath("$.data.toolNames").value(hasItem("create_task")))
+                .andExpect(jsonPath("$.data.toolNames").value(not(hasItem("start_export"))))
                 .andExpect(jsonPath("$.data.toolNames").value(not(hasItem("start_publish"))));
     }
 
@@ -79,16 +80,16 @@ class AiToolsDisclosureEndpointTest {
         JsonNode tools = fetchData(null, "EXPORT", "EXPORT").path("tools");
         assertThat(tools.isArray()).isTrue();
 
-        JsonNode export = null;
+        JsonNode createTask = null;
         for (JsonNode tool : tools) {
-            if ("start_export".equals(tool.path("name").asText())) {
-                export = tool;
+            if ("create_task".equals(tool.path("name").asText())) {
+                createTask = tool;
             }
         }
-        assertThat(export).as("task:EXPORT/EXPORT 应披露 start_export").isNotNull();
-        assertThat(export.path("riskLevel").asText()).isEqualTo("DANGER");
-        assertThat(export.path("channel").asText()).isEqualTo("BACKEND");
-        assertThat(export.path("scopePatterns").isArray()).isTrue();
+        assertThat(createTask).as("task:EXPORT/EXPORT 应披露 create_task").isNotNull();
+        assertThat(createTask.path("riskLevel").asText()).isEqualTo("DANGER");
+        assertThat(createTask.path("channel").asText()).isEqualTo("BACKEND");
+        assertThat(createTask.path("scopePatterns").isArray()).isTrue();
     }
 
     /**
@@ -157,7 +158,8 @@ class AiToolsDisclosureEndpointTest {
     @Test
     void batchStopCategoriesAreWiredFromToolAnnotations() {
         assertThat(toolRegistry.categoryOf("create_task")).isEqualTo(ToolMeta.Category.W);
-        assertThat(toolRegistry.categoryOf("start_export")).isEqualTo(ToolMeta.Category.J);
+        // J 类启动工具已退出模型注册：不再有 J 类模型工具，退役工具也不得被补回元数据
+        assertThat(toolRegistry.categoryOf("start_export")).isNull();
     }
 
     /**
