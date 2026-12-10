@@ -38485,6 +38485,50 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未修改 SSE 分块、UTF-8 或 Unicode 解析。"},
         "verification-review": {"status":"checked","reason":"三目标单例 1/1；整文件 export-filter-ai-panel 14/14、export-filter-draft-mirror 6/6、export-filter-launch-dialog 37P/1F（仅既有 DefSelector 红，不属本批）；npm run typecheck 退出码 0；真实浏览器/全量/E2E 为 NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:725f52fc70fea2bbef2a87c6f5e299eef7f8fb5d4a17e10142c947fe82512afe",
+      "status": "reviewed",
+      "reason": "按K3.1 Pro最终APPROVED方案（frontend-directory-gate-history-v2-k3-plan.md）修复目录门等待后历史静默跳过，仅改 stores/ai.ts：A 目录门等待后身份归属优先（identity 非空 + sessionId 非空 + sessionIdentity 与 identity 一致才复用，匿名 null/null 一律不复用，归属不一致且代次已变返回空、未变走既有当前身份发号单飞）；B 每次 directoryGate Promise 携带私有不可变 {restoredHistoryFor}（仅指针恢复且门内历史实际提交成功才为 sid，新发号/失败/早退均 null，多等待方共享只读不消费，旧门结果只活在旧 Promise，finally 仍按实例比较清当前引用）；loadHistory/loadHistoryInner 显式布尔成功（completeHistoryWithoutMessageCommit 守卫失效与全部早退 false，末尾仅守卫有效且成功收口后 true），loadHistory 仅入口无号时局部捕获本次门、结果 sid 与当前 sid 及归属一致才跳过重复请求，门结束后显式刷新照常发新请求。未改 sessionGate/token/sessionEpoch 既有校验、adoptFreshSession 清场、目录重试/空目录策略、锁探活、loadContext、面板启动顺序与 C3 latest/before。测试只改 ai-tenant-identity-guards.spec.ts（U1-U9）；失败/未提交门结果不得让外层跳过（U9 失败1+补载1）。证据：阶段1仅A 时 U1 转绿、U2 2次/U3 3次为RED；阶段2 A+B 后 U1-U9 逐条单跑全绿、整文件14/14、vue-tsc --noEmit 通过；全量/E2E/真实后端为 NOT_RUN。",
+      "reviewedAt": "2026-12-11T05:34:29+08:00",
+      "reviewer": "DeepSeek施工agent-371（wire自证：agentId/usageAgentId=agent-371，modelAlias/usageModel=DeepSeek/deepseek-flash）；K3.1 Pro agent-300 最终APPROVED（frontend-directory-gate-history-v2-k3-plan.md）",
+      "specChanges": [
+        {"change":"ensureSession 目录门等待后的顺序改为「当前身份非空 + 有会话号 + sessionIdentity 与 identity 一致」优先复用，再判 entryEpoch；匿名 null/null 不复用。","reason":"门内 enterIdentity/adoptFreshSession 合法换代后，外层若先判代次会把门内已发号误判为失败，导致历史零请求。","impact":"切身份、身份未落定、目录不可用继续 fail-closed；归属不一致且代次已变返回空，未变仅走既有当前身份发号单飞，不重复发号、不返回旧号。"},
+        {"change":"directoryGate 由 Promise<void> 改为 Promise<DirectoryGateResult={readonly restoredHistoryFor:string|null}>；enterIdentity/loadTenantDirectoryOnce 返回该结果，loadHistory 在入口无号时局部捕获本次门并按结果 sid 与当前归属跳过重复请求。","reason":"指针恢复分支在门内已 await loadHistory；并行等待方需要共享同一不可变事实且不被消费，旧门不得污染新门。","impact":"新发号/失败/早退门结果为 null，多等待方只读同一结果，门后显式刷新与入口已有号不读旧结果、照常发新请求。"},
+        {"change":"loadHistory 与 loadHistoryInner 返回显式布尔成功；completeHistoryWithoutMessageCommit 返回是否实际提交，守卫失效与全部早退返回 false，仅真实提交终局返回 true。","reason":"await 返回或 helper 被调用不能证明历史已提交；门结果只在成功提交后设置，避免把失败/缺口变成静默跳过。","impact":"无会话、异常、stopped/stale 早退均为 false；门内失败时结果为 null，外层补载并以真实提交成功收口。"}
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"仅目录门等待分支的归属优先复用、DirectoryGateResult 私有结果链、loadHistory/loadHistoryInner 成功布尔与等待方跳过；未改发号单飞、令牌、代次校验、清场范围或目录策略。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有 isSameIdentity 归属不变量、既有 Promise/finally 单飞与既有恢复入口，无新增依赖、持久化字段或平行实现。"},
+        "java-api-style": {"status":"checked","reason":"前端 TypeScript 仅新增一个内部 interface 与常量、两处 Promise 返回类型和一个布尔返回；未用 IDEA 格式化，无公共 API 或外部协议变更。"},
+        "logging-exception-safety": {"status":"checked","reason":"失败仍走既有 logCaughtError/sealRecovery/scheduleHistoryRecovery；布尔成功只在真实提交终局返回，不吞错、不把未提交伪装成成功。"},
+        "toc-interaction": {"status":"checked","reason":"无用户可见文案或交互变化；仅在门内已成功恢复同一会话时跳过重复拉取，面板启动顺序与提示不变。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"不改请求协议、Redis 或并发语义；发号单飞、令牌作废、代次校验与自动恢复预算不变，多等待方只读同一不可变结果。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改 SSE 分块、UTF-8 或 Unicode 解析。"},
+        "verification-review": {"status":"checked","reason":"阶段1仅A：U1 绿、U2/U3 红（2/3 次请求）；阶段2 A+B：U1-U9 逐条单跑全绿、整文件14/14、vue-tsc --noEmit 通过；全量/E2E/真实后端为 NOT_RUN。"}
+      }
+    },
+    {
+      "fingerprint": "sha256:2752f9f653a4dfa2567e0dd30f6fdfb1263d8300e500001bcf3cd06b0c461be0",
+      "status": "reviewed",
+      "reason": "合并A7顺序隔离与目录门历史恢复两个已独立双审批准分支：组合后的frontend/src/stores/ai.ts同时保留无运行时副作用的resetSessionMirrorForTests测试支持和directoryGate Promise私有恢复结果/真实历史提交布尔/非空身份归属优先。ai.ts自动合并无内容冲突，仅ledger需保留双方记录；本记录覆盖合并后的新组合blob，不复用单批指纹。新增行为不超出两批各自批准范围，主仓组合测试、typecheck和build在合并提交后复验。",
+      "reviewedAt": "2026-12-11T05:46:31+08:00",
+      "reviewer": "主控合并逐hunk复核；A7 K3.1 Pro agent-1648终审APPROVED；目录门K3.1 Pro agent-300终审APPROVED",
+      "specChanges": [],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"组合保留A7测试reset与目录门恢复修复，双方生产hunk位置不同且无语义覆盖；无额外第三项功能变化。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用两批既有cancelMirrorSchedule、directoryGate、ensureSession与历史提交路径，无新依赖或第三套机制。"},
+        "java-api-style": {"status":"not-affected","reason":"前端TypeScript组合合并，无Java变更，未使用IDEA格式化前端。"},
+        "logging-exception-safety": {"status":"checked","reason":"目录门失败仍按既有异常与恢复路径处理，A7 reset不写盘不补偿写；合并不吞异常或伪造成功。"},
+        "toc-interaction": {"status":"checked","reason":"无新增提示或交互，目录门只避免重复/遗漏历史，A7 reset生产路径不调用。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"不改请求、Redis、代次与令牌协议；多等待方不可变结果和既有发号单飞保持。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未修改SSE分块、UTF-8或Unicode解析。"},
+        "verification-review": {"status":"checked","reason":"两个单批均经DeepSeek独立复审和K3终审；组合内容已逐hunk复核，主仓组合测试/typecheck/build为合并后必验，当前记录不冒称已完成。"}
+      }
     }
   ]
 }

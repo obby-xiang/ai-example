@@ -352,8 +352,18 @@ interface HealthProbeResult {
 }
 
 let healthProbe: Promise<HealthProbeResult> | null = null
+/**
+ * 单次目录门的私有结果（不可变）：仅"指针恢复且门内历史**实际提交成功**"时为对应会话号。
+ * 结果随该次 gate Promise 存活，所有等待方只读同一份，不清空、不跨门复用。
+ */
+interface DirectoryGateResult {
+    readonly restoredHistoryFor: string | null
+}
+
+const NO_RESTORED_HISTORY: DirectoryGateResult = {restoredHistoryFor: null}
+
 /** 目录加载单飞句柄（`ensureSession` 在需要身份时等待它，而不是让面板阻塞启动）。 */
-let directoryGate: Promise<void> | null = null
+let directoryGate: Promise<DirectoryGateResult> | null = null
 let directoryGateEpoch = -1
 
 function applyExistingCompactionEvent(
@@ -6125,33 +6135,46 @@ export const useAiStore = defineStore('ai', {
          * <p>每次调用登记独立 token，finally 只释放本次操作；活动集合为空时才复位
          * `restoringRecovery`，嵌套或 A→B 的旧调用不会误清另一调用的在途标记。
          */
-        async loadHistory(): Promise<void> {
+        async loadHistory(): Promise<boolean> {
             const ownership = this.ensureTabOwnership()
             if (ownership !== null) {
                 await ownership
             }
+            // 入口无号才可能等待目录门：局部捕获**这一次**的门，落定后读它的私有结果。
+            const entrySessionId = this.sessionId
+            const gateAtEntry = entrySessionId === '' ? directoryGate : null
             // Task 4 引导门：history 必须先有后端发号的会话（空 id 不发请求）。
             if (this.sessionId === '' && (await this.ensureSession()) === '') {
                 this.historyLoaded = true
-                return
+                return false
             }
             const sid = this.sessionId
+            if (gateAtEntry !== null) {
+                // 只读该门的不可变结果：多个等待方各自读同一份，不清空、不消费。
+                // 只有"门内为该会话实际提交成功"且当前归属仍一致，才跳过本次重复请求。
+                const outcome = await gateAtEntry
+                const ownershipCurrent = this.identity !== null
+                    && isSameIdentity(this.identity, this.sessionIdentity)
+                if (this.sessionId === sid && ownershipCurrent && outcome.restoredHistoryFor === sid) {
+                    return true
+                }
+            }
             void this.loadContext()
             const requestGeneration = (historyRequestGenerations.get(sid) ?? 0) + 1
             historyRequestGenerations.set(sid, requestGeneration)
             historyRequestsInFlight.set(sid, (historyRequestsInFlight.get(sid) ?? 0) + 1)
             const operation = beginRecoveryOperation(this)
             try {
-                await this.loadHistoryInner(requestGeneration)
+                return await this.loadHistoryInner(requestGeneration)
             } catch (error) {
                 logCaughtError(error, 'stores/ai.ts:4620')
                 if (this.sessionId !== sid || historyRequestGenerations.get(sid) !== requestGeneration) {
-                    return // 会话已换或已有更新请求：过期异常不封口、不写旧错误
+                    return false // 会话已换或已有更新请求：过期异常不封口、不写旧错误
                 }
                 // 问题3：停止后的历史读取失败不写恢复失败现场（本轮已被放弃，不该再被恢复面收口）。
                 if (this.stopped) {
                     this.historyLoaded = true
-                    return
+                    return false
                 }
                 // 兜底异常同样先记账并走有界恢复，避免自动尝试期间提前发布错误。
                 if (!this.historyLoaded) {
@@ -6160,6 +6183,7 @@ export const useAiStore = defineStore('ai', {
                     this.sealRecovery('current', error, true)
                 }
                 this.scheduleHistoryRecovery()
+                return false
             } finally {
                 endRecoveryOperation(this, operation)
                 const remaining = (historyRequestsInFlight.get(sid) ?? 1) - 1
@@ -6172,7 +6196,7 @@ export const useAiStore = defineStore('ai', {
             }
         },
 
-        async loadHistoryInner(requestedGeneration?: number): Promise<void> {
+        async loadHistoryInner(requestedGeneration?: number): Promise<boolean> {
             const sid = this.sessionId
             const requestGeneration = requestedGeneration ?? (historyRequestGenerations.get(sid) ?? 0) + 1
             historyRequestGenerations.set(sid, requestGeneration)
@@ -6329,23 +6353,23 @@ export const useAiStore = defineStore('ai', {
                 const preloaded = await currentPreload
                 logCaughtError(error, 'stores/ai.ts:4741')
                 if (this.sessionId !== sid || historyRequestGenerations.get(sid) !== requestGeneration) {
-                    return // 会话已换或已有更新请求：过期失败不落任何状态
+                    return false // 会话已换或已有更新请求：过期失败不落任何状态
                 }
                 this.historyLoaded = true
                 // 问题3：停止后的历史读取失败不写恢复失败现场（已停止轮保持本地事实，不挂恢复缺口）。
                 if (this.stopped) {
-                    return
+                    return false
                 }
                 this.sealRecovery('history', error, true)
                 // current 权威终态优先收口，但 history 自身的有界重读与最终手动出口仍须保留。
                 await this.restoreSnapshotGuarded(preloaded)
                 this.scheduleHistoryRecovery()
-                return
+                return false
             }
 
             // 会话身份与请求代次对账：旧响应不得覆盖更新请求已经恢复的 messages / last-good。
             if (this.sessionId !== sid || historyRequestGenerations.get(sid) !== requestGeneration) {
-                return
+                return false
             }
             // M-17 / I4：取数窗口内**真轮占场**，或**入口时本端就在途** ⇒ 这份历史属于过期现场，
             // 只提交历史分页/投影，不替换实时 messages。保留屏上的在途现场（镜像 + 实时帧），`historyLoaded` 仍落定
@@ -6372,10 +6396,10 @@ export const useAiStore = defineStore('ai', {
                 this.historyEvents = history.events ?? []
                 this.historyWindowEntries = markRaw(pageEntries)
             }
-            const completeHistoryWithoutMessageCommit = (): void => {
+            const completeHistoryWithoutMessageCommit = (): boolean => {
                 if (this.sessionId !== sid || historyRequestGenerations.get(sid) !== requestGeneration
                     || !isHistoryProjectionCurrent()) {
-                    return
+                    return false
                 }
                 commitHistoryProjection()
                 if (this.isHistoryRecoveryIdentityCurrent(sid, historyRunIdAtEntry, historyHostIdAtEntry)) {
@@ -6384,12 +6408,13 @@ export const useAiStore = defineStore('ai', {
                 this.historyLoaded = true
                 this.historyError = null
                 this.clearHistoryRecoveryGap()
+                return true
             }
             if (inFlightAtEntry || newRoundOccupies()) {
-                completeHistoryWithoutMessageCommit()
+                const completed = completeHistoryWithoutMessageCommit()
                 // 真轮占场时消息不替换，但权威仍 PENDING 的未受理表单尝试必须就地复位（只动表单单例）。
                 this.reconcilePendingFormsFromSnapshot(await currentPreload, sid, requestGeneration)
-                return
+                return completed
             }
             let settled = false
             let settledRoundEpoch = roundEpoch
@@ -6417,8 +6442,7 @@ export const useAiStore = defineStore('ai', {
             }
             const preloaded = await currentPreload
             if (!historyGuard.isValid()) {
-                completeHistoryWithoutMessageCommit()
-                return
+                return completeHistoryWithoutMessageCommit()
             }
             if (this.isHistoryRecoveryIdentityCurrent(sid, historyRunIdAtEntry, historyHostIdAtEntry)) {
                 noteHistoryDoneEvidence(sid, requestGeneration, pageEntries)
@@ -6463,8 +6487,7 @@ export const useAiStore = defineStore('ai', {
             }
             await this.restoreSnapshotGuarded(preloaded, commitHistory, historyGuard)
             if (!historyGuard.isValid()) {
-                completeHistoryWithoutMessageCommit()
-                return
+                return completeHistoryWithoutMessageCommit()
             }
             if (!committed) {
                 this.historyError = null
@@ -6473,6 +6496,7 @@ export const useAiStore = defineStore('ai', {
             }
             this.restoreManualRecovery()
             this.restoreFollowupFromHistory(mirrorProvesCompleted, mirror?.lastRunId ?? null, mirrorMessages)
+            return true
         },
 
         /**
@@ -13547,7 +13571,7 @@ export const useAiStore = defineStore('ai', {
          * 目录加载的单飞包装。面板只在所有权启动闸之后等待它；目录恢复指针时由
          * `ensureSession()` 再补所有权判定，旧代次的目录回包不得落进清理后的现场。
          */
-        loadTenantDirectory(): Promise<void> {
+        loadTenantDirectory(): Promise<DirectoryGateResult> {
             if (directoryGate !== null && directoryGateEpoch === sessionEpoch) {
                 return directoryGate
             }
@@ -13563,15 +13587,15 @@ export const useAiStore = defineStore('ai', {
             return task
         },
 
-        async loadTenantDirectoryOnce(entryEpoch: number = sessionEpoch): Promise<void> {
+        async loadTenantDirectoryOnce(entryEpoch: number = sessionEpoch): Promise<DirectoryGateResult> {
             if (entryEpoch !== sessionEpoch) {
-                return
+                return NO_RESTORED_HISTORY
             }
             const load = aiApi.tenantUsers
             if (typeof load !== 'function') {
                 this.directoryStatus = 'unavailable'
                 this.directoryError = translate('ai.notice.directoryFailed')
-                return
+                return NO_RESTORED_HISTORY
             }
             this.directoryStatus = 'loading'
             this.directoryError = null
@@ -13581,39 +13605,42 @@ export const useAiStore = defineStore('ai', {
                 raw = await load()
             } catch (firstError) {
                 if (entryEpoch !== sessionEpoch) {
-                    return
+                    return NO_RESTORED_HISTORY
                 }
                 logCaughtError(firstError, 'ai:directory:first-attempt')
                 try {
                     raw = await load()
                 } catch (error) {
                     if (entryEpoch !== sessionEpoch) {
-                        return
+                        return NO_RESTORED_HISTORY
                     }
                     this.directoryStatus = 'unavailable'
                     this.directoryError = userFacingErrorText(error, translate('ai.notice.directoryFailed'))
-                    return
+                    return NO_RESTORED_HISTORY
                 }
             }
             if (entryEpoch !== sessionEpoch) {
-                return
+                return NO_RESTORED_HISTORY
             }
             directory = Array.isArray(raw) ? raw.map(normalizeTenantEntry).filter((entry): entry is TenantUsersEntry => entry !== null) : []
             this.tenantDirectory = directory
             if (directory.length === 0) {
                 this.directoryStatus = 'unavailable'
                 this.directoryError = translate('ai.notice.directoryEmpty')
-                return
+                return NO_RESTORED_HISTORY
             }
             this.directoryStatus = 'ready'
             const stored = this.identity
             if (stored !== null && containsDirectoryEntry(directory, stored)) {
                 await this.ensureSession()
-                return
+                return NO_RESTORED_HISTORY
             }
             const firstTenant = head(directory)!
             const firstUser = head(firstTenant.users)!
-            await this.enterIdentity({tenantId: firstTenant.tenantId, userId: firstUser.userId})
+            return {restoredHistoryFor: await this.enterIdentity({
+                tenantId: firstTenant.tenantId,
+                userId: firstUser.userId
+            })}
         },
 
         /** 目录失败后的显式重试（面板横幅按钮）；成功则恢复身份与发号。 */
@@ -13710,7 +13737,7 @@ export const useAiStore = defineStore('ai', {
         async enterIdentity(
             identity: AiIdentity,
             options: { forceNewSession?: boolean } = {}
-        ): Promise<void> {
+        ): Promise<string | null> {
             // 旧身份必须在任何写入之前捕获（下面两个分支都会把 this.identity 覆盖成目标身份）。
             const previousIdentity = this.identity
             if (previousIdentity !== null && !isSameIdentity(previousIdentity, identity)) {
@@ -13735,7 +13762,7 @@ export const useAiStore = defineStore('ai', {
                         await this.ensureSession()
                     }
                 )
-                return
+                return null
             }
             const pointer = storedSessionPointer(identity)
             this.adoptFreshSession({keepMirror: true, keepSessionPointer: true})
@@ -13757,7 +13784,7 @@ export const useAiStore = defineStore('ai', {
                     // 之后本页签再也认领不到自己的会话锁。这里用文档级 releaseSessionLock()（释放的正是
                     // 本次刚探到的那把），不依赖任何身份重算锁名。
                     releaseProbedSessionLock(verdict)
-                    return
+                    return null
                 }
                 if (verdict !== 'occupied') {
                     this.sessionId = pointer
@@ -13775,14 +13802,21 @@ export const useAiStore = defineStore('ai', {
                             await pending
                         }
                     }
-                    await this.loadHistory()
+                    const loaded = await this.loadHistory()
                     await this.claimSessionOwnership(pointer)
-                    return
+                    // 门结果只在"历史实际提交成功 + 本次恢复仍有效"时非 null；失败/被切走 ⇒ null，
+                    // 由外层等待者正常补载（不得把"await 返回"当成可跳过的事实）。
+                    if (loaded && entryToken === sessionGateToken
+                        && isSameIdentity(this.identity, identity) && this.sessionId === pointer) {
+                        return pointer
+                    }
+                    return null
                 }
                 // 指针被另一页签持有：落到发号（原指针会被新号覆盖，属可接受的降级——旧会话在那里活着）。
             }
             // 发号成功后的所有权认领由 `ensureSession()` **统一**完成（只探一次、只 claim 一次）。
             await this.ensureSession()
+            return null
         },
 
         /**
@@ -13887,12 +13921,16 @@ export const useAiStore = defineStore('ai', {
             // 只在"无身份"时等；`enterIdentity` 内部调用本方法时身份已落定，不会自等。
             if (this.identity === null && this.directoryStatus === 'loading' && directoryGate !== null) {
                 await directoryGate
+                // 目录门内落身份会经 adoptFreshSession 换代；代次变化本身不是失败。
+                // 复用必须同时满足：当前身份已落定（匿名 null/null 不得作为依据）、有号、号归属当前身份，
+                // 否则继续走既有 epoch/fail-closed（门内发号已成功时不重复发号）。
+                if (this.identity !== null
+                    && this.sessionId !== ''
+                    && isSameIdentity(this.sessionIdentity, this.identity)) {
+                    return this.sessionId
+                }
                 if (entryEpoch !== sessionEpoch) {
                     return ''
-                }
-                // 等待期间目录落定可能已经完成发号（`enterIdentity` 的发号在目录门内）—— 直接复用。
-                if (this.sessionId !== '') {
-                    return this.sessionId
                 }
             }
             const identity = this.identity
