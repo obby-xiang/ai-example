@@ -38463,6 +38463,34 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未修改 SSE 分块、UTF-8 或 Unicode 解析。"},
         "verification-review": {"status":"checked","reason":"先RED后GREEN：目标文件 3F/7P（getDefaults 1≠2、0.3≠0.7、失败用例 1≠2）→10/10；ai-settings-view 26/26；yarn typecheck 通过；全量与 E2E 为 NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:19998ae3ac25aab93979c7f183a6be59d7eb62eb3f5ff1911ad1f05ec3ad91af",
+      "status": "reviewed",
+      "reason": "会话过期确认卡/活动表单最小修复逐文件逐 hunk 审查：AiPanel.vue:707 的 gate-ack-hint 增加 !sessionExpiredReadOnly；AiPanel.vue:763-779 live FormRenderer 增加 :allow-cancel-when-readonly=sessionExpiredReadOnly 与 :read-only-reason=过期时 ai.panel.sessionExpired.formReadOnly；FormRenderer.vue 新增通用 allowCancelWhenReadonly prop（默认 false）、操作行 v-if=!readonly||allowCancelWhenReadonly、not-retryable 收紧为 !readonly&&!canRetry、gf-cancel disabled/onCancel 改按 businessWriteBlocked/submitting/显式 disabled/readonly&&!allow 判据；stores/ai.ts:12441 过期取消分支删除 noteSessionExpiredOnce 仅保留 expireGenerativeFormCard 本地收口；zh/en 更新 banner 并新增 formReadOnly 简短文案。无新依赖、无 runExpiry 恢复、无第二个 banner/notice。验证：目标两条 1 passed/21 skipped，整文件 19 passed/3 failed（3 条在 main 24a23fea 同样失败，属基线：ro-summary/ro-form 空 wrapper、草稿回稿），FormRenderer 相邻 3/3，vue-tsc --noEmit 通过；全量/E2E/真实浏览器 NOT_RUN。",
+      "reviewedAt": "2026-12-11T05:40:01+08:00",
+      "reviewer": "DeepSeek施工agent-370（wire自证：agentId/usageAgentId=agent-370，modelAlias/usageModel=DeepSeek/deepseek-flash）；K3.1 Pro agent-1648 方案APPROVED（frontend-expired-card-form-k3-plan.md）",
+      "specChanges": [
+        {"change":"会话过期确认卡隐藏 gate-ack-hint 死指令；勾选/批准/拒绝保持禁用，不新增卡内取消；banner 明确可新建对话且输入草稿保留，头部 new-chat 为唯一实际出口。","reason":"勾选框与决策按钮在过期时被 sessionExpiredReadOnly 禁用，但提示行只按 hasGateAckRequirement 显示，形成指着禁用控件的死指令；决策是后端写动作，过期不得伪造本地拒绝。","impact":"过期卡不再展示 ack 提示；banner 文案增加新建对话/草稿保留说明；alive 时提示行与按钮规则不变；不改 runExpiry、confirm 过期守卫或 gate 决策写入。"},
+        {"change":"活动表单过期时字段只读、提交禁用、gf-cancel 以通用 allowCancelWhenReadonly 保留；表单内显示简短 formReadOnly 原因；取消走既有 expireGenerativeFormCard 本地收口并保留已选值、不追加一次性 notice。","reason":"旧只读态整行隐藏操作区，用户既不能提交也不能本地收掉该表，且 gf-locked-hint 已退场；取消应复用 store 既有的过期本地收口与草稿保留。","impact":"仅 live 活动表单在 sessionExpiredReadOnly 时传 allowCancelWhenReadonly；普通只读表单默认 false 行为逐字不变；提交在 readonly 下仍禁用；取消不发 frontendToolResult/confirm、不写 submittedValues、不再 noteSessionExpiredOnce；持久 banner 仍在。"},
+        {"change":"zh-CN/en-US 更新 ai.panel.sessionExpired.readOnly 并新增 formReadOnly 本地化短文案。","reason":"全局 banner 需说明新建对话与草稿保留；表单本地原因只解释提交停用与可取消，不重复整条 banner。","impact":"仅两个现有 locale 键值变化与一个新键；中英均不回退中文，无第二套 banner/notice。"}
+      ],
+      "files": [
+        {"path":"frontend/src/components/AiPanel/AiPanel.vue","status":"checked","reason":"仅两个 hunk：gate-ack-hint 条件追加 !sessionExpiredReadOnly；live FormRenderer 新增 allow-cancel-when-readonly 与过期时 read-only-reason，未新增按钮/testid，未改 new-chat 与确认决策路径。"},
+        {"path":"frontend/src/components/AiPanel/FormRenderer.vue","status":"checked","reason":"新增通用 allowCancelWhenReadonly prop 与默认 false；操作行/not-retryable/gf-cancel disabled/onCancel 四处窄改；gf-submit 计算与 canRetry 渲染条件未改；普通 readonly 无该 prop 时操作行仍隐藏。"},
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"仅 cancelGenerativeForm 的 expired/purged 分支删除 noteSessionExpiredOnce 并刷新注释；expireGenerativeFormCard、confirm 过期守卫、其他过期动作与其他取消路径未改。"},
+        {"path":"frontend/src/locales/zh-CN.json","status":"checked","reason":"更新 ai.panel.sessionExpired.readOnly 增加新建对话/草稿保留；新增 formReadOnly 简短说明；其余键未动。"},
+        {"path":"frontend/src/locales/en-US.json","status":"checked","reason":"与 zh-CN 同键位更新 readOnly 并新增 formReadOnly，英文不回退中文；其余键未动。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有 FormRenderer disabled/businessWriteBlocked 判据与 store 的 expireGenerativeFormCard/saveFormDraft，未新增依赖、状态字段或平行收口实现。"},
+        "java-api-style": {"status":"checked","reason":"前端 TypeScript/Vue 仅新增一个可选 boolean prop 与模板条件；未用 IDEA 格式化，无新 API、类型或签名破坏（默认 false 保持既有调用方行为）。"},
+        "logging-exception-safety": {"status":"checked","reason":"过期取消分支删除一次提示写入但保留本地收口；未新增吞错或降级，过期仍不发回灌、不写决策，banner 保持可见。"},
+        "toc-interaction": {"status":"checked","reason":"过期确认卡不再显示死指令，出口统一为 banner + 头部 new-chat；活动表单保留一个本地取消出口，提交禁用，无第二套提示；alive 与普通只读表单行为不变。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"不改协议字段、Redis 或并发语义；过期取消仍不发 frontendToolResult/confirm，不写 submittedValues，store 分支仅去掉通知副作用。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未修改 SSE 分块、UTF-8 或 Unicode 解析，仅改本地 locale 文案与卡片条件。"},
+        "verification-review": {"status":"checked","reason":"先RED后GREEN：迁移后目标两条分别 1F（banner 缺新建对话/只读操作行整行隐藏），实现后各 1 passed/21 skipped；toc 整文件 19P/3F，三条在 main 24a23fea 同样失败属基线；FormRenderer 相邻 3/3；vue-tsc --noEmit 通过；全量与 E2E 为 NOT_RUN。"}
+      }
     }
   ]
 }

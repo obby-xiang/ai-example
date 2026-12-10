@@ -12439,8 +12439,8 @@ export const useAiStore = defineStore('ai', {
                 return
             }
             if (this.sessionExpiryState === 'expired' || this.sessionExpiryState === 'purged') {
-                // 已知过期：不再发取消回灌、不清草稿 —— 只把卡收口为只读过期态并提示一次。
-                this.noteSessionExpiredOnce()
+                // 已知过期：不再发取消回灌、不清草稿 —— 只把卡收口为只读过期态。
+                // 持久 banner 已是过期提示；用户主动取消不再追加一次性 notice（避免双重提示）。
                 if (toolCallId !== undefined) {
                     this.expireGenerativeFormCard(toolCallId)
                 } else if (this.activeForm !== null) {

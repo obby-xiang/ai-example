@@ -704,7 +704,7 @@
                                         :aria-busy="isGateSubmitting(part.toolCallId)"
                                     >
                               <span
-                                  v-if="hasGateAckRequirement(part)"
+                                  v-if="hasGateAckRequirement(part) && !sessionExpiredReadOnly"
                                   class="text-[12.2px] text-[#b45309]"
                                   data-testid="gate-ack-hint"
                               >{{ t('ai.hitl.ackHint') }}</span>
@@ -765,6 +765,7 @@
                                       :schema="liveForm.form"
                                       :submitting="liveForm.status === 'submitting'"
                                       :readonly="sessionExpiredReadOnly"
+                                      :allow-cancel-when-readonly="sessionExpiredReadOnly"
                                       :disabled="ai.restoringRecovery"
                                       :business-write-blocked="ai.businessWriteBlocked"
                                       :error="liveForm.error"
@@ -772,6 +773,7 @@
                                       :initial-values="liveForm.values"
                                       :full-title="formBodyTitle(part)"
                                       :tool-call-id="liveForm.toolCallId"
+                                      :read-only-reason="sessionExpiredReadOnly ? t('ai.panel.sessionExpired.formReadOnly') : null"
                                       @submit="onFormSubmit"
                                       @cancel="onFormCancel"
                                       @draft="onFormDraft"

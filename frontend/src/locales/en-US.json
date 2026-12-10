@@ -481,7 +481,8 @@
         "title": "Conversation expired",
         "message": "This conversation has expired and the message was not sent. Starting a new conversation keeps your draft.",
         "newChat": "New conversation (keep draft)",
-        "readOnly": "This conversation has expired. The content below is visible only on this device (read-only); sending and continuing actions are paused."
+        "readOnly": "This conversation has expired. The content below is visible only on this device (read-only); sending and continuing actions are paused. You can start a new conversation (your draft will be kept).",
+        "formReadOnly": "This conversation has expired and submission is disabled. You can cancel this form; your selected values will be kept."
       },
       "sendNotSentInline": "(this message was not sent: {message})",
       "degradeUnknown": "AI availability has not been detected yet. Try again later or contact your administrator.",

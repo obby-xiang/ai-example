@@ -397,26 +397,38 @@ describe('4 · 失效确认卡禁用批准与拒绝', () => {
   it('失效门卡不留下照做不了的「请先勾选确认项」死指令', async () => {
     const store = useAiStore()
     store.activeRunId = 'run-irr'
-    store.runExpiry = { runId: 'run-irr', remainingMs: 1_000, expiresAt: null, receivedAtMs: Date.now() - 5_000 }
+    store.sessionExpiryState = 'expired'
     const msg = buildMessage(
       [{ kind: 'tool', seg: 0, toolCallId: 'c9', name: 'start_publish', kind2: 'CONFIRM', status: 'pending', args: '{"taskId":3}', requiresAction: true, irreversible: true }],
       { toolCallId: 'c9', name: 'start_publish', kind: 'CONFIRM', args: { taskId: 3 }, rawArgs: '{"taskId":3}', status: 'pending' }
     )
     const wrapper = await mountPanel([msg])
+    // 唯一出口：现有过期 banner 说明“新建对话（输入草稿保留）”，头部 new-chat 仍可用
+    const banner = wrapper.find('[data-testid="session-expired-readonly"]')
+    expect(banner.exists()).toBe(true)
+    expect(banner.text()).toContain('新建对话')
+    expect(banner.text()).toContain('草稿')
+    expect(wrapper.find('[data-testid="new-chat"]').attributes('disabled')).toBeUndefined()
     // 勾选框已禁用 ⇒ 提示行必须一起退场（否则是指着禁用控件的死指令）
     expect(wrapper.find('[data-testid="gate-ack-box"]').attributes('disabled')).toBeDefined()
     expect(wrapper.find('[data-testid="gate-ack-hint"]').exists()).toBe(false)
-    // 必要出口仍在：失效说明 + 刷新状态 / 新建会话
-    expect(wrapper.find('[data-testid="run-expiry-expired"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="run-expiry-reload"]').exists()).toBe(true)
+    // 批准/拒绝仍禁用，不伪造本地决策；卡内没有新增第三个出口
+    const buttons = wrapper.find('[data-testid="gate-actions"]').findAll('button')
+    expect(buttons).toHaveLength(2)
+    for (const button of buttons) {
+      expect(button.attributes('disabled')).toBeDefined()
+    }
     wrapper.unmount()
 
-    // 负例：未失效的不可撤销卡照旧给提示行
+    // 负例：未过期的不可撤销卡照旧给提示行，按钮按正常规则可用（未勾选时仅「批准」受既有 ack 约束）
     const store2 = useAiStore()
     store2.activeRunId = 'run-irr2'
-    store2.runExpiry = { runId: 'run-irr2', remainingMs: 600_000, expiresAt: null, receivedAtMs: Date.now() }
+    store2.sessionExpiryState = 'alive'
     const wrapper2 = await mountPanel([msg])
+    expect(wrapper2.find('[data-testid="session-expired-readonly"]').exists()).toBe(false)
     expect(wrapper2.find('[data-testid="gate-ack-hint"]').exists()).toBe(true)
+    expect(wrapper2.find('[data-testid="gate-ack-box"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper2.find('[data-testid="gate-actions"]').findAll('button')[0]?.attributes('disabled')).toBeUndefined()
     wrapper2.unmount()
   })
 })
@@ -483,7 +495,7 @@ describe('5 · 确认卡批准后保持展开', () => {
 })
 
 describe('6 · 不可提交表单字段只读', () => {
-  it('本轮运行态已失效 ⇒ 表单控件只读、提交禁用、取消仍可用', async () => {
+  it('会话已过期 ⇒ 表单控件只读、提交禁用、取消仍可用并本地收口', async () => {
     const store = useAiStore()
     const part: ToolPart = {
       kind: 'tool',
@@ -499,18 +511,82 @@ describe('6 · 不可提交表单字段只读', () => {
     msg.id = 'a-lock'
     store.activeRunId = 'run-lock'
     store.activeForm = activeForm('g1', 'filling')
-    store.runExpiry = { runId: 'run-lock', remainingMs: 1_000, expiresAt: null, receivedAtMs: Date.now() - 5_000 }
+    store.sessionExpiryState = 'expired'
+    store.notice = null
+    store.noticeCode = null
 
     const wrapper = await mountPanel([msg], { realForm: true })
+    await flushPromises()
+    // 面板 onMounted 的恢复对账先落地，避免在恢复窗口内点击被 store 门禁短路。
+    expect(store.businessWriteBlocked).toBe(false)
     const form = wrapper.find('[data-testid="gf-form-g1"]')
     expect(form.exists()).toBe(true)
     const select = form.find('select')
     expect(select.attributes('disabled')).toBeDefined()
     expect(form.find('input[type="text"]').attributes('disabled')).toBeDefined()
     expect(form.find('[data-testid="gf-submit"]').attributes('disabled')).toBeDefined()
-    expect(form.find('[data-testid="gf-locked-hint"]').exists()).toBe(true)
+    // 本地原因只解释这张卡的动作，不重复整条 banner 的“新建对话/草稿保留”
+    const reason = form.find('[data-testid="gf-readonly-reason"]')
+    expect(reason.exists()).toBe(true)
+    expect(reason.text()).toBe(zhString('ai.panel.sessionExpired.formReadOnly'))
+    expect(reason.text()).not.toContain('新建对话')
+    expect(wrapper.find('[data-testid="session-expired-readonly"]').exists()).toBe(true)
     // 取消是本地收口出口，不随失效一起锁死
+    const cancel = form.find('[data-testid="gf-cancel"]')
+    expect(cancel.exists()).toBe(true)
+    expect(cancel.attributes('disabled')).toBeUndefined()
+    expect(store.businessWriteBlocked).toBe(false)
+
+    await cancel.trigger('click')
+    await flushPromises()
+
+    expect(store.sessionExpiryState).toBe('expired')
+    expect(api.frontendToolResult).not.toHaveBeenCalled()
+    expect(api.confirm).not.toHaveBeenCalled()
+    // 本地过期收口：不发回灌/确认、不写 submittedValues；已选值保留
+    expect(store.activeForm).toBeNull()
+    expect(store.unsubmittedFormValues['g1']).toEqual({ region: 'HB' })
+    expect(api.frontendToolResult).not.toHaveBeenCalled()
+    expect(api.confirm).not.toHaveBeenCalled()
+    // 持久 banner 已是提示，取消不再追加一次性 notice
+    expect(store.noticeCode).toBeNull()
+    expect(store.notice).toBeNull()
+    expect(wrapper.find('[data-testid="session-expired-readonly"]').exists()).toBe(true)
+
+    // 再渲染：过期卡保留只读态且无提交入口；已选值保留在 unsubmittedFormValues/草稿。
+    // 注意：formSpecOf 只重建 SELECT_DEFINITIONS 选择卡的只读 schema；本夹具是通用表单，
+    // 只读体走既有「表单内容不可用」回退，不在本批扩展通用 GF 渲染。
+    await nextTick()
+    const storedPart = store.messages[0]?.parts.find((item) => item.kind === 'tool' && item.toolCallId === 'g1')
+    expect(storedPart).toMatchObject({ status: 'expired', requiresAction: false, args: FORM_ARGS })
+    expect(wrapper.find('[data-testid="ro-body-g1"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="gf-submit"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('alive 活动表单：操作行与提交/取消正常，无只读原因', async () => {
+    const store = useAiStore()
+    const part: ToolPart = {
+      kind: 'tool',
+      seg: 0,
+      toolCallId: 'g2',
+      name: 'generative_form',
+      kind2: 'FRONTEND',
+      status: 'pending',
+      args: FORM_ARGS,
+      requiresAction: true
+    }
+    const msg = buildMessage([part], { toolCallId: 'g2', name: 'generative_form', kind: 'FRONTEND', args: { form: FORM_SPEC }, rawArgs: FORM_ARGS, status: 'pending' })
+    msg.id = 'a-live'
+    store.activeRunId = 'run-live'
+    store.activeForm = activeForm('g2', 'filling')
+
+    const wrapper = await mountPanel([msg], { realForm: true })
+    const form = wrapper.find('[data-testid="gf-form-g2"]')
+    expect(form.exists()).toBe(true)
+    expect(form.find('[data-testid="gf-readonly-reason"]').exists()).toBe(false)
     expect(form.find('[data-testid="gf-cancel"]').attributes('disabled')).toBeUndefined()
+    expect(form.find('[data-testid="gf-submit"]').attributes('disabled')).toBeUndefined()
     wrapper.unmount()
   })
 })
