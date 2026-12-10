@@ -16,11 +16,12 @@
  * 该路径不会收到 410 `SESSION_PURGED`（凭空加分支只会掩盖真实契约）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { ApiError } from '@/api/http'
 import { ErrorCode } from '@/types/api'
 import { applyLocale } from '@/locales'
-import { useAiStore } from '@/stores/ai'
+import { AUTO_RECOVERY_DELAY_MS, AUTO_RECOVERY_MAX_ATTEMPTS, useAiStore } from '@/stores/ai'
 import { formDraftStorageKey, mirrorStorageKey, sessionIdStorageKey } from '@/utils/ai-identity'
 import { installIdentityFixture } from './ai-identity-fixture'
 
@@ -58,6 +59,22 @@ function purged(): ApiError {
     sessionId: OLD_SESSION,
     action: 'NEW_SESSION'
   })
+}
+
+/** 新会话没有权威在途轮：purge 后的恢复对账可读的空现场。 */
+function emptyCurrent() {
+  return {
+    found: false, runId: null, snapshotStatus: null, pendingEntries: [],
+    unresolvedExternal: [], awaitingExternal: false
+  }
+}
+
+/** 触发一次 410 purge 并等本次发送收口；此时 purged 对账已排期但未到点。 */
+async function purgeOnce(store: ReturnType<typeof useAiStore>, text = '第一条'): Promise<string> {
+  api.chat.mockRejectedValueOnce(purged())
+  const result = await store.send(text)
+  expect(result.outcome).toBe('error')
+  return store.sessionId
 }
 
 /** 旧会话的页签现场：会话 id + 镜像 + 与 AI 无关的业务键 / 展示偏好。 */
@@ -100,6 +117,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   applyLocale('zh-CN')
 })
 
@@ -201,5 +219,207 @@ describe('410 SESSION_PURGED ⇒ 本地换会话恢复（不 DELETE、不自动�
     expect(store.sessionId).toBe(adopted)
     expect(result.outcome).toBe('interrupted')
     expect(store.noticeCode).toBeNull()
+  })
+})
+
+/**
+ * purge 提示后**即时人工重发**（C6 后续窄批）：
+ * 仅“已排期未执行”的 purged 对账可被本次人工发送作废；attempt 在途不放行但可见反馈；
+ * 其他恢复/manualRecovery/loading 保持禁发；不排队、不自动重放、不新增发送链。
+ */
+describe('purge 提示后即时人工重发', () => {
+  it('<400ms 首次重发成功，旧 purged attempt 不运行', async () => {
+    vi.useFakeTimers()
+    const store = seedPurgedTab()
+    api.runsCurrent.mockResolvedValue(emptyCurrent())
+    const nextId = await purgeOnce(store, '旧句')
+    const historyBefore = api.history.mock.calls.length
+
+    api.chat.mockResolvedValueOnce(undefined)
+    const second = await store.send('新句')
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(second.outcome).toBe('ok')
+    expect(store.restoringRecovery).toBe(false)
+    const calls = api.chat.mock.calls
+    expect(calls).toHaveLength(2)
+    expect(calls[1]![0]).toMatchObject({ sessionId: nextId, message: '新句' })
+    expect(calls[1]![0].sessionId).not.toBe(OLD_SESSION)
+    expect(store.messages.filter((message) => message.role === 'user').map((message) => message.content))
+      .toEqual(['新句'])
+
+    // 作废后的旧 purged attempt 不得在 400ms 到点后运行
+    await vi.advanceTimersByTimeAsync(AUTO_RECOVERY_DELAY_MS + 50)
+    expect(api.history.mock.calls.length).toBe(historyBefore)
+    expect(store.messages.filter((message) => message.role === 'user').map((message) => message.content))
+      .toEqual(['新句'])
+  })
+
+  it('同 tick 双发：A 挂起 ensureSession 时 B 立即 not-sent，A 完成后 C 正常发送', async () => {
+    vi.useFakeTimers()
+    const store = seedPurgedTab()
+    api.runsCurrent.mockResolvedValue(emptyCurrent())
+    const nextId = await purgeOnce(store, '旧句')
+
+    let releaseEnsure: ((sessionId: string) => void) | null = null
+    const ensureSpy = vi.spyOn(store, 'ensureSession').mockImplementation(() => new Promise((resolve) => {
+      releaseEnsure = resolve
+    }))
+    api.chat.mockResolvedValue(undefined)
+
+    const first = store.send('A')
+    await until(() => ensureSpy.mock.calls.length === 1, 'A 未进入 ensureSession')
+
+    // A 仍挂在 ensureSession 的 await 上：B 必须在进入 ensureSession 前被 claim 拒绝
+    const secondResult = await store.send('B')
+    expect(secondResult.outcome).toBe('not-sent')
+    expect(ensureSpy).toHaveBeenCalledTimes(1)
+    expect(api.chat).toHaveBeenCalledTimes(1) // 仅原 410
+    expect(store.messages.some((message) => message.content === 'B')).toBe(false)
+
+    releaseEnsure!(nextId)
+    const firstResult = await first
+    await vi.advanceTimersByTimeAsync(0)
+    expect(firstResult.outcome).toBe('ok')
+    expect(api.chat).toHaveBeenCalledTimes(2)
+    expect(api.chat.mock.calls[1]![0]).toMatchObject({ sessionId: nextId, message: 'A' })
+    expect(store.messages.filter((message) => message.role === 'user').map((message) => message.content))
+      .toEqual(['A'])
+
+    // A 完成后 claim 必须已释放：普通发送 C 成功且只新增一次 /chat
+    ensureSpy.mockRestore()
+    const historyBefore = api.history.mock.calls.length
+    const third = await store.send('C')
+    expect(third.outcome).toBe('ok')
+    expect(api.chat).toHaveBeenCalledTimes(3)
+    expect(api.chat.mock.calls[2]![0]).toMatchObject({ sessionId: nextId, message: 'C' })
+    await vi.advanceTimersByTimeAsync(AUTO_RECOVERY_DELAY_MS + 50)
+    expect(api.history.mock.calls.length).toBe(historyBefore)
+  })
+
+  it('history 等其他恢复 operation 在场：仍 not-sent 且不取消 purged', async () => {
+    vi.useFakeTimers()
+    const store = seedPurgedTab()
+    api.runsCurrent.mockResolvedValue(emptyCurrent())
+    await purgeOnce(store, '旧句')
+    expect(store.canStartAutoRecovery('history', async () => true)).toBe(true)
+
+    const beforeChat = api.chat.mock.calls.length
+    const second = await store.send('新句')
+
+    expect(second.outcome).toBe('not-sent')
+    expect(api.chat).toHaveBeenCalledTimes(beforeChat)
+    expect(store.noticeCode).toBe('ai.notice.sessionPurged')
+    expect(store.restoringRecovery).toBe(true)
+    // purged operation 未被取消：同类再排仍被既有 operation 拦住
+    expect(store.canStartAutoRecovery('purged', async () => true)).toBe(false)
+  })
+
+  it('attempt 在途：not-sent + 双语可见反馈；完成后提示清除、重发 ok', async () => {
+    vi.useFakeTimers()
+    const store = seedPurgedTab()
+    api.runsCurrent.mockResolvedValue(emptyCurrent())
+    await purgeOnce(store, '旧句')
+
+    let releaseHistory: ((value: unknown) => void) | null = null
+    api.history.mockImplementation(() => new Promise((resolve) => {
+      releaseHistory = resolve
+    }))
+    await vi.advanceTimersByTimeAsync(AUTO_RECOVERY_DELAY_MS)
+
+    const blocked = await store.send('新句')
+    expect(blocked.outcome).toBe('not-sent')
+    expect(store.noticeCode).toBe('ai.notice.purgeRecoveryRunning')
+    expect(api.chat).toHaveBeenCalledTimes(1)
+    expect(store.restoringRecovery).toBe(true)
+
+    releaseHistory!({ sessionId: store.sessionId, count: 0, messages: [] })
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.noticeCode).toBeNull()
+    expect(store.restoringRecovery).toBe(false)
+
+    api.chat.mockResolvedValueOnce(undefined)
+    const ok = await store.send('再发')
+    expect(ok.outcome).toBe('ok')
+    expect(api.chat).toHaveBeenCalledTimes(2)
+    expect(api.chat.mock.calls[1]![0]).toMatchObject({ sessionId: store.sessionId, message: '再发' })
+  })
+
+  it('换会话后旧 purged 不复活：只使用当前 sid，旧 attempt 不运行', async () => {
+    vi.useFakeTimers()
+    const store = seedPurgedTab()
+    api.runsCurrent.mockResolvedValue(emptyCurrent())
+    const staleSession = await purgeOnce(store, '旧句')
+    const historyBefore = api.history.mock.calls.length
+
+    store.adoptFreshSession()
+    api.chat.mockResolvedValueOnce(undefined)
+    const second = await store.send('新会话')
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(second.outcome).toBe('ok')
+    const currentSession = store.sessionId
+    expect(currentSession).not.toBe(staleSession)
+    expect(api.chat.mock.calls[1]![0]).toMatchObject({ sessionId: currentSession, message: '新会话' })
+    expect(api.chat.mock.calls[1]![0].sessionId).not.toBe(staleSession)
+
+    await vi.advanceTimersByTimeAsync(AUTO_RECOVERY_DELAY_MS + 50)
+    expect(api.history.mock.calls.length).toBe(historyBefore)
+  })
+
+  it('manualRecovery 在场：not-sent、不取消 purged、无新提示', async () => {
+    vi.useFakeTimers()
+    const store = seedPurgedTab()
+    api.runsCurrent.mockResolvedValue(emptyCurrent())
+    await purgeOnce(store, '旧句')
+    store.manualRecovery = { scope: 'current', reason: 'load', error: null }
+
+    const blocked = await store.send('新句')
+    expect(blocked.outcome).toBe('not-sent')
+    expect(store.noticeCode).toBe('ai.notice.sessionPurged')
+    expect(api.chat).toHaveBeenCalledTimes(1)
+    expect(store.canStartAutoRecovery('purged', async () => true)).toBe(false)
+  })
+
+  it('loading 在场：not-sent、不取消 purged、无新提示', async () => {
+    vi.useFakeTimers()
+    const store = seedPurgedTab()
+    api.runsCurrent.mockResolvedValue(emptyCurrent())
+    await purgeOnce(store, '旧句')
+    store.loading = true
+
+    const blocked = await store.send('新句')
+    expect(blocked.outcome).toBe('not-sent')
+    expect(store.noticeCode).toBe('ai.notice.sessionPurged')
+    expect(api.chat).toHaveBeenCalledTimes(1)
+    expect(store.canStartAutoRecovery('purged', async () => true)).toBe(false)
+  })
+
+  it('attempt 耗尽：恢复中提示清除，manualRecovery 接管', async () => {
+    vi.useFakeTimers()
+    const store = seedPurgedTab()
+    api.runsCurrent.mockResolvedValue(emptyCurrent())
+    await purgeOnce(store, '旧句')
+
+    let rejectHistory: ((error: unknown) => void) | null = null
+    api.history.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      rejectHistory = reject
+    }))
+    api.history.mockRejectedValue(new Error('history down'))
+    await vi.advanceTimersByTimeAsync(AUTO_RECOVERY_DELAY_MS)
+
+    const blocked = await store.send('新句')
+    expect(blocked.outcome).toBe('not-sent')
+    expect(store.noticeCode).toBe('ai.notice.purgeRecoveryRunning')
+
+    rejectHistory!(new Error('history down'))
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(AUTO_RECOVERY_DELAY_MS * (AUTO_RECOVERY_MAX_ATTEMPTS + 1))
+    await flushPromises()
+
+    expect(store.noticeCode).not.toBe('ai.notice.purgeRecoveryRunning')
+    expect(store.manualRecovery).not.toBeNull()
+    expect(api.chat).toHaveBeenCalledTimes(1)
   })
 })

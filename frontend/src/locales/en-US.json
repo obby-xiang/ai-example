@@ -194,6 +194,7 @@
       "staleConfirmCard": "Expired. This turn has ended and the action was not executed.",
       "mirrorQuotaExceeded": "This browser cannot save this turn's draft. You may not see the recent conversation after refreshing.",
       "sessionPurged": "The conversation was updated automatically. Your last message was not sent; its content is preserved in the input box. Send it again.",
+      "purgeRecoveryRunning": "Finishing a one-time recovery for the new conversation. You can resend when it completes; your draft is preserved.",
       "sessionExpired": "This conversation has expired; old content is visible only on this device and sending is paused. Start a new conversation — your draft is kept.",
       "formSubmittedElsewhere": "This form was submitted in another window; local editing has stopped",
       "upstreamRetry": "Connection interrupted; restoring",
