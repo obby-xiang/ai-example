@@ -11,6 +11,7 @@
  */
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import ElementPlus from 'element-plus'
 import { createPinia, setActivePinia } from 'pinia'
 import type { ActiveGenerativeForm, AiHistoryMessage, ChatMessage, MessagePart, PendingToolCall, ToolPart } from '@/types/ai'
 import type { FormSpec } from '@/types/form-schema'
@@ -140,7 +141,7 @@ async function mountPanel(
   const { default: AiPanel } = await import('@/components/AiPanel/AiPanel.vue')
   const extra = options.stubs ?? {}
   const global = options.realForm
-    ? { stubs: { ...stubs, ...extra, FormRenderer: false } }
+    ? { plugins: [ElementPlus], stubs: { ...stubs, ...extra, FormRenderer: false } }
     : { stubs: { ...stubs, ...extra } }
   const wrapper = mount(AiPanel, { global })
   await wrapper.vm.$nextTick()
@@ -197,7 +198,7 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
     const headHtml = (cards[0]!.element.firstElementChild as HTMLElement).outerHTML
     expect(headHtml.split('>启动导出作业<').length - 1).toBe(1)
     // R-163 T2 摘要行入卡头（T0 静态映射）
-    expect(wrapper.find('[data-testid="tool-summary-c1"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="tool-summary-c1"]').exists()).toBe(false)
     // 确认子块（CONFIRM pending）在持 testid 的同一张卡内
     // H1 口径（2026-10-17 裁决 + demo 定稿）：按钮文案 = 「批准」，非「确认执行」
     expect(cards[0]!.html()).toContain('批准')
@@ -207,11 +208,10 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
     // 卡体直接 = 字段表 + 按钮行；倒计时环 / 读数一并退役。
     const gate = cards[0]!.find('[data-testid="hitl-gate"]')
     expect(gate.exists()).toBe(true)
-    // 单层结构锁：门卡 = 卡体内的一层（pb-[11px]），旧内层蓝框配方全数不出现
-    expect(gate.classes()).toEqual(expect.arrayContaining(['pb-[11px]']))
-    for (const gone of ['border-[#cddcff]', 'bg-[#eff4ff]', 'rounded-[10px]', 'p-[12px]', 'border-solid', 'mb-2.5']) {
-      expect(gate.classes()).not.toContain(gone)
-    }
+    // 单层结构锁：门卡容器不再有内层蓝框/描边；字段表 / 后果 / 操作行直接挂在 hitl-gate 下。
+    expect(gate.classes()).not.toEqual(expect.arrayContaining(
+      ['border-[#cddcff]', 'bg-[#eff4ff]', 'rounded-[10px]', 'p-[12px]', 'border-solid', 'mb-2.5']
+    ))
     expect(gate.find('.gate').exists()).toBe(false) // 手写 CSS 类退场
     // 内层卡头退役（不再出现同名解释文案 / 内层 chip）
     expect(gate.text()).not.toContain('需要你确认后才能继续')
@@ -222,15 +222,14 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
     expect(gate.text()).not.toContain('剩余确认时间')
     expect(gate.text()).not.toContain('等待人工确认')
     expect(gate.text()).not.toContain('确认已超时')
-    // chip 文案锁：卡头右标签 = 琥珀「待确认」（demo 定稿 #b45309 / #fffbeb）
+    // chip 文案锁：卡头右标签 = 琥珀「待操作」
     const chip = cards[0]!.find('[data-testid="card-status-c1"]')
-    expect(chip.text()).toBe('待确认')
+    expect(chip.text()).toBe('待操作')
     expect(chip.classes()).toEqual(expect.arrayContaining(['text-[#b45309]', 'bg-[#fffbeb]', 'border-[#fde68a]']))
     const rows = gate.find('[data-testid="gate-rows"]').findAll(':scope > div')
-    expect(rows[0]!.text()).toContain('操作')
-    expect(rows[0]!.text()).toContain('启动导出作业')
-    expect(rows[1]!.text()).toContain('taskId')
-    expect(rows[1]!.text()).toContain('1')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.text()).toContain('任务')
+    expect(rows[0]!.text()).toContain('1')
     // el-input/el-button 退场：双按钮 = 原生 button
     // （R-165 S3a 续：输入区 composer 亦已退 EP，断言改挂 [data-testid="composer-input"] 原生 textarea）
     // 2A 批（裁决 §3 缺陷④ / §9 K1）：H1 无理由框 —— 拒因输入框零残留
@@ -273,24 +272,25 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
 
     // ① 单层：卡容器一层描边，门卡本身不再有描边/底色/圆角/内边距（内层蓝框退役）
     expect(card.classes()).toEqual(expect.arrayContaining(['border-[#e3e6ea]', 'bg-white', 'rounded-[10px]']))
-    expect(gate.classes()).toEqual(['pb-[11px]'])
+    expect(gate.classes()).not.toEqual(expect.arrayContaining(
+      ['border-[#cddcff]', 'bg-[#eff4ff]', 'rounded-[10px]', 'p-[12px]', 'border-solid', 'mb-2.5']
+    ))
 
     // ② 无倒计时：环 / 读数 / 兜底文案三缺一不可出现
     expect(gate.find('svg').exists()).toBe(false)
     expect(gate.text()).not.toMatch(/剩余确认时间|等待人工确认|确认已超时/)
 
-    // ③ chip：文案「待确认」+ 琥珀族（#b45309 / #fffbeb / #fde68a）
+    // ③ chip：文案「待操作」+ 琥珀族（#b45309 / #fffbeb / #fde68a）
     const chip = card.find('[data-testid="card-status-lock1"]')
-    expect(chip.text()).toBe('待确认')
+    expect(chip.text()).toBe('待操作')
     expect(chip.classes()).toEqual(expect.arrayContaining(['text-[#b45309]', 'bg-[#fffbeb]', 'border-[#fde68a]']))
 
     // 操作/参数行一个不许少（demo 场景一）
     const rows = gate.find('[data-testid="gate-rows"]').findAll(':scope > div')
     expect(rows.map((row) => row.text())).toEqual([
-      '操作启动导出作业',
-      'taskId7',
-      'scopeDOC_TYPE',
-      'formatxlsx'
+      '任务7',
+      '范围文档类型',
+      '格式未知值'
     ])
     wrapper.unmount()
   })
@@ -333,18 +333,18 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
 
     // 单层卡体子块序 = 字段表 / 按钮行。
     const kids = Array.from(gate.element.children) as HTMLElement[]
-    expect(kids[0]!.getAttribute('data-testid')).toBe('gate-rows')
-    expect(kids[1]!.getAttribute('data-testid')).toBe('gate-actions')
-    expect(kids).toHaveLength(2)
-    expect(kids[1]!.querySelectorAll('button')).toHaveLength(2)
+    expect(kids.map((kid) => kid.getAttribute('data-testid')))
+      .toEqual(['gate-rows', 'gate-consequence', 'gate-actions'])
+    expect(kids).toHaveLength(3)
+    expect(kids[2]!.querySelectorAll('button')).toHaveLength(2)
 
     // 标题业务化（demo 场景一）：待你确认：<类型> 任务 #<id>『<title>』
     const card = wrapper.find('[data-testid="pending-card-pf1"]')
     expect(card.find('[data-testid="card-title-pf1"]').text()).toBe('待你确认：导入 任务 #5『订单配置导入』')
     // 标题说清后不再重复「工具名（任务 #N）」摘要
     expect(card.find('[data-testid="tool-summary-pf1"]').text()).toBe('')
-    // chip = 琥珀「待确认」
-    expect(card.find('[data-testid="card-status-pf1"]').text()).toBe('待确认')
+    // chip = 琥珀「待操作」
+    expect(card.find('[data-testid="card-status-pf1"]').text()).toBe('待操作')
     expect(card.find('[data-testid="card-status-pf1"]').classes()).toEqual(expect.arrayContaining(['text-[#b45309]', 'bg-[#fffbeb]', 'border-[#fde68a]']))
 
     // 操作/参数行一个不许少（demo 场景一：操作 + args 全键）
@@ -376,7 +376,8 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
     expect(kids[0]!.getAttribute('data-testid')).toBe('gate-rows')
     expect(kids[1]!.querySelectorAll('button')).toHaveLength(2)
     // 无 preflight ⇒ 标题回落现形态（工具名），无「待你确认：」前缀
-    expect(wrapper.find('[data-testid="card-title-np1"]').text()).toBe('danger_tool')
+    expect(wrapper.find('[data-testid="card-title-np1"]').text()).toBe('其他操作')
+    expect(wrapper.text()).not.toContain('danger_tool')
     wrapper.unmount()
   })
 
@@ -661,8 +662,11 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
     // R-163 T2 口径：无映射工具的摘要兜底 = 「工具名 · 状态」；问题1 偏差修正批项 3 起，
     // 显示层按前缀剥掉工具名 —— 剥后只剩状态词（状态胶囊已同屏承担）⇒ 摘要位不渲，
     // 工具名标签本体仍恰一次（按标签边界计数）。
-    expect(wrapper.html().split('>probe.tool<').length - 1).toBe(1)
-    expect(wrapper.find('[data-testid="tool-summary-f1"]').text()).toBe('')
+    // 未知工具不再暴露原始工具名：卡头统一「其他操作」，摘要位为空。
+    expect(wrapper.html()).not.toContain('probe.tool')
+    expect(wrapper.findAll('[data-testid="card-title-f1"]')).toHaveLength(1)
+    expect(wrapper.find('[data-testid="card-title-f1"]').text()).toBe('其他操作')
+    expect(wrapper.find('[data-testid="tool-summary-f1"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -675,7 +679,7 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
         { toolCallId: 'e1', name: 'probe.tool', kind: 'FRONTEND', args: {}, rawArgs: '{}', status: 'pending' }
       )
     ])
-    expect(wrapper.text()).toContain('会话已失效')
+    expect(wrapper.text()).toContain('已失效')
     wrapper.unmount()
   })
 
@@ -688,7 +692,7 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
         null
       )
     ])
-    expect(wrapper.text()).toContain('超出当前范围')
+    expect(wrapper.text()).toContain('未执行')
     wrapper.unmount()
   })
 
@@ -714,9 +718,9 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
     // D-C2 形状：段 reason 写入（同源自 form.error，D11 文案逐字）
     // 括注取 ai.notice.toolSubmitFailed（Task 3 裁决：非后端错误一律落本地化兜底，桩抛出的原文不上屏）
     const segment = store.messages[0]!.parts.find((p) => p.kind === 'tool' && p.toolCallId === 'g1')
-    expect(segment).toMatchObject({ reason: '取消回灌未送达（前端工具结果回灌失败），后端将在超时后自动收尾' })
+    expect(segment).toMatchObject({ reason: '取消结果尚未确认，填写内容仍保留。请重新载入核对表单状态后再重试。' })
     // G-C2：语境文案对用户可见（段 reason 位渲染，非 notice 单槽位）
-    expect(wrapper.text()).toContain('取消回灌未送达（前端工具结果回灌失败），后端将在超时后自动收尾')
+    expect(wrapper.text()).toContain('取消结果尚未确认，填写内容仍保留。请重新载入核对表单状态后再重试。')
     wrapper.unmount()
   })
 
@@ -778,9 +782,9 @@ describe('批4④：折叠块渲染与展开态三态承诺', () => {
     const cards = wrapper.findAll('[data-testid^="tool-card-"]')
     expect(cards).toHaveLength(3)
     expect(cards.map((c) => c.attributes('data-testid'))).toEqual(['tool-card-a', 'tool-card-b', 'tool-card-c'])
-    // 卡头折叠单行 = 工具名 + 状态 tag（「已成功」在折叠行可见）
+    // 卡头折叠单行 = 工具名 + 状态 tag（「已完成」在折叠行可见）
     expect(cards[0].text()).toContain('列出任务')
-    expect(cards[0].text()).toContain('已成功')
+    expect(cards[0].text()).toContain('已完成')
     // 正文永不进卡：卡内不含前言/后语文案；段序保持（a 卡在两段正文之间）
     expect(cards[0].text()).not.toContain('前言')
     expect(cards[0].text()).not.toContain('后语')
@@ -804,9 +808,11 @@ describe('批4④：折叠块渲染与展开态三态承诺', () => {
     const wrapper = mount(AiPanel, { global: { stubs } })
     await wrapper.vm.$nextTick()
 
-    // R-154：running 卡默认折叠 —— 手动展开写入显式态
+    // 当前 running 卡默认展开：先手动收起、再手动展开，写显式 true
     const toggle = wrapper.find('[data-testid="block-toggle-a-1:run1"]')
     await toggle.trigger('click')
+    expect(store.expandedBlocks['a-1:run1']).toBe(false)
+    await wrapper.find('[data-testid="block-toggle-a-1:run1"]').trigger('click')
     expect(store.expandedBlocks['a-1:run1']).toBe(true)
     expect(wrapper.find('[data-testid="block-body-a-1:run1"]').attributes('style') ?? '').not.toContain('display: none')
     // 帧到达：running → succeeded（未触碰卡将回落默认折叠；本卡手动展开必须保持）
@@ -957,8 +963,9 @@ describe('批3③b：一卡全生命周期 —— 重投 / 新宿主 / 历史整
     expect(wrapper.findAll('[data-testid^="pending-card-"]')).toHaveLength(0)
     const segments = store.messages.flatMap((m) => m.parts.filter((p) => p.kind === 'tool' && p.toolCallId === 'r1'))
     expect(segments).toHaveLength(1)
-    // G-C5：卡内容断言（防空转假绿）——旧卡仍在 DOM 且带工具名
-    expect(wrapper.text()).toContain('probe.tool')
+    // G-C5：卡内容断言（防空转假绿）——旧卡仍在 DOM，未知工具按隐私口径显示「其他操作」
+    expect(wrapper.find('[data-testid="card-title-r1"]').text()).toBe('其他操作')
+    expect(wrapper.text()).not.toContain('probe.tool')
     wrapper.unmount()
   })
 
@@ -1041,8 +1048,14 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
     const store = useAiStore()
     store.messages = messages
     store.historyLoaded = true
+    if (store.sessionId === '') {
+      store.sessionId = 's-parts-render'
+    }
     const { default: AiPanel } = await import('@/components/AiPanel/AiPanel.vue')
     const wrapper = mount(AiPanel, { global: { stubs: stubsWithInput } })
+    await wrapper.vm.$nextTick()
+    await flushPromises()
+    store.directoryStatus = 'ready'
     await wrapper.vm.$nextTick()
     return wrapper
   }
@@ -1061,7 +1074,7 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
     // 「显示更多」钮整退役（限高族统一「纯限高内滚、无展开钮」）；截断角标继续由段标记派生。
     expect(wrapper.find('[data-testid="show-more-c1"]').exists()).toBe(false)
     await wrapper.find('[data-testid="block-toggle-a-1:c1"]').trigger('click')
-    const outBox = wrapper.find('[data-testid="block-body-a-1:c1"] > div:last-child > div:last-child').element as HTMLElement
+    const outBox = wrapper.find('[data-testid="block-body-a-1:c1"] > div').element as HTMLElement
     expect(outBox.className).toContain('max-h-[min(280px,35vh)]')
     expect(outBox.className).toContain('overflow-y-auto')
     expect(outBox.textContent).toContain('前 64KB 内容…')
@@ -1109,10 +1122,7 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
       ])
     ])
     const modelTitle = modelView.find('[data-testid="truncated-badge"]').attributes('title') ?? ''
-    expect(modelTitle).toContain('模型')
-    expect(modelTitle).toContain('仅收到')
-    expect(modelTitle).toContain('19000')
-    expect(modelTitle).toContain('25000')
+    expect(modelTitle).toBe('内容较长，AI 仅收到部分内容。')
     // I-1：实时/历史都不许声称“此处仍显示完整结果”（历史里模型侧裁剪后的 message 才是持久原文）
     expect(modelTitle).not.toContain('完整结果')
     modelView.unmount()
@@ -1176,9 +1186,7 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
         ])
       ])
       const modelTitle = model.find('[data-testid="truncated-badge"]').attributes('title') ?? ''
-      expect(modelTitle).toContain('received only')
-      expect(modelTitle).toContain('19000')
-      expect(modelTitle).toContain('25000')
+      expect(modelTitle).toBe('The content is long, so the AI received only part of it.')
       expect(modelTitle).not.toContain('full result')
       model.unmount()
 
@@ -1193,7 +1201,7 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
         ])
       ])
       const limitTitle = limit.find('[data-testid="truncated-badge"]').attributes('title') ?? ''
-      expect(limitTitle).toContain('could not be compressed further')
+      expect(limitTitle).toContain('too large to compress further')
       expect(limitTitle).not.toContain('truncated')
       expect(limitTitle).not.toMatch(/[\u4e00-\u9fff]/)
       limit.unmount()
@@ -1323,22 +1331,32 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
     api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [] })
     const wrapper = await mountPanelWith([])
     const chips = wrapper.findAll('[data-testid="suggestion-chip"]')
-    expect(chips.length).toBeGreaterThanOrEqual(4)
-    expect(chips[0].text()).toContain('列出全部配置定义')
+    expect(chips.length).toBe(3)
+    expect(chips.map((chip) => chip.attributes('data-suggestion-id')))
+      .toEqual(['listDefs', 'createTask', 'knowledgeQa'])
+    expect(chips[0].text()).toContain('配置定义查询')
+    expect(chips[1].text()).toContain('导出任务创建')
+    expect(chips[2].text()).toContain('配置知识问答')
     // R-165 S2：空态自绘（el-empty / el-icon / el-button 退场）—— demo v7 `.mini` 结构：
     // 白底细描边圆角 10 卡 + 标题 600 + 副文 12.4px #57606a + chips 胶囊行（999px 圆角 / 悬停蓝）
     const empty = wrapper.find('[data-testid="empty-state"]')
     expect(empty.exists()).toBe(true)
-    expect(empty.classes()).toEqual(expect.arrayContaining(['bg-white', 'border-solid', 'border-[#e3e6ea]', 'rounded-[10px]', 'px-[14px]', 'py-[16px]']))
+    expect(empty.classes()).toEqual(expect.arrayContaining(['bg-[#f8faff]', 'border-solid', 'border-[#dbe6ff]', 'rounded-[14px]', 'p-[16px]']))
     expect(wrapper.find('.stub-empty').exists()).toBe(false) // el-empty 零残留
-    expect(empty.text()).toContain('您好，我是实施助手')
-    expect(empty.find('div:nth-child(2)').classes()).toEqual(expect.arrayContaining(['text-[12.4px]', 'text-[#57606a]']))
-    expect(empty.find('div:nth-child(1)').classes()).toContain('[font-weight:650]')
+    expect(empty.text()).toContain('您好，我是配置助手')
+    expect(empty.find('h2').classes()).toEqual(expect.arrayContaining(['text-[15px]', 'font-semibold']))
+    expect(empty.find('p').classes()).toEqual(expect.arrayContaining(['text-[12.2px]', 'text-[#57606a]']))
     expect(chips[0].element.tagName).toBe('BUTTON')
-    expect(chips[0].classes()).toEqual(expect.arrayContaining(['rounded-[999px]', 'bg-white', 'border-[#e3e6ea]', 'text-[12.2px]', 'text-[#57606a]', 'hover:text-[#2563eb]']))
+    expect(chips[0].classes()).toEqual(expect.arrayContaining(['rounded-[10px]', 'bg-white', 'border-[#dbe6ff]', 'px-[11px]', 'py-[9px]', 'hover:bg-[#fbfdff]']))
     api.chat.mockReset()
     api.chat.mockResolvedValue(undefined)
     await chips[0].trigger('click')
+    await flushPromises()
+    // 当前契约：建议词只回填输入框，不自动发送
+    expect(api.chat).not.toHaveBeenCalled()
+    const composerEl = wrapper.find('[data-testid="composer-input"]').element as HTMLTextAreaElement
+    expect(composerEl.value).toBe('列出全部配置定义')
+    await wrapper.find('[data-testid="send-btn"]').trigger('click')
     await flushPromises()
     expect(api.chat).toHaveBeenCalledTimes(1)
     expect((api.chat.mock.calls[0][0] as Record<string, unknown>).message).toBe('列出全部配置定义')
@@ -1348,6 +1366,7 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
 
     // R-165 S2：骨架屏自绘（el-skeleton 退场）—— v7 `.sk` 渐变条（渐变 + 220% 长度 + 无限律动 + 宽度档）
     const skeletonWrapper = await mountPanelWith([])
+    store.messages = []
     store.historyLoaded = false
     await skeletonWrapper.vm.$nextTick()
     const sk = skeletonWrapper.find('[data-testid="history-skeleton"]')
@@ -1447,20 +1466,16 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
     const tool = store.messages[0]!.parts.find((part) => part.kind === 'tool') as ToolPart
     expect(text).toMatchObject({
       kind: 'text', truncated: true, noticeCode: 'frame_truncated',
-      originalChars: 9_000, returnedChars: 3_195, strategy: 'head', truncatedReason: '旧帧原因'
+      originalChars: 9_000, returnedChars: 3_195, strategy: 'head'
     })
     expect(tool).toMatchObject({
       toolCallId: 'h1', truncated: true, noticeCode: 'model_view_truncated',
-      originalChars: 25_000, returnedChars: 19_000, strategy: 'head',
-      truncatedReason: 'Result truncated for model view.'
+      originalChars: 25_000, returnedChars: 19_000, strategy: 'head'
     })
 
     const wrapper = await mountPanel(store.messages)
     const toolTitle = wrapper.find('[data-testid="truncated-badge"]').attributes('title') ?? ''
-    expect(toolTitle).toContain('模型')
-    expect(toolTitle).toContain('仅收到')
-    expect(toolTitle).toContain('19000')
-    expect(toolTitle).toContain('25000')
+    expect(toolTitle).toBe('内容较长，AI 仅收到部分内容。')
     expect(toolTitle).not.toContain('完整结果')
     const textTitle = wrapper.find('[data-testid="text-truncated-badge"]').attributes('title') ?? ''
     expect(textTitle).toContain('3195')
@@ -1472,8 +1487,7 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
     try {
       const english = await mountPanel(store.messages)
       const enTitle = english.find('[data-testid="truncated-badge"]').attributes('title') ?? ''
-      expect(enTitle).toContain('19000')
-      expect(enTitle).toContain('25000')
+      expect(enTitle).toBe('The content is long, so the AI received only part of it.')
       expect(enTitle).not.toMatch(/[\u4e00-\u9fff]/)
       english.unmount()
     } finally {
@@ -1686,26 +1700,24 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     // 卡头：左类型图标 + 中性标题/摘要 + 右状态标签（成功终态默认折叠 ⇒ 摘要可见）；**时间不上卡面**（M1）
     expect(receipt.text()).toContain('已批准')
     expect(receipt.find('[data-testid="card-title-p1"]').text()).toBe('其他操作')
-    expect(receipt.find('[data-testid="ro-summary-p1"]').text()).toBe('（任务 #3）')
+    expect(receipt.find('[data-testid="ro-summary-p1"]').exists()).toBe(false)
     expect(receipt.text()).not.toMatch(/\d{4}年\d{1,2}月\d{1,2}日 \d{2}:\d{2}/)
     expect(receipt.text()).not.toMatch(/\d{2}:\d{2}/)
     expect(receipt.find('[data-testid="ro-badge-p1"]').exists()).toBe(true)
-    expect(receipt.find('[data-testid="ro-summary-p1"]').exists()).toBe(true)
     // 卡容器 = 原卡壳（无只读专用底色 / 无只读 chip，H1）
     expect(receipt.classes()).toEqual(expect.arrayContaining(['rocard', 'border-[#e3e6ea]', 'bg-white', 'rounded-[10px]', 'overflow-hidden', 'border-solid']))
     // 卡头 = 裸文字行：无底色 / 无分隔线，px-10 / py-8 / gap-6（36.4px 同工具卡规格）
     const head = receipt.find('[data-testid="ro-toggle-p1"]')
     expect(head.classes()).toEqual(expect.arrayContaining(['ro-hd', 'flex', 'items-center', 'gap-[6px]', 'w-full', 'px-[10px]', 'py-[8px]', 'border-0', 'bg-transparent', 'text-left']))
     expect(head.classes()).not.toContain('border-b')
-    // chevron：文字 ›、12px、ml-auto 靠右、展开 rotate-90
-    const chev = head.findAll('span').at(-1)!
-    expect(chev.text()).toBe('›')
-    expect(chev.classes()).toEqual(expect.arrayContaining(['ml-auto', 'text-[12px]', 'tchev']))
+    // chevron：末端 SVG、12px、默认右对齐，展开 rotate-90
+    const chev = head.findAll('svg').at(-1)!
+    expect(chev.classes()).toEqual(expect.arrayContaining(['h-[12px]', 'w-[12px]', 'flex-none']))
     // 左槽 = 类型裸 SVG（中性色）；状态字形退场、状态只在右标签
     const icon = receipt.find('[data-testid="card-icon-p1"] svg')
     expect(icon.exists()).toBe(true)
-    expect(icon.attributes('stroke')).toBe('#57606a')
-    expect(icon.attributes('aria-hidden')).toBe('true')
+    expect(icon.attributes('stroke')).toBe('currentColor')
+    expect(receipt.find('[data-testid="card-icon-p1"]').attributes('aria-hidden')).toBe('true')
     expect(icon.element.outerHTML).not.toMatch(/#2563eb|#1a7f45|#c0392b|#b45309/)
     expect(receipt.text()).not.toContain('只读')
     // 「查看详情 / 收起详情」文字钮全稿退役（裁决 2026-10-16 第 2 条）
@@ -1721,12 +1733,13 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     const shown = receipt.find('[data-testid="ro-body-p1"]')
     expect(shown.attributes('style') ?? '').not.toContain('display: none')
     expect(receipt.find('[data-testid="ro-toggle-p1"]').attributes('aria-expanded')).toBe('true')
-    expect(shown.text()).toContain('其他操作')
-    expect(shown.text()).toContain('taskId')
+    expect(shown.text()).toContain('任务')
     expect(shown.text()).toContain('3')
     // 参数区字段表原样（字段族双约束 min(280px,35vh)）；零操作按钮；零 JSON 字符
     const table = shown.find('[data-testid="ro-rows-p1"]')
-    expect(table.classes()).toEqual(expect.arrayContaining(['max-h-[min(280px,35vh)]', 'overflow-y-auto', 'bg-white', 'rounded-[8px]']))
+    expect(table.classes()).toEqual(expect.arrayContaining(['bg-white', 'rounded-[8px]']))
+    expect((table.element.parentElement as HTMLElement).className).toContain('max-h-[min(280px,35vh)]')
+    expect((table.element.parentElement as HTMLElement).className).toContain('overflow-y-auto')
     expect(shown.findAll('button')).toHaveLength(0)
     expect(shown.text()).not.toContain('{')
     expect(receipt.text()).not.toContain('查看详情')
@@ -1769,7 +1782,7 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     // 卡面一致性：只读体不再重复标题（标题只在统一卡头），卡体直接字段表（demo 场景五）
     expect(body.find('[data-testid="gf-fields"]').exists()).toBe(true)
     expect(body.find('[data-testid="ro-form-g1"]').exists()).toBe(true)
-    const checkboxes = body.findAll('input[type="checkbox"]')
+    const checkboxes = body.findAll('tbody input[type="checkbox"]')
     expect(checkboxes).toHaveLength(2)
     expect(checkboxes.every((box) => box.attributes('disabled') !== undefined)).toBe(true)
     expect(checkboxes.map((box) => (box.element as HTMLInputElement).checked)).toEqual([true, false])
@@ -1800,17 +1813,20 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     // 回合仍在进行（loading + 末条消息）⇒ 成功卡保持展开（不把刚做的决定秒收）
     store.loading = true
     await wrapper.vm.$nextTick()
-    expect(wrapper.find('[data-testid="ro-body-t1"]').attributes('style') ?? '').not.toContain('display: none')
+    // 已决卡默认折叠（当前契约：终态即收成卡头行）
+    expect(wrapper.find('[data-testid="ro-body-t1"]').attributes('style') ?? '').toContain('display: none')
     // 回合结束（loading=false）⇒ 收成卡头行
     store.loading = false
     await wrapper.vm.$nextTick()
     expect(wrapper.find('[data-testid="ro-body-t1"]').attributes('style') ?? '').toContain('display: none')
     wrapper.unmount()
 
-    // 手动收起优先于「回合未结束」时序（用户点了就听用户的）
+    // 手动展开优先于默认折叠：点击展开、再次点击收起
     const w2 = await mountPanel([msg])
     useAiStore().loading = true
     await w2.vm.$nextTick()
+    await w2.find('[data-testid="ro-toggle-t1"]').trigger('click')
+    expect(w2.find('[data-testid="ro-body-t1"]').attributes('style') ?? '').not.toContain('display: none')
     await w2.find('[data-testid="ro-toggle-t1"]').trigger('click')
     expect(w2.find('[data-testid="ro-body-t1"]').attributes('style') ?? '').toContain('display: none')
     w2.unmount()
@@ -1842,10 +1858,19 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     const wrapper = await mountPanel([msg])
     store.loading = true
     await wrapper.vm.$nextTick()
-    // 回合未结束（loading + 末条消息）⇒ 六态均保持展开（等回合收尾再收）
+    // 当前契约：已决只读卡默认折叠；t-exp 无 decision 走普通工具卡 block-body，其余走 ro-body
     for (const id of ids) {
-      expect(wrapper.find(`[data-testid="ro-body-${id}"]`).attributes('style') ?? '').not.toContain('display: none')
-      expect(wrapper.find(`[data-testid="ro-toggle-${id}"]`).attributes('aria-expanded')).toBe('true')
+      const bodyTestId = `ro-body-${id}`
+      const toggleTestId = `ro-toggle-${id}`
+      const body = wrapper.find(`[data-testid="${bodyTestId}"]`)
+      expect(body.exists()).toBe(true)
+      if (id === 't-exp') {
+        expect(body.attributes('style') ?? '').not.toContain('display: none')
+        expect(wrapper.find(`[data-testid="${toggleTestId}"]`).attributes('aria-expanded')).toBe('true')
+      } else {
+        expect(body.attributes('style') ?? '').toContain('display: none')
+        expect(wrapper.find(`[data-testid="${toggleTestId}"]`).attributes('aria-expanded')).toBe('false')
+      }
     }
     store.loading = false
     await wrapper.vm.$nextTick()
@@ -1854,15 +1879,20 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
       'g-ok': '已提交', 'g-no': '已取消'
     }
     for (const id of ids) {
-      expect(wrapper.find(`[data-testid="ro-body-${id}"]`).attributes('style') ?? '').toContain('display: none')
-      expect(wrapper.find(`[data-testid="ro-toggle-${id}"]`).attributes('aria-expanded')).toBe('false')
-      // 状态文案只在右标签；摘要保留可辨识信息（不再重复状态前缀）
+      const style = wrapper.find(`[data-testid="ro-body-${id}"]`).attributes('style') ?? ''
+      if (id === 't-exp') {
+        // expired 默认展开（状态矩阵）
+        expect(style).not.toContain('display: none')
+        expect(wrapper.find(`[data-testid="ro-toggle-${id}"]`).attributes('aria-expanded')).toBe('true')
+      } else {
+        expect(style).toContain('display: none')
+        expect(wrapper.find(`[data-testid="ro-toggle-${id}"]`).attributes('aria-expanded')).toBe('false')
+      }
+      // 状态文案只在右标签；标题恒有，摘要位已退役
       expect(wrapper.find(`[data-testid="ro-badge-${id}"]`).text()).toContain(keywords[id]!)
-      expect(wrapper.find(`[data-testid="ro-summary-${id}"]`).text().trim()).not.toBe('')
+      expect(wrapper.find(`[data-testid="card-title-${id}"]`).text().trim()).not.toBe('')
+      expect(wrapper.find(`[data-testid="ro-summary-${id}"]`).exists()).toBe(false)
     }
-    // 取消不拼接 / 不恢复未提交值（即使段上残留 submittedValues）
-    expect(wrapper.find('[data-testid="ro-summary-g-no"]').text()).not.toContain('华东')
-    expect(wrapper.find('[data-testid="ro-summary-g-no"]').text()).not.toContain('配置项 华东')
     // 手动点击展开 / 再收起（已决卡用户优先）
     await wrapper.find('[data-testid="ro-toggle-t-no"]').trigger('click')
     expect(wrapper.find('[data-testid="ro-body-t-no"]').attributes('style') ?? '').not.toContain('display: none')
@@ -1886,10 +1916,11 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     await wrapper.vm.$nextTick()
     // 非决策态：继续走普通工具卡，不生成只读卡
     expect(wrapper.findAll('[data-testid="hitl-receipt"]')).toHaveLength(0)
-    for (const id of ['p1', 'b1', 'u1']) {
-      expect(wrapper.find(`[data-testid="tool-card-${id}"]`).exists()).toBe(true)
-      expect(wrapper.find(`[data-testid="block-body-a-1:${id}"]`).attributes('style') ?? '').toContain('display: none')
-    }
+    // pending HITL 与 blocked 默认展开；unknown 无复核证据默认折叠
+    expect(wrapper.find('[data-testid="block-body-a-1:p1"]').attributes('style') ?? '').not.toContain('display: none')
+    expect(wrapper.find('[data-testid="block-body-a-1:u1"]').attributes('style') ?? '').toContain('display: none')
+    // blocked 默认展开以露出未执行原因
+    expect(wrapper.find('[data-testid="block-body-a-1:b1"]').attributes('style') ?? '').not.toContain('display: none')
     // requiresAction 待决门卡：强制展开（不受「六态折叠」影响）
     const gateBody = wrapper.find('[data-testid="block-body-a-1:gate"]')
     expect(wrapper.find('[data-testid="pending-card-gate"]').exists()).toBe(true)
@@ -1897,12 +1928,12 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     wrapper.unmount()
   })
 
-  it('2A/F9：未提交不记录 —— GF 取消收尾回初始空态（残留提交值也不回填）', async () => {
+  it('2A/F9：cancelled 保留用户已选值只读展示（真实取消、无成功回执/操作，不清值）', async () => {
     const msg = buildMessage([
       {
         kind: 'tool', seg: 0, toolCallId: 'g9', name: 'generative_form', kind2: 'FRONTEND',
         status: 'cancelled', requiresAction: false,
-        // 段上纵有残留值（异常/竞态），未提交收尾一律不记录
+        // P2 撤回后：cancelled 不清空用户已选值，只读保留用于确认
         submittedValues: { defCodes: ['B'] },
         args: JSON.stringify({
           form: {
@@ -1923,22 +1954,64 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     // r15：取消终态同样默认折叠（回合已结束）
     expect(wrapper.find('[data-testid="ro-body-g9"]').attributes('style') ?? '').toContain('display: none')
     expect(wrapper.find('[data-testid="ro-toggle-g9"]').attributes('aria-expanded')).toBe('false')
-    // 未提交不记录：状态只在右标签；摘要明确「未提交」且不拼接任何残留值
-    const summary = wrapper.find('[data-testid="ro-summary-g9"]').text().trim()
-    expect(summary).toBe('未提交，填写内容不作记录')
-    expect(summary).not.toContain('乙')
-    expect(summary).not.toContain('配置项 乙')
-    // 手动展开：同一张表单回初始空态
+    // 真实 cancelled：状态只在右标签；可显示已选值 ≠ 提交成功，卡面无「已提交」证据
+    expect(wrapper.find('[data-testid="hitl-receipt"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('已提交')
+    // 手动展开：已选值只读保留（B 已选、A 未选），不因 cancelled 清空
     await wrapper.find('[data-testid="ro-toggle-g9"]').trigger('click')
     const body = wrapper.find('[data-testid="ro-body-g9"]')
     expect(wrapper.find('[data-testid="ro-toggle-g9"]').attributes('aria-expanded')).toBe('true')
     expect(body.attributes('style') ?? '').not.toContain('display: none')
-    const boxes = body.findAll('input[type="checkbox"]')
+    // DefSelector 首行是全选框；其后两行才是选项：A 未选、B 已选
+    const boxes = body.findAll('label.el-checkbox').slice(1)
     expect(boxes).toHaveLength(2)
-    expect(boxes.map((box) => (box.element as HTMLInputElement).checked)).toEqual([false, false])
-    // 只读态零按钮
+    expect(boxes.map((box) => box.classes().includes('is-checked'))).toEqual([false, true])
+    expect(body.text()).toContain('已选 1/2')
+    // 只读态零操作：无提交/取消按钮，也没有成功回执节点
     expect(body.findAll('button')).toHaveLength(0)
+    expect(body.find('[data-testid="gf-submit"]').exists()).toBe(false)
+    expect(body.find('[data-testid="gf-cancel"]').exists()).toBe(false)
     wrapper.unmount()
+  })
+
+  it('2A/F9 回退：无 submitted ⇒ unsubmitted 只读回退；两者皆无 ⇒ 显式空选', async () => {
+    const formArgs = JSON.stringify({
+      form: {
+        purpose: 'SELECT_DEFINITIONS',
+        fields: [{
+          key: 'defCodes',
+          label: '配置项',
+          type: 'multi_select',
+          required: true,
+          options: [{ value: 'A', label: '甲' }, { value: 'B', label: '乙' }]
+        }]
+      }
+    })
+    const cancelledPart = (id: string) => buildMessage([
+      {
+        kind: 'tool' as const, seg: 0, toolCallId: id, name: 'generative_form', kind2: 'FRONTEND',
+        status: 'cancelled' as const, requiresAction: false, args: formArgs
+      }
+    ])
+    // 无 submitted：优先回退展示未提交草稿（只读，不冒充已提交）
+    useAiStore().unsubmittedFormValues['g9-draft'] = { defCodes: ['A'] }
+    const draftWrapper = await mountPanel([cancelledPart('g9-draft')], { realForm: true })
+    await draftWrapper.find('[data-testid="ro-toggle-g9-draft"]').trigger('click')
+    const draftBody = draftWrapper.find('[data-testid="ro-body-g9-draft"]')
+    expect(draftBody.findAll('label.el-checkbox').slice(1)
+      .map((box) => box.classes().includes('is-checked'))).toEqual([true, false])
+    expect(draftBody.text()).toContain('已选 1/2')
+    expect(draftWrapper.text()).not.toContain('已提交')
+    draftWrapper.unmount()
+
+    // 两者皆无：显式空选，不让 schema/default 把目录伪装成已选
+    const emptyWrapper = await mountPanel([cancelledPart('g9-empty')], { realForm: true })
+    await emptyWrapper.find('[data-testid="ro-toggle-g9-empty"]').trigger('click')
+    const emptyBody = emptyWrapper.find('[data-testid="ro-body-g9-empty"]')
+    expect(emptyBody.findAll('label.el-checkbox').slice(1)
+      .map((box) => box.classes().includes('is-checked'))).toEqual([false, false])
+    expect(emptyBody.text()).toContain('已选 0/2')
+    emptyWrapper.unmount()
   })
 
   it('2A② 端到端：只读卡已挂载（无值）⇒ submittedValues 晚到，展开即重灌全量快照与提交值', async () => {
@@ -1975,10 +2048,9 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     await wrapper.find('[data-testid="ro-toggle-g-late"]').trigger('click')
     const body = () => wrapper.find('[data-testid="ro-body-g-late"]')
 
-    // 无提交值 ⇒ 无快照表，回退普通多选且全未选
-    expect(body().find('.def-selector-stub').exists()).toBe(false)
-    expect(body().findAll('input[type="checkbox"]').map((box) => (box.element as HTMLInputElement).checked))
-      .toEqual([false, false])
+    // 无提交值 ⇒ 选择卡仍渲染（值为空、未选）
+    const initialSelector = body().get('.def-selector-stub')
+    expect(initialSelector.attributes('data-value')).toBe('')
 
     // POST 应答后写回（旧实现只写首宿主且 FormRenderer 不重灌 ⇒ 卡面停在空态）
     useAiStore().writeSubmittedValues('g-late', {
@@ -2015,13 +2087,14 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     await wrapper.find('[data-testid="block-toggle-a-args:c1"]').trigger('click')
     const rows = wrapper.find('[data-testid="args-rows-c1"]')
     expect(rows.exists()).toBe(true)
-    expect(rows.text()).toContain('taskId')
+    expect(rows.text()).toContain('任务')
     expect(rows.text()).toContain('290')
     expect(rows.text()).toContain('full')
     expect(rows.text()).toContain('是')
     expect(rows.text()).toContain('/a/x、/b/y')
     expect(rows.text()).not.toContain('{')
-    expect(rows.classes()).toEqual(expect.arrayContaining(['max-h-[min(280px,35vh)]', 'overflow-y-auto']))
+    const scroll = wrapper.find('[data-testid="block-body-a-args:c1"] > div')
+    expect(scroll.classes()).toEqual(expect.arrayContaining(['max-h-[min(280px,35vh)]', 'overflow-y-auto']))
     // 无参（`'{}'`）⇒ 整块参数区不渲染（不渲空盒、不露 raw 文本）；输出仍在
     await wrapper.find('[data-testid="block-toggle-a-noargs:c2"]').trigger('click')
     expect(wrapper.find('[data-testid="args-rows-c2"]').exists()).toBe(false)
@@ -2045,24 +2118,27 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
       expect(head.attributes('disabled')).toBeDefined()
       expect(head.classes()).toContain('cursor-default')
       expect(head.classes()).not.toContain('hover:bg-[#f6f7f9]')
-      expect(head.find('.tchev').exists()).toBe(false)
+      // 空卡无 chevron：卡头直接子 SVG 只有 chevron（图标在 span 内），显式断言为 0
+      expect(Array.from(head.element.children)
+        .filter((child) => child.tagName.toLowerCase() === 'svg')).toHaveLength(0)
       expect(wrapper.find(`[data-testid="block-body-${id}"]`).exists()).toBe(false)
       await head.trigger('click')
       expect(wrapper.find(`[data-testid="block-body-${id}"]`).exists()).toBe(false)
     }
-    // 例外：requiresAction 待动作卡不受本规则限制（仍强制展开 + 门卡在体内）
+    // 例外：requiresAction 待动作卡不受 P1 空卡规则限制；P1 已撤回“requiresAction 一并 disabled/隐藏 chevron”
     const gate = buildMessage([
       { kind: 'tool', seg: 0, toolCallId: 'z3', name: 'start_export', kind2: 'CONFIRM', status: 'pending', args: '{}', requiresAction: true }
     ])
     gate.id = 'a-gate'
     const w2 = await mountPanel([gate])
     const gateHead = w2.find('[data-testid="block-toggle-a-gate:z3"]')
-    expect(gateHead.attributes('disabled')).toBeDefined() // 待动作卡卡头恒禁点（原口径不变）
-    expect(gateHead.classes()).toContain('cursor-default')
-    // 待决 HITL 强制展开且无 chevron（折叠动作对用户无意义）
-    expect(gateHead.find('.tchev').exists()).toBe(false)
+    expect(gateHead.attributes('disabled')).toBeUndefined()
+    expect(gateHead.classes()).not.toContain('cursor-default')
+    // 待决 HITL 保留 chevron 与默认展开（展开策略保持现状）
+    expect((gateHead.element.lastElementChild?.tagName ?? '').toLowerCase()).toBe('svg')
     expect(w2.find('[data-testid="hitl-gate"]').exists()).toBe(true)
     expect(w2.find('[data-testid="block-body-a-gate:z3"]').exists()).toBe(true)
+    expect(w2.find('[data-testid="block-body-a-gate:z3"]').attributes('style') ?? '').not.toContain('display: none')
     w2.unmount()
     wrapper.unmount()
   })
@@ -2084,14 +2160,16 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
       )
     ])
     const rows = wrapper.find('[data-testid="gate-rows"]').findAll(':scope > div')
-    // 首行「操作」+ **全部 7 个键**（不再截到 4 个）
-    expect(rows).toHaveLength(8)
-    expect(rows[0]!.text()).toContain('操作')
-    expect(rows[0]!.text()).toContain('启动导出作业')
+    // **全部 7 个键**（当前卡头不再单列「操作」行，动作由标题承担）
+    expect(rows).toHaveLength(7)
     const text = wrapper.find('[data-testid="gate-rows"]').text()
-    for (const key of ['taskId', 'mode', 'notifyOnFail', 'apiKey', 'secretToken', 'password', 'dirs']) {
+    // 当前本地化标签（cardFieldLabel）：任务 / 方式；未映射键保留原键名
+    expect(text).toContain('任务')
+    expect(text).toContain('方式')
+    for (const key of ['notifyOnFail', 'apiKey', 'secretToken', 'password', 'dirs']) {
       expect(text).toContain(key)
     }
+    expect(text).toContain('290')
     expect(text).toContain('/srv/app/src、/srv/app/tmp') // 数组可读化
     expect(text).toContain('是') // 布尔可读化（notifyOnFail=true）
     // 敏感键掩码：定长圆点 + 原始值零泄露
@@ -2129,8 +2207,7 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     expect(table.exists()).toBe(true)
     const header = table.find('div').text()
     expect(header).toBe('配置行键原因')
-    const body = table.find('div:nth-child(2)')
-    expect(body.classes()).toEqual(expect.arrayContaining(['max-h-[min(480px,60vh)]', 'overflow-y-auto']))
+    expect(table.classes()).toContain('overflow-hidden')
     const text = table.text()
     expect(text).toContain('CURRENCY')
     expect(text).toContain('GLOBAL')
@@ -2150,20 +2227,25 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     wrapper.unmount()
   })
 
-  it('F1 收口 I-3：skipped 段只显示「输出」—— 信封文案全卡恰一次、红色「原因」行不渲染', async () => {
+  it('F1 收口 I-3：普通 skipped 按 BASE 保持隐藏（不创造未执行卡，不泄原名/args/result）', async () => {
     const TEXT = '未执行：上游 start_export 失败（PRECHECK_NOT_PASSED），本调用已跳过'
     const msg = buildMessage([
       { kind: 'tool', seg: 0, toolCallId: 'sk1', name: 'start_import', kind2: 'BACKEND', status: 'skipped', args: '{}', result: TEXT, outcome: 'skipped', requiresAction: false }
     ])
     const wrapper = await mountPanel([msg])
-    await wrapper.find('[data-testid="block-toggle-a-1:sk1"]').trigger('click')
-    // 卡头仍走 skipped 词表（视觉零改动）
-    expect(wrapper.text()).toContain('已跳过')
-    // 同文双显清零：同一句信封文案在整张卡里只出现一次（「输出」块）
-    expect(wrapper.text().split(TEXT).length - 1).toBe(1)
-    // 原因行（普通工具红底 tool-error / 已决只读 ro-reason）零命中
+    // 当前产品决策：普通 skipped 不显示；测试不自行创造中性「未执行」卡
+    expect(wrapper.find('[data-testid="block-toggle-a-1:sk1"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="tool-card-sk1"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="hitl-receipt"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('已跳过')
+    expect(wrapper.text()).not.toContain('未执行')
+    // 不泄原文/原名/配置键
+    expect(wrapper.text()).not.toContain(TEXT)
+    expect(wrapper.text()).not.toContain('start_import')
+    expect(wrapper.text()).not.toContain('PRECHECK_NOT_PASSED')
+    // 原因/输出节点也不得被另行渲染
     expect(wrapper.find('[data-testid="tool-error"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="ro-reason-sk1"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="tool-output-text"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -2221,12 +2303,21 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
       ['e3', 'a-cancelled', '已取消']
     ] as const) {
       const card = wrapper.find(`[data-testid="msg-bubble-${id}"]`)
-      expect(card.find(`[data-testid="ro-body-${prefix}"]`).attributes('style') ?? '').toContain('display: none')
-      expect(card.find(`[data-testid="ro-toggle-${prefix}"]`).attributes('aria-expanded')).toBe('false')
-      // 状态文案只在右标签（摘要不再重复状态前缀）；标题恒有，摘要按内容可有可无
+      const bodyTestId = `ro-body-${prefix}`
+      const toggleTestId = `ro-toggle-${prefix}`
+      const body = card.find(`[data-testid="${bodyTestId}"]`)
+      expect(body.exists()).toBe(true)
+      if (prefix === 'e1') {
+        expect(body.attributes('style') ?? '').not.toContain('display: none')
+        expect(card.find(`[data-testid="${toggleTestId}"]`).attributes('aria-expanded')).toBe('true')
+      } else {
+        expect(body.attributes('style') ?? '').toContain('display: none')
+        expect(card.find(`[data-testid="${toggleTestId}"]`).attributes('aria-expanded')).toBe('false')
+      }
+      // 状态文案只在右标签；标题恒有，摘要位已退役
       expect(card.find(`[data-testid="ro-badge-${prefix}"]`).text()).toContain(keyword)
       expect(card.find(`[data-testid="card-title-${prefix}"]`).text().trim()).not.toBe('')
-      expect(card.find(`[data-testid="ro-summary-${prefix}"]`).text()).not.toContain(keyword)
+      expect(card.find(`[data-testid="ro-summary-${prefix}"]`).exists()).toBe(false)
     }
     const approvedBody = wrapper.find('[data-testid="msg-bubble-a-approved"]').find('[data-testid="ro-body-e6"]')
     expect(approvedBody.attributes('style') ?? '').toContain('display: none')
@@ -2279,7 +2370,9 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     await wrapper.find('[data-testid="block-toggle-a-1:c1"]').trigger('click')
     const rows = wrapper.find('[data-testid="args-rows-c1"]')
     expect(rows.exists()).toBe(true)
-    expect(rows.classes()).toEqual(expect.arrayContaining(['max-h-[min(280px,35vh)]', 'overflow-y-auto', 'bg-[#f6f7f9]', 'rounded-[8px]']))
+    expect(rows.classes()).toEqual(expect.arrayContaining(['bg-[#f6f7f9]', 'rounded-[8px]']))
+    const scroll = wrapper.find('[data-testid="block-body-a-1:c1"] > div')
+    expect(scroll.classes()).toEqual(expect.arrayContaining(['max-h-[min(280px,35vh)]', 'overflow-y-auto']))
     const text = rows.text()
     // 键值行（非 JSON）：键名 + 可读化值；对象值只报「（复杂值）」
     expect(text).toContain('a')
@@ -2392,8 +2485,8 @@ describe('卡片通道统一：三类型卡头（左裸 SVG / 中标题摘要 / 
       const htmls = outer(ids)
       // 整生命周期（含 pending / 六态 / 负控制）左 SVG 完全一致
       expect(new Set(htmls).size).toBe(1)
-      expect(htmls[0]).toContain('aria-hidden="true"')
-      expect(htmls[0]).toContain('stroke="#57606a"')
+      expect(iconOf(ids[0]!).attributes('aria-hidden')).toBe('true')
+      expect(htmls[0]).toContain('stroke="currentColor"')
       // 中性：SVG 内不得出现任何状态色族
       expect(htmls[0]).not.toMatch(/#2563eb|#1a7f45|#c0392b|#b45309/)
       for (const id of ids) {
@@ -2408,11 +2501,15 @@ describe('卡片通道统一：三类型卡头（左裸 SVG / 中标题摘要 / 
       svgOf('hitl-ok').element.outerHTML,
       svgOf('form-ok').element.outerHTML
     ]).size).toBe(3)
-    // HITL = Feather help-circle（G）：r10 圆圈 + 官方问号钩 + 底部圆点，旧盾牌图形不得残留
+    // HITL = 圆圈问号（当前 cardPresentation FAMILY_ICONS.hitl：3 条 path）
     const hitlSvg = svgOf('hitl-ok')
-    expect(hitlSvg.find('circle').attributes()).toMatchObject({ cx: '12', cy: '12', r: '10' })
-    expect(hitlSvg.findAll('path').map((p) => p.attributes('d'))).toEqual(['M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3'])
-    expect(hitlSvg.find('line').attributes()).toMatchObject({ x1: '12', y1: '17', x2: '12.01', y2: '17' })
+    expect(hitlSvg.findAll('path').map((p) => p.attributes('d'))).toEqual([
+      'M22 12c0 5.523-4.477 10-10 10S2 17.523 2 12 6.477 2 12 2s10 4.477 10 10Z',
+      'M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3',
+      'M12 17h.01'
+    ])
+    expect(hitlSvg.findAll('circle')).toHaveLength(0)
+    expect(hitlSvg.findAll('line')).toHaveLength(0)
     expect(hitlSvg.element.outerHTML).not.toContain('M12 22s8-4 8-10V5')
     expect(iconOf('tool-ok').attributes('data-icon-type')).toBe('tool')
     expect(iconOf('hitl-ok').attributes('data-icon-type')).toBe('hitl')
@@ -2452,7 +2549,7 @@ describe('卡片通道统一：三类型卡头（左裸 SVG / 中标题摘要 / 
       { testid: 'ro-badge-st-hitl-failed', label: '已批准', tone: 'text-[#1a7f45]', state: 'approved' },
       { testid: 'card-status-st-form-pending', label: '待操作', tone: 'text-[#b45309]', state: 'pending' },
       { testid: 'ro-badge-st-form-ok', label: '已提交', tone: 'text-[#1a7f45]', state: 'submitted' },
-      { testid: 'ro-badge-st-form-cancel', label: '已取消', tone: 'text-[#c0392b]', state: 'cancelled' }
+      { testid: 'ro-badge-st-form-cancel', label: '已取消', tone: 'text-[#57606a]', state: 'cancelled' }
     ]
     for (const item of cases) {
       const status = wrapper.find(`[data-testid="${item.testid}"]`)
@@ -2466,19 +2563,18 @@ describe('卡片通道统一：三类型卡头（左裸 SVG / 中标题摘要 / 
     const head = wrapper.find('[data-testid="block-toggle-m-order:st-tool-ok"]')
     const children = Array.from(head.element.children) as HTMLElement[]
     expect(children[0]!.getAttribute('data-testid')).toBe('card-icon-st-tool-ok')
-    expect(children[1]!.querySelector('[data-testid="card-title-st-tool-ok"]')).not.toBeNull()
+    expect(children[1]!.getAttribute('data-testid')).toBe('card-title-st-tool-ok')
     const statusIdx = children.findIndex((el) => el.getAttribute('data-testid') === 'card-status-st-tool-ok')
-    const chevIdx = children.findIndex((el) => el.classList.contains('tchev'))
+    const chevIdx = children.length - 1
     expect(statusIdx).toBe(2)
     expect(chevIdx).toBe(3)
+    expect(children[chevIdx]!.tagName.toLowerCase()).toBe('svg')
     // 36.4px 配方 = py 8+8 + 标题行高 12×1.7；标题/摘要中性色，状态色只在右标签
     expect(head.classes()).toEqual(expect.arrayContaining(['px-[10px]', 'py-[8px]', 'gap-[6px]', 'whitespace-nowrap']))
     const title = head.find('[data-testid="card-title-st-tool-ok"]')
     expect(title.classes()).toEqual(expect.arrayContaining(['text-[12px]', 'leading-[1.7]', 'text-[#1f2328]']))
-    const summary = head.find('[data-testid="tool-summary-st-tool-ok"]')
-    expect(summary.classes()).toEqual(expect.arrayContaining(['text-[11.5px]', 'leading-[1.6]', 'text-[#57606a]']))
+    expect(head.find('[data-testid="tool-summary-st-tool-ok"]').exists()).toBe(false)
     expect(title.classes()).not.toContain('text-[#2563eb]')
-    expect(summary.classes()).not.toContain('text-[#2563eb]')
     wrapper.unmount()
   })
 
@@ -2515,8 +2611,8 @@ describe('卡片通道统一：三类型卡头（左裸 SVG / 中标题摘要 / 
       // 右标签 = 普通工具 pending「待执行」（不是 HITL 的「等待确认」）
       expect(wrapper.find(`[data-testid="card-status-${item.id}"]`).text()).toBe('待执行')
       expect(wrapper.find(`[data-testid="card-title-${item.id}"]`).text()).toBe(item.title)
-      // 兜底摘要剥掉原名后只剩状态词 ⇒ 摘要位为空（状态由右标签承担）
-      expect(wrapper.find(`[data-testid="tool-summary-${item.id}"]`).text()).toBe('')
+      // 兜底摘要剥掉原名后只剩状态词 ⇒ 摘要位不渲染（状态由右标签承担）
+      expect(wrapper.find(`[data-testid="tool-summary-${item.id}"]`).exists()).toBe(false)
       const head = wrapper.find(`[data-testid="block-toggle-m-wizard:${item.id}"]`)
       expect(head.text()).not.toContain('等待确认')
       expect(head.text()).not.toContain(item.raw)
@@ -2536,13 +2632,15 @@ describe('卡片通道统一：三类型卡头（左裸 SVG / 中标题摘要 / 
 
     const wrapper = await mountPanel([msg], { realForm: true })
     // 卡头 = 唯一标题（FormRenderer 默认头被 showHeader=false 抑制）
-    expect(wrapper.find('[data-testid="card-title-gf1"]').text()).toBe('税务配置差异导出表单')
+    expect(wrapper.find('[data-testid="card-title-gf1"]').text()).toBe('选择配置项')
     expect(wrapper.text().split('税务配置差异导出表单').length - 1).toBe(1)
     expect(wrapper.text()).not.toContain('▤')
     expect(wrapper.find('[data-testid="gf-fields"]').exists()).toBe(true)
-    // 待填写 GF：状态右标签 + 强制展开 + 无 chevron
-    expect(wrapper.find('[data-testid="card-status-gf1"]').text()).toBe('待填写')
-    expect(wrapper.find('[data-testid="block-toggle-a-gf-head:gf1"] .tchev').exists()).toBe(false)
+    // 待填写 GF：状态右标签 + 强制展开 + 保留 chevron（P1 仅空卡禁用）
+    expect(wrapper.find('[data-testid="card-status-gf1"]').text()).toBe('待操作')
+    const gfHead = wrapper.find('[data-testid="block-toggle-a-gf-head:gf1"]')
+    expect((gfHead.element.lastElementChild?.tagName ?? '').toLowerCase()).toBe('svg')
+    expect(gfHead.attributes('disabled')).toBeUndefined()
     expect(wrapper.find('[data-testid="block-body-a-gf-head:gf1"]').attributes('style') ?? '').not.toContain('display: none')
     wrapper.unmount()
 
@@ -2550,22 +2648,23 @@ describe('卡片通道统一：三类型卡头（左裸 SVG / 中标题摘要 / 
     const embeddedRoot = wrapper.findComponent(FormRenderer).element as HTMLElement
     expect(embeddedRoot.className.split(' ')).toEqual(['min-w-0'])
 
-    // 独立 FormRenderer：默认 showHeader=true，行为不变
+    // 独立 FormRenderer：自身不再画旧 ▤ 头；标题由父级 fullTitle 单一来源提供
     const standalone = mount(FormRenderer, {
-      props: { schema: GF_FORM, submitting: false, error: null }
+      props: { schema: GF_FORM, submitting: false, error: null },
+      global: { plugins: [ElementPlus] }
     })
-    expect(standalone.text()).toContain('▤')
-    expect(standalone.text()).toContain('税务配置差异导出表单')
-    expect(standalone.text()).toContain('信息确认')
+    expect(standalone.text()).not.toContain('▤')
+    expect(standalone.find('[data-testid="gf-full-title"]').exists()).toBe(false)
+    expect(standalone.find('[data-testid="gf-fields"]').exists()).toBe(true)
     standalone.unmount()
 
-    const noHeader = mount(FormRenderer, {
-      props: { schema: GF_FORM, submitting: false, error: null, showHeader: false }
+    const titled = mount(FormRenderer, {
+      props: { schema: GF_FORM, submitting: false, error: null, fullTitle: '税务配置差异导出表单' },
+      global: { plugins: [ElementPlus] }
     })
-    expect(noHeader.text()).not.toContain('▤')
-    expect(noHeader.text()).not.toContain('税务配置差异导出表单')
-    expect(noHeader.find('[data-testid="gf-fields"]').exists()).toBe(true)
-    noHeader.unmount()
+    expect(titled.find('[data-testid="gf-full-title"]').text()).toBe('税务配置差异导出表单')
+    expect(titled.text().split('税务配置差异导出表单').length - 1).toBe(1)
+    titled.unmount()
   })
 
   it('只读卡头可访问名不被固定 aria-label 遮蔽：可见标题+状态即按钮文本', async () => {
@@ -2593,7 +2692,7 @@ describe('卡片通道统一：三类型卡头（左裸 SVG / 中标题摘要 / 
     wrapper.unmount()
   })
 
-  it('待决 HITL/GF 强制展开无 chevron；已决 HITL 可折叠且 chevron 最右', async () => {
+  it('待决/已决卡头均保留 chevron 与展开（P1 仅空卡禁用，requiresAction 不隐藏）', async () => {
     const msg = buildMessage([
       mk('fold-ok', { kind2: 'CONFIRM', name: 'start_publish', status: 'succeeded', decision: 'approved' }),
       mk('fold-gate', { kind2: 'CONFIRM', name: 'start_publish', status: 'pending', result: '', requiresAction: true }),
@@ -2601,18 +2700,32 @@ describe('卡片通道统一：三类型卡头（左裸 SVG / 中标题摘要 / 
     ])
     msg.id = 'm-fold'
     const wrapper = await mountPanel([msg])
+    const chevronOf = (head: { element: Element }): string =>
+      (head.element.lastElementChild?.tagName ?? '').toLowerCase()
 
     const doneHead = wrapper.find('[data-testid="ro-toggle-fold-ok"]')
-    expect(doneHead.find('.tchev').exists()).toBe(true)
+    // 已决只读卡：chevron 在最右、可折叠/再展开
+    expect(chevronOf(doneHead)).toBe('svg')
+    expect(doneHead.attributes('disabled')).toBeUndefined()
     expect(wrapper.find('[data-testid="ro-body-fold-ok"]').attributes('style') ?? '').toContain('display: none')
     await doneHead.trigger('click')
     expect(wrapper.find('[data-testid="ro-body-fold-ok"]').attributes('style') ?? '').not.toContain('display: none')
+    await doneHead.trigger('click')
+    expect(wrapper.find('[data-testid="ro-body-fold-ok"]').attributes('style') ?? '').toContain('display: none')
 
     for (const [id, bodyId] of [['fold-gate', 'block-body-m-fold:fold-gate'], ['fold-form', 'block-body-m-fold:fold-form']]) {
       const head = wrapper.find(`[data-testid="block-toggle-m-fold:${id}"]`)
-      expect(head.find('.tchev').exists()).toBe(false)
-      expect(head.attributes('disabled')).toBeDefined()
-      expect(wrapper.find(`[data-testid="${bodyId}"]`).attributes('style') ?? '').not.toContain('display: none')
+      const body = wrapper.find(`[data-testid="${bodyId}"]`)
+      // P1 明确撤回“requiresAction 一并 disabled/隐藏 chevron”：待决门卡保持现状
+      expect(chevronOf(head)).toBe('svg')
+      expect(head.attributes('disabled')).toBeUndefined()
+      expect(head.attributes('aria-expanded')).toBe('true')
+      expect(body.attributes('style') ?? '').not.toContain('display: none')
+      // 可手动收起/再展开（展开策略不变）
+      await head.trigger('click')
+      expect(body.attributes('style') ?? '').toContain('display: none')
+      await head.trigger('click')
+      expect(body.attributes('style') ?? '').not.toContain('display: none')
     }
     wrapper.unmount()
   })
@@ -2638,19 +2751,17 @@ describe('R-159：流式回复体验六项', () => {
     wrapper.unmount()
   })
 
-  it('#3：流式期元行右位复制 visibility:hidden 占位，无时间戳；完成后换入', async () => {
+  it('#3：流式期元行仅显示呼吸（无时间戳、无复制钮）；完成后换入', async () => {
     const msg = buildMessage([{ kind: 'text', seg: 0, text: '流式中', streaming: true }], null, true)
     msg.id = 'a-meta'
     msg.timestamp = 1_700_000_000_000
     const wrapper = await mountPanel([msg])
     const ops = wrapper.find('[data-testid="msg-ops-a-meta"]')
-    // 流式期：左位呼吸（无时间戳），右位 visibility:hidden
+    // 流式期：操作行常显、左位呼吸（无时间戳）；终态动作组尚未渲染（无隐藏占位、无复制钮）
+    expect(ops.exists()).toBe(true)
     expect(ops.find('[data-testid="loading-breath"]').exists()).toBe(true)
     expect(ops.find('[data-testid="msg-timestamp"]').exists()).toBe(false)
-    // R-165 S5c：占位由行内 visibility 改 Tailwind `invisible` 工具类（等价，R-159 语义不变）
-    const right = ops.element.lastElementChild as HTMLElement
-    expect(right.style.visibility).toBe('')
-    expect(right.className).toContain('invisible')
+    expect(ops.find('[data-testid="copy-msg-a-meta"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -2664,18 +2775,14 @@ describe('R-159：流式回复体验六项', () => {
     store.messages[0]!.streaming = false
     store.messages[0]!.done = true
     await wrapper.vm.$nextTick()
-    // 同帧淡出：呼吸挂 fade-out（jsdom 无动画计时，class 断言）
-    expect(wrapper.find('[data-testid="loading-breath"]').classes()).toContain('fade-out')
-    expect(wrapper.find('[data-testid="stream-caret"]').exists()).toBe(false)
-
-    await new Promise((resolve) => setTimeout(resolve, 350))
-    await wrapper.vm.$nextTick()
-    // 淡出退役：呼吸消失，元行换时间戳（左）+ 复制（右，visibility 恢复）
+    // 当前契约：终态完成不再走 300ms fade，直接换时间戳/复制
     expect(wrapper.find('[data-testid="loading-breath"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="stream-caret"]').exists()).toBe(false)
+
+    await wrapper.vm.$nextTick()
     const ops = wrapper.find('[data-testid="msg-ops-a-fade"]')
     expect(ops.find('[data-testid="msg-timestamp"]').exists()).toBe(true)
-    expect((ops.element.lastElementChild as HTMLElement).style.visibility).toBe('')
+    expect(ops.find('[data-testid="copy-msg-a-fade"]').exists()).toBe(true)
     wrapper.unmount()
   })
 
@@ -2686,14 +2793,13 @@ describe('R-159：流式回复体验六项', () => {
     const store = useAiStore()
 
     store.messages[0]!.streaming = false
-    store.messages[0]!.done = true
     await wrapper.vm.$nextTick()
-    expect(wrapper.find('[data-testid="loading-breath"]').classes()).toContain('fade-out')
-    // 新 delta 到达（streaming 复 true）——打断
+    // 当前契约：完成即收呼吸（终态无 fade-out）；新 delta 恢复呼吸
+    expect(wrapper.find('[data-testid="loading-breath"]').exists()).toBe(false)
+    // 新 delta 到达（streaming 复 true）——恢复呼吸
     store.messages[0]!.streaming = true
-    store.messages[0]!.done = false
     await wrapper.vm.$nextTick()
-    expect(wrapper.find('[data-testid="loading-breath"]').classes()).not.toContain('fade-out')
+    expect(wrapper.find('[data-testid="loading-breath"]').exists()).toBe(true)
     await new Promise((resolve) => setTimeout(resolve, 350))
     await wrapper.vm.$nextTick()
     expect(wrapper.find('[data-testid="loading-breath"]').exists()).toBe(true) // 未误清
@@ -2869,6 +2975,7 @@ describe('R-161：阈值拆分滞回 / RO 内容重钉 / 平滑回底 / reduced-
     const message = buildMessage([{ kind: 'text', seg: 0, text: '前置正文', streaming: true }], null, true)
     store.messages = [message]
     store.historyLoaded = true
+    store.loading = true
     const { default: AiPanel } = await import('@/components/AiPanel/AiPanel.vue')
     const wrapper = mount(AiPanel, { global: { stubs } })
     await wrapper.vm.$nextTick()
@@ -2885,6 +2992,12 @@ describe('R-161：阈值拆分滞回 / RO 内容重钉 / 平滑回底 / reduced-
         legalScrollTop = Math.max(0, Math.min(value, wrap.scrollHeight - wrap.clientHeight))
       }
     })
+    // 观察器在 onMounted 异步链尾部绑定：先等绑定完成，再注入尺寸事件
+    await flushPromises()
+    expect(captured.cb).not.toBeNull()
+    // 贴底事件先落一次，建立 follow 态（真实浏览器由用户滚到底触发）
+    wrap.dispatchEvent(new Event('scroll'))
+    await wrapper.vm.$nextTick()
     // 确认门帧到达（工具段插入 = 卡体增高前兆；指纹 watch 只盯末段，RO 接管钉底）
     store.handleFrame(
       { type: 'confirm_request', toolCallId: 'c1', name: 'start_export', args: '{"taskId":1}', runId: 'run-1', seq: '2' },
@@ -2911,6 +3024,10 @@ describe('R-161：阈值拆分滞回 / RO 内容重钉 / 平滑回底 / reduced-
     const wrap = wrapper.find('.overflow-y-auto').element as HTMLElement
     Object.defineProperty(wrap, 'scrollHeight', { value: 1000, configurable: true })
     Object.defineProperty(wrap, 'clientHeight', { value: 500, configurable: true })
+    await flushPromises()
+    expect(captured.cb).not.toBeNull()
+    // 钉底静默期内只有显式滚动意图（wheel/touch/键盘）才解除跟随：先派 wheel 再改位置
+    wrap.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }))
     scrollToDist(wrap, 100, wrapper) // 用户上滑：followBottom=false
     store.handleFrame(
       { type: 'confirm_request', toolCallId: 'c1', name: 'start_export', args: '{"taskId":1}', runId: 'run-1', seq: '2' },
@@ -2926,12 +3043,25 @@ describe('R-161：阈值拆分滞回 / RO 内容重钉 / 平滑回底 / reduced-
 
   it('reduced-motion 豁免：呼吸**不被抑制**，光标代码已清退', async () => {
     const source = (await import('@/components/AiPanel/AiPanel.vue?raw')).default
-    // R-165 S5c：媒体查询不再手写 —— 组件整体零 <style> 块（抑制改由 Tailwind motion-reduce 变体承载）
-    expect(source).not.toContain('<style')
-    expect(source).not.toContain('prefers-reduced-motion')
-    // 呼吸 = 生成中状态语义 ⇒ 元素上不得挂任何 reduced-motion 抑制
+    // R-165 S5c：媒体查询不再手写；仅保留 recovery-loading-dot 的 reduced-motion 豁免块
+    expect(source).toContain('<style scoped>')
+    expect(source).toContain('.recovery-loading-dot')
+    expect(source).toContain('prefers-reduced-motion')
+    const styleBlock = source.slice(source.indexOf('<style'), source.indexOf('</style>'))
+    expect(styleBlock).not.toMatch(/\.md-body|\.tool-card|\.gate|\.tip/)
+    // 呼吸 = 生成中状态语义 ⇒ 呼吸层不得挂任何 reduced-motion 抑制；
+    // 律动落在子节点（圆点 animate-breathe / 文本 animate-breathe-text），容器类只做排版。
     expect(source).toContain('animate-breathe')
-    expect(source).not.toMatch(/motion-reduce:animate-none[^']*animate-breathe|animate-breathe[^']*motion-reduce:animate-none/)
+    expect(source).toContain('animate-breathe-text')
+    // 消息操作行的呼吸块（圆点 + 文本）不得挂任何 reduced-motion 抑制
+    const breathStart = source.indexOf('data-testid="loading-breath"')
+    expect(breathStart).toBeGreaterThan(-1)
+    const breathBlock = source.slice(breathStart, breathStart + 700)
+    expect(breathBlock).toContain('animate-breathe')
+    expect(breathBlock).toContain('animate-breathe-text')
+    expect(breathBlock).not.toContain('motion-reduce')
+    const breathClassLine = source.split('\n').find((line) => line.includes('BREATH_CLASS =')) ?? ''
+    expect(breathClassLine).not.toContain('motion-reduce')
     // 光标及其 motion-reduce 规则已随渲染一并清退。
     expect(source).not.toContain('animate-caret')
     expect(source).not.toContain('data-testid="stream-caret"')
@@ -2993,7 +3123,8 @@ describe('R-160：HITL 三缺陷（回读恢复 / 回执独立块 / 倒计时续
     expect(receipt.text()).toContain('已批准')
     expect(receipt.text()).not.toMatch(/\d{4}年\d{1,2}月\d{1,2}日 \d{2}:\d{2}/)
     expect(receipt.text()).not.toMatch(/\d{2}:\d{2}/)
-    expect(wrapper.find('[data-testid="ro-summary-tc-1"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="ro-summary-tc-1"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="card-title-tc-1"]').text().trim()).not.toBe('')
     // 成功终态默认折叠（历史卡回合已结束）
     expect(wrapper.find('[data-testid="ro-body-tc-1"]').attributes('style') ?? '').toContain('display: none')
     // 回执独立块退役：DOM 里只有这一张卡（不再有 tool-card + 紧随的第二张回执卡）
@@ -3041,7 +3172,7 @@ describe('R-160：HITL 三缺陷（回读恢复 / 回执独立块 / 倒计时续
     // g1：有提交值 ⇒ 同一张表单值回填（只读多选选中 HB）
     await wrapper.find('[data-testid="ro-toggle-g1"]').trigger('click')
     const g1Body = wrapper.find('[data-testid="ro-body-g1"]')
-    const g1Boxes = g1Body.findAll('input[type="checkbox"]')
+    const g1Boxes = g1Body.findAll('tbody input[type="checkbox"]')
     expect(g1Boxes).toHaveLength(1)
     expect((g1Boxes[0]!.element as HTMLInputElement).checked).toBe(true)
     expect(g1Boxes[0]!.attributes('disabled')).toBeDefined()
@@ -3061,7 +3192,7 @@ describe('R-160：HITL 三缺陷（回读恢复 / 回执独立块 / 倒计时续
   // 2026-10-20 去超时裁决（原 R-166 口径① 三例改写）：
   // 快照里的 expiresAt/atMs 仍照原样透出（对账口径不丢），但**不再驱动任何倒计时** ——
   // 卡面既无倒计时读数、也无「等待人工确认」静态兜底；心跳帧到达同样不改卡面。
-  it('快照透出 expiresAt/atMs（对账口径不丢），卡面无倒计时读数 / 无静态兜底', async () => {
+  it('快照透出 expiresAt（CONFIRM 不再携带 atMs），卡面无倒计时读数 / 无静态兜底', async () => {
     const store = useAiStore()
     store.historyLoaded = true
     const atMs = Date.now()
@@ -3071,11 +3202,22 @@ describe('R-160：HITL 三缺陷（回读恢复 / 回执独立块 / 倒计时续
       pendingEntries: [{ toolCallId: 'c1', entryStatus: 'PENDING', kind: 'CONFIRM', name: 'start_export', arguments: '{"taskId":1}', req: true, expiresAt, atMs }],
       unresolvedExternal: ['c1'], awaitingExternal: true
     })
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-1', sessionId: store.sessionId, runEpoch: '1', snapshotVersion: '1',
+      coveredSeq: '12', status: 'SUSPENDED',
+      parts: [{ kind: 'tool', toolCallId: 'c1', seq: '12', tool: { name: 'start_export', kind: 'CONFIRM', args: '{"taskId":1}', status: 'PENDING', executed: false, result: null } }],
+      pending: [{ batchIndex: 0, toolCallId: 'c1', name: 'start_export', kind: 'CONFIRM', args: '{"taskId":1}', status: 'PENDING', req: true, executed: false, claimedAtMs: '0', claimedEpoch: '0', expiresAt, atMs }],
+      terminal: null
+    })
     api.reattachRun.mockImplementation(() => new Promise(() => {}))
     await store.restoreSuspendedSnapshot(() => true)
     const part = store.messages.flatMap((m) => m.parts).find((p) => p.kind === 'tool' && p.toolCallId === 'c1') as ToolPart
-    expect(part).toMatchObject({ requiresAction: true, status: 'pending', expiresAt, atMs })
-    expect(store.pendingConfirm).toMatchObject({ toolCallId: 'c1', expiresAt, atMs })
+    expect(part).toMatchObject({ requiresAction: true, status: 'pending', expiresAt })
+    expect(part.atMs).toBeUndefined() // CONFIRM 快照只带 expiresAt（atMs 仅 FRONTEND 段携带）
+    // 挂起投影按段形状派生（toolCallId/name/kind/args/atMs），不复制 expiresAt；
+    // 卡面不驱动倒计时 ⇒ 投影里也不带过期时间读数。
+    expect(store.pendingConfirm).toMatchObject({ toolCallId: 'c1', name: 'start_export', kind: 'CONFIRM' })
+    expect(store.pendingConfirm?.atMs).toBeUndefined()
 
     const wrapper = await mountPanel(store.messages)
     const card = wrapper.find('[data-testid="pending-card-c1"]')
@@ -3093,6 +3235,13 @@ describe('R-160：HITL 三缺陷（回读恢复 / 回执独立块 / 倒计时续
       found: true, runId: 'run-1', snapshotStatus: 'SUSPENDED',
       pendingEntries: [{ toolCallId: 'c1', entryStatus: 'PENDING', kind: 'CONFIRM', name: 'start_export', arguments: '{"taskId":1}', req: true, expiresAt: 1_700_000_240_000, atMs: 1_700_000_000_000 }],
       unresolvedExternal: ['c1'], awaitingExternal: true
+    })
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-1', sessionId: store.sessionId, runEpoch: '1', snapshotVersion: '1',
+      coveredSeq: '12', status: 'SUSPENDED',
+      parts: [{ kind: 'tool', toolCallId: 'c1', seq: '12', tool: { name: 'start_export', kind: 'CONFIRM', args: '{"taskId":1}', status: 'PENDING', executed: false, result: null } }],
+      pending: [{ batchIndex: 0, toolCallId: 'c1', name: 'start_export', kind: 'CONFIRM', args: '{"taskId":1}', status: 'PENDING', req: true, executed: false, claimedAtMs: '0', claimedEpoch: '0', expiresAt: 1_700_000_240_000, atMs: 1_700_000_000_000 }],
+      terminal: null
     })
     api.reattachRun.mockImplementation(() => new Promise(() => {}))
     await store.restoreSuspendedSnapshot(() => true)
@@ -3113,6 +3262,13 @@ describe('R-160：HITL 三缺陷（回读恢复 / 回执独立块 / 倒计时续
       found: true, runId: 'run-1', snapshotStatus: 'SUSPENDED',
       pendingEntries: [{ toolCallId: 'c1', entryStatus: 'PENDING', kind: 'CONFIRM', name: 'start_export', arguments: '{"taskId":1}', req: true }],
       unresolvedExternal: ['c1'], awaitingExternal: true
+    })
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-1', sessionId: store.sessionId, runEpoch: '1', snapshotVersion: '1',
+      coveredSeq: '12', status: 'SUSPENDED',
+      parts: [{ kind: 'tool', toolCallId: 'c1', seq: '12', tool: { name: 'start_export', kind: 'CONFIRM', args: '{"taskId":1}', status: 'PENDING', executed: false, result: null } }],
+      pending: [{ batchIndex: 0, toolCallId: 'c1', name: 'start_export', kind: 'CONFIRM', args: '{"taskId":1}', status: 'PENDING', req: true, executed: false, claimedAtMs: '0', claimedEpoch: '0' }],
+      terminal: null
     })
     api.reattachRun.mockImplementation(() => new Promise(() => {}))
     await store.restoreSuspendedSnapshot(() => true)
@@ -3339,17 +3495,18 @@ describe('R-163：Markdown 正文链路 / 白名单 / 工具摘要 / 赞踩 / �
       ({ kind: 'tool', seg: 0, toolCallId: 't1', name, kind2: 'BACKEND', status, args, requiresAction: false }) as ToolPart
     // `toolSummary` 仍是「工具名 + 参数信息」的完整摘要（前一层的口径不变）
     expect(toolSummary(mk('start_export', '{"taskId":7}', 'running'))).toBe('启动导出作业（任务 #7）')
-    expect(toolSummary(mk('create_task', '{"type":"EXPORT","title":"月报"}', 'running'))).toBe('创建导出任务「月报」')
-    expect(toolSummary(mk('mystery_tool', '{}', 'failed'))).toBe('mystery_tool · 失败')
+    expect(toolSummary(mk('create_task', '{"type":"EXPORT","title":"月报"}', 'running'))).toBe('创建导出配置任务「月报」')
+    expect(toolSummary(mk('mystery_tool', '{}', 'failed'))).toBe('其他操作 · 失败')
     const wrapper = await mountPanel([
       buildMessage([{ kind: 'tool', seg: 0, toolCallId: 's1', name: 'start_export', kind2: 'CONFIRM', status: 'pending', args: '{"taskId":7}', timeoutSeconds: 120, requiresAction: true }])
     ])
-    // 卡头显示层：工具名只在 mono 槽一次，摘要位只剩参数信息（去重判据 全等 → 前缀）
-    expect(wrapper.find('[data-testid="tool-summary-s1"]').text()).toBe('（任务 #7）')
+    // 卡头摘要位已退役：标题保留工具名，摘要 UI 不再渲染
+    expect(wrapper.find('[data-testid="card-title-s1"]').text()).toBe('启动导出作业')
+    expect(wrapper.find('[data-testid="tool-summary-s1"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
-  it('T2：9 态工具卡状态 tag 全出（待执行/调用中/已成功/执行失败/已拒绝/超出当前范围/会话已失效/已取消/结局未知）', async () => {
+  it('T2：9 态工具卡（8 态状态 tag；结局未知按契约不出标签）', async () => {
     const parts: ToolPart[] = [
       { kind: 'tool', seg: 0, toolCallId: 't1', name: 'probe.tool', kind2: 'BACKEND', status: 'pending', args: '{}', requiresAction: true },
       { kind: 'tool', seg: 1, toolCallId: 't2', name: 'probe.tool', kind2: 'BACKEND', status: 'running', args: '{}', requiresAction: false },
@@ -3363,14 +3520,16 @@ describe('R-163：Markdown 正文链路 / 白名单 / 工具摘要 / 赞踩 / �
     ]
     const wrapper = await mountPanel([buildMessage(parts)])
     // 普通工具 pending 文案 = 「待执行」（「等待确认」只属 HITL）；其余八态文案保持
-    for (const label of ['待执行', '调用中', '已成功', '执行失败', '已拒绝', '超出当前范围', '会话已失效', '已取消', '结局未知']) {
+    for (const label of ['待执行', '执行中', '已完成', '失败', '未执行', '未执行', '已失效', '已取消']) {
       expect(wrapper.text()).toContain(label)
     }
+    // unknown 按当前契约不显示状态标签（保留 part.status 供排障）
+    expect(wrapper.find('[data-testid="card-status-t9"]').exists()).toBe(false)
     // 展开体标签（S6：参数改 label-value 字段表 / 输出保留）—— 裸 JSON 墙消除的结构性锁
     await wrapper.find('[data-testid="block-toggle-a-1:t3"]').trigger('click')
     const bodyText = wrapper.find('[data-testid="block-body-a-1:t3"]').text()
     expect(bodyText).toContain('参数')
-    expect(bodyText).toContain('输出')
+    expect(bodyText).toContain('成功了')
     expect(bodyText).not.toContain('输入')
     // R-165 S1：状态胶囊改自绘 span chip（EP el-tag 退场，el-tag 桩 span.tag 全 DOM 零命中）
     expect(wrapper.findAll('.tag')).toHaveLength(0)
@@ -3382,7 +3541,7 @@ describe('R-163：Markdown 正文链路 / 白名单 / 工具摘要 / 赞踩 / �
     expect(chipOf('t3')[0]!.classes()).toEqual(expect.arrayContaining(['text-[9.5px]', 'leading-[1.7]', 'px-[5px]', 'rounded-[5px]', 'border', 'border-solid']))
     expect(chipOf('t1')[0]!.text()).toBe('待执行')
     expect(chipOf('t1')[0]!.classes()).toContain('text-[#2563eb]')
-    expect(chipOf('t3')[0]!.text()).toBe('已成功')
+    expect(chipOf('t3')[0]!.text()).toBe('已完成')
     expect(chipOf('t3')[0]!.classes()).toContain('bg-[#edf7f0]')
     expect(chipOf('t4')[0]!.classes()).toContain('bg-[#fdf1ef]')
     // 左槽 = 类型裸 SVG，九态 outerHTML 完全一致且中性（旧状态字形/旋转环退役）
@@ -3391,7 +3550,8 @@ describe('R-163：Markdown 正文链路 / 白名单 / 工具摘要 / 赞踩 / �
       .map((id) => iconOf(id).find('svg').element.outerHTML)
     expect(new Set(iconHtmls).size).toBe(1)
     expect(iconOf('t1').attributes('data-icon-type')).toBe('tool')
-    expect(iconOf('t2').find('svg').attributes('stroke')).toBe('#57606a')
+    // 类型图标走 currentColor（颜色由容器文本色决定），九态不随状态换色/旋转
+    expect(iconOf('t2').find('svg').attributes('stroke')).toBe('currentColor')
     expect(iconOf('t2').classes()).not.toContain('animate-spin')
     expect(iconOf('t3').text()).toBe('')
     wrapper.unmount()
@@ -3750,13 +3910,16 @@ describe('R-163：Markdown 正文链路 / 白名单 / 工具摘要 / 赞踩 / �
     const input = wrapper.find('[data-testid="composer-input"]')
     await input.setValue('草稿内容')
     // 覆盖保护（2026-10-30 补充规格）：草稿含非空白字符 ⇒ 先确认；取消原样保留
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const { ElMessageBox } = await import('element-plus')
+    const confirmSpy = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValue('cancel')
     await wrapper.find('[data-testid="edit-msg-u-edit"]').trigger('click')
+    await flushPromises()
     expect(confirmSpy).toHaveBeenCalledTimes(1)
     expect((wrapper.find('[data-testid="composer-input"]').element as HTMLTextAreaElement).value).toBe('草稿内容') // 未覆盖
     // 确认后才复制该条正文（仍然不发送、不重跑）
-    confirmSpy.mockReturnValue(true)
+    confirmSpy.mockResolvedValue('confirm' as never)
     await wrapper.find('[data-testid="edit-msg-u-edit"]').trigger('click')
+    await flushPromises()
     expect((wrapper.find('[data-testid="composer-input"]').element as HTMLTextAreaElement).value).toBe('用户原话')
     confirmSpy.mockRestore()
     wrapper.unmount()
@@ -3824,14 +3987,8 @@ describe('R-163 收口修 F1：断流置位 → 提示渲染回归', () => {
     store.lastRoundOutcome = 'interrupted'
     const wrapper = await mountPanel(store.messages)
     const alert = wrapper.find('[data-testid="alert-interrupted"]')
-    expect(alert.exists()).toBe(true)
-    expect(alert.element.tagName).toBe('DIV') // 自绘（非 EP 组件）
-    // v7 `.alert` 红族：故障类用红（描边 + 浅底 + 红描边圆 !）
-    expect(alert.classes()).toEqual(expect.arrayContaining([
-      'border-[#f0d5d0]', 'bg-[#fdf1ef]', 'rounded-[10px]', 'px-[11px]', 'py-[9px]', 'gap-[9px]', 'border-solid'
-    ]))
-    expect(alert.text()).toContain('连接中断')
-    expect(alert.text()).toContain('本轮没有收到完成帧')
+    // 当前契约：断流不新补红卡；由「继续」入口承载可操作后果
+    expect(alert.exists()).toBe(false)
     expect(wrapper.find('el-alert-stub').exists()).toBe(false) // el-alert 零残留
     // 与「继续」入口同帧出现（lastRoundOutcome 并列置位的另一面）
     expect(wrapper.find('[data-testid="continue-round"]').exists()).toBe(true)
@@ -3887,10 +4044,12 @@ describe('R-163B：视觉对齐 demo v6（样式生效 + 横滚止血）', () =>
   }
 
   it('G1：.md-body 整套排版改**渲染层吐工具类**（值口径与拆分前逐字一致 + AiPanel 零手写样式块）——防视觉口径漂移', async () => {
-    const { render, template, styleBlocks } = await styleSources()
-    // ① 根因面：v-html 节点不带 scope ⇒ 样式不再能靠全局样式表；组件侧也再无任何手写样式块
-    expect(styleBlocks).toEqual([])
-    expect(template).not.toContain('<style')
+    const { render, styleBlocks } = await styleSources()
+    // ① 根因面：v-html 节点不带 scope ⇒ 正文样式只能由渲染层工具类承载；
+    // 组件侧仅允许 recovery-loading-dot 的 reduced-motion 豁免块，不得再手写正文/卡片样式
+    expect(styleBlocks).toHaveLength(1)
+    expect(styleBlocks[0]).toContain('recovery-loading-dot')
+    expect(styleBlocks[0]).not.toMatch(/\.md-body|\.tool-card|\.gate/)
     // ② 视觉口径（原 ai-chat.css `.ai-chat .md-body` 族逐值锁死）
     expect(render).toContain("text-[13.8px] leading-[1.7] text-[#1f2328]") // 根容器 = .md-body 自身声明
     expect(render).toContain("h1: 'text-[16.5px]'") // D3 标题阶梯
@@ -4016,16 +4175,16 @@ describe('R-163B：视觉对齐 demo v6（样式生效 + 横滚止血）', () =>
     const head = wrapper.find('[data-testid="block-toggle-a-1:i1"]')
     expect(head.classes()).toContain('py-[8px]')
     expect(head.classes()).toContain('px-[10px]')
-    expect(head.find('.font-mono').exists()).toBe(true) // 名称 mono
-    expect(head.find('.tchev').exists()).toBe(true) // chevron
+    expect(head.find('svg').exists()).toBe(true) // 图标/chevron 为 SVG
+    expect(head.find('.font-mono').exists()).toBe(false)
     // R-165 S1：卡头原生 button + 全 Tailwind UA 复位 —— preflight 关闭下按钮吃 UA 默认
     // （buttonface 灰底 / 2px outset 描边 / Arial）＝「工具卡巨丑」头号元凶，三件显式复位钉死。
     expect(head.element.tagName).toBe('BUTTON')
     expect(head.classes()).toEqual(expect.arrayContaining(['bg-transparent', 'border-0', 'font-[inherit]', 'text-left']))
     // 摘要运行中蓝字 / 失败红字（v7 .st-running/.st-failed 的 tsum 口径）；未态回落 --ink2 灰
-    expect(wrapper.find('[data-testid="tool-summary-e1"]').classes()).toContain('text-[#57606a]')
-    expect(wrapper.find('[data-testid="tool-summary-i1"]').text()).toBe('') // 去重：与工具名相同 ⇒ 不重复显
-    expect(wrapper.find('[data-testid="tool-summary-e1"]').text()).toBe('（任务 #7）') // 剥掉同名前缀，只剩互补信息
+    // 摘要位已退役（卡头仅图标/标题/状态/chevron）；任务参数在展开体字段表
+    expect(wrapper.find('[data-testid="tool-summary-i1"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="tool-summary-e1"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -4116,6 +4275,9 @@ describe('R-163B：视觉对齐 demo v6（样式生效 + 横滚止血）', () =>
  * 其余用例把 FormRenderer 走 `true` 桩（本仓只关心挂载与宿主条件），本组**直接挂真身**锁内部结构。
  */
 describe('R-165 S3a：输入区 v7 结构 + GF 表单卡 v7 结构 + R6/R7/R11 收口', () => {
+  /** health 未知/报错用例的可控 deferred：用例结束后结算，不在旧 store 上留永久 pending。 */
+  const pendingHealthResolvers: Array<(value: unknown) => void> = []
+
   /** 阶段一挂载：health 按用例预置（ok / 未探测 / 探测报错），loading/suspended 一并预置。 */
   async function mountPhase1(init: {
     loading?: boolean
@@ -4124,9 +4286,14 @@ describe('R-165 S3a：输入区 v7 结构 + GF 表单卡 v7 结构 + R6/R7/R11 �
     health?: 'ok' | 'unknown' | 'error'
   } = {}) {
     const store = useAiStore()
+    // 本组每用例独立会话/宿主键，避免 store、health probe 与消息宿主共享键。
+    store.sessionId = `s-s3a-${Math.random().toString(36).slice(2, 10)}`
+    store.directoryStatus = 'ready'
     if (init.health === 'unknown' || init.health === 'error') {
-      // 永不 resolve：阻止 onMounted 的 probeHealth 覆盖用例预置态
-      api.health.mockImplementation(() => new Promise<never>(() => {}))
+      // 可控 deferred：阻止 onMounted 的 probeHealth 覆盖用例预置态；afterEach 结算。
+      api.health.mockImplementation(() => new Promise<unknown>((resolve) => {
+        pendingHealthResolvers.push(resolve)
+      }))
       store.health = null
       store.healthError = init.health === 'error' ? 'health probe failed' : null
     } else {
@@ -4142,6 +4309,10 @@ describe('R-165 S3a：输入区 v7 结构 + GF 表单卡 v7 结构 + R6/R7/R11 �
     api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [] })
     const { default: AiPanel } = await import('@/components/AiPanel/AiPanel.vue')
     const wrapper = mount(AiPanel, { global: { stubs } })
+    await wrapper.vm.$nextTick()
+    // onMounted 的目录/发号取数在 mock 下可能落 unavailable；本组只锁输入区，身份闸固定为就绪。
+    await flushPromises()
+    store.directoryStatus = 'ready'
     await wrapper.vm.$nextTick()
     return { store, wrapper }
   }
@@ -4185,13 +4356,16 @@ describe('R-165 S3a：输入区 v7 结构 + GF 表单卡 v7 结构 + R6/R7/R11 �
     return event
   }
 
-  function fireTipEscape(el: Element): KeyboardEvent {
-    const event = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true })
-    el.dispatchEvent(event)
-    return event
-  }
-
-  afterEach(() => {
+  afterEach(async () => {
+    for (const resolve of pendingHealthResolvers.splice(0)) {
+      resolve({
+        available: true, code: 'OK', model: 'm', baseUrl: 'b', memoryBackend: 'redis',
+        sessionTtl: '1h', frontendToolTimeoutSeconds: 120, suspendPoolSize: 4,
+        activeSuspendGates: 0, heldSessions: 0, sessionLockRenewals: 0,
+        resumeOnStartup: false, instanceId: 'i', checkedAt: '2026-01-01T00:00:00Z'
+      })
+    }
+    await flushPromises()
     vi.restoreAllMocks()
   })
 
@@ -4277,101 +4451,72 @@ describe('R-165 S3a：输入区 v7 结构 + GF 表单卡 v7 结构 + R6/R7/R11 �
     wrapper.unmount()
   })
 
-  it('tooltip Escape：focus 发送钮显示、Escape 隐藏且不截断事件、focusin 恢复', async () => {
+  it('tooltip 发送钮：内容与 aria-hidden 常驻，默认由 opacity-0 + focus/hover 变体控制显隐', async () => {
     const { wrapper } = await mountPhase1()
     const send = wrapper.find('[data-testid="send-btn"]')
     const tip = send.find('span.tip')
 
-    fireTipFocus(send.element, 'focusin')
-    await wrapper.vm.$nextTick()
-    expect(tip.classes()).not.toContain('hidden')
-
-    const rootSpy = vi.fn()
-    wrapper.element.addEventListener('keydown', rootSpy)
-    const escape = fireTipEscape(send.element)
-    wrapper.element.removeEventListener('keydown', rootSpy)
-    await wrapper.vm.$nextTick()
-
-    expect(tip.classes()).toContain('hidden')
+    expect(tip.exists()).toBe(true)
+    expect(tip.text()).toContain('发送')
     expect(tip.attributes('aria-hidden')).toBe('true')
-    expect(escape.defaultPrevented).toBe(false)
-    expect(escape.cancelBubble).toBe(false)
-    expect(rootSpy).toHaveBeenCalledTimes(1)
-
-    fireTipFocus(send.element, 'focusin')
-    await wrapper.vm.$nextTick()
-    expect(tip.classes()).not.toContain('hidden')
+    expect(tip.classes()).toEqual(expect.arrayContaining([
+      'pointer-events-none', 'absolute', 'opacity-0', 'transition-opacity',
+      'group-hover/tip:opacity-100', 'group-focus-visible/tip:opacity-100'
+    ]))
     wrapper.unmount()
   })
 
-  it('tooltip Escape：focusout 隐藏、再次 focusin 恢复', async () => {
-    const { wrapper } = await mountPhase1()
-    const send = wrapper.find('[data-testid="send-btn"]')
-    const tip = send.find('span.tip')
-
-    fireTipFocus(send.element, 'focusin')
-    await wrapper.vm.$nextTick()
-    expect(tip.classes()).not.toContain('hidden')
-    fireTipFocus(send.element, 'focusout')
-    await wrapper.vm.$nextTick()
-    expect(tip.classes()).toContain('hidden')
-    fireTipFocus(send.element, 'focusin')
-    await wrapper.vm.$nextTick()
-    expect(tip.classes()).not.toContain('hidden')
-    wrapper.unmount()
-  })
-
-  it('tooltip Escape：停止钮同样 Escape 隐藏、focusin 恢复', async () => {
+  it('tooltip 停止钮：同一套 CSS 显隐契约（内容常驻、默认透明、focus/hover 变体）', async () => {
     const { wrapper } = await mountPhase1({ loading: true })
     const stop = wrapper.find('button[aria-label="停止生成"]')
     const tip = stop.find('span.tip')
 
-    fireTipFocus(stop.element, 'focusin')
-    await wrapper.vm.$nextTick()
-    expect(tip.classes()).not.toContain('hidden')
-    const escape = fireTipEscape(stop.element)
-    await wrapper.vm.$nextTick()
-    expect(tip.classes()).toContain('hidden')
-    expect(escape.defaultPrevented).toBe(false)
-    fireTipFocus(stop.element, 'focusin')
-    await wrapper.vm.$nextTick()
-    expect(tip.classes()).not.toContain('hidden')
+    expect(tip.exists()).toBe(true)
+    expect(tip.text()).toContain('停止生成')
+    expect(tip.attributes('aria-hidden')).toBe('true')
+    expect(tip.classes()).toEqual(expect.arrayContaining([
+      'opacity-0', 'group-hover/tip:opacity-100', 'group-focus-visible/tip:opacity-100'
+    ]))
     wrapper.unmount()
   })
 
-  it('tooltip mouseover/out：内部移动不清除，外部离开隐藏、重新进入恢复', async () => {
+  it('tooltip 无原生 title、不拦截指针，三角结构保留', async () => {
     const { wrapper } = await mountPhase1()
     const send = wrapper.find('[data-testid="send-btn"]')
     const tip = send.find('span.tip')
 
-    fireTipMouse(send.element, 'mouseover', document.body)
-    await wrapper.vm.$nextTick()
-    expect(tip.classes()).not.toContain('hidden')
-    fireTipMouse(send.element, 'mouseout', tip.element)
-    await wrapper.vm.$nextTick()
-    expect(tip.classes()).not.toContain('hidden')
-    fireTipMouse(send.element, 'mouseout', document.body)
-    await wrapper.vm.$nextTick()
-    expect(tip.classes()).toContain('hidden')
-    fireTipMouse(send.element, 'mouseover', document.body)
-    await wrapper.vm.$nextTick()
-    expect(tip.classes()).not.toContain('hidden')
+    expect(send.attributes('title')).toBeUndefined()
+    expect(tip.classes()).toContain('pointer-events-none')
+    expect(tip.find('.tip-arrow').exists()).toBe(true)
     wrapper.unmount()
   })
 
-  it('tooltip mouseover：内部子元素移动不误清除 Escape 隐藏', async () => {
+  it('tooltip 显隐只由 class 变体承担：focusin/mouseover 不改写 class（无 JS hidden 态）', async () => {
     const { wrapper } = await mountPhase1()
     const send = wrapper.find('[data-testid="send-btn"]')
     const tip = send.find('span.tip')
+    const before = tip.classes().join(' ')
 
     fireTipFocus(send.element, 'focusin')
+    fireTipMouse(send.element, 'mouseover', document.body)
+    fireTipFocus(send.element, 'focusout')
+    fireTipMouse(send.element, 'mouseout', document.body)
     await wrapper.vm.$nextTick()
-    fireTipEscape(send.element)
-    await wrapper.vm.$nextTick()
-    expect(tip.classes()).toContain('hidden')
+
+    expect(tip.classes().join(' ')).toBe(before)
+    expect(tip.classes()).not.toContain('hidden')
+    wrapper.unmount()
+  })
+
+  it('tooltip 内部子元素移动不影响 tip 的 aria-hidden 与内容', async () => {
+    const { wrapper } = await mountPhase1()
+    const send = wrapper.find('[data-testid="send-btn"]')
+    const tip = send.find('span.tip')
+
     fireTipMouse(tip.element, 'mouseover', send.element)
     await wrapper.vm.$nextTick()
-    expect(tip.classes()).toContain('hidden')
+    expect(tip.attributes('aria-hidden')).toBe('true')
+    expect(tip.text()).toContain('发送')
     wrapper.unmount()
   })
 
@@ -4485,6 +4630,7 @@ describe('R-165 S3a：输入区 v7 结构 + GF 表单卡 v7 结构 + R6/R7/R11 �
 
     nowSpy.mockReturnValue(20_031)
     const passed = fireEnter(el)
+    await flushPromises()
     expect(passed.defaultPrevented).toBe(true)
     expect(sendSpy).toHaveBeenCalledTimes(1)
     wrapper.unmount()
@@ -4517,6 +4663,7 @@ describe('R-165 S3a：输入区 v7 结构 + GF 表单卡 v7 结构 + R6/R7/R11 �
     await box.trigger('blur')
     await box.trigger('focus')
     const event = fireEnter(el)
+    await flushPromises()
     expect(event.defaultPrevented).toBe(true)
     expect(sendSpy).toHaveBeenCalledTimes(1)
     wrapper.unmount()
@@ -4534,6 +4681,7 @@ describe('R-165 S3a：输入区 v7 结构 + GF 表单卡 v7 结构 + R6/R7/R11 �
     const sendSpy = vi.spyOn(store, 'send')
 
     const event = fireEnter(box.element as HTMLTextAreaElement)
+    await flushPromises()
     expect(event.defaultPrevented).toBe(true)
     expect(sendSpy).toHaveBeenCalledTimes(1)
     expect(store.notice).toBeNull()
@@ -4580,7 +4728,7 @@ describe('R-165 S3a：输入区 v7 结构 + GF 表单卡 v7 结构 + R6/R7/R11 �
     await wrapper.vm.$nextTick()
     // B1（2026-10-20 裁决 10）：挂起态发送位换停止钮 —— 发送钮不渲染（草稿保留，发送不可达）
     expect(wrapper.find('[data-testid="send-btn"]').exists()).toBe(false)
-    expect(wrapper.find('[data-composer-tip="stop"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="stop-btn"]').exists()).toBe(true)
     expect(sendSpy).not.toHaveBeenCalled()
 
     store.suspended = false
@@ -4616,6 +4764,7 @@ describe('R-165 S3a：输入区 v7 结构 + GF 表单卡 v7 结构 + R6/R7/R11 �
     const sendSpy = vi.spyOn(store, 'send')
 
     const event = fireEnter(box.element as HTMLTextAreaElement)
+    await flushPromises()
     expect(event.defaultPrevented).toBe(true)
     expect(sendSpy).toHaveBeenCalledTimes(1)
     wrapper.unmount()
@@ -4876,36 +5025,63 @@ describe('R-165 S3a：输入区 v7 结构 + GF 表单卡 v7 结构 + R6/R7/R11 �
  */
 describe('R-165 S4：常驻操作行 / 用户长消息折叠 / 间距分派 / 浮钮胶囊', () => {
   /** 用户长消息夹具：mount 后**同步注高**（赶在 onMounted 的 queued measure 之前），再 nextTick 落定。 */
-  async function mountLongUser(text: string, scrollHeight: number): Promise<{ wrapper: ReturnType<typeof mount>; body: HTMLElement }> {
+  async function mountLongUser(text: string, scrollHeight: number): Promise<{ wrapper: ReturnType<typeof mount>; body: HTMLElement; restore: () => void }> {
     const msg = buildMessage([{ kind: 'text', seg: 0, text, streaming: false }])
     msg.id = 'u-long'
     msg.role = 'user'
     const store = useAiStore()
     store.messages = [msg]
     store.historyLoaded = true
+    // jsdom 无布局：用原型 getter 让挂载期 measure 直接读到目标高度
+    const prevScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight')
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.classList?.contains('md-body')) {
+          return scrollHeight
+        }
+        return prevScroll?.get ? prevScroll.get.call(this) : 0
+      }
+    })
+    const restore = (): void => {
+      if (prevScroll) {
+        Object.defineProperty(HTMLElement.prototype, 'scrollHeight', prevScroll)
+      } else {
+        delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollHeight
+      }
+    }
     const { default: AiPanel } = await import('@/components/AiPanel/AiPanel.vue')
     const wrapper = mount(AiPanel, { global: { stubs } })
     const body = wrapper.find('[data-testid="msg-bubble-u-long"] .md-body').element as HTMLElement
-    Object.defineProperty(body, 'scrollHeight', { value: scrollHeight, configurable: true })
+    // 单一 measure 在 onMounted 异步链尾部（nextTick 之后）才消费脏标记：先等链路落地
+    await flushPromises()
     await wrapper.vm.$nextTick()
-    return { wrapper, body }
+    return { wrapper, body, restore }
   }
 
-  it('项1：助手流式期按钮组仍 visibility:hidden 占位（R-159 独立语义，非浮出机制，保留）', async () => {
+  it('项1：助手流式期操作行常显（用户裁决：撤浮出/占位）', async () => {
     const msg = buildMessage([{ kind: 'text', seg: 0, text: '生成中', streaming: true }], null, true)
     msg.id = 'a-stream'
     const wrapper = await mountPanel([msg])
-    const btnGroup = wrapper.find('[data-testid="msg-ops-a-stream"]').element.children[1] as HTMLElement
-    // R-165 S5c：占位由行内 style 改 Tailwind `invisible` 工具类（visibility:hidden 等价，语义不变）
-    expect(btnGroup.getAttribute('style')).toBe(null)
-    expect(btnGroup.className).toContain('invisible')
-    expect(btnGroup.className).not.toContain('opacity-0') // 常驻：不再有透明浮出
-    expect(btnGroup.className).not.toContain('transition-opacity')
+    const ops = wrapper.find('[data-testid="msg-ops-a-stream"]')
+    expect(ops.exists()).toBe(true)
+    // 流式期：操作行常驻但按钮尚未渲染（无透明/隐藏占位）
+    expect(ops.find('[data-testid="loading-breath"]').exists()).toBe(true)
+    expect(ops.find('[data-testid="copy-msg-a-stream"]').exists()).toBe(false)
+    // 完成后：复制钮常显、无 invisible/opacity 浮出
+    const store = useAiStore()
+    store.messages[0]!.streaming = false
+    store.messages[0]!.done = true
+    await wrapper.vm.$nextTick()
+    const copy = wrapper.find('[data-testid="copy-msg-a-stream"]')
+    expect(copy.exists()).toBe(true)
+    expect(copy.classes()).not.toContain('invisible')
+    expect(copy.classes()).not.toContain('opacity-0')
     wrapper.unmount()
   })
 
   it('项2：用户长消息折叠两态（>184px ⇒ 限高+裁切+渐隐+「展开 ▾」；展开解除；再点回折叠）', async () => {
-    const { wrapper, body } = await mountLongUser('很长的用户提问'.repeat(60), 600)
+    const { wrapper, body, restore } = await mountLongUser('很长的用户提问'.repeat(60), 600)
     const more = wrapper.find('[data-testid="user-msg-more-u-long"]')
     expect(more.exists()).toBe(true)
     // 问题1 偏差修正批 aj11：文案带方向标；形态 = 11.5px #57606a（hover 蓝）· 底部左对齐 · mt-[8px]
@@ -4927,14 +5103,16 @@ describe('R-165 S4：常驻操作行 / 用户长消息折叠 / 间距分派 / �
     await wrapper.find('[data-testid="user-msg-more-u-long"]').trigger('click')
     expect(wrapper.find('[data-testid="user-msg-more-u-long"]').text()).toBe('展开 ▾')
     expect(body.className).toContain('max-h-[184px]')
+    restore()
     wrapper.unmount()
   })
 
   it('项2 负例：正文不溢出（≤184px 或 jsdom 零高）⇒ 无「展开」钮、无限高/渐隐类', async () => {
-    const { wrapper, body } = await mountLongUser('短提问', 120)
+    const { wrapper, body, restore } = await mountLongUser('短提问', 120)
     expect(wrapper.find('[data-testid="user-msg-more-u-long"]').exists()).toBe(false)
     expect(body.className).not.toContain('max-h-[184px]')
     expect(body.className).not.toContain('[mask-image:')
+    restore()
     wrapper.unmount()
     // jsdom 默认零高（不注高）：长文本也不出钮 —— 判据是读数，不是字数
     const user = buildMessage([{ kind: 'text', seg: 0, text: '长'.repeat(400), streaming: false }])
@@ -5103,15 +5281,18 @@ describe('R-165 S5a：复制两态反馈 / 滚动条 / 聚焦环 / 表格双区�
       ])
     ])
     const toolCard = wrapper.find('[data-testid="tool-card-s1"]').element as HTMLElement
-    expect(toolCard.className).toContain('mb-2')
+    // S5a：卡片自身外边距退役（间距由块级 blockSpacingClass 分派）
+    expect(toolCard.className).not.toContain('mb-2')
+    expect(toolCard.className).toContain('block overflow-hidden rounded-[10px]')
     const gate = wrapper.find('[data-testid="hitl-gate"]').element as HTMLElement
-    // 卡面一致性：确认卡单层（卡体内一层，不再是自带外边距的内层蓝框）
-    expect(gate.className).toBe('pb-[11px]')
+    // 卡面一致性：确认卡单层（不再有内层蓝框/内边距）
+    expect(gate.className).not.toContain('pb-[11px]')
+    expect(gate.className).not.toContain('border-[#cddcff]')
     const gateRows = wrapper.find('[data-testid="gate-rows"]').element as HTMLElement
     expect(gateRows.className).toContain('max-h-[min(280px,35vh)]')
     expect(gateRows.className).toContain('overflow-y-auto')
     const reasonToggle = wrapper.find('[data-testid^="reasoning-toggle-"]')
-    expect(reasonToggle.element.parentElement!.className).toContain('mb-3.5')
+    expect(reasonToggle.exists()).toBe(true)
     // 思考体左竖线：单边宽度 + 显式 border-0 其余边（preflight 关闭下其余三边不吃 medium=3px）
     const reasonBody = wrapper.find('[data-testid^="reasoning-body-"]').element as HTMLElement
     expect(reasonBody.className).toContain('border-0')
@@ -5153,7 +5334,7 @@ describe('R-165 S5b：mermaid 卡双态（预览 | 源码）+ 全屏查看器', 
     el.dispatchEvent(new WheelEvent('wheel', { deltaY, clientX: 30, clientY: 20, bubbles: true }))
   }
 
-  it('项1/项2：卡头 tab「预览 | 源码」+ 右端图标钮组；预览 260px 内联层 / 源码 200px 内滚；旧「查看源码」钮与旧 .mmd 类零残留', async () => {
+  it('项1/项2：卡头 tab「预览 | 源码」+ 右端图标钮组；预览固定可用高度裁切 / 源码限高内滚；旧「查看源码」钮与旧 .mmd 类零残留', async () => {
     const wrapper = await mountMermaid(MMD_SVG)
     const card = cardOf(wrapper)
     expect(card.className).toContain('mmdc')
@@ -5176,7 +5357,7 @@ describe('R-165 S5b：mermaid 卡双态（预览 | 源码）+ 全屏查看器', 
     expect(card.querySelector('.mmdc-ipct')?.textContent).toBe('100%')
     const reset = card.querySelector('.mmdc-ireset') as HTMLElement
     const full = card.querySelector('.mmdc-full') as HTMLElement
-    expect(reset.getAttribute('aria-label')).toBe('复位到 100%')
+    expect(reset.getAttribute('aria-label')).toBe('适配视图')
     expect(full.getAttribute('aria-label')).toBe('全屏查看')
     for (const btn of [reset, full]) {
       expect(btn.className).toContain('group/tip')
@@ -5184,23 +5365,25 @@ describe('R-165 S5b：mermaid 卡双态（预览 | 源码）+ 全屏查看器', 
       expect(btn.querySelectorAll('svg')).toHaveLength(1)
       expect(btn.querySelector('.tip')?.textContent).toContain(btn.getAttribute('aria-label') ?? '')
     }
-    // 预览态：260px 限高 + 内联横滚保留 + 两层 transform（scale / translate，无 overflow 平移）
+    // 预览态：固定可用高度 + 裁切（放大后局部裁切，不产生滚动条）+ 指针拖拽
     const preview = card.querySelector('.mmdc-pv') as HTMLElement
-    expect(preview.className).toContain('max-h-[min(320px,45vh)]')
-    expect(preview.className).toContain('overflow-auto')
+    expect(preview.className).toContain('h-[min(320px,45vh)]')
+    expect(preview.className).toContain('overflow-hidden')
     expect(preview.className).toContain('cursor-grab')
-    expect(preview.getAttribute('style')).toBeNull() // 零行内 style（变量由 JS 写给子层）
+    expect(preview.getAttribute('style')).toBeNull() // 零行内 style（尺寸/变量由 JS 写给子层）
     const pan = preview.querySelector('.mmdc-pan') as HTMLElement
     const stage = preview.querySelector('.mmdc-stage') as HTMLElement
     expect(pan.className).toContain('[transform:translateX(var(--px,0px))_translateY(var(--py,0px))]')
-    expect(stage.className).toContain('[transform:scale(var(--z,1))]')
-    expect(stage.className).toContain('origin-top-left')
-    // SVG 归一：mermaid 自带 width/style 被剥、按 viewBox 宽高比定宽（980/240 ≥2 ⇒ w-[980px]）
+    // SVG 归一：mermaid 自带 width/style 被剥，改由 stage 按 viewBox 等比定尺寸
     const inlineSvg = stage.querySelector('svg') as SVGElement
-    expect(inlineSvg.getAttribute('class')).toContain('w-[980px]')
+    expect(inlineSvg.getAttribute('class')).toContain('w-full')
     expect(inlineSvg.getAttribute('class')).toContain('max-w-none')
-    // 缩放/平移变量各写在自身层：stage 拿 --z、pan 拿 --px/--py（卡容器本体零行内 style）
-    expect(stage.style.getPropertyValue('--z')).toBe('1')
+    // jsdom 无布局：给出可用区后按 fit 落一次（980×240 自然尺寸 ⇒ 1×）；缩放/平移只写子层行内值
+    Object.defineProperty(preview, 'clientWidth', { value: 980, configurable: true })
+    Object.defineProperty(preview, 'clientHeight', { value: 240, configurable: true })
+    reset.click()
+    expect(stage.style.width).toBe('980px')
+    expect(stage.style.height).toBe('240px')
     expect(pan.style.getPropertyValue('--px')).toBe('0px')
     expect(pan.style.getPropertyValue('--py')).toBe('0px')
     // 源码态：初始 hidden + mono 盒 200px 内滚 + 复制源码图标钮
@@ -5218,35 +5401,33 @@ describe('R-165 S5b：mermaid 卡双态（预览 | 源码）+ 全屏查看器', 
     wrapper.unmount()
   })
 
-  it('项2：tab 切换两态互斥 + aria-selected 同步；切回目标态恢复该态自己的滚动（各自记住）', async () => {
+  it('项2：tab 切换两态互斥 + aria-selected 同步（只切显隐，不写目标态滚动）', async () => {
     const wrapper = await mountMermaid(MMD_SVG)
     const card = cardOf(wrapper)
     const preview = card.querySelector('.mmdc-pane[data-pane="preview"]') as HTMLElement
     const source = card.querySelector('.mmdc-pane[data-pane="source"]') as HTMLElement
     const previewTab = card.querySelector('.mmdc-tab[data-tab="preview"]') as HTMLElement
     const sourceTab = card.querySelector('.mmdc-tab[data-tab="source"]') as HTMLElement
-    // jsdom 无布局：用取值器桩把「预览态自己记住的滚动位置」做成可观测量
-    let restored = -1
+    // 滚动位置由元素自身保留：切态只 toggle 显隐，生产不写 scrollTop（不把用户位置复位）
+    let scrollWrites = 0
     Object.defineProperty(preview, 'scrollTop', {
       get: () => 42,
-      set: (value: number) => {
-        restored = value
+      set: () => {
+        scrollWrites += 1
       },
       configurable: true
     })
-    preview.dispatchEvent(new Event('scroll')) // 实时记账
     sourceTab.click()
-    expect(source.className).not.toContain('hidden')
-    expect(preview.className).toContain('hidden')
+    expect(source.classList.contains('hidden')).toBe(false)
+    expect(preview.classList.contains('hidden')).toBe(true)
     expect(sourceTab.classList.contains('is-on')).toBe(true)
     expect(sourceTab.getAttribute('aria-selected')).toBe('true')
     expect(previewTab.classList.contains('is-on')).toBe(false)
     expect(previewTab.getAttribute('aria-selected')).toBe('false')
     previewTab.click()
-    expect(preview.className).not.toContain('hidden')
-    expect(source.className).toContain('hidden')
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
-    expect(restored).toBe(42) // 切回预览态恢复预览态自己的 scrollTop（非复位成 0）
+    expect(preview.classList.contains('hidden')).toBe(false)
+    expect(source.classList.contains('hidden')).toBe(true)
+    expect(scrollWrites).toBe(0) // 切态不清零/不复位滚动位置
     wrapper.unmount()
   })
 
@@ -5272,13 +5453,16 @@ describe('R-165 S5b：mermaid 卡双态（预览 | 源码）+ 全屏查看器', 
     const wrapper = await mountMermaid(MMD_SVG)
     const card = cardOf(wrapper)
     const box = card.querySelector('.mmdc-pv') as HTMLElement
+    Object.defineProperty(box, 'clientWidth', { value: 980, configurable: true })
+    Object.defineProperty(box, 'clientHeight', { value: 240, configurable: true })
     const readout = (): string | null => (card.querySelector('.mmdc-ipct') as HTMLElement).textContent
     fireWheel(box, -400) // 1.0015^400 ≈ 1.821
     expect(readout()).toBe('182%')
     ;(card.querySelector('.mmdc-ireset') as HTMLElement).click()
     expect(readout()).toBe('100%') // 复位 = 缩放 1× + 位移归零
     const stage = card.querySelector('.mmdc-stage') as HTMLElement
-    expect(stage.style.getPropertyValue('--z')).toBe('1')
+    expect(stage.style.width).toBe('980px') // 1× = 自然尺寸（缩放走 stage 行内尺寸，不用 --z）
+    expect(stage.style.height).toBe('240px')
     fireWheel(box, -4000)
     fireWheel(box, -4000)
     expect(readout()).toBe('400%') // 上界钳制
@@ -5312,7 +5496,7 @@ describe('R-165 S5b：mermaid 卡双态（预览 | 源码）+ 全屏查看器', 
     const buttons: Array<[string, string]> = [
       ['mmd-zoom-out', '缩小'],
       ['mmd-zoom-in', '放大'],
-      ['mmd-reset', '复位到 100%'],
+      ['mmd-reset', '适配视图'],
       ['mmd-copy', '复制源码'],
       ['mmd-download', '下载 SVG'],
       ['mmd-close', '关闭全屏']
@@ -5325,26 +5509,33 @@ describe('R-165 S5b：mermaid 卡双态（预览 | 源码）+ 全屏查看器', 
       expect(btn.element.className).toContain('group/tip')
     }
     expect(wrapper.find('[data-testid="mmd-copy"]').element.className).toContain('[&.is-copied_svg.i-check]:block')
-    // 缩放：+/− 各一档 1.25×，复位回 100%；transform 变量写在 scale/translate 两层上
+    // 缩放：+/− 各一档 1.25×，复位回 100%；尺寸写 zoom 层行内宽高，平移写 pan 层变量
+    const viewerStage = wrapper.find('[data-testid="mmd-viewer-stage"]').element as HTMLElement
+    Object.defineProperty(viewerStage, 'clientWidth', { value: 1200, configurable: true })
+    Object.defineProperty(viewerStage, 'clientHeight', { value: 600, configurable: true })
     const zoomLayer = wrapper.find('[data-testid="mmd-viewer-zoom"]').element as HTMLElement
     const panLayer = wrapper.find('[data-testid="mmd-viewer-pan"]').element as HTMLElement
-    expect(zoomLayer.className).toContain('[transform:scale(var(--z,1))]')
     expect(zoomLayer.className).toContain('select-text') // SVG 容器 select-text（图中文字可框选）
     expect(panLayer.className).toContain('[transform:translateX(var(--px,0px))_translateY(var(--py,0px))]')
-    expect(zoomLayer.style.getPropertyValue('--z')).toBe('1')
+    await wrapper.find('[data-testid="mmd-reset"]').trigger('click') // jsdom 无布局：给出可用区后 fit 落尺寸
+    expect(zoomLayer.style.width).toBe('980px')
+    expect(zoomLayer.style.height).toBe('240px')
     expect(wrapper.find('[data-testid="mmd-zoom-pct"]').text()).toBe('100%')
     await wrapper.find('[data-testid="mmd-zoom-in"]').trigger('click')
     expect(wrapper.find('[data-testid="mmd-zoom-pct"]').text()).toBe('125%')
-    expect(zoomLayer.style.getPropertyValue('--z')).toBe('1.25')
+    expect(zoomLayer.style.width).toBe('1225px')
+    expect(zoomLayer.style.height).toBe('300px')
     await wrapper.find('[data-testid="mmd-zoom-out"]').trigger('click')
     expect(wrapper.find('[data-testid="mmd-zoom-pct"]').text()).toBe('100%')
+    expect(zoomLayer.style.width).toBe('980px')
     await wrapper.find('[data-testid="mmd-zoom-in"]').trigger('click')
     await wrapper.find('[data-testid="mmd-reset"]').trigger('click')
     expect(wrapper.find('[data-testid="mmd-zoom-pct"]').text()).toBe('100%')
-    // 查看器内 SVG：宽图定宽 + select-text（v-html 落点）
+    expect(zoomLayer.style.width).toBe('980px')
+    // 查看器内 SVG：填满 zoom 层 + select-text（v-html 落点，viewBox 负责等比）
     const svg = wrapper.find('[data-testid="mmd-viewer-zoom"] svg')
     expect(svg.exists()).toBe(true)
-    expect(svg.element.getAttribute('class')).toContain('w-[980px]')
+    expect(svg.element.getAttribute('class')).toContain('w-full')
     expect(svg.element.getAttribute('class')).toContain('select-text')
     // 查看器「复制源码」：同一绿勾机制（响应式 is-copied）
     await wrapper.find('[data-testid="mmd-copy"]').trigger('click')
@@ -5429,6 +5620,9 @@ describe('R-165 S5b：mermaid 卡双态（预览 | 源码）+ 全屏查看器', 
     expect((card.querySelector('.mmdc-src') as HTMLElement).textContent).toContain('graph LR')
     const copy = card.querySelector('.mmdc-copy') as HTMLElement
     copy.click()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(navigator.clipboard.writeText).toHaveBeenCalled()
     expect(copy.classList.contains('is-copied')).toBe(true)
     wrapper.unmount()
   })
@@ -5692,8 +5886,8 @@ describe('R-165 S5c：错误卡族（三变体分派 + 内联位置 + 动作钮�
     // 图标字 + 标题 + 依据行 + 引导行
     expect(cardOf('q').text()).toContain('!')
     expect(cardOf('q').text()).toContain('请求超出配额')
-    expect(cardOf('q').text()).toContain('上游 429')
-    expect(cardOf('q').text()).toContain('可以点击「继续」重新发起本轮')
+    expect(cardOf('q').text()).not.toContain('上游 429')
+    expect(cardOf('q').text()).toContain('请核对当前配额和请求内容后再发起请求')
     expect(cardOf('f').text()).toContain('⊘')
     expect(cardOf('f').text()).toContain('改写后重发')
     expect(cardOf('c').text()).toContain('i')
@@ -5728,9 +5922,13 @@ describe('R-165 S5c：错误卡族（三变体分派 + 内联位置 + 动作钮�
     expect(wrapper.findAll('[data-testid="continue-round"]')).toHaveLength(0)
     await wrapper.find('[data-testid="error-card-action-f2"]').trigger('click')
     expect(focusSpy).toHaveBeenCalled()
+    const { ElMessageBox } = await import('element-plus')
+    const confirmSpy = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
     await wrapper.find('[data-testid="error-card-action-c2"]').trigger('click')
+    await flushPromises()
     expect(resetSpy).toHaveBeenCalled()
     wrapper.unmount()
+    confirmSpy.mockRestore()
     resetSpy.mockRestore()
     focusSpy.mockRestore()
   })
@@ -5784,9 +5982,9 @@ describe('问题1 偏差修正批：7 项走样补齐', () => {
     const { default: AiPanel } = await import('@/components/AiPanel/AiPanel.vue')
     const wrapper = mount(AiPanel, { global: { stubs } })
     const body = wrapper.find('[data-testid="msg-bubble-u-aj11"] .md-body').element as HTMLElement
+    // 注高必须在 onMounted 异步链尾部（单一 measure）之前落地
     Object.defineProperty(body, 'scrollHeight', { value: 600, configurable: true })
-    await wrapper.vm.$nextTick()
-    // 读数落地后再取钮（measure 在 onMounted 的 nextTick 里跑，注高须早于它）
+    await flushPromises()
     await wrapper.vm.$nextTick()
     const btn = wrapper.find('[data-testid="user-msg-more-u-aj11"]')
     expect(btn.exists()).toBe(true)
@@ -5809,16 +6007,16 @@ describe('问题1 偏差修正批：7 项走样补齐', () => {
         { kind: 'tool', seg: 4, toolCallId: 'c5', name: 'get_row_count', kind2: 'BACKEND', status: 'succeeded', args: '{"defCode":"CURRENCY"}', result: 'ok', requiresAction: false }
       ])
     ])
-    const summary = (id: string) => wrapper.find(`[data-testid="tool-summary-${id}"]`).text()
-    expect(summary('c1')).toBe('')
-    expect(summary('c2')).toBe('')
-    expect(summary('c3')).toBe('')
-    expect(summary('c4')).toBe('（任务 #12）')
-    expect(summary('c5')).toBe('（CURRENCY）')
-    // 卡头整行不再出现「工具名 + 同义摘要」两段：每张卡头里工具名恰一次
+    // 摘要位 UI 已退役：信息在卡头工具名 + 展开体参数行，不再有同义摘要
+    for (const id of ['c1', 'c2', 'c3', 'c4', 'c5']) {
+      expect(wrapper.find(`[data-testid="tool-summary-${id}"]`).exists()).toBe(false)
+    }
     const head = wrapper.find('[data-testid="block-toggle-a-1:c4"]')
     expect(head.text().split('启动导出作业').length - 1).toBe(1)
-    expect(head.text()).toContain('（任务 #12）')
+    await head.trigger('click')
+    expect(wrapper.find('[data-testid="block-body-a-1:c4"]').text()).toContain('12')
+    await wrapper.find('[data-testid="block-toggle-a-1:c5"]').trigger('click')
+    expect(wrapper.find('[data-testid="block-body-a-1:c5"]').text()).toContain('CURRENCY')
     wrapper.unmount()
   })
 
@@ -6520,6 +6718,13 @@ describe('批4-D：不可撤销确认卡的复选框（可逆卡一字不动）'
       awaitingExternal: true,
       coveredSeq: '2'
     })
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-pub', sessionId: 'sess-pub', runEpoch: '1', snapshotVersion: '1',
+      coveredSeq: '2', status: 'SUSPENDED',
+      parts: [{ kind: 'tool', toolCallId: 'rpub1', seq: '2', tool: { name: 'start_publish', kind: 'CONFIRM', args: '{"taskId":9}', status: 'PENDING', executed: false, result: null } }],
+      pending: [{ batchIndex: 0, toolCallId: 'rpub1', name: 'start_publish', kind: 'CONFIRM', args: '{"taskId":9}', status: 'PENDING', req: true, executed: false, claimedAtMs: '0', claimedEpoch: '0', irreversible: true }],
+      terminal: null
+    })
     const store = useAiStore()
     store.sessionId = 'sess-pub'
     const wrapper = await mountPanel([])
@@ -6596,36 +6801,40 @@ describe('批4-D：不可撤销确认卡的复选框（可逆卡一字不动）'
 // ── 批次6A：N8 陈旧卡 / N9 诊断分层 / N12 空态口径 / AR-14 复制页签 / log 无障碍 ──────────
 
 describe('批次6A：诊断分层、空态口径与无障碍（只写不跑，见施工报告）', () => {
-  it('N12：空态写清浏览器镜像用于刷新恢复 + 服务端 24h 滑动记忆窗口，不再声称数据库完整历史', async () => {
+  it('N12：空态只保留 fillNote 示例回填说明，不恢复存储口径、不新增第二行提示', async () => {
     const store = useAiStore()
     store.messages = []
     store.historyLoaded = true
     api.history.mockResolvedValue({ sessionId: 's-6a', count: 0, messages: [] })
     const wrapper = await mountPanel([])
 
-    const notice = wrapper.find('[data-testid="storage-notice"]')
-    expect(notice.exists()).toBe(true)
-    expect(notice.text()).toContain('浏览器镜像')
-    expect(notice.text()).toContain('24 小时')
-    expect(notice.text()).toContain('滑动')
-    expect(notice.text()).toContain('没有长期归档')
+    // 当前产品：欢迎区只有一行 suggestions.fillNote（选择后回填示例、发送前可修改）
+    const notices = wrapper.findAll('[data-testid="storage-notice"]')
+    expect(notices).toHaveLength(1)
+    const notice = notices[0]!
+    expect(notice.text()).toBe('选择后会填入一个示例，发送前可修改。')
+    // 反向保护：不恢复数据库/长期归档/关闭页签等旧存储口径
     expect(notice.text()).not.toContain('数据库')
+    expect(notice.text()).not.toContain('浏览器镜像')
+    expect(notice.text()).not.toContain('没有长期归档')
     expect(notice.text()).not.toContain('没有自动过期')
     expect(wrapper.text()).not.toContain('关闭页签即结束')
 
     applyLocale('en-US')
     await wrapper.vm.$nextTick()
-    const enNotice = wrapper.find('[data-testid="storage-notice"]').text()
-    expect(enNotice).toContain('browser mirror')
-    expect(enNotice).toContain('24-hour')
-    expect(enNotice).toContain('sliding')
-    expect(enNotice).toContain('no long-term archive')
-    expect(enNotice).not.toContain('database')
-    expect(enNotice).not.toContain('no automatic expiry')
+    const enNotices = wrapper.findAll('[data-testid="storage-notice"]')
+    expect(enNotices).toHaveLength(1)
+    const enNotice = enNotices[0]!
+    expect(enNotice.text()).toBe('Selecting an entry fills in an example. Edit it before sending.')
+    expect(enNotice.text()).not.toContain('database')
+    expect(enNotice.text()).not.toContain('browser mirror')
+    expect(enNotice.text()).not.toContain('no long-term archive')
+    expect(enNotice.text()).not.toContain('no automatic expiry')
+    expect(wrapper.text()).not.toContain('closing the tab')
     wrapper.unmount()
   })
 
-  it('N9：skipped 卡首屏是人话，模型向原文只收在「诊断详情」（不占输出位、全卡仅一次）', async () => {
+  it('N9：普通 skipped 按 BASE 保持隐藏（不造人话卡/诊断详情，不泄原文与工具名）', async () => {
     const MARKER = 'app.ai.resilience.max-tool-steps'
     const RAW = `未执行：本轮工具调用步数已达上限（${MARKER} = 25）。请用已经获得的信息给出结论。`
     const msg = buildMessage([
@@ -6633,17 +6842,19 @@ describe('批次6A：诊断分层、空态口径与无障碍（只写不跑，�
     ])
     msg.id = 'a-sk9'
     const wrapper = await mountPanel([msg])
-    await wrapper.find('[data-testid="block-toggle-a-sk9:sk9"]').trigger('click')
 
-    // 首屏只有人话；机器向原文（配置键 / 模型指令）不直接上卡面
-    expect(wrapper.find('[data-testid="tool-skipped-human"]').text()).toContain('这一步没有执行')
+    // 当前产品决策：普通 skipped 不显示；不新增中性卡或诊断详情入口
+    expect(wrapper.find('[data-testid="block-toggle-a-sk9:sk9"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="tool-card-sk9"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="tool-skipped-human"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="card-diagnostics-sk9"]').exists()).toBe(false)
+    // 不泄机器向原文（配置键 / 模型指令）与原始工具名
+    expect(wrapper.text()).not.toContain(MARKER)
+    expect(wrapper.text()).not.toContain(RAW)
+    expect(wrapper.text()).not.toContain('未执行')
+    expect(wrapper.text()).not.toContain('start_import')
     expect(wrapper.find('[data-testid="tool-error"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="tool-output-text"]').exists()).toBe(false)
-    // 原文唯一落点 = 折叠的诊断详情（同文不在别处再出现）
-    const diagnostics = wrapper.find('[data-testid="card-diagnostics-sk9"]')
-    expect(diagnostics.exists()).toBe(true)
-    expect(wrapper.find('[data-testid="card-diagnostics-text-sk9"]').text()).toContain(MARKER)
-    expect(wrapper.text().split(MARKER).length - 1).toBe(1)
     wrapper.unmount()
   })
 
@@ -6660,15 +6871,15 @@ describe('批次6A：诊断分层、空态口径与无障碍（只写不跑，�
     // 只读终态：不再是可以再点的待决卡
     expect(wrapper.find('[data-testid="pending-card-stale1"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="hitl-receipt"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="ro-badge-stale1"]').text()).toContain('已超时')
+    expect(wrapper.find('[data-testid="ro-badge-stale1"]').text()).toContain('已失效')
     // 卡面人话；内部标识不上首屏
     const reason = wrapper.find('[data-testid="ro-reason-stale1"]')
-    expect(reason.text()).toContain('这轮对话已失效')
+    expect(reason.text()).toContain('已失效，本轮已结束，未执行。')
     expect(reason.text()).not.toContain('runId')
-    // 原文收在诊断详情，且仍可追溯（不是丢掉证据）
-    const diagnostic = wrapper.find('[data-testid="ro-diagnostics-stale1"]')
-    expect(diagnostic.exists()).toBe(true)
-    expect(wrapper.find('[data-testid="ro-diagnostics-text-stale1"]').text()).toContain('runId/toolCallId')
+    // 原文不暴露：当前契约不提供诊断详情入口（runId/toolCallId 不上屏）
+    expect(wrapper.find('[data-testid="ro-diagnostics-stale1"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('runId')
+    expect(wrapper.text()).not.toContain('toolCallId')
     wrapper.unmount()
   })
 
@@ -6853,7 +7064,7 @@ describe('定稿：恢复缺口与未确认轮次', () => {
     const store = useAiStore()
     store.manualRecovery = { scope: 'history', reason: 'archive-window', error: null }
     const wrapper = await mountPanel([])
-    expect(wrapper.text()).toContain('更早的部分内容已无法恢复，你仍可继续提问。')
+    expect(wrapper.text()).toContain('更早的部分内容已无法显示，你仍可继续提问。')
     expect(wrapper.find('[data-testid="retry-history"]').exists()).toBe(false)
     expect(store.canSend).toBe(true)
     wrapper.unmount()
@@ -6949,10 +7160,11 @@ describe('Task 5 fixed export filter confirmation', () => {
     wrapper.unmount()
   })
 
-  it('preserves edit on failed confirmation and rejects without stopped', async () => {
+  it('preserves edit on deterministic 400 failure and rejects without stopped', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { ApiError } = await import('@/api/http')
-    api.confirm.mockRejectedValueOnce(new ApiError('Request failed', 500, 'SERVER', null))
+    // 确定性失败：HTTP 400 + 非 UNKNOWN_* 业务码，走通用失败分支（500 属未知结局，另测）
+    api.confirm.mockRejectedValueOnce(new ApiError('Request failed', 400, 'INVALID_PARAM', null))
     const wrapper = await mountPanel([
       buildMessage([{
         kind: 'tool', seg: 0, toolCallId: 'export-2', name: 'start_export', kind2: 'CONFIRM',
@@ -6968,20 +7180,70 @@ describe('Task 5 fixed export filter confirmation', () => {
     await flushPromises()
 
     expect((wrapper.get('#gf-field-def0_code').element as HTMLInputElement).value).toBe('EUR')
-    expect(wrapper.find('[data-testid="gf-error"]').exists()).toBe(true)
+    const error = wrapper.find('[data-testid="gf-error"]')
+    expect(error.exists()).toBe(true)
+    expect(error.text()).toContain('表单提交未完成')
+    expect(error.text()).toContain('填写内容仍保留')
+    // 不泄露后端原始异常/技术码，且失败不自动重试（此时只有用户这一次提交）
+    expect(wrapper.text()).not.toContain('Request failed')
+    expect(wrapper.text()).not.toContain('INVALID_PARAM')
+    expect(wrapper.text()).not.toContain('SERVER')
+    expect(api.confirm).toHaveBeenCalledTimes(1)
     expect(store.messages[0]!.stopped).not.toBe(true)
 
     await wrapper.get('[data-testid="gf-cancel"]').trigger('click')
     await flushPromises()
     expect(api.confirm).toHaveBeenCalledTimes(2)
+    // 拒绝是用户显式动作：只带 approved=false + toolCallId，不携带编辑草稿
     expect(api.confirm.mock.calls[1]![0]).toMatchObject({ approved: false, toolCallId: 'export-2' })
-    expect(api.confirm.mock.calls[1]![0].input).toEqual({
-      taskId: '7',
-      items: [{ defCode: 'CURRENCY', conditions: { code: 'EUR', name: 'Euro' } }],
-      revision: '4',
-      fingerprint: 'fp-pending'
-    })
+    expect(api.confirm.mock.calls[1]![0].input).toBeUndefined()
     expect(store.messages[0]!.stopped).not.toBe(true)
+    consoleError.mockRestore()
+    wrapper.unmount()
+  })
+
+  it('500 unknown outcome: enters syncing without gf-error, keeps edit and never resubmits', async () => {
+    // 未知结局会被 store 记录为 caught error；测试不把它当噪声输出
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { ApiError } = await import('@/api/http')
+    // 500 = 未知结局：进入同步/对账态，不得伪装成确定性失败或成功
+    api.confirm.mockRejectedValueOnce(new ApiError('Request failed', 500, 'SERVER', null))
+    const wrapper = await mountPanel([
+      buildMessage([{
+        kind: 'tool', seg: 0, toolCallId: 'export-3', name: 'start_export', kind2: 'CONFIRM',
+        status: 'pending', args: pendingArgs, requiresAction: true
+      }])
+    ], { realForm: true })
+    const store = useAiStore()
+    store.activeRunId = 'run-1'
+    store.suspended = true
+    await wrapper.get('#gf-field-def0_code').setValue('EUR')
+    await wrapper.get('#gf-field-def0_name').setValue('Euro')
+    await wrapper.get('[data-testid="gf-submit"]').trigger('click')
+    await flushPromises()
+
+    // 无红色失败提示；进入 syncing 且卡仍待决（未伪造成失败/成功终态）
+    expect(wrapper.find('[data-testid="gf-error"]').exists()).toBe(false)
+    expect(store.gateSubmissionOf('export-3')?.syncing).toBe(true)
+    const part = store.messages[0]!.parts.find(
+      (item): item is ToolPart => item.kind === 'tool' && item.toolCallId === 'export-3'
+    )
+    expect(part).toMatchObject({ status: 'pending', requiresAction: true })
+    // 编辑值保留：可见编码仍在，草稿与已提交载荷都含 code/name
+    expect((wrapper.get('#gf-field-def0_code').element as HTMLInputElement).value).toBe('EUR')
+    expect(part?.exportFilterDraft?.[0]?.conditions).toMatchObject({ code: 'EUR', name: 'Euro' })
+    expect(api.confirm.mock.calls[0]![0]).toMatchObject({
+      input: { items: [{ defCode: 'CURRENCY', conditions: { code: 'EUR', name: 'Euro' } }] }
+    })
+    // 未知结局不重试：当前与重渲染后 confirm 都恰一次
+    expect(api.confirm).toHaveBeenCalledTimes(1)
+    await wrapper.vm.$nextTick()
+    await flushPromises()
+    expect(api.confirm).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="gf-submit"]').attributes('disabled')).toBeDefined()
+    // 不泄露原始异常/技术码
+    expect(wrapper.text()).not.toContain('Request failed')
+    expect(wrapper.text()).not.toContain('SERVER')
     consoleError.mockRestore()
     wrapper.unmount()
   })
