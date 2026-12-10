@@ -421,9 +421,10 @@ describe('Fix1 C1：B 有同名上传文件、文件清单晚于编辑区触发�
     // 换到 B：B 也有 CURRENCY 的 UPLOAD 文件，但 GET /files 悬停在途（真实时序：网络慢于 nextTick）
     const files = deferred<unknown[]>()
     routeHolder.route.query.taskId = '2'
-    api.getFiles.mockImplementation((id: number) => (id === 2 ? files.promise : Promise.resolve([])))
-    api.downloadFile.mockImplementation((id: number, defCode: string) =>
-      Promise.resolve(new Blob([`${defCode}:${id === 2 ? 'B-BYTES' : 'A-BYTES'}`])))
+    // 任务号是字符串（现行契约）：mock 用 String(id) 比较，deferred 才会真正挂到任务 2 的清单请求上。
+    api.getFiles.mockImplementation((id: string) => (String(id) === '2' ? files.promise : Promise.resolve([])))
+    api.downloadFile.mockImplementation((id: string, defCode: string) =>
+      Promise.resolve(new Blob([`${defCode}:${String(id) === '2' ? 'B-BYTES' : 'A-BYTES'}`])))
     await flushPromises()
 
     // 清单未到 ⇒ 编辑区被清空且不得出现"模板"（模板会被当成 B 的内容写回）
@@ -477,8 +478,9 @@ describe('Fix1 I3：旧代次的下载结果不得画进新任务的编辑区', 
   it('A 的下载在换任务之后才返回 ⇒ 不落格、不标记（B 的编辑区保持 B 的内容）', async () => {
     // A 的文件下载悬停在途（挂载完成时编辑区尚未载入）
     const aDownload = deferred<Blob>()
-    api.downloadFile.mockImplementation((id: number, defCode: string) =>
-      id === 1 ? aDownload.promise : Promise.resolve(new Blob([`${defCode}:B-BYTES`])))
+    // 任务号按现行契约是字符串：mock 里不得用数字严格比较（否则任务 1 会误走"任务 2"分支）。
+    api.downloadFile.mockImplementation((id: string, defCode: string) =>
+      String(id) === '1' ? aDownload.promise : Promise.resolve(new Blob([`${defCode}:B-BYTES`])))
     await mountWizard()
     expect(grids.loaded.CURRENCY).toBeUndefined()
 
@@ -500,7 +502,7 @@ describe('Fix1 I3：旧代次的下载结果不得画进新任务的编辑区', 
 describe('Fix1 I5：旧任务的作业列表晚到 ⇒ 不得挂到新任务的作业面板/跟踪面', () => {
   it('A 的 listJobs 在换到 B 之后返回 ⇒ 不拉 A 的问题清单、不登记 A 的 watcher', async () => {
     const aJobs = deferred<unknown[]>()
-    api.listJobs.mockImplementation((id: number) => (id === 1 ? aJobs.promise : Promise.resolve([])))
+    api.listJobs.mockImplementation((id: string) => (String(id) === '1' ? aJobs.promise : Promise.resolve([])))
     await mountWizard()
 
     routeHolder.route.query.taskId = '2'

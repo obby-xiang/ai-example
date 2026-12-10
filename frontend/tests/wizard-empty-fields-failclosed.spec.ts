@@ -273,7 +273,7 @@ describe('相邻正向：字段齐全时行为不变', () => {
     expect(String(execution.result)).toContain('已发起下载')
     // 真载入（1 列）后取表格字节，下载一次
     expect(grids.loadCalls).toContain('DEMO:1')
-    expect(api.downloadFile).toHaveBeenCalledWith(7, 'DEMO')
+    expect(api.downloadFile).toHaveBeenCalledWith('7', 'DEMO')
     expect(downloads.downloadBlob).toHaveBeenCalledTimes(1)
   })
 })
