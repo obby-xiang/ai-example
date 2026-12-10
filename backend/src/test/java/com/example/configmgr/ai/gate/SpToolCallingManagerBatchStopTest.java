@@ -53,6 +53,10 @@ import static org.mockito.Mockito.when;
  * <p>用例使用 {@link InMemoryRunStore} 的真实认领/台账语义 + 覆盖 {@code delegateSingle} 的
  * 执行替身（工具异常经 {@code ConflictException} 携带机器码），因此断言落在"结算后的条目真值"
  * 与"回填模型的信封"上，而不是对 mock 假设的自证。
+ *
+ * <p>已退役的 start_* 模型工具不再出现在夹具里：W/J/P 停批矩阵改用测试内受控合成工具
+ * （fake_w_tool / fake_j_tool / fake_p_tool / fake_precheck_tool），元数据、风险与参数都只由
+ * 本测试的 {@link ToolRegistry} 桩给出，不进入生产注册，也不代表模型工具恢复。
  */
 @ExtendWith(TenantContextExtension.class)
 class SpToolCallingManagerBatchStopTest {
@@ -128,9 +132,9 @@ class SpToolCallingManagerBatchStopTest {
 
     @ParameterizedTest(name = "上游 {0}（{1}）确定性失败 ⇒ 后续 {2} 被 SKIPPED")
     @CsvSource({
-            "fake_w_tool,W,start_export",
-            "start_export,J,start_import",
-            "start_publish,P,start_export"})
+            "fake_w_tool,W,fake_j_tool",
+            "fake_j_tool,J,fake_j_tool_next",
+            "fake_p_tool,P,fake_j_tool"})
     void writeJobPublishCategoriesHaltTheBatch(String failingTool, String category, String nextTool) {
         backend(failingTool, ToolMeta.Category.valueOf(category), riskOf(failingTool));
         backend(nextTool, ToolMeta.Category.J, ToolMeta.RiskLevel.DANGER);
@@ -177,12 +181,12 @@ class SpToolCallingManagerBatchStopTest {
         else {
             frontend(failingTool, cat);
         }
-        backend("start_export", ToolMeta.Category.J, ToolMeta.RiskLevel.DANGER);
+        backend("fake_j_tool", ToolMeta.Category.J, ToolMeta.RiskLevel.DANGER);
         this.failures.put(failingTool, "UPSTREAM_TOOL_FAILED");
 
         ToolExecutionResult result = this.manager.executeToolCalls(
                 prompt(), response(call("c-1", failingTool, "{\"taskId\":1}"),
-                        call("c-2", "start_export", "{\"taskId\":1}")));
+                        call("c-2", "fake_j_tool", "{\"taskId\":1}")));
 
         List<ToolResponseMessage.ToolResponse> responses = responses(result);
         assertThat(responses).hasSize(2);
@@ -190,7 +194,7 @@ class SpToolCallingManagerBatchStopTest {
         // 不停：第二条不是 SKIPPED，而是真的执行了（成功）
         ToolResultEnvelope second = envelope(responses.get(1));
         assertThat(second.outcome()).isEqualTo(ToolOutcome.OK.wire());
-        assertThat(second.message()).isEqualTo("执行成功：start_export");
+        assertThat(second.message()).isEqualTo("执行成功：fake_j_tool");
         assertThat(this.store.pending(RUN_ID, "c-2").getStatus()).isNotEqualTo(PendingToolCall.SKIPPED);
     }
 
@@ -198,13 +202,13 @@ class SpToolCallingManagerBatchStopTest {
 
     @Test
     void retryableFailureDoesNotHalt() {
-        backend("start_precheck", ToolMeta.Category.J, ToolMeta.RiskLevel.DANGER);
-        backend("start_import", ToolMeta.Category.J, ToolMeta.RiskLevel.DANGER);
-        this.failures.put("start_precheck", "PRECHECK_NOT_PASSED");
+        backend("fake_precheck_tool", ToolMeta.Category.J, ToolMeta.RiskLevel.DANGER);
+        backend("fake_j_tool_next", ToolMeta.Category.J, ToolMeta.RiskLevel.DANGER);
+        this.failures.put("fake_precheck_tool", "PRECHECK_NOT_PASSED");
 
         ToolExecutionResult result = this.manager.executeToolCalls(
-                prompt(), response(call("c-1", "start_precheck", "{\"taskId\":7}"),
-                        call("c-2", "start_import", "{\"taskId\":7}")));
+                prompt(), response(call("c-1", "fake_precheck_tool", "{\"taskId\":7}"),
+                        call("c-2", "fake_j_tool_next", "{\"taskId\":7}")));
 
         List<ToolResponseMessage.ToolResponse> responses = responses(result);
         ToolResultEnvelope first = envelope(responses.get(0));
@@ -228,12 +232,12 @@ class SpToolCallingManagerBatchStopTest {
         // 不调用 backend(...)：刻意让 categoryOf 返回 null（未声明）
         when(this.toolRegistry.channelOf("legacy_write_tool")).thenReturn(ToolMeta.Channel.BACKEND);
         when(this.toolRegistry.riskOf("legacy_write_tool")).thenReturn(ToolMeta.RiskLevel.READ);
-        backend("start_export", ToolMeta.Category.J, ToolMeta.RiskLevel.DANGER);
+        backend("fake_j_tool", ToolMeta.Category.J, ToolMeta.RiskLevel.DANGER);
         this.failures.put("legacy_write_tool", "TOOL_EXECUTION_FAILED");
 
         ToolExecutionResult result = this.manager.executeToolCalls(prompt(),
                 response(call("c-1", "legacy_write_tool", "{\"taskId\":1}"),
-                        call("c-2", "start_export", "{\"taskId\":2}")));
+                        call("c-2", "fake_j_tool", "{\"taskId\":2}")));
 
         List<ToolResponseMessage.ToolResponse> responses = responses(result);
         assertThat(envelope(responses.get(0)).outcome()).isEqualTo(ToolOutcome.FAILED.wire());
@@ -246,15 +250,15 @@ class SpToolCallingManagerBatchStopTest {
 
     @Test
     void everyPlannedCallGetsExactlyOneResponseWhenBatchHalts() {
-        backend("start_export", ToolMeta.Category.J, ToolMeta.RiskLevel.DANGER);
-        backend("start_import", ToolMeta.Category.J, ToolMeta.RiskLevel.DANGER);
-        backend("start_publish", ToolMeta.Category.P, ToolMeta.RiskLevel.DANGER);
-        this.failures.put("start_export", "JOB_ALREADY_RUNNING");
+        backend("fake_j_tool", ToolMeta.Category.J, ToolMeta.RiskLevel.DANGER);
+        backend("fake_j_tool_next", ToolMeta.Category.J, ToolMeta.RiskLevel.DANGER);
+        backend("fake_p_tool", ToolMeta.Category.P, ToolMeta.RiskLevel.DANGER);
+        this.failures.put("fake_j_tool", "JOB_ALREADY_RUNNING");
 
         ToolExecutionResult result = this.manager.executeToolCalls(prompt(),
-                response(call("c-1", "start_export", "{\"taskId\":3}"),
-                        call("c-2", "start_import", "{\"taskId\":4}"),
-                        call("c-3", "start_publish", "{\"taskId\":5}")));
+                response(call("c-1", "fake_j_tool", "{\"taskId\":3}"),
+                        call("c-2", "fake_j_tool_next", "{\"taskId\":4}"),
+                        call("c-3", "fake_p_tool", "{\"taskId\":5}")));
 
         List<ToolResponseMessage.ToolResponse> responses = responses(result);
         // 模型侧每个 tool_call_id 都有对应 ToolResponse（数量对齐 + 顺序对齐）
@@ -265,12 +269,12 @@ class SpToolCallingManagerBatchStopTest {
             ToolResultEnvelope skipped = envelope(responses.get(i));
             assertThat(skipped.outcome()).isEqualTo(ToolOutcome.SKIPPED.wire());
             assertThat(skipped.code()).isEqualTo(ToolOutcome.CODE_UPSTREAM_FAILED);
-            assertThat(skipped.message()).startsWith("未执行：上游 start_export 失败");
-            // target 仍从原参数提取（不是 null）
+            assertThat(skipped.message()).startsWith("未执行：上游 fake_j_tool 失败");
+            // target 仍从原参数提取（不是 null）；taskId 按统一数字字符串契约投影
             assertThat(skipped.target()).containsOnlyKeys("taskId");
         }
-        assertThat(envelope(responses.get(1)).target()).containsEntry("taskId", 4);
-        assertThat(envelope(responses.get(2)).target()).containsEntry("taskId", 5);
+        assertThat(envelope(responses.get(1)).target()).containsEntry("taskId", "4");
+        assertThat(envelope(responses.get(2)).target()).containsEntry("taskId", "5");
         assertThat(this.store.pending(RUN_ID, "c-2").getStatus()).isEqualTo(PendingToolCall.SKIPPED);
         assertThat(this.store.pending(RUN_ID, "c-3").getStatus()).isEqualTo(PendingToolCall.SKIPPED);
         // 两个跳过项各发一帧
@@ -281,11 +285,11 @@ class SpToolCallingManagerBatchStopTest {
 
     @Test
     void executedFailureCarriesReconciliationNoteForModelAndReplay() {
-        backend("start_export", ToolMeta.Category.J, ToolMeta.RiskLevel.DANGER);
-        this.failures.put("start_export", "TASK_FINALIZED");
+        backend("fake_j_tool", ToolMeta.Category.J, ToolMeta.RiskLevel.DANGER);
+        this.failures.put("fake_j_tool", "TASK_FINALIZED");
 
         ToolExecutionResult result = this.manager.executeToolCalls(prompt(),
-                response(call("c-1", "start_export", "{\"taskId\":3}")));
+                response(call("c-1", "fake_j_tool", "{\"taskId\":3}")));
 
         ToolResultEnvelope failed = envelope(responses(result).get(0));
         assertThat(failed.outcome()).isEqualTo(ToolOutcome.FAILED.wire());
@@ -298,8 +302,15 @@ class SpToolCallingManagerBatchStopTest {
 
     // ── 辅助 ────────────────────────────────────────────────────────────────
 
+    /**
+     * 合成工具的元数据与真实注册无关：J/P（写作业/发布）按 DANGER 进入确认门，
+     * W 与普通/前端工具按 READ 直接执行；停批判据只看 {@link ToolMeta.Category}。
+     */
     private static ToolMeta.RiskLevel riskOf(String tool) {
-        return tool.startsWith("start_") ? ToolMeta.RiskLevel.DANGER : ToolMeta.RiskLevel.READ;
+        return switch (tool) {
+            case "fake_j_tool", "fake_j_tool_next", "fake_p_tool", "fake_precheck_tool" -> ToolMeta.RiskLevel.DANGER;
+            default -> ToolMeta.RiskLevel.READ;
+        };
     }
 
     private static String argsOf(String tool) {
