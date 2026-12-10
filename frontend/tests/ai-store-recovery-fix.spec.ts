@@ -52,7 +52,7 @@ function historicalHost(): ChatMessage {
     id: 'a-recovery',
     role: 'assistant',
     content: '已有正文',
-    parts: [{ kind: 'text', seg: 0, text: '已有正文', streaming: false }],
+    parts: [{ kind: 'text', seg: 0, text: '已有正文', seq: '1', streaming: false }],
     reasoning: '',
     toolRuns: [],
     pendingCall: null,

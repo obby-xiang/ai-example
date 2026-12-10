@@ -68,7 +68,7 @@ function seedInFlightMirror(sessionId: string, text = '半截回答'): void {
       id: 'a-mirror',
       role: 'assistant',
       content: text,
-      parts: [{ kind: 'text', seg: 0, text, streaming: true }],
+      parts: [{ kind: 'text', seg: 0, text, seq: '4', streaming: true }],
       reasoning: '',
       toolRuns: [],
       pendingCall: null

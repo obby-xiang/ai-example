@@ -77,6 +77,11 @@ function uploadHistory(args: string = UPLOAD_ARGS) {
     {
       type: 'ASSISTANT',
       text: '需要你选一个文件。',
+      entryId: 'run-up',
+      segments: [
+        { kind: 'text', text: '需要你选一个文件。', seq: '1' },
+        { kind: 'tool', toolCallId: 'u1', seq: '12' }
+      ],
       toolCalls: [{ id: 'u1', type: 'function', name: 'ui_request_upload', arguments: args }],
       toolCallStates: { u1: { status: 'PENDING', kind: 'FRONTEND' } }
     }

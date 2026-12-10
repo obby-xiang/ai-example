@@ -103,7 +103,7 @@ function toolSnapshotPart(toolCallId: string, name: string, kind: string, args: 
 }
 
 function textPart(text: string, seg = 0): MessagePart {
-  return { kind: 'text', seg, text, streaming: false }
+  return { kind: 'text', seg, text, seq: '1', streaming: false }
 }
 
 function userMessage(id: string, text: string, runId = 'run-r'): ChatMessage {
