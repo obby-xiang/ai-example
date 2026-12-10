@@ -6768,19 +6768,23 @@ export const useAiStore = defineStore('ai', {
                     legacyParts
                 )
                 const ordered = orderedParts !== null && orderedParts.length > 0 ? orderedParts : null
-                // 无 segments 时只取单一文本类段：非空正文 → 非空思考 → 空正文 → 空思考。
-                // 先判非空是 C188 停止态的关键：history 会为无调用的空正文保留空 text 段，
-                // 若直接按 kind 取 text，会把同一轮唯一的非空 reasoning 丢掉（刷新后只剩“已停止”）。
-                const fallbackPart = legacyParts.find((part) => part.kind === 'text' && !isEmpty(part.text.trim()))
-                    ?? legacyParts.find((part) => part.kind === 'reasoning' && !isEmpty(part.text.trim()))
-                    ?? legacyParts.find((part) => part.kind === 'text')
-                    ?? legacyParts.find((part) => part.kind === 'reasoning')
-                // 无 segments 时按保守顺序保留已构造的工具段：正文/思考在前、工具段追加；
+                // 无 segments 时保留所有非空文本类段（legacy 顺序 reasoning → text），历史思考有则展示。
+                // 一个非空段都没有才保留旧 C188 停止态的唯一占位（优先空 text）：history 会为无调用
+                // 的空正文保留空 text 段，不能当普通段丢掉，也不能为此补造思考段。两段都不写计时、
+                // 不造 seq —— 无帧序证据，由消息级 recoveryGap 披露。
+                const textLikeParts = legacyParts.filter(
+                    (part) => part.kind === 'text' || part.kind === 'reasoning'
+                )
+                const nonEmptyTextLikeParts = textLikeParts.filter((part) => !isEmpty(part.text.trim()))
+                const keptTextParts = nonEmptyTextLikeParts.length > 0
+                    ? nonEmptyTextLikeParts
+                    : textLikeParts.slice(0, 1)
+                // 无 segments 时按保守顺序保留已构造的工具段：文本类在前、工具段追加；
                 // 顺序无帧序证据，不伪造 seq，由消息级 recoveryGap 披露。
                 const unorderedTools = ordered === null
                     ? legacyParts.filter((part): part is ToolPart => part.kind === 'tool')
                     : []
-                const fallbackParts: MessagePart[] = fallbackPart ? [{...fallbackPart, seg: 0}] : []
+                const fallbackParts: MessagePart[] = keptTextParts.map((part, seg) => ({...part, seg}))
                 unorderedTools.forEach((part) => {
                     fallbackParts.push({...part, seg: fallbackParts.length})
                 })
