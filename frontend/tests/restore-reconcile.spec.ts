@@ -12,7 +12,7 @@
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import type { AiRunCurrent, ChatMessage } from '@/types/ai'
+import type { AiRunCurrent, ChatMessage, UiSnapshotView } from '@/types/ai'
 
 const api = vi.hoisted(() => ({
   history: vi.fn(),
@@ -78,6 +78,58 @@ function pendingCallHosts(messages: ChatMessage[]): ChatMessage[] {
   return messages.filter((message) => message.pendingCall !== null)
 }
 
+/** 权威快照：parts 的 tool 段与 pending 同源；正例/负例②共用。 */
+function uiView(
+  sessionId: string,
+  pending: Array<{
+    toolCallId: string
+    name: string
+    kind: string
+    args: string
+    req?: boolean
+    preflight?: unknown
+  }>
+): UiSnapshotView {
+  return {
+    runId: 'run-old',
+    sessionId,
+    runEpoch: '1',
+    snapshotVersion: '1',
+    coveredSeq: '7',
+    status: 'PENDING',
+    parts: [
+      { kind: 'text', text: '现场正文', seq: '6' },
+      ...pending.map((entry, index) => ({
+        kind: 'tool',
+        toolCallId: entry.toolCallId,
+        seq: String(7 + index),
+        tool: {
+          name: entry.name,
+          kind: entry.kind,
+          args: entry.args,
+          status: 'PENDING',
+          executed: false,
+          preflight: entry.preflight
+        }
+      }))
+    ],
+    pending: pending.map((entry, index) => ({
+      batchIndex: index,
+      toolCallId: entry.toolCallId,
+      name: entry.name,
+      kind: entry.kind,
+      args: entry.args,
+      status: 'PENDING',
+      req: entry.req,
+      executed: false,
+      claimedAtMs: '0',
+      claimedEpoch: '0',
+      preflight: entry.preflight
+    })),
+    terminal: null
+  } as UiSnapshotView
+}
+
 beforeEach(() => {
   sessionStorage.clear()
   setActivePinia(createPinia())
@@ -125,36 +177,59 @@ describe('restoreSuspendedSnapshot 的 await 后二次对账', () => {
     expect(api.reattachRun).not.toHaveBeenCalled()
   }, 15000)
 
-  it('负例②：取数期间同会话起新轮 → 旧快照写回被丢弃，在跑轮的 runId 与连接不被顶替', async () => {
+  it('负例②：恢复在途禁发新轮（chat 0），恢复完成后人工发送才放行', async () => {
     const store = await freshStore()
     store.sessionId = 'sess-b'
     api.history.mockResolvedValue({ sessionId: 'sess-b', count: 0, messages: [] })
+    api.uiSnapshot.mockResolvedValue(uiView('sess-b', [{
+      toolCallId: 't-old',
+      name: 'danger_tool',
+      kind: 'CONFIRM',
+      args: '{"x":1}',
+      req: true
+    }]))
+    // park 收流：恢复完成后连接关闭、loading 复位，写门禁只由 restoringRecovery 决定。
+    api.reattachRun.mockImplementation((_runId: string, handlers: {
+      onClose?: (info: { terminal: boolean; suspended: boolean }) => void
+    }) => {
+      handlers.onClose?.({ terminal: false, suspended: true })
+      return Promise.resolve()
+    })
     const gate = deferred<AiRunCurrent>()
     api.runsCurrent.mockReturnValue(gate.promise)
 
     const load = store.loadHistory()
     await vi.waitFor(() => expect(api.runsCurrent).toHaveBeenCalledWith('sess-b'))
 
-    // 同会话起新轮：send() 同步换掉 currentAbort 句柄（新轮连接由 mock 保持在跑）
-    const round = store.send('新轮消息')
-    await vi.waitFor(() => expect(api.chat).toHaveBeenCalled())
-    store.activeRunId = 'run-live'
+    // 恢复对账在途：writing gate 关闭，send 静默 not-sent，不产生新轮/新宿主。
+    expect(store.restoringRecovery).toBe(true)
+    expect(store.businessWriteBlocked).toBe(true)
+    const blocked = await store.send('新轮消息')
+    expect(blocked.outcome).toBe('not-sent')
+    expect(api.chat).not.toHaveBeenCalled()
+    expect(store.messages).toHaveLength(0)
+    expect(store.activeRunId).toBeNull()
 
     gate.resolve(suspendedSnapshot())
     await load
     await Promise.resolve()
 
-    expect(store.messages).toHaveLength(2) // 新轮自己的 user + assistant 两条
-    const assistant = store.messages[1]
-    expect(assistant?.pendingCall).toBeNull()
-    expect(assistant?.toolRuns).toHaveLength(0)
-    expect(assistant?.parts.every((part) => part.kind === 'text')).toBe(true)
-    expect(store.suspended).toBe(false)
-    expect(store.activeRunId).toBe('run-live') // 旧快照 runId 未覆盖在跑轮
-    // 等价观测面：旧快照的续收连接未起（否则 resumeSnapshotStream 会 abort 掉在跑轮自己的连接）
-    expect(api.reattachRun).not.toHaveBeenCalled()
+    // 恢复完成：门禁解除，旧快照按自身 runId 落现场；未自动补发刚才被拦的消息。
+    expect(store.restoringRecovery).toBe(false)
+    expect(store.businessWriteBlocked).toBe(false)
+    expect(store.activeRunId).toBe('run-old')
+    expect(store.messages).toHaveLength(1)
+    expect(store.messages[0]?.pendingCall).toMatchObject({ toolCallId: 't-old', status: 'pending' })
+    expect(api.chat).not.toHaveBeenCalled()
 
-    void round // 新轮连接保持未决（本用例不需要它收尾）
+    // 门禁不是永久锁死：测试显式人工发送一次，才走 /chat。
+    expect(store.loading).toBe(false)
+    expect(store.canSend).toBe(true)
+    api.chat.mockResolvedValue(undefined)
+    const manual = await store.send('人工新轮')
+    expect(manual.outcome).not.toBe('not-sent')
+    expect(api.chat).toHaveBeenCalledTimes(1)
+    expect(store.messages.some((message) => message.role === 'user' && message.content === '人工新轮')).toBe(true)
   }, 15000)
 
   it('正例：无干扰时挂起卡正常重建（快照口径不变）', async () => {
@@ -162,6 +237,13 @@ describe('restoreSuspendedSnapshot 的 await 后二次对账', () => {
     store.sessionId = 'sess-c'
     api.history.mockResolvedValue({ sessionId: 'sess-c', count: 0, messages: [] })
     api.runsCurrent.mockResolvedValue(suspendedSnapshot())
+    api.uiSnapshot.mockResolvedValue(uiView('sess-c', [{
+      toolCallId: 't-old',
+      name: 'danger_tool',
+      kind: 'CONFIRM',
+      args: '{"x":1}',
+      req: true
+    }]))
 
     await store.loadHistory()
 
@@ -192,10 +274,10 @@ describe('restoreSuspendedSnapshot 的 await 后二次对账', () => {
     })
     // 快照条目无 preflight ⇒ 重建段不产生该键（旧载荷形态一字不变）
     expect(host?.parts[1]).not.toHaveProperty('preflight')
-    // 增量续收：本端无已应用序号、宿主无持久工具物化边界 ⇒ 从 0 全量重放（帧/toolCallId 去重）
+    // 增量续收：权威快照锚点覆盖到 coveredSeq ⇒ 以该锚点续收（不再从 0 全量重放）。
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
     expect(api.reattachRun.mock.calls[0]?.[0]).toBe('run-old')
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '0' })
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '7' })
   }, 15000)
 
   it('正例②：runs/current 条目带 preflight → 重建段保留预检摘要（MAJOR-1 回归锁）', async () => {
@@ -226,6 +308,14 @@ describe('restoreSuspendedSnapshot 的 await 后二次对账', () => {
         }
       ]
     }))
+    api.uiSnapshot.mockResolvedValue(uiView('sess-pf', [{
+      toolCallId: 't-pf',
+      name: 'start_publish',
+      kind: 'CONFIRM',
+      args: '{"taskId":5}',
+      req: true,
+      preflight
+    }]))
 
     await store.loadHistory()
 

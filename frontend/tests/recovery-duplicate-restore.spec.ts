@@ -132,24 +132,38 @@ beforeEach(() => {
 })
 
 describe('C-163 · park 收流后的重复快照恢复', () => {
-  it('同一快照版本只恢复一次；快照版本/coveredSeq 变化仍允许新连接', async () => {
+  it('同版本 park 关闭后允许同锚点重连，但不重复物化/reissue；版本变化仍允许新连接', async () => {
     const store = useAiStore()
     store.sessionId = 'sess-c163'
     const businessAttempts = vi.spyOn(store, 'canRunFrontendToolAttempt').mockResolvedValue(true)
 
     await store.restoreSuspendedSnapshot(() => true)
+    const reissueAfterFirst = api.reissueFrontendToolRequests.mock.calls.length
+    const partsAfterFirst = store.messages[0]?.parts.length
+
     await store.restoreSuspendedSnapshot(() => true)
 
     const evidence = {
       lastSeq: api.reattachRun.mock.calls.map((call) => call[2]?.lastSeq),
       resumeSnapshotStreamCount: api.reattachRun.mock.calls.length,
-      businessAttemptCount: businessAttempts.mock.calls.length
+      businessAttemptCount: businessAttempts.mock.calls.length,
+      reissueCalls: api.reissueFrontendToolRequests.mock.calls.length,
+      messageCount: store.messages.length,
+      partCount: store.messages[0]?.parts.length,
+      runSeq: store.runSeq[RUN_ID]
     }
     expect(evidence).toEqual({
-      lastSeq: ['7'],
-      resumeSnapshotStreamCount: 1,
-      businessAttemptCount: 0
+      // 同版本、同锚点、无活连接：允许被动重连两次，但不重新物化、不重复 reissue。
+      lastSeq: ['7', '7'],
+      resumeSnapshotStreamCount: 2,
+      businessAttemptCount: 0,
+      reissueCalls: reissueAfterFirst,
+      messageCount: 1,
+      partCount: partsAfterFirst,
+      runSeq: '7'
     })
+    expect(reissueAfterFirst).toBe(1)
+    expect(store.messages[0]?.parts.map((part) => part.kind)).toEqual(['text', 'tool'])
 
     api.uiSnapshot.mockImplementation(() => Promise.resolve(view([], {
       snapshotVersion: '2',
@@ -157,7 +171,19 @@ describe('C-163 · park 收流后的重复快照恢复', () => {
       status: 'RUNNING'
     })))
     await store.restoreSuspendedSnapshot(() => true)
-    expect(api.reattachRun.mock.calls.map((call) => call[2]?.lastSeq)).toEqual(['7', '30'])
+    expect(api.reattachRun.mock.calls.map((call) => call[2]?.lastSeq)).toEqual(['7', '7', '30'])
+  })
+
+  it('同版本且仍有活连接：第二次恢复幂等返回，不再建连接', async () => {
+    const store = useAiStore()
+    store.sessionId = 'sess-c163'
+    api.reattachRun.mockImplementation(() => new Promise(() => {}))
+
+    await store.restoreSuspendedSnapshot(() => true)
+    await store.restoreSuspendedSnapshot(() => true)
+
+    expect(api.reattachRun).toHaveBeenCalledTimes(1)
+    expect(api.reattachRun.mock.calls.map((call) => call[2]?.lastSeq)).toEqual(['7'])
   })
 
   it('同快照二次恢复不清第二张等待卡、队列与草稿', async () => {
