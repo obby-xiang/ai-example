@@ -106,8 +106,8 @@ describe('Task 4 返修 C1：真实复制页签路径保留身份', () => {
 
     // 复制品换了会话，但身份没有丢。
     expect(store.sessionId).toBe(NEW_SESSION)
-    expect(store.identity).toEqual(IDENTITY)
-    expect(sessionStorage.getItem('ai-identity')).toContain('"tenantId":7')
+    expect(store.identity).toEqual({ tenantId: '7', userId: '71' })
+    expect(sessionStorage.getItem('ai-identity')).toContain('"tenantId":"7"')
     // 身份头仍可生成（C1 的后果就是这里会变成空对象）。
     expect(identityHeaders()).toEqual({ 'X-Tenant-Id': '7', 'X-User-Id': '71' })
     // 旧镜像不继承（复制页签清空继承现场），新会话镜像/草稿/锁都带指纹。

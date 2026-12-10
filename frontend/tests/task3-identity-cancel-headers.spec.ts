@@ -66,7 +66,7 @@ describe('Task 3 返修 · 切换身份的 cancel 身份头', () => {
 
     await store.switchIdentity(NEW.tenantId, NEW.userId)
 
-    expect(store.identity).toEqual(NEW)
+    expect(store.identity).toEqual({ tenantId: '8', userId: '81' })
     expect(store.sessionId).toBe('8101')
     expect(store.messages).toEqual([])
 
