@@ -114,12 +114,14 @@ class StreamWatchdogGateWaitBudgetTest {
 
 	@Test
 	void totalBudgetStillFiresWithoutGateWait() throws Exception {
-		this.watchdog = watchdogWith(Duration.ofSeconds(1));
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			this.watchdog = watchdogWith(Duration.ofSeconds(1));
 
-		Thread.sleep(2200L);
+			Thread.sleep(2200L);
 
-		assertThat(this.violation.get()).as("没有挂起等待时的预算语义不变").isNotNull();
-		assertThat(this.violation.get().getCode()).isEqualTo(StreamViolationException.TOTAL_BUDGET);
+			assertThat(this.violation.get()).as("没有挂起等待时的预算语义不变").isNotNull();
+			assertThat(this.violation.get().getCode()).isEqualTo(StreamViolationException.TOTAL_BUDGET);
+		}
 	}
 
 	private StreamWatchdog watchdogWith(Duration totalBudget) {
