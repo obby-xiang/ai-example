@@ -11,6 +11,7 @@ import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
 import com.example.configmgr.ai.tool.ToolOutcome;
@@ -139,71 +140,75 @@ class SpToolCallingManagerRecoveryTest {
 
 	@Test
 	void missingSnapshotIsRecoveredFromEnvelopeAndDangerToolWaitsForApproval() throws Exception {
-		RunSnapshot seeded = seedSnapshot();
-		ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromSnapshot(seeded, 41L);
-		assertThat(envelope).isNotNull();
-		assertThat(envelope.round()).isEqualTo(2);
-		assertThat(envelope.toolSteps()).isEqualTo(3);
-		assertThat(envelope.budgetSkippedBatches()).isEqualTo(2);
-		assertThat(envelope.seqFloor()).isEqualTo(41L);
-		assertThat(envelope.createdAtMs()).isEqualTo(CREATED_AT_MS);
-		assertThat(envelope.createdBy()).isEqualTo(this.store.instanceId());
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			RunSnapshot seeded = seedSnapshot();
+			ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromSnapshot(seeded, 41L);
+			assertThat(envelope).isNotNull();
+			assertThat(envelope.round()).isEqualTo(2);
+			assertThat(envelope.toolSteps()).isEqualTo(3);
+			assertThat(envelope.budgetSkippedBatches()).isEqualTo(2);
+			assertThat(envelope.seqFloor()).isEqualTo(41L);
+			assertThat(envelope.createdAtMs()).isEqualTo(CREATED_AT_MS);
+			assertThat(envelope.createdBy()).isEqualTo(this.store.instanceId());
 
-		this.store.deleteRun(RUN_ID);
-		assertThat(this.store.get(RUN_ID)).as("前置：快照确实缺失").isNull();
+			this.store.deleteRun(RUN_ID);
+			assertThat(this.store.get(RUN_ID)).as("前置：快照确实缺失").isNull();
 
-		// 不在这里发 start：恢复前出的帧会让 RunStoreFrameStore 的号锚先初始化成 1，
-		// 抬号后已缓存的计数器不会回读 max(归档, ai:seq) —— 本用例要断言的是"恢复后所有新帧 > 41"。
-		FrameWire wire = attach();
-		AtomicInteger invocationsAtApproval = new AtomicInteger(-1);
-		Future<ConfirmGate.Submission> decision = this.decisionThread.submit(() -> {
-			wire.awaitType("confirm_request", 5000L);
-			invocationsAtApproval.set(this.startImport.invocations.get());
-			return this.gate.submitDecision(RUN_ID, CALL_ID, true, "用户在确认卡片上放行");
-		});
+			// 不在这里发 start：恢复前出的帧会让 RunStoreFrameStore 的号锚先初始化成 1，
+			// 抬号后已缓存的计数器不会回读 max(归档, ai:seq) —— 本用例要断言的是"恢复后所有新帧 > 41"。
+			FrameWire wire = attach();
+			AtomicInteger invocationsAtApproval = new AtomicInteger(-1);
+			Future<ConfirmGate.Submission> decision = this.decisionThread.submit(() -> {
+				wire.awaitType("confirm_request", 5000L);
+				invocationsAtApproval.set(this.startImport.invocations.get());
+				try (RequestContextUtils.SafeCloseable workerIdentity = RequestContextUtils.useContext(1L, 101L)) {
+					return this.gate.submitDecision(RUN_ID, CALL_ID, true, "用户在确认卡片上放行");
+				}
+			});
 
-		ToolExecutionResult result = this.manager.executeToolCalls(promptWithEnvelope(envelope),
-				response(toolCall(CALL_ID, "start_import", "{\"taskId\":7}")));
-		assertThat(decision.get(10, TimeUnit.SECONDS).outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+			ToolExecutionResult result = this.manager.executeToolCalls(promptWithEnvelope(envelope),
+					response(toolCall(CALL_ID, "start_import", "{\"taskId\":7}")));
+			assertThat(decision.get(10, TimeUnit.SECONDS).outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
 
-		// 卡先出、批准前零执行；批准后续跑恰好执行一次
-		assertThat(invocationsAtApproval.get()).as("批准前不得执行").isZero();
-		assertThat(this.startImport.invocations.get()).isEqualTo(1);
-		List<Map<String, Object>> frames = clientView(wire);
-		assertThat(FrameContract.types(frames)).containsSubsequence("suspended", "confirm_request", "confirm_decision",
-				"tool_result");
-		assertThat(FrameContract.oneOfType(frames, "suspended")).isNotNull();
+			// 卡先出、批准前零执行；批准后续跑恰好执行一次
+			assertThat(invocationsAtApproval.get()).as("批准前不得执行").isZero();
+			assertThat(this.startImport.invocations.get()).isEqualTo(1);
+			List<Map<String, Object>> frames = clientView(wire);
+			assertThat(FrameContract.types(frames)).containsSubsequence("suspended", "confirm_request", "confirm_decision",
+					"tool_result");
+			assertThat(FrameContract.oneOfType(frames, "suspended")).isNotNull();
 
-		// 序号下界：恢复后发出的每一帧都必须 > seqFloor（否则前端带 lastSeq 重挂会丢卡）
-		assertThat(this.store.lastIssuedSeq(RUN_ID)).isGreaterThanOrEqualTo(41L);
-		assertThat(frames).isNotEmpty().allSatisfy(frame -> {
-			assertThat(frame.get("seq")).as("恢复后的帧必须带 seq").isInstanceOf(Number.class);
-			assertThat(((Number) frame.get("seq")).longValue()).isGreaterThan(41L);
-		});
+			// 序号下界：恢复后发出的每一帧都必须 > seqFloor（否则前端带 lastSeq 重挂会丢卡）
+			assertThat(this.store.lastIssuedSeq(RUN_ID)).isGreaterThanOrEqualTo(41L);
+			assertThat(frames).isNotEmpty().allSatisfy(frame -> {
+				assertThat(frame.get("seq")).as("恢复后的帧必须带 seq").isInstanceOf(Number.class);
+				assertThat(((Number) frame.get("seq")).longValue()).isGreaterThan(41L);
+			});
 
-		// 快照已恢复，且轮次/步数/预算/创建时刻原值带回（步数 = 3 + 本次 1；round = 2 + 落定 1）
-		RunSnapshot restored = this.store.get(RUN_ID);
-		assertThat(restored).isNotNull();
-		assertThat(restored.getCreatedBy()).isEqualTo(this.store.instanceId());
-		assertThat(restored.getCreatedAtMs()).as("创建时刻是本轮事实，恢复不得改成当前钟").isEqualTo(CREATED_AT_MS);
-		assertThat(restored.getToolSteps()).isEqualTo(4);
-		assertThat(restored.getRound()).isEqualTo(3);
-		assertThat(restored.getBudgetSkippedBatches()).isEqualTo(2);
-		assertThat(restored.getStatus()).isEqualTo(RunSnapshot.RUNNING);
+			// 快照已恢复，且轮次/步数/预算/创建时刻原值带回（步数 = 3 + 本次 1；round = 2 + 落定 1）
+			RunSnapshot restored = this.store.get(RUN_ID);
+			assertThat(restored).isNotNull();
+			assertThat(restored.getCreatedBy()).isEqualTo(this.store.instanceId());
+			assertThat(restored.getCreatedAtMs()).as("创建时刻是本轮事实，恢复不得改成当前钟").isEqualTo(CREATED_AT_MS);
+			assertThat(restored.getToolSteps()).isEqualTo(4);
+			assertThat(restored.getRound()).isEqualTo(3);
+			assertThat(restored.getBudgetSkippedBatches()).isEqualTo(2);
+			assertThat(restored.getStatus()).isEqualTo(RunSnapshot.RUNNING);
 
-		PendingToolCall pending = this.store.pending(RUN_ID, CALL_ID);
-		// 确认门条目的既有口径：执行后状态停留 APPROVED（executeOnce 只对 BACKEND 写 EXECUTED），
-		// 证据在 executed/outcome/台账三处。
-		assertThat(pending.getStatus()).isEqualTo(PendingToolCall.APPROVED);
-		assertThat(pending.isExecuted()).isTrue();
-		assertThat(pending.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
-		assertThat(pending.getExecutedBy()).isEqualTo(this.store.instanceId());
-		assertThat(this.store.ledger(RUN_ID)).anySatisfy(record -> {
-			assertThat(record).containsEntry("toolCallId", CALL_ID);
-			assertThat(record).containsEntry("outcome", ToolOutcome.OK.wire());
-			assertThat(record).containsEntry("preflightHash", REPORT_HASH);
-		});
-		assertThat(result.conversationHistory()).isNotEmpty();
+			PendingToolCall pending = this.store.pending(RUN_ID, CALL_ID);
+			// 确认门条目的既有口径：执行后状态停留 APPROVED（executeOnce 只对 BACKEND 写 EXECUTED），
+			// 证据在 executed/outcome/台账三处。
+			assertThat(pending.getStatus()).isEqualTo(PendingToolCall.APPROVED);
+			assertThat(pending.isExecuted()).isTrue();
+			assertThat(pending.effectiveOutcome()).isEqualTo(ToolOutcome.OK);
+			assertThat(pending.getExecutedBy()).isEqualTo(this.store.instanceId());
+			assertThat(this.store.ledger(RUN_ID)).anySatisfy(record -> {
+				assertThat(record).containsEntry("toolCallId", CALL_ID);
+				assertThat(record).containsEntry("outcome", ToolOutcome.OK.wire());
+				assertThat(record).containsEntry("preflightHash", REPORT_HASH);
+			});
+			assertThat(result.conversationHistory()).isNotEmpty();
+		}
 	}
 
 	// ── ② 没有可信信封：危险工具拒绝，READ+BACKEND 放行 ───────────────────────
@@ -242,39 +247,41 @@ class SpToolCallingManagerRecoveryTest {
 
 	@Test
 	void staleApprovedReportIsNotExecutedAndKindNullCannotBeApprovedOrExecuted() {
-		seedSnapshot();
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			seedSnapshot();
 
-		PendingToolCall stale = pending(STALE_CALL_ID, PendingToolCall.KIND_CONFIRM, PendingToolCall.APPROVED);
-		Map<String, Object> cardReport = new LinkedHashMap<>();
-		cardReport.put("reportHash", "old-report-hash");
-		stale.setPreflight(cardReport);
-		this.store.putPending(RUN_ID, stale);
+			PendingToolCall stale = pending(STALE_CALL_ID, PendingToolCall.KIND_CONFIRM, PendingToolCall.APPROVED);
+			Map<String, Object> cardReport = new LinkedHashMap<>();
+			cardReport.put("reportHash", "old-report-hash");
+			stale.setPreflight(cardReport);
+			this.store.putPending(RUN_ID, stale);
 
-		String staleText = this.manager.resolvePending(RUN_ID, promptWithTools(List.of("runId")), stale);
+			String staleText = this.manager.resolvePending(RUN_ID, promptWithTools(List.of("runId")), stale);
 
-		assertThat(this.startImport.invocations.get()).as("报告指纹不一致绝不执行").isZero();
-		assertThat(staleText).contains(ErrorCodes.PRECHECK_STALE).contains("未执行");
-		PendingToolCall afterStale = this.store.pending(RUN_ID, STALE_CALL_ID);
-		assertThat(afterStale.getStatus()).isEqualTo(PendingToolCall.BLOCKED);
-		assertThat(afterStale.getCode()).isEqualTo(ErrorCodes.PRECHECK_STALE);
-		assertThat(afterStale.isExecuted()).isFalse();
+			assertThat(this.startImport.invocations.get()).as("报告指纹不一致绝不执行").isZero();
+			assertThat(staleText).contains(ErrorCodes.PRECHECK_STALE).contains("未执行");
+			PendingToolCall afterStale = this.store.pending(RUN_ID, STALE_CALL_ID);
+			assertThat(afterStale.getStatus()).isEqualTo(PendingToolCall.BLOCKED);
+			assertThat(afterStale.getCode()).isEqualTo(ErrorCodes.PRECHECK_STALE);
+			assertThat(afterStale.isExecuted()).isFalse();
 
-		// kind=null：批准入口直接拒（条目保持 PENDING）
-		PendingToolCall unknown = pending(UNKNOWN_CALL_ID, null, PendingToolCall.PENDING);
-		this.store.putPending(RUN_ID, unknown);
-		ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, UNKNOWN_CALL_ID, true, null);
-		assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.TOOL_KIND_MISMATCH);
-		assertThat(this.store.pending(RUN_ID, UNKNOWN_CALL_ID).getStatus()).isEqualTo(PendingToolCall.PENDING);
+			// kind=null：批准入口直接拒（条目保持 PENDING）
+			PendingToolCall unknown = pending(UNKNOWN_CALL_ID, null, PendingToolCall.PENDING);
+			this.store.putPending(RUN_ID, unknown);
+			ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, UNKNOWN_CALL_ID, true, null);
+			assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.TOOL_KIND_MISMATCH);
+			assertThat(this.store.pending(RUN_ID, UNKNOWN_CALL_ID).getStatus()).isEqualTo(PendingToolCall.PENDING);
 
-		// kind=null + 历史 APPROVED：续跑也不执行
-		PendingToolCall unknownApproved = pending(UNKNOWN_APPROVED_CALL_ID, null, PendingToolCall.APPROVED);
-		this.store.putPending(RUN_ID, unknownApproved);
-		String unknownText = this.manager.resolvePending(RUN_ID, promptWithTools(List.of("runId")),
-				unknownApproved);
-		assertThat(unknownText).contains(ToolOutcome.CODE_TOOL_KIND_MISMATCH).contains("kind=null");
-		assertThat(this.store.pending(RUN_ID, UNKNOWN_APPROVED_CALL_ID).getStatus())
-			.isEqualTo(PendingToolCall.BLOCKED);
-		assertThat(this.startImport.invocations.get()).as("kind 缺失绝不执行").isZero();
+			// kind=null + 历史 APPROVED：续跑也不执行
+			PendingToolCall unknownApproved = pending(UNKNOWN_APPROVED_CALL_ID, null, PendingToolCall.APPROVED);
+			this.store.putPending(RUN_ID, unknownApproved);
+			String unknownText = this.manager.resolvePending(RUN_ID, promptWithTools(List.of("runId")),
+					unknownApproved);
+			assertThat(unknownText).contains(ToolOutcome.CODE_TOOL_KIND_MISMATCH).contains("kind=null");
+			assertThat(this.store.pending(RUN_ID, UNKNOWN_APPROVED_CALL_ID).getStatus())
+				.isEqualTo(PendingToolCall.BLOCKED);
+			assertThat(this.startImport.invocations.get()).as("kind 缺失绝不执行").isZero();
+		}
 	}
 
 	@Test
@@ -343,6 +350,9 @@ class SpToolCallingManagerRecoveryTest {
 
 	private RunSnapshot seedSnapshot() {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		// 恢复/续跑按快照记录身份打开作用域；快照缺身份 ⇒ 下游 fail-closed。
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setCreatedBy(this.store.instanceId());
 		snapshot.setCreatedAtMs(CREATED_AT_MS);
 		snapshot.setContext(AiContext.of("import", "IMPORT", "IMPORT", 7L, null).toMap());

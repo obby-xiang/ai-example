@@ -8,7 +8,9 @@ import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -54,14 +56,22 @@ class ConfirmGateToolKindTest {
 	private final ConfirmGate gate = new ConfirmGate(this.store, this.registry, new AiProperties(), this.cancellations,
 			new ToolActivityBeacon(), List.of());
 
+	private RequestContextUtils.SafeCloseable identity;
+
 	@BeforeEach
 	void setUp() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
 		when(this.cancellations.cancelState(RUN)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any())).thenAnswer(invocation -> (AutoCloseable) () -> {
 		});
 		RunSnapshot snapshot = this.store.seedRun(RUN, SESSION);
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		this.store.save(snapshot);
+	}
+
+	@AfterEach
+	void tearDown() {
+		this.identity.close();
 	}
 
 	// ── 错入口：确认门 ← FRONTEND ──────────────────────────────────────────

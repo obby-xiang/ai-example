@@ -8,6 +8,9 @@ import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.LocalRunKey;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
@@ -72,6 +75,18 @@ class ConfirmGateArmTest {
     private final ConfirmGate gate = new ConfirmGate(this.store, this.registry, new AiProperties(),
             this.cancellations, this.beacon, List.of());
 
+    private RequestContextUtils.SafeCloseable identity;
+
+    @BeforeEach
+    void setUp() {
+        this.identity = RequestContextUtils.useContext(1L, 101L);
+    }
+
+    @AfterEach
+    void tearDown() {
+        this.identity.close();
+    }
+
     @Test
     void armRegistersGateBeforeAnyAwait() {
         this.gate.arm(RUN_ID, List.of(TOOL_CALL_ID));
@@ -122,7 +137,11 @@ class ConfirmGateArmTest {
         Object armed = latchOf(TOOL_CALL_ID);
 
         AtomicReference<PendingToolCall> awaited = new AtomicReference<>();
-        Thread waiter = new Thread(() -> awaited.set(this.gate.awaitDecision(RUN_ID, pending())), "f8-arm-await");
+        Thread waiter = new Thread(() -> {
+            try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+                awaited.set(this.gate.awaitDecision(RUN_ID, pending()));
+            }
+        }, "f8-arm-await");
         waiter.setDaemon(true);
         waiter.start();
         try {

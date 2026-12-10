@@ -7,6 +7,7 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -89,30 +90,32 @@ class ConfirmGateFrontendTimeoutTextTest {
     @ValueSource(ints = { 2, 3 })
     @DisplayName("前端工具回执超时：文案里的秒数随注入的配置值走，不再说「未获得数据」")
     void frontendToolTimeoutTextFollowsConfiguredSeconds(int injectedSeconds) {
-        ConfirmGate gate = gateWithFrontendTimeoutSeconds(injectedSeconds);
-        PendingToolCall entry = pending(PendingToolCall.KIND_FRONTEND, "download_export_files");
-        stubCommon(entry);
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            ConfirmGate gate = gateWithFrontendTimeoutSeconds(injectedSeconds);
+            PendingToolCall entry = pending(PendingToolCall.KIND_FRONTEND, "download_export_files");
+            stubCommon(entry);
 
-        PendingToolCall resolved = gate.awaitFrontendResult(RUN_ID, entry);
+            PendingToolCall resolved = gate.awaitFrontendResult(RUN_ID, entry);
 
-        assertThat(resolved.getStatus()).isEqualTo(PendingToolCall.TIMEOUT);
-        assertThat(resolved.getReason()).isEqualTo("FRONTEND_TIMEOUT");
-        assertThat(resolved.isExecuted()).as("超时不认领执行").isFalse();
-        assertThat(secondsInText(resolved.getResultText()))
-                .as("文案秒数必须等于注入的 app.ai.hitl.frontend-tool-timeout（硬编码常量过不了两个用例）")
-                .isEqualTo(injectedSeconds);
-        assertThat(resolved.getResultText())
-                .contains("结局未知")
-                .contains("不表示未发生");
-        assertThat(resolved.getResultText())
-                .as("旧措辞必须消失：它会被模型读成「什么都没发生」")
-                .doesNotContain("未获得数据")
-                .doesNotContain("回传执行结果");
-        assertThat(resolved.getResultText())
-                .as("确认门专属措辞不得串进前端工具分支：本分支的结局是「未知」，说「工具未执行」自相矛盾")
-                .doesNotContain("工具未执行");
-        verify(this.emitter).frontendToolRequest(entry, injectedSeconds);
-        verify(this.emitter).frontendToolResult(resolved, resolved.getResultText());
+            assertThat(resolved.getStatus()).isEqualTo(PendingToolCall.TIMEOUT);
+            assertThat(resolved.getReason()).isEqualTo("FRONTEND_TIMEOUT");
+            assertThat(resolved.isExecuted()).as("超时不认领执行").isFalse();
+            assertThat(secondsInText(resolved.getResultText()))
+                    .as("文案秒数必须等于注入的 app.ai.hitl.frontend-tool-timeout（硬编码常量过不了两个用例）")
+                    .isEqualTo(injectedSeconds);
+            assertThat(resolved.getResultText())
+                    .contains("结局未知")
+                    .contains("不表示未发生");
+            assertThat(resolved.getResultText())
+                    .as("旧措辞必须消失：它会被模型读成「什么都没发生」")
+                    .doesNotContain("未获得数据")
+                    .doesNotContain("回传执行结果");
+            assertThat(resolved.getResultText())
+                    .as("确认门专属措辞不得串进前端工具分支：本分支的结局是「未知」，说「工具未执行」自相矛盾")
+                    .doesNotContain("工具未执行");
+            verify(this.emitter).frontendToolRequest(entry, injectedSeconds);
+            verify(this.emitter).frontendToolResult(resolved, resolved.getResultText());
+        }
     }
 
     /**

@@ -7,8 +7,10 @@ import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
+import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
 import com.example.configmgr.ai.tool.ToolRegistry;
@@ -16,6 +18,7 @@ import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -60,9 +63,9 @@ class SuspendDisconnectGateTest {
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	/** 真实注册表 + 真实写出器（{@code properties == null} ⇒ 同步直执，帧序确定）。 */
-	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
+	private RunRegistry registry;
 
-	private final SseChatEmitter out = this.registry.of(RUN_ID);
+	private SseChatEmitter out;
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
@@ -70,15 +73,22 @@ class SuspendDisconnectGateTest {
 
 	private final ToolRegistry toolRegistry = mock(ToolRegistry.class);
 
-	private final ConfirmGate gate = new ConfirmGate(this.store, this.registry, new AiProperties(), this.cancellations,
-			this.beacon, List.of());
+	private ConfirmGate gate;
 
-	private final SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, this.gate,
-			this.toolRegistry, mock(MessageJsonCodec.class), this.beacon, this.cancellations,
-			new ToolResultLimiter(new AiProperties()), List.of());
+	private SpToolCallingManager manager;
+
+	private RequestContextUtils.SafeCloseable identity;
 
 	@BeforeEach
 	void stubCommon() throws Exception {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
+		this.registry = TestRunRegistryFactory.create(this.store, null);
+		this.out = this.registry.of(RUN_ID);
+		this.gate = new ConfirmGate(this.store, this.registry, new AiProperties(), this.cancellations,
+				this.beacon, List.of());
+		this.manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, this.gate,
+				this.toolRegistry, mock(MessageJsonCodec.class), this.beacon, this.cancellations,
+				new ToolResultLimiter(new AiProperties()), List.of());
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any())).thenAnswer(invocation -> (AutoCloseable) () -> {
 		});
@@ -87,7 +97,16 @@ class SuspendDisconnectGateTest {
 		when(this.toolRegistry.riskOf("start_export")).thenReturn(ToolMeta.RiskLevel.DANGER);
 		when(this.toolRegistry.channelOf("start_import")).thenReturn(ToolMeta.Channel.BACKEND);
 		when(this.toolRegistry.riskOf("start_import")).thenReturn(ToolMeta.RiskLevel.DANGER);
-		this.store.seedRun(RUN_ID, "sess-1");
+		RunSnapshot snapshot = this.store.seedRun(RUN_ID, "sess-1");
+		// 工具执行会按记录身份（快照 tenant/user）打开作用域；快照缺身份 ⇒ 下游 fail-closed。
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		this.store.save(snapshot);
+	}
+
+	@AfterEach
+	void tearDown() {
+		this.identity.close();
 	}
 
 	// ── ① 断连点：请求帧投递之后、进入阻塞等待之前 ───────────────────────────
@@ -96,8 +115,11 @@ class SuspendDisconnectGateTest {
 	void confirmRequestIsDeliveredBeforeTheSubscriptionIsCompleted() throws Exception {
 		FrameWire card = FrameWire.attachTo(this.out);
 
-		Thread runner = new Thread(() -> this.manager.executeToolCalls(prompt(), oneCall()),
-				"suspend-run");
+		Thread runner = new Thread(() -> {
+			try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+				this.manager.executeToolCalls(prompt(), oneCall());
+			}
+		}, "suspend-run");
 		runner.start();
 		try {
 			Map<String, Object> request = card.awaitType("confirm_request", 5000);
@@ -136,7 +158,11 @@ class SuspendDisconnectGateTest {
 	void everyCardRequestFrameSurvivesTheSuspendDisconnect() throws Exception {
 		FrameWire first = FrameWire.attachTo(this.out);
 
-		Thread runner = new Thread(() -> this.manager.executeToolCalls(prompt(), twoCalls()), "suspend-run-2");
+		Thread runner = new Thread(() -> {
+			try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+				this.manager.executeToolCalls(prompt(), twoCalls());
+			}
+		}, "suspend-run-2");
 		runner.start();
 		try {
 			Map<String, Object> card1 = first.awaitType("confirm_request", 5000);

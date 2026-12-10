@@ -14,9 +14,11 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -117,6 +119,8 @@ class OrphanResumePendingUnresolvedExperimentTest {
 
 	private final ConfirmGate gate;
 
+	private RequestContextUtils.SafeCloseable identity;
+
 	OrphanResumePendingUnresolvedExperimentTest() {
 		this.store.useLeaseFacility(this.leases);
 		this.recordingResume = new ResumeService(this.store, this.registry, this.codec, this.chatService,
@@ -137,6 +141,7 @@ class OrphanResumePendingUnresolvedExperimentTest {
 
 	@BeforeEach
 	void stubCommon() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
 		when(this.provider.getIfAvailable()).thenReturn(this.recordingResume);
 		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
@@ -149,6 +154,11 @@ class OrphanResumePendingUnresolvedExperimentTest {
 			invocation.getArgument(0, Runnable.class).run();
 			return null;
 		}).when(this.suspendExecutor).execute(any(Runnable.class));
+	}
+
+	@AfterEach
+	void tearDown() {
+		this.identity.close();
 	}
 
 	// ── 场景 1：3 张待决卡，批准第 1 张 ──────────────────────────────────────

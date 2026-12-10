@@ -39,16 +39,18 @@ class SettlementObservationPurgeContractTest {
 	/** 销毁后：Redis 键（不是等 TTL）+ 进程内面都清；同 id 重新可抢（新的一轮语义）。 */
 	@Test
 	void purgeDeletesTheRedisKeyAndTheInProcessFace() {
-		FakeObservationRedis fake = new FakeObservationRedis();
-		SettlementObservationStore store = new SettlementObservationStore(fake.template, this.properties);
-		store.claim(RUN_ID, CALL_ID).claimed();
-		store.claim(OTHER_RUN, CALL_ID).claimed();
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			FakeObservationRedis fake = new FakeObservationRedis();
+			SettlementObservationStore store = new SettlementObservationStore(fake.template, this.properties);
+			store.claim(RUN_ID, CALL_ID).claimed();
+			store.claim(OTHER_RUN, CALL_ID).claimed();
 
-		assertThat(purgeAll(store, List.of(RUN_ID))).as("销毁成功不产生错误项").isEmpty();
+			assertThat(purgeAll(store, List.of(RUN_ID))).as("销毁成功不产生错误项").isEmpty();
 
-		assertThat(fake.hasKey(store.observedKey(RUN_ID))).as("Redis 键已删（不是等 TTL）").isFalse();
-		assertThat(fake.hasKey(store.observedKey(OTHER_RUN))).as("只删本 run，不误伤别的轮").isTrue();
-		assertThat(store.claim(RUN_ID, CALL_ID).claimed()).as("销毁后重新可抢").isTrue();
+			assertThat(fake.hasKey(store.observedKey(RUN_ID))).as("Redis 键已删（不是等 TTL）").isFalse();
+			assertThat(fake.hasKey(store.observedKey(OTHER_RUN))).as("只删本 run，不误伤别的轮").isTrue();
+			assertThat(store.claim(RUN_ID, CALL_ID).claimed()).as("销毁后重新可抢").isTrue();
+		}
 	}
 
 	/** STO-02：观测位 TTL 与其余会话内容键同取 clamp 后的 {@code getEffectiveSessionContentTtl()}。 */
@@ -77,33 +79,39 @@ class SettlementObservationPurgeContractTest {
 	/** 无 Redis（轻装配/单测）时，清的就是进程内那唯一一份面。 */
 	@Test
 	void purgeAlsoClearsTheInProcessFace() {
-		SettlementObservationStore memoryOnly = new SettlementObservationStore();
-		assertThat(memoryOnly.claim(RUN_ID, CALL_ID).claimed()).isTrue();
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			SettlementObservationStore memoryOnly = new SettlementObservationStore();
+			assertThat(memoryOnly.claim(RUN_ID, CALL_ID).claimed()).isTrue();
 
-		assertThat(purgeAll(memoryOnly, List.of(RUN_ID))).isEmpty();
+			assertThat(purgeAll(memoryOnly, List.of(RUN_ID))).isEmpty();
 
-		assertThat(memoryOnly.claim(RUN_ID, CALL_ID).claimed()).as("进程内面已清").isTrue();
+			assertThat(memoryOnly.claim(RUN_ID, CALL_ID).claimed()).as("进程内面已清").isTrue();
+		}
 	}
 
 	/** DEL 失败必须如实上报（调用方记 errors 走既有重试），不能静默成功。 */
 	@Test
 	void purgeReportsRedisFailureSoTheCallerCanRetry() {
-		FakeObservationRedis fake = new FakeObservationRedis();
-		SettlementObservationStore store = new SettlementObservationStore(fake.template, this.properties);
-		store.claim(RUN_ID, CALL_ID).claimed();
-		fake.failDelete = true;
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			FakeObservationRedis fake = new FakeObservationRedis();
+			SettlementObservationStore store = new SettlementObservationStore(fake.template, this.properties);
+			store.claim(RUN_ID, CALL_ID).claimed();
+			fake.failDelete = true;
 
-		assertThat(purgeAll(store, List.of(RUN_ID))).as("失败必须进错误集").hasSize(1)
-			.allSatisfy(error -> assertThat(error).contains(RUN_ID).contains("ai:observed"));
+			assertThat(purgeAll(store, List.of(RUN_ID))).as("失败必须进错误集").hasSize(1)
+				.allSatisfy(error -> assertThat(error).contains(RUN_ID).contains("ai:observed"));
+		}
 	}
 
 	/** 销毁不存在的轮次不算错（幂等；重复销毁/空会话都安全）。 */
 	@Test
 	void purgingAnUnknownRunIsIdempotent() {
-		FakeObservationRedis fake = new FakeObservationRedis();
-		SettlementObservationStore store = new SettlementObservationStore(fake.template, this.properties);
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			FakeObservationRedis fake = new FakeObservationRedis();
+			SettlementObservationStore store = new SettlementObservationStore(fake.template, this.properties);
 
-		assertThat(purgeAll(store, List.of(RUN_ID, RUN_ID))).isEmpty();
+			assertThat(purgeAll(store, List.of(RUN_ID, RUN_ID))).isEmpty();
+		}
 	}
 
 	/**
@@ -113,16 +121,18 @@ class SettlementObservationPurgeContractTest {
 	 */
 	@Test
 	void destroySideLiteralDeleteTargetsTheKeyClaimWrote() {
-		FakeObservationRedis fake = new FakeObservationRedis();
-		SettlementObservationStore store = new SettlementObservationStore(fake.template, this.properties);
-		store.claim(RUN_ID, CALL_ID).claimed();
-		store.claim(OTHER_RUN, CALL_ID).claimed();
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			FakeObservationRedis fake = new FakeObservationRedis();
+			SettlementObservationStore store = new SettlementObservationStore(fake.template, this.properties);
+			store.claim(RUN_ID, CALL_ID).claimed();
+			store.claim(OTHER_RUN, CALL_ID).claimed();
 
-		assertThat(Boolean.TRUE.equals(fake.template.delete("ai:observed:" + RUN_ID)))
-			.as("按销毁方字面量删到了 claim 写的那把键").isTrue();
-		assertThat(fake.hasKey("ai:observed:" + RUN_ID)).isFalse();
-		assertThat(fake.hasKey("ai:observed:" + OTHER_RUN)).as("只删本 run，不误伤别的轮").isTrue();
-		assertThat(store.claim(RUN_ID, CALL_ID).claimed()).as("删后重新可抢（键名一致 ⇒ 仲裁位真的没了）").isTrue();
+			assertThat(Boolean.TRUE.equals(fake.template.delete("ai:observed:" + RUN_ID)))
+				.as("按销毁方字面量删到了 claim 写的那把键").isTrue();
+			assertThat(fake.hasKey("ai:observed:" + RUN_ID)).isFalse();
+			assertThat(fake.hasKey("ai:observed:" + OTHER_RUN)).as("只删本 run，不误伤别的轮").isTrue();
+			assertThat(store.claim(RUN_ID, CALL_ID).claimed()).as("删后重新可抢（键名一致 ⇒ 仲裁位真的没了）").isTrue();
+		}
 	}
 
 	/**

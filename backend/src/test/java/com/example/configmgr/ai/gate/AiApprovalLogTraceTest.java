@@ -11,6 +11,7 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -113,7 +114,11 @@ class AiApprovalLogTraceTest {
 			return null;
 		}).when(this.emitter).confirmRequest(any(PendingToolCall.class));
 
-		Thread waiter = new Thread(() -> this.gate.awaitDecision(RUN_ID, pending()), "approval-suspend-probe");
+		Thread waiter = new Thread(() -> {
+			try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+				this.gate.awaitDecision(RUN_ID, pending());
+			}
+		}, "approval-suspend-probe");
 		waiter.setDaemon(true);
 		waiter.start();
 		try {
@@ -161,39 +166,43 @@ class AiApprovalLogTraceTest {
 	 */
 	@Test
 	void submittingADecisionAlsoReportsKindTimeoutAndSuspendWindow() {
-		Map<String, PendingToolCall> state = new ConcurrentHashMap<>();
-		PendingToolCall waiting = pending();
-		waiting.setReq(Boolean.TRUE);
-		waiting.setReqAtMs(System.currentTimeMillis() - 4321L);
-		state.put(TOOL_CALL_ID, waiting);
-		when(this.store.pendingRaw(RUN_ID, TOOL_CALL_ID)).thenAnswer(invocation -> copyOf(state.get(TOOL_CALL_ID)));
-		when(this.store.pending(RUN_ID, TOOL_CALL_ID)).thenAnswer(invocation -> copyOf(state.get(TOOL_CALL_ID)));
-		doAnswer(invocation -> {
-			PendingToolCall saved = invocation.getArgument(1);
-			state.put(saved.getToolCallId(), copyOf(saved));
-			return null;
-		}).when(this.store).putPending(eq(RUN_ID), any(PendingToolCall.class));
-		when(this.store.tryRecordDecision(RUN_ID, TOOL_CALL_ID, PendingToolCall.APPROVED))
-			.thenReturn(new RunStore.DecisionClaim(true, PendingToolCall.APPROVED));
-		// 挂起批次已登记 ⇒ 决策时刻 - 挂起开始 = suspendMs
-		this.gate.arm(RUN_ID, List.of(TOOL_CALL_ID));
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			Map<String, PendingToolCall> state = new ConcurrentHashMap<>();
+			PendingToolCall waiting = pending();
+			waiting.setReq(Boolean.TRUE);
+			waiting.setReqAtMs(System.currentTimeMillis() - 4321L);
+			state.put(TOOL_CALL_ID, waiting);
+			when(this.store.pendingRaw(RUN_ID, TOOL_CALL_ID)).thenAnswer(invocation -> copyOf(state.get(TOOL_CALL_ID)));
+			when(this.store.pending(RUN_ID, TOOL_CALL_ID)).thenAnswer(invocation -> copyOf(state.get(TOOL_CALL_ID)));
+			doAnswer(invocation -> {
+				PendingToolCall saved = invocation.getArgument(1);
+				state.put(saved.getToolCallId(), copyOf(saved));
+				return null;
+			}).when(this.store).putPending(eq(RUN_ID), any(PendingToolCall.class));
+			when(this.store.tryRecordDecision(RUN_ID, TOOL_CALL_ID, PendingToolCall.APPROVED))
+				.thenReturn(new RunStore.DecisionClaim(true, PendingToolCall.APPROVED));
+			// 挂起批次已登记 ⇒ 决策时刻 - 挂起开始 = suspendMs
+			this.gate.arm(RUN_ID, List.of(TOOL_CALL_ID));
 
-		this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "批准执行");
+			this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "批准执行");
 
-		String line = line("approval_decided");
-		assertThat(line).contains("kind=confirm").contains("timeoutS=none");
-		assertThat(line).containsPattern("suspendMs=\\d+");
+			String line = line("approval_decided");
+			assertThat(line).contains("kind=confirm").contains("timeoutS=none");
+			assertThat(line).containsPattern("suspendMs=\\d+");
+		}
 	}
 
 	@Test
 	void rejectedSubmissionStillLeavesATraceLine() {
-		when(this.store.pendingRaw(RUN_ID, TOOL_CALL_ID)).thenReturn(null);
-		when(this.store.pending(RUN_ID, TOOL_CALL_ID)).thenReturn(null);
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			when(this.store.pendingRaw(RUN_ID, TOOL_CALL_ID)).thenReturn(null);
+			when(this.store.pending(RUN_ID, TOOL_CALL_ID)).thenReturn(null);
 
-		ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, "call-missing", true, "批准");
+			ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, "call-missing", true, "批准");
 
-		assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.NOT_FOUND);
-		assertThat(line("approval_decided")).contains("outcome=NOT_FOUND").contains("toolCallId=call-missing");
+			assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.NOT_FOUND);
+			assertThat(line("approval_decided")).contains("outcome=NOT_FOUND").contains("toolCallId=call-missing");
+		}
 	}
 
 	// ───────────────────────── 辅助 ─────────────────────────
