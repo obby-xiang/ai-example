@@ -15,6 +15,7 @@ import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
+import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,6 +37,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
@@ -74,7 +76,8 @@ class SpToolCallingManagerToolTimeoutTest {
 
 	private static final String FAST_TOOL = "list_tasks";
 
-	private final InMemoryRunStore store = new InMemoryRunStore();
+	// 往返模式：结算前读到的必须是未结算副本（真实实现每次从 Redis 反序列化），否则同引用会看到 TIMEOUT。
+	private final SettlingRunStore store = new SettlingRunStore(true);
 
 	private final RunRegistry registry = mock(RunRegistry.class);
 
@@ -156,6 +159,8 @@ class SpToolCallingManagerToolTimeoutTest {
 		assertThat(entry.getExecutedBy()).isNull();
 		// 不写台账：超时不能被续跑当成功重放
 		assertThat(this.store.idemFor(RUN_ID, "c-1")).isNull();
+		assertThat(this.store.completionCount("c-1")).as("超时只结算一次").isEqualTo(1);
+		assertThat(this.store.lastSettled("c-1").getStatus()).isEqualTo(PendingToolCall.TIMEOUT);
 	}
 
 	@Test
@@ -170,6 +175,8 @@ class SpToolCallingManagerToolTimeoutTest {
 				.as("超时不触发批次首错即停（haltsBatch 只认 failed）")
 				.isEqualTo(ToolOutcome.OK.wire());
 		assertThat(this.store.pending(RUN_ID, "c-2").isExecuted()).isTrue();
+		assertThat(this.store.completionCount("c-1")).as("超时结算不重放").isEqualTo(1);
+		assertThat(this.fastInvocations).as("同批快工具恰好执行一次").hasValue(1);
 	}
 
 	@Test
@@ -225,12 +232,63 @@ class SpToolCallingManagerToolTimeoutTest {
 			assertThat(entry.getStatus()).isEqualTo(PendingToolCall.TIMEOUT);
 			assertThat(entry.isExecuted()).as("饱和 = 确定没有执行").isFalse();
 			assertThat(this.store.idemFor(RUN_ID, "c-1")).as("未执行不写台账").isNull();
+			assertThat(this.store.completionCount("c-1")).as("饱和结算只发生一次").isEqualTo(1);
+			assertThat(this.store.lastSettled("c-1").isExecuted()).as("结算副本仍是未执行").isFalse();
 		}
 		finally {
 			hold.countDown();
 			for (Future<?> blocker : blockers) {
 				blocker.get(5, TimeUnit.SECONDS);
 			}
+		}
+	}
+
+	/**
+	 * 结算替身：补上进程内 {@code completeExecution}（超时/饱和结算走它，生产实现直接执行
+	 * Redis 脚本，替身的 {@code redis} 为 null 会 NPE）。
+	 *
+	 * <p>只复刻脚本的 pending 前提与写入面：pending 必须存在且仍为可结算状态
+	 * （{@code APPROVED/PENDING/EXECUTED}）才写入结算副本；对已结算条目再次结算按
+	 * {@code CONFLICT_STATUS} 拒绝 —— 这正是"只结算一次"的可判定判据。认领归属、epoch 与
+	 * fence 条件由 manager 的认领流程保证，本替身不复刻。同时记录每个 {@code toolCallId}
+	 * 的结算次数与最后一份副本，供用例直接断言。
+	 */
+	private static final class SettlingRunStore extends InMemoryRunStore {
+
+		private SettlingRunStore(boolean deepCopyPending) {
+			super(deepCopyPending);
+		}
+
+		private final Map<String, AtomicInteger> completionCounts = new ConcurrentHashMap<>();
+
+		private final Map<String, PendingToolCall> settledCopies = new ConcurrentHashMap<>();
+
+		@Override
+		public void completeExecution(String runId, PendingToolCall pending, long claimedEpoch, String claimedBy) {
+			PendingToolCall stored = pendingLenient(runId, pending.getToolCallId());
+			if (stored == null) {
+				throw new AiStateUnavailableException("Execution write-back condition mismatch "
+						+ pending.getToolCallId() + ": MISSING");
+			}
+			String status = stored.getStatus();
+			if (!PendingToolCall.APPROVED.equals(status) && !PendingToolCall.PENDING.equals(status)
+					&& !PendingToolCall.EXECUTED.equals(status)) {
+				throw new AiStateUnavailableException("Execution write-back condition mismatch "
+						+ pending.getToolCallId() + ": CONFLICT_STATUS");
+			}
+			this.completionCounts.computeIfAbsent(pending.getToolCallId(), key -> new AtomicInteger())
+				.incrementAndGet();
+			this.settledCopies.put(pending.getToolCallId(), pending);
+			putPending(runId, pending);
+		}
+
+		int completionCount(String toolCallId) {
+			AtomicInteger count = this.completionCounts.get(toolCallId);
+			return count == null ? 0 : count.get();
+		}
+
+		PendingToolCall lastSettled(String toolCallId) {
+			return this.settledCopies.get(toolCallId);
 		}
 	}
 
