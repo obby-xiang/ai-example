@@ -50,7 +50,7 @@ class FrontendToolResultCodeTest {
 	@Test
 	void illegalCodesAreDroppedWithHttp200() throws Exception {
 		when(this.runStore.instanceId()).thenReturn("test-instance");
-		when(this.gate.submitFrontendResult("r-1", "c-1", "ok", "http-post", false, null, null))
+		when(this.gate.submitFrontendResult("r-1", "c-1", "ok", "http-post", false, null, null, null, null))
 			.thenReturn(accepted());
 
 		for (String illegal : new String[] { "ui_lower", "UI HAS SPACE", "UI_" + "A".repeat(41), "ERROR_CODE" }) {
@@ -60,21 +60,21 @@ class FrontendToolResultCodeTest {
 		}
 
 		// 全部按"没有 code"处理：非法值不进确认门、不进台账
-		verify(this.gate, org.mockito.Mockito.times(4)).submitFrontendResult("r-1", "c-1", "ok", "http-post", false, null, null);
+		verify(this.gate, org.mockito.Mockito.times(4)).submitFrontendResult("r-1", "c-1", "ok", "http-post", false, null, null, null, null);
 	}
 
 	@Test
 	void legalCodeIsForwardedAdditively() throws Exception {
 		when(this.runStore.instanceId()).thenReturn("test-instance");
 		when(this.gate.submitFrontendResult("r-1", "c-1", "ok", "http-post", false, null,
-				"UI_PAGE_NOT_READY")).thenReturn(accepted());
+				"UI_PAGE_NOT_READY", null, null)).thenReturn(accepted());
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
 			.content(body("r-1", "c-1", "ok", "UI_PAGE_NOT_READY")))
 			.andExpect(status().isOk());
 
 		verify(this.gate).submitFrontendResult("r-1", "c-1", "ok", "http-post", false, null,
-				"UI_PAGE_NOT_READY");
+				"UI_PAGE_NOT_READY", null, null);
 	}
 
 	@Test

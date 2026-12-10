@@ -94,7 +94,8 @@ class FrontendResultTooLargeTest {
 
 		// 闸门从未被调用：不消费挂起、不落任何条目（没有"部分落库"）
 		verify(this.gate, never()).submitFrontendResult(anyString(), anyString(), any(), any(), anyBoolean(),
-				any(), org.mockito.ArgumentMatchers.isNull());
+				any(), org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull(),
+				org.mockito.ArgumentMatchers.isNull());
 		verify(this.runStore, never()).putPending(anyString(), any());
 		assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
 		assertThat(pending.getResultText()).isNull();
@@ -108,7 +109,8 @@ class FrontendResultTooLargeTest {
 		pending.setArguments(fixture.arguments());
 		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
 		when(this.runStore.instanceId()).thenReturn("test-instance");
-		when(this.gate.submitFrontendResult(anyString(), anyString(), anyString(), any(), anyBoolean(), any(), any()))
+		when(this.gate.submitFrontendResult(anyString(), anyString(), anyString(), any(), anyBoolean(), any(), any(),
+				org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull()))
 			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED,
 					settled(PendingToolCall.FRONTEND_RESULT), true, null));
 		String result = fixture.result();
@@ -128,7 +130,7 @@ class FrontendResultTooLargeTest {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.truncated").value(false));
 
-		verify(this.gate).submitFrontendResult("r-1", "c-1", result, null, false, null, null);
+		verify(this.gate).submitFrontendResult("r-1", "c-1", result, null, false, null, null, null, null);
 	}
 
 	@Test
@@ -138,7 +140,8 @@ class FrontendResultTooLargeTest {
 		pending.setArguments(selectionForm());
 		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
 		when(this.runStore.instanceId()).thenReturn("test-instance");
-		when(this.gate.submitFrontendResult(anyString(), anyString(), anyString(), any(), anyBoolean(), any(), any()))
+		when(this.gate.submitFrontendResult(anyString(), anyString(), anyString(), any(), anyBoolean(), any(), any(),
+				org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull()))
 			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED,
 					settled(PendingToolCall.FRONTEND_RESULT), true, null));
 		int extended = this.limit + GenerativeFormRules.MAX_SNAPSHOT_CHARS + 32;
@@ -217,7 +220,8 @@ class FrontendResultTooLargeTest {
 			.andExpect(jsonPath("$.originalChars").value(sheetResult.length()));
 
 		verify(this.gate, never()).submitFrontendResult(anyString(), anyString(), any(), any(), anyBoolean(),
-				any(), org.mockito.ArgumentMatchers.isNull());
+				any(), org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull(),
+				org.mockito.ArgumentMatchers.isNull());
 		// JSON 没有被"切一半"落库：条目从未被写过
 		verify(this.runStore, never()).putPending(anyString(), any());
 	}
@@ -228,7 +232,7 @@ class FrontendResultTooLargeTest {
 				PendingToolCall.PENDING);
 		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
 		when(this.runStore.instanceId()).thenReturn("test-instance");
-		when(this.gate.submitFrontendResult("r-1", "c-1", "{\"keyword\":\"CNY\"}", null, false, null, null))
+		when(this.gate.submitFrontendResult("r-1", "c-1", "{\"keyword\":\"CNY\"}", null, false, null, null, null, null))
 			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED,
 					settled(PendingToolCall.FRONTEND_RESULT), true, null));
 
@@ -238,7 +242,7 @@ class FrontendResultTooLargeTest {
 			.andExpect(jsonPath("$.accepted").value(true))
 			.andExpect(jsonPath("$.truncated").value(false));
 
-		verify(this.gate).submitFrontendResult("r-1", "c-1", "{\"keyword\":\"CNY\"}", null, false, null, null);
+		verify(this.gate).submitFrontendResult("r-1", "c-1", "{\"keyword\":\"CNY\"}", null, false, null, null, null, null);
 	}
 
 	@Test
@@ -246,7 +250,8 @@ class FrontendResultTooLargeTest {
 		PendingToolCall pending = pending("navigate_to", PendingToolCall.KIND_FRONTEND, PendingToolCall.PENDING);
 		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
 		when(this.runStore.instanceId()).thenReturn("test-instance");
-		when(this.gate.submitFrontendResult(anyString(), anyString(), anyString(), any(), anyBoolean(), any(), org.mockito.ArgumentMatchers.isNull()))
+		when(this.gate.submitFrontendResult(anyString(), anyString(), anyString(), any(), anyBoolean(), any(), org.mockito.ArgumentMatchers.isNull(),
+				org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull()))
 			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED,
 					settled(PendingToolCall.FRONTEND_RESULT), true, null));
 		String huge = "行内容".repeat(3000);
@@ -259,7 +264,8 @@ class FrontendResultTooLargeTest {
 
 		org.mockito.ArgumentCaptor<String> captor = org.mockito.ArgumentCaptor.forClass(String.class);
 		verify(this.gate).submitFrontendResult(anyString(), anyString(), captor.capture(), any(), anyBoolean(),
-				any(), org.mockito.ArgumentMatchers.isNull());
+				any(), org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull(),
+				org.mockito.ArgumentMatchers.isNull());
 		assertThat(captor.getValue()).hasSizeLessThanOrEqualTo(this.limit).contains("结果过长已截断");
 	}
 
@@ -269,7 +275,8 @@ class FrontendResultTooLargeTest {
 		PendingToolCall pending = pending("navigate_to", PendingToolCall.KIND_FRONTEND, PendingToolCall.PENDING);
 		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
 		when(this.runStore.instanceId()).thenReturn("test-instance");
-		when(this.gate.submitFrontendResult(anyString(), anyString(), anyString(), any(), anyBoolean(), any(), org.mockito.ArgumentMatchers.isNull()))
+		when(this.gate.submitFrontendResult(anyString(), anyString(), anyString(), any(), anyBoolean(), any(), org.mockito.ArgumentMatchers.isNull(),
+				org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull()))
 			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED,
 					settled(PendingToolCall.FRONTEND_RESULT), true, null));
 		String text = "{" + "页面结构说明".repeat(2000);
@@ -294,7 +301,8 @@ class FrontendResultTooLargeTest {
 			.andExpect(jsonPath("$.code").value("FRONTEND_RESULT_TOO_LARGE"));
 
 		verify(this.gate, never()).submitFrontendResult(anyString(), anyString(), any(), any(), anyBoolean(),
-				any(), org.mockito.ArgumentMatchers.isNull());
+				any(), org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull(),
+				org.mockito.ArgumentMatchers.isNull());
 	}
 
 	@Test
@@ -303,7 +311,8 @@ class FrontendResultTooLargeTest {
 				PendingToolCall.FRONTEND_RESULT);
 		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
 		when(this.runStore.instanceId()).thenReturn("test-instance");
-		when(this.gate.submitFrontendResult(anyString(), anyString(), anyString(), any(), anyBoolean(), any(), org.mockito.ArgumentMatchers.isNull()))
+		when(this.gate.submitFrontendResult(anyString(), anyString(), anyString(), any(), anyBoolean(), any(), org.mockito.ArgumentMatchers.isNull(),
+				org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull()))
 			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.DUPLICATE, pending, false, null));
 		String formJson = "{\"keyword\":\"" + "A".repeat(9000) + "\"}";
 
@@ -312,14 +321,16 @@ class FrontendResultTooLargeTest {
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("DUPLICATE_TOOL_CALL_ID"));
 
-		verify(this.gate).submitFrontendResult(anyString(), anyString(), any(), any(), anyBoolean(), any(), org.mockito.ArgumentMatchers.isNull());
+		verify(this.gate).submitFrontendResult(anyString(), anyString(), any(), any(), anyBoolean(), any(), org.mockito.ArgumentMatchers.isNull(),
+				org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull());
 	}
 
 	@Test
 	void unknownEntryKeepsUnknownToolCallSemantics() throws Exception {
 		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(null);
 		when(this.runStore.instanceId()).thenReturn("test-instance");
-		when(this.gate.submitFrontendResult(anyString(), anyString(), anyString(), any(), anyBoolean(), any(), org.mockito.ArgumentMatchers.isNull()))
+		when(this.gate.submitFrontendResult(anyString(), anyString(), anyString(), any(), anyBoolean(), any(), org.mockito.ArgumentMatchers.isNull(),
+				org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull()))
 			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.NOT_FOUND, null, false, null));
 		String formJson = "{\"keyword\":\"" + "A".repeat(9000) + "\"}";
 
@@ -328,7 +339,8 @@ class FrontendResultTooLargeTest {
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("UNKNOWN_TOOL_CALL"));
 
-		verify(this.gate).submitFrontendResult(anyString(), anyString(), any(), any(), anyBoolean(), any(), org.mockito.ArgumentMatchers.isNull());
+		verify(this.gate).submitFrontendResult(anyString(), anyString(), any(), any(), anyBoolean(), any(), org.mockito.ArgumentMatchers.isNull(),
+				org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull());
 	}
 
 	/**
@@ -348,7 +360,8 @@ class FrontendResultTooLargeTest {
 			.andExpect(jsonPath("$.code").value("TOOL_KIND_MISMATCH"));
 
 		verify(this.gate, never()).submitFrontendResult(anyString(), anyString(), any(), any(), anyBoolean(),
-				any(), org.mockito.ArgumentMatchers.isNull());
+				any(), org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull(),
+				org.mockito.ArgumentMatchers.isNull());
 	}
 
 	/**
@@ -362,7 +375,7 @@ class FrontendResultTooLargeTest {
 		when(this.runStore.pendingLenient("r-1", "c-1"))
 			.thenReturn(pending("generative_form", PendingToolCall.KIND_FRONTEND, PendingToolCall.PENDING));
 		when(this.runStore.instanceId()).thenReturn("test-instance");
-		when(this.gate.submitFrontendResult("r-1", "c-1", "ok", null, false, null, null))
+		when(this.gate.submitFrontendResult("r-1", "c-1", "ok", null, false, null, null, null, null))
 			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED,
 					settled(PendingToolCall.FRONTEND_RESULT), true, null));
 
@@ -381,7 +394,8 @@ class FrontendResultTooLargeTest {
 	void cancelledSubmissionBypassesTheSizeGate() throws Exception {
 		when(this.runStore.instanceId()).thenReturn("test-instance");
 		when(this.gate.submitFrontendResult(anyString(), anyString(), any(), any(), org.mockito.ArgumentMatchers.eq(true),
-				any(), org.mockito.ArgumentMatchers.isNull())).thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED,
+				any(), org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull(),
+				org.mockito.ArgumentMatchers.isNull())).thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED,
 						settled(PendingToolCall.FRONTEND_CANCELLED), true, null));
 		String formJson = "{\"keyword\":\"" + "A".repeat(9000) + "\"}";
 
@@ -390,7 +404,8 @@ class FrontendResultTooLargeTest {
 			.andExpect(status().isOk());
 
 		verify(this.gate).submitFrontendResult(anyString(), anyString(), any(), any(),
-				org.mockito.ArgumentMatchers.eq(true), any(), org.mockito.ArgumentMatchers.isNull());
+				org.mockito.ArgumentMatchers.eq(true), any(), org.mockito.ArgumentMatchers.isNull(),
+				org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull());
 	}
 
 	/** 非中文 locale 取 {@code messages_en} 的码级文案（双语补齐的可执行证据）。 */

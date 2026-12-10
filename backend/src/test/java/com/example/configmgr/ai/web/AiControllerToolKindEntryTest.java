@@ -30,6 +30,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -96,7 +97,8 @@ class AiControllerToolKindEntryTest {
 		PendingToolCall pending = pending(PendingToolCall.KIND_FRONTEND, PendingToolCall.PENDING);
 		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
 		when(this.runStore.instanceId()).thenReturn("inst-a");
-		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
+		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any(),
+				isNull(), isNull()))
 			.thenReturn(accepted(pending));
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
@@ -104,7 +106,8 @@ class AiControllerToolKindEntryTest {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.accepted").value(true));
 
-		verify(this.gate).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any());
+		verify(this.gate).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any(),
+				isNull(), isNull());
 	}
 
 	// ── 四格矩阵：两格错入口 ──────────────────────────────────────────────
@@ -144,7 +147,7 @@ class AiControllerToolKindEntryTest {
 			.andExpect(jsonPath("$.expectedKind").value(PendingToolCall.KIND_FRONTEND));
 
 		verify(this.gate, never()).submitFrontendResult(anyString(), anyString(), any(), any(), anyBoolean(),
-				any(), any());
+				any(), any(), isNull(), isNull());
 		verify(this.runStore, never()).putPending(anyString(), any());
 	}
 
@@ -161,7 +164,7 @@ class AiControllerToolKindEntryTest {
 			.andExpect(jsonPath("$.code").value("TOOL_KIND_MISMATCH"));
 
 		verify(this.gate, never()).submitFrontendResult(anyString(), anyString(), any(), any(), anyBoolean(),
-				any(), any());
+				any(), any(), isNull(), isNull());
 	}
 
 	// ── 兼容口径 ──────────────────────────────────────────────────────────
@@ -187,7 +190,7 @@ class AiControllerToolKindEntryTest {
 
 		verify(this.gate, never()).submitDecision(anyString(), anyString(), anyBoolean(), any());
 		verify(this.gate, never()).submitFrontendResult(anyString(), anyString(), any(), any(), anyBoolean(),
-				any(), any());
+				any(), any(), isNull(), isNull());
 	}
 
 	/** 正确 kind 的重复提交：kind 闸先放行，幂等口径照旧（409 DUPLICATE_TOOL_CALL_ID）。 */
@@ -206,7 +209,8 @@ class AiControllerToolKindEntryTest {
 
 		PendingToolCall frontendDecided = pending(PendingToolCall.KIND_FRONTEND, PendingToolCall.FRONTEND_RESULT);
 		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(frontendDecided);
-		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
+		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any(),
+				isNull(), isNull()))
 			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.DUPLICATE, frontendDecided, false, null));
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)

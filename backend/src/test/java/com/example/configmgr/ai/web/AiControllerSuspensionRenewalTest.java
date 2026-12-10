@@ -77,7 +77,7 @@ class AiControllerSuspensionRenewalTest {
 		PendingToolCall pending = pending();
 		when(this.runStore.instanceId()).thenReturn("test-instance");
 		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
-		when(this.gate.submitFrontendResult("r-1", "c-1", "{\"ok\":true}", "frontend", false, null, null))
+		when(this.gate.submitFrontendResult("r-1", "c-1", "{\"ok\":true}", "frontend", false, null, null, null, null))
 			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED, pending, true, null));
 
 		this.mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
