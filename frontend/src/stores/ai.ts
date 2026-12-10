@@ -2857,6 +2857,23 @@ function forgetExecutionToken(toolCallId: string): void {
  */
 const reissuedExecutionTokens = new Map<string, string>()
 
+/**
+ * 回包令牌对应的最新 runEpoch（runId → epoch）。
+ *
+ * <p>与 {@link reissuedExecutionTokens} 同 key、同生命周期（同一 `clearReissuedExecutionTokens`
+ * 清理点）：多实例接管会推进快照/租约代次，claim 使用回包令牌时必须用 reissue 时的新鲜 epoch；
+ * 帧自带令牌仍按旧 anchor 口径。不引入第二套缓存。
+ */
+const runReissueEpochs = new Map<string, string>()
+
+/**
+ * B2：tokenless 恢复首帧触发的在途权威重读登记（runId → Promise）。
+ *
+ * <p>只保存 Promise、finally 删除，不做永久 Map/TTL；同一 run 并发的 tokenless 帧
+ * 因此只产生一次快照重读 + reissue。终态/换会话由回调内的轮次守卫零副作用退出。
+ */
+const tokenlessReissueInFlight = new Map<string, Promise<void>>()
+
 function reissueTokenKey(runId: string, toolCallId: string): string {
     return `${runId}:${toolCallId}`
 }
@@ -2870,6 +2887,7 @@ function reissueTokenKey(runId: string, toolCallId: string): string {
 function clearReissuedExecutionTokens(runId?: string): void {
     if (runId === undefined) {
         reissuedExecutionTokens.clear()
+        runReissueEpochs.clear()
         return
     }
     for (const key of reissuedExecutionTokens.keys()) {
@@ -2877,9 +2895,17 @@ function clearReissuedExecutionTokens(runId?: string): void {
             reissuedExecutionTokens.delete(key)
         }
     }
+    runReissueEpochs.delete(runId)
 }
 
-function rememberReissuedExecutionTokens(runId: string, reissued: readonly FrontendToolReissueItem[]): void {
+function rememberReissuedExecutionTokens(
+    runId: string,
+    reissued: readonly FrontendToolReissueItem[],
+    runEpoch?: string
+): void {
+    if (typeof runEpoch === 'string' && runEpoch !== '') {
+        runReissueEpochs.set(runId, runEpoch)
+    }
     for (const item of reissued) {
         if (typeof item?.executionToken === 'string' && item.executionToken !== '') {
             reissuedExecutionTokens.set(reissueTokenKey(runId, item.toolCallId), item.executionToken)
@@ -8529,14 +8555,16 @@ export const useAiStore = defineStore('ai', {
             if (runId === undefined) {
                 // 令牌随会话级重置一并清空（复用既有全量分支，不新增终态调用点）。
                 clearReissuedExecutionTokens()
+                tokenlessReissueInFlight.clear()
                 completedSnapshotRestores.clear()
                 if (!isEmpty(this.streamDrives)) {
                     this.streamDrives = {}
                 }
                 return
             }
-            // 该 run 收尾：先清本 run 的回包令牌，再走原有的登记清理（提前 return 也覆盖）。
+            // 该 run 收尾：先清本 run 的回包令牌与在飞 reissue 登记，再走原有的登记清理（提前 return 也覆盖）。
             clearReissuedExecutionTokens(runId)
+            tokenlessReissueInFlight.delete(runId)
             for (const key of completedSnapshotRestores.keys()) {
                 const parsed = JSON.parse(key) as [string, string, number]
                 if (parsed[1] === runId) {
@@ -9091,7 +9119,7 @@ export const useAiStore = defineStore('ai', {
                     const ack = await aiApi.reissueFrontendToolRequests(runId, {runEpoch, snapshotVersion})
                     // 只接受成功重发的条目：`skipped[]` 不提供执行权（没有令牌就无法 claim）。
                     const reissued = Array.isArray(ack?.reissued) ? ack.reissued : []
-                    rememberReissuedExecutionTokens(runId, reissued)
+                    rememberReissuedExecutionTokens(runId, reissued, runEpoch)
                 } catch (error) {
                     logCaughtError(error, 'stores/ai.ts:reissueFrontendToolRequests')
                     // 迟到的旧 reissue 失败不得污染新现场。
@@ -15489,6 +15517,95 @@ export const useAiStore = defineStore('ai', {
             return fenced.value ?? false
         },
 
+        /**
+         * B2：恢复态新首帧缺服务端令牌 ⇒ 原帧永不执行，按最新权威快照的代次补一次 reissue。
+         *
+         * <p>只读 `ui-snapshot` 的 `runEpoch/snapshotVersion` 调既有 reissue，不重建 parts/连接/
+         * activeRunId（避免恢复旧 run 时覆盖另一 run 刚建立的现场）。恢复按 run 单飞（只保存在途
+         * Promise，finally 删除）：同一 run 并发的 tokenless 帧只触发一次快照重读 + reissue，
+         * 不串 toolCallId、不重复执行。代次/轮次已变或本轮已停止时零副作用。reissue 成功但本工具
+         * 仍无令牌（STALE/skipped/无 reissued token）⇒ 恢复缺口可观测并保持失败关闭；下一次合法
+         * 入口可重试。原 tokenless 帧本身绝不执行/回灌。
+         */
+        requestTokenlessFrontendReissue(
+            runId: string,
+            toolCallId: string,
+            hostMessageId: string,
+            round: RoundGuard
+        ): void {
+            if (!isStillSameRound(round, this.sessionId, this.activeRunId ?? null)
+                || this.stopped || this.stoppedRunId === runId
+                || hasStoppedRun(this.sessionId, runId, this.sessionIdentity)) {
+                return
+            }
+            if (tokenlessReissueInFlight.has(runId)) {
+                return
+            }
+            // reissue 在途期间可能发生显式换轮/新恢复（会推进 roundEpoch），不能用发起时的
+            // epoch 判现场；这里只要求：同一会话、仍是这个 run、未被停止、本轮未终态。
+            // 终态不推进 roundEpoch 也不清 activeRunId，必须显式捕获 roundTerminalSeq/宿主 done。
+            const terminalSeqAtEntry = roundTerminalSeq
+            const hostAtEntry = this.messages.find((item) => item.id === hostMessageId)
+            if (hostAtEntry?.done === true) {
+                return
+            }
+            const stillSameRun = (): boolean => this.sessionId === round.sessionId
+                && this.activeRunId === runId
+                && !this.stopped && this.stoppedRunId !== runId
+                && !hasStoppedRun(this.sessionId, runId, this.sessionIdentity)
+                && roundTerminalSeq === terminalSeqAtEntry
+                && hostAtEntry?.done !== true
+            const task = (async (): Promise<void> => {
+                const sid = this.sessionId
+                try {
+                    // 只读最新权威代次用于 reissue：不重建 parts/连接/activeRunId，
+                    // 避免恢复一个旧 run 时覆盖另一 run 刚建立的现场。
+                    const view = await aiApi.uiSnapshot(runId)
+                    if (!stillSameRun() || this.sessionId !== sid) {
+                        return
+                    }
+                    if (view?.runId !== runId
+                        || (typeof view.sessionId === 'string' && view.sessionId !== sid)) {
+                        this.noteSnapshotRestoreGap(runId, hostMessageId)
+                        return
+                    }
+                    const runEpoch = seqTextOf(view.runEpoch)
+                    const snapshotVersion = seqTextOf(view.snapshotVersion)
+                    if (runEpoch === null || snapshotVersion === null) {
+                        this.noteSnapshotRestoreGap(runId, hostMessageId)
+                        return
+                    }
+                    // 服务端在 reissue 处理中同步发帧，帧可能先于 HTTP 回包到达；代次必须在
+                    // 发请求前记录，claim 对所有服务端令牌优先用它。失败仅导致 claim 以旧/错代次
+                    // STALE（失败关闭），终态/reset 会清。
+                    runReissueEpochs.set(runId, runEpoch)
+                    const ack = await aiApi.reissueFrontendToolRequests(runId, {runEpoch, snapshotVersion})
+                    if (!stillSameRun() || this.sessionId !== sid) {
+                        return
+                    }
+                    const reissued = Array.isArray(ack?.reissued) ? ack.reissued : []
+                    rememberReissuedExecutionTokens(runId, reissued, runEpoch)
+                    // skip（STALE 等）或无本工具令牌：不得伪装成已恢复，必须留下可观测缺口。
+                    if (!reissuedExecutionTokens.has(reissueTokenKey(runId, toolCallId))) {
+                        this.noteSnapshotRestoreGap(runId, hostMessageId)
+                    }
+                } catch (error) {
+                    logCaughtError(error, 'stores/ai.ts:tokenlessFrontendReissue')
+                    if (stillSameRun() && this.sessionId === sid) {
+                        this.noteSnapshotRestoreGap(runId, hostMessageId)
+                    }
+                }
+            })()
+            tokenlessReissueInFlight.set(runId, task)
+            void task.finally(() => {
+                if (tokenlessReissueInFlight.get(runId) === task) {
+                    tokenlessReissueInFlight.delete(runId)
+                }
+            }).catch((error) => {
+                logCaughtError(error, 'stores/ai.ts:tokenlessFrontendReissue')
+            })
+        },
+
         async canExecuteFencedFrontendTool(
             message: ChatMessage,
             frame: Extract<SseFrame, { type: 'frontend_tool_request' }>,
@@ -15518,11 +15635,17 @@ export const useAiStore = defineStore('ai', {
                         new Error('frontend tool claim skipped: no server execution token'),
                         'stores/ai.ts:claimMissingServerToken'
                     )
+                    // B2：原 tokenless 帧永不执行/回灌；按最新权威快照补一次 reissue，
+                    // 由随后带服务端令牌的新帧走既有 claim 路径（同 run 单飞）。
+                    this.requestTokenlessFrontendReissue(runId, frame.toolCallId, message.id, round)
                     return false
                 }
+                // 所有服务端令牌（回包表或 reissue 帧自带）都优先用最新已知 epoch；没有 reissue
+                // 记录时回退 anchor。多实例接管推进 epoch 时避免用旧 anchor 判 STALE。
+                const claimRunEpoch = runReissueEpochs.get(runId) ?? anchor.runEpoch
                 const claim = await aiApi.frontendToolClaim({
                     runId,
-                    runEpoch: anchor.runEpoch,
+                    runEpoch: claimRunEpoch,
                     toolCallId: frame.toolCallId,
                     executionToken: serverToken,
                     claimantId: currentClaimantId()

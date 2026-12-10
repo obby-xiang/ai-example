@@ -38135,6 +38135,30 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"仅调整已解析结构化段的恢复与连接复用，不修改SSE分块、UTF-8或Unicode解析。"},
         "verification-review": {"status":"checked","reason":"F/G/M/C直接RED/GREEN及4个补充边界测试真实，独立DeepSeek与K3最终批准；r2 11红属loadHistory另批，form6红、全量和真实浏览器NOT_RUN，夹具类型错误已在main另批修复。"}
       }
+    },
+    {
+      "fingerprint": "sha256:aa70a29bc5285d462ce9308a7782e2ae79355a4eff3fc72b22c4ba9ac3f4facb",
+      "status": "reviewed",
+      "reason": "修复恢复态新产生frontend_tool_request无服务端令牌导致永久挂起：原tokenless帧零执行，按run单飞读取最新uiSnapshot并走既有reissue，仅带token新帧可claim执行。实现只读代次+reissue而不完整restore，避免跨run覆盖parts/连接。终态/reset在飞守卫阻止迟到回包写假缺口或残留令牌；所有服务端令牌使用reissue前记录的最新epoch，覆盖帧先于HTTP回包。目标27/27、typecheck0、相邻无新增失败，独立DeepSeek最终PASS，K3终审APPROVED；B1+B2真实端到端待合入执行。",
+      "reviewedAt": "2026-12-10T22:47:22+08:00",
+      "reviewer": "DeepSeek施工agent-383；独立DeepSeek agent-384与agent-368最终PASS；K3.1 Pro agent-1648终审APPROVED",
+      "specChanges": [
+        {"change":"恢复anchor下无token自动前端请求触发单飞最新快照+reissue。","reason":"只有reissue铸令牌，恢复态首请求无token会永久挂起。","impact":"原帧零claim/执行/回灌，只有带服务端token新帧执行；实时无anchor不增加请求。"},
+        {"change":"终态/reset清理tokenless在飞并校验roundTerminalSeq和宿主done。","reason":"迟到成功会残留令牌，迟到失败会给已完成轮次写假缺口。","impact":"每个await后校验session/run/stopped/terminal，迟到回包零gap/令牌/执行。"},
+        {"change":"所有服务端令牌使用最新已知reissue epoch。","reason":"帧自带或回包令牌都可能属于新epoch，旧anchor导致claim STALE。","impact":"reissue前记录epoch，帧先到也正确；与回包令牌同生命周期清理，无第二失控缓存。"}
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"单飞最新快照+reissue、终态/reset在飞防护、统一新epoch与清理经双审；不完整restore覆盖现场，不放宽claim。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用uiSnapshot/reissue/claim、forgetRunStreamDrive和既有Map，无新依赖、后端协议或完整恢复第二入口。"},
+        "java-api-style": {"status":"not-affected","reason":"仅TypeScript，未用IDEA格式化前端，保持既有风格。"},
+        "logging-exception-safety": {"status":"checked","reason":"STALE/503/skipped/无token失败关闭并可观测，终态迟到回包不写假缺口，不盲重试或伪装成功。"},
+        "toc-interaction": {"status":"checked","reason":"恢复后工具静默完成认领执行，实时路径不变，无新技术提示或重复副作用。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"最新runEpoch/snapshotVersion用于reissue，所有服务端令牌统一新epoch，终态/reset代次守卫，后端唯一WON不变。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"仅调整已解析工具帧的恢复编排，不修改SSE分块、UTF-8或Unicode解析。"},
+        "verification-review": {"status":"checked","reason":"多轮直接RED/GREEN覆盖单飞、失败、终态/reset、新epoch和帧先到，目标27/27及typecheck0，独立DeepSeek和K3批准；真实B1+B2 E2E合入后必做。"}
+      }
     }
   ]
 }
