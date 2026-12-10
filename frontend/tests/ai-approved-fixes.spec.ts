@@ -255,7 +255,9 @@ describe('R01 · 表单提交/取消途中会话过期', () => {
     expect(part?.status).toBe('expired')
     expect(part?.requiresAction).toBe(false)
     expect(part?.reason ?? null).toBeNull()
-    expect(store.noticeCode).toBe('ai.notice.sessionExpired')
+    // 现行只留持久过期 banner：不追加一次性 sessionExpired notice，也不落 formCancelFailed。
+    expect(store.sessionExpiryState).toBe('expired')
+    expect(store.noticeCode).toBeNull()
     expect(loadFormDraft('gf-1')).toEqual({ defCodes: ['A'] })
   })
 
