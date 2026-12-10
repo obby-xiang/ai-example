@@ -128,10 +128,25 @@ class ChatTurnFrameSequenceConformanceTest {
 
 	private ResilientChatService service;
 
+	private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
+
 	@BeforeEach
 	void setUp() {
+		this.identity = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
 		when(this.providerRegistry.current()).thenReturn(this.runtime);
 		when(this.providerRegistry.tryCurrent()).thenReturn(java.util.Optional.of(this.runtime));
+		com.example.configmgr.ai.config.AiConfigService.ResolvedProvider resolved =
+				new com.example.configmgr.ai.config.AiConfigService.ResolvedProvider(null,
+						this.runtime.providerCode(), this.runtime.baseUrl(), this.runtime.completionsPath(),
+						this.runtime.modelId(), "test-key", null, true);
+		when(this.providerRegistry.target(org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.eq(this.runtime.modelId())))
+				.thenReturn(java.util.Optional.of(new com.example.configmgr.ai.config.AiConfigService.ChatTarget(
+						resolved, this.runtime.modelId(), true)));
+		when(this.providerRegistry.forFrozenRequest(org.mockito.ArgumentMatchers.any(),
+				org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(),
+				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyBoolean(),
+				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+				.thenReturn(this.runtime);
 		this.watchdogExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
 			Thread thread = new Thread(runnable, "conformance-watchdog");
 			thread.setDaemon(true);
@@ -145,13 +160,28 @@ class ChatTurnFrameSequenceConformanceTest {
 		});
 		when(this.toolRegistry.forContext(any(AiContext.class))).thenReturn(List.of());
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		snapshot.setModelId(this.runtime.modelId());
 		snapshot.setContext(AiContext.of("tasks", null, null, null, null).toMap());
 		this.store.save(snapshot);
+		com.example.configmgr.ai.run.UiRunSnapshot ui = new com.example.configmgr.ai.run.UiRunSnapshot(
+				RUN_ID, SESSION_ID, 1L, 101L, 0L, 1L, 1L, RunSnapshot.RUNNING, List.of(), List.of(), null,
+				System.currentTimeMillis());
+		try {
+			this.store.seedUiSnapshot(RUN_ID,
+					com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.writeValueAsString(ui), 1L);
+		} catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+			throw new IllegalStateException(ex);
+		}
 	}
 
 	@AfterEach
 	void tearDown() {
 		this.watchdogExecutor.shutdownNow();
+		if (this.identity != null) {
+			this.identity.close();
+		}
 	}
 
 	// ── ①②④ 正常一轮 ───────────────────────────────────────────────────────

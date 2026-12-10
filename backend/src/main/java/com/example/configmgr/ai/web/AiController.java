@@ -48,6 +48,7 @@ import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SecurityEvents;
 import com.example.configmgr.ai.run.SessionActivityRenewal;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.run.TerminalOutbox;
 import com.example.configmgr.ai.run.StartupResumeRunner;
 import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
@@ -750,13 +751,24 @@ public class AiController {
                 ? "本次对话已过期，请新建对话后重试"
                 : ErrorCodes.SESSION_PURGED.equals(errorCode)
                 ? "该会话已被销毁，请新建对话后重试" : "AI 服务暂时不可用，请稍后重试。";
-        writeOutsideTurnFailure(runId, errorCode, () -> {
+        writeOutsideTurnFailure(runId, errorCode, out, result -> {
             service.clearTerminalRunState(runId);
             if (Boolean.TRUE.equals(out.terminalFrameArchivedSinceDriveStart())) {
                 log.info("failure terminal frame already archived for this drive; skipping outside-turn error runId={}", runId);
                 return;
             }
-            out.error(errorCode, localize(errorCode, fallbackMessage));
+            Map<String, Object> extra = new LinkedHashMap<>();
+            if (result != null && result.historyComplete() != null) {
+                extra.put("historyComplete", result.historyComplete());
+                if (!result.historyComplete()) {
+                    extra.put("transcriptDegraded", true);
+                }
+            }
+            if (extra.isEmpty()) {
+                out.error(errorCode, localize(errorCode, fallbackMessage));
+            } else {
+                out.error(errorCode, localize(errorCode, fallbackMessage), extra);
+            }
         });
     }
 
@@ -795,7 +807,8 @@ public class AiController {
      *
      * @param emitError 失败终帧的发送动作（在<b>同一把</b> per-run 监视器内执行；{@code null} = 不发帧）
      */
-    private void writeOutsideTurnFailure(String runId, String code, Runnable emitError) {
+    private void writeOutsideTurnFailure(String runId, String code, SseChatEmitter out,
+                                         java.util.function.Consumer<ResilientChatService.OutsideTurnResult> emitError) {
         // 与取消收尾共用同一把 per-run 监视器（经
         // {@link ResilientChatService#finalizeMonitor(String)}），且<b>失败终帧也在锁内发出</b> ——
         // 否则取消的 done{cancelled:true} 可以插在"写完 FAILED"与"锁外 out.error"之间。
@@ -803,35 +816,42 @@ public class AiController {
         ResilientChatService service = this.chatService.getIfAvailable();
         Object monitor = service == null ? null : service.finalizeMonitor(runId);
         if (monitor == null) {
-            writeOutsideTurnFailureLocked(runId, code, emitError);
+            writeOutsideTurnFailureLocked(runId, code, out, emitError);
             return;
         }
         synchronized (monitor) {
-            writeOutsideTurnFailureLocked(runId, code, emitError);
+            writeOutsideTurnFailureLocked(runId, code, out, emitError);
         }
     }
 
-    private void writeOutsideTurnFailureLocked(String runId, String code, Runnable emitError) {
-        if (canWriteOutsideTurnFailureState(runId, code) && emitError != null) {
-            emitError.run();
+    private void writeOutsideTurnFailureLocked(String runId, String code, SseChatEmitter out,
+                                               java.util.function.Consumer<ResilientChatService.OutsideTurnResult> emitError) {
+        ResilientChatService.OutsideTurnResult result = canWriteOutsideTurnFailureState(runId, code, out);
+        boolean yieldToExistingTerminal = "CANCELLED_PRIORITY".equals(result.reason())
+                || "ALREADY_TERMINAL".equals(result.reason());
+        if (!yieldToExistingTerminal && emitError != null) {
+            emitError.accept(result);
         }
     }
 
     /**
-     * 写失败状态并收敛失败历史（返回"调用方可否发失败终帧"），调用方必须已持有 per-run 监视器。
+     * 写失败状态并收敛失败历史（返回"调用方可否发失败终帧"与 relay 完整性），调用方必须已持有 per-run 监视器。
      */
-    private boolean canWriteOutsideTurnFailureState(String runId, String code) {
+    private ResilientChatService.OutsideTurnResult canWriteOutsideTurnFailureState(String runId, String code,
+                                                                                  SseChatEmitter out) {
         try {
             RunSnapshot snapshot = this.runStore.get(runId);
             if (snapshot == null) {
-                return canEmitOutsideTurnFailureWithoutSnapshot(runId, code);
+                boolean canEmit = canEmitOutsideTurnFailureWithoutSnapshot(runId, code);
+                return new ResilientChatService.OutsideTurnResult(canEmit, null,
+                        canEmit ? "NO_SNAPSHOT" : "CANCELLED_PRIORITY");
             }
             if (RunSnapshot.isTerminal(snapshot.getStatus())) {
-                return false;
+                return new ResilientChatService.OutsideTurnResult(false, null, "ALREADY_TERMINAL");
             }
             if (snapshot.isCancelled()) {
                 log.info("outside-turn exception leaves failure state unwritten: snapshot cancel flag set (cancel first) runId={}", runId);
-                return false;
+                return new ResilientChatService.OutsideTurnResult(false, null, "CANCELLED_PRIORITY");
             }
             String failureMessage = localize(code, "AI 服务暂时不可用，请稍后重试。");
             ResilientChatService service = this.chatService.getIfAvailable();
@@ -843,20 +863,21 @@ public class AiController {
             snapshot.setStatus(RunSnapshot.FAILED);
             snapshot.setInFlightToolCalls(new ArrayList<>());
             snapshot.setError(code + "：" + failureMessage);
-            boolean written = this.runStore.saveTerminalUnlessCancelled(snapshot);
-            if (!written) {
-                log.info("outside-turn failure state rejected by cancel-first guard runId={} code={} (CANCELLED preserved, no error frame)", runId,
-                        code);
-            } else if (service != null && failureHistory != null) {
-                service.recordFailureTerminal(snapshot, failureHistory);
+            if (service == null) {
+                return new ResilientChatService.OutsideTurnResult(false, null, "EMITTER_UNAVAILABLE");
             }
-            return written;
+            ResilientChatService.OutsideTurnResult result = service.failOutsideTurn(snapshot, out, code, failureMessage);
+            if (!result.committed()) {
+                log.info("outside-turn failure commit not applied runId={} code={} reason={} (frame follows terminal state)",
+                        runId, code, result.reason());
+            }
+            return result;
         } catch (RuntimeException writeEx) {
             if (LogSampling.canAcquire("outside-turn-failure-write")) {
                 log.warn("outside-turn failure state write failed runId={} (error frame still sent; recovery falls back to snapshot/lease)",
                         runId, writeEx);
             }
-            return true;
+            return new ResilientChatService.OutsideTurnResult(true, null, "COMMIT_FAILED");
         }
     }
 
@@ -1668,8 +1689,7 @@ public class AiController {
         String message = stringField(frame, "message");
         boolean unconfirmed = Boolean.TRUE.equals(frame.get("unconfirmed"))
                 || "TURN_UNCONFIRMED".equals(code) || "unconfirmed".equals(frame.get("turnEnd"));
-        boolean transcriptDegraded = Boolean.TRUE.equals(frame.get("transcriptDegraded"))
-                || "AI_TRANSCRIPT_INCOMPLETE".equals(code) || "AI_TRANSCRIPT_WRITE_FAILED".equals(code);
+        boolean transcriptDegraded = Boolean.TRUE.equals(frame.get("transcriptDegraded"));
         boolean cancelled = isCancellationCode(code) || Boolean.TRUE.equals(frame.get("cancelled"));
         Object complete = frame.get("historyComplete");
         if (code != null) {
@@ -2328,7 +2348,16 @@ public class AiController {
             if (snapshot.snapshotVersion() != version) {
                 return snapshotUnavailable();
             }
-            return ResponseEntity.ok(ApiResponse.ok(UiSnapshotView.from(snapshot)));
+            RunStore.TerminalOutboxState outbox;
+            try {
+                outbox = this.runStore.readTerminalOutbox(runId);
+            } catch (RuntimeException ex) {
+                // 读不出待办 = 不能证明历史完整：明确降级，不伪装 HISTORY_WRITTEN。
+                log.warn("ui snapshot outbox state unreadable runId={} (historyComplete=false)", runId, ex);
+                return ResponseEntity.ok(ApiResponse.ok(UiSnapshotView.from(snapshot,
+                        new RunStore.TerminalOutboxState(null, TerminalOutbox.PENDING, 0L))));
+            }
+            return ResponseEntity.ok(ApiResponse.ok(UiSnapshotView.from(snapshot, outbox)));
         } catch (Exception ex) {
             log.warn("ui snapshot unavailable runId={} (read/parse failed, no zero coveredSeq fallback)", runId, ex);
             return snapshotUnavailable();

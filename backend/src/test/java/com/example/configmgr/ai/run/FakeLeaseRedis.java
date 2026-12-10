@@ -133,6 +133,15 @@ public final class FakeLeaseRedis {
 	/** session→current 的单键 compare-and-PEXPIRE（MI2）：值仍匹配才续期。 */
 	static final String SESSION_CURRENT_CAS_PEXPIRE_MARK = "SESSION_CURRENT_CAS_PEXPIRE";
 
+	/** 终态五个键的同槽原子提交（Task 3）。 */
+	static final String TERMINAL_COMMIT_OUTBOX_MARK = "TERMINAL_COMMIT_OUTBOX";
+
+	/** outbox 的 HISTORY_WRITTEN 幂等推进。 */
+	static final String TERMINAL_OUTBOX_MARK_WRITTEN_MARK = "TERMINAL_OUTBOX_MARK_WRITTEN";
+
+	/** outbox 的按 epoch 条件删除。 */
+	static final String TERMINAL_OUTBOX_DELETE_MARK = "TERMINAL_OUTBOX_DELETE";
+
 	/**
 	 * 会话任务草案的单键原子写（{@code HSET} + {@code PEXPIRE}）：值与 TTL 同批送达，
 	 * 不会出现"有值无 TTL"的残留 HASH（见 {@code CreateTaskDraftStore#save}）。
@@ -735,6 +744,15 @@ public final class FakeLeaseRedis {
 		if (body.contains(CREATE_IF_ABSENT_MARK) || body.contains(FENCED_CREATE_IF_ABSENT_MARK)
 				|| body.contains(TERMINAL_SET_IF_NOT_CANCELLED_MARK) || body.contains(FENCED_TERMINAL_SET_MARK)) {
 			runSnapshotWriteHook();
+		}
+		if (body.contains(TERMINAL_COMMIT_OUTBOX_MARK)) {
+			return terminalCommitOutbox(keys, args);
+		}
+		if (body.contains(TERMINAL_OUTBOX_MARK_WRITTEN_MARK)) {
+			return terminalOutboxMarkWritten(str(keys.get(0)), Duration.ofMillis(Long.parseLong(str(args.get(0)))));
+		}
+		if (body.contains(TERMINAL_OUTBOX_DELETE_MARK)) {
+			return terminalOutboxDelete(str(keys.get(0)), Long.parseLong(str(args.get(0))));
 		}
 		if (body.contains(CONTEXT_CAS_MARK)) {
 			return contextCasIfSuspended(str(keys.get(0)), str(keys.get(1)), str(args.get(0)),
@@ -1412,6 +1430,96 @@ public final class FakeLeaseRedis {
 		touchTtl(runKey, ttl);
 		this.strings.put(stateKey, RunSnapshot.SUSPENDED);
 		touchTtl(stateKey, ttl);
+		return 1L;
+	}
+
+	/** {@code -- TERMINAL_COMMIT_OUTBOX}：fence → 首个终态 → 取消优先，然后一次写五键。 */
+	private Long terminalCommitOutbox(List<?> keys, List<Object> args) {
+		String runKey = str(keys.get(0));
+		String stateKey = str(keys.get(1));
+		String uiKey = str(keys.get(2));
+		String uiVersionKey = str(keys.get(3));
+		String outboxKey = str(keys.get(4));
+		String fenceKey = str(keys.get(5));
+		String journal = str(args.get(0));
+		String state = str(args.get(1));
+		Duration ttl = Duration.ofMillis(Long.parseLong(str(args.get(2))));
+		String uiSnapshot = str(args.get(3));
+		String uiVersion = str(args.get(4));
+		String payload = str(args.get(5));
+		long epoch = Long.parseLong(str(args.get(6)));
+		String fence = this.strings.get(fenceKey);
+		if (fence != null && epoch > 0L && Long.parseLong(fence) > epoch) {
+			return -1L;
+		}
+		String current = this.strings.get(stateKey);
+		if (current == null) {
+			String raw = this.strings.get(runKey);
+			if (raw != null) {
+				try {
+					JsonNode snapshot = MAPPER.readTree(raw);
+					current = snapshot != null && snapshot.path("cancelled").asBoolean(false)
+							? RunSnapshot.CANCELLED : snapshot == null ? null : snapshot.path("status").asText(null);
+				}
+				catch (Exception ignored) {
+					current = null;
+				}
+			}
+		}
+		if (RunSnapshot.DONE.equals(current) || RunSnapshot.FAILED.equals(current)
+				|| RunSnapshot.CANCELLED.equals(current)) {
+			return 0L;
+		}
+		this.strings.put(runKey, journal);
+		touchTtl(runKey, ttl);
+		this.strings.put(stateKey, state);
+		touchTtl(stateKey, ttl);
+		long previousVersion = Long.parseLong(this.strings.getOrDefault(uiVersionKey, "0"));
+		if (Long.parseLong(uiVersion) >= previousVersion) {
+			this.strings.put(uiKey, uiSnapshot);
+			touchTtl(uiKey, ttl);
+			this.strings.put(uiVersionKey, uiVersion);
+			touchTtl(uiVersionKey, ttl);
+		}
+		Map<String, String> table = table(outboxKey);
+		table.clear();
+		table.put("payload", payload);
+		table.put("state", "PENDING");
+		table.put("runEpoch", String.valueOf(epoch));
+		touchTtl(outboxKey, ttl);
+		if (epoch > 0L) {
+			this.strings.put(fenceKey, String.valueOf(epoch));
+			touchTtl(fenceKey, ttl);
+		}
+		return 1L;
+	}
+
+	/** {@code -- TERMINAL_OUTBOX_MARK_WRITTEN}：存在且未推进才写，重复幂等。 */
+	private Long terminalOutboxMarkWritten(String key, Duration ttl) {
+		Map<String, String> table = this.hashTables.get(key);
+		if (table == null) {
+			return -1L;
+		}
+		if (TerminalOutbox.HISTORY_WRITTEN.equals(table.get("state"))) {
+			touchTtl(key, ttl);
+			return 1L;
+		}
+		table.put("state", TerminalOutbox.HISTORY_WRITTEN);
+		touchTtl(key, ttl);
+		return 1L;
+	}
+
+	/** {@code -- TERMINAL_OUTBOX_DELETE}：epoch 仍匹配才删。 */
+	private Long terminalOutboxDelete(String key, long expectedEpoch) {
+		Map<String, String> table = this.hashTables.get(key);
+		if (table == null) {
+			return 1L;
+		}
+		String epoch = table.get("runEpoch");
+		if (epoch != null && Long.parseLong(epoch) != expectedEpoch) {
+			return 0L;
+		}
+		dropKey(key);
 		return 1L;
 	}
 

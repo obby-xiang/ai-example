@@ -60,6 +60,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
@@ -438,6 +439,47 @@ public class RunStore {
     public static final String UI_SNAPSHOT_VERSION_PREFIX = "ai:uiver:";
 
     /**
+     * 终态待转发 outbox 键（{@code ai:termout:{run:<runId>}}，HASH）。
+     *
+     * <p>字段：{@code payload}（{@link TerminalOutbox} JSON）、{@code state}
+     * （{@link TerminalOutbox#PENDING} / {@link TerminalOutbox#HISTORY_WRITTEN}）、{@code runEpoch}。
+     * 与 {@code ai:run} 同 tag、同槽、同 TTL：终态提交一次 Lua 写五个键，relay 全部确认后才删除。
+     */
+    public static final String TERMINAL_OUTBOX_PREFIX = "ai:termout:";
+
+    /**
+     * 终态提交结果。
+     */
+    public enum TerminalCommitResult {
+
+        /**
+         * 五个键已原子写入。
+         */
+        COMMITTED,
+
+        /**
+         * 已有终态（DONE/FAILED/CANCELLED）：首个终态获胜，本次不写。
+         */
+        ALREADY_TERMINAL,
+
+        /**
+         * 取消先到：非取消终态不得覆盖 CANCELLED。
+         */
+        CANCELLED_PRIORITY,
+
+        /**
+         * fence 已推进到更高 epoch：陈旧驱动不写。
+         */
+        STALE_EPOCH,
+
+        /**
+         * 本实例已无续跑权（丢租 / 不可确认）：只读，不写。
+         */
+        READ_ONLY
+
+    }
+
+    /**
      * 本实例标识：区分"崩溃前的旧实例"与"续跑的新实例"。
      */
     private final String instanceId;
@@ -612,6 +654,103 @@ public class RunStore {
             redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[3])
             redis.call('SET', KEYS[2], ARGV[2], 'PX', ARGV[3])
             redis.call('SET', KEYS[3], ARGV[4], 'PX', ARGV[3])
+            return 1
+            """, Long.class);
+
+    /**
+     * <b>终态提交</b>：一次 run 槽 Lua 原子写
+     * {@code ai:run}/{@code ai:runstate}/{@code ai:uisnap}/{@code ai:uiver}/{@code ai:termout}。
+     *
+     * <p>判据（同一脚本内，先判后写）：
+     * <ol>
+     * <li>fence 已推进到本次 epoch 之上 ⇒ 陈旧驱动，拒写；</li>
+     * <li>当前状态已是终态 ⇒ <b>首个终态获胜</b>，不覆盖；</li>
+     * <li>非取消终态不得覆盖 CANCELLED（取消优先）；</li>
+     * <li>通过后写入五键（outbox 以 HASH 落 {@code payload/state/runEpoch}，初态 PENDING），并推进 fence。</li>
+     * </ol>
+     *
+     * @param KEYS[1] 快照 / {@code KEYS[2]} 状态 / {@code KEYS[3]} UI 快照 / {@code KEYS[4]} UI 版本 /
+     *               {@code KEYS[5]} outbox / {@code KEYS[6]} fence
+     * @param ARGV[1] 快照 JSON / {@code ARGV[2]} 状态串 / {@code ARGV[3]} TTL 毫秒 /
+     *               {@code ARGV[4]} UI 快照 JSON / {@code ARGV[5]} UI 版本 / {@code ARGV[6]} outbox JSON /
+     *               {@code ARGV[7]} runEpoch
+     */
+    private static final RedisScript<Long> TERMINAL_COMMIT_OUTBOX_SCRIPT = new DefaultRedisScript<>("""
+            -- TERMINAL_COMMIT_OUTBOX
+            local ttl = tonumber(ARGV[3])
+            local state = ARGV[2]
+            local epoch = tonumber(ARGV[7])
+            local fence = redis.call('GET', KEYS[6])
+            if fence and epoch > 0 and tonumber(fence) > epoch then
+              return -1
+            end
+            local current = redis.call('GET', KEYS[2])
+            if not current then
+              local raw = redis.call('GET', KEYS[1])
+              if raw then
+                local ok, decoded = pcall(cjson.decode, raw)
+                if ok and type(decoded) == 'table' then
+                  if decoded.status == 'CANCELLED' or decoded.cancelled == true then
+                    current = 'CANCELLED'
+                  else
+                    current = decoded.status
+                  end
+                end
+              end
+            end
+            if current == 'DONE' or current == 'FAILED' or current == 'CANCELLED' then
+              return 0
+            end
+            redis.call('SET', KEYS[1], ARGV[1], 'PX', ttl)
+            redis.call('SET', KEYS[2], state, 'PX', ttl)
+            local previousVersion = tonumber(redis.call('GET', KEYS[4])) or 0
+            if tonumber(ARGV[5]) >= previousVersion then
+              redis.call('SET', KEYS[3], ARGV[4], 'PX', ttl)
+              redis.call('SET', KEYS[4], ARGV[5], 'PX', ttl)
+            end
+            redis.call('DEL', KEYS[5])
+            redis.call('HSET', KEYS[5], 'payload', ARGV[6], 'state', 'PENDING', 'runEpoch', ARGV[7])
+            redis.call('PEXPIRE', KEYS[5], ttl)
+            if epoch > 0 then
+              redis.call('SET', KEYS[6], ARGV[7], 'PX', ttl)
+            end
+            return 1
+            """, Long.class);
+
+    /**
+     * relay 的 {@code HISTORY_WRITTEN} 推进：只在 outbox 仍存在且未推进时写，重复调用幂等。
+     *
+     * @param KEYS[1] outbox / {@code ARGV[1]} TTL 毫秒
+     */
+    private static final RedisScript<Long> TERMINAL_OUTBOX_MARK_WRITTEN_SCRIPT = new DefaultRedisScript<>("""
+            -- TERMINAL_OUTBOX_MARK_WRITTEN
+            if redis.call('EXISTS', KEYS[1]) == 0 then
+              return -1
+            end
+            if redis.call('HGET', KEYS[1], 'state') == 'HISTORY_WRITTEN' then
+              redis.call('PEXPIRE', KEYS[1], ARGV[1])
+              return 1
+            end
+            redis.call('HSET', KEYS[1], 'state', 'HISTORY_WRITTEN')
+            redis.call('PEXPIRE', KEYS[1], ARGV[1])
+            return 1
+            """, Long.class);
+
+    /**
+     * relay 的 outbox 删除：仅当记录仍属于本 run 的 epoch 时删除（避免旧 relay 删掉新提交）。
+     *
+     * @param KEYS[1] outbox / ARGV[1] expected runEpoch
+     */
+    private static final RedisScript<Long> TERMINAL_OUTBOX_DELETE_SCRIPT = new DefaultRedisScript<>("""
+            -- TERMINAL_OUTBOX_DELETE
+            if redis.call('EXISTS', KEYS[1]) == 0 then
+              return 1
+            end
+            local epoch = redis.call('HGET', KEYS[1], 'runEpoch')
+            if epoch and tonumber(epoch) ~= tonumber(ARGV[1]) then
+              return 0
+            end
+            redis.call('DEL', KEYS[1])
             return 1
             """, Long.class);
 
@@ -1343,6 +1482,13 @@ public class RunStore {
     }
 
     /**
+     * 终态 outbox 键名（{@code ai:termout:{run:<runId>}}；与 {@code ai:run} 同槽同寿）。
+     */
+    public String terminalOutboxKey(String runId) {
+        return runScopedKey(TERMINAL_OUTBOX_PREFIX, runId);
+    }
+
+    /**
      * 读取 UI 恢复快照原文。
      *
      * <p><b>缺失与不可用必须可区分</b>：键不存在返回 {@code null}；Redis 读失败<b>直接抛出</b>，
@@ -1387,6 +1533,207 @@ public class RunStore {
             return;
         }
         this.redis.delete(List.of(uiSnapshotKey(runId), uiSnapshotVersionKey(runId)));
+    }
+
+    /**
+     * 终态 outbox 的持久形态（HASH 字段原样读出）。
+     *
+     * @param payload  outbox 载荷（缺失为 null）
+     * @param state    {@link TerminalOutbox#PENDING} / {@link TerminalOutbox#HISTORY_WRITTEN}
+     * @param runEpoch 提交时的租约 epoch
+     */
+    public record TerminalOutboxState(TerminalOutbox payload, String state, long runEpoch) {
+
+        public boolean historyWritten() {
+            return TerminalOutbox.HISTORY_WRITTEN.equals(this.state);
+        }
+
+    }
+
+    /**
+     * 读取终态 outbox；缺失返回 {@code null}，HASH 损坏/不可解析抛 {@link AiStateUnavailableException}
+     * （不得把"损坏"伪装成"没有"）。
+     */
+    public TerminalOutboxState readTerminalOutbox(String runId) {
+        if (this.redis == null || runId == null) {
+            return null;
+        }
+        String key = terminalOutboxKey(runId);
+        Map<Object, Object> raw;
+        try {
+            raw = this.redis.opsForHash().entries(key);
+        } catch (RuntimeException ex) {
+            throw new AiStateUnavailableException("Failed to read terminal outbox " + runId, ex);
+        }
+        if (MapUtils.isEmpty(raw)) {
+            return null;
+        }
+        Object payload = raw.get("payload");
+        if (payload == null) {
+            throw new AiStateUnavailableException("Terminal outbox payload is missing runId=" + runId);
+        }
+        String state = Objects.toString(raw.get("state"), TerminalOutbox.PENDING);
+        long epoch = 0L;
+        try {
+            epoch = Long.parseLong(Objects.toString(raw.get("runEpoch"), "0"));
+        } catch (NumberFormatException ex) {
+            throw new AiStateUnavailableException("Terminal outbox runEpoch is corrupted runId=" + runId, ex);
+        }
+        return new TerminalOutboxState(TerminalOutbox.fromJson(payload.toString()), state, epoch);
+    }
+
+    /**
+     * relay 的 {@code HISTORY_WRITTEN} 推进（幂等）。outbox 已不存在返回 {@code false}：
+     * 说明另一 relay 已完成或记录已过期，调用方不得据此声称本次写入成功。
+     */
+    public boolean markTerminalOutboxHistoryWritten(String runId) {
+        if (this.redis == null || runId == null) {
+            return false;
+        }
+        Long result = this.redis.execute(TERMINAL_OUTBOX_MARK_WRITTEN_SCRIPT, List.of(terminalOutboxKey(runId)),
+                String.valueOf(ttlFor(runId).toMillis()));
+        return result != null && result > 0L;
+    }
+
+    /**
+     * 删除终态 outbox：仅当记录仍是本 run 的该 epoch（旧 relay 不得删除新提交）。
+     *
+     * @return true = 已删除或本就不存在；false = epoch 不符（未删除）
+     */
+    public boolean deleteTerminalOutbox(String runId, long runEpoch) {
+        if (this.redis == null || runId == null) {
+            return false;
+        }
+        Long result = this.redis.execute(TERMINAL_OUTBOX_DELETE_SCRIPT, List.of(terminalOutboxKey(runId)),
+                String.valueOf(runEpoch));
+        return result != null && result > 0L;
+    }
+
+    /**
+     * 把终态 outbox 纳入<b>现有</b> {@code ai:recovery:due} 有界发现面：下一次 startup/sweep 页会看到它，
+     * 由同一条 resume 入口推进 relay；不新增周期扫描或线程。
+     */
+    private void markTerminalOutboxDue(RunSnapshot snapshot, Duration ttl) {
+        long tenantId = snapshot.getTenantId();
+        long userId = snapshot.getUserId();
+        if (!TenantKeyScope.hasIdentity(tenantId, userId)) {
+            return;
+        }
+        String member = RunKeyScope.indexMember(tenantId, userId, snapshot.getRunId());
+        String ttlMs = String.valueOf(ttl.toMillis());
+        String dueAt = String.valueOf(Math.max(0L, snapshot.getUpdatedAtMs()));
+        try {
+            this.redis.execute(ZSET_INDEX_REGISTER_SCRIPT, List.of(RECOVERY_DUE_INDEX), dueAt, member, ttlMs);
+            this.redis.execute(ZSET_INDEX_REGISTER_SCRIPT, List.of(identityRecoveryDueKey(tenantId, userId)),
+                    dueAt, snapshot.getRunId(), ttlMs);
+        } catch (RuntimeException ex) {
+            log.warn("terminal outbox discovery index write failed runId={} (relay still retried by resume entry)",
+                    snapshot.getRunId(), ex);
+        }
+    }
+
+    /**
+     * relay 完成后把终态轮从发现面摘除（幂等；失败只 WARN）。
+     */
+    public void clearTerminalOutboxDue(String runId, long tenantId, long userId) {
+        if (StringUtils.isBlank(runId) || !TenantKeyScope.hasIdentity(tenantId, userId)) {
+            return;
+        }
+        try {
+            this.redis.opsForZSet().remove(RECOVERY_DUE_INDEX, RunKeyScope.indexMember(tenantId, userId, runId));
+            this.redis.opsForZSet().remove(identityRecoveryDueKey(tenantId, userId), runId);
+        } catch (RuntimeException ex) {
+            log.warn("terminal outbox discovery index cleanup failed runId={} (TTL bounds it)", runId, ex);
+        }
+    }
+
+    /**
+     * 终态原子提交：{@code ai:run}/{@code ai:runstate}/{@code ai:uisnap}/{@code ai:uiver}/{@code ai:termout}
+     * 由一次 run 槽 Lua 同成同败。取消优先与首个终态获胜在同一脚本内裁决。
+     *
+     * <p><b>不清理 session:current</b>：清理属于 relay 的 {@code HISTORY_WRITTEN} 之后一步，
+     * 由 {@link TerminalOutboxRelay} 负责；本方法只写终态事实与 outbox。
+     */
+    public TerminalCommitResult commitTerminal(RunSnapshot snapshot, String uiSnapshotJson, long snapshotVersion,
+                                               String outboxJson) {
+        if (snapshot == null || StringUtils.isBlank(uiSnapshotJson) || StringUtils.isBlank(outboxJson)) {
+            throw new IllegalArgumentException("terminal commit requires snapshot, ui snapshot and outbox");
+        }
+        try (RunIdentityScope.Scope ignored = openSnapshotWriteScope(snapshot)) {
+            String runId = snapshot.getRunId();
+            LeaseService.LeaseAuthority authority = runLeaseAuthority(runId);
+            if (authority.isReadOnly()) {
+                warnReadOnly(runId, authority, "terminal commit");
+                return TerminalCommitResult.READ_ONLY;
+            }
+            long epoch = heldRunEpoch(runId);
+            if (epoch > 0L) {
+                snapshot.setRunEpoch(epoch);
+            }
+            snapshot.setUpdatedAtMs(System.currentTimeMillis());
+            Duration ttl = ttlFor(runId);
+            // 先登记发现面再提交：即使提交成功后进程崩溃，startup 仍能看到待 relay 的轮次。
+            markTerminalOutboxDue(snapshot, ttl);
+            Long result = executeTerminalCommit(snapshot, uiSnapshotJson, snapshotVersion, outboxJson, epoch, ttl);
+            if (result < 0L) {
+                return TerminalCommitResult.STALE_EPOCH;
+            }
+            if (result == 0L) {
+                String current = runStatus(runId);
+                return RunSnapshot.CANCELLED.equals(current) && !RunSnapshot.CANCELLED.equals(stateOf(snapshot))
+                        ? TerminalCommitResult.CANCELLED_PRIORITY : TerminalCommitResult.ALREADY_TERMINAL;
+            }
+            afterTerminalCommit(snapshot, ttl);
+            return TerminalCommitResult.COMMITTED;
+        }
+    }
+
+    private Long executeTerminalCommit(RunSnapshot snapshot, String uiSnapshotJson, long snapshotVersion,
+                                       String outboxJson, long epoch, Duration ttl) {
+        String runId = snapshot.getRunId();
+        String json;
+        try {
+            json = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot);
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to serialize run snapshot " + runId, ex);
+        }
+        List<String> keys = List.of(runKey(runId), runStateKey(runId), uiSnapshotKey(runId),
+                uiSnapshotVersionKey(runId), terminalOutboxKey(runId), fenceKey(runId));
+        Object[] args = { json, stateOf(snapshot), String.valueOf(ttl.toMillis()), uiSnapshotJson,
+                String.valueOf(snapshotVersion), outboxJson, String.valueOf(epoch) };
+        for (int attempt = 0; attempt < 3; attempt++) {
+            try {
+                Long result = this.redis.execute(TERMINAL_COMMIT_OUTBOX_SCRIPT, keys, args);
+                if (result == null) {
+                    throw new AiStateUnavailableException("Terminal commit script returned no result runId=" + runId);
+                }
+                return result;
+            } catch (RuntimeException ex) {
+                if (!isConnectionFailure(ex) || attempt >= 2) {
+                    throw new AiStateUnavailableException("Failed to commit terminal state " + runId, ex);
+                }
+                sleepTerminalRetry(attempt);
+            }
+        }
+        throw new AiStateUnavailableException("Failed to commit terminal state " + runId);
+    }
+
+    private static void sleepTerminalRetry(int attempt) {
+        try {
+            Thread.sleep(25L * (attempt + 1));
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void afterTerminalCommit(RunSnapshot snapshot, Duration ttl) {
+        String runId = snapshot.getRunId();
+        releaseRunLease(runId);
+        forgetRunIndexRepair(snapshot.getTenantId(), snapshot.getUserId(), runId);
+        if (StringUtils.isNotBlank(snapshot.getSessionId())) {
+            registerSessionRunIndexBestEffort(snapshot.getSessionId(), snapshot.getTenantId(),
+                    snapshot.getUserId(), runId, ttl);
+        }
     }
 
     /**
@@ -2975,6 +3322,59 @@ public class RunStore {
         }
     }
 
+    /**
+     * relay 使用的<b>严格变体</b>：不吞异常，返回"current 是否已不再指向本 run"。
+     *
+     * <p>与 {@link #clearSessionCurrent(String, String)} 的区别只有失败口径：读当前索引、读活跃候选、
+     * CAS 删除/回填任一步失败都向上抛（{@link AiStateUnavailableException} 或 Redis 运行时异常），
+     * 由 {@link TerminalOutboxRelay} 保留 outbox 重试；绝不把"没确认"包装成成功。
+     *
+     * @return true = current 已删除或已回指他轮（无需再处理）；false = CAS 后仍指向本 run
+     */
+    public boolean clearSessionCurrentStrict(String sessionId, String runId) {
+        if (StringUtils.isBlank(sessionId) || StringUtils.isBlank(runId)) {
+            return true;
+        }
+        String key = sessionCurrentKey(sessionId);
+        String current = this.redis.opsForValue().get(key);
+        if (!runId.equals(current)) {
+            return true;
+        }
+        forgetActiveRun(sessionId, runId);
+        RunSnapshot fallback = strictFallbackActiveRun(sessionId, runId);
+        if (fallback == null) {
+            isDeleteSessionCurrentIfOwned(key, runId);
+        } else if (isSetSessionCurrentIfOwned(key, runId, fallback.getRunId())) {
+            markActiveRun(sessionId, fallback.getRunId(), fallback.getUpdatedAtMs());
+        }
+        return !runId.equals(this.redis.opsForValue().get(key));
+    }
+
+    /**
+     * 严格回退候选读取：索引读失败直接抛；候选快照读失败也直接抛（不猜"没有活跃轮"）。
+     */
+    private RunSnapshot strictFallbackActiveRun(String sessionId, String runId) {
+        Set<String> index = sessionRunIds(sessionId);
+        RunSnapshot fallback = null;
+        for (String candidateId : index) {
+            if (runId.equals(candidateId)) {
+                continue;
+            }
+            RunSnapshot candidate = get(candidateId);
+            if (candidate == null || (!RunSnapshot.SUSPENDED.equals(candidate.getStatus())
+                    && !RunSnapshot.RUNNING.equals(candidate.getStatus()))) {
+                continue;
+            }
+            if (fallback == null || candidate.getUpdatedAtMs() > fallback.getUpdatedAtMs()
+                    || (candidate.getUpdatedAtMs() == fallback.getUpdatedAtMs()
+                    && RunSnapshot.SUSPENDED.equals(candidate.getStatus())
+                    && !RunSnapshot.SUSPENDED.equals(fallback.getStatus()))) {
+                fallback = candidate;
+            }
+        }
+        return fallback;
+    }
+
     private RunSnapshot fallbackActiveRun(String sessionId, String runId) {
         // ===== 回退：SMEMBERS + 逐个快照（current 索引缺失时）=====
         Set<String> index;
@@ -3464,22 +3864,23 @@ public class RunStore {
     }
 
     /**
-     * 池饱和回滚：删掉本轮<b>需要同生同死</b>的 15 个业务状态键。
+     * 池饱和回滚：删掉本轮<b>需要同生同死</b>的 16 个业务状态键。
      *
      * <p><b>不是"这一轮的全部键"</b>：{@code ai:beat:<runId>}（心跳戳）、
      * {@code ai:activity:<runId>}（业务活动锚点）与 {@code ai:cancel:{<tenantId>:<userId>:run:<runId>}}（取消标志）刻意不在其中
      * —— 前两者是观测/判据面（裸前缀、单键命令）、后者要活到驱动线程看见它，各自按 TTL 走；
      * {@code ai:lock:* }（taskId 维度）更不在，资源锁的寿命与 run 的生死无关。
      *
-     * <p><b>删后语义 = 原子性恢复</b>：15 键全部带 {@code {<tenantId>:<userId>:run:<runId>}} tag ⇒ 同槽 ⇒
+     * <p><b>删后语义 = 原子性恢复</b>：16 键全部带 {@code {<tenantId>:<userId>:run:<runId>}} tag ⇒ 同槽 ⇒
      * 这一条 {@code DEL} 在真集群里是"一条命令、原子生效"。注意这不是"不加 tag 就会 CROSSSLOT"——
      * 真实 Lettuce 的 {@code del(Iterable)} 会按槽分区、<b>静默拆成 N 条</b>，故障形态是
      * <b>原子性丢失</b>（删到一半崩 = 半截状态），不是报错；测试替身对多键跨槽抛异常比真客户端更严，
      * 属刻意选择（把"悄悄不原子"变成可见的红）。
      *
-     * <p>15 键 = 快照 / 轻量状态 / 待决 / 认领 / 台账 / 幂等索引 / seq / 事件 Stream / 续跑租约 /
-     * fence / req 位 / 决策 guard / <b>取号计数器</b> / UI 快照 / UI 快照版本。最后两个是 UI 恢复面
-     * （{@code ai:uisnap:}、{@code ai:uiver:}）：随轮次同生同死，避免刷新读到一条已回收轮次的旧快照。
+     * <p>16 键 = 快照 / 轻量状态 / 待决 / 认领 / 台账 / 幂等索引 / seq / 事件 Stream / 续跑租约 /
+     * fence / req 位 / 决策 guard / <b>取号计数器</b> / UI 快照 / UI 快照版本 / 终态 outbox。
+     * UI 恢复面（{@code ai:uisnap:}、{@code ai:uiver:}）与终态 outbox（{@code ai:termout:}）随轮次同生同死，
+     * 避免刷新读到一条已回收轮次的旧快照或永远无法 relay 的 outbox。
      * 取号计数器是 per-run 计数器（无业务语义，但不删就会随轮次永久留存）；轻量状态键必须与快照同生同死，
      * 否则删除后残留的状态串会让同 id 的新一轮被判成旧状态。
      */
@@ -3583,7 +3984,7 @@ public class RunStore {
         this.redis.delete(List.of(runKey(runId), runStateKey(runId), pendingKey(runId), claimKey(runId),
                 ledgerKey(runId), idemKey(runId), seqKey(runId), xeventsKey(runId), runLeaseKey(runId),
                 fenceKey(runId), reqKey(runId), decidedKey(runId), runLeaseEpochKey(runId),
-                uiSnapshotKey(runId), uiSnapshotVersionKey(runId)));
+                uiSnapshotKey(runId), uiSnapshotVersionKey(runId), terminalOutboxKey(runId)));
         // 全局索引成员是复合成员（{@code tenantId/userId/runId}）：只摘<b>本身份这一条</b>，
         // 同 runId 的其它租户/用户成员原样保留。
         // 15 键已经删成功时，索引清理失败<b>不得</b>把整次删除报成失败（会误报"15 键删除失败"并

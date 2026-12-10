@@ -78,6 +78,8 @@ class AiSessionPurgeServiceUiSnapshotTest {
 		seedSessionRun();
 		this.fake.strings.put(this.store.uiSnapshotKey(RUN_ID), "{\"runId\":\"" + RUN_ID + "\"}");
 		this.fake.strings.put(this.store.uiSnapshotVersionKey(RUN_ID), "7");
+		this.fake.hashes.put(this.store.terminalOutboxKey(RUN_ID),
+				new ConcurrentHashMap<>(Map.of("state", "PENDING", "payload", "{}", "runEpoch", "0")));
 
 		AiSessionPurgeService.PurgeResult result = this.service.purge(SESSION_ID, this.store.instanceId());
 
@@ -88,6 +90,8 @@ class AiSessionPurgeServiceUiSnapshotTest {
 			.doesNotContainKey(this.store.uiSnapshotKey(RUN_ID));
 		assertThat(this.fake.strings).as("UI 快照版本随轮次删除")
 			.doesNotContainKey(this.store.uiSnapshotVersionKey(RUN_ID));
+		assertThat(this.fake.hashes).as("终态 outbox 随轮次删除")
+			.doesNotContainKey(this.store.terminalOutboxKey(RUN_ID));
 		assertThat(this.fake.strings).doesNotContainKey(this.store.runKey(RUN_ID));
 	}
 

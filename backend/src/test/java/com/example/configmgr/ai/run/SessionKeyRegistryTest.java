@@ -24,17 +24,17 @@ class SessionKeyRegistryTest {
 
 	@Test
 	void registryCoversRunAndSessionScopesWithoutGaps() {
-		assertThat(SessionKeyRegistry.entries()).hasSize(26);
+		assertThat(SessionKeyRegistry.entries()).hasSize(27);
 		assertThat(SessionKeyRegistry.entries()).filteredOn(e -> e.scope() == SessionKeyRegistry.Scope.RUN)
-			.as("run 级 19 条（含轻量状态键、claim、xtrim 低水位、per-run 取号计数器、业务活动锚点与 UI 快照/版本）")
-			.hasSize(19);
+			.as("run 级 20 条（含轻量状态键、claim、xtrim 低水位、per-run 取号计数器、业务活动锚点、UI 快照/版本与终态 outbox）")
+			.hasSize(20);
 		assertThat(SessionKeyRegistry.entries()).filteredOn(e -> e.scope() == SessionKeyRegistry.Scope.SESSION)
 			.as("session 级 7 条（session:current + ctx 两件套 + safety + create_task 草案 + 活动续期游标 + 反馈 HASH）")
 			.hasSize(7);
 		assertThat(SessionKeyRegistry.entries()).extracting(SessionKeyRegistry.Entry::prefix)
 			.contains("ai:run:", "ai:runstate:", "ai:pending:", "ai:seq:", "ai:xevents:", "ai:xtrim:", "ai:req:",
 					"ai:decided:", "ai:fence:run:", "ai:lease:epoch:", "ai:cancel:", "ai:beat:", "ai:activity:",
-					"ai:ledger:", "ai:idem:", "ai:claim:", "ai:observed:", "ai:uisnap:", "ai:uiver:",
+					"ai:ledger:", "ai:idem:", "ai:claim:", "ai:observed:", "ai:uisnap:", "ai:uiver:", "ai:termout:",
 					"ai:session:current:", "ai:ctx:",
 					"ai:ctx:ledger:", "ai:safety:", "ai:ctdraft:", "ai:session:user-activity-shard:", "ai:fb:");
 	}
@@ -46,8 +46,16 @@ class SessionKeyRegistryTest {
 		// （L-139 后逐键 try，不再锁"恰好 5 次调用"的形态）
 		assertThat(SessionKeyRegistry.renewalPrefixes(SessionKeyRegistry.Renewal.HEARTBEAT)).containsExactly(
 				"ai:run:", "ai:runstate:", "ai:pending:", "ai:seq:", "ai:xevents:", "ai:xtrim:",
-				"ai:uisnap:", "ai:uiver:");
-		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.HEARTBEAT)).hasSize(8);
+				"ai:uisnap:", "ai:uiver:", "ai:termout:");
+		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.HEARTBEAT)).hasSize(9);
+	}
+
+	@Test
+	void terminalOutboxJoinsTheHeartbeatFace() {
+		assertThat(SessionKeyRegistry.renewalPrefixes(SessionKeyRegistry.Renewal.HEARTBEAT))
+			.contains("ai:termout:");
+		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.HEARTBEAT))
+			.as("终态 outbox 与 run 同寿：心跳面 9 键").hasSize(9);
 	}
 
 	@Test
@@ -58,8 +66,8 @@ class SessionKeyRegistryTest {
 
 	@Test
 	void heartbeatAndReadFacesTogetherCoverTheElevenTouchKeys() {
-		// touchActiveRun = 心跳 8（含 xtrim、UI 快照/版本）+ 读侧 5（cancel 之前是 5+3；取号计数器与 fence 同面后是 5+5）
-		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.HEARTBEAT)).hasSize(8);
+		// touchActiveRun = 心跳 9（含 xtrim、UI 快照/版本、终态 outbox）+ 读侧 5
+		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.HEARTBEAT)).hasSize(9);
 		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.READ)).hasSize(5);
 	}
 
@@ -82,7 +90,7 @@ class SessionKeyRegistryTest {
 			.extracting(builder -> builder.apply("r1"))
 			.containsExactly(store.runKey("r1"), store.runStateKey("r1"), store.pendingKey("r1"), store.seqKey("r1"),
 					store.xeventsKey("r1"), RunStore.runScopedKey(RedisFrameStore.XTRIM_PREFIX, "r1"),
-					store.uiSnapshotKey("r1"), store.uiSnapshotVersionKey("r1"));
+					store.uiSnapshotKey("r1"), store.uiSnapshotVersionKey("r1"), store.terminalOutboxKey("r1"));
 	}
 
 	@Test

@@ -68,8 +68,9 @@ class RunStoreUiSnapshotKeyTest {
 
 			assertThat(fake.strings).doesNotContainKeys(store.uiSnapshotKey(RUN_ID), store.uiSnapshotVersionKey(RUN_ID));
 			assertThat(fake.templateDeletes).as("仍是一条多键 DEL").hasValue(1);
-			assertThat(fake.lastDeletedKeys).hasSize(15)
-				.contains(store.uiSnapshotKey(RUN_ID), store.uiSnapshotVersionKey(RUN_ID));
+			assertThat(fake.lastDeletedKeys).hasSize(16)
+				.contains(store.uiSnapshotKey(RUN_ID), store.uiSnapshotVersionKey(RUN_ID),
+						store.terminalOutboxKey(RUN_ID));
 		}
 	}
 

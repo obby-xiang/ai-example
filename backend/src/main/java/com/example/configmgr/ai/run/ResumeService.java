@@ -548,6 +548,45 @@ public class ResumeService {
         return out;
     }
 
+    /**
+     * <b>第二发现面</b>：按当前身份从既有 {@code ai:runs:<tenant>:<user>} 有界分页找终态 outbox，
+     * 不依赖 {@code ai:recovery:due} 是否登记成功。只返回带 termout 的终态轮，不驱动模型。
+     *
+     * <p>无请求身份（系统启动线程）时返回空 —— 既有 run 索引按身份分片，不做全库 SCAN、不新增全局索引。
+     */
+    public List<Map<String, Object>> listTerminalOutboxRunsFromRunIndex(long offset, int limit) {
+        TenantUser current = RequestContextUtils.currentOrNull();
+        if (current == null) {
+            return List.of();
+        }
+        RunStore.RunListPage page = this.store.runListPage(current.tenantId(), current.userId(), offset, limit);
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (RunStore.RunListEntry entry : page.entries()) {
+            appendTerminalOutboxRun(out, entry.runId(), current.tenantId(), current.userId());
+        }
+        return out;
+    }
+
+    private void appendTerminalOutboxRun(List<Map<String, Object>> out, String runId, long tenantId, long userId) {
+        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(tenantId, userId)) {
+            RunSnapshot snapshot = this.store.get(runId, tenantId, userId);
+            if (snapshot == null || !RunSnapshot.isTerminal(snapshot.getStatus())
+                    || this.store.readTerminalOutbox(runId) == null) {
+                return;
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("runId", runId);
+            item.put("tenantId", tenantId);
+            item.put("userId", userId);
+            item.put("status", snapshot.getStatus());
+            item.put("outboxPending", true);
+            out.add(item);
+        } catch (RuntimeException ex) {
+            log.warn("run-index terminal outbox discovery skipped runId={} (kept for next bounded page)",
+                    runId, ex);
+        }
+    }
+
     private List<Map<String, Object>> discoverRecoveryRuns(int recoveryLimit) {
         List<Map<String, Object>> out = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
@@ -667,8 +706,11 @@ public class ResumeService {
             }
         }
         long activeAtMs = activeAtMs(snapshot);
+        boolean outboxPending = hasTerminalOutbox(runId);
         if (RunSnapshot.isTerminal(snapshot.getStatus())) {
-            this.store.isRecoveryCandidateRemoved(runId, tenantId, userId, expectedDueAtMs);
+            if (!outboxPending) {
+                this.store.isRecoveryCandidateRemoved(runId, tenantId, userId, expectedDueAtMs);
+            }
         } else {
             this.store.isRecoveryCandidateDeferred(runId, tenantId, userId, expectedDueAtMs,
                     System.currentTimeMillis() + this.properties.getResume().getZombieAge().toMillis());
@@ -678,6 +720,7 @@ public class ResumeService {
         item.put("tenantId", snapshot.getTenantId());
         item.put("userId", snapshot.getUserId());
         item.put("status", snapshot.getStatus());
+        item.put("outboxPending", outboxPending);
         item.put("updatedAtMs", snapshot.getUpdatedAtMs());
         item.put("dueAtMs", expectedDueAtMs);
         item.put("activeAtMs", activeAtMs);
@@ -686,6 +729,18 @@ public class ResumeService {
         item.put("pendingUnresolved", pendingIds(pendings, false));
         item.put("unresolvedExternal", pendingIds(pendings, true));
         return item;
+    }
+
+    /**
+     * 终态 outbox 是否存在；读失败按“可能有”处理，让扫描把它交给 relay 并以失败可见，而不是静默跳过。
+     */
+    private boolean hasTerminalOutbox(String runId) {
+        try {
+            return this.store.readTerminalOutbox(runId) != null;
+        } catch (RuntimeException ex) {
+            log.warn("terminal outbox discovery read failed runId={} (treated as pending)", runId, ex);
+            return true;
+        }
     }
 
     /**
@@ -1349,6 +1404,18 @@ public class ResumeService {
                 && (identity.tenantId() != snapshot.getTenantId() || identity.userId() != snapshot.getUserId());
     }
 
+    /**
+     * startup/sweep 发现面专用的终态 outbox 推进：只 relay，不驱动模型、不复活终态。
+     *
+     * @return true = 全部条目已确认且 outbox 已删除；false = 仍待重试
+     */
+    public boolean relayTerminalOutbox(String runId) {
+        if (this.chatService == null || runId == null) {
+            return false;
+        }
+        return this.chatService.relayTerminalOutbox(runId).historyComplete();
+    }
+
     private ResumeResult terminalResumeResult(ResumeState state) {
         if (!RunSnapshot.isTerminal(state.snapshot.getStatus())) {
             return null;
@@ -1357,12 +1424,11 @@ public class ResumeService {
         boolean done = RunSnapshot.DONE.equals(state.snapshot.getStatus());
         state.body.put("resumed", false);
         state.body.put("reason", cancelled ? "ALREADY_CANCELLED" : done ? "ALREADY_DONE" : "ALREADY_FAILED");
-        if (done && this.chatService != null) {
-            ResilientChatService.TerminalTranscriptRecovery recovery = this.chatService.recoverTerminalTranscript(
-                    state.snapshot, () -> isTerminalRecoveryPurgeAllowed(state.sessionId));
+        if (this.chatService != null) {
+            ResilientChatService.TerminalTranscriptRecovery recovery = this.chatService.relayTerminalOutbox(state.runId);
             if (recovery.attempted()) {
                 state.body.put("historyComplete", recovery.historyComplete());
-                if (recovery.historyComplete()) {
+                if (done && recovery.historyComplete()) {
                     state.body.put("resumed", true);
                     state.body.put("reason", "TRANSCRIPT_RECOVERED");
                 }
@@ -2418,18 +2484,24 @@ public class ResumeService {
                     : com.example.configmgr.common.ErrorCodes.AI_RESUME_FAILED + "：续跑执行失败")
                     + "（" + ex.getClass().getSimpleName() + "）");
             target.setInFlightToolCalls(new ArrayList<>());
-            if (!this.store.saveTerminalUnlessCancelled(target)) {
+            if (this.chatService == null) {
+                log.warn("resume failure terminal not committed runId={} (no outbox relay assembly; error frame still sent)",
+                        snapshot.getRunId());
+                if (emitError != null) {
+                    emitError.run();
+                }
+                return;
+            }
+            ResilientChatService.OutsideTurnResult result =
+                    this.chatService.failOutsideTurn(target, failureCode, failureMessage);
+            if ("CANCELLED_PRIORITY".equals(result.reason())) {
                 log.info("resume failure terminal state refused by cancel-priority guard "
                                 + "runId={} (no error frame; cancel finalize owns terminal state/frame)",
                         snapshot.getRunId());
                 return;
             }
-            // F：终态出口的进程内清理（与 cancel/finish 同一个统一出口；幂等）。
-            // 直接交出手里的终态快照：复读会按收尾线程身份拼键，身份不符时读不到 → RUN 绑定静默留存。
-            if (this.chatService != null) {
-                this.chatService.recordFailureTerminal(target, failureHistory);
-                this.chatService.clearTerminalRunState(target.getRunId(), target);
-            }
+            this.chatService.convergeFailureMemory(target, failureHistory);
+            this.chatService.clearTerminalRunState(target.getRunId(), target);
             if (emitError != null) {
                 emitError.run();
             }
@@ -3027,14 +3099,16 @@ public class ResumeService {
             target.setInFlightToolCalls(new ArrayList<>());
             target.setAssistantContent(null);
             // 取消优先：取消已先到 ⇒ 不写 FAILED、不发 error（取消侧发 done{cancelled:true}）。
-            if (!this.store.saveTerminalUnlessCancelled(target)) {
-                log.info("resume hard negative yields to cancel runId={} (no FAILED, no error frame)", runId);
-                return;
-            }
-            // F：终态出口的进程内清理（幂等；失败只影响内存卫生）。
-            // 直接交出刚写成 FAILED 的快照，避免按交棒/续跑线程身份复读时因归属不符而漏写完成态。
-            if (this.chatService != null) {
-                this.chatService.recordFailureTerminal(target, failureHistory);
+            if (this.chatService == null) {
+                log.warn("resume hard negative not committed runId={} (no outbox relay assembly; error frame still sent)", runId);
+            } else {
+                ResilientChatService.OutsideTurnResult result =
+                        this.chatService.failOutsideTurn(target, ErrorCodes.AI_PROVIDER_GONE, PROVIDER_GONE_MESSAGE);
+                if ("CANCELLED_PRIORITY".equals(result.reason())) {
+                    log.info("resume hard negative yields to cancel runId={} (no FAILED, no error frame)", runId);
+                    return;
+                }
+                this.chatService.convergeFailureMemory(target, failureHistory);
                 this.chatService.clearTerminalRunState(runId, target);
             }
             SseChatEmitter out = this.registry == null ? null : this.registry.of(runId);

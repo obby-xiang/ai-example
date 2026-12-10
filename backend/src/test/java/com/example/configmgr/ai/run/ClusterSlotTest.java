@@ -37,7 +37,7 @@ import static org.mockito.Mockito.mock;
  * {@code IllegalStateException} ⇒ 500）：只修 ACQUIRE 会第一次让 {@code epoch>0} 成立，
  * 于是"每次快照写都 500"，比现状（静默无 fencing）更糟 —— 两者<b>必须同批</b>；</li>
  * <li>{@code IDEM_PUSH} 跨槽炸在<b>不可撤销的副作用已经发生之后</b>（台账与索引都没写 ⇒ 续跑再执行一遍）；</li>
- * <li>{@code deleteRun} 的 15 键 {@code DEL} 跨槽：客户端会按槽拆键 ⇒ 原子性没了（严格实现直接报错）。</li>
+ * <li>{@code deleteRun} 的 16 键 {@code DEL} 跨槽：客户端会按槽拆键 ⇒ 原子性没了（严格实现直接报错）。</li>
  * </ul>
  *
  * <p><b>断言的是行为</b>：Cluster 口径下每一族都真的走通（拿到租约、写进快照、台账与索引同落、
@@ -148,25 +148,26 @@ class ClusterSlotTest {
 			.as("IDEM_PUSH：台账与幂等索引必须同槽").isEqualTo(FakeLeaseRedis.slot(this.store.idemKey(RUN_ID)));
 	}
 
-	// ── R1-05：deleteRun 的 15 键同槽，一条 DEL 原子清空 ─────────────────────
+	// ── R1-05：deleteRun 的 16 键同槽，一条 DEL 原子清空 ─────────────────────
 
 	/**
-	 * 一轮的<b>15 个键必须落同一槽</b>（tag = {@code {run:<runId>}}，且不许留旧裸键形）。
+	 * 一轮的<b>16 个键必须落同一槽</b>（tag = {@code {run:<runId>}}，且不许留旧裸键形）。
 	 *
-	 * <p>为什么是"全部 15"而不是"多键脚本用到的那几个"：{@code deleteRun} 用<b>一条</b>
+	 * <p>为什么是"全部 16"而不是"多键脚本用到的那几个"：{@code deleteRun} 用<b>一条</b>
 	 * {@code DEL} 清这一轮的全部键 —— 只要有一个键在别的槽上，这条命令在 Cluster 下就会被拆成
 	 * N 条（原子性消失），严格客户端还会直接报错。
 	 */
 	@Test
-	void fifteenRunKeysShareOneSlot() {
+	void sixteenRunKeysShareOneSlot() {
 		Set<String> keys = new LinkedHashSet<>(List.of(this.store.runKey(RUN_ID), this.store.pendingKey(RUN_ID),
 				this.store.claimKey(RUN_ID), this.store.ledgerKey(RUN_ID), this.store.idemKey(RUN_ID),
 				this.store.runStateKey(RUN_ID), this.store.seqKey(RUN_ID), this.store.xeventsKey(RUN_ID),
 				this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID), this.store.reqKey(RUN_ID),
 				this.store.decidedKey(RUN_ID), this.store.runLeaseEpochKey(RUN_ID),
-				this.store.uiSnapshotKey(RUN_ID), this.store.uiSnapshotVersionKey(RUN_ID)));
+				this.store.uiSnapshotKey(RUN_ID), this.store.uiSnapshotVersionKey(RUN_ID),
+				this.store.terminalOutboxKey(RUN_ID)));
 
-		assertThat(keys).as("15 个键两两不同（拼接口没把两个键名合成一个）").hasSize(15);
+		assertThat(keys).as("16 个键两两不同（拼接口没把两个键名合成一个）").hasSize(16);
 		assertThat(keys).allSatisfy(key -> assertThat(key).as("键形必须带身份 run tag")
 			.contains(":run:" + RUN_ID + "}"));
 		int slot = FakeLeaseRedis.slot(this.store.runKey(RUN_ID));
@@ -193,8 +194,8 @@ class ClusterSlotTest {
 	/**
 	 * 帧日志三族的键名与 {@link RunStore} 的键方法<b>逐字相同</b>（写方在 FrameStore、删/续期方在 RunStore）。
 	 *
-	 * <p>这条是"15 键同槽"能否成立的前提：{@code RedisFrameStore} 若自己拼名字（裸前缀），
-	 * 写方与删方就落在两个键上 —— 事件日志永不回收、也永不续期，而且 15 键里那个"xevents"其实是空键。
+	 * <p>这条是"16 键同槽"能否成立的前提：{@code RedisFrameStore} 若自己拼名字（裸前缀），
+	 * 写方与删方就落在两个键上 —— 事件日志永不回收、也永不续期，而且 16 键里那个"xevents"其实是空键。
 	 */
 	@Test
 	void frameStoreAndRunStoreAgreeOnKeyNames() {
@@ -235,7 +236,7 @@ class ClusterSlotTest {
 	 * <p>覆盖"写新删旧/写旧删新"这类键形不一致：只要有一族两边拼得不一样，本用例必红。
 	 */
 	@Test
-	void writeReadThenDeleteAllFifteenKeysInOneCommand() {
+	void writeReadThenDeleteAllSixteenKeysInOneCommand() {
 		this.store.tryAcquireRunLease(RUN_ID).orElseThrow();
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId(RUN_ID);
@@ -271,14 +272,15 @@ class ClusterSlotTest {
 		this.fake.resetCounters();
 		this.store.deleteRun(RUN_ID);
 
-		assertThat(this.fake.templateDeletes).as("15 键一条 DEL（不是 N 条单键删）").hasValue(1);
-		assertThat(this.fake.lastDeletedKeys).as("一条命令恰好带 15 个键").hasSize(15);
+		assertThat(this.fake.templateDeletes).as("16 键一条 DEL（不是 N 条单键删）").hasValue(1);
+		assertThat(this.fake.lastDeletedKeys).as("一条命令恰好带 16 个键").hasSize(16);
 		Set<String> expected = new LinkedHashSet<>(List.of(this.store.runKey(RUN_ID),
 				this.store.pendingKey(RUN_ID), this.store.claimKey(RUN_ID), this.store.ledgerKey(RUN_ID),
 				this.store.idemKey(RUN_ID), this.store.runStateKey(RUN_ID), this.store.seqKey(RUN_ID),
 				this.store.xeventsKey(RUN_ID), this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID),
 				this.store.reqKey(RUN_ID), this.store.decidedKey(RUN_ID), this.store.runLeaseEpochKey(RUN_ID),
-				this.store.uiSnapshotKey(RUN_ID), this.store.uiSnapshotVersionKey(RUN_ID)));
+				this.store.uiSnapshotKey(RUN_ID), this.store.uiSnapshotVersionKey(RUN_ID),
+				this.store.terminalOutboxKey(RUN_ID)));
 		assertThat(new LinkedHashSet<>(this.fake.lastDeletedKeys)).isEqualTo(expected);
 
 		assertThat(this.store.get(RUN_ID)).as("快照已删").isNull();

@@ -15,7 +15,7 @@ import java.util.function.Function;
  *
  * <h2>为什么要有这张表</h2>
  * "哪些 Redis 键活多久、由谁续期"涉及三处：{@link RunStore#renewSuspensionTtl}
- * （挂起数据自有 TTL 面，8 类）、{@link RunStore#touchActiveRun}（用户读/决策追加 5 类）、
+ * （挂起数据自有 TTL 面，9 类）、{@link RunStore#touchActiveRun}（用户读/决策追加 5 类）、
  * {@link CancellationRegistry}（取消标志，TTL 自己算 `total-budget × 2`）。分散维护时，
  * 新增一个"与会话同寿"的键必然漏一处（取消标志就是漏掉的那一处：会话 24h、取消信号只有 10min）。
  * 本表把"键族 → 作用域 → 续期面 → 说明"一次登记，续期动作只从本表派生。
@@ -23,8 +23,8 @@ import java.util.function.Function;
  * <h2>三档续期面（口径固定；改档 = 改语义，须同步用例）</h2>
  * <ul>
  * <li>{@link Renewal#HEARTBEAT}：挂起数据自有 TTL 面，仅供明确用户读侧的续期路径使用；
- * ConfirmGate 后台心跳不调用。<b>键数 = 8</b>（快照 / 轻量状态 / 待决 / seq / 事件 Stream / xtrim /
- * UI 快照 / UI 快照版本）；
+ * ConfirmGate 后台心跳不调用。<b>键数 = 9</b>（快照 / 轻量状态 / 待决 / seq / 事件 Stream / xtrim /
+ * UI 快照 / UI 快照版本 / 终态 outbox）；
  * {@code RunStoreSlidingTtlTest} 断言<b>每个应续的键都续到了</b>（L-139 后不再锁调用次数形态，
  * 因为逐键 try 下"某键失败"不应改变其余键的续期）。</li>
  * <li>{@link Renewal#READ}：任何实例的读/决策（{@code touchActiveRun}）在心跳面<b>之上追加</b>的键
@@ -41,22 +41,22 @@ import java.util.function.Function;
  * <li><b>短命协调键</b>：{@code ai:lock:task|job:* } 与 {@code ai:lease:run:*}（短临界区/租约，不随会话续期）。</li>
  * </ul>
  *
- * <h2>两套数字要说清（当前为 19 / 15）</h2>
+ * <h2>两套数字要说清（当前为 20 / 16）</h2>
  * <ul>
- * <li><b>本表的 run 级登记 = 19 条</b>（见 {@link #RUN_KEY_COUNT}）：快照 / 轻量状态 / 待决 / seq /
- * 事件 Stream / xtrim / UI 快照 / UI 快照版本（心跳 8）＋ req / decided / fence / cancel（读侧 4）＋
+ * <li><b>本表的 run 级登记 = 20 条</b>（见 {@link #RUN_KEY_COUNT}）：快照 / 轻量状态 / 待决 / seq /
+ * 事件 Stream / xtrim / UI 快照 / UI 快照版本 / 终态 outbox（心跳 9）＋ req / decided / fence / cancel（读侧 4）＋
  * beat / ledger / idem / activity / claim / observed（随写 6）＋ <b>取号计数器</b>（读侧，与 fence 同面）。
  * 本表只登记"谁需要被续期"，不登记"谁要被删除"。</li>
- * <li><b>{@code deleteRun} 手里的 = 15 个</b>：本表 19 条里去掉 {@code ai:beat:} / {@code ai:activity:}
+ * <li><b>{@code deleteRun} 手里的 = 16 个</b>：本表 20 条里去掉 {@code ai:beat:} / {@code ai:activity:}
  * / {@code ai:cancel:} / {@code ai:observed:}（各自按 TTL 走），加上本表不登记的 {@code ai:lease:run:}；
- * {@code ai:xtrim:} 由销毁流程的观测键精确删除（不在 15 键内）。
+ * {@code ai:xtrim:} 由销毁流程的观测键精确删除（不在 16 键内）。
  * 两套数字不同不是笔误 —— 一个是"续期面"，一个是"同生同死面"。</li>
  * </ul>
  *
  * <h2>hash tag 口径（B23L1 批① Cluster 硬阻断）</h2>
- * 判定标准 = <b>"它是不是 {@code deleteRun} 手里那一轮 15 键中的一员"</b>（这一族全部同 tag ⇒ 同槽）：
+ * 判定标准 = <b>"它是不是 {@code deleteRun} 手里那一轮 16 键中的一员"</b>（这一族全部同 tag ⇒ 同槽）：
  * <ul>
- * <li><b>带 {@code {<tenantId>:<userId>:run:<runId>}} tag</b>（15 键，全在 {@link RunStore} 的键方法里；
+ * <li><b>带 {@code {<tenantId>:<userId>:run:<runId>}} tag</b>（16 键，全在 {@link RunStore} 的键方法里；
  * 无身份上下文 = 拼键失败，不存在无身份键形）：
  * {@code ai:run:} / {@code ai:runstate:} / {@code ai:pending:} / {@code ai:claim:} /
  * {@code ai:ledger:} / {@code ai:idem:} /
@@ -64,11 +64,11 @@ import java.util.function.Function;
  * {@code ai:fence:run:} / {@code ai:req:} / {@code ai:decided:} / {@code ai:lease:epoch:}（取号）/
  * {@code ai:uisnap:} / {@code ai:uiver:}。
  * 三条多键脚本靠它同槽：{@code FENCED_SET}（快照+fence）、{@code IDEM_PUSH}（台账+索引）、
- * {@code ACQUIRE}（租约+计数器 —— 号与占用必须同序）；{@code deleteRun} 的 15 键
+ * {@code ACQUIRE}（租约+计数器 —— 号与占用必须同序）；{@code deleteRun} 的 16 键
  * {@code DEL} 也靠它回到"一条命令、原子生效"。
  * 取键一律走 {@link RunStore#runScopedKey(String, String)}（{@code RedisFrameStore} 的两族键同理）；</li>
  * <li><b>裸前缀 + 身份段</b>（{@code ai:beat:} / {@code ai:activity:} /
- * {@code ai:observed:}）：只进单键命令、不在 15 键里，无需同槽 —— 给它们加 tag 只牺牲分布，
+ * {@code ai:observed:}）：只进单键命令、不在 16 键里，无需同槽 —— 给它们加 tag 只牺牲分布，
  * 没有收益（{@code ai:activity} 的写是单键 Lua 原子 max，见 {@code RunStore#touchBusinessActivity}）。
  * 身份隔离靠 <b>{@code <tenantId>:<userId>:} 段</b>（{@code TenantKeyScope}），不靠 tag；
  * 本表登记同样用 {@code TenantKeyScope.scoped(prefix, runId)} 装配，与
@@ -91,7 +91,7 @@ public final class SessionKeyRegistry {
     public enum Renewal {
 
         /**
-         * 挂起数据自有 TTL 面（8 类）；只由明确用户读侧的续期路径使用。
+         * 挂起数据自有 TTL 面（9 类）；只由明确用户读侧的续期路径使用。
          */
         HEARTBEAT,
 
@@ -149,7 +149,7 @@ public final class SessionKeyRegistry {
     private static final List<Entry> ENTRIES = buildEntries();
 
     /**
-     * run 级登记条数（19：8 心跳 + 5 读侧追加〔含取号计数器〕+ 6 随写）。
+     * run 级登记条数（20：9 心跳 + 5 读侧追加〔含取号计数器〕+ 6 随写）。
      */
     public static final int RUN_KEY_COUNT = RUN_KEYS.size();
 
@@ -158,7 +158,7 @@ public final class SessionKeyRegistry {
 
     private static List<RunKey> runKeys() {
         List<RunKey> keys = new ArrayList<>();
-        // 1) 挂起期心跳面（8 类）：会话活着，卡的后台数据就活着
+        // 1) 挂起期心跳面（9 类）：会话活着，卡的后台数据就活着
         keys.add(new RunKey(RunStore.RUN_PREFIX, runId -> RunStore.runScopedKey(RunStore.RUN_PREFIX, runId),
                 List.of(Renewal.HEARTBEAT), "轮快照（含挂起中的 assistant(tool_calls)）"));
         keys.add(new RunKey(RunStore.RUN_STATE_PREFIX,
@@ -179,6 +179,9 @@ public final class SessionKeyRegistry {
         keys.add(new RunKey(RunStore.UI_SNAPSHOT_VERSION_PREFIX,
                 runId -> RunStore.runScopedKey(RunStore.UI_SNAPSHOT_VERSION_PREFIX, runId),
                 List.of(Renewal.HEARTBEAT), "UI 快照版本（CAS/fence 对账；与快照同槽同寿）"));
+        keys.add(new RunKey(RunStore.TERMINAL_OUTBOX_PREFIX,
+                runId -> RunStore.runScopedKey(RunStore.TERMINAL_OUTBOX_PREFIX, runId),
+                List.of(Renewal.HEARTBEAT), "终态待转发 outbox（relay 未完成前与 run 同寿）"));
         // 2) 读侧续期面追加（契约位 / 决策 guard / fence / 取消信号）
         keys.add(new RunKey(RunStore.REQ_PREFIX, runId -> RunStore.runScopedKey(RunStore.REQ_PREFIX, runId),
                 List.of(Renewal.READ), "请求帧已发位（L0 契约位）"));
@@ -250,14 +253,14 @@ public final class SessionKeyRegistry {
     }
 
     /**
-     * 全部登记（run 级 19 条 + session 级 7 条）。
+     * 全部登记（run 级 20 条 + session 级 7 条）。
      */
     public static List<Entry> entries() {
         return ENTRIES;
     }
 
     /**
-     * 某一续期面的 run 级键装配器（顺序稳定 = 心跳 8 类先、读侧追加在后）。
+     * 某一续期面的 run 级键装配器（顺序稳定 = 心跳 9 类先、读侧追加在后）。
      *
      * <p>只返回 run 级：session 级键（`*:<sessionId>`）在续期点由调用方单独处理
      * （{@code RunStore#renewSessionCurrent}），因为它的入参是 sessionId 而不是 runId。
@@ -273,7 +276,7 @@ public final class SessionKeyRegistry {
     }
 
     /**
-     * 某续期面的键前缀清单（断言用：心跳面必须恰好 8 条）。
+     * 某续期面的键前缀清单（断言用：心跳面必须恰好 9 条）。
      */
     public static List<String> renewalPrefixes(Renewal renewal) {
         List<String> prefixes = new ArrayList<>();

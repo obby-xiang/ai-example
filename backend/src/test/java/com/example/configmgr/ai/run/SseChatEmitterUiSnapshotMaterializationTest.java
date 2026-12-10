@@ -64,6 +64,26 @@ class SseChatEmitterUiSnapshotMaterializationTest {
 	}
 
 	@Test
+	void terminalMaterialThenDoneArchiveNeverRegressesSnapshotVersion() throws Exception {
+		InMemoryFrameStore frames = new InMemoryFrameStore(new ArrayList<>());
+		SseChatEmitter emitter = emitter(new InMemoryRunStore(), frames);
+		emitter.start("session-terminal-version");
+		emitter.delta("正文");
+
+		SseChatEmitter.TerminalMaterial material = emitter.terminalMaterial(
+				new UiRunProjector.TerminalEntryRequest(RunSnapshot.DONE, null, null, false, "问", 1L, 1L));
+		long committedVersion = AiJsonUtils.OBJECT_MAPPER.readTree(material.uiSnapshotJson())
+				.path("snapshotVersion").asLong();
+
+		emitter.done(Map.of(), "deepseek-flash", Map.of("cancelled", false));
+
+		Long archivedVersion = frames.uiSnapshotVersion(RUN_ID);
+		assertThat(archivedVersion).isNotNull().isGreaterThan(committedVersion);
+		UiRunSnapshot archived = AiJsonUtils.OBJECT_MAPPER.readValue(frames.uiSnapshot(RUN_ID), UiRunSnapshot.class);
+		assertThat(archived.status()).isEqualTo(RunSnapshot.DONE);
+	}
+
+	@Test
 	void deltaFramesDoNotMaterializeButStayInStream() {
 		InMemoryFrameStore frames = new InMemoryFrameStore(new ArrayList<>());
 		SseChatEmitter emitter = emitter(new InMemoryRunStore(), frames);

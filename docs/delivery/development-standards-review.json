@@ -37887,6 +37887,47 @@
         "unicode-stream-parsing": {"status":"checked","reason":"占位按快照schema字段替换，正文/args同数字不变；未改SSE帧型、UTF-8解码或Unicode解析。"},
         "verification-review": {"status":"checked","reason":"最终20个单方法1/0含两互斥场景，BASE四FAIL单独证实；K3复终审PASS，格式化后838测试源编译成功，真实Redis/全量/前端/服务NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:c4ef0b984498f4c923830950db5b6526a309eaca4889bf8f135bf3033ba289c8",
+      "status": "reviewed",
+      "reason": "Task 3以run槽原子终态outbox和严格幂等relay替代DONE/transcript分步恢复，统一全部终态出口并删除旧Stream反推与补偿链，三个主文件净删除约2263行。独立DeepSeek最终规格/质量PASS，K3终审APPROVED；原子/取消/降级/启动发现/resume/版本等单方法及最终格式化test-compile通过。真实全量、Cluster、多实例与E2E NOT_RUN，P3-4既有竞争和startup身份边界明确defer。",
+      "reviewedAt": "2026-12-10T18:23:51+08:00",
+      "reviewer": "DeepSeek施工agent-1662；独立DeepSeek agent-1668复审PASS；K3.1 Pro agent-1648终审APPROVED",
+      "specChanges": [
+        {"change":"新增ai:termout，commitTerminal一次run槽Lua写run/runstate/uisnap/uiver/termout及fence。","reason":"终态、最终快照和待办不可分，禁止跨槽伪事务。","impact":"首个终态与取消优先、uiver CAS只增、有界连接重试；轻装配也走outbox，不恢复旧save路径或假取消。"},
+        {"change":"TerminalOutboxRelay按entries确认→HISTORY_WRITTEN→严格current CAS→删除outbox推进。","reason":"部分写入/current失败必须可重入且不重复，history与completed语义分离。","impact":"historyComplete只由entries确认决定；truncated可幂等收敛，outbox缺失为未知而非伪降级。"},
+        {"change":"成功/失败/取消/空回复/环外异常统一终态出口。","reason":"不得把错误包装成取消或静默不发终帧。","impact":"done显式historyComplete，FAILED不被转取消，ALREADY_TERMINAL不翻转，commit失败仍error；降级done(false+degraded)取代旧AI_TRANSCRIPT_WRITE_FAILED error。"},
+        {"change":"startup/resume发现终态outbox，due前置并提供有界run索引第二页。","reason":"提交成功后的崩溃不能依赖用户再次操作。","impact":"每拍64条、与due去重且只relay不驱动模型；全终态/resume先relay，due写失败+无身份startup仍只靠resume/TTL并如实披露。"},
+        {"change":"删除归档重建transcript、recoverTerminalTranscript和轻装配旧回退。","reason":"最终只保留统一投影+outbox一种恢复算法，不做旧数据兼容。","impact":"SseChatEmitter/ResilientChatService/ResumeService净删除约2263行，旧测试有效取消/拒绝/entryId断言迁移到新投影与relay。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java","status":"checked","reason":"终态条目投影辅助与统一entryId/状态来源，不再从Stream归档反推。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntry.java","status":"checked","reason":"支持投影派生条目的稳定字段与幂等写入，无新数据库面。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java","status":"checked","reason":"统一终态commit/relay、正确DONE/FAILED/CANCELLED与history flags，删除旧补偿并拆分方法低于50行。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java","status":"checked","reason":"全终态先relay及有界run索引第二发现面，不再回落旧recoverTerminalTranscript。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RunStore.java","status":"checked","reason":"同槽终态Lua、版本CAS、重试、严格current与termout生命周期，commit方法低于50行。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SessionKeyRegistry.java","status":"checked","reason":"termout纳入HEARTBEAT，心跳9/run20/delete16并同步注释。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java","status":"checked","reason":"终态材料仅取统一投影，删除归档重建约千行，commit→done版本单调。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java","status":"checked","reason":"due与run索引有界候选、due游标独立、只relay不驱动模型，无新线程或全库SCAN。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/TerminalOutbox.java","status":"checked","reason":"定义终态条目/身份/epoch及relay状态载荷，JSON Long字符串与同寿语义明确。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/TerminalOutboxRelay.java","status":"checked","reason":"严格幂等relay、history/completed分离、truncated收敛与失败保留重入。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/UiRunProjector.java","status":"checked","reason":"唯一投影派生终态transcript条目和最小终态材料，coveredSeq不复制version。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java","status":"checked","reason":"purge复用deleteRun覆盖termout并同步16键说明。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/AiController.java","status":"checked","reason":"环外失败仍发error、快照history按outbox派生，删除无生产者旧错误码解析。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/dto/UiSnapshotView.java","status":"checked","reason":"按termout状态透出historyComplete/transcriptDegraded，未知与false区分。"},
+        {"path":"backend/src/main/java/com/example/configmgr/common/ErrorCodes.java","status":"checked","reason":"删除已无生产者的AI_TRANSCRIPT_INCOMPLETE/WRITE_FAILED常量，其他错误码不变。"},
+        {"path":"docs/superpowers/plans/2026-12-10-ai-authoritative-recovery.md","status":"checked","reason":"补齐outbox生命周期、投影/resume/旧测试迁移与SseChatEmitter删除授权，保持单方法和双审约束。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用RunStore、ConversationTranscriptStore、UiRunProjector与既有recovery:due/run索引，无新依赖或第二恢复框架。"},
+        "java-api-style": {"status":"checked","reason":"新outbox使用record与既有JSON风格，K3终审后相关方法低于50行，15个后端生产文件IDEA Reformat返回ok。"},
+        "logging-exception-safety": {"status":"checked","reason":"commit失败可区分、环外仍error、relay失败保留重入，不假取消/完整或吞异常，旧无生产者错误码清理。"},
+        "toc-interaction": {"status":"checked","reason":"终态历史可静默恢复且不重复模型/业务动作，不新增用户提示，取消与失败状态真实。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"run槽原子提交、版本CAS、严格current、同寿termout、有界发现和全终态resume经双审，跨槽仅幂等relay。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"本批改变终态条目来源与恢复写序，未改SSE分块、UTF-8或Unicode解析。"},
+        "verification-review": {"status":"checked","reason":"K3终审APPROVED；五条final-new独立证据、原子/relay/startup/resume/降级等单方法和最终838源test-compile有效，真实全量/Cluster/E2E NOT_RUN。"}
+      }
     }
   ]
 }

@@ -107,6 +107,28 @@ public final class TranscriptEntries {
     }
 
     /**
+     * 纯正文/思考 assistant 条目（entryId 后缀稳定取自投影段序号）。
+     */
+    public static TranscriptEntry plainAssistant(String runId, long turnStartedAtMs, long atMs, String suffix,
+                                                 String text, String reasoning) {
+        return new TranscriptEntry(entryId(runId, "assistant", "text-" + suffix), "assistant", runId,
+                turnStartedAtMs, atMs, text, reasoning,
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, false, false, false, null);
+    }
+
+    /**
+     * 终态工具条目（带结果码与结局，与工具投影同源）。
+     */
+    public static TranscriptEntry toolTerminal(String runId, long turnStartedAtMs, long atMs, String toolCallId,
+                                               String name, String kind2, String status, String result,
+                                               String code, String outcome) {
+        return new TranscriptEntry(toolEntryId(runId, toolCallId), "tool", runId, turnStartedAtMs, atMs, null,
+                null, null, null, null, null, toolCallId, name, kind2, status, result, code, null, null, null,
+                null, null, null, outcome, null, null, null, false, false, false, null);
+    }
+
+    /**
      * 一轮终态历史 → 本轮条目（只投影<b>本 run</b>的 assistant/tool，避免把快照里携带的旧轮重复写入）。
      *
      * <p>判据：工具条目的 toolCallId 必须出现在本 run 的 pending 表；assistant 可以含本 run 的
