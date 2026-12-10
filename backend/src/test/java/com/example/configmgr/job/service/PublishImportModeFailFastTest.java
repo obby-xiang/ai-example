@@ -4,6 +4,9 @@ import com.example.configmgr.data.entity.ConfigDataRow;
 import com.example.configmgr.data.entity.ConfigStagingRow;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
+import com.example.configmgr.definition.repo.ConfigDefinitionRepository;
+import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.support.ConfigSeedFixtures;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.entity.ValidationIssue;
 import com.example.configmgr.job.repo.JobRepository;
@@ -13,6 +16,7 @@ import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.repo.TaskRepository;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.TestPropertySource;
@@ -55,6 +59,18 @@ class PublishImportModeFailFastTest {
     private ConfigStagingRowRepository stagingRowRepository;
     @Autowired
     private ValidationIssueRepository issueRepository;
+
+    @Autowired
+    private DefinitionService definitionService;
+
+    @Autowired
+    private ConfigDefinitionRepository definitionRepository;
+
+    /** 原依赖 glm 种子的 REGION_NETWORK 已发布行；现由测试自建（不碰生产种子）。 */
+    @BeforeEach
+    void seedFixture() {
+        ConfigSeedFixtures.seedRegionNetworkDataset(definitionService, definitionRepository, dataRowRepository);
+    }
 
     // ── U4：settings_json 是坏 JSON ⇒ 整批回滚 + 作业 FAILED + 作业级 issue（defCode "-"）──
 
@@ -104,7 +120,7 @@ class PublishImportModeFailFastTest {
         task.setSettingsJson(null);
         taskRepository.save(task);
 
-        Job job = run(task, staged(task, "REGION", "HB", "HB|100",
+        Job job = run(task, staged(task, "COUNTRY", "HB", "HB|100",
                 dataJson("HB", "100", "10.9.9.9"), before.getVersion()));
 
         assertThat(job.getStatus()).as("未配置 ⇒ 正常 MERGE，作业完成").isEqualTo(Job.JobStatus.COMPLETED);
@@ -123,7 +139,7 @@ class PublishImportModeFailFastTest {
         task.setSettingsJson("{}");
         taskRepository.save(task);
 
-        Job job = run(task, staged(task, "REGION", "HE", "HE|100",
+        Job job = run(task, staged(task, "COUNTRY", "HE", "HE|100",
                 dataJson("HE", "100", "10.222.0.1"), before.getVersion()));
 
         assertThat(job.getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
@@ -181,11 +197,12 @@ class PublishImportModeFailFastTest {
     }
 
     private String dataJson(String scope, String bandwidth, String gateway) {
-        return "{\"regionCode\":\"" + scope + "\",\"bandwidthMbps\":\"" + bandwidth
+        return "{\"territoryCode\":\"" + scope + "\",\"regionCode\":\"" + scope
+                + "\",\"bandwidthMbps\":\"" + bandwidth
                 + "\",\"gateway\":\"" + gateway + "\",\"redundancy\":\"true\"}";
     }
 
     private ConfigDataRow published(String scopeKey, String rowKey) {
-        return dataRowRepository.findRow(DEF, "REGION", scopeKey, rowKey).orElseThrow();
+        return dataRowRepository.findRow(DEF, "COUNTRY", scopeKey, rowKey).orElseThrow();
     }
 }
