@@ -91,6 +91,10 @@ class AiResumeExactProviderBindingTest {
 		this.fixture.settings.put(AiSetting.DEFAULT_MODEL_ID, SHARED_MODEL);
 		this.configService = this.fixture.service();
 		this.service = resumeService(this.configService);
+		// 续跑历史没有 SYSTEM 时由 chatService 重建权威 SYSTEM；桩返回非空文本，避免在
+		// "SYSTEM 缺失" 早退链上掩盖 provider 绑定断言（不得放宽 SYSTEM 失败关闭本身）。
+		org.mockito.Mockito.when(this.chatService.systemPromptText(any(AiContext.class),
+				org.mockito.ArgumentMatchers.anyBoolean())).thenReturn("SYSTEM");
 	}
 
 	@Test
@@ -243,7 +247,7 @@ class AiResumeExactProviderBindingTest {
 	}
 
 	/**
-	 * 复核 I-1（旧/冻结快照）：{@code providerId=null} 的快照也要分得清"从未声明 key"与"key 解不开"。
+	 * 复核 I-1（冻结参数快照）：保留精确 providerId 的冻结快照也要分得清"从未声明 key"与"key 解不开"。
 	 *
 	 * <p>行/模型都在、但这台 provider <b>从没声明过 key</b>（{@code key_ref=NONE}）⇒ 与
 	 * {@code providerId!=null} 分支同一口径：确定不可用，收敛 {@code PROVIDER_GONE} + FAILED，
@@ -255,22 +259,22 @@ class AiResumeExactProviderBindingTest {
 		AiProvider stored = shared.addProvider(providerWithoutKey("legacy-no-key", "https://legacy-no-key.example"));
 		shared.addModel(stored.getId(), SHARED_MODEL, true);
 		AiConfigService reader = shared.service();
-		assertThat(reader.bindingState(null, SHARED_MODEL))
-			.as("前置：旧快照维度也必须是'确定不可用'（不是不可知）")
+		assertThat(reader.bindingState(stored.getId(), SHARED_MODEL))
+			.as("前置：冻结快照维度也必须是'确定不可用'（不是不可知）")
 			.isEqualTo(AiConfigService.BindingState.ABSENT);
-		seedFrozenSnapshot(null, SHARED_MODEL);
+		seedFrozenSnapshot(stored.getId(), SHARED_MODEL);
 		ResumeService readerService = resumeService(reader);
 
 		ResumeService.ResumeResult result = readerService.resume(RUN_ID);
 
-		assertThat(result.outcome()).as("从未声明 key = 确定不可用（旧快照也一样）")
+		assertThat(result.outcome()).as("从未声明 key = 确定不可用（冻结快照也一样）")
 			.isEqualTo(ResumeService.Outcome.PROVIDER_GONE);
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
 	}
 
 	/**
 	 * 复核 I-1 的反面（同一分支的另一半）：行/模型都在、key 声明了却解不开 ⇒ 仍是"不可知"，
-	 * 旧快照不得因此被判死。
+	 * 冻结快照不得因此被判死。
 	 */
 	@Test
 	void legacyFrozenSnapshotWithUnreadableKeyStaysUnknown() {
@@ -280,11 +284,12 @@ class AiResumeExactProviderBindingTest {
 		AiProvider stored = shared.addDbProvider("legacy-rotated", "https://legacy-rotated.example", cipher);
 		shared.addModel(stored.getId(), SHARED_MODEL, true);
 		AiConfigService foreignKek = shared.service(AiConfigTestFixture.KEK_B);
-		assertThat(foreignKek.resolveChatTarget(SHARED_MODEL)).as("前置：KEK 不符 ⇒ 按名字解析也为空").isEmpty();
-		assertThat(foreignKek.bindingState(null, SHARED_MODEL))
-			.as("前置：旧快照维度 = 声明了但解不开")
+		assertThat(foreignKek.resolveChatTarget(stored.getId(), SHARED_MODEL))
+			.as("前置：KEK 不符 ⇒ 精确二元组解析为空").isEmpty();
+		assertThat(foreignKek.bindingState(stored.getId(), SHARED_MODEL))
+			.as("前置：行与模型都在，只是 key 解不开（KEY_UNREADABLE）")
 			.isEqualTo(AiConfigService.BindingState.KEY_UNREADABLE);
-		seedFrozenSnapshot(null, SHARED_MODEL);
+		seedFrozenSnapshot(stored.getId(), SHARED_MODEL);
 		ResumeService foreignService = resumeService(foreignKek);
 
 		ResumeService.ResumeResult result = foreignService.resume(RUN_ID);
@@ -316,15 +321,24 @@ class AiResumeExactProviderBindingTest {
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
 	}
 
-	/** 旧快照（无 providerId）：不判身份，按模型名兼容 + 五参旧签名。 */
+	/**
+	 * 现行协议负例：{@code providerId=null} 只匹配当前 env 合成行，<b>不得</b>按模型名命中数据库
+	 * provider（同名模型挂在库里也不放行）。缺失 provider 身份 = 失败关闭，不恢复旧的名字兼容。
+	 */
 	@Test
-	void legacySnapshotWithoutProviderKeepsTheNameBasedCompatibility() {
-		seedSuspendedSnapshot(null);
+	void legacySnapshotWithoutProviderDoesNotMatchADatabaseProviderByName() {
+		assertThat(this.configService.bindingState(null, SHARED_MODEL))
+			.as("providerId=null 且库里都是带 id 的行 ⇒ 确定不可用")
+			.isEqualTo(AiConfigService.BindingState.ABSENT);
+		seedSuspendedSnapshot(null, SHARED_MODEL);
 
 		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
 
-		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
-		verify(this.chatService).driveResumed(anyString(), anyString(), any(AiContext.class),
+		assertThat(result.outcome())
+			.as("缺 provider 身份不得按模型名命中数据库 provider")
+			.isEqualTo(ResumeService.Outcome.PROVIDER_GONE);
+		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
+		verify(this.chatService, never()).driveResumed(anyString(), anyString(), any(AiContext.class),
 				org.mockito.ArgumentMatchers.<List<Message>>any(), any());
 	}
 

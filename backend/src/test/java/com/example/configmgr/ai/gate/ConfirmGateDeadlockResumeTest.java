@@ -105,12 +105,26 @@ class ConfirmGateDeadlockResumeTest {
     private final ConfirmGate gate = new ConfirmGate(this.store, this.registry, new AiProperties(),
             this.cancellations, this.beacon, List.of(), this.provider, this.captureExecutor);
 
+    private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
+
+    @org.junit.jupiter.api.BeforeEach
+    void openIdentity() {
+        // 闸门/租约键都按 tenant/user 分槽：本类直接调闸门，必须显式建立调用身份。
+        this.identity = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
+    }
+
     @AfterEach
     void drainDispatch() {
-        // 让被捕获的触发任务跑掉（避免线程/资源残留），并把"未派发"的用例显式记下来
-        synchronized (this.dispatched) {
-            this.dispatched.forEach(Runnable::run);
-            this.dispatched.clear();
+        // 让被捕获的触发任务跑掉（避免线程/资源残留），并把"未派发"的用例显式记下来；
+        // 身份在 drain 之后再释放，派发任务可能仍要读 RunKeyScope。
+        try {
+            synchronized (this.dispatched) {
+                this.dispatched.forEach(Runnable::run);
+                this.dispatched.clear();
+            }
+        }
+        finally {
+            this.identity.close();
         }
     }
 
@@ -444,6 +458,8 @@ class ConfirmGateDeadlockResumeTest {
         RunSnapshot snapshot = new RunSnapshot();
         snapshot.setRunId(RUN_ID);
         snapshot.setSessionId("s-deadlock");
+        snapshot.setTenantId(1L);
+        snapshot.setUserId(101L);
         snapshot.setStatus(status);
         return snapshot;
     }
