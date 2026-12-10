@@ -335,7 +335,10 @@ abstract class HostForm {
      * 待决条目的形状（与模型自发的 {@code generative_form} 同形）：前端工具、非不可逆。
      */
     protected static PendingToolCall frontendForm(String toolCallId, String arguments) {
-        return frontendTool(toolCallId, GenerativeFormRules.TOOL_NAME, arguments);
+        PendingToolCall pending = frontendTool(toolCallId, GenerativeFormRules.TOOL_NAME, arguments);
+        // 表单等的是人填写的输入：不是可自动重放的浏览器动作。
+        pending.setHitl(true);
+        return pending;
     }
 
     /**

@@ -153,7 +153,14 @@ public record UiRunSnapshot(@JsonProperty("runId") String runId,
                           @JsonProperty("claimedAtMs") @JsonFormat(shape = JsonFormat.Shape.STRING) long claimedAtMs,
                           @JsonProperty("claimedEpoch") @JsonFormat(shape = JsonFormat.Shape.STRING) long claimedEpoch,
                           @JsonProperty("expiresAt") @JsonFormat(shape = JsonFormat.Shape.STRING) Long expiresAt,
-                          @JsonProperty("irreversible") boolean irreversible) {
+                          @JsonProperty("irreversible") boolean irreversible,
+                          @JsonProperty("hitl") boolean hitl,
+                          @JsonProperty("claimantId") String claimantId) {
+
+        /*
+         * 刻意不含 executionToken：令牌随请求帧下发、刷新后必须重新 reissue 才能拿到新令牌，
+         * 快照只承载"谁认领了"（claimantId）与本轮执行事实。把令牌放进快照会被误当成长期凭证。
+         */
     }
 
     /**

@@ -1348,7 +1348,8 @@ public class AiController {
         try {
             String uiCode = FrontendToolResultRequest.normalizeCode(request.code());
             return this.confirmGate.submitFrontendResult(request.runId(), request.toolCallId(), result,
-                    request.source(), cancelled, request.outcome(), uiCode);
+                    request.source(), cancelled, request.outcome(), uiCode, request.executionToken(),
+                    request.claimantId());
         } finally {
             AiTrace.clear();
         }
@@ -1369,6 +1370,19 @@ public class AiController {
         }
         if (submission.outcome() == ConfirmGate.Outcome.REJECTED) {
             return json(HttpStatus.BAD_REQUEST, rejectedFrontendResult(request.runId(), request.toolCallId(), submission));
+        }
+        if (submission.outcome() == ConfirmGate.Outcome.TOKEN_MISMATCH) {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("code", ErrorCodes.EXECUTION_TOKEN_MISMATCH);
+            body.put("message", localize(ErrorCodes.EXECUTION_TOKEN_MISMATCH,
+                    "该结果的执行令牌已失效（可能已被重新下发或由其它页签认领），请刷新后重试。"));
+            body.put("outcome", "TOKEN_MISMATCH");
+            body.put("runId", request.runId());
+            body.put("toolCallId", request.toolCallId());
+            body.put("instanceId", this.runStore.instanceId());
+            deny(HttpStatus.CONFLICT, ErrorCodes.EXECUTION_TOKEN_MISMATCH, null, request.runId(),
+                    "reason", "execution_token_mismatch", "toolCallId", request.toolCallId());
+            return json(HttpStatus.CONFLICT, body);
         }
         return null;
     }
@@ -1399,6 +1413,101 @@ public class AiController {
 
     private record FrontendResultPayload(ResponseEntity<?> rejection, String result, boolean truncated,
                                          int originalChars, int returnedChars) {
+    }
+
+    /**
+     * <b>post-snapshot 自动前端请求重发</b>：快照整体替换后，客户端只从 {@code coveredSeq} 续传，
+     * 之前发出的 {@code frontend_tool_request} 不再重放，故由服务端按权威 pending 重新发帧。
+     *
+     * <p>只重发"仍 PENDING、请求帧已发、未认领未执行、无终态结果"的自动前端条目；HITL 表单
+     * 不重发。返回的每个条目都带新签发的 {@code executionToken}（同一份也随请求帧下发），
+     * 页签据此 claim。同一 {@code snapshotVersion} 只有一个重发赢家，重复调用返回 409
+     * {@code STALE}，客户端应重取快照。
+     */
+    @PostMapping("/runs/{runId}/frontend-tool-requests/reissue")
+    public ResponseEntity<?> reissueFrontendToolRequests(@PathVariable String runId,
+                                                         @RequestBody(required = false) FrontendToolReissueRequest request) {
+        if (request == null || request.runEpoch() == null || request.snapshotVersion() == null) {
+            return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST, "runEpoch 与 snapshotVersion 均为必填"));
+        }
+        ResponseEntity<?> sessionRejection = sessionExpiredRejectionForRun(runId);
+        if (sessionRejection != null) {
+            return sessionRejection;
+        }
+        RunSnapshot snapshot = ownedRun(runId);
+        if (snapshot == null) {
+            return json(HttpStatus.NOT_FOUND, errorBody(ErrorCodes.UNKNOWN_RUN, "未知的对话轮次"));
+        }
+        this.runStore.touchActiveRun(runId);
+        ConfirmGate.FrontendReissue reissue;
+        AiTrace.bind(runId, null);
+        try {
+            reissue = this.confirmGate.reissueFrontendRequests(runId, request.runEpoch(), request.snapshotVersion());
+        } catch (AiStateUnavailableException ex) {
+            // 读不出待决条目/版本就是"状态不可用"，绝不降级成"没有要重发的"。
+            deny(HttpStatus.SERVICE_UNAVAILABLE, ErrorCodes.AI_REDIS_UNAVAILABLE, null, runId,
+                    "reason", "reissue_state_unreadable");
+            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
+        } finally {
+            AiTrace.clear();
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("accepted", reissue.accepted());
+        body.put("outcome", reissue.outcome());
+        body.put("runId", runId);
+        body.put("runEpoch", String.valueOf(reissue.runEpoch()));
+        body.put("snapshotVersion", String.valueOf(reissue.snapshotVersion()));
+        body.put("reissued", reissue.reissued());
+        body.put("skipped", reissue.skipped());
+        body.put("storedBy", this.runStore.instanceId());
+        return json(reissue.accepted() ? HttpStatus.OK : HttpStatus.CONFLICT, body);
+    }
+
+    /**
+     * <b>自动前端工具执行认领</b>：多页签同时持有同一张 post-snapshot 请求卡时，只有服务端
+     * 认领胜者（{@code WON}）可以执行；其余页签得到 {@code LOST}，不得执行。
+     *
+     * <p>{@code STALE} = epoch/令牌已过期（旧帧、换主或重复 reissue 换发过令牌）；
+     * {@code CANCELLED} = 本轮已取消。三种非 WON 结果都只读，不改变任何状态。
+     */
+    @PostMapping("/frontend-tool-claim")
+    public ResponseEntity<?> frontendToolClaim(@RequestBody(required = false) FrontendToolClaimRequest request) {
+        if (request == null || StringUtils.isBlank(request.runId()) || request.runEpoch() == null
+                || StringUtils.isBlank(request.toolCallId()) || StringUtils.isBlank(request.executionToken())
+                || StringUtils.isBlank(request.claimantId())) {
+            return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST,
+                    "runId、runEpoch、toolCallId、executionToken 与 claimantId 均为必填"));
+        }
+        if (!FrontendToolClaimRequest.isValidClaimantId(request.claimantId())) {
+            return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST,
+                    "claimantId 仅允许 1–64 位字母、数字、下划线或连字符"));
+        }
+        ResponseEntity<?> sessionRejection = sessionExpiredRejectionForRun(request.runId());
+        if (sessionRejection != null) {
+            return sessionRejection;
+        }
+        RunSnapshot snapshot = ownedRun(request.runId());
+        if (snapshot == null) {
+            return json(HttpStatus.NOT_FOUND, errorBody(ErrorCodes.UNKNOWN_RUN, "未知的对话轮次"));
+        }
+        this.runStore.touchActiveRun(request.runId());
+        RunStore.FrontendClaim claim;
+        AiTrace.bind(request.runId(), null);
+        try {
+            claim = this.confirmGate.claimFrontendTool(request.runId(), request.runEpoch(), request.toolCallId(),
+                    request.claimantId(), request.executionToken());
+        } finally {
+            AiTrace.clear();
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("outcome", claim.outcome());
+        body.put("won", claim.isWon());
+        body.put("runId", request.runId());
+        body.put("toolCallId", request.toolCallId());
+        body.put("runEpoch", String.valueOf(claim.epoch()));
+        body.put("snapshotVersion", String.valueOf(claim.snapshotVersion()));
+        body.put("storedBy", this.runStore.instanceId());
+        return json(HttpStatus.OK, body);
     }
 
     // ── reattach / 发现 / 续跑 ──────────────────────────────────────────────

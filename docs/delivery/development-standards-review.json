@@ -37887,6 +37887,45 @@
         "unicode-stream-parsing": {"status":"checked","reason":"占位按快照schema字段替换，正文/args同数字不变；未改SSE帧型、UTF-8解码或Unicode解析。"},
         "verification-review": {"status":"checked","reason":"最终20个单方法1/0含两互斥场景，BASE四FAIL单独证实；K3复终审PASS，格式化后838测试源编译成功，真实Redis/全量/前端/服务NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:06257175b3d78b1e9927b0dda1ae7c3d1d2d88fa25654147eb3fc7a4bfbc4a54",
+      "status": "reviewed",
+      "reason": "Task 4实现自动前端工具权威reissue与页签级claim，严格失败、两阶段多候选、token+claimant双因子、独立认领字段及Jackson快照+Lua CAS。独立DeepSeek最终PASS，K3终审APPROVED；同token双claimant、多候选、空数组、取消、版本与F11等单方法及最终格式化test-compile通过。真实双页签E2E、全量与服务启动NOT_RUN，F6/F7/F9按审查defer。",
+      "reviewedAt": "2026-12-10T17:38:04+08:00",
+      "reviewer": "DeepSeek施工agent-1663；独立DeepSeek agent-1666复审PASS；K3.1 Pro agent-1648终审APPROVED",
+      "specChanges": [
+        {"change":"新增权威reissue端点，采用严格pending读取和两阶段mint→发帧。","reason":"恢复请求必须由服务端签发，Redis失败不得伪装无待办，逐条发帧不得使后续候选版本过期。","impact":"多候选均发帧，响应为最终uiver；未归档仅skipped，部分成功如实PARTIAL，读失败503。"},
+        {"change":"claim使用executionToken+页签claimantId双因子。","reason":"同一令牌会广播到多页签，仅令牌不能保证唯一执行者。","impact":"同token异claimant仅一WON，结算后不再授权，结果回灌校验双因子；claimant白名单1-64安全字符。"},
+        {"change":"新增独立claimantId/executionToken/hitl字段，executedBy只保留服务实例语义。","reason":"避免实例号、页签和执行令牌混用及HITL误重发。","impact":"未执行claim可取消且不解认领重跑，HITL与首次live不受自动token规则影响。"},
+        {"change":"mint/claim通过Jackson生成完整快照并由Lua做版本CAS与状态写。","reason":"本机cjson不支持空数组metatable，重写会把[]变{}。","impact":"parts/pending/preflight checks空数组与impact空对象保型；并发CAS失败STALE，九类失败三元返回不截断，版本只增。"},
+        {"change":"认领和换发纳入既有同槽键生命周期与投影失效。","reason":"跨实例可见且不得被旧投影覆盖。","impact":"pending/uisnap/uiver同槽同TTL，delete/purge保留，成功后本实例reset，其他实例由uiver CAS拒绝旧候选；无token日志或新SSE帧型。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/HostForm.java","status":"checked","reason":"宿主交互卡结构化标记hitl，自动重发不误伤选择/筛选表单。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java","status":"checked","reason":"严格reissue编排、两阶段多候选、双因子结果校验、PARTIAL与取消收敛，主方法拆分低于50行。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java","status":"checked","reason":"按既有ToolCategory.H设置hitl，不引入工具名匹配。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java","status":"checked","reason":"持久化claimantId/executionToken/hitl，isClaimed与asMap同步，executedBy实例语义不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RunStore.java","status":"checked","reason":"同槽mint/claim Lua、版本CAS、严格状态/fence/取消、独立认领字段与九类完整失败返回，无永久键。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java","status":"checked","reason":"重发请求帧携带令牌并报告实际归档，成功后投影失效，未新增帧型。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/UiRunProjector.java","status":"checked","reason":"投影hitl/claimantId并保型恢复，claim字段不被旧pending回退。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/UiRunSnapshot.java","status":"checked","reason":"pending快照补hitl/claimantId，令牌按协议不进入快照，Long字符串和数组形状保持。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/AiController.java","status":"checked","reason":"新增reissue/claim端点、输入白名单、严格错误映射与专用409，归属/身份复用既有守卫。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/FrontendToolClaimRequest.java","status":"checked","reason":"定义run/tool/epoch/token/claimant请求，敏感令牌不进toString。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/FrontendToolReissueRequest.java","status":"checked","reason":"定义runEpoch/snapshotVersion结构化重发请求。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/FrontendToolResultRequest.java","status":"checked","reason":"自动结果增加executionToken+claimantId，HITL原有字段与取消语义保持。"},
+        {"path":"backend/src/main/java/com/example/configmgr/common/ErrorCodes.java","status":"checked","reason":"集中定义EXECUTION_TOKEN_MISMATCH供409稳定分类。"},
+        {"path":"docs/superpowers/plans/2026-12-10-ai-authoritative-recovery.md","status":"checked","reason":"同步reissue DTO、HITL结构分类、claimant双因子与直接投影/错误码文件范围。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用RunStore、ConfirmGate、既有SSE出帧和AiJsonUtils，无新依赖、工具名解析器或第二事件通道。"},
+        "java-api-style": {"status":"checked","reason":"请求使用record与既有校验风格，reissue拆分低于50行，13个后端生产文件IDEA Reformat返回ok并最终编译通过。"},
+        "logging-exception-safety": {"status":"checked","reason":"严格读503、专用409、结构化Lua失败和PARTIAL如实反映结果，令牌不进日志，未把失败包装成成功。"},
+        "toc-interaction": {"status":"checked","reason":"刷新不重复业务动作，多页签仅一执行者，HITL与首次live交互不变，无新用户提示。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"同槽CAS、epoch/fence/cancel、双因子claim、独立实例字段、保型快照和TTL/delete/purge均经双审。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"仅结构化请求字段与既有frontend_tool_request载荷，未改UTF-8、SSE分块或Unicode解析。"},
+        "verification-review": {"status":"checked","reason":"同token双claimant、多候选、空数组、取消/版本/F11等单方法和最终838源test-compile有日志，K3批准；E2E/全量/真实启动NOT_RUN。"}
+      }
     }
   ]
 }

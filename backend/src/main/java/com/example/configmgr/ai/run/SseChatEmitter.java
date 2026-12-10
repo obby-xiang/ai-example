@@ -3147,18 +3147,23 @@ public class SseChatEmitter {
      *                       {@code timeoutSeconds}/{@code expiresAt}，前端据此不武装倒计时；
      *                       有值时两者成对下发，且 {@code expiresAt − atMs} 精确等于
      *                       {@code timeoutSeconds * 1000L}（同帧单点取钟，见 {@link #expiresAtEpochMs}）。
+     * @return true = 已归档并扇出；false = 未归档（身份/写权限/Redis 失败），调用方不得声称该卡已重发
      */
-    public void frontendToolRequest(PendingToolCall pending, Integer timeoutSeconds) {
+    public boolean frontendToolRequest(PendingToolCall pending, Integer timeoutSeconds) {
         Map<String, Object> frame = frame("frontend_tool_request");
         frame.put("toolCallId", pending.getToolCallId());
         frame.put("name", pending.getName());
         frame.put("args", pending.getArguments());
+        // 重发帧携带执行令牌（additive 可选键）：页签以它 claim，胜者用它交回结果。
+        if (StringUtils.isNotBlank(pending.getExecutionToken())) {
+            frame.put("executionToken", pending.getExecutionToken());
+        }
         if (timeoutSeconds != null) {
             frame.put("timeoutSeconds", timeoutSeconds);
             // T4 同口径（纯增量）：有时限的前端工具一并给出绝对时钟，前端不必用本地常量推断到期时刻。
             frame.put("expiresAt", expiresAtEpochMs(frame, timeoutSeconds));
         }
-        emitAndProject(frame, projector -> projector.recordPending(pending));
+        return emitAndProject(frame, projector -> projector.recordPending(pending));
     }
 
     /**
@@ -5280,6 +5285,16 @@ public class SseChatEmitter {
     private void markHydrationReset() {
         this.hydrated = false;
         this.hydrationGeneration++;
+    }
+
+    /**
+     * 外部（claim / reissue 令牌换发）已直接改写了权威快照与版本：本实例的投影不再可信，
+     * 必须让下一帧按最新快照重建，否则旧投影会以更低的候选版本物化、甚至把认领字段写回 0。
+     *
+     * <p>只重置本实例；跨实例的旧候选由 {@code SNAPSHOT_STALE} 版本 CAS 拒绝。
+     */
+    public void invalidateProjectionForClaim() {
+        markHydrationReset();
     }
 
     /**

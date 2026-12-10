@@ -766,6 +766,183 @@ public class RunStore {
             return {1, 'WON', fence}
             """, List.class);
 
+    /**
+     * <b>前端执行令牌换发</b>（reissue 专用，{@code EVAL}；同槽）。
+     *
+     * <p>{@code KEYS}：pending / uisnap / uiver / cancel / fence / run。
+     * {@code ARGV}：[field, 新令牌, 期望 uiver（{@code -} = 键必须不存在）, 新版本, ttlMs, 调用方 runEpoch,
+     * 新快照 JSON（空串 = 无快照不写）]。
+     * 只有"run 仍 SUSPENDED 且 epoch 一致、未取消、未越过 fence、仍是 PENDING、前端通道、非 HITL、
+     * 未认领未执行"的条目才换发；换发、快照替换与版本推进在同一段脚本里完成。
+     *
+     * <p><b>快照由 Java 侧用 Jackson 生成</b>：Lua 的 {@code cjson} 无法区分"空数组"和"空对象"
+     * （本机探针确认无 {@code cjson.empty_array}，{@code __jsontype} 也被忽略），由 Lua 重写快照会把
+     * {@code parts: []} 变成 {@code {}}，下一帧 hydrate 直接失败。因此这里只在 Java 生成好的 JSON 上做
+     * <b>版本 CAS</b>（{@code uiver} 与调用方读到的值一致才写），不在 Lua 里重新编码快照。
+     *
+     * <p>返回值 {@code {minted, 结果码, 版本}}；版本是换发后的当前版本（失败时是实际读到的版本）。
+     */
+    private static final RedisScript<List> MINT_FRONTEND_TOKEN_SCRIPT = new DefaultRedisScript<>("""
+            -- MINT_FRONTEND_TOKEN: 只给可自动执行且未认领的前端条目换发令牌，快照版本 CAS 同槽推进
+            -- KEYS: pending, uisnap, uiver, cancel, fence, run
+            -- ARGV: field, token, expectedUiver, nextVersion, ttlMs, runEpoch, snapshotJson
+            local field = ARGV[1]
+            local token = ARGV[2]
+            local expectedRaw = ARGV[3]
+            local nextVersion = tonumber(ARGV[4]) or 0
+            local ttl = tonumber(ARGV[5]) or 1
+            local reqEpoch = tonumber(ARGV[6]) or 0
+            local snapJson = ARGV[7] or ''
+            local fence = tonumber(redis.call('GET', KEYS[5]) or '0') or 0
+            if fence > 0 and reqEpoch < fence then return {0, 'STALE', 0} end
+            if redis.call('EXISTS', KEYS[4]) == 1 then return {0, 'CANCELLED', 0} end
+            local runRaw = redis.call('GET', KEYS[6])
+            if not runRaw then return {0, 'STATE_UNAVAILABLE', 0} end
+            local okRun, run = pcall(cjson.decode, runRaw)
+            if not okRun or type(run) ~= 'table' then return {0, 'STATE_UNAVAILABLE', 0} end
+            local runStatus = run['status']
+            if runStatus == 'CANCELLED' then return {0, 'CANCELLED', 0} end
+            if (tonumber(run['runEpoch']) or 0) ~= reqEpoch then return {0, 'STALE', 0} end
+            if runStatus ~= 'SUSPENDED' then return {0, 'CONFLICT_STATUS', 0} end
+            local verRaw = redis.call('GET', KEYS[3])
+            if expectedRaw == '-' then
+              if verRaw then return {0, 'STALE', tonumber(verRaw) or 0} end
+            elseif not verRaw or (tonumber(verRaw) or 0) ~= (tonumber(expectedRaw) or 0) then
+              return {0, 'STALE', tonumber(verRaw or '0') or 0}
+            end
+            -- 复用上面已读到的 uiver：失败分支必须回三元组，不能返回 nil（会截断表尾、被 Java 当成状态不可用）。
+            local currentVersion = tonumber(verRaw or '0') or 0
+            local raw = redis.call('HGET', KEYS[1], field)
+            if not raw then return {0, 'MISSING', currentVersion} end
+            local ok, obj = pcall(cjson.decode, raw)
+            if not ok or type(obj) ~= 'table' then return {0, 'BAD_PENDING', currentVersion} end
+            if obj['status'] ~= 'PENDING' then return {0, 'CONFLICT_STATUS', currentVersion} end
+            if obj['kind'] ~= 'FRONTEND' then return {0, 'CONFLICT_KIND', currentVersion} end
+            if obj['hitl'] == true then return {0, 'CONFLICT_HITL', currentVersion} end
+            if obj['executed'] == true or (tonumber(obj['claimedAtMs']) or 0) > 0
+                or (tonumber(obj['claimedEpoch']) or 0) > 0 or (tonumber(obj['executedAtMs']) or 0) > 0 then
+              return {0, 'CONFLICT_CLAIMED', currentVersion}
+            end
+            if obj['executedBy'] and obj['executedBy'] ~= cjson.null then
+              return {0, 'CONFLICT_CLAIMED', currentVersion}
+            end
+            if obj['claimantId'] and obj['claimantId'] ~= cjson.null then
+              return {0, 'CONFLICT_CLAIMED', currentVersion}
+            end
+            if type(obj['resultText']) == 'string' and obj['resultText'] ~= '' then
+              return {0, 'CONFLICT_RESULT', currentVersion}
+            end
+            obj['executionToken'] = token
+            redis.call('HSET', KEYS[1], field, cjson.encode(obj))
+            redis.call('PEXPIRE', KEYS[1], ttl)
+            if nextVersion > 0 then
+              if snapJson ~= '' then redis.call('SET', KEYS[2], snapJson, 'PX', ttl) end
+              redis.call('SET', KEYS[3], string.format('%.0f', nextVersion), 'PX', ttl)
+            end
+            return {1, 'MINTED', nextVersion}
+            """, List.class);
+
+    /**
+     * <b>前端工具执行认领</b>（{@code EVAL}；同槽）：身份、epoch、fence、未认领与快照同槽原子推进。
+     *
+     * <p>{@code KEYS}：claim / pending / fence / cancel / run / uisnap / uiver。
+     * {@code ARGV}：[field, runEpoch, claimantId, token, instanceId, nowMs, ttlMs,
+     * 期望 uiver（{@code -} = 键必须不存在）, 新版本, 新快照 JSON（空串 = 不写）]。
+     * 认领值是 {@code <epoch>|<claimantId>|<token>}：令牌证明"哪一版请求帧"，claimant 证明"哪个执行者"。
+     * 快照由 Java 侧用 Jackson 生成（保留空数组类型），脚本只做版本 CAS 与整文档替换。
+     *
+     * <p><b>为什么必须是一段脚本</b>：多页签同时到达时，"读到未认领"与"写下认领"之间若有缝隙，
+     * 两个页签都会执行一次有副作用的浏览器动作。只有 Redis 串行执行能把"检查 + 写入认领 +
+     * 推进快照版本"收成一个不可分割的结论，于是<b>全集群只有一个 WON</b>。
+     *
+     * <p><b>显式非自动认领</b>：{@code executed} 保持 false（真正执行在前端，后端只记认领事实）；
+     * 认领后崩溃不会自动解认领 —— 同令牌重试返回 WON（幂等），异令牌一律 LOST。
+     */
+    private static final RedisScript<List> CLAIM_FRONTEND_EXECUTION_SCRIPT = new DefaultRedisScript<>("""
+            -- CLAIM_FRONTEND_EXECUTION: 身份/epoch/fence/令牌/未认领 -> claim + pending + 快照版本同槽
+            -- KEYS: claim, pending, fence, cancel, run, uisnap, uiver
+            -- ARGV: field, runEpoch, claimantId, token, instanceId, nowMs, ttlMs,
+            --       expectedUiver('-'-absent), nextVersion, snapshotJson(''-不写)
+            local field = ARGV[1]
+            local reqEpoch = tonumber(ARGV[2]) or 0
+            local claimant = ARGV[3]
+            local token = ARGV[4]
+            local instance = ARGV[5]
+            local nowMs = ARGV[6]
+            local ttl = tonumber(ARGV[7]) or 1
+            local expectedRaw = ARGV[8]
+            local nextVersion = tonumber(ARGV[9]) or 0
+            local snapJson = ARGV[10] or ''
+            if claimant == '' then return {0, 'LOST', 0, 0} end
+            local fence = tonumber(redis.call('GET', KEYS[3]) or '0') or 0
+            if fence > 0 and reqEpoch < fence then return {0, 'STALE', fence, 0} end
+            if redis.call('EXISTS', KEYS[4]) == 1 then return {0, 'CANCELLED', fence, 0} end
+            local runRaw = redis.call('GET', KEYS[5])
+            if not runRaw then return {0, 'LOST', fence, 0} end
+            local okRun, run = pcall(cjson.decode, runRaw)
+            if not okRun or type(run) ~= 'table' then return {0, 'LOST', fence, 0} end
+            local runEpoch = tonumber(run['runEpoch']) or 0
+            local runStatus = run['status']
+            if runStatus == 'CANCELLED' then return {0, 'CANCELLED', fence, 0} end
+            if runEpoch ~= reqEpoch then return {0, 'STALE', fence, 0} end
+            if runStatus ~= 'SUSPENDED' then return {0, 'LOST_STATUS', fence, 0} end
+            local raw = redis.call('HGET', KEYS[2], field)
+            if not raw then return {0, 'LOST_MISSING', fence, 0} end
+            local ok, obj = pcall(cjson.decode, raw)
+            if not ok or type(obj) ~= 'table' then return {0, 'LOST_BAD', fence, 0} end
+            local claimValue = string.format('%.0f', reqEpoch) .. '|' .. claimant .. '|' .. token
+            local existing = redis.call('HGET', KEYS[1], field)
+            if existing then
+              -- 同一令牌可能被多个页签持有：只有写下这条认领的 claimant 才能幂等重复 WON。
+              if existing ~= claimValue then return {0, 'LOST_OTHER_CLAIMANT', fence, 0} end
+              -- 已结算（有结果或已执行）的条目不再授予执行许可，哪怕认领者没变。
+              if obj['status'] ~= 'PENDING' then return {0, 'LOST_SETTLED', fence, 0} end
+              if obj['executed'] == true or (tonumber(obj['executedAtMs']) or 0) > 0
+                  or (type(obj['resultText']) == 'string' and obj['resultText'] ~= '') then
+                return {0, 'LOST_SETTLED', fence, 0}
+              end
+              return {1, 'WON', fence, tonumber(redis.call('GET', KEYS[7]) or '0') or 0}
+            end
+            -- 快照由 Java 侧生成（保留空数组 JSON 类型），这里只做 uiver 版本 CAS + 整文档替换。
+            local verRaw = redis.call('GET', KEYS[7])
+            if expectedRaw == '-' then
+              if verRaw then return {0, 'STALE', fence, 0} end
+            elseif not verRaw or (tonumber(verRaw) or 0) ~= (tonumber(expectedRaw) or 0) then
+              return {0, 'STALE', fence, tonumber(verRaw or '0') or 0}
+            end
+            if obj['status'] ~= 'PENDING' then return {0, 'LOST_PENDING', fence, 0} end
+            if obj['kind'] ~= 'FRONTEND' then return {0, 'LOST_KIND', fence, 0} end
+            if obj['hitl'] == true then return {0, 'LOST_HITL', fence, 0} end
+            local currentToken = obj['executionToken']
+            if type(currentToken) ~= 'string' or currentToken == '' or currentToken ~= token then
+              return {0, 'STALE', fence, 0}
+            end
+            if obj['executed'] == true or (tonumber(obj['claimedAtMs']) or 0) > 0
+                or (tonumber(obj['claimedEpoch']) or 0) > 0 or (tonumber(obj['executedAtMs']) or 0) > 0 then
+              return {0, 'LOST_EVIDENCE', fence, 0}
+            end
+            if obj['executedBy'] and obj['executedBy'] ~= cjson.null then
+              return {0, 'LOST_EXECUTEDBY', fence, 0}
+            end
+            if obj['claimantId'] and obj['claimantId'] ~= cjson.null then
+              return {0, 'LOST_CLAIMANT', fence, 0}
+            end
+            obj['claimedAtMs'] = tonumber(nowMs)
+            obj['claimedEpoch'] = reqEpoch
+            obj['claimantId'] = claimant
+            obj['executedBy'] = instance
+            obj['executed'] = false
+            redis.call('HSET', KEYS[2], field, cjson.encode(obj))
+            redis.call('HSET', KEYS[1], field, claimValue)
+            redis.call('PEXPIRE', KEYS[2], ttl)
+            redis.call('PEXPIRE', KEYS[1], ttl)
+            if nextVersion > 0 then
+              if snapJson ~= '' then redis.call('SET', KEYS[6], snapJson, 'PX', ttl) end
+              redis.call('SET', KEYS[7], string.format('%.0f', nextVersion), 'PX', ttl)
+            end
+            return {1, 'WON', fence, nextVersion}
+            """, List.class);
+
     private static final RedisScript<List> CANCEL_PENDING_SCRIPT = new DefaultRedisScript<>("""
             -- CANCEL_PENDING: 只允许原 epoch 内未认领未执行的 PENDING/APPROVED 收敛为取消
             -- KEYS: pending, decided, claim, fence
@@ -780,11 +957,20 @@ public class RunStore {
             if not ok or type(obj) ~= 'table' then return {0, 'BAD_PENDING'} end
             local status = obj['status']
             if status ~= 'PENDING' and status ~= 'APPROVED' then return {0, 'CONFLICT_STATUS'} end
-            if redis.call('HEXISTS', KEYS[3], field) == 1 then return {0, 'CONFLICT_CLAIMED'} end
-            local evidence = obj['executed'] == true or (tonumber(obj['claimedAtMs']) or 0) > 0
-                or (tonumber(obj['claimedEpoch']) or 0) > 0 or (tonumber(obj['executedAtMs']) or 0) > 0
-            if obj['executedBy'] and obj['executedBy'] ~= cjson.null then evidence = true end
-            if evidence then return {0, 'CONFLICT_CLAIMED'} end
+            -- 前端条目：认领只证明"某个页签拿到了执行权"，副作用发生在前端、结果尚未回灌。
+            -- 只要 executed=false、无执行完成时刻、无结果文本，用户取消就能收敛为 CANCELLED，
+            -- 不必等整键 TTL；认领事实（ai:claim / claimantId）原样保留，绝不自动解认领重跑。
+            local frontendNotExecuted = obj['kind'] == 'FRONTEND' and obj['executed'] ~= true
+                and (tonumber(obj['executedAtMs']) or 0) == 0
+                and (type(obj['resultText']) ~= 'string' or obj['resultText'] == '')
+            if not frontendNotExecuted then
+              if redis.call('HEXISTS', KEYS[3], field) == 1 then return {0, 'CONFLICT_CLAIMED'} end
+              local evidence = obj['executed'] == true or (tonumber(obj['claimedAtMs']) or 0) > 0
+                  or (tonumber(obj['claimedEpoch']) or 0) > 0 or (tonumber(obj['executedAtMs']) or 0) > 0
+              if obj['executedBy'] and obj['executedBy'] ~= cjson.null then evidence = true end
+              if obj['claimantId'] and obj['claimantId'] ~= cjson.null then evidence = true end
+              if evidence then return {0, 'CONFLICT_CLAIMED'} end
+            end
             local prev = redis.call('HGET', KEYS[2], field)
             if prev and (status == 'PENDING' or prev:match('^([^|]+)') ~= 'APPROVED') then
               return {0, 'CONFLICT_DECIDED'}
@@ -4729,6 +4915,175 @@ public class RunStore {
     }
 
     /**
+     * 前端执行令牌换发结果（{@code minted=false} 时 {@code outcome} 说明跳过原因）。
+     */
+    public record FrontendTokenMint(boolean minted, String outcome, long snapshotVersion) {
+    }
+
+    /**
+     * 前端认领结论：{@code WON/LOST/STALE/CANCELLED} 与认领后的快照版本。
+     */
+    public record FrontendClaim(String outcome, long epoch, long fence, long snapshotVersion) {
+
+        public boolean isWon() {
+            return "WON".equals(this.outcome);
+        }
+    }
+
+    /**
+     * 给一条自动前端条目换发执行令牌（reissue 构建步骤；同槽原子）。
+     *
+     * <p>期望版本是<b>调用方读到的快照版本</b>：版本已变（别的 reissue 抢先）即 {@code STALE}，
+     * 调用方必须放弃本批，避免两次 reissue 各自发出一张卡。逐条换发时把上一次返回的版本
+     * 作为下一次的期望版本，于是整批换发只有一个写者。
+     *
+     * @param expectedVersion 期望快照版本；{@code <= 0} 表示不校验（尚无版本键）
+     */
+    public FrontendTokenMint mintFrontendExecutionToken(String runId, long runEpoch, String toolCallId, String token,
+                                                        long expectedVersion) {
+        String snapshotJson = readUiSnapshot(runId);
+        Long uiver = readUiSnapshotVersion(runId);
+        Long snapshotVersion = snapshotVersionOf(snapshotJson);
+        requireConsistentVersions(uiver, snapshotVersion);
+        Long authoritative = uiver != null ? uiver : snapshotVersion;
+        if (expectedVersion > 0L && (authoritative == null || authoritative != expectedVersion)) {
+            return new FrontendTokenMint(false, "STALE", authoritative == null ? 0L : authoritative);
+        }
+        long nextVersion = (authoritative == null ? 0L : authoritative) + 1L;
+        String nextSnapshot = snapshotJson == null ? "" : snapshotWithVersion(snapshotJson, nextVersion);
+        List<?> result = this.redis.execute(MINT_FRONTEND_TOKEN_SCRIPT,
+                List.of(pendingKey(runId), uiSnapshotKey(runId), uiSnapshotVersionKey(runId),
+                        CancellationRegistry.cancelKey(runId), fenceKey(runId), runKey(runId)),
+                toolCallId, token, uiver == null ? "-" : String.valueOf(uiver), String.valueOf(nextVersion),
+                String.valueOf(ttlFor(runId).toMillis()), String.valueOf(runEpoch), nextSnapshot);
+        if (result == null || result.size() < 3) {
+            throw new AiStateUnavailableException("Frontend token mint returned null " + toolCallId);
+        }
+        return new FrontendTokenMint(((Number) result.getFirst()).longValue() == 1L, String.valueOf(result.get(1)),
+                ((Number) result.get(2)).longValue());
+    }
+
+    /**
+     * 自动前端工具的执行认领（唯一胜者）。
+     *
+     * <p>身份、epoch、fence、取消、令牌与"未认领"判定，连同 pending 认领字段、快照 pending
+     * 与 {@code snapshotVersion} 的推进都在同一段同槽脚本里完成；{@code coveredSeq} 不变。
+     * 同令牌重复认领幂等返回 {@code WON}，异令牌 {@code LOST}，epoch 落后 {@code STALE}，
+     * 取消事实 {@code CANCELLED}。
+     */
+    public FrontendClaim claimFrontendExecution(String runId, long runEpoch, String toolCallId, String claimantId,
+                                                String token) {
+        String snapshotJson = readUiSnapshot(runId);
+        Long uiver = readUiSnapshotVersion(runId);
+        Long snapshotVersion = snapshotVersionOf(snapshotJson);
+        requireConsistentVersions(uiver, snapshotVersion);
+        long baseVersion = uiver != null ? uiver : snapshotVersion == null ? 0L : snapshotVersion;
+        long nowMs = System.currentTimeMillis();
+        long nextVersion = baseVersion + 1L;
+        String nextSnapshot = snapshotJson == null ? ""
+                : snapshotWithClaim(snapshotJson, toolCallId, nextVersion, nowMs, runEpoch, this.instanceId,
+                        claimantId);
+        List<?> result = this.redis.execute(CLAIM_FRONTEND_EXECUTION_SCRIPT,
+                List.of(claimKey(runId), pendingKey(runId), fenceKey(runId), CancellationRegistry.cancelKey(runId),
+                        runKey(runId), uiSnapshotKey(runId), uiSnapshotVersionKey(runId)),
+                toolCallId, String.valueOf(runEpoch), claimantId, token, this.instanceId,
+                String.valueOf(nowMs), String.valueOf(ttlFor(runId).toMillis()),
+                uiver == null ? "-" : String.valueOf(uiver), String.valueOf(nextVersion), nextSnapshot);
+        if (result == null || result.size() < 2) {
+            throw new AiStateUnavailableException("Frontend claim script returned null " + toolCallId);
+        }
+        String reason = String.valueOf(result.get(1));
+        long fence = result.size() > 2 ? ((Number) result.get(2)).longValue() : 0L;
+        long version = result.size() > 3 ? ((Number) result.get(3)).longValue() : 0L;
+        // 脚本内部把"输在哪里"编码成 LOST_*（排障用）；对外契约只有四态。
+        String outcome = reason.startsWith("LOST") ? "LOST" : reason;
+        if (log.isDebugEnabled()) {
+            log.debug("frontend claim runId={} toolCallId={} epoch={} reason={} outcome={}", runId, toolCallId,
+                    runEpoch, reason, outcome);
+        }
+        return new FrontendClaim(outcome, runEpoch, fence, version);
+    }
+
+    /**
+     * 快照内声明的版本号（{@code null} = 无快照）；字段损坏直接失败关闭。
+     */
+    private static Long snapshotVersionOf(String snapshotJson) {
+        if (StringUtils.isBlank(snapshotJson)) {
+            return null;
+        }
+        try {
+            JsonNode version = AiJsonUtils.OBJECT_MAPPER.readTree(snapshotJson).path("snapshotVersion");
+            if (version.isNumber()) {
+                return version.asLong();
+            }
+            return version.isTextual() ? Long.parseLong(version.asText()) : null;
+        } catch (Exception ex) {
+            throw new AiStateUnavailableException("UI snapshot is unreadable", ex);
+        }
+    }
+
+    /**
+     * 版本键与快照内版本必须一致：不一致说明快照/版本不是同一次物化的产物，按不可用失败关闭。
+     */
+    private static void requireConsistentVersions(Long uiver, Long snapshotVersion) {
+        if (uiver != null && snapshotVersion != null && uiver.longValue() != snapshotVersion.longValue()) {
+            throw new AiStateUnavailableException("UI snapshot version disagrees with version key");
+        }
+    }
+
+    /**
+     * 用 Jackson 在原文档上改版本号：数组/对象保持原 JSON 类型（{@code []} 不会被写成 {@code {}}）。
+     */
+    private String snapshotWithVersion(String snapshotJson, long version) {
+        ObjectNode snapshot = snapshotNode(snapshotJson);
+        snapshot.put("snapshotVersion", String.valueOf(version));
+        return writeSnapshotNode(snapshot);
+    }
+
+    /**
+     * 用 Jackson 在快照的 pending 项上写认领字段，并推进版本；未命中条目不创建新项。
+     */
+    private String snapshotWithClaim(String snapshotJson, String toolCallId, long version, long nowMs, long epoch,
+                                     String instanceId, String claimantId) {
+        ObjectNode snapshot = snapshotNode(snapshotJson);
+        JsonNode pending = snapshot.path("pending");
+        if (pending.isArray()) {
+            for (JsonNode node : pending) {
+                if (node instanceof ObjectNode item && toolCallId.equals(item.path("toolCallId").asText())) {
+                    item.put("claimedAtMs", String.valueOf(nowMs));
+                    item.put("claimedEpoch", String.valueOf(epoch));
+                    item.put("executedBy", instanceId);
+                    item.put("claimantId", claimantId);
+                }
+            }
+        }
+        snapshot.put("snapshotVersion", String.valueOf(version));
+        return writeSnapshotNode(snapshot);
+    }
+
+    private static ObjectNode snapshotNode(String snapshotJson) {
+        try {
+            JsonNode root = AiJsonUtils.OBJECT_MAPPER.readTree(snapshotJson);
+            if (!(root instanceof ObjectNode snapshot)) {
+                throw new AiStateUnavailableException("UI snapshot is not a JSON object");
+            }
+            return snapshot;
+        } catch (AiStateUnavailableException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new AiStateUnavailableException("UI snapshot is unreadable", ex);
+        }
+    }
+
+    private static String writeSnapshotNode(ObjectNode snapshot) {
+        try {
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot);
+        } catch (Exception ex) {
+            throw new AiStateUnavailableException("UI snapshot is not serializable", ex);
+        }
+    }
+
+    /**
      * I-3 / Minor4：连接类失败可能被包装（RedisSystemException 等）——沿 cause 链判断。
      */
     private static boolean isConnectionFailure(Throwable error) {
@@ -5607,7 +5962,23 @@ public class RunStore {
                 && !PendingToolCall.APPROVED.equals(pending.getStatus())) {
             return false;
         }
+        // 前端认领未执行：认领不等于副作用，取消可以收敛（认领事实保留，不重跑）。
+        if (isFrontendClaimedNotExecuted(pending)) {
+            return true;
+        }
         return !hasExecutionEvidence(runId, pending);
+    }
+
+    /**
+     * 前端条目"已认领但尚无副作用证据"：{@code executed=false}、无执行完成时刻、无结果文本。
+     *
+     * <p>用于取消收敛：浏览器动作是否真的完成由结果回灌证明，认领本身只证明谁在执行。
+     */
+    private static boolean isFrontendClaimedNotExecuted(PendingToolCall pending) {
+        return PendingToolCall.KIND_FRONTEND.equals(pending.getKind())
+                && !pending.isExecuted()
+                && pending.getExecutedAtMs() <= 0L
+                && StringUtils.isBlank(pending.getResultText());
     }
 
     // ── 已发放序号的外置（T3-2：ai:seq 键） ─────────────────────────────────

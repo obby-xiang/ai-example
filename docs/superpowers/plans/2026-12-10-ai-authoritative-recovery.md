@@ -138,20 +138,26 @@
 
 **Files:**
 - Create: `backend/src/main/java/com/example/configmgr/ai/web/FrontendToolClaimRequest.java`
+- Create: `backend/src/main/java/com/example/configmgr/ai/web/FrontendToolReissueRequest.java`
 - Modify: `backend/src/main/java/com/example/configmgr/ai/web/AiController.java`
 - Modify: `backend/src/main/java/com/example/configmgr/ai/web/FrontendToolResultRequest.java`
 - Modify: `backend/src/main/java/com/example/configmgr/ai/run/RunStore.java`
 - Modify: `backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java`
+- Modify claim projection fields: `backend/src/main/java/com/example/configmgr/ai/run/UiRunSnapshot.java`
+- Modify claim projection fields: `backend/src/main/java/com/example/configmgr/ai/run/UiRunProjector.java`
+- Modify token error code: `backend/src/main/java/com/example/configmgr/common/ErrorCodes.java`
 - Modify: `backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java`
 - Modify: `backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java`
+- Modify structural HITL classification: `backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java`
+- Modify structural HITL classification: `backend/src/main/java/com/example/configmgr/ai/form/HostForm.java`
 - Test: `backend/src/test/java/com/example/configmgr/ai/web/FrontendToolReissueClaimTest.java`
 - Test: `backend/src/test/java/com/example/configmgr/ai/web/FrontendToolResultClaimTokenTest.java`
 - Test: `backend/src/test/java/com/example/configmgr/ai/run/UiSnapshotPendingRestoreTest.java`
 
 **Interfaces:**
 - Produces: `POST /api/ai/runs/{runId}/frontend-tool-requests/reissue`，体为 `{runEpoch,snapshotVersion}`。
-- Produces: `POST /api/ai/frontend-tool-claim`，体为 `{runId,runEpoch,toolCallId,executionToken}`，返回 `WON/LOST/STALE/CANCELLED`。
-- Produces: 自动工具 `/frontend-tool-result` 校验同一 `executionToken`；claim 与快照版本更新同槽原子完成。
+- Produces: `POST /api/ai/frontend-tool-claim`，体为 `{runId,runEpoch,toolCallId,executionToken,claimantId}`，返回 `WON/LOST/STALE/CANCELLED`；同令牌不同 claimant 不得同时 WON。
+- Produces: 自动工具 `/frontend-tool-result` 校验同一 `executionToken + claimantId`；claim 与快照版本更新同槽原子完成，`executedBy` 仍只表示服务实例。
 
 - [ ] **Step 1: 写双页签仅一胜者、重复 reissue、stale epoch、claim 后崩溃不重跑、结果 token 不符测试，逐方法 RED。**
 - [ ] **Step 2: 实现 reissue。** 仅对自动 `FRONTEND + PENDING + req=true + 未claim + 未executed + 无终态结果` 归档现有 `frontend_tool_request`，新 seq 必须大于该快照 coveredSeq。

@@ -767,7 +767,7 @@ class UiRunProjectorTest {
 		UiRunSnapshot.Pending pending = new UiRunSnapshot.Pending(0, "call-h", "create_task",
 				PendingToolCall.KIND_CONFIRM, "{\"a\":1}", PendingToolCall.EXECUTED, true, "approved",
 				2000L, null, "ok", null, "已创建 3 项", Map.of("target", Map.of("title", "任务")),
-				true, "worker-a", 111L, 222L, 5000L, true);
+				true, "worker-a", 111L, 222L, 5000L, true, false, null);
 		UiRunSnapshot.Terminal terminal = new UiRunSnapshot.Terminal("done", false, null, null,
 				"deepseek-flash", Map.of("output", 3));
 		UiRunSnapshot snapshot = new UiRunSnapshot("run-hydrate", "session-h", 1L, 101L, 3L, 7L, 42L,
