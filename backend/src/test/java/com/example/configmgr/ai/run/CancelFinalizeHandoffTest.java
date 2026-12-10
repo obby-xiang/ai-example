@@ -2,6 +2,7 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
+import com.example.configmgr.ai.conformance.FrameContract;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
@@ -213,7 +214,7 @@ class CancelFinalizeHandoffTest {
 		});
 		try {
 			setUpService(handoffPool);
-			seedSuspendedRunWithPending();
+			RunSnapshot seeded = seedSuspendedRunWithPending();
 
 			// 复现前提：线程内一条在飞的 Redis 命令被打断 ⇒ 全局健康位 + 1s 节流，这一拍不可确认。
 			// 用一次失败的抢租制造（不持有任何租约视图，与 W-30 的工具线程一致）。
@@ -234,6 +235,9 @@ class CancelFinalizeHandoffTest {
 
 			// 恢复（真实语义：三键抢租成功即清墓碑/清健康位）+ 交棒重试
 			this.fake.heal();
+			// 拒写已证明后再补时间锚与同源 UI 快照：交棒恢复时需要它完成终态投影。
+			anchorRun(seeded);
+			anchorAndSeedUiSnapshot(RUN_ID, SESSION_ID);
 			Runnable retry = this.retries.poll();
 			assertThat(retry).isNotNull();
 			handoffPool.execute(retry);
@@ -401,7 +405,7 @@ class CancelFinalizeHandoffTest {
 	@Test
 	void unavailableOwnershipCheckDefersCancelFinalizationWithoutSideEffects() {
 		setUpService(this.tasks::add);
-		seedSuspendedRunWithPending();
+		RunSnapshot seeded = seedSuspendedRunWithPending();
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
 		this.fake.verifyUnavailable = true;
 
@@ -413,6 +417,9 @@ class CancelFinalizeHandoffTest {
 		assertThat(this.store.claimedBy(RUN_ID, CALL_ID)).isNull();
 
 		this.fake.verifyUnavailable = false;
+		// 不可确认已证明后再补时间锚与同源 UI 快照：恢复可确认时需要它完成终态投影。
+		anchorRun(seeded);
+		anchorAndSeedUiSnapshot(RUN_ID, SESSION_ID);
 		assertThat(this.resumeService.cancelConfirmed(RUN_ID))
 			.as("归属恢复可确认后允许完成取消收尾")
 			.isEqualTo(ResumeService.CancelFinalize.FINALIZED);
@@ -575,6 +582,21 @@ class CancelFinalizeHandoffTest {
 		return snapshot;
 	}
 
+	/**
+	 * 归档与权威 UI 快照同源：只补需要取消终态投影的用例，避免影响“无归档”断言。
+	 * 时间锚与快照一起补在首次拒写/不可确认断言之后，不改变首次写门判定。
+	 */
+	private void anchorAndSeedUiSnapshot(String runId, String sessionId) {
+		this.store.seedArchive(runId, FrameContract.fixture("start", 1L, "runId", runId, "sessionId", sessionId));
+		UiSnapshotTestWiring.seedSnapshotForArchive(this.store, runId, 1L, 101L);
+	}
+
+	/** 直接在已存快照上补时间锚（租约降级期间 save 会被写门拒绝，不能走 save）。 */
+	private static void anchorRun(RunSnapshot snapshot) {
+		snapshot.setCreatedAtMs(2L);
+		snapshot.setTurnStartedAtMs(1L);
+	}
+
 	private RunSnapshot seedRunWithStatus(String runId, String status) {
 		String sessionId = RUN_ID.equals(runId) ? SESSION_ID : SESSION_ID + "-" + runId;
 		RunSnapshot snapshot = this.store.seedRun(runId, sessionId);
@@ -583,7 +605,8 @@ class CancelFinalizeHandoffTest {
 		snapshot.setContext(AiContext.of("definitions", null, null, null, null).toMap());
 		snapshot.setStatus(status);
 		this.store.save(snapshot);
-		return this.store.get(runId);
+		// 返回已存引用：本类需要在其后补时间锚（租约降级时 save 会被写门拒绝）。
+		return snapshot;
 	}
 
 	private PendingToolCall seedPending(RunSnapshot snapshot) {

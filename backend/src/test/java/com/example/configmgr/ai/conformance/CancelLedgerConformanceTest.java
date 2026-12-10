@@ -22,6 +22,8 @@ import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.StreamViolationException;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.run.UiRunProjector;
+import com.example.configmgr.ai.run.UiRunSnapshot;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
@@ -174,6 +176,8 @@ class CancelLedgerConformanceTest {
 		snapshot.setModelId(this.runtime.modelId());
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(1L);
+		snapshot.setCreatedAtMs(2L);
+		snapshot.setTurnStartedAtMs(1L);
 		snapshot.setContext(AiContext.of("tasks", null, null, null, null).toMap());
 		this.store.save(snapshot);
 		// 两条未决条目（一条确认门 + 一条前端工具）：停止后都必须落 CANCELLED
@@ -702,10 +706,33 @@ class CancelLedgerConformanceTest {
 	private FrameWire runTurn() {
 		this.store.seedArchive(RUN_ID,
 				FrameContract.fixture("start", 1L, "runId", RUN_ID, "sessionId", SESSION_ID));
+		seedSameOriginUiSnapshot(RUN_ID, 1L, 1L);
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
 		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("你好")), out);
 		return wire;
+	}
+
+	/**
+	 * 同源 UI 快照：只铺归档帧而不落权威快照时，终态投影会按“已有 Stream 但快照缺失”失败关闭。
+	 * 本类在 {@code ai.conformance} 包内，不能复用 {@code ai.run.UiSnapshotTestWiring}，故按同一投影
+	 * 口径内联 seed（不改共享 SSE 夹具）。
+	 */
+	private void seedSameOriginUiSnapshot(String runId, long tenantId, long userId) {
+		UiRunProjector projector = new UiRunProjector(runId);
+		for (Map<String, Object> frame : this.store.events(runId)) {
+			Object rawSeq = frame.get("seq");
+			if (rawSeq instanceof Number number) {
+				projector.recordFrame(frame, number.longValue());
+			}
+		}
+		UiRunSnapshot snapshot = projector.snapshot(0L, tenantId, userId);
+		try {
+			this.store.seedUiSnapshot(runId, this.mapper.writeValueAsString(snapshot),
+					snapshot.snapshotVersion());
+		} catch (Exception ex) {
+			throw new IllegalStateException("UI snapshot serialization failed runId=" + runId, ex);
+		}
 	}
 
 	private static ChatResponse chunk(String text) {
@@ -732,6 +759,8 @@ class CancelLedgerConformanceTest {
 		snapshot.setModelId(this.runtime.modelId());
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(1L);
+		snapshot.setCreatedAtMs(2L);
+		snapshot.setTurnStartedAtMs(1L);
 		snapshot.setContext(AiContext.of("import", "IMPORT", "IMPORT", 1L, Map.of()).toMap());
 		this.store.save(snapshot);
 	}
@@ -781,6 +810,8 @@ class CancelLedgerConformanceTest {
 		snapshot.setModelId(this.runtime.modelId());
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(1L);
+		snapshot.setCreatedAtMs(2L);
+		snapshot.setTurnStartedAtMs(1L);
 		snapshot.setContext(AiContext.of("import", "IMPORT", "IMPORT", 1L, Map.of()).toMap());
 		this.store.save(snapshot);
 	}
