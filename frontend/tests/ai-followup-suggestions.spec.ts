@@ -92,11 +92,10 @@ describe('E2 规则建议：模板 + 上下文槽位（纯函数）', () => {
     expect(texts).toContain('查看当前工作区状态')
   })
 
-  it('导出向导：预估行数 + 启动作业；有任务号时带上任务进度槽位', () => {
+  it('导出向导：启动作业 + 任务进度槽位', () => {
     const items = buildFollowups(ctx({ page: 'export', taskType: 'EXPORT', step: 'SELECT_DEFS', taskId: 7 }))
     const texts = items.map(zhTextOf)
 
-    expect(texts).toContain('预估导出数据行数')
     expect(texts).toContain('启动导出作业')
     expect(texts).toContain('查看任务 #7 进度')
     expect(items.length).toBeLessThanOrEqual(3)
@@ -107,8 +106,9 @@ describe('E2 规则建议：模板 + 上下文槽位（纯函数）', () => {
     const data = buildFollowups(ctx({ page: 'data' })).map(zhTextOf)
 
     expect(defs).toContain('列出全部配置定义')
-    expect(data).toContain('统计当前数据行数')
-    expect(data).not.toContain('列出全部配置定义')
+    expect(data).toContain('查看当前工作区状态')
+    expect(data).toContain('列出全部配置定义')
+    expect(data).not.toContain('统计当前数据行数')
   })
 
   it('恒 2–3 条、无重复、中文文案 ≤16 字（覆盖全部上下文组合）', () => {

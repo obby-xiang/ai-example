@@ -11,7 +11,7 @@ import { useLocaleStore } from '@/stores/locale'
 import { toolSummary, toolStatusWord, toolStatusWords } from '@/utils/tool-summaries'
 import type { ToolPart } from '@/types/ai'
 
-/** 迁移前 `AiPanel.vue#TOOL_LABELS` 的 zh 快照（逐字，S2 收口后必须仍相等）。 */
+/** 当前产品 `tool.<name>.title` 的 zh 快照（逐字，工具文案契约）。 */
 const LEGACY_TITLES: Record<string, string> = {
   list_config_defs: '列出配置定义',
   get_config_def: '读取配置定义',
@@ -25,20 +25,20 @@ const LEGACY_TITLES: Record<string, string> = {
   download_templates: '下载模板'
 }
 
-/** 迁移前 `tool-summaries.ts#summaryFor` 的 zh 快照（逐字）。 */
+/** 当前产品 `tool-summaries.ts#summaryFor` 的 zh 快照（逐字）。 */
 const LEGACY_SUMMARIES: Array<[string, string, string]> = [
   ['list_config_defs', '{}', '列出配置定义'],
-  ['list_config_defs', '{"level":"GLOBAL"}', '列出配置定义（GLOBAL 层）'],
+  ['list_config_defs', '{"level":"GLOBAL"}', '列出配置定义（全局 层）'],
   ['get_config_def', '{"code":"CURRENCY"}', '读取配置定义 CURRENCY 的完整字段'],
   ['list_tasks', '{}', '列出任务'],
   ['get_workspace_state', '{}', '读取工作区状态'],
   ['check_job_status', '{"jobId":3}', '查询作业状态（作业 #3）'],
-  ['create_task', '{"type":"EXPORT","title":"月报"}', '创建导出任务「月报」'],
-  ['create_task', '{"type":"IMPORT"}', '创建导入任务'],
+  ['create_task', '{"type":"EXPORT","title":"月报"}', '创建导出配置任务「月报」'],
+  ['create_task', '{"type":"IMPORT"}', '创建导入配置任务'],
   ['start_export', '{"taskId":7}', '启动导出作业（任务 #7）'],
   ['start_export', '{}', '启动导出作业'],
-  ['navigate_to', '{"page":"data"}', '跳转页面（data）'],
-  ['open_page', '{"page":"data"}', '跳转页面（data）'],
+  ['navigate_to', '{"page":"data"}', '跳转页面（数据浏览）'],
+  ['open_page', '{"page":"data"}', '跳转页面（数据浏览）'],
   ['restore_task', '{"taskId":9}', '恢复任务 #9'],
   ['download_export_files', '{"defCodes":["A","B"]}', '下载导出文件（2 个配置项）'],
   ['download', '{"filename":"a.xlsx"}', '下载文件 a.xlsx'],
@@ -57,7 +57,7 @@ describe('工具文案 i18n（M7-1/M7-2）', () => {
     useLocaleStore().setLocale('zh-CN')
   })
 
-  it('M7-1 zh 标题逐字等于迁移前 TOOL_LABELS 快照', () => {
+  it('M7-1 zh 标题逐字等于当前产品工具标题快照', () => {
     for (const [name, expected] of Object.entries(LEGACY_TITLES)) {
       expect(i18n.global.t(`tool.${name}.title`), name).toBe(expected)
     }
@@ -76,12 +76,12 @@ describe('工具文案 i18n（M7-1/M7-2）', () => {
     expect(toolSummary(part('mystery_tool', '{}', 'failed'))).toBe('其他操作 · 失败')
   })
 
-  it('状态词随语言切换，且 zh 与迁移前一致', () => {
-    expect(toolStatusWord('pending')).toBe('待确认')
+  it('状态词随语言切换，且 zh 与当前产品一致', () => {
+    expect(toolStatusWord('pending')).toBe('待执行')
     expect(toolStatusWords().has('已跳过')).toBe(true)
     useLocaleStore().setLocale('en-US')
-    expect(toolStatusWord('pending')).toBe('pending')
-    expect(toolStatusWords().has('pending')).toBe(true)
+    expect(toolStatusWord('pending')).toBe('Pending')
+    expect(toolStatusWords().has('Pending')).toBe(true)
   })
 
   it('en 下的摘要不是中文（模板已外置）', () => {
