@@ -38397,6 +38397,28 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未修改SSE分块、UTF-8或Unicode解析。"},
         "verification-review": {"status":"checked","reason":"先RED后GREEN：基线5F/14P，A1修复后4F/15P，C11四条现行契约迁移后19/19；typecheck通过；全量与E2E为NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:7543b57a83108062d71eb760bd3400f0f3cc5d149b3fca0e80ee1f7799e6a5df",
+      "status": "reviewed",
+      "reason": "按K3批次2(A2)修复导出选择显式空集：onUserSelectionChanged不再对空集早退，改为写入页面/工作区/镜像并置selectionInitialized，同时取消旧防抖（避免清空前最后已选被写回）；空集不调度selectDefs（服务端与提交门均要求至少一项，空集只是未提交选择状态，刷新按镜像恢复为空）。persistStepData在第一步增加空集就地校验，与saveSelectionAndOpenFilter同口径阻止推进并给pickAtLeastOne反馈，不发空集请求。非空保存顺序、防抖/串行链、默认全选的未初始化路径未改；注释同步。frontend单文件基线1F/8P转9/9，vue-tsc通过；全量与E2E为NOT_RUN。",
+      "reviewedAt": "2026-12-11T04:27:18+08:00",
+      "reviewer": "DeepSeek施工agent-404（wire自证）；K3.1 Pro agent-1648 批次2（A2）APPROVED",
+      "specChanges": [
+        {"change":"用户明确清空配置项（[]）成为一次已作出的选择：立即写入页面/工作区/本地镜像并标记已初始化，刷新后按镜像恢复为空，不再被默认全选或最后已选DEF_A覆盖。","reason":"空集此前被onUserSelectionChanged直接丢弃，刷新回填最后一个已选，与“显式清空”规格冲突。","impact":"空集不落selectDefs、不进入保存串行链（服务端契约要求至少一项）；最终提交/切步仍被本地校验阻止并给出至少一项的提示；未初始化的默认全选路径不变。"}
+      ],
+      "files": [
+        {"path":"frontend/src/views/ExportWizardView.vue","status":"checked","reason":"仅三处：选择初始化注释、onUserSelectionChanged空集分支（写状态/镜像、取消旧防抖、非空才调度保存）、persistStepData第一步空集校验；非空保存顺序与既有防抖/串行链未改。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有isEmpty、cancelScheduledSelectionSave、saveSelectionDraft与workspace收敛入口，无新增依赖或平行状态。"},
+        "java-api-style": {"status":"checked","reason":"前端Vue/TypeScript仅局部const与if块，未用IDEA格式化，未引入新API或新类型。"},
+        "logging-exception-safety": {"status":"checked","reason":"空集不再触发selectDefs的400；提交门返回既有pickAtLeastOne文案，不吞错也不把失败包装成成功。"},
+        "toc-interaction": {"status":"checked","reason":"清空即时生效且刷新可恢复，提交/切步给明确校验反馈，不新增技术话术或额外确认。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"不新增协议字段或Redis操作；服务端selectDefs要求至少一项的契约不变，空集只保留在既有本地镜像时序中。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未修改SSE分块、UTF-8或Unicode解析。"},
+        "verification-review": {"status":"checked","reason":"先RED后GREEN：基线1F/8P（显式空集回填DEF_A），修复后9/9；typecheck通过；全量与E2E为NOT_RUN。"}
+      }
     }
   ]
 }
