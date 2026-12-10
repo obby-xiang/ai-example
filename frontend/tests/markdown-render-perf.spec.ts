@@ -111,7 +111,9 @@ describe('流式块级「净化后 HTML」前缀缓存', () => {
     const doc =
       '# 标题\n\n```mermaid\ngraph TD; A-->B;\n```\n\n正文一\n\n```js\nconst a = 1\n```\n\n正文二'
     const mid = streamRender(doc, 'k-end')
-    expect(mid.html).not.toContain('<figure') // 流式期不包图容器（既有口径不变）
+    // 非 mermaid 的普通围栏在流式期也走 wrapFenceFigures；mermaid 源码块必须保持裸 pre。
+    expect(mid.html).toContain('<figure')
+    expect(mid.html).not.toMatch(/<figure[^>]*>(?:(?!<\/figure>)[\s\S])*language-mermaid/)
     const final = renderMarkdown(doc, false, 'k-end')
     const once = renderMarkdown(doc, false, 'k-end-once')
     expect(final.html).toBe(once.html)

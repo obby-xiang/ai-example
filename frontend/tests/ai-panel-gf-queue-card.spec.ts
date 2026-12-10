@@ -177,12 +177,12 @@ describe('GF 排队卡（AR-07 卡面）', () => {
     wrapper.unmount()
   })
 
-  it('运行态到期提示与排队卡共存：到期说明仍出，排队卡仍可取消（不出现无说明死卡）', async () => {
+  it('会话过期时排队卡与说明保留、取消入口存在但禁写（不出现无说明死卡）', async () => {
     const store = useAiStore()
     const host = messageWithThreeForms()
     store.activeRunId = 'run-1'
-    // 已到期锚点（剩余 0）：面板出「本轮运行态已失效」提示，排队卡的自有说明与取消入口同时保留
-    store.runExpiry = { runId: 'run-1', remainingMs: 0, expiresAt: Date.now() - 1_000, receivedAtMs: Date.now() }
+    // 现行过期只读由会话状态驱动（runExpiry 已退役）：过期禁写，但排队卡的自有说明与取消入口仍在。
+    store.sessionExpiryState = 'expired'
     store.activeForm = {
       toolCallId: 'call-1',
       runId: 'run-1',
@@ -199,10 +199,19 @@ describe('GF 排队卡（AR-07 卡面）', () => {
 
     const wrapper = await mountPanel([host])
 
-    expect(wrapper.find('[data-testid="run-expiry-expired"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="session-expired-readonly"]').exists()).toBe(true)
     const queued = wrapper.findAll('[data-testid="gf-queue-card"]')
     expect(queued.length).toBeGreaterThan(0)
-    expect(wrapper.findAll('[data-testid="gf-queue-cancel"]').length).toBe(queued.length)
+    // 每张仍有“为什么现在不能填”的自有说明（不出现无说明死卡）
+    for (const card of queued) {
+      expect(card.find('[data-testid="gf-queue-hint"]').exists()).toBe(true)
+    }
+    // 取消入口逐卡存在；过期会话禁写 ⇒ 入口禁用（不是静默消失，也不放行 frontendToolResult）
+    const cancels = wrapper.findAll('[data-testid="gf-queue-cancel"]')
+    expect(cancels).toHaveLength(queued.length)
+    for (const cancel of cancels) {
+      expect(cancel.attributes('disabled')).toBeDefined()
+    }
     wrapper.unmount()
   })
 })

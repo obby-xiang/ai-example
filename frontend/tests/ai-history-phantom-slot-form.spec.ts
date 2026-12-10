@@ -145,6 +145,8 @@ describe('历史幻影表单卡（系统拒绝：槽位放行 / schema 白名单
         {
           type: 'ASSISTANT',
           text: '',
+          // R-150 只合并同一非空 runId；两段同属一个用户轮，补同 runId 才能按位合并成一条。
+          runId: 'run-1',
           toolCalls: [{ id: 'select-real', name: 'download_export_files', arguments: '{"defCodes":["CURRENCY"]}' }],
           toolCallStates: { 'select-real': { status: 'FRONTEND_RESULT', outcome: 'ok', kind: 'FRONTEND' } }
         },
@@ -153,7 +155,7 @@ describe('历史幻影表单卡（系统拒绝：槽位放行 / schema 白名单
           text: '',
           toolResponses: [{ id: 'select-real', name: 'download_export_files', responseData: '已触发下载' }]
         },
-        { type: 'ASSISTANT', text: '下载已触发。' }
+        { type: 'ASSISTANT', text: '下载已触发。', runId: 'run-1' }
       ]
     })
 
@@ -170,9 +172,10 @@ describe('历史幻影表单卡（系统拒绝：槽位放行 / schema 白名单
     // ② 没有任何 undefined / 空 parts 的消息（合并 pass 读到 undefined 会把它 push 进结果）
     expect(messages.every((message) => message !== undefined && message !== null)).toBe(true)
     expect(messages.every((message) => Array.isArray(message.parts) && message.parts.length > 0)).toBe(true)
-    // ③ 按位配对正确：幻影条目（原始 index=1）整条不产出消息，其余 id 仍是原始 index
-    //    （index=3 与 index=5 同属一个用户轮且中间只有被跳过的 TOOL ⇒ R-150 合并成一条）
-    expect(messages.map((message) => message.id)).toEqual(['history-0', 'history-3'])
+    // ③ 按位配对正确：幻影条目（原始 index=1）整条不产出消息，没有多出 history-5。
+    //    index=3 与 index=5 同属一个用户轮（同一非空 runId）⇒ R-150 合并成一条，
+    //    合并后的 assistant 按同 run 约定取 assistant-{runId} 作为逻辑消息 id。
+    expect(messages.map((message) => message.id)).toEqual(['history-0', 'assistant-run-1'])
     // ④ 合并后的段：工具段（select_real）在前、正文段在后；工具结果按 id 配对，没被幻影抢走
     const parts = toolParts(messages as unknown as Array<{ parts: Array<{ kind: string }> }>)
     expect(parts.map((part) => part.toolCallId)).toEqual(['select-real'])
