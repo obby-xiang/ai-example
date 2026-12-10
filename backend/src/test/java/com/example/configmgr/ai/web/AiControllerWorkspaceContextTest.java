@@ -37,6 +37,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -113,7 +114,8 @@ class AiControllerWorkspaceContextTest {
 		PendingToolCall pending = pending(PendingToolCall.KIND_FRONTEND);
 		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
 		when(this.runStore.instanceId()).thenReturn("inst-a");
-		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
+		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any(),
+				isNull(), isNull()))
 			.thenReturn(accepted(pending));
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
@@ -241,7 +243,8 @@ class AiControllerWorkspaceContextTest {
 		when(this.runStore.get(RUN)).thenReturn(snapshot);
 		PendingToolCall pending = pending(PendingToolCall.KIND_FRONTEND);
 		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
-		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
+		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any(),
+				isNull(), isNull()))
 			.thenReturn(accepted(pending));
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
@@ -251,7 +254,8 @@ class AiControllerWorkspaceContextTest {
 			.andExpect(jsonPath("$.code").value("TASK_CONTEXT_MISMATCH"));
 
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
-		verify(this.gate, never()).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any());
+		verify(this.gate, never()).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any(),
+				isNull(), isNull());
 	}
 
 	@Test
@@ -556,7 +560,8 @@ class AiControllerWorkspaceContextTest {
 		when(this.runStore.get(RUN)).thenReturn(snapshot);
 		PendingToolCall pending = navigatePending(PendingToolCall.KIND_FRONTEND, CALL, 43L);
 		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
-		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
+		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any(),
+				isNull(), isNull()))
 			.thenReturn(accepted(pending));
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
@@ -567,7 +572,8 @@ class AiControllerWorkspaceContextTest {
 		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(43L);
 		assertThat(AiContext.fromMap(snapshot.getContext()).getExtra().get("selectedDefs")).isEqualTo(List.of());
 		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), any());
-		verify(this.gate).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any());
+		verify(this.gate).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any(),
+				isNull(), isNull());
 	}
 
 	@Test
@@ -578,7 +584,8 @@ class AiControllerWorkspaceContextTest {
 		PendingToolCall pending = navigatePending(PendingToolCall.KIND_FRONTEND, hostCall, 43L);
 		pending.setHostIssued(true);
 		when(this.runStore.pendingLenient(RUN, hostCall)).thenReturn(pending);
-		when(this.gate.submitFrontendResult(eq(RUN), eq(hostCall), eq("ok"), any(), eq(false), any(), any()))
+		when(this.gate.submitFrontendResult(eq(RUN), eq(hostCall), eq("ok"), any(), eq(false), any(), any(),
+				isNull(), isNull()))
 			.thenReturn(accepted(pending));
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
@@ -586,7 +593,8 @@ class AiControllerWorkspaceContextTest {
 			.andExpect(status().isOk());
 
 		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(43L);
-		verify(this.gate).submitFrontendResult(eq(RUN), eq(hostCall), eq("ok"), any(), eq(false), any(), any());
+		verify(this.gate).submitFrontendResult(eq(RUN), eq(hostCall), eq("ok"), any(), eq(false), any(), any(),
+				isNull(), isNull());
 	}
 
 	@Test
@@ -603,7 +611,8 @@ class AiControllerWorkspaceContextTest {
 
 		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
-		verify(this.gate, never()).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any());
+		verify(this.gate, never()).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any(),
+				isNull(), isNull());
 	}
 
 	@Test
@@ -684,9 +693,11 @@ class AiControllerWorkspaceContextTest {
 		PendingToolCall second = navigatePending(PendingToolCall.KIND_FRONTEND, secondCall, 44L);
 		when(this.runStore.pendingLenient(RUN, firstCall)).thenReturn(first);
 		when(this.runStore.pendingLenient(RUN, secondCall)).thenReturn(second);
-		when(this.gate.submitFrontendResult(eq(RUN), eq(firstCall), eq("ok"), any(), eq(false), any(), any()))
+		when(this.gate.submitFrontendResult(eq(RUN), eq(firstCall), eq("ok"), any(), eq(false), any(), any(),
+				isNull(), isNull()))
 			.thenReturn(accepted(first));
-		when(this.gate.submitFrontendResult(eq(RUN), eq(secondCall), eq("ok"), any(), eq(false), any(), any()))
+		when(this.gate.submitFrontendResult(eq(RUN), eq(secondCall), eq("ok"), any(), eq(false), any(), any(),
+				isNull(), isNull()))
 			.thenReturn(accepted(second));
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
@@ -704,8 +715,10 @@ class AiControllerWorkspaceContextTest {
 		assertThat(second.getArguments()).isEqualTo("{\"page\":\"export\",\"taskId\":44}");
 		assertThat(second.getStatus()).isEqualTo(PendingToolCall.PENDING);
 		verify(this.runStore, times(2)).isContextUpdatedIfSuspended(eq(snapshot), any());
-		verify(this.gate, times(1)).submitFrontendResult(eq(RUN), eq(firstCall), eq("ok"), any(), eq(false), any(), any());
-		verify(this.gate, times(1)).submitFrontendResult(eq(RUN), eq(secondCall), eq("ok"), any(), eq(false), any(), any());
+		verify(this.gate, times(1)).submitFrontendResult(eq(RUN), eq(firstCall), eq("ok"), any(), eq(false), any(), any(),
+				isNull(), isNull());
+		verify(this.gate, times(1)).submitFrontendResult(eq(RUN), eq(secondCall), eq("ok"), any(), eq(false), any(), any(),
+				isNull(), isNull());
 	}
 
 	@Test
@@ -716,7 +729,8 @@ class AiControllerWorkspaceContextTest {
 		pending.setName("navigate_to");
 		pending.setArguments("{\"page\":\"settings_ai\"}");
 		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
-		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
+		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any(),
+				isNull(), isNull()))
 			.thenReturn(accepted(pending));
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
@@ -734,7 +748,8 @@ class AiControllerWorkspaceContextTest {
 		when(this.runStore.get(RUN)).thenReturn(snapshot);
 		PendingToolCall pending = navigatePending(PendingToolCall.KIND_FRONTEND, CALL, 43L);
 		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
-		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
+		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any(),
+				isNull(), isNull()))
 			.thenReturn(accepted(pending));
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
@@ -758,7 +773,8 @@ class AiControllerWorkspaceContextTest {
 		PendingToolCall processed = navigatePending(PendingToolCall.KIND_FRONTEND, CALL, 43L);
 		processed.setStatus(PendingToolCall.APPROVED);
 		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(processed);
-		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any()))
+		when(this.gate.submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any(),
+				isNull(), isNull()))
 			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.DUPLICATE, processed, false, null));
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
@@ -769,7 +785,8 @@ class AiControllerWorkspaceContextTest {
 
 		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
 		verify(this.runStore, never()).save(any(RunSnapshot.class));
-		verify(this.gate, times(1)).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any());
+		verify(this.gate, times(1)).submitFrontendResult(eq(RUN), eq(CALL), eq("ok"), any(), eq(false), any(), any(),
+				isNull(), isNull());
 	}
 
 	private static PendingToolCall navigatePending(String kind, String callId, long targetTaskId) {

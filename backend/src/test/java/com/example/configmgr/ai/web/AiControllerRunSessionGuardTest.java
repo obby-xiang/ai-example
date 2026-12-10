@@ -36,6 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -133,7 +134,8 @@ class AiControllerRunSessionGuardTest {
     @Test
     void frontendResultRejectsExpiredSessionBeforeCallbackSideEffect() {
         when(this.runStore.pendingLenient(RUN_ID, TOOL_CALL_ID)).thenReturn(pending(PendingToolCall.KIND_FRONTEND));
-        when(this.gate.submitFrontendResult(anyString(), anyString(), any(), any(), anyBoolean(), any(), any()))
+        when(this.gate.submitFrontendResult(anyString(), anyString(), any(), any(), anyBoolean(), any(), any(),
+                isNull(), isNull()))
                 .thenReturn(accepted());
         when(this.sessionService.status(SESSION_ID)).thenReturn(AiSessionService.SessionState.EXPIRED);
 
@@ -166,7 +168,8 @@ class AiControllerRunSessionGuardTest {
         when(this.runStore.pendingLenient(RUN_ID, TOOL_CALL_ID))
                 .thenReturn(pending(PendingToolCall.KIND_CONFIRM), pending(PendingToolCall.KIND_FRONTEND));
         when(this.gate.submitDecision(anyString(), anyString(), anyBoolean(), any())).thenReturn(accepted());
-        when(this.gate.submitFrontendResult(anyString(), anyString(), any(), any(), anyBoolean(), any(), any()))
+        when(this.gate.submitFrontendResult(anyString(), anyString(), any(), any(), anyBoolean(), any(), any(),
+                isNull(), isNull()))
                 .thenReturn(accepted());
         when(this.resumeService.resume(anyString(), any())).thenReturn(
                 new ResumeService.ResumeResult(ResumeService.Outcome.ACCEPTED, Map.of("runId", RUN_ID)));
@@ -182,7 +185,8 @@ class AiControllerRunSessionGuardTest {
         assertThat(resumed.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
         verify(this.runStore, times(2)).touchActiveRun(RUN_ID);
         verify(this.gate).submitDecision(anyString(), anyString(), anyBoolean(), any());
-        verify(this.gate).submitFrontendResult(anyString(), anyString(), any(), any(), anyBoolean(), any(), any());
+        verify(this.gate).submitFrontendResult(anyString(), anyString(), any(), any(), anyBoolean(), any(), any(),
+                isNull(), isNull());
         verify(this.resumeService).resume(anyString(), any());
     }
 
