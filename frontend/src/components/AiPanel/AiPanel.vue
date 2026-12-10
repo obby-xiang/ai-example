@@ -4589,12 +4589,10 @@ function toolResultText(part: ToolPart): string {
   if (code === 'PRECHECK_FAILED') {
     return preflightResultText(args)
   }
-  const createdTaskId = ['CREATE_TASK_TURN_LIMIT', 'CREATE_TASK_SUCCESS', 'CREATE_TASK_CREATE_ONLY'].includes(code)
+  const createdTaskId = ['CREATE_TASK_SUCCESS', 'CREATE_TASK_CREATE_ONLY'].includes(code)
       ? numericArgOf(args, 'taskId')
       : null
-  const key = code === 'CREATE_TASK_TURN_LIMIT' && createdTaskId !== null
-      ? 'ai.panel.toolResult.CREATE_TASK_TURN_LIMIT_WITH_ID'
-      : code.startsWith('ai.') ? code : `ai.panel.toolResult.${code}`
+  const key = code.startsWith('ai.') ? code : `ai.panel.toolResult.${code}`
   const translated = t(key, {...args, id: createdTaskId ?? ''})
   return displayToolResult(translated === key ? part.result : translated)
 }

@@ -1,10 +1,14 @@
 /**
- * 2026-10-30 复审 I-①：卡面用户文案的结构化插值真的生效 —— `userTextArgs.taskId` / `target.taskId`
- * 驱动 `CREATE_TASK_TURN_LIMIT_WITH_ID`，并且**不再**从中文回执里正则反解任务号。
+ * 2026-10-30 复审 I-① → 2026-12-11 skipped 隐藏契约：`create_task` 单轮上限的卡 **默认不上屏**。
  *
- * <p>为什么这条要单独锁：两个来源（段上 `userTextArgs`、帧级 `target` 落段）任何一条断了，
- * 卡面就会静默退回"无 id"的通用档；而回到旧实现时，号是从「本轮已创建任务 #N」里抠出来的 ——
- * 于是"回执文本里的号"会冒充"结构化任务号"（本用例把两者刻意写成不同的数字来钉这一点）。
+ * <p>真实 `status='skipped'` 的工具段（无 decision、无 requiresAction）由 `shouldShowToolPart` 隐藏，
+ * 卡体输出区与任务号一律不渲染；同时**结构化事实必须保留**——`userTextCode`、`resultText`、
+ * `userTextArgs.taskId` 与帧级 `target.taskId` 各自独立存在（面板隐藏 ≠ 结果丢失），
+ * 且任务号只能来自这两个结构化来源，不得从中文回执里正则反解。
+ *
+ * <p>旧「WITH_ID 文案驱动」断言与 `ai.panel.toolResult.CREATE_TASK_TURN_LIMIT(_WITH_ID)` 双语文案键
+ * 已随死分支删除（该文案只服务这张永不可见的卡）；可见性正控由本文件第二条
+ * （`CREATE_TASK_SUCCESS` / `CREATE_TASK_CREATE_ONLY` 的 succeeded 卡）承担。
  */
 import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
@@ -108,8 +112,8 @@ function createTaskLimitMessage(
   }
 }
 
-describe('2026-10-30 复审 I-①：结构化 taskId 驱动 WITH_ID 文案', { timeout: 20_000 }, () => {
-  it('userTextArgs.taskId 与 target.taskId 各自驱动 WITH_ID；回执里的数字不冒充任务号', async () => {
+describe('skipped 默认隐藏：turn-limit 卡不上屏，结构化事实保留', { timeout: 20_000 }, () => {
+  it('真实 skipped 的 turn-limit 不渲染输出/任务号/内部码；userTextArgs 与 target 的 taskId 原样保留', async () => {
     const { default: AiPanel } = await import('@/components/AiPanel/AiPanel.vue')
     const wrapper = mount(AiPanel, { global: { stubs } })
     await wrapper.vm.$nextTick()
@@ -126,16 +130,30 @@ describe('2026-10-30 复审 I-①：结构化 taskId 驱动 WITH_ID 文案', { t
     await wrapper.vm.$nextTick()
     await flushPromises()
 
-    const outputs = wrapper.findAll('[data-testid="tool-output-text"]')
-    expect(outputs).toHaveLength(2)
+    // skipped 默认隐藏（无 decision / 无 requiresAction）：输出区一条都不渲染
+    expect(wrapper.findAll('[data-testid="tool-output-text"]')).toHaveLength(0)
+    // 默认隐藏 = 零技术噪声：不出现内部码、不出现任何任务号（含回执里的 #98/#99）
+    const shown = wrapper.text()
+    expect(shown).not.toContain('CREATE_TASK_TURN_LIMIT')
+    expect(shown).not.toContain('#12')
+    expect(shown).not.toContain('#13')
+    expect(shown).not.toContain('#98')
+    expect(shown).not.toContain('#99')
+    // 也不得把 skipped 伪装成失败卡（不是 failed 渲染路径）
+    expect(wrapper.find('[data-testid="tool-error"]').exists()).toBe(false)
 
-    // ① `userTextArgs.taskId` 生效（WITH_ID 词条带 #12），回执里的 #99 不得冒充
-    expect(outputs[0]?.text()).toContain('#12')
-    expect(outputs[0]?.text()).not.toContain('#99')
-
-    // ② `target.taskId` 生效（帧目标落段后的兜底通道），回执里的 #98 不得冒充
-    expect(outputs[1]?.text()).toContain('#13')
-    expect(outputs[1]?.text()).not.toContain('#98')
+    // 面板隐藏 ≠ 结果事实丢失：结构化 code/resultText/taskId 原样保留，且两个任务号互不冒充
+    const parts = store.messages.map((message) => message.parts[0] as ToolPart)
+    expect(parts[0]?.status).toBe('skipped')
+    expect(parts[0]?.userTextCode).toBe('CREATE_TASK_TURN_LIMIT')
+    expect(parts[0]?.userTextArgs).toMatchObject({ taskId: 12 })
+    expect(parts[0]?.result).toBe('本轮已创建任务 #99，本次未创建。')
+    expect(parts[0]?.target).toBeUndefined()
+    expect(parts[1]?.status).toBe('skipped')
+    expect(parts[1]?.userTextArgs).toBeUndefined()
+    expect(parts[1]?.target).toMatchObject({ taskId: 13 })
+    expect(parts[1]?.result).toBe('本轮已创建任务 #98，本次未创建。')
+    wrapper.unmount()
   })
 
   it('英文创建成功与 create-only 按稳定摘要码和 target.taskId 渲染，不信回执编号', async () => {

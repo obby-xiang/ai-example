@@ -38626,6 +38626,30 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改SSE分块、UTF-8或Unicode解析，仅复用既有帧构造。"},
         "verification-review": {"status":"checked","reason":"pre-fix RED：HEAD 51fa1522仅测试补丁上B1两条outbox为null、CF目标PERSIST_DENIED；同目标修复后GREEN。B1 9/9、CF 12/12、原子7/7、受控outcome 7/7，合并35/35；相关transcript/relay/emitter 64/64；JDK21编译通过；Memurai 8.2单机10/10；Redis5/Cluster/真实多实例NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:fc41f9529cb8d0e2abf2e2337cfe4f57a29e690b861e59e78d05c8ac0c6ed4b9",
+      "status": "reviewed",
+      "reason": "按K3「tool-text-args skipped turn-limit」批准项清理已证不可达的 UI 文案分支：真实 skipped 的 create_task 单轮上限卡由 shouldShowToolPart 默认隐藏（无 decision/无 requiresAction），实测目标用例在真实夹具下 tool-output-text 计数为 0 ⇒ AiPanel.toolResultText 中只服务该卡的 CREATE_TASK_TURN_LIMIT_WITH_ID 三元分支不可达。改动：AiPanel.vue 的 toolResultText 删除 WITH_ID 键选择三元，并把 createdTaskId 的码集从三码收为 ['CREATE_TASK_SUCCESS','CREATE_TASK_CREATE_ONLY']（这两码的 {id} 插值仍需要）；zh-CN/en-US 各删除 ai.panel.toolResult.CREATE_TASK_TURN_LIMIT 与 ..._WITH_ID 两键。全仓审计：src 中该两键仅由上述不可达分支产生（notice 路径 stores/ai.ts:16088 只服务前端执行码，无该码生产者）；tests 中仅本批两文件引用。后端结算、userTextCode/userTextArgs/target.taskId 数据与模型侧结果未改。验证：目标 spec 2/2、ai-history-user-text-code 2/2、tool-i18n-coverage 25/25、gf-i18n 3/3、vue-tsc 通过；i18n-bootstrap 仍红为既有 ai.hitl.createTaskConsequence 项（与本批键无关）；全量与 E2E 为 NOT_RUN。",
+      "reviewedAt": "2026-12-11T06:09:30+08:00",
+      "reviewer": "DeepSeek施工agent-388（wire自证：agentId/usageAgentId=agent-388，modelAlias/usageModel=DeepSeek/deepseek-flash）；K3.1 Pro agent-300 方案APPROVED（frontend-panel-rest-triage/k3-plan.md §2）",
+      "specChanges": [
+        {"change":"删除 create_task 单轮上限（skipped 卡）专用的一条卡面文案分支与中英双语键；面板继续按 skipped 默认隐藏。","reason":"该分支只在 skipped 卡渲染时才可达，而 skipped 卡在无 decision/requiresAction 时恒被隐藏（实测输出区计数 0），属死代码；skipped 默认隐藏是用户既定口径，不为该卡开可见例外。","impact":"仅删除不可达 UI 文案与两条 locale 键；skipped 隐藏、卡面其它 userTextCode 文案、CREATE_TASK_SUCCESS/CREATE_TASK_CREATE_ONLY 的 {id} 插值、后端结算与模型结果均不变。"}
+      ],
+      "files": [
+        {"path":"frontend/src/components/AiPanel/AiPanel.vue","status":"checked","reason":"仅 toolResultText 内两处：删除 CREATE_TASK_TURN_LIMIT 的 WITH_ID 键选择三元；createdTaskId 码集去掉该码。其余分支、displayToolResult 回落与 notice 路径未改。"},
+        {"path":"frontend/src/locales/en-US.json","status":"checked","reason":"仅删除 ai.panel.toolResult.CREATE_TASK_TURN_LIMIT 与 CREATE_TASK_TURN_LIMIT_WITH_ID 两条 en 文案，其它键原样。"},
+        {"path":"frontend/src/locales/zh-CN.json","status":"checked","reason":"仅删除同两条 zh 文案，保持中英键集一致，其它键原样。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"未新增依赖或工具函数；删除后仍复用既有 t()/displayToolResult 回落与 numericArgOf。"},
+        "java-api-style": {"status":"checked","reason":"前端仅删两行分支与两条 locale 键，未用 IDEA 格式化，无 API/类型签名变化。"},
+        "logging-exception-safety": {"status":"checked","reason":"不新增日志或吞错；skipped 隐藏与工具结果事实（userTextCode/resultText/taskId）仍可观测，不伪装成功或失败。"},
+        "toc-interaction": {"status":"checked","reason":"用户面唯一变化是该不可见卡的文案与键消失；skipped 默认隐藏不变，不新增提示或例外可见。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"不改协议字段、Redis 或并发；只删前端展示分支与 locale 键。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改 SSE 分块、UTF-8 或 Unicode 解析。"},
+        "verification-review": {"status":"checked","reason":"修改前目标 spec RED（真实 skipped 下 tool-output-text 0 ≠ 2）；迁移后目标 spec 2/2，ai-history-user-text-code 2/2（含两键退场断言），tool-i18n-coverage 25/25，gf-i18n 3/3，vue-tsc 通过；全量/E2E NOT_RUN。"}
+      }
     }
   ]
 }
