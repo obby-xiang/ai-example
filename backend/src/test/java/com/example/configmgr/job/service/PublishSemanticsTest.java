@@ -7,6 +7,8 @@ import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
 import com.example.configmgr.data.service.ConfigDataService;
 import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.definition.repo.ConfigDefinitionRepository;
+import com.example.configmgr.support.ConfigSeedFixtures;
 import com.example.configmgr.definition.service.DependencyResolver;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.entity.ValidationIssue;
@@ -19,6 +21,7 @@ import com.example.configmgr.task.repo.TaskRepository;
 import com.example.configmgr.task.service.TaskService;
 import com.example.configmgr.task.service.TaskSseService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -69,6 +72,18 @@ class PublishSemanticsTest {
     @Autowired
     private ValidationIssueRepository issueRepository;
 
+    @Autowired
+    private DefinitionService definitionService;
+
+    @Autowired
+    private ConfigDefinitionRepository definitionRepository;
+
+    /** 原依赖 glm 种子的 REGION_NETWORK 已发布行；现由测试自建（不碰生产种子）。 */
+    @BeforeEach
+    void seedFixture() {
+        ConfigSeedFixtures.seedRegionNetworkDataset(definitionService, definitionRepository, dataRowRepository);
+    }
+
     // ── 用例 1：MERGE 行级 upsert —— 已存在业务键行保留行 id、版本递增；范围外数据不动 ──
 
     @Test
@@ -79,7 +94,7 @@ class PublishSemanticsTest {
         String untouchable = published("HB", "HB|150").getDataJson();
 
         Task task = task("MERGE");
-        Job job = run(task, staged(task, "REGION", "HB", "HB|100",
+        Job job = run(task, staged(task, "COUNTRY", "HB", "HB|100",
                 dataJson("HB", "100", "10.9.9.9"), version));
 
         assertThat(job.getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
@@ -100,7 +115,7 @@ class PublishSemanticsTest {
         String otherScope = published("XN", "XN|100").getDataJson();
 
         Task task = task("REPLACE");
-        Job job = run(task, staged(task, "REGION", "HS", "HS|100",
+        Job job = run(task, staged(task, "COUNTRY", "HS", "HS|100",
                 dataJson("HS", "100", "10.8.8.8"), published("HS", "HS|100").getVersion()));
 
         assertThat(job.getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
@@ -120,7 +135,7 @@ class PublishSemanticsTest {
         String untouched = current.getDataJson();
 
         Task task = task("MERGE");
-        Job job = run(task, staged(task, "REGION", "HE", "HE|100",
+        Job job = run(task, staged(task, "COUNTRY", "HE", "HE|100",
                 dataJson("HE", "100", "10.222.0.1"), staleSnapshot));
 
         assertThat(job.getStatus()).isEqualTo(Job.JobStatus.FAILED);
@@ -142,9 +157,9 @@ class PublishSemanticsTest {
 
         Task task = task("MERGE");
         taskItemRepository.save(item(task, DEF));
-        stagingRowRepository.save(staged(task, "REGION", "XN", "XN|100",
+        stagingRowRepository.save(staged(task, "COUNTRY", "XN", "XN|100",
                 dataJson("XN", "100", "10.7.7.7"), published("XN", "XN|100").getVersion()));
-        ConfigStagingRow broken = staged(task, "REGION", "XN", "XN|700", dataJson("XN", "700", "10.7.7.7"), null);
+        ConfigStagingRow broken = staged(task, "COUNTRY", "XN", "XN|700", dataJson("XN", "700", "10.7.7.7"), null);
         broken.setDataJson("{\"regionCode\":\"XN\",");
         stagingRowRepository.save(broken);
 
@@ -256,7 +271,8 @@ class PublishSemanticsTest {
     }
 
     private String dataJson(String scope, String bandwidth, String gateway) {
-        return "{\"regionCode\":\"" + scope + "\",\"bandwidthMbps\":\"" + bandwidth
+        return "{\"territoryCode\":\"" + scope + "\",\"regionCode\":\"" + scope
+                + "\",\"bandwidthMbps\":\"" + bandwidth
                 + "\",\"gateway\":\"" + gateway + "\",\"redundancy\":\"true\"}";
     }
 
@@ -265,6 +281,6 @@ class PublishSemanticsTest {
     }
 
     private Optional<ConfigDataRow> find(String scopeKey, String rowKey) {
-        return dataRowRepository.findRow(DEF, "REGION", scopeKey, rowKey);
+        return dataRowRepository.findRow(DEF, "COUNTRY", scopeKey, rowKey);
     }
 }

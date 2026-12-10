@@ -110,7 +110,9 @@ class SeedConcurrencyTest {
 
     private void assertSeededState() {
         assertThat(count("config_definitions")).isEqualTo(27);
-        assertThat(count("config_data_rows")).isEqualTo(14);
+        // 当前 seed 源（HtaxCatalog 27 个定义 + HtaxBusinessData.rows 业务行）精确规模：
+        // 计税单元等业务行已由 14 扩到 23，仍按精确数量断言（不退化为 >0 或两波比较）。
+        assertThat(count("config_data_rows")).isEqualTo(23);
         assertThat(count("regions")).isEqualTo(4);
         assertThat(count("projects")).isEqualTo(7);
     }

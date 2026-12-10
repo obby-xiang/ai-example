@@ -1,6 +1,11 @@
 package com.example.configmgr.data.service;
 
 import com.example.configmgr.data.entity.ConfigDataRow;
+import com.example.configmgr.data.repo.ConfigDataRowRepository;
+import com.example.configmgr.definition.repo.ConfigDefinitionRepository;
+import com.example.configmgr.definition.service.DefinitionService;
+import com.example.configmgr.support.ConfigSeedFixtures;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -49,6 +54,21 @@ class PublishedQueryConditionTest {
 
     @Autowired
     private ConfigDataService dataService;
+
+    @Autowired
+    private DefinitionService definitionService;
+
+    @Autowired
+    private ConfigDefinitionRepository definitionRepository;
+
+    @Autowired
+    private ConfigDataRowRepository dataRowRepository;
+
+    /** 原依赖 glm 种子；现由测试自建同形最小数据（只建测试库，不碰生产种子）。 */
+    @BeforeEach
+    void seedFixture() {
+        ConfigSeedFixtures.seedQueryDataset(definitionService, definitionRepository, dataRowRepository);
+    }
 
     // ── 用例 1：无条件 = 全部已发布行 ──
 

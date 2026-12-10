@@ -23,6 +23,8 @@ import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.repo.TaskRepository;
 import com.example.configmgr.task.service.TaskService;
+import com.example.configmgr.support.ConfigSeedFixtures;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
@@ -126,6 +128,15 @@ class ImportFlowJobTest {
     @Autowired
     private PublishJobRunner publishJobRunner;
 
+    /**
+     * 原依赖 glm 种子（SYS_PARAM 40 行、地区网络、指标/角色字典、告警阈值）；
+     * 现由测试自建同形最小数据。只写本测试的内存库，不恢复生产种子。
+     */
+    @BeforeEach
+    void seedFixture() {
+        ConfigSeedFixtures.seedImportFlowDataset(definitionService, definitionRepository, dataRowRepository);
+    }
+
     // ── 用例 1：建导入任务、选 3 个配置项、上传 3 份带缺陷的文件 ──
 
     @Test
@@ -147,8 +158,10 @@ class ImportFlowJobTest {
 
         // REGION_NETWORK：两行业务键重复（regionCode + bandwidthMbps）
         upload(flowTaskId, REGION_NETWORK, List.of(
-                row("regionCode", "HE", "bandwidthMbps", "100", "gateway", "10.9.9.9", "redundancy", "true"),
-                row("regionCode", "HE", "bandwidthMbps", "100", "gateway", "10.9.9.8", "redundancy", "true")));
+                row("territoryCode", "HE", "regionCode", "HE", "bandwidthMbps", "100", "gateway", "10.9.9.9",
+                        "redundancy", "true"),
+                row("territoryCode", "HE", "regionCode", "HE", "bandwidthMbps", "100", "gateway", "10.9.9.8",
+                        "redundancy", "true")));
 
         assertThat(taskFileRepository.findByTaskId(flowTaskId)).hasSize(3);
         assertThat(taskItemRepository.findByTaskIdOrderBySortOrder(flowTaskId))
@@ -199,7 +212,8 @@ class ImportFlowJobTest {
                 alarmRow("阈值规则-001", "metric.001", "90", "95"),
                 alarmRow("S5A-新阈值", "metric.002", "80", "85")));
         upload(flowTaskId, REGION_NETWORK, List.of(
-                row("regionCode", "HE", "bandwidthMbps", "100", "gateway", "10.9.9.9", "redundancy", "true")));
+                row("territoryCode", "HE", "regionCode", "HE", "bandwidthMbps", "100", "gateway", "10.9.9.9",
+                        "redundancy", "true")));
 
         Job job = run(Job.JobType.PRECHECK, flowTaskId);
 
@@ -237,10 +251,10 @@ class ImportFlowJobTest {
     void publishUpsertsKeepsRowIdsAndDeletesOutOfRangeRows() {
         ConfigDataRow sysBefore = published(SYS_PARAM, "GLOBAL", null, "param.1");
         ConfigDataRow alarmBefore = published(ALARM_THRESHOLD, "GLOBAL", null, "阈值规则-001");
-        ConfigDataRow netHeBefore = published(REGION_NETWORK, "REGION", "HE", "HE|100");
-        ConfigDataRow netXnBefore = published(REGION_NETWORK, "REGION", "XN", "XN|100");
+        ConfigDataRow netHeBefore = published(REGION_NETWORK, "COUNTRY", "HE", "HE|100");
+        ConfigDataRow netXnBefore = published(REGION_NETWORK, "COUNTRY", "XN", "XN|100");
         String netXnJsonBefore = netXnBefore.getDataJson();
-        long netXnRowsBefore = dataRowRepository.findRowsInScope(REGION_NETWORK, "REGION", "XN").size();
+        long netXnRowsBefore = dataRowRepository.findRowsInScope(REGION_NETWORK, "COUNTRY", "XN").size();
 
         taskService.setImportMode(flowTaskId, "REPLACE");
         Job job = run(Job.JobType.PUBLISH, flowTaskId);
@@ -255,7 +269,7 @@ class ImportFlowJobTest {
 
         ConfigDataRow alarmAfter = published(ALARM_THRESHOLD, "GLOBAL", null, "阈值规则-001");
         assertThat(alarmAfter.getId()).isEqualTo(alarmBefore.getId());
-        ConfigDataRow netHeAfter = published(REGION_NETWORK, "REGION", "HE", "HE|100");
+        ConfigDataRow netHeAfter = published(REGION_NETWORK, "COUNTRY", "HE", "HE|100");
         assertThat(netHeAfter.getId()).as("地区级行同样保 id").isEqualTo(netHeBefore.getId());
         assertThat(netHeAfter.getDataJson()).contains("10.9.9.9");
 
@@ -268,15 +282,15 @@ class ImportFlowJobTest {
         assertThat(dataRowRepository.countByDefCode(ALARM_THRESHOLD))
                 .as("ALARM_THRESHOLD：1 行保留 + 1 行新增").isEqualTo(2);
         assertThat(dataRowRepository.findRow(ALARM_THRESHOLD, "GLOBAL", null, "阈值规则-002")).isEmpty();
-        assertThat(dataRowRepository.findRowsInScope(REGION_NETWORK, "REGION", "HE"))
+        assertThat(dataRowRepository.findRowsInScope(REGION_NETWORK, "COUNTRY", "HE"))
                 .as("HE 地区覆盖范围内未出现的旧行（HE|150、HE|200）应被删除")
                 .hasSize(1)
                 .extracting(ConfigDataRow::getRowKey).containsExactly("HE|100");
 
         // ③ 未覆盖范围零影响：别地区的行 id 与内容都不动
-        assertThat(dataRowRepository.findRowsInScope(REGION_NETWORK, "REGION", "XN"))
+        assertThat(dataRowRepository.findRowsInScope(REGION_NETWORK, "COUNTRY", "XN"))
                 .as("未被本次导入覆盖的地区行数不变").hasSize((int) netXnRowsBefore);
-        ConfigDataRow netXnAfter = published(REGION_NETWORK, "REGION", "XN", "XN|100");
+        ConfigDataRow netXnAfter = published(REGION_NETWORK, "COUNTRY", "XN", "XN|100");
         assertThat(netXnAfter.getId()).isEqualTo(netXnBefore.getId());
         assertThat(netXnAfter.getDataJson()).isEqualTo(netXnJsonBefore);
 
