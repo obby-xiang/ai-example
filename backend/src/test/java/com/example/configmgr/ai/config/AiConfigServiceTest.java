@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * B6（KEK 错误/变更 ⇒ {@code KEY_UNREADABLE}，<b>不</b>回落 env）＋ 读路径的解析与"空表 + env"等价性。
@@ -259,7 +260,10 @@ class AiConfigServiceTest {
 		this.fixture.pendingProviderLoadFailures.set(1);
 		AiConfigService service = this.fixture.service();
 
-		assertThat(service.listProviders()).as("首次加载失败 ⇒ 空快照（端点按不可用降级）").isEmpty();
+		assertThatThrownBy(service::listProviders)
+			.as("首次加载失败 ⇒ 现行失败关闭契约：明确抛错，不伪装空成功")
+			.isInstanceOf(IllegalStateException.class)
+			.hasMessage("initial AI config snapshot is unavailable");
 		assertThat(service.listProviders()).as("版本没变也重试").hasSize(1);
 	}
 
@@ -285,7 +289,7 @@ class AiConfigServiceTest {
 		this.fixture.bumpVersion();
 		assertThat(service.describeProviders()).hasSize(1);
 		assertThat(service.describeProviders().get(0)).containsEntry("synthetic", false)
-			.containsEntry("id", persisted.getId());
+			.containsEntry("id", persisted.getId().toString());
 	}
 
 	/**

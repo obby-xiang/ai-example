@@ -247,7 +247,7 @@ class AiConfigWriteEndpointTest {
 			.andExpect(jsonPath("$.data.ok").value(false))
 			.andExpect(jsonPath("$.data.code").value(AiConfigService.CODE_KEY_UNREADABLE))
 			.andExpect(jsonPath("$.data.message").value(
-					org.hamcrest.Matchers.containsString("设置 → AI")))
+					org.hamcrest.Matchers.containsString("配置操作未完成")))
 			.andExpect(jsonPath("$.data.message").value(
 					org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("KEK"))))
 			.andExpect(jsonPath("$.data.message").value(

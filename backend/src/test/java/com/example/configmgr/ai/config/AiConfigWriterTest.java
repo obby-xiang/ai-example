@@ -551,13 +551,20 @@ class AiConfigWriterTest {
 		assertThatThrownBy(() -> writer.updateDefaults(new AiConfigWriter.DefaultsCommand(null, null, null, 0, null, null)))
 			.isInstanceOf(AiConfigException.class);
 		assertThatThrownBy(() -> writer.updateDefaults(new AiConfigWriter.DefaultsCommand("nope", null, null, null,
-				null, null)))
+				null, created.getId())))
 			.isInstanceOf(AiConfigException.class)
 			.extracting(ex -> ((AiConfigException) ex).getCode())
 			.isEqualTo(AiConfigWriter.CODE_MODEL_NOT_FOUND);
+		// 现行成对提交负例：只给 modelId、不给 providerId ⇒ INVALID_PARAM（不得替代上面的 unknown-model 覆盖）。
+		assertThatThrownBy(() -> writer.updateDefaults(new AiConfigWriter.DefaultsCommand("m-1", null, null, null,
+				null, null)))
+			.isInstanceOf(AiConfigException.class)
+			.extracting(ex -> ((AiConfigException) ex).getCode())
+			.isEqualTo(AiConfigWriter.CODE_INVALID_PARAM);
 
 		long before = this.fixture.version();
-		writer.updateDefaults(new AiConfigWriter.DefaultsCommand("m-1", 0.3d, 0.9d, 1024, Boolean.FALSE, null));
+		writer.updateDefaults(new AiConfigWriter.DefaultsCommand("m-1", 0.3d, 0.9d, 1024, Boolean.FALSE,
+				created.getId()));
 		assertThat(this.fixture.settings).containsEntry(AiSetting.DEFAULT_MODEL_ID, "m-1")
 			.containsEntry(AiSetting.DEFAULT_TEMPERATURE, "0.3")
 			.containsEntry(AiSetting.DEFAULT_TOP_P, "0.9")

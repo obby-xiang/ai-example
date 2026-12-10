@@ -9,7 +9,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 批③ 请求级解析（{@link AiConfigService#resolveChatTarget(String)}）的判据表。
+ * 批③ 请求级解析（{@link AiConfigService#resolveChatTarget(Long, String)} 精确二参绑定）的判据表。
  *
  * <h2>为什么这一层单独成类</h2>
  * "用户选的模型"要穿过三件事才落地：provider 是否启用、key 是否可解析、模型是否在该 provider
@@ -18,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <h2>证红方式</h2>
  * <ul>
- * <li>把 {@code resolveChatTarget} 里的显式分支删掉（直接走 {@code resolveDefault}）⇒
+ * <li>把 {@code resolveChatTarget(Long,String)} 里的显式分支删掉（直接走 {@code resolveDefault}）⇒
  *     {@code explicitModelWinsOverDefaultFlagAndSetting} 红；</li>
  * <li>把 {@code enabled} / {@code KeyStatus.OK} 两个过滤去掉 ⇒
  *     {@code modelsOfDisabledProvidersAreNotSelectable} 红；</li>
@@ -41,7 +41,11 @@ class AiChatTargetResolutionTest {
 		this.fixture.settings.put("default.modelId", "deepseek-flash");
 		AiConfigService service = this.fixture.service();
 
-		Optional<AiConfigService.ChatTarget> target = service.resolveChatTarget("deepseek-pro");
+		// 单参非空模型不再解析（已废弃的单参入口）；必须改用二参把 provider 一起绑定。
+		assertThat(service.resolveChatTarget("deepseek-pro"))
+			.as("单参非空模型返回空，调用方须传 providerId")
+			.isEmpty();
+		Optional<AiConfigService.ChatTarget> target = service.resolveChatTarget(provider.getId(), "deepseek-pro");
 
 		assertThat(target).isPresent();
 		assertThat(target.get().modelId()).isEqualTo("deepseek-pro");
@@ -71,12 +75,13 @@ class AiChatTargetResolutionTest {
 		AiProvider provider = this.fixture.addEnvProvider("deepseek", "http://placeholder");
 		this.fixture.addModel(provider.getId(), "deepseek-flash", true);
 		AiConfigService service = this.fixture.service();
-		assertThat(service.resolveChatTarget("deepseek-flash")).as("停用之前可选").isPresent();
+		assertThat(service.resolveChatTarget(provider.getId(), "deepseek-flash")).as("停用之前可选").isPresent();
 
 		provider.setEnabled(false);
 		this.fixture.bumpVersion();
 
-		assertThat(service.resolveChatTarget("deepseek-flash")).as("停用后判不可选（控制器据此 400）").isEmpty();
+		assertThat(service.resolveChatTarget(provider.getId(), "deepseek-flash"))
+			.as("停用后判不可选（控制器据此 400）").isEmpty();
 	}
 
 	@Test
@@ -115,7 +120,8 @@ class AiChatTargetResolutionTest {
 		// 空表 + env key ⇒ effectiveProviders 合成一行（id=null），模型 = chat.options.model
 		AiConfigService service = this.fixture.service();
 
-		Optional<AiConfigService.ChatTarget> target = service.resolveChatTarget("deepseek-flash");
+		// null providerId = 仅匹配当前 env 合成行；模型名仍必须精确命中其种子模型。
+		Optional<AiConfigService.ChatTarget> target = service.resolveChatTarget(null, "deepseek-flash");
 
 		assertThat(target).as("env 种子模型必须可选：CI/E2E 全靠它").isPresent();
 		assertThat(target.get().provider().providerId()).as("合成行没有库内 id").isNull();
@@ -129,13 +135,14 @@ class AiChatTargetResolutionTest {
 		AiProvider provider = this.fixture.addEnvProvider("deepseek", "http://placeholder");
 		AiProviderModel plain = this.fixture.addModel(provider.getId(), "plain-model", false);
 		plain.setSupportsToolCalling(false);
-		this.fixture.addModel(provider.getId(), "tool-model", true);
+		AiProviderModel tool = this.fixture.addModel(provider.getId(), "tool-model", true);
+		tool.setSupportsToolCalling(true);
 		AiConfigService service = this.fixture.service();
 
-		assertThat(service.resolveChatTarget("plain-model")).get()
+		assertThat(service.resolveChatTarget(provider.getId(), "plain-model")).get()
 			.extracting(AiConfigService.ChatTarget::supportsToolCalling)
 			.isEqualTo(false);
-		assertThat(service.resolveChatTarget("tool-model")).get()
+		assertThat(service.resolveChatTarget(provider.getId(), "tool-model")).get()
 			.extracting(AiConfigService.ChatTarget::supportsToolCalling)
 			.isEqualTo(true);
 	}
