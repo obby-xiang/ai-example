@@ -47,14 +47,14 @@ class FlywayStartupLockContextTest {
     private DataSource dataSource;
 
     @Test
-    void h2tcpContextStartsWithTheStartupLockAndAppliesV1ToV11Once() throws Exception {
+    void h2tcpContextStartsWithTheStartupLockAndAppliesV1ToV8Once() throws Exception {
         assertThat(flyway).isNotNull();
         assertThat(dataSource).isNotNull();
         try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement();
                 ResultSet rs = statement.executeQuery(
                         "SELECT COUNT(*) FROM \"flyway_schema_history\" WHERE \"version\" IS NOT NULL AND \"success\" = TRUE")) {
             rs.next();
-            assertThat(rs.getInt(1)).isEqualTo(11);
+            assertThat(rs.getInt(1)).isEqualTo(8);
         }
     }
 

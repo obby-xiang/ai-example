@@ -17,7 +17,7 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 迁移集的<b>静态</b>守卫（当前基线 = V1/V2）。
+ * 迁移集的<b>静态</b>守卫（当前基线 = V1..V8）。
  *
  * <h2>守什么</h2>
  * <ol>
@@ -25,10 +25,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 已在存量库的 {@code flyway_schema_history} 里登记；改一个空格都会让启动报 checksum mismatch。
  * 指纹按行尾归一后的字节钉死（Windows CRLF / Linux LF 不至于假红）。</li>
  * <li><b>两目录版本完整对齐且无同号冲突</b>：{@code db/migration} 与 {@code db/postgresql}
- * 的版本集合必须逐一对齐、每个版本号只出现一次；文件必须都是 {@code V<number>__*.sql}。
- * 不再为不存在的 V3~V11 写特判 —— 用通用版本/命名守卫覆盖。</li>
- * <li><b>方言差异只允许 V1 的 CLOB→TEXT</b>：V1 除该类型替换与注释/空白外必须与 H2 一致；
- * 其余迁移（当前 V2）两侧<b>逐字节相同</b>。</li>
+ * 的版本集合必须逐一对齐、每个版本号只出现一次；文件必须都是 {@code V<number>__*.sql}。</li>
+ * <li><b>方言差异只允许 V1 的 CLOB→TEXT 与 V3 的 DROP IDENTITY</b>：V1 除该类型替换与注释/空白外必须与 H2 一致；
+ * V2 两侧<b>逐字节相同</b>；V3 仅 PG 用 {@code DROP IDENTITY IF EXISTS}，V4..V8 两侧逐字节相同。</li>
  * <li><b>V2 extra body 结构与表保留</b>：V2 只对 {@code ai_model} 追加
  * {@code request_extra_body TEXT}，且实体映射仍在。</li>
  * <li><b>PG profile 只跑方言副本且不 baseline</b>：{@code locations=classpath:db/postgresql}、
@@ -85,7 +84,7 @@ class MigrationSetGuardTest {
 		assertThat(h2Versions).as("H2 版本号不得重复（同号冲突会让 Flyway 启动失败）")
 				.doesNotHaveDuplicates();
 		assertThat(pgVersions).as("PG 版本号不得重复").doesNotHaveDuplicates();
-		assertThat(h2Versions).as("当前 H2 基线").containsExactly("1", "2");
+		assertThat(h2Versions).as("当前 H2 基线").containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
 		assertThat(pgVersions).as("两目录版本完整对齐：PG 不得缺号/多号")
 				.containsExactlyElementsOf(h2Versions);
 	}

@@ -1,106 +1,91 @@
 package com.example.configmgr.task;
 
 import org.flywaydb.core.Flyway;
-import org.flywaydb.core.api.FlywayException;
-import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * R1-13 / I-2：V6 子表 FK 迁移的可重入性与孤儿预检。
+ * V1 基线子表外键：全量 V1..V8 迁移后六个 FK 均存在，孤儿子行被数据库拒绝且既有行不被暗删。
  *
  * <p>用独立 H2 内存库跑 Flyway 全量迁移，不改仓库 data 目录。
  */
 class TaskChildFkMigrationTest {
 
-    @Test
-    void migrationIsReentrantWhenV6HistoryRowIsLost() throws Exception {
-        String url = dbUrl("reentrant");
-        Flyway flyway = flyway(url);
-        flyway.migrate();
+    private static final String CHILD_FOREIGN_KEYS = "'FK_TASK_ITEMS_TASK','FK_TASK_FILES_TASK',"
+            + "'FK_CONFIG_STAGING_ROWS_TASK','FK_JOBS_TASK','FK_JOB_ITEMS_JOB','FK_VALIDATION_ISSUES_JOB'";
 
-        // 模拟“约束已建、版本未记”的半完成态：只删掉 V6 的历史行后重跑。
-        // V7 之后（app_lock / 完整历史表）V6 缺失而更高版本已应用属于**测试里的预期乱序**：
-        // 生产仍严格顺序，这里只对测试实例开 outOfOrder（见 flyway(url)）。
-        try (Connection c = DriverManager.getConnection(url, "sa", "");
-             Statement s = c.createStatement()) {
-            s.executeUpdate("DELETE FROM \"flyway_schema_history\" WHERE \"version\" = '6'");
-        }
-        flyway.migrate();
+    @Test
+    void fullMigrationCreatesAllSixChildForeignKeys() throws Exception {
+        String url = dbUrl("fk-present");
+        migrateLatest(url);
 
         try (Connection c = DriverManager.getConnection(url, "sa", "");
              Statement s = c.createStatement();
              ResultSet rs = s.executeQuery(
                      "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS "
                              + "WHERE CONSTRAINT_TYPE = 'FOREIGN KEY' "
-                             + "AND CONSTRAINT_NAME IN ('FK_TASK_ITEMS_TASK','FK_TASK_FILES_TASK',"
-                             + "'FK_CONFIG_STAGING_ROWS_TASK','FK_JOB_ITEMS_JOB','FK_VALIDATION_ISSUES_JOB')")) {
+                             + "AND CONSTRAINT_NAME IN (" + CHILD_FOREIGN_KEYS + ")")) {
             rs.next();
-            assertThat(rs.getLong(1)).as("五个子表 FK 应存在且重跑不报 already exists").isEqualTo(5);
+            assertThat(rs.getLong(1)).as("V1 基线必须为六个子表建立外键").isEqualTo(6);
         }
     }
 
     @Test
-    void orphanPrecheckAbortsWithoutDeletingExistingData() throws Exception {
+    void orphanChildRowIsRejectedWithoutDeletingExistingRows() throws Exception {
         String url = dbUrl("orphan");
-        Flyway.configure()
-                .dataSource(url, "sa", "")
-                .locations("classpath:db/migration")
-                .target(MigrationVersion.fromVersion("5"))
-                .load()
-                .migrate();
+        migrateLatest(url);
 
+        long taskId;
         try (Connection c = DriverManager.getConnection(url, "sa", "");
              Statement s = c.createStatement()) {
+            s.executeUpdate("INSERT INTO tasks(type, title, current_step) "
+                    + "VALUES ('EXPORT', 'fk-guard', 'READY')");
+            try (ResultSet rs = s.executeQuery("SELECT id FROM tasks WHERE title = 'fk-guard'")) {
+                rs.next();
+                taskId = rs.getLong(1);
+            }
             s.executeUpdate("INSERT INTO task_files(task_id, def_code, file_type, storage_path) "
-                    + "VALUES (999999, 'R113_ORPHAN', 'EXPORT', './target/orphan.xlsx')");
+                    + "VALUES (" + taskId + ", 'FK_GUARD', 'EXPORT', './target/fk-guard.xlsx')");
         }
 
-        assertThatThrownBy(() -> flyway(url).migrate())
-                .isInstanceOf(FlywayException.class)
-                .satisfies(e -> assertThat(messages(e))
-                        .contains("task_files")
-                        .contains("不会删除")
-                        .contains("人工裁决"));
+        assertThatThrownBy(() -> {
+            try (Connection c = DriverManager.getConnection(url, "sa", "");
+                 Statement s = c.createStatement()) {
+                s.executeUpdate("INSERT INTO task_files(task_id, def_code, file_type, storage_path) "
+                        + "VALUES (999999, 'FK_ORPHAN', 'EXPORT', './target/orphan.xlsx')");
+            }
+        })
+                .isInstanceOfSatisfying(SQLException.class,
+                        error -> assertThat(error.getSQLState()).as("FK 拒绝而非静默写入")
+                                .isEqualTo("23506"));
 
         try (Connection c = DriverManager.getConnection(url, "sa", "");
              Statement s = c.createStatement();
              ResultSet rs = s.executeQuery(
-                     "SELECT COUNT(*) FROM task_files WHERE task_id = 999999")) {
+                     "SELECT COUNT(*), SUM(CASE WHEN task_id = 999999 THEN 1 ELSE 0 END) FROM task_files")) {
             rs.next();
-            assertThat(rs.getLong(1)).as("预检失败不得删除孤儿数据").isEqualTo(1);
+            assertThat(rs.getLong(1)).as("既有合法行不得被删除").isEqualTo(1);
+            assertThat(rs.getLong(2)).as("孤儿子行不得落库").isZero();
         }
     }
 
-    private Flyway flyway(String url) {
-        return Flyway.configure()
+    private void migrateLatest(String url) {
+        Flyway.configure()
                 .dataSource(url, "sa", "")
                 .locations("classpath:db/migration")
-                // 本用例模拟“V6 约束已建、版本历史行丢失”。V7 之后（app_lock / 完整历史表），
-                // V6 缺失而后续版本已应用是<b>预期中的乱序</b>；outOfOrder 只让测试里的 V6 重跑
-                // （V6 自身幂等），生产 application.yml 的 Flyway 仍保持严格顺序校验。
-                .outOfOrder(true)
-                .load();
+                .load()
+                .migrate();
     }
 
     private String dbUrl(String name) {
-        return "jdbc:h2:mem:r113-v6-" + name + "-" + System.nanoTime() + ";DB_CLOSE_DELAY=-1";
-    }
-
-    private String messages(Throwable error) {
-        StringBuilder sb = new StringBuilder();
-        for (Throwable current = error; current != null; current = current.getCause()) {
-            if (current.getMessage() != null) {
-                sb.append(current.getMessage()).append('\n');
-            }
-        }
-        return sb.toString();
+        return "jdbc:h2:mem:r113-v1-" + name + "-" + System.nanoTime() + ";DB_CLOSE_DELAY=-1";
     }
 }
