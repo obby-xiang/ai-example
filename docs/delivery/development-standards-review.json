@@ -38352,6 +38352,29 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"仅表单挂起资格判断，不涉及SSE分块、UTF-8或Unicode解析。"},
         "verification-review": {"status":"checked","reason":"目标负例与正负向覆盖经独立DeepSeek PASS和K3 APPROVED；37/37、2/2、11/11及JDK21编译有证据，合并后整类复验与全量仍待执行。"}
       }
+    },
+    {
+      "fingerprint": "sha256:d559ce8ed9c06006c741f5484319e859b7aa78e52eb08091ee4fc5a47ac718ca",
+      "status": "reviewed",
+      "reason": "本片仅改选择卡初始预填来源（三处hunk）：TaskSlotResolver 抽出静态 pageSelectionOf 承载原实例方法体，实例 pageSelection 只委托，三态解析规则逐行不变；DefinitionSelectionForm 在既有 unavailable、handled、issued 门之后按页面三态决定 defaultValue 来源，页面 present（含显式空）优先、absent 回落 slots，并同步类注与 buildArguments 的 Javadoc。槽位权威、实时草稿优先级、提交形状、持久化与 Redis 均未改。IDEA Reformat 返回 ok 无差异，JDK21 test-compile BUILD SUCCESS，五类单跑全绿；未提交。",
+      "reviewedAt": "2026-12-11T04:04:47+08:00",
+      "reviewer": "DeepSeek施工agent-369（逐hunk自查；K3方案审查APPROVED）",
+      "specChanges": [
+        {"change":"选择卡 defaultValue 预填新增页面选择三态优先级：页面已同步非空覆盖任务槽位，已同步空集生成 defaultValue:[]，未同步回落任务槽位。","reason":"此前仅读 TaskSlots，页面后续改选与显式清空不参与表单初始预填。","impact":"仅初始预填来源变化；required=true、目录过滤、提交/取消、槽位权威与持久化不变，显式空集不清空已保存槽位。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java","status":"checked","reason":"补 TaskSlotResolver import，argumentsIfDue 末尾4行改为按页面三态选取 selectedCodes 与 selectionInitialized，另改两处 Javadoc；其余判据与 buildArguments 未动，IDEA Reformat 无差异。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/slot/TaskSlotResolver.java","status":"checked","reason":"新增静态 pageSelectionOf 承载原实例方法体，实例 pageSelection 仅委托；resolve/enrich 与页面三态解析逐行未变，IDEA Reformat 无差异。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有 TaskSlotResolver.PageSelection 三态、TaskSlots 与 StringUtils，无新增依赖、工具库或平行状态。"},
+        "java-api-style": {"status":"checked","reason":"新增静态方法并保留实例委托，record 访问器与现有风格一致；JDK21 test-compile 856 测试源编译 BUILD SUCCESS，两个生产文件 IDEA Reformat 返回 ok。"},
+        "logging-exception-safety": {"status":"checked","reason":"未新增或修改日志与异常出口；unavailable 早退与 parkIfDue 的 fail-safe 顺序保持不变，异常仍交回既有路径。"},
+        "toc-interaction": {"status":"checked","reason":"只改选择卡预填值，卡片仍 required=true 并等待用户提交；不自动代选、不恢复 select_definitions、不新增提示或文案。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未改 SSE 帧、工具协议、Redis 键或并发路径；仅在内存 AiContext 读取页面三态用于表单装配。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"不涉及文本流解析、UTF-8 解码或字素处理；字符串仅沿用现有 StringUtils 判空。"},
+        "verification-review": {"status":"checked","reason":"逐 hunk 审查两个生产文件；KnownInfoHandoffResumeTest 4/4、DefinitionSelectionFormDefaultTest 5/5、TaskSlotResolverTest 22/22、DefinitionFormResumeParkTest 19/19、DefinitionSelectionFormTest 37/37 分别单跑绿，日志在 known-info-fix 目录，未提交。"}
+      }
     }
   ]
 }
