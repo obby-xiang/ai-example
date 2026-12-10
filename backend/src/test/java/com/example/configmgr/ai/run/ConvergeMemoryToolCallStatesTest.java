@@ -106,6 +106,9 @@ class ConvergeMemoryToolCallStatesTest {
 
 	@BeforeEach
 	void setUp() {
+		// 快照读口按真实 Redis 语义返回副本：失败/取消收尾会先原地改终态再 commitTerminal，
+		// 同一引用会让替身把它读成"已是终态"而拒绝提交，记忆收敛因此被跳过。
+		this.store.setDeepCopySnapshot(true);
 		this.identity = RequestContextUtils.useContext(1L, 101L);
 		when(this.providerRegistry.current()).thenReturn(this.runtime);
 		when(this.providerRegistry.tryCurrent()).thenReturn(java.util.Optional.of(this.runtime));
@@ -150,14 +153,15 @@ class ConvergeMemoryToolCallStatesTest {
 	// ── 终态直写 + T3 kind 携载 ──
 
 	@Test
-	void precheckFailedEntryIsTerminalEvenWithoutPersistedOutcome() {
-		// NIT（收口）：PRECHECK_FAILED 补进 isTerminalEntryStatus —— 否则旧载荷缺 outcome 时
-		// 会落到"非终态"分支，最终可能被前端兜底成 succeeded。
+	void precheckFailedEntryIsTerminalWithGateOutcome() {
+		// 真实闸门结算 PRECHECK_FAILED 时同时写 outcome=failed（SpToolCallingManager 的批前置预检出口），
+		// 夹具必须按这个形状铺：缺 outcome 不是现行生产载荷，本条不为它保留兼容。
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId("c-precheck");
 		pending.setName("start_import");
 		pending.setKind(PendingToolCall.KIND_CONFIRM);
 		pending.setStatus(PendingToolCall.PRECHECK_FAILED);
+		pending.setOutcome(ToolOutcome.FAILED.wire());
 
 		Map<String, Object> state = this.service.resolveToolCallState(RUN_ID, pending, RunSnapshot.SUSPENDED,
 				"c-precheck");
@@ -342,8 +346,9 @@ class ConvergeMemoryToolCallStatesTest {
 			.containsEntry("status", PendingToolCall.CANCELLED)
 			.containsEntry("decision", "cancel");
 		assertThat(this.appender.list).noneMatch(event -> event.getLevel() == Level.WARN
-				&& event.getFormattedMessage().contains("以轮次终态为准")
-				&& event.getFormattedMessage().contains(RUN_ID));
+				&& event.getFormattedMessage().contains(RUN_ID)
+				&& (event.getFormattedMessage().contains("history segment state follows turn terminal")
+						|| event.getFormattedMessage().contains("turn terminal not used for segment state")));
 	}
 
 	@Test
@@ -356,9 +361,9 @@ class ConvergeMemoryToolCallStatesTest {
 
 		assertThat(toolCallState(windowed, 1, "tc-1")).containsEntry("status", RunSnapshot.DONE);
 		assertThat(this.appender.list).anyMatch(event -> event.getLevel() == Level.WARN
-				&& event.getFormattedMessage().contains("以轮次终态为准")
-				&& event.getFormattedMessage().contains(RUN_ID)
-				&& event.getFormattedMessage().contains(RunSnapshot.DONE));
+				&& event.getFormattedMessage().contains("history segment state follows turn terminal")
+				&& event.getFormattedMessage().contains("runId=" + RUN_ID)
+				&& event.getFormattedMessage().contains("turnState=" + RunSnapshot.DONE));
 	}
 
 	@Test
@@ -371,9 +376,9 @@ class ConvergeMemoryToolCallStatesTest {
 
 		assertThat(toolCallState(windowed, 1, "tc-1")).containsEntry("status", PendingToolCall.PENDING);
 		assertThat(this.appender.list).anyMatch(event -> event.getLevel() == Level.WARN
-				&& event.getFormattedMessage().contains("不参与段态推导")
-				&& event.getFormattedMessage().contains(RUN_ID)
-				&& event.getFormattedMessage().contains(RunSnapshot.FAILED));
+				&& event.getFormattedMessage().contains("turn terminal not used for segment state, falling back to entry state")
+				&& event.getFormattedMessage().contains("runId=" + RUN_ID)
+				&& event.getFormattedMessage().contains("turnState=" + RunSnapshot.FAILED));
 	}
 
 	// ── S0 实证：cancel/timeout 路径下 convergeMemory 是否可见当轮终态 ──

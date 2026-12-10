@@ -111,6 +111,9 @@ class ReasoningMemoryConvergenceTest {
 
 	@BeforeEach
 	void setUp() {
+		// 快照读口按真实 Redis 语义返回副本：失败/取消收尾先原地改终态再 commitTerminal，
+		// 同一引用会让替身读成"已是终态"而拒绝提交，记忆写回因此被跳过。
+		this.store.setDeepCopySnapshot(true);
 		// 运行期键/进程内注册表一律按身份拼键：整条用例在本轮身份作用域内跑（与生产驱动线程一致）。
 		this.identityScope = RequestContextUtils.useContext(TENANT_ID, USER_ID);
 		when(this.providerRegistry.current()).thenReturn(this.runtime);
@@ -172,8 +175,13 @@ class ReasoningMemoryConvergenceTest {
 
 		FrameWire wire = runTurn();
 
-		assertThat(wire.frames()).as("默认关闭思考展示，但仍保留正文与记忆")
-			.noneMatch(frame -> "reasoning".equals(frame.get("kind")));
+		assertThat(wire.frames()).as("思考段按后端帧契约上屏（展示开关只属于前端，不是后端帧契约）")
+			.anyMatch(frame -> "reasoning".equals(frame.get("kind")));
+		String streamedReasoning = wire.frames().stream()
+			.filter(frame -> "delta".equals(frame.get("type")) && "reasoning".equals(frame.get("kind")))
+			.map(frame -> (String) frame.get("text"))
+			.collect(java.util.stream.Collectors.joining());
+		assertThat(streamedReasoning).as("思考帧按到达顺序拼接后是全文").isEqualTo("先想一步。再想一步。");
 		AssistantMessage assistant = lastMemoryAssistant();
 		assertThat(assistant.getText()).isEqualTo("答案是 2");
 		assertThat(assistant.getMetadata()).as("思考全文（两片拼接，不截断）随 assistant 消息进记忆")
@@ -231,21 +239,33 @@ class ReasoningMemoryConvergenceTest {
 	// ── ②′ 模型输出截断（finish_reason=length）：实时 + 持久两面同判据 ─────────
 
 	@Test
-	void finishWithLengthMarksTruncatedInMemorySnapshotAndDoneFrame() {
+	void finishWithLengthFailsTurnWithTruncatedErrorFrame() {
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(reasoning("先想"), chunk("半截回答"),
 				terminal("length")));
 
 		FrameWire wire = runTurn();
 
+		assertThat(errorFrame(wire)).as("length 是失败终态：错误帧带截断事实与终态信号")
+			.containsEntry("code", com.example.configmgr.common.ErrorCodes.UPSTREAM_STREAM_INCOMPLETE_AFTER_PARTIAL)
+			.containsEntry("truncated", true)
+			.containsEntry("terminalSignal", "finishReason=length");
+		assertThat(wire.frames()).as("失败终局不得再出 done 帧")
+			.noneMatch(frame -> "done".equals(frame.get("type")));
+		RunSnapshot snapshot = this.store.get(RUN_ID);
+		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.FAILED);
+		assertThat(snapshot.asMap()).as("快照保留本轮正文").containsEntry("finalText", "半截回答");
 		AssistantMessage assistant = lastMemoryAssistant();
 		assertThat(assistant.getText()).as("正文不被截断改写").isEqualTo("半截回答");
-		assertThat(assistant.getMetadata()).as("length 截断是持久事实：最终 assistant metadata")
-			.containsEntry(ResilientChatService.TRUNCATED_KEY, true)
-			.containsEntry(ResilientChatService.REASONING_METADATA_KEY, "先想");
-		assertThat(lastSnapshotAssistant().getMetadata()).as("快照与记忆同源").containsEntry(
-				ResilientChatService.TRUNCATED_KEY, true);
-		assertThat(doneFrame(wire)).containsEntry("truncated", true);
-		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.DONE);
+		assertThat(assistant.getMetadata())
+			.as("思考全文与失败码随消息保留；截断事实在终帧，不在历史 metadata")
+			.containsEntry(ResilientChatService.REASONING_METADATA_KEY, "先想")
+			.containsEntry(com.example.configmgr.ai.history.TranscriptEntries.ERROR_CODE_KEY,
+					com.example.configmgr.common.ErrorCodes.UPSTREAM_STREAM_INCOMPLETE_AFTER_PARTIAL)
+			.doesNotContainKey(ResilientChatService.TRUNCATED_KEY);
+		assertThat(lastSnapshotAssistant().getMetadata()).as("快照与记忆同源")
+			.containsEntry(com.example.configmgr.ai.history.TranscriptEntries.ERROR_CODE_KEY,
+					com.example.configmgr.common.ErrorCodes.UPSTREAM_STREAM_INCOMPLETE_AFTER_PARTIAL)
+			.doesNotContainKey(ResilientChatService.TRUNCATED_KEY);
 	}
 
 	@Test
@@ -306,6 +326,14 @@ class ReasoningMemoryConvergenceTest {
 			.filter(frame -> "done".equals(frame.get("type")))
 			.findFirst()
 			.orElseThrow(() -> new AssertionError("本轮没有 done 终帧：" + wire.types()));
+	}
+
+	/** 失败终帧（error），断言本轮确实以失败收尾；缺帧直接失败。 */
+	private static Map<String, Object> errorFrame(FrameWire wire) {
+		return wire.frames().stream()
+			.filter(frame -> "error".equals(frame.get("type")))
+			.findFirst()
+			.orElseThrow(() -> new AssertionError("本轮没有 error 终帧：" + wire.types()));
 	}
 
 	@SuppressWarnings("unchecked")

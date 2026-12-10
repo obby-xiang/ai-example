@@ -137,6 +137,9 @@ class ResilientChatServiceMemoryWriteTest {
 
 	@BeforeEach
 	void setUp() {
+		// 快照读口按真实 Redis 语义返回副本：取消收尾先原地改终态再 commitTerminal，
+		// 同一引用会让替身读成"已是终态"而拒绝提交，记忆写回因此被跳过。
+		this.store.setDeepCopySnapshot(true);
 		// 运行期键/进程内注册表一律按身份拼键：整条用例在本轮身份作用域内跑（与生产驱动线程一致）。
 		this.identityScope = RequestContextUtils.useContext(TENANT_ID, USER_ID);
 		when(this.providerRegistry.current()).thenReturn(this.runtime);
@@ -284,6 +287,8 @@ class ResilientChatServiceMemoryWriteTest {
 			.thenReturn(Flux.error(new StreamViolationException(StreamViolationException.CANCELLED, "本轮已取消")));
 
 		this.store.seedArchive(RUN_ID, FrameContract.fixture("start", 1L, "runId", RUN_ID, "sessionId", SESSION_ID));
+		// 已有归档流必须配权威 UI 快照：缺快照时终态投影按生产语义失败关闭，根本走不到取消收尾。
+		UiSnapshotTestWiring.seedSnapshotForArchive(this.store, RUN_ID, TENANT_ID, USER_ID);
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new SystemMessage("只有系统提示")), out);
 
@@ -375,6 +380,9 @@ class ResilientChatServiceMemoryWriteTest {
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
 		out.start(SESSION_ID);
+		// 归档已由 out.start 建立，但权威 UI 快照必须显式铺：缺快照时终态投影失败关闭，
+		// 取消收尾与记忆写回都不会发生（生产语义，不放宽）。
+		UiSnapshotTestWiring.seedSnapshotForArchive(this.store, RUN_ID, TENANT_ID, USER_ID);
 		InMemoryContextStateStore contextStore = new InMemoryContextStateStore();
 		ReflectionTestUtils.setField(this.service, "contextCompactor", new ContextCompactor(this.properties,
 				new ContextLimitResolver((providerId, modelId) -> 128000), contextStore, null));
