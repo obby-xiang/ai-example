@@ -3,7 +3,9 @@ package com.example.configmgr.ai.resultview;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -45,6 +47,9 @@ class ResultViewFrameTest {
 
 	private final java.util.concurrent.atomic.AtomicLong seq = new java.util.concurrent.atomic.AtomicLong();
 
+	private final RequestContextUtils.SafeCloseable identityScope =
+			RequestContextUtils.useContext(1L, 101L);
+
 	private final SseChatEmitter emitter;
 
 	{
@@ -54,8 +59,16 @@ class ResultViewFrameTest {
 			frame.put("seq", value);
 			return new com.example.configmgr.ai.run.FrameStore.AppendResult(value, null);
 		});
+		// 新轮：无归档（末号 0）+ 无快照版本（null，不能接受 Mockito 的 Long 默认 0）。
+		when(this.store.readUiSnapshotVersion(anyString())).thenReturn(null);
+		when(this.frames.lastSeqIfKnown(anyString())).thenReturn(java.util.OptionalLong.of(0L));
 		this.emitter = new SseChatEmitter(RUN_ID, this.store, this.frames, Runnable::run, 256,
 				1024 * 1024, com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null, null);
+	}
+
+	@AfterEach
+	void releaseIdentity() {
+		this.identityScope.close();
 	}
 
 	@Test

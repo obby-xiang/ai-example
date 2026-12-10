@@ -7,6 +7,7 @@ import com.example.configmgr.ai.config.RedisAvailability;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.FrameStore;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
@@ -24,6 +25,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.env.Environment;
 import org.springframework.http.ResponseEntity;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -88,6 +90,10 @@ class AiControllerEventsParkCloseTest {
 				this.confirmGate, this.store, this.registry, mock(CancellationRegistry.class),
 				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), this.properties,
 				mock(Environment.class), mock(JobWatchdog.class));
+		// 重挂读口（末号探测）由生产 Spring 注入；轻装配补非空帧面（空归档：末号 0）。
+		FrameStore frameStore = mock(FrameStore.class);
+		when(frameStore.lastSeqIfKnown(RUN_ID)).thenReturn(java.util.OptionalLong.of(0L));
+		ReflectionTestUtils.setField(this.controller, "frameStore", frameStore);
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		// 替身的 seedRun 不读线程身份：显式钉上记录身份，与"HTTP 面必然带身份"同形
 		snapshot.setTenantId(1L);

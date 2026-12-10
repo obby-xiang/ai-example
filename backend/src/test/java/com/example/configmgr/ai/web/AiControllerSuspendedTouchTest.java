@@ -90,6 +90,8 @@ class AiControllerSuspendedTouchTest {
 		// 事件末号默认"已知为 0"：未知轮次走 404 分支（读失败才是 503，另有定点用例）。
 		when(this.frameStore.lastSeqIfKnown(org.mockito.ArgumentMatchers.anyString()))
 			.thenReturn(java.util.OptionalLong.of(0L));
+		// Mockito 对 Long 默认返回 0；真实缺失快照版本是 null（否则被视为"有版本无快照"⇒503）。
+		when(this.runStore.readUiSnapshotVersion(org.mockito.ArgumentMatchers.anyString())).thenReturn(null);
 	}
 
 	@AfterEach

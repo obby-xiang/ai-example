@@ -47,6 +47,23 @@ class AiControllerSuspensionRenewalTest {
 
 	private final RunStore runStore = mock(RunStore.class);
 
+	private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identityScope;
+
+	@org.junit.jupiter.api.BeforeEach
+	void setUp() {
+		// /runs/current 是 HTTP 数据面入口：生产由 TenantIdentityFilter 提供身份。
+		this.identityScope = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
+		// Mockito 对 Long 默认返回 0；真实缺失快照版本是 null，显式声明空开始。
+		when(this.runStore.readUiSnapshotVersion(org.mockito.ArgumentMatchers.anyString())).thenReturn(null);
+	}
+
+	@org.junit.jupiter.api.AfterEach
+	void tearDown() {
+		if (this.identityScope != null) {
+			this.identityScope.close();
+		}
+	}
+
 	private final ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	/** 事件末号唯一来源（RunStore 不再持有事件面）。 */

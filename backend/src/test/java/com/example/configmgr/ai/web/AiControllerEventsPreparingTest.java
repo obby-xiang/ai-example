@@ -9,6 +9,7 @@ import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.FrameStore;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.job.service.JobWatchdog;
@@ -29,6 +30,8 @@ import java.util.Map;
 import java.util.OptionalLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -85,6 +88,11 @@ class AiControllerEventsPreparingTest {
 				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), this.properties,
 				mock(Environment.class), mock(JobWatchdog.class));
 		ReflectionTestUtils.setField(this.controller, "frameStore", this.frameStore);
+		// registry 必须给出真实写出器替身：否则终帧归档已存在的 200 回放分支会 NPE。
+		SseChatEmitter out = mock(SseChatEmitter.class);
+		when(out.replayAndAttachWithStatus(any(), any(), anyBoolean()))
+				.thenReturn(new SseChatEmitter.ReplayResult(1, false, false));
+		when(this.registry.of(RUN_ID)).thenReturn(out);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 	}
 

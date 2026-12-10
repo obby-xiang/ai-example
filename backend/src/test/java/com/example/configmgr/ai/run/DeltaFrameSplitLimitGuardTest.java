@@ -4,6 +4,8 @@ import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.tool.TruncationContract;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -44,6 +46,21 @@ class DeltaFrameSplitLimitGuardTest {
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
+
+	private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identityScope;
+
+	@BeforeEach
+	void bindIdentity() {
+		// SSE 业务帧要求可确认身份；写出器在构造时取请求身份提示。
+		this.identityScope = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
+	}
+
+	@AfterEach
+	void releaseIdentity() {
+		if (this.identityScope != null) {
+			this.identityScope.close();
+		}
+	}
 
 	// ── ① 小上限矩阵：必须抛错，不回落字段截断/空串 ──
 

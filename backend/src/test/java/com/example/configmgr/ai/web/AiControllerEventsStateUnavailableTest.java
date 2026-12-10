@@ -8,10 +8,13 @@ import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.session.SessionGate;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.ErrorBodyFactory;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.common.GlobalExceptionHandler;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
@@ -45,6 +48,21 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AiControllerEventsStateUnavailableTest {
 
 	private static final String RUN_ID = "run-events-down";
+
+	private RequestContextUtils.SafeCloseable identityScope;
+
+	@BeforeEach
+	void bindIdentity() {
+		// /events 是 HTTP 数据面入口：生产由 TenantIdentityFilter 提供身份；缺身份会先 400，走不到快照读失败。
+		this.identityScope = RequestContextUtils.useContext(1L, 101L);
+	}
+
+	@AfterEach
+	void releaseIdentity() {
+		if (this.identityScope != null) {
+			this.identityScope.close();
+		}
+	}
 
 	@Test
 	void snapshotReadFailureReturns503InsteadOf500() throws Exception {
