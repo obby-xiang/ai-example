@@ -2,11 +2,12 @@ package com.example.configmgr.ai.memory;
 
 import java.time.Duration;
 import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.TenantContextExtension;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.ai.chat.messages.UserMessage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -17,25 +18,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * <b>记忆键命名空间不得互相穿透</b>（会话记忆键修复批）。
  *
- * <h2>缺陷形态</h2>
- * 数据键是带 hash tag 的 {@code chat:mem:{<escapedId>}}，而迁移期 legacy 键是
- * <b>原样 id</b> 拼出来的 {@code chat:mem:<id>}。两者对"特殊 id"会撞成同一个字符串：
- * <ul>
- * <li>{@code sessionId = "{x}"}：tagged = {@code chat:mem:{%7Bx%7D}（不撞），但 legacy =
- * {@code chat:mem:{x}} —— <b>正好是会话 {@code x} 的 tagged 键</b>。旧实现读侧回落 legacy、
- * 写侧成功后删 legacy、删侧删 legacy ⇒ 读/写/删 {@code "{x}"} 都会碰到 {@code x} 的记忆；</li>
- * <li>{@code sessionId = "__ids__"}：legacy = {@code chat:mem:__ids__} —— <b>正好是全局会话索引</b>。
- * 删 {@code "__ids__"} 会把所有会话的索引一起删掉。</li>
- * </ul>
+ * <h2>键形</h2>
+ * 数据键 = {@code chat:mem:<tenantId>:<userId>:{<escapedId>}}：身份段与转义后的会话 id 都在键里。
+ * 同一身份下，{@code "{x}"}（转义为 {@code %7Bx%7D}）与 {@code x} 必须是两个键；同一会话 id 在
+ * 不同租户/用户下也必须是两个键。读、写、删都只碰当前身份 + 当前 id 拼出的那一个键。
  *
  * <h2>本批口径</h2>
- * legacy 键只在<b>不可能属于其它命名空间</b>时才可用：不以 {@code chat:mem:{} / chat:mem:staging:{} 前缀
- * 出现、也不是全局索引键本身。于是特殊 id 只操作自己的 tagged 键，另一个会话的数据与全局索引一个
- * 字节都不动（代价：这类 id 的历史不做 legacy 迁移 —— 见类注释 {@code 迁移注意}）。
+ * 特殊 id（带花括号、酷似保留索引名）不是通配符：它们只操作自己的键，另一个会话的数据一个字节都
+ * 不动。跨身份隔离由用例内 {@code useContext} 显式表达，类级身份由
+ * {@link TenantContextExtension} 提供。
  */
+@ExtendWith(TenantContextExtension.class)
 class RedisChatMemoryKeyNamespaceTest {
 
-	/** 被保护的另一会话：{@code "{x}"} 的 legacy 键恰好等于它的 tagged 键。 */
+	/** 被保护的另一个会话：{@code "{x}"} 的转义键不得与 {@code x} 互相穿透。 */
 	private static final String VICTIM = "x";
 
 	private static final String BRACED = "{x}";
@@ -81,13 +77,15 @@ class RedisChatMemoryKeyNamespaceTest {
 	@Test
 	void reservedIndexNameIsTreatedAsAPlainConversationKeyOnly() {
 		seedVictimMemory();
-		this.fake.lists.put("chat:mem:__ids__",
-				new CopyOnWriteArrayList<>(this.codec.serializeAll(List.of(new UserMessage("legacy-index-name")))));
+		String ownKey = tagged("__ids__");
+		this.fake.lists.put(ownKey,
+				new CopyOnWriteArrayList<>(this.codec.serializeAll(List.of(new UserMessage("index-lookalike")))));
 
 		this.repository.deleteByConversationId("__ids__");
 
-		assertTrue(this.fake.hasKey(tagged(VICTIM)), "保留会话 x 的记忆（索引键已移除，不得牵连）");
+		assertTrue(this.fake.hasKey(tagged(VICTIM)), "删除 __ids__ 不得牵连会话 x 的记忆");
 		assertFalse(this.fake.deletedKeys.contains(tagged(VICTIM)), "不得对 x 的键发 DEL");
+		assertFalse(this.fake.hasKey(ownKey), "只删除 __ids__ 自己的键");
 	}
 
 	@Test
@@ -97,20 +95,26 @@ class RedisChatMemoryKeyNamespaceTest {
 		this.repository.saveAll("__ids__", List.of(new UserMessage("index-lookalike")));
 
 		assertTrue(this.fake.hasKey(tagged(VICTIM)), "写回 __ids__ 不得动会话 x 的键");
+		assertFalse(this.fake.list(tagged("__ids__")).isEmpty(), "只写 __ids__ 自己的键");
 	}
 
 	@Test
-	void ordinaryIdsKeepTheLegacyMigrationPath() {
-		// 回归护栏：普通 id 的 legacy 迁移面不得被命名空间守卫一起关掉。
-		this.fake.lists.put("chat:mem:s-1", new CopyOnWriteArrayList<>(this.codec.serializeAll(
-				List.of(new UserMessage("legacy")))));
+	void sameConversationIdUnderAnotherIdentityUsesADistinctKey() {
+		this.repository.saveAll("s-1", List.of(new UserMessage("tenant-1")));
+		String ownKey = tagged("s-1");
 
-		assertEquals(1, this.repository.findByConversationId("s-1").size(), "legacy 历史仍可读");
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(2L, 202L)) {
+			assertNotEquals(ownKey, this.repository.keyFor("s-1"),
+					"同一会话 id 在不同身份下必须落在不同键");
+			assertEquals(List.of(), this.repository.findByConversationId("s-1"),
+					"另一身份不得读到本会话的历史");
+			this.repository.saveAll("s-1", List.of(new UserMessage("tenant-2")));
+		}
 
-		this.repository.saveAll("s-1", List.of(new UserMessage("fresh")));
-
-		assertFalse(this.fake.hasKey("chat:mem:s-1"), "成功保存后 legacy 键按迁移口径删除");
-		assertFalse(this.fake.list(tagged("s-1")).isEmpty(), "新历史写入 tagged 键");
+		assertEquals(List.of("tenant-1"),
+				this.repository.findByConversationId("s-1").stream()
+					.map(org.springframework.ai.chat.messages.Message::getText).toList(),
+				"另一身份的写入不得覆盖本会话的历史");
 	}
 
 	private List<String> seedVictimMemory() {

@@ -436,6 +436,10 @@ final class FakeMemoryRedis {
 		this.renameSources.add(staging);
 		this.lastRenameSource = staging;
 		this.lastRenameTarget = finalKey;
+		if (this.loseRenameReply) {
+			// 服务端已生效、回包丢失：final 已就位，但调用方只看到异常（与 rename() 路径同形）。
+			throw new IllegalStateException("RENAME 回包丢失（模拟 Lettuce 超时：服务端已生效）");
+		}
 		Set<String> index = this.sets.get(indexKey);
 		this.indexRemoves.incrementAndGet();
 		if (index != null) {

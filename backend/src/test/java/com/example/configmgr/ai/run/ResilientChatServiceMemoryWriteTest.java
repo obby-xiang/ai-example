@@ -173,8 +173,10 @@ class ResilientChatServiceMemoryWriteTest {
 		snapshot.setUserId(USER_ID);
 		// 首笔快照必须冻结模型身份：续跑只按快照的 provider/model 精确绑定。
 		snapshot.setModelId("test-model");
-		// 按轮记忆写回要求本轮起点（MemoryTurn 的所有权字段）：0 会被当成"无归属"而跳过写回。
+		// 按轮记忆写回要求本轮起点（MemoryTurn 的所有权字段）：0 会被当成"无归属"而跳过写回；
+		// 终态 transcript 排序同样要求 createdAtMs/turnStartedAtMs 都为正。
 		snapshot.setCreatedAtMs(1_000L);
+		snapshot.setTurnStartedAtMs(999L);
 		snapshot.setContext(AiContext.empty().toMap());
 		this.store.save(snapshot);
 	}
@@ -327,6 +329,7 @@ class ResilientChatServiceMemoryWriteTest {
 		runB.setModelId("test-model");
 		runB.setContext(AiContext.empty().toMap());
 		runB.setCreatedAtMs(2_000L);
+		runB.setTurnStartedAtMs(1_999L);
 		this.store.save(runB);
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(chunk("A答"), terminal("stop")))
 			.thenReturn(Flux.just(chunk("B答"), terminal("stop")));
@@ -346,6 +349,7 @@ class ResilientChatServiceMemoryWriteTest {
 		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage(question))));
 		this.store.save(snapshot);
 		this.store.seedArchive(runId, FrameContract.fixture("start", 1L, "runId", runId, "sessionId", SESSION_ID));
+		UiSnapshotTestWiring.seedSnapshotForArchive(this.store, runId, TENANT_ID, USER_ID);
 		this.service.driveResumed(runId, SESSION_ID, AiContext.empty(), new ArrayList<>(List.of(new UserMessage(question))),
 				this.registry.of(runId));
 	}
@@ -420,6 +424,7 @@ class ResilientChatServiceMemoryWriteTest {
 
 	private SseChatEmitter runTurn() {
 		this.store.seedArchive(RUN_ID, FrameContract.fixture("start", 1L, "runId", RUN_ID, "sessionId", SESSION_ID));
+		UiSnapshotTestWiring.seedSnapshotForArchive(this.store, RUN_ID, TENANT_ID, USER_ID);
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
 		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(),

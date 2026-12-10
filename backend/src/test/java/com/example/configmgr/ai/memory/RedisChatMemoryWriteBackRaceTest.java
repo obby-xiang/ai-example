@@ -4,8 +4,10 @@ import java.time.Duration;
 import java.util.List;
 
 import com.example.configmgr.ai.session.SessionPurgeGuard;
+import com.example.configmgr.ai.tenant.TenantContextExtension;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
@@ -28,7 +30,11 @@ import static org.mockito.Mockito.mock;
  * RENAME 成功后<b>复检</b>守卫：命中即撤销本次写回（删掉刚写出的键、不写索引），
  * 复检读失败按"已装守卫"处理（fail-closed：宁可本次写回作废，也不能在守卫状态不可知时复活数据）。
  * 入口检查保留 —— 它在写之前就挡掉绝大部分写回，复检只兜住交叉窗口。
+ *
+ * <p>数据键按 {@code chat:mem:<tenantId>:<userId>:{<escapedId>}} 拼出，本类用
+ * {@link TenantContextExtension} 提供用例级身份作用域。
  */
+@ExtendWith(TenantContextExtension.class)
 class RedisChatMemoryWriteBackRaceTest {
 
 	private static final String CID = "s-race";

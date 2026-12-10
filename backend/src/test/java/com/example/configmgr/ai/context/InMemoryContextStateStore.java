@@ -113,11 +113,14 @@ public class InMemoryContextStateStore implements ContextStateStore {
 	@Override
 	public ContextState recordFuseFailure(String sessionId, ContextState failed, int threshold, long cooldownMs,
 			long atMs) {
-		ContextState base = failed == null ? readStrict(sessionId) : failed;
-		int fails = base.fuseFails() + 1;
+		// 对齐 RECORD_FUSE_FAILURE：失败计数由存储值 HINCRBY +1 —— 调用方传入的 failed 可能已被
+		// 本地 fuse.onFailure 加过一次，不能再加（否则单测替身双计）。其余字段沿用 failed。
+		ContextState stored = readStrict(sessionId);
+		ContextState base = failed == null ? stored : failed;
+		int fails = stored.fuseFails() + 1;
 		String circuit = fails >= Math.max(1, threshold) ? "open" : base.circuit();
 		long openUntil = fails >= Math.max(1, threshold) ? atMs + Math.max(0L, cooldownMs) : base.openUntilMs();
-		ContextState next = base.withFuse(circuit, fails, openUntil).withVersion(base.version() + 1L);
+		ContextState next = base.withFuse(circuit, fails, openUntil).withVersion(stored.version() + 1L);
 		this.states.put(sessionId, next.toFields());
 		return next;
 	}

@@ -444,6 +444,8 @@ class ConvergeMemoryToolCallStatesTest {
 		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.empty().toMap());
 		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("发布 P12"))));
+		snapshot.setCreatedAtMs(2L);
+		snapshot.setTurnStartedAtMs(1L);
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		snapshot.setInFlightToolCalls(List.of(pending("tc-1", PendingToolCall.PENDING, false,
 				PendingToolCall.KIND_CONFIRM)));
@@ -479,6 +481,8 @@ class ConvergeMemoryToolCallStatesTest {
 		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.empty().toMap());
 		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("发布 P12"))));
+		snapshot.setCreatedAtMs(2L);
+		snapshot.setTurnStartedAtMs(1L);
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		// 生产形态：挂起时 saveSuspended 写下 in-flight 副本；取消时 ConfirmGate 已把条目置 CANCELLED
 		snapshot.setInFlightToolCalls(List.of(pending("tc-1", PendingToolCall.CANCELLED, false,
@@ -532,6 +536,8 @@ class ConvergeMemoryToolCallStatesTest {
 		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.empty().toMap());
 		snapshot.setMessageJson(this.codec.serializeAll(history));
+		snapshot.setCreatedAtMs(2L);
+		snapshot.setTurnStartedAtMs(1L);
 		snapshot.setStatus(snapshotStatus);
 		this.store.save(snapshot);
 	}
