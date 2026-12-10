@@ -99,18 +99,39 @@ public interface FrameStore {
 
     /**
      * 一次落档的结果：实际落档号 + 落档的帧体原文（实时投递据此与归档同一份字节）。
+     *
+     * <p>{@code snapshotAccepted}：仅当<b>本次候选快照被脚本接受</b>（新写获胜）时为 {@code true}；
+     * 幂等命中已有同/更高版本时为 {@code false}，调用方不得采纳候选，只能重新 hydrate。
+     * {@code snapshotVersion}：脚本确认的权威快照版本（未涉及快照为 0）。
      */
-    record AppendResult(long seq, byte[] payload, AppendOutcome outcome) {
+    record AppendResult(long seq, byte[] payload, AppendOutcome outcome, boolean snapshotAccepted,
+                        long snapshotVersion, boolean snapshotFailed) {
 
         public AppendResult(long seq, byte[] payload) {
-            this(seq, payload, AppendOutcome.APPENDED);
+            this(seq, payload, AppendOutcome.APPENDED, false, 0L, false);
+        }
+
+        public AppendResult(long seq, byte[] payload, AppendOutcome outcome) {
+            this(seq, payload, outcome, false, 0L, false);
+        }
+
+        public AppendResult(long seq, byte[] payload, AppendOutcome outcome, boolean snapshotAccepted,
+                            long snapshotVersion) {
+            this(seq, payload, outcome, snapshotAccepted, snapshotVersion, false);
         }
 
         /**
          * 未落档（心跳 / 无号 / 写失败）。
          */
         public static AppendResult skipped() {
-            return new AppendResult(0L, null, AppendOutcome.SKIPPED);
+            return new AppendResult(0L, null, AppendOutcome.SKIPPED, false, 0L, false);
+        }
+
+        /**
+         * 快照物化明确失败（未交付；调用方必须重置 hydrate 状态，下一帧从旧快照+尾部重建）。
+         */
+        public static AppendResult snapshotMaterializationFailed() {
+            return new AppendResult(0L, null, AppendOutcome.SKIPPED, false, 0L, true);
         }
     }
 
@@ -142,6 +163,40 @@ public interface FrameStore {
      */
     AppendResult appendAndAllocateSeq(String runId, Map<String, Object> frame, PayloadFactory payloadFactory,
                                       long expectedEpoch);
+
+    /**
+     * 本实现是否<b>原子物化 UI 快照</b>（帧归档、{@code ai:uisnap}/{@code ai:uiver} 同脚本推进）。
+     *
+     * <p>这是显式能力声明，调用方不得再用“接受版本是否为 0”等弱信号推断：
+     * 返回 {@code false} 的实现（测试替身/只归档帧的适配器）由调用方在本地采纳候选投影；
+     * 返回 {@code true} 的实现必须严格执行“候选被脚本接受且版本一致才采纳”。
+     */
+    default boolean supportsUiSnapshotMaterialization() {
+        return false;
+    }
+
+    /**
+     * 边界帧的<b>候选快照</b>：{@code json} 内的 {@code coveredSeq} 与段序号以
+     * {@code placeholderSeq} 占位，原子落档脚本把最终归档号替换后，与帧落档、版本推进同拍写入。
+     *
+     * <p>{@code delta} 帧不物化（不传候选），其内容只由 Stream 增量承担。
+     *
+     * @param placeholderSeq 候选快照里的号占位（写入前必须由实现替换为最终归档号）
+     * @param json           候选快照 JSON（已含当前帧与对应 pending 更新）
+     * @param version        候选快照版本（独立于 seq 的单调版本）
+     */
+    record SnapshotCandidate(long placeholderSeq, String json, long version) {
+    }
+
+    /**
+     * 边界帧<b>原子物化</b>：帧归档、{@code ai:uisnap} 与 {@code ai:uiver} 在同一次脚本里推进。
+     *
+     * <p>默认实现（测试替身）忽略候选快照，仅归档帧；生产实现见 {@link RedisFrameStore}。
+     */
+    default AppendResult appendAndAllocateSeq(String runId, Map<String, Object> frame, PayloadFactory payloadFactory,
+                                              SnapshotCandidate snapshot, long expectedEpoch) {
+        return appendAndAllocateSeq(runId, frame, payloadFactory, expectedEpoch);
+    }
 
     /**
      * 按序号回读：返回 {@code seq > afterSeq} 的帧（升序）。

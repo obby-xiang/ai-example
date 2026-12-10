@@ -36,7 +36,22 @@ class ReattachLastSeqConformanceTest {
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
-	private final SseChatEmitter out = com.example.configmgr.ai.run.TestRunRegistryFactory.create(this.store, null).of(RUN_ID);
+	private SseChatEmitter out;
+
+	private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
+
+	@org.junit.jupiter.api.BeforeEach
+	void bindIdentity() {
+		this.identity = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
+		this.out = com.example.configmgr.ai.run.TestRunRegistryFactory.create(this.store, null).of(RUN_ID);
+	}
+
+	@org.junit.jupiter.api.AfterEach
+	void closeIdentity() {
+		if (this.identity != null) {
+			this.identity.close();
+		}
+	}
 
 	// ── ⑤ 差量补发的完整性：不重复、不丢失、保序 ─────────────────────────────
 
@@ -102,6 +117,27 @@ class ReattachLastSeqConformanceTest {
 		assertThat(this.out.replayTo(reattached.emitter(), 5L)).isZero();
 		assertThat(reattached.frames()).isEmpty();
 		assertThat(online.frames()).isNotEmpty();
+	}
+
+	/**
+	 * 快照覆盖边界（coveredSeq）继续作为 {@code ?lastSeq=} 的值：从边界重挂只补边界之后的增量，
+	 * 不重复、不回放已物化内容；从更早的号重挂仍按差量补齐。
+	 */
+	@Test
+	void reattachFromCoveredSeqReplaysOnlyTheIncrementalTail() {
+		this.out.start("s-1");
+		this.out.delta("增量正文");
+		this.out.toolStart(pending("c-tail"));
+		long coveredSeq = this.store.lastEventSeq(RUN_ID);
+		assertThat(coveredSeq).isEqualTo(3L);
+
+		FrameWire fromBoundary = new FrameWire();
+		assertThat(this.out.replayTo(fromBoundary.emitter(), coveredSeq)).isZero();
+		assertThat(fromBoundary.frames()).isEmpty();
+
+		FrameWire fromEarlier = new FrameWire();
+		assertThat(this.out.replayTo(fromEarlier.emitter(), 1L)).isEqualTo(2);
+		assertThat(seqs(fromEarlier.frames())).containsExactly(2L, 3L);
 	}
 
 	// ── ⑤ 老客户端口径（不传 lastSeq）与升级期老帧 ───────────────────────────

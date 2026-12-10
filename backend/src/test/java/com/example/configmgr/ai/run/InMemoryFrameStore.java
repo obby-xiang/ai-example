@@ -27,8 +27,28 @@ final class InMemoryFrameStore implements FrameStore {
 	/** 共享操作流水（跨替身：{@code next:} / {@code append:} / {@code publish:} / {@code send:}）。 */
 	private final List<String> journal;
 
+	/** 原子物化写入的 UI 快照（runId → 已替换最终号的 JSON）。 */
+	private final Map<String, String> uiSnapshots = new ConcurrentHashMap<>();
+
+	/** 原子物化写入的快照版本（runId → 版本）。 */
+	private final Map<String, Long> uiSnapshotVersions = new ConcurrentHashMap<>();
+
 	/** 下一次 {@link #readFrom} 收集完帧后执行一次的钩子（I-1：在"回读"与"返回"之间落一帧）。 */
 	private volatile Runnable afterReadHook;
+
+	/** 置非空 = {@link #readFromWithStatus} 直接返回该结果（hydrate 缺段用例）。 */
+	private volatile FrameStore.ReadResult forcedReadResult;
+
+	/** 置非空 = 每次 {@link #readFromWithStatus} 前执行（hydrate 锁探针的阻塞点）。 */
+	private volatile Runnable beforeReadHook;
+
+	void forceReadResult(FrameStore.ReadResult result) {
+		this.forcedReadResult = result;
+	}
+
+	void beforeRead(Runnable hook) {
+		this.beforeReadHook = hook;
+	}
 
 	InMemoryFrameStore() {
 		this(new CopyOnWriteArrayList<>());
@@ -74,8 +94,58 @@ final class InMemoryFrameStore implements FrameStore {
 		return new AppendResult(seq, payload);
 	}
 
+	/** 候选快照是否被“脚本接受”（I3：false 时 emitter 不得采纳候选）。 */
+	private volatile boolean acceptSnapshots = true;
+
+	void acceptSnapshots(boolean accept) {
+		this.acceptSnapshots = accept;
+	}
+
+	/**
+	 * 本替身是否实现原子物化能力（独立于“本次候选是否被接受”，供 N1 能力契约用例使用）。
+	 */
+	@Override
+	public boolean supportsUiSnapshotMaterialization() {
+		return true;
+	}
+
+	/**
+	 * 边界帧原子物化：与生产脚本同语义（号替换 + 快照/版本同拍），供 emitter 物化用例断言。
+	 */
+	@Override
+	public AppendResult appendAndAllocateSeq(String runId, Map<String, Object> frame, PayloadFactory payloadFactory,
+			SnapshotCandidate snapshot, long expectedEpoch) {
+		AppendResult result = appendAndAllocateSeq(runId, frame, payloadFactory, expectedEpoch);
+		if (result.seq() <= 0L || snapshot == null) {
+			return result;
+		}
+		if (!this.acceptSnapshots) {
+			return new AppendResult(result.seq(), result.payload(), result.outcome(), false, 0L);
+		}
+		this.uiSnapshots.put(runId,
+				snapshot.json().replace(Long.toString(snapshot.placeholderSeq()), Long.toString(result.seq())));
+		this.uiSnapshotVersions.put(runId, snapshot.version());
+		return new AppendResult(result.seq(), result.payload(), result.outcome(), true, snapshot.version());
+	}
+
+	String uiSnapshot(String runId) {
+		return this.uiSnapshots.get(runId);
+	}
+
+	Long uiSnapshotVersion(String runId) {
+		return this.uiSnapshotVersions.get(runId);
+	}
+
 	@Override
 	public ReadResult readFromWithStatus(String runId, long afterSeq, int limit) {
+		Runnable hook = this.beforeReadHook;
+		if (hook != null) {
+			hook.run();
+		}
+		ReadResult forced = this.forcedReadResult;
+		if (forced != null) {
+			return forced;
+		}
 		return new ReadResult(readFrom(runId, afterSeq, limit), false, false, 0L, 0L);
 	}
 

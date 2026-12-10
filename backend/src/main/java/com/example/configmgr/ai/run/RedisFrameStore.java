@@ -257,11 +257,11 @@ public class RedisFrameStore implements FrameStore {
     static final long ACK_TTL_SECONDS = 120L;
 
     /**
-     * <b>原子落档脚本</b>（{@code EVAL}；{@code KEYS} <b>七键</b>同槽 —— seq / xevents / ack / xtrim /
-     * fence / runstate / run，全部带同一 {@code {run:<runId>}} hash tag，Cluster 合法）。
+     * <b>原子落档脚本</b>（{@code EVAL}；{@code KEYS} <b>九键</b>同槽 —— seq / xevents / ack / xtrim /
+     * fence / runstate / run / uisnap / uiver，全部带同一 {@code {run:<runId>}} hash tag，Cluster 合法）。
      *
      * <p>{@code ARGV}：{@code [session-ttl, 本进程降级号, 末号探测条数, 窗口, forceRepair, 幂等标记 TTL,
-     * token, 负载前半段, 负载后半段, expectedEpoch, terminalIdentity, exactSeq]}。返回
+     * token, 负载前半段, 负载后半段, expectedEpoch, terminalIdentity, exactSeq, 快照 JSON, 号占位, 快照版本]}。返回
      * {@code {seq, degraded, idempotent, outcome, archivedBody}}。同逻辑终帧返回已胜出的序号与原文；
      * 异终帧与终后普通帧也携带 winner 序号和原文，但不写新记录。{@code exactSeq=0} 为分配序号写口，
      * 大于 0 为显式 seq 写口；两种写口共用同一终局门和 fence。
@@ -299,6 +299,9 @@ public class RedisFrameStore implements FrameStore {
             local expectedEpoch = tonumber(ARGV[10]) or 0
             local incomingTerminal = ARGV[11]
             local exactSeq = tonumber(ARGV[12]) or 0
+            local snapJson = ARGV[13] or ''
+            local snapPlaceholder = ARGV[14] or ''
+            local candVer = tonumber(ARGV[15]) or 0
             local fence = tonumber(redis.call('GET', KEYS[5]) or '0') or 0
             if exactSeq > 0 then
               local snapshotJson = redis.call('GET', KEYS[7])
@@ -341,6 +344,68 @@ public class RedisFrameStore implements FrameStore {
               end
               return nil
             end
+            local function validStringKey(key)
+              local t = redis.call('TYPE', key)
+              local name = type(t) == 'table' and t['ok'] or t
+              return name == 'none' or name == 'string'
+            end
+            local function replacePlaceholder(snap, finalSeq)
+              if type(snap) ~= 'table' then return end
+              local seqValue = string.format('%.0f', finalSeq)
+              local function replaceField(container, field)
+                local v = container[field]
+                if type(v) == 'string' and v == snapPlaceholder then
+                  container[field] = seqValue
+                elseif type(v) == 'number' and string.format('%.0f', v) == snapPlaceholder then
+                  container[field] = finalSeq
+                end
+              end
+              replaceField(snap, 'coveredSeq')
+              replaceField(snap, 'snapshotVersion')
+              local parts = snap['parts']
+              if type(parts) == 'table' then
+                for i = 1, #parts do
+                  local part = parts[i]
+                  if type(part) == 'table' then
+                    replaceField(part, 'seq')
+                  end
+                end
+              end
+            end
+            local function restoreKey(key, oldValue, oldTtl)
+              if oldValue == nil then
+                return pcall(redis.call, 'DEL', key)
+              end
+              if oldTtl and oldTtl > 0 then
+                return pcall(redis.call, 'SET', key, oldValue, 'PX', oldTtl)
+              end
+              if oldTtl == -1 then
+                return pcall(redis.call, 'SET', key, oldValue)
+              end
+              return pcall(redis.call, 'DEL', key)
+            end
+            local function writeSnapshot(finalSeq)
+              local okDecode, snap = pcall(cjson.decode, snapJson)
+              if not okDecode or type(snap) ~= 'table' then return 1 end
+              replacePlaceholder(snap, finalSeq)
+              local okEncode, body = pcall(cjson.encode, snap)
+              if not okEncode or type(body) ~= 'string' then return 1 end
+              local oldSnap = redis.call('GET', KEYS[8])
+              local oldSnapTtl = redis.call('PTTL', KEYS[8])
+              local oldVer = redis.call('GET', KEYS[9])
+              local oldVerTtl = redis.call('PTTL', KEYS[9])
+              if not pcall(redis.call, 'SET', KEYS[8], body, 'EX', ttl) then return 1 end
+              if not pcall(redis.call, 'SET', KEYS[9], string.format('%.0f', candVer), 'EX', ttl) then
+                local snapRestored = restoreKey(KEYS[8], oldSnap, oldSnapTtl)
+                local verRestored = restoreKey(KEYS[9], oldVer, oldVerTtl)
+                if not snapRestored or not verRestored then return 2 end
+                return 1
+              end
+              return 0
+            end
+            if snapJson ~= '' and (not validStringKey(KEYS[8]) or not validStringKey(KEYS[9])) then
+              return {0, 1, 0, 'SNAPSHOT_STATE_INVALID', '', 0, 0}
+            end
             local function terminalIdentity(frame)
               if frame.type == 'done' then
                 return frame.cancelled == true and 'done:1' or 'done:0'
@@ -369,11 +434,30 @@ public class RedisFrameStore implements FrameStore {
                     end
                   end
                   if same then
+                    local accepted = 0
+                    local winnerVer = 0
+                    if snapJson ~= '' then
+                      local knownVer = tonumber(redis.call('GET', KEYS[9]) or '0') or 0
+                      local exists = redis.call('EXISTS', KEYS[8]) == 1
+                      if exists and knownVer >= candVer then
+                        winnerVer = knownVer
+                      else
+                        local snapResult = writeSnapshot(prevSeq)
+                        if snapResult == 0 then
+                          accepted = 1
+                          winnerVer = candVer
+                        elseif snapResult == 2 then
+                          return {0, 1, 0, 'SNAPSHOT_ROLLBACK_FAILED', '', 0, 0}
+                        else
+                          return {0, 1, 0, 'SNAPSHOT_WRITE_FAILED', '', 0, 0}
+                        end
+                      end
+                    end
                     redis.call('EXPIRE', ackKey, ackTtl)
                     redis.call('EXPIRE', KEYS[1], ttl)
                     redis.call('EXPIRE', KEYS[2], ttl)
                     redis.call('EXPIRE', KEYS[4], ttl)
-                    return {prevSeq, 0, 1, 'IDEMPOTENT', body}
+                    return {prevSeq, 0, 1, 'IDEMPOTENT', body, accepted, winnerVer}
                   end
                 end
               end
@@ -434,17 +518,42 @@ public class RedisFrameStore implements FrameStore {
             end
             if tailTerminal ~= '' then
               if incomingTerminal == tailTerminal then
+                local accepted = 0
+                local winnerVer = 0
+                if snapJson ~= '' then
+                  local knownVer = tonumber(redis.call('GET', KEYS[9]) or '0') or 0
+                  local exists = redis.call('EXISTS', KEYS[8]) == 1
+                  if exists and knownVer >= candVer then
+                    winnerVer = knownVer
+                  else
+                    local snapResult = writeSnapshot(tailMs)
+                    if snapResult == 0 then
+                      accepted = 1
+                      winnerVer = candVer
+                    elseif snapResult == 2 then
+                      return {0, 1, 0, 'SNAPSHOT_ROLLBACK_FAILED', '', 0, 0}
+                    else
+                      return {0, 1, 0, 'SNAPSHOT_WRITE_FAILED', '', 0, 0}
+                    end
+                  end
+                end
                 redis.call('HSET', ackKey, token, string.format('%.0f', tailMs))
                 redis.call('EXPIRE', ackKey, ackTtl)
                 redis.call('EXPIRE', KEYS[1], ttl)
                 redis.call('EXPIRE', KEYS[2], ttl)
                 redis.call('EXPIRE', KEYS[4], ttl)
-                return {tailMs, 0, 1, 'TERMINAL_IDEMPOTENT', tailBody}
+                return {tailMs, 0, 1, 'TERMINAL_IDEMPOTENT', tailBody, accepted, winnerVer}
               end
               if incomingTerminal ~= '' then
                 return {tailMs, 0, 0, 'TERMINAL_CONFLICT', tailBody}
               end
               return {tailMs, 0, 0, 'TERMINAL_AFTER', tailBody}
+            end
+            if snapJson ~= '' then
+              local knownVer = tonumber(redis.call('GET', KEYS[9]) or '0') or 0
+              if knownVer > 0 and knownVer >= candVer then
+                return {0, 0, 0, 'SNAPSHOT_STALE', '', 0, knownVer}
+              end
             end
             local cur = exactSeq
             local degraded = 0
@@ -481,12 +590,49 @@ public class RedisFrameStore implements FrameStore {
             end
             local seqText = string.format('%.0f', cur)
             local body = head .. seqText .. tail
-            redis.call('XADD', KEYS[2], 'MAXLEN', '~', window, seqText .. '-0', 'seq', seqText, 'frame', body)
+            local hasSnapshot = redis.call('EXISTS', KEYS[8]) == 1
+            if hasSnapshot then
+              -- 已有权威快照：delta 不物化也不裁剪，未覆盖尾部必须保留。
+              redis.call('XADD', KEYS[2], seqText .. '-0', 'seq', seqText, 'frame', body)
+            elseif redis.call('XLEN', KEYS[2]) > 0 then
+              -- 快照缺失但已有历史：禁止近似裁剪（那是唯一可恢复的尾部）。
+              redis.call('XADD', KEYS[2], seqText .. '-0', 'seq', seqText, 'frame', body)
+            else
+              -- 真正空流（新轮首帧前）：窗口上限无害。
+              redis.call('XADD', KEYS[2], 'MAXLEN', '~', window, seqText .. '-0', 'seq', seqText, 'frame', body)
+            end
             redis.call('HSET', ackKey, token, seqText)
             redis.call('EXPIRE', ackKey, ackTtl)
             redis.call('EXPIRE', KEYS[1], ttl)
             redis.call('EXPIRE', KEYS[2], ttl)
             redis.call('EXPIRE', KEYS[4], ttl)
+            if redis.call('EXISTS', KEYS[8]) == 1 then
+              redis.call('EXPIRE', KEYS[8], ttl)
+              redis.call('EXPIRE', KEYS[9], ttl)
+            end
+            local acceptedVer = 0
+            if snapJson ~= '' then
+              local knownVer = tonumber(redis.call('GET', KEYS[9]) or '0') or 0
+              if candVer > knownVer then
+                local snapResult = writeSnapshot(cur)
+                if snapResult ~= 0 then
+                  local okDel, deleted = pcall(redis.call, 'XDEL', KEYS[2], seqText .. '-0')
+                  redis.call('HDEL', ackKey, token)
+                  if snapResult == 2 or not okDel or (tonumber(deleted) or 0) < 1 then
+                    return {0, 1, 0, 'SNAPSHOT_ROLLBACK_FAILED', '', 0, 0}
+                  end
+                  return {0, 1, 0, 'SNAPSHOT_WRITE_FAILED', '', 0, 0}
+                end
+                acceptedVer = candVer
+                local len = redis.call('XLEN', KEYS[2])
+                if window > 0 and len > window then
+                  redis.call('XTRIM', KEYS[2], 'MAXLEN', '=', window)
+                end
+              elseif hasSnapshot then
+                redis.call('EXPIRE', KEYS[8], ttl)
+                redis.call('EXPIRE', KEYS[9], ttl)
+              end
+            end
             local headAfter = headSeq()
             if headBefore and headAfter and headAfter > headBefore then
               local known = tonumber(redis.call('GET', KEYS[4]) or '0') or 0
@@ -496,7 +642,7 @@ public class RedisFrameStore implements FrameStore {
                 redis.call('EXPIRE', KEYS[4], ttl)
               end
             end
-            return {cur, degraded, 0, 'APPENDED', body}
+            return {cur, degraded, 0, 'APPENDED', body, acceptedVer > 0 and 1 or 0, acceptedVer}
             """;
 
     /**
@@ -594,6 +740,19 @@ public class RedisFrameStore implements FrameStore {
      * 第二拍通常就落定。不收敛就<b>不交付</b>该帧（WARN），绝不退回"先发出去再说"。
      */
     static final int APPEND_ATTEMPTS = 3;
+
+    /**
+     * 快照默认字节上限（与 {@code app.ai.stream.byte-budget} 默认值同级的安全兜底）。
+     *
+     * <p>{@code stream.byte-budget} 是 Stream 字节治理开关：{@code 0} 只表示关闭 Stream 治理，
+     * <b>不</b>解除快照上限；快照始终受本兜底约束，避免无界字符串。
+     */
+    static final long DEFAULT_SNAPSHOT_BYTE_LIMIT = 64L * 1024 * 1024;
+
+    /**
+     * 本实例的快照字节上限（生产恒为 {@link #DEFAULT_SNAPSHOT_BYTE_LIMIT}；单测经包级构造注入小值）。
+     */
+    private final long snapshotByteLimit;
 
     /**
      * 进程内时钟（单测可注入，让"归档到期"可确定性地推进）。
@@ -707,10 +866,26 @@ public class RedisFrameStore implements FrameStore {
      */
     RedisFrameStore(StringRedisTemplate redis, AiProperties properties, int streamWindow,
                     LongSupplier clock) {
+        this(redis, properties, streamWindow, clock, DEFAULT_SNAPSHOT_BYTE_LIMIT);
+    }
+
+    /**
+     * 包内构造器（单测）：额外注入快照字节上限（避免为测试分配 64MiB，也不提供可变生产静态）。
+     */
+    RedisFrameStore(StringRedisTemplate redis, AiProperties properties, int streamWindow, long snapshotByteLimit) {
+        this(redis, properties, streamWindow, System::currentTimeMillis, snapshotByteLimit);
+    }
+
+    /**
+     * 全参包内构造器：时钟与快照上限只在测试装配注入。
+     */
+    RedisFrameStore(StringRedisTemplate redis, AiProperties properties, int streamWindow,
+                    LongSupplier clock, long snapshotByteLimit) {
         this.redis = redis;
         this.properties = properties;
         this.streamWindow = streamWindow > 0 ? streamWindow : STREAM_WINDOW;
         this.clock = ObjectUtils.getIfNull(clock, (LongSupplier) System::currentTimeMillis);
+        this.snapshotByteLimit = snapshotByteLimit;
         this.lastSweepMs.set(this.clock.getAsLong());
     }
 
@@ -921,15 +1096,42 @@ public class RedisFrameStore implements FrameStore {
      * @return 归档号 + 归档字节；{@link AppendResult#skipped()} = 本次没有归档（不得交付）
      */
     @Override
+    public boolean supportsUiSnapshotMaterialization() {
+        return true;
+    }
+
+    @Override
     public AppendResult appendAndAllocateSeq(String runId, Map<String, Object> frame, PayloadFactory payloadFactory,
                                              long expectedEpoch) {
+        return appendAndAllocateSeq(runId, frame, payloadFactory, null, expectedEpoch);
+    }
+
+    @Override
+    public AppendResult appendAndAllocateSeq(String runId, Map<String, Object> frame, PayloadFactory payloadFactory,
+                                             SnapshotCandidate snapshot, long expectedEpoch) {
         String type = String.valueOf(frame.get("type"));
         if (RunStore.HEARTBEAT_TYPE.equals(type)) {
             return AppendResult.skipped();
         }
+        long placeholder = snapshot == null ? newSeqPlaceholder() : snapshot.placeholderSeq();
+        String snapshotJson = snapshot == null ? "" : snapshot.json();
+        if (snapshot != null && (snapshotJson == null || snapshotJson.isEmpty()
+                || !snapshotJson.contains(Long.toString(placeholder)))) {
+            log.error("ui snapshot candidate cannot be materialized uniquely runId={} type={} (frame not archived)",
+                    runId, type);
+            return AppendResult.skipped();
+        }
+        long configuredBudget = this.properties.getStream().getByteBudget();
+        long snapshotByteBudget = configuredBudget > 0 ? configuredBudget : snapshotByteLimit;
+        if (snapshot != null
+                && snapshotJson.getBytes(StandardCharsets.UTF_8).length > snapshotByteBudget) {
+            log.error("ui snapshot exceeds stream byte budget runId={} type={} bytes={} budget={} "
+                            + "(frame not archived; no truncation)", runId, type,
+                    snapshotJson.getBytes(StandardCharsets.UTF_8).length, snapshotByteBudget);
+            return AppendResult.skipped();
+        }
         // 1) 在"每次出帧唯一"的号占位下产负载：占位是 18 位数字，恒 ≥ 任何真实号 ⇒
         //    这里的截断判定对任何最终号都成立（最终号只会更窄）。
-        long placeholder = newSeqPlaceholder();
         frame.put(FIELD_SEQ, placeholder);
         byte[] placeholderPayload = producePayload(runId, type, frame, payloadFactory);
         if (placeholderPayload == null) {
@@ -957,7 +1159,8 @@ public class RedisFrameStore implements FrameStore {
         // （INCR + XADD），回包持续丢失时多试只会把锁占住更久；而同 token 的幂等判定是确定性的
         // —— 第二次认不出，第三次也不会认出。
         return appendWithRetries(runId, frame, type, split, state, token, ttlSeconds, window, forceRepair,
-                expectedEpoch, 0L);
+                expectedEpoch, 0L, snapshotJson, Long.toString(placeholder),
+                snapshot == null ? 0L : snapshot.version());
     }
 
     private static String terminalIdentity(Map<String, Object> frame) {
@@ -977,16 +1180,20 @@ public class RedisFrameStore implements FrameStore {
      * 执行一次原子落档脚本，并解码序号、降级位、结局与已归档原文。
      */
     private AppendAllocation allocateAndAppend(String runId, RunState state, String token, SeqSplit split,
-                                               long ttlSeconds, int window, boolean forceRepair, long expectedEpoch, String terminalIdentity, long exactSeq) {
+                                               long ttlSeconds, int window, boolean forceRepair, long expectedEpoch, String terminalIdentity, long exactSeq,
+                                               String snapshotJson, String snapshotPlaceholder, long snapshotVersion) {
         List<?> result = this.redis.execute(APPEND_SCRIPT,
                 List.of(seqKey(runId), streamKey(runId), ackKey(runId), trimKey(runId),
                         RunStore.runScopedKey(RunStore.FENCE_RUN_PREFIX, runId),
                         RunStore.runScopedKey(RunStore.RUN_STATE_PREFIX, runId),
-                        RunStore.runScopedKey(RunStore.RUN_PREFIX, runId)),
+                        RunStore.runScopedKey(RunStore.RUN_PREFIX, runId),
+                        RunStore.runScopedKey(RunStore.UI_SNAPSHOT_PREFIX, runId),
+                        RunStore.runScopedKey(RunStore.UI_SNAPSHOT_VERSION_PREFIX, runId)),
                 String.valueOf(ttlSeconds), String.valueOf(Math.max(0L, state.fallbackSeq.get())),
                 String.valueOf(TAIL_PROBE), String.valueOf(window), forceRepair ? "1" : "0",
                 String.valueOf(ACK_TTL_SECONDS), token, split.headText(), split.tailText(),
-                String.valueOf(expectedEpoch), terminalIdentity, String.valueOf(exactSeq));
+                String.valueOf(expectedEpoch), terminalIdentity, String.valueOf(exactSeq),
+                snapshotJson, snapshotPlaceholder, String.valueOf(snapshotVersion));
         if (CollectionUtils.isEmpty(result)) {
             throw new IllegalStateException("Atomic archive script returned null");
         }
@@ -994,7 +1201,12 @@ public class RedisFrameStore implements FrameStore {
         boolean degraded = scriptSeq(result.get(1)) != 0L;
         boolean idempotent = result.size() > 2 && scriptSeq(result.get(2)) != 0L;
         String replyOutcome = result.size() > 3 ? scriptText(result.get(3)) : "";
-        FrameStore.AppendOutcome outcome = switch (replyOutcome) {
+        String snapshotError = switch (replyOutcome) {
+            case "SNAPSHOT_STATE_INVALID", "SNAPSHOT_WRITE_FAILED", "SNAPSHOT_ROLLBACK_FAILED", "SNAPSHOT_STALE" ->
+                    replyOutcome;
+            default -> null;
+        };
+        FrameStore.AppendOutcome outcome = snapshotError != null ? FrameStore.AppendOutcome.SKIPPED : switch (replyOutcome) {
             case "IDEMPOTENT" -> FrameStore.AppendOutcome.IDEMPOTENT;
             case "TERMINAL_IDEMPOTENT" -> FrameStore.AppendOutcome.TERMINAL_IDEMPOTENT;
             case "TERMINAL_CONFLICT" -> FrameStore.AppendOutcome.TERMINAL_CONFLICT;
@@ -1002,6 +1214,8 @@ public class RedisFrameStore implements FrameStore {
             default -> idempotent ? FrameStore.AppendOutcome.IDEMPOTENT : FrameStore.AppendOutcome.APPENDED;
         };
         byte[] archivedPayload = result.size() > 4 ? scriptPayload(result.get(4)) : null;
+        boolean snapshotAccepted = result.size() > 5 && scriptSeq(result.get(5)) != 0L;
+        long acceptedSnapshotVersion = result.size() > 6 ? scriptSeq(result.get(6)) : 0L;
         if (degraded) {
             state.repairDegraded.set(true);
             RedisDegradation.record(RedisDegradation.A4_FRAME_TAIL_READ);
@@ -1011,7 +1225,8 @@ public class RedisFrameStore implements FrameStore {
         } else if (seq > 0L) {
             state.repairDegraded.set(false);
         }
-        return new AppendAllocation(seq, degraded, outcome, archivedPayload);
+        return new AppendAllocation(seq, degraded, outcome, archivedPayload, snapshotError, snapshotAccepted,
+                acceptedSnapshotVersion);
     }
 
     private static String scriptText(Object value) {
@@ -1031,13 +1246,15 @@ public class RedisFrameStore implements FrameStore {
 
     private AppendResult appendWithRetries(String runId, Map<String, Object> frame, String type, SeqSplit split,
                                            RunState state, String token, long ttlSeconds, int window, boolean forceRepair, long expectedEpoch,
-                                           long exactSeq) {
+                                           long exactSeq, String snapshotJson, String snapshotPlaceholder,
+                                           long snapshotVersion) {
         int unknownReplyRetries = 0;
         for (int attempt = 1; attempt <= APPEND_ATTEMPTS; attempt++) {
             AppendAllocation allocation;
             try {
                 allocation = allocateAndAppend(runId, state, token, split, ttlSeconds, window, forceRepair,
-                        expectedEpoch, terminalIdentity(frame), exactSeq);
+                        expectedEpoch, terminalIdentity(frame), exactSeq, snapshotJson, snapshotPlaceholder,
+                        snapshotVersion);
             } catch (Exception ex) {
                 unknownReplyRetries++;
                 if (unknownReplyRetries > 1) {
@@ -1050,6 +1267,15 @@ public class RedisFrameStore implements FrameStore {
                 forceRepair = true;
                 continue;
             }
+            if (allocation.snapshotError() != null) {
+                // 快照失败不是可重试的网络故障：重试只会重复分配号并再次失败；明确失败、不交付。
+                restoreRejectedSeq(frame, exactSeq);
+                RedisDegradation.record(RedisDegradation.A7_FRAME_APPEND);
+                log.warn("ui snapshot materialization failed runId={} type={} outcome={} "
+                                + "(frame not delivered; Redis scripts do not roll back, no success claimed)",
+                        runId, type, allocation.snapshotError());
+                return AppendResult.snapshotMaterializationFailed();
+            }
             if (allocation.outcome() == FrameStore.AppendOutcome.TERMINAL_CONFLICT
                     || allocation.outcome() == FrameStore.AppendOutcome.TERMINAL_AFTER) {
                 restoreRejectedSeq(frame, exactSeq);
@@ -1059,7 +1285,8 @@ public class RedisFrameStore implements FrameStore {
                 byte[] body = allocation.archivedPayload() == null ? split.render(allocation.seq())
                         : allocation.archivedPayload();
                 frame.put(FIELD_SEQ, allocation.seq());
-                return new AppendResult(allocation.seq(), body, allocation.outcome());
+                return new AppendResult(allocation.seq(), body, allocation.outcome(),
+                        allocation.snapshotAccepted(), allocation.snapshotVersion());
             }
             forceRepair = true;
         }
@@ -1093,9 +1320,13 @@ public class RedisFrameStore implements FrameStore {
 
     /**
      * 一次原子落档的回包；已归档原文用于同终帧幂等回执。
+     *
+     * <p>{@code snapshotError} 非空 = 快照预检/写入/补偿失败（不交付、不宣称成功）；
+     * {@code snapshotAccepted} + {@code snapshotVersion} = 候选快照确认结果（供调用方决定是否采纳投影）。
      */
     private record AppendAllocation(long seq, boolean degraded, FrameStore.AppendOutcome outcome,
-                                    byte[] archivedPayload) {
+                                    byte[] archivedPayload, String snapshotError, boolean snapshotAccepted,
+                                    long snapshotVersion) {
     }
 
     /**
@@ -1139,7 +1370,8 @@ public class RedisFrameStore implements FrameStore {
         }
         RunState state = state(runId);
         String token = UUID.randomUUID().toString();
-        return appendWithRetries(runId, frame, type, split, state, token, ttlSeconds, window, false, expectedEpoch, seq);
+        return appendWithRetries(runId, frame, type, split, state, token, ttlSeconds, window, false, expectedEpoch,
+                seq, "", "", 0L);
     }
 
     /**

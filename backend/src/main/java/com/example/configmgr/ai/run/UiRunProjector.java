@@ -36,7 +36,7 @@ public final class UiRunProjector {
 
         final String toolCallId;
 
-        final long seq;
+        long seq;
 
         String entryId;
 
@@ -171,6 +171,155 @@ public final class UiRunProjector {
     }
 
     /**
+     * 以权威快照为底重建投影：段、待决回执、工具事实、版本、覆盖序号、状态与终态全部来自快照本身。
+     *
+     * @param snapshot 权威恢复快照
+     */
+    public void hydrate(UiRunSnapshot snapshot) {
+        this.transcriptTimeline.clear();
+        this.tools.clear();
+        this.pendings.clear();
+        this.sessionId = snapshot.sessionId();
+        this.snapshotVersion = snapshot.snapshotVersion();
+        this.coveredSeq = snapshot.coveredSeq();
+        this.status = defaultIfNull(snapshot.status(), RunSnapshot.RUNNING);
+        this.terminal = snapshot.terminal();
+        hydrateParts(snapshot.parts());
+        this.nextBatchIndex = hydratePendings(snapshot.pending()) + 1;
+    }
+
+    private void hydrateParts(List<UiRunSnapshot.Part> parts) {
+        for (UiRunSnapshot.Part part : parts) {
+            if (part == null) {
+                continue;
+            }
+            TranscriptSegment segment = new TranscriptSegment(part.kind(), part.text(), part.toolCallId(),
+                    part.seq(), part.entryId());
+            segment.startedAt = part.startedAt();
+            segment.endedAt = part.endedAt();
+            segment.lastFrameAt = part.lastFrameAt();
+            segment.messageBoundary = part.messageBoundary();
+            this.transcriptTimeline.add(segment);
+            if (part.tool() != null && StringUtils.isNotBlank(part.toolCallId())) {
+                this.tools.put(part.toolCallId(), toolStateOf(part.tool()));
+            }
+        }
+    }
+
+    private int hydratePendings(List<UiRunSnapshot.Pending> pendings) {
+        int maxBatchIndex = -1;
+        for (UiRunSnapshot.Pending pending : pendings) {
+            if (pending == null || StringUtils.isBlank(pending.toolCallId())) {
+                continue;
+            }
+            PendingState state = hydratePending(pending);
+            this.pendings.put(pending.toolCallId(), state);
+            maxBatchIndex = Math.max(maxBatchIndex, pending.batchIndex());
+            mergeToolFromPending(pending, state);
+        }
+        return maxBatchIndex;
+    }
+
+    private static PendingState hydratePending(UiRunSnapshot.Pending pending) {
+        PendingState state = new PendingState(pending.batchIndex(), pending.toolCallId());
+        state.name = pending.name();
+        state.kind = pending.kind();
+        state.args = pending.args();
+        state.status = pending.status();
+        state.req = pending.req();
+        state.decision = pending.decision();
+        state.decidedAt = pending.decidedAt();
+        state.submittedValues = pending.submittedValues();
+        state.outcome = pending.outcome();
+        state.code = pending.code();
+        state.result = pending.result();
+        state.preflight = pending.preflight();
+        state.executed = pending.executed();
+        state.executedBy = pending.executedBy();
+        state.claimedAtMs = pending.claimedAtMs();
+        state.claimedEpoch = pending.claimedEpoch();
+        state.expiresAt = pending.expiresAt();
+        state.irreversible = pending.irreversible();
+        return state;
+    }
+
+    private static ToolState toolStateOf(UiRunSnapshot.Tool tool) {
+        ToolState state = new ToolState();
+        state.name = tool.name();
+        state.kind = tool.kind();
+        state.args = tool.args();
+        state.result = tool.result();
+        state.executed = tool.executed();
+        state.preflight = tool.preflight();
+        state.status = tool.status();
+        state.outcome = tool.outcome();
+        state.code = tool.code();
+        return state;
+    }
+
+    private void mergeToolFromPending(UiRunSnapshot.Pending pending, PendingState state) {
+        ToolState tool = this.tools.computeIfAbsent(pending.toolCallId(), ignored -> new ToolState());
+        tool.name = defaultIfNull(tool.name, state.name);
+        tool.kind = defaultIfNull(tool.kind, state.kind);
+        tool.args = defaultIfNull(tool.args, state.args);
+        tool.result = defaultIfNull(tool.result, state.result);
+        tool.executed = tool.executed || state.executed;
+        if (tool.preflight == null) {
+            tool.preflight = state.preflight;
+        }
+        tool.status = defaultIfNull(tool.status, state.status);
+        tool.outcome = defaultIfNull(tool.outcome, state.outcome);
+        tool.code = defaultIfNull(tool.code, state.code);
+    }
+
+    /**
+     * 复制当前投影：候选快照在副本上应用当前帧与 pending 更新，归档失败时实际投影不受污染。
+     */
+    public UiRunProjector copy() {
+        UiRunProjector clone = new UiRunProjector(this.runId);
+        clone.hydrate(snapshot(0L, 0L, 0L));
+        return clone;
+    }
+
+    /**
+     * 用候选投影整体替换当前投影（同一份时间线引用，读取方不会看到半更新状态）。
+     */
+    public void adopt(UiRunProjector source) {
+        if (source == this) {
+            return;
+        }
+        this.transcriptTimeline.clear();
+        this.transcriptTimeline.addAll(source.transcriptTimeline);
+        this.tools.clear();
+        this.tools.putAll(source.tools);
+        this.pendings.clear();
+        this.pendings.putAll(source.pendings);
+        this.nextBatchIndex = source.nextBatchIndex;
+        this.sessionId = source.sessionId;
+        this.snapshotVersion = source.snapshotVersion;
+        this.coveredSeq = source.coveredSeq;
+        this.status = source.status;
+        this.terminal = source.terminal;
+    }
+
+    /**
+     * 把候选快照里的号占位替换为最终归档号（段序号与覆盖序号同源）。
+     */
+    public void rebaseSeq(long placeholderSeq, long finalSeq) {
+        if (placeholderSeq == finalSeq) {
+            return;
+        }
+        if (this.coveredSeq == placeholderSeq) {
+            this.coveredSeq = finalSeq;
+        }
+        for (TranscriptSegment segment : this.transcriptTimeline) {
+            if (segment.seq == placeholderSeq) {
+                segment.seq = finalSeq;
+            }
+        }
+    }
+
+    /**
      * 实时时间线（与快照 {@code parts} 同源）。包内可见：只给同包的写出器/投影读口。
      */
     List<TranscriptSegment> transcriptTimeline() {
@@ -230,12 +379,12 @@ public final class UiRunProjector {
         }
         String toolCallId = pending.getToolCallId();
         PendingState state = pendingState(toolCallId);
-        boolean settled = isTerminal(state.status);
+        boolean settledBefore = isTerminal(state.status);
         state.name = defaultIfNull(pending.getName(), state.name);
         state.kind = defaultIfNull(pending.getKind(), state.kind);
         state.args = defaultIfNull(pending.getArguments(), state.args);
         state.req = state.req || Boolean.TRUE.equals(pending.getReq());
-        if (!settled) {
+        if (!settledBefore) {
             state.executedBy = defaultIfNull(pending.getExecutedBy(), state.executedBy);
             state.expiresAt = laterExpiresAt(state.expiresAt, pending.getExpiresAt());
         }
@@ -252,7 +401,34 @@ public final class UiRunProjector {
         tool.args = defaultIfNull(pending.getArguments(), tool.args);
         tool.executed = pending.isExecuted() || tool.executed;
         syncToolStatus(tool, state.status);
+        syncPendingFromTool(state, tool, settledBefore);
         this.snapshotVersion++;
+    }
+
+    /**
+     * 结果帧先于条目到达时，条目建立后必须从权威 Tool 补齐结果事实（与 Tool 同源）。
+     *
+     * <p>结果帧已先终结 Tool、而本条目在本次记录前仍非终态时，Tool 的首个终态结果事实
+     * （{@code result}/{@code outcome}/{@code code}，含 {@code null} 清旧码）覆盖滞后 canonical；
+     * 早已终结的条目保持自己的首个终态，不再改写。
+     */
+    private static void syncPendingFromTool(PendingState pending, ToolState tool, boolean settledBefore) {
+        if (settledBefore) {
+            return;
+        }
+        boolean toolTerminal = isTerminal(tool.status);
+        if (toolTerminal) {
+            pending.result = tool.result;
+            pending.outcome = tool.outcome;
+            pending.code = tool.code;
+            pending.executed = pending.executed || tool.executed;
+            pending.status = tool.status;
+            return;
+        }
+        pending.result = defaultIfNull(pending.result, tool.result);
+        pending.outcome = defaultIfNull(pending.outcome, tool.outcome);
+        pending.code = defaultIfNull(pending.code, tool.code);
+        pending.executed = pending.executed || tool.executed;
     }
 
     /**

@@ -70,9 +70,10 @@ class AiControllerRunsCurrentTest {
 			.andExpect(jsonPath("$.data.pendingEntries").isEmpty())
 			.andExpect(jsonPath("$.data.unresolvedExternal").isEmpty())
 			.andExpect(jsonPath("$.data.awaitingExternal").value(false))
-			// archiveMaxSeq 是 Java long → 线上十进制字符串；数字断言会被 MockMvc 重映射而假绿
-			.andExpect(jsonPath("$.data.archiveMaxSeq").isString())
-			.andExpect(jsonPath("$.data.archiveMaxSeq").value("0"));
+			.andExpect(jsonPath("$.data.runEpoch").doesNotExist())
+			.andExpect(jsonPath("$.data.snapshotVersion").doesNotExist())
+			.andExpect(jsonPath("$.data.coveredSeq").doesNotExist())
+			.andExpect(jsonPath("$.data.archiveMaxSeq").doesNotExist());
 	}
 
 	@Test
@@ -93,6 +94,8 @@ class AiControllerRunsCurrentTest {
 		this.runStore.get("r-1").setContext(com.example.configmgr.ai.tool.AiContext.of(
 				"export", "EXPORT", "EXPORT", 42L, "ACTIVE", Map.of()).toMap());
 		when(this.frameStore.lastSeqIfKnown("r-1")).thenReturn(java.util.OptionalLong.of(42L));
+		when(this.runStore.readUiSnapshot("r-1")).thenReturn(snapshotJson(3L, 7L, 42L));
+		when(this.runStore.readUiSnapshotVersion("r-1")).thenReturn(7L);
 
 		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
 			.andExpect(status().isOk())
@@ -108,8 +111,9 @@ class AiControllerRunsCurrentTest {
 			.andExpect(jsonPath("$.data.pendingEntries[0].arguments").value("{}"))
 			.andExpect(jsonPath("$.data.unresolvedExternal[0]").value("c-1"))
 			.andExpect(jsonPath("$.data.awaitingExternal").value(true))
-			.andExpect(jsonPath("$.data.archiveMaxSeq").isString())
-			.andExpect(jsonPath("$.data.archiveMaxSeq").value("42"));
+			.andExpect(jsonPath("$.data.runEpoch").value("3"))
+			.andExpect(jsonPath("$.data.snapshotVersion").value("7"))
+			.andExpect(jsonPath("$.data.coveredSeq").value("42"));
 	}
 
 	@Test
@@ -294,40 +298,64 @@ class AiControllerRunsCurrentTest {
 	}
 
 	/**
-	 * M-3：{@code archiveMaxSeq} 的 <b>FrameStore 生产分支</b>（此前只测了 frameStore=null 的回落分支）。
-	 * 事件日志迁移后新写只进 Stream，末号必须问 FrameStore；回落值 42 必须被 77 覆盖。
+	 * 活动轮恢复锚点来自权威快照：{@code runEpoch/snapshotVersion/coveredSeq} 同批下发，
+	 * 归档末号 {@code archiveMaxSeq} 已删除。
 	 */
 	@Test
-	void archiveMaxSeqPrefersTheFrameStoreWhenInjected() throws Exception {
-		AiController controller = controller();
-		com.example.configmgr.ai.run.FrameStore frameStore = mock(com.example.configmgr.ai.run.FrameStore.class);
-		when(frameStore.lastSeqIfKnown("r-1")).thenReturn(java.util.OptionalLong.of(77L));
-		org.springframework.test.util.ReflectionTestUtils.setField(controller, "frameStore", frameStore);
-		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
-
+	void authoritativeSnapshotFieldsDriveCurrentRun() throws Exception {
 		seedIndex("1001", "r-1", RunSnapshot.SUSPENDED, List.of());
-		when(this.frameStore.lastSeqIfKnown("r-1")).thenReturn(java.util.OptionalLong.of(42L));
+		when(this.runStore.readUiSnapshot("r-1")).thenReturn(snapshotJson(3L, 7L, 42L));
+		when(this.runStore.readUiSnapshotVersion("r-1")).thenReturn(7L);
 
-		mvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
+		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.data.archiveMaxSeq").isString())
-			.andExpect(jsonPath("$.data.archiveMaxSeq").value("77"));
+			.andExpect(jsonPath("$.data.runEpoch").value("3"))
+			.andExpect(jsonPath("$.data.snapshotVersion").value("7"))
+			.andExpect(jsonPath("$.data.coveredSeq").value("42"))
+			.andExpect(jsonPath("$.data.archiveMaxSeq").doesNotExist());
 	}
 
-	/** I-1：末号读失败不得回 0（前端会当全量回放锚点）；端点必须 503 + degraded。 */
+	/** 快照损坏 ⇒ 503，不得回 0 让前端把全量回放当成恢复锚点。 */
 	@Test
-	void archiveMaxSeqUnknownReturns503InsteadOfZero() throws Exception {
-		AiController controller = controller();
-		com.example.configmgr.ai.run.FrameStore frameStore = mock(com.example.configmgr.ai.run.FrameStore.class);
-		when(frameStore.lastSeqIfKnown("r-1")).thenReturn(java.util.OptionalLong.empty());
-		org.springframework.test.util.ReflectionTestUtils.setField(controller, "frameStore", frameStore);
-		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
+	void corruptSnapshotReturns503InsteadOfZeroCoveredSeq() throws Exception {
 		seedIndex("1001", "r-1", RunSnapshot.SUSPENDED, List.of());
+		when(this.runStore.readUiSnapshot("r-1")).thenReturn("{broken");
+		when(this.runStore.readUiSnapshotVersion("r-1")).thenReturn(7L);
 
-		mvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
+		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
 			.andExpect(status().isServiceUnavailable())
-			.andExpect(jsonPath("$.code").value("AI_REDIS_UNAVAILABLE"))
-			.andExpect(jsonPath("$.degraded").value(true));
+			.andExpect(jsonPath("$.code").value("AI_SNAPSHOT_UNAVAILABLE"));
+	}
+
+	/** blank 快照但版本键存在 ⇒ 503，禁止把“未物化”伪装成 coveredSeq=0。 */
+	@Test
+	void blankSnapshotWithSnapshotVersionReturns503() throws Exception {
+		seedIndex("1001", "r-1", RunSnapshot.SUSPENDED, List.of());
+		when(this.runStore.readUiSnapshot("r-1")).thenReturn(" ");
+		when(this.runStore.readUiSnapshotVersion("r-1")).thenReturn(7L);
+
+		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
+			.andExpect(status().isServiceUnavailable())
+			.andExpect(jsonPath("$.code").value("AI_SNAPSHOT_UNAVAILABLE"));
+	}
+
+	/** blank 快照但 Stream 已有历史 ⇒ 503；不得返回 0/0 让前端全量回放。 */
+	@Test
+	void blankSnapshotWithExistingStreamReturns503() throws Exception {
+		seedIndex("1001", "r-1", RunSnapshot.SUSPENDED, List.of());
+		when(this.runStore.readUiSnapshot("r-1")).thenReturn(null);
+		when(this.frameStore.lastSeqIfKnown("r-1")).thenReturn(java.util.OptionalLong.of(5L));
+
+		mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001"))
+			.andExpect(status().isServiceUnavailable())
+			.andExpect(jsonPath("$.code").value("AI_SNAPSHOT_UNAVAILABLE"));
+	}
+
+	private static String snapshotJson(long runEpoch, long version, long coveredSeq) throws Exception {
+		com.example.configmgr.ai.run.UiRunSnapshot snapshot = new com.example.configmgr.ai.run.UiRunSnapshot(
+				"r-1", "1001", 1L, 101L, runEpoch, version, coveredSeq, RunSnapshot.SUSPENDED, List.of(),
+				List.of(), null, 9_000L);
+		return com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot);
 	}
 
 	private static PendingToolCall pending(String toolCallId, String status, String kind) {
