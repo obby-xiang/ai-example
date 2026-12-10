@@ -608,9 +608,85 @@ class DefinitionFormResumeParkTest {
 	@Test
 	void taskAEvidenceNeverParksAFormForTaskB() {
 		this.taskState.set(task(NEW_TASK_ID, Task.TaskType.EXPORT, "SELECT_DEFS", Task.TaskStatus.ACTIVE));
-		seedCreatedTask(OLD_TASK_ID);
 		seedSuspendedRun(List.of(), "继续",
 				AiContext.of("export", "EXPORT", "SELECT_DEFS", NEW_TASK_ID, "ACTIVE",
+						Map.of("pageId", "export", "selectionSynced", true)));
+		// 台账必须晚于 seedRun 写入（seedRun 会清空该 run 的现场）。
+		seedCreatedTask(OLD_TASK_ID);
+
+		this.service.resume(RUN_ID);
+
+		assertThat(this.store.pending(RUN_ID, CALL_FORM)).isNull();
+		verify(this.chatService).driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any(), eq(this.emitter));
+	}
+
+	// ── ③b SW-4：任务归属/页面证据门（严格 TDD 边界）────────────────────────
+
+	@Test
+	void pageFactsActivateAnExistingTaskWithoutCreatedTaskEvidence() {
+		// 既有任务手工切换：没有本 run 的 create_task，当前页事实（pageId+selectionSynced）即可证明归属。
+		this.taskState.set(task(NEW_TASK_ID, Task.TaskType.EXPORT, "SELECT_DEFS", Task.TaskStatus.ACTIVE));
+		seedSuspendedRun(List.of(), "打开既有任务继续",
+				AiContext.of("export", "EXPORT", "SELECT_DEFS", NEW_TASK_ID, "ACTIVE",
+						Map.of("pageId", "export", "selectionSynced", true)));
+
+		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+
+		assertThat(result.body()).containsEntry("reason", "DEFINITION_FORM_PARKED");
+		assertThat(this.store.pending(RUN_ID, CALL_FORM)).isNotNull();
+		verify(this.chatService, never()).driveResumed(anyString(), anyString(), any(AiContext.class), any(), any());
+	}
+
+	@Test
+	void wrongTaskNavigationEvidenceDoesNotParkAnotherTasksForm() {
+		this.taskState.set(task(NEW_TASK_ID, Task.TaskType.EXPORT, "SELECT_DEFS", Task.TaskStatus.ACTIVE));
+		seedCreatedTask(NEW_TASK_ID);
+		// 导航回执指向旧任务；没有当前页事实 ⇒ 不能证明"当前页属于新任务"。
+		seedSuspendedRun(List.of(navigateEntry(OLD_TASK_ID)), "继续",
+				AiContext.of("export", "EXPORT", "SELECT_DEFS", NEW_TASK_ID, "ACTIVE", Map.of()));
+
+		this.service.resume(RUN_ID);
+
+		assertThat(this.store.pending(RUN_ID, CALL_FORM)).isNull();
+		verify(this.chatService).driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any(), eq(this.emitter));
+	}
+
+	@Test
+	void failedNavigationEvidenceDoesNotParkTheForm() {
+		this.taskState.set(task(NEW_TASK_ID, Task.TaskType.EXPORT, "SELECT_DEFS", Task.TaskStatus.ACTIVE));
+		seedCreatedTask(NEW_TASK_ID);
+		PendingToolCall failedNavigate = entry(CALL_NAVIGATE, RunContextRefresher.TOOL_NAVIGATE,
+				"{\"page\":\"export\",\"taskId\":" + NEW_TASK_ID + "}", PendingToolCall.KIND_FRONTEND,
+				PendingToolCall.FRONTEND_RESULT, ToolOutcome.FAILED.wire());
+		seedSuspendedRun(List.of(failedNavigate), "继续",
+				AiContext.of("export", "EXPORT", "SELECT_DEFS", NEW_TASK_ID, "ACTIVE", Map.of()));
+
+		this.service.resume(RUN_ID);
+
+		assertThat(this.store.pending(RUN_ID, CALL_FORM)).isNull();
+		verify(this.chatService).driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any(), eq(this.emitter));
+	}
+
+	@Test
+	void selectionSyncedFalsePageFactsDoNotParkTheForm() {
+		this.taskState.set(task(NEW_TASK_ID, Task.TaskType.EXPORT, "SELECT_DEFS", Task.TaskStatus.ACTIVE));
+		seedCreatedTask(NEW_TASK_ID);
+		seedSuspendedRun(List.of(), "继续",
+				AiContext.of("export", "EXPORT", "SELECT_DEFS", NEW_TASK_ID, "ACTIVE",
+						Map.of("pageId", "export", "selectionSynced", false)));
+
+		this.service.resume(RUN_ID);
+
+		assertThat(this.store.pending(RUN_ID, CALL_FORM)).isNull();
+		verify(this.chatService).driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any(), eq(this.emitter));
+	}
+
+	@Test
+	void cancelledTaskStatusNeverParksTheForm() {
+		this.taskState.set(task(NEW_TASK_ID, Task.TaskType.EXPORT, "SELECT_DEFS", Task.TaskStatus.CANCELLED));
+		seedCreatedTask(NEW_TASK_ID);
+		seedSuspendedRun(List.of(), "继续",
+				AiContext.of("export", "EXPORT", "SELECT_DEFS", NEW_TASK_ID, "CANCELLED",
 						Map.of("pageId", "export", "selectionSynced", true)));
 
 		this.service.resume(RUN_ID);
@@ -811,6 +887,7 @@ class DefinitionFormResumeParkTest {
 	private void seedCreatedTask(long taskId) {
 		PendingToolCall createTask = entry(CALL_CREATE, RunContextRefresher.TOOL_CREATE_TASK,
 				"{\"type\":\"EXPORT\"}", PendingToolCall.KIND_CONFIRM, PendingToolCall.EXECUTED, ToolOutcome.OK.wire());
+		createTask.setCreatedTaskId(taskId);
 		createTask.setResultText("已创建导出任务 #" + taskId + "（当前步骤：SELECT_DEFS）");
 		this.store.appendLedger(RUN_ID, createTask, createTask.getResultText());
 	}

@@ -366,6 +366,7 @@ class DefinitionSelectionFormTest {
 				GenerativeFormRules.TOOL_NAME, "{}", PendingToolCall.KIND_FRONTEND, null);
 		already.setHostIssued(true);
 		when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(already));
+		when(this.store.pendings(RUN_ID)).thenReturn(List.of(already));
 
 		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history());
@@ -662,6 +663,7 @@ class DefinitionSelectionFormTest {
 				GenerativeFormRules.TOOL_NAME, "{}", PendingToolCall.KIND_FRONTEND, null);
 		already.setHostIssued(true);
 		when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(already));
+		when(this.store.pendings(RUN_ID)).thenReturn(List.of(already));
 
 		assertThat(this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
 				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history())).isFalse();
@@ -777,7 +779,12 @@ class DefinitionSelectionFormTest {
 	}
 
 	private static AiContext selectionStepContext(Map<String, Object> extra) {
-		return AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", extra);
+		// 任务归属门：单测默认补"当前页已同步"的页面事实（导航/页面事实二选一即可）。
+		Map<String, Object> facts = new LinkedHashMap<>();
+		facts.put("pageId", "export");
+		facts.put("selectionSynced", true);
+		facts.putAll(extra);
+		return AiContext.of("export", "EXPORT", "SELECT_DEFS", TASK_ID, "ACTIVE", facts);
 	}
 
 	/** 已落条目的已知配置（选择成功之后交棒上下文里应有的槽位）。 */

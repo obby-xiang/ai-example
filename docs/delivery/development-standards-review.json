@@ -38330,6 +38330,28 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"不修改SSE、UTF-8或Unicode解析。"},
         "verification-review": {"status":"checked","reason":"focused RED/GREEN11/11、AR12单测1/1、历史相邻与typecheck/build通过，独立双审批准；真实视觉和全量NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:e87a00cc8d8c5b45126a45c58808ce2bbcd9fa7ff86a34a934a5610782365327",
+      "status": "reviewed",
+      "reason": "收紧选择配置项表单恢复挂起的任务归属门：仅ACTIVE任务可挂起，并要求同任务成功导航或export页面已同步选择的事实；createdTaskInRun存在时必须属于当前任务，既有任务无created证据仍可凭页面事实续跑。非法状态、错任务、失败导航、未同步页面和仅create_task均不挂起，合法双卡与幂等路径不变。IDEA Reformat无差异，JDK21 test-compile通过，目标及相邻测试已有直接证据，独立DeepSeek与K3终审批准；合并Web取消契约后须复验整类。",
+      "reviewedAt": "2026-12-11T03:28:23+08:00",
+      "reviewer": "DeepSeek施工；独立DeepSeek agent-384终审PASS；K3.1 Pro agent-1648终审APPROVED",
+      "specChanges": [
+        {"change":"选择配置项表单仅对ACTIVE且具备当前任务页面归属证据的运行挂起。","reason":"旧实现可能在终态、错任务、失败导航或未同步页面非法挂起表单。","impact":"同任务成功导航或export且selectionSynced=true才允许；createdTaskInRun存在时任务必须一致，合法既有任务续跑不受影响。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java","status":"checked","reason":"仅argumentsIfDue及两个归属判断helper变化，槽位、目录、幂等和交棒结算保持不变；IDEA Reformat无差异。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用StringUtils、现有AiContext与工具结算事实，无新增依赖或平行状态。"},
+        "java-api-style": {"status":"checked","reason":"JDK21 test-compile通过，生产文件IDEA Reformat无差异，空值与布尔解析沿用现有工具。"},
+        "logging-exception-safety": {"status":"checked","reason":"读取与挂起异常仍沿既有可观测路径交回模型，不伪造表单成功或吞掉运行失败。"},
+        "toc-interaction": {"status":"checked","reason":"避免错误任务或失效页面弹出选择卡，合法双卡继续原交互，无新增提示。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"只读取权威任务状态、createdTaskId和已结算页面事实，不新增本地事实源、写协议或Redis操作。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"仅表单挂起资格判断，不涉及SSE分块、UTF-8或Unicode解析。"},
+        "verification-review": {"status":"checked","reason":"目标负例与正负向覆盖经独立DeepSeek PASS和K3 APPROVED；37/37、2/2、11/11及JDK21编译有证据，合并后整类复验与全量仍待执行。"}
+      }
     }
   ]
 }
