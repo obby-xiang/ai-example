@@ -38235,6 +38235,29 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"仅映射已解析快照段，不修改SSE分块、UTF-8或Unicode解析。"},
         "verification-review": {"status":"checked","reason":"8组RED/GREEN含大序号、时间、boundary、非法endedAt、非末段和live对称边界，63/63及typecheck0，独立DeepSeek和K3批准；全量/真实浏览器统一后续执行。"}
       }
+    },
+    {
+      "fingerprint": "sha256:fc9b4984359c4704e98b2a04c16986135c45b33820aaf75a7b6b53be4e592f2b",
+      "status": "reviewed",
+      "reason": "修复B2真实E2E中reissue成功但令牌帧只在归档、页面无订阅而不claim：reissue成功后按已应用runSeq有界resumeSnapshotStream一次，awaitingInput=true；per-run一次性pending处理回包早于关闭，唯一在连接finally清理后microtask补挂。不调用restartRunStreamDrive或完整restore，活连接交付claim后不补挂，终态/stop/reset清理，单次失败不重试。专门假传输测试token帧仅来自回放，当前10例对BASE为5条判别性RED/5条守卫GREEN，修后10/10、主相关118/118、typecheck0，独立DeepSeek PASS，K3终审APPROVED；真实形态B合入后必测。",
+      "reviewedAt": "2026-12-10T23:34:55+08:00",
+      "reviewer": "DeepSeek施工agent-383；独立DeepSeek agent-384终审PASS；K3.1 Pro agent-1648终审APPROVED",
+      "specChanges": [
+        {"change":"reissue成功后按已应用runSeq短重挂一次接收令牌回放。","reason":"挂起SSE已关闭，仅记令牌不重挂会让归档帧永远不到页面。","impact":"awaitingInput=true，不取0、不完整restore、不改parts/coveredSeq，不调用会清token/epoch的restart。"},
+        {"change":"per-run pending只在连接finally清理后microtask补挂一次。","reason":"回包可能早于onClose/finally，直接重挂会竞争或双重连接。","impact":"活连接交付claim、终态、stop、reset均清登记；无锚/失败不自动重试并保留缺口，唯一WON与alreadyApplied去重不变。"}
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"一次性短重挂、pending代次守卫和清理经真实假传输双审，无后端/api/sse/types改动。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用resumeSnapshotStream、runSeq、queueMicrotask和现有claim去重，无新依赖、恢复协议或后端改动。"},
+        "java-api-style": {"status":"not-affected","reason":"仅TypeScript，未用IDEA格式化前端，保持既有风格。"},
+        "logging-exception-safety": {"status":"checked","reason":"无锚和单次重挂失败记录snapshot缺口且不自动重试，终态迟到回包不补挂，不伪装成功。"},
+        "toc-interaction": {"status":"checked","reason":"恢复后令牌帧可靠到达并静默执行一次，避免120秒超时，无新增提示或重复动作。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"按runSeq有界回放、awaitingInput关闭、alreadyApplied与唯一WON去重，新epoch/token不清空，跨run/终态/reset守卫完整。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"仅调整已建立SSE连接的恢复与回放，不修改分块、UTF-8或Unicode解析。"},
+        "verification-review": {"status":"checked","reason":"当前spec对BASE为5条判别性RED/5条守卫GREEN，修后10/10、主相关118/118及typecheck0，独立DeepSeek和K3批准；真实形态A/B、自然多页签和Cluster后续验证。"}
+      }
     }
   ]
 }
