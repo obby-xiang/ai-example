@@ -133,17 +133,19 @@ class ExportJobRunnerStorageLifecycleTest {
         Job job = createJob(taskId);
 
         TransactionTemplate template = new TransactionTemplate(this.transactionManager);
-        template.executeWithoutResult(status -> {
-            this.exportJobRunner.run(job);
-            try {
-                assertThat(storedFiles()).as("回滚前新导出件必须已落盘（否则本例是空断言）")
-                        .hasSize(before.size() + 1);
-            }
-            catch (IOException ex) {
-                throw new UncheckedIOException(ex);
-            }
-            status.setRollbackOnly();
-        });
+        try (var ignored = RequestContextUtils.useContext(1L, 101L)) {
+            template.executeWithoutResult(status -> {
+                this.exportJobRunner.run(job);
+                try {
+                    assertThat(storedFiles()).as("回滚前新导出件必须已落盘（否则本例是空断言）")
+                            .hasSize(before.size() + 1);
+                }
+                catch (IOException ex) {
+                    throw new UncheckedIOException(ex);
+                }
+                status.setRollbackOnly();
+            });
+        }
 
         assertThat(storedFiles()).as("回滚后本次新写入的导出件被回收").isEqualTo(before);
         assertThat(committed).exists();
@@ -162,10 +164,12 @@ class ExportJobRunnerStorageLifecycleTest {
         Job job = createJob(taskId);
 
         TransactionTemplate template = new TransactionTemplate(this.transactionManager);
-        template.executeWithoutResult(status -> {
-            this.exportJobRunner.run(job);
-            status.setRollbackOnly();
-        });
+        try (var ignored = RequestContextUtils.useContext(1L, 101L)) {
+            template.executeWithoutResult(status -> {
+                this.exportJobRunner.run(job);
+                status.setRollbackOnly();
+            });
+        }
 
         Job converged = this.jobRepository.findById(job.getId()).orElseThrow();
         assertThat(converged.getStatus()).as("回滚后不得停在 RUNNING（看门狗最长要等 30min）")
@@ -179,12 +183,14 @@ class ExportJobRunnerStorageLifecycleTest {
         Job job = createJob(taskId);
 
         TransactionTemplate template = new TransactionTemplate(this.transactionManager);
-        template.executeWithoutResult(status -> {
-            this.exportJobRunner.run(job);
-            // 取消先胜出：终态经 REQUIRES_NEW 独立提交，之后的数据面才回滚
-            assertThat(this.progressService.finish(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 0)).isTrue();
-            status.setRollbackOnly();
-        });
+        try (var ignored = RequestContextUtils.useContext(1L, 101L)) {
+            template.executeWithoutResult(status -> {
+                this.exportJobRunner.run(job);
+                // 取消先胜出：终态经 REQUIRES_NEW 独立提交，之后的数据面才回滚
+                assertThat(this.progressService.finish(job.getId(), Job.JobStatus.CANCELLED, 0, 0, 0, 0)).isTrue();
+                status.setRollbackOnly();
+            });
+        }
 
         assertThat(this.jobRepository.findById(job.getId()).orElseThrow().getStatus())
                 .as("收敛不得把已落定的 CANCELLED 改写成 FAILED")
@@ -200,6 +206,11 @@ class ExportJobRunnerStorageLifecycleTest {
     void rollbackOnlyFailureBeforeFinishItemCompensatesTheItemInsteadOfLeavingItRunning() {
         long taskId = task("FLC-回滚条目补偿");
         Job job = createJob(taskId);
+        org.mockito.Mockito.when(this.inputStore.read(
+                        org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.anyLong()))
+                .thenReturn(new ExportJobInput(taskId,
+                        List.of(new ExportJobInput.Item(DEF_CODE, java.util.Map.of())), 0, "test-fingerprint"));
 
         // 等价于"内层参与事务（仓储/服务）抛错并被标记 rollback-only"：这里在读取数据行这一步
         // 确定性复现（该调用位于 startItem 之后、finishItem 之前）。
@@ -208,10 +219,12 @@ class ExportJobRunnerStorageLifecycleTest {
             throw new IllegalStateException("模拟 finishItem 之前的失败");
         }).when(this.dataRowRepository).findByDefCodeOrderByRowKey(anyString());
 
-        TransactionTemplate template = new TransactionTemplate(this.transactionManager);
-        assertThatThrownBy(() -> template.executeWithoutResult(status -> this.exportJobRunner.run(job)))
-            .as("事务被标记 rollback-only 时，提交期静默回滚并抛 UnexpectedRollbackException")
-            .isInstanceOf(UnexpectedRollbackException.class);
+        try (var ignored = RequestContextUtils.useContext(1L, 101L)) {
+            TransactionTemplate template = new TransactionTemplate(this.transactionManager);
+            assertThatThrownBy(() -> template.executeWithoutResult(status -> this.exportJobRunner.run(job)))
+                .as("事务被标记 rollback-only 时，提交期静默回滚并抛 UnexpectedRollbackException")
+                .isInstanceOf(UnexpectedRollbackException.class);
+        }
 
         List<JobItem> items = this.jobItemRepository.findByJobId(job.getId());
         assertThat(items).as("条目已由 startItem 落库").isNotEmpty();

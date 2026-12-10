@@ -150,12 +150,19 @@ class ExportJobInputStoreTest {
         expectedField.put("operator", "IN");
         expectedField.put("values", Arrays.asList("CNY", "USD", null));
         expectedField.put("aliases", Arrays.asList("RMB", null));
-        expectedField.put("optional", null);
+        // AiJsonUtils 全局 JsonInclude.NON_NULL：读回 JSON 省略 null 值键；消费侧 get(key) 仍为 null。
+        Map<String, Object> expectedFrozenField = new LinkedHashMap<>(expectedField);
+        expectedFrozenField.put("optional", null);
         Map<String, Object> expectedConditions = Map.of("fields", List.of(expectedField));
+        Map<String, Object> expectedFrozenConditions = Map.of("fields", List.of(expectedFrozenField));
         ExportJobInput persisted = otherInstance.read(1L, 101L, 501L);
         assertThat(persisted.fingerprint()).isEqualTo(originalFingerprint);
         assertThat(persisted.items().getFirst().conditions()).isEqualTo(expectedConditions);
-        assertThat(frozen.items().getFirst().conditions()).isEqualTo(expectedConditions);
+        assertThat(frozen.items().getFirst().conditions()).isEqualTo(expectedFrozenConditions);
+        Map<?, ?> persistedField = (Map<?, ?>) ((List<?>) persisted.items().getFirst()
+                .conditions().get("fields")).getFirst();
+        assertThat(persistedField.containsKey("optional")).as("NON_NULL 省略 null 值键").isFalse();
+        assertThat(persistedField.get("optional")).isNull();
 
         List<Object> frozenFields = (List<Object>) frozen.items().getFirst().conditions().get("fields");
         Map<String, Object> frozenField = (Map<String, Object>) frozenFields.getFirst();

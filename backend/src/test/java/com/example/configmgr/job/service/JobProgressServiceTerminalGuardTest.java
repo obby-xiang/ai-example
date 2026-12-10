@@ -2,6 +2,8 @@ package com.example.configmgr.job.service;
 
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.repo.JobRepository;
+import com.example.configmgr.task.entity.Task;
+import com.example.configmgr.task.service.TaskService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -40,6 +42,8 @@ class JobProgressServiceTerminalGuardTest {
     @Autowired
     private JobHeartbeatRegistry heartbeatRegistry;
     @Autowired
+    private TaskService taskService;
+    @Autowired
     private PlatformTransactionManager transactionManager;
 
     /**
@@ -50,7 +54,7 @@ class JobProgressServiceTerminalGuardTest {
      */
     @Test
     void finishCommitsIndependentlyWhenCallerTransactionRollsBack() {
-        Job job = runningJob(99L);
+        Job job = runningJob();
         TransactionTemplate outer = new TransactionTemplate(transactionManager);
         outer.executeWithoutResult(status -> {
             assertThat(progressService.finish(job.getId(), Job.JobStatus.COMPLETED, 0, 0, 10, 10)).isTrue();
@@ -66,7 +70,7 @@ class JobProgressServiceTerminalGuardTest {
 
     @Test
     void completedThenFailedKeepsCompletedIgnoringSecondWriteEntirely() {
-        Job job = runningJob(1L);
+        Job job = runningJob();
 
         assertThat(progressService.finish(job.getId(), Job.JobStatus.COMPLETED, 0, 0, 10, 10)).isTrue();
 
@@ -81,7 +85,7 @@ class JobProgressServiceTerminalGuardTest {
 
     @Test
     void failedThenCompletedKeepsFailedIgnoringSecondWriteEntirely() {
-        Job job = runningJob(2L);
+        Job job = runningJob();
 
         assertThat(progressService.finish(job.getId(), Job.JobStatus.FAILED, 1, 0, 3, 10)).isTrue();
         assertThat(progressService.finish(job.getId(), Job.JobStatus.COMPLETED, 0, 0, 10, 10)).isFalse();
@@ -96,7 +100,7 @@ class JobProgressServiceTerminalGuardTest {
 
     @Test
     void concurrentFinishFromTwoThreadsNeverFlipsTerminalState() throws Exception {
-        Job job = runningJob(3L);
+        Job job = runningJob();
 
         int writers = 6;
         CyclicBarrier start = new CyclicBarrier(writers);
@@ -137,7 +141,7 @@ class JobProgressServiceTerminalGuardTest {
 
     @Test
     void guardedSecondFinishAlsoClearsTheHeartbeatEntryReinsertedByEntryBeat() {
-        Job job = runningJob(4L);
+        Job job = runningJob();
 
         assertThat(progressService.finish(job.getId(), Job.JobStatus.COMPLETED, 0, 0, 10, 10)).isTrue();
         assertThat(heartbeatRegistry.lastBeatAtMs(job.getId())).as("终态写入成功后条目已清（F3）").isNull();
@@ -151,9 +155,10 @@ class JobProgressServiceTerminalGuardTest {
                 .as("被守卫拦下的路径同样清理登记簿 —— 入口 beat 不得留下无人清理的条目（F1b）").isNull();
     }
 
-    private Job runningJob(Long taskId) {
+    private Job runningJob() {
+        Task task = taskService.create(Task.TaskType.EXPORT, "terminal-guard-task");
         Job job = new Job();
-        job.setTaskId(taskId);
+        job.setTaskId(task.getId());
         job.setJobType(Job.JobType.EXPORT);
         job.setStatus(Job.JobStatus.RUNNING);
         return jobRepository.saveAndFlush(job);

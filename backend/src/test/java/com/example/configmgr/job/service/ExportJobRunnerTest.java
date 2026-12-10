@@ -5,6 +5,7 @@ import com.example.configmgr.data.entity.ConfigDataRow;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
+import com.example.configmgr.definition.repo.ConfigDefinitionRepository;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.export.filter.ExportJobInput;
 import com.example.configmgr.export.filter.ExportJobInputStore;
@@ -60,6 +61,8 @@ class ExportJobRunnerTest {
     @Autowired
     private ConfigDataRowRepository dataRowRepository;
     @Autowired
+    private ConfigDefinitionRepository definitionRepository;
+    @Autowired
     private FileStorageService fileStorage;
     @Autowired
     private ExportJobRunner exportJobRunner;
@@ -70,6 +73,7 @@ class ExportJobRunnerTest {
 
     @Test
     void readsOnlyFrozenJobInput() {
+        seedCurrencyDefinition();
         Task task = this.taskService.create(Task.TaskType.EXPORT, "冻结输入唯一来源");
         this.taskService.selectDefs(task.getId(), List.of("CURRENCY"));
         Job job = job(task.getId());
@@ -93,6 +97,7 @@ class ExportJobRunnerTest {
 
     @Test
     void frozenItemsSurviveTaskSelectionChangesAfterLaunch() {
+        seedCurrencyDefinition();
         Task task = this.taskService.create(Task.TaskType.EXPORT, "启动后改选仍执行冻结集");
         this.taskService.selectDefs(task.getId(), List.of("CURRENCY"));
         Job job = job(task.getId());
@@ -116,6 +121,7 @@ class ExportJobRunnerTest {
 
     @Test
     void failsWhenFrozenJobInputCannotBeRead() {
+        seedCurrencyDefinition();
         Task task = this.taskService.create(Task.TaskType.EXPORT, "冻结输入读取失败");
         this.taskService.selectDefs(task.getId(), List.of("CURRENCY"));
         Job job = job(task.getId());
@@ -135,6 +141,7 @@ class ExportJobRunnerTest {
 
     @Test
     void emptyFormExportsEverythingAndCleansUpFrozenInput() {
+        seedCurrencyDefinition();
         Task task = this.taskService.create(Task.TaskType.EXPORT, "空表单全量与快照回收");
         this.taskService.selectDefs(task.getId(), List.of("CURRENCY"));
         Job job = job(task.getId());
@@ -201,6 +208,36 @@ class ExportJobRunnerTest {
             assertThat(workbook.getSheetAt(0).getLastRowNum()).isZero();
             assertThat(workbook.getSheetAt(0).getRow(0)).isNotNull();
             assertThat(workbook.getSheetAt(0).getRow(1)).isNull();
+        }
+    }
+
+    /**
+     * 测试自有 CURRENCY 定义与 5 行业务数据（不依赖已删除的 glm 种子）：
+     * 过滤器 code=CNY 命中 1 行；空表单全量命中 5 行。
+     */
+    private void seedCurrencyDefinition() {
+        if (!this.definitionRepository.existsByCode("CURRENCY")) {
+            ConfigField codeField = new ConfigField();
+            codeField.setCode("code");
+            codeField.setLabel("代码");
+            codeField.setFieldType(ConfigField.FieldType.STRING);
+            codeField.setKey(true);
+            ConfigDefinition definition = new ConfigDefinition();
+            definition.setCode("CURRENCY");
+            definition.setName("币种");
+            definition.setLevel(ConfigDefinition.ConfigLevel.GLOBAL);
+            definition.setFields(List.of(codeField));
+            this.definitionService.save(definition);
+        }
+        if (this.dataRowRepository.countByDefCode("CURRENCY") == 0) {
+            for (String code : List.of("CNY", "USD", "EUR", "JPY", "GBP")) {
+                ConfigDataRow row = new ConfigDataRow();
+                row.setDefCode("CURRENCY");
+                row.setScopeType("GLOBAL");
+                row.setRowKey(code);
+                row.setDataJson("{\"code\":\"" + code + "\"}");
+                this.dataRowRepository.save(row);
+            }
         }
     }
 

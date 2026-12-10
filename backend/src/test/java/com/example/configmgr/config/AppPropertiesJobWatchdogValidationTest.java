@@ -90,7 +90,7 @@ class AppPropertiesJobWatchdogValidationTest {
         properties.getJob().setMaxExecutionTime(Duration.ofMinutes(30)); // 15m × 3 = 45m ≥ 30m
         assertThatThrownBy(properties::verifyJobWatchdogKeys)
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("必须 < max-execution-time");
+                .hasMessageContaining("must be < max-execution-time");
 
         // 边界收紧一侧：判死窗恰好等于上限同样不接受（守卫是严格小于）
         AppProperties boundary = new AppProperties();
@@ -118,7 +118,7 @@ class AppPropertiesJobWatchdogValidationTest {
 
         assertThatThrownBy(properties::verifyJobWatchdogKeys)
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("溢出")
+                .hasMessageContaining("overflows Duration")
                 .hasMessageContaining("heartbeat-interval")
                 .satisfies(ex -> assertThat(ex.getCause()).isInstanceOf(ArithmeticException.class));
     }

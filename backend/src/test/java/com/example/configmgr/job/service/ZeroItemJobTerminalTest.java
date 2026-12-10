@@ -1,5 +1,8 @@
 package com.example.configmgr.job.service;
 
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.export.filter.ExportJobInput;
+import com.example.configmgr.export.filter.ExportJobInputStore;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.entity.ValidationIssue;
 import com.example.configmgr.job.repo.JobRepository;
@@ -13,8 +16,13 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.when;
 
 /**
  * BZ-01（S1）：<b>零条目作业不得报 COMPLETED</b>。
@@ -74,6 +82,9 @@ class ZeroItemJobTerminalTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @MockitoBean
+    private ExportJobInputStore inputStore;
+
     private Long taskId;
 
     @BeforeEach
@@ -93,8 +104,13 @@ class ZeroItemJobTerminalTest {
     @Test
     void exportJobWithoutTaskItemsMustNotComplete() {
         Job job = pendingJob(Job.JobType.EXPORT);
+        // 零条目是"任务已选出 0 项"，不是"冻结输入缺失"：给执行器一份合法的空条目输入。
+        when(this.inputStore.read(anyLong(), anyLong(), anyLong()))
+                .thenReturn(new ExportJobInput(this.taskId, List.of(), 0, "sha256:zero-items"));
 
-        this.exportJobRunner.run(job);
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            this.exportJobRunner.run(job);
+        }
 
         assertZeroItemFailure(job.getId());
     }
