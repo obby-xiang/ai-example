@@ -150,8 +150,11 @@ describe('R2 登记执行器：同样收到 lifetime', () => {
     await enterGate
     await vi.advanceTimersByTimeAsync(20)
     const execution = await pending
-    // 下载类超时按既有口径落 `unknown`（副作用可能已发生）；本用例只关心"续体零写"
-    expect(execution.outcome).toBe('unknown')
+    // download_export_files 即发即回：外层预算到点 = 导出前置准备超时、尚未触发下载 ⇒ outcome=timeout；
+    // 通用 workspace download 的 unknown 口径不套用到本工具。本用例仍只关心"续体零写"。
+    expect(execution.outcome).toBe('timeout')
+    expect(execution.code).toBe('UI_BUDGET_EXHAUSTED')
+    expect(execution.result).toContain('导出准备超时')
 
     release()
     await vi.advanceTimersByTimeAsync(0)
