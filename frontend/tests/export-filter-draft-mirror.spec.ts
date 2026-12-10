@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import type { ChatMessage, ToolPart } from '@/types/ai'
-import { useAiStore } from '@/stores/ai'
+import { resetSessionMirrorForTests, useAiStore } from '@/stores/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { mirrorStorageKey } from '@/utils/ai-identity'
 
@@ -95,6 +95,8 @@ function writeMirror(): void {
 }
 
 beforeEach(() => {
+  // 模块级镜像订阅随首个 store 独占；每个用例先复位，确保自己的 store 能 startMirror。
+  resetSessionMirrorForTests()
   sessionStorage.clear()
   setActivePinia(createPinia())
   installIdentityFixture()

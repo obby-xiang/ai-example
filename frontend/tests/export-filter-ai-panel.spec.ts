@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import AiPanel from '@/components/AiPanel/AiPanel.vue'
 import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
 import { ElSelect } from 'element-plus'
-import { useAiStore } from '@/stores/ai'
+import { resetSessionMirrorForTests, useAiStore } from '@/stores/ai'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { ChatMessage, ToolPart } from '@/types/ai'
 import { mirrorStorageKey } from '@/utils/ai-identity'
@@ -38,6 +38,8 @@ class ResizeObserverStub {
 }
 
 beforeEach(() => {
+  // 模块级镜像订阅随首个 store 独占；每个用例先复位，确保自己的 store 能 startMirror。
+  resetSessionMirrorForTests()
   sessionStorage.clear()
   setActivePinia(createPinia())
   vi.stubGlobal('ResizeObserver', ResizeObserverStub)
