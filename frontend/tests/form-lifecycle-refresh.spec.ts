@@ -41,6 +41,8 @@ const tasksApiMock = vi.hoisted(() => ({
 vi.mock('@/api/tasks', () => ({tasksApi: tasksApiMock}))
 
 const SESSION = 'sess-form-lifecycle'
+/** 自动前端工具用例专用的 run 标识：不与恢复类用例共用，避免它们的快照锚点（模块级、按 runId 记）串到本组。 */
+const AUTO_TOOL_RUN_ID = 'run-auto-tool'
 const INITIAL = [{defCode: 'CURRENCY', conditions: {code: 'USD'}}]
 const FINAL = [{defCode: 'CURRENCY', conditions: {code: 'EUR'}}]
 const FORM_ARGS = JSON.stringify({
@@ -301,6 +303,22 @@ afterEach(() => {
   sessionStorage.clear()
 })
 
+/**
+ * 模块级恢复现场复位（逐 describe 使用）。
+ *
+ * <p>`completedSnapshotRestores`、在途连接登记（`activeStreamRunId`/`currentAbort`）与驱动所有权
+ * 都是**模块级**变量，不随 `setActivePinia(createPinia())` 复位：前一个 it 留下的活连接会让
+ * `restoreRunFromSnapshot` 在 `currentAbort !== abortAtEntry` 处丢弃本次快照（卡不建、历史不落）。
+ * 用既有入口收尾旧传输并 forget 该 run 的恢复幂等键/驱动，使恢复类用例各自从初态起跑。
+ */
+function resetModuleRecoveryState(): void {
+  const store = useAiStore()
+  // 新 pinia 会把 store 里的 `activeStreamRunId` 置空，但模块级 `currentAbort` 仍是上一个 it 的传输；
+  // 显式按“当前登记 run（可能为空）”收尾，才能同时覆盖这两种残留。
+  store.invalidateRunConnection(store.activeStreamRunId ?? '')
+  store.forgetRunStreamDrive()
+}
+
 describe('筛选卡提交值落段', () => {
   it('确认带筛选输入：提交值写入工具段（只读回放来源），决策同时落段', async () => {
     const store = useAiStore()
@@ -388,6 +406,7 @@ describe('确认 POST 回包丢失', () => {
 })
 
 describe('刷新恢复已决确认卡', () => {
+  beforeEach(resetModuleRecoveryState)
   it('快照已批准 + 历史仍是待决：卡落只读已批准，未决的第二张才重建为可操作', async () => {
     const store = useAiStore()
     store.sessionId = SESSION
@@ -568,6 +587,7 @@ describe('刷新恢复已决确认卡', () => {
 })
 
 describe('生成式表单提交回包丢失', () => {
+  beforeEach(resetModuleRecoveryState)
   it('网络失败保持只读已提交，不回到可编辑，也不重复发送', async () => {
     const store = useAiStore()
     armGenerativeForm(store)
@@ -780,6 +800,7 @@ describe('GF 选择卡提交后的只读同步', () => {
 })
 
 describe('刷新收敛未受理的本地尝试', () => {
+  beforeEach(resetModuleRecoveryState)
   it('GF 提交回包丢失：权威仍 PENDING ⇒ 恢复可填表单与草稿，镜像回到可重建态', async () => {
     const store = useAiStore()
     store.sessionId = SESSION
@@ -1187,6 +1208,7 @@ describe('GF 取消回包未知', () => {
 })
 
 describe('刷新校正：权威已取消且同轮其他卡仍待填', () => {
+  beforeEach(resetModuleRecoveryState)
   it('活动卡取消未知后刷新：权威已取消 ⇒ 原卡落只读取消，排队那张接成唯一可操作卡', async () => {
     const store = useAiStore()
     store.sessionId = SESSION
@@ -1290,6 +1312,7 @@ describe('刷新校正：权威已取消且同轮其他卡仍待填', () => {
 })
 
 describe('同 store 权威仍 PENDING 的再对账', () => {
+  beforeEach(resetModuleRecoveryState)
   it('未知提交后同 store 再次载入仍 PENDING：活动表单复位可填，可再次提交', async () => {
     const store = useAiStore()
     store.sessionId = SESSION
@@ -1463,7 +1486,7 @@ function enterExportWorkspace(): void {
 function armAutoFrontendTool(store: ReturnType<typeof useAiStore>, toolCallId: string): void {
   enterExportWorkspace()
   store.sessionId = SESSION
-  store.handleFrame({type: 'start', runId: 'run-1', sessionId: SESSION, seq: '1'})
+  store.handleFrame({type: 'start', runId: AUTO_TOOL_RUN_ID, sessionId: SESSION, seq: '1'})
   store.appendAssistantMessage()
   store.handleFrame({
     type: 'frontend_tool_request',
@@ -1471,7 +1494,7 @@ function armAutoFrontendTool(store: ReturnType<typeof useAiStore>, toolCallId: s
     name: 'download_export_files',
     args: '{"taskId":7,"defCodes":["A"]}',
     timeoutSeconds: 120,
-    runId: 'run-1',
+    runId: AUTO_TOOL_RUN_ID,
     seq: '2'
   })
 }
@@ -1483,7 +1506,7 @@ function duplicateAutoFrontendFrame(toolCallId: string): Parameters<ReturnType<t
     name: 'download_export_files',
     args: '{"taskId":7,"defCodes":["A"]}',
     timeoutSeconds: 120,
-    runId: 'run-1',
+    runId: AUTO_TOOL_RUN_ID,
     seq: '3'
   }
 }
