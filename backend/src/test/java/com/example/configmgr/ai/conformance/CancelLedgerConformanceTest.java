@@ -425,6 +425,9 @@ class CancelLedgerConformanceTest {
 		ConfirmGate gate = parkedGate(observations);
 		this.service.setParkSettlement(gate);
 		SpToolCallingManager manager = manager(gate, observations);
+		// 决策守卫的写入判据同样是"调用方改副本、库内原值复核"（真实 Redis 往返语义）；
+		// 浅引用替身下 guard 复核读到已被调用方改成 APPROVED 的同一对象，会误判为非 PENDING。
+		this.store.setDeepCopyPending(true);
 
 		// 1) 首轮 park 一张确认卡：tool_start 已前移公布，条目 PENDING，请求帧已发出
 		assertThatThrownBy(() -> manager.executeToolCalls(prompt(PRE_RUN), response(PRE_CALL, "start_import")))
@@ -469,6 +472,9 @@ class CancelLedgerConformanceTest {
 		ConfirmGate gate = parkedGate(observations);
 		this.service.setParkSettlement(gate);
 		SpToolCallingManager manager = manager(gate, observations);
+		// 认领前复核的写入判据要求"调用方改副本、cancelPending 复核库内原值"（真实 Redis 往返语义）；
+		// 浅引用替身下重读已见 CANCELLED，会把一次合法取消判成写失败而让行到认领。
+		this.store.setDeepCopyPending(true);
 		PendingToolCall approved = approvedPending(PRE_CALL, "start_import");
 		this.store.putPending(PRE_RUN, approved);
 		when(this.cancellations.cancelState(PRE_RUN)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
@@ -772,7 +778,7 @@ class CancelLedgerConformanceTest {
 	private void stubConfirmTool() {
 		when(this.toolRegistry.channelOf("start_import")).thenReturn(ToolMeta.Channel.BACKEND);
 		when(this.toolRegistry.riskOf("start_import")).thenReturn(ToolMeta.RiskLevel.DANGER);
-		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
+		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 	}
 
 	/** park 结算面已接线的闸门（仲裁位为进程内替身）。 */
