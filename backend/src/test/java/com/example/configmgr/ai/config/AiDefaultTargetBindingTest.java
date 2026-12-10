@@ -96,17 +96,18 @@ class AiDefaultTargetBindingTest {
 		assertThat(b.lastBody()).contains("\"model\":\"shared-model\"");
 	}
 
-	// ── 2. 旧 default.modelId（无 providerId）只认它的所有者 ─────────────────
+	// ── 2. 显式绑定（providerId + modelId）只路由到该 provider ───────────────
 
 	@Test
-	void legacyDefaultModelIdRoutesToTheProviderThatOwnsIt() throws Exception {
+	void boundDefaultProviderRoutesToItsOwnProviderAndModel() throws Exception {
 		StubEndpoint a = stub();
 		StubEndpoint b = stub();
 		AiProvider providerA = this.fixture.addEnvProvider("provider-a", a.baseUrl());
 		AiProvider providerB = this.fixture.addEnvProvider("provider-b", b.baseUrl());
 		this.fixture.addModel(providerA.getId(), "a-model", true);
 		this.fixture.addModel(providerB.getId(), "b-model", true);
-		// 旧配置：只有 modelId，没有 providerId
+		// 读侧只认精确二元组：providerId + modelId
+		this.fixture.settings.put(AiSetting.DEFAULT_PROVIDER_ID, String.valueOf(providerB.getId()));
 		this.fixture.settings.put(AiSetting.DEFAULT_MODEL_ID, "b-model");
 
 		AiConfigService service = this.fixture.service();
@@ -335,7 +336,7 @@ class AiDefaultTargetBindingTest {
 	}
 
 	@Test
-	void legacyWriteWithoutProviderIdBindsOnlyAUniqueOwnerAndRejectsAmbiguity() {
+	void writeWithoutProviderIdIsRejectedAndAmbiguousSameNameIsRejected() {
 		AiProvider providerA = this.fixture.addEnvProvider("provider-a", "http://a");
 		AiProvider providerB = this.fixture.addEnvProvider("provider-b", "http://b");
 		this.fixture.addModel(providerA.getId(), "shared-model", true);
@@ -345,31 +346,41 @@ class AiDefaultTargetBindingTest {
 		AiConfigService service = this.fixture.service();
 		AiConfigWriter writer = writer(service, null);
 
-		writer.updateDefaults(new AiConfigWriter.DefaultsCommand("b-only", null, null, null, null, null));
-		assertThat(this.fixture.settings).containsEntry(AiSetting.DEFAULT_PROVIDER_ID,
-				String.valueOf(providerB.getId()));
+		// modelId-only 写入按当前协议拒绝：不再按"唯一 owner"自动绑定
+		assertThatThrownBy(
+				() -> writer.updateDefaults(new AiConfigWriter.DefaultsCommand("b-only", null, null, null, null, null)))
+			.isInstanceOf(AiConfigException.class)
+			.hasMessageContaining("providerId")
+			.hasMessageContaining("modelId")
+			.extracting(ex -> ((AiConfigException) ex).getCode())
+			.isEqualTo(AiConfigWriter.CODE_INVALID_PARAM);
+		assertThat(this.fixture.settings).doesNotContainKey(AiSetting.DEFAULT_PROVIDER_ID);
 
+		// 同名未绑定同样拒绝（歧义不做静默选边）
 		assertThatThrownBy(
 				() -> writer.updateDefaults(new AiConfigWriter.DefaultsCommand("shared-model", null, null, null,
 						null, null)))
 			.isInstanceOf(AiConfigException.class)
 			.hasMessageContaining("providerId")
-			.hasMessageContaining("设置")
 			.extracting(ex -> ((AiConfigException) ex).getCode())
 			.isEqualTo(AiConfigWriter.CODE_INVALID_PARAM);
 
-		// 旧配置本身就是"同名未绑定"：只改温度时原样保留，不阻断保存、也不替用户选边
+		// 旧配置本身就是"同名未绑定"：只改温度同样拒绝，且不写绑定/温度
 		this.fixture.settings.put(AiSetting.DEFAULT_MODEL_ID, "shared-model");
 		this.fixture.settings.remove(AiSetting.DEFAULT_PROVIDER_ID);
 		this.fixture.bumpVersion();
-		writer.updateDefaults(new AiConfigWriter.DefaultsCommand("shared-model", 0.55d, null, null, null, null));
+		assertThatThrownBy(
+				() -> writer.updateDefaults(new AiConfigWriter.DefaultsCommand("shared-model", 0.55d, null, null, null, null)))
+			.isInstanceOf(AiConfigException.class)
+			.extracting(ex -> ((AiConfigException) ex).getCode())
+			.isEqualTo(AiConfigWriter.CODE_INVALID_PARAM);
 		assertThat(this.fixture.settings).containsEntry(AiSetting.DEFAULT_MODEL_ID, "shared-model")
-			.containsEntry(AiSetting.DEFAULT_TEMPERATURE, "0.55")
-			.doesNotContainKey(AiSetting.DEFAULT_PROVIDER_ID);
+			.doesNotContainKey(AiSetting.DEFAULT_PROVIDER_ID)
+			.doesNotContainEntry(AiSetting.DEFAULT_TEMPERATURE, "0.55");
 	}
 
 	@Test
-	void legacyTemperatureOnlySaveNeverBindsToDisabledProviderThatOwnsTheModel() {
+	void legacyTemperatureOnlySaveWithoutProviderIdIsRejectedAndNeverBinds() {
 		AiProvider providerA = this.fixture.addEnvProvider("provider-a", "http://a");
 		AiProvider providerB = this.fixture.addEnvProvider("provider-b", "http://b");
 		// a-model 只属于 A；B 有自己的模型（读侧未绑定回退的目标）
@@ -389,14 +400,19 @@ class AiDefaultTargetBindingTest {
 			.isTrue();
 
 		AiConfigWriter writer = writer(service, null);
-		// 旧客户端只改温度：不带 providerId
-		writer.updateDefaults(new AiConfigWriter.DefaultsCommand("a-model", 0.55d, null, null, null, null));
+		// 旧客户端只改温度、不带 providerId：按当前协议拒绝（不自动归属、不写绑定）
+		assertThatThrownBy(
+				() -> writer.updateDefaults(new AiConfigWriter.DefaultsCommand("a-model", 0.55d, null, null, null, null)))
+			.isInstanceOf(AiConfigException.class)
+			.hasMessageContaining("providerId")
+			.extracting(ex -> ((AiConfigException) ex).getCode())
+			.isEqualTo(AiConfigWriter.CODE_INVALID_PARAM);
 
 		assertThat(this.fixture.settings)
-			.as("自动归属不得把默认目标硬绑到已停用的供应商")
-			.doesNotContainKey(AiSetting.DEFAULT_PROVIDER_ID);
-		assertThat(this.fixture.settings).containsEntry(AiSetting.DEFAULT_MODEL_ID, "a-model")
-			.containsEntry(AiSetting.DEFAULT_TEMPERATURE, "0.55");
+			.as("被拒绝的写入不得把默认目标硬绑到任何供应商，也不得落温度")
+			.doesNotContainKey(AiSetting.DEFAULT_PROVIDER_ID)
+			.containsEntry(AiSetting.DEFAULT_MODEL_ID, "a-model")
+			.doesNotContainEntry(AiSetting.DEFAULT_TEMPERATURE, "0.55");
 
 		assertThat(service.resolveDefault()).get()
 			.as("未绑定 legacy：按现有读侧回退用 B 自己的模型，不改写默认模型名")
@@ -407,14 +423,14 @@ class AiDefaultTargetBindingTest {
 			.as("只改温度不得把 AI 打成不可用")
 			.isTrue();
 
-		// 非"原样回写旧配置"的提交不能被静默放行成"回退到别家模型"：按现有契约拒绝
+		// 无 providerId 的 modelId-only 提交一律按现行协议拒绝（不得静默回退到别家模型）
 		this.fixture.settings.remove(AiSetting.DEFAULT_MODEL_ID);
 		this.fixture.bumpVersion();
 		assertThatThrownBy(
 				() -> writer.updateDefaults(new AiConfigWriter.DefaultsCommand("a-model", null, null, null, null, null)))
 			.isInstanceOf(AiConfigException.class)
 			.extracting(ex -> ((AiConfigException) ex).getCode())
-			.isEqualTo(AiConfigWriter.CODE_MODEL_NOT_FOUND);
+			.isEqualTo(AiConfigWriter.CODE_INVALID_PARAM);
 		assertThat(this.fixture.settings).doesNotContainKey(AiSetting.DEFAULT_PROVIDER_ID);
 	}
 
@@ -431,7 +447,7 @@ class AiDefaultTargetBindingTest {
 		assertThatThrownBy(() -> writer.updateDefaults(new AiConfigWriter.DefaultsCommand("a-model", null, null,
 				null, null, providerA.getId())))
 			.isInstanceOf(AiConfigException.class)
-			.hasMessageContaining("已停用")
+			.hasMessageContaining("disabled")
 			.extracting(ex -> ((AiConfigException) ex).getCode())
 			.isEqualTo(AiConfigWriter.CODE_INVALID_PARAM);
 		assertThat(this.fixture.settings).doesNotContainKey(AiSetting.DEFAULT_PROVIDER_ID);
@@ -448,7 +464,7 @@ class AiDefaultTargetBindingTest {
 	}
 
 	@Test
-	void legacyAmbiguousSameNameUsesTheMostConservativeMaxTokensCeiling() {
+	void legacyModelIdOnlyMaxTokensWriteIsRejectedWithoutBinding() {
 		AiProvider providerA = this.fixture.addEnvProvider("provider-a", "http://a");
 		AiProvider providerB = this.fixture.addEnvProvider("provider-b", "http://b");
 		this.fixture.addModel(providerA.getId(), "shared-model", true).setMaxOutput(2048);
@@ -457,15 +473,22 @@ class AiDefaultTargetBindingTest {
 
 		AiConfigWriter writer = writer(this.fixture.service(), null);
 
-		// 未绑定时按所有者的最小值（2048）校验，不能因为"没绑定"放宽到 8192
+		// 未绑定的 modelId-only 写入一律按协议拒绝：不按任何 owner 的 max_output 推断，也不静默选边
 		assertThatThrownBy(() -> writer.updateDefaults(new AiConfigWriter.DefaultsCommand("shared-model", null,
 				null, 4096, null, null)))
+			.isInstanceOf(AiConfigException.class)
+			.hasMessageContaining("providerId")
+			.extracting(ex -> ((AiConfigException) ex).getCode())
+			.isEqualTo(AiConfigWriter.CODE_INVALID_PARAM);
+
+		assertThatThrownBy(() -> writer.updateDefaults(new AiConfigWriter.DefaultsCommand("shared-model", null,
+				null, 1024, null, null)))
 			.isInstanceOf(AiConfigException.class)
 			.extracting(ex -> ((AiConfigException) ex).getCode())
 			.isEqualTo(AiConfigWriter.CODE_INVALID_PARAM);
 
-		writer.updateDefaults(new AiConfigWriter.DefaultsCommand("shared-model", null, null, 1024, null, null));
-		assertThat(this.fixture.settings).containsEntry(AiSetting.DEFAULT_MAX_TOKENS, "1024")
+		assertThat(this.fixture.settings)
+			.doesNotContainEntry(AiSetting.DEFAULT_MAX_TOKENS, "1024")
 			.doesNotContainKey(AiSetting.DEFAULT_PROVIDER_ID);
 	}
 
