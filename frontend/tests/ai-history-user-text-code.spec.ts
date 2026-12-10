@@ -105,9 +105,11 @@ describe('历史工具结果用户文案代码', () => {
     expect(fallbackCode).toBe('UPSTREAM_FAILED')
     expect(parts.get('null-call')?.userTextCode).toBeNull()
     expect(parts.get('missing-call')?.userTextCode).toBeUndefined()
-    expect(translate('ai.panel.toolResult.CREATE_TASK_TURN_LIMIT_WITH_ID', { id: 99 })).toBe(
-      'Task #99 was already created in this turn. Only one task can be created per turn, so no additional task was created.'
-    )
+    // 数据层保留 turn-limit 码；其卡面文案已随 skipped 默认隐藏退场（两份 locale 均无该键，t() 回显键路径）
+    expect(translate('ai.panel.toolResult.CREATE_TASK_TURN_LIMIT', { id: 99 }))
+      .toBe('ai.panel.toolResult.CREATE_TASK_TURN_LIMIT')
+    expect(translate('ai.panel.toolResult.CREATE_TASK_TURN_LIMIT_WITH_ID', { id: 99 }))
+      .toBe('ai.panel.toolResult.CREATE_TASK_TURN_LIMIT_WITH_ID')
     expect(translate(`ai.panel.toolResult.${fallbackCode}`)).toBe(
       'The previous step did not succeed, so this step was not executed. The assistant will continue with the available information.'
     )
