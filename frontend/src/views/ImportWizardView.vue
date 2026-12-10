@@ -779,6 +779,13 @@ async function loadTask(): Promise<void> {
     return
   }
   applyImportTaskState(loaded)
+  // 选择集/清单就绪后穿透 reset 占住的旧非 force 空批次，按当前任务载入一次编辑区。
+  if (filesOk.value && stepIndex.value === 0 && !isEmpty(selectedDefs.value)) {
+    await loadEditors(true)
+    if (generation !== taskGeneration || forTask !== taskId.value) {
+      return
+    }
+  }
   await resumeJobs()
   if (generation !== taskGeneration || forTask !== taskId.value) {
     return

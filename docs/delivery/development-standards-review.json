@@ -38746,6 +38746,28 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未修改 SSE 分块、UTF-8 或 Unicode 解析。"},
         "verification-review": {"status":"checked","reason":"先RED后GREEN：目标用例 RED（仅本地化兜底），修复后 1 passed；整文件 6/6；typecheck 非空日志 exit=0；全量与 E2E 为 NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:2012b64407b529db4299961be25f080138eb8d28984680eed28e21e44e5266b8",
+      "status": "reviewed",
+      "reason": "按K3最终APPROVED方案（agent-db82a8no · 导入P1）修复人工导入换任务/清单就绪后编辑区停在空态：仅 ImportWizardView.vue 的 loadTask 在 applyImportTaskState 之后新增一个就绪分支——filesOk 且 stepIndex===0 且 selectedDefs 非空时 await loadEditors(true) 一次，随后再次核对 generation/forTask，失配立即返回（不继续 resumeJobs/loadStaging）。不改 editorLoadInFlight 合流与内部代次守卫，不改 watcher/reset/onMounted/勾选/标签/下载/模板/editorState/dirtyDefs/写回闸；清单未知不造模板、下载失败不写回、合法0行与目录不可用语义不变；未恢复 AI 导入或 data-ai-ref。基线 fix-t1a/main-task4.log 为 5F/22P，修复后 task4-import-file-fidelity 27/27；typecheck 非空日志 exit=0；yarn build exit=0；全量/E2E/真实后端为 NOT_RUN。",
+      "reviewedAt": "2026-12-11T06:36:17+08:00",
+      "reviewer": "DeepSeek施工agent-371（wire自证：agentId/usageAgentId=agent-371，modelAlias/usageModel=DeepSeek/deepseek-flash）；K3.1 Pro agent-1703 APPROVED_PLAN（agent-db82a8no）",
+      "specChanges": [
+        {"change":"loadTask 在 applyImportTaskState 后，当前任务清单已知、仍在第1步且选择集非空时，强制重载一次编辑区（loadEditors(true)）。","reason":"reset 清空 selectedDefs 触发的非 force 空批次占住 editorLoadInFlight，选择集/清单就绪后的 watcher 仅等待旧批次便返回，编辑区停在空态。","impact":"换任务、清单晚到、新建并进入、换任务前写回后均按当前任务的文件/模板载入；force 后按 generation/task 失配立即返回，旧回包仍被既有守卫丢弃；清单未知/下载失败/写回闸语义不变。"}
+      ],
+      "files": [
+        {"path":"frontend/src/views/ImportWizardView.vue","status":"checked","reason":"仅 loadTask 内新增一个就绪分支、一次 await loadEditors(true) 与失配 return；其余函数、模板与导入算法未改。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有 loadEditors(force)、filesOk/stepIndex/selectedDefs 与 isEmpty 判空，无新增依赖、状态或平行实现。"},
+        "java-api-style": {"status":"checked","reason":"前端 TS 仅新增一个 if 分支与一次既有函数调用；无 API/类型/签名变化，未使用 IDEA 格式化。"},
+        "logging-exception-safety": {"status":"checked","reason":"不新增 catch 或吞错；loadEditors 失败仍走既有提示与恢复出口，就绪分支只在清单已读到时执行。"},
+        "toc-interaction": {"status":"checked","reason":"无文案或交互变化；仅消除换任务后编辑区空态，按当前任务文件/模板载入一次。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"不改请求协议、Redis 或并发；force 后按 generation/task 立即 return，旧回包继续被既有代次守卫丢弃。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未修改 SSE 分块、UTF-8 或 Unicode 解析。"},
+        "verification-review": {"status":"checked","reason":"基线 5F/22P（fix-t1a/main-task4.log）→ task4-import-file-fidelity 27/27；typecheck 非空日志 exit=0；yarn build exit=0；全量/E2E/真实后端为 NOT_RUN。"}
+      }
     }
   ]
 }
