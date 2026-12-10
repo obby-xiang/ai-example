@@ -442,13 +442,24 @@ describe('R-18（P2）：续收期间不得出现"当前会话正在进行中"�
     store.sessionId = SESSION
     api.history.mockResolvedValue({ sessionId: SESSION, count: 1, messages: [{ type: 'USER', text: '在途' }] })
     api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-18' }))
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-18',
+      sessionId: SESSION,
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '12',
+      status: 'RUNNING',
+      parts: [],
+      pending: [],
+      terminal: null
+    })
     const notices: Array<string | null> = []
     api.reattachRun.mockImplementation((_runId: string, handlers: FrameHandlers) => {
-      handlers.onFrame(frame({ type: 'start', runId: 'run-18', seq: '1' }))
+      handlers.onFrame(frame({ type: 'start', runId: 'run-18', seq: '13' }))
       notices.push(store.notice)
-      handlers.onFrame(frame({ type: 'delta', runId: 'run-18', seq: '2', text: '继续写' }))
+      handlers.onFrame(frame({ type: 'delta', runId: 'run-18', seq: '14', text: '继续写' }))
       notices.push(store.notice)
-      handlers.onFrame(frame({ type: 'done', runId: 'run-18', seq: '3', cancelled: false }))
+      handlers.onFrame(frame({ type: 'done', runId: 'run-18', seq: '15', cancelled: false }))
       notices.push(store.notice)
       return new Promise(() => {})
     })
