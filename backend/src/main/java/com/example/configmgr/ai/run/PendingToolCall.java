@@ -409,7 +409,10 @@ public class PendingToolCall {
      *
      * <p>与认领脚本的判据同一口径（{@code executed / claimedAtMs / claimedEpoch / executedAtMs /
      * executedBy}），供展示与重发筛选使用；真正的排他判定在 Redis 脚本里。
+     *
+     * <p>派生事实不进持久化 JSON：Bean 命名会把它写成 {@code claimed}，而读回时没有对应字段/setter。
      */
+    @JsonIgnore
     public boolean isClaimed() {
         return this.executed || this.executedAtMs > 0L || this.claimedAtMs > 0L || this.claimedEpoch > 0L
                 || StringUtils.isNotBlank(this.executedBy) || StringUtils.isNotBlank(this.claimantId);

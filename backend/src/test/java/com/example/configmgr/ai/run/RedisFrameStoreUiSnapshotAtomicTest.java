@@ -260,9 +260,9 @@ class RedisFrameStoreUiSnapshotAtomicTest {
 		assertThat(result.seq()).isEqualTo(1L);
 	}
 
-	/** 占位数字出现在正文/参数里不得被替换（I4）。 */
+	/** 占位数字出现在正文/参数里：无法与号字段区分 ⇒ XADD 前失败关闭，不得静默改写业务文本。 */
 	@Test
-	void placeholderDigitsInsideBusinessTextArePreserved() throws Exception {
+	void placeholderDigitsInsideBusinessTextFailClosedBeforeAppend() throws Exception {
 		FakeFrameRedis redis = new FakeFrameRedis();
 		redis.seedLeaseLessSnapshot(RUN_ID);
 		RedisFrameStore store = new RedisFrameStore(redis.redis, this.properties, 8);
@@ -274,10 +274,10 @@ class RedisFrameStoreUiSnapshotAtomicTest {
 		FrameStore.AppendResult result = store.appendAndAllocateSeq(RUN_ID, frame("start", 0L, Map.of()),
 				payloadFactory(), candidate, -1L);
 
-		assertThat(result.seq()).isGreaterThan(0L);
-		String snapshotJson = redis.rawValues.get(RunStore.runScopedKey(RunStore.UI_SNAPSHOT_PREFIX, RUN_ID));
-		assertThat(snapshotJson).contains("\"coveredSeq\":\"" + result.seq() + "\"");
-		assertThat(snapshotJson).as("正文里的同值数字不变").contains(text);
+		assertThat(result.seq()).as("正文夹带占位必须失败关闭").isZero();
+		assertThat(redis.stream(store.streamKey(RUN_ID))).as("失败不得落帧").isEmpty();
+		assertThat(redis.rawValues).as("失败不得写快照").doesNotContainKey(
+				RunStore.runScopedKey(RunStore.UI_SNAPSHOT_PREFIX, RUN_ID));
 	}
 
 	/** 快照 UTF-8 字节超过 stream byte-budget：XADD 前失败关闭，不截断、不落帧。 */
@@ -332,9 +332,9 @@ class RedisFrameStoreUiSnapshotAtomicTest {
 		assertThat(redis.stream(store.streamKey(RUN_ID))).isEmpty();
 	}
 
-	/** I4-R：只改顶层号字段与 parts[].seq；preflight/args 嵌套同值 seq 必须保留。 */
+	/** I4-R：嵌套字段（preflight）同值数字无法与号字段区分 ⇒ XADD 前失败关闭，不重写任何业务文本。 */
 	@Test
-	void nestedPreflightSeqIsNotRewrittenWhilePartsSeqIs() throws Exception {
+	void nestedPreflightPlaceholderCollisionFailsClosedBeforeAppend() throws Exception {
 		FakeFrameRedis redis = new FakeFrameRedis();
 		redis.seedLeaseLessSnapshot(RUN_ID);
 		RedisFrameStore store = new RedisFrameStore(redis.redis, this.properties, 8);
@@ -345,11 +345,9 @@ class RedisFrameStoreUiSnapshotAtomicTest {
 		FrameStore.AppendResult result = store.appendAndAllocateSeq(RUN_ID, frame("tool_start", 0L, Map.of()),
 				payloadFactory(), new FrameStore.SnapshotCandidate(PLACEHOLDER, json, 3L), -1L);
 
-		assertThat(result.seq()).isGreaterThan(0L);
-		String snapshotJson = redis.rawValues.get(RunStore.runScopedKey(RunStore.UI_SNAPSHOT_PREFIX, RUN_ID));
-		assertThat(snapshotJson).contains("\"parts\":[{\"seq\":\"" + result.seq() + "\"");
-		assertThat(snapshotJson).as("preflight 嵌套 seq 必须原样保留")
-			.contains("\"preflight\":{\"seq\":\"" + PLACEHOLDER + "\"}");
+		assertThat(result.seq()).as("嵌套字段夹带占位必须失败关闭").isZero();
+		assertThat(redis.stream(store.streamKey(RUN_ID))).as("失败不得落帧").isEmpty();
+		assertThat(redis.rawValues).doesNotContainKey(RunStore.runScopedKey(RunStore.UI_SNAPSHOT_PREFIX, RUN_ID));
 	}
 
 	/** I3-P：新边界候选版本不高于已存快照 ⇒ XADD 前 SNAPSHOT_STALE，不归档不裁剪。 */

@@ -4,7 +4,9 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.observe.RedisDegradation;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
@@ -302,6 +304,7 @@ public class RedisFrameStore implements FrameStore {
             local snapJson = ARGV[13] or ''
             local snapPlaceholder = ARGV[14] or ''
             local candVer = tonumber(ARGV[15]) or 0
+            local expectPlaceholders = tonumber(ARGV[16]) or 0
             local fence = tonumber(redis.call('GET', KEYS[5]) or '0') or 0
             if exactSeq > 0 then
               local snapshotJson = redis.call('GET', KEYS[7])
@@ -349,29 +352,6 @@ public class RedisFrameStore implements FrameStore {
               local name = type(t) == 'table' and t['ok'] or t
               return name == 'none' or name == 'string'
             end
-            local function replacePlaceholder(snap, finalSeq)
-              if type(snap) ~= 'table' then return end
-              local seqValue = string.format('%.0f', finalSeq)
-              local function replaceField(container, field)
-                local v = container[field]
-                if type(v) == 'string' and v == snapPlaceholder then
-                  container[field] = seqValue
-                elseif type(v) == 'number' and string.format('%.0f', v) == snapPlaceholder then
-                  container[field] = finalSeq
-                end
-              end
-              replaceField(snap, 'coveredSeq')
-              replaceField(snap, 'snapshotVersion')
-              local parts = snap['parts']
-              if type(parts) == 'table' then
-                for i = 1, #parts do
-                  local part = parts[i]
-                  if type(part) == 'table' then
-                    replaceField(part, 'seq')
-                  end
-                end
-              end
-            end
             local function restoreKey(key, oldValue, oldTtl)
               if oldValue == nil then
                 return pcall(redis.call, 'DEL', key)
@@ -385,11 +365,12 @@ public class RedisFrameStore implements FrameStore {
               return pcall(redis.call, 'DEL', key)
             end
             local function writeSnapshot(finalSeq)
-              local okDecode, snap = pcall(cjson.decode, snapJson)
-              if not okDecode or type(snap) ~= 'table' then return 1 end
-              replacePlaceholder(snap, finalSeq)
-              local okEncode, body = pcall(cjson.encode, snap)
-              if not okEncode or type(body) ~= 'string' then return 1 end
+              if expectPlaceholders <= 0 or snapPlaceholder == '' then return 1 end
+              local seqValue = string.format('%.0f', finalSeq)
+              -- 只在 Java 生成的原始 JSON 上做占位号替换：不经 cjson 重编码，
+              -- 否则空数组（parts/pending）会被写成对象，字段顺序与数字形状也会漂移。
+              local body, replaced = string.gsub(snapJson, snapPlaceholder, seqValue)
+              if not body or replaced ~= expectPlaceholders then return 1 end
               local oldSnap = redis.call('GET', KEYS[8])
               local oldSnapTtl = redis.call('PTTL', KEYS[8])
               local oldVer = redis.call('GET', KEYS[9])
@@ -1132,6 +1113,16 @@ public class RedisFrameStore implements FrameStore {
         }
         // 1) 在"每次出帧唯一"的号占位下产负载：占位是 18 位数字，恒 ≥ 任何真实号 ⇒
         //    这里的截断判定对任何最终号都成立（最终号只会更窄）。
+        int snapshotPlaceholders = 0;
+        if (snapshot != null) {
+            snapshotPlaceholders = snapshotPlaceholderCount(snapshotJson, Long.toString(placeholder));
+            if (snapshotPlaceholders <= 0) {
+                log.error("ui snapshot candidate carries the seq placeholder outside coveredSeq/snapshotVersion/"
+                                + "parts[].seq runId={} type={} (frame not archived; business payload must not carry it)",
+                        runId, type);
+                return AppendResult.skipped();
+            }
+        }
         frame.put(FIELD_SEQ, placeholder);
         byte[] placeholderPayload = producePayload(runId, type, frame, payloadFactory);
         if (placeholderPayload == null) {
@@ -1159,8 +1150,55 @@ public class RedisFrameStore implements FrameStore {
         // （INCR + XADD），回包持续丢失时多试只会把锁占住更久；而同 token 的幂等判定是确定性的
         // —— 第二次认不出，第三次也不会认出。
         return appendWithRetries(runId, frame, type, split, state, token, ttlSeconds, window, forceRepair,
-                expectedEpoch, 0L, snapshotJson, Long.toString(placeholder),
+                expectedEpoch, 0L, snapshotPlaceholders, snapshotJson, Long.toString(placeholder),
                 snapshot == null ? 0L : snapshot.version());
+    }
+
+    /**
+     * 快照候选里占位号的应有出现次数：顶层 {@code coveredSeq}（必须为占位）、确实为占位的
+     * {@code snapshotVersion}、以及每个 {@code parts[].seq}。
+     *
+     * <p>正文/参数/preflight 等业务字段夹带同值数字会与占位一起被脚本替换，等于静默改写业务文本，
+     * 因此出现次数与应有数不一致即返回 {@code -1}，由调用方在 XADD 前失败关闭。
+     */
+    private static int snapshotPlaceholderCount(String json, String placeholder) {
+        JsonNode root;
+        try {
+            root = AiJsonUtils.OBJECT_MAPPER.readTree(json);
+        }
+        catch (JsonProcessingException ex) {
+            return -1;
+        }
+        if (root == null || !root.isObject() || !placeholder.equals(nodeText(root.get("coveredSeq")))) {
+            return -1;
+        }
+        int expected = 1;
+        if (placeholder.equals(nodeText(root.get("snapshotVersion")))) {
+            expected++;
+        }
+        JsonNode parts = root.get("parts");
+        if (parts != null && parts.isArray()) {
+            for (JsonNode part : parts) {
+                if (placeholder.equals(nodeText(part.get("seq")))) {
+                    expected++;
+                }
+            }
+        }
+        return countOccurrences(json, placeholder) == expected ? expected : -1;
+    }
+
+    private static String nodeText(JsonNode node) {
+        return node == null || node.isNull() ? null : node.asText();
+    }
+
+    private static int countOccurrences(String text, String token) {
+        int count = 0;
+        int from = text.indexOf(token);
+        while (from >= 0) {
+            count++;
+            from = text.indexOf(token, from + token.length());
+        }
+        return count;
     }
 
     private static String terminalIdentity(Map<String, Object> frame) {
@@ -1181,7 +1219,8 @@ public class RedisFrameStore implements FrameStore {
      */
     private AppendAllocation allocateAndAppend(String runId, RunState state, String token, SeqSplit split,
                                                long ttlSeconds, int window, boolean forceRepair, long expectedEpoch, String terminalIdentity, long exactSeq,
-                                               String snapshotJson, String snapshotPlaceholder, long snapshotVersion) {
+                                               int snapshotPlaceholders, String snapshotJson, String snapshotPlaceholder,
+                                               long snapshotVersion) {
         List<?> result = this.redis.execute(APPEND_SCRIPT,
                 List.of(seqKey(runId), streamKey(runId), ackKey(runId), trimKey(runId),
                         RunStore.runScopedKey(RunStore.FENCE_RUN_PREFIX, runId),
@@ -1193,7 +1232,8 @@ public class RedisFrameStore implements FrameStore {
                 String.valueOf(TAIL_PROBE), String.valueOf(window), forceRepair ? "1" : "0",
                 String.valueOf(ACK_TTL_SECONDS), token, split.headText(), split.tailText(),
                 String.valueOf(expectedEpoch), terminalIdentity, String.valueOf(exactSeq),
-                snapshotJson, snapshotPlaceholder, String.valueOf(snapshotVersion));
+                snapshotJson, snapshotPlaceholder, String.valueOf(snapshotVersion),
+                String.valueOf(snapshotPlaceholders));
         if (CollectionUtils.isEmpty(result)) {
             throw new IllegalStateException("Atomic archive script returned null");
         }
@@ -1246,15 +1286,15 @@ public class RedisFrameStore implements FrameStore {
 
     private AppendResult appendWithRetries(String runId, Map<String, Object> frame, String type, SeqSplit split,
                                            RunState state, String token, long ttlSeconds, int window, boolean forceRepair, long expectedEpoch,
-                                           long exactSeq, String snapshotJson, String snapshotPlaceholder,
-                                           long snapshotVersion) {
+                                           long exactSeq, int snapshotPlaceholders, String snapshotJson,
+                                           String snapshotPlaceholder, long snapshotVersion) {
         int unknownReplyRetries = 0;
         for (int attempt = 1; attempt <= APPEND_ATTEMPTS; attempt++) {
             AppendAllocation allocation;
             try {
                 allocation = allocateAndAppend(runId, state, token, split, ttlSeconds, window, forceRepair,
-                        expectedEpoch, terminalIdentity(frame), exactSeq, snapshotJson, snapshotPlaceholder,
-                        snapshotVersion);
+                        expectedEpoch, terminalIdentity(frame), exactSeq, snapshotPlaceholders, snapshotJson,
+                        snapshotPlaceholder, snapshotVersion);
             } catch (Exception ex) {
                 unknownReplyRetries++;
                 if (unknownReplyRetries > 1) {
@@ -1371,7 +1411,7 @@ public class RedisFrameStore implements FrameStore {
         RunState state = state(runId);
         String token = UUID.randomUUID().toString();
         return appendWithRetries(runId, frame, type, split, state, token, ttlSeconds, window, false, expectedEpoch,
-                seq, "", "", 0L);
+                seq, 0, "", "", 0L);
     }
 
     /**
