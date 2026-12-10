@@ -341,18 +341,17 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
     // 标题业务化（demo 场景一）：待你确认：<类型> 任务 #<id>『<title>』
     const card = wrapper.find('[data-testid="pending-card-pf1"]')
     expect(card.find('[data-testid="card-title-pf1"]').text()).toBe('待你确认：导入 任务 #5『订单配置导入』')
-    // 标题说清后不再重复「工具名（任务 #N）」摘要
-    expect(card.find('[data-testid="tool-summary-pf1"]').text()).toBe('')
+    // 标题说清后不再重复「工具名（任务 #N）」摘要（摘要元素已退役 ⇒ 断言不存在）
+    expect(card.find('[data-testid="tool-summary-pf1"]').exists()).toBe(false)
     // chip = 琥珀「待操作」
     expect(card.find('[data-testid="card-status-pf1"]').text()).toBe('待操作')
     expect(card.find('[data-testid="card-status-pf1"]').classes()).toEqual(expect.arrayContaining(['text-[#b45309]', 'bg-[#fffbeb]', 'border-[#fde68a]']))
 
-    // 操作/参数行一个不许少（demo 场景一：操作 + args 全键）
+    // 字段表 = preflight 目标三字段（操作行已于 74ae2d5e 退役），逐列精确相等
     const rows = gate.find('[data-testid="gate-rows"]').findAll(':scope > div')
     const rowCells = rows.map((row) => Array.from(row.element.children) as HTMLElement[])
-    expect(rowCells.map((cells) => cells[0]!.textContent)).toEqual(['操作', 'taskId'])
-    expect(rows[0]!.text()).toContain('其他操作')
-    expect(rows[1]!.text()).toContain('5')
+    expect(rowCells.map((cells) => cells[0]!.textContent)).toEqual(['任务', '任务类型', '任务名称'])
+    expect(rowCells.map((cells) => cells[1]!.textContent)).toEqual(['5', '导入配置', '订单配置导入'])
 
     // 按钮文案口径（普通确认仅拒绝/批准，不增加摘要操作）
     expect(gate.find('[data-testid="gate-actions"]').findAll('button').map((btn) => btn.text())).toEqual(['拒绝', '批准'])
@@ -1699,7 +1698,7 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
     expect(wrapper.find('[data-testid="tool-card-p1"]').exists()).toBe(false)
     // 卡头：左类型图标 + 中性标题/摘要 + 右状态标签（成功终态默认折叠 ⇒ 摘要可见）；**时间不上卡面**（M1）
     expect(receipt.text()).toContain('已批准')
-    expect(receipt.find('[data-testid="card-title-p1"]').text()).toBe('其他操作')
+    expect(receipt.find('[data-testid="card-title-p1"]').text()).toBe('启动发布作业')
     expect(receipt.find('[data-testid="ro-summary-p1"]').exists()).toBe(false)
     expect(receipt.text()).not.toMatch(/\d{4}年\d{1,2}月\d{1,2}日 \d{2}:\d{2}/)
     expect(receipt.text()).not.toMatch(/\d{2}:\d{2}/)
@@ -2251,15 +2250,15 @@ describe('2A 批：已决原样 UI 只读态 / 折叠时序 / 冲突表格（R-1
 
   it('2A/r15：门卡只读态徽标（已批准 / 已拒绝 / 已失效 / 已取消）+ 六态一律折叠', async () => {
     const expired = buildMessage([
-      { kind: 'tool', seg: 0, toolCallId: 'e1', name: 'start_export', kind2: 'CONFIRM', status: 'expired', args: '{}', requiresAction: false }
+      { kind: 'tool', seg: 0, toolCallId: 'e1', name: 'start_export', kind2: 'CONFIRM', status: 'expired', args: '{"taskId":3}', requiresAction: false }
     ])
     expired.id = 'a-expired'
     const expiredLocal = buildMessage([
-      { kind: 'tool', seg: 0, toolCallId: 'e2', name: 'start_export', kind2: 'CONFIRM', status: 'expired', args: '{}', requiresAction: false }
+      { kind: 'tool', seg: 0, toolCallId: 'e2', name: 'start_export', kind2: 'CONFIRM', status: 'expired', args: '{"taskId":3}', requiresAction: false }
     ])
     expiredLocal.id = 'a-expired-local'
     const cancelled = buildMessage([
-      { kind: 'tool', seg: 0, toolCallId: 'e3', name: 'start_export', kind2: 'CONFIRM', status: 'cancelled', args: '{}', requiresAction: false }
+      { kind: 'tool', seg: 0, toolCallId: 'e3', name: 'start_export', kind2: 'CONFIRM', status: 'cancelled', args: '{"taskId":3}', requiresAction: false }
     ])
     cancelled.id = 'a-cancelled'
     const rejected = buildMessage([
@@ -2676,7 +2675,7 @@ describe('卡片通道统一：三类型卡头（左裸 SVG / 中标题摘要 / 
     const wrapper = await mountPanel([msg])
     const cases = [
       { id: 'a11y-ok', title: '启动发布作业', status: '已批准' },
-      { id: 'a11y-cancel', title: '税务配置差异导出表单', status: '已取消' }
+      { id: 'a11y-cancel', title: '选择配置项', status: '已取消' }
     ]
     for (const item of cases) {
       const head = wrapper.find(`[data-testid="ro-toggle-${item.id}"]`)
@@ -6639,9 +6638,9 @@ describe('批4-D：不可撤销确认卡的复选框（可逆卡一字不动）'
     const rows = gate.find('[data-testid="gate-rows"]')
     expect(rows.element.contains(box.element)).toBe(false)
 
-    // 文案：`ai.hitl.action.start_publish` 已移除 ⇒ 回落工具展示名（已移除工具走「其他操作」）
+    // 文案：`ai.hitl.action.start_publish` 已移除 ⇒ 回落工具展示名；start_publish 经白名单映射为「启动发布作业」
     const ack = gate.find('[data-testid="gate-ack"]')
-    expect(ack.text()).toContain('确认其他操作，执行后无法恢复')
+    expect(ack.text()).toContain('确认启动发布作业，执行后无法恢复')
     // 字形面零 emoji（同卡面锁口径）
     expect(ack.text()).not.toMatch(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}]/u)
 
@@ -6741,14 +6740,14 @@ describe('批4-D：不可撤销确认卡的复选框（可逆卡一字不动）'
     wrapper.unmount()
   })
 
-  it('双 locale：英文用动名词短语（ai.hitl.action.<tool>），提示行同批切换', async () => {
+  it('双 locale：英文回落工具展示名（ai.hitl.action 已空），提示行同批切换', async () => {
     const { default: i18n } = await import('@/locales')
     i18n.global.locale.value = 'en-US'
     try {
       const wrapper = await mountPanel([buildMessage([irreversiblePart('pub-en')])])
       const gate = wrapper.find('[data-testid="pending-card-pub-en"]').find('[data-testid="hitl-gate"]')
       expect(gate.find('[data-testid="gate-ack"]').text()).toBe(
-        'I understand that Other action cannot be undone'
+        'I understand that Start publish job cannot be undone'
       )
       expect(gate.find('[data-testid="gate-ack-hint"]').text()).toBe('Tick the box above to continue')
       // 批3二 S3：卡面按钮文案随 locale（zh 逐字不变；en 走 ai.panel.reject / approve）
