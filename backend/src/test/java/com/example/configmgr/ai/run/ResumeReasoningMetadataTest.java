@@ -18,6 +18,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.MessageType;
+import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.prompt.Prompt;
@@ -40,6 +41,7 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -176,9 +178,9 @@ class ResumeReasoningMetadataTest {
 		}
 	}
 
-	/** 旧 5 参 {@code saveSuspended} 仍可用：metadata 为 null（"没有"与"有但为空"不混）。 */
+	/** 旧 5 参 {@code saveSuspended} 不写 metadata：getter 归一空 map，present=false（"没有"与"有但为空"不混）。 */
 	@Test
-	void oldSaveSuspendedSignatureLeavesMetadataNull() {
+	void oldSaveSuspendedSignatureLeavesMetadataAbsent() {
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
 			RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 			snapshot.setStatus(RunSnapshot.SUSPENDED);
@@ -186,7 +188,9 @@ class ResumeReasoningMetadataTest {
 
 			this.store.saveSuspended(RUN_ID, "", List.of(entry()), List.of(new UserMessage("问题")), this.codec);
 
-			assertThat(this.store.get(RUN_ID).getAssistantMetadata()).isNull();
+			RunSnapshot stored = this.store.get(RUN_ID);
+			assertThat(stored.getAssistantMetadata()).isEmpty();
+			assertThat(stored.isAssistantMetadataPresent()).isFalse();
 		}
 	}
 
@@ -260,7 +264,7 @@ class ResumeReasoningMetadataTest {
 		when(api.chatCompletionStream(captor.capture(), any())).thenReturn(Flux.just(doneChunk()));
 		ReasoningAwareOpenAiChatModel model = new ReasoningAwareOpenAiChatModel(api,
 				OpenAiChatOptions.builder().model("model-a").build(), mock(ToolCallingManager.class),
-				RetryTemplate.defaultInstance(), ObservationRegistry.NOOP, currentProviderId);
+				RetryTemplate.defaultInstance(), ObservationRegistry.NOOP, currentProviderId, true);
 
 		model.stream(new Prompt(history, OpenAiChatOptions.builder().model("model-a").build()))
 			.collectList()
@@ -288,17 +292,26 @@ class ResumeReasoningMetadataTest {
 	private void seedSuspendedRun(Map<String, Object> metadata) {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
+		// 快照必须冻结记录身份与权威 SYSTEM：续跑按快照身份开作用域、缺 SYSTEM 会被判成不可续跑
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.empty().toMap());
-		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("请启动导出"))));
+		snapshot.setMessageJson(this.codec.serializeAll(
+				List.of(new SystemMessage("系统提示"), new UserMessage("请启动导出"))));
 		snapshot.setAssistantContent("");
 		snapshot.setAssistantMetadata(metadata);
 		snapshot.setInFlightToolCalls(new ArrayList<>(List.of(entry())));
+		// 快照必须冻结本轮的 provider/model：续跑按快照取模型，modelId 为空会被判成 provider 已消失
+		snapshot.setProviderId(7L);
+		snapshot.setModelId("model-a");
 		this.store.save(snapshot);
 		this.store.seedPending(RUN_ID, entry());
 	}
 
 	private List<Message> resumeAndCaptureHistory() {
 		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
+		// 权威 SYSTEM 由生产重建点提供：桩必须非空，否则续跑按"权威 SYSTEM 为空"拒绝（不是产品缺陷）
+		when(this.chatService.systemPromptText(any(AiContext.class), anyBoolean())).thenReturn("系统提示");
 		when(this.chatService.buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any()))
 			.thenReturn(new Prompt(List.of()));
 		when(this.toolCallingManager.resolvePending(eq(RUN_ID), any(Prompt.class), any(PendingToolCall.class)))
