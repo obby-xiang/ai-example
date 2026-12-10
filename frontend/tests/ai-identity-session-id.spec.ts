@@ -1,17 +1,17 @@
 /**
  * 会话号收窄的精度契约。
  *
- * <p>number 分支只收安全整数：后端 long 若以 JSON 数字下发且超过 2^53-1，`JSON.parse`
- * 已经把值舍成别的整数，此时宁可返回 ''（不发请求）也不能把失真的号当会话号发出去。
+ * <p>会话号只认<b>非零十进制字符串</b>：number 分支一律拒绝（后端 long 以 JSON 数字下发时，
+ * `JSON.parse` 可能已把超过 2^53-1 的值舍成别的整数；安全整数也不接受，避免两套载体混用）。
  * 十进制字符串分支是长整的载体，必须原样保留。
  */
 import { describe, expect, it } from 'vitest'
 import { normalizeSessionId } from '@/utils/ai-identity'
 
 describe('normalizeSessionId 精度契约', () => {
-  it('number 分支只收安全整数，已失真的大 long 一律拒绝', () => {
-    expect(normalizeSessionId(1001)).toBe('1001')
-    expect(normalizeSessionId(Number.MAX_SAFE_INTEGER)).toBe('9007199254740991')
+  it('number 分支一律拒绝（只认十进制字符串），已失真的大 long 同样拒绝', () => {
+    expect(normalizeSessionId(1001)).toBe('')
+    expect(normalizeSessionId(Number.MAX_SAFE_INTEGER)).toBe('')
     expect(normalizeSessionId(Number.MAX_SAFE_INTEGER + 1)).toBe('')
     expect(normalizeSessionId(Number.MAX_SAFE_INTEGER + 2)).toBe('')
 

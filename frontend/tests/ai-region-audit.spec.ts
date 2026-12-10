@@ -169,8 +169,15 @@ describe('B-04：每个 ref 都有归属区域（漏标/错标即红）', () => 
     expect(orphans.map((item) => `${item.ref}（${item.file}）`)).toEqual([])
   })
 
-  it('模板里拼出来的 ref 前缀同样要归到已注册区域', () => {
-    expect(INLINE_DYNAMIC_PREFIXES.length).toBeGreaterThan(0)
+  it('动态 ref 前缀可归属：登记表逐段落在已注册区域；如仍有内联前缀同样不得落空', () => {
+    // 模板动态 ref 已迁移为 `ai-ref-prefix` 接线（当前不再内联拼 `:data-ai-ref`）：
+    // 契约登记表 DYNAMIC_REF_PREFIXES 是动态前缀的事实源，必须逐段落在已注册区域。
+    for (const entry of DYNAMIC_REF_PREFIXES) {
+      for (const regionId of entry.regions) {
+        expect(REGISTERED_IDS, `${entry.file} 的动态前缀 ${regionId} 没有已注册区域`).toContain(regionId)
+      }
+    }
+    // 若未来重新出现模板内联动态前缀，仍必须能归属；当前为空集合是合法形态（模板重构后）。
     const orphans = INLINE_DYNAMIC_PREFIXES.filter((item) => regionOf(item.prefix) === null)
     expect(orphans.map((item) => `${item.prefix}（${item.file}）`)).toEqual([])
   })

@@ -13,7 +13,9 @@ import { registerPageHandler, useWorkspaceStore } from '@/stores/workspace'
 import { workspaceOwnerEvidence } from '@/utils/workspace-owner'
 
 function owner(taskId: number | null): any {
-  return { workspaceOwnerEvidence: { known: true, taskId } }
+  // 现行 WorkspaceOwnerEvidence.taskId 是十进制字符串；number 与当前 workspace 的字符串 taskId
+  // 不相等，会被当成跨任务而拒绝附带 context。
+  return { workspaceOwnerEvidence: { known: true, taskId: taskId === null ? null : String(taskId) } }
 }
 
 describe('HITL 请求按挂起归属携带工作区上下文（可选字段）', () => {

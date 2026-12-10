@@ -1,5 +1,5 @@
 /**
- * M-A（路由标题）：7 条路由的 `meta.titleKey` 随语言变，`document.title` 同步。
+ * M-A（路由标题）：6 条路由的 `meta.titleKey` 随语言变，`document.title` 同步。
  *
  * 证红证据（施工前）：`meta.title` 是中文常量、`document.title` 无人维护 ⇒
  * 切语言后标题仍是进入时语言（本文件的 en 断言直接红）。
@@ -18,8 +18,8 @@ describe('路由标题（A7）', () => {
     useLocaleStore().setLocale('zh-CN')
   })
 
-  it('A7a 7 条路由全部 titleKey 化，且无遗留中文 meta.title', () => {
-    expect(titled).toHaveLength(7)
+  it('A7a 6 条路由全部 titleKey 化，且无遗留中文 meta.title', () => {
+    expect(titled).toHaveLength(6)
     for (const route of routes) {
       expect(route.meta?.title).toBeUndefined()
       if (typeof route.name === 'string') {
