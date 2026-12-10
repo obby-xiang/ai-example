@@ -38678,6 +38678,28 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未修改 SSE 分块、UTF-8 或 Unicode 解析。"},
         "verification-review": {"status":"checked","reason":"同 tick 强化用例未修生产时 RED（超时证明 B 进入 ensureSession），修复后 GREEN；整文件 13/13；typecheck 非空日志 exit=0；全量与 E2E 为 NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:10a90ee08a4b64bae9883a891e7e20d9f188682c2b380869c1b74c14a7c87e80",
+      "status": "reviewed",
+      "reason": "F6 产品回归修复逐 hunk 审查：仅 submitFrontendToolResult 的 ApiError 分支把返回 message 从本地化 fallback 恢复为 error.message（后端规范化用户可读文本），并删除该分支不再使用的 fallback 局部量；通用 notice（ai.notice.toolSubmitFailed 条件不变）、uncertain:isUnknownOutcomeError(error)、status=unknown/非 succeeded、POST 恰一次全部保留。非 ApiError 分支仍返回本地化 fallback，不回泄堆栈或技术原文；测试断言未改。验证：原红用例先 RED（expected '操作结果提交失败' to contain '保存失败：服务端不可用'），修复后目标 1 passed/5 skipped、整文件 6/6；typecheck 非空日志 exit=0；全量/E2E/真实浏览器 NOT_RUN。",
+      "reviewedAt": "2026-12-11T06:13:00+08:00",
+      "reviewer": "DeepSeek施工agent-370（wire自证：agentId/usageAgentId=agent-370，modelAlias/usageModel=DeepSeek/deepseek-flash）；K3.1 Pro agent-1648 F6 APPROVED（frontend-state-guards-triage/k3-plan.md）",
+      "specChanges": [
+        {"change":"前端工具回灌（submitFrontendToolResult）遇到 ApiError 时，返回给 runFrontendTool 的 message 恢复为后端 error.message；非 ApiError 仍使用本地化 fallback。","reason":"74ae2d5e 改为本地化兜底后，runFrontendTool 的 unknown reason 只剩“操作结果提交失败”，丢失后端规范化、用户可读的失败文本；历史 8ad66713 曾返回 error.message。","impact":"仅 ApiError 分支 message 文本变化；通用 notice、uncertain 判定、status=unknown/非 succeeded、后端原文不上技术堆栈、POST 次数与其它错误码分支不变。"}
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"仅 ApiError 分支 return message 改为 error.message 并移除该分支未再使用的 fallback 变量；非 ApiError 分支、notice、uncertain、其它 ApiError 专用分支与调用方未改。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有 ApiError、translate 与 isUnknownOutcomeError，无新增依赖或平行错误映射。"},
+        "java-api-style": {"status":"checked","reason":"前端 TypeScript 仅改一个返回字段并删除局部未使用变量，未用 IDEA 格式化，无 API/类型变化。"},
+        "logging-exception-safety": {"status":"checked","reason":"仍 logCaughtError 记录异常；仅把已规范化的 ApiError.message 交给调用方作中性 reason，非 ApiError 不泄露技术原文。"},
+        "toc-interaction": {"status":"checked","reason":"用户可见的工具卡 unknown reason 恢复后端可读文本；通用失败 notice 仍走本地化键，不新增提示通道。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"不改回灌协议字段与 Redis；POST 仍恰一次，uncertain/duplicate/expired 等分支行为不变。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未修改 SSE 分块、UTF-8 或 Unicode 解析。"},
+        "verification-review": {"status":"checked","reason":"先RED后GREEN：目标用例 RED（仅本地化兜底），修复后 1 passed；整文件 6/6；typecheck 非空日志 exit=0；全量与 E2E 为 NOT_RUN。"}
+      }
     }
   ]
 }
