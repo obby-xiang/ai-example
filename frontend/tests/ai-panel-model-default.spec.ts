@@ -4,16 +4,19 @@
  * <h2>口径</h2>
  * <ul>
  * <li>composer 底栏<b>不再有</b>模型选择器（也没有"无可选模型"占位）——默认用后端配置的模型；</li>
- * <li>请求体<b>不携带</b>模型选择：即使页签里残留旧版 `ai-model-id`，这一轮也不带 `modelId`；</li>
+ * <li>请求体<b>不携带</b>模型选择：即使页签里残留旧版 `ai-model-id`，这一轮也不带 `modelId`；
+ *     现行请求体完整键集 = `sessionId / message / context / clientRequestId / expectExistingSession`；
+ *     `clientRequestId` 是停止闭环与"重复到达"识别的幂等关联键；</li>
  * <li>后端能力<b>保留</b>（`AiChatRequest.modelId` 仍是可选键，后续重做选择器时零后端改动）；</li>
- * <li>头部副标题只做<b>展示</b>（当前生效模型名来自 `/health.model`），不承担切换。</li>
+ * <li>头部「生效模型」副标题自 `52b09364` 面板布局重做退场：卡面不再展示模型名，也不存在任何选择控件。</li>
  * </ul>
  *
  * <h2>证红方式</h2>
  * <ul>
  * <li>把 `model-picker` 的 `<select>` 放回 composer ⇒ 第 1 条红；</li>
  * <li>`send()` 恢复展开 `modelPatch` ⇒ 第 2 条红（body 多出 modelId）；</li>
- * <li>副标题改回读前端选择态 ⇒ 第 3 条红（显示"流式对话 · 工具调用"而非后端模型名）。</li>
+ * <li>把请求体缩回旧三键（丢 `clientRequestId` / `expectExistingSession`）⇒ 第 2 条红；</li>
+ * <li>把 `current-model` 副标题或任意 `<select>` 放回面板 ⇒ 第 3 条红。</li>
  * </ul>
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -100,7 +103,7 @@ describe('E1 去模型选择', () => {
     wrapper.unmount()
   })
 
-  it('请求体不带模型选择：即使页签残留旧版 ai-model-id，也只有 sessionId/message/context 三键', async () => {
+  it('请求体不带模型选择：页签残留旧版 ai-model-id 也不带 modelId，键集为现行 5 键（含 clientRequestId 幂等键）', async () => {
     sessionStorage.setItem('ai-model-id', 'plain-model')
     const wrapper = await mountPanel()
 
@@ -111,17 +114,23 @@ describe('E1 去模型选择', () => {
     expect(api.chat).toHaveBeenCalledTimes(1)
     const body = api.chat.mock.calls[0][0] as Record<string, unknown>
     expect(body).not.toHaveProperty('modelId')
-    expect(Object.keys(body).sort()).toEqual(['context', 'message', 'sessionId'])
+    // 完整请求键：clientRequestId（停止闭环/重复到达的幂等关联键）+ expectExistingSession（新会话=false）
+    expect(Object.keys(body).sort())
+      .toEqual(['clientRequestId', 'context', 'expectExistingSession', 'message', 'sessionId'])
+    expect(typeof body.clientRequestId).toBe('string')
+    expect(body.clientRequestId as string).not.toBe('')
+    expect(body.expectExistingSession).toBe(false)
     wrapper.unmount()
   })
 
-  it('副标题展示后端生效模型（纯展示，不是 select）', async () => {
+  it('面板不再展示生效模型副标题，也不含任何模型选择控件（模型只在后端配置）', async () => {
     const wrapper = await mountPanel()
 
-    const subtitle = wrapper.find('[data-testid="current-model"]')
-    expect(subtitle.exists()).toBe(true)
-    expect(subtitle.text()).toContain('deepseek-flash')
-    expect(subtitle.element.tagName).not.toBe('SELECT')
+    // 旧「生效模型」副标题自 52b09364 面板布局重做退场；模型名不再上卡面
+    expect(wrapper.find('[data-testid="current-model"]').exists()).toBe(false)
+    // 去 UI 仍成立：面板内没有任何原生 select，也没有模型选择器
+    expect(wrapper.findAll('select')).toHaveLength(0)
+    expect(wrapper.find('[data-testid="model-picker"]').exists()).toBe(false)
     wrapper.unmount()
   })
 })
