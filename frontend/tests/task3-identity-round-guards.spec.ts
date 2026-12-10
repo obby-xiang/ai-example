@@ -22,6 +22,7 @@ const api = vi.hoisted(() => ({
   history: vi.fn(),
   getContext: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
   cancel: vi.fn(),
@@ -55,6 +56,7 @@ beforeEach(() => {
     fn.mockReset()
   }
   installIdentityFixture({ sessionId: 7001 })
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   api.tenantUsers.mockResolvedValue(DIRECTORY)
   api.createSession.mockResolvedValue('8001')
   api.health.mockResolvedValue({
@@ -66,7 +68,7 @@ beforeEach(() => {
   api.getContext.mockRejectedValue(new Error('no context'))
   api.runsCurrent.mockResolvedValue({
     found: false, runId: null, snapshotStatus: null, pendingEntries: [],
-    unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '0'
+    unresolvedExternal: [], awaitingExternal: false
   })
   api.deleteHistory.mockResolvedValue({})
   api.cancel.mockResolvedValue({ cancelled: true })
@@ -417,11 +419,45 @@ describe('Task 3 · 恢复挂起轮', () => {
       pendingEntries: [{ toolCallId: 'tc-late', entryStatus: 'PENDING', kind: 'CONFIRM', name: 'start_export', req: false }],
       unresolvedExternal: [],
       awaitingExternal: true,
-      archiveMaxSeq: '4'
+      coveredSeq: '4'
+    })
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-2',
+      sessionId: '7001',
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '4',
+      status: 'SUSPENDED',
+      parts: [{
+        kind: 'tool',
+        toolCallId: 'tc-late',
+        seq: '4',
+        tool: {
+          name: 'start_export',
+          kind: 'CONFIRM',
+          args: '{}',
+          status: 'PENDING',
+          executed: false,
+          result: null
+        }
+      }],
+      pending: [{
+        batchIndex: 0,
+        toolCallId: 'tc-late',
+        name: 'start_export',
+        kind: 'CONFIRM',
+        args: '{}',
+        status: 'PENDING',
+        req: false,
+        executed: false,
+        claimedAtMs: '0',
+        claimedEpoch: '0'
+      }],
+      terminal: null
     })
     api.reattachRun.mockImplementation((runId: string, handlers: { onFrame: (frame: unknown) => void }) => {
       handlers.onFrame({ type: 'start', runId, sessionId: '7001', seq: '1' })
-      handlers.onFrame({ type: 'delta', runId, seq: '2', text: '第二答' })
+      handlers.onFrame({ type: 'delta', runId, seq: '5', text: '第二答' })
       return new Promise(() => {})
     })
 

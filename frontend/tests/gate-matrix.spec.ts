@@ -88,7 +88,7 @@ beforeEach(() => {
   api.health.mockResolvedValue(healthFixture())
   api.history.mockResolvedValue({ sessionId: 's', count: 0, messages: [] })
   api.runsCurrent.mockResolvedValue({
-    found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], awaitingMaxSeq: 0, archiveMaxSeq: '0'
+    found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], coveredSeq: null
   })
   api.chat.mockResolvedValue(undefined)
   const workspace = useWorkspaceStore()

@@ -19,6 +19,7 @@ import type { AiRunCurrent, AiRunCurrentEntry, ChatMessage } from '@/types/ai'
 const api = vi.hoisted(() => ({
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
   cancel: vi.fn(),
@@ -46,7 +47,7 @@ function snapshot(entries: AiRunCurrentEntry[], overrides: Partial<AiRunCurrent>
     unresolvedExternal: entries.filter((item) => item.entryStatus === 'PENDING' && item.kind !== 'BACKEND')
       .map((item) => item.toolCallId),
     awaitingExternal: true,
-    archiveMaxSeq: '9',
+    coveredSeq: '9',
     ...overrides
   }
 }
@@ -99,6 +100,7 @@ beforeEach(() => {
   api.chat.mockImplementation(() => new Promise(() => {}))
   api.confirm.mockResolvedValue({})
   api.frontendToolResult.mockResolvedValue({})
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   installIdentityFixture()
 })
 

@@ -166,6 +166,7 @@
 - Modify: `frontend/tests/ai-store-recovery-fix.spec.ts`
 - Modify: `frontend/tests/ai-replay-snapshot-tool-gate.spec.ts`
 - Modify: `frontend/tests/recovery-duplicate-restore.spec.ts`
+- Modify direct deleted-API assertions: `frontend/tests/long-numeric-contract.spec.ts`
 - Modify as required by direct assertions: `frontend/tests/ai-form-unsubmitted-draft.spec.ts`
 
 **Interfaces:**

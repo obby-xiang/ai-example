@@ -24,6 +24,7 @@ const api = vi.hoisted(() => ({
   health: vi.fn(),
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
   frontendToolResult: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
@@ -142,8 +143,9 @@ beforeEach(() => {
   api.reattachRun.mockImplementation(() => new Promise(() => {}))
   api.runsCurrent.mockResolvedValue({
     found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [],
-    awaitingExternal: false, archiveMaxSeq: '0'
+    awaitingExternal: false
   })
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   installIdentityFixture()
 })
 
@@ -195,7 +197,7 @@ describe('批G · R4：挂起态镜像的 inFlight（loading=false + suspended=t
       snapshotStatus: 'SUSPENDED',
       awaitingExternal: true,
       unresolvedExternal: [],
-      archiveMaxSeq: '9',
+      coveredSeq: '9',
       pendingEntries: [{
         toolCallId: 'tc-confirm',
         name: 'start_export',
@@ -204,6 +206,57 @@ describe('批G · R4：挂起态镜像的 inFlight（loading=false + suspended=t
         req: true,
         arguments: '{}'
       }]
+    })
+
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-r4',
+      sessionId: 's-r4-reload',
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '9',
+      status: 'SUSPENDED',
+      parts: [
+        {kind: 'text', text: '已执行 5 项，最后一步等你确认：', seq: '1'},
+        ...[1, 2, 3, 4, 5].map((index) => ({
+          kind: 'tool',
+          toolCallId: `tc-exec-${index}`,
+          seq: String(1 + index),
+          tool: {
+            name: 'list_tasks',
+            kind: 'BACKEND',
+            args: '{}',
+            status: 'EXECUTED',
+            executed: true,
+            result: ''
+          }
+        })),
+        {
+          kind: 'tool',
+          toolCallId: 'tc-confirm',
+          seq: '7',
+          tool: {
+            name: 'start_export',
+            kind: 'CONFIRM',
+            args: '{}',
+            status: 'PENDING',
+            executed: false,
+            result: null
+          }
+        }
+      ],
+      pending: [{
+        batchIndex: 0,
+        toolCallId: 'tc-confirm',
+        name: 'start_export',
+        kind: 'CONFIRM',
+        args: '{}',
+        status: 'PENDING',
+        req: true,
+        executed: false,
+        claimedAtMs: '0',
+        claimedEpoch: '0'
+      }],
+      terminal: null
     })
 
     await reloaded.loadHistory()

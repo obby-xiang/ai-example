@@ -24,6 +24,7 @@ import type { AiRunCurrent, AiRunCurrentEntry, ChatMessage } from '@/types/ai'
 const api = vi.hoisted(() => ({
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
   cancel: vi.fn(),
@@ -64,6 +65,7 @@ beforeEach(() => {
   api.deleteHistory.mockResolvedValue({})
   api.confirm.mockResolvedValue({ accepted: true, duplicate: false })
   api.frontendToolResult.mockResolvedValue({ accepted: true, duplicate: false })
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   installIdentityFixture()
 })
 
@@ -100,7 +102,7 @@ function suspendedSnapshot(entries: AiRunCurrentEntry[]): AiRunCurrent {
     pendingEntries: entries,
     unresolvedExternal: [],
     awaitingExternal: true,
-    archiveMaxSeq: '4'
+    coveredSeq: '4'
   }
 }
 
@@ -220,13 +222,49 @@ describe('AR-07 单活动表单 + 同批排队', () => {
     const store = useAiStore()
     store.sessionId = 'sess'
     api.runsCurrent.mockResolvedValue(suspendedSnapshot([formEntry('g1'), formEntry('g2', FORM_B)]))
+    const entries = [formEntry('g1'), formEntry('g2', FORM_B)]
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-1',
+      sessionId: 'sess',
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '5',
+      status: 'SUSPENDED',
+      parts: entries.map((entry, index) => ({
+        kind: 'tool',
+        toolCallId: entry.toolCallId,
+        seq: String(2 + index),
+        tool: {
+          name: 'generative_form',
+          kind: 'FRONTEND',
+          args: entry.arguments ?? '{}',
+          status: 'PENDING',
+          executed: false,
+          result: null
+        }
+      })),
+      pending: entries.map((entry, index) => ({
+        batchIndex: index,
+        toolCallId: entry.toolCallId,
+        name: 'generative_form',
+        kind: 'FRONTEND',
+        args: entry.arguments ?? '{}',
+        status: 'PENDING',
+        req: true,
+        executed: false,
+        claimedAtMs: '0',
+        claimedEpoch: '0'
+      })),
+      terminal: null
+    })
 
     await store.restoreSuspendedSnapshot(() => true)
 
     // 串行呈现：只重建第一张，第二张排队（不多建一张活动表单）
     expect(store.activeForm?.toolCallId).toBe('g1')
     expect(store.restoredPendingQueue).toHaveLength(1)
-    expect(queuedIds(store)).toEqual([])
+    // 第二张已在同批队列中就位（第一张结算后按序呈现），不会同时成为活动表单。
+    expect(queuedIds(store)).toEqual(['g2'])
 
     await store.cancelGenerativeForm()
 

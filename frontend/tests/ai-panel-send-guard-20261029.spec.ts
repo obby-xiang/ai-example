@@ -21,6 +21,7 @@ const api = vi.hoisted(() => ({
   health: vi.fn(),
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
   frontendToolResult: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
@@ -73,6 +74,7 @@ beforeEach(() => {
   api.runsCurrent.mockResolvedValue({ found: false, runId: null, awaitingExternal: false, pendingEntries: [] })
   fakeChat = createFakeChat()
   api.chat.mockImplementation(fakeChat.impl)
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   installIdentityFixture()
 })
 
@@ -267,7 +269,7 @@ describe('R4 停止态不恢复挂起卡 + 探针原文零出口', { timeout: 20
       ],
       unresolvedExternal: [],
       awaitingExternal: true,
-      archiveMaxSeq: '9'
+      coveredSeq: '9'
     })
     store.loading = true
     await store.stop()
@@ -318,7 +320,7 @@ describe('R4 停止态不恢复挂起卡 + 探针原文零出口', { timeout: 20
       ],
       unresolvedExternal: [],
       awaitingExternal: true,
-      archiveMaxSeq: '9'
+      coveredSeq: '9'
     })
     api.reattachRun.mockImplementation(() => new Promise(() => {}))
 

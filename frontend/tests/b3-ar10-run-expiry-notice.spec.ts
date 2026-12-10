@@ -31,7 +31,7 @@ const emptyCurrent = {
   pendingEntries: [],
   unresolvedExternal: [],
   awaitingExternal: false,
-  archiveMaxSeq: '0',
+  coveredSeq: null,
   snapshotRemainingMs: null,
   snapshotExpiresAt: null
 }

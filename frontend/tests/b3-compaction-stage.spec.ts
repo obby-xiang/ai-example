@@ -48,7 +48,7 @@ function noRun(): AiRunCurrent {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: '0'
+    coveredSeq: null
   }
 }
 
@@ -181,7 +181,7 @@ describe('批次3 · 压缩阶段', () => {
       found: true,
       runId: 'run-p2',
       snapshotStatus: 'RUNNING',
-      archiveMaxSeq: '2'
+      coveredSeq: '2'
     })
     const reattach = vi.spyOn(store, 'reattachActive').mockResolvedValue(undefined)
     await store.restoreSnapshotGuarded()

@@ -42,7 +42,7 @@ beforeEach(() => {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: '0'
+    coveredSeq: null
   })
   api.getContext.mockResolvedValue({ source: 'none' })
   installIdentityFixture()

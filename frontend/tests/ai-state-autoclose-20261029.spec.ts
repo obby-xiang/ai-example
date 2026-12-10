@@ -35,6 +35,7 @@ import { formDraftKey } from '@/utils/form-draft'
 const api = vi.hoisted(() => ({
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
   cancel: vi.fn(),
@@ -129,17 +130,17 @@ function noRun(): AiRunCurrent {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: '0'
+    coveredSeq: null
   }
 }
 
-function runningRun(runId: string, archiveMaxSeq = '3'): AiRunCurrent {
+function runningRun(runId: string, coveredSeq = '3'): AiRunCurrent {
   return {
     ...noRun(),
     found: true,
     runId,
     snapshotStatus: 'RUNNING',
-    archiveMaxSeq
+    coveredSeq
   }
 }
 
@@ -199,6 +200,7 @@ beforeEach(() => {
   api.getContext.mockRejectedValue(new ApiError('no context', 404, 'NOT_FOUND', null))
   chat = createChatStub()
   api.chat.mockImplementation(chat.impl as never)
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   installIdentityFixture()
 })
 
@@ -224,14 +226,25 @@ describe('1 · 准备中自动有界恢复（不靠不存在的按钮）', () =>
 
       // 快照建成（服务端压缩结束）：下一次自动探活应接管续收
       api.runsCurrent.mockResolvedValue(runningRun('run-prep', '2'))
-      const reattach = vi.spyOn(store, 'reattachActive').mockResolvedValue(undefined)
+      api.uiSnapshot.mockResolvedValue({
+        runId: 'run-prep',
+        sessionId: 'sess-prep-auto',
+        runEpoch: '1',
+        snapshotVersion: '1',
+        coveredSeq: '2',
+        status: 'RUNNING',
+        parts: [{kind: 'text', text: '半截', seq: '2'}],
+        pending: [],
+        terminal: null
+      })
+      const reattach = vi.spyOn(store, 'resumeSnapshotStream').mockResolvedValue(undefined)
       // 手动重试动作不得被调用（面板没有这个按钮）
       const retryPreparing = vi.spyOn(store, 'retryRestoreSnapshot')
 
       await vi.advanceTimersByTimeAsync(AUTO_RECOVERY_DELAY_MS)
 
       expect(retryPreparing).not.toHaveBeenCalled()
-      expect(reattach).toHaveBeenCalledWith('run-prep', expect.objectContaining({ lastSeq: '2' }))
+      expect(reattach).toHaveBeenCalledWith('run-prep', '2', expect.anything(), expect.anything())
       expect(store.preparingRun).toBeNull()
       expect(store.currentError).toBeNull()
     } finally {

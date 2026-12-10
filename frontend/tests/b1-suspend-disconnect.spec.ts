@@ -83,7 +83,7 @@ beforeEach(() => {
   api.reattachRun.mockImplementation(() => new Promise(() => {}))
   api.runsCurrent.mockResolvedValue({
     found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [],
-    awaitingExternal: false, archiveMaxSeq: '0'
+    awaitingExternal: false
   })
   api.confirm.mockResolvedValue({ accepted: true, duplicate: false, runId: 'run-1', toolCallId: 'c1' })
   api.frontendToolResult.mockResolvedValue({ accepted: true, duplicate: false, runId: 'run-1', toolCallId: 'gf-1' })

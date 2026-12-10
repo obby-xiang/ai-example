@@ -15,7 +15,7 @@
  * - `suspended` 只跟随可重建且真实等待用户动作的 CONFIRM/FRONTEND 条目；自动前端工具、
  *   BACKEND 与 `req === false` 不制造输入锁或假等待；
  * - 未发卡条目不渲染，也不新增任何占位 UI；**但无卡 ≠ 无后续帧**（I-1，2026-10-21 收口修）：
- *   即使一张卡都重建不出来，也照常以 `archiveMaxSeq` 挂差量续收 —— 后续请求帧到达即
+ *   即使一张卡都重建不出来，也照常以快照 `coveredSeq` 挂差量续收 —— 后续请求帧到达即
  *   按实时路径建卡（旧行为「无卡⇒无连接」会让页面停在"输入禁用 + 上方无卡"的死胡同）。
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest'
@@ -25,6 +25,7 @@ import type { AiRunCurrent, AiRunCurrentEntry, ChatMessage } from '@/types/ai'
 const api = vi.hoisted(() => ({
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
   cancel: vi.fn(),
@@ -52,7 +53,7 @@ function snapshot(entries: AiRunCurrentEntry[], overrides: Partial<AiRunCurrent>
     unresolvedExternal: entries.filter((item) => item.entryStatus === 'PENDING' && item.kind !== 'BACKEND')
       .map((item) => item.toolCallId),
     awaitingExternal: true,
-    archiveMaxSeq: '5',
+    coveredSeq: '5',
     ...overrides
   }
 }
@@ -102,6 +103,7 @@ beforeEach(() => {
   api.deleteHistory.mockReset()
   api.reattachRun.mockImplementation(() => new Promise(() => {}))
   api.chat.mockImplementation(() => new Promise(() => {}))
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   installIdentityFixture()
 })
 

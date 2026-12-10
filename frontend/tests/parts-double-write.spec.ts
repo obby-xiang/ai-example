@@ -264,7 +264,7 @@ describe('parts 双写：文本 / 工具段的顺序与封口', () => {
       pendingEntries: [],
       unresolvedExternal: [],
       awaitingExternal: false,
-      archiveMaxSeq: '0'
+      coveredSeq: null
     })
 
     await store.loadHistory()

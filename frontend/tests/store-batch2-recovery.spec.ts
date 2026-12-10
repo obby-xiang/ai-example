@@ -17,6 +17,7 @@ import type { SseFrame } from '@/types/sse'
 const api = vi.hoisted(() => ({
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
   tenantUsers: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
@@ -39,11 +40,11 @@ function noSuspension(): AiRunCurrent {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: '0'
+    coveredSeq: null
   }
 }
 
-function runningSnapshot(runId = 'run-live', archiveMaxSeq = '3'): AiRunCurrent {
+function runningSnapshot(runId = 'run-live', coveredSeq = '3'): AiRunCurrent {
   return {
     found: true,
     runId,
@@ -51,7 +52,7 @@ function runningSnapshot(runId = 'run-live', archiveMaxSeq = '3'): AiRunCurrent 
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq
+    coveredSeq
   }
 }
 
@@ -103,6 +104,7 @@ beforeEach(() => {
   api.getContext.mockRejectedValue(new ApiError('no context', 404, 'NOT_FOUND', null))
   api.cancel.mockResolvedValue({})
   api.deleteHistory.mockResolvedValue({})
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   installIdentityFixture()
 })
 
@@ -172,6 +174,17 @@ describe('批次2 · 恢复失败出口（history/current）', () => {
 
     api.runsCurrent.mockResolvedValue(runningSnapshot('run-mirror'))
     vi.spyOn(store, 'reattachActive').mockResolvedValue(undefined)
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-mirror',
+      sessionId: 'sess-cur',
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '3',
+      status: 'RUNNING',
+      parts: [{kind: 'text', text: '已收到的部分正文', seq: '3'}],
+      pending: [],
+      terminal: null
+    })
     await store.retryRestoreSnapshot()
     expect(store.currentError).toBeNull()
     expect(store.loading).toBe(true)

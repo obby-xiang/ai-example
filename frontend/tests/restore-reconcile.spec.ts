@@ -17,6 +17,7 @@ import type { AiRunCurrent, ChatMessage } from '@/types/ai'
 const api = vi.hoisted(() => ({
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
   cancel: vi.fn(),
@@ -61,7 +62,7 @@ function suspendedSnapshot(overrides: Partial<AiRunCurrent> = {}): AiRunCurrent 
     ],
     unresolvedExternal: [],
     awaitingExternal: true,
-    archiveMaxSeq: '7',
+    coveredSeq: '7',
     ...overrides
   }
 }
@@ -91,6 +92,7 @@ beforeEach(() => {
   api.chat.mockImplementation(() => new Promise(() => {}))
   api.cancel.mockResolvedValue({})
   api.deleteHistory.mockResolvedValue({})
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   installIdentityFixture()
 })
 

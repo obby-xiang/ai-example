@@ -3,11 +3,14 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useAiStore } from '@/stores/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { loadFormDraft, saveFormDraft } from '@/utils/form-draft'
-import type { AiRunCurrent, AiRunCurrentEntry } from '@/types/ai'
+import type { AiRunCurrent, AiRunCurrentEntry, UiSnapshotView } from '@/types/ai'
 
 const api = vi.hoisted(() => ({
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
+  reissueFrontendToolRequests: vi.fn(),
+  frontendToolClaim: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
   cancel: vi.fn(),
@@ -60,10 +63,54 @@ function snapshot(): AiRunCurrent {
     runId: RUN_ID,
     snapshotStatus: 'SUSPENDED',
     awaitingExternal: true,
-    archiveMaxSeq: '7',
     pendingEntries: [pendingEntry()],
-    unresolvedExternal: []
+    unresolvedExternal: [],
+    runEpoch: '1',
+    snapshotVersion: '1',
+    coveredSeq: '7'
   }
+}
+
+function view(entries: AiRunCurrentEntry[] = [pendingEntry()],
+              over: Record<string, unknown> = {}): UiSnapshotView {
+  return {
+    runId: RUN_ID,
+    sessionId: 'sess-c163',
+    runEpoch: '1',
+    snapshotVersion: '1',
+    coveredSeq: '7',
+    status: 'SUSPENDED',
+    parts: [
+      {kind: 'text', text: '现场正文', seq: '1'},
+      ...entries.map((entry, index) => ({
+        kind: 'tool',
+        toolCallId: entry.toolCallId,
+        seq: String(2 + index),
+        tool: {
+          name: entry.name,
+          kind: entry.kind,
+          args: entry.arguments ?? '{}',
+          status: 'PENDING',
+          executed: false,
+          result: null
+        }
+      }))
+    ],
+    pending: entries.map((entry, index) => ({
+      batchIndex: index,
+      toolCallId: entry.toolCallId,
+      name: entry.name,
+      kind: entry.kind,
+      args: entry.arguments ?? '{}',
+      status: 'PENDING',
+      req: entry.req,
+      executed: false,
+      claimedAtMs: '0',
+      claimedEpoch: '0'
+    })),
+    terminal: null,
+    ...over
+  } as UiSnapshotView
 }
 
 beforeEach(() => {
@@ -75,6 +122,8 @@ beforeEach(() => {
   }
   api.history.mockResolvedValue({ sessionId: 'sess-c163', count: 0, messages: [] })
   api.runsCurrent.mockImplementation(() => Promise.resolve(snapshot()))
+  api.uiSnapshot.mockImplementation(() => Promise.resolve(view()))
+  api.reissueFrontendToolRequests.mockResolvedValue({reissued: 0})
   api.reattachRun.mockImplementation((_runId: string, handlers: { onClose: (info: { terminal: boolean; suspended: boolean }) => void }) => {
     handlers.onClose({ terminal: false, suspended: true })
     return Promise.resolve()
@@ -83,65 +132,43 @@ beforeEach(() => {
 })
 
 describe('C-163 · park 收流后的重复快照恢复', () => {
-  it('同 session/run/anchor/pending 签名只恢复一次；anchor 与决策变化仍允许新连接', async () => {
+  it('同一快照版本只恢复一次；快照版本/coveredSeq 变化仍允许新连接', async () => {
     const store = useAiStore()
     store.sessionId = 'sess-c163'
-    const reattachActive = vi.spyOn(store, 'reattachActive').mockResolvedValue(undefined)
     const businessAttempts = vi.spyOn(store, 'canRunFrontendToolAttempt').mockResolvedValue(true)
-    const current = snapshot()
-    api.runsCurrent.mockImplementation(() => Promise.resolve(current))
 
     await store.restoreSuspendedSnapshot(() => true)
     await store.restoreSuspendedSnapshot(() => true)
 
     const evidence = {
       lastSeq: api.reattachRun.mock.calls.map((call) => call[2]?.lastSeq),
-      probeCount: api.runsCurrent.mock.calls.length,
       resumeSnapshotStreamCount: api.reattachRun.mock.calls.length,
-      reattachActiveCount: reattachActive.mock.calls.length,
-      awaitingInput: api.reattachRun.mock.calls.map((call) => call[2]?.awaitingInput),
       businessAttemptCount: businessAttempts.mock.calls.length
     }
     expect(evidence).toEqual({
-      lastSeq: ['0'],
-      probeCount: 2,
+      lastSeq: ['7'],
       resumeSnapshotStreamCount: 1,
-      reattachActiveCount: 0,
-      awaitingInput: [true],
-      businessAttemptCount: 1
+      businessAttemptCount: 0
     })
 
-    current.archiveMaxSeq = '8'
-    store.runSeq[RUN_ID] = '8'
+    api.uiSnapshot.mockImplementation(() => Promise.resolve(view([], {
+      snapshotVersion: '2',
+      coveredSeq: '30',
+      status: 'RUNNING'
+    })))
     await store.restoreSuspendedSnapshot(() => true)
-    expect(api.reattachRun.mock.calls.map((call) => call[2]?.lastSeq)).toEqual(['0', '8'])
-    expect(businessAttempts).toHaveBeenCalledTimes(2)
-
-    current.pendingEntries = []
-    current.awaitingExternal = false
-    await store.restoreSuspendedSnapshot(() => true)
-    expect(reattachActive).toHaveBeenCalledTimes(1)
-    expect(reattachActive.mock.calls[0]?.[1]).toMatchObject({ lastSeq: '8' })
+    expect(api.reattachRun.mock.calls.map((call) => call[2]?.lastSeq)).toEqual(['7', '30'])
   })
 
   it('同快照二次恢复不清第二张等待卡、队列与草稿', async () => {
     const store = useAiStore()
     store.sessionId = 'sess-c163'
-    const twoForms: AiRunCurrent = {
-      found: true,
-      runId: RUN_ID,
-      snapshotStatus: 'SUSPENDED',
-      awaitingExternal: true,
-      archiveMaxSeq: '7',
-      pendingEntries: [formEntry('gf-1'), formEntry('gf-2')],
-      unresolvedExternal: []
-    }
-    api.runsCurrent.mockImplementation(() => Promise.resolve(twoForms))
+    const twoForms = [formEntry('gf-1'), formEntry('gf-2')]
+    api.uiSnapshot.mockImplementation(() => Promise.resolve(view(twoForms)))
     saveFormDraft('gf-2', { defCodes: ['A'] })
 
     await store.restoreSuspendedSnapshot(() => true)
     expect(store.restoredPendingQueue.map((entry) => entry.toolCallId)).toEqual(['gf-2'])
-    expect(store.queuedForms.map((entry) => entry.toolCallId)).toEqual(['gf-2'])
 
     await store.restoreSuspendedSnapshot(() => true)
     expect(store.restoredPendingQueue.map((entry) => entry.toolCallId)).toEqual(['gf-2'])
@@ -149,45 +176,34 @@ describe('C-163 · park 收流后的重复快照恢复', () => {
     expect(loadFormDraft('gf-2')).toEqual({ defCodes: ['A'] })
   })
 
-  it('变化签名仍清理旧的第二张等待卡与草稿', async () => {
+  it('快照变化时整体替换段与队列，但不清既有草稿', async () => {
     const store = useAiStore()
     store.sessionId = 'sess-c163'
-    const twoForms: AiRunCurrent = {
-      found: true,
-      runId: RUN_ID,
-      snapshotStatus: 'SUSPENDED',
-      awaitingExternal: true,
-      archiveMaxSeq: '7',
-      pendingEntries: [formEntry('gf-1'), formEntry('gf-2')],
-      unresolvedExternal: []
-    }
-    api.runsCurrent.mockImplementation(() => Promise.resolve(twoForms))
+    api.uiSnapshot.mockImplementation(() => Promise.resolve(view([formEntry('gf-1'), formEntry('gf-2')])))
     saveFormDraft('gf-2', { defCodes: ['A'] })
 
     await store.restoreSuspendedSnapshot(() => true)
     expect(store.restoredPendingQueue.map((entry) => entry.toolCallId)).toEqual(['gf-2'])
 
-    twoForms.pendingEntries = [formEntry('gf-1'), formEntry('gf-3')]
+    api.uiSnapshot.mockImplementation(() => Promise.resolve(view([formEntry('gf-1'), formEntry('gf-3')], {
+      snapshotVersion: '2',
+      coveredSeq: '9'
+    })))
     await store.restoreSuspendedSnapshot(() => true)
 
     expect(store.restoredPendingQueue.map((entry) => entry.toolCallId)).toEqual(['gf-3'])
-    expect(store.queuedForms.map((entry) => entry.toolCallId)).toEqual(['gf-3'])
-    expect(loadFormDraft('gf-2')).toBeNull()
+    expect(store.messages.flatMap((message) => message.parts)
+      .filter((part) => part.kind === 'tool')
+      .map((part) => part.kind === 'tool' ? part.toolCallId : ''))
+      .toEqual(['gf-1', 'gf-3'])
+    // 整体替换不清 sessionStorage 草稿（取消/过期仍可回退）
+    expect(loadFormDraft('gf-2')).toEqual({ defCodes: ['A'] })
   })
 
   it('第二张等待卡只在决策推进时补一次', async () => {
     const store = useAiStore()
     store.sessionId = 'sess-c163'
-    const twoForms: AiRunCurrent = {
-      found: true,
-      runId: RUN_ID,
-      snapshotStatus: 'SUSPENDED',
-      awaitingExternal: true,
-      archiveMaxSeq: '7',
-      pendingEntries: [formEntry('gf-1'), formEntry('gf-2')],
-      unresolvedExternal: []
-    }
-    api.runsCurrent.mockImplementation(() => Promise.resolve(twoForms))
+    api.uiSnapshot.mockImplementation(() => Promise.resolve(view([formEntry('gf-1'), formEntry('gf-2')])))
 
     await store.restoreSuspendedSnapshot(() => true)
     store.advanceRestoredDecision(RUN_ID, 'gf-1')
@@ -210,6 +226,6 @@ describe('C-163 · park 收流后的重复快照恢复', () => {
     await store.restoreSuspendedSnapshot(() => true)
 
     expect(api.reattachRun).toHaveBeenCalledTimes(2)
-    expect(businessAttempts).toHaveBeenCalledTimes(1)
+    expect(businessAttempts).toHaveBeenCalledTimes(0)
   })
 })

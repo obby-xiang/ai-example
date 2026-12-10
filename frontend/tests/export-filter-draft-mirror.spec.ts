@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
   health: vi.fn(),
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
   getContext: vi.fn(),
   reattachRun: vi.fn(),
   frontendToolResult: vi.fn(),
@@ -97,6 +98,7 @@ beforeEach(() => {
   sessionStorage.clear()
   setActivePinia(createPinia())
   installIdentityFixture()
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   api.health.mockResolvedValue({
     available: true,
     code: 'AI_AVAILABLE',
@@ -147,7 +149,7 @@ beforeEach(() => {
     }],
     unresolvedExternal: [],
     awaitingExternal: true,
-    archiveMaxSeq: '2'
+    coveredSeq: '2'
   })
   api.getContext.mockResolvedValue({
     sessionId: SESSION,
@@ -193,7 +195,7 @@ describe('未提交筛选草稿的镜像恢复', () => {
       pendingEntries: [],
       unresolvedExternal: [],
       awaitingExternal: false,
-      archiveMaxSeq: '0'
+      coveredSeq: null
     })
     const decidedAt = 1_700_000_000_123
     const submitted = {taskId: '7', items: DRAFT, revision: '1', fingerprint: 'fp-1'}
@@ -287,7 +289,43 @@ describe('未提交筛选草稿的镜像恢复', () => {
       }],
       unresolvedExternal: [],
       awaitingExternal: true,
-      archiveMaxSeq: '2'
+      coveredSeq: '2'
+    })
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-1',
+      sessionId: SESSION,
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '2',
+      status: 'SUSPENDED',
+      parts: [{
+        kind: 'tool',
+        toolCallId: 'filter-1',
+        seq: '2',
+        tool: {
+          name: 'start_export',
+          kind: 'CONFIRM',
+          args: AUTHORITY_ARGS,
+          status: 'EXECUTED',
+          executed: true,
+          result: ''
+        }
+      }],
+      pending: [{
+        batchIndex: 0,
+        toolCallId: 'filter-1',
+        name: 'start_export',
+        kind: 'CONFIRM',
+        args: AUTHORITY_ARGS,
+        status: 'EXECUTED',
+        decision: 'approved',
+        decidedAt: '1796890000000',
+        req: true,
+        executed: true,
+        claimedAtMs: '0',
+        claimedEpoch: '0'
+      }],
+      terminal: null
     })
     const store = useAiStore()
     store.sessionId = SESSION

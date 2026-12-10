@@ -26,6 +26,7 @@ const api = vi.hoisted(() => ({
   health: vi.fn(),
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
   frontendToolResult: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
@@ -52,7 +53,7 @@ function snapshot(overrides: Record<string, unknown> = {}) {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: '12',
+    coveredSeq: '12',
     ...overrides
   }
 }
@@ -88,8 +89,9 @@ beforeEach(() => {
   api.deleteHistory.mockResolvedValue({})
   api.runsCurrent.mockResolvedValue({
     found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [],
-    awaitingExternal: false, archiveMaxSeq: '0'
+    awaitingExternal: false, coveredSeq: null
   })
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   installIdentityFixture()
 })
 
@@ -110,16 +112,26 @@ describe('R-01（P0）：在途轮刷新不得"只剩用户气泡且无任何提
       sessionId: SESSION, count: 1, messages: [{ type: 'USER', text: '这个任务怎么导出' }]
     })
     api.runsCurrent.mockResolvedValue(snapshot())
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-r',
+      sessionId: SESSION,
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '12',
+      status: 'RUNNING',
+      parts: [{kind: 'text', text: '正在答…', seq: '12'}],
+      pending: [],
+      terminal: null
+    })
     hangReattach()
 
     await store.loadHistory()
-
     expect(store.messages.map((message) => message.role)).toEqual(['user', 'assistant'])
     expect(store.loading).toBe(true) // 输入框不得"谎报空闲"
     expect(store.notice).toBeNull() // 静默续收：无占位文案/横幅
     expect(JSON.stringify(store.messages)).not.toContain('正在重挂')
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '0' }) // 全量重放
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '12' }) // 全量重放
   }, 20_000)
 })
 

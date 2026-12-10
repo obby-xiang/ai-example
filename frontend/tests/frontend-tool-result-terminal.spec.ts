@@ -28,6 +28,7 @@ import { installIdentityFixture } from './ai-identity-fixture'
 const api = vi.hoisted(() => ({
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
   cancel: vi.fn(),
@@ -63,6 +64,7 @@ beforeEach(() => {
   api.reattachRun.mockImplementation(() => new Promise(() => {}))
   api.chat.mockImplementation(() => new Promise(() => {}))
   api.frontendToolResult.mockResolvedValue({})
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   installIdentityFixture()
 })
 
@@ -146,7 +148,7 @@ function suspendedFrontendSnapshot(): AiRunCurrent {
     ],
     unresolvedExternal: [],
     awaitingExternal: true,
-    archiveMaxSeq: '7'
+    coveredSeq: '7'
   }
 }
 

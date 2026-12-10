@@ -158,6 +158,51 @@ export interface FrontendToolResultRequest {
    * `^UI_[A-Z_]{2,40}$`，非法值丢弃不报 400；码只进台账/诊断，不进用户可见文案。
    */
   code?: string
+  /**
+   * 自动前端工具的认领令牌（claim 胜出时取得的同一 token）。
+   * 后端据此校验“结果来自认领胜者”，只有 `WON` 的那次执行可以回灌。
+   */
+  executionToken?: string
+  /** 认领该 token 的页签身份（与 claim 同一值；服务端按它校验结果归属）。 */
+  claimantId?: string
+}
+
+/** `POST /api/ai/frontend-tool-claim` 请求体。 */
+export interface FrontendToolClaimRequest {
+  runId: string
+  /** Long 十进制字符串（后端原样比较，不做算术）。 */
+  runEpoch: string
+  toolCallId: string
+  executionToken: string
+  /**
+   * 页签稳定身份（sessionStorage 保存的 UUID，刷新保持；与 runId/sessionId 无关）。
+   * 后端按 claimant 裁决 WON/LOST，结果回灌必须携带同一值。
+   */
+  claimantId: string
+}
+
+/**
+ * 认领裁决：只有 `WON` 可执行；`LOST`/`STALE`/`CANCELLED` 一律不执行。
+ * 认领后崩溃也不会被自动解认领重跑（服务端事实）。
+ */
+export type FrontendToolClaimResult = 'WON' | 'LOST' | 'STALE' | 'CANCELLED'
+
+export interface FrontendToolClaimAck {
+  result: FrontendToolClaimResult
+  runId: string
+  toolCallId: string
+  runEpoch?: string
+  snapshotVersion?: string
+}
+
+/** `POST /api/ai/runs/{runId}/frontend-tool-requests/reissue` 请求体。 */
+export interface FrontendToolReissueRequest {
+  runEpoch: string
+  snapshotVersion: string
+}
+
+export interface FrontendToolReissueAck {
+  reissued: number
 }
 
 /** 前端工具回灌结果（响应体同样是裸对象）。 */
@@ -1170,8 +1215,15 @@ export interface AiRunCurrent {
   pendingEntries: AiRunCurrentEntry[]
   unresolvedExternal: string[]
   awaitingExternal: boolean
-  /** 归档流最大帧序号（Long 十进制字符串）：增量续收（lastSeq）的锚点 */
-  archiveMaxSeq: string
+  /**
+   * 快照所属租约 epoch（Long 十进制字符串；`null` = 尚未物化/无租约）。
+   * reissue 与 claim 都必须原样带上，服务端据此判定代次。
+   */
+  runEpoch?: string | null
+  /** 权威快照版本（Long 十进制字符串；`null` = 尚未物化）。 */
+  snapshotVersion?: string | null
+  /** 快照已完整覆盖的包含式末帧序号（Long 十进制字符串；`null` = 尚未物化）。 */
+  coveredSeq?: string | null
   /**
    * `true` = 本轮**已 start（runId 已知）但快照尚未建立**（首轮压缩窗口）。
    *
@@ -1192,6 +1244,82 @@ export interface AiRunCurrent {
   snapshotRemainingMs?: number | string | null
   /** 上述剩余额对应的到期时刻（epoch 毫秒，服务端钟；Long 为十进制字符串）；与 `snapshotRemainingMs` 同一次取值。 */
   snapshotExpiresAt?: number | string | null
+}
+
+/**
+ * `GET /api/ai/runs/{runId}/ui-snapshot`：一轮对话的**唯一 UI 恢复快照**。
+ * 字段与后端 `UiRunSnapshot` 同源，数字一律十进制字符串；没有“部分快照”形态。
+ */
+export interface UiSnapshotTool {
+  name: string
+  kind: string
+  args?: string | null
+  result?: string | null
+  executed: boolean
+  preflight?: ToolPreflight | ToolPreflightSummary | null
+  status?: string | null
+  outcome?: ToolOutcome | null
+  code?: string | null
+}
+
+export interface UiSnapshotPart {
+  kind: string
+  text?: string | null
+  toolCallId?: string | null
+  seq?: string | number | null
+  startedAt?: string | number | null
+  endedAt?: string | number | null
+  lastFrameAt?: string | number | null
+  messageBoundary?: boolean
+  entryId?: string | null
+  tool?: UiSnapshotTool | null
+}
+
+export interface UiSnapshotPending {
+  batchIndex?: number
+  toolCallId: string
+  name: string
+  kind: string
+  args?: string | null
+  status: string
+  req?: boolean
+  decision?: 'approved' | 'rejected' | 'cancel' | null
+  decidedAt?: string | number | null
+  submittedValues?: string | null
+  outcome?: string | null
+  code?: string | null
+  result?: string | null
+  preflight?: ToolPreflight | ToolPreflightSummary | null
+  executed?: boolean
+  executedBy?: string | null
+  claimedAtMs?: string | number | null
+  claimedEpoch?: string | number | null
+  expiresAt?: string | number | null
+  irreversible?: boolean
+}
+
+export interface UiSnapshotTerminal {
+  type: string
+  cancelled?: boolean
+  code?: string | null
+  message?: string | null
+  model?: string | null
+  usage?: Record<string, unknown> | null
+}
+
+export interface UiSnapshotView {
+  runId: string
+  sessionId: string
+  tenantId?: string | number | null
+  userId?: string | number | null
+  runEpoch: string
+  snapshotVersion: string
+  coveredSeq: string
+  status: string
+  parts: UiSnapshotPart[]
+  pending: UiSnapshotPending[]
+  terminal?: UiSnapshotTerminal | null
+  materializedAtMs?: string | number | null
 }
 
 /**

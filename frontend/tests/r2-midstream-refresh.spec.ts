@@ -32,6 +32,7 @@ const api = vi.hoisted(() => ({
   health: vi.fn(),
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
   frontendToolResult: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
@@ -101,7 +102,7 @@ function snapshotOf(overrides: Record<string, unknown> = {}) {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: '5',
+    coveredSeq: '5',
     ...overrides
   }
 }
@@ -167,6 +168,7 @@ beforeEach(() => {
   api.feedbackSubmit.mockResolvedValue({ saved: true })
   api.cancel.mockResolvedValue({ cancelled: true, alreadyCancelled: false })
   api.deleteHistory.mockResolvedValue({})
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   api.runsCurrent.mockResolvedValue({
     found: false,
     runId: null,
@@ -174,7 +176,7 @@ beforeEach(() => {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: '0'
+    coveredSeq: null
   })
   installIdentityFixture()
 })
@@ -260,37 +262,36 @@ describe('R2 修 1：启动期不得用空态覆盖持久化镜像', () => {
 })
 
 describe('R2 修 2：在途轮的宿主只认本轮，绝不回落上一轮', () => {
-  it('无镜像且空宿主、archiveMaxSeq>0 时从 lastSeq=0 全量重放，正文完整且不重复', async () => {
+  it('无镜像且空宿主：正文由快照整体恢复，锚点为 coveredSeq，完整且不重复', async () => {
     const store = await freshStore()
     store.sessionId = SESSION
     // 空宿主现场：历史只有前一轮 + 本轮 USER（流中转录不落 assistant 正文），镜像无 runSeq/appliedSeq。
     api.history.mockResolvedValue(twoRoundsHistory())
-    api.runsCurrent.mockResolvedValue(snapshotOf({ archiveMaxSeq: '5' }))
-    api.reattachRun.mockImplementation(
-      (runId: string, handlers: { onFrame: (incoming: unknown) => void }, options?: { lastSeq?: string }) => {
-        // 服务端差量桩：只有 lastSeq=0 才补全量；若错误地拿 archiveMaxSeq=5 作锚点，只补尾部。
-        if (options?.lastSeq === '0') {
-          handlers.onFrame({ type: 'start', runId, sessionId: SESSION, seq: '1' })
-          handlers.onFrame({ type: 'delta', runId, text: '前半段。', seq: '2' })
-          handlers.onFrame({ type: 'delta', runId, text: '后半段。', seq: '3' })
-        } else {
-          handlers.onFrame({ type: 'delta', runId, text: '后半段。', seq: '6' })
-        }
-        return new Promise(() => {})
-      }
-    )
+    api.runsCurrent.mockResolvedValue(snapshotOf({ coveredSeq: '5' }))
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-2',
+      sessionId: SESSION,
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '5',
+      status: 'RUNNING',
+      parts: [{kind: 'text', text: '前半段。后半段。', seq: '3'}],
+      pending: [],
+      terminal: null
+    })
+    api.reattachRun.mockImplementation(() => new Promise(() => {}))
 
     await store.loadHistory()
     await flush()
 
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '0' })
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '5' })
     const assistants = store.messages.filter((message) => message.role === 'assistant')
     const current = assistants.at(-1)
     expect(current?.content).toBe('前半段。后半段。')
     expect(current?.content.match(/前半段。/g)).toHaveLength(1)
   })
 
-  it('空镜像 + 旧轮回答 + 服务器 pending：从 0 恢复当前轮完整正文，旧轮不变、工具不重复', async () => {
+  it('空镜像 + 旧轮回答 + 服务器 pending：快照恢复当前轮完整正文，旧轮不变、工具不重复', async () => {
     const store = await freshStore()
     store.sessionId = SESSION
     store.tabOwnership = 'owner'
@@ -313,24 +314,34 @@ describe('R2 修 2：在途轮的宿主只认本轮，绝不回落上一轮', ()
       snapshotStatus: 'SUSPENDED',
       pendingEntries: pending,
       awaitingExternal: true,
-      archiveMaxSeq: '5'
+      coveredSeq: '5'
     }))
-    api.reattachRun.mockImplementation(
-      (runId: string, handlers: { onFrame: (incoming: unknown) => void }, options?: { lastSeq?: string }) => {
-        if (options?.lastSeq === '0') {
-          handlers.onFrame({ type: 'start', runId, sessionId: SESSION, seq: '1' })
-          handlers.onFrame({ type: 'delta', runId, text: '新轮完整正文。', seq: '2', messageId: 'assistant-run-2' })
-        } else {
-          handlers.onFrame({ type: 'delta', runId, text: '正文。', seq: '6', messageId: 'assistant-run-2' })
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-2',
+      sessionId: SESSION,
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '5',
+      status: 'SUSPENDED',
+      parts: [
+        {kind: 'text', text: '新轮完整正文。', seq: '2'},
+        {
+          kind: 'tool', toolCallId: 'tc-pending', seq: '5',
+          tool: {name: 'start_export', kind: 'CONFIRM', args: '{}', status: 'PENDING', executed: false, result: null}
         }
-        return new Promise(() => {})
-      }
-    )
+      ],
+      pending: [{
+        batchIndex: 0, toolCallId: 'tc-pending', name: 'start_export', kind: 'CONFIRM',
+        args: '{}', status: 'PENDING', req: true, executed: false, claimedAtMs: '0', claimedEpoch: '0'
+      }],
+      terminal: null
+    })
+    api.reattachRun.mockImplementation(() => new Promise(() => {}))
 
     await store.restoreSuspendedSnapshot(() => true)
     await flush()
 
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '0' })
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '5' })
     // 旧轮回答原样保留（内容、runId、工具段都不得被当前轮改写）
     expect(oldAnswer.content).toBe('旧轮回答')
     expect(oldAnswer.runId).toBe('run-old')

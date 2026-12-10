@@ -72,7 +72,7 @@ beforeEach(() => {
   api.feedbackSubmit.mockResolvedValue({ saved: true, cancelled: false })
   api.history.mockResolvedValue({ sessionId: 'x', count: 0, messages: [] })
   api.reattachRun.mockImplementation(() => new Promise(() => {}))
-  api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '0' })
+  api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], awaitingExternal: false })
   installIdentityFixture()
 })
 
