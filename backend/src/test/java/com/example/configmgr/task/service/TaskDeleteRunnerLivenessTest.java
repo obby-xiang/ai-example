@@ -3,14 +3,17 @@ package com.example.configmgr.task.service;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
+import com.example.configmgr.file.FileStorageService;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.repo.JobItemRepository;
 import com.example.configmgr.job.repo.JobRepository;
 import com.example.configmgr.job.repo.ValidationIssueRepository;
 import com.example.configmgr.job.service.AsyncJobExecutor;
+import com.example.configmgr.job.service.JobCancellationRegistry;
 import com.example.configmgr.job.service.JobHeartbeatRegistry;
 import com.example.configmgr.job.service.JobProgressService;
 import com.example.configmgr.job.service.JobService;
+import com.example.configmgr.job.service.JobTerminalWriter;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskItemRepository;
@@ -20,6 +23,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -27,6 +34,8 @@ import java.sql.PreparedStatement;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * R1-13 / C1：删除闸门 = runner 是否仍活着，而不是 job 状态或心跳。
@@ -98,7 +107,8 @@ class TaskDeleteRunnerLivenessTest {
                     .isInstanceOf(ConflictException.class)
                     .satisfies(e -> {
                         assertThat(((ConflictException) e).getCode()).isEqualTo("JOB_ALREADY_RUNNING");
-                        assertThat(e.getMessage()).contains("收尾").contains("稍后重试");
+                        assertThat(e.getMessage()).contains("still finishing")
+                                .contains("retry after the job runner exits");
                     });
             assertThat(taskRepository.existsById(taskId)).as("被拒删期间任务仍在").isTrue();
 
@@ -119,7 +129,7 @@ class TaskDeleteRunnerLivenessTest {
                 .as("finish 清心跳不等于 runner 已退出").isTrue();
         assertThatThrownBy(() -> taskService.delete(taskId))
                 .isInstanceOf(ConflictException.class)
-                .satisfies(e -> assertThat(e.getMessage()).contains("收尾"));
+                .satisfies(e -> assertThat(e.getMessage()).contains("still finishing"));
 
         // AsyncJobExecutor 的 finally 等价动作：runner 真正退出后才允许级联。
         heartbeatRegistry.endRunner(job.getId());
@@ -135,17 +145,63 @@ class TaskDeleteRunnerLivenessTest {
         assertThat(issueRepository.findByJobIdAndDefCode(job.getId(), "R113-LIVE-ISSUE")).isEmpty();
     }
 
+    /**
+     * 任务已不存在（job 可读、task 查询为空）时必须 404，而不是 JOB_ALREADY_FINAL。
+     *
+     * <p>当前 schema 的 {@code fk_jobs_task} 不允许插入 orphan job，故本场景改为
+     * mock repository/service 的合法单元形态：job 行仍可读，锁 task 时抛 404。
+     */
     @Test
     void cancelMissingTaskReturns404NotJobFinal() {
+        long jobId = 404L;
         Job orphan = new Job();
+        orphan.setId(jobId);
         orphan.setTaskId(999_999L);
         orphan.setJobType(Job.JobType.EXPORT);
         orphan.setStatus(Job.JobStatus.RUNNING);
-        Job saved = jobRepository.saveAndFlush(orphan);
 
-        assertThatThrownBy(() -> jobService.cancel(saved.getId(), "r113-test"))
+        JobRepository jobs = mock(JobRepository.class);
+        when(jobs.findById(jobId)).thenReturn(java.util.Optional.of(orphan));
+        TaskService tasks = mock(TaskService.class);
+        when(tasks.lockForUpdate(999_999L))
+                .thenThrow(ResourceNotFoundException.of("Task", 999_999L));
+
+        JobService unit = new JobService(jobs,
+                mock(ValidationIssueRepository.class),
+                mock(TaskSseService.class),
+                mock(JobCancellationRegistry.class),
+                mock(JobHeartbeatRegistry.class),
+                mock(JobTerminalWriter.class),
+                mock(AsyncJobExecutor.class),
+                tasks,
+                mock(TaskItemRepository.class),
+                mock(JobItemRepository.class),
+                mock(TaskFileRepository.class),
+                mock(FileStorageService.class),
+                noOpTransactionManager());
+
+        assertThatThrownBy(() -> unit.cancel(jobId, "r113-test"))
                 .as("任务已不存在时 cancel 返回 404（不是 JOB_ALREADY_FINAL）")
-                .isInstanceOf(ResourceNotFoundException.class);
+                .isInstanceOf(ResourceNotFoundException.class)
+                .satisfies(e -> assertThat(((ResourceNotFoundException) e).getCode())
+                        .isEqualTo(ResourceNotFoundException.DEFAULT_CODE));
+    }
+
+    private static PlatformTransactionManager noOpTransactionManager() {
+        return new PlatformTransactionManager() {
+            @Override
+            public TransactionStatus getTransaction(TransactionDefinition definition) {
+                return new SimpleTransactionStatus();
+            }
+
+            @Override
+            public void commit(TransactionStatus status) {
+            }
+
+            @Override
+            public void rollback(TransactionStatus status) {
+            }
+        };
     }
 
     private void insertUncommittedChildRows(Connection connection, long taskId, long jobId) throws Exception {
