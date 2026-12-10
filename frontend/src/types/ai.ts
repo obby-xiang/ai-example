@@ -188,7 +188,9 @@ export interface FrontendToolClaimRequest {
 export type FrontendToolClaimResult = 'WON' | 'LOST' | 'STALE' | 'CANCELLED'
 
 export interface FrontendToolClaimAck {
-  result: FrontendToolClaimResult
+  /** 服务端裁决（与 `won` 同时成立才算胜出：`outcome==='WON' && won===true`）。 */
+  outcome: FrontendToolClaimResult
+  won: boolean
   runId: string
   toolCallId: string
   runEpoch?: string
@@ -201,8 +203,17 @@ export interface FrontendToolReissueRequest {
   snapshotVersion: string
 }
 
+/** reissue 成功重发的单条自动前端工具：令牌是该条目的唯一执行权凭证。 */
+export interface FrontendToolReissueItem {
+  toolCallId: string
+  name: string
+  executionToken: string
+}
+
+/** reissue 回包：`reissued` 为成功重发的条目数组（`skipped` 项不提供执行权）。 */
 export interface FrontendToolReissueAck {
-  reissued: number
+  reissued: FrontendToolReissueItem[]
+  skipped?: Array<{toolCallId: string; outcome: string}>
 }
 
 /** 前端工具回灌结果（响应体同样是裸对象）。 */

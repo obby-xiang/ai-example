@@ -130,8 +130,8 @@ beforeEach(() => {
   api.cancel.mockResolvedValue({})
   api.deleteHistory.mockResolvedValue({})
   api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
-  api.frontendToolClaim.mockResolvedValue({result: 'WON'})
-  api.reissueFrontendToolRequests.mockResolvedValue({reissued: 1})
+  api.frontendToolClaim.mockResolvedValue({outcome: 'WON', won: true})
+  api.reissueFrontendToolRequests.mockResolvedValue({reissued: []})
   installIdentityFixture()
 })
 
@@ -201,6 +201,8 @@ describe('K3.1 store/SSE 冻结回归', () => {
       name: entry.name,
       args: entry.arguments ?? '{}',
       timeoutSeconds: 120,
+      // 恢复期的请求帧由 reissue 铸造令牌并随帧下发；没有服务端令牌时前端不得认领。
+      executionToken: 'tok-freeze',
       seq: '9'
     } as never)
     await vi.waitFor(() => expect(api.frontendToolResult).toHaveBeenCalledTimes(1))

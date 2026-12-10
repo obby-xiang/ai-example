@@ -38084,6 +38084,32 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"仅修正结构化JSON序列化与序号占位，不修改SSE分块、UTF-8或Unicode解析。"},
         "verification-review": {"status":"checked","reason":"独立DeepSeek与K3最终批准；3个RED→GREEN、3个相邻单方法、隔离6391真Lua1/1 Skipped0及无端口失败关闭1/1有日志，test-compile通过；真Lua默认CI NOT_RUN，全量与真实服务合入后复测。"}
       }
+    },
+    {
+      "fingerprint": "sha256:50937138ddb3cd79005420a320265d6240d415e077a18e584b7b6e23587942c3",
+      "status": "reviewed",
+      "reason": "修复刷新恢复后自动前端工具reissue发生但claim/执行/回灌失败：恢复分支不再自造页签令牌，只使用服务端frame/reissued executionToken；ACK严格按outcome=WON且won=true，reissue类型与真实数组响应一致；缺令牌失败关闭，实时无anchor路径不claim。回包令牌按run隔离并复用forgetRunStreamDrive在终态/会话重置时清理，避免长期页签驻留。8个直接场景真实RED→GREEN，目标13/13及相邻契约测试通过；独立DeepSeek复审PASS，K3终审APPROVED。类型检查唯一既有夹具错误另批修复，全量与真实浏览器复测待合入后执行。",
+      "reviewedAt": "2026-12-10T21:17:36+08:00",
+      "reviewer": "DeepSeek施工agent-383；独立DeepSeek agent-301与agent-368最终PASS；K3.1 Pro agent-1648终审APPROVED",
+      "specChanges": [
+        {"change":"恢复claim只使用服务端frame.executionToken或reissued[].executionToken。","reason":"自造页签UUID与服务端已铸造令牌不匹配，claim必然STALE。","impact":"缺服务端令牌零claim/执行/回灌；实时无anchor不claim，不跳过后端唯一认领。"},
+        {"change":"claim ACK仅outcome=WON且won=true授权执行，reissued类型改为对象数组。","reason":"前端原读取不存在的result并把reissued写成number，WON也会被丢弃。","impact":"LOST/STALE/CANCELLED/缺字段均不执行，claim、执行、回灌和journal使用同一token与claimant。"},
+        {"change":"reissuedExecutionTokens按run清理并在会话重置全清。","reason":"避免跨run驻留敏感令牌和长期Map增长。","impact":"复用forgetRunStreamDrive既有收尾，无TTL/定时器/新存储；其他run令牌不受按run清理影响。"}
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"严格服务端令牌来源、WON+won判定、reissue登记与生命周期清理经双审；缺令牌可观测且不降级执行。"},
+        {"path":"frontend/src/types/ai.ts","status":"checked","reason":"ClaimAck与ReissueAck对齐后端真实outcome/won和对象数组契约，无number兼容联合。"},
+        {"path":"frontend/src/types/sse.ts","status":"checked","reason":"前端工具请求帧补充服务端executionToken字段，其他SSE帧结构不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有Map、forgetRunStreamDrive、reissue/claim API和类型，无新依赖、TTL或第二令牌来源。"},
+        "java-api-style": {"status":"not-affected","reason":"本批仅TypeScript；未使用IDEA格式化前端，保持既有风格。"},
+        "logging-exception-safety": {"status":"checked","reason":"缺令牌通过logCaughtError可观测并失败关闭，非WON不执行，未吞错或伪装成功。"},
+        "toc-interaction": {"status":"checked","reason":"恢复后自动工具静默认领执行，不新增技术提示；实时路径不变，缺令牌不重复副作用。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"严格使用服务端token并由后端CAS裁决唯一WON，token+claimant贯穿回灌；按run清理不影响其他run，后端Lua未改。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"仅调整结构化工具帧与ACK字段，不修改SSE分块、UTF-8或Unicode解析。"},
+        "verification-review": {"status":"checked","reason":"8个直接RED/GREEN含清理与空断言修正，目标13/13及相邻契约通过，独立DeepSeek和K3最终批准；既有夹具类型错误另批处理，全量/真实浏览器/多页签NOT_RUN。"}
+      }
     }
   ]
 }

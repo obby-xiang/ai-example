@@ -123,7 +123,7 @@ beforeEach(() => {
   api.history.mockResolvedValue({ sessionId: 'sess-c163', count: 0, messages: [] })
   api.runsCurrent.mockImplementation(() => Promise.resolve(snapshot()))
   api.uiSnapshot.mockImplementation(() => Promise.resolve(view()))
-  api.reissueFrontendToolRequests.mockResolvedValue({reissued: 0})
+  api.reissueFrontendToolRequests.mockResolvedValue({reissued: []})
   api.reattachRun.mockImplementation((_runId: string, handlers: { onClose: (info: { terminal: boolean; suspended: boolean }) => void }) => {
     handlers.onClose({ terminal: false, suspended: true })
     return Promise.resolve()

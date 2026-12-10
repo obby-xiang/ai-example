@@ -168,7 +168,7 @@ beforeEach(() => {
   api.frontendToolResult.mockResolvedValue({})
   api.confirm.mockResolvedValue(undefined)
   api.uiSnapshot.mockResolvedValue(snapshot())
-  api.reissueFrontendToolRequests.mockResolvedValue({reissued: 0})
+  api.reissueFrontendToolRequests.mockResolvedValue({reissued: []})
   vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({
     status: 404, headers: { get: () => 'application/json' }, json: async () => ({}),
     body: { cancel: async () => undefined }
