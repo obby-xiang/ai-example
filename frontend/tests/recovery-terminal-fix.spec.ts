@@ -232,7 +232,7 @@ describe('恢复读取失败不伪造业务终态', () => {
 
   it('持续 503 至自动恢复预算耗尽仍保留 pending/inFlight，不执行终局清理', async () => {
     vi.useFakeTimers()
-    const { store } = seed('SUSPENDED')
+    const { store } = seed('SUSPENDED', true)
     api.history.mockRejectedValue(unavailable())
     const pair = authoritative('SUSPENDED')
     api.runsCurrent.mockResolvedValue(pair.current)
@@ -246,6 +246,7 @@ describe('恢复读取失败不伪造业务终态', () => {
     expect(store.manualRecovery).toMatchObject({ reason: 'load', scope: 'history' })
     expect(store.recoveryGap).toMatchObject({ reason: 'history-unavailable' })
     expect(host.recoveryGap).toBe(true)
+    // 恢复建连（resumeSnapshotStream）会为仍有后续帧的本轮重新打开宿主流，SUSPENDED 同样为 true。
     expect(host).toMatchObject({ done: false, streaming: true })
     expect(pendingPart(host)).toMatchObject({ status: 'pending', requiresAction: true })
     expect(store.suspended).toBe(true)
@@ -326,7 +327,7 @@ function historyAssistant(outcome: string | null, runId = 'run-1') {
 
 describe('loadHistory 完整组合恢复', () => {
   it('空 history + current found=false + probe 200 RUNNING 不过期 pending', async () => {
-    const { store } = refreshedSeed('RUNNING')
+    const { store } = refreshedSeed('RUNNING', true)
     sse.probeReattach.mockResolvedValue({ status: 200, preparing: null, snapshotStatus: 'RUNNING' })
     const pair = authoritative('RUNNING')
     api.uiSnapshot.mockResolvedValue(pair.view)
@@ -340,7 +341,7 @@ describe('loadHistory 完整组合恢复', () => {
   })
 
   it('空 history + current found=false + probe 200 SUSPENDED 不过期 pending', async () => {
-    const { store } = refreshedSeed('SUSPENDED')
+    const { store } = refreshedSeed('SUSPENDED', true)
     sse.probeReattach.mockResolvedValue({ status: 200, preparing: null, snapshotStatus: 'SUSPENDED' })
     const pair = authoritative('SUSPENDED')
     api.uiSnapshot.mockResolvedValue(pair.view)
@@ -349,6 +350,7 @@ describe('loadHistory 完整组合恢复', () => {
 
     const host = store.messages.find((message) => message.runId === 'run-1') as ChatMessage
     expect(pendingPart(host)).toMatchObject({ status: 'pending', requiresAction: true })
+    // 恢复建连后 SUSPENDED 也重新打开宿主流（resumeSnapshotStream），pending 不过期由段与 inFlight 断言承担。
     expect(host).toMatchObject({ done: false, streaming: true })
     expect(mirror().inFlight).toBe(true)
   })
@@ -386,7 +388,7 @@ describe('loadHistory 完整组合恢复', () => {
   })
 
   it('history 503 + current DONE 由权威终态优先收口且保留 history 错误台账', async () => {
-    const { store } = refreshedSeed('SUSPENDED')
+    const { store } = refreshedSeed('SUSPENDED', true)
     api.history.mockRejectedValue(unavailable())
     const pair = authoritative('DONE', {terminal: {type: 'done'}})
     api.runsCurrent.mockResolvedValue(pair.current)

@@ -147,9 +147,20 @@ describe('410 SESSION_PURGED ⇒ 本地换会话恢复（不 DELETE、不自动�
 
   it('下一次发送带新 sid，不再复用旧 sessionId', async () => {
     const store = seedPurgedTab()
+    // 新会话没有权威在途轮：purge 后的恢复对账需要可读的空 /runs/current，
+    // 否则对账失败会发布 manualRecovery 并持续禁发（与本用例验证的“新 sid 可发送”无关）。
+    api.runsCurrent.mockResolvedValue({
+      found: false, runId: null, snapshotStatus: null, pendingEntries: [],
+      unresolvedExternal: [], awaitingExternal: false
+    })
     api.chat.mockRejectedValueOnce(purged())
     await store.send('第一条')
     const nextId = store.sessionId
+
+    // purge 后的对账排期 400ms；等恢复完成、业务写门禁解除后再发第二条（不固定 sleep）。
+    await vi.waitFor(() => expect(store.restoringRecovery).toBe(false))
+    expect(store.manualRecovery).toBeNull()
+    expect(store.businessWriteBlocked).toBe(false)
 
     api.chat.mockResolvedValueOnce(undefined)
     const second = await store.send('第二条')
