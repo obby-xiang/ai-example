@@ -6,6 +6,7 @@ import com.example.configmgr.ai.tenant.TenantUser;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * <b>判死强释放不得跨身份</b>。
@@ -46,9 +47,11 @@ class SessionGateDeadHolderIdentityTest {
 		assertThat(this.fake.value(holderLockKey)).as("前置：锁落在带身份的键上").isNotNull();
 		assertThat(this.gate.heldSessions()).isEqualTo(1);
 
-		// 无身份（legacy 视图）的判死强释放：sessionId/runId 相同，但持有者属于另一个身份。
+		// 无身份（legacy 视图）的判死强释放：生产已改为无身份 fail-closed。
 		assertThat(RequestContextUtils.currentOrNull()).isNull();
-		this.gate.releaseDeadHeld(SESSION_ID, RUN_ID);
+		assertThatThrownBy(() -> this.gate.releaseDeadHeld(SESSION_ID, RUN_ID))
+			.as("无身份判死强释放必须 fail-closed")
+			.isInstanceOf(IllegalStateException.class);
 
 		assertThat(this.gate.heldSessions()).as("不得摘掉别的身份的进程内门（也不得取消它的 watchdog）")
 			.isEqualTo(1);

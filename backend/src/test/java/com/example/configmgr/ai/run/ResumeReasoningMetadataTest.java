@@ -7,6 +7,7 @@ import com.example.configmgr.ai.context.MemoryWindow;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.memory.ReasoningOrigin;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
@@ -107,78 +108,86 @@ class ResumeReasoningMetadataTest {
 	/** 有推理元数据（含未知/嵌套键）：续跑重建的 assistant 必须逐键保真，配对不变。 */
 	@Test
 	void opaqueReasoningMetadataSurvivesSuspendAndResume() {
-		Map<String, Object> metadata = new LinkedHashMap<>();
-		metadata.put("reasoningContent", "先看任务，再启动导出。");
-		metadata.put("encryptedContent", "gAAAAB-opaque-ciphertext==");
-		metadata.put("signature", "sig-abc-123");
-		metadata.put("thinking", Map.of("budget", 1024, "trace", List.of("步骤1", "步骤2")));
-		metadata.put("vendorXUnknownField", List.of(Map.of("k", "v")));
-		// 跨供应方隔离：来源标记（中性 providerId/modelId）也必须原样过桥
-		metadata.put(ReasoningOrigin.KEY_PROVIDER_ID, 7L);
-		metadata.put(ReasoningOrigin.KEY_MODEL_ID, "model-a");
-		seedSuspendedRun(metadata);
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			Map<String, Object> metadata = new LinkedHashMap<>();
+			metadata.put("reasoningContent", "先看任务，再启动导出。");
+			metadata.put("encryptedContent", "gAAAAB-opaque-ciphertext==");
+			metadata.put("signature", "sig-abc-123");
+			metadata.put("thinking", Map.of("budget", 1024, "trace", List.of("步骤1", "步骤2")));
+			metadata.put("vendorXUnknownField", List.of(Map.of("k", "v")));
+			// 跨供应方隔离：来源标记（中性 providerId/modelId）也必须原样过桥
+			metadata.put(ReasoningOrigin.KEY_PROVIDER_ID, 7L);
+			metadata.put(ReasoningOrigin.KEY_MODEL_ID, "model-a");
+			seedSuspendedRun(metadata);
 
-		List<Message> history = resumeAndCaptureHistory();
+			List<Message> history = resumeAndCaptureHistory();
 
-		AssistantMessage assistant = assistantWithToolCalls(history);
-		assertThat(assistant.getMetadata()).as("整份 metadata map 原样恢复（不解析、不截断、不丢未知键）")
-			.containsAllEntriesOf(metadata);
-		assertThat(assistant.getMetadata()).containsEntry("encryptedContent", "gAAAAB-opaque-ciphertext==");
-		assertThat(assistant.getToolCalls()).hasSize(1);
-		assertThat(assistant.getToolCalls().get(0).id()).isEqualTo(CALL_ID);
-		assertThat(assistant.getToolCalls().get(0).arguments()).isEqualTo(ARGS);
-		assertThat(pairingOf(history)).as("assistant(tool_calls) 后紧跟同 id 的 role:tool")
-			.isEqualTo(CALL_ID);
+			AssistantMessage assistant = assistantWithToolCalls(history);
+			assertThat(assistant.getMetadata()).as("整份 metadata map 原样恢复（不解析、不截断、不丢未知键）")
+				.containsAllEntriesOf(metadata);
+			assertThat(assistant.getMetadata()).containsEntry("encryptedContent", "gAAAAB-opaque-ciphertext==");
+			assertThat(assistant.getToolCalls()).hasSize(1);
+			assertThat(assistant.getToolCalls().get(0).id()).isEqualTo(CALL_ID);
+			assertThat(assistant.getToolCalls().get(0).arguments()).isEqualTo(ARGS);
+			assertThat(pairingOf(history)).as("assistant(tool_calls) 后紧跟同 id 的 role:tool")
+				.isEqualTo(CALL_ID);
+		}
 	}
 
 	/** 没有 metadata 的旧条目：重建出的 assistant 不带 metadata 键，配对同样不变（不得凭空造键）。 */
 	@Test
 	void assistantWithoutMetadataResumesCleanly() {
-		seedSuspendedRun(null);
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			seedSuspendedRun(null);
 
-		List<Message> history = resumeAndCaptureHistory();
+			List<Message> history = resumeAndCaptureHistory();
 
-		AssistantMessage assistant = assistantWithToolCalls(history);
-		assertThat(assistant.getMetadata())
-			.as("没有 metadata 就不写推理键（Spring AI 自身的 messageType 除外）")
-			.doesNotContainKey("reasoningContent")
-			.doesNotContainKey("encryptedContent");
-		assertThat(assistant.getToolCalls().get(0).id()).isEqualTo(CALL_ID);
-		assertThat(pairingOf(history)).isEqualTo(CALL_ID);
+			AssistantMessage assistant = assistantWithToolCalls(history);
+			assertThat(assistant.getMetadata())
+				.as("没有 metadata 就不写推理键（Spring AI 自身的 messageType 除外）")
+				.doesNotContainKey("reasoningContent")
+				.doesNotContainKey("encryptedContent");
+			assertThat(assistant.getToolCalls().get(0).id()).isEqualTo(CALL_ID);
+			assertThat(pairingOf(history)).isEqualTo(CALL_ID);
+		}
 	}
 
 	/** 存储层：{@code saveSuspended} 的 metadata 是<b>不透明 JSON</b>，落库/回读逐键相等。 */
 	@Test
 	void saveSuspendedPersistsTheWholeMetadataMapOpaquely() throws Exception {
-		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
-		snapshot.setStatus(RunSnapshot.SUSPENDED);
-		this.store.save(snapshot);
-		Map<String, Object> metadata = new LinkedHashMap<>();
-		metadata.put("reasoningContent", "思考");
-		metadata.put("encryptedContent", "opaque==");
-		metadata.put("nested", Map.of("a", List.of(1, 2, 3)));
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+			snapshot.setStatus(RunSnapshot.SUSPENDED);
+			this.store.save(snapshot);
+			Map<String, Object> metadata = new LinkedHashMap<>();
+			metadata.put("reasoningContent", "思考");
+			metadata.put("encryptedContent", "opaque==");
+			metadata.put("nested", Map.of("a", List.of(1, 2, 3)));
 
-		this.store.saveSuspended(RUN_ID, "", List.of(entry()), List.of(new UserMessage("问题")), this.codec,
-				metadata);
+			this.store.saveSuspended(RUN_ID, "", List.of(entry()), List.of(new UserMessage("问题")), this.codec,
+					metadata);
 
-		RunSnapshot stored = this.store.get(RUN_ID);
-		assertThat(stored.getAssistantMetadata()).containsAllEntriesOf(metadata);
-		String json = this.mapper.writeValueAsString(stored);
-		RunSnapshot readBack = this.mapper.readValue(json, RunSnapshot.class);
-		assertThat(readBack.getAssistantMetadata()).as("未知键/嵌套结构过的就是纯 JSON 往返")
-			.containsAllEntriesOf(metadata);
+			RunSnapshot stored = this.store.get(RUN_ID);
+			assertThat(stored.getAssistantMetadata()).containsAllEntriesOf(metadata);
+			String json = this.mapper.writeValueAsString(stored);
+			RunSnapshot readBack = this.mapper.readValue(json, RunSnapshot.class);
+			assertThat(readBack.getAssistantMetadata()).as("未知键/嵌套结构过的就是纯 JSON 往返")
+				.containsAllEntriesOf(metadata);
+		}
 	}
 
 	/** 旧 5 参 {@code saveSuspended} 仍可用：metadata 为 null（"没有"与"有但为空"不混）。 */
 	@Test
 	void oldSaveSuspendedSignatureLeavesMetadataNull() {
-		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
-		snapshot.setStatus(RunSnapshot.SUSPENDED);
-		this.store.save(snapshot);
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+			snapshot.setStatus(RunSnapshot.SUSPENDED);
+			this.store.save(snapshot);
 
-		this.store.saveSuspended(RUN_ID, "", List.of(entry()), List.of(new UserMessage("问题")), this.codec);
+			this.store.saveSuspended(RUN_ID, "", List.of(entry()), List.of(new UserMessage("问题")), this.codec);
 
-		assertThat(this.store.get(RUN_ID).getAssistantMetadata()).isNull();
+			assertThat(this.store.get(RUN_ID).getAssistantMetadata()).isNull();
+		}
 	}
 
 	/** 预算面：reasoning 计入估算（不做部分文本截断），整轮淘汰也不拆 assistant/tool 配对。 */
@@ -224,19 +233,21 @@ class ResumeReasoningMetadataTest {
 	 */
 	@Test
 	void resumedHistoryReplaysReasoningOnlyForTheSameProvider() {
-		Map<String, Object> metadata = new LinkedHashMap<>();
-		metadata.put("reasoningContent", "续跑前的思考");
-		metadata.put("encryptedContent", "opaque==");
-		metadata.put(ReasoningOrigin.KEY_PROVIDER_ID, 7L);
-		metadata.put(ReasoningOrigin.KEY_MODEL_ID, "model-a");
-		seedSuspendedRun(metadata);
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			Map<String, Object> metadata = new LinkedHashMap<>();
+			metadata.put("reasoningContent", "续跑前的思考");
+			metadata.put("encryptedContent", "opaque==");
+			metadata.put(ReasoningOrigin.KEY_PROVIDER_ID, 7L);
+			metadata.put(ReasoningOrigin.KEY_MODEL_ID, "model-a");
+			seedSuspendedRun(metadata);
 
-		List<Message> history = resumeAndCaptureHistory();
+			List<Message> history = resumeAndCaptureHistory();
 
-		assertThat(reasoningSentAfter(history, 7L)).as("同供应方续跑：思考照常回放（不回归）")
-			.isEqualTo("续跑前的思考");
-		assertThat(reasoningSentAfter(history, 8L)).as("换成别的供应方：只丢推理字段，结构不变")
-			.isNull();
+			assertThat(reasoningSentAfter(history, 7L)).as("同供应方续跑：思考照常回放（不回归）")
+				.isEqualTo("续跑前的思考");
+			assertThat(reasoningSentAfter(history, 8L)).as("换成别的供应方：只丢推理字段，结构不变")
+				.isNull();
+		}
 	}
 
 	// ── 辅助 ────────────────────────────────────────────────────────────────

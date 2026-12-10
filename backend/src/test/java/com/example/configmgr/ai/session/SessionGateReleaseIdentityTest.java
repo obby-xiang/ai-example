@@ -5,6 +5,7 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * <b>正常释放不得因"当拍身份 ≠ acquire 身份"而永久残留</b>。
@@ -96,11 +97,17 @@ class SessionGateReleaseIdentityTest {
 		}
 		assertThat(RequestContextUtils.currentOrNull()).as("前置：当前线程无身份（legacy 视图）").isNull();
 
-		assertThat(this.gate.release(SESSION, RUN, TOKEN)).as("三元组命中两条记录 ⇒ 不猜、不释放").isFalse();
+		assertThatThrownBy(() -> this.gate.release(SESSION, RUN, TOKEN))
+			.as("无身份 release 必须 fail-closed（不再静默返回 false）")
+			.isInstanceOf(IllegalStateException.class);
 
-		assertThat(this.gate.heldSessions()).isEqualTo(2);
-		assertThat(this.fake.value(SessionGate.gateKey(SESSION, TENANT, USER))).isNotNull();
-		assertThat(this.fake.value(SessionGate.gateKey(SESSION, OTHER_TENANT, OTHER_USER))).isNotNull();
+		// 第三身份也不是"猜一把"的授权：两条同名三元组仍拒绝猜，锁与进程内门都不动。
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(3L, 303L)) {
+			assertThat(this.gate.release(SESSION, RUN, TOKEN)).as("第三身份同样不猜、不释放").isFalse();
+			assertThat(this.gate.heldSessions()).isEqualTo(2);
+			assertThat(this.fake.value(SessionGate.gateKey(SESSION, TENANT, USER))).isNotNull();
+			assertThat(this.fake.value(SessionGate.gateKey(SESSION, OTHER_TENANT, OTHER_USER))).isNotNull();
+		}
 	}
 
 }

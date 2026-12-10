@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -53,7 +54,9 @@ class RunStoreCreateIfAbsentTest {
 		assertThat(after.getRound()).as("轮次不得回拨").isEqualTo(5);
 		assertThat(after.getToolSteps()).as("步数不得回拨").isEqualTo(9);
 		assertThat(after.getMessageJson()).as("完整历史不得被清空").containsExactly("live-history");
-		assertThat(this.store.get(RUN_ID)).as("身份键语义不变：无身份读口只看 legacy 键").isNull();
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			assertThat(this.store.get(RUN_ID)).as("身份键语义不变：其他身份读不到该记录（记录身份 9001/7）").isNull();
+		}
 
 		RunSnapshot fresh = snapshot(NEW_RUN_ID, 1, 0, List.of("first"));
 		assertThat(this.store.createIfAbsent(fresh)).as("不存在 ⇒ 创建并落库").isTrue();

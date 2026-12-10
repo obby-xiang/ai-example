@@ -95,20 +95,22 @@ class SessionGateBusyUnknownTest {
 
 	@Test
 	void renewReturningZeroMarksTheGateDegraded() {
-		AtomicLong acquireCalls = new AtomicLong();
-		when(this.redis.opsForValue()).thenReturn(this.values);
-		when(this.values.get(anyString())).thenReturn(null);
-		// 第一次取门成功（1），之后所有续期返回 0（锁已被换主）。
-		when(this.redis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
-			.thenAnswer(invocation -> acquireCalls.getAndIncrement() == 0 ? 1L : 0L);
-		this.properties.getSession().getLock().setWatchdog(Duration.ofMillis(10));
-		SessionGate gate = new SessionGate(this.redis, this.properties);
-		assertThat(gate.acquire(SESSION, MY_RUN)).as("取门成功").isNull();
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			AtomicLong acquireCalls = new AtomicLong();
+			when(this.redis.opsForValue()).thenReturn(this.values);
+			when(this.values.get(anyString())).thenReturn(null);
+			// 第一次取门成功（1），之后所有续期返回 0（锁已被换主）。
+			when(this.redis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
+				.thenAnswer(invocation -> acquireCalls.getAndIncrement() == 0 ? 1L : 0L);
+			this.properties.getSession().getLock().setWatchdog(Duration.ofMillis(10));
+			SessionGate gate = new SessionGate(this.redis, this.properties);
+			assertThat(gate.acquire(SESSION, MY_RUN)).as("取门成功").isNull();
 
-		SessionGate.Busy busy = awaitDegraded(gate);
+			SessionGate.Busy busy = awaitDegraded(gate);
 
-		assertThat(busy).as("另一轮尝试取门时必须拿到 Busy").isNotNull();
-		assertThat(busy.degraded()).as("RT-34：续期返回 0 ⇒ 跨实例互斥已失效，必须如实报降级").isTrue();
+			assertThat(busy).as("另一轮尝试取门时必须拿到 Busy").isNotNull();
+			assertThat(busy.degraded()).as("RT-34：续期返回 0 ⇒ 跨实例互斥已失效，必须如实报降级").isTrue();
+		}
 	}
 
 	/** 等 watchdog 拍到一次续期失败（轮询而不是裸 sleep，失败立即断言失败）。 */

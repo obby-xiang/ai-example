@@ -141,8 +141,11 @@ class ResilientChatServiceDriveIsolationTest {
 			return Flux.just(chunk("好了"), terminal());
 		});
 
-		SseChatEmitter out = this.registry.of(RUN_ID);
-		FrameWire.attachTo(out);
+		SseChatEmitter out;
+		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(A)) {
+			out = this.registry.of(RUN_ID);
+			FrameWire.attachTo(out);
+		}
 		ExecutorService worker = Executors.newSingleThreadExecutor();
 		try {
 			Future<?> turn = worker.submit(() -> as(A, () -> {

@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -72,39 +73,43 @@ class StreamWatchdogGateWaitBudgetTest {
 
 	@Test
 	void beaconAccumulatesGateWaitIncludingTheOngoingWindow() throws Exception {
-		this.beacon.beginGateWait(RUN_ID);
-		Thread.sleep(150L);
-		long duringWait = this.beacon.gateWaitMs(RUN_ID);
-		assertThat(duringWait).as("等待进行中：包含当前窗口（看门狗每拍都要读到已扣的量）")
-				.isGreaterThanOrEqualTo(100L);
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			this.beacon.beginGateWait(RUN_ID);
+			Thread.sleep(150L);
+			long duringWait = this.beacon.gateWaitMs(RUN_ID);
+			assertThat(duringWait).as("等待进行中：包含当前窗口（看门狗每拍都要读到已扣的量）")
+					.isGreaterThanOrEqualTo(100L);
 
-		this.beacon.endGateWait(RUN_ID);
-		long afterWait = this.beacon.gateWaitMs(RUN_ID);
-		assertThat(afterWait).isGreaterThanOrEqualTo(duringWait);
-		Thread.sleep(120L);
-		assertThat(this.beacon.gateWaitMs(RUN_ID))
-				.as("等待结束后冻结为已结束窗口之和，不再增长")
-				.isLessThan(afterWait + 100L);
+			this.beacon.endGateWait(RUN_ID);
+			long afterWait = this.beacon.gateWaitMs(RUN_ID);
+			assertThat(afterWait).isGreaterThanOrEqualTo(duringWait);
+			Thread.sleep(120L);
+			assertThat(this.beacon.gateWaitMs(RUN_ID))
+					.as("等待结束后冻结为已结束窗口之和，不再增长")
+					.isLessThan(afterWait + 100L);
+		}
 	}
 
 	@Test
 	void totalBudgetPausesWhileGateWaits() throws Exception {
-		this.watchdog = watchdogWith(Duration.ofSeconds(2));
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			this.watchdog = watchdogWith(Duration.ofSeconds(2));
 
-		this.beacon.beginGateWait(RUN_ID);
-		// 跨过一个整预算（2s）再等 0.5s：等待期不计预算
-		Thread.sleep(2500L);
-		assertThat(this.violation.get())
-				.as("挂起等待期间不得判 TOTAL_BUDGET（等人的时间不计入预算）")
-				.isNull();
+			this.beacon.beginGateWait(RUN_ID);
+			// 跨过一个整预算（2s）再等 0.5s：等待期不计预算
+			Thread.sleep(2500L);
+			assertThat(this.violation.get())
+					.as("挂起等待期间不得判 TOTAL_BUDGET（等人的时间不计入预算）")
+					.isNull();
 
-		this.beacon.endGateWait(RUN_ID);
-		// 等待结束后计时恢复：0.5s（等待前已用）+ 3.2s 新增 > 2s 预算
-		Thread.sleep(3200L);
-		assertThat(this.violation.get())
-				.as("等待结束后预算照常判定，且 code 为 TOTAL_BUDGET")
-				.isNotNull();
-		assertThat(this.violation.get().getCode()).isEqualTo(StreamViolationException.TOTAL_BUDGET);
+			this.beacon.endGateWait(RUN_ID);
+			// 等待结束后计时恢复：0.5s（等待前已用）+ 3.2s 新增 > 2s 预算
+			Thread.sleep(3200L);
+			assertThat(this.violation.get())
+					.as("等待结束后预算照常判定，且 code 为 TOTAL_BUDGET")
+					.isNotNull();
+			assertThat(this.violation.get().getCode()).isEqualTo(StreamViolationException.TOTAL_BUDGET);
+		}
 	}
 
 	@Test
