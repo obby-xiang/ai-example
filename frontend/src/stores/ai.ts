@@ -11448,11 +11448,12 @@ export const useAiStore = defineStore('ai', {
                 }
                 if (error instanceof ApiError) {
                     logCaughtError(error, 'stores/ai.ts:8502')
-                    const fallback = translate('ai.notice.toolSubmitFailed')
+                    // 后端规范化、用户可读的错误文本交给调用方（runFrontendTool 的 unknown reason）；
+                    // 通用 notice 仍走本地化键，非 ApiError 才落本地化 fallback。
                     if (this.activeForm?.toolCallId !== toolCallId || this.activeForm.status !== 'submitting') {
                         setNotice(this, 'ai.notice.toolSubmitFailed')
                     }
-                    return {ok: false, message: fallback, uncertain: isUnknownOutcomeError(error)}
+                    return {ok: false, message: error.message, uncertain: isUnknownOutcomeError(error)}
                 }
                 // 非后端错误（内部异常 / 网络桩）一律落本地化兜底 —— 原文不上屏、也不回给表单。
                 const fallback = translate('ai.notice.toolSubmitFailed')
