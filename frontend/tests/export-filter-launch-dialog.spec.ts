@@ -9,6 +9,7 @@ import type { ExportFilterItemInput, ExportFilterOption, ExportFilterSchema, Exp
 import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
 import ExportFilterFields from '@/components/export/ExportFilterFields.vue'
 import { ElMessage, ElOption, ElSelect } from 'element-plus'
+import ElementPlus from 'element-plus'
 import { ApiError } from '@/api/http'
 import { resetAiIdentityCache, writeAiIdentity } from '@/utils/ai-identity'
 import { saveWizardDraft, wizardDraftKey } from '@/utils/wizard-drafts'
@@ -1169,6 +1170,62 @@ describe('ExportWizardView fixed filter launch', () => {
     await flushPromises()
     expect(wrapper.findComponent(ExportFilterLaunchDialog).exists()).toBe(false)
     expect(wizardApi.createJob).not.toHaveBeenCalled()
+  })
+
+  it('真实 DefSelector 渲染行并保留选择/风险标注/提交流程', async () => {
+    wizardApi.getTask.mockResolvedValue(selectDefsTask())
+    wizardApi.listDefinitions.mockResolvedValue([
+      { code: 'CURRENCY', name: '币种', level: 'GLOBAL', fields: [] },
+      { code: 'ROLE_DICT', name: '角色字典', level: 'GLOBAL', fields: [] }
+    ] as never)
+    api.schema.mockResolvedValue({
+      schema,
+      currentValues: [{ defCode: 'CURRENCY', conditions: {} }],
+      revision: '4',
+      fingerprint: 'fp-frozen'
+    })
+    api.launch.mockResolvedValue({ id: 19, taskId: '7', jobType: 'EXPORT', status: 'PENDING' } as never)
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mount(ExportWizardView, {
+      attachTo: document.body,
+      global: { plugins: [pinia, ElementPlus] }
+    })
+    try {
+      await flushPromises()
+
+      // 真实表格行：code/name 来自 listDefinitions，勾选框带本地变更风险标注
+      expect(wrapper.text()).toContain('CURRENCY')
+      expect(wrapper.text()).toContain('币种')
+      expect(wrapper.text()).toContain('ROLE_DICT')
+      expect(wrapper.text()).toContain('角色字典')
+      const rowCheckbox = wrapper.find('[data-ai-label="币种（CURRENCY）"]')
+      expect(rowCheckbox.exists()).toBe(true)
+      expect(rowCheckbox.attributes('data-ai-risk')).toBe('mutate-local')
+      expect(wrapper.find('[data-ai-label="角色字典（ROLE_DICT）"]').exists()).toBe(true)
+
+      await rowCheckbox.trigger('click')
+      await flushPromises()
+      expect(wrapper.text()).toContain('已选 1 个配置项')
+
+      wrapper.findComponent({ name: 'TaskWizard' }).vm.$emit('next')
+      await flushPromises()
+      expect(wizardApi.selectDefs).toHaveBeenCalledWith('7', ['CURRENCY'])
+      expect(wrapper.findComponent(ExportFilterLaunchDialog).exists()).toBe(true)
+
+      await wrapper.get('[data-testid="filter-CURRENCY-code"]').setValue('USD')
+      await flushPromises()
+      await wrapper.get('[data-testid="export-filter-submit"]').trigger('click')
+      await flushPromises()
+      expect(api.launch).toHaveBeenCalledWith('7', {
+        taskId: '7',
+        items: [{ defCode: 'CURRENCY', conditions: { code: 'USD' } }],
+        revision: '4',
+        fingerprint: 'fp-frozen'
+      })
+    } finally {
+      wrapper.unmount()
+    }
   })
 
   /** 装载完整导出向导（真弹窗、真表单）；身份由用例自行安装。 */
