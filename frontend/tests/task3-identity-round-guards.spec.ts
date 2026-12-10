@@ -13,7 +13,7 @@ import { formDraftStorageKey, resetAiIdentityCache, sessionLockName, writeAiIden
 import { installIdentityFixture } from './ai-identity-fixture'
 import { translate } from '@/composables/useCopy'
 import { createFakeChat, type FakeChat } from './ai-fake-transport'
-import { FakeBroadcastChannel, FakeLockManager } from './tab-ownership-fixtures'
+import { FakeBroadcastChannel, FakeLockManager, channels } from './tab-ownership-fixtures'
 import type { ChatMessage } from '@/types/ai'
 
 const api = vi.hoisted(() => ({
@@ -56,7 +56,9 @@ beforeEach(() => {
   for (const fn of Object.values(api)) {
     fn.mockReset()
   }
-  installIdentityFixture({ sessionId: 7001 })
+  // 会话号契约是十进制字符串；传 number 会被 normalizeSessionId 拒收并退化为按 installSeq 自增，
+  // 导致同文件不同用例的指针号漂移（锁名/发号断言随之错位）。
+  installIdentityFixture({ sessionId: '7001' })
   api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   api.tenantUsers.mockResolvedValue(DIRECTORY)
   api.createSession.mockResolvedValue('8001')
@@ -80,6 +82,13 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  // 收掉本例的 fake transport 与观察频道，避免旧回包/旧广播在下一例继续写共享 storage。
+  for (const transport of fakeChat?.transports ?? []) {
+    transport.close({ reason: 'test-teardown' })
+  }
+  for (const channel of [...channels]) {
+    channel.close()
+  }
   vi.unstubAllGlobals()
   Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true })
 })
