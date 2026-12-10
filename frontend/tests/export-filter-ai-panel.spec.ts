@@ -41,6 +41,10 @@ beforeEach(() => {
   sessionStorage.clear()
   setActivePinia(createPinia())
   vi.stubGlobal('ResizeObserver', ResizeObserverStub)
+  // 调用次数断言（取消只发一次）不得被同文件前序用例的调用污染。
+  for (const fn of Object.values(api)) {
+    fn.mockReset()
+  }
   api.health.mockResolvedValue({ available: true })
   api.history.mockResolvedValue({ messages: [] })
   taxUnitApi.list.mockReset()
@@ -281,9 +285,10 @@ describe('AI export filter terminal rendering', () => {
     await wrapper.vm.$nextTick()
     expectSameForm(wrapper, true, '已取消')
 
+    // 导出筛选卡没有独立"提交审核"步骤：拒绝与取消同按一次撤销呈现为「已取消」。
     part.status = 'rejected'
     await wrapper.vm.$nextTick()
-    expectSameForm(wrapper, true, '提交未通过')
+    expectSameForm(wrapper, true, '已取消')
 
     part.status = 'succeeded'
     await wrapper.vm.$nextTick()
@@ -292,7 +297,7 @@ describe('AI export filter terminal rendering', () => {
     part.status = 'rejected'
     part.decision = undefined
     await wrapper.vm.$nextTick()
-    expectSameForm(wrapper, true, '提交未通过')
+    expectSameForm(wrapper, true, '已取消')
 
     part.status = 'cancelled'
     await wrapper.vm.$nextTick()
@@ -303,7 +308,8 @@ describe('AI export filter terminal rendering', () => {
     historyPart.args = args(finalItems)
     historyPart.requiresAction = false
     await flushPromises()
-    expectSameForm(wrapper, true, '提交未通过')
+    // 导出筛选卡的拒绝/取消统一按一次撤销呈现为「已取消」（无独立"提交审核"步骤）。
+    expectSameForm(wrapper, true, '已取消')
 
     historyPart.decision = 'rejected'
     await wrapper.vm.$nextTick()
