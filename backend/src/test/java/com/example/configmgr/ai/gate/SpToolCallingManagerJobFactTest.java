@@ -10,7 +10,9 @@ import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
+import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolMeta;
+import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
@@ -32,6 +34,7 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -57,9 +60,10 @@ class SpToolCallingManagerJobFactTest {
     private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
     private final SseChatEmitter emitter = mock(SseChatEmitter.class);
     private final AiProperties properties = new AiProperties();
+    private final FakeStartImportTool fakeTool = new FakeStartImportTool();
     private final AtomicInteger executions = new AtomicInteger();
-    private final AtomicReference<Long> createdJobId = new AtomicReference<>();
-    private final AtomicReference<String> failingTool = new AtomicReference<>();
+    private final AtomicInteger callSeq = new AtomicInteger();
+    private final AtomicLong nextJobId = new AtomicLong(4242L);
     private final AtomicReference<CountDownLatch> timeoutStarted = new AtomicReference<>();
     private final AtomicReference<CountDownLatch> timeoutRelease = new AtomicReference<>();
     private final AtomicReference<CountDownLatch> timeoutFinished = new AtomicReference<>();
@@ -82,29 +86,36 @@ class SpToolCallingManagerJobFactTest {
             Map<String, Object> context = ((ToolCallingChatOptions) prompt.getOptions()).getToolContext();
             AtomicReference<Long> holder = context.get("createdJobId") instanceof AtomicReference<?> raw
                     ? (AtomicReference<Long>) raw : null;
-            if (pending.getName().startsWith("start_") && holder != null && timeoutStarted.get() == null) {
-                holder.set(jobIdFor(pending.getName()));
-            }
-            if ("start_export".equals(pending.getName()) && timeoutStarted.get() != null) {
-                timedOutHolder.set(holder);
-                timeoutStarted.get().countDown();
-                try {
-                    if (!timeoutRelease.get().await(5, TimeUnit.SECONDS)) {
-                        throw new IllegalStateException("timeout release was not opened");
-                    }
-                } catch (InterruptedException ex) {
-                    Thread.currentThread().interrupt();
-                } finally {
-                    timeoutFinished.get().countDown();
+            if (AiToolNames.ConfirmTool.of(pending.getName()).isPresent()) {
+                if (holder == null) {
+                    throw new IllegalStateException("createdJobId holder missing for " + pending.getName());
                 }
+                if (timeoutStarted.get() != null) {
+                    // 作业已在工具体内创建，随后工具卡住：holder 先写入，超时后由 manager 丢弃。
+                    holder.set(nextJobId.getAndAdd(202L));
+                    timedOutHolder.set(holder);
+                    timeoutStarted.get().countDown();
+                    try {
+                        if (!timeoutRelease.get().await(5, TimeUnit.SECONDS)) {
+                            throw new IllegalStateException("timeout release was not opened");
+                        }
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                    } finally {
+                        timeoutFinished.get().countDown();
+                    }
+                    return fakeTool.startImport(7L);
+                }
+                // 受控替身先执行：失败（fake 抛异常）不得写入 holder，避免把"没建成"说成有作业。
+                String text = fakeTool.startImport(7L);
+                holder.set(nextJobId.getAndAdd(202L));
+                return text;
             }
-            if ("list_tasks".equals(pending.getName())) {
+            if (AiToolNames.LIST_TASKS.equals(pending.getName())) {
                 ordinaryHolder.set(holder);
+                return fakeTool.listTasks();
             }
-            if (pending.getName().equals(failingTool.get())) {
-                throw new IllegalStateException("injected tool failure");
-            }
-            return "导出作业已启动（作业 #4242），进度由页面展示";
+            throw new IllegalArgumentException("unexpected tool " + pending.getName());
         }
     };
 
@@ -120,7 +131,6 @@ class SpToolCallingManagerJobFactTest {
         ToolResultEnvelope model = ToolResultEnvelope.fromJson(toolResponse(first).responseData());
         assertThat(model.target()).containsEntry("taskId", "7").containsEntry("jobId", "4242");
 
-        this.createdJobId.set(null);
         ToolExecutionResult replayed = this.manager.executeToolCalls(prompt(), response());
 
         assertThat(this.executions).as("台账重放不得再次创建作业").hasValue(1);
@@ -133,26 +143,35 @@ class SpToolCallingManagerJobFactTest {
     void successfulToolAfterStartDoesNotInheritItsJobId() {
         prepare();
 
-        executeTools("start_export", "list_tasks");
+        List<String> callIds = executeTools("start_import", "list_tasks");
 
-        assertThat(pending("start_export").asMap()).containsEntry("createdJobId", "4242");
-        assertThat(pending("list_tasks").asMap()).containsEntry("createdJobId", null);
+        assertThat(pending(callIds.getFirst()).asMap()).containsEntry("createdJobId", "4242");
+        assertThat(pending(callIds.getLast()).asMap()).containsEntry("createdJobId", null);
     }
 
     @Test
     void failedStartDoesNotLeakItsHolderAcrossStartsOrIntoFollowingOrdinaryTool() {
         prepare();
-        this.failingTool.set("start_precheck");
 
-        executeTools("start_export");
-        executeTools("start_precheck");
-        executeTools("start_import");
-        executeTools("list_tasks");
+        String firstStart = executeTools("start_import").getFirst();
+        this.fakeTool.failure = new IllegalStateException("injected tool failure");
+        String failedStart;
+        try {
+            failedStart = executeTools("start_import").getFirst();
+        } finally {
+            this.fakeTool.failure = null;
+        }
+        String secondStart = executeTools("start_import").getFirst();
+        String ordinary = executeTools("list_tasks").getFirst();
 
-        assertThat(pending("start_export").asMap()).containsEntry("createdJobId", "4242");
-        assertThat(pending("start_precheck").asMap()).containsEntry("createdJobId", null);
-        assertThat(pending("start_import").asMap()).containsEntry("createdJobId", "4444");
-        assertThat(pending("list_tasks").asMap()).containsEntry("createdJobId", null);
+        assertThat(pending(firstStart).asMap()).containsEntry("createdJobId", "4242");
+        assertThat(pending(failedStart).asMap())
+                .as("失败启动：工具确实执行并失败，但没有作业号可回填")
+                .containsEntry("createdJobId", null)
+                .containsEntry("outcome", ToolOutcome.FAILED.wire())
+                .containsEntry("executed", true);
+        assertThat(pending(secondStart).asMap()).containsEntry("createdJobId", "4444");
+        assertThat(pending(ordinary).asMap()).containsEntry("createdJobId", null);
     }
 
     @Test
@@ -162,13 +181,14 @@ class SpToolCallingManagerJobFactTest {
         this.timeoutStarted.set(new CountDownLatch(1));
         this.timeoutRelease.set(new CountDownLatch(1));
         this.timeoutFinished.set(new CountDownLatch(1));
-        executeTools("start_export");
+        executeTools("start_import");
         assertThat(this.timeoutStarted.get().await(2, TimeUnit.SECONDS)).isTrue();
 
+        String listCall = null;
         try {
-            executeTools("list_tasks");
+            listCall = executeTools("list_tasks").getFirst();
 
-            assertThat(pending("list_tasks").asMap()).containsEntry("createdJobId", null);
+            assertThat(pending(listCall).asMap()).containsEntry("createdJobId", null);
             assertThat(this.ordinaryHolder.get()).isNull();
         } finally {
             this.timeoutRelease.get().countDown();
@@ -176,7 +196,7 @@ class SpToolCallingManagerJobFactTest {
         }
         this.timedOutHolder.get().set(4242L);
         assertThat(this.timedOutHolder.get().get()).isEqualTo(4242L);
-        assertThat(pending("list_tasks").asMap()).containsEntry("createdJobId", null);
+        assertThat(pending(listCall).asMap()).containsEntry("createdJobId", null);
     }
 
     private void prepare() {
@@ -192,12 +212,21 @@ class SpToolCallingManagerJobFactTest {
         when(this.toolRegistry.categoryOf(anyString())).thenReturn(ToolMeta.Category.J);
     }
 
-    private void executeTools(String... names) {
-        this.manager.executeToolCalls(prompt(), responseWithTools(names));
+    private List<String> executeTools(String... names) {
+        List<String> callIds = new ArrayList<>();
+        List<AssistantMessage.ToolCall> calls = new ArrayList<>();
+        for (String name : names) {
+            String callId = "call-" + name + "-" + this.callSeq.incrementAndGet();
+            callIds.add(callId);
+            calls.add(new AssistantMessage.ToolCall(callId, "function", name, "{\"taskId\":7}"));
+        }
+        this.manager.executeToolCalls(prompt(),
+                new ChatResponse(List.of(new Generation(AssistantMessage.builder().toolCalls(calls).build()))));
+        return callIds;
     }
 
-    private PendingToolCall pending(String name) {
-        return this.store.pending(RUN_ID, callId(name));
+    private PendingToolCall pending(String callId) {
+        return this.store.pending(RUN_ID, callId);
     }
 
     private Prompt prompt() {
@@ -209,31 +238,9 @@ class SpToolCallingManagerJobFactTest {
 
     private static ChatResponse response() {
         AssistantMessage assistant = AssistantMessage.builder()
-                .toolCalls(List.of(new AssistantMessage.ToolCall(CALL_ID, "function", "start_export", "{\"taskId\":7}")))
+                .toolCalls(List.of(new AssistantMessage.ToolCall(CALL_ID, "function", "start_import", "{\"taskId\":7}")))
                 .build();
         return new ChatResponse(List.of(new Generation(assistant)));
-    }
-
-    private static ChatResponse responseWithTools(String... names) {
-        List<AssistantMessage.ToolCall> calls = new ArrayList<>();
-        for (String name : names) {
-            calls.add(new AssistantMessage.ToolCall(callId(name), "function", name, "{\"taskId\":7}"));
-        }
-        return new ChatResponse(List.of(new Generation(AssistantMessage.builder().toolCalls(calls).build())));
-    }
-
-    private static String callId(String name) {
-        return "call-" + name;
-    }
-
-    private static long jobIdFor(String name) {
-        return switch (name) {
-            case "start_export" -> 4242L;
-            case "start_precheck" -> 4343L;
-            case "start_import" -> 4444L;
-            case "start_publish" -> 4545L;
-            default -> throw new IllegalArgumentException(name);
-        };
     }
 
     private static ToolResponseMessage.ToolResponse toolResponse(ToolExecutionResult result) {
