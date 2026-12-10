@@ -21,6 +21,7 @@ import {
 } from './aie2e-helpers'
 import { sessionIdStorageKey } from '@/utils/ai-identity'
 import { installIdentityFixture } from './ai-identity-fixture'
+import type { UiSnapshotView } from '@/types/ai'
 
 const api = vi.hoisted(() => ({
   health: vi.fn(),
@@ -56,6 +57,29 @@ function snapshot(overrides: Record<string, unknown> = {}) {
     coveredSeq: '12',
     ...overrides
   }
+}
+
+/** 权威快照：parts 与 pending 同源，seq 有序且覆盖 coveredSeq。 */
+function uiView(
+  runId: string,
+  options: {
+    status?: string
+    coveredSeq?: string
+    parts?: UiSnapshotView['parts']
+    pending?: UiSnapshotView['pending']
+  } = {}
+): UiSnapshotView {
+  return {
+    runId,
+    sessionId: SESSION,
+    runEpoch: '1',
+    snapshotVersion: '1',
+    coveredSeq: options.coveredSeq ?? '12',
+    status: options.status ?? 'RUNNING',
+    parts: options.parts ?? [],
+    pending: options.pending ?? [],
+    terminal: null
+  } as UiSnapshotView
 }
 
 /** 一条"一问一答 + 一张工具卡"的历史（第 1 轮）。 */
@@ -157,11 +181,18 @@ describe('R-02（P0）：老会话第 2 轮流式刷新 —— 第 1 轮必须�
       lastRunId: 'run-2',
       runSeq: { 'run-2': '4' },
       messages: [
-        textMessage('u-2', 'user', '再按区域分一下'),
-        textMessage('a-2', 'assistant', '正在分…', { streaming: true, done: false })
+        textMessage('u-2', 'user', '再按区域分一下', { runId: 'run-2' }),
+        {
+          ...textMessage('a-2', 'assistant', '正在分…', { streaming: true, done: false, runId: 'run-2' }),
+          parts: [{ kind: 'text', seg: 0, text: '正在分…', streaming: true, seq: '4' }] as never
+        }
       ]
     })
-    api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-2' }))
+    api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-2', coveredSeq: '4' }))
+    api.uiSnapshot.mockResolvedValue(uiView('run-2', {
+      coveredSeq: '4',
+      parts: [{ kind: 'text', text: '正在分…', seq: '4' }]
+    }))
     hangReattach()
 
     await store.loadHistory()
@@ -198,13 +229,38 @@ describe('R-03（P0）：工具执行中途刷新 —— 卡与说明文字续�
         {
           ...textMessage('a-3', 'assistant', '我先跑一次导出。', { streaming: true, done: false }),
           parts: [
-            { kind: 'text', seg: 0, text: '我先跑一次导出。', streaming: false },
-            toolPart('c3', 1, { name: 'start_export', kind2: 'CONFIRM', status: 'running' })
+            { kind: 'text', seg: 0, text: '我先跑一次导出。', streaming: false, seq: '4' } as never,
+            toolPart('c3', 1, { name: 'start_export', kind2: 'CONFIRM', status: 'running', seq: '5' })
           ]
         }
       ]
     })
-    api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-3' }))
+    api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-3', coveredSeq: '5' }))
+    api.uiSnapshot.mockResolvedValue(uiView('run-3', {
+      coveredSeq: '5',
+      parts: [
+        { kind: 'text', text: '我先跑一次导出。', seq: '4' },
+        {
+          kind: 'tool',
+          toolCallId: 'c3',
+          seq: '5',
+          tool: { name: 'start_export', kind: 'CONFIRM', args: '{}', status: 'APPROVED', executed: false }
+        }
+      ],
+      pending: [{
+        batchIndex: 0,
+        toolCallId: 'c3',
+        name: 'start_export',
+        kind: 'CONFIRM',
+        args: '{}',
+        status: 'APPROVED',
+        req: true,
+        decision: 'approved',
+        executed: false,
+        claimedAtMs: '0',
+        claimedEpoch: '0'
+      }]
+    }))
     api.reattachRun.mockImplementation((_runId: string, handlers: FrameHandlers) => {
       handlers.onFrame(frame({ type: 'delta', runId: 'run-3', seq: '4', text: '我先跑一次导出。' }))
       handlers.onFrame(frame({
@@ -276,10 +332,14 @@ describe('R-05（P1）：静默接管回到原气泡、无占位前缀、帧数�
       lastRunId: 'run-5',
       messages: [
         textMessage('u-5', 'user', '问'),
-        textMessage('a-5', 'assistant', '半截', { streaming: true, done: false })
+        {
+          ...textMessage('a-5', 'assistant', '半截', { streaming: true, done: false }),
+          parts: [{ kind: 'text', seg: 0, text: '半截', streaming: true, seq: '0' }] as never
+        }
       ]
     })
-    api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-5' }))
+    api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-5', coveredSeq: '0' }))
+    api.uiSnapshot.mockResolvedValue(uiView('run-5', { coveredSeq: '0', parts: [] }))
     const replayed = [
       frame({ type: 'delta', runId: 'run-5', seq: '1', text: '完整' }),
       frame({ type: 'delta', runId: 'run-5', seq: '2', text: '答案' }),
@@ -315,7 +375,33 @@ describe('R-07（P0）：批准后工具执行中刷新（RUNNING 静默失联�
     api.history.mockResolvedValue({ sessionId: SESSION, count: 1, messages: [{ type: 'USER', text: '批准后就跑' }] })
     api.runsCurrent.mockResolvedValue(snapshot({
       runId: 'run-7',
+      coveredSeq: '7',
       pendingEntries: [{ toolCallId: 'c7', entryStatus: 'APPROVED', kind: 'CONFIRM', requestEmitted: true }]
+    }))
+    api.uiSnapshot.mockResolvedValue(uiView('run-7', {
+      coveredSeq: '7',
+      parts: [
+        { kind: 'text', text: '批准后就跑', seq: '6' },
+        {
+          kind: 'tool',
+          toolCallId: 'c7',
+          seq: '7',
+          tool: { name: 'start_export', kind: 'CONFIRM', args: '{}', status: 'APPROVED', executed: false }
+        }
+      ],
+      pending: [{
+        batchIndex: 0,
+        toolCallId: 'c7',
+        name: 'start_export',
+        kind: 'CONFIRM',
+        args: '{}',
+        status: 'APPROVED',
+        req: true,
+        decision: 'approved',
+        executed: false,
+        claimedAtMs: '0',
+        claimedEpoch: '0'
+      }]
     }))
     hangReattach()
 
@@ -337,7 +423,11 @@ describe('R-12（P0）：刷新后存在在途轮 ⇒ 停止入口可用', () =>
     const store = await freshStore()
     store.sessionId = SESSION
     api.history.mockResolvedValue({ sessionId: SESSION, count: 1, messages: [{ type: 'USER', text: '在途' }] })
-    api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-12' }))
+    api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-12', coveredSeq: '2' }))
+    api.uiSnapshot.mockResolvedValue(uiView('run-12', {
+      coveredSeq: '2',
+      parts: [{ kind: 'text', text: '在途部分', seq: '2' }]
+    }))
     hangReattach()
     await store.loadHistory()
 
@@ -375,11 +465,18 @@ describe('R-13（P0）：历史 + 镜像合并（不整替、不重复气泡）'
       inFlight: true,
       lastRunId: 'run-13',
       messages: [
-        textMessage('u-13', 'user', '第二问'),
-        textMessage('a-13', 'assistant', '正在答…', { streaming: true, done: false })
+        textMessage('u-13', 'user', '第二问', { runId: 'run-13' }),
+        {
+          ...textMessage('a-13', 'assistant', '正在答…', { streaming: true, done: false, runId: 'run-13' }),
+          parts: [{ kind: 'text', seg: 0, text: '正在答…', streaming: true, seq: '2' }] as never
+        }
       ]
     })
-    api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-13' }))
+    api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-13', coveredSeq: '2' }))
+    api.uiSnapshot.mockResolvedValue(uiView('run-13', {
+      coveredSeq: '2',
+      parts: [{ kind: 'text', text: '正在答…', seq: '2' }]
+    }))
     hangReattach()
 
     await store.loadHistory()
@@ -387,7 +484,11 @@ describe('R-13（P0）：历史 + 镜像合并（不整替、不重复气泡）'
     expect(store.messages).toHaveLength(4) // 历史 3 + 在途助手 1
     const userTexts = store.messages.filter((message) => message.role === 'user').map((message) => message.content)
     expect(userTexts).toEqual(['第一问', '第二问']) // 无重复气泡
-    expect(store.messages.at(-1)?.id).toBe('a-13') // 在途那条仍在尾部
+    // 镜像在途助手按 run 身份归一为逻辑 messageId（不是旧镜像 id），且仍在尾部。
+    const tail = store.messages.at(-1)
+    expect(tail?.id).toBe('assistant-run-13')
+    expect(tail?.runId).toBe('run-13')
+    expect(tail?.content).toBe('正在答…')
   }, 20_000)
 })
 

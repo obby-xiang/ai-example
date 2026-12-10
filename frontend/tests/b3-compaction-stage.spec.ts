@@ -14,6 +14,7 @@ import type { AiRunCurrent } from '@/types/ai'
 const api = vi.hoisted(() => ({
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
   cancel: vi.fn(),
@@ -61,6 +62,7 @@ beforeEach(() => {
   sse.probeReattach.mockReset()
   api.history.mockResolvedValue({ sessionId: 'sess', count: 0, messages: [] })
   api.runsCurrent.mockResolvedValue(noRun())
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   installIdentityFixture()
 })
 
@@ -164,6 +166,8 @@ describe('批次3 · 压缩阶段', () => {
     const store = freshStore()
     store.sessionId = 'sess-preparing-2'
     const host = store.appendAssistantMessage('半截')
+    const hostText = host.parts[0] as { seq?: string }
+    hostText.seq = '2'
     host.streaming = true
     host.done = false
     host.runId = 'run-p2'
@@ -183,11 +187,23 @@ describe('批次3 · 压缩阶段', () => {
       snapshotStatus: 'RUNNING',
       coveredSeq: '2'
     })
-    const reattach = vi.spyOn(store, 'reattachActive').mockResolvedValue(undefined)
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-p2',
+      sessionId: 'sess-preparing-2',
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '2',
+      status: 'RUNNING',
+      parts: [{ kind: 'text', text: '半截', seq: '2' }],
+      pending: [],
+      terminal: null
+    })
     await store.restoreSnapshotGuarded()
 
     expect(store.preparingRun).toBeNull()
-    expect(reattach).toHaveBeenCalledWith('run-p2', expect.objectContaining({ lastSeq: '2' }))
+    expect(api.reattachRun).toHaveBeenCalledTimes(1)
+    expect(api.reattachRun.mock.calls[0]?.[0]).toBe('run-p2')
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '2' })
   })
 
   it('done 后压缩完成提示不覆盖 unconfirmed / 错误卡（批次2 中性视图优先）', () => {

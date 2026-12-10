@@ -14,7 +14,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { createPinia, setActivePinia } from 'pinia'
-import type { AiRunCurrent, AiRunCurrentEntry, ChatMessage } from '@/types/ai'
+import type { AiRunCurrent, AiRunCurrentEntry, ChatMessage, UiSnapshotView } from '@/types/ai'
 
 const api = vi.hoisted(() => ({
   history: vi.fn(),
@@ -67,6 +67,46 @@ async function freshStore() {
   return mod.useAiStore()
 }
 
+/** 权威快照：parts 的 tool 段与 pending 同源（现行唯一恢复入口只认 ui-snapshot）。 */
+function uiView(sessionId: string, entries: AiRunCurrentEntry[]): UiSnapshotView {
+  return {
+    runId: 'run-m2b',
+    sessionId,
+    runEpoch: '1',
+    snapshotVersion: '1',
+    coveredSeq: '9',
+    status: 'SUSPENDED',
+    parts: [
+      { kind: 'text', text: '孤儿轮现场', seq: '1' },
+      ...entries.map((entry, index) => ({
+        kind: 'tool',
+        toolCallId: entry.toolCallId,
+        seq: String(2 + index),
+        tool: {
+          name: entry.name,
+          kind: entry.kind,
+          args: entry.arguments ?? '{}',
+          status: 'PENDING',
+          executed: false
+        }
+      }))
+    ],
+    pending: entries.map((entry, index) => ({
+      batchIndex: index,
+      toolCallId: entry.toolCallId,
+      name: entry.name,
+      kind: entry.kind,
+      args: entry.arguments ?? '{}',
+      status: 'PENDING',
+      req: entry.req,
+      executed: false,
+      claimedAtMs: '0',
+      claimedEpoch: '0'
+    })),
+    terminal: null
+  } as UiSnapshotView
+}
+
 function toolParts(messages: ChatMessage[]) {
   return messages
     .flatMap((message) => message.parts)
@@ -110,6 +150,7 @@ describe('M-2b：req 缺键（孤儿轮）无感恢复', () => {
     store.sessionId = 'sess-m2b-single'
     store.historyLoaded = true
     api.runsCurrent.mockResolvedValue(snapshot([orphanConfirm('c1')]))
+    api.uiSnapshot.mockResolvedValue(uiView('sess-m2b-single', [orphanConfirm('c1')]))
 
     await store.restoreSuspendedSnapshot(() => true)
 
@@ -134,6 +175,8 @@ describe('M-2b：req 缺键（孤儿轮）无感恢复', () => {
     store.sessionId = 'sess-m2b-serial'
     store.historyLoaded = true
     api.runsCurrent.mockResolvedValue(snapshot([orphanConfirm('c1'), orphanConfirm('c2'), orphanConfirm('c3')]))
+    api.uiSnapshot.mockResolvedValue(uiView('sess-m2b-serial',
+      [orphanConfirm('c1'), orphanConfirm('c2'), orphanConfirm('c3')]))
 
     await store.restoreSuspendedSnapshot(() => true)
     expect(visiblePendingIds(store.messages)).toEqual(['c1'])
@@ -163,6 +206,7 @@ describe('M-2b：req 缺键（孤儿轮）无感恢复', () => {
     store.sessionId = 'sess-m2b-gf'
     store.historyLoaded = true
     api.runsCurrent.mockResolvedValue(snapshot([orphanGf('g1'), orphanGf('g2')]))
+    api.uiSnapshot.mockResolvedValue(uiView('sess-m2b-gf', [orphanGf('g1'), orphanGf('g2')]))
 
     await store.restoreSuspendedSnapshot(() => true)
 
@@ -181,13 +225,15 @@ describe('M-2b：req 缺键（孤儿轮）无感恢复', () => {
     const store = await freshStore()
     store.sessionId = 'sess-m2b-upload'
     store.historyLoaded = true
-    api.runsCurrent.mockResolvedValue(snapshot([{
+    const uploadEntry: AiRunCurrentEntry = {
       toolCallId: 'u1',
       entryStatus: 'PENDING',
       kind: 'FRONTEND',
       name: 'ui_request_upload',
       arguments: JSON.stringify({ ref: 'import.upload', accept: ['.xlsx'] })
-    }]))
+    }
+    api.runsCurrent.mockResolvedValue(snapshot([uploadEntry]))
+    api.uiSnapshot.mockResolvedValue(uiView('sess-m2b-upload', [uploadEntry]))
 
     await store.restoreSuspendedSnapshot(() => true)
 
@@ -200,10 +246,12 @@ describe('M-2b：req 缺键（孤儿轮）无感恢复', () => {
     const store = await freshStore()
     store.sessionId = 'sess-m2b-live'
     store.historyLoaded = true
-    api.runsCurrent.mockResolvedValue(snapshot([
+    const liveEntries = [
       orphanConfirm('c1', { req: true }),
       orphanConfirm('c2', { req: false })
-    ]))
+    ]
+    api.runsCurrent.mockResolvedValue(snapshot(liveEntries))
+    api.uiSnapshot.mockResolvedValue(uiView('sess-m2b-live', liveEntries))
 
     await store.restoreSuspendedSnapshot(() => true)
     expect(visiblePendingIds(store.messages)).toEqual(['c1'])
