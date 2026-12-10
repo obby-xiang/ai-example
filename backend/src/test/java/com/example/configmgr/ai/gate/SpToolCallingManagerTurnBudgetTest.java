@@ -138,6 +138,10 @@ class SpToolCallingManagerTurnBudgetTest {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
+		// 轮内预算的分母按本轮记录的 provider/model 解析：不写这两项，ContextLimitResolver 判为未知（0），
+		// 整段预算逻辑不会执行。与 CorrectionPrefixTurnBudgetTest 的 seed 口径一致。
+		snapshot.setProviderId(1L);
+		snapshot.setModelId("test-model");
 		this.store.save(snapshot);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
@@ -176,7 +180,8 @@ class SpToolCallingManagerTurnBudgetTest {
 		Map<String, Object> event = this.contextStore.events(SESSION_ID).get(0);
 		assertThat(event).containsEntry("cause", "turn_loop").containsEntry("level", "L1")
 			.containsEntry("anchorToolCallId", "c-1");
-		assertThat(String.valueOf(event.get("eventId"))).startsWith(RUN_ID + ":c");
+		// 轮内事件的 eventId 形如 <runId>:turn:<atMs>:<level>；轮首压缩仍是 <runId>:c:<atMs>:<hash>。
+		assertThat(String.valueOf(event.get("eventId"))).startsWith(RUN_ID + ":turn:").endsWith(":L1");
 
 		@SuppressWarnings("unchecked")
 		org.mockito.ArgumentCaptor<Map<String, Object>> frame = org.mockito.ArgumentCaptor.forClass(Map.class);
@@ -233,7 +238,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		List<Message> history = result.conversationHistory();
 		assertThat(oldResultText(history, "old-1")).isEqualTo("旧结果一：任务列表 A");
 		assertThat(history).noneMatch(message -> message.getText() != null
-				&& message.getText().contains("上下文已接近模型窗口上限"));
+				&& message.getText().contains("本轮上下文预算已接近上限"));
 	}
 
 	// ── 95 档：收尾 + armed ──────────────────────────────────────────────────
@@ -243,7 +248,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		ToolExecutionResult result = this.manager.executeToolCalls(prompt(historyWithOldResults()), response(9600, 0, "c-1"));
 
 		List<Message> history = result.conversationHistory();
-		assertThat(history.get(history.size() - 1).getText()).contains("上下文已接近模型窗口上限")
+		assertThat(history.get(history.size() - 1).getText()).contains("本轮上下文预算已接近上限")
 			.contains("不要再次调用工具");
 		assertThat(this.beacon.isBudgetArmed(RUN_ID)).isTrue();
 		assertThat(this.executed).containsExactly("c-1");
@@ -357,7 +362,10 @@ class SpToolCallingManagerTurnBudgetTest {
 			assertThat(envelope.originalChars()).isEqualTo(20_000);
 			assertThat(envelope.message().length()).as("%s 按剩余窗口收缩（不是配置档 20000）", id)
 				.isLessThanOrEqualTo(perResultChars);
-			assertThat(envelope.notice()).contains("完整结果见本轮工具调用记录");
+			// 截断说明按现行信封契约只在 message 里出现一次：notice 与标记正文同句时，
+			// envelope.notice 为 null（避免同一句话在两处重复）。
+			assertThat(envelope.notice() == null ? envelope.message() : envelope.notice())
+				.contains("完整结果见本轮工具调用记录");
 		}
 		assertThat(ContextEstimator.estimateMessages(result.conversationHistory())).as("收缩后整批仍在窗口内")
 			.isLessThan(15_000);
@@ -439,7 +447,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		// 因此历史恰好是 "原历史 + 本批 assistant/tool + 一条收尾指令"，不多不少（不用区间放宽）。
 		assertThat(history).as("只收窄 + 一条收尾指令，不丢轮次").hasSize(pinned.size() + 3);
 		assertThat(history.get(history.size() - 1).getText())
-			.as("收尾指令是本轮最后一条（模型据此停止要工具）").contains("上下文已接近模型窗口上限");
+			.as("收尾指令是本轮最后一条（模型据此停止要工具）").contains("本轮上下文预算已接近上限");
 		assertThat(this.beacon.isBudgetArmed(RUN_ID)).as("收窄到 95% 线之上 ⇒ 武装本轮").isTrue();
 		assertPairing(history);
 	}
@@ -543,7 +551,9 @@ class SpToolCallingManagerTurnBudgetTest {
 		assertThat(this.contextStore.contextLedger(SESSION_ID).get(0).get("level"))
 			.as("台账仍如实记本次硬截断").isEqualTo("L3");
 
-		// 下一轮：真实 usage 会远小于"截断前那份估算"，把基线降到滞回线以下；目标 L2
+		// 下一轮：真实 usage 会远小于"截断前那份估算"，把基线降到滞回线以下；目标 L2。
+		// 这一探针测的是谱系目标（8_000/10_000 = 80% 恰在 L2 线），max_tokens 传 0（未声明），
+		// 避免输出预留把同一份用量抬成硬越窗；输出预留进入分母的口径由 ContextTrigger 用例覆盖。
 		this.contextStore.write(SESSION_ID, afterTrim.withUsage(5_000, 0, afterTrim.turnNo(), false,
 				System.currentTimeMillis(), "deepseek-flash", 0, 0, 0));
 		ContextCompactor compactor = new ContextCompactor(this.properties, new ContextLimitResolver((providerId, modelId) -> 10_000),
@@ -551,7 +561,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		List<Message> nextRound = historyWithLongTurns();
 		ContextCompactor.Outcome next = compact(compactor, new ContextCompactor.Request(SESSION_ID, RUN_ID,
 				"deepseek-flash", 1L, nextRound, 8_000, 0, 0, 0, 0, 0, Set.of(),
-				TestProviderRuntime.runtime(), Set.of(), 4096, false, null, null));
+				TestProviderRuntime.runtime(), Set.of(), 0, false, null, null));
 
 		assertThat(next.level()).as("从 L2 出发、目标 L2 ⇒ 走摘要（旧行为写死 L3，这里会变成再次硬截断）")
 			.isEqualTo(ContextTrigger.Level.L2);
@@ -565,6 +575,10 @@ class SpToolCallingManagerTurnBudgetTest {
 	 * <p>缺陷现场：记账失败后 {@code plan.changed()} 仍为 true（清除没落地），循环再判到 L1 时又会
 	 * 走一遍 {@code recordTurnClear}：每多一个 pass 就多一次 Redis 归档写（本批实测 2 次），
 	 * 而结果注定一样。失败要认一次，把机会让给后面的收窄/截断。
+	 *
+	 * <p>现行契约在<b>同一次</b>记账调用内做至多 3 次有界重试（{@code isRecordTurnClear} 的
+	 * attempt 循环，抗 Redis 瞬时抖动）；"每批只调用一次"因此表现为 appendLedger 恰好 3 次，
+	 * 若每次 pass 都重走记账则会成倍增长。
 	 */
 	@Test
 	void failedL1AccountingIsAttemptedOnlyOncePerBatch() {
@@ -585,7 +599,8 @@ class SpToolCallingManagerTurnBudgetTest {
 		ToolExecutionResult result = this.manager.executeToolCalls(prompt(history),
 				response(ContextEstimator.estimateMessages(history), 0, "c-1"));
 
-		assertThat(ledgerAttempts.get()).as("一批里只尝试一次 L1 记账").isEqualTo(1);
+		assertThat(ledgerAttempts.get()).as("一批里只发起一次 L1 记账（单次记账内部至多 3 次有界重试）")
+			.isEqualTo(3);
 		assertThat(broken.contextLedger(SESSION_ID)).isEmpty();
 		assertThat(oldResultText(result.conversationHistory(), "old-1")).as("记账失败 ⇒ 清除未落地")
 			.isNotEqualTo(ToolResultClearing.placeholder("list_tasks", 1, "old-1"))
@@ -773,7 +788,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		List<Message> history = result.conversationHistory();
 		assertThat(oldResultText(history, "old-1")).as("真值未达 L1 ⇒ 不清结果").isEqualTo("旧结果一：任务列表 A");
 		assertThat(history).noneMatch(message -> message.getText() != null
-				&& message.getText().contains("上下文已接近模型窗口上限"));
+				&& message.getText().contains("本轮上下文预算已接近上限"));
 	}
 
 	@Test
@@ -815,7 +830,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		assertThat(oldResultText(history, "old-1")).as("早先的大批结果不得被重复计入 nextEst").isEqualTo(hugeOld);
 		assertThat(countPlaceholders(history)).isZero();
 		assertThat(history).noneMatch(message -> message.getText() != null
-				&& message.getText().contains("上下文已接近模型窗口上限"));
+				&& message.getText().contains("本轮上下文预算已接近上限"));
 
 		// 反事实算术：C1 描述的公式会把旧结果再加一遍，正好越过 70% 线（本用例因此能识别它）
 		int counterfactualDoubleCount = 5000 + ContextEstimator.estimate(hugeOld);
@@ -850,7 +865,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		List<Message> history = result.conversationHistory();
 		assertThat(oldResultText(history, "old-1")).isEqualTo("旧结果一：任务列表 A");
 		assertThat(history).noneMatch(message -> message.getText() != null
-				&& message.getText().contains("上下文已接近模型窗口上限"));
+				&& message.getText().contains("本轮上下文预算已接近上限"));
 		assertThat(bareBeacon.isBudgetArmed(RUN_ID)).isFalse();
 	}
 
@@ -1230,12 +1245,17 @@ class SpToolCallingManagerTurnBudgetTest {
 			.count();
 	}
 
-	/** 用真实 ContextCompactor（同一份 AiProperties/分母/resolver）跑一次"下一轮的轮首压缩"。 */
+	/**
+	 * 用真实 ContextCompactor（同一份 AiProperties/分母/resolver）跑一次"下一轮的轮首压缩"。
+	 *
+	 * <p>这一探针只测滞回基线口径：max_tokens 传 0（未声明），分母就是 10_000，用例里的
+	 * "72% 真值"才等于它想表达的比例；输出预留进入分母的口径由 ContextTrigger 自己的用例覆盖。
+	 */
 	private ContextCompactor.Outcome roundStart(String sessionId, List<Message> history, int used, int completion) {
 		ContextCompactor compactor = new ContextCompactor(this.properties,
 				new ContextLimitResolver((providerId, modelId) -> 10_000), this.contextStore, null);
 		return compact(compactor, new ContextCompactor.Request(sessionId, RUN_ID, "test-model", 1L, history,
-				used, completion, 0, 0, 0, 0, Set.of(), null, Set.of(), 4096, false, null, null));
+				used, completion, 0, 0, 0, 0, Set.of(), null, Set.of(), 0, false, null, null));
 	}
 
 	/** 台账事件里的 clearedToolCallIds（JSON 反序列化形态不固定，统一成字符串列表再断言）。 */
