@@ -47,11 +47,13 @@ import java.util.Set;
  *
  * <h2>触发判据（全部成立才挂起）</h2>
  * <ol>
- * <li><b>当前任务</b>：权威上下文带真实 {@code taskId}；新建与既有任务使用同一判据；</li>
+ * <li><b>当前任务</b>：权威上下文带真实 {@code taskId}，且任务状态为 {@code ACTIVE}；
+ * 新建与既有任务使用同一判据；</li>
  * <li><b>页面归属证据</b>：{@code page}/{@code taskId}/{@code step} 的判定（见下一条）来自权威
  * 上下文；"当前页属于当前任务"可由本 run 成功导航到该任务的 {@code navigate_to} 回执证明，
  * 也可由回灌时持久化的 {@code pageId + selectionSynced} 当前页面事实证明（手工切任务没有导航条目）。
- * 两者都没有 ⇒ 交回模型路径，不猜页面；去重仍靠"同一 run 同一任务只挂一次"的确定性
+ * 两者都没有 ⇒ 交回模型路径，不猜页面；若本 run 有 {@code create_task} 记录，其任务号必须与
+ * 当前 {@code taskId} 一致（A 的创建证据不能给 B 挂卡）；去重仍靠"同一 run 同一任务只挂一次"的确定性
  * {@code toolCallId}（最后一条）；</li>
  * <li><b>停在选择步骤</b>：上下文页是导出向导、任务号非空、权威步骤 {@code SELECT_DEFS}；</li>
  * <li><b>选择始终可见</b>：任务槽位里的 {@code defCodes} 只用于预填 —— 已持久化选择（含显式空集）
@@ -132,6 +134,14 @@ public class DefinitionSelectionForm extends HostForm {
      * 导出向导页（{@link ContextBuilder#SELECTION_PAGE_IDS} 的成员）。
      */
     static final String EXPORT_PAGE = "export";
+
+    /** 只有 ACTIVE 任务才由宿主挂选择卡（COMPLETED/CANCELLED/FAILED 一律浏览态）。 */
+    private static final String TASK_STATUS_ACTIVE = "ACTIVE";
+
+    /** 回灌持久化的当前页面事实：{@code pageId=export} 且 {@code selectionSynced=true}。 */
+    private static final String EXTRA_PAGE_ID = "pageId";
+
+    private static final String EXTRA_SELECTION_SYNCED = "selectionSynced";
 
     /**
      * 宿主导航的 {@code toolCallId} 前缀（后接 {@code <runId>-<taskId>}）：同一 run 内稳定幂等，
@@ -496,7 +506,14 @@ public class DefinitionSelectionForm extends HostForm {
         if (taskId == null) {
             return Optional.empty();
         }
+        if (!TASK_STATUS_ACTIVE.equalsIgnoreCase(StringUtils.defaultString(context.getTaskStatus()))) {
+            // 只有 ACTIVE 任务才需要选择卡；COMPLETED/CANCELLED/FAILED 的旧任务浏览不得重新弹。
+            return Optional.empty();
+        }
         if (!EXPORT_PAGE.equals(context.getPage()) || !SELECT_DEFS_STEP.equals(context.getStep())) {
+            return Optional.empty();
+        }
+        if (!ownsCurrentTaskPage(runId, context, settledBatch, taskId)) {
             return Optional.empty();
         }
         TaskSlots slots = TaskSlots.fromExtra(context.getExtra());
@@ -515,6 +532,45 @@ public class DefinitionSelectionForm extends HostForm {
             return Optional.empty();
         }
         return buildArguments(taskId, slots.defCodes(), slots.selectionInitialized());
+    }
+
+    /**
+     * 当前页确实属于当前任务：本 run 有成功导航到该任务的回执，或已持久化 {@code pageId+selectionSynced}
+     * 的当前页事实。{@code createdTaskInRun} 存在但对不上当前任务 = 直接否决（A 的证据不能给 B 挂卡）。
+     *
+     * <p>不要求 {@code createdTaskInRun} 必须存在：既有任务手工切换后没有本 run 创建记录，合法路径由
+     * 同步页面事实证明。
+     */
+    private boolean ownsCurrentTaskPage(String runId, AiContext context, List<PendingToolCall> settledBatch,
+                                        long taskId) {
+        Long createdTaskId = createdTaskInRun(runId);
+        if (createdTaskId != null && createdTaskId.longValue() != taskId) {
+            return false;
+        }
+        if (hasSuccessfulExportNavigation(settledBatch, taskId)) {
+            return true;
+        }
+        Object pageId = context.getExtra().get(EXTRA_PAGE_ID);
+        Object selectionSynced = context.getExtra().get(EXTRA_SELECTION_SYNCED);
+        return EXPORT_PAGE.equals(String.valueOf(pageId))
+                && Boolean.parseBoolean(String.valueOf(selectionSynced));
+    }
+
+    /** 本批是否已有"导航到当前任务导出页"的成功回执（只认 OK 终态）。 */
+    private static boolean hasSuccessfulExportNavigation(List<PendingToolCall> settledBatch, long taskId) {
+        for (PendingToolCall settled : ObjectUtils.getIfNull(settledBatch, List.<PendingToolCall>of())) {
+            if (settled == null || !AiToolNames.NAVIGATE_TO.equals(settled.getName())
+                    || !settled.resolved() || settled.effectiveOutcome() != ToolOutcome.OK) {
+                continue;
+            }
+            JsonNode arguments = parseJson(settled.getArguments());
+            if (arguments == null || !EXPORT_PAGE.equals(arguments.path("page").asText())
+                    || arguments.path("taskId").asLong(-1L) != taskId) {
+                continue;
+            }
+            return true;
+        }
+        return false;
     }
 
     /**
