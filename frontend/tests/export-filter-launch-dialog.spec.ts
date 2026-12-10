@@ -1300,7 +1300,12 @@ describe('ExportWizardView fixed filter launch', () => {
   })
 
   it('真实 DefSelector 渲染行并保留选择/风险标注/提交流程', async () => {
-    wizardApi.getTask.mockResolvedValue(selectDefsTask())
+    wizardApi.getTask.mockResolvedValue({
+      ...selectDefsTask(),
+      items: [],
+      settingsJson: JSON.stringify({ selectionInitialized: true })
+    })
+    sessionStorage.clear()
     wizardApi.listDefinitions.mockResolvedValue([
       { code: 'CURRENCY', name: '币种', level: 'GLOBAL', fields: [] },
       { code: 'ROLE_DICT', name: '角色字典', level: 'GLOBAL', fields: [] }
@@ -1329,10 +1334,13 @@ describe('ExportWizardView fixed filter launch', () => {
       const rowCheckbox = wrapper.find('[data-ai-label="币种（CURRENCY）"]')
       expect(rowCheckbox.exists()).toBe(true)
       expect(rowCheckbox.attributes('data-ai-risk')).toBe('mutate-local')
+      expect(rowCheckbox.attributes('aria-checked')).toBe('false')
       expect(wrapper.find('[data-ai-label="角色字典（ROLE_DICT）"]').exists()).toBe(true)
+      expect(wrapper.text()).toContain('已选 0 个配置项')
 
       await rowCheckbox.trigger('click')
       await flushPromises()
+      expect(rowCheckbox.attributes('aria-checked')).toBe('true')
       expect(wrapper.text()).toContain('已选 1 个配置项')
 
       wrapper.findComponent({ name: 'TaskWizard' }).vm.$emit('next')
