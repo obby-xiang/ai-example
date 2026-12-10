@@ -267,8 +267,13 @@ class SseChatEmitterDeliveryInvariantTest {
 		FakeFrameRedis redis = new FakeFrameRedis();
 		RedisFrameStore framesA = new RedisFrameStore(redis.redis, this.properties, 6000);
 		RedisFrameStore framesB = new RedisFrameStore(redis.redis, this.properties, 6000);
-		SseChatEmitter instanceA = emitter(framesA, null, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES);
-		SseChatEmitter instanceB = emitter(framesB, null, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES);
+		InMemoryRunStore storeA = new InMemoryRunStore();
+		InMemoryRunStore storeB = new InMemoryRunStore();
+		// 生产落档与快照同源：A/B 各补一份（空轮）快照，hydrate 才能按尾读补齐归档。
+		UiSnapshotTestWiring.seedSnapshotForFrames(storeA, framesA, RUN_ID, 1L, 101L);
+		UiSnapshotTestWiring.seedSnapshotForFrames(storeB, framesB, RUN_ID, 1L, 101L);
+		SseChatEmitter instanceA = emitter(storeA, framesA, null, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES);
+		SseChatEmitter instanceB = emitter(storeB, framesB, null, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES);
 		FrameWire wireB = FrameWire.attachTo(instanceB);
 
 		instanceA.delta("A 的第一帧");
@@ -377,11 +382,17 @@ class SseChatEmitterDeliveryInvariantTest {
 		FakeFrameRedis redis = new FakeFrameRedis();
 		RedisFrameStore framesA = new RedisFrameStore(redis.redis, this.properties, 6000);
 		RedisFrameStore framesB = new RedisFrameStore(redis.redis, this.properties, 6000);
-		SseChatEmitter instanceA = emitter(framesA, null, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES);
+		InMemoryRunStore storeA = new InMemoryRunStore();
+		// A 的 hydrate 先于 B 的出帧：A 也要有自己的同源快照，否则首帧就被"既有归档缺快照"拒绝。
+		UiSnapshotTestWiring.seedSnapshotForFrames(storeA, framesA, RUN_ID, 1L, 101L);
+		SseChatEmitter instanceA = emitter(storeA, framesA, null, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES);
 		int queueCapacity = 2;
 		// 投递执行器<b>只排队不执行</b>：让"队列里已有实时帧"成为确定状态（否则同步写出会立刻排空）。
 		List<Runnable> deferred = new CopyOnWriteArrayList<>();
-		SseChatEmitter instanceB = new SseChatEmitter(RUN_ID, new InMemoryRunStore(), framesB,
+		// 生产落档与快照同源：B 的 store 必须能读到同一权威快照（否则 hydrate 失败关闭）。
+		InMemoryRunStore storeB = new InMemoryRunStore();
+		UiSnapshotTestWiring.seedSnapshotForFrames(storeB, framesB, RUN_ID, 1L, 101L);
+		SseChatEmitter instanceB = new SseChatEmitter(RUN_ID, storeB, framesB,
 				deferred::add, queueCapacity, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
 				SseWriteBudget.direct(), null, null, null);
 		FrameWire wireB = FrameWire.attachTo(instanceB);
@@ -538,6 +549,13 @@ class SseChatEmitterDeliveryInvariantTest {
 
 	private SseChatEmitter emitter(FrameStore frames, FrameWakeBus bus, int maxFrameBytes) {
 		return new SseChatEmitter(RUN_ID, new InMemoryRunStore(), frames, Runnable::run,
+				AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY, maxFrameBytes, SseWriteBudget.direct(), bus, null,
+				null);
+	}
+
+	/** 指定 store（需要预置同源 UI 快照/显式共享归档时使用）。 */
+	private SseChatEmitter emitter(RunStore store, FrameStore frames, FrameWakeBus bus, int maxFrameBytes) {
+		return new SseChatEmitter(RUN_ID, store, frames, Runnable::run,
 				AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY, maxFrameBytes, SseWriteBudget.direct(), bus, null,
 				null);
 	}

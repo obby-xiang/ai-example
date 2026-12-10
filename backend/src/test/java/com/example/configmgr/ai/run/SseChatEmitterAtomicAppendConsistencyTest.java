@@ -145,7 +145,10 @@ class SseChatEmitterAtomicAppendConsistencyTest {
 	}
 
 	private SseChatEmitter emitter(FrameStore frames, FrameWakeBus bus, int maxFrameBytes) {
-		return new SseChatEmitter(RUN_ID, new InMemoryRunStore(), frames, Runnable::run,
+		InMemoryRunStore store = new InMemoryRunStore();
+		// 生产落档与快照同源；直接铺归档的用例必须补同源快照，hydrate 才能读到既有轮。
+		UiSnapshotTestWiring.seedSnapshotForFrames(store, frames, RUN_ID, 1L, 101L);
+		return new SseChatEmitter(RUN_ID, store, frames, Runnable::run,
 				AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY, maxFrameBytes, SseWriteBudget.direct(), bus, null,
 				null);
 	}

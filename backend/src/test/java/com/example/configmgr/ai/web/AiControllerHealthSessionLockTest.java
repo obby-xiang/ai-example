@@ -8,8 +8,11 @@ import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.session.SessionGate;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.job.service.JobWatchdog;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
@@ -56,6 +59,21 @@ class AiControllerHealthSessionLockTest {
 	private static final String SESSION = "s-lock-health";
 
 	private final AiAvailability availability = mock(AiAvailability.class);
+
+	private RequestContextUtils.SafeCloseable identityScope;
+
+	@BeforeEach
+	void bindIdentity() {
+		// 会话锁键按租户/用户分段；生产入口由 TenantIdentityFilter 提供身份。
+		this.identityScope = RequestContextUtils.useContext(1L, 101L);
+	}
+
+	@AfterEach
+	void releaseIdentity() {
+		if (this.identityScope != null) {
+			this.identityScope.close();
+		}
+	}
 
 	/** 健康且从未降级：{@code sessionLockDegraded} 必须是 false（防"恒 true"式过度修复）。 */
 	@Test

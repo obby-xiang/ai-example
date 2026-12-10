@@ -35,6 +35,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * T3-1 慢订阅者隔离的新机制单测（设计卡 R1 裁决 + 施工注记 R2/R3 的锚定）。
@@ -130,6 +131,8 @@ class SseChatEmitterDeliveryTest {
 	@Test
 	void liveQueueOverflowEvictsTheSubscriberAndCompletesTheEmitter() throws Exception {
 		RunStore store = mock(RunStore.class);
+		// Mockito 对 Long 的默认返回是 0（"有版本无快照"）；真实缺失是 null，显式声明空开始。
+		when(store.readUiSnapshotVersion(RUN_ID)).thenReturn(null);
 		SseChatEmitter out = asyncEmitter(store, 4);
 		CountDownLatch sendStarted = new CountDownLatch(1);
 		CountDownLatch release = new CountDownLatch(1);
@@ -165,6 +168,7 @@ class SseChatEmitterDeliveryTest {
 		InMemoryRunStore store = new InMemoryRunStore();
 		InMemoryFrameStore archive = new InMemoryFrameStore();
 		archive.seed(RUN_ID, archiveFrames(3000).toArray(new Map[0]));
+		UiSnapshotTestWiring.seedSnapshotForFrames(store, archive, RUN_ID, 1L, 101L);
 		SseChatEmitter out = emitter(store, archive, this.pool, 256);
 
 		FrameWire reattached = new FrameWire();
@@ -201,6 +205,7 @@ class SseChatEmitterDeliveryTest {
 		InMemoryRunStore store = new InMemoryRunStore();
 		InMemoryFrameStore archive = new InMemoryFrameStore();
 		archive.seed(RUN_ID, archiveFrames(3000).toArray(new Map[0]));
+		UiSnapshotTestWiring.seedSnapshotForFrames(store, archive, RUN_ID, 1L, 101L);
 		SseChatEmitter out = emitter(store, archive, this.pool, 256);
 		TerminalSemanticsEmitter slow = new TerminalSemanticsEmitter(true);
 
@@ -359,6 +364,8 @@ class SseChatEmitterDeliveryTest {
 	@Test
 	void archiveRefusalDropsOnlyThatFrameAndLaterFramesKeepFlowing() throws Exception {
 		RunStore store = mock(RunStore.class);
+		// Mockito 对 Long 的默认返回是 0；空流的新轮必须显式 null，不能把"无版本"当成 0。
+		when(store.readUiSnapshotVersion(RUN_ID)).thenReturn(null);
 		RefusingOnceFrameStore frames = new RefusingOnceFrameStore();
 		SseChatEmitter out = emitter(store, frames, Runnable::run, 256);
 		FrameWire wire = FrameWire.attachTo(out);

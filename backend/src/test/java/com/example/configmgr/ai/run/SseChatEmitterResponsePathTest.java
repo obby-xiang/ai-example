@@ -44,6 +44,10 @@ class SseChatEmitterResponsePathTest {
             this.archived.add(new LinkedHashMap<>(frame));
             return new FrameStore.AppendResult(next, payload);
         });
+        // 新轮（无归档）的合法 hydrate 条件：末号已知为 0 且没有快照版本。
+        // Mockito 对 Long 默认返回 0，必须显式 null，不能把"无版本"当成"有版本"。
+        when(this.store.readUiSnapshotVersion(anyString())).thenReturn(null);
+        when(this.frames.lastSeqIfKnown(anyString())).thenReturn(java.util.OptionalLong.of(0L));
         this.identityScope = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
         this.emitter = new SseChatEmitter(RUN_ID, this.store, this.frames, Runnable::run,
                 16, 64 * 1024, null, null, null, null);

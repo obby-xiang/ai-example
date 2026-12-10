@@ -75,6 +75,20 @@ final class UiSnapshotTestWiring {
 		frames.seedUiSnapshot(runId, jsonOf(snapshot, runId), snapshot.snapshotVersion());
 	}
 
+	/**
+	 * 同上，但归档在任意 {@link FrameStore}（如共享 Redis 帧面）而上层是 {@link InMemoryRunStore}：
+	 * 按帧面已有归档重放投影后写进该 store 的快照读口，保持"帧 + 快照同源"。
+	 */
+	static void seedSnapshotForFrames(InMemoryRunStore store, FrameStore frames, String runId,
+			long tenantId, long userId) {
+		UiRunProjector projector = new UiRunProjector(runId);
+		for (Map<String, Object> frame : frames.readFrom(runId, 0L, 0)) {
+			recordFrame(projector, frame);
+		}
+		UiRunSnapshot snapshot = projector.snapshot(0L, tenantId, userId);
+		store.seedUiSnapshot(runId, jsonOf(snapshot, runId), snapshot.snapshotVersion());
+	}
+
 	private static void recordFrame(UiRunProjector projector, Map<String, Object> frame) {
 		Object rawSeq = frame.get("seq");
 		if (rawSeq instanceof Number number) {

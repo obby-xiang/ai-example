@@ -5,6 +5,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.RedisAvailability;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.FrameStore;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
@@ -24,6 +25,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.env.Environment;
 import org.springframework.http.MediaType;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -72,6 +74,10 @@ class AiControllerRunOwnershipTest {
 				mock(ConfirmGate.class), this.store, mock(RunRegistry.class), this.cancellations,
 				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), new AiProperties(),
 				mock(Environment.class), mock(JobWatchdog.class));
+		// 未知/他人轮的 404 判定要读归档末号：生产由 Spring 注入，轻装配必须补非空帧面。
+		FrameStore frameStore = mock(FrameStore.class);
+		when(frameStore.lastSeqIfKnown(anyString())).thenReturn(java.util.OptionalLong.of(0L));
+		ReflectionTestUtils.setField(controller, "frameStore", frameStore);
 		when(this.cancellations.cancel(anyString(), anyString()))
 			.thenReturn(new CancellationRegistry.CancelResult(true, false, RUN_ID));
 		when(this.cancellations.status(anyString())).thenReturn(java.util.Map.of());

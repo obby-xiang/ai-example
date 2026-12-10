@@ -6,6 +6,7 @@ import com.example.configmgr.ai.config.RedisAvailability;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.CancelledRunFinalizer;
+import com.example.configmgr.ai.run.FrameStore;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunRegistry;
@@ -233,11 +234,16 @@ class AiControllerParkWiringTest {
 		executor.setMaxPoolSize(1);
 		executor.setQueueCapacity(8);
 		executor.initialize();
-		return new AiController(availability, providerOf(null), providerOf((ResumeService) null),
+		FrameStore frameStore = mock(FrameStore.class);
+		when(frameStore.lastSeqIfKnown(RUN_ID)).thenReturn(java.util.OptionalLong.of(3L));
+		AiController controller = new AiController(availability, providerOf(null), providerOf((ResumeService) null),
 				providerOf((StartupResumeRunner) null), mock(ChatMemory.class), mock(ChatMemoryRepository.class),
 				mock(SessionGate.class), this.confirmGate, this.runStore, this.runRegistry,
 				this.cancellations, redisAvailability, executor, this.properties,
 				mock(Environment.class), mock(JobWatchdog.class));
+		// 重挂读口（末号探测）由生产 Spring 注入；轻装配必须补非空 FrameStore。
+		ReflectionTestUtils.setField(controller, "frameStore", frameStore);
+		return controller;
 	}
 
 	@SuppressWarnings("unchecked")
