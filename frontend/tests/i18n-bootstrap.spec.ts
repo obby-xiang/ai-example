@@ -146,7 +146,6 @@ describe('批次 #11 文案：改写精确值 / 保留键快照', () => {
     const preserved = [
       'views.export.selectedSummary',
       'ai.hitl.createTaskConsequence.EXPORT',
-      'ai.hitl.createTaskConsequence.IMPORT',
       'ai.gf.multiSelect.selectAll',
       'ai.gf.multiSelect.selectedCount',
       'wizard.defs.fieldCount',
@@ -163,10 +162,12 @@ describe('批次 #11 文案：改写精确值 / 保留键快照', () => {
     ]
     const pick = (dict: Record<string, string>): Record<string, string> =>
       Object.fromEntries(preserved.map((key) => [key, dict[key]]))
+    // IMPORT 创建能力已退场：该文案键明确不存在（不是遗漏）。
+    expect(zh['ai.hitl.createTaskConsequence.IMPORT']).toBeUndefined()
+    expect(en['ai.hitl.createTaskConsequence.IMPORT']).toBeUndefined()
     expect(pick(zh)).toEqual({
       'views.export.selectedSummary': '已选 {count} 个配置项；存在依赖关系的配置项将按依赖顺序导出。',
-      'ai.hitl.createTaskConsequence.EXPORT': '仅创建任务，不会立即开始导出。',
-      'ai.hitl.createTaskConsequence.IMPORT': '仅创建任务，不会立即开始导入。',
+      'ai.hitl.createTaskConsequence.EXPORT': '不会立即开始导出。',
       'ai.gf.multiSelect.selectAll': '全选',
       'ai.gf.multiSelect.selectedCount': '已选 {selected}/{total}',
       'wizard.defs.fieldCount': '字段数',
@@ -183,8 +184,7 @@ describe('批次 #11 文案：改写精确值 / 保留键快照', () => {
     })
     expect(pick(en)).toEqual({
       'views.export.selectedSummary': '{count} definitions selected; definitions with dependencies are exported in dependency order.',
-      'ai.hitl.createTaskConsequence.EXPORT': 'This only creates the task; exporting does not start yet.',
-      'ai.hitl.createTaskConsequence.IMPORT': 'This only creates the task; importing does not start yet.',
+      'ai.hitl.createTaskConsequence.EXPORT': 'Exporting does not start yet.',
       'ai.gf.multiSelect.selectAll': 'Select all',
       'ai.gf.multiSelect.selectedCount': '{selected}/{total} selected',
       'wizard.defs.fieldCount': 'Fields',
