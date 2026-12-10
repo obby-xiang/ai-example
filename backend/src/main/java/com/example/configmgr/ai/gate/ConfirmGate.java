@@ -2515,6 +2515,19 @@ public class ConfirmGate {
                 || !StringUtils.equals(pending.getClaimantId(), claimantId);
     }
 
+    /**
+     * 本次前端结果是否走 claim-aware 写口：条目已被服务端令牌认领（claim WON 写了 epoch/认领者），
+     * 且请求携带的令牌与认领者与条目一致。未签发令牌的实时/HITL 结果不满足此条件，保持旧写口。
+     */
+    private static boolean claimedFrontendResultEligible(PendingToolCall pending, String claimantId,
+                                                         String executionToken) {
+        return pending.getClaimedEpoch() > 0L
+                && StringUtils.isNotBlank(executionToken)
+                && StringUtils.isNotBlank(claimantId)
+                && StringUtils.equals(pending.getExecutionToken(), executionToken)
+                && StringUtils.equals(pending.getClaimantId(), claimantId);
+    }
+
     private boolean emitFrontendDecision(String runId, String toolCallId, PendingToolCall pending,
                                          RunStore.DecisionClaim claim, String resultText) {
         synchronized (submitLockFor(runId)) {
@@ -2575,12 +2588,14 @@ public class ConfirmGate {
         if (cancelled) {
             return dismiss(runId, pending, source, result);
         }
-        return submitAcceptedFrontendResult(runId, toolCallId, pending, result, source, outcome, code, verdict);
+        return submitAcceptedFrontendResult(runId, toolCallId, pending, result, source, outcome, code, verdict,
+                executionToken, claimantId);
     }
 
     private Submission submitAcceptedFrontendResult(String runId, String toolCallId, PendingToolCall pending,
                                                     String result, String source, String outcome, String code,
-                                                    FrontendToolGuard.Verdict verdict) {
+                                                    FrontendToolGuard.Verdict verdict, String executionToken,
+                                                    String claimantId) {
         pending.setStatus(PendingToolCall.FRONTEND_RESULT);
         ToolOutcome declared = ToolOutcome.fromWire(outcome);
         // 表单已经通过结构化复核并被本入口受理；空对象与留空提交同样是确定结果。
@@ -2599,7 +2614,11 @@ public class ConfirmGate {
         String resultText = StringUtils.defaultString(result);
         pending.setResultText(resultText);
         pending.setResolvedAtMs(System.currentTimeMillis());
-        RunStore.DecisionClaim claim = this.store.tryApplyDecision(runId, pending);
+        // 认领者交回结果：条目已有服务端令牌与认领者（claim WON 写入）时走 claim-aware 写口，
+        // 精确匹配 run/tool/epoch/claimant/token 才绕过 claim 证据；未认领的实时/HITL 结果仍走原口。
+        RunStore.DecisionClaim claim = claimedFrontendResultEligible(pending, claimantId, executionToken)
+                ? this.store.tryApplyClaimedFrontendResult(runId, pending, claimantId, executionToken)
+                : this.store.tryApplyDecision(runId, pending);
         if (claim != null && !claim.won()) {
             return convergeOnDecided(runId, toolCallId, claim.recorded());
         }
