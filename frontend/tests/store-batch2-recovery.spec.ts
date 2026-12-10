@@ -133,23 +133,41 @@ describe('批次2 · 恢复失败出口（history/current）', () => {
       status: 503
     })
     expect(store.historyLoaded).toBe(true)
-    expect(store.loading).toBe(true)
+    expect(store.loading).toBe(false)
 
     const host = assistantHosts(store.messages)[0]
     expect(host?.done).toBe(false)
-    expect(host?.streaming).toBe(true)
-    expect(store.recoveryGap).toMatchObject({ reason: 'history-unavailable' })
+    expect(host?.streaming).toBe(false)
+    expect(host?.parts).toHaveLength(1)
+    expect(store.recoveryGap).toMatchObject({ reason: 'snapshot-unavailable' })
     expect(host?.recoveryGap).toBe(true)
     expect(host?.unconfirmed ?? false).toBe(false)
     expect(host?.errorCard ?? null).toBeNull()
+    // 快照不可用 ⇒ 不建连、不回灌；history 失败现场与 historyError 都必须保留
+    expect(api.reattachRun).not.toHaveBeenCalled()
 
     api.history.mockResolvedValue({ sessionId: 'sess-hist', count: 0, messages: [] })
     api.runsCurrent.mockResolvedValue(runningSnapshot('run-mirror'))
-    vi.spyOn(store, 'reattachActive').mockResolvedValue(undefined)
+    // 重试前必须先有可读快照（与 sibling 用例同形：文本 seq 3、coveredSeq 3），
+    // 否则重试只会在快照不可用下再次失败关闭，不能证明"恢复原续收路径"。
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-mirror',
+      sessionId: 'sess-hist',
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '3',
+      status: 'RUNNING',
+      parts: [{kind: 'text', text: '已收到的部分正文', seq: '3'}],
+      pending: [],
+      terminal: null
+    })
     await store.retryLoadHistory()
     expect(store.historyError).toBeNull()
     expect(store.recoveryGap).toBeNull()
     expect(store.loading).toBe(true)
+    expect(api.reattachRun).toHaveBeenCalled()
+    expect(api.reattachRun.mock.calls[0]?.[0]).toBe('run-mirror')
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '3' })
   }, 15000)
 
   it('runs/current 读取失败：置 currentError 并保留未终态现场，不伪造轮失败；重试可恢复', async () => {
@@ -217,10 +235,24 @@ describe('批次2 · 409 回到进行中的回答', () => {
     // 手动动作：一次性的"回到进行中的回答"（历史对账 + 静默续收），不是轮询
     api.history.mockResolvedValue({ sessionId: 'sess-busy', count: 0, messages: [] })
     api.runsCurrent.mockResolvedValue(runningSnapshot('run-live'))
+    // 手动重挂必须先取得合法 uiSnapshot；快照不可用只会出 gap、不建连（另有失败用例覆盖）。
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-live',
+      sessionId: 'sess-busy',
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '3',
+      status: 'RUNNING',
+      parts: [{kind: 'text', text: '已收到的部分正文', seq: '3'}],
+      pending: [],
+      terminal: null
+    })
     await store.reattachBusyRun()
     expect(store.busyRun).toBeNull()
     expect(api.reattachRun).toHaveBeenCalled()
     expect(api.reattachRun.mock.calls[0]?.[0]).toBe('run-live')
+    // 续收锚点 = 快照 coveredSeq，不得用 0 或历史物化边界
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '3' })
     expect(api.history).toHaveBeenCalledTimes(1)
   }, 15000)
 
@@ -553,8 +585,19 @@ describe('批次2 · 结局标记不得贴到上一轮回答', () => {
 
     await store.loadHistory()
 
-    expect(store.messages).toHaveLength(3)
+    expect(store.messages).toHaveLength(4)
     expect(store.messages[2]).toMatchObject({ role: 'user', content: '本轮提问' })
+    // 当前轮失败现场单独保留为第 4 条：镜像里的失败 assistant 不得被丢弃，
+    // 也不得把 errorCard/code/runId 并进上一轮回答。
+    const failed = store.messages[3]
+    expect(failed).toMatchObject({
+      id: 'assistant-run-cur',
+      role: 'assistant',
+      runId: 'run-cur',
+      code: 'EMPTY_REPLY',
+      content: '失败正文'
+    })
+    expect(failed?.errorCard?.code).toBe('EMPTY_REPLY')
     const previous = store.messages[1]
     expect(previous?.role).toBe('assistant')
     expect(previous?.content).toBe('上一轮回答')
