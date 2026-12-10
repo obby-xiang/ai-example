@@ -108,11 +108,12 @@ describe('SpreadGrid readyPromise 四条结算路径（B-07）', () => {
     await flush()
 
     expect(wrapper.text()).toContain('表格引擎加载失败')
-    expect(wrapper.text()).toContain('chunk 拉取失败')
+    // 现行文案：引擎未就绪时按"组件已卸载"给出重开指引（不再使用旧 chunk 拉取措辞）。
+    expect(wrapper.text()).toContain('表格引擎未就绪（组件已卸载）')
 
     // 修复前：readyPromise 永不结算 ⇒ 这里会一直挂着（测试会超时）
     await expect((wrapper.vm as never as { loadFromJson: (j: string, f: unknown[]) => Promise<void> }).loadFromJson('{}', [])).rejects.toThrow(
-      /chunk 拉取失败/
+      /组件已卸载/
     )
     wrapper.unmount()
   })

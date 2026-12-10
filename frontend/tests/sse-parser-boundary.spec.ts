@@ -350,11 +350,14 @@ describe('C3 未知帧前向兼容（对称于后端 FrameCompatReadTest）', ()
     expect(info.terminal).toBe(true)
   })
 
-  it('C3-02 前向兼容帧 reasoning 被接受，真正未知的 type 被拒', () => {
-    expect(parseSseFrame('{"type":"reasoning","text":"思考"}')).toMatchObject({
-      type: 'reasoning',
+  it('C3-02 现行思考增量 delta{kind:reasoning} 被接受；旧 type:reasoning 与真正未知 type 被拒', () => {
+    // L-91 起思考段不另设帧型：走 delta 的可选 kind；旧 `type:'reasoning'` 已不是合法帧型。
+    expect(parseSseFrame('{"type":"delta","kind":"reasoning","text":"思考"}')).toMatchObject({
+      type: 'delta',
+      kind: 'reasoning',
       text: '思考'
     })
+    expect(parseSseFrame('{"type":"reasoning","text":"思考"}')).toBeNull()
     expect(parseSseFrame('{"type":"context","level":"auto","before":1,"after":1}')).toMatchObject({
       type: 'context'
     })
