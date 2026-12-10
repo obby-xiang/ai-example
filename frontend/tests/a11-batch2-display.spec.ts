@@ -199,21 +199,25 @@ describe('批次2 · park 气泡', () => {
 })
 
 describe('批次2 · unconfirmed 中性视图', () => {
-  it('状态未确认时显示中性提示与重新载入入口，不伪造 done、不显示工作中/继续', async () => {
+  it('状态未确认时显示中性提示与重新核对入口，不伪造 done、不显示工作中/继续', async () => {
     const reply = buildMessage([{ kind: 'text', seg: 0, text: '半截回答', streaming: true }], null, true)
     reply.unconfirmed = true
     const store = useAiStore()
     const rest = vi.spyOn(store, 'retryLoadHistory').mockResolvedValue(undefined)
-    const wrapper = await mountPanel([reply], { suspended: true, lastRoundOutcome: 'unconfirmed' })
-    const neutral = wrapper.find('[data-testid="turn-unconfirmed-a-1"]')
-    expect(neutral.exists()).toBe(true)
-    expect(neutral.text()).toContain('本轮已结束，状态未确认')
-    expect(neutral.text()).toContain('重新载入')
+    const wrapper = await mountPanel([reply], {
+      suspended: true,
+      lastRoundOutcome: 'unconfirmed',
+      manualRecovery: { scope: 'history', reason: 'unconfirmed', error: null, runId: 'r1' }
+    })
+    const banner = wrapper.find('[data-testid="alert-history-error"]')
+    expect(banner.exists()).toBe(true)
+    expect(banner.text()).toContain('本轮结果未能确认')
+    expect(banner.text()).toContain('上一轮结果尚未确认，请重新核对；核对完成前暂不能发送。')
     expect(wrapper.find('[data-testid="loading-breath"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="continue-round"]').exists()).toBe(false)
     expect(store.messages[0]?.done).toBe(false) // 显示层不写乐观 done
     expect(store.messages[0]?.streaming).toBe(true)
-    await neutral.find('[data-testid="reload-turn-a-1"]').trigger('click')
+    await banner.find('[data-testid="retry-history"]').trigger('click')
     expect(rest).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
@@ -500,10 +504,15 @@ describe('批次2 · 错误卡两层文案', () => {
     const card = wrapper.find('[data-testid="error-card-a-err"]')
     expect(card.exists()).toBe(true)
     expect(card.find('[data-testid="error-card-summary-a-err"]').text()).toContain('工具')
-    expect(card.find('[data-testid="error-card-diagnostic-a-err"]').exists()).toBe(true)
-    expect(card.find('[data-testid="error-card-code-a-err"]').text())
-      .toBe('UPSTREAM_STREAM_INCOMPLETE_AFTER_TOOL_SIDE_EFFECT')
-    expect(card.find('[data-testid="error-card-detail-a-err"]').text()).toBe('上游流提前结束')
+    // 诊断隐私面不得上屏（560fbea0 起退场）
+    expect(card.find('[data-testid="error-card-diagnostic-a-err"]').exists()).toBe(false)
+    expect(card.find('[data-testid="error-card-code-a-err"]').exists()).toBe(false)
+    expect(card.find('[data-testid="error-card-detail-a-err"]').exists()).toBe(false)
+    expect(card.text()).not.toContain('UPSTREAM_STREAM_INCOMPLETE_AFTER_TOOL_SIDE_EFFECT')
+    expect(card.text()).not.toContain('上游流提前结束')
+    // 数据层逐字保留（排障/审计载荷不丢）
+    expect(reply.errorCard?.code).toBe('UPSTREAM_STREAM_INCOMPLETE_AFTER_TOOL_SIDE_EFFECT')
+    expect(reply.errorCard?.detail).toBe('上游流提前结束')
     wrapper.unmount()
   })
 })
@@ -621,7 +630,7 @@ describe('批次2 · 历史已完成时镜像断流标记不得搬运（#1 反�
 })
 
 describe('批次2 · 断流后刷新（#1 端到端）', () => {
-  it('send 断流 ⇒ 镜像 inFlight 保留半截；刷新后仍有且仅有一个「继续」', async () => {
+  it('send 断流 ⇒ 镜像 inFlight 保留半截；刷新后人工恢复面接管，不出逐条「继续」', async () => {
     const sessionId = 'sess-int-e2e'
     const store = useAiStore()
     store.sessionId = sessionId
@@ -670,10 +679,19 @@ describe('批次2 · 断流后刷新（#1 端到端）', () => {
     expect(tail).toMatchObject({ role: 'assistant', content: '半截回答', done: true })
     expect(tail?.interrupted).toBe(true)
 
+    const retry = vi.spyOn(reloaded, 'retryRestoreSnapshot').mockResolvedValue(undefined)
     const { default: AiPanel } = await import('@/components/AiPanel/AiPanel.vue')
     const wrapper = mount(AiPanel, { global: { stubs } })
     await wrapper.vm.$nextTick()
-    expect(wrapper.findAll('[data-testid="continue-round"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-testid="continue-round"]')).toHaveLength(0)
+    const banner = wrapper.find('[data-testid="alert-history-error"]')
+    expect(banner.exists()).toBe(true)
+    expect(banner.text()).toContain('对话未能继续')
+    expect(banner.text()).toContain('连接中断，结果可能不完整。已生成的内容保留。')
+    const retryButton = banner.find('[data-testid="retry-history"]')
+    expect(retryButton.exists()).toBe(true)
+    await retryButton.trigger('click')
+    expect(retry).toHaveBeenCalledTimes(1)
     wrapper.unmount()
     vi.unstubAllGlobals()
   })
