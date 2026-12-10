@@ -4,7 +4,7 @@
  * 游标重置为快照 coveredSeq → reissue → GET events?lastSeq=coveredSeq。
  *
  * 锁住：
- * 1) parts 整体替换（旧本地段不参与拼接），快照回执（decision/decidedAt/submittedValues/status/outcome/result）直接恢复；
+ * 1) coveredSeq 内以快照为权威（旧本地段被替换/丢弃），coveredSeq 之后按 seq 有序保留 live 段；快照回执（decision/decidedAt/submittedValues/status/outcome/result）直接恢复；
  * 2) 恢复本身零副作用（不执行前端工具、不回灌）；
  * 3) 同一快照版本幂等（重复恢复不重复建段/建连）；
  * 4) 本地 runSeq 高于 coveredSeq 时不得抬高锚点（禁止 max(coveredSeq, appliedSeq)）。
@@ -143,7 +143,7 @@ function staleHost(): ChatMessage {
     role: 'assistant',
     content: '本地旧正文',
     parts: [
-      textPart('本地旧正文'),
+      {...textPart('本地旧正文'), seq: '1'},
       {
         kind: 'tool',
         seg: 1,
@@ -153,7 +153,8 @@ function staleHost(): ChatMessage {
         status: 'succeeded',
         args: '{}',
         result: '旧结果',
-        requiresAction: false
+        requiresAction: false,
+        seq: '11'
       }
     ],
     reasoning: '',
@@ -215,6 +216,8 @@ describe('权威快照整体恢复', () => {
     store.historyLoaded = true
     store.messages = [staleHost()]
     api.uiSnapshot.mockResolvedValue(snapshotView({
+      // 与前一 it 的 [session,run,version,coveredSeq] 不同：模块级完成键不得跨 it 命中。
+      coveredSeq: '41',
       parts: [
         { kind: 'text', text: '权威正文', seq: '10' },
         {

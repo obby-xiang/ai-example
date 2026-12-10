@@ -92,7 +92,7 @@ function seedHost(store: ReturnType<typeof useAiStore>, runId: string): ChatMess
     id: 'u-1',
     role: 'user',
     content: '把这一步推进下去',
-    parts: [{ kind: 'text', seg: 0, text: '把这一步推进下去', streaming: false }],
+    parts: [{ kind: 'text', seg: 0, text: '把这一步推进下去', seq: '1', streaming: false }],
     reasoning: '',
     toolRuns: [],
     pendingCall: null,
@@ -102,7 +102,7 @@ function seedHost(store: ReturnType<typeof useAiStore>, runId: string): ChatMess
   store.messages.push(user)
   const host = store.appendAssistantMessage('')
   host.runId = runId
-  host.parts = [{ kind: 'text', seg: 0, text: '好', streaming: true }]
+  host.parts = [{ kind: 'text', seg: 0, text: '好', seq: '1', streaming: true }]
   return host
 }
 
@@ -144,6 +144,10 @@ describe('恢复后的工具执行闸门', () => {
       args: '{"defCodes":["A"]}',
       requiresAction: false
     })
+    const localTool = toolPart(host, 'tc-step')
+    if (localTool) {
+      localTool.seq = '2'
+    }
 
     api.uiSnapshot.mockResolvedValue(view({
       parts: [
