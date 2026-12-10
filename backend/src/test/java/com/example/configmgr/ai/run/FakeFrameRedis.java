@@ -660,7 +660,12 @@ final class FakeFrameRedis {
 		String fenceKey = String.valueOf(keys.get(4));
 		String snapshotKey = String.valueOf(keys.get(6));
 		this.atomicAppendCalls++;
-		this.lastAppendScriptKeys = List.of(seqKey, streamKey, String.valueOf(keys.get(2)), ackKey);
+		// 记录脚本实际收到的全部 KEYS（生产为九键同槽：seq / xevents / ack / xtrim / fence / runstate / run / uisnap / uiver）。
+		List<String> scriptKeys = new ArrayList<>();
+		for (Object key : keys) {
+			scriptKeys.add(String.valueOf(key));
+		}
+		this.lastAppendScriptKeys = List.copyOf(scriptKeys);
 		long ttlSeconds = Long.parseLong(String.valueOf(args.get(0)));
 		long fallbackLast = Long.parseLong(String.valueOf(args.get(1)));
 		int probe = Integer.parseInt(String.valueOf(args.get(2)));

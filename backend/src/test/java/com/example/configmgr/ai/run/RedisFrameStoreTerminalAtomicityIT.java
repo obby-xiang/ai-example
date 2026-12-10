@@ -131,7 +131,8 @@ class RedisFrameStoreTerminalAtomicityIT {
         assertThat(this.store.readFrom(this.runId, 0L, 0)).extracting(frame -> frame.get("type"))
                 .containsExactly("delta", "message_end");
         assertThat(this.store.readFrom(this.runId, 1L, 0))
-                .extracting(frame -> ((Number) frame.get("seq")).longValue()).containsExactly(2L);
+                .extracting(frame -> com.example.configmgr.common.jackson.JsonValues.longValueExact(frame.get("seq")))
+                .containsExactly(2L);
     }
 
     @Test

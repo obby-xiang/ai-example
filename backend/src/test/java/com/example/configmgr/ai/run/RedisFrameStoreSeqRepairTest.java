@@ -191,7 +191,8 @@ class RedisFrameStoreSeqRepairTest {
 		store.nextSeq("run-b");
 		assertThat(store.trackedRuns()).as("两个活轮各一条簿记").isEqualTo(2);
 
-		now.addAndGet(this.properties.getSessionTtl().toMillis() + RedisFrameStore.SWEEP_INTERVAL_MS + 1L);
+		// 簿记保留时长 = 归档键的 TTL = 会话内容 TTL（会话 TTL + 2h 冗余），不是会话 TTL 本身。
+		now.addAndGet(this.properties.getEffectiveSessionContentTtl().toMillis() + RedisFrameStore.SWEEP_INTERVAL_MS + 1L);
 		store.nextSeq("run-c");
 
 		assertThat(store.trackedRuns()).as("归档到期 ⇒ 旧轮簿记被清掉（只剩当前这一轮）").isEqualTo(1);

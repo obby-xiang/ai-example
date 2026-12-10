@@ -2,7 +2,10 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.observe.RedisDegradation;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -51,6 +54,18 @@ class RedisStreamCapacityTest {
 
 	private final AiProperties properties = new AiProperties();
 
+	private RequestContextUtils.SafeCloseable identity;
+
+	@BeforeEach
+	void bindIdentity() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
+	}
+
+	@AfterEach
+	void closeIdentity() {
+		this.identity.close();
+	}
+
 	// ── 预算边界（纯函数口径） ────────────────────────────────────────────────
 
 	/**
@@ -97,11 +112,15 @@ class RedisStreamCapacityTest {
 	// ── 超限行为可观测 + 活跃 run 不误清 ─────────────────────────────────────
 
 	/**
-	 * 字节预算成为实际约束时：流被裁到"预算/每条上界"，<b>最新帧与号空间都保留</b>（活跃轮不被清空），
-	 * 且降级计数 + WARN（每轮一次）可见。
+	 * 字节预算成为实际约束时：<b>快照边界</b>把流精确裁到"预算/每条上界"，
+	 * <b>最新帧与号空间都保留</b>（活跃轮不被清空），且降级计数 + WARN（每轮一次）可见。
+	 *
+	 * <p>现行契约：{@code delta} 是快照未覆盖的<b>唯一可恢复尾部</b>，落档时<b>不裁剪</b>
+	 * （近似 {@code MAXLEN ~} 只在真空流首帧上出现，{@code XTRIM '=' 窗口} 只随快照候选被接受发生）。
+	 * 因此"流被裁到窗口"这件事只能由边界帧触发 —— 本用例据此断言裁剪点、窗口口径与可观测面。
 	 */
 	@Test
-	void byteCapTrimsTheStreamButKeepsTheNewestFramesAndTheSeqSpace(CapturedOutput output) {
+	void byteCapTrimsTheStreamAtTheSnapshotBoundaryAndKeepsTheNewestFrames(CapturedOutput output) {
 		String text = "x".repeat(400);
 		long payload = payloadBytes(1500L, text);
 		// 让"预算/每条上界"恰好落在 1000 附近且远小于条数窗口 2000
@@ -114,16 +133,23 @@ class RedisStreamCapacityTest {
 		for (int i = 1; i <= 1500; i++) {
 			nextAndAppend(store, text);
 		}
+		assertThat(this.fake.stream(store.streamKey(RUN_ID)))
+			.as("快照物化前 delta 不裁剪（它是唯一可恢复的尾部，裁掉就永久缺帧）").hasSize(1500);
 
-		assertThat(this.fake.stream(store.streamKey(RUN_ID))).as("流被裁到字节预算推导出的窗口")
+		// 边界帧带快照候选：帧归档、快照与版本同拍推进后才允许精确裁剪。
+		FrameStore.AppendResult boundary = store.appendAndAllocateSeq(RUN_ID,
+				frame("message_end", 0L, "kind", "text"), payloadFactory(), candidate(1L), -1L);
+		assertThat(boundary.seq()).as("边界帧正常归档").isEqualTo(1501L);
+
+		assertThat(this.fake.stream(store.streamKey(RUN_ID))).as("边界快照覆盖后按字节预算推导出的窗口精确裁剪")
 			.hasSize(expectedWindow);
-		assertThat(store.lastSeq(RUN_ID)).as("裁剪不影响号空间（下一个号继续往前）").isEqualTo(1500L);
+		assertThat(store.lastSeq(RUN_ID)).as("裁剪不影响号空间（下一个号继续往前）").isEqualTo(1501L);
 		List<Map<String, Object>> replayed = store.readFrom(RUN_ID, 0L, 0);
 		assertThat(replayed).as("回放拿到的是最新窗口，末帧不丢").hasSize(expectedWindow);
-		assertThat(((Number) replayed.get(replayed.size() - 1).get("seq")).longValue()).isEqualTo(1500L);
+		assertThat(seqs(replayed).getLast()).isEqualTo(1501L);
 		assertThat(RedisDegradation.count(RedisDegradation.C1_STREAM_BYTE_CAP))
-			.as("每次落档只要被字节预算约束就必须计数").isEqualTo(before + 1500);
-		assertThat(occurrences(output.getAll(), "事件日志按字节预算裁剪"))
+			.as("每次落档只要被字节预算约束就必须计数").isEqualTo(before + 1501);
+		assertThat(occurrences(output.getAll(), "trimmed by byte budget"))
 			.as("日志每轮只吼一次（计数负责量级，日志只负责'有这回事'）").isEqualTo(1);
 	}
 
@@ -144,10 +170,15 @@ class RedisStreamCapacityTest {
 		assertThat(this.fake.stream(store.streamKey(RUN_ID))).as("帧本身不丢（裁剪不裁掉仅有的那条）").hasSize(1);
 		assertThat(RedisDegradation.count(RedisDegradation.C1_STREAM_BYTE_FLOOR))
 			.as("撑不住预算必须计数（运维据 /health 调整 byte-budget 或 max-frame-bytes）").isGreaterThan(before);
-		assertThat(output.getAll()).contains("预算不足以下限窗口").contains(RUN_ID);
+		assertThat(output.getAll()).contains("byte budget below minimum window").contains(RUN_ID);
 	}
 
-	/** 读侧：{@code afterSeq} 落在被裁掉的区间 ⇒ 本次回放确实跳过了一段，必须计数（不是"没有新帧"）。 */
+	/**
+	 * 读侧：{@code afterSeq} 落在<b>真实裁剪</b>掉的区间 ⇒ 本次回放确实跳过了一段，必须计数
+	 * （不是"没有新帧"）。
+	 *
+	 * <p>裁剪只发生在快照边界（未覆盖尾部必须保留），因此先写 1500 条 delta，再由边界帧触发精确裁剪。
+	 */
 	@Test
 	void replayBelowTheSurvivingWindowIsMarkedAsAGap() {
 		String text = "z".repeat(400);
@@ -158,7 +189,9 @@ class RedisStreamCapacityTest {
 		for (int i = 1; i <= 1500; i++) {
 			nextAndAppend(store, text);
 		}
-		long firstSurviving = 1500L - window + 1L;
+		long boundarySeq = store.appendAndAllocateSeq(RUN_ID, frame("message_end", 0L, "kind", "text"),
+				payloadFactory(), candidate(1L), -1L).seq();
+		long firstSurviving = boundarySeq - window + 1L;
 
 		long before = RedisDegradation.count(RedisDegradation.C1_STREAM_REPLAY_GAP);
 		assertThat(seqs(store.readFrom(RUN_ID, firstSurviving - 2L, 0))).as("落后读者拿到幸存窗口")
@@ -172,11 +205,13 @@ class RedisStreamCapacityTest {
 	}
 
 	/**
-	 * Redis 5.0 / 近似裁剪语义不破：{@code MAXLEN ~} 仍<b>近似</b>（可多留几条），
-	 * 读侧仍用<b>闭区间</b> {@code <from+1>-0}（替身按 5.0 拒绝排他下限）。
+	 * Redis 5.0 读语义不破：读侧仍用<b>闭区间</b> {@code <from+1>-0}（替身按 5.0 拒绝排他下限）。
+	 *
+	 * <p>同时钉住现行写侧口径：{@code delta} 是快照未覆盖的尾部，<b>不</b>按
+	 * {@code MAXLEN ~ 窗口} 近似裁剪（近似冗余参数对 delta-only 流已不产生裁剪）。
 	 */
 	@Test
-	void approximateTrimAndInclusiveReadRangeArePreserved() {
+	void inclusiveReadRangeIsPreservedAndDeltaFramesAreNeverApproximatelyTrimmed() {
 		FakeFrameRedis redis = new FakeFrameRedis();
 		redis.retainExtra = 3;
 		String text = "w".repeat(400);
@@ -189,14 +224,17 @@ class RedisStreamCapacityTest {
 			nextAndAppend(store, text);
 		}
 
-		assertThat(redis.stream(store.streamKey(RUN_ID))).as("MAXLEN ~ 仍近似（窗口 + 冗余条）")
-			.hasSize(window + 3);
+		assertThat(redis.stream(store.streamKey(RUN_ID))).as("delta 不被近似 MAXLEN 裁掉（未覆盖尾部必须保留）")
+			.hasSize(1500);
 		List<Long> replayed = seqs(store.readFrom(RUN_ID, 0L, 0));
 		assertThat(replayed).as("读侧夹到同一个窗口，且 5.0 闭区间可读（排他下限会被替身拒绝）")
 			.hasSize(window).first().isEqualTo(1500L - window + 1L);
 	}
 
 	// ── 辅助 ────────────────────────────────────────────────────────────────
+
+	/** 快照候选里的号占位（18 位数字，≥ 任何真实号；与生产 {@code newSeqPlaceholder()} 同口径）。 */
+	private static final long PLACEHOLDER = 987_654_321_098_765_432L;
 
 	private FakeFrameRedis fake;
 
@@ -210,6 +248,25 @@ class RedisStreamCapacityTest {
 		long seq = store.nextSeq(RUN_ID);
 		store.append(RUN_ID, frame("delta", seq, "text", text));
 		return seq;
+	}
+
+	/** 落档负载工厂：与生产同口径（号由实现注入，这里只序列化）。 */
+	private static FrameStore.PayloadFactory payloadFactory() {
+		return frame -> {
+			try {
+				return MAPPER.writeValueAsBytes(frame);
+			}
+			catch (Exception ex) {
+				throw new IllegalStateException(ex);
+			}
+		};
+	}
+
+	/** 边界帧的快照候选：{@code coveredSeq} 用占位号，脚本把最终归档号替换后同拍写入。 */
+	private static FrameStore.SnapshotCandidate candidate(long version) {
+		String json = "{\"runId\":\"" + RUN_ID + "\",\"coveredSeq\":\"" + PLACEHOLDER
+				+ "\",\"snapshotVersion\":\"" + version + "\"}";
+		return new FrameStore.SnapshotCandidate(PLACEHOLDER, json, version);
 	}
 
 	private static Map<String, Object> frame(String type, long seq, String key, Object value) {
@@ -233,12 +290,13 @@ class RedisStreamCapacityTest {
 		}
 	}
 
+	/** 归档帧的 {@code seq}：线上 long 字段按十进制字符串序列化，读回时两种形态都要认。 */
 	private static List<Long> seqs(List<Map<String, Object>> frames) {
 		List<Long> out = new ArrayList<>();
 		for (Map<String, Object> frame : frames) {
-			Object seq = frame.get("seq");
-			if (seq instanceof Number number) {
-				out.add(number.longValue());
+			Long seq = com.example.configmgr.common.jackson.JsonValues.longValueExact(frame.get("seq"));
+			if (seq != null) {
+				out.add(seq);
 			}
 		}
 		return out;
