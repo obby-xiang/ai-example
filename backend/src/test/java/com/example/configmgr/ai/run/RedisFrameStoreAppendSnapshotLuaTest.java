@@ -140,6 +140,59 @@ class RedisFrameStoreAppendSnapshotLuaTest {
         verifyNoInteractions(redis);
     }
 
+    /**
+     * SW-3：真实 Lua 的 stale 顺序 —— 候选版本不高于已存快照时，脚本在序号分配/XADD 之前拒绝，
+     * 不写 Stream/快照/版本/seq/ack/裁剪水位；更高版本的合法候选随后仍可继续。
+     */
+    @Test
+    void staleSnapshotCandidateIsRejectedBeforeXaddOnRealLua() throws Exception {
+        StringRedisTemplate redis = connectIsolatedRedis();
+        this.isolatedRedis = redis;
+        RedisFrameStore store = new RedisFrameStore(redis, new AiProperties());
+        FrameStore.AppendResult first = store.appendAndAllocateSeq(this.runId, frame("start"), payloadFactory(),
+                new FrameStore.SnapshotCandidate(PLACEHOLDER, snapshotJson("[]", "[]"), CONFIGURED_VERSION), -1L);
+        assertThat(first.seq()).as("首个边界帧写入权威快照").isPositive();
+        for (int i = 0; i < 4; i++) {
+            store.append(this.runId, frame("delta"));
+        }
+        long streamBefore = redis.opsForStream().size(store.streamKey(this.runId));
+        assertThat(streamBefore).as("归档已有帧").isPositive();
+        String snapshotBefore = snapshot(redis);
+        String versionKey = RunStore.runScopedKey(RunStore.UI_SNAPSHOT_VERSION_PREFIX, this.runId);
+        String versionBefore = redis.opsForValue().get(versionKey);
+        String seqBefore = redis.opsForValue().get(store.seqKey(this.runId));
+        String ackKey = RunStore.runScopedKey(RedisFrameStore.ACK_PREFIX, this.runId);
+        long acksBefore = redis.opsForHash().size(ackKey);
+
+        FrameStore.AppendResult stale = store.appendAndAllocateSeq(this.runId, frame("message_end"),
+                payloadFactory(),
+                new FrameStore.SnapshotCandidate(PLACEHOLDER, snapshotJson("[]", "[]"), CONFIGURED_VERSION), -1L);
+
+        assertThat(stale.outcome()).as("stale 候选整次拒绝，boundary 未归档")
+                .isEqualTo(FrameStore.AppendOutcome.SNAPSHOT_REJECTED);
+        assertThat(stale.seq()).isZero();
+        assertThat(redis.opsForStream().size(store.streamKey(this.runId)))
+                .as("XADD 前拒绝：Stream 保持 5 条").isEqualTo(streamBefore);
+        assertThat(snapshot(redis)).as("旧快照保持原样").isEqualTo(snapshotBefore);
+        assertThat(redis.opsForValue().get(versionKey)).as("uiVersion 不推进").isEqualTo(versionBefore);
+        assertThat(redis.opsForValue().get(store.seqKey(this.runId))).as("业务 seq 不推进")
+                .isEqualTo(seqBefore);
+        assertThat(redis.hasKey(store.trimKey(this.runId))).as("不得产生 XTRIM 水位").isFalse();
+        assertThat(redis.opsForHash().size(ackKey)).as("不得新增 ack（既有 ack 原样保留）")
+                .isEqualTo(acksBefore);
+
+        String nextJson = snapshotJson("[]", "[]").replace(
+                "\"snapshotVersion\":\"" + CONFIGURED_VERSION + "\"",
+                "\"snapshotVersion\":\"" + (CONFIGURED_VERSION + 1) + "\"");
+        FrameStore.AppendResult next = store.appendAndAllocateSeq(this.runId, frame("message_end"),
+                payloadFactory(), new FrameStore.SnapshotCandidate(PLACEHOLDER, nextJson,
+                        CONFIGURED_VERSION + 1), -1L);
+        assertThat(next.outcome()).as("更高版本合法候选仍可继续")
+                .isEqualTo(FrameStore.AppendOutcome.APPENDED);
+        assertThat(next.snapshotAccepted()).isTrue();
+        assertThat(redis.opsForStream().size(store.streamKey(this.runId))).isEqualTo(streamBefore + 1);
+    }
+
     private String snapshotJson(String partsJson, String pendingJson) {
         return "{\"runId\":\"" + this.runId + "\",\"sessionId\":\"session-1\",\"tenantId\":\"1\","
                 + "\"userId\":\"101\",\"runEpoch\":\"1\",\"snapshotVersion\":\"" + CONFIGURED_VERSION + "\","

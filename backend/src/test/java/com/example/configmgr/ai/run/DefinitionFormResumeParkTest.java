@@ -316,6 +316,7 @@ class DefinitionFormResumeParkTest {
 
 		RunSnapshot parked = this.store.get(RUN_ID);
 		parked.setCreatedAtMs(System.currentTimeMillis());
+		parked.setTurnStartedAtMs(System.currentTimeMillis());
 		assertThat(this.store.pending(RUN_ID, CALL_FORM)).as("host form must be parked").isNotNull();
 		List<Message> persisted = this.codec.deserializeAll(parked.getMessageJson());
 		assertThat(persisted).extracting(message -> message.getMessageType().name()).contains("ASSISTANT");
@@ -338,48 +339,64 @@ class DefinitionFormResumeParkTest {
 			.filter(call -> CALL_FORM.equals(call.id()))
 			.findFirst()
 			.orElseThrow();
-		PendingToolCall parkedPending = new PendingToolCall();
-		parkedPending.setToolCallId(CALL_FORM);
-		parkedPending.setType(formCall.type());
-		parkedPending.setName(formCall.name());
-		parkedPending.setKind(form.getKind());
-		parkedPending.setStatus(PendingToolCall.PENDING);
-		parkedPending.setArguments(formCall.arguments());
-		parkedPending.setTranscriptReasoningVisible(false);
-		TranscriptEntry parkedEntry = TranscriptEntries.assistant(RUN_ID, 0L, 1L, formAssistant.getText(),
-				List.of(new TranscriptEntry.ToolCallView(CALL_FORM, formCall.type(), formCall.name(),
-						formCall.arguments())),
-				Map.of(CALL_FORM, TranscriptEntries.toolCallState(parkedPending, PendingToolCall.PENDING)))
-			.withContent(formAssistant.getText(), null);
 
 		when(this.registry.of(RUN_ID)).thenReturn(null);
-		ConversationTranscriptStore transcript = mock(ConversationTranscriptStore.class);
-		when(transcript.readPage(anyString(), anyLong(), anyLong(), any(), any()))
-			.thenReturn(new ConversationTranscriptStore.ReadPage(List.of(parkedEntry), 1L, 1L, null, false, false));
-		when(transcript.append(anyString(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
+		Map<String, Object> cancelledState = new LinkedHashMap<>();
+		cancelledState.put("status", PendingToolCall.FRONTEND_CANCELLED);
+		TranscriptEntry parkedEntry = TranscriptEntries.assistant(RUN_ID, 0L, 1L, formAssistant.getText(),
+			List.of(new TranscriptEntry.ToolCallView(CALL_FORM, formCall.type(), formCall.name(),
+				formCall.arguments())),
+			Map.of(CALL_FORM, cancelledState));
+		SseChatEmitter out = mock(SseChatEmitter.class);
+		when(out.terminalMaterial(any())).thenReturn(new SseChatEmitter.TerminalMaterial(
+			"{\"runId\":\"" + RUN_ID + "\"}", 2L, List.of(parkedEntry)));
 		RunStore cancelStore = mock(RunStore.class);
 		when(cancelStore.get(RUN_ID)).thenReturn(parked);
-		when(cancelStore.isStatusSavedUnlessCancelled(parked)).thenReturn(true);
 		when(cancelStore.pendingsLenient(RUN_ID)).thenReturn(List.of(form));
+		when(cancelStore.commitTerminal(any(), anyString(), anyLong(), anyString()))
+			.thenReturn(RunStore.TerminalCommitResult.COMMITTED);
+		TerminalOutboxRelay relay = mock(TerminalOutboxRelay.class);
+		when(relay.relay(any(TerminalOutbox.class), eq(false)))
+			.thenReturn(new TerminalOutboxRelay.Result(true, true, 1, 1, null));
 		ResilientChatService chat = new ResilientChatService(mock(AiProviderRegistry.class), mock(ChatMemory.class),
 			this.codec, cancelStore, this.registry, mock(ToolRegistry.class), mock(ContextBuilder.class),
 			mock(AiSessionService.class), this.properties, this.cancellations, this.beacon,
 			mock(ScheduledExecutorService.class));
-		ReflectionTestUtils.setField(chat, "transcript", transcript);
+		ReflectionTestUtils.setField(chat, "terminalRelay", relay);
 
 		ReflectionTestUtils.invokeMethod(chat, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1, parked,
-			"", false, null);
+			"", false, out);
 
-		verify(cancelStore).isStatusSavedUnlessCancelled(parked);
-		@SuppressWarnings("unchecked")
-		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
-		verify(transcript).append(eq(SESSION_ID), eq(1L), eq(101L), entries.capture(), anyLong());
-		TranscriptEntry terminal = entries.getValue().stream()
+		verify(cancelStore).commitTerminal(eq(parked), anyString(), anyLong(), anyString());
+		verify(cancelStore, never()).save(any(RunSnapshot.class));
+		ArgumentCaptor<UiRunProjector.TerminalEntryRequest> material =
+			ArgumentCaptor.forClass(UiRunProjector.TerminalEntryRequest.class);
+		verify(out).terminalMaterial(material.capture());
+		assertThat(material.getValue().status()).as("终态投影请求必须是 CANCELLED")
+			.isEqualTo(RunSnapshot.CANCELLED);
+		assertThat(material.getValue().errorCode()).isEqualTo(com.example.configmgr.common.ErrorCodes.AI_RUN_CANCELLED);
+		ArgumentCaptor<TerminalOutbox> outbox = ArgumentCaptor.forClass(TerminalOutbox.class);
+		verify(relay).relay(outbox.capture(), eq(false));
+		assertThat(outbox.getValue().status()).isEqualTo(RunSnapshot.CANCELLED);
+		TranscriptEntry terminal = outbox.getValue().entries().stream()
 			.filter(entry -> entry.entryId().equals(RUN_ID + ":assistant:" + CALL_FORM))
 			.findFirst()
 			.orElse(null);
 		assertThat(terminal).as("cancel must keep the host form assistant entryId").isNotNull();
 		assertThat(terminal.toolCallStates().get(CALL_FORM)).asString().contains("FRONTEND_CANCELLED");
+
+		List<Message> cancelled = this.codec.deserializeAll(parked.getMessageJson());
+		assertThat(parked.getStatus()).isEqualTo(RunSnapshot.CANCELLED);
+		assertExactlyOnePair(cancelled, CALL_FORM);
+		assertResponseOutcome(cancelled, CALL_FORM, ToolOutcome.CANCELLED.wire(),
+			ToolOutcome.CODE_FRONTEND_CANCELLED);
+		int historySize = cancelled.size();
+
+		ReflectionTestUtils.invokeMethod(chat, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1, parked,
+			"", false, out);
+		List<Message> again = this.codec.deserializeAll(parked.getMessageJson());
+		assertThat(again).as("重复取消不得重复追加终态条目").hasSize(historySize);
+		assertExactlyOnePair(again, CALL_FORM);
 	}
 
 	// ── ②′ 挂起表单不得抹掉上一轮的推理元数据（下一跳的 provider 回放要用） ─────────

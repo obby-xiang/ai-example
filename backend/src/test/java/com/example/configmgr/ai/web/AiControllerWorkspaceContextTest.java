@@ -29,6 +29,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.mockito.ArgumentCaptor;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -157,6 +158,7 @@ class AiControllerWorkspaceContextTest {
 		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
 		when(this.runStore.instanceId()).thenReturn("inst-a");
 		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
+		when(this.runStore.isContextUpdatedIfSuspended(eq(snapshot), any())).thenReturn(true);
 		AiChatRequest.Context context = new AiChatRequest.Context("export", "EXPORT", "EXPORT", 42L, "ACTIVE", null);
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
@@ -164,8 +166,11 @@ class AiControllerWorkspaceContextTest {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.accepted").value(true));
 
-		assertThat(AiContext.fromMap(snapshot.getContext()).getTaskId()).isEqualTo(42L);
-		verify(this.runStore).save(snapshot);
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<Map<String, Object>> merged = ArgumentCaptor.forClass(Map.class);
+		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), merged.capture());
+		assertThat(AiContext.fromMap(merged.getValue()).getTaskId()).isEqualTo(42L);
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
 	}
 
 	@Test
@@ -179,6 +184,7 @@ class AiControllerWorkspaceContextTest {
 		when(this.runStore.pendingLenient(RUN, CALL)).thenReturn(pending);
 		when(this.runStore.instanceId()).thenReturn("inst-a");
 		when(this.gate.submitDecision(RUN, CALL, true, null)).thenReturn(accepted(pending));
+		when(this.runStore.isContextUpdatedIfSuspended(eq(snapshot), any())).thenReturn(true);
 
 		mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
 			.content(this.mapper.writeValueAsString(new ConfirmRequest(RUN, CALL, true, null,
@@ -186,10 +192,13 @@ class AiControllerWorkspaceContextTest {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.accepted").value(true));
 
-		AiContext stored = AiContext.fromMap(snapshot.getContext());
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<Map<String, Object>> merged = ArgumentCaptor.forClass(Map.class);
+		verify(this.runStore).isContextUpdatedIfSuspended(eq(snapshot), merged.capture());
+		AiContext stored = AiContext.fromMap(merged.getValue());
 		assertThat(stored.getTaskId()).isEqualTo(7L);
 		assertThat(stored.getExtra()).doesNotContainKey("importMode");
-		verify(this.runStore).save(snapshot);
+		verify(this.runStore, never()).save(any(RunSnapshot.class));
 	}
 
 	/** 旧客户端不带 context：快照一个字都不动（兼容方向 = 可选字段，缺省不改行为）。 */

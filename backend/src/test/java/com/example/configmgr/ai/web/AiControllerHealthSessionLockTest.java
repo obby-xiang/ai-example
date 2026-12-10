@@ -91,29 +91,30 @@ class AiControllerHealthSessionLockTest {
 	}
 
 	/**
-	 * 取门降级（Redis 异常 ⇒ 只剩进程内门）：{@code lockLost()} 仍是 0，但降级<b>已经发生</b>。
-	 *
-	 * <p>只看 {@code lockLost()} 的实现会在这里报 {@code false} —— 即"跨实例互斥已失效"这一事实
-	 * 在健康面上继续被静默。
+	 * 取门结果不可知（Redis 异常）：现行契约是<b>失败关闭</b> —— 不保留进程内门、不放行，
+	 * 抛 {@code AI_REDIS_UNAVAILABLE}，并把 {@code lockLost} 计入健康面；不得静默降级。
 	 */
 	@Test
-	@SuppressWarnings("unchecked")
-	void acquireDegradationIsVisibleWhileNoRenewalWasLost() throws Exception {
+	void unconfirmableAcquireFailsClosedAndIsVisibleOnHealth() throws Exception {
 		StringRedisTemplate redis = mock(StringRedisTemplate.class);
 		when(redis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
 			.thenThrow(new RedisConnectionFailureException("会话锁服务不可用（模拟）"));
 		SessionGate gate = new SessionGate(redis, new AiProperties());
-		assertThat(gate.acquire(SESSION, "run-1")).as("降级形态：只保留进程内门").isNull();
-		assertThat(gate.heldSessions()).as("降级仍然占住了进程内门").isEqualTo(1);
-		assertThat(gate.lockLost()).as("取门降级不经过续期，故累计丢锁仍为 0").isZero();
+		try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
+				com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
+			org.assertj.core.api.Assertions.assertThatThrownBy(() -> gate.acquire(SESSION, "run-1"))
+				.isInstanceOf(com.example.configmgr.common.AiStateUnavailableException.class);
+			assertThat(gate.heldSessions()).as("失败关闭：不保留进程内门").isZero();
+			assertThat(gate.lockLost()).as("不可确认的取门计入丢锁").isEqualTo(1L);
 
-		MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller(gate)).build();
+			MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller(gate)).build();
 
-		mockMvc.perform(get("/api/ai/health"))
-			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.sessionLockDegraded").value(true))
-			.andExpect(jsonPath("$.sessionLockLost").value(0))
-			.andExpect(jsonPath("$.heldSessions").value(1));
+			mockMvc.perform(get("/api/ai/health"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.sessionLockDegraded").value(true))
+				.andExpect(jsonPath("$.sessionLockLost").value(1))
+				.andExpect(jsonPath("$.heldSessions").value(0));
+		}
 	}
 
 	/** 续期失败：累计丢锁必须如实回显（可聚合告警的那一半）。 */

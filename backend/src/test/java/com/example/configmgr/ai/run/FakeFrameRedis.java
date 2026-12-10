@@ -501,6 +501,21 @@ final class FakeFrameRedis {
 		this.counters.remove(key);
 	}
 
+	/**
+	 * 物理移出 Stream 头部若干条 —— 复刻真实 {@code XTRIM} 后的幸存窗口。
+	 *
+	 * <p>本替身只在空流/检查点接受时裁剪，不会按窗口自动裁剪；需要"窗口已经翻过去"的用例
+	 * 用它把旧条目真正删掉（是否同时存在 {@code ai:xtrim} 水位由用例自己决定）。
+	 */
+	void dropOldestStreamEntries(String key, int count) {
+		List<Entry> entries = entries(key);
+		synchronized (entries) {
+			for (int i = 0; i < count && !entries.isEmpty(); i++) {
+				entries.remove(0);
+			}
+		}
+	}
+
 	/** Stream 记录字段（按物理顺序）。 */
 	List<Map<byte[], byte[]>> stream(String key) {
 		List<Map<byte[], byte[]>> out = new ArrayList<>();

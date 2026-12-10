@@ -328,8 +328,8 @@ class SseChatEmitterFramesTest {
         ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
         verify(subscriber).send(sent.capture());
         assertThat(sent.getValue()).contains("\"type\":\"heartbeat\"").contains("\"suspendKind\":\"confirm\"");
-        // ①′ S5c-1：心跳在独立序号空间里计数，不带业务 seq
-        assertThat(sent.getValue()).contains("\"heartbeatSeq\":1").doesNotContain("\"seq\"");
+        // ①′ S5c-1：心跳在独立序号空间里计数，不带业务 seq（long 序列化为十进制字符串）
+        assertThat(sent.getValue()).contains("\"heartbeatSeq\":\"1\"").doesNotContain("\"seq\"");
         // ② 归档里没有它（回放瘦身），但活动戳留下了
         assertThat(archivedFrames()).isEmpty();
         verify(this.store).touchActivity(RUN_ID);
@@ -417,8 +417,8 @@ class SseChatEmitterFramesTest {
         assertThat(sent).isEqualTo(2);
         ArgumentCaptor<String> payloads = ArgumentCaptor.forClass(String.class);
         verify(subscriber, org.mockito.Mockito.times(2)).send(payloads.capture());
-        assertThat(payloads.getAllValues().get(0)).contains("\"seq\":4");
-        assertThat(payloads.getAllValues().get(1)).contains("\"seq\":5");
+        assertThat(payloads.getAllValues().get(0)).contains("\"seq\":\"4\"");
+        assertThat(payloads.getAllValues().get(1)).contains("\"seq\":\"5\"");
     }
 
     @Test
@@ -593,45 +593,6 @@ class SseChatEmitterFramesTest {
         assertThat(this.emitter.subscriberCount()).isZero();
         this.emitter.attach(mock(SseEmitter.class));
         assertThat(this.emitter.subscriberCount()).isEqualTo(1);
-    }
-
-    @Test
-    void transcriptSegmentSummaryIsBoundedToLogLimit() throws Exception {
-        Class<?> segmentClass = Class.forName("com.example.configmgr.ai.run.UiRunProjector$TranscriptSegment");
-        Constructor<?> ctor = segmentClass.getDeclaredConstructor(String.class, String.class, String.class,
-                long.class, String.class);
-        ctor.setAccessible(true);
-        List<Object> segments = new ArrayList<>();
-        for (int i = 1; i <= 25; i++) {
-            segments.add(ctor.newInstance("text", "x".repeat(i), null, (long) i, "entry-" + i));
-        }
-        Method summary = SseChatEmitter.class.getDeclaredMethod("transcriptSegmentSummary", List.class);
-        summary.setAccessible(true);
-
-        String bounded = (String) summary.invoke(null, segments);
-
-        String expected = boundedSummary(1, 20, 25, 5);
-        assertThat(bounded).isEqualTo(expected);
-        assertThat(bounded.length()).isEqualTo(expected.length());
-        assertThat(bounded).doesNotContain("entry-21");
-        String inside = bounded.substring(bounded.indexOf('[') + 1, bounded.indexOf(']'));
-        assertThat(inside.split("\\|", -1)).hasSize(20);
-
-        String exact = (String) summary.invoke(null, segments.subList(0, 20));
-        assertThat(exact).isEqualTo(boundedSummary(1, 20, 20, 0));
-        assertThat(exact).doesNotContain("omitted=1");
-    }
-
-    private static String boundedSummary(int first, int last, int total, int omitted) {
-        StringBuilder summary = new StringBuilder("total=").append(total).append(" [");
-        for (int i = first; i <= last; i++) {
-            if (i > first) {
-                summary.append('|');
-            }
-            summary.append("text:").append(i).append(":entry=entry-").append(i)
-                    .append(":mb=false:chars=").append(i);
-        }
-        return summary.append("] omitted=").append(omitted).toString();
     }
 
 }

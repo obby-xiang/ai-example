@@ -238,7 +238,8 @@ class FileControllerStorageLifecycleTest {
                 .header("X-Tenant-Id", "1")
                 .header("X-User-Id", "101")
                 .contentType(MediaType.APPLICATION_OCTET_STREAM)
-                .content("v2".getBytes()))
+                .content("v2".getBytes())
+                .header("X-Tenant-Id", "1").header("X-User-Id", "101"))
             .andExpect(status().isConflict())
             .andExpect(jsonPath("$.code").value("ILLEGAL_STATE"));
 
