@@ -173,7 +173,9 @@ class RedisFrameStoreTest {
 		assertThat(archived).as("读者序列严格递增、不重（跳号是正常形态）").containsExactly(5L, 6L);
 		assertThat(seqs(store.readFrom(RUN_ID, 5L, 0))).as("差量读精确（不是整窗回退）").containsExactly(6L);
 		assertThat(store.lastSeq(RUN_ID)).as("末号精确").isEqualTo(6L);
-		assertThat(output.getAll()).as("丢帧必须可观测").contains("事件日志显式号落档被表尾越过");
+		assertThat(output.getAll()).as("丢帧必须可观测（不是静默）")
+			.contains("event log archive failed")
+			.contains("frame not archived/delivered");
 	}
 
 	// ── 多实例并发写同一轮：物理 ID 必须恒等于业务 seq（禁止自动 ID 兜底） ──────
@@ -236,8 +238,19 @@ class RedisFrameStoreTest {
 				java.nio.charset.StandardCharsets.UTF_8));
 		assertThat(id).as("物理 ID 必须等于业务 seq（禁止自动 ID 兜底）").isEqualTo(seq + "-0");
 		String body = new String(fields.get(RedisFrameStore.FIELD_FRAME), java.nio.charset.StandardCharsets.UTF_8);
-		assertThat(body).as("帧体内的 seq 必须与记录 ID 一致（重分配后重新序列化）")
-			.contains("\"seq\":" + seq);
+		// 线上 long 字段按十进制字符串序列化（"seq":"7"），因此按 JSON 值比对而不是比对字面量。
+		assertThat(bodySeq(body)).as("帧体内的 seq 必须与记录 ID 一致（重分配后重新序列化）").isEqualTo(seq);
+	}
+
+	/** 归档帧原文里的顶层 {@code seq}（缺失返回 {@code null}）。 */
+	private static Long bodySeq(String body) {
+		try {
+			Map<String, Object> frame = MAPPER.readValue(body, Map.class);
+			return com.example.configmgr.common.jackson.JsonValues.longValueExact(frame.get("seq"));
+		}
+		catch (Exception ex) {
+			throw new IllegalStateException("归档帧原文不是 JSON 对象：" + body, ex);
+		}
 	}
 
 	/**
@@ -315,55 +328,59 @@ class RedisFrameStoreTest {
 		assertThat(empty.readFrom("run-empty", 0L, 0)).as("空日志").isEmpty();
 	}
 
-	// ── M3 窗口近似裁剪 ─────────────────────────────────────────────────────
+	// ── M3 窗口裁剪（唯一裁剪点 = 快照边界） ──────────────────────────────────
 
 	/**
-	 * 窗口 = 8、追加 12 帧：日志只留尾部 8 帧（seq 5..12），且<b>号空间不回退</b>
-	 * —— 裁剪只影响"能补回多远"，不影响"下一个号是多少"。
+	 * 窗口 = 8：{@code delta} 帧在快照物化前<b>不裁剪</b>（它是尚未被快照覆盖的唯一可恢复尾部）；
+	 * 边界帧带快照候选时才精确裁到窗口，并留下<b>低水位 = 幸存首条号</b>，号空间不回退。
 	 *
-	 * <p>
-	 * kill：把 {@code XADD} 的 MAXLEN 参数去掉 ⇒ 替身按命令实参裁剪、无参即不裁，12 帧全留，
-	 * 本用例的"只剩 8 条"断言变红（M-5：替身读的是命令实参，不是构造参数）。
+	 * <p>kill：把脚本里的边界裁剪去掉 ⇒ "只剩 8 条"与低水位两条断言红。
 	 */
 	@Test
-	void streamIsTrimmedToWindowWhileSeqKeepsAdvancing() {
+	void streamIsTrimmedToWindowAtTheSnapshotBoundaryWhileSeqKeepsAdvancing() {
 		FakeFrameRedis redis = new FakeFrameRedis();
 		RedisFrameStore store = store(redis, 8);
 		for (int i = 0; i < 12; i++) {
 			nextAndAppend(store, "delta");
 		}
+		assertThat(redis.stream(store.streamKey(RUN_ID))).as("快照未覆盖的 delta 尾部不得裁剪").hasSize(12);
 
-		assertThat(redis.stream(store.streamKey(RUN_ID))).as("近似裁剪：窗口外的最旧帧被裁掉").hasSize(8);
-		assertThat(seqs(store.readFrom(RUN_ID, 0L, 0))).containsExactly(5L, 6L, 7L, 8L, 9L, 10L, 11L, 12L);
-		assertThat(store.lastSeq(RUN_ID)).isEqualTo(12L);
-		assertThat(store.nextSeq(RUN_ID)).as("裁剪不影响取号（号空间继续往前）").isEqualTo(13L);
+		long boundarySeq = store.appendAndAllocateSeq(RUN_ID, frame("message_end", 0L), payloadFactory(),
+				candidate(1L), -1L).seq();
+		assertThat(boundarySeq).isEqualTo(13L);
+
+		assertThat(redis.stream(store.streamKey(RUN_ID))).as("边界快照覆盖后精确裁到窗口").hasSize(8);
+		assertThat(seqs(store.readFrom(RUN_ID, 0L, 0))).containsExactly(6L, 7L, 8L, 9L, 10L, 11L, 12L, 13L);
+		assertThat(redis.counters.get(store.trimKey(RUN_ID))).as("真实裁剪必须留下低水位（幸存首条号）").isEqualTo(6L);
+		assertThat(store.lastSeq(RUN_ID)).isEqualTo(13L);
+		assertThat(store.nextSeq(RUN_ID)).as("裁剪不影响取号（号空间继续往前）").isEqualTo(14L);
 	}
 
 	/**
-	 * M′（复核确认轮）：{@code MAXLEN ~} 近似裁剪下流内可留 窗口+冗余 条；此时<b>全量回放</b>
-	 * （{@code afterSeq=0}）必须拿到<b>最新窗口</b>且含末帧，而不是最旧窗口（旧实现会把最新的
-	 * ≤ 冗余条丢掉，可能正是 {@code done}）。
+	 * M′（复核确认轮）：流内条目多于窗口时，<b>全量回放</b>（{@code afterSeq=0}）必须拿到
+	 * <b>最新窗口</b>且含末帧，而不是最旧窗口（旧实现会把最新的 ≤ 冗余条丢掉，可能正是 {@code done}）。
 	 *
-	 * <p>kill：把读取下限退回 {@code afterSeq}（不夹到 {@code tail − 窗口}）⇒ 本用例拿到
-	 * 5..12（缺 13/14/15），变红。
+	 * <p>现行写侧不对 delta 流做近似 {@code MAXLEN ~} 裁剪（未覆盖尾部必须保留），
+	 * 因此用"条目数 &gt; 窗口"的流直接覆盖同一判据。
+	 *
+	 * <p>kill：把读取下限退回 {@code afterSeq}（不夹到最新窗口）⇒ 本用例拿到 1..8，缺 9..15，变红。
 	 */
 	@Test
-	void fullReplayOverAnApproximatelyTrimmedStreamReturnsTheNewestWindow() {
+	void fullReplayOverAStreamLongerThanTheWindowReturnsTheNewestWindow() {
 		FakeFrameRedis redis = new FakeFrameRedis();
-		redis.retainExtra = 3;
 		RedisFrameStore store = store(redis, 8);
 		for (int i = 0; i < 15; i++) {
 			nextAndAppend(store, "delta");
 		}
 
-		assertThat(redis.stream(store.streamKey(RUN_ID))).as("近似裁剪：窗口 8 + 冗余 3 = 11 条").hasSize(11);
+		assertThat(redis.stream(store.streamKey(RUN_ID))).as("delta 不裁剪：15 条全部保留").hasSize(15);
 		assertThat(seqs(store.readFrom(RUN_ID, 0L, 0))).as("全量回放取最新窗口，含末帧")
 				.containsExactly(8L, 9L, 10L, 11L, 12L, 13L, 14L, 15L);
 		assertThat(seqs(store.readFrom(RUN_ID, 9L, 0))).as("落后但仍在窗口内的读者只补差量")
 				.containsExactly(10L, 11L, 12L, 13L, 14L, 15L);
 	}
 
-	/** G4（复审补）：{@code afterSeq} 落在被窗口裁掉的区间内 ⇒ 从现窗口头开始给，不抛错不阻塞。 */
+	/** G4（复审补）：{@code afterSeq} 落在真实裁剪掉的区间 ⇒ 从现窗口头开始给，不抛错不阻塞。 */
 	@Test
 	void afterSeqInsideTheTrimmedRegionReturnsTheSurvivingTail() {
 		FakeFrameRedis redis = new FakeFrameRedis();
@@ -371,10 +388,14 @@ class RedisFrameStoreTest {
 		for (int i = 0; i < 12; i++) {
 			nextAndAppend(store, "delta");
 		}
+		// 13 条裁到窗口 8 ⇒ 幸存 6..13，低水位 = 6。
+		store.appendAndAllocateSeq(RUN_ID, frame("message_end", 0L), payloadFactory(), candidate(1L), -1L);
 
-		assertThat(seqs(store.readFrom(RUN_ID, 2L, 0))).as("2 号已被裁掉：从窗口头 5 开始，不报错")
-				.containsExactly(5L, 6L, 7L, 8L, 9L, 10L, 11L, 12L);
-		assertThat(seqs(store.readFrom(RUN_ID, 4L, 0))).containsExactly(5L, 6L, 7L, 8L, 9L, 10L, 11L, 12L);
+		assertThat(seqs(store.readFrom(RUN_ID, 2L, 0))).as("2 号已被裁掉：从窗口头 6 开始，不报错")
+				.containsExactly(6L, 7L, 8L, 9L, 10L, 11L, 12L, 13L);
+		assertThat(seqs(store.readFrom(RUN_ID, 4L, 0))).containsExactly(6L, 7L, 8L, 9L, 10L, 11L, 12L, 13L);
+		assertThat(store.readFromWithStatus(RUN_ID, 2L, 0).truncated())
+			.as("游标早于低水位 ⇒ 明确截断（不是'没有新帧'）").isTrue();
 	}
 
 	// ── M-4：降级路径（取号/落档失败不中断出帧） ────────────────────────────
@@ -501,7 +522,7 @@ class RedisFrameStoreTest {
 		assertThat(failed.frames()).as("读失败不抛给调用链（挂起重连/唤醒补帧不受牵连）").isEmpty();
 		assertThat(failed.degraded()).as("读失败必须与'空流'可区分（degraded=true 而不是'没有新帧'）").isTrue();
 		assertThat(output.getAll()).as("读失败必须可观测：WARN + runId").contains(RUN_ID)
-			.containsAnyOf("事件日志读取失败", "事件日志末号探测失败");
+			.containsAnyOf("event log read failed", "event log tail probe failed");
 		assertThat(RedisDegradation.count(RedisDegradation.A3_FRAME_RANGE_READ)
 				+ RedisDegradation.count(RedisDegradation.A4_FRAME_TAIL_READ))
 			.as("读失败必须进统一降级计数（A3/A4 之一，量级可聚合）")
@@ -525,7 +546,7 @@ class RedisFrameStoreTest {
 		assertThat(full.degraded()).as("API 层必须能区分降级读与空流").isTrue();
 		assertThat(store.lastSeqIfKnown(RUN_ID)).as("末号读失败不得折成 0").isEmpty();
 		assertThat(store.lastSeq(RUN_ID)).isEqualTo(-1L);
-		assertThat(output.getAll()).contains("事件日志末号探测失败").contains(RUN_ID);
+		assertThat(output.getAll()).contains("event log tail probe failed").contains(RUN_ID);
 		assertThat(RedisDegradation.count(RedisDegradation.A4_FRAME_TAIL_READ))
 			.as("A4 末号探测失败必须进统一降级计数")
 			.isGreaterThan(before);
@@ -590,6 +611,16 @@ class RedisFrameStoreTest {
 		};
 	}
 
+	/** 快照候选里的号占位（18 位数字，≥ 任何真实号）。 */
+	private static final long PLACEHOLDER = 987_654_321_098_765_432L;
+
+	/** 边界帧的快照候选：{@code coveredSeq} 用占位号，脚本替换为最终归档号后同拍写入。 */
+	private static FrameStore.SnapshotCandidate candidate(long version) {
+		String json = "{\"runId\":\"" + RUN_ID + "\",\"coveredSeq\":\"" + PLACEHOLDER
+				+ "\",\"snapshotVersion\":\"" + version + "\"}";
+		return new FrameStore.SnapshotCandidate(PLACEHOLDER, json, version);
+	}
+
 	private void appendRaw(RedisFrameStore store, Map<String, Object> frame) {
 		store.append(RUN_ID, frame);
 	}
@@ -612,9 +643,9 @@ class RedisFrameStoreTest {
 	private static List<Long> seqs(List<Map<String, Object>> frames) {
 		List<Long> out = new ArrayList<>();
 		for (Map<String, Object> frame : frames) {
-			Object seq = frame.get("seq");
-			if (seq instanceof Number number) {
-				out.add(number.longValue());
+			Long seq = com.example.configmgr.common.jackson.JsonValues.longValueExact(frame.get("seq"));
+			if (seq != null) {
+				out.add(seq);
 			}
 		}
 		return out;

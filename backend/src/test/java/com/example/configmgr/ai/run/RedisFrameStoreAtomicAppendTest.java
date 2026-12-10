@@ -136,8 +136,8 @@ class RedisFrameStoreAtomicAppendTest {
 			assertThat(ids.get(i)).as("物理序 == 序号序：第 %d 条记录的 ID 毫秒段必须等于它的 seq", i)
 				.isEqualTo(seq + "-0");
 			byte[] body = fields.get(RedisFrameStore.FIELD_FRAME);
-			assertThat(new String(body, StandardCharsets.UTF_8)).as("帧体里的 seq 与记录 ID 同号")
-				.contains("\"seq\":" + seq);
+			assertThat(bodySeq(new String(body, StandardCharsets.UTF_8))).as("帧体里的 seq 与记录 ID 同号")
+				.isEqualTo(seq);
 			assertThat(body).as("回传字节 == 归档字节（seq=%d）", seq).isEqualTo(handed.get(seq));
 		}
 		assertThat(seqFields(redis, left.streamKey(RUN_ID))).as("归档序号严格递增").isSorted()
@@ -188,7 +188,9 @@ class RedisFrameStoreAtomicAppendTest {
 			.as("归档里只有先落档的高号：不允许未来出现更低号的新归档帧").containsExactly("2-0");
 		assertThat(seqs(lagging.readFrom(RUN_ID, 0L, 0))).as("读者序列单调：只有 2").containsExactly(2L);
 		assertThat(lagging.lastSeq(RUN_ID)).as("末号不回退").isEqualTo(2L);
-		assertThat(output.getAll()).as("丢帧必须可观测（不是静默）").contains("事件日志显式号落档被表尾越过");
+		assertThat(output.getAll()).as("丢帧必须可观测（不是静默）")
+			.contains("event log archive failed")
+			.contains("frame not archived/delivered");
 	}
 
 	/**
@@ -217,7 +219,8 @@ class RedisFrameStoreAtomicAppendTest {
 		Map<String, byte[]> fields = FakeFrameRedis.asMap(redis.stream(store.streamKey(RUN_ID)).get(0));
 		assertThat(fields.get(RedisFrameStore.FIELD_FRAME)).as("交付字节 == 归档字节")
 			.isEqualTo(result.payload());
-		assertThat(new String(result.payload(), StandardCharsets.UTF_8)).contains("\"seq\":1");
+		assertThat(new String(result.payload(), StandardCharsets.UTF_8)).as("交付原文里的 seq 就是归档号")
+			.matches("(?s).*\"seq\"\\s*:\\s*\"?1\"?.*");
 
 		// 幂等的范围是"这一次出帧"：内容相同的新帧是一条新帧，必须拿到新号（跳号正常）。
 		FrameStore.AppendResult second = store.appendAndAllocateSeq(RUN_ID, frame("delta", "回包丢了"),
@@ -227,18 +230,17 @@ class RedisFrameStoreAtomicAppendTest {
 	}
 
 	/**
-	 * <b>I-1</b>：幂等标记键必须<b>只含一次 token</b>，且四键同槽。
+	 * <b>I-1</b>：幂等标记必须是<b>单个 run 级 HASH 键</b>，token 作为 HASH <b>field</b> ——
+	 * 键名里不得拼 token，且全部脚本键同槽。
 	 *
-	 * <p>缺陷形态：脚本用 {@code KEYS[4] .. token} 拼键，而 Java 侧传进来的 {@code KEYS[4]} 已经是
-	 * {@code ai:xack:<token>:<tag>} —— 于是真实键变成 {@code ai:xack:<token>:<tag><token>}：
-	 * ① 键名里 token 出现两次（同一次出帧的标记与"按 token 复用"的语义漂移）；
-	 * ② 键随 tag 之后又拼了一段，不再是"同槽 run 级键"的规范形（Cluster 下算出来的槽可能变，
-	 * 多键脚本会被拒）；③ 任何按 {@code ai:xack:<token>...} 前缀排障/清理的脚本都对不上。
+	 * <p>缺陷形态（旧口径）：脚本用 {@code KEYS[4] .. token} 拼键，而 Java 侧传进来的 {@code KEYS[4]}
+	 * 已经含 token —— 真实键变成 {@code ai:xack:<token>:<tag><token>}（token 出现两次、键形漂移、
+	 * 按前缀排障/清理对不上）。
 	 *
-	 * <p>判据：脚本收到的第 4 个 KEY 恰好是 {@code ai:xack:<token>:{...run:<runId>}}，token 只出现一次，
-	 * 且它与 seq / stream / legacy 三键同槽；幂等账本里也只有这一个键。
+	 * <p>判据：脚本收到的九键全部是同一 {@code {run:<runId>}} 槽位；ack 键恰为
+	 * {@code ai:xack:{...run:<runId>}}，token 只作为幂等账本的 field 出现一次。
 	 *
-	 * <p>kill：把 Java 侧退回"只传前缀"（Lua 再拼 token）或把 Lua 的拼接留着 ⇒ 本条即红。
+	 * <p>kill：把 token 拼回键名（或漏传 ack 键）⇒ 键形/槽位断言即红。
 	 */
 	@Test
 	void ackKeyCarriesTheTokenExactlyOnceAndSharesTheRunSlot() {
@@ -249,20 +251,19 @@ class RedisFrameStoreAtomicAppendTest {
 		assertThat(result.seq()).isEqualTo(1L);
 
 		List<String> keys = redis.lastAppendScriptKeys;
-		assertThat(keys).as("原子落档脚本的键：seq / stream / legacy / ack").hasSize(4);
-		String ackKey = keys.get(3);
-		assertThat(ackKey).as("键形必须是 ai:xack:<token>:{run:<runId>}").matches(
-				java.util.regex.Pattern.quote(RedisFrameStore.ACK_PREFIX) + "[0-9a-f\\-]{36}:"
-						+ java.util.regex.Pattern.quote("{run:" + RUN_ID + "}"));
-		int tokenStart = ackKey.indexOf(RedisFrameStore.ACK_PREFIX) + RedisFrameStore.ACK_PREFIX.length();
-		String token = ackKey.substring(tokenStart, ackKey.indexOf(':', tokenStart));
-		assertThat(ackKey.indexOf(token)).as("token 只能出现一次（旧口径键名里出现两次）")
-			.isEqualTo(ackKey.lastIndexOf(token));
-
-		assertThat(FakeLeaseRedis.slot(ackKey)).as("ack 键必须与其余 run 级键同槽（多键脚本才合法）")
-			.isEqualTo(FakeLeaseRedis.slot(store.streamKey(RUN_ID)));
-		assertThat(redis.acks.keySet()).as("幂等账本里只有这一个键（没有'拼两次'的幽灵键）")
-			.containsExactly(ackKey);
+		assertThat(keys).as("原子落档脚本的九键同槽：seq / xevents / ack / xtrim / fence / runstate / run / uisnap / uiver")
+			.hasSize(9);
+		String ackKey = keys.get(2);
+		assertThat(ackKey).as("ack 键是 run 级单键：token 作为 HASH field，不再拼进键名")
+			.isEqualTo(RunStore.runScopedKey(RedisFrameStore.ACK_PREFIX, RUN_ID));
+		assertThat(keys).allSatisfy(key -> assertThat(FakeLeaseRedis.slot(key))
+			.as("全部键必须与 stream 同槽（Cluster 多键脚本才合法）")
+			.isEqualTo(FakeLeaseRedis.slot(store.streamKey(RUN_ID))));
+		assertThat(redis.acks).as("幂等账本只有一个 token field").hasSize(1);
+		String ledgerKey = redis.acks.keySet().iterator().next();
+		assertThat(ledgerKey).as("token 只作为 HASH field 出现（键名里不再出现 token）").startsWith(ackKey);
+		assertThat(ledgerKey.substring(ackKey.length())).as("field 就是本次出帧的 token")
+			.matches("[0-9a-f\\-]{36}");
 	}
 
 	/**
@@ -299,9 +300,9 @@ class RedisFrameStoreAtomicAppendTest {
 		assertThat(redis.atomicAppendCalls).as("没有退化路径：原子落档脚本被调用").isEqualTo(1);
 		assertThat(redis.streamIds(store.streamKey(RUN_ID))).containsExactly("1-0");
 		String body = new String(archived.payload(), StandardCharsets.UTF_8);
-		assertThat(body).as("顶层 seq 已替换为真号").contains("\"seq\":1");
-		assertThat(body).as("嵌套的 seq 字段原样保留（占位只替换顶层那一处）")
-			.contains("\"seq\":" + Long.MAX_VALUE);
+		assertThat(bodySeq(body)).as("顶层 seq 已替换为真号").isEqualTo(1L);
+		assertThat(nestedSeq(body)).as("嵌套的 seq 字段原样保留（占位只替换顶层那一处）")
+			.isEqualTo(Long.MAX_VALUE);
 
 		redis.failXadd = true;
 		Map<String, Object> failing = frame("delta", "落档失败");
@@ -332,15 +333,15 @@ class RedisFrameStoreAtomicAppendTest {
 	@Test
 	void windowReadUsesEntriesAndExactAfterSeqInsteadOfSeqArithmetic() {
 		FakeFrameRedis redis = new FakeFrameRedis();
-		// MAXLEN ~ 近似裁剪：保留"窗口 + 冗余"条 —— 这正是"跳号 + 裁剪"同时出现的现场。
-		redis.retainExtra = 2;
+		redis.seedLeaseLessSnapshot(RUN_ID);
 		RedisFrameStore store = new RedisFrameStore(redis.redis, this.properties, 2);
 		long[] seqs = { 1L, 2L, 3L, 1_000_000_000_000L, 1_000_000_000_001L, 1_000_000_000_002L };
 		for (long seq : seqs) {
 			appendAt(store, seq, "帧" + seq);
 		}
-		// 6 条写入、limit = 2 + 2 = 4 ⇒ 幸存 3, 1e12, 1e12+1, 1e12+2（首条从 1 被推到 3）。
-		assertThat(redis.counters.get(store.trimKey(RUN_ID))).isEqualTo(3L);
+		// delta 不裁剪（唯一可恢复尾部），流里 6 条都在；窗口 2 只决定"一次读回多少"。
+		assertThat(redis.stream(store.streamKey(RUN_ID))).hasSize(6);
+		assertThat(redis.counters).as("没有发生物理裁剪 ⇒ 没有低水位").doesNotContainKey(store.trimKey(RUN_ID));
 
 		FrameStore.ReadResult delta = store.readFromWithStatus(RUN_ID, 2L, 0);
 		assertThat(seqs(delta.frames())).as("按精确 afterSeq 取最近窗口：3 号仍存在，不得被 seq 减法跳过")
@@ -382,17 +383,21 @@ class RedisFrameStoreAtomicAppendTest {
 	}
 
 	/**
-	 * <b>Minor</b>：脚本"拒绝交出刚重建的低号"这条早退路径，也必须给刚 {@code INCR} 出来的
-	 * seq 键补 TTL —— 否则计数器键会<b>永久驻留</b>（INCR 新建的键默认无 TTL），
-	 * 而它本应与归档同寿。
+	 * <b>Minor</b>：拒绝/早退路径<b>不得留下永久驻留的 seq 计数器</b>。
 	 *
-	 * <p>构造：归档已有 1..3、计数器被删（刚重建）、末号持续读不出 ⇒ 脚本拒绝交号；
-	 * 后续尝试虽被拒/被表尾挡下，但<b>第一次</b>拒绝就已经让计数器存在了。
+	 * <p>风险形态：{@code INCR} 新建的键默认无 TTL，若拒绝分支不补 {@code EXPIRE}，
+	 * 计数器会比归档活得更久（甚至永久），与"键随会话 TTL 到期"的口径分家。
 	 *
-	 * <p>kill：去掉拒绝分支前的 {@code EXPIRE} ⇒ 该键 expiry 为 null，红。
+	 * <p>现行脚本的拒绝点在 {@code INCR} <b>之前</b>（末号读不出 ⇒ 直接 {@code ARCHIVE_UNAVAILABLE}），
+	 * 因此正常情况下根本没有新键需要续期；本用例按<b>不变量</b>断言：
+	 * 要么没有计数器键，要么它带着 TTL —— 两种形态都满足"不留永久驻留"。
+	 *
+	 * <p>构造：归档已有 1..3、计数器被删、末号持续读不出 ⇒ 脚本拒绝交号。
+	 *
+	 * <p>kill：把 {@code INCR} 提前到末号读取之前且不补 {@code EXPIRE} ⇒ 出现无 TTL 的计数器键，红。
 	 */
 	@Test
-	void aRefusedAllocationStillLeavesATtlOnTheRecreatedCounter() {
+	void aRefusedAllocationNeverLeavesAPermanentCounter() {
 		FakeFrameRedis redis = new FakeFrameRedis();
 		RedisFrameStore store = store(redis);
 		appendAt(store, 1L, "一");
@@ -406,8 +411,14 @@ class RedisFrameStoreAtomicAppendTest {
 		FrameStore.AppendResult result = store.appendAndAllocateSeq(RUN_ID, frame("delta", "拒绝"), payloadFactory(), 0L);
 
 		assertThat(result.seq()).as("无法证明唯一的号不交出去（该帧不落档）").isZero();
-		assertThat(redis.expiry(store.seqKey(RUN_ID))).as("拒绝路径也必须给刚 INCR 出来的键补 TTL（否则永久驻留）")
-			.isNotNull();
+		if (redis.counters.containsKey(store.seqKey(RUN_ID))) {
+			assertThat(redis.expiry(store.seqKey(RUN_ID)))
+				.as("拒绝路径也必须给已 INCR 出来的键补 TTL（否则永久驻留）").isNotNull();
+		}
+		else {
+			assertThat(redis.expiry(store.seqKey(RUN_ID)))
+				.as("脚本在 INCR 之前就拒绝 ⇒ 不应留下计数器键（更不应留下无 TTL 的键）").isNull();
+		}
 	}
 
 	/**
@@ -422,8 +433,9 @@ class RedisFrameStoreAtomicAppendTest {
 	 * 记进 {@code ai:xtrim}（同槽、随会话 TTL、只升不降）。读侧判据 = {@code afterSeq + 1 < 低水位}，
 	 * 并且只在<b>有低水位</b>时下结论（老流没有水位 ⇒ 不臆测）。
 	 *
-	 * <p>判据：窗口 2（精确裁剪）追加 1..5 后，低水位推进到 4；读者 1 → 截断且缺口区间是
-	 * {@code [2, 3]}；读者 3 → 不截断（下一号正好是幸存首条）。
+	 * <p>判据（现行裁剪点 = 快照边界）：窗口 2 追加 1..5 条 delta 后<b>不裁剪</b>；边界帧带快照候选
+	 * 归档（seq=6）时精确裁到窗口，低水位推进到 5；读者 1 → 截断且缺口区间是 {@code [2, 4]}；
+	 * 读者 4 → 不截断（下一号正好是幸存首条）。
 	 *
 	 * <p>kill：去掉脚本里的"首条变化才记水位"⇒ 低水位缺失、读者 1 的 truncated 为 false（红）；
 	 * 用"首条 &gt; afterSeq+1"猜 ⇒ 见相邻用例（跳号会误报）。
@@ -431,6 +443,7 @@ class RedisFrameStoreAtomicAppendTest {
 	@Test
 	void realTrimIsRecordedAsAWatermarkAndDrivesTheTruncationGap() {
 		FakeFrameRedis redis = new FakeFrameRedis();
+		redis.seedLeaseLessSnapshot(RUN_ID);
 		RedisFrameStore store = new RedisFrameStore(redis.redis, this.properties, 2);
 		for (int i = 1; i <= 5; i++) {
 			// 用生产写路径（原子落档）：只有这条路径会在 XADD 前后观察幸存首条。
@@ -438,17 +451,22 @@ class RedisFrameStoreAtomicAppendTest {
 					payloadFactory(), 0L);
 			assertThat(archived.seq()).isEqualTo(i);
 		}
+		assertThat(redis.counters).as("delta 未覆盖尾部不得裁剪 ⇒ 还没有水位").doesNotContainKey(store.trimKey(RUN_ID));
+
+		FrameStore.AppendResult boundary = store.appendAndAllocateSeq(RUN_ID, frame("message_end", "边界帧"),
+				payloadFactory(), candidate(1L), -1L);
+		assertThat(boundary.seq()).as("边界帧正常归档").isEqualTo(6L);
 
 		assertThat(redis.counters.get(store.trimKey(RUN_ID))).as("真实裁剪必须留下低水位（幸存首条号）")
-			.isEqualTo(4L);
+			.isEqualTo(5L);
 
 		FrameStore.ReadResult behind = store.readFromWithStatus(RUN_ID, 1L, 0);
-		assertThat(behind.truncated()).as("游标 1 的下一号 2 早于低水位 4 ⇒ 确实被裁过").isTrue();
+		assertThat(behind.truncated()).as("游标 1 的下一号 2 早于低水位 5 ⇒ 确实被裁过").isTrue();
 		assertThat(behind.trimmedFromSeq()).as("缺口起点 = afterSeq + 1").isEqualTo(2L);
-		assertThat(behind.trimmedToSeq()).as("缺口终点 = 低水位 - 1（含端点）").isEqualTo(3L);
+		assertThat(behind.trimmedToSeq()).as("缺口终点 = 低水位 - 1（含端点）").isEqualTo(4L);
 
-		FrameStore.ReadResult atHead = store.readFromWithStatus(RUN_ID, 3L, 0);
-		assertThat(atHead.truncated()).as("游标 3 的下一号正好是幸存首条 ⇒ 没缺").isFalse();
+		FrameStore.ReadResult atHead = store.readFromWithStatus(RUN_ID, 4L, 0);
+		assertThat(atHead.truncated()).as("游标 4 的下一号正好是幸存首条 ⇒ 没缺").isFalse();
 		assertThat(atHead.trimmedFromSeq()).isZero();
 		assertThat(atHead.trimmedToSeq()).isZero();
 	}
@@ -550,8 +568,8 @@ class RedisFrameStoreAtomicAppendTest {
 	@Test
 	void fullReplayReportsTruncationWhenTheStreamHoldsMoreEntriesThanTheReturnedWindow() {
 		FakeFrameRedis redis = new FakeFrameRedis();
-		// 窗口 4 条、但 MAXLEN ~ 允许多留 10 条：写 6 条时"物理上一条都没裁"。
-		redis.retainExtra = 10;
+		redis.seedLeaseLessSnapshot(RUN_ID);
+		// 窗口 4 条：流里留 6 条（delta 不裁剪），全量回放只读最新 4 条。
 		RedisFrameStore store = new RedisFrameStore(redis.redis, this.properties, 4);
 		for (int i = 1; i <= 6; i++) {
 			appendAt(store, i, "第" + i + "帧");
@@ -569,6 +587,7 @@ class RedisFrameStoreAtomicAppendTest {
 
 		// 控制组：窗口足够大时不得误报。
 		FakeFrameRedis large = new FakeFrameRedis();
+		large.seedLeaseLessSnapshot(RUN_ID);
 		RedisFrameStore roomy = new RedisFrameStore(large.redis, this.properties, 64);
 		for (int i = 1; i <= 6; i++) {
 			appendAt(roomy, i, "第" + i + "帧");
@@ -586,6 +605,7 @@ class RedisFrameStoreAtomicAppendTest {
 	@Test
 	void aSurvivingHeadWithoutSeqFieldNeverProducesAWatermark() {
 		FakeFrameRedis redis = new FakeFrameRedis();
+		redis.seedLeaseLessSnapshot(RUN_ID);
 		RedisFrameStore store = new RedisFrameStore(redis.redis, this.properties, 2);
 		// 铺一条只有 frame 字段、没有 seq 的异常记录（升级期坏数据形态）作为幸存首条。
 		java.nio.charset.Charset utf8 = java.nio.charset.StandardCharsets.UTF_8;
@@ -613,6 +633,7 @@ class RedisFrameStoreAtomicAppendTest {
 	@Test
 	void anUnparseableFrameNeverFakesATruncation() {
 		FakeFrameRedis redis = new FakeFrameRedis();
+		redis.seedLeaseLessSnapshot(RUN_ID);
 		RedisFrameStore store = new RedisFrameStore(redis.redis, this.properties, 4);
 		appendAt(store, 1L, "一");
 		// 坏损记录（frame 不是 JSON）：占一个条目、解析不出帧。
@@ -620,8 +641,14 @@ class RedisFrameStoreAtomicAppendTest {
 		redis.connection.execute("XADD", store.streamKey(RUN_ID).getBytes(utf8), "2-0".getBytes(utf8),
 				RedisFrameStore.FIELD_SEQ.getBytes(utf8), "2".getBytes(utf8),
 				RedisFrameStore.FIELD_FRAME.getBytes(utf8), "{not-json".getBytes(utf8));
-		appendAt(store, 3L, "三");
-		appendAt(store, 4L, "四");
+		// 末帧损坏后生产的原子落档会失败关闭（ARCHIVE_CORRUPT），因此后续条目按升级期/异常写入直接铺。
+		for (long seq = 3L; seq <= 4L; seq++) {
+			String frameJson = "{\"type\":\"delta\",\"seq\":" + seq + ",\"atMs\":1700000000000,\"text\":\"第"
+					+ seq + "帧\"}";
+			redis.connection.execute("XADD", store.streamKey(RUN_ID).getBytes(utf8), (seq + "-0").getBytes(utf8),
+					RedisFrameStore.FIELD_SEQ.getBytes(utf8), String.valueOf(seq).getBytes(utf8),
+					RedisFrameStore.FIELD_FRAME.getBytes(utf8), frameJson.getBytes(utf8));
+		}
 		assertThat(redis.connection.xLen(store.streamKey(RUN_ID).getBytes(utf8))).as("前提：4 条条目").isEqualTo(4);
 
 		FrameStore.ReadResult full = store.readFromWithStatus(RUN_ID, 0L, 0);
@@ -635,39 +662,43 @@ class RedisFrameStoreAtomicAppendTest {
 	 * <b>返修第 3 条（四轮）· 缺口合并</b>：全量回放的缺口必须<b>覆盖更低水位</b>，
 	 * 不能只报"窗口外那一段"。
 	 *
-	 * <p>现场：水位 = 2（1 号已被物理裁掉），之后更早的中间号从未落档（跳号），
-	 * 幸存条目从 5 开始且多于窗口 ⇒ 窗口外还有 5..N-窗口 没返回。
-	 * 只看 windowGap 会报 {@code archive-from = 5} —— 把"从 1 起就不可恢复"低估成"从 5 起"；
+	 * <p>现场：窗口 2、快照边界裁剪后水位 = 3（1/2 号已被物理裁掉），之后更早的中间号从未落档（跳号），
+	 * 幸存条目 3, 4, 8, 9 多于窗口 ⇒ 窗口外还有 3/4 没返回。
+	 * 只看 windowGap 会报 {@code archive-from = 3} —— 把"从 1 起就不可恢复"低估成"从 3 起"；
 	 * 正确做法是两个信号取<b>并集</b>：from = min(游标+1, 窗口外首条)，to = max(水位-1, 窗口头之前那条)。
 	 *
-	 * <p>kill：只用水位或只用 windowGap ⇒ 首条断言（from=1）或末条（to=8）红。
+	 * <p>kill：只用水位或只用 windowGap ⇒ 首条断言（from=1）或末条（to=4）红。
 	 */
 	@Test
 	void fullReplayGapCoversTheLowerWatermarkAsWellAsTheWindowOverflow() {
 		FakeFrameRedis redis = new FakeFrameRedis();
+		redis.seedLeaseLessSnapshot(RUN_ID);
 		RedisFrameStore store = new RedisFrameStore(redis.redis, this.properties, 2);
-		// 造水位 2：窗口 2、精确裁剪，写 1..3 ⇒ 首条被推到 2（水位=2），1 号物理消失。
+		// 造水位 3：delta 1..3 不裁剪，边界帧（seq=4）带快照候选时精确裁到窗口 2 ⇒ 幸存 3, 4。
 		for (int i = 1; i <= 3; i++) {
 			appendAt(store, i, "第" + i + "帧");
 		}
-		assertThat(redis.counters.get(store.trimKey(RUN_ID))).as("前提：水位 = 2").isEqualTo(2L);
-		// 再写 5..9（跳号：3/4 不存在），每次都会推高首条 ⇒ 水位随之涨到 5..；为保持"水位更低"，
-		// 这里改用**不触发水位更新**的路径：直接铺原始记录（模拟升级期/异常写入）。
+		FrameStore.AppendResult boundary = store.appendAndAllocateSeq(RUN_ID, frame("message_end", "边界帧"),
+				payloadFactory(), candidate(1L), -1L);
+		assertThat(boundary.seq()).isEqualTo(4L);
+		assertThat(redis.counters.get(store.trimKey(RUN_ID))).as("前提：水位 = 3").isEqualTo(3L);
+		// 再写 8/9（跳号：5..7 不存在）。用**不触发水位更新**的路径：直接铺原始记录
+		// （模拟升级期/异常写入），从而保持"水位更低"。
 		java.nio.charset.Charset utf8 = java.nio.charset.StandardCharsets.UTF_8;
-		for (long seq = 5L; seq <= 9L; seq++) {
+		for (long seq = 8L; seq <= 9L; seq++) {
 			String frameJson = "{\"type\":\"delta\",\"seq\":" + seq + ",\"atMs\":1700000000000,\"text\":\"x\"}";
 			redis.connection.execute("XADD", store.streamKey(RUN_ID).getBytes(utf8), (seq + "-0").getBytes(utf8),
 					RedisFrameStore.FIELD_SEQ.getBytes(utf8), String.valueOf(seq).getBytes(utf8),
 					RedisFrameStore.FIELD_FRAME.getBytes(utf8), frameJson.getBytes(utf8));
 		}
-		assertThat(redis.counters.get(store.trimKey(RUN_ID))).as("前提：水位仍是 2（更低）").isEqualTo(2L);
+		assertThat(redis.counters.get(store.trimKey(RUN_ID))).as("前提：水位仍是 3（更低）").isEqualTo(3L);
 
 		FrameStore.ReadResult full = store.readFromWithStatus(RUN_ID, 0L, 0);
 
 		assertThat(seqs(full.frames())).as("给最新窗口（2 条）").containsExactly(8L, 9L);
 		assertThat(full.truncated()).isTrue();
 		assertThat(full.trimmedFromSeq()).as("缺口起点不得低估：水位说'从 1 起不可恢复'").isEqualTo(1L);
-		assertThat(full.trimmedToSeq()).as("缺口终点取更远者（窗口头 8 之前那条 = 7）").isEqualTo(7L);
+		assertThat(full.trimmedToSeq()).as("缺口终点取更远者（窗口头 8 之前那条 = 4）").isEqualTo(4L);
 	}
 
 	// ── 辅助 ────────────────────────────────────────────────────────────────
@@ -689,6 +720,40 @@ class RedisFrameStoreAtomicAppendTest {
 				throw new IllegalStateException(ex);
 			}
 		};
+	}
+
+	/** 快照候选里的号占位（18 位数字，≥ 任何真实号）。 */
+	private static final long PLACEHOLDER = 987_654_321_098_765_432L;
+
+	/** 边界帧的快照候选：{@code coveredSeq} 用占位号，脚本替换为最终归档号后与帧落档同拍写入。 */
+	private static FrameStore.SnapshotCandidate candidate(long version) {
+		String json = "{\"runId\":\"" + RUN_ID + "\",\"coveredSeq\":\"" + PLACEHOLDER
+				+ "\",\"snapshotVersion\":\"" + version + "\"}";
+		return new FrameStore.SnapshotCandidate(PLACEHOLDER, json, version);
+	}
+
+	/** 归档帧原文里的顶层 {@code seq}（线上 long 字段是十进制字符串，两种形态都认）。 */
+	private static Long bodySeq(String body) {
+		try {
+			Map<String, Object> frame = MAPPER.readValue(body, Map.class);
+			return com.example.configmgr.common.jackson.JsonValues.longValueExact(frame.get("seq"));
+		}
+		catch (Exception ex) {
+			throw new IllegalStateException("归档帧原文不是 JSON 对象：" + body, ex);
+		}
+	}
+
+	/** 归档帧原文里 {@code usage.seq} 的嵌套值（占位替换只允许改顶层那一处）。 */
+	private static Long nestedSeq(String body) {
+		try {
+			Map<String, Object> frame = MAPPER.readValue(body, Map.class);
+			Object usage = frame.get("usage");
+			return usage instanceof Map<?, ?> map
+					? com.example.configmgr.common.jackson.JsonValues.longValueExact(map.get("seq")) : null;
+		}
+		catch (Exception ex) {
+			throw new IllegalStateException("归档帧原文不是 JSON 对象：" + body, ex);
+		}
 	}
 
 	private static Map<String, Object> frame(String type, String marker) {
@@ -730,9 +795,9 @@ class RedisFrameStoreAtomicAppendTest {
 	private static List<Long> seqs(List<Map<String, Object>> frames) {
 		List<Long> out = new ArrayList<>(frames.size());
 		for (Map<String, Object> frame : frames) {
-			Object seq = frame.get("seq");
-			if (seq instanceof Number number) {
-				out.add(number.longValue());
+			Long seq = com.example.configmgr.common.jackson.JsonValues.longValueExact(frame.get("seq"));
+			if (seq != null) {
+				out.add(seq);
 			}
 		}
 		return out;

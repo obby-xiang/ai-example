@@ -2,8 +2,11 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.TruncationContract;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -55,12 +58,27 @@ class DeltaFrameSplitTest {
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
+	private RequestContextUtils.SafeCloseable identity;
+
+	private SseChatEmitter out;
+
+	@BeforeEach
+	void bindIdentity() {
+		// 出帧身份 = 本轮记录身份：写出器在构造线程上取身份，必须在建它之前绑定，
+		// 否则帧不落档、不投递（emit 明确跳过）。
+		this.identity = RequestContextUtils.useContext(1L, 101L);
+		this.out = emitter(this.store);
+	}
+
+	@AfterEach
+	void closeIdentity() {
+		this.identity.close();
+	}
+
 	private SseChatEmitter emitter(InMemoryRunStore target) {
 		return new SseChatEmitter(RUN_ID, target, RunStoreFrameStore.of(target), Runnable::run, 256,
 				LIMIT, com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null, null);
 	}
-
-	private final SseChatEmitter out = emitter(this.store);
 
 	// ── ① 大分片：拆成多条 delta，不丢字、不挂截断标记、每帧 ≤ 上限 ──
 
@@ -138,7 +156,8 @@ class DeltaFrameSplitTest {
 					.as("判据必须是转义后的字节数，不是字符数")
 					.isLessThanOrEqualTo(LIMIT);
 		}
-		assertThat(concatTexts(frames)).isEqualTo(original);
+		assertThat(concatWireTexts(wire.payloads())).as("分片正文逐字拼接 == 原文（判定按线上原文，不经去空白解码）")
+				.isEqualTo(original);
 		for (String payload : wire.payloads()) {
 			assertThat(this.mapper.readValue(payload, Map.class)).containsEntry("type", "delta");
 		}
@@ -207,7 +226,7 @@ class DeltaFrameSplitTest {
 		long concatenated = deltas.stream().mapToLong(frame -> ((String) frame.get("text")).length()).sum();
 		Map<String, Object> end = frames.stream().filter(frame -> "message_end".equals(frame.get("type")))
 				.findFirst().orElseThrow();
-		assertThat(((Number) end.get("chars")).longValue())
+		assertThat(longField(end.get("chars")))
 				.as("message_end.chars 必须等于分片文本长度之和（此前超限丢字时二者分家）")
 				.isEqualTo(concatenated)
 				.isEqualTo(original.length());
@@ -242,7 +261,7 @@ class DeltaFrameSplitTest {
 		Map<String, Object> end = frames.stream().filter(frame -> "message_end".equals(frame.get("type")))
 				.findFirst().orElseThrow();
 		assertThat(end).containsEntry("kind", "reasoning");
-		assertThat(((Number) end.get("chars")).longValue()).as("思考段 chars = 原文长度，不是分片条数")
+		assertThat(longField(end.get("chars"))).as("思考段 chars = 原文长度，不是分片条数")
 				.isEqualTo(original.length());
 	}
 
@@ -379,7 +398,7 @@ class DeltaFrameSplitTest {
 			else if ("message_end".equals(type)) {
 				assertThat(frame).containsEntry("kind", "reasoning");
 				assertThat(open).as("message_end 必须配对一个已开的思考段").isTrue();
-				assertThat(((Number) frame.get("chars")).longValue())
+				assertThat(longField(frame.get("chars")))
 						.as("message_end.chars 必须等于本段 delta 文本长度之和").isEqualTo(segmentChars);
 				open = false;
 				total += segmentChars;
@@ -399,6 +418,30 @@ class DeltaFrameSplitTest {
 				.filter(frame -> "delta".equals(frame.get("type")))
 				.map(frame -> (String) frame.get("text"))
 				.toList());
+	}
+
+	/**
+	 * 线上帧原文里的 {@code text} 逐字拼接（按 JSON 树取值）。
+	 *
+	 * <p>{@code AiJsonUtils} 的字符串反序列化会去首尾空白，而本组用例的正文本身就含换行/控制字符，
+	 * 走 {@code readValue(Map.class)} 会把分片边界的空白吃掉 —— 判据必须按线上原文取值。
+	 */
+	private String concatWireTexts(List<String> payloads) {
+		StringBuilder out = new StringBuilder();
+		for (String payload : payloads) {
+			try {
+				out.append(this.mapper.readTree(payload).path("text").asText(""));
+			}
+			catch (Exception ex) {
+				throw new IllegalStateException("帧原文不是 JSON 对象：" + payload, ex);
+			}
+		}
+		return out.toString();
+	}
+
+	/** 线上 long 字段按十进制字符串序列化；用例统一按数字口径取值。 */
+	private static Long longField(Object value) {
+		return com.example.configmgr.common.jackson.JsonValues.longValueExact(value);
 	}
 
 	private static List<Long> expectedSeqs(int total) {
