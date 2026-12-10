@@ -7,8 +7,8 @@
  * - 回灌 POST /api/ai/frontend-tool-result 请求体可选 `outcome`。
  *
  * 核心口径：**结局只认 outcome**；缺省时按 status 词表/失败真实降级。
- * 验收锚：业务失败（create_task 类型非法，后端发 outcome=failed）卡面必须
- * 显示「执行失败」——本文件第①例即帧级锁（status 派生失败，不依赖面板渲染）。
+ * 验收锚：业务失败（create_task 类型非法，后端发 outcome=failed）普通工具卡必须
+ * 显示「失败」（现行 `ai.card.status.failed` 词表）——本文件第①例即帧级锁（status 派生失败，不依赖面板渲染）。
  *
  * 风格照抄 parts-reducer.spec.ts / frontend-tool-result-terminal.spec.ts：
  * 只驱动真实 store / 纯函数，不挂载面板。
@@ -118,7 +118,7 @@ describe('治理 P0-1 ①：tool_result 帧 outcome 优先（业务失败不被�
       target: { taskId: 7 }
     })
 
-    // 帧级验收锚：卡头据此显示「执行失败」（面板按 status 派生文案，本次不改卡面）
+    // 帧级验收锚：卡头据此显示「失败」（面板按 status 派生文案，本次不改卡面）
     expect(toolPart(message, 'c1')).toMatchObject({
       status: 'failed',
       result: '任务类型非法：CREATE',
@@ -127,8 +127,8 @@ describe('治理 P0-1 ①：tool_result 帧 outcome 优先（业务失败不被�
     })
     deriveProjections(message)
     expect(message.toolRuns[0]).toMatchObject({ status: 'failed' })
-    // 卡头文案链（blocks.ts 状态机，不改卡面）：failed ⇒「执行失败」，绝非「已成功」
-    expect(cardStatusOf(toolPart(message, 'c1')).label).toBe('执行失败')
+    // 卡头文案链（blocks.ts 状态机，不改卡面）：普通工具卡 failed ⇒「失败」，绝非「已成功」
+    expect(cardStatusOf(toolPart(message, 'c1')).label).toBe('失败')
   })
 
   it('outcome=ok ⇒ succeeded（常规成功路）', () => {
@@ -148,14 +148,16 @@ describe('治理 P0-1 ①：tool_result 帧 outcome 优先（业务失败不被�
     expect(toolPart(message, 'c2')).toMatchObject({ status: 'succeeded', outcome: 'ok' })
   })
 
-  it('outcome 八态映射表（timeout→expired / cancelled→cancelled / unknown→failed / skipped→skipped）', () => {
+  it('outcome 八态映射表（timeout→expired / cancelled→cancelled / unknown→unknown / skipped→skipped）', () => {
     expect(outcomeStatus('ok')).toBe('succeeded')
     expect(outcomeStatus('failed')).toBe('failed')
     expect(outcomeStatus('rejected')).toBe('rejected')
     expect(outcomeStatus('blocked')).toBe('blocked')
     expect(outcomeStatus('timeout')).toBe('expired')
     expect(outcomeStatus('cancelled')).toBe('cancelled')
-    expect(outcomeStatus('unknown')).toBe('failed')
+    // unknown 是一等状态：内部准确落 unknown（卡面由面板不显示状态标签），不得全局映射成 failed。
+    expect(outcomeStatus('unknown')).toBe('unknown')
+    expect(outcomeStatus('UNKNOWN')).toBe('unknown')
     expect(outcomeStatus('skipped')).toBe('skipped')
     // 缺失 / 域外值 ⇒ null（调用方回落旧口径）
     expect(outcomeStatus(undefined)).toBeNull()
@@ -366,7 +368,7 @@ describe('治理 P0-1 I1：frontend_tool_result 帧带 outcome 时 outcome 优�
 })
 
 describe('治理 P0-1 M1：历史非终态条目不被 outcome=unknown 覆写', () => {
-  it('status=PENDING/APPROVED + outcome=unknown ⇒ 保持 pending（不落 failed）', async () => {
+  it('status=PENDING ⇒ 保持 pending；status=APPROVED ⇒ 恢复 running + approved（不落 unknown/failed）', async () => {
     const store = useAiStore()
     const sid = store.sessionId
     api.history.mockResolvedValue({
@@ -382,7 +384,8 @@ describe('治理 P0-1 M1：历史非终态条目不被 outcome=unknown 覆写', 
           ],
           toolCallStates: {
             m1: { status: 'PENDING', kind: 'CONFIRM', outcome: 'unknown' },
-            m2: { status: 'APPROVED', kind: 'CONFIRM', outcome: 'unknown' }
+            // 真实载荷的 APPROVED 条目带 decision=approved（后端由条目态派生），历史面必须一并还原。
+            m2: { status: 'APPROVED', kind: 'CONFIRM', outcome: 'unknown', decision: 'approved' }
           }
         }
       ]
@@ -393,7 +396,12 @@ describe('治理 P0-1 M1：历史非终态条目不被 outcome=unknown 覆写', 
 
     const message = store.messages[0] as ChatMessage
     expect(toolPart(message, 'm1')).toMatchObject({ status: 'pending', kind2: 'CONFIRM' })
-    expect(toolPart(message, 'm2')).toMatchObject({ status: 'pending', kind2: 'CONFIRM' })
+    // 已批准 = 执行中（running + approved 决策事实），不是等待人工，也不是 unknown/failed。
+    expect(toolPart(message, 'm2')).toMatchObject({
+      status: 'running',
+      kind2: 'CONFIRM',
+      decision: 'approved'
+    })
   })
 })
 
@@ -436,7 +444,7 @@ describe('契约增量：SKIPPED 一等状态（上游确定性失败 ⇒ 本工
     expect(carrying).toHaveLength(1)
   })
 
-  it('旧帧只带 envelope message（缺 result）⇒ 文案仍落「输出」，reason 同样不写', () => {
+  it('旧帧只带 envelope message（缺 result）⇒ 现行协议不升格为输出：无输出、无 reason（不双显）', () => {
     const TEXT = '未执行：上游 start_export 失败，本工具未执行'
     const message = makeMessage()
     applyFrameToParts(message, {
@@ -452,8 +460,15 @@ describe('契约增量：SKIPPED 一等状态（上游确定性失败 ⇒ 本工
       result: null
     })
     const part = toolPart(message, 's2')
-    expect(part).toMatchObject({ status: 'skipped', result: TEXT })
+    expect(part).toMatchObject({ status: 'skipped', requiresAction: false })
+    // 现行协议只认帧 result：缺 result 即无输出，不为仅 message 的旧信封新增兼容回退。
+    expect(part.result).toBeNull()
+    // 不双显：同一句文案在 result/reason 两处都不出现（reason 键根本不写）。
     expect(Object.prototype.hasOwnProperty.call(part, 'reason')).toBe(false)
+    expect([part.result, part.reason].filter((text) => typeof text === 'string' && text.includes(TEXT)))
+      .toHaveLength(0)
+    // skipped 默认隐藏：无决策、无需操作 ⇒ 面板按 shouldShowToolPart 判隐藏。
+    expect(part.decision).toBeUndefined()
   })
 
   it('历史 toolCallStates 的 SKIPPED status / outcome=skipped ⇒ 刷新后段状态 skipped', async () => {
@@ -514,8 +529,9 @@ describe('契约增量：PRECHECK_FAILED 历史终态（outcome 缺失时不得�
 
     const message = store.messages[0] as ChatMessage
     expect(toolPart(message, 'pf1')).toMatchObject({ status: 'failed', kind2: 'CONFIRM', requiresAction: false })
-    // 批4：PRECHECK_FAILED 从未批准、未进确认门 —— 不得显示「已批准 · 执行失败」。
-    expect(cardStatusOf(toolPart(message, 'pf1')).label).toBe('! 未批准 · 未执行')
+    // 现行契约：PRECHECK_FAILED 归普通 failed 词表（「失败」）；从未批准、未进确认门，
+    // 不显示任何批准态文案（如「已批准 · 执行失败」）。
+    expect(cardStatusOf(toolPart(message, 'pf1')).label).toBe('失败')
   })
 })
 

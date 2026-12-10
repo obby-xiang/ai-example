@@ -38352,6 +38352,28 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"仅表单挂起资格判断，不涉及SSE分块、UTF-8或Unicode解析。"},
         "verification-review": {"status":"checked","reason":"目标负例与正负向覆盖经独立DeepSeek PASS和K3 APPROVED；37/37、2/2、11/11及JDK21编译有证据，合并后整类复验与全量仍待执行。"}
       }
+    },
+    {
+      "fingerprint": "sha256:afd5941d2a05a541e7e0356e278e1f3bc0f15decdeda1d8d9d3f1ed195c6648f",
+      "status": "reviewed",
+      "reason": "按K3批次1(A1+C11)施工：生产只改历史段构造一处映射（先取outcomeDerived，再以keepEntryStatus=statusDerived为pending或(running且outcome=unknown)保留条目态，其余仍outcome优先），修复APPROVED+unknown被覆写成unknown（应为running+approved），PENDING保持pending；提交/回灌帧路径、决策回读、占位账与其它分支未动。同spec另迁移C11四条现行契约（failed文案、unknown一等状态、PRECHECK_FAILED标签、旧信封仅message无result的skipped协议），测试文件按v3排除。frontend单文件基线5F/14P，C11返修后19/19；vue-tsc --noEmit通过；全量与E2E为NOT_RUN。",
+      "reviewedAt": "2026-12-11T04:16:54+08:00",
+      "reviewer": "DeepSeek施工agent-404（wire自证）；K3.1 Pro agent-1648 批次1（A1+C11）APPROVED",
+      "specChanges": [
+        {"change":"历史toolCallStates中APPROVED(status=running)+outcome=unknown的段状态恢复为running，不再被覆写为unknown；PENDING仍保持pending。","reason":"unknown只表示结局尚不可知，不得覆盖已批准执行中或等待人工的非终态条目。","impact":"真实结局仍由后续outcome恢复；其它status/outcome组合、帧路径与卡面unknown不显示状态标签的规则不变。"}
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"仅loadHistory历史段构造：抽出outcomeDerived并新增keepEntryStatus判定，注释同步；提交/回灌、决策元数据回读、占位账与帧路径未改。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"无新增依赖，沿用现有outcomeStatus与historyToolCallStatus纯函数。"},
+        "java-api-style": {"status":"checked","reason":"前端TypeScript仅局部const表达式与注释同步，未用IDEA格式化，未引入新API。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"不涉及日志、异常出口或错误包装。"},
+        "toc-interaction": {"status":"checked","reason":"历史回执卡由unknown恢复为执行中，unknown无标签规则与其它卡面交互不变。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"仅前端历史载荷到段状态映射，不改请求/响应字段、Redis或并发行为。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未修改SSE分块、UTF-8或Unicode解析。"},
+        "verification-review": {"status":"checked","reason":"先RED后GREEN：基线5F/14P，A1修复后4F/15P，C11四条现行契约迁移后19/19；typecheck通过；全量与E2E为NOT_RUN。"}
+      }
     }
   ]
 }

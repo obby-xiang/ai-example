@@ -6671,13 +6671,14 @@ export const useAiStore = defineStore('ai', {
                             ? item.toolCallStates?.[call.id]
                             : undefined
                         // 治理 P0-1：结局八态 **outcome 优先**（新载荷）—— 有合法 outcome 即用，缺/域外值才
-                        // 回落 status 旧表（旧载荷 / resume 重建轮 T4 同口径，行为一字不动）。
-                        // PENDING 不得被 outcome='unknown' 覆写成 failed；APPROVED 恢复为
-                        // running + approved 决定，后续真实 outcome 仍可恢复执行结果，不冒充成功。
+                        // 回落 status 旧表（旧载荷 / resume 重建轮 T4 同口径）。
+                        // 非终态不被 outcome='unknown' 覆写：unknown 只表示"结局尚不可知"，PENDING 仍是等待
+                        // 人工；APPROVED 恢复为 running（已批准执行中），真实结局仍由后续 outcome 恢复。
                         const statusDerived = state?.status !== undefined ? historyToolCallStatus(state.status) : null
-                        const mappedStatus = statusDerived === 'pending'
-                            ? statusDerived
-                            : outcomeStatus(state?.outcome) ?? statusDerived
+                        const outcomeDerived = outcomeStatus(state?.outcome)
+                        const keepEntryStatus = statusDerived === 'pending'
+                            || (statusDerived === 'running' && outcomeDerived === 'unknown')
+                        const mappedStatus = keepEntryStatus ? statusDerived : outcomeDerived ?? statusDerived
                         const kind = state?.kind
                         let matched: NonNullable<AiHistoryMessage['toolResponses']>[number] | undefined
                         if (!isNil(call.id) && call.id !== '') {
