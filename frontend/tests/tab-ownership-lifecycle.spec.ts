@@ -15,6 +15,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import {
+  HISTORY_PAGE_SIZE,
   LOCK_PROBE_ATTEMPTS,
   LOCK_PROBE_RETRY_MS,
   OWNERSHIP_CHANNEL_NAME,
@@ -148,7 +149,7 @@ describe('② 让渡宽限：刷新 / 慢重载不把原会话让给空白副本
     expect(store.sessionId).toBe('9202')
     expect(store.tabOwnership).toBe('owner')
     expect(sessionStorage.getItem(sessionIdStorageKey())).toBe('9202')
-    expect(api.history).toHaveBeenCalledWith('9202', { offset: 0, limit: 1 })
+    expect(api.history).toHaveBeenCalledWith('9202', { latest: HISTORY_PAGE_SIZE })
     // 原会话的锁归本页签，空白会话的锁已让出
     expect(locks.isHeld(sessionLockName('9202'))).toBe(true)
     expect(locks.isHeld(sessionLockName(ownSession))).toBe(false)
@@ -309,7 +310,7 @@ describe('④ pageshow / event.persisted：bfcache 恢复后的有界重认领�
     expect(store.tabOwnership).toBe('owner')
     expect(store.sessionId).toBe('9209')
     expect(seen.filter((message) => message.kind === 'claim')).toMatchObject([
-      { kind: 'claim', sessionId: '9209', pageId: sessionStorage.getItem(PAGE_ID_KEY), tenantId: 7, userId: 71 }
+      { kind: 'claim', sessionId: '9209', pageId: sessionStorage.getItem(PAGE_ID_KEY), tenantId: '7', userId: '71' }
     ])
   })
 

@@ -19,6 +19,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import {
+  HISTORY_PAGE_SIZE,
   LOCK_PROBE_ATTEMPTS,
   LOCK_PROBE_RETRY_MS,
   OWNERSHIP_CHANNEL_NAME,
@@ -123,7 +124,7 @@ describe('N09/M07：空白复制页签按复制来源接手（静默）', () => 
     expect(store.tabOwnership).toBe('owner')
     expect(sessionStorage.getItem(sessionIdStorageKey())).toBe('9601')
     // 原会话的历史照常读回（接管 = 静默换回原会话，不是新建）
-    expect(api.history).toHaveBeenCalledWith('9601', { offset: 0, limit: 1 })
+    expect(api.history).toHaveBeenCalledWith('9601', { latest: HISTORY_PAGE_SIZE })
     // 原会话的锁归本页签（不再占着已放弃的空白会话锁）
     expect(locks.isHeld(sessionLockName('9601'))).toBe(true)
     expect(locks.isHeld(sessionLockName(copySession))).toBe(false)
