@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.fasterxml.jackson.core.JsonProcessingException;
 
 import java.util.ArrayList;
@@ -97,6 +98,16 @@ final class InMemoryFrameStore implements FrameStore {
 	/** 候选快照是否被“脚本接受”（I3：false 时 emitter 不得采纳候选）。 */
 	private volatile boolean acceptSnapshots = true;
 
+	/**
+	 * 物化快照的权威读侧：绑定后快照写回同一个 {@link InMemoryRunStore}，由它读回
+	 * （与生产 Redis 快照键同语义，供新写出器 hydrate）。
+	 */
+	private volatile InMemoryRunStore snapshotStore;
+
+	void bindUiSnapshotStore(InMemoryRunStore store) {
+		this.snapshotStore = store;
+	}
+
 	void acceptSnapshots(boolean accept) {
 		this.acceptSnapshots = accept;
 	}
@@ -122,18 +133,38 @@ final class InMemoryFrameStore implements FrameStore {
 		if (!this.acceptSnapshots) {
 			return new AppendResult(result.seq(), result.payload(), result.outcome(), false, 0L);
 		}
-		this.uiSnapshots.put(runId,
-				snapshot.json().replace(Long.toString(snapshot.placeholderSeq()), Long.toString(result.seq())));
-		this.uiSnapshotVersions.put(runId, snapshot.version());
+		String json = snapshot.json().replace(Long.toString(snapshot.placeholderSeq()), Long.toString(result.seq()));
+		InMemoryRunStore target = this.snapshotStore;
+		if (target == null) {
+			this.uiSnapshots.put(runId, json);
+			this.uiSnapshotVersions.put(runId, snapshot.version());
+		} else {
+			target.seedUiSnapshot(runId, json, snapshot.version());
+		}
 		return new AppendResult(result.seq(), result.payload(), result.outcome(), true, snapshot.version());
 	}
 
 	String uiSnapshot(String runId) {
-		return this.uiSnapshots.get(runId);
+		InMemoryRunStore target = this.snapshotStore;
+		return target == null ? this.uiSnapshots.get(runId) : target.readUiSnapshot(runId);
 	}
 
 	Long uiSnapshotVersion(String runId) {
-		return this.uiSnapshotVersions.get(runId);
+		InMemoryRunStore target = this.snapshotStore;
+		return target == null ? this.uiSnapshotVersions.get(runId) : target.readUiSnapshotVersion(runId);
+	}
+
+	/**
+	 * 直接铺一份快照（供“只 seed 归档帧”的用例补齐同源快照；读侧与物化写侧同一处）。
+	 */
+	void seedUiSnapshot(String runId, String json, long version) {
+		InMemoryRunStore target = this.snapshotStore;
+		if (target == null) {
+			this.uiSnapshots.put(runId, json);
+			this.uiSnapshotVersions.put(runId, version);
+			return;
+		}
+		target.seedUiSnapshot(runId, json, version);
 	}
 
 	@Override

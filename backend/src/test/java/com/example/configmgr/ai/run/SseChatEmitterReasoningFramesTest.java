@@ -56,6 +56,7 @@ class SseChatEmitterReasoningFramesTest {
 	@BeforeEach
 	void setUpEmitter() {
 		this.identity = RequestContextUtils.useContext(1L, 101L);
+		UiSnapshotTestWiring.readSnapshotsFrom(this.store, this.frames);
 		this.emitter = newEmitter(RUN_ID, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES);
 	}
 
@@ -282,6 +283,7 @@ class SseChatEmitterReasoningFramesTest {
 		String expectedReasoning = "r".repeat(311);
 		this.frames.seed(RUN_ID,
 				frame(Map.of("type", "delta", "kind", "reasoning", "text", expectedReasoning, "seq", 1L)));
+		UiSnapshotTestWiring.seedSnapshotForFrames(this.frames, RUN_ID, 1L, 101L);
 		this.emitter.projector().transcriptTimeline().clear();
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId("call-suffix");
