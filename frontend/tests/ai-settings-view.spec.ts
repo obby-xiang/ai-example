@@ -164,7 +164,11 @@ describe('F1 三段式渲染与三态', () => {
 
     const hint = wrapper.find('[data-testid="env-fallback-hint"]')
     expect(hint.exists()).toBe(true)
-    expect(hint.text()).toContain('环境变量兜底')
+    // 逐行锁定现行文案：标题 + 正文 + 合成行（来源标签 · keyRef）；旧「环境变量兜底」措辞已随文案统一重写
+    const lines = hint.findAll(':scope > div').map((line) => line.text())
+    expect(lines[0]).toBe('当前使用管理员提供的环境配置，尚未保存到配置库')
+    expect(lines[1]).toBe('AI 当前可用是因为管理员已配置 API Key 和模型。工具调用与推理默认关闭，只有显式启用后才会使用；保存一次后，即可在此管理该端点和模型。')
+    expect(lines[2]).toBe('DeepSeek（来源：管理员环境配置 · ENV）')
   })
 })
 
@@ -509,7 +513,9 @@ describe('F3 按 code 映射文案（不显示后端中文）', () => {
     api.listProviders.mockRejectedValue(new ApiError('内部细节：table not found', 500, 'SOMETHING_NEW', null))
     const wrapper = await mountView()
 
-    expect(wrapper.find('[data-testid="ai-settings-error"]').text()).toContain('操作失败，请重试')
+    // 现行文案：加载失败前缀 + 本地兜底（未知 code 不外泄后端原文）
+    const line = wrapper.find('[data-testid="ai-settings-error"]').text()
+    expect(line).toContain('AI 设置未能加载，已填写的内容保留。请点击「重试」。：操作未完成，已填写的内容保留。请重试；若仍失败，请联系管理员。')
     expect(wrapper.text()).not.toContain('内部细节')
   })
 })
