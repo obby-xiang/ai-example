@@ -38059,6 +38059,31 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"集成仅调整终态材料与outbox状态，未改SSE分块、UTF-8或Unicode解析。"},
         "verification-review": {"status":"checked","reason":"K3集成终审代码阻塞0并条件批准；最终暂存已纳入其点名4个生产文件、2个既有测试和1个新测试，staged diff check及847源test-compile通过，真实全量/Cluster/多实例/E2E NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:24c93ffb85df43fb5f41b5c5e5baf7130a2f95fcdedb292fcfc553c1c82a8f17",
+      "status": "reviewed",
+      "reason": "修复真实全量回归暴露的两个P0：PendingToolCall派生getter写入claimed导致严格读回失败，以及APPEND经Lua cjson重编码导致空数组变对象。生产仅改两个文件；D1以@JsonIgnore排除派生属性，D2在Java JSON原文上按schema计数并做Lua占位替换，正文/args/preflight碰撞XADD前失败关闭。3个直接测试真实RED→GREEN，隔离6391真实Lua证据完整；无端口失败关闭常态执行，默认CI仅真Lua NOT_RUN。独立DeepSeek最终PASS，K3.1 Pro APPROVED；IDEA格式化、test-compile与staged diff检查通过，真实服务和全量留待合入后复测。",
+      "reviewedAt": "2026-12-10T20:21:54+08:00",
+      "reviewer": "DeepSeek施工agent-383；独立DeepSeek agent-368最终PASS；K3.1 Pro agent-1648终审APPROVED",
+      "specChanges": [
+        {"change":"PendingToolCall持久化JSON不再包含派生claimed。","reason":"无后备字段的isClaimed被Jackson序列化后无法严格读回，工具轮整轮失败。","impact":"真实认领字段和isClaimed Java逻辑不变，mapper严格性不变，不迁移旧数据。"},
+        {"change":"APPEND快照不再经cjson解码和重编码，仅替换白名单序号占位。","reason":"Lua cjson把空数组变成对象并改变原文形状。","impact":"parts/pending空数组及非占位字节保持，TTL/CAS/补偿路径不变。"},
+        {"change":"占位缺失或出现次数与schema不符时失败关闭。","reason":"防止正文、args或preflight中的碰撞被静默改写。","impact":"Java在XADD前skipped且不交付，终帧typed error；Lua已XADD后失败仍走原snapshotMaterializationFailed补偿。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java","status":"checked","reason":"仅isClaimed增加@JsonIgnore，真实字段、调用方与严格reader不变。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java","status":"checked","reason":"删除APPEND快照cjson重编码，Java精确计数和碰撞预检、Lua原文替换及expectedCount校验经双审；其余原子与补偿逻辑不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有Jackson注解、AiJsonUtils、Redis Lua与测试设施，无新增依赖或第二序列化器。"},
+        "java-api-style": {"status":"checked","reason":"两个后端生产文件IDEA Reformat返回ok，最终test-compile BUILD SUCCESS；未格式化前端。"},
+        "logging-exception-safety": {"status":"checked","reason":"占位异常有error日志、零交付并可追踪，Lua失败保留补偿；未放宽未知字段或隐藏快照错误。"},
+        "toc-interaction": {"status":"checked","reason":"修复后工具轮和刷新可正常推进，不新增提示；失败仍真实反馈，不包装成功。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"ARGV1至16逐位核对，快照原文保形、schema计数防碰撞，原子SET、TTL、版本CAS和XDEL/ack补偿不变。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"仅修正结构化JSON序列化与序号占位，不修改SSE分块、UTF-8或Unicode解析。"},
+        "verification-review": {"status":"checked","reason":"独立DeepSeek与K3最终批准；3个RED→GREEN、3个相邻单方法、隔离6391真Lua1/1 Skipped0及无端口失败关闭1/1有日志，test-compile通过；真Lua默认CI NOT_RUN，全量与真实服务合入后复测。"}
+      }
     }
   ]
 }
