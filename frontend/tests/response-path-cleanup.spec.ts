@@ -7,6 +7,7 @@ import { resetAiIdentityCache, sessionIdStorageKey, writeAiIdentity } from '@/ut
 const api = vi.hoisted(() => ({
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
   cancel: vi.fn(),
@@ -36,6 +37,18 @@ describe('响应路径收敛', () => {
       unresolvedExternal: [],
       awaitingExternal: false,
       coveredSeq: '3'
+    })
+    // RUNNING 权威快照：恢复路径按 coveredSeq 续收，不因缺快照而落 snapshot-unavailable 缺口
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-live',
+      sessionId: 'sess-busy',
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '3',
+      status: 'RUNNING',
+      parts: [],
+      pending: [],
+      terminal: null
     })
     api.cancel.mockResolvedValue({})
     api.deleteHistory.mockResolvedValue({})
@@ -67,6 +80,8 @@ describe('响应路径收敛', () => {
 
     await store.reattachBusyRun()
 
+    // 恢复走权威快照（RUNNING + coveredSeq）而不是历史/镜像拼接：快照按该 runId 取
+    expect(api.uiSnapshot).toHaveBeenCalledWith('run-live')
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
     expect(api.reattachRun.mock.calls[0]?.[0]).toBe('run-live')
   })
