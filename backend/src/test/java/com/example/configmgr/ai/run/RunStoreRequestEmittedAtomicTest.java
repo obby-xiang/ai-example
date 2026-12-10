@@ -1,8 +1,10 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -31,7 +33,14 @@ class RunStoreRequestEmittedAtomicTest {
 
 	private static final String CALL_ID = "call-1";
 
-	private static final String REQ_KEY = RunStore.runScopedKey(RunStore.REQ_PREFIX, RUN_ID);
+	private static final String REQ_KEY;
+
+	static {
+		// key 按身份拼出：静态初始化阶段临时建立 1/101 作用域，算完立即关闭，不向其它类泄漏身份。
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			REQ_KEY = RunStore.runScopedKey(RunStore.REQ_PREFIX, RUN_ID);
+		}
+	}
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
@@ -39,9 +48,19 @@ class RunStoreRequestEmittedAtomicTest {
 
 	private final RunStore store = new RunStore(this.fake.redis, new AiProperties());
 
+	private RequestContextUtils.SafeCloseable identity;
+
 	@BeforeEach
 	void seedWaitingEntry() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
 		seedPending(PendingToolCall.PENDING);
+	}
+
+	@AfterEach
+	void closeIdentity() {
+		if (this.identity != null) {
+			this.identity.close();
+		}
 	}
 
 	/** R1（M-2 复现）：置位的读与写之间他方落决策 ⇒ 终态仍是 APPROVED，且 req 仍置位。 */

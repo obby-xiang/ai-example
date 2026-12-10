@@ -1,8 +1,10 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -26,7 +28,14 @@ class RunStoreDecisionGuardTest {
 
 	private static final String CALL_ID = "call-1";
 
-	private static final String DECIDED_KEY = RunStore.runScopedKey(RunStore.DECIDED_PREFIX, RUN_ID);
+	private static final String DECIDED_KEY;
+
+	static {
+		// key 按身份拼出：静态初始化阶段临时建立 1/101 作用域，算完立即关闭，不向其它类泄漏身份。
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			DECIDED_KEY = RunStore.runScopedKey(RunStore.DECIDED_PREFIX, RUN_ID);
+		}
+	}
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
@@ -39,13 +48,23 @@ class RunStoreDecisionGuardTest {
 
 	private final RunStore store = new RunStore(this.fake.redis, this.properties, this.lease);
 
+	private RequestContextUtils.SafeCloseable identity;
+
 	@BeforeEach
 	void seedWaitingEntry() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(CALL_ID);
 		pending.setName("start_import");
 		pending.setKind(PendingToolCall.KIND_CONFIRM);
 		this.store.putPending(RUN_ID, pending);
+	}
+
+	@AfterEach
+	void closeIdentity() {
+		if (this.identity != null) {
+			this.identity.close();
+		}
 	}
 
 	/** D1：首写抢到，值 = {@code <status>|<atMs>|<instanceId>}。 */
