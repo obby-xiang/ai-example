@@ -10,6 +10,7 @@ import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.context.ContextEstimator;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.observe.AiTrace;
+import com.example.configmgr.ai.tenant.TenantContextExtension;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ContextBuilder;
@@ -20,6 +21,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
@@ -32,6 +34,7 @@ import org.springframework.ai.chat.metadata.ChatResponseMetadata;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import java.util.ArrayList;
@@ -64,6 +67,7 @@ import static org.mockito.Mockito.when;
  * <li>{@code event=memory_window} 如实带上 before/after，未越预算时一行不发。</li>
  * </ol>
  */
+@ExtendWith(TenantContextExtension.class)
 class MemoryWindowWiringTest {
 
 	private static final String RUN_ID = "run-mw-wiring";
@@ -105,7 +109,8 @@ class MemoryWindowWiringTest {
 	private final ToolActivityBeacon beacon = mock(ToolActivityBeacon.class);
 
 	private final ProviderRuntime runtime = new ProviderRuntime(7L, "deepseek", "test-model",
-			"http://placeholder", "/chat/completions", "7|fp|u|p", null, null, this.chatModel, this.chatClient);
+			"http://placeholder", "/chat/completions", "7|fp|u|p", OpenAiChatOptions.builder().build(), null,
+			this.chatModel, this.chatClient);
 
 	private ScheduledExecutorService watchdogExecutor;
 

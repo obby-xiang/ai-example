@@ -100,7 +100,7 @@ class SpToolCallingManagerGateArmTest {
         when(this.toolRegistry.matchesContext(eq("start_import"), any(AiContext.class))).thenReturn(true);
         doThrow(new IllegalStateException("redis down"))
             .when(this.store)
-            .saveSuspended(anyString(), any(), anyList(), anyList(), any(), any());
+            .saveSuspended(anyString(), any(), any(), anyList(), anyList(), any(), any());
 
         assertThatThrownBy(() -> this.manager.executeToolCalls(prompt("start_import"), response("start_import")))
             .isInstanceOf(IllegalStateException.class)
@@ -125,9 +125,9 @@ class SpToolCallingManagerGateArmTest {
         when(this.toolRegistry.matchesContext(eq("start_import"), any(AiContext.class))).thenReturn(true);
         AtomicReference<Map<String, Object>> metadata = new AtomicReference<>();
         doAnswer(invocation -> {
-            metadata.set(invocation.getArgument(5));
+            metadata.set(invocation.getArgument(6));
             throw new IllegalStateException("stop");
-        }).when(this.store).saveSuspended(anyString(), any(), anyList(), anyList(), any(), any());
+        }).when(this.store).saveSuspended(anyString(), any(), any(), anyList(), anyList(), any(), any());
 
         assertThatThrownBy(() -> this.manager.executeToolCalls(prompt("start_import"), response("start_import")))
             .isInstanceOf(IllegalStateException.class);
@@ -200,9 +200,9 @@ class SpToolCallingManagerGateArmTest {
         AtomicReference<List<PendingToolCall>> captured =
             new AtomicReference<>();
         doAnswer(invocation -> {
-            captured.set(invocation.getArgument(2));
+            captured.set(invocation.getArgument(3));
             throw new IllegalStateException("stop");
-        }).when(this.store).saveSuspended(anyString(), any(), anyList(), anyList(), any(), any());
+        }).when(this.store).saveSuspended(anyString(), any(), any(), anyList(), anyList(), any(), any());
 
         assertThatThrownBy(() -> this.manager.executeToolCalls(prompt("start_publish"), response("start_publish")))
             .isInstanceOf(IllegalStateException.class);
@@ -223,9 +223,9 @@ class SpToolCallingManagerGateArmTest {
         AtomicReference<List<PendingToolCall>> captured =
             new AtomicReference<>();
         doAnswer(invocation -> {
-            captured.set(invocation.getArgument(2));
+            captured.set(invocation.getArgument(3));
             throw new IllegalStateException("stop");
-        }).when(this.store).saveSuspended(anyString(), any(), anyList(), anyList(), any(), any());
+        }).when(this.store).saveSuspended(anyString(), any(), any(), anyList(), anyList(), any(), any());
 
         assertThatThrownBy(() -> this.manager.executeToolCalls(prompt("start_import"), response("start_import")))
             .isInstanceOf(IllegalStateException.class);

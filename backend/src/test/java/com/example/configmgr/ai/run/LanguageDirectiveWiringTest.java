@@ -5,6 +5,7 @@ import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.config.ProviderRuntime;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.tenant.TenantContextExtension;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ContextBuilder;
@@ -15,6 +16,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -27,6 +29,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.metadata.ChatGenerationMetadata;
 import org.springframework.ai.chat.metadata.ChatResponseMetadata;
+import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.context.i18n.LocaleContextHolder;
 
 import java.util.List;
@@ -65,6 +68,7 @@ import static org.mockito.Mockito.when;
  * <p><b>证红方式</b>：删掉 {@code chat()} 里的语言段拼接 ⇒ 三条落地/回填用例红；把语言段固定成中文
  * （不看 locale）⇒ {@code englishRequestCarriesEnglishDirective} 红。
  */
+@ExtendWith(TenantContextExtension.class)
 class LanguageDirectiveWiringTest {
 
 	private static final String RUN_ZH = "run-language-zh";
@@ -265,7 +269,7 @@ class LanguageDirectiveWiringTest {
 
 	private ProviderRuntime runtime(String modelId) {
 		return new ProviderRuntime(7L, "deepseek", modelId, "http://placeholder", "/chat/completions",
-				"7|fp|u|p", null, null, this.chatModel, this.chatClient);
+				"7|fp|u|p", OpenAiChatOptions.builder().build(), null, this.chatModel, this.chatClient);
 	}
 
 	private static ChatResponse chunk(String text) {

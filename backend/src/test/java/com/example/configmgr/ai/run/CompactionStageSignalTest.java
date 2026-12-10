@@ -13,6 +13,7 @@ import com.example.configmgr.ai.context.ContextTrigger;
 import com.example.configmgr.ai.context.InMemoryContextStateStore;
 import com.example.configmgr.ai.context.RollingSummarizer;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.tenant.TenantContextExtension;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ContextBuilder;
@@ -22,6 +23,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -32,6 +34,7 @@ import org.springframework.ai.chat.metadata.ChatResponseMetadata;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.publisher.Flux;
 
@@ -65,6 +68,7 @@ import static org.mockito.Mockito.when;
  * {@code heartbeat{phase=compacting}} ⇒ 1、2、3、4 条用例同时红（每个普通轮都带压缩阶段条），
  * 第 5、6 条的相位序列也红（只有一条 compacting，没有前后 streaming）。
  */
+@ExtendWith(TenantContextExtension.class)
 class CompactionStageSignalTest {
 
 	private static final String RUN_ID = "run-stage-signal";
@@ -92,7 +96,8 @@ class CompactionStageSignalTest {
 	private final AiProviderRegistry providerRegistry = mock(AiProviderRegistry.class);
 
 	private final ProviderRuntime runtime = new ProviderRuntime(null, "test-provider", "test-model",
-			"http://localhost", "/chat/completions", "test|runtime", null, null, this.chatModel, this.chatClient);
+			"http://localhost", "/chat/completions", "test|runtime", OpenAiChatOptions.builder().build(), null,
+			this.chatModel, this.chatClient);
 
 	private final ChatMemory chatMemory = mock(ChatMemory.class);
 

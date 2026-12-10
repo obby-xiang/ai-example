@@ -7,6 +7,7 @@ import com.example.configmgr.ai.conformance.FrameContract;
 import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.tenant.TenantContextExtension;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ContextBuilder;
@@ -17,6 +18,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -26,6 +28,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.metadata.ChatGenerationMetadata;
 import org.springframework.ai.chat.metadata.ChatResponseMetadata;
+import org.springframework.ai.openai.OpenAiChatOptions;
 
 import java.util.List;
 import java.util.Map;
@@ -58,6 +61,7 @@ import static org.mockito.Mockito.when;
  * <p><b>证红方式</b>：把第 19 条整段删掉 ⇒ 三条全红；把「用户明确要求时除外」删掉 ⇒ 第 3 条红；
  * 把 19 插到 18 之前 ⇒ 第 2 条红。
  */
+@ExtendWith(TenantContextExtension.class)
 class SystemPromptPlainTextTest {
 
 	/** 定稿措辞（用户裁决 2026-10-22，逐字锁定；改一个字即视为语义变更）。 */
@@ -222,7 +226,7 @@ class SystemPromptPlainTextTest {
 
 	private ProviderRuntime runtime(String modelId) {
 		return new ProviderRuntime(7L, "deepseek", modelId, "http://placeholder", "/chat/completions",
-				"7|fp|u|p", null, null, this.chatModel, this.chatClient);
+				"7|fp|u|p", OpenAiChatOptions.builder().build(), null, this.chatModel, this.chatClient);
 	}
 
 	private static ChatResponse chunk(String text) {
