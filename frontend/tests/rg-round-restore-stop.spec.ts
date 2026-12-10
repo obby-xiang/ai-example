@@ -139,6 +139,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
@@ -248,10 +249,11 @@ describe('批G · G3：历史 + 未被历史覆盖的镜像在途轮合并', () 
       inFlight: true,
       runSeq: {},
       messages: [
-        { ...textMessage('u-1', 'user', '统计行数'), stopped: undefined },
+        { ...textMessage('u-1', 'user', '统计行数'), runId: 'run-g3', stopped: undefined },
         {
           id: 'a-1',
           role: 'assistant',
+          runId: 'run-g3',
           content: '正在统计',
           parts: [
             { kind: 'text', seg: 0, text: '正在统计', streaming: true },
@@ -268,6 +270,8 @@ describe('批G · G3：历史 + 未被历史覆盖的镜像在途轮合并', () 
       count: 1,
       messages: [{ type: 'USER', text: '统计行数' }]
     })
+    // 后端已无在途轮（例如轮次刚被后端收尾）：重挂探针 404 ⇒ 就地封口镜像里的那一轮。
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 404 })))
     // 后端已无在途轮（例如轮次刚被后端收尾）：合并结果仍要保住镜像那一轮，随后封口
     api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], awaitingExternal: false })
 
@@ -316,6 +320,12 @@ describe('批G · G4：镜像节流（leading + trailing）与离开页面立即
   it('连续出帧不再饿死写盘：首帧立即写、窗口内合并、窗口末尾补写', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(1_000_000_000)
+    // trailing 落盘排到浏览器空闲期；单测把 idle 回调置为同步执行（生产语义不变）。
+    vi.stubGlobal('requestIdleCallback', (callback: () => void) => {
+      callback()
+      return 1
+    })
+    vi.stubGlobal('cancelIdleCallback', () => {})
     const store = await freshStore()
     store.sessionId = 's-g4'
     store.startMirror()
@@ -329,7 +339,8 @@ describe('批G · G4：镜像节流（leading + trailing）与离开页面立即
     await Promise.resolve()
     expect(mirrorOf('s-g4')?.messages).toHaveLength(1) // 窗口内：先不写
 
-    vi.advanceTimersByTime(200) // 10_100 + 200 = 窗口末尾（300ms）
+    await vi.advanceTimersByTimeAsync(400) // 越过 300ms 窗口末尾（含 idle 调度）
+    await Promise.resolve()
     expect(mirrorOf('s-g4')?.messages).toHaveLength(2) // trailing：补写最新快照
   })
 

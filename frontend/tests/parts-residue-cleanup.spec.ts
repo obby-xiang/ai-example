@@ -72,9 +72,14 @@ function soleToolPart(message: ChatMessage): ToolPart {
   return tools[0] as ToolPart
 }
 
+/** 同 run 内取下一个业务帧序号（同测试内多次 arm 不得复用 1/2 被 seq 去重吞掉）。 */
+function nextFrameSeq(store: ReturnType<typeof useAiStore>, runId: string): string {
+  return String(Number(store.runSeq[runId] ?? '0') + 1)
+}
+
 /** 驱动一条 confirm_request 帧：建 pendingCall 投影 + pending/requiresAction 工具段。 */
-function armConfirm(store: ReturnType<typeof useAiStore>, toolCallId = 'c1'): ChatMessage {
-  store.handleFrame({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
+function armConfirm(store: ReturnType<typeof useAiStore>, toolCallId = 'c1', runId = 'run-1'): ChatMessage {
+  store.handleFrame({ type: 'start', runId, sessionId: store.sessionId, seq: nextFrameSeq(store, runId) })
   const assistant = store.appendAssistantMessage()
   store.handleFrame({
     type: 'confirm_request',
@@ -82,7 +87,8 @@ function armConfirm(store: ReturnType<typeof useAiStore>, toolCallId = 'c1'): Ch
     name: 'danger_tool',
     args: '{"x":1}',
     atMs: 1_700_000_000_000,
-    seq: '2'
+    runId,
+    seq: nextFrameSeq(store, runId)
   })
   return assistant
 }
@@ -446,10 +452,11 @@ describe('施工项2：镜像读取侧 requiresAction 残留收口（GLM o1）',
       .toMatchObject({ toolCallId: 'k2', status: 'succeeded', requiresAction: false })
   })
 
-  it('v1 旧镜像迁移结果同样收口：迁移补出的 requiresAction 段在回写前被清理', async () => {
+  it('v1 旧镜像（缺 v/parts）整份丢弃：不迁移旧协议，也不复活 requiresAction', async () => {
     const store = useAiStore()
     const sid = store.sessionId
-    // v1 镜像：无 v、无 parts；toolRun 已终态 + pendingCall 仍 pending（迁移并入 requiresAction=true）
+    // v1 镜像：无 v、无 parts。当前镜像形状闸（isCurrentMirror）只认 v===2 且每条带 parts，
+    // 旧协议整份丢弃、可由服务端 history 重建 —— 不存在 v1→v2 的迁移分支。
     sessionStorage.setItem(mirrorStorageKey(sid), JSON.stringify({
       savedAt: 1,
       lastRunId: 'run-k',
@@ -469,12 +476,9 @@ describe('施工项2：镜像读取侧 requiresAction 残留收口（GLM o1）',
 
     await store.loadHistory()
 
-    // 迁移并入的 requiresAction 残留被读取侧收口（status 以 run.status 为权威 = succeeded，不降级）
-    expect(soleToolPart(store.messages[0] as ChatMessage))
-      .toMatchObject({ toolCallId: 'k3', status: 'succeeded', requiresAction: false })
-    const written = JSON.parse(sessionStorage.getItem(mirrorStorageKey(sid)) ?? '{}')
-    expect(written.v).toBe(2)
-    expect(written.messages[0].parts[1]).toMatchObject({ status: 'succeeded', requiresAction: false })
+    // 旧协议镜像不进消息：既不迁移，也不会把 requiresAction/pendingCall 带回屏上
+    expect(store.messages).toHaveLength(0)
+    expect(store.messages.some((message) => toolPartsOf(message).some((part) => part.toolCallId === 'k3'))).toBe(false)
   })
 })
 
@@ -668,7 +672,7 @@ describe('施工项3：m-R2 六写点回归锁', () => {
     }
   })
 
-  it('写点⑥ loadHistory 后端历史分支（R-144 无状态占位口径）：旧载荷无 toolCallStates ⇒ 占位 kind2 UNKNOWN + status succeeded、result 按 id 回填、requiresAction=false', async () => {
+  it('写点⑥ loadHistory 后端历史分支（R-144 无状态占位口径）：旧载荷无 toolCallStates ⇒ 占位 kind2 UNKNOWN + status unknown、result 按 id 回填、requiresAction=false', async () => {
     const store = useAiStore()
     const sid = store.sessionId
     api.history.mockResolvedValue({
@@ -705,7 +709,7 @@ describe('施工项3：m-R2 六写点回归锁', () => {
       toolCallId: 'h1',
       name: 'probe_tool',
       kind2: 'UNKNOWN',
-      status: 'succeeded',
+      status: 'unknown',
       args: '{"a":1}',
       result: 'ok',
       requiresAction: false
@@ -861,12 +865,14 @@ describe('R-149：loadHistory 双条目合并（TOOL 响应并入 ASSISTANT 工�
         {
           type: 'ASSISTANT',
           text: '第一轮',
+          runId: 'run-merge-2',
           toolCalls: [{ id: 'a1', type: 'function', name: 'probe_tool', arguments: '{}' }]
         },
         { type: 'TOOL', text: '', toolResponses: [{ id: 'a1', name: 'probe_tool', responseData: 'ra' }] },
         {
           type: 'ASSISTANT',
           text: '第二轮',
+          runId: 'run-merge-2',
           toolCalls: [{ id: 'b1', type: 'function', name: 'probe_tool', arguments: '{}' }]
         },
         { type: 'TOOL', text: '', toolResponses: [{ id: 'b1', name: 'probe_tool', responseData: 'rb' }] }
@@ -878,7 +884,7 @@ describe('R-149：loadHistory 双条目合并（TOOL 响应并入 ASSISTANT 工�
 
     // R-150：同一用户轮内连续 ASSISTANT（中间仅夹 TOOL）合并为一条 → USER + 1 条合并消息
     expect(store.messages).toHaveLength(2)
-    expect(store.messages[1]?.id).toBe('history-1') // 合并消息 id = 首条原始 index
+    expect(store.messages[1]?.id).toBe('assistant-run-merge-2') // 同 run 合并消息复用 assistant-{runId}
     const merged = store.messages[1] as ChatMessage
     expect(merged.parts.map((part) => part.kind)).toEqual(['text', 'tool', 'text', 'tool'])
     expect(merged.parts.map((part) => part.seg)).toEqual([0, 1, 2, 3]) // seg 全局单调重排
@@ -892,7 +898,7 @@ describe('R-149：loadHistory 双条目合并（TOOL 响应并入 ASSISTANT 工�
     expect(store.messages.filter((message) => message.role === 'assistant')).toHaveLength(1)
   })
 
-  it('③ id 缺失序位兜底 + name 闸：同 name 才按序互配，name 不同 result=null 但卡片保留', async () => {
+  it('③ 缺稳定 id 的调用不进入可见工具段，无 id 的 TOOL 响应一律丢弃（不做序位/名字配对）', async () => {
     const store = useAiStore()
     const sid = store.sessionId
     api.history.mockResolvedValue({
@@ -921,17 +927,16 @@ describe('R-149：loadHistory 双条目合并（TOOL 响应并入 ASSISTANT 工�
 
     await store.loadHistory()
 
-    const parts = toolPartsOf(store.messages[0] as ChatMessage)
-    expect(parts[0]?.result).toBe('ra') // alpha ↔ alpha 序位配中
-    expect(parts[1]?.result).toBeNull() // beta vs gamma：name 闸拦截
-    expect(parts[1]).toMatchObject({ kind: 'tool', name: 'beta', status: 'succeeded' }) // 卡片保留不丢
-    // C1（复核 m-1）：序位兜底命中后投影须同步 —— toolRuns[].result 非 null 且与 parts 一致
-    // （旧实现下本断言为红：兜底在 deriveProjections 之后写 part.result，投影按值快照滞留 null）
-    const runs = (store.messages[0] as ChatMessage).toolRuns
-    expect(runs.map((run) => run.result)).toEqual(['ra', null])
+    // 工具身份只认稳定非空 toolCallId：缺 id 的调用不进入可见段（不合成 history-N-* 身份），
+    // 无 id 的 TOOL 响应也不参与配对 —— 已退场的位置/名字兜底不再复活。
+    expect(store.messages).toHaveLength(1)
+    const message = store.messages[0] as ChatMessage
+    expect(message.parts.map((part) => part.kind)).toEqual(['text'])
+    expect(toolPartsOf(message)).toHaveLength(0)
+    expect(message.toolRuns).toHaveLength(0)
   })
 
-  it('④ 重复 id consume-on-match：防御性 tie-break（后出现覆盖仅为确定性兜底），索引摘除后后来者退序位兜底', async () => {
+  it('④ 重复 id consume-on-match：后出现覆盖为确定性兜底，索引摘除后同 id 的后续调用无响应（位置兜底已退场）', async () => {
     const store = useAiStore()
     const sid = store.sessionId
     api.history.mockResolvedValue({
@@ -941,12 +946,14 @@ describe('R-149：loadHistory 双条目合并（TOOL 响应并入 ASSISTANT 工�
         {
           type: 'ASSISTANT',
           text: '一轮',
+          runId: 'run-dup',
           toolCalls: [{ id: 'dup', type: 'function', name: 'probe_tool', arguments: '{}' }]
         },
         { type: 'TOOL', text: '', toolResponses: [{ id: 'dup', name: 'probe_tool', responseData: 'first' }] },
         {
           type: 'ASSISTANT',
           text: '二轮',
+          runId: 'run-dup',
           toolCalls: [{ id: 'dup', type: 'function', name: 'probe_tool', arguments: '{}' }]
         },
         { type: 'TOOL', text: '', toolResponses: [{ id: 'dup', name: 'probe_tool', responseData: 'second' }] }
@@ -962,8 +969,9 @@ describe('R-149：loadHistory 双条目合并（TOOL 响应并入 ASSISTANT 工�
     expect(merged.parts.map((part) => part.kind)).toEqual(['text', 'tool', 'text', 'tool'])
     const tools = toolPartsOf(merged)
     // 防御性 tie-break（C2，红队 O-1）：后端 toolCallId 唯一、实际不产重复 id；
-    // 以下断言只锁"实现确定性"，不宣称符合后端实际产出序
-    expect(tools.map((part) => part.result)).toEqual(['second', 'first']) // 后出现覆盖 + 序位兜底
+    // 以下断言只锁"实现确定性"，不宣称符合后端实际产出序。配对只按稳定 id：
+    // 首次消费后索引摘除，同 id 的后续调用没有位置兜底 ⇒ result=null，卡片仍保留。
+    expect(tools.map((part) => part.result)).toEqual(['second', null])
     expect(tools.map((part) => part.toolCallId)).toEqual(['dup', 'dup'])
   })
 
@@ -987,7 +995,8 @@ describe('R-149：loadHistory 双条目合并（TOOL 响应并入 ASSISTANT 工�
     await store.loadHistory()
 
     const part = soleToolPart(store.messages[0] as ChatMessage)
-    expect(part).toMatchObject({ toolCallId: 'n1', result: null, status: 'succeeded', requiresAction: false })
+    // 无 toolCallStates ⇒ 段态是 unknown 占位（非事实断言）；配对成功但响应急为 null
+    expect(part).toMatchObject({ toolCallId: 'n1', result: null, status: 'unknown', requiresAction: false })
   })
 
   it('⑥ 残缺无主 response：无主 TOOL 响应兜底丢弃，不报错不抛异常', async () => {
@@ -1095,10 +1104,11 @@ describe('R-149 收口修 C3：两遍扫描序无关性补测', () => {
         {
           type: 'ASSISTANT',
           text: '回答',
+          runId: 'run-order',
           toolCalls: [{ id: 'c1', type: 'function', name: 'probe_tool', arguments: '{"a":1}' }]
         },
         { type: 'TOOL', text: '', toolResponses: [{ id: 'orphan', name: 'probe_tool', responseData: 'ro' }] },
-        { type: 'ASSISTANT', text: '补充' },
+        { type: 'ASSISTANT', text: '补充', runId: 'run-order' },
         { type: 'TOOL', text: '', toolResponses: [{ id: 'orphan2', name: 'probe_tool', responseData: 'ro2' }] }
       ]
     })
@@ -1106,9 +1116,9 @@ describe('R-149 收口修 C3：两遍扫描序无关性补测', () => {
 
     await store.loadHistory()
 
-    // R-150：无 USER/SYSTEM 夹断 → 两条 ASSISTANT（含纯文本条）合并为一条，id = 首条原始 index
+    // R-150：无 USER/SYSTEM 夹断且同一非空 runId → 两条 ASSISTANT（含纯文本条）合并为一条
     expect(store.messages).toHaveLength(1) // 三条 TOOL 零消息产出 + 两条 ASSISTANT 合并
-    expect(store.messages.map((message) => message.id)).toEqual(['history-1']) // 原始下标含空洞
+    expect(store.messages.map((message) => message.id)).toEqual(['assistant-run-order'])
     const merged = store.messages[0] as ChatMessage
     expect(merged.parts.map((part) => part.kind)).toEqual(['text', 'tool', 'text'])
     expect(soleToolPart(merged).result).toBe('rc1') // 前置于调用的响应照样配对
@@ -1146,10 +1156,11 @@ describe('R-150：loadHistory 连续 ASSISTANT 合并（同一用户轮内，遇
         {
           type: 'ASSISTANT',
           text: '', // R-144 C-6：空白 text + toolCalls ⇒ 不产 text 段（载荷无段序字段，消空打头段）
+          runId: 'run-shape',
           toolCalls: [{ id: 'h1', type: 'function', name: 'probe_tool', arguments: '{"a":1}' }]
         },
         { type: 'TOOL', text: '', toolResponses: [{ id: 'h1', name: 'probe_tool', responseData: 'ok' }] },
-        { type: 'ASSISTANT', text: '补充结论' }
+        { type: 'ASSISTANT', text: '补充结论', runId: 'run-shape' }
       ]
     })
     api.runsCurrent.mockResolvedValue(noSuspension())
@@ -1158,7 +1169,7 @@ describe('R-150：loadHistory 连续 ASSISTANT 合并（同一用户轮内，遇
 
     expect(store.messages).toHaveLength(2) // USER + 合并消息（一轮一头像：assistant 条数 = 1）
     const merged = store.messages[1] as ChatMessage
-    expect(merged.id).toBe('history-1') // 合并消息 id = 首条原始 index
+    expect(merged.id).toBe('assistant-run-shape') // 同 run 合并消息复用 assistant-{runId}
     // C-6 必改锁：空白 text 不产空前导段 ⇒ kinds ['tool','text']、seg [0,1]、首段为工具
     expect(merged.parts.map((part) => part.kind)).toEqual(['tool', 'text'])
     expect(merged.parts.map((part) => part.seg)).toEqual([0, 1]) // seg 全局单调重排（渲染 key = kind+'-'+seg）
@@ -1210,10 +1221,11 @@ describe('R-150：loadHistory 连续 ASSISTANT 合并（同一用户轮内，遇
         {
           type: 'ASSISTANT',
           text: '',
+          runId: 'run-nullresp',
           toolCalls: [{ id: 'n1', type: 'function', name: 'probe_tool', arguments: '{}' }]
         },
         { type: 'TOOL', text: '', toolResponses: [{ id: 'n1', name: 'probe_tool', responseData: null }] },
-        { type: 'ASSISTANT', text: '收尾' }
+        { type: 'ASSISTANT', text: '收尾', runId: 'run-nullresp' }
       ]
     })
     api.runsCurrent.mockResolvedValue(noSuspension())
@@ -1224,7 +1236,7 @@ describe('R-150：loadHistory 连续 ASSISTANT 合并（同一用户轮内，遇
     expect(toolPartsOf(store.messages[1] as ChatMessage)[0]?.result).toBeNull() // 配对成功但响应为 null
   })
 
-  it('有 TOOL 回应但前端配对失败仍并：同 name 无 id 多 call 只配中其一，闸不看配对成败', async () => {
+  it('缺 id 的调用与响应都不进可见段：空条目被抑制，同 run 文本收尾单独成消息', async () => {
     const store = useAiStore()
     const sid = store.sessionId
     api.history.mockResolvedValue({
@@ -1241,16 +1253,18 @@ describe('R-150：loadHistory 连续 ASSISTANT 合并（同一用户轮内，遇
           ]
         },
         { type: 'TOOL', text: '', toolResponses: [{ id: '', name: 'probe_tool', responseData: 'only-one' }] },
-        { type: 'ASSISTANT', text: '收尾' }
+        { type: 'ASSISTANT', text: '收尾', runId: 'run-noid' }
       ]
     })
     api.runsCurrent.mockResolvedValue(noSuspension())
 
     await store.loadHistory()
 
-    expect(store.messages).toHaveLength(2) // 仍合并：窗口内存在可配对 TOOL 条目
-    const tools = toolPartsOf(store.messages[1] as ChatMessage)
-    expect(tools.map((part) => part.result)).toEqual(['only-one', null]) // 第二个 call 配对失败 result=null，卡片仍在
+    // 首条只有无 id 调用、正文为空 ⇒ 不产可见段（条目被抑制）；无 id 响应不参与配对、直接丢弃
+    expect(store.messages).toHaveLength(2)
+    const tail = store.messages[1] as ChatMessage
+    expect(tail.content).toBe('收尾')
+    expect(toolPartsOf(tail)).toHaveLength(0)
   })
 
   it('悬空 A(T) + 下轮 USER：不并不吞——悬空卡独立成消息且保留到下轮之后', async () => {
@@ -1314,10 +1328,11 @@ describe('R-150：loadHistory 连续 ASSISTANT 合并（同一用户轮内，遇
         {
           type: 'ASSISTANT',
           text: '',
+          runId: 'run-mirror',
           toolCalls: [{ id: 'h1', type: 'function', name: 'probe_tool', arguments: '{"a":1}' }]
         },
         { type: 'TOOL', text: '', toolResponses: [{ id: 'h1', name: 'probe_tool', responseData: 'ok' }] },
-        { type: 'ASSISTANT', text: '补充' }
+        { type: 'ASSISTANT', text: '补充', runId: 'run-mirror' }
       ]
     })
     api.runsCurrent.mockResolvedValue(noSuspension())
@@ -1337,7 +1352,7 @@ describe('R-150：loadHistory 连续 ASSISTANT 合并（同一用户轮内，遇
     expect(JSON.parse(JSON.stringify(store.messages.map((message) => message.parts)))).toEqual(viaBackend)
   })
 
-  it('merged id 与兜底 namespace：被并条目无 id call 的序位兜底 toolCallId 用其自身原始 index', async () => {
+  it('缺 id 调用不合成兜底身份：空条目被抑制，文本收尾复用 assistant-{runId}', async () => {
     const store = useAiStore()
     const sid = store.sessionId
     api.history.mockResolvedValue({
@@ -1348,21 +1363,21 @@ describe('R-150：loadHistory 连续 ASSISTANT 合并（同一用户轮内，遇
         {
           type: 'ASSISTANT',
           text: '',
-          toolCalls: [{ type: 'function', name: 'alpha', arguments: '{}' }] // 原始 index 1，无 id
+          toolCalls: [{ type: 'function', name: 'alpha', arguments: '{}' }] // 无 id
         },
         { type: 'TOOL', text: '', toolResponses: [{ id: '', name: 'alpha', responseData: 'ra' }] },
-        { type: 'ASSISTANT', text: '收尾' }
+        { type: 'ASSISTANT', text: '收尾', runId: 'run-hidden' }
       ]
     })
     api.runsCurrent.mockResolvedValue(noSuspension())
 
     await store.loadHistory()
 
+    // 缺稳定 id 的调用不再是可见段：原条目无段可展示 ⇒ 不产消息，也不会合成 history-N-alpha 身份
     expect(store.messages).toHaveLength(2)
-    const merged = store.messages[1] as ChatMessage
-    expect(merged.id).toBe('history-1') // 合并消息 id = 首条原始 index
-    // 被并条目的兜底 toolCallId 不得漂到首条 index（防同 name 无 id 多 call 撞号）
-    expect(toolPartsOf(merged)[0]?.toolCallId).toBe('history-1-alpha')
+    const tail = store.messages[1] as ChatMessage
+    expect(tail.id).toBe('assistant-run-hidden')
+    expect(toolPartsOf(tail)).toHaveLength(0)
   })
 
   it('多轮工具同轮合并（R-150 主形态）：A(T)+TOOL+A(T)+TOOL 一轮四段、两条工具结果各归其位', async () => {
@@ -1376,12 +1391,14 @@ describe('R-150：loadHistory 连续 ASSISTANT 合并（同一用户轮内，遇
         {
           type: 'ASSISTANT',
           text: '先查',
+          runId: 'run-multi',
           toolCalls: [{ id: 'q1', type: 'function', name: 'lookup', arguments: '{}' }]
         },
         { type: 'TOOL', text: '', toolResponses: [{ id: 'q1', name: 'lookup', responseData: 'rq' }] },
         {
           type: 'ASSISTANT',
           text: '再写',
+          runId: 'run-multi',
           toolCalls: [{ id: 'w1', type: 'function', name: 'writer', arguments: '{}' }]
         },
         { type: 'TOOL', text: '', toolResponses: [{ id: 'w1', name: 'writer', responseData: 'rw' }] }
@@ -1440,7 +1457,7 @@ describe('R-144：history 载荷 toolCallStates 读真态（T1 映射 / T3 kind 
     ])
   })
 
-  it('两处定稿修正：FRONTEND_RESULT ⇒ succeeded（非瞬态）、APPROVED ⇒ pending（不取 expired）', async () => {
+  it('两处定稿修正：FRONTEND_RESULT ⇒ succeeded（非瞬态）、APPROVED ⇒ running（已批准执行中）', async () => {
     const store = useAiStore()
     const sid = store.sessionId
     api.history.mockResolvedValue({
@@ -1468,7 +1485,7 @@ describe('R-144：history 载荷 toolCallStates 读真态（T1 映射 / T3 kind 
     const parts = toolPartsOf(store.messages[0] as ChatMessage)
     expect(parts.map((part) => [part.toolCallId, part.status])).toEqual([
       ['f1', 'succeeded'], // FRONTEND_RESULT 定稿修正
-      ['f2', 'pending'] // APPROVED 定稿修正（T2 升格判据未命中时兜底 pending）
+      ['f2', 'running'] // APPROVED 词表口径：已批准、执行中（不读成 pending/expired）
     ])
   })
 
@@ -1504,7 +1521,7 @@ describe('R-144：history 载荷 toolCallStates 读真态（T1 映射 / T3 kind 
     ])
   })
 
-  it('词表快照兜底行：DONE ⇒ succeeded；FAILED 不参与段态推导 ⇒ 落占位（null 口径）', async () => {
+  it('词表快照兜底行：DONE ⇒ succeeded；FAILED 不参与段态推导 ⇒ 落 unknown 占位', async () => {
     const store = useAiStore()
     const sid = store.sessionId
     api.history.mockResolvedValue({
@@ -1532,7 +1549,7 @@ describe('R-144：history 载荷 toolCallStates 读真态（T1 映射 / T3 kind 
     const parts = toolPartsOf(store.messages[0] as ChatMessage)
     expect(parts.map((part) => [part.toolCallId, part.status])).toEqual([
       ['d1', 'succeeded'],
-      ['d2', 'succeeded'] // FAILED → null → 占位（非事实断言，禁令照旧）
+      ['d2', 'unknown'] // FAILED 不在词表 ⇒ 段态落 unknown 占位（非事实断言，禁令照旧）
     ])
   })
 
