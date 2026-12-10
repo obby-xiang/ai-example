@@ -59,11 +59,19 @@ function snapshot(
   }
 }
 
-function seed(runStatus: 'SUSPENDED' | 'RUNNING'): { store: ReturnType<typeof useAiStore>; host: ChatMessage } {
+function seed(
+  runStatus: 'SUSPENDED' | 'RUNNING',
+  withSeq = false
+): { store: ReturnType<typeof useAiStore>; host: ChatMessage } {
   const store = useAiStore()
   store.sessionId = 'sess-recovery-terminal'
   store.historyLoaded = true
   const host = store.appendAssistantMessage('已收到的部分正文')
+  if (withSeq) {
+    // 权威合并要求 live 段带合法 seq（≤ coveredSeq）；text 与 tool 各占一个序号。
+    const text = host.parts.find((part) => part.kind === 'text')
+    if (text) text.seq = '1'
+  }
   host.runId = 'run-1'
   host.streaming = true
   host.done = false
@@ -76,6 +84,10 @@ function seed(runStatus: 'SUSPENDED' | 'RUNNING'): { store: ReturnType<typeof us
     args: '{}',
     requiresAction: true
   })
+  if (withSeq) {
+    const tool = pendingPart(host)
+    if (tool) tool.seq = '2'
+  }
   store.activeForm = {
     toolCallId: 'form-1',
     runId: 'run-1',
@@ -190,7 +202,7 @@ describe('恢复读取失败不伪造业务终态', () => {
     expect(api.frontendToolResult).not.toHaveBeenCalled()
   })
 
-  it('C-155：current 503 保留 RUNNING 部分正文，故障解除后由原恢复路径续收', async () => {
+  it('C-155：current 503 保留部分正文，故障解除后按权威快照恢复（无 seq 仍失败关闭、不在流）', async () => {
     const { store, host } = seed('RUNNING')
     api.runsCurrent.mockRejectedValueOnce(unavailable())
 
@@ -202,50 +214,20 @@ describe('恢复读取失败不伪造业务终态', () => {
     expect(store.loading).toBe(true)
     expect(mirror().inFlight).toBe(true)
 
-    api.runsCurrent.mockResolvedValue(snapshot('PENDING', 'RUNNING'))
-    api.uiSnapshot.mockResolvedValue({
-      runId: 'run-1',
-      sessionId: 'sess-recovery-terminal',
-      runEpoch: '1',
-      snapshotVersion: '1',
-      coveredSeq: '2',
-      status: 'RUNNING',
-      parts: [
-        {kind: 'text', text: '已收到的部分正文', seq: '1'},
-        {
-          kind: 'tool',
-          toolCallId: 'confirm-1',
-          seq: '2',
-          tool: {
-            name: 'start_export',
-            kind: 'CONFIRM',
-            args: '{}',
-            status: 'PENDING',
-            executed: false,
-            result: null
-          }
-        }
-      ],
-      pending: [{
-        batchIndex: 0,
-        toolCallId: 'confirm-1',
-        name: 'start_export',
-        kind: 'CONFIRM',
-        args: '{}',
-        status: 'PENDING',
-        req: true,
-        executed: false,
-        claimedAtMs: '0',
-        claimedEpoch: '0'
-      }],
-      terminal: null
-    })
+    // 故障解除：权威快照可读（与 runs/current 同源）；但 live 段没有合法 seq，
+    // 合并必须失败关闭 —— 保留正文与待决段、不建连、不伪造 done。
+    const pair = authoritative('SUSPENDED')
+    api.runsCurrent.mockResolvedValue(pair.current)
+    api.uiSnapshot.mockResolvedValue(pair.view)
     await store.retryRestoreSnapshot()
 
     expect(store.currentError).toBeNull()
-    expect(host).toMatchObject({ content: '已收到的部分正文', done: false, streaming: true })
-    expect(store.loading).toBe(true)
-    expect(api.reattachRun).toHaveBeenCalledWith('run-1', expect.any(Object), expect.any(Object))
+    expect(host).toMatchObject({ content: '已收到的部分正文', done: false, streaming: false })
+    expect(pendingPart(host)).toMatchObject({ status: 'pending', requiresAction: true })
+    expect(host.recoveryGap).toBe(true)
+    expect(store.recoveryGap).toMatchObject({ reason: 'snapshot-unavailable' })
+    expect(store.loading).toBe(false)
+    expect(api.reattachRun).not.toHaveBeenCalled()
   })
 
   it('持续 503 至自动恢复预算耗尽仍保留 pending/inFlight，不执行终局清理', async () => {
@@ -297,7 +279,7 @@ describe('恢复读取失败不伪造业务终态', () => {
   })
 
   it('权威 DONE 终态不被残留 PENDING 复活，宿主和待决段照常终局清理', async () => {
-    const { store, host } = seed('SUSPENDED')
+    const { store, host } = seed('SUSPENDED', true)
     const pair = authoritative('DONE', {terminal: {type: 'done'}})
     api.runsCurrent.mockResolvedValue(pair.current)
     api.uiSnapshot.mockResolvedValue(pair.view)
@@ -312,8 +294,8 @@ describe('恢复读取失败不伪造业务终态', () => {
 })
 
 
-function refreshedSeed(runStatus: 'SUSPENDED' | 'RUNNING') {
-  const seeded = seed(runStatus)
+function refreshedSeed(runStatus: 'SUSPENDED' | 'RUNNING', withSeq = false) {
+  const seeded = seed(runStatus, withSeq)
   seeded.store.loading = false
   seeded.store.suspended = false
   return seeded
@@ -510,7 +492,7 @@ describe('最终复核：未知读取、终态重读与缺口来源', () => {
 
   it('history 503 + current DONE 保留有界重读，耗尽后 manualRecovery 可见且 DONE 不收口失败通道', async () => {
     vi.useFakeTimers()
-    const { store } = refreshedSeed('SUSPENDED')
+    const { store } = refreshedSeed('SUSPENDED', true)
     api.history.mockRejectedValue(unavailable())
     const pair = authoritative('DONE', {terminal: {type: 'done'}})
     api.runsCurrent.mockResolvedValue(pair.current)
@@ -645,7 +627,7 @@ describe('限定复核：来源并集与恢复门禁', () => {
 
   it('history 重读成功后恢复门禁释放，DONE 与 mirror.inFlight=false 不变', async () => {
     vi.useFakeTimers()
-    const { store } = refreshedSeed('SUSPENDED')
+    const { store } = refreshedSeed('SUSPENDED', true)
     api.history.mockRejectedValueOnce(unavailable())
     api.history.mockResolvedValue({ sessionId: 'sess-recovery-terminal', count: 0, messages: [] })
     const pair = authoritative('DONE', {terminal: {type: 'done'}})
