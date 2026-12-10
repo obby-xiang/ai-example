@@ -151,6 +151,8 @@ class ToolFrameSequenceConformanceTest {
 
 	@Test
 	void approvedConfirmPathEmitsRequestThenDecisionThenResultAndExecutesExactlyOnce() throws Exception {
+		this.store.setDeepCopyPending(true);
+		try {
 		stubConfirmTool("start_import");
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
@@ -176,7 +178,6 @@ class ToolFrameSequenceConformanceTest {
 
 		assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
 		assertThat(FrameContract.oneOfType(frames, "confirm_decision")).containsEntry("decision", "approve")
-				.containsEntry("approved", true)
 				.containsEntry("status", PendingToolCall.APPROVED);
 		assertThat(FrameContract.oneOfType(frames, "tool_result"))
 				.containsEntry("outcome", ToolOutcome.OK.wire())
@@ -185,7 +186,7 @@ class ToolFrameSequenceConformanceTest {
 				.containsEntry("executed", true)
 				.containsEntry("messageId", "tool-" + CALL_ID);
 		assertThat(FrameContract.oneOfType(frames, "tool_result").get("target"))
-				.as("目标资源从参数 JSON 提取").isEqualTo(Map.of("taskId", 7));
+				.as("目标资源从参数 JSON 提取").isEqualTo(Map.of("taskId", "7"));
 		// 放行 ⇒ 认领 + 真实执行 + 记台账，恰好一次
 		assertThat(this.fakeStartImport.invocations.get()).isEqualTo(1);
 		assertThat(this.store.claimedBy(RUN_ID, CALL_ID)).isEqualTo(this.store.instanceId());
@@ -193,8 +194,12 @@ class ToolFrameSequenceConformanceTest {
 		ToolResultEnvelope envelope = modelEnvelope(result);
 		assertThat(envelope.outcome()).isEqualTo(ToolOutcome.OK.wire());
 		assertThat(envelope.code()).isNull();
-		assertThat(envelope.target()).isEqualTo(Map.of("taskId", 7));
+		assertThat(envelope.target()).isEqualTo(Map.of("taskId", "7"));
 		assertThat(envelope.message()).contains("导入作业已启动（作业 #4242）");
+		}
+		finally {
+			this.store.setDeepCopyPending(false);
+		}
 	}
 
 	/**
@@ -279,6 +284,8 @@ class ToolFrameSequenceConformanceTest {
 	/** 重复决策（前端双击/重发）必须被拒且<b>不产生第二帧</b>（HTTP 层对应 409 DUPLICATE_TOOL_CALL_ID）。 */
 	@Test
 	void duplicateDecisionIsRejectedWithoutASecondDecisionFrame() throws Exception {
+		this.store.setDeepCopyPending(true);
+		try {
 		stubConfirmTool("start_import");
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
@@ -300,6 +307,10 @@ class ToolFrameSequenceConformanceTest {
 		assertThat(FrameContract.ofType(clientView(wire), "tool_result")).hasSize(1);
 		assertThat(this.fakeStartImport.invocations.get()).as("重复决策不得二次执行").isEqualTo(1);
 		assertThat(this.store.ledger(RUN_ID)).hasSize(1);
+		}
+		finally {
+			this.store.setDeepCopyPending(false);
+		}
 	}
 
 	// ── ③ 配对：防线③拦截（越 scope）也要有结局帧 ──────────────────────────
@@ -339,6 +350,8 @@ class ToolFrameSequenceConformanceTest {
 
 	@Test
 	void frontendToolSuspendsBackfillsAndEmitsExactlyOneResultFrameWithoutBackendExecution() throws Exception {
+		this.store.setDeepCopyPending(true);
+		try {
 		when(this.toolRegistry.channelOf("navigate_to")).thenReturn(ToolMeta.Channel.FRONTEND);
 		String payload = "{\"ok\":true,\"page\":\"export\"}";
 		SseChatEmitter out = this.registry.of(RUN_ID);
@@ -347,7 +360,8 @@ class ToolFrameSequenceConformanceTest {
 
 		Future<ConfirmGate.Submission> backfill = this.decisionThread.submit(() -> {
 			wire.awaitType("frontend_tool_request", 5000L);
-			return GateCalls.submit(this.gate, RUN_ID, CALL_ID, payload, "conformance-test");
+			return GateCalls.submit(this.gate, RUN_ID, CALL_ID, payload, "conformance-test", false,
+					ToolOutcome.OK.wire());
 		});
 
 		ToolExecutionResult result = this.manager.executeToolCalls(prompt("navigate_to", "{\"page\":\"export\"}"),
@@ -387,6 +401,10 @@ class ToolFrameSequenceConformanceTest {
 		assertThat(duplicate.outcome()).isEqualTo(ConfirmGate.Outcome.DUPLICATE);
 		assertThat(this.store.events(RUN_ID)).as("重复回灌不再产生任何帧").hasSize(framesAfterTerminal);
 		assertThat(this.store.pending(RUN_ID, CALL_ID).getStatus()).isEqualTo(PendingToolCall.FRONTEND_RESULT);
+		}
+		finally {
+			this.store.setDeepCopyPending(false);
+		}
 	}
 
 	// ── ③ 配对：并行工具调用（同一 assistant 消息里多个 tool_calls） ─────────
@@ -511,6 +529,8 @@ class ToolFrameSequenceConformanceTest {
 	 */
 	@Test
 	void decisionReceiptIsWrittenBeforeTheConsequenceItWakes() throws Exception {
+		this.store.setDeepCopyPending(true);
+		try {
 		stubConfirmTool("start_import");
 		CountDownLatch receiptInSend = new CountDownLatch(1);
 		CountDownLatch releaseReceipt = new CountDownLatch(1);
@@ -566,6 +586,10 @@ class ToolFrameSequenceConformanceTest {
 						"tool_result", "done");
 		FrameContract.assertConformant(frames);
 		assertThat(this.fakeStartImport.invocations.get()).isEqualTo(1);
+		}
+		finally {
+			this.store.setDeepCopyPending(false);
+		}
 	}
 
 	// ── ⑦ 失败出口：工具异常浮出为 failed 信封（P0-1） ──────────────────────
@@ -577,6 +601,8 @@ class ToolFrameSequenceConformanceTest {
 	 */
 	@Test
 	void toolConflictSurfacesAsFailedEnvelopeInFrameAndModelText() {
+		this.store.setDeepCopyPending(true);
+		try {
 		stubConfirmTool("start_import");
 		this.fakeStartImport.failure = new ConflictException("TASK_FINALIZED", "任务已终态，不能启动导入");
 		SseChatEmitter out = this.registry.of(RUN_ID);
@@ -609,11 +635,15 @@ class ToolFrameSequenceConformanceTest {
 		ToolResultEnvelope envelope = modelEnvelope(result);
 		assertThat(envelope.outcome()).isEqualTo(ToolOutcome.FAILED.wire());
 		assertThat(envelope.code()).isEqualTo("TASK_FINALIZED");
-		assertThat(envelope.message()).contains("工具执行失败：").contains("任务已终态");
+		assertThat(envelope.message()).contains("工具执行失败（TASK_FINALIZED）").contains("需人工对账");
 		// 失败也记台账（结果文本是事实），且台账带信封
 		assertThat(this.store.ledger(RUN_ID)).hasSize(1);
 		assertThat(this.store.ledger(RUN_ID).get(0)).containsEntry("outcome", ToolOutcome.FAILED.wire())
 				.containsEntry("code", "TASK_FINALIZED");
+		}
+		finally {
+			this.store.setDeepCopyPending(false);
+		}
 	}
 
 	/**

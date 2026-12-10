@@ -15,9 +15,11 @@ import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.common.ErrorCodes;
+import com.example.configmgr.ai.tenant.TenantContextExtension;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -31,6 +33,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -51,6 +54,7 @@ import static org.mockito.Mockito.when;
  * 配置刷新失败 / key 此刻解不开时：快照保持 {@code SUSPENDED}、归档里没有终帧，并且<b>当下挂着的
  * 订阅必须被收掉</b> —— 否则客户端会挂上一条永远不会再有帧的连接（无界 emitter）。
  */
+@ExtendWith(TenantContextExtension.class)
 class ResumeProviderGoneDispatchTest {
 
 	private static final String RUN_ID = "run-gone-dispatch";
@@ -74,6 +78,8 @@ class ResumeProviderGoneDispatchTest {
 	private final AiProperties properties = new AiProperties();
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
+
+	private final ResilientChatService chatService = mock(ResilientChatService.class);
 
 	private final AiConfigService configService = mock(AiConfigService.class);
 
@@ -99,10 +105,12 @@ class ResumeProviderGoneDispatchTest {
 			return null;
 		}).when(executor).execute(any(Runnable.class));
 		ResumeService resumeService = new ResumeService(this.store, this.registry, this.codec,
-				mock(ResilientChatService.class), mock(SpToolCallingManager.class), executor,
+				this.chatService, mock(SpToolCallingManager.class), executor,
 				this.properties, mock(CancellationRegistry.class),
 				mock(ToolResultLimiter.class));
 		ReflectionTestUtils.setField(resumeService, "aiConfigService", this.configService);
+		when(this.chatService.failOutsideTurn(any(RunSnapshot.class), eq(ErrorCodes.AI_PROVIDER_GONE), anyString()))
+				.thenReturn(new ResilientChatService.OutsideTurnResult(true, null, "COMMITTED"));
 
 		ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
 		when(provider.getIfAvailable()).thenReturn(resumeService);
@@ -127,6 +135,8 @@ class ResumeProviderGoneDispatchTest {
 
 	@Test
 	void directConfirmConvergesToAFailedTerminalFrame() {
+		this.store.setDeepCopyPending(true);
+		try {
 		seedSuspendedRun();
 		seedPendingConfirm();
 
@@ -134,6 +144,10 @@ class ResumeProviderGoneDispatchTest {
 
 		assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
 		assertTerminalConvergence();
+		}
+		finally {
+			this.store.setDeepCopyPending(false);
+		}
 	}
 
 	// ── 复核 Critical-1：两条入口都必须保留"不可知 ≠ 判死"，且不得留下无界 emitter ──
@@ -157,6 +171,8 @@ class ResumeProviderGoneDispatchTest {
 	/** 直接决策同样保留区分：行在但 key 解不开 ⇒ 不判死、不出终帧、连接不再悬挂。 */
 	@Test
 	void directConfirmOnUnreadableKeyReleasesTheHungStream() {
+		this.store.setDeepCopyPending(true);
+		try {
 		when(this.configService.bindingState(PROVIDER_ID, MODEL_ID))
 			.thenReturn(AiConfigService.BindingState.KEY_UNREADABLE);
 		seedSuspendedRun();
@@ -167,6 +183,10 @@ class ResumeProviderGoneDispatchTest {
 
 		assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
 		assertUnknownKeepsSuspendedAndReleases();
+		}
+		finally {
+			this.store.setDeepCopyPending(false);
+		}
 	}
 
 	/** 真弄一条"服务端连接"上来（真实 emitter + 归档回放），好让"收流"这件事可断言。 */
@@ -203,6 +223,8 @@ class ResumeProviderGoneDispatchTest {
 	private void seedSuspendedRun() {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setProviderId(PROVIDER_ID);
 		snapshot.setModelId(MODEL_ID);
 		snapshot.setContext(AiContext.empty().toMap());
