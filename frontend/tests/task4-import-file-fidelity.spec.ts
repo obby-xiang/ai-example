@@ -534,15 +534,15 @@ describe('Fix1 I4：新建任务走同一条"换任务"链路，且合法的新�
     await flushPromises()
 
     expect(createTask).toHaveBeenCalledTimes(1)
-    // 新任务同样先拉清单再载入编辑区（同一套绑定/代次流程）
-    expect(api.getFiles.mock.calls.map((call) => call[0])).toEqual([9])
+    // 新任务同样先拉清单再载入编辑区（同一套绑定/代次流程）；任务号按现行契约统一为字符串。
+    expect(api.getFiles.mock.calls.map((call) => call[0])).toEqual(['9'])
     expect(grids.loaded.CURRENCY).toBe('{"template":"empty"}')
 
     await nextStep()
     await flushPromises()
 
     const call = api.saveFile.mock.calls[0] ?? []
-    expect(call[0]).toBe(9)
+    expect(call[0]).toBe('9')
     expect(call[1]).toBe('CURRENCY')
     // 合法路径：新任务确实没有文件 ⇒ 空模板照常写回（不得因修闸而卡死新建任务）
     expect(writtenText(call)).toBe('{"template":"empty"}')

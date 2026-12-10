@@ -503,9 +503,9 @@ describe('ExportFilterLaunchDialog', () => {
     expect(api.options).not.toHaveBeenCalled()
     expect(select.exists()).toBe(true)
     expect(select.props('options')).toEqual([{
-      value: 'TU0001', label: 'TU0001 · Synthetic Tax Unit 0001 · 示例计税单元0001 · CN'
+      value: 'TU0001', label: 'TU0001 - Synthetic Tax Unit 0001'
     }, {
-      value: 'TU0002', label: 'TU0002 · Synthetic Tax Unit 0002 · 示例计税单元0002 · HK'
+      value: 'TU0002', label: 'TU0002 - Synthetic Tax Unit 0002'
     }])
     select.findComponent(ElSelect).vm.$emit('update:modelValue', ['TU0001', 'TU0002', 'TU0001'])
     await wrapper.vm.$nextTick()
