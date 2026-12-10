@@ -133,6 +133,114 @@ function autoViewOf(): Record<string, unknown> {
   })
 }
 
+/** 指定 run/版本/coveredSeq 的自动前端工具快照（reissue 契约用例）。 */
+function autoView(runId: string, sessionId: string, version: string, covered: string): Record<string, unknown> {
+  return snapshotView({
+    runId,
+    sessionId,
+    snapshotVersion: version,
+    coveredSeq: covered,
+    parts: [
+      {kind: 'text', text: '权威正文', seq: '10'},
+      {
+        kind: 'tool',
+        toolCallId: 'tc-auto',
+        seq: covered,
+        tool: {name: 'navigate_to', kind: 'FRONTEND', args: '{"page":"export"}', status: 'PENDING', executed: false}
+      }
+    ],
+    pending: [{
+      batchIndex: 0,
+      toolCallId: 'tc-auto',
+      name: 'navigate_to',
+      kind: 'FRONTEND',
+      args: '{"page":"export"}',
+      status: 'PENDING',
+      req: true,
+      executed: false,
+      claimedAtMs: '0',
+      claimedEpoch: '0'
+    }]
+  })
+}
+
+/**
+ * 队列卡快照：q-1 为第一张待人卡，q-2 是队列中的第二张；tc-auto 为自动前端工具（触发 reissue）。
+ * `includeSecondPart=false` 人为构造“pending 有卡、parts 无段”的非生产形状（Q1 边界）。
+ */
+function queuedView(runId: string, sessionId: string, includeSecondPart: boolean): Record<string, unknown> {
+  return snapshotView({
+    runId,
+    sessionId,
+    parts: [
+      {kind: 'text', text: '权威正文', seq: '10'},
+      {
+        kind: 'tool',
+        toolCallId: 'q-1',
+        seq: '11',
+        tool: {name: 'create_task', kind: 'CONFIRM', args: '{"type":"EXPORT"}', status: 'PENDING', executed: false}
+      },
+      ...(includeSecondPart
+        ? [{
+            kind: 'tool',
+            toolCallId: 'q-2',
+            seq: '12',
+            tool: {name: 'create_task', kind: 'CONFIRM', args: '{"step":2}', status: 'PENDING', executed: false}
+          }]
+        : []),
+      {
+        kind: 'tool',
+        toolCallId: 'tc-auto',
+        seq: '40',
+        tool: {name: 'navigate_to', kind: 'FRONTEND', args: '{"page":"export"}', status: 'PENDING', executed: false}
+      }
+    ],
+    pending: [
+      {
+        batchIndex: 0,
+        toolCallId: 'q-1',
+        name: 'create_task',
+        kind: 'CONFIRM',
+        args: '{"type":"EXPORT"}',
+        status: 'PENDING',
+        req: true,
+        executed: false,
+        claimedAtMs: '0',
+        claimedEpoch: '0'
+      },
+      {
+        batchIndex: 1,
+        toolCallId: 'q-2',
+        name: 'create_task',
+        kind: 'CONFIRM',
+        args: '{"step":2}',
+        status: 'PENDING',
+        req: true,
+        executed: false,
+        claimedAtMs: '0',
+        claimedEpoch: '0'
+      },
+      {
+        batchIndex: 2,
+        toolCallId: 'tc-auto',
+        name: 'navigate_to',
+        kind: 'FRONTEND',
+        args: '{"page":"export"}',
+        status: 'PENDING',
+        req: true,
+        executed: false,
+        claimedAtMs: '0',
+        claimedEpoch: '0'
+      }
+    ]
+  })
+}
+
+/** 指定 run 的本地旧宿主（合并时全部旧段都在 coveredSeq 内或被替换）。 */
+function staleHostFor(runId: string): ChatMessage {
+  return {...staleHost(), runId}
+}
+
 function textPart(text: string): MessagePart {
   return { kind: 'text', seg: 0, text, streaming: false }
 }
@@ -433,57 +541,140 @@ describe('权威快照整体恢复', () => {
     expect(api.reattachRun.mock.calls.every((call) => call[2]?.lastSeq !== '0')).toBe(true)
   })
 
-  it('已完成快照去重有界：超过上限后最旧版本被淘汰，可重新恢复', async () => {
+  it('有活连接时旧快照版本再次恢复必须重新 reissue：完成标记随连接失效清空', async () => {
+    const runId = 'run-wholesale-live'
     const store = useAiStore()
-    store.sessionId = 's-snap'
+    store.sessionId = 's-wholesale-live'
+    api.runsCurrent.mockResolvedValue(runCurrent({runId}))
     store.historyLoaded = true
-    store.messages = [staleHost()]
-    const autoView = (version: string, covered: string) => snapshotView({
-      snapshotVersion: version,
-      coveredSeq: covered,
-      parts: [
-        {kind: 'text', text: '权威正文', seq: '10'},
-        {
-          kind: 'tool',
-          toolCallId: 'tc-auto',
-          seq: covered,
-          tool: {name: 'navigate_to', kind: 'FRONTEND', args: '{"page":"export"}', status: 'PENDING', executed: false}
-        }
-      ],
-      pending: [{
-        batchIndex: 0, toolCallId: 'tc-auto', name: 'navigate_to', kind: 'FRONTEND',
-        args: '{"page":"export"}', status: 'PENDING', req: true, executed: false,
-        claimedAtMs: '0', claimedEpoch: '0'
-      }]
-    })
+    store.messages = [staleHostFor(runId)]
+    // 活连接（reattach 永不结算）持续在场：每次更换版本都会使旧连接失效并清掉该 run 的完成标记。
+    api.reattachRun.mockImplementation(() => new Promise(() => {}))
 
-    api.uiSnapshot.mockResolvedValue(autoView('1', '41'))
+    for (let version = 1; version <= 9; version += 1) {
+      api.uiSnapshot.mockResolvedValue(autoView(runId, 's-wholesale-live', String(version), String(40 + version)))
+      await store.restoreSuspendedSnapshot(() => true)
+    }
+    expect(api.reissueFrontendToolRequests).toHaveBeenCalledTimes(9)
+    expect(store.hasLiveRunStream(runId)).toBe(true)
+
+    // v1 的完成标记已被连接失效清掉：旧版本再次恢复必须重新 reissue（第 10 次），锚点回到 v1 的 coveredSeq。
+    api.uiSnapshot.mockResolvedValue(autoView(runId, 's-wholesale-live', '1', '41'))
     await store.restoreSuspendedSnapshot(() => true)
-    api.uiSnapshot.mockResolvedValue(autoView('2', '42'))
+    expect(api.reissueFrontendToolRequests).toHaveBeenCalledTimes(10)
+    expect(store.runSeq[runId]).toBe('41')
+
+    // v9 的完成标记同样在 v1 这次恢复的连接失效中被清掉：再次恢复必须重新 reissue（第 11 次），不得跳过。
+    api.uiSnapshot.mockResolvedValue(autoView(runId, 's-wholesale-live', '9', '49'))
     await store.restoreSuspendedSnapshot(() => true)
-    api.uiSnapshot.mockResolvedValue(autoView('3', '43'))
-    await store.restoreSuspendedSnapshot(() => true)
-    api.uiSnapshot.mockResolvedValue(autoView('4', '44'))
-    await store.restoreSuspendedSnapshot(() => true)
-    api.uiSnapshot.mockResolvedValue(autoView('5', '45'))
-    await store.restoreSuspendedSnapshot(() => true)
-    api.uiSnapshot.mockResolvedValue(autoView('6', '46'))
-    await store.restoreSuspendedSnapshot(() => true)
-    api.uiSnapshot.mockResolvedValue(autoView('7', '47'))
-    await store.restoreSuspendedSnapshot(() => true)
-    api.uiSnapshot.mockResolvedValue(autoView('8', '48'))
-    await store.restoreSuspendedSnapshot(() => true)
-    api.uiSnapshot.mockResolvedValue(autoView('9', '49'))
-    await store.restoreSuspendedSnapshot(() => true)
+    expect(api.reissueFrontendToolRequests).toHaveBeenCalledTimes(11)
+    expect(store.runSeq[runId]).toBe('49')
+
+    const calls = api.reissueFrontendToolRequests.mock.calls
+    expect(calls[9]).toEqual([runId, {runEpoch: '3', snapshotVersion: '1'}])
+    expect(calls[10]).toEqual([runId, {runEpoch: '3', snapshotVersion: '9'}])
+  })
+
+  it('无连接失效时完成缓存为 8 项 LRU：最旧版本淘汰、窗口内同版本幂等', async () => {
+    const runId = 'run-wholesale-lru'
+    const store = useAiStore()
+    store.sessionId = 's-wholesale-lru'
+    api.runsCurrent.mockResolvedValue(runCurrent({runId}))
+    store.historyLoaded = true
+    store.messages = [staleHostFor(runId)]
+    // 连接立即结算：每次恢复后活动连接都已清理，invalidateRunConnection 早退，完成缓存不被清空。
+    api.reattachRun.mockResolvedValue(undefined)
+    const restoreSettled = async (version: string, covered: string): Promise<void> => {
+      api.uiSnapshot.mockResolvedValue(autoView(runId, 's-wholesale-lru', version, covered))
+      await store.restoreSuspendedSnapshot(() => true)
+      await vi.waitFor(() => expect(store.hasLiveRunStream(runId)).toBe(false))
+    }
+
+    for (let version = 1; version <= 9; version += 1) {
+      await restoreSettled(String(version), String(40 + version))
+    }
     expect(api.reissueFrontendToolRequests).toHaveBeenCalledTimes(9)
 
-    // v1 已被上限淘汰：恢复它会重新走 reissue；v9 仍在最近窗口内：同版本幂等跳过。
-    api.uiSnapshot.mockResolvedValue(autoView('1', '41'))
-    await store.restoreSuspendedSnapshot(() => true)
+    // v1 已被 8 项窗口淘汰：再次恢复走 reissue（第 10 次）。
+    await restoreSettled('1', '41')
     expect(api.reissueFrontendToolRequests).toHaveBeenCalledTimes(10)
-    api.uiSnapshot.mockResolvedValue(autoView('9', '49'))
-    await store.restoreSuspendedSnapshot(() => true)
+
+    // v9 仍在窗口内（同版本同 coveredSeq）：精确键幂等跳过，不重复 reissue。
+    await restoreSettled('9', '49')
     expect(api.reissueFrontendToolRequests).toHaveBeenCalledTimes(10)
+    expect(store.recoveryGap).toBeNull()
+    expect(store.runSeq[runId]).toBe('49')
+  })
+
+  it('非法快照形状：pending 无 part 且无 seq 时二次恢复失败关闭、零推进', async () => {
+    const runId = 'run-q1'
+    const store = useAiStore()
+    store.sessionId = 's-q1'
+    api.runsCurrent.mockResolvedValue(runCurrent({runId}))
+    store.historyLoaded = true
+    const host = staleHostFor(runId)
+    store.messages = [host]
+    // 连接立即结算，第二次恢复才能走到 merge（有活连接会按同键幂等早退，测不到合并失败）。
+    api.reattachRun.mockResolvedValue(undefined)
+    api.uiSnapshot.mockResolvedValue(queuedView(runId, 's-q1', false))
+    await store.restoreSuspendedSnapshot(() => true)
+    await vi.waitFor(() => expect(store.hasLiveRunStream(runId)).toBe(false))
+    expect(store.restoredPendingQueue.map((entry) => entry.toolCallId)).toEqual(['q-2'])
+
+    // 人为构造**非生产快照形状**：pending 有第二张卡、parts 却没有它的段。
+    // 展开队列卡会经 upsertToolPart 建出无 seq 段；正常后端帧总会同源建段，这里只锁失败关闭边界。
+    store.revealNextRestoredPendingCard(runId)
+    const revealed = host.parts.find((part) => part.kind === 'tool' && part.toolCallId === 'q-2')
+    expect(revealed).toBeDefined()
+    expect(revealed?.kind === 'tool' ? revealed.seq : 'unexpected').toBeUndefined()
+
+    const runSeqBefore = store.runSeq[runId]
+    const reissueBefore = api.reissueFrontendToolRequests.mock.calls.length
+    const reattachBefore = api.reattachRun.mock.calls.length
+    const historyBefore = api.history.mock.calls.length
+
+    await store.restoreSuspendedSnapshot(() => true)
+
+    expect(store.recoveryGap?.reason).toBe('snapshot-unavailable')
+    expect(store.runSeq[runId]).toBe(runSeqBefore)
+    expect(api.reissueFrontendToolRequests).toHaveBeenCalledTimes(reissueBefore)
+    expect(api.reattachRun).toHaveBeenCalledTimes(reattachBefore)
+    expect(api.history).toHaveBeenCalledTimes(historyBefore)
+    expect(host.parts.filter((part) => part.kind === 'tool' && part.toolCallId === 'q-2')).toHaveLength(1)
+  })
+
+  it('合法快照：队列卡带 part 与 seq 时展开并二次恢复成功、无 gap 无重复', async () => {
+    const runId = 'run-q2'
+    const store = useAiStore()
+    store.sessionId = 's-q2'
+    api.runsCurrent.mockResolvedValue(runCurrent({runId}))
+    store.historyLoaded = true
+    const host = staleHostFor(runId)
+    store.messages = [host]
+    api.reattachRun.mockResolvedValue(undefined)
+    api.uiSnapshot.mockResolvedValue(queuedView(runId, 's-q2', true))
+    await store.restoreSuspendedSnapshot(() => true)
+    await vi.waitFor(() => expect(store.hasLiveRunStream(runId)).toBe(false))
+    expect(store.restoredPendingQueue.map((entry) => entry.toolCallId)).toEqual(['q-2'])
+
+    store.revealNextRestoredPendingCard(runId)
+    const toolIds = (): string[] => host.parts.flatMap((part) => part.kind === 'tool' ? [part.toolCallId] : [])
+    expect(toolIds()).toEqual(['q-1', 'q-2', 'tc-auto'])
+    expect(store.runSeq[runId]).toBe('40')
+    expect(api.reissueFrontendToolRequests).toHaveBeenCalledTimes(1)
+
+    // 同页再次恢复同一快照：段都带可证明 seq，合并不失败、不重复建段；完成键已存在不再 reissue。
+    await store.restoreSuspendedSnapshot(() => true)
+    await vi.waitFor(() => expect(store.hasLiveRunStream(runId)).toBe(false))
+
+    expect(store.recoveryGap).toBeNull()
+    expect(host.recoveryGap).not.toBe(true)
+    expect(toolIds()).toEqual(['q-1', 'q-2', 'tc-auto'])
+    const queuedCard = host.parts.find((part) => part.kind === 'tool' && part.toolCallId === 'q-2')
+    expect(queuedCard?.kind === 'tool' ? queuedCard.args : undefined).toBe('{"step":2}')
+    expect(store.runSeq[runId]).toBe('40')
+    expect(api.reissueFrontendToolRequests).toHaveBeenCalledTimes(1)
+    expect(api.reattachRun).toHaveBeenCalledTimes(2)
   })
 
   it('本地已应用序号高于 coveredSeq 时仍从 coveredSeq 重放，不取最大值', async () => {
