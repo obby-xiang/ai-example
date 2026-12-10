@@ -305,19 +305,22 @@ describe('R-09 发布模式以服务端权威值为准（fail-closed）', () => 
     expect(confirmMock).not.toHaveBeenCalled()
     expect(api.createJob).not.toHaveBeenCalled()
     const messages = vi.mocked(ElMessage.error).mock.calls.map((call) => String(call[0] ?? ''))
-    expect(messages.some((text) => text.includes('无法读取') && text.includes('未启动'))).toBe(true)
+    expect(messages.some((text) => text.includes('读取失败') && text.includes('未启动发布'))).toBe(true)
   })
 
   it('模式切换写失败 ⇒ 本地单选回滚到服务端值（不能停在失败的 MERGE）', async () => {
     const view = await mountView(importTask({ settingsJson: '{"importMode":"REPLACE"}' }))
     api.setImportMode.mockRejectedValueOnce(new Error('500'))
 
-    await view.find('[data-ai-ref="import.mode.merge"]').trigger('click')
+    await view.get('input[value="MERGE"]').setValue(true)
     await flushPromises()
 
-    expect(api.setImportMode).toHaveBeenCalledWith(3, 'MERGE')
-    expect(view.find('[data-ai-ref="import.mode.replace"]').attributes('aria-checked')).toBe('true')
-    expect(view.find('[data-ai-ref="import.mode.merge"]').attributes('aria-checked')).toBe('false')
+    expect(ElMessage.error).toHaveBeenCalled()
+    expect(api.setImportMode).toHaveBeenCalledWith('3', 'MERGE')
+    const replaceRadio = view.get('input[value="REPLACE"]').element.closest('[role="radio"]')
+    const mergeRadio = view.get('input[value="MERGE"]').element.closest('[role="radio"]')
+    expect(replaceRadio?.getAttribute('aria-checked')).toBe('true')
+    expect(mergeRadio?.getAttribute('aria-checked')).toBe('false')
   })
 
   it('权威模式解析成功后同步 workspace.importMode，且不记一条假“界面动作”', async () => {
