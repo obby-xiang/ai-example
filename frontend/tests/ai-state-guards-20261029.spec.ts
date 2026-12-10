@@ -49,7 +49,7 @@ function inboxSnapshot(): AiRunCurrent {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: '0'
+    coveredSeq: null
   }
 }
 

@@ -104,7 +104,7 @@ beforeEach(() => {
   api.history.mockResolvedValue({ sessionId: 'x', count: 0, messages: [] })
   api.runsCurrent.mockResolvedValue({
     found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [],
-    awaitingExternal: false, archiveMaxSeq: '0'
+    awaitingExternal: false
   })
   api.reattachRun.mockImplementation(() => new Promise(() => {}))
   api.cancel.mockResolvedValue({ cancelled: true, alreadyCancelled: false })

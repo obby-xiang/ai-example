@@ -101,7 +101,7 @@ beforeEach(() => {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: '0'
+    coveredSeq: null
   })
   api.cancel.mockResolvedValue({})
   api.deleteHistory.mockResolvedValue({})
@@ -115,8 +115,8 @@ describe('M08 · 同一 runId 单飞（single-flight）', () => {
     store.messages = [assistantHost()]
     store.activeRunId = 'run-1'
 
-    // 两个入口在同一 tick 并发：接管（全量回放 lastSeq=0）与增量续收（archiveMaxSeq=7，
-    // 无宿主 —— I-1「无卡挂流」路径，与"全量回放"并存就是双倍连接的那一对）
+    // 两个入口在同一 tick 并发：接管（游标 0 显式传入的测试现场）与增量续收（coveredSeq=7，
+    // 无宿主 —— I-1「无卡挂流」路径，两者并存就是双倍连接的那一对）
     void store.reattachActive('run-1', { hostMessageId: 'a-1', lastSeq: '0' })
     void store.resumeSnapshotStream('run-1', '7', undefined, false)
 

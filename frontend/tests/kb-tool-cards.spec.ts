@@ -65,7 +65,7 @@ beforeEach(() => {
   api.history.mockResolvedValue({ sessionId: 's', count: 0, messages: [] })
   api.runsCurrent.mockResolvedValue({
     found: false, runId: null, snapshotStatus: null, pendingEntries: [],
-    unresolvedExternal: [], awaitingMaxSeq: 0, archiveMaxSeq: '0'
+    unresolvedExternal: [], coveredSeq: null
   })
   const workspace = useWorkspaceStore()
   workspace.page = 'tasks'

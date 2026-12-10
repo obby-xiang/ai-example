@@ -35,6 +35,7 @@ const api = vi.hoisted(() => ({
   health: vi.fn(),
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
   cancel: vi.fn(),
@@ -111,7 +112,7 @@ function runningSnapshot(runId = 'run-replay'): AiRunCurrent {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: '0'
+    coveredSeq: null
   }
 }
 
@@ -144,7 +145,7 @@ beforeEach(() => {
   api.history.mockResolvedValue({ sessionId: 'x', count: 0, messages: [] })
   api.runsCurrent.mockResolvedValue({
     found: false, runId: null, snapshotStatus: null, pendingEntries: [],
-    unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '0'
+    unresolvedExternal: [], awaitingExternal: false
   })
   api.frontendToolResult.mockResolvedValue({})
   api.cancel.mockResolvedValue({ cancelled: true, alreadyCancelled: false })
@@ -152,6 +153,7 @@ beforeEach(() => {
   api.reattachRun.mockImplementation(() => new Promise(() => {}))
   api.chat.mockImplementation(() => new Promise(() => {}))
   frontendTools.executeFrontendTool.mockReset()
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   installIdentityFixture()
 })
 

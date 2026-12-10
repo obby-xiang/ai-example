@@ -106,7 +106,7 @@ async function reload(sessionId: string, history: unknown, current: unknown = nu
   api.history.mockResolvedValue(history)
   api.runsCurrent.mockResolvedValue(current ?? {
     found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [],
-    awaitingExternal: false, archiveMaxSeq: '0'
+    awaitingExternal: false
   })
   await store.loadHistory()
   return store

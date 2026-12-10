@@ -27,9 +27,14 @@ import type {
     AiRunCurrent,
     ConfirmRequest,
     ConfirmResult,
+    FrontendToolClaimAck,
+    FrontendToolClaimRequest,
+    FrontendToolReissueAck,
+    FrontendToolReissueRequest,
     FrontendToolResultAck,
     FrontendToolResultRequest,
-    StreamCloseInfo
+    StreamCloseInfo,
+    UiSnapshotView
 } from '@/types/ai'
 
 /** POST /api/ai/chat（SSE 一轮对话；409→SESSION_BUSY 携 runId，503→池饱和/无 key/无 Redis）。 */
@@ -243,6 +248,41 @@ export function runsCurrent(sessionId: string): Promise<AiRunCurrent> {
     return get<AiRunCurrent>(`/ai/runs/current?sessionId=${encodeURIComponent(sessionId)}`)
 }
 
+/**
+ * GET /api/ai/runs/{runId}/ui-snapshot（唯一恢复快照）。
+ *
+ * <p>只返回完整快照；读不出/版本不一致由后端回 503 `AI_SNAPSHOT_UNAVAILABLE`，
+ * 调用方必须保留现场并明确缺口 —— 不得回退到 history 或 0 锚点。
+ */
+export function uiSnapshot(runId: string): Promise<UiSnapshotView> {
+    return get<UiSnapshotView>(`/ai/runs/${encodeURIComponent(runId)}/ui-snapshot`)
+}
+
+/**
+ * POST /api/ai/runs/{runId}/frontend-tool-requests/reissue（自动前端工具请求重发）。
+ *
+ * <p>只对“快照之后仍需执行”的自动工具归档新的 `frontend_tool_request`；
+ * `runEpoch`/`snapshotVersion` 是代次事实，服务端据此拒绝过期快照。
+ */
+export function reissueFrontendToolRequests(
+    runId: string,
+    request: FrontendToolReissueRequest
+): Promise<FrontendToolReissueAck> {
+    return post<FrontendToolReissueAck>(
+        `/ai/runs/${encodeURIComponent(runId)}/frontend-tool-requests/reissue`,
+        request
+    )
+}
+
+/**
+ * POST /api/ai/frontend-tool-claim（自动前端工具认领）。
+ *
+ * <p>只有 `WON` 允许执行；`LOST`/`STALE`/`CANCELLED` 一律不执行。
+ */
+export function frontendToolClaim(request: FrontendToolClaimRequest): Promise<FrontendToolClaimAck> {
+    return post<FrontendToolClaimAck>('/ai/frontend-tool-claim', request)
+}
+
 export function resumeRun(runId: string): Promise<{
     resumed: boolean
     historyComplete?: boolean
@@ -265,6 +305,9 @@ export const aiApi = {
     deleteHistory,
     health,
     runsCurrent,
+    uiSnapshot,
+    reissueFrontendToolRequests,
+    frontendToolClaim,
     resumeRun,
     feedbackSubmit,
     sessionStatus

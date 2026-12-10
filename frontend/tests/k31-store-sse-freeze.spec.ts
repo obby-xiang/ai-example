@@ -10,6 +10,9 @@ import { FakeBroadcastChannel, FakeLockManager } from './tab-ownership-fixtures'
 const api = vi.hoisted(() => ({
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
+  frontendToolClaim: vi.fn(),
+  reissueFrontendToolRequests: vi.fn(),
   frontendToolResult: vi.fn(),
   reattachRun: vi.fn(),
   createSession: vi.fn(),
@@ -42,7 +45,7 @@ function current(entries: AiRunCurrentEntry[], overrides: Partial<AiRunCurrent> 
     pendingEntries: entries,
     unresolvedExternal: entries.filter((entry) => entry.entryStatus === 'PENDING').map((entry) => entry.toolCallId),
     awaitingExternal: entries.some((entry) => entry.entryStatus === 'PENDING'),
-    archiveMaxSeq: '4',
+    coveredSeq: '4',
     ...overrides
   }
 }
@@ -126,6 +129,9 @@ beforeEach(() => {
   api.createSession.mockResolvedValue('session-new')
   api.cancel.mockResolvedValue({})
   api.deleteHistory.mockResolvedValue({})
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
+  api.frontendToolClaim.mockResolvedValue({result: 'WON'})
+  api.reissueFrontendToolRequests.mockResolvedValue({reissued: 1})
   installIdentityFixture()
 })
 
@@ -137,19 +143,72 @@ afterEach(() => {
 })
 
 describe('K3.1 store/SSE 冻结回归', () => {
-  it('自动工具-only 快照回灌后，即使 suspended=false 也另起续收连接', async () => {
+  it('自动工具-only 快照恢复：零执行建连；快照后新请求由 claim 胜者执行并续收', async () => {
     const store = useAiStore()
     store.sessionId = 'session-auto-only'
-    api.runsCurrent.mockResolvedValue(current([automaticEntry()]))
+    const entry = automaticEntry()
+    api.runsCurrent.mockResolvedValue(current([entry]))
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-freeze',
+      sessionId: 'session-auto-only',
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '8',
+      status: 'SUSPENDED',
+      parts: [{
+        kind: 'tool',
+        toolCallId: entry.toolCallId,
+        seq: '8',
+        tool: {
+          name: entry.name,
+          kind: 'FRONTEND',
+          args: entry.arguments ?? '{}',
+          status: 'PENDING',
+          executed: false,
+          result: null
+        }
+      }],
+      pending: [{
+        batchIndex: 0,
+        toolCallId: entry.toolCallId,
+        name: entry.name,
+        kind: 'FRONTEND',
+        args: entry.arguments ?? '{}',
+        status: 'PENDING',
+        req: true,
+        executed: false,
+        claimedAtMs: '0',
+        claimedEpoch: '0'
+      }],
+      terminal: null
+    })
     const reconnect = vi.spyOn(store, 'reconnectSuspendedRun')
 
     await store.restoreSuspendedSnapshot(() => true)
-    await vi.waitFor(() => expect(api.frontendToolResult).toHaveBeenCalledTimes(1))
 
+    // 恢复零副作用：不执行、不回灌；自动工具-only 仍建立续收连接。
+    expect(api.frontendToolResult).not.toHaveBeenCalled()
+    expect(frontendTools.executeFrontendTool).not.toHaveBeenCalled()
     expect(store.suspended).toBe(false)
-    expect(reconnect).toHaveBeenCalledWith('run-freeze', 'tool-auto', true, expect.any(Number))
-    await vi.waitFor(() => expect(api.reattachRun).toHaveBeenCalledTimes(2))
-    expect(api.reattachRun.mock.calls[1]?.[2]).toMatchObject({ awaitingInput: false })
+    await vi.waitFor(() => expect(api.reattachRun).toHaveBeenCalledTimes(1))
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({awaitingInput: false})
+
+    // 快照之后的新请求（seq > coveredSeq）只有 claim 胜者执行并回灌。
+    store.handleFrame({
+      type: 'frontend_tool_request',
+      runId: 'run-freeze',
+      toolCallId: entry.toolCallId,
+      name: entry.name,
+      args: entry.arguments ?? '{}',
+      timeoutSeconds: 120,
+      seq: '9'
+    } as never)
+    await vi.waitFor(() => expect(api.frontendToolResult).toHaveBeenCalledTimes(1))
+    expect(frontendTools.executeFrontendTool).toHaveBeenCalledTimes(1)
+    expect(reconnect).toHaveBeenCalledWith('run-freeze', entry.toolCallId, expect.any(Boolean), expect.any(Number))
+    // 单飞：已有活连接时续收并入它，不重复建连；仍在跑的连接保持 awaitingInput=false。
+    expect(api.reattachRun.mock.calls.length).toBeGreaterThanOrEqual(1)
+    expect(api.reattachRun.mock.calls.at(-1)?.[2]).toMatchObject({awaitingInput: false})
   })
 
   it('无 Web Locks 时不自动执行，回灌 unknown 并收口卡片', async () => {

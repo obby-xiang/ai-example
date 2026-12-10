@@ -19,7 +19,7 @@ import { useAiStore } from '@/stores/ai'
 import { exportFilterPendingOf } from '@/utils/blocks'
 import { reasoningElapsedMs } from '@/utils/parts'
 import { installIdentityFixture } from './ai-identity-fixture'
-import type { AiHealth, AiRunCurrentEntry, ReasoningPart, ToolPart } from '@/types/ai'
+import type { AiHealth, ReasoningPart, ToolPart } from '@/types/ai'
 import type { SseFrame } from '@/types/sse'
 import type { ConfigDataRow, ConfigStagingRow } from '@/types/data'
 import type { Task, TaskFile } from '@/types/task'
@@ -122,27 +122,6 @@ describe('前端 Long 数值契约', () => {
       (candidate): candidate is ToolPart => candidate.kind === 'tool' && candidate.toolCallId === 'tc-decided'
     )
     expect(part?.decidedAt).toBe(1_791_234_567_890)
-  })
-
-  it('S4b：PENDING 快照的字符串 claimedAtMs 视为已认领，不再重复驱动', async () => {
-    const store = freshStore()
-    store.sessionId = 'sess-claimed'
-    const entry = {
-      toolCallId: 'tc-claimed',
-      entryStatus: 'PENDING',
-      kind: 'FRONTEND',
-      name: 'navigate_to',
-      arguments: '{"path":"/tasks"}',
-      req: true,
-      claimedAtMs: '5'
-    } as unknown as AiRunCurrentEntry
-
-    const driven = store.drivePendingFrontendTools('run-claimed', [entry])
-    // 认领判定已在同步路径完成；作废轮次守卫，避免入队的执行体在用例外继续跑。
-    store.activeRunId = 'run-other'
-    await Promise.resolve()
-
-    expect(driven).toBe(0)
   })
 
   it('S4c：非流式思考段按已确认 lastFrameAt 报时长', () => {

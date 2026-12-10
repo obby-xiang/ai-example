@@ -159,7 +159,7 @@ describe('S6 批2 · tool_result.resultView 落段', () => {
     api.history.mockResolvedValue({ sessionId: sid, count: 0, messages: [] })
     api.runsCurrent.mockResolvedValue({
       found: false, runId: null, snapshotStatus: null, pendingEntries: [],
-      unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '0'
+      unresolvedExternal: [], awaitingExternal: false
     })
 
     await store.loadHistory()

@@ -119,7 +119,7 @@ beforeEach(() => {
   api.history.mockResolvedValue({ sessionId: 'x', count: 0, messages: [] })
   api.runsCurrent.mockResolvedValue({
     found: false, runId: null, snapshotStatus: null, pendingEntries: [],
-    unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '0'
+    unresolvedExternal: [], awaitingExternal: false
   })
   api.frontendToolResult.mockResolvedValue({})
   api.cancel.mockResolvedValue({})

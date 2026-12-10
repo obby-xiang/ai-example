@@ -22,6 +22,7 @@ const api = vi.hoisted(() => ({
   health: vi.fn(),
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
   getContext: vi.fn(),
   reattachRun: vi.fn(),
   frontendToolResult: vi.fn(),
@@ -229,7 +230,7 @@ function suspendedGenerativeSnapshot(entries: AiRunCurrentEntry[]): AiRunCurrent
     pendingEntries: entries,
     unresolvedExternal: [],
     awaitingExternal: true,
-    archiveMaxSeq: '3'
+    coveredSeq: '3'
   } as AiRunCurrent
 }
 
@@ -272,7 +273,7 @@ beforeEach(() => {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: '0'
+    coveredSeq: null
   } as AiRunCurrent)
   api.getContext.mockResolvedValue({
     sessionId: SESSION,
@@ -291,6 +292,7 @@ beforeEach(() => {
   api.frontendToolResult.mockResolvedValue({accepted: true})
   tasksApiMock.getTask.mockReset()
   tasksApiMock.selectDefs.mockReset()
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   installIdentityFixture()
 })
 
@@ -346,7 +348,7 @@ describe('确认 POST 回包丢失', () => {
         }],
         unresolvedExternal: [],
         awaitingExternal: true,
-        archiveMaxSeq: '2'
+        coveredSeq: '2'
       } as AiRunCurrent)
 
       await store.confirm(true, undefined, 'filter-1', {
@@ -482,8 +484,74 @@ describe('刷新恢复已决确认卡', () => {
       ],
       unresolvedExternal: [],
       awaitingExternal: true,
-      archiveMaxSeq: '3'
+      coveredSeq: '3'
     } as AiRunCurrent)
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-1',
+      sessionId: SESSION,
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '3',
+      status: 'SUSPENDED',
+      parts: [
+        {kind: 'text', text: '请确认筛选条件。', seq: '1'},
+        {
+          kind: 'tool',
+          toolCallId: 'c1',
+          seq: '2',
+          tool: {
+            name: 'start_export',
+            kind: 'CONFIRM',
+            args: filterArgs(FINAL),
+            status: 'APPROVED',
+            executed: false,
+            result: ''
+          }
+        },
+        {
+          kind: 'tool',
+          toolCallId: 'c2',
+          seq: '3',
+          tool: {
+            name: 'start_export',
+            kind: 'CONFIRM',
+            args: filterArgs(),
+            status: 'PENDING',
+            executed: false,
+            result: ''
+          }
+        }
+      ],
+      pending: [
+        {
+          batchIndex: 0,
+          toolCallId: 'c1',
+          name: 'start_export',
+          kind: 'CONFIRM',
+          args: filterArgs(FINAL),
+          status: 'APPROVED',
+          decision: 'approved',
+          decidedAt: '1700000000000',
+          req: true,
+          executed: false,
+          claimedAtMs: '0',
+          claimedEpoch: '0'
+        },
+        {
+          batchIndex: 1,
+          toolCallId: 'c2',
+          name: 'start_export',
+          kind: 'CONFIRM',
+          args: filterArgs(),
+          status: 'PENDING',
+          req: true,
+          executed: false,
+          claimedAtMs: '0',
+          claimedEpoch: '0'
+        }
+      ],
+      terminal: null
+    })
 
     await store.loadHistory()
 
@@ -796,7 +864,7 @@ describe('刷新收敛未受理的本地尝试', () => {
       }],
       unresolvedExternal: [],
       awaitingExternal: true,
-      archiveMaxSeq: '2'
+      coveredSeq: '2'
     } as AiRunCurrent)
 
     await store.loadHistory()
@@ -909,7 +977,7 @@ describe('刷新收敛未受理的本地尝试', () => {
       }],
       unresolvedExternal: [],
       awaitingExternal: true,
-      archiveMaxSeq: '2'
+      coveredSeq: '2'
     } as AiRunCurrent)
 
     await store.loadHistory()
@@ -957,7 +1025,7 @@ describe('确认 409 / 确定失效的权威校正', () => {
         }],
         unresolvedExternal: [],
         awaitingExternal: true,
-        archiveMaxSeq: '2'
+        coveredSeq: '2'
       } as AiRunCurrent)
 
       await store.confirm(true, undefined, 'filter-1', {
@@ -1013,7 +1081,7 @@ describe('确认 409 / 确定失效的权威校正', () => {
         }],
         unresolvedExternal: [],
         awaitingExternal: true,
-        archiveMaxSeq: '2'
+        coveredSeq: '2'
       } as AiRunCurrent)
 
       await store.confirm(true, undefined, 'filter-1', {

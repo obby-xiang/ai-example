@@ -23,6 +23,7 @@ const api = vi.hoisted(() => ({
   health: vi.fn(),
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
   frontendToolResult: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
@@ -87,6 +88,7 @@ beforeEach(() => {
   api.confirm.mockResolvedValue(undefined)
   api.feedbackSubmit.mockResolvedValue({ saved: true, cancelled: false })
   api.health.mockResolvedValue({ available: true, code: 'OK', model: 'm', baseUrl: 'b', memoryBackend: 'redis', sessionTtl: '1h', frontendToolTimeoutSeconds: 120, suspendPoolSize: 4, activeSuspendGates: 0, heldSessions: 0, sessionLockRenewals: 0, resumeOnStartup: false, instanceId: 'i', checkedAt: '2026-01-01T00:00:00Z' })
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   installIdentityFixture()
 })
 
@@ -410,7 +412,43 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
       ],
       unresolvedExternal: ['rpf1'],
       awaitingExternal: true,
-      archiveMaxSeq: '3'
+      coveredSeq: '3'
+    })
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-pf',
+      sessionId: 'sess-pf',
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '3',
+      status: 'SUSPENDED',
+      parts: [{
+        kind: 'tool',
+        toolCallId: 'rpf1',
+        seq: '3',
+        tool: {
+          name: 'start_publish',
+          kind: 'CONFIRM',
+          args: '{"taskId":5}',
+          status: 'PENDING',
+          executed: false,
+          result: null,
+          preflight: PREFLIGHT
+        }
+      }],
+      pending: [{
+        batchIndex: 0,
+        toolCallId: 'rpf1',
+        name: 'start_publish',
+        kind: 'CONFIRM',
+        args: '{"taskId":5}',
+        status: 'PENDING',
+        req: true,
+        executed: false,
+        claimedAtMs: '0',
+        claimedEpoch: '0',
+        preflight: PREFLIGHT
+      }],
+      terminal: null
     })
     const store = useAiStore()
     store.sessionId = 'sess-pf'
@@ -420,6 +458,9 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
 
     expect(wrapper.find('[data-testid="preflight-summary"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('预检摘要')
+    // 恢复出的宿主应只含权威工具的段（诊断 kinds 与字段）
+    expect(store.messages.map((m) => m.role)).toEqual(['assistant'])
+    expect(store.messages[0]?.parts.map((p) => p.kind)).toEqual(['tool'])
     const part = store.messages[0]?.parts.find((item) => item.kind === 'tool')
     expect(part).toMatchObject({ toolCallId: 'rpf1', preflight: PREFLIGHT })
     // 恢复出来的挂起卡仍走业务化标题（preflight.target 驱动），payload 本身不展示
@@ -967,7 +1008,7 @@ describe('批3③b：一卡全生命周期 —— 重投 / 新宿主 / 历史整
         }
       ]
     })
-    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], archiveMaxSeq: '0' })
+    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [] })
 
     await store.loadHistory()
     const wrapper = await mountPanel(store.messages)
@@ -1279,7 +1320,7 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
     // 空态挂载会触发 onMounted 的 loadHistory（messages 为空）：桩掉后端历史，避免未处理拒绝
     const store = useAiStore()
     api.history.mockResolvedValue({ sessionId: store.sessionId, count: 0, messages: [] })
-    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], archiveMaxSeq: '0' })
+    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [] })
     const wrapper = await mountPanelWith([])
     const chips = wrapper.findAll('[data-testid="suggestion-chip"]')
     expect(chips.length).toBeGreaterThanOrEqual(4)
@@ -1355,7 +1396,7 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
         { type: 'ASSISTANT', text: '历史回答', timestamp: '2026-01-01T00:00:00Z' }
       ]
     })
-    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], archiveMaxSeq: '0' })
+    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [] })
 
     await store.loadHistory()
     expect(store.messages[0].timestamp).toBe(1_700_000_000_000)
@@ -1399,7 +1440,7 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
         }
       ]
     })
-    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], archiveMaxSeq: '0' })
+    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [] })
 
     await store.loadHistory()
     const text = store.messages[0]!.parts.find((part) => part.kind === 'text')
@@ -1458,7 +1499,7 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
         }
       ]
     })
-    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], archiveMaxSeq: '0' })
+    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [] })
 
     await store.loadHistory()
     const text = store.messages[0]!.parts.find((part) => part.kind === 'text')
@@ -2932,7 +2973,7 @@ describe('R-160：HITL 三缺陷（回读恢复 / 回执独立块 / 倒计时续
         }
       ]
     })
-    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], archiveMaxSeq: '0' })
+    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [] })
     return store
   }
 
@@ -3028,7 +3069,7 @@ describe('R-160：HITL 三缺陷（回读恢复 / 回执独立块 / 倒计时续
     api.runsCurrent.mockResolvedValue({
       found: true, runId: 'run-1', snapshotStatus: 'SUSPENDED',
       pendingEntries: [{ toolCallId: 'c1', entryStatus: 'PENDING', kind: 'CONFIRM', name: 'start_export', arguments: '{"taskId":1}', req: true, expiresAt, atMs }],
-      unresolvedExternal: ['c1'], awaitingExternal: true, archiveMaxSeq: '0'
+      unresolvedExternal: ['c1'], awaitingExternal: true
     })
     api.reattachRun.mockImplementation(() => new Promise(() => {}))
     await store.restoreSuspendedSnapshot(() => true)
@@ -3051,7 +3092,7 @@ describe('R-160：HITL 三缺陷（回读恢复 / 回执独立块 / 倒计时续
     api.runsCurrent.mockResolvedValue({
       found: true, runId: 'run-1', snapshotStatus: 'SUSPENDED',
       pendingEntries: [{ toolCallId: 'c1', entryStatus: 'PENDING', kind: 'CONFIRM', name: 'start_export', arguments: '{"taskId":1}', req: true, expiresAt: 1_700_000_240_000, atMs: 1_700_000_000_000 }],
-      unresolvedExternal: ['c1'], awaitingExternal: true, archiveMaxSeq: '0'
+      unresolvedExternal: ['c1'], awaitingExternal: true
     })
     api.reattachRun.mockImplementation(() => new Promise(() => {}))
     await store.restoreSuspendedSnapshot(() => true)
@@ -3071,7 +3112,7 @@ describe('R-160：HITL 三缺陷（回读恢复 / 回执独立块 / 倒计时续
     api.runsCurrent.mockResolvedValue({
       found: true, runId: 'run-1', snapshotStatus: 'SUSPENDED',
       pendingEntries: [{ toolCallId: 'c1', entryStatus: 'PENDING', kind: 'CONFIRM', name: 'start_export', arguments: '{"taskId":1}', req: true }],
-      unresolvedExternal: ['c1'], awaitingExternal: true, archiveMaxSeq: '0'
+      unresolvedExternal: ['c1'], awaitingExternal: true
     })
     api.reattachRun.mockImplementation(() => new Promise(() => {}))
     await store.restoreSuspendedSnapshot(() => true)
@@ -4098,7 +4139,7 @@ describe('R-165 S3a：输入区 v7 结构 + GF 表单卡 v7 结构 + R6/R7/R11 �
     api.chat.mockReset()
     api.chat.mockResolvedValue(undefined)
     api.history.mockResolvedValue({ sessionId: store.sessionId, count: 0, messages: [] })
-    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], archiveMaxSeq: '0' })
+    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [] })
     const { default: AiPanel } = await import('@/components/AiPanel/AiPanel.vue')
     const wrapper = mount(AiPanel, { global: { stubs } })
     await wrapper.vm.$nextTick()
@@ -6477,7 +6518,7 @@ describe('批4-D：不可撤销确认卡的复选框（可逆卡一字不动）'
       ],
       unresolvedExternal: ['rpub1'],
       awaitingExternal: true,
-      archiveMaxSeq: '2'
+      coveredSeq: '2'
     })
     const store = useAiStore()
     store.sessionId = 'sess-pub'
@@ -6656,7 +6697,7 @@ describe('批次6A：诊断分层、空态口径与无障碍（只写不跑，�
     const store = useAiStore()
     const noSuspension = {
       found: false, runId: null, snapshotStatus: null, pendingEntries: [],
-      unresolvedExternal: [], archiveMaxSeq: '0'
+      unresolvedExternal: []
     }
     api.runsCurrent.mockResolvedValue(noSuspension)
     api.history.mockResolvedValue({

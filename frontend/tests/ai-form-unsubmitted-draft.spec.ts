@@ -245,7 +245,7 @@ describe('2026-12-09 · 取消与只读草稿生命周期', () => {
     ;(aiApi.history as unknown as { mockResolvedValue: (v: unknown) => void }).mockResolvedValue(history)
     ;(aiApi.runsCurrent as unknown as { mockResolvedValue: (v: unknown) => void }).mockResolvedValue({
       found: false, runId: null, snapshotStatus: null, pendingEntries: [],
-      unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '0'
+      unresolvedExternal: [], awaitingExternal: false
     })
 
     sessionStorage.removeItem(mirrorStorageKey('sess-cancel'))

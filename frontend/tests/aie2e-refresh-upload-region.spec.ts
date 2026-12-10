@@ -24,6 +24,7 @@ const api = vi.hoisted(() => ({
   health: vi.fn(),
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
   frontendToolResult: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
@@ -54,7 +55,7 @@ function snapshot(overrides: Record<string, unknown> = {}) {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: true,
-    archiveMaxSeq: '8',
+    coveredSeq: '8',
     ...overrides
   }
 }
@@ -141,6 +142,7 @@ beforeEach(() => {
   for (const fn of Object.values(api)) {
     fn.mockReset()
   }
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   SESSION = `s-up-${Math.random().toString(36).slice(2, 10)}`
   api.health.mockResolvedValue({ available: true, code: 'OK', model: 'm', baseUrl: 'b' })
   api.history.mockResolvedValue({ sessionId: SESSION, count: 2, messages: uploadHistory() })
@@ -153,6 +155,40 @@ beforeEach(() => {
   api.runsCurrent.mockResolvedValue(snapshot({
     runId: 'run-up', awaitingExternal: true, pendingEntries: [uploadEntry()]
   }))
+  api.uiSnapshot.mockResolvedValue({
+    runId: 'run-up',
+    sessionId: SESSION,
+    runEpoch: '1',
+    snapshotVersion: '1',
+    coveredSeq: '12',
+    status: 'SUSPENDED',
+    parts: [{
+      kind: 'tool',
+      toolCallId: 'u1',
+      seq: '12',
+      tool: {
+        name: 'ui_request_upload',
+        kind: 'FRONTEND',
+        args: UPLOAD_ARGS,
+        status: 'PENDING',
+        executed: false,
+        result: null
+      }
+    }],
+    pending: [{
+      batchIndex: 0,
+      toolCallId: 'u1',
+      name: 'ui_request_upload',
+      kind: 'FRONTEND',
+      args: UPLOAD_ARGS,
+      status: 'PENDING',
+      req: true,
+      executed: false,
+      claimedAtMs: '0',
+      claimedEpoch: '0'
+    }],
+    terminal: null
+  })
   api.getContext.mockResolvedValue({
     sessionId: SESSION, model: 'm', turnNo: 1, measuredAtMs: null, limitTokens: 128000,
     usedTokens: 0, percent: null, source: 'none', estimated: false, breakdown: [],

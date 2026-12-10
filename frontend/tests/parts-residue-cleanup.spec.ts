@@ -26,6 +26,7 @@ import { FakeLockManager } from './tab-ownership-fixtures'
 const api = vi.hoisted(() => ({
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
   frontendToolResult: vi.fn(),
   confirm: vi.fn(),
   // B1（2026-10-20）：回灌成功后带 lastSeq 重连收流会调 reattachRun —— 桩件保持"在跑"
@@ -43,6 +44,7 @@ beforeEach(() => {
   api.frontendToolResult.mockReset()
   api.confirm.mockReset()
   api.frontendToolResult.mockResolvedValue({})
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   installIdentityFixture()
 })
 
@@ -116,7 +118,7 @@ function noSuspension(): AiRunCurrent {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: '0'
+    coveredSeq: null
   }
 }
 
@@ -232,7 +234,7 @@ describe('施工项1：requiresAction 六残留点写段收口', () => {
       api.runsCurrent.mockResolvedValue({
         found: true, runId: 'run-1', snapshotStatus: 'SUSPENDED',
         pendingEntries: [{ toolCallId: 'c1', entryStatus: 'REJECTED', kind: 'CONFIRM', name: 'danger_tool' }],
-        unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '0'
+        unresolvedExternal: [], awaitingExternal: false
       } as AiRunCurrent)
 
       await store.confirm(true)

@@ -63,7 +63,7 @@ beforeEach(() => {
   api.deleteHistory.mockResolvedValue({})
   api.runsCurrent.mockResolvedValue({
     found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [],
-    awaitingExternal: false, archiveMaxSeq: '0'
+    awaitingExternal: false
   })
 })
 

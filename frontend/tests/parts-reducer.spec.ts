@@ -1013,7 +1013,7 @@ describe('2A 挂账修复：①超时口径（decision/status 优先 + first-win
       pendingEntries: [],
       unresolvedExternal: [],
       awaitingExternal: false,
-      archiveMaxSeq: '0'
+      coveredSeq: null
     })
 
     await store.loadHistory()

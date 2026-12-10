@@ -18,6 +18,9 @@ const api = vi.hoisted(() => ({
   history: vi.fn(),
   runsCurrent: vi.fn(),
   frontendToolResult: vi.fn(),
+  uiSnapshot: vi.fn(),
+  reissueFrontendToolRequests: vi.fn(),
+  frontendToolClaim: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
   feedbackSubmit: vi.fn(),
@@ -80,7 +83,7 @@ function snapshotOf(overrides: Record<string, unknown> = {}) {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: '12',
+    coveredSeq: '12',
     ...overrides
   }
 }
@@ -128,8 +131,9 @@ beforeEach(() => {
   api.deleteHistory.mockResolvedValue({})
   api.runsCurrent.mockResolvedValue({
     found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [],
-    awaitingExternal: false, archiveMaxSeq: '0'
+    awaitingExternal: false
   })
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   installIdentityFixture()
 })
 
@@ -139,7 +143,7 @@ afterEach(() => {
 })
 
 describe('批G · G2：在途轮刷新 ⇒ 静默全量重放续收', () => {
-  it('RUNNING 快照 + 镜像在途：复用宿主消息、清空其段、appliedSeq=0 ⇒ archiveMaxSeq 重放，全程无提示', async () => {
+  it('RUNNING 快照 + 镜像在途：复用宿主消息、清空其段、按快照 coveredSeq 续收，全程无提示', async () => {
     const store = await freshStore()
     store.sessionId = 's-g2'
     sessionStorage.setItem(mirrorStorageKey('s-g2'), JSON.stringify({
@@ -159,11 +163,18 @@ describe('批G · G2：在途轮刷新 ⇒ 静默全量重放续收', () => {
       messages: [{ type: 'USER', text: '这个任务怎么导出' }]
     })
     api.runsCurrent.mockResolvedValue(snapshotOf())
-    api.reattachRun.mockImplementation((runId: string, handlers: { onFrame: (frame: unknown) => void }) => {
-      handlers.onFrame({ type: 'start', runId, sessionId: 's-g2', seq: '1' })
-      handlers.onFrame({ type: 'delta', runId, text: '重放正文', seq: '2' })
-      return new Promise(() => {})
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-g2',
+      sessionId: 's-g2',
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '12',
+      status: 'RUNNING',
+      parts: [{kind: 'text', text: '重放正文', seq: '12'}],
+      pending: [],
+      terminal: null
     })
+    api.reattachRun.mockImplementation(() => new Promise(() => {}))
 
     await store.loadHistory()
 
@@ -173,9 +184,10 @@ describe('批G · G2：在途轮刷新 ⇒ 静默全量重放续收', () => {
     expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '12' })
 
     const assistants = store.messages.filter((message) => message.role === 'assistant')
-    expect(assistants).toHaveLength(1) // 不新起气泡
-    expect(assistants[0]?.id).toBe('a-1') // 续写镜像里那条宿主
-    expect(assistants[0]?.content).toBe('重放正文') // 清空后重放，不双拼
+    expect(assistants).toHaveLength(1) // 不新起气泡（镜像在途宿主被复用）
+    // 镜像 hydrate 会重建消息 id；产品判据是“复用同一条宿主”，由长度 1 + 正文整体替换证明。
+    expect(assistants[0]?.runId).toBe('run-g2')
+    expect(assistants[0]?.content).toBe('重放正文') // 快照整体替换，不与镜像拼接
 
     // 内部 runId 留在宿主上是**有意合法**的（续跑/重挂归属只认 message.runId），
     // 断言它存在，防止后人把"静默"误读成"连内部字段都不许有"。
@@ -202,15 +214,21 @@ describe('批G · G2：在途轮刷新 ⇒ 静默全量重放续收', () => {
     store.sessionId = 's-g2b'
     store.historyLoaded = true
     api.runsCurrent.mockResolvedValue(snapshotOf({ runId: 'run-g2b' }))
-    api.reattachRun.mockImplementation((runId: string, handlers: { onFrame: (frame: unknown) => void }) => {
-      handlers.onFrame({ type: 'delta', runId, text: '第一段', seq: '2' })
-      return new Promise(() => {})
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-g2b',
+      sessionId: 's-g2b',
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '12',
+      status: 'RUNNING',
+      parts: [{kind: 'text', text: '第一段', seq: '12'}],
+      pending: [],
+      terminal: null
     })
+    api.reattachRun.mockImplementation(() => new Promise(() => {}))
 
     void store.restoreSuspendedSnapshot(() => true)
-    await Promise.resolve()
-    await Promise.resolve()
-    await Promise.resolve()
+    await vi.waitFor(() => expect(store.messages).toHaveLength(1))
 
     expect(store.messages).toHaveLength(1)
     expect(store.messages[0]?.role).toBe('assistant')
@@ -251,7 +269,7 @@ describe('批G · G3：历史 + 未被历史覆盖的镜像在途轮合并', () 
       messages: [{ type: 'USER', text: '统计行数' }]
     })
     // 后端已无在途轮（例如轮次刚被后端收尾）：合并结果仍要保住镜像那一轮，随后封口
-    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '0' })
+    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], awaitingExternal: false })
 
     await store.loadHistory()
 

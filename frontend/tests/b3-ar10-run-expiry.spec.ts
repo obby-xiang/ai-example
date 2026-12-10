@@ -20,6 +20,7 @@ const api = vi.hoisted(() => ({
   health: vi.fn(),
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
   cancel: vi.fn(),
@@ -30,6 +31,12 @@ const api = vi.hoisted(() => ({
 }))
 
 vi.mock('@/api/ai', () => ({ aiApi: api }))
+
+const probe = vi.hoisted(() => ({probeReattach: vi.fn()}))
+vi.mock('@/api/sse', async (importOriginal) => ({
+  ...(await importOriginal<object>()) as object,
+  probeReattach: probe.probeReattach
+}))
 
 const stubs = {
   'el-alert': true,
@@ -55,6 +62,8 @@ beforeEach(() => {
   for (const fn of Object.values(api)) {
     fn.mockReset()
   }
+  probe.probeReattach.mockReset()
+  probe.probeReattach.mockResolvedValue({status: 404})
   api.health.mockResolvedValue({
     available: true,
     code: 'OK',
@@ -76,6 +85,7 @@ beforeEach(() => {
   api.chat.mockImplementation(() => new Promise(() => {}))
   api.reattachRun.mockImplementation(() => new Promise(() => {}))
   applyLocale('zh-CN')
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   installIdentityFixture()
 })
 
@@ -104,9 +114,43 @@ describe('AR-10 · 运行态保留期（界面倒计时已退役，只留 store 
         ],
         unresolvedExternal: ['c1'],
         awaitingExternal: true,
-        archiveMaxSeq: '3',
+        coveredSeq: '3',
         snapshotRemainingMs: 120_000,
         snapshotExpiresAt: Date.now() + 120_000
+      })
+      api.uiSnapshot.mockResolvedValue({
+        runId: 'run-ar10',
+        sessionId: 'sess-ar10',
+        runEpoch: '1',
+        snapshotVersion: '1',
+        coveredSeq: '3',
+        status: 'SUSPENDED',
+        parts: [{
+          kind: 'tool',
+          toolCallId: 'c1',
+          seq: '3',
+          tool: {
+            name: 'start_export',
+            kind: 'CONFIRM',
+            args: '{"taskId":1}',
+            status: 'PENDING',
+            executed: false,
+            result: null
+          }
+        }],
+        pending: [{
+          batchIndex: 0,
+          toolCallId: 'c1',
+          name: 'start_export',
+          kind: 'CONFIRM',
+          args: '{"taskId":1}',
+          status: 'PENDING',
+          req: true,
+          executed: false,
+          claimedAtMs: '0',
+          claimedEpoch: '0'
+        }],
+        terminal: null
       })
       await ai.restoreSuspendedSnapshot(() => true)
 

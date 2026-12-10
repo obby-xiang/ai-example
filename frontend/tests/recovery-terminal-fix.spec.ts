@@ -13,6 +13,7 @@ import { installIdentityFixture } from './ai-identity-fixture'
 const api = vi.hoisted(() => ({
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
   cancel: vi.fn(),
@@ -53,7 +54,7 @@ function snapshot(
     pendingEntries: [entry(status)],
     unresolvedExternal: [],
     awaitingExternal: snapshotStatus === 'SUSPENDED',
-    archiveMaxSeq: '4'
+    coveredSeq: '4'
   }
 }
 
@@ -114,12 +115,13 @@ beforeEach(() => {
   sse.probeReattach.mockReset()
   sse.probeReattach.mockResolvedValue({ status: 404, preparing: null })
   api.history.mockResolvedValue({ sessionId: 'sess-recovery-terminal', count: 0, messages: [] })
-  api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], awaitingExternal: false, archiveMaxSeq: '0' })
+  api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], awaitingExternal: false })
   api.reattachRun.mockImplementation(() => new Promise(() => {}))
   api.chat.mockImplementation(() => new Promise(() => {}))
   api.cancel.mockResolvedValue({})
   api.deleteHistory.mockResolvedValue({})
   api.getContext.mockRejectedValue(new ApiError('no context', 404, 'NOT_FOUND', null))
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   installIdentityFixture()
 })
 
@@ -170,6 +172,43 @@ describe('恢复读取失败不伪造业务终态', () => {
     expect(mirror().inFlight).toBe(true)
 
     api.runsCurrent.mockResolvedValue(snapshot('PENDING', 'RUNNING'))
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-1',
+      sessionId: 'sess-recovery-terminal',
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '2',
+      status: 'RUNNING',
+      parts: [
+        {kind: 'text', text: '已收到的部分正文', seq: '1'},
+        {
+          kind: 'tool',
+          toolCallId: 'confirm-1',
+          seq: '2',
+          tool: {
+            name: 'start_export',
+            kind: 'CONFIRM',
+            args: '{}',
+            status: 'PENDING',
+            executed: false,
+            result: null
+          }
+        }
+      ],
+      pending: [{
+        batchIndex: 0,
+        toolCallId: 'confirm-1',
+        name: 'start_export',
+        kind: 'CONFIRM',
+        args: '{}',
+        status: 'PENDING',
+        req: true,
+        executed: false,
+        claimedAtMs: '0',
+        claimedEpoch: '0'
+      }],
+      terminal: null
+    })
     await store.retryRestoreSnapshot()
 
     expect(store.currentError).toBeNull()
@@ -465,7 +504,7 @@ describe('最终复核：未知读取、终态重读与缺口来源', () => {
     const { store } = refreshedSeed('SUSPENDED')
     vi.spyOn(store, 'reattachActive').mockResolvedValue(undefined)
     api.history.mockRejectedValueOnce(unavailable())
-    api.runsCurrent.mockResolvedValue({ ...snapshot('PENDING', 'RUNNING'), archiveMaxSeq: '0' })
+    api.runsCurrent.mockResolvedValue({ ...snapshot('PENDING', 'RUNNING'), coveredSeq: null })
     await store.loadHistory()
     let host = store.messages.find((message) => message.runId === 'run-1') as ChatMessage
     expect(store.recoveryGap).toMatchObject({ reason: 'history-unavailable' })
@@ -492,7 +531,7 @@ describe('最终复核：未知读取、终态重读与缺口来源', () => {
     store.markRecoveryGap('archive-window')
     host.recoveryGapReason = 'archive-window'
     store.writeMirrorNow()
-    api.runsCurrent.mockResolvedValue({ ...snapshot('PENDING', 'RUNNING'), archiveMaxSeq: '0' })
+    api.runsCurrent.mockResolvedValue({ ...snapshot('PENDING', 'RUNNING'), coveredSeq: null })
     store.loading = false
     store.suspended = false
     await store.loadHistory()

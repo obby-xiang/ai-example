@@ -23,6 +23,7 @@ import type { AiRunCurrent, AiRunCurrentEntry, ChatMessage } from '@/types/ai'
 const api = vi.hoisted(() => ({
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
   cancel: vi.fn(),
@@ -48,6 +49,7 @@ beforeEach(() => {
   api.confirm.mockResolvedValue({ accepted: true, duplicate: false })
   api.frontendToolResult.mockResolvedValue({ accepted: true, duplicate: false })
   api.runsCurrent.mockResolvedValue(noSuspension())
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   installIdentityFixture()
 })
 
@@ -64,7 +66,7 @@ function noSuspension(): AiRunCurrent {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: '0'
+    coveredSeq: null
   }
 }
 
@@ -100,7 +102,7 @@ function suspendedSnapshot(entries: AiRunCurrentEntry[], runId = 'run-1'): AiRun
     pendingEntries: entries,
     unresolvedExternal: [],
     awaitingExternal: true,
-    archiveMaxSeq: '4'
+    coveredSeq: '4'
   }
 }
 
@@ -120,6 +122,41 @@ describe('混合卡（CONFIRM + FRONTEND）恢复：决掉一张后其余仍可�
     const store = useAiStore()
     store.sessionId = 'sess'
     api.runsCurrent.mockResolvedValue(suspendedSnapshot([confirmEntry('c1'), formEntry('g1')]))
+    const entries = [confirmEntry('c1'), formEntry('g1')]
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-1',
+      sessionId: 'sess',
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '4',
+      status: 'SUSPENDED',
+      parts: entries.map((entry, index) => ({
+        kind: 'tool',
+        toolCallId: entry.toolCallId,
+        seq: String(1 + index),
+        tool: {
+          name: entry.name,
+          kind: entry.kind,
+          args: entry.arguments ?? '{}',
+          status: 'PENDING',
+          executed: false,
+          result: null
+        }
+      })),
+      pending: entries.map((entry, index) => ({
+        batchIndex: index,
+        toolCallId: entry.toolCallId,
+        name: entry.name,
+        kind: entry.kind,
+        args: entry.arguments ?? '{}',
+        status: 'PENDING',
+        req: true,
+        executed: false,
+        claimedAtMs: '0',
+        claimedEpoch: '0'
+      })),
+      terminal: null
+    })
 
     await store.restoreSuspendedSnapshot(() => true)
     expect(store.suspended).toBe(true)
@@ -137,7 +174,7 @@ describe('混合卡（CONFIRM + FRONTEND）恢复：决掉一张后其余仍可�
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
 
     // ④ 非 CONFIRM 卡提交后同样必须续流：否则本轮再无连接，剩余帧与后续卡永远不到
-    await store.submitGenerativeForm({ k: 'v' })
+    await store.submitGenerativeForm({ defCodes: ['A'] })
     expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
     expect(api.reattachRun).toHaveBeenCalledTimes(2)
   })

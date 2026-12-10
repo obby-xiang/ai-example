@@ -38,6 +38,7 @@ const api = vi.hoisted(() => ({
   health: vi.fn(),
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
   frontendToolResult: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
@@ -68,7 +69,7 @@ function emptySnapshot() {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: '0'
+    coveredSeq: null
   }
 }
 
@@ -80,7 +81,7 @@ function snapshot(overrides: Record<string, unknown> = {}) {
     pendingEntries: [],
     unresolvedExternal: [],
     awaitingExternal: false,
-    archiveMaxSeq: '12',
+    coveredSeq: '12',
     ...overrides
   }
 }
@@ -272,6 +273,7 @@ beforeEach(() => {
   api.runsCurrent.mockResolvedValue(emptySnapshot())
   api.getContext.mockResolvedValue(noContext())
   hangReattach()
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   installIdentityFixture()
 })
 
@@ -307,6 +309,58 @@ describe('A2（R-06 · P0）：HITL 挂起中刷新的三部分形态', () => {
       unresolvedExternal: ['c6'],
       pendingEntries: [pendingConfirm('c6', { preflight: { target: '任务 1', impact: '3 项', reportHash: 'h-1' } })]
     }))
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-a2',
+      sessionId: SESSION,
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '12',
+      status: 'SUSPENDED',
+      parts: [
+        {kind: 'text', text: '我先把这几项查完了。', seq: '1'},
+        ...[1, 2, 3, 4, 5].map((index) => ({
+          kind: 'tool',
+          toolCallId: `x${index}`,
+          seq: String(1 + index),
+          tool: {
+            name: 'read_tasks',
+            kind: 'BACKEND',
+            args: '{}',
+            status: 'EXECUTED',
+            executed: true,
+            result: ''
+          }
+        })),
+        {
+          kind: 'tool',
+          toolCallId: 'c6',
+          seq: '7',
+          tool: {
+            name: 'start_export',
+            kind: 'CONFIRM',
+            args: '{}',
+            status: 'PENDING',
+            executed: false,
+            result: null,
+            preflight: {target: '任务 1', impact: '3 项', reportHash: 'h-1'}
+          }
+        }
+      ],
+      pending: [{
+        batchIndex: 0,
+        toolCallId: 'c6',
+        name: 'start_export',
+        kind: 'CONFIRM',
+        args: '{}',
+        status: 'PENDING',
+        req: true,
+        executed: false,
+        claimedAtMs: '0',
+        claimedEpoch: '0',
+        preflight: {target: '任务 1', impact: '3 项', reportHash: 'h-1'}
+      }],
+      terminal: null
+    })
 
     await store.loadHistory()
 
@@ -1025,7 +1079,7 @@ describe('R-01 三件套：镜像滞后的半截 + 快照 RUNNING + 全量重放
         textMessage('a-sp1', 'assistant', '旧半截', { streaming: true, done: false })
       ]
     })
-    api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-sp1', archiveMaxSeq: '3' }))
+    api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-sp1', coveredSeq: '3' }))
     api.reattachRun.mockImplementation((_runId: string, handlers: FrameHandlers) => {
       handlers.onFrame(frame({ type: 'start', runId: 'run-sp1', seq: '1' }))
       handlers.onFrame(frame({ type: 'delta', runId: 'run-sp1', seq: '2', text: '完整正文' }))
@@ -1034,7 +1088,7 @@ describe('R-01 三件套：镜像滞后的半截 + 快照 RUNNING + 全量重放
 
     await store.loadHistory()
 
-    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '3' }) // appliedSeq=0 ⇒ archiveMaxSeq
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({ lastSeq: '3' }) // 锚点 = 快照 coveredSeq
     expect(store.messages).toHaveLength(2)
     expect(store.messages[1]?.id).toBe('a-sp1')
     expect(store.messages[1]?.content).toBe('完整正文') // 不含"旧半截"
@@ -1122,7 +1176,7 @@ describe('R-13 三件套：镜像在途轮 + 快照待决条目 + 续收帧', ()
       runId: 'run-sp3',
       snapshotStatus: 'SUSPENDED',
       awaitingExternal: true,
-      archiveMaxSeq: '12',
+      coveredSeq: '12',
       pendingEntries: [pendingConfirm('c13')]
     }))
     // 捕获句柄放在对象属性上：`let` 变量在闭包里赋值时 TS 会把它窄成 null（句柄用不了）
@@ -1162,7 +1216,7 @@ describe('R-12 三件套：刷新恢复的在途轮 + 停止 + done(cancelled) �
         textMessage('a-sp4', 'assistant', '', { streaming: true, done: false })
       ]
     })
-    api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-sp4', archiveMaxSeq: '4' }))
+    api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-sp4', coveredSeq: '4' }))
     // 捕获句柄放在对象属性上：`let` 变量在闭包里赋值时 TS 会把它窄成 null（句柄用不了）
     const live: { handlers: FrameHandlers | null } = { handlers: null }
     api.reattachRun.mockImplementation((_runId: string, handlers: FrameHandlers) => {
@@ -1204,7 +1258,7 @@ describe('R-18 三件套：镜像在途 + 快照 RUNNING + 续收帧全程无横
         textMessage('a-sp5', 'assistant', '半截', { streaming: true, done: false })
       ]
     })
-    api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-sp5', archiveMaxSeq: '2' }))
+    api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-sp5', coveredSeq: '2' }))
     const notices: Array<string | null> = []
     api.reattachRun.mockImplementation((_runId: string, handlers: FrameHandlers) => {
       for (const payload of [
@@ -1308,7 +1362,7 @@ describe('R-02 三件套：老会话第 2 轮流式中刷新 + 续收帧', () =>
         textMessage('a-2', 'assistant', '', { streaming: true, done: false })
       ]
     })
-    api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-r02', archiveMaxSeq: '6' }))
+    api.runsCurrent.mockResolvedValue(snapshot({ runId: 'run-r02', coveredSeq: '6' }))
     api.reattachRun.mockImplementation((_runId: string, handlers: FrameHandlers) => {
       handlers.onFrame(frame({ type: 'delta', runId: 'run-r02', seq: '7', text: '按区域拆成 3 段。' }))
       return new Promise(() => {})

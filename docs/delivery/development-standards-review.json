@@ -37926,6 +37926,59 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"仅结构化请求字段与既有frontend_tool_request载荷，未改UTF-8、SSE分块或Unicode解析。"},
         "verification-review": {"status":"checked","reason":"同token双claimant、多候选、空数组、取消/版本/F11等单方法和最终838源test-compile有日志，K3批准；E2E/全量/真实启动NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:c4b234a93bcad7be57b8c8476f677b6a34a1e210fa95447598f5a9c52297d2f4",
+      "status": "reviewed",
+      "reason": "Task 5前端切换为权威快照整体替换+coveredSeq续传，删除旧恢复模式、archiveMaxSeq和0锚点，恢复回执/草稿/多卡并以executionToken+claimantId实施被动工具认领。独立DeepSeek复审PASS，K3 B1/B2返修后复终审APPROVED；24个恢复spec代表it、同版本保活、跨await代次守卫等单it与最终npm build通过。75个夹具未整spec运行、真实E2E/服务NOT_RUN；BASE同名标题红单独复现并defer。",
+      "reviewedAt": "2026-12-10T17:19:53+08:00",
+      "reviewer": "DeepSeek施工agent-1661；独立DeepSeek agent-1665复审PASS；K3.1 Pro agent-1650终审、agent-1648复终审APPROVED",
+      "specChanges": [
+        {"change":"刷新/接管恢复统一为ui-snapshot整体替换parts后从coveredSeq续传。","reason":"服务端快照是唯一事实，禁止history/mirror/appliedSeq拼接。","impact":"同键活连接幂等保留，新版本才失效旧连接；缺段/非法只保留现场和恢复缺口，不回退history或0。"},
+        {"change":"删除RecoveryReplayMode、await-history/replay-empty、persistentMaterializedToolSeq和archiveMaxSeq。","reason":"项目未上线，不保留旧协议和猜测锚点。","impact":"75个直接夹具迁移到coveredSeq/null，原正文不重复、旧轮不改写等产品断言保留。"},
+        {"change":"快照工具段直接恢复decision/decidedAt/submittedValues/status/outcome/result。","reason":"回执必须来自权威快照，草稿与提交值分离。","impact":"sessionStorage只存草稿，取消/过期保留；多卡串行、GF和上传交接按快照恢复，同轮旧视图仅按runId过滤。"},
+        {"change":"自动前端工具恢复改为post-snapshot新请求+claim。","reason":"回放不执行副作用，多页签只能一个执行者。","impact":"仅WON执行，claim/结果携带同一executionToken+页签claimantId，本地结果只重发；复制页签轮换claimantId，首次live路径不变。"},
+        {"change":"跨await恢复统一校验session/run/roundEpoch。","reason":"旧快照或reissue迟到失败不得污染新轮。","impact":"失效时零noteGap/loading/messages/mirror写入；409交接不重复readiness，runId过滤和旧视图去重保留异run消息。"},
+        {"change":"恢复涉及的上传交接、runExpiry和streaming写序按权威状态补齐。","reason":"定向用例发现上传卡未武装、到期未通知和RUNNING宿主状态被派生覆盖。","impact":"上传交接restored延迟picker，runExpired单次通知，streaming在deriveProjections后写入；均在变化清单和单it中披露。"}
+      ],
+      "files": [
+        {"path":"docs/superpowers/plans/2026-12-10-ai-authoritative-recovery.md","status":"checked","reason":"补充删除API直接测试授权，最终仍明确逐it、双审和全量真实回归边界。"},
+        {"path":"frontend/src/api/ai.ts","status":"checked","reason":"新增uiSnapshot/reissue/claim请求，复用既有HTTP身份头与错误信封，无新依赖或第二通道。"},
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"唯一快照恢复、coveredSeq游标、回执/队列/草稿、双因子claim、代次与连接幂等；旧恢复算法和0/archive锚点清零。"},
+        {"path":"frontend/src/types/ai.ts","status":"checked","reason":"定义完整快照/回执/claimant类型，current权威版本可空，删除archiveMaxSeq并给自动结果增加token+claimant。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有aiApi、sse通道、sessionStorage、duplicate-tab能力和lodash，无新增依赖或第二恢复框架。"},
+        "java-api-style": {"status":"not-affected","reason":"本批仅TypeScript和测试夹具，未改Java且未使用IDEA格式化前端，最终vue-tsc与Vite build通过。"},
+        "logging-exception-safety": {"status":"checked","reason":"快照/reissue失败只在当前代次记录恢复缺口并保留现场，旧回包零写入；未把缺失或不可用包装成成功。"},
+        "toc-interaction": {"status":"checked","reason":"静默恢复快照、保留用户草稿与已决回执，不新增技术提示、重复导航/POST或重复工具动作。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"coveredSeq严格续传，claim由服务端WON裁决，token+claimant双因子，复制页签轮换且连接/代次防重复恢复。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改SSE分块、UTF-8/Unicode或Markdown解析，仅消费结构化快照和既有帧。"},
+        "verification-review": {"status":"checked","reason":"K3复终审APPROVED；101/102/111真实RED、104-109/112等GREEN及最终build有效，BASE标题红有同失败证据；整spec/全量/E2E/真实服务NOT_RUN。"}
+      }
+    },
+    {
+      "fingerprint": "sha256:9c4b6a6a4fc70a57d0a1b6f99daa87192577a8e27f9f1a846a7365bbfc8bb9c4",
+      "status": "reviewed",
+      "reason": "合入已双审并由K3批准的前端提交5ebf18ac；唯一冲突为development-standards-review.json追加位置，已逐项保留Task 2、Task 4与Task 5记录，未改变前端批准diff或引入新规格。合并结果JSON解析和staged diff检查通过，测试证据沿用Task 5原始记录，整spec/全量/E2E仍NOT_RUN。",
+      "reviewedAt": "2026-12-10T17:40:47+08:00",
+      "reviewer": "主控合并冲突复核；DeepSeek agent-1665与K3.1 Pro agent-1648已批准原前端提交",
+      "specChanges": [],
+      "files": [
+        {"path":"docs/superpowers/plans/2026-12-10-ai-authoritative-recovery.md","status":"checked","reason":"合并后同时保留Task 2/4文件范围补充和Task 5直接测试授权，无冲突标记或新增施工范围。"},
+        {"path":"frontend/src/api/ai.ts","status":"checked","reason":"与已批准5ebf18ac一致，后端Task 4已先合入并提供对应reissue/claim端点。"},
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"与K3复终审批准版本一致，合并未改写恢复、连接、claimant或代次逻辑。"},
+        {"path":"frontend/src/types/ai.ts","status":"checked","reason":"与已批准前端类型一致，archiveMaxSeq保持删除且双因子字段与后端Task 4匹配。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"合并未增加依赖，前后端均复用已合入Task 2/4公共能力。"},
+        "java-api-style": {"status":"not-affected","reason":"冲突仅JSON审查台账，未改Java或前端格式；原前端build证据保持有效。"},
+        "logging-exception-safety": {"status":"checked","reason":"合并未改变异常/恢复缺口语义，原K3 B1/B2代次守卫完整保留。"},
+        "toc-interaction": {"status":"checked","reason":"合并未新增提示或业务操作，前端被动恢复与后端唯一认领接口同时到位。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"先合入Task 4再合入前端，coveredSeq与token+claimant协议两侧一致，无半协议发布。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"合并未触碰SSE、UTF-8或Unicode代码。"},
+        "verification-review": {"status":"checked","reason":"冲突文件JSON解析与staged diff检查通过；原前端K3批准和build证据不变，未把合并且未跑的全量/E2E写成PASS。"}
+      }
     }
   ]
 }
