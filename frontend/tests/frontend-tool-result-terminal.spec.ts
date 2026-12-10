@@ -306,6 +306,40 @@ describe('F1 ② store 链路级：handleFrame 收 frontend_tool_result 终帧',
     const store = useAiStore()
     api.history.mockResolvedValue({ sessionId: store.sessionId, count: 0, messages: [] })
     api.runsCurrent.mockResolvedValue(suspendedFrontendSnapshot())
+    // 权威快照：宿主的 pending 段由 ui-snapshot 的 parts/pending 重建（与 runs/current 同源）；
+    // 缺该夹具时恢复失败关闭，宿主不会被建出。
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-old',
+      sessionId: store.sessionId,
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '7',
+      status: 'PENDING',
+      parts: [{
+        kind: 'tool',
+        toolCallId: 'n1',
+        seq: '7',
+        tool: {
+          name: 'ui_request_upload',
+          kind: 'FRONTEND',
+          args: JSON.stringify({ accept: ['xlsx'] }),
+          status: 'PENDING',
+          executed: false,
+          result: null
+        }
+      }],
+      pending: [{
+        batchIndex: 0,
+        toolCallId: 'n1',
+        name: 'ui_request_upload',
+        kind: 'FRONTEND',
+        args: JSON.stringify({ accept: ['xlsx'] }),
+        status: 'PENDING',
+        req: true,
+        executed: false,
+        claimedAtMs: '0'
+      }]
+    })
 
     await store.loadHistory()
 
