@@ -125,8 +125,11 @@ async function runTool(args: Record<string, unknown>): Promise<Awaited<ReturnTyp
 async function completeExportRun(jobId: number): Promise<void> {
   const handler = getPageHandler('export.syncJob')
   expect(handler).not.toBeNull()
+  // `export.syncJob` 以 `getJob(jobId)` 的作业快照为准；listJobs 供随后的 loadTask 对账使用。
+  api.getJob.mockResolvedValue(job(jobId, 'RUNNING'))
   api.listJobs.mockResolvedValue([job(jobId, 'RUNNING')])
   await handler?.({ taskId: 7, jobId })
+  api.getJob.mockResolvedValue(job(jobId, 'COMPLETED'))
   api.listJobs.mockResolvedValue([job(jobId, 'COMPLETED')])
   await handler?.({ taskId: 7, jobId })
   await flushPromises()
@@ -147,6 +150,7 @@ beforeEach(() => {
   api.goToStep.mockResolvedValue(TASK_7)
   api.listDefinitions.mockResolvedValue(DEFS)
   api.getIssues.mockResolvedValue({ content: [] })
+  api.listJobs.mockResolvedValue([])
   // 轮询快照永不结算：本用例的换批由页面能力驱动，不让 3s 兜底表插一手
   api.getJob.mockReturnValue(new Promise(() => {}))
   api.zipBlobs.mockImplementation(async (entries: Array<{ name: string; blob: Blob }>) => new Blob([`zip:${entries.length}`]))
@@ -155,8 +159,8 @@ beforeEach(() => {
 describe('S3：构建/打包期间换批 ⇒ 取消本次下载（不触发浏览器下载），且后续下载不受影响', () => {
   it('单文件与批量两条入口都作废；最新批次上的下一次下载正常落一次', async () => {
     applyLocale('en-US')
-    // 挂载时已有在途作业：`jobBatch` 前进到 2，而结果面仍是第 1 批（旧结果）
-    api.listJobs.mockResolvedValue([job(11, 'RUNNING')])
+    // 挂载时不得预置 RUNNING 作业：现行规则是作业在途一律不发起下载（按钮也隐藏），
+    // 换批由下载字节在途期间的 completeExportRun 推进。
     const wrapper = shallowMount(ExportWizardView, { global: { plugins: [createPinia()] } })
     await flushPromises()
 
