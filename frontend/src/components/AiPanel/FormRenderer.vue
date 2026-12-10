@@ -271,13 +271,13 @@
 
     <span class="sr-only" role="alert" aria-live="polite" data-testid="gf-live-region">{{ liveSummary }}</span>
 
-    <div v-if="!readonly" class="mt-[8px] flex flex-wrap items-center justify-end gap-2">
-      <span v-if="!canRetry" class="mr-auto text-[11.8px] text-[#57606a]">{{ t('ai.gf.notRetryable') }}</span>
+    <div v-if="!readonly || allowCancelWhenReadonly" class="mt-[8px] flex flex-wrap items-center justify-end gap-2">
+      <span v-if="!readonly && !canRetry" class="mr-auto text-[11.8px] text-[#57606a]">{{ t('ai.gf.notRetryable') }}</span>
       <button
           type="button"
           data-testid="gf-cancel"
           :class="GF_CANCEL"
-          :disabled="disabled || businessWriteBlocked"
+          :disabled="businessWriteBlocked || submitting || props.disabled === true || (readonly && !allowCancelWhenReadonly)"
           @click="onCancel"
       >{{ t('ai.gf.cancel') }}
       </button>
@@ -340,6 +340,13 @@ const props = withDefaults(defineProps<{
   error: string | null
   /** 已决只读态：控件原生禁用并回填真实值，不渲染操作区或卡级错误。 */
   readonly?: boolean
+  /**
+   * 只读时仍保留本地取消出口（默认 false ⇒ 普通只读卡不渲染操作区）。
+   *
+   * <p>只表达“只读时允许本地取消”，不携带会话过期/GF 业务语义；仅 live 活动表单在
+   * 会话过期时由 AiPanel 传 true。提交仍按 readonly 禁用。
+   */
+  allowCancelWhenReadonly?: boolean
   /** 未决表单的过程性禁用：保留字段与操作区，不改变只读回填语义。 */
   disabled?: boolean
   /** 只禁用提交、取消和业务动作；本地字段与草稿仍可编辑。 */
@@ -367,6 +374,7 @@ const props = withDefaults(defineProps<{
 }>(), {
   disabled: false,
   businessWriteBlocked: false,
+  allowCancelWhenReadonly: false,
   initialValues: null,
   readonlyOptions: false,
   toolCallId: undefined,
@@ -926,7 +934,10 @@ async function focusFirstIssue(issues: FormValueIssue[]): Promise<void> {
 }
 
 function onCancel(): void {
-  if (disabled.value || props.businessWriteBlocked === true) {
+  // 与取消按钮的 disabled 同口径：只读 + allowCancelWhenReadonly 仍允许本地取消；
+  // 普通只读、提交中、显式禁用与业务写门禁仍短路。
+  if (props.businessWriteBlocked === true || props.submitting === true || props.disabled === true
+      || (props.readonly === true && props.allowCancelWhenReadonly !== true)) {
     return
   }
   emit('cancel')
