@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
+import ElementPlus from 'element-plus'
 import { useAiStore } from '@/stores/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -55,6 +56,21 @@ const FORM_SPEC: FormSpec = {
 
 const FORM_ARGS = JSON.stringify({ form: FORM_SPEC })
 
+/** 现行唯一合法 GF：SELECT_DEFINITIONS 单字段 defCodes 多选（通用 GF 已退场）。 */
+const SELECTION_FORM: FormSpec = {
+  purpose: 'SELECT_DEFINITIONS',
+  title: '导出参数',
+  fields: [{
+    key: 'defCodes',
+    label: '配置项',
+    type: 'multi_select',
+    required: true,
+    options: [{ value: 'A', label: '甲' }, { value: 'B', label: '乙' }]
+  }]
+}
+
+const SELECTION_ARGS = JSON.stringify({ form: SELECTION_FORM })
+
 function buildMessage(parts: MessagePart[], pendingCall: PendingToolCall | null = null, streaming = false): ChatMessage {
   const text = parts.map((part) => (part.kind === 'text' ? part.text : '')).join('')
   return {
@@ -74,6 +90,10 @@ function activeForm(toolCallId: string, status: ActiveGenerativeForm['status']):
   return { toolCallId, runId: 'run-1', form: FORM_SPEC, status, error: null, values: { region: 'HB' }, fieldErrors: [] }
 }
 
+function selectionActiveForm(toolCallId: string, status: ActiveGenerativeForm['status']): ActiveGenerativeForm {
+  return { toolCallId, runId: 'run-1', form: SELECTION_FORM, status, error: null, values: { defCodes: ['A'] }, fieldErrors: [] }
+}
+
 async function mountPanel(
   messages: ChatMessage[],
   options: { realForm?: boolean } = {}
@@ -83,7 +103,9 @@ async function mountPanel(
   store.historyLoaded = true
   store.expanded = true
   const { default: AiPanel } = await import('@/components/AiPanel/AiPanel.vue')
-  const global = options.realForm ? { stubs: { ...stubs, FormRenderer: false } } : { stubs }
+  const global = options.realForm
+    ? { plugins: [ElementPlus], stubs: { ...stubs, FormRenderer: false } }
+    : { stubs }
   const wrapper = mount(AiPanel, { global })
   await nextTick()
   return wrapper
@@ -225,7 +247,7 @@ describe('2 · 准备中阶段条已退役', () => {
 })
 
 describe('3 · 生成式表单提交后保留 submitting 只读态直到结局', () => {
-  it('已提交未结局：同一张表单锁定、卡头已提交、无普通工具卡与 schema', async () => {
+  it('已提交未结局：同一张选择卡锁定、卡头已提交、无操作行与 schema', async () => {
     const store = useAiStore()
     const part: ToolPart = {
       kind: 'tool',
@@ -234,41 +256,62 @@ describe('3 · 生成式表单提交后保留 submitting 只读态直到结局',
       name: 'generative_form',
       kind2: 'FRONTEND',
       status: 'running',
-      args: FORM_ARGS,
+      args: SELECTION_ARGS,
       requiresAction: true,
-      submittedValues: { region: 'HB', note: 'hello' }
+      submittedValues: { defCodes: ['A'] }
     }
-    const msg = buildMessage([part], { toolCallId: 'g1', name: 'generative_form', kind: 'FRONTEND', args: { form: FORM_SPEC }, rawArgs: FORM_ARGS, status: 'running' })
+    const msg = buildMessage([part], { toolCallId: 'g1', name: 'generative_form', kind: 'FRONTEND', args: { form: SELECTION_FORM }, rawArgs: SELECTION_ARGS, status: 'running' })
     msg.id = 'a-gf'
     store.activeRunId = 'run-1'
     // 提交后 store 已把活动表单切成 submitted（下一步由结局帧收口）
-    store.activeForm = activeForm('g1', 'submitted')
+    store.activeForm = selectionActiveForm('g1', 'submitted')
 
-    const wrapper = await mountPanel([msg])
+    const wrapper = await mountPanel([msg], { realForm: true })
     const card = wrapper.find('[data-testid="hitl-receipt"]')
     expect(card.exists()).toBe(true)
     expect(wrapper.find('[data-testid="tool-card-g1"]').exists()).toBe(false)
-    expect(card.find('[data-testid="ro-summary-g1"]').text()).toContain('导出范围 华北')
     expect(wrapper.find('[data-testid="ro-badge-g1"]').text()).toContain('已提交')
-    expect(wrapper.find('[data-testid="ro-form-g1"]').exists()).toBe(true)
-    // 不闪 schema / JSON：参数键不上屏
-    expect(wrapper.text()).not.toContain('"fields"')
-    expect(wrapper.text()).not.toContain('scenario')
+    const roForm = wrapper.find('[data-testid="ro-form-g1"]')
+    expect(roForm.exists()).toBe(true)
 
-    // 结局帧到达（success）⇒ 卡头状态与卡体形态与「已提交」期一致（无二次换形）
-    //（经 store 的响应式代理改段，确保真的重渲；改原始对象不会触发更新）
+    const body = wrapper.find('[data-testid="ro-body-g1"]')
+    expect(body.find('[data-testid="gf-selection-defCodes"]').exists()).toBe(true)
+    const boxes = body.findAll('tbody input[type="checkbox"]')
+    expect(boxes).toHaveLength(2)
+    expect(boxes.every((box) => box.attributes('disabled') !== undefined)).toBe(true)
+    expect(boxes.map((box) => (box.element as HTMLInputElement).checked)).toEqual([true, false])
+    expect(body.text()).toContain('已选 1/2')
+    expect(body.text()).toContain('甲')
+    // 只读态零操作：不是置灰，而是操作行整体不存在
+    expect(body.findAll('button')).toHaveLength(0)
+    expect(wrapper.find('[data-testid="gf-submit"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="gf-cancel"]').exists()).toBe(false)
+    // 不闪 schema / JSON：表单定义键不上屏
+    for (const key of ['purpose', 'fields', '{', '[', 'multi_select']) {
+      expect(body.text()).not.toContain(key)
+    }
+
+    // 结局帧到达（success）⇒ 同一张卡、同一张表单不二次换形
+    const receiptElement = card.element
+    const formElement = roForm.element
     const live = store.messages[0]!.parts[0] as ToolPart
     live.status = 'succeeded'
     live.requiresAction = false
     await nextTick()
-    expect(wrapper.find('[data-testid="hitl-receipt"]').exists()).toBe(true)
+    const receiptAfter = wrapper.find('[data-testid="hitl-receipt"]')
+    expect(receiptAfter.exists()).toBe(true)
+    expect(receiptAfter.element).toBe(receiptElement)
     expect(wrapper.find('[data-testid="ro-badge-g1"]').text()).toContain('已提交')
-    expect(wrapper.find('[data-testid="ro-summary-g1"]').text()).toContain('导出范围 华北')
-    expect(wrapper.find('[data-testid="ro-form-g1"]').exists()).toBe(true)
+    const formAfter = wrapper.find('[data-testid="ro-form-g1"]')
+    expect(formAfter.exists()).toBe(true)
+    expect(formAfter.element).toBe(formElement)
+    expect(wrapper.findAll('[data-testid="ro-form-g1"] tbody input[type="checkbox"]')
+      .map((box) => (box.element as HTMLInputElement).checked)).toEqual([true, false])
+    expect(wrapper.find('[data-testid="ro-body-g1"]').text()).toContain('已选 1/2')
     wrapper.unmount()
   })
 
-  it('提交在途的只读表单在非成功结局仍回填提交值（真实 FormRenderer）', async () => {
+  it('提交在途的只读选择卡在非成功结局仍回填提交值（真实 FormRenderer）', async () => {
     const store = useAiStore()
     const part: ToolPart = {
       kind: 'tool',
@@ -277,35 +320,48 @@ describe('3 · 生成式表单提交后保留 submitting 只读态直到结局',
       name: 'generative_form',
       kind2: 'FRONTEND',
       status: 'running',
-      args: FORM_ARGS,
+      args: SELECTION_ARGS,
       requiresAction: true,
-      submittedValues: { region: 'HB', note: '已提交的备注' }
+      submittedValues: { defCodes: ['A'] }
     }
-    const msg = buildMessage([part], { toolCallId: 'g2', name: 'generative_form', kind: 'FRONTEND', args: { form: FORM_SPEC }, rawArgs: FORM_ARGS, status: 'running' })
+    const msg = buildMessage([part], { toolCallId: 'g2', name: 'generative_form', kind: 'FRONTEND', args: { form: SELECTION_FORM }, rawArgs: SELECTION_ARGS, status: 'running' })
     msg.id = 'a-gf2'
     store.activeRunId = 'run-1'
-    store.activeForm = activeForm('g2', 'submitted')
+    store.activeForm = selectionActiveForm('g2', 'submitted')
 
     const wrapper = await mountPanel([msg], { realForm: true })
-    // 提交在途（结局未到）：卡体就是提交值
-    expect((wrapper.find('[data-testid="ro-form-g2"] select').element as HTMLSelectElement).value).toBe('HB')
-    expect((wrapper.find('[data-testid="ro-form-g2"] input[type="text"]').element as HTMLInputElement).value).toBe('已提交的备注')
+    const checked = (): boolean[] => wrapper.findAll('[data-testid="ro-form-g2"] tbody input[type="checkbox"]')
+      .map((box) => (box.element as HTMLInputElement).checked)
 
-    // 结局 = 执行失败：值不得被清空（摘要与卡体同源，不能卡头有值、卡体空表）
-    //（经 store 的响应式代理改段，确保真的重渲）
+    // 提交在途（结局未到）：卡体就是提交值
+    expect(wrapper.find('[data-testid="hitl-receipt"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="ro-form-g2"]').exists()).toBe(true)
+    expect(checked()).toEqual([true, false])
+    expect(wrapper.find('[data-testid="ro-form-g2"]').text()).toContain('已选 1/2')
+    expect(wrapper.find('[data-testid="gf-submit"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="gf-cancel"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="ro-form-g2"]').findAll('button')).toHaveLength(0)
+
+    // 结局 = 执行失败：值不得被清空，仍不退回普通工具卡
     const live = store.messages[0]!.parts[0] as ToolPart
     live.status = 'failed'
     live.requiresAction = false
     await nextTick()
-    expect(wrapper.find('[data-testid="ro-summary-g2"]').text()).toContain('导出范围 华北')
-    expect((wrapper.find('[data-testid="ro-form-g2"] select').element as HTMLSelectElement).value).toBe('HB')
-    expect((wrapper.find('[data-testid="ro-form-g2"] input[type="text"]').element as HTMLInputElement).value).toBe('已提交的备注')
+    expect(wrapper.find('[data-testid="hitl-receipt"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="ro-form-g2"]').exists()).toBe(true)
+    expect(checked()).toEqual([true, false])
+    expect(live.submittedValues).toEqual({ defCodes: ['A'] })
+    expect(wrapper.find('[data-testid="gf-submit"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="gf-cancel"]').exists()).toBe(false)
 
     // 结局 = 超时（结果回灌丢失，段被收成 expired）：同样保留提交值
     live.status = 'expired'
     await nextTick()
-    expect((wrapper.find('[data-testid="ro-form-g2"] select').element as HTMLSelectElement).value).toBe('HB')
-    expect((wrapper.find('[data-testid="ro-form-g2"] input[type="text"]').element as HTMLInputElement).value).toBe('已提交的备注')
+    expect(wrapper.find('[data-testid="hitl-receipt"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="ro-form-g2"]').exists()).toBe(true)
+    expect(checked()).toEqual([true, false])
+    expect(live.submittedValues).toEqual({ defCodes: ['A'] })
+    expect(wrapper.find('[data-testid="ro-form-g2"]').findAll('button')).toHaveLength(0)
     wrapper.unmount()
   })
 
