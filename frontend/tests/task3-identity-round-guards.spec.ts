@@ -88,7 +88,7 @@ describe('Task 3 · 切换身份：旧轮 best-effort 取消', () => {
   it('按旧身份取消在途旧 run、不等待回包，也不重发/重跑工具', async () => {
     const store = useAiStore()
     await store.loadTenantDirectory()
-    expect(store.identity).toEqual(OLD)
+    expect(store.identity).toEqual({ tenantId: '7', userId: '71' })
     expect(store.sessionId).toBe('7001')
 
     // 旧身份下起一轮在途对话（start 帧确定 runId）。
@@ -111,7 +111,7 @@ describe('Task 3 · 切换身份：旧轮 best-effort 取消', () => {
     })
 
     await store.switchIdentity(NEW.tenantId, NEW.userId)
-    expect(store.identity).toEqual(NEW)
+    expect(store.identity).toEqual({ tenantId: '8', userId: '81' })
     expect(store.sessionId).toBe('8001')
     expect(store.messages).toEqual([])
 
@@ -498,7 +498,7 @@ describe('Task 3 · 恢复挂起轮', () => {
     await store.claimSessionOwnership('7001')
 
     const claim = seen.filter((message) => message.kind === 'claim').at(-1)
-    expect(claim).toMatchObject({ sessionId: '7001', tenantId: 7, userId: 71 })
+    expect(claim).toMatchObject({ sessionId: '7001', tenantId: '7', userId: '71' })
   })
 })
 

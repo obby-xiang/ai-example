@@ -17,8 +17,11 @@ import { useAiStore } from '@/stores/ai'
 import { resetAiIdentityCache, sessionIdStorageKey, writeAiIdentity } from '@/utils/ai-identity'
 import type { ChatMessage } from '@/types/ai'
 
+// switchIdentity 的形参仍是 number：调用侧保留 number 身份（精确值不变）。
 const OLD = { tenantId: 7, userId: 71 }
 const NEW = { tenantId: 8, userId: 81 }
+// 身份相等断言按运行期归一后的字符串事实。
+const NEW_IDENTITY = { tenantId: '8', userId: '81' }
 
 let captured: InternalAxiosRequestConfig[] = []
 /** 下一次 `/ai/confirm` 的状态码（默认 200）。 */
@@ -135,8 +138,8 @@ describe('R7 · 决策请求携带点击时的身份头', () => {
     expect(headerOf(resultCall!, 'X-Tenant-Id')).toBe('7')
     expect(headerOf(resultCall!, 'X-User-Id')).toBe('71')
 
-    // stillLive：旧身份的回包在新身份现场一律作废（不当作已送达）。
-    expect(result).toEqual({ ok: false })
+    // stillLive：旧身份的回包在新身份现场一律作废（不当作已送达）；但后端已受理的事实保留。
+    expect(result).toEqual({ ok: false, accepted: true })
   })
 
   it('迟到的旧身份 409 不写新会话的通知（stillLive 守卫保留）', async () => {
@@ -150,7 +153,7 @@ describe('R7 · 决策请求携带点击时的身份头', () => {
     const switching = store.switchIdentity(NEW.tenantId, NEW.userId)
     await Promise.all([deciding, switching])
 
-    expect(store.identity).toEqual(NEW)
+    expect(store.identity).toEqual(NEW_IDENTITY)
     expect(store.sessionId).toBe('8101')
     expect(store.noticeCode).toBeNull()
     expect(store.messages).toEqual([])
