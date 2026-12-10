@@ -3,6 +3,7 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.common.jackson.JsonValues;
 import com.example.configmgr.common.sse.SseWriteBudget;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
@@ -184,9 +185,10 @@ class SeqPersistenceTest {
 			for (String payload : this.payloads) {
 				try {
 					Map<String, Object> frame = this.mapper.readValue(payload, Map.class);
-					Object seq = frame.get("seq");
-					if (seq instanceof Number number) {
-						out.add(number.longValue());
+					// 现行 wire 把 Long seq 序列化为十进制字符串；与 FrameWire 同口径读归一值。
+					Long seq = JsonValues.longValue(frame.get("seq"));
+					if (seq != null) {
+						out.add(seq);
 					}
 				}
 				catch (Exception ex) {
