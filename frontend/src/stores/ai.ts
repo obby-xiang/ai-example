@@ -4032,6 +4032,59 @@ function partEntryId(part: MessagePart): string | null {
     return typeof part.entryId === 'string' && part.entryId !== '' ? part.entryId : null
 }
 
+/**
+ * 新助手消息的**空流占位段**（`appendAssistantMessage` 的起手段）：无 seq、无内容、无身份。
+ * 整体替换时丢弃它不构成"删掉已收到的内容"，不得据此把合并判成失败关闭。
+ */
+function isBlankStreamPlaceholder(part: MessagePart): boolean {
+    return (part.kind === 'text' || part.kind === 'reasoning')
+        && part.text === '' && partSeq(part) === null
+}
+
+/**
+ * 权威快照 parts 与本地 post-`coveredSeq` live 段的合并（纯函数，供快照恢复使用）。
+ *
+ * <p>口径（架构 §5.1/§5.2）：`coveredSeq` 以内以快照为唯一事实；该点之后只保留**当前 run**
+ * 已按递增序号接收的 live 段，按 seq/toolCallId 与快照确定性去重（快照为权威，回执字段不被旧段覆盖）。
+ * 任一旧段无序号、序号乱序、跨 run 或同身份内容冲突 ⇒ 返回 `null`，调用方保留原现场与连接并失败关闭，
+ * 不允许猜测拼接，也不回退 history。新助手消息的空流占位段（无 seq、无内容）不算旧内容，整体替换时直接丢弃。
+ */
+function mergeSnapshotPartsWithLive(nextParts: MessagePart[], oldParts: MessagePart[], coveredSeq: string,
+                                    runId: string, hostRunId: string | undefined): MessagePart[] | null {
+    if (hostRunId !== undefined && hostRunId !== '' && hostRunId !== runId) {
+        return null
+    }
+    const live: MessagePart[] = []
+    for (const part of oldParts) {
+        if (isBlankStreamPlaceholder(part)) {
+            continue
+        }
+        const seq = partSeq(part)
+        if (seq === null) {
+            return null
+        }
+        if (compareSeq(seq, coveredSeq) <= 0) {
+            continue
+        }
+        const previous = live.length === 0 ? null : partSeq(live[live.length - 1])
+        if (previous !== null && compareSeq(seq, previous) < 0) {
+            return null
+        }
+        const snapshotCounterpart = part.kind === 'tool'
+            ? nextParts.find((candidate) => candidate.kind === 'tool' && candidate.toolCallId === part.toolCallId)
+            : nextParts.find((candidate) => candidate.kind === part.kind && partSeq(candidate) === seq)
+        if (snapshotCounterpart !== null && snapshotCounterpart !== undefined) {
+            if (part.kind !== 'tool' && (snapshotCounterpart as {text: string}).text !== (part as {text: string}).text) {
+                return null
+            }
+            // 快照已覆盖同身份段（同序号重放 / 同 toolCallId 的工具更新）：快照为权威，跳过旧段。
+            continue
+        }
+        live.push(part)
+    }
+    return [...nextParts, ...live]
+}
+
 function isCompatiblePersistentEntry(left: MessagePart, right: MessagePart): boolean {
     const leftEntryId = partEntryId(left)
     const rightEntryId = partEntryId(right)
@@ -8373,11 +8426,13 @@ export const useAiStore = defineStore('ai', {
         /**
          * M08：该 runId 的现连接能否**并入**（不再新建一条 SSE）。
          *
-         * <p>= 有活动连接且它**不是**按挂起语义建的：挂起连接送达请求帧后就被服务端收流，
-         * 决策之后的续跑帧只能靠一条新连接接回（既有 B1 口径），并入它等于吞掉续流。
+         * <p>= 有活动连接且底层尚未执行关闭清理。`activeStreamParked` 只记录"建连时
+         * `awaitingInput`"，<b>不是</b>"连接已关闭"：parked 连接仍可能送达决策后的续跑帧
+         * （K3 §4），可并入；真正关闭时 `finally` 会清 `currentAbort`/登记位，
+         * {@link hasLiveRunStream} 自然转假，恢复入口再按既有 restart/resume 新建一条。
          */
         canJoinRunStream(runId: string): boolean {
-            return this.hasLiveRunStream(runId) && !this.activeStreamParked
+            return this.hasLiveRunStream(runId)
         },
 
         /**
@@ -8498,8 +8553,9 @@ export const useAiStore = defineStore('ai', {
 
         /**
          * M08-R2：**显式动作**（决策送达 / 用户重试 / 回到进行中的回答）重新接管该 run 的驱动：
-         * 重置所有权与预算。挂起语义连接不再代表"这一轮的后续帧"（决策后的续跑只能靠新连接接回，
-         * 既有 B1 口径）—— 这里只清登记位、不 abort：入口会先换身份再中止旧连接。
+         * 重置所有权与预算。仅在没有可并入的活连接时才走到新建连接路径；`parked` 不是 `closed`
+         * （K3 §4），仍 live 的连接由 {@link reconnectSuspendedRun} / {@link resumeSnapshotStream}
+         * 直接复用。这里只清登记位、不 abort：入口会先换身份再中止旧连接。
          */
         restartRunStreamDrive(runId: string): void {
             this.forgetRunStreamDrive(runId)
@@ -8593,17 +8649,24 @@ export const useAiStore = defineStore('ai', {
         },
 
         /**
-         * **GF-only** 的未受理表单单例对账：先走通用段/草稿对账，再复位匹配的活动表单并把未知结局
-         * 残留的在途锁释放掉。
+         * **GF-only** 的未受理表单单例对账：先区分「未决草稿」与「本地终局请求」，再决定是否复位。
          *
          * <p>为什么锁只在这一处管理：`frontendToolsInFlight` 与自动前端工具（`runFrontendTool` /
          * 串行队列）共用，自动工具在执行/回灌期间持锁且段是 `running`。通用对账若凭锁触发，
          * 会把它们的在途现场改回 `pending + requiresAction` 并提前清锁，导致重复入队/重复副作用。
-         * 生成式表单从不自动执行，持锁只来自未知结局的取消回灌，因此复位单例并清锁仅限本函数。
+         * 生成式表单从不自动执行，持锁只来自未知结局的取消回灌，因此锁的释放仅限本函数。
+         *
+         * <p>状态口径（K3 §1.2）：
+         * <ul>
+         * <li>本地无提交/取消事实（活动表单仍 `filling`、段上无 `submittedValues/decision/decidedAt`、
+         * 无在途锁）⇒ 纯未决草稿：走通用段/草稿对账，随后恢复 `filling` 并采用草稿。</li>
+         * <li>本地已有终局请求（活动表单 `submitting`/`submitted`、段上已有提交证据，或仍有未知结局的
+         * 在途锁）⇒ 结局仍未知，权威仍报 PENDING 不足以证明未受理：保持只读待确认，不清证据、
+         * 不重开提交入口、不自动重发，也不释放锁；等结局帧或权威终态收敛。</li>
+         * </ul>
          *
          * <p>同 store 场景：未知提交后 `activeForm` 停在 `submitted`、未知取消后停在 `submitting`，
-         * 而 `presentGenerativeForm` 对同一 toolCallId 幂等早退，不归一就会留下"段已待决、表单却
-         * 不可填"的残卡 —— 这里恢复为 `filling` 并采用刚恢复的草稿，清提交中/已提交与字段错误。
+         * 不得因再次载入而复位；只有纯未决草稿才归一回可填。
          */
         reconcileUnconfirmedGenerativeForm(toolCallId: string): void {
             const part = this.messages
@@ -8613,8 +8676,17 @@ export const useAiStore = defineStore('ai', {
                 this.reconcileUnconfirmedPendingEntry(toolCallId)
                 return
             }
-            this.reconcileUnconfirmedPendingEntry(toolCallId)
             const activeForm = this.activeForm?.toolCallId === toolCallId ? this.activeForm : null
+            // 本地终局请求的判据：活动表单已离开可填态、段上已有提交证据，或未知结局仍在途。
+            const localFinality = activeForm !== null
+                && (activeForm.status === 'submitting' || activeForm.status === 'submitted')
+            const partEvidence = part.submittedValues !== undefined
+                || part.decision !== undefined
+                || part.decidedAt !== undefined
+            if (localFinality || partEvidence || frontendToolsInFlight.has(toolCallId)) {
+                return
+            }
+            this.reconcileUnconfirmedPendingEntry(toolCallId)
             if (activeForm !== null) {
                 activeForm.status = 'filling'
                 activeForm.error = null
@@ -8625,11 +8697,12 @@ export const useAiStore = defineStore('ai', {
         },
 
         /**
-         * 同 store 再次载入时的**表单单例**对账（历史不替换屏上现场，只收口未受理的表单尝试）。
+         * 同 store 再次载入时的**表单单例**对账（历史不替换屏上现场，只收口纯未决草稿）。
          *
          * <p>取数窗口内真轮占场时 `loadHistory` 不替换消息，但权威仍报 PENDING 的生成式表单若本端
-         * 停在 `submitted`/`submitting`（提交/取消回包丢失）或仍持未知结局的在途锁，必须就地复位
-         * 为可填待决 —— 只走 {@link reconcileUnconfirmedPendingEntry}，不动消息/历史/其他卡。
+         * 仍持未知结局（`submitted`/`submitting`、段上提交证据或在途锁），必须保持只读待确认；
+         * 只有纯未决草稿才就地复位为可填待决 —— 是否复位由
+         * {@link reconcileUnconfirmedGenerativeForm} 判定，不动消息/历史/其他卡。
          * 非停轮（RUNNING）、非本人快照、已停止一律跳过。
          */
         reconcilePendingFormsFromSnapshot(
@@ -8913,10 +8986,7 @@ export const useAiStore = defineStore('ai', {
                 return true
             }
             // 只有确需物化新版本时才替换旧连接；同键无活连接无需 abort（不留假成功：继续按状态续收）。
-            if (!alreadyCompleted) {
-                this.invalidateRunConnection(runId)
-            }
-            guardEpoch = roundEpoch
+            // 连接替换移到合并判定**之后**：合并失败必须保留现有连接（K3 §3.1.5）。
             const host = this.ensureRunHost(runId, hostMessageId)
             // 同一轮只允许一份权威投影：最后一条 user 之后的助手消息（含未标 runId 的历史合并
             // 视图）都是同源的旧视图，保留会与新快照并存成两张互相矛盾的卡。
@@ -8940,19 +9010,31 @@ export const useAiStore = defineStore('ai', {
             const nextParts = view.parts
                 .map((part) => snapshotPartOf(part, part.toolCallId ? pendingById.get(part.toolCallId) : undefined))
                 .filter((part): part is MessagePart => part !== null)
+            // 快照只覆盖到 coveredSeq：该点之后本地已收到的 live 段必须按序保留；
+            // 无 seq / 乱序 / 跨 run / 同身份冲突 ⇒ 失败关闭（保留原现场与连接，零推进）。
+            const mergedParts = mergeSnapshotPartsWithLive(nextParts, host.parts, coveredSeq, runId, host.runId)
+            if (mergedParts === null) {
+                this.noteSnapshotRestoreGap(runId, host.id)
+                return false
+            }
+            if (!alreadyCompleted) {
+                this.invalidateRunConnection(runId)
+            }
+            guardEpoch = roundEpoch
             // 串行呈现：只有第一张待人卡可操作，其余进恢复队列（与实时路径一致）。
-            for (const part of nextParts) {
+            for (const part of mergedParts) {
                 if (part.kind === 'tool' && queuedIds.has(part.toolCallId)) {
                     part.requiresAction = false
                 }
             }
-            host.parts = nextParts
+            host.parts = mergedParts
             host.runId = runId
             host.messageId = assistantMessageId(runId)
             host.done = isTerminalRunStatus(view.status)
             delete host.interrupted
             delete host.interruptedReason
-            delete host.recoveryGap
+            // 缺口按**来源**清（只清 snapshot 来源）；archive-window / history-unavailable 的消息级
+            // 标记必须保留，由各自成功路径清理 —— 这里不得无条件抹掉。
             deriveProjections(host)
             // RUNNING = 仍在生成（光标照旧）；SUSPENDED/终态不再显示“在流”。必须在派生之后写，
             // 否则会被段级 streaming=false 反推回 false。
@@ -9313,8 +9395,12 @@ export const useAiStore = defineStore('ai', {
          * `frontend_tool_result` 可能**先于** POST 响应抵达并把 `suspended` 清掉（"这张卡不再等人"
          * 是真话，但**本轮**仍在服务端挂起：后面还有 `req=false` 的卡要发请求帧、还有工具结果与终帧）。
          * 此时若不续收，本轮再无连接 ⇒ 后续帧与下一张卡永远不到，用户下一条消息撞 409。
-         * 补救分支的判据（任一不满足即不连，**绝不盲连**）：决策前确实处于挂起（`parkedAtDecision`）、
-         * 本轮没换（`activeRunId` 一致）、没被停止、当前没有在跑的连接（`loading === false`：
+         * <p><b>K3 §4：parked 不是 closed。</b>只要 `hasLiveRunStream(runId)` 仍为真（连接尚未执行
+         * 关闭清理），决策后的续跑帧就由原连接送达：复用它并按决策事实清 `activeStreamParked`，
+         * 不新建第二条。只有连接已关闭并清登记时才评估下面的新建判据。
+         *
+         * <p>补救分支的判据（任一不满足即不连，**绝不盲连**）：决策前确实处于挂起（`parkedAtDecision`）、
+         * 本轮没换（`activeRunId` 一致）、没被停止、没有可并入的活连接（`hasLiveRunStream` 为假；
          * inline 前端工具回灌时流还开着，另开一条就是重复连接）、且 POST 期间没有收口
          * （`roundTerminalSeq` 未变 —— 不对终态重连）。
          *
@@ -9338,6 +9424,21 @@ export const useAiStore = defineStore('ai', {
                 ? findLast(this.messages, (item) => item.role === 'assistant' && item.runId === runId)
                 : undefined)
             if (!host) {
+                return
+            }
+            // K3 §4：parked 只表示建连时 `awaitingInput`，不是"连接已关闭"。决策送达时若底层
+            // 连接仍在（尚未执行 onClose/finally 清理），续跑帧由它送达 ⇒ 复用原连接并按决策
+            // 事实清挂起语义位，不得仅因 parked 另开第二条；真正关闭并清登记后才走新建路径。
+            if (this.hasLiveRunStream(runId)) {
+                this.activeStreamParked = false
+                this.streamInterrupted = false
+                // POST 期间本轮已收口（终态先到）⇒ 不得把已封口宿主重新打开成在流。
+                if (roundTerminalSeq === terminalSeqAtDecision && (!host.done || host.runId === runId)) {
+                    this.loading = true
+                    host.streaming = true
+                    host.done = false
+                    reopenRecoveredStreamPart(host)
+                }
                 return
             }
             if (!this.suspended) {

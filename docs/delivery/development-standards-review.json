@@ -38110,6 +38110,31 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"仅调整结构化工具帧与ACK字段，不修改SSE分块、UTF-8或Unicode解析。"},
         "verification-review": {"status":"checked","reason":"8个直接RED/GREEN含清理与空断言修正，目标13/13及相邻契约通过，独立DeepSeek和K3最终批准；既有夹具类型错误另批处理，全量/真实浏览器/多页签NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:8de3104b9e139392ee75fed5a2a923ac27d48346c2c2c2599fa23c8a9294eb77",
+      "status": "reviewed",
+      "reason": "按审定架构修复前端权威快照恢复的四组行为：未知提交保留本地只读证据，snapshot恢复缺口按来源清理，coveredSeq内快照权威而之后有序live段确定性衔接，parked活连接复用。生产仅stores/ai.ts；F/G/M/C直接RED/GREEN及乱序、跨run、冲突、coveredSeq=0、reasoning、history零回退边界齐全，独立DeepSeek最终PASS，K3终审APPROVED。跨run外来宿主不改写且本轮另建，空text/reasoning无seq占位可丢弃，非空异常仍失败关闭。loadHistory 11红、form其余6红和真实时序不计本批通过。",
+      "reviewedAt": "2026-12-10T22:02:21+08:00",
+      "reviewer": "DeepSeek施工agent-383与agent-301；独立DeepSeek agent-368最终PASS；K3.1 Pro agent-1648终审APPROVED",
+      "specChanges": [
+        {"change":"权威仍PENDING时，本地已有submitted或取消未知证据保持只读待确认。","reason":"无条件回filling会清除证据并允许重复提交。","impact":"仅无提交证据的纯草稿回filling；锁和提交值保留，无新技术提示。"},
+        {"change":"快照恢复成功只清snapshot来源恢复缺口。","reason":"无条件delete会抹掉archive/history消息级缺口。","impact":"复用clearRecoveryGap来源账本，其他来源保留。"},
+        {"change":"coveredSeq内由快照整体替换，之后保留当前run有序有效seq的live段并去重。","reason":"裸整体替换会丢失快照生成后已收到的有序正文和思考。","impact":"无seq/乱序/冲突零推进并标gap；跨run外来宿主不改写、不拼接，无history回退；空占位例外不丢内容。"},
+        {"change":"parked活连接可复用，只有已关闭才新建。","reason":"parked不等于closed，原逻辑会重复连接和回放。","impact":"同版本保活、跨版本失效和lastSeq锚点不变，不修改claim协议。"}
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"未知提交证据保护、来源感知缺口、权威快照+有序live合并和parked连接复用经双审；异常失败关闭且不推进游标/reissue/attach。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有clearRecoveryGap、宿主/连接和序号比较能力，无新依赖、存储或第二恢复通道。"},
+        "java-api-style": {"status":"not-affected","reason":"仅TypeScript生产与测试，未用IDEA格式化前端，保持既有风格。"},
+        "logging-exception-safety": {"status":"checked","reason":"无seq/乱序/冲突保留现场并记录snapshot gap，游标和连接不推进，不吞错或伪造完整。"},
+        "toc-interaction": {"status":"checked","reason":"避免重复提交、正文丢失和重复连接，跨run不干扰既有消息；无新增技术提示。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"coveredSeq内权威、之后有序live确定性去重，跨run隔离，同版本保活和跨版本失效不变，无history拼接。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"仅调整已解析结构化段的恢复与连接复用，不修改SSE分块、UTF-8或Unicode解析。"},
+        "verification-review": {"status":"checked","reason":"F/G/M/C直接RED/GREEN及4个补充边界测试真实，独立DeepSeek与K3最终批准；r2 11红属loadHistory另批，form6红、全量和真实浏览器NOT_RUN，夹具类型错误已在main另批修复。"}
+      }
     }
   ]
 }

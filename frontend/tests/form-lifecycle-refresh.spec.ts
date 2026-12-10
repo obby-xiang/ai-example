@@ -573,16 +573,16 @@ describe('生成式表单提交回包丢失', () => {
     armGenerativeForm(store)
     api.frontendToolResult.mockRejectedValue(new ApiError('Network Error', 0, 'NETWORK_ERROR', null))
 
-    await store.submitGenerativeForm({currency: 'EUR'})
+    await store.submitGenerativeForm({defCodes: ['B']})
 
     const part = findPart(store, 'gf-1')
     expect(store.activeForm?.status).toBe('submitted')
     expect(part).toMatchObject({status: 'pending', requiresAction: false})
-    expect(part?.submittedValues).toEqual({currency: 'EUR'})
+    expect(part?.submittedValues).toEqual({defCodes: ['B']})
     expect(part?.reason).toBeTruthy()
     expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
 
-    await store.submitGenerativeForm({currency: 'EUR'})
+    await store.submitGenerativeForm({defCodes: ['B']})
     expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
   })
 })
@@ -780,7 +780,7 @@ describe('GF 选择卡提交后的只读同步', () => {
 })
 
 describe('刷新收敛未受理的本地尝试', () => {
-  it('GF 提交回包丢失：权威仍 PENDING ⇒ 恢复可填表单与草稿，镜像回到可重建态', async () => {
+  it('GF 提交回包丢失：权威仍 PENDING 且本地已有提交证据 ⇒ 刷新后保持只读待确认，证据不被改写', async () => {
     const store = useAiStore()
     store.sessionId = SESSION
     api.history.mockResolvedValue({
@@ -836,7 +836,7 @@ describe('刷新收敛未受理的本地尝试', () => {
               status: 'pending',
               args: FORM_ARGS,
               result: '',
-              submittedValues: {currency: 'EUR'},
+              submittedValues: {defCodes: ['B']},
               decidedAt: 1_700_000_000_000,
               requiresAction: false
             }
@@ -870,14 +870,14 @@ describe('刷新收敛未受理的本地尝试', () => {
     await store.loadHistory()
 
     const part = findPart(store, 'gf-1')
-    expect(part).toMatchObject({status: 'pending', requiresAction: true})
-    expect(part?.submittedValues).toBeUndefined()
-    expect(part?.decidedAt).toBeUndefined()
-    expect(store.activeForm).toMatchObject({toolCallId: 'gf-1', status: 'filling'})
-    expect(store.activeForm?.values).toEqual({currency: 'EUR'})
-    expect(loadFormDraft('gf-1')).toEqual({currency: 'EUR'})
+    // 未知提交 = 只读待确认：不得因权威仍 PENDING 而重新开放编辑、清除提交证据或重造草稿。
+    expect(part).toMatchObject({status: 'pending', requiresAction: false})
+    expect(part?.submittedValues).toEqual({defCodes: ['B']})
+    expect(part?.decidedAt).toBe(1_700_000_000_000)
+    expect(store.activeForm).toBeNull()
+    expect(loadFormDraft('gf-1')).toBeNull()
 
-    // 刷新写回的镜像不得再带"已提交"快照：下一次载入仍按待填卡重建，而不是永久只读。
+    // 刷新写回的镜像同样保持只读提交事实与证据。
     store.writeMirrorNow()
     const mirror = JSON.parse(sessionStorage.getItem(mirrorStorageKey(SESSION)) ?? '{}') as {
       messages?: Array<{parts?: Array<Record<string, unknown>>}>
@@ -885,11 +885,13 @@ describe('刷新收敛未受理的本地尝试', () => {
     const mirrored = mirror.messages
       ?.flatMap((message) => message.parts ?? [])
       .find((candidate) => candidate.kind === 'tool' && candidate.toolCallId === 'gf-1')
-    expect(mirrored?.submittedValues).toBeUndefined()
-    expect(mirrored?.requiresAction).toBe(true)
+    expect(mirrored?.submittedValues).toEqual({defCodes: ['B']})
+    expect(mirrored?.requiresAction).toBe(false)
 
     await store.loadHistory()
-    expect(store.activeForm).toMatchObject({toolCallId: 'gf-1', status: 'filling'})
+    expect(store.activeForm).toBeNull()
+    expect(findPart(store, 'gf-1')?.submittedValues).toEqual({defCodes: ['B']})
+    expect(findPart(store, 'gf-1')?.decidedAt).toBe(1_700_000_000_000)
   })
 
   it('筛选确认回包丢失：权威仍 PENDING ⇒ 决策快照回滚，草稿可再次提交', async () => {
@@ -1290,16 +1292,17 @@ describe('刷新校正：权威已取消且同轮其他卡仍待填', () => {
 })
 
 describe('同 store 权威仍 PENDING 的再对账', () => {
-  it('未知提交后同 store 再次载入仍 PENDING：活动表单复位可填，可再次提交', async () => {
+  it('未知提交后同 store 再次载入仍 PENDING：保持只读待确认，不清证据也不重复提交', async () => {
     const store = useAiStore()
     store.sessionId = SESSION
     armGenerativeForm(store, 'gf-r1')
-    store.updateFormDraft({currency: 'EUR'})
+    store.updateFormDraft({defCodes: ['B']})
     api.frontendToolResult.mockRejectedValueOnce(new ApiError('Network Error', 0, 'NETWORK_ERROR', null))
 
-    await store.submitGenerativeForm({currency: 'EUR'})
+    await store.submitGenerativeForm({defCodes: ['B']})
     expect(store.activeForm).toMatchObject({toolCallId: 'gf-r1', status: 'submitted'})
     expect(findPart(store, 'gf-r1')).toMatchObject({status: 'pending', requiresAction: false})
+    expect(findPart(store, 'gf-r1')?.submittedValues).toEqual({defCodes: ['B']})
 
     api.history.mockResolvedValue({
       sessionId: SESSION,
@@ -1310,22 +1313,26 @@ describe('同 store 权威仍 PENDING 的再对账', () => {
 
     await store.loadHistory()
 
-    expect(store.activeForm).toMatchObject({toolCallId: 'gf-r1', status: 'filling'})
-    expect(store.activeForm?.values).toEqual({currency: 'EUR'})
+    // 权威 PENDING + 本地已有提交证据：结局仍未知 ⇒ 保持只读待确认，证据不得被清、入口不得重开。
+    expect(store.activeForm).toMatchObject({toolCallId: 'gf-r1', status: 'submitted'})
+    expect(store.activeForm?.values).toEqual({defCodes: ['B']})
     expect(store.activeForm?.error).toBeNull()
-    expect(findPart(store, 'gf-r1')).toMatchObject({status: 'pending', requiresAction: true})
-    expect(findPart(store, 'gf-r1')?.submittedValues).toBeUndefined()
+    expect(findPart(store, 'gf-r1')).toMatchObject({status: 'pending', requiresAction: false})
+    expect(findPart(store, 'gf-r1')?.submittedValues).toEqual({defCodes: ['B']})
+    expect(findPart(store, 'gf-r1')?.decidedAt).toEqual(expect.any(Number))
+    expect(loadFormDraft('gf-r1')).toEqual({defCodes: ['B']})
 
+    // 未收敛前不得自动重发：提交入口被现有只读态拦截。
     api.frontendToolResult.mockResolvedValueOnce({accepted: true})
-    await store.submitGenerativeForm({currency: 'EUR'})
-    expect(api.frontendToolResult).toHaveBeenCalledTimes(2)
+    await store.submitGenerativeForm({defCodes: ['B']})
+    expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
   })
 
-  it('未知取消后同 store 再次载入仍 PENDING：活动表单复位可填，可重试取消', async () => {
+  it('未知取消后同 store 再次载入仍 PENDING：保持结果待确认，不复位可填也不重发取消', async () => {
     const store = useAiStore()
     store.sessionId = SESSION
     armGenerativeForm(store, 'gf-r2')
-    store.updateFormDraft({currency: 'EUR'})
+    store.updateFormDraft({defCodes: ['B']})
     api.frontendToolResult.mockRejectedValueOnce(new ApiError('Network Error', 0, 'NETWORK_ERROR', null))
 
     await store.cancelGenerativeForm()
@@ -1340,17 +1347,22 @@ describe('同 store 权威仍 PENDING 的再对账', () => {
 
     await store.loadHistory()
 
-    expect(store.activeForm).toMatchObject({toolCallId: 'gf-r2', status: 'filling'})
-    expect(store.activeForm?.values).toEqual({currency: 'EUR'})
-    expect(String(store.activeForm?.error ?? '')).toBe('')
+    // 取消结局未知同样是本地终局请求：不得复位成可编辑草稿，也不得重发取消。
+    expect(store.activeForm).toMatchObject({toolCallId: 'gf-r2', status: 'submitting'})
+    expect(store.activeForm?.values).toEqual({defCodes: ['B']})
+    expect(String(store.activeForm?.error ?? '')).toContain('取消结果尚未确认')
     expect(findPart(store, 'gf-r2')).toMatchObject({status: 'pending', requiresAction: true})
+    expect(findPart(store, 'gf-r2')?.decision).toBeUndefined()
+    expect(findPart(store, 'gf-r2')?.decidedAt).toBeUndefined()
+    expect(findPart(store, 'gf-r2')?.reason).toBeTruthy()
+    expect(loadFormDraft('gf-r2')).toEqual({defCodes: ['B']})
 
     api.frontendToolResult.mockResolvedValueOnce({accepted: true})
     await store.cancelGenerativeForm()
-    expect(api.frontendToolResult).toHaveBeenCalledTimes(2)
+    expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
   })
 
-  it('排队卡未知取消后同 store 再次载入仍 PENDING：清未知在途锁，可重新发起取消', async () => {
+  it('排队卡未知取消后同 store 再次载入仍 PENDING：保留未知在途锁，不重发取消', async () => {
     const store = useAiStore()
     store.sessionId = SESSION
     armTwoGenerativeForms(store, ['gf-r3', 'gf-r4'])
@@ -1374,23 +1386,54 @@ describe('同 store 权威仍 PENDING 的再对账', () => {
 
     await store.loadHistory()
 
+    // 未知取消是本地终局请求：锁必须保持，排队与待确认语义不因再次载入而复位。
     expect(store.activeForm).toMatchObject({toolCallId: 'gf-r3', status: 'filling'})
     expect(store.queuedForms.map((entry) => entry.toolCallId)).toContain('gf-r4')
     expect(findPart(store, 'gf-r4')).toMatchObject({status: 'pending', requiresAction: true})
+    expect(findPart(store, 'gf-r4')?.decision).toBeUndefined()
+    expect(findPart(store, 'gf-r4')?.reason).toBeTruthy()
 
     api.frontendToolResult.mockResolvedValueOnce({accepted: true})
     await store.cancelGenerativeForm('gf-r4')
-    expect(api.frontendToolResult).toHaveBeenCalledTimes(2)
+    expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
+  })
+
+  it('权威 PENDING 且本地无提交事实：属于未决草稿，仍恢复可填并保留草稿', async () => {
+    const store = useAiStore()
+    store.sessionId = SESSION
+    armGenerativeForm(store, 'gf-r6')
+    store.updateFormDraft({defCodes: ['A']})
+
+    api.history.mockResolvedValue({
+      sessionId: SESSION,
+      count: 2,
+      messages: [{type: 'USER', text: '填一下'}, historyGenerativeRound(['gf-r6'])]
+    })
+    api.runsCurrent.mockResolvedValue(suspendedGenerativeSnapshot([generativeEntry('gf-r6', 'PENDING', 0)]))
+
+    await store.loadHistory()
+
+    // 纯未决草稿不得被锁成 submitted：可继续编辑，证据字段保持为空。
+    expect(store.activeForm).toMatchObject({toolCallId: 'gf-r6', status: 'filling'})
+    expect(store.activeForm?.values).toEqual({defCodes: ['A']})
+    expect(findPart(store, 'gf-r6')).toMatchObject({status: 'pending', requiresAction: true})
+    expect(findPart(store, 'gf-r6')?.submittedValues).toBeUndefined()
+    expect(findPart(store, 'gf-r6')?.decidedAt).toBeUndefined()
+    expect(loadFormDraft('gf-r6')).toEqual({defCodes: ['A']})
+
+    api.frontendToolResult.mockResolvedValueOnce({accepted: true})
+    await store.submitGenerativeForm({defCodes: ['A']})
+    expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
   })
 
   it('权威非 PENDING（已取消）时同 store 再载入不改写表单单例：不伪造可填', async () => {
     const store = useAiStore()
     store.sessionId = SESSION
     armGenerativeForm(store, 'gf-r5')
-    store.updateFormDraft({currency: 'EUR'})
+    store.updateFormDraft({defCodes: ['B']})
     api.frontendToolResult.mockRejectedValueOnce(new ApiError('Network Error', 0, 'NETWORK_ERROR', null))
 
-    await store.submitGenerativeForm({currency: 'EUR'})
+    await store.submitGenerativeForm({defCodes: ['B']})
     expect(store.activeForm).toMatchObject({toolCallId: 'gf-r5', status: 'submitted'})
 
     api.history.mockResolvedValue({
@@ -1405,7 +1448,7 @@ describe('同 store 权威仍 PENDING 的再对账', () => {
     await store.loadHistory()
 
     expect(store.activeForm).toMatchObject({toolCallId: 'gf-r5', status: 'submitted'})
-    expect(findPart(store, 'gf-r5')?.submittedValues).toEqual({currency: 'EUR'})
+    expect(findPart(store, 'gf-r5')?.submittedValues).toEqual({defCodes: ['B']})
   })
 })
 
