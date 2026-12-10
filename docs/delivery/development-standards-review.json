@@ -37816,6 +37816,42 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改编码或流式解析实现。"},
         "verification-review": {"status":"checked","reason":"K3综合评审确认调研证据和边界，目标架构与迁移未施工未标PASS。"}
       }
+    },
+    {
+      "fingerprint": "sha256:f97e23da3fa51c6e5dca62cc369277be1f426fed9acbb9b6e9b2e680031399f7",
+      "status": "reviewed",
+      "reason": "Task 1建立唯一UiRunProjector和UiRunSnapshot，帧仅在归档成功后进入投影，Tool/Pending回执、结果、claim与期限按单调状态收敛；新增ai:uisnap/ai:uiver同槽同TTL及续期、删除、purge生命周期。独立DeepSeek复审PASS，K3 B1-B4返修后代码PASS且最终两单方法关闭U1；IDEA Reformat无差异，最终test-compile BUILD SUCCESS。整类/全量/前端/服务/真实Redis与模型NOT_RUN，hydrate/result-first和archived缓存删除分别由Task 2/3显式承接。",
+      "reviewedAt": "2026-12-10T11:14:11+08:00",
+      "reviewer": "DeepSeek施工agent-1652/1654/1655/1657；独立DeepSeek agent-1653/1656复审PASS；K3.1 Pro agent-1649代码PASS、agent-1650最终批准提交",
+      "specChanges": [
+        {"change":"SSE展示段与工具事实统一由UiRunProjector投影，只有归档成功才更新。","reason":"消除未入档事实污染快照及并发半状态。","impact":"正常SSE帧型与顺序不变；archivedTranscriptTimeline只作transcript只读缓存且禁入uiSnapshot，Task 3删除。"},
+        {"change":"Tool/Pending状态、结果、回执、claim和expiresAt采用单调合并及首个终态锁。","reason":"迟到帧和滞后PendingToolCall不得回退或制造两份结果事实。","impact":"PENDING/APPROVED正常推进保留，首个终态后冲突结果与决策不覆盖，未决期限可延长、终态期限冻结。"},
+        {"change":"新增ai:uisnap与ai:uiver两个run级Redis键。","reason":"后续批次需要版本化权威UI快照及独立版本计数。","impact":"两键与ai:run同槽同TTL，deleteRun一次同槽DEL扩为15键并纳入续期和purge；本批尚未提供物化或API。"},
+        {"change":"子agent身份自证简化为一条Node命令，主控直接提供agentId和wire路径。","reason":"避免多轮Grep和猜测身份导致门禁失效。","impact":"仍核验profile.bind与当轮usage.record，模型不符停止，不改变项目运行代码。"}
+      ],
+      "files": [
+        {"path":"AGENTS.md","status":"checked","reason":"仅将身份自证流程改为单条Node命令并明确主控提供真实agentId/wire，保留模型不符停止门禁。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java","status":"checked","reason":"仅同步run键族15键注释，原子归档脚本和序号逻辑未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RunStore.java","status":"checked","reason":"新增UI快照键、读口、损坏版本失败关闭、15键同槽删除及续期注释，未接数据库。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java","status":"checked","reason":"续期仍由SessionKeyRegistry派生，仅更新19键等说明，新UI键自动同寿。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SessionKeyRegistry.java","status":"checked","reason":"登记uisnap/uiver为HEARTBEAT run键，run级17→19、总数24→26、心跳6→8并同步注释。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java","status":"checked","reason":"删除旧timeline字段并委托唯一投影，归档成功后同内层锁更新；授权读与订阅收尾保持锁外，异常可观测。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/UiRunProjector.java","status":"checked","reason":"唯一帧投影覆盖parts/pending/terminal，Tool/Pending结果与回执单调收敛，K3终审后recordToolFrame拆分为20行且helpers均低于50行。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/UiRunSnapshot.java","status":"checked","reason":"定义带tenant/user/runEpoch的版本化UI快照、结构化terminal及自包含pending，受控Long字符串化并归一列表。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java","status":"checked","reason":"purge复用RunStore.deleteRun覆盖新键，仅同步15键说明，未新增业务数据库访问。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/tenant/RunKeyScope.java","status":"checked","reason":"仅将run键数量注释更新为15，身份tag和键生成逻辑未改。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/AiController.java","status":"checked","reason":"仅同步session删除说明中的15键，不新增快照API或改变端点行为。"},
+        {"path":"docs/superpowers/plans/2026-12-10-ai-authoritative-recovery.md","status":"checked","reason":"记录五批权威快照施工方案、单方法门禁、K3裁决及Task 2 hydrate/result-first和Task 3 SseChatEmitter明确义务。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用TranscriptEntries、AiJsonUtils、RunStore/SessionKeyRegistry和既有FrameStore，无新增依赖或第二套序列化。"},
+        "java-api-style": {"status":"checked","reason":"新模型使用record与Spring/Jackson现有注解，集合判空工具化；K3拆分后相关方法均低于50行，10个后端生产文件IDEA Reformat返回ok。"},
+        "logging-exception-safety": {"status":"checked","reason":"投影异常在activity/wake和收尾后锁外上抛，损坏版本抛AiStateUnavailableException，不吞错误或伪装未归档。"},
+        "toc-interaction": {"status":"checked","reason":"本批不新增前端提示或操作，保留正常确认/拒绝和表单回执语义，为后续无干扰恢复提供权威事实。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"归档成功才投影且读写同内层emitLock，Redis授权读在锁外；新键含tenant/user run tag、同槽同TTL并纳入删除/续期/purge。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"本批仅消费既有frame Map和文本段，未改SseChunkParser、UTF-8解码、Unicode拆帧或SSE帧白名单。"},
+        "verification-review": {"status":"checked","reason":"逐方法RED/GREEN及C1-C4复验有原始日志；K3 B1-B4返修后最终lateConfirmDecision与staleSuspendedFrame各1/0，格式化后835测试源test-compile成功；整类/全量/服务/真实环境NOT_RUN。"}
+      }
     }
   ]
 }

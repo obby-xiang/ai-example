@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 是合法且必然发生的（{@code runId} 不是跨租户唯一性证明），于是：
  * <ul>
  * <li>后建的一方 {@code GET} 会读到<b>别人的快照</b>（历史、context、挂起工具调用全在里面）；</li>
- * <li>{@code deleteRun} 的 13 键 {@code DEL} 会删掉<b>别人那一轮</b>的全部运行态；</li>
+ * <li>{@code deleteRun} 的 15 键 {@code DEL} 会删掉<b>别人那一轮</b>的全部运行态；</li>
  * <li>{@code ai:runs} 索引只记 runId，启动发现与列表分不清归属。</li>
  * </ul>
  *
@@ -80,7 +80,7 @@ class RunStoreTenantIsolationTest {
 			assertThat(created.getTenantId()).isEqualTo(TENANT_B);
 			assertThat(this.store.get(RUN_ID).getSessionId()).isEqualTo(SESSION_B);
 
-			// 13 键 DEL 在自己的身份下发生：不得碰别人的同名轮次
+			// 15 键 DEL 在自己的身份下发生：不得碰别人的同名轮次
 			this.fake.enableClusterMode();
 			this.store.deleteRun(RUN_ID);
 			assertThat(this.store.get(RUN_ID)).isNull();
@@ -182,7 +182,7 @@ class RunStoreTenantIsolationTest {
 		}
 	}
 
-	/** 13 键删除与多键 Lua 的同槽前提：全部 run 级键共享<b>同一个</b>含身份的 tag。 */
+	/** 15 键删除与多键 Lua 的同槽前提：全部 run 级键共享<b>同一个</b>含身份的 tag。 */
 	@Test
 	void everyRunLevelKeyOfOneTurnSharesTheIdentityScopedSlot() {
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B, USER_B)) {
@@ -194,10 +194,11 @@ class RunStoreTenantIsolationTest {
 					this.store.pendingKey(RUN_ID), this.store.claimKey(RUN_ID), this.store.ledgerKey(RUN_ID),
 					this.store.idemKey(RUN_ID), this.store.seqKey(RUN_ID), this.store.xeventsKey(RUN_ID),
 					this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID), this.store.reqKey(RUN_ID),
-					this.store.decidedKey(RUN_ID), this.store.runLeaseEpochKey(RUN_ID))) {
+					this.store.decidedKey(RUN_ID), this.store.runLeaseEpochKey(RUN_ID),
+					this.store.uiSnapshotKey(RUN_ID), this.store.uiSnapshotVersionKey(RUN_ID))) {
 				slots.add(FakeLeaseRedis.slot(key));
 			}
-			assertThat(slots).as("一轮的 13 键必须同槽（deleteRun 才是一条原子 DEL）").hasSize(1);
+			assertThat(slots).as("一轮的 15 键必须同槽（deleteRun 才是一条原子 DEL）").hasSize(1);
 		}
 	}
 

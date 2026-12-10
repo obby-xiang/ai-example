@@ -445,7 +445,7 @@ class SseChatEmitterFrameStoreTest {
 		SseChatEmitter out = emitter(new InMemoryRunStore());
 		out.toolStart(pending("t1"));
 		@SuppressWarnings("unchecked")
-		List<Object> timeline = (List<Object>) ReflectionTestUtils.getField(out, "transcriptTimeline");
+		List<Object> timeline = (List<Object>) (List<?>) out.projector().transcriptTimeline();
 		assertThat(timeline).isNotNull();
 		timeline.add(null);
 		Logger logger = (Logger) LoggerFactory.getLogger(SseChatEmitter.class);

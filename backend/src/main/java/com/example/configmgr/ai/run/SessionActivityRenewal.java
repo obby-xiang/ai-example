@@ -52,7 +52,7 @@ import java.util.function.Function;
  *   <li><b>不每拍 HGETALL</b>：只 {@code HMGET} 固定的 8 个游标字段（含超容量 run 页的页内偏移）；
  *       待决确认字段只对"本拍切片内的 run"再 {@code HMGET} 一次（≤ {@link #RUNS_PER_PASS} × 3 个字段）。
  *       字段数有固定上界，读取量不随字段增长。</li>
- *   <li><b>额外轮不建待决确认游标</b>：触发 run / current run 若不在当前 run 页切片里，只续其 17 条登记键；
+ *   <li><b>额外轮不建待决确认游标</b>：触发 run / current run 若不在当前 run 页切片里，只续其 19 条登记键；
  *       待决条目确认键交给全量 run 页处理。确认游标只为"当前切片内、尚未扫完"的 run 保留，
  *       因此同时存在的确认字段 ≤ {@link #RUNS_PER_PASS} × 3。</li>
  *   <li><b>pending 有成员与字节上限</b>：每个 pending 最多 {@link #PENDING_MEMBER_CAP} 个成员、
@@ -596,7 +596,7 @@ public class SessionActivityRenewal {
     /**
      * 规划本拍的 run 键：全量 SET 的一页（按 {@link #RUNS_PER_PASS} 分拍）+ 触发/当前 run 的登记键 + 活动 ZSET 一页。
      *
-     * <p>额外轮（触发 run / current run）<b>不</b>建立待决确认游标：它们不在当前页切片里时只续 17 条登记键，
+     * <p>额外轮（触发 run / current run）<b>不</b>建立待决确认游标：它们不在当前页切片里时只续 19 条登记键，
      * 待决条目确认键由全量 run 页覆盖，避免不同轮在跨拍期间累积确认字段。
      */
     private void planRuns(long tenantId, long userId, String sessionId, String runId, String cursorKey,
@@ -692,7 +692,7 @@ public class SessionActivityRenewal {
     }
 
     /**
-     * 额外轮只续 17 条登记键；不建立/推进表单游标（表单交给全量 run 页）。
+     * 额外轮只续 19 条登记键；不建立/推进表单游标（表单交给全量 run 页）。
      */
     private void planExtraRunKeys(RenewalPlan plan, String sessionId, String runId, Set<String> processed) {
         if (StringUtils.isBlank(runId) || !processed.add(runId)) {
@@ -888,7 +888,7 @@ public class SessionActivityRenewal {
     }
 
     /**
-     * 单个 run 的 18 条续期键：17 条登记键 + 1 条导出草稿键。
+     * 单个 run 的 20 条续期键：19 条登记键 + 1 条导出草稿键。
      */
     private void addRunKeysFor(RenewalPlan plan, String sessionId, String runId) {
         addRunKeys(plan.keys, SessionKeyRegistry.Renewal.HEARTBEAT, runId);

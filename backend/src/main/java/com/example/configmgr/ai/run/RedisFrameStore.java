@@ -44,7 +44,7 @@ import java.util.function.LongSupplier;
  * <p>各族键名都带身份化的 {@code {<tenantId>:<userId>:run:<runId>}} hash tag
  * （{@code <prefix>{[<t>:<u>:]run:<runId>}}，见 {@link RunStore#runScopedKey(String, String)}）：
  * 它们与快照/台账等同属 {@code deleteRun} 的
- * "一轮 13 键"，同 tag 才能让轮次回收是一条原子 {@code DEL}。下列键形为可读性省去 tag。</p>
+ * "一轮 15 键"，同 tag 才能让轮次回收是一条原子 {@code DEL}。下列键形为可读性省去 tag。</p>
  * <ul>
  * <li>{@code ai:xevents:<runId>} Stream —— 帧事件日志：{@code XADD key MAXLEN ~ <窗口> <seq>-0
  * seq <n> frame <json>}（近似裁剪；<b>窗口 = min(条数窗口 {@link #STREAM_WINDOW}, 字节预算推导的等效窗口)</b>，

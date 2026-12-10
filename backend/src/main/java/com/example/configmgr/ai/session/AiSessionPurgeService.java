@@ -68,7 +68,7 @@ import java.util.concurrent.CompletableFuture;
  * <ol>
  * <li>{@code chat:mem:*}（当前身份键 + <b>本会话的 staging 中间态</b>）；staging 由同槽会话索引精确枚举，
  * 删除与索引摘成员走同槽 Lua 的有界 pipeline；残留或结果不可知一律 {@code complete=false}；</li>
- * <li>该会话每一轮的<b>13 个 run 级键</b>（委托 {@link RunStore#deleteRun(String)}，按 run 逐个删，
+ * <li>该会话每一轮的<b>15 个 run 级键</b>（委托 {@link RunStore#deleteRun(String)}，按 run 逐个删，
  * 不使用 KEYS/通配删除）；观测/取消键与 xtrim/固定 xack 以逐 run 单键 DEL pipeline 精确销毁；
  * 同一 run 的导出筛选 draft 与 pending toolCallId 对应的 confirmed 键也在删除 run 发现键前精确销毁，
  * 失败保留 run 与 pending 供重试；</li>
@@ -113,7 +113,7 @@ import java.util.concurrent.CompletableFuture;
  *
  * <h2>活跃 run</h2>
  * 非终态快照（或会话门仍指向它）= 活跃：先 {@link CancellationRegistry#cancel}（已取消则跳过，
- * 不重复副作用），再在短窗口内等它落终态。落不了终态的 run <b>不删 13 键</b>（会被正在收尾的
+ * 不重复副作用），再在短窗口内等它落终态。落不了终态的 run <b>不删 15 键</b>（会被正在收尾的
  * 写回/重启续跑复活），列入 {@code deferred}；结果 {@code complete=false}，pending 保留由调度
  * 在终态后补删。记忆写回由 {@link SessionPurgeGuard} 单独拦截（终局 {@code saveAll} 不再复活历史）。
  *
@@ -196,7 +196,7 @@ public class AiSessionPurgeService {
 
     /**
      * 取消收尾的窄入口（F3）：取消旗标写完之后，驱动进程已死的轮次没有任何人写终态 ——
-     * 只等 {@code awaitTerminal} 必然超时，13 键会被反复延后（pending 与守卫只在重试/真实用户活动时
+     * 只等 {@code awaitTerminal} 必然超时，15 键会被反复延后（pending 与守卫只在重试/真实用户活动时
      * 按 24h 滑动续期，停止活动后随整组会话数据到期）。**字段注入 + ObjectProvider** 保持构造器签名（多份既有用例
      * 直接 {@code new}），也不把销毁流程与 AI 运行面的创建顺序耦合；未装配（轻装配/单测）时
      * 保持旧行为：只写旗标 + 等一个短窗口。
@@ -255,7 +255,7 @@ public class AiSessionPurgeService {
     }
 
     /**
-     * 延后删除的活跃 run（终态后重试同一端点即可补删 13 键）。
+     * 延后删除的活跃 run（终态后重试同一端点即可补删 15 键）。
      */
     public record DeferredView(String runId, String status, String reason) {
     }
@@ -492,7 +492,7 @@ public class AiSessionPurgeService {
 
     private DeletionViews deleteAllTargets(PurgeExecution execution, Enumeration current, List<String> errors,
                                            List<String> warnings) {
-        // Redis 面：记忆 → 按 run 删 13 键 → 上下文 → 会话记录/草稿
+        // Redis 面：记忆 → 按 run 删 15 键 → 上下文 → 会话记录/草稿
         // → 最后才删 sessionRuns/sessionActive/sessionCurrent 三把发现键（仅当主体无错误且无 defer）。
         // 状态刷新阶段读到的终态快照随枚举结果带下来：删除阶段对同一把键不再整份重读
         // （活跃轮不受影响 —— 它们仍要重新读一次判活，见 deleteOrDefer）。
@@ -1178,7 +1178,7 @@ public class AiSessionPurgeService {
             try {
                 latest = this.runStore.get(target.runId());
             } catch (RuntimeException ex) {
-                // 读不出来就保守地不删（13 键删一半比延后更糟）；重试时再判。
+                // 读不出来就保守地不删（15 键删一半比延后更糟）；重试时再判。
                 deferred.add(new DeferredView(target.runId(), target.status(), "STATUS_UNREADABLE"));
                 runViews.add(new RunView(target.runId(), target.status(), true, false, true));
                 errors.add("run[" + target.runId() + "]: 读状态失败（" + safeFailure() + "）");
@@ -1215,7 +1215,7 @@ public class AiSessionPurgeService {
             this.runStore.deleteRun(target.runId());
             runViews.add(new RunView(target.runId(), status, false, true, false));
         } catch (RuntimeException ex) {
-            errors.add("run[" + target.runId() + "]: 13 键删除失败（可重试）：" + safeFailure());
+            errors.add("run[" + target.runId() + "]: 15 键删除失败（可重试）：" + safeFailure());
             runViews.add(new RunView(target.runId(), status, false, false, false));
         }
     }
@@ -1237,7 +1237,7 @@ public class AiSessionPurgeService {
     }
 
     /**
-     * 13 键之外的观测/取消键与帧附加键。单键 DEL 在受管连接的 Lettuce async 回调内统一等待；
+     * 15 键之外的观测/取消键与帧附加键。单键 DEL 在受管连接的 Lettuce async 回调内统一等待；
      * xack 的固定 run HASH 在此精确删除，旧动态 token 键仍按原短 TTL 退出。
      */
     private void deleteObservabilityKeys(PurgeExecution execution, String runId, List<String> errors) {

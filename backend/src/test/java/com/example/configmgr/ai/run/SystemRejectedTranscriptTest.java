@@ -189,11 +189,10 @@ class SystemRejectedTranscriptTest {
 		emitText(out, "前");
 		emitText(out, "后");
 		emitText(out, "独立");
-		@SuppressWarnings("unchecked")
-		List<Object> timeline = (List<Object>) ReflectionTestUtils.getField(out, "transcriptTimeline");
-		ReflectionTestUtils.setField(timeline.get(0), "entryId", "entry-a");
-		ReflectionTestUtils.setField(timeline.get(1), "entryId", "entry-a");
-		ReflectionTestUtils.setField(timeline.get(2), "entryId", "entry-b");
+		List<UiRunProjector.TranscriptSegment> timeline = out.projector().transcriptTimeline();
+		timeline.get(0).entryId = "entry-a";
+		timeline.get(1).entryId = "entry-a";
+		timeline.get(2).entryId = "entry-b";
 		assertThat(out.isTranscriptContentClaimed("前后", "")).isTrue();
 		assertThat(out.isTranscriptContentClaimed("独立", "")).isTrue();
 		assertThat(out.isTranscriptContentClaimed("前", "")).isFalse();

@@ -47,15 +47,15 @@ JSON 序列化按数据用途分界：模型接口出入参、模型记忆、工
 
 K3.1 Pro 子智能体按任务关系和上下文长度调度，不得机械地每批新建。同一小任务、连续短返修或短复核且上下文较短时优先复用，原则上单实例不超过 4 轮对话；达到第 5 轮、开始无关任务或上下文明显膨胀时新建。独立审查必须独立于施工者，但同一审查者可承接本批短返修的连续复核。DeepSeek 子智能体不受此轮数限制，可以复用。
 
-派发子智能体时必须明确要求其在开始任何读取、修改、测试、提交或其他操作前，先通过可核验的运行时元数据自证实际模型身份；任务名称、描述、提示词声明、环境变量或自称均不算身份凭证。实际模型无法确认或不符合本任务指定模型时，子智能体必须立即停止并报告主控，不得执行任何任务操作。主控必须核验实际模型，禁止让非指定模型施工、审查或代替指定模型出具结论，禁止私自更换模型；确需更换必须先取得用户明确授权。
+派发子智能体时，主控必须先通过 Agent/TaskList 返回的实际 `model` 元数据核验模型，并在提示词中直接提供子智能体的真实 `agentId`、要求的完整模型名和其自身 `wire.jsonl` 的完整绝对路径；禁止让子智能体猜测 `agentId`、会话目录或 wire 路径。模型不符时主控必须立即停止该任务，禁止私自更换模型；确需更换必须先取得用户明确授权。
 
-模型身份自证必须按以下步骤执行：
+子智能体在开始任何项目读取、修改、测试、提交或其他任务操作前，只执行下面**一条命令**完成身份自证，禁止再用多轮 Grep、环境变量猜测或自称代替证明（将最后的路径替换为主控提供的实际路径）：
 
-1. 从当前运行上下文确认自己的 `agentId` 和会话目录，定位**当前子智能体自己的** `<KIMI_SESSION_DIR>/agents/<agentId>/wire.jsonl`；不得读取主控或其他 agent 的日志冒充分身份，也不得读取密钥文件。
-2. 用 Grep 检查该文件的 `profile.bind` 记录：最新绑定必须属于当前 `agentId`，且 `modelAlias` 等于任务要求的完整模型名；若其后存在切换为其他模型的绑定，立即失败。
-3. 用 Grep 检查该文件的 `usage.record` 记录：必须找到本回合新产生的实际 token 计量，其 `agentId`、`model` 均匹配要求，时间戳与当前时间相近；历史回合记录不能代替本轮证明。
-4. 向主控报告所用 `wire.jsonl` 路径、`agentId`、绑定的 `modelAlias`、当轮 `usage.record.model` 及记录时间。任一记录缺失、过期、不一致或文件不可访问，都必须停止操作。
-5. 主控可用任务元数据中的 `model` 字段交叉核验，但该字段不能代替子智能体按上述步骤完成自证。
+```bash
+node -e "const a=require('fs').readFileSync(process.argv[1],'utf8').trim().split(/\r?\n/).map(JSON.parse),b=a.findLast(x=>x.type==='profile.bind'),u=a.findLast(x=>x.type==='usage.record');console.log(JSON.stringify({agentId:b?.agentId,modelAlias:b?.modelAlias,usageAgentId:u?.agentId,usageModel:u?.model,usageTime:u?.time??u?.timestamp}))" "<AGENT_WIRE_JSONL_ABSOLUTE_PATH>"
+```
+
+命令输出的 `agentId` 与 `usageAgentId` 必须等于主控提供的 `agentId`，`modelAlias` 与 `usageModel` 必须等于任务要求的完整模型名，`usageTime` 必须接近当前时间。子智能体报告上述输出后继续任务；命令失败、字段缺失、模型不符或时间过期时必须立即停止并报告主控，不得执行任何项目操作。
 
 派发任何子智能体时，提示词必须显式提供**仓库根目录、目标 worktree、brief、施工报告、审查报告、diff/stat、测试日志及其他所需证据的完整绝对路径**，并说明哪个路径是实际施工／审查对象。禁止只给相对路径、目录别名或让子智能体自行猜测、搜索工作区。子智能体开始工作前必须核对绝对路径与目标 worktree；路径缺失或不一致时应明确报告主控，不得擅自改读主仓、其他 worktree 或同名目录替代。审查结论必须基于目标 worktree 的当前实际 diff 与指定证据，路径错误形成的结论无效。
 

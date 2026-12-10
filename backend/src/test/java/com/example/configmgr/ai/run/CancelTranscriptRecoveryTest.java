@@ -527,21 +527,17 @@ class CancelTranscriptRecoveryTest {
 
 	@SuppressWarnings("unchecked")
 	private static void ownLocalTool(SseChatEmitter emitter, String toolCallId, String entryId) {
-		List<Object> timeline = (List<Object>) ReflectionTestUtils.getField(emitter, "transcriptTimeline");
-		for (Object segment : timeline) {
-			if (toolCallId.equals(ReflectionTestUtils.getField(segment, "toolCallId"))) {
-				ReflectionTestUtils.setField(segment, "entryId", entryId);
+		for (UiRunProjector.TranscriptSegment segment : emitter.projector().transcriptTimeline()) {
+			if (toolCallId.equals(segment.toolCallId)) {
+				segment.entryId = entryId;
 			}
 		}
 	}
 
-	@SuppressWarnings("unchecked")
 	private static void ownLocalReasoning(SseChatEmitter emitter, long seq, String entryId) {
-		List<Object> timeline = (List<Object>) ReflectionTestUtils.getField(emitter, "transcriptTimeline");
-		for (Object segment : timeline) {
-			if ("reasoning".equals(ReflectionTestUtils.getField(segment, "kind"))
-				&& Long.valueOf(seq).equals(ReflectionTestUtils.getField(segment, "seq"))) {
-				ReflectionTestUtils.setField(segment, "entryId", entryId);
+		for (UiRunProjector.TranscriptSegment segment : emitter.projector().transcriptTimeline()) {
+			if ("reasoning".equals(segment.kind) && seq == segment.seq) {
+				segment.entryId = entryId;
 			}
 		}
 	}
@@ -552,7 +548,7 @@ class CancelTranscriptRecoveryTest {
 	}
 
 	private static Object transcriptSegment(String kind, String text, String toolCallId, long seq) throws Exception {
-		Class<?> type = Class.forName("com.example.configmgr.ai.run.SseChatEmitter$TranscriptSegment");
+		Class<?> type = Class.forName("com.example.configmgr.ai.run.UiRunProjector$TranscriptSegment");
 		java.lang.reflect.Constructor<?> constructor = type.getDeclaredConstructor(String.class, String.class,
 			String.class, long.class, String.class);
 		constructor.setAccessible(true);

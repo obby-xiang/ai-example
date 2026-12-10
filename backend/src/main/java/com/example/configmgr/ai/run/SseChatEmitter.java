@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.run.UiRunProjector.TranscriptSegment;
 import com.example.configmgr.common.jackson.JsonValues;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.common.ErrorCodes;
@@ -588,12 +589,18 @@ public class SseChatEmitter {
     private final Object emitLock = new Object();
 
     /**
-     * 本写出器实际归档的展示段；只在 emitLock 内读写，不从聚合 AssistantMessage 反推。
+     * 本轮的<b>唯一 UI 投影</b>：展示段、工具事实与待决条目都只记录在这里。
+     *
+     * <p>既有 transcript 读取路径、后续 UI 快照与终态 outbox 消费的是同一份状态；
+     * 写出器不再自己维护第二份时间线。
      */
-    private final List<TranscriptSegment> transcriptTimeline = new ArrayList<>();
+    private final UiRunProjector projector;
 
     /**
-     * 每个 emitter 至多一份归档重建缓存；实时帧推进代次时失效。均在 emitLock 内访问。
+     * 既有 transcript 算法的<b>只读派生缓存</b>：由归档帧用同一投影规则重建，
+     * 仅当本地时间线不完整时供 transcript 回退读取。
+     *
+     * <p><b>严禁</b>作为 {@link #uiSnapshot()} 的数据源；Task 3（outbox 切换）随旧恢复链删除。
      */
     private long transcriptFrameGeneration;
     private long archivedTranscriptGeneration = -1L;
@@ -765,6 +772,7 @@ public class SseChatEmitter {
                           Executor deliveryExecutor, int queueCapacity, int maxFrameBytes, SseWriteBudget writeBudget,
                           FrameWakeBus wakeBus, FrameWakeListener wakeListener, ToolResultLimiter resultLimiter) {
         this.runId = runId;
+        this.projector = new UiRunProjector(runId);
         this.store = store;
         this.frames = frames;
         this.wakeBus = wakeBus;
@@ -828,6 +836,35 @@ public class SseChatEmitter {
 
     public String runId() {
         return this.runId;
+    }
+
+    /**
+     * 本轮<b>唯一 UI 投影</b>：既有 transcript 读取、UI 快照与后续 outbox 共用。
+     */
+    UiRunProjector projector() {
+        return this.projector;
+    }
+
+    /**
+     * 投影时间线（读取唯一来源）。写出器自己的 transcript 算法只读它，不再持有第二份引用。
+     */
+    private List<TranscriptSegment> transcriptTimeline() {
+        return this.projector.transcriptTimeline();
+    }
+
+    /**
+     * 物化当前 UI 快照（整体替换语义；{@code coveredSeq} 之后按增量续传）。
+     *
+     * <p>身份取本轮<b>记录身份</b>（与帧投递同一解析口）；不可确认时写 0/0，调用方不得据此放行。
+     */
+    public UiRunSnapshot uiSnapshot() {
+        TenantUser identity = deliveryIdentity();
+        long tenantId = identity == null ? 0L : identity.tenantId();
+        long userId = identity == null ? 0L : identity.userId();
+        long runEpoch = this.store.heldRunEpoch(this.runId);
+        synchronized (this.emitLock) {
+            return this.projector.snapshot(runEpoch, tenantId, userId);
+        }
     }
 
     /**
@@ -2825,7 +2862,7 @@ public class SseChatEmitter {
         frame.put("stateKey", stateKey);
         frame.put("pendingKey", pendingKey);
         frame.put("writtenBy", writtenBy);
-        emit(frame);
+        emitAndProject(frame, () -> this.projector.recordPendings(pendings));
     }
 
     /**
@@ -2879,7 +2916,7 @@ public class SseChatEmitter {
         frame.put("name", pending.getName());
         frame.put("kind", pending.getKind());
         frame.put("args", pending.getArguments());
-        emit(frame);
+        emitAndProject(frame, () -> this.projector.recordPending(pending));
     }
 
     /**
@@ -3039,7 +3076,7 @@ public class SseChatEmitter {
             frame.put("preflight", preflight);
         }
         markModelView(frame, pending.getName(), result);
-        return isFrameArchived(frame);
+        return emitAndProject(frame, () -> this.projector.recordPending(pending));
     }
 
     /**
@@ -3059,7 +3096,7 @@ public class SseChatEmitter {
         // 不可撤销位随帧下发（additive；false 也显式给，
         // 前端据此决定是否在卡上叠加复选框 —— 普通确认卡因此一字不动）。
         frame.put("irreversible", pending.isIrreversible());
-        emit(frame);
+        emitAndProject(frame, () -> this.projector.recordPending(pending));
     }
 
     public void confirmDecision(PendingToolCall pending, String decision, String reason, long waitedMs) {
@@ -3073,7 +3110,7 @@ public class SseChatEmitter {
         // F5 批准绑定：决策回执带同一份预检指纹（审计上"批准的是哪一版预检"可自证）
         frame.put("preflightHash", pending.getPreflight() == null ? null
                 : pending.getPreflight().get("reportHash"));
-        emit(frame);
+        emitAndProject(frame, () -> this.projector.recordPending(pending));
     }
 
     /**
@@ -3095,7 +3132,7 @@ public class SseChatEmitter {
             // T4 同口径（纯增量）：有时限的前端工具一并给出绝对时钟，前端不必用本地常量推断到期时刻。
             frame.put("expiresAt", expiresAtEpochMs(frame, timeoutSeconds));
         }
-        emit(frame);
+        emitAndProject(frame, () -> this.projector.recordPending(pending));
     }
 
     /**
@@ -3123,7 +3160,7 @@ public class SseChatEmitter {
         frame.put("result", ToolResultUserText.forUser(outcome, pending.getName(), code, result, target));
         frame.put("userTextCode", ToolResultUserText.userTextCode(outcome, pending.getName(), code, target));
         markModelView(frame, pending.getName(), result);
-        emit(frame);
+        emitAndProject(frame, () -> this.projector.recordPending(pending));
     }
 
     /**
@@ -3376,7 +3413,7 @@ public class SseChatEmitter {
             }
         }
         synchronized (this.emitLock) {
-            List<TranscriptEntry.SegmentView> local = transcriptSegments(this.transcriptTimeline, entryId,
+            List<TranscriptEntry.SegmentView> local = transcriptSegments(this.transcriptTimeline(), entryId,
                     expectedCalls, text, reasoning, correctionEvidence);
             if (log.isDebugEnabled()) {
                 log.debug("transcript segment candidate source=local entryId={} calls={} expectedTextChars={} "
@@ -3466,7 +3503,7 @@ public class SseChatEmitter {
     }
 
     private void logLocalTranscriptMismatch(String entryId, String text, String reasoning) {
-        int total = this.transcriptTimeline.size();
+        int total = this.transcriptTimeline().size();
         log.debug("local transcript candidate mismatch runId={} entryId={} expectedTextChars={} "
                         + "expectedReasoningChars={} localSegments={} localSegmentSample={}/{} segments={}",
                 this.runId, entryId, StringUtils.length(text), StringUtils.length(reasoning), total,
@@ -3475,10 +3512,10 @@ public class SseChatEmitter {
     }
 
     private List<Map<String, Object>> localTranscriptSegmentSummary() {
-        int sampleSize = Math.min(this.transcriptTimeline.size(), TRANSCRIPT_LOG_SEGMENT_LIMIT);
+        int sampleSize = Math.min(this.transcriptTimeline().size(), TRANSCRIPT_LOG_SEGMENT_LIMIT);
         List<Map<String, Object>> sample = new ArrayList<>(sampleSize);
         for (int i = 0; i < sampleSize; i++) {
-            TranscriptSegment segment = this.transcriptTimeline.get(i);
+            TranscriptSegment segment = this.transcriptTimeline().get(i);
             Map<String, Object> view = new LinkedHashMap<>();
             view.put("kind", segment.kind);
             view.put("textChars", StringUtils.length(segment.text));
@@ -3493,7 +3530,7 @@ public class SseChatEmitter {
 
     public List<TranscriptEntry.SegmentView> transcriptClaimedToolTextSegments(String text, String reasoning) {
         synchronized (this.emitLock) {
-            List<TranscriptEntry.SegmentView> local = claimedToolTextSegments(this.transcriptTimeline, text, reasoning);
+            List<TranscriptEntry.SegmentView> local = claimedToolTextSegments(this.transcriptTimeline(), text, reasoning);
             if (local != null) {
                 return local;
             }
@@ -3516,11 +3553,11 @@ public class SseChatEmitter {
         TranscriptContent content = archived == null ? null
                 : transcriptToolContent(archived, calls, text, reasoning, correctionEvidence);
         synchronized (this.emitLock) {
-            if (content != null && hasConflictingTranscriptToolOwners(archived, this.transcriptTimeline, calls)) {
+            if (content != null && hasConflictingTranscriptToolOwners(archived, this.transcriptTimeline(), calls)) {
                 return null;
             }
             return content != null ? content
-                    : transcriptToolContent(this.transcriptTimeline, calls, text, reasoning, correctionEvidence);
+                    : transcriptToolContent(this.transcriptTimeline(), calls, text, reasoning, correctionEvidence);
         }
     }
 
@@ -3536,7 +3573,7 @@ public class SseChatEmitter {
             return transcriptFullText(archived);
         }
         synchronized (this.emitLock) {
-            return transcriptFullText(this.transcriptTimeline);
+            return transcriptFullText(this.transcriptTimeline());
         }
     }
 
@@ -3593,12 +3630,12 @@ public class SseChatEmitter {
 
     public TranscriptContent transcriptTrailingContent() {
         synchronized (this.emitLock) {
-            TranscriptContent local = transcriptTrailingContent(this.transcriptTimeline);
+            TranscriptContent local = transcriptTrailingContent(this.transcriptTimeline());
             if (local != null) {
                 return local;
             }
-            if (!this.transcriptTimeline.isEmpty() && this.transcriptTimeline.getLast().entryId != null
-                    && !"tool".equals(this.transcriptTimeline.getLast().kind)) {
+            if (!this.transcriptTimeline().isEmpty() && this.transcriptTimeline().getLast().entryId != null
+                    && !"tool".equals(this.transcriptTimeline().getLast().kind)) {
                 return null;
             }
         }
@@ -3632,7 +3669,7 @@ public class SseChatEmitter {
             return false;
         }
         synchronized (this.emitLock) {
-            if (isTranscriptContentClaimed(this.transcriptTimeline, text, reasoning)) {
+            if (isTranscriptContentClaimed(this.transcriptTimeline(), text, reasoning)) {
                 return true;
             }
         }
@@ -4038,7 +4075,7 @@ public class SseChatEmitter {
         try {
             List<TranscriptSegment> local;
             synchronized (this.emitLock) {
-                local = List.copyOf(this.transcriptTimeline);
+                local = List.copyOf(this.transcriptTimeline());
             }
             Map<Long, List<TranscriptSegment>> localBySeq = transcriptSegmentsBySeq(local);
             Map<Long, List<TranscriptSegment>> archivedBySeq = transcriptSegmentsBySeq(archived);
@@ -4145,7 +4182,7 @@ public class SseChatEmitter {
                 }
                 return null;
             }
-            recordTranscriptFrame(timeline, frame, seq);
+            UiRunProjector.recordTranscriptFrameInto(timeline, frame, seq);
         }
         return timeline;
     }
@@ -4196,17 +4233,15 @@ public class SseChatEmitter {
     private List<TranscriptSegment> withTranscriptEntryIds(List<TranscriptSegment> archived) {
         int localIndex = 0;
         for (TranscriptSegment segment : archived) {
-            while (localIndex < this.transcriptTimeline.size()
-                    && this.transcriptTimeline.get(localIndex).seq < segment.seq) {
+            while (localIndex < this.transcriptTimeline().size()
+                    && this.transcriptTimeline().get(localIndex).seq < segment.seq) {
                 localIndex++;
             }
-            for (int i = localIndex; i < this.transcriptTimeline.size()
-                    && this.transcriptTimeline.get(i).seq == segment.seq; i++) {
-                TranscriptSegment local = this.transcriptTimeline.get(i);
+            for (int i = localIndex; i < this.transcriptTimeline().size()
+                    && this.transcriptTimeline().get(i).seq == segment.seq; i++) {
+                TranscriptSegment local = this.transcriptTimeline().get(i);
                 if (local.kind.equals(segment.kind) && StringUtils.equals(local.toolCallId, segment.toolCallId)) {
-                    if (segment.entryId == null && local.entryId != null) {
-                        segment.entryId = local.entryId;
-                    }
+                    UiRunProjector.copyEntryIfAbsent(segment, local);
                     break;
                 }
             }
@@ -4237,7 +4272,7 @@ public class SseChatEmitter {
             return null;
         }
         for (TranscriptSegment segment : candidate) {
-            segment.entryId = entryId;
+            UiRunProjector.claimEntry(segment, entryId);
         }
         return transcriptSegmentViews(candidate);
     }
@@ -4495,109 +4530,13 @@ public class SseChatEmitter {
     }
 
     private static int transcriptToolSegment(List<TranscriptSegment> timeline, String toolCallId) {
-        if (StringUtils.isBlank(toolCallId)) {
-            return -1;
-        }
-        for (int i = 0; i < timeline.size(); i++) {
-            TranscriptSegment segment = timeline.get(i);
-            if ("tool".equals(segment.kind) && toolCallId.equals(segment.toolCallId)) {
-                return i;
-            }
-        }
-        return -1;
+        return UiRunProjector.toolSegment(timeline, toolCallId);
     }
 
     private void recordTranscriptFrame(Map<String, Object> frame, long seq) {
         this.transcriptFrameGeneration++;
         this.archivedTranscriptTimeline = null;
-        recordTranscriptFrame(this.transcriptTimeline, frame, seq);
-    }
-
-    private static void recordTranscriptFrame(List<TranscriptSegment> timeline, Map<String, Object> frame, long seq) {
-        String type = String.valueOf(frame.get("type"));
-        Long atMs = JsonValues.longValue(frame.get("atMs"));
-        String kind = frame.get("kind") instanceof String value ? value : null;
-        if (("message_start".equals(type) || "message_end".equals(type))
-                && ("text".equals(kind) || "reasoning".equals(kind))) {
-            if (!timeline.isEmpty()) {
-                TranscriptSegment last = timeline.getLast();
-                last.messageBoundary = true;
-                if ("message_end".equals(type) && kind.equals(last.kind)) {
-                    last.endedAt = atMs;
-                }
-            }
-            return;
-        }
-        if ("delta".equals(type)) {
-            if (!(frame.get("text") instanceof String text) || text.isEmpty()) {
-                return;
-            }
-            String deltaKind = "reasoning".equals(kind) ? "reasoning" : "text";
-            TranscriptSegment last = timeline.isEmpty() ? null : timeline.getLast();
-            if (last != null && deltaKind.equals(last.kind) && !last.messageBoundary) {
-                last.text.append(text);
-                last.lastFrameAt = atMs;
-            } else {
-                TranscriptSegment segment = new TranscriptSegment(deltaKind, text, null, seq, null);
-                segment.startedAt = atMs;
-                segment.lastFrameAt = atMs;
-                timeline.add(segment);
-            }
-            return;
-        }
-        if ("suspended".equals(type) && frame.get("toolCalls") instanceof List<?> calls) {
-            for (Object raw : calls) {
-                if (raw instanceof Map<?, ?> call) {
-                    addTranscriptToolSegment(timeline, call.get("toolCallId"), seq);
-                }
-            }
-            return;
-        }
-        if (switch (type) {
-            case "tool_start", "tool_result", "confirm_request", "confirm_decision",
-                 "frontend_tool_request", "frontend_tool_result" -> true;
-            default -> false;
-        }) {
-            addTranscriptToolSegment(timeline, frame.get("toolCallId"), seq);
-        }
-    }
-
-    private static void addTranscriptToolSegment(List<TranscriptSegment> timeline, Object rawToolCallId, long seq) {
-        if (!(rawToolCallId instanceof String toolCallId) || toolCallId.isBlank()
-                || transcriptToolSegment(timeline, toolCallId) >= 0) {
-            return;
-        }
-        timeline.add(new TranscriptSegment("tool", null, toolCallId, seq, null));
-    }
-
-    private static final class TranscriptSegment {
-
-        private final String kind;
-
-        private final StringBuilder text;
-
-        private final String toolCallId;
-
-        private final long seq;
-
-        private String entryId;
-
-        private Long startedAt;
-
-        private Long endedAt;
-
-        private Long lastFrameAt;
-
-        private boolean messageBoundary;
-
-        private TranscriptSegment(String kind, String text, String toolCallId, long seq, String entryId) {
-            this.kind = kind;
-            this.text = text == null ? null : new StringBuilder(text);
-            this.toolCallId = toolCallId;
-            this.seq = seq;
-            this.entryId = entryId;
-        }
-
+        this.projector.recordFrame(frame, seq);
     }
 
     /**
@@ -4735,7 +4674,22 @@ public class SseChatEmitter {
         isFrameArchived(frame);
     }
 
+    /**
+     * 出帧并在<b>归档成功后</b>更新 UI 投影。
+     *
+     * <p>锁边界与普通出帧完全一致：身份/租约授权预检在锁外，投影回调进入
+     * {@link #isFrameArchivedInternal(Map, Runnable)} 既有的内层 {@code emitLock} 归档成功段，
+     * 订阅收尾在锁外。归档失败（身份不可确认/无写权限/Redis 失败）不执行回调。
+     */
+    private boolean emitAndProject(Map<String, Object> frame, Runnable projectionUpdate) {
+        return isFrameArchived(frame, projectionUpdate);
+    }
+
     private boolean isFrameArchived(Map<String, Object> frame) {
+        return isFrameArchived(frame, null);
+    }
+
+    private boolean isFrameArchived(Map<String, Object> frame, Runnable onArchived) {
         this.emitting.incrementAndGet();
         try {
             TenantUser identity = deliveryIdentity();
@@ -4759,7 +4713,7 @@ public class SseChatEmitter {
                 return false;
             }
             try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
-                return isFrameArchivedInternal(frame);
+                return isFrameArchivedInternal(frame, onArchived);
             }
         } finally {
             this.emitting.decrementAndGet();
@@ -4943,12 +4897,17 @@ public class SseChatEmitter {
     }
 
     private boolean isFrameArchivedInternal(Map<String, Object> frame) {
+        return isFrameArchivedInternal(frame, null);
+    }
+
+    private boolean isFrameArchivedInternal(Map<String, Object> frame, Runnable onArchived) {
         frame.putIfAbsent("runId", this.runId);
         String frameType = String.valueOf(frame.get("type"));
         if (!RunStore.HEARTBEAT_TYPE.equals(frameType) && !canEmitBusinessFrame(frameType)) {
             return false;
         }
         EmissionOutcome outcome;
+        RuntimeException projectionFailure = null;
         try {
             synchronized (this.emitLock) {
                 if (RunStore.HEARTBEAT_TYPE.equals(frameType)
@@ -4957,6 +4916,14 @@ public class SseChatEmitter {
                 }
                 flushPendingReasoning();
                 outcome = archiveAndFanOut(frame, frameType);
+                if (outcome.archivedOk() && onArchived != null) {
+                    try {
+                        onArchived.run();
+                    } catch (RuntimeException ex) {
+                        // 投影失败不得让已归档帧的 activity/唤醒/收尾被静默跳过；异常在锁外如实上抛。
+                        projectionFailure = ex;
+                    }
+                }
             }
         } finally {
             flushWakeSyncIfUnlocked();
@@ -4974,6 +4941,9 @@ public class SseChatEmitter {
             stopAttachKeepalive();
         }
         requestWakePublish(outcome.wakeSeq(), terminal || outcome.terminalSettled());
+        if (projectionFailure != null) {
+            throw projectionFailure;
+        }
         return outcome.archivedOk();
     }
 

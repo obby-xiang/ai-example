@@ -671,7 +671,7 @@ class TerminalTranscriptRecoveryTest {
         int removes = this.removeCalls;
         List<TranscriptEntry> persisted = List.copyOf(this.persisted);
         assertThat(out.transcriptFullText()).isEqualTo(firstText + secondText);
-        ReflectionTestUtils.setField(out, "transcriptTimeline", new ArrayList<>());
+        out.projector().transcriptTimeline().clear();
 
         Object replay = recover(snapshot);
 
@@ -856,13 +856,14 @@ class TerminalTranscriptRecoveryTest {
         out.toolStart(pending("host-1"));
         List<TranscriptEntry.ToolCallView> calls = List.of(
                 new TranscriptEntry.ToolCallView("host-1", "function", AiToolNames.CREATE_TASK, "{}"));
-        Object localTimeline = ReflectionTestUtils.getField(out, "transcriptTimeline");
-        ReflectionTestUtils.setField(out, "transcriptTimeline", new ArrayList<>());
+        List<UiRunProjector.TranscriptSegment> localTimeline =
+                new ArrayList<>(out.projector().transcriptTimeline());
+        out.projector().transcriptTimeline().clear();
         assertThat(out.transcriptSegments(RUN_ID + ":assistant:first", calls, "正文", "")).isNotEmpty();
 
-        ReflectionTestUtils.setField(out, "transcriptTimeline", localTimeline);
+        out.projector().transcriptTimeline().addAll(localTimeline);
         assertThat(out.transcriptToolContent(calls, "正文", "")).isNotNull();
-        ReflectionTestUtils.setField(out, "transcriptTimeline", new ArrayList<>());
+        out.projector().transcriptTimeline().clear();
 
         assertThat(out.transcriptSegments(RUN_ID + ":assistant:second", calls, "正文", "")).isNull();
     }
@@ -987,14 +988,15 @@ class TerminalTranscriptRecoveryTest {
                 new TranscriptEntry.ToolCallView("host-1", "function", AiToolNames.CREATE_TASK, "{}"));
         String archivedEntry = RUN_ID + ":assistant:archived";
         String localEntry = RUN_ID + ":assistant:local";
-        Object localTimeline = ReflectionTestUtils.getField(out, "transcriptTimeline");
-        ReflectionTestUtils.setField(out, "transcriptTimeline", new ArrayList<>());
+        List<UiRunProjector.TranscriptSegment> localTimeline =
+                new ArrayList<>(out.projector().transcriptTimeline());
+        out.projector().transcriptTimeline().clear();
         assertThat(out.transcriptSegments(archivedEntry, calls, "正文", "")).isNotEmpty();
 
-        ReflectionTestUtils.setField(out, "transcriptTimeline", localTimeline);
+        out.projector().transcriptTimeline().addAll(localTimeline);
         assertThat(out.transcriptSegments(localEntry, calls, "正文", "")).isNotEmpty();
         assertThat(out.transcriptToolContent(calls, "正文", "")).isNull();
-        ReflectionTestUtils.setField(out, "transcriptTimeline", new ArrayList<>());
+        out.projector().transcriptTimeline().clear();
 
         assertThat(out.transcriptSegments(archivedEntry, calls, "正文", "")).isNotEmpty();
         assertThat(out.transcriptSegments(localEntry, calls, "正文", "")).isNull();
@@ -1010,7 +1012,7 @@ class TerminalTranscriptRecoveryTest {
         String entryId = RUN_ID + ":assistant:owner";
         assertThat(out.transcriptToolContent(calls, "正文", "")).isNotNull();
         assertThat(out.transcriptSegments(entryId, calls, "正文", "")).isNotEmpty();
-        ReflectionTestUtils.setField(out, "transcriptTimeline", new ArrayList<>());
+        out.projector().transcriptTimeline().clear();
 
         assertThat(out.transcriptSegments(entryId, calls, "正文", "")).isNotEmpty();
         assertThat(out.transcriptSegments(RUN_ID + ":assistant:other", calls, "正文", "")).isNull();
@@ -1146,7 +1148,7 @@ class TerminalTranscriptRecoveryTest {
         int appends = this.appendCalls;
         int removes = this.removeCalls;
         assertThat(out.transcriptFullText()).isEqualTo("前缀后缀");
-        ReflectionTestUtils.setField(out, "transcriptTimeline", new ArrayList<>());
+        out.projector().transcriptTimeline().clear();
 
         Object second = recover(snapshot);
 
@@ -1845,15 +1847,11 @@ class TerminalTranscriptRecoveryTest {
         out.toolStart(second);
         out.delta("尾段");
         out.error(ErrorCodes.AI_TRANSCRIPT_INCOMPLETE, "incomplete");
-        List<?> timeline = (List<?>) ReflectionTestUtils.getField(out, "transcriptTimeline");
-        List<Object> withoutReasoning = new ArrayList<>();
-        for (Object segment : timeline) {
-            String kind = (String) ReflectionTestUtils.getField(segment, "kind");
-            if ("tool".equals(kind) || "text".equals(kind)) {
-                withoutReasoning.add(segment);
-            }
-        }
-        ReflectionTestUtils.setField(out, "transcriptTimeline", withoutReasoning);
+        List<UiRunProjector.TranscriptSegment> withoutReasoning = out.projector().transcriptTimeline().stream()
+                .filter(segment -> "tool".equals(segment.kind) || "text".equals(segment.kind))
+                .toList();
+        out.projector().transcriptTimeline().clear();
+        out.projector().transcriptTimeline().addAll(withoutReasoning);
         ReflectionTestUtils.setField(out, "archivedTranscriptTimeline", null);
         dedupeAppends();
 
@@ -2295,8 +2293,8 @@ class TerminalTranscriptRecoveryTest {
         this.persisted.add(persistedAssistant);
         List<TranscriptEntry> fresh = ReflectionTestUtils.invokeMethod(this.chatService, "buildTerminalEntries",
                 RUN_ID, snapshot, history, true);
-        ReflectionTestUtils.setField(out, "transcriptTimeline", new ArrayList<>());
         ReflectionTestUtils.setField(out, "archivedTranscriptTimeline", null);
+        out.projector().transcriptTimeline().clear();
         FrameStore truncated = mock(FrameStore.class);
         when(truncated.readFromWithStatus(anyString(), any(Long.class), any(Integer.class)))
                 .thenReturn(new FrameStore.ReadResult(List.of(), false, true, 0L, 0L));
