@@ -9,6 +9,7 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.slot.DefinitionCatalog;
 import com.example.configmgr.ai.slot.SlotDefinition;
+import com.example.configmgr.ai.slot.TaskSlotResolver;
 import com.example.configmgr.ai.slot.TaskSlots;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
@@ -56,8 +57,10 @@ import java.util.Set;
  * 当前 {@code taskId} 一致（A 的创建证据不能给 B 挂卡）；去重仍靠"同一 run 同一任务只挂一次"的确定性
  * {@code toolCallId}（最后一条）；</li>
  * <li><b>停在选择步骤</b>：上下文页是导出向导、任务号非空、权威步骤 {@code SELECT_DEFS}；</li>
- * <li><b>选择始终可见</b>：任务槽位里的 {@code defCodes} 只用于预填 —— 已持久化选择（含显式空集）
- * 精确使用；尚未初始化时的非空候选精确预选；两者都不成立才默认选中完整目录。已知候选也必须显示，
+ * <li><b>选择始终可见</b>：预填来源优先取页面已同步的勾选（含显式空集，三态见
+ * {@link TaskSlotResolver#pageSelectionOf}），页面未同步时才用任务槽位里的 {@code defCodes} ——
+ * 已持久化选择（含显式空集）精确使用；尚未初始化时的非空候选精确预选；两者都不成立才默认选中
+ * 完整目录。已知候选也必须显示，
  * 配置选择由本卡提交后直接保存；{@code unavailable=true} 是读取失败，不得生成新表；</li>
  * <li><b>目录可枚举</b>：目录非空且可读，配置项编码完整（非空、不超长、不重复）。
  * 空目录/读取失败/编码不可平铺一律<b>不生成残缺表单</b> ——
@@ -531,7 +534,10 @@ public class DefinitionSelectionForm extends HostForm {
         if (hasIssued(runId, toolCallId(runId, taskId))) {
             return Optional.empty();
         }
-        return buildArguments(taskId, slots.defCodes(), slots.selectionInitialized());
+        TaskSlotResolver.PageSelection page = TaskSlotResolver.pageSelectionOf(context);
+        List<String> selectedCodes = page.isPresent() ? page.defCodes() : slots.defCodes();
+        boolean selectionInitialized = page.isPresent() || slots.selectionInitialized();
+        return buildArguments(taskId, selectedCodes, selectionInitialized);
     }
 
     /**
@@ -609,8 +615,8 @@ public class DefinitionSelectionForm extends HostForm {
     /**
      * 平铺多选的表单正文（<b>纯函数</b>）：选项就是 {@link DefinitionCatalog} 的配置项。
      *
-     * <p>{@code defaultValue}：已持久化选择（含显式空）精确使用；尚未初始化且候选非空时精确预选；
-     * 两者都不成立时取完整目录。选项平铺为静态 {@code options}。
+     * <p>{@code defaultValue}：调用方给定的选择（页面已同步勾选或任务槽位，含显式空）精确使用；
+     * 尚未初始化且选择非空时精确预选；两者都不成立时取完整目录。选项平铺为静态 {@code options}。
      *
      * @return {@code empty} = 目录为空 / 不可枚举 / 存在不可平铺的配置项编码（<b>不得</b>下发空表或残表）
      */

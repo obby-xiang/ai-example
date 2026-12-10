@@ -68,17 +68,79 @@ class DefinitionSelectionFormDefaultTest {
         assertThat(field.path("defaultValue")).as("an explicitly cleared selection must stay empty").isEmpty();
     }
 
+    @Test
+    void syncedPageSelectionOverridesSlotsForPrefill() throws Exception {
+        DefinitionSelectionForm form = form(List.of(
+                new SlotDefinition("DEF_1", "配置 1", List.of()),
+                new SlotDefinition("DEF_2", "配置 2", List.of()),
+                new SlotDefinition("DEF_3", "配置 3", List.of())));
+        TaskSlots slots = new TaskSlots("EXPORT", List.of("DEF_1"), false, true);
+
+        JsonNode field = selectedField(form, slots, pageFacts(List.of("DEF_3")));
+
+        assertThat(field.path("defaultValue")).as("页面已同步的非空选择覆盖槽位预填").hasSize(1);
+        assertThat(field.path("defaultValue").get(0).asText()).isEqualTo("DEF_3");
+    }
+
+    @Test
+    void syncedEmptyPageSelectionYieldsEmptyRequiredDefault() throws Exception {
+        DefinitionSelectionForm form = form(List.of(
+                new SlotDefinition("DEF_1", "配置 1", List.of()),
+                new SlotDefinition("DEF_2", "配置 2", List.of())));
+        TaskSlots slots = new TaskSlots("EXPORT", List.of("DEF_1"), false, true);
+
+        JsonNode field = selectedField(form, slots, pageFacts(List.of()));
+
+        assertThat(field.path("required").asBoolean()).as("显式空集仍是必填多选").isTrue();
+        assertThat(field.path("defaultValue").isArray()).as("显式空集生成空数组默认").isTrue();
+        assertThat(field.path("defaultValue").size()).as("不得把槽位里的 DEF_1 复活成默认值").isZero();
+        assertThat(slots.defCodes()).as("页面空集只在表单预填层生效，不清空已保存槽位")
+                .containsExactly("DEF_1");
+    }
+
+    @Test
+    void unsyncedPageSelectionFallsBackToSlots() throws Exception {
+        DefinitionSelectionForm form = form(List.of(
+                new SlotDefinition("DEF_1", "配置 1", List.of()),
+                new SlotDefinition("DEF_2", "配置 2", List.of())));
+        TaskSlots slots = new TaskSlots("EXPORT", List.of("DEF_1"), false, true);
+
+        JsonNode field = selectedField(form, slots, Map.of("pageId", "export", "selectionSynced", true));
+
+        assertThat(field.path("defaultValue")).as("页面未同步时完整回落任务槽位").hasSize(1);
+        assertThat(field.path("defaultValue").get(0).asText()).isEqualTo("DEF_1");
+    }
+
     private JsonNode selectedField(DefinitionSelectionForm form, List<String> defCodes) throws Exception {
         return selectedField(form, new TaskSlots("EXPORT", defCodes));
     }
 
     private JsonNode selectedField(DefinitionSelectionForm form, TaskSlots slots) throws Exception {
-        Map<String, Object> extra = new LinkedHashMap<>();
+        return selectedField(form, slots, Map.of("pageId", "export", "selectionSynced", true));
+    }
+
+    private JsonNode selectedField(DefinitionSelectionForm form, TaskSlots slots, Map<String, Object> pageFacts)
+            throws Exception {
+        Map<String, Object> extra = new LinkedHashMap<>(pageFacts);
         extra.put(TaskSlots.EXTRA_KEY, slots.toMap());
-        extra.put("pageId", "export");
-        extra.put("selectionSynced", true);
         AiContext context = AiContext.of("export", "EXPORT", "SELECT_DEFS", 42L, "ACTIVE", extra);
         String arguments = form.argumentsIfDue("run-def-default", context, List.of()).orElseThrow();
         return this.mapper.readTree(arguments).path("form").path("fields").get(0);
+    }
+
+    private static Map<String, Object> pageFacts(List<String> selectedDefs) {
+        Map<String, Object> facts = new LinkedHashMap<>();
+        facts.put("pageId", "export");
+        facts.put("selectedDefs", selectedDefs);
+        facts.put("selectionSynced", true);
+        return facts;
+    }
+
+    private static DefinitionSelectionForm form(List<SlotDefinition> definitions) {
+        DefinitionCatalog catalog = () -> definitions;
+        RunStore store = mock(RunStore.class);
+        when(store.pendingsLenient(anyString())).thenReturn(List.of());
+        return new DefinitionSelectionForm(store, mock(RunRegistry.class), mock(ConfirmGate.class),
+                new MessageJsonCodec(), new AiProperties(), catalog);
     }
 }

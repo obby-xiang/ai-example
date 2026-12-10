@@ -276,8 +276,17 @@ class KnownInfoHandoffResumeTest {
 				any());
 		PendingToolCall parked = this.store.pending(RUN_ID, DEF_FORM);
 		assertThat(parked).isNotNull();
-		assertThat(parked.getArguments()).as("清空后不得把历史里的 CURRENCY 预填回表单")
-			.doesNotContain("defaultValue");
+		try {
+			com.fasterxml.jackson.databind.JsonNode field = this.mapper.readTree(parked.getArguments())
+				.path("form").path("fields").get(0);
+			assertThat(field.path("required").asBoolean()).as("显式空集仍是必填多选").isTrue();
+			assertThat(field.path("defaultValue").isArray()).as("显式空集生成空数组默认").isTrue();
+			assertThat(field.path("defaultValue").size())
+				.as("清空后不得把历史里的 CURRENCY 预填回表单").isZero();
+		}
+		catch (java.io.IOException ex) {
+			throw new AssertionError("选择表单参数不是合法 JSON: " + parked.getArguments(), ex);
+		}
 	}
 
 	// ── 桩与辅助 ────────────────────────────────────────────────────────────
