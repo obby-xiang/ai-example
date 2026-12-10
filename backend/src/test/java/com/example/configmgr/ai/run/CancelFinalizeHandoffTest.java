@@ -6,6 +6,8 @@ import com.example.configmgr.ai.conformance.FrameContract;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
+import com.example.configmgr.ai.history.ConversationTranscriptStore;
+import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.session.SessionGate;
@@ -42,6 +44,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
@@ -133,6 +136,14 @@ class CancelFinalizeHandoffTest {
 			// 替身默认是两键 acquire。用例要覆盖生产语义，故在此显式对齐。
 			return CancelFinalizeHandoffTest.this.leases.acquireFenced(runLeaseKey(runId), fenceKey(runId),
 					null);
+		}
+
+		@Override
+		public boolean clearSessionCurrentStrict(String sessionId, String runId) {
+			// 生产由 TerminalOutboxRelay 调 RunStore 的 Redis CAS；替身的 sessionCurrent 是进程内表，
+			// 用既有公开 clearSessionCurrent 复刻"仅 current 指向本 run 才清"，只服务本单线程用例。
+			clearSessionCurrent(sessionId, runId);
+			return sessionCurrentRunId(sessionId) == null;
 		}
 
 		@Override
@@ -235,6 +246,8 @@ class CancelFinalizeHandoffTest {
 
 			// 恢复（真实语义：三键抢租成功即清墓碑/清健康位）+ 交棒重试
 			this.fake.heal();
+			// 终态投影的 user 条目来源：没有 requestText 时 outbox 为空，relay 会按 EMPTY_OUTBOX 拒绝推进。
+			seeded.setRequestText("执行导出");
 			// 拒写已证明后再补时间锚与同源 UI 快照：交棒恢复时需要它完成终态投影。
 			anchorRun(seeded);
 			anchorAndSeedUiSnapshot(RUN_ID, SESSION_ID);
@@ -242,6 +255,18 @@ class CancelFinalizeHandoffTest {
 			assertThat(retry).isNotNull();
 			handoffPool.execute(retry);
 			assertThat(this.doneArchived.await(5, TimeUnit.SECONDS)).isTrue();
+
+			// finalizer 事实已成立；随后显式驱动生产既有 relay（不替代首次 finalize 被测路径）。
+			RunStore.TerminalOutboxState outboxState = this.store.readTerminalOutbox(RUN_ID);
+			assertThat(outboxState).as("终态提交必须留下可 relay 的终态 outbox").isNotNull();
+			List<TranscriptEntry> outboxEntries = outboxState.payload().entries();
+			assertThat(outboxEntries).as("空 outbox 会被 relay 判 EMPTY_OUTBOX，不能验证 index 清理").isNotEmpty();
+			ConversationTranscriptStore transcript = mock(ConversationTranscriptStore.class);
+			when(transcript.readPage(eq(SESSION_ID), eq(1L), eq(101L), isNull(), eq(500)))
+				.thenReturn(new ConversationTranscriptStore.ReadPage(outboxEntries, outboxEntries.size(), 1L, null,
+						false, false));
+			TerminalOutboxRelay.Result relayed = new TerminalOutboxRelay(this.store, transcript).relay(RUN_ID);
+			assertThat(relayed.completed()).as("relay 必须完成（含 current 清理）").isTrue();
 
 			assertThat(this.doneArchivedBy.get())
 				.as("交棒必须在非调用线程执行（W-30 的驱动线程已被 dispose/打断）")
