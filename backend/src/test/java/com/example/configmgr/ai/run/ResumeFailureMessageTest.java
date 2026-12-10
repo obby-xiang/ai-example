@@ -4,6 +4,7 @@ import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.common.ErrorBodyFactory;
@@ -79,23 +80,25 @@ class ResumeFailureMessageTest {
 
 	@Test
 	void uncaughtResumeExceptionIsReportedAsWhitelistedShortMessage() {
-		seedSuspendedRun();
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			seedSuspendedRun();
 
-		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
-		doAnswer(invocation -> {
-			invocation.getArgument(0, Runnable.class).run();
-			return null;
-		}).when(this.executor).execute(any(Runnable.class));
-		doThrow(new RuntimeException(RAW)).when(this.chatService)
-			.driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), anyList(), eq(this.emitter));
+			when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
+			doAnswer(invocation -> {
+				invocation.getArgument(0, Runnable.class).run();
+				return null;
+			}).when(this.executor).execute(any(Runnable.class));
+			doThrow(new RuntimeException(RAW)).when(this.chatService)
+				.driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), anyList(), eq(this.emitter));
 
-		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+			ResumeService.ResumeResult result = this.service.resume(RUN_ID);
 
-		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
-		ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
-		verify(this.emitter).error(eq(ErrorCodes.AI_RESUME_FAILED), message.capture());
-		assertThat(message.getValue()).isEqualTo(ResumeService.AI_RESUME_FAILED_MESSAGE);
-		assertThat(message.getValue()).doesNotContain("secret-token-123").doesNotContain("HTTP 500");
+			assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+			ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
+			verify(this.emitter).error(eq(ErrorCodes.AI_RESUME_FAILED), message.capture());
+			assertThat(message.getValue()).isEqualTo(ResumeService.AI_RESUME_FAILED_MESSAGE);
+			assertThat(message.getValue()).doesNotContain("secret-token-123").doesNotContain("HTTP 500");
+		}
 	}
 
 	/**
@@ -104,32 +107,34 @@ class ResumeFailureMessageTest {
 	 */
 	@Test
 	void englishRequestLocaleReachesResumeWorkerAndUsesEnglishWhitelist() {
-		seedSuspendedRun();
-		MessageSource source = mock(MessageSource.class);
-		String enMessage = "The previous response could not be resumed. Please try again.";
-		when(source.getMessage("error." + ErrorCodes.AI_RESUME_FAILED, null, Locale.ENGLISH))
-			.thenReturn(enMessage);
-		ReflectionTestUtils.setField(this.service, "messageSource", source);
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			seedSuspendedRun();
+			MessageSource source = mock(MessageSource.class);
+			String enMessage = "The previous response could not be resumed. Please try again.";
+			when(source.getMessage("error." + ErrorCodes.AI_RESUME_FAILED, null, Locale.ENGLISH))
+				.thenReturn(enMessage);
+			ReflectionTestUtils.setField(this.service, "messageSource", source);
 
-		AtomicReference<String> workerLanguage = new AtomicReference<>();
-		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
-		doAnswer(invocation -> {
-			invocation.getArgument(0, Runnable.class).run();
-			return null;
-		}).when(this.executor).execute(any(Runnable.class));
-		doAnswer(invocation -> {
-			workerLanguage.set(ErrorBodyFactory.requestLocale().getLanguage());
-			throw new RuntimeException(RAW);
-		}).when(this.chatService)
-			.driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), anyList(), eq(this.emitter));
+			AtomicReference<String> workerLanguage = new AtomicReference<>();
+			when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
+			doAnswer(invocation -> {
+				invocation.getArgument(0, Runnable.class).run();
+				return null;
+			}).when(this.executor).execute(any(Runnable.class));
+			doAnswer(invocation -> {
+				workerLanguage.set(ErrorBodyFactory.requestLocale().getLanguage());
+				throw new RuntimeException(RAW);
+			}).when(this.chatService)
+				.driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), anyList(), eq(this.emitter));
 
-		ResumeService.ResumeResult result = this.service.resume(RUN_ID, Locale.ENGLISH);
+			ResumeService.ResumeResult result = this.service.resume(RUN_ID, Locale.ENGLISH);
 
-		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
-		assertThat(workerLanguage.get()).as("续跑工作线程必须看到请求 locale").isEqualTo("en");
-		verify(this.emitter).error(ErrorCodes.AI_RESUME_FAILED, enMessage);
-		assertThat(enMessage).isNotEqualTo(ResumeService.AI_RESUME_FAILED_MESSAGE_EN);
-		assertThat(ErrorBodyFactory.requestLocale().getLanguage()).as("池线程 locale 必须 reset").isEqualTo("zh");
+			assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+			assertThat(workerLanguage.get()).as("续跑工作线程必须看到请求 locale").isEqualTo("en");
+			verify(this.emitter).error(ErrorCodes.AI_RESUME_FAILED, enMessage);
+			assertThat(enMessage).isNotEqualTo(ResumeService.AI_RESUME_FAILED_MESSAGE_EN);
+			assertThat(ErrorBodyFactory.requestLocale().getLanguage()).as("池线程 locale 必须 reset").isEqualTo("zh");
+		}
 	}
 
 	private void seedSuspendedRun() {

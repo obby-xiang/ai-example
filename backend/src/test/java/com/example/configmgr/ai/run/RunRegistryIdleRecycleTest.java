@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -29,23 +30,27 @@ class RunRegistryIdleRecycleTest {
 
 	@Test
 	void registryEntryAloneIsNotALiveSubscriber() {
-		assertThat(this.registry.of(RUN_ID)).isNotNull();
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			assertThat(this.registry.of(RUN_ID)).isNotNull();
 
-		assertThat(this.registry.hasLiveSubscriber(RUN_ID))
-			.as("写出器条目存在 ≠ 有活连接（B1 收流后条目仍在）").isFalse();
-		assertThat(this.registry.recycleIfIdle(RUN_ID)).as("无订阅 ⇒ 可回收").isTrue();
-		assertThat(this.registry.find(RUN_ID)).isNull();
-		assertThat(this.registry.recycleIfIdle(RUN_ID)).as("幂等").isFalse();
+			assertThat(this.registry.hasLiveSubscriber(RUN_ID))
+				.as("写出器条目存在 ≠ 有活连接（B1 收流后条目仍在）").isFalse();
+			assertThat(this.registry.recycleIfIdle(RUN_ID)).as("无订阅 ⇒ 可回收").isTrue();
+			assertThat(this.registry.find(RUN_ID)).isNull();
+			assertThat(this.registry.recycleIfIdle(RUN_ID)).as("幂等").isFalse();
+		}
 	}
 
 	@Test
 	void subscribedEmitterIsLiveAndNeverRecycled() {
-		SseChatEmitter out = this.registry.of(RUN_ID);
-		out.attach(mock(SseEmitter.class));
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			SseChatEmitter out = this.registry.of(RUN_ID);
+			out.attach(mock(SseEmitter.class));
 
-		assertThat(this.registry.hasLiveSubscriber(RUN_ID)).isTrue();
-		assertThat(this.registry.recycleIfIdle(RUN_ID)).as("有活连接时不得回收").isFalse();
-		assertThat(this.registry.find(RUN_ID)).isSameAs(out);
+			assertThat(this.registry.hasLiveSubscriber(RUN_ID)).isTrue();
+			assertThat(this.registry.recycleIfIdle(RUN_ID)).as("有活连接时不得回收").isFalse();
+			assertThat(this.registry.find(RUN_ID)).isSameAs(out);
+		}
 	}
 
 }

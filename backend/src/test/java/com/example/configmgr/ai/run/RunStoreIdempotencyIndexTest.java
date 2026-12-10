@@ -1,9 +1,11 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -49,9 +51,19 @@ class RunStoreIdempotencyIndexTest {
 
 	private final RunStore store = new RunStore(this.fake.redis, this.properties);
 
+	private RequestContextUtils.SafeCloseable identity;
+
 	@BeforeEach
 	void resetCounters() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
 		this.fake.resetCounters();
+	}
+
+	@AfterEach
+	void closeIdentity() {
+		if (this.identity != null) {
+			this.identity.close();
+		}
 	}
 
 	// ── I2：O(N) 命中（N = 到达目标下标需遍历的列表前缀长度） ─────────────────

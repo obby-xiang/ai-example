@@ -70,7 +70,9 @@ class ResumeServiceIdentityMutexTest {
 
 	@Test
 	void resumingMutexIsScopedToIdentityPlusRunId() {
-		seedSuspendedRun();
+		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(A)) {
+			seedSuspendedRun();
+		}
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.registry.of(RUN_ID)).thenReturn(mock(SseChatEmitter.class));
 		// 交棒任务不执行（mock 的 execute 默认什么都不做）：A 的 resuming 因此一直持有

@@ -6,6 +6,7 @@ import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.gate.SpToolCallingManagerTestFactory;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
@@ -133,24 +134,26 @@ class ResumeKindApprovalTest {
 
 	@Test
 	void resumeSettlesALegacyApprovedFrontendAsBlockedAndStillHandsOff() {
-		seedSuspendedRun();
-		ResumeService service = new ResumeService(this.store, this.registry, this.codec, this.chatService,
-				this.manager, this.executor, this.properties, this.cancellations,
-				new ToolResultLimiter(this.properties));
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			seedSuspendedRun();
+			ResumeService service = new ResumeService(this.store, this.registry, this.codec, this.chatService,
+					this.manager, this.executor, this.properties, this.cancellations,
+					new ToolResultLimiter(this.properties));
 
-		ResumeService.ResumeResult result = service.resume(RUN);
+			ResumeService.ResumeResult result = service.resume(RUN);
 
-		assertThat(result.outcome()).as("假批准不该阻止这一轮交棒").isEqualTo(ResumeService.Outcome.ACCEPTED);
-		PendingToolCall after = this.store.pending(RUN, CALL);
-		assertThat(after.getStatus()).isEqualTo(PendingToolCall.BLOCKED);
-		assertThat(after.effectiveCode()).isEqualTo("TOOL_KIND_MISMATCH");
-		assertThat(after.isExecuted()).isFalse();
-		assertThat(this.store.ledger(RUN)).isEmpty();
-		assertThat(String.valueOf(result.body().get("rebuiltTools")))
-			.as("交棒的历史里该条目以 blocked/未执行落定")
-			.contains(PendingToolCall.BLOCKED)
-			.contains("not-executed");
-		verify(this.chatService).driveResumed(eq(RUN), eq(SESSION), any(AiContext.class), any(), eq(this.emitter));
+			assertThat(result.outcome()).as("假批准不该阻止这一轮交棒").isEqualTo(ResumeService.Outcome.ACCEPTED);
+			PendingToolCall after = this.store.pending(RUN, CALL);
+			assertThat(after.getStatus()).isEqualTo(PendingToolCall.BLOCKED);
+			assertThat(after.effectiveCode()).isEqualTo("TOOL_KIND_MISMATCH");
+			assertThat(after.isExecuted()).isFalse();
+			assertThat(this.store.ledger(RUN)).isEmpty();
+			assertThat(String.valueOf(result.body().get("rebuiltTools")))
+				.as("交棒的历史里该条目以 blocked/未执行落定")
+				.contains(PendingToolCall.BLOCKED)
+				.contains("not-executed");
+			verify(this.chatService).driveResumed(eq(RUN), eq(SESSION), any(AiContext.class), any(), eq(this.emitter));
+		}
 	}
 
 	// ── 夹具 ────────────────────────────────────────────────────────────────

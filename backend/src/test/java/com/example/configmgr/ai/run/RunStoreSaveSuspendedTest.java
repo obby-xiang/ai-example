@@ -2,6 +2,7 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -36,25 +37,29 @@ class RunStoreSaveSuspendedTest {
 
 	@Test
 	void settledEntriesKeepTheirRequestedAtMs() throws Exception {
-		RunSnapshot snapshot = new RunSnapshot();
-		snapshot.setRunId(RUN_ID);
-		snapshot.setSessionId("s-1");
-		snapshot.setStatus(RunSnapshot.RUNNING);
-		snapshot.setCreatedAtMs(1L);
-		when(this.redis.opsForValue().get(RunStore.runScopedKey(RunStore.RUN_PREFIX, RUN_ID))).thenReturn(this.mapper.writeValueAsString(snapshot));
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			RunSnapshot snapshot = new RunSnapshot();
+			snapshot.setRunId(RUN_ID);
+			snapshot.setSessionId("s-1");
+			snapshot.setTenantId(1L);
+			snapshot.setUserId(101L);
+			snapshot.setStatus(RunSnapshot.RUNNING);
+			snapshot.setCreatedAtMs(1L);
+			when(this.redis.opsForValue().get(RunStore.runScopedKey(RunStore.RUN_PREFIX, RUN_ID))).thenReturn(this.mapper.writeValueAsString(snapshot));
 
-		PendingToolCall settled = pending("c-settled", PendingToolCall.PRECHECK_FAILED);
-		settled.setRequestedAtMs(100L);
-		settled.setResolvedAtMs(200L);
-		PendingToolCall waiting = pending("c-waiting", PendingToolCall.PENDING);
+			PendingToolCall settled = pending("c-settled", PendingToolCall.PRECHECK_FAILED);
+			settled.setRequestedAtMs(100L);
+			settled.setResolvedAtMs(200L);
+			PendingToolCall waiting = pending("c-waiting", PendingToolCall.PENDING);
 
-		this.store.saveSuspended(RUN_ID, null, List.of(settled, waiting), List.of(), mock(MessageJsonCodec.class));
+			this.store.saveSuspended(RUN_ID, null, List.of(settled, waiting), List.of(), mock(MessageJsonCodec.class));
 
-		assertThat(settled.getRequestedAtMs()).as("已结算条目的请求时刻不得被覆写").isEqualTo(100L);
-		assertThat(settled.getResolvedAtMs()).isEqualTo(200L);
-		assertThat(waiting.getRequestedAtMs()).isPositive();
-		verify(this.redis.opsForHash(), times(1)).put(eq(RunStore.runScopedKey(RunStore.PENDING_PREFIX, RUN_ID)), eq("c-waiting"), anyString());
-		verify(this.redis.opsForHash(), never()).put(eq(RunStore.runScopedKey(RunStore.PENDING_PREFIX, RUN_ID)), eq("c-settled"), any());
+			assertThat(settled.getRequestedAtMs()).as("已结算条目的请求时刻不得被覆写").isEqualTo(100L);
+			assertThat(settled.getResolvedAtMs()).isEqualTo(200L);
+			assertThat(waiting.getRequestedAtMs()).isPositive();
+			verify(this.redis.opsForHash(), times(1)).put(eq(RunStore.runScopedKey(RunStore.PENDING_PREFIX, RUN_ID)), eq("c-waiting"), anyString());
+			verify(this.redis.opsForHash(), never()).put(eq(RunStore.runScopedKey(RunStore.PENDING_PREFIX, RUN_ID)), eq("c-settled"), any());
+		}
 	}
 
 	private static PendingToolCall pending(String toolCallId, String status) {
