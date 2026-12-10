@@ -99,16 +99,20 @@ describe('批① 闸门 1：composer 2000 字上限（maxlength / 剩余字数 /
     wrapper.unmount()
   })
 
-  it('空输入不显示计数；有输入显示剩余字数，且在底栏内紧邻上下文圆环左侧', async () => {
+  it('空输入不显示计数；常态不占底栏，余量不足 500 才显示剩余字数', async () => {
     const wrapper = await mountPanel()
     expect(wrapper.find('[data-testid="composer-count"]').exists()).toBe(false)
 
+    // 常态（余量充足）不常驻计数：没有信息量的计数不占底栏。
     await wrapper.find('[data-testid="composer-input"]').setValue('列出全部配置定义')
+    expect(wrapper.find('[data-testid="composer-count"]').exists()).toBe(false)
 
+    // 余量 500 才进入 near 档：显示剩余字数，位置在底栏发送钮与上下文圆环左侧。
+    await wrapper.find('[data-testid="composer-input"]').setValue('中'.repeat(1500))
     const count = wrapper.find('[data-testid="composer-count"]')
     expect(count.exists()).toBe(true)
-    expect(count.text()).toBe('剩余 1992 字')
-    expect(count.classes()).toEqual(expect.arrayContaining(['text-[10.5px]', 'tabular-nums', 'text-[#8b949e]']))
+    expect(count.text()).toBe('剩余 500 字')
+    expect(count.classes()).toEqual(expect.arrayContaining(['text-[10.5px]', 'tabular-nums', 'text-[#b45309]']))
     // 位置：底栏最后一个 flex 子元素 = 发送钮；其左是上下文圆环（056ac3a9 起常驻，不再按有无记账隐藏），
     // 计数再往左 —— 三者相邻，计数因此是倒数第三个子元素（不再是"发送钮前一个"）。
     const box = wrapper.find('[data-testid="composer-input"]').element as HTMLTextAreaElement
@@ -160,17 +164,23 @@ describe('批① 闸门 1：composer 2000 字上限（maxlength / 剩余字数 /
 })
 
 describe('批① 闸门 1（M5）：计数不逐字播报，只在档位跃迁时播报', { timeout: 20_000 }, () => {
-  it('计数节点自身不带 aria-live；播报由独立的屏读 live region 承担', async () => {
+  it('常态不渲染计数节点；播报由独立 live region 承担（计数节点自身无 aria-live）', async () => {
     const wrapper = await mountPanel()
     await wrapper.find('[data-testid="composer-input"]').setValue('一')
 
-    const count = wrapper.find('[data-testid="composer-count"]')
-    expect(count.attributes('aria-live')).toBeUndefined()
-
+    // 余量充足：计数节点不渲染（常态不占底栏），live region 仍存在且为空。
+    expect(wrapper.find('[data-testid="composer-count"]').exists()).toBe(false)
     const live = wrapper.find('[data-testid="composer-count-live"]')
     expect(live.exists()).toBe(true)
     expect(live.attributes('aria-live')).toBe('polite')
     expect(live.classes()).toContain('sr-only')
+    expect(live.text()).toBe('')
+
+    // 进入 near 档后计数节点出现，且自身不带 aria-live（播报只由上面的 live region 承担）。
+    await wrapper.find('[data-testid="composer-input"]').setValue('中'.repeat(1500))
+    const count = wrapper.find('[data-testid="composer-count"]')
+    expect(count.exists()).toBe(true)
+    expect(count.attributes('aria-live')).toBeUndefined()
     wrapper.unmount()
   })
 

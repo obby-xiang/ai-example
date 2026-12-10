@@ -13,6 +13,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { ApiError } from '@/api/http'
 import { applyLocale } from '@/locales'
+import zhCN from '@/locales/zh-CN.json'
 import { useAiStore } from '@/stores/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { createFakeChat, type FakeChat } from './ai-fake-transport'
@@ -156,23 +157,24 @@ describe('M-15 健康探针失败不再锁死输入', { timeout: 20_000 }, () =>
 })
 
 describe('I8 健康提示文案与发送闸同一判据', { timeout: 20_000 }, () => {
-  it('N1 原始：探针失败 ⇒ 胶囊单独一档「探测失败」（不得绿色可用），healthError 有出口', async () => {
+  it('N1 原始：探针失败 ⇒ 不再挂胶囊/降级条；healthError 只进 store，发送不受影响', async () => {
     api.health.mockRejectedValue(new ApiError('probe down: 502', 502, 'NETWORK_ERROR', null))
     const wrapper = await mountPanel()
     const store = useAiStore()
-    const chip = wrapper.find('[data-testid="health-chip"]')
-    expect(chip.text()).toBe('探测失败')
-    // 不是 success 绿（R-163 C2 的绿族），也不是"可用"
-    expect(chip.classes()).not.toContain('text-[#1a7f45]')
-    expect(chip.classes()).not.toContain('bg-[#edf7f0]')
-    // healthError 有出口 ⇒ 固定友好文案（R3 起原文不上屏，见 N-1）
-    expect(chip.attributes('title')).toBe('AI 状态检测未成功，可点「重新检测」；不影响页面其它操作')
-    expect(chip.attributes('title')).toBeTruthy()
-    expect(chip.attributes('title')).not.toBe(store.healthError)
+    expect(store.health).toBeNull()
+    expect(store.healthError).not.toBeNull()
+
+    // 常驻健康胶囊已退场；探针失败也不伪造降级横幅（探针成功且明确不可用才有横幅）。
+    expect(wrapper.find('[data-testid="health-chip"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="alert-degraded"]').exists()).toBe(false)
+
+    // 发送闸只看真实轮次/挂起，探针失败不锁死输入。
+    await wrapper.find('[data-testid="composer-input"]').setValue('探针失败也要能发')
+    expect(wrapper.find('[data-testid="send-btn"]').attributes('disabled')).toBeUndefined()
     wrapper.unmount()
   })
 
-  it('N-1 原始：探针失败的胶囊 title 是固定友好文案（后端原文不上屏、不含机制词）', async () => {
+  it('N-1 原始：探针失败的后端原文不上屏（无胶囊、无横幅、无机制词）', async () => {
     // 后端/网关原文里带足机制词：一律不得出现在屏上任何位置
     api.health.mockRejectedValue(new ApiError(
       'AI_API_KEY is not set for provider=deepseek (KEK unreadable, http 502 from gateway, Redis down)',
@@ -183,45 +185,58 @@ describe('I8 健康提示文案与发送闸同一判据', { timeout: 20_000 }, (
     const wrapper = await mountPanel()
     const store = useAiStore()
     expect(store.healthError).toContain('AI_API_KEY')
-
-    const chip = wrapper.find('[data-testid="health-chip"]')
-    expect(chip.attributes('title')).toBe('AI 状态检测未成功，可点「重新检测」；不影响页面其它操作')
-    expect(chip.attributes('title')).not.toBe(store.healthError)
+    expect(wrapper.find('[data-testid="health-chip"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="alert-degraded"]').exists()).toBe(false)
 
     const forbidden = ['AI_API_KEY', 'DEEPSEEK_API_KEY', 'AI_SECRET_KEK', 'KEK', 'provider', 'http', '502', 'Redis']
     for (const word of forbidden) {
-      expect(chip.attributes('title'), word).not.toContain(word)
       expect(wrapper.text(), word).not.toContain(word)
     }
     wrapper.unmount()
   })
 
-  it('N-1 相邻：同一档在英文界面给英文友好文案（不是中文、也不是原文）', async () => {
+  it('N-1 相邻：英文界面明确不可用 ⇒ alert-degraded 英文文案；探针失败仍不上屏原文', async () => {
+    // 探针失败：无胶囊/无横幅，也不泄漏原文。
     api.health.mockRejectedValue(new ApiError('AI_API_KEY missing (provider=deepseek)', 502, 'AI_KEY_MISSING', null))
-    const wrapper = await mountPanel()
+    const failed = await mountPanel()
     applyLocale('en-US')
-    await wrapper.vm.$nextTick()
+    await failed.vm.$nextTick()
+    expect(failed.find('[data-testid="health-chip"]').exists()).toBe(false)
+    expect(failed.find('[data-testid="alert-degraded"]').exists()).toBe(false)
+    expect(failed.text()).not.toContain('AI_API_KEY')
+    failed.unmount()
 
-    const title = wrapper.find('[data-testid="health-chip"]').attributes('title')
-    expect(title).toBe('AI health check did not succeed. Click “Recheck”; other page features are unaffected.')
-    expect(title).not.toContain('AI_API_KEY')
+    // 明确不可用：重定向到降级横幅，标题/原因随界面语言。
+    api.health.mockResolvedValue({ available: false, code: 'AI_UNAVAILABLE', message: '' })
+    const degraded = await mountPanel()
+    await degraded.vm.$nextTick()
+    const banner = degraded.find('[data-testid="alert-degraded"]')
+    expect(banner.exists()).toBe(true)
+    expect(banner.text()).toContain('AI features are temporarily unavailable')
+    expect(banner.text()).toContain('AI availability has not been detected yet')
+    expect(banner.text()).not.toContain('AI_API_KEY')
     applyLocale('zh-CN')
-    wrapper.unmount()
+    degraded.unmount()
   })
 
-  it('N1 相邻：明确不可用 ⇒ 「已降级」；从未探测 ⇒ 「未检测」（三档不串）', async () => {
+  it('N1 相邻：明确不可用 ⇒ 降级横幅；从未探测 ⇒ 无横幅（三档不串）', async () => {
     api.health.mockResolvedValue({ available: false, code: 'AI_UNAVAILABLE', message: '未配置可用模型' })
     const degraded = await mountPanel()
-    expect(degraded.find('[data-testid="health-chip"]').text()).toBe('已降级')
-    expect(degraded.find('[data-testid="health-chip"]').attributes('title')).toBeUndefined()
+    const banner = degraded.find('[data-testid="alert-degraded"]')
+    expect(banner.exists()).toBe(true)
+    expect(banner.text()).toContain(zhCN.ai.panel.unavailableDegraded)
+    expect(banner.text()).toContain('未配置可用模型')
+    expect(degraded.find('[data-testid="health-chip"]').exists()).toBe(false)
     degraded.unmount()
 
-    api.health.mockImplementation(() => new Promise(() => {}))
-    const store = useAiStore()
-    store.health = null
-    store.healthError = null
+    // 从未探测：让 store 保持 health=null（不制造永不结算的探针，避免污染后续用例的 single-flight）。
     const untested = await mountPanel()
-    expect(untested.find('[data-testid="health-chip"]').text()).toBe('未检测')
+    const untestedStore = useAiStore()
+    untestedStore.health = null
+    untestedStore.healthError = null
+    await untested.vm.$nextTick()
+    expect(untested.find('[data-testid="alert-degraded"]').exists()).toBe(false)
+    expect(untested.find('[data-testid="health-chip"]').exists()).toBe(false)
     untested.unmount()
   })
 
@@ -300,8 +315,8 @@ describe('R4 停止态不恢复挂起卡 + 探针原文零出口', { timeout: 20
       {
         id: 'a-live',
         role: 'assistant',
-        content: '正文',
-        parts: [{ kind: 'text', seg: 0, text: '正文', streaming: false }],
+        content: '',
+        parts: [],
         reasoning: '',
         toolRuns: [],
         pendingCall: null,
@@ -323,6 +338,26 @@ describe('R4 停止态不恢复挂起卡 + 探针原文零出口', { timeout: 20
       coveredSeq: '9'
     })
     api.reattachRun.mockImplementation(() => new Promise(() => {}))
+    // 现行恢复算法只认权威 UI 快照：同一 run 的挂起快照（含待决 CONFIRM）才能重建卡与 suspended。
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-live',
+      sessionId: 'sess-r4-live',
+      runEpoch: '0',
+      snapshotVersion: '1',
+      coveredSeq: '0',
+      status: 'SUSPENDED',
+      parts: [
+        {
+          kind: 'tool',
+          seg: 0,
+          toolCallId: 'confirm-live',
+          tool: { name: 'start_export', kind: 'CONFIRM', args: '{}', executed: false, status: 'PENDING' }
+        }
+      ],
+      pending: [
+        { toolCallId: 'confirm-live', name: 'start_export', kind: 'CONFIRM', status: 'PENDING', args: '{}', req: true }
+      ]
+    })
 
     await store.restoreSuspendedSnapshot(() => true)
 
@@ -360,7 +395,7 @@ describe('R5 降级原因为空串时回落固定兜底', { timeout: 20_000 }, (
 
     const banner = wrapper.find('[data-testid="alert-degraded"]')
     expect(banner.exists()).toBe(true)
-    expect(banner.text()).toContain('未检测到 AI 可用性，请点击「重新检测」。')
+    expect(banner.text()).toContain(zhCN.ai.panel.degradeUnknown)
     expect(banner.text().trim().length).toBeGreaterThan(0)
     wrapper.unmount()
   })

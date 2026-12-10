@@ -12,6 +12,7 @@ import type { ChatMessage } from '@/types/ai'
 import { useAiStore } from '@/stores/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { i18n } from '@/locales'
 import { readMirrorFixture } from './aie2e-helpers'
 
 const api = vi.hoisted(() => ({
@@ -99,13 +100,12 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('Q-04（P2）：建议不被历史整替抹掉（也不留半旧半新）', () => {
+describe('Q-04（P2）：建议条已退场，历史整替不产生半旧半新 DOM', () => {
   /**
-   * 判据：触发一次 `loadHistory` 后，建议区不出现"半旧半新"错配 —— 属于旧轮的建议被清、
-   * 新轮建议重建。落地形态：`followups` 是**派生 computed**（读 `messages` 末条 + 当前页面），
-   * 历史整替成在途轮（末条流式中）时建议必须当场消失；整替成新的已完成轮时重建 2–3 条。
+   * 每轮建议条已退场；历史整替（在途轮/新的已完成轮）不再有建议 DOM 可错配。
+   * 仍保留现场事实：整替后 store 的消息替换与 followupReady 由完成/取消终态决定。
    */
-  it('整替为在途轮 ⇒ 建议立即消失；整替为新的已完成轮 ⇒ 重建且 id 不重复', async () => {
+  it('整替为在途轮或新的已完成轮：建议 DOM 始终为零，且不残留旧卡', async () => {
     const store = useAiStore()
     store.messages = [assistant('上一轮答案')]
     store.historyLoaded = true
@@ -113,37 +113,34 @@ describe('Q-04（P2）：建议不被历史整替抹掉（也不留半旧半新�
     store.lastRoundOutcome = 'ok'
     const wrapper = await mountPanel()
 
-    expect(wrapper.find('[data-testid="followup-suggestions"]').exists()).toBe(true)
-    const before = wrapper.findAll('[data-testid="followup-suggestion"]')
-      .map((button) => button.attributes('data-suggestion-id'))
+    expect(wrapper.find('[data-testid="followup-suggestions"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="followup-suggestion"]')).toHaveLength(0)
 
-    // 历史整替：新会话正在生成（末条流式中）⇒ 旧建议必须清掉（不许"半旧半新"）
+    // 历史整替：新会话正在生成（末条流式中）⇒ 同样没有建议 DOM（也不留旧卡）。
     store.messages = [assistant('新一轮的半截', { streaming: true, done: false })]
     await wrapper.vm.$nextTick()
     expect(wrapper.find('[data-testid="followup-suggestions"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="followup-suggestion"]')).toHaveLength(0)
 
-    // 整替为新的已完成轮 ⇒ 建议重建，且与旧轮的 id 集合各自内部无重复
+    // 整替为新的已完成轮 ⇒ 仍无建议 DOM。
     store.messages = [assistant('新的完整答案')]
     store.followupReady = true
     await wrapper.vm.$nextTick()
-    const after = wrapper.findAll('[data-testid="followup-suggestion"]')
-      .map((button) => button.attributes('data-suggestion-id'))
-    expect(after.length).toBeGreaterThanOrEqual(2)
-    expect(new Set(after).size).toBe(after.length)
-    expect(new Set(before).size).toBe(before.length)
+    expect(wrapper.find('[data-testid="followup-suggestions"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="followup-suggestion"]')).toHaveLength(0)
     wrapper.unmount()
   }, 20_000)
 })
 
-describe('Q-07（P2）：换会话清空建议（不跨会话串味）', () => {
-  it('新建对话后：建议区清空、sessionId 换新', async () => {
+describe('Q-07（P2）：换会话清空轮次事实（不跨会话串味）', () => {
+  it('新建对话后：sessionId 换新、followupReady 复位，建议 DOM 始终为零', async () => {
     const store = useAiStore()
     store.messages = [assistant('上一会话的答案')]
     store.historyLoaded = true
     store.followupReady = true
     store.lastRoundOutcome = 'ok'
     const wrapper = await mountPanel()
-    expect(wrapper.find('[data-testid="followup-suggestions"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="followup-suggestions"]').exists()).toBe(false)
     const oldId = store.sessionId
 
     await store.resetSession()
@@ -152,35 +149,39 @@ describe('Q-07（P2）：换会话清空建议（不跨会话串味）', () => {
     expect(store.sessionId).not.toBe(oldId)
     expect(store.followupReady).toBe(false)
     expect(wrapper.find('[data-testid="followup-suggestions"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="followup-suggestion"]')).toHaveLength(0)
     wrapper.unmount()
   }, 20_000)
 })
 
-describe('Q-08（P1）：点即发与 409 的交互 —— 与 R-04 同判', () => {
+describe('Q-08（P1）：chip 回填后发送遇 409 的交互 —— 与 R-04 同判', () => {
   /**
-   * 判据：无幻影气泡、草稿不双份、提示只 1 条。走 **chip 点击**这条入口（不是手打），
-   * 因此额外锁"chip 文案不会被回填进输入框"（批 E · E2：点即发、不回填）。
+   * 判据：无幻影气泡、草稿不双份、提示只 1 条。现行 chip 入口是**回填**（不再直接发送），
+   * 所以走"chip 回填 → 发送钮"这条与手输同源的入口；409 后草稿必须保留原文（不双份、不丢）。
    */
-  it('chip 点击遇 409：气泡不新增、输入框不被写、提示唯一', async () => {
+  it('chip 回填后发送遇 409：气泡不新增、草稿保留、提示唯一', async () => {
     const store = useAiStore()
     store.messages = []
     store.historyLoaded = true
     const wrapper = await mountPanel()
     const chip = wrapper.find('[data-testid="suggestion-chip"]')
-    const text = chip.text()
+    const prompt = i18n.global.t('ai.suggestions.listDefsPrompt')
+
+    await chip.trigger('click')
+    await flushPromises()
+    expect((wrapper.find('[data-testid="composer-input"]').element as HTMLTextAreaElement).value).toBe(prompt)
 
     const http = await import('@/api/http')
     api.chat.mockRejectedValue(new http.ApiError(
       '该会话已有一轮对话在进行中', 409, 'SESSION_BUSY', { code: 'SESSION_BUSY', runId: 'run-q8' }
     ))
-    await chip.trigger('click')
+    await wrapper.find('[data-testid="send-btn"]').trigger('click')
     await flushPromises()
 
     expect(store.messages).toHaveLength(0) // 无幻影气泡（用户气泡也被回收）
     expect(store.notice).toBe('这条消息没有发出去，请稍后再试。')
     const composer = wrapper.find('[data-testid="composer-input"]')
-    expect((composer.element as HTMLTextAreaElement).value).toBe('') // 草稿不双份
-    expect((composer.element as HTMLTextAreaElement).value).not.toBe(text)
+    expect((composer.element as HTMLTextAreaElement).value).toBe(prompt) // 草稿保留原文，不丢不双份
     await wrapper.vm.$nextTick()
     expect(wrapper.find('[data-testid="empty-state"]').exists()).toBe(true) // 空态还在
     wrapper.unmount()
