@@ -327,7 +327,9 @@ describe('批次 7A：渲染生命周期与缓存边界', () => {
     const wrapper = await mountPanel([
       messageWith([
         { kind: 'text', seg: 0, text: 'alpha', streaming: false },
-        { kind: 'text', seg: 1, text: 'bravo', streaming: false }
+        // 工具段阻断 groupParts 的相邻文本合并 ⇒ 仍是两个历史渲染块
+        toolPart({ seg: 1, status: 'succeeded', requiresAction: false }),
+        { kind: 'text', seg: 2, text: 'bravo', streaming: false }
       ])
     ])
     const before = debugOf(wrapper).historyCacheKeys
@@ -346,6 +348,19 @@ describe('批次 7A：渲染生命周期与缓存边界', () => {
     expect(debugOf(wrapper).historyCacheSize).toBeLessThanOrEqual(256)
     expect(debugOf(wrapper).historyCacheBytes).toBeLessThanOrEqual(8 * 1024 * 1024)
     wrapper.unmount()
+
+    // 相邻 text+text：现行 groupParts 合并为一个渲染块/一条历史缓存
+    const merged = await mountPanel([
+      messageWith([
+        { kind: 'text', seg: 0, text: 'alpha', streaming: false },
+        { kind: 'text', seg: 1, text: 'bravo', streaming: false }
+      ], 'a-merged')
+    ])
+    expect(debugOf(merged).historyCacheKeys).toHaveLength(1)
+    expect(merged.findAll('.md-body')).toHaveLength(1)
+    expect(merged.find('.md-body').text()).toContain('alpha')
+    expect(merged.find('.md-body').text()).toContain('bravo')
+    merged.unmount()
 
     const streaming = useAiStore(testPinia)
     const live = messageWith([{ kind: 'text', seg: 0, text: '流式正文', streaming: true }], 'a-live')
@@ -383,11 +398,15 @@ describe('批次 7A：渲染生命周期与缓存边界', () => {
       ])
     ])
     const misses = debugOf(wrapper).toolDeriveMisses
-    expect(misses.paramRows).toBeLessThanOrEqual(1)
-    expect(misses.gateRows).toBeLessThanOrEqual(1)
-    expect(misses.bodyRows).toBeLessThanOrEqual(1)
-    expect(misses.cardSummary).toBeLessThanOrEqual(1)
-    expect(misses.conflictRows).toBeLessThanOrEqual(1)
+    const MISS_COUNTERS = ['paramRows', 'gateRows', 'conflictRows', 'hasViewOutput', 'cardTitle',
+      'cardStatus', 'diagnosis'] as const
+    expect(Object.keys(misses).sort()).toEqual([...MISS_COUNTERS].sort())
+    for (const kind of MISS_COUNTERS) {
+      expect(misses[kind], kind).toBeLessThanOrEqual(1)
+    }
+    // 已退役计数器：bodyRows 由 gateRows/ro-rows 承担；cardSummary 随卡头摘要位删除
+    expect(misses).not.toHaveProperty('bodyRows')
+    expect(misses).not.toHaveProperty('cardSummary')
     wrapper.unmount()
   })
 
