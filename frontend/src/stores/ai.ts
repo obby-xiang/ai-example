@@ -2899,6 +2899,24 @@ const runReissueEpochs = new Map<string, string>()
  */
 const tokenlessReissueInFlight = new Map<string, Promise<void>>()
 
+/**
+ * B2 投递闭环：reissue 成功后待投递的带 token 帧（runId → 一次性登记）。
+ *
+ * <p>服务端在 park 时关闭了原连接，reissue 帧只会进归档；登记用于在旧连接 finally 清理后
+ * （或回包时已无活连接时立即）按已应用 runSeq 做一次短重挂回放。claim 发起、终态、stop、
+ * resetSession 都会清登记；不做永久 Map/TTL。
+ */
+interface ReissueReplayPending {
+    sessionId: string
+    hostMessageId: string
+    toolCallId: string
+    token: string
+    runEpoch: string
+    terminalSeq: number
+}
+
+const reissueReplayPending = new Map<string, ReissueReplayPending>()
+
 function reissueTokenKey(runId: string, toolCallId: string): string {
     return `${runId}:${toolCallId}`
 }
@@ -8581,6 +8599,7 @@ export const useAiStore = defineStore('ai', {
                 // 令牌随会话级重置一并清空（复用既有全量分支，不新增终态调用点）。
                 clearReissuedExecutionTokens()
                 tokenlessReissueInFlight.clear()
+                reissueReplayPending.clear()
                 completedSnapshotRestores.clear()
                 if (!isEmpty(this.streamDrives)) {
                     this.streamDrives = {}
@@ -8590,6 +8609,7 @@ export const useAiStore = defineStore('ai', {
             // 该 run 收尾：先清本 run 的回包令牌与在飞 reissue 登记，再走原有的登记清理（提前 return 也覆盖）。
             clearReissuedExecutionTokens(runId)
             tokenlessReissueInFlight.delete(runId)
+            reissueReplayPending.delete(runId)
             for (const key of completedSnapshotRestores.keys()) {
                 const parsed = JSON.parse(key) as [string, string, number]
                 if (parsed[1] === runId) {
@@ -9460,6 +9480,9 @@ export const useAiStore = defineStore('ai', {
                     && !closeInfo.suspended
                     && !this.stopped
                     && this.preparingRun === null)
+                // reissue 回包早于原连接关闭：登记要等本次清理完成后才补挂；onClose 不再单独触发，
+                // 避免同一收尾双重重挂。消费前会再次校验 live/claim/代次。
+                queueMicrotask(() => this.flushPendingReissueReplay(runId))
             }
         },
 
@@ -15643,9 +15666,14 @@ export const useAiStore = defineStore('ai', {
                     }
                     const reissued = Array.isArray(ack?.reissued) ? ack.reissued : []
                     rememberReissuedExecutionTokens(runId, reissued, runEpoch)
-                    // skip（STALE 等）或无本工具令牌：不得伪装成已恢复，必须留下可观测缺口。
-                    if (!reissuedExecutionTokens.has(reissueTokenKey(runId, toolCallId))) {
+                    const token = reissuedExecutionTokens.get(reissueTokenKey(runId, toolCallId))
+                    if (token === undefined) {
+                        // skip（STALE 等）或无本工具令牌：不得伪装成已恢复，必须留下可观测缺口。
                         this.noteSnapshotRestoreGap(runId, hostMessageId)
+                    } else {
+                        // 服务端已把带 token 的新帧写入归档；park 期间原连接已关闭，必须补一次
+                        // 有界重挂回放，否则帧永远到不了页面（真实 E2E 失败形态）。
+                        this.deliverReissuedFrontendFrame(runId, toolCallId, hostMessageId, token, runEpoch)
                     }
                 } catch (error) {
                     logCaughtError(error, 'stores/ai.ts:tokenlessFrontendReissue')
@@ -15661,6 +15689,95 @@ export const useAiStore = defineStore('ai', {
                 }
             }).catch((error) => {
                 logCaughtError(error, 'stores/ai.ts:tokenlessFrontendReissue')
+            })
+        },
+
+        /**
+         * 登记一次 reissue 帧投递并在条件满足时消费：旧连接仍活则等其 finally，关闭后由
+         * {@link flushPendingReissueReplay} 按已应用 runSeq 做一次短重挂（awaitingInput=true）。
+         * 不调用完整 restore、不改 parts/coveredSeq/activeRunId，也不 `restartRunStreamDrive`
+         * （后者会清本次 token/epoch）。
+         */
+        deliverReissuedFrontendFrame(
+            runId: string,
+            toolCallId: string,
+            hostMessageId: string,
+            token: string,
+            runEpoch: string
+        ): void {
+            // 帧已由活连接交付并在执行/回灌在途，或本工具已 claim：不再登记投递。
+            if (frontendToolsInFlight.has(toolCallId)
+                || readFrontendToolJournal(this.sessionIdentity, this.sessionId, runId, toolCallId) !== null) {
+                return
+            }
+            reissueReplayPending.set(runId, {
+                sessionId: this.sessionId,
+                hostMessageId,
+                toolCallId,
+                token,
+                runEpoch,
+                terminalSeq: roundTerminalSeq
+            })
+            this.flushPendingReissueReplay(runId)
+        },
+
+        /**
+         * 一次性消费待投递登记；所有消费/失败出口先删登记，finally 自清，不做自动重试。
+         * 活连接仍在本 run 时不建第二条，等 claim（清除登记）或该连接 finally 后再 flush。
+         */
+        flushPendingReissueReplay(runId: string): void {
+            const pending = reissueReplayPending.get(runId)
+            if (pending === undefined) {
+                return
+            }
+            const drop = (): void => {
+                if (reissueReplayPending.get(runId) === pending) {
+                    reissueReplayPending.delete(runId)
+                }
+            }
+            if (this.sessionId !== pending.sessionId || this.activeRunId !== runId
+                || this.stopped || this.stoppedRunId === runId
+                || hasStoppedRun(this.sessionId, runId, this.sessionIdentity)
+                || roundTerminalSeq !== pending.terminalSeq) {
+                drop()
+                return
+            }
+            const host = this.messages.find((item) => item.id === pending.hostMessageId)
+            if (!host || host.done === true
+                || (host.runId !== undefined && host.runId !== '' && host.runId !== runId)) {
+                drop()
+                return
+            }
+            if (reissuedExecutionTokens.get(reissueTokenKey(runId, pending.toolCallId)) !== pending.token
+                || runReissueEpochs.get(runId) !== pending.runEpoch) {
+                drop()
+                return
+            }
+            // 已进入 claim（claimed/completed 台账存在）：说明帧已送达，不再补挂。
+            if (readFrontendToolJournal(this.sessionIdentity, this.sessionId, runId, pending.toolCallId) !== null) {
+                drop()
+                return
+            }
+            // 帧已交付并在执行/回灌在途：不再建第二条；claim 发起处会清登记。
+            if (frontendToolsInFlight.has(pending.toolCallId)) {
+                return
+            }
+            // 形态 A：活连接仍在，交给它投递；其关闭后的 finally 会再次 flush。
+            if (this.hasLiveRunStream(runId)) {
+                return
+            }
+            const appliedSeq = this.runSeq[runId]
+            drop()
+            if (typeof appliedSeq !== 'string' || appliedSeq === '') {
+                this.noteSnapshotRestoreGap(runId, pending.hostMessageId)
+                return
+            }
+            void this.resumeSnapshotStream(runId, appliedSeq, pending.hostMessageId, true).catch((error) => {
+                logCaughtError(error, 'stores/ai.ts:reissueFrameDelivery')
+                if (this.sessionId === pending.sessionId && this.activeRunId === runId
+                    && !this.stopped && roundTerminalSeq === pending.terminalSeq) {
+                    this.noteSnapshotRestoreGap(runId, pending.hostMessageId)
+                }
             })
         },
 
@@ -15701,6 +15818,10 @@ export const useAiStore = defineStore('ai', {
                 // 所有服务端令牌（回包表或 reissue 帧自带）都优先用最新已知 epoch；没有 reissue
                 // 记录时回退 anchor。多实例接管推进 epoch 时避免用旧 anchor 判 STALE。
                 const claimRunEpoch = runReissueEpochs.get(runId) ?? anchor.runEpoch
+                // 该工具已进入 claim：活连接或重挂已把带 token 帧送达，投递登记立即失效。
+                if (reissueReplayPending.get(runId)?.toolCallId === frame.toolCallId) {
+                    reissueReplayPending.delete(runId)
+                }
                 const claim = await aiApi.frontendToolClaim({
                     runId,
                     runEpoch: claimRunEpoch,
