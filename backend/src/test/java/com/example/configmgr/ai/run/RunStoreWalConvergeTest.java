@@ -4,6 +4,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import ch.qos.logback.classic.Level;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -36,7 +37,14 @@ class RunStoreWalConvergeTest {
 
 	private static final String CALL_ID = "c-wal";
 
-	private static final String FENCE_KEY = RunStore.runScopedKey(RunStore.FENCE_RUN_PREFIX, RUN_ID);
+	private static final String FENCE_KEY;
+
+	static {
+		// key 按身份拼出：静态初始化阶段临时建立 1/101 作用域，算完立即关闭，不向其它类泄漏身份。
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			FENCE_KEY = RunStore.runScopedKey(RunStore.FENCE_RUN_PREFIX, RUN_ID);
+		}
+	}
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
@@ -58,8 +66,11 @@ class RunStoreWalConvergeTest {
 
 	private Level previousLevel;
 
+	private RequestContextUtils.SafeCloseable identity;
+
 	@BeforeEach
 	void setUp() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
 		this.appender = new ListAppender<>();
 		this.appender.start();
 		this.runStoreLogger = (Logger) LoggerFactory.getLogger(RunStore.class);
@@ -77,8 +88,15 @@ class RunStoreWalConvergeTest {
 
 	@AfterEach
 	void detach() {
-		this.runStoreLogger.detachAppender(this.appender);
-		this.runStoreLogger.setLevel(this.previousLevel);
+		try {
+			this.runStoreLogger.detachAppender(this.appender);
+			this.runStoreLogger.setLevel(this.previousLevel);
+		}
+		finally {
+			if (this.identity != null) {
+				this.identity.close();
+			}
+		}
 	}
 
 	@Test
@@ -128,19 +146,27 @@ class RunStoreWalConvergeTest {
 
 		assertThat(this.plain.get(RUN_ID)).as("E3 红线：无租约不拒写").isNotNull();
 		assertThat(this.appender.list.stream().map(ILoggingEvent::getFormattedMessage)
-			.anyMatch(message -> message.contains("无租约写回") && message.contains("fence 已推进"))).isTrue();
+			.anyMatch(message -> message.contains("lease-less write")
+				&& message.contains("runId=" + RUN_ID)
+				&& message.contains("fence advanced to epoch=9")
+				&& message.contains("no resume-authority semantics")))
+			.as("无续跑权的写回必须如实记录 runId/fence/语义").isTrue();
 		assertThat(this.appender.list.stream()
-			.anyMatch(event -> event.getLevel() == Level.WARN && event.getFormattedMessage().contains("无租约写回")))
+			.anyMatch(event -> event.getLevel() == Level.WARN
+				&& event.getFormattedMessage().contains("lease-less write")))
 			.as("至少 WARN 级（否则现场看不出这笔写没有续跑权语义）").isTrue();
 
 		// R6 节流：同一个 runId 的后续写回不再 WARN（降为 DEBUG），日志不被"被推进过 fence 的轮"淹掉
 		this.appender.list.clear();
 		this.plain.save(snapshot(RunSnapshot.SUSPENDED));
 		assertThat(this.appender.list.stream()
-			.anyMatch(event -> event.getLevel() == Level.WARN && event.getFormattedMessage().contains("无租约写回")))
+			.anyMatch(event -> event.getLevel() == Level.WARN
+				&& event.getFormattedMessage().contains("lease-less write")))
 			.as("第二次写回不得再 WARN").isFalse();
 		assertThat(this.appender.list.stream()
-			.anyMatch(event -> event.getLevel() == Level.DEBUG && event.getFormattedMessage().contains("无租约写回")))
+			.anyMatch(event -> event.getLevel() == Level.DEBUG
+				&& event.getFormattedMessage().contains("lease-less write")
+				&& event.getFormattedMessage().contains("fence still epoch=9")))
 			.as("降为 DEBUG（保留可追溯性）").isTrue();
 	}
 
@@ -148,6 +174,8 @@ class RunStoreWalConvergeTest {
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId(RUN_ID);
 		snapshot.setSessionId("s-wal");
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setStatus(status);
 		return snapshot;
 	}
