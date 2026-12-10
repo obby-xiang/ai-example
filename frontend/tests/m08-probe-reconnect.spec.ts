@@ -241,7 +241,7 @@ describe('M08 · 探测不得推迟退避（C1：通告只随真实重连）', (
     await pending
   })
 
-  it('重挂额度耗尽后不再发探测（5 条连接只对应 4 次探测）', async () => {
+  it('重挂额度耗尽后：5 条连接各一次有界只读探测，收尾后不再探测', async () => {
     const probeMock = installScriptedProbe([{ status: 0, delayMs: 0 }])
     probeMock.mockImplementation(() => Promise.reject(new TypeError('network down')))
     const onReconnect = vi.fn()
@@ -262,8 +262,13 @@ describe('M08 · 探测不得推迟退避（C1：通告只随真实重连）', (
     const info = await pending
     expect(info.reconnects).toBe(4)
     expect(connections).toHaveLength(5)
-    // 第 5 条连接错误时重挂额度已耗尽（settle 先发生）⇒ 没有再发第 5 次探测
-    expect(probeMock).toHaveBeenCalledTimes(4)
+    // 末代连接（额度已耗尽）仍发一次有界只读探测，再按原语义收尾：5 条连接 = 5 次探测，不是无限探测
+    expect(probeMock).toHaveBeenCalledTimes(5)
+    expect(vi.getTimerCount()).toBe(0)
+    // 收尾后不再探测、不再重连：推进大量时间也不增加探测/连接
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(probeMock).toHaveBeenCalledTimes(5)
+    expect(connections).toHaveLength(5)
     expect(vi.getTimerCount()).toBe(0)
     controller.abort()
   })
