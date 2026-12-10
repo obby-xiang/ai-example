@@ -37,7 +37,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * <li><b>对象同一性</b>：真实 {@code pending()} 每次从 Redis JSON 反序列化出一个新对象，
  * 本替身默认返回<b>同一个</b>对象引用（既有帧序用例依赖这种引用可见性）。需要锁住
  * "结算写的是新副本、等待前那份仍是旧值"的实现时，用 {@link #setDeepCopyPending(boolean)}
- * （或构造参数）打开往返模式，{@code pending()} 即按真实语义返回深拷贝；</li>
+ * （或构造参数）打开往返模式，{@code pending()} 即按真实语义返回深拷贝；快照读口同理，
+ * 用 {@link #setDeepCopySnapshot(boolean)} 单独开启（{@link #get} 的两个重载）；</li>
  * <li><b>无 TTL、无 3000 帧窗口裁剪</b>：用例里都不触及这两个边界；</li>
  * <li><b>messageJson 不落</b>：本替身不调 {@code MessageJsonCodec}（用例断言的是帧，不是历史条数）。</li>
  * </ol>
@@ -176,6 +177,15 @@ public class InMemoryRunStore extends RunStore {
 	private volatile boolean deepCopyPending;
 
 	/**
+	 * 快照读口的往返模式（opt-in，默认关闭）：开启后 {@link #get} 的两个重载返回经 JSON 往返回来的
+	 * <b>新对象</b>（真实 {@code RunStore} 从 Redis 反序列化的语义）。
+	 *
+	 * <p>默认关闭是<b>阶段性兼容</b>：既有用例依赖"读到同一引用"的可见性，直接改默认值会同时改变
+	 * 它们的语义。当前只由 PM1 记忆三例显式开启；统一为 Redis 语义需另批迁移并验证引用可见性用例。
+	 */
+	private volatile boolean deepCopySnapshot;
+
+	/**
 	 * B23L1 批②b：可选的<b>真实</b>租约设施（{@link com.example.configmgr.ai.run.LeaseService}）。
 	 *
 	 * <p>未设置时沿用批②a 的进程内替身（永远抢得到、epoch 自增、无 TTL）：既有用例的语义不变。
@@ -231,6 +241,11 @@ public class InMemoryRunStore extends RunStore {
 
 	public void setDeepCopyPending(boolean deepCopyPending) {
 		this.deepCopyPending = deepCopyPending;
+	}
+
+	/** 打开/关闭快照读口的往返模式（见 {@link #deepCopySnapshot}）。 */
+	public void setDeepCopySnapshot(boolean deepCopySnapshot) {
+		this.deepCopySnapshot = deepCopySnapshot;
 	}
 
 	private Object runLock(String runId) {
@@ -755,9 +770,26 @@ public class InMemoryRunStore extends RunStore {
 		return true;
 	}
 
+	/**
+	 * 快照读口的统一复制入口：按 {@link #deepCopySnapshot} 决定是否返回 JSON 往返后的新对象。
+	 * 复制失败必须响亮失败（与 {@link #pendingRaw} 同口径），<b>不得</b>回退为原引用 ——
+	 * 否则"读到的仍是同一对象"会被静默当成真实语义。
+	 */
+	private RunSnapshot snapshotView(RunSnapshot stored) {
+		if (stored == null || !this.deepCopySnapshot) {
+			return stored;
+		}
+		try {
+			return JSON.readValue(JSON.writeValueAsString(stored), RunSnapshot.class);
+		}
+		catch (Exception ex) {
+			throw new IllegalStateException("快照往返序列化失败：" + stored.getRunId(), ex);
+		}
+	}
+
 	@Override
 	public RunSnapshot get(String runId) {
-		return this.runs.get(runId);
+		return snapshotView(this.runs.get(runId));
 	}
 
 	/**
@@ -768,11 +800,12 @@ public class InMemoryRunStore extends RunStore {
 	 */
 	@Override
 	public RunSnapshot get(String runId, long tenantId, long userId) {
+		// 归属复核仍针对落库对象（真实实现也是先按身份拼键、再核记录）；通过后才做往返复制。
 		RunSnapshot snapshot = this.runs.get(runId);
 		if (snapshot == null || snapshot.getTenantId() != tenantId || snapshot.getUserId() != userId) {
 			return null;
 		}
-		return snapshot;
+		return snapshotView(snapshot);
 	}
 
 	/**
