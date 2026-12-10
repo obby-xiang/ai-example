@@ -68,7 +68,7 @@ import java.util.concurrent.CompletableFuture;
  * <ol>
  * <li>{@code chat:mem:*}（当前身份键 + <b>本会话的 staging 中间态</b>）；staging 由同槽会话索引精确枚举，
  * 删除与索引摘成员走同槽 Lua 的有界 pipeline；残留或结果不可知一律 {@code complete=false}；</li>
- * <li>该会话每一轮的<b>15 个 run 级键</b>（委托 {@link RunStore#deleteRun(String)}，按 run 逐个删，
+ * <li>该会话每一轮的<b>16 个 run 级键</b>（委托 {@link RunStore#deleteRun(String)}，按 run 逐个删，
  * 不使用 KEYS/通配删除）；观测/取消键与 xtrim/固定 xack 以逐 run 单键 DEL pipeline 精确销毁；
  * 同一 run 的导出筛选 draft 与 pending toolCallId 对应的 confirmed 键也在删除 run 发现键前精确销毁，
  * 失败保留 run 与 pending 供重试；</li>

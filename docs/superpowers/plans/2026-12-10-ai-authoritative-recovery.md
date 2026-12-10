@@ -113,15 +113,35 @@
 - Create: `backend/src/main/java/com/example/configmgr/ai/run/TerminalOutboxRelay.java`
 - Modify: `backend/src/main/java/com/example/configmgr/ai/run/RunStore.java`
 - Modify: `backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java`
+- Modify: `backend/src/main/java/com/example/configmgr/ai/run/SessionKeyRegistry.java`
+- Modify: `backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java`
+- Modify: `backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java`
 - Modify: `backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java`
 - Modify: `backend/src/main/java/com/example/configmgr/ai/run/CancelledRunFinalizer.java`
 - Modify: `backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java`
 - Modify: `backend/src/main/java/com/example/configmgr/ai/history/ConversationTranscriptStore.java`
+- Modify terminal projection: `backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java`
+- Modify terminal projection: `backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntry.java`
+- Modify terminal projection: `backend/src/main/java/com/example/configmgr/ai/run/UiRunProjector.java`
+- Modify terminal resume: `backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java`
+- Modify snapshot history completeness: `backend/src/main/java/com/example/configmgr/ai/web/dto/UiSnapshotView.java`
 - Modify: `backend/src/main/java/com/example/configmgr/ai/web/AiController.java`
+- Test fixture: `backend/src/test/java/com/example/configmgr/ai/run/FakeLeaseRedis.java`
+- Test direct ring-out contract: `backend/src/test/java/com/example/configmgr/ai/web/AiControllerRingOutExitTest.java`
 - Test: `backend/src/test/java/com/example/configmgr/ai/run/RunStoreTerminalOutboxAtomicTest.java`
 - Test: `backend/src/test/java/com/example/configmgr/ai/run/TerminalOutboxRelayTest.java`
 - Test: `backend/src/test/java/com/example/configmgr/ai/run/TerminalTranscriptOrderTest.java`
 - Test: `backend/src/test/java/com/example/configmgr/ai/run/CancelTranscriptRecoveryTest.java`
+- Test old-path replacement: `backend/src/test/java/com/example/configmgr/ai/run/TerminalTranscriptRecoveryTest.java`
+- Test old-path replacement: `backend/src/test/java/com/example/configmgr/ai/run/SseChatEmitterFrameStoreTest.java`
+- Test old-path replacement: `backend/src/test/java/com/example/configmgr/ai/run/SseChatEmitterReasoningFramesTest.java`
+- Test old-path replacement: `backend/src/test/java/com/example/configmgr/ai/run/SystemRejectedTranscriptTest.java`
+- Test startup outbox discovery: `backend/src/test/java/com/example/configmgr/ai/run/StartupResumeRunnerTest.java`
+- Test direct key lifecycle contracts: `backend/src/test/java/com/example/configmgr/ai/run/SessionKeyRegistryTest.java`
+- Test direct key lifecycle contracts: `backend/src/test/java/com/example/configmgr/ai/run/RunStoreSlidingTtlTest.java`
+- Test direct key lifecycle contracts: `backend/src/test/java/com/example/configmgr/ai/run/ClusterSlotTest.java`
+- Test direct key lifecycle contracts: `backend/src/test/java/com/example/configmgr/ai/run/RunStoreTenantIsolationTest.java`
+- Test direct purge contract: `backend/src/test/java/com/example/configmgr/ai/session/AiSessionPurgeServiceUiSnapshotTest.java`
 
 **Interfaces:**
 - Produces: `ai:termout:{runTag}`；一次 run 槽 Lua 原子写 `ai:run/ai:runstate/ai:uisnap/ai:uiver/ai:termout`。

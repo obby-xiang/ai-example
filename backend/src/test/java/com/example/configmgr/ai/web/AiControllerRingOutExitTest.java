@@ -9,6 +9,7 @@ import com.example.configmgr.ai.gate.InputSanitizer;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.ResilientChatService;
 import com.example.configmgr.ai.run.RunRegistry;
+import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SecurityEvents;
 import com.example.configmgr.ai.run.SseChatEmitter;
@@ -23,6 +24,8 @@ import org.springframework.core.env.Environment;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.util.ReflectionTestUtils;
+
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -107,6 +110,54 @@ class AiControllerRingOutExitTest {
 		// 先等到"判据被问过"，再断言没有补第二条终帧
 		verify(this.out, timeout(5000)).terminalFrameArchivedSinceDriveStart();
 		verify(this.out, never()).error(anyString(), anyString());
+	}
+
+	@Test
+	void outsideTurnErrorCarriesOutboxHistoryFlags() {
+		doThrow(new IllegalStateException("环外异常（模拟）")).when(this.service)
+			.chat(anyString(), any(AiChatRequest.class), eq(this.out));
+		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
+		RunSnapshot running = new RunSnapshot();
+		running.setRunId("run-outside-flags");
+		running.setSessionId(SESSION);
+		running.setTenantId(1L);
+		running.setUserId(101L);
+		running.setStatus(RunSnapshot.RUNNING);
+		when(this.runStore.get(anyString())).thenReturn(running);
+		when(this.service.failureHistory(any(), any(), any(), any(), any()))
+			.thenReturn(List.of(new org.springframework.ai.chat.messages.UserMessage("问")));
+		when(this.service.failOutsideTurn(any(), any(), anyString(), anyString()))
+			.thenReturn(new ResilientChatService.OutsideTurnResult(true, false, "RELAY_ABSENT"));
+
+		this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null, null));
+
+		verify(this.out, timeout(5000)).error(eq(ErrorCodes.AI_RUN_FAILED), anyString(),
+				org.mockito.ArgumentMatchers.argThat(extra -> Boolean.FALSE.equals(extra.get("historyComplete"))
+						&& Boolean.TRUE.equals(extra.get("transcriptDegraded"))));
+	}
+
+	@Test
+	void outsideTurnErrorIsStillSentWhenCommitFails() {
+		doThrow(new IllegalStateException("环外异常（模拟）")).when(this.service)
+			.chat(anyString(), any(AiChatRequest.class), eq(this.out));
+		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
+		RunSnapshot running = new RunSnapshot();
+		running.setRunId("run-outside-commit-fail");
+		running.setSessionId(SESSION);
+		running.setTenantId(1L);
+		running.setUserId(101L);
+		running.setStatus(RunSnapshot.RUNNING);
+		when(this.runStore.get(anyString())).thenReturn(running);
+		when(this.service.failureHistory(any(), any(), any(), any(), any()))
+			.thenReturn(List.of(new org.springframework.ai.chat.messages.UserMessage("问")));
+		when(this.service.failOutsideTurn(any(), any(), anyString(), anyString()))
+			.thenReturn(new ResilientChatService.OutsideTurnResult(false, false, "COMMIT_FAILED"));
+
+		this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null, null));
+
+		verify(this.out, timeout(5000)).error(eq(ErrorCodes.AI_RUN_FAILED), anyString(),
+				org.mockito.ArgumentMatchers.argThat(extra -> Boolean.FALSE.equals(extra.get("historyComplete"))
+						&& Boolean.TRUE.equals(extra.get("transcriptDegraded"))));
 	}
 
 	// ───────────────────────── 装配（照 AiControllerChatGateTest 的最小形态） ─────────────────────────

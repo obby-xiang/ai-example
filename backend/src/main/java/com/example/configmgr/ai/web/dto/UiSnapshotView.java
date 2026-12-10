@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.web.dto;
 
+import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.UiRunSnapshot;
 import com.fasterxml.jackson.annotation.JsonFormat;
 
@@ -22,12 +23,29 @@ public record UiSnapshotView(String runId,
                              List<UiRunSnapshot.Part> parts,
                              List<UiRunSnapshot.Pending> pending,
                              UiRunSnapshot.Terminal terminal,
-                             @JsonFormat(shape = JsonFormat.Shape.STRING) long materializedAtMs) {
+                             @JsonFormat(shape = JsonFormat.Shape.STRING) long materializedAtMs,
+                             Boolean historyComplete,
+                             Boolean transcriptDegraded) {
 
     public static UiSnapshotView from(UiRunSnapshot snapshot) {
+        return from(snapshot, null);
+    }
+
+    /**
+     * 按终态 outbox 当前状态派生历史完整性：outbox 仍在（PENDING）不得伪装完整；
+     * 无 outbox 时两个字段都为 {@code null}（“没有待办”与“已确认完整”必须可区分）。
+     */
+    public static UiSnapshotView from(UiRunSnapshot snapshot, RunStore.TerminalOutboxState outbox) {
+        Boolean historyComplete = null;
+        Boolean transcriptDegraded = null;
+        if (outbox != null) {
+            historyComplete = outbox.historyWritten();
+            transcriptDegraded = !historyComplete;
+        }
         return new UiSnapshotView(snapshot.runId(), snapshot.sessionId(), snapshot.tenantId(), snapshot.userId(),
                 snapshot.runEpoch(), snapshot.snapshotVersion(), snapshot.coveredSeq(), snapshot.status(),
-                snapshot.parts(), snapshot.pending(), snapshot.terminal(), snapshot.materializedAtMs());
+                snapshot.parts(), snapshot.pending(), snapshot.terminal(), snapshot.materializedAtMs(),
+                historyComplete, transcriptDegraded);
     }
 
 }

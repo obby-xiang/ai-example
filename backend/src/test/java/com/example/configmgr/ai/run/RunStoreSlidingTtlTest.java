@@ -148,6 +148,7 @@ class RunStoreSlidingTtlTest {
 		// B23L1 批①：事件日志 Stream 与其余卡的后台数据同寿（挂起期无 append，靠心跳续期）
 		// （旧 LIST 事件键 ai:events 已退役，心跳面 = 8 键：快照/状态/待决/seq/xevents/xtrim/uisnap/uiver）
 		verify(this.redis).expire(this.store.xeventsKey(runId), Duration.ofHours(26));
+		verify(this.redis).expire(this.store.terminalOutboxKey(runId), Duration.ofHours(26));
 	}
 
 	/**
@@ -186,8 +187,8 @@ class RunStoreSlidingTtlTest {
 		verify(this.redis, org.mockito.Mockito.never())
 			.expire(this.store.pendingKey(runId), Duration.ofHours(26));
 		assertThat(RedisDegradation.count(RedisDegradation.L139_RENEW_NOT_ATTEMPTED) - notAttemptedBefore)
-			.as("连接类失败后心跳面 8 键里首键失败、其余 7 键不尝试（不逐个等超时）")
-			.isEqualTo(7L);
+			.as("连接类失败后心跳面 9 键里首键失败、其余 8 键不尝试（不逐个等超时）")
+			.isEqualTo(8L);
 	}
 
 	/** I-3 / Minor4：连接类异常被包装时也要沿 cause 链快速停止。 */
@@ -202,7 +203,7 @@ class RunStoreSlidingTtlTest {
 
 		verify(this.redis, org.mockito.Mockito.never())
 			.expire(this.store.pendingKey(runId), Duration.ofHours(26));
-		assertThat(RedisDegradation.count(RedisDegradation.L139_RENEW_NOT_ATTEMPTED) - before).isEqualTo(7L);
+		assertThat(RedisDegradation.count(RedisDegradation.L139_RENEW_NOT_ATTEMPTED) - before).isEqualTo(8L);
 	}
 
 	/**
@@ -219,7 +220,7 @@ class RunStoreSlidingTtlTest {
 		this.store.renewSuspensionTtl(runId);
 
 		assertThat(RedisDegradation.count(RedisDegradation.L139_RENEW_NOT_ATTEMPTED) - before)
-			.as("脚本是一条命令，整组 8 键都未尝试").isEqualTo(8L);
+			.as("脚本是一条命令，整组 9 键都未尝试").isEqualTo(9L);
 		verify(this.redis, org.mockito.Mockito.never())
 			.expire(this.store.runKey(runId), Duration.ofHours(26));
 	}

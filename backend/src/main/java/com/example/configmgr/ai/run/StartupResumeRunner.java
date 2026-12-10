@@ -245,6 +245,16 @@ public class StartupResumeRunner {
      */
     private final Map<String, RecoveryPageCursor> scanCursors = new ConcurrentHashMap<>();
 
+    /**
+     * 第二发现面的有界分页游标（按当前身份；只存偏移，不新增索引）。
+     */
+    private final Map<String, Long> runIndexOffsets = new ConcurrentHashMap<>();
+
+    /**
+     * 第二发现面每拍页大小（既有 run 索引的有界分页）。
+     */
+    static final int RUN_INDEX_PAGE_SIZE = 64;
+
     private record RecoveryPageCursor(long dueAtMs, String member) {
     }
 
@@ -319,6 +329,40 @@ public class StartupResumeRunner {
         }
     }
 
+    /**
+     * 第二发现面：从既有 run 索引的<b>一页</b>补充终态 outbox 候选，与 due 候选按 runId 去重。
+     *
+     * <p>只处理当前身份（系统启动线程无身份则跳过；既有 run 索引按身份分片，不做全库 SCAN）。
+     * 每拍一页并在 {@link #runIndexOffsets} 推进；页尾回绕到 0，失败保留偏移供下一拍重试。
+     */
+    private RecoveryPageCursor appendRunIndexOutboxCandidates(String cursorScope,
+                                                              List<Map<String, Object>> candidates) {
+        RecoveryPageCursor dueCursor = cursorOfLast(candidates);
+        if (RequestContextUtils.currentOrNull() == null) {
+            return dueCursor;
+        }
+        Set<String> seen = new LinkedHashSet<>();
+        for (Map<String, Object> candidate : candidates) {
+            seen.add(String.valueOf(candidate.get("runId")));
+        }
+        long offset = this.runIndexOffsets.getOrDefault(cursorScope, 0L);
+        List<Map<String, Object>> page;
+        try {
+            page = this.resumeService.listTerminalOutboxRunsFromRunIndex(offset, RUN_INDEX_PAGE_SIZE);
+        } catch (RuntimeException ex) {
+            log.warn("run-index terminal outbox discovery failed offset={} (cursor kept for retry)", offset, ex);
+            return dueCursor;
+        }
+        for (Map<String, Object> item : page) {
+            if (seen.add(String.valueOf(item.get("runId")))) {
+                candidates.add(item);
+            }
+        }
+        long next = page.size() < RUN_INDEX_PAGE_SIZE ? 0L : offset + page.size();
+        this.runIndexOffsets.put(cursorScope, next);
+        return dueCursor;
+    }
+
     private Map<String, Object> scanCandidates(ScanFlight flight) {
         PipelineBudget budget = newPipelineBudget();
         PipelineResult result = newPipelineResult();
@@ -348,8 +392,10 @@ public class StartupResumeRunner {
             this.lastScan = failed;
             return failed;
         }
+        // due 游标只由 due 页末项推进；run-index 候选没有 dueAtMs，不得污染分页。
+        RecoveryPageCursor dueCursor = appendRunIndexOutboxCandidates(cursorScope, candidates);
         runPipeline(candidates, Mode.STARTUP, expired, budget, result);
-        rememberCursor(cursorScope, cursorOfLast(candidates));
+        rememberCursor(cursorScope, dueCursor);
         Map<String, Object> report = new LinkedHashMap<>();
         report.put("scanned", true);
         report.put("at", Instant.now().toString());
@@ -774,6 +820,10 @@ public class StartupResumeRunner {
         if (mode == Mode.RUNTIME && processRuntimeExpiry(runId, status, tenantId, userId, budget, result)) {
             return;
         }
+        if (isTerminalOutboxPending(run, status)) {
+            processTerminalOutbox(runId, status, tenantId, userId, budget, result);
+            return;
+        }
         Discovery discovery = discoveryOf(run);
         if (discovery != Discovery.TAKEABLE) {
             result.skipped().add(mode == Mode.STARTUP
@@ -785,6 +835,42 @@ public class StartupResumeRunner {
             processRuntimeResume(run, runId, status, tenantId, userId, budget, result);
         } else {
             processStartupResume(run, runId, status, tenantId, userId, budget, result);
+        }
+    }
+
+    /**
+     * 终态 outbox 是“已结束、但历史未转发”的轮次：只推进 relay，不驱动模型、不复活终态。
+     */
+    private static boolean isTerminalOutboxPending(Map<String, Object> run, String status) {
+        return RunSnapshot.isTerminal(status) && Boolean.TRUE.equals(run.get("outboxPending"));
+    }
+
+    private void processTerminalOutbox(String runId, String status, long tenantId, long userId,
+                                       PipelineBudget budget, PipelineResult result) {
+        if (productive(result.resumed(), result.finalized(), result.expired()) >= budget.limit()) {
+            result.skipped().add(sweepSkipItem(runId, status, "MAX_PER_SWEEP_REACHED"));
+            return;
+        }
+        if (budget.attempts() >= budget.attemptLimit()) {
+            result.skipped().add(sweepSkipItem(runId, status, ATTEMPT_BUDGET_REACHED));
+            return;
+        }
+        budget.attempts++;
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("runId", runId);
+        item.put("tenantId", tenantId);
+        item.put("userId", userId);
+        item.put("statusBeforeSweep", status);
+        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(tenantId, userId)) {
+            if (this.resumeService.relayTerminalOutbox(runId)) {
+                item.put("reason", "OUTBOX_RELAYED");
+                result.resumed().add(item);
+            } else {
+                result.skipped().add(sweepSkipItem(runId, status, "OUTBOX_PENDING"));
+            }
+        } catch (RuntimeException ex) {
+            result.skipped().add(sweepSkipItem(runId, status, "OUTBOX_RELAY_EXCEPTION"));
+            log.warn("terminal outbox relay failed runId={} (retry next bounded scan)", runId, ex);
         }
     }
 

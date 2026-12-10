@@ -37979,6 +37979,86 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"合并未触碰SSE、UTF-8或Unicode代码。"},
         "verification-review": {"status":"checked","reason":"冲突文件JSON解析与staged diff检查通过；原前端K3批准和build证据不变，未把合并且未跑的全量/E2E写成PASS。"}
       }
+    },
+    {
+      "fingerprint": "sha256:c4ef0b984498f4c923830950db5b6526a309eaca4889bf8f135bf3033ba289c8",
+      "status": "reviewed",
+      "reason": "Task 3以run槽原子终态outbox和严格幂等relay替代DONE/transcript分步恢复，统一全部终态出口并删除旧Stream反推与补偿链，三个主文件净删除约2263行。独立DeepSeek最终规格/质量PASS，K3终审APPROVED；原子/取消/降级/启动发现/resume/版本等单方法及最终格式化test-compile通过。真实全量、Cluster、多实例与E2E NOT_RUN，P3-4既有竞争和startup身份边界明确defer。",
+      "reviewedAt": "2026-12-10T18:23:51+08:00",
+      "reviewer": "DeepSeek施工agent-1662；独立DeepSeek agent-1668复审PASS；K3.1 Pro agent-1648终审APPROVED",
+      "specChanges": [
+        {"change":"新增ai:termout，commitTerminal一次run槽Lua写run/runstate/uisnap/uiver/termout及fence。","reason":"终态、最终快照和待办不可分，禁止跨槽伪事务。","impact":"首个终态与取消优先、uiver CAS只增、有界连接重试；轻装配也走outbox，不恢复旧save路径或假取消。"},
+        {"change":"TerminalOutboxRelay按entries确认→HISTORY_WRITTEN→严格current CAS→删除outbox推进。","reason":"部分写入/current失败必须可重入且不重复，history与completed语义分离。","impact":"historyComplete只由entries确认决定；truncated可幂等收敛，outbox缺失为未知而非伪降级。"},
+        {"change":"成功/失败/取消/空回复/环外异常统一终态出口。","reason":"不得把错误包装成取消或静默不发终帧。","impact":"done显式historyComplete，FAILED不被转取消，ALREADY_TERMINAL不翻转，commit失败仍error；降级done(false+degraded)取代旧AI_TRANSCRIPT_WRITE_FAILED error。"},
+        {"change":"startup/resume发现终态outbox，due前置并提供有界run索引第二页。","reason":"提交成功后的崩溃不能依赖用户再次操作。","impact":"每拍64条、与due去重且只relay不驱动模型；全终态/resume先relay，due写失败+无身份startup仍只靠resume/TTL并如实披露。"},
+        {"change":"删除归档重建transcript、recoverTerminalTranscript和轻装配旧回退。","reason":"最终只保留统一投影+outbox一种恢复算法，不做旧数据兼容。","impact":"SseChatEmitter/ResilientChatService/ResumeService净删除约2263行，旧测试有效取消/拒绝/entryId断言迁移到新投影与relay。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java","status":"checked","reason":"终态条目投影辅助与统一entryId/状态来源，不再从Stream归档反推。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntry.java","status":"checked","reason":"支持投影派生条目的稳定字段与幂等写入，无新数据库面。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java","status":"checked","reason":"统一终态commit/relay、正确DONE/FAILED/CANCELLED与history flags，删除旧补偿并拆分方法低于50行。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java","status":"checked","reason":"全终态先relay及有界run索引第二发现面，不再回落旧recoverTerminalTranscript。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RunStore.java","status":"checked","reason":"同槽终态Lua、版本CAS、重试、严格current与termout生命周期，commit方法低于50行。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SessionKeyRegistry.java","status":"checked","reason":"termout纳入HEARTBEAT，心跳9/run20/delete16并同步注释。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java","status":"checked","reason":"终态材料仅取统一投影，删除归档重建约千行，commit→done版本单调。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java","status":"checked","reason":"due与run索引有界候选、due游标独立、只relay不驱动模型，无新线程或全库SCAN。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/TerminalOutbox.java","status":"checked","reason":"定义终态条目/身份/epoch及relay状态载荷，JSON Long字符串与同寿语义明确。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/TerminalOutboxRelay.java","status":"checked","reason":"严格幂等relay、history/completed分离、truncated收敛与失败保留重入。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/UiRunProjector.java","status":"checked","reason":"唯一投影派生终态transcript条目和最小终态材料，coveredSeq不复制version。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java","status":"checked","reason":"purge复用deleteRun覆盖termout并同步16键说明。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/AiController.java","status":"checked","reason":"环外失败仍发error、快照history按outbox派生，删除无生产者旧错误码解析。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/dto/UiSnapshotView.java","status":"checked","reason":"按termout状态透出historyComplete/transcriptDegraded，未知与false区分。"},
+        {"path":"backend/src/main/java/com/example/configmgr/common/ErrorCodes.java","status":"checked","reason":"删除已无生产者的AI_TRANSCRIPT_INCOMPLETE/WRITE_FAILED常量，其他错误码不变。"},
+        {"path":"docs/superpowers/plans/2026-12-10-ai-authoritative-recovery.md","status":"checked","reason":"补齐outbox生命周期、投影/resume/旧测试迁移与SseChatEmitter删除授权，保持单方法和双审约束。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用RunStore、ConversationTranscriptStore、UiRunProjector与既有recovery:due/run索引，无新依赖或第二恢复框架。"},
+        "java-api-style": {"status":"checked","reason":"新outbox使用record与既有JSON风格，K3终审后相关方法低于50行，15个后端生产文件IDEA Reformat返回ok。"},
+        "logging-exception-safety": {"status":"checked","reason":"commit失败可区分、环外仍error、relay失败保留重入，不假取消/完整或吞异常，旧无生产者错误码清理。"},
+        "toc-interaction": {"status":"checked","reason":"终态历史可静默恢复且不重复模型/业务动作，不新增用户提示，取消与失败状态真实。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"run槽原子提交、版本CAS、严格current、同寿termout、有界发现和全终态resume经双审，跨槽仅幂等relay。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"本批改变终态条目来源与恢复写序，未改SSE分块、UTF-8或Unicode解析。"},
+        "verification-review": {"status":"checked","reason":"K3终审APPROVED；五条final-new独立证据、原子/relay/startup/resume/降级等单方法和最终838源test-compile有效，真实全量/Cluster/E2E NOT_RUN。"}
+      }
+    },
+    {
+      "fingerprint": "sha256:c69385485430dca1de6406706cfcc9c820e1ef8cad0a5c677f45610d455c53c6",
+      "status": "reviewed",
+      "reason": "合入已双审并经K3批准的Task 3终态outbox分支，保留Task 2原子快照、Task 4双因子工具认领和Task 5唯一快照恢复语义；唯一台账冲突已逐项合并。集成修复保证新实例终态物化先hydrate，投影失败不写任何权威键，空outbox不伪报历史完整；K3集成终审APPROVED_AFTER_RESTAGE要求的全部生产文件、既有测试及新增TerminalProjectionFailureCommitTest均已最终暂存。最终40文件净删除3064行，IDEA后端格式化、847测试源test-compile和staged diff检查通过；真实全量、前端E2E、Cluster和多实例仍为下一阶段NOT_RUN。",
+      "reviewedAt": "2026-12-10T18:58:27+08:00",
+      "reviewer": "主控集成与最终暂存复核；独立DeepSeek集成复核PASS；K3.1 Pro agent-1648集成终审APPROVED_AFTER_RESTAGE",
+      "specChanges": [
+        {"change":"新实例SseChatEmitter生成终态材料时先锁外hydrate、锁内采纳，再取统一投影。","reason":"跨实例终态提交不得只写用户条目或漏掉模型、工具与卡片内容。","impact":"已有权威快照可被新实例完整吸收；同实例正常路径不变。"},
+        {"change":"终态hydrate或投影失败返回PROJECTION_FAILED且不调用RunStore.commitTerminal。","reason":"不得用空parts或半成品覆盖已有权威快照。","impact":"run/runstate/uisnap/uiver/termout均保持原值，失败真实可观测并可重试。"},
+        {"change":"空outbox明确返回EMPTY_OUTBOX，只有确认全部条目才设置historyComplete。","reason":"0/0不能冒充历史写入完成。","impact":"无事件新轮仍可使用最小终态材料；已有轮缺材料按未知或失败处理。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java","status":"checked","reason":"保留Task 3统一终态条目投影，集成未新增第二条目来源。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntry.java","status":"checked","reason":"保留投影派生条目的稳定字段与幂等写入语义。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java","status":"checked","reason":"最终版本统一终态commit/relay并纳入集成修复，K3指定文件已重新暂存。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java","status":"checked","reason":"保留全终态outbox优先relay和有界启动发现，不恢复旧反推链。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RunStore.java","status":"checked","reason":"保留同槽终态原子提交、严格current CAS与termout生命周期，最终修复已暂存。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SessionKeyRegistry.java","status":"checked","reason":"termout纳入心跳、删除与同槽键清单，键计数与测试同步。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java","status":"checked","reason":"终态前锁外hydrate、锁内采纳；投影失败不写权威键且不用空parts覆盖，K3指定最终版本已暂存。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java","status":"checked","reason":"保留due与run索引的有界候选发现，只relay不驱动模型。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/TerminalOutbox.java","status":"checked","reason":"保留终态条目、身份、epoch与relay状态载荷，无额外持久化面。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/TerminalOutboxRelay.java","status":"checked","reason":"空outbox返回EMPTY_OUTBOX，历史完整仅由entries确认决定，最终修复和IDEA格式化已暂存。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/UiRunProjector.java","status":"checked","reason":"继续作为唯一UI与终态条目投影，未引入第二恢复算法。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java","status":"checked","reason":"purge复用deleteRun覆盖termout，无数据库访问。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/AiController.java","status":"checked","reason":"保留环外错误真实发出及按outbox派生历史状态，快照API与Task 2兼容。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/web/dto/UiSnapshotView.java","status":"checked","reason":"区分historyComplete未知与false并透出degraded，字段协议与前端快照恢复一致。"},
+        {"path":"backend/src/main/java/com/example/configmgr/common/ErrorCodes.java","status":"checked","reason":"仅删除已无生产者的旧恢复错误码，无兼容保留。"},
+        {"path":"docs/superpowers/plans/2026-12-10-ai-authoritative-recovery.md","status":"checked","reason":"合并保留Task 2/3/4/5施工范围与单点测试、双审约束，无冲突标记。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"合并未增加依赖，复用统一投影、RunStore、outbox relay和既有恢复入口。"},
+        "java-api-style": {"status":"checked","reason":"集成涉及的7个后端生产文件已用IDEA Reformat，未格式化前端；847个测试源文件编译成功。"},
+        "logging-exception-safety": {"status":"checked","reason":"hydrate/投影失败明确返回PROJECTION_FAILED并保留现场，空outbox不伪完整，不吞异常或提前伪装成功。"},
+        "toc-interaction": {"status":"checked","reason":"跨实例和刷新恢复自动完成，无新用户提示；失败不被包装为已完成。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"终态run槽原子提交与Task 2快照CAS、Task 4双因子claim共存；新实例先hydrate，失败时所有权威键不变。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"集成仅调整终态材料与outbox状态，未改SSE分块、UTF-8或Unicode解析。"},
+        "verification-review": {"status":"checked","reason":"K3集成终审代码阻塞0并条件批准；最终暂存已纳入其点名4个生产文件、2个既有测试和1个新测试，staged diff check及847源test-compile通过，真实全量/Cluster/多实例/E2E NOT_RUN。"}
+      }
     }
   ]
 }

@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.history.TranscriptEntries;
+import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.common.jackson.JsonValues;
 import org.apache.commons.collections4.CollectionUtils;
@@ -20,7 +21,7 @@ import java.util.Map;
  * 归档重建与实时帧走同一套 {@link #recordFrame(Map, long)} 消费规则。
  *
  * <p><b>线程口径</b>：记录与读取都由 {@link SseChatEmitter} 在同一把 {@code emitLock} 内完成
- *（投影写入只在帧归档成功后发生）；本类不再持锁，避免出现第二把锁与锁序。
+ * （投影写入只在帧归档成功后发生）；本类不再持锁，避免出现第二把锁与锁序。
  */
 public final class UiRunProjector {
 
@@ -843,6 +844,189 @@ public final class UiRunProjector {
                 state.status, state.req, state.decision, state.decidedAt, state.submittedValues, state.outcome,
                 state.code, state.result, state.preflight, state.executed, state.executedBy, state.claimedAtMs,
                 state.claimedEpoch, state.expiresAt, state.irreversible, state.hitl, state.claimantId);
+    }
+
+    /**
+     * 终态 transcript 投影所需的轮次事实（不读 Stream、不读消息历史）。
+     *
+     * @param status              终态（DONE / FAILED / CANCELLED）
+     * @param errorCode           失败码（成功/取消为 null）
+     * @param errorMessage        用户面失败文案（成功/取消为 null）
+     * @param unconfirmed         终态不可确认（附加 error 事实）
+     * @param requestText         本轮用户输入（空白则不写用户条目）
+     * @param turnStartedAtMs     本轮开始时刻
+     * @param userTurnStartedAtMs 用户消息时刻
+     */
+    public record TerminalEntryRequest(String status, String errorCode, String errorMessage, boolean unconfirmed,
+                                       String requestText, long turnStartedAtMs, long userTurnStartedAtMs) {
+    }
+
+    /**
+     * 从<b>唯一投影</b>派生终态 transcript 条目：用户条目 + 按时间线分组的 assistant/tool 条目。
+     *
+     * <p>同一工具批之前的正文/思考与工具调用合并为一条 assistant 条目（与模型消息形态一致）；
+     * 工具结果各自成 {@code tool} 条目。条目顺序严格等于投影时间线顺序，不扫描 Stream。
+     */
+    public List<TranscriptEntry> terminalEntries(TerminalEntryRequest request) {
+        List<TranscriptEntry> entries = new ArrayList<>();
+        if (request == null) {
+            return entries;
+        }
+        if (StringUtils.isNotBlank(request.requestText())) {
+            entries.add(TranscriptEntries.user(this.runId, request.userTurnStartedAtMs(),
+                    request.turnStartedAtMs(), request.requestText()));
+        }
+        int index = 0;
+        while (index < this.transcriptTimeline.size()) {
+            List<TranscriptSegment> content = new ArrayList<>();
+            while (index < this.transcriptTimeline.size() && !"tool".equals(this.transcriptTimeline.get(index).kind)) {
+                content.add(this.transcriptTimeline.get(index++));
+            }
+            List<TranscriptSegment> tools = new ArrayList<>();
+            while (index < this.transcriptTimeline.size() && "tool".equals(this.transcriptTimeline.get(index).kind)) {
+                tools.add(this.transcriptTimeline.get(index++));
+            }
+            if (tools.isEmpty()) {
+                if (!content.isEmpty()) {
+                    entries.add(applyTerminal(plainAssistantEntry(content, request.turnStartedAtMs()), request));
+                }
+            } else {
+                entries.add(applyTerminal(toolAssistantEntry(content, tools, request.turnStartedAtMs()), request));
+                for (TranscriptSegment tool : tools) {
+                    entries.add(toolEntry(tool, request.turnStartedAtMs()));
+                }
+            }
+        }
+        return entries;
+    }
+
+    private TranscriptEntry plainAssistantEntry(List<TranscriptSegment> content, long turnStartedAtMs) {
+        String suffix = String.valueOf(content.getFirst().seq);
+        return TranscriptEntries.plainAssistant(this.runId, turnStartedAtMs, lastFrameAt(content),
+                suffix, textOf(content), reasoningOf(content)).withSegments(segmentViews(content));
+    }
+
+    private TranscriptEntry toolAssistantEntry(List<TranscriptSegment> content, List<TranscriptSegment> tools,
+                                               long turnStartedAtMs) {
+        List<TranscriptEntry.ToolCallView> calls = new ArrayList<>(tools.size());
+        Map<String, Object> states = new LinkedHashMap<>();
+        for (TranscriptSegment tool : tools) {
+            ToolState state = this.tools.get(tool.toolCallId);
+            PendingState pending = this.pendings.get(tool.toolCallId);
+            calls.add(new TranscriptEntry.ToolCallView(tool.toolCallId, "function",
+                    state == null ? null : state.name, state == null ? null : state.args));
+            states.put(tool.toolCallId, toolCallState(state, pending));
+        }
+        List<TranscriptSegment> segments = new ArrayList<>(content.size() + tools.size());
+        segments.addAll(content);
+        segments.addAll(tools);
+        return TranscriptEntries.assistant(this.runId, turnStartedAtMs, lastFrameAt(segments), textOf(content),
+                calls, states).withContent(textOf(content), reasoningOf(content)).withSegments(segmentViews(segments));
+    }
+
+    private Map<String, Object> toolCallState(ToolState tool, PendingState pending) {
+        String status = pending != null && pending.status != null ? pending.status
+                : tool != null ? tool.status : PendingToolCall.PENDING;
+        Map<String, Object> state = new LinkedHashMap<>();
+        state.put("status", status);
+        if (!PendingToolCall.PENDING.equals(status) && !PendingToolCall.APPROVED.equals(status)) {
+            String outcome = pending != null && pending.outcome != null ? pending.outcome
+                    : tool == null ? null : tool.outcome;
+            state.put("outcome", StringUtils.defaultIfBlank(outcome, "unknown"));
+        }
+        String code = pending != null && pending.code != null ? pending.code : tool == null ? null : tool.code;
+        if (code != null) {
+            state.put("code", code);
+        }
+        String kind = tool != null && tool.kind != null ? tool.kind : pending == null ? null : pending.kind;
+        if (StringUtils.isNotBlank(kind)) {
+            state.put("kind", kind);
+        }
+        if (pending != null) {
+            if (pending.decision != null) {
+                state.put("decision", pending.decision);
+            }
+            if (pending.decidedAt != null) {
+                state.put("decidedAt", pending.decidedAt);
+            }
+            if (pending.submittedValues != null) {
+                state.put("submittedValues", pending.submittedValues);
+            }
+        }
+        Map<String, Object> preflight = pending != null && pending.preflight != null ? pending.preflight
+                : tool == null ? null : tool.preflight;
+        Map<String, Object> display = TranscriptEntries.displayPreflight(preflight);
+        if (display != null) {
+            state.put("preflight", display);
+        }
+        return state;
+    }
+
+    private TranscriptEntry toolEntry(TranscriptSegment segment, long turnStartedAtMs) {
+        ToolState tool = this.tools.get(segment.toolCallId);
+        PendingState pending = this.pendings.get(segment.toolCallId);
+        String status = pending != null && pending.status != null ? pending.status
+                : tool == null ? PendingToolCall.PENDING : tool.status;
+        return TranscriptEntries.toolTerminal(this.runId, turnStartedAtMs, frameAt(segment), segment.toolCallId,
+                tool == null ? null : tool.name, tool == null ? null : tool.kind, status,
+                tool == null ? null : tool.result, tool == null ? null : tool.code,
+                pending != null && pending.outcome != null ? pending.outcome : tool == null ? null : tool.outcome);
+    }
+
+    private TranscriptEntry applyTerminal(TranscriptEntry entry, TerminalEntryRequest request) {
+        String status = StringUtils.defaultIfBlank(request.status(), RunSnapshot.RUNNING);
+        boolean failed = request.errorCode() != null || RunSnapshot.FAILED.equals(status);
+        String cardKey = failed || request.unconfirmed() ? this.runId : null;
+        TranscriptEntry terminal = entry.withOutcome(status, cardKey,
+                request.unconfirmed() ? Boolean.TRUE : null, request.errorCode(), request.errorMessage());
+        return RunSnapshot.CANCELLED.equals(status) ? terminal.withStopped(true) : terminal;
+    }
+
+    private static String textOf(List<TranscriptSegment> segments) {
+        StringBuilder text = new StringBuilder();
+        for (TranscriptSegment segment : segments) {
+            if ("text".equals(segment.kind) && segment.text != null) {
+                text.append(segment.text);
+            }
+        }
+        return text.toString();
+    }
+
+    private static String reasoningOf(List<TranscriptSegment> segments) {
+        StringBuilder reasoning = new StringBuilder();
+        for (TranscriptSegment segment : segments) {
+            if ("reasoning".equals(segment.kind) && segment.text != null) {
+                reasoning.append(segment.text);
+            }
+        }
+        return reasoning.toString();
+    }
+
+    private static long lastFrameAt(List<TranscriptSegment> segments) {
+        for (int i = segments.size() - 1; i >= 0; i--) {
+            long at = frameAt(segments.get(i));
+            if (at > 0L) {
+                return at;
+            }
+        }
+        return System.currentTimeMillis();
+    }
+
+    private static long frameAt(TranscriptSegment segment) {
+        if (segment.lastFrameAt != null) {
+            return segment.lastFrameAt;
+        }
+        return segment.startedAt == null ? System.currentTimeMillis() : segment.startedAt;
+    }
+
+    private static List<TranscriptEntry.SegmentView> segmentViews(List<TranscriptSegment> segments) {
+        List<TranscriptEntry.SegmentView> views = new ArrayList<>(segments.size());
+        for (TranscriptSegment segment : segments) {
+            views.add(new TranscriptEntry.SegmentView(segment.kind,
+                    segment.text == null ? null : segment.text.toString(), segment.toolCallId, segment.seq,
+                    segment.startedAt, segment.endedAt, segment.lastFrameAt));
+        }
+        return views;
     }
 
     /**

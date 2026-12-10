@@ -243,19 +243,6 @@ import java.util.concurrent.locks.LockSupport;
 @Slf4j
 public class SseChatEmitter {
 
-    private static final int TRANSCRIPT_LOG_SEGMENT_LIMIT = 20;
-
-    /**
-     * 归档时间线构建的有界重试：终态校验与尾部帧归档并发时，generation 可能连续变化。
-     */
-    private static final int TRANSCRIPT_ARCHIVE_ATTEMPTS = 5;
-
-    /**
-     * 归档诊断最多输出的 missing/extra seq 数。
-     */
-    private static final int DIAGNOSTIC_SEQ_LIMIT = 5;
-    private static final long TRANSCRIPT_ARCHIVE_RETRY_NANOS = 2_000_000L;
-
     /**
      * 投递池指标：累计摘除的订阅者数（溢出 / 写出失败 / 池拒绝共用，供 /api/ai/health）。
      */
@@ -597,16 +584,6 @@ public class SseChatEmitter {
     private final UiRunProjector projector;
 
     /**
-     * 既有 transcript 算法的<b>只读派生缓存</b>：由归档帧用同一投影规则重建，
-     * 仅当本地时间线不完整时供 transcript 回退读取。
-     *
-     * <p><b>严禁</b>作为 {@link #uiSnapshot()} 的数据源；Task 3（outbox 切换）随旧恢复链删除。
-     */
-    private long transcriptFrameGeneration;
-    private long archivedTranscriptGeneration = -1L;
-    private List<TranscriptSegment> archivedTranscriptTimeline;
-
-    /**
      * <b>锁内被让位</b>的唤醒同步（资源修复批）：{@code emitLock} 内只置位，
      * 由最外层锁出口（{@link #flushWakeSyncIfUnlocked()}）真正执行订阅 / 退订。
      *
@@ -865,6 +842,59 @@ public class SseChatEmitter {
     }
 
     /**
+     * 终态提交材料：由唯一投影派生的 transcript 条目 + 带终态事实的 UI 快照。
+     *
+     * @param uiSnapshotJson  终态 UI 快照 JSON
+     * @param snapshotVersion 快照版本
+     * @param entries         待转发的 transcript 条目
+     */
+    public record TerminalMaterial(String uiSnapshotJson, long snapshotVersion,
+                                   List<com.example.configmgr.ai.history.TranscriptEntry> entries) {
+    }
+
+    /**
+     * 在 {@code emitLock} 内一次性读取投影，产出终态 outbox 所需的条目与快照。
+     *
+     * <p>终态帧此时尚未归档（{@code done} 必须在同步 relay 之后发出），因此快照的状态/终态事实
+     * 由调用方给出的终态请求覆盖；模型/用量等 done 载荷仍由随后归档的终帧补齐。
+     */
+    public TerminalMaterial terminalMaterial(UiRunProjector.TerminalEntryRequest request) {
+        // 跨实例/重启后的新写出器投影为空：先走既有 ensureHydratedState（锁外读、锁内采纳），
+        // 否则 outbox 只含 user 条目并把缺失的历史误报为完整。
+        HydrationState hydrated = ensureHydratedState(deliveryIdentity());
+        if (hydrated == HydrationState.RETRY) {
+            hydrated = ensureHydratedState(deliveryIdentity());
+        }
+        if (hydrated != HydrationState.READY) {
+            throw new IllegalStateException("terminal material requires hydrated ui projector runId=" + this.runId);
+        }
+        synchronized (this.emitLock) {
+            List<com.example.configmgr.ai.history.TranscriptEntry> entries = this.projector.terminalEntries(request);
+            UiRunSnapshot base = uiSnapshot();
+            UiRunSnapshot.Terminal terminal = terminalFacts(request);
+            UiRunSnapshot snapshot = new UiRunSnapshot(base.runId(), base.sessionId(), base.tenantId(),
+                    base.userId(), base.runEpoch(), base.snapshotVersion(), base.coveredSeq(), request.status(),
+                    base.parts(), base.pending(), terminal, System.currentTimeMillis());
+            try {
+                return new TerminalMaterial(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot),
+                        snapshot.snapshotVersion(), entries);
+            } catch (Exception ex) {
+                throw new IllegalStateException("terminal ui snapshot serialization failed runId=" + this.runId, ex);
+            }
+        }
+    }
+
+    private static UiRunSnapshot.Terminal terminalFacts(UiRunProjector.TerminalEntryRequest request) {
+        if (RunSnapshot.CANCELLED.equals(request.status())) {
+            return new UiRunSnapshot.Terminal("done", true, null, null, null, null);
+        }
+        if (RunSnapshot.FAILED.equals(request.status())) {
+            return new UiRunSnapshot.Terminal("error", false, request.errorCode(), request.errorMessage(), null, null);
+        }
+        return new UiRunSnapshot.Terminal("done", false, null, null, null, null);
+    }
+
+    /**
      * 本轮<b>唯一 UI 投影</b>：既有 transcript 读取、UI 快照与后续 outbox 共用。
      */
     UiRunProjector projector() {
@@ -872,10 +902,62 @@ public class SseChatEmitter {
     }
 
     /**
-     * 投影时间线（读取唯一来源）。写出器自己的 transcript 算法只读它，不再持有第二份引用。
+     * 本轮已投影正文全文（本地投影；不再读归档重建）。
      */
-    private List<TranscriptSegment> transcriptTimeline() {
-        return this.projector.transcriptTimeline();
+    public String transcriptFullText() {
+        synchronized (this.emitLock) {
+            StringBuilder text = new StringBuilder();
+            for (var segment : this.projector.transcriptTimeline()) {
+                if ("text".equals(segment.kind) && segment.text != null) {
+                    text.append(segment.text);
+                }
+            }
+            return text.toString();
+        }
+    }
+
+    /**
+     * 本地投影上的条目段序（不触发归档重建）。优先按已认领 entryId 取；未认领时从时间线尾部
+     * 找到该工具批的连续段并认领，供挂起/批次结算写点与终态投影共用同一份段。
+     */
+    public List<TranscriptEntry.SegmentView> transcriptSegments(String entryId,
+                                                                List<TranscriptEntry.ToolCallView> calls,
+                                                                String text, String reasoning) {
+        synchronized (this.emitLock) {
+            List<TranscriptSegment> timeline = this.projector.transcriptTimeline();
+            List<TranscriptSegment> claimed = timeline.stream().filter(segment -> entryId.equals(segment.entryId)).toList();
+            if (!claimed.isEmpty()) {
+                return segmentViews(claimed);
+            }
+            int firstTool = -1;
+            int lastTool = -1;
+            for (int i = 0; i < timeline.size(); i++) {
+                TranscriptSegment segment = timeline.get(i);
+                if (!"tool".equals(segment.kind) || segment.entryId != null) {
+                    continue;
+                }
+                if (firstTool < 0) {
+                    firstTool = i;
+                }
+                lastTool = i;
+            }
+            if (firstTool < 0) {
+                return List.of();
+            }
+            List<TranscriptSegment> group = new ArrayList<>(timeline.subList(firstTool, lastTool + 1));
+            for (TranscriptSegment segment : group) {
+                UiRunProjector.claimEntry(segment, entryId);
+            }
+            return segmentViews(group);
+        }
+    }
+
+    private static List<TranscriptEntry.SegmentView> segmentViews(List<TranscriptSegment> segments) {
+        return segments.stream()
+                .map(segment -> new TranscriptEntry.SegmentView(segment.kind,
+                        segment.text == null ? null : segment.text.toString(), segment.toolCallId, segment.seq,
+                        segment.startedAt, segment.endedAt, segment.lastFrameAt))
+                .toList();
     }
 
     /**
@@ -3418,237 +3500,6 @@ public class SseChatEmitter {
 
     // ── 内部 ────────────────────────────────────────────────────────────────
 
-    /**
-     * 返回该 transcript 条目的完整帧段序。挂起续跑会换掉进程内 emitter，本地时间线不完整时，
-     * 从同一份归档帧重建；读降级、归档截断或内容对不上仍返回 null。
-     */
-    public List<TranscriptEntry.SegmentView> transcriptSegments(String entryId,
-                                                                List<TranscriptEntry.ToolCallView> calls, String text, String reasoning) {
-        return transcriptSegments(entryId, calls, text, reasoning, null);
-    }
-
-    public List<TranscriptEntry.SegmentView> transcriptSegments(String entryId, List<TranscriptEntry.ToolCallView> calls,
-                                                                String text, String reasoning, CorrectionEvidence correctionEvidence) {
-        List<TranscriptEntry.ToolCallView> expectedCalls = ObjectUtils.getIfNull(calls, List.of());
-        if (expectedCalls.isEmpty()) {
-            List<TranscriptEntry.SegmentView> archived = archivedTranscriptSegments(entryId, expectedCalls, text, reasoning,
-                    correctionEvidence);
-            if (log.isDebugEnabled()) {
-                log.debug("transcript segment candidate source=archive entryId={} calls={} expectedTextChars={} "
-                                + "expectedReasoningChars={} result={}",
-                        entryId, expectedCalls.size(), StringUtils.length(text), StringUtils.length(reasoning),
-                        CollectionUtils.size(archived));
-            }
-            if (archived != null) {
-                return archived;
-            }
-        }
-        synchronized (this.emitLock) {
-            List<TranscriptEntry.SegmentView> local = transcriptSegments(this.transcriptTimeline(), entryId,
-                    expectedCalls, text, reasoning, correctionEvidence);
-            if (log.isDebugEnabled()) {
-                log.debug("transcript segment candidate source=local entryId={} calls={} expectedTextChars={} "
-                                + "expectedReasoningChars={} result={}",
-                        entryId, expectedCalls.size(), StringUtils.length(text), StringUtils.length(reasoning),
-                        CollectionUtils.size(local));
-            }
-            if (local != null) {
-                return local;
-            }
-            if (!expectedCalls.isEmpty() && log.isDebugEnabled()) {
-                logLocalTranscriptMismatch(entryId, text, reasoning);
-            }
-        }
-        List<TranscriptEntry.SegmentView> archivedFallback = archivedTranscriptSegments(entryId, expectedCalls, text,
-                reasoning, correctionEvidence);
-        if (log.isDebugEnabled()) {
-            log.debug("transcript segment candidate source=archive-fallback entryId={} calls={} "
-                            + "expectedTextChars={} expectedReasoningChars={} result={}",
-                    entryId, expectedCalls.size(), StringUtils.length(text), StringUtils.length(reasoning),
-                    CollectionUtils.size(archivedFallback));
-        }
-        return archivedFallback;
-    }
-
-    /**
-     * 取消终态专用的归档段读取：归档里同一 {@code entryId} 可能只有部分段带归属（local 只见过 tool），
-     * 允许这些段与相邻未归属段组成完整段组，但只接受唯一解；降级、截断或内容对不上仍返回 null。
-     */
-    public List<TranscriptEntry.SegmentView> archivedCancelSegments(String entryId,
-                                                                    List<TranscriptEntry.ToolCallView> calls,
-                                                                    String text, String reasoning) {
-        List<TranscriptSegment> timeline = archivedTranscriptTimeline();
-        if (timeline == null) {
-            return null;
-        }
-        List<List<TranscriptSegment>> matches = new ArrayList<>();
-        for (int start = 0; start < timeline.size(); start++) {
-            TranscriptSegment first = timeline.get(start);
-            if (first.entryId != null && !first.entryId.equals(entryId)) {
-                continue;
-            }
-            if ("tool".equals(first.kind) && !hasTranscriptCall(calls, first.toolCallId)) {
-                continue;
-            }
-            List<TranscriptSegment> candidate = new ArrayList<>();
-            for (int i = start; i < timeline.size(); i++) {
-                TranscriptSegment segment = timeline.get(i);
-                if (segment.entryId != null && !segment.entryId.equals(entryId)) {
-                    break;
-                }
-                if ("tool".equals(segment.kind) && !hasTranscriptCall(calls, segment.toolCallId)) {
-                    break;
-                }
-                candidate.add(segment);
-                if (isCompleteTranscriptSegments(candidate, calls, text, reasoning, entryId)) {
-                    matches.add(List.copyOf(candidate));
-                    break;
-                }
-            }
-        }
-        if (!isUniqueTranscriptSegmentGroup(matches)) {
-            return null;
-        }
-        return transcriptSegmentViews(matches.getFirst());
-    }
-
-    private static boolean hasTranscriptCall(List<TranscriptEntry.ToolCallView> calls, String toolCallId) {
-        return calls != null && calls.stream().anyMatch(call -> call != null && StringUtils.equals(call.id(), toolCallId));
-    }
-
-    private static boolean isUniqueTranscriptSegmentGroup(List<List<TranscriptSegment>> groups) {
-        if (groups.isEmpty()) {
-            return false;
-        }
-        List<Long> expected = transcriptSegmentSeqs(groups.getFirst());
-        for (int i = 1; i < groups.size(); i++) {
-            if (!expected.equals(transcriptSegmentSeqs(groups.get(i)))) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static List<Long> transcriptSegmentSeqs(List<TranscriptSegment> segments) {
-        return segments.stream().map(segment -> segment.seq).toList();
-    }
-
-    private void logLocalTranscriptMismatch(String entryId, String text, String reasoning) {
-        int total = this.transcriptTimeline().size();
-        log.debug("local transcript candidate mismatch runId={} entryId={} expectedTextChars={} "
-                        + "expectedReasoningChars={} localSegments={} localSegmentSample={}/{} segments={}",
-                this.runId, entryId, StringUtils.length(text), StringUtils.length(reasoning), total,
-                Math.min(total, TRANSCRIPT_LOG_SEGMENT_LIMIT), TRANSCRIPT_LOG_SEGMENT_LIMIT,
-                localTranscriptSegmentSummary());
-    }
-
-    private List<Map<String, Object>> localTranscriptSegmentSummary() {
-        int sampleSize = Math.min(this.transcriptTimeline().size(), TRANSCRIPT_LOG_SEGMENT_LIMIT);
-        List<Map<String, Object>> sample = new ArrayList<>(sampleSize);
-        for (int i = 0; i < sampleSize; i++) {
-            TranscriptSegment segment = this.transcriptTimeline().get(i);
-            Map<String, Object> view = new LinkedHashMap<>();
-            view.put("kind", segment.kind);
-            view.put("textChars", StringUtils.length(segment.text));
-            view.put("toolCallId", segment.toolCallId);
-            view.put("entryId", segment.entryId);
-            view.put("seq", segment.seq);
-            view.put("messageBoundary", segment.messageBoundary);
-            sample.add(view);
-        }
-        return sample;
-    }
-
-    public List<TranscriptEntry.SegmentView> transcriptClaimedToolTextSegments(String text, String reasoning) {
-        synchronized (this.emitLock) {
-            List<TranscriptEntry.SegmentView> local = claimedToolTextSegments(this.transcriptTimeline(), text, reasoning);
-            if (local != null) {
-                return local;
-            }
-        }
-        List<TranscriptSegment> archived = archivedTranscriptTimeline();
-        return archived == null ? null : claimedToolTextSegments(archived, text, reasoning);
-    }
-
-    public TranscriptContent transcriptToolContent(List<TranscriptEntry.ToolCallView> calls, String text,
-                                                   String reasoning) {
-        return transcriptToolContent(calls, text, reasoning, null);
-    }
-
-    public TranscriptContent transcriptToolContent(List<TranscriptEntry.ToolCallView> calls, String text,
-                                                   String reasoning, CorrectionEvidence correctionEvidence) {
-        if (CollectionUtils.isEmpty(calls)) {
-            return null;
-        }
-        List<TranscriptSegment> archived = archivedTranscriptTimeline();
-        TranscriptContent content = archived == null ? null
-                : transcriptToolContent(archived, calls, text, reasoning, correctionEvidence);
-        synchronized (this.emitLock) {
-            if (content != null && hasConflictingTranscriptToolOwners(archived, this.transcriptTimeline(), calls)) {
-                return null;
-            }
-            return content != null ? content
-                    : transcriptToolContent(this.transcriptTimeline(), calls, text, reasoning, correctionEvidence);
-        }
-    }
-
-    public record TranscriptContent(String text, String reasoning) {
-    }
-
-    record CorrectionEvidence(String prefix, String fullText) {
-    }
-
-    public String transcriptFullText() {
-        List<TranscriptSegment> archived = archivedTranscriptTimeline();
-        if (archived != null) {
-            return transcriptFullText(archived);
-        }
-        synchronized (this.emitLock) {
-            return transcriptFullText(this.transcriptTimeline());
-        }
-    }
-
-    public ArchivedTranscriptTerminal archivedTranscriptTerminal() {
-        FrameStore.ReadResult archived;
-        try {
-            archived = this.frames.readFromWithStatus(this.runId, 0L, 0);
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("sse-chat-runtime-catch")) {
-                log.warn("transcript terminal archive read failed runId={} stage=archive_read entryId=- count=0",
-                        this.runId, ex);
-            }
-            return new ArchivedTranscriptTerminal(false, null, false);
-        }
-        if (archived == null || archived.degraded() || archived.truncated()
-                || CollectionUtils.isEmpty(archived.frames())) {
-            return new ArchivedTranscriptTerminal(false, null, false);
-        }
-        Map<String, Object> terminal = archived.frames().getLast();
-        if (terminal == null) {
-            return new ArchivedTranscriptTerminal(false, null, false);
-        }
-        if (!"error".equals(terminal.get("type"))) {
-            return new ArchivedTranscriptTerminal(true, null, false);
-        }
-        Object code = terminal.get("code");
-        String errorCode = code instanceof String value ? value : null;
-        boolean transcriptDegraded = Boolean.TRUE.equals(terminal.get("transcriptDegraded"))
-                || ErrorCodes.AI_TRANSCRIPT_INCOMPLETE.equals(errorCode);
-        return new ArchivedTranscriptTerminal(true, errorCode, transcriptDegraded);
-    }
-
-    public String archivedTranscriptFullText() {
-        synchronized (this.emitLock) {
-            this.archivedTranscriptTimeline = null;
-            this.archivedTranscriptGeneration = -1L;
-        }
-        List<TranscriptSegment> archived = archivedTranscriptTimeline();
-        return archived == null ? null : transcriptFullText(archived);
-    }
-
-    public record ArchivedTranscriptTerminal(boolean isReadable, String errorCode, boolean transcriptDegraded) {
-    }
-
     private static String transcriptFullText(List<TranscriptSegment> timeline) {
         StringBuilder text = new StringBuilder();
         for (TranscriptSegment segment : timeline) {
@@ -3657,911 +3508,6 @@ public class SseChatEmitter {
             }
         }
         return text.toString();
-    }
-
-    public TranscriptContent transcriptTrailingContent() {
-        synchronized (this.emitLock) {
-            TranscriptContent local = transcriptTrailingContent(this.transcriptTimeline());
-            if (local != null) {
-                return local;
-            }
-            if (!this.transcriptTimeline().isEmpty() && this.transcriptTimeline().getLast().entryId != null
-                    && !"tool".equals(this.transcriptTimeline().getLast().kind)) {
-                return null;
-            }
-        }
-        List<TranscriptSegment> archived = archivedTranscriptTimeline();
-        return archived == null ? null : transcriptTrailingContent(archived);
-    }
-
-    private static TranscriptContent transcriptTrailingContent(List<TranscriptSegment> timeline) {
-        int start = timeline.size();
-        while (start > 0 && timeline.get(start - 1).entryId == null
-                && !"tool".equals(timeline.get(start - 1).kind)) {
-            start--;
-        }
-        if (start == timeline.size()) {
-            return null;
-        }
-        StringBuilder text = new StringBuilder();
-        StringBuilder reasoning = new StringBuilder();
-        for (TranscriptSegment segment : timeline.subList(start, timeline.size())) {
-            if ("text".equals(segment.kind)) {
-                text.append(segment.text);
-            } else if ("reasoning".equals(segment.kind)) {
-                reasoning.append(segment.text);
-            }
-        }
-        return new TranscriptContent(text.toString(), reasoning.toString());
-    }
-
-    public boolean isTranscriptContentClaimed(String text, String reasoning) {
-        if (StringUtils.isEmpty(text) && StringUtils.isEmpty(reasoning)) {
-            return false;
-        }
-        synchronized (this.emitLock) {
-            if (isTranscriptContentClaimed(this.transcriptTimeline(), text, reasoning)) {
-                return true;
-            }
-        }
-        List<TranscriptSegment> timeline = archivedTranscriptTimeline();
-        return timeline != null && isTranscriptContentClaimed(timeline, text, reasoning);
-    }
-
-    private static boolean isTranscriptContentClaimed(List<TranscriptSegment> timeline, String text, String reasoning) {
-        for (int start = 0; start < timeline.size(); start++) {
-            TranscriptSegment first = timeline.get(start);
-            if (first.entryId == null || "tool".equals(first.kind)) {
-                continue;
-            }
-            if (start > 0 && !"tool".equals(timeline.get(start - 1).kind)
-                    && first.entryId.equals(timeline.get(start - 1).entryId)) {
-                continue;
-            }
-            StringBuilder actualText = new StringBuilder();
-            StringBuilder actualReasoning = new StringBuilder();
-            for (int i = start; i < timeline.size(); i++) {
-                TranscriptSegment segment = timeline.get(i);
-                if (segment.entryId == null || "tool".equals(segment.kind) || !first.entryId.equals(segment.entryId)) {
-                    break;
-                }
-                if ("text".equals(segment.kind)) {
-                    actualText.append(segment.text);
-                } else if ("reasoning".equals(segment.kind)) {
-                    actualReasoning.append(segment.text);
-                }
-            }
-            if (actualText.toString().equals(StringUtils.defaultString(text))
-                    && actualReasoning.toString().equals(StringUtils.defaultString(reasoning))) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static TranscriptContent transcriptToolContent(List<TranscriptSegment> timeline,
-                                                           List<TranscriptEntry.ToolCallView> calls, String text,
-                                                           String reasoning, CorrectionEvidence correctionEvidence) {
-        List<String> owners = transcriptToolOwners(timeline, calls);
-        if (owners.size() > 1) {
-            return null;
-        }
-        if (owners.size() == 1 && owners.getFirst() != null) {
-            return transcriptOwnedToolContent(timeline, calls, reasoning, owners.getFirst());
-        }
-        List<TranscriptSegment> candidate = transcriptToolCandidate(timeline, calls, text, reasoning, correctionEvidence);
-        if (candidate == null) {
-            return null;
-        }
-        TranscriptContent actual = transcriptContent(candidate);
-        return StringUtils.equals(actual.reasoning(), StringUtils.defaultString(reasoning)) ? actual : null;
-    }
-
-    private static TranscriptContent transcriptOwnedToolContent(List<TranscriptSegment> timeline,
-                                                                List<TranscriptEntry.ToolCallView> calls,
-                                                                String reasoning, String owner) {
-        List<TranscriptSegment> owned = timeline.stream().filter(segment -> owner.equals(segment.entryId)).toList();
-        TranscriptContent actual = transcriptContent(owned);
-        if (!StringUtils.equals(actual.reasoning(), StringUtils.defaultString(reasoning))
-                || !isCompleteTranscriptSegments(owned, calls, actual.text(), actual.reasoning(), owner)) {
-            return null;
-        }
-        return actual;
-    }
-
-    private static TranscriptContent transcriptContent(List<TranscriptSegment> segments) {
-        StringBuilder text = new StringBuilder();
-        StringBuilder reasoning = new StringBuilder();
-        for (TranscriptSegment segment : segments) {
-            if ("text".equals(segment.kind)) {
-                text.append(segment.text);
-            } else if ("reasoning".equals(segment.kind)) {
-                reasoning.append(segment.text);
-            }
-        }
-        return new TranscriptContent(text.toString(), reasoning.toString());
-    }
-
-    private static List<String> transcriptToolOwners(List<TranscriptSegment> timeline,
-                                                     List<TranscriptEntry.ToolCallView> calls) {
-        List<String> owners = new ArrayList<>();
-        for (TranscriptEntry.ToolCallView call : calls) {
-            int found = transcriptToolSegment(timeline, call == null ? null : call.id());
-            if (found >= 0 && !owners.contains(timeline.get(found).entryId)) {
-                owners.add(timeline.get(found).entryId);
-            }
-        }
-        return owners;
-    }
-
-    private static boolean hasConflictingTranscriptToolOwners(List<TranscriptSegment> first,
-                                                              List<TranscriptSegment> second,
-                                                              List<TranscriptEntry.ToolCallView> calls) {
-        String owner = null;
-        for (List<TranscriptSegment> timeline : List.of(first, second)) {
-            for (String candidate : transcriptToolOwners(timeline, calls)) {
-                if (candidate != null && owner != null && !owner.equals(candidate)) {
-                    return true;
-                }
-                if (candidate != null) {
-                    owner = candidate;
-                }
-            }
-        }
-        return false;
-    }
-
-    private List<TranscriptSegment> archivedTranscriptTimeline() {
-        long lastGeneration = -1L;
-        int lastFrameCount = 0;
-        for (int attempt = 0; attempt < TRANSCRIPT_ARCHIVE_ATTEMPTS; attempt++) {
-            ArchiveAttempt result = archivedTranscriptAttempt(attempt);
-            if (result.timeline() != null || result.terminal()) {
-                return result.timeline();
-            }
-            lastGeneration = result.generation();
-            lastFrameCount = result.frameCount();
-            if (attempt + 1 < TRANSCRIPT_ARCHIVE_ATTEMPTS) {
-                LockSupport.parkNanos(TRANSCRIPT_ARCHIVE_RETRY_NANOS);
-            }
-        }
-        log.warn("transcript archive timeline unavailable after {} attempts runId={} lastGeneration={} "
-                        + "lastFrames={} reason=generation_changed",
-                TRANSCRIPT_ARCHIVE_ATTEMPTS, this.runId, lastGeneration, lastFrameCount);
-        return null;
-    }
-
-    private ArchiveAttempt archivedTranscriptAttempt(int attempt) {
-        long generation;
-        synchronized (this.emitLock) {
-            generation = this.transcriptFrameGeneration;
-            if (this.archivedTranscriptTimeline != null && this.archivedTranscriptGeneration == generation) {
-                if (log.isDebugEnabled()) {
-                    log.debug("transcript archive timeline cache hit runId={} attempt={} generation={}",
-                            this.runId, attempt + 1, generation);
-                }
-                return ArchiveAttempt.completed(withTranscriptEntryIds(this.archivedTranscriptTimeline));
-            }
-        }
-        TranscriptArchiveRead read = readTranscriptArchive(attempt, generation);
-        if (read == null) {
-            return ArchiveAttempt.completed(null);
-        }
-        List<TranscriptSegment> timeline = archivedTimelineFrames(read.frames(), attempt, read.frameCount());
-        if (timeline == null) {
-            return ArchiveAttempt.completed(null);
-        }
-        diagnoseArchiveTimeline(timeline, read.frameCount(), read.degraded(), read.truncated());
-        return settleArchivedTranscriptAttempt(generation, timeline, read.frameCount(), attempt);
-    }
-
-    private record TranscriptArchiveRead(List<Map<String, Object>> frames, int frameCount,
-                                         boolean degraded, boolean truncated) {
-    }
-
-    /**
-     * 归档时间线只读归档<b>原文</b>再显式投影：全局 {@code String} 反序列化会 strip 首尾空白，
-     * 走 typed {@code Map} 会把正文/推理的首尾空白丢掉，归档重建与本地时间线因此对不上。
-     */
-    private TranscriptArchiveRead readTranscriptArchive(int attempt, long generation) {
-        OptionalLong tail = readTranscriptArchiveTail(attempt);
-        if (tail == null || tail.isEmpty()) {
-            return null;
-        }
-        long lastSeq = tail.getAsLong();
-        List<FrameStore.RawFrame> raw = readTranscriptArchiveRaw();
-        if (raw == null || !isTranscriptArchiveComplete(attempt, raw, lastSeq)) {
-            return null;
-        }
-        List<Map<String, Object>> parsed = new ArrayList<>(raw.size());
-        for (FrameStore.RawFrame item : raw) {
-            if (item == null) {
-                if (log.isDebugEnabled()) {
-                    log.debug("transcript timeline archive null raw frame runId={} attempt={}",
-                            this.runId, attempt + 1);
-                }
-                return null;
-            }
-            Map<String, Object> frame = transcriptFrameFromRaw(item);
-            if (frame == null) {
-                if (log.isDebugEnabled()) {
-                    log.debug("transcript timeline archive invalid raw frame runId={} attempt={} seq={}",
-                            this.runId, attempt + 1, item.seq());
-                }
-                return null;
-            }
-            parsed.add(frame);
-        }
-        logTranscriptArchiveRead(attempt, generation, parsed.size(), raw.size(), lastSeq);
-        return new TranscriptArchiveRead(parsed, parsed.size(), false, false);
-    }
-
-    /**
-     * 归档回放元数据与末号；任一位读失败、降级或截断都返回 {@code null}（失败关闭）。
-     */
-    private OptionalLong readTranscriptArchiveTail(int attempt) {
-        try {
-            FrameStore.ReadResult meta = this.frames.replayMeta(this.runId, 0L);
-            boolean degraded = meta != null && meta.degraded();
-            boolean truncated = meta != null && meta.truncated();
-            if (meta == null || degraded || truncated) {
-                if (log.isDebugEnabled()) {
-                    log.debug("transcript timeline archive metadata incomplete runId={} attempt={} degraded={} "
-                            + "truncated={}", this.runId, attempt + 1, degraded, truncated);
-                }
-                return null;
-            }
-            OptionalLong tail = this.frames.lastSeqIfKnown(this.runId);
-            if (tail == null || tail.isEmpty()) {
-                if (log.isDebugEnabled()) {
-                    log.debug("transcript timeline archive tail unknown runId={} attempt={}", this.runId, attempt + 1);
-                }
-                return null;
-            }
-            return tail;
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("sse-chat-runtime-catch")) {
-                log.warn("transcript timeline archive metadata read failed runId={} stage=timeline_meta entryId=- "
-                        + "count=0", this.runId, ex);
-            }
-            return null;
-        }
-    }
-
-    private List<FrameStore.RawFrame> readTranscriptArchiveRaw() {
-        try {
-            return this.frames.readRawFrom(this.runId, 0L, ARCHIVE_SCAN_BUDGET);
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("sse-chat-runtime-catch")) {
-                log.warn("transcript timeline archive raw read failed runId={} stage=timeline_raw entryId=- count=0",
-                        this.runId, ex);
-            }
-            return null;
-        }
-    }
-
-    /**
-     * 原文必须覆盖到末号：空原文、预算耗尽、空末条或末条序号小于末号都说明归档不完整，不得用来重建时间线。
-     */
-    private boolean isTranscriptArchiveComplete(int attempt, List<FrameStore.RawFrame> raw, long lastSeq) {
-        if (raw.size() >= ARCHIVE_SCAN_BUDGET) {
-            if (log.isDebugEnabled()) {
-                log.debug("transcript timeline archive incomplete runId={} attempt={} lastSeq={} raw={} "
-                        + "reason=budget_exhausted", this.runId, attempt + 1, lastSeq, raw.size());
-            }
-            return false;
-        }
-        if (raw.isEmpty()) {
-            if (lastSeq <= 0L) {
-                return true;
-            }
-            if (log.isDebugEnabled()) {
-                log.debug("transcript timeline archive empty runId={} attempt={} lastSeq={} reason=empty_archive",
-                        this.runId, attempt + 1, lastSeq);
-            }
-            return false;
-        }
-        FrameStore.RawFrame last = raw.getLast();
-        if (last == null || lastSeq > 0L && last.seq() < lastSeq) {
-            if (log.isDebugEnabled()) {
-                log.debug("transcript timeline archive incomplete runId={} attempt={} lastSeq={} raw={} "
-                        + "reason=invalid_tail", this.runId, attempt + 1, lastSeq, raw.size());
-            }
-            return false;
-        }
-        return true;
-    }
-
-    private void logTranscriptArchiveRead(int attempt, long generation, int frameCount, int rawCount, long lastSeq) {
-        if (!log.isDebugEnabled()) {
-            return;
-        }
-        long generationAfterRead;
-        synchronized (this.emitLock) {
-            generationAfterRead = this.transcriptFrameGeneration;
-        }
-        log.debug("transcript archive read runId={} attempt={}/{} generationBefore={} generationAfter={} "
-                        + "frames={} raw={} lastSeq={}",
-                this.runId, attempt + 1, TRANSCRIPT_ARCHIVE_ATTEMPTS, generation, generationAfterRead,
-                frameCount, rawCount, lastSeq);
-    }
-
-    /**
-     * 归档原文到时间线帧的显式投影。<b>只</b>用 tree 读取（不触发 String 值反序列化），
-     * {@code text} 原样保留；未知/非法结构按坏帧失败关闭。
-     */
-    private Map<String, Object> transcriptFrameFromRaw(FrameStore.RawFrame raw) {
-        if (raw == null) {
-            return null;
-        }
-        long rawSeq = raw.seq();
-        JsonNode root;
-        try {
-            root = AiJsonUtils.OBJECT_MAPPER.readTree(raw.json());
-        } catch (Exception ex) {
-            log.error("transcript archive frame parse failed runId={} seq={}", this.runId, rawSeq, ex);
-            return null;
-        }
-        if (root == null || !root.isObject()) {
-            return null;
-        }
-        JsonNode type = root.get("type");
-        JsonNode kind = root.get("kind");
-        JsonNode toolCallId = root.get("toolCallId");
-        if (type == null || !type.isTextual() || StringUtils.isEmpty(type.textValue())) {
-            return null;
-        }
-        if (kind != null && !kind.isNull() && !kind.isTextual()) {
-            return null;
-        }
-        if (toolCallId != null && !toolCallId.isNull() && !toolCallId.isTextual()) {
-            return null;
-        }
-        Long seq = transcriptRawSeq(root.get("seq"), rawSeq);
-        if (seq == null || seq <= 0L) {
-            return null;
-        }
-        Map<String, Object> frame = new LinkedHashMap<>();
-        frame.put("type", type.textValue());
-        frame.put("seq", seq);
-        if (kind != null && kind.isTextual()) {
-            frame.put("kind", kind.textValue());
-        }
-        if (toolCallId != null && toolCallId.isTextual()) {
-            frame.put("toolCallId", toolCallId.textValue());
-        }
-        return putTranscriptFramePayload(root, frame) ? frame : null;
-    }
-
-    /**
-     * 显式 null 与缺失同义（写侧 delta 会落 {@code text=null}）；字段存在但类型不符才是坏帧。
-     */
-    private static boolean putTranscriptFramePayload(JsonNode root, Map<String, Object> frame) {
-        JsonNode atMsNode = root.get("atMs");
-        if (atMsNode != null && !atMsNode.isNull()) {
-            Long atMs = JsonValues.longValueExact(atMsNode);
-            if (atMs == null) {
-                return false;
-            }
-            frame.put("atMs", atMsNode.isTextual() ? atMsNode.textValue() : atMs);
-        }
-        JsonNode text = root.get("text");
-        if (text != null && !text.isNull()) {
-            if (!text.isTextual()) {
-                return false;
-            }
-            frame.put("text", text.textValue());
-        }
-        JsonNode toolCalls = root.get("toolCalls");
-        if (toolCalls != null && !toolCalls.isNull()) {
-            List<Map<String, Object>> calls = transcriptRawToolCalls(toolCalls);
-            if (calls == null) {
-                return false;
-            }
-            frame.put("toolCalls", calls);
-        }
-        return true;
-    }
-
-    private static Long transcriptRawSeq(JsonNode node, long rawSeq) {
-        if (node == null || node.isNull()) {
-            return null;
-        }
-        Long value = JsonValues.longValueExact(node);
-        if (value == null || value <= 0L || value != rawSeq) {
-            return null;
-        }
-        return value;
-    }
-
-    private static List<Map<String, Object>> transcriptRawToolCalls(JsonNode node) {
-        if (!node.isArray()) {
-            return null;
-        }
-        List<Map<String, Object>> calls = new ArrayList<>(node.size());
-        for (JsonNode item : node) {
-            if (item == null || !item.isObject()) {
-                return null;
-            }
-            JsonNode id = item.get("toolCallId");
-            if (id == null || !id.isTextual()) {
-                return null;
-            }
-            Map<String, Object> call = new LinkedHashMap<>();
-            call.put("toolCallId", id.textValue());
-            calls.add(call);
-        }
-        return calls;
-    }
-
-    /**
-     * 一次性只读诊断：按 seq 对照本地时间线与刚读回的归档时间线，只输出标量与最多 5 个 seq。
-     * 仅 DEBUG 生效；任何异常都被吞掉，不改变归档读取的返回值或异常语义，也不输出正文。
-     */
-    private void diagnoseArchiveTimeline(List<TranscriptSegment> archived, int frameCount,
-                                         boolean degraded, boolean truncated) {
-        if (!log.isDebugEnabled()) {
-            return;
-        }
-        try {
-            List<TranscriptSegment> local;
-            synchronized (this.emitLock) {
-                local = List.copyOf(this.transcriptTimeline());
-            }
-            Map<Long, List<TranscriptSegment>> localBySeq = transcriptSegmentsBySeq(local);
-            Map<Long, List<TranscriptSegment>> archivedBySeq = transcriptSegmentsBySeq(archived);
-            List<Long> missing = firstMissingSeqs(localBySeq.keySet(), archivedBySeq.keySet());
-            List<Long> extra = firstMissingSeqs(archivedBySeq.keySet(), localBySeq.keySet());
-            long firstMissing = missing.isEmpty() ? -1L : missing.getFirst();
-            String kind = "-";
-            int localTextLen = 0;
-            int archivedTextLen = 0;
-            int segmentOffset = 0;
-            if (firstMissing >= 0L) {
-                List<TranscriptSegment> localAt = localBySeq.get(firstMissing);
-                if (CollectionUtils.isNotEmpty(localAt)) {
-                    kind = ObjectUtils.getIfNull(localAt.getFirst().kind, "-");
-                    localTextLen = transcriptSegmentTextLength(localAt);
-                }
-                segmentOffset = transcriptTextLengthBeforeSeq(local, firstMissing);
-            }
-            int firstDiff = StringUtils.indexOfDifference(transcriptFullText(local), transcriptFullText(archived));
-            String localRange = transcriptSeqRange(localBySeq);
-            String archivedRange = transcriptSeqRange(archivedBySeq);
-            log.debug("transcript timeline archive comparison runId={} firstMissingArchiveSeq={} missingSeqs={} "
-                            + "extraSeqs={} kind={} localTextLen={} archiveTextLen={} segmentOffset={} "
-                            + "localSeqRange={} localSeqCount={} archiveSeqRange={} archiveSeqCount={} firstDiff={} "
-                            + "frames={} degraded={} truncated={}",
-                    this.runId, firstMissing, missing, extra, kind, localTextLen, archivedTextLen, segmentOffset,
-                    localRange, localBySeq.size(), archivedRange, archivedBySeq.size(), firstDiff,
-                    frameCount, degraded, truncated);
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("transcript-archive-diagnostic")) {
-                log.warn("transcript timeline archive comparison skipped runId={} reason=diagnostic_failed",
-                        this.runId, ex);
-            }
-        }
-    }
-
-    private static Map<Long, List<TranscriptSegment>> transcriptSegmentsBySeq(List<TranscriptSegment> timeline) {
-        Map<Long, List<TranscriptSegment>> bySeq = new TreeMap<>();
-        for (TranscriptSegment segment : timeline) {
-            if (segment != null && segment.seq > 0L) {
-                bySeq.computeIfAbsent(segment.seq, ignored -> new ArrayList<>()).add(segment);
-            }
-        }
-        return bySeq;
-    }
-
-    private static List<Long> firstMissingSeqs(Set<Long> expected, Set<Long> actual) {
-        List<Long> missing = new ArrayList<>(DIAGNOSTIC_SEQ_LIMIT);
-        for (Long seq : expected) {
-            if (!actual.contains(seq)) {
-                missing.add(seq);
-                if (missing.size() >= DIAGNOSTIC_SEQ_LIMIT) {
-                    break;
-                }
-            }
-        }
-        return missing;
-    }
-
-    private static int transcriptSegmentTextLength(List<TranscriptSegment> segments) {
-        int length = 0;
-        for (TranscriptSegment segment : segments) {
-            length += transcriptSegmentTextLength(segment);
-        }
-        return length;
-    }
-
-    private static int transcriptSegmentTextLength(TranscriptSegment segment) {
-        if (segment == null || segment.text == null) {
-            return 0;
-        }
-        return "text".equals(segment.kind) || "reasoning".equals(segment.kind) ? segment.text.length() : 0;
-    }
-
-    private static int transcriptTextLengthBeforeSeq(List<TranscriptSegment> timeline, long seq) {
-        int length = 0;
-        for (TranscriptSegment segment : timeline) {
-            if (segment == null || segment.seq >= seq) {
-                continue;
-            }
-            length += transcriptSegmentTextLength(segment);
-        }
-        return length;
-    }
-
-    private static String transcriptSeqRange(Map<Long, List<TranscriptSegment>> bySeq) {
-        if (bySeq.isEmpty()) {
-            return "0..0";
-        }
-        long first = bySeq.keySet().stream().min(Long::compare).orElse(0L);
-        long last = bySeq.keySet().stream().max(Long::compare).orElse(0L);
-        return first + ".." + last;
-    }
-
-    private List<TranscriptSegment> archivedTimelineFrames(List<Map<String, Object>> frames, int attempt,
-                                                           int frameCount) {
-        List<TranscriptSegment> timeline = new ArrayList<>();
-        for (Map<String, Object> frame : frames) {
-            Long seq = frame == null ? null : JsonValues.longValue(frame.get("seq"));
-            if (seq == null || seq <= 0L) {
-                if (log.isDebugEnabled()) {
-                    log.debug("transcript timeline archive invalid seq runId={} attempt={} frames={}",
-                            this.runId, attempt + 1, frameCount);
-                }
-                return null;
-            }
-            UiRunProjector.recordTranscriptFrameInto(timeline, frame, seq);
-        }
-        return timeline;
-    }
-
-    private ArchiveAttempt settleArchivedTranscriptAttempt(long generation, List<TranscriptSegment> timeline,
-                                                           int frameCount, int attempt) {
-        synchronized (this.emitLock) {
-            long generationNow = this.transcriptFrameGeneration;
-            if (generation == generationNow) {
-                this.archivedTranscriptTimeline = timeline;
-                this.archivedTranscriptGeneration = generation;
-                if (log.isDebugEnabled()) {
-                    log.debug("transcript archive timeline accepted runId={} attempt={} generation={} frames={}",
-                            this.runId, attempt + 1, generation, frameCount);
-                }
-                return ArchiveAttempt.completed(withTranscriptEntryIds(timeline));
-            }
-            if (this.archivedTranscriptTimeline != null
-                    && this.archivedTranscriptGeneration == generationNow) {
-                if (log.isDebugEnabled()) {
-                    log.debug("transcript archive timeline concurrent cache hit runId={} attempt={} generation={} "
-                                    + "frames={}",
-                            this.runId, attempt + 1, generationNow, frameCount);
-                }
-                return ArchiveAttempt.completed(withTranscriptEntryIds(this.archivedTranscriptTimeline));
-            }
-            if (log.isDebugEnabled()) {
-                log.debug("transcript archive timeline generation changed runId={} attempt={}/{} "
-                                + "generationBefore={} generationNow={} frames={}",
-                        this.runId, attempt + 1, TRANSCRIPT_ARCHIVE_ATTEMPTS, generation, generationNow, frameCount);
-            }
-            return ArchiveAttempt.retry(generationNow, frameCount);
-        }
-    }
-
-    private record ArchiveAttempt(List<TranscriptSegment> timeline, long generation, int frameCount,
-                                  boolean terminal) {
-
-        static ArchiveAttempt completed(List<TranscriptSegment> timeline) {
-            return new ArchiveAttempt(timeline, -1L, 0, true);
-        }
-
-        static ArchiveAttempt retry(long generation, int frameCount) {
-            return new ArchiveAttempt(null, generation, frameCount, false);
-        }
-    }
-
-    private List<TranscriptSegment> withTranscriptEntryIds(List<TranscriptSegment> archived) {
-        int localIndex = 0;
-        for (TranscriptSegment segment : archived) {
-            while (localIndex < this.transcriptTimeline().size()
-                    && this.transcriptTimeline().get(localIndex).seq < segment.seq) {
-                localIndex++;
-            }
-            for (int i = localIndex; i < this.transcriptTimeline().size()
-                    && this.transcriptTimeline().get(i).seq == segment.seq; i++) {
-                TranscriptSegment local = this.transcriptTimeline().get(i);
-                if (local.kind.equals(segment.kind) && StringUtils.equals(local.toolCallId, segment.toolCallId)) {
-                    UiRunProjector.copyEntryIfAbsent(segment, local);
-                    break;
-                }
-            }
-        }
-        return archived;
-    }
-
-    private List<TranscriptEntry.SegmentView> archivedTranscriptSegments(String entryId,
-                                                                         List<TranscriptEntry.ToolCallView> calls, String text,
-                                                                         String reasoning, CorrectionEvidence correctionEvidence) {
-        List<TranscriptSegment> timeline = archivedTranscriptTimeline();
-        return timeline == null ? null : transcriptSegments(timeline, entryId, calls, text, reasoning, correctionEvidence);
-    }
-
-    private static List<TranscriptEntry.SegmentView> transcriptSegments(List<TranscriptSegment> timeline,
-                                                                        String entryId, List<TranscriptEntry.ToolCallView> expectedCalls,
-                                                                        String text, String reasoning, CorrectionEvidence correctionEvidence) {
-        List<TranscriptSegment> existing = timeline.stream()
-                .filter(segment -> entryId.equals(segment.entryId)).toList();
-        if (!existing.isEmpty()) {
-            return isCompleteTranscriptSegments(existing, expectedCalls, text, reasoning, entryId)
-                    ? transcriptSegmentViews(existing) : null;
-        }
-        List<TranscriptSegment> candidate = expectedCalls.isEmpty()
-                ? transcriptPlainTextCandidate(timeline, expectedCalls, text, reasoning)
-                : transcriptToolCandidate(timeline, expectedCalls, text, reasoning, correctionEvidence);
-        if (candidate == null || !isTranscriptCandidateComplete(candidate, expectedCalls, text, reasoning, correctionEvidence)) {
-            return null;
-        }
-        for (TranscriptSegment segment : candidate) {
-            UiRunProjector.claimEntry(segment, entryId);
-        }
-        return transcriptSegmentViews(candidate);
-    }
-
-    private static List<TranscriptSegment> transcriptPlainTextCandidate(List<TranscriptSegment> timeline,
-                                                                        List<TranscriptEntry.ToolCallView> calls, String text, String reasoning) {
-        List<TranscriptSegment> candidate = new ArrayList<>();
-        for (TranscriptSegment segment : timeline) {
-            if (segment.entryId != null || "tool".equals(segment.kind)) {
-                if (isCompleteTranscriptSegments(candidate, calls, text, reasoning, null)) {
-                    return candidate;
-                }
-                candidate.clear();
-            } else {
-                if (!candidate.isEmpty() && candidate.getLast().messageBoundary) {
-                    if (isCompleteTranscriptSegments(candidate, calls, text, reasoning, null)) {
-                        return candidate;
-                    }
-                    if (candidate.getLast().kind.equals(segment.kind)) {
-                        candidate.clear();
-                    }
-                }
-                candidate.add(segment);
-            }
-        }
-        return isCompleteTranscriptSegments(candidate, calls, text, reasoning, null) ? candidate : null;
-    }
-
-    private static List<TranscriptSegment> transcriptToolCandidate(List<TranscriptSegment> timeline,
-                                                                   List<TranscriptEntry.ToolCallView> calls, String text,
-                                                                   String reasoning, CorrectionEvidence correctionEvidence) {
-        if (log.isDebugEnabled()) {
-            log.debug("transcript tool candidate start calls={} expectedTextChars={} expectedReasoningChars={}",
-                    calls.size(), StringUtils.length(text), StringUtils.length(reasoning));
-        }
-        int first = -1;
-        int last = -1;
-        List<Integer> expectedToolSegments = new ArrayList<>(calls.size());
-        for (TranscriptEntry.ToolCallView call : calls) {
-            int found = transcriptToolSegment(timeline, call == null ? null : call.id());
-            if (found < 0) {
-                if (log.isDebugEnabled()) {
-                    log.debug("transcript tool candidate missing toolCallId={}", call == null ? null : call.id());
-                }
-                return null;
-            }
-            expectedToolSegments.add(found);
-            first = first < 0 ? found : Math.min(first, found);
-            last = Math.max(last, found);
-        }
-        boolean emptyContent = StringUtils.isEmpty(text) && StringUtils.isEmpty(reasoning);
-        int start = emptyContent ? first : transcriptToolStart(timeline, first);
-        List<TranscriptSegment> candidate = new ArrayList<>();
-        for (int i = start; i <= last; i++) {
-            if (!addTranscriptCandidateSegment(candidate, timeline.get(i), i, expectedToolSegments)) {
-                if (log.isDebugEnabled()) {
-                    log.debug("transcript tool candidate rejected segment={} summary={}",
-                            transcriptSegmentSummary(timeline.get(i)), transcriptSegmentSummary(candidate));
-                }
-                return null;
-            }
-        }
-        if (log.isDebugEnabled()) {
-            log.debug("transcript tool candidate range start={} last={} summary={}", start, last,
-                    transcriptSegmentSummary(candidate));
-        }
-        if (isCompleteTranscriptSegments(candidate, calls, text, reasoning, null)) {
-            return candidate;
-        }
-        if (!emptyContent) {
-            candidate = expandTranscriptToolCandidate(timeline, candidate, calls, text, reasoning,
-                    expectedToolSegments, last + 1);
-        }
-        if (candidate == null || !isTranscriptCandidateComplete(candidate, calls, text, reasoning, correctionEvidence)) {
-            if (log.isDebugEnabled()) {
-                log.debug("transcript tool candidate incomplete summary={}",
-                        transcriptSegmentSummary(candidate));
-            }
-            return null;
-        }
-        return candidate;
-    }
-
-    private static String transcriptSegmentSummary(List<TranscriptSegment> segments) {
-        if (segments == null) {
-            return "null";
-        }
-        int total = segments.size();
-        int limit = Math.min(total, TRANSCRIPT_LOG_SEGMENT_LIMIT);
-        StringBuilder summary = new StringBuilder("total=").append(total).append(" [");
-        for (int i = 0; i < limit; i++) {
-            if (i > 0) {
-                summary.append('|');
-            }
-            summary.append(transcriptSegmentSummary(segments.get(i)));
-        }
-        return summary.append("] omitted=").append(total - limit).toString();
-    }
-
-    private static String transcriptSegmentSummary(TranscriptSegment segment) {
-        return segment.kind + ":" + segment.seq
-                + ":entry=" + segment.entryId
-                + ":mb=" + segment.messageBoundary
-                + ":chars=" + StringUtils.length(segment.text);
-    }
-
-    private static boolean isTranscriptCandidateComplete(List<TranscriptSegment> candidate,
-                                                         List<TranscriptEntry.ToolCallView> calls, String text,
-                                                         String reasoning, CorrectionEvidence correctionEvidence) {
-        if (isCompleteTranscriptSegments(candidate, calls, text, reasoning, null)) {
-            return true;
-        }
-        if (correctionEvidence == null) {
-            return false;
-        }
-        TranscriptContent actual = transcriptContent(candidate);
-        if (!StringUtils.equals(actual.reasoning(), StringUtils.defaultString(reasoning))
-                || !hasExpectedTranscriptCalls(candidate, calls)) {
-            return false;
-        }
-        return StringUtils.isNotEmpty(correctionEvidence.prefix())
-                && actual.text().equals(correctionEvidence.prefix() + StringUtils.defaultString(text))
-                || StringUtils.isNotEmpty(correctionEvidence.fullText())
-                && actual.text().equals(correctionEvidence.fullText());
-    }
-
-    private static List<TranscriptSegment> expandTranscriptToolCandidate(List<TranscriptSegment> timeline,
-                                                                         List<TranscriptSegment> candidate,
-                                                                         List<TranscriptEntry.ToolCallView> calls,
-                                                                         String text, String reasoning,
-                                                                         List<Integer> expectedToolSegments, int end) {
-        while (end < timeline.size()) {
-            TranscriptSegment segment = timeline.get(end);
-            if (segment.entryId != null || "tool".equals(segment.kind)
-                    || "text".equals(segment.kind) && timeline.get(end - 1).messageBoundary
-                    || isOtherAssistantReasoning(timeline, end, reasoning)) {
-                break;
-            }
-            if (!addTranscriptCandidateSegment(candidate, segment, end, expectedToolSegments)) {
-                return null;
-            }
-            if (isCompleteTranscriptSegments(candidate, calls, text, reasoning, null)) {
-                return candidate;
-            }
-            end++;
-        }
-        return candidate;
-    }
-
-    private static boolean addTranscriptCandidateSegment(List<TranscriptSegment> candidate, TranscriptSegment segment,
-                                                         int index, List<Integer> expectedToolSegments) {
-        if (segment.entryId != null) {
-            return false;
-        }
-        if (!"tool".equals(segment.kind) || expectedToolSegments.contains(index)) {
-            candidate.add(segment);
-        }
-        return true;
-    }
-
-    private static int transcriptToolStart(List<TranscriptSegment> timeline, int first) {
-        for (int i = first - 1; i >= 0; i--) {
-            if (timeline.get(i).entryId != null) {
-                return i + 1;
-            }
-        }
-        return 0;
-    }
-
-    private static boolean isOtherAssistantReasoning(List<TranscriptSegment> timeline, int index, String expected) {
-        TranscriptSegment segment = timeline.get(index);
-        if (!"reasoning".equals(segment.kind) || !timeline.get(index - 1).messageBoundary) {
-            return false;
-        }
-        return !StringUtils.defaultString(expected).contentEquals(segment.text);
-    }
-
-    private static boolean isCompleteTranscriptSegments(List<TranscriptSegment> candidate,
-                                                        List<TranscriptEntry.ToolCallView> calls, String text, String reasoning, String entryId) {
-        StringBuilder actualText = new StringBuilder();
-        StringBuilder actualReasoning = new StringBuilder();
-        for (TranscriptSegment segment : candidate) {
-            if (segment.entryId != null && !segment.entryId.equals(entryId)) {
-                return false;
-            }
-            switch (segment.kind) {
-                case "text" -> actualText.append(segment.text);
-                case "reasoning" -> actualReasoning.append(segment.text);
-                case "tool" -> {
-                }
-                default -> {
-                    return false;
-                }
-            }
-        }
-        return actualText.toString().equals(StringUtils.defaultString(text))
-                && actualReasoning.toString().equals(StringUtils.defaultString(reasoning))
-                && hasExpectedTranscriptCalls(candidate, calls);
-    }
-
-    private static boolean hasExpectedTranscriptCalls(List<TranscriptSegment> candidate,
-                                                      List<TranscriptEntry.ToolCallView> calls) {
-        List<String> expectedIds = new ArrayList<>(calls.size());
-        for (TranscriptEntry.ToolCallView call : calls) {
-            if (call == null || StringUtils.isBlank(call.id())) {
-                return false;
-            }
-            expectedIds.add(call.id());
-        }
-        List<String> actualCalls = candidate.stream().filter(segment -> "tool".equals(segment.kind))
-                .map(segment -> segment.toolCallId).toList();
-        return actualCalls.equals(expectedIds);
-    }
-
-    private static List<TranscriptEntry.SegmentView> claimedToolTextSegments(List<TranscriptSegment> timeline,
-                                                                             String text, String reasoning) {
-        for (int start = 0; start < timeline.size(); start++) {
-            TranscriptSegment first = timeline.get(start);
-            if (first.entryId == null || "tool".equals(first.kind)) {
-                continue;
-            }
-            if (start > 0 && !"tool".equals(timeline.get(start - 1).kind)
-                    && first.entryId.equals(timeline.get(start - 1).entryId)) {
-                continue;
-            }
-            StringBuilder actualText = new StringBuilder();
-            StringBuilder actualReasoning = new StringBuilder();
-            int end = start;
-            while (end < timeline.size() && first.entryId.equals(timeline.get(end).entryId)
-                    && !"tool".equals(timeline.get(end).kind)) {
-                TranscriptSegment segment = timeline.get(end);
-                if ("text".equals(segment.kind)) {
-                    actualText.append(segment.text);
-                } else if ("reasoning".equals(segment.kind)) {
-                    actualReasoning.append(segment.text);
-                }
-                end++;
-            }
-            if (end < timeline.size() && first.entryId.equals(timeline.get(end).entryId)
-                    && "tool".equals(timeline.get(end).kind)
-                    && actualText.toString().equals(StringUtils.defaultString(text))
-                    && actualReasoning.toString().equals(StringUtils.defaultString(reasoning))) {
-                return transcriptSegmentViews(timeline.subList(start, end));
-            }
-        }
-        return null;
-    }
-
-    private static List<TranscriptEntry.SegmentView> transcriptSegmentViews(List<TranscriptSegment> segments) {
-        return segments.stream()
-                .map(segment -> new TranscriptEntry.SegmentView(segment.kind,
-                        segment.text == null ? null : segment.text.toString(), segment.toolCallId, segment.seq,
-                        segment.startedAt, segment.endedAt, segment.lastFrameAt))
-                .toList();
-    }
-
-    private static int transcriptToolSegment(List<TranscriptSegment> timeline, String toolCallId) {
-        return UiRunProjector.toolSegment(timeline, toolCallId);
     }
 
     /**
@@ -4587,8 +3533,6 @@ public class SseChatEmitter {
     }
 
     private void recordTranscriptFrame(Map<String, Object> frame, long seq) {
-        this.transcriptFrameGeneration++;
-        this.archivedTranscriptTimeline = null;
         this.projector.recordFrame(frame, seq);
     }
 
@@ -4644,8 +3588,6 @@ public class SseChatEmitter {
     }
 
     private void adoptProjection(UiRunProjector candidate) {
-        this.transcriptFrameGeneration++;
-        this.archivedTranscriptTimeline = null;
         this.projector.adopt(candidate);
     }
 
@@ -4671,8 +3613,7 @@ public class SseChatEmitter {
             UiRunProjector rebuilt;
             try {
                 rebuilt = buildHydratedProjector(identity);
-            }
-            catch (Exception ex) {
+            } catch (Exception ex) {
                 if (this.hydrateWarned.compareAndSet(false, true)) {
                     log.warn("ui snapshot hydrate failed runId={} (business frames refused until readable)", this.runId, ex);
                 }
@@ -4697,8 +3638,6 @@ public class SseChatEmitter {
             this.projector.adopt(rebuilt);
             this.hydrationGeneration++;
             this.hydrated = true;
-            this.transcriptFrameGeneration++;
-            this.archivedTranscriptTimeline = null;
         }
         return HydrationState.READY;
     }
@@ -5026,7 +3965,7 @@ public class SseChatEmitter {
     }
 
     private ArchiveOutcome archiveBusinessFrame(Map<String, Object> frame, String frameType,
-                                               FrameStore.SnapshotCandidate snapshot) {
+                                                FrameStore.SnapshotCandidate snapshot) {
         FrameStore.PayloadFactory payloadFactory = f ->
                 FrameSizeLimiter.apply(f, this.maxFrameBytes);
         long heldEpoch = this.store.heldRunEpoch(this.runId);
@@ -5312,7 +4251,7 @@ public class SseChatEmitter {
         if (candidate != null) {
             boolean candidateWon = !this.frames.supportsUiSnapshotMaterialization()
                     || outcome.snapshotAccepted()
-                            && outcome.snapshotVersion() == candidate.snapshotVersion();
+                    && outcome.snapshotVersion() == candidate.snapshotVersion();
             if (candidateWon) {
                 candidate.rebaseSeq(candidate.coveredSeq(), finalSeq);
                 adoptProjection(candidate);

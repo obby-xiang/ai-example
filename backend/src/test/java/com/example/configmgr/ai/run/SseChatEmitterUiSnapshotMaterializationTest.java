@@ -64,6 +64,72 @@ class SseChatEmitterUiSnapshotMaterializationTest {
 	}
 
 	@Test
+	void terminalMaterialThenDoneArchiveNeverRegressesSnapshotVersion() throws Exception {
+		InMemoryFrameStore frames = new InMemoryFrameStore(new ArrayList<>());
+		SseChatEmitter emitter = emitter(new InMemoryRunStore(), frames);
+		emitter.start("session-terminal-version");
+		emitter.delta("正文");
+
+		SseChatEmitter.TerminalMaterial material = emitter.terminalMaterial(
+				new UiRunProjector.TerminalEntryRequest(RunSnapshot.DONE, null, null, false, "问", 1L, 1L));
+		long committedVersion = AiJsonUtils.OBJECT_MAPPER.readTree(material.uiSnapshotJson())
+				.path("snapshotVersion").asLong();
+
+		emitter.done(Map.of(), "deepseek-flash", Map.of("cancelled", false));
+
+		Long archivedVersion = frames.uiSnapshotVersion(RUN_ID);
+		assertThat(archivedVersion).isNotNull().isGreaterThan(committedVersion);
+		UiRunSnapshot archived = AiJsonUtils.OBJECT_MAPPER.readValue(frames.uiSnapshot(RUN_ID), UiRunSnapshot.class);
+		assertThat(archived.status()).isEqualTo(RunSnapshot.DONE);
+	}
+
+	@Test
+	void newEmitterHydratesBeforeTerminalMaterialAndKeepsTextToolAndPending() {
+		InMemoryRunStore store = new InMemoryRunStore();
+		InMemoryFrameStore frames = new InMemoryFrameStore(new ArrayList<>());
+		SseChatEmitter first = emitter(store, frames);
+		first.start("session-terminal-hydrate");
+		first.reasoningDelta("思考");
+		first.delta("正文");
+		first.toolStart(pending("call-hydrate", "create_task", PendingToolCall.KIND_CONFIRM));
+		store.seedUiSnapshot(RUN_ID, frames.uiSnapshot(RUN_ID), frames.uiSnapshotVersion(RUN_ID));
+
+		SseChatEmitter fresh = emitter(store, frames);
+		SseChatEmitter.TerminalMaterial material = fresh.terminalMaterial(new UiRunProjector.TerminalEntryRequest(
+				RunSnapshot.SUSPENDED, null, null, false, "问", 1L, 1L));
+
+		assertThat(material.entries()).extracting(entry -> entry.kind())
+				.contains("user", "assistant", "tool");
+		assertThat(material.entries()).anySatisfy(entry -> assertThat(entry.text()).contains("正文"));
+		assertThat(material.entries()).anySatisfy(entry -> assertThat(entry.toolCallId()).isEqualTo("call-hydrate"));
+	}
+
+	@Test
+	void brandNewRunWithoutEventsStillProducesUserTerminalMaterial() {
+		SseChatEmitter fresh = emitter(new InMemoryRunStore(), new InMemoryFrameStore(new ArrayList<>()));
+
+		SseChatEmitter.TerminalMaterial material = fresh.terminalMaterial(new UiRunProjector.TerminalEntryRequest(
+				RunSnapshot.DONE, null, null, false, "问", 1L, 1L));
+
+		assertThat(material.entries()).extracting(entry -> entry.kind()).containsExactly("user");
+		assertThat(material.snapshotVersion()).isZero();
+	}
+
+	@Test
+	void newEmitterHydrateFailureRefusesTerminalMaterial() {
+		InMemoryRunStore store = new InMemoryRunStore();
+		InMemoryFrameStore frames = new InMemoryFrameStore(new ArrayList<>());
+		emitter(store, frames).start("session-terminal-hydrate-fail");
+
+		SseChatEmitter fresh = emitter(store, frames);
+
+		assertThatThrownBy(() -> fresh.terminalMaterial(new UiRunProjector.TerminalEntryRequest(
+				RunSnapshot.DONE, null, null, false, "问", 1L, 1L)))
+			.isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining("requires hydrated ui projector");
+	}
+
+	@Test
 	void deltaFramesDoNotMaterializeButStayInStream() {
 		InMemoryFrameStore frames = new InMemoryFrameStore(new ArrayList<>());
 		SseChatEmitter emitter = emitter(new InMemoryRunStore(), frames);

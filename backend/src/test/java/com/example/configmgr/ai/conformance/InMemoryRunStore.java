@@ -4,6 +4,8 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunSnapshot;
+import com.example.configmgr.ai.run.RunStore.TerminalCommitResult;
+import com.example.configmgr.ai.run.RunStore.TerminalOutboxState;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolOutcome;
@@ -49,6 +51,78 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public class InMemoryRunStore extends RunStore {
 
 	private final Map<String, RunSnapshot> runs = new ConcurrentHashMap<>();
+
+	private final Map<String, String> uiSnapshots = new ConcurrentHashMap<>();
+
+	private final Map<String, Long> uiVersions = new ConcurrentHashMap<>();
+
+	private final Map<String, com.example.configmgr.ai.run.RunStore.TerminalOutboxState> terminalOutboxes =
+			new ConcurrentHashMap<>();
+
+	/** 测试替身：铺权威 UI 快照（hydration 用；版本与 coveredSeq 由调用方给定）。 */
+	public void seedUiSnapshot(String runId, String json, long version) {
+		this.uiSnapshots.put(runId, json);
+		this.uiVersions.put(runId, version);
+	}
+
+	@Override
+	public String readUiSnapshot(String runId) {
+		return this.uiSnapshots.get(runId);
+	}
+
+	@Override
+	public Long readUiSnapshotVersion(String runId) {
+		return this.uiVersions.get(runId);
+	}
+
+	@Override
+	public TerminalOutboxState readTerminalOutbox(String runId) {
+		return this.terminalOutboxes.get(runId);
+	}
+
+	@Override
+	public boolean markTerminalOutboxHistoryWritten(String runId) {
+		TerminalOutboxState state = this.terminalOutboxes.get(runId);
+		if (state == null) {
+			return false;
+		}
+		this.terminalOutboxes.put(runId, new TerminalOutboxState(state.payload(),
+				com.example.configmgr.ai.run.TerminalOutbox.HISTORY_WRITTEN, state.runEpoch()));
+		return true;
+	}
+
+	@Override
+	public boolean deleteTerminalOutbox(String runId, long runEpoch) {
+		TerminalOutboxState state = this.terminalOutboxes.get(runId);
+		if (state == null) {
+			return true;
+		}
+		if (state.runEpoch() != runEpoch) {
+			return false;
+		}
+		this.terminalOutboxes.remove(runId);
+		return true;
+	}
+
+	@Override
+	public TerminalCommitResult commitTerminal(RunSnapshot snapshot, String uiSnapshotJson, long snapshotVersion,
+											   String outboxJson) {
+		RunSnapshot current = this.runs.get(snapshot.getRunId());
+		String state = current == null ? null : current.getStatus();
+		if (RunSnapshot.CANCELLED.equals(state) || RunSnapshot.DONE.equals(state)
+				|| RunSnapshot.FAILED.equals(state)) {
+			return RunSnapshot.CANCELLED.equals(state) && !RunSnapshot.CANCELLED.equals(snapshot.getStatus())
+					? TerminalCommitResult.CANCELLED_PRIORITY : TerminalCommitResult.ALREADY_TERMINAL;
+		}
+		snapshot.setUpdatedAtMs(System.currentTimeMillis());
+		this.runs.put(snapshot.getRunId(), snapshot);
+		this.uiSnapshots.put(snapshot.getRunId(), uiSnapshotJson);
+		this.uiVersions.put(snapshot.getRunId(), snapshotVersion);
+		this.terminalOutboxes.put(snapshot.getRunId(), new TerminalOutboxState(
+				com.example.configmgr.ai.run.TerminalOutbox.fromJson(outboxJson),
+				com.example.configmgr.ai.run.TerminalOutbox.PENDING, snapshot.getRunEpoch()));
+		return TerminalCommitResult.COMMITTED;
+	}
 
 	private final Map<String, Map<String, PendingToolCall>> pendings = new ConcurrentHashMap<>();
 

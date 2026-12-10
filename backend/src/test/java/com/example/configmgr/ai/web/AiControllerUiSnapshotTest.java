@@ -85,6 +85,21 @@ class AiControllerUiSnapshotTest {
 	}
 
 	@Test
+	void pendingOutboxIsReportedAsIncompleteHistory() throws Exception {
+		seedOwnedRun();
+		UiRunSnapshot snapshot = snapshot(42L, 7L);
+		when(this.store.readUiSnapshot(RUN_ID)).thenReturn(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot));
+		when(this.store.readUiSnapshotVersion(RUN_ID)).thenReturn(7L);
+		when(this.store.readTerminalOutbox(RUN_ID)).thenReturn(new RunStore.TerminalOutboxState(
+				null, com.example.configmgr.ai.run.TerminalOutbox.PENDING, 0L));
+
+		this.mvc.perform(get("/api/ai/runs/{runId}/ui-snapshot", RUN_ID))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data.historyComplete").value(false))
+			.andExpect(jsonPath("$.data.transcriptDegraded").value(true));
+	}
+
+	@Test
 	void snapshotReadFailureReturns503SnapshotUnavailable() throws Exception {
 		seedOwnedRun();
 		when(this.store.readUiSnapshot(RUN_ID)).thenThrow(new IllegalStateException("redis down"));
