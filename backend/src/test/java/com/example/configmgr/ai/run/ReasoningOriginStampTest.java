@@ -16,6 +16,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import com.example.configmgr.ai.tenant.TenantContextExtension;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
@@ -56,6 +58,7 @@ import static org.mockito.Mockito.when;
  * 去掉 {@code finish}/{@code cancelTerminal} 的 {@code ReasoningOrigin.stamp} ⇒ 前两例红；
  * 让 {@code stamp} 覆盖已有 origin ⇒ "标记只加不改"例红。
  */
+@ExtendWith(TenantContextExtension.class)
 class ReasoningOriginStampTest {
 
 	private static final String RUN_ID = "run-origin-stamp";

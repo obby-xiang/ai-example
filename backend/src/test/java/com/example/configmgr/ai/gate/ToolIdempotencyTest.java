@@ -20,6 +20,8 @@ import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import com.example.configmgr.ai.tenant.TenantContextExtension;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -63,6 +65,7 @@ import static org.mockito.Mockito.when;
  * 共享 {@code tool_result} 帧被写门丢弃 —— "不吞结果"与"不许旧驱动写共享帧"同时成立。</li>
  * </ol>
  */
+@ExtendWith(TenantContextExtension.class)
 class ToolIdempotencyTest {
 
 	private static final String RUN_ID = "run-idem";
@@ -93,6 +96,7 @@ class ToolIdempotencyTest {
 	void setUp() {
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
+		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.channelOf(anyString())).thenReturn(ToolMeta.Channel.BACKEND);
 		when(this.toolRegistry.riskOf(anyString())).thenReturn(ToolMeta.RiskLevel.READ);
 		wire(new InMemoryRunStore());
@@ -106,6 +110,8 @@ class ToolIdempotencyTest {
 		this.manager = SpToolCallingManagerTestFactory.create(runStore, this.registry, gate, this.toolRegistry, this.codec,
 				this.beacon, this.cancellations, new ToolResultLimiter(this.properties), List.of());
 		RunSnapshot snapshot = runStore.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.of("import", "IMPORT", "IMPORT", 7L, null).toMap());
 		runStore.save(snapshot);
 	}

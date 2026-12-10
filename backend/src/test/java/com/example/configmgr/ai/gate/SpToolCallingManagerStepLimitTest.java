@@ -18,6 +18,8 @@ import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import com.example.configmgr.ai.tenant.TenantContextExtension;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
@@ -50,6 +52,7 @@ import static org.mockito.Mockito.when;
  * 于是步数笼形同不存在（一次五段挂起就能刷出 5×25 步）。故本类里「跨挂起」用
  * <b>直接 seed 快照里的累计值</b>来模拟，而不是再走一遍内存路径。
  */
+@ExtendWith(TenantContextExtension.class)
 class SpToolCallingManagerStepLimitTest {
 
 	private static final String RUN_ID = "run-step-limit";
@@ -94,10 +97,14 @@ class SpToolCallingManagerStepLimitTest {
 
 	@BeforeEach
 	void setUp() {
-		this.store.seedRun(RUN_ID, SESSION_ID);
+		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		this.store.save(snapshot);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
 		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
+		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.channelOf(TOOL)).thenReturn(ToolMeta.Channel.BACKEND);
 		when(this.toolRegistry.riskOf(TOOL)).thenReturn(ToolMeta.RiskLevel.READ);
 		when(this.toolRegistry.categoryOf(TOOL)).thenReturn(ToolMeta.Category.R);

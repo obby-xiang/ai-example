@@ -15,6 +15,8 @@ import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import com.example.configmgr.ai.tenant.TenantContextExtension;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -51,6 +53,7 @@ import static org.mockito.Mockito.verify;
  * SUSPENDED）；<b>行在但 key 解不开</b>（KEK 轮换）⇒ 同样 {@code STATE_UNKNOWN}。把它们退回
  * "刷新失败也当空解析"的第一版实现 ⇒ 后两条变 PROVIDER_GONE/FAILED（红）。
  */
+@ExtendWith(TenantContextExtension.class)
 class AiResumeExactProviderBindingTest {
 
 	private static final String RUN_ID = "run-exact-binding";
@@ -333,6 +336,8 @@ class AiResumeExactProviderBindingTest {
 
 	private void seedSuspendedSnapshot(Long providerId, String modelId) {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		snapshot.setProviderId(providerId);
 		snapshot.setModelId(modelId);

@@ -41,7 +41,10 @@ import static org.mockito.Mockito.when;
  */
 class LeaseAuthorityProbeFailClosedTest {
 
-	private static final String KEY = RunStore.runScopedKey(RunStore.LEASE_RUN_PREFIX, "run-probe");
+	private static final String KEY = RunStore.runScopedKey(RunStore.LEASE_RUN_PREFIX, 1L, 1L, "run-probe");
+
+	/** run 租约没有无 fence 形态：同槽 fence 键是抢租的必需入参。 */
+	private static final String FENCE_KEY = RunStore.runScopedKey(RunStore.FENCE_RUN_PREFIX, 1L, 1L, "run-probe");
 
 	private final AiProperties properties = new AiProperties();
 
@@ -53,7 +56,7 @@ class LeaseAuthorityProbeFailClosedTest {
 	@Test
 	void concurrentAuthorityDuringAFailingProbeStaysReadOnly() throws Exception {
 		failAllScripts();
-		assertThat(this.lease.acquire(KEY, Duration.ofSeconds(30)).outcome())
+		assertThat(this.lease.acquireFenced(KEY, FENCE_KEY, Duration.ofSeconds(30)).outcome())
 			.as("一次失败的抢租把设施证伪")
 			.isEqualTo(LeaseService.AcquireOutcome.UNAVAILABLE);
 
@@ -88,7 +91,7 @@ class LeaseAuthorityProbeFailClosedTest {
 	void facilityFailureInvalidatesThePreviouslyProbedVerdict() {
 		// ① 设施失败 → ② 探针成功自证 → ③ 设施再次失败：缓存的"健康"必须被这次失败作废。
 		failAllScripts();
-		assertThat(this.lease.acquire(KEY, Duration.ofSeconds(30)).outcome())
+		assertThat(this.lease.acquireFenced(KEY, FENCE_KEY, Duration.ofSeconds(30)).outcome())
 			.isEqualTo(LeaseService.AcquireOutcome.UNAVAILABLE);
 
 		pingHealthy();
@@ -96,7 +99,7 @@ class LeaseAuthorityProbeFailClosedTest {
 			.isEqualTo(LeaseService.LeaseAuthority.NEVER_HELD);
 
 		failAllScripts();
-		assertThat(this.lease.acquire(KEY, Duration.ofSeconds(30)).outcome())
+		assertThat(this.lease.acquireFenced(KEY, FENCE_KEY, Duration.ofSeconds(30)).outcome())
 			.isEqualTo(LeaseService.AcquireOutcome.UNAVAILABLE);
 		// 即便 1s 节流窗口已经过去，重探也只会失败：本用例不会因为机器慢而变成"假绿"。
 		pingFailing();

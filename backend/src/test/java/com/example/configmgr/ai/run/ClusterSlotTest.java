@@ -8,6 +8,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import com.example.configmgr.ai.tenant.TenantContextExtension;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 
 import java.time.Duration;
@@ -43,6 +45,7 @@ import static org.mockito.Mockito.mock;
  * <p><b>断言的是行为</b>：Cluster 口径下每一族都真的走通（拿到租约、写进快照、台账与索引同落、
  * 轮次回收不抛），而不是"键名里有没有花括号"。键名只作为"为什么同槽"的解释性断言。
  */
+@ExtendWith(TenantContextExtension.class)
 class ClusterSlotTest {
 
 	private static final String RUN_ID = "run-cluster-1";
@@ -105,8 +108,11 @@ class ClusterSlotTest {
 	/** 同 owner 重入不消耗新 epoch、不第二次 SET（L3 口径在 Cluster 下同样成立）。 */
 	@Test
 	void reentrantAcquireDoesNotAdvanceTheEpochUnderCluster() {
-		LeaseService.Lease first = this.lease.acquire(this.store.runLeaseKey(RUN_ID), TTL).lease();
-		LeaseService.AcquireResult again = this.lease.acquire(this.store.runLeaseKey(RUN_ID), TTL);
+		LeaseService.Lease first = this.lease
+			.acquireFenced(this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID), TTL)
+			.lease();
+		LeaseService.AcquireResult again = this.lease
+			.acquireFenced(this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID), TTL);
 
 		assertThat(again.outcome()).isEqualTo(LeaseService.AcquireOutcome.ACQUIRED);
 		assertThat(again.created()).isFalse();
@@ -128,6 +134,8 @@ class ClusterSlotTest {
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId(RUN_ID);
 		snapshot.setSessionId("session-cluster");
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setStatus(RunSnapshot.RUNNING);
 		this.store.save(snapshot);
 
