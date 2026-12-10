@@ -5,6 +5,9 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.run.AiSseDeliveryResource;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
@@ -34,11 +37,21 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class ThreeArgAssemblyConformanceTest {
 
-	static {
-		com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
+	private static final String RUN_ID = "run-three-arg";
+
+	private RequestContextUtils.SafeCloseable identity;
+
+	@BeforeEach
+	void openIdentity() {
+		// RunRegistry.of 的键由当前身份拼出。作用域只覆盖本用例，用例结束立即关闭 ——
+		// 类初始化期开一个永不关闭的作用域会把 1/101 泄漏给同一 JVM 内后续测试。
+		this.identity = RequestContextUtils.useContext(1L, 101L);
 	}
 
-	private static final String RUN_ID = "run-three-arg";
+	@AfterEach
+	void closeIdentity() {
+		this.identity.close();
+	}
 
 	// ── 1. 注入资源的装配路径 = 异步共享投递池，队列容量取配置 ─────────────────
 

@@ -1,6 +1,9 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -16,11 +19,21 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class SessionKeyRegistryTest {
 
-	static {
-		com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
+	private final AiProperties properties = new AiProperties();
+
+	private RequestContextUtils.SafeCloseable identity;
+
+	@BeforeEach
+	void openIdentity() {
+		// 键构造器按当前身份拼键。作用域只覆盖本用例，用例结束立即关闭 ——
+		// 类初始化期开一个永不关闭的作用域会把 1/101 泄漏给同一 JVM 内后续测试。
+		this.identity = RequestContextUtils.useContext(1L, 101L);
 	}
 
-	private final AiProperties properties = new AiProperties();
+	@AfterEach
+	void closeIdentity() {
+		this.identity.close();
+	}
 
 	@Test
 	void registryCoversRunAndSessionScopesWithoutGaps() {

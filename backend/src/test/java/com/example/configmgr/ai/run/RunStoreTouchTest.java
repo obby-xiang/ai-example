@@ -3,6 +3,7 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.config.AiProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -23,20 +24,24 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class RunStoreTouchTest {
 
-	static {
-		// 类初始化即计算 run 键：先建立身份作用域，避免静态初始化阶段被 fail-closed 拒绝。
-		com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
-	}
-
 	private static final String RUN_ID = "run-touch";
 
 	private static final String SESSION_ID = "s-touch";
 
-	private static final String RUN_KEY = RunStore.runScopedKey(RunStore.RUN_PREFIX, RUN_ID);
+	private static final String RUN_KEY;
 
 	private static final String SESSION_KEY = RunStore.SESSION_CURRENT_PREFIX + SESSION_ID;
 
 	private static final Duration SESSION_TTL = Duration.ofHours(26);
+
+	static {
+		// run 键由当前身份拼出：只在类初始化期间短暂建立作用域，算完立即关闭。
+		// 不关闭会把 1/101 留在测试线程上，污染同一 JVM 内后续所有身份敏感测试。
+		try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
+				com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
+			RUN_KEY = RunStore.runScopedKey(RunStore.RUN_PREFIX, RUN_ID);
+		}
+	}
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
@@ -49,8 +54,13 @@ class RunStoreTouchTest {
 
 	private final RunStore store = new RunStore(this.fake.redis, this.properties, this.lease);
 
+	private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
+
 	@BeforeEach
 	void seed() {
+		// 键按当前身份拼出。作用域只覆盖本用例，用例结束立即关闭 ——
+		// 类初始化期开一个永不关闭的作用域会把 1/101 泄漏给同一 JVM 内后续测试。
+		this.identity = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
@@ -59,6 +69,11 @@ class RunStoreTouchTest {
 		snapshot.setSessionId(SESSION_ID);
 		snapshot.setStatus(RunSnapshot.RUNNING);
 		this.store.save(snapshot);
+	}
+
+	@AfterEach
+	void closeIdentity() {
+		this.identity.close();
 	}
 
 	/** T1'：挂起态 touch ⇒ 快照键族 + 会话索引 + 契约位键族全部续满一个 session-ttl。 */
