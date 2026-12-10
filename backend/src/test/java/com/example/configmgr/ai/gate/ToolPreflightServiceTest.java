@@ -104,16 +104,22 @@ class ToolPreflightServiceTest {
 
 		assertThat(report.pass()).isTrue();
 		assertThat(report.checks()).extracting(ToolPreflightService.PreflightReport.Check::name)
-			.containsExactly("任务存在", "类型匹配", "无在途作业", "预检指纹新鲜", "配置项齐备", "上传文件齐备", "目标一致");
+			.containsExactly(ToolPreflightService.CheckCode.TASK_EXISTS.label(false),
+					ToolPreflightService.CheckCode.TYPE_MATCH.label(false),
+					ToolPreflightService.CheckCode.NO_JOB_IN_FLIGHT.label(false),
+					ToolPreflightService.CheckCode.FRESH_PRECHECK.label(false),
+					ToolPreflightService.CheckCode.HAS_ITEMS.label(false),
+					ToolPreflightService.CheckCode.HAS_UPLOAD.label(false),
+					ToolPreflightService.CheckCode.TARGET_CONSISTENT.label(false));
 		assertThat(report.checks()).allMatch(ToolPreflightService.PreflightReport.Check::pass);
-		assertThat(report.impact()).isEqualTo("将发布 2 个配置定义 · 影响 12,480 行数据");
+		assertThat(report.impact()).isEqualTo("将发布 2 个配置项 · 影响 12,480 行数据");
 		assertThat(report.reportHash()).matches("[0-9a-f]{8}");
 
 		Map<String, Object> map = report.asMap();
 		assertThat(map).containsOnlyKeys("target", "checks", "impact", "conditionSummary", "publishMode", "reportHash");
 		@SuppressWarnings("unchecked")
 		Map<String, Object> target = (Map<String, Object>) map.get("target");
-		assertThat(target).containsEntry("taskId", 5L)
+		assertThat(target).containsEntry("taskId", "5")
 			.containsEntry("title", "订单配置导入")
 			.containsEntry("type", "IMPORT")
 			.containsEntry("status", "ACTIVE");
@@ -138,7 +144,8 @@ class ToolPreflightServiceTest {
 		assertThat(report.pass()).isTrue();
 		Map<String, Object> map = report.asMap();
 		assertThat(map).containsKeys("impact", "conditionSummary", "publishMode", "reportHash");
-		assertThat(map.get("impact")).isEqualTo("将发布 1 个配置定义 · 影响 42 行数据");
+		assertThat(map.get("impact")).isEqualTo(
+				"将发布 1 个配置项 · 写入/替换 42 行暂存数据；范围内删除的既有数据行数未知");
 		assertThat(String.valueOf(map.get("conditionSummary"))).isEmpty();
 		assertThat(map.get("publishMode")).as("发布模式只能取宿主设置，不得由模型文本决定").isEqualTo("REPLACE");
 
@@ -233,7 +240,8 @@ class ToolPreflightServiceTest {
 		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
 
 		assertThat(report.pass()).isFalse();
-		assertThat(failure(report, "类型匹配")).contains("类型 IMPORT").contains("EXPORT");
+		assertThat(failure(report, ToolPreflightService.CheckCode.TYPE_MATCH.label(false)))
+			.contains("类型 IMPORT").contains("EXPORT");
 	}
 
 	@Test
@@ -245,7 +253,9 @@ class ToolPreflightServiceTest {
 		ToolPreflightService.PreflightReport report = this.service.inspect("start_publish", "{\"taskId\":5}");
 
 		assertThat(report.pass()).isFalse();
-		assertThat(failure(report, "无在途作业")).contains("作业 #4221");
+		// 现行 contract：检查项 detail 只给"已有正在执行的作业"的结论，不再回显在途作业号
+		assertThat(failure(report, ToolPreflightService.CheckCode.NO_JOB_IN_FLIGHT.label(false)))
+			.contains("已有正在执行的作业");
 	}
 
 	@Test
@@ -257,7 +267,8 @@ class ToolPreflightServiceTest {
 		ToolPreflightService.PreflightReport report = this.service.inspect("start_import", "{\"taskId\":5}");
 
 		assertThat(report.pass()).isFalse();
-		assertThat(failure(report, "预检指纹新鲜")).contains("已被替换");
+		assertThat(failure(report, ToolPreflightService.CheckCode.FRESH_PRECHECK.label(false)))
+			.contains("预检已过期");
 	}
 
 	@Test
@@ -272,19 +283,36 @@ class ToolPreflightServiceTest {
 
 		assertThat(report.pass()).isFalse();
 		assertThat(report.checks()).extracting(ToolPreflightService.PreflightReport.Check::name)
-			.containsExactly("任务存在", "类型匹配", "无在途作业", "预检指纹新鲜", "配置项齐备", "上传文件齐备", "目标一致");
-		assertThat(failure(report, "类型匹配")).isEqualTo("任务 #5 已 COMPLETED，不可再发起 PUBLISH 作业（TASK_FINALIZED）");
+			.containsExactly(ToolPreflightService.CheckCode.TASK_EXISTS.label(false),
+					ToolPreflightService.CheckCode.TYPE_MATCH.label(false),
+					ToolPreflightService.CheckCode.NO_JOB_IN_FLIGHT.label(false),
+					ToolPreflightService.CheckCode.FRESH_PRECHECK.label(false),
+					ToolPreflightService.CheckCode.HAS_ITEMS.label(false),
+					ToolPreflightService.CheckCode.HAS_UPLOAD.label(false),
+					ToolPreflightService.CheckCode.TARGET_CONSISTENT.label(false));
+		assertThat(failure(report, ToolPreflightService.CheckCode.TYPE_MATCH.label(false)))
+			.isEqualTo("任务 #5 已 COMPLETED，不可再发起 PUBLISH 作业（TASK_FINALIZED）");
 	}
 
 	@Test
 	void exportDoesNotDependOnPastPrecheckButSaysSo() {
 		stubTask(task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE));
 		when(this.jobService.latestPrecheck(5L)).thenReturn(Optional.empty());
+		// 本用例判"EXPORT 不依赖既往预检查"；导出条件校验器属另一检查项（CONDITIONS_DECIDED），
+		// 直调构造的服务未装配它会让整份报告 fail。补一个替身，使断言面仍落在预检新鲜度本身。
+		TestService withValidator = new TestService(this.jobService, this.taskFileRepository,
+				this.stagingRowRepository, null);
+		withValidator.setExportFilterConditionValidator(mock(ExportFilterConditionValidator.class));
 
-		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
+		// 现行 contract：start_export 预检要求完整导出输入（taskId + revision + items）；
+		// 原用例只给 taskId，会让 CONDITIONS_DECIDED 判"输入无效"。补最小合法输入，
+		// 断言面仍是"预检新鲜度的通过状态与如实说明"。
+		ToolPreflightService.PreflightReport report = withValidator.inspect("start_export",
+				"{\"taskId\":5,\"revision\":1,\"items\":[]}");
 
 		assertThat(report.pass()).isTrue();
-		assertThat(check(report, "预检指纹新鲜").detail()).contains("不依赖既往预检查");
+		assertThat(check(report, ToolPreflightService.CheckCode.FRESH_PRECHECK.label(false)).detail())
+			.contains("不依赖既往预检查");
 	}
 
 	// ── 覆盖面补齐（review-03 第 4 项） ─────────────────────────────────────
@@ -298,7 +326,9 @@ class ToolPreflightServiceTest {
 		ToolPreflightService.PreflightReport report = this.service.inspect("start_export", "{\"taskId\":5}");
 
 		assertThat(report.pass()).isFalse();
-		assertThat(failure(report, "配置项齐备")).contains("尚未选择任何配置项");
+		// 现行 contract：detail 带任务号并点名"尚未选择配置项"
+		assertThat(failure(report, ToolPreflightService.CheckCode.HAS_ITEMS.label(false)))
+			.contains("任务 #5 尚未选择配置项");
 	}
 
 	@Test
@@ -321,7 +351,8 @@ class ToolPreflightServiceTest {
 				AiContext.of("import", "IMPORT", "PUBLISH", 8L, "ACTIVE", Map.of()));
 
 		assertThat(report.pass()).isFalse();
-		assertThat(failure(report, "目标一致")).contains("任务 #5").contains("任务 #8");
+		assertThat(failure(report, ToolPreflightService.CheckCode.TARGET_CONSISTENT.label(false)))
+			.contains("任务 #5").contains("任务 #8");
 	}
 
 	@Test
@@ -759,7 +790,7 @@ class ToolPreflightServiceTest {
 	}
 
 	@Test
-	void continuationEmptyDefCodesIsAnExplicitEmptyCandidate() {
+	void continuationExplicitEmptyDefCodesMeansNoChange() {
 		Task task = task(Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
 		task.setItems(List.of(item("ORDER", 0)));
 		stubTask(task);
@@ -769,7 +800,8 @@ class ToolPreflightServiceTest {
 				"{\"type\":\"EXPORT\",\"continuationOfTaskId\":5,\"defCodes\":[],\"conditions\":{}}", context);
 
 		assertThat(report.pass()).isTrue();
-		assertThat(report.configSummary()).isEqualTo("当前：ORDER；本次候选：（空）");
+		// 现行 contract：续接的空 defCodes 表示"不修改"（清空只由 clearDefinitions 表达），不渲染候选段
+		assertThat(report.configSummary()).isEqualTo("当前：ORDER");
 	}
 
 	@Test
