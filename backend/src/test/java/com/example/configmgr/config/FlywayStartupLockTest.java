@@ -80,8 +80,8 @@ class FlywayStartupLockTest {
             pool.shutdownNow();
         }
 
-        assertThat(historyVersions(primary)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
-        assertThat(historyCount(primary)).isEqualTo(11);
+        assertThat(historyVersions(primary)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
+        assertThat(historyCount(primary)).isEqualTo(8);
         assertThat(historyTableCount(primary)).isEqualTo(1);
     }
 
@@ -139,7 +139,7 @@ class FlywayStartupLockTest {
         // 锁必须已释放：短等待（2s）的第二次启动应立即成功并真正迁移，而不是等 60s。
         FlywayStartupLock next = new FlywayStartupLock(primary, pin, Duration.ofSeconds(2));
         next.migrate(flyway(primary));
-        assertThat(historyVersions(primary)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
+        assertThat(historyVersions(primary)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
     }
 
 
@@ -178,7 +178,7 @@ class FlywayStartupLockTest {
         assertThatThrownBy(() -> new FlywayStartupLock(pg.dataSource(), new FlywayConnectionPin())
                 .migrate(org.mockito.Mockito.mock(Flyway.class)))
                 .isInstanceOf(FlywayException.class)
-                .hasMessageContaining("释放失败");
+                .hasMessageContaining("Failed to release Flyway startup lock");
         org.mockito.Mockito.verify(pg.connection()).abort(org.mockito.ArgumentMatchers.any());
         org.mockito.Mockito.verify(pg.connection()).close();
     }
@@ -193,7 +193,7 @@ class FlywayStartupLockTest {
         assertThatThrownBy(() -> new FlywayStartupLock(pg.dataSource(), new FlywayConnectionPin())
                 .migrate(org.mockito.Mockito.mock(Flyway.class)))
                 .isInstanceOf(FlywayException.class)
-                .hasMessageContaining("释放失败");
+                .hasMessageContaining("Failed to release Flyway startup lock");
         org.mockito.Mockito.verify(pg.connection()).abort(org.mockito.ArgumentMatchers.any());
     }
 
@@ -250,8 +250,8 @@ class FlywayStartupLockTest {
         FlywayStartupLock lock = new FlywayStartupLock(primary, pin);
         lock.migrate(flyway(primary));
 
-        assertThat(historyVersions(primary)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
-        assertThat(historyCount(primary)).isEqualTo(11);
+        assertThat(historyVersions(primary)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
+        assertThat(historyCount(primary)).isEqualTo(8);
     }
 
     @Test
@@ -284,7 +284,7 @@ class FlywayStartupLockTest {
 
         assertThatThrownBy(() -> FlywayStartupLock.verifyH2LockStillHeld(connection, "token"))
                 .isInstanceOf(SQLException.class)
-                .hasMessageContaining("失效");
+                .hasMessageContaining("became invalid");
     }
 
     @Test
@@ -301,7 +301,7 @@ class FlywayStartupLockTest {
 
         assertThatThrownBy(() -> FlywayStartupLock.verifyH2LockStillHeld(connection, "my-token"))
                 .isInstanceOf(SQLException.class)
-                .hasMessageContaining("丢失");
+                .hasMessageContaining("holder mismatch");
     }
 
     @Test
