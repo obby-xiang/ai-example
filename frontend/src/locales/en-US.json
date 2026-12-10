@@ -373,6 +373,11 @@
     },
     "hitl": {
       "irreversible": "I understand that {action} cannot be undone",
+      "pendingTaskTitle": "Confirm {type} task #{taskId} “{title}”",
+      "taskType": {
+        "IMPORT": "import",
+        "EXPORT": "export"
+      },
       "ackHint": "Tick the box above to continue",
       "createTaskConsequence": {
         "EXPORT": "Exporting does not start yet."

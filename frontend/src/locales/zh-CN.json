@@ -373,6 +373,11 @@
     },
     "hitl": {
       "irreversible": "确认{action}，执行后无法恢复",
+      "pendingTaskTitle": "待你确认：{type} 任务 #{taskId}『{title}』",
+      "taskType": {
+        "IMPORT": "导入",
+        "EXPORT": "导出"
+      },
       "ackHint": "请先勾选上方确认项",
       "createTaskConsequence": {
         "EXPORT": "不会立即开始导出。"
