@@ -19,6 +19,7 @@ import { ErrorCode } from '@/types/api'
 import { GATE_SYNC_GRACE_MS, useAiStore } from '@/stores/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
 import type { AiRunCurrent, AiRunCurrentEntry, ChatMessage } from '@/types/ai'
+import { recoveryPair, recoveryPendingOf, recoveryToolPartOf } from './ai-recovery-fixture'
 
 const api = vi.hoisted(() => ({
   history: vi.fn(),
@@ -106,8 +107,28 @@ function suspendedSnapshot(entries: AiRunCurrentEntry[], runId = 'run-1'): AiRun
   }
 }
 
-function partOf(messages: ChatMessage[], toolCallId: string) {
-  for (const message of messages) {
+/**
+ * 恢复同源配对：`runs/current` 与 `ui-snapshot`（coveredSeq/runEpoch/snapshotVersion 一致）。
+ *
+ * <p>恢复只认快照 `parts/pending`：只给 `runs/current` 会落 `snapshot-unavailable` 缺口
+ * （不建卡、不续收）。`parts` 按条目顺序编号，序号落在 coveredSeq 内。
+ */
+function pairFor(entries: AiRunCurrentEntry[], runId = 'run-1', projected?: number[]) {
+  const pending = entries.map((entry) => recoveryPendingOf(entry))
+  const indexes = projected ?? pending.map((_entry, index) => index)
+  return recoveryPair({
+    runId,
+    sessionId: 'sess',
+    status: 'SUSPENDED',
+    coveredSeq: '4',
+    runEpoch: '1',
+    snapshotVersion: '1',
+    pending,
+    parts: indexes.map((index) => recoveryToolPartOf(pending[index]!, String(1 + index)))
+  })
+}
+
+function partOf(messages: ChatMessage[], toolCallId: string) {  for (const message of messages) {
     for (const part of message.parts) {
       if (part.kind === 'tool' && part.toolCallId === toolCallId) {
         return part
@@ -182,7 +203,9 @@ describe('混合卡（CONFIRM + FRONTEND）恢复：决掉一张后其余仍可�
   it('时序反转：confirm_decision 帧先于 confirm POST 响应到达 ⇒ 仍不得解锁、不得丢重连与第二张卡', async () => {
     const store = useAiStore()
     store.sessionId = 'sess'
-    api.runsCurrent.mockResolvedValue(suspendedSnapshot([confirmEntry('c1'), formEntry('g1')]))
+    const restored = pairFor([confirmEntry('c1'), formEntry('g1')])
+    api.runsCurrent.mockResolvedValue(restored.current)
+    api.uiSnapshot.mockResolvedValue(restored.view)
 
     await store.restoreSuspendedSnapshot(() => true)
     expect(store.suspended).toBe(true)
@@ -219,9 +242,9 @@ describe('混合卡（CONFIRM + FRONTEND）恢复：决掉一张后其余仍可�
   it('纯 CONFIRM 三卡：逐张补卡，最后一张决完才收口（既有能力不破）', async () => {
     const store = useAiStore()
     store.sessionId = 'sess'
-    api.runsCurrent.mockResolvedValue(
-      suspendedSnapshot([confirmEntry('c1'), confirmEntry('c2'), confirmEntry('c3')])
-    )
+    const restored = pairFor([confirmEntry('c1'), confirmEntry('c2'), confirmEntry('c3')])
+    api.runsCurrent.mockResolvedValue(restored.current)
+    api.uiSnapshot.mockResolvedValue(restored.view)
 
     await store.restoreSuspendedSnapshot(() => true)
     expect(store.suspended).toBe(true)
@@ -311,11 +334,13 @@ describe('409 幂等拒绝后的恢复（不止一次权威校正，且用尽后
     const store = useAiStore()
     store.sessionId = 'sess'
     // 恢复现场：c1 已建段，g1 还在队列（尚未建段）
+    const restored = pairFor([confirmEntry('c1'), formEntry('g1')])
     api.runsCurrent
-      .mockResolvedValueOnce(suspendedSnapshot([confirmEntry('c1'), formEntry('g1')]))
+      .mockResolvedValueOnce(restored.current)
       .mockResolvedValue(suspendedSnapshot(
         [{ ...confirmEntry('c1'), entryStatus: 'APPROVED' }, formEntry('g1')]
       ))
+    api.uiSnapshot.mockResolvedValue(restored.view)
     await store.restoreSuspendedSnapshot(() => true)
     expect(store.restoredPendingQueue).toHaveLength(1)
 
@@ -339,12 +364,14 @@ describe('M-a（fix2）：409 校正必须消费同一份权威 pendingEntries �
     vi.useFakeTimers()
     const store = useAiStore()
     store.sessionId = 'sess'
+    const restored = pairFor([confirmEntry('c1'), confirmEntry('c2')], 'run-1', [0])
     api.runsCurrent
-      .mockResolvedValueOnce(suspendedSnapshot([confirmEntry('c1'), confirmEntry('c2')]))
+      .mockResolvedValueOnce(restored.current)
       .mockResolvedValue(suspendedSnapshot([
         { ...confirmEntry('c1'), entryStatus: 'APPROVED' },
         { ...confirmEntry('c2'), entryStatus: 'APPROVED' }
       ]))
+    api.uiSnapshot.mockResolvedValue(restored.view)
     await store.restoreSuspendedSnapshot(() => true)
     expect(store.restoredPendingQueue).toHaveLength(1)
 
@@ -367,12 +394,14 @@ describe('M-a（fix2）：409 校正必须消费同一份权威 pendingEntries �
     vi.useFakeTimers()
     const store = useAiStore()
     store.sessionId = 'sess'
+    const restored = pairFor([confirmEntry('c1'), confirmEntry('c2')], 'run-1', [0])
     api.runsCurrent
-      .mockResolvedValueOnce(suspendedSnapshot([confirmEntry('c1'), confirmEntry('c2')]))
+      .mockResolvedValueOnce(restored.current)
       .mockResolvedValue(suspendedSnapshot([
         { ...confirmEntry('c1'), entryStatus: 'APPROVED' },
         { ...confirmEntry('c2'), entryStatus: 'EXECUTED' }
       ]))
+    api.uiSnapshot.mockResolvedValue(restored.view)
     await store.restoreSuspendedSnapshot(() => true)
     expect(store.restoredPendingQueue).toHaveLength(1)
 
@@ -391,7 +420,9 @@ describe('M-b（fix2）：前端工具 409（他端已决）后不得丢卡 / �
   it('恢复队列里还有下一张 ⇒ 补出且仍可提交（409 当次不能把本轮锁在无卡可点）', async () => {
     const store = useAiStore()
     store.sessionId = 'sess'
-    api.runsCurrent.mockResolvedValue(suspendedSnapshot([formEntry('g1'), formEntry('g2')]))
+    const restored = pairFor([formEntry('g1'), formEntry('g2')], 'run-1', [0])
+    api.runsCurrent.mockResolvedValue(restored.current)
+    api.uiSnapshot.mockResolvedValue(restored.view)
     await store.restoreSuspendedSnapshot(() => true)
     expect(store.activeForm?.toolCallId).toBe('g1')
     expect(store.restoredPendingQueue).toHaveLength(1)
@@ -399,7 +430,7 @@ describe('M-b（fix2）：前端工具 409（他端已决）后不得丢卡 / �
     api.frontendToolResult
       .mockRejectedValueOnce(new ApiError('Conflict', 409, ErrorCode.DUPLICATE_TOOL_CALL_ID, { status: 'FRONTEND_RESULT' }))
       .mockResolvedValue({ accepted: true, duplicate: false })
-    await store.submitGenerativeForm({ k: 'v' })
+    await store.submitGenerativeForm({ defCodes: ['A'] })
 
     // 段侧：他端已决 ⇒ 本卡就地收敛，不再等人
     const g1 = partOf(store.messages, 'g1')
@@ -411,7 +442,7 @@ describe('M-b（fix2）：前端工具 409（他端已决）后不得丢卡 / �
     expect(store.restoredPendingQueue).toHaveLength(0)
     expect(store.suspended).toBe(true)
     // 可提交性：补出的这张真的能提交并续流
-    await store.submitGenerativeForm({ k: 'v2' })
+    await store.submitGenerativeForm({ defCodes: ['A'] })
     expect(api.frontendToolResult).toHaveBeenCalledTimes(2)
     expect(store.activeForm?.status).toBe('submitted')
   })
@@ -419,7 +450,9 @@ describe('M-b（fix2）：前端工具 409（他端已决）后不得丢卡 / �
   it('没有下一张 ⇒ 按真实待决解除挂起（不留「等待确认」死锁），且不盲连', async () => {
     const store = useAiStore()
     store.sessionId = 'sess'
-    api.runsCurrent.mockResolvedValue(suspendedSnapshot([formEntry('g1')]))
+    const restored = pairFor([formEntry('g1')], 'run-1', [0])
+    api.runsCurrent.mockResolvedValue(restored.current)
+    api.uiSnapshot.mockResolvedValue(restored.view)
     await store.restoreSuspendedSnapshot(() => true)
     expect(store.suspended).toBe(true)
     api.reattachRun.mockClear()
@@ -427,7 +460,7 @@ describe('M-b（fix2）：前端工具 409（他端已决）后不得丢卡 / �
     api.frontendToolResult.mockRejectedValue(
       new ApiError('Conflict', 409, ErrorCode.DUPLICATE_TOOL_CALL_ID, { status: 'FRONTEND_RESULT' })
     )
-    await store.submitGenerativeForm({ k: 'v' })
+    await store.submitGenerativeForm({ defCodes: ['A'] })
 
     expect(store.suspended).toBe(false)
     expect(store.pendingToolCall).toBeNull()
@@ -440,10 +473,9 @@ describe('M-d（fix2）：结局帧先于 POST 时不得丢续收（含 req=fals
     const store = useAiStore()
     store.sessionId = 'sess'
     // 第二张 `req=false`（请求帧还没发）也按快照进恢复队列；迟到请求帧按 id 合并
-    api.runsCurrent.mockResolvedValue(suspendedSnapshot([
-      confirmEntry('c1'),
-      { ...formEntry('g2'), req: false }
-    ]))
+    const restored = pairFor([confirmEntry('c1'), { ...formEntry('g2'), req: false }], 'run-1', [0])
+    api.runsCurrent.mockResolvedValue(restored.current)
+    api.uiSnapshot.mockResolvedValue(restored.view)
     // 真实时序：恢复那条连接在 park 时被服务端收掉（loading 归 false），决策帧已在该连接上到达
     api.reattachRun.mockResolvedValue(undefined)
     await store.restoreSuspendedSnapshot(() => true)
@@ -515,7 +547,9 @@ describe('M-d（fix2）：结局帧先于 POST 时不得丢续收（含 req=fals
     const store = useAiStore()
     store.sessionId = 'sess'
     // 恢复那条连接还没收（never-resolving）：帧由它送达，后续帧也由它送达 ⇒ 不需要新连接
-    api.runsCurrent.mockResolvedValue(suspendedSnapshot([confirmEntry('c1')]))
+    const restored = pairFor([confirmEntry('c1')], 'run-1', [0])
+    api.runsCurrent.mockResolvedValue(restored.current)
+    api.uiSnapshot.mockResolvedValue(restored.view)
     await store.restoreSuspendedSnapshot(() => true)
     expect(store.loading).toBe(true)
     expect(api.reattachRun).toHaveBeenCalledTimes(1)

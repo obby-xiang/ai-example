@@ -7,8 +7,9 @@ import {
   useAiStore
 } from '@/stores/ai'
 import { mirrorStorageKey } from '@/utils/ai-identity'
-import type { ActiveGenerativeForm, AiRunCurrent, AiRunCurrentEntry, ChatMessage } from '@/types/ai'
+import type { ActiveGenerativeForm, AiRunCurrent, AiRunCurrentEntry, ChatMessage, UiSnapshotView } from '@/types/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
+import { recoveryPair, recoveryPendingOf, recoveryToolPartOf } from './ai-recovery-fixture'
 
 const api = vi.hoisted(() => ({
   history: vi.fn(),
@@ -103,6 +104,36 @@ function mirror() {
 
 function unavailable(): ApiError {
   return new ApiError('service unavailable', 503, 'AI_REDIS_UNAVAILABLE', null)
+}
+
+/**
+ * `run-1` 的权威快照 + `runs/current` 配对（同一 coveredSeq/runEpoch/snapshotVersion）。
+ *
+ * <p>恢复只认 `ui-snapshot` 的 `parts/pending`：只给 `runs/current` 会落
+ * `snapshot-unavailable` 缺口（不建卡、不续收），那是夹具缺件而不是产品行为。
+ */
+function authoritative(
+  status: AiRunCurrent['snapshotStatus'],
+  options: {
+    coveredSeq?: string
+    terminal?: UiSnapshotView['terminal']
+    text?: string
+    pendingStatus?: AiRunCurrentEntry['entryStatus']
+  } = {}
+) {
+  const pending = [recoveryPendingOf(entry(options.pendingStatus ?? 'PENDING'))]
+  return recoveryPair({
+    runId: 'run-1',
+    sessionId: 'sess-recovery-terminal',
+    status: status ?? 'SUSPENDED',
+    coveredSeq: options.coveredSeq ?? '4',
+    pending,
+    parts: [
+      {kind: 'text', text: options.text ?? '已收到的部分正文', seq: '1'},
+      recoveryToolPartOf(pending[0]!, '2')
+    ],
+    terminal: options.terminal ?? null
+  })
 }
 
 beforeEach(() => {
@@ -221,7 +252,9 @@ describe('恢复读取失败不伪造业务终态', () => {
     vi.useFakeTimers()
     const { store } = seed('SUSPENDED')
     api.history.mockRejectedValue(unavailable())
-    api.runsCurrent.mockResolvedValue(snapshot('PENDING'))
+    const pair = authoritative('SUSPENDED')
+    api.runsCurrent.mockResolvedValue(pair.current)
+    api.uiSnapshot.mockResolvedValue(pair.view)
 
     await store.loadHistory()
     await vi.advanceTimersByTimeAsync(AUTO_RECOVERY_DELAY_MS * (AUTO_RECOVERY_MAX_ATTEMPTS + 1))
@@ -265,7 +298,9 @@ describe('恢复读取失败不伪造业务终态', () => {
 
   it('权威 DONE 终态不被残留 PENDING 复活，宿主和待决段照常终局清理', async () => {
     const { store, host } = seed('SUSPENDED')
-    api.runsCurrent.mockResolvedValue(snapshot('PENDING', 'DONE'))
+    const pair = authoritative('DONE', {terminal: {type: 'done'}})
+    api.runsCurrent.mockResolvedValue(pair.current)
+    api.uiSnapshot.mockResolvedValue(pair.view)
 
     await store.restoreSuspendedSnapshot(() => true)
 
@@ -311,6 +346,8 @@ describe('loadHistory 完整组合恢复', () => {
   it('空 history + current found=false + probe 200 RUNNING 不过期 pending', async () => {
     const { store } = refreshedSeed('RUNNING')
     sse.probeReattach.mockResolvedValue({ status: 200, preparing: null, snapshotStatus: 'RUNNING' })
+    const pair = authoritative('RUNNING')
+    api.uiSnapshot.mockResolvedValue(pair.view)
 
     await store.loadHistory()
 
@@ -323,6 +360,8 @@ describe('loadHistory 完整组合恢复', () => {
   it('空 history + current found=false + probe 200 SUSPENDED 不过期 pending', async () => {
     const { store } = refreshedSeed('SUSPENDED')
     sse.probeReattach.mockResolvedValue({ status: 200, preparing: null, snapshotStatus: 'SUSPENDED' })
+    const pair = authoritative('SUSPENDED')
+    api.uiSnapshot.mockResolvedValue(pair.view)
 
     await store.loadHistory()
 
@@ -367,7 +406,9 @@ describe('loadHistory 完整组合恢复', () => {
   it('history 503 + current DONE 由权威终态优先收口且保留 history 错误台账', async () => {
     const { store } = refreshedSeed('SUSPENDED')
     api.history.mockRejectedValue(unavailable())
-    api.runsCurrent.mockResolvedValue(snapshot('PENDING', 'DONE'))
+    const pair = authoritative('DONE', {terminal: {type: 'done'}})
+    api.runsCurrent.mockResolvedValue(pair.current)
+    api.uiSnapshot.mockResolvedValue(pair.view)
 
     await store.loadHistory()
 
@@ -471,7 +512,9 @@ describe('最终复核：未知读取、终态重读与缺口来源', () => {
     vi.useFakeTimers()
     const { store } = refreshedSeed('SUSPENDED')
     api.history.mockRejectedValue(unavailable())
-    api.runsCurrent.mockResolvedValue(snapshot('PENDING', 'DONE'))
+    const pair = authoritative('DONE', {terminal: {type: 'done'}})
+    api.runsCurrent.mockResolvedValue(pair.current)
+    api.uiSnapshot.mockResolvedValue(pair.view)
 
     await store.loadHistory()
 
@@ -507,7 +550,8 @@ describe('最终复核：未知读取、终态重读与缺口来源', () => {
     api.runsCurrent.mockResolvedValue({ ...snapshot('PENDING', 'RUNNING'), coveredSeq: null })
     await store.loadHistory()
     let host = store.messages.find((message) => message.runId === 'run-1') as ChatMessage
-    expect(store.recoveryGap).toMatchObject({ reason: 'history-unavailable' })
+    // 两类来源都失败时全局缺口取最后一条事实（快照不可读）；history 来源另记在消息台账里
+    expect(store.recoveryGap).toMatchObject({ reason: 'snapshot-unavailable' })
     expect(host.recoveryGap).toBe(true)
 
     api.history.mockResolvedValue({ sessionId: 'sess-recovery-terminal', count: 0, messages: [] })
@@ -517,8 +561,9 @@ describe('最终复核：未知读取、终态重读与缺口来源', () => {
 
     host = store.messages.find((message) => message.runId === 'run-1') as ChatMessage
     expect(store.historyError).toBeNull()
-    expect(store.recoveryGap).toBeNull()
-    expect(host.recoveryGap).toBeUndefined()
+    // history 成功只清 history 来源；快照仍未解决 ⇒ 全局仍是 snapshot 缺口
+    expect(store.recoveryGap).toMatchObject({ reason: 'snapshot-unavailable' })
+    expect(host.recoveryGap).toBe(true)
 
     api.runsCurrent.mockRejectedValue(unavailable())
     store.loading = false
@@ -531,6 +576,8 @@ describe('最终复核：未知读取、终态重读与缺口来源', () => {
     store.markRecoveryGap('archive-window')
     host.recoveryGapReason = 'archive-window'
     store.writeMirrorNow()
+    // 本步考的是 archive-window 优先级：快照仍不可读（恢复失败不得把归档缺口降级成 snapshot）
+    api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
     api.runsCurrent.mockResolvedValue({ ...snapshot('PENDING', 'RUNNING'), coveredSeq: null })
     store.loading = false
     store.suspended = false
@@ -601,7 +648,9 @@ describe('限定复核：来源并集与恢复门禁', () => {
     const { store } = refreshedSeed('SUSPENDED')
     api.history.mockRejectedValueOnce(unavailable())
     api.history.mockResolvedValue({ sessionId: 'sess-recovery-terminal', count: 0, messages: [] })
-    api.runsCurrent.mockResolvedValue(snapshot('PENDING', 'DONE'))
+    const pair = authoritative('DONE', {terminal: {type: 'done'}})
+    api.runsCurrent.mockResolvedValue(pair.current)
+    api.uiSnapshot.mockResolvedValue(pair.view)
 
     await store.loadHistory()
     expect(store.restoringRecovery).toBe(true)
