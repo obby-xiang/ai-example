@@ -24,6 +24,9 @@ import java.util.regex.Pattern;
  *                   供 {@code tool_result} 帧 / 台账 / 卡面同源取码，且<b>永不写进用户可见文案</b>。
  * @param context    挂起期的最新工作区上下文（<b>可选</b>；旧客户端不带 = 不更新快照）：
  *                   与 {@code /confirm} 同一口径（同一套 {@code ContextFieldGate} 消毒），续跑前据它更新快照并重算槽位。
+ * @param executionToken 认领时使用的执行令牌（<b>自动前端条目必填</b>）：必须与条目当前令牌一致，
+ *                   不符/缺失一律拒绝（状态不变）。HITL 表单不带此字段。
+ * @param claimantId 认领时的页签标识（与令牌成对校验）：拿同一令牌的其它页签也不能替认领者交结果。
  */
 public record FrontendToolResultRequest(@JsonProperty("runId") String runId,
                                         @JsonProperty("toolCallId") String toolCallId,
@@ -32,7 +35,19 @@ public record FrontendToolResultRequest(@JsonProperty("runId") String runId,
                                         @JsonProperty("cancelled") Boolean cancelled,
                                         @JsonProperty("outcome") String outcome,
                                         @JsonProperty("code") String code,
-                                        @JsonProperty("context") AiChatRequest.Context context) {
+                                        @JsonProperty("context") AiChatRequest.Context context,
+                                        @JsonProperty("executionToken") String executionToken,
+                                        @JsonProperty("claimantId") String claimantId) {
+
+    /**
+     * 不带执行令牌的构造（入口/内部直调）：语义等同"本条目不要求令牌"，
+     * 对已签发令牌的自动条目会被 {@code ConfirmGate} 判为 {@code TOKEN_MISMATCH}。
+     */
+    public FrontendToolResultRequest(String runId, String toolCallId, String result, String source,
+                                     Boolean cancelled, String outcome, String code,
+                                     AiChatRequest.Context context) {
+        this(runId, toolCallId, result, source, cancelled, outcome, code, context, null, null);
+    }
 
     @Override
     public String toString() {

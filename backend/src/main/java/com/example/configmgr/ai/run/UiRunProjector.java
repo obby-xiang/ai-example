@@ -129,6 +129,10 @@ public final class UiRunProjector {
 
         private boolean irreversible;
 
+        private boolean hitl;
+
+        private String claimantId;
+
         private PendingState(int batchIndex, String toolCallId) {
             this.batchIndex = batchIndex;
             this.toolCallId = toolCallId;
@@ -240,6 +244,8 @@ public final class UiRunProjector {
         state.claimedEpoch = pending.claimedEpoch();
         state.expiresAt = pending.expiresAt();
         state.irreversible = pending.irreversible();
+        state.hitl = pending.hitl();
+        state.claimantId = pending.claimantId();
         return state;
     }
 
@@ -386,12 +392,15 @@ public final class UiRunProjector {
         state.req = state.req || Boolean.TRUE.equals(pending.getReq());
         if (!settledBefore) {
             state.executedBy = defaultIfNull(pending.getExecutedBy(), state.executedBy);
+            // 认领者是单调事实：旧投影/滞后条目不得把已认领的 claimant 清空。
+            state.claimantId = defaultIfNull(pending.getClaimantId(), state.claimantId);
             state.expiresAt = laterExpiresAt(state.expiresAt, pending.getExpiresAt());
         }
         state.executed = state.executed || pending.isExecuted();
         state.claimedAtMs = Math.max(state.claimedAtMs, pending.getClaimedAtMs());
         state.claimedEpoch = Math.max(state.claimedEpoch, pending.getClaimedEpoch());
         state.irreversible = state.irreversible || pending.isIrreversible();
+        state.hitl = state.hitl || pending.isHitl();
         String settledStatus = TranscriptEntries.settledStatus(pending, null);
         Map<String, Object> canonical = TranscriptEntries.toolCallState(pending, settledStatus);
         mergeCanonical(state, canonical);
@@ -833,7 +842,7 @@ public final class UiRunProjector {
         return new UiRunSnapshot.Pending(state.batchIndex, state.toolCallId, state.name, state.kind, state.args,
                 state.status, state.req, state.decision, state.decidedAt, state.submittedValues, state.outcome,
                 state.code, state.result, state.preflight, state.executed, state.executedBy, state.claimedAtMs,
-                state.claimedEpoch, state.expiresAt, state.irreversible);
+                state.claimedEpoch, state.expiresAt, state.irreversible, state.hitl, state.claimantId);
     }
 
     /**

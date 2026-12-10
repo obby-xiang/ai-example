@@ -4410,6 +4410,8 @@ public class SpToolCallingManager implements ToolCallingManager {
             // 不可撤销 = 确认卡 + 复选框。判据是执行类别
             // （Category.P = 不可逆写/发布），不是风险等级 —— DANGER 的 W/J 类工具照旧只弹确认卡。
             pending.setIrreversible(this.toolRegistry.categoryOf(call.name()) == ToolMeta.Category.P);
+            // HITL（Category.H）= 等人工填写的表单：不参与自动重发，也不受执行令牌约束。
+            pending.setHitl(this.toolRegistry.categoryOf(call.name()) == ToolMeta.Category.H);
             out.add(pending);
         }
         return out;

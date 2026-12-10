@@ -355,6 +355,36 @@ public class PendingToolCall {
     @JsonProperty("hostIssued")
     private boolean hostIssued;
 
+    /**
+     * 人机交互（HITL）前端卡：表单/选择卡等的是<b>人填写的输入</b>，不是可自动重放的浏览器动作。
+     *
+     * <p>由服务端在建立条目时按工具基座类别（{@code ToolMeta.Category.H}）与宿主卡来源位定型，
+     * 模型无法写入。取值决定两件事：不参与 {@code frontend-tool-requests/reissue} 的自动重发；
+     * 结果回灌不受执行令牌约束（没有可认领的自动执行）。
+     */
+    @JsonProperty("hitl")
+    private boolean hitl;
+
+    /**
+     * 自动前端工具<b>当前</b>的执行令牌（服务端在 reissue 时签发；{@code null} = 尚未签发）。
+     *
+     * <p>令牌是"这一次请求帧"的身份：claim 必须持同一令牌，结果回灌也必须重复同一令牌。
+     * 重复 reissue 会换发新令牌 —— 旧帧仍在归档里，但旧令牌已作废，拿旧令牌的页签 claim 只会
+     * 得到 {@code STALE}，不会形成第二次可执行后果。
+     */
+    @JsonProperty("executionToken")
+    private String executionToken;
+
+    /**
+     * 认领者（页签级标识，浏览器 {@code sessionStorage} 持有；claim 时由客户端提供）。
+     *
+     * <p>令牌是<b>请求帧</b>的身份、随帧广播给所有订阅者；{@code claimantId} 是<b>执行者</b>的身份。
+     * 同一令牌可能被两个页签同时持有，只有先认领的 claimant 能 WON，另一个得 {@code LOST}。
+     * 与 {@link #executedBy}（服务实例号）分开存。
+     */
+    @JsonProperty("claimantId")
+    private String claimantId;
+
     public boolean isPreflightPresent() {
         return this.preflightPresent;
     }
@@ -372,6 +402,17 @@ public class PendingToolCall {
 
     public boolean resolved() {
         return !PENDING.equals(this.status);
+    }
+
+    /**
+     * 是否已有认领/执行证据：任一认领字段非空即视为"已经有人拿走过这一次执行权"。
+     *
+     * <p>与认领脚本的判据同一口径（{@code executed / claimedAtMs / claimedEpoch / executedAtMs /
+     * executedBy}），供展示与重发筛选使用；真正的排他判定在 Redis 脚本里。
+     */
+    public boolean isClaimed() {
+        return this.executed || this.executedAtMs > 0L || this.claimedAtMs > 0L || this.claimedEpoch > 0L
+                || StringUtils.isNotBlank(this.executedBy) || StringUtils.isNotBlank(this.claimantId);
     }
 
     /**
@@ -452,6 +493,9 @@ public class PendingToolCall {
         out.put("atMs", this.atMs == null ? null : String.valueOf(this.atMs));
         out.put("req", Boolean.TRUE.equals(this.req));
         out.put("reqAtMs", Long.toString(this.reqAtMs));
+        // 结构化分类与认领者必须随条目走：从 asMap 重建时丢 hitl 会把表单当成自动条目重发。
+        out.put("hitl", this.hitl);
+        out.put("claimantId", this.claimantId);
         if (!getPreflight().isEmpty()) {
             out.put("preflight", getPreflight());
         }

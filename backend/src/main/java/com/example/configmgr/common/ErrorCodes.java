@@ -468,6 +468,11 @@ public final class ErrorCodes {
      */
     public static final String AI_RUN_CANCELLED = "AI_RUN_CANCELLED";
     /**
+     * 前端工具结果携带的执行令牌/认领者与条目当前事实不符（令牌已换发、页签非认领者或认领已失效）：
+     * 409，条目状态不变、不写决策、不执行。与 {@code BAD_REQUEST} 分开，客户端才能区分"内容不合法"。
+     */
+    public static final String EXECUTION_TOKEN_MISMATCH = "EXECUTION_TOKEN_MISMATCH";
+    /**
      * SSE error 帧：上游首包超时。
      */
     public static final String UPSTREAM_FIRST_BYTE_TIMEOUT = "UPSTREAM_FIRST_BYTE_TIMEOUT";

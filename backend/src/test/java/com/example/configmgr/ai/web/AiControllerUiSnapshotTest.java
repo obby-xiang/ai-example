@@ -133,7 +133,7 @@ class AiControllerUiSnapshotTest {
 				true, null, null);
 		UiRunSnapshot.Pending pending = new UiRunSnapshot.Pending(0, "call-api", "create_task",
 				PendingToolCall.KIND_CONFIRM, "{}", PendingToolCall.PENDING, true, null, null, null, null,
-				null, null, null, false, null, 0L, 0L, null, false);
+				null, null, null, false, null, 0L, 0L, null, false, false, null);
 		return new UiRunSnapshot(RUN_ID, "session-api", 1L, 101L, 3L, version, coveredSeq, RunSnapshot.DONE,
 				List.of(part), List.of(pending), null, 9000L);
 	}

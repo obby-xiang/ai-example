@@ -45,11 +45,14 @@ import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
@@ -1813,7 +1816,16 @@ public class ConfirmGate {
          * —— 前端可修正后重试，或改以 {@code cancelled=true} 放弃。裁定理由见
          * {@link Submission#verdict()}。
          */
-        REJECTED
+        REJECTED,
+
+        /**
+         * 结果携带的执行令牌与条目当前令牌不符（含缺失）：状态<b>未变</b>、不写 guard、不执行。
+         *
+         * <p>为什么单独一类：令牌不符通常意味着"这次结果属于已经作废的请求帧"（重复 reissue
+         * 换发过令牌）或"另一个页签抢到了认领"，它不是内容不合法，不能用 {@link #REJECTED}
+         * 的"修正后重试"语义糊过去。
+         */
+        TOKEN_MISMATCH
 
     }
 
@@ -2279,10 +2291,228 @@ public class ConfirmGate {
      */
     public Submission submitFrontendResult(String runId, String toolCallId, String result, String source,
                                            boolean cancelled, String outcome, String code) {
-        Submission submission = doSubmitFrontendResult(runId, toolCallId, result, source, cancelled, outcome, code);
+        return submitFrontendResult(runId, toolCallId, result, source, cancelled, outcome, code, null, null);
+    }
+
+    /**
+     * 带回执行令牌与认领者的回灌入口：自动前端条目的结果必须同时来自该条目<b>当前</b>的
+     * 令牌与认领页签。
+     *
+     * @param executionToken 认领时使用的执行令牌；HITL 表单与未签发令牌的条目可为 {@code null}
+     * @param claimantId     认领时的页签标识；与令牌成对校验
+     */
+    public Submission submitFrontendResult(String runId, String toolCallId, String result, String source,
+                                           boolean cancelled, String outcome, String code, String executionToken,
+                                           String claimantId) {
+        Submission submission = doSubmitFrontendResult(runId, toolCallId, result, source, cancelled, outcome, code,
+                executionToken, claimantId);
         traceDecision(runId, toolCallId, cancelled ? "frontend_cancel" : "frontend_result", submission.pending(),
                 String.valueOf(submission.outcome()), "user");
         return submission;
+    }
+
+    /**
+     * 快照恢复后的自动前端请求重发结果。
+     */
+    public record FrontendReissue(boolean accepted, String outcome, long runEpoch, long snapshotVersion,
+                                  List<Map<String, Object>> reissued, List<Map<String, Object>> skipped) {
+    }
+
+    /**
+     * <b>post-snapshot 自动前端请求重发</b>（单一口径：只有未认领的自动条目会被重发）。
+     *
+     * <p>快照整体替换后，客户端只从快照 {@code coveredSeq} 续传；此前已经发出的
+     * {@code frontend_tool_request} 帧不再重放，因此需要服务端按<b>权威 pending</b>重新发一张
+     * 带新序号的请求帧。重发不是重放：它只针对"仍在等、还没人认领、还没有终态结果"的自动条目，
+     * 并换发新的执行令牌 —— 同一快照版本只允许一个重发赢家（令牌换发与快照版本同槽 CAS），
+     * 于是重复调用不会产生可重复执行的后果。
+     *
+     * <p>HITL 表单不在此列：等的是人输入，不是可以自动重放的浏览器动作。
+     *
+     * @param snapshotVersion 调用方快照的版本；与当前版本不符 ⇒ {@code STALE}（客户端应重取快照）
+     */
+    public FrontendReissue reissueFrontendRequests(String runId, long runEpoch, long snapshotVersion) {
+        FrontendReissue rejection = reissueRejection(runId, runEpoch, snapshotVersion);
+        if (rejection != null) {
+            return rejection;
+        }
+        List<Map<String, Object>> reissued = new ArrayList<>();
+        List<Map<String, Object>> skipped = new ArrayList<>();
+        List<ReissueCandidate> minted = new ArrayList<>();
+        MintPhase mintPhase = mintReissueTokens(runId, runEpoch, snapshotVersion, reissueCandidates(runId), minted,
+                skipped);
+        if (mintPhase.lockedOut()) {
+            // 一条都没签发成功：没有副作用，可以整体判 STALE。
+            return new FrontendReissue(false, "STALE", runEpoch, mintPhase.version(), reissued, skipped);
+        }
+        SseChatEmitter out = this.registry.of(runId);
+        if (!minted.isEmpty()) {
+            // 脚本已直接推进权威快照版本：本实例旧投影必须先作废，否则下一帧会以旧版本物化。
+            out.invalidateProjectionForClaim();
+        }
+        for (ReissueCandidate candidate : minted) {
+            emitReissueFrame(out, candidate, reissued, skipped);
+        }
+        long finalVersion = authoritativeSnapshotVersion(runId, mintPhase.version());
+        String outcome = reissueOutcome(reissued.isEmpty(), skipped.isEmpty());
+        return new FrontendReissue(true, outcome, runEpoch, finalVersion, reissued, skipped);
+    }
+
+    /**
+     * 前置校验：轮次存在、未取消、仍在挂起、epoch 一致。任一不满足都返回不可重发的结论。
+     */
+    private FrontendReissue reissueRejection(String runId, long runEpoch, long snapshotVersion) {
+        RunSnapshot snapshot = this.store.get(runId);
+        if (snapshot == null) {
+            return new FrontendReissue(false, "NOT_FOUND", runEpoch, snapshotVersion, List.of(), List.of());
+        }
+        if (RunSnapshot.CANCELLED.equals(snapshot.getStatus())) {
+            return new FrontendReissue(false, "CANCELLED", runEpoch, snapshotVersion, List.of(), List.of());
+        }
+        if (!RunSnapshot.SUSPENDED.equals(snapshot.getStatus())) {
+            String outcome = isTerminalStatus(snapshot.getStatus()) ? "TERMINAL" : "NOT_SUSPENDED";
+            return new FrontendReissue(false, outcome, runEpoch, snapshotVersion, List.of(), List.of());
+        }
+        if (snapshot.getRunEpoch() != runEpoch) {
+            return new FrontendReissue(false, "STALE", runEpoch, snapshotVersion, List.of(), List.of());
+        }
+        return null;
+    }
+
+    /**
+     * 严格筛选候选：读不出 pending 直接抛（调用方 503），读出的按请求时刻稳定排序。
+     */
+    private List<PendingToolCall> reissueCandidates(String runId) {
+        List<PendingToolCall> candidates = new ArrayList<>();
+        for (PendingToolCall pending : this.store.pendings(runId)) {
+            if (isReissuableFrontend(pending)) {
+                candidates.add(pending);
+            }
+        }
+        candidates.sort(Comparator.comparingLong(PendingToolCall::getRequestedAtMs)
+                .thenComparing(PendingToolCall::getToolCallId));
+        return candidates;
+    }
+
+    /**
+     * 第一阶段：只换发令牌、不发帧。版本链 N→N+1→… 在本阶段单调推进，不会被发帧物化的 +2 打断。
+     */
+    private MintPhase mintReissueTokens(String runId, long runEpoch, long version, List<PendingToolCall> candidates,
+                                        List<ReissueCandidate> minted, List<Map<String, Object>> skipped) {
+        for (PendingToolCall pending : candidates) {
+            String token = UUID.randomUUID().toString();
+            RunStore.FrontendTokenMint mint = this.store.mintFrontendExecutionToken(runId, runEpoch,
+                    pending.getToolCallId(), token, version);
+            if (mint.snapshotVersion() > 0L) {
+                // 失败结果的版本可能是 0：绝不能把它当成新的期望版本。
+                version = mint.snapshotVersion();
+            }
+            if (mint.minted()) {
+                minted.add(new ReissueCandidate(pending, token));
+                continue;
+            }
+            skipped.add(skippedEntry(pending.getToolCallId(), mint.outcome()));
+            if ("STALE".equals(mint.outcome())) {
+                return new MintPhase(version, minted.isEmpty());
+            }
+        }
+        return new MintPhase(version, false);
+    }
+
+    /**
+     * 第二阶段：逐条发帧。归档失败的条目只进 {@code skipped}，不得带着令牌冒充"已重发"。
+     */
+    private void emitReissueFrame(SseChatEmitter out, ReissueCandidate candidate, List<Map<String, Object>> reissued,
+                                  List<Map<String, Object>> skipped) {
+        PendingToolCall pending = candidate.pending();
+        pending.setExecutionToken(candidate.token());
+        if (!out.frontendToolRequest(pending, suspendWaitSeconds(pending))) {
+            skipped.add(skippedEntry(pending.getToolCallId(), "FRAME_NOT_ARCHIVED"));
+            return;
+        }
+        Map<String, Object> entry = new LinkedHashMap<>();
+        entry.put("toolCallId", pending.getToolCallId());
+        entry.put("name", pending.getName());
+        entry.put("executionToken", candidate.token());
+        reissued.add(entry);
+    }
+
+    private static Map<String, Object> skippedEntry(String toolCallId, String outcome) {
+        Map<String, Object> entry = new LinkedHashMap<>();
+        entry.put("toolCallId", toolCallId);
+        entry.put("outcome", outcome);
+        return entry;
+    }
+
+    /**
+     * 发帧后以权威 {@code ai:uiver} 为准：mint 阶段的末版本会被帧物化继续推进，不能返回中间旧值。
+     */
+    private long authoritativeSnapshotVersion(String runId, long fallback) {
+        Long current = this.store.readUiSnapshotVersion(runId);
+        return current == null ? fallback : current;
+    }
+
+    private static String reissueOutcome(boolean nothingReissued, boolean nothingSkipped) {
+        if (nothingReissued) {
+            return "NOTHING_TO_REISSUE";
+        }
+        return nothingSkipped ? "REISSUED" : "PARTIAL";
+    }
+
+    private record ReissueCandidate(PendingToolCall pending, String token) {
+    }
+
+    private record MintPhase(long version, boolean lockedOut) {
+    }
+
+    /**
+     * 自动前端条目：仍 PENDING、请求帧已发、未认领未执行、没有终态结果、非 HITL。
+     */
+    private static boolean isReissuableFrontend(PendingToolCall pending) {
+        return pending.isKind(PendingToolCall.KIND_FRONTEND)
+                && !pending.isHitl()
+                && PendingToolCall.PENDING.equals(pending.getStatus())
+                && Boolean.TRUE.equals(pending.getReq())
+                && !pending.isExecuted()
+                && !pending.isClaimed()
+                && StringUtils.isBlank(pending.getResultText());
+    }
+
+    private static boolean isTerminalStatus(String status) {
+        return RunSnapshot.DONE.equals(status) || RunSnapshot.FAILED.equals(status)
+                || RunSnapshot.CANCELLED.equals(status);
+    }
+
+    /**
+     * 自动前端工具的执行认领（唯一胜者）：身份、epoch、fence、令牌与快照版本同槽原子推进。
+     *
+     * <p>认领后进程崩溃<b>不会</b>自动解认领：同一 claimant 用同一令牌重试仍是 {@code WON}（且仍要求
+     * 条目未结算），其它 claimant 一律 {@code LOST}；本轮要么由原页签交回结果，要么按取消/到期收敛。
+     */
+    public RunStore.FrontendClaim claimFrontendTool(String runId, long runEpoch, String toolCallId,
+                                                    String claimantId, String executionToken) {
+        RunStore.FrontendClaim claim = this.store.claimFrontendExecution(runId, runEpoch, toolCallId, claimantId,
+                executionToken);
+        if (claim.isWon()) {
+            this.registry.of(runId).invalidateProjectionForClaim();
+        }
+        return claim;
+    }
+
+    /**
+     * 结果携带的令牌/认领者是否与条目当前事实不符。
+     *
+     * <p>只有<b>已签发令牌</b>的条目（自动前端工具经历 reissue 后）要求两者一致：令牌证明"哪一版请求帧"，
+     * 认领者证明"哪个页签"——拿同一令牌的另一个页签也不能替认领者交结果。未签发令牌的条目
+     * （首次请求的自动工具、HITL 表单）不受约束 —— HITL 结果没有可认领的自动执行。
+     */
+    public static boolean isExecutionTokenMismatch(PendingToolCall pending, String executionToken,
+                                                   String claimantId) {
+        if (StringUtils.isBlank(pending.getExecutionToken())) {
+            return false;
+        }
+        return !StringUtils.equals(pending.getExecutionToken(), executionToken)
+                || !StringUtils.equals(pending.getClaimantId(), claimantId);
     }
 
     private boolean emitFrontendDecision(String runId, String toolCallId, PendingToolCall pending,
@@ -2316,7 +2546,8 @@ public class ConfirmGate {
      * 回灌的写入本体（{@link #submitFrontendResult} 去掉结构化留痕的那一层）。
      */
     private Submission doSubmitFrontendResult(String runId, String toolCallId, String result, String source,
-                                              boolean cancelled, String outcome, String code) {
+                                              boolean cancelled, String outcome, String code, String executionToken,
+                                              String claimantId) {
         PendingToolCall pending = pendingForWrite(runId, toolCallId);
         if (pending == null) {
             return new Submission(Outcome.NOT_FOUND, null, false, null);
@@ -2328,6 +2559,11 @@ public class ConfirmGate {
         }
         if (!PendingToolCall.PENDING.equals(pending.getStatus())) {
             return new Submission(Outcome.DUPLICATE, pending, false, null);
+        }
+        if (isExecutionTokenMismatch(pending, executionToken, claimantId)) {
+            log.warn("frontend tool result rejected by claim token runId={} toolCallId={} name={}",
+                    runId, toolCallId, pending.getName());
+            return new Submission(Outcome.TOKEN_MISMATCH, pending, false, null);
         }
         FrontendToolGuard.Verdict verdict = inspectResult(runId, pending, result, outcome, cancelled);
         if (verdict != null && !verdict.accepted()) {
