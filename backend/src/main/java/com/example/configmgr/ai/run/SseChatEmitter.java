@@ -9,6 +9,7 @@ import com.example.configmgr.ai.history.TranscriptEntries;
 import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.ai.observe.RedisDegradation;
 import com.example.configmgr.ai.resultview.ResultView;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
@@ -695,6 +696,21 @@ public class SseChatEmitter {
      * 投影是否已完成"权威快照 + Stream 尾部"重建（新写出器首次出帧前必须完成）。
      */
     private volatile boolean hydrated;
+
+    /**
+     * 自上次<b>成功检查点</b>以来已归档的 delta 条目数（持 {@code emitLock} 读写）。
+     *
+     * <p>阈值 = {@link FrameStore#effectiveReplayWindow}（与落档同一个窗口值）；达到即给下一帧 delta
+     * 附加普通快照候选，由同一条 APPEND 脚本完成 XTRIM，把"边界之间的 delta 尾部"限制在
+     * 窗口 + 阈值量级。hydrate 后按 {@code max(0,lastSeq−coveredSeq)} 初始化，不从 0 重来。
+     */
+    private int pendingDeltaEntries;
+
+    /**
+     * 可选检查点被拒的 WARN 已发过（每轮一次；后续拒绝只计 DEBUG，避免持续 stale 每 delta 刷屏）。
+     */
+    private final java.util.concurrent.atomic.AtomicBoolean checkpointRejectedWarned =
+            new java.util.concurrent.atomic.AtomicBoolean();
 
     /**
      * hydrate 代次：每次完成重建或重置 {@link #hydrated} 都递增。出帧线程在等
@@ -3547,8 +3563,10 @@ public class SseChatEmitter {
      * 在投影副本上应用当前帧与 pending 更新，产出<b>候选快照</b>；归档失败时副本丢弃，实际投影不受污染。
      */
     private UiRunProjector prepareMaterializedCandidate(Map<String, Object> frame, String frameType,
-                                                        java.util.function.Consumer<UiRunProjector> onArchived) {
-        if (!MATERIALIZED_FRAME_TYPES.contains(frameType)) {
+                                                        java.util.function.Consumer<UiRunProjector> onArchived,
+                                                        boolean allowDeltaCheckpoint) {
+        boolean materializedType = MATERIALIZED_FRAME_TYPES.contains(frameType);
+        if (!materializedType && !(allowDeltaCheckpoint && "delta".equals(frameType))) {
             return null;
         }
         long placeholder = newSnapshotPlaceholder();
@@ -3559,6 +3577,33 @@ public class SseChatEmitter {
             onArchived.accept(candidate);
         }
         return candidate;
+    }
+
+    /**
+     * 本轮 delta 尾部是否到了检查点阈值：阈值 = {@link FrameStore#effectiveReplayWindow}（条数窗口
+     * 经字节预算收窄后的<b>同一个值</b>，不新增配置键）。返回 {@code <= 0} 的实现（替身/只归档帧）
+     * 不启用该检查点。
+     */
+    private boolean deltaCheckpointDue(String frameType) {
+        if (!"delta".equals(frameType)) {
+            return false;
+        }
+        int threshold = this.frames.effectiveReplayWindow(this.runId);
+        return threshold > 0 && this.pendingDeltaEntries >= threshold;
+    }
+
+    /**
+     * 检查点之后的 delta 计数：只有快照候选<b>被接受</b>才归零（失败不重置，避免"永远不检查点"）。
+     * 非 delta 帧只在候选被接受时归零。
+     */
+    private void noteDeltaCheckpointState(String frameType, boolean hadCandidate, EmissionOutcome outcome) {
+        if (hadCandidate && outcome.snapshotAccepted()) {
+            this.pendingDeltaEntries = 0;
+            return;
+        }
+        if ("delta".equals(frameType) && outcome.archivedOk()) {
+            this.pendingDeltaEntries++;
+        }
     }
 
     /**
@@ -3610,7 +3655,7 @@ public class SseChatEmitter {
                 return HydrationState.READY;
             }
             long expectedGeneration = this.hydrationGeneration;
-            UiRunProjector rebuilt;
+            HydratedProjection rebuilt;
             try {
                 rebuilt = buildHydratedProjector(identity);
             } catch (Exception ex) {
@@ -3630,16 +3675,23 @@ public class SseChatEmitter {
      * <p>采纳前必须比较代次：构建期间若发生 reset（另一帧归档失败/重置投影），临时投影已过期，
      * 直接丢弃并返回 {@link HydrationState#RETRY}，绝不能用旧结果覆盖 reset。
      */
-    private HydrationState adoptHydratedProjector(UiRunProjector rebuilt, long expectedGeneration) {
+    private HydrationState adoptHydratedProjector(HydratedProjection rebuilt, long expectedGeneration) {
         synchronized (this.emitLock) {
             if (this.hydrationGeneration != expectedGeneration) {
                 return HydrationState.RETRY;
             }
-            this.projector.adopt(rebuilt);
+            this.projector.adopt(rebuilt.projector());
+            this.pendingDeltaEntries = (int) Math.min(Integer.MAX_VALUE, rebuilt.uncoveredEntries());
             this.hydrationGeneration++;
             this.hydrated = true;
         }
         return HydrationState.READY;
+    }
+
+    /**
+     * hydrate 结果：重建后的投影 + 尚未被检查点覆盖的尾部条目（{@code max(0,lastSeq−coveredSeq)}）。
+     */
+    private record HydratedProjection(UiRunProjector projector, long uncoveredEntries) {
     }
 
     /**
@@ -3649,14 +3701,14 @@ public class SseChatEmitter {
      * 已有 Stream 或版本而快照缺失、快照损坏/版本不一致、尾部被裁剪或被降级读，一律失败关闭；
      * 禁止把已有轮次当新轮、用空投影重放冒充 hydrate。
      */
-    private UiRunProjector buildHydratedProjector(TenantUser identity) throws Exception {
+    private HydratedProjection buildHydratedProjector(TenantUser identity) throws Exception {
         String json = this.store.readUiSnapshot(this.runId);
         Long version = this.store.readUiSnapshotVersion(this.runId);
         UiRunProjector rebuilt = new UiRunProjector(this.runId);
         if (StringUtils.isBlank(json)) {
             java.util.OptionalLong last = this.frames.lastSeqIfKnown(this.runId);
             if (last.isPresent() && last.getAsLong() == 0L && version == null) {
-                return rebuilt;
+                return new HydratedProjection(rebuilt, 0L);
             }
             throw new IllegalStateException("ui snapshot missing for existing run (stream/version present)");
         }
@@ -3682,7 +3734,10 @@ public class SseChatEmitter {
                 rebuilt.recordFrame(frame, seq);
             }
         }
-        return rebuilt;
+        // 未检查点尾部：按已归档末号与快照覆盖号之差估算（覆盖号之后到末号的条目上界），
+        // 不从 0 重来，否则新实例会把已有 backlog 当成"还没到阈值"。
+        long lastSeq = this.frames.lastSeqIfKnown(this.runId).orElse(snapshot.coveredSeq());
+        return new HydratedProjection(rebuilt, Math.max(0L, lastSeq - snapshot.coveredSeq()));
     }
 
     /**
@@ -3950,22 +4005,24 @@ public class SseChatEmitter {
                                   boolean terminalUnarchived, boolean touchHeartbeatActivity,
                                   boolean touchBusinessActivity,
                                   long businessActivityStamp, boolean terminalSettled,
-                                  boolean snapshotAccepted, long snapshotVersion, boolean snapshotFailed) {
+                                  boolean snapshotAccepted, long snapshotVersion, boolean snapshotFailed,
+                                  boolean snapshotRejected) {
     }
 
     private ArchiveOutcome archiveHeartbeat(Map<String, Object> frame) {
         frame.put("heartbeatSeq", this.heartbeatSeq.incrementAndGet());
         boolean touch = isHeartbeatActivityDue();
         try {
-            return new ArchiveOutcome(AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(frame), 0L, true, false, touch, false, 0L, false, false, 0L, false);
+            return new ArchiveOutcome(AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(frame), 0L, true, false, touch, false, 0L, false, false, 0L, false, false);
         } catch (Exception ex) {
             log.error("SSE frame serialization failed runId={} type={}", this.runId, frame.get("type"), ex);
-            return new ArchiveOutcome(null, 0L, false, false, false, false, 0L, false, false, 0L, false);
+            return new ArchiveOutcome(null, 0L, false, false, false, false, 0L, false, false, 0L, false, false);
         }
     }
 
     private ArchiveOutcome archiveBusinessFrame(Map<String, Object> frame, String frameType,
-                                                FrameStore.SnapshotCandidate snapshot) {
+                                                FrameStore.SnapshotCandidate snapshot,
+                                                boolean optionalCheckpoint) {
         FrameStore.PayloadFactory payloadFactory = f ->
                 FrameSizeLimiter.apply(f, this.maxFrameBytes);
         long heldEpoch = this.store.heldRunEpoch(this.runId);
@@ -3991,19 +4048,33 @@ public class SseChatEmitter {
                         this.runId, frameType);
             }
             this.lastFanoutSeq.accumulateAndGet(archived.seq(), Math::max);
-            return new ArchiveOutcome(archived.payload(), archived.seq(), false, false, false, false, 0L, true, false, 0L, false);
+            return new ArchiveOutcome(archived.payload(), archived.seq(), false, false, false, false, 0L, true, false, 0L, false, false);
         }
         if (archived.seq() <= 0L || archived.payload() == null) {
-            if (this.archiveFailureWarned.compareAndSet(false, true)) {
-                log.warn("event frame not archived, not delivered runId={} type={} "
-                        + "(multi-instance ordering requires archive; further drops not re-warned)", this.runId, frame.get("type"));
+            boolean rejectedOptional = optionalCheckpoint
+                    && archived.outcome() == FrameStore.AppendOutcome.SNAPSHOT_REJECTED;
+            if (rejectedOptional) {
+                // 可选检查点被拒且帧确定未归档：调用方会立刻用普通落档重试 ⇒ 不得记"未归档/未交付"。
+                if (log.isDebugEnabled()) {
+                    log.debug("optional delta checkpoint rejected runId={} type={} (retrying plain append; frame not lost)",
+                            this.runId, frameType);
+                }
             } else {
-                if (log.isDebugEnabled())
-                    log.debug("event frame not archived, not delivered runId={} type={}", this.runId, frame.get("type"));
+                if (archived.outcome() == FrameStore.AppendOutcome.SNAPSHOT_REJECTED) {
+                    // 边界帧的快照是必需事实：确定未归档就是真的丢帧（store 侧对可选分支不再记 A7）。
+                    RedisDegradation.record(RedisDegradation.A7_FRAME_APPEND);
+                }
+                if (this.archiveFailureWarned.compareAndSet(false, true)) {
+                    log.warn("event frame not archived, not delivered runId={} type={} "
+                            + "(multi-instance ordering requires archive; further drops not re-warned)", this.runId, frame.get("type"));
+                } else {
+                    if (log.isDebugEnabled())
+                        log.debug("event frame not archived, not delivered runId={} type={}", this.runId, frame.get("type"));
+                }
             }
             boolean terminal = "done".equals(frameType) || "error".equals(frameType);
             return new ArchiveOutcome(null, 0L, false, terminal, false, false, 0L, false, false, 0L,
-                    archived.snapshotFailed());
+                    archived.snapshotFailed(), archived.outcome() == FrameStore.AppendOutcome.SNAPSHOT_REJECTED);
         }
         long frameSeq = archived.seq();
         frame.put("seq", frameSeq);
@@ -4014,26 +4085,27 @@ public class SseChatEmitter {
             this.terminalFrameSeen.set(true);
         }
         return new ArchiveOutcome(archived.payload(), frameSeq, true, false, false, touch, stamp, false,
-                archived.snapshotAccepted(), archived.snapshotVersion(), archived.snapshotFailed());
+                archived.snapshotAccepted(), archived.snapshotVersion(), archived.snapshotFailed(), false);
     }
 
     private ArchiveOutcome archiveFrame(Map<String, Object> frame, String frameType,
-                                        FrameStore.SnapshotCandidate snapshot) {
+                                        FrameStore.SnapshotCandidate snapshot, boolean optionalCheckpoint) {
         if (RunStore.HEARTBEAT_TYPE.equals(frameType)) {
             return archiveHeartbeat(frame);
         }
-        return archiveBusinessFrame(frame, frameType, snapshot);
+        return archiveBusinessFrame(frame, frameType, snapshot, optionalCheckpoint);
     }
 
     private record EmissionOutcome(long wakeSeq, boolean archivedOk, boolean terminalUnarchived,
                                    boolean touchHeartbeatActivity, boolean touchBusinessActivity,
                                    long businessActivityStamp, boolean terminalSettled,
-                                   boolean snapshotAccepted, long snapshotVersion, boolean snapshotFailed) {
+                                   boolean snapshotAccepted, long snapshotVersion, boolean snapshotFailed,
+                                   boolean snapshotRejected) {
     }
 
     private EmissionOutcome archiveAndFanOut(Map<String, Object> frame, String frameType,
-                                             FrameStore.SnapshotCandidate snapshot) {
-        ArchiveOutcome archived = archiveFrame(frame, frameType, snapshot);
+                                             FrameStore.SnapshotCandidate snapshot, boolean optionalCheckpoint) {
+        ArchiveOutcome archived = archiveFrame(frame, frameType, snapshot, optionalCheckpoint);
         long wakeSeq;
         if (!archived.archivedOk() && !archived.terminalSettled()) {
             wakeSeq = 0L;
@@ -4048,7 +4120,7 @@ public class SseChatEmitter {
         return new EmissionOutcome(wakeSeq, archived.archivedOk(), archived.terminalUnarchived(),
                 archived.touchHeartbeatActivity(), archived.touchBusinessActivity(), archived.businessActivityStamp(),
                 archived.terminalSettled(), archived.snapshotAccepted(), archived.snapshotVersion(),
-                archived.snapshotFailed());
+                archived.snapshotFailed(), archived.snapshotRejected());
     }
 
     private void completeSubscribersDeliveredThrough(long terminalSeq) {
@@ -4151,24 +4223,50 @@ public class SseChatEmitter {
         RuntimeException projectionFailure = null;
         UiRunProjector candidate = null;
         FrameStore.SnapshotCandidate snapshot = null;
+        boolean deltaCheckpoint = false;
         try {
-            candidate = prepareMaterializedCandidate(frame, frameType, onArchived);
+            candidate = prepareMaterializedCandidate(frame, frameType, onArchived, false);
             if (candidate != null) {
                 snapshot = snapshotCandidate(candidate, identity, frame);
+            } else if (deltaCheckpointDue(frameType)) {
+                candidate = prepareMaterializedCandidate(frame, frameType, onArchived, true);
+                if (candidate != null) {
+                    snapshot = snapshotCandidate(candidate, identity, frame);
+                    deltaCheckpoint = true;
+                }
             }
         } catch (RuntimeException ex) {
             projectionFailure = ex;
         }
         EmissionOutcome outcome;
         if (projectionFailure != null) {
-            outcome = new EmissionOutcome(0L, false, false, false, false, 0L, false, false, 0L, false);
+            outcome = new EmissionOutcome(0L, false, false, false, false, 0L, false, false, 0L, false, false);
         } else {
-            outcome = archiveAndFanOut(frame, frameType, snapshot);
+            outcome = archiveAndFanOut(frame, frameType, snapshot, deltaCheckpoint);
+            if (deltaCheckpoint && outcome.snapshotRejected()) {
+                if (this.checkpointRejectedWarned.compareAndSet(false, true)) {
+                    log.warn("optional delta checkpoint rejected runId={} "
+                            + "(falling back to plain append; frame not lost; later rejections only at debug)", this.runId);
+                } else if (log.isDebugEnabled()) {
+                    log.debug("optional delta checkpoint rejected again runId={} (falling back to plain append)", this.runId);
+                }
+                // 可选检查点被明确拒绝且该帧确定未归档：复用同一条出帧链普通落档，绝不丢 delta。
+                // 未知回包/回滚失败不走这里（snapshotRejected=false），仍按既有失败链处理。
+                candidate = null;
+                deltaCheckpoint = false;
+                snapshot = null;
+                outcome = archiveAndFanOut(frame, frameType, null, false);
+                if (outcome.archivedOk() && log.isDebugEnabled()) {
+                    log.debug("optional delta checkpoint fell back to plain append runId={} seq={}",
+                            this.runId, frame.get("seq"));
+                }
+            }
             if (outcome.snapshotFailed()) {
                 markHydrationReset();
             }
             if (outcome.archivedOk()) {
                 projectionFailure = applyArchivedProjection(candidate, outcome, frame, onArchived);
+                noteDeltaCheckpointState(frameType, snapshot != null, outcome);
             }
         }
         return new LockedArchive(outcome, false, projectionFailure);

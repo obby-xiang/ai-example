@@ -357,10 +357,15 @@ app:
     # ── Redis 容量治理：事件日志字节预算 + ai:runs 惰性清理 ──────────
     # 为什么需要：ai:xevents 原只有条数窗口（6000 条），单帧上限 64KB ⇒ 单轮最坏 ~384MB；
     #   maxmemory-policy = noeviction（T3-9：AI 键宁报错不丢帧）⇒ 触顶时所有 AI 写入一起失败。
-    #   本段把"每轮字节占用"收敛为可证的等效上界（窗口 × (本轮最大帧 + 每条约 256B 开销) ≤ 预算）。
+    #   本段决定"边界快照接受后保留多少条"（窗口 × (本轮最大帧 + 每条约 256B 开销) ≤ 预算）。
+    # 边界之间怎么办：delta 尾部不直接裁剪（它是唯一可恢复的尾部），由 emitter 在
+    #   "自上次检查点以来的 delta 条目 ≥ 有效窗口"时补一次普通快照检查点，接受后走同一脚本
+    #   的 XTRIM；因此健康峰值为"窗口 + 一个检查点阈值"，而不是 300s×任意分片速率。
+    #   26h 内容 TTL 只是**空闲回收界**（append 滑动续期），不是活跃轮容量上界。
     # 为什么不是真正的按字节：Redis 5.0 / Cluster 没有按字节裁剪 Stream（MEMORY USAGE 需要额外协议），
     #   改用"预算 ÷ 每条上界"的条数等效窗口（MAXLEN ~ n 不变），并配降级计数
-    #   c1.streamByteCap / c1.streamByteFloor / c1.streamReplayGap（/api/ai/health 的 redis.degradations）。
+    #   c1.streamByteCap（窗口被收窄，每轮一次）/ c1.streamTrimmed（真实 XTRIM，按次）/
+    #   c1.streamByteFloor / c1.streamReplayGap（/api/ai/health 的 redis.degradations）。
     stream:
       # 单轮事件日志的字节软上限（默认 64MiB = 67108864 字节；0 = 关闭字节治理，只按条数窗口）。
       # 取值：部署 maxmemory ≈ 16GiB；最坏态 ≈ 挂起池 20 轮同时写满 ⇒ 20 × 64MiB ≈ 1.25GiB（~8%）。

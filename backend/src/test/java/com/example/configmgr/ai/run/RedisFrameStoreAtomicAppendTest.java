@@ -339,7 +339,7 @@ class RedisFrameStoreAtomicAppendTest {
 		for (long seq : seqs) {
 			appendAt(store, seq, "帧" + seq);
 		}
-		// delta 不裁剪（唯一可恢复尾部），流里 6 条都在；窗口 2 只决定"一次读回多少"。
+		// 无检查点请求时 store 不裁剪 delta 尾部（阈值检查点由 emitter 触发），流里 6 条都在；窗口 2 只决定"一次读回多少"。
 		assertThat(redis.stream(store.streamKey(RUN_ID))).hasSize(6);
 		assertThat(redis.counters).as("没有发生物理裁剪 ⇒ 没有低水位").doesNotContainKey(store.trimKey(RUN_ID));
 

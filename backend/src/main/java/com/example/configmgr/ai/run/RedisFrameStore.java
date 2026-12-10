@@ -97,10 +97,12 @@ import java.util.function.LongSupplier;
  *
  * <p><b>容量治理（Redis 容量专项 A）</b>：条数窗口（6000）在单帧 64KB 上界下并不封顶字节，
  * {@code noeviction} 触顶会让所有 AI 写入一起失败。本类按"字节预算 ÷ 本轮观察到的最大帧载荷"
- * 收窄窗口（{@link #windowForPayload(long)}），并把三种情形落到
- * {@link RedisDegradation}：{@code c1.streamByteCap}（预算成为约束）、
+ * 收窄窗口（{@link #windowForPayload(long)}），并把四种情形落到
+ * {@link RedisDegradation}：{@code c1.streamByteCap}（窗口被预算收窄，每轮一次）、
+ * {@code c1.streamTrimmed}（真实发生 XTRIM，按次）、
  * {@code c1.streamByteFloor}（预算连下限窗口都撑不住）、{@code c1.streamReplayGap}
- * （回放游标早于幸存窗口）。裁剪仍是 {@code MAXLEN ~}（近似），<b>没有</b>引入新命令或按字节裁剪协议。
+ * （回放游标早于幸存窗口）。裁剪仍是 {@code MAXLEN ~}/{@code XTRIM '='}，<b>没有</b>引入新命令或按字节裁剪协议；
+ * 边界之间的 delta 尾部由 emitter 的阈值检查点驱动同一条 XTRIM（见 {@link #effectiveReplayWindow(String)}）。
  */
 @Slf4j
 @Component
@@ -592,6 +594,7 @@ public class RedisFrameStore implements FrameStore {
               redis.call('EXPIRE', KEYS[9], ttl)
             end
             local acceptedVer = 0
+            local lenBeforeTrim = 0
             if snapJson ~= '' then
               local knownVer = tonumber(redis.call('GET', KEYS[9]) or '0') or 0
               if candVer > knownVer then
@@ -606,6 +609,7 @@ public class RedisFrameStore implements FrameStore {
                 end
                 acceptedVer = candVer
                 local len = redis.call('XLEN', KEYS[2])
+                lenBeforeTrim = len
                 if window > 0 and len > window then
                   redis.call('XTRIM', KEYS[2], 'MAXLEN', '=', window)
                 end
@@ -615,7 +619,10 @@ public class RedisFrameStore implements FrameStore {
               end
             end
             local headAfter = headSeq()
-            if headBefore and headAfter and headAfter > headBefore then
+            -- 真实裁剪的唯一判据：本次落档让幸存首条前移（XTRIM 真的丢了条目）。
+            -- 低水位与 c1.streamTrimmed 都只认它；未裁剪的落档一律 trimmed=0。
+            local trimmed = (headBefore and headAfter and headAfter > headBefore) and 1 or 0
+            if trimmed == 1 then
               local known = tonumber(redis.call('GET', KEYS[4]) or '0') or 0
               if headAfter > known then
                 redis.call('SET', KEYS[4], string.format('%.0f', headAfter), 'EX', ttl)
@@ -623,7 +630,8 @@ public class RedisFrameStore implements FrameStore {
                 redis.call('EXPIRE', KEYS[4], ttl)
               end
             end
-            return {cur, degraded, 0, 'APPENDED', body, acceptedVer > 0 and 1 or 0, acceptedVer}
+            return {cur, degraded, 0, 'APPENDED', body, acceptedVer > 0 and 1 or 0, acceptedVer,
+              trimmed, lenBeforeTrim, headAfter or 0}
             """;
 
     /**
@@ -798,6 +806,11 @@ public class RedisFrameStore implements FrameStore {
          * 已就"字节预算成为约束"告警过。
          */
         final AtomicBoolean byteCapWarned = new AtomicBoolean();
+
+        /**
+         * 已就"真实裁剪"告警过（每轮一次；后续裁剪只计 DEBUG）。
+         */
+        final AtomicBoolean realTrimWarned = new AtomicBoolean();
 
         /**
          * 已就"预算不足以下限窗口"告警过。
@@ -1081,6 +1094,15 @@ public class RedisFrameStore implements FrameStore {
         return true;
     }
 
+    /**
+     * 本轮的有效回放窗口（条）：与本轮落档用的 {@code window} 同一个值（字节预算收窄后）。
+     * 调用方（emitter）用它约束"边界之间累积的 delta 条目"，不另造阈值配置。
+     */
+    @Override
+    public int effectiveReplayWindow(String runId) {
+        return effectiveWindow(runId);
+    }
+
     @Override
     public AppendResult appendAndAllocateSeq(String runId, Map<String, Object> frame, PayloadFactory payloadFactory,
                                              long expectedEpoch) {
@@ -1256,6 +1278,10 @@ public class RedisFrameStore implements FrameStore {
         byte[] archivedPayload = result.size() > 4 ? scriptPayload(result.get(4)) : null;
         boolean snapshotAccepted = result.size() > 5 && scriptSeq(result.get(5)) != 0L;
         long acceptedSnapshotVersion = result.size() > 6 ? scriptSeq(result.get(6)) : 0L;
+        // 真实裁剪 = 脚本确认"本次落档让幸存首条前移"（XTRIM 真的丢了条目）；未裁剪一律 false。
+        boolean trimmed = result.size() > 7 && scriptSeq(result.get(7)) != 0L;
+        long lenBeforeTrim = result.size() > 8 ? scriptSeq(result.get(8)) : 0L;
+        long lowWater = result.size() > 9 ? scriptSeq(result.get(9)) : 0L;
         if (degraded) {
             state.repairDegraded.set(true);
             RedisDegradation.record(RedisDegradation.A4_FRAME_TAIL_READ);
@@ -1266,7 +1292,7 @@ public class RedisFrameStore implements FrameStore {
             state.repairDegraded.set(false);
         }
         return new AppendAllocation(seq, degraded, outcome, archivedPayload, snapshotError, snapshotAccepted,
-                acceptedSnapshotVersion);
+                acceptedSnapshotVersion, trimmed, lenBeforeTrim, lowWater);
     }
 
     private static String scriptText(Object value) {
@@ -1310,6 +1336,18 @@ public class RedisFrameStore implements FrameStore {
             if (allocation.snapshotError() != null) {
                 // 快照失败不是可重试的网络故障：重试只会重复分配号并再次失败；明确失败、不交付。
                 restoreRejectedSeq(frame, exactSeq);
+                if (isProvablyUnarchivedSnapshotFailure(allocation.snapshotError())) {
+                    // 候选被脚本在 XADD 前拒绝，或写入失败后补偿已删除刚追加的记录 ⇒ 本帧确定未归档。
+                    // 调用方（emitter 的可选 delta 检查点）可能立刻用普通落档重试并交付，
+                    // 因此这里<b>不</b>记 A7、也<b>不</b>声称"未交付"；只有真正不回退的调用方才算丢帧。
+                    if (log.isDebugEnabled()) {
+                        log.debug("ui snapshot candidate rejected before archive runId={} type={} outcome={} "
+                                + "(frame not archived; caller may retry without candidate)",
+                                runId, type, allocation.snapshotError());
+                    }
+                    return new FrameStore.AppendResult(0L, null, FrameStore.AppendOutcome.SNAPSHOT_REJECTED,
+                            false, 0L, true);
+                }
                 RedisDegradation.record(RedisDegradation.A7_FRAME_APPEND);
                 log.warn("ui snapshot materialization failed runId={} type={} outcome={} "
                                 + "(frame not delivered; Redis scripts do not roll back, no success claimed)",
@@ -1322,6 +1360,9 @@ public class RedisFrameStore implements FrameStore {
                 return new AppendResult(allocation.seq(), allocation.archivedPayload(), allocation.outcome());
             }
             if (allocation.seq() > 0L) {
+                if (allocation.trimmed()) {
+                    noteRealTrim(runId, state, type, allocation, window);
+                }
                 byte[] body = allocation.archivedPayload() == null ? split.render(allocation.seq())
                         : allocation.archivedPayload();
                 frame.put(FIELD_SEQ, allocation.seq());
@@ -1352,6 +1393,18 @@ public class RedisFrameStore implements FrameStore {
     }
 
     /**
+     * 候选失败是否<b>确定未归档</b>：脚本在 XADD 之前拒绝（stale / 快照键状态非法），
+     * 或快照写入失败后 {@code XDEL} 补偿已成功删除刚追加的记录（脚本只在删除成功时返回
+     * {@code SNAPSHOT_WRITE_FAILED}）。回滚失败与未知回包<b>不</b>属于此列 —— 无法证明原帧已撤销，
+     * 调用方不得据此重试（否则可能产生两条记录）。
+     */
+    private static boolean isProvablyUnarchivedSnapshotFailure(String snapshotError) {
+        return "SNAPSHOT_STALE".equals(snapshotError)
+                || "SNAPSHOT_STATE_INVALID".equals(snapshotError)
+                || "SNAPSHOT_WRITE_FAILED".equals(snapshotError);
+    }
+
+    /**
      * 固定 run 幂等 HASH：{@code ai:xack:{...run:<runId>}}，token 为 field。
      */
     private static String ackKey(String runId) {
@@ -1366,7 +1419,7 @@ public class RedisFrameStore implements FrameStore {
      */
     private record AppendAllocation(long seq, boolean degraded, FrameStore.AppendOutcome outcome,
                                     byte[] archivedPayload, String snapshotError, boolean snapshotAccepted,
-                                    long snapshotVersion) {
+                                    long snapshotVersion, boolean trimmed, long lenBeforeTrim, long lowWater) {
     }
 
     /**
@@ -2066,16 +2119,16 @@ public class RedisFrameStore implements FrameStore {
     }
 
     /**
-     * 字节预算成为实际约束时留痕（降级计数 + 每轮一次 WARN）。
+     * 字节预算把窗口收窄时留痕（每 run 一次，与首条 WARN 同点）。
      *
-     * <p>两类事件分开计：
+     * <p>本方法只回答"容量治理是否在起作用"，<b>不</b>声称发生了裁剪：
      * <ul>
      * <li>{@link RedisDegradation#C1_STREAM_BYTE_CAP}：预算把窗口压到条数窗口以下（正常治理，
-     * 代价 = 回放深度变小）；</li>
+     * 代价 = 回放深度变小），每 run 记一次；</li>
      * <li>{@link RedisDegradation#C1_STREAM_BYTE_FLOOR}：预算连下限窗口都撑不住（
      * 单帧 &gt; 预算/下限）—— 保守界<b>兑现不了</b>，必须让运维看见（调 byte-budget 或查单帧超限）。</li>
      * </ul>
-     * 计数按"被约束的落档次数"累加（量级可读），日志按轮去重（避免一个长轮刷几千行）。
+     * 真实裁剪由 {@link #noteRealTrim} 按"每次 XTRIM"另行计数与告警。
      */
     private void noteByteGovernance(String runId, RunState state, int window) {
         if (window >= this.streamWindow) {
@@ -2092,11 +2145,34 @@ public class RedisFrameStore implements FrameStore {
             }
             return;
         }
-        RedisDegradation.record(RedisDegradation.C1_STREAM_BYTE_CAP);
+        // "窗口被收窄"是轮级事实：每 run 只记一次，且不得声称已经裁剪 —— 裁剪只发生在快照检查点
+        // 被接受的落档上（见 noteRealTrim）。按帧计数会把"帧数"误读成"裁剪次数"。
         if (state.byteCapWarned.compareAndSet(false, true)) {
-            log.warn("event log trimmed by byte budget runId={} budget={}MiB maxFrame={}B window={} "
-                            + "(count window {}): earlier frames no longer replayable (delta reads unaffected)", runId, byteBudget() / (1024 * 1024), observedMax, window,
-                    this.streamWindow);
+            RedisDegradation.record(RedisDegradation.C1_STREAM_BYTE_CAP);
+            log.warn("event log replay window narrowed runId={} budget={}MiB maxFrame={}B window={} "
+                            + "(count window {}): trimming happens at snapshot boundaries (no frames dropped by this append)",
+                    runId, byteBudget() / (1024 * 1024), observedMax, window, this.streamWindow);
+        }
+    }
+
+    /**
+     * <b>真实裁剪</b>的观测：只有脚本确认"本次落档让幸存首条前移"才会调用。
+     *
+     * <p>计数按<b>裁剪次数</b>累加（不是帧数）；日志按轮限频（首条 WARN，其后 DEBUG），
+     * 并携带脚本已有的流的长度/窗口/低水位/覆盖号，作为 backlog 的唯一观测面 ——
+     * 不新增 health 指标，也不按 append 无界采样。
+     */
+    private void noteRealTrim(String runId, RunState state, String type, AppendAllocation allocation, int window) {
+        RedisDegradation.record(RedisDegradation.C1_STREAM_TRIMMED);
+        long trimmedEntries = Math.max(0L, allocation.lenBeforeTrim() - window);
+        if (state.realTrimWarned.compareAndSet(false, true)) {
+            log.warn("event log trimmed runId={} type={} seq={} window={} trimmedEntries={} lowWater={} "
+                            + "coveredSeq={} (earlier frames no longer replayable; delta reads unaffected)",
+                    runId, type, allocation.seq(), window, trimmedEntries, allocation.lowWater(),
+                    allocation.seq());
+        } else if (log.isDebugEnabled()) {
+            log.debug("event log trimmed again runId={} type={} seq={} window={} trimmedEntries={} lowWater={}",
+                    runId, type, allocation.seq(), window, trimmedEntries, allocation.lowWater());
         }
     }
 

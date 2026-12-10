@@ -71,14 +71,23 @@ public final class RedisDegradation {
 	public static final String L139_RENEW_NOT_ATTEMPTED = "l139.renewNotAttempted";
 
 	/**
-	 * C1：事件日志的<b>字节预算</b>成为实际约束（有效窗口 &lt; 条数窗口，流被裁得更短）。
+	 * C1：事件日志的<b>字节预算</b>把有效窗口收窄到条数窗口以下（正常治理，代价 = 回放深度变小）。
 	 *
-	 * <p>Redis 容量专项 A：{@code ai:xevents} 的条数窗口（6000）在单帧上限 64KB 下并不封顶字节。
-	 * 本事件每次"被字节预算约束的落档"计一次（量级 = 有多少写入被容量治理限制过），
-	 * 日志每轮只 WARN 一次。运维据 {@code /api/ai/health} 的 {@code redis.degradations} 判断
-	 * 是否要调 {@code app.ai.stream.byte-budget}。
+	 * <p>语义是"窗口被收窄"，<b>不是</b>"发生了裁剪"：本事件每个 run <b>最多记一次</b>（与首条
+	 * WARN 同点），因为收窄是轮级事实、不是逐帧事实。真正的裁剪由
+	 * {@link #C1_STREAM_TRIMMED} 按<b>实际 XTRIM 次数</b>计数。运维据 {@code /api/ai/health}
+	 * 的 {@code redis.degradations} 判断是否要调 {@code app.ai.stream.byte-budget}。
 	 */
 	public static final String C1_STREAM_BYTE_CAP = "c1.streamByteCap";
+
+	/**
+	 * C1：事件日志<b>真实发生了裁剪</b>（脚本确认幸存首条被推高 = {@code ai:xtrim} 低水位前移）。
+	 *
+	 * <p>只有本次落档确实执行了 {@code XTRIM} 才计一次；未裁剪的落档（含 delta 尾部、窗口被
+	 * 预算收窄但流未超窗口）一律不计。与 {@link #C1_STREAM_BYTE_CAP} 的分工：
+	 * 前者回答"容量治理是否在起作用"，本事件回答"是否真的丢了可回放区间"。
+	 */
+	public static final String C1_STREAM_TRIMMED = "c1.streamTrimmed";
 
 	/**
 	 * C1：预算连下限窗口（{@code RedisFrameStore#MIN_WINDOW}）都撑不住 —— 保守界不可兑现，显式可见。
@@ -125,7 +134,7 @@ public final class RedisDegradation {
 	private static final String[] KNOWN = { A1_FENCE_READ, A3_FRAME_RANGE_READ, A4_FRAME_TAIL_READ, A5_CANCEL_READ,
 			A5_CANCEL_UNKNOWN, A6_DECISION_GUARD_READ, A6_PENDING_READ, A7_FRAME_APPEND, L139_RENEW_KEY,
 			L139_RENEW_NOT_ATTEMPTED,
-			C1_STREAM_BYTE_CAP, C1_STREAM_BYTE_FLOOR, C1_STREAM_REPLAY_GAP, C1_RUN_INDEX_PRUNE, W1_MEMORY_WRITE,
+			C1_STREAM_BYTE_CAP, C1_STREAM_TRIMMED, C1_STREAM_BYTE_FLOOR, C1_STREAM_REPLAY_GAP, C1_RUN_INDEX_PRUNE, W1_MEMORY_WRITE,
 			O1_OBSERVATION_CLAIM };
 
 	private static final Map<String, Counter> COUNTERS = new ConcurrentHashMap<>();

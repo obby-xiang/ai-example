@@ -168,6 +168,14 @@ final class FakeFrameRedis {
 	volatile int failTailReadTimes;
 
 	/**
+	 * 只让接下来 N 次<b>原子落档脚本里 INCR 之后的归档末号探测</b>失败（前序表尾读成功）。
+	 *
+	 * <p>这是生产 {@code SEQUENCE_UNCONFIRMED} 分支的唯一可构造形态：脚本在 INCR 后拒绝交出
+	 * 无法证明唯一的号，并给计数器补 TTL。命中一次即递减。
+	 */
+	volatile int degradeProbeTimes;
+
+	/**
 	 * 取号脚本回包的<b>编解码</b>：{@code "long"}（默认，整数回复）/ {@code "string"}（字符串编解码）/
 	 * {@code "bytes"}（原始编解码）。真实部署里同一段脚本会因客户端与序列化器不同而回不同类型，
 	 * 产品侧必须都认得（评审 I4）。
@@ -823,18 +831,25 @@ final class FakeFrameRedis {
 			cur = this.counters.merge(seqKey, 1L, Long::sum);
 			if (cur == 1L || forceRepair) {
 				long anchor = Math.max(fallbackLast, tailMs);
-				synchronized (entries) {
-					for (int i = entries.size() - 1; i >= 0 && i >= entries.size() - probe; i--) {
-						for (Map.Entry<byte[], byte[]> field : entries.get(i).fields.entrySet()) {
-							if (RedisFrameStore.FIELD_SEQ.equals(str(field.getKey()))) {
-								anchor = Math.max(anchor, Long.parseLong(str(field.getValue())));
+				if (this.degradeProbeTimes > 0) {
+					// 只让"INCR 之后的归档末号探测"失败（前序表尾读仍成功）⇒ 生产 SEQUENCE_UNCONFIRMED 分支。
+					this.degradeProbeTimes--;
+					degraded = 1L;
+				}
+				else {
+					synchronized (entries) {
+						for (int i = entries.size() - 1; i >= 0 && i >= entries.size() - probe; i--) {
+							for (Map.Entry<byte[], byte[]> field : entries.get(i).fields.entrySet()) {
+								if (RedisFrameStore.FIELD_SEQ.equals(str(field.getKey()))) {
+									anchor = Math.max(anchor, Long.parseLong(str(field.getValue())));
+								}
 							}
 						}
 					}
-				}
-				if (anchor >= cur) {
-					cur = anchor + 1L;
-					this.counters.put(seqKey, cur);
+					if (anchor >= cur) {
+						cur = anchor + 1L;
+						this.counters.put(seqKey, cur);
+					}
 				}
 			}
 			else if (tailMs >= cur) {
@@ -873,6 +888,7 @@ final class FakeFrameRedis {
 		}
 		this.acks.put(ackKey + token, String.valueOf(cur));
 		boolean snapshotAccepted = false;
+		long lenBeforeTrim = 0L;
 		boolean skipSnapshot = this.skipSnapshotOnce;
 		if (skipSnapshot) {
 			this.skipSnapshotOnce = false;
@@ -927,6 +943,7 @@ final class FakeFrameRedis {
 				writeFakeSnapshot(snapJson, snapPlaceholder, cur, uiSnapKey, uiVerKey, candVer, ttlSeconds);
 				snapshotAccepted = true;
 				if (window > 0) {
+					lenBeforeTrim = entries.size();
 					while (entries.size() > window) {
 						entries.remove(0);
 					}
@@ -938,7 +955,8 @@ final class FakeFrameRedis {
 			}
 		}
 		long headAfter = entries(streamKey).isEmpty() ? -1L : seqFieldOfEntry(entries(streamKey).get(0));
-		if (headBefore >= 0L && headAfter > headBefore) {
+		boolean trimmed = headBefore >= 0L && headAfter > headBefore;
+		if (trimmed) {
 			long known = this.counters.getOrDefault(trimKey, 0L);
 			if (headAfter > known) {
 				this.counters.put(trimKey, headAfter);
@@ -961,8 +979,8 @@ final class FakeFrameRedis {
 			}
 			throw new IllegalStateException("原子落档回包丢失（模拟连接在回包前断开，XADD 已生效）");
 		}
-		return scriptResult(cur, degraded, "APPENDED", body, snapshotAccepted,
-				snapshotAccepted ? candVer : 0L);
+		return scriptResultAppended(cur, degraded, body, snapshotAccepted, snapshotAccepted ? candVer : 0L,
+				trimmed, lenBeforeTrim, headAfter);
 	}
 
 	/**
@@ -1070,6 +1088,15 @@ final class FakeFrameRedis {
 			boolean snapshotAccepted, long snapshotVersion) {
 		return List.of(seq, degraded, "IDEMPOTENT".equals(outcome) || "TERMINAL_IDEMPOTENT".equals(outcome) ? 1L : 0L,
 				outcome, body, snapshotAccepted ? 1L : 0L, snapshotVersion);
+	}
+
+	/**
+	 * 成功落档的回包：与生产脚本同形（第 8/9/10 位 = 真实 trimmed / 裁剪前条目数 / 裁剪后幸存首条）。
+	 */
+	private static List<Object> scriptResultAppended(long seq, long degraded, String body, boolean snapshotAccepted,
+			long snapshotVersion, boolean trimmed, long lenBeforeTrim, long lowWater) {
+		return List.of(seq, degraded, 0L, "APPENDED", body, snapshotAccepted ? 1L : 0L, snapshotVersion,
+				trimmed ? 1L : 0L, lenBeforeTrim, Math.max(0L, lowWater));
 	}
 
 	private static String terminalIdentity(String body) {
