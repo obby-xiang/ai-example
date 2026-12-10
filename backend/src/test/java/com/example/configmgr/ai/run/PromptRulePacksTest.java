@@ -75,7 +75,7 @@ class PromptRulePacksTest {
         List<ToolDefinitionOverride> overrides = List.of(yamlSource.load().find(AiToolNames.CREATE_TASK));
         List<Tool> annotations = List.of(
                 AiTools.class.getMethod("createTask", String.class, String[].class,
-                        AiTools.CreateTaskFieldQueryCondition.class, Long.class, Boolean.class,
+                        AiTools.CreateTaskFieldQueryCondition.class, Boolean.class, Long.class, Boolean.class,
                         org.springframework.ai.chat.model.ToolContext.class).getAnnotation(Tool.class));
 
         for (ToolDefinitionOverride override : overrides) {

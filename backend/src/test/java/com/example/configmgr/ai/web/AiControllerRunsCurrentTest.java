@@ -258,6 +258,23 @@ class AiControllerRunsCurrentTest {
 		when(this.runStore.pendings(runId)).thenReturn(pendings);
 		when(this.runStore.pendingsLenient(runId)).thenReturn(pendings);
 		when(this.frameStore.lastSeqIfKnown(runId)).thenReturn(java.util.OptionalLong.of(0L));
+		// runs/current 的恢复锚点必须读得到与索引一致的权威快照：版本键非空即要求快照可解析
+		// （缺快照但版本键在 ⇒ 503，禁止把"未物化"伪装成 coveredSeq=0）。默认给一份
+		// runEpoch/coveredSeq 都与索引一致的合法快照；专门测 503 的负例仍在其内部覆盖本桩。
+		when(this.runStore.readUiSnapshot(runId))
+			.thenReturn(uiSnapshotJson(runId, sessionId, snapshot.getRunEpoch(), 1L, 0L));
+		when(this.runStore.readUiSnapshotVersion(runId)).thenReturn(1L);
+	}
+
+	private static String uiSnapshotJson(String runId, String sessionId, long runEpoch, long version, long coveredSeq) {
+		try {
+			return com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER
+				.writeValueAsString(new com.example.configmgr.ai.run.UiRunSnapshot(
+					runId, sessionId, 1L, 101L, runEpoch, version, coveredSeq, RunSnapshot.SUSPENDED, List.of(),
+					List.of(), null, 9_000L));
+		} catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+			throw new IllegalStateException("ui snapshot fixture serialization failed", ex);
+		}
 	}
 
 	/**

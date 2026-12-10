@@ -64,7 +64,7 @@ class KnownInfoToolDescriptionsTest {
     @Test
     void createTaskDescriptionSelectsSemanticFieldBeforeNormalizingValues() throws Exception {
         String annotation = annotationDescription("createTask", String.class, String[].class,
-                AiTools.CreateTaskFieldQueryCondition.class, Boolean.class, Boolean.class,
+                AiTools.CreateTaskFieldQueryCondition.class, Boolean.class, Long.class, Boolean.class,
                 org.springframework.ai.chat.model.ToolContext.class);
         ToolDefinitionOverride yaml = new YamlToolDefinitionSource().load().find("create_task");
 
@@ -79,7 +79,7 @@ class KnownInfoToolDescriptionsTest {
     @Test
     void toolsVersionBumpedForKnownInfoDescriptions() {
         YamlToolDefinitionSource shipped = new YamlToolDefinitionSource();
-        assertEquals("2026-12-07.1", shipped.version(), "改描述必须发新 version（破 prompt 缓存）");
+        assertEquals("2026-12-07.6", shipped.version(), "改描述必须发新 version（破 prompt 缓存）");
         assertTrue(!shipped.load().find("list_config_defs").description().contains("level 可收窄"));
     }
 }

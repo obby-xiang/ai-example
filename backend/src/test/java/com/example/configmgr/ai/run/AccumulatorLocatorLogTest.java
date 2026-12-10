@@ -48,17 +48,17 @@ class AccumulatorLocatorLogTest {
 		Constructor<?> constructor = accumulatorType.getDeclaredConstructor(String.class);
 		constructor.setAccessible(true);
 		Object accumulator = constructor.newInstance(RUN_ID);
-		Method accept = accumulatorType.getDeclaredMethod("accept", ChatResponse.class);
+		Method accept = accumulatorType.getDeclaredMethod("accept", ChatResponse.class, String.class);
 		accept.setAccessible(true);
 		Method tailSummary = accumulatorType.getDeclaredMethod("tailSummary");
 		tailSummary.setAccessible(true);
 		Method text = accumulatorType.getDeclaredMethod("text");
 		text.setAccessible(true);
 
-		accept.invoke(accumulator, chunk("he", null, false));
-		accept.invoke(accumulator, chunk("llo", null, false));
-		accept.invoke(accumulator, chunk("", "stop", false));
-		accept.invoke(accumulator, chunk("", "tool_calls", true));
+		accept.invoke(accumulator, chunk("he", null, false), "he");
+		accept.invoke(accumulator, chunk("llo", null, false), "llo");
+		accept.invoke(accumulator, chunk("", "stop", false), "");
+		accept.invoke(accumulator, chunk("", "tool_calls", true), "");
 
 		String tail = (String) tailSummary.invoke(accumulator);
 		assertThat(tail).contains("i=1|dMs=0|finishReason=null|textLen=2|hasToolCalls=false|");
@@ -72,7 +72,8 @@ class AccumulatorLocatorLogTest {
 
 		List<String> warns = this.appender.list.stream()
 			.map(ILoggingEvent::getFormattedMessage)
-			.filter(line -> line.contains("终态后又收到 finishReason"))
+			// 现行日志文案（e7258b12 起统一英文）：断言面仍是"终态后又收到 finishReason"的唯一 WARN
+			.filter(line -> line.contains("finishReason received after terminal"))
 			.toList();
 		assertThat(warns).hasSize(1);
 		assertThat(warns.get(0)).contains("terminal=STOP")
@@ -83,10 +84,10 @@ class AccumulatorLocatorLogTest {
 			.contains("runId=" + RUN_ID);
 
 		// 再收到一个非空 finishReason：每 attempt 仍只有一条 WARN，且 tail 继续按序号追加。
-		accept.invoke(accumulator, chunk("", "length", false));
+		accept.invoke(accumulator, chunk("", "length", false), "");
 		assertThat(this.appender.list.stream()
 			.map(ILoggingEvent::getFormattedMessage)
-			.filter(line -> line.contains("终态后又收到 finishReason")))
+			.filter(line -> line.contains("finishReason received after terminal")))
 			.hasSize(1);
 		assertThat((String) tailSummary.invoke(accumulator)).contains("i=5|dMs=").contains("|finishReason=length|");
 	}

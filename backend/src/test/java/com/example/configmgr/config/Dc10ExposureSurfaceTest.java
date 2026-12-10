@@ -23,7 +23,7 @@ class Dc10ExposureSurfaceTest {
 
 	@Test
 	void dc10EndpointsStayOnTheDefaultApiSurface() throws Exception {
-		Method history = AiController.class.getMethod("history", String.class, Integer.class, Integer.class);
+		Method history = AiController.class.getMethod("history", String.class, Integer.class, Long.class);
 		assertThat(requestPaths(AiController.class, history))
 				.as("L-30：读历史仍在默认 /api 面")
 				.contains("/api/ai/history/{sessionId}");
