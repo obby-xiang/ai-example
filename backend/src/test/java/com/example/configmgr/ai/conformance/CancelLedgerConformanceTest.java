@@ -146,6 +146,18 @@ class CancelLedgerConformanceTest {
 	void setUp() {
 		when(this.providerRegistry.current()).thenReturn(this.runtime);
 		when(this.providerRegistry.tryCurrent()).thenReturn(java.util.Optional.of(this.runtime));
+		when(this.providerRegistry.target(org.mockito.ArgumentMatchers.isNull(),
+				org.mockito.ArgumentMatchers.eq(this.runtime.modelId())))
+			.thenReturn(java.util.Optional.of(new com.example.configmgr.ai.config.AiConfigService.ChatTarget(
+					new com.example.configmgr.ai.config.AiConfigService.ResolvedProvider(null,
+							this.runtime.providerCode(), this.runtime.baseUrl(), this.runtime.completionsPath(),
+							this.runtime.modelId(), "", "fp", false),
+					this.runtime.modelId(), false)));
+		when(this.providerRegistry.forFrozenRequest(org.mockito.ArgumentMatchers.any(),
+				org.mockito.ArgumentMatchers.eq(this.runtime.modelId()), org.mockito.ArgumentMatchers.any(),
+				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyBoolean(),
+				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+			.thenReturn(this.runtime);
 		this.watchdogExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
 			Thread thread = new Thread(runnable, "cancel-ledger-watchdog");
 			thread.setDaemon(true);
@@ -159,6 +171,9 @@ class CancelLedgerConformanceTest {
 		});
 		when(this.toolRegistry.forContext(any(AiContext.class))).thenReturn(List.of());
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setModelId(this.runtime.modelId());
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(1L);
 		snapshot.setContext(AiContext.of("tasks", null, null, null, null).toMap());
 		this.store.save(snapshot);
 		// 两条未决条目（一条确认门 + 一条前端工具）：停止后都必须落 CANCELLED
@@ -714,6 +729,9 @@ class CancelLedgerConformanceTest {
 	/** abort 复现轮的快照（批循环要求 runId 有快照；挂起态由 saveSuspended 写）。 */
 	private void seedAbortRun() {
 		RunSnapshot snapshot = this.store.seedRun(ABORT_RUN, ABORT_SESSION);
+		snapshot.setModelId(this.runtime.modelId());
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(1L);
 		snapshot.setContext(AiContext.of("import", "IMPORT", "IMPORT", 1L, Map.of()).toMap());
 		this.store.save(snapshot);
 	}
@@ -760,6 +778,9 @@ class CancelLedgerConformanceTest {
 	/** 「已批准未执行」复现轮的快照（context 固定，便于 kind/scope 判定）。 */
 	private void seedPreRun() {
 		RunSnapshot snapshot = this.store.seedRun(PRE_RUN, PRE_SESSION);
+		snapshot.setModelId(this.runtime.modelId());
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(1L);
 		snapshot.setContext(AiContext.of("import", "IMPORT", "IMPORT", 1L, Map.of()).toMap());
 		this.store.save(snapshot);
 	}

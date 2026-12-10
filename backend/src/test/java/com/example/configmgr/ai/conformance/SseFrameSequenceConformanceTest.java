@@ -2,8 +2,10 @@ package com.example.configmgr.ai.conformance;
 
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -38,6 +40,9 @@ class SseFrameSequenceConformanceTest {
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
+	/** 注册表/写出器的本地键按身份拼出：字段初始化前必须先建立本轮身份作用域。 */
+	private final RequestContextUtils.SafeCloseable identityScope = RequestContextUtils.useContext(1L, 101L);
+
 	/** 测试工厂装配：写出器与用例共享同一份归档（RunStoreFrameStore），唤醒为空总线。 */
 	private SseChatEmitter emitter() {
 		return com.example.configmgr.ai.run.TestRunRegistryFactory
@@ -45,6 +50,11 @@ class SseFrameSequenceConformanceTest {
 	}
 
 	private final SseChatEmitter out = emitter();
+
+	@AfterEach
+	void closeIdentityScope() {
+		this.identityScope.close();
+	}
 
 	// ── ① seq 连续 + ④ 终帧收尾 ─────────────────────────────────────────────
 

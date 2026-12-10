@@ -292,8 +292,8 @@ class ConfirmGateLeaseTest {
 	@Test
 	void losingTheLeaseStillPersistsTheDecisionAndSkipsTheResume() {
 		seedSuspended(PendingToolCall.PENDING);
-		long heldByOther = this.otherLeases.tryAcquire(this.store.runLeaseKey(RUN_ID),
-				this.properties.getLease().getTtl()).orElseThrow().epoch();
+		long heldByOther = this.otherLeases.tryAcquireFenced(this.store.runLeaseKey(RUN_ID),
+				this.store.fenceKey(RUN_ID), this.properties.getLease().getTtl()).orElseThrow().epoch();
 
 		ConfirmGate.Submission submission = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "同意");
 
@@ -542,8 +542,8 @@ class ConfirmGateLeaseTest {
 	@Test
 	void delayedRetryDispatchesTheResumeOnceTheHoldersLeaseIsGone() {
 		seedSuspended(PendingToolCall.PENDING);
-		long heldByOther = this.otherLeases.tryAcquire(this.store.runLeaseKey(RUN_ID),
-				this.properties.getLease().getTtl()).orElseThrow().epoch();
+		long heldByOther = this.otherLeases.tryAcquireFenced(this.store.runLeaseKey(RUN_ID),
+				this.store.fenceKey(RUN_ID), this.properties.getLease().getTtl()).orElseThrow().epoch();
 		assertThat(this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "同意").resumeTrigger().outcome())
 			.isEqualTo("LEASE_HELD_ELSEWHERE");
 
@@ -603,8 +603,8 @@ class ConfirmGateLeaseTest {
 	void retryStaysQuietWhileTheHolderLivesAndTheNextInputTakesOverAfterItDies() {
 		seedSuspended(PendingToolCall.PENDING);
 		seedPending(OTHER_TOOL_CALL_ID, PendingToolCall.PENDING);
-		long heldByOther = this.otherLeases.tryAcquire(this.store.runLeaseKey(RUN_ID),
-				this.properties.getLease().getTtl()).orElseThrow().epoch();
+		long heldByOther = this.otherLeases.tryAcquireFenced(this.store.runLeaseKey(RUN_ID),
+				this.store.fenceKey(RUN_ID), this.properties.getLease().getTtl()).orElseThrow().epoch();
 
 		assertThat(this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "同意").resumeTrigger().outcome())
 			.isEqualTo("LEASE_HELD_ELSEWHERE");
@@ -638,8 +638,8 @@ class ConfirmGateLeaseTest {
 
 		// 等待方卡顿超过 TTL：租约过期，另一实例接管
 		this.fake.dropKey(this.store.runLeaseKey(RUN_ID));
-		long takeoverEpoch = this.otherLeases.tryAcquire(this.store.runLeaseKey(RUN_ID),
-				this.properties.getLease().getTtl()).orElseThrow().epoch();
+		long takeoverEpoch = this.otherLeases.tryAcquireFenced(this.store.runLeaseKey(RUN_ID),
+				this.store.fenceKey(RUN_ID), this.properties.getLease().getTtl()).orElseThrow().epoch();
 		assertThat(takeoverEpoch).isGreaterThan(staleEpoch);
 
 		// 等待方异常退出（中断）：它的 release 带着过期 epoch

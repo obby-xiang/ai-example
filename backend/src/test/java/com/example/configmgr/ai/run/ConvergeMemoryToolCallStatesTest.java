@@ -109,6 +109,18 @@ class ConvergeMemoryToolCallStatesTest {
 		this.identity = RequestContextUtils.useContext(1L, 101L);
 		when(this.providerRegistry.current()).thenReturn(this.runtime);
 		when(this.providerRegistry.tryCurrent()).thenReturn(java.util.Optional.of(this.runtime));
+		when(this.providerRegistry.target(org.mockito.ArgumentMatchers.isNull(),
+				org.mockito.ArgumentMatchers.eq(this.runtime.modelId())))
+			.thenReturn(java.util.Optional.of(new com.example.configmgr.ai.config.AiConfigService.ChatTarget(
+					new com.example.configmgr.ai.config.AiConfigService.ResolvedProvider(null,
+							this.runtime.providerCode(), this.runtime.baseUrl(), this.runtime.completionsPath(),
+							this.runtime.modelId(), "", "fp", false),
+					this.runtime.modelId(), false)));
+		when(this.providerRegistry.forFrozenRequest(org.mockito.ArgumentMatchers.any(),
+				org.mockito.ArgumentMatchers.eq(this.runtime.modelId()), org.mockito.ArgumentMatchers.any(),
+				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyBoolean(),
+				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+			.thenReturn(this.runtime);
 		this.watchdogExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
 			Thread thread = new Thread(runnable, "r144-converge-watchdog");
 			thread.setDaemon(true);
@@ -427,6 +439,9 @@ class ConvergeMemoryToolCallStatesTest {
 	@Test
 	void cancelDuringSuspendSettlesEntriesBeforeMemorySoCancelDecisionSurvives() {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setModelId(this.runtime.modelId());
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.empty().toMap());
 		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("发布 P12"))));
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
@@ -459,6 +474,9 @@ class ConvergeMemoryToolCallStatesTest {
 	@Test
 	void cancelDuringSuspendPersistsCancelledCardForPureCardRound() {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setModelId(this.runtime.modelId());
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.empty().toMap());
 		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("发布 P12"))));
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
@@ -509,6 +527,9 @@ class ConvergeMemoryToolCallStatesTest {
 
 	private void seed(List<Message> history, String snapshotStatus) {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setModelId(this.runtime.modelId());
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.empty().toMap());
 		snapshot.setMessageJson(this.codec.serializeAll(history));
 		snapshot.setStatus(snapshotStatus);

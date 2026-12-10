@@ -20,6 +20,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import com.example.configmgr.ai.tenant.TenantContextExtension;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
@@ -54,6 +56,7 @@ import static org.mockito.Mockito.when;
  * 出帧侧不需要改服务：{@code SseChatEmitter} 的闸门读的是同一个 {@code runLeaseAuthority}，
  * 因此"旧驱动发第二份终帧"也一并被拦（本用例直接断言 frames 里没有终帧）。
  */
+@ExtendWith(TenantContextExtension.class)
 class ResilientChatStaleDriverGuardTest {
 
 	private static final String RUN_ID = "run-stale-driver";
@@ -112,7 +115,22 @@ class ResilientChatStaleDriverGuardTest {
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
 		when(this.toolRegistry.forContext(any(AiContext.class))).thenReturn(List.of());
+		when(this.providerRegistry.target(org.mockito.ArgumentMatchers.isNull(),
+				org.mockito.ArgumentMatchers.eq(this.runtime.modelId())))
+			.thenReturn(java.util.Optional.of(new com.example.configmgr.ai.config.AiConfigService.ChatTarget(
+					new com.example.configmgr.ai.config.AiConfigService.ResolvedProvider(null,
+							this.runtime.providerCode(), this.runtime.baseUrl(), this.runtime.completionsPath(),
+							this.runtime.modelId(), "", "fp", false),
+					this.runtime.modelId(), false)));
+		when(this.providerRegistry.forFrozenRequest(org.mockito.ArgumentMatchers.any(),
+				org.mockito.ArgumentMatchers.eq(this.runtime.modelId()), org.mockito.ArgumentMatchers.any(),
+				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyBoolean(),
+				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+			.thenReturn(this.runtime);
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setModelId(this.runtime.modelId());
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.empty().toMap());
 		// 本轮输入历史（与记忆写回用例同口径）：终局整窗 = 1 条 user + 1 条 assistant。
 		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("第一轮问题"))));

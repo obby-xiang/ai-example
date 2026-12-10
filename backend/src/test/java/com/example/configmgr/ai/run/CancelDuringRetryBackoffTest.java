@@ -17,6 +17,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import com.example.configmgr.ai.tenant.TenantContextExtension;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -74,6 +76,7 @@ import static org.mockito.Mockito.when;
  * 根因 ①（注册表被线程局部中断点亮全实例退避）在 {@code CancellationRegistryFailClosedTest} 里钉；
  * 真实 Redis 上的 CAS 语义在 {@code RunStoreTerminalCancellationTest} 里钉。
  */
+@ExtendWith(TenantContextExtension.class)
 class CancelDuringRetryBackoffTest {
 
 	private static final String RUN_ID = "run-cancel-retry-backoff";
@@ -129,6 +132,18 @@ class CancelDuringRetryBackoffTest {
 	void setUp() {
 		when(this.providerRegistry.current()).thenReturn(this.runtime);
 		when(this.providerRegistry.tryCurrent()).thenReturn(java.util.Optional.of(this.runtime));
+		when(this.providerRegistry.target(org.mockito.ArgumentMatchers.isNull(),
+				org.mockito.ArgumentMatchers.eq(this.runtime.modelId())))
+			.thenReturn(java.util.Optional.of(new com.example.configmgr.ai.config.AiConfigService.ChatTarget(
+					new com.example.configmgr.ai.config.AiConfigService.ResolvedProvider(null,
+							this.runtime.providerCode(), this.runtime.baseUrl(), this.runtime.completionsPath(),
+							this.runtime.modelId(), "", "fp", false),
+					this.runtime.modelId(), false)));
+		when(this.providerRegistry.forFrozenRequest(org.mockito.ArgumentMatchers.any(),
+				org.mockito.ArgumentMatchers.eq(this.runtime.modelId()), org.mockito.ArgumentMatchers.any(),
+				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyBoolean(),
+				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+			.thenReturn(this.runtime);
 		this.watchdogExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
 			Thread thread = new Thread(runnable, "w30-cancel-retry-watchdog");
 			thread.setDaemon(true);
@@ -143,6 +158,9 @@ class CancelDuringRetryBackoffTest {
 					: CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.toolRegistry.forContext(any(AiContext.class))).thenReturn(List.of());
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setModelId(this.runtime.modelId());
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.empty().toMap());
 		this.store.save(snapshot);
 	}

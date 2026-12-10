@@ -249,8 +249,8 @@ class ResumeServiceLeaseTest {
 	@Test
 	void legacySignatureReportsHeldElsewhereWithoutCallingTheDriver() {
 		seedResumableRun();
-		long heldByOther = this.otherLeases.tryAcquire(this.store.runLeaseKey(RUN_ID),
-				this.properties.getLease().getTtl()).orElseThrow().epoch();
+		long heldByOther = this.otherLeases.tryAcquireFenced(this.store.runLeaseKey(RUN_ID),
+				this.store.fenceKey(RUN_ID), this.properties.getLease().getTtl()).orElseThrow().epoch();
 
 		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
 
@@ -267,8 +267,8 @@ class ResumeServiceLeaseTest {
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		snapshot.setStatus(RunSnapshot.RUNNING);
 		this.store.save(snapshot);
-		this.otherLeases.tryAcquire(this.store.runLeaseKey(RUN_ID), this.properties.getLease().getTtl())
-			.orElseThrow();
+		this.otherLeases.tryAcquireFenced(this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID),
+				this.properties.getLease().getTtl()).orElseThrow();
 
 		// 启动自动续跑的僵尸接管（forceTakeover=true）同样服从 fencing：租约在别人手里就不动
 		ResumeService.ResumeResult result = this.service.resume(RUN_ID, true);
@@ -401,8 +401,8 @@ class ResumeServiceLeaseTest {
 	@Test
 	void overloadValidatesOwnershipWithoutAcquiringAndLeavesTheRenewalToTheCaller() {
 		seedResumableRun();
-		Lease lease = this.leases.tryAcquire(this.store.runLeaseKey(RUN_ID), this.properties.getLease().getTtl())
-			.orElseThrow();
+		Lease lease = this.leases.tryAcquireFenced(this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID),
+				this.properties.getLease().getTtl()).orElseThrow();
 		int scriptCallsBefore = this.fake.scriptCalls.get();
 		int setsBefore = this.fake.sets.get();
 
@@ -422,7 +422,8 @@ class ResumeServiceLeaseTest {
 	@Test
 	void overloadRejectsAForeignOrStaleLease() {
 		seedResumableRun();
-		this.leases.tryAcquire(this.store.runLeaseKey(RUN_ID), this.properties.getLease().getTtl()).orElseThrow();
+		this.leases.tryAcquireFenced(this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID),
+				this.properties.getLease().getTtl()).orElseThrow();
 		Lease stale = new Lease(this.store.runLeaseKey(RUN_ID), 999L, "inst-a");
 
 		ResumeService.ResumeResult result = this.service.resume(RUN_ID, false, stale);

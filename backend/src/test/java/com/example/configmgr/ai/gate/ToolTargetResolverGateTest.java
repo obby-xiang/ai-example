@@ -23,6 +23,8 @@ import com.example.configmgr.task.repo.TaskRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import com.example.configmgr.ai.tenant.TenantContextExtension;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -60,6 +62,7 @@ import static org.mockito.Mockito.when;
  * F7 重放优先：台账命中时即使目标已失效，也回原结果（不再校验、不再执行）；
  * 另加"非作业发起工具（无 taskId）不校验"的对照（不用 create_task：AR-03 起它是 DANGER 确认门工具）。
  */
+@ExtendWith(TenantContextExtension.class)
 class ToolTargetResolverGateTest {
 
 	private static final String RUN_ID = "run-target";
@@ -103,9 +106,12 @@ class ToolTargetResolverGateTest {
 	void setUp() {
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
+		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.channelOf(anyString())).thenReturn(ToolMeta.Channel.BACKEND);
 		when(this.toolRegistry.riskOf(anyString())).thenReturn(ToolMeta.RiskLevel.READ);
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.of("import", "IMPORT", "IMPORT", TASK_ID, null).toMap());
 		this.store.save(snapshot);
 	}

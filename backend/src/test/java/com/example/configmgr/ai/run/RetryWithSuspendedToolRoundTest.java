@@ -14,6 +14,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import com.example.configmgr.ai.tenant.TenantContextExtension;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -60,6 +62,7 @@ import static org.mockito.Mockito.when;
  * 快照保持 SUSPENDED、in-flight/pending 原样、无终帧、记忆不被覆写（绿）。
  * 另附回归：真正 RUNNING 的普通失败仍照旧重试（不把合法重试一起关掉）。
  */
+@ExtendWith(TenantContextExtension.class)
 class RetryWithSuspendedToolRoundTest {
 
 	private static final String RUN_ID = "run-retry-suspended-tool";
@@ -119,7 +122,22 @@ class RetryWithSuspendedToolRoundTest {
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
 		when(this.toolRegistry.forContext(any(AiContext.class))).thenReturn(List.of());
+		when(this.providerRegistry.target(org.mockito.ArgumentMatchers.isNull(),
+				org.mockito.ArgumentMatchers.eq(this.runtime.modelId())))
+			.thenReturn(java.util.Optional.of(new com.example.configmgr.ai.config.AiConfigService.ChatTarget(
+					new com.example.configmgr.ai.config.AiConfigService.ResolvedProvider(null,
+							this.runtime.providerCode(), this.runtime.baseUrl(), this.runtime.completionsPath(),
+							this.runtime.modelId(), "", "fp", false),
+					this.runtime.modelId(), false)));
+		when(this.providerRegistry.forFrozenRequest(org.mockito.ArgumentMatchers.any(),
+				org.mockito.ArgumentMatchers.eq(this.runtime.modelId()), org.mockito.ArgumentMatchers.any(),
+				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyBoolean(),
+				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+			.thenReturn(this.runtime);
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setModelId(this.runtime.modelId());
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.empty().toMap());
 		this.store.save(snapshot);
 	}

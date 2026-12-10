@@ -6,6 +6,7 @@ import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
+import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tool.AiContext;
@@ -18,6 +19,8 @@ import com.example.configmgr.common.ConflictException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import com.example.configmgr.ai.tenant.TenantContextExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -51,6 +54,7 @@ import static org.mockito.Mockito.when;
  * 执行替身（工具异常经 {@code ConflictException} 携带机器码），因此断言落在"结算后的条目真值"
  * 与"回填模型的信封"上，而不是对 mock 假设的自证。
  */
+@ExtendWith(TenantContextExtension.class)
 class SpToolCallingManagerBatchStopTest {
 
     private static final String RUN_ID = "run-batch-stop";
@@ -96,10 +100,14 @@ class SpToolCallingManagerBatchStopTest {
 
     @BeforeEach
     void setUp() {
-        this.store.seedRun(RUN_ID, SESSION_ID);
+        RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+        snapshot.setTenantId(1L);
+        snapshot.setUserId(101L);
+        this.store.save(snapshot);
         when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
         when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
         when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
+        when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
         when(this.gate.awaitDecision(eq(RUN_ID), any(PendingToolCall.class))).thenAnswer(invocation -> {
             PendingToolCall pending = invocation.getArgument(1);
             pending.setStatus(PendingToolCall.APPROVED);

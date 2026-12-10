@@ -16,6 +16,8 @@ import com.example.configmgr.ai.tool.ToolMeta;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import com.example.configmgr.ai.tenant.TenantContextExtension;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -52,6 +54,7 @@ import static org.mockito.Mockito.when;
  * <li>事件边界取消（{@code checkCancelled} 在进入等待前抛出）：同样没有残留闸门。</li>
  * </ol>
  */
+@ExtendWith(TenantContextExtension.class)
 class SpToolCallingManagerGateArmTest {
 
     private static final String RUN_ID = "run-gate-arm";
@@ -247,6 +250,10 @@ class SpToolCallingManagerGateArmTest {
         RunSnapshot snapshot = new RunSnapshot();
         snapshot.setRunId(RUN_ID);
         snapshot.setSessionId("s-gate-arm");
+        // 记录身份：生产 executeToolCalls 以快照 tenant/user 开 RunIdentityScope；0/0 会显式 deny
+        // 并清空线程身份，后续 ConfirmGate.arm → RequestContextUtils.require 直接失败。
+        snapshot.setTenantId(1L);
+        snapshot.setUserId(101L);
         snapshot.setStatus(RunSnapshot.RUNNING);
         snapshot.setContext(AiContext.of("import", "IMPORT", "IMPORT", 7L, null).toMap());
         // 跨供应方推理隔离：快照的冻结身份是 assistant 消息 origin 的唯一来源

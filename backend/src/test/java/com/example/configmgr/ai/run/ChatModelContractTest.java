@@ -17,6 +17,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import com.example.configmgr.ai.tenant.TenantContextExtension;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -57,6 +59,7 @@ import static org.mockito.Mockito.when;
  * <li>把 {@code doneModel} 换成 {@code accumulator.model()} ⇒ 第 3 条"无回显时回落解析值"红。</li>
  * </ul>
  */
+@ExtendWith(TenantContextExtension.class)
 class ChatModelContractTest {
 
 	private static final String RUN_ID = "run-model-contract";
@@ -139,7 +142,7 @@ class ChatModelContractTest {
 				terminal()));
 
 		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "deepseek-flash",
-				null, new AiChatRequest.Params(0.1d, 0.2d, 512), null, null, null));
+				7L, new AiChatRequest.Params(0.1d, 0.2d, 512), null, null, null));
 
 		assertThat(FrameContract.oneOfType(frames, "done")).containsEntry("paramsLocked", true);
 	}
@@ -156,7 +159,7 @@ class ChatModelContractTest {
 				terminal()));
 
 		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "deepseek-flash",
-				null, new AiChatRequest.Params(0.1d, 0.2d, 512), null, null, null));
+				7L, new AiChatRequest.Params(0.1d, 0.2d, 512), null, null, null));
 
 		assertThat(FrameContract.oneOfType(frames, "done")).doesNotContainKey("paramsLocked");
 	}
@@ -171,13 +174,18 @@ class ChatModelContractTest {
 					new AiConfigService.ResolvedProvider(7L, "deepseek", "http://placeholder",
 							"/chat/completions", "plain-model", "sk-test-0123456789", "fp", false),
 					"plain-model", false)));
+		when(this.providerRegistry.target(7L, "plain-model"))
+			.thenReturn(Optional.of(new AiConfigService.ChatTarget(
+					new AiConfigService.ResolvedProvider(7L, "deepseek", "http://placeholder",
+							"/chat/completions", "plain-model", "sk-test-0123456789", "fp", false),
+					"plain-model", false)));
 		when(this.providerRegistry.forRequest(any(), eq("plain-model"), any()))
 			.thenReturn(runtime("plain-model"));
 		when(this.providerRegistry.allowUserParams()).thenReturn(true);
 		when(this.streamSpec.chatResponse()).thenAnswer(invocation -> reactor.core.publisher.Flux.just(chunk("纯问答"),
 				terminal()));
 
-		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "plain-model", null, null, null, null, null));
+		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "plain-model", 7L, null, null, null, null));
 
 		// 断言的是"交给模型的工具面"而不是内部读取：导出收尾的披露探测（disclosedStartExport）
 		// 会读一次 registry 的披露面，那不是把工具交给模型。
@@ -198,7 +206,7 @@ class ChatModelContractTest {
 		when(this.streamSpec.chatResponse()).thenAnswer(invocation -> reactor.core.publisher.Flux.just(
 				chunkWithModel("好了", "deepseek-pro-0715"), terminalWithModel("deepseek-pro-0715")));
 
-		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "deepseek-pro", null, null, null, null, null));
+		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "deepseek-pro", 7L, null, null, null, null));
 
 		assertThat(FrameContract.oneOfType(frames, "done")).containsEntry("model", "deepseek-pro-0715");
 	}
@@ -212,7 +220,7 @@ class ChatModelContractTest {
 		when(this.streamSpec.chatResponse()).thenAnswer(invocation -> reactor.core.publisher.Flux.just(chunk("好了"),
 				terminal()));
 
-		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "deepseek-pro", null, null, null, null, null));
+		List<Map<String, Object>> frames = runChat(new AiChatRequest(SESSION_ID, "你好", null, "deepseek-pro", 7L, null, null, null, null));
 
 		assertThat(FrameContract.oneOfType(frames, "done")).as("上游不回显时必须以本轮解析值兜底").containsEntry("model",
 				"deepseek-pro");
@@ -233,6 +241,10 @@ class ChatModelContractTest {
 
 	private void runtimeFor(String modelId) {
 		when(this.providerRegistry.target(modelId)).thenReturn(Optional.of(new AiConfigService.ChatTarget(
+				new AiConfigService.ResolvedProvider(7L, "deepseek", "http://placeholder", "/chat/completions",
+						modelId, "sk-test-0123456789", "fp", false),
+				modelId, true)));
+		when(this.providerRegistry.target(7L, modelId)).thenReturn(Optional.of(new AiConfigService.ChatTarget(
 				new AiConfigService.ResolvedProvider(7L, "deepseek", "http://placeholder", "/chat/completions",
 						modelId, "sk-test-0123456789", "fp", false),
 				modelId, true)));

@@ -21,6 +21,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import com.example.configmgr.ai.tenant.TenantContextExtension;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -53,6 +55,7 @@ import static org.mockito.Mockito.when;
  * <tr><td>T2</td><td>入参/出参全文<b>不进日志</b>（负断言：参数值与结果文本都不出现）</td></tr>
  * </table>
  */
+@ExtendWith(TenantContextExtension.class)
 class AiToolCallLogTraceTest {
 
 	private static final String RUN_ID = "run-toollog";
@@ -98,6 +101,7 @@ class AiToolCallLogTraceTest {
 		this.traceLogger.addAppender(this.appender);
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
+		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.channelOf(anyString())).thenReturn(ToolMeta.Channel.BACKEND);
 		when(this.toolRegistry.riskOf(anyString())).thenReturn(ToolMeta.RiskLevel.READ);
 		this.store = new InMemoryRunStore();
@@ -108,6 +112,8 @@ class AiToolCallLogTraceTest {
 				this.beacon, this.cancellations, new ToolResultLimiter(this.properties), List.of(), null, null, null, null,
 				this.properties);
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.empty().toMap());
 		this.store.save(snapshot);
 	}
