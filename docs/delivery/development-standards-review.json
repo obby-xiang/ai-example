@@ -38258,6 +38258,29 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"仅调整已建立SSE连接的恢复与回放，不修改分块、UTF-8或Unicode解析。"},
         "verification-review": {"status":"checked","reason":"当前spec对BASE为5条判别性RED/5条守卫GREEN，修后10/10、主相关118/118及typecheck0，独立DeepSeek和K3批准；真实形态A/B、自然多页签和Cluster后续验证。"}
       }
+    },
+    {
+      "fingerprint": "sha256:c347e563d652d06aa5fcb8dceb2589b713f6fe4d9f8b1c6ae5b98d33edb04c9f",
+      "status": "reviewed",
+      "reason": "修复上传恢复区域缺失时把可继续操作误判failed并回灌消耗pending：仅restored=true且target缺失分支复用rebuildUploadHandoffFromFrame，武装missing、卡保持pending/requiresAction、零回灌；实时缺区域、非法args、只读及正常恢复高亮保持原路径。A09同源NO_REF、missing→注册waiting、真实文件成功、真实取消和主动选择失败均有直接断言，upload6/6、forms25/25、typecheck0，独立DeepSeek与K3批准；真实浏览器懒加载/文件对话框复测后续执行。",
+      "reviewedAt": "2026-12-11T00:45:40+08:00",
+      "reviewer": "DeepSeek施工agent-383；独立DeepSeek agent-368终审PASS；K3.1 Pro agent-1648终审APPROVED",
+      "specChanges": [
+        {"change":"恢复上传首卡且区域缺失时武装missing并保持pending。","reason":"原路径立即failed+回灌，用户打开向导也无法继续。","impact":"复用既有helper，零自动回灌；区域注册后自动waiting，真实文件成功或取消才结算。"},
+        {"change":"实时上传缺区域和其他openUploadHandoff路径不变。","reason":"避免丢失非法参数/只读失败回灌和正常高亮。","impact":"仅!target&&restored单分支改行为，无UI/i18n/merge/token/后端变化。"}
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"恢复缺区域单分支复用既有missing helper，其他实时/只读/高亮路径逐行保持。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用rebuildUploadHandoffFromFrame、既有handoff/UI/i18n，无新依赖或第二恢复机制。"},
+        "java-api-style": {"status":"not-affected","reason":"仅TypeScript，未用IDEA格式化前端，保持既有风格。"},
+        "logging-exception-safety": {"status":"checked","reason":"恢复不伪造失败或成功，pending保留；主动选择无区域仍真实failed，取消真实cancelled。"},
+        "toc-interaction": {"status":"checked","reason":"用户可在打开向导后继续或取消，避免无意义超时；不新增技术提示，正常高亮不变。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"missing不消耗pending，后续成功/取消只结算一次，merge/seq/token/reissue不变。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"仅调整上传交接状态恢复，不修改SSE分块、UTF-8或Unicode解析。"},
+        "verification-review": {"status":"checked","reason":"先RED后GREEN，upload6/6、forms25/25、typecheck0及独立双审通过；真实浏览器、自然文件对话框和全量NOT_RUN。"}
+      }
     }
   ]
 }

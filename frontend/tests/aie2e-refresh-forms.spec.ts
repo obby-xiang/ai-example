@@ -916,6 +916,7 @@ describe('A7（R-17 · P2）：附件交接卡刷新后的两态', () => {
       toolCallId: 'u1', status: 'missing', reason: '请先打开导入向导第 1 步'
     })
     expect(store.uploadHandoffAvailability()).toBe('missing') // 主按钮禁用（只有放弃可用）
+    expect(api.frontendToolResult).not.toHaveBeenCalled() // 恢复本身零自动回灌
 
     await store.cancelUploadHandoff()
 

@@ -11713,8 +11713,9 @@ export const useAiStore = defineStore('ai', {
          * 供未来重新登记同族「等人」工具时复用。
          *
          * 与 `openGenerativeForm` 同族：**先校验再挂起**，任何异常路径都**带结局回灌收敛**
-         * （绝不让挂起悬空）。三态分流：
-         * - 只读页 / 无上传入口 ⇒ 直接回灌失败（不建卡）；
+         * （绝不让挂起悬空）。分流：
+         * - 恢复路且区域缺失 ⇒ `missing`（懒加载页可能稍后注册；卡保持待决、零回灌，等用户继续/放弃）；
+         * - 实时路且区域缺失 / 只读页 ⇒ 直接回灌失败（不建卡）；
          * - 浏览器无 `showOpenFilePicker` ⇒ `unsupported`（仅主按钮禁用，保留高亮入口）；
          * - 其余 ⇒ `waiting`（等用户手势，失败后可重试）。
          */
@@ -11753,6 +11754,11 @@ export const useAiStore = defineStore('ai', {
             // 通用界面快照删除后不存在“先快照再上传”的调用序，落点判据只看区域是否仍注册。
             const target = resolveUploadRegion(validated.value.ref)
             if (!target) {
+                if (restored) {
+                    // 恢复路：区域可能只是懒加载尚未挂载 —— 武装 missing 等待注册；卡保持待决且零回灌。
+                    await this.rebuildUploadHandoffFromFrame(message, frame)
+                    return
+                }
                 await fail(UPLOAD_NO_REGION_TEXT())
                 return
             }
