@@ -10,7 +10,8 @@
  *   `reconnectSuspendedRun`（断言 `aiApi.reattachRun` 真被调用并能在其上收尾），失败才收口挂起；
  * - C2：`stop()` 在 runId 未知时**不得 abort** 这条 /chat 传输，start 到达后补真实 cancel；
  * - I5：409 不再"猜着取消"（无法证明归属 ⇒ 会误取消另一页签的新轮）；停止意向只在
- *   自身 start 到达（补 cancel）/ 自身传输收尾无 start / 新轮 start / 过期 / 换会话时清理。
+ *   自身 start 命中（补 cancel）/ 自身传输收尾无 start / 过期 / 换会话时清理；
+ *   不同宿主的新轮 start 不清旧意向、也不 abort 旧传输。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
@@ -27,6 +28,7 @@ import { createFakeChat, type FakeChat, type FakeTransport } from './ai-fake-tra
 const api = vi.hoisted(() => ({
   history: vi.fn(),
   runsCurrent: vi.fn(),
+  uiSnapshot: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
   cancel: vi.fn(),
@@ -94,6 +96,7 @@ beforeEach(() => {
   fakeChat = createFakeChat()
   api.history.mockResolvedValue({ sessionId: 'sess', count: 0, messages: [] })
   api.runsCurrent.mockResolvedValue(inboxSnapshot())
+  api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   api.reattachRun.mockImplementation(() => new Promise(() => {}))
   api.chat.mockImplementation(fakeChat.impl)
   api.cancel.mockResolvedValue({})
@@ -110,16 +113,20 @@ afterEach(() => {
 })
 
 describe('M-17 历史重载的轮次守卫', () => {
-  it('M-17 原始：历史在途时开新轮 ⇒ 不以历史整体替换在途 messages', async () => {
+  it('M-17 原始：在途轮期间历史重载不替换在途 messages', async () => {
     const store = useAiStore()
     store.sessionId = 'sess-m17'
     store.historyLoaded = true
 
+    // 先起在途轮，再启动 deferred 历史重载（现行入口下历史在途时 send 会被恢复写闸拦成 not-sent）
+    const { sending, transport, host } = await startRound(store, '新问题')
+
     const history = deferred<AiHistory>()
     api.history.mockImplementation(() => history.promise)
-
     const loading = store.loadHistory()
-    const { sending, transport, host } = await startRound(store, '新问题')
+    await flushPromises()
+    // 历史读取必须真的发起（否则 resolve 与“不整替”断言会空跑）
+    expect(api.history).toHaveBeenCalledTimes(1)
 
     history.resolve({
       sessionId: 'sess-m17',
@@ -162,31 +169,33 @@ describe('M-17 历史重载的轮次守卫', () => {
     const store = useAiStore()
     store.sessionId = 'sess-m17-empty'
     store.historyLoaded = true
-    const host = store.appendAssistantMessage('半截正文')
-    store.upsertToolPart(host, {
+
+    // 先起在途轮，并在本轮宿主上挂一张 pending 确认门，再启动空历史重载
+    const { sending, transport, host } = await startRound(store, '新问题')
+    transport.emit({
+      type: 'confirm_request',
+      runId: 'run-m17-empty',
       toolCallId: 'confirm-inflight',
       name: 'start_export',
-      kind2: 'CONFIRM',
-      status: 'pending',
       args: '{}',
-      requiresAction: true
-    })
+      seq: '1'
+    } as SseFrame)
+    await flushPromises()
 
     const history = deferred<AiHistory>()
     api.history.mockImplementation(() => history.promise)
-
     const loading = store.loadHistory()
-    const { sending, transport } = await startRound(store, '新问题')
+    await flushPromises()
+    expect(api.history).toHaveBeenCalledTimes(1)
 
     history.resolve({ sessionId: 'sess-m17-empty', count: 0, feedbacks: {}, messages: [] } as AiHistory)
     await loading
 
-    expect(host.parts.find((part) => part.kind === 'tool')).toMatchObject({
-      status: 'pending',
-      requiresAction: true
-    })
+    expect(host.parts.find((part) => part.kind === 'tool' && part.toolCallId === 'confirm-inflight'))
+      .toMatchObject({ status: 'pending', requiresAction: true })
+    expect(store.loading).toBe(true)
 
-    transport.close({ terminal: true })
+    transport.close({ suspended: true })
     await sending
   })
 })
@@ -196,6 +205,17 @@ describe('M-18 建卡失败 + 回灌（C1：先提交，成功续流）', () => 
     const store = useAiStore()
     store.sessionId = 'sess-m18'
     store.historyLoaded = true
+    // 权威快照（RUNNING）：续流/重挂路径需要合法 coveredSeq；request 帧补真实 seq
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-m18',
+      sessionId: 'sess-m18',
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '1',
+      status: 'RUNNING',
+      parts: [],
+      pending: []
+    })
     let reattach: SseFrameHandlers | null = null
     api.reattachRun.mockImplementation((_runId: string, handlers: SseFrameHandlers) => {
       reattach = handlers
@@ -208,7 +228,8 @@ describe('M-18 建卡失败 + 回灌（C1：先提交，成功续流）', () => 
       runId: 'run-m18',
       toolCallId: 'gf-broken',
       name: 'generative_form',
-      args: '{}'
+      args: '{}',
+      seq: '1'
     } as SseFrame)
     // 挂起即断：服务端在请求帧之后主动收流（真实时序）
     transport.close({ suspended: true })
@@ -332,7 +353,7 @@ describe('M-18 建卡失败 + 回灌（C1：先提交，成功续流）', () => 
     await flushPromises()
 
     expect(host.parts.find((item) => item.kind === 'tool' && item.toolCallId === 'upload-ref'))
-      .toMatchObject({ status: 'rejected', requiresAction: false })
+      .toMatchObject({ status: 'failed', requiresAction: false })
     expect(store.suspended).toBe(false)
 
     transport.close({ suspended: true })
@@ -369,7 +390,7 @@ describe('M-19 start 帧之前停止（C2：传输保留 + 真实补 cancel）',
     expect(store.stopIntent).toBeNull()
   })
 
-  it('C2 反向：旧意向不得取消新轮的 start（新轮宿主不同 ⇒ 不补 cancel，意向随之清理）', async () => {
+  it('C2 反向：旧意向不得取消新轮；新轮 start 不清旧意向/不 abort 旧传输，等旧轮自身收尾清理', async () => {
     const store = useAiStore()
     store.sessionId = 'sess-m19-new-round'
     store.historyLoaded = true
@@ -384,11 +405,19 @@ describe('M-19 start 帧之前停止（C2：传输保留 + 真实补 cancel）',
 
     expect(api.cancel).not.toHaveBeenCalled()
     expect(store.stoppedRunId).toBeNull()
-    expect(store.stopIntent).toBeNull()
+    // 现行语义：不同宿主的新轮 start 不清旧停止意向，也不主动 abort 旧传输
+    expect(store.stopIntent).toBeTruthy()
+    expect(first.transport.aborted).toBe(false)
 
+    // 等被停轮自己的连接收尾后再清理意向；仍不取消新轮
     first.transport.close({ terminal: true })
+    await first.sending
+    await flushPromises()
+    expect(store.stopIntent).toBeNull()
+    expect(api.cancel).not.toHaveBeenCalled()
+
     second.transport.close({ terminal: true })
-    await Promise.all([first.sending, second.sending])
+    await second.sending
   })
 
   it('I5 跨页签：停止意向不得取消另一页签的新轮（409 只登记，不猜归属）', async () => {
@@ -598,8 +627,8 @@ describe('N4 帧归属先于 seq 记账', () => {  it('N4 原始：旧宿主的�
   })
 })
 
-describe('N5 新轮 start 让旧停止意向失效时收掉旧传输', () => {
-  it('N5 原始：新轮 start 使旧意向作废 ⇒ 顺手 abort 旧 /chat 传输（不再空等到首帧超时）', async () => {
+describe('N5 新轮 start 不清理旧停止意向/不收旧传输（等被停轮自身收尾）', () => {
+  it('N5 原始：新轮 start 不取消也不收旧传输；旧轮收尾后才清理意向', async () => {
     const store = useAiStore()
     store.sessionId = 'sess-n5'
     store.historyLoaded = true
@@ -613,15 +642,21 @@ describe('N5 新轮 start 让旧停止意向失效时收掉旧传输', () => {
     second.transport.emit({ type: 'start', runId: 'run-second' } as SseFrame)
     await flushPromises()
 
-    // 归属判断不变：新轮不被旧意向取消
+    // 归属判断不变：新轮不被旧意向取消；旧意向与旧传输都保留（被停轮唯一补 cancel 通道）
     expect(api.cancel).not.toHaveBeenCalled()
     expect(store.stoppedRunId).toBeNull()
+    expect(store.stopIntent).toBeTruthy()
+    expect(first.transport.aborted).toBe(false)
+
+    // 等被停轮自己的连接收尾 ⇒ 意向清理，仍不取消新轮
+    first.transport.close({ terminal: true })
+    await first.sending
+    await flushPromises()
     expect(store.stopIntent).toBeNull()
-    // 旧传输在这一刻已无意义 ⇒ 收掉（否则它会一直挂到 45s 首帧超时才结束）
-    expect(first.transport.aborted).toBe(true)
+    expect(api.cancel).not.toHaveBeenCalled()
 
     second.transport.close({ terminal: true })
-    await Promise.all([first.sending, second.sending])
+    await second.sending
   })
 
   it('N5 相邻：自身 start 命中（补 cancel）同样收掉该传输，且只收自己的', async () => {
