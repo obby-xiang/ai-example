@@ -366,13 +366,14 @@ describe('4 · 失效确认卡禁用批准与拒绝', () => {
     )
   }
 
-  it('本轮运行态已失效 ⇒ 批准与拒绝一并禁用；未失效时两钮可用', async () => {
+  it('会话已过期 ⇒ 批准与拒绝一并禁用；alive 时两钮可用', async () => {
     const store = useAiStore()
     store.activeRunId = 'run-x'
-    store.runExpiry = { runId: 'run-x', remainingMs: 1_000, expiresAt: null, receivedAtMs: Date.now() - 5_000 }
+    // 现行过期只读由会话状态驱动（runExpiry 已退役）。
+    store.sessionExpiryState = 'expired'
     const wrapper = await mountPanel([pendingGate()])
 
-    expect(wrapper.find('[data-testid="run-expiry-expired"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="session-expired-readonly"]').exists()).toBe(true)
     const buttons = wrapper.find('[data-testid="gate-actions"]').findAll('button')
     expect(buttons).toHaveLength(2)
     for (const button of buttons) {
@@ -380,11 +381,12 @@ describe('4 · 失效确认卡禁用批准与拒绝', () => {
     }
     wrapper.unmount()
 
-    // 负例：同一张卡，寿命未到时两钮可用
+    // 负例：同一张卡，会话仍有效时两钮可用
     const store2 = useAiStore()
     store2.activeRunId = 'run-y'
-    store2.runExpiry = { runId: 'run-y', remainingMs: 600_000, expiresAt: null, receivedAtMs: Date.now() }
+    store2.sessionExpiryState = 'alive'
     const wrapper2 = await mountPanel([pendingGate()])
+    expect(wrapper2.find('[data-testid="session-expired-readonly"]').exists()).toBe(false)
     const live = wrapper2.find('[data-testid="gate-actions"]').findAll('button')
     for (const button of live) {
       expect(button.attributes('disabled')).toBeUndefined()
@@ -419,8 +421,8 @@ describe('4 · 失效确认卡禁用批准与拒绝', () => {
   })
 })
 
-describe('5 · 确认卡展开按本轮未终态', () => {
-  it('确认卡展开按本轮未终态：决策在途且本轮未收口时不折叠，收口后才收成卡头行', async () => {
+describe('5 · 确认卡批准后保持展开', () => {
+  it('确认卡批准后（决策在途/收口）保持展开，不折叠回弹', async () => {
     const store = useAiStore()
     const msg = buildMessage(
       [{ kind: 'tool', seg: 0, toolCallId: 'c1', name: 'start_export', kind2: 'CONFIRM', status: 'pending', args: '{"taskId":1}', requiresAction: true }],
@@ -449,10 +451,10 @@ describe('5 · 确认卡展开按本轮未终态', () => {
     await nextTick()
     expect(wrapper.find('[data-testid="ro-body-c1"]').attributes('style') ?? '').not.toContain('display: none')
 
-    // 结局帧撤掉在途态 ⇒ 本轮收口 ⇒ 才收成卡头行
+    // 结局帧撤掉在途态 ⇒ 本轮收口：现行卡面保持批准时固定的展开态，不折叠
     store.clearGateSubmission('c1')
     await nextTick()
-    expect(wrapper.find('[data-testid="ro-body-c1"]').attributes('style') ?? '').toContain('display: none')
+    expect(wrapper.find('[data-testid="ro-body-c1"]').attributes('style') ?? '').not.toContain('display: none')
     wrapper.unmount()
   })
 

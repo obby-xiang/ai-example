@@ -251,7 +251,7 @@ describe('确认卡 · 展开稳定', () => {
     wrapper.unmount()
   })
 
-  it('恢复结束且本轮仍在收流 ⇒ 已决只读卡按"回合未结束"重新展开（正半支）', async () => {
+  it('已决只读卡按结论折叠：恢复结束且本轮仍在收流也不展开', async () => {
     const store = useAiStore()
     const decided = message('a-hist', [gatePart('succeeded', false)], { streaming: true, done: false })
     store.loading = true
@@ -265,8 +265,9 @@ describe('确认卡 · 展开稳定', () => {
     store.restoringRecovery = false
     await settle(wrapper)
     expect(store.loading).toBe(true)
-    expect(wrapper.find('[data-testid="ro-toggle-c1"]').attributes('aria-expanded')).toBe('true')
-    expect(wrapper.find('[data-testid="ro-body-c1"]').attributes('style') ?? '').not.toContain('display: none')
+    // 折叠按结论（succeeded）判定，不随恢复期结束/仍在收流重新展开。
+    expect(wrapper.find('[data-testid="ro-toggle-c1"]').attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('[data-testid="ro-body-c1"]').attributes('style') ?? '').toContain('display: none')
     wrapper.unmount()
   })
 
@@ -275,23 +276,23 @@ describe('确认卡 · 展开稳定', () => {
    * 只看 `loading && !restoringRecovery` 会在"流中手动重载"与"自动恢复两次 attempt 之间"
    * 各把卡折一次再展开（最多两轮），BASE 在这两条路径是保持展开。
    */
-  it('流中进入恢复期（进入时 loading=true）：已决只读卡保持展开', async () => {
+  it('流中进入恢复期（进入时 loading=true）：已决只读卡仍按结论折叠', async () => {
     const store = useAiStore()
     const decided = message('a-hist', [gatePart('succeeded', false)], { streaming: true, done: false })
     store.loading = true
 
     const wrapper = await mountPanel([decided])
-    expect(expandedOf(wrapper, 'c1')).toBe(true)
+    expect(expandedOf(wrapper, 'c1')).toBe(false)
 
-    // 用户点「重新载入」/ 自动恢复进入：这一轮本来就在收流
+    // 用户点「重新载入」/ 自动恢复进入：折叠形态不变
     store.restoringRecovery = true
     await settle(wrapper)
-    expect(expandedOf(wrapper, 'c1')).toBe(true)
-    expect(wrapper.find('[data-testid="ro-body-c1"]').attributes('style') ?? '').not.toContain('display: none')
+    expect(expandedOf(wrapper, 'c1')).toBe(false)
+    expect(wrapper.find('[data-testid="ro-body-c1"]').attributes('style') ?? '').toContain('display: none')
     wrapper.unmount()
   })
 
-  it('连续两次恢复 attempt 之间不折（loading 恒真，标志一真一假来回）', async () => {
+  it('连续两次恢复 attempt 之间保持折叠（loading 恒真，标志一真一假来回）', async () => {
     const store = useAiStore()
     const decided = message('a-hist', [gatePart('succeeded', false)], { streaming: true, done: false })
     store.loading = true
@@ -312,16 +313,16 @@ describe('确认卡 · 展开稳定', () => {
     await settle(wrapper)
     states.push(expandedOf(wrapper, 'c1'))
 
-    expect(states).toEqual([true, true, true, true, true])
+    expect(states).toEqual([false, false, false, false, false])
 
-    // 恢复窗口结束且这一轮确实收口 ⇒ 才收成卡头行（不会停在"永续展开"）
+    // 收口后同样是折叠形态（不存在"永续展开"）。
     store.loading = false
     await settle(wrapper)
     expect(expandedOf(wrapper, 'c1')).toBe(false)
     wrapper.unmount()
   })
 
-  it('首次历史恢复（进入时 loading=false）仍不展开：采样看进入时刻，不看恢复期内的 loading 变化', async () => {
+  it('首次历史恢复（进入时 loading=false）不展开：折叠按结论，不看恢复期内的 loading 变化', async () => {
     const store = useAiStore()
     const decided = message('a-hist', [gatePart('succeeded', false)], { streaming: true, done: false })
     store.loading = false
@@ -337,14 +338,14 @@ describe('确认卡 · 展开稳定', () => {
     await settle(wrapper)
     expect(expandedOf(wrapper, 'c1')).toBe(false)
 
-    // 恢复结束、确实在收流 ⇒ 按既有口径展开
+    // 恢复结束、确实在收流 ⇒ 仍按结论折叠
     store.restoringRecovery = false
     await settle(wrapper)
-    expect(expandedOf(wrapper, 'c1')).toBe(true)
+    expect(expandedOf(wrapper, 'c1')).toBe(false)
     wrapper.unmount()
   })
 
-  it('批准 → 重连 → 完成：外壳不卸载、展开不折叠回弹，终态收口后不复弹', async () => {
+  it('批准 → 重连 → 完成：外壳不卸载、批准后保持展开（现行卡面）', async () => {
     const store = useAiStore()
     const part = gatePart('pending', true)
     const msg = message('a-park', [part], { done: false, pendingCall: pendingGate() })
@@ -374,14 +375,19 @@ describe('确认卡 · 展开稳定', () => {
     store.loading = false
     store.suspended = false
     store.clearGateSubmission('c1')
-    store.messages[0]!.parts[0] = gatePart('succeeded', false)
+    // 经响应式代理改段字段（与其它用例同口径；整段替换不会触发 v-memo 依赖）。
+    const live = store.messages[0]!.parts[0] as ToolPart
+    live.status = 'succeeded'
+    live.requiresAction = false
+    live.decision = 'approved'
     await settle(wrapper)
     states.push(expandedOf(wrapper, 'c1'))
     // 再等一帧：不得回弹
     await settle(wrapper)
     states.push(expandedOf(wrapper, 'c1'))
 
-    expect(states).toEqual([true, true, true, false, false])
+    // 现行卡面：批准时 keepCurrentCardExpanded 固定展开，终态收口也不折叠回弹。
+    expect(states).toEqual([true, true, true, true, true])
     // 外壳始终是同一个 DOM 节点（不卸载、不换 key）
     const resolved = wrapper.find('[data-testid="hitl-receipt"]')
     expect(resolved.exists()).toBe(true)
@@ -436,9 +442,10 @@ describe('滚动 · stick-to-bottom', () => {
     const store = useAiStore()
     ;(store.messages[0]!.parts[0] as { kind: 'text'; text: string }).text += '\n补一段说明。'
     // 同一帧：watch 二次钉底 + RO 重复回调（真实浏览器里两者会同时到）
-    captured.cb?.([{ target: wrap } as unknown as ResizeObserverEntry], {} as ResizeObserver)
+    // 现行消费方读 contentRect.width（RO 语义宽度）；假条目必须带同形字段。
+    captured.cb?.([{ target: wrap, contentRect: { width: 320 } } as unknown as ResizeObserverEntry], {} as ResizeObserver)
     await settle(wrapper)
-    captured.cb?.([{ target: wrap } as unknown as ResizeObserverEntry], {} as ResizeObserver)
+    captured.cb?.([{ target: wrap, contentRect: { width: 320 } } as unknown as ResizeObserverEntry], {} as ResizeObserver)
     await settle(wrapper)
 
     const atBottom = wrap.scrollHeight - wrap.clientHeight
@@ -464,7 +471,7 @@ describe('滚动 · stick-to-bottom', () => {
 
     const store = useAiStore()
     ;(store.messages[0]!.parts[0] as { kind: 'text'; text: string }).text += '\n再补一段。'
-    captured.cb?.([{ target: wrap } as unknown as ResizeObserverEntry], {} as ResizeObserver)
+    captured.cb?.([{ target: wrap, contentRect: { width: 320 } } as unknown as ResizeObserverEntry], {} as ResizeObserver)
     await settle(wrapper)
 
     expect(probe.top).toBe(before)
