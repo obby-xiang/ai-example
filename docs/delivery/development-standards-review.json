@@ -38135,6 +38135,30 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"仅调整已解析结构化段的恢复与连接复用，不修改SSE分块、UTF-8或Unicode解析。"},
         "verification-review": {"status":"checked","reason":"F/G/M/C直接RED/GREEN及4个补充边界测试真实，独立DeepSeek与K3最终批准；r2 11红属loadHistory另批，form6红、全量和真实浏览器NOT_RUN，夹具类型错误已在main另批修复。"}
       }
+    },
+    {
+      "fingerprint": "sha256:d326b13a282ed3d616d12a2d032309047df03bbca65712635a5b5f1a8f38d43c",
+      "status": "reviewed",
+      "reason": "修复reissue→claim WON→浏览器执行后结果被DECIDE误判DUPLICATE：新增严格claim-aware FRONTEND_RESULT分支，只有run/tool、未结算pending、claim账本和claimedEpoch/claimantId/executionToken精确一致才允许写回，其他人工决策、取消、超时和重复仍走原保护。ConfirmGate仅对权威条目中精确认领的请求走新口，实时无claim路径不变。Decide9/0、Gate3/0，隔离真实Redis3/3 Skipped0，错误身份/重复/错run/tool/无账本均零写；独立DeepSeek最终PASS，K3终审APPROVED。默认CI真Lua NOT_RUN，Redis5.0与B1+B2端到端后续验证。",
+      "reviewedAt": "2026-12-10T22:18:34+08:00",
+      "reviewer": "DeepSeek施工agent-382；独立DeepSeek agent-301与agent-368最终PASS；K3.1 Pro agent-1648终审APPROVED",
+      "specChanges": [
+        {"change":"FRONTEND_RESULT在精确认领匹配时可绕过claim evidence冲突。","reason":"原脚本把已认领等同已结算，唯一WON者结果必被拒绝。","impact":"必须run/tool、pending未结算、claim ledger及epoch/claimant/token全部一致；错误身份和重复零写，原decided guard/TTL不变。"},
+        {"change":"ConfirmGate按权威pending和请求双因子选择claim-aware结果入口。","reason":"确保请求不可伪造认领，实时无claim结果仍走旧口。","impact":"空值或不匹配走原严格校验，单结果帧和续跑语义不变；有效WON旧epoch允许收尾，新reissue轮换token后旧结果拒绝。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java","status":"checked","reason":"从权威pending核对claimedEpoch/claimant/token并路由精确认领结果，未放宽实时或伪造请求。"},
+        {"path":"backend/src/main/java/com/example/configmgr/ai/run/RunStore.java","status":"checked","reason":"DECIDE Lua ARGV6至8与Java顺序一致，唯一claim-aware分支保持原子写入、decided guard和三键TTL，其他分支原样。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有DECIDE Lua、claim账本、ConfirmGate和FakeLeaseRedis，无新依赖、脚本或第二结果通道。"},
+        "java-api-style": {"status":"checked","reason":"RunStore与ConfirmGate IDEA Reformat返回ok，最终test-compile BUILD SUCCESS。"},
+        "logging-exception-safety": {"status":"checked","reason":"错误身份和重复保持拒绝且零写，未吞409或包装成功；结果帧恰好一次，真实失败可观测。"},
+        "toc-interaction": {"status":"checked","reason":"合法浏览器动作后可静默收尾续跑，不新增提示或重复执行；伪造/重复仍拒绝。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"同一Lua原子校验run/tool/claim三元组与未结算状态，claim账本不可由请求伪造，CAS/decided/TTL不变；旧epoch口径经K3裁定。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"仅修改结构化结果判定和Redis脚本，不改SSE分块、UTF-8或Unicode解析。"},
+        "verification-review": {"status":"checked","reason":"TDD RED/GREEN、Decide9/0、Gate3/0、真实隔离Memurai3/3及N1/N2证据齐全，独立DeepSeek和K3批准；真Lua默认CI与Redis5.0 NOT_RUN，B1+B2端到端待合入。"}
+      }
     }
   ]
 }

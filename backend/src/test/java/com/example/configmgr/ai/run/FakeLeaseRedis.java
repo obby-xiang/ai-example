@@ -116,6 +116,9 @@ public final class FakeLeaseRedis {
 	/** 决策 guard 与完整 pending 的同槽原子写（与 {@code RunStore#DECIDE_PENDING_SCRIPT} 注释一致）。 */
 	static final String DECIDE_PENDING_MARK = "DECIDE_PENDING";
 
+	/** 前端认领（{@code RunStore#CLAIM_FRONTEND_EXECUTION_SCRIPT}）。 */
+	static final String CLAIM_FRONTEND_EXECUTION_MARK = "CLAIM_FRONTEND_EXECUTION";
+
 	/** 取消收敛：原 epoch 内未认领未执行的 PENDING/APPROVED 同槽写取消结局。 */
 	static final String CANCEL_PENDING_MARK = "CANCEL_PENDING";
 
@@ -924,6 +927,14 @@ public final class FakeLeaseRedis {
 			touchTtl(key, Duration.ofMillis(Long.parseLong(str(args.get(2)))));
 			return 1L;
 		}
+		if (body.contains(CLAIM_FRONTEND_EXECUTION_MARK)) {
+			// 前端认领脚本（{@code RunStore.CLAIM_FRONTEND_EXECUTION_SCRIPT}）：fence/取消/run 快照
+			// → 令牌与未认领判据 → claim 值 + pending 认领字段同槽写，可选推进 uiver/快照。
+			return claimFrontendExecution(str(keys.get(0)), str(keys.get(1)), str(keys.get(2)), str(keys.get(3)),
+					str(keys.get(4)), str(keys.get(5)), str(keys.get(6)),
+					str(args.get(0)), str(args.get(1)), str(args.get(2)), str(args.get(3)), str(args.get(4)),
+					str(args.get(5)), str(args.get(6)), str(args.get(7)), str(args.get(8)), str(args.get(9)));
+		}
 		if (body.contains(CANCEL_PENDING_MARK)) {
 			// 取消脚本（{@code RunStore.CANCEL_PENDING_SCRIPT}）：fence(epoch) → pending 状态/证据
 			// → claim 位 → decided 前置；成功才同槽写 pending/decided 并续三键 TTL。
@@ -933,10 +944,12 @@ public final class FakeLeaseRedis {
 		}
 		if (body.contains(DECIDE_PENDING_MARK)) {
 			// 决策脚本（{@code RunStore.DECIDE_PENDING_SCRIPT}）：pending 必须仍为 PENDING 且无执行证据，
-			// decided guard 同槽落档；repair 只补"guard 已在、pending 未改"的半状态。
+			// decided guard 同槽落档；repair 只补"guard 已在、pending 未改"的半状态。ARGV6..8 是
+			// 认领者交回结果的精确三元组（普通决策传空）。
 			return decidePending(str(keys.get(0)), str(keys.get(1)), str(keys.get(2)), str(args.get(0)),
 					str(args.get(1)), str(args.get(2)), Duration.ofMillis(Long.parseLong(str(args.get(3)))),
-					str(args.get(4)));
+					str(args.get(4)), args.size() > 5 ? str(args.get(5)) : "",
+					args.size() > 6 ? str(args.get(6)) : "", args.size() > 7 ? str(args.get(7)) : "");
 		}
 		if (body.contains("CLAIM_EXECUTION")) {
 			// 认领脚本（{@code RunStore.CLAIM_EXECUTION_SCRIPT}）：fence → 取消 → pending 状态/证据
@@ -1087,13 +1100,142 @@ public final class FakeLeaseRedis {
 	}
 
 	/**
+	 * {@code -- CLAIM_FRONTEND_EXECUTION}：逐行复刻 {@code RunStore#CLAIM_FRONTEND_EXECUTION_SCRIPT}。
+	 *
+	 * <p>返回与 Lua 相同：{@code {won, reason, fence, version}}；{@code reason} 用 {@code LOST_*} 编码
+	 * 输在哪里（{@code RunStore#claimFrontendExecution} 对外归一成 LOST）。
+	 */
+	private List<Object> claimFrontendExecution(String claimKey, String pendingKey, String fenceKey, String cancelKey,
+			String runKey, String uiSnapshotKey, String uiVersionKey, String field, String reqEpochRaw,
+			String claimant, String token, String instance, String nowMsRaw, String ttlRaw, String expectedUiver,
+			String nextVersionRaw, String snapshotJson) {
+		if (claimant == null || claimant.isEmpty()) {
+			return List.of(0L, "LOST", 0L, 0L);
+		}
+		long reqEpoch = Long.parseLong(reqEpochRaw);
+		long fence = parseOrZero(this.strings.get(fenceKey));
+		if (fence > 0L && reqEpoch < fence) {
+			return List.of(0L, "STALE", fence, 0L);
+		}
+		if (this.strings.containsKey(cancelKey) || this.setsByKey.containsKey(cancelKey)
+				|| this.hashTables.containsKey(cancelKey)) {
+			return List.of(0L, "CANCELLED", fence, 0L);
+		}
+		String runRaw = this.strings.get(runKey);
+		if (runRaw == null) {
+			return List.of(0L, "LOST", fence, 0L);
+		}
+		Map<String, Object> run;
+		try {
+			run = MAPPER.readValue(runRaw, Map.class);
+		}
+		catch (Exception ex) {
+			return List.of(0L, "LOST", fence, 0L);
+		}
+		String runStatus = String.valueOf(run.get("status"));
+		if ("CANCELLED".equals(runStatus)) {
+			return List.of(0L, "CANCELLED", fence, 0L);
+		}
+		if (luaNumber(run.get("runEpoch")) != reqEpoch) {
+			return List.of(0L, "STALE", fence, 0L);
+		}		if (!"SUSPENDED".equals(runStatus)) {
+			return List.of(0L, "LOST_STATUS", fence, 0L);
+		}
+		Map<String, String> pending = table(pendingKey);
+		String raw = pending.get(field);
+		if (raw == null) {
+			return List.of(0L, "LOST_MISSING", fence, 0L);
+		}
+		Map<String, Object> obj;
+		try {
+			obj = MAPPER.readValue(raw, Map.class);
+		}
+		catch (Exception ex) {
+			return List.of(0L, "LOST_BAD", fence, 0L);
+		}
+		String claimValue = reqEpoch + "|" + claimant + "|" + token;
+		String existing = table(claimKey).get(field);
+		if (existing != null) {
+			// 同一令牌可能被多个页签持有：只有写下这条认领的 claimant 才能幂等重复 WON。
+			if (!existing.equals(claimValue)) {
+				return List.of(0L, "LOST_OTHER_CLAIMANT", fence, 0L);
+			}
+			boolean settled = !"PENDING".equals(String.valueOf(obj.get("status")))
+					|| Boolean.TRUE.equals(obj.get("executed")) || luaNumber(obj.get("executedAtMs")) > 0L
+					|| (obj.get("resultText") instanceof String text && !text.isEmpty());
+			if (settled) {
+				return List.of(0L, "LOST_SETTLED", fence, 0L);
+			}
+			return List.of(1L, "WON", fence, parseOrZero(this.strings.get(uiVersionKey)));
+		}
+		String versionRaw = this.strings.get(uiVersionKey);
+		if ("-".equals(expectedUiver)) {
+			if (versionRaw != null) {
+				return List.of(0L, "STALE", fence, 0L);
+			}
+		}
+		else if (versionRaw == null || parseOrZero(versionRaw) != parseOrZero(expectedUiver)) {
+			return List.of(0L, "STALE", fence, parseOrZero(versionRaw));
+		}
+		if (!"PENDING".equals(String.valueOf(obj.get("status")))) {
+			return List.of(0L, "LOST_PENDING", fence, 0L);
+		}
+		if (!"FRONTEND".equals(String.valueOf(obj.get("kind")))) {
+			return List.of(0L, "LOST_KIND", fence, 0L);
+		}
+		if (Boolean.TRUE.equals(obj.get("hitl"))) {
+			return List.of(0L, "LOST_HITL", fence, 0L);
+		}
+		if (!token.equals(String.valueOf(obj.get("executionToken")))) {
+			return List.of(0L, "STALE", fence, 0L);
+		}
+		boolean evidence = Boolean.TRUE.equals(obj.get("executed")) || luaNumber(obj.get("claimedAtMs")) > 0L
+				|| luaNumber(obj.get("claimedEpoch")) > 0L || luaNumber(obj.get("executedAtMs")) > 0L;
+		if (evidence) {
+			return List.of(0L, "LOST_EVIDENCE", fence, 0L);
+		}
+		if (obj.get("executedBy") != null) {
+			return List.of(0L, "LOST_EXECUTEDBY", fence, 0L);
+		}
+		if (obj.get("claimantId") != null) {
+			return List.of(0L, "LOST_CLAIMANT", fence, 0L);
+		}
+		obj.put("claimedAtMs", Long.parseLong(nowMsRaw));
+		obj.put("claimedEpoch", reqEpoch);
+		obj.put("claimantId", claimant);
+		obj.put("executedBy", instance);
+		obj.put("executed", false);
+		try {
+			pending.put(field, MAPPER.writeValueAsString(obj));
+		}
+		catch (Exception ex) {
+			throw new IllegalStateException(ex);
+		}
+		table(claimKey).put(field, claimValue);
+		Duration ttl = Duration.ofMillis(Long.parseLong(ttlRaw));
+		touchTtl(pendingKey, ttl);
+		touchTtl(claimKey, ttl);
+		long nextVersion = parseOrZero(nextVersionRaw);
+		if (nextVersion > 0L) {
+			if (snapshotJson != null && !snapshotJson.isEmpty()) {
+				this.strings.put(uiSnapshotKey, snapshotJson);
+				touchTtl(uiSnapshotKey, ttl);
+			}
+			this.strings.put(uiVersionKey, String.valueOf(nextVersion));
+			touchTtl(uiVersionKey, ttl);
+		}
+		return List.of(1L, "WON", fence, nextVersion);
+	}
+
+	/**
 	 * {@code -- DECIDE_PENDING}：逐行复刻 {@code RunStore#DECIDE_PENDING_SCRIPT}。
 	 *
 	 * <p>返回与 Lua 相同：{@code {written, guardOrEmpty, code}}；{@code repair}（仅补齐
 	 * "decided 已在、pending 未改"的旧版半状态）时不覆盖 decided，也不重复返回新 guard。
 	 */
 	private List<Object> decidePending(String pendingKey, String decidedKey, String claimKey, String field,
-			String fullPendingJson, String decidedValue, Duration ttl, String expectedGuard) {
+			String fullPendingJson, String decidedValue, Duration ttl, String expectedGuard, String expectedEpoch,
+			String expectedClaimant, String expectedToken) {
 		Map<String, String> pending = table(pendingKey);
 		String raw = pending.get(field);
 		if (raw == null) {
@@ -1119,13 +1261,33 @@ public final class FakeLeaseRedis {
 		if (prev == null && !expectedGuard.isEmpty()) {
 			return List.of(0L, "", "CONFLICT_DECIDED");
 		}
-		boolean evidence = Boolean.TRUE.equals(obj.get("executed")) || number(obj.get("claimedAtMs")) > 0L
-				|| number(obj.get("claimedEpoch")) > 0L || number(obj.get("executedAtMs")) > 0L
-				|| obj.get("executedBy") != null;
 		Map<String, String> claim = this.hashTables.get(claimKey);
-		boolean claimed = claim != null && claim.containsKey(field);
-		if (claimed || evidence) {
-			return List.of(0L, prev == null ? "" : prev, "CONFLICT_CLAIMED");
+		if ("FRONTEND_RESULT".equals(requested) && !expectedEpoch.isEmpty() && !expectedClaimant.isEmpty()
+				&& !expectedToken.isEmpty()) {
+			// 认领者交回前端结果：只有认领三元组与 claim 值、条目字段精确一致且未结算才放行。
+			boolean unclaimed = !Boolean.TRUE.equals(obj.get("executed")) && luaNumber(obj.get("executedAtMs")) == 0L
+					&& !(obj.get("resultText") instanceof String text && !text.isEmpty());
+			if (!unclaimed) {
+				return List.of(0L, prev == null ? "" : prev, "CONFLICT_STATUS");
+			}
+			String claimValue = expectedEpoch + "|" + expectedClaimant + "|" + expectedToken;
+			String storedClaim = claim == null ? null : claim.get(field);
+			if (!"FRONTEND".equals(String.valueOf(obj.get("kind")))
+					|| luaNumber(obj.get("claimedEpoch")) != parseOrZero(expectedEpoch)
+					|| !expectedClaimant.equals(String.valueOf(obj.get("claimantId")))
+					|| !expectedToken.equals(String.valueOf(obj.get("executionToken")))
+					|| !claimValue.equals(storedClaim)) {
+				return List.of(0L, prev == null ? "" : prev, "CONFLICT_CLAIMED");
+			}
+		}
+		else {
+			boolean evidence = Boolean.TRUE.equals(obj.get("executed")) || number(obj.get("claimedAtMs")) > 0L
+					|| number(obj.get("claimedEpoch")) > 0L || number(obj.get("executedAtMs")) > 0L
+					|| obj.get("executedBy") != null;
+			boolean claimed = claim != null && claim.containsKey(field);
+			if (claimed || evidence) {
+				return List.of(0L, prev == null ? "" : prev, "CONFLICT_CLAIMED");
+			}
 		}
 		pending.put(field, fullPendingJson);
 		if (!repair) {
@@ -1815,6 +1977,17 @@ public final class FakeLeaseRedis {
 	/** 记录里的数值（缺字段/坏值 ⇒ 0）。 */
 	private static long number(Object value) {
 		return value instanceof Number number ? number.longValue() : 0L;
+	}
+
+	/**
+	 * Lua {@code tonumber(...) or 0} 口径：真脚本体里 epoch/时间既可能是 JSON 数字，也可能是十进制
+	 * 数字串（{@code RunSnapshot}/{@code PendingToolCall} 的落库形态就是字符串），替身必须同口径。
+	 */
+	private static long luaNumber(Object value) {
+		if (value instanceof Number number) {
+			return number.longValue();
+		}
+		return value instanceof String text ? parseOrZero(text) : 0L;
 	}
 
 	/** 数字串 → long（缺失/坏值按 0，{@code INCR} 的起点口径）。 */

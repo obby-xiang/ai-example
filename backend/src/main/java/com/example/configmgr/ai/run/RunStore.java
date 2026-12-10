@@ -845,7 +845,8 @@ public class RunStore {
     private static final RedisScript<List> DECIDE_PENDING_SCRIPT = new DefaultRedisScript<>("""
             -- DECIDE_PENDING: decided guard 与完整 pending 同槽原子写
             -- KEYS: pending, decided, claim
-            -- ARGV: field, fullPendingJson, decidedValue, ttlMs, expectedGuard
+            -- ARGV: field, fullPendingJson, decidedValue, ttlMs, expectedGuard,
+            --       expectedClaimedEpoch, expectedClaimantId, expectedExecutionToken
             local field = ARGV[1]
             local raw = redis.call('HGET', KEYS[1], field)
             if not raw then return {0, '', 'MISSING'} end
@@ -857,11 +858,30 @@ public class RunStore {
             local repair = ARGV[5] ~= '' and prev == ARGV[5] and requested == (prev:match('^([^|]+)') or '')
             if prev and not repair then return {0, prev, 'CONFLICT_DECIDED'} end
             if not prev and ARGV[5] ~= '' then return {0, '', 'CONFLICT_DECIDED'} end
-            local evidence = obj['executed'] == true or (tonumber(obj['claimedAtMs']) or 0) > 0
-                or (tonumber(obj['claimedEpoch']) or 0) > 0 or (tonumber(obj['executedAtMs']) or 0) > 0
-            if obj['executedBy'] and obj['executedBy'] ~= cjson.null then evidence = true end
-            if redis.call('HEXISTS', KEYS[3], field) == 1 or evidence then
-              return {0, prev or '', 'CONFLICT_CLAIMED'}
+            -- 认领者交回前端结果：唯一可绕过 claim 证据的分支。只有认领三元组与 claim 值、条目字段
+            -- 全部精确一致且条目仍未结算时才放行；人工审批/拒绝/超时/取消/重复结果仍走下面的证据保护。
+            local expectedEpoch = ARGV[6] or ''
+            local expectedClaimant = ARGV[7] or ''
+            local expectedToken = ARGV[8] or ''
+            if requested == 'FRONTEND_RESULT' and expectedEpoch ~= '' and expectedClaimant ~= ''
+                and expectedToken ~= '' then
+              local unclaimed = obj['executed'] ~= true and (tonumber(obj['executedAtMs']) or 0) == 0
+                  and not (type(obj['resultText']) == 'string' and obj['resultText'] ~= '')
+              if not unclaimed then return {0, prev or '', 'CONFLICT_STATUS'} end
+              local claimValue = expectedEpoch .. '|' .. expectedClaimant .. '|' .. expectedToken
+              if obj['kind'] ~= 'FRONTEND' or tonumber(obj['claimedEpoch']) ~= tonumber(expectedEpoch)
+                  or tostring(obj['claimantId']) ~= expectedClaimant
+                  or tostring(obj['executionToken']) ~= expectedToken
+                  or redis.call('HGET', KEYS[3], field) ~= claimValue then
+                return {0, prev or '', 'CONFLICT_CLAIMED'}
+              end
+            else
+              local evidence = obj['executed'] == true or (tonumber(obj['claimedAtMs']) or 0) > 0
+                  or (tonumber(obj['claimedEpoch']) or 0) > 0 or (tonumber(obj['executedAtMs']) or 0) > 0
+              if obj['executedBy'] and obj['executedBy'] ~= cjson.null then evidence = true end
+              if redis.call('HEXISTS', KEYS[3], field) == 1 or evidence then
+                return {0, prev or '', 'CONFLICT_CLAIMED'}
+              end
             end
             redis.call('HSET', KEYS[1], field, ARGV[2])
             if not repair then redis.call('HSET', KEYS[2], field, ARGV[3]) end
@@ -6898,13 +6918,37 @@ public class RunStore {
         return applyDecision(runId, pending, expectedGuard);
     }
 
+    /**
+     * 认领者交回前端结果：claim-aware 决策写口（同一 {@code DECIDE_PENDING} 脚本与 decided guard）。
+     *
+     * <p>与 {@link #tryApplyDecision} 的唯一差别是把本次请求的认领三元组（条目的 {@code claimedEpoch}
+     * + claimantId + executionToken）带进脚本，让"认领后交回结果"可以绕过 claim 证据判定；豁免
+     * 只对 {@code FRONTEND_RESULT} 且 claim 值/条目字段/未结算状态全部精确匹配时成立。
+     * 人工审批、拒绝、超时、取消、重复决策与未认领结果仍走原证据保护。
+     *
+     * @param runId          run 作用域
+     * @param pending        本次要写的完整条目（状态已是 FRONTEND_RESULT，认领字段来自认领写入）
+     * @param claimantId     本次请求的页签标识（必须等于条目与 claim 值里的认领者）
+     * @param executionToken 本次请求的执行令牌（必须等于条目与 claim 值里的令牌）
+     */
+    public DecisionClaim tryApplyClaimedFrontendResult(String runId, PendingToolCall pending, String claimantId,
+                                                       String executionToken) {
+        return applyDecision(runId, pending, "", pending.getClaimedEpoch(), claimantId, executionToken);
+    }
+
     private DecisionClaim applyDecision(String runId, PendingToolCall pending, String expectedGuard) {
+        return applyDecision(runId, pending, expectedGuard, 0L, null, null);
+    }
+
+    private DecisionClaim applyDecision(String runId, PendingToolCall pending, String expectedGuard,
+                                        long expectedClaimedEpoch, String claimantId, String executionToken) {
         String value = pending.getStatus() + "|" + System.currentTimeMillis() + "|" + this.instanceId;
         try {
             List<?> result = this.redis.execute(DECIDE_PENDING_SCRIPT,
                     List.of(pendingKey(runId), decidedKey(runId), claimKey(runId)), pending.getToolCallId(),
                     AiJsonUtils.OBJECT_MAPPER.writeValueAsString(pending), value, String.valueOf(ttlFor(runId).toMillis()),
-                    expectedGuard);
+                    expectedGuard, expectedClaimedEpoch <= 0L ? "" : String.valueOf(expectedClaimedEpoch),
+                    StringUtils.defaultString(claimantId), StringUtils.defaultString(executionToken));
             if (result == null || result.size() < 2) {
                 throw new AiStateUnavailableException("Decision script returned null " + pending.getToolCallId());
             }
