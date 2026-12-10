@@ -130,6 +130,7 @@ import {
     type AuthoritativeTerminalFacts,
     type ChatMessage,
     type ContextUsage,
+    type FrontendToolReissueItem,
     type FrontendToolResultAck,
     type GateStaleCode,
     type GateSubmission,
@@ -2846,6 +2847,56 @@ function executionTokenOf(toolCallId: string): string | undefined {
 
 function forgetExecutionToken(toolCallId: string): void {
     frontendToolExecutionTokens.delete(toolCallId)
+}
+
+/**
+ * 本次 reissue 回包签发的服务端令牌（`runId:toolCallId` → token）。
+ *
+ * <p>只有 `reissued[]` 里的成功项才进入本表；`skipped[]` 不提供执行权。恢复期消费帧令牌
+ * 之前，这是唯一的补充通道；两处都没有令牌时必须失败关闭，不得自造。
+ */
+const reissuedExecutionTokens = new Map<string, string>()
+
+function reissueTokenKey(runId: string, toolCallId: string): string {
+    return `${runId}:${toolCallId}`
+}
+
+/**
+ * 清掉回包令牌：给定 runId 只清该 run；缺省清全部。
+ *
+ * <p>生命周期跟随 run 收尾与会话重置（复用 {@link forgetRunStreamDrive} 的既有分支），
+ * 不引入 TTL、定时器或第二事实源；正常执行中的令牌不在此提前删除。
+ */
+function clearReissuedExecutionTokens(runId?: string): void {
+    if (runId === undefined) {
+        reissuedExecutionTokens.clear()
+        return
+    }
+    for (const key of reissuedExecutionTokens.keys()) {
+        if (key.startsWith(`${runId}:`)) {
+            reissuedExecutionTokens.delete(key)
+        }
+    }
+}
+
+function rememberReissuedExecutionTokens(runId: string, reissued: readonly FrontendToolReissueItem[]): void {
+    for (const item of reissued) {
+        if (typeof item?.executionToken === 'string' && item.executionToken !== '') {
+            reissuedExecutionTokens.set(reissueTokenKey(runId, item.toolCallId), item.executionToken)
+        }
+    }
+}
+
+/**
+ * 恢复 claim 的服务端令牌：优先帧自带（post-snapshot 新请求），其次本次 reissue 回包。
+ *
+ * <p>缺省即 `undefined` —— 调用方必须失败关闭，不得回退到客户端自造令牌。
+ */
+function serverExecutionTokenOf(runId: string, frame: Extract<SseFrame, { type: 'frontend_tool_request' }>): string | undefined {
+    if (typeof frame.executionToken === 'string' && frame.executionToken !== '') {
+        return frame.executionToken
+    }
+    return reissuedExecutionTokens.get(reissueTokenKey(runId, frame.toolCallId))
 }
 
 /**
@@ -8421,12 +8472,16 @@ export const useAiStore = defineStore('ai', {
         /** M08-R2：释放该 run 的驱动所有权（终态 / 停止 / 换会话）。缺省 runId = 全部释放。 */
         forgetRunStreamDrive(runId?: string): void {
             if (runId === undefined) {
+                // 令牌随会话级重置一并清空（复用既有全量分支，不新增终态调用点）。
+                clearReissuedExecutionTokens()
                 completedSnapshotRestores.clear()
                 if (!isEmpty(this.streamDrives)) {
                     this.streamDrives = {}
                 }
                 return
             }
+            // 该 run 收尾：先清本 run 的回包令牌，再走原有的登记清理（提前 return 也覆盖）。
+            clearReissuedExecutionTokens(runId)
             for (const key of completedSnapshotRestores.keys()) {
                 const parsed = JSON.parse(key) as [string, string, number]
                 if (parsed[1] === runId) {
@@ -8949,7 +9004,12 @@ export const useAiStore = defineStore('ai', {
             }
             if (!alreadyCompleted && view.pending.some(isAutomatedSnapshotPending)) {
                 try {
-                    await aiApi.reissueFrontendToolRequests(runId, {runEpoch, snapshotVersion})
+                    // 上一次恢复签发的令牌不得跨轮残留（只清本 run）：本次回包就是唯一的回包令牌来源。
+                    clearReissuedExecutionTokens(runId)
+                    const ack = await aiApi.reissueFrontendToolRequests(runId, {runEpoch, snapshotVersion})
+                    // 只接受成功重发的条目：`skipped[]` 不提供执行权（没有令牌就无法 claim）。
+                    const reissued = Array.isArray(ack?.reissued) ? ack.reissued : []
+                    rememberReissuedExecutionTokens(runId, reissued)
                 } catch (error) {
                     logCaughtError(error, 'stores/ai.ts:reissueFrontendToolRequests')
                     // 迟到的旧 reissue 失败不得污染新现场。
@@ -15346,22 +15406,36 @@ export const useAiStore = defineStore('ai', {
             }
             // 快照之后的新请求：只有 claim 胜者执行；LOST/STALE/CANCELLED 一律不执行。
             // 本地已完成台账只重发结果，不重复认领/执行。
-            const executionToken = completed?.token ?? createPageIdToken()
+            // 恢复 claim 的令牌只能来自服务端交付的两个通道（帧 executionToken / 本次 reissue 回包
+            // reissued[]），客户端不得自造；两处都没有即不满足恢复 claim 前置条件，失败关闭。
+            // 实时路径（无 snapshot anchor）本就不 claim，仍沿用本地页签令牌写台账与回灌。
+            const serverToken = serverExecutionTokenOf(runId, frame)
+            const executionToken = completed?.token ?? (anchor === null ? createPageIdToken() : serverToken)
             if (completed === null && anchor !== null) {
+                if (serverToken === undefined) {
+                    logCaughtError(
+                        new Error('frontend tool claim skipped: no server execution token'),
+                        'stores/ai.ts:claimMissingServerToken'
+                    )
+                    return false
+                }
                 const claim = await aiApi.frontendToolClaim({
                     runId,
                     runEpoch: anchor.runEpoch,
                     toolCallId: frame.toolCallId,
-                    executionToken,
+                    executionToken: serverToken,
                     claimantId: currentClaimantId()
                 })
                 if (!isStillSameRound(round, this.sessionId, this.activeRunId ?? null)
                     || hasStoppedRun(sessionId, runId, identity)) {
                     return false
                 }
-                if (claim?.result !== 'WON') {
+                if (claim?.outcome !== 'WON' || claim?.won !== true) {
                     return false
                 }
+            }
+            if (executionToken === undefined) {
+                return false
             }
             rememberExecutionToken(frame.toolCallId, executionToken)
             if (completed === null) {

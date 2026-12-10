@@ -78,7 +78,7 @@ beforeEach(() => {
   api.history.mockResolvedValue({ sessionId: 'sess', count: 0, messages: [] })
   api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [], awaitingExternal: false })
   api.uiSnapshot.mockRejectedValue(new ApiError('snapshot missing', 503, 'AI_SNAPSHOT_UNAVAILABLE', null))
-  api.reissueFrontendToolRequests.mockResolvedValue({reissued: 0})
+  api.reissueFrontendToolRequests.mockResolvedValue({reissued: []})
   api.reattachRun.mockImplementation(() => new Promise(() => {}))
   api.chat.mockImplementation(() => new Promise(() => {}))
   api.cancel.mockResolvedValue({})
@@ -160,7 +160,7 @@ describe('AI store 恢复与重试收口', () => {
       ],
       terminal: null
     })
-    api.reissueFrontendToolRequests.mockResolvedValue({reissued: 1})
+    api.reissueFrontendToolRequests.mockResolvedValue({reissued: []})
 
     await store.restoreSuspendedSnapshot(() => true)
 

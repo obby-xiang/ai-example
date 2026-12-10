@@ -99,7 +99,7 @@ function autoSnapshot(over: Record<string, unknown> = {}): UiSnapshotView {
   })
 }
 
-function requestFrame(toolCallId: string, seq: string) {
+function requestFrame(toolCallId: string, seq: string, executionToken: string | null = 'tok-frame') {
   return {
     type: 'frontend_tool_request' as const,
     runId: RUN,
@@ -107,6 +107,7 @@ function requestFrame(toolCallId: string, seq: string) {
     name: 'download_export_files',
     args: '{"defCodes":["A"]}',
     timeoutSeconds: 120,
+    ...(executionToken === null ? {} : {executionToken}),
     seq
   }
 }
@@ -132,7 +133,7 @@ async function restoredStore() {
   store.messages = [user()]
   api.runsCurrent.mockResolvedValue(runCurrent())
   api.uiSnapshot.mockResolvedValue(autoSnapshot())
-  api.reissueFrontendToolRequests.mockResolvedValue({reissued: 1})
+  api.reissueFrontendToolRequests.mockResolvedValue({reissued: []})
   await store.restoreSuspendedSnapshot(() => true)
   return store
 }
@@ -166,7 +167,7 @@ describe('自动前端工具 live 认领', () => {
 
   it('快照之后的新请求：claim WON 才执行，回灌携带同一 executionToken', async () => {
     const store = await restoredStore()
-    api.frontendToolClaim.mockResolvedValue({result: 'WON', runId: RUN, toolCallId: 'tc-auto'})
+    api.frontendToolClaim.mockResolvedValue({outcome: 'WON', won: true, runId: RUN, toolCallId: 'tc-auto'})
 
     store.handleFrame(requestFrame('tc-auto', '41') as never)
 
@@ -188,9 +189,9 @@ describe('自动前端工具 live 认领', () => {
   it('claim LOST/STALE/CANCELLED 一律不执行、不回灌', async () => {
     const store = await restoredStore()
     api.frontendToolClaim
-      .mockResolvedValueOnce({result: 'LOST', runId: RUN, toolCallId: 'tc-lost'})
-      .mockResolvedValueOnce({result: 'STALE', runId: RUN, toolCallId: 'tc-stale'})
-      .mockResolvedValueOnce({result: 'CANCELLED', runId: RUN, toolCallId: 'tc-cancelled'})
+      .mockResolvedValueOnce({outcome: 'LOST', won: false, runId: RUN, toolCallId: 'tc-lost'})
+      .mockResolvedValueOnce({outcome: 'STALE', won: false, runId: RUN, toolCallId: 'tc-stale'})
+      .mockResolvedValueOnce({outcome: 'CANCELLED', won: false, runId: RUN, toolCallId: 'tc-cancelled'})
 
     store.handleFrame({...requestFrame('tc-lost', '41')} as never)
     store.handleFrame({...requestFrame('tc-stale', '42')} as never)
@@ -216,13 +217,13 @@ describe('自动前端工具 live 认领', () => {
       store.messages = [user()]
       api.runsCurrent.mockResolvedValue(runCurrent())
       api.uiSnapshot.mockResolvedValue(autoSnapshot({snapshotVersion: version, coveredSeq: covered}))
-      api.reissueFrontendToolRequests.mockResolvedValue({reissued: 1})
+      api.reissueFrontendToolRequests.mockResolvedValue({reissued: []})
       await store.restoreSuspendedSnapshot(() => true)
     }
 
     const storeA = await freshStore()
     await prepare(storeA, '9', '40')
-    api.frontendToolClaim.mockResolvedValueOnce({result: 'WON', runId: RUN, toolCallId: 'tc-auto'})
+    api.frontendToolClaim.mockResolvedValueOnce({outcome: 'WON', won: true, runId: RUN, toolCallId: 'tc-auto'})
     storeA.handleFrame(requestFrame('tc-auto', '41') as never)
     await vi.waitFor(() => expect(api.frontendToolResult).toHaveBeenCalledTimes(1))
     const claimantA = sessionStorage.getItem('ai-claimant-id')
@@ -236,22 +237,23 @@ describe('自动前端工具 live 认领', () => {
     sessionStorage.setItem('ai-claimant-id', 'claimant-B')
     const storeB = await freshStore()
     await prepare(storeB, '10', '50')
-    api.frontendToolClaim.mockResolvedValueOnce({result: 'LOST', runId: RUN, toolCallId: 'tc-auto'})
+    api.frontendToolClaim.mockResolvedValueOnce({outcome: 'LOST', won: false, runId: RUN, toolCallId: 'tc-auto'})
     storeB.handleFrame(requestFrame('tc-auto', '51') as never)
 
     await vi.waitFor(() => expect(api.frontendToolClaim).toHaveBeenCalledTimes(2))
     await Promise.resolve()
     expect(api.frontendToolClaim.mock.calls[0]?.[0]?.claimantId).toBe(claimantA)
     expect(api.frontendToolClaim.mock.calls[1]?.[0]?.claimantId).toBe('claimant-B')
+    // 同一请求帧的服务端令牌是同一事实：两个页签携带同一 token、不同 claimant，由服务端裁决唯一 WON。
     expect(api.frontendToolClaim.mock.calls[1]?.[0]?.executionToken)
-      .not.toBe(api.frontendToolClaim.mock.calls[0]?.[0]?.executionToken)
+      .toBe(api.frontendToolClaim.mock.calls[0]?.[0]?.executionToken)
     expect(frontendTools.executeFrontendTool).toHaveBeenCalledTimes(1)
     expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
   })
 
   it('本地已有结果只重发不重复执行，并沿用原 executionToken', async () => {
     const store = await restoredStore()
-    api.frontendToolClaim.mockResolvedValueOnce({result: 'WON', runId: RUN, toolCallId: 'tc-auto'})
+    api.frontendToolClaim.mockResolvedValueOnce({outcome: 'WON', won: true, runId: RUN, toolCallId: 'tc-auto'})
     store.handleFrame(requestFrame('tc-auto', '41') as never)
     await vi.waitFor(() => expect(api.frontendToolResult).toHaveBeenCalledTimes(1))
     const firstToken = api.frontendToolResult.mock.calls[0]?.[0]?.executionToken
@@ -269,5 +271,209 @@ describe('自动前端工具 live 认领', () => {
       toolCallId: 'tc-auto',
       executionToken: firstToken
     })
+  })
+})
+
+/**
+ * 恢复 claim 的服务端令牌与 ACK 契约（本批修复目标）：
+ * - 令牌只能来自服务端交付的两个通道（帧 executionToken / reissue 回包 reissued[]）；
+ * - ACK 只有 outcome==='WON' 且 won===true 才执行；
+ * - 两处都没有令牌时失败关闭（零 claim / 零执行 / 零回灌），不得自造 token；
+ * - 实时路径（无 snapshot anchor）不 claim，保持不变。
+ */
+describe('恢复 claim 的服务端令牌与 ACK 契约', () => {
+  const wonAck = {outcome: 'WON', won: true, runId: RUN, toolCallId: 'tc-auto'}
+
+  it('帧令牌：claim 请求与结果回灌都使用 frame.executionToken', async () => {
+    const store = await restoredStore()
+    api.frontendToolClaim.mockResolvedValue(wonAck)
+
+    store.handleFrame({...requestFrame('tc-auto', '41'), executionToken: 'tok-1'} as never)
+
+    await vi.waitFor(() => expect(api.frontendToolResult).toHaveBeenCalledTimes(1))
+    expect(api.frontendToolClaim).toHaveBeenCalledTimes(1)
+    expect(api.frontendToolClaim.mock.calls[0]?.[0]?.executionToken).toBe('tok-1')
+    expect(frontendTools.executeFrontendTool).toHaveBeenCalledTimes(1)
+    expect(api.frontendToolResult.mock.calls[0]?.[0]).toMatchObject({
+      toolCallId: 'tc-auto',
+      executionToken: 'tok-1'
+    })
+  })
+
+  it('reissue 回包令牌：无帧令牌时按 toolCallId 使用 reissued[] 对应项', async () => {
+    const store = useAiStore()
+    store.sessionId = 's-claim'
+    store.historyLoaded = true
+    store.messages = [user()]
+    api.runsCurrent.mockResolvedValue(runCurrent())
+    api.uiSnapshot.mockResolvedValue(autoSnapshot())
+    api.reissueFrontendToolRequests.mockResolvedValue({
+      reissued: [{toolCallId: 'tc-auto', name: 'download_export_files', executionToken: 'tok-2'}]
+    })
+    await store.restoreSuspendedSnapshot(() => true)
+    api.frontendToolClaim.mockResolvedValue(wonAck)
+
+    // 该帧不带令牌：只能走 reissue 回包通道。
+    store.handleFrame(requestFrame('tc-auto', '41', null) as never)
+
+    await vi.waitFor(() => expect(api.frontendToolResult).toHaveBeenCalledTimes(1))
+    expect(api.frontendToolClaim.mock.calls[0]?.[0]?.executionToken).toBe('tok-2')
+    expect(api.frontendToolResult.mock.calls[0]?.[0]).toMatchObject({executionToken: 'tok-2'})
+  })
+
+  it('reissue 多候选不串令牌；skipped 项不提供任何执行权', async () => {
+    const store = useAiStore()
+    store.sessionId = 's-claim'
+    store.historyLoaded = true
+    store.messages = [user()]
+    api.runsCurrent.mockResolvedValue(runCurrent())
+    api.uiSnapshot.mockResolvedValue(autoSnapshot())
+    api.reissueFrontendToolRequests.mockResolvedValue({
+      reissued: [{toolCallId: 'tc-other', name: 'download_export_files', executionToken: 'tok-other'}],
+      skipped: [{toolCallId: 'tc-auto', outcome: 'STALE'}]
+    })
+    await store.restoreSuspendedSnapshot(() => true)
+
+    store.handleFrame(requestFrame('tc-auto', '41', null) as never)
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(api.frontendToolClaim).not.toHaveBeenCalled()
+    expect(frontendTools.executeFrontendTool).not.toHaveBeenCalled()
+    expect(api.frontendToolResult).not.toHaveBeenCalled()
+  })
+
+  it('ACK：仅 outcome===WON 且 won===true 执行，其余形状一律不执行', async () => {
+    const store = await restoredStore()
+    api.frontendToolClaim
+      .mockResolvedValueOnce({outcome: 'WON', won: true, runId: RUN, toolCallId: 'tc-a'})
+      .mockResolvedValueOnce({outcome: 'WON', won: false, runId: RUN, toolCallId: 'tc-b'})
+      .mockResolvedValueOnce({outcome: 'WON', runId: RUN, toolCallId: 'tc-c'})
+      .mockResolvedValueOnce({outcome: 'LOST', won: true, runId: RUN, toolCallId: 'tc-d'})
+      .mockResolvedValueOnce({outcome: 'STALE', won: false, runId: RUN, toolCallId: 'tc-e'})
+
+    for (const [id, seq] of [['tc-a', '41'], ['tc-b', '42'], ['tc-c', '43'], ['tc-d', '44'], ['tc-e', '45']]) {
+      store.handleFrame({...requestFrame(id, seq), executionToken: 'tok-1'} as never)
+    }
+
+    await vi.waitFor(() => expect(api.frontendToolClaim).toHaveBeenCalledTimes(5))
+    await vi.waitFor(() => expect(api.frontendToolResult).toHaveBeenCalledTimes(1))
+    expect(frontendTools.executeFrontendTool).toHaveBeenCalledTimes(1)
+    expect(frontendTools.executeFrontendTool.mock.calls[0]?.[0]).toMatchObject({toolCallId: 'tc-a'})
+    expect(api.frontendToolResult.mock.calls[0]?.[0]).toMatchObject({toolCallId: 'tc-a'})
+  })
+
+  it('缺令牌：既无帧令牌也无 reissued 令牌 ⇒ 零 claim、零执行、零回灌', async () => {
+    const store = useAiStore()
+    store.sessionId = 's-claim'
+    store.historyLoaded = true
+    store.messages = [user()]
+    api.runsCurrent.mockResolvedValue(runCurrent())
+    api.uiSnapshot.mockResolvedValue(autoSnapshot())
+    api.reissueFrontendToolRequests.mockResolvedValue({reissued: []})
+    await store.restoreSuspendedSnapshot(() => true)
+
+    store.handleFrame(requestFrame('tc-auto', '41', null) as never)
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(api.frontendToolClaim).not.toHaveBeenCalled()
+    expect(frontendTools.executeFrontendTool).not.toHaveBeenCalled()
+    expect(api.frontendToolResult).not.toHaveBeenCalled()
+  })
+
+  it('实时无 anchor：直接执行且 claim 零调用（保持不变）', async () => {
+    const store = useAiStore()
+    store.sessionId = 's-live'
+    store.historyLoaded = true
+    store.messages = [user()]
+    // 独立 runId：确保本用例没有任何历史恢复锚点（anchor 表按 runId 记忆）。
+    store.activeRunId = 'run-live'
+
+    store.handleFrame({...requestFrame('tc-live', '41'), runId: 'run-live'} as never)
+
+    await vi.waitFor(() => expect(api.frontendToolResult).toHaveBeenCalledTimes(1))
+    expect(api.frontendToolClaim).not.toHaveBeenCalled()
+    expect(frontendTools.executeFrontendTool).toHaveBeenCalledTimes(1)
+  })
+
+  it('run 收尾清理：该 run 的旧回包令牌失效，其他 run 的令牌仍可用', async () => {
+    const restoreRun = async (store: ReturnType<typeof useAiStore>, runId: string) => {
+      store.sessionId = 's-claim'
+      store.historyLoaded = true
+      store.messages = [user()]
+      api.runsCurrent.mockResolvedValue({...runCurrent(), runId})
+      api.uiSnapshot.mockResolvedValue({...autoSnapshot({snapshotVersion: '9', coveredSeq: '40'}), runId})
+      api.reissueFrontendToolRequests.mockResolvedValue({
+        reissued: [{toolCallId: 'tc-auto', name: 'download_export_files', executionToken: `tok-${runId}`}]
+      })
+      await store.restoreSuspendedSnapshot(() => true)
+    }
+    const frameFor = (runId: string) => ({...requestFrame('tc-auto', '41', null), runId} as never)
+
+    const storeA = useAiStore()
+    await restoreRun(storeA, 'run-A')
+    // 该 run 正常收尾（与终帧/resetSession 共用的既有清理入口）。
+    storeA.forgetRunStreamDrive('run-A')
+
+    storeA.handleFrame(frameFor('run-A'))
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(api.frontendToolClaim).not.toHaveBeenCalled()
+    expect(frontendTools.executeFrontendTool).not.toHaveBeenCalled()
+    expect(api.frontendToolResult).not.toHaveBeenCalled()
+
+    // 另一个 run 的回包令牌不受影响：无帧令牌仍可认领并执行。
+    const storeB = useAiStore()
+    await restoreRun(storeB, 'run-B')
+    api.frontendToolClaim.mockResolvedValue({outcome: 'WON', won: true, runId: 'run-B', toolCallId: 'tc-auto'})
+    storeB.handleFrame(frameFor('run-B'))
+
+    await vi.waitFor(() => expect(api.frontendToolResult).toHaveBeenCalledTimes(1))
+    expect(api.frontendToolClaim.mock.calls[0]?.[0]).toMatchObject({
+      runId: 'run-B',
+      executionToken: 'tok-run-B'
+    })
+    expect(frontendTools.executeFrontendTool).toHaveBeenCalledTimes(1)
+  })
+
+  it('会话级全量清理：多个旧 run 的回包令牌同时失效', async () => {
+    const storeFor = (runId: string) => {
+      // 新 pinia ⇒ 新 store 实例，但模块级令牌表共享（与真实"同页签多 run"一致）。
+      setActivePinia(createPinia())
+      const store = useAiStore()
+      store.sessionId = 's-claim'
+      store.historyLoaded = true
+      store.messages = [user()]
+      return {store, runId}
+    }
+    const restoreRun = async ({store, runId}: {store: ReturnType<typeof useAiStore>; runId: string}) => {
+      api.runsCurrent.mockResolvedValue({...runCurrent(), runId})
+      api.uiSnapshot.mockResolvedValue({...autoSnapshot({snapshotVersion: '9', coveredSeq: '40'}), runId})
+      api.reissueFrontendToolRequests.mockResolvedValue({
+        reissued: [{toolCallId: 'tc-auto', name: 'download_export_files', executionToken: `tok-${runId}`}]
+      })
+      await store.restoreSuspendedSnapshot(() => true)
+    }
+
+    const c = storeFor('run-C')
+    await restoreRun(c)
+    const d = storeFor('run-D')
+    await restoreRun(d)
+
+    // resetSession/adoptFreshSession 共用的全量清理入口（任一 store 调用的都是同一模块级表）。
+    c.store.forgetRunStreamDrive()
+
+    for (const {store, runId} of [c, d]) {
+      store.handleFrame({...requestFrame('tc-auto', '41', null), runId} as never)
+    }
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(api.frontendToolClaim).not.toHaveBeenCalled()
+    expect(frontendTools.executeFrontendTool).not.toHaveBeenCalled()
+    expect(api.frontendToolResult).not.toHaveBeenCalled()
   })
 })

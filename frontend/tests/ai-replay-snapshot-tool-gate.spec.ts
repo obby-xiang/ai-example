@@ -43,7 +43,7 @@ function toolPart(message: ChatMessage, toolCallId: string): ToolPart | undefine
   return message.parts.find((item): item is ToolPart => item.kind === 'tool' && item.toolCallId === toolCallId)
 }
 
-function requestFrame(toolCallId: string, name: string, runId: string, seq = '41') {
+function requestFrame(toolCallId: string, name: string, runId: string, seq = '41', executionToken = 'tok-gate') {
   return {
     type: 'frontend_tool_request' as const,
     toolCallId,
@@ -51,6 +51,7 @@ function requestFrame(toolCallId: string, name: string, runId: string, seq = '41
     args: '{"defCodes":["A"]}',
     timeoutSeconds: 120,
     runId,
+    executionToken,
     seq
   }
 }
@@ -115,7 +116,7 @@ beforeEach(() => {
   api.history.mockResolvedValue({ sessionId: 'x', count: 0, messages: [] })
   api.runsCurrent.mockResolvedValue(current())
   api.uiSnapshot.mockResolvedValue(view())
-  api.reissueFrontendToolRequests.mockResolvedValue({reissued: 0})
+  api.reissueFrontendToolRequests.mockResolvedValue({reissued: []})
   api.frontendToolResult.mockResolvedValue({})
   api.cancel.mockResolvedValue({ cancelled: true, alreadyCancelled: false })
   api.deleteHistory.mockResolvedValue({})
@@ -213,7 +214,7 @@ describe('恢复后的工具执行闸门', () => {
       }]
     }))
     await store.restoreSuspendedSnapshot(() => true)
-    api.frontendToolClaim.mockResolvedValue({result: 'LOST', runId: 'run-gate', toolCallId: 'tc-cond'})
+    api.frontendToolClaim.mockResolvedValue({outcome: 'LOST', won: false, runId: 'run-gate', toolCallId: 'tc-cond'})
 
     store.handleFrame(requestFrame('tc-cond', 'download_export_files', 'run-gate', '41') as never)
 

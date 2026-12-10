@@ -175,7 +175,7 @@ beforeEach(() => {
   api.history.mockResolvedValue({ sessionId: 's-snap', count: 0, messages: [] })
   api.runsCurrent.mockResolvedValue(runCurrent())
   api.uiSnapshot.mockResolvedValue(snapshotView())
-  api.reissueFrontendToolRequests.mockResolvedValue({ reissued: 0 })
+  api.reissueFrontendToolRequests.mockResolvedValue({ reissued: [] })
   api.reattachRun.mockImplementation(() => new Promise(() => {}))
   probe.probeReattach.mockReset()
   probe.probeReattach.mockResolvedValue({status: 200, snapshotStatus: 'SUSPENDED', runStatus: 'SUSPENDED'})
@@ -230,7 +230,7 @@ describe('权威快照整体恢复', () => {
         claimedAtMs: '0', claimedEpoch: '0'
       }]
     }))
-    api.reissueFrontendToolRequests.mockResolvedValue({ reissued: 1 })
+    api.reissueFrontendToolRequests.mockResolvedValue({ reissued: [] })
 
     await store.restoreSuspendedSnapshot(() => true)
 

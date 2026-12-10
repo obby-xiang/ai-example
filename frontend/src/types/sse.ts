@@ -424,6 +424,11 @@ export interface SseFrontendToolRequestFrame extends SseFrameBase {
   timeoutSeconds?: number
   /** DC-14 T4 同口径：绝对到期时刻（epoch 毫秒；后端 Long 为十进制字符串，兼容旧 number）；与 `timeoutSeconds` 成对出现（无上限时缺省）。 */
   expiresAt?: number | string
+  /**
+   * 服务端铸造的执行令牌（只在已签发时出现）：post-snapshot 自动前端工具认领与结果回灌
+   * 必须原样携带它，客户端不得自造。
+   */
+  executionToken?: string
 }
 
 /** 前端工具结果回执。 */
