@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -116,6 +117,9 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 		});
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
+		// guard 3 与预检调用的是 isContextMatched（matchesContext 只是它的同义入口）；
+		// Mockito 默认 false 会把本组合法的 in-scope navigate_to 挡成 SCOPE_NOT_DISCLOSED，永不 park。
+		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.channelOf("navigate_to")).thenReturn(ToolMeta.Channel.FRONTEND);
 		when(this.toolRegistry.riskOf("navigate_to")).thenReturn(ToolMeta.RiskLevel.READ);
 		when(this.toolRegistry.categoryOf("navigate_to")).thenReturn(ToolMeta.Category.J);
@@ -138,7 +142,10 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 		// 快照键丢失（TTL/运维误删）：信封是唯一的运行事实来源。
 		this.store.deleteRun(RUN_ID, RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId());
 		assertThatRequestThreadHasNoIdentity();
-		assertThat(this.store.get(RUN_ID)).as("前置：无身份线程读的是 legacy 键").isNull();
+		assertThatThrownBy(() -> this.store.get(RUN_ID))
+			.as("前置：无身份读口必须失败关闭（不存在匿名的 legacy 命名空间）")
+			.isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining("identity context is required");
 		assertThat(this.store.get(RUN_ID, RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId())).as("前置：快照确实缺失")
 			.isNull();
 
@@ -154,8 +161,12 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 		PendingToolCall parked = pendingAs(RECORD_IDENTITY, CALL_ID);
 		assertThat(parked).as("前端工具必须进入待决（挂起）而不是被当成不可恢复").isNotNull();
 		assertThat(parked.getStatus()).isEqualTo(PendingToolCall.PENDING);
-		assertThat(FrameContract.types(framesAs(RECORD_IDENTITY))).contains("suspended", "frontend_tool_request");
-		assertThat(signal).as("前端请求帧下发后线程交还（park），不是失败路径").isInstanceOf(RunParkedException.class);
+		// 帧类型在本夹具不可观测：FakeLeaseRedis 未建模出帧归档脚本（append 直接
+		// UnsupportedOperationException），真实 RedisFrameStore 只能跳过归档。改用同一 park 事实的
+		// 可观测面：park 种类（请求帧由 SseChatEmitter 自身测试覆盖投递）。
+		assertThat(signal).as("前端请求帧投递后线程交还（park），不是失败路径")
+			.isInstanceOfSatisfying(RunParkedException.class,
+				parkSignal -> assertThat(parkSignal.kind()).isEqualTo("FRONTEND"));
 	}
 
 	// ── ② 池化线程残留他人身份：不得把这一批写到别人的轮上 ──────────────────────────
@@ -212,7 +223,10 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 		live.setToolSteps(9);
 		saveAs(RECORD_IDENTITY, live);
 		assertThatRequestThreadHasNoIdentity();
-		assertThat(this.store.get(RUN_ID)).as("前置：活快照在带身份键上，无身份线程看不到").isNull();
+		assertThatThrownBy(() -> this.store.get(RUN_ID))
+			.as("前置：无身份读口必须失败关闭（活快照只在带身份键上，匿名读不到）")
+			.isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining("identity context is required");
 
 		Prompt prompt = prompt(stale);
 		Throwable signal = catchThrowable(() -> this.manager.executeToolCalls(prompt, navigateToResponse()));
@@ -256,7 +270,9 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 
 		RunSnapshot after = snapshotAs(RECORD_IDENTITY);
 		assertThat(after).as("并发创建者写下的那一份必须仍然存在").isNotNull();
-		assertThat(after.getRound()).as("并发创建者的轮次不得被信封快照回拨").isEqualTo(8);
+		assertThat(after.getRound())
+			.as("采用并发创建者的 8：挂起出口不进入 settleBatch（无 round 递增），信封旧值 2 不得回拨")
+			.isEqualTo(8);
 		assertThat(after.getToolSteps()).as("并发创建者的步数不得被信封快照回拨").isEqualTo(6);
 		assertThat(after.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
 		assertThat(pendingAs(RECORD_IDENTITY, CALL_ID).getStatus()).isEqualTo(PendingToolCall.PENDING);

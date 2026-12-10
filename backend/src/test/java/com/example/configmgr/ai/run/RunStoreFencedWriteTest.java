@@ -39,18 +39,24 @@ import static org.mockito.Mockito.when;
  */
 class RunStoreFencedWriteTest {
 
-	static {
-		// 类初始化即计算 run 键：先建立身份作用域，避免静态初始化阶段被 fail-closed 拒绝。
-		com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
-	}
-
 	private static final String RUN_ID = "run-fence";
 
-	private static final String RUN_KEY = RunStore.runScopedKey(RunStore.RUN_PREFIX, RUN_ID);
+	private static final String RUN_KEY;
 
-	private static final String FENCE_KEY = RunStore.runScopedKey(RunStore.FENCE_RUN_PREFIX, RUN_ID);
+	private static final String FENCE_KEY;
 
-	private static final String LEASE_KEY = RunStore.runScopedKey(RunStore.LEASE_RUN_PREFIX, RUN_ID);
+	private static final String LEASE_KEY;
+
+	static {
+		// run 键由当前身份拼出：只在类初始化期间短暂建立作用域，算完立即关闭。
+		// 不关闭会把 1/101 留在测试线程上，污染同一 JVM 内后续所有身份敏感测试。
+		try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
+				com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
+			RUN_KEY = RunStore.runScopedKey(RunStore.RUN_PREFIX, RUN_ID);
+			FENCE_KEY = RunStore.runScopedKey(RunStore.FENCE_RUN_PREFIX, RUN_ID);
+			LEASE_KEY = RunStore.runScopedKey(RunStore.LEASE_RUN_PREFIX, RUN_ID);
+		}
+	}
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
@@ -70,8 +76,13 @@ class RunStoreFencedWriteTest {
 
 	private ListAppender<ILoggingEvent> appender;
 
+	private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
+
 	@BeforeEach
 	void attachLogAppender() {
+		// 键按当前身份拼出。作用域只覆盖本用例，用例结束立即关闭 ——
+		// 类初始化期开一个永不关闭的作用域会把 1/101 泄漏给同一 JVM 内后续测试。
+		this.identity = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
 		this.appender = new ListAppender<>();
 		this.appender.start();
 		((Logger) LoggerFactory.getLogger(RunStore.class)).addAppender(this.appender);
@@ -81,6 +92,7 @@ class RunStoreFencedWriteTest {
 	@AfterEach
 	void detachLogAppender() {
 		((Logger) LoggerFactory.getLogger(RunStore.class)).detachAppender(this.appender);
+		this.identity.close();
 	}
 
 	/** E1：持租写成功，fence 推进到本次 epoch，fence 键 TTL 随快照。 */
