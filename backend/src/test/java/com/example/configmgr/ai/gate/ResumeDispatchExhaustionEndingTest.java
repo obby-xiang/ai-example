@@ -10,9 +10,11 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -84,8 +86,11 @@ class ResumeDispatchExhaustionEndingTest {
 
 	private ConfirmGate gate;
 
+	private RequestContextUtils.SafeCloseable identity;
+
 	@BeforeEach
 	void setUp() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
 		this.properties.getPark().setEnabled(true);
 		this.resumeService = mock(ResumeService.class);
 		this.gate = gateWith((task, delay) -> {
@@ -95,6 +100,11 @@ class ResumeDispatchExhaustionEndingTest {
 			};
 		});
 		seedSuspendedRun();
+	}
+
+	@AfterEach
+	void tearDown() {
+		this.identity.close();
 	}
 
 	/**
@@ -220,6 +230,9 @@ class ResumeDispatchExhaustionEndingTest {
 	private void seedSuspendedRun() {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
+		// dead-card resume 按快照记录身份打开作用域；快照 0/0 会让内部 resume/LocalRunKey 缺身份。
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.empty().toMap());
 		this.store.save(snapshot);
 	}

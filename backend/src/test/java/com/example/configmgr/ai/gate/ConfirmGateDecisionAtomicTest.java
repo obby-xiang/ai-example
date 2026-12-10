@@ -9,6 +9,9 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 
@@ -97,6 +100,18 @@ class ConfirmGateDecisionAtomicTest {
 	private final ConfirmGate instanceA = gate();
 
 	private final ConfirmGate instanceB = gate();
+
+	private RequestContextUtils.SafeCloseable identity;
+
+	@BeforeEach
+	void setUp() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
+	}
+
+	@AfterEach
+	void tearDown() {
+		this.identity.close();
+	}
 
 	@Test
 	void twoInstancesSubmittingConcurrentlyYieldExactlyOneAcceptedAndOneDuplicate() throws Exception {
@@ -201,6 +216,9 @@ class ConfirmGateDecisionAtomicTest {
 	private void seedSuspendedCard(String kind) {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
+		// dead-card resume 按快照记录身份打开作用域；快照 0/0 会让内部 resume/LocalRunKey 缺身份。
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		this.store.save(snapshot);
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(TOOL_CALL_ID);
@@ -226,7 +244,9 @@ class ConfirmGateDecisionAtomicTest {
 	private Thread submitter(ConfirmGate gate, CyclicBarrier start, AtomicReference<ConfirmGate.Submission> sink) {
 		return new Thread(() -> {
 			await(start);
-			sink.set(gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "同意"));
+			try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+				sink.set(gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "同意"));
+			}
 		}, "r4-submit");
 	}
 
@@ -234,7 +254,9 @@ class ConfirmGateDecisionAtomicTest {
 			String result) {
 		return new Thread(() -> {
 			await(start);
-			sink.set(GateCalls.submit(gate, RUN_ID, TOOL_CALL_ID, result, "http-post"));
+			try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+				sink.set(GateCalls.submit(gate, RUN_ID, TOOL_CALL_ID, result, "http-post"));
+			}
 		}, "r4-frontend");
 	}
 
