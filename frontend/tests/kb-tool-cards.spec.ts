@@ -107,22 +107,22 @@ describe('C11-04 kb_read_doc 卡：标题走词表，摘要去重为空（zh / e
   })
 })
 
-describe('C11-05 kb_lookup_term 卡：标题 + 术语摘要成链（zh / en 同一张卡）', () => {
-  it('zh「查询术语解释」+「（费用）」→ en「Look up term」+「(expense)」', async () => {
+describe('C11-05 kb_lookup_term 卡：标题 + 参数里的术语成链（zh / en 同一张卡）', () => {
+  it('zh「查询术语解释」+ 参数术语「费用」→ en「Look up term」+ 术语值不翻译', async () => {
     const wrapper = await mountWith({
       kind: 'tool', seg: 0, toolCallId: 'kb-term', name: 'kb_lookup_term', kind2: 'BACKEND',
       status: 'succeeded', args: '{"term":"费用"}', result: 'term definition', requiresAction: false
     })
 
     expect(wrapper.find('[data-testid="card-title-kb-term"]').text()).toBe('查询术语解释')
-    expect(wrapper.find('[data-testid="tool-summary-kb-term"]').text()).toBe('（费用）')
+    expect(wrapper.get('[data-testid="args-rows-kb-term"]').text()).toContain('费用')
     expect(wrapper.text()).not.toContain('kb_lookup_term')
 
     applyLocale('en-US')
     await wrapper.vm.$nextTick()
     expect(wrapper.find('[data-testid="card-title-kb-term"]').text()).toBe('Look up term')
-    // 术语值本身是用户/文档给的业务词（「费用」），词典不翻译取值；括号形态随 locale
-    expect(wrapper.find('[data-testid="tool-summary-kb-term"]').text()).toBe('(费用)')
+    // 术语值本身是用户/文档给的业务词（「费用」），词典不翻译取值。
+    expect(wrapper.get('[data-testid="args-rows-kb-term"]').text()).toContain('费用')
     wrapper.unmount()
   })
 })

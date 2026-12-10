@@ -15,6 +15,7 @@ import type { ChatMessage, MessagePart } from '@/types/ai'
 import { useAiStore } from '@/stores/ai'
 import { installIdentityFixture, queueNextSessionId } from './ai-identity-fixture'
 import { useWorkspaceStore } from '@/stores/workspace'
+import zhCN from '@/locales/zh-CN.json'
 import { aiSnapshot } from '@/utils/ai-dom-tools'
 import { enterImportPage, resetAiTestState } from './ai-fixtures'
 
@@ -144,8 +145,8 @@ describe('C5-01 无会话：新建对话后回到空态（不留在旧会话的�
     expect(wrapper.find('[data-testid="history-skeleton"]').exists()).toBe(false)
     const empty = wrapper.find('[data-testid="empty-state"]')
     expect(empty.exists()).toBe(true)
-    expect(empty.text()).toContain('您好，我是实施助手')
-    expect(wrapper.findAll('[data-testid="suggestion-chip"]').length).toBeGreaterThanOrEqual(4)
+    expect(empty.text()).toContain(zhCN.ai.panel.greeting)
+    expect(wrapper.findAll('[data-testid="suggestion-chip"]')).toHaveLength(3)
 
     // 空态不是"死界面"：写入后发送闸照常打开
     await wrapper.find('[data-testid="composer-input"]').setValue('列出全部配置定义')
@@ -154,8 +155,8 @@ describe('C5-01 无会话：新建对话后回到空态（不留在旧会话的�
   }, 20_000)
 })
 
-describe('C5-03 无建议：不该出建议的轮次一条都不出', () => {
-  it('本轮以取消收尾（followupReady 仍为真）⇒ 建议区零渲染；换成正常收官才重建', async () => {
+describe('C5-03 无建议：每轮建议条已退场，取消/正常收官都不渲染建议 DOM', () => {
+  it('本轮以取消收尾（followupReady 仍为真）⇒ 建议 DOM 为零；换成正常收官也仍为零', async () => {
     const store = useAiStore()
     store.messages = [buildMessage([{ kind: 'text', seg: 0, text: '半截答案', streaming: false }])]
     store.historyLoaded = true
@@ -168,8 +169,8 @@ describe('C5-03 无建议：不该出建议的轮次一条都不出', () => {
 
     store.lastRoundOutcome = 'ok'
     await wrapper.vm.$nextTick()
-    expect(wrapper.find('[data-testid="followup-suggestions"]').exists()).toBe(true)
-    expect(wrapper.findAll('[data-testid="followup-suggestion"]').length).toBeGreaterThanOrEqual(2)
+    expect(wrapper.find('[data-testid="followup-suggestions"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="followup-suggestion"]')).toHaveLength(0)
     wrapper.unmount()
   }, 20_000)
 })

@@ -226,35 +226,32 @@ function seedCompletedRound(): void {
 }
 
 describe('E2 建议条（DOM 面）', () => {
-  it('done 完成后：回复下方出 2–3 条，竖排、每条带 aria-label', async () => {
+  it('done 完成后：每轮建议条已退场，不再渲染建议 DOM', async () => {
     seedCompletedRound()
     const wrapper = await mountPanel()
 
-    const box = wrapper.find('[data-testid="followup-suggestions"]')
-    expect(box.exists()).toBe(true)
-    expect(box.classes()).toEqual(expect.arrayContaining(['flex-col']))
-    const buttons = box.findAll('button')
-    expect(buttons.length).toBeGreaterThanOrEqual(2)
-    expect(buttons.length).toBeLessThanOrEqual(3)
-    for (const button of buttons) {
-      expect(button.attributes('type')).toBe('button')
-      expect(button.attributes('aria-label')).toBeTruthy()
-      expect(button.text().length).toBeLessThanOrEqual(MAX_SUGGESTION_CHARS)
-    }
+    // 每轮建议条（`followup-suggestions` / `followup-suggestion`）随面板重做退场；
+    // 完成轮的 store 事实仍在，但不得有 UI 渲染。
+    expect(wrapper.find('[data-testid="followup-suggestions"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="followup-suggestion"]')).toHaveLength(0)
+    expect(useAiStore().followupReady).toBe(true)
+    // 有消息时也不应出现空态 chips（chips 只属于空态入口）。
+    expect(wrapper.find('[data-testid="suggestion-chip"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
-  it('建议按当前页面取（任务中心 ⇒ 配置定义 / 工作区状态）', async () => {
+  it('页面规则仍成立，但每轮建议条不再渲染（任务中心 ⇒ 配置定义 / 工作区状态）', async () => {
     seedCompletedRound()
     const wrapper = await mountPanel()
 
-    const texts = wrapper.findAll('[data-testid="followup-suggestion"]').map((button) => button.text())
+    expect(wrapper.find('[data-testid="followup-suggestions"]').exists()).toBe(false)
+    const texts = buildFollowups(ctx({ page: 'tasks' })).map(zhTextOf)
     expect(texts).toContain('列出全部配置定义')
     expect(texts).toContain('查看当前工作区状态')
     wrapper.unmount()
   })
 
-  it('未正常完成（done 未到 / 出错 / 挂起 / 有确认卡 / 有表单）⇒ 不出', async () => {
+  it('未正常完成（done 未到 / 出错 / 挂起 / 有确认卡 / 有表单）⇒ 同样无建议条', async () => {
     seedCompletedRound()
     const store = useAiStore()
     store.followupReady = false
@@ -295,41 +292,49 @@ describe('E2 建议条（DOM 面）', () => {
     wrapper.unmount()
   })
 
-  it('新一轮触发即移除：点建议直接发送（不回填输入框），建议条随即消失', async () => {
-    seedCompletedRound()
+  it('点击空态 chip 只回填示例；发送后才进入新一轮，且全程无建议条', async () => {
     const wrapper = await mountPanel()
+    const chip = wrapper.find('[data-testid="suggestion-chip"]')
+    const prompt = zhCN.ai.suggestions.listDefsPrompt
+    expect(chip.exists()).toBe(true)
 
-    const first = wrapper.find('[data-testid="followup-suggestion"]')
-    const sentText = first.text()
-    await first.trigger('click')
+    await chip.trigger('click')
+    await flushPromises()
+
+    // 现行入口：chip = 回填（可编辑），不直接发送。
+    expect(api.chat).not.toHaveBeenCalled()
+    expect((wrapper.find('[data-testid="composer-input"]').element as HTMLTextAreaElement).value).toBe(prompt)
+    expect(wrapper.find('[data-testid="empty-state"]').exists()).toBe(true)
+
+    await wrapper.find('[data-testid="send-btn"]').trigger('click')
     await flushPromises()
 
     expect(api.chat).toHaveBeenCalledTimes(1)
-    const body = api.chat.mock.calls[0][0] as Record<string, unknown>
-    expect(body.message).toBe(sentText)
-    expect((wrapper.find('[data-testid="composer-input"]').element as HTMLTextAreaElement).value).toBe('')
+    expect((api.chat.mock.calls[0][0] as Record<string, unknown>).message).toBe(prompt)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="empty-state"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="followup-suggestions"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
-  it('空态 chips 点即发（不再回填输入框）', async () => {
+  it('空态 chips 共 3 个，点即回填示例（不直接发送）', async () => {
     const wrapper = await mountPanel()
 
     const chips = wrapper.findAll('[data-testid="suggestion-chip"]')
-    expect(chips.length).toBeGreaterThanOrEqual(4)
-    expect(chips[0].text()).toBe('列出全部配置定义')
+    expect(chips).toHaveLength(3)
+    expect(chips[0].text()).toContain(zhCN.ai.suggestions.listDefsTitle)
     expect(chips[0].attributes('aria-label')).toBeTruthy()
 
     await chips[0].trigger('click')
     await flushPromises()
 
-    expect(api.chat).toHaveBeenCalledTimes(1)
-    expect((api.chat.mock.calls[0][0] as Record<string, unknown>).message).toBe('列出全部配置定义')
-    expect((wrapper.find('[data-testid="composer-input"]').element as HTMLTextAreaElement).value).toBe('')
+    expect(api.chat).not.toHaveBeenCalled()
+    expect((wrapper.find('[data-testid="composer-input"]').element as HTMLTextAreaElement).value)
+      .toBe(zhCN.ai.suggestions.listDefsPrompt)
     wrapper.unmount()
   })
 
-  it('U3：空态 chips 与 composer 共用 health / 挂起 / 待决可用性闸', async () => {
+  it('U3：空态 chips 与 composer 共用 health / 挂起 / 待决可用性闸（不可用时禁用）', async () => {
     const wrapper = await mountPanel()
     const store = useAiStore()
     const chip = () => wrapper.find('[data-testid="suggestion-chip"]')
@@ -338,23 +343,25 @@ describe('E2 建议条（DOM 面）', () => {
     expect(chip().exists()).toBe(true)
     expect(chip().attributes('disabled')).toBeUndefined()
 
-    // health 不可用 ⇒ 发送闸关闭时建议直接隐藏，而不是置灰。
+    // health 不可用 ⇒ 发送闸关闭，chips 保持可见但禁用（现行入口形态）。
     store.health = { ...store.health!, available: false }
     await wrapper.vm.$nextTick()
-    expect(chip().exists()).toBe(false)
+    expect(chip().exists()).toBe(true)
+    expect(chip().attributes('disabled')).toBeDefined()
     expect(api.chat).not.toHaveBeenCalled()
 
-    // 挂起/待决等待 ⇒ 同样隐藏（pendingToolCall 由消息派生；空态下以挂起态覆盖同一闸）。
+    // 挂起/待决等待 ⇒ 同样禁用。
     store.health = { ...store.health!, available: true }
     store.suspended = true
     await wrapper.vm.$nextTick()
-    expect(chip().exists()).toBe(false)
+    expect(chip().exists()).toBe(true)
+    expect(chip().attributes('disabled')).toBeDefined()
     expect(api.chat).not.toHaveBeenCalled()
 
     wrapper.unmount()
   })
 
-  it('COMPLETED 按任务类型过滤：EXPORT 不重复启动导出', async () => {
+  it('COMPLETED 导出任务：每轮建议条已退场，不再渲染建议 DOM', async () => {
     seedCompletedRound()
     const workspace = useWorkspaceStore()
     workspace.page = 'export'
@@ -364,22 +371,27 @@ describe('E2 建议条（DOM 面）', () => {
     workspace.taskId = '7'
     workspace.taskStatus = 'COMPLETED'
     const wrapper = await mountPanel()
-    const suggestionIds = () => wrapper.findAll('[data-testid="followup-suggestion"]')
-      .map((button) => button.attributes('data-suggestion-id'))
 
-    expect(suggestionIds()).toEqual(expect.arrayContaining(['taskProgress', 'exportEstimate']))
-    expect(suggestionIds()).not.toContain('startExport')
+    expect(wrapper.find('[data-testid="followup-suggestions"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="followup-suggestion"]')).toHaveLength(0)
     wrapper.unmount()
   })
 
-  it('英文界面：建议与 chips 走 en-US 文案（双语）', async () => {
+  it('英文界面：每轮建议条退场；空态 chips 走 en-US 文案且回填英文示例', async () => {
     applyLocale('en-US')
-    seedCompletedRound()
     const wrapper = await mountPanel()
 
-    const texts = wrapper.findAll('[data-testid="followup-suggestion"]').map((button) => button.text())
-    expect(texts).toContain(enUS.ai.suggestions.listDefs)
-    expect(texts).not.toContain(zhCN.ai.suggestions.listDefs)
+    expect(wrapper.find('[data-testid="followup-suggestions"]').exists()).toBe(false)
+    const chip = wrapper.find('[data-testid="suggestion-chip"]')
+    expect(chip.exists()).toBe(true)
+    expect(chip.text()).toContain(enUS.ai.suggestions.listDefsTitle)
+    expect(chip.text()).not.toContain(zhCN.ai.suggestions.listDefsTitle)
+
+    await chip.trigger('click')
+    await flushPromises()
+    expect((wrapper.find('[data-testid="composer-input"]').element as HTMLTextAreaElement).value)
+      .toBe(enUS.ai.suggestions.listDefsPrompt)
+    applyLocale('zh-CN')
     wrapper.unmount()
   })
 })

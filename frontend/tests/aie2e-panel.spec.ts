@@ -255,8 +255,8 @@ describe('P-13（P2）：「继续」入口的语义与互斥', () => {
   }, 20_000)
 })
 
-describe('Q-01（P1）：空态快捷 chips 点即发（与手输同一入口）', () => {
-  it('点击 chip：直接发送该文案（零请求体差异）且空态随之消失', async () => {
+describe('Q-01（P1）：空态快捷 chips 点即回填（与手输同一入口）', () => {
+  it('点击 chip：回填该示例（不直接发送）；从发送钮发出后空态消失', async () => {
     const store = useAiStore()
     store.messages = []
     store.historyLoaded = true
@@ -264,16 +264,24 @@ describe('Q-01（P1）：空态快捷 chips 点即发（与手输同一入口）
 
     const chip = wrapper.find('[data-testid="suggestion-chip"]')
     expect(chip.exists()).toBe(true)
-    const text = chip.text()
-    expect(text.length).toBeGreaterThan(0)
+    const prompt = i18n.global.t('ai.suggestions.listDefsPrompt')
+    expect(chip.attributes('aria-label')).toContain(i18n.global.t('ai.suggestions.listDefsTitle'))
 
+    // 现行入口：chip = 回填（可编辑），不直接发送。
     await chip.trigger('click')
     await flushPromises()
+    expect(api.chat).not.toHaveBeenCalled()
+    const input = wrapper.find('[data-testid="composer-input"]').element as HTMLTextAreaElement
+    expect(input.value).toBe(prompt)
+    expect(wrapper.find('[data-testid="empty-state"]').exists()).toBe(true)
 
+    // 与手输同一发送入口：点发送后才落请求。
+    await wrapper.find('[data-testid="send-btn"]').trigger('click')
+    await flushPromises()
     expect(api.chat).toHaveBeenCalledTimes(1)
     const request = api.chat.mock.calls[0]?.[0] as { message?: string; sessionId?: string; context?: unknown }
-    expect(request.message).toBe(text) // 发出的是 chip 文案本身
-    expect(request.sessionId).toBe(store.sessionId) // 与手输同一会话/同一入口
+    expect(request.message).toBe(prompt)
+    expect(request.sessionId).toBe(store.sessionId)
     expect(request.context).toBeDefined()
     expect(store.messages.length).toBeGreaterThan(0) // 用户气泡落屏
     await wrapper.vm.$nextTick()
@@ -284,9 +292,9 @@ describe('Q-01（P1）：空态快捷 chips 点即发（与手输同一入口）
   /**
    * Y9 的 4B 口径（用户裁决 2026-10-24）：chip 把"当前界面语言"当模型输入是**预期行为** ——
    * 用户消息语言就是 4B 的"用户使用其它语言"信号，回答语言随之切换。因此这里不改成固定中文，
-   * 只证明 en-US 下发出的确实是英文文案（否则"随用户语言"的输入侧来源就断了）。
+   * 只证明 en-US 下回填/发出的确实是英文文案。
    */
-  it('A3-Y9：en-US 下 chip 发送英文文案（4B：用户输入语言 = 回答语言信号，预期行为）', async () => {
+  it('A3-Y9：en-US 下 chip 回填英文文案并从发送钮发出（4B：用户输入语言 = 回答语言信号）', async () => {
     applyLocale('en-US')
     const store = useAiStore()
     store.messages = []
@@ -307,19 +315,26 @@ describe('Q-01（P1）：空态快捷 chips 点即发（与手输同一入口）
 
     await chip.trigger('click')
     await flushPromises()
+    expect(api.chat).not.toHaveBeenCalled()
+    const prompt = i18n.global.t('ai.suggestions.listDefsPrompt')
+    expect(prompt).toMatch(/[A-Za-z]/)
+    expect((wrapper.find('[data-testid="composer-input"]').element as HTMLTextAreaElement).value).toBe(prompt)
 
+    await wrapper.find('[data-testid="send-btn"]').trigger('click')
+    await flushPromises()
     expect(api.chat).toHaveBeenCalledTimes(1)
-    expect((api.chat.mock.calls[0]?.[0] as { message?: string } | undefined)?.message).toBe(text)
+    expect((api.chat.mock.calls[0]?.[0] as { message?: string } | undefined)?.message).toBe(prompt)
+    applyLocale('zh-CN')
     wrapper.unmount()
   }, 20_000)
 })
 
 describe('Q-05（P1）：流式中 chips 不得发送（不产生 409）', () => {
   /**
-   * U3 口径（空态 chips 与 composer 共用可用性闸）：发送闸关闭时 chips **直接隐藏**、不置灰 ——
-   * 故断言 = 隐藏 + 零请求，不再要求 `disabled` 形态（置灰是不可见形态，锁它会锁错实现）。
+   * U3 口径（空态 chips 与 composer 共用可用性闸）：发送闸关闭时 chips 可见但禁用；
+   * 故断言 = 禁用 + 零请求。
    */
-  it('loading 中 chips 隐藏且零请求（chipsAvailable 闸门），不产生 SESSION_BUSY', async () => {
+  it('loading 中 chips 禁用且零请求（chipsAvailable 闸门），不产生 SESSION_BUSY', async () => {
     const store = useAiStore()
     store.messages = []
     store.historyLoaded = true
@@ -333,7 +348,9 @@ describe('Q-05（P1）：流式中 chips 不得发送（不产生 409）', () =>
     store.loading = true // 流式中
     await wrapper.vm.$nextTick()
     expect(store.canSend).toBe(false)
-    expect(wrapper.find('[data-testid="suggestion-chip"]').exists()).toBe(false) // 隐藏，不置灰
+    const chip = wrapper.find('[data-testid="suggestion-chip"]')
+    expect(chip.exists()).toBe(true)
+    expect(chip.attributes('disabled')).toBeDefined()
 
     expect(api.chat).not.toHaveBeenCalled() // 零请求
     expect(store.messages).toHaveLength(0) // 无幻影气泡
@@ -444,7 +461,7 @@ describe('L-85（P1）：区域消失后交接卡不可点、点下去不谎报'
     })
   }
 
-  it('离开导入向导（区域注销）⇒ 卡面转 missing：主按钮 disabled + 指路；区域仍在 ⇒ 可点', async () => {
+  it('离开导入向导（区域注销）⇒ 选择文件安全失败并给指路，不谎报成功；区域仍在 ⇒ 可点', async () => {
     resetAiRegions()
     registerUploadRegion()
     const store = useAiStore()
@@ -471,9 +488,21 @@ describe('L-85（P1）：区域消失后交接卡不可点、点下去不谎报'
 
     expect(store.activeUploadHandoff?.status).toBe('waiting') // 建卡那一刻的分流（"当时"的结论）
     expect(store.uploadHandoffAvailability()).toBe('missing') // 卡面必须按"现在"算
-    expect(choose().attributes('disabled')).toBeDefined()     // 主按钮不可点
-    expect(wrapper.get('[data-testid="upload-handoff-hint"]').text()).toContain('请先打开导入向导')
-    expect(wrapper.get('[data-testid="upload-handoff-cancel"]').attributes('disabled')).toBeUndefined()
+
+    // 区域已不在：选择文件不得打开 picker、不得回灌成功；直接以 failed + 人话原因收口。
+    await store.chooseUploadFile()
+    await flushPromises()
+    expect(store.activeUploadHandoff).toBeNull()
+    const handoffPart = store.messages
+      .flatMap((item) => item.parts)
+      .find((part) => part.kind === 'tool' && part.toolCallId === 'h1')
+    expect(handoffPart).toBeDefined()
+    expect(handoffPart && 'status' in handoffPart ? handoffPart.status : null).toBe('failed')
+    expect(String(handoffPart && 'result' in handoffPart ? handoffPart.result : '')).toContain(
+      i18n.global.t('ai.notice.uploadNoRegion')
+    )
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-testid="upload-handoff-hint"]').text()).toContain(i18n.global.t('ai.notice.uploadNoRegion'))
     wrapper.unmount()
     resetAiRegions()
   }, 20_000)

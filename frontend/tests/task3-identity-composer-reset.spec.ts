@@ -129,11 +129,11 @@ describe('Task 3 · 跨身份草稿', () => {
     expect((wrapper.find('[data-testid="composer-input"]').element as HTMLTextAreaElement).value)
       .toBe('原始问题')
 
-    // 同租户换用户 → 换身份/换会话。
-    await wrapper.find('[data-testid="user-select"]').setValue('72')
+    // 同租户换用户 → 换身份/换会话（身份选择 UI 已退场，现行入口是 store.switchIdentity）。
+    await store.switchIdentity(7, 72)
     await flushPromises()
 
-    expect(store.identity).toEqual({ tenantId: 7, userId: 72 })
+    expect(store.identity).toEqual({ tenantId: '7', userId: '72' })
     expect(store.sessionId).toBe('7002')
     expect((wrapper.find('[data-testid="composer-input"]').element as HTMLTextAreaElement).value).toBe('')
     // 失效的旧身份镜像被清掉（新身份下不会冒出旧会话的镜像）；后端历史不在前端处理范围内。
@@ -154,17 +154,17 @@ describe('Task 3 · 跨身份草稿', () => {
     const issuedBefore = api.createSession.mock.calls.length
 
     // 下拉"重选"当前用户（值仍是 71）：不是实际切换 —— 草稿必须留在输入框。
-    await wrapper.find('[data-testid="user-select"]').setValue('71')
+    await store.switchIdentity(7, 71)
     await flushPromises()
-    expect(store.identity).toEqual({ tenantId: 7, userId: 71 })
+    expect(store.identity).toEqual({ tenantId: '7', userId: '71' })
     expect(api.createSession.mock.calls.length).toBe(issuedBefore)
     expect((wrapper.find('[data-testid="composer-input"]').element as HTMLTextAreaElement).value)
       .toBe('还要继续写的草稿')
 
     // 真正换到 72：此时才清。
-    await wrapper.find('[data-testid="user-select"]').setValue('72')
+    await store.switchIdentity(7, 72)
     await flushPromises()
-    expect(store.identity).toEqual({ tenantId: 7, userId: 72 })
+    expect(store.identity).toEqual({ tenantId: '7', userId: '72' })
     expect((wrapper.find('[data-testid="composer-input"]').element as HTMLTextAreaElement).value).toBe('')
     wrapper.unmount()
   })
