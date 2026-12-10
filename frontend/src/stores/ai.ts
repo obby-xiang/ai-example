@@ -617,15 +617,40 @@ function isAutomatedSnapshotPending(pending: UiSnapshotPending): boolean {
  * 快照段 → 消息段。工具段携带只读回执（decision/decidedAt/submittedValues/status/outcome/result），
  * 直接恢复，不从本地 overlay 或 history 拼接。
  */
-function snapshotPartOf(part: UiSnapshotPart, pending: UiSnapshotPending | undefined): MessagePart | null {
+function snapshotPartOf(
+    part: UiSnapshotPart,
+    pending: UiSnapshotPending | undefined,
+    displaySeg: number,
+    canStream: boolean
+): MessagePart | null {
     const seq = seqTextOf(part.seq) ?? undefined
-    if (part.kind === 'text' || part.kind === 'reasoning') {
+    if (part.kind === 'text') {
         return {
-            kind: part.kind,
-            seg: seq === undefined ? 0 : Number(seq),
+            kind: 'text',
+            // 快照局部展示下标，不是帧号：大 seq 不参与 seg，避免稀疏/精度失真。
+            seg: displaySeg,
             text: typeof part.text === 'string' ? part.text : '',
-            streaming: false,
+            // 权威消息边界/非末尾/非 RUNNING 一律封口；仅末尾未封口段供 live 续写。
+            streaming: canStream && part.messageBoundary !== true,
             ...(seq === undefined ? {} : {seq}),
+            ...(typeof part.entryId === 'string' && part.entryId !== '' ? {entryId: part.entryId} : {})
+        }
+    }
+    if (part.kind === 'reasoning') {
+        const startedAt = toSafeEpochMs(part.startedAt)
+        const endedAt = toSafeEpochMs(part.endedAt)
+        const lastFrameAt = toSafeEpochMs(part.lastFrameAt)
+        // 封口按**原始字段 presence**：非法值只不写数值，不得当作“endedAt 缺失”重开。
+        const endedAtPresent = part.endedAt !== undefined && part.endedAt !== null
+        return {
+            kind: 'reasoning',
+            seg: displaySeg,
+            text: typeof part.text === 'string' ? part.text : '',
+            streaming: canStream && !endedAtPresent && part.messageBoundary !== true,
+            ...(seq === undefined ? {} : {seq}),
+            ...(startedAt !== null ? {startedAt} : {}),
+            ...(endedAt !== null ? {endedAt} : {}),
+            ...(lastFrameAt !== null ? {lastFrameAt} : {}),
             ...(typeof part.entryId === 'string' && part.entryId !== '' ? {entryId: part.entryId} : {})
         }
     }
@@ -642,7 +667,7 @@ function snapshotPartOf(part: UiSnapshotPart, pending: UiSnapshotPending | undef
     const submittedValues = parseAuthoritativeSubmittedValues(pending?.submittedValues)
     return {
         kind: 'tool',
-        seg: seq === undefined ? 0 : Number(seq),
+        seg: displaySeg,
         toolCallId,
         name: tool.name,
         kind2: toolKindOf(tool.kind),
@@ -9035,9 +9060,34 @@ export const useAiStore = defineStore('ai', {
             const pendingById = new Map(view.pending.map((entry) => [entry.toolCallId, entry]))
             const restorable = view.pending.filter(isRestorableSnapshotPending)
             const queuedIds = new Set(restorable.slice(1).map((entry) => entry.toolCallId))
+            // 段号是快照内局部展示下标（text/reasoning/tool 一致），与帧号/coveredSeq 解耦；
+            // 只有**整个 parts 最后一个** text/reasoning 段、run RUNNING 时才允许作为在途段
+            // （由 snapshotPartOf 再按 endedAt/messageBoundary 封口）。reasoning 后还有 tool
+            // 时它不是 parts 末段，不得 streaming。
+            const lastStreamableIndex = view.parts.reduce(
+                (last, part, index) => part.kind === 'text' || part.kind === 'reasoning' ? index : last,
+                -1
+            )
+            const canStreamLast = (view.status ?? '').toUpperCase() === 'RUNNING'
+                && lastStreamableIndex === view.parts.length - 1
+            const lastStreamablePart = lastStreamableIndex >= 0 ? view.parts[lastStreamableIndex] : undefined
+            const lastStreamableClosed = lastStreamablePart !== undefined
+                && (lastStreamablePart.messageBoundary === true
+                    || (lastStreamablePart.kind === 'reasoning'
+                        && lastStreamablePart.endedAt !== undefined
+                        && lastStreamablePart.endedAt !== null))
             const nextParts = view.parts
-                .map((part) => snapshotPartOf(part, part.toolCallId ? pendingById.get(part.toolCallId) : undefined))
+                .map((part, index) => snapshotPartOf(
+                    part,
+                    part.toolCallId ? pendingById.get(part.toolCallId) : undefined,
+                    index,
+                    canStreamLast && index === lastStreamableIndex
+                ))
                 .filter((part): part is MessagePart => part !== null)
+            const snapshotTailPart = lastStreamableIndex >= 0
+                ? nextParts.find((part): part is MirrorTextPart =>
+                    part.seg === lastStreamableIndex && (part.kind === 'text' || part.kind === 'reasoning')) ?? null
+                : null
             // 快照只覆盖到 coveredSeq：该点之后本地已收到的 live 段必须按序保留；
             // 无 seq / 乱序 / 跨 run / 同身份冲突 ⇒ 失败关闭（保留原现场与连接，零推进）。
             const mergedParts = mergeSnapshotPartsWithLive(nextParts, host.parts, coveredSeq, runId, host.runId)
@@ -9141,6 +9191,14 @@ export const useAiStore = defineStore('ai', {
             }
             // 续收是长连接：恢复本身不等它结束（否则 loadHistory/恢复入口会被整轮拖住）。
             void this.resumeSnapshotStream(runId, coveredSeq, host.id, this.suspended)
+            // resume 的同步段会重新打开宿主末段（供 live delta 续写）。权威快照的 tail 段若
+            // 后面拼了 live 段（不是 mergedParts 实际末段），或它已封口/非 RUNNING，都不得保持
+            // streaming=true；只有它仍是实际末段且可流、未 endedAt/messageBoundary 封口才保留。
+            const snapshotTailIsMergedTail = mergedParts[mergedParts.length - 1] === snapshotTailPart
+            if (snapshotTailPart !== null
+                && (!snapshotTailIsMergedTail || !canStreamLast || lastStreamableClosed)) {
+                snapshotTailPart.streaming = false
+            }
             return true
         },
 

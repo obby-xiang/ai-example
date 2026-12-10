@@ -38211,6 +38211,30 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"仅调整归档容量和检查点时机，不修改SSE分块、UTF-8或Unicode解析。"},
         "verification-review": {"status":"checked","reason":"真实隔离Memurai3/3 Skipped0、E1-E6变异及常态12/8/24/16等测试通过，独立DeepSeek和K3批准；默认CI真IT、Redis5.0、压测和Cluster NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:4d31dc73d044eb1d0de0b7b8bdf96654e36981bcc9280ab573a3ffb8b001394c",
+      "status": "reviewed",
+      "reason": "修复权威快照段映射：seq保持十进制字符串，seg统一view.parts局部展示下标，思考startedAt/endedAt/lastFrameAt经toSafeEpochMs保真，messageBoundary与endedAt presence决定封口，只有整个parts实际末段且RUNNING未封口的text/reasoning可streaming；快照段后接live时旧段同步封口。生产仅stores/ai.ts，8组直接RED/GREEN，r2+form63/63、typecheck0、相关基线无新增失败，独立DeepSeek最终PASS，K3终审APPROVED；真实浏览器复测统一执行。",
+      "reviewedAt": "2026-12-10T23:16:40+08:00",
+      "reviewer": "DeepSeek施工agent-383；独立DeepSeek agent-384与agent-301最终PASS；K3.1 Pro agent-1648终审APPROVED",
+      "specChanges": [
+        {"change":"快照seg使用view.parts局部下标，seq不再转Number。","reason":"Number(seq)造成大序号精度丢失且把帧号误作展示下标。","impact":"text/reasoning/tool局部seg一致，十进制seq逐字保留。"},
+        {"change":"思考段时间字段与messageBoundary按权威快照保真恢复。","reason":"原映射丢startedAt/endedAt/lastFrameAt导致计时错误和已封口段重开。","impact":"经toSafeEpochMs写三值，不伪造lastFrameLocalAt；endedAt存在即封口，即使值无效。"},
+        {"change":"仅整个parts实际末段且RUNNING未封口的text/reasoning可streaming。","reason":"非末段或后接live会产生双在流和旧光标。","impact":"SUSPENDED/边界/非末段均关闭，后续delta只续实际live尾段，连接与coveredSeq不变。"}
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"快照局部seg、字符串seq、思考时间值和严格流式边界经双审，不改后端/types/history/claim。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用seqTextOf、toSafeEpochMs和现有parts映射/连接，无新依赖或类型扩张。"},
+        "java-api-style": {"status":"not-affected","reason":"仅TypeScript，未用IDEA格式化前端，保持既有风格。"},
+        "logging-exception-safety": {"status":"checked","reason":"无效时间值不伪造数值但仍按存在封口，不隐藏边界或重开已完成段。"},
+        "toc-interaction": {"status":"checked","reason":"刷新后思考计时和光标正确，避免双在流与错误续写，无新增提示。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"权威字段保真、局部seg与字符串seq不丢精度，live/coveredSeq/连接语义不变。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"仅映射已解析快照段，不修改SSE分块、UTF-8或Unicode解析。"},
+        "verification-review": {"status":"checked","reason":"8组RED/GREEN含大序号、时间、boundary、非法endedAt、非末段和live对称边界，63/63及typecheck0，独立DeepSeek和K3批准；全量/真实浏览器统一后续执行。"}
+      }
     }
   ]
 }
