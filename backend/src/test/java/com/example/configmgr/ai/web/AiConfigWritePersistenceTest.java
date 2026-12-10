@@ -173,11 +173,11 @@ class AiConfigWritePersistenceTest {
 	@Test
 	@Order(6)
 	void defaultsRoundTripThroughTheSettingsEndpoint() throws Exception {
-		// 旧客户端只提交 modelId：写路径按唯一所有者推断并落 default.providerId
+		// 当前协议成对提交默认目标：providerId 必填（不再按 modelId 猜 provider）。
 		this.mockMvc
 			.perform(put("/api/ai/settings/defaults").contentType(MediaType.APPLICATION_JSON)
-				.content("{\"modelId\":\"m-1\",\"temperature\":0.3,\"topP\":0.9,\"maxTokens\":1024,"
-						+ "\"allowUserParams\":false}"))
+				.content("{\"modelId\":\"m-1\",\"providerId\":\"" + providerId + "\",\"temperature\":0.3,"
+						+ "\"topP\":0.9,\"maxTokens\":1024,\"allowUserParams\":false}"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data.modelId").value("m-1"))
 			.andExpect(jsonPath("$.data.providerId").value(providerId.toString()));
