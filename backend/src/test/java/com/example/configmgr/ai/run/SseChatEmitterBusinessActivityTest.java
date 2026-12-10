@@ -58,6 +58,7 @@ class SseChatEmitterBusinessActivityTest {
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		org.mockito.Mockito.when(this.store.get(RUN_ID, 1L, 101L)).thenReturn(snapshot);
+		UiSnapshotTestWiring.readSnapshotsFrom(this.store, this.frames);
 		this.out = new SseChatEmitter(RUN_ID, this.store, this.frames, Runnable::run,
 				com.example.configmgr.ai.config.AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
 				com.example.configmgr.ai.config.AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
@@ -106,6 +107,7 @@ class SseChatEmitterBusinessActivityTest {
 		verify(this.store, never()).touchBusinessActivity(anyString(), anyLong());
 
 		reset(this.store);
+		UiSnapshotTestWiring.readSnapshotsFrom(this.store, this.frames);
 		this.out.delta("正文");
 		verify(this.store).touchBusinessActivity(eq(RUN_ID), anyLong());
 		verify(this.store, never()).touchActivity(anyString());

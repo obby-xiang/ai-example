@@ -58,6 +58,7 @@ class SseChatEmitterFramesTest {
     @org.junit.jupiter.api.BeforeEach
     void setUp() {
         this.identity = RequestContextUtils.useContext(1L, 101L);
+        UiSnapshotTestWiring.readSnapshotsFrom(this.store, this.frames);
         this.emitter = newEmitter(com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER);
     }
 
@@ -96,6 +97,7 @@ class SseChatEmitterFramesTest {
     void seqContinuesAcrossProcessRestart() {
         // 归档里已有 41 帧（续跑的新写出器）：序号必须接着 42 走，否则 lastSeq 差量补发会漏帧
         this.frames.seed(RUN_ID, frame("done", 41L));
+        UiSnapshotTestWiring.seedSnapshotForFrames(this.frames, RUN_ID, 1L, 101L);
 
         this.emitter.toolStart(pending("call-9"));
 

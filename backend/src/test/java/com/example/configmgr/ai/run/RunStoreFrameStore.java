@@ -64,6 +64,30 @@ final class RunStoreFrameStore implements FrameStore {
 		return new AppendResult(seq, payload);
 	}
 
+	/**
+	 * 本适配器实现原子物化：快照写回<b>同一个</b> {@link InMemoryRunStore}，供新写出器
+	 * {@code readUiSnapshot/Version} 读回（与生产 Redis 脚本的三键同拍语义一致）。
+	 */
+	@Override
+	public boolean supportsUiSnapshotMaterialization() {
+		return true;
+	}
+
+	/**
+	 * 边界帧原子物化：落档成功后把候选快照的占位号替换为最终归档号，连同版本写回 store。
+	 */
+	@Override
+	public AppendResult appendAndAllocateSeq(String runId, Map<String, Object> frame, PayloadFactory payloadFactory,
+			SnapshotCandidate snapshot, long expectedEpoch) {
+		AppendResult result = appendAndAllocateSeq(runId, frame, payloadFactory, expectedEpoch);
+		if (result.seq() <= 0L || snapshot == null) {
+			return result;
+		}
+		String json = snapshot.json().replace(Long.toString(snapshot.placeholderSeq()), Long.toString(result.seq()));
+		this.store.seedUiSnapshot(runId, json, snapshot.version());
+		return new AppendResult(result.seq(), result.payload(), result.outcome(), true, snapshot.version());
+	}
+
 	@Override
 	public ReadResult readFromWithStatus(String runId, long afterSeq, int limit) {
 		return new ReadResult(readFrom(runId, afterSeq, limit), false, false, 0L, 0L);

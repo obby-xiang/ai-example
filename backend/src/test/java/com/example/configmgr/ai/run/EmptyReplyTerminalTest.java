@@ -1263,6 +1263,7 @@ class EmptyReplyTerminalTest {
 	private FrameWire runTurn() {
 		this.store.seedArchive(RUN_ID,
 				FrameContract.fixture("start", 1L, "runId", RUN_ID, "sessionId", SESSION_ID));
+		UiSnapshotTestWiring.seedSnapshotForArchive(this.store, RUN_ID, 1L, 101L);
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
 		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("你好")), out);

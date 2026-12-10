@@ -44,7 +44,9 @@ class SseChatEmitterFrameStoreTest {
 
 	private final List<String> journal = new CopyOnWriteArrayList<>();
 
-	private final InMemoryFrameStore frames = rawReadableStore(new InMemoryFrameStore(this.journal));
+	private final InMemoryFrameStore rawFrames = new InMemoryFrameStore(this.journal);
+
+	private final InMemoryFrameStore frames = rawReadableStore(this.rawFrames);
 
 	private final FakeWakeBus bus = new FakeWakeBus(this.journal);
 
@@ -87,7 +89,8 @@ class SseChatEmitterFrameStoreTest {
 
 	@Test
 	void subscriberSeesContinuousSeqAcrossManyFrames() {
-		SseChatEmitter out = emitter(new InMemoryRunStore());
+		InMemoryRunStore store = new InMemoryRunStore();
+		SseChatEmitter out = emitter(store);
 		FrameWire wire = FrameWire.attachTo(out);
 
 		out.start("s-1");
@@ -99,6 +102,34 @@ class SseChatEmitterFrameStoreTest {
 		assertThat(seqs(this.frames.readFrom(RUN_ID, 0L, 0))).as("日志与实时流同号同序").containsExactly(1L, 2L, 3L, 4L);
 		assertThat(this.bus.published).containsExactly(RUN_ID + "@1", RUN_ID + "@2", RUN_ID + "@3",
 				RUN_ID + "@4:terminal");
+		assertThat(store.readUiSnapshot(RUN_ID)).as("物化快照必须写回 emitter 持有的同一 RunStore").isNotNull();
+		assertThat(store.readUiSnapshotVersion(RUN_ID)).as("快照版本与快照同拍").isNotNull();
+	}
+
+	/**
+	 * 二次 hydrate 可观测性：第二个写出器必须从**同一 store** 里的物化快照重建，再继续续号并重新物化。
+	 */
+	@Test
+	void newEmitterHydratesFromTheSnapshotMaterializedIntoTheSameStore() {
+		InMemoryRunStore store = new InMemoryRunStore();
+		SseChatEmitter first = emitter(store);
+		first.start("s-hydrate");
+		assertThat(store.readUiSnapshot(RUN_ID)).as("首帧后快照已写回 store").isNotNull();
+		Long versionAfterStart = store.readUiSnapshotVersion(RUN_ID);
+		assertThat(versionAfterStart).isNotNull();
+
+		SseChatEmitter second = emitter(store);
+		FrameWire wire = FrameWire.attachTo(second);
+		second.toolStart(pending("hydrate"));
+
+		assertThat(seqs(wire.frames())).as("新写出器按 store 快照 hydrate 后继续续号（不从 1 重开）")
+				.isNotEmpty()
+				.last().isEqualTo(2L);
+		assertThat(seqs(this.frames.readFrom(RUN_ID, 0L, 0))).as("归档序号连续且不重开").containsExactly(1L, 2L);
+		assertThat(store.readUiSnapshotVersion(RUN_ID))
+				.as("二次 hydrate 后的边界帧再次物化，版本前进")
+				.isNotNull()
+				.isGreaterThan(versionAfterStart);
 	}
 
 	/**
@@ -239,6 +270,7 @@ class SseChatEmitterFrameStoreTest {
 		InMemoryRunStore store = new InMemoryRunStore();
 		store.seedRun(RUN_ID, "s-emit");
 		FrameStore frames = mock(FrameStore.class);
+		UiSnapshotTestWiring.declareEmptyStream(frames);
 		byte[] winner = "{\"type\":\"done\",\"seq\":1,\"cancelled\":false}".getBytes();
 		when(frames.appendAndAllocateSeq(eq(RUN_ID), org.mockito.ArgumentMatchers.any(),
 				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyLong()))
@@ -263,6 +295,7 @@ class SseChatEmitterFrameStoreTest {
 		InMemoryRunStore store = new InMemoryRunStore();
 		store.seedRun(RUN_ID, "s-emit");
 		FrameStore frames = mock(FrameStore.class);
+		UiSnapshotTestWiring.declareEmptyStream(frames);
 		byte[] winner = "{\"type\":\"done\",\"seq\":1,\"cancelled\":false}".getBytes();
 		when(frames.appendAndAllocateSeq(eq(RUN_ID), org.mockito.ArgumentMatchers.any(),
 				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyLong()))
@@ -282,6 +315,7 @@ class SseChatEmitterFrameStoreTest {
 		InMemoryRunStore store = new InMemoryRunStore();
 		store.seedRun(RUN_ID, "s-emit");
 		FrameStore frames = mock(FrameStore.class);
+		UiSnapshotTestWiring.declareEmptyStream(frames);
 		byte[] winner = "{\"type\":\"done\",\"seq\":3,\"cancelled\":false}".getBytes();
 		when(frames.appendAndAllocateSeq(eq(RUN_ID), org.mockito.ArgumentMatchers.any(),
 				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyLong()))
@@ -305,6 +339,7 @@ class SseChatEmitterFrameStoreTest {
 		InMemoryRunStore store = new InMemoryRunStore();
 		store.seedRun(RUN_ID, "s-emit");
 		FrameStore frames = mock(FrameStore.class);
+		UiSnapshotTestWiring.declareEmptyStream(frames);
 		byte[] winner = "{\"type\":\"done\",\"seq\":3,\"cancelled\":false}".getBytes();
 		when(frames.appendAndAllocateSeq(eq(RUN_ID), org.mockito.ArgumentMatchers.any(),
 				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyLong()))
@@ -326,6 +361,7 @@ class SseChatEmitterFrameStoreTest {
 		InMemoryRunStore store = new InMemoryRunStore();
 		store.seedRun(RUN_ID, "s-emit");
 		FrameStore frames = mock(FrameStore.class);
+		UiSnapshotTestWiring.declareEmptyStream(frames);
 		byte[] winner = "{\"type\":\"done\",\"seq\":3,\"cancelled\":false}".getBytes();
 		when(frames.appendAndAllocateSeq(eq(RUN_ID), org.mockito.ArgumentMatchers.any(),
 				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyLong()))
@@ -347,6 +383,7 @@ class SseChatEmitterFrameStoreTest {
 		InMemoryRunStore store = new InMemoryRunStore();
 		store.seedRun(RUN_ID, "s-emit");
 		FrameStore frames = mock(FrameStore.class);
+		UiSnapshotTestWiring.declareEmptyStream(frames);
 		byte[] winner = "{\"type\":\"done\",\"seq\":3,\"cancelled\":false}".getBytes();
 		when(frames.appendAndAllocateSeq(eq(RUN_ID), org.mockito.ArgumentMatchers.any(),
 				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyLong()))
@@ -539,17 +576,28 @@ class SseChatEmitterFrameStoreTest {
 	}
 
 	private SseChatEmitter emitter(RunStore store, FrameStore frames) {
+		bindSnapshotReads(store, frames);
 		return new SseChatEmitter(RUN_ID, store, frames, Runnable::run,
 				AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
 				SseWriteBudget.direct(), this.bus, null, null);
 	}
 
 	private SseChatEmitter emitter(RunStore store) {
-		return new SseChatEmitter(RUN_ID, store, this.frames, Runnable::run,
-				AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
-				SseWriteBudget.direct(), this.bus, null, null);
+		return emitter(store, this.frames);
 	}
 
+	/**
+	 * 把物化快照的读侧接回同一个 {@link InMemoryRunStore}：生产里快照落在 Redis，
+	 * 这里落在 store 的进程内键上，二者对新写出器 hydrate 的语义一致。
+	 *
+	 * <p>必须绑定 emitter <b>实际持有</b>的帧面实例（{@code this.frames}，即带原始读覆写的 spy）：
+	 * 绑定到 {@code rawFrames} 不会传到 emitter 手上，物化仍写帧面自己的 map，store 永远读不到快照。
+	 */
+	private void bindSnapshotReads(RunStore store, FrameStore frames) {
+		if (store instanceof InMemoryRunStore memoryStore && frames == this.frames) {
+			this.frames.bindUiSnapshotStore(memoryStore);
+		}
+	}
 	private static List<Long> seqs(List<Map<String, Object>> frames) {
 		List<Long> out = new ArrayList<>();
 		for (Map<String, Object> frame : frames) {
