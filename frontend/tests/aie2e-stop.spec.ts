@@ -15,6 +15,7 @@ import {
   textMessage,
   toolPart, nextSession
 } from './aie2e-helpers'
+import { installIdentityFixture } from './ai-identity-fixture'
 
 const api = vi.hoisted(() => ({
   health: vi.fn(),
@@ -65,6 +66,7 @@ beforeEach(() => {
     found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [],
     awaitingExternal: false
   })
+  installIdentityFixture({ sessionId: SESSION })
 })
 
 afterEach(() => {

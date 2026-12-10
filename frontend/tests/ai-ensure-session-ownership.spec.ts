@@ -153,7 +153,8 @@ describe('ensureSession 已有 id 的归属判定（3d801ff1）', () => {
     expect(returned).toBe('')
     expect(store.sessionId).toBe('')
     expect(store.tabOwnership).toBe('duplicate')
-    expect(api.createSession).toHaveBeenCalledTimes(1)
+    // 初次失败 + 有界自动补一次：两次都失败才进入可见失败态。
+    expect(api.createSession).toHaveBeenCalledTimes(2)
     // 失败态与通知必须保留：否则横幅与「重试」入口会消失。
     expect(store.sessionIssueFailed).toBe(true)
     expect(store.noticeCode).toBe('ai.notice.sessionIssueFailed')
