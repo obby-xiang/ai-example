@@ -214,34 +214,68 @@ class SseChatEmitterDeliveryInvariantTest {
 	}
 
 	/**
-	 * <b>明确截断位</b>（Task 2 给 Task 3 的接口）：游标早于幸存窗口 ⇒ {@code truncated=true}。
+	 * <b>无真实裁剪水位</b>：流已被物理裁剪到 5..8（旧条目真的不在了），但没有 {@code ai:xtrim}
+	 * 低水位 ⇒ 不下"截断"结论（{@code truncated=false}，无缺口区间），不按窗口大小猜裁剪。
 	 *
-	 * <p>窗口 4、归档 1..8：重挂 {@code lastSeq=1} 时读取下限被夹到窗口头 4，
-	 * 于是 2..4 已经不可回放 —— 这是"确实少了一段"，必须由后端明确告知，
-	 * 而不是让前端用"首帧号 &gt; lastSeq + 1"去猜（跳号时猜错）。
-	 *
-	 * <p>kill：不传这一位（默认 false 或从 degraded 推导）⇒ 首条断言红；
-	 * 把每次回放都标成 truncated ⇒ 第二条（在窗口内时 false）红。
+	 * <p>kill：用"窗口溢出"/幸存首条伪造 truncated（旧实现）⇒ 首条断言红。
 	 */
 	@Test
-	void replayBeforeTheSurvivingWindowReportsTheExplicitTruncationFlag() throws Exception {
+	void replayWithoutTrimWatermarkIsNotTruncatedEvenWhenWindowClips() throws Exception {
 		FakeFrameRedis redis = new FakeFrameRedis();
 		redis.seedLeaseLessSnapshot(RUN_ID);
 		RedisFrameStore frames = new RedisFrameStore(redis.redis, this.properties, 4);
 		for (int i = 1; i <= 8; i++) {
 			appendAt(frames, i, "第" + i + "帧");
 		}
+		// 复刻真实 XTRIM 的物理结果（1..4 已不在流里），但故意不写 ai:xtrim 水位。
+		redis.dropOldestStreamEntries(frames.streamKey(RUN_ID), 4);
 		SseChatEmitter out = emitter(frames, null, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES);
 
 		FrameWire behind = new FrameWire();
-		SseChatEmitter.ReplayResult truncated = out.replayAndAttachWithStatus(behind.emitter(), 1L, false);
-		assertThat(truncated.truncated()).as("游标早于幸存窗口 ⇒ 后端必须明确说'截断'").isTrue();
-		assertThat(truncated.degraded()).as("读没失败（只是窗口翻过去了）").isFalse();
-		assertThat(seqs(behind.frames())).as("给的是最新窗口（含末帧）").containsExactly(5L, 6L, 7L, 8L);
+		SseChatEmitter.ReplayResult plan = out.replayAndAttachWithStatus(behind.emitter(), 1L, false);
+		assertThat(plan.truncated()).as("没有真实 xtrim 水位 ⇒ 不得声称截断").isFalse();
+		assertThat(plan.degraded()).as("读成功").isFalse();
+		assertThat(plan.trimmedFromSeq()).as("无真实缺口区间").isZero();
+		assertThat(plan.trimmedToSeq()).isZero();
+		assertThat(seqs(behind.frames())).as("给的是最新窗口（窗口行为，不是裁剪结论）")
+			.containsExactly(5L, 6L, 7L, 8L);
 
 		FrameWire inside = new FrameWire();
 		SseChatEmitter.ReplayResult intact = out.replayAndAttachWithStatus(inside.emitter(), 6L, false);
 		assertThat(intact.truncated()).as("在窗口内 ⇒ 不是截断").isFalse();
+		assertThat(seqs(inside.frames())).containsExactly(7L, 8L);
+	}
+
+	/**
+	 * <b>显式真实裁剪水位</b>：seed {@code ai:xtrim=5} 后，游标 1 的下一号 2 早于水位 ⇒
+	 * {@code truncated=true}，并如实带出缺口区间 2..4；游标 6 的下一号 7 不低于水位 ⇒ false。
+	 *
+	 * <p>kill：忽略水位只按窗口猜 ⇒ 首条 false；把缺口区间写成 0..0 ⇒ 区间断言红。
+	 */
+	@Test
+	void replayBeforeSeededTrimWatermarkReportsTruncationAndGap() throws Exception {
+		FakeFrameRedis redis = new FakeFrameRedis();
+		redis.seedLeaseLessSnapshot(RUN_ID);
+		RedisFrameStore frames = new RedisFrameStore(redis.redis, this.properties, 4);
+		for (int i = 1; i <= 8; i++) {
+			appendAt(frames, i, "第" + i + "帧");
+		}
+		// 复刻真实 XTRIM 后的形态：幸存 5..8，且低水位 = 幸存首条 5（不按窗口推断）。
+		redis.dropOldestStreamEntries(frames.streamKey(RUN_ID), 4);
+		redis.counters.put(frames.trimKey(RUN_ID), 5L);
+		SseChatEmitter out = emitter(frames, null, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES);
+
+		FrameWire behind = new FrameWire();
+		SseChatEmitter.ReplayResult truncated = out.replayAndAttachWithStatus(behind.emitter(), 1L, false);
+		assertThat(truncated.truncated()).as("游标早于真实裁剪水位 ⇒ 必须明确说'截断'").isTrue();
+		assertThat(truncated.degraded()).as("读没失败（只是水位翻过去了）").isFalse();
+		assertThat(truncated.trimmedFromSeq()).isEqualTo(2L);
+		assertThat(truncated.trimmedToSeq()).isEqualTo(4L);
+		assertThat(seqs(behind.frames())).as("给的是最新窗口（含末帧）").containsExactly(5L, 6L, 7L, 8L);
+
+		FrameWire inside = new FrameWire();
+		SseChatEmitter.ReplayResult intact = out.replayAndAttachWithStatus(inside.emitter(), 6L, false);
+		assertThat(intact.truncated()).as("游标在窗口内且下一号不低于水位 ⇒ 不是截断").isFalse();
 		assertThat(seqs(inside.frames())).containsExactly(7L, 8L);
 	}
 

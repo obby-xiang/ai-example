@@ -1,5 +1,9 @@
 package com.example.configmgr.task.controller;
 
+import com.example.configmgr.common.ResourceNotFoundException;
+import com.example.configmgr.definition.entity.ConfigDefinition;
+import com.example.configmgr.definition.entity.ConfigField;
+import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.file.FileStorageService;
 import com.example.configmgr.file.StoredFile;
 import com.example.configmgr.task.entity.Task;
@@ -9,6 +13,7 @@ import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.service.TaskService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -28,6 +33,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -55,6 +61,30 @@ class FileControllerTaskGoneTest {
     private TaskService taskService;
     @Autowired
     private TaskItemRepository taskItemRepository;
+    @Autowired
+    private DefinitionService definitionService;
+
+    @BeforeEach
+    void defineUploadCode() {
+        ConfigField key = new ConfigField();
+        key.setCode("k");
+        key.setLabel("主键");
+        key.setFieldType(ConfigField.FieldType.STRING);
+        key.setRequired(true);
+        key.setKey(true);
+        ConfigDefinition definition = new ConfigDefinition();
+        definition.setCode(DEF_CODE);
+        definition.setName("上传匹配-" + DEF_CODE);
+        definition.setLevel(ConfigDefinition.ConfigLevel.GLOBAL);
+        definition.setSortOrder(96);
+        definition.setFields(new java.util.ArrayList<>(java.util.List.of(key)));
+        try {
+            definitionService.findByCode(DEF_CODE);
+        }
+        catch (ResourceNotFoundException absent) {
+            definitionService.save(definition);
+        }
+    }
 
     @MockitoBean
     private FileStorageService fileStorage;
@@ -66,7 +96,9 @@ class FileControllerTaskGoneTest {
         MockMultipartFile file = new MockMultipartFile("file", DEF_CODE + ".xlsx",
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "x".getBytes());
 
-        mockMvc.perform(multipart("/api/tasks/{id}/files/upload", 999_999L).file(file))
+        mockMvc.perform(multipart("/api/tasks/{id}/files/upload", 999_999L).file(file)
+                        .param("defCodes", DEF_CODE)
+                        .header("X-Tenant-Id", "1").header("X-User-Id", "101"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
 
@@ -77,7 +109,8 @@ class FileControllerTaskGoneTest {
     void putOnMissingTaskReturns404BeforeWriting() throws Exception {
         mockMvc.perform(put("/api/tasks/{id}/files/{defCode}", 999_999L, DEF_CODE)
                         .contentType(MediaType.APPLICATION_OCTET_STREAM)
-                        .content("x".getBytes()))
+                        .content("x".getBytes())
+                        .header("X-Tenant-Id", "1").header("X-User-Id", "101"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
 
@@ -97,7 +130,9 @@ class FileControllerTaskGoneTest {
         MockMultipartFile file = new MockMultipartFile("file", DEF_CODE + ".xlsx",
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "x".getBytes());
 
-        mockMvc.perform(multipart("/api/tasks/{id}/files/upload", taskId).file(file))
+        mockMvc.perform(multipart("/api/tasks/{id}/files/upload", taskId).file(file)
+                        .param("defCodes", DEF_CODE)
+                        .header("X-Tenant-Id", "1").header("X-User-Id", "101"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
 
@@ -116,11 +151,32 @@ class FileControllerTaskGoneTest {
 
         mockMvc.perform(put("/api/tasks/{id}/files/{defCode}", taskId, DEF_CODE)
                         .contentType(MediaType.APPLICATION_OCTET_STREAM)
-                        .content("x".getBytes()))
+                        .content("x".getBytes())
+                        .header("X-Tenant-Id", "1").header("X-User-Id", "101"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
 
         verify(fileStorage).delete("r113-put-key.xlsx");
+    }
+
+    /**
+     * SW-7：身份门在参数/存储之前失败关闭 —— 无租户/用户头时 400 {@code TENANT_IDENTITY_REQUIRED}，
+     * 不进入 fileStorage、也不进入 defCodes/任务参数分支。
+     */
+    @Test
+    void fileEndpointsWithoutIdentityAreRejectedBeforeStorageOrParameters() throws Exception {
+        MockMultipartFile file = new MockMultipartFile("file", DEF_CODE + ".xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "x".getBytes());
+
+        mockMvc.perform(multipart("/api/tasks/{id}/files/upload", 999_999L).file(file))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("TENANT_IDENTITY_REQUIRED"));
+
+        mockMvc.perform(get("/api/tasks/{id}/files/{defCode}", 999_999L, DEF_CODE))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("TENANT_IDENTITY_REQUIRED"));
+
+        verifyNoInteractions(fileStorage);
     }
 
     private long taskWithItem() {

@@ -1,8 +1,11 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -23,16 +26,21 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class RunStoreClaimEpochTest {
 
+	private static final String RUN_ID;
+
+	private static final String CALL_ID;
+
+	private static final String CLAIM_KEY;
+
 	static {
-		// 类初始化即计算 run 键：先建立身份作用域，避免静态初始化阶段被 fail-closed 拒绝。
-		com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
+		// 类初始化即计算 run 键：先建立身份作用域，避免静态初始化阶段被 fail-closed 拒绝；
+		// 初始化结束必须归还，否则线程级身份会泄漏给同一 JVM 的后续测试类。
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+			RUN_ID = "run-claim-epoch";
+			CALL_ID = "call-1";
+			CLAIM_KEY = RunStore.runScopedKey(RunStore.CLAIM_PREFIX, RUN_ID);
+		}
 	}
-
-	private static final String RUN_ID = "run-claim-epoch";
-
-	private static final String CALL_ID = "call-1";
-
-	private static final String CLAIM_KEY = RunStore.runScopedKey(RunStore.CLAIM_PREFIX, RUN_ID);
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
@@ -45,9 +53,23 @@ class RunStoreClaimEpochTest {
 
 	private final RunStore store = new RunStore(this.fake.redis, this.properties, this.lease);
 
+	private RequestContextUtils.SafeCloseable identity;
+
+	@BeforeEach
+	void bindIdentity() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
+	}
+
+	@AfterEach
+	void closeIdentity() {
+		this.identity.close();
+	}
+
 	/** E5a：无租约时认领值为 {@code 0|<instanceId>}，{@code claimedBy()} 剥前缀后仍是实例标识。 */
 	@Test
 	void claimValueCarriesTheEpochPrefix() {
+		seedPending();
+
 		assertThat(this.store.claimExecution(RUN_ID, CALL_ID, this.store.instanceId())).isTrue();
 
 		String raw = this.fake.table(CLAIM_KEY).get(CALL_ID);

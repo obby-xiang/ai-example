@@ -123,11 +123,11 @@ class RedisFrameStoreUiSnapshotAtomicTest {
 	}
 
 	/**
-	 * 候选版本不高于已存快照（旧快照）时不得写入，也不得按该候选覆盖边界裁剪 ——
-	 * 否则会裁掉现有快照并未覆盖的尾部。
+	 * 候选版本不高于已存快照（旧快照）时，真实/Fake 脚本都在<b>序号分配与 XADD 之前</b>拒绝：
+	 * boundary 帧不落档、Stream/快照/版本/seq/ack/裁剪水位全部零推进，未覆盖尾部原样保留。
 	 */
 	@Test
-	void staleSnapshotCandidateDoesNotTrimUncoveredFrames() throws Exception {
+	void staleSnapshotCandidateIsRejectedBeforeXaddWithoutTrimmingUncoveredFrames() throws Exception {
 		FakeFrameRedis redis = new FakeFrameRedis();
 		redis.seedLeaseLessSnapshot(RUN_ID);
 		RedisFrameStore store = new RedisFrameStore(redis.redis, this.properties, 3);
@@ -137,14 +137,34 @@ class RedisFrameStoreUiSnapshotAtomicTest {
 			store.append(RUN_ID, frame("delta", seq, Map.of("text", "t")));
 		}
 		long boundary = store.nextSeq(RUN_ID);
+		long streamBefore = redis.stream(store.streamKey(RUN_ID)).size();
 		Map<String, Object> stale = frame("message_end", boundary, Map.of("kind", "text"));
+		String ackKey = RunStore.runScopedKey(RedisFrameStore.ACK_PREFIX, RUN_ID);
+		long acksBefore = redis.acks.keySet().stream().filter(key -> key.startsWith(ackKey)).count();
 
-		store.appendAndAllocateSeq(RUN_ID, stale, payloadFactory(), candidate(5L), -1L);
+		FrameStore.AppendResult result = store.appendAndAllocateSeq(RUN_ID, stale, payloadFactory(),
+				candidate(5L), -1L);
 
+		assertThat(result.outcome()).as("stale 候选整次拒绝，boundary 未归档")
+			.isEqualTo(FrameStore.AppendOutcome.SNAPSHOT_REJECTED);
+		assertThat(result.seq()).isZero();
 		assertThat(redis.stream(store.streamKey(RUN_ID)))
-			.as("旧快照未覆盖尾部，候选未获胜 ⇒ 不得裁剪").hasSize(6);
+			.as("旧快照未覆盖尾部，候选未获胜 ⇒ 不 XADD、不裁剪").hasSize((int) streamBefore);
 		assertThat(redis.rawValues.get(RunStore.runScopedKey(RunStore.UI_SNAPSHOT_PREFIX, RUN_ID)))
 			.as("旧快照保持原样").contains("\"coveredSeq\":\"1\"");
+		assertThat(redis.counters.get(RunStore.runScopedKey(RunStore.UI_SNAPSHOT_VERSION_PREFIX, RUN_ID)))
+			.as("快照版本不推进").isEqualTo(5L);
+		assertThat(redis.counters).as("不得产生 XTRIM 水位")
+			.doesNotContainKey(store.trimKey(RUN_ID));
+		assertThat(redis.acks.keySet().stream().filter(key -> key.startsWith(ackKey)).count())
+			.as("不得新增 ack（既有 ack 原样保留）").isEqualTo(acksBefore);
+
+		FrameStore.AppendResult next = store.appendAndAllocateSeq(RUN_ID,
+				frame("message_end", 0L, Map.of("kind", "text")), payloadFactory(), candidate(6L), -1L);
+		assertThat(next.outcome()).as("更高版本合法候选仍可继续").isEqualTo(FrameStore.AppendOutcome.APPENDED);
+		assertThat(next.snapshotAccepted()).isTrue();
+		assertThat(redis.rawValues.get(RunStore.runScopedKey(RunStore.UI_SNAPSHOT_PREFIX, RUN_ID)))
+			.as("合法候选推进权威快照").contains("\"coveredSeq\":\"" + next.seq() + "\"");
 	}
 
 	/** SET 失败必须补偿掉刚归档的帧与 ack，绝不留“已归档无快照”的成功交付。 */

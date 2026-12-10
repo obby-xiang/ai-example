@@ -2,9 +2,11 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
+import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.TruncationContract;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
@@ -108,7 +110,7 @@ class DeltaFrameSplitLimitGuardTest {
 		assertThatThrownBy(() -> FrameSizeLimiter.splitStringValue(frame, "text", 0))
 				.as("<=0 = 不限制只存在于 apply 的兼容路径，拆分器不允许无上限")
 				.isInstanceOf(IllegalArgumentException.class)
-				.hasMessageContaining("maxBytes 必须 > 0");
+				.hasMessageContaining("maxBytes must be > 0");
 	}
 
 	// ── ② 运行期下限独立成立（不依赖 AiProperties） ──
@@ -133,6 +135,9 @@ class DeltaFrameSplitLimitGuardTest {
 	@Test
 	void minimumAllowedLimitStillSplitsWithoutTruncation() {
 		SseChatEmitter out = new SseChatEmitter(RUN_ID, this.store, RunStoreFrameStore.of(this.store), Runnable::run, 256, MIN_ALLOWED, com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null, null);
+		// 帧投递按本轮记录身份解析键族：轻装配/单类单跑没有帧面记录时显式给合法身份域，
+		// 不依赖全量里别类泄漏的身份。
+		ReflectionTestUtils.setField(out, "deliveryIdentity", new TenantUser(1L, 101L));
 		FrameWire wire = FrameWire.attachTo(out);
 		String original = "字😀".repeat(500);   // 每组 3 + 12 = 15 字节 ⇒ 7500 字节 > 1024
 

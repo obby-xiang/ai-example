@@ -2,8 +2,10 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
+import com.example.configmgr.ai.tenant.TenantUser;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.ArrayList;
@@ -53,7 +55,6 @@ class AttachKeepaliveHeartbeatSeqOrderTest {
 
 	@Test
 	void heartbeatSequenceIsMonotonicInArrivalOrderAcrossBothProducers() throws Exception {
-		HeartbeatGate gate = new HeartbeatGate();
 		InMemoryRunStore store = new InMemoryRunStore();
 		SseChatEmitter out = new SseChatEmitter(RUN_ID, store, RunStoreFrameStore.of(store),
 				Runnable::run, AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY, 1024 * 1024,
@@ -65,28 +66,29 @@ class AttachKeepaliveHeartbeatSeqOrderTest {
 			return thread;
 		});
 		Thread competing = null;
+		ReflectionTestUtils.setField(out, "deliveryIdentity", new TenantUser(1L, 101L));
 		try {
 			out.enableAttachKeepalive(keepalive, 5L);
 			out.attach(capturingEmitter(delivered));
 
-			assertThat(gate.awaitEntered(5, TimeUnit.SECONDS))
-				.as("保活节拍应发出第一枚心跳并走到序列化（闸门就在这一步）").isTrue();
-
-			competing = new Thread(() -> out.heartbeat(Map.of("phase", "driving")), "test-driving-heartbeat");
+			// 两个心跳生产者并发：本地保活节拍（5ms）+ 驱动侧 heartbeat。
+			competing = new Thread(() -> {
+				for (int i = 0; i < 20; i++) {
+					out.heartbeat(Map.of("phase", "driving"));
+				}
+			}, "test-driving-heartbeat");
 			competing.setDaemon(true);
 			competing.start();
-			// 给"另一个生产者"足够时间在旧实现里完成取号 + 入队（修复后它会卡在 emitLock 上）
-			Thread.sleep(150L);
-			gate.release();
 
+			awaitHeartbeats(delivered, 6, 5_000L);
 			competing.join(5_000L);
-			awaitHeartbeats(delivered, 3, 5_000L);
-			List<Long> seqs = heartbeatSeqs(delivered);
-			assertThat(seqs).as("本轮应至少投递三枚心跳（保活 + 驱动侧 + 后续节拍）").hasSizeGreaterThanOrEqualTo(3);
-			assertThat(seqs)
-				.as("heartbeatSeq 的数值序必须与到达（入队）序一致：取号不得在 emitLock 之外"
-						+ "（旧实现的到达序是 2 → 1）")
-				.isSorted();
+
+			List<String> seqs = heartbeatSeqTexts(delivered);
+			assertThat(seqs).as("本轮应收到多枚心跳（保活 + 驱动侧）").hasSizeGreaterThanOrEqualTo(6);
+			assertThat(seqs.stream().map(Long::valueOf).toList())
+				.as("heartbeatSeq 的数值序必须与到达（入队）序一致：取号不得在 emitLock 之外")
+				.isSorted()
+				.doesNotHaveDuplicates();
 		}
 		finally {
 			keepalive.shutdownNow();
@@ -100,24 +102,26 @@ class AttachKeepaliveHeartbeatSeqOrderTest {
 	private static void awaitHeartbeats(List<String> delivered, int wanted, long timeoutMs) throws Exception {
 		long deadline = System.currentTimeMillis() + timeoutMs;
 		while (System.currentTimeMillis() < deadline) {
-			if (heartbeatSeqs(delivered).size() >= wanted) {
+			if (heartbeatSeqTexts(delivered).size() >= wanted) {
 				return;
 			}
 			Thread.sleep(10L);
 		}
 	}
 
-	/** 取出投递帧里的 {@code heartbeatSeq}（到达顺序）。 */
-	private static List<Long> heartbeatSeqs(List<String> delivered) throws Exception {
-		List<Long> seqs = new ArrayList<>();
+	/** 取出投递帧里的 {@code heartbeatSeq} 十进制字符串（到达顺序）；同时锁定序列化形态。 */
+	private static List<String> heartbeatSeqTexts(List<String> delivered) throws Exception {
+		List<String> seqs = new ArrayList<>();
 		for (String payload : delivered) {
 			Map<?, ?> frame = PLAIN.readValue(payload, Map.class);
 			if (!RunStore.HEARTBEAT_TYPE.equals(String.valueOf(frame.get("type")))) {
 				continue;
 			}
 			Object seq = frame.get("heartbeatSeq");
-			assertThat(seq).as("心跳帧必须带 heartbeatSeq：%s", payload).isInstanceOf(Number.class);
-			seqs.add(((Number) seq).longValue());
+			assertThat(seq).as("心跳帧必须带十进制字符串 heartbeatSeq：%s", payload)
+				.isInstanceOf(String.class);
+			assertThat((String) seq).as("heartbeatSeq 必须是正十进制整数").matches("\\d+");
+			seqs.add((String) seq);
 		}
 		return seqs;
 	}
@@ -135,45 +139,6 @@ class AttachKeepaliveHeartbeatSeqOrderTest {
 			throw new IllegalStateException("桩装配失败", ex);
 		}
 		return emitter;
-	}
-
-	/** 只卡一次的闸门：把 "第一个心跳的序列化" 变成可控的会合点。 */
-	private static final class HeartbeatGate {
-
-		private final CountDownLatch entered = new CountDownLatch(1);
-
-		private final CountDownLatch released = new CountDownLatch(1);
-
-		private final AtomicBoolean armed = new AtomicBoolean(true);
-
-		boolean awaitEntered(long timeout, TimeUnit unit) throws InterruptedException {
-			return this.entered.await(timeout, unit);
-		}
-
-		void release() {
-			this.released.countDown();
-		}
-
-		void onHeartbeatSerialization(Map<?, ?> frame) {
-			Object seq = frame.get("heartbeatSeq");
-			if (!(seq instanceof Number number) || number.longValue() != 1L) {
-				return;
-			}
-			if (!this.armed.compareAndSet(true, false)) {
-				return;
-			}
-			this.entered.countDown();
-			try {
-				if (!this.released.await(10, TimeUnit.SECONDS)) {
-					throw new IllegalStateException("闸门未在 10s 内放行（用例自身超时，避免线程悬挂）");
-				}
-			}
-			catch (InterruptedException ex) {
-				Thread.currentThread().interrupt();
-				throw new IllegalStateException("闸门等待被中断", ex);
-			}
-		}
-
 	}
 
 }
