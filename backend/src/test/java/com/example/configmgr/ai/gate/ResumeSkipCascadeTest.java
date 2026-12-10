@@ -49,6 +49,10 @@ import static org.mockito.Mockito.when;
 /**
  * P1-10 续跑同策略：续跑遇到 W/J/P 确定性失败同样停，并为剩余未执行项补 SKIPPED；
  * 重放的历史 {@code role:tool} 与首轮同形（统一信封、outcome=skipped）。
+ *
+ * <p>已退役的 start_* 模型工具不再出现在夹具里：W/J/P 级联改用测试内受控合成工具
+ * （fake_j_tool / fake_j_tool_next / fake_p_tool），元数据只由本测试的 {@link ToolRegistry} 桩给出，
+ * 不进入生产注册，也不代表模型工具恢复。
  */
 class ResumeSkipCascadeTest {
 
@@ -90,7 +94,7 @@ class ResumeSkipCascadeTest {
 
         @Override
         String delegateSingle(Prompt prompt, PendingToolCall pending) {
-            if ("start_export".equals(pending.getName())) {
+            if ("fake_j_tool".equals(pending.getName())) {
                 throw new ConflictException("TASK_FINALIZED", "任务已终态，不能再次导出");
             }
             return "执行成功：" + pending.getName();
@@ -100,10 +104,16 @@ class ResumeSkipCascadeTest {
     private final ResumeService service = new ResumeService(this.store, this.registry, this.codec, this.chatService,
             this.toolCallingManager, this.executor, this.properties, this.cancellations, this.limiter);
 
+    private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
+
     @BeforeEach
     void setUp() {
+        // 续跑键/租约按 tenant/user 分槽：直接续跑必须显式建立调用身份。
+        this.identity = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
         when(this.chatService.buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any()))
                 .thenReturn(new Prompt(List.of()));
+        // 历史缺 SYSTEM 时重建权威 SYSTEM；给非空文本，避免停在 SYSTEM 缺失早退链。
+        when(this.chatService.systemPromptText(any(AiContext.class), anyBoolean())).thenReturn("SYSTEM");
         when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
         when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
         when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
@@ -113,9 +123,14 @@ class ResumeSkipCascadeTest {
             invocation.getArgument(0, Runnable.class).run();
             return null;
         }).when(this.executor).execute(any(Runnable.class));
-        category("start_export", ToolMeta.Category.J);
-        category("start_import", ToolMeta.Category.J);
-        category("start_publish", ToolMeta.Category.P);
+        category("fake_j_tool", ToolMeta.Category.J);
+        category("fake_j_tool_next", ToolMeta.Category.J);
+        category("fake_p_tool", ToolMeta.Category.P);
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void closeIdentity() {
+        this.identity.close();
     }
 
     @Test
@@ -154,7 +169,7 @@ class ResumeSkipCascadeTest {
             assertThat(skipped.outcome()).isEqualTo(ToolOutcome.SKIPPED.wire());
             assertThat(skipped.code()).isEqualTo(ToolOutcome.CODE_UPSTREAM_FAILED);
             assertThat(skipped.retryable()).isFalse();
-            assertThat(skipped.message()).startsWith("未执行：上游 start_export 失败（TASK_FINALIZED）");
+            assertThat(skipped.message()).startsWith("未执行：上游 fake_j_tool 失败（TASK_FINALIZED）");
         }
         @SuppressWarnings("unchecked")
         List<String> rebuilt = (List<String>) result.body().get("rebuiltTools");
@@ -169,8 +184,8 @@ class ResumeSkipCascadeTest {
      */
     @Test
     void pendingBackendCrashWindowStillCascadesToSkipped() {
-        seedSuspendedBatch(List.of(backendEntry("c-1", "start_export"),
-                backendEntry("c-2", "start_import"), backendEntry("c-3", "start_publish")));
+        seedSuspendedBatch(List.of(backendEntry("c-1", "fake_j_tool"),
+                backendEntry("c-2", "fake_j_tool_next"), backendEntry("c-3", "fake_p_tool")));
 
         ResumeService.ResumeResult result = this.service.resume(RUN_ID);
 
@@ -207,8 +222,8 @@ class ResumeSkipCascadeTest {
         crashed.setStatus(RunSnapshot.SUSPENDED);
         crashed.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("请执行导入链路"))));
         crashed.setAssistantContent(null);
-        crashed.setInFlightToolCalls(new ArrayList<>(List.of(entry("c-1", "start_export"),
-                entry("c-2", "start_import"), entry("c-3", "start_publish"))));
+        crashed.setInFlightToolCalls(new ArrayList<>(List.of(entry("c-1", "fake_j_tool"),
+                entry("c-2", "fake_j_tool_next"), entry("c-3", "fake_p_tool"))));
         this.store.save(crashed);
         clearInvocations(this.emitter);
 
@@ -246,7 +261,7 @@ class ResumeSkipCascadeTest {
     @Test
     void replaySkippedEnvelopeIsByteIdenticalToFirstRoundSkip() {
         seedSuspendedBatch();
-        PendingToolCall upstream = entry("u-1", "start_export");
+        PendingToolCall upstream = entry("u-1", "fake_j_tool");
         upstream.setStatus(PendingToolCall.EXECUTED);
         upstream.setOutcome(ToolOutcome.FAILED.wire());
         upstream.setCode("TASK_FINALIZED");
@@ -273,12 +288,15 @@ class ResumeSkipCascadeTest {
     }
 
     private void seedSuspendedBatch() {
-        seedSuspendedBatch(List.of(entry("c-1", "start_export"), entry("c-2", "start_import"),
-                entry("c-3", "start_publish")));
+        seedSuspendedBatch(List.of(entry("c-1", "fake_j_tool"), entry("c-2", "fake_j_tool_next"),
+                entry("c-3", "fake_p_tool")));
     }
 
     private void seedSuspendedBatch(List<PendingToolCall> inFlight) {
         RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+        snapshot.setTenantId(1L);
+        snapshot.setUserId(101L);
+        snapshot.setModelId("test-model");
         snapshot.setStatus(RunSnapshot.SUSPENDED);
         snapshot.setContext(AiContext.of("import", "IMPORT", "IMPORT", 7L, null).toMap());
         snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("请执行导入链路"))));

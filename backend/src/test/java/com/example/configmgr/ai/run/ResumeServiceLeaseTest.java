@@ -122,6 +122,10 @@ class ResumeServiceLeaseTest {
 		this.identity = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
 		when(this.chatService.buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any()))
 			.thenReturn(new Prompt(List.of()));
+		// 续跑历史缺 SYSTEM 时由 chatService 重建权威 SYSTEM；给非空文本，避免所有 ACCEPTED
+		// 路径都停在"SYSTEM 缺失"早退链上（不改变失败关闭本身）。
+		when(this.chatService.systemPromptText(any(AiContext.class), org.mockito.ArgumentMatchers.anyBoolean()))
+			.thenReturn("SYSTEM");
 		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.toolCallingManager.resolvePending(eq(RUN_ID), any(Prompt.class), any(PendingToolCall.class)))
@@ -409,9 +413,9 @@ class ResumeServiceLeaseTest {
 		ResumeService.ResumeResult result = this.service.resume(RUN_ID, false, lease);
 
 		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
-		// I3：重载只做一次归属校验（一次往返），不抢（不 SET）、不还（不 DEL）
-		assertThat(this.fake.verifyCalls.get()).as("归属校验走一次 verifyHeld").isEqualTo(1);
-		assertThat(this.fake.scriptCalls.get()).as("重载的全部往返 = 一次校验").isEqualTo(scriptCallsBefore + 1);
+		// 入口归属校验 + 交棒前复核各一次（两次都是只读 verifyHeld）；不抢（不 SET）、不还（不 DEL）。
+		assertThat(this.fake.verifyCalls.get()).as("入口与交棒前各一次 verifyHeld").isEqualTo(2);
+		assertThat(this.fake.scriptCalls.get()).as("重载的全部往返 = 两次只读校验").isEqualTo(scriptCallsBefore + 2);
 		assertThat(this.fake.sets.get()).as("不抢（不写租约）").isEqualTo(setsBefore);
 		assertThat(this.fake.scriptDeletes.get()).as("不还（不删租约）").isZero();
 		assertThat(this.store.heldRunEpoch(RUN_ID)).isEqualTo(lease.epoch());
