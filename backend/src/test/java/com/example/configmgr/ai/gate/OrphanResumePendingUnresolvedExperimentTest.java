@@ -82,7 +82,8 @@ class OrphanResumePendingUnresolvedExperimentTest {
 	private final LeaseService leases = new LeaseService(this.fake.redis, this.properties, this.renewScheduler,
 			"inst-a");
 
-	private final InMemoryRunStore store = new InMemoryRunStore();
+	// 决策用例对齐真实 Redis：每次读 pending 都是新副本（替身默认同引用仅服务既有可见性用例）。
+	private final InMemoryRunStore store = new InMemoryRunStore(true);
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
@@ -147,6 +148,8 @@ class OrphanResumePendingUnresolvedExperimentTest {
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.chatService.buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any()))
 			.thenReturn(new Prompt(List.of()));
+		// 续跑准入会按快照模型能力重建缺失的 SYSTEM（历史里本用例只铺了 user 消息）。
+		when(this.chatService.systemPromptText(any(AiContext.class), anyBoolean())).thenReturn("system");
 		when(this.toolCallingManager.resolvePending(eq(RUN_ID), any(Prompt.class), any(PendingToolCall.class)))
 			.thenReturn("已执行");
 		// 续跑驱动同步跑完：断言的是"有没有被驱动"，不是线程时序
@@ -265,6 +268,12 @@ class OrphanResumePendingUnresolvedExperimentTest {
 	 */
 	private void seedSuspended(int count) {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		// 真实 SUSPENDED 轮在记录里固化身份：续跑按记录身份开作用域，0/0 会被显式清空。
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		// 准入先核冻结的模型身份：缺 modelId 会以 PROVIDER_GONE 拒绝，轮不到 PENDING_UNRESOLVED 闸门。
+		snapshot.setProviderId(1L);
+		snapshot.setModelId("test-model");
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		snapshot.setContext(AiContext.of("sheet", "SHEET", "SHEET", 7L, null).toMap());
 		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("请更新三张表"))));

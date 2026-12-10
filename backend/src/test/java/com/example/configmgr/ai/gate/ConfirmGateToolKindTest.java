@@ -45,7 +45,8 @@ class ConfirmGateToolKindTest {
 
 	private static final String CALL2 = "call-kind-gate-2";
 
-	private final InMemoryRunStore store = new InMemoryRunStore();
+	// 决策用例对齐真实 Redis：每次读 pending 都是新副本（替身默认同引用仅服务既有可见性用例）。
+	private final InMemoryRunStore store = new InMemoryRunStore(true);
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
