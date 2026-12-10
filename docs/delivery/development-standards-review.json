@@ -38308,6 +38308,28 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未修改SSE、UTF-8或Unicode解析。"},
         "verification-review": {"status":"checked","reason":"focused RED/GREEN14/14、相邻21/21、typecheck/build0及独立双审通过；真实浏览器视觉/键盘/屏幕阅读器NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:d2cf29c2598ac1e92d8154fd0580395e37eeb05c55467a077efa228c644b1686",
+      "status": "reviewed",
+      "reason": "修复AR-12无segments历史条目在正文与reasoningContent同时存在时只保留正文：fallback保留全部非空reasoning→text并连续重排seg，工具段随后追加；无计时、不造seq，空正文停止态保留一个空text，只有text不造reasoning，有segments orderedHistoryParts完全不动。history仅展示，不成为run恢复权威，无额外reissue/reattach。focused11/11、AR12 1/1、typecheck/build通过，独立DeepSeek与K3批准；真实浏览器段序和空停止态后续复验。",
+      "reviewedAt": "2026-12-11T03:12:54+08:00",
+      "reviewer": "DeepSeek施工agent-382；独立DeepSeek agent-368终审PASS；K3.1 Pro agent-1648终审APPROVED",
+      "specChanges": [
+        {"change":"无segments历史fallback保留所有非空reasoning和text。","reason":"原实现只挑一个text-like段，正文存在时思考被丢弃。","impact":"沿用legacy reasoning→text顺序并追加工具，空停止态和只有text负例不变，有segments路径零变化。"}
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"仅buildHistoryMessages无segments fallback变化，不计时不造seq不泄密，run恢复协议不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用现有legacyParts/isEmpty与历史展示流程，无新依赖或第二恢复来源。"},
+        "java-api-style": {"status":"not-affected","reason":"仅TypeScript，未用IDEA格式化前端。"},
+        "logging-exception-safety": {"status":"checked","reason":"不新增技术提示，不泄露metadata/runId/toolCallId，空正文与停止事实保持可见。"},
+        "toc-interaction": {"status":"checked","reason":"旧历史有思考即展示且正文不丢，段序自然，无额外提示或请求。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"仅展示fallback，有segments权威路径不变，runSeq/coveredSeq/reissue/reattach/merge均未改。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"不修改SSE、UTF-8或Unicode解析。"},
+        "verification-review": {"status":"checked","reason":"focused RED/GREEN11/11、AR12单测1/1、历史相邻与typecheck/build通过，独立双审批准；真实视觉和全量NOT_RUN。"}
+      }
     }
   ]
 }

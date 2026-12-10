@@ -743,7 +743,7 @@ describe('批次6A 思考段计时：ReasoningHeader 局部秒表', () => {
     expect(message.reasoning).toBe('停止前的思考')
   })
 
-  it('C188 回归：无 segments 的正常 text+reasoning 仍正文优先', () => {
+  it('AR-12：无 segments 的 text+reasoning 两段并存，reasoning → text 且无计时', () => {
     const store = useAiStore()
     const message = store.buildHistoryMessages([{
       type: 'ASSISTANT',
@@ -751,9 +751,13 @@ describe('批次6A 思考段计时：ReasoningHeader 局部秒表', () => {
       reasoningContent: '过程思考'
     }])[0]!
 
-    expect(message.parts).toHaveLength(1)
-    expect(message.parts[0]).toMatchObject({kind: 'text', text: '正文答案'})
+    expect(message.parts.map((part) => part.kind)).toEqual(['reasoning', 'text'])
+    expect(message.parts[0]).toMatchObject({kind: 'reasoning', text: '过程思考'})
+    expect(message.parts[1]).toMatchObject({kind: 'text', text: '正文答案'})
+    expect(message.parts[0]).not.toHaveProperty('startedAt')
+    expect(message.parts[0]).not.toHaveProperty('endedAt')
     expect(message.content).toBe('正文答案')
+    expect(message.reasoning).toBe('过程思考')
   })
 
   it('C188 回归：无 segments 的纯空失败仍保留空 text 错误事实', () => {
