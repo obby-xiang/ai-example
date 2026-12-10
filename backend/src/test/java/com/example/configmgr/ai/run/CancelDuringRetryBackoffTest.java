@@ -161,6 +161,9 @@ class CancelDuringRetryBackoffTest {
 		snapshot.setModelId(this.runtime.modelId());
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
+		long now = System.currentTimeMillis();
+		snapshot.setCreatedAtMs(now);
+		snapshot.setTurnStartedAtMs(now - 1L);
 		snapshot.setContext(AiContext.empty().toMap());
 		this.store.save(snapshot);
 	}
@@ -239,7 +242,7 @@ class CancelDuringRetryBackoffTest {
 		ResilientChatService svc = buildService(frameRegistry);
 		CountDownLatch inDoneSave = new CountDownLatch(1);
 		CountDownLatch releaseDoneSave = new CountDownLatch(1);
-		((CopyStore) this.store).blockNextDoneSave(inDoneSave, releaseDoneSave);
+		((CopyStore) this.store).blockNextDoneCommit(inDoneSave, releaseDoneSave);
 		svc.setCancelFinalizer(newFinalizer());
 
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(chunk("完整回答"), terminal("stop")));
@@ -273,8 +276,8 @@ class CancelDuringRetryBackoffTest {
 		assertThat(archived).as("归档里 done 恰一条（旧代码：取消一条 + finish 一条）").hasSize(1);
 		assertThat(archived.get(0)).containsEntry("cancelled", false);
 		assertThat(doneFrames(wire)).as("实时通道同样只能有一条 done").hasSize(1);
-		assertThat(((CopyStore) this.store).doneSaves()).as("DONE ⇒ 终态落库恰一次").isEqualTo(1);
-		assertThat(((CopyStore) this.store).cancelledSaves()).as("DONE ⇒ 取消侧终态保护，不再写 CANCELLED").isZero();
+		assertThat(((CopyStore) this.store).doneCommits()).as("DONE ⇒ 终态提交恰一次").isEqualTo(1);
+		assertThat(((CopyStore) this.store).cancelledCommits()).as("DONE ⇒ 取消侧终态保护，不再提交 CANCELLED").isZero();
 	}
 
 	/**
@@ -312,23 +315,23 @@ class CancelDuringRetryBackoffTest {
 			.isEmpty();
 		assertThat(doneFrames(wire)).as("补齐的终帧仍是取消态").allSatisfy(
 				frame -> assertThat(frame).containsEntry("cancelled", true));
-		assertThat(((CopyStore) this.store).doneSaves()).as("取消先落定 ⇒ DONE 一次都不落").isZero();
-		assertThat(((CopyStore) this.store).cancelledSaves()).as("取消收尾落 CANCELLED 恰一次").isEqualTo(1);
+		assertThat(((CopyStore) this.store).doneCommits()).as("取消先落定 ⇒ DONE 一次都不提交").isZero();
+		assertThat(((CopyStore) this.store).cancelledCommits()).as("取消收尾提交 CANCELLED 恰一次").isEqualTo(1);
 	}
 
 	/**
-	 * <b>跨实例</b>（复审 I-1 的补充）：另一实例的取消在本实例写 DONE 的那一刻已经落库，生产
-	 * {@code RunStore#save} 的 DONE 状态 CAS 于是拒写。本用例用 {@link CopyStore#cancelJustBeforeDoneSave}
-	 * 复刻这一时序（替身不落 DONE、快照保持 CANCELLED），断言 finish 在落库后复读、转入取消收尾，
+	 * <b>跨实例</b>（复审 I-1 的补充）：另一实例的取消在本实例提交 DONE 的那一刻已经落库，生产
+	 * {@code RunStore#commitTerminal} 的 DONE 状态 CAS 于是拒写。本用例用 {@link CopyStore#cancelJustBeforeDoneCommit}
+	 * 复刻这一时序（替身不落 DONE、快照保持 CANCELLED），断言 finish 在提交后复读、转入取消收尾，
 	 * <b>不会再发 {@code done{cancelled:false}}</b>、归档 done 恰一条且与快照一致。
 	 */
 	@Test
-	void anotherInstanceCancelBeforeTheDoneWriteIsHonouredAfterSave() {
+	void anotherInstanceCancelBeforeTheDoneWriteIsHonouredAfterCommit() {
 		InMemoryFrameStore frames = new InMemoryFrameStore();
 		RunRegistry frameRegistry = new RunRegistry(this.store, null, frames, null, null, null);
 		ResilientChatService svc = buildService(frameRegistry);
 		svc.setCancelFinalizer(newFinalizer());
-		((CopyStore) this.store).cancelJustBeforeDoneSave = true;
+		((CopyStore) this.store).cancelJustBeforeDoneCommit = true;
 
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(chunk("完整回答"), terminal("stop")));
 		SseChatEmitter out = frameRegistry.of(RUN_ID);
@@ -343,8 +346,8 @@ class CancelDuringRetryBackoffTest {
 			.allSatisfy(frame -> assertThat(frame).containsEntry("cancelled", true));
 		assertThat(doneFrames(wire)).as("不得再发 done{cancelled:false}").hasSize(1)
 			.allSatisfy(frame -> assertThat(frame).containsEntry("cancelled", true));
-		assertThat(((CopyStore) this.store).doneSaves()).as("DONE 被状态 CAS 拒写：这一笔不得落库").isZero();
-		assertThat(((CopyStore) this.store).cancelledSaves()).as("复读发现取消 ⇒ 取消收尾落 CANCELLED").isEqualTo(1);
+		assertThat(((CopyStore) this.store).doneCommits()).as("DONE 被状态 CAS 拒写：这一笔不得提交").isZero();
+		assertThat(((CopyStore) this.store).cancelledCommits()).as("复读发现取消 ⇒ 取消收尾提交 CANCELLED").isEqualTo(1);
 	}
 
 	/**
@@ -359,9 +362,9 @@ class CancelDuringRetryBackoffTest {
 		ResilientChatService svc = buildService(frameRegistry);
 		CountDownLatch inDoneSave = new CountDownLatch(1);
 		CountDownLatch releaseDoneSave = new CountDownLatch(1);
-		((CopyStore) this.store).blockNextDoneSave(inDoneSave, releaseDoneSave);
+		((CopyStore) this.store).blockNextDoneCommit(inDoneSave, releaseDoneSave);
 		svc.setCancelFinalizer(newFinalizer());
-		((CopyStore) this.store).failNextGetAfterDoneSave = true;
+		((CopyStore) this.store).failNextGetAfterDoneCommit = true;
 
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(chunk("完整回答"), terminal("stop")));
 		SseChatEmitter out = frameRegistry.of(RUN_ID);
@@ -401,8 +404,8 @@ class CancelDuringRetryBackoffTest {
 		ResilientChatService svc = buildService(frameRegistry);
 		svc.setCancelFinalizer(newFinalizer());
 		CopyStore raceStore = (CopyStore) this.store;
-		raceStore.cancelJustBeforeDoneSave = true;
-		raceStore.failNextGetAfterDoneSave = true;
+		raceStore.cancelJustBeforeDoneCommit = true;
+		raceStore.failNextGetAfterDoneCommit = true;
 
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(chunk("完整回答"), terminal("stop")));
 		FrameWire wire = runTurn(svc, frameRegistry);
@@ -440,7 +443,7 @@ class CancelDuringRetryBackoffTest {
 		cancelled.setMessageJson(
 				this.codec.serializeAll(List.of(new SystemMessage("系统提示"), new UserMessage("按原语执行一次。"))));
 		this.store.save(cancelled);
-		((CopyStore) this.store).cancelJustBeforeDoneSave = true;
+		((CopyStore) this.store).cancelJustBeforeDoneCommit = true;
 
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(chunk("完整回答"), terminal("stop")));
 		FrameWire wire = runTurn(svc, frameRegistry);
@@ -532,26 +535,26 @@ class CancelDuringRetryBackoffTest {
 		private final ObjectMapper mapper;
 
 		/**
-		 * 置 true = 下一次 DONE 的 {@code save} 按生产 RunStore 的 DONE 状态 CAS 语义处理：先由"另一个
-		 * 实例"把同一 run 写成 CANCELLED，然后这一笔 DONE 拒写（快照保持 CANCELLED）。
+		 * 置 true = 下一次 DONE 的 {@code commitTerminal} 按生产 RunStore 的 DONE 状态 CAS 语义处理：先由
+		 * "另一个实例"把同一 run 写成 CANCELLED，然后这一笔 DONE 拒写（快照保持 CANCELLED）。
 		 */
-		private volatile boolean cancelJustBeforeDoneSave;
+		private volatile boolean cancelJustBeforeDoneCommit;
 
-		/** 置 true = DONE 的 save 之后让紧接着的一次 {@code get} 抛异常（复读失败的确定化）。 */
-		private volatile boolean failNextGetAfterDoneSave;
+		/** 置 true = DONE 的 {@code commitTerminal} 之后让紧接着的一次 {@code get} 抛异常（复读失败的确定化）。 */
+		private volatile boolean failNextGetAfterDoneCommit;
 
 		/** 一次性：下一次 {@code get} 抛 {@link AiStateUnavailableException}。 */
 		private final AtomicBoolean failNextGet = new AtomicBoolean();
 
-		/** 一次性：下一次 DONE 的 {@code save} 进入时 countDown 并等待放行（latch 定序）。 */
-		private volatile CountDownLatch doneSaveEntered;
+		/** 一次性：下一次 DONE 的 {@code commitTerminal} 进入时 countDown 并等待放行（latch 定序）。 */
+		private volatile CountDownLatch doneCommitEntered;
 
-		private volatile CountDownLatch doneSaveRelease;
+		private volatile CountDownLatch doneCommitRelease;
 
-		/** DONE / CANCELLED 终态实际落库次数（终态归谁所有）。 */
-		private final AtomicInteger doneSaves = new AtomicInteger();
+		/** DONE / CANCELLED 终态实际提交次数（终态归谁所有）。 */
+		private final AtomicInteger doneCommits = new AtomicInteger();
 
-		private final AtomicInteger cancelledSaves = new AtomicInteger();
+		private final AtomicInteger cancelledCommits = new AtomicInteger();
 
 		private CopyStore(ObjectMapper mapper) {
 			this.mapper = mapper;
@@ -574,27 +577,18 @@ class CancelDuringRetryBackoffTest {
 			}
 		}
 
+		/**
+		 * 终态写与生产同路径（{@code RunStore#commitTerminal}）：阻塞/跨实例取消/计数都挂在这里；
+		 * {@code save} 只承担非终态的中间写。
+		 */
 		@Override
-		public void save(RunSnapshot snapshot) {
-			if (RunSnapshot.DONE.equals(snapshot.getStatus()) && this.doneSaveRelease != null) {
-				// latch 定序：finish 卡在"写 DONE 之前"的成功终局临界区（只有 I-1 窗口用例需要阻塞）。
-				CountDownLatch entered = this.doneSaveEntered;
-				CountDownLatch release = this.doneSaveRelease;
-				this.doneSaveRelease = null;
-				entered.countDown();
-				try {
-					if (!release.await(5, TimeUnit.SECONDS)) {
-						throw new IllegalStateException("latch 超时：finish 未被放行");
-					}
-				}
-				catch (InterruptedException ex) {
-					Thread.currentThread().interrupt();
-					throw new IllegalStateException("latch 等待被中断", ex);
-				}
-			}
-			if (this.cancelJustBeforeDoneSave && RunSnapshot.DONE.equals(snapshot.getStatus())) {
-				// 交叉实例时序的替身：另一实例的取消收尾在"本实例写 DONE"这一刻已经落库，
-				// 生产 RunStore#save 的 DONE CAS 因此拒写（这里同样不落这一笔 DONE）。
+		public RunStore.TerminalCommitResult commitTerminal(RunSnapshot snapshot, String uiSnapshotJson,
+				long snapshotVersion, String outboxJson) {
+			boolean done = RunSnapshot.DONE.equals(snapshot.getStatus());
+			blockNextDoneCommitIfArmed(done);
+			if (done && this.cancelJustBeforeDoneCommit) {
+				// 交叉实例时序的替身：另一实例的取消收尾在"本实例提交 DONE"这一刻已经落库，
+				// 生产 RunStore#commitTerminal 的 DONE CAS 因此拒写（父类按当前 CANCELLED 返回 CANCELLED_PRIORITY）。
 				RunSnapshot other = super.get(snapshot.getRunId());
 				if (other != null) {
 					other.setStatus(RunSnapshot.CANCELLED);
@@ -602,34 +596,57 @@ class CancelDuringRetryBackoffTest {
 					super.save(other);
 				}
 				armRereadFailure();
+			}
+			RunStore.TerminalCommitResult result = super.commitTerminal(snapshot, uiSnapshotJson, snapshotVersion,
+					outboxJson);
+			if (result == RunStore.TerminalCommitResult.COMMITTED) {
+				if (done) {
+					this.doneCommits.incrementAndGet();
+					armRereadFailure();
+				}
+				else if (RunSnapshot.CANCELLED.equals(snapshot.getStatus())) {
+					this.cancelledCommits.incrementAndGet();
+				}
+			}
+			return result;
+		}
+
+		private void blockNextDoneCommitIfArmed(boolean done) {
+			if (!done || this.doneCommitRelease == null) {
 				return;
 			}
-			super.save(snapshot);
-			if (RunSnapshot.DONE.equals(snapshot.getStatus())) {
-				this.doneSaves.incrementAndGet();
-				armRereadFailure();
+			// latch 定序：finish 卡在"写 DONE 之前"的成功终局临界区（只有 I-1 窗口用例需要阻塞）。
+			CountDownLatch entered = this.doneCommitEntered;
+			CountDownLatch release = this.doneCommitRelease;
+			this.doneCommitRelease = null;
+			entered.countDown();
+			try {
+				if (!release.await(5, TimeUnit.SECONDS)) {
+					throw new IllegalStateException("latch 超时：finish 未被放行");
+				}
 			}
-			else if (RunSnapshot.CANCELLED.equals(snapshot.getStatus())) {
-				this.cancelledSaves.incrementAndGet();
+			catch (InterruptedException ex) {
+				Thread.currentThread().interrupt();
+				throw new IllegalStateException("latch 等待被中断", ex);
 			}
 		}
 
-		/** 一次性：下一次 DONE 的 {@code save} 先 countDown 再等待放行（模拟"卡在写 DONE 之前"）。 */
-		private void blockNextDoneSave(CountDownLatch entered, CountDownLatch release) {
-			this.doneSaveEntered = entered;
-			this.doneSaveRelease = release;
+		/** 一次性：下一次 DONE 的 {@code commitTerminal} 先 countDown 再等待放行（模拟"卡在写 DONE 之前"）。 */
+		private void blockNextDoneCommit(CountDownLatch entered, CountDownLatch release) {
+			this.doneCommitEntered = entered;
+			this.doneCommitRelease = release;
 		}
 
-		private int doneSaves() {
-			return this.doneSaves.get();
+		private int doneCommits() {
+			return this.doneCommits.get();
 		}
 
-		private int cancelledSaves() {
-			return this.cancelledSaves.get();
+		private int cancelledCommits() {
+			return this.cancelledCommits.get();
 		}
 
 		private void armRereadFailure() {
-			if (this.failNextGetAfterDoneSave) {
+			if (this.failNextGetAfterDoneCommit) {
 				this.failNextGet.set(true);
 			}
 		}
@@ -639,6 +656,7 @@ class CancelDuringRetryBackoffTest {
 	private FrameWire runTurn() {
 		this.store.seedArchive(RUN_ID,
 				FrameContract.fixture("start", 1L, "runId", RUN_ID, "sessionId", SESSION_ID));
+		UiSnapshotTestWiring.seedSnapshotForArchive(this.store, RUN_ID, 1L, 101L);
 		return runTurn(this.service, this.registry);
 	}
 
