@@ -172,7 +172,7 @@ class TranscriptWritePointsTest {
 		Object accumulator = accumulator("第二段纯思考");
 
 		ReflectionTestUtils.invokeMethod(this.service, "persistCancelledSnapshot", RUN_ID, SESSION_ID,
-				accumulator, 1, snapshot, "", true);
+				accumulator, 1, snapshot, "", true, null);
 
 		List<Message> cancelled = this.codec.deserializeAll(snapshot.getMessageJson());
 		assertThat(cancelled).hasSize(4);
@@ -228,7 +228,7 @@ class TranscriptWritePointsTest {
 						1L, 1L, null, false, false));
 
 		ReflectionTestUtils.invokeMethod(this.service, "persistCancelledSnapshot", RUN_ID, SESSION_ID,
-				accumulator(""), 1, snapshot, "", true);
+				accumulator(""), 1, snapshot, "", true, null);
 
 		List<Message> cancelled = this.codec.deserializeAll(snapshot.getMessageJson());
 		AssistantMessage assistant = cancelled.stream().filter(message -> message instanceof AssistantMessage candidate
@@ -286,7 +286,7 @@ class TranscriptWritePointsTest {
 						"{\"type\":\"EXPORT\"}", "先想", List.of())), 1L, 1L, null, false, false));
 
 		ReflectionTestUtils.invokeMethod(this.service, "persistCancelledSnapshot", RUN_ID, SESSION_ID,
-				accumulator(""), 1, snapshot, "", false);
+				accumulator(""), 1, snapshot, "", false, null);
 
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<TranscriptEntry>> entries = ArgumentCaptor.forClass(List.class);
@@ -318,7 +318,7 @@ class TranscriptWritePointsTest {
 		when(this.store.pendings(RUN_ID)).thenReturn(List.of(inFlight));
 
 		ReflectionTestUtils.invokeMethod(this.service, "persistCancelledSnapshot", RUN_ID, SESSION_ID,
-				accumulator(""), 1, snapshot, "", true);
+				accumulator(""), 1, snapshot, "", true, null);
 
 		List<Message> cancelled = this.codec.deserializeAll(snapshot.getMessageJson());
 		AssistantMessage assistant = cancelled.stream().filter(message -> message instanceof AssistantMessage candidate
@@ -332,7 +332,7 @@ class TranscriptWritePointsTest {
 		Object accumulator = accumulator("");
 
 		ReflectionTestUtils.invokeMethod(this.service, "persistCancelledSnapshot", RUN_ID, SESSION_ID,
-				accumulator, 1, snapshot, "", true);
+				accumulator, 1, snapshot, "", true, null);
 
 		List<Message> cancelled = this.codec.deserializeAll(snapshot.getMessageJson());
 		assertThat(cancelled).singleElement().isInstanceOf(UserMessage.class);

@@ -368,7 +368,7 @@ class DefinitionFormResumeParkTest {
 		ReflectionTestUtils.setField(chat, "transcript", transcript);
 
 		ReflectionTestUtils.invokeMethod(chat, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1, parked,
-			"", false);
+			"", false, null);
 
 		verify(cancelStore).isStatusSavedUnlessCancelled(parked);
 		@SuppressWarnings("unchecked")
@@ -696,7 +696,7 @@ class DefinitionFormResumeParkTest {
 				mock(AiSessionService.class), this.properties, this.cancellations, this.beacon,
 				mock(ScheduledExecutorService.class));
 		ReflectionTestUtils.invokeMethod(chat, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1,
-				snapshot, "", false);
+				snapshot, "", false, null);
 	}
 
 	private static void assertExactlyOnePair(List<Message> history, String toolCallId) {

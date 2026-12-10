@@ -653,9 +653,10 @@ class CreateTaskReferenceResolverTest {
 
     @Test
     void createTaskRequiresDefCodesArrayInToolContract() throws NoSuchMethodException {
-        var method = AiTools.class.getDeclaredMethod("createTask", String.class, String.class, String[].class,
-                AiTools.CreateTaskFieldQueryCondition.class, Boolean.class, Boolean.class, ToolContext.class);
-        ToolParam defCodes = method.getParameters()[2].getAnnotation(ToolParam.class);
+        var method = AiTools.class.getDeclaredMethod("createTask", String.class, String[].class,
+                AiTools.CreateTaskFieldQueryCondition.class, Boolean.class, Long.class, Boolean.class,
+                ToolContext.class);
+        ToolParam defCodes = method.getParameters()[1].getAnnotation(ToolParam.class);
         Tool tool = method.getAnnotation(Tool.class);
 
         assertThat(defCodes.required()).isTrue();
