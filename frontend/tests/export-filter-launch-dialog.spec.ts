@@ -129,6 +129,36 @@ const htaxValues: ExportFilterItemInput[] = [
   }
 ]
 
+/** 目录可用：包含夹具里出现的全部权威计税单元值，成功路径据此通过选项校验。 */
+const taxUnitCatalog: TaxUnitOption[] = [
+  {
+    taxCalcCommunityCode: 'TU0001',
+    taxCalcCommunityName: 'Synthetic Tax Unit 0001',
+    taxCalcCommunityNameAlias: '示例计税单元0001',
+    territoryCode: 'CN',
+    enableFlag: 'Y',
+    effectiveDate: '2026-01-01',
+    disableDate: ''
+  },
+  {
+    taxCalcCommunityCode: 'TU0002',
+    taxCalcCommunityName: 'Synthetic Tax Unit 0002',
+    taxCalcCommunityNameAlias: '示例计税单元0002',
+    territoryCode: 'HK',
+    enableFlag: 'Y',
+    effectiveDate: '2026-01-01',
+    disableDate: ''
+  }
+]
+
+/** 仅含计税单元的筛选 schema（目录可用性用例的最小面）。 */
+const taxUnitOnlySchema: ExportFilterSchema[] = [{
+  defCode: 'MERP_HTAX_SS_040',
+  defName: '税制配置',
+  level: 'TAX_UNIT',
+  fields: [{ key: 'taxCalcCommunityCode', label: '计税单元', control: 'MULTI_SELECT', required: false }]
+}]
+
 beforeEach(() => {
   api.options.mockReset()
   api.taxUnits.mockReset()
@@ -144,7 +174,7 @@ beforeEach(() => {
 
 describe('ExportFilterLaunchDialog', () => {
   it('keepsDistinctOwnerTaxUnitsInOwnerFieldsAcrossRefreshAndUnchangedSubmit', async () => {
-    api.taxUnits.mockResolvedValue([])
+    api.taxUnits.mockResolvedValue(taxUnitCatalog)
     const launchHandler = vi.fn().mockResolvedValue(undefined)
     const distinctOwnerValues: ExportFilterItemInput[] = [
       {
@@ -253,7 +283,7 @@ describe('ExportFilterLaunchDialog', () => {
   })
 
   it('restores owner-specific H tax values through a same revision refresh and unchanged submit', async () => {
-    api.taxUnits.mockResolvedValue([])
+    api.taxUnits.mockResolvedValue(taxUnitCatalog)
     const launchHandler = vi.fn().mockResolvedValue(undefined)
     const wrapper = mount(ExportFilterLaunchDialog, {
       props: {
@@ -525,6 +555,96 @@ describe('ExportFilterLaunchDialog', () => {
     expect(selected).toContain('+ 1')
     expect(api.taxUnits).toHaveBeenCalledTimes(1)
     expect(wrapper.emitted('submit')).toBeUndefined()
+  })
+
+  it('blocks submit and surfaces the field error when the tax unit catalog is empty', async () => {
+    api.taxUnits.mockResolvedValue([])
+    const launchHandler = vi.fn().mockResolvedValue(undefined)
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: {
+        inline: true,
+        open: true,
+        taskId: '7',
+        schema: taxUnitOnlySchema,
+        currentValues: [{ defCode: 'MERP_HTAX_SS_040', conditions: { taxCalcCommunityCode: ['TU0001'] } }],
+        revision: '3',
+        fingerprint: 'fp-empty-catalog',
+        launchHandler
+      }
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid$="-options-empty"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="gf-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(launchHandler).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('取值不在选项内')
+  })
+
+  it('blocks submit and surfaces the field error when the tax unit catalog is unavailable', async () => {
+    api.taxUnits.mockRejectedValue(new Error('offline'))
+    const launchHandler = vi.fn().mockResolvedValue(undefined)
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: {
+        inline: true,
+        open: true,
+        taskId: '7',
+        schema: taxUnitOnlySchema,
+        currentValues: [{ defCode: 'MERP_HTAX_SS_040', conditions: { taxCalcCommunityCode: ['TU0001'] } }],
+        revision: '3',
+        fingerprint: 'fp-unavailable-catalog',
+        launchHandler
+      }
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid$="-options-failed"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid$="-options-retry"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="gf-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(launchHandler).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('取值不在选项内')
+  })
+
+  it('treats a catalog-backed legal selection that matches zero rows as a successful launch', async () => {
+    api.taxUnits.mockResolvedValue(taxUnitCatalog)
+    const launchHandler = vi.fn().mockResolvedValue({
+      id: 21,
+      taskId: '7',
+      jobType: 'EXPORT',
+      status: 'COMPLETED',
+      progress: 0,
+      total: 0,
+      errorCount: 0,
+      warningCount: 0,
+      items: []
+    })
+    const wrapper = mount(ExportFilterLaunchDialog, {
+      props: {
+        inline: true,
+        open: true,
+        taskId: '7',
+        schema: taxUnitOnlySchema,
+        currentValues: [{ defCode: 'MERP_HTAX_SS_040', conditions: { taxCalcCommunityCode: ['TU0002'] } }],
+        revision: '3',
+        fingerprint: 'fp-zero-rows',
+        launchHandler
+      }
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="gf-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(launchHandler).toHaveBeenCalledWith({
+      taskId: '7',
+      items: [{ defCode: 'MERP_HTAX_SS_040', conditions: { taxCalcCommunityCode: ['TU0002'] } }],
+      revision: '3',
+      fingerprint: 'fp-zero-rows'
+    })
+    expect(wrapper.emitted('confirmed')).toHaveLength(1)
   })
 
   it('shows every export filter field without the advanced disclosure group', async () => {
