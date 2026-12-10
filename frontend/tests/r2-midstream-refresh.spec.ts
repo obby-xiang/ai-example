@@ -22,7 +22,7 @@
  * 修 2 之后"找不到本轮宿主"只允许新建（绝不触碰已收尾的上一轮）。
  */
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import type { ChatMessage, MessagePart, ToolPart, AiRunCurrentEntry } from '@/types/ai'
+import type { ChatMessage, MessagePart, ToolPart, AiRunCurrentEntry, UiSnapshotView } from '@/types/ai'
 import { reopenRecoveredStreamPart } from '@/utils/parts'
 import { compareSeq } from '@/types/sse'
 import { mirrorStorageKey } from '@/utils/ai-identity'
@@ -33,6 +33,7 @@ const api = vi.hoisted(() => ({
   history: vi.fn(),
   runsCurrent: vi.fn(),
   uiSnapshot: vi.fn(),
+  reissueFrontendToolRequests: vi.fn(),
   frontendToolResult: vi.fn(),
   reattachRun: vi.fn(),
   chat: vi.fn(),
@@ -168,6 +169,8 @@ beforeEach(() => {
   api.feedbackSubmit.mockResolvedValue({ saved: true })
   api.cancel.mockResolvedValue({ cancelled: true, alreadyCancelled: false })
   api.deleteHistory.mockResolvedValue({})
+  api.reissueFrontendToolRequests.mockResolvedValue({reissued: []})
+  api.reattachRun.mockImplementation(() => new Promise(() => {}))
   api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   api.runsCurrent.mockResolvedValue({
     found: false,
@@ -986,4 +989,178 @@ describe('C193-2：重放锚点 = 已应用 ∪ 持久历史完整物化', () =>
     expect(reasoningParts[0]).toMatchObject({seq: '3', text: PERSISTED_REASONING})
     expect(reasoningParts[1]).toMatchObject({text: '第二段思考'})
   }, 20_000)
+})
+
+/**
+ * R2 修 3：权威快照 + post-coveredSeq live 段。快照只覆盖到 `coveredSeq`，
+ * 该点之后本地已收到的 live 段必须按序保留；无法证明的顺序/身份一律失败关闭。
+ */
+describe('R2 修 3：coveredSeq 内整体替换，之后保留 live 增量（失败关闭）', () => {
+  const RUN = 'run-2'
+
+  function viewOf(parts: Array<Record<string, unknown>>, overrides: Record<string, unknown> = {}): UiSnapshotView {
+    return {
+      runId: RUN,
+      sessionId: SESSION,
+      runEpoch: '3',
+      snapshotVersion: '9',
+      coveredSeq: '5',
+      status: 'RUNNING',
+      parts,
+      pending: [],
+      terminal: null,
+      ...overrides
+    } as unknown as UiSnapshotView
+  }
+
+  async function restoreWith(view: UiSnapshotView, host: ChatMessage) {
+    const store = await freshStore()
+    store.sessionId = SESSION
+    store.historyLoaded = true
+    store.messages = [host]
+    store.activeRunId = RUN
+    api.uiSnapshot.mockResolvedValue(view)
+    const ok = await store.restoreRunFromSnapshot(RUN, host.id)
+    return {store, ok}
+  }
+
+  function liveHost(parts: MessagePart[]): ChatMessage {
+    return assistantFixture(parts, {id: 'a-live-3', runId: RUN})
+  }
+
+  it('coveredSeq 内旧段被权威替换，coveredSeq 之后的 live 正文按十进制序号保留', async () => {
+    const host = liveHost([
+      {kind: 'text', seg: 0, text: '旧段（已被快照覆盖）', seq: '2', streaming: false},
+      {kind: 'text', seg: 1, text: 'live 续写', seq: '123456789012345678901', streaming: true}
+    ])
+
+    const {ok} = await restoreWith(viewOf([{kind: 'text', text: '权威正文', seq: '5'}]), host)
+
+    expect(ok).toBe(true)
+    expect(host.parts.filter((part) => part.kind === 'text').map((part) => (part as {text: string}).text))
+      .toEqual(['权威正文', 'live 续写'])
+  })
+
+  it('live 工具段与快照按 toolCallId 去重：快照回执不被旧段覆盖', async () => {
+    const host = liveHost([
+      {
+        kind: 'tool', seg: 0, toolCallId: 'tc-x', name: 'list_tasks', args: '{}',
+        status: 'running', executed: false, result: null, seq: '9'
+      } as unknown as MessagePart
+    ])
+
+    const {ok} = await restoreWith(viewOf([{
+      kind: 'tool',
+      toolCallId: 'tc-x',
+      seq: '4',
+      tool: {name: 'list_tasks', kind: 'BACKEND', args: '{}', executed: true, result: '已完成', status: 'succeeded', outcome: 'ok'}
+    }]), host)
+
+    expect(ok).toBe(true)
+    const tools = host.parts.filter((part) => part.kind === 'tool') as Array<{toolCallId: string; result: string | null}>
+    expect(tools).toHaveLength(1)
+    expect(tools[0]).toMatchObject({toolCallId: 'tc-x', result: '已完成'})
+  })
+
+  it('旧段无 seq：保留原现场与连接、标缺口、reissue/reattach 零推进', async () => {
+    const original: MessagePart[] = [{kind: 'text', seg: 0, text: '无序号旧段', streaming: true}]
+    const host = liveHost(original)
+
+    const {ok, store} = await restoreWith(viewOf(
+      [{kind: 'text', text: '权威正文', seq: '5'}],
+      {pending: [{
+        batchIndex: 0, toolCallId: 'tc-nav', name: 'navigate_to', kind: 'FRONTEND',
+        args: '{"page":"export"}', status: 'PENDING', req: true, executed: false, claimedAtMs: '0', claimedEpoch: '0'
+      }]}
+    ), host)
+
+    expect(ok).toBe(false)
+    expect(host.parts).toBe(original)
+    expect(host.recoveryGap).toBe(true)
+    expect(store.recoveryGap?.reason).toBe('snapshot-unavailable')
+    expect(api.reissueFrontendToolRequests).not.toHaveBeenCalled()
+    expect(api.reattachRun).not.toHaveBeenCalled()
+  })
+
+  it('live 段序号乱序（seq 9 → 7）：失败关闭、原引用不变、标缺口、reissue/reattach 零推进', async () => {
+    const original: MessagePart[] = [
+      {kind: 'text', seg: 9, text: '后到的高号段', seq: '9', streaming: true},
+      {kind: 'text', seg: 7, text: '先到的低号段', seq: '7', streaming: true}
+    ]
+    const host = liveHost(original)
+
+    const {ok, store} = await restoreWith(viewOf([{kind: 'text', text: '权威正文', seq: '5'}]), host)
+
+    expect(ok).toBe(false)
+    expect(host.parts).toBe(original)
+    expect(host.parts.map((part) => part.seq)).toEqual(['9', '7'])
+    expect(host.recoveryGap).toBe(true)
+    expect(store.recoveryGap?.reason).toBe('snapshot-unavailable')
+    expect(api.reissueFrontendToolRequests).not.toHaveBeenCalled()
+    expect(api.reattachRun).not.toHaveBeenCalled()
+  })
+
+  it('宿主属于别的 run（run-other）：不复用/不覆盖别的 run 的卡，本轮另建宿主按快照恢复', async () => {
+    const otherParts: MessagePart[] = [{kind: 'text', seg: 9, text: '别的轮的活内容', seq: '9', streaming: true}]
+    const other = assistantFixture(otherParts, {id: 'a-other-run', runId: 'run-other'})
+
+    const {ok, store} = await restoreWith(viewOf([{kind: 'text', text: '权威正文', seq: '5'}]), other)
+
+    // 别的 run 的宿主既不被复用、也不被改写：段引用 / runId / 缺口标记全部保持原样。
+    expect(other.parts).toBe(otherParts)
+    expect(other.runId).toBe('run-other')
+    expect(other.recoveryGap).toBeUndefined()
+    // 本轮按快照恢复（续写自己的宿主），不是把快照盖到别的 run 的卡上。
+    expect(ok).toBe(true)
+    const host = store.messages.find((message) => message.role === 'assistant' && message.runId === RUN) ?? null
+    expect(host).not.toBeNull()
+    expect(host?.id).not.toBe('a-other-run')
+    // 本轮只拿快照权威段：别的 run 的 live 段不得被并进来。
+    expect((host?.parts ?? []).map((part) => (part as {text: string}).text)).toEqual(['权威正文'])
+    expect(store.messages.some((message) => message.id === 'a-other-run')).toBe(true)
+    // 续收连接只为本 run 建立（resumeSnapshotStream 是 fire-and-forget，断言前让微任务落地）。
+    await flush()
+    expect(api.reattachRun).toHaveBeenCalledTimes(1)
+    expect(api.reattachRun.mock.calls[0]?.[0]).toBe(RUN)
+    expect((api.reattachRun.mock.calls[0]?.[2] as {lastSeq?: string})?.lastSeq).toBe('5')
+  })
+
+  it('同 kind+seq 而 text 不同：失败关闭，原现场与连接零推进', async () => {
+    const original: MessagePart[] = [{kind: 'text', seg: 7, text: '本地冲突文本', seq: '7', streaming: true}]
+    const host = liveHost(original)
+
+    const {ok, store} = await restoreWith(viewOf([
+      {kind: 'text', text: '权威正文', seq: '5'},
+      {kind: 'text', text: '快照权威文本', seq: '7'}
+    ]), host)
+
+    expect(ok).toBe(false)
+    expect(host.parts).toBe(original)
+    expect(host.parts.map((part) => (part as {text: string}).text)).toEqual(['本地冲突文本'])
+    expect(host.recoveryGap).toBe(true)
+    expect(store.recoveryGap?.reason).toBe('snapshot-unavailable')
+    expect(api.reissueFrontendToolRequests).not.toHaveBeenCalled()
+    expect(api.reattachRun).not.toHaveBeenCalled()
+  })
+
+  it('coveredSeq=0：seq 1 的 reasoning 保留、seq 0 的旧段丢弃，且不回退 history', async () => {
+    const original: MessagePart[] = [
+      {kind: 'text', seg: 0, text: '快照已覆盖的旧正文', seq: '0', streaming: false},
+      {kind: 'reasoning', seg: 1, text: '在途思考', seq: '1', streaming: true}
+    ]
+    const host = liveHost(original)
+
+    const {ok} = await restoreWith(viewOf(
+      [{kind: 'text', text: '权威正文', seq: '0'}],
+      {coveredSeq: '0'}
+    ), host)
+
+    expect(ok).toBe(true)
+    expect(host.parts.map((part) => ({kind: part.kind, seq: part.seq, text: (part as {text: string}).text})))
+      .toEqual([
+        {kind: 'text', seq: '0', text: '权威正文'},
+        {kind: 'reasoning', seq: '1', text: '在途思考'}
+      ])
+    expect(api.history).not.toHaveBeenCalled()
+  })
 })

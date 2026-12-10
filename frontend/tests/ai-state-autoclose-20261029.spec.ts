@@ -212,6 +212,10 @@ describe('1 · 准备中自动有界恢复（不靠不存在的按钮）', () =>
       const store = freshStore()
       store.sessionId = 'sess-prep-auto'
       const host = store.appendAssistantMessage('半截')
+      const halfText = host.parts[0]
+      if (halfText?.kind === 'text') {
+        halfText.seq = '2'
+      }
       host.streaming = true
       host.done = false
       host.runId = 'run-prep'
@@ -347,6 +351,10 @@ describe('3 · 权威快照恢复成功清恢复缺口', () => {
     store.sessionId = 'sess-gap-clear'
     store.historyLoaded = true
     const host = store.appendAssistantMessage('半截')
+    const halfText = host.parts[0]
+    if (halfText?.kind === 'text') {
+      halfText.seq = '2'
+    }
     host.streaming = true
     host.done = false
     host.runId = 'run-gap'
@@ -609,6 +617,10 @@ describe('R1 · I-1 缺口只清"读快照能解决"的那一类', () => {
       store.sessionId = `sess-gap-${reason}`
       store.historyLoaded = true
       const host = store.appendAssistantMessage('缺了中间帧的半截')
+      const halfText = host.parts[0]
+      if (halfText?.kind === 'text') {
+        halfText.seq = '6'
+      }
       host.streaming = true
       host.done = false
       host.runId = 'run-arch'

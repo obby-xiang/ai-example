@@ -19,6 +19,7 @@ import { ErrorCode } from '@/types/api'
 import { GATE_SYNC_GRACE_MS, useAiStore } from '@/stores/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
 import type { AiRunCurrent, AiRunCurrentEntry, ChatMessage } from '@/types/ai'
+import type { SseFrame } from '@/types/sse'
 import { recoveryPair, recoveryPendingOf, recoveryToolPartOf } from './ai-recovery-fixture'
 
 const api = vi.hoisted(() => ({
@@ -184,6 +185,7 @@ describe('混合卡（CONFIRM + FRONTEND）恢复：决掉一张后其余仍可�
     // 串行呈现：只补第一张（CONFIRM），表单卡在队列里
     expect(store.activeForm).toBeNull()
 
+    const handlers = api.reattachRun.mock.calls[0]?.[1] as { onFrame: (frame: SseFrame) => void }
     api.reattachRun.mockClear()
     await store.confirm(true, undefined, 'c1')
 
@@ -191,16 +193,18 @@ describe('混合卡（CONFIRM + FRONTEND）恢复：决掉一张后其余仍可�
     expect(store.suspended).toBe(true)
     // ② 下一张已就地补上（串行队列 +1）
     expect(store.activeForm?.toolCallId).toBe('g1')
-    // ③ 决策送达后的续流只发起一次（领跑卡自己的那次）
-    expect(api.reattachRun).toHaveBeenCalledTimes(1)
+    // ③ 恢复连接仍活（never-resolving）⇒ 决策复用原连接（K3 §4），不再新建第二条
+    expect(api.reattachRun).not.toHaveBeenCalled()
 
-    // ④ 非 CONFIRM 卡提交后同样必须续流：否则本轮再无连接，剩余帧与后续卡永远不到
+    // ④ 非 CONFIRM 卡提交后同样复用活连接：剩余帧与后续卡仍有人收
     await store.submitGenerativeForm({ defCodes: ['A'] })
     expect(api.frontendToolResult).toHaveBeenCalledTimes(1)
-    expect(api.reattachRun).toHaveBeenCalledTimes(2)
+    expect(api.reattachRun).not.toHaveBeenCalled()
+    handlers.onFrame({ type: 'done', runId: 'run-1', seq: '6' })
+    expect(store.suspended).toBe(false)
   })
 
-  it('时序反转：confirm_decision 帧先于 confirm POST 响应到达 ⇒ 仍不得解锁、不得丢重连与第二张卡', async () => {
+  it('时序反转：confirm_decision 帧先于 confirm POST 响应到达 ⇒ 仍不得解锁、第二张卡照补（复用活连接）', async () => {
     const store = useAiStore()
     store.sessionId = 'sess'
     const restored = pairFor([confirmEntry('c1'), formEntry('g1')])
@@ -232,8 +236,8 @@ describe('混合卡（CONFIRM + FRONTEND）恢复：决掉一张后其余仍可�
 
     // ① 队列里的第二张（尚无段）必须被计为"还有人等" ⇒ 解锁前不得收口挂起态
     expect(store.suspended).toBe(true)
-    // ② 必须续流（否则本轮剩余帧与第二张的请求帧永远没人收）
-    expect(api.reattachRun).toHaveBeenCalledTimes(1)
+    // ② 恢复连接仍活 ⇒ 决策复用原连接（K3 §4），不新建第二条也仍能收到后续帧
+    expect(api.reattachRun).not.toHaveBeenCalled()
     // ③ 第二张必须补出来，且队列出清
     expect(store.activeForm?.toolCallId).toBe('g1')
     expect(store.restoredPendingQueue).toHaveLength(0)
@@ -261,10 +265,9 @@ describe('混合卡（CONFIRM + FRONTEND）恢复：决掉一张后其余仍可�
 
     await store.confirm(true, undefined, 'c3')
     expect(store.suspended).toBe(false)
-    // 每一张都恰好一次续流；非末卡仍等待输入，末卡必须恢复执行态的重连语义
-    expect(api.reattachRun).toHaveBeenCalledTimes(3)
-    expect(api.reattachRun.mock.calls.map((call) => call[2]?.awaitingInput ?? false))
-      .toEqual([true, true, false])
+    // 恢复连接始终存活（never-resolving）⇒ 三次决策都复用同一条连接（K3 §4），不新建。
+    expect(api.reattachRun).not.toHaveBeenCalled()
+    expect(store.loading).toBe(true)
   })
 })
 
@@ -585,5 +588,108 @@ describe('M-d（fix2）：结局帧先于 POST 时不得丢续收（含 req=fals
 
     await store.submitFrontendToolResult('t-inline', '结果', 'frontend-executor')
     expect(api.reattachRun).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('parked 连接：parked 不是 closed（K3 §4）', () => {
+  it('活 parked 连接决策后复用：不新建第二条，后续帧由原连接交付且 parked 清除', async () => {
+    const store = useAiStore()
+    store.sessionId = 'sess'
+    // 恢复那条连接还没收（never-resolving）：帧由它送达，决策后的后续帧也由它送达。
+    const restored = pairFor([confirmEntry('c1')], 'run-1', [0])
+    api.runsCurrent.mockResolvedValue(restored.current)
+    api.uiSnapshot.mockResolvedValue(restored.view)
+    await store.restoreSuspendedSnapshot(() => true)
+    expect(store.loading).toBe(true)
+    expect(store.suspended).toBe(true)
+    expect(store.activeStreamParked).toBe(true)
+    expect(api.reattachRun).toHaveBeenCalledTimes(1)
+    const handlers = api.reattachRun.mock.calls[0]?.[1] as { onFrame: (frame: SseFrame) => void }
+    api.reattachRun.mockClear()
+
+    await store.confirm(true, undefined, 'c1')
+
+    // 连接仍活 ⇒ 决策复用原连接，不新建、不 abort；挂起语义位按决策事实清除。
+    expect(api.reattachRun).not.toHaveBeenCalled()
+    expect(store.suspended).toBe(false)
+    expect(store.loading).toBe(true)
+    expect(store.activeStreamParked).toBe(false)
+
+    // 后续帧仍由原连接交付（同一轮次身份，游标继续推进）。
+    handlers.onFrame({ type: 'delta', runId: 'run-1', seq: '6', text: '续跑正文' })
+    expect(store.runSeq['run-1']).toBe('6')
+    const text = store.messages
+      .flatMap((message) => message.parts)
+      .filter((part) => part.kind === 'text')
+      .map((part) => part.text)
+      .join('')
+    expect(text).toContain('续跑正文')
+  })
+
+  it('连接已关闭并清登记后决策：恰好新建一条连接，锚点为已应用序号', async () => {
+    const store = useAiStore()
+    store.sessionId = 'sess'
+    const restored = pairFor([confirmEntry('c1')], 'run-1', [0])
+    api.runsCurrent.mockResolvedValue(restored.current)
+    api.uiSnapshot.mockResolvedValue(restored.view)
+    // 模拟服务端挂起收流：连接立即结束并执行 onClose/finally 清理（清登记）。
+    api.reattachRun.mockResolvedValueOnce(undefined)
+    await store.restoreSuspendedSnapshot(() => true)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(store.loading).toBe(false)
+    expect(store.activeStreamParked).toBe(false)
+    expect(store.suspended).toBe(true)
+    api.reattachRun.mockClear()
+
+    await store.confirm(true, undefined, 'c1')
+
+    // 已关闭并清登记 ⇒ 走既有 restart/resume 新建一条，锚点仍是已应用序号（不折 0）。
+    expect(api.reattachRun).toHaveBeenCalledTimes(1)
+    expect(api.reattachRun.mock.calls[0]?.[2]).toMatchObject({lastSeq: '4', awaitingInput: false})
+  })
+
+  it('同版本重复恢复且活连接仍在：保活，不新建也不 abort', async () => {
+    const store = useAiStore()
+    store.sessionId = 'sess'
+    const restored = pairFor([confirmEntry('c1')], 'run-1', [0])
+    api.runsCurrent.mockResolvedValue(restored.current)
+    api.uiSnapshot.mockResolvedValue(restored.view)
+    await store.restoreSuspendedSnapshot(() => true)
+    const firstHandlers = api.reattachRun.mock.calls[0]?.[1]
+    const firstController = api.reattachRun.mock.calls[0]?.[2] as { signal: AbortSignal }
+
+    const again = await store.restoreRunFromSnapshot('run-1')
+
+    expect(again).toBe(true)
+    expect(api.reattachRun).toHaveBeenCalledTimes(1)
+    expect(api.reattachRun.mock.calls[0]?.[1]).toBe(firstHandlers)
+    expect(firstController.signal.aborted).toBe(false)
+    expect(store.loading).toBe(true)
+    expect(store.activeStreamParked).toBe(true)
+  })
+
+  it('跨版本恢复替换连接：旧连接迟到帧不写新现场', async () => {
+    const store = useAiStore()
+    store.sessionId = 'sess'
+    const restored = pairFor([confirmEntry('c1')], 'run-1', [0])
+    api.runsCurrent.mockResolvedValue(restored.current)
+    api.uiSnapshot.mockResolvedValue(restored.view)
+    await store.restoreSuspendedSnapshot(() => true)
+    const stale = api.reattachRun.mock.calls[0]?.[1] as { onFrame: (frame: SseFrame) => void }
+    expect(api.reattachRun).toHaveBeenCalledTimes(1)
+
+    // 版本变化 ⇒ 旧连接失效并替换；旧回调受轮次纪元守卫，迟到帧不得写新现场。
+    api.uiSnapshot.mockResolvedValue({ ...restored.view, snapshotVersion: '2' })
+    const replaced = await store.restoreRunFromSnapshot('run-1')
+
+    expect(replaced).toBe(true)
+    expect(api.reattachRun).toHaveBeenCalledTimes(2)
+    expect(store.activeStreamParked).toBe(true)
+    const seqBefore = store.runSeq['run-1']
+    const partsBefore = JSON.stringify(store.messages)
+    stale.onFrame({ type: 'delta', runId: 'run-1', seq: '9', text: '旧连接迟到' })
+    expect(store.runSeq['run-1']).toBe(seqBefore)
+    expect(JSON.stringify(store.messages)).toBe(partsBefore)
   })
 })
