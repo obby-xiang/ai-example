@@ -136,6 +136,8 @@ class FailureTerminalFrameIdempotencyTest {
 		snapshot.setStatus(RunSnapshot.RUNNING);
 		snapshot.setContext(AiContext.empty().toMap());
 		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("问题"))));
+		snapshot.setCreatedAtMs(1000L);
+		snapshot.setTurnStartedAtMs(1000L);
 		this.store.save(snapshot);
 	}
 
@@ -196,6 +198,7 @@ class FailureTerminalFrameIdempotencyTest {
 	// ───────────────────────── 辅助 ─────────────────────────
 
 	private List<Map<String, Object>> runTurn() {
+		UiSnapshotTestWiring.seedSnapshotForArchive(this.store, RUN_ID, 1L, 101L);
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
 		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("问题")), out);
