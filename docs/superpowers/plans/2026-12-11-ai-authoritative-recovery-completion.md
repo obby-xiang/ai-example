@@ -136,7 +136,8 @@ Expected 均为单一方法/用例真实执行，0 Failures、0 Errors；跳过�
 ### Task 6: 原 Task 5 前端快照续传与被动恢复闭环
 
 **Files:**
-- Audit only unless current RED: `frontend/src/api/ai.ts`、`frontend/src/types/ai.ts`、`frontend/src/types/sse.ts`、`frontend/src/stores/ai.ts`
+- Audit only unless current RED: `frontend/src/api/ai.ts`、`frontend/src/types/ai.ts`、`frontend/src/stores/ai.ts`
+- Read-only: `frontend/src/types/sse.ts`（仅消费 executionToken 帧字段，不修改）
 - Test: `restore-snapshot-wholesale.spec.ts`、`recovery-passive-anchor.spec.ts`、`frontend-tool-live-claim.spec.ts`
 - Update evidence matrix.
 

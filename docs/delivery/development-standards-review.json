@@ -38880,6 +38880,28 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改 SSE 分帧、UTF-8、Unicode 或流解析代码。"},
         "verification-review": {"status":"checked","reason":"新增 31 checkbox 与 44 文件证据矩阵，明确历史 RED/GREEN 不是本轮实测；真实运行 check-d6-sync --standards 通过（指纹 sha256:664e960…）；check-docs.mjs 为 BASE_RED（4 个 BASE 既有命中），已登记且未越界修改。"}
       }
+    },
+    {
+      "fingerprint": "sha256:b1a0e1afbd6ccbecbd6fd447039c5867ccd64fd875423144969009eb5ff9efa7",
+      "status": "reviewed",
+      "reason": "Task 1 fix round 2：K3 指出证据矩阵规定计划外 14 文件不进入 Task 2–6 施工授权，但计划 Task 6 Files 把 frontend/src/types/sse.ts 列入“Audit only unless current RED”，形成可修改授权。逐 hunk 核对：仅将该文件移出 Audit-only 列表并单列“Read-only: frontend/src/types/sse.ts（仅消费 executionToken 帧字段，不修改）”；其余 Files、测试选择器、Interfaces、Step 1–4 与语义不变，未扩大任何授权；矩阵保持 14 计划外不变。本批仅文档，未改生产/测试代码、未跑测试。真实门禁：check-d6-sync --standards 通过；check-docs 仍为 BASE_RED（4 个 BASE 既有命中，本任务不修）。",
+      "reviewedAt": "2026-12-11T15:43:16+08:00",
+      "reviewer": "DeepSeek施工agent-370（wire自证：agentId/usageAgentId=agent-370，modelAlias/usageModel=DeepSeek/deepseek-flash）；按 K3 返修裁定执行",
+      "specChanges": [
+        {"change":"计划 Task 6 Files 将 frontend/src/types/sse.ts 从“Audit only unless current RED”移出，单列为 Read-only（仅消费 executionToken 帧字段，不修改）。","reason":"证据矩阵规定计划外 14 文件不进入 Task 2–6 施工授权；原 Files 列表会形成可修改授权，与矩阵冲突。","impact":"仅收紧授权边界；Task 6 的测试选择器、Interfaces、Step 1–4、验收语义与矩阵 14 文件分类均不变，不新增任何可修改文件。"}
+      ],
+      "files": [
+        {"path":"docs/superpowers/plans/2026-12-11-ai-authoritative-recovery-completion.md","status":"checked","reason":"逐 hunk 核对：Task 6 Files 仅移除 frontend/src/types/sse.ts 的 Audit-only 授权并新增 Read-only 行；其余行与全文未改，测试选择器与语义不变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"未新增依赖或复用实现，仅调整计划文件授权边界。"},
+        "java-api-style": {"status":"not-affected","reason":"未改 Java/TypeScript/Vue 代码或 API 实现。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"未改日志、异常或对外错误处理。"},
+        "toc-interaction": {"status":"not-affected","reason":"未改用户交互或文案；仅计划文件清单。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未改协议、Redis、并发或事务代码。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改 SSE 分帧、UTF-8、Unicode 或流解析代码。"},
+        "verification-review": {"status":"checked","reason":"fix round 2 真实运行 check-d6-sync --standards 通过（指纹 sha256:b1a0e1af…）；check-docs 仍为 BASE_RED（4 个 BASE 既有命中），未越界修改；矩阵 14 计划外分类未变。"}
+      }
     }
   ]
 }
