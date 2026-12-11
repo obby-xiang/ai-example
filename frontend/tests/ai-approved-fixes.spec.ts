@@ -1,7 +1,7 @@
 /**
  * 2026-12-08：批准修复 R01 / R03 / R07 / R11（前端）回归锁。
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { installIdentityFixture } from './ai-identity-fixture'
@@ -42,6 +42,20 @@ const stubs = {
   FormRenderer: true
 }
 
+/** 文件级挂载登记：用例超时/提前失败时也由 afterEach 统一卸载，避免泄漏污染后续用例。 */
+const mountedPanels: ReturnType<typeof mount>[] = []
+
+beforeAll(async () => {
+  await import('@/stores/ai')
+  await import('@/components/AiPanel/AiPanel.vue')
+}, 30_000)
+
+afterEach(() => {
+  for (const wrapper of mountedPanels.splice(0)) {
+    wrapper.unmount()
+  }
+})
+
 beforeEach(() => {
   sessionStorage.clear()
   localStorage.clear()
@@ -66,6 +80,7 @@ beforeEach(() => {
 async function mountPanel(): Promise<ReturnType<typeof mount>> {
   const { default: AiPanel } = await import('@/components/AiPanel/AiPanel.vue')
   const wrapper = mount(AiPanel, { global: { stubs } })
+  mountedPanels.push(wrapper)
   await flushPromises()
   return wrapper
 }
@@ -134,7 +149,6 @@ describe('R11 · 过期后点赞不得进入提交链', () => {
     expect(notice.exists()).toBe(true)
     expect(notice.text()).toContain('本次对话已过期')
     expect(notice.text()).not.toContain('反馈没有提交成功')
-    wrapper.unmount()
   })
 })
 
@@ -214,7 +228,6 @@ describe('R01 · 表单提交/取消途中会话过期', () => {
     expect(wrapper.find('[data-testid="ro-form-gf-1"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="gf-submit"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="gf-cancel"]').exists()).toBe(false)
-    wrapper.unmount()
   })
 
   it('刷新后只读恢复：镜像卡保持过期只读，草稿回填展示值', async () => {
@@ -377,7 +390,6 @@ describe('R01 round2 · 草稿持久化 / 旧失败清理 / 边界', () => {
 
     const wrapper = await mountPanel()
     expect(wrapper.find('[data-testid="ro-reason-gf-old-reason"]').exists()).toBe(false)
-    wrapper.unmount()
   })
 
   it('取消回灌 expired 时 activeForm 已变化：仍按原 toolCallId 落只读过期', async () => {
