@@ -1216,7 +1216,10 @@ async function handleUpload(uploadFile: UploadFile): Promise<void> {
  * 载入各配置项的编辑区：有 UPLOAD 文件用文件，否则用客户端生成的模板。
  *
  * <p>L-115：并发调用会各扫一遍（同一张表被重复 `fromJSON`），用 `editorLoadInFlight` 并到
- * 同一次载入上 —— 手动标签切换等调用方等待的必须是**这一次真的载入**。
+ * 同一次载入上 —— 手动标签切换等调用方等待的必须是**这一次真的载入**。批次按
+ * `taskGeneration + taskId + selectedDefs + only` 记录结构键：非 force 等到在途批次结束后重算
+ * 当前键，同键说明当前请求已被覆盖，直接返回；异键且再无在途批次则补跑当前键批次，等待期间
+ * 出现新批次继续等待对账 —— 空选择/旧代次的批次不再吞掉换任务后的载入。
  *
  * <p>**前置条件（C1）**：文件清单必须先落定。清单未知时既不能下载（不知道有没有文件），
  * 更不能构造模板（模板会被当成内容写回）。所以这里先 `canEnsureFileList()`；拉不到就不载入，
@@ -1228,25 +1231,51 @@ async function handleUpload(uploadFile: UploadFile): Promise<void> {
  * @param only 只处理这些配置项（`[]` = 一个都不处理）；省略 = 全部 `editorDefs`。
  */
 let editorLoadInFlight: Promise<void> | null = null
+let editorLoadKey: string | null = null
+
+/** 在途编辑区批次的结构键：代次 + 任务 + 选择集 + only。 */
+function editorBatchKey(only?: readonly string[]): string {
+  return [
+    taskGeneration,
+    taskId.value ?? '',
+    selectedDefs.value.join('\u0000'),
+    only === undefined ? '*' : `only:${only.join('\u0000')}`
+  ].join('\u0001')
+}
 
 async function loadEditors(force = false, only?: readonly string[]): Promise<void> {
   // 显式重载（force）= 用户重试意图：允许重新尝试定义列表（冷却期不再挡住重试）
   if (force) {
     resetDefinitionsRetryCooldown()
   }
+  // 非 force 空目标没有可载入项，不占用单飞
+  if (!force && (only === undefined ? isEmpty(selectedDefs.value) : only.length === 0)) {
+    return
+  }
   if (editorLoadInFlight !== null) {
-    await editorLoadInFlight
-    if (!force) {
-      return
+    if (force) {
+      await editorLoadInFlight
+    } else {
+      while (editorLoadInFlight !== null) {
+        const awaited = editorLoadInFlight
+        const awaitedKey = editorLoadKey
+        await awaited
+        if (awaitedKey === editorBatchKey(only)) {
+          return
+        }
+      }
     }
   }
+  const key = editorBatchKey(only)
   const run = loadEditorsNow(force, only)
   editorLoadInFlight = run
+  editorLoadKey = key
   try {
     await run
   } finally {
     if (editorLoadInFlight === run) {
       editorLoadInFlight = null
+      editorLoadKey = null
     }
   }
 }
