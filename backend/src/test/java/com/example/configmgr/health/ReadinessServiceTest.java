@@ -153,7 +153,9 @@ class ReadinessServiceTest {
 
 		assertThat(snapshot.ready()).isFalse();
 		assertThat(down(snapshot)).containsExactly("db");
-		assertThat(String.valueOf(check(snapshot, "db").get("detail"))).contains("connection refused");
+		assertThat(String.valueOf(check(snapshot, "db").get("detail")))
+				.as("异常探针只上报安全类名，不要求原始 cause")
+				.contains("IllegalStateException");
 	}
 
 	@Test
