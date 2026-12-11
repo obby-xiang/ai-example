@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import com.example.configmgr.ai.tenant.TenantContextExtension;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -35,6 +36,7 @@ import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -194,7 +196,7 @@ class ToolIdempotencyTest {
 			.containsEntry("code", ToolOutcome.CODE_ALREADY_CLAIMED)
 			.containsEntry("reused", true);
 		assertThat(String.valueOf(frame.get("result")))
-			.isEqualTo("这一步已由其他执行实例接管，本次没有重复执行。");
+			.isEqualTo("系统正在处理该操作，本次没有重复执行。");
 
 		PendingToolCall pending = this.store.pending(RUN_ID, CALL_ID);
 		assertThat(pending.getCode()).isEqualTo(ToolOutcome.CODE_ALREADY_CLAIMED);
@@ -218,6 +220,9 @@ class ToolIdempotencyTest {
 	 */
 	@Test
 	void staleFenceHasIndependentConclusionAndText() {
+		// 预执行挂起写入用测试局部 store 放行（生产 7 参 saveSuspended 的写权检查仍 fail-closed）；
+		// 认领仍走 InMemory 替身：heldEpoch=1 + fence=2 ⇒ STALE_FENCE。
+		wire(new StaleFenceStore());
 		// 本进程仍持 epoch 1，但 fence 已被接管方推进到 2
 		this.store.seedHeldRunEpoch(RUN_ID, 1L);
 		this.store.seedFence(RUN_ID, 2L);
@@ -294,6 +299,36 @@ class ToolIdempotencyTest {
 			return this.calls < 2 ? null : super.ledgerFor(runId, toolCallId);
 		}
 
+	}
+
+	/**
+	 * STALE_FENCE 用例的测试局部 store：生产 7 参 {@code saveSuspended} 会先做写权检查
+	 * （fence > epoch ⇒ AiStateUnavailable），而本用例要验证"挂起落盘成功后认领失权"的独立结论。
+	 * 仅在此测试内按 InMemory 替身的口径落挂起现场；认领/台账/帧仍走原替身与生产链。
+	 */
+	static class StaleFenceStore extends InMemoryRunStore {
+
+		@Override
+		public void saveSuspended(String runId, String assistantContent, String fullText,
+				List<PendingToolCall> pendings, List<Message> history, MessageJsonCodec codec,
+				Map<String, Object> assistantMetadata) {
+			RunSnapshot snapshot = get(runId);
+			if (snapshot == null) {
+				throw new IllegalStateException("挂起前找不到轮次快照 " + runId);
+			}
+			for (PendingToolCall pending : pendings) {
+				if (PendingToolCall.PENDING.equals(pending.getStatus())) {
+					pending.setRequestedAtMs(System.currentTimeMillis());
+					putPending(runId, pending);
+				}
+			}
+			snapshot.setAssistantContent(assistantContent);
+			snapshot.setAssistantMetadata(assistantMetadata == null ? null
+					: new java.util.LinkedHashMap<>(assistantMetadata));
+			snapshot.setInFlightToolCalls(new ArrayList<>(pendings));
+			snapshot.setStatus(RunSnapshot.SUSPENDED);
+			save(snapshot);
+		}
 	}
 
 	private void seedLedger(ToolOutcome outcome, String resultText, String executedBy) {
