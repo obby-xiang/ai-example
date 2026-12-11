@@ -3,9 +3,11 @@ package com.example.configmgr.ai.tools;
 import com.example.configmgr.ai.form.GenerativeFormGuard;
 import com.example.configmgr.ai.form.GenerativeFormRules;
 import com.example.configmgr.ai.tool.AiContext;
+import com.example.configmgr.ai.tool.FrontendToolGuard;
 import com.example.configmgr.ai.tool.ToolMeta;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.web.AiToolsController;
+import com.example.configmgr.common.ErrorCodes;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,7 +20,6 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasItem;
-import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -26,13 +27,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * DC-15 用例⑤：{@code generative_form} 的<b>披露上下文</b>与元数据（FR-5.2 防线①）。
  *
- * <p>披露口径（决策与理由见 {@code AiTools#generativeForm}）：
- * <ul>
- * <li>配置项选择的现场 = <b>任务中心</b>（{@code page:tasks}）与<b>导出/导入向导各步骤</b>
- * （{@code task:*}，用户可能在任意步骤通过对话补充配置选择）；</li>
- * <li>刻意不用 {@code *}：{@code definitions/data} 等"只看不改"的页面不披露
- * （与 DC-14 渐进披露的"最小必要工具集"同向），空上下文同样不披露。</li>
- * </ul>
+ * <p>披露口径：该工具的 scope 为 {@code *}，任何上下文都披露（任务中心、导出/导入向导各步骤、
+ * {@code definitions}/{@code data} 等浏览页，以及空上下文）—— 披露回答的是"可不可以看见这个工具"，
+ * 不是"模型可不可以开卡"。
+ *
+ * <p>开卡仍由 {@link GenerativeFormGuard} 收窄：只有"导出选择步 + 选择已初始化 + 任务 id 有效"
+ * 才接受模型表单；其余上下文（含本用例覆盖的 {@code definitions}/{@code data}/空上下文）一律拒绝，
+ * 由宿主选择卡负责收集。
  *
  * <p>三道防线同源：这里同时断言"披露集"（防线①）与 {@code matchesContext}（防线③执行兜底）
  * 对同一工具给出<b>一致</b>的判定 —— 与 {@code ToolRegistryDisclosureTest#scopeGuardMatchesDisclosedSet}
@@ -43,6 +44,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.datasource.url=jdbc:h2:mem:gfa-form-disclosure;DB_CLOSE_DELAY=-1"
 })
 class GenerativeFormDisclosureTest {
+
+    /** 固定 SELECT_DEFINITIONS 表单：过 schema 白名单；用于"披露但 Guard 仍拒绝模型开卡"的负例。 */
+    private static final String SELECT_DEFINITIONS_FORM = "{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\","
+            + "\"title\":\"选择配置项\",\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\","
+            + "\"type\":\"multi_select\",\"required\":true,\"options\":["
+            + "{\"value\":\"CURRENCY\",\"label\":\"币种\"}]}]}}";
 
     @Autowired
     private ToolRegistry toolRegistry;
@@ -83,13 +90,27 @@ class GenerativeFormDisclosureTest {
     }
 
     @Test
-    void notDisclosedOnBrowseOnlyPagesOrWithoutContext() {
+    void disclosedOnDefinitionsDataAndEmptyContextsWhileGuardStillRejectsModelSelection() {
         for (String page : List.of("definitions", "data")) {
             assertThat(namesFor(AiContext.of(page, null, null, null, null)))
-                    .as("页面 %s 只在看/改配置，没有要收集的条件或澄清动作", page)
-                    .doesNotContain(GenerativeFormRules.TOOL_NAME);
+                    .as("页面 %s 同样披露 generative_form（scope=* 与披露面同源）", page)
+                    .contains(GenerativeFormRules.TOOL_NAME);
         }
-        assertThat(namesFor(AiContext.empty())).doesNotContain(GenerativeFormRules.TOOL_NAME);
+        assertThat(namesFor(AiContext.empty())).contains(GenerativeFormRules.TOOL_NAME);
+
+        // 披露 ≠ 允许模型重开选择卡：definitions/data/empty 三组上下文仍由 Guard 拒绝
+        // （选择未初始化 ⇒ 由宿主选择卡负责，表单不下发）。
+        for (AiContext context : List.of(
+                AiContext.of("definitions", null, null, null, null),
+                AiContext.of("data", null, null, null, null),
+                AiContext.empty())) {
+            FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(
+                    GenerativeFormRules.TOOL_NAME, SELECT_DEFINITIONS_FORM, context);
+            assertThat(verdict.accepted())
+                    .as("上下文 %s：未初始化选择 ⇒ 模型表单必须被拒", context.getContextKey())
+                    .isFalse();
+            assertThat(verdict.code()).isEqualTo(ErrorCodes.FORM_SLOTS_ALREADY_KNOWN);
+        }
     }
 
     @Test
@@ -139,7 +160,7 @@ class GenerativeFormDisclosureTest {
                 .andExpect(jsonPath("$.data.toolNames").value(hasItem(GenerativeFormRules.TOOL_NAME)));
         mockMvc.perform(get("/api/ai/tools").param("page", "data"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.toolNames").value(not(hasItem(GenerativeFormRules.TOOL_NAME))));
+                .andExpect(jsonPath("$.data.toolNames").value(hasItem(GenerativeFormRules.TOOL_NAME)));
         mockMvc.perform(get("/api/ai/tools").param("taskType", "EXPORT").param("step", "EXPORT"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.context").value("task:EXPORT/EXPORT"))
