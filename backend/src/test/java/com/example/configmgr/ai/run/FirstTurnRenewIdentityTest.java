@@ -87,7 +87,9 @@ class FirstTurnRenewIdentityTest {
 
 	private final RunStore store = new RunStore(this.fake.redis, this.properties, this.leases);
 
-	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
+	private final FrameStore frames = new InMemoryFrameStore();
+
+	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null, this.frames);
 
 	private final MessageJsonCodec codec = new MessageJsonCodec();
 
@@ -102,7 +104,9 @@ class FirstTurnRenewIdentityTest {
 	private final AiProviderRegistry providerRegistry = mock(AiProviderRegistry.class);
 
 	private final ProviderRuntime runtime = new ProviderRuntime(null, "test-provider", "test-model",
-			"http://localhost", "/chat/completions", "test|runtime", null, null, this.chatModel, this.chatClient);
+			"http://localhost", "/chat/completions", "test|runtime",
+			org.springframework.ai.openai.OpenAiChatOptions.builder().model("test-model").build(), null, this.chatModel,
+			this.chatClient);
 
 	private final ChatMemory chatMemory = mock(ChatMemory.class);
 
@@ -132,6 +136,7 @@ class FirstTurnRenewIdentityTest {
 				this.cancellations, this.beacon, this.watchdogExecutor);
 		when(this.providerRegistry.current()).thenReturn(this.runtime);
 		when(this.providerRegistry.tryCurrent()).thenReturn(Optional.of(this.runtime));
+		when(this.providerRegistry.supportsToolCalling(any(), any())).thenReturn(true);
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
@@ -164,7 +169,11 @@ class FirstTurnRenewIdentityTest {
 			return Flux.just(chunk("好了"), terminal());
 		});
 
-		SseChatEmitter out = this.registry.of(RUN_ID);
+		SseChatEmitter out;
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				REQUEST_IDENTITY.tenantId(), REQUEST_IDENTITY.userId())) {
+			out = this.registry.of(RUN_ID);
+		}
 		ExecutorService worker = Executors.newSingleThreadExecutor();
 		try {
 			Future<?> turn = worker.submit(() -> {
