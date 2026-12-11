@@ -68,7 +68,7 @@ class ContextBuilderTaskSlotsTest {
 
         String text = this.builder.buildContextMessage(context);
 
-        assertThat(text).contains("缺失（需要时按第 26 条收集，不要猜测）: 配置项");
+        assertThat(text).contains("缺失（需要时收集，不要猜测）: 配置项");
         assertThat(text).doesNotContain("筛选");
     }
 
