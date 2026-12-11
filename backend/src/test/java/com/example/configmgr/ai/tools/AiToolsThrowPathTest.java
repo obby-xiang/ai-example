@@ -76,16 +76,18 @@ class AiToolsThrowPathTest {
         assertThatThrownBy(() -> aiTools.getConfigDef("NO_SUCH_DEF"))
                 .isInstanceOfSatisfying(ResourceNotFoundException.class, ex -> {
                     assertThat(ex.getCode()).isEqualTo(ResourceNotFoundException.DEFAULT_CODE);
-                    assertThat(ex.getMessage()).contains("不存在: NO_SUCH_DEF");
+                    assertThat(ex.getMessage()).contains("Config definition not found; use list_config_defs to look up codes");
                 });
         assertThatThrownBy(() -> aiTools.getWorkspaceState(999999L))
                 .isInstanceOfSatisfying(ResourceNotFoundException.class, ex -> {
                     assertThat(ex.getCode()).isEqualTo(ResourceNotFoundException.DEFAULT_CODE);
-                    assertThat(ex.getMessage()).contains("任务 不存在: 999999");
+                    assertThat(ex.getMessage()).contains("Task not found: 999999");
                 });
         assertThatThrownBy(() -> aiTools.checkJobStatus(999999L))
-                .isInstanceOf(ResourceNotFoundException.class)
-                .hasMessageContaining("不存在");
+                .isInstanceOfSatisfying(ResourceNotFoundException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo(ResourceNotFoundException.DEFAULT_CODE);
+                    assertThat(ex.getMessage()).contains("Job not found: 999999");
+                });
     }
 
     // ───────────────────────── helpers ─────────────────────────
