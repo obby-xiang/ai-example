@@ -395,7 +395,9 @@ class ExportStartFormTest {
         ToolPreflightService.PreflightReport report = preflight.inspect(AiToolNames.START_EXPORT, arguments,
                 AiContext.of("export", "EXPORT", "EXPORT", TASK_ID, "ACTIVE", Map.of()));
 
-        assertThat(report.pass()).isTrue();
+        assertThat(report.pass())
+                .as("report.checks=%s", report.checks())
+                .isTrue();
     }
 
     @Test
