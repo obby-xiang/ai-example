@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -25,6 +26,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -153,6 +155,29 @@ class StartupResumeRunnerSessionGateTest {
 		when(redis.delete(anyString())).thenAnswer(invocation -> this.locks.remove(invocation.getArgument(0)) != null);
 		when(redis.expire(anyString(), any(Duration.class))).thenAnswer(invocation ->
 			this.locks.containsKey(invocation.getArgument(0)));
+		// 现行 SessionGate 的取门走单键 ACQUIRE Lua（redis.execute）：按脚本语义返回 1/0，
+		// 不得返回 null（那会被生产按"取门结果不可知" fail-closed）。
+		doAnswer(invocation -> {
+			RedisScript<?> script = invocation.getArgument(0);
+			String body = script.getScriptAsString();
+			List<?> keys = invocation.getArgument(1);
+			Object[] args = java.util.Arrays.copyOfRange(invocation.getArguments(), 2,
+					invocation.getArguments().length);
+			String key = String.valueOf(keys.getFirst());
+			synchronized (this.locks) {
+				String current = this.locks.get(key);
+				if (body.contains("SESSION_LOCK_ACQUIRE")) {
+					String value = String.valueOf(args[0]);
+					String runId = String.valueOf(args[2]);
+					if (current == null || current.equals(runId) || current.startsWith(runId + "|")) {
+						this.locks.put(key, value);
+						return 1L;
+					}
+					return 0L;
+				}
+				return 0L;
+			}
+		}).when(redis).execute(any(RedisScript.class), anyList(), any(Object[].class));
 		return new SessionGate(redis, this.properties);
 	}
 
