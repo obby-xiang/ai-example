@@ -93,6 +93,7 @@ class SuspendDisconnectGateTest {
 		when(this.cancellations.onCancel(anyString(), any())).thenAnswer(invocation -> (AutoCloseable) () -> {
 		});
 		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
+		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.channelOf("start_export")).thenReturn(ToolMeta.Channel.BACKEND);
 		when(this.toolRegistry.riskOf("start_export")).thenReturn(ToolMeta.RiskLevel.DANGER);
 		when(this.toolRegistry.channelOf("start_import")).thenReturn(ToolMeta.Channel.BACKEND);
@@ -140,54 +141,91 @@ class SuspendDisconnectGateTest {
 		}
 	}
 
-	// ── ② 一批多 toolCall：每张卡的请求帧都活下来 ────────────────────────────
+	// ── ② 一批多 toolCall：首张卡请求帧活下来；拒绝即终止，不重弹第二张 ──────
 
 	/**
-	 * 实测帧流（本用例断言的正是这条链）：
+	 * 用户拒绝终止本轮（实时终止边界）：卡 1 的请求帧与决策回执在断连后全量回放可重建；
+	 * 卡 2 不启动、不执行、不自动重弹确认卡（旧“拒绝后继续第二张卡”期望已迁移）。
+	 *
+	 * <p>本用例局部使用 pending 深拷贝语义（{@code new InMemoryRunStore(true)}）：复刻生产 Redis
+	 * “调用方副本与库内 pending 分离”，使 {@code tryApplyDecision} 复核库内仍为 PENDING，
+	 * 真实得到 {@code ACCEPTED} 而不是共享引用下的 {@code DUPLICATE}。
+	 *
 	 * <pre>
-	 * suspended[call-1, call-2]  → tool_start(call-1) → confirm_request(call-1) → [订阅完成]
-	 *   （决策 call-1）
-	 * confirm_decision(call-1) → tool_start(call-2) → confirm_request(call-2)   ← 零订阅者，只落档
-	 *   （重连 ?lastSeq → 差量回放把上面三帧补回）
-	 *   （决策 call-2）→ tool_result(call-2) …
+	 * suspended[call-1, call-2] → tool_start(call-1) → confirm_request(call-1) → [订阅完成]
+	 *   （决策 call-1 = reject）→ confirm_decision(call-1) → 本轮取消终止
+	 *   （全量回放：suspended → tool_start → confirm_request → confirm_decision；无 call-2 帧）
 	 * </pre>
-	 * 结论：任何一张卡的请求帧都发在"该帧之前"的断连点之后，不会被截断；第 2 张卡的卡面
-	 * 由决策后重连的差量回放送达（这正是前端 B1 的恢复路径）。
 	 */
 	@Test
 	void everyCardRequestFrameSurvivesTheSuspendDisconnect() throws Exception {
-		FrameWire first = FrameWire.attachTo(this.out);
+		InMemoryRunStore deepStore = new InMemoryRunStore(true);
+		RunRegistry deepRegistry = TestRunRegistryFactory.create(deepStore, null);
+		SseChatEmitter deepOut = deepRegistry.of(RUN_ID);
+		ConfirmGate deepGate = new ConfirmGate(deepStore, deepRegistry, new AiProperties(), this.cancellations,
+				this.beacon, List.of());
+		SpToolCallingManager deepManager = SpToolCallingManagerTestFactory.create(deepStore, deepRegistry, deepGate,
+				this.toolRegistry, mock(MessageJsonCodec.class), this.beacon, this.cancellations,
+				new ToolResultLimiter(new AiProperties()), List.of());
+		RunSnapshot deepSnapshot = deepStore.seedRun(RUN_ID, "sess-1");
+		deepSnapshot.setTenantId(1L);
+		deepSnapshot.setUserId(101L);
+		deepStore.save(deepSnapshot);
+
+		FrameWire first = FrameWire.attachTo(deepOut);
 
 		Thread runner = new Thread(() -> {
 			try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
-				this.manager.executeToolCalls(prompt(), twoCalls());
+				deepManager.executeToolCalls(prompt(), twoCalls());
 			}
 		}, "suspend-run-2");
 		runner.start();
 		try {
 			Map<String, Object> card1 = first.awaitType("confirm_request", 5000);
 			assertThat(card1).containsEntry("toolCallId", "call-1");
-			awaitTrue(() -> this.out.subscriberCount() == 0, 5000, "卡 1 之后订阅未被完成");
+			awaitTrue(() -> deepOut.subscriberCount() == 0, 5000, "卡 1 之后订阅未被完成");
+			// 断连前请求帧已归档（重挂可重建卡 1）
+			assertThat(deepStore.archivedTypes(RUN_ID)).contains("confirm_request");
+			assertThat(countArchived(deepStore, "confirm_request")).isEqualTo(1);
 
-			long lastSeqBeforeDecision = maxSeq(first.frames());
-			this.gate.submitDecision(RUN_ID, "call-1", false, "unit-reject");
-			// 卡 2 的请求帧此刻无人可投，只能落档
-			awaitTrue(() -> countArchived("confirm_request") == 2, 5000, "卡 2 的请求帧未落档");
+			ConfirmGate.Submission submission = deepGate.submitDecision(RUN_ID, "call-1", false, "unit-reject");
+			assertThat(submission.outcome()).as("真实决策写入，不是共享引用下的 DUPLICATE")
+				.isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+			runner.join(5000);
+			assertThat(runner.isAlive()).as("用户拒绝 ⇒ 本轮取消终止").isFalse();
+			assertThat(deepStore.pending(RUN_ID, "call-1").getStatus())
+				.as("拒绝结局落库").isEqualTo(PendingToolCall.REJECTED);
 
-			// 前端决策后重连：带 lastSeq 只收差量
+			// call-1 决策回执真实产生并归档恰一次
+			assertThat(deepStore.archivedTypes(RUN_ID)).contains("confirm_decision");
+			assertThat(deepStore.events(RUN_ID)).filteredOn(frame -> "confirm_decision".equals(frame.get("type")))
+					.singleElement()
+					.satisfies(frame -> assertThat(frame).containsEntry("toolCallId", "call-1")
+							.containsEntry("decision", "reject")
+							.containsEntry("status", PendingToolCall.REJECTED));
+
+			// 卡 2 不启动、不执行、不自动重弹确认卡
+			assertThat(deepStore.events(RUN_ID))
+					.filteredOn(frame -> "tool_start".equals(frame.get("type"))
+							|| "confirm_request".equals(frame.get("type")))
+					.isNotEmpty()
+					.allSatisfy(frame -> assertThat(frame).containsEntry("toolCallId", "call-1"));
+			assertThat(countArchived(deepStore, "confirm_request")).as("不自动重弹第二张确认卡").isEqualTo(1);
+
+			// 断连恢复：从 0 全量回放含 confirm_decision/tool_start/confirm_request，帧序与归属保持
 			FrameWire reconnect = new FrameWire();
-			int replayed = this.out.replayAndAttach(reconnect.emitter(), lastSeqBeforeDecision, false);
+			int replayed = deepOut.replayAndAttach(reconnect.emitter(), 0L, false);
 			assertThat(replayed).isPositive();
-			assertThat(reconnect.types()).contains("confirm_decision", "tool_start", "confirm_request");
+			assertThat(reconnect.types()).containsSubsequence("suspended", "tool_start", "confirm_request",
+					"confirm_decision");
 			assertThat(reconnect.frames()).filteredOn(frame -> "confirm_request".equals(frame.get("type")))
 					.singleElement()
-					.satisfies(frame -> assertThat(frame).containsEntry("toolCallId", "call-2"));
-
-			this.gate.submitDecision(RUN_ID, "call-2", false, "unit-reject");
-			runner.join(5000);
-			assertThat(runner.isAlive()).as("两张卡都决策后整批应当结算").isFalse();
-			// 两张卡的请求帧都在归档里（重连/刷新都能重建两张卡，不存在"被断连截断的卡"）
-			assertThat(countArchived("confirm_request")).isEqualTo(2);
+					.satisfies(frame -> assertThat(frame).containsEntry("toolCallId", "call-1"));
+			assertThat(reconnect.frames()).filteredOn(frame -> "confirm_decision".equals(frame.get("type")))
+					.singleElement()
+					.satisfies(frame -> assertThat(frame).containsEntry("toolCallId", "call-1")
+							.containsEntry("decision", "reject"));
+			assertThat(reconnect.frames()).noneMatch(frame -> "call-2".equals(frame.get("toolCallId")));
 		}
 		finally {
 			runner.join(1000);
@@ -223,18 +261,8 @@ class SuspendDisconnectGateTest {
 
 	// ── 辅助 ────────────────────────────────────────────────────────────────
 
-	private int countArchived(String type) {
-		return (int) this.store.archivedTypes(RUN_ID).stream().filter(type::equals).count();
-	}
-
-	private static long maxSeq(List<Map<String, Object>> frames) {
-		long max = 0L;
-		for (Map<String, Object> frame : frames) {
-			if (frame.get("seq") instanceof Number number) {
-				max = Math.max(max, number.longValue());
-			}
-		}
-		return max;
+	private static int countArchived(InMemoryRunStore store, String type) {
+		return (int) store.archivedTypes(RUN_ID).stream().filter(type::equals).count();
 	}
 
 	private static void awaitTrue(BooleanSupplier condition, long timeoutMillis, String message) {
