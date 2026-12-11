@@ -90,7 +90,7 @@ class HealthEndpointTest {
 				.andExpect(jsonPath("$.down").isEmpty())
 				.andExpect(jsonPath("$.degraded[0]").value("redis"))
 				.andExpect(jsonPath("$.checks.redis.status").value("DOWN"))
-				.andExpect(jsonPath("$.checks.redis.detail").value("PING 失败"))
+				.andExpect(jsonPath("$.checks.redis.detail").value("Redis is unavailable"))
 				.andExpect(jsonPath("$.capabilities.ai.degraded").value(true));
 	}
 
