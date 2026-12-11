@@ -3,6 +3,7 @@ package com.example.configmgr.ai.gate;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.observe.SettlementObservationStore;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.TenantKeyScope;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -15,7 +16,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * <b>结算观测位的销毁契约</b>（复审 C-1；<b>Task 3 可直接复用本类</b>）。
  *
- * <p>绑定要求：会话销毁必须删除<b>全部</b> AI 归属数据 —— {@code ai:observed:<runId>} 不能只等 TTL。
+ * <p>绑定要求：会话销毁必须删除<b>全部</b> AI 归属数据 —— 身份段键
+ * {@code ai:observed:<tenantId>:<userId>:<runId>} 不能只等 TTL。
  * 本类把「销毁方该怎么调用 + 失败怎么处理」写成可执行契约，Task 3 在
  * {@code AiSessionPurgeService#deleteObservabilityKeys}（与 {@code ai:beat:}/{@code ai:activity:}/
  * {@code ai:cancel:} 同列）接线时照 {@link #purgeAll} 的三行实现即可：
@@ -115,9 +117,10 @@ class SettlementObservationPurgeContractTest {
 	}
 
 	/**
-	 * <b>R-I-2 联合契约</b>：Task 3 的销毁面按<b>字面量</b> {@code "ai:observed:<runId>"} 单键 DEL
-	 * （它刻意不引用本类常量，以免 Task 2 未并入时编译失败）。本用例用同一个字面量删，
-	 * 验证 {@code claim} 写的确实是那把键 ⇒ 任一侧改名都会在这里失配，而不是在生产上静默少删。
+	 * <b>R-I-2 联合契约</b>：Task 3 的销毁面按 {@code TenantKeyScope.scoped("ai:observed:", runId)}
+	 * 取身份段键 {@code ai:observed:<tenantId>:<userId>:<runId>} 后单键 DEL（与 claim/purge 同源的
+	 * 键形；用例刻意不引用本类的键常量）。本用例用同一口径独立拼键再删，验证 {@code claim} 写的
+	 * 确实是那把键 ⇒ 任一侧改名都会在这里失配，而不是在生产上静默少删。
 	 */
 	@Test
 	void destroySideLiteralDeleteTargetsTheKeyClaimWrote() {
@@ -126,11 +129,13 @@ class SettlementObservationPurgeContractTest {
 			SettlementObservationStore store = new SettlementObservationStore(fake.template, this.properties);
 			store.claim(RUN_ID, CALL_ID).claimed();
 			store.claim(OTHER_RUN, CALL_ID).claimed();
+			String observedKey = TenantKeyScope.scoped("ai:observed:", RUN_ID);
+			String otherKey = TenantKeyScope.scoped("ai:observed:", OTHER_RUN);
 
-			assertThat(Boolean.TRUE.equals(fake.template.delete("ai:observed:" + RUN_ID)))
-				.as("按销毁方字面量删到了 claim 写的那把键").isTrue();
-			assertThat(fake.hasKey("ai:observed:" + RUN_ID)).isFalse();
-			assertThat(fake.hasKey("ai:observed:" + OTHER_RUN)).as("只删本 run，不误伤别的轮").isTrue();
+			assertThat(Boolean.TRUE.equals(fake.template.delete(observedKey)))
+				.as("按销毁方口径（身份段键）删到了 claim 写的那把键").isTrue();
+			assertThat(fake.hasKey(observedKey)).isFalse();
+			assertThat(fake.hasKey(otherKey)).as("只删本 run，不误伤别的轮").isTrue();
 			assertThat(store.claim(RUN_ID, CALL_ID).claimed()).as("删后重新可抢（键名一致 ⇒ 仲裁位真的没了）").isTrue();
 		}
 	}
