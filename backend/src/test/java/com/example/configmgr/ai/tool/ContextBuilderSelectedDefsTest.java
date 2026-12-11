@@ -173,8 +173,9 @@ class ContextBuilderSelectedDefsTest {
     }
 
     @Test
-    void selectionPageIdsMirrorFrontendWizardPages() {
-        // 与前端 enterPage({pageId, ..., selectedDefs}) 的调用点逐页对应（多/少都算契约漂移）
-        assertThat(ContextBuilder.SELECTION_PAGE_IDS).containsExactly("export", "import");
+    void selectionPageIdsContainOnlyExportPage() {
+        // 人工导入页仍可能上报 selectedDefs，但 AI 导入对话能力已删除，且只有 export 具备
+        // taskDetailReady 探针、固定选择卡仅允许 export ⇒ 页面真值只采信 export（多/少都算契约漂移）。
+        assertThat(ContextBuilder.SELECTION_PAGE_IDS).containsExactly("export");
     }
 }
