@@ -21,7 +21,9 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
 /**
@@ -73,10 +75,12 @@ class StartupResumeRunnerLeaseProbeFailureTest {
 
 	@Test
 	void leaseProbeFailureKeepsTheRoundActiveInsteadOfJudgingItDead() {
-		// 真 LeaseService + 一个"hasKey 抛设施异常"的 Redis：这正是 isHeld 吞掉的现场。
-		StringRedisTemplate redis = mock(StringRedisTemplate.class);
-		when(redis.hasKey(anyString())).thenThrow(new RedisConnectionFailureException("cluster node down"));
-		LeaseService leases = new LeaseService(redis, this.properties, new FakeRenewScheduler(), "inst-probe");
+		// 扫描自身的 acquire/release/renew 走可用的本地 fake；只有目标轮精确租约键的严格探针
+		// 抛设施异常 —— 这正是 isHeld 会吞掉、判死路径必须 fail-closed 的现场。
+		FakeLeaseRedis fake = new FakeLeaseRedis();
+		LeaseService leases = spy(new LeaseService(fake.redis, this.properties, new FakeRenewScheduler(), "inst-probe"));
+		String leaseKey = RunStore.runScopedKey(RunStore.LEASE_RUN_PREFIX, TENANT_ID, USER_ID, RUN_ZOMBIE);
+		doThrow(new RedisConnectionFailureException("cluster node down")).when(leases).isHeldStrict(leaseKey);
 		seedZombie();
 
 		this.store.useLeaseFacility(leases);
