@@ -38834,6 +38834,28 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未修改 SSE 分块、UTF-8 或 Unicode 解析。"},
         "verification-review": {"status":"checked","reason":"import-wizard-defs-readiness.spec.ts 目标两个用例 2/2（after-methods.log）、完整 spec 6/6（after-class.log）；yarn typecheck exit=0（typecheck.log 非空）；yarn build exit=0（build.log）；相邻类、全量、E2E、真实后端为 NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:131891531c3722ae6298d1f55a1941bb8e8c062655180e4192739466df14d9c1",
+      "status": "reviewed",
+      "reason": "按K3 APPROVED_PLAN §一（agent-qtga3dr7）与根因报告（agent-1s3kb8v3）实施导入编辑区非 force 批次键对账：frontend/src/views/ImportWizardView.vue 为在途批次新增结构键 taskGeneration+taskId+selectedDefs+only（editorBatchKey/editorLoadKey），非 force 每次等待前同时捕获 promise 与批次键，等待后按当前状态重算键；同键直接返回，异键且无其他在途批次则补跑当前键批次，等待期间出现新批次继续等待对账。批次启动先取键快照再调用 loadEditorsNow 并记录 promise/key，finally 仍以 promise identity 清理，不误清后来批次；非 force 空目标（only=[] 或省略 only 且 selectedDefs 为空）直接返回；force 的冷却重置与等待后强制重载、loadEditorsNow 的 isEditorReady && !force 短路及所有现有调用点不变。未引入队列、计数器、延时、nextTick 特判或自旋，未改 readiness/task4 测试断言，未回退 force，未恢复 AI 导入，未使用 IDEA 格式化（前端禁止）。验证：import-wizard-defs-readiness.spec.ts 完整 6/6；task4-import-file-fidelity.spec.ts 完整真实总数 27/27（原 5 个红用例全部转绿、旧断言未改）；yarn typecheck exit=0；yarn build exit=0；相邻类、全量、E2E、真实后端为 NOT_RUN。",
+      "reviewedAt": "2026-12-11T12:16:22+08:00",
+      "reviewer": "DeepSeek施工agent-371（wire自证：agentId/usageAgentId=agent-371，modelAlias/usageModel=DeepSeek/deepseek-flash）；K3.1 Pro agent-qtga3dr7 APPROVED_PLAN §一",
+      "specChanges": [
+        {"change":"编辑区非 force 单飞由“等待任意在途批次后无条件返回”改为按结构键对账：等待后重算 taskGeneration+taskId+selectedDefs+only，同键返回、异键且无其他在途批次时补跑当前键批次；非 force 空目标直接返回，不再创建/占用空批次。","reason":"换任务 reset 触发 selectedDefs 为空 watch 产生空批次，loadTask 应用新选择后只等待该空批次即返回，B 的编辑区无人载入，task4 出现 5 个 ''/undefined 失败；force 可绕过但会重复定义/下载，不能回退。","impact":"同选择并发仍单飞；旧代次/空选择/旧选择批次不再吞掉当前载入，换任务、晚到清单、新建任务路径按当前键补载；force、isEditorReady 短路、定义失败 fail-closed、显式换任务 reset、用户重载/上传、人工导入与 AI 导入语义均不变。"}
+      ],
+      "files": [
+        {"path":"frontend/src/views/ImportWizardView.vue","status":"checked","reason":"逐 hunk 核对：仅 loadEditors 区域新增 editorLoadKey/editorBatchKey、非 force 空目标短路、等待循环（捕获 promise+key、等待后重算对账、异键续跑）、启动前键快照与 finally identity 双清理，并刷新该函数 Javadoc；loadEditorsNow、force 分支、resetTaskScopedState 与其它调用点未改。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"未新增依赖；复用既有 editorLoadInFlight、isEmpty 与 loadEditorsNow 短路，无新队列/计数器/工具类。"},
+        "java-api-style": {"status":"checked","reason":"前端 TS 仅新增一个模块级变量与键函数，loadEditors 签名与默认参数不变；未使用 IDEA 格式化，保持既有前端格式。"},
+        "logging-exception-safety": {"status":"checked","reason":"未改 catch、ElMessage 或日志；等待循环不吞异常，批次 promise 原样向上传播，载入失败仍由既有 listed/定义闸/字段闸 fail-closed。"},
+        "toc-interaction": {"status":"checked","reason":"无对外文案或交互入口变化；修复的是换任务后编辑区自动载入不再被旧批次吞掉。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"不改请求协议、Redis 或锁；并发控制仅用既有内存单飞 promise 与结构键对账，代次守卫继续丢弃旧任务回包，无定时重试或自旋。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未修改 SSE 分块、UTF-8 或 Unicode 解析；键分隔符仅用于内存字符串比较。"},
+        "verification-review": {"status":"checked","reason":"readiness 完整 6/6（readiness.log）；task4-import-file-fidelity 完整 27/27，原 5 个红用例转绿且旧断言未改（fidelity.log）；yarn typecheck exit=0（typecheck.log 非空）；yarn build exit=0（build.log）；相邻类、全量、E2E、真实后端为 NOT_RUN。"}
+      }
     }
   ]
 }
