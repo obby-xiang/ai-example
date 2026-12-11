@@ -146,6 +146,7 @@ class HostFormFullTextTest {
 		pending.setName(AiToolNames.GENERATIVE_FORM);
 		pending.setKind(PendingToolCall.KIND_FRONTEND);
 		pending.setStatus(PendingToolCall.PENDING);
+		pending.setArguments("{}");
 		return pending;
 	}
 

@@ -29,10 +29,10 @@ class CreateTaskOpenWizardPromptContractTest {
     void capabilityRulesLeaveDetailedOpenWizardBranchesToTheTool() {
         String rules = PromptRulePacks.render(Set.of(AiToolNames.CREATE_TASK));
 
-        assertThat(rules).contains("用户明确新建时直接 create_task")
+        assertThat(rules).contains("准确配置编码直接 create_task")
                 .contains("NEW（未传 continuationOfTaskId）必须显式传 defCodes")
-                .contains("用户点名或引用的配置必须在数组中包含其编码或名称且不得为空")
-                .contains("只有用户完全未指定配置时才传 []")
+                .contains("用户点名或引用的配置必须包含且不得为空")
+                .contains("用户完全未指定配置时同样传 []")
                 .contains("NEW EXPORT 必须显式传 conditions")
                 .contains("续接未明确修改配置时 defCodes 可省略/null/[]")
                 .contains("只有用户明确清空全部配置时才传 clearDefinitions=true")
