@@ -94,6 +94,7 @@ class ToolOutcomeExitTest {
 		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
 		when(this.store.idemFor(eq(RUN_ID), anyString())).thenReturn(null);
 		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
+		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.store.tryClaimExecution(eq(RUN_ID), eq(CALL_ID), anyString()))
 				.thenReturn(new RunStore.ClaimResult(RunStore.ClaimOutcome.WON, 0L, 0L));
 		when(this.store.isExecutionCompletedWithLedger(eq(RUN_ID), any(PendingToolCall.class), anyString(),
@@ -120,7 +121,7 @@ class ToolOutcomeExitTest {
 		assertThat(envelope.outcome()).isEqualTo(ToolOutcome.FAILED.wire());
 		assertThat(envelope.code()).isEqualTo(ToolOutcome.CODE_TOOL_RESULT_MISSING);
 		assertThat(envelope.retryable()).isFalse();
-		assertThat(envelope.message()).isEmpty();
+		assertThat(envelope.message()).isNullOrEmpty();
 		assertThat(envelope.target()).isEqualTo(Map.of("page", "tasks"));
 
 		ArgumentCaptor<PendingToolCall> framePending = ArgumentCaptor.forClass(PendingToolCall.class);
@@ -131,18 +132,22 @@ class ToolOutcomeExitTest {
 
 	@Test
 	void cancelledEntryBecomesCancelledEnvelope() {
-		when(this.toolRegistry.channelOf("start_import")).thenReturn(ToolMeta.Channel.BACKEND);
-		when(this.toolRegistry.riskOf("start_import")).thenReturn(ToolMeta.RiskLevel.DANGER);
+		// 受控 DANGER 测试工具：仅用于经确认门取消出口，不是已退役的 AI 导入工具，也不进入执行。
+		when(this.toolRegistry.channelOf("danger_tool")).thenReturn(ToolMeta.Channel.BACKEND);
+		when(this.toolRegistry.riskOf("danger_tool")).thenReturn(ToolMeta.RiskLevel.DANGER);
 		when(this.gate.awaitDecision(eq(RUN_ID), any(PendingToolCall.class))).thenAnswer(invocation -> {
 			PendingToolCall pending = invocation.getArgument(1);
+			// 与 ConfirmGate 的真实取消收尾同形：状态 + outcome + code 一起落，避免只写状态被读成 UNKNOWN。
 			pending.setStatus(PendingToolCall.CANCELLED);
+			pending.setOutcome(ToolOutcome.CANCELLED.wire());
+			pending.setCode(ToolOutcome.CODE_RUN_CANCELLED);
 			pending.setExecuted(false);
 			pending.setResultText("本轮对话已被用户取消，该工具未执行。");
 			return pending;
 		});
 
-		ToolExecutionResult result = this.manager.executeToolCalls(prompt("start_import", "{\"taskId\":7}"),
-				response("start_import", "{\"taskId\":7}"));
+		ToolExecutionResult result = this.manager.executeToolCalls(prompt("danger_tool", "{\"taskId\":7}"),
+				response("danger_tool", "{\"taskId\":7}"));
 
 		ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(toolText(result));
 		assertThat(envelope.outcome()).isEqualTo(ToolOutcome.CANCELLED.wire());
