@@ -29,7 +29,6 @@ import org.springframework.ai.model.tool.ToolCallingChatOptions;
 
 import java.util.List;
 import java.util.Map;
-import java.util.function.BooleanSupplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -57,7 +56,11 @@ class ConfirmGateRequestEmittedTest {
 
 	private static final String RUN_ID = "run-request-emitted";
 
-	private final InMemoryRunStore store = new InMemoryRunStore();
+	/**
+	 * 往返读语义（与真实 {@code RunStore} 的 Redis 反序列化同口径）：决策 guard 复读的是落库那份，
+	 * 而不是被调用方就地改过的引用。
+	 */
+	private final InMemoryRunStore store = new InMemoryRunStore(true);
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
@@ -119,6 +122,7 @@ class ConfirmGateRequestEmittedTest {
 	void requestFrameEmissionMarksEachCardIndividually() throws Exception {
 		FrameWire wire = FrameWire.attachTo(this.out);
 		Thread runner = new Thread(() -> this.manager.executeToolCalls(prompt(), twoConfirmCalls()), "request-emitted");
+		runner.setDaemon(true);
 		runner.start();
 		try {
 			wire.awaitType("confirm_request", 5000);
@@ -130,18 +134,46 @@ class ConfirmGateRequestEmittedTest {
 			PendingToolCall card2Before = this.store.pending(RUN_ID, "call-2");
 			assertThat(card2Before.getReq()).as("卡 2 的请求帧未发 ⇒ req 未置位").isNull();
 
+			// 拒绝卡 1 即终止本轮（awaitConfirm → throwIfUserDecision）：卡 2 不再走到 await，也就不会再发请求帧
 			this.gate.submitDecision(RUN_ID, "call-1", false, "unit-reject");
-			awaitTrue(() -> countArchived("confirm_request") == 2, 5000, "卡 2 的请求帧未发出");
-
-			PendingToolCall card2After = this.store.pending(RUN_ID, "call-2");
-			assertThat(card2After.getReq()).as("卡 2 的请求帧发出后置位").isTrue();
-			assertThat(card2After.getReqAtMs()).isPositive();
 		}
 		finally {
-			this.gate.submitDecision(RUN_ID, "call-2", false, "unit-reject");
 			runner.join(5000);
 		}
-		assertThat(runner.isAlive()).as("两张卡都决策后整批应当结算").isFalse();
+		assertThat(runner.isAlive()).as("拒绝卡 1 后本轮应当结束").isFalse();
+		PendingToolCall card2After = this.store.pending(RUN_ID, "call-2");
+		assertThat(card2After.getReq()).as("本轮在卡 2 之前终止 ⇒ 卡 2 不发请求帧、req 未置位").isNull();
+		assertThat(this.store.pending(RUN_ID, "call-1").getStatus()).as("卡 1 保留用户拒绝事实")
+				.isEqualTo(PendingToolCall.REJECTED);
+		assertThat(countArchived("confirm_request")).as("整轮只发出卡 1 的请求帧").isEqualTo(1);
+	}
+
+	@Test
+	void gateLevelAwaitOnTheSecondCardEmitsItsOwnRequestFrameAndStopsCleanly() throws Exception {
+		this.store.seedPending(RUN_ID, pending("call-1", PendingToolCall.KIND_CONFIRM));
+		this.store.seedPending(RUN_ID, pending("call-2", PendingToolCall.KIND_CONFIRM));
+		FrameWire wire = FrameWire.attachTo(this.out);
+		java.util.concurrent.atomic.AtomicReference<PendingToolCall> resolved =
+				new java.util.concurrent.atomic.AtomicReference<>();
+		Thread waiter = new Thread(() -> resolved.set(this.gate.awaitDecision(RUN_ID,
+				pending("call-2", PendingToolCall.KIND_CONFIRM))), "gate-card-2");
+		waiter.setDaemon(true);
+		waiter.start();
+		try {
+			wire.awaitType("confirm_request", 5000);
+			PendingToolCall card2 = this.store.pending(RUN_ID, "call-2");
+			assertThat(card2.getReq()).as("卡 2 自己的 await 发了请求帧 ⇒ req 置位").isTrue();
+			assertThat(card2.getReqAtMs()).isPositive();
+			assertThat(this.store.pending(RUN_ID, "call-1").getReq()).as("同批另一张卡不受影响").isNull();
+		}
+		finally {
+			// 不提交批准：中断等待循环，验证它能有界退出（本用例不执行任何真实工具）
+			waiter.interrupt();
+			waiter.join(5000);
+		}
+		assertThat(waiter.isAlive()).as("中断后等待循环应当有界退出").isFalse();
+		assertThat(resolved.get()).as("中断退出返回条目而不是异常").isNotNull();
+		assertThat(resolved.get().getStatus()).as("未提交决策：条目保持待决").isEqualTo(PendingToolCall.PENDING);
 	}
 
 	@Test
@@ -228,23 +260,6 @@ class ConfirmGateRequestEmittedTest {
 
 	private int countArchived(String type) {
 		return (int) this.store.archivedTypes(RUN_ID).stream().filter(type::equals).count();
-	}
-
-	private static void awaitTrue(BooleanSupplier condition, long timeoutMillis, String message) {
-		long deadline = System.currentTimeMillis() + timeoutMillis;
-		while (System.currentTimeMillis() < deadline) {
-			if (condition.getAsBoolean()) {
-				return;
-			}
-			try {
-				Thread.sleep(20L);
-			}
-			catch (InterruptedException ex) {
-				Thread.currentThread().interrupt();
-				break;
-			}
-		}
-		throw new AssertionError("等待超时：" + message);
 	}
 
 	private static Prompt prompt() {
