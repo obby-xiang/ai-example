@@ -38902,6 +38902,57 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改 SSE 分帧、UTF-8、Unicode 或流解析代码。"},
         "verification-review": {"status":"checked","reason":"fix round 2 真实运行 check-d6-sync --standards 通过（指纹 sha256:b1a0e1af…）；check-docs 仍为 BASE_RED（4 个 BASE 既有命中），未越界修改；矩阵 14 计划外分类未变。"}
       }
+    },
+    {
+      "fingerprint": "sha256:76ab6a12fc3ef946ce094c87cef6fcd79d56b6e06fdec290fbd861e5584ef3e7",
+      "status": "reviewed",
+      "reason": "Task 3 最小生产修复逐 hunk 审查：仅 SseChatEmitter#isTailFrameIsTerminal 在 readRawFrom 返回空时，于同一 try/RunIdentityScope 内回落 readFrom(runId,lastSeq-1,1)；raw 非空走原路径，raw/fallback 共用私有 isTerminalFrame（仅 done/error），空/异常仍 false；未改 FrameStore/RunStoreFrameStore/Redis 脚本/hydrate/fence/legacy。terminalSnapshot 修复前 1F（严格 TDD RED）→ 修复后 1/1 GREEN；六选择器与 seqContinues 当前 GREEN，FI-1..8 单 hunk RED→restored-clean(0字节)→GREEN，最终八方法 8/8；IDEA Reformat 仅该文件无差异；独立 -DskipTests compile BUILD SUCCESS。test-only 快照夹具与 docs/verification 矩阵由 v3 排除。真实 Redis/Cluster/IT 与全量/E2E NOT_RUN。",
+      "reviewedAt": "2026-12-11T17:05:45+08:00",
+      "reviewer": "DeepSeek施工agent-384（wire自证：agentId/usageAgentId=agent-384，modelAlias/usageModel=DeepSeek/deepseek-flash）；K3（主会话agent-1713）批准最小生产修复与test-only夹具范围",
+      "specChanges": [
+        {
+          "change": "归档尾帧终态探测：readRawFrom 返回空时回落到 readFrom(runId,lastSeq-1,1)；raw/fallback 共用 done/error 判据。",
+          "reason": "FrameStore#readRawFrom 契约允许不返回原文（空列表），要求调用方回落 readFrom；原实现把空结果当非终态，重挂会挂订阅等待不会再发的 done。",
+          "impact": "raw 非空、非终态、空流、截断、实时等待与异常路径行为不变；不改 hydrate/fence、Redis 脚本、TTL、并发锁或 legacy；生产单文件一处回落。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "仅 isTailFrameIsTerminal 的 raw 空分支新增 readFrom 回落，并抽取私有 isTerminalFrame；异常边界与 RunIdentityScope 不变；IDEA Reformat 无差异；方法仍不超过 50 行。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖；复用既有 FrameStore.readFrom、CollectionUtils、parseRawFrame 与同包 RunIdentityScope。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "仅新增一个 private static 判据并调整一个方法内分支；无公开 API 变化；IDEA Reformat 仅该文件无差异；方法不超过 50 行。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "仍由同一 catch(Exception) 记录既有 replay terminal probe failed WARN 并返回 false；空 raw/空 fallback/异常均按非终态，不新增吞错或成功包装。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改用户可见文案、提示或交互，仅重挂终态探测。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 Redis 脚本、KEYS/ARGV、TTL、fence、裁剪或 emitLock；只增加同一身份作用域内的读回落，raw 读非空时路径不变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 SSE 分帧、UTF-8、Unicode 或流解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "terminalSnapshot 修复前 1F（严格 TDD RED）→修复后 1/1 GREEN；六选择器当前 6/6；FI-1..8 每轮单 hunk RED 1F→restored-clean 0 字节→GREEN 1/1；最终八方法 8/8；独立 -DskipTests compile 通过；真实 Redis/Cluster/IT 与全量/E2E NOT_RUN。"
+        }
+      }
     }
   ]
 }
