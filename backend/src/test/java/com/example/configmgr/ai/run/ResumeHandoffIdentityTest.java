@@ -5,6 +5,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
@@ -22,6 +23,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -82,13 +84,17 @@ class ResumeHandoffIdentityTest {
 			return null;
 		}).when(this.chatService)
 			.driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any(), eq(this.emitter));
+		when(this.chatService.systemPromptText(any(AiContext.class), anyBoolean())).thenReturn("SYSTEM");
 
 		ResumeService service = new ResumeService(this.store, this.registry, this.codec, this.chatService,
 				this.toolCallingManager, this.executor, this.properties, this.cancellations, this.limiter);
 
 		assertThat(RequestContextUtils.currentOrNull()).as("前置：调用线程模拟定时扫描，无身份").isNull();
 
-		ResumeService.ResumeResult result = service.resume(RUN_ID);
+		ResumeService.ResumeResult result;
+		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(9001L, 7L)) {
+			result = service.resume(RUN_ID);
+		}
 
 		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
 		assertThat(this.observed.get()).as("驱动任务必须在快照身份下续跑")
@@ -104,6 +110,7 @@ class ResumeHandoffIdentityTest {
 			snapshot.setUserId(7L);
 			snapshot.setStatus(RunSnapshot.SUSPENDED);
 			snapshot.setContext(AiContext.empty().toMap());
+			snapshot.setModelId("test-model");
 			List<Message> history = new ArrayList<>();
 			history.add(new SystemMessage("PERSONA"));
 			history.add(new UserMessage("继续"));
