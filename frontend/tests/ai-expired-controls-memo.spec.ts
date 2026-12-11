@@ -8,6 +8,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import type { ChatMessage, ToolPart } from '@/types/ai'
 import type { FormSpec } from '@/types/form-schema'
 import FormRenderer from '@/components/AiPanel/FormRenderer.vue'
+import { installIdentityFixture } from './ai-identity-fixture'
 
 const api = vi.hoisted(() => ({
   health: vi.fn(),
@@ -88,6 +89,7 @@ beforeEach(() => {
   for (const fn of Object.values(api)) {
     fn.mockReset()
   }
+  installIdentityFixture({ sessionId: 7001 })
   api.health.mockResolvedValue({ available: true })
   api.history.mockResolvedValue({ sessionId: '', count: 0, messages: [] })
   api.runsCurrent.mockResolvedValue({ found: false, runId: null, awaitingExternal: false, pendingEntries: [] })
@@ -129,7 +131,7 @@ describe('N03 返修 · 仅切换过期状态时同一行即时失效', () => {
     wrapper.unmount()
   })
 
-  it('GF：ALIVE 渲染后切 expired，同一行 readonly/字段禁用、无提交取消，值不变', async () => {
+  it('GF：ALIVE 渲染后切 expired，同一行 readonly/字段禁用、提交禁用/取消可用，值不变', async () => {
     const { useAiStore } = await import('@/stores/ai')
     const store = useAiStore()
     const wrapper = await mountPanel()
@@ -138,6 +140,7 @@ describe('N03 返修 · 仅切换过期状态时同一行即时失效', () => {
       toolCallId: 'gf-1', runId: 'run-1', form: gfSchema,
       status: 'filling', error: null, values: { note: '时序草稿值' }, fieldErrors: []
     }
+    store.composerDraft = '过期GF草稿-保留'
     store.sessionExpiryState = 'alive'
     await flushPromises()
     expect(wrapper.findComponent(FormRenderer).props('readonly')).toBe(false)
@@ -148,10 +151,25 @@ describe('N03 返修 · 仅切换过期状态时同一行即时失效', () => {
     await flushPromises()
 
     expect(wrapper.findComponent(FormRenderer).props('readonly')).toBe(true)
-    expect(wrapper.find('[data-testid="gf-submit"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="gf-cancel"]').exists()).toBe(false)
+    // 过期后 GF 入口不消失：提交保留但禁用；本地取消保留且可用（只读卡仍需本地收口出口）。
+    expect(wrapper.find('[data-testid="gf-submit"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="gf-submit"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-testid="gf-cancel"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="gf-cancel"]').attributes('disabled')).toBeUndefined()
     expect(wrapper.find('input[type="text"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-testid="session-expired-readonly"]').exists()).toBe(true)
     expect(store.activeForm?.values).toEqual({ note: '时序草稿值' })
+
+    await wrapper.get('[data-testid="gf-submit"]').trigger('click')
+    expect(api.frontendToolResult).not.toHaveBeenCalled()
+    expect(api.confirm).not.toHaveBeenCalled()
+    expect(store.activeForm?.values).toEqual({ note: '时序草稿值' })
+
+    await wrapper.get('[data-testid="gf-cancel"]').trigger('click')
+    expect(api.frontendToolResult).not.toHaveBeenCalled()
+    expect(api.confirm).not.toHaveBeenCalled()
+    expect(store.activeForm).toBeNull()
+    expect(store.composerDraft).toBe('过期GF草稿-保留')
     wrapper.unmount()
   })
 
