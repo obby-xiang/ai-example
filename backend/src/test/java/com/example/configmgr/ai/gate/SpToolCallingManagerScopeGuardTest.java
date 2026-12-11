@@ -123,7 +123,7 @@ class SpToolCallingManagerScopeGuardTest {
         assertThat(envelope.code()).isEqualTo(SpToolCallingManager.SCOPE_VIOLATION_CODE);
         assertThat(envelope.ok()).isFalse();
         assertThat(envelope.retryable()).isFalse();
-        assertThat(envelope.target()).containsEntry("taskId", 7);
+        assertThat(envelope.target()).containsEntry("taskId", "7");
         assertThat(envelope.message()).startsWith(SpToolCallingManager.SCOPE_VIOLATION_CODE)
                 .contains("未执行").contains("page=tasks");
         // ② 副作用为零：既不挂确认门，也不认领、不执行、不记台账
@@ -181,6 +181,7 @@ class SpToolCallingManagerScopeGuardTest {
         Map<String, Object> ledger = new LinkedHashMap<>();
         ledger.put("resultText", big);
         ledger.put("executedBy", "instance-old");
+        ledger.put("outcome", ToolOutcome.OK.wire());
         when(this.store.idemFor(RUN_ID, TOOL_CALL_ID)).thenReturn(ledger);
 
         ToolExecutionResult result = this.manager.executeToolCalls(prompt("list_tasks", "{}"),
