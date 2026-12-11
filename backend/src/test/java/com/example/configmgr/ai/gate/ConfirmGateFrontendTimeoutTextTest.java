@@ -2,6 +2,7 @@ package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
@@ -22,6 +23,8 @@ import java.util.regex.Pattern;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -125,25 +128,47 @@ class ConfirmGateFrontendTimeoutTextTest {
     @Test
     @DisplayName("确认门不再超时：长等不产生 timeout 帧，人一批准就收敛")
     void confirmGateWaitsUntilHumanDecides() throws Exception {
-        ConfirmGate gate = gate(properties -> {
-        });
+        ConfirmGate gate = gate(properties -> properties.getLease()
+                .setRenewInterval(Duration.ofMillis(1)));
         PendingToolCall entry = pending(PendingToolCall.KIND_CONFIRM, "start_publish");
         stubCommon(entry);
 
+        // 等待期续租按现行租约架构：等待方先 acquireFenced 取得租约，心跳拍再 isRenewed 续租。
+        LeaseService leases = mock(LeaseService.class);
+        // created=true：AcquireResult 的紧凑构造器会按 created 重写句柄；true 才能保持同一实例（same 断言）。
+        LeaseService.Lease waitingLease = new LeaseService.Lease("run-lease-key", 7L, "test-owner", true);
+        when(this.store.runLeaseKey(RUN_ID)).thenReturn("run-lease-key");
+        when(this.store.fenceKey(RUN_ID)).thenReturn("run-fence-key");
+        when(this.store.leaseService()).thenReturn(leases);
+        when(leases.acquireFenced(eq("run-lease-key"), eq("run-fence-key"), any(Duration.class), any()))
+                .thenReturn(new LeaseService.AcquireResult(LeaseService.AcquireOutcome.ACQUIRED, waitingLease, true));
+        when(leases.isRenewed(same(waitingLease), any(Duration.class))).thenReturn(true);
+
         java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newSingleThreadExecutor();
         try {
-            java.util.concurrent.Future<PendingToolCall> awaited = pool.submit(() -> gate.awaitDecision(RUN_ID, entry));
+            java.util.concurrent.Future<PendingToolCall> awaited = pool.submit(() -> {
+                // pool 线程没有主线程身份；门内 LocalRunKey 需要 tenant/user，按测试统一身份补作用域。
+                try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+                    return gate.awaitDecision(RUN_ID, entry);
+                }
+            });
             Thread.sleep(CONFIRM_OBSERVE_MILLIS);
             assertThat(awaited.isDone()).as("观察窗口内必须仍在等（确认门没有到期分支）").isFalse();
             verify(this.emitter, org.mockito.Mockito.never())
                     .confirmDecision(any(PendingToolCall.class), org.mockito.ArgumentMatchers.eq("timeout"),
                             any(), org.mockito.ArgumentMatchers.anyLong());
-            // 心跳仍在跑（保活 + 续期），说明这是一条"活着的等待"而不是卡死；
-            // 每一拍同时续期卡的后台数据（run/pending/events/seq），长等不会让挂起态先过期
+            // 心跳仍在跑，说明这是一条"活着的等待"而不是卡死；
+            // 续租走等待租约：同一份已获取的非空租约句柄至少被续一次。
             verify(this.emitter, org.mockito.Mockito.atLeastOnce()).heartbeat(any());
-            verify(this.store, org.mockito.Mockito.atLeastOnce()).renewSuspensionTtl(RUN_ID);
+            verify(leases, org.mockito.Mockito.atLeastOnce())
+                    .acquireFenced(eq("run-lease-key"), eq("run-fence-key"), any(Duration.class), any());
+            verify(leases, org.mockito.Mockito.atLeastOnce()).isRenewed(same(waitingLease), any(Duration.class));
 
-            ConfirmGate.Submission submission = gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "同意发布");
+            // 决策信号的 latch 键同样按 tenant/user 拼出：主线程提交也需同一测试身份作用域。
+            ConfirmGate.Submission submission;
+            try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+                submission = gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "同意发布");
+            }
             assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
 
             PendingToolCall resolved = awaited.get(5, java.util.concurrent.TimeUnit.SECONDS);
@@ -166,15 +191,22 @@ class ConfirmGateFrontendTimeoutTextTest {
 
         java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newSingleThreadExecutor();
         try {
-            java.util.concurrent.Future<PendingToolCall> awaited = pool.submit(
-                    () -> gate.awaitFrontendResult(RUN_ID, entry));
+            java.util.concurrent.Future<PendingToolCall> awaited = pool.submit(() -> {
+                // pool 线程没有主线程身份；门内 LocalRunKey 需要 tenant/user，按测试统一身份补作用域。
+                try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+                    return gate.awaitFrontendResult(RUN_ID, entry);
+                }
+            });
             Thread.sleep(CONFIRM_OBSERVE_MILLIS);
             assertThat(awaited.isDone())
                     .as("生成式表单没有死线（裁决第 2 条）：1s 上限对它不生效")
                     .isFalse();
 
-            ConfirmGate.Submission submission = GateCalls.submit(gate, RUN_ID, TOOL_CALL_ID,
-                    "{\"keyword\":\"CNY\"}", "test");
+            // 决策信号的 latch 键同样按 tenant/user 拼出：主线程提交也需同一测试身份作用域。
+            ConfirmGate.Submission submission;
+            try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+                submission = GateCalls.submit(gate, RUN_ID, TOOL_CALL_ID, "{\"keyword\":\"CNY\"}", "test");
+            }
             assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
 
             PendingToolCall resolved = awaited.get(5, java.util.concurrent.TimeUnit.SECONDS);
