@@ -750,7 +750,7 @@ describe('9 · 自动恢复接管本条时面板不回稿', () => {
     })
     vi.spyOn(store, 'send').mockReturnValue(pending)
     await wrapper.find('[data-testid="send-btn"]').trigger('click')
-    await nextTick()
+    await flushPromises()
     expect((box.element as HTMLTextAreaElement).value).toBe('')
 
     // 自动恢复接管**本条**：连接仍在跑（loading），本条用户气泡仍在消息流里

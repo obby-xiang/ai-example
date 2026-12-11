@@ -157,13 +157,19 @@ describe('F1 参数弹层已退场', () => {
     wrapper.unmount()
   })
 
-  it('请求体只有 sessionId/message/context —— 没有 params', async () => {
+  it('请求体只有 sessionId/message/context/clientRequestId/expectExistingSession —— 没有 params', async () => {
     const wrapper = await mountPanel()
 
     const body = await sendOnce(wrapper)
 
     expect(body).not.toHaveProperty('params')
-    expect(Object.keys(body).sort()).toEqual(['context', 'message', 'sessionId'])
+    expect(Object.keys(body).sort()).toEqual([
+      'clientRequestId',
+      'context',
+      'expectExistingSession',
+      'message',
+      'sessionId'
+    ])
     wrapper.unmount()
   })
 
