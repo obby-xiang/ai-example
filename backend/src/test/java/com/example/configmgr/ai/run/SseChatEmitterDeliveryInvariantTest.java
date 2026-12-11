@@ -125,8 +125,16 @@ class SseChatEmitterDeliveryInvariantTest {
 		FakeFrameRedis redis = new FakeFrameRedis();
 		RedisFrameStore driverFrames = new RedisFrameStore(redis.redis, this.properties, 6000);
 		RedisFrameStore confirmFrames = new RedisFrameStore(redis.redis, this.properties, 6000);
-		SseChatEmitter driver = emitter(driverFrames, null, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES);
-		SseChatEmitter confirm = emitter(confirmFrames, null, AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES);
+		// 两个独立 store 在起跑前各播种同源、同版本权威快照（Stream 为空、coveredSeq=0），
+		// 使两个实例的 hydrate 都通过；竞争仍发生在共享 FakeFrameRedis 的归档面。
+		InMemoryRunStore driverStore = new InMemoryRunStore();
+		InMemoryRunStore confirmStore = new InMemoryRunStore();
+		UiSnapshotTestWiring.seedSnapshotForFrames(driverStore, driverFrames, RUN_ID, 1L, 101L);
+		UiSnapshotTestWiring.seedSnapshotForFrames(confirmStore, confirmFrames, RUN_ID, 1L, 101L);
+		SseChatEmitter driver = emitter(driverStore, driverFrames, null,
+				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES);
+		SseChatEmitter confirm = emitter(confirmStore, confirmFrames, null,
+				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES);
 		FrameWire driverWire = FrameWire.attachTo(driver);
 		FrameWire confirmWire = FrameWire.attachTo(confirm);
 
