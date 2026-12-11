@@ -413,8 +413,11 @@ class RunParamsFreezeTest {
 		RunSnapshot snapshot = this.store.create(runId, SESSION_ID, AiContext.empty(), List.of(),
 				this.codec, 7L, modelId, frozen);
 		snapshot.setContext(AiContext.empty().toMap());
+		snapshot.setCreatedAtMs(1000L);
+		snapshot.setTurnStartedAtMs(1000L);
 		this.store.save(snapshot);
 		this.store.seedArchive(runId, FrameContract.fixture("start", 1L, "runId", runId, "sessionId", SESSION_ID));
+		UiSnapshotTestWiring.seedSnapshotForArchive(this.store, runId, 1L, 101L);
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(chunk("答案"), terminal("stop")));
 	}
 
