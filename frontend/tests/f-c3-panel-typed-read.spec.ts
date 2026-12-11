@@ -133,18 +133,67 @@ describe('F-C3 · unconfirmed 只认当前判定链', () => {
     wrapper.unmount()
   })
 
-  it('保留当前链：message.unconfirmed 仍出中性视图', async () => {
+  it('保留当前链：message.unconfirmed 迁到 manualRecovery(unconfirmed) 恢复块且不出继续', async () => {
+    // 对照：同一失败消息不带 unconfirmed、无 manualRecovery 时会出「继续」。
+    const control = await mountPanel([{ ...textMessage('a-keep1-ctl'), code: 'NETWORK_ERROR' }])
+    expect(control.find('[data-testid="continue-round"]').exists()).toBe(true)
+    control.unmount()
+
+    // B1 信号隔离：仅挂 message.unconfirmed（无 manualRecovery）也必须不出「继续」。
+    const onlySignal = await mountPanel(
+        [{ ...textMessage('a-keep1-signal'), code: 'NETWORK_ERROR', unconfirmed: true }])
+    expect(onlySignal.find('[data-testid="continue-round"]').exists()).toBe(false)
+    onlySignal.unmount()
+
     const reply = textMessage('a-keep1')
+    reply.code = 'NETWORK_ERROR'
     reply.unconfirmed = true
-    const wrapper = await mountPanel([reply])
-    expect(wrapper.find('[data-testid="turn-unconfirmed-a-keep1"]').exists()).toBe(true)
+    const wrapper = await mountPanel([reply], {
+      manualRecovery: { scope: 'history', reason: 'unconfirmed', error: null }
+    })
+
+    const bar = wrapper.find('[data-testid="alert-history-error"]')
+    expect(bar.exists()).toBe(true)
+    expect(bar.text()).toContain('本轮结果未能确认')
+    expect(bar.text()).toContain('上一轮结果尚未确认，请重新核对；核对完成前暂不能发送。')
+    expect(bar.find('[data-testid="retry-history"]').text()).toContain('重新核对')
+    expect(wrapper.find('[data-testid="continue-round"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="turn-unconfirmed-a-keep1"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('UNCERTAIN_RECOVERY')
+    expect(wrapper.text()).not.toContain('userTextCode')
+    expect(wrapper.text()).not.toContain('manualRecovery')
     wrapper.unmount()
   })
 
-  it('保留当前链：最后一轮 lastRoundOutcome=unconfirmed 仍出中性视图', async () => {
+  it('保留当前链：lastRoundOutcome=unconfirmed 迁到 manualRecovery(unconfirmed) 恢复块且不出继续', async () => {
+    // 对照：同一失败消息在 lastRoundOutcome=error、无 manualRecovery 时会出「继续」。
+    const control = await mountPanel(
+        [{ ...textMessage('a-keep2-ctl'), code: 'NETWORK_ERROR' }], { lastRoundOutcome: 'error' })
+    expect(control.find('[data-testid="continue-round"]').exists()).toBe(true)
+    control.unmount()
+
+    // B1 信号隔离：仅挂 lastRoundOutcome=unconfirmed（无 manualRecovery）也必须不出「继续」。
+    const onlySignal = await mountPanel(
+        [{ ...textMessage('a-keep2-signal'), code: 'NETWORK_ERROR' }], { lastRoundOutcome: 'unconfirmed' })
+    expect(onlySignal.find('[data-testid="continue-round"]').exists()).toBe(false)
+    onlySignal.unmount()
+
     const reply = textMessage('a-keep2')
-    const wrapper = await mountPanel([reply], { lastRoundOutcome: 'unconfirmed' })
-    expect(wrapper.find('[data-testid="turn-unconfirmed-a-keep2"]').exists()).toBe(true)
+    reply.code = 'NETWORK_ERROR'
+    const wrapper = await mountPanel([reply], {
+      lastRoundOutcome: 'unconfirmed',
+      manualRecovery: { scope: 'history', reason: 'unconfirmed', error: null }
+    })
+
+    const bar = wrapper.find('[data-testid="alert-history-error"]')
+    expect(bar.exists()).toBe(true)
+    expect(bar.text()).toContain('本轮结果未能确认')
+    expect(bar.text()).toContain('上一轮结果尚未确认，请重新核对；核对完成前暂不能发送。')
+    expect(wrapper.find('[data-testid="continue-round"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="turn-unconfirmed-a-keep2"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('UNCERTAIN_RECOVERY')
+    expect(wrapper.text()).not.toContain('userTextCode')
+    expect(wrapper.text()).not.toContain('manualRecovery')
     wrapper.unmount()
   })
 })
