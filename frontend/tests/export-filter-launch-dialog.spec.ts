@@ -1359,6 +1359,11 @@ describe('ExportWizardView fixed filter launch', () => {
         fingerprint: 'fp-frozen'
       })
     } finally {
+      // 卸载前先结算真实 DefSelector/ElementPlus 的异步渲染，避免 vnode patch 落到已销毁 DOM。
+      await flushPromises()
+      await wrapper.vm.$nextTick()
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      await flushPromises()
       wrapper.unmount()
     }
   })
