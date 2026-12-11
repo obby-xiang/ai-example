@@ -5,6 +5,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.FakeLeaseRedis;
+import com.example.configmgr.ai.run.FrameStore;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunParkedException;
@@ -33,11 +34,16 @@ import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
@@ -90,7 +96,8 @@ class ParkedFrontendExpiryIdentityTest {
 
 	private final RunStore store = new RunStore(this.fake.redis, this.properties);
 
-	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
+	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.properties,
+			new TestFrameStore());
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
@@ -124,6 +131,7 @@ class ParkedFrontendExpiryIdentityTest {
 		});
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
+		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.channelOf("navigate_to")).thenReturn(ToolMeta.Channel.FRONTEND);
 		when(this.toolRegistry.riskOf("navigate_to")).thenReturn(ToolMeta.RiskLevel.READ);
 		ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
@@ -352,6 +360,90 @@ class ParkedFrontendExpiryIdentityTest {
 			}
 		}
 		throw new AssertionError("等待超时：" + message);
+	}
+
+	/**
+	 * 测试局部 FrameStore：本类 store 是真实 {@link RunStore}，默认 {@code RunStoreFrameStore.of}
+	 * 只接受 InMemoryRunStore；这里显式注入只承接 park 出帧的内存实现，不改生产守卫。
+	 */
+	private static final class TestFrameStore implements FrameStore {
+
+		private final Map<String, List<Map<String, Object>>> frames = new ConcurrentHashMap<>();
+
+		private final Map<String, AtomicLong> seqs = new ConcurrentHashMap<>();
+
+		@Override
+		public long nextSeq(String runId) {
+			return this.seqs.computeIfAbsent(runId, key -> new AtomicLong()).incrementAndGet();
+		}
+
+		@Override
+		public void append(String runId, Map<String, Object> frame) {
+			this.frames.computeIfAbsent(runId, key -> new CopyOnWriteArrayList<>())
+				.add(new LinkedHashMap<>(frame));
+		}
+
+		@Override
+		public AppendResult appendAndAllocateSeq(String runId, Map<String, Object> frame,
+				PayloadFactory payloadFactory, long expectedEpoch) {
+			long seq = nextSeq(runId);
+			frame.put("seq", seq);
+			byte[] payload = payloadFactory == null ? null : payloadFactory.payload(frame);
+			if (payload == null) {
+				return AppendResult.skipped();
+			}
+			append(runId, frame);
+			return new AppendResult(seq, payload);
+		}
+
+		@Override
+		public List<Map<String, Object>> readFrom(String runId, long afterSeq, int limit) {
+			return readFromWithStatus(runId, afterSeq, limit).frames();
+		}
+
+		@Override
+		public ReadResult readFromWithStatus(String runId, long afterSeq, int limit) {
+			List<Map<String, Object>> page = this.frames.getOrDefault(runId, List.of()).stream()
+				.filter(frame -> ((Number) frame.get("seq")).longValue() > afterSeq)
+				.limit(limit <= 0 ? Long.MAX_VALUE : limit)
+				.toList();
+			return new ReadResult(page, false, false, 0L, 0L);
+		}
+
+		@Override
+		public ReadResult replayMeta(String runId, long afterSeq) {
+			return readFromWithStatus(runId, afterSeq, 0);
+		}
+
+		@Override
+		public OptionalLong lastSeqIfKnown(String runId) {
+			List<Map<String, Object>> all = this.frames.get(runId);
+			if (all == null || all.isEmpty()) {
+				return OptionalLong.of(0L);
+			}
+			return OptionalLong.of(((Number) all.getLast().get("seq")).longValue());
+		}
+
+		@Override
+		public List<RawFrame> readRawFrom(String runId, long afterSeq, int limit) {
+			return List.of();
+		}
+
+		@Override
+		public RawEntryPage readRawAfterEntry(String runId, String afterEntryId, int limit) {
+			return new RawEntryPage(List.of(), false);
+		}
+
+		@Override
+		public long lastSeq(String runId) {
+			return lastSeqIfKnown(runId).orElse(0L);
+		}
+
+		@Override
+		public void forget(String runId) {
+			this.frames.remove(runId);
+			this.seqs.remove(runId);
+		}
 	}
 
 }
