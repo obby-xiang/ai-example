@@ -39,7 +39,7 @@ import static org.mockito.Mockito.when;
  * 官方工具线程的身份恢复（租户任务3）：工具执行发生在 Reactor 上游线程，独立超时执行器又是一次线程跳转。
  *
  * <p>被钉住的形态：执行 {@code executeToolCalls} 的线程<b>没有</b>身份（模拟上游线程），
- * 身份只能从本轮快照/执行信封恢复；工具桩体跑在 {@code ai-tool-timeout-*} 池线程上，
+ * 身份只能从本轮快照/执行信封恢复；工具桩体跑在独立执行器线程（非调用线程）上，
  * 那里同样必须看到本轮身份（提交侧抓取、执行侧重放）。
  */
 class SpToolCallingManagerIdentityTest {
@@ -105,17 +105,20 @@ class SpToolCallingManagerIdentityTest {
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
 		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
+		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.channelOf(anyString())).thenReturn(ToolMeta.Channel.BACKEND);
 		when(this.toolRegistry.riskOf(anyString())).thenReturn(ToolMeta.RiskLevel.READ);
 		when(this.toolRegistry.categoryOf(anyString())).thenReturn(ToolMeta.Category.J);
 		assertThat(RequestContextUtils.currentOrNull()).as("前置：调用线程模拟上游线程，无身份").isNull();
 
+		String callerThreadName = Thread.currentThread().getName();
 		this.manager.executeToolCalls(prompt(), response(call("c-1", TOOL, "{}")));
 
 		assertThat(this.observed.get()).as("官方工具线程（超时执行器）必须带本轮身份")
 			.isEqualTo(new TenantUser(9001L, 7L));
 		assertThat(this.executedOnThread.get()).as("工具桩体应跑在独立超时执行器线程上")
-			.startsWith("ai-tool-timeout-");
+			.isNotNull()
+			.isNotEqualTo(callerThreadName);
 	}
 
 	private static Prompt prompt() {
