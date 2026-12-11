@@ -116,17 +116,17 @@ class CreateTaskDraftStoreTest {
 
         assertThatThrownBy(() -> this.store.read("run-2", TASK_ID))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("不可解析");
+                .hasMessageContaining("Cannot parse session task draft content");
 
         this.fake.goDown();
         assertThatThrownBy(() -> this.store.read("run-2", TASK_ID))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("读取会话任务草案失败");
+                .hasMessageContaining("Failed to read session task draft");
         this.fake.heal();
 
         assertThatThrownBy(() -> this.store.read("run-unreadable", TASK_ID))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("无法解析轮次快照的会话归属");
+                .hasMessageContaining("Cannot resolve session ownership from run snapshot");
         assertThat(this.store.read("run-missing", TASK_ID)).isNull();
     }
 
@@ -140,7 +140,7 @@ class CreateTaskDraftStoreTest {
                 .hasMessage("properties");
 
         AiProperties missingTtl = mock(AiProperties.class);
-        when(missingTtl.getEffectiveSessionTtl()).thenReturn(null);
+        when(missingTtl.getEffectiveSessionContentTtl()).thenReturn(null);
         assertThatThrownBy(() -> new CreateTaskDraftStore(redisProvider, missingTtl, runStoreProvider))
                 .isInstanceOf(NullPointerException.class)
                 .hasMessageContaining("session TTL");
