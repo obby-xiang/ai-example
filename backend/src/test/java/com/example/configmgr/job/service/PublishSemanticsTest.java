@@ -170,7 +170,8 @@ class PublishSemanticsTest {
         assertThat(finished.getStatus()).isEqualTo(Job.JobStatus.FAILED);
         assertThat(finished.getErrorCount()).isEqualTo(1);
         assertThat(issueRepository.findByJobIdAndDefCode(job.getId(), DEF).get(0).getMessage())
-                .startsWith("发布过程出错: ");
+                .as("失败文案为安全通用提示，不泄露内部实现明细")
+                .isEqualTo("发布过程出错，请查看服务日志或稍后重试");
 
         assertThat(dataRowRepository.findByDefCodeOrderByRowKey(DEF))
                 .as("整批回滚：已发布行数不变").hasSize(publishedBefore);

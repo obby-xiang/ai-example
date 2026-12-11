@@ -99,9 +99,8 @@ class PublishImportModeFailFastTest {
         assertThat(jobLevel).as("作业级 issue 一条（recordFailure 的 defCode=null 哨兵路径）").hasSize(1);
         assertThat(jobLevel.get(0).getSeverity()).isEqualTo(ValidationIssue.Severity.ERROR);
         assertThat(jobLevel.get(0).getMessage())
-                .startsWith("发布过程出错: ")
-                .contains("settings_json 解析失败")
-                .contains("不静默降级 REPLACE→MERGE");
+                .as("作业级 issue 为安全通用文案，不泄露 settings_json 内部明细")
+                .isEqualTo("发布过程出错，请查看服务日志或稍后重试");
 
         assertThat(dataRowRepository.findByDefCodeOrderByRowKey(DEF))
                 .as("整批回滚：已发布行数不变").hasSize(publishedBefore);
