@@ -93,8 +93,8 @@ class ProfileConfigContractTest {
 		PropertySource<?> defaults = load("application.yml");
 
 		assertThat(defaults.getProperty("app.web.trusted-proxies"))
-				.as("默认不信任任何转发头（直连形态），与改造前一致")
-				.isNotNull();
+				.as("默认不信任任何转发头（直连形态）：application.yml 未配置 trusted-proxies，取值实际为 null")
+				.isNull();
 	}
 
 	@Test
