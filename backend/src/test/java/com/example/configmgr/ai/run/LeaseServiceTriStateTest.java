@@ -143,13 +143,19 @@ class LeaseServiceTriStateTest {
 		assertThat(this.fake.string(KEY)).isEqualTo(lease.epoch() + "|inst-a");
 
 		alive.set(false);
-		this.scheduler.tick();
+		// 存活判据每三拍才复判一次：判据转假后最多三拍完成归还与停续（不写死中间续租次数）。
+		for (int tick = 0; tick < 3; tick++) {
+			this.scheduler.tick();
+		}
 
-		assertThat(this.fake.renewCalls.get()).as("判据转假后不再续租（也不再往返 Redis）").isEqualTo(1);
 		assertThat(this.fake.string(KEY)).as("判据转假 ⇒ 主动归还租约（别让接管方等 TTL）").isNull();
 		assertThat(this.fake.scriptDeletes.get()).as("归还是 epoch scoped 的脚本删除").isEqualTo(1);
 		assertThat(this.scheduler.activeCount()).as("续租任务已停").isZero();
 		assertThat(this.service.heldEpoch(KEY)).isZero();
+
+		int renewCallsAfterRelease = this.fake.renewCalls.get();
+		this.scheduler.tick();
+		assertThat(this.fake.renewCalls.get()).as("释放后不再续租").isEqualTo(renewCallsAfterRelease);
 	}
 
 	// ── R3 条件删除：陈旧操作不得动"当前那一任" ──────────────────────────
