@@ -69,7 +69,7 @@ class ResumeDescribeLockKeysTest {
 		assertThat(keys.get("lockTask")).isEqualTo(LeaseKeys.task(7L));
 		assertThat(keys.get("lockJob")).isEqualTo(LeaseKeys.job(7L, "EXPORT"));
 		// 批②的续跑权键面不受影响（同一个 keys 段里并存）
-		assertThat(keys).containsKeys("lease", "fence", "state", "pending", "ledger", "events", "claim");
+		assertThat(keys).containsKeys("lease", "fence", "state", "pending", "ledger", "xevents", "claim");
 	}
 
 	@Test
