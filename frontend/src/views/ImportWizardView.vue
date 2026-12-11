@@ -779,9 +779,10 @@ async function loadTask(): Promise<void> {
     return
   }
   applyImportTaskState(loaded)
-  // 选择集/清单就绪后穿透 reset 占住的旧非 force 空批次，按当前任务载入一次编辑区。
+  // 选择集/清单就绪后参与既有单飞：勾选 watch 已发起载入时等它完成，否则补一次未载入的编辑区。
+  // 自动路径不做 force 重置，避免与 watch 重复载入同一配置项。
   if (filesOk.value && stepIndex.value === 0 && !isEmpty(selectedDefs.value)) {
-    await loadEditors(true)
+    await loadEditors()
     if (generation !== taskGeneration || forTask !== taskId.value) {
       return
     }

@@ -38812,6 +38812,28 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"不涉及 SSE 分块、UTF-8/Unicode 解析或序列化实现。"},
         "verification-review": {"status":"checked","reason":"生产文件 IDEA Reformat Code ok；-DskipTests compile BUILD SUCCESS 且 target/classes 字节码含 null 分支；ExportStartFormTest#launchPreflightSkipsBlankText 1/1、单类 33/33 BUILD SUCCESS；相邻类、全量、E2E、真实 Redis/模型为 NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:d78ce528fb2c5ca69236cdb7945987d279f8a334f5b9e7eae8e5ceb19a1b9caf",
+      "status": "reviewed",
+      "reason": "按K3 F5 APPROVED_PLAN（agent-vnrp863v）实施导入自动载入单飞：frontend/src/views/ImportWizardView.vue 的 loadTask 自动路径仅在 filesOk/stepIndex===0/selectedDefs 非空时把 await loadEditors(true) 改为 await loadEditors()，保留既有前置条件与代次守卫；显式换任务 canBindTask 的 resetDefinitionsRetryCooldown/resetTaskScopedState、用户重载/上传/写回前后按文件重载的 force 调用（flushEditors、uploadOne 等）均未改。同步把该 hunk 注释由“穿透 reset 占住的旧非 force 空批次”刷新为“参与既有单飞，自动路径不做 force 重置”。逐 hunk 核对仅此一处生产改动与注释刷新，未删块、未硬编码调用次数、人工导入与 AI 导入分支未改，未使用 IDEA 格式化（前端禁止）。验证：import-wizard-defs-readiness.spec.ts 目标两个用例 2/2、完整 spec 6/6；yarn typecheck exit=0；yarn build exit=0；相邻类、全量、E2E、真实后端为 NOT_RUN。",
+      "reviewedAt": "2026-12-11T11:56:20+08:00",
+      "reviewer": "DeepSeek施工agent-371（wire自证：agentId/usageAgentId=agent-371，modelAlias/usageModel=DeepSeek/deepseek-flash）；K3.1 Pro agent-vnrp863v APPROVED_PLAN（F5）",
+      "specChanges": [
+        {"change":"导入向导 loadTask 自动路径的编辑区载入由 loadEditors(true) 改为 loadEditors()，不再 force 重置已载入编辑区，改为参与既有 editorLoadInFlight 单飞。","reason":"自动路径与 selectedDefs watch 各发起一次 force 载入，同一配置项被重复 fromJSON/下载并重新置位，造成重复载入与不必要的服务端文件覆盖风险。","impact":"自动进入任务：若勾选 watch 已发起载入则等待同一次完成，否则只补未载入的编辑项；显式换任务仍重置定义冷却与任务作用域，用户重载/上传仍用 force 按文件重载；未保存的编辑不再被自动路径强制重画，fail-closed 前置条件（filesOk/stepIndex/selectedDefs）与代次守卫不变。"}
+      ],
+      "files": [
+        {"path":"frontend/src/views/ImportWizardView.vue","status":"checked","reason":"逐 hunk 核对：仅 loadTask 内第 782-788 行注释刷新与 await loadEditors(true)→await loadEditors()；filesOk/stepIndex/selectedDefs 条件、generation/taskId 守卫、后续 resumeJobs/loadStaging 均原样保留；loadEditors/loadEditorsNow 的 force 语义与其它调用点未改。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"未新增依赖；复用既有 editorLoadInFlight 单飞与 loadEditorsNow 的 isEditorReady 短路，无新工具或多套载入流程。"},
+        "java-api-style": {"status":"checked","reason":"前端 TS 仅改一个调用实参与两行注释，无函数签名/默认参数/类型变化；未使用 IDEA 格式化，保持既有前端格式。"},
+        "logging-exception-safety": {"status":"checked","reason":"未改任何 catch、ElMessage 或日志分支；载入失败仍按原路径提示并保持写回闸关闭。"},
+        "toc-interaction": {"status":"checked","reason":"无对外文案或交互入口变化；自动进入任务时编辑区不再被强制重画，已载入内容保持原样。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"不改请求协议、Redis 或锁；并发入口改为共享既有 editorLoadInFlight 单飞，代次守卫继续丢弃旧任务回包。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未修改 SSE 分块、UTF-8 或 Unicode 解析。"},
+        "verification-review": {"status":"checked","reason":"import-wizard-defs-readiness.spec.ts 目标两个用例 2/2（after-methods.log）、完整 spec 6/6（after-class.log）；yarn typecheck exit=0（typecheck.log 非空）；yarn build exit=0（build.log）；相邻类、全量、E2E、真实后端为 NOT_RUN。"}
+      }
     }
   ]
 }
