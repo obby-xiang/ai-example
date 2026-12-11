@@ -94,7 +94,7 @@ class TaskStatusAbsorbGateTest {
         verify(this.taskRepository, never()).save(any());
         assertThat(cancelled.getStatus()).as("任务态保持 CANCELLED").isEqualTo(Task.TaskStatus.CANCELLED);
         assertThat(this.appender.list).anyMatch(e -> e.getLevel() == Level.INFO
-                && e.getFormattedMessage().contains("吸收态单调闸")
+                && e.getFormattedMessage().contains("absorbing-state monotonic gate")
                 && e.getFormattedMessage().contains("FAILED"));
     }
 
@@ -109,7 +109,7 @@ class TaskStatusAbsorbGateTest {
         verify(this.taskRepository, never()).save(any());
         assertThat(cancelled.getStatus()).isEqualTo(Task.TaskStatus.CANCELLED);
         assertThat(this.appender.list).anyMatch(e -> e.getLevel() == Level.INFO
-                && e.getFormattedMessage().contains("吸收态单调闸")
+                && e.getFormattedMessage().contains("absorbing-state monotonic gate")
                 && e.getFormattedMessage().contains("COMPLETED"));
     }
 
@@ -124,7 +124,7 @@ class TaskStatusAbsorbGateTest {
         verify(this.taskRepository, never()).save(any());
         assertThat(cancelled.getStatus()).isEqualTo(Task.TaskStatus.CANCELLED);
         assertThat(this.appender.list).anyMatch(e -> e.getLevel() == Level.INFO
-                && e.getFormattedMessage().contains("吸收态单调闸")
+                && e.getFormattedMessage().contains("absorbing-state monotonic gate")
                 && e.getFormattedMessage().contains("COMPLETED"));
     }
 
@@ -149,7 +149,7 @@ class TaskStatusAbsorbGateTest {
         this.taskService.applyJobOutcome(TASK_ID, Job.JobStatus.CANCELLED);
 
         verify(this.taskRepository, never()).save(any());
-        assertThat(this.appender.list).noneMatch(e -> e.getFormattedMessage().contains("吸收态单调闸"));
+        assertThat(this.appender.list).noneMatch(e -> e.getFormattedMessage().contains("absorbing-state monotonic gate"));
     }
 
     /** B1 收口的第三写面：writeCompletionStep 对 CANCELLED 任务同样拒（步骤不落、留日志）。 */
@@ -162,7 +162,7 @@ class TaskStatusAbsorbGateTest {
 
         verify(this.taskRepository, never()).save(any());
         assertThat(this.appender.list).anyMatch(e -> e.getLevel() == Level.INFO
-                && e.getFormattedMessage().contains("吸收态单调闸")
+                && e.getFormattedMessage().contains("absorbing-state monotonic gate")
                 && e.getFormattedMessage().contains("EXPORT"));
     }
 

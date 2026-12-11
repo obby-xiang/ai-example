@@ -234,7 +234,16 @@ class RunnerActiveMultiInstanceTest {
 
         assertThat(jobRepository.findByTaskId(task.getId())).as("事务回滚，不留 PENDING 作业").isEmpty();
         assertThat(taskService.findById(task.getId()).getStatus()).isEqualTo(Task.TaskStatus.ACTIVE);
-        assertThat(redisStore).as("回滚后不留 runner 键").isEmpty();
+        assertThat(redisStore.keySet().stream()
+                .filter(key -> key.startsWith(JobHeartbeatRegistry.RUNNER_ACTIVE_PREFIX))
+                .toList())
+            .as("回滚后不得留下可判活的 runner（REVOKED tombstone 保留到 TTL）")
+            .isNotEmpty()
+            .allSatisfy(key -> {
+                assertThat(redisStore.get(key)).startsWith("REVOKED|");
+                assertThat(newRegistry().isRunnerAlive(Long.parseLong(
+                        key.substring(JobHeartbeatRegistry.RUNNER_ACTIVE_PREFIX.length())))).isFalse();
+            });
         verify(asyncJobExecutor, never()).execute(any());
     }
 
@@ -250,7 +259,16 @@ class RunnerActiveMultiInstanceTest {
         });
 
         assertThat(jobRepository.findByTaskId(taskId)).as("创建事务回滚后无作业").isEmpty();
-        assertThat(redisStore).as("afterCompletion 回滚清理 runner 键").isEmpty();
+        assertThat(redisStore.keySet().stream()
+                .filter(key -> key.startsWith(JobHeartbeatRegistry.RUNNER_ACTIVE_PREFIX))
+                .toList())
+            .as("afterCompletion 回滚清理不得留下可判活的 runner（REVOKED tombstone 保留到 TTL）")
+            .isNotEmpty()
+            .allSatisfy(key -> {
+                assertThat(redisStore.get(key)).startsWith("REVOKED|");
+                assertThat(newRegistry().isRunnerAlive(Long.parseLong(
+                        key.substring(JobHeartbeatRegistry.RUNNER_ACTIVE_PREFIX.length())))).isFalse();
+            });
         assertThat(cancellationRegistry.registeredJobs()).isEqualTo(before);
         verify(asyncJobExecutor, never()).execute(any());
     }
@@ -333,7 +351,9 @@ class RunnerActiveMultiInstanceTest {
         assertThat(stored.getFinishedAt()).isNotNull();
         assertThat(issueRepository.findByJobIdAndDefCode(job.getId(), "-")).hasSize(1);
         assertThat(taskService.findById(task.getId()).getStatus()).isEqualTo(Task.TaskStatus.FAILED);
-        assertThat(redisStore).doesNotContainKey(JobHeartbeatRegistry.RUNNER_ACTIVE_PREFIX + job.getId());
+        assertThat(redisStore.get(JobHeartbeatRegistry.RUNNER_ACTIVE_PREFIX + job.getId()))
+            .as("拒绝启动清理 = REVOKED tombstone（键保留到 TTL）").startsWith("REVOKED|");
+        assertThat(newRegistry().isRunnerAlive(job.getId())).as("任意实例读共享态都判不活").isFalse();
         assertThat(cancellationRegistry.registeredJobs()).isEqualTo(before);
         verify(asyncJobExecutor).execute(any());
     }
