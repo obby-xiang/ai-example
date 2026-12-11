@@ -196,6 +196,8 @@ class HostFormParkAllTest {
 	// ── 辅助 ────────────────────────────────────────────────────────────────
 
 	private ResumeService resumeService() {
+		when(this.chatService.systemPromptText(any(AiContext.class),
+				org.mockito.ArgumentMatchers.anyBoolean())).thenReturn("SYSTEM");
 		when(this.chatService.buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any()))
 			.thenReturn(new Prompt(List.of()));
 		when(this.toolCallingManager.resolvePending(eq(RUN_ID), any(Prompt.class), any(PendingToolCall.class)))
@@ -210,6 +212,9 @@ class HostFormParkAllTest {
 
 	private void seedRun(InMemoryRunStore target) {
 		RunSnapshot snapshot = target.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setModelId("deepseek-flash");
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.empty().toMap());
 		snapshot.setMessageJson(this.codec.serializeAll(history()));
 		target.save(snapshot);
@@ -258,7 +263,7 @@ class HostFormParkAllTest {
 	private static final class FailingSaveStore extends InMemoryRunStore {
 
 		@Override
-		public void saveSuspended(String runId, String assistantContent, List<PendingToolCall> items,
+		public void saveSuspended(String runId, String assistantContent, String fullText, List<PendingToolCall> items,
 				List<Message> history, MessageJsonCodec codec, Map<String, Object> assistantMetadata) {
 			for (PendingToolCall item : items) {
 				item.setRequestedAtMs(System.currentTimeMillis());
