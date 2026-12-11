@@ -652,16 +652,20 @@ class CreateTaskReferenceResolverTest {
     }
 
     @Test
-    void createTaskRequiresDefCodesArrayInToolContract() throws NoSuchMethodException {
+    void defCodesArrayIsOptionalInToolContractButNewMustPassIt() throws NoSuchMethodException {
         var method = AiTools.class.getDeclaredMethod("createTask", String.class, String[].class,
                 AiTools.CreateTaskFieldQueryCondition.class, Boolean.class, Long.class, Boolean.class,
                 ToolContext.class);
         ToolParam defCodes = method.getParameters()[1].getAnnotation(ToolParam.class);
         Tool tool = method.getAnnotation(Tool.class);
 
-        assertThat(defCodes.required()).isTrue();
-        assertThat(defCodes.description()).contains("必传").doesNotContain("可选");
-        assertThat(tool.description()).contains("必传 defCodes 数组").doesNotContain("可选 defCodes");
+        assertThat(defCodes.required()).isFalse();
+        assertThat(defCodes.description())
+                .contains("NEW 必传")
+                .contains("续接未明确修改配置时可省略");
+        assertThat(tool.description())
+                .contains("NEW（未传 continuationOfTaskId）必须显式传 defCodes")
+                .contains("续接未明确修改配置时 defCodes 可省略");
     }
 
     @Test
