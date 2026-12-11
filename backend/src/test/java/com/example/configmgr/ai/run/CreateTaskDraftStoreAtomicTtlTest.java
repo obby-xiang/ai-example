@@ -105,7 +105,7 @@ class CreateTaskDraftStoreAtomicTtlTest {
 
         assertThatThrownBy(() -> this.store.save(RUN_ID, TASK_ID, List.of("CURRENCY")))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("写入会话任务草案失败");
+                .hasMessageContaining("Failed to write session task draft");
 
         verify(this.hashOps, never()).put(anyString(), any(), any());
         verify(this.redis, never()).expire(anyString(), any(Duration.class));
@@ -121,9 +121,9 @@ class CreateTaskDraftStoreAtomicTtlTest {
 
         ArgumentCaptor<Object[]> args = ArgumentCaptor.forClass(Object[].class);
         verify(this.redis).execute(any(RedisScript.class), anyList(), args.capture());
-        CreateTaskDraftStore.Draft merged = parseDraft(String.valueOf(args.getValue()[1]));
+        CreateTaskDraftStore.Draft merged = parseDraft(String.valueOf(args.getValue()[2]));
         assertThat(merged.defCodes()).containsExactly("CURRENCY", "DOC_TYPE");
-        assertThat(args.getValue()[2]).isEqualTo(Long.toString(EXPECTED_TTL.toMillis()));
+        assertThat(args.getValue()[3]).isEqualTo(Long.toString(EXPECTED_TTL.toMillis()));
         verify(this.hashOps, never()).put(anyString(), any(), any());
         verify(this.redis, never()).expire(anyString(), any(Duration.class));
     }
