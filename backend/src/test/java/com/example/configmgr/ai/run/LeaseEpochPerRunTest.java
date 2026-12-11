@@ -285,7 +285,7 @@ class LeaseEpochPerRunTest {
 				this.storeA.fenceKey(OTHER_RUN), TTL))
 			.as("跨 run 的 fence 必须在入口就抛（不允许降到 UNAVAILABLE）")
 			.isInstanceOf(IllegalArgumentException.class)
-			.hasMessageContaining("同槽")
+			.hasMessageContaining("same hash tag")
 			.hasMessageContaining(OTHER_RUN);
 	}
 
