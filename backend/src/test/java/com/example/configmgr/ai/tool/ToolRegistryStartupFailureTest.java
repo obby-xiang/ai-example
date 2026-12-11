@@ -41,7 +41,7 @@ class ToolRegistryStartupFailureTest {
                     .as("工具 bean 创建失败必须启动失败（否则整批工具静默消失）")
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("failingTool")
-                    .hasMessageContaining("工具 bean");
+                    .hasMessageContaining("tool beans");
         }
     }
 
@@ -79,7 +79,7 @@ class ToolRegistryStartupFailureTest {
             assertThatThrownBy(registry::init)
                     .as("空 scope 在披露面=不披露、执行面=放行，是静默扩大授权面 ⇒ 必须启动失败")
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("工具 scope 为空")
+                    .hasMessageContaining("Tool scope is empty")
                     .hasMessageContaining("empty_scope_tool");
         }
     }
@@ -93,7 +93,7 @@ class ToolRegistryStartupFailureTest {
             assertThatThrownBy(registry::init)
                     .as("DANGER+FRONTEND 会让后端等确认、前端等回灌 ⇒ 死卡，必须启动失败")
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("风险/通道不变量")
+                    .hasMessageContaining("Tool risk/channel invariant violated")
                     .hasMessageContaining("dangerous_frontend_tool");
         }
         try (AnnotationConfigApplicationContext context =
@@ -103,7 +103,7 @@ class ToolRegistryStartupFailureTest {
             assertThatThrownBy(registry::init)
                     .as("WRITE+BACKEND 会被 kindOf 判成直执行 ⇒ 可逆写绕过确认门，必须启动失败")
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("风险/通道不变量")
+                    .hasMessageContaining("Tool risk/channel invariant violated")
                     .hasMessageContaining("backend_write_tool");
         }
     }
