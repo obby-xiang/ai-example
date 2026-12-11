@@ -142,8 +142,8 @@ class ToolTargetResolverGateTest {
 			.containsEntry("retryable", false)
 			.containsEntry("status", PendingToolCall.BLOCKED)
 			.containsEntry("executed", false);
-		assertThat(String.valueOf(blocked.get("result"))).contains("目标资源不存在或不在当前任务内，本次未执行")
-			.contains("任务 #7 不存在");
+		assertThat(String.valueOf(blocked.get("result"))).contains("目标任务不存在或不再可用，本次未执行")
+			.contains("请核对或更换目标任务");
 
 		// 副作用为零：没有执行、没有认领、没有台账
 		assertThat(this.importTool.invocations.get()).isZero();
@@ -181,7 +181,7 @@ class ToolTargetResolverGateTest {
 		Map<String, Object> frame = FrameContract.oneOfType(wire.frames(), "tool_result");
 		assertThat(frame).containsEntry("code", ToolOutcome.CODE_TARGET_INVALID)
 			.containsEntry("executed", false);
-		assertThat(String.valueOf(frame.get("result"))).contains("与当前工作区任务 #7 不一致");
+		assertThat(String.valueOf(frame.get("result"))).contains("目标任务不存在或不再可用，本次未执行");
 		assertThat(this.importTool.invocations.get()).isZero();
 	}
 

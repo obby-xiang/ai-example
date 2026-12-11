@@ -127,7 +127,7 @@ class ToolResourceLockGateTest {
 
 	private final FakeStartImportTool startTool = new FakeStartImportTool();
 
-	private final FakeStartExportTool exportTool = new FakeStartExportTool();
+	private final FakeStartPrecheckTool precheckTool = new FakeStartPrecheckTool();
 
 	private final FakeStatusTool statusTool = new FakeStatusTool();
 
@@ -458,18 +458,20 @@ class ToolResourceLockGateTest {
 	/**
 	 * M-3 的字面口径对照（裁决原文写作「预置 job:IMPORT → start_export 被 blocked」，但两者作业类型不同，
 	 * 第二把锁带作业类型 ⇒ 这条组合在设计上<b>不应</b>被挡）。本用例把这一面钉住：不同类型的作业可以并行。
+	 * <p>{@code start_export} 已退出模型工具注册，这里改用现行 {@code start_precheck}（PRECHECK）作为
+	 * 受控测试工具：与预置的 IMPORT 作业类型不同，且不走退役拒绝分支。
 	 */
 	@Test
 	void anotherJobTypeDoesNotBlockTheSameTask() {
 		this.lease.acquire(LeaseKeys.job(TASK_ID, "IMPORT"), this.properties.getLease().getResourceTtl(), "other:owner");
 		FrameWire wire = attach(RUN_A);
 
-		this.manager.executeToolCalls(prompt(RUN_A, List.of(this.exportTool)), response("start_export", taskArgs()));
+		this.manager.executeToolCalls(prompt(RUN_A, List.of(this.precheckTool)), response("start_precheck", taskArgs()));
 		finish(RUN_A);
 
 		assertThat(FrameContract.oneOfType(wire.frames(), "tool_result")).containsEntry("outcome", ToolOutcome.OK.wire())
 			.containsEntry("executed", true);
-		assertThat(this.exportTool.invocations.get()).isEqualTo(1);
+		assertThat(this.precheckTool.invocations.get()).isEqualTo(1);
 		assertThat(this.fake.string(LeaseKeys.task(TASK_ID))).as("终态归还 task 锁").isNull();
 		assertThat(this.fake.string(LeaseKeys.job(TASK_ID, "IMPORT"))).as("别的作业类型不受影响").isNotNull();
 	}
@@ -626,15 +628,15 @@ class ToolResourceLockGateTest {
 
 	}
 
-	/** 受控替身：{@code start_export}（M-3 的"不同作业类型不互相阻塞"对照）。 */
-	static class FakeStartExportTool {
+	/** 受控替身：{@code start_precheck}（M-3 的"不同作业类型不互相阻塞"对照：PRECHECK ≠ 预置的 IMPORT）。 */
+	static class FakeStartPrecheckTool {
 
 		final AtomicInteger invocations = new AtomicInteger();
 
-		@Tool(name = "start_export", description = "受控替身：启动导出作业")
-		public String startExport(@ToolParam(description = "任务ID") Long taskId) {
+		@Tool(name = "start_precheck", description = "受控替身：启动导入预检查作业")
+		public String startPrecheck(@ToolParam(description = "任务ID") Long taskId) {
 			this.invocations.incrementAndGet();
-			return "导出作业已启动（作业 #5001）";
+			return "预检查作业已启动（作业 #5001）";
 		}
 
 	}
