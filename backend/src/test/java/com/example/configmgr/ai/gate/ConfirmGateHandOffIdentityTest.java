@@ -21,7 +21,6 @@ import org.springframework.beans.factory.ObjectProvider;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.function.BooleanSupplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -104,9 +103,9 @@ class ConfirmGateHandOffIdentityTest {
 	void handOffOnAnUnrecognisedLeaseKeyRegistersRenewalWithTheRecordIdentity() throws Exception {
 		seedSuspendedUnderRecordIdentity();
 		// 键形不认得的租约（不是本类拼的键）：交棒只能退回"无存活判据"的兜底分支。
-		LeaseService.Lease lease = new LeaseService.Lease("ai:lease:opaque:" + RUN_ID, 11L, "inst-a");
-		when(this.leases.tryAcquireFenced(anyString(), anyString(), any(Duration.class), any()))
-			.thenReturn(Optional.of(lease));
+		LeaseService.Lease lease = new LeaseService.Lease("ai:lease:opaque:" + RUN_ID, 11L, "inst-a", false);
+		when(this.leases.acquireFenced(anyString(), anyString(), any(Duration.class), isNull()))
+			.thenReturn(new LeaseService.AcquireResult(LeaseService.AcquireOutcome.ACQUIRED, lease));
 		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(eq(RUN_ID), any())).thenReturn(() -> {
