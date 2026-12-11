@@ -1,25 +1,33 @@
 package com.example.configmgr.job.service;
 
+import com.example.configmgr.ai.gate.ToolPreflightService;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.definition.entity.ConfigDefinition;
+import com.example.configmgr.definition.repo.ConfigDefinitionRepository;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.excel.ExcelWriter;
+import com.example.configmgr.export.filter.ExportFilterDraftStore;
+import com.example.configmgr.export.filter.ExportJobInput;
+import com.example.configmgr.export.filter.ExportJobInputStore;
 import com.example.configmgr.file.FileStorageService;
 import com.example.configmgr.file.StoredFile;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.repo.JobRepository;
+import com.example.configmgr.support.ConfigSeedFixtures;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskFile;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.service.TaskService;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
@@ -30,6 +38,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -75,6 +88,29 @@ class PrecheckGateGuardTest {
     @Autowired
     private FileStorageService fileStorage;
     private ObjectMapper objectMapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
+
+    @Autowired
+    private ConfigDefinitionRepository definitionRepository;
+
+    @MockitoBean
+    private ExportJobInputStore inputStore;
+
+    @MockitoBean
+    private ExportJobRunner exportJobRunner;
+
+    /**
+     * 产品已不内置 SYS_PARAM 种子：本类需要真实定义才能写上传件（writeUpload 走
+     * definitionService.findByCode）。与 ConfigSeedFixtures 查询/导入数据集同形、幂等。
+     */
+    @BeforeEach
+    void seedSysParamDefinition() {
+        ConfigSeedFixtures.ensureDefinition(this.definitionService, this.definitionRepository,
+                ConfigSeedFixtures.definition(SYS_PARAM, "系统参数",
+                        ConfigSeedFixtures.string("paramKey", "参数键", true, true),
+                        ConfigSeedFixtures.string("paramValue", "参数值", true, false),
+                        ConfigSeedFixtures.string("paramType", "参数类型", false, false),
+                        ConfigSeedFixtures.bool("editable", "可编辑", false, false)));
+    }
 
     // ── 反例：无 PRECHECK 记录（从严口径）──
 
@@ -173,11 +209,25 @@ class PrecheckGateGuardTest {
     @Test
     void exportIsNotGatedByPrecheck() throws Exception {
         long taskId = taskService.create(Task.TaskType.EXPORT, "S5F-守卫-导出不受限").getId();
+        taskService.selectDefs(taskId, List.of(SYS_PARAM));
+
+        List<ExportJobInput.Item> items = List.of(new ExportJobInput.Item(SYS_PARAM, Map.of()));
+        ExportJobInput input = new ExportJobInput(taskId, items, 0L,
+                ToolPreflightService.exportFingerprint(taskId, items));
+        when(this.inputStore.freeze(anyLong(), anyLong(), anyLong(), eq(taskId),
+                any(ExportFilterDraftStore.Draft.class))).thenReturn(input);
 
         mockMvc.perform(post("/api/tasks/{id}/jobs", taskId)
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"jobType\":\"EXPORT\"}"))
+                        .header("X-Tenant-Id", "1")
+                        .header("X-User-Id", "101")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                Map.of("jobType", "EXPORT", "input", input))))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.jobType").value("EXPORT"));
+
+        verify(this.inputStore).freeze(eq(1L), eq(101L), anyLong(), eq(taskId),
+                any(ExportFilterDraftStore.Draft.class));
     }
 
     // ── 端到端反例：真跑一次预检查（无上传文件→FAILED）后再导入 ──
@@ -185,7 +235,7 @@ class PrecheckGateGuardTest {
     @Test
     void realPrecheckRunWithoutUploadBlocksImport() {
         Task task = taskService.create(Task.TaskType.IMPORT, "S5F-守卫-真实预检查失败");
-        taskService.selectDefs(task.getId(), List.of("PROJECT_ENV"));
+        taskService.selectDefs(task.getId(), List.of(SYS_PARAM));
 
         Job job = new Job();
         job.setTaskId(task.getId());
