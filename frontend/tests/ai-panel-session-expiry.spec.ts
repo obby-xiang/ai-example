@@ -88,6 +88,7 @@ describe('2026-12-08 · 发送前过期保护', () => {
     expect((wrapper.find('[data-testid="composer-input"]').element as HTMLTextAreaElement).value)
       .toBe('还没发出去的消息')
     wrapper.unmount()
+    await flushPromises()
   })
 })
 
@@ -121,6 +122,7 @@ describe('2026-12-08 · 过期保护补充回归', () => {
     expect((wrapper.find('[data-testid="composer-input"]').element as HTMLTextAreaElement).value)
       .toBe('保留的草稿')
     wrapper.unmount()
+    await flushPromises()
   })
 })
 
@@ -152,12 +154,15 @@ describe('2026-12-08 · 旧内容只读标识', () => {
 describe('2026-12-08 · 被动 UNKNOWN 与多页签隔离', () => {
   it('被动检查 UNKNOWN：不显示过期横幅、状态保持未知', async () => {
     api.sessionStatus.mockRejectedValue(new Error('redis down'))
+    const { useAiStore } = await import('@/stores/ai')
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useAiStore(pinia)
     const wrapper = await mountPanel()
     await flushPromises()
 
     expect(wrapper.find('[data-testid="notice-bar"]').exists()).toBe(false)
-    const { useAiStore } = await import('@/stores/ai')
-    expect(useAiStore().sessionExpiryState).toBe('unknown')
+    expect(store.sessionExpiryState).toBe('unknown')
     wrapper.unmount()
   })
 
