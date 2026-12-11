@@ -110,11 +110,12 @@ class AiToolsInvocationTest {
                 "MERP_HTAX_SS_210", "MERP_HTAX_SS_220", "MERP_HTAX_SS_230", "MERP_HTAX_SS_240",
                 "MERP_HTAX_SS_250", "MERP_HTAX_SS_260", "MERP_HTAX_SS_160", "MERP_HTAX_SS_170");
         String[] lines = all.split("\n");
-        assertThat(lines).hasSize(27);
+        assertThat(lines).hasSize(28);
+        assertThat(lines[0]).isEqualTo(
+                "（共 27 个，本次返回 27 个，完整目录；层级分布:GLOBAL=12,COUNTRY=1,TAX_UNIT=14）");
         for (int index = 0; index < expected.size(); index++) {
-            assertThat(lines[index]).startsWith(AiTools.LIST_CONFIG_DEFS_ROW_PREFIX + expected.get(index));
+            assertThat(lines[index + 1]).startsWith(AiTools.LIST_CONFIG_DEFS_ROW_PREFIX + expected.get(index));
         }
-        assertThat(all).doesNotContain(AiTools.LIST_CONFIG_DEFS_TOTAL_PREFIX);
 
         String detail = aiTools.getConfigDef("MERP_HTAX_SS_140");
         assertThat(detail).contains("配置定义: MERP_HTAX_SS_140").contains("taxRuleCode");
