@@ -229,13 +229,13 @@ class ConfirmGateExportRejectionTest {
                     return this.current;
                 });
         when(this.draftStore.confirm(SESSION_ID, RUN_ID, TOOL_CALL_ID)).thenAnswer(invocation -> this.current);
-        when(this.preflight.inspect(anyString(), anyString(), any())).thenReturn(invalid);
+        when(this.preflight.inspect(anyString(), anyString(), any(), any())).thenReturn(invalid);
         doAnswer(invocation -> {
             PendingToolCall target = invocation.getArgument(0);
             ExportFilterDraftStore.Draft draft = invocation.getArgument(2);
             target.setArguments(ToolPreflightService.confirmedExportArguments(target.getArguments(), draft));
             ToolPreflightService.PreflightReport report = this.preflight.inspect(target.getName(),
-                    target.getArguments(), invocation.getArgument(1));
+                    target.getArguments(), invocation.getArgument(1), invocation.getArgument(3));
             if (!report.pass()) {
                 throw new IllegalStateException("Confirmed export preflight failed");
             }
@@ -250,7 +250,7 @@ class ConfirmGateExportRejectionTest {
         assertThat(pending.getStatus()).isEqualTo(PendingToolCall.PENDING);
         assertThat(pending.getArguments()).isEqualTo(originalArguments);
 
-        when(this.preflight.inspect(anyString(), anyString(), any())).thenReturn(valid);
+        when(this.preflight.inspect(anyString(), anyString(), any(), any())).thenReturn(valid);
         ConfirmGate.Submission retry = this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "用户批准", input);
 
         assertThat(retry.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
