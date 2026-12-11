@@ -199,11 +199,11 @@ class RunStoreIdempotencyIndexTest {
 	}
 
 	@Test
-	void unknownToolCallIdReturnsNull() {
+	void unknownToolCallIdReturnsEmpty() {
 		this.store.appendLedger(RUN_ID, entry("c-1"), "已执行");
 
-		assertThat(this.store.idemFor(RUN_ID, "never-called")).isNull();
-		assertThat(this.store.idemFor(RUN_ID, null)).isNull();
+		assertThat(this.store.idemFor(RUN_ID, "never-called")).isEmpty();
+		assertThat(this.store.idemFor(RUN_ID, null)).isEmpty();
 	}
 
 	// ── additive：idemKey 字段 ────────────────────────────────────────────
@@ -243,7 +243,8 @@ class RunStoreIdempotencyIndexTest {
 
 		assertThat(this.fake.hashTables.containsKey(this.store.idemKey(RUN_ID))).isFalse();
 		assertThat(this.fake.lists.containsKey(this.store.ledgerKey(RUN_ID))).isFalse();
-		assertThat(this.store.idemFor(RUN_ID, "c-1")).isNull();
+		// 现行契约：未命中/已删净 = 空 Map（"没有执行记录"），不是 null。
+		assertThat(this.store.idemFor(RUN_ID, "c-1")).isEmpty();
 	}
 
 	// ── M-05（V7 下沉）：跨实例同一 runId:toolCallId —— 认领恰一次、台账恰 1 条 ──
@@ -261,9 +262,18 @@ class RunStoreIdempotencyIndexTest {
 	 * </ol>
 	 */
 	@Test
-	void aSecondInstanceCannotClaimOrReplayTheSameExecution() {
+	void aSecondInstanceCannotClaimOrReplayTheSameExecution() throws Exception {
 		RunStore instanceB = new RunStore(this.fake.redis, this.properties);
 		PendingToolCall executed = entry("c-1");
+		// 认领脚本先读 ai:pending 的原条目：没有种子会被判 MISSING，测不到跨实例"首写者胜"
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("c-1");
+		pending.setName("start_import");
+		pending.setKind(PendingToolCall.KIND_BACKEND);
+		pending.setStatus(PendingToolCall.PENDING);
+		pending.setExecuted(false);
+		this.fake.table(this.store.pendingKey(RUN_ID))
+			.put("c-1", this.mapper.writeValueAsString(pending));
 
 		assertThat(this.store.claimExecution(RUN_ID, "c-1", "inst-a")).isTrue();
 		executed.setExecutedBy("inst-a");
