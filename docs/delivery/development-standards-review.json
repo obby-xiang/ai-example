@@ -38768,6 +38768,28 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未修改 SSE 分块、UTF-8 或 Unicode 解析。"},
         "verification-review": {"status":"checked","reason":"基线 5F/22P（fix-t1a/main-task4.log）→ task4-import-file-fidelity 27/27；typecheck 非空日志 exit=0；yarn build exit=0；全量/E2E/真实后端为 NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:8f038020bc7bef35fc1ef2fe1d5a71e2ee9dff8fd581f6d9690c5a03bd468fe4",
+      "status": "reviewed",
+      "reason": "按K3最终APPROVED方案实现R04候选B：在 frontend/src/stores/ai.ts 增加一次性 pre-start 409 SESSION_BUSY 票据。票据只在入口时在途的同一 send 尝试以 409 SESSION_BUSY 收尾、且该尝试从未收到 start 帧（roundStartSeq 未变、isCurrentRound 成立）时形成，绑定会话与 roundEpoch 代次；loadHistory 提交决策点仅在该尝试已无 loading/挂起/活连接/宿主、roundStartSeq 未变、会话与代次均为入口那一次时凭票绕过 inFlightAtEntry，用后立即置空。新 send/stop/换会话推进 roundEpoch、start 帧推进 roundStartSeq 并在 send 起点与 start 分支显式清票，票据不跨尝试复用。未采用候选A，不删除 inFlightAtEntry，不改 newRoundOccupies/快照 merge/无 seq 乱序 fail-closed。原始生产探针为 1F/2P（首红确为入口布尔阻止历史落盘）；修复后该单文件 4/4，新增同 timing 503 负例锁错误卡/失败宿主保留、历史不整替、零 reattach；typecheck 非空日志 exit=0；yarn build exit=0；相邻类、全量、E2E、真实后端为 NOT_RUN。",
+      "reviewedAt": "2026-12-11T08:30:56+08:00",
+      "reviewer": "DeepSeek施工agent-388（wire自证：agentId/usageAgentId=agent-388，modelAlias/usageModel=DeepSeek/deepseek-flash）；K3.1 Pro agent-9q7dc3mx APPROVED_PLAN（仅候选B）",
+      "specChanges": [
+        {"change":"ai.ts 新增一次性 pre-start 409 票据：入口在途的同一 send 尝试以 HTTP 409 SESSION_BUSY 收尾且从未产生 start 帧时形成；历史提交仅在无宿主/可见轮/挂起/活连接、roundStartSeq 未变、会话与 send 代次一致时凭票绕过 inFlightAtEntry。","reason":"刷新恢复时 loadHistory 入口捕获的在途 send 实际被后端 409 拒绝、从未开流，却让历史被当成过期现场丢弃；候选A会整替非409失败错误卡，K3只批准候选B。","impact":"409未起轮：历史落盘并接回权威在途轮（loading=true/canSend=false）；网络/超时/5xx无票，错误卡与失败宿主保留、历史不整替、零reattach；真新轮/挂起/活连接/已start仍按newRoundOccupies原样保护。"}
+      ],
+      "files": [
+        {"path":"frontend/src/stores/ai.ts","status":"checked","reason":"逐 hunk 核对：仅新增模块级票据 interface/变量、loadHistoryInner 入口代次捕获与 consume 方法、send 起点代次捕获与清票、SESSION_BUSY catch 形成票据、start 帧清票；其余方法、协议与守卫未改，未使用 IDEA 格式化。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"复用既有 roundEpoch/roundStartSeq/currentAbort/activeRoundHostId/inFlightAtEntry 判据，无新增依赖、无通用错误合并器或平行状态机。"},
+        "java-api-style": {"status":"checked","reason":"前端 TS 仅新增一个模块级 interface、一处局部方法与少量分支；无 API/类型签名变化，未使用 IDEA 格式化。"},
+        "logging-exception-safety": {"status":"checked","reason":"仅在既有 catch 的 SESSION_BUSY 分支增加票据形成，不改异常处理或日志；非 409 失败路径原样保留错误卡。"},
+        "toc-interaction": {"status":"checked","reason":"无对外文案或交互变化；仅让未起轮的 409 不再否决旧历史恢复与在途轮接回。"},
+        "protocol-redis-concurrency": {"status":"checked","reason":"不改请求协议、Redis 或并发锁；票据只在内存、一次性，按会话/代次/start 计数失效。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未修改 SSE 分块、UTF-8 或 Unicode 解析。"},
+        "verification-review": {"status":"checked","reason":"原始生产探针 1F/2P → 单文件 4/4（after-spec.log）；typecheck 非空日志 exit=0；yarn build exit=0；相邻类、全量、E2E、真实后端为 NOT_RUN。"}
+      }
     }
   ]
 }

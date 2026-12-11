@@ -475,6 +475,22 @@ let roundEpoch = 0
 let roundStartSeq = 0
 
 /**
+ * R04（pre-start 409 票据）：入口时本端已有在途轮的历史读，看似"过期现场"；但若那条在途
+ * send 实际以 HTTP 409 `SESSION_BUSY` 收尾（后端拒绝、从未收到 `start` 帧），它并没有占场。
+ * 票据绑定**同一会话 + 同一 send 轮次代次**（`roundEpoch`），由 send 的 409 收尾形成；
+ * 历史提交决策点只在现场已无宿主/可见轮/挂起/活连接、`roundStartSeq` 未变时一次性放行，
+ * 其余情况仍走原 `inFlightAtEntry`/`newRoundOccupies()` 保护。新 send/停止/换会话推进代次、
+ * `start` 帧推进 start 计数，票据随之失效（另在 send 起点与 `start` 帧显式清除）。
+ */
+interface PreStartBusyTicket {
+    sessionId: string
+    attemptRoundEpoch: number
+    attemptStartSeq: number
+}
+
+let preStartBusyTicket: PreStartBusyTicket | null = null
+
+/**
  * 轮次现场快照（B2 共性代次）：异步动作**入队/发起时**取一份，回到现场再比一次。
  *
  * <p>三件一起判：会话身份（换会话后旧现场不得落进新会话）、轮次纪元（停止/换轮即失效）、
@@ -6292,6 +6308,8 @@ export const useAiStore = defineStore('ai', {
             // 409 的未起轮永远没有 start 帧，不会被误判成"真轮占过场"；而"开轮并在窗口内收尾"的轮
             // 三个现场判据（loading/suspended/currentAbort）都已复位，只有它还能证明"真轮占过场"。
             const roundStartAtEntry = roundStartSeq
+            // R04：入口轮次代次 —— pre-start 409 票据必须与入口看到的同一次 send 尝试匹配。
+            const entryRoundEpoch = roundEpoch
             this.startMirror()
             ensureComposerDraftOwner(this)
             const mirror = readMirror(this.sessionId)
@@ -6436,6 +6454,31 @@ export const useAiStore = defineStore('ai', {
             const newRoundOccupies = (): boolean => this.loading || this.suspended
                 || (currentAbort !== null && !this.stopped)
                 || roundStartSeq !== roundStartAtEntry
+            /**
+             * R04（pre-start 409 一次性票据）：入口时的在途轮若正是那条 409 `SESSION_BUSY`
+             * 收尾且从未开流的 send，则这份历史不是过期现场。放行前再核现场：无
+             * loading/挂起/活连接/宿主，会话与 send 代次仍是入口那一次，`roundStartSeq` 未变；
+             * 用掉即作废。其余情况仍由 `newRoundOccupies()` 原样保护。
+             */
+            const consumePreStartBusyTicket = (): boolean => {
+                const ticket = preStartBusyTicket
+                if (ticket === null || !inFlightAtEntry
+                    || ticket.sessionId !== sid || ticket.attemptRoundEpoch !== entryRoundEpoch
+                    || ticket.attemptStartSeq !== roundStartAtEntry) {
+                    return false
+                }
+                if (roundEpoch !== entryRoundEpoch) {
+                    return false
+                }
+                if (this.loading || this.suspended || currentAbort !== null || activeRoundHostId !== null) {
+                    return false
+                }
+                if (this.sessionId !== sid || roundStartSeq !== roundStartAtEntry) {
+                    return false
+                }
+                preStartBusyTicket = null
+                return true
+            }
             const pageEntries = [...(history.messages ?? [])]
             const total = historyTotalOf(history.total) ?? pageEntries.length
             const pageOffset = Math.max(0, total - pageEntries.length)
@@ -6462,7 +6505,8 @@ export const useAiStore = defineStore('ai', {
                 this.clearHistoryRecoveryGap()
                 return true
             }
-            if (inFlightAtEntry || newRoundOccupies()) {
+            const preStartBusyBypass = consumePreStartBusyTicket()
+            if ((inFlightAtEntry && !preStartBusyBypass) || newRoundOccupies()) {
                 const completed = completeHistoryWithoutMessageCommit()
                 // 真轮占场时消息不替换，但权威仍 PENDING 的未受理表单尝试必须就地复位（只动表单单例）。
                 this.reconcilePendingFormsFromSnapshot(await currentPreload, sid, requestGeneration)
@@ -9734,6 +9778,11 @@ export const useAiStore = defineStore('ai', {
             clearPendingToolPartSeqs()
             // 新消息 = 真正换轮 —— 上一轮在途的前端工具结局自此一律丢弃
             roundEpoch += 1
+            // R04：本次 send 的轮次代次身份（pre-start 409 票据只允许绑定这同一尝试）；
+            // 旧票随新 send 作废，不跨尝试复用。
+            const attemptRoundEpoch = roundEpoch
+            const attemptStartSeq = roundStartSeq
+            preStartBusyTicket = null
             // 上一轮快照恢复留下的串行队列随换轮作废（不得把旧卡补进新轮）
             this.restoredPendingQueue = []
             // 同批排队的表单同理 —— 换轮即整队作废（连同各自草稿）
@@ -10032,6 +10081,11 @@ export const useAiStore = defineStore('ai', {
             } catch (error) {
                 logCaughtError(error, 'stores/ai.ts:7307')
                 const busyConflict = error instanceof ApiError && error.code === ErrorCode.SESSION_BUSY
+                if (busyConflict && isCurrentRound() && roundStartSeq === attemptStartSeq) {
+                    // R04：后端明确拒绝、且这次发送从未收到 `start`（未开流）⇒ 给"入口时在途"的
+                    // 历史读一张一次性票据；票据只认这同一 send 代次，新 send/start/换会话即失效。
+                    preStartBusyTicket = {sessionId, attemptRoundEpoch, attemptStartSeq}
+                }
                 const sessionPurged = error instanceof ApiError && error.code === ErrorCode.SESSION_PURGED
                 const sessionExpired = error instanceof ApiError && error.code === ErrorCode.SESSION_EXPIRED
                 // 409 回执里的 runId 只作**手动**"回到进行中的回答"入口。
@@ -14938,6 +14992,7 @@ export const useAiStore = defineStore('ai', {
                     // F3：`start` 帧 = "这一轮真的开始了"的**单调**证据（409 的未起轮没有它）。
                     // 刷新恢复的取数窗口用它区分"真轮在窗口内开流并收尾"与"只是撞了 409"。
                     roundStartSeq += 1
+                    preStartBusyTicket = null
                     this.activeRunId = frame.runId
                     // M08：本轮 runId 一到就登记活动连接（single-flight 判据的一部分：send 开的流同样
                     // 占有这个 runId，恢复入口据此并入而不是另开一条）。

@@ -44,12 +44,14 @@ vi.mock('@/router', () => ({
   ROUTE_NAMES: new Proxy({}, { get: (_target, key) => String(key) })
 }))
 
-function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (reason?: unknown) => void } {
   let resolve: (value: T) => void = () => undefined
-  const promise = new Promise<T>((done) => {
+  let reject: (reason?: unknown) => void = () => undefined
+  const promise = new Promise<T>((done, fail) => {
     resolve = done
+    reject = fail
   })
-  return { promise, resolve }
+  return { promise, resolve, reject }
 }
 
 function sessionBusy(runId: string): ApiError {
@@ -110,19 +112,36 @@ describe('R04：未起轮 409 不否决旧历史恢复', () => {
   it('历史在途时撞 409 ⇒ 历史照常落盘，并把真正的在途轮接回（停止入口在）', async () => {
     const store = useAiStore()
     store.sessionId = 's-r04'
-    const history = deferred<AiHistory>()
-    api.history.mockImplementation(() => history.promise)
+    // 可达时序：发送先占场（chat 悬挂）→ 历史开始取数 → 409 回执 → 历史返回。
+    // 旧顺序（先 loadHistory 再 send）会被恢复期的 businessWriteBlocked 挡成 not-sent，测不到 409。
+    const chat = deferred<never>()
+    api.chat.mockImplementation(() => chat.promise)
     // 409 是"上一轮（本页签刷新前的那条）仍在跑" ⇒ 快照里确有在途轮，恢复要把它接回来
     api.runsCurrent.mockResolvedValue(runningSnapshot('run-a'))
-    api.chat.mockRejectedValue(sessionBusy('run-a'))
+    // 合法权威快照：若入口在途不被误当作真轮占场，历史提交后应能按快照接回 run-a
+    api.uiSnapshot.mockResolvedValue({
+      runId: 'run-a',
+      sessionId: 's-r04',
+      runEpoch: '1',
+      snapshotVersion: '1',
+      coveredSeq: '3',
+      status: 'RUNNING',
+      parts: [],
+      pending: [],
+      terminal: null
+    })
 
+    const sending = store.send('这条会撞 409')
+    await flushPromises()
+
+    const history = deferred<AiHistory>()
+    api.history.mockImplementation(() => history.promise)
     const loading = store.loadHistory()
     await flushPromises()
 
-    const result = await store.send('这条会撞 409')
+    chat.reject(sessionBusy('run-a'))
+    const result = await sending
     expect(result.outcome).toBe('error')
-    // 本轮从未开始：没有 loading、没有连接、没有挂起
-    expect(store.loading).toBe(false)
 
     history.resolve({
       sessionId: 's-r04',
@@ -133,7 +152,7 @@ describe('R04：未起轮 409 不否决旧历史恢复', () => {
     await loading
     await flushPromises()
 
-    // 历史没有被当成"过期现场"丢掉
+    // 历史没有被当成"过期现场"丢掉（原始生产在此 RED：入口在途被误判成真轮占场）
     expect(store.messages.some((message) => message.content === '上一轮的问题')).toBe(true)
     expect(store.historyLoaded).toBe(true)
     // 在途轮被接回：读的是本会话权威快照（不是 409 回执里的猜归属）
@@ -148,15 +167,17 @@ describe('R04：未起轮 409 不否决旧历史恢复', () => {
   it('409 回执里的别页签 run 只登记为手动入口：不自动接流、不改 activeRunId', async () => {
     const store = useAiStore()
     store.sessionId = 's-r04b'
-    const history = deferred<AiHistory>()
-    api.history.mockImplementation(() => history.promise)
-    // 本会话没有在途轮（那条 409 说的是别处的轮）
+    // 先完成 send 的 409（本会话没有在途轮：那条 409 说的是别处的轮），再做历史对账
     api.runsCurrent.mockResolvedValue(emptySnapshot())
     api.chat.mockRejectedValue(sessionBusy('run-other'))
 
+    const result = await store.send('这条会撞 409')
+    expect(result.outcome).toBe('error')
+
+    const history = deferred<AiHistory>()
+    api.history.mockImplementation(() => history.promise)
     const loading = store.loadHistory()
     await flushPromises()
-    await store.send('这条会撞 409')
 
     history.resolve({
       sessionId: 's-r04b',
@@ -181,17 +202,18 @@ describe('R04：未起轮 409 不否决旧历史恢复', () => {
     const store = useAiStore()
     store.sessionId = 's-r04c'
     store.historyLoaded = true
-    const history = deferred<AiHistory>()
-    api.history.mockImplementation(() => history.promise)
-    // 新轮真的开着（连接永不结算）
+    // 先起真实新轮（连接永不结算），历史随后才取数
     api.chat.mockImplementation(() => new Promise(() => {}))
-
-    const loading = store.loadHistory()
-    await flushPromises()
     void store.send('真正的新一轮')
     await flushPromises()
     const hostId = store.messages.find((message) => message.role === 'assistant')?.id
     expect(store.loading).toBe(true)
+    const activeRunIdBefore = store.activeRunId
+
+    const history = deferred<AiHistory>()
+    api.history.mockImplementation(() => history.promise)
+    const loading = store.loadHistory()
+    await flushPromises()
 
     history.resolve({
       sessionId: 's-r04c',
@@ -207,8 +229,52 @@ describe('R04：未起轮 409 不否决旧历史恢复', () => {
 
     expect(store.messages.some((message) => message.id === hostId)).toBe(true)
     expect(store.messages.some((message) => message.content === '旧回答')).toBe(false)
-    // 本轮在途 ⇒ 不去读/接别的轮
-    expect(api.runsCurrent).not.toHaveBeenCalled()
+    // 本轮在途 ⇒ 不接别的轮。runsCurrent 可被本入口预取（旧"零调用"断言已不成立），
+    // 真正的判据是"不 reattach / activeRunId 不变"。
+    expect(api.reattachRun).not.toHaveBeenCalled()
+    expect(store.activeRunId).toBe(activeRunIdBefore)
     expect(store.loading).toBe(true)
+  })
+
+  it('同 timing 5xx 不发票据：错误卡与失败宿主保留，历史不整替、不 reattach', async () => {
+    const store = useAiStore()
+    store.sessionId = 's-r04d'
+    const chat = deferred<never>()
+    api.chat.mockImplementation(() => chat.promise)
+    // 即使会话里确有别的在途轮，这条非 409 失败也不得放行历史整替或自动接流
+    api.runsCurrent.mockResolvedValue(runningSnapshot('run-a'))
+
+    const sending = store.send('这条会撞 5xx')
+    await flushPromises()
+    const hostId = store.messages.find((message) => message.role === 'assistant')?.id
+
+    const history = deferred<AiHistory>()
+    api.history.mockImplementation(() => history.promise)
+    const loading = store.loadHistory()
+    await flushPromises()
+
+    chat.reject(new ApiError('服务暂不可用', 503, ErrorCode.UPSTREAM_FAILED, null))
+    const result = await sending
+    expect(result.outcome).toBe('error')
+
+    history.resolve({
+      sessionId: 's-r04d',
+      count: 1,
+      feedbacks: {},
+      messages: [{ type: 'USER', text: '上一轮的问题' }]
+    })
+    await loading
+    await flushPromises()
+
+    // 失败宿主与错误卡保留（不得被历史整替顶掉）
+    const host = store.messages.find((message) => message.id === hostId)
+    expect(host).toBeDefined()
+    expect(host?.errorCard ?? null).not.toBeNull()
+    expect(host?.code).toBe(ErrorCode.UPSTREAM_FAILED)
+    expect(store.messages.some((message) => message.content === '上一轮的问题')).toBe(false)
+    // 非 409 不自动接流
+    expect(api.reattachRun).not.toHaveBeenCalled()
+    expect(store.loading).toBe(false)
+    expect(store.historyLoaded).toBe(true)
   })
 })
