@@ -27,13 +27,20 @@ class ToolResultEnvelopeTest {
 		assertThat(envelope.code()).isNull();
 		assertThat(envelope.retryable()).isFalse();
 		assertThat(envelope.evidence()).isNull();
-		assertThat(envelope.target()).containsExactly(Map.entry("taskId", 7),
+		assertThat(envelope.target()).containsExactly(Map.entry("taskId", "7"),
 				Map.entry("defCode", "CURRENCY"), Map.entry("step", "EXPORT"), Map.entry("page", "export"));
 
 		String json = envelope.toJson();
-		// 模型侧固定键面（null 也要在，不能让模型误读成"字段不存在"）
-		assertThat(json).contains("\"ok\":true").contains("\"code\":null").contains("\"outcome\":\"ok\"")
-				.contains("\"retryable\":false").contains("\"evidence\":null");
+		// 模型侧固定键面：类级 @JsonInclude(NON_NULL) 省略 null 键，非 null 的结局字段必须原样在。
+		@SuppressWarnings("unchecked")
+		Map<String, Object> parsedJson = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER
+			.readValue(json, Map.class);
+		assertThat(parsedJson).containsEntry("ok", true).containsEntry("outcome", "ok")
+				.containsEntry("retryable", false).doesNotContainKeys("code", "evidence");
+		// 反向配平：code 非 null 时必须原样保留，NON_NULL 只省略 null。
+		assertThat(com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readValue(
+				ToolResultEnvelope.failed("PRECHECK_NOT_PASSED", "预检未通过", "{}").toJson(), Map.class))
+				.containsEntry("code", "PRECHECK_NOT_PASSED");
 
 		ToolResultEnvelope parsed = ToolResultEnvelope.fromJson(json);
 		assertThat(parsed).isEqualTo(envelope);
@@ -122,8 +129,8 @@ class ToolResultEnvelopeTest {
 		@SuppressWarnings("unchecked")
 		Map<String, Object> parsed = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER
 			.readValue(ToolResultEnvelope.unwrapModelJson(json), Map.class);
-		assertThat(parsed).containsEntry("outcome", "ok");
-		assertThat((Map<String, Object>) parsed.get("target")).containsEntry("taskId", 7);
+		assertThat(parsed).containsEntry("outcome", "ok").doesNotContainKeys("code", "evidence");
+		assertThat((Map<String, Object>) parsed.get("target")).containsEntry("taskId", "7");
 		assertThat(String.valueOf(parsed.get("message")))
 			.contains(ToolResultLimiter.TRUNCATION_MARKER).contains("原 4 行").doesNotContain("第 4 行");
 	}
