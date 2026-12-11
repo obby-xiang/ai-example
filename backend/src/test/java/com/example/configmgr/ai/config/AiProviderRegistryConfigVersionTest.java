@@ -100,7 +100,7 @@ class AiProviderRegistryConfigVersionTest {
 			return value;
 		}).when(service).setting(anyString());
 		AiProviderRegistry registry = this.fixture.registry(service);
-		AiConfigService.ResolvedProvider resolved = service.resolveChatTarget("model-a").orElseThrow().provider();
+		AiConfigService.ResolvedProvider resolved = service.resolveChatTarget(this.provider.getId(), "model-a").orElseThrow().provider();
 
 		ProviderRuntime built = registry.runtimeFor(resolved);
 
