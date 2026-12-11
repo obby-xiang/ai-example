@@ -259,16 +259,48 @@ describe('定稿：前端工具用户投影与模型回执分离', () => {
 
 
 describe('定稿：恢复执行事实未知的用户投影', () => {
-  it('不重复执行，模型保留未知结局回执，用户摘要要求先核对页面', async () => {
+  it('completed/unknown 台账重放：不重复执行、段 unknown、回执不伪造成功', async () => {
+    // 执行事实未知的恢复由本地 completed 台账重放承接；旧的 UNCERTAIN_RECOVERY 固定技术摘要已退场，
+    // 用户核对现由权威恢复/manualRecovery 出口承接。
+    const unknownResult = '页面动作执行结果未知'
+    frontendTools.executeFrontendTool.mockResolvedValue({
+      ok: false,
+      outcome: 'unknown',
+      availability: 'available',
+      result: unknownResult
+    })
     const store = useAiStore()
     store.activeRunId = 'run-p03'
     const { message, frame } = armTool(store, 'uncertain-copy')
+
+    // 首次执行把 completed/unknown 写进本地台账（执行器必须给出真实结局，不得返回 undefined）。
     await store.runFrontendTool(message, frame)
+    expect(frontendTools.executeFrontendTool).toHaveBeenCalledTimes(1)
+    frontendTools.executeFrontendTool.mockClear()
+
+    // 恢复/重投：新页签读同一份 completed/unknown 台账 ⇒ 只重放，不再执行。
+    setActivePinia(createPinia())
+    const recovered = useAiStore()
+    recovered.activeRunId = 'run-p03'
+    const replay = armTool(recovered, 'uncertain-copy')
+    await recovered.runFrontendTool(replay.message, replay.frame)
+
     expect(frontendTools.executeFrontendTool).not.toHaveBeenCalled()
-    expect(toolPart(message, 'uncertain-copy')).toMatchObject({
-      status: 'unknown',
-      result: '恢复时无法确认此前是否已执行；本页签没有再次执行，请人工核对后再继续。',
-      userTextCode: 'UNCERTAIN_RECOVERY'
-    })
+    const part = toolPart(replay.message, 'uncertain-copy')
+    expect(part.status).toBe('unknown')
+    expect(part.result).toBe(unknownResult)
+    // 旧固定技术摘要与 userTextCode 已退场，不再把技术提示塞进用户投影。
+    expect(part.userTextCode).toBeUndefined()
+    expect(part.result).not.toContain('恢复时无法确认此前是否已执行')
+    // 模型收到 completed/unknown 的结果重放，不伪造成功。
+    expect(api.frontendToolResult).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        runId: 'run-p03',
+        toolCallId: 'uncertain-copy',
+        outcome: 'unknown',
+        result: unknownResult
+      }),
+      expect.objectContaining({ headers: expect.any(Object) })
+    )
   })
 })
