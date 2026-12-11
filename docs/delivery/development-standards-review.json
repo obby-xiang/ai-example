@@ -39095,6 +39095,51 @@
           "reason": "七份复制文件先逐一 sha256 与来源比对一致；随后仅 01/04/05/07 的本机路径 token 被替换为占位符（02/03/06 仍未变），替换范围与 README 声明一致；相对链接指向的 2026-12-09 文档存在；check-docs 通过 5/6，仅余既有 4 处旧仓名命中；standards 门禁按本记录复核。未运行外部产品，未做故障注入，相关结论均标注为原文推断。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:38fd3d20bae5e25129668f9216aee5e6291c69a66cbc33b53d5c94f57722b73b",
+      "status": "reviewed",
+      "reason": "按独立复审意见（CHANGES_REQUIRED，agent-383）对 00-调研总结.md 做 5 处精确修订，只改这一份文档：删除 01–07 中无据的 CopilotKit OSS 进程内 LRU / non-durable 两处表述（原第 98 行列表项、原第 158 行表格行）；把原第 157 行 AG-UI『无事件序号/恢复游标、无服务端 history API、不保证终态一致』改写为 02 可直接支撑的『无 per-message 序号；恢复依赖 transport 层 lastSeenEventId（02:83、02:140），replay 不恢复执行（02:119）』，并删去 02 未覆盖的 history API 与终态一致断言；删除第 192 行『SSE 明确 No resumption』分句，保留 02 支撑的官方 URL 与结论；第 84 行全称断言改为『本批已核查原文中未见』；第 78 行 ChatKit『官方不保证』改为『官方文档未承诺』。七份原文、README、代码与配置均未改动，未新增外部事实、未扩调研、未选施工架构。",
+      "reviewedAt": "2026-12-11T15:14:02.000Z",
+      "reviewer": "DeepSeek施工agent-371（落实独立复审agent-383意见）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/research/ai-recovery-industry-2026-12-11/00-调研总结.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对 5 处修订：删除 2 处无本批来源的 CopilotKit OSS LRU 表述；AG-UI 不可照搬行改为只引用 02:83/02:140/02:119 可支撑的协议事实并移除未覆盖断言；删除 SSE No resumption 分句；两处全称/强断言降级为『本批已核查原文中未见』与『官方文档未承诺』。修订只动归纳表述与来源标注，未触碰版本坐标、对照表数据、官方 URL、本项目实证与会话 1796998835172 的引述；改后重新检索 LRU/non-durable/没有一家/官方不保证/No resumption/无服务端 history/终态一致，仅剩本项目 §5.3 的 outbox 终态一致性能力描述。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本次只改 markdown 归纳文档的表述与来源标注，未新增、升级或替换任何依赖。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "没有 Java、TypeScript、Vue 代码或 API/JSON 契约变化，修订仅涉及研究文档文字。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改日志级别、异常处理路径或对外错误文案；删改的是对外部框架的转述。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改产品交互、界面、卡片或用户可见文案，文档不在产品运行时链路上。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改本项目 AG-UI/SSE、Redis 脚本、锁、事务或并发实现；修订只删去对外部协议的无据概括并补回 02 的行号依据。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 SSE 分帧、UTF-8、代理对或流解析代码与说明。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "按复审 5 条逐条落地并回读确认无残留；standards 指纹按修订后的暂存区重新计算（旧 c93c0182 不复用，父 ledger 为严格前缀）；实际执行 check-d6-sync --standards、check-docs、git diff --cached --check 与 pre-commit，check-docs 只允许既有 4 处旧仓名命中。未运行任何外部框架实例、未做断网/刷新/崩溃故障注入，NOT_RUN 边界与原总结一致。"
+        }
+      }
     }
   ]
 }
