@@ -9,6 +9,8 @@ import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.service.TaskService;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -71,6 +73,27 @@ class FileUploadDefCodesContractTest {
     @DynamicPropertySource
     static void storagePath(DynamicPropertyRegistry registry) {
         registry.add("app.file.storage-path", STORAGE_ROOT::toString);
+    }
+
+    @BeforeEach
+    void resetStorageBeforeEach() throws IOException {
+        resetStorageRoot();
+    }
+
+    @AfterEach
+    void resetStorageAfterEach() throws IOException {
+        resetStorageRoot();
+    }
+
+    private static void resetStorageRoot() throws IOException {
+        if (Files.exists(STORAGE_ROOT)) {
+            try (Stream<Path> walk = Files.walk(STORAGE_ROOT)) {
+                for (Path path : walk.sorted(Comparator.reverseOrder()).toList()) {
+                    Files.deleteIfExists(path);
+                }
+            }
+        }
+        Files.createDirectories(STORAGE_ROOT);
     }
 
     @AfterAll
