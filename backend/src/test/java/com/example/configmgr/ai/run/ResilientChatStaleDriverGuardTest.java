@@ -132,6 +132,9 @@ class ResilientChatStaleDriverGuardTest {
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.empty().toMap());
+		long now = System.currentTimeMillis();
+		snapshot.setCreatedAtMs(now);
+		snapshot.setTurnStartedAtMs(now - 1L);
 		// 本轮输入历史（与记忆写回用例同口径）：终局整窗 = 1 条 user + 1 条 assistant。
 		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("第一轮问题"))));
 		this.store.save(snapshot);
@@ -196,6 +199,7 @@ class ResilientChatStaleDriverGuardTest {
 
 	private List<Map<String, Object>> runTurn() {
 		this.store.seedArchive(RUN_ID, FrameContract.fixture("start", 1L, "runId", RUN_ID, "sessionId", SESSION_ID));
+		UiSnapshotTestWiring.seedSnapshotForArchive(this.store, RUN_ID, 1L, 101L);
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
 		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("第一轮问题")), out);

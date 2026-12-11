@@ -153,7 +153,7 @@ class ReasoningOriginStampTest {
 
 	@Test
 	void finishStampsTheNeutralOriginOfTheFrozenSnapshot() {
-		seedRun(PROVIDER_ID, MODEL_ID);
+		seedRunWithSnapshot(PROVIDER_ID, MODEL_ID, List.of());
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(
 				reasoningChunk("先想一步。"), chunk("答案"), terminal("stop")));
 
@@ -161,9 +161,9 @@ class ReasoningOriginStampTest {
 
 		AssistantMessage written = lastAssistant(this.repository.findByConversationId(SESSION_ID));
 		assertThat(written.getMetadata()).as("来源标记随消息进记忆（跨实例/续跑都能读到）")
-			.containsEntry(ReasoningOrigin.KEY_PROVIDER_ID, PROVIDER_ID)
 			.containsEntry(ReasoningOrigin.KEY_MODEL_ID, MODEL_ID)
 			.containsEntry(ResilientChatService.REASONING_METADATA_KEY, "先想一步。");
+		assertThat(providerIdOf(written.getMetadata())).as("来源供应方随消息进记忆").isEqualTo(PROVIDER_ID);
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		assertThat(providerIdOf(lastAssistant(this.codec.deserializeAll(snapshot.getMessageJson())).getMetadata()))
 			.as("快照与记忆同源").isEqualTo(PROVIDER_ID);
@@ -171,7 +171,7 @@ class ReasoningOriginStampTest {
 
 	@Test
 	void cancelStampsOriginOnTheStoppedAssistant() {
-		seedRun(PROVIDER_ID, MODEL_ID, List.of(new UserMessage("问题")));
+		seedRunWithSnapshot(PROVIDER_ID, MODEL_ID, List.of(new UserMessage("问题")));
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.concat(
 				Flux.just(chunk("半截正文")),
 				Flux.error(new StreamViolationException(StreamViolationException.CANCELLED, "本轮已取消"))));
@@ -200,13 +200,13 @@ class ReasoningOriginStampTest {
 
 		assertThat(stamped.getMetadata()).as("原有键一个不少（不解析、不截断）")
 			.containsAllEntriesOf(metadata)
-			.containsEntry(ReasoningOrigin.KEY_PROVIDER_ID, 7L)
 			.containsEntry(ReasoningOrigin.KEY_MODEL_ID, "model-a");
+		assertThat(providerIdOf(stamped.getMetadata())).isEqualTo(7L);
 		assertThat(stamped.getText()).isEqualTo("正文");
 
 		AssistantMessage restamped = ReasoningOrigin.stamp(stamped, 8L, "model-b");
 		assertThat(restamped).as("已有来源的消息不再改写（provenance 不可被后来者覆盖）").isSameAs(stamped);
-		assertThat(restamped.getMetadata()).containsEntry(ReasoningOrigin.KEY_PROVIDER_ID, 7L);
+		assertThat(providerIdOf(restamped.getMetadata())).isEqualTo(7L);
 	}
 
 	@Test
@@ -235,22 +235,47 @@ class ReasoningOriginStampTest {
 
 	// ── 辅助 ────────────────────────────────────────────────────────────────
 
-	private void seedRun(Long providerId, String modelId) {
-		seedRun(providerId, modelId, List.of());
+	private RunSnapshot seedRun(Long providerId, String modelId) {
+		return seedRun(providerId, modelId, List.of());
 	}
 
-	private void seedRun(Long providerId, String modelId, List<Message> history) {
+	private RunSnapshot seedRun(Long providerId, String modelId, List<Message> history) {
 		RunSnapshot snapshot = this.store.create(RUN_ID, SESSION_ID, AiContext.empty(), history,
 				this.codec, providerId, modelId, new RunSnapshot.FrozenParams(0.1d, null, null, false));
 		snapshot.setContext(AiContext.empty().toMap());
 		this.store.save(snapshot);
 		this.store.seedArchive(RUN_ID, FrameContract.fixture("start", 1L, "runId", RUN_ID, "sessionId", SESSION_ID));
+		return snapshot;
 	}
 
-	/** metadata 里的 providerId 经 JSON 往返会变成 Integer —— 断言统一按数值比。 */
+	/**
+	 * 目标方法的时间锚与同源快照：seed 后补持久时间锚，再按同一份归档重放权威 UI 快照。
+	 * legacy 用例不走本辅助，保持其原有 C9 红。
+	 */
+	private void seedRunWithSnapshot(Long providerId, String modelId, List<Message> history) {
+		RunSnapshot snapshot = seedRun(providerId, modelId, history);
+		long now = System.currentTimeMillis();
+		snapshot.setCreatedAtMs(now);
+		snapshot.setTurnStartedAtMs(now - 1L);
+		this.store.save(snapshot);
+		UiSnapshotTestWiring.seedSnapshotForArchive(this.store, RUN_ID, 1L, 101L);
+	}
+
+	/** metadata 里的 providerId 可能经 JSON 往返为 Integer 或字符串 —— 断言统一按数值比。 */
 	private static long providerIdOf(Map<String, Object> metadata) {
 		Object value = metadata.get(ReasoningOrigin.KEY_PROVIDER_ID);
-		return value instanceof Number number ? number.longValue() : -1L;
+		if (value instanceof Number number) {
+			return number.longValue();
+		}
+		if (value instanceof String text) {
+			try {
+				return Long.parseLong(text);
+			}
+			catch (NumberFormatException ignored) {
+				return -1L;
+			}
+		}
+		return -1L;
 	}
 
 	private void runTurn() {
