@@ -79,7 +79,18 @@ class PerDriveTerminalFrameTest {
 
 	private final MessageJsonCodec codec = new MessageJsonCodec();
 
-	private final RunStore store = new RunStore(this.fake.redis, this.properties);
+	private final RunStore store = new RunStore(this.fake.redis, this.properties) {
+		/** 轻装配把帧面与运行态拆成两个替身：快照读口接回帧面同一份物化数据（读失败仍如实返回 null）。 */
+		@Override
+		public String readUiSnapshot(String runId) {
+			return PerDriveTerminalFrameTest.this.frames.uiSnapshot(runId);
+		}
+
+		@Override
+		public Long readUiSnapshotVersion(String runId) {
+			return PerDriveTerminalFrameTest.this.frames.uiSnapshotVersion(runId);
+		}
+	};
 
 	/** 事件日志替身：当前归档由 FrameStore 拥有（RunStore 不再持有 events），断言读同一实例。 */
 	private final InMemoryFrameStore frames = new InMemoryFrameStore();
@@ -170,9 +181,7 @@ class PerDriveTerminalFrameTest {
 		String firstCode = terminalCode(afterFirst.get(afterFirst.size() - 1));
 
 		// 二次驱动的语义：快照改回 RUNNING 再驱动一次（归档保留上一次的 error）
-		RunSnapshot running = this.store.get(RUN_ID);
-		running.setStatus(RunSnapshot.RUNNING);
-		this.store.save(running);
+		markRunningForRetry();
 		when(this.chatModel.stream(any(Prompt.class)))
 			.thenReturn(Flux.concat(Flux.just(chunk("半截正文")), Flux.just(terminal("content_filter"))));
 		drive();
@@ -206,9 +215,7 @@ class PerDriveTerminalFrameTest {
 		List<Map<String, Object>> afterFirst = this.frames.readFrom(RUN_ID, 0L, 0);
 		assertThat(terminalTypes(afterFirst)).containsExactly("error");
 
-		RunSnapshot running = this.store.get(RUN_ID);
-		running.setStatus(RunSnapshot.RUNNING);
-		this.store.save(running);
+		markRunningForRetry();
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(chunk("重试成功"), terminal("stop")));
 		drive();
 
@@ -248,7 +255,23 @@ class PerDriveTerminalFrameTest {
 
 	// ───────────────────────── 辅助 ─────────────────────────
 
+	/**
+	 * 把上一驱动后的终态现场改回 RUNNING（续跑驱动前）。
+	 *
+	 * <p>生产快照写脚本在同一步刷新轻量状态键（{@code KEYS[2]}）；轻装配 fake 未建模该键，
+	 * 这里按生产同一步的产物补写，避免下一次 terminal commit 读到上一驱动的 FAILED/DONE 而误判 ALREADY_TERMINAL。
+	 */
+	private void markRunningForRetry() {
+		RunSnapshot running = this.store.get(RUN_ID);
+		running.setStatus(RunSnapshot.RUNNING);
+		this.store.save(running);
+		this.fake.strings.put(this.store.runStateKey(RUN_ID), RunSnapshot.RUNNING);
+	}
+
 	private void drive() {
+		// 每次驱动前按当前归档重放一份同源 UI 快照：次驱动 hydrate 读到的就是上一驱动真实落的帧
+		// （生产里这一步由帧面边界物化完成；轻装配下必须显式接回，不能放宽“快照缺失”的失败关闭）。
+		UiSnapshotTestWiring.seedSnapshotForFrames(this.frames, RUN_ID, 1L, 101L);
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("问题")), out);
 	}
