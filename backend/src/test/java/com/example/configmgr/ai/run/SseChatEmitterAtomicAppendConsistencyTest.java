@@ -204,6 +204,14 @@ class SseChatEmitterAtomicAppendConsistencyTest {
 			if (seq instanceof Number number) {
 				out.add(number.longValue());
 			}
+			else if (seq instanceof String text) {
+				try {
+					out.add(Long.parseLong(text));
+				}
+				catch (NumberFormatException ignored) {
+					// 非数字 seq 不参与本断言
+				}
+			}
 		}
 		return out;
 	}
