@@ -296,7 +296,7 @@ test.describe('@stub L 工具全量面（12b）', () => {
     expect(listTasks?.lang).toBe('zh')
     const createTask = data.tools.find((tool) => tool.name === 'create_task')
     expect(createTask?.titleKey).toBe('tool.create_task.title')
-    // 展示名只走前端 i18n，风险/通道来自注解
+    // 只校验注解元数据契约：展示名走前端 i18n，风险/通道来自注解；不校验披露顺序，也不做 YAML 前后对比
     expect(listTasks?.riskLevel).toBe('READ')
     expect(listTasks?.channel).toBe('BACKEND')
   })

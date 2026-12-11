@@ -26,8 +26,13 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * 工具定义收敛基线：YAML 覆盖与加载器删除前后，13 个工具在真实注册、schema 归一化和披露路径上的
- * 名称/顺序、模型侧 description、inputSchema 及 scope/risk/channel/category 必须逐字不变。
+ * 工具定义收敛基线：注解迁移后与加载器删除前后，13 个工具在真实注册、schema 归一化和披露路径上的
+ * 名称集合（按名称排序后的逐项定义）、模型侧 description、inputSchema 及
+ * scope/risk/channel/category 必须逐字不变。
+ *
+ * <p>本测试不注册 YAML 覆盖源，因此不比较“YAML 生效时”的状态；迁移内容等价由 10 条 YAML
+ * 有效文本与 {@code @Tool} description 的独立 SHA-256 对账支撑。披露顺序不是本批稳定契约，
+ * 测试对名称和输出行都排序，不声称顺序不变。
  *
  * <p>description 与 schema 以 UTF-8 全量 SHA-256 固化：任一字面差异都会让基线变红，
  * 而不是靠抽样关键字漏掉标点或空白漂移。
