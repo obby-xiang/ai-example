@@ -290,15 +290,15 @@ class ToolDefinitionOverridesTest {
         assertTrue(!downloadDescription.contains("任务已完成时用它"),
                 "旧口径（已完成为由推荐下载）必须删除：" + downloadDescription);
         assertTrue(downloadDescription.contains("用户明确"), downloadDescription);
-        assertTrue(downloadDescription.contains("不要仅凭状态自动下载"), downloadDescription);
-        assertTrue(downloadDescription.contains("任务已完成（COMPLETED）本身不是新导出或下载授权"),
+        assertTrue(downloadDescription.contains("不得在作业启动后自动下载"), downloadDescription);
+        assertTrue(downloadDescription.contains("FAILED/COMPLETED 本身都不授权下载"),
                 downloadDescription);
         assertFalse(downloadDescription.contains("start_export"),
                 "下载描述不得再引用已退出的 start_export：" + downloadDescription);
         assertFalse(downloadDescription.contains("不要用它替代"),
                 "旧 start_export 替代口径必须删除：" + downloadDescription);
 
-        assertEquals("2026-12-07.1", shipped.version(), "改描述必须发新 version");
+        assertEquals("2026-12-07.6", shipped.version(), "改描述必须发新 version");
     }
 
     /**
