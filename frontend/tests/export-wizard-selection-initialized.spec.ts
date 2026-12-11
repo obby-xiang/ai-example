@@ -12,6 +12,7 @@ import ExportWizardView from '@/views/ExportWizardView.vue'
 import { getPageHandler, useWorkspaceStore } from '@/stores/workspace'
 import { useAiStore } from '@/stores/ai'
 import type { ChatMessage } from '@/types/ai'
+import { installIdentityFixture } from './ai-identity-fixture'
 
 const routeHolder = vi.hoisted(() => ({ route: null as unknown as { query: { taskId: string } } }))
 const api = vi.hoisted(() => ({
@@ -146,6 +147,7 @@ beforeEach(() => {
   setActivePinia(createPinia())
   routeHolder.route.query.taskId = '7'
   vi.resetAllMocks()
+  installIdentityFixture({ sessionId: 7001 })
   api.getFiles.mockResolvedValue([])
   api.selectDefs.mockResolvedValue({})
   api.goToStep.mockResolvedValue(exportTask())
@@ -222,7 +224,7 @@ describe('默认全选与显式空集', () => {
     expect(workspace.selectionInitialized).toBe(true)
   })
 
-  it('用户取消最后一项时保持已选状态且不发送空自动保存', async () => {
+  it('用户取消最后一项时形成显式空集且不发送空自动保存', async () => {
     const wrapper = await mountWizard(exportTask({items: [{defCode: 'DEF_A'}]}))
     const workspace = useWorkspaceStore()
     const selector = wrapper.findComponent({name: 'DefSelector'})
@@ -240,8 +242,10 @@ describe('默认全选与显式空集', () => {
       vi.useRealTimers()
     }
 
-    expect(selector.props('modelValue')).toEqual(['DEF_A'])
-    expect(workspace.selectedDefs).toEqual(['DEF_A'])
+    // 显式空集是用户真实选择：不自动回填，也不发空自动保存。
+    expect(selector.props('modelValue')).toEqual([])
+    expect(workspace.selectedDefs).toEqual([])
+    expect(workspace.selectionInitialized).toBe(true)
     expect(api.selectDefs).not.toHaveBeenCalled()
     expect(vi.mocked(ElMessage.warning).mock.calls.length).toBe(warningsBefore)
     expect(vi.mocked(ElMessage.error).mock.calls.length).toBe(errorsBefore)
