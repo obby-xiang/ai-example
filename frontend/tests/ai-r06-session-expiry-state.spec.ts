@@ -33,13 +33,14 @@ beforeEach(() => {
 })
 
 describe('R06 · sessionExpiryPrompted 的 state 归属', () => {
+  // 首用例承担 @/stores/ai 的冷启动动态解析（实测约 5.6s），给目标 10s 超时；其余用例不受影响。
   it('sessionExpiryPrompted 是 $state 上的数组字段', async () => {
     const { useAiStore } = await import('@/stores/ai')
     const store = useAiStore()
 
     expect(Object.prototype.hasOwnProperty.call(store.$state, 'sessionExpiryPrompted')).toBe(true)
     expect(Array.isArray(store.$state.sessionExpiryPrompted)).toBe(true)
-  })
+  }, 10_000)
 
   it('ALIVE 探测清去重键且不抛错', async () => {
     const { useAiStore } = await import('@/stores/ai')
