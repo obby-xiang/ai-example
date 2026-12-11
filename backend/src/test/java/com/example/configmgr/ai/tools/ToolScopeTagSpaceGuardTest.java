@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.tools;
 
+import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolScope;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.Resource;
@@ -43,12 +44,13 @@ class ToolScopeTagSpaceGuardTest {
     private static final List<String> RESERVED_PAGE_TAGS = List.of("page:export", "page:import");
 
     /**
-     * 扫描下限：防止"扫描自身坏掉"被当成"没有违规"（当前 <b>37</b> 个 {@code @ToolScope} 声明）。
+     * 扫描下限：防止"扫描自身坏掉"被当成"没有违规"（当前 <b>31</b> 个 {@code @ToolScope} 声明：
+     * 13 个生产工具 + 18 个测试夹具）。
      *
-     * <p>26 → 37 是"披露不变量"整改的一部分：下限贴着真实声明数，才能让"整批工具静默消失"
-     * 或"扫描面被缩窄"暴露成红测（少 11 个工具不会被 26 的下限发现）。
+     * <p>下限贴着真实声明数，才能让"扫描面被缩窄"暴露成红测；生产工具面的关键声明另由
+     * {@link #scanCoversWholeSourceTree()} 逐个钉住，不依赖总数精确值。
      */
-    private static final int MIN_DECLARATIONS = 37;
+    private static final int MIN_DECLARATIONS = 31;
 
     @Test
     void noToolScopeUsesReservedWizardPageTags() {
@@ -78,6 +80,23 @@ class ToolScopeTagSpaceGuardTest {
         // 注：全仓 page:* 实际只用到 page:tasks —— 真实前端上下文里 tasks/definitions/data 三页
         // 也只有任务中心这一档被工具使用（守卫只保证"读到了东西 + 没有保留粒度"）。
         assertThat(declarations).as("全仓 @ToolScope 声明数").hasSizeGreaterThanOrEqualTo(MIN_DECLARATIONS);
+        // 生产工具方法面逐个钉住现行 @ToolScope（AiTools 10 + KbTools 3）：总数下限挡不住
+        // “生产声明整批消失、同时测试夹具增加”的聚合漂移；测试夹具不在此精确锁定。
+        assertThat(declarations)
+                .containsEntry("com.example.configmgr.ai.tools.AiTools#listConfigDefs", List.of("*"))
+                .containsEntry("com.example.configmgr.ai.tools.AiTools#getConfigDef", List.of("*"))
+                .containsEntry("com.example.configmgr.ai.tools.AiTools#listTasks", List.of("*"))
+                .containsEntry("com.example.configmgr.ai.tools.AiTools#getWorkspaceState", List.of("*"))
+                .containsEntry("com.example.configmgr.ai.tools.AiTools#checkJobStatus", List.of("page:tasks", "task:*"))
+                .containsEntry("com.example.configmgr.ai.tools.AiTools#readToolResult", List.of("*"))
+                .containsEntry("com.example.configmgr.ai.tools.AiTools#createTask", List.of("*"))
+                .containsEntry("com.example.configmgr.ai.tools.AiTools#downloadExportFiles",
+                        List.of(AiToolNames.SCOPE_EXPORT_EXECUTION))
+                .containsEntry("com.example.configmgr.ai.tools.AiTools#navigateTo", List.of("*"))
+                .containsEntry("com.example.configmgr.ai.tools.AiTools#generativeForm", List.of("*"))
+                .containsEntry("com.example.configmgr.ai.kb.KbTools#kbSearch", List.of("*"))
+                .containsEntry("com.example.configmgr.ai.kb.KbTools#kbReadDoc", List.of("*"))
+                .containsEntry("com.example.configmgr.ai.kb.KbTools#kbLookupTerm", List.of("*"));
         assertThat(allPatterns).contains("page:tasks", "task:*", "*");
         // 保留粒度未被使用（与上一条同源，此处从"标签集合"角度再钉一次）
         assertThat(allPatterns).doesNotContainAnyElementsOf(RESERVED_PAGE_TAGS);
