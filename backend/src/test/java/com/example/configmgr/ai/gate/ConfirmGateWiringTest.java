@@ -150,6 +150,9 @@ class ConfirmGateWiringTest {
         when(this.store.idemFor(eq(RUN_ID), anyString())).thenReturn(null);
         when(this.store.tryClaimExecution(eq(RUN_ID), anyString(), anyString()))
             .thenReturn(new RunStore.ClaimResult(RunStore.ClaimOutcome.WON, 0L, 0L));
+        when(this.store.isExecutionCompletedWithLedger(eq(RUN_ID), any(PendingToolCall.class), anyString(),
+                org.mockito.ArgumentMatchers.anyLong(), anyString(), org.mockito.ArgumentMatchers.anyBoolean()))
+            .thenReturn(true);
         when(this.store.instanceId()).thenReturn("test-instance");
 
         // AR-03 起 create_task 是 DANGER（确认门），不再属于"直接执行"清单；
