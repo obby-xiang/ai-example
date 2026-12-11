@@ -38790,6 +38790,28 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未修改 SSE 分块、UTF-8 或 Unicode 解析。"},
         "verification-review": {"status":"checked","reason":"原始生产探针 1F/2P → 单文件 4/4（after-spec.log）；typecheck 非空日志 exit=0；yarn build exit=0；相邻类、全量、E2E、真实后端为 NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:c825fb3f89003b0995989dee549dbe3a15682fe4dc919b1aa6d82822c163da1c",
+      "status": "reviewed",
+      "reason": "按K3 APPROVED_PLAN（agent-o1uvxaaa）实施导出筛选文本归一化边界修复：ExportFilterConditionValidator.textValue 在方法开头将 null 视为未设置并返回 null，保留后续 instanceof String 检查与 StringUtils.isBlank 空白归一；数字/布尔/对象/数组等其他非字符串仍抛 IllegalArgumentException。仅改该生产文件与既有测试诊断断言增强（report.checks 失败现场），未改 AiJsonUtils/ObjectMapperCustomizers/StringStripToNull/ToolPreflightService 或其他 validator/JSON 场景。生产文件已用 IDEA Reformat Code（返回 ok，无格式变化）格式化；-DskipTests compile BUILD SUCCESS，target/classes 中该类字节码含 null→return null 分支；单方法 1/1、单类 33/33 均 BUILD SUCCESS。相邻类、全量、E2E、真实 Redis/模型为 NOT_RUN。",
+      "reviewedAt": "2026-12-11T11:28:23+08:00",
+      "reviewer": "DeepSeek施工agent-371（wire自证：agentId/usageAgentId=agent-371，modelAlias/usageModel=DeepSeek/deepseek-flash）；K3.1 Pro agent-o1uvxaaa APPROVED_PLAN",
+      "specChanges": [
+        {"change":"导出筛选文本值归一化边界把 null 视为未设置：textValue(null) 返回 null，不再抛“Export filter value must be a string”。","reason":"全局 JSON 反序列化已将空白文本归一为 null；该边界未识别 null，导致非必填空白文本字段被当成非字符串拒绝，预检 CONDITIONS_DECIDED 失败。","impact":"非必填空白文本被跳过、条件归一为空；非空文本、必填校验、未知字段/操作符、数字/布尔/对象/数组等非字符串继续 fail-closed；其他 preflight 检查与导出语义不变。"}
+      ],
+      "files": [
+        {"path":"backend/src/main/java/com/example/configmgr/export/filter/ExportFilterConditionValidator.java","status":"checked","reason":"逐 hunk 核对：仅 textValue 方法开头新增 value == null → return null；其后 instanceof String 与 StringUtils.isBlank 逻辑原样保留；其他方法/校验未改。IDEA Reformat Code 覆盖该文件，结果为 ok（无变化）。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"checked","reason":"未新增依赖，继续使用既有 StringUtils.isBlank 与 instanceof 判定。"},
+        "java-api-style": {"status":"checked","reason":"仅方法内新增空值前置分支，无签名/API 变化；命名与结构未改。"},
+        "logging-exception-safety": {"status":"checked","reason":"null 不再抛非字符串异常；其他非字符串仍抛同一 IllegalArgumentException，不吞异常、不降级。"},
+        "toc-interaction": {"status":"checked","reason":"无用户文案或交互变化；修复的是预检条件归一化边界。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"不涉及协议、Redis、锁或并发。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"不涉及 SSE 分块、UTF-8/Unicode 解析或序列化实现。"},
+        "verification-review": {"status":"checked","reason":"生产文件 IDEA Reformat Code ok；-DskipTests compile BUILD SUCCESS 且 target/classes 字节码含 null 分支；ExportStartFormTest#launchPreflightSkipsBlankText 1/1、单类 33/33 BUILD SUCCESS；相邻类、全量、E2E、真实 Redis/模型为 NOT_RUN。"}
+      }
     }
   ]
 }

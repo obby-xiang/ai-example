@@ -311,6 +311,9 @@ public class ExportFilterConditionValidator {
     }
 
     private static String textValue(Object value) {
+        if (value == null) {
+            return null;
+        }
         if (!(value instanceof String text)) {
             throw new IllegalArgumentException("Export filter value must be a string");
         }
