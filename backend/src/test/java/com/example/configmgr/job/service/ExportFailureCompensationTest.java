@@ -1,15 +1,23 @@
 package com.example.configmgr.job.service;
 
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.data.repo.ConfigDataRowRepository;
+import com.example.configmgr.definition.repo.ConfigDefinitionRepository;
+import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.excel.ExcelWriter;
+import com.example.configmgr.export.filter.ExportJobInput;
+import com.example.configmgr.export.filter.ExportJobInputStore;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.entity.JobItem;
 import com.example.configmgr.job.repo.JobItemRepository;
 import com.example.configmgr.job.repo.JobRepository;
+import com.example.configmgr.support.ConfigSeedFixtures;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.service.TaskService;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -18,12 +26,14 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.when;
 
 /**
  * I-4 端到端回归：导出成功路径先写条目 COMPLETED，随后写盘失败。
@@ -46,6 +56,16 @@ class ExportFailureCompensationTest {
     @MockitoBean
     private ExcelWriter excelWriter;
 
+    @MockitoBean
+    private ExportJobInputStore inputStore;
+
+    @Autowired
+    private DefinitionService definitionService;
+    @Autowired
+    private ConfigDefinitionRepository definitionRepository;
+    @Autowired
+    private ConfigDataRowRepository dataRowRepository;
+
     @Autowired
     private ExportJobRunner exportJobRunner;
     @Autowired
@@ -58,6 +78,21 @@ class ExportFailureCompensationTest {
     private TaskItemRepository taskItemRepository;
     @Autowired
     private TaskFileRepository taskFileRepository;
+
+    /** 产品已不内置 SYS_PARAM 种子：本类需要真实定义才能进入逐条目处理（测试自有，幂等）。 */
+    @BeforeEach
+    void seedSysParamDefinition() {
+        ConfigSeedFixtures.ensureDefinition(this.definitionService, this.definitionRepository,
+                ConfigSeedFixtures.definition(SYS_PARAM, "系统参数",
+                        ConfigSeedFixtures.string("paramKey", "参数键", true, true),
+                        ConfigSeedFixtures.string("paramValue", "参数值", true, false),
+                        ConfigSeedFixtures.string("paramType", "参数类型", false, false),
+                        ConfigSeedFixtures.bool("editable", "可编辑", false, false)));
+        // 断言要求条目 processed/total > 0：补一条测试自有数据行（不恢复生产种子/DataSeedRunner）。
+        ConfigSeedFixtures.ensureRows(this.dataRowRepository, List.of(ConfigSeedFixtures.row(SYS_PARAM,
+                "GLOBAL", null, "P1",
+                ConfigSeedFixtures.data("paramKey", "k", "paramValue", "v", "paramType", "t", "editable", true))));
+    }
 
     @Test
     void failedExcelWriteDowngradesCompletedItemAndLeavesNoArtifact() throws Exception {
@@ -72,7 +107,12 @@ class ExportFailureCompensationTest {
         job.setJobType(Job.JobType.EXPORT);
         job.setStatus(Job.JobStatus.PENDING);
         job = jobRepository.save(job);
-        exportJobRunner.run(job);
+        // 生产由 createAndStartExport 先冻结输入；本用例直接驱动 runner，按同一形状补测试自有冻结输入。
+        when(this.inputStore.read(1L, 101L, job.getId())).thenReturn(new ExportJobInput(task.getId(),
+                List.of(new ExportJobInput.Item(SYS_PARAM, Map.of())), 1L, "i4-export-failure-fingerprint"));
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            exportJobRunner.run(job);
+        }
 
         Job storedJob = jobRepository.findById(job.getId()).orElseThrow();
         assertThat(storedJob.getStatus()).as("写盘失败 → 作业 FAILED")

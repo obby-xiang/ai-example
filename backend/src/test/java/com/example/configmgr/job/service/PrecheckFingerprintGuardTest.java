@@ -295,9 +295,16 @@ class PrecheckFingerprintGuardTest {
     }
 
     private long jobIdOf(String createResponseBody) {
-        var matcher = java.util.regex.Pattern.compile("\"id\"\\s*:\\s*(\\d+)").matcher(createResponseBody);
-        assertThat(matcher.find()).as("建作业响应中应有 id: " + createResponseBody).isTrue();
-        return Long.parseLong(matcher.group(1));
+        try {
+            var id = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.readTree(createResponseBody)
+                    .path("data").path("id");
+            assertThat(id.isMissingNode() || id.isNull())
+                    .as("建作业响应中应有 data.id: " + createResponseBody).isFalse();
+            return id.isNumber() ? id.longValue() : Long.parseLong(id.asText());
+        }
+        catch (Exception ex) {
+            throw new AssertionError("无法解析建作业响应: " + createResponseBody, ex);
+        }
     }
 
     private Job waitTerminal(long jobId) throws InterruptedException {
