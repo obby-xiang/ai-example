@@ -185,8 +185,10 @@ class TaxUnitExportExecutionTest {
         ExportJobInput.Item unsupported = new ExportJobInput.Item(DEF_115,
                 Map.of("taxCalcCommunityCode", List.of("0001")));
 
-        assertThat(this.conditionValidator.normalizeLaunchItem(unsupported).conditions()).isEmpty();
-        Job finished = runExport(List.of(new ExportJobInput.Item(DEF_115, commonCondition("0001"))));
+        ExportJobInput.Item normalized = this.conditionValidator.normalizeLaunchItem(unsupported);
+        assertThat(normalized.conditions()).isEmpty();
+        // 生产 launch 后传给 runner 的是归一化结果（不是原始公共条件），此处按同一路径传 same instance。
+        Job finished = runExport(List.of(normalized));
 
         assertThat(finished.getStatus()).isEqualTo(Job.JobStatus.COMPLETED);
         assertThat(this.exported.get(DEF_115)).hasSize(1);
