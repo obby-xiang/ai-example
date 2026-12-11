@@ -44,6 +44,7 @@ import java.util.concurrent.ScheduledExecutorService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
@@ -240,6 +241,8 @@ class MemoryWindowWiringTest {
 		this.properties.getMemory().setTokenBudget(6_000);
 		this.properties.getMemory().setMinMessages(2);
 		seedSuspendedRun(turns(10, 1700));
+		when(this.resumedChatService.systemPromptText(any(AiContext.class), anyBoolean()))
+			.thenReturn("AUTHORITATIVE SYSTEM");
 		when(this.resumeRegistry.of(RUN_ID)).thenReturn(this.emitter);
 		doAnswer(invocation -> {
 			invocation.getArgument(0, Runnable.class).run();
@@ -250,18 +253,32 @@ class MemoryWindowWiringTest {
 
 		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
 		AssertCaptor captor = captureHandedOffHistory();
-		assertThat(captor.history).hasSize(6);
-		assertThat(ContextEstimator.estimateMessages(captor.history)).isLessThanOrEqualTo(6_000);
-		assertThat(captor.history.get(0).getMessageType()).isEqualTo(MessageType.USER);
+		// 交棒历史 = 1 条权威 SYSTEM + 6 条 body（总数 7）；SYSTEM 不可裁剪且复位最前。
+		assertThat(captor.history).hasSize(7);
+		assertThat(captor.history.stream()
+			.filter(message -> message.getMessageType() == MessageType.SYSTEM)
+			.toList()).hasSize(1);
+		assertThat(captor.history.getFirst().getMessageType()).isEqualTo(MessageType.SYSTEM);
+		assertThat(captor.history.getFirst().getText()).isEqualTo("AUTHORITATIVE SYSTEM");
+		List<Message> body = captor.history.subList(1, captor.history.size());
+		assertThat(body).hasSize(6);
+		assertThat(body.getFirst().getMessageType()).isEqualTo(MessageType.USER);
+		assertThat(ContextEstimator.estimateMessages(body)).isLessThanOrEqualTo(6_000);
 		assertThat(result.body()).as("B5：不再返回无消费者的 memoryWindow* 载荷")
 			.doesNotContainKey("memoryWindowTrimmed")
 			.doesNotContainKey("memoryWindow");
-		assertThat(eventLines()).anyMatch(line -> line.startsWith("event=memory_window "));
+		// MemoryWindow.emit 的 before/after 取 Plan.beforeCount/afterCount（含 SYSTEM）：
+		// 重建后 1 SYSTEM + 20 body = 21，裁剪后 1 SYSTEM + 6 body = 7。
+		assertThat(eventLines()).anyMatch(line -> line.startsWith("event=memory_window ")
+			&& line.contains("before=21") && line.contains("after=7")
+			&& line.contains("droppedTurns=7") && line.contains("budget=6000"));
 	}
 
 	@Test
 	void resumeUnderBudgetHandsOffTheFullHistory() {
 		seedSuspendedRun(turns(2, 50));
+		when(this.resumedChatService.systemPromptText(any(AiContext.class), anyBoolean()))
+			.thenReturn("AUTHORITATIVE SYSTEM");
 		when(this.resumeRegistry.of(RUN_ID)).thenReturn(this.emitter);
 		doAnswer(invocation -> {
 			invocation.getArgument(0, Runnable.class).run();
@@ -270,7 +287,15 @@ class MemoryWindowWiringTest {
 
 		ResumeService.ResumeResult result = this.resumeService.resume(RUN_ID);
 
-		assertThat(captureHandedOffHistory().history).hasSize(4);
+		List<Message> history = captureHandedOffHistory().history;
+		// 未越预算：1 条权威 SYSTEM + 完整 4 条 body（总数 5），窗口不淘汰、不发事件。
+		assertThat(history).hasSize(5);
+		assertThat(history.stream()
+			.filter(message -> message.getMessageType() == MessageType.SYSTEM)
+			.toList()).hasSize(1);
+		assertThat(history.getFirst().getMessageType()).isEqualTo(MessageType.SYSTEM);
+		assertThat(history.getFirst().getText()).isEqualTo("AUTHORITATIVE SYSTEM");
+		assertThat(history.subList(1, history.size())).hasSize(4);
 		assertThat(result.body()).doesNotContainKey("memoryWindowTrimmed");
 		assertThat(eventLines()).noneMatch(line -> line.startsWith("event=memory_window "));
 	}
@@ -290,6 +315,9 @@ class MemoryWindowWiringTest {
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		snapshot.setModelId("test-model");
+		// 续跑按记录身份建立作用域；种子快照缺身份会显式清空上下文，rebuild 路径因此无身份可用。
+		snapshot.setTenantId(TenantContextExtension.TENANT_ID);
+		snapshot.setUserId(TenantContextExtension.USER_ID);
 		snapshot.setMessageJson(this.codec.serializeAll(history));
 		this.store.save(snapshot);
 	}
