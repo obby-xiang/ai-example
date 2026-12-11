@@ -16,7 +16,7 @@ import static org.mockito.Mockito.when;
  * 读回；轻装配把帧面与运行态拆成两个替身时，必须把这条读链显式接回帧面的物化结果，
  * 否则新写出器按“快照缺失”失败关闭（这是生产语义，不得在测试里放宽）。
  */
-final class UiSnapshotTestWiring {
+public final class UiSnapshotTestWiring {
 
 	private UiSnapshotTestWiring() {
 	}
@@ -54,7 +54,7 @@ final class UiSnapshotTestWiring {
 	 * 新写出器会按“已有 Stream 但快照缺失”失败关闭（设计语义）。这里按同一份归档重放投影后落快照，
 	 * 使夹具回到生产的“帧 + 快照同源”事实。
 	 */
-	static void seedSnapshotForArchive(InMemoryRunStore store, String runId, long tenantId, long userId) {
+	public static void seedSnapshotForArchive(InMemoryRunStore store, String runId, long tenantId, long userId) {
 		UiRunProjector projector = new UiRunProjector(runId);
 		for (Map<String, Object> frame : store.events(runId)) {
 			recordFrame(projector, frame);

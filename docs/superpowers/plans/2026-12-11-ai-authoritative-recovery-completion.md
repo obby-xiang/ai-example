@@ -103,6 +103,11 @@ Expected 均为单一方法/用例真实执行，0 Failures、0 Errors；跳过�
 - [ ] **Step 3: 按 Task 2 Step 2/3 的同一协议处理 CURRENT_RED 或 MISSING_EVIDENCE。** delta 检查点和 XTRIM 属必要支撑，但真实 Redis 结果只能留到 Task 7。
 - [ ] **Step 4: 编译、双审并提交任务结果。** 保留缺快照失败关闭、版本 fence 和裁剪负例。
 
+**Task3证据合规纠正（fix round 1，仅文档）：**
+- 八方法聚合跑 `t3-r3-final-regression` 违反 Global Constraints，仅作非合规过程记录，不作合规证据；合规证据只用六选择器 6/6 与两个 Reattach 2/2 的逐方法日志/XML。
+- FI-1/2 注入 `FakeFrameRedis` 测试替身、FI-7 注入 `RunStoreFrameStore` 测试适配器，均不证明生产 Redis/多实例。
+- 真实编译证据取绿色测试运行内 `Compiling 387 source files`；`Nothing to compile` 的独立 `-DskipTests compile` 不计。
+
 ### Task 4: 原 Task 3 终态 outbox 与 relay 闭环
 
 **Files:**

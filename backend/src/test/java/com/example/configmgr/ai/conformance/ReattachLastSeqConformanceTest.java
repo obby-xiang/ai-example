@@ -2,6 +2,7 @@ package com.example.configmgr.ai.conformance;
 
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.run.UiSnapshotTestWiring;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.junit.jupiter.api.Test;
@@ -351,6 +352,7 @@ class ReattachLastSeqConformanceTest {
 		for (long seq = 1; seq <= 41; seq++) {
 			this.store.seedArchive(RUN_ID, FrameContract.fixture("delta", seq, "messageId", "m-1", "text", "x"));
 		}
+		UiSnapshotTestWiring.seedSnapshotForArchive(this.store, RUN_ID, 1L, 101L);
 
 		SseChatEmitter resumed = com.example.configmgr.ai.run.TestRunRegistryFactory.create(this.store, null).of(RUN_ID);
 		FrameWire live = FrameWire.attachTo(resumed);

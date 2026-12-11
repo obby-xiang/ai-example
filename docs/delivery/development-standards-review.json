@@ -38902,6 +38902,108 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改 SSE 分帧、UTF-8、Unicode 或流解析代码。"},
         "verification-review": {"status":"checked","reason":"fix round 2 真实运行 check-d6-sync --standards 通过（指纹 sha256:b1a0e1af…）；check-docs 仍为 BASE_RED（4 个 BASE 既有命中），未越界修改；矩阵 14 计划外分类未变。"}
       }
+    },
+    {
+      "fingerprint": "sha256:76ab6a12fc3ef946ce094c87cef6fcd79d56b6e06fdec290fbd861e5584ef3e7",
+      "status": "reviewed",
+      "reason": "Task 3 最小生产修复逐 hunk 审查：仅 SseChatEmitter#isTailFrameIsTerminal 在 readRawFrom 返回空时，于同一 try/RunIdentityScope 内回落 readFrom(runId,lastSeq-1,1)；raw 非空走原路径，raw/fallback 共用私有 isTerminalFrame（仅 done/error），空/异常仍 false；未改 FrameStore/RunStoreFrameStore/Redis 脚本/hydrate/fence/legacy。terminalSnapshot 修复前 1F（严格 TDD RED）→ 修复后 1/1 GREEN；六选择器与 seqContinues 当前 GREEN，FI-1..8 单 hunk RED→restored-clean(0字节)→GREEN，最终八方法 8/8；IDEA Reformat 仅该文件无差异；独立 -DskipTests compile BUILD SUCCESS。test-only 快照夹具与 docs/verification 矩阵由 v3 排除。真实 Redis/Cluster/IT 与全量/E2E NOT_RUN。",
+      "reviewedAt": "2026-12-11T17:05:45+08:00",
+      "reviewer": "DeepSeek施工agent-384（wire自证：agentId/usageAgentId=agent-384，modelAlias/usageModel=DeepSeek/deepseek-flash）；K3（主会话agent-1713）批准最小生产修复与test-only夹具范围",
+      "specChanges": [
+        {
+          "change": "归档尾帧终态探测：readRawFrom 返回空时回落到 readFrom(runId,lastSeq-1,1)；raw/fallback 共用 done/error 判据。",
+          "reason": "FrameStore#readRawFrom 契约允许不返回原文（空列表），要求调用方回落 readFrom；原实现把空结果当非终态，重挂会挂订阅等待不会再发的 done。",
+          "impact": "raw 非空、非终态、空流、截断、实时等待与异常路径行为不变；不改 hydrate/fence、Redis 脚本、TTL、并发锁或 legacy；生产单文件一处回落。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "仅 isTailFrameIsTerminal 的 raw 空分支新增 readFrom 回落，并抽取私有 isTerminalFrame；异常边界与 RunIdentityScope 不变；IDEA Reformat 无差异；方法仍不超过 50 行。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖；复用既有 FrameStore.readFrom、CollectionUtils、parseRawFrame 与同包 RunIdentityScope。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "仅新增一个 private static 判据并调整一个方法内分支；无公开 API 变化；IDEA Reformat 仅该文件无差异；方法不超过 50 行。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "仍由同一 catch(Exception) 记录既有 replay terminal probe failed WARN 并返回 false；空 raw/空 fallback/异常均按非终态，不新增吞错或成功包装。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改用户可见文案、提示或交互，仅重挂终态探测。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 Redis 脚本、KEYS/ARGV、TTL、fence、裁剪或 emitLock；只增加同一身份作用域内的读回落，raw 读非空时路径不变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 SSE 分帧、UTF-8、Unicode 或流解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "terminalSnapshot 修复前 1F（严格 TDD RED）→修复后 1/1 GREEN；六选择器当前 6/6；FI-1..8 每轮单 hunk RED 1F→restored-clean 0 字节→GREEN 1/1；最终八方法 8/8；独立 -DskipTests compile 通过；真实 Redis/Cluster/IT 与全量/E2E NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:e20005b9337f426240281d49f670e8f690b08458170e79f41eca9fb055dd9808",
+      "status": "reviewed",
+      "reason": "Task3 fix round 1 文档合规纠正（仅文档）：独立审查 agent-a3gcx57u 指出八方法聚合跑违反 Global Constraints。本记录 supersede 旧 Task3 记录（sha256:76ab6a12…）中的错误证据表述：聚合跑 t3-r3-final-regression 不再作为合规证据，合规证据仅六选择器 6/6 + 两个 Reattach 2/2 逐方法及各自 XML；FI-1/2 为 FakeFrameRedis 测试替身、FI-7 为 RunStoreFrameStore 测试适配器，不证明生产 Redis/多实例；compile 以绿色测试运行内 Compiling 387 source files 为准，Nothing to compile 的独立 compile 不计。旧记录保留不改写、旧指纹不复用；本轮无生产/测试代码变化，未重跑测试；check-docs BASE_RED 未扩修。",
+      "reviewedAt": "2026-12-11T17:12:02+08:00",
+      "reviewer": "DeepSeek施工agent-384（wire自证：agentId/usageAgentId=agent-384，modelAlias/usageModel=DeepSeek/deepseek-flash）；按主控 fix round 1 与 progress Task3 ruling 执行",
+      "specChanges": [
+        {
+          "change": "completion plan Task3 增加“Task3证据合规纠正”说明：聚合跑为非合规过程记录、FI-1/2 替身与 FI-7 适配器边界、真实编译来源。",
+          "reason": "独立审查认定八方法聚合跑违反单方法 Global Constraints；ledger 历史不可改写，需以新记录 supersede 旧 Task3 记录中的错误证据表述。",
+          "impact": "仅文档口径修正；生产/测试代码、Task3 逐方法证据与既有提交 68f8d87c 不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/superpowers/plans/2026-12-11-ai-authoritative-recovery-completion.md",
+          "status": "checked",
+          "reason": "Task3 步骤后新增简短“证据合规纠正”：聚合跑不作证据；合规证据仅六选择器 6/6 + 两个 Reattach 2/2 逐方法；FI-1/2 为 FakeFrameRedis 替身、FI-7 为 RunStoreFrameStore 适配器；compile 取绿色测试运行内 Compiling 387 source files。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅计划文档口径修正，未新增依赖或改复用实现。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本轮无 Java/TypeScript/Vue 代码变更，仅文档。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改日志、异常处理或对外错误文案。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改用户交互、界面或文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改协议、Redis 脚本、并发、锁或事务；仅在计划中说明测试替身/适配器证据边界。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 SSE 分帧、UTF-8、Unicode 或流解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "聚合跑 t3-r3-final-regression 明确为非合规过程记录、不支撑通过；合规证据改为六选择器 6/6 + 两个 Reattach 2/2 逐方法；FI-1/2 FakeFrameRedis 与 FI-7 RunStoreFrameStore 边界已写明；compile 以 Compiling 387 source files 为准；standards 门禁 PASS；本轮未重跑测试，check-docs BASE_RED 未扩修。"
+        }
+      }
     }
   ]
 }

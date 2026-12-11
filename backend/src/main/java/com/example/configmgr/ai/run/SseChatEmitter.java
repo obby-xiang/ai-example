@@ -1651,7 +1651,6 @@ public class SseChatEmitter {
         if (lastSeq == null || lastSeq <= 0L) {
             return false;
         }
-        List<FrameStore.RawFrame> tail;
         TenantUser identity = deliveryIdentity();
         if (identity == null) {
             return false;
@@ -1659,21 +1658,29 @@ public class SseChatEmitter {
         try {
             try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
                 // 真实 COUNT=1（XRANGE + COUNT），不做整窗读后裁剪。
-                tail = this.frames.readRawFrom(this.runId, lastSeq - 1L, 1);
+                List<FrameStore.RawFrame> tail = this.frames.readRawFrom(this.runId, lastSeq - 1L, 1);
+                if (!CollectionUtils.isEmpty(tail)) {
+                    return isTerminalFrame(parseRawFrame(tail.getFirst()));
+                }
+                // 原文读口不可用（契约允许返回空）时回落到语义等价读，避免把“读不到原文”误判为非终态。
+                List<Map<String, Object>> fallback = this.frames.readFrom(this.runId, lastSeq - 1L, 1);
+                return !CollectionUtils.isEmpty(fallback) && isTerminalFrame(fallback.getFirst());
             }
         } catch (Exception ex) {
             if (LogSampling.canAcquire("sse-chat-exception-catch"))
                 log.warn("replay terminal probe failed runId={} lastSeq={}", this.runId, lastSeq, ex);
             return false;
         }
-        if (CollectionUtils.isEmpty(tail)) {
+    }
+
+    /**
+     * 终帧判据（{@code done}/{@code error}）：原文读与回落读共用，不区分读取通道。
+     */
+    private static boolean isTerminalFrame(Map<String, Object> frame) {
+        if (frame == null) {
             return false;
         }
-        Map<String, Object> parsed = parseRawFrame(tail.getFirst());
-        if (parsed == null) {
-            return false;
-        }
-        String type = String.valueOf(parsed.get("type"));
+        String type = String.valueOf(frame.get("type"));
         return "done".equals(type) || "error".equals(type);
     }
 
