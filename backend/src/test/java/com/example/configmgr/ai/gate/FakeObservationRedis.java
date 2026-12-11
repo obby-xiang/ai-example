@@ -5,6 +5,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -16,7 +17,8 @@ import static org.mockito.Mockito.when;
 
 /**
  * 结算观测位的"真语义"Redis 替身：HASH（{@code HSETNX} / {@code HDEL}）、TTL（{@code EXPIRE}）、
- * 整键 {@code DEL}，以及 store 用的那把<b>单键脚本</b>（{@code HSETNX} + {@code EXPIRE}）。
+ * 整键 {@code DEL}，以及 store 用的两把<b>单键脚本</b>（claim：{@code HSETNX} + {@code EXPIRE}；
+ * release：{@code HGET} 比 token 相等才 {@code HDEL}）。
  *
  * <p>为什么不用"逐个方法打桩"：生命周期契约（抢位/置 TTL/自愈/销毁/释放）是<b>状态机</b>，
  * 逐桩只能验证"调没调"，验证不了"键最终长什么样"。本替身按真实语义维护
@@ -72,19 +74,30 @@ final class FakeObservationRedis {
 			this.ttlMillis.remove(key);
 			return this.hashes.remove(key) != null;
 		});
-		// 单键脚本：HSETNX 决定首写者，随后无条件 EXPIRE（与生产脚本逐字同语义）
+		// 单键脚本两把：claim（HSETNX + EXPIRE，3 ARGV）与 release（HGET 比 token 后 HDEL，2 ARGV）。
+		// Mockito 的 varargs 有两种暴露形态：打包成一个数组（3 个实参）或摊平到实参位（claim 5 / release 4）；
+		// 先归一成 argv，再按脚本分流，避免把 String 当 Object[] 强转。
 		when(this.template.execute(any(RedisScript.class), anyList(), any(Object[].class))).thenAnswer(invocation -> {
 			String key = ((List<String>) invocation.getArgument(1)).get(0);
 			Object[] args = invocation.getArguments();
-			// Mockito 对 varargs 有两种暴露形态：摊平到实参位（5 个）或原样一个数组（3 个）
-			Object field = args.length >= 5 ? args[2] : ((Object[]) args[2])[0];
-			Object value = args.length >= 5 ? args[3] : ((Object[]) args[2])[1];
-			Object ttl = args.length >= 5 ? args[4] : ((Object[]) args[2])[2];
-			boolean first = table(key).putIfAbsent(String.valueOf(field), String.valueOf(value)) == null;
+			Object[] argv = args.length == 3 && args[2] instanceof Object[] packed
+					? packed : Arrays.copyOfRange(args, 2, args.length);
+			String script = ((RedisScript<?>) args[0]).getScriptAsString();
+			if (script.contains("HDEL")) {
+				// release：仅当 HGET 的 token 与本次 ARGV[1] 相等才删位；不匹配返回 0（与生产脚本同语义）。
+				Map<String, String> table = this.hashes.get(key);
+				if (table == null || !String.valueOf(argv[1]).equals(table.get(String.valueOf(argv[0])))) {
+					return 0L;
+				}
+				table.remove(String.valueOf(argv[0]));
+				return 1L;
+			}
+			// claim：HSETNX 决定首写者，随后无条件 EXPIRE（与生产脚本逐字同语义）
+			boolean first = table(key).putIfAbsent(String.valueOf(argv[0]), String.valueOf(argv[1])) == null;
 			// TTL ARGV 的**正确类型是字符串**（StringRedisSerializer 的边界，复审 R-C-1）。
 			// 本替身按语义模拟、不模拟序列化层，故两种形态都收；真实类型由
 			// ParkSettlementOwnershipTest#claimArbitratesThroughARealStringRedisTemplate 钉住。
-			this.ttlMillis.put(key, ttlSecondsOf(ttl) * 1000L);
+			this.ttlMillis.put(key, ttlSecondsOf(argv[2]) * 1000L);
 			return first ? 1L : 0L;
 		});
 	}
