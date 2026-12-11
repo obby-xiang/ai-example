@@ -208,16 +208,22 @@ class StartupResumeRunnerRuntimeSweepTest {
 	/** 租约在别人手里 = "有人在管"：即使业务活动超龄也不接管。 */
 	@Test
 	void sweepDoesNotTakeOverWhenTheLeaseIsHeldElsewhere() {
-		seed(RUN_ZOMBIE, RunSnapshot.RUNNING, STALE);
+		RunSnapshot zombie = seed(RUN_ZOMBIE, RunSnapshot.RUNNING, STALE);
 		LeaseService leases = mock(LeaseService.class);
 		// 判死路径用的是严格读取口（F4）：isHeld 吞异常的口径只留给对账。
 		when(leases.isHeldStrict(anyString())).thenReturn(true);
+		// 扫描单飞必须先拿到席位；Mockito 默认 null 会走 inconclusive ⇒ deferred，到不了目标租约判定。
+		when(leases.acquire(anyString(), any(Duration.class), anyString()))
+			.thenReturn(new LeaseService.AcquireResult(LeaseService.AcquireOutcome.ACQUIRED,
+					new LeaseService.Lease(StartupResumeRunner.SCAN_LEASE_KEY, 1L, "test-scan"), true));
 		this.store.useLeaseFacility(leases);
 
 		Map<String, Object> report = this.runner.sweep();
 
+		assertThat(report).as("扫描单飞已拿到席位 ⇒ 本拍不是 deferred").doesNotContainKey("deferred");
 		assertThat(resumedRunIds(report)).isEmpty();
 		assertThat(skippedReasons(report)).containsEntry(RUN_ZOMBIE, "ACTIVE");
+		assertThat(zombie.getStatus()).as("租约在别处 ⇒ 快照不得被改写").isEqualTo(RunSnapshot.RUNNING);
 	}
 
 	@Test
