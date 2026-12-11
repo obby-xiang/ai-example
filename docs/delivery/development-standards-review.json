@@ -39004,6 +39004,97 @@
           "reason": "聚合跑 t3-r3-final-regression 明确为非合规过程记录、不支撑通过；合规证据改为六选择器 6/6 + 两个 Reattach 2/2 逐方法；FI-1/2 FakeFrameRedis 与 FI-7 RunStoreFrameStore 边界已写明；compile 以 Compiling 387 source files 为准；standards 门禁 PASS；本轮未重跑测试，check-docs BASE_RED 未扩修。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:c93c0182042701ac370545644512457111789f78b8c7ad4418280bf34feaf698",
+      "status": "reviewed",
+      "reason": "本轮只新增 docs/research/ai-recovery-industry-2026-12-11 调研目录：七份报告内容与来源一致（逐份 sha256 核对），保留版本 SHA、官方 URL、证据/推断分栏与未验证声明；为通过密钥/本机路径门禁，仅将本机绝对路径与用户名 token 替换为 <LOCAL_TEMP_DIR>/<RUNTIME_LOG_DIR>/<LOCAL_CLONE_DIR> 占位符，不涉及结论与证据（02/03/06 未含此类 token，仍逐字节一致）。另加 README 索引与 00 跨项目总结。未改代码、测试、配置、服务或运行时行为；未启动任何外部产品，未做真实断网/刷新故障验证。check-docs 仅余 ai-multitenancy-audit-2026-11-06 既有 4 处旧仓名命中，与本批无关，未扩修。",
+      "reviewedAt": "2026-12-11T14:57:16.569Z",
+      "reviewer": "DeepSeek施工agent-398",
+      "specChanges": [
+        {
+          "change": "新增 docs/research/ai-recovery-industry-2026-12-11/：七份业界调研原文、README 索引、00 调研总结。",
+          "reason": "把已完成的业界消息/恢复调研沉淀进仓库，供后续方案讨论与审查引用。",
+          "impact": "无产品规格与运行时行为变化；仅新增研究文档。总结明确不给出已批准施工结论，未选新架构。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/research/ai-recovery-industry-2026-12-11/00-调研总结.md",
+          "status": "checked",
+          "reason": "基于七份原文做跨项目对照与共同原则归纳，写明本项目会话 1796998835172 的 UI snapshot/transcript/终态 current 实证及边界；相对链接指向现有 2026-12-09 目标架构文档；列出后续必须回答的问题，未新增外部事实。"
+        },
+        {
+          "path": "docs/research/ai-recovery-industry-2026-12-11/01-vercel-ai-sdk.md",
+          "status": "checked",
+          "reason": "Vercel AI SDK 报告内容与来源一致（替换前 sha256 953c8b9b…）；仅将本机临时目录路径替换为 <LOCAL_TEMP_DIR> 占位符；保留 commit 79c87ff、tag 未校验说明与官方 URL。"
+        },
+        {
+          "path": "docs/research/ai-recovery-industry-2026-12-11/02-copilotkit-ag-ui.md",
+          "status": "checked",
+          "reason": "CopilotKit/AG-UI 原文逐字节复制，sha256 beac30f2… 与来源一致；保留双 commit、证据/推断分栏与官方文档链接。"
+        },
+        {
+          "path": "docs/research/ai-recovery-industry-2026-12-11/03-langgraph-use-stream.md",
+          "status": "checked",
+          "reason": "LangGraph useStream 原文逐字节复制，sha256 b312520b… 与来源一致；保留 d4a2ca0 与对照 79c87ff、限制章节。"
+        },
+        {
+          "path": "docs/research/ai-recovery-industry-2026-12-11/04-openai-chatkit.md",
+          "status": "checked",
+          "reason": "探索代理输出日志内容与来源一致（替换前 sha256 96e28edb…）；仅将本机日志路径替换为 <RUNTIME_LOG_DIR> 占位符；保留“无 Write 无法落盘、请主控保存”的原说明，未伪称仓外已有报告。"
+        },
+        {
+          "path": "docs/research/ai-recovery-industry-2026-12-11/05-chainlit.md",
+          "status": "checked",
+          "reason": "探索代理输出日志内容与来源一致（替换前 sha256 cea80d6f…）；仅将本机日志路径替换为 <RUNTIME_LOG_DIR> 占位符；保留落盘说明、证据/推断表与未实机验证声明。"
+        },
+        {
+          "path": "docs/research/ai-recovery-industry-2026-12-11/06-assistant-ui.md",
+          "status": "checked",
+          "reason": "assistant-ui 原文逐字节复制，sha256 6bf69c0b… 与来源一致；保留 14a370f、版本号、NOT_RUN 限制。"
+        },
+        {
+          "path": "docs/research/ai-recovery-industry-2026-12-11/07-librechat-open-webui.md",
+          "status": "checked",
+          "reason": "LibreChat/Open WebUI 报告内容与来源一致（替换前 sha256 f0145e59…）；仅将本机克隆目录替换为 <LOCAL_CLONE_DIR> 占位符；保留两仓 SHA/版本、对照表、局限与未验证项。"
+        },
+        {
+          "path": "docs/research/ai-recovery-industry-2026-12-11/README.md",
+          "status": "checked",
+          "reason": "七份报告索引：文件、主题、版本坐标、来源与官方入口；说明 04/05 为代理日志原文、仓外无独立报告；给出阅读顺序与不改原文结论的维护约定。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅新增研究文档，未新增或升级任何依赖。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "无 Java/TypeScript/Vue 代码变更。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改日志、异常处理或对外错误文案。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改用户交互、界面或文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "仅记录业界协议/Redis/并发做法并标注不可照搬，未改本项目协议、Redis 脚本、锁、事务或并发实现。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改 SSE 分帧、UTF-8、Unicode 或流解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "七份复制文件先逐一 sha256 与来源比对一致；随后仅 01/04/05/07 的本机路径 token 被替换为占位符（02/03/06 仍未变），替换范围与 README 声明一致；相对链接指向的 2026-12-09 文档存在；check-docs 通过 5/6，仅余既有 4 处旧仓名命中；standards 门禁按本记录复核。未运行外部产品，未做故障注入，相关结论均标注为原文推断。"
+        }
+      }
     }
   ]
 }
