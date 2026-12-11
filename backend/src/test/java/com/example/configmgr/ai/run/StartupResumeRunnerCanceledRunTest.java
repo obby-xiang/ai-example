@@ -27,19 +27,23 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * <b>F3：取消旗标已写、驱动进程已死时，运行期扫描必须把 RUNNING/SUSPENDED 收敛成 CANCELLED</b>。
+ * <b>F3 回归：取消旗标已写、驱动进程已死时，运行期扫描必须把 RUNNING/SUSPENDED 收敛成 CANCELLED</b>。
  *
- * <h2>缺陷</h2>
- * 取消的终结路径全在进程内（驱动线程的写门交棒 / park 退出交棒）；驱动进程 {@code kill -9}
- * 之后，{@code ai:cancel:<tenantId>:<userId>:<runId>} 还在，但没有任何执行体会再看它一眼。
- * {@code StartupResumeRunner#discoveryOf} 对 {@code cancelled=true} 的轮次直接
- * {@code Discovery.CANCELLED} 跳过 —— 于是快照永远停在 RUNNING/SUSPENDED，终帧永远不出现。
+ * <h2>现行口径</h2>
+ * 取消的进程内终结路径（驱动线程的写门交棒 / park 退出交棒）在驱动进程被强杀后不会再运行：
+ * {@code ai:cancel:<tenantId>:<userId>:<runId>} 与超龄的非终态快照同时存在时，扫描不得按
+ * {@code Discovery.CANCELLED} 跳过，必须改走 {@link ResumeService#cancelConfirmed(String)} ——
+ * 抢续跑权、复核取消事实、按"归档终帧"幂等收尾（{@code cancelParked} 补齐 →
+ * {@code cancelDoneArchived} 复核），<b>不重新驱动模型</b>、<b>不扫描租户列表</b>
+ * （候选仍来自 {@code ai:runs} 索引）。
  *
- * <h2>本批口径</h2>
- * 扫描发现"取消旗标存在 + 快照非终态"时不跳过，改走既有的
- * {@link ResumeService#cancelConfirmed(String)}（自己抢租约、校验取消事实、按归档终帧幂等），
- * <b>不重新驱动模型</b>、<b>不扫描租户列表</b>（候选仍来自 {@code ai:runs} 索引）。
- * 同一轮重复扫描只收敛一次（归档已有终帧 ⇒ {@code ALREADY_TERMINAL}）。
+ * <h2>本用例锁住</h2>
+ * <ol>
+ * <li>本拍报告 {@code finalized} 含该轮、{@code resumed} 为空（绝不重开模型轮）；</li>
+ * <li>快照落 CANCELLED，归档终帧恰一条；</li>
+ * <li>重复扫描不再补终帧，{@code cancelParked} 全程恰一次（归档已有终帧 ⇒
+ *     {@code ALREADY_TERMINAL}）。</li>
+ * </ol>
  */
 class StartupResumeRunnerCanceledRunTest {
 
@@ -87,6 +91,9 @@ class StartupResumeRunnerCanceledRunTest {
 		// 取消收尾的"落终态 + 终帧"由驱动侧的 cancelParked 完成：这里用桩复刻它的可判定后果
 		// （快照 CANCELLED、归档一条 done）。用例断言的是扫描侧"该不该调用它、调用几次"。
 		when(this.chatService.cancelTerminalArchived(RUN_ID)).thenAnswer(invocation -> this.archived.get());
+		// 收尾后的复核（cancelParked 之后）：只有"取消 done 终帧已归档"才算 FINALIZED；
+		// 未置位会落 PERSIST_DENIED，扫描侧不会记入 finalized（本用例的收尾幂等判据之一）。
+		when(this.chatService.cancelDoneArchived(RUN_ID)).thenAnswer(invocation -> this.archived.get());
 		doAnswer(invocation -> {
 			this.archived.set(true);
 			RunSnapshot snapshot = this.store.get(RUN_ID);
