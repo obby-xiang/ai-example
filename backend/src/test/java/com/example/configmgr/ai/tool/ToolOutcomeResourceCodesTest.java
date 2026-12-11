@@ -96,7 +96,7 @@ class ToolOutcomeResourceCodesTest {
 		assertThat(locked.outcome()).isEqualTo(ToolOutcome.BLOCKED.wire());
 		assertThat(locked.code()).isEqualTo(ToolOutcome.CODE_RESOURCE_LOCKED);
 		assertThat(locked.retryable()).as("信封面：blocked + RESOURCE_LOCKED ⇒ retryable=true").isTrue();
-		assertThat(locked.target()).containsEntry("taskId", 7);
+		assertThat(locked.target()).containsEntry("taskId", "7");
 		assertThat(locked.toJson()).contains("\"retryable\":true");
 
 		ToolResultEnvelope invalid = ToolResultEnvelope.blocked(ToolOutcome.CODE_TARGET_INVALID, "任务 #7 不存在",
