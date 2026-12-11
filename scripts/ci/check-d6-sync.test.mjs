@@ -14,6 +14,10 @@
  *   ⑨ doc / infra 不阻断
  *   ⑩ 核心路径分类自检：租户、发号、SSE、前端 store、工具、多语言
  *   ⑪ 删除 block 文件同样要求本次确认
+ *   ⑫ standards 日归档：首次迁移、同日追加、跨日归档
+ *   ⑬ standards 日归档：改写、复用、重复、索引/路径/count、缺失/孤儿、跨日未清理
+ *   ⑭ standards 日归档：确认记录必须在 current reviews、归档记录日期一致、目录无非法文件
+ *   ⑮ standards 版本：无索引 v3→v2、v3/v4 共享测试排除、v4 命中禁降级
  *
  * 单条运行（禁止批量）：
  *   node --test --test-name-pattern="<用例名>" scripts/ci/check-d6-sync.test.mjs
@@ -24,9 +28,14 @@ import { test } from 'node:test'
 import {
   D6_DOC_PATH,
   REVIEW_PATH,
+  STANDARDS_DOMAINS,
+  STANDARDS_REVIEW_PATH,
   classify,
   computeFingerprint,
+  computeStandardsFingerprint,
   evaluate,
+  evaluateStandards,
+  evaluateStandardsWithFallback,
   isConcreteReason,
 } from './check-d6-sync.mjs'
 
@@ -296,4 +305,785 @@ test('删除 block 文件同样要求本次确认', () => {
   const result = evaluate({ changes: stale.changes, reviewText: stale.reviewText })
   assert.equal(result.exitCode, 1)
   assert.equal(result.kind, 'no-confirmation')
+})
+
+const V4 = 'development-standards/v4'
+const ARCHIVE_DAY = 'docs/delivery/development-standards-review-archive/2026-11-07.json'
+const ARCHIVE_NEXT_DAY = 'docs/delivery/development-standards-review-archive/2026-12-11.json'
+
+function standardsReviewJson(reviews, archiveIndex = undefined) {
+  return JSON.stringify({
+    version: 1,
+    ...(archiveIndex === undefined ? {} : { archiveIndex }),
+    reviews,
+  }, null, 2)
+}
+
+function standardsEntry(fingerprint, changes, patch = {}) {
+  const covered = changes.filter((item) => item.path !== STANDARDS_REVIEW_PATH)
+  return {
+    fingerprint,
+    status: 'reviewed',
+    reason: '逐文件逐 hunk 审查合成用例中的归档逻辑历史、严格前缀与 fingerprint 防复用边界',
+    reviewedAt: '2026-12-07T10:00:00+08:00',
+    reviewer: 'tester',
+    specChanges: [],
+    files: covered.map((item) => ({
+      path: item.path,
+      status: 'checked',
+      reason: `逐 hunk 审查 ${item.path} 在归档逻辑历史中的内容、顺序与指纹边界`,
+    })),
+    domains: Object.fromEntries(STANDARDS_DOMAINS.map((domain) => [domain, {
+      status: 'checked',
+      reason: `检查 ${domain} 在归档逻辑历史与 fingerprint 防复用中的具体行为`,
+    }])),
+    ...patch,
+  }
+}
+
+test('standards without archive index uses v3 then v2', () => {
+  const changes = [change(AI_CONTROLLER), change(STANDARDS_REVIEW_PATH, 'M')]
+  const entry = standardsEntry(computeStandardsFingerprint(changes, 'development-standards/v3'), changes)
+  const result = evaluateStandardsWithFallback({
+    changes,
+    reviewText: standardsReviewJson([entry]),
+    parentReviewText: standardsReviewJson([]),
+  })
+  assert.equal(result.exitCode, 0, result.problems.join(' / '))
+  assert.equal(result.kind, 'ok')
+  assert.equal(result.ruleVersion, 'development-standards/v3')
+})
+
+test('standards with archive index never downgrades after a v4 hit', () => {
+  const archived = {
+    fingerprint: `sha256:${'8'.repeat(64)}`,
+    reviewedAt: '2026-12-11T09:00:00+08:00',
+    reason: 'archived record',
+  }
+  const changes = [
+    change(AI_CONTROLLER),
+    change(STANDARDS_REVIEW_PATH, 'M'),
+  ]
+  const invalidV4 = standardsEntry(computeStandardsFingerprint(changes, V4), changes, {
+    reviewedAt: '2026-12-12T10:00:00+08:00',
+    reason: '无',
+  })
+  const validV3 = standardsEntry(computeStandardsFingerprint(changes, 'development-standards/v3'), changes, {
+    reviewedAt: '2026-12-12T11:00:00+08:00',
+  })
+  const result = evaluateStandardsWithFallback({
+    changes,
+    reviewText: standardsReviewJson([invalidV4, validV3], [{
+      date: '2026-12-11',
+      path: ARCHIVE_NEXT_DAY,
+      count: 1,
+    }]),
+    parentReviewText: standardsReviewJson([], [{
+      date: '2026-12-11',
+      path: ARCHIVE_NEXT_DAY,
+      count: 1,
+    }]),
+    archiveTexts: new Map([[ARCHIVE_NEXT_DAY, JSON.stringify({
+      version: 1,
+      date: '2026-12-11',
+      reviews: [archived],
+    })]]),
+    parentArchiveTexts: new Map([[ARCHIVE_NEXT_DAY, JSON.stringify({
+      version: 1,
+      date: '2026-12-11',
+      reviews: [archived],
+    })]]),
+    archiveFiles: [ARCHIVE_NEXT_DAY],
+    parentArchiveFiles: [ARCHIVE_NEXT_DAY],
+  })
+  assert.equal(result.exitCode, 1)
+  assert.equal(result.kind, 'invalid-confirmation', result.problems.join(' / '))
+  assert.equal(result.ruleVersion, V4)
+})
+
+test('standards v3 mixed test file falls back without test coverage', () => {
+  const production = change(AI_CONTROLLER)
+  const testFile = change('backend/src/test/java/com/example/configmgr/ai/web/AiChatControllerTest.java')
+  const changes = [production, testFile, change(STANDARDS_REVIEW_PATH, 'M')]
+  const entry = standardsEntry(
+    computeStandardsFingerprint(changes, 'development-standards/v3'),
+    [production, change(STANDARDS_REVIEW_PATH, 'M')],
+  )
+  const result = evaluateStandardsWithFallback({
+    changes,
+    reviewText: standardsReviewJson([entry]),
+    parentReviewText: standardsReviewJson([]),
+  })
+  assert.equal(result.exitCode, 0, result.problems.join(' / '))
+  assert.equal(result.kind, 'ok')
+  assert.equal(result.ruleVersion, 'development-standards/v3')
+})
+
+test('standards without archive index falls back to v2 after v3 misses', () => {
+  const changes = [change(AI_CONTROLLER), change(STANDARDS_REVIEW_PATH, 'M')]
+  const entry = standardsEntry(computeStandardsFingerprint(changes, 'development-standards/v2'), changes)
+  const result = evaluateStandardsWithFallback({
+    changes,
+    reviewText: standardsReviewJson([entry]),
+    parentReviewText: standardsReviewJson([]),
+  })
+  assert.equal(result.exitCode, 0, result.problems.join(' / '))
+  assert.equal(result.kind, 'ok')
+  assert.equal(result.ruleVersion, 'development-standards/v2')
+})
+
+test('standards v3 keeps test path exclusions', () => {
+  const production = change(AI_CONTROLLER)
+  const testFile = change('backend/src/test/java/com/example/configmgr/ai/web/AiChatControllerTest.java')
+  assert.equal(
+    computeStandardsFingerprint([production, testFile], 'development-standards/v3'),
+    computeStandardsFingerprint([production], 'development-standards/v3'),
+  )
+})
+
+test('standards archive rejects duplicate fingerprints in history', () => {
+  const duplicate = {
+    fingerprint: `sha256:${'a'.repeat(64)}`,
+    reviewedAt: '2026-12-11T09:00:00+08:00',
+    reason: 'duplicate archived record',
+  }
+  const changes = [
+    change(AI_CONTROLLER),
+    change(STANDARDS_REVIEW_PATH, 'M'),
+  ]
+  const entry = standardsEntry(computeStandardsFingerprint(changes, V4), changes, {
+    reviewedAt: '2026-12-12T10:00:00+08:00',
+  })
+  const result = evaluateStandards({
+    changes,
+    reviewText: standardsReviewJson([entry], [{
+      date: '2026-12-11',
+      path: ARCHIVE_NEXT_DAY,
+      count: 2,
+    }]),
+    parentReviewText: standardsReviewJson([], [{
+      date: '2026-12-11',
+      path: ARCHIVE_NEXT_DAY,
+      count: 2,
+    }]),
+    ruleVersion: V4,
+    archiveTexts: new Map([[ARCHIVE_NEXT_DAY, JSON.stringify({
+      version: 1,
+      date: '2026-12-11',
+      reviews: [duplicate, duplicate],
+    })]]),
+    parentArchiveTexts: new Map([[ARCHIVE_NEXT_DAY, JSON.stringify({
+      version: 1,
+      date: '2026-12-11',
+      reviews: [duplicate, duplicate],
+    })]]),
+    archiveFiles: [ARCHIVE_NEXT_DAY],
+    parentArchiveFiles: [ARCHIVE_NEXT_DAY],
+  })
+  assert.equal(result.exitCode, 1)
+  assert.equal(result.kind, 'duplicate-fingerprint', result.problems.join(' / '))
+})
+
+test('standards archive rejects reuse of a non-matching parent fingerprint', () => {
+  const parentFingerprint = `sha256:${'c'.repeat(64)}`
+  const archived = {
+    fingerprint: parentFingerprint,
+    reviewedAt: '2026-12-11T09:00:00+08:00',
+    reason: 'parent archived record',
+  }
+  const changes = [
+    change(AI_CONTROLLER),
+    change(STANDARDS_REVIEW_PATH, 'M'),
+  ]
+  const entry = standardsEntry(computeStandardsFingerprint(changes, V4), changes, {
+    reviewedAt: '2026-12-12T10:00:00+08:00',
+  })
+  const reused = {
+    fingerprint: parentFingerprint,
+    reviewedAt: '2026-12-12T11:00:00+08:00',
+    reason: 'reuses a parent fingerprint that is not the current match',
+  }
+  const result = evaluateStandards({
+    changes,
+    reviewText: standardsReviewJson([entry, reused], [{
+      date: '2026-12-11',
+      path: ARCHIVE_NEXT_DAY,
+      count: 1,
+    }]),
+    parentReviewText: standardsReviewJson([], [{
+      date: '2026-12-11',
+      path: ARCHIVE_NEXT_DAY,
+      count: 1,
+    }]),
+    ruleVersion: V4,
+    archiveTexts: new Map([[ARCHIVE_NEXT_DAY, JSON.stringify({
+      version: 1,
+      date: '2026-12-11',
+      reviews: [archived],
+    })]]),
+    parentArchiveTexts: new Map([[ARCHIVE_NEXT_DAY, JSON.stringify({
+      version: 1,
+      date: '2026-12-11',
+      reviews: [archived],
+    })]]),
+    archiveFiles: [ARCHIVE_NEXT_DAY],
+    parentArchiveFiles: [ARCHIVE_NEXT_DAY],
+  })
+  assert.equal(result.exitCode, 1)
+  assert.equal(result.kind, 'duplicate-fingerprint', result.problems.join(' / '))
+})
+
+test('standards archive requires the confirmation in current reviews', () => {
+  const confirmationArchive = 'docs/delivery/development-standards-review-archive/2026-12-12.json'
+  const parentRecord = {
+    fingerprint: `sha256:${'e'.repeat(64)}`,
+    reviewedAt: '2026-12-11T09:00:00+08:00',
+    reason: 'parent archived record',
+  }
+  const changes = [
+    change(AI_CONTROLLER),
+    change(confirmationArchive, 'A'),
+    change(STANDARDS_REVIEW_PATH, 'M'),
+  ]
+  const entry = standardsEntry(computeStandardsFingerprint(changes, V4), changes, {
+    reviewedAt: '2026-12-12T10:00:00+08:00',
+  })
+  const result = evaluateStandards({
+    changes,
+    reviewText: standardsReviewJson([], [
+      { date: '2026-12-11', path: ARCHIVE_NEXT_DAY, count: 1 },
+      { date: '2026-12-12', path: confirmationArchive, count: 1 },
+    ]),
+    parentReviewText: standardsReviewJson([], [
+      { date: '2026-12-11', path: ARCHIVE_NEXT_DAY, count: 1 },
+    ]),
+    ruleVersion: V4,
+    archiveTexts: new Map([
+      [ARCHIVE_NEXT_DAY, JSON.stringify({ version: 1, date: '2026-12-11', reviews: [parentRecord] })],
+      [confirmationArchive, JSON.stringify({ version: 1, date: '2026-12-12', reviews: [entry] })],
+    ]),
+    parentArchiveTexts: new Map([
+      [ARCHIVE_NEXT_DAY, JSON.stringify({ version: 1, date: '2026-12-11', reviews: [parentRecord] })],
+    ]),
+    archiveFiles: [ARCHIVE_NEXT_DAY, confirmationArchive],
+    parentArchiveFiles: [ARCHIVE_NEXT_DAY],
+  })
+  assert.equal(result.exitCode, 1)
+  assert.equal(result.kind, 'confirmation-not-in-current', result.problems.join(' / '))
+})
+
+test('standards archive rejects archived fingerprint reuse', () => {
+  const changes = [
+    change(AI_CONTROLLER),
+    change(STANDARDS_REVIEW_PATH, 'M'),
+  ]
+  const archivedFingerprint = computeStandardsFingerprint(changes, V4)
+  const archived = {
+    fingerprint: archivedFingerprint,
+    reviewedAt: '2026-12-11T09:00:00+08:00',
+    reason: 'archived record',
+  }
+  const previous = {
+    fingerprint: `sha256:${'7'.repeat(64)}`,
+    reviewedAt: '2026-12-12T09:00:00+08:00',
+    reason: 'same-day previous record',
+  }
+  const entry = standardsEntry(archivedFingerprint, changes, {
+    reviewedAt: '2026-12-12T10:00:00+08:00',
+  })
+  const result = evaluateStandards({
+    changes,
+    reviewText: standardsReviewJson([previous, entry], [{
+      date: '2026-12-11',
+      path: ARCHIVE_NEXT_DAY,
+      count: 1,
+    }]),
+    parentReviewText: standardsReviewJson([previous], [{
+      date: '2026-12-11',
+      path: ARCHIVE_NEXT_DAY,
+      count: 1,
+    }]),
+    ruleVersion: V4,
+    archiveTexts: new Map([[ARCHIVE_NEXT_DAY, JSON.stringify({
+      version: 1,
+      date: '2026-12-11',
+      reviews: [archived],
+    })]]),
+    parentArchiveTexts: new Map([[ARCHIVE_NEXT_DAY, JSON.stringify({
+      version: 1,
+      date: '2026-12-11',
+      reviews: [archived],
+    })]]),
+    archiveFiles: [ARCHIVE_NEXT_DAY],
+    parentArchiveFiles: [ARCHIVE_NEXT_DAY],
+  })
+  assert.equal(result.exitCode, 1)
+  assert.equal(result.kind, 'reused-confirmation', result.problems.join(' / '))
+})
+
+test('standards archive appends within the same date', () => {
+  const archived = {
+    fingerprint: `sha256:${'2'.repeat(64)}`,
+    reviewedAt: '2026-12-11T09:00:00+08:00',
+    reason: 'archived record',
+  }
+  const previous = {
+    fingerprint: `sha256:${'3'.repeat(64)}`,
+    reviewedAt: '2026-12-12T09:00:00+08:00',
+    reason: 'same-day previous record',
+  }
+  const changes = [
+    change(AI_CONTROLLER),
+    change(STANDARDS_REVIEW_PATH, 'M'),
+  ]
+  const entry = standardsEntry(computeStandardsFingerprint(changes, V4), changes, {
+    reviewedAt: '2026-12-12T10:00:00+08:00',
+  })
+  const result = evaluateStandards({
+    changes,
+    reviewText: standardsReviewJson([previous, entry], [{
+      date: '2026-12-11',
+      path: ARCHIVE_NEXT_DAY,
+      count: 1,
+    }]),
+    parentReviewText: standardsReviewJson([previous], [{
+      date: '2026-12-11',
+      path: ARCHIVE_NEXT_DAY,
+      count: 1,
+    }]),
+    ruleVersion: V4,
+    archiveTexts: new Map([[ARCHIVE_NEXT_DAY, JSON.stringify({
+      version: 1,
+      date: '2026-12-11',
+      reviews: [archived],
+    })]]),
+    parentArchiveTexts: new Map([[ARCHIVE_NEXT_DAY, JSON.stringify({
+      version: 1,
+      date: '2026-12-11',
+      reviews: [archived],
+    })]]),
+    archiveFiles: [ARCHIVE_NEXT_DAY],
+    parentArchiveFiles: [ARCHIVE_NEXT_DAY],
+  })
+  assert.equal(result.exitCode, 0, result.problems.join(' / '))
+  assert.equal(result.kind, 'ok')
+})
+
+test('standards archive rolls over to a new date', () => {
+  const previousArchive = 'docs/delivery/development-standards-review-archive/2026-12-10.json'
+  const archived = {
+    fingerprint: `sha256:${'4'.repeat(64)}`,
+    reviewedAt: '2026-12-10T09:00:00+08:00',
+    reason: 'archived record',
+  }
+  const previous = {
+    fingerprint: `sha256:${'5'.repeat(64)}`,
+    reviewedAt: '2026-12-11T09:00:00+08:00',
+    reason: 'previous date record',
+  }
+  const changes = [
+    change(AI_CONTROLLER),
+    change(ARCHIVE_NEXT_DAY, 'A'),
+    change(STANDARDS_REVIEW_PATH, 'M'),
+  ]
+  const entry = standardsEntry(computeStandardsFingerprint(changes, V4), changes, {
+    reviewedAt: '2026-12-12T10:00:00+08:00',
+  })
+  const result = evaluateStandards({
+    changes,
+    reviewText: standardsReviewJson([entry], [
+      { date: '2026-12-10', path: previousArchive, count: 1 },
+      { date: '2026-12-11', path: ARCHIVE_NEXT_DAY, count: 1 },
+    ]),
+    parentReviewText: standardsReviewJson([previous], [
+      { date: '2026-12-10', path: previousArchive, count: 1 },
+    ]),
+    ruleVersion: V4,
+    archiveTexts: new Map([
+      [previousArchive, JSON.stringify({ version: 1, date: '2026-12-10', reviews: [archived] })],
+      [ARCHIVE_NEXT_DAY, JSON.stringify({ version: 1, date: '2026-12-11', reviews: [previous] })],
+    ]),
+    parentArchiveTexts: new Map([
+      [previousArchive, JSON.stringify({ version: 1, date: '2026-12-10', reviews: [archived] })],
+    ]),
+    archiveFiles: [previousArchive, ARCHIVE_NEXT_DAY],
+    parentArchiveFiles: [previousArchive],
+  })
+  assert.equal(result.exitCode, 0, result.problems.join(' / '))
+  assert.equal(result.kind, 'ok')
+})
+
+test('standards archive composes logical history across first migration', () => {
+  const parentRecord = {
+    fingerprint: `sha256:${'a'.repeat(64)}`,
+    reviewedAt: '2026-11-07T10:00:00+08:00',
+    reason: 'parent record',
+  }
+  const changes = [
+    change(AI_CONTROLLER),
+    change(ARCHIVE_DAY, 'A'),
+    change(STANDARDS_REVIEW_PATH, 'M'),
+  ]
+  const entry = standardsEntry(computeStandardsFingerprint(changes, V4), changes)
+  const result = evaluateStandards({
+    changes,
+    reviewText: standardsReviewJson([entry], [{
+      date: '2026-11-07',
+      path: ARCHIVE_DAY,
+      count: 1,
+    }]),
+    parentReviewText: standardsReviewJson([parentRecord]),
+    ruleVersion: V4,
+    archiveTexts: new Map([[ARCHIVE_DAY, JSON.stringify({
+      version: 1,
+      date: '2026-11-07',
+      reviews: [parentRecord],
+    })]]),
+    archiveFiles: [ARCHIVE_DAY],
+  })
+  assert.equal(result.exitCode, 0, result.problems.join(' / '))
+  assert.equal(result.kind, 'ok')
+})
+
+test('standards archive rejects reviews from a different date', () => {
+  const archived = {
+    fingerprint: `sha256:${'d'.repeat(64)}`,
+    reviewedAt: '2026-12-10T09:00:00+08:00',
+    reason: 'record from another date',
+  }
+  const changes = [
+    change(AI_CONTROLLER),
+    change(STANDARDS_REVIEW_PATH, 'M'),
+  ]
+  const entry = standardsEntry(computeStandardsFingerprint(changes, V4), changes, {
+    reviewedAt: '2026-12-12T10:00:00+08:00',
+  })
+  const result = evaluateStandards({
+    changes,
+    reviewText: standardsReviewJson([entry], [{
+      date: '2026-12-11',
+      path: ARCHIVE_NEXT_DAY,
+      count: 1,
+    }]),
+    parentReviewText: standardsReviewJson([]),
+    ruleVersion: V4,
+    archiveTexts: new Map([[ARCHIVE_NEXT_DAY, JSON.stringify({
+      version: 1,
+      date: '2026-12-11',
+      reviews: [archived],
+    })]]),
+    archiveFiles: [ARCHIVE_NEXT_DAY],
+  })
+  assert.equal(result.exitCode, 2)
+  assert.equal(result.kind, 'bad-archive-json', result.problems.join(' / '))
+})
+
+test('standards archive rejects non-date files in archive directory', () => {
+  const changes = [
+    change(AI_CONTROLLER),
+    change(STANDARDS_REVIEW_PATH, 'M'),
+  ]
+  const entry = standardsEntry(computeStandardsFingerprint(changes, V4), changes, {
+    reviewedAt: '2026-12-12T10:00:00+08:00',
+  })
+  const result = evaluateStandards({
+    changes,
+    reviewText: standardsReviewJson([entry]),
+    parentReviewText: standardsReviewJson([]),
+    ruleVersion: V4,
+    archiveTexts: new Map(),
+    archiveFiles: ['docs/delivery/development-standards-review-archive/README.txt'],
+  })
+  assert.equal(result.exitCode, 1)
+  assert.equal(result.kind, 'archive-index-invalid', result.problems.join(' / '))
+})
+
+test('standards archive rejects orphan archive file', () => {
+  const changes = [
+    change(AI_CONTROLLER),
+    change(STANDARDS_REVIEW_PATH, 'M'),
+  ]
+  const entry = standardsEntry(computeStandardsFingerprint(changes, V4), changes)
+  const archived = {
+    fingerprint: `sha256:${'f'.repeat(64)}`,
+    reviewedAt: '2026-11-07T10:00:00+08:00',
+    reason: 'orphan record',
+  }
+  const result = evaluateStandards({
+    changes,
+    reviewText: standardsReviewJson([entry]),
+    parentReviewText: standardsReviewJson([]),
+    ruleVersion: V4,
+    archiveTexts: new Map([[ARCHIVE_DAY, JSON.stringify({
+      version: 1,
+      date: '2026-11-07',
+      reviews: [archived],
+    })]]),
+    archiveFiles: [ARCHIVE_DAY],
+  })
+  assert.equal(result.exitCode, 1)
+  assert.equal(result.kind, 'archive-index-invalid', result.problems.join(' / '))
+})
+
+test('standards archive rejects deleting the archive index', () => {
+  const changes = [
+    change(AI_CONTROLLER),
+    change(STANDARDS_REVIEW_PATH, 'M'),
+  ]
+  const entry = standardsEntry(computeStandardsFingerprint(changes, V4), changes)
+  const archived = {
+    fingerprint: `sha256:${'1'.repeat(64)}`,
+    reviewedAt: '2026-11-07T10:00:00+08:00',
+    reason: 'archived record',
+  }
+  const result = evaluateStandards({
+    changes,
+    reviewText: standardsReviewJson([entry]),
+    parentReviewText: standardsReviewJson([], [{
+      date: '2026-11-07',
+      path: ARCHIVE_DAY,
+      count: 1,
+    }]),
+    ruleVersion: V4,
+    parentArchiveTexts: new Map([[ARCHIVE_DAY, JSON.stringify({
+      version: 1,
+      date: '2026-11-07',
+      reviews: [archived],
+    })]]),
+    parentArchiveFiles: [ARCHIVE_DAY],
+  })
+  assert.equal(result.exitCode, 1)
+  assert.equal(result.kind, 'archive-rewritten', result.problems.join(' / '))
+})
+
+test('standards archive rejects missing archive file', () => {
+  const changes = [
+    change(AI_CONTROLLER),
+    change(ARCHIVE_DAY, 'M'),
+    change(STANDARDS_REVIEW_PATH, 'M'),
+  ]
+  const entry = standardsEntry(computeStandardsFingerprint(changes, V4), changes)
+  const result = evaluateStandards({
+    changes,
+    reviewText: standardsReviewJson([entry], [{
+      date: '2026-11-07',
+      path: ARCHIVE_DAY,
+      count: 1,
+    }]),
+    parentReviewText: standardsReviewJson([]),
+    ruleVersion: V4,
+    archiveTexts: new Map(),
+    archiveFiles: [ARCHIVE_DAY],
+  })
+  assert.equal(result.exitCode, 2)
+  assert.equal(result.kind, 'archive-missing', result.problems.join(' / '))
+})
+
+test('standards archive rejects a current record from an archived date', () => {
+  const archived = {
+    fingerprint: `sha256:${'9'.repeat(64)}`,
+    reviewedAt: '2026-12-11T09:00:00+08:00',
+    reason: 'archived record',
+  }
+  const changes = [
+    change(AI_CONTROLLER),
+    change(STANDARDS_REVIEW_PATH, 'M'),
+  ]
+  const entry = standardsEntry(computeStandardsFingerprint(changes, V4), changes, {
+    reviewedAt: '2026-12-11T10:00:00+08:00',
+  })
+  const result = evaluateStandards({
+    changes,
+    reviewText: standardsReviewJson([entry], [{
+      date: '2026-12-11',
+      path: ARCHIVE_NEXT_DAY,
+      count: 1,
+    }]),
+    parentReviewText: standardsReviewJson([], [{
+      date: '2026-12-11',
+      path: ARCHIVE_NEXT_DAY,
+      count: 1,
+    }]),
+    ruleVersion: V4,
+    archiveTexts: new Map([[ARCHIVE_NEXT_DAY, JSON.stringify({
+      version: 1,
+      date: '2026-12-11',
+      reviews: [archived],
+    })]]),
+    parentArchiveTexts: new Map([[ARCHIVE_NEXT_DAY, JSON.stringify({
+      version: 1,
+      date: '2026-12-11',
+      reviews: [archived],
+    })]]),
+    archiveFiles: [ARCHIVE_NEXT_DAY],
+    parentArchiveFiles: [ARCHIVE_NEXT_DAY],
+  })
+  assert.equal(result.exitCode, 1)
+  assert.equal(result.kind, 'archive-required', result.problems.join(' / '))
+})
+
+test('standards archive requires cleanup before a new date', () => {
+  const archived = {
+    fingerprint: `sha256:${'d'.repeat(64)}`,
+    reviewedAt: '2026-11-07T10:00:00+08:00',
+    reason: 'archived record',
+  }
+  const previousDate = {
+    fingerprint: `sha256:${'e'.repeat(64)}`,
+    reviewedAt: '2026-12-01T10:00:00+08:00',
+    reason: 'previous date record',
+  }
+  const changes = [
+    change(AI_CONTROLLER),
+    change(ARCHIVE_DAY, 'M'),
+    change(STANDARDS_REVIEW_PATH, 'M'),
+  ]
+  const entry = standardsEntry(computeStandardsFingerprint(changes, V4), changes)
+  const result = evaluateStandards({
+    changes,
+    reviewText: standardsReviewJson([previousDate, entry], [{
+      date: '2026-11-07',
+      path: ARCHIVE_DAY,
+      count: 1,
+    }]),
+    parentReviewText: standardsReviewJson([previousDate], [{
+      date: '2026-11-07',
+      path: ARCHIVE_DAY,
+      count: 1,
+    }]),
+    ruleVersion: V4,
+    archiveTexts: new Map([[ARCHIVE_DAY, JSON.stringify({
+      version: 1,
+      date: '2026-11-07',
+      reviews: [archived],
+    })]]),
+    parentArchiveTexts: new Map([[ARCHIVE_DAY, JSON.stringify({
+      version: 1,
+      date: '2026-11-07',
+      reviews: [archived],
+    })]]),
+    parentArchiveFiles: [ARCHIVE_DAY],
+    archiveFiles: [ARCHIVE_DAY],
+  })
+  assert.equal(result.exitCode, 1)
+  assert.equal(result.kind, 'archive-required', result.problems.join(' / '))
+})
+
+test('standards archive rejects unordered or mismatched index', () => {
+  const archived = {
+    fingerprint: `sha256:${'c'.repeat(64)}`,
+    reviewedAt: '2026-11-07T10:00:00+08:00',
+    reason: 'archived record',
+  }
+  const changes = [
+    change(AI_CONTROLLER),
+    change(ARCHIVE_DAY, 'M'),
+    change(STANDARDS_REVIEW_PATH, 'M'),
+  ]
+  const entry = standardsEntry(computeStandardsFingerprint(changes, V4), changes)
+  const result = evaluateStandards({
+    changes,
+    reviewText: standardsReviewJson([entry], [{
+      date: '2026-11-07',
+      path: ARCHIVE_DAY,
+      count: 2,
+    }]),
+    parentReviewText: standardsReviewJson([], [{
+      date: '2026-11-07',
+      path: ARCHIVE_DAY,
+      count: 1,
+    }]),
+    ruleVersion: V4,
+    archiveTexts: new Map([[ARCHIVE_DAY, JSON.stringify({
+      version: 1,
+      date: '2026-11-07',
+      reviews: [archived],
+    })]]),
+    parentArchiveTexts: new Map([[ARCHIVE_DAY, JSON.stringify({
+      version: 1,
+      date: '2026-11-07',
+      reviews: [archived],
+    })]]),
+    parentArchiveFiles: [ARCHIVE_DAY],
+    archiveFiles: [ARCHIVE_DAY],
+  })
+  assert.equal(result.exitCode, 1)
+  assert.equal(result.kind, 'archive-index-invalid', result.problems.join(' / '))
+})
+
+test('standards archive rejects index path and date mismatch', () => {
+  const wrongPath = 'docs/delivery/development-standards-review-archive/2026-11-08.json'
+  const archived = {
+    fingerprint: `sha256:${'b'.repeat(64)}`,
+    reviewedAt: '2026-11-08T09:00:00+08:00',
+    reason: 'archived record',
+  }
+  const changes = [
+    change(AI_CONTROLLER),
+    change(STANDARDS_REVIEW_PATH, 'M'),
+  ]
+  const entry = standardsEntry(computeStandardsFingerprint(changes, V4), changes, {
+    reviewedAt: '2026-12-12T10:00:00+08:00',
+  })
+  const result = evaluateStandards({
+    changes,
+    reviewText: standardsReviewJson([entry], [{
+      date: '2026-11-07',
+      path: wrongPath,
+      count: 1,
+    }]),
+    parentReviewText: standardsReviewJson([]),
+    ruleVersion: V4,
+    archiveTexts: new Map([[wrongPath, JSON.stringify({
+      version: 1,
+      date: '2026-11-08',
+      reviews: [archived],
+    })]]),
+    archiveFiles: [wrongPath],
+  })
+  assert.equal(result.exitCode, 1)
+  assert.equal(result.kind, 'archive-index-invalid', result.problems.join(' / '))
+})
+
+test('standards archive rejects rewritten historical date', () => {
+  const archived = {
+    fingerprint: `sha256:${'b'.repeat(64)}`,
+    reviewedAt: '2026-11-07T10:00:00+08:00',
+    reason: 'archived record',
+  }
+  const rewritten = { ...archived, reason: 'rewritten archive record' }
+  const changes = [
+    change(AI_CONTROLLER),
+    change(ARCHIVE_DAY, 'M'),
+    change(STANDARDS_REVIEW_PATH, 'M'),
+  ]
+  const entry = standardsEntry(computeStandardsFingerprint(changes, V4), changes)
+  const result = evaluateStandards({
+    changes,
+    reviewText: standardsReviewJson([entry], [{
+      date: '2026-11-07',
+      path: ARCHIVE_DAY,
+      count: 1,
+    }]),
+    parentReviewText: standardsReviewJson([], [{
+      date: '2026-11-07',
+      path: ARCHIVE_DAY,
+      count: 1,
+    }]),
+    ruleVersion: V4,
+    archiveTexts: new Map([[ARCHIVE_DAY, JSON.stringify({
+      version: 1,
+      date: '2026-11-07',
+      reviews: [rewritten],
+    })]]),
+    parentArchiveTexts: new Map([[ARCHIVE_DAY, JSON.stringify({
+      version: 1,
+      date: '2026-11-07',
+      reviews: [archived],
+    })]]),
+    parentArchiveFiles: [ARCHIVE_DAY],
+    archiveFiles: [ARCHIVE_DAY],
+  })
+  assert.equal(result.exitCode, 1)
+  assert.equal(result.kind, 'archive-rewritten', result.problems.join(' / '))
 })

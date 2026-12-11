@@ -1,0 +1,1567 @@
+{
+  "version": 1,
+  "date": "2026-12-01",
+  "reviews": [
+    {
+      "fingerprint": "sha256:0048b61cc20d0aa73a4bfa1f78c2a3b94737df5ece18594e66734e9a33c7fca6",
+      "status": "reviewed",
+      "reason": "Kimi主控与DeepSeek最终复核通过：K3.1 Pro按当前暂存区逐文件逐hunk复核Task 6，ExportFilterConditionValidator统一创建预检、启动卡预检、RunContextRefresher和ExportLaunchService的字段白名单、operator、选项、必填与值形状校验。缺失conditions或{}明确全量；可选空白文本与空白单选/多选元素仅跳过且保留其他有效条件，不调用选项校验，空多选仅该字段未使用。conditions=[]、空字符串等非对象在persist入口先拒绝，fields=[]、非fields、未声明字段、非法operator、非字符串及未知多余键继续拒绝，归一后无有效字段的创建摘要也显示不筛选/全部数据。所有草案写失败以保留cause的IllegalStateException和EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED阻断，SpToolCallingManager/ResumeService保存标记。correction禁止fields=[]且保留原未决条件，生产旧conditionJson/QUERY_COND/set_conditions/startExport(Long)/FILTER scenario已清理，数据浏览普通筛选保留，tools.yaml版本为2026-11-30.1。主控final-validation-review与DeepSeek non-object-review证据见<deepseek-task6-legacy-removal>/final-validation-review.md和<deepseek-task6-legacy-removal>/non-object-review.md。",
+      "reviewedAt": "2026-12-01T01:20:45+08:00",
+      "reviewer": "Kimi主控逐hunk复核+DeepSeek独立复测 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "create_task与启动卡统一使用共享ExportFilterConditionValidator，缺失conditions或{}为明确全量，可选空白文本与空白选择元素仅跳过且归一摘要显示不筛选/全部数据；非对象conditions、fields=[]、非fields、未声明字段、非法operator、非字符串及未知多余键继续拒绝。",
+          "reason": "主控明确可选空白字符串不是类型错误，同时非对象JSON不得被isEmpty误当显式全量，归一后无有效字段也不能显示已设置。",
+          "impact": "共享校验器过滤空白值且只有非空选择调用optionService；persist在isEmpty前先要求JSON object，非法创建不进入确认或启动，绕过预检也抛出带cause的阻断异常并保存EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED。"
+        },
+        {
+          "change": "create-entry correction禁止fields=[]并要求保留原始未决条件，只有原始明确不筛选才允许conditions={}；REFERENCES_UNRESOLVED非空条件保护保持不变。",
+          "reason": "旧提示会引导模型用fields=[]表示全量，与共享校验拒绝的非法形状冲突，且可能清空原始条件。",
+          "impact": "ResilientChatService、AiTools及tools.yaml同步新指令，corrected empty conditions继续fail-closed，不为通过测试放宽保护。"
+        },
+        {
+          "change": "删除TaskItem.conditionJson、条件PUT、QUERY_COND、set_conditions及旧表单/投影/恢复链，新增V5删除condition_json列。",
+          "reason": "旧链已被Redis草案、冻结输入和统一ExportLaunchService替代，禁止兼容委托、旧字段双读或旧列保留。",
+          "impact": "实体、REST、AI工具披露、GenerativeForm、Run/Resume、前端类型与workspace状态全部收敛到选择配置→筛选弹窗→进度结果。"
+        },
+        {
+          "change": "清理GenerativeFormRules的FILTER scenario、AiPanel残留SET_CONDITIONS标题与locale无用键，旧测试同步迁移或删除，tools.yaml版本确认为2026-11-30.1。",
+          "reason": "旧生成式条件表单与统一筛选启动确认卡重复，残留投影和测试会固化已删除协议。",
+          "impact": "仅CLARIFY保留，数据浏览本地ConditionForm与普通筛选能力不删除，ExportWizardView注释改为配置选择与启动冻结语义。"
+        },
+        {
+          "change": "前端ExportWizardView收敛为两步，旧startExport、条件恢复、queryConditions和专用条件工具链删除；数据浏览共用ConditionForm不删除。",
+          "reason": "人工与AI均只读当前草案并冻结启动，旧条件不再参与恢复或作业输入。",
+          "impact": "人工按钮只打开统一筛选弹窗，AI启动结果继续挂接JobProgress；通用数据浏览查询条件组件和类型仍可用。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProperties.java",
+          "status": "checked",
+          "reason": "即时执行前端工具注释与清单移除set_conditions并改为5项，配置语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ConditionDraftProjectionService.java",
+          "status": "checked",
+          "reason": "旧condition-drafts投影类及其生产消费者全部删除，无兼容读取。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ConditionsForm.java",
+          "status": "checked",
+          "reason": "旧宿主条件表单、QUERY_COND推进和条件闸实现整体删除，run/resume/gate依赖已先清理。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java",
+          "status": "checked",
+          "reason": "配置选择成功后明确推进EXPORT而非QUERY_COND，保留选择确认和幂等挂起。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ExportConditionWorkflow.java",
+          "status": "checked",
+          "reason": "旧任务conditionJson工作流及条件三态计划已无生产消费者，直接删除。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java",
+          "status": "checked",
+          "reason": "构造器不再依赖ConditionsForm；prepareExport抛出阻断异常时保存标记上下文并返回NOT_DUE，写失败或非法形状均不生成启动确认卡。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/FormPurposes.java",
+          "status": "checked",
+          "reason": "用途闭集移除SET_CONDITIONS，保留SELECT_DEFINITIONS、TASK_TYPE和GENERAL_CLARIFY。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormGuard.java",
+          "status": "checked",
+          "reason": "仅保留任务类型和配置选择槽位校验，旧条件步骤/草案/引导分支全部删除。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormRules.java",
+          "status": "checked",
+          "reason": "SCENARIOS仅保留CLARIFY，旧FILTER收集场景及无消费者说明删除，通用澄清字段白名单与数据浏览普通筛选不受影响。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/HostForm.java",
+          "status": "checked",
+          "reason": "仅同步现行示例注释为select_definitions，通用宿主挂起机制不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "确认草案写失败统一保留cause并保存EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED，决策保持未批准，不以REJECTED文案掩盖存储失败或继续启动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "persist在isEmpty前先要求conditions为JSON object，数组/空字符串等不再误写全量；所有RuntimeException包装为保留cause的ExportFilterDraftWriteException并携带阻断上下文，空{}与空候选合法。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "旧条件决策已删除；创建后刷新及start_export预检捕获写异常时保存阻断快照并阻止出卡，REFERENCES_UNRESOLVED非空保护保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "创建与启动预检统一调用共享校验器，缺失conditions、{}或归一后无有效字段均显示不筛选/全部数据，实际有效条件仍显示已设置；fields=[]、非fields、非法operator和非字符串拒绝，prepareExport写失败携带阻断上下文。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CreateTaskDraftStore.java",
+          "status": "checked",
+          "reason": "会话任务候选只保存defCodes，保存/合并逻辑不再读写conditions，TTL与单键CAS保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java",
+          "status": "checked",
+          "reason": "提示规则不再披露set_conditions或QUERY_COND，启动筛选值仅在确认卡核对。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "correction禁止fields=[]并要求原始未决条件不得清空，仅原始明确不筛选允许{}，REFERENCES_UNRESOLVED非空保护未放宽；旧条件表挂起已删除。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "续跑不再恢复旧条件交棒；捕获草案写异常后保留并持久化阻断上下文，WARN继续不再丢标记或默认可启动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/ConditionAssessment.java",
+          "status": "checked",
+          "reason": "旧conditionJson三态解析类已无生产引用，直接删除。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/ConditionCommand.java",
+          "status": "checked",
+          "reason": "旧条件命令record及conditionJson字段无生产消费者，直接删除。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/TaskSlotResolver.java",
+          "status": "checked",
+          "reason": "槽位只保留任务类型和defCodes，旧任务条件读取与三态判断全部移除。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/TaskSlots.java",
+          "status": "checked",
+          "reason": "TaskSlots收敛为taskType/defCodes/unavailable，不再序列化旧条件槽位。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/AiContext.java",
+          "status": "checked",
+          "reason": "删除conditionStructureHandoff标记，页面/任务/step/extra结构其余不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/AiToolNames.java",
+          "status": "checked",
+          "reason": "ALL和scope中移除set_conditions及EXPORT_QUERY_COND，旧工具不能披露。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ContextBuilder.java",
+          "status": "checked",
+          "reason": "工作区只渲染任务类型和配置项，旧条件文本、未决定及全量提示不再生成。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java",
+          "status": "checked",
+          "reason": "披露与执行匹配移除条件交棒过滤和set_conditions任务绑定，其他scope/KB规则保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolSchemaNormalizer.java",
+          "status": "checked",
+          "reason": "删除set_conditions专用minItems分支，通用$defs提升逻辑不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/WizardActionGuard.java",
+          "status": "checked",
+          "reason": "校验器仅负责select_definitions的编码/mode/定义，批量条件与任务条件选中检查已删除。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "旧set_conditions/startExport(Long)已删除；create_task描述改为缺失或{}均全量并禁止fields=[]，FormSpec场景只保留CLARIFY，启动确认卡冻结输入语义一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "GET /ai/condition-drafts及投影依赖删除，其他AI会话接口不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterConditionValidator.java",
+          "status": "checked",
+          "reason": "共享校验器复用Task 1 schema/options，严格拒绝fields=[]、未知键、非法operator和非字符串；可选空白文本与空白选择元素在归一阶段跳过，仅非空选择调用optionService，其他有效字段保留且不写null。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportLaunchService.java",
+          "status": "checked",
+          "reason": "实际启动不再保留第二套私有规范化，选择匹配后委托共享校验器，空{}全量、空多选未使用、选项校验和冻结幂等保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/TaskController.java",
+          "status": "checked",
+          "reason": "条件PUT、JSON转换helper和ObjectMapper依赖删除，任务选择/步骤/文件接口保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/entity/TaskItem.java",
+          "status": "checked",
+          "reason": "实体移除condition_json字段，选择配置所需的defCode/sortOrder/status保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskService.java",
+          "status": "checked",
+          "reason": "setCondition写入口删除，步骤白名单提示改为SELECT_DEFS/EXPORT，任务/作业链不改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskSteps.java",
+          "status": "checked",
+          "reason": "EXPORT序列收敛SELECT_DEFS→EXPORT，条件步常量及条件门方法删除，导入序列不变。"
+        },
+        {
+          "path": "backend/src/main/resources/ai/tools.yaml",
+          "status": "checked",
+          "reason": "版本保持2026-11-30.1，create_task改为缺失或{}全量并禁止fields=[]，confirm_step保留筛选启动确认卡与冻结输入说明，无旧工具条目。"
+        },
+        {
+          "path": "backend/src/main/resources/db/migration/V5__drop_task_item_condition_json.sql",
+          "status": "checked",
+          "reason": "唯一迁移语句ALTER TABLE task_items DROP COLUMN condition_json，不保留旧列。"
+        },
+        {
+          "path": "frontend/src/api/ai.ts",
+          "status": "checked",
+          "reason": "conditionDrafts API、类型导入和aiApi注册删除，其他会话请求/确认input透传不变。"
+        },
+        {
+          "path": "frontend/src/api/tasks.ts",
+          "status": "checked",
+          "reason": "setCondition条件PUT及tasksApi注册删除，selectDefs/goToStep/文件链保留。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "删除SET_CONDITIONS标题映射及FILTER推断，未显式purpose时只按配置定义或GENERAL_CLARIFY展示，不影响其他卡片。"
+        },
+        {
+          "path": "frontend/src/components/wizard/ConditionForm.vue",
+          "status": "checked",
+          "reason": "数据浏览共用ConditionForm及全部条件交互保留，仅更新为通用条件能力注释，未删除组件。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "删除setConditions用途、export.setConditions和scenario.filter无用键，其他英文i18n与中文键集保持一致。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "删除setConditions用途、export.setConditions和scenario.filter无用键，其他中文i18n与英文键集保持一致。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "静默成功ui_event集合移除set_conditions，确认/取消/深层状态行为不变。"
+        },
+        {
+          "path": "frontend/src/stores/workspace.ts",
+          "status": "checked",
+          "reason": "queryConditions及set_conditions事件/handler/标签全部删除，select_defs/goto_step和任务隔离逻辑保留。"
+        },
+        {
+          "path": "frontend/src/types/ai.ts",
+          "status": "checked",
+          "reason": "ConditionDraftProjection类型和QUERY_COND注释删除，ConfirmRequest.input等其他AI类型不变。"
+        },
+        {
+          "path": "frontend/src/types/condition.ts",
+          "status": "checked",
+          "reason": "通用条件类型/解析/stringify保留，注释改为冻结输入与数据浏览，不再指向TaskItem.conditionJson。"
+        },
+        {
+          "path": "frontend/src/types/task.ts",
+          "status": "checked",
+          "reason": "TaskSteps.EXPORT改为SELECT_DEFS/EXPORT，TaskItem.conditionJson类型删除，业务任务/作业/文件类型保留。"
+        },
+        {
+          "path": "frontend/src/types/tools.ts",
+          "status": "checked",
+          "reason": "normalizeConditionBatch、SetConditionItem及set_conditions ui_event类型/白名单删除，其他工具事件不变。"
+        },
+        {
+          "path": "frontend/src/types/workspace.ts",
+          "status": "checked",
+          "reason": "export.setConditions/export.start handler和queryConditions删除，WorkspaceSnapshot仅保留当前选择/导入模式等事实。"
+        },
+        {
+          "path": "frontend/src/utils/card-content.ts",
+          "status": "checked",
+          "reason": "QUERY_COND卡片文案分支删除，EXPORT与其他步骤映射保留。"
+        },
+        {
+          "path": "frontend/src/utils/condition-payload.ts",
+          "status": "checked",
+          "reason": "set_conditions专用载荷校验文件无生产消费者，直接删除。"
+        },
+        {
+          "path": "frontend/src/utils/format.ts",
+          "status": "checked",
+          "reason": "QUERY_COND步骤标签删除，其他任务步骤标签保持。"
+        },
+        {
+          "path": "frontend/src/utils/frontend-tools.ts",
+          "status": "checked",
+          "reason": "WORKSPACE_ACTIONS、参数归一、特殊执行与ui_event分发中的set_conditions全部移除，select_definitions/confirm_step保留。"
+        },
+        {
+          "path": "frontend/src/utils/tool-summaries.ts",
+          "status": "checked",
+          "reason": "set_conditions摘要分支和旧注释删除，其他工具摘要映射不变。"
+        },
+        {
+          "path": "frontend/src/views/AiFeedbackView.vue",
+          "status": "checked",
+          "reason": "仅删除进入页面时的queryConditions空初始化，反馈视图其余行为不变。"
+        },
+        {
+          "path": "frontend/src/views/AiSettingsView.vue",
+          "status": "checked",
+          "reason": "仅删除工作区queryConditions空初始化，模型设置/探针行为不变。"
+        },
+        {
+          "path": "frontend/src/views/DataBrowserView.vue",
+          "status": "checked",
+          "reason": "仅删除两处queryConditions空初始化，数据浏览本地ConditionForm、筛选和分页能力完整保留。"
+        },
+        {
+          "path": "frontend/src/views/ExportWizardView.vue",
+          "status": "checked",
+          "reason": "两步向导只保留选择配置与筛选启动/进度结果，旧条件编辑/恢复/startExport/createJob及专用handler全部删除，统一弹窗防重和任务切换行为保持。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用Task 1固定schema/options、ExportLaunchService既有规范化出口、Jackson、Spring、Vue与ConditionForm；共享校验器只是抽取同一规则，无新增依赖或第二套并行条件框架。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增/触及Java方法均在50行与圈复杂度20内，控制块有大括号，无通配/static import；草案items不可变，JSON字段/long格式沿用既有注解，未引入Lombok equals/hashCode或直接Boolean拆箱。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "非法字段、空fields容器和非法值容器使用固定英文参数异常，草案写失败以runId/taskId安全摘要WARN留痕，不向用户或模型回显原始异常体；失败不包装为空成功或未经选择的静默全量。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "导出向导只保留选择配置、统一筛选弹窗和进度结果，预检空表单中英文均明确不筛选/全部数据，旧中英文工具文案同步删除；数据浏览ConditionForm及可访问交互不删。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "草案按当前tenant/session/run写入并沿用既有TTL，创建不写TaskItem；显式conditions={}是有意全量而非缺失回退，写失败标记阻断宿主和直接启动，旧字段不双读，AI/人工继续一次冻结启动。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批仅处理完整JSON对象和表单字符串，未修改字节流、增量UTF-8、SSE分帧、代理对、字素簇或正文截断逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "主控/DeepSeek指出的fields=[]、非fields、未知operator、启动非法形状、绕过预检写失败、correction空条件及共享happy path均先取得独立RED再GREEN；Resume/启动卡写失败持久化也通过暂时回退调用方处理取得RED后恢复GREEN。最终空白文本+有效CNY只保留CNY、全空白字段得到{}、空白多选不调用options均独立RED→GREEN；conditions=[]与空字符串均先误写全量取得RED，修复后零写入并保留阻断标记/cause，归一全空白摘要显示不筛选且实际筛选摘要不变。非字符串、fields=[]、非fields、未知operator及冻结主链复跑通过。16个生产文件此前IDEA format.bat输出OK，本次共享校验器再次输出OK，最终compile/typecheck通过；formatter退出阶段第三方MTStartupLicenseCheckActivity disposed异常已记录。readOnlyEndpointShowsTheSameDisclosure独立失败与SpToolCallingManagerDynamicDisclosureTest另两项失败/超时的归因均UNKNOWN，未擅修。未运行类级/批量/循环/全量测试，未启动服务；真实浏览器、REST、Redis Cluster、多实例和DeepSeek真实复测均NOT_RUN，未使用CU或子代理，未commit/push。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:67b39c64eda3cb3e820fefed14494fc5ff3de262dbbfa42f9364b4a3cb8453ab",
+      "status": "reviewed",
+      "reason": "Kimi主控对当前暂存区逐文件逐hunk复核Task 6全分支收尾，K3.1 Pro施工。Memurai空items在多次revision后仍保存为JSON数组；既有任务与新建任务共用SELECT_DEFS可编辑选择卡；换任务精确清理当前session/run草案，Runner只执行冻结input.items；draft/confirmed键纳入续期和销毁。人工/api/tasks启动纳入既有TenantIdentityFilter，确认编辑同时刷新preflight摘要/reportHash，恢复历史回溯最近一条非空reasoningContent且不改变suppressReasoning。PostgreSQL补齐V5。全部改动保留身份校验、有界枚举、TTL和fail-closed语义。",
+      "reviewedAt": "2026-12-01T03:25:04+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "导出草案空items显式保存为JSON数组，draft/confirmed键纳入会话续期与完整销毁。",
+          "reason": "Memurai把空Lua表编码为对象，第二次revision会无法反序列化；关联键必须与会话保持同生命周期。",
+          "impact": "空草案可跨revision读写；续期沿用有界run/pending枚举，销毁按session/run/toolCallId精确删除，失败保留run与pending供重试。"
+        },
+        {
+          "change": "既有任务到达已同步的导出SELECT_DEFS步骤时也挂起可编辑选择卡，显式defCodes作为defaultValue。",
+          "reason": "原createdTaskInRun门槛让既有任务绕过人工核对，与新建和既有任务均需可见选择的规格冲突。",
+          "impact": "继续使用当前上下文taskId、页面证据、目录约束和同任务防重；明确配置只预填，不自动代选。"
+        },
+        {
+          "change": "换任务清理当前run导出草案，Runner只执行冻结input.items及其conditions，PostgreSQL补齐V5。",
+          "reason": "旧草案不得污染新任务，启动后的实时task_items变化不得改变已启动作业，H2与PostgreSQL迁移版本必须对齐。",
+          "impact": "RunContextRefresher与AiController经snapshotOwner精确删除当前session/run草案且不删confirmed；PostgreSQL与H2均删除condition_json。"
+        },
+        {
+          "change": "人工任务接口纳入既有身份过滤；确认编辑刷新导出preflight；恢复工具调用时继承最近一条非空推理。",
+          "reason": "人工启动因/api/tasks无RequestContext而400；清空筛选后摘要仍可能显示CNY；最近工具assistant无推理时恢复请求缺少上游要求的reasoning_content。",
+          "impact": "/api/tasks合法头建立身份、缺头或非法头仍拒绝且finally清理；空筛选摘要为不筛选（全部数据）并与fresh inspect同hash；恢复只复用真实历史推理，不伪造内容或改变correction抑制语义。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java",
+          "status": "checked",
+          "reason": "选择卡改用当前上下文taskId，既有任务不再被create_task台账门槛排除；页面证据、目录约束、显式预填和防重保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "生产preflight可用时确认写回同时刷新arguments与preflight，inspect不通过则拒绝；轻装配保留原参数写回，不绕过草案一致性校验。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "换任务/离任务时通过snapshotOwner精确删除本run草案，依赖或归属不可用时失败；runId同步路径不扩大数据库访问。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "恢复执行与确认门共用preflight刷新；reasoningBeforeToolCall继续向前找最近非空真实推理，空历史仍返回空串，不修改suppressReasoning。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "确认后由同一inspect重算摘要与reportHash；当前items任一有效条件显示已设置筛选，全部空条件显示不筛选（全部数据），指纹包含当前导出输入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java",
+          "status": "checked",
+          "reason": "每个已知run增加draft续期，每个pending toolCallId增加confirmed续期；复用既有身份作用域、有界游标、预算和pipeline。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java",
+          "status": "checked",
+          "reason": "在deleteRun移除发现面前删除draft和已知confirmed键，失败进入errors并保留run供重试，不触碰其他会话。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/TenantIdentityFilter.java",
+          "status": "checked",
+          "reason": "/api/tasks及子路径在AI排除判断前纳入同一过滤器，合法身份只存在于请求期间，既有精确排除、非法组合拒绝和finally清理不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "工作区任务绑定传入runId执行同一草案清理；生产复用RunContextRefresher，standalone轻装配保留旧static extra行为。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/config/WebConfig.java",
+          "status": "checked",
+          "reason": "过滤器注册注释同步为AI对话面与任务业务面，注册顺序和实际排除规则不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterDraftStore.java",
+          "status": "checked",
+          "reason": "Lua仅对#items==0显式生成items=[]，非空仍cjson.encode且revision原子递增；续期与销毁复用公开键拼接口。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/ExportJobRunner.java",
+          "status": "checked",
+          "reason": "执行项、估算和条件全部来自冻结input.items，移除实时TaskItemRepository依赖；进度、取消、状态写和输入清理保持原路径。"
+        },
+        {
+          "path": "backend/src/main/resources/db/postgresql/V5__drop_task_item_condition_json.sql",
+          "status": "checked",
+          "reason": "与H2 V5逐字一致执行ALTER TABLE task_items DROP COLUMN condition_json，不保留旧列或数据改写。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有TenantIdentityFilter、ToolPreflightService.inspect、ExportFilterDraftStore键拼接、RunStore.snapshotOwner、HostForm、冻结ExportJobInput和有界续期/销毁机制；未新增依赖、数据库表或并行框架。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐hunk检查新增/触及Java方法，控制块保留大括号，无通配/static import；集合、null、JSON revision和Lombok边界保持，未直接拆箱Boolean。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "身份、preflight和草案归属失败均拒绝执行；销毁失败保留安全错误摘要与重试证据，不伪造成功，不向用户暴露Redis键、原始异常或上游响应体。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "选择卡继续可编辑预填；空筛选摘要是业务语言不筛选（全部数据），人工启动无新增技术提示；未增加滚动区、确认层级或技术话术。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "空数组Lua单键原子写并沿用TTL；续期有界，换任务/销毁按身份精确键删除且失败关闭，Runner只认冻结输入；确认reportHash由当前输入重算，AI会话状态未访问业务数据库。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批仅处理完整JSON、Lua字符串、历史消息元数据和既有键集合，未修改字节流、增量UTF-8、SSE分帧或正文截断。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3.1 Pro对空items、选择卡、换任务、冻结Runner、PostgreSQL、续期/销毁及本次三项缺陷均执行独立单点RED→GREEN；conditions:null现有守卫首次PASS，未伪造RED。合法/缺失身份分别1/1 PASS；清空CNY摘要/hash 1/1 PASS；早前非空推理恢复及suppress控制1/1 PASS。真实临时Memurai两次revision得到items=[]且TTL存在，实例已关闭。mvn -o -DskipTests compile BUILD SUCCESS，git diff --cached --check通过；本批无前端改动，typecheck NOT_RUN。5个新增触及生产文件IDEA Reformat均OK，既有TenantIdentityFilter缩进噪声已恢复；第三方MTStartupLicenseCheckActivity disposed异常已记录。主控仅代码复核未重复测试；未运行类级/批量/循环/全量测试，未使用CU。两项disclosure失败/超时归因仍UNKNOWN；真实服务、浏览器、DeepSeek、Cluster和多实例最终复测NOT_RUN，未commit/push。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:aa5d836540790a1782be563c669271a581278bb5ab264e18c2a5fa2910fe11b5",
+      "status": "reviewed",
+      "reason": "Kimi主控逐hunk复核前端任务身份头回归修复，K3.1 Pro施工。726728fb真实DeepSeek复测证明REST身份矩阵正确，但浏览器任务列表、详情和导航因前端未给/api/tasks附加身份头而400。本批只把/tasks及子路径纳入既有isAiConversationPath，复用当前页签身份和原排除规则，不改后端、不绕过缺头拒绝。",
+      "reviewedAt": "2026-12-01T03:45:00+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "前端任务业务请求复用AI对话域同一租户/用户身份头。",
+          "reason": "后端/api/tasks已纳入TenantIdentityFilter，前端原仅/ai路径加头造成真实页面全部400。",
+          "impact": "/tasks和/tasks/{id}使用当前页签身份；/ai/tenants、模型配置、健康和其他非身份路径不加头，未选身份仍由后端fail-closed。"
+        }
+      ],
+      "files": [
+        {
+          "path": "frontend/src/api/http.ts",
+          "status": "checked",
+          "reason": "仅同步请求拦截器身份范围注释，实际headers合并、无身份fail-closed和排除逻辑不变。"
+        },
+        {
+          "path": "frontend/src/utils/ai-identity.ts",
+          "status": "checked",
+          "reason": "规范URL后/tasks及/tasks/子路径直接纳入身份域，在AI排除判断之前返回；复用identityHeaders，不新增存储、头名、依赖或身份来源。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有axios拦截器、isAiConversationPath和identityHeaders，不新增依赖或第二套身份机制。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批仅两个TypeScript生产文件，无Java改动。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "路径判断无异常吞没；未选身份仍不伪造空身份，由后端返回明确身份拒绝，其他请求错误处理不变。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "仅修复任务列表/详情/导航请求身份，不新增提示、卡片、点击步骤或技术文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "只增加HTTP请求头路径匹配，不涉及Redis、数据库、并发、租约或会话状态存储；前后端身份边界一致。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "仅URL路径与请求头字符串，不修改流式解析、Unicode或SSE。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "单test name首次RED证明/tasks缺X-Tenant-Id，生产修复后同一命令1/1 PASS，/tasks与/tasks/42均携带7/71且/ai/tenants无身份头；npm run typecheck通过，两个生产TS文件IDEA Reformat OK，第三方MTStartupLicenseCheckActivity disposed异常已记录，git diff --cached --check通过。主控仅代码复核未重复测试；未运行类级/批量/循环/全量测试，未使用CU。726728fb真实DeepSeek报告记录REST合法启动与身份负例PASS、浏览器P0首败；本修复后的真实浏览器、刷新恢复、清空摘要和DeepSeek最终复测仍NOT_RUN，未commit/push。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:25ebd27ec4c070f4a5142853b1257174d199d11d99cceb62014d613f6fe00000",
+      "status": "reviewed",
+      "reason": "Kimi主控复核并沉淀268f8ec5真实DeepSeek最终验收证据。仅更新既有测试文档：三个指定AI场景由NOT_RUN改为PASS，补充人工全量/CNY、清空摘要、同页刷新、身份边界、日志分类与真实NOT_RUN/NOT_RERUN；不把未测通用矩阵、其它恢复形态、Cluster、多实例或en-US写成通过。",
+      "reviewedAt": "2026-12-01T04:03:20+08:00",
+      "reviewer": "Kimi主控 / DeepSeek独立真实复测",
+      "specChanges": [],
+      "files": [],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅测试证据文档，无依赖或生产实现变化。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "仅Markdown文档，无Java或前端生产代码变化。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "如实记录ERROR 0、5条lease-less write WARN及零PRECHECK_STALE/上游拒绝/transcript-degraded，不隐藏既有告警。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "文档记录真实卡片、人工弹窗和无独立筛选节点结果，同时保留最终回执未正向写全部数据的展示观察项。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "仅记录同页刷新revision 3；未修改Redis/协议/并发代码，Cluster和多实例仍NOT_RUN。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "仅中文测试文档，无流式解析改动。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "证据来自DeepSeek独立报告<deepseek-268f8ec5-final>/report.md及截图/导出文件，五个run均deepseek-v4-pro；A/B/C/D/E1/E2/H PASS，F/G NOT_RERUN，其它恢复形态/Cluster/多实例/en-US NOT_RUN。主控已读完整报告，未伪称运行批量或全量测试。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:fa83f2ba17a84c11281f999d71c785ea6a98e531c634461594dd21170f35c05a",
+      "status": "reviewed",
+      "reason": "Kimi主控对35个暂存文件逐hunk复核，K3.1 Pro施工。本批只收敛思考相关实现：真实reasoning默认实时展示、保存并经历史恢复；删除display/persist独立开关和EmptyLength专用推理策略。通用requestExtraBody及seed配置值、ReasoningAwareOpenAiChatModel、ReasoningOrigin、supportsReasoning、correction suppressReasoningContent和前端思考UI均保持。普通空STOP/LENGTH沿用同一冻结runtime与请求参数做既有有界重试，首轮第二次尝试直接使用冻结fullHistory，避免memoryAdvisor重复写入空assistant/用户消息。",
+      "reviewedAt": "2026-12-01T10:57:37+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "删除app.ai.reasoning.display-enabled与persist-content，真实reasoning始终展示并保存。",
+          "reason": "模型是否思考由模型配置和通用请求参数决定，不再由项目第二套开关隐藏或丢弃。",
+          "impact": "有reasoning时实时SSE、terminal transcript、history reasoningContent/segment一致；无reasoning不伪造。已显示reasoning后仍按可见产出阻止自动重试。"
+        },
+        {
+          "change": "删除emptyLengthReasoningRecovery公开配置、持久列、运行快照及专用重试分支。",
+          "reason": "空LENGTH时临时改reasoningEffort/thinking/extraBody属于思考专用策略，增加状态与请求分叉。",
+          "impact": "空STOP/LENGTH统一走既有有界空回复重试，沿用同一冻结runtime、effort、通用extraBody、maxTokens和回放位；H2/PostgreSQL V6删除专用列，通用requestExtraBody不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigService.java",
+          "status": "checked",
+          "reason": "仅删除EmptyLength专用配置读取；通用requestExtraBody严格JSON读取与supportsReasoning不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigWriter.java",
+          "status": "checked",
+          "reason": "ModelCommand移除专用recovery字段及写入校验，通用requestExtraBody序列化和模型其他字段保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProperties.java",
+          "status": "checked",
+          "reason": "删除已为空的Reasoning配置类和属性，其他AI运行配置不动。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProviderRegistry.java",
+          "status": "checked",
+          "reason": "删除专用recovery runtime派生和策略比较；通用extraBody深合并、冻结恢复及同模型reasoning回放构造保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/EmptyLengthReasoningRecovery.java",
+          "status": "checked",
+          "reason": "专用策略record及校验无消费者，按规范直接删除。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/db/AiProviderModel.java",
+          "status": "checked",
+          "reason": "删除待V6迁移移除的专用持久列，requestExtraBody和supportsReasoning列保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "工具assistant终态段使用真实entry.reasoning，不再被显示开关置空；suppressReasoning与历史回放未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "实时reasoning直接发帧并记visible；历史和terminal对账统一真实值。删除专用recovery状态、帧和日志；普通重试保持有界守卫并使用同一冻结runtime/fullHistory。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunSnapshot.java",
+          "status": "checked",
+          "reason": "快照仅删除专用恢复策略字段和摘要，通用effort/extraBody/replayEnabled继续冻结。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "首笔快照创建签名移除专用recovery参数，其他首写、身份与持久化语义不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiConfigController.java",
+          "status": "checked",
+          "reason": "模型读投影删除专用recovery，通用模型配置与能力字段不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "history不再过滤reasoning segment并透出真实reasoningContent；compaction summary排除保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/dto/ModelView.java",
+          "status": "checked",
+          "reason": "删除专用RecoveryView及公开字段，通用请求扩展不在此DTO暴露的边界不变。"
+        },
+        {
+          "path": "backend/src/main/resources/application.yml",
+          "status": "checked",
+          "reason": "删除app.ai.reasoning段；seed-request-extra-body及其thinking配置值原样保留，仅更新说明。"
+        },
+        {
+          "path": "backend/src/main/resources/db/migration/V6__drop_ai_model_empty_length_reasoning_recovery.sql",
+          "status": "checked",
+          "reason": "H2 V6仅删除已无消费者的专用列，不改写V4/V5。"
+        },
+        {
+          "path": "backend/src/main/resources/db/postgresql/V6__drop_ai_model_empty_length_reasoning_recovery.sql",
+          "status": "checked",
+          "reason": "PostgreSQL与H2逐字一致删除专用列，不影响request_extra_body。"
+        },
+        {
+          "path": "docs/03-技术方案文档-v2.1.md",
+          "status": "checked",
+          "reason": "现行技术方案删除专用策略示例和旧开关说明，改为真实reasoning展示/保存与同策略通用重试。"
+        },
+        {
+          "path": "docs/technical-design.md",
+          "status": "checked",
+          "reason": "空LENGTH当前设计同步为同冻结策略的通用有界重试，其他thinking配置说明不改。"
+        },
+        {
+          "path": "frontend/playwright.config.ts",
+          "status": "checked",
+          "reason": "删除已不存在的显示开关启动参数及旧注释，前端生产渲染和其他E2E配置不动。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有reasoningDelta、历史段、冻结runtime和通用空回复重试，净删除1011行中的专用分支，无新增依赖或并行框架。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "逐hunk检查方法规模与复杂度；主要是参数/字段/分支删除，无通配/static import、无新增废弃委托，通用JSON字段保持。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "删除专用策略摘要与恢复标记，不隐藏真实上游错误；通用重试仍输出emptyReply、usage、终态和truncated，失败不包装成功。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "模型实际返回思考时复用现有思考中/思考过程与耗时UI并保留刷新历史，无新增提示、开关或技术话术；未返回时不伪造。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "RunSnapshot/RunStore只移除专用策略，通用冻结extraBody、回放位和run身份不变；首轮第二次请求用冻结fullHistory避免advisor重复记忆写，其他run块保持。V6仅业务模型配置表删列，AI会话运行数据仍Redis。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "reasoning仍按上游分片原样out.reasoningDelta并进入既有段对账，不拼接/截断字节或修改UTF-8分帧。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3.1 Pro逐单方法RED→GREEN：默认实时reasoning帧、history透出、terminal visible segments、同冻结runtime/extraBody的LENGTH重试、生产memory冻结历史及V6契约均通过；主控只代码复核未重复测试。mvn -o -DskipTests compile BUILD SUCCESS，13个生产Java/Playwright文件IDEA Reformat OK，git diff --cached --check通过，前端无生产改动typecheck NOT_RUN。未运行类级/批量/循环/全量测试，未使用CU；真实DeepSeek/浏览器/真实迁移NOT_RUN，既有disclosure与缺失旧V6测试引用不在本批处理。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:2fa128295818764dbae7e4e7d5ce4ca2cc34544e608cc9aa7c6f4bdc263bd4b3",
+      "status": "reviewed",
+      "reason": "Kimi主控逐hunk复核ed3f552e真实DeepSeek复测暴露的两个思考历史缺口，K3.1 Pro施工。普通问答刷新后耗时丢失是因为归档段未保存/透出真实帧atMs；长工具链归档truncated后segments缺reasoning，前端只采用tool/text段而忽略entry聚合reasoningContent。本批只贯通真实段时刻，并在缺reasoning段时补回唯一无伪造时间的聚合思考块。",
+      "reviewedAt": "2026-12-01T11:41:34+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "历史reasoning segments携带真实startedAt/endedAt/lastFrameAt；归档裁剪缺段时用聚合reasoningContent补回内容。",
+          "reason": "开启思考展示后，刷新必须保留原思考内容和已有真实耗时，归档裁剪不能只保留工具卡而丢思考。",
+          "impact": "完整归档恢复真实耗时；裁剪归档恢复思考内容但不伪造精确时间/顺序；已有reasoning段不重复，archive truncated和降级语义保持。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntry.java",
+          "status": "checked",
+          "reason": "SegmentView增加可空真实帧时刻，保留原四参构造供无时间证据调用；不改变seq/tool身份。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "从首个delta记录startedAt、后续delta推进lastFrameAt、匹配message_end记录endedAt；仅使用帧atMs并贯通SegmentView。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "历史段仅在有时间证据时输出三个数值时刻，正文/tool/seq投影不变。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "规范segments映射真实ReasoningPart时刻；仅无reasoning段时在该entry正文/工具前补唯一聚合思考，已有段不重复。"
+        },
+        {
+          "path": "frontend/src/types/ai.ts",
+          "status": "checked",
+          "reason": "AiHistory segments声明可空真实帧时刻，注释同步历史有证据显示耗时、缺证据不伪造。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有TranscriptSegment、SegmentView、/history和ReasoningPart，无新增依赖、存储或UI组件。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "记录组件使用显式@JsonProperty和可空Long，原构造委托保留实际消费者；触及方法保持既有规模和显式控制块。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "不吞掉archive truncated或degraded，不用估算时间掩盖归档缺口；缺证据仅不显示耗时，内容来自真实entry。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "刷新后原思考块和真实耗时恢复，正文/工具卡布局不变；不新增提示、开关或技术文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "仅历史投影与归档帧重建，不新增数据库/Redis键或写入；段身份/seq和归档降级状态不变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "正文和reasoning仍按完整帧文本累加，只读取数值atMs，不修改字符流、分帧或截断逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3.1 Pro四个单点RED→GREEN：归档重建帧时刻、/history时刻透出、前端2秒耗时与正文、裁剪entry唯一reasoning→text→tool及完整段不重复。后端compile BUILD SUCCESS、前端typecheck通过、5个生产文件IDEA Reformat OK、cached diff check通过；主控只代码复核。真实DeepSeek原B/D场景尚待复测，未运行类级/批量/循环/全量测试。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:d99a16d1e25d65854fc4fbc46bebdfa69492f0fb4c4c3c13df69e4bc6a2fcdaa",
+      "status": "reviewed",
+      "reason": "Kimi主控逐hunk复核长思考归档结算修复，K3.1 Pro施工。真实reasoning使单轮SSE超过有界6000帧后，早期事件正常裁剪；终态从fresh message history重建所有段时忽略此前工具结算已成功持久化的证据，误报AI_TRANSCRIPT_INCOMPLETE。本批在local/archive验证失败时才lazy读取一次ConversationTranscriptStore，严格复用同run/entry、同正文/思考/工具/requirements且段内容完整的既有SegmentView；任何不一致仍fail-closed。",
+      "reviewedAt": "2026-12-01T12:16:26+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "终态transcript可复用早期已持久化且严格匹配的工具段，处理长reasoning导致的有界事件归档裁剪。",
+          "reason": "归档窗口裁剪不等于工具段丢失，既有结算证据应继续有效；不得靠放大窗口或关闭完整性校验掩盖。",
+          "impact": "正常当前归档优先；裁剪时保留已验证正文/思考/工具及真实帧时刻。持久化读取失败、缺段或任何不匹配仍AI_TRANSCRIPT_INCOMPLETE。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "PersistedEntryLookup每次completeTimeline至多一次有界lazy读；严格校验run/entry/tool IDs/required状态/text/reasoning及段聚合内容，复用完整段和时刻并继续tool链接，其他correction/plain规则不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用现有ConversationTranscriptStore.readPage和SegmentView，无新增依赖、窗口扩容或并行存储。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增helper均在50行/复杂度20内，控制块显式大括号；集合返回与record身份键符合现有风格。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "persisted读取失败/截断、不一致和缺段保持原AI_TRANSCRIPT_INCOMPLETE，不忽略异常或伪造完整归档。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "避免长思考工具链被误标已停止，历史保留原卡片/思考；无新增提示或UI。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "仅复用既有Redis transcript有界分页，单次lazy缓存避免逐entry重复读；不新增DB/Redis键，run/entry/tool身份严格一致。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "段正文与reasoning按完整字符串精确对账，不修改流式分帧、Unicode或归档窗口。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3.1 Pro单方法验证：归档truncated时严格匹配段及三个时刻复用且readPage恰一次RED→GREEN；不同reasoning拒绝RED→GREEN；无persisted对照保持失败（如实非RED）。后端compile BUILD SUCCESS，IDEA Reformat OK，cached diff check通过；主控只代码复核。真实DeepSeek C/D待复测，未运行批量/循环/全量测试。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:33d9691a89954da7886d55139fd335cf251107bc127404fcfc1e9641db59b709",
+      "status": "reviewed",
+      "reason": "Kimi主控逐hunk复核工具条目思考写入根因修复，K3.1 Pro施工。SpToolCallingManager.assistantTranscript此前只传assistant.text，TranscriptEntries.assistant将reasoning固定为null，导致pending/settlement两个共用写点持久化空reasoning及不完整segments，后续fresh terminal又对不上。本批仅从AssistantMessage.metadata读取真实reasoningContent并withContent写入，无metadata保持null。",
+      "reviewedAt": "2026-12-01T12:35:19+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "统一assistantTranscript写点保留真实reasoning并用同一值构建segments；pending和settlement共用，correction suppress仍由assistant metadata体现，无额外分支。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用TranscriptEntry.withContent与既有metadata键，无新增依赖或工具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "生产仅3行，类型模式匹配和null处理清晰，不改变方法签名或集合语义。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "不吞异常、不伪造reasoning；metadata缺失/非字符串保持null。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "pending/settled工具卡刷新可恢复原思考正文与真实时间，无新增提示或UI。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "同entryId写点数据与fresh terminal一致，避免错误覆盖；不新增Redis/DB键或并发路径。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "只读取完整metadata字符串并复用既有segments，不改变流式字符处理。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "单点pendingToolTranscriptKeepsAssistantReasoningAndRealTimeline先见reasoning=null RED，修复后1/1 GREEN，reasoning→text→tool及三个时刻完整；无reasoning host对照1/1 PASS。后端compile BUILD SUCCESS、IDEA Reformat OK、cached diff check通过；真实DeepSeek待复测，未运行批量/循环/全量测试。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:7b947a663e0eea278d1315b9ba5bf9f86c881fa1c4e017127a787014181496d4",
+      "status": "reviewed",
+      "reason": "Kimi主控逐hunk复核模型/宿主工具思考归属修复，K3.1 Pro施工。Resume协议回放必须保留完整assistantMetadata，但展示层不能据此让宿主合成工具继承模型可见思考。本批新增PendingToolCall.transcriptReasoningVisible，模型默认true，HostForm与ExportStartForm宿主构造明确false；pending/Redis/toolCallStates/pending和terminal写点统一由TranscriptEntries.visibleReasoning判断，AssistantMessage.metadata不改。",
+      "reviewedAt": "2026-12-01T13:04:51+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "工具pending携带可见思考归属，模型工具拥有自身思考，宿主合成工具不继承协议metadata中的模型思考。",
+          "reason": "同一协议assistantMetadata会被宿主续跑复用，直接作为展示内容会重复/增殖思考段。",
+          "impact": "混合批保留一次模型思考，全宿主entry展示reasoning=null；协议回放metadata完整，transcriptSegmentRequired不变，严格持久化复用额外校验归属一致。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java",
+          "status": "checked",
+          "reason": "宿主start_export确认pending明确无可见思考归属，业务确认逻辑不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/HostForm.java",
+          "status": "checked",
+          "reason": "所有经frontendTool构造的宿主nav/form/select/confirm统一false，无工具名/ID前缀判断。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "pending/settlement共用visibleReasoning，模型保留真实段，宿主不复制继承metadata。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java",
+          "status": "checked",
+          "reason": "toolCallState透出归属；挂起和终态assistantEntry共用visibleReasoning，calls为空plain assistant保持原思考。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java",
+          "status": "checked",
+          "reason": "新增默认true的JSON字段及asMap投影，模型与既有数据默认可拥有思考，宿主显式false。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "严格persisted fallback要求归属布尔已知且fresh/persisted一致，未知/不一致继续fail-closed。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用PendingToolCall与toolCallStates现有持久化/投影通道，无新增依赖、存储或工具名清单。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增helper有界且控制块明确，布尔字段默认true并有显式JsonProperty，方法规模/复杂度符合规范。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "归属未知时持久化复用仍拒绝，不伪造完整历史；协议metadata未删除或改写。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "模型思考只出现在所属工具entry，宿主导航/表单不重复展示；无新增提示或UI。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "标记随pending JSON和toolCallStates跨挂起/续跑传递，同run/entry严格对账，无新Redis/DB键；协议assistantMetadata原样回放。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "只控制完整reasoning字符串展示归属，不改变字符流、分帧或持久化正文。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "单点模型→宿主→模型归属先见宿主复制模型思考RED，修复后1/1 GREEN，模型各自思考/时刻正确、宿主仅自身tool；终态宿主metadata保留但展示reasoning清空RED→GREEN；严格归档fallback复跑PASS。后端compile BUILD SUCCESS、6个生产文件Reformat OK、cached diff check通过。真实DeepSeek刷新/停止待最终复测，未运行批量/循环/全量测试。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:42fe9952fc8819f27eb7bc0b6cb76d15e2da53279c2da049e0fb7aef4a2f73b9",
+      "status": "reviewed",
+      "reason": "精确reasoning-only+tool单点在local完整且metadata一致时直接PASS，真实run首因仍需区分local不完整或内容不一致。Kimi主控复核，K3.1 Pro仅增加local candidate不匹配的安全DEBUG诊断，不改变匹配、归档或业务语义；另保留两个直接PASS的精确回归测试，不宣称问题已修。",
+      "reviewedAt": "2026-12-01T13:44:12+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "仅工具entry本地匹配失败且DEBUG开启时记录expected长度和最多20段的kind/textChars/toolCallId/entryId/seq/boundary；无正文/参数/密钥，归档fallback与返回不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用Slf4j与现有Map/List，无新增依赖。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "诊断helper有界且方法规模符合规范，仅DEBUG构造样本。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "日志只含安全标量并限制20段，不输出实际/预期思考正文、工具参数或密钥，不吞异常。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "仅后端DEBUG，无UI或文案变化。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "只在emitLock内读现有local timeline，不写Redis/DB、不改变并发或归档窗口。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "仅计算Java字符串长度，不修改文本、分帧或匹配。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "日志单点先RED后GREEN，含安全摘要且两种敏感正文和参数均不出现；正常reasoning-only回归PASS。另两个精确回归直接PASS，明确非RED、非真实问题修复证据。后端compile BUILD SUCCESS、IDEA Reformat OK、cached diff check通过；真实诊断复现待执行。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:c0c157d297071f301ee54848ab146504248bebb7f9e217ac1a5f1cb1961ba630",
+      "status": "reviewed",
+      "reason": "真实安全诊断定位首个长思考工具卡缺失根因：persistSuspendedBatch在预发布tool_start之前recordPendingTranscript，首次local只有reasoning，后续local只有tool；长链archive已trim则无法补全。Kimi主控复核，K3.1 Pro仅在canPublishRequestsAheadOfLoop路径把record移到既有emitToolStartOnce之后，tool_start仍恰一次且先于request，不合成seq、不放宽校验，非预发布路径不变。",
+      "reviewedAt": "2026-12-01T14:05:43+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "缓存publishAhead避免双读；预发布路径先真实toolStart再持久化pending transcript，确保reasoning/tool共享完整local时间线与真实seq，请求发布顺序不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有emitToolStartOnce与recordPendingTranscript，仅调整调用时序，无新增依赖。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "方法规模/复杂度保持，控制块明确，无新增硬编码。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "不忽略写段失败、不伪造seq或隐藏transcript错误。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "首个纯思考创建卡可在长思考后完整恢复，无新增UI。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "tool_start唯一发射口及去重不变，tool_start先于request；record获得真实归档序号，非预发布路径不变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "仅调整写点顺序，不修改文本或分帧。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "真实executeToolCalls→persistSuspendedBatch单点未手工预发toolStart，先见segments=[] RED，移动后1/1 GREEN，reasoning→tool真实递增seq/时刻、toolStart恰一次且先于request；模型/宿主归属对照PASS。后端compile BUILD SUCCESS、IDEA Reformat OK、cached diff check通过；真实DeepSeek长链/刷新/停止待复测，未运行批量/循环/全量测试。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:5f47042ea57ac905898789b028d0488b25b757094badd8376d56bdd6f65ff1cd",
+      "status": "reviewed",
+      "reason": "工具后第二段纯reasoning主动停止时，cancelledRoundMessages只检查partial正文和inFlight，忽略非空reasoning，导致已显示思考及stopped未持久化。Kimi主控复核，K3.1 Pro将空气泡判据收敛为正文/思考均空且无calls；真实纯思考停止现在追加无tool calls的stopped assistant，HITL空reasoning与零内容取消不变。",
+      "reviewedAt": "2026-12-01T14:32:24+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "仅修改取消空气泡条件及注释，复用既有cancelledMetadata保留真实reasoning和stopped，其他取消/工具配对逻辑不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有取消消息构造，无新增依赖。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "生产仅条件与注释变化，方法规模不变。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "不再丢弃真实停止思考，零内容取消仍不写空气泡。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "工具后纯思考停止刷新保留该段和已停止，无新增提示。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "stopped assistant随原快照/transcript写点持久化，无新键或并发分支，工具配对不变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "只调整空内容判断，不修改文本。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "真实Accumulator/persistCancelledSnapshot单点先无stopped assistant RED，修复后1/1 GREEN，第二段reasoning/stopped保留且前置工具不重复；零内容对照PASS。后端compile BUILD SUCCESS、IDEA Reformat OK、cached diff check通过；真实DeepSeek F待复验，未运行批量/循环/全量测试。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:191de4421372670e2b5e0f9a780bb8091eb2fab2c41f2ef9d2d689d19fff45b1",
+      "status": "reviewed",
+      "reason": "Kimi主控逐hunk复核并返修创建意图边界，K3.1 Pro施工。原明确导出仍先list/get且create_task缺type直接TASK_TYPE。本批新增CreateTaskIntent统一当前原话+上下文判据，明确创建时ToolRegistry披露/执行匹配和SpToolCallingManager执行层共同阻断预查询；缺/非法type按同一判据补EXPORT/IMPORT。否定、疑问、下载/打开既有资源、既有taskId普通执行不判新建，冲突/未知保持TASK_TYPE。",
+      "reviewedAt": "2026-12-01T15:42:48+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "明确新任务创建时直接create_task，确定的任务类型可补齐，不再要求目录预查询或重复类型表。",
+          "reason": "提示词无法阻止模型预查询，结构化缺type也不应覆盖用户原话已明确的导出/导入类型。",
+          "impact": "披露、执行匹配、跳过预查询和类型补全共用CreateTaskIntent；创建确认/引用条件/宿主后续链不变，纯查询和歧义场景不受影响。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "引用解析前按当前原话+context补确定类型；预查询跳过复用同一intent，创建确认与条件解析保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "首轮把当前原始消息intent写入AiContext并随run冻结，不解析模型正文。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/CreateTaskIntent.java",
+          "status": "checked",
+          "reason": "轻量record集中创建/类型、否定/疑问/既有资源和taskId规则；withTaskType仅改JSON type，异常保持原参数并走既有歧义门。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java",
+          "status": "checked",
+          "reason": "forContext披露和isContextMatched执行共用预查询准入，非创建目录查询保持。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用ToolRegistry/SpToolCallingManager/AiContext和CreateTaskReferenceResolver，无新增依赖或第二套执行链。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增record方法规模有界，JSON ObjectMapper/Jackson与正则均为既有依赖，控制块明确。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "冲突/未知/否定/疑问不猜类型，JSON补写失败保留原参数由TASK_TYPE处理，不伪造创建成功。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "明确导出不再先查目录或重复问类型；真正歧义仍保留类型表，创建确认不绕过。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "仅AiContext extra随既有run快照冻结，无新DB/Redis键；披露与执行判定同源，未新增并发路径。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "仅完整用户文本意图与JSON参数，不修改流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "明确导出/导入、披露与执行、引用条件保留、确认门均有单点证据；否定/疑问/下载/打开/已有taskId等过宽判据经主控返修并逐反例RED→GREEN。导入补类型初版仅GREEN已如实记录，后续边界反例均RED→GREEN。后端compile BUILD SUCCESS、生产文件Reformat OK、cached diff check通过；真实DeepSeek耗时待最终复测，未运行批量/循环/全量测试。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:8649953f263d960cf9b2b4141324e73b86db4461e9e852b07f0e55ad13605707",
+      "status": "reviewed",
+      "reason": "Kimi主控逐hunk复核筛选表单改造，K3.1 Pro施工。AI inline改用实际FormRenderer及薄schema适配，不再自绘确认按钮/嵌套配置卡；公共name固定显示一次并只展开到声明该字段的已选items，空专属组过滤且业务defName透出。pending/success/rejected/cancelled/history复用同构只读表单，人工仍dialog。通用ExportJobInput、revision/fingerprint、Redis和启动/Runner不变。",
+      "reviewedAt": "2026-12-01T16:34:14+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "AI筛选启动交互统一为现有表单卡，固定公共筛选区，终态保留同一表单只读。",
+          "reason": "后端CONFIRM只是写操作授权，不应形成另一套视觉和终态摘要；筛选卡必须始终存在且不显示空配置组。",
+          "impact": "公共name不适用配置忽略，已选items完整保留；成功/拒绝/取消和刷新使用最终值，只读不编辑，人工弹窗与统一启动链不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java",
+          "status": "checked",
+          "reason": "AI schema过滤fields空组并加入业务defName，currentValues/items不删，冻结链不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterSchemaResponse.java",
+          "status": "checked",
+          "reason": "人工schema响应增加非空defName显式JSON字段。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/export/filter/ExportFilterSchemaService.java",
+          "status": "checked",
+          "reason": "复用DefinitionCatalog返回业务名称，缺失回落defCode。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/controller/JobController.java",
+          "status": "checked",
+          "reason": "人工schema同样过滤空组、保留全部currentValues并补defName。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "readOnlyLike识别start_export schema后仍渲染同一inline表单，终态只读最终draft/currentValues，不回gateRows。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/FormRenderer.vue",
+          "status": "checked",
+          "reason": "增加可选轻量section/radio和optionLoader适配，原默认数据源、字段和样式保持；动态初值在options加载前不丢。"
+        },
+        {
+          "path": "frontend/src/components/export/ExportFilterForm.vue",
+          "status": "checked",
+          "reason": "直接包FormRenderer flat，提交/取消/draft均经既有表单事件与ExportJobInput适配。"
+        },
+        {
+          "path": "frontend/src/components/export/ExportFilterLaunchDialog.vue",
+          "status": "checked",
+          "reason": "inline切换ExportFilterForm并支持readonly，人工仍原dialog/Fields；提交防重、保留revision/fingerprint。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "仅新增公共筛选和名称英文文案。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "仅新增公共筛选和名称中文文案，与英文键一致。"
+        },
+        {
+          "path": "frontend/src/types/export-filter.ts",
+          "status": "checked",
+          "reason": "defName可选类型与后端additive响应对齐。"
+        },
+        {
+          "path": "frontend/src/types/form-schema.ts",
+          "status": "checked",
+          "reason": "可选radio/section类型扩展，radio空值合法，不改其他enum默认规则。"
+        },
+        {
+          "path": "frontend/src/utils/export-filter-form.ts",
+          "status": "checked",
+          "reason": "薄适配只选currentValues配置、公共name去重与按targets展开；空白/空多选删除字段，未知条件保留给服务端fail-closed。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "实际复用FormRenderer和既有ExportJobInput/API，无新增依赖、组件样式体系或启动旁路。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "后端方法规模小、JSON字段显式、集合非空；前端类型additive且无不必要依赖。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "option加载/表单错误沿用FormRenderer保稿；未知条件不静默删除，仍由服务端拒绝；空值只跳过对应字段。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "表单按钮/标签/错误/间距与现有FormRenderer一致，公共区始终存在，无空配置组/嵌套卡，终态同构只读。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "仍提交完整taskId/items/revision/fingerprint，经原确认门和冻结输入，无Redis/DB结构变化。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "仅完整schema/表单值转换，无流式文本改动。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "后端空组过滤/defName及前端FormRenderer复用、公共展开、未选过滤、四控件/动态options、终态同构最终值均单点RED→GREEN；人工CNY/全量、防重和原表单数据源回归GREEN。后端compile BUILD SUCCESS、前端typecheck 0、13个生产文件Reformat OK、cached diff check通过；真实浏览器视觉/流程待复测，未运行批量/循环/全量测试。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:bde4de96c4f092bc18a991a27c4dd4d2459b909abd7090cb5bb13af07082f158",
+      "status": "reviewed",
+      "reason": "真实复测边界返修：COMPLETED/CANCELLED任务上的直接导出应进入新建意图，ACTIVE仍可复用；筛选拒绝携带编辑值时需保留有效公共name/code供只读历史恢复。Kimi主控复核，K3.1 Pro施工。拒绝只校验并写下一版draft/更新pending展示，不confirm冻结、不执行；无input保持旧路径，无效输入安全WARN后继续REJECTED。批准原路径不变。",
+      "reviewedAt": "2026-12-01T17:23:27+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "终态任务上的直接导出按新建处理；有效拒绝编辑值可随历史恢复。",
+          "reason": "已完成页面继续发起导出不应被既有taskId压制；拒绝后同构表单也应保留用户最后有效编辑。",
+          "impact": "ACTIVE普通执行不自动新建，终态否定/疑问仍不创建；拒绝无confirmed key/无job/无第三跳，无效编辑不保存且不阻塞拒绝。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "共享writeExportSubmission严格校验identity/revision/definitions/fingerprint；批准confirm，拒绝仅有效draft和preflight展示写回，失败不锁pending。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/CreateTaskIntent.java",
+          "status": "checked",
+          "reason": "isReusableTask排除COMPLETED/CANCELLED，其他否定/疑问/ACTIVE规则不变。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "inline cancel把完整input传decide(false)，批准路径不变。"
+        },
+        {
+          "path": "frontend/src/components/export/ExportFilterLaunchDialog.vue",
+          "status": "checked",
+          "reason": "currentInput统一提交/拒绝载荷，inline cancel带当前items/revision/fingerprint，人工cancel仍无参。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用现有draft/preflight/decide通道，无新增依赖或旁路。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "共享helper规模有界、record显式身份，控制块明确。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "无效拒绝输入不保存且WARN留痕，但仍允许拒绝；不伪造draft/confirmed或执行成功。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "拒绝刷新后只读表单保留最后有效name/code；拒绝状态不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "revision/fingerprint/definitions严格核对，拒绝只写draft不confirm，无新键；批准冻结语义不变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "仅完整JSON/表单值处理。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "终态COMPLETED创建意图及ACTIVE/否定/疑问边界单点通过；前端拒绝input先undefined RED后完整GREEN；后端有效拒绝revision更新、无confirm/job/第三跳及无input/无效/批准对照均单点通过；history最终EUR/欧元恢复通过。后端compile、前端typecheck、4个生产文件Reformat和cached diff check通过；真实复验待执行。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:a60ec8d1614ba949dcc6993504cad227cc98a576b12bcdfd0f40a6a984d63e0d",
+      "status": "reviewed",
+      "reason": "长归档终态与拒绝保值最后两个写点修复：fresh messageJson聚合不得覆盖同run/entry已实际展示且自身完整的persisted可见工具entry；取消重建应使用最新settled pending arguments而非snapshot旧inFlight参数。Kimi主控复核，K3.1 Pro施工。仍严格校验工具ID/required/visibility/persisted自身段完整性，缺entry/工具不同/段损坏继续fail-closed。",
+      "reviewedAt": "2026-12-01T17:51:49+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "终态归档裁剪时保留已结算可见entry的内容与段，取消历史使用最新pending参数。",
+          "reason": "后续聚合metadata和旧snapshot都不是用户已见内容/最新决策参数的权威。",
+          "impact": "保留实际正文/思考/工具/时刻，仅更新当前toolCallStates/outcome；拒绝只读表单恢复EUR/欧元等最新有效值，无作业。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "persistedToolEntry复用完整可见entry并更新状态；cancelledRoundMessages优先settled.arguments，settled缺失回落snapshot，其他工具配对不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用现有TranscriptEntry/pending读取，无新增依赖。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "helper保持规模/复杂度约束，条件与record调用清晰。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "缺entry/工具不一致/持久段自身损坏仍失败，不把不完整数据包装成功。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "长链不再误丢可见历史，拒绝刷新显示最终有效筛选值。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "同run/entry/tool严格对账，仅读取现有Redis pending/transcript，无新键或执行旁路。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "保留完整可见字符串和段，不修改流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "fresh内容不同但persisted自身完整先null RED后成功且保留原文/思考/时刻；工具不同/段损坏/缺entry仍拒绝；取消snapshot旧CNY+pending新EUR/欧元先旧值RED后messageJson/transcript均新值、REJECTED无job；无settled回落通过。后端compile、Reformat、cached diff check通过；真实复验待执行。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:65fd3b0ff2ed97130d1e50fec6147b35bd1b3513695780cd9b513cbb87265914",
+      "status": "reviewed",
+      "reason": "终态任务页空回复根因是同时披露旧start_export和新create_task，模型三轮耗尽8192 reasoning无工具。Kimi主控复核，K3.1 Pro在CreateTaskIntent统一旧任务动作准入：仅明确创建且旧taskId COMPLETED/CANCELLED时阻断start_export/precheck/import/publish；新任务ACTIVE恢复。ToolRegistry披露和执行匹配共用，系统提示同步明确再次完整导出/导入直接新建。",
+      "reviewedAt": "2026-12-01T18:17:25+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [
+        {
+          "change": "终态旧任务上的明确新建首轮不披露旧任务启动动作。",
+          "reason": "避免禁止重复旧作业与新建任务两套动作同时可选导致模型不确定和空回复。",
+          "impact": "直接create_task，创建后ACTIVE新任务恢复启动确认；ACTIVE普通执行和无taskId场景不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "仅新增终态再次导出/导入直接新建的提示口径，确认门不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/CreateTaskIntent.java",
+          "status": "checked",
+          "reason": "统一旧任务动作工具集合和terminal条件，ACTIVE/无taskId放行。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java",
+          "status": "checked",
+          "reason": "forContext/isContextMatched并列使用read与旧动作准入，注释同步唯一状态例外。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用现有CreateTaskIntent/ToolRegistry，无新依赖或分散特例。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "小helper和switch集合，方法规模/复杂度符合规范。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "不掩盖空回复；从披露源头消除已确定冲突，不伪造工具结果。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "用户再次导出直接看到创建确认，不增加提示或确认层级。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "披露与执行匹配同一context判据，无新存储/并发分支，后续ACTIVE启动恢复。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "仅工具披露与提示文本。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "终态EXPORT旧start_export披露先存在RED后仅create_task且执行匹配false；ACTIVE恢复、CANCELLED IMPORT三旧动作、无taskId和原read阻断均单点通过。后端compile、3个生产文件Reformat、cached diff check通过；真实终态页复验待执行。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:69d7bf656b80bce57448065b8dceb4e4b680d1912738a7c9300987ae7c61719c",
+      "status": "reviewed",
+      "reason": "终态类型确定新建仍披露18个无关工具并空回复，需将首轮路由收敛为仅create_task。Kimi主控复核，K3.1 Pro以CreateTaskIntent.isToolAllowed统一披露和执行：creation+terminal+明确type时仅create，type未知保留generative_form澄清，ACTIVE恢复全部正常工具。",
+      "reviewedAt": "2026-12-01T18:33:23+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/CreateTaskIntent.java",
+          "status": "checked",
+          "reason": "集中create-only及原read/old-action准入，无SpToolCallingManager分散分支。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java",
+          "status": "checked",
+          "reason": "forContext/isContextMatched共用isToolAllowed，注释同步。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用现有工具注册与意图，无新增依赖。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "简单集中判据，规模/复杂度符合规范。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "不掩盖空回复，伪造非创建调用仍被拒绝。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "类型确定的再次导出直接创建确认，类型未知保留澄清。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "披露与执行一致，ACTIVE恢复，无新存储。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批仅判断Java工具名字符串和任务上下文，不读取或修改SSE、正文、reasoning及字节流。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "代表夹具真实注册create/start/read/nav/download/open/GF/UI/表格，先见多工具RED后仅create且其他执行匹配false；未知类型/ACTIVE/任务中心/IMPORT/read回归通过。后端compile、Reformat、cached diff check通过；真实复验待执行。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:f95361774874e76ae3ad819e468ad1aeda4451def57351d1e025366f71d6f6cd",
+      "status": "reviewed",
+      "reason": "终态不再重复重建已结算工具entry。Kimi主控复核，K3.1 Pro将严格persistedToolEntry校验置于local/archive之前，合法即复用完整可见entry并更新状态；只有新entry或persisted无效才走当前时间线。原run/entry/tool/required/visibility/自身段完整校验不放宽。",
+      "reviewedAt": "2026-12-01T18:51:45+08:00",
+      "reviewer": "Kimi主控逐hunk复核 / K3.1 Pro施工",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "persisted优先避免已结算历史依赖整段归档，新entry仍严格当前校验，失败fallback保留。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用现有严格persistedToolEntry，无新增依赖。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "分支重排后方法规模/复杂度仍符合规范。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "新entry缺段和persisted损坏仍失败，不掩盖真实不完整。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "已显示正文/思考/工具不被后续聚合覆盖，减少误降级。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "严格同run/entry复用并更新状态，单次有界persisted读取，无新键。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "仅选择完整持久段，不修改流式文本。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "当前路径先调用emitter被NeverWantedButInvoked RED，修复后persisted优先且两方法不调用；新entry缺段、工具不一致、自身段损坏及原长归档回归均通过。后端compile、Reformat、cached diff check通过；真实复验待执行。"
+        }
+      }
+    }
+  ]
+}

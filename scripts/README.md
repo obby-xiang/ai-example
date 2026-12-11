@@ -13,9 +13,9 @@
 | `scripts/verification/ai-response-boundary-api.mjs` | 响应边界独立驱动：每次一个 CASE，支持仓外临时 H2 + 后端 + 桩受管起停，核对公开 SSE/history/run、业务副作用与清理；用法见 `docs/verification/AI响应边界独立验证.md` |
 | `scripts/ci/stub-routes.json` | 桩的路由表（提示词 → 工具调用/表单）+ `usageShapes` + `faults.switches`（§4.6 桩开关清单的唯一取数点），与 `GenerativeFormRules` 白名单**事实源逐值对账** |
 | `scripts/githooks/` | 提交前两道检查：敏感信息扫描（DC-08）+ **统一开发规范审查**，详见 `scripts/githooks/README.md` |
-| `scripts/ci/check-d6-sync.mjs` | **统一开发规范门禁**：`--standards` 按当前 `development-standards/v3` 覆盖暂存的非测试代码与非测试文档（测试路径排除；测试代码/测试文档/测试结果-only 且无 covered 变更时无需记录），CI 可逐提交检查；默认 D6 模式仅保留为历史工具，不由 pre-commit 或 CI 调用 |
+| `scripts/ci/check-d6-sync.mjs` | **统一开发规范门禁**：`--standards` 按当前 `development-standards/v4` 覆盖暂存的非测试代码、非测试文档和日期归档文件（测试路径排除；测试代码/测试文档/测试结果-only 且无 covered 变更时无需记录），CI 可逐提交检查；无 `archiveIndex` 的历史提交按 v3→v2 兼容，任一侧有索引只按 v4。默认 D6 模式仅保留为历史工具，不由 pre-commit 或 CI 调用 |
 | `docs/delivery/d6-review.json` | D6 历史审查记录，仅作历史参考并保留已有内容；不再要求新增记录，也不参与提交或 CI 门禁 |
-| `docs/delivery/development-standards-review.json` | 统一开发规范逐 hunk 审查记录：当前为 `development-standards/v3` 指纹（非测试代码/非测试文档范围），含逐文件与七域理由、三字段 `specChanges`；父 ledger 的 `reviews` 必须是当前 `reviews` 的严格前缀（仅在同一提交追加，历史条目不删不改不重排） |
+| `docs/delivery/development-standards-review.json` | 统一开发规范逐 hunk 审查记录：当前为 `development-standards/v4` 指纹（非测试代码/非测试文档/日期归档范围），只保留一个 `reviewedAt` 日期并携带 `{date,path,count}` 的 `archiveIndex`；历史日期归档到 `docs/delivery/development-standards-review-archive/` 目录，文件名由实际日期和 JSON 后缀组成且按字节不可变。父逻辑历史（归档 reviews + 当前 reviews）必须是当前逻辑历史的严格前缀；父逻辑历史中已有 fingerprint 不得复用 |
 
 ---
 

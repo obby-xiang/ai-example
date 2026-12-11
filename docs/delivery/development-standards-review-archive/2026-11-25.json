@@ -1,0 +1,741 @@
+{
+  "version": 1,
+  "date": "2026-11-25",
+  "reviews": [
+    {
+      "fingerprint": "sha256:d4837b80c5c90c7bc769b3ffa0aa39d3c1976c7f7cf303799b32894e7485b9db",
+      "status": "reviewed",
+      "reason": "对三个纳管生产文件的全部暂存hunk逐一静态复核，覆盖编码/名称唯一匹配、空与null引用、单主键推断、枚举归一、目录失败及类型表单优先级；未发现剩余分级问题。",
+      "reviewedAt": "2026-11-25T15:02:59+08:00",
+      "reviewer": "Kimi Code Task 1施工上下文静态逐hunk自审（按用户要求未派遣独立reviewer）",
+      "specChanges": [
+        {
+          "change": "create_task保留defCodes/conditions.fields.fieldCode字段名，值语义扩展为编码或名称引用，解析成功后原位写回权威编码。",
+          "reason": "模型可保留已知业务引用而无需知道内部编码，宿主只处理结构化JSON且不读取用户原文。",
+          "impact": "仅创建入口在预检前canonical化；其他工具的编码语义、多配置、空条件和scopeKeys协议不变。"
+        },
+        {
+          "change": "新增CREATE_TASK_REFERENCES_UNRESOLVED与CREATE_TASK_REFERENCE_RESOLUTION_FAILED阻断码，分别处理可收集未决和目录/JSON解析失败。",
+          "reason": "零命中、多命中、空引用与基础设施失败必须可区分，且均不得进入预检或创建HITL。",
+          "impact": "本任务以既有pending终态零业务副作用阻断；Task 2将把未决分支替换为创建前表单，失败分支保持失败关闭。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java",
+          "status": "checked",
+          "reason": "新增结构化定义/字段/枚举解析器，使用不可变结果列表并保留未决原参数；所有方法满足50行和复杂度20门槛，已IDEA Reformat。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "setter接入解析器，合法类型才解析，RESOLVED写回pending，UNRESOLVED/FAILED在ConditionsForm、预检和确认门前阻断；触及方法规模合规，已IDEA Reformat。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "仅同步create_task的配置引用和fieldCode=null值契约，保留多配置、条件草案和HITL说明，无执行逻辑变化；已IDEA Reformat。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用现有Jackson ObjectMapper、Apache StringUtils、DefinitionCatalog和SlotDefinition快照，无新增依赖、工具框架或模型调用。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "返回集合均非null且record做不可变副本，控制分支显式大括号，List首尾用getFirst，无通配import；新增及触及Java方法均不超过50行/复杂度20。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "目录和JSON异常以WARN保留Throwable，不记录原始参数；模型/用户结果只含稳定业务码和通用说明，不回传异常消息或堆栈。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "本批不新增卡片或前端文案体系，未决与失败通过既有工具结果呈现，创建确认门及后续表单边界不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "复用既有pending终态、预检和HITL顺序，未新增Redis键、TTL或并发状态；DefinitionCatalog只读业务定义，不存在AI会话数据库访问。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "仅在完整argumentsJson上由Jackson解析JSON树，不处理用户文本、SSE分片或字节解码，不改变Unicode和流式语义。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "七个计划方法均有独立RED/GREEN证据，追加null空引用断言完成RED到GREEN；IDEA定向build无问题且Maven实际编译363个生产源成功；clean曾因既有jar被占用失败，随后compile重编成功；全量套件、真实模型、Redis Cluster和多实例NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:831ffcc03c0b397777baeebcc37e7f68b15936f0405512f820a773f7575339f9",
+      "status": "reviewed",
+      "reason": "对审查修复的两个生产文件全部暂存hunk逐一静态复核，确认非空字段不再因定义数为零或多于一个而绕过解析、缺失resolver不再fail-open、conditions先校验对象形状；未发现剩余问题。",
+      "reviewedAt": "2026-11-25T15:24:55+08:00",
+      "reviewer": "Kimi Code Task 1审查修复上下文静态逐hunk自审（按用户要求未派遣独立reviewer）",
+      "specChanges": [
+        {
+          "change": "非空conditions.fields只有在唯一所属定义明确时才可RESOLVED；缺少唯一所属定义时逐字段返回definitionIndex=-1的FIELD未决项，非对象conditions及缺失resolver均FAILED。",
+          "reason": "审查发现原实现会跳过零/多定义下的字段、在缺失resolver时继续预检，并在读取fields后才判断conditions形状。",
+          "impact": "未决字段保留原创建参数供后续收集，结构或装配失败在预检/HITL前阻断；唯一主键、多配置空条件和scopeKeys行为不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java",
+          "status": "checked",
+          "reason": "把conditions对象校验前移，并为无唯一所属定义的字段生成完整定位未决列表；新增helper复用既有record且方法规模合规，已IDEA Reformat。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "合法类型create_task在resolver缺失时构造既有FAILED结果并复用零业务副作用阻断，非create及类型表单优先路径不变；已IDEA Reformat。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "仅复用既有Resolution、UnresolvedReference、FAILED_CODE和阻断方法，无新增依赖、工具或模型调用。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增helper使用显式大括号、非null不可变空options和明确-1未知定义下标；触及方法均低于50行/复杂度20，无新增import或集合泄漏。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "非对象conditions经既有WARN保留Throwable，缺失装配通过既有阻断WARN和稳定FAILED码可观测，不输出原始参数或异常给前端。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "未新增卡片或提示形态，只阻止未解析字段和失败装配误入原创建确认卡，既有用户路径保持不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "沿用现有pending终态及预检/HITL顺序，未新增Redis、数据库、并发或共享状态；缺失resolver不会写业务任务或作业。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "仍在完整JSON树上先验证对象再读取字段，不涉及用户文本、字节流、Unicode截断或SSE解析变化。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "三个审查回归方法分别取得预期RED并独立GREEN，另四个相邻方法逐个通过；最终IDEA定向build无问题、Maven compile成功且最终测试实际编译363个生产源；全量套件和真实模型NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:5e4faaff4841a692d1843c897c0f3009e539168a3b46b13012bd73ee04ed600c",
+      "status": "reviewed",
+      "reason": "对第二轮审查修复的两个生产文件全部暂存hunk逐一静态复核，确认create_task只把显式defCodes空数组作为合法未提及形态，缺失和null均在预检/HITL前失败关闭；未发现剩余问题。",
+      "reviewedAt": "2026-11-25T15:56:40+08:00",
+      "reviewer": "Kimi Code Task 1第二轮审查修复上下文静态逐hunk自审（按用户要求未派遣独立reviewer）",
+      "specChanges": [
+        {
+          "change": "create_task的defCodes改为required=true的必传数组；缺失或null返回FAILED，只有显式[]表示用户未提及配置并保留既有创建后收集路径。",
+          "reason": "原optional声明和缺失即空列表的实现保留了任务要求消除的模型省略路径，且与批准规格的必填数组语义不一致。",
+          "impact": "EXPORT和IMPORT均须显式携带defCodes；其他工具、多配置、条件、openWizard及既有创建后配置收集语义不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java",
+          "status": "checked",
+          "reason": "缺失或null defCodes抛出结构异常并经既有FAILED结果失败关闭，显式空数组仍进入原解析流程；触及方法规模不变，已IDEA Reformat。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "仅create_task的defCodes参数显式required=true，工具描述和参数描述同步为必传数组及未提及传[]；其他工具未改，已IDEA Reformat。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "仅修改既有ToolParam属性和Jackson节点分支，复用原FAILED结果与目录流程，无新增依赖或模型调用。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增分支显式大括号并保持集合返回契约，方法行数和复杂度未越界；注解required值显式固定，无新增import或JSON字段改名。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "缺失/null结构经既有WARN保留Throwable，并只向后续链路提供稳定FAILED码，不回传原始异常或敏感参数。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "未新增用户卡片或文案，显式[]继续既有创建后配置收集，非法省略不会出现误导性的创建确认卡。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "缺失/null在预检与HITL前零业务副作用阻断，未新增Redis、数据库或共享状态；显式[]协议保持兼容。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "仍只处理完整JSON树并区分缺失、null和空数组节点，不涉及文本、字节流、SSE或Unicode截断。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "resolver、工具契约、manager缺失和manager null四个方法均有预期RED→GREEN；显式空数组路径及九个受影响既有方法逐个GREEN；最终IDEA build无问题、Maven compile成功且契约测试实际编译363个生产源；全量套件和真实模型NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:a364bd5eda8316f3a188ac95ed2cdaca28200412ec9d13a6ed1b7477c1a7a132",
+      "status": "reviewed",
+      "reason": "对八个纳管生产文件的全部暂存hunk逐一静态复核，覆盖未决项完整收集、原创建身份持久化、回灌合并与重解析、预检/HITL顺序、取消与重复恢复、通用前端渲染；未发现剩余分级问题。",
+      "reviewedAt": "2026-11-25T16:33:52+08:00",
+      "reviewer": "Kimi Code Task 2施工上下文静态逐hunk自审（按用户要求未派遣独立reviewer）",
+      "specChanges": [
+        {
+          "change": "新增purpose=CREATE_TASK_DETAILS的宿主表单，只收集结构化未决引用，并在表单pending中显式持久化原create_task调用ID与原参数。",
+          "reason": "把Task 1的UNRESOLVED中间阻断替换为创建前人工补齐，同时保持canonical解析契约、零业务副作用和跨实例恢复能力。",
+          "impact": "仅单条合法类型create_task在预检前进入该表单；定义和字段使用文本输入，枚举使用权威options，超出既有表单上限时整卡安全失败。"
+        },
+        {
+          "change": "CREATE_TASK_DETAILS真实提交回执按kind/definitionIndex/fieldIndex合并原参数并重解析，唯一解析后恢复原调用进入既有预检和创建HITL，仍未决则确定性挂起下一张详情卡。",
+          "reason": "恢复必须保持原工具调用身份且不依赖模型重新发起create_task；取消、重复和迟到回执继续服从既有终态与未决准入口径。",
+          "impact": "resolved/unresolved路径不调用模型；取消沿用既有前端取消终态回灌；PendingToolCall新增可选JSON字段，其他pending及SSE字段保持兼容。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/CreateTaskDetailsForm.java",
+          "status": "checked",
+          "reason": "新增全有或全无的详情schema、稳定字段键和确定性后续卡ID，复用HostForm白名单/挂起/取消协议；合并只读结构化JSON并校验坐标，方法规模合规，已IDEA Reformat。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/FormPurposes.java",
+          "status": "checked",
+          "reason": "唯一用途注册表新增CREATE_TASK_DETAILS并保持原缺省用途与其他用途顺序语义，已IDEA Reformat。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "首轮UNRESOLVED转入详情表单，恢复侧复用既有resolver、scope、单轮创建上限、预检与确认帧；不伪造assistant或新模型调用，触及方法均低于50行/复杂度20，已IDEA Reformat。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java",
+          "status": "checked",
+          "reason": "新增显式@JsonProperty的原创建ID/参数可选字段并纳入asMap，toString白名单不输出参数正文，跨实例JSON往返可读，已IDEA Reformat。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "只识别单个CREATE_TASK_DETAILS in-flight真实回执并读取最新pending；resolved确认挂起、settled进入原工具重建、未决重挂详情卡，取消保持通用终态路径，已IDEA Reformat。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "仅在既有FORM_PURPOSE_TITLE_KEYS注册新用途，字段和提交仍由通用FormRenderer处理，无业务专属控件或新渲染分支，已IDEA Reformat。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "新增通用英文卡头Complete task details，与后端TITLE_EN一致，未加入技术标识或硬编码业务字段，已IDEA Reformat。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "新增通用中文卡头补充创建信息，与既有purpose标题映射同源，无技术话术或新增模板结构，已IDEA Reformat。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有HostForm、Jackson、Apache StringUtils、JDK UUID、ConfirmGate与FormRenderer，无新增或升级依赖，无用户原文解析和模型调用。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增JSON字段显式命名，集合返回和输入副本边界明确，控制分支有大括号，List首尾使用getFirst，无静态import；新增及触及方法均满足50行与复杂度20门槛。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "合并与挂起失败以WARN保留Throwable并只记录runId/toolCallId/数量，不把异常原文或原始参数返回前端；预检失败复用既有安全业务码。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "中英文标题均通过既有i18n和通用表单渲染，未新增专用卡片、滚动区或控件；用户只在确有未决引用或创建确认时看到人工决策卡。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "复用pending/park/req/终态与续跑租约，原创建ID跨实例可恢复；重复恢复由PENDING_UNRESOLVED幂等挡住，未新增Redis键、TTL、数据库访问或业务写入。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "只解析完整表单arguments/result JSON，稳定键保留原始Unicode值；不处理用户正文、SSE分片、字节解码或截断。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "六个指定方法均先取得缺CreateTaskDetailsForm的预期RED并逐个GREEN；最终IDEA Reformat成功、Maven compile成功、npm run build成功；前端仅有既有stores/ai.ts混合导入警告，全量套件、真实Redis/Cluster、多实例、真实模型与浏览器NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:0e34df2a4b97a316e1d0bfb49b6d6328cd215ba58fd328b7b6b3b85732571401",
+      "status": "reviewed",
+      "reason": "对Task 2审查返修的四个纳管生产文件全部暂存hunk逐一静态复核，确认多工具未决失败关闭、单次权威Resolution、确认挂起失败收敛和跨代详情卡身份均有实现及独立回归覆盖。",
+      "reviewedAt": "2026-11-25T17:06:41+08:00",
+      "reviewer": "Kimi Code Task 2 fix round 1施工上下文静态逐hunk自审（未派遣独立reviewer）",
+      "specChanges": [
+        {
+          "change": "每个create_task在参数绑定阶段只计算一次Resolution并随pending传到准备阶段；UNRESOLVED仅允许合格单调用进入详情表单，其余批次、预算和通道形态一律按UNRESOLVED失败关闭。",
+          "reason": "审查发现重复目录读取会混淆状态迁移，且多工具批次绕过未决码后可能进入预检/HITL。",
+          "impact": "RESOLVED只写回本次canonical参数，FAILED只阻断，UNRESOLVED只选择表单或阻断；不再发生第二次catalog读取。"
+        },
+        {
+          "change": "已解析恢复通过CreateTaskDetailsForm的HostForm失败安全协议挂起原创建确认卡；后续未决卡ID同时包含当前表单ID与合并参数。",
+          "reason": "直接saveSuspended/SSE缺少部分写与发帧收敛，原successor ID会在相同歧义值或循环输入时复用终态。",
+          "impact": "存储失败把原创建收敛为HOST_FORM_PARK_FAILED且未执行；请求发布失败保留可恢复快照且不驱动模型；新提交得到新卡，重复回执仍由PENDING_UNRESOLVED幂等处理。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/CreateTaskDetailsForm.java",
+          "status": "checked",
+          "reason": "successor UUID加入当前表单代次；新增原创建确认挂起入口，存储失败复用protected收敛，初始帧、请求帧和收流异常分别按HostForm语义收口；已IDEA Reformat。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/HostForm.java",
+          "status": "checked",
+          "reason": "仅将既有convergeAfterParkFailure开放给子类复用，原日志、BLOCKED/HOST_FORM_PARK_FAILED与putPending行为未改；已IDEA Reformat。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "绑定返回按原调用ID索引的唯一Resolution，准备阶段不再读catalog；所有UNRESOLVED在不合格时阻断，恢复确认挂起交由详情表单安全入口；触及方法规模合规，已IDEA Reformat。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java",
+          "status": "checked",
+          "reason": "未决后续卡显式传当前in-flight表单ID与原创建ID，保持新提交可纠正及重复回执幂等；已IDEA Reformat。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有LinkedHashMap、HostForm、ConfirmGate和JDK UUID，无新增依赖、用户文本解析或模型调用。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "Resolution map每次调用有界且非null返回，分支显式大括号，方法均低于50行/复杂度20；仅调整一个既有方法可见性，无JSON或集合契约扩张。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "存储与发布异常以WARN保留Throwable且只记录runId/toolCallId，失败结果使用既有安全码，不向用户或模型暴露异常原文。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "本批不修改前端、文案或控件；重复歧义仍使用既有通用详情卡，失败不制造虚假确认或创建状态。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "所有UNRESOLVED均有唯一终局或真实挂起，部分存储写会收敛，发布失败不驱动模型；代次ID避免终态复活，未新增Redis键、TTL或数据库访问。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "代次输入仅以UTF-8完整字节计算UUID，JSON和SSE编码路径未变，不涉及代理对截断或分片解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "五个新增回归分别取得预期RED并独立GREEN，原六个受影响方法也逐个GREEN；IDEA Reformat、Maven compile及npm run build成功，前端保留既有混合导入警告，真实Redis/多实例/模型/浏览器NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:52c2a8a19a16e7edf04d0f976c3d0e4a59f4af84f16f9389f4faf09028f105d5",
+      "status": "reviewed",
+      "reason": "对Task 2 fix round 2的两个生产文件全部暂存hunk逐一复核，确认初始快照读取纳入既有收敛，缺失详情表单bean在预检前形成真实失败终态；多工具测试已改为同时断言两个创建条目。",
+      "reviewedAt": "2026-11-25T17:24:59+08:00",
+      "reviewer": "Kimi Code Task 2 fix round 2施工上下文静态逐hunk自审（未派遣独立reviewer）",
+      "specChanges": [
+        {
+          "change": "确认挂起的初始store.get与saveSuspended处于同一异常保护边界，任一RuntimeException均复用HostForm收敛。",
+          "reason": "审查发现快照首读在try之外，存储读故障会绕过既有BLOCKED/HOST_FORM_PARK_FAILED收敛。",
+          "impact": "首读失败不再逃出或留下可用HITL，原创建明确未执行且无任务/作业；正常快照和帧序不变。"
+        },
+        {
+          "change": "恢复已解析详情回执时，createTaskDetailsForm缺失会在scope和预检前以PRECHECK_FAILED/CREATE_TASK_REFERENCE_RESOLUTION_FAILED失败关闭。",
+          "reason": "可选bean的直接调用会产生NPE，且若先预检会违反缺失恢复设施时的零预检要求。",
+          "impact": "缺装配可观测、未执行、无确认卡/任务/作业；已终态原调用仍按既有幂等重放，不受该守卫影响。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/CreateTaskDetailsForm.java",
+          "status": "checked",
+          "reason": "仅把store.get及正文/metadata派生移入既有try，catch继续调用convergeAfterParkFailure并返回false；已IDEA Reformat。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "在原创建已终态重放之后、scope/预检之前检查可选详情表单bean，缺失时复用既有FAILED阻断与SETTLED重建；已IDEA Reformat。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "仅移动既有读取并复用Resolution、FAILED_CODE和阻断方法，无新增依赖、模型调用或用户文本解析。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "触及方法保持显式大括号、非null空列表和既有返回契约，方法行数与复杂度未越界；未改变JSON字段或集合所有权。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "首读异常由HostForm WARN保留Throwable并只记录runId/toolCallId；缺bean经既有WARN和稳定FAILED码可观测，不外泄异常原文。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "未修改前端或用户文案，失败不会生成误导性的确认卡、任务或作业状态，既有通用表单交互不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "首读与部分写均进入同一失败收敛，缺bean在预检/HITL前形成真实终态；未新增Redis键、TTL、共享状态或数据库访问。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "仅调整Java异常边界和装配守卫，不处理文本、字节流、SSE分片或Unicode截断。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "两个新回归均取得目标行RED并独立GREEN，强化后的多工具方法同时断言两个终态且GREEN，原存储/发布方法逐个GREEN；IDEA Reformat与Maven compile成功，真实Redis/模型/浏览器NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:b132faf6dd87da97ad69b236482c3baa2437d7de4f11573641aa2860dc99ccb1",
+      "status": "reviewed",
+      "reason": "对Task 3五个生产文件和两份现行设计/计划的全部暂存hunk逐一复核，确认仅统一结构化引用提示、创建前未决收集口径与版本记录，不改工具Schema、HITL、解析器或恢复行为；七个测试文件的断言同步但按规范排除指纹。",
+      "reviewedAt": "2026-11-25T17:57:55+08:00",
+      "reviewer": "Kimi Code Task 3施工上下文静态逐hunk自审（未派遣独立reviewer）",
+      "specChanges": [
+        {
+          "change": "create_task模型可见契约统一为defCodes必传，未提及传[]、提及传编码或名称，字段未知保留条件并传fieldCode=null，未决引用在创建前解析或收集；definitionsVersion升至2026-10-27.42。",
+          "reason": "旧YAML、系统提示、纠正提示和创建前守卫仍允许无法映射时省略或先创建后补充，与任务1/2同名结构化引用及CREATE_TASK_DETAILS实现冲突。",
+          "impact": "注解、YAML、SYSTEM_PROMPT、PromptRulePacks、创建遗漏纠正及模型表单拒绝指引使用同一口径；多配置、明确全量、scopeKeys、HITL和执行协议不变，真实模型三轮复测仍由控制器执行。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormGuard.java",
+          "status": "checked",
+          "reason": "创建前模型表单拒绝原因改为保留defCodes编码/名称和fieldCode=null，并明确未决项由宿主在创建前收集；仅文案hunk，已IDEA Reformat。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/PromptRulePacks.java",
+          "status": "checked",
+          "reason": "创建能力规则补必传defCodes、空数组边界和未知字段引用，未改变规则披露条件；仅文本块hunk，已IDEA Reformat。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "SYSTEM_PROMPT删除确认编码后先创建的旧句，createEntryCorrection删除未决省略defCodes并同步字段保留规则；未改流程代码，已IDEA Reformat。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "create_task注解将字段唯一确定旧门槛改为保留条件和fieldCode=null，并明确未决引用创建前集中收集；方法签名和Schema不变，已IDEA Reformat。"
+        },
+        {
+          "path": "backend/src/main/resources/ai/tools.yaml",
+          "status": "checked",
+          "reason": "create_task有效YAML与注解统一为必传结构化引用及创建前未决收集，版本升至.42并追加变更记录；其他工具定义未改，已IDEA Reformat。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-11-25-create-task-structured-references.md",
+          "status": "checked",
+          "reason": "纳入已批准计划并追加任务1/2终点、任务3 RED/GREEN、格式化编译、提交边界及真实模型NOT_RUN，未将单点外推为真实场景通过。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-11-25-create-task-structured-references-design.md",
+          "status": "checked",
+          "reason": "纳入已批准设计并追加同名canonical、创建前收集、提示版本和实际验证边界，保留既定多配置、全量与scopeKeys契约。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "仅编辑既有Java提示文本、YAML和Markdown，没有新增或升级依赖，也未引入替代既有解析器/表单能力的工具库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "触及的preCreateVerdict和createEntryCorrection仅替换字符串字面量，未增加分支、集合返回、JSON字段或Lombok；方法规模与复杂度不因此扩张，显式大括号保持。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增日志、异常捕获或对外异常文本；守卫继续使用既有FORM_SLOTS_ALREADY_KNOWN和安全业务文案，不记录或返回异常原文。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "未修改前端卡片、控件或i18n；模型表单拒绝摘要明确区分模型表单与宿主创建前收集，不制造任务已创建或已执行的虚假状态。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "仅同步提示契约，未修改pending、预检、HITL、Redis键/TTL、数据库、并发或canonical调用链；现有同名协议和创建前零副作用边界不变。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "变更仅含完整Java/YAML/Markdown文本，不处理字节流、SSE分片、UTF-16代理对或截断逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "三个指定方法及六个补充方法取得预期RED，守卫文案补强另做一次RED；最终12个不同方法分别GREEN。IDEA Reformat和实际生产编译成功，全量测试、服务日志、真实模型/浏览器NOT_RUN，真实对照NOT_REPRODUCED。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:2174a49e43aeeae63c68eab5139a26fcc8227ec362159cabe7aef948ada8bb24",
+      "status": "reviewed",
+      "reason": "对Task 3 fix round 1的AiTools嵌套参数描述、设计追加记录和计划Step 2拆分全部暂存hunk逐一复核，确认字段标签/null仅扩展create_task，其他工具仍只接受字段编码，启动日志门禁不再被方法级测试冒充完成。",
+      "reviewedAt": "2026-11-25T18:12:22+08:00",
+      "reviewer": "Kimi Code Task 3 fix round 1施工上下文静态逐hunk自审（未派遣独立reviewer）",
+      "specChanges": [
+        {
+          "change": "FieldCondition.fieldCode嵌套模型描述明确其他工具保持字段编码且不接受标签/null，仅create_task接受精确字段标签或未知字段null；计划将提示/方法验证Step 2a与启动版本/日志Step 2b拆分。",
+          "reason": "原嵌套描述只有字段编码，与create_task顶层引用契约不一致；原Step 2完成表述可能把尚未执行的启动日志门禁混入已完成范围。",
+          "impact": "嵌套Schema与顶层提示一致且不改变set_conditions等其他工具语义；Step 2b及真实模型前置门禁保持NOT_RUN，版本仍为2026-10-27.42。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "仅修改FieldCondition.fieldCode的ToolParam描述，保留字段名、JsonProperty、required默认值和record签名；create_task作用域及其他工具拒绝标签/null均已明示，已IDEA Reformat。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-11-25-create-task-structured-references.md",
+          "status": "checked",
+          "reason": "Step 1和提示/方法级Step 2a按实际结果勾选，新增未勾选且NOT_RUN的Step 2b启动版本/日志门禁，实施记录同步区分两类证据。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-11-25-create-task-structured-references-design.md",
+          "status": "checked",
+          "reason": "追加嵌套字段描述的作用域、canonical构造器反射RED/GREEN及直接受影响方法复验，真实模型和启动日志仍NOT_RUN。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅修改既有注解字符串和Markdown，没有新增依赖、库调用或替代组件。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "record组件、String类型、JsonProperty和ToolParam required默认值不变，未增加方法、分支、集合、JSON隐式字段或Lombok语义。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批不含日志、异常处理、错误响应或敏感信息输出代码，仅调整模型参数说明和验证文档。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未修改前端、终端用户文案、卡片或i18n；变化仅作用于模型可见工具Schema说明和施工文档。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "仅create_task扩展标签/null引用语义，其他工具字段编码约束不变；pending、预检、HITL、Redis、数据库和并发代码均未触及。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "完整注解文本和Markdown编辑不涉及字节解码、SSE分片、代理对或截断处理。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "新嵌套描述方法修正反射位置后取得旧文案RED并独立GREEN，直接受影响createSlotRules方法独立GREEN；AiTools已IDEA Reformat，GREEN实际编译364个生产源码且最终compile BUILD SUCCESS，启动日志和真实模型NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:b437a1d8cb63eaa01bc45cf9177aa18c7b9ec22c0a46bede2619c87a95752b94",
+      "status": "reviewed",
+      "reason": "对最终修复波五个生产Java文件及设计/计划全部暂存hunk逐一复核：IN数组逐项归一与完整多选恢复、零/多配置字段归属、有界未决原因和中英文label均限定在create_task结构化引用链；三个测试文件按规范排除指纹，未改无关注释或运行时验收状态。",
+      "reviewedAt": "2026-11-25T11:31:35.664Z",
+      "reviewer": "Kimi Code final fix wave施工上下文静态逐hunk自审（按任务要求未派遣reviewer）",
+      "specChanges": [
+        {
+          "change": "枚举IN字符串数组逐项精确优先且唯一大小写安全归一，未决完整数组以multi_select收集并保留已解析默认值；defCodes为空且字段非空时可同卡插入首个配置，多配置字段非空直接FAILED；UnresolvedReference增加闭集Reason和数组恢复元数据。",
+          "reason": "终审确认旧实现把IN数组asText成标量、零配置字段没有可提交所属配置、多配置反复收字段且所有未决原因不可区分，导致恢复无法收敛或丢失已解析值。",
+          "impact": "仅create_task创建前解析、CREATE_TASK_DETAILS表单及回执合并变化；非IN数组、标量枚举、多配置空条件、scopeKeys、目录FAILED和下游HITL边界保持，启动日志与真实模型仍NOT_RUN。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/CreateTaskDetailsForm.java",
+          "status": "checked",
+          "reason": "buildField为IN未决数组生成权威multi_select及已解析defaultValue，label保留有界原引用和ReplyLanguage原因；mergeDefinition只允许向显式空defCodes插入下标0，数组合并保留默认元素且校验非空字符串，标量路径不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormRules.java",
+          "status": "checked",
+          "reason": "purpose文档清单补入既有CREATE_TASK_DETAILS宿主用途，未增加字段属性、形状白名单或校验分支，通用multi_select规则继续复用。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/HostForm.java",
+          "status": "checked",
+          "reason": "类注消费方从旧两张常规表单的表述改为选择、类型、创建前引用补充和条件兜底共用挂起面，仅注释hunk，无运行逻辑变化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java",
+          "status": "checked",
+          "reason": "仅IN数组进入逐项optionMatches，零/多/空白和owner/key失败写闭集Reason；零定义生成definition_0及同卡字段，多定义字段非空按单配置规则失败关闭，目录异常仍由既有catch返回FAILED。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/slot/SlotDefinition.java",
+          "status": "checked",
+          "reason": "name和label注释明确CreateTaskReferenceResolver去首尾空白后精确匹配，并区分历史子串/双字词规则；record组件、JsonProperty和keyField逻辑未改。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-11-25-create-task-structured-references.md",
+          "status": "checked",
+          "reason": "追加final fix wave实际行为、15个不同方法RED及23个独立GREEN、IDEA格式化和364源编译证据，明确无前端变化且启动日志和真实模型NOT_RUN。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-11-25-create-task-structured-references-design.md",
+          "status": "checked",
+          "reason": "实施记录同步IN数组恢复、owner失败、Reason和Unicode有界label，保留Step 2b/Step 3为NOT_RUN，未把方法级证据外推为真实模型验收。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有Jackson ArrayNode、Apache StringUtils、JDK BreakIterator和表单multi_select，没有新增或升级依赖，也未另造框架。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "触及方法均低于50行且复杂度低于20，控制块保留大括号；options/resolvedValues做不可变防御拷贝，isArray布尔访问器命名明确，无通配import或JSON字段隐式改名。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未新增日志或异常出口；多配置IllegalArgumentException沿用既有英文技术消息、WARN Throwable和FAILED_CODE，表单只接收安全业务引用与固定本地化原因。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "通用multi_select无需前端改动；中英文label包含有界业务原引用和可行动原因，100字符上限与字符边界由真实表单守卫及单点覆盖，不暴露技术异常。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "回执仍绑定原createTaskArguments并重新解析，数组与owner恢复在预检/HITL前完成；多owner形成真实PRECHECK_FAILED终态，未新增Redis键、TTL、数据库、模型调用或并发共享状态。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "label截断使用BreakIterator字符边界而非UTF-16硬切；emoji边界用UTF-8 encoder取得canEncode=false的RED并在修复后GREEN，未处理字节流或SSE分片。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "15个不同行为方法有预期RED，其中label方法另有Unicode边界RED；最终23个新增/受影响/相邻方法逐个exit 0，五个生产文件IDEA Reformat ok，GREEN实际编译364源且最终compile BUILD SUCCESS，套件、服务日志、真实模型和前端构建NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:c0f1eea48e05292be1754232322aa5aa31c11bb269a5dcd75150b5459dbd589a",
+      "status": "reviewed",
+      "reason": "对最终复审唯一纠正的全部暂存hunk逐一复核：CreateTaskDetailsForm删除defaults与提交值的LinkedHashSet并集，仅按提交顺序复制已验证非空字符串数组；设计和计划同步该当前语义及单项RED/GREEN，测试文件按规范排除，未扩大其他行为。",
+      "reviewedAt": "2026-11-25T11:49:31.564Z",
+      "reviewer": "Kimi Code final re-review targeted correction静态逐hunk自审（按任务要求未派遣reviewer）",
+      "specChanges": [
+        {
+          "change": "CREATE_TASK_DETAILS的IN multi_select默认值只初始化控件，验证后的提交非空字符串数组成为完整替换值并保留提交顺序，不再与defaults求并集。",
+          "reason": "最终复审确认FormRenderer会提交完整当前选择，旧并集把取消的USD重新加入并把[CNY,USD]改为[USD,CNY]，违反用户选择。",
+          "impact": "仅CreateTaskDetailsForm.mergeEnumArray及其现有resume单点变化；默认初始化、选项校验、标量、取消、owner、Redis和HITL路径均不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/form/CreateTaskDetailsForm.java",
+          "status": "checked",
+          "reason": "mergeField不再向mergeEnumArray传defaultValue；mergeEnumArray删除集合并集及appendArrayValues，仅逐项验证提交值并顺序写入新ArrayNode，LinkedHashSet/Set无引用import同步移除，已IDEA Reformat。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-11-25-create-task-structured-references.md",
+          "status": "checked",
+          "reason": "final re-review correction记录默认值只初始化、提交数组权威替换、同一方法顺序和取消默认断言的RED/GREEN及364源编译，未改变运行时NOT_RUN边界。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-11-25-create-task-structured-references-design.md",
+          "status": "checked",
+          "reason": "现行设计说明由错误的合并不得丢失默认值纠正为提交数组完整替换，追加唯一问题、真实顺序/取消证据及未扩大测试范围。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "仅使用既有Jackson ArrayNode和StringUtils，删除不再需要的JDK集合import，没有新增或升级依赖。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "mergeEnumArray保持低于50行和低复杂度，循环与if保留大括号；新建ArrayNode不共享可变实例，输入只读，废弃helper和Set import直接删除。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "本批仅调整数组复制与文档，未修改日志、异常消息、捕获、错误响应或敏感信息处理。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "后端现在尊重通用multi_select完整当前选择，取消默认USD不会被复活，提交顺序不被改写；无需修改前端或新增文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "仍在同一原创建参数上合并并重新解析后进入预检/HITL，未改变pending身份、取消幂等、Redis、数据库或共享状态协议。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "仅按JsonNode元素顺序复制完整字符串，不做文本截断、字节解码、代理对或SSE分片处理。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "唯一受影响方法先RED（[CNY,USD]实际为[USD,CNY]）后GREEN（1 test、0 failures、0 errors），GREEN实际编译364源且最终compile BUILD SUCCESS；取消未变未复跑，套件、服务、真实模型、前端构建均NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:b502f4a32f233996b095d40bac0437af0eccace63890e14e45f259131ac8e311",
+      "status": "reviewed",
+      "reason": "仅追加并核对b107f8f6控制器的真实验收文档证据：启动门禁通过，但三个独立会话均FAIL；逐hunk确认session/run、原始或pending实参、SUSPENDED、无任务/作业/文件和刷新观察与仓外报告一致，历史NOT_RUN保留并由当前节显式supersede。",
+      "reviewedAt": "2026-11-25T20:23:01+08:00",
+      "reviewer": "Kimi Code真实验收证据文档同步上下文静态逐hunk自审（未派遣reviewer）",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/superpowers/plans/2026-11-25-create-task-structured-references.md",
+          "status": "checked",
+          "reason": "Step 2b按控制器日志证据勾选通过，Step 3仅因已执行而勾选并明确3/3 FAIL和验收未通过；追加当前证据节supersede实施期NOT_RUN，未宣称修复。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-11-25-create-task-structured-references-design.md",
+          "status": "checked",
+          "reason": "追加b107f8f6完整代码点、.42/deepseek-v4-pro启动门禁、三轮首败及无task/job/file和transcript观察，明确失败证据不改变为通过或完成结论。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "本批只编辑两份既有Markdown验收记录，没有生产源码、构建清单或依赖变化。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "未修改Java、注解、JSON或集合代码，文档中的参数仅作控制器证据引述。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未修改日志或异常实现；仅记录指定后端启动日志无WARN/ERROR命中，不扩展到未检查时段。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未修改前端、用户文案或卡片；history和工具卡一致性仅为仓外验收报告的事实摘要。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未修改pending、HITL、Redis、数据库或状态机；SUSPENDED与pending描述来自已执行验收，不是新的协议行为。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "仅编辑完整Markdown文本，不涉及字节流、SSE解析、代理对或截断逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "证据来源为控制器b107f8f6报告，启动门禁通过、真实模型3/3 FAIL分别记录；本批未改代码、未运行测试或模型、未启动服务，未新增根因推测，真实失败未包装成PASS。"
+        }
+      }
+    }
+  ]
+}

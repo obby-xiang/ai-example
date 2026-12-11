@@ -296,18 +296,18 @@
 
 ### 9.1 指纹、append-only 与防复用
 
-- pre-commit 执行敏感信息扫描和 `node scripts/ci/check-d6-sync.mjs --standards` 两道检查。统一规范门禁缺少 Node 或脚本，以及纳管变更缺少有效记录或指纹匹配时均阻断提交；敏感信息逃生口不能豁免它。pre-commit 只接受当前 v3 记录，不允许回退 v2 绕过。
-- standards 当前指纹版本为 `development-standards/v3`，只覆盖除 `development-standards-review.json` 自身以外的非测试代码和非测试文档。每个条目使用无歧义 JSON 元组 `[status, mode, fromPath, path, blob]` 排序后散列；路径取 Git `-z` 原始字符串，standards 禁用 rename detection，以删除加新增表示。
-- v3 测试路径按原始字符串识别，覆盖 `backend/src/test/`；`frontend/test/`、`frontend/tests/`、`frontend/e2e/` 及前端任意 `__tests__/`；全仓 `*.test.*`、`*.spec.*`；`scripts/verification/`、`scripts/perf/`、`scripts/ci/stub-*`；仓内现有的 `scripts/verify-e2e.ps1`、`scripts/b23l1-dual-instance.ps1`、`scripts/chat-panel-smoke.mjs`、`scripts/redis5-cluster-smoke.sh`、`scripts/m2t2a-smoke.mjs`；以及 `docs/verification/` 测试文档和 `test-results/`、`frontend/test-results/` 测试结果。`spike/` 和其他正常 CI、构建脚本不按名称整体排除。
+- pre-commit 执行敏感信息扫描和 `node scripts/ci/check-d6-sync.mjs --standards` 两道检查。统一规范门禁缺少 Node 或脚本，以及纳管变更缺少有效记录或指纹匹配时均阻断提交；敏感信息逃生口不能豁免它。pre-commit 只接受当前 v4 记录，不允许回退 v3/v2 绕过。
+- standards 当前指纹版本为 `development-standards/v4`，只覆盖除 `development-standards-review.json` 自身以外的非测试代码和非测试文档；归档文件进入 covered 与 `files`。每个条目使用无歧义 JSON 元组 `[status, mode, fromPath, path, blob]` 排序后散列；路径取 Git `-z` 原始字符串，standards 禁用 rename detection，以删除加新增表示。
+- v3 与 v4 测试路径按原始字符串识别，共享同一排除规则，覆盖 `backend/src/test/`；`frontend/test/`、`frontend/tests/`、`frontend/e2e/` 及前端任意 `__tests__/`；全仓 `*.test.*`、`*.spec.*`；`scripts/verification/`、`scripts/perf/`、`scripts/ci/stub-*`；仓内现有的 `scripts/verify-e2e.ps1`、`scripts/b23l1-dual-instance.ps1`、`scripts/chat-panel-smoke.mjs`、`scripts/redis5-cluster-smoke.sh`、`scripts/m2t2a-smoke.mjs`；以及 `docs/verification/` 测试文档和 `test-results/`、`frontend/test-results/` 测试结果。v2 保持旧的全变更规则。
 - 测试代码-only 或测试文档/结果-only 提交没有 covered 变更，无需 standards 记录，应与真正无暂存变更区分。混合提交的指纹和 `files` 只纳入非测试代码、非测试 CI/构建脚本及非测试文档，测试变更不进入记录。
-- 审查记录必须在同一提交**仅追加**。父 ledger 的 `reviews` 必须是当前 `reviews` 的严格前缀，历史条目不得删除、修改或重排。
-- 父 ledger 中已经出现过的 fingerprint 不得再次使用，即使修改理由、时间或其他字段也不视为新记录。审查后导致覆盖暂存状态变化的修改必须重新审查并生成新指纹。
-- 当前和父 ledger 的 `reviews` 都必须存在且为数组，缺失或非数组均为 `rc=2`。父 ledger 只有经 Git 树读取确认不存在时才按空历史处理；pre-commit 的 unborn HEAD 单独视为 `parentReviewText=null`，其他 Git 错误、非法 JSON、版本或结构不符均失败关闭。
+- 审查记录必须在同一提交**仅追加**。当前文件只允许一个 `reviewedAt` 日期，且必须晚于最后一个归档日期。父逻辑历史（按 `archiveIndex` 顺序展开归档 reviews 再接父当前 reviews）必须是当前逻辑历史（当前归档 reviews 接当前 reviews）的严格前缀，历史条目不得删除、修改或重排。
+- 父逻辑历史中已经出现过的 fingerprint 不得再次使用，即使修改理由、时间或其他字段也不视为新记录；归档内部、归档之间、当前已有记录也不得重复 fingerprint。审查后导致覆盖暂存状态变化的修改必须重新审查并生成新指纹。
+- 当前和父 ledger 的 `reviews` 都必须存在且为数组，缺失或非数组均为 `rc=2`；`archiveIndex` 存在时必须是数组，否则同为结构错误。父 ledger 只有经 Git 树读取确认不存在时才按空历史处理；pre-commit 的 unborn HEAD 单独视为 `parentReviewText=null`，其他 Git 错误、非法 JSON、版本或结构不符均失败关闭。
 
 ### 9.2 merge 与 CI 范围
 
 - CI 使用 `--standards --base <base> --head <head>` 验证范围内的**所有引入提交**，包括普通提交和 merge，不无条件跳过 merge，也不依赖修改分支保护。
-- CI 逐提交先按 v3 复核；有 covered 变更但当前 v3 指纹无匹配时，可回退 `development-standards/v2` 的全变更指纹和旧 `files` 规则验证历史记录，混合历史提交仍按 v2 的全部非 ledger 文件校验。测试代码-only 历史提交在 v3 无 covered 变更时自然通过，不强迫补旧记录。v3 已有匹配但记录无效、指纹复用、ledger 非 append-only 或 JSON/结构错误不得借 v2 回退放行。
+- CI 逐提交按版本选择：当前或父 ledger 任一侧存在 `archiveIndex` 时只按 v4 复核，v4 命中后即使记录无效、指纹复用或历史错误也不得降级；两侧都无 `archiveIndex` 时直接按 v3 复核，v3 无匹配时回退 `development-standards/v2` 的全变更指纹和旧 `files` 规则。不得先执行 v4 单日校验再回退。测试代码-only 历史提交在 v3/v4 无 covered 变更时自然通过，不强迫补旧记录。v4 已有匹配但记录无效、指纹复用、逻辑历史非前缀或 JSON/结构错误不得借 v3/v2 放行。
 - 两父 merge 先以 `git merge-tree --write-tree parent1 parent2` 计算自动合并预期 tree。merge tree 等于任一父 tree 仍可豁免；仅 merge-tree 状态 0 且 merge tree 等于该预期 tree 时才也可豁免，状态 1 必须追加 merge 自身记录。非法 tree 输出、其他退出状态和 octopus 继续失败关闭，所有引入提交仍逐笔验证。
 - 需要 merge 自身记录时，以第一父提交的 diff 和 ledger 为本次指纹及 append 基线，其他引入提交仍分别验证。
 - push 的 before 必须有效且是 head 祖先，全零、非祖先或异常空范围失败关闭。PR workflow 先执行 `git merge-base PR_BASE_SHA PR_HEAD_SHA` 求实际分叉点，再交给检查器，不能要求原始 `base.sha` 是 head 祖先。仅 base/head 解析为同一 commit 时允许空范围。
@@ -316,7 +316,7 @@
 
 每条记录至少包含：
 
-- `fingerprint`：当前 v3 纳管变更指纹；
+- `fingerprint`：当前 v4 纳管变更指纹；
 - `status`：`reviewed`，或符合下方白名单的纯文档变更使用 `not-affected`；
 - `reason`：本批逐 hunk 审查范围和结论的具体理由；
 - `reviewedAt`：带时区的 ISO 8601 时间；
@@ -383,8 +383,22 @@ standards 全链路的 ledger 排除都使用原始 `String` 严格相等，不�
 }
 ```
 
+## 9.6 日期归档
+
+- 归档目录：`docs/delivery/development-standards-review-archive/`；文件名与顶层 `date` 均为 `YYYY-MM-DD`，日期取 `reviewedAt` 字符串前 10 位（记录自身时区所表示的本地日期）。归档内每条记录的 `reviewedAt` 前 10 位必须等于该归档 `date`。
+- 归档文件形状：`{ "version": 1, "date": "YYYY-MM-DD", "reviews": [ ... ] }`；每条记录的内容、顺序和 fingerprint 与迁移前一致，不得重写、重排或重新生成。
+- 当前文件形状：`{ "version": 1, "archiveIndex": [{ "date", "path", "count" }], "reviews": [ ... ] }`。`archiveIndex` 按 date 严格升序、无重复、无孤儿；`path` 必须精确匹配归档目录与文件名；`count` 必须是正整数且等于该归档的 reviews 数量，不得建立空日期归档。归档目录内任何文件（包括非 `YYYY-MM-DD.json` 文件）都必须出现在索引中，否则按孤儿/无效失败。
+- 当前文件只允许一个日期，且该日期必须晚于最后一个归档日期；出现新日期或跨日期记录时先归档历史日期，否则 `archive-required`。
+- 归档文件按字节不可变：父提交存在的归档，在子提交中必须路径、date、count 相同且文本逐字节相同；索引只能在尾部追加新日期，不得删除、重排或改写历史条目。
+- 门禁先校验当前/父归档索引与文件集合，再展开逻辑历史：`归档 reviews（按索引顺序） + 当前 reviews`。父逻辑历史必须是当前逻辑历史的严格前缀；父逻辑历史中的 fingerprint 不得复用，归档内部/之间以及追加切片也不得重复；匹配当前 fingerprint 的确认记录必须位于 current `reviews`，不得只藏在新归档中。
+- 读取来源：pre-commit 从 Git index 读取当前 ledger/归档与目录清单，父侧从 HEAD 树读取；CI 从各 commit 与第一父提交树读取。Git 错误、缺失、坏 JSON、版本或结构不符均失败关闭（`rc=2`），索引/不可变/前缀/复用违规为 `rc=1`。
+- 迁移及以后使用 `development-standards/v4`。无 `archiveIndex` 的历史提交直接 v3→v2；任一侧有 `archiveIndex` 只按 v4，v4 命中后禁止降级。旧脚本的严格前缀判据不能检查迁移提交，迁移提交及以后不得用旧脚本复核。
+- 每日归档由施工者在每个日期第一次提交前手工完成；不引入定时器或自动提交。当前文件跨两个日期时门禁阻断，作为确定性提醒。
+
 ## 10. 本轮门禁实现的验证边界
 
 已执行一次历史 v2 只读 CLI 单点复核：`node scripts/ci/check-d6-sync.mjs --standards --base 57394dec --head 40398bcc`，新脚本回退 `development-standards/v2`，两个纳管文件的既有指纹与记录匹配，退出码 0。该结果只证明这一历史提交的兼容回退，不是 GitHub CI、pre-commit 或其他 v2/v3 场景通过证据。
 
-以下场景仅做静态实现复核，均为 `NOT_RUN`：v3 测试路径分类、混合提交排除、测试-only `no-covered`、pre-commit 拒绝 v2、其他历史提交的 v2 回退及混合历史 `files` 校验、exported 纯函数 legacy 默认行为；以及两父 merge-tree 预期 tree、父 tree 复用、evil merge、octopus、PR merge-base、push 祖先与空范围、全零 before、append 历史删改、父 fingerprint 防复用、组合套话及具体理由防误伤、mode/fromPath/原始 String 路径、rename 禁用、文档白名单、当前和父 `reviews` 缺失/非数组、父 ledger 读取/JSON/版本错误、unborn HEAD、`specChanges` 三字段。本次未修改普通测试代码、独立验收脚本或生产业务代码，未执行动态测试、普通测试、构建、pre-commit 或 GitHub CI；其余验证仅执行 `node --check scripts/ci/check-d6-sync.mjs` 和 `git diff --check`，另以只读 Git status/diff 逐 hunk 自审。不得据此主张上述场景已经动态通过。
+上一轮复核时以下场景仅做静态实现复核，均为 `NOT_RUN`：v3 测试路径分类、混合提交排除、测试-only `no-covered`、pre-commit 拒绝 v2、其他历史提交的 v2 回退及混合历史 `files` 校验、exported 纯函数 legacy 默认行为；以及两父 merge-tree 预期 tree、父 tree 复用、evil merge、octopus、PR merge-base、push 祖先与空范围、全零 before、append 历史删改、父 fingerprint 防复用、组合套话及具体理由防误伤、mode/fromPath/原始 String 路径、rename 禁用、文档白名单、当前和父 `reviews` 缺失/非数组、父 ledger 读取/JSON/版本错误、unborn HEAD、`specChanges` 三字段。该轮未修改普通测试代码、独立验收脚本或生产业务代码，未执行动态测试、普通测试、构建、pre-commit 或 GitHub CI；其余验证仅执行 `node --check scripts/ci/check-d6-sync.mjs` 和 `git diff --check`，另以只读 Git status/diff 逐 hunk 自审。不得据此主张上述场景已经动态通过。
+
+日归档门禁本轮已逐条单点运行（22 条）：首次迁移、同日追加、跨日归档、归档改写、fingerprint 复用、重复 fingerprint（含复用非匹配父 fingerprint）、索引乱序/路径/count、缺失/孤儿/非日期文件、归档内混日期、当前记录落在已归档日期、跨日期未清理、确认记录藏在新归档、无索引 v3→v2（含 v2 实际回退）、v3 测试排除、v3 混合测试回退、v4 命中禁降级。每项均以独立 `--test-name-pattern` 执行，未运行整文件或批量测试。pre-commit 从 Git index、CI 从 commit/parent tree 的归档读取路径已实现，但真实 Git 暂存区/提交范围、首版数据迁移、pre-commit 与 GitHub CI 集成均为 `NOT_RUN`；未执行构建、全量测试或服务启动。不得据此主张迁移提交或 CI 已通过。

@@ -3,9 +3,9 @@
  * check-d6-sync.mjs —— D6 历史检查 + 统一开发规范审查门禁
  *
  * 默认 D6 实现保留为历史工具，不再由 pre-commit 或 CI 调用；D6 正文与既有 d6-review.json
- * 仅作历史参考，不要求随提交更新或新增记录。--standards 的 v3 暂存门禁只覆盖非测试代码和非测试文档，
+ * 仅作历史参考，不要求随提交更新或新增记录。--standards 的 v4 暂存门禁覆盖非测试代码、非测试文档和日期归档，
  * 并要求逐文件、七规范域、规格变化和真实证据边界的当次记录；测试代码和测试文档-only 无需记录。
- * --standards --base <sha> --head <sha> 用于 CI 逐提交复核，v3 无匹配时可回退历史 v2 全变更记录。
+ * --standards --base <sha> --head <sha> 用于 CI 逐提交复核：任一侧有 archiveIndex 只按 v4；两侧无索引直接 v3→v2。
  * 统一规范模式在 pre-commit 中缺少 Node 或脚本时失败关闭，且不接受 v2 绕过。
  *
  * 目标（轻量，只证明"有人工确认"，不证明语义正确）：
@@ -45,8 +45,11 @@ export const RULE_VERSION = 'd6-sync/v1'
 export const REVIEW_VERSION = 1
 export const REVIEW_PATH = 'docs/delivery/d6-review.json'
 export const D6_DOC_PATH = 'docs/delivery/06-新项目复用与落地指南.md'
-export const STANDARDS_RULE_VERSION = 'development-standards/v3'
+export const STANDARDS_RULE_VERSION = 'development-standards/v4'
+export const STANDARDS_V3_RULE_VERSION = 'development-standards/v3'
 export const STANDARDS_V2_RULE_VERSION = 'development-standards/v2'
+export const STANDARDS_ARCHIVE_DIR = 'docs/delivery/development-standards-review-archive/'
+export const STANDARDS_ARCHIVE_PATH_RE = /^docs\/delivery\/development-standards-review-archive\/\d{4}-\d{2}-\d{2}\.json$/
 export const STANDARDS_REVIEW_VERSION = 1
 export const STANDARDS_REVIEW_PATH = 'docs/delivery/development-standards-review.json'
 export const STANDARDS_DOC_PATH = 'docs/delivery/development-standards.md'
@@ -307,10 +310,14 @@ export function isStandardsTestPath(filePath) {
     p.startsWith('frontend/test-results/')
 }
 
+function isV3OrV4(ruleVersion) {
+  return ruleVersion === STANDARDS_RULE_VERSION || ruleVersion === STANDARDS_V3_RULE_VERSION
+}
+
 function standardsCoveredChanges(changes, ruleVersion) {
   return changes.filter((c) =>
     String(c.path) !== STANDARDS_REVIEW_PATH &&
-    (ruleVersion !== STANDARDS_RULE_VERSION || !isStandardsTestPath(c.path)))
+    (!isV3OrV4(ruleVersion) || !isStandardsTestPath(c.path)))
 }
 
 export function computeStandardsFingerprint(changes = [], ruleVersion = STANDARDS_V2_RULE_VERSION) {
@@ -531,7 +538,11 @@ export function parseStandardsReview(text) {
     throw new GateInputError(`version must be ${STANDARDS_REVIEW_VERSION} (current: ${JSON.stringify(data.version)})`)
   }
   if (!Array.isArray(data.reviews)) throw new GateInputError('reviews must be present and must be an array')
-  return { reviews: data.reviews }
+  const archiveIndex = data.archiveIndex === undefined ? [] : data.archiveIndex
+  if (!Array.isArray(archiveIndex)) {
+    throw new GateInputError('archiveIndex must be an array when present')
+  }
+  return { reviews: data.reviews, archiveIndex }
 }
 
 function validateStandardsBase(entry, covered) {
@@ -647,31 +658,379 @@ function parseStandardsGateInput(result, text, source, kind) {
   }
 }
 
-function validateStandardsAppend(result, current, parent) {
-  if (!parent) return true
+function parseArchiveFile(text, expectedPath) {
+  let data
+  try {
+    data = JSON.parse(text)
+  } catch (e) {
+    throw new GateInputError(`archive ${expectedPath} is not valid JSON (${e.message})`)
+  }
+  if (!isPlainObject(data)) {
+    throw new GateInputError(`archive ${expectedPath} must be a JSON object`)
+  }
+  if (data.version !== STANDARDS_REVIEW_VERSION) {
+    throw new GateInputError(`archive ${expectedPath} version must be ${STANDARDS_REVIEW_VERSION}`)
+  }
+  if (typeof data.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(data.date) || dateOfReviewedAt(data.date) !== data.date) {
+    throw new GateInputError(`archive ${expectedPath} must have a valid date`)
+  }
+  const expectedDate = expectedPath.slice(expectedPath.lastIndexOf('/') + 1, -'.json'.length)
+  if (data.date !== expectedDate) {
+    throw new GateInputError(`archive ${expectedPath} date ${data.date} does not match its file name`)
+  }
+  if (!Array.isArray(data.reviews) || data.reviews.some((entry) => !isPlainObject(entry))) {
+    throw new GateInputError(`archive ${expectedPath} reviews must be an array of objects`)
+  }
+  for (const review of data.reviews) {
+    if (dateOfReviewedAt(review.reviewedAt) !== data.date) {
+      throw new GateInputError(`archive ${expectedPath} contains a review whose reviewedAt date is not ${data.date}`)
+    }
+  }
+  return { date: data.date, reviews: data.reviews }
+}
+
+function archiveReviewsFrom(index, texts, source, result) {
+  const out = []
+  for (const entry of index) {
+    const text = texts instanceof Map ? texts.get(entry.path) : texts[entry.path]
+    if (typeof text !== 'string') {
+      result.exitCode = 2
+      result.kind = 'archive-missing'
+      result.problems.push(`${source}: archive file is missing: ${entry.path}`)
+      return null
+    }
+    try {
+      out.push(...parseArchiveFile(text, entry.path).reviews)
+    } catch (e) {
+      if (!(e instanceof GateInputError)) throw e
+      result.exitCode = 2
+      result.kind = 'bad-archive-json'
+      result.problems.push(e.message)
+      return null
+    }
+  }
+  return out
+}
+
+function validateLogicalAppend(result, current, parent) {
+  if (!parent || parent.length === 0) {
+    if (current.length === 0) {
+      result.exitCode = 1
+      result.kind = 'no-confirmation'
+      result.problems.push('the logical history is empty; a confirmation is required')
+      return false
+    }
+    return true
+  }
   if (current.length <= parent.length) {
-    result.problems.push('the current ledger must strictly append at least one record after the parent ledger')
+    result.problems.push('the current logical history must strictly append at least one record after the parent logical history')
   } else {
     for (let i = 0; i < parent.length; i += 1) {
       if (stableEntry(current[i]) !== stableEntry(parent[i])) {
-        result.problems.push(`parent ledger history was edited or reordered at reviews[${i}]; append-only is required`)
+        result.problems.push(`parent logical history was edited or reordered at reviews[${i}]; append-only is required`)
         break
       }
     }
   }
   if (result.problems.length === 0) return true
   result.exitCode = 1
-  result.kind = 'history-not-append'
+  result.kind = 'logical-history-not-append'
   return false
 }
 
-function freshStandardsEntries(result, reviewText, parentReviewText) {
+function validateArchiveIndex(result, index, texts, files, source) {
+  if (!Array.isArray(index)) {
+    result.exitCode = 1
+    result.kind = 'archive-index-invalid'
+    result.problems.push(`${source}: archiveIndex must be an array`)
+    return false
+  }
+  const seenPaths = new Set()
+  let previousDate = ''
+  for (const entry of index) {
+    if (!isPlainObject(entry)) {
+      result.exitCode = 1
+      result.kind = 'archive-index-invalid'
+      result.problems.push(`${source}: every archiveIndex entry must be an object`)
+      return false
+    }
+    const { date, path: archivePath, count } = entry
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || dateOfReviewedAt(date) !== date) {
+      result.exitCode = 1
+      result.kind = 'archive-index-invalid'
+      result.problems.push(`${source}: archiveIndex date must match YYYY-MM-DD`)
+      return false
+    }
+    if (typeof archivePath !== 'string' || !STANDARDS_ARCHIVE_PATH_RE.test(archivePath)) {
+      result.exitCode = 1
+      result.kind = 'archive-index-invalid'
+      result.problems.push(`${source}: archiveIndex path must be a daily archive path: ${String(archivePath)}`)
+      return false
+    }
+    const fileDate = archivePath.slice(archivePath.lastIndexOf('/') + 1, -'.json'.length)
+    if (fileDate !== date) {
+      result.exitCode = 1
+      result.kind = 'archive-index-invalid'
+      result.problems.push(`${source}: archiveIndex date ${date} does not match path ${archivePath}`)
+      return false
+    }
+    if (date <= previousDate || seenPaths.has(archivePath)) {
+      result.exitCode = 1
+      result.kind = 'archive-index-invalid'
+      result.problems.push(`${source}: archiveIndex must be ordered and unique at ${date}`)
+      return false
+    }
+    if (!Number.isInteger(count) || count < 1) {
+      result.exitCode = 1
+      result.kind = 'archive-index-invalid'
+      result.problems.push(`${source}: archiveIndex count must be a positive integer at ${date}`)
+      return false
+    }
+    const text = texts instanceof Map ? texts.get(archivePath) : texts[archivePath]
+    if (typeof text !== 'string') {
+      result.exitCode = 2
+      result.kind = 'archive-missing'
+      result.problems.push(`${source}: archive file is missing: ${archivePath}`)
+      return false
+    }
+    try {
+      const parsed = parseArchiveFile(text, archivePath)
+      if (parsed.reviews.length !== count) {
+        result.exitCode = 1
+        result.kind = 'archive-index-invalid'
+        result.problems.push(`${source}: archiveIndex count ${count} does not match ${archivePath} reviews ${parsed.reviews.length}`)
+        return false
+      }
+    } catch (e) {
+      if (!(e instanceof GateInputError)) throw e
+      result.exitCode = 2
+      result.kind = 'bad-archive-json'
+      result.problems.push(e.message)
+      return false
+    }
+    seenPaths.add(archivePath)
+    previousDate = date
+  }
+  if (Array.isArray(files)) {
+    const actual = new Set(files.map((filePath) => String(filePath)))
+    if (actual.size !== seenPaths.size || [...actual].some((filePath) => !seenPaths.has(filePath))) {
+      result.exitCode = 1
+      result.kind = 'archive-index-invalid'
+      result.problems.push(`${source}: archive directory files and archiveIndex do not match`)
+      return false
+    }
+  }
+  return true
+}
+
+function dateOfReviewedAt(value) {
+  if (typeof value !== 'string') return null
+  const datePart = value.slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(datePart)) return null
+  const [year, month, day] = datePart.split('-').map(Number)
+  const date = new Date(Date.UTC(year, month - 1, day))
+  if (Number.isNaN(date.getTime())) return null
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null
+  return datePart
+}
+
+function validateCurrentDateBoundary(result, currentReviews, lastArchiveDate) {
+  const dates = new Set()
+  for (const entry of currentReviews) {
+    const date = isPlainObject(entry) ? dateOfReviewedAt(entry.reviewedAt) : null
+    if (date === null) {
+      result.exitCode = 1
+      result.kind = 'current-date-invalid'
+      result.problems.push('every current ledger record must have a valid reviewedAt date')
+      return false
+    }
+    if (lastArchiveDate !== '' && date <= lastArchiveDate) {
+      result.exitCode = 1
+      result.kind = 'archive-required'
+      result.problems.push(`record ${date} belongs to an archived date (${lastArchiveDate}); archive it before adding newer records`)
+      return false
+    }
+    dates.add(date)
+  }
+  if (dates.size > 1) {
+    result.exitCode = 1
+    result.kind = 'archive-required'
+    result.problems.push(`current ledger spans ${dates.size} dates; archive completed dates first`)
+    return false
+  }
+  return true
+}
+
+function validateArchiveImmutability(result, currentIndex, parentIndex, currentTexts, parentTexts) {
+  for (let i = 0; i < parentIndex.length; i += 1) {
+    const parentEntry = parentIndex[i]
+    const currentEntry = currentIndex[i]
+    if (
+      !isPlainObject(parentEntry) ||
+      !isPlainObject(currentEntry) ||
+      currentEntry.date !== parentEntry.date ||
+      currentEntry.path !== parentEntry.path ||
+      currentEntry.count !== parentEntry.count
+    ) {
+      result.exitCode = 1
+      result.kind = 'archive-rewritten'
+      result.problems.push(`parent archive index entry ${i} was removed, reordered or rewritten`)
+      return false
+    }
+    const parentText = parentTexts instanceof Map ? parentTexts.get(parentEntry.path) : parentTexts[parentEntry.path]
+    const currentText = currentTexts instanceof Map ? currentTexts.get(currentEntry.path) : currentTexts[currentEntry.path]
+    if (typeof parentText !== 'string' || typeof currentText !== 'string' || parentText !== currentText) {
+      result.exitCode = 1
+      result.kind = 'archive-rewritten'
+      result.problems.push(`archived date ${parentEntry.date} was rewritten; historical archive files are immutable`)
+      return false
+    }
+  }
+  return true
+}
+
+function validateUniqueFingerprints(result, logical) {
+  const seen = new Set()
+  for (const entry of logical) {
+    if (!isPlainObject(entry)) continue
+    const fingerprint = entry.fingerprint
+    if (typeof fingerprint !== 'string') continue
+    if (seen.has(fingerprint)) {
+      result.exitCode = 1
+      result.kind = 'duplicate-fingerprint'
+      result.problems.push(`duplicate fingerprint in logical history: ${fingerprint}`)
+      return false
+    }
+    seen.add(fingerprint)
+  }
+  return true
+}
+
+function freshStandardsEntries(result, reviewText, parentReviewText, archiveTexts = new Map(), parentArchiveTexts = new Map(), archiveFiles = [], parentArchiveFiles = []) {
+  if (result.ruleVersion === STANDARDS_RULE_VERSION) {
+    let currentLedger
+    let parentLedger
+    try {
+      currentLedger = parseStandardsReview(reviewText)
+    } catch (e) {
+      if (!(e instanceof GateInputError)) throw e
+      result.exitCode = 2
+      result.kind = 'bad-json'
+      result.problems.push(e.message)
+      return []
+    }
+    if (parentReviewText !== null) {
+      try {
+        parentLedger = parseStandardsReview(parentReviewText)
+      } catch (e) {
+        if (!(e instanceof GateInputError)) throw e
+        result.exitCode = 2
+        result.kind = 'bad-parent-json'
+        result.problems.push(e.message)
+        return []
+      }
+    } else {
+      parentLedger = null
+    }
+    if (!validateArchiveIndex(result, currentLedger.archiveIndex, archiveTexts, archiveFiles, 'current archive')) {
+      return []
+    }
+    if (parentLedger && !validateArchiveIndex(
+      result,
+      parentLedger.archiveIndex,
+      parentArchiveTexts,
+      parentArchiveFiles,
+      'parent archive',
+    )) {
+      return []
+    }
+    const lastArchiveDate = currentLedger.archiveIndex.length === 0
+      ? ''
+      : currentLedger.archiveIndex[currentLedger.archiveIndex.length - 1].date
+    if (!validateCurrentDateBoundary(result, currentLedger.reviews, lastArchiveDate)) {
+      return []
+    }
+    const currentArchived = archiveReviewsFrom(currentLedger.archiveIndex, archiveTexts, 'current archive', result)
+    if (!currentArchived) return []
+    const parentArchived = parentLedger
+      ? archiveReviewsFrom(parentLedger.archiveIndex, parentArchiveTexts, 'parent archive', result)
+      : []
+    if (!parentArchived) return []
+    if (parentLedger && !validateArchiveImmutability(
+      result,
+      currentLedger.archiveIndex,
+      parentLedger.archiveIndex,
+      archiveTexts,
+      parentArchiveTexts,
+    )) {
+      return []
+    }
+    const currentLogical = [...currentArchived, ...currentLedger.reviews]
+    const parentLogical = parentLedger ? [...parentArchived, ...parentLedger.reviews] : []
+    if (!validateUniqueFingerprints(result, parentLogical)) return []
+    if (!validateUniqueFingerprints(result, currentArchived)) return []
+    if (!validateLogicalAppend(result, currentLogical, parentLogical)) return []
+    if (!validateUniqueFingerprints(result, currentLogical.slice(parentLogical.length))) return []
+    const parentFingerprints = new Set(parentLogical.filter(isPlainObject).map((entry) => entry.fingerprint))
+    const matching = currentLogical.filter((entry) => isPlainObject(entry) && entry.fingerprint === result.fingerprint)
+    if (matching.length === 0) {
+      result.exitCode = 1
+      result.kind = 'no-confirmation'
+      result.problems.push('no standards review record matches the current fingerprint')
+      return []
+    }
+    const currentReviewKeys = new Set(currentLedger.reviews.map(stableEntry))
+    const fresh = currentLogical.slice(parentLogical.length).filter((entry) =>
+      isPlainObject(entry) &&
+      currentReviewKeys.has(stableEntry(entry)) &&
+      entry.fingerprint === result.fingerprint &&
+      !parentFingerprints.has(entry.fingerprint))
+    if (fresh.length === 0) {
+      result.exitCode = 1
+      if (parentFingerprints.has(result.fingerprint)) {
+        result.kind = 'reused-confirmation'
+        result.problems.push('the current fingerprint already exists in the parent logical history; changing other fields does not make it reusable')
+      } else {
+        result.kind = 'confirmation-not-in-current'
+        result.problems.push('the matching confirmation must be added to the current ledger reviews, not only to a new archive')
+      }
+      return []
+    }
+    const freshKeys = new Set(fresh.map(stableEntry))
+    const seenFingerprints = new Set(
+      [...parentLogical, ...currentArchived]
+        .filter(isPlainObject)
+        .map((entry) => entry.fingerprint)
+        .filter((fingerprint) => typeof fingerprint === 'string'),
+    )
+    for (const entry of currentLogical.slice(parentLogical.length)) {
+      if (!isPlainObject(entry) || typeof entry.fingerprint !== 'string') continue
+      if (freshKeys.has(stableEntry(entry))) {
+        if (seenFingerprints.has(entry.fingerprint)) {
+          result.exitCode = 1
+          result.kind = 'duplicate-fingerprint'
+          result.problems.push(`duplicate fingerprint in logical history: ${entry.fingerprint}`)
+          return []
+        }
+        seenFingerprints.add(entry.fingerprint)
+        continue
+      }
+      if (seenFingerprints.has(entry.fingerprint)) {
+        result.exitCode = 1
+        result.kind = 'duplicate-fingerprint'
+        result.problems.push(`duplicate fingerprint in logical history: ${entry.fingerprint}`)
+        return []
+      }
+      seenFingerprints.add(entry.fingerprint)
+    }
+    return fresh
+  }
   const current = parseStandardsGateInput(result, reviewText, 'current ledger', 'bad-json')
   if (!current) return []
   const parent = parentReviewText === null
     ? null
     : parseStandardsGateInput(result, parentReviewText, 'parent ledger', 'bad-parent-json')
-  if (result.exitCode !== 0 || !validateStandardsAppend(result, current, parent)) return []
+  if (result.exitCode !== 0 || !validateLogicalAppend(result, current, parent)) return []
   const parentEntries = parent || []
   const parentFingerprints = new Set(parentEntries.filter(isPlainObject).map((entry) => entry.fingerprint))
   const matching = current.filter((entry) => isPlainObject(entry) && entry.fingerprint === result.fingerprint)
@@ -696,9 +1055,13 @@ export function evaluateStandards({
   reviewText = '',
   parentReviewText = null,
   ruleVersion = STANDARDS_V2_RULE_VERSION,
+  archiveTexts = new Map(),
+  parentArchiveTexts = new Map(),
+  archiveFiles = [],
+  parentArchiveFiles = [],
 } = {}) {
   const covered = standardsCoveredChanges(changes, ruleVersion)
-  const excluded = ruleVersion === STANDARDS_RULE_VERSION
+  const excluded = isV3OrV4(ruleVersion)
     ? changes.filter((c) => String(c.path) !== STANDARDS_REVIEW_PATH && isStandardsTestPath(c.path))
     : []
   const ledgerChanged = changes.some((c) => String(c.path) === STANDARDS_REVIEW_PATH)
@@ -717,7 +1080,7 @@ export function evaluateStandards({
   if (changes.length === 0) {
     return result
   }
-  if (ruleVersion === STANDARDS_RULE_VERSION && covered.length === 0 && !ledgerChanged) {
+  if (isV3OrV4(ruleVersion) && covered.length === 0 && !ledgerChanged) {
     return result
   }
   result.reviewStaged = changes.some((c) => String(c.path) === STANDARDS_REVIEW_PATH && (c.status || 'M') !== 'D')
@@ -727,7 +1090,7 @@ export function evaluateStandards({
     result.problems.push(`${STANDARDS_REVIEW_PATH} must be updated in the same commit`)
     return result
   }
-  const fresh = freshStandardsEntries(result, reviewText, parentReviewText)
+  const fresh = freshStandardsEntries(result, reviewText, parentReviewText, archiveTexts, parentArchiveTexts, archiveFiles, parentArchiveFiles)
   if (result.exitCode !== 0) {
     return result
   }
@@ -743,6 +1106,28 @@ export function evaluateStandards({
   result.exitCode = 1
   result.kind = 'invalid-confirmation'
   return result
+}
+
+function ledgerHasArchiveIndex(text) {
+  if (typeof text !== 'string' || text.trim() === '') return false
+  try {
+    const data = JSON.parse(text)
+    return isPlainObject(data) && Array.isArray(data.archiveIndex)
+  } catch {
+    return false
+  }
+}
+
+export function evaluateStandardsWithFallback(input = {}) {
+  const hasArchiveIndex =
+    ledgerHasArchiveIndex(input.reviewText) ||
+    (input.parentReviewText !== null && ledgerHasArchiveIndex(input.parentReviewText))
+  if (hasArchiveIndex) {
+    return evaluateStandards({ ...input, ruleVersion: STANDARDS_RULE_VERSION })
+  }
+  const v3 = evaluateStandards({ ...input, ruleVersion: STANDARDS_V3_RULE_VERSION })
+  if (v3.kind !== 'no-confirmation') return v3
+  return evaluateStandards({ ...input, ruleVersion: STANDARDS_V2_RULE_VERSION })
 }
 
 // ── git 读取（CLI 用；测试直接调纯函数，不依赖仓库） ────────────────────────
@@ -864,11 +1249,17 @@ function readStagedParentReview(repo) {
 function readCommitReview(repo, commit) {
   const parents = git(['rev-list', '--parents', '-n', '1', commit], repo).trim().split(' ').slice(1)
   const parent = parents[0] || ''
+  const archiveFiles = listCommitArchiveFiles(repo, commit)
+  const parentArchiveFiles = listCommitArchiveFiles(repo, parent)
   return {
     parents,
     changes: readCommitChanges(repo, commit, parent),
     reviewText: showFromCommit(repo, commit, STANDARDS_REVIEW_PATH),
     parentReviewText: showFromCommit(repo, parent, STANDARDS_REVIEW_PATH),
+    archiveFiles,
+    archiveTexts: readArchiveTextsFromCommit(repo, commit, archiveFiles),
+    parentArchiveFiles,
+    parentArchiveTexts: readArchiveTextsFromCommit(repo, parent, parentArchiveFiles),
   }
 }
 
@@ -928,6 +1319,39 @@ function showFromHead(repo, relPath) {
   } catch {
     return ''
   }
+}
+
+function listIndexArchiveFiles(repo) {
+  return git(['ls-files', '-z', '--', STANDARDS_ARCHIVE_DIR], repo)
+    .split('\0')
+    .filter(Boolean)
+}
+
+function listCommitArchiveFiles(repo, commit) {
+  if (!commit) return []
+  return git(['ls-tree', '-r', '--name-only', '-z', commit, '--', STANDARDS_ARCHIVE_DIR], repo)
+    .split('\0')
+    .filter(Boolean)
+}
+
+function readArchiveTextsFromIndex(repo, files) {
+  const texts = new Map()
+  for (const filePath of files) {
+    if (!STANDARDS_ARCHIVE_PATH_RE.test(filePath)) continue
+    texts.set(filePath, showFromIndex(repo, filePath))
+  }
+  return texts
+}
+
+function readArchiveTextsFromCommit(repo, commit, files) {
+  const texts = new Map()
+  if (!commit) return texts
+  for (const filePath of files) {
+    if (!STANDARDS_ARCHIVE_PATH_RE.test(filePath)) continue
+    const text = showFromCommit(repo, commit, filePath)
+    if (typeof text === 'string') texts.set(filePath, text)
+  }
+  return texts
 }
 
 // ── 输出 ────────────────────────────────────────────────────────────────────
@@ -1058,7 +1482,7 @@ export function describeStandards(result) {
     return lines
   }
   const covered = result.covered || standardsCoveredChanges(result.changes, ruleVersion)
-  const coverage = ruleVersion === STANDARDS_RULE_VERSION
+  const coverage = isV3OrV4(ruleVersion)
     ? 'non-test code and non-test documentation only; test code/documents excluded'
     : 'all non-ledger changes included by the legacy v2 files rule'
   lines.push(`Covered changes: ${covered.length} (${coverage})`)
@@ -1079,9 +1503,17 @@ export function describeStandards(result) {
     'review-not-staged': `FAIL ${STANDARDS_REVIEW_PATH} was not updated in this commit`,
     'bad-json': `FAIL ${STANDARDS_REVIEW_PATH} is structurally unusable`,
     'bad-parent-json': 'FAIL the parent ledger could not be read or is structurally invalid',
-    'history-not-append': 'FAIL the current ledger is not a strict append-only extension of the parent ledger',
+    'logical-history-not-append': 'FAIL the current logical history is not a strict append-only extension of the parent logical history',
+    'duplicate-fingerprint': 'FAIL the logical history contains duplicate fingerprints',
+    'confirmation-not-in-current': 'FAIL the matching confirmation must be added to the current ledger reviews',
+    'archive-index-invalid': 'FAIL the archiveIndex is missing, unordered, orphaned or inconsistent with its files',
+    'archive-rewritten': 'FAIL a historical archive was removed, reordered or rewritten',
+    'archive-missing': 'FAIL an archiveIndex entry points to a missing archive file',
+    'bad-archive-json': 'FAIL an archive file is not structurally usable',
+    'archive-required': 'FAIL the current ledger spans multiple dates or contains an archived date; archive it first',
+    'current-date-invalid': 'FAIL a current ledger record has an invalid reviewedAt date',
     'no-confirmation': 'FAIL no standards review matches the current fingerprint',
-    'reused-confirmation': 'FAIL the current fingerprint already exists in the parent ledger',
+    'reused-confirmation': 'FAIL the current fingerprint already exists in the parent logical history',
     'invalid-confirmation': 'FAIL the standards review record does not meet the requirements',
   }
   lines.push(headlines[result.kind] || 'FAIL standards review did not pass')
@@ -1107,15 +1539,16 @@ usage:
 
 D6 default mode (historical manual tool only): staged AI block files need a fresh matching ${REVIEW_PATH} record when this mode is explicitly run.
 standards mode: covered non-test code/documents need an appended matching ${STANDARDS_REVIEW_PATH} record.
-  Test code/documents are excluded from v3 fingerprints and files; test-only changes need no record.
-  All seven domains and every covered file need reasons. Parent reviews must be a strict prefix;
-  a parent fingerprint cannot be reused. Pre-commit accepts v3 only.
+  Test code/documents are excluded from v3/v4 fingerprints and files; test-only changes need no record.
+  Current ledger keeps one date and an archiveIndex; archives are immutable and only append new dates.
+  All seven domains and every covered file need reasons. Parent logical history must be a strict prefix;
+  a parent fingerprint cannot be reused. Pre-commit accepts v4 only; without archiveIndex CI uses v3 then v2.
   --base/--head validates ancestry and checks every introduced commit; only equal commits allow an empty range.
-  CI retries with the legacy v2 all-change fingerprint/files rule only when no v3 record matches.
+  CI never downgrades after a v4 match and never tries v4 before v3/v2 when neither side has an archiveIndex.
   A two-parent merge reusing a parent tree or the automatic merge-tree result needs no merge-specific record;
   octopus merges fail closed; all other merges need their own appended record.
 
-standards fingerprint: sha256(v3 + sorted JSON [status,mode,fromPath,path,blob] of covered changes).
+standards fingerprint: sha256(v4 + sorted JSON [status,mode,fromPath,path,blob] of covered changes).
 The corresponding review ledger and test code/documents are excluded; D6 v1 is unchanged.
 exit code: 0 pass / 1 required confirmation missing or invalid / 2 input or environment error.
 D6 default mode is not invoked by pre-commit or CI; the standards hook fails closed without Node.
@@ -1143,7 +1576,31 @@ function runStandardsStaged(repo) {
   const reviewStaged = changes.some((c) => c.path === STANDARDS_REVIEW_PATH && c.status !== 'D')
   const reviewText = reviewStaged ? showFromIndex(repo, STANDARDS_REVIEW_PATH) : ''
   const parentReviewText = readStagedParentReview(repo)
-  const result = evaluateStandards({ changes, reviewText, parentReviewText, ruleVersion: STANDARDS_RULE_VERSION })
+  const archiveFiles = listIndexArchiveFiles(repo)
+  const archiveTexts = readArchiveTextsFromIndex(repo, archiveFiles)
+  let parentArchiveFiles = []
+  let parentArchiveTexts = new Map()
+  let hasHead = false
+  try {
+    git(['rev-parse', '--verify', 'HEAD^{commit}'], repo)
+    hasHead = true
+  } catch (e) {
+    if (!isUnbornHead(repo)) throw e
+  }
+  if (hasHead) {
+    parentArchiveFiles = listCommitArchiveFiles(repo, 'HEAD')
+    parentArchiveTexts = readArchiveTextsFromCommit(repo, 'HEAD', parentArchiveFiles)
+  }
+  const result = evaluateStandards({
+    changes,
+    reviewText,
+    parentReviewText,
+    ruleVersion: STANDARDS_RULE_VERSION,
+    archiveTexts,
+    parentArchiveTexts,
+    archiveFiles,
+    parentArchiveFiles,
+  })
   for (const line of describeStandards(result)) {
     console.log(line)
   }
@@ -1159,10 +1616,7 @@ function runStandardsCommits(repo, base, head) {
       console.log('OK merge tree reuses a parent tree or the automatic merge-tree result; no merge-specific record required, all introduced commits are still checked')
       continue
     }
-    const current = evaluateStandards({ ...input, ruleVersion: STANDARDS_RULE_VERSION })
-    const result = current.kind === 'no-confirmation'
-      ? evaluateStandards({ ...input, ruleVersion: STANDARDS_V2_RULE_VERSION })
-      : current
+    const result = evaluateStandardsWithFallback(input)
     for (const line of describeStandards(result)) {
       console.log(line)
     }
