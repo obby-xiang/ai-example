@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
@@ -14,10 +15,13 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
+import java.lang.reflect.InvocationTargetException;
 import java.util.List;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -43,7 +47,25 @@ class ResumeServiceIdentityMutexTest {
 
 	private static final TenantUser B = new TenantUser(2L, 202L);
 
-	private final InMemoryRunStore store = new InMemoryRunStore();
+	private final InMemoryRunStore storeA = new InMemoryRunStore();
+
+	private final InMemoryRunStore storeB = new InMemoryRunStore();
+
+	/**
+	 * 测试局部身份 router：同一 {@link ResumeService} 下，按当前记录身份把全部 store 调用
+	 * （快照读/保存、租约、权威键等）委托到 A/B 两个独立替身，互不串桶。
+	 */
+	private final RunStore store = mock(RunStore.class, invocation -> {
+		if (invocation.getMethod().getDeclaringClass() == Object.class) {
+			return invocation.getMethod().invoke(this.storeA, invocation.getArguments());
+		}
+		InMemoryRunStore bucket = bucketFor(RequestContextUtils.currentOrNull());
+		try {
+			return invocation.getMethod().invoke(bucket, invocation.getArguments());
+		} catch (InvocationTargetException ex) {
+			throw ex.getCause();
+		}
+	});
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
@@ -70,11 +92,11 @@ class ResumeServiceIdentityMutexTest {
 
 	@Test
 	void resumingMutexIsScopedToIdentityPlusRunId() {
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(A)) {
-			seedSuspendedRun();
-		}
+		seedSuspendedRun(this.storeA, A);
+		seedSuspendedRun(this.storeB, B);
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.registry.of(RUN_ID)).thenReturn(mock(SseChatEmitter.class));
+		when(this.chatService.systemPromptText(any(AiContext.class), anyBoolean())).thenReturn("SYSTEM");
 		// 交棒任务不执行（mock 的 execute 默认什么都不做）：A 的 resuming 因此一直持有
 		// （模拟"驱动线程还在跑"）
 
@@ -86,15 +108,31 @@ class ResumeServiceIdentityMutexTest {
 			.isEqualTo(ResumeService.Outcome.IN_PROGRESS);
 
 		ResumeService.ResumeResult inB = as(B, () -> this.service.resume(RUN_ID));
-		assertThat(inB.outcome()).as("另一身份的同名轮次不得被 A 的续跑互斥挡住").isNotEqualTo(ResumeService.Outcome.IN_PROGRESS);
+		assertThat(inB.outcome()).as("另一身份的同名轮次独立受理，不被 A 的续跑互斥挡住")
+			.isEqualTo(ResumeService.Outcome.ACCEPTED);
 	}
 
-	private void seedSuspendedRun() {
-		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
-		snapshot.setStatus(RunSnapshot.SUSPENDED);
-		snapshot.setContext(AiContext.empty().toMap());
-		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("继续"))));
-		this.store.save(snapshot);
+	private InMemoryRunStore bucketFor(TenantUser identity) {
+		if (identity != null && identity.tenantId() == A.tenantId() && identity.userId() == A.userId()) {
+			return this.storeA;
+		}
+		if (identity != null && identity.tenantId() == B.tenantId() && identity.userId() == B.userId()) {
+			return this.storeB;
+		}
+		throw new IllegalStateException("resume store call without an A/B identity bucket: " + identity);
+	}
+
+	private void seedSuspendedRun(InMemoryRunStore bucket, TenantUser identity) {
+		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+			RunSnapshot snapshot = bucket.seedRun(RUN_ID, SESSION_ID);
+			snapshot.setStatus(RunSnapshot.SUSPENDED);
+			snapshot.setModelId("test-model");
+			snapshot.setTenantId(identity.tenantId());
+			snapshot.setUserId(identity.userId());
+			snapshot.setContext(AiContext.empty().toMap());
+			snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("继续"))));
+			bucket.save(snapshot);
+		}
 	}
 
 	private static <T> T as(TenantUser identity, Supplier<T> body) {

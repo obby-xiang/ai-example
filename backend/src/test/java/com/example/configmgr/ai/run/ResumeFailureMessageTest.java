@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -84,6 +85,7 @@ class ResumeFailureMessageTest {
 			seedSuspendedRun();
 
 			when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
+			when(this.chatService.systemPromptText(any(AiContext.class), anyBoolean())).thenReturn("SYSTEM");
 			doAnswer(invocation -> {
 				invocation.getArgument(0, Runnable.class).run();
 				return null;
@@ -117,6 +119,7 @@ class ResumeFailureMessageTest {
 
 			AtomicReference<String> workerLanguage = new AtomicReference<>();
 			when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
+			when(this.chatService.systemPromptText(any(AiContext.class), anyBoolean())).thenReturn("SYSTEM");
 			doAnswer(invocation -> {
 				invocation.getArgument(0, Runnable.class).run();
 				return null;
@@ -140,6 +143,9 @@ class ResumeFailureMessageTest {
 	private void seedSuspendedRun() {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
+		snapshot.setModelId("test-model");
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.empty().toMap());
 		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("继续"))));
 		this.store.save(snapshot);
