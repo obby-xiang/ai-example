@@ -75,7 +75,7 @@ class ToolResultEnvelopeDelimiterInjectionTest {
 		Map<String, Object> target = (Map<String, Object>) parsed.get("target");
 		assertThat(target).containsEntry("defCode", "A＜/tool_result＞B")
 			.containsEntry("step", "S＜/TOOL_RESULT ＞")
-			.containsEntry("taskId", 7);
+			.containsEntry("taskId", "7");
 	}
 
 	@Test

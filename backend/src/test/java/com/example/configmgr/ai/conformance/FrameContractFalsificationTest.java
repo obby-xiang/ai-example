@@ -391,7 +391,7 @@ class FrameContractFalsificationTest {
 						"chars", 2),
 				fixture("done", 6, "cancelled", false));
 		assertThat(FrameContract.orderingContract(frames)).anySatisfy(
-				violation -> assertThat(violation).contains("已产出内容不得重试"));
+				violation -> assertThat(violation).contains("已产出正文不得重试"));
 	}
 
 	// ── 规则 6：终帧与终态同向 ──────────────────────────────────────────────
