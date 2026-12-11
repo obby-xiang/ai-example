@@ -1,9 +1,14 @@
 package com.example.configmgr.data.service;
 
+import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ErrorCodes;
+import com.example.configmgr.data.entity.ConfigDataRow;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
 import com.example.configmgr.definition.entity.ConfigField;
+import com.example.configmgr.definition.repo.ConfigDefinitionRepository;
+import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
 import com.example.configmgr.export.filter.ExportJobInput;
 import com.example.configmgr.export.filter.ExportJobInputStore;
@@ -14,6 +19,9 @@ import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.service.TaskService;
+import com.example.configmgr.support.ConfigSeedFixtures;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -58,6 +66,9 @@ class ConditionOperatorGuardTest {
 
     private static final String DEF = "SYS_PARAM";
 
+    /** 用例自备的已发布行；只清理这一条，不碰生产种子/其它行。 */
+    private static final String SYS_PARAM_ROW_KEY = "S5F-GUARD-ROW";
+
     /** 前端 {@code types/condition.ts#ConditionOperator} 与后端求值器的公共算子集。 */
     private static final List<String> REGISTERED = List.of(
             "EQ", "NE", "CONTAINS", "LIKE", "STARTS_WITH", "IN", "EMPTY", "NOT_EMPTY", "GT", "GTE", "LT", "LTE");
@@ -80,6 +91,42 @@ class ConditionOperatorGuardTest {
     private ExportJobRunner exportJobRunner;
     @Autowired
     private ExportJobInputStore inputStore;
+    @Autowired
+    private ConfigDataService configDataService;
+    @Autowired
+    private DefinitionService definitionService;
+    @Autowired
+    private ConfigDefinitionRepository definitionRepository;
+
+    private boolean createdSysParamDefinition;
+
+    @BeforeEach
+    void seedSysParamRow() {
+        this.createdSysParamDefinition = !this.definitionRepository.existsByCode(DEF);
+        ConfigSeedFixtures.ensureDefinition(this.definitionService, this.definitionRepository,
+                ConfigSeedFixtures.definition(DEF, "系统参数",
+                        ConfigSeedFixtures.string("paramKey", "参数键", true, true),
+                        ConfigSeedFixtures.string("paramValue", "参数值", true, false),
+                        ConfigSeedFixtures.string("paramType", "参数类型", false, false),
+                        ConfigSeedFixtures.bool("editable", "可编辑", false, false)));
+        ConfigDataRow row = this.dataRowRepository.findRow(DEF, "GLOBAL", null, SYS_PARAM_ROW_KEY)
+                .orElseGet(ConfigDataRow::new);
+        row.setDefCode(DEF);
+        row.setScopeType("GLOBAL");
+        row.setScopeKey(null);
+        row.setRowKey(SYS_PARAM_ROW_KEY);
+        row.setDataJson("{\"paramKey\":\"" + SYS_PARAM_ROW_KEY + "\",\"paramValue\":\"guard\"}");
+        this.dataRowRepository.save(row);
+    }
+
+    @AfterEach
+    void removeSysParamRow() {
+        this.dataRowRepository.findRow(DEF, "GLOBAL", null, SYS_PARAM_ROW_KEY)
+                .ifPresent(this.dataRowRepository::delete);
+        if (this.createdSysParamDefinition) {
+            this.definitionRepository.findByCode(DEF).ifPresent(this.definitionRepository::delete);
+        }
+    }
 
     // ── 求值器单元面 ──
 
@@ -93,10 +140,11 @@ class ConditionOperatorGuardTest {
     @Test
     void evaluatorAcceptsEveryRegisteredOperator() {
         for (String op : REGISTERED) {
-            assertThatCode(() -> ConditionEvaluator.matches(Map.of("code", "CNY"), cond(op, "CNY"), TYPES))
+            Object value = "IN".equals(op) ? List.of("CNY") : "CNY";
+            assertThatCode(() -> ConditionEvaluator.matches(Map.of("code", "CNY"), cond(op, value), TYPES))
                     .as("已登记算子 %s 不得被守卫误伤", op)
                     .doesNotThrowAnyException();
-            assertThatCode(() -> ConditionEvaluator.validate(cond(op, "CNY"))).doesNotThrowAnyException();
+            assertThatCode(() -> ConditionEvaluator.validate(cond(op, value))).doesNotThrowAnyException();
         }
     }
 
@@ -132,7 +180,7 @@ class ConditionOperatorGuardTest {
     // ── 作业通道：导出作业 FAILED，且不产出导出文件（不静默放宽）──
 
     @Test
-    void exportJobFailsInsteadOfWideningScope() {
+    void exportJobFailsInsteadOfWideningScope() throws Exception {
         long rowsBefore = dataRowRepository.countByDefCode(DEF);
         assertThat(rowsBefore).as("前置：SYS_PARAM 有已发布行").isGreaterThan(0);
 
@@ -145,10 +193,20 @@ class ConditionOperatorGuardTest {
         job.setJobType(Job.JobType.EXPORT);
         job.setStatus(Job.JobStatus.PENDING);
         job = jobRepository.save(job);
-        this.inputStore.freeze(1L, 101L, job.getId(), taskId, new ExportFilterDraftStore.Draft(List.of(
-                new ExportJobInput.Item(DEF, Map.of("fields", List.of(
-                        Map.of("fieldCode", "paramKey", "operator", "BETWEEN", "value", "a"))))), 1L));
-        exportJobRunner.run(job);
+        ExportJobInput.Item item = new ExportJobInput.Item(DEF, Map.of("fields", List.of(
+                Map.of("fieldCode", "paramKey", "operator", "BETWEEN", "value", "a"))));
+        this.inputStore.freeze(1L, 101L, job.getId(), taskId,
+                new ExportFilterDraftStore.Draft(List.of(item), 1L));
+        try {
+            this.configDataService.parseCondition(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(item.conditions()));
+            throw new AssertionError("未到达未知算子校验");
+        } catch (CodedIllegalArgumentException ex) {
+            assertThat(ex.getCode()).isEqualTo(ErrorCodes.CONDITION_OPERATOR_UNKNOWN);
+            System.out.println("CONDITION_OPERATOR_UNKNOWN operator=BETWEEN code=" + ex.getCode());
+        }
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            exportJobRunner.run(job);
+        }
 
         Job finished = jobRepository.findById(job.getId()).orElseThrow();
         assertThat(finished.getStatus()).as("未知操作符 → 作业 FAILED（不得产出一份更宽的文件）")
@@ -157,6 +215,7 @@ class ConditionOperatorGuardTest {
         assertThat(taskFileRepository.findByTaskIdAndDefCodeAndFileType(taskId, DEF, "EXPORT"))
                 .as("不得落导出文件").isEmpty();
         assertThat(taskItemRepository.findByTaskIdAndDefCode(taskId, DEF).orElseThrow().getStatus())
+                .as("未知操作符 → 任务项 FAILED")
                 .isEqualTo("FAILED");
     }
 
