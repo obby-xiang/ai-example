@@ -129,7 +129,7 @@ class AiToolsInvocationTest {
         // P0-1：不存在的任务不再吞成字符串 —— 抛带 RESOURCE_NOT_FOUND 的异常，由信封如实呈给模型
         assertThatThrownBy(() -> aiTools.getWorkspaceState(999_999L))
                 .isInstanceOf(ResourceNotFoundException.class)
-                .hasMessageContaining("不存在");
+                .hasMessageContaining("Task not found: 999999");
 
         Task task = taskService.create(Task.TaskType.EXPORT, "S5A-AI-工作区");
         taskService.selectDefs(task.getId(), List.of(SYS_PARAM));
@@ -215,10 +215,10 @@ class AiToolsInvocationTest {
         // P0-1：get_config_def 对不存在的编码抛带码异常（不再返回"未找到"）
         assertThatThrownBy(() -> aiTools.getConfigDef("NO_SUCH_DEF"))
                 .isInstanceOf(ResourceNotFoundException.class)
-                .hasMessageContaining("不存在: NO_SUCH_DEF");
+                .hasMessageContaining("Config definition not found; use list_config_defs to look up codes");
         assertThatThrownBy(() -> aiTools.checkJobStatus(999_999L))
                 .isInstanceOf(ResourceNotFoundException.class)
-                .hasMessageContaining("不存在: 999999");
+                .hasMessageContaining("Job not found: 999999");
     }
 
     @Test

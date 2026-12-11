@@ -180,7 +180,7 @@ class TaskSseServiceTest {
                 .isInstanceOf(Map.class);
         @SuppressWarnings("unchecked")
         Map<String, Object> data = (Map<String, Object>) parsed.get("data");
-        assertThat(data).containsEntry("taskId", 7).containsEntry("status", "ACTIVE");
+        assertThat(data).containsEntry("taskId", "7").containsEntry("status", "ACTIVE");
     }
 
     @Test
