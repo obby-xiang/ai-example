@@ -77,7 +77,7 @@ class ContextFrameWiringTest {
 
 	private final AiProviderRegistry providerRegistry = mock(AiProviderRegistry.class);
 
-	private final ProviderRuntime runtime = new ProviderRuntime(null, "test-provider", "test-model",
+	private final ProviderRuntime runtime = new ProviderRuntime(1L, "test-provider", "test-model",
 			"http://localhost", "/chat/completions", "test|runtime", null, null, this.chatModel, null);
 
 	private final ChatMemory chatMemory = mock(ChatMemory.class);
@@ -105,10 +105,10 @@ class ContextFrameWiringTest {
 	void setUp() {
 		when(this.providerRegistry.current()).thenReturn(this.runtime);
 		when(this.providerRegistry.tryCurrent()).thenReturn(Optional.of(this.runtime));
-		when(this.providerRegistry.target(org.mockito.ArgumentMatchers.isNull(),
+		when(this.providerRegistry.target(org.mockito.ArgumentMatchers.eq(1L),
 				org.mockito.ArgumentMatchers.eq(this.runtime.modelId())))
 			.thenReturn(Optional.of(new com.example.configmgr.ai.config.AiConfigService.ChatTarget(
-					new com.example.configmgr.ai.config.AiConfigService.ResolvedProvider(null,
+					new com.example.configmgr.ai.config.AiConfigService.ResolvedProvider(1L,
 							this.runtime.providerCode(), this.runtime.baseUrl(), this.runtime.completionsPath(),
 							this.runtime.modelId(), "", "fp", false),
 					this.runtime.modelId(), false)));
@@ -132,8 +132,11 @@ class ContextFrameWiringTest {
 		when(this.toolRegistry.forContext(any(AiContext.class))).thenReturn(List.of());
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setModelId(this.runtime.modelId());
+		snapshot.setProviderId(1L);
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
+		snapshot.setCreatedAtMs(1_700_000_000_000L);
+		snapshot.setTurnStartedAtMs(1_699_999_999_000L);
 		snapshot.setContext(AiContext.of("tasks", null, null, null, null).toMap());
 		this.store.save(snapshot);
 	}
