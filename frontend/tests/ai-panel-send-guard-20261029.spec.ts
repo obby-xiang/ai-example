@@ -229,11 +229,13 @@ describe('I8 健康提示文案与发送闸同一判据', { timeout: 20_000 }, (
     expect(degraded.find('[data-testid="health-chip"]').exists()).toBe(false)
     degraded.unmount()
 
-    // 从未探测：让 store 保持 health=null（不制造永不结算的探针，避免污染后续用例的 single-flight）。
-    const untested = await mountPanel()
+    // 从未探测：新 Pinia + 隔离探针，避免前一档的在途结果或 onMounted 真实探针回填。
+    setActivePinia(createPinia())
     const untestedStore = useAiStore()
     untestedStore.health = null
     untestedStore.healthError = null
+    vi.spyOn(untestedStore, 'probeHealth').mockResolvedValue(undefined)
+    const untested = await mountPanel()
     await untested.vm.$nextTick()
     expect(untested.find('[data-testid="alert-degraded"]').exists()).toBe(false)
     expect(untested.find('[data-testid="health-chip"]').exists()).toBe(false)
