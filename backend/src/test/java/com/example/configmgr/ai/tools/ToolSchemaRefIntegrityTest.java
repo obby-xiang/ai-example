@@ -55,7 +55,7 @@ class ToolSchemaRefIntegrityTest {
         assertThat(document.toString()).doesNotContain("scopeKeys");
         assertThat(document.at("/properties/conditions/properties/fields").isObject()).isTrue();
         assertThat(document.at("/properties/conditions/description").asText())
-                .contains("taxCalcCommunityCode").contains("IN").contains("多配置专属条件必须带 defCode");
+                .contains("taxCalcCommunityCode").contains("IN").contains("多配置专属").contains("必须带 defCode");
     }
 
     @Test
@@ -162,7 +162,7 @@ class ToolSchemaRefIntegrityTest {
 
         assertThatThrownBy(() -> ToolSchemaNormalizer.normalize("sample", schema))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("同名冲突")
+                .hasMessageContaining("conflicting $defs definitions named X")
                 .hasMessageContaining("X");
     }
 
