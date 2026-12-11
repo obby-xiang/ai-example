@@ -59,6 +59,7 @@ class LeaseServiceDistinctOwnerTest {
 	@Test
 	void secondOwnerOnTheSameKeyIsHeldElsewhere() {
 		LeaseService.AcquireResult first = this.service.acquire(KEY, this.ttl, OWNER_A);
+		String epochBeforeSecond = this.fake.string(LeaseService.EPOCH_KEY);
 
 		LeaseService.AcquireResult second = this.service.acquire(KEY, this.ttl, OWNER_B);
 
@@ -68,13 +69,14 @@ class LeaseServiceDistinctOwnerTest {
 			.isEqualTo(LeaseService.AcquireOutcome.HELD_ELSEWHERE);
 		assertThat(second.lease()).isNull();
 		assertThat(this.fake.string(KEY)).as("原值不得被覆盖").isEqualTo(first.lease().epoch() + "|" + OWNER_A);
-		assertThat(this.fake.epochCounter.get()).as("被拒不取号（号不回退）").isEqualTo(first.lease().epoch());
+		assertThat(this.fake.string(LeaseService.EPOCH_KEY)).as("被拒不取号（号不回退）").isEqualTo(epochBeforeSecond);
 		assertThat(this.fake.sets.get()).as("只有创建者那一次 SET").isEqualTo(1);
 	}
 
 	@Test
 	void sameOwnerIsReentrantWithCreatedFalseAndNoSecondSet() {
 		LeaseService.Lease first = this.service.acquire(KEY, this.ttl, OWNER_A).lease();
+		int scriptCallsAfterFirst = this.fake.scriptCalls.get();
 
 		LeaseService.AcquireResult again = this.service.acquire(KEY, this.ttl, OWNER_A);
 
@@ -82,8 +84,8 @@ class LeaseServiceDistinctOwnerTest {
 		assertThat(again.created()).as("重入不是创建者 ⇒ 没有释放权").isFalse();
 		assertThat(again.lease().epoch()).isEqualTo(first.epoch());
 		assertThat(this.fake.sets.get()).isEqualTo(1);
-		assertThat(this.fake.scriptCalls.get()).as("进程内视图按 (key, owner) 短路：第二次连脚本都不进")
-			.isEqualTo(1);
+		assertThat(this.fake.scriptCalls.get()).as("进程内视图按 (key, owner) 短路：第二次不新增脚本")
+			.isEqualTo(scriptCallsAfterFirst);
 	}
 
 	@Test
