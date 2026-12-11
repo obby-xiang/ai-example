@@ -6,6 +6,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.RedisAvailability;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.InputSanitizer;
+import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.ResilientChatService;
 import com.example.configmgr.ai.run.RunRegistry;
@@ -25,13 +26,13 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.env.Environment;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -41,6 +42,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -66,6 +68,8 @@ class SessionBusyFrameIsolationConformanceTest {
 	private static final String SESSION_ID = "1001";
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
+
+	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
@@ -96,11 +100,13 @@ class SessionBusyFrameIsolationConformanceTest {
 
 	/** 轻装配帧存储：reattach 入口只探测 lastSeq 存在性/回放；归档仍由 registry 的替身负责。 */
 	private final com.example.configmgr.ai.run.FrameStore frames = new com.example.configmgr.ai.run.FrameStore() {
-		private final java.util.concurrent.atomic.AtomicLong seq = new java.util.concurrent.atomic.AtomicLong();
-
+		/** 每轮独立起号（镜像 RunStoreFrameStore）：seq 记在 store 的 issued/event 面上，换 run 不受影响。 */
 		@Override
 		public long nextSeq(String runId) {
-			return this.seq.incrementAndGet();
+			long next = Math.max(SessionBusyFrameIsolationConformanceTest.this.store.lastIssuedSeq(runId),
+					SessionBusyFrameIsolationConformanceTest.this.store.lastEventSeq(runId)) + 1;
+			SessionBusyFrameIsolationConformanceTest.this.store.recordIssuedSeq(runId, next);
+			return next;
 		}
 
 		@Override
@@ -181,6 +187,9 @@ class SessionBusyFrameIsolationConformanceTest {
 		}
 	};
 
+	/** 会话门的局部锁状态：模拟现行单键 Lua 的 ACQUIRE/RENEW/RELEASE/RELEASE_DEAD（不扩 shared fake）。 */
+	private final Map<String, String> gateLocks = new ConcurrentHashMap<>();
+
 	private final SessionGate sessionGate;
 
 	private final AiController controller;
@@ -192,7 +201,46 @@ class SessionBusyFrameIsolationConformanceTest {
 		@SuppressWarnings("unchecked")
 		ValueOperations<String, String> values = mock(ValueOperations.class);
 		when(redis.opsForValue()).thenReturn(values);
-		when(values.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+		when(values.get(anyString())).thenAnswer(invocation -> this.gateLocks.get(invocation.getArgument(0)));
+		doAnswer(invocation -> {
+			RedisScript<?> script = invocation.getArgument(0);
+			String body = script.getScriptAsString();
+			List<?> keys = invocation.getArgument(1);
+			Object[] args = java.util.Arrays.copyOfRange(invocation.getArguments(), 2,
+					invocation.getArguments().length);
+			String key = String.valueOf(keys.getFirst());
+			synchronized (this.gateLocks) {
+				String current = this.gateLocks.get(key);
+				if (body.contains("SESSION_LOCK_ACQUIRE")) {
+					String value = String.valueOf(args[0]);
+					String runId = String.valueOf(args[2]);
+					if (current == null || current.equals(runId) || current.startsWith(runId + "|")) {
+						this.gateLocks.put(key, value);
+						return 1L;
+					}
+					return 0L;
+				}
+				if (body.contains("SESSION_LOCK_RENEW")) {
+					return String.valueOf(args[0]).equals(current) ? 1L : 0L;
+				}
+				if (body.contains("SESSION_LOCK_RELEASE_DEAD")) {
+					String runId = String.valueOf(args[0]);
+					if (runId.equals(current) || (current != null && current.startsWith(runId + "|"))) {
+						this.gateLocks.remove(key);
+						return 1L;
+					}
+					return 0L;
+				}
+				if (body.contains("SESSION_LOCK_RELEASE")) {
+					if (String.valueOf(args[0]).equals(current)) {
+						this.gateLocks.remove(key);
+						return 1L;
+					}
+					return 0L;
+				}
+				return 0L;
+			}
+		}).when(redis).execute(any(RedisScript.class), anyList(), any(Object[].class));
 		this.sessionGate = new SessionGate(redis, this.properties);
 
 		AiAvailability availability = mock(AiAvailability.class);
@@ -331,7 +379,7 @@ class SessionBusyFrameIsolationConformanceTest {
 			AiChatRequest request = invocation.getArgument(1);
 			SseChatEmitter out = invocation.getArgument(2);
 			// 与真实 ResilientChatService#chat 的第一步同效（轮次进索引，"被拒的请求不产生轮次"才有判据）
-			this.store.create(runId, request.sessionId(), null, List.of(), null, null, null,
+			this.store.create(runId, request.sessionId(), null, List.of(), this.codec, null, null,
 					new RunSnapshot.FrozenParams(null, null, 4096, false));
 			FrameWire wire = FrameWire.attachTo(out);
 			this.wires.put(runId, wire);
