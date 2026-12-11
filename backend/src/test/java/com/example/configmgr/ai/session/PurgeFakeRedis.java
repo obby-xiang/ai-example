@@ -495,6 +495,29 @@ final class PurgeFakeRedis {
 				}
 				return 0L;
 			}
+			if (body.contains("PURGE_ANCHOR_DISARM_OWNER")) {
+				Object[] argv = tail(raw, 2);
+				Map<String, Object> anchor = readRecord(key);
+				if (anchor == null) {
+					return 0L;
+				}
+				if (!String.valueOf(argv[0]).equals(String.valueOf(anchor.get("purgingOwner")))) {
+					return 0L;
+				}
+				anchor.remove("purging");
+				anchor.remove("purgingOwner");
+				Duration existing = this.ttls.get(key);
+				long ttlMillis = existing != null && !existing.isZero() && !existing.isNegative()
+						? existing.toMillis() : Long.parseLong(String.valueOf(argv[1]));
+				try {
+					this.strings.put(key, this.json.writeValueAsString(anchor));
+				}
+				catch (Exception ex) {
+					return 0L;
+				}
+				this.ttls.put(key, Duration.ofMillis(ttlMillis));
+				return 1L;
+			}
 			if (body.contains("MEMORY_CLEAR")) {
 				// 清空记忆：DEL 数据键 + 推进代次 + 推进版本 + 续 TTL（三个键同 hash tag）。
 				long ttlMillis = Long.parseLong(String.valueOf(args[0]));
