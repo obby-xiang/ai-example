@@ -39,7 +39,7 @@ class AiProviderRegistryParamsTest {
 		this.fixture.addModel(provider.getId(), "deepseek-pro", false);
 		AiConfigService service = this.fixture.service();
 		AiProviderRegistry registry = this.fixture.registry(service);
-		AiConfigService.ResolvedProvider resolved = service.resolveChatTarget("deepseek-flash")
+		AiConfigService.ResolvedProvider resolved = service.resolveChatTarget(provider.getId(), "deepseek-flash")
 			.orElseThrow()
 			.provider();
 
@@ -105,7 +105,7 @@ class AiProviderRegistryParamsTest {
 		AiConfigService service = this.fixture.service();
 		AiProviderRegistry registry = this.fixture.registry(service);
 
-		ProviderRuntime base = registry.forRequest(service.resolveChatTarget(null).orElseThrow().provider(),
+		ProviderRuntime base = registry.forRequest(service.resolveChatTarget(provider.getId(), null).orElseThrow().provider(),
 				null, AiProviderRegistry.Overrides.NONE);
 
 		assertThat(base).isSameAs(registry.current());
@@ -154,7 +154,7 @@ class AiProviderRegistryParamsTest {
 		this.fixture.settings.put("default.maxTokens", "2048");
 		AiConfigService service = this.fixture.service();
 		AiProviderRegistry registry = this.fixture.registry(service);
-		AiConfigService.ResolvedProvider resolved = service.resolveChatTarget("deepseek-flash")
+		AiConfigService.ResolvedProvider resolved = service.resolveChatTarget(provider.getId(), "deepseek-flash")
 			.orElseThrow()
 			.provider();
 
@@ -180,7 +180,7 @@ class AiProviderRegistryParamsTest {
 		this.fixture.addModel(provider.getId(), "deepseek-flash", true);
 		AiConfigService service = this.fixture.service();
 		AiProviderRegistry registry = this.fixture.registry(service);
-		AiConfigService.ResolvedProvider resolved = service.resolveChatTarget("deepseek-flash")
+		AiConfigService.ResolvedProvider resolved = service.resolveChatTarget(provider.getId(), "deepseek-flash")
 			.orElseThrow()
 			.provider();
 
@@ -225,7 +225,7 @@ class AiProviderRegistryParamsTest {
 		this.fixture.addModel(provider.getId(), "deepseek-pro", false);
 		AiConfigService service = this.fixture.service();
 		AiProviderRegistry registry = this.fixture.registry(service);
-		AiConfigService.ResolvedProvider resolved = service.resolveChatTarget("deepseek-flash")
+		AiConfigService.ResolvedProvider resolved = service.resolveChatTarget(provider.getId(), "deepseek-flash")
 			.orElseThrow()
 			.provider();
 
