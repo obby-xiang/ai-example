@@ -11,6 +11,8 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.run.UiRunProjector;
+import com.example.configmgr.ai.run.UiRunSnapshot;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -210,6 +212,7 @@ class ConfirmGateCrossInstanceExpiryTest {
 			long atMs = System.currentTimeMillis() - Duration.ofMinutes(10).toMillis();
 			snapshot.setUpdatedAtMs(atMs);
 			this.store.appendEvent(RUN_ID, Map.of("type", "tool_start", "seq", 1L, "atMs", atMs));
+			seedUiSnapshotFromArchive();
 
 			PendingToolCall pending = new PendingToolCall();
 			pending.setToolCallId(CALL_ID);
@@ -220,6 +223,29 @@ class ConfirmGateCrossInstanceExpiryTest {
 			pending.setExpiresAt(atMs + 120_000L);
 			pending.setReq(Boolean.TRUE);
 			this.store.putPending(RUN_ID, pending);
+		}
+	}
+
+	/**
+	 * 补一份与归档同源的权威 UI 快照：写出器要求“帧 + 快照同源”，
+	 * 只 appendEvent 会按“有 Stream 无快照”失败关闭（生产语义，不在测试里放宽）。
+	 */
+	private void seedUiSnapshotFromArchive() {
+		UiRunProjector projector = new UiRunProjector(RUN_ID);
+		for (Map<String, Object> frame : this.store.events(RUN_ID)) {
+			Object rawSeq = frame.get("seq");
+			if (rawSeq instanceof Number number) {
+				projector.recordFrame(frame, number.longValue());
+			}
+		}
+		UiRunSnapshot snapshot = projector.snapshot(0L, TENANT_ID, USER_ID);
+		try {
+			this.store.seedUiSnapshot(RUN_ID,
+					com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot),
+					snapshot.snapshotVersion());
+		}
+		catch (Exception ex) {
+			throw new IllegalStateException("测试快照序列化失败 runId=" + RUN_ID, ex);
 		}
 	}
 
