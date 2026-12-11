@@ -38856,6 +38856,30 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未修改 SSE 分块、UTF-8 或 Unicode 解析；键分隔符仅用于内存字符串比较。"},
         "verification-review": {"status":"checked","reason":"readiness 完整 6/6（readiness.log）；task4-import-file-fidelity 完整 27/27，原 5 个红用例转绿且旧断言未改（fidelity.log）；yarn typecheck exit=0（typecheck.log 非空）；yarn build exit=0（build.log）；相邻类、全量、E2E、真实后端为 NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:664e960c343a6ab5185ea6de9ff98b77fa253bb291d4f63e85a8d8022135dd9c",
+      "status": "reviewed",
+      "reason": "Task 1 文档基线：新增 docs/superpowers/specs/2026-12-11-ai-authoritative-recovery-completion-design.md 与 docs/superpowers/plans/2026-12-11-ai-authoritative-recovery-completion.md（设计为主仓已批准文档的原样复制；计划仅按主控裁定替换两处本机路径为占位符），并新增 docs/verification/AI权威恢复整改证据矩阵-2026-12-11.md（31 个原计划 checkbox、44 个生产文件范围分类、Task 2–6 缺口）。逐文件核对：设计/计划与主仓源文件逐行一致（计划仅两处路径占位符按裁定调整），矩阵仅登记历史审计证据，未把报告自述写成实测通过；本批未改生产/测试代码、未跑测试。真实门禁：check-d6-sync --standards 通过；check-docs.mjs 为 BASE_RED，有 4 个命中，均位于 BASE 既有的 docs/research/ai-multitenancy-audit-2026-11-06/*.md（旧仓库目录名占位违规），本批未触碰这些文件，按允许文件边界不修改并登记为交付疑虑。",
+      "reviewedAt": "2026-12-11T15:27:03+08:00",
+      "reviewer": "DeepSeek施工agent-370（wire自证：agentId/usageAgentId=agent-370，modelAlias/usageModel=DeepSeek/deepseek-flash）；Task 1 仅文档基线，K3.1 Pro 矩阵复核在交付后进行",
+      "specChanges": [
+        {"change":"建立权威恢复整改完成设计与执行计划基线，并新增 31 个原计划 checkbox 证据矩阵、44 个生产文件（30 原清单 + 14 计划外）分类及 Task 2–6 缺口清单。","reason":"原计划 31 个 checkbox 全部未勾选，且缺少 2026-12-10 执行台账；需要先固定范围、证据状态和计划外文件边界，才能批准后续补证或修复。","impact":"仅新增/复制文档，不改变生产代码、测试、接口、配置或运行行为；Task 2–6 的 CURRENT_RED/MISSING_EVIDENCE 等状态与计划外 14 文件不进入施工授权，待 K3.1 Pro 复核。"},
+        {"change":"按主控裁定将计划测试命令模板中的本机 JDK/Maven 绝对路径替换为 <JAVA_HOME> 与 <IDEA_MAVEN> 占位符；所有测试选择器、验收计数和任务语义不变。","reason":"AGENTS 与 pre-commit 的 PATH 规则禁止提交本机绝对路径；计划原样复制会阻断提交。","impact":"仅命令模板两行占位符变化，执行者按本机实际值替换；不改变任何测试选择器、验收标准、任务顺序或生产/测试代码。"}
+      ],
+      "files": [
+        {"path":"docs/superpowers/plans/2026-12-11-ai-authoritative-recovery-completion.md","status":"checked","reason":"逐 hunk 核对：文件为新增，除按主控裁定将命令模板两处本机路径替换为 <JAVA_HOME>/<IDEA_MAVEN> 外与主仓已批准计划逐行一致（Task 1–7、Global Constraints、Review Focus、31 个 checkbox）；测试选择器与验收语义未改，未改生产/测试代码。"},
+        {"path":"docs/superpowers/specs/2026-12-11-ai-authoritative-recovery-completion-design.md","status":"checked","reason":"逐 hunk 核对：文件为新增，内容与主仓已批准设计逐行一致（范围、方案、证据方法、质量门禁、完成判定）；未改生产/测试代码。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status":"not-affected","reason":"本批只新增设计、计划和证据矩阵文档，未新增依赖、未改复用实现或工具库。"},
+        "java-api-style": {"status":"not-affected","reason":"本批无 Java/TypeScript/Vue 代码变更；文档不涉及方法、API 或格式实现。"},
+        "logging-exception-safety": {"status":"not-affected","reason":"未修改日志、异常处理或对外错误文案；矩阵仅登记历史证据。"},
+        "toc-interaction": {"status":"not-affected","reason":"未改用户交互、界面或文案；Task 2–6 缺口只登记不施工。"},
+        "protocol-redis-concurrency": {"status":"not-affected","reason":"未改请求协议、Redis 脚本、并发、锁或事务代码。"},
+        "unicode-stream-parsing": {"status":"not-affected","reason":"未改 SSE 分帧、UTF-8、Unicode 或流解析代码。"},
+        "verification-review": {"status":"checked","reason":"新增 31 checkbox 与 44 文件证据矩阵，明确历史 RED/GREEN 不是本轮实测；真实运行 check-d6-sync --standards 通过（指纹 sha256:664e960…）；check-docs.mjs 为 BASE_RED（4 个 BASE 既有命中），已登记且未越界修改。"}
+      }
     }
   ]
 }
