@@ -141,6 +141,7 @@ class StartupResumeRunnerFrontendExpiryTest {
 			long atMs = System.currentTimeMillis() - Duration.ofMinutes(10).toMillis();
 			snapshot.setUpdatedAtMs(atMs);
 			this.store.appendEvent(RUN_ID, Map.of("type", "tool_start", "seq", 1L, "atMs", atMs));
+			UiSnapshotTestWiring.seedSnapshotForArchive(this.store, RUN_ID, TENANT_ID, USER_ID);
 
 			PendingToolCall frontend = new PendingToolCall();
 			frontend.setToolCallId(FRONTEND_CALL);
