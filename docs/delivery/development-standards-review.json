@@ -836,6 +836,72 @@
           "reason": "全套文档经多轮独立DeepSeek事实与一致性复核，修正摘要游标、压缩租约、pending投影、状态枚举、测试键生命周期和依赖映射，最终APPROVED；K3终审APPROVED。check-docs仅既有4个历史命名命中；staged指纹3698b401。未运行实现、真实模型、Mermaid渲染器或测试，均保留NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:c00a3d973fe1beae1302c417ad4adf2366d52031278483f4363193d018088611",
+      "status": "reviewed",
+      "reason": "补充字符串截断、拼接、前后缀、替换、切分、填充、大小写和空白处理规范：后端按commons-lang3 3.18区分StringUtils未废弃能力与Strings.CS/CI、RegExUtils官方替代，前端细化lodash truncate/take/drop/join/replace等并明确不存在replaceAll；手工substring拼接和前后缀处理必须改为语义一致的公共方法。补Unicode/grapheme、JSON/SSE和XSS专用边界，abbreviate/truncate/null/maxWidth经独立实测复核。独立DeepSeek与K3均APPROVED。",
+      "reviewedAt": "2026-12-12T04:17:39+08:00",
+      "reviewer": "DeepSeek agent-398；独立DeepSeek agent-399；K3 agent-1724",
+      "specChanges": [
+        {
+          "change": "字符串操作必须复用公共能力，禁止手工截断拼接和前后缀处理。",
+          "reason": "用户发现前后端仍有手工substring拼接，需要完整覆盖字符串操作规范。",
+          "impact": "后续按官方语义选择abbreviate/truncate/Strings.CS/CI/RegExUtils/lodash等，保持原文本、null、分隔符和Unicode语义。"
+        },
+        {
+          "change": "commons-lang3 3.18废弃字符串API统一迁移。",
+          "reason": "禁止废弃引用与公共工具复用必须一致。",
+          "impact": "equals/appendIfMissing/removeStart/replace等改Strings.CS/CI，正则替换改RegExUtils，未废弃StringUtils不无意义改写。"
+        },
+        {
+          "change": "明确lodash能力边界与Unicode/协议/XSS专用处理。",
+          "reason": "防止虚构lodash API、切断grapheme或破坏JSON/SSE及安全边界。",
+          "impact": "lodash无replaceAll时用原生String.prototype.replaceAll或_.replace+全局正则；用户可见截断按grapheme，JSON帧不直接截断，XSS用DOMPurify。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "核心红线新增字符串操作、Commons 3.18废弃替代和Unicode/grapheme要求；与BooleanUtils、空容器和catch规则一致。"
+        },
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "新增字符串操作与Unicode安全章节，覆盖手工写法替换、StringUtils/Strings/RegExUtils/lodash语义、废弃迁移表和XSS/JSON边界；经多轮实测审查无内部冲突。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "仅使用项目已有commons-lang3、lodash、JDK和专用组件，未新增依赖；废弃API改官方替代。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "手工字符串操作改为公共方法并保留null、分隔符、标记长度和Unicode语义。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "仅字符串规范，未改日志或异常规则。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "用户可见截断要求grapheme安全，HTML/XSS使用专用组件，不手搓过滤。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改Redis、锁、事务或并发实现。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "明确code unit/code point/grapheme区别，禁止破坏代理对、组合字符及JSON/SSE帧结构。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "独立DeepSeek核对官方源码并实测abbreviate、Strings.CS/CI、RegExUtils、lodash与toEncodedString，修正空marker、废弃API和String.join边界；K3终审APPROVED。check-docs仅既有4个历史命名命中；staged指纹c00a3d97。未运行产品代码测试。"
+        }
+      }
     }
   ]
 }

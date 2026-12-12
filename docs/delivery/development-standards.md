@@ -43,12 +43,13 @@
 - 上表是默认映射。仅当业务明确只区分 `null` 与非 `null`，且公共工具没有对应语义时，才可直接判 `null`，并在审查中说明；不得用直接 `isEmpty()`/`size()`/`length` 代替项目自有容器/DTO 的空值或长度判断。基本类型、枚举、明确的引用同一性比较及框架重写契约可例外，但必须说明依据。
 - 框架/库标准 API 与重写契约（如 `Optional.isEmpty()/isPresent()`、`Page.isEmpty()`、`MultipartFile.isEmpty()`、`StringBuilder.length()`）按其官方语义直接使用，不属于本禁令；项目自有容器/DTO 不因名称相似而豁免。若这些 API 返回集合/Map/数组，仍须遵守 §3.1。
 - 公共库确无对应能力时，必须先查对应库的官方源码/文档确认缺口，再使用语言或框架的最小标准能力，并在审查中说明；不得另写同名工具类、复制库源码或引入第二套平行工具库。
-- 常用公共能力的语义边界必须按官方契约使用，不得为套工具改变语义：`StringUtils.equals/equalsIgnoreCase/defaultIfBlank/trimToNull`、`NumberUtils.toInt/toLong`、`CollectionUtils.containsAny/containsAll/isEqualCollection`、`MapUtils.getString/getInteger/getObject`、`Objects.equals`/`ObjectUtils.notEqual`。数值比较使用 `Integer.compare`、`Long.compare`、`Short.compare`、`Byte.compare` 或 `Comparator`，不得使用已废弃的 `NumberUtils.compare`。上述明确列出的非容器标准 API/框架 API（`Optional`、`Page`、`MultipartFile`、`StringBuilder`、`Instant`、`BigDecimal`、`Path`）按其契约直接使用，不强制包装成项目工具；String、Collection、Map、数组及项目自有容器/DTO 不在豁免范围。
+- 常用公共能力的语义边界必须按官方契约使用，不得为套工具改变语义：`Strings.CS.equals`/`Strings.CI.equals`、`StringUtils.defaultIfBlank/trimToNull`、`NumberUtils.toInt/toLong`、`CollectionUtils.containsAny/containsAll/isEqualCollection`、`MapUtils.getString/getInteger/getObject`、`Objects.equals`/`ObjectUtils.notEqual`。**commons-lang3 3.18 已废弃的 `StringUtils` 重载（`equals`/`equalsIgnoreCase`/`contains`/`startsWith`/`endsWith`/`compare`/`indexOf`/`appendIfMissing`/`removeStart`/`replace`/`replaceOnce` 等）一律改用 `Strings.CS`/`Strings.CI`，正则替换/删除改用 `RegExUtils`**；迁移映射见 §2.3.2。数值比较使用 `Integer.compare`、`Long.compare`、`Short.compare`、`Byte.compare` 或 `Comparator`，不得使用已废弃的 `NumberUtils.compare`。上述明确列出的非容器标准 API/框架 API（`Optional`、`Page`、`MultipartFile`、`StringBuilder`、`Instant`、`BigDecimal`、`Path`）按其契约直接使用，不强制包装成项目工具；String、Collection、Map、数组及项目自有容器/DTO 不在豁免范围。
 - `Optional` 只承载**单个非容器值**（可含 DTO、字符串、数值等）的缺失语义；不得用于集合、Map、数组返回值，也不得用 `Optional` 包装空容器规避空返回规则；其具体使用边界另行规范。
 - 空值归一、默认值和包装同样必须复用语义匹配的公共方法，不得手写 `x == null ? empty : x` 等同义分支。例如按实际类型使用 `CollectionUtils.emptyIfNull`、`ListUtils.emptyIfNull`、`ListUtils.defaultIfNull`、`MapUtils.emptyIfNull`、`ArrayUtils.nullToEmpty`、`ObjectUtils.defaultIfNull`；使用前必须核对空实现的可变性、默认值类型和返回契约，不得为套工具方法改变原有语义。
 - 对象值相等比较优先使用 `Objects.equals(xxx, yyy)`，不等比较优先使用 Apache Commons Lang 的 `ObjectUtils.notEqual(xxx, yyy)`，不得重复手写一方判空后再调用 `equals` 的模板逻辑。基本类型、枚举和明确的引用同一性比较不受此限，不得把值相等与引用相等混用。
 - 对象复制、资源与线程池关闭等常见能力同样先查公共库。例如当前 Guava 提供 `MoreExecutors.shutdownAndAwaitTermination` 时，不得另写一套相同关闭流程；库能力不能满足本项目的异常保序或多资源释放要求时，只补缺口，不重复实现已有部分。
 - 不得复制库源码、另写同名工具类或引入第二套并行工具库来绕过该顺序。
+- 字符串截断、拼接、前后缀、填充、大小写、替换、切分与去空白的专用映射见 §2.3。
 
 ### 2.2 前端
 
@@ -81,15 +82,108 @@
 - 不得用 `arr[0]`、`arr[arr.length-1]`、链式 `obj.a.b.c` 读取来路不明的数据；分别使用 `first`/`last`、`get`/`has`。
 - 不得手写 `debounce`/`throttle`、`groupBy`、`sortBy`、`cloneDeep` 等同义实现；lodash 无对应能力时才允许新增有明确业务语义的封装。
 - 不得在手写样式与 Tailwind 之间无依据地来回切换。Mermaid、Markdown、表格引擎等专用渲染继续复用现有组件，不因卡片治理另造渲染器。
+- 字符串/数组的截断、切分、拼接、填充、大小写与命名风格转换的专用映射见 §2.3。
 
-### 2.3 禁止自写脚本分析或修改源代码
+### 2.3 字符串操作与 Unicode 安全（`string-utils`）
+
+本节适用于前后端**生产代码**。目标不是"看到字符串就套工具"，而是：有语义相同的公共方法时必须复用；公共方法语义与当前行为不一致时，选匹配的那个并在审查中说明；任何替换都不得改变原文本、标记、空值或协议结构。
+
+#### 2.3.1 必须替换的手工写法
+
+| 手工写法（禁止） | 必须替换为 | 原因 |
+| --- | --- | --- |
+| `s.substring(0, n) + "..."`、`s.length() > n ? s.substring(0, n) + "..." : s` | `StringUtils.abbreviate(s, maxWidth)` / `abbreviate(s, marker, maxWidth)` | 省略号计入 `maxWidth`；手工写法常把总长度算超，且不处理 `null`/边界 |
+| `s.substring(0, n)`（只想截断，不加省略号） | `StringUtils.truncate(s, maxWidth)` / `left(s, n)` | 语义明确、越界与 `null` 安全 |
+| `String.join(",", list)` | `StringUtils.join(list, ",")` | `String.join` 把 `null` 元素渲染成 `"null"`（容器为 `null` 才 NPE）；`StringUtils.join` 把 `null` 元素渲染为空串 |
+| `s.startsWith(p) ? s.substring(p.length()) : s` | `Strings.CS.removeStart(s, p)`（忽略大小写用 `Strings.CI`） | 手写易漏长度判断与前缀为空的情形；`StringUtils.removeStart` 在 3.18 已废弃 |
+| `s.endsWith(x) ? s.substring(0, s.length() - x.length()) : s` | `Strings.CS.removeEnd(s, x)`（忽略大小写用 `Strings.CI`） | 同上；`StringUtils.removeEnd` 在 3.18 已废弃 |
+| 手写 `if (!s.endsWith(x)) s += x` / `if (!s.startsWith(p)) s = p + s` | `Strings.CS.appendIfMissing` / `Strings.CS.prependIfMissing` / `StringUtils.wrapIfMissing` | `StringUtils.appendIfMissing`/`prependIfMissing` 在 3.18 已废弃；`wrapIfMissing` 未废弃 |
+| 手写循环补空格/补零 | `leftPad` / `rightPad` / `center` / `repeat` | 负长度、`null`、padChar 截断语义统一 |
+| 手写 `while (Character.isWhitespace(...))` 去空白 | `strip` / `stripStart` / `stripEnd` / `deleteWhitespace` / `normalizeSpace` | 空白定义与连续空白折叠口径统一 |
+| 手写首字母大写/小写、逐字符大小写转换 | `capitalize` / `uncapitalize` / `upperCase` / `lowerCase`（需要 locale 时用带 `Locale` 重载） | 避免土耳其语 `i` 等 locale 陷阱 |
+| 手写 `indexOf` + `substring` 取分隔符前后/之间 | `substringBefore` / `substringAfter` / `substringBetween` | 未找到、分隔符为 `null`/空串的返回值统一 |
+| 手写数组拼接、切分、去前后段 | 前端 `join` / `concat` / `split` / `take*` / `drop*` | lodash 返回新数组，不修改原数组 |
+
+**注意**：`String.replace`/`Strings.CS.replace` 是**字面量**替换；正则替换必须用 `String#replaceAll`/`String#replaceFirst` 或 `RegExUtils.replaceAll`/`replaceFirst`（`StringUtils` 的同名正则版本在 3.18 已废弃并移至 `RegExUtils`），不得把正则传给字面量替换或反之。`StringUtils.split` 与 `String.split` 语义不同：前者把相邻分隔符视为一个并去掉首尾空段，后者保留空段；替换前必须核对当前行为，不得"换个相似方法"改变输出。
+
+#### 2.3.2 后端 `StringUtils` 语义表
+
+| 方法组 | 用途 | 关键语义与边界 |
+| --- | --- | --- |
+| `abbreviate(str, maxWidth)`、`abbreviate(str, marker, maxWidth)` | 单侧省略 | `maxWidth` 是**包含省略号的最终长度**；`str == null` 或 `marker == null` 返回原串；`marker == ""` 且 `maxWidth > 0` 时按长度截断（为空且 `maxWidth <= 0` 返回原串）；`marker` 非空时，`maxWidth < marker.length() + 1` 才抛 `IllegalArgumentException`（两参重载默认 `"..."`，即 `maxWidth < 4` 才抛） |
+| `abbreviateMiddle(str, middle, maxWidth)` | 保留首尾 | `middle` 计入 `maxWidth`；用于需要同时保留开头与结尾标识的场景 |
+| `truncate(str, maxWidth)`、`truncate(str, offset, maxWidth)` | 无省略号截断 | `null → null`；**负 `offset`/`maxWidth` 抛 `IllegalArgumentException`**；非负越界按契约裁剪；不要先 `substring` 再判断长度 |
+| `left` / `right` / `mid` | 定长取片段 | `null → null`；长度越界/负数按契约返回可预期结果，不抛越界异常 |
+| `substring` / `substringBefore` / `substringAfter` / `substringBetween` | 安全子串/分隔符取段 | `str == null → null`；`substringBefore/After` 未找到返回 `""`，`substringBetween` 未找到返回 `null`；不要手写 `indexOf` 分支 |
+| `join(Iterable/array, separator)` | 拼接 | `null` 容器 → `null`；`null` 元素 → `""`；分隔符为 `null` 时按契约视为无分隔 |
+| `split(str, separatorChar/String)` | 切分 | `null → null`；空串 → 空数组；**相邻分隔符视为一个**并删除首尾空段——与 `String.split` 不同，替换前核对 |
+| `Strings.CS.appendIfMissing` / `Strings.CI.appendIfMissing`、`Strings.CS.prependIfMissing` / `Strings.CI.prependIfMissing`；`StringUtils.wrapIfMissing` | 幂等加前后缀 | `StringUtils.appendIfMissing`/`prependIfMissing` 在 3.18 已废弃，改用 `Strings.CS`（忽略大小写用 `Strings.CI`）；`wrapIfMissing` 未废弃；`null` 输入/后缀按契约；空后缀不重复追加 |
+| `Strings.CS.removeStart` / `Strings.CI.removeStart`、`Strings.CS.removeEnd` / `Strings.CI.removeEnd` | 去前后缀 | `StringUtils.removeStart/removeEnd` 在 3.18 已废弃；只在前缀/后缀确实存在时移除；`null` 安全；不得用 `replace` 代替（会替换任意位置） |
+| `chomp` / `chop` | 去行尾/去末字符 | `chomp(str)` 只去一个换行（`\n`、`\r`、`\r\n`）；**`chomp(str, separator)` 已废弃，用 `Strings.CS.removeEnd`**；`chop` 删末尾**一个字符**，末尾为 `\r\n` 时成对删除；仍按 UTF-16 code unit，对 emoji/组合字符不安全，用户可见场景禁用 |
+| `Strings.CS/CI.replace`、`replaceOnce`；`StringUtils.replaceEach`、`overlay` | 字面量替换/覆盖 | `StringUtils.replace`/`replaceOnce` 在 3.18 已废弃（改用 `Strings.CS/CI`）；`replaceEach`/`overlay` 未废弃；均为字面量，不是正则；`str == null → null`；`search == null` 时返回原串；`replaceEach` 的 search/replacement 数组长度必须一致；`overlay` 的起止越界按契约裁剪 |
+| `strip` / `stripStart` / `stripEnd`（含 `stripChars`） | 去空白/指定字符 | 空白按 `Character.isWhitespace`；`deleteWhitespace` 删除全部空白；`normalizeSpace` 先 trim 再把连续空白折叠为一个空格 |
+| `leftPad` / `rightPad` / `center` / `repeat` | 填充/重复 | `padChar` 默认空格；`size <= str.length()` 原样返回；`null → null`；负长度不补；`repeat` 的分隔符版本只在段间插入 |
+| `upperCase` / `lowerCase` | 大小写 | `null → null`；默认 locale 可能受运行环境影响，协议标识/比较键用 `Locale.ROOT`，用户展示用用户 locale |
+| `capitalize` / `uncapitalize` | 首字符大小写 | `null → null`；只处理首字符，不改变其余字符；对组合字符/代理对不保证 grapheme 安全 |
+
+**commons-lang3 3.18 废弃迁移表**（项目 `backend/pom.xml` 锁定 3.18.0；以下 `StringUtils` 重载在 3.18 源码中带 `@Deprecated`，不得继续使用）：
+
+| 已废弃（禁止新增/继续调用） | 官方替代 | 说明 |
+| --- | --- | --- |
+| `StringUtils.equals` / `equalsIgnoreCase` / `equalsAny` / `equalsAnyIgnoreCase` / `compare` / `compareIgnoreCase` / `contains` / `containsIgnoreCase` / `containsAny` / `containsAnyIgnoreCase` / `startsWith` / `startsWithAny` / `startsWithIgnoreCase` / `endsWith` / `endsWithAny` / `endsWithIgnoreCase` / `indexOf` / `indexOfIgnoreCase` / `lastIndexOf` / `lastIndexOfIgnoreCase` | `Strings.CS` / `Strings.CI` 的同名实例方法 | `CS` 大小写敏感、`CI` 忽略大小写；不得再写 `StringUtils.*IgnoreCase` |
+| `StringUtils.appendIfMissing` / `appendIfMissingIgnoreCase` / `prependIfMissing` / `prependIfMissingIgnoreCase` | `Strings.CS/CI.appendIfMissing` / `prependIfMissing` | `wrapIfMissing` 未废弃，仍用 `StringUtils` |
+| `StringUtils.remove` / `removeIgnoreCase` / `removeStart` / `removeStartIgnoreCase` / `removeEnd` / `removeEndIgnoreCase` | `Strings.CS/CI` 对应方法 | 只做字面量前后缀/子串移除 |
+| `StringUtils.replace` / `replaceIgnoreCase` / `replaceOnce` / `replaceOnceIgnoreCase` | `Strings.CS/CI.replace` / `replaceOnce` | 字面量替换；`replaceEach`/`overlay` 未废弃 |
+| `StringUtils.replaceAll` / `replaceFirst` / `removeAll` / `removeFirst` / `removePattern` / `replacePattern` | `RegExUtils` 对应方法（或 `String#replaceAll`/`replaceFirst`） | 正则语义，不能与字面量替换混用 |
+| `StringUtils.defaultString(str, nullDefault)` | `Objects.toString(str, nullDefault)` | 单参 `defaultString(str)` 未废弃 |
+| `StringUtils.chomp(str, separator)` | `Strings.CS.removeEnd(str, separator)` | 单参 `chomp(str)` 未废弃 |
+| `StringUtils.toString(byte[], charsetName)` | `StringUtils.toEncodedString(byte[], Charset)` | 使用官方替代 API；`new String(bytes, Charset)` 为等效写法但非官方迁移映射 |
+
+**未废弃、继续使用 `StringUtils` 的常用项**：`abbreviate`/`abbreviateMiddle`/`truncate`/`left`/`right`/`mid`/`substringBefore/After/Between`/`join`/`split`/`wrapIfMissing`/`replaceEach`/`overlay`/`strip*`/`deleteWhitespace`/`normalizeSpace`/`leftPad`/`rightPad`/`center`/`repeat`/`upperCase`/`lowerCase`/`capitalize`/`uncapitalize`/`isEmpty`/`isBlank`/`defaultIfBlank`/`trimToNull`。**迁移只针对上表废弃项，不得把未废弃方法无意义地改写成 `Strings` 调用**。
+
+#### 2.3.3 前端 lodash 语义表
+
+| 方法组 | 用途 | 关键语义与边界 |
+| --- | --- | --- |
+| `truncate(string, {length, omission, separator})` | 截断 | `length` **包含 `omission`**（默认 `'...'`，默认 `length=30`）；给了 `separator` 会退到最近分隔符，可能短于 `length`；未给 `separator` 是硬切，可能切断代理对/组合字符——用户可见文本必须再做 grapheme 校验 |
+| `take` / `takeRight` / `drop` / `dropRight` | 取/去前后 N 个 | lodash 接受 array-like（字符串也可），但**项目要求先把字符串/array-like 转成数组**再调用；返回**新数组**；`n < 0` 视为 0；不修改原数组 |
+| `takeWhile` / `dropWhile` | 按谓词取/去 | 返回新数组；谓词不得有副作用 |
+| `join(array, separator=',')` | 拼接 | `null` 数组返回 `''`；元素按 `String()` 规则；不修改原数组 |
+| `concat(array, ...values)` | 合并 | 返回新数组；只展开一层；不修改原数组 |
+| `split(string, separator, limit)` | 切分 | `limit` 限制段数；分隔符语义按 lodash（字符串或正则），与 Java 不同 |
+| `replace(string, pattern, replacement)`；原生 `String.prototype.replaceAll` | 替换 | lodash **只有 `replace`**（只替换**首个**匹配），**没有 `replaceAll`、也没有 `replaceEach`**；全部替换用原生 `String.prototype.replaceAll`（ES2021；项目 tsconfig 为 ES2022，可使用；正则需 `g` 标志）或 `_.replace` + 全局正则；多组替换串行执行或使用项目自有明确函数，不得写成 lodash API |
+| `startsWith` / `endsWith` | 前后缀判断 | 大小写敏感；lodash **没有** `removeStart`/`removeEnd`，前端去前后缀只能在 `startsWith`/`endsWith` 判定后 `slice`，并显式校验长度与空值；不得用 `replace` 代替（会替换任意位置） |
+| `pad` / `padStart` / `padEnd` | 填充 | `length` 按 UTF-16 code unit；`chars` 会被截断；不保证 grapheme 安全 |
+| `trim` / `trimStart` / `trimEnd` | 去空白 | 默认空白按原生 `trim` 定义；可传 `chars`；不要手写正则去空白 |
+| `toUpper` / `toLower` | 大小写 | 不感知 locale；土耳其语等场景用 `toLocaleUpperCase`/`Intl`；协议标识统一用默认（非 locale）转换并固定比较口径 |
+| `capitalize` / `upperFirst` / `lowerFirst` | 首字母 | `capitalize` = 首字母大写 + 其余小写；只处理首字符，不保证 grapheme 安全 |
+| `camelCase` / `kebabCase` / `snakeCase` / `startCase` | 命名风格转换 | 按 lodash 的单词切分规则；只用于标识符/展示标签，不用于保留原文的协议字段；转换前确认原值可逆性要求 |
+
+**前端补充**：`sortBy` 不做本地化排序；需要按用户语言排序时，在 iteratee 内用 `localeCompare` 或 `Intl.Collator.compare`。`toUpper/toLower` 不替代 locale 感知的大小写；`Intl`/`localeCompare` 是专用能力，不要求也不允许用 lodash 重写。
+
+#### 2.3.4 Unicode、emoji 与用户可见字符安全
+
+- **口径分层**：UTF-16 code unit（Java `String.length()` / JS `string.length`）≠ code point（`codePointCount` / `Array.from`）≠ grapheme cluster（用户感知字符）。`StringUtils.truncate/left/mid/chop`、lodash `truncate/pad` 都按 code unit 工作，**公共方法不自动等于用户可见字符安全**。
+- **用户可见截断**（标题、摘要、卡片、提示、日志摘要）必须按 grapheme 边界：优先复用项目既有 grapheme 能力；无现成能力时，Java 用 `BreakIterator.getCharacterInstance()`，JS 用 `Intl.Segmenter`，不得手写 high/low surrogate 判断或按 `length-1` 硬切。
+- **模型协议截断**：只允许在**解析后的字符串字段**上截断，禁止直接截断序列化后的 JSON/SSE 帧；截断后必须仍是合法 JSON、字段结构不变；按 §7 的降级口径执行，并在 §8 记录（不得把半截 JSON 当完整帧）。
+- **Markdown/HTML**：不得在代码围栏、标签、实体中间截断；HTML/XSS 过滤与转义交给 DOMPurify 等专用组件，禁止用字符串工具（`StringUtils`/`Strings`/`RegExUtils`/lodash `replace`）手搓标签过滤。
+- **组合字符/emoji**：`e + ́`、ZWJ 家庭 emoji、旗帜、肤色修饰符都不得在中间切开；大小写转换也可能改变 code point 数量，做长度预算时按转换后的结果重新计量。
+
+#### 2.3.5 语义保持与审查要求
+
+- 替换前必须核对：`null` vs `""`、纯空白、末尾分隔符、省略号是否计入长度、大小写/locale、是否保留 Markdown/HTML 标记、是否改变 JSON 结构。
+- 公共方法语义与当前行为不一致时（例如 `StringUtils.split` 合并相邻分隔符、`String.split` 保留空段），**选与当前行为一致的那个**，不得为套工具改变输出；确需改变输出，必须在 `specChanges` 写明。
+- 审查归属 `dependency-reuse` 域：逐处说明所选方法、`null`/空值语义、是否涉及用户可见截断或协议截断、是否做了 grapheme 校验；测试仍按单点执行，不扩大测试代码规范范围。
+- **3.18 废弃检查**：本节所有 `StringUtils` 条目以 commons-lang3 **3.18.0** 源码为准；审查时必须先确认是否 `@Deprecated`，废弃项改用 `Strings.CS/CI` 或 `RegExUtils`，不得因“仍能编译”保留废弃调用；未废弃方法（见 §2.3.2 末段）继续用 `StringUtils`，不得无意义改写为 `Strings`。
+
+### 2.4 禁止自写脚本分析或修改源代码
 
 - 禁止编写 Python、Shell、PowerShell、JavaScript 等脚本或内联命令，对源代码进行方法识别、行数统计、圈复杂度计算、语法结构分析、批量替换或自动重构；不得通过正则、字符串切片、括号匹配等方式另造代码解析器。
 - 静态分析必须使用经批准的成熟组件及其规则能力。当前 Java 使用 Checkstyle 与 PMD；组件能力不满足项目口径时，应先审查并扩展其 AST 规则，不得退回自写脚本。
 - 源代码修改必须通过可逐文件、逐 hunk 审查的正常编辑流程完成。确需自动化重构时，只能使用经审查的成熟 AST 重构工具，不得使用自写脚本直接写入源文件。
 - 既有非测试 CI 和构建脚本不得承担上述源代码分析或修改职责；发现此类脚本不得以其结果作为开发验收或审查证据。
 
-### 2.4 禁止废弃引用，废弃代码直接删除
+### 2.5 禁止废弃引用，废弃代码直接删除
 
 - 禁止使用任何已废弃的方法、类、字段、配置、注解或其他引用，包括 JDK、公共库、框架和项目自建能力；不得因仍可编译、旧逻辑可用或兼容历史行为而继续调用，必须替换为当前推荐能力。
 - 已确认废弃的方法、类、字段、配置、分支或其他代码必须直接删除，并同步清理调用方和无效引用，不得继续保留死代码。
