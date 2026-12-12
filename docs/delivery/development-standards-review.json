@@ -685,6 +685,77 @@
           "reason": "五份原文分组独立事实复核并逐项返修，00总结经独立DeepSeek和K3终审；check-docs第1-4、6项PASS，第5项仅既有4个历史命名命中，本机worktree路径已改占位符；staged指纹4a9049d1。未运行外部产品、真实模型、tokenizer量化、并发压缩或故障注入，均保留NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:d651c96250171752936759b1fffaa138e8e8a0e5e605f84476ed06bfd79cac30",
+      "status": "reviewed",
+      "reason": "补充前后端开发规范：String/Collection/Map/数组及项目自有容器/DTO的判空、长度、默认值、转换、首尾和相等比较必须使用公共工具，前端细化lodash语义；非重写布尔方法使用is/has/can/should/get/contains/lock前缀；catch必须WARN+并保留Throwable与上下文，上层统一记录同级；集合/Map/数组不得返回null；补BooleanUtils三态、NumberUtils.compare废弃替代及标准API例外。经独立DeepSeek多轮复核和K3终审均APPROVED，测试代码适用范围不变。",
+      "reviewedAt": "2026-12-12T03:40:20+08:00",
+      "reviewer": "DeepSeek agent-370；独立DeepSeek agent-399；K3 agent-1723",
+      "specChanges": [
+        {
+          "change": "公共工具方法与空容器返回规则扩展到前后端生产代码。",
+          "reason": "用户发现大量直接isEmpty/size/length和集合null返回问题，需要统一公共能力与空对象语义。",
+          "impact": "后续整改必须按工具映射和lodash语义执行；Optional及明确框架标准API例外，集合/Map/数组返回空对象。"
+        },
+        {
+          "change": "新增布尔命名和BooleanUtils三态规则。",
+          "reason": "统一布尔方法可读性与Boolean.TRUE.equals等写法，避免null三态误用。",
+          "impact": "非重写布尔方法使用规定前缀；isNotTrue/isNotFalse包含null，禁止废弃API和未判空拆箱。"
+        },
+        {
+          "change": "所有生产catch必须WARN+记录，允许上层同级统一记录。",
+          "reason": "防止静默吞异常，同时避免重复记录。",
+          "impact": "异常原因可追踪；高频日志仅实际生效INFO+才限流，DEBUG/TRACE不限流。"
+        },
+        {
+          "change": "前端开发规范补充lodash详细映射与反例。",
+          "reason": "前端判空、类型、集合、默认值和深拷贝等需要统一成熟实现。",
+          "impact": "前端生产代码优先lodash，保留Vue/框架契约和原始boolean自然用法。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "核心红线同步公共工具、BooleanUtils、布尔前缀、catch WARN+与限流、空容器和框架例外；测试总则与既有规范一致。"
+        },
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "详细补齐后端工具映射、前端lodash、BooleanUtils三态、空容器、日志异常、废弃NumberUtils.compare替代及明确非容器标准API例外；独立审查确认无内部冲突。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "明确Apache Commons→Guava→Spring→已有通用包顺序和前端lodash优先；未新增依赖，废弃NumberUtils.compare改JDK compare/Comparator。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "补齐判空/size/默认值/转换/相等、布尔前缀、Optional非容器单值、BooleanUtils三态和空容器返回规则。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "生产catch必须WARN+并保留Throwable/上下文，上层统一记录同要求；参数化日志、限流和正常业务结果边界明确。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "仅开发规范文档，未改产品交互或用户文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改Redis、协议、锁、事务或并发实现。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改SSE、UTF-8、Unicode或流解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "规范经独立DeepSeek多轮复核并修正Optional例外、catch级别、废弃API和Boolean重载，K3终审APPROVED；check-docs仅既有4个历史命名命中；staged指纹d651c962。未运行产品代码整改或测试，后续单独施工验证。"
+        }
+      }
     }
   ]
 }

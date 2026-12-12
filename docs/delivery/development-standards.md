@@ -27,17 +27,59 @@
 4. **其他通用能力**：仅可使用项目已有依赖中成熟、通用的包或框架能力；业务专用、项目内部或供应商特定实现不得冒充通用工具库。
 5. **手搓**：只有上述能力确实不满足时才自行实现，并在审查理由中说明已核对的库能力和缺口。
 
-- 字符串、集合、Map、数组及其他常见数据结构的处理必须优先使用上述公共工具能力。判空通常使用 `StringUtils`、`CollectionUtils`、`MapUtils`、`ArrayUtils` 等工具方法，并根据业务区分 `null`、空值和空白值，不得只用 `== null` 代替空容器或空字符串判断。确有只需判断 `null` 的特殊语义时可以例外，但必须有明确依据并在审查中说明。
-- 空值归一、默认值和包装同样必须复用语义匹配的公共方法，不得手写 `x == null ? empty : x` 等同义分支。例如按实际类型使用 `CollectionUtils.emptyIfNull`、`ListUtils.emptyIfNull`、`ListUtils.defaultIfNull`、`MapUtils.emptyIfNull`、`ObjectUtils.defaultIfNull`；使用前必须核对空实现的可变性、默认值类型和返回契约，不得为套工具方法改变原有语义。
+- 对 **String、Collection、Map、数组及项目自有容器/DTO** 的**判空、长度/大小、默认值、转换、首尾和相等比较**，必须使用公共工具方法；禁止直接对这些对象调用 `isEmpty()`、`size()`、`length` 或手写同义分支。框架/库标准 API 与重写契约不套用本禁令（见下文）；若其返回集合/Map/数组，仍须遵守 §3.1。默认映射如下（仅生产代码）：
+
+| 场景 | 必须使用（后端） | 禁止 |
+|---|---|---|
+| 字符串判空/长度 | `StringUtils.isEmpty`、`isBlank`、`length` | `s.isEmpty()`、`s.isBlank()`、`s.length()`、仅 `s == null` |
+| 集合判空/大小 | `CollectionUtils.isEmpty`、`size` | `c.isEmpty()`、`c.size()` |
+| Map 判空/大小 | `MapUtils.isEmpty`、`size` | `m.isEmpty()`、`m.size()` |
+| 数组判空/长度 | `ArrayUtils.isEmpty`、`getLength` | `a.length == 0`、`a.length` |
+| 默认值/空值归一 | `ObjectUtils.defaultIfNull`、`StringUtils.defaultString`、`CollectionUtils.emptyIfNull`、`ListUtils.emptyIfNull/defaultIfNull`、`MapUtils.emptyIfNull`、`ArrayUtils.nullToEmpty` | `x == null ? ...`、用共享可变空集合代替空值 |
+| 类型转换 | `StringUtils.trimToNull`、`NumberUtils.toInt/toLong`、`BooleanUtils.toBooleanObject`、`Objects.toString` | 裸 `Integer.parseInt`、`String.valueOf(null)`、裸 `Boolean.parseBoolean` |
+| 首尾 | 有序集合 `getFirst()`/`getLast()`；数组用 `ArrayUtils.get` 或显式边界校验 | `get(0)`、`get(size()-1)`、`a[0]`、`a[a.length-1]` |
+| 相等 | `Objects.equals`、`ObjectUtils.notEqual`、`BooleanUtils` | 未判空直接 `equals`、包装类型用 `==` |
+
+- 上表是默认映射。仅当业务明确只区分 `null` 与非 `null`，且公共工具没有对应语义时，才可直接判 `null`，并在审查中说明；不得用直接 `isEmpty()`/`size()`/`length` 代替项目自有容器/DTO 的空值或长度判断。基本类型、枚举、明确的引用同一性比较及框架重写契约可例外，但必须说明依据。
+- 框架/库标准 API 与重写契约（如 `Optional.isEmpty()/isPresent()`、`Page.isEmpty()`、`MultipartFile.isEmpty()`、`StringBuilder.length()`）按其官方语义直接使用，不属于本禁令；项目自有容器/DTO 不因名称相似而豁免。若这些 API 返回集合/Map/数组，仍须遵守 §3.1。
+- 公共库确无对应能力时，必须先查对应库的官方源码/文档确认缺口，再使用语言或框架的最小标准能力，并在审查中说明；不得另写同名工具类、复制库源码或引入第二套平行工具库。
+- 常用公共能力的语义边界必须按官方契约使用，不得为套工具改变语义：`StringUtils.equals/equalsIgnoreCase/defaultIfBlank/trimToNull`、`NumberUtils.toInt/toLong`、`CollectionUtils.containsAny/containsAll/isEqualCollection`、`MapUtils.getString/getInteger/getObject`、`Objects.equals`/`ObjectUtils.notEqual`。数值比较使用 `Integer.compare`、`Long.compare`、`Short.compare`、`Byte.compare` 或 `Comparator`，不得使用已废弃的 `NumberUtils.compare`。上述明确列出的非容器标准 API/框架 API（`Optional`、`Page`、`MultipartFile`、`StringBuilder`、`Instant`、`BigDecimal`、`Path`）按其契约直接使用，不强制包装成项目工具；String、Collection、Map、数组及项目自有容器/DTO 不在豁免范围。
+- `Optional` 只承载**单个非容器值**（可含 DTO、字符串、数值等）的缺失语义；不得用于集合、Map、数组返回值，也不得用 `Optional` 包装空容器规避空返回规则；其具体使用边界另行规范。
+- 空值归一、默认值和包装同样必须复用语义匹配的公共方法，不得手写 `x == null ? empty : x` 等同义分支。例如按实际类型使用 `CollectionUtils.emptyIfNull`、`ListUtils.emptyIfNull`、`ListUtils.defaultIfNull`、`MapUtils.emptyIfNull`、`ArrayUtils.nullToEmpty`、`ObjectUtils.defaultIfNull`；使用前必须核对空实现的可变性、默认值类型和返回契约，不得为套工具方法改变原有语义。
 - 对象值相等比较优先使用 `Objects.equals(xxx, yyy)`，不等比较优先使用 Apache Commons Lang 的 `ObjectUtils.notEqual(xxx, yyy)`，不得重复手写一方判空后再调用 `equals` 的模板逻辑。基本类型、枚举和明确的引用同一性比较不受此限，不得把值相等与引用相等混用。
 - 对象复制、资源与线程池关闭等常见能力同样先查公共库。例如当前 Guava 提供 `MoreExecutors.shutdownAndAwaitTermination` 时，不得另写一套相同关闭流程；库能力不能满足本项目的异常保序或多资源释放要求时，只补缺口，不重复实现已有部分。
 - 不得复制库源码、另写同名工具类或引入第二套并行工具库来绕过该顺序。
 
 ### 2.2 前端
 
+- 本节仅适用于前端生产代码；测试代码不新增开发规范负担，测试真实性要求不变。
 - 样式优先使用 **Tailwind CSS** 与项目现有组件；数据处理必须使用项目已有 **lodash** 的适配能力，确认 lodash 没有对应能力后才允许手写。
-- 判空、类型判断、有限数值判断、集合处理、深拷贝、防抖、分组和排序等优先使用 `isNil`、`isString`、`isNumber`、`isFinite`、`isEmpty`、`cloneDeep`、`debounce`、`groupBy`、`orderBy` 等 lodash 能力，不得重复手写同义工具。
-- 选择 lodash 方法时必须核对其真实语义和边界，不得把 `isEmpty` 等方法的适用类型误用于不相干输入；新增封装必须有公共库无法表达的明确业务语义。
+- 判空、大小、类型判断、默认值、深层读取、集合处理、深拷贝、防抖、分组和排序等必须优先使用 lodash，不得重复手写同义工具。常用语义与反例如下：
+
+| 方法 | 正确语义/用途 | 反例与边界 |
+|---|---|---|
+| `isEmpty` | 对象无自有可枚举键、数组/字符串/arguments 长度为 0、Map/Set size 为 0 时为 true；`null`/`undefined`、数字、布尔也为 true | 不得用 `isEmpty(0)`、`isEmpty(false)` 判断“有值”；数字/布尔存在性用 `isNil`/`isNumber`/显式比较 |
+| `size` | 数组/字符串/arguments 返回 length，Map/Set 返回 size，对象返回自有可枚举键数；`null`/`undefined` 返回 0 | 不得用 `size(number)` 判断存在；不得用 `Object.keys` 手写同义计数 |
+| `isNil` | 仅 `null`/`undefined` 为 true | `''`、`0`、`NaN`、`false` 均不是 nil；不得用 `isNil` 判空字符串或空数组 |
+| `isString` / `isArray` | 类型判断；`isArray` 对数组为 true | 不得用 `typeof` 手写同义判断；`isString(new String('x'))` 为 true，不要与原始字符串混用 |
+| `isNumber` / `isFinite` | `isNumber` 判断 number 类型；`isFinite` 仅对有限 number 为 true | 不得用全局 `isFinite` 做类型判断（会强制转数字）；`NaN`/`Infinity` 不是有限值 |
+| `isBoolean` | 仅判断 `boolean` 原始值或 `Boolean` 对象类型，不判断真假 | 不得用 `isBoolean` 代替真假条件；`new Boolean(false)` 是对象且为 truthy，禁止使用装箱 `Boolean` |
+| `isPlainObject` | 仅普通对象（`Object` 构造或原型为 `null`）为 true | 数组、Map/Set、类实例、函数为 false；不要用它判断响应式代理、跨 realm 对象或“任意对象” |
+| `get` | 按路径安全读取；仅解析结果为 `undefined` 时返回默认值 | `get({a:null}, 'a', 'x')` 返回 `null` 而非 `'x'`；需要 null 也兜底时用 `defaultTo(get(...), x)` |
+| `has` | 检查**自有**属性路径 | 不检查继承属性；`has(obj, 'toString')` 为 false；需要继承属性时用 `hasIn` |
+| `defaultTo` | 仅 `null`、`undefined`、`NaN` 时返回默认值 | `''`、`0`、`false`、`[]` 会保留；不处理空串/空数组，需用 `isEmpty`/`size` 判断 |
+| `first` / `last` | 取首/尾元素；空数组返回 `undefined`；不修改数组 | 不得对不可信数组直接写 `arr[0]`/`arr[arr.length-1]`；首尾前先判空 |
+| `map` / `filter` / `find` | 返回新数组，不修改原集合；`find` 无匹配返回 `undefined` | 不得用 `map` 做副作用（用 `forEach`）；不得用 `filter` 代替对象筛选（用 `pickBy`/`omitBy`）；`find` 需要索引时用 `findIndex` |
+| `groupBy` | 返回以 iteratee 结果为键的普通对象；键会转字符串 | 数字键顺序不保证插入序；键类型/顺序敏感时用 `Map` 或自行分组 |
+| `sortBy` | 稳定排序，返回新数组；iteratee 可为属性、函数或数组；多字段/方向用 `orderBy` | 不做本地化排序；字符串本地化比较需在 iteratee 内用 `localeCompare`；不得用 `sort` 原地修改共享数组 |
+| `cloneDeep` | 深拷贝普通对象/数组/Map/Set/Date/RegExp 等 | 不用于函数、DOM、Vue reactive/Proxy 或依赖类私有状态的实例；这些需显式复制或 `toRaw` 后按契约处理 |
+| `debounce` | 返回带 `cancel`/`flush` 的函数；支持 leading/trailing | 仅客户端节流，不替代服务端或跨实例协调；组件卸载/切换时必须 `cancel`，不得让迟到回调写回旧状态 |
+| `isEqual` | 深度相等比较，用于对象/数组值比较 | 基本类型/引用同一性用 `===`；不得用 `==`；不得用 JSON 字符串化代替深比较 |
+
+- 原始 `boolean` 直接用于 `if`/三元条件；不得写 `=== true`、`Boolean(x)` 或 `new Boolean(x)` 包装。后端装箱 `Boolean` 按 §3.5 的 `BooleanUtils` 三态规则处理；前端避免使用装箱 `Boolean` 对象。
+- `map`/`filter`/`find` 的 iteratee 简写（属性名、`matches`、`matchesProperty`）必须核对其真实匹配语义；复杂条件写显式函数。
+- 不得用 `arr[0]`、`arr[arr.length-1]`、链式 `obj.a.b.c` 读取来路不明的数据；分别使用 `first`/`last`、`get`/`has`。
+- 不得手写 `debounce`/`throttle`、`groupBy`、`sortBy`、`cloneDeep` 等同义实现；lodash 无对应能力时才允许新增有明确业务语义的封装。
 - 不得在手写样式与 Tailwind 之间无依据地来回切换。Mermaid、Markdown、表格引擎等专用渲染继续复用现有组件，不因卡片治理另造渲染器。
 
 ### 2.3 禁止自写脚本分析或修改源代码
@@ -58,7 +100,7 @@
 
 ### 3.1 集合、Map 与数组返回
 
-- 返回集合、Map 或数组的方法不得返回 `null`；无结果返回空集合、空 Map 或空数组。
+- 返回集合、Map 或数组的方法不得返回 `null`；无结果返回空集合、空 Map 或空数组（统称空对象）。
 - 共享空实现只可用于不可变对象，例如 `List.of()`、`Set.of()`、`Map.of()` 或 `Collections.empty*()`。禁止共享可被调用方修改的空数组或空集合。
 - 返回空数组时新建数组，或返回私有共享数组的副本。返回内部数组、集合或 Map 前必须明确可变性契约：需要隔离时 defensive copy；需要只读时返回不可变视图或不可变副本。
 - 调用方不得假定返回值可修改。确需可修改返回值时，方法契约必须明确，且不得泄漏可破坏内部状态的共享实例。
@@ -67,6 +109,7 @@
 - 不同集合的 `null` 和修改语义不得混淆：`HashMap`/`LinkedHashMap` 允许一个 `null` key 和多个 `null` value；`ConcurrentHashMap`、`Hashtable` 禁止 `null` key/value；`TreeMap` 在自然排序下不接受 `null` key，自定义比较器是否支持必须单独确认；`Arrays.asList` 是定长视图，允许 `null` 和 `set`，但不支持 `add/remove`，且与原数组共享数据。
 - 不是自己创建的集合、字典、数组、实体或包装对象，不得默认可修改，也不得在无法确认副作用时直接修改。方法参数、库返回值、JPA/Jackson/Redis 投影、共享缓存和框架对象均按只读处理，除非其契约明确允许修改且不会破坏其他消费者。
 - 确需修改外部来源数据时，先核对 `null`、元素类型、重复键值和所有权，再创建自己拥有的可变副本，例如 `new ArrayList<>(source)` 或 `new LinkedHashMap<>(source)`；不得通过修改入参、共享实例或只读视图绕过限制，跨线程共享时还必须使用明确的并发与所有权策略。
+- 空集合/Map/数组的归一必须复用 §2.1 的 `emptyIfNull`/`defaultIfNull` 等公共方法，不得手写 `x == null ? empty : x`；`Optional` 仅承载单个非容器值，不用于集合/Map/数组返回（§3.5）。
 
 ### 3.2 方法规模与复杂度
 
@@ -79,7 +122,8 @@
 ### 3.3 命名、集合访问、import 与注释
 
 - 所有 `if/else/for/while/do-while` 等判断或循环控制语句的代码块必须显式使用 `{}`，即使块内只有一条语句、可以与条件写在同一行，也不得省略。禁止 `if (condition) return`、`else return`、`for (...) action()` 等无大括号写法；不得通过无大括号单语句分支规避逻辑审查。该规则适用于 Java、TypeScript、JavaScript、Vue 及其他代码文件。
-- 布尔方法使用 `is`、`has`、`can`、`should`、`get`、`contains`、`lock` 之一作为前缀。使用 `get` 或 `lock` 时必须确认语义确为布尔读取或锁状态获取，不得为了迎合名单制造误导名称。
+- 生产代码中，非重写的布尔方法必须使用 `is`、`has`、`can`、`should`、`get`、`contains`、`lock` 之一作为前缀。使用 `get` 或 `lock` 时必须确认语义确为布尔读取或锁状态获取，不得为了迎合名单制造误导名称。重写方法或框架/库契约要求固定名称时（如 `equals`、`compareTo`、接口回调、第三方基类）可保留原名，但必须在审查中说明契约来源和影响面。
+- 前端生产代码中，返回布尔值的函数、`computed`、store getter 和工具函数同样使用上述前缀，保持前后端一致；不得使用 `checkX`、`validX`、`enabledX`、`ok` 等无前缀命名。仅重写框架/库契约要求固定名称时例外，并说明契约来源。
 - 布尔 getter 改名或新增时，必须检查 JavaBean、Jackson、JSON 字段、Map 序列化、前端类型及持久化投影，避免 `isX`/`getX` 被序列化成不同字段或重复字段。
 - JDK 21 顺序集合首尾元素必须使用 `getFirst()` / `getLast()`，禁止 `get(0)`、`get(size() - 1)` 及等价手写索引；调用前仍须使用公共工具方法处理空集合。
 - 禁止通配 import，禁止 static import。完全限定名应通过单一明确 import 和可读命名简化；只有类型冲突无法消除时才保留必要的完全限定名。
@@ -111,14 +155,19 @@
 - Null 性注解只能使用 Spring 的 `@NonNull` / `@Nullable`，禁止使用 Lombok、JetBrains、JSpecify、SpotBugs 等其他组件的 Null 性注解，也不得新增另一套注解依赖。已确认非空的参数、返回值、字段和 record 组件应使用 Spring `@NonNull` 显式标记；注解不能替代外部输入、持久化数据和反序列化边界的实际校验。
 - 对已经具有明确 Spring `@NonNull` 契约的内部参数，调用方不得传 `null`，被调方法内部不再重复添加仅校验该契约的冗余分支、异常或默认值包装；不得为保留重复校验而省略必要注解。外部输入、HTTP/RPC、持久化、反序列化、框架反射及不受项目约束的第三方调用边界仍须按实际风险校验，契约不稳定或调用链尚未核实前不得删除现有防护。精简目标是消除重复而非削弱校验，每处删除都必须核对完整调用链和失败语义。
 - 基本类型与包装类型之间发生拆箱、比较、算术、条件判断或方法引用时，必须先处理包装类型为 `null` 的场景；包装对象比较不得误用引用相等代替值相等。
-- `Boolean` 不得直接用于 `if`、三元表达式或其他布尔条件。优先使用 Apache Commons Lang 的 `BooleanUtils.isTrue`、`isFalse`、`isNotTrue`、`isNotFalse` 等工具，并根据业务明确 `null` 应表示 false、true 还是独立未知状态；不得通过未经判空的 `booleanValue()` 拆箱。
+- `Boolean` 三态不得直接用于 `if`、三元表达式或其他布尔条件，必须按 `null` 语义使用 Apache Commons Lang `BooleanUtils`：`isTrue`/`isFalse` 只匹配对应布尔值；`isNotTrue`/`isNotFalse` **包含 `null`**（即 `isNotTrue(null)=true`、`isNotFalse(null)=true`）；需要默认值时用 `toBooleanDefaultIfNull`；外部 String/int 转 `Boolean` 且需保留未知 `null` 时用 `toBooleanObject`，已有 `Boolean` 直接传递；`negate`、`and`/`or`/`xor` 按语义使用，基本 `boolean` 比较可用 `BooleanUtils.compare`，三态比较用 `Boolean.compare` 或显式 `Comparator` 空值规则。
+- 为统一三态写法，禁止 `Boolean.TRUE.equals(...)`/`Boolean.FALSE.equals(...)`（并非这些写法本身有语义缺陷）；禁止未经判空的 `booleanValue()`、包装 `Boolean` 用 `==`、裸 `Boolean.parseBoolean`，以及把未知 `null` 静默伪造成确定 false/true；基本 `boolean` 本身不存在 `null`，不需要包装工具或空值分支。
 - 基本类型本身不可能为 `null`，不得增加无意义的判空；将包装类型转换为基本类型前必须完成空值归一或显式拒绝，且不得把未知状态静默伪造成确定事实。
+- `Optional` 只承载**单个非容器值**（可含 DTO、字符串、数值等）的缺失语义，不得用于集合、Map、数组返回值，也不得用 `Optional` 包装空容器规避 §3.1 的空返回规则；`Optional` 的判空使用 `isPresent`/`isEmpty`，不得与 `null` 混用。其字段、参数和返回值的完整使用边界另行规范。
 
 ## 4. 日志、异常与对外错误（`logging-exception-safety`）
 
 ### 4.1 日志
 
-- `catch` 中需要记录日志时使用 `error`、`warn` 或 `fatal`；必须同时控制重复来源、重试循环和逐帧/逐条处理造成的刷屏，可采用聚合、采样、限频或首末次记录。
+- **生产代码中，所有 `catch` 必须处理异常**：记录 WARN 及以上（`warn`/`error`，框架支持 `fatal` 时可用 `fatal`）并保留 `Throwable` 与上下文；仅当立即重新抛出/包装且**上层统一记录同样为 WARN 及以上并保留 `Throwable` 与上下文**时，才可不在本层重复记录，否则本层必须记录；禁止空 `catch`、只写注释、只返回默认值/空集合而不记录。确因业务语义可忽略时，必须记录 WARN 及依据，未知结局不得静默。
+- `catch` 日志同样受本节有效级别限流规则约束：仅实际生效级别 `INFO` 及以上可采样/限流；`DEBUG`/`TRACE` 配置下不得限流。限流必须保留首末次、计数或未知结局标记，不得借限流掩盖持续失败或未知状态。
+- 日志必须使用参数化占位符（如 `{}`），禁止用 `+` 拼接、`String.format` 或先构造完整字符串再输出；昂贵参数求值放在级别开关内。日志级别必须与事件严重性匹配，禁止用 `INFO` 记录异常；`ERROR` 仅用于异常/故障或经说明的特例，不得把正常业务分支默认记为 `ERROR`。
+- 异常原因必须可追踪：包装时保留 `cause`，记录时 `Throwable` 作为最后参数并带业务标识/操作/状态等上下文；不得只记录 message、异常类名或截断堆栈。日志不得包含密钥、令牌、密码、个人信息、原始上游响应体、敏感请求体或内部地址。
 - 日志采样/限频是否启用必须依据 logger **实际生效的配置级别**，而不是单条日志调用的级别。配置级别低于 `INFO`（即 `DEBUG`/`TRACE`）时不得启用日志采样/限频，保证诊断日志完整；只有配置级别为 `INFO` 及以上时才允许启用。不得用单条 `DEBUG`/`TRACE` 调用在配置 `INFO` 及以上时反向绕过本规则，也不得把“控制刷屏”误写成任何配置级别都必须限流。采样/限频不得削弱敏感信息保护、异常可观测和禁止掩盖错误的既有要求。
 - `DEBUG`、`TRACE` 日志必须先做对应级别开关判断。字符串拼接、序列化、大集合计算、远程读取等昂贵参数也必须在开关内求值，不能只依赖日志框架占位符惰性。
 - 禁止在日志中打印实体的 JSON 序列化结果，禁止在日志参数、字符串拼接或惰性 Supplier 中对实体、record、DTO、领域对象等调用 `writeValueAsString`、`toJson`、`toJSONString` 或同类序列化方法，避免序列化耗时、异常和敏感信息泄露影响业务。该禁令适用于所有日志级别，即使已判断 DEBUG/TRACE 开关也不得序列化实体。
@@ -126,13 +175,14 @@
 - 日志与异常技术消息使用英文硬编码；面向用户的业务文案走安全业务码和 i18n，不把中文技术异常硬编码进日志。
 - 记录异常时，异常对象必须作为最后一个 `Throwable` 参数传入，保留堆栈和因果链；不得只记录 `e.getMessage()` 替代异常对象。
 - 日志不得写入原始上游响应体、敏感请求体、密钥、令牌、服务器内部地址或个人信息。
-- 审查启动、运行和验证日志中的 `ERROR` 与异常堆栈时，必须分析其触发路径是否属于正常业务流程。正常业务流程通常不应产生报错日志；确有正常流程需要记录 `ERROR` 的特例，必须单独说明业务依据、触发场景和审查结论，不得仅因错误可复现、在预期内或不阻断流程就默认为正常。无法解释的按问题处理，与 `verification-review`（§8 第 6 条）的日志验收要求一致。
+- 审查启动、运行和验证日志中的 `WARN`/`ERROR` 与异常堆栈时，必须分析其触发路径是否属于正常业务流程。正常业务流程通常不应产生报错日志；确有正常流程需要记录 `ERROR` 的特例，必须单独说明业务依据、触发场景和审查结论，不得仅因错误可复现、在预期内或不阻断流程就默认为正常。无法解释的按问题处理，与 `verification-review`（§8 第 6 条）的日志验收要求一致。
 
 ### 4.2 异常与响应
 
 - 禁止把 `getMessage()`、异常类名、堆栈或上游原始错误直接返回前端。对外使用稳定、安全的业务码和通用 i18n 文案。
 - 安全业务码或 i18n 例外必须由审查人员逐条确认：只含已批准的业务动态字段，不含服务器、路径、SQL、Redis 键、内部类名和原始异常。
 - API 响应、验证报告、审查报告和证据附件不得保存原始异常体或原始响应体；确需排障样本时，只保留脱敏、白名单化且有界的数据。
+- 可预期的业务结果（校验失败、未找到、业务拒绝、容量不足、合法空结果）优先用返回值、状态或结果类型表达；异常只用于异常或故障路径，不得用异常驱动正常业务分支、把异常当控制流或把可预期结果包装成异常。
 - 降级必须呈现真实结果。不能把异常吞成空成功、伪造完成或把未确认状态改成确定成功。
 
 ## 5. ToC 设计、交互与渲染（`toc-interaction`）
@@ -327,9 +377,9 @@
 
 | 域 ID | 审查内容 |
 | --- | --- |
-| `dependency-reuse` | 依赖授权、Apache Commons/Guava/Spring、Tailwind/lodash 复用顺序 |
-| `java-api-style` | 空返回、可变性、Java 50 行与复杂度 20、布尔命名、首尾访问、import、JSON 显式字段名、Lombok、Long 字符串转换 |
-| `logging-exception-safety` | 日志级别与开关、英文技术消息、Throwable、脱敏、前端错误 |
+| `dependency-reuse` | 依赖授权、Apache Commons/Guava/Spring、Tailwind/lodash 复用顺序、工具方法映射、常用工具语义边界与 lodash 语义/反例 |
+| `java-api-style` | 空返回、可变性、判空/size/默认值/转换/相等工具、Optional 非容器单值边界、BooleanUtils 三态、Java 50 行与复杂度 20、布尔命名、首尾访问、import、JSON 显式字段名、Lombok、Long 字符串转换 |
+| `logging-exception-safety` | catch 必记 WARN+、上层统一记录边界、限流边界、参数化日志、级别与开关、英文技术消息、Throwable/原因链、脱敏、前端错误 |
 | `toc-interaction` | ToC 文案、静默恢复、动态字段、i18n、卡片与渲染 |
 | `protocol-redis-concurrency` | API/SSE、取消幂等、真实状态、Redis、pre/post、模型并发 |
 | `unicode-stream-parsing` | UTF-8、代理对、字素簇、完整帧与降级、禁止二次转码 |
