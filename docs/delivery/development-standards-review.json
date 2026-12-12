@@ -375,6 +375,101 @@
           "reason": "RED 证据 5 次单方法运行：declaresOnlySupportedAndCommonFilters 期望仅公共条件失败，regimeCombinedCommonAndDedicatedConditionsAreRejectedAtLaunchWithoutCreatingJob、categoryMultipleTaxUnitsWithDedicatedEnableFlagIsRejectedAtLaunchWithoutCreatingJob、dedicatedConditionsPerConfigurationAreRejectedAtLaunchWithoutCreatingJob、openTextCategoryTypeIsRejectedAtLaunchWithoutCreatingJob 在未改生产时均报 Expecting code to raise a throwable。GREEN 证据 6 个具名方法，逐一单点运行且各 1 test 0 failure：schema 1 个（declaresOnlySupportedAndCommonFilters）、启动拒绝 4 个（上述四个 *RejectedAtLaunchWithoutCreatingJob）、公共 Excel 1 个（sharedTaxUnitConditionFiltersEachConfigurationWithoutCrossingValues）；另有改前公共条件基线 1 次同样 1 test 0 failure。生产 compile 为 Compiling 387 source files 且 BUILD SUCCESS；IDEA Reformat 仅作用于后端生产文件且 main 仓未变更；E2E-L12 与 E2E-L12b 在最终代码上分别单点运行，各 1 passed / 0 failed。TaxUnitExportExecutionTest（runner/冻结输入层）与 HtaxReferenceResolutionTest（synthetic catalog 夹具）未改未跑，不作为当前 launch schema 支持专属字段的证据。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:473da19df3a8389cedab2456d12b0cde045d463cba673603e455d69db07091f2",
+      "status": "reviewed",
+      "reason": "本提交仅新增 11 份仓外调研原文（Markdown）。逐份核对来源、首尾完整性、行数与 sha256：8 份来自仓外运行日志目录，01/02/03 来自只读探索代理输出日志（代理无写入工具，日志正文含无法落盘说明）；11 为完整 407 行。仅对 01/02/03/05/07/09/11 的本机绝对路径做占位替换，04/06/08/10 与来源逐字节一致；另清理 05/11 各 1 处行尾空白与 07 末尾空行（纯空白，不影响正文）。未改代码、测试、配置、服务，未运行外部产品。每日归档合入时仅转换本记录为当天v4。",
+      "reviewedAt": "2026-12-12T01:19:45+08:00",
+      "reviewer": "DeepSeek agent-370；主控v4集成",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/research/ai-context-compaction-industry-2026-12-11/01-spring-ai-vercel.md",
+          "status": "checked",
+          "reason": "来源为探索代理 agent-kicxs3ct 输出日志（指定 spring-ai-vercel.md 未落盘，代理明确无 Write 工具）；保留前言与落盘说明，2 处本机目标路径替换为 <RUNTIME_LOG_DIR>，其余正文逐行复核。"
+        },
+        {
+          "path": "docs/research/ai-context-compaction-industry-2026-12-11/02-langchain-langgraph.md",
+          "status": "checked",
+          "reason": "来源为探索代理 agent-64om6l0j 输出日志（langchain-langgraph.md 不存在）；保留代理原文与无法落盘说明，2 处本机路径替换为 <RUNTIME_LOG_DIR>，版本 SHA、URL、证据/推断标注未改。"
+        },
+        {
+          "path": "docs/research/ai-context-compaction-industry-2026-12-11/03-openai.md",
+          "status": "checked",
+          "reason": "来源为探索代理 agent-yvrl4pl3 输出日志（openai.md 不存在）；保留代理原文与落盘说明，2 处本机路径替换为 <RUNTIME_LOG_DIR>，API 配额限制注记与结论未改。"
+        },
+        {
+          "path": "docs/research/ai-context-compaction-industry-2026-12-11/04-anthropic.md",
+          "status": "checked",
+          "reason": "仓外原文直接落盘；无本机绝对路径/用户名 token，与来源逐字节一致；版本坐标、官方 URL、证据/推断与 NOT_RUN 保留。"
+        },
+        {
+          "path": "docs/research/ai-context-compaction-industry-2026-12-11/05-semantic-kernel.md",
+          "status": "checked",
+          "reason": "仓外原文直接落盘；仅将含用户名的本机克隆路径替换为 <LOCAL_TEMP_DIR>，并清理 1 处行尾空白；其余内容与来源逐字节复核一致。"
+        },
+        {
+          "path": "docs/research/ai-context-compaction-industry-2026-12-11/06-llamaindex.md",
+          "status": "checked",
+          "reason": "仓外原文直接落盘；无本机绝对路径/用户名 token，与来源逐字节一致；两代 Memory 结论与 release 坐标保留。"
+        },
+        {
+          "path": "docs/research/ai-context-compaction-industry-2026-12-11/07-letta.md",
+          "status": "checked",
+          "reason": "仓外原文直接落盘；2 处本机只读快照路径替换为 <LOCAL_CLONE_DIR>，并删除末尾多余空行；版本基线、证据/推断分栏与限制说明未改。"
+        },
+        {
+          "path": "docs/research/ai-context-compaction-industry-2026-12-11/08-vercel-ai-sdk-compaction.md",
+          "status": "checked",
+          "reason": "仓外原文直接落盘；无本机绝对路径/用户名 token，与来源逐字节一致；commit/tag 差异说明保留。"
+        },
+        {
+          "path": "docs/research/ai-context-compaction-industry-2026-12-11/09-ag-ui-event-compaction.md",
+          "status": "checked",
+          "reason": "仓外原文直接落盘；3 处本机临时目录/通配路径替换为 <LOCAL_TEMP_DIR>，实测数据、版本差异与文档矛盾记录未改。"
+        },
+        {
+          "path": "docs/research/ai-context-compaction-industry-2026-12-11/10-copilotkit-context-layers.md",
+          "status": "checked",
+          "reason": "仓外原文直接落盘；无本机绝对路径/用户名 token，与来源逐字节一致；职责边界与一句话总结保留。"
+        },
+        {
+          "path": "docs/research/ai-context-compaction-industry-2026-12-11/11-librechat-open-webui-context.md",
+          "status": "checked",
+          "reason": "仓外原文直接落盘（卡住进程停止前已完整 407 行，不重跑）；1 行 2 处本机克隆路径替换为 <LOCAL_TEMP_DIR>，并清理 1 处行尾空白，结论与 NOT_RUN 保留。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅新增 Markdown 调研原文，未新增、升级或替换任何依赖。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "没有 Java、TypeScript、Vue 代码或 API/JSON 契约变化。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改日志、异常处理、重试或对外错误文案；文档不在运行时链路上。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改产品交互、界面、卡片或用户可见文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改本项目 SSE/AG-UI、Redis、锁、事务或并发实现；原文只描述外部框架。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改流解析、UTF-8 或代理对处理代码与说明。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐份核对来源、行数与首尾完整性，并做脱敏前后 diff：仅路径行变化；实际执行 check-docs（仅既有 4 处旧仓名命中）与 check-d6-sync --standards；未运行任何外部框架实例，真实阈值/并发/故障验证为 NOT_RUN。"
+        }
+      }
     }
   ]
 }
