@@ -1728,6 +1728,47 @@
           "reason": "四项行为改动均先写测试见 RED 再 GREEN（summaryProgressHookFailureIsLoggedAsWarnWithoutChangingTheOutcome、interruptedProbeLogsWarnAndKeepsTheUnreachableResult、warnProbeFailureLogStripsSensitiveThrowableContext、abbreviatedArgumentPreviewNeverSplitsAGrapheme、longOptionLabelIsTruncatedOnAGraphemeBoundary、阻断原因按 code 映射、压缩计时按秒向上取整）；Optional 两项特征测试在重构前即通过，无 RED，如实记录；相邻方法单点回归均通过（item1b 两项与相邻五项曾合并运行被指出口径问题后，已分别单点重跑，证据为 remaining-standards-method-*.log 七个日志，均 Tests run: 1 且 Failures/Errors 为 0；旧合并日志仅历史保留，不作单点证据）；后端 compile BUILD SUCCESS、Checkstyle 0 违规，前端 typecheck/lint exit 0，后端 5 文件 IDEA Reformat 完成；DeepSeek 两轮审查 APPROVED，K3 最终审查 APPROVED；未跑全量测试与 E2E，PMD 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:1e6f23fbcddc6580c88397eb51611a5a0d1fe1c87f90934782397cd0db5f2126",
+      "status": "reviewed",
+      "reason": "本批仅更新1个非测试文档 docs/delivery/htax-multi-instance-sse-stuck-remediation-plan-2026-12-12.md，把它从两项修复定稿为三项修复：①5s attach 节拍内幂等重订唤醒订阅（异常时稳定 key sse-wake-retry 采样 WARN、回退 wakeRegistered=false、继续执行 30s 对账且节拍不死）；②beginDrive 在 emitLock 内取 driveGeneration 令牌、endDrive 仅在代次匹配且仍驱动时复位 drivingHere 并在解锁后恢复 syncAttachKeepalive，两个驱动入口用嵌套 finally；③ResumeService 新增 public 只读 isResuming(String, TenantUser)，ConfirmGate.isStillDriving 在快照非终态与 epoch 匹配后追加该判据，服务缺席、identity 为 null 或读取异常保守返回 true，markDrivingForDispatch 保留 dispatchInFlight、hasActiveLatch、isStillDriving 三条件。文档同时写明不新增跨实例 pending 通知、不新增 Redis 键/线程/状态机、租约 TTL 保持 30s、不增加第二次 35s 重试、不清理 latch、不改 PENDING_UNRESOLVED，并给出前两项四场景与租约 8 个单点测试验收。当前仓只改该方案文档，无生产代码改动、无产品功能变化；htax 侧按同名类/方法定位，主仓路径与行号仅作参考。证据为 K3 最终审查 APPROVED；本仓未跑测试与 E2E，PMD 为 NOT_RUN。",
+      "reviewedAt": "2026-12-12T22:32:25+08:00",
+      "reviewer": "DeepSeek agent-405；K3 agent-1724",
+      "specChanges": [],
+      "files": [
+        {"path": "docs/delivery/htax-multi-instance-sse-stuck-remediation-plan-2026-12-12.md", "status": "checked", "reason": "方案文档定稿为三项修复：wake 5s 重订（含稳定 key 采样 WARN、wakeRegistered 回退、对账不终止）、drivingHere 令牌复位（beginDrive 临界区取 token、endDrive 代次匹配且仍驱动才清位、解锁后恢复 attach 保活、chat 与 driveResumed 嵌套 finally）、续租判据（isResuming 只读且身份隔离、isStillDriving 六步顺序、服务缺席/identity null/异常保守为 true、markDrivingForDispatch 三条件原样保留）；另含禁止修改点、四项必验场景、租约 8 个单点测试、上线顺序与回滚；全文无两处修复或可选措辞，无生产代码引用变更。"}
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "纯文档更新，未新增依赖、未改 import 或工具选型；文中复用既有 LogSampling、LogSafeThrowables、LocalRunKey、LeaseService 等能力，未引入新库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "文档所述新增方法为 public 只读 isResuming(String, TenantUser)，Javadoc 说明键与只读语义；isStillDriving 签名不变；本仓无 Java 代码改动。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "文档规定 wake 重订异常用稳定 key 采样 WARN 并携带 runId 与 Throwable，续租状态读取异常保留既有 WARN 与保守返回 true；本仓无日志代码改动。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "文档不涉及用户文案、卡片或 i18n；仅明确 SUSPENDED 不被伪造成终态、不新增业务静默超时。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "文档明确不改 SSE 协议、Redis 键与 TTL（租约仍 30s）、30s 对账周期与并发语义；不新增 pending 通知、线程或状态机，不改 latch 与 PENDING_UNRESOLVED。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "文档不涉及 UTF-8 解码、字素边界或流式帧解析，未改任何截断与解析口径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "文档为三项修复定稿并给出可执行验收：前两项四场景（含 wake 首订返回 false 与抛异常两种）与租约 8 个单点测试（身份隔离、服务缺席回退、读异常保守、续租随 isResuming 停止、真实 latch 保护、PENDING 不驱动、多卡挂起、A/B 恰好一次接管）；K3 最终审查 APPROVED；本仓未跑测试与 E2E，PMD 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }
