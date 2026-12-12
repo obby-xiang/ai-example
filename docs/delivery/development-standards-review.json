@@ -610,6 +610,81 @@
           "reason": "逐 hunk 对照 05:17/404/409 与复审报告，确认两行修正一致且无其他改动；实际执行 check-docs（仅既有 4 处旧仓名命中）与 check-d6-sync --standards；未运行外部产品，动态验证仍为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:4a9049d1dbf247a4b55fcb384cf3cb71edfc0eeaa8a476813da4550c45625177",
+      "status": "reviewed",
+      "reason": "新增临时任务型对话专项调研目录：00跨项目总结、01临时会话TTL、02任务型Agent与HITL、03工具结果Artifact、04 DeepSeek官方协议、05压缩成本缓存及README。五份原文均以官方文档/实际源码为主并记录版本、URL、行号、事实/推断/NOT_RUN；分组独立复核后逐项修正Redis GT、样本外推、Letta pending、ADK scope、DeepSeek缓存、成本公式与Anthropic后台等边界，01-05均APPROVED；00总结修正五份事实+一份模型投影、待决记录载体、Artifact建议和厂商特定行为后，独立DeepSeek与K3均APPROVED。仅研究文档，不选择施工架构、不改产品实现。",
+      "reviewedAt": "2026-12-12T02:51:13+08:00",
+      "reviewer": "DeepSeek调研agent-370/371/383/384/398；独立DeepSeek agent-293/294/399；K3 agent-1723",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/research/ai-temporary-dialogue-industry-2026-12-12/00-调研总结.md",
+          "status": "checked",
+          "reason": "264行跨项目总结，覆盖事实分层、恢复、HITL、Artifact、TTL、DeepSeek、预算触发、成本、失败降级和不引入长期记忆；五份事实+一份模型投影一致，独立DeepSeek agent-399与K3 agent-1723终审APPROVED。"
+        },
+        {
+          "path": "docs/research/ai-temporary-dialogue-industry-2026-12-12/01-ephemeral-session-ttl.md",
+          "status": "checked",
+          "reason": "468行TTL报告，覆盖Redis、LangGraph、CopilotKit、OpenAI、LibreChat、Open WebUI、Chainlit；GT无TTL键返回0、样本限定、至少30天及chatId行号均经独立复核修正并APPROVED。"
+        },
+        {
+          "path": "docs/research/ai-temporary-dialogue-industry-2026-12-12/02-task-agent-context-hitl.md",
+          "status": "checked",
+          "reason": "任务型Agent报告，区分业务现场、历史消息与pending；补Letta local压缩保护及server审批边界、AG-UI/OpenAI/LangGraph恢复语义，独立复核APPROVED。"
+        },
+        {
+          "path": "docs/research/ai-temporary-dialogue-industry-2026-12-12/03-tool-result-artifacts.md",
+          "status": "checked",
+          "reason": "Artifact报告，覆盖Vercel、MCP、Letta、OpenAI/Anthropic、Google ADK；明确scope不等于TTL、SDK不保证工具不重跑，信封字段为项目建议非行业标准，独立复核APPROVED。"
+        },
+        {
+          "path": "docs/research/ai-temporary-dialogue-industry-2026-12-12/04-deepseek-context-protocol.md",
+          "status": "checked",
+          "reason": "762行DeepSeek官方报告，核实1M/384K、usage/cache、tools下reasoning完整回传、无托管压缩、官方tokenizer与harness示例；1M不等同应用配置，独立复核APPROVED。"
+        },
+        {
+          "path": "docs/research/ai-temporary-dialogue-industry-2026-12-12/05-compaction-cost-cache.md",
+          "status": "checked",
+          "reason": "507行成本报告，通用式含q/h/m、冷热路线、缓存写价和未来命中率；数字仅位于严格假设附录，Anthropic on-demand后台与Vercel同步语义经复核修正并APPROVED。"
+        },
+        {
+          "path": "docs/research/ai-temporary-dialogue-industry-2026-12-12/README.md",
+          "status": "checked",
+          "reason": "索引五份报告及00总结，声明场景、版本/源码证据、官方示例不等于契约、事实/推断/NOT_RUN和不直接施工边界。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅新增Markdown研究文档，未新增、升级或替换依赖。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "未修改Java、TypeScript、Vue代码或API/JSON契约。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改产品日志、异常、重试或用户错误文案；报告仅分析外部机制。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改产品交互、界面、卡片或用户可见文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改本项目Redis、锁、事务、并发或协议实现；TTL/CAS建议属于研究映射。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改SSE、UTF-8、代理对或流解析实现。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "五份原文分组独立事实复核并逐项返修，00总结经独立DeepSeek和K3终审；check-docs第1-4、6项PASS，第5项仅既有4个历史命名命中，本机worktree路径已改占位符；staged指纹4a9049d1。未运行外部产品、真实模型、tokenizer量化、并发压缩或故障注入，均保留NOT_RUN。"
+        }
+      }
     }
   ]
 }
