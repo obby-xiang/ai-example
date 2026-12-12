@@ -1,6 +1,7 @@
 package com.example.configmgr.task.service;
 
 import com.example.configmgr.task.entity.Task;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.LinkedHashMap;
@@ -45,16 +46,16 @@ public final class TaskSteps {
 
     public static String first(Task.TaskType type) {
         List<String> steps = sequence(type);
-        return steps.isEmpty() ? SELECT_DEFS : steps.getFirst();
+        return CollectionUtils.isEmpty(steps) ? SELECT_DEFS : steps.getFirst();
     }
 
     public static String normalize(String step) {
-        return StringUtils.trimToEmpty(step).toUpperCase(Locale.ROOT);
+        return StringUtils.upperCase(StringUtils.trimToEmpty(step), Locale.ROOT);
     }
 
     public static boolean isKnownFor(Task.TaskType type, String step) {
         String normalized = normalize(step);
-        if (normalized.isEmpty()) {
+        if (StringUtils.isEmpty(normalized)) {
             return false;
         }
         return DONE.equals(normalized) || sequence(type).contains(normalized);

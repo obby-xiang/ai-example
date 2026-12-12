@@ -7,6 +7,7 @@ import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.beans.ConversionNotSupportedException;
 import org.springframework.beans.TypeMismatchException;
 import org.springframework.http.HttpHeaders;
@@ -351,9 +352,10 @@ public class GlobalExceptionHandler {
             if (current instanceof SQLException sql) {
                 String state = sql.getSQLState();
                 int code = sql.getErrorCode();
-                String message = StringUtils.defaultString(sql.getMessage()).toLowerCase(Locale.ROOT);
+                String message = StringUtils.lowerCase(StringUtils.defaultString(sql.getMessage()), Locale.ROOT);
                 if ("23506".equals(state) || code == 1452
-                        || message.contains("referential integrity") || message.contains("foreign key")) {
+                        || Strings.CS.contains(message, "referential integrity")
+                        || Strings.CS.contains(message, "foreign key")) {
                     return true;
                 }
             }
@@ -422,8 +424,8 @@ public class GlobalExceptionHandler {
             return false;
         }
         String accept = request.getHeader("Accept");
-        return accept != null && accept.toLowerCase(Locale.ROOT)
-                .contains(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+        return accept != null && Strings.CS.contains(StringUtils.lowerCase(accept, Locale.ROOT),
+                MediaType.APPLICATION_PROBLEM_JSON_VALUE);
     }
 
     /**
@@ -435,6 +437,6 @@ public class GlobalExceptionHandler {
         }
         String contentType = response.getContentType();
         return response.isCommitted()
-                || (contentType != null && contentType.startsWith(MediaType.TEXT_EVENT_STREAM_VALUE));
+                || (contentType != null && Strings.CS.startsWith(contentType, MediaType.TEXT_EVENT_STREAM_VALUE));
     }
 }

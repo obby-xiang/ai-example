@@ -28,72 +28,72 @@ package com.example.configmgr.ai.tenant;
  */
 public final class RunIdentityScope {
 
-	private static final Scope NONE = () -> {
-	};
+    private static final Scope NONE = () -> {
+    };
 
-	private RunIdentityScope() {
-	}
+    private RunIdentityScope() {
+    }
 
-	/**
-	 * 可关闭的作用域（{@code close()} 不抛受检异常，可直接用于 try-with-resources）。
-	 */
-	@FunctionalInterface
-	public interface Scope extends AutoCloseable {
+    /**
+     * 可关闭的作用域（{@code close()} 不抛受检异常，可直接用于 try-with-resources）。
+     */
+    @FunctionalInterface
+    public interface Scope extends AutoCloseable {
 
-		@Override
-		void close();
+        @Override
+        void close();
 
-	}
+    }
 
-	/**
-	 * 按记录里的身份建立作用域。
-	 *
-	 * <p>身份<b>不可用</b>（{@code 0/0}、负值、缺字段）时不是"什么都不做"：清空线程身份并返回可关闭
-	 * 句柄（关闭即还原进入前的身份）。语义 = <b>这条记录没有身份</b>，于是这一拍也不得以调用者身份执行。
-	 *
-	 * @param tenantId 记录里的租户（{@code <=0} = 无身份/旧记录）
-	 * @param userId   记录里的用户（{@code 0} = 无身份/旧记录；{@code -1} = 系统账号）
-	 */
-	public static Scope open(long tenantId, long userId) {
-		if (!usable(tenantId, userId)) {
-			return denied();
-		}
-		RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(tenantId, userId);
-		return scope::close;
-	}
+    /**
+     * 按记录里的身份建立作用域。
+     *
+     * <p>身份<b>不可用</b>（{@code 0/0}、负值、缺字段）时不是"什么都不做"：清空线程身份并返回可关闭
+     * 句柄（关闭即还原进入前的身份）。语义 = <b>这条记录没有身份</b>，于是这一拍也不得以调用者身份执行。
+     *
+     * @param tenantId 记录里的租户（{@code <=0} = 无身份/旧记录）
+     * @param userId   记录里的用户（{@code 0} = 无身份/旧记录；{@code -1} = 系统账号）
+     */
+    public static Scope open(long tenantId, long userId) {
+        if (!isUsable(tenantId, userId)) {
+            return denied();
+        }
+        RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(tenantId, userId);
+        return scope::close;
+    }
 
-	/**
-	 * 按已解析的身份建立作用域；{@code null} = 该记录没有身份（清空线程身份）。
-	 */
-	public static Scope open(TenantUser identity) {
-		if (identity == null) {
-			return denied();
-		}
-		return open(identity.tenantId(), identity.userId());
-	}
+    /**
+     * 按已解析的身份建立作用域；{@code null} = 该记录没有身份（清空线程身份）。
+     */
+    public static Scope open(TenantUser identity) {
+        if (identity == null) {
+            return denied();
+        }
+        return open(identity.tenantId(), identity.userId());
+    }
 
-	/**
-	 * <b>显式无身份</b>作用域：清空线程绑定，关闭时还原。
-	 *
-	 * <p>当前线程本来就没有身份时返回无副作用的句柄（常见路径，不额外分配线程状态）。
-	 */
-	public static Scope denied() {
-		if (RequestContextUtils.currentOrNull() == null) {
-			return NONE;
-		}
-		RequestContextUtils.SafeCloseable scope = RequestContextUtils.clearContext();
-		return scope::close;
-	}
+    /**
+     * <b>显式无身份</b>作用域：清空线程绑定，关闭时还原。
+     *
+     * <p>当前线程本来就没有身份时返回无副作用的句柄（常见路径，不额外分配线程状态）。
+     */
+    public static Scope denied() {
+        if (RequestContextUtils.currentOrNull() == null) {
+            return NONE;
+        }
+        RequestContextUtils.SafeCloseable scope = RequestContextUtils.clearContext();
+        return scope::close;
+    }
 
-	/**
-	 * 记录身份是否可用于建立作用域。
-	 *
-	 * <p>{@code userId=-1}（系统账号）可用；{@code 0} 与负于 -1 的值都视为"无身份"，
-	 * 与 {@link TenantUser} 的构造约束一致 —— 但这里<b>不抛异常</b>：旧快照是合法数据，
-	 * 只是没有身份。
-	 */
-	public static boolean usable(long tenantId, long userId) {
-		return tenantId > 0L && (userId > 0L || userId == TenantUser.SYSTEM_USER_ID);
-	}
+    /**
+     * 记录身份是否可用于建立作用域。
+     *
+     * <p>{@code userId=-1}（系统账号）可用；{@code 0} 与负于 -1 的值都视为"无身份"，
+     * 与 {@link TenantUser} 的构造约束一致 —— 但这里<b>不抛异常</b>：旧快照是合法数据，
+     * 只是没有身份。
+     */
+    public static boolean isUsable(long tenantId, long userId) {
+        return tenantId > 0L && (userId > 0L || userId == TenantUser.SYSTEM_USER_ID);
+    }
 
 }

@@ -10,10 +10,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
+import org.apache.commons.lang3.math.NumberUtils;
 import org.springframework.data.domain.Range;
-import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.stream.ByteRecord;
 import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.data.redis.core.RedisCallback;
@@ -27,9 +29,9 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.OptionalLong;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -994,7 +996,7 @@ public class RedisFrameStore implements FrameStore {
             throw new IllegalStateException("Sequence script returned null");
         }
         long seq = scriptSeq(result.getFirst());
-        boolean degraded = result.size() > 1 && scriptSeq(result.get(1)) != 0L;
+        boolean degraded = CollectionUtils.size(result) > 1 && scriptSeq(result.get(1)) != 0L;
         return new SeqAllocation(seq, degraded);
     }
 
@@ -1019,11 +1021,7 @@ public class RedisFrameStore implements FrameStore {
     }
 
     private static long parseSeq(String text) {
-        try {
-            return Long.parseLong(text.trim());
-        } catch (RuntimeException ex) {
-            return 0L;
-        }
+        return NumberUtils.toLong(StringUtils.trimToEmpty(text), 0L);
     }
 
     /**
@@ -1048,7 +1046,7 @@ public class RedisFrameStore implements FrameStore {
     AppendResult appendAndGetSeq(String runId, Map<String, Object> frame, PayloadFactory payloadFactory,
                                  long expectedEpoch) {
         String type = String.valueOf(frame.get("type"));
-        if (RunStore.HEARTBEAT_TYPE.equals(type)) {
+        if (Objects.equals(RunStore.HEARTBEAT_TYPE, type)) {
             return AppendResult.skipped();
         }
         long seq = seqOf(frame);
@@ -1063,7 +1061,8 @@ public class RedisFrameStore implements FrameStore {
             return AppendResult.skipped();
         }
         RunState state = state(runId);
-        int window = windowForPayload(state.observedPayloadBytes.accumulateAndGet(payload.length, Math::max));
+        int window = windowForPayload(
+                state.observedPayloadBytes.accumulateAndGet(ArrayUtils.getLength(payload), Math::max));
         noteByteGovernance(runId, state, window);
         return appendExact(runId, frame, type, seq, payload, Math.max(1L, ttl().toSeconds()), window, expectedEpoch);
     }
@@ -1113,57 +1112,22 @@ public class RedisFrameStore implements FrameStore {
     public AppendResult appendAndAllocateSeq(String runId, Map<String, Object> frame, PayloadFactory payloadFactory,
                                              SnapshotCandidate snapshot, long expectedEpoch) {
         String type = String.valueOf(frame.get("type"));
-        if (RunStore.HEARTBEAT_TYPE.equals(type)) {
+        if (Objects.equals(RunStore.HEARTBEAT_TYPE, type)) {
             return AppendResult.skipped();
         }
         long placeholder = snapshot == null ? newSeqPlaceholder() : snapshot.placeholderSeq();
         String snapshotJson = snapshot == null ? "" : snapshot.json();
-        if (snapshot != null && (snapshotJson == null || snapshotJson.isEmpty()
-                || !snapshotJson.contains(Long.toString(placeholder)))) {
-            log.error("ui snapshot candidate cannot be materialized uniquely runId={} type={} (frame not archived)",
-                    runId, type);
+        int snapshotPlaceholders = verifySnapshotCandidate(runId, type, snapshot, snapshotJson, placeholder);
+        if (snapshotPlaceholders < 0) {
             return AppendResult.skipped();
         }
-        long configuredBudget = this.properties.getStream().getByteBudget();
-        long snapshotByteBudget = configuredBudget > 0 ? configuredBudget : snapshotByteLimit;
-        if (snapshot != null
-                && snapshotJson.getBytes(StandardCharsets.UTF_8).length > snapshotByteBudget) {
-            log.error("ui snapshot exceeds stream byte budget runId={} type={} bytes={} budget={} "
-                            + "(frame not archived; no truncation)", runId, type,
-                    snapshotJson.getBytes(StandardCharsets.UTF_8).length, snapshotByteBudget);
-            return AppendResult.skipped();
-        }
-        // 1) 在"每次出帧唯一"的号占位下产负载：占位是 18 位数字，恒 ≥ 任何真实号 ⇒
-        //    这里的截断判定对任何最终号都成立（最终号只会更窄）。
-        int snapshotPlaceholders = 0;
-        if (snapshot != null) {
-            snapshotPlaceholders = snapshotPlaceholderCount(snapshotJson, Long.toString(placeholder));
-            if (snapshotPlaceholders <= 0) {
-                log.error("ui snapshot candidate carries the seq placeholder outside coveredSeq/snapshotVersion/"
-                                + "parts[].seq runId={} type={} (frame not archived; business payload must not carry it)",
-                        runId, type);
-                return AppendResult.skipped();
-            }
-        }
-        frame.put(FIELD_SEQ, placeholder);
-        byte[] placeholderPayload = producePayload(runId, type, frame, payloadFactory);
-        if (placeholderPayload == null) {
-            frame.remove(FIELD_SEQ);
-            return AppendResult.skipped();
-        }
-        SeqSplit split = SeqSplit.of(placeholderPayload, placeholder);
-        if (split == null) {
-            // 占位在负载里定位不到/不唯一（随机 18 位数字，正常不可能命中）：**明确失败**。
-            // 绝不退化成"先取号、再按精确号落档"的两步式 —— 那条路会重新打开"取到低号却被表尾越过"
-            // 的窗口，正是要消灭的形态。
-            frame.remove(FIELD_SEQ);
-            log.error("event log cannot locate seq placeholder uniquely runId={} type={} (frame not archived; never degrade)",
-                    runId, type);
+        PayloadSplit prepared = buildPlaceholderPayload(runId, type, frame, payloadFactory, placeholder);
+        if (prepared == null) {
             return AppendResult.skipped();
         }
         RunState state = state(runId);
         int window = windowForPayload(
-                state.observedPayloadBytes.accumulateAndGet(placeholderPayload.length, Math::max));
+                state.observedPayloadBytes.accumulateAndGet(prepared.payloadLength(), Math::max));
         noteByteGovernance(runId, state, window);
         long ttlSeconds = Math.max(1L, ttl().toSeconds());
         String token = UUID.randomUUID().toString();
@@ -1171,9 +1135,71 @@ public class RedisFrameStore implements FrameStore {
         // 回包未知的重试<b>最多一次</b>：每次重试都是持出帧锁跑一遍脚本
         // （INCR + XADD），回包持续丢失时多试只会把锁占住更久；而同 token 的幂等判定是确定性的
         // —— 第二次认不出，第三次也不会认出。
-        return appendWithRetries(runId, frame, type, split, state, token, ttlSeconds, window, forceRepair,
-                expectedEpoch, 0L, snapshotPlaceholders, snapshotJson, Long.toString(placeholder),
-                snapshot == null ? 0L : snapshot.version());
+        return appendWithRetries(runId, frame, type, prepared.split(), state, token, ttlSeconds, window,
+                forceRepair, expectedEpoch, 0L, snapshotPlaceholders, snapshotJson,
+                Long.toString(placeholder), snapshot == null ? 0L : snapshot.version());
+    }
+
+    /**
+     * 校验快照候选并在失败时记错误日志：无候选返回 {@code 0}；候选无法唯一物化、超出流字节预算
+     * 或占位出现次数不符时返回 {@code -1}（调用方不落档）。
+     */
+    private int verifySnapshotCandidate(String runId, String type, SnapshotCandidate snapshot,
+                                        String snapshotJson, long placeholder) {
+        if (snapshot == null) {
+            return 0;
+        }
+        if (StringUtils.isEmpty(snapshotJson)
+                || !Strings.CS.contains(snapshotJson, Long.toString(placeholder))) {
+            log.error("ui snapshot candidate cannot be materialized uniquely runId={} type={} (frame not archived)",
+                    runId, type);
+            return -1;
+        }
+        long configuredBudget = this.properties.getStream().getByteBudget();
+        long snapshotByteBudget = configuredBudget > 0 ? configuredBudget : snapshotByteLimit;
+        if (ArrayUtils.getLength(snapshotJson.getBytes(StandardCharsets.UTF_8)) > snapshotByteBudget) {
+            log.error("ui snapshot exceeds stream byte budget runId={} type={} bytes={} budget={} "
+                            + "(frame not archived; no truncation)", runId, type,
+                    ArrayUtils.getLength(snapshotJson.getBytes(StandardCharsets.UTF_8)), snapshotByteBudget);
+            return -1;
+        }
+        int snapshotPlaceholders = snapshotPlaceholderCount(snapshotJson, Long.toString(placeholder));
+        if (snapshotPlaceholders <= 0) {
+            log.error("ui snapshot candidate carries the seq placeholder outside coveredSeq/snapshotVersion/"
+                            + "parts[].seq runId={} type={} (frame not archived; business payload must not carry it)",
+                    runId, type);
+            return -1;
+        }
+        return snapshotPlaceholders;
+    }
+
+    /**
+     * 在"每次出帧唯一"的号占位下产负载：占位是 18 位数字，恒 ≥ 任何真实号 ⇒
+     * 这里的截断判定对任何最终号都成立（最终号只会更窄）。
+     *
+     * <p>占位在负载里定位不到/不唯一（随机 18 位数字，正常不可能命中）时**明确失败**，
+     * 绝不退化成"先取号、再按精确号落档"的两步式 —— 那条路会重新打开"取到低号却被表尾越过"
+     * 的窗口，正是要消灭的形态。
+     */
+    private PayloadSplit buildPlaceholderPayload(String runId, String type, Map<String, Object> frame,
+                                                 PayloadFactory payloadFactory, long placeholder) {
+        frame.put(FIELD_SEQ, placeholder);
+        byte[] placeholderPayload = producePayload(runId, type, frame, payloadFactory);
+        if (placeholderPayload == null) {
+            frame.remove(FIELD_SEQ);
+            return null;
+        }
+        SeqSplit split = SeqSplit.of(placeholderPayload, placeholder);
+        if (split == null) {
+            frame.remove(FIELD_SEQ);
+            log.error("event log cannot locate seq placeholder uniquely runId={} type={} (frame not archived; never degrade)",
+                    runId, type);
+            return null;
+        }
+        return new PayloadSplit(split, ArrayUtils.getLength(placeholderPayload));
+    }
+
+    private record PayloadSplit(SeqSplit split, int payloadLength) {
     }
 
     /**
@@ -1187,21 +1213,24 @@ public class RedisFrameStore implements FrameStore {
         JsonNode root;
         try {
             root = AiJsonUtils.OBJECT_MAPPER.readTree(json);
-        }
-        catch (JsonProcessingException ex) {
+        } catch (JsonProcessingException ex) {
+            if (LogSampling.canAcquire("snapshot-placeholder-count-failed")) {
+                log.warn("snapshot placeholder count read failed placeholder={} jsonChars={} (treated as mismatch)",
+                        placeholder, StringUtils.length(json), ex);
+            }
             return -1;
         }
-        if (root == null || !root.isObject() || !placeholder.equals(nodeText(root.get("coveredSeq")))) {
+        if (root == null || !root.isObject() || ObjectUtils.notEqual(placeholder, nodeText(root.get("coveredSeq")))) {
             return -1;
         }
         int expected = 1;
-        if (placeholder.equals(nodeText(root.get("snapshotVersion")))) {
+        if (Objects.equals(placeholder, nodeText(root.get("snapshotVersion")))) {
             expected++;
         }
         JsonNode parts = root.get("parts");
         if (parts != null && parts.isArray()) {
             for (JsonNode part : parts) {
-                if (placeholder.equals(nodeText(part.get("seq")))) {
+                if (Objects.equals(placeholder, nodeText(part.get("seq")))) {
                     expected++;
                 }
             }
@@ -1215,23 +1244,23 @@ public class RedisFrameStore implements FrameStore {
 
     private static int countOccurrences(String text, String token) {
         int count = 0;
-        int from = text.indexOf(token);
+        int from = Strings.CS.indexOf(text, token);
         while (from >= 0) {
             count++;
-            from = text.indexOf(token, from + token.length());
+            from = Strings.CS.indexOf(text, token, from + StringUtils.length(token));
         }
         return count;
     }
 
     private static String terminalIdentity(Map<String, Object> frame) {
         String type = String.valueOf(frame.get("type"));
-        if ("done".equals(type)) {
-            return Boolean.TRUE.equals(frame.get("cancelled")) ? "done:1" : "done:0";
+        if (Objects.equals("done", type)) {
+            return Objects.equals(Boolean.TRUE, frame.get("cancelled")) ? "done:1" : "done:0";
         }
-        if ("error".equals(type)) {
+        if (Objects.equals("error", type)) {
             Object code = frame.get("code");
             return "error:" + (code == null ? "" : String.valueOf(code))
-                    + (Boolean.TRUE.equals(frame.get("unconfirmed")) ? ":u1" : ":u0");
+                    + (Objects.equals(Boolean.TRUE, frame.get("unconfirmed")) ? ":u1" : ":u0");
         }
         return "";
     }
@@ -1259,40 +1288,63 @@ public class RedisFrameStore implements FrameStore {
         if (CollectionUtils.isEmpty(result)) {
             throw new IllegalStateException("Atomic archive script returned null");
         }
+        AppendAllocation allocation = decodeAppendResult(result);
+        if (allocation.degraded()) {
+            state.repairDegraded.set(true);
+            RedisDegradation.record(RedisDegradation.A4_FRAME_TAIL_READ);
+            if (state.repairDegradedWarned.compareAndSet(false, true)) {
+                log.warn("archive degraded runId={} (tail/probe unreadable or corrupt; append degraded or refused; next append re-anchors)", runId);
+            }
+        } else if (allocation.seq() > 0L) {
+            state.repairDegraded.set(false);
+        }
+        return allocation;
+    }
+
+    /**
+     * 解码脚本回包：序号、降级位、结局、快照错误/采纳结果与裁剪信息。
+     */
+    private static AppendAllocation decodeAppendResult(List<?> result) {
         long seq = scriptSeq(result.getFirst());
         boolean degraded = scriptSeq(result.get(1)) != 0L;
-        boolean idempotent = result.size() > 2 && scriptSeq(result.get(2)) != 0L;
-        String replyOutcome = result.size() > 3 ? scriptText(result.get(3)) : "";
-        String snapshotError = switch (replyOutcome) {
+        boolean idempotent = CollectionUtils.size(result) > 2 && scriptSeq(result.get(2)) != 0L;
+        String replyOutcome = CollectionUtils.size(result) > 3 ? scriptText(result.get(3)) : "";
+        String snapshotError = snapshotErrorOf(replyOutcome);
+        FrameStore.AppendOutcome outcome = snapshotError != null ? FrameStore.AppendOutcome.SKIPPED
+                : appendOutcomeOf(replyOutcome, idempotent);
+        byte[] archivedPayload = CollectionUtils.size(result) > 4 ? scriptPayload(result.get(4)) : null;
+        boolean snapshotAccepted = CollectionUtils.size(result) > 5 && scriptSeq(result.get(5)) != 0L;
+        long acceptedSnapshotVersion = CollectionUtils.size(result) > 6 ? scriptSeq(result.get(6)) : 0L;
+        // 真实裁剪 = 脚本确认"本次落档让幸存首条前移"（XTRIM 真的丢了条目）；未裁剪一律 false。
+        boolean trimmed = CollectionUtils.size(result) > 7 && scriptSeq(result.get(7)) != 0L;
+        long lenBeforeTrim = CollectionUtils.size(result) > 8 ? scriptSeq(result.get(8)) : 0L;
+        long lowWater = CollectionUtils.size(result) > 9 ? scriptSeq(result.get(9)) : 0L;
+        return new AppendAllocation(seq, degraded, outcome, archivedPayload, snapshotError, snapshotAccepted,
+                acceptedSnapshotVersion, trimmed, lenBeforeTrim, lowWater);
+    }
+
+    /**
+     * 脚本回包里的快照错误码；其他回包返回 {@code null}。
+     */
+    private static String snapshotErrorOf(String replyOutcome) {
+        return switch (replyOutcome) {
             case "SNAPSHOT_STATE_INVALID", "SNAPSHOT_WRITE_FAILED", "SNAPSHOT_ROLLBACK_FAILED", "SNAPSHOT_STALE" ->
                     replyOutcome;
             default -> null;
         };
-        FrameStore.AppendOutcome outcome = snapshotError != null ? FrameStore.AppendOutcome.SKIPPED : switch (replyOutcome) {
+    }
+
+    /**
+     * 脚本回包的归档结局；快照错误已由调用方先行处理。
+     */
+    private static FrameStore.AppendOutcome appendOutcomeOf(String replyOutcome, boolean idempotent) {
+        return switch (replyOutcome) {
             case "IDEMPOTENT" -> FrameStore.AppendOutcome.IDEMPOTENT;
             case "TERMINAL_IDEMPOTENT" -> FrameStore.AppendOutcome.TERMINAL_IDEMPOTENT;
             case "TERMINAL_CONFLICT" -> FrameStore.AppendOutcome.TERMINAL_CONFLICT;
             case "TERMINAL_AFTER" -> FrameStore.AppendOutcome.TERMINAL_AFTER;
             default -> idempotent ? FrameStore.AppendOutcome.IDEMPOTENT : FrameStore.AppendOutcome.APPENDED;
         };
-        byte[] archivedPayload = result.size() > 4 ? scriptPayload(result.get(4)) : null;
-        boolean snapshotAccepted = result.size() > 5 && scriptSeq(result.get(5)) != 0L;
-        long acceptedSnapshotVersion = result.size() > 6 ? scriptSeq(result.get(6)) : 0L;
-        // 真实裁剪 = 脚本确认"本次落档让幸存首条前移"（XTRIM 真的丢了条目）；未裁剪一律 false。
-        boolean trimmed = result.size() > 7 && scriptSeq(result.get(7)) != 0L;
-        long lenBeforeTrim = result.size() > 8 ? scriptSeq(result.get(8)) : 0L;
-        long lowWater = result.size() > 9 ? scriptSeq(result.get(9)) : 0L;
-        if (degraded) {
-            state.repairDegraded.set(true);
-            RedisDegradation.record(RedisDegradation.A4_FRAME_TAIL_READ);
-            if (state.repairDegradedWarned.compareAndSet(false, true)) {
-                log.warn("archive degraded runId={} (tail/probe unreadable or corrupt; append degraded or refused; next append re-anchors)", runId);
-            }
-        } else if (seq > 0L) {
-            state.repairDegraded.set(false);
-        }
-        return new AppendAllocation(seq, degraded, outcome, archivedPayload, snapshotError, snapshotAccepted,
-                acceptedSnapshotVersion, trimmed, lenBeforeTrim, lowWater);
     }
 
     private static String scriptText(Object value) {
@@ -1307,7 +1359,7 @@ public class RedisFrameStore implements FrameStore {
 
     private static byte[] scriptPayload(Object value) {
         String text = scriptText(value);
-        return text.isEmpty() ? null : text.getBytes(StandardCharsets.UTF_8);
+        return StringUtils.isEmpty(text) ? null : text.getBytes(StandardCharsets.UTF_8);
     }
 
     private AppendResult appendWithRetries(String runId, Map<String, Object> frame, String type, SeqSplit split,
@@ -1334,25 +1386,7 @@ public class RedisFrameStore implements FrameStore {
                 continue;
             }
             if (allocation.snapshotError() != null) {
-                // 快照失败不是可重试的网络故障：重试只会重复分配号并再次失败；明确失败、不交付。
-                restoreRejectedSeq(frame, exactSeq);
-                if (isProvablyUnarchivedSnapshotFailure(allocation.snapshotError())) {
-                    // 候选被脚本在 XADD 前拒绝，或写入失败后补偿已删除刚追加的记录 ⇒ 本帧确定未归档。
-                    // 调用方（emitter 的可选 delta 检查点）可能立刻用普通落档重试并交付，
-                    // 因此这里<b>不</b>记 A7、也<b>不</b>声称"未交付"；只有真正不回退的调用方才算丢帧。
-                    if (log.isDebugEnabled()) {
-                        log.debug("ui snapshot candidate rejected before archive runId={} type={} outcome={} "
-                                + "(frame not archived; caller may retry without candidate)",
-                                runId, type, allocation.snapshotError());
-                    }
-                    return new FrameStore.AppendResult(0L, null, FrameStore.AppendOutcome.SNAPSHOT_REJECTED,
-                            false, 0L, true);
-                }
-                RedisDegradation.record(RedisDegradation.A7_FRAME_APPEND);
-                log.warn("ui snapshot materialization failed runId={} type={} outcome={} "
-                                + "(frame not delivered; Redis scripts do not roll back, no success claimed)",
-                        runId, type, allocation.snapshotError());
-                return AppendResult.snapshotMaterializationFailed();
+                return rejectSnapshot(runId, frame, type, allocation, exactSeq);
             }
             if (allocation.outcome() == FrameStore.AppendOutcome.TERMINAL_CONFLICT
                     || allocation.outcome() == FrameStore.AppendOutcome.TERMINAL_AFTER) {
@@ -1360,14 +1394,7 @@ public class RedisFrameStore implements FrameStore {
                 return new AppendResult(allocation.seq(), allocation.archivedPayload(), allocation.outcome());
             }
             if (allocation.seq() > 0L) {
-                if (allocation.trimmed()) {
-                    noteRealTrim(runId, state, type, allocation, window);
-                }
-                byte[] body = allocation.archivedPayload() == null ? split.render(allocation.seq())
-                        : allocation.archivedPayload();
-                frame.put(FIELD_SEQ, allocation.seq());
-                return new AppendResult(allocation.seq(), body, allocation.outcome(),
-                        allocation.snapshotAccepted(), allocation.snapshotVersion());
+                return deliverAppended(runId, frame, split, state, allocation, window, type);
             }
             forceRepair = true;
         }
@@ -1382,6 +1409,46 @@ public class RedisFrameStore implements FrameStore {
             }
         }
         return AppendResult.skipped();
+    }
+
+    /**
+     * 快照预检/写入/补偿失败不是可重试的网络故障：重试只会重复分配号并再次失败；明确失败、不交付。
+     */
+    private AppendResult rejectSnapshot(String runId, Map<String, Object> frame, String type,
+                                        AppendAllocation allocation, long exactSeq) {
+        restoreRejectedSeq(frame, exactSeq);
+        if (isProvablyUnarchivedSnapshotFailure(allocation.snapshotError())) {
+            // 候选被脚本在 XADD 前拒绝，或写入失败后补偿已删除刚追加的记录 ⇒ 本帧确定未归档。
+            // 调用方（emitter 的可选 delta 检查点）可能立刻用普通落档重试并交付，
+            // 因此这里<b>不</b>记 A7、也<b>不</b>声称"未交付"；只有真正不回退的调用方才算丢帧。
+            if (log.isDebugEnabled()) {
+                log.debug("ui snapshot candidate rejected before archive runId={} type={} outcome={} "
+                                + "(frame not archived; caller may retry without candidate)",
+                        runId, type, allocation.snapshotError());
+            }
+            return new FrameStore.AppendResult(0L, null, FrameStore.AppendOutcome.SNAPSHOT_REJECTED,
+                    false, 0L, true);
+        }
+        RedisDegradation.record(RedisDegradation.A7_FRAME_APPEND);
+        log.warn("ui snapshot materialization failed runId={} type={} outcome={} "
+                        + "(frame not delivered; Redis scripts do not roll back, no success claimed)",
+                runId, type, allocation.snapshotError());
+        return AppendResult.snapshotMaterializationFailed();
+    }
+
+    /**
+     * 已成功落档：必要时记录真实裁剪，回填最终号并交付归档原文。
+     */
+    private AppendResult deliverAppended(String runId, Map<String, Object> frame, SeqSplit split,
+                                         RunState state, AppendAllocation allocation, int window, String type) {
+        if (allocation.trimmed()) {
+            noteRealTrim(runId, state, type, allocation, window);
+        }
+        byte[] body = allocation.archivedPayload() == null ? split.render(allocation.seq())
+                : allocation.archivedPayload();
+        frame.put(FIELD_SEQ, allocation.seq());
+        return new AppendResult(allocation.seq(), body, allocation.outcome(),
+                allocation.snapshotAccepted(), allocation.snapshotVersion());
     }
 
     private static void restoreRejectedSeq(Map<String, Object> frame, long exactSeq) {
@@ -1399,9 +1466,9 @@ public class RedisFrameStore implements FrameStore {
      * 调用方不得据此重试（否则可能产生两条记录）。
      */
     private static boolean isProvablyUnarchivedSnapshotFailure(String snapshotError) {
-        return "SNAPSHOT_STALE".equals(snapshotError)
-                || "SNAPSHOT_STATE_INVALID".equals(snapshotError)
-                || "SNAPSHOT_WRITE_FAILED".equals(snapshotError);
+        return Objects.equals("SNAPSHOT_STALE", snapshotError)
+                || Objects.equals("SNAPSHOT_STATE_INVALID", snapshotError)
+                || Objects.equals("SNAPSHOT_WRITE_FAILED", snapshotError);
     }
 
     /**
@@ -1492,20 +1559,20 @@ public class RedisFrameStore implements FrameStore {
                 return null;
             }
             if (numberIndex >= 0) {
-                int tailStart = numberIndex + numberMarker.length;
-                int headEnd = tailStart - digits.length();
+                int tailStart = numberIndex + ArrayUtils.getLength(numberMarker);
+                int headEnd = tailStart - StringUtils.length(digits);
                 return new SeqSplit(Arrays.copyOfRange(payload, 0, headEnd),
-                        Arrays.copyOfRange(payload, tailStart, payload.length));
+                        Arrays.copyOfRange(payload, tailStart, ArrayUtils.getLength(payload)));
             }
-            int headEnd = stringIndex + FIELD_SEQ.length() + 4;   // 到 "seq":" 的开引号之后
-            int tailStart = headEnd + digits.length();            // 闭引号起留在 tail
+            int headEnd = stringIndex + StringUtils.length(FIELD_SEQ) + 4;   // 到 "seq":" 的开引号之后
+            int tailStart = headEnd + StringUtils.length(digits);            // 闭引号起留在 tail
             return new SeqSplit(Arrays.copyOfRange(payload, 0, headEnd),
-                    Arrays.copyOfRange(payload, tailStart, payload.length));
+                    Arrays.copyOfRange(payload, tailStart, ArrayUtils.getLength(payload)));
         }
 
         private static int uniqueIndexOf(byte[] payload, byte[] marker) {
             int index = indexOf(payload, marker, 0);
-            if (index < 0 || indexOf(payload, marker, index + marker.length) >= 0) {
+            if (index < 0 || indexOf(payload, marker, index + ArrayUtils.getLength(marker)) >= 0) {
                 return -1;
             }
             return index;
@@ -1516,10 +1583,12 @@ public class RedisFrameStore implements FrameStore {
          */
         byte[] render(long seq) {
             byte[] digits = bytes(String.valueOf(seq));
-            byte[] body = new byte[this.head.length + digits.length + this.tail.length];
-            System.arraycopy(this.head, 0, body, 0, this.head.length);
-            System.arraycopy(digits, 0, body, this.head.length, digits.length);
-            System.arraycopy(this.tail, 0, body, this.head.length + digits.length, this.tail.length);
+            int headLength = ArrayUtils.getLength(this.head);
+            int digitsLength = ArrayUtils.getLength(digits);
+            byte[] body = new byte[headLength + digitsLength + ArrayUtils.getLength(this.tail)];
+            System.arraycopy(this.head, 0, body, 0, headLength);
+            System.arraycopy(digits, 0, body, headLength, digitsLength);
+            System.arraycopy(this.tail, 0, body, headLength + digitsLength, ArrayUtils.getLength(this.tail));
             return body;
         }
 
@@ -1537,12 +1606,14 @@ public class RedisFrameStore implements FrameStore {
      * 字节级子串查找（{@code from} 起步；{@code -1} = 未找到）。
      */
     private static int indexOf(byte[] haystack, byte[] needle, int from) {
-        if (needle.length == 0 || haystack.length - needle.length < from) {
+        int needleLength = ArrayUtils.getLength(needle);
+        int haystackLength = ArrayUtils.getLength(haystack);
+        if (needleLength == 0 || haystackLength - needleLength < from) {
             return -1;
         }
-        for (int i = Math.max(0, from); i <= haystack.length - needle.length; i++) {
+        for (int i = Math.max(0, from); i <= haystackLength - needleLength; i++) {
             boolean match = true;
-            for (int j = 0; j < needle.length; j++) {
+            for (int j = 0; j < needleLength; j++) {
                 if (haystack[i + j] != needle[j]) {
                     match = false;
                     break;
@@ -1560,7 +1631,8 @@ public class RedisFrameStore implements FrameStore {
      */
     private static byte[] frameFieldOf(MapRecord<byte[], byte[], byte[]> record) {
         for (Map.Entry<byte[], byte[]> entry : record.getValue().entrySet()) {
-            if (FIELD_FRAME.equals(org.apache.commons.codec.binary.StringUtils.newStringUtf8(entry.getKey()))) {
+            if (Objects.equals(FIELD_FRAME,
+                    org.apache.commons.codec.binary.StringUtils.newStringUtf8(entry.getKey()))) {
                 return entry.getValue();
             }
         }
@@ -1604,7 +1676,7 @@ public class RedisFrameStore implements FrameStore {
             }
         }
         List<Map<String, Object>> result = stream.frames();
-        if (limit > 0 && result.size() > limit) {
+        if (limit > 0 && CollectionUtils.size(result) > limit) {
             result = new ArrayList<>(result.subList(0, limit));
         }
         // truncated = "本次回放确实跳过了不可回放的区间"（来自真实裁剪低水位，不看号是否连续）。
@@ -1737,7 +1809,7 @@ public class RedisFrameStore implements FrameStore {
         try {
             byte[] key = bytes(streamKey(runId));
             this.redis.execute((RedisCallback<Object>) connection -> {
-                List<ByteRecord> records = connection.xRange(key, range,
+                List<ByteRecord> records = connection.streamCommands().xRange(key, range,
                         org.springframework.data.redis.connection.Limit.limit().count(Math.max(1, limit)));
                 if (records == null) {
                     return null;
@@ -1761,7 +1833,7 @@ public class RedisFrameStore implements FrameStore {
     public FrameStore.RawEntryPage readRawAfterEntry(String runId, String afterEntryId, int limit) {
         String start;
         try {
-            start = StringUtils.isBlank(afterEntryId) || "-".equals(afterEntryId)
+            start = StringUtils.isBlank(afterEntryId) || Objects.equals("-", afterEntryId)
                     ? "-" : successorStreamId(afterEntryId);
         } catch (RuntimeException ex) {
             log.warn("event log invalid physical cursor runId={} afterEntryId={}", runId, afterEntryId, ex);
@@ -1771,12 +1843,12 @@ public class RedisFrameStore implements FrameStore {
             return new FrameStore.RawEntryPage(List.of(), false);
         }
         List<FrameStore.RawEntryFrame> out = new ArrayList<>();
-        Range<String> range = "-".equals(start) ? Range.unbounded()
+        Range<String> range = Objects.equals("-", start) ? Range.unbounded()
                 : Range.rightUnbounded(Range.Bound.inclusive(start));
         try {
             byte[] key = bytes(streamKey(runId));
             this.redis.execute((RedisCallback<Object>) connection -> {
-                List<ByteRecord> records = connection.xRange(key, range,
+                List<ByteRecord> records = connection.streamCommands().xRange(key, range,
                         org.springframework.data.redis.connection.Limit.limit().count(Math.max(1, limit)));
                 if (records == null) {
                     return null;
@@ -1804,10 +1876,10 @@ public class RedisFrameStore implements FrameStore {
      */
     static String successorStreamId(String id) {
         String value = StringUtils.trimToEmpty(id);
-        int dash = value.indexOf('-');
-        String millisText = dash < 0 ? value : value.substring(0, dash);
-        String sequenceText = dash < 0 ? "0" : value.substring(dash + 1);
-        if (millisText.isEmpty() || sequenceText.isEmpty() || sequenceText.indexOf('-') >= 0
+        int dash = Strings.CS.indexOf(value, "-");
+        String millisText = StringUtils.substringBefore(value, "-");
+        String sequenceText = dash < 0 ? "0" : StringUtils.substring(value, dash + 1);
+        if (StringUtils.isEmpty(millisText) || StringUtils.isEmpty(sequenceText) || Strings.CS.indexOf(sequenceText, "-") >= 0
                 || !millisText.chars().allMatch(ch -> ch >= '0' && ch <= '9')
                 || !sequenceText.chars().allMatch(ch -> ch >= '0' && ch <= '9')) {
             throw new IllegalArgumentException("Invalid stream id " + id);
@@ -1836,7 +1908,7 @@ public class RedisFrameStore implements FrameStore {
             if (StringUtils.isBlank(raw)) {
                 return new TrimWatermark(null, true);
             }
-            long value = Long.parseLong(raw.trim());
+            long value = Long.parseLong(StringUtils.trim(raw));
             return new TrimWatermark(value > 0L ? value : null, true);
         } catch (Exception ex) {
             if (LogSampling.canAcquire("frame-archive-trim-read")) {
@@ -1866,15 +1938,15 @@ public class RedisFrameStore implements FrameStore {
         try {
             byte[] key = bytes(streamKey(runId));
             this.redis.execute((RedisCallback<Object>) connection -> {
-                List<ByteRecord> records = connection.xRange(key, range,
+                List<ByteRecord> records = connection.streamCommands().xRange(key, range,
                         org.springframework.data.redis.connection.Limit.limit().count(window));
                 if (records == null) {
                     return null;
                 }
                 for (ByteRecord record : records) {
-                    Map<String, Object> frame = frameOf(record);
-                    if (frame != null) {
-                        out.add(frame);
+                    FrameRead frame = frameOf(record);
+                    if (frame.isPresent()) {
+                        out.add(frame.frame());
                     }
                 }
                 return null;
@@ -1910,20 +1982,20 @@ public class RedisFrameStore implements FrameStore {
             byte[] key = bytes(streamKey(runId));
             String[] holder = new String[1];
             this.redis.execute((RedisCallback<Object>) connection -> {
-                List<ByteRecord> records = connection.xRevRange(key, Range.unbounded(),
+                List<ByteRecord> records = connection.streamCommands().xRevRange(key, Range.unbounded(),
                         org.springframework.data.redis.connection.Limit.limit().count(window));
                 if (records == null) {
                     return null;
                 }
-                for (int i = records.size() - 1; i >= 0; i--) {
+                for (int i = CollectionUtils.size(records) - 1; i >= 0; i--) {
                     ByteRecord record = records.get(i);
                     recordCount[0]++;
-                    Map<String, Object> frame = frameOf(record);
-                    if (frame != null) {
+                    FrameRead frame = frameOf(record);
+                    if (frame.isPresent()) {
                         if (holder[0] == null) {
                             holder[0] = record.getId() == null ? null : record.getId().getValue();
                         }
-                        out.add(frame);
+                        out.add(frame.frame());
                     }
                 }
                 return null;
@@ -1947,12 +2019,12 @@ public class RedisFrameStore implements FrameStore {
     private long[] windowGapBelowHead(String runId, String headId, int returnedCount) {
         try {
             byte[] key = bytes(streamKey(runId));
-            Long length = this.redis.execute((RedisCallback<Long>) connection -> connection.xLen(key));
+            Long length = this.redis.execute((RedisCallback<Long>) connection -> connection.streamCommands().xLen(key));
             if (length == null || length <= returnedCount) {
                 return null;
             }
             Long oldest = this.redis.execute((RedisCallback<Long>) connection -> {
-                List<ByteRecord> records = connection.xRange(key, Range.unbounded(),
+                List<ByteRecord> records = connection.streamCommands().xRange(key, Range.unbounded(),
                         org.springframework.data.redis.connection.Limit.limit().count(1));
                 return CollectionUtils.isEmpty(records) ? null : seqFieldOf(records.getFirst());
             });
@@ -1962,10 +2034,10 @@ public class RedisFrameStore implements FrameStore {
             Long beforeHead = null;
             if (headId != null) {
                 beforeHead = this.redis.execute((RedisCallback<Long>) connection -> {
-                    List<ByteRecord> records = connection.xRevRange(key,
+                    List<ByteRecord> records = connection.streamCommands().xRevRange(key,
                             Range.<String>from(Range.Bound.unbounded()).to(Range.Bound.inclusive(headId)),
                             org.springframework.data.redis.connection.Limit.limit().count(2));
-                    if (records == null || records.size() < 2) {
+                    if (CollectionUtils.size(records) < 2) {
                         return null;
                     }
                     return seqFieldOf(records.get(1));
@@ -2009,7 +2081,7 @@ public class RedisFrameStore implements FrameStore {
         try {
             byte[] key = bytes(streamKey(runId));
             Long tail = this.redis.execute((RedisCallback<Long>) connection -> {
-                List<ByteRecord> records = connection.xRevRange(key, Range.unbounded(),
+                List<ByteRecord> records = connection.streamCommands().xRevRange(key, Range.unbounded(),
                         org.springframework.data.redis.connection.Limit.limit().count(TAIL_PROBE));
                 if (CollectionUtils.isEmpty(records)) {
                     return 0L;
@@ -2041,12 +2113,10 @@ public class RedisFrameStore implements FrameStore {
      */
     private static long seqFieldOf(MapRecord<byte[], byte[], byte[]> record) {
         for (Map.Entry<byte[], byte[]> entry : record.getValue().entrySet()) {
-            if (FIELD_SEQ.equals(org.apache.commons.codec.binary.StringUtils.newStringUtf8(entry.getKey()))) {
-                try {
-                    return Long.parseLong(org.apache.commons.codec.binary.StringUtils.newStringUtf8(entry.getValue()));
-                } catch (NumberFormatException ex) {
-                    return 0L;
-                }
+            if (Objects.equals(FIELD_SEQ,
+                    org.apache.commons.codec.binary.StringUtils.newStringUtf8(entry.getKey()))) {
+                return NumberUtils.toLong(
+                        org.apache.commons.codec.binary.StringUtils.newStringUtf8(entry.getValue()), 0L);
             }
         }
         return 0L;
@@ -2055,19 +2125,19 @@ public class RedisFrameStore implements FrameStore {
     /**
      * 从一条 Stream 记录还原帧（字段 {@code frame} 是帧 JSON 原文；{@code seq} 兜底补齐）。
      */
-    private Map<String, Object> frameOf(MapRecord<byte[], byte[], byte[]> record) {
+    private FrameRead frameOf(MapRecord<byte[], byte[], byte[]> record) {
         byte[] raw = null;
         byte[] seq = null;
         for (Map.Entry<byte[], byte[]> entry : record.getValue().entrySet()) {
             String field = org.apache.commons.codec.binary.StringUtils.newStringUtf8(entry.getKey());
-            if (FIELD_FRAME.equals(field)) {
+            if (Objects.equals(FIELD_FRAME, field)) {
                 raw = entry.getValue();
-            } else if (FIELD_SEQ.equals(field)) {
+            } else if (Objects.equals(FIELD_SEQ, field)) {
                 seq = entry.getValue();
             }
         }
         if (raw == null) {
-            return null;
+            return FrameRead.absent();
         }
         try {
             Map<String, Object> frame = AiJsonUtils.OBJECT_MAPPER.readValue(raw, new TypeReference<Map<String, Object>>() {
@@ -2075,12 +2145,18 @@ public class RedisFrameStore implements FrameStore {
             if (seq != null) {
                 frame.putIfAbsent("seq", Long.parseLong(org.apache.commons.codec.binary.StringUtils.newStringUtf8(seq)));
             }
-            return frame;
+            return new FrameRead(true, frame);
         } catch (Exception ex) {
             if (LogSampling.canAcquire("frame-archive-entry-corrupt")) {
                 log.warn("event log single entry corrupt (skipped)", ex);
             }
-            return null;
+            return FrameRead.absent();
+        }
+    }
+
+    private record FrameRead(boolean isPresent, Map<String, Object> frame) {
+        private static FrameRead absent() {
+            return new FrameRead(false, Map.of());
         }
     }
 
@@ -2216,7 +2292,7 @@ public class RedisFrameStore implements FrameStore {
      * 当前进程内仍持有簿记的轮数（诊断/断言用）。
      */
     int trackedRuns() {
-        return this.runStates.size();
+        return CollectionUtils.size(this.runStates);
     }
 
     /**
@@ -2238,7 +2314,7 @@ public class RedisFrameStore implements FrameStore {
      */
     private void sweepIfDue(long now) {
         long last = this.lastSweepMs.get();
-        boolean overCap = this.runStates.size() > MAX_TRACKED_RUNS;
+        boolean overCap = CollectionUtils.size(this.runStates) > MAX_TRACKED_RUNS;
         if (!overCap && now - last < SWEEP_INTERVAL_MS) {
             return;
         }
@@ -2264,13 +2340,13 @@ public class RedisFrameStore implements FrameStore {
         if (retentionMs > 0L) {
             this.runStates.entrySet().removeIf(entry -> nowMs - entry.getValue().lastTouchMs > retentionMs);
         }
-        int overflow = this.runStates.size() - MAX_TRACKED_RUNS;
+        int overflow = CollectionUtils.size(this.runStates) - MAX_TRACKED_RUNS;
         if (overflow <= 0) {
             return;
         }
         List<Map.Entry<String, RunState>> byAge = new ArrayList<>(this.runStates.entrySet());
         byAge.sort((left, right) -> Long.compare(left.getValue().lastTouchMs, right.getValue().lastTouchMs));
-        for (int i = 0; i < overflow && i < byAge.size(); i++) {
+        for (int i = 0; i < overflow && i < CollectionUtils.size(byAge); i++) {
             Map.Entry<String, RunState> eldest = byAge.get(i);
             this.runStates.remove(eldest.getKey(), eldest.getValue());
         }
@@ -2310,8 +2386,11 @@ public class RedisFrameStore implements FrameStore {
     private long issuedSeqOf(String runId) {
         try {
             String raw = this.redis.opsForValue().get(seqKey(runId));
-            return Math.max(0L, Long.parseLong(ObjectUtils.getIfNull(raw, "0")));
+            return Math.max(0L, NumberUtils.toLong(ObjectUtils.getIfNull(raw, "0"), 0L));
         } catch (Exception ex) {
+            if (LogSampling.canAcquire("issued-seq-read-failed")) {
+                log.warn("issued seq read failed runId={} (treated as 0; archive tail used)", runId, ex);
+            }
             return 0L;
         }
     }

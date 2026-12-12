@@ -5,12 +5,16 @@ import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.common.jackson.JsonValues;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.math.NumberUtils;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 一轮对话的<b>唯一 UI 投影</b>。
@@ -390,7 +394,7 @@ public final class UiRunProjector {
         state.name = defaultIfNull(pending.getName(), state.name);
         state.kind = defaultIfNull(pending.getKind(), state.kind);
         state.args = defaultIfNull(pending.getArguments(), state.args);
-        state.req = state.req || Boolean.TRUE.equals(pending.getReq());
+        state.req = state.req || BooleanUtils.isTrue(pending.getReq());
         if (!settledBefore) {
             state.executedBy = defaultIfNull(pending.getExecutedBy(), state.executedBy);
             // 认领者是单调事实：旧投影/滞后条目不得把已认领的 claimant 清空。
@@ -490,9 +494,9 @@ public final class UiRunProjector {
         if (nextCode != null) {
             state.code = nextCode;
         }
-        Map<String, Object> nextPreflight = mapOf(canonical.get("preflight"));
-        if (nextPreflight != null) {
-            state.preflight = nextPreflight;
+        MapRead nextPreflight = mapOf(canonical.get("preflight"));
+        if (nextPreflight.isPresent()) {
+            state.preflight = nextPreflight.map();
         }
     }
 
@@ -511,10 +515,10 @@ public final class UiRunProjector {
     }
 
     private static int statusRank(String status) {
-        if (status == null || PendingToolCall.PENDING.equals(status)) {
+        if (status == null || Objects.equals(PendingToolCall.PENDING, status)) {
             return 0;
         }
-        return PendingToolCall.APPROVED.equals(status) ? 1 : 2;
+        return Objects.equals(PendingToolCall.APPROVED, status) ? 1 : 2;
     }
 
     /**
@@ -572,14 +576,14 @@ public final class UiRunProjector {
                 state.executedBy = defaultIfNull(stringOf(call.get("executedBy")), state.executedBy);
                 state.expiresAt = laterExpiresAt(state.expiresAt, longOf(call.get("expiresAt")));
             }
-            state.executed = Boolean.TRUE.equals(call.get("executed")) || state.executed;
+            state.executed = Objects.equals(Boolean.TRUE, call.get("executed")) || state.executed;
             state.claimedAtMs = Math.max(state.claimedAtMs, longOf(call.get("claimedAtMs"), 0L));
             state.claimedEpoch = Math.max(state.claimedEpoch, longOf(call.get("claimedEpoch"), 0L));
-            state.req = Boolean.TRUE.equals(call.get("req")) || state.req;
-            state.irreversible = Boolean.TRUE.equals(call.get("irreversible")) || state.irreversible;
-            Map<String, Object> preflight = mapOf(call.get("preflight"));
-            if (preflight != null) {
-                state.preflight = preflight;
+            state.req = Objects.equals(Boolean.TRUE, call.get("req")) || state.req;
+            state.irreversible = Objects.equals(Boolean.TRUE, call.get("irreversible")) || state.irreversible;
+            MapRead preflight = mapOf(call.get("preflight"));
+            if (preflight.isPresent()) {
+                state.preflight = preflight.map();
             }
             ToolState tool = this.tools.computeIfAbsent(toolCallId, ignored -> new ToolState());
             tool.name = defaultIfNull(state.name, tool.name);
@@ -590,7 +594,7 @@ public final class UiRunProjector {
     }
 
     private void recordToolFrame(String type, Map<String, Object> frame) {
-        if ("suspended".equals(type)) {
+        if (Objects.equals("suspended", type)) {
             recordSuspendedPendings(frame);
             return;
         }
@@ -637,10 +641,10 @@ public final class UiRunProjector {
         if (!isTerminal(minimal.status)) {
             minimal.expiresAt = laterExpiresAt(minimal.expiresAt, longOf(frame.get("expiresAt")));
         }
-        Map<String, Object> preflight = mapOf(frame.get("preflight"));
-        if (preflight != null) {
-            tool.preflight = preflight;
-            minimal.preflight = preflight;
+        MapRead preflight = mapOf(frame.get("preflight"));
+        if (preflight.isPresent()) {
+            tool.preflight = preflight.map();
+            minimal.preflight = preflight.map();
         }
     }
 
@@ -685,17 +689,17 @@ public final class UiRunProjector {
         if (okResult || resultCode != null) {
             tool.code = resultCode;
         }
-        boolean executedEvidence = evidenceExecuted(frame);
+        boolean executedEvidence = isEvidenceExecuted(frame);
         tool.executed = executedEvidence || tool.executed;
-        if (executedEvidence && (tool.status == null || PendingToolCall.PENDING.equals(tool.status)
-                || PendingToolCall.APPROVED.equals(tool.status))) {
+        if (executedEvidence && (tool.status == null || Objects.equals(PendingToolCall.PENDING, tool.status)
+                || Objects.equals(PendingToolCall.APPROVED, tool.status))) {
             tool.status = PendingToolCall.EXECUTED;
         } else {
             syncToolStatus(tool, resultStatus);
         }
-        Map<String, Object> preflight = mapOf(frame.get("preflight"));
-        if (preflight != null) {
-            tool.preflight = preflight;
+        MapRead preflight = mapOf(frame.get("preflight"));
+        if (preflight.isPresent()) {
+            tool.preflight = preflight.map();
         }
         if (pending != null) {
             convergePendingFromResult(pending, frame);
@@ -720,7 +724,7 @@ public final class UiRunProjector {
         if (frame.get("result") instanceof String result) {
             pending.result = result;
         }
-        boolean executedEvidence = evidenceExecuted(frame);
+        boolean executedEvidence = isEvidenceExecuted(frame);
         pending.executed = executedEvidence || pending.executed;
         String outcome = stringOf(frame.get("outcome"));
         if (outcome != null) {
@@ -736,8 +740,8 @@ public final class UiRunProjector {
         if (frame.get("executedBy") instanceof String executedBy) {
             pending.executedBy = executedBy;
         }
-        if (executedEvidence && (PendingToolCall.PENDING.equals(pending.status)
-                || PendingToolCall.APPROVED.equals(pending.status))) {
+        if (executedEvidence && (Objects.equals(PendingToolCall.PENDING, pending.status)
+                || Objects.equals(PendingToolCall.APPROVED, pending.status))) {
             pending.status = PendingToolCall.EXECUTED;
         } else if (status != null) {
             pending.status = status;
@@ -747,8 +751,8 @@ public final class UiRunProjector {
     /**
      * 已执行证据：帧显式 {@code executed=true}，或结局为 {@code ok}。其余结局一律不算。
      */
-    private static boolean evidenceExecuted(Map<String, Object> frame) {
-        if (Boolean.TRUE.equals(frame.get("executed"))) {
+    private static boolean isEvidenceExecuted(Map<String, Object> frame) {
+        if (Objects.equals(Boolean.TRUE, frame.get("executed"))) {
             return true;
         }
         return ToolOutcome.fromWire(stringOf(frame.get("outcome"))) == ToolOutcome.OK;
@@ -767,10 +771,11 @@ public final class UiRunProjector {
             }
             case "suspended" -> this.status = RunSnapshot.SUSPENDED;
             case "done" -> {
-                boolean cancelled = Boolean.TRUE.equals(frame.get("cancelled"));
+                boolean cancelled = Objects.equals(Boolean.TRUE, frame.get("cancelled"));
                 this.status = cancelled ? RunSnapshot.CANCELLED : RunSnapshot.DONE;
+                MapRead usage = mapOf(frame.get("usage"));
                 this.terminal = new UiRunSnapshot.Terminal("done", cancelled, null, null,
-                        stringOf(frame.get("model")), mapOf(frame.get("usage")));
+                        stringOf(frame.get("model")), usage.isPresent() ? usage.map() : null);
             }
             case "error" -> {
                 this.status = RunSnapshot.FAILED;
@@ -810,11 +815,11 @@ public final class UiRunProjector {
      * @param userId   记录归属用户（0 = 身份不可确认）
      */
     public UiRunSnapshot snapshot(long runEpoch, long tenantId, long userId) {
-        List<UiRunSnapshot.Part> parts = new ArrayList<>(this.transcriptTimeline.size());
+        List<UiRunSnapshot.Part> parts = new ArrayList<>(CollectionUtils.size(this.transcriptTimeline));
         for (TranscriptSegment segment : this.transcriptTimeline) {
             parts.add(toPart(segment));
         }
-        List<UiRunSnapshot.Pending> pending = new ArrayList<>(this.pendings.size());
+        List<UiRunSnapshot.Pending> pending = new ArrayList<>(CollectionUtils.size(this.pendings));
         for (PendingState state : this.pendings.values()) {
             pending.add(toPending(state));
         }
@@ -824,7 +829,7 @@ public final class UiRunProjector {
     }
 
     private UiRunSnapshot.Part toPart(TranscriptSegment segment) {
-        UiRunSnapshot.Tool tool = "tool".equals(segment.kind) ? toTool(segment.toolCallId) : null;
+        UiRunSnapshot.Tool tool = Objects.equals("tool", segment.kind) ? toTool(segment.toolCallId) : null;
         return new UiRunSnapshot.Part(segment.kind, segment.text == null ? null : segment.text.toString(),
                 segment.toolCallId, segment.seq, segment.startedAt, segment.endedAt, segment.lastFrameAt,
                 segment.messageBoundary, segment.entryId, tool);
@@ -885,17 +890,19 @@ public final class UiRunProjector {
                     request.turnStartedAtMs(), request.requestText()));
         }
         int index = 0;
-        while (index < this.transcriptTimeline.size()) {
+        while (index < CollectionUtils.size(this.transcriptTimeline)) {
             List<TranscriptSegment> content = new ArrayList<>();
-            while (index < this.transcriptTimeline.size() && !"tool".equals(this.transcriptTimeline.get(index).kind)) {
+            while (index < CollectionUtils.size(this.transcriptTimeline)
+                    && !Objects.equals("tool", this.transcriptTimeline.get(index).kind)) {
                 content.add(this.transcriptTimeline.get(index++));
             }
             List<TranscriptSegment> tools = new ArrayList<>();
-            while (index < this.transcriptTimeline.size() && "tool".equals(this.transcriptTimeline.get(index).kind)) {
+            while (index < CollectionUtils.size(this.transcriptTimeline)
+                    && Objects.equals("tool", this.transcriptTimeline.get(index).kind)) {
                 tools.add(this.transcriptTimeline.get(index++));
             }
-            if (tools.isEmpty()) {
-                if (!content.isEmpty()) {
+            if (CollectionUtils.isEmpty(tools)) {
+                if (CollectionUtils.isNotEmpty(content)) {
                     entries.add(applyTerminal(plainAssistantEntry(content, request.turnStartedAtMs()), request));
                 }
             } else {
@@ -905,7 +912,7 @@ public final class UiRunProjector {
                 }
             }
         }
-        if (RunSnapshot.CANCELLED.equals(request.status()) && StringUtils.isNotBlank(stoppedText)) {
+        if (Objects.equals(RunSnapshot.CANCELLED, request.status()) && StringUtils.isNotBlank(stoppedText)) {
             applyStoppedText(entries, stoppedText);
         }
         return entries;
@@ -915,15 +922,15 @@ public final class UiRunProjector {
      * 用权威停止正文覆盖最后一条 assistant 条目：主 text 与 text 段同步替换，其他段（reasoning/工具）保留。
      */
     private static void applyStoppedText(List<TranscriptEntry> entries, String stoppedText) {
-        for (int index = entries.size() - 1; index >= 0; index--) {
+        for (int index = CollectionUtils.size(entries) - 1; index >= 0; index--) {
             TranscriptEntry entry = entries.get(index);
-            if (!"assistant".equals(entry.kind())) {
+            if (!Objects.equals("assistant", entry.kind())) {
                 continue;
             }
             List<TranscriptEntry.SegmentView> segments = entry.segments() == null ? null : entry.segments().stream()
-                    .map(segment -> "text".equals(segment.kind())
+                    .map(segment -> Objects.equals("text", segment.kind())
                             ? new TranscriptEntry.SegmentView(segment.kind(), stoppedText, segment.toolCallId(),
-                                    segment.seq(), segment.startedAt(), segment.endedAt(), segment.lastFrameAt())
+                            segment.seq(), segment.startedAt(), segment.endedAt(), segment.lastFrameAt())
                             : segment)
                     .toList();
             entries.set(index, entry.withContent(stoppedText, entry.reasoning()).withSegments(segments));
@@ -939,7 +946,7 @@ public final class UiRunProjector {
 
     private TranscriptEntry toolAssistantEntry(List<TranscriptSegment> content, List<TranscriptSegment> tools,
                                                long turnStartedAtMs) {
-        List<TranscriptEntry.ToolCallView> calls = new ArrayList<>(tools.size());
+        List<TranscriptEntry.ToolCallView> calls = new ArrayList<>(CollectionUtils.size(tools));
         Map<String, Object> states = new LinkedHashMap<>();
         for (TranscriptSegment tool : tools) {
             ToolState state = this.tools.get(tool.toolCallId);
@@ -948,7 +955,7 @@ public final class UiRunProjector {
                     state == null ? null : state.name, state == null ? null : state.args));
             states.put(tool.toolCallId, toolCallState(state, pending));
         }
-        List<TranscriptSegment> segments = new ArrayList<>(content.size() + tools.size());
+        List<TranscriptSegment> segments = new ArrayList<>(CollectionUtils.size(content) + CollectionUtils.size(tools));
         segments.addAll(content);
         segments.addAll(tools);
         return TranscriptEntries.assistant(this.runId, turnStartedAtMs, lastFrameAt(segments), textOf(content),
@@ -956,41 +963,71 @@ public final class UiRunProjector {
     }
 
     private Map<String, Object> toolCallState(ToolState tool, PendingState pending) {
-        String status = pending != null && pending.status != null ? pending.status
-                : tool != null ? tool.status : PendingToolCall.PENDING;
+        String status = resolveToolStatus(tool, pending);
         Map<String, Object> state = new LinkedHashMap<>();
         state.put("status", status);
-        if (!PendingToolCall.PENDING.equals(status) && !PendingToolCall.APPROVED.equals(status)) {
-            String outcome = pending != null && pending.outcome != null ? pending.outcome
-                    : tool == null ? null : tool.outcome;
-            state.put("outcome", StringUtils.defaultIfBlank(outcome, "unknown"));
+        putToolOutcome(state, tool, pending, status);
+        putToolCode(state, tool, pending);
+        putToolKind(state, tool, pending);
+        putPendingDecision(state, pending);
+        putToolPreflight(state, tool, pending);
+        return state;
+    }
+
+    private static String resolveToolStatus(ToolState tool, PendingState pending) {
+        if (pending != null && pending.status != null) {
+            return pending.status;
         }
+        return tool == null ? PendingToolCall.PENDING : tool.status;
+    }
+
+    private static void putToolOutcome(Map<String, Object> state, ToolState tool, PendingState pending,
+                                       String status) {
+        if (Objects.equals(PendingToolCall.PENDING, status)
+                || Objects.equals(PendingToolCall.APPROVED, status)) {
+            return;
+        }
+        String outcome = pending != null && pending.outcome != null ? pending.outcome
+                : tool == null ? null : tool.outcome;
+        state.put("outcome", StringUtils.defaultIfBlank(outcome, "unknown"));
+    }
+
+    private static void putToolCode(Map<String, Object> state, ToolState tool, PendingState pending) {
         String code = pending != null && pending.code != null ? pending.code : tool == null ? null : tool.code;
         if (code != null) {
             state.put("code", code);
         }
+    }
+
+    private static void putToolKind(Map<String, Object> state, ToolState tool, PendingState pending) {
         String kind = tool != null && tool.kind != null ? tool.kind : pending == null ? null : pending.kind;
         if (StringUtils.isNotBlank(kind)) {
             state.put("kind", kind);
         }
-        if (pending != null) {
-            if (pending.decision != null) {
-                state.put("decision", pending.decision);
-            }
-            if (pending.decidedAt != null) {
-                state.put("decidedAt", pending.decidedAt);
-            }
-            if (pending.submittedValues != null) {
-                state.put("submittedValues", pending.submittedValues);
-            }
+    }
+
+    private static void putPendingDecision(Map<String, Object> state, PendingState pending) {
+        if (pending == null) {
+            return;
         }
+        if (pending.decision != null) {
+            state.put("decision", pending.decision);
+        }
+        if (pending.decidedAt != null) {
+            state.put("decidedAt", pending.decidedAt);
+        }
+        if (pending.submittedValues != null) {
+            state.put("submittedValues", pending.submittedValues);
+        }
+    }
+
+    private static void putToolPreflight(Map<String, Object> state, ToolState tool, PendingState pending) {
         Map<String, Object> preflight = pending != null && pending.preflight != null ? pending.preflight
                 : tool == null ? null : tool.preflight;
         Map<String, Object> display = TranscriptEntries.displayPreflight(preflight);
-        if (display != null) {
+        if (MapUtils.isNotEmpty(display)) {
             state.put("preflight", display);
         }
-        return state;
     }
 
     private TranscriptEntry toolEntry(TranscriptSegment segment, long turnStartedAtMs) {
@@ -1006,17 +1043,17 @@ public final class UiRunProjector {
 
     private TranscriptEntry applyTerminal(TranscriptEntry entry, TerminalEntryRequest request) {
         String status = StringUtils.defaultIfBlank(request.status(), RunSnapshot.RUNNING);
-        boolean failed = request.errorCode() != null || RunSnapshot.FAILED.equals(status);
+        boolean failed = request.errorCode() != null || Objects.equals(RunSnapshot.FAILED, status);
         String cardKey = failed || request.unconfirmed() ? this.runId : null;
         TranscriptEntry terminal = entry.withOutcome(status, cardKey,
                 request.unconfirmed() ? Boolean.TRUE : null, request.errorCode(), request.errorMessage());
-        return RunSnapshot.CANCELLED.equals(status) ? terminal.withStopped(true) : terminal;
+        return Objects.equals(RunSnapshot.CANCELLED, status) ? terminal.withStopped(true) : terminal;
     }
 
     private static String textOf(List<TranscriptSegment> segments) {
         StringBuilder text = new StringBuilder();
         for (TranscriptSegment segment : segments) {
-            if ("text".equals(segment.kind) && segment.text != null) {
+            if (Objects.equals("text", segment.kind) && segment.text != null) {
                 text.append(segment.text);
             }
         }
@@ -1026,7 +1063,7 @@ public final class UiRunProjector {
     private static String reasoningOf(List<TranscriptSegment> segments) {
         StringBuilder reasoning = new StringBuilder();
         for (TranscriptSegment segment : segments) {
-            if ("reasoning".equals(segment.kind) && segment.text != null) {
+            if (Objects.equals("reasoning", segment.kind) && segment.text != null) {
                 reasoning.append(segment.text);
             }
         }
@@ -1034,7 +1071,7 @@ public final class UiRunProjector {
     }
 
     private static long lastFrameAt(List<TranscriptSegment> segments) {
-        for (int i = segments.size() - 1; i >= 0; i--) {
+        for (int i = CollectionUtils.size(segments) - 1; i >= 0; i--) {
             long at = frameAt(segments.get(i));
             if (at > 0L) {
                 return at;
@@ -1051,7 +1088,7 @@ public final class UiRunProjector {
     }
 
     private static List<TranscriptEntry.SegmentView> segmentViews(List<TranscriptSegment> segments) {
-        List<TranscriptEntry.SegmentView> views = new ArrayList<>(segments.size());
+        List<TranscriptEntry.SegmentView> views = new ArrayList<>(CollectionUtils.size(segments));
         for (TranscriptSegment segment : segments) {
             views.add(new TranscriptEntry.SegmentView(segment.kind,
                     segment.text == null ? null : segment.text.toString(), segment.toolCallId, segment.seq,
@@ -1067,53 +1104,75 @@ public final class UiRunProjector {
         String type = String.valueOf(frame.get("type"));
         Long atMs = JsonValues.longValue(frame.get("atMs"));
         String kind = frame.get("kind") instanceof String value ? value : null;
-        if (("message_start".equals(type) || "message_end".equals(type))
-                && ("text".equals(kind) || "reasoning".equals(kind))) {
-            if (!timeline.isEmpty()) {
-                TranscriptSegment last = timeline.getLast();
-                last.messageBoundary = true;
-                if ("message_end".equals(type) && kind.equals(last.kind)) {
-                    last.endedAt = atMs;
-                }
-            }
+        if (isMessageBoundary(type, kind)) {
+            markMessageBoundary(timeline, type, kind, atMs);
             return;
         }
-        if ("delta".equals(type)) {
-            if (!(frame.get("text") instanceof String text) || text.isEmpty()) {
-                return;
-            }
-            String deltaKind = "reasoning".equals(kind) ? "reasoning" : "text";
-            TranscriptSegment last = timeline.isEmpty() ? null : timeline.getLast();
-            if (last != null && deltaKind.equals(last.kind) && !last.messageBoundary) {
-                last.text.append(text);
-                last.lastFrameAt = atMs;
-            } else {
-                TranscriptSegment segment = new TranscriptSegment(deltaKind, text, null, seq, null);
-                segment.startedAt = atMs;
-                segment.lastFrameAt = atMs;
-                timeline.add(segment);
-            }
+        if (Objects.equals("delta", type)) {
+            applyDeltaFrame(timeline, frame, kind, seq, atMs);
             return;
         }
-        if ("suspended".equals(type) && frame.get("toolCalls") instanceof List<?> calls) {
-            for (Object raw : calls) {
-                if (raw instanceof Map<?, ?> call) {
-                    addToolSegment(timeline, call.get("toolCallId"), seq);
-                }
-            }
+        if (Objects.equals("suspended", type) && frame.get("toolCalls") instanceof List<?> calls) {
+            addSuspendedToolSegments(timeline, calls, seq);
             return;
         }
-        if (switch (type) {
-            case "tool_start", "tool_result", "confirm_request", "confirm_decision",
-                 "frontend_tool_request", "frontend_tool_result" -> true;
-            default -> false;
-        }) {
+        if (isToolFrameType(type)) {
             addToolSegment(timeline, frame.get("toolCallId"), seq);
         }
     }
 
+    private static boolean isMessageBoundary(String type, String kind) {
+        return (Objects.equals("message_start", type) || Objects.equals("message_end", type))
+                && (Objects.equals("text", kind) || Objects.equals("reasoning", kind));
+    }
+
+    private static void markMessageBoundary(List<TranscriptSegment> timeline, String type, String kind, Long atMs) {
+        if (CollectionUtils.isEmpty(timeline)) {
+            return;
+        }
+        TranscriptSegment last = timeline.getLast();
+        last.messageBoundary = true;
+        if (Objects.equals("message_end", type) && Objects.equals(kind, last.kind)) {
+            last.endedAt = atMs;
+        }
+    }
+
+    private static void applyDeltaFrame(List<TranscriptSegment> timeline, Map<String, Object> frame, String kind,
+                                        long seq, Long atMs) {
+        if (!(frame.get("text") instanceof String text) || StringUtils.isEmpty(text)) {
+            return;
+        }
+        String deltaKind = Objects.equals("reasoning", kind) ? "reasoning" : "text";
+        TranscriptSegment last = CollectionUtils.isEmpty(timeline) ? null : timeline.getLast();
+        if (last != null && Objects.equals(deltaKind, last.kind) && !last.messageBoundary) {
+            last.text.append(text);
+            last.lastFrameAt = atMs;
+            return;
+        }
+        TranscriptSegment segment = new TranscriptSegment(deltaKind, text, null, seq, null);
+        segment.startedAt = atMs;
+        segment.lastFrameAt = atMs;
+        timeline.add(segment);
+    }
+
+    private static void addSuspendedToolSegments(List<TranscriptSegment> timeline, List<?> calls, long seq) {
+        for (Object raw : calls) {
+            if (raw instanceof Map<?, ?> call) {
+                addToolSegment(timeline, call.get("toolCallId"), seq);
+            }
+        }
+    }
+
+    private static boolean isToolFrameType(String type) {
+        return switch (type) {
+            case "tool_start", "tool_result", "confirm_request", "confirm_decision",
+                 "frontend_tool_request", "frontend_tool_result" -> true;
+            default -> false;
+        };
+    }
+
     private static void addToolSegment(List<TranscriptSegment> timeline, Object rawToolCallId, long seq) {
-        if (!(rawToolCallId instanceof String toolCallId) || toolCallId.isBlank()
+        if (!(rawToolCallId instanceof String toolCallId) || StringUtils.isBlank(toolCallId)
                 || toolSegment(timeline, toolCallId) >= 0) {
             return;
         }
@@ -1124,18 +1183,18 @@ public final class UiRunProjector {
         if (StringUtils.isBlank(toolCallId)) {
             return -1;
         }
-        for (int i = 0; i < timeline.size(); i++) {
+        for (int i = 0; i < CollectionUtils.size(timeline); i++) {
             TranscriptSegment segment = timeline.get(i);
-            if ("tool".equals(segment.kind) && toolCallId.equals(segment.toolCallId)) {
+            if (Objects.equals("tool", segment.kind) && Objects.equals(toolCallId, segment.toolCallId)) {
                 return i;
             }
         }
         return -1;
     }
 
-    private static Map<String, Object> mapOf(Object value) {
-        if (!(value instanceof Map<?, ?> map) || map.isEmpty()) {
-            return null;
+    private static MapRead mapOf(Object value) {
+        if (!(value instanceof Map<?, ?> map) || MapUtils.isEmpty(map)) {
+            return MapRead.absent();
         }
         Map<String, Object> out = new LinkedHashMap<>();
         for (Map.Entry<?, ?> entry : map.entrySet()) {
@@ -1143,7 +1202,13 @@ public final class UiRunProjector {
                 out.put(key, entry.getValue());
             }
         }
-        return out.isEmpty() ? null : out;
+        return MapUtils.isEmpty(out) ? MapRead.absent() : new MapRead(true, out);
+    }
+
+    private record MapRead(boolean isPresent, Map<String, Object> map) {
+        private static MapRead absent() {
+            return new MapRead(false, Map.of());
+        }
     }
 
     private static String stringOf(Object value) {
@@ -1159,11 +1224,7 @@ public final class UiRunProjector {
             return number.longValue();
         }
         if (value instanceof String text && StringUtils.isNotBlank(text)) {
-            try {
-                return Long.parseLong(text);
-            } catch (NumberFormatException ex) {
-                return null;
-            }
+            return NumberUtils.createLong(text);
         }
         return null;
     }

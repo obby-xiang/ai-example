@@ -24,6 +24,7 @@ import com.example.configmgr.task.service.TaskSseService;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -71,7 +72,7 @@ public class ImportJobRunner {
         registerRollbackConvergence(job);
         RunState state = new RunState();
         var items = taskItemRepository.findByTaskIdOrderBySortOrder(taskId);
-        if (items.isEmpty()) {
+        if (CollectionUtils.isEmpty(items)) {
             issueRepository.save(jobLevelIssue(jobId, taskId));
             terminalWriter.complete(job, Job.JobStatus.FAILED, 1, 0, 0, 0,
                     doneEvent(job, Job.JobStatus.FAILED, 1));
@@ -80,7 +81,7 @@ public class ImportJobRunner {
         List<String> defCodes = items.stream().map(i -> i.getDefCode()).toList();
         try {
             List<String> sorted = dependencyResolver.sort(defCodes);
-            state.totalRows = JobProgressTotals.denominator(0, 0, sorted.size());
+            state.totalRows = JobProgressTotals.denominator(0, 0, CollectionUtils.size(sorted));
             progressService.markRunning(jobId, state.totalRows);
             processItems(job, sorted, state);
         } catch (Exception e) {
@@ -109,7 +110,7 @@ public class ImportJobRunner {
                 break;
             }
             state.startedItems++;
-            processItem(job, defCode, itemId, sorted.size(), state);
+            processItem(job, defCode, itemId, CollectionUtils.size(sorted), state);
             if (state.cancelled) {
                 break;
             }
@@ -139,7 +140,7 @@ public class ImportJobRunner {
         }
         byte[] fileBytes = fileStorage.read(fileOpt.get().getStoragePath());
         List<Map<String, Object>> rows = excelReader.read(def, fileBytes);
-        item.defTotal = rows.size();
+        item.defTotal = CollectionUtils.size(rows);
         state.discoveredRows += item.defTotal;
         state.totalRows = JobProgressTotals.denominator(0, state.discoveredRows,
                 itemCount - state.startedItems);
@@ -160,17 +161,17 @@ public class ImportJobRunner {
         List<ConfigStagingRow> stagingBatch = new ArrayList<>();
         for (Map<String, Object> row : rows) {
             stagingBatch.add(stagingRow(job, def, defCode, scopeType, keyFields, row));
-            if (stagingBatch.size() >= appProperties.getJob().getBatchSize()) {
+            if (CollectionUtils.size(stagingBatch) >= appProperties.getJob().getBatchSize()) {
                 saveStagingBatch(job, def, itemId, state, item, stagingBatch);
                 if (state.cancelled) {
                     break;
                 }
             }
         }
-        if (!stagingBatch.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(stagingBatch)) {
             stagingRowRepository.saveAll(stagingBatch);
-            item.defProcessed += stagingBatch.size();
-            state.processedRows += stagingBatch.size();
+            item.defProcessed += CollectionUtils.size(stagingBatch);
+            state.processedRows += CollectionUtils.size(stagingBatch);
             progressService.updateItem(itemId, item.defProcessed, item.defTotal);
             progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
         }
@@ -199,8 +200,8 @@ public class ImportJobRunner {
     private void saveStagingBatch(Job job, ConfigDefinition def, Long itemId, RunState state,
                                   ItemState item, List<ConfigStagingRow> stagingBatch) throws InterruptedException {
         stagingRowRepository.saveAll(stagingBatch);
-        item.defProcessed += stagingBatch.size();
-        state.processedRows += stagingBatch.size();
+        item.defProcessed += CollectionUtils.size(stagingBatch);
+        state.processedRows += CollectionUtils.size(stagingBatch);
         stagingBatch.clear();
         Thread.sleep(appProperties.getJob().getDemoBatchDelayMs());
         progressService.updateItem(itemId, item.defProcessed, item.defTotal);

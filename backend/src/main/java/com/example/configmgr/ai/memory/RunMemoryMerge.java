@@ -6,10 +6,15 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
+import org.apache.commons.lang3.math.NumberUtils;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.MessageType;
@@ -81,7 +86,7 @@ public final class RunMemoryMerge {
      * 占位符命中即"已清除"（会话级单调事实）。
      */
     private static boolean isClearedPlaceholder(String data) {
-        return data != null && data.startsWith(CLEARED_TOOL_RESULT_PREFIX);
+        return data != null && Strings.CS.startsWith(data, CLEARED_TOOL_RESULT_PREFIX);
     }
 
     private RunMemoryMerge() {
@@ -95,14 +100,14 @@ public final class RunMemoryMerge {
             return false;
         }
         Object flag = message.getMetadata().get(COMPACTED_KEY);
-        return Boolean.TRUE.equals(flag) || StringUtils.equalsIgnoreCase("true", String.valueOf(flag));
+        return Objects.equals(Boolean.TRUE, flag) || Strings.CI.equals("true", String.valueOf(flag));
     }
 
     private static List<Message> selectDigests(List<Message> incoming, List<Message> current, boolean replacePrefix) {
         if (!replacePrefix) {
             return current;
         }
-        if (current.isEmpty() || latestDigestAt(incoming) > latestDigestAt(current)) {
+        if (CollectionUtils.isEmpty(current) || latestDigestAt(incoming) > latestDigestAt(current)) {
             return incoming;
         }
         return current;
@@ -138,11 +143,7 @@ public final class RunMemoryMerge {
             return number.longValue();
         }
         if (value instanceof String text) {
-            try {
-                return Long.parseLong(text);
-            } catch (NumberFormatException ex) {
-                return 0L;
-            }
+            return NumberUtils.toLong(text, 0L);
         }
         return 0L;
     }
@@ -221,7 +222,7 @@ public final class RunMemoryMerge {
         Map<String, Block> kept = new LinkedHashMap<>();
         Block existingOwn = null;
         for (Block block : blocksOf(current)) {
-            if (block.runId.equals(owner.runId())) {
+            if (Objects.equals(block.runId, owner.runId())) {
                 existingOwn = block;
             } else {
                 kept.put(block.runId, block);
@@ -230,8 +231,8 @@ public final class RunMemoryMerge {
         // 摘要：本轮带来新的 ⇒ 用它整体替换；没带 ⇒ 保留窗口里那份（迟到的旧轮历史可能没有摘要，
         // 丢了等于把已折叠的旧轮凭空抹掉）。
         List<Message> unowned = new ArrayList<>(selectDigests(partition.prefix(), currentDigests,
-                !partition.prefix().isEmpty()));
-        if (!unowned.isEmpty()) {
+                CollectionUtils.isNotEmpty(partition.prefix())));
+        if (CollectionUtils.isNotEmpty(unowned)) {
             kept.put(UNOWNED, new Block(null, 0L, unowned));
         }
         return new BlockState(kept, existingOwn);
@@ -244,12 +245,12 @@ public final class RunMemoryMerge {
         }
         for (Message message : body) {
             String messageOwner = runIdOf(message);
-            if (messageOwner != null && !messageOwner.equals(owner.runId())) {
+            if (messageOwner != null && ObjectUtils.notEqual(messageOwner, owner.runId())) {
                 continue;
             }
             own.add(stamp(message, owner));
         }
-        if (!own.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(own)) {
             // 起点：块已存在 ⇒ 沿用（续跑不漂移）；块是新建的 ⇒ 用本轮起点。
             long startedAt = state.existingOwn() != null && state.existingOwn().turnStartedAtMs > 0L
                     ? state.existingOwn().turnStartedAtMs : owner.turnStartedAtMs();
@@ -294,11 +295,11 @@ public final class RunMemoryMerge {
 
     public static List<Message> trimKeepingToolPairs(List<Message> messages, int maxMessages,
                                                      Set<String> pinnedRunIds) {
-        if (pinnedRunIds == null || maxMessages <= 0 || messages.size() <= maxMessages) {
+        if (pinnedRunIds == null || maxMessages <= 0 || CollectionUtils.size(messages) <= maxMessages) {
             return messages;
         }
         List<Message> digests = new ArrayList<>();
-        List<Message> body = new ArrayList<>(messages.size());
+        List<Message> body = new ArrayList<>(CollectionUtils.size(messages));
         for (Message message : messages) {
             if (isCompactionDigest(message)) {
                 digests.add(message);
@@ -306,12 +307,12 @@ public final class RunMemoryMerge {
                 body.add(message);
             }
         }
-        if (body.size() <= maxMessages) {
+        if (CollectionUtils.size(body) <= maxMessages) {
             return messages;
         }
-        int drop = body.size() - maxMessages;
+        int drop = CollectionUtils.size(body) - maxMessages;
         int cut = 0;
-        while (cut < body.size() && cut < drop) {
+        while (cut < CollectionUtils.size(body) && cut < drop) {
             if (isPinnedRun(body.get(cut), pinnedRunIds)) {
                 break;
             }
@@ -322,19 +323,19 @@ public final class RunMemoryMerge {
         if (nextUser >= 0) {
             cut = nextUser;
         } else {
-            while (cut < body.size() && body.get(cut).getMessageType() == MessageType.TOOL) {
+            while (cut < CollectionUtils.size(body) && body.get(cut).getMessageType() == MessageType.TOOL) {
                 cut++;
             }
         }
         if (pinned >= 0 && cut > pinned) {
             cut = pinned;
         }
-        if (cut <= 0 || cut >= body.size() || !pairsKeptFrom(body, cut)) {
+        if (cut <= 0 || cut >= CollectionUtils.size(body) || !isPairsKeptFrom(body, cut)) {
             return messages;
         }
-        List<Message> trimmed = new ArrayList<>(digests.size() + body.size() - cut);
+        List<Message> trimmed = new ArrayList<>(CollectionUtils.size(digests) + CollectionUtils.size(body) - cut);
         trimmed.addAll(digests);
-        trimmed.addAll(body.subList(cut, body.size()));
+        trimmed.addAll(body.subList(cut, CollectionUtils.size(body)));
         return trimmed;
     }
 
@@ -344,7 +345,7 @@ public final class RunMemoryMerge {
     }
 
     private static int firstPinnedIndex(List<Message> messages, Set<String> pinnedRunIds) {
-        for (int index = 0; index < messages.size(); index++) {
+        for (int index = 0; index < CollectionUtils.size(messages); index++) {
             if (isPinnedRun(messages.get(index), pinnedRunIds)) {
                 return index;
             }
@@ -353,7 +354,7 @@ public final class RunMemoryMerge {
     }
 
     private static int firstUserAtOrAfter(List<Message> messages, int from) {
-        for (int index = Math.max(0, from); index < messages.size(); index++) {
+        for (int index = Math.max(0, from); index < CollectionUtils.size(messages); index++) {
             if (messages.get(index).getMessageType() == MessageType.USER) {
                 return index;
             }
@@ -364,16 +365,16 @@ public final class RunMemoryMerge {
     /**
      * 切口之后的窗口是否保持 tool 配对：每个保留的 tool 结果都必须有保留的 tool_call。
      */
-    private static boolean pairsKeptFrom(List<Message> messages, int from) {
+    private static boolean isPairsKeptFrom(List<Message> messages, int from) {
         Set<String> calls = new HashSet<>();
-        for (int index = from; index < messages.size(); index++) {
+        for (int index = from; index < CollectionUtils.size(messages); index++) {
             if (messages.get(index) instanceof AssistantMessage assistant) {
                 for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
                     calls.add(call.id());
                 }
             }
         }
-        for (int index = from; index < messages.size(); index++) {
+        for (int index = from; index < CollectionUtils.size(messages); index++) {
             if (messages.get(index) instanceof ToolResponseMessage toolResponse) {
                 for (ToolResponseMessage.ToolResponse response : toolResponse.getResponses()) {
                     if (!calls.contains(response.id())) {
@@ -408,12 +409,12 @@ public final class RunMemoryMerge {
      * 把消息里对应的工具结果换成占位符（已是占位符/无对应项时原样返回）。
      */
     private static Message clearedCopy(Message message, Map<String, String> clearedById) {
-        if (clearedById.isEmpty() || !(message instanceof ToolResponseMessage toolResponse)) {
+        if (MapUtils.isEmpty(clearedById) || !(message instanceof ToolResponseMessage toolResponse)) {
             return message;
         }
         List<ToolResponseMessage.ToolResponse> responses = null;
         List<ToolResponseMessage.ToolResponse> current = toolResponse.getResponses();
-        for (int index = 0; index < current.size(); index++) {
+        for (int index = 0; index < CollectionUtils.size(current); index++) {
             ToolResponseMessage.ToolResponse response = current.get(index);
             String placeholder = clearedById.get(response.id());
             if (placeholder == null || isClearedPlaceholder(response.responseData())) {
@@ -459,7 +460,7 @@ public final class RunMemoryMerge {
                 block.messages.add(message);
             }
         }
-        return blocks.isEmpty() ? List.of() : new ArrayList<>(blocks.values());
+        return MapUtils.isEmpty(blocks) ? List.of() : new ArrayList<>(blocks.values());
     }
 
     private static final class Block {

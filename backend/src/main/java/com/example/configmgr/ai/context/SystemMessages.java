@@ -33,11 +33,11 @@ public final class SystemMessages {
      * 历史开头的连续 SYSTEM 条数（0 = 没有系统段）。
      */
     public static int leadingCount(List<Message> messages) {
-        if (messages == null) {
+        if (CollectionUtils.isEmpty(messages)) {
             return 0;
         }
         int count = 0;
-        while (count < messages.size() && isSystem(messages.get(count))) {
+        while (count < CollectionUtils.size(messages) && isSystem(messages.get(count))) {
             count++;
         }
         return count;
@@ -47,7 +47,7 @@ public final class SystemMessages {
      * 历史开头的系统段（只读子列表视图；没有则空表）。
      */
     public static List<Message> leading(List<Message> messages) {
-        return messages == null ? List.of() : messages.subList(0, leadingCount(messages));
+        return CollectionUtils.isEmpty(messages) ? List.of() : messages.subList(0, leadingCount(messages));
     }
 
     /**
@@ -58,7 +58,7 @@ public final class SystemMessages {
         if (count == 0) {
             return ObjectUtils.getIfNull(messages, List.of());
         }
-        return messages.subList(count, messages.size());
+        return messages.subList(count, CollectionUtils.size(messages));
     }
 
     /**
@@ -69,7 +69,7 @@ public final class SystemMessages {
         if (CollectionUtils.isEmpty(system)) {
             return safeBody;
         }
-        List<Message> out = new ArrayList<>(system.size() + safeBody.size());
+        List<Message> out = new ArrayList<>(CollectionUtils.size(system) + CollectionUtils.size(safeBody));
         out.addAll(system);
         out.addAll(safeBody);
         return out;

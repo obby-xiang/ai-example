@@ -15,6 +15,7 @@
  * （SseChatEmitter#emit），所以两种通道共用同一个帧解析器。
  */
 
+import { defaultTo, endsWith, isEmpty, isBoolean, isObjectLike, isString, join, replace, split, startsWith, toLower, toUpper, trim } from 'lodash'
 import { ApiError, FRONTEND_ERROR_CODES } from './http'
 import { acceptLanguage } from '@/locales'
 import { translate } from '@/composables/useCopy'
@@ -187,12 +188,12 @@ export function archiveTrimSignalOfHeaders(headers: Headers | null | undefined):
     return null
   }
   const pick = (name: string): string | null => headers.get(name)
-  const trimmed = (pick(ARCHIVE_TRIM_HEADERS.trimmed) ?? '').trim().toLowerCase()
+  const trimmed = toLower(trim(pick(ARCHIVE_TRIM_HEADERS.trimmed) ?? ''))
   if (trimmed !== 'true' && trimmed !== '1') {
     return null
   }
   const seqOf = (name: string): number | null => {
-    const raw = (pick(name) ?? '').trim()
+    const raw = trim(pick(name) ?? '')
     if (!/^\d+$/.test(raw)) {
       return null
     }
@@ -283,7 +284,7 @@ function newState(): StreamState {
 }
 
 function isTerminalSnapshotStatus(status: string | null | undefined): boolean {
-  const normalized = (status ?? '').toUpperCase()
+  const normalized = toUpper(status ?? '')
   return normalized === 'DONE' || normalized === 'FAILED' || normalized === 'CANCELLED' || normalized === 'REJECTED'
 }
 
@@ -322,6 +323,10 @@ export class SseChunkParser {
   /** 上一块以裸 `\r` 结尾：留到下一块再归一，避免 CRLF 被块边界劈成"空行"。 */
   private carryCr = false
 
+  /**
+   * 既有 256 KiB 上限按 UTF-16 code unit（{@code String.length}）比较；不做 UTF-8 字节换算，
+   * 避免改变既有阈值与分帧行为。
+   */
   private assertEventSize(size: number): void {
     if (size > SSE_EVENT_BUFFER_LIMIT) {
       throw new Error('SSE protocol error: event exceeds the 256 KiB limit; stream aborted')
@@ -333,14 +338,14 @@ export class SseChunkParser {
     let text = this.carryCr ? `\r${chunk}` : chunk
     this.carryCr = false
     // CRLF / 单 CR 都归一成 LF；块尾的 CR 可能是被切开的 CRLF 前半，先挂起
-    if (text.endsWith('\r')) {
+    if (endsWith(text, '\r')) {
       text = text.slice(0, -1)
       this.carryCr = true
     }
-    this.buffer += text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+    this.buffer += replace(replace(text, /\r\n/g, '\n'), /\r/g, '\n')
     // 挂起的 CR 若已跟在换行之后（空行已成型），它就是该空行的行结束 —— 立即收口，
     // 否则 `\r\r` 这类块内分隔要等到下一块或 flush 才成帧。
-    if (this.carryCr && this.buffer.endsWith('\n')) {
+    if (this.carryCr && endsWith(this.buffer, '\n')) {
       this.buffer += '\n'
       this.carryCr = false
     }
@@ -354,7 +359,7 @@ export class SseChunkParser {
       this.carryCr = false
     }
     this.assertEventSize(this.buffer.length)
-    if (!this.buffer.trim()) {
+    if (isEmpty(trim(this.buffer))) {
       this.buffer = ''
       return []
     }
@@ -388,16 +393,16 @@ export class SseChunkParser {
  * 会让 `startsWith('data:')` 判定失败、整帧静默丢失 —— 先剥掉行首 BOM 再判前缀。
  */
 function extractData(block: string): string | null {
-  const lines = block.split('\n')
+  const lines = split(block, '\n')
   const dataLines: string[] = []
   for (const raw of lines) {
-    const line = raw.startsWith('\ufeff') ? raw.slice(1) : raw
-    if (!line.startsWith('data:')) {
+    const line = startsWith(raw, '\ufeff') ? raw.slice(1) : raw
+    if (!startsWith(line, 'data:')) {
       continue
     }
-    dataLines.push(line.slice(5).replace(/^ /, ''))
+    dataLines.push(replace(line.slice(5), /^ /, ''))
   }
-  return dataLines.length > 0 ? dataLines.join('\n') : null
+  return isEmpty(dataLines) ? null : join(dataLines, '\n')
 }
 
 /**
@@ -406,8 +411,8 @@ function extractData(block: string): string | null {
  * BOM 容忍：`data: \ufeff{...}` 里的 BOM 会让 JSON.parse 失败；剥掉首字符后按原口径解析。
  */
 export function parseSseFrame(text: string): SseFrame | null {
-  const payload = text.startsWith('\ufeff') ? text.slice(1) : text
-  if (!payload || payload === '[DONE]') {
+  const payload = startsWith(text, '\ufeff') ? text.slice(1) : text
+  if (isEmpty(payload) || payload === '[DONE]') {
     return null
   }
   try {
@@ -457,7 +462,7 @@ function consumeFrame(
    * 帧不带 runId（旧帧 / 心跳）与尚未确立 runId 的窗口一律照收，保持既有兼容口径。
    */
   const incomingRunId = (frame as { runId?: unknown }).runId
-  if (state.runId !== null && typeof incomingRunId === 'string' && incomingRunId !== state.runId) {
+  if (state.runId !== null && isString(incomingRunId) && !isObjectLike(incomingRunId) && incomingRunId !== state.runId) {
     return
   }
   state.lastFrame = frame
@@ -508,12 +513,12 @@ async function toResponseError(response: Response): Promise<ApiError> {
     logCaughtError(error, 'api/sse.ts:510')
     body = null
   }
-  if (body && typeof body === 'object') {
+  if (isObjectLike(body)) {
     const candidate = body as { code?: unknown; message?: unknown }
-    if (typeof candidate.code === 'string') {
+    if (isString(candidate.code) && !isObjectLike(candidate.code)) {
       code = candidate.code
     }
-    if (typeof candidate.message === 'string') {
+    if (isString(candidate.message) && !isObjectLike(candidate.message)) {
       message = candidate.message
     }
   }
@@ -740,14 +745,14 @@ export async function probeReattach(runId: string, signal?: AbortSignal): Promis
         logCaughtError(error, 'api/sse.ts:719')
         body = null
       }
-      if (body && typeof body === 'object' && (body as { preparing?: unknown }).preparing === true) {
+      if (isObjectLike(body) && defaultTo((body as { preparing?: boolean }).preparing, false)) {
         const candidate = body as { runId?: unknown; elapsedMs?: unknown; retryAfterMs?: unknown }
         const elapsedMs = toSafeEpochMs(candidate.elapsedMs as number | string | null | undefined)
         const retryAfterMs = toSafeEpochMs(candidate.retryAfterMs as number | string | null | undefined)
         return {
           status: response.status,
           preparing: {
-            runId: typeof candidate.runId === 'string' && candidate.runId !== '' ? candidate.runId : runId,
+            runId: isString(candidate.runId) && !isObjectLike(candidate.runId) && !isEmpty(candidate.runId) ? candidate.runId : runId,
             elapsedMs: elapsedMs !== null ? Math.max(0, elapsedMs) : null,
             retryAfterMs: retryAfterMs !== null ? Math.max(0, retryAfterMs) : null
           }
@@ -768,14 +773,15 @@ export async function probeReattach(runId: string, signal?: AbortSignal): Promis
       try {
         const body = await response.json() as Record<string, unknown> | null
         jsonReadSucceeded = true
-        if (body) {
-          const text = (key: string): string | null => typeof body[key] === 'string' && body[key] !== '' ? body[key] as string : null
-          const flag = (key: string): boolean | undefined => typeof body[key] === 'boolean' ? body[key] as boolean : undefined
+        if (isObjectLike(body)) {
+          const payload = body as Record<string, unknown>
+          const text = (key: string): string | null => isString(payload[key]) && !isObjectLike(payload[key]) && !isEmpty(payload[key]) ? payload[key] as string : null
+          const flag = (key: string): boolean | undefined => isBoolean(payload[key]) ? payload[key] as boolean : undefined
           terminalFacts = {
             snapshotStatus: text('status'),
             runStatus: text('runStatus'),
             code: text('code'),
-            message: typeof body.message === 'string' ? body.message : null,
+            message: isString(payload.message) && !isObjectLike(payload.message) ? payload.message : null,
             transcriptDegraded: flag('transcriptDegraded'),
             historyComplete: flag('historyComplete'),
             unconfirmed: flag('unconfirmed'),
@@ -871,11 +877,11 @@ function openLiveStream(
        *
        * <p>后端在"已 start、快照未建"窗口对 `GET /api/ai/events/{runId}` 回
        * **202 + application/json `{preparing:true,...}`**；这种响应不是事件流，不能当作已连接。
-       * 判定链保持：`connectionEstablished === false` ⇒ 走 `?probe=1` 探测 ⇒ `onPreparing`。
+       * 判定链保持：连接未成立 ⇒ 走 `?probe=1` 探测 ⇒ `onPreparing`。
        * fetch 版必须保持同一条链：这里只报"连接失败"，不置 onOpen/不等同已连接；
        * 探测与"准备中"的对外回调仍由 `reattach` 的 `?probe=1` 路径负责（契约不变）。
        */
-      const contentType = (response.headers.get('content-type') ?? '').toLowerCase()
+      const contentType = toLower(response.headers.get('content-type') ?? '')
       if (response.status === 202 || !contentType.includes('text/event-stream')) {
         try {
           await response.body?.cancel()
@@ -1043,7 +1049,7 @@ export async function streamChat(
     }
     if (result.aborted) {
       const stage = result.timeoutStage ?? timeoutStage
-      const callerCancelled = options.signal?.aborted === true
+      const callerCancelled = defaultTo(options.signal?.aborted, false)
       const reason = stage === 'first-frame'
         ? '首帧超时（已连接但未收到任何帧），判定断流'
         : stage === 'idle'
@@ -1111,7 +1117,7 @@ export async function reattach(
 ): Promise<StreamCloseInfo> {
   const state = existing ?? newState()
   state.runId = runId
-  state.awaitsInput ||= options.awaitingInput === true
+  state.awaitsInput ||= defaultTo(options.awaitingInput, false)
   const maxReconnects = DEFAULT_MAX_RECONNECTS
   const random = options.random ?? Math.random
   const idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS
@@ -1182,7 +1188,7 @@ export async function reattach(
         terminal,
         reason,
         undefined,
-        !state.terminal && options.signal?.aborted === true
+        !state.terminal && defaultTo(options.signal?.aborted, false)
       ))
     }
 

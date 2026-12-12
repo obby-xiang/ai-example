@@ -91,7 +91,7 @@ public final class ConditionOperators {
     public static final String JOINED_NAMES = "EQ/NE/CONTAINS/LIKE/STARTS_WITH/IN/EMPTY/NOT_EMPTY/GT/GTE/LT/LTE";
 
     static {
-        String joined = String.join("/", NAMES);
+        String joined = StringUtils.join(NAMES, "/");
         if (!JOINED_NAMES.equals(joined)) {
             throw new IllegalStateException("Operator registry differs from description constant: JOINED_NAMES="
                     + JOINED_NAMES + ", registry=" + joined);
@@ -108,7 +108,7 @@ public final class ConditionOperators {
         if (StringUtils.isBlank(operator)) {
             return false;
         }
-        return NAME_SET.contains(operator.trim().toUpperCase(Locale.ROOT));
+        return NAME_SET.contains(StringUtils.upperCase(StringUtils.trim(operator), Locale.ROOT));
     }
 
     /**

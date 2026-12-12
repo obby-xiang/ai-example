@@ -11,9 +11,13 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectReader;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -58,6 +62,11 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
                                  @JsonProperty("returnedChars") int returnedChars,
                                  @JsonProperty("notice") String notice,
                                  @JsonProperty("targetStatus") TargetStatus targetStatus) {
+
+    /**
+     * 记录类不使用 Lombok 日志注解，按 SLF4J 直接声明。
+     */
+    private static final Logger log = LoggerFactory.getLogger(ToolResultEnvelope.class);
 
     public ToolResultEnvelope {
         targetStatus = targetStatus == null ? (target == null ? TargetStatus.MISSING : TargetStatus.PRESENT) : targetStatus;
@@ -164,7 +173,8 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
         ToolResultEnvelope.TargetStatus effectiveStatus = MapUtils.isNotEmpty(effectiveTarget)
                 ? ToolResultEnvelope.TargetStatus.PRESENT : target.status();
         return new ToolResultEnvelope(effective.ok(), code, effective.wire(), effective.retryable(code),
-                effectiveTarget, null, text, false, null, text.length(), text.length(), null, effectiveStatus);
+                effectiveTarget, null, text, false, null, StringUtils.length(text), StringUtils.length(text), null,
+                effectiveStatus);
     }
 
     /**
@@ -212,16 +222,18 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
             for (String key : TARGET_KEYS) {
                 JsonNode value = node.get(key);
                 if (value != null && !value.isNull()) {
-                    target.put(key, "taskId".equals(key) && value.isNumber() ? value.asText()
+                    target.put(key, Strings.CS.equals("taskId", key) && value.isNumber() ? value.asText()
                             : AiJsonUtils.OBJECT_MAPPER.convertValue(value, Object.class));
                 }
             }
             List<String> batchDefCodes = batchDefCodes(node);
-            if (!batchDefCodes.isEmpty()) {
+            if (!CollectionUtils.isEmpty(batchDefCodes)) {
                 target.put("defCodes", batchDefCodes);
             }
             return new TargetRead(TargetStatus.PRESENT, target);
         } catch (Exception ex) {
+            log.warn("tool arguments could not be parsed as a target object; treating target as invalid chars={}",
+                    StringUtils.length(argumentsJson), ex);
             return new TargetRead(TargetStatus.INVALID, Map.of());
         }
     }
@@ -236,8 +248,8 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
                     || !item.path("conditions").isObject()) {
                 return List.of();
             }
-            String defCode = item.path("defCode").asText().trim();
-            if (defCode.isEmpty() || defCodes.contains(defCode)) {
+            String defCode = StringUtils.trim(item.path("defCode").asText());
+            if (StringUtils.isEmpty(defCode) || defCodes.contains(defCode)) {
                 return List.of();
             }
             defCodes.add(defCode);
@@ -336,7 +348,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
     public String toModelJsonWith(ToolResultLimiter.Truncation truncation) {
         // 先裁剪、再在字符串值上中和闭合标签，最后才序列化：JSON 文本不被二次转义/替换。
         String notice = truncation.notice() != null && truncation.text() != null
-                && truncation.text().contains(truncation.notice()) ? null : truncation.notice();
+                && Strings.CS.contains(truncation.text(), truncation.notice()) ? null : truncation.notice();
         ToolResultEnvelope modelSide = new ToolResultEnvelope(this.ok, neutralize(this.code), neutralize(this.outcome),
                 this.retryable, neutralizeTarget(this.target), neutralizeValue(this.evidence),
                 neutralize(truncation.text()), truncation.truncated(), neutralize(truncation.strategy()),
@@ -389,7 +401,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
             return neutralize(text);
         }
         if (value instanceof Map<?, ?> map) {
-            if (map.isEmpty()) {
+            if (MapUtils.isEmpty(map)) {
                 return Map.of();
             }
             Map<Object, Object> copy = new LinkedHashMap<>();
@@ -397,10 +409,10 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
             return copy;
         }
         if (value instanceof List<?> list) {
-            if (list.isEmpty()) {
+            if (CollectionUtils.isEmpty(list)) {
                 return List.of();
             }
-            List<Object> copy = new ArrayList<>(list.size());
+            List<Object> copy = new ArrayList<>(CollectionUtils.size(list));
             for (Object item : list) {
                 copy.add(neutralizeValue(item));
             }
@@ -416,12 +428,12 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
         if (modelJson == null) {
             return null;
         }
-        int start = modelJson.indexOf(TOOL_RESULT_OPEN);
-        int end = modelJson.lastIndexOf(TOOL_RESULT_CLOSE);
+        int start = Strings.CS.indexOf(modelJson, TOOL_RESULT_OPEN);
+        int end = Strings.CS.lastIndexOf(modelJson, TOOL_RESULT_CLOSE);
         if (start < 0 || end <= start) {
             return modelJson;
         }
-        return modelJson.substring(start + TOOL_RESULT_OPEN.length(), end).trim();
+        return StringUtils.trim(StringUtils.substring(modelJson, start + StringUtils.length(TOOL_RESULT_OPEN), end));
     }
 
     /**

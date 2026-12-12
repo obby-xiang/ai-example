@@ -4,7 +4,10 @@ import com.example.configmgr.ai.config.ProtocolJson;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -35,6 +38,7 @@ import java.util.Map;
  * <li><b>搬完自检</b>：提升后仍解析不了的 {@code #/...} ref 直接抛错（归一化不应制造新的悬空 ref）。</li>
  * </ul>
  */
+@Slf4j
 public final class ToolSchemaNormalizer {
 
     private static final String DEFS_KEY = "$defs";
@@ -65,7 +69,7 @@ public final class ToolSchemaNormalizer {
 
         List<DefsSite> sites = new ArrayList<>();
         collectSites(document, "", true, sites);
-        if (sites.isEmpty()) {
+        if (CollectionUtils.isEmpty(sites)) {
             return inputSchema;
         }
 
@@ -85,7 +89,7 @@ public final class ToolSchemaNormalizer {
             if (!root && node.has(DEFS_KEY)) {
                 sites.add(new DefsSite((ObjectNode) node, path));
             }
-            Iterator<Map.Entry<String, JsonNode>> it = node.fields();
+            Iterator<Map.Entry<String, JsonNode>> it = node.properties().iterator();
             while (it.hasNext()) {
                 Map.Entry<String, JsonNode> entry = it.next();
                 collectSites(entry.getValue(), path + "/" + entry.getKey(), false, sites);
@@ -115,7 +119,7 @@ public final class ToolSchemaNormalizer {
             throw new IllegalStateException("Tool " + toolName + " inputSchema " + DEFS_KEY + " at " + site.path
                     + " is not an object");
         }
-        Iterator<Map.Entry<String, JsonNode>> it = defs.fields();
+        Iterator<Map.Entry<String, JsonNode>> it = defs.properties().iterator();
         while (it.hasNext()) {
             Map.Entry<String, JsonNode> entry = it.next();
             String name = entry.getKey();
@@ -141,14 +145,15 @@ public final class ToolSchemaNormalizer {
      * @param node 当前遍历节点
      */
     private static void assertRefsResolvable(String toolName, JsonNode root, JsonNode node) {
-        Iterator<Map.Entry<String, JsonNode>> fields = node.fields();
+        Iterator<Map.Entry<String, JsonNode>> fields = node.properties().iterator();
         while (fields.hasNext()) {
             Map.Entry<String, JsonNode> entry = fields.next();
             String key = entry.getKey();
             JsonNode value = entry.getValue();
-            if ("$ref".equals(key) && value.isTextual()) {
+            if (Strings.CS.equals("$ref", key) && value.isTextual()) {
                 String ref = value.asText();
-                if (ref.startsWith("#/") && resolvePointer(root, ref.substring(1)) == null) {
+                if (Strings.CS.startsWith(ref, "#/")
+                        && resolvePointer(root, Strings.CS.removeStart(ref, "#")) == null) {
                     throw new IllegalStateException("Tool " + toolName + " inputSchema still has an unresolved ref after normalization: "
                             + ref + " (" + DEFS_KEY + " hoisting did not cover it)");
                 }
@@ -159,15 +164,15 @@ public final class ToolSchemaNormalizer {
     }
 
     private static JsonNode resolvePointer(JsonNode document, String pointer) {
-        if (pointer.isEmpty()) {
+        if (StringUtils.isEmpty(pointer)) {
             return document;
         }
-        if (!pointer.startsWith("/")) {
+        if (!Strings.CS.startsWith(pointer, "/")) {
             return null;
         }
         JsonNode current = document;
-        for (String rawToken : pointer.substring(1).split("/", -1)) {
-            String token = rawToken.replace("~1", "/").replace("~0", "~");
+        for (String rawToken : Strings.CS.removeStart(pointer, "/").split("/", -1)) {
+            String token = Strings.CS.replace(Strings.CS.replace(rawToken, "~1", "/"), "~0", "~");
             if (current == null || current.isMissingNode()) {
                 return null;
             }
@@ -176,6 +181,8 @@ public final class ToolSchemaNormalizer {
                 try {
                     index = Integer.parseInt(token);
                 } catch (NumberFormatException e) {
+                    log.warn("tool schema $ref array index is not a number; treating the ref as unresolvable "
+                            + "token={} pointer={}", token, pointer, e);
                     return null;
                 }
                 current = index >= 0 && index < current.size() ? current.get(index) : null;

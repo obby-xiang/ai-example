@@ -25,7 +25,9 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,6 +37,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -164,7 +167,8 @@ public class ExportStartForm extends HostForm {
     private Optional<PendingToolCall> prepareLaunch(String runId, long taskId, String toolCallId, AiContext context,
                                                     boolean definitionSelectionCompleted, boolean strict) {
         if (hasIssued(runId, toolCallId)
-                || !ObjectUtils.getIfNull(this.store.ledgerFor(runId, toolCallId), Map.<String, Object>of()).isEmpty()
+                || !MapUtils.isEmpty(ObjectUtils.getIfNull(this.store.ledgerFor(runId, toolCallId),
+                Map.<String, Object>of()))
                 || hasJobConflict(taskId)) {
             return Optional.empty();
         }
@@ -280,7 +284,7 @@ public class ExportStartForm extends HostForm {
     private static boolean sameCodes(Task task, List<String> submitted) {
         Set<String> current = new LinkedHashSet<>();
         task.getItems().forEach(item -> current.add(item.getDefCode()));
-        return current.equals(new LinkedHashSet<>(submitted));
+        return CollectionUtils.isEqualCollection(current, new LinkedHashSet<>(submitted));
     }
 
     /**
@@ -302,7 +306,7 @@ public class ExportStartForm extends HostForm {
      */
     public static boolean isHostLaunchApproved(RunStore store, String runId, PendingToolCall pending) {
         PendingToolCall stored = hostLaunchEntry(store, runId, pending);
-        return stored != null && PendingToolCall.APPROVED.equals(stored.getStatus());
+        return stored != null && Strings.CS.equals(PendingToolCall.APPROVED, stored.getStatus());
     }
 
     /**
@@ -311,8 +315,8 @@ public class ExportStartForm extends HostForm {
     private static PendingToolCall hostLaunchEntry(RunStore store, String runId, PendingToolCall pending) {
         if (store == null || StringUtils.isBlank(runId) || pending == null
                 || !pending.isHostIssued()
-                || !AiToolNames.START_EXPORT.equals(pending.getName())
-                || !PendingToolCall.KIND_CONFIRM.equals(pending.getKind())) {
+                || !Strings.CS.equals(AiToolNames.START_EXPORT, pending.getName())
+                || !Strings.CS.equals(PendingToolCall.KIND_CONFIRM, pending.getKind())) {
             return null;
         }
         JsonNode arguments = parseJson(pending.getArguments());
@@ -321,21 +325,21 @@ public class ExportStartForm extends HostForm {
             return null;
         }
         String expected = toolCallId(runId, taskId);
-        if (!expected.equals(pending.getToolCallId())) {
+        if (!Strings.CS.equals(expected, pending.getToolCallId())) {
             return null;
         }
         PendingToolCall stored = store.pending(runId, expected);
         if (stored == null
                 || !stored.isHostIssued()
-                || !expected.equals(stored.getToolCallId())
-                || !AiToolNames.START_EXPORT.equals(stored.getName())
-                || !PendingToolCall.KIND_CONFIRM.equals(stored.getKind())) {
+                || !Strings.CS.equals(expected, stored.getToolCallId())
+                || !Strings.CS.equals(AiToolNames.START_EXPORT, stored.getName())
+                || !Strings.CS.equals(PendingToolCall.KIND_CONFIRM, stored.getKind())) {
             return null;
         }
         JsonNode storedArguments = parseJson(stored.getArguments());
         Long storedTaskId = JsonValues.longValueExact(
                 storedArguments == null ? null : storedArguments.get("taskId"));
-        return storedTaskId != null && storedTaskId.equals(taskId) ? stored : null;
+        return storedTaskId != null && Objects.equals(storedTaskId, taskId) ? stored : null;
     }
 
     /**
@@ -344,7 +348,7 @@ public class ExportStartForm extends HostForm {
      */
     private PendingToolCall reusableHostLaunch(List<PendingToolCall> pendings, String runId, String toolCallId) {
         for (PendingToolCall pending : ObjectUtils.getIfNull(pendings, List.<PendingToolCall>of())) {
-            if (pending == null || !toolCallId.equals(pending.getToolCallId())) {
+            if (pending == null || !Strings.CS.equals(toolCallId, pending.getToolCallId())) {
                 continue;
             }
             PendingToolCall stored = hostLaunchEntry(this.store, runId, pending);
@@ -357,8 +361,8 @@ public class ExportStartForm extends HostForm {
 
     private static boolean acceptableHostLaunchState(PendingToolCall pending) {
         if (pending.isExecuted()
-                || !(PendingToolCall.PENDING.equals(pending.getStatus())
-                || PendingToolCall.APPROVED.equals(pending.getStatus()))) {
+                || !(Strings.CS.equals(PendingToolCall.PENDING, pending.getStatus())
+                || Strings.CS.equals(PendingToolCall.APPROVED, pending.getStatus()))) {
             return false;
         }
         ToolOutcome outcome = pending.effectiveOutcome();
@@ -372,13 +376,13 @@ public class ExportStartForm extends HostForm {
     private static boolean hasConflictingStartExport(List<PendingToolCall> pendings, long taskId,
                                                      String toolCallId) {
         for (PendingToolCall pending : ObjectUtils.getIfNull(pendings, List.<PendingToolCall>of())) {
-            if (pending == null || !AiToolNames.START_EXPORT.equals(pending.getName())) {
+            if (pending == null || !Strings.CS.equals(AiToolNames.START_EXPORT, pending.getName())) {
                 continue;
             }
             JsonNode arguments = parseJson(pending.getArguments());
             Long requestedTaskId = JsonValues.longValueExact(arguments == null ? null : arguments.get("taskId"));
-            if (toolCallId.equals(pending.getToolCallId())
-                    || (requestedTaskId != null && requestedTaskId.equals(taskId))) {
+            if (Strings.CS.equals(toolCallId, pending.getToolCallId())
+                    || (requestedTaskId != null && Objects.equals(requestedTaskId, taskId))) {
                 return true;
             }
         }
@@ -392,23 +396,24 @@ public class ExportStartForm extends HostForm {
         if (TaskSteps.isExportExecutionStep(task.getCurrentStep())) {
             return true;
         }
-        return definitionSelectionCompleted && TaskSteps.SELECT_DEFS.equals(task.getCurrentStep());
+        return definitionSelectionCompleted && Strings.CS.equals(TaskSteps.SELECT_DEFS, task.getCurrentStep());
     }
 
     public static boolean hasContinuationIntent(List<PendingToolCall> pendings, Long taskId) {
         PendingToolCall created = DefinitionSelectionForm.settledCreateTask(pendings);
-        return created != null && taskId != null && taskId.equals(created.getCreatedTaskId())
+        return created != null && taskId != null && Objects.equals(taskId, created.getCreatedTaskId())
                 && RunContextRefresher.openWizard(created.getArguments());
     }
 
     private static boolean hasStartExport(List<PendingToolCall> pendings, Long taskId, String toolCallId) {
         for (PendingToolCall pending : ObjectUtils.getIfNull(pendings, List.<PendingToolCall>of())) {
-            if (pending == null || !AiToolNames.START_EXPORT.equals(pending.getName())) {
+            if (pending == null || !Strings.CS.equals(AiToolNames.START_EXPORT, pending.getName())) {
                 continue;
             }
             JsonNode arguments = parseJson(pending.getArguments());
             Long requestedTaskId = JsonValues.longValueExact(arguments == null ? null : arguments.get("taskId"));
-            if (toolCallId.equals(pending.getToolCallId()) || requestedTaskId == null || taskId.equals(requestedTaskId)) {
+            if (Strings.CS.equals(toolCallId, pending.getToolCallId()) || requestedTaskId == null
+                    || Objects.equals(taskId, requestedTaskId)) {
                 return true;
             }
         }

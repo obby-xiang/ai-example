@@ -19,14 +19,8 @@ import type {
     ResultViewStatus
 } from '@/types/resultview'
 import {logCaughtError} from '@/utils/log-caught-error'
-import {isEmpty, isObjectLike, isString} from 'lodash'
+import {isEmpty, isArray, isObjectLike, isString, replace, size, split, startsWith, trim} from 'lodash'
 
-
-/** 契约版本（major-only：major 不同即不兼容，走 fallback）。 */
-export const RESULTVIEW_VERSION = '1.0'
-
-/** 宿主组件目录标识（v1 只有一个目录）。 */
-export const RESULTVIEW_CATALOG_ID = 'configmgr/resultview/v1'
 
 /** 规模上限（与后端 `ResultViews` 同值）：行 / 列 / UTF-8 字节。 */
 export const RESULTVIEW_LIMITS = {maxRows: 200, maxColumns: 50, maxBytes: 256 * 1024} as const
@@ -82,7 +76,7 @@ export function sanitizeResultViewText(text: string | null | undefined): string 
     if (!isString(text) || isEmpty(text)) {
         return isString(text) ? text : ''
     }
-    return text.replace(FORBIDDEN_MARKUP, RESULTVIEW_REDACTED)
+    return replace(text, FORBIDDEN_MARKUP, RESULTVIEW_REDACTED)
 }
 
 /** i18n 解析：`i18n:` 前缀走 `t()`，其余按原文（业务字段码 / 用户数据不翻译）。 */
@@ -90,7 +84,7 @@ export function resolveViewText(translate: (key: string) => string, text: string
     if (!isString(text) || isEmpty(text)) {
         return ''
     }
-    if (!text.startsWith('i18n:')) {
+    if (!startsWith(text, 'i18n:')) {
         return text
     }
     const key = text.slice('i18n:'.length)
@@ -105,15 +99,15 @@ export function resolveJsonPointer(document: unknown, ref: string): unknown {
     if (!isString(ref) || isEmpty(ref) || ref === '/') {
         return document
     }
-    if (!ref.startsWith('/')) {
+    if (!startsWith(ref, '/')) {
         return undefined
     }
     let cursor: unknown = document
-    for (const rawToken of ref.slice(1).split('/')) {
-        const token = rawToken.replace(/~1/g, '/').replace(/~0/g, '~')
-        if (Array.isArray(cursor)) {
+    for (const rawToken of split(ref.slice(1), '/')) {
+        const token = replace(replace(rawToken, /~1/g, '/'), /~0/g, '~')
+        if (isArray(cursor)) {
             const index = Number(token)
-            if (!Number.isInteger(index) || index < 0 || index >= cursor.length) {
+            if (!Number.isInteger(index) || index < 0 || index >= size(cursor)) {
                 return undefined
             }
             cursor = cursor[index]
@@ -132,12 +126,12 @@ export const EMPTY_RESULT_ROWS: readonly Record<string, unknown>[] = Object.free
 /** 把"行容器"（数组 / `{rows|issues|items}`）规范成行数组。 */
 function rowsOf(document: unknown): readonly Record<string, unknown>[] {
     let source: unknown[] | null = null
-    if (Array.isArray(document)) {
+    if (isArray(document)) {
         source = document
     } else if (isObjectLike(document)) {
         for (const key of ['rows', 'issues', 'items'] as const) {
             const candidate = (document as Record<string, unknown>)[key]
-            if (Array.isArray(candidate)) {
+            if (isArray(candidate)) {
                 source = candidate
                 break
             }
@@ -167,8 +161,8 @@ export function resolveViewRows(
     if (data.inline !== undefined && data.inline !== null) {
         return rowsOf(data.inline)
     }
-    if (typeof data.ref === 'string') {
-        if (!isString(documentText) || isEmpty(documentText.trim())) {
+    if (isString(data.ref) && !isObjectLike(data.ref)) {
+        if (!isString(documentText) || isEmpty(trim(documentText))) {
             return null
         }
         let document: unknown
@@ -191,7 +185,7 @@ function fallbackTextOf(raw: unknown): string {
         const fallback = (raw as Record<string, unknown>).fallback
         if (isObjectLike(fallback)) {
             const text = (fallback as Record<string, unknown>).text
-            if (isString(text) && !isEmpty(text.trim())) {
+            if (isString(text) && !isObjectLike(text) && !isEmpty(trim(text))) {
                 return text
             }
         }
@@ -200,10 +194,10 @@ function fallbackTextOf(raw: unknown): string {
 }
 
 function majorOf(version: unknown): string | null {
-    if (!isString(version)) {
+    if (!isString(version) || isObjectLike(version)) {
         return null
     }
-    const [major] = version.split('.')
+    const [major] = split(version, '.')
     return major && /^\d+$/.test(major) ? major : null
 }
 
@@ -222,9 +216,9 @@ function isColumn(raw: unknown): raw is ResultViewColumn {
         return false
     }
     const column = raw as Record<string, unknown>
-    return isString(column.key)
+    return isString(column.key) && !isObjectLike(column.key)
         && !isEmpty(column.key)
-        && isString(column.type)
+        && isString(column.type) && !isObjectLike(column.type)
         && (COLUMN_TYPES as readonly string[]).includes(column.type)
 }
 
@@ -240,7 +234,7 @@ function repairEmptyText(view: ResultView): ResultView {
         return view
     }
     const current = view.empty?.text
-    const usable = isString(current) && !isEmpty(current.trim()) && current !== view.fallback?.text
+    const usable = isString(current) && !isEmpty(trim(current)) && current !== view.fallback?.text
     return usable ? view : {...view, empty: {...(view.empty ?? {}), text: RESULTVIEW_EMPTY_TEXT}}
 }
 
@@ -260,11 +254,11 @@ function resultViewCandidate(raw: unknown): Record<string, unknown> | null {
         return null
     }
     const candidate = raw as Record<string, unknown>
-    if (majorOf(candidate.version) !== '1' || !isString(candidate.kind)
+    if (majorOf(candidate.version) !== '1' || !isString(candidate.kind) || isObjectLike(candidate.kind)
         || !(IMPLEMENTED_KINDS as readonly string[]).includes(candidate.kind)) {
         return null
     }
-    if (!isString(candidate.status) || !(STATUSES as readonly string[]).includes(candidate.status)) {
+    if (!isString(candidate.status) || isObjectLike(candidate.status) || !(STATUSES as readonly string[]).includes(candidate.status)) {
         return null
     }
     // 规格：TEXT 只允许 ERROR（正常 text 造口已删除）；table 的任意合法 status 保持原语义。
@@ -274,7 +268,8 @@ function resultViewCandidate(raw: unknown): Record<string, unknown> | null {
     const fallback = candidate.fallback
     return isObjectLike(fallback)
     && isString((fallback as Record<string, unknown>).text)
-    && !isEmpty(((fallback as Record<string, unknown>).text as string).trim())
+    && !isObjectLike((fallback as Record<string, unknown>).text)
+    && !isEmpty(trim((fallback as Record<string, unknown>).text as string))
         ? candidate
         : null
 }
@@ -287,10 +282,10 @@ function normalizeTableView(
 ): ResultView {
     let status = view.status
     let meta = view.meta
-    const clippedColumns = (columns?.length ?? 0) < ((candidate.columns as unknown[]).length)
+    const clippedColumns = size(columns) < size(candidate.columns as unknown[])
     let trimmed: ResultView = view
-    if (rows.length > RESULTVIEW_LIMITS.maxRows) {
-        const totalRows = rows.length
+    if (size(rows) > RESULTVIEW_LIMITS.maxRows) {
+        const totalRows = size(rows)
         const kept = rows.slice(0, RESULTVIEW_LIMITS.maxRows)
         status = 'partial'
         meta = {
@@ -325,7 +320,7 @@ export function normalizeResultView(raw: unknown, documentText?: string | null):
     let columns: ResultViewColumn[] | undefined
     if (kind === 'table') {
         const rawColumns = candidate.columns
-        if (!Array.isArray(rawColumns) || isEmpty(rawColumns) || !rawColumns.every(isColumn)) {
+        if (!isArray(rawColumns) || isEmpty(rawColumns) || !rawColumns.every(isColumn)) {
             return {view: null, fallbackText}
         }
         columns = rawColumns.slice(0, RESULTVIEW_LIMITS.maxColumns)

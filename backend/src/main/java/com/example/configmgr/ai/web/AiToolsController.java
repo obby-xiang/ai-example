@@ -4,6 +4,7 @@ import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.common.ApiResponse;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ArrayUtils;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -80,11 +81,11 @@ public class AiToolsController {
         body.put("taskType", ctx.getTaskType());
         body.put("step", ctx.getStep());
         body.put("taskId", ctx.getTaskId());
-        body.put("count", names.size());
+        body.put("count", CollectionUtils.size(names));
         body.put("registeredCount", toolRegistry.registeredCount());
         body.put("definitionsVersion", toolRegistry.snapshotVersion());
-        body.put("toolNames", names.isEmpty() ? List.of() : names);
-        body.put("tools", tools.isEmpty() ? List.of() : tools);
+        body.put("toolNames", CollectionUtils.isEmpty(names) ? List.of() : names);
+        body.put("tools", CollectionUtils.isEmpty(tools) ? List.of() : tools);
         return ApiResponse.ok(body);
     }
 }

@@ -21,31 +21,31 @@ package com.example.configmgr.ai.tenant;
  */
 public final class LocalRunKey {
 
-	private LocalRunKey() {
-	}
+    private LocalRunKey() {
+    }
 
-	/**
-	 * 当前线程身份的本地键（无身份 = 失败）。
-	 */
-	public static String of(String runId) {
-		return RunKeyScope.tag(RequestContextUtils.require(), runId);
-	}
+    /**
+     * 当前线程身份的本地键（无身份 = 失败）。
+     */
+    public static String of(String runId) {
+        return RunKeyScope.tag(RequestContextUtils.require(), runId);
+    }
 
-	/**
-	 * 显式身份的本地键（{@code identity == null} = 失败）。
-	 */
-	public static String of(TenantUser identity, String runId) {
-		if (identity == null) {
-			throw new IllegalArgumentException("Local run keys require an identity, runId=" + runId);
-		}
-		return RunKeyScope.tag(identity, runId);
-	}
+    /**
+     * 显式身份的本地键（{@code identity == null} = 失败）。
+     */
+    public static String of(TenantUser identity, String runId) {
+        if (identity == null) {
+            throw new IllegalArgumentException("Local run keys require an identity, runId=" + runId);
+        }
+        return RunKeyScope.tag(identity, runId);
+    }
 
-	/**
-	 * 显式身份的本地键（记录里的 {@code tenantId/userId}）。
-	 */
-	public static String of(long tenantId, long userId, String runId) {
-		return RunKeyScope.tag(tenantId, userId, runId);
-	}
+    /**
+     * 显式身份的本地键（记录里的 {@code tenantId/userId}）。
+     */
+    public static String of(long tenantId, long userId, String runId) {
+        return RunKeyScope.tag(tenantId, userId, runId);
+    }
 
 }

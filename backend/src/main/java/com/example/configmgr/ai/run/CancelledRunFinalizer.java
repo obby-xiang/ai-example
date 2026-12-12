@@ -7,7 +7,7 @@ import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,6 +18,7 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
@@ -202,7 +203,7 @@ public class CancelledRunFinalizer {
      * 真正的去重/归属键是 {@link LocalRunKey}（见 {@link #handOff}）。
      */
     public Object finalizeMonitor(String runId) {
-        int hash = ObjectUtils.hashCode(runId);
+        int hash = Objects.hashCode(runId);
         return this.finalizeMonitors[(hash & 0x7fffffff) % MONITOR_STRIPES];
     }
 
@@ -256,7 +257,7 @@ public class CancelledRunFinalizer {
      */
     private TenantUser currentIdentity() {
         TenantUser current = RequestContextUtils.currentOrNull();
-        return current != null && RunIdentityScope.usable(current.tenantId(), current.userId()) ? current : null;
+        return current != null && RunIdentityScope.isUsable(current.tenantId(), current.userId()) ? current : null;
     }
 
     private void submit(String runId, String key, String cause, TenantUser identity) {
@@ -462,7 +463,7 @@ public class CancelledRunFinalizer {
         Set<String> keys = this.keysByRunId.get(runId);
         if (keys != null) {
             keys.remove(key);
-            if (keys.isEmpty()) {
+            if (CollectionUtils.isEmpty(keys)) {
                 this.keysByRunId.remove(runId);
             }
         }

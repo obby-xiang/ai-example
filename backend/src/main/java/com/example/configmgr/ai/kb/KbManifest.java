@@ -3,6 +3,7 @@ package com.example.configmgr.ai.kb;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -53,7 +54,7 @@ public record KbManifest(
      * 校验 manifest 自身的一致性（docs 非空、id 非空且唯一、标题非空）；返回可行动的失败原因。
      */
     public void validate() throws KbSourceException {
-        if (docs.isEmpty()) {
+        if (CollectionUtils.isEmpty(docs)) {
             // 空清单不是"空知识库"：一次发布/同步故障就会把线上检索面清空，
             // 调用方按源不可用处理（保留旧索引 + WARN），就绪态不得成立。
             throw new KbSourceException("manifest.json contains no documents; treating the source as unavailable and keeping the previous index");

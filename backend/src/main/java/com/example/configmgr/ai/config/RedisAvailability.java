@@ -1,8 +1,10 @@
 package com.example.configmgr.ai.config;
 
+import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.observe.RedisDegradation;
 import com.example.configmgr.common.ErrorCodes;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.BooleanUtils;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -115,11 +117,19 @@ public class RedisAvailability {
 
     private boolean isProbeAvailable(CompletableFuture<Boolean> flight) {
         try {
-            return Boolean.TRUE.equals(flight.get(PROBE_WAIT_SECONDS, TimeUnit.SECONDS));
+            return BooleanUtils.isTrue(flight.get(PROBE_WAIT_SECONDS, TimeUnit.SECONDS));
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
+            if (LogSampling.canAcquire("redis-availability-probe-interrupted")) {
+                log.warn("redis availability probe wait was interrupted; keeping the last known availability lastKnownAvailable={}",
+                        this.available, ex);
+            }
         } catch (Exception ex) {
             // 保留最近一次可用性，等待下一次探活。
+            if (LogSampling.canAcquire("redis-availability-probe-wait-failed")) {
+                log.warn("could not read the in-flight redis availability probe; keeping the last known availability lastKnownAvailable={}",
+                        this.available, ex);
+            }
         }
         return this.available;
     }

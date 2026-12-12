@@ -24,8 +24,10 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -96,7 +98,7 @@ public class PublishJobRunner {
         // BZ-01 零数据不假成功：零条目时 doPublish 的循环一次都不跑，totalErrors 恒 0 ⇒ 会误报
         // COMPLETED 并把任务推进到 COMPLETED/PUBLISH（零暂存仍可发布的 FE-49 入口，
         // 之后任何新作业都被 TASK_FINALIZED 拒绝）。这里显式收敛 FAILED + 作业级 issue。
-        if (taskItemRepository.findByTaskIdOrderBySortOrder(job.getTaskId()).isEmpty()) {
+        if (CollectionUtils.isEmpty(taskItemRepository.findByTaskIdOrderBySortOrder(job.getTaskId()))) {
             saveConflictIssue(job, JOB_LEVEL_DEF_CODE, null,
                     "任务 #" + job.getTaskId() + " 没有任何配置项（0 条目），发布作业没有可发布的数据，作业未成功");
             terminalWriter.complete(job, Job.JobStatus.FAILED, 1, 0, 0, 0,
@@ -155,7 +157,7 @@ public class PublishJobRunner {
         int estimatedRows = sorted.stream()
                 .mapToInt(c -> (int) stagingRowRepository.countByTaskIdAndDefCode(taskId, c))
                 .sum();
-        state.totalRows = JobProgressTotals.denominator(estimatedRows, 0, sorted.size());
+        state.totalRows = JobProgressTotals.denominator(estimatedRows, 0, CollectionUtils.size(sorted));
         processItems(job, sorted, estimatedRows, replaceMode, state);
         state.totalRows = JobProgressTotals.denominator(estimatedRows, state.discoveredRows, 0);
         return new PublishOutcome(state.cancelled, state.totalErrors, state.processedRows, state.totalRows);
@@ -174,7 +176,7 @@ public class PublishJobRunner {
                 break;
             }
             state.startedItems++;
-            processItem(job, defCode, itemId, sorted.size(), estimatedRows, replaceMode, state);
+            processItem(job, defCode, itemId, CollectionUtils.size(sorted), estimatedRows, replaceMode, state);
             if (state.cancelled) {
                 break;
             }
@@ -189,7 +191,7 @@ public class PublishJobRunner {
             String scopeType = ConfigScope.scopeType(def);
             List<ConfigStagingRow> stagingRows = stagingRowRepository
                     .findByTaskIdAndDefCode(job.getTaskId(), defCode);
-            int defTotal = stagingRows.size();
+            int defTotal = CollectionUtils.size(stagingRows);
             state.discoveredRows += defTotal;
             state.totalRows = JobProgressTotals.denominator(estimatedRows, state.discoveredRows,
                     itemCount - state.startedItems);
@@ -225,12 +227,12 @@ public class PublishJobRunner {
             if (processed % appProperties.getJob().getBatchSize() == 0) {
                 Thread.sleep(appProperties.getJob().getDemoBatchDelayMs());
                 state.processedRows = state.finishedDefRows + processed;
-                progressService.updateItem(itemId, processed, stagingRows.size());
+                progressService.updateItem(itemId, processed, CollectionUtils.size(stagingRows));
                 progressService.snapshot(job.getId(), state.processedRows, state.totalRows);
                 publishProgress(job, def, state.processedRows, state.totalRows);
                 if (cancellationRegistry.isCancelled(job.getId())) {
                     state.cancelled = true;
-                    progressService.finishItem(itemId, "CANCELLED", processed, stagingRows.size());
+                    progressService.finishItem(itemId, "CANCELLED", processed, CollectionUtils.size(stagingRows));
                     break;
                 }
             }
@@ -371,7 +373,7 @@ public class PublishJobRunner {
                         return ImportMode.MERGE;
                     }
                     try {
-                        return "REPLACE".equalsIgnoreCase(
+                        return Strings.CI.equals("REPLACE",
                                 AiJsonUtils.OBJECT_MAPPER.readTree(settings).path("importMode").asText("MERGE"))
                                 ? ImportMode.REPLACE
                                 : ImportMode.MERGE;

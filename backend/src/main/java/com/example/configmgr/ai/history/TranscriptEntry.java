@@ -5,7 +5,11 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -44,11 +48,11 @@ public record TranscriptEntry(@JsonProperty("entryId") String entryId, @JsonProp
                               @JsonProperty("origin") String origin) {
 
     public TranscriptEntry {
-        toolCalls = toolCalls == null || toolCalls.isEmpty() ? List.of()
+        toolCalls = CollectionUtils.isEmpty(toolCalls) ? List.of()
                 : Collections.unmodifiableList(new ArrayList<>(toolCalls));
-        toolCallStates = toolCallStates == null || toolCallStates.isEmpty() ? Map.of()
+        toolCallStates = MapUtils.isEmpty(toolCallStates) ? Map.of()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(toolCallStates));
-        segments = segments == null || segments.isEmpty() ? List.of()
+        segments = CollectionUtils.isEmpty(segments) ? List.of()
                 : Collections.unmodifiableList(new ArrayList<>(segments));
     }
 
@@ -76,13 +80,13 @@ public record TranscriptEntry(@JsonProperty("entryId") String entryId, @JsonProp
         this(entryId, kind, runId, turnStartedAtMs, atMs, text, reasoning, stopped, truncated, toolCalls,
                 toolCallStates, toolCallId, name, kind2, status, result, code, toolTruncated, toolStrategy,
                 toolOriginalChars, toolReturnedChars, errorCode, errorMessage, outcome, errorCardKey, unconfirmed,
-                segments, isPresent(toolCallsPresent, toolCalls != null && !toolCalls.isEmpty()),
-                isPresent(toolCallStatesPresent, toolCallStates != null && !toolCallStates.isEmpty()),
-                isPresent(segmentsPresent, segments != null && !segments.isEmpty()), origin);
+                segments, isPresent(toolCallsPresent, !CollectionUtils.isEmpty(toolCalls)),
+                isPresent(toolCallStatesPresent, !MapUtils.isEmpty(toolCallStates)),
+                isPresent(segmentsPresent, !CollectionUtils.isEmpty(segments)), origin);
     }
 
     private static boolean isPresent(Boolean explicit, boolean nonEmpty) {
-        return Boolean.TRUE.equals(explicit) || (explicit == null && nonEmpty);
+        return BooleanUtils.isTrue(explicit) || (explicit == null && nonEmpty);
     }
 
     public TranscriptEntry(String entryId, String kind, String runId, long turnStartedAtMs, long atMs,
@@ -103,8 +107,9 @@ public record TranscriptEntry(@JsonProperty("entryId") String entryId, @JsonProp
                 + ", turnStartedAtMs=" + this.turnStartedAtMs + ", atMs=" + this.atMs + ", stopped=" + this.stopped
                 + ", truncated=" + this.truncated + ", toolCallId=" + this.toolCallId + ", name=" + this.name
                 + ", status=" + this.status + ", code=" + this.code + ", outcome=" + this.outcome
-                + ", errorCode=" + this.errorCode + ", toolCallsCount=" + this.toolCalls.size()
-                + ", toolCallStatesCount=" + this.toolCallStates.size() + ", segmentsCount=" + this.segments.size()
+                + ", errorCode=" + this.errorCode + ", toolCallsCount=" + CollectionUtils.size(this.toolCalls)
+                + ", toolCallStatesCount=" + CollectionUtils.size(this.toolCallStates) + ", segmentsCount="
+                + CollectionUtils.size(this.segments)
                 + ", toolCallsPresent=" + this.toolCallsPresent + ", toolCallStatesPresent=" + this.toolCallStatesPresent
                 + ", segmentsPresent=" + this.segmentsPresent + "]";
     }
@@ -115,7 +120,7 @@ public record TranscriptEntry(@JsonProperty("entryId") String entryId, @JsonProp
         @Override
         public String toString() {
             return "ToolCallView[id=" + this.id + ", type=" + this.type + ", name=" + this.name
-                    + ", argumentsLength=" + (this.arguments == null ? 0 : this.arguments.length()) + "]";
+                    + ", argumentsLength=" + StringUtils.length(this.arguments) + "]";
         }
     }
 
@@ -136,7 +141,7 @@ public record TranscriptEntry(@JsonProperty("entryId") String entryId, @JsonProp
         @Override
         public String toString() {
             return "SegmentView[kind=" + this.kind + ", toolCallId=" + this.toolCallId + ", seq=" + this.seq
-                    + ", textLength=" + (this.text == null ? 0 : this.text.length()) + "]";
+                    + ", textLength=" + StringUtils.length(this.text) + "]";
         }
     }
 
@@ -148,13 +153,14 @@ public record TranscriptEntry(@JsonProperty("entryId") String entryId, @JsonProp
     public record SegmentPresence(@JsonProperty("isPresent") boolean isPresent,
                                   @JsonProperty("values") List<SegmentView> values) {
         public SegmentPresence {
-            values = values == null || values.isEmpty() ? List.of()
+            values = CollectionUtils.isEmpty(values) ? List.of()
                     : Collections.unmodifiableList(new ArrayList<>(values));
         }
 
         @Override
         public String toString() {
-            return "SegmentPresence[isPresent=" + this.isPresent + ", valuesCount=" + this.values.size() + "]";
+            return "SegmentPresence[isPresent=" + this.isPresent + ", valuesCount="
+                    + CollectionUtils.size(this.values) + "]";
         }
     }
 

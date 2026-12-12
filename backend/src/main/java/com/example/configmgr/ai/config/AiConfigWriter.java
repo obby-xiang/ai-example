@@ -13,9 +13,12 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -328,12 +331,12 @@ public class AiConfigWriter {
 
     private ProviderUpdate prepareProviderUpdate(Long providerId, ProviderCommand command) {
         AiProvider existing = requireProvider(providerId);
-        if (StringUtils.isNotBlank(command.code()) && ObjectUtils.notEqual(command.code().trim(), existing.getCode())) {
+        if (StringUtils.isNotBlank(command.code()) && ObjectUtils.notEqual(StringUtils.trim(command.code()), existing.getCode())) {
             throw new AiConfigException(CODE_CODE_IMMUTABLE,
                     "Provider code is immutable because it is part of the key ciphertext AAD; changing it would make the existing ciphertext undecryptable");
         }
         String requestedBaseUrl = trimToNull(command.baseUrl());
-        String baseUrl = requestedBaseUrl == null || requestedBaseUrl.equals(existing.getBaseUrl())
+        String baseUrl = requestedBaseUrl == null || Strings.CS.equals(requestedBaseUrl, existing.getBaseUrl())
                 ? existing.getBaseUrl() : checkBaseUrl(requestedBaseUrl);
         String displayName = StringUtils.isNotBlank(command.displayName())
                 ? requireText(command.displayName(), "displayName", 128) : existing.getDisplayName();
@@ -354,7 +357,7 @@ public class AiConfigWriter {
     }
 
     private KeyMaterial providerKey(ProviderCommand command, AiProvider existing) {
-        if (Boolean.TRUE.equals(command.clearKey())) {
+        if (BooleanUtils.isTrue(command.clearKey())) {
             return KeyMaterial.cleared();
         }
         if (trimToNull(command.apiKey()) != null) {
@@ -373,7 +376,7 @@ public class AiConfigWriter {
         existing.setModelsPath(update.modelsPath());
         existing.setEnabled(ObjectUtils.getIfNull(update.enabled(), existing.isEnabled()));
         existing.setSortOrder(ObjectUtils.getIfNull(update.sortOrder(), existing.getSortOrder()));
-        if (!AiProvider.SOURCE_DB.equals(existing.getSource())) {
+        if (!Strings.CS.equals(AiProvider.SOURCE_DB, existing.getSource())) {
             existing.setSource(AiProvider.SOURCE_DB);
         }
         if (key != null) {
@@ -413,7 +416,7 @@ public class AiConfigWriter {
     public AiProvider deleteProvider(Long providerId, boolean hard) {
         AiProvider result = executeInTransaction(() -> {
             AiProvider existing = requireProvider(providerId);
-            long modelCount = this.modelRepository.findByProviderId(providerId).size();
+            long modelCount = CollectionUtils.size(this.modelRepository.findByProviderId(providerId));
             if (hard) {
                 if (modelCount > 0) {
                     throw new AiConfigException(CODE_PROVIDER_IN_USE,
@@ -451,14 +454,14 @@ public class AiConfigWriter {
             model.setId(this.idGenerator.nextModelId());
             model.setProviderId(provider.getId());
             model.setModelId(modelId);
-            model.setDisplayName(StringUtils.isNotBlank(command.displayName()) ? command.displayName().trim() : modelId);
+            model.setDisplayName(StringUtils.isNotBlank(command.displayName()) ? StringUtils.trim(command.displayName()) : modelId);
             model.setMaxContext(command.maxContext() == null ? null : maxContext);
             model.setMaxOutput(command.maxOutput() == null ? null : maxOutput);
-            model.setSupportsToolCalling(Boolean.TRUE.equals(command.supportsToolCalling()));
-            model.setSupportsReasoning(Boolean.TRUE.equals(command.supportsReasoning()));
+            model.setSupportsToolCalling(BooleanUtils.isTrue(command.supportsToolCalling()));
+            model.setSupportsReasoning(BooleanUtils.isTrue(command.supportsReasoning()));
             model.setRequestExtraBody(requestExtraBodyJson(command.requestExtraBody()));
             model.setEnabled(BooleanUtils.isNotFalse(command.enabled()));
-            model.setDefault(Boolean.TRUE.equals(command.isDefault()));
+            model.setDefault(BooleanUtils.isTrue(command.isDefault()));
             model.setSortOrder(ObjectUtils.getIfNull(command.sortOrder(), 0));
             if (model.isDefault()) {
                 clearDefaultFlag(providerId, null);
@@ -481,7 +484,7 @@ public class AiConfigWriter {
             AiProviderModel existing = this.modelRepository.findByProviderIdAndModelId(providerId, modelId)
                     .orElseThrow(() -> new AiConfigException(CODE_MODEL_NOT_FOUND,
                             "Model not found: " + providerId + "/" + modelId));
-            if (StringUtils.isNotBlank(command.modelId()) && ObjectUtils.notEqual(command.modelId().trim(), modelId)) {
+            if (StringUtils.isNotBlank(command.modelId()) && ObjectUtils.notEqual(StringUtils.trim(command.modelId()), modelId)) {
                 throw new AiConfigException(CODE_INVALID_MODEL,
                         "modelId is immutable because provider_id + model_id is the unique key; delete it and create a new entry");
             }
@@ -508,7 +511,7 @@ public class AiConfigWriter {
 
     private AiProviderModel applyModelUpdate(AiProviderModel existing, ModelCommand command, Long providerId) {
         if (command.displayName() != null) {
-            existing.setDisplayName(StringUtils.isNotBlank(command.displayName()) ? command.displayName().trim()
+            existing.setDisplayName(StringUtils.isNotBlank(command.displayName()) ? StringUtils.trim(command.displayName())
                     : existing.getModelId());
         }
         if (command.maxContext() != null) {
@@ -694,7 +697,7 @@ public class AiConfigWriter {
 
     private Map<String, Object> diffOf(Object... pairs) {
         Map<String, Object> diff = new LinkedHashMap<>();
-        for (int i = 0; i + 1 < pairs.length; i += 2) {
+        for (int i = 0; i + 1 < ArrayUtils.getLength(pairs); i += 2) {
             if (pairs[i + 1] != null) {
                 diff.put(String.valueOf(pairs[i]), pairs[i + 1]);
             }
@@ -730,7 +733,7 @@ public class AiConfigWriter {
         this.modelRepository.findByProviderId(providerId)
                 .stream()
                 .filter(AiProviderModel::isDefault)
-                .filter(model -> exceptId == null || !exceptId.equals(model.getId()))
+                .filter(model -> exceptId == null || !Objects.equals(exceptId, model.getId()))
                 .forEach(model -> {
                     model.setDefault(false);
                     this.modelRepository.saveAndFlush(model);
@@ -751,7 +754,7 @@ public class AiConfigWriter {
         if (StringUtils.isBlank(code)) {
             throw invalidParam("code is required; use a stable machine-readable identifier such as custom-1");
         }
-        String trimmed = code.trim();
+        String trimmed = StringUtils.trim(code);
         if (!CODE_PATTERN.matcher(trimmed).matches()) {
             throw invalidParam("code may contain only lowercase letters, digits, underscores, and hyphens, with length 1-64 (current = " + trimmed + ")");
         }
@@ -762,8 +765,8 @@ public class AiConfigWriter {
         if (StringUtils.isBlank(value)) {
             throw invalidParam(field + " is required");
         }
-        String trimmed = value.trim();
-        if (trimmed.length() > maxLength) {
+        String trimmed = StringUtils.trim(value);
+        if (StringUtils.length(trimmed) > maxLength) {
             throw invalidParam(field + " exceeds the maximum length of " + maxLength + " characters");
         }
         return trimmed;
@@ -773,11 +776,11 @@ public class AiConfigWriter {
         if (StringUtils.isBlank(path)) {
             return fallback;
         }
-        String trimmed = path.trim();
-        if (!trimmed.startsWith("/")) {
+        String trimmed = StringUtils.trim(path);
+        if (!Strings.CS.startsWith(trimmed, "/")) {
             throw invalidParam(field + " must start with / (current = " + trimmed + ")");
         }
-        if (trimmed.length() > 128) {
+        if (StringUtils.length(trimmed) > 128) {
             throw invalidParam(field + " exceeds the maximum length of 128 characters");
         }
         return trimmed;
@@ -787,8 +790,8 @@ public class AiConfigWriter {
         if (StringUtils.isBlank(modelId)) {
             throw new AiConfigException(CODE_INVALID_MODEL, "modelId is required");
         }
-        String trimmed = modelId.trim();
-        if (trimmed.length() > 128) {
+        String trimmed = StringUtils.trim(modelId);
+        if (StringUtils.length(trimmed) > 128) {
             throw new AiConfigException(CODE_INVALID_MODEL, "modelId exceeds the maximum length of 128 characters");
         }
         if (trimmed.chars().anyMatch(Character::isWhitespace)) {
@@ -859,31 +862,32 @@ public class AiConfigWriter {
             return "";
         }
         try {
-            URI uri = new URI(baseUrl.trim());
-            String scheme = StringUtils.defaultString(uri.getScheme())
-                    .toLowerCase(Locale.ROOT);
-            String host = StringUtils.defaultString(uri.getHost())
-                    .toLowerCase(Locale.ROOT);
+            URI uri = new URI(StringUtils.trim(baseUrl));
+            String scheme = StringUtils.lowerCase(StringUtils.defaultString(uri.getScheme()), Locale.ROOT);
+            String host = StringUtils.lowerCase(StringUtils.defaultString(uri.getHost()), Locale.ROOT);
             int port = uri.getPort() == -1 ? defaultPort(scheme) : uri.getPort();
             return scheme + "://" + host + ":" + port;
         } catch (URISyntaxException ex) {
-            return baseUrl.trim();
+            // 原始 baseUrl 可能含 userinfo：只保留类别与原始异常类名，栈帧仍可追踪
+            log.warn("could not normalize the base URL origin; using the trimmed input as-is",
+                    LogSafeThrowables.forLog("invalid base URL", ex));
+            return StringUtils.trim(baseUrl);
         }
     }
 
     private static int defaultPort(String scheme) {
-        return "https".equals(scheme) ? 443 : ("http".equals(scheme) ? 80 : -1);
+        return Strings.CS.equals("https", scheme) ? 443 : (Strings.CS.equals("http", scheme) ? 80 : -1);
     }
 
     /**
      * 加密 + 指纹 + last4（一次算好，事务里只落结果；失败在事务外 ⇒ 表里不留半行）。
      */
     private KeyMaterial sealKey(String apiKey, String providerCode) {
-        if (apiKey.length() < MIN_KEY_LENGTH) {
+        if (StringUtils.length(apiKey) < MIN_KEY_LENGTH) {
             throw invalidParam("apiKey is too short; at least " + MIN_KEY_LENGTH + " characters are required so the last-four mask"
                     + " does not expose the entire key");
         }
-        if (apiKey.length() > MAX_KEY_LENGTH) {
+        if (StringUtils.length(apiKey) > MAX_KEY_LENGTH) {
             throw invalidParam("apiKey exceeds the maximum length of " + MAX_KEY_LENGTH + " characters");
         }
         try {

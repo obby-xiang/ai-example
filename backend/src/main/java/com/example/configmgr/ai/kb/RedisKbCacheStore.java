@@ -3,6 +3,7 @@ package com.example.configmgr.ai.kb;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -168,7 +169,7 @@ public class RedisKbCacheStore implements KbCacheStore {
             Map<Object, Object> raw = this.redis.opsForHash().entries(key);
             Map<String, String> result = new LinkedHashMap<>();
             raw.forEach((field, value) -> result.put(String.valueOf(field), String.valueOf(value)));
-            return result.isEmpty() ? Map.of() : result;
+            return MapUtils.isEmpty(result) ? Map.of() : result;
         } catch (RuntimeException e) {
             throw failure("Failed to read cache HASH", key, e);
         }
@@ -187,7 +188,7 @@ public class RedisKbCacheStore implements KbCacheStore {
     @Override
     public boolean hashPutAllIfGenerationAtMost(String key, String generationField, long generation,
                                                 Map<String, String> values) {
-        List<String> args = new ArrayList<>(3 + values.size() * 2);
+        List<String> args = new ArrayList<>(3 + MapUtils.size(values) * 2);
         args.add(generationField);
         args.add(String.valueOf(generation));
         values.forEach((field, value) -> {
@@ -206,7 +207,7 @@ public class RedisKbCacheStore implements KbCacheStore {
     @Override
     public boolean hashPutAllIfLeaseAndGenerationAtMost(String key, String lockKey, String token,
                                                         String generationField, long generation, Map<String, String> values) {
-        List<String> args = new ArrayList<>(4 + values.size() * 2);
+        List<String> args = new ArrayList<>(4 + MapUtils.size(values) * 2);
         args.add(token);
         args.add(generationField);
         args.add(String.valueOf(generation));
@@ -229,7 +230,7 @@ public class RedisKbCacheStore implements KbCacheStore {
         if (MapUtils.isEmpty(values)) {
             return;
         }
-        List<String> args = new ArrayList<>(1 + values.size() * 2);
+        List<String> args = new ArrayList<>(1 + MapUtils.size(values) * 2);
         values.forEach((field, value) -> {
             args.add(field);
             args.add(value);
@@ -300,7 +301,7 @@ public class RedisKbCacheStore implements KbCacheStore {
     public boolean setIfAbsent(String key, String value, Duration ttl) {
         try {
             Boolean acquired = this.redis.opsForValue().setIfAbsent(key, value, ttl);
-            return Boolean.TRUE.equals(acquired);
+            return BooleanUtils.isTrue(acquired);
         } catch (RuntimeException e) {
             throw failure("Failed to acquire cache lock", key, e);
         }

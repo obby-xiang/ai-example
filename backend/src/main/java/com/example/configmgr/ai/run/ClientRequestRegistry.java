@@ -3,8 +3,9 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
+import org.apache.commons.lang3.math.NumberUtils;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
@@ -12,6 +13,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 import java.util.regex.Pattern;
 
 /**
@@ -314,7 +316,7 @@ public class ClientRequestRegistry {
      * {@code clientRequestId} 形状校验（additive 字段；非法值在入口 400，不进 Redis）。
      */
     public static boolean isValid(String clientRequestId) {
-        return clientRequestId != null && clientRequestId.length() <= MAX_ID_LENGTH
+        return clientRequestId != null && StringUtils.length(clientRequestId) <= MAX_ID_LENGTH
                 && ID_PATTERN.matcher(clientRequestId).matches();
     }
 
@@ -329,13 +331,13 @@ public class ClientRequestRegistry {
         if (result == null) {
             throw new IllegalStateException("clientRequestId claim outcome is unknown");
         }
-        if ("CLAIMED".equals(result)) {
+        if (Objects.equals("CLAIMED", result)) {
             return new Claim(ClaimState.CLAIMED, runId);
         }
-        if ("CANCELLED".equals(result)) {
+        if (Objects.equals("CANCELLED", result)) {
             return new Claim(ClaimState.CANCELLED, null);
         }
-        String existing = result.startsWith("EXISTS:") ? result.substring("EXISTS:".length()) : result;
+        String existing = Strings.CS.removeStart(result, "EXISTS:");
         String boundRunId = boundRunIdOf(existing, now, COMPLETED_RETENTION.toMillis());
         log.warn("clientRequestId already bound to another run, reuse rejected clientRequestId={} existing={}", clientRequestId, existing);
         return new Claim(ClaimState.ALREADY_BOUND, boundRunId);
@@ -358,9 +360,10 @@ public class ClientRequestRegistry {
         if (result == null) {
             throw new IllegalStateException("clientRequestId cancellation outcome is unknown");
         }
-        boolean already = result.startsWith("ALREADY:");
-        String runId = result.substring(result.indexOf(':') + 1);
-        return new CancelOutcome(true, already, runId.isEmpty() ? null : runId);
+        boolean already = Strings.CS.startsWith(result, "ALREADY:");
+        int separator = Strings.CS.indexOf(result, ":");
+        String runId = StringUtils.substring(result, separator + 1);
+        return new CancelOutcome(true, already, StringUtils.isEmpty(runId) ? null : runId);
     }
 
     /**
@@ -382,7 +385,7 @@ public class ClientRequestRegistry {
                 : sessionKey(sessionId);
         String result = this.redis.execute(COMPLETE_SCRIPT, List.of(key), clientRequestId, runId,
                 String.valueOf(System.currentTimeMillis()), String.valueOf(ttl().toMillis()));
-        return "COMPLETED".equals(result);
+        return Objects.equals("COMPLETED", result);
     }
 
     /**
@@ -411,7 +414,7 @@ public class ClientRequestRegistry {
             return false;
         }
         String text = String.valueOf(value);
-        return CANCELLED.equals(text) || text.startsWith(CANCELLED_RUN_PREFIX);
+        return Objects.equals(CANCELLED, text) || Strings.CS.startsWith(text, CANCELLED_RUN_PREFIX);
     }
 
     /**
@@ -422,7 +425,7 @@ public class ClientRequestRegistry {
             return null;
         }
         Object value = this.redis.opsForHash().get(sessionKey(sessionId), clientRequestId);
-        return ObjectUtils.toString(value, (String) null);
+        return Objects.toString(value, null);
     }
 
     /**
@@ -446,27 +449,22 @@ public class ClientRequestRegistry {
         if (value == null) {
             return null;
         }
-        if (value.startsWith(RUN_PREFIX)) {
-            String runId = value.substring(RUN_PREFIX.length());
+        if (Strings.CS.startsWith(value, RUN_PREFIX)) {
+            String runId = Strings.CS.removeStart(value, RUN_PREFIX);
             return StringUtils.defaultIfBlank(runId, null);
         }
-        if (!value.startsWith(DONE_PREFIX)) {
+        if (!Strings.CS.startsWith(value, DONE_PREFIX)) {
             return null;
         }
-        int separator = value.lastIndexOf(':');
-        if (separator <= DONE_PREFIX.length() - 1) {
+        int separator = Strings.CS.lastIndexOf(value, ":");
+        if (separator <= StringUtils.length(DONE_PREFIX) - 1) {
             return null;
         }
-        long completedAt;
-        try {
-            completedAt = Long.parseLong(value.substring(separator + 1));
-        } catch (NumberFormatException ex) {
+        long completedAt = NumberUtils.toLong(StringUtils.substring(value, separator + 1), -1L);
+        if (completedAt < 0L || now - completedAt >= retentionMs) {
             return null;
         }
-        if (now - completedAt >= retentionMs) {
-            return null;
-        }
-        String runId = value.substring(DONE_PREFIX.length(), separator);
+        String runId = StringUtils.substring(value, StringUtils.length(DONE_PREFIX), separator);
         return StringUtils.defaultIfBlank(runId, null);
     }
 

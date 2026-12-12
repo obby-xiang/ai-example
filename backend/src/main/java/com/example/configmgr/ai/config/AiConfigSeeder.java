@@ -6,6 +6,8 @@ import com.example.configmgr.ai.config.db.AiProviderModelRepository;
 import com.example.configmgr.ai.config.db.AiProviderRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
@@ -13,8 +15,8 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.util.StringUtils;
 
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -106,7 +108,7 @@ public class AiConfigSeeder implements ApplicationRunner {
             }
             return false;
         }
-        if (!StringUtils.hasText(envKey)) {
+        if (StringUtils.isBlank(envKey)) {
             if (existing == 0) {
                 log.info("AI config seeding skipped: ai_provider empty and no AI_API_KEY/DEEPSEEK_API_KEY configured"
                         + " (/health degrades to 503 AI_UNAVAILABLE)");
@@ -115,7 +117,7 @@ public class AiConfigSeeder implements ApplicationRunner {
             }
             return false;
         }
-        if (!StringUtils.hasText(this.configService.resolveEnvModelId())) {
+        if (StringUtils.isBlank(this.configService.resolveEnvModelId())) {
             log.info("AI config seeding skipped: env model is not configured (/health degrades to NO_MODEL_CONFIGURED)");
             return false;
         }
@@ -177,7 +179,7 @@ public class AiConfigSeeder implements ApplicationRunner {
         this.modelRepository.saveAndFlush(model);
         // 重灌时换过模型名：旧行必须让出 is_default，否则"两个默认"会让解析落到旧模型
         for (AiProviderModel other : this.modelRepository.findByProviderId(providerId)) {
-            if (other.isDefault() && !other.getId().equals(model.getId())) {
+            if (other.isDefault() && !Objects.equals(other.getId(), model.getId())) {
                 other.setDefault(false);
                 this.modelRepository.save(other);
             }
@@ -194,7 +196,7 @@ public class AiConfigSeeder implements ApplicationRunner {
             return this.providerRepository.saveAndFlush(provider);
         }
         AiProvider provider = existing.get();
-        if (!AiProvider.SOURCE_ENV_SEED.equals(provider.getSource())) {
+        if (!Strings.CS.equals(AiProvider.SOURCE_ENV_SEED, provider.getSource())) {
             // 用户在 UI 改过这一行 ⇒ 不碰（seed-force 也只重灌"来源=ENV_SEED"的行）
             log.info("AI config re-seed skipped: provider={} source={} (not ENV_SEED)",
                     provider.getCode(), provider.getSource());
@@ -248,7 +250,7 @@ public class AiConfigSeeder implements ApplicationRunner {
             return false;
         }
         for (AiProviderModel other : this.modelRepository.findByProviderId(providerId)) {
-            if (other.isDefault() && !other.getId().equals(model.getId())) {
+            if (other.isDefault() && !Objects.equals(other.getId(), model.getId())) {
                 // 还有第二个默认行 ⇒ 仍需清理
                 return false;
             }

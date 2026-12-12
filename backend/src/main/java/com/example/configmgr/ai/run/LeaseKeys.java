@@ -33,55 +33,55 @@ import java.util.Locale;
  */
 public final class LeaseKeys {
 
-		/**
-	 * 资源锁键的公共前缀。
-	 */
-	public static final String LOCK_PREFIX = "ai:lock:";
+    /**
+     * 资源锁键的公共前缀。
+     */
+    public static final String LOCK_PREFIX = "ai:lock:";
 
-		/**
-	 * 任务级锁前缀（{@code ai:lock:task:<taskId>}）。
-	 */
-	public static final String TASK_PREFIX = LOCK_PREFIX + "task:";
+    /**
+     * 任务级锁前缀（{@code ai:lock:task:<taskId>}）。
+     */
+    public static final String TASK_PREFIX = LOCK_PREFIX + "task:";
 
-		/**
-	 * 作业级锁前缀（{@code ai:lock:job:<taskId>:<JOBTYPE>}）。
-	 */
-	public static final String JOB_PREFIX = LOCK_PREFIX + "job:";
+    /**
+     * 作业级锁前缀（{@code ai:lock:job:<taskId>:<JOBTYPE>}）。
+     */
+    public static final String JOB_PREFIX = LOCK_PREFIX + "job:";
 
-	private LeaseKeys() {
-	}
+    private LeaseKeys() {
+    }
 
-		/**
-	 * 任务级锁键：{@code ai:lock:task:<taskId>}。
-	 */
-	public static String task(long taskId) {
-		if (taskId <= 0L) {
-			throw new CodedIllegalArgumentException(ErrorCodes.LEASE_KEY_INVALID, "taskId must be > 0 (actual=" + taskId + "): zero or negative values would create "
-					+ "an 'empty task' lock shared by every caller, defeating mutual exclusion");
-		}
-		return TASK_PREFIX + taskId;
-	}
+    /**
+     * 任务级锁键：{@code ai:lock:task:<taskId>}。
+     */
+    public static String task(long taskId) {
+        if (taskId <= 0L) {
+            throw new CodedIllegalArgumentException(ErrorCodes.LEASE_KEY_INVALID, "taskId must be > 0 (actual=" + taskId + "): zero or negative values would create "
+                    + "an 'empty task' lock shared by every caller, defeating mutual exclusion");
+        }
+        return TASK_PREFIX + taskId;
+    }
 
-		/**
-	 * 作业级锁键：{@code ai:lock:job:<taskId>:<JOBTYPE>}（JOBTYPE 大写归一，见 {@link #normalizeJobType}）。
-	 */
-	public static String job(long taskId, String jobType) {
-		task(taskId);
-		return JOB_PREFIX + taskId + ":" + normalizeJobType(jobType);
-	}
+    /**
+     * 作业级锁键：{@code ai:lock:job:<taskId>:<JOBTYPE>}（JOBTYPE 大写归一，见 {@link #normalizeJobType}）。
+     */
+    public static String job(long taskId, String jobType) {
+        task(taskId);
+        return JOB_PREFIX + taskId + ":" + normalizeJobType(jobType);
+    }
 
-	/**
-	 * JOBTYPE 归一：去首尾空白 + 大写（{@link Locale#ROOT}，避免土耳其语 {@code i} 之类的区域差异）。
-	 *
-	 * @throws IllegalArgumentException 空/空白（拼出 {@code ...:} 之类的键，所有"没传作业类型"的
-	 * 调用方会共用一把锁 —— 看起来互斥，实际是误伤）
-	 */
-	public static String normalizeJobType(String jobType) {
-		if (StringUtils.isBlank(jobType)) {
-			throw new CodedIllegalArgumentException(ErrorCodes.LEASE_KEY_INVALID, "jobType must not be blank: job lock keys use the shape "
-					+ "ai:lock:job:<taskId>:<JOBTYPE>; a missing JOBTYPE would make different job types share one lock");
-		}
-		return jobType.trim().toUpperCase(Locale.ROOT);
-	}
+    /**
+     * JOBTYPE 归一：去首尾空白 + 大写（{@link Locale#ROOT}，避免土耳其语 {@code i} 之类的区域差异）。
+     *
+     * @throws IllegalArgumentException 空/空白（拼出 {@code ...:} 之类的键，所有"没传作业类型"的
+     *                                  调用方会共用一把锁 —— 看起来互斥，实际是误伤）
+     */
+    public static String normalizeJobType(String jobType) {
+        if (StringUtils.isBlank(jobType)) {
+            throw new CodedIllegalArgumentException(ErrorCodes.LEASE_KEY_INVALID, "jobType must not be blank: job lock keys use the shape "
+                    + "ai:lock:job:<taskId>:<JOBTYPE>; a missing JOBTYPE would make different job types share one lock");
+        }
+        return StringUtils.upperCase(StringUtils.trim(jobType), Locale.ROOT);
+    }
 
 }

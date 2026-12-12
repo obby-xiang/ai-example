@@ -11,17 +11,17 @@ import java.util.function.LongConsumer;
  */
 public interface FrameWakeBus {
 
-	String CHANNEL_PREFIX = "ai:wake:";
+    String CHANNEL_PREFIX = "ai:wake:";
 
-	interface Subscription extends AutoCloseable {
+    interface Subscription extends AutoCloseable {
 
-		@Override
-		void close();
+        @Override
+        void close();
 
-	}
+    }
 
-	void publish(String runId, long upperBoundSeq, boolean terminal);
+    void publish(String runId, long upperBoundSeq, boolean terminal);
 
-	Subscription subscribeHandle(String runId, long generation, LongConsumer onWake);
+    Subscription subscribeHandle(String runId, long generation, LongConsumer onWake);
 
 }

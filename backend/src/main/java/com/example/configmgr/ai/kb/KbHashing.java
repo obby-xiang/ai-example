@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.kb;
 
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -36,9 +37,10 @@ public final class KbHashing {
     }
 
     public static String normalizeText(String raw) {
-        String text = StringUtils.defaultString(raw).replace("\r\n", "\n").replace('\r', '\n');
-        if (!text.isEmpty() && text.charAt(0) == '\uFEFF') {
-            text = text.substring(1);
+        String text = Strings.CS.replace(Strings.CS.replace(StringUtils.defaultString(raw), "\r\n", "\n"),
+                "\r", "\n");
+        if (!StringUtils.isEmpty(text) && text.charAt(0) == '\uFEFF') {
+            text = Strings.CS.removeStart(text, "\uFEFF");
         }
         return text;
     }

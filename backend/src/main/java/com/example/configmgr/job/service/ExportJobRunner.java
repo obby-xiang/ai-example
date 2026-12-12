@@ -28,6 +28,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -100,7 +101,7 @@ public class ExportJobRunner {
         }
         issueRepository.deleteByJobId(jobId);
         var items = input.items();
-        if (items.isEmpty()) {
+        if (CollectionUtils.isEmpty(items)) {
             saveIssue(jobId, JOB_LEVEL_DEF_CODE,
                     "任务 #" + taskId + " 没有任何配置项（0 条目），导出作业没有可处理的数据，作业未成功");
             terminalWriter.complete(job, Job.JobStatus.FAILED, 1, 0, 0, 0,
@@ -110,7 +111,7 @@ public class ExportJobRunner {
         int estimatedRows = items.stream()
                 .mapToInt(i -> (int) dataRowRepository.countByDefCode(i.defCode()))
                 .sum();
-        state.totalRows = JobProgressTotals.denominator(estimatedRows, 0, items.size());
+        state.totalRows = JobProgressTotals.denominator(estimatedRows, 0, CollectionUtils.size(items));
         progressService.markRunning(jobId, state.totalRows);
         try {
             processItems(job, items, estimatedRows, snapshot, state);
@@ -206,7 +207,7 @@ public class ExportJobRunner {
                 break;
             }
             state.startedItems++;
-            processItem(job, item, itemId, items.size(), estimatedRows, state);
+            processItem(job, item, itemId, CollectionUtils.size(items), estimatedRows, state);
             if (state.cancelled) {
                 break;
             }
@@ -246,7 +247,7 @@ public class ExportJobRunner {
         try {
             this.inputStore.renew(RequestContextUtils.getTenantId(), RequestContextUtils.getUserId(), job.getId());
             List<ConfigDataRow> allRows = dataRowRepository.findByDefCodeOrderByRowKey(defCode);
-            item.defTotal = allRows.size();
+            item.defTotal = CollectionUtils.size(allRows);
             state.discoveredRows += item.defTotal;
             state.totalRows = JobProgressTotals.denominator(estimatedRows, state.discoveredRows,
                     itemCount - state.startedItems);
@@ -285,7 +286,7 @@ public class ExportJobRunner {
                 continue;
             }
             filtered.add(data);
-            if (filtered.size() % appProperties.getJob().getBatchSize() == 0) {
+            if (CollectionUtils.size(filtered) % appProperties.getJob().getBatchSize() == 0) {
                 processFilterBatch(job, def, itemId, state, item);
                 if (state.cancelled) {
                     break;
@@ -320,7 +321,7 @@ public class ExportJobRunner {
         tf.setStoragePath(item.storageKey);
         tf.setOriginalPath(item.storageKey);
         tf.setFileName(defCode + "_" + def.getName() + ".xlsx");
-        tf.setRowCount(filtered.size());
+        tf.setRowCount(CollectionUtils.size(filtered));
         taskFileRepository.save(tf);
         item.persisted = true;
         if (previousKey != null && ObjectUtils.notEqual(previousKey, item.storageKey)) {

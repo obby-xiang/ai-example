@@ -11,7 +11,7 @@
  * 本文件**不依赖 store**（纯函数层，循 utils/parts.ts 分层自述）；展开态三态判定在
  * {@link resolveBlockExpanded}，用户触碰记录存 store 的 `expandedBlocks`（D4：会话内内存态）。
  */
-import {isEmpty, isFinite, isNil, isObjectLike, last} from 'lodash'
+import {isEmpty, isArray, isBoolean, isFinite, isNil, isNumber, isObjectLike, isString, join, last, size, split, trim} from 'lodash'
 import {GENERATIVE_FORM_TOOL, type MessagePart, type ReasoningPart, type ToolPart, type ToolRunStatus} from '@/types/ai'
 import type {SseExportFilterPending} from '@/types/sse'
 import {DEFINITION_DISPLAY_SNAPSHOT_KEY, parseFormSchema, type FormSpec} from '@/types/form-schema'
@@ -55,7 +55,7 @@ function isActivityPart(part: MessagePart): part is ActivityPart {
 
 /**
  * defaultExpanded 判定：
- * ① requiresAction === true ⇒ true（强制展开，R4-5 + D-C6，手动收起不生效）；
+ * ① requiresAction 为 true ⇒ true（强制展开，R4-5 + D-C6，手动收起不生效）；
  * ② 其余（含已决 HITL、reason 非空、pending/running 进行中、纯 reasoning 段）一律 false。
  * 当前轮操作后的显式展开由 AiPanel 的 keepCurrentCardExpanded 记录。
  */
@@ -86,7 +86,7 @@ export function resolveBlockExpanded(block: Block, manual: boolean | undefined):
 export function groupParts(parts: MessagePart[], messageId: string): Block[] {
     const blocks: Block[] = []
 
-    for (let index = 0; index < parts.length; index += 1) {
+    for (let index = 0; index < size(parts); index += 1) {
         const part = parts[index]
         if (part.kind === 'text') {
             if (!part.text) {
@@ -160,7 +160,7 @@ export interface ConflictRow {
 
 /** 空文本判据：undefined / 空串 / 全空白一律为空（`'{}'` 之外的第二类空兜底）。 */
 export function isBlankText(text: string | undefined | null): boolean {
-    return isNil(text) || text.trim() === ''
+    return isNil(text) || isEmpty(trim(text))
 }
 
 /** 敏感键名：口令、密钥、令牌及身份证件号在所有人读字段中统一掩码。 */
@@ -175,20 +175,20 @@ export const MASKED_VALUE = '••••••'
  * 文件路径（绝对路径 + 带扩展名）→ 文件名；对象 →（复杂值）（不把 JSON 泄进卡面）。
  */
 export function readableValue(value: unknown): string {
-    if (typeof value === 'boolean') {
+    if (isBoolean(value)) {
         return value ? translate('ai.value.yes') : translate('ai.value.no')
     }
-    if (Array.isArray(value)) {
+    if (isArray(value)) {
         const separator = translate('ai.value.listSeparator')
-        return !isEmpty(value) ? value.map((item) => readableValue(item)).join(separator) : translate('ai.value.empty')
+        return !isEmpty(value) ? join(value.map((item) => readableValue(item)), separator) : translate('ai.value.empty')
     }
-    if (isNil(value) || value === '') {
+    if (isNil(value) || (isString(value) && !isObjectLike(value) && isEmpty(value))) {
         return translate('ai.value.empty')
     }
-    if (typeof value === 'number') {
+    if (isNumber(value)) {
         return String(value)
     }
-    if (typeof value === 'string') {
+    if (isString(value) && !isObjectLike(value)) {
         return fileBasename(value)
     }
     // 对象 / 其它：只报"有值"，不把 JSON 泄进卡面
@@ -200,7 +200,7 @@ function fileBasename(value: string): string {
     if (!/^([A-Za-z]:)?[\\/].*\.[A-Za-z0-9]{1,8}$/.test(value)) {
         return value
     }
-    const parts = value.split(/[\\/]/)
+    const parts = split(value, /[\\/]/)
     return last(parts) ?? value
 }
 
@@ -209,11 +209,11 @@ function fileBasename(value: string): string {
  * 用于把「条件参数」与普通对象参数分开：后者继续走通用可读化（（复杂值）），不冒充条件。
  */
 export function isConditionShape(value: unknown): boolean {
-    if (!isObjectLike(value) || Array.isArray(value)) {
+    if (!isObjectLike(value) || isArray(value)) {
         return false
     }
     const condition = value as FieldQueryCondition
-    return Array.isArray(condition.fields) || Array.isArray(condition.scopeKeys)
+    return isArray(condition.fields) || isArray(condition.scopeKeys)
 }
 
 /**
@@ -243,11 +243,10 @@ function parseArgObject(args: string | null | undefined): Record<string, unknown
     }
     try {
         const parsed = JSON.parse(args as string) as unknown
-        if (!isObjectLike(parsed) || Array.isArray(parsed)) {
+        if (!isObjectLike(parsed) || isArray(parsed)) {
             return null
         }
-        const keys = Object.keys(parsed as Record<string, unknown>)
-        return isEmpty(keys) ? null : (parsed as Record<string, unknown>)
+        return isEmpty(parsed as Record<string, unknown>) ? null : (parsed as Record<string, unknown>)
     } catch (error) {
         logCaughtError(error, 'utils/blocks.ts:248')
         return null
@@ -277,7 +276,9 @@ interface ParsedArgsEntry {
 /** 段 → 已解析 args（WeakMap；guard = args 原串一致）。 */
 const toolArgsCache = new WeakMap<ToolPart, ParsedArgsEntry>()
 
-/** 原串调用面的有界 LRU：条数与字符预算双上限，避免长会话把大 args 常驻内存。 */
+/** 原串调用面的有界 LRU：条数与字符预算双上限，避免长会话把大 args 常驻内存。
+ *  字符预算按 UTF-16 code unit（`String.length`）计：它与历史上限常量同口径，不能换成 lodash
+ *  `size`（后者对字符串按 code point 计，emoji 会少算）。 */
 const RAW_ARGS_CACHE_MAX_ENTRIES = 128
 const RAW_ARGS_CACHE_MAX_CHARS = 256 * 1024
 const rawArgsCache = new Map<string, Record<string, unknown> | null>()
@@ -287,7 +288,7 @@ function rememberRawArgs(raw: string, parsed: Record<string, unknown> | null): v
     rawArgsCache.delete(raw)
     rawArgsCache.set(raw, parsed)
     rawArgsCacheChars += raw.length
-    while (rawArgsCache.size > RAW_ARGS_CACHE_MAX_ENTRIES || rawArgsCacheChars > RAW_ARGS_CACHE_MAX_CHARS) {
+    while (size(rawArgsCache) > RAW_ARGS_CACHE_MAX_ENTRIES || rawArgsCacheChars > RAW_ARGS_CACHE_MAX_CHARS) {
         const oldest = rawArgsCache.keys().next()
         if (oldest.done) {
             break
@@ -331,7 +332,7 @@ export function toolArgsOf(part: ToolPart): Record<string, unknown> | null {
 
 /** 十进制 Long 身份：只认十进制字符串并原样保留（不 Number，超 2^53 不丢位）。 */
 function decimalIdOf(value: unknown): string | null {
-    return typeof value === 'string' && /^\d+$/.test(value) ? value : null
+    return isString(value) && !isObjectLike(value) && /^\d+$/.test(value) ? value : null
 }
 
 export function exportFilterPendingOf(part: ToolPart): SseExportFilterPending | null {
@@ -339,8 +340,8 @@ export function exportFilterPendingOf(part: ToolPart): SseExportFilterPending | 
         return null
     }
     const value = toolArgsOf(part)
-    if (value === null || typeof value.fingerprint !== 'string'
-        || !Array.isArray(value.schema) || !Array.isArray(value.currentValues)) {
+    if (value === null || !isString(value.fingerprint) || isObjectLike(value.fingerprint)
+        || !isArray(value.schema) || !isArray(value.currentValues)) {
         return null
     }
     const taskId = decimalIdOf(value.taskId)
@@ -362,7 +363,7 @@ function parsedArgsOf(source: ToolPart | string | null | undefined): Record<stri
     if (isToolPart(source)) {
         return toolArgsOf(source)
     }
-    if (typeof source !== 'string' || isBlankText(source)) {
+    if (!isString(source) || isBlankText(source)) {
         return null
     }
     return parsedArgsOfRaw(source)
@@ -396,7 +397,7 @@ function argValueText(key: string, value: unknown): string {
         if (isConditionShape(value) && isConditionEmpty(value as FieldQueryCondition)) {
             return translate('conditions.none')
         }
-        if (isObjectLike(value) && !Array.isArray(value) && isEmpty(value)) {
+        if (isObjectLike(value) && !isArray(value) && isEmpty(value)) {
             return translate('conditions.none')
         }
     }
@@ -405,56 +406,55 @@ function argValueText(key: string, value: unknown): string {
 
 /** 可展示的编码/字段名：仅非空字符串；其它类型一律视为不可展示。 */
 function displayableCode(value: unknown): string | null {
-    return typeof value === 'string' && value.trim() !== '' ? value : null
+    return isString(value) && !isObjectLike(value) && !isEmpty(trim(value)) ? value : null
 }
 
 /** 固定创建摘要里的配置文案：非空编码按展示快照补名称；其余（缺失/null/空/不可解析）统一“暂未确定”。 */
 function fixedConfigText(parsed: Record<string, unknown>, preflightSummary: string | null | undefined): string {
-    const summary = typeof preflightSummary === 'string' ? preflightSummary.trim() : ''
-    if (summary !== '') {
+    const summary = isString(preflightSummary) ? trim(preflightSummary) : ''
+    if (!isEmpty(summary)) {
         return summary
     }
-    const raw = Array.isArray(parsed['defCodes']) ? parsed['defCodes'] : parsed['codes']
-    if (!Array.isArray(raw)) {
+    const raw = isArray(parsed['defCodes']) ? parsed['defCodes'] : parsed['codes']
+    if (!isArray(raw)) {
         return translate('ai.value.undetermined')
     }
     const codes = raw
         .map(displayableCode)
         .filter((code): code is string => code !== null)
-    if (codes.length === 0) {
+    if (isEmpty(codes)) {
         return translate('ai.value.undetermined')
     }
     const names = new Map<string, string>()
     const snapshot = parsed[DEFINITION_DISPLAY_SNAPSHOT_KEY]
-    if (Array.isArray(snapshot)) {
+    if (isArray(snapshot)) {
         for (const row of snapshot) {
-            if (row === null || typeof row !== 'object') {
+            if (!isObjectLike(row)) {
                 continue
             }
             const code = (row as {code?: unknown}).code
             const name = (row as {name?: unknown}).name
-            if (typeof code === 'string' && typeof name === 'string' && name !== '') {
+            if (isString(code) && !isObjectLike(code) && isString(name) && !isObjectLike(name) && !isEmpty(name)) {
                 names.set(code, name)
             }
         }
     }
-    return codes
+    return join(codes
         .map((code) => {
             const name = names.get(code)
             return name === undefined ? code : translate('ai.value.codeWithName', {code, name})
-        })
-        .join(translate('ai.value.listSeparator'))
+        }), translate('ai.value.listSeparator'))
 }
 
 /** 仅展示用的标量：字符串/有限数字/布尔；null、对象、数组等无法展示的值一律丢弃。 */
 function displayableScalar(value: unknown): string | null {
-    if (typeof value === 'string') {
-        return value.trim() === '' ? null : value
+    if (isString(value) && !isObjectLike(value)) {
+        return isEmpty(trim(value)) ? null : value
     }
-    if (typeof value === 'number') {
+    if (isNumber(value)) {
         return isFinite(value) ? String(value) : null
     }
-    if (typeof value === 'boolean') {
+    if (isBoolean(value)) {
         return String(value)
     }
     return null
@@ -469,7 +469,7 @@ const KNOWN_CONDITION_OPERATORS: readonly ConditionOperator[] = [
 const CONDITION_OPERATORS_WITHOUT_VALUE: readonly ConditionOperator[] = ['EMPTY', 'NOT_EMPTY']
 
 function knownConditionOperator(value: unknown): ConditionOperator | null {
-    return typeof value === 'string' && (KNOWN_CONDITION_OPERATORS as readonly string[]).includes(value)
+    return isString(value) && !isObjectLike(value) && (KNOWN_CONDITION_OPERATORS as readonly string[]).includes(value)
         ? value as ConditionOperator
         : null
 }
@@ -479,14 +479,14 @@ function knownConditionOperator(value: unknown): ConditionOperator | null {
  * 畸形元素、未知算子、需要值但没有任何有效标量的子句一律跳过；无任何可展示子句返回 null。
  */
 function safeConditionView(value: unknown): ConditionSummaryView | null {
-    if (!isObjectLike(value) || Array.isArray(value)) {
+    if (!isObjectLike(value) || isArray(value)) {
         return null
     }
     const source = value as Record<string, unknown>
     const fields: ConditionSummaryView['fields'] = []
-    if (Array.isArray(source['fields'])) {
+    if (isArray(source['fields'])) {
         for (const rawField of source['fields']) {
-            if (!isObjectLike(rawField) || Array.isArray(rawField)) {
+            if (!isObjectLike(rawField) || isArray(rawField)) {
                 continue
             }
             const field = rawField as Record<string, unknown>
@@ -496,20 +496,20 @@ function safeConditionView(value: unknown): ConditionSummaryView | null {
                 continue
             }
             const values: string[] = []
-            const rawValues = Array.isArray(field['value']) ? field['value'] : [field['value']]
+            const rawValues = isArray(field['value']) ? field['value'] : [field['value']]
             for (const rawValue of rawValues) {
                 const text = displayableScalar(rawValue)
                 if (text !== null) {
                     values.push(text)
                 }
             }
-            if (!CONDITION_OPERATORS_WITHOUT_VALUE.includes(operator) && values.length === 0) {
+            if (!CONDITION_OPERATORS_WITHOUT_VALUE.includes(operator) && isEmpty(values)) {
                 continue
             }
             fields.push({fieldCode, operator, values})
         }
     }
-    if (fields.length === 0) {
+    if (isEmpty(fields)) {
         return null
     }
     return {empty: false, scopeKeys: [], fields}
@@ -517,8 +517,8 @@ function safeConditionView(value: unknown): ConditionSummaryView | null {
 
 /** 固定创建摘要里的条件文案：明确条件走摘要；其余（缺失/null/空/畸形）统一“暂未确定”。 */
 function fixedConditionText(parsed: Record<string, unknown>, preflightSummary: string | null | undefined): string {
-    const summary = typeof preflightSummary === 'string' ? preflightSummary.trim() : ''
-    if (summary !== '') {
+    const summary = isString(preflightSummary) ? trim(preflightSummary) : ''
+    if (!isEmpty(summary)) {
         return summary
     }
     const view = safeConditionView(parsed['conditions'])
@@ -629,36 +629,36 @@ export function formFieldsOf(source: ToolPart | string | null | undefined): Form
 
 function buildFormFields(parsed: Record<string, unknown>): FormFieldLite[] {
     const raw = (parsed as { form?: { fields?: unknown } }).form?.fields
-    if (!Array.isArray(raw)) {
+    if (!isArray(raw)) {
         return []
     }
     const fields: FormFieldLite[] = []
     for (const item of raw) {
-        if (!item || typeof item !== 'object') {
+        if (!isObjectLike(item)) {
             continue
         }
         const key = (item as { key?: unknown }).key
         const label = (item as { label?: unknown }).label
-        if (typeof key !== 'string' || key === '' || typeof label !== 'string' || label === '') {
+        if (!isString(key) || isObjectLike(key) || isEmpty(key) || !isString(label) || isObjectLike(label) || isEmpty(label)) {
             continue
         }
         const field: FormFieldLite = {key, label}
         const type = (item as { type?: unknown }).type
-        if (typeof type === 'string') {
+        if (isString(type) && !isObjectLike(type)) {
             field.type = type
         }
         const format = (item as { format?: unknown }).format
-        if (typeof format === 'string') {
+        if (isString(format) && !isObjectLike(format)) {
             field.format = format
         }
         const options = (item as { options?: unknown }).options
-        if (Array.isArray(options)) {
+        if (isArray(options)) {
             const parsedOptions: Array<{ value: string; label?: string }> = []
             for (const option of options) {
-                if (option && typeof option === 'object' && typeof (option as { value?: unknown }).value === 'string') {
+                if (isObjectLike(option) && isString((option as { value?: unknown }).value) && !isObjectLike((option as { value?: unknown }).value)) {
                     const value = (option as { value: string }).value
                     const optionLabel = (option as { label?: unknown }).label
-                    parsedOptions.push(typeof optionLabel === 'string' ? {value, label: optionLabel} : {value})
+                    parsedOptions.push(isString(optionLabel) && !isObjectLike(optionLabel) ? {value, label: optionLabel} : {value})
                 }
             }
             field.options = parsedOptions
@@ -726,10 +726,10 @@ function optionLabel(field: FormFieldLite, value: unknown): string {
     }
     const labels = new Map((field.options ?? []).map((option) => [option.value, option.label ?? option.value]))
     const pick = (item: unknown): string =>
-        typeof item === 'string' && labels.has(item) ? (labels.get(item) as string) : readableValue(item)
-    if (Array.isArray(value)) {
+        isString(item) && !isObjectLike(item) && labels.has(item) ? (labels.get(item) as string) : readableValue(item)
+    if (isArray(value)) {
         const separator = translate('ai.value.listSeparator')
-        return !isEmpty(value) ? value.map(pick).join(separator) : translate('ai.value.empty')
+        return !isEmpty(value) ? join(value.map(pick), separator) : translate('ai.value.empty')
     }
     return pick(value)
 }
@@ -1058,7 +1058,7 @@ export function hasToolBody(part: ToolPart): boolean {
     if (part.requiresAction) {
         return true
     }
-    if (argRows(part).length > 0) {
+    if (!isEmpty(argRows(part))) {
         return true
     }
     if (!isBlankText(part.result)) {
@@ -1092,10 +1092,10 @@ export function parsePublishConflicts(reason: string | null | undefined): Confli
         return []
     }
     const rows: ConflictRow[] = []
-    for (const line of (reason as string).split('\n')) {
+    for (const line of split(reason as string, '\n')) {
         const match = /^\s*\d+\.\s*(.+?)#(.+?)[：:](.+)$/.exec(line)
         if (match) {
-            rows.push({defCode: match[1].trim(), rowKey: match[2].trim(), message: match[3].trim()})
+            rows.push({defCode: trim(match[1]), rowKey: trim(match[2]), message: trim(match[3])})
         }
     }
     return rows
@@ -1106,6 +1106,6 @@ export function reasonHeadline(reason: string | null | undefined): string {
     if (isBlankText(reason)) {
         return ''
     }
-    const [head] = (reason as string).split('\n')
-    return (head ?? '').trim()
+    const [head] = split(reason as string, '\n')
+    return trim(head)
 }

@@ -20,7 +20,7 @@
  * AI 不再驱动导入向导，导入页只给通用建议。
  */
 
-import { isNil } from 'lodash'
+import { isNil, size } from 'lodash'
 
 /** 单条建议文案的字符上限（中文按字计；窄面板一行一条）。 */
 export const MAX_SUGGESTION_CHARS = 16
@@ -58,7 +58,7 @@ export interface FollowupSuggestion {
 export function buildFollowups(context: SuggestionContext): FollowupSuggestion[] {
   const out: FollowupSuggestion[] = []
   const push = (id: SuggestionId): void => {
-    if (out.length >= 3 || out.some((item) => item.id === id)) {
+    if (size(out) >= 3 || out.some((item) => item.id === id)) {
       return
     }
     out.push(id === 'taskProgress' ? { id, key: id, params: { id: context.taskId ?? 0 } } : { id, key: id })
@@ -83,10 +83,10 @@ export function buildFollowups(context: SuggestionContext): FollowupSuggestion[]
   }
 
   // 保底 2 条（任何上下文都不出"只有一条"的尴尬布局；已够 2 条时不追加）
-  if (out.length < 2) {
+  if (size(out) < 2) {
     push('workspaceState')
   }
-  if (out.length < 2) {
+  if (size(out) < 2) {
     push('listDefs')
   }
   return out.slice(0, 3)

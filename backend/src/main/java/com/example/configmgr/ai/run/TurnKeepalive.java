@@ -7,6 +7,7 @@ import com.example.configmgr.ai.tenant.TenantUser;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 
+import java.util.Objects;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -44,216 +45,214 @@ import java.util.concurrent.atomic.AtomicReference;
 @Slf4j
 public final class TurnKeepalive implements AutoCloseable {
 
-		/**
-		 * 请求前压缩阶段（{@code phase=compacting}）：快照可能尚未建立，重挂侧返回"准备中"。
-		 */
-	public static final String PHASE_COMPACTING = "compacting";
+    /**
+     * 请求前压缩阶段（{@code phase=compacting}）：快照可能尚未建立，重挂侧返回"准备中"。
+     */
+    public static final String PHASE_COMPACTING = "compacting";
 
-		/**
-		 * 模型生成阶段（{@code phase=streaming}）：含首包等待、包间静默与慢工具执行。
-		 */
-	public static final String PHASE_STREAMING = "streaming";
+    /**
+     * 模型生成阶段（{@code phase=streaming}）：含首包等待、包间静默与慢工具执行。
+     */
+    public static final String PHASE_STREAMING = "streaming";
 
-	private final String runId;
+    private final String runId;
 
-	private final SseChatEmitter out;
+    private final SseChatEmitter out;
 
-	private final ScheduledExecutorService scheduler;
+    private final ScheduledExecutorService scheduler;
 
-	private final long intervalMs;
+    private final long intervalMs;
 
-	private final AtomicReference<Stage> stage;
+    private final AtomicReference<Stage> stage;
 
-	private final AtomicReference<ScheduledFuture<?>> future = new AtomicReference<>();
+    private final AtomicReference<ScheduledFuture<?>> future = new AtomicReference<>();
 
-	private final AtomicBoolean closed = new AtomicBoolean();
+    private final AtomicBoolean closed = new AtomicBoolean();
 
-	private final Object lifecycleLock = new Object();
+    private final Object lifecycleLock = new Object();
 
-	private boolean acceptingEmits;
+    private boolean acceptingEmits;
 
-	private long generation;
+    private long generation;
 
-		/**
-		 * 本尝试序号（0 = 还没进尝试循环，例如压缩阶段）。
-		 */
-	private volatile int attempt;
+    /**
+     * 本尝试序号（0 = 还没进尝试循环，例如压缩阶段）。
+     */
+    private volatile int attempt;
 
-		/**
-		 * 建立时的本轮身份（节拍跑在调度线程上，建立它的驱动线程才有身份）。
-		 */
-	private final TenantUser identity = RequestContextUtils.currentOrNull();
+    /**
+     * 建立时的本轮身份（节拍跑在调度线程上，建立它的驱动线程才有身份）。
+     */
+    private final TenantUser identity = RequestContextUtils.currentOrNull();
 
-		/**
-		 * 一次"阶段"：名字 + 起点（{@code elapsedMs} 的零点）。
-		 */
-	private record Stage(String phase, long startedAtMs) {
-	}
+    /**
+     * 一次"阶段"：名字 + 起点（{@code elapsedMs} 的零点）。
+     */
+    private record Stage(String phase, long startedAtMs) {
+    }
 
-	private TurnKeepalive(String runId, SseChatEmitter out, ScheduledExecutorService scheduler, long intervalMs,
-			String phase) {
-		this.runId = runId;
-		this.out = out;
-		this.scheduler = scheduler;
-		this.intervalMs = Math.max(1L, intervalMs);
-		this.stage = new AtomicReference<>(new Stage(phase, System.currentTimeMillis()));
-		this.acceptingEmits = out != null;
-		schedule();
-	}
+    private TurnKeepalive(String runId, SseChatEmitter out, ScheduledExecutorService scheduler, long intervalMs,
+                          String phase) {
+        this.runId = runId;
+        this.out = out;
+        this.scheduler = scheduler;
+        this.intervalMs = Math.max(1L, intervalMs);
+        this.stage = new AtomicReference<>(new Stage(phase, System.currentTimeMillis()));
+        this.acceptingEmits = out != null;
+        schedule();
+    }
 
-	/**
-	 * 排一个独立的保活定时器（首个节拍在 {@code intervalMs} 之后；阶段开始帧由调用方另发）。
-	 *
-	 * @param scheduler 调度器（生产 = {@code aiStreamWatchdog}；{@code null} = 只返回不排队的空壳）
-	 * @param intervalMs 节拍间隔（生产 = {@link ResilientChatService#STREAMING_HEARTBEAT_MILLIS}）
-	 * @param phase 初始阶段（{@link #PHASE_COMPACTING} / {@link #PHASE_STREAMING}）
-	 */
-	public static TurnKeepalive start(String runId, SseChatEmitter out, ScheduledExecutorService scheduler,
-			long intervalMs, String phase) {
-		return new TurnKeepalive(runId, out, scheduler, intervalMs, phase);
-	}
+    /**
+     * 排一个独立的保活定时器（首个节拍在 {@code intervalMs} 之后；阶段开始帧由调用方另发）。
+     *
+     * @param scheduler  调度器（生产 = {@code aiStreamWatchdog}；{@code null} = 只返回不排队的空壳）
+     * @param intervalMs 节拍间隔（生产 = {@link ResilientChatService#STREAMING_HEARTBEAT_MILLIS}）
+     * @param phase      初始阶段（{@link #PHASE_COMPACTING} / {@link #PHASE_STREAMING}）
+     */
+    public static TurnKeepalive start(String runId, SseChatEmitter out, ScheduledExecutorService scheduler,
+                                      long intervalMs, String phase) {
+        return new TurnKeepalive(runId, out, scheduler, intervalMs, phase);
+    }
 
-	/**
-	 * 排定时器 + <b>立刻</b>发阶段开始帧。
-	 *
-	 * <p>调用点必须满足一条时序：本方法返回之后才允许进入<b>同步压缩调用</b>（阶段开始帧因此
-	 * 一定先于那次调用到达客户端）。压缩调用内部不发帧，压缩期的后续节拍只由本定时器产生。
-	 */
-	public static TurnKeepalive startWithStageFrame(String runId, SseChatEmitter out,
-			ScheduledExecutorService scheduler, long intervalMs, String phase) {
-		TurnKeepalive keepalive = new TurnKeepalive(runId, out, scheduler, intervalMs, phase);
-		keepalive.announce();
-		return keepalive;
-	}
+    /**
+     * 排定时器 + <b>立刻</b>发阶段开始帧。
+     *
+     * <p>调用点必须满足一条时序：本方法返回之后才允许进入<b>同步压缩调用</b>（阶段开始帧因此
+     * 一定先于那次调用到达客户端）。压缩调用内部不发帧，压缩期的后续节拍只由本定时器产生。
+     */
+    public static TurnKeepalive startWithStageFrame(String runId, SseChatEmitter out,
+                                                    ScheduledExecutorService scheduler, long intervalMs, String phase) {
+        TurnKeepalive keepalive = new TurnKeepalive(runId, out, scheduler, intervalMs, phase);
+        keepalive.announce();
+        return keepalive;
+    }
 
-	/**
-	 * 切阶段：相位<b>真的改变</b>时立即公告一条 {@code elapsedMs=0} 的阶段帧，同相位不重复公告。
-	 *
-	 * <p>为什么"立即"而不是等下一拍：切回的时机是"真实 L2 摘要结束"，用户要的是"摘要一结束就回到
-	 * 工作中"。等定时器的下一拍（最长 {@code intervalMs}=5s）会出现一段假状态 —— 摘要已经结束，
-	 * 界面还停在"正在压缩"。同一相位的重复调用（多分块摘要每块一次）只公告一次。
-	 *
-	 * <p>close 之后不再公告（终帧之后不得有帧）。{@code elapsedMs} 从切换时刻重新起算，
-	 * 与定时器节拍共用同一个 {@link Stage} 起点。
-	 */
-	public void phase(String phase) {
-		if (StringUtils.isBlank(phase)) {
-			return;
-		}
-		synchronized (this.lifecycleLock) {
-			Stage current = this.stage.get();
-			if (phase.equals(current.phase())) {
-				return;
-			}
-			this.stage.set(new Stage(phase, System.currentTimeMillis()));
-			if (!this.closed.get()) {
-				emit(phase, 0L, this.generation);
-			}
-		}
-	}
+    /**
+     * 切阶段：相位<b>真的改变</b>时立即公告一条 {@code elapsedMs=0} 的阶段帧，同相位不重复公告。
+     *
+     * <p>为什么"立即"而不是等下一拍：切回的时机是"真实 L2 摘要结束"，用户要的是"摘要一结束就回到
+     * 工作中"。等定时器的下一拍（最长 {@code intervalMs}=5s）会出现一段假状态 —— 摘要已经结束，
+     * 界面还停在"正在压缩"。同一相位的重复调用（多分块摘要每块一次）只公告一次。
+     *
+     * <p>close 之后不再公告（终帧之后不得有帧）。{@code elapsedMs} 从切换时刻重新起算，
+     * 与定时器节拍共用同一个 {@link Stage} 起点。
+     */
+    public void phase(String phase) {
+        if (StringUtils.isBlank(phase)) {
+            return;
+        }
+        synchronized (this.lifecycleLock) {
+            Stage current = this.stage.get();
+            if (Objects.equals(phase, current.phase())) {
+                return;
+            }
+            this.stage.set(new Stage(phase, System.currentTimeMillis()));
+            if (!this.closed.get()) {
+                emit(phase, 0L, this.generation);
+            }
+        }
+    }
 
-		/**
-		 * 本尝试序号（进每次尝试时上报；重试写新号，阶段不重置）。
-		 */
-	public void attempt(int attempt) {
-		this.attempt = Math.max(0, attempt);
-	}
+    /**
+     * 本尝试序号（进每次尝试时上报；重试写新号，阶段不重置）。
+     */
+    public void attempt(int attempt) {
+        this.attempt = Math.max(0, attempt);
+    }
 
-		/**
-		 * 停表：此后本定时器不再出帧（可 {@link #rearm()} 重新武装）。
-		 */
-	public void stop() {
-		synchronized (this.lifecycleLock) {
-			this.acceptingEmits = false;
-			this.generation++;
-			ScheduledFuture<?> current = this.future.getAndSet(null);
-			if (current != null) {
-				current.cancel(false);
-			}
-		}
-	}
+    /**
+     * 停表：此后本定时器不再出帧（可 {@link #rearm()} 重新武装）。
+     */
+    public void stop() {
+        synchronized (this.lifecycleLock) {
+            this.acceptingEmits = false;
+            this.generation++;
+            ScheduledFuture<?> current = this.future.getAndSet(null);
+            if (current != null) {
+                current.cancel(false);
+            }
+        }
+    }
 
-		/**
-		 * 重新武装（只服务"同一轮继续"的分支：空的模型步再试一次）。已 close 的实例不再武装。
-		 */
-	public void rearm() {
-		schedule();
-	}
+    /**
+     * 重新武装（只服务"同一轮继续"的分支：空的模型步再试一次）。已 close 的实例不再武装。
+     */
+    public void rearm() {
+        schedule();
+    }
 
-	@Override
-	public void close() {
-		synchronized (this.lifecycleLock) {
-			this.closed.set(true);
-			stop();
-		}
-	}
+    @Override
+    public void close() {
+        synchronized (this.lifecycleLock) {
+            this.closed.set(true);
+            stop();
+        }
+    }
 
-		/**
-		 * 阶段开始帧（同步、由调用线程在进入同步压缩之前发）。
-		 */
-	private void announce() {
-		long expectedGeneration;
-		Stage current;
-		synchronized (this.lifecycleLock) {
-			expectedGeneration = this.generation;
-			current = this.stage.get();
-		}
-		emit(current.phase(), 0L, expectedGeneration);
-	}
+    /**
+     * 阶段开始帧（同步、由调用线程在进入同步压缩之前发）。
+     */
+    private void announce() {
+        long expectedGeneration;
+        Stage current;
+        synchronized (this.lifecycleLock) {
+            expectedGeneration = this.generation;
+            current = this.stage.get();
+        }
+        emit(current.phase(), 0L, expectedGeneration);
+    }
 
-	private void schedule() {
-		synchronized (this.lifecycleLock) {
-			if (this.closed.get() || this.out == null || this.future.get() != null) {
-				return;
-			}
-			this.acceptingEmits = true;
-			if (this.scheduler == null) {
-				return;
-			}
-			try {
-				ScheduledFuture<?> scheduled = this.scheduler.scheduleAtFixedRate(this::beat, this.intervalMs,
-						this.intervalMs, TimeUnit.MILLISECONDS);
-				this.future.set(scheduled);
-			}
-			catch (RejectedExecutionException ex) {
-				// 调度器已关闭（应用停机 / 单测提前 shutdown）：保活缺席不影响本轮正确性，采样记录 WARN
-				if (LogSampling.canAcquire("keepalive-schedule")) {
-					log.warn("keepalive timer not scheduled runId={} (scheduler shut down)", this.runId, ex);
-				}
-			}
-		}
-	}
+    private void schedule() {
+        synchronized (this.lifecycleLock) {
+            if (this.closed.get() || this.out == null || this.future.get() != null) {
+                return;
+            }
+            this.acceptingEmits = true;
+            if (this.scheduler == null) {
+                return;
+            }
+            try {
+                ScheduledFuture<?> scheduled = this.scheduler.scheduleAtFixedRate(this::beat, this.intervalMs,
+                        this.intervalMs, TimeUnit.MILLISECONDS);
+                this.future.set(scheduled);
+            } catch (RejectedExecutionException ex) {
+                // 调度器已关闭（应用停机 / 单测提前 shutdown）：保活缺席不影响本轮正确性，采样记录 WARN
+                if (LogSampling.canAcquire("keepalive-schedule")) {
+                    log.warn("keepalive timer not scheduled runId={} (scheduler shut down)", this.runId, ex);
+                }
+            }
+        }
+    }
 
-	private void beat() {
-		long expectedGeneration;
-		Stage current;
-		synchronized (this.lifecycleLock) {
-			if (this.closed.get() || !this.acceptingEmits) {
-				return;
-			}
-			expectedGeneration = this.generation;
-			current = this.stage.get();
-		}
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(this.identity)) {
-			emit(current.phase(), Math.max(0L, System.currentTimeMillis() - current.startedAtMs()), expectedGeneration);
-		}
-	}
+    private void beat() {
+        long expectedGeneration;
+        Stage current;
+        synchronized (this.lifecycleLock) {
+            if (this.closed.get() || !this.acceptingEmits) {
+                return;
+            }
+            expectedGeneration = this.generation;
+            current = this.stage.get();
+        }
+        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(this.identity)) {
+            emit(current.phase(), Math.max(0L, System.currentTimeMillis() - current.startedAtMs()), expectedGeneration);
+        }
+    }
 
-	private void emit(String phase, long elapsedMs, long expectedGeneration) {
-		synchronized (this.lifecycleLock) {
-			if (this.out == null || this.closed.get() || !this.acceptingEmits || this.generation != expectedGeneration) {
-				return;
-			}
-			try {
-				this.out.stage(phase, elapsedMs, this.attempt);
-			}
-			catch (RuntimeException ex) {
-				// 观测面不得反噬轮次：客户端已断/写出器已关闭/序列化异常只采样记录 WARN
-				if (LogSampling.canAcquire("keepalive-emit")) {
-					log.warn("keepalive frame send failed (ignored) runId={} phase={}", this.runId, phase, ex);
-				}
-			}
-		}
-	}
+    private void emit(String phase, long elapsedMs, long expectedGeneration) {
+        synchronized (this.lifecycleLock) {
+            if (this.out == null || this.closed.get() || !this.acceptingEmits || this.generation != expectedGeneration) {
+                return;
+            }
+            try {
+                this.out.stage(phase, elapsedMs, this.attempt);
+            } catch (RuntimeException ex) {
+                // 观测面不得反噬轮次：客户端已断/写出器已关闭/序列化异常只采样记录 WARN
+                if (LogSampling.canAcquire("keepalive-emit")) {
+                    log.warn("keepalive frame send failed (ignored) runId={} phase={}", this.runId, phase, ex);
+                }
+            }
+        }
+    }
 
 }

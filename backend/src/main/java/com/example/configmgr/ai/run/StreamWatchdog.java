@@ -9,6 +9,7 @@ import com.example.configmgr.ai.tenant.TenantUser;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.Disposable;
 
+import java.util.Objects;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -327,7 +328,7 @@ public class StreamWatchdog implements AutoCloseable {
             return;
         }
         this.firedCode.set(code);
-        if (StreamViolationException.CANCELLED.equals(code)) {
+        if (Objects.equals(StreamViolationException.CANCELLED, code)) {
             log.info("turn judged terminal runId={} code={} upstreamEvents={} ticks={}: {}", this.runId, code,
                     this.upstreamEvents.get(), this.ticks.get(), message);
         } else {

@@ -3,6 +3,7 @@ package com.example.configmgr.ai.context;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.memory.RunMemoryMerge;
 import com.example.configmgr.ai.observe.AiTrace;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.ai.chat.messages.Message;
 
@@ -158,8 +159,8 @@ public final class MemoryWindow {
                             Set<String> protectedRunIds) {
         List<Message> original = ObjectUtils.getIfNull(messages, List.of());
         int beforeTokens = ContextEstimator.estimateMessages(original);
-        int beforeCount = original.size();
-        if (original.isEmpty()) {
+        int beforeCount = CollectionUtils.size(original);
+        if (CollectionUtils.isEmpty(original)) {
             return new Plan(original, 0, 0, 0, 0, 0, false, REASON_NOTHING_TO_TRIM);
         }
         Budget config = ObjectUtils.getIfNull(budget, () -> new Budget(0, 1, 0, 5));
@@ -191,8 +192,8 @@ public final class MemoryWindow {
         }
 
         // ② 条数上限（官方窗口的兜底仍在）：同样按 turn 整轮淘汰，摘要不计入条数
-        if (config.maxMessages() > 0 && current.size() > config.maxMessages()) {
-            Drop drop = dropOldestTurns(current, List::size, measure -> measure > config.maxMessages(), 1,
+        if (config.maxMessages() > 0 && CollectionUtils.size(current) > config.maxMessages()) {
+            Drop drop = dropOldestTurns(current, CollectionUtils::size, measure -> measure > config.maxMessages(), 1,
                     protectedRunIds);
             current = drop.messages();
             dropped += drop.turns();
@@ -202,7 +203,7 @@ public final class MemoryWindow {
         boolean stillOver = config.tokenBudget() > 0 && ContextEstimator.estimateMessages(planned) > config.tokenBudget();
         String reason = dropped > 0 ? REASON_TURN_TRIM : REASON_NOTHING_TO_TRIM;
         return new Plan(planned, beforeTokens, ContextEstimator.estimateMessages(planned), beforeCount,
-                planned.size(), dropped, stillOver, reason);
+                CollectionUtils.size(planned), dropped, stillOver, reason);
     }
 
     /**
@@ -234,23 +235,23 @@ public final class MemoryWindow {
     private static Drop dropOldestTurns(List<Message> messages, ToIntFunction<List<Message>> measure,
                                         IntPredicate stillOver, int floorMessages, Set<String> protectedRunIds) {
         List<ConversationTurns.Segment> segments = ConversationTurns.split(messages);
-        if (segments.size() <= 1) {
+        if (CollectionUtils.size(segments) <= 1) {
             return new Drop(messages, 0);
         }
         Set<String> activeRuns = ObjectUtils.getIfNull(protectedRunIds, Set.of());
         int cut = 0;
-        while (cut < segments.size() - 1) {
+        while (cut < CollectionUtils.size(segments) - 1) {
             ConversationTurns.Segment next = segments.get(cut);
             if (ConversationTurns.containsRun(messages, next, activeRuns)) {
                 break;
             }
-            int kept = messages.size() - next.startIndex() - next.size();
+            int kept = CollectionUtils.size(messages) - next.startIndex() - next.size();
             if (kept < floorMessages) {
                 break;
             }
             cut++;
             int from = segments.get(cut).startIndex();
-            if (!stillOver.test(measure.applyAsInt(messages.subList(from, messages.size())))) {
+            if (!stillOver.test(measure.applyAsInt(messages.subList(from, CollectionUtils.size(messages))))) {
                 break;
             }
         }
@@ -258,7 +259,7 @@ public final class MemoryWindow {
             return new Drop(messages, 0);
         }
         int from = segments.get(cut).startIndex();
-        return new Drop(new ArrayList<>(messages.subList(from, messages.size())), cut);
+        return new Drop(new ArrayList<>(messages.subList(from, CollectionUtils.size(messages))), cut);
     }
 
     /**
@@ -275,7 +276,7 @@ public final class MemoryWindow {
     }
 
     private static List<Message> withoutDigests(List<Message> messages) {
-        List<Message> rest = new ArrayList<>(messages.size());
+        List<Message> rest = new ArrayList<>(CollectionUtils.size(messages));
         for (Message message : messages) {
             if (!RunMemoryMerge.isCompactionDigest(message)) {
                 rest.add(message);
@@ -298,10 +299,10 @@ public final class MemoryWindow {
      * 摘要复位到最前（原列表无摘要时返回同一引用，保持"未改动"的引用语义）。
      */
     private static List<Message> withDigests(List<Message> digests, List<Message> messages) {
-        if (digests.isEmpty()) {
+        if (CollectionUtils.isEmpty(digests)) {
             return messages;
         }
-        List<Message> combined = new ArrayList<>(digests.size() + messages.size());
+        List<Message> combined = new ArrayList<>(CollectionUtils.size(digests) + CollectionUtils.size(messages));
         combined.addAll(digests);
         combined.addAll(messages);
         return combined;

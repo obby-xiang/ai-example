@@ -7,6 +7,7 @@ import com.example.configmgr.config.AppProperties;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -29,8 +30,8 @@ import java.util.function.LongSupplier;
  * 任务级别的 SSE 事件推送服务。
  *
  * <h2>包②：SSE 写侧超时预算（锁内只快照、锁外带预算写出）</h2>
- * 修复前的形态（本机 18330 实测坐实）：{@code publish} 在 {@code synchronized(list)} 内直接
- * {@code emitter.send(...)}，而该写是阻塞式 socket 写，写侧超时<b>只有容器兜底的一条</b> ——
+ * 若在 {@code synchronized(list)} 内直接 {@code emitter.send(...)}，该阻塞式 socket 写
+ * <b>只有容器兜底的一条</b>写侧超时 ——
  * 由 {@code server.tomcat.connection-timeout}（本配置 120s）派生（钉住版本 tomcat-embed-core
  * 10.1.54 的 {@code NioEndpoint#setSocketOptions} 会 {@code setWriteTimeout(getConnectionTimeout())}，
  * 字节码实测；实测表现：不读也不断开的客户端 ≈116s 才释放）。120s 是 15s 预算的 ≈8 倍宽，
@@ -184,8 +185,8 @@ public class TaskSseService {
      * 延迟重试的调度器：生产 = 任务事件专用 {@code taskEventScheduler}
      * （{@code TaskSseSchedulerConfig}，2 条守护线程，与 AI 看门狗完全独立）。
      *
-     * <p>为什么需要它：作业在 A、浏览器只订阅 B 时，<b>B 从不 publish</b>，原先"失败只在
-     * publish 时重试"的路径永不发生，跨实例进度只剩快照轮询兜底。这里每个失败的注册挂<b>一次</b>
+     * <p>为什么需要它：作业在 A、浏览器只订阅 B 时，<b>B 从不 publish</b>，只靠"publish 时重试"
+     * 的路径不会发生，跨实例进度只剩快照轮询兜底。这里每个失败的注册挂<b>一次</b>
      * 延迟重试（有界退避，失败再排下一次，直到次数/时长用尽），只对仍有 emitter 的任务执行；
      * 末订阅即取消。直接 {@code new TaskSseService(...)} 的单测/非 Spring 装配传 {@code null}
      * （保持 publish 重试口径）。
@@ -283,7 +284,7 @@ public class TaskSseService {
      * 推送一条任务级事件（包②：锁内只快照、锁外带预算写出；多实例：本机 + 跨实例两条路）。
      *
      * <p>
-     * 序列化只做一次（修复前在"每个 emitter 的循环体内"各序列化一次，N 订阅者 = N 次 JSON 编码），
+     * 序列化只做一次（在每个 emitter 的循环体内各序列化一次会让 N 个订阅者产生 N 次 JSON 编码），
      * 本机直投与跨实例发布共用这一份帧原文。
      *
      * <p>
@@ -367,7 +368,7 @@ public class TaskSseService {
         synchronized (list) {
             snapshot = new ArrayList<>(list);
         }
-        if (snapshot.isEmpty()) {
+        if (CollectionUtils.isEmpty(snapshot)) {
             return;
         }
 
@@ -381,12 +382,12 @@ public class TaskSseService {
             }
         }
         if (dead != null) {
-            // 与 subscribe/remove 同键原子：摘元素的同时清掉空表条目（修复前只删元素不删 key，
+            // 与 subscribe/remove 同键原子：摘元素的同时清掉空表条目（只删元素不删 key 会让
             // 每个 taskId 永久留一个空 list）。
             List<SseEmitter> deadList = dead;
             emitters.computeIfPresent(taskId, (key, current) -> {
                 current.removeAll(deadList);
-                return current.isEmpty() ? null : current;
+                return CollectionUtils.isEmpty(current) ? null : current;
             });
             // 订阅者可能因写超时/失败全部摘除 ⇒ 该任务的跨实例频道要跟着退订。
             reconcileRemoteSubscription(taskId);
@@ -655,11 +656,11 @@ public class TaskSseService {
      * <p><b>包内可见</b>供单测驱动订阅生命周期（真实 emitter 的收尾回调不可从外部确定性触发）。
      */
     void remove(Long taskId, SseEmitter emitter) {
-        // 原子收尾：元素摘掉后若表为空则连条目一起摘（修复前只删元素不删 key ⇒ 每个 taskId 永久留一个
+        // 原子收尾：元素摘掉后若表为空则连条目一起摘（只删元素不删 key ⇒ 每个 taskId 永久留一个
         // 空 list）。与 subscribe 的 compute 同键互斥，故不会摘掉"刚挂上新订阅者"的表。
         emitters.computeIfPresent(taskId, (key, list) -> {
             list.remove(emitter);
-            return list.isEmpty() ? null : list;
+            return CollectionUtils.isEmpty(list) ? null : list;
         });
         reconcileRemoteSubscription(taskId);
     }

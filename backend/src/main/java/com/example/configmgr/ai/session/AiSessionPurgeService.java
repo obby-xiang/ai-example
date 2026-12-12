@@ -20,8 +20,10 @@ import io.lettuce.core.RedisFuture;
 import io.lettuce.core.cluster.api.async.RedisClusterAsyncCommands;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.connection.DataType;
@@ -39,6 +41,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -451,7 +454,7 @@ public class AiSessionPurgeService {
             return null;
         }
         SessionPurgePendingStore.Pending pending = this.pendingStore.current(sessionId);
-        if (pending == null || !purgeId.equals(pending.purgeId())) {
+        if (pending == null || ObjectUtils.notEqual(purgeId, pending.purgeId())) {
             return null;
         }
         String actor = StringUtils.defaultIfBlank(requestedBy, "unknown");
@@ -467,6 +470,7 @@ public class AiSessionPurgeService {
             execution.checkpoint("ENUMERATING");
             enumeration = enumerate(sessionId);
         } catch (RuntimeException ex) {
+            log.warn("session purge enumeration failed sessionId={} purgeId={}", sessionId, purgeId, ex);
             isRecordFailureQuietly(execution, "enumerate: " + safeFailure());
             return aborted(sessionId, purgeId, "enumerate",
                     enumerationForFailure(sessionId, pending.identity()), ex);
@@ -480,6 +484,7 @@ public class AiSessionPurgeService {
         try {
             return executeDeletionChecked(execution, purgeId, actor, enumeration);
         } catch (RuntimeException ex) {
+            log.warn("session purge deletion failed sessionId={} purgeId={}", execution.sessionId(), purgeId, ex);
             isRecordFailureQuietly(execution, "delete: " + safeFailure());
             return aborted(execution.sessionId(), purgeId, "delete", enumeration, ex);
         }
@@ -557,7 +562,8 @@ public class AiSessionPurgeService {
                     com.example.configmgr.ai.history.ConversationTranscriptStore.orderKey(sessionId));
             transcriptEntries = ObjectUtils.getIfNull(size, 0L);
         }
-        boolean found = memory.hasMemory() || existence.hasTranscript() || !runEnumeration.runs().isEmpty()
+        boolean found = memory.hasMemory() || existence.hasTranscript()
+                || CollectionUtils.isNotEmpty(runEnumeration.runs())
                 || existence.context().any() || existence.hasFeedback()
                 || existence.hasSessionCurrent() || existence.hasSessionRecord() || existence.hasDraft();
         ClientCleanup cleanup = clientCleanup(sessionId, runEnumeration.toolCallIds(), RequestContextUtils.require());
@@ -591,7 +597,7 @@ public class AiSessionPurgeService {
         if (currentRunId != null) {
             candidates.add(currentRunId);
         }
-        if (candidates.size() > MAX_ENUMERATED_RUNS) {
+        if (CollectionUtils.size(candidates) > MAX_ENUMERATED_RUNS) {
             throw new AiStateUnavailableException(
                     "Session purge enumeration: run candidates exceed limit " + MAX_ENUMERATED_RUNS
                             + " (fail-closed; aborted) sessionId=" + sessionId);
@@ -621,12 +627,12 @@ public class AiSessionPurgeService {
 
     private RunTarget enumerateRun(String sessionId, String gateRunId, String currentRunId, String runId,
                                    List<String> warnings) {
-        boolean named = runId.equals(gateRunId) || runId.equals(currentRunId);
+        boolean named = Objects.equals(runId, gateRunId) || Objects.equals(runId, currentRunId);
         RunSnapshot snapshot = this.runStore.get(runId);
         if (snapshot == null) {
             return named ? new RunTarget(runId, "UNKNOWN", true) : null;
         }
-        if (!sessionId.equals(snapshot.getSessionId())) {
+        if (ObjectUtils.notEqual(sessionId, snapshot.getSessionId())) {
             return null;
         }
         if (!isBelongsToCurrentIdentity(snapshot)) {
@@ -636,13 +642,13 @@ public class AiSessionPurgeService {
                     runId, sessionId, snapshot.getTenantId(), snapshot.getUserId());
             return null;
         }
-        boolean active = !isTerminal(snapshot.getStatus()) || runId.equals(gateRunId);
+        boolean active = !isTerminal(snapshot.getStatus()) || Objects.equals(runId, gateRunId);
         return new RunTarget(runId, snapshot.getStatus(), active);
     }
 
     private MemoryEnumeration enumerateMemory(String sessionId) {
         List<String> staging = stagingKeys(sessionId);
-        boolean staged = !staging.isEmpty();
+        boolean staged = CollectionUtils.isNotEmpty(staging);
         if (this.chatMemoryRepository instanceof RedisChatMemoryRepository redisRepository) {
             return new MemoryEnumeration(redisRepository.hasLiveMemory(sessionId) || staged, 0, staging);
         }
@@ -671,7 +677,7 @@ public class AiSessionPurgeService {
 
     private ExistenceEnumeration readExistencePipeline(List<Boolean> existence) {
         boolean transcriptData = existence.getFirst();
-        boolean transcript = existence.subList(0, 4).stream().anyMatch(Boolean::booleanValue);
+        boolean transcript = existence.subList(0, 4).stream().anyMatch(BooleanUtils::isTrue);
         ContextTargets context = new ContextTargets(existence.get(4), existence.get(5), existence.get(6),
                 existence.get(7));
         return new ExistenceEnumeration(context, transcriptData, transcript, existence.get(8), existence.get(9),
@@ -683,19 +689,19 @@ public class AiSessionPurgeService {
         String orderKey = com.example.configmgr.ai.history.ConversationTranscriptStore.orderKey(sessionId);
         String metaKey = com.example.configmgr.ai.history.ConversationTranscriptStore.metaKey(sessionId);
         String truncatedKey = com.example.configmgr.ai.history.ConversationTranscriptStore.truncatedKey(sessionId);
-        boolean transcriptData = Boolean.TRUE.equals(this.redis.hasKey(dataKey));
-        boolean transcript = transcriptData || Boolean.TRUE.equals(this.redis.hasKey(orderKey))
-                || Boolean.TRUE.equals(this.redis.hasKey(metaKey)) || Boolean.TRUE.equals(this.redis.hasKey(truncatedKey));
+        boolean transcriptData = BooleanUtils.isTrue(this.redis.hasKey(dataKey));
+        boolean transcript = transcriptData || BooleanUtils.isTrue(this.redis.hasKey(orderKey))
+                || BooleanUtils.isTrue(this.redis.hasKey(metaKey)) || BooleanUtils.isTrue(this.redis.hasKey(truncatedKey));
         ContextTargets context = new ContextTargets(
-                Boolean.TRUE.equals(this.redis.hasKey(this.runStore.contextKey(sessionId))),
-                Boolean.TRUE.equals(this.redis.hasKey(this.runStore.contextLedgerKey(sessionId))),
-                Boolean.TRUE.equals(this.redis.hasKey(TenantKeyScope.scoped(RunStore.SAFETY_PREFIX, sessionId))),
-                Boolean.TRUE.equals(this.redis.hasKey(this.runStore.contextEventsKey(sessionId))));
+                BooleanUtils.isTrue(this.redis.hasKey(this.runStore.contextKey(sessionId))),
+                BooleanUtils.isTrue(this.redis.hasKey(this.runStore.contextLedgerKey(sessionId))),
+                BooleanUtils.isTrue(this.redis.hasKey(TenantKeyScope.scoped(RunStore.SAFETY_PREFIX, sessionId))),
+                BooleanUtils.isTrue(this.redis.hasKey(this.runStore.contextEventsKey(sessionId))));
         return new ExistenceEnumeration(context, transcriptData, transcript,
-                Boolean.TRUE.equals(this.redis.hasKey(this.runStore.sessionCurrentKey(sessionId))),
-                Boolean.TRUE.equals(this.redis.hasKey(AiSessionService.keyFor(sessionId))),
-                Boolean.TRUE.equals(this.redis.hasKey(CreateTaskDraftStore.sessionKey(sessionId))),
-                Boolean.TRUE.equals(this.redis.hasKey(TenantKeyScope.scoped(RedisFeedbackStore.KEY_PREFIX, sessionId))));
+                BooleanUtils.isTrue(this.redis.hasKey(this.runStore.sessionCurrentKey(sessionId))),
+                BooleanUtils.isTrue(this.redis.hasKey(AiSessionService.keyFor(sessionId))),
+                BooleanUtils.isTrue(this.redis.hasKey(CreateTaskDraftStore.sessionKey(sessionId))),
+                BooleanUtils.isTrue(this.redis.hasKey(TenantKeyScope.scoped(RedisFeedbackStore.KEY_PREFIX, sessionId))));
     }
 
     private record RunEnumeration(List<RunTarget> runs, List<String> toolCallIds, List<String> warnings) {
@@ -725,7 +731,7 @@ public class AiSessionPurgeService {
     static ClientCleanup clientCleanup(String sessionId, List<String> toolCallIds, TenantUser identity) {
         String segment = TenantKeyScope.segmentOf(identity);
         String mirrorKey = CLIENT_MIRROR_PREFIX + segment + sessionId;
-        String draftPrefix = CLIENT_DRAFT_PREFIX + segment.substring(0, segment.length() - 1) + ".";
+        String draftPrefix = CLIENT_DRAFT_PREFIX + StringUtils.left(segment, StringUtils.length(segment) - 1) + ".";
         return new ClientCleanup(mirrorKey, draftPrefix, List.copyOf(new LinkedHashSet<>(toolCallIds)));
     }
 
@@ -763,16 +769,16 @@ public class AiSessionPurgeService {
         try {
             List<Object> results = this.redis.executePipelined((RedisCallback<Object>) connection -> {
                 for (String key : keys) {
-                    connection.exists(key.getBytes(StandardCharsets.UTF_8));
+                    connection.keyCommands().exists(key.getBytes(StandardCharsets.UTF_8));
                 }
                 return null;
             });
-            if (results == null || results.size() < keys.size()) {
+            if (results == null || CollectionUtils.size(results) < CollectionUtils.size(keys)) {
                 return null;
             }
-            List<Boolean> out = new ArrayList<>(keys.size());
-            for (int index = 0; index < keys.size(); index++) {
-                out.add(Boolean.TRUE.equals(results.get(index)));
+            List<Boolean> out = new ArrayList<>(CollectionUtils.size(keys));
+            for (int index = 0; index < CollectionUtils.size(keys); index++) {
+                out.add(Objects.equals(Boolean.TRUE, results.get(index)));
             }
             return out;
         } catch (RuntimeException ex) {
@@ -808,6 +814,7 @@ public class AiSessionPurgeService {
                     cancelled = true;
                 }
             } catch (RuntimeException ex) {
+                log.warn("purge cancel failed runId={} (warning recorded)", run.runId(), ex);
                 warnings.add("run[" + run.runId() + "]: 取消失败（" + safeFailure() + "）");
             }
             // 终帧读不可知时不能把"没读到"当成"没有终帧"，留给 deferred 重试。
@@ -829,10 +836,10 @@ public class AiSessionPurgeService {
                 return TerminalConvergence.UNKNOWN;
             }
             Map<String, Object> terminal = null;
-            for (int index = archived.frames().size() - 1; index >= 0; index--) {
+            for (int index = CollectionUtils.size(archived.frames()) - 1; index >= 0; index--) {
                 Map<String, Object> frame = archived.frames().get(index);
                 Object type = frame.get("type");
-                if ("done".equals(type) || "error".equals(type)) {
+                if (Objects.equals("done", type) || Objects.equals("error", type)) {
                     terminal = frame;
                     break;
                 }
@@ -844,11 +851,11 @@ public class AiSessionPurgeService {
             if (snapshot == null || isTerminal(snapshot.getStatus())) {
                 return TerminalConvergence.CONVERGED;
             }
-            if ("error".equals(terminal.get("type"))) {
+            if (Objects.equals("error", terminal.get("type"))) {
                 snapshot.setStatus(RunSnapshot.FAILED);
                 snapshot.setCancelled(false);
             } else {
-                boolean cancelled = Boolean.parseBoolean(String.valueOf(terminal.get("cancelled")));
+                boolean cancelled = Strings.CI.equals("true", String.valueOf(terminal.get("cancelled")));
                 snapshot.setStatus(cancelled ? RunSnapshot.CANCELLED : RunSnapshot.DONE);
                 snapshot.setCancelled(cancelled);
             }
@@ -858,6 +865,7 @@ public class AiSessionPurgeService {
             }
             return TerminalConvergence.CONVERGED;
         } catch (RuntimeException ex) {
+            log.warn("terminal convergence failed runId={} (state unknown, deferred)", runId, ex);
             warnings.add("run[" + runId + "]: 终帧/快照收敛不可知（" + safeFailure() + "）");
             return TerminalConvergence.UNKNOWN;
         }
@@ -887,6 +895,7 @@ public class AiSessionPurgeService {
                         run.runId(), outcome);
             }
         } catch (RuntimeException ex) {
+            log.warn("purge cancel finalize failed runId={} (warning recorded)", run.runId(), ex);
             warnings.add("run[" + run.runId() + "]: 取消收尾失败（" + safeFailure() + "）");
         }
     }
@@ -918,6 +927,7 @@ public class AiSessionPurgeService {
                         settled.add(run.runId());
                     }
                 } catch (RuntimeException ex) {
+                    log.warn("purge wait-terminal snapshot read failed runId={} (kept active)", run.runId(), ex);
                     anyActive = true;
                     warnings.add("run[" + run.runId() + "]: 等待终态时读快照失败（" + safeFailure() + "）");
                 }
@@ -943,7 +953,7 @@ public class AiSessionPurgeService {
      * 这里的复用只省"同一次调用里对同一把键的第二次完整读取"，不绕过任何复核。
      */
     private Enumeration reloadRunStatuses(Enumeration enumeration, List<String> warnings) {
-        List<RunTarget> refreshed = new ArrayList<>(enumeration.runs().size());
+        List<RunTarget> refreshed = new ArrayList<>(CollectionUtils.size(enumeration.runs()));
         Map<String, RunSnapshot> settled = new LinkedHashMap<>();
         for (RunTarget run : enumeration.runs()) {
             try {
@@ -958,6 +968,7 @@ public class AiSessionPurgeService {
                     }
                 }
             } catch (RuntimeException ex) {
+                log.warn("purge status reread failed runId={} (kept active)", run.runId(), ex);
                 warnings.add("run[" + run.runId() + "]: 重读状态失败（保守按活跃处理）：" + safeFailure());
                 refreshed.add(run);
             }
@@ -997,6 +1008,7 @@ public class AiSessionPurgeService {
         try {
             this.chatMemoryRepository.deleteByConversationId(sessionId);
         } catch (RuntimeException ex) {
+            log.warn("purge memory delete failed sessionId={} (retryable)", sessionId, ex);
             errors.add("memory: " + safeFailure());
             deleted = false;
         }
@@ -1010,14 +1022,16 @@ public class AiSessionPurgeService {
                 }
             } catch (RuntimeException ex) {
                 // 判净这一步读不出来：不能当"已删净"（D3 的复核本身就是"不靠索引、看数据键"）。
+                log.warn("purge memory residue check failed sessionId={} (not proven clean, retryable)",
+                        sessionId, ex);
                 errors.add("memory: 删后残留复核失败（无法确认已删净，可重试）：" + safeFailure());
                 known = false;
             }
         }
-        if (!residue.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(residue)) {
             errors.add("memory: 删除后仍有残留 " + residue + "（销毁与写回交错/中间态未清净，重试补删）");
         }
-        if (!known || !residue.isEmpty()) {
+        if (!known || CollectionUtils.isNotEmpty(residue)) {
             // 复核不可知 ≠ 已删净：deleted 只能表示"确认删净"（否则 API 字段自相矛盾）。
             deleted = false;
         }
@@ -1059,7 +1073,8 @@ public class AiSessionPurgeService {
             return null;
         }
         SessionPurgePendingStore.Pending pending = this.pendingStore.current(sessionId);
-        if (pending == null || !purgeId.equals(pending.purgeId()) || pending.verifyAtMs() == null) {
+        if (pending == null || ObjectUtils.notEqual(purgeId, pending.purgeId())
+                || pending.verifyAtMs() == null) {
             return null;
         }
         SessionPurgePendingStore.AcquireResult claim = this.pendingStore.acquire(sessionId, purgeId,
@@ -1073,6 +1088,8 @@ public class AiSessionPurgeService {
             execution.checkpoint("VERIFY_GUARD");
             armed = this.guard.isArmed(sessionId);
         } catch (RuntimeException ex) {
+            log.warn("session purge guard verification failed sessionId={} purgeId={} (fail-closed)",
+                    sessionId, purgeId, ex);
             isRecordFailureQuietly(execution, "verify guard: " + safeFailure());
             return new MemoryVerify(false, List.of("guard: 状态不可知（fail-closed，不删）：" + safeFailure()));
         }
@@ -1084,8 +1101,8 @@ public class AiSessionPurgeService {
         try {
             execution.checkpoint("VERIFY_MEMORY");
             MemoryCleanup cleanup = deleteMemoryKeys(execution, null, errors);
-            if (!cleanup.deleted() || !errors.isEmpty()) {
-                isRecordFailureQuietly(execution, "memory verify: " + String.join("; ", errors));
+            if (!cleanup.deleted() || CollectionUtils.isNotEmpty(errors)) {
+                isRecordFailureQuietly(execution, "memory verify: " + StringUtils.join(errors, "; "));
                 return new MemoryVerify(false, List.copyOf(errors));
             }
             execution.checkpoint("VERIFY_COMPLETE");
@@ -1093,6 +1110,8 @@ public class AiSessionPurgeService {
                 return new MemoryVerify(false, List.of("pending: 已被另一轮销毁接管，未移除旧台账"));
             }
         } catch (RuntimeException ex) {
+            log.warn("session purge memory re-verify failed sessionId={} purgeId={} (pending kept)",
+                    sessionId, purgeId, ex);
             isRecordFailureQuietly(execution, "memory verify: " + safeFailure());
             return new MemoryVerify(false, List.of("pending: 复核失败（保留 pending 以便重试）：" + safeFailure()));
         }
@@ -1122,23 +1141,24 @@ public class AiSessionPurgeService {
         try {
             targets = ObjectUtils.getIfNull(knownStaging, () -> stagingKeys(sessionId));
         } catch (RuntimeException ex) {
+            log.warn("staging index read failed sessionId={} (not clean, retryable)", sessionId, ex);
             errors.add("memory: staging 索引读取失败（未删净，可重试）：" + safeFailure());
             return new StagingClear(false, List.of());
         }
-        if (targets.isEmpty()) {
+        if (CollectionUtils.isEmpty(targets)) {
             return new StagingClear(true, List.of());
         }
         if (!(this.chatMemoryRepository instanceof RedisChatMemoryRepository redisRepository)) {
             return new StagingClear(false, targets);
         }
         List<String> remaining = new ArrayList<>();
-        for (int from = 0; from < targets.size(); from += REDIS_BATCH_SIZE) {
+        for (int from = 0; from < CollectionUtils.size(targets); from += REDIS_BATCH_SIZE) {
             execution.checkpoint("STAGING_DELETE_BATCH");
-            List<String> batch = targets.subList(from, Math.min(targets.size(), from + REDIS_BATCH_SIZE));
+            List<String> batch = targets.subList(from, Math.min(CollectionUtils.size(targets), from + REDIS_BATCH_SIZE));
             try {
                 List<Long> outcomes = redisRepository.deleteStagingKeys(sessionId, batch);
                 execution.checkDeadline();
-                for (int index = 0; index < batch.size(); index++) {
+                for (int index = 0; index < CollectionUtils.size(batch); index++) {
                     if (outcomes.get(index) < 0L) {
                         remaining.add(batch.get(index));
                     }
@@ -1146,14 +1166,16 @@ public class AiSessionPurgeService {
             } catch (PurgeBudgetExceededException | IllegalStateException ex) {
                 throw ex;
             } catch (RuntimeException ex) {
+                log.warn("staging batch delete failed sessionId={} batch={} (result unknown, retryable)",
+                        sessionId, CollectionUtils.size(batch), ex);
                 errors.add("memory: staging 批量删除失败（结果不可知，可重试）：" + safeFailure());
                 remaining.addAll(batch);
             }
         }
-        if (!remaining.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(remaining)) {
             errors.add("memory: staging 删除回包不可知 " + remaining + "（可重试）");
         }
-        return new StagingClear(remaining.isEmpty(), List.copyOf(remaining));
+        return new StagingClear(CollectionUtils.isEmpty(remaining), List.copyOf(remaining));
     }
 
     /**
@@ -1200,14 +1222,14 @@ public class AiSessionPurgeService {
             runViews.add(new RunView(target.runId(), status, true, false, true));
             return;
         }
-        int errorCount = errors.size();
+        int errorCount = CollectionUtils.size(errors);
         deleteObservabilityKeys(execution, target.runId(), errors);
-        if (errors.size() != errorCount) {
+        if (CollectionUtils.size(errors) != errorCount) {
             runViews.add(new RunView(target.runId(), status, false, false, false));
             return;
         }
         deleteExportFilterState(execution.sessionId(), target.runId(), errors);
-        if (errors.size() != errorCount) {
+        if (CollectionUtils.size(errors) != errorCount) {
             runViews.add(new RunView(target.runId(), status, false, false, false));
             return;
         }
@@ -1215,6 +1237,7 @@ public class AiSessionPurgeService {
             this.runStore.deleteRun(target.runId());
             runViews.add(new RunView(target.runId(), status, false, true, false));
         } catch (RuntimeException ex) {
+            log.warn("purge run key deletion failed runId={} (retryable)", target.runId(), ex);
             errors.add("run[" + target.runId() + "]: 15 键删除失败（可重试）：" + safeFailure());
             runViews.add(new RunView(target.runId(), status, false, false, false));
         }
@@ -1232,6 +1255,7 @@ public class AiSessionPurgeService {
                 }
             }
         } catch (RuntimeException ex) {
+            log.warn("export filter draft deletion failed runId={} (retryable)", runId, ex);
             errors.add("run[" + runId + "]: export filter draft deletion failed (retryable): " + safeFailure());
         }
     }
@@ -1253,7 +1277,7 @@ public class AiSessionPurgeService {
                 }
                 RedisClusterAsyncCommands<byte[], byte[]> async =
                         (RedisClusterAsyncCommands<byte[], byte[]>) nativeConnection;
-                List<RedisFuture<Long>> futures = new ArrayList<>(keys.size());
+                List<RedisFuture<Long>> futures = new ArrayList<>(CollectionUtils.size(keys));
                 for (String key : keys) {
                     futures.add(async.del(key.getBytes(StandardCharsets.UTF_8)));
                 }
@@ -1263,10 +1287,11 @@ public class AiSessionPurgeService {
                 execution.checkDeadline();
                 return futures.stream().map(future -> future.toCompletableFuture().join()).toList();
             });
-            if (results == null || results.size() < keys.size()) {
+            if (results == null || CollectionUtils.size(results) < CollectionUtils.size(keys)) {
                 errors.add("run[" + runId + "]: 观测/帧附加键删除回包不完整（可重试）");
             }
         } catch (RuntimeException ex) {
+            log.warn("observability key deletion failed runId={} (result unknown, retryable)", runId, ex);
             errors.add("run[" + runId + "]: 观测/帧附加键删除结果不可知（可重试）：" + safeFailure());
         }
     }
@@ -1300,10 +1325,11 @@ public class AiSessionPurgeService {
         boolean deleted = deleteTypedKeys(execution, keys, errors, warnings) > 0;
         for (TypedKey key : keys) {
             try {
-                if (Boolean.TRUE.equals(this.redis.hasKey(key.key()))) {
+                if (BooleanUtils.isTrue(this.redis.hasKey(key.key()))) {
                     errors.add(key.label() + "[" + key.key() + "]: 删除后仍有 transcript 残留（可重试）");
                 }
             } catch (RuntimeException ex) {
+                log.warn("transcript post-delete check failed key={} (retryable)", key.key(), ex);
                 errors.add(key.label() + "[" + key.key() + "]: transcript 删后复核失败（可重试）：" + safeFailure());
             }
         }
@@ -1331,16 +1357,17 @@ public class AiSessionPurgeService {
                                 List<String> warnings) {
         int deleted = 0;
         byte[] script = TYPE_DEL.getScriptAsString().getBytes(StandardCharsets.UTF_8);
-        for (int from = 0; from < keys.size(); from += REDIS_BATCH_SIZE) {
+        for (int from = 0; from < CollectionUtils.size(keys); from += REDIS_BATCH_SIZE) {
             if (execution != null) {
                 execution.checkpoint("TYPE_DEL_BATCH");
             }
-            List<TypedKey> batch = keys.subList(from, Math.min(keys.size(), from + REDIS_BATCH_SIZE));
+            List<TypedKey> batch = keys.subList(from, Math.min(CollectionUtils.size(keys), from + REDIS_BATCH_SIZE));
             final List<Object> results;
             try {
                 results = this.redis.executePipelined((RedisCallback<Object>) connection -> {
                     for (TypedKey target : batch) {
-                        connection.eval(script, ReturnType.INTEGER, 1, target.key().getBytes(StandardCharsets.UTF_8),
+                        connection.scriptingCommands().eval(script, ReturnType.INTEGER, 1,
+                                target.key().getBytes(StandardCharsets.UTF_8),
                                 target.expected().code().getBytes(StandardCharsets.UTF_8));
                     }
                     return null;
@@ -1355,7 +1382,7 @@ public class AiSessionPurgeService {
             if (execution != null) {
                 execution.checkDeadline();
             }
-            if (results == null || results.size() < batch.size()) {
+            if (results == null || CollectionUtils.size(results) < CollectionUtils.size(batch)) {
                 for (TypedKey target : batch) {
                     errors.add(target.label() + "[" + target.key() + "]: TYPE+DEL 回包缺失（可重试）");
                 }
@@ -1369,7 +1396,7 @@ public class AiSessionPurgeService {
     private int applyTypedKeyOutcomes(List<TypedKey> batch, List<Object> results, List<String> errors,
                                       List<String> warnings) {
         int deleted = 0;
-        for (int index = 0; index < batch.size(); index++) {
+        for (int index = 0; index < CollectionUtils.size(batch); index++) {
             TypedKey target = batch.get(index);
             Object raw = results.get(index);
             if (!(raw instanceof Number number)) {
@@ -1378,7 +1405,7 @@ public class AiSessionPurgeService {
             }
             long outcome = number.longValue();
             if (outcome == -1L) {
-                if (target.label().startsWith("transcript")) {
+                if (Strings.CS.startsWith(target.label(), "transcript")) {
                     errors.add(target.label() + "[" + target.key() + "]: 键类型不符（期望 "
                             + target.expected() + "），历史未删净并可重试");
                 } else {
@@ -1431,8 +1458,9 @@ public class AiSessionPurgeService {
             if (value == null) {
                 return session;
             }
-            recordDeleted = Boolean.TRUE.equals(this.redis.delete(recordKey));
+            recordDeleted = BooleanUtils.isTrue(this.redis.delete(recordKey));
         } catch (RuntimeException ex) {
+            log.warn("session record delete failed sessionId={} (retryable)", execution.sessionId(), ex);
             errors.add("session: " + safeFailure());
         }
         return new SessionView(session.currentDeleted(), recordDeleted);
@@ -1455,9 +1483,10 @@ public class AiSessionPurgeService {
             if (value == null) {
                 currentDeleted = false;
             } else {
-                currentDeleted = Boolean.TRUE.equals(this.redis.delete(currentKey));
+                currentDeleted = BooleanUtils.isTrue(this.redis.delete(currentKey));
             }
         } catch (RuntimeException ex) {
+            log.warn("session current deletion failed sessionId={} (retryable)", sessionId, ex);
             errors.add("sessionCurrent: " + safeFailure());
         }
         deleteKeyIfType(execution, this.runStore.sessionRunsKey(sessionId), DataType.SET, errors, warnings,
@@ -1476,31 +1505,31 @@ public class AiSessionPurgeService {
         List<DeferredView> deferred = views.deferred();
         ContextView context = views.context();
         SessionView session = completeDiscoveryIfReady(execution, views.session(), deferred, errors, warnings);
-        if (!errors.isEmpty() || !deferred.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(errors) || CollectionUtils.isNotEmpty(deferred)) {
             recordIncompleteDeletion(execution, deferred, errors);
         } else {
             scheduleDeletionVerification(execution, purgeId, actor, errors);
         }
-        boolean complete = errors.isEmpty() && deferred.isEmpty();
+        boolean complete = CollectionUtils.isEmpty(errors) && CollectionUtils.isEmpty(deferred);
         if (complete) {
             session = deleteSessionAnchor(execution, session, errors);
-            if (!errors.isEmpty()) {
+            if (CollectionUtils.isNotEmpty(errors)) {
                 recordIncompleteDeletion(execution, deferred, errors);
             }
         }
-        complete = errors.isEmpty() && deferred.isEmpty();
+        complete = CollectionUtils.isEmpty(errors) && CollectionUtils.isEmpty(deferred);
         PurgeResult result = new PurgeResult(sessionId, purgeId, complete, current.found(), null,
                 memory, transcriptView, runViews, deferred, context,
                 session, current.clientCleanup(), errors, warnings);
         log.info("Session purge completed sessionId={} purgeId={} complete={} runs={} deferred={} errors={} "
-                        + "memoryExisted={}", sessionId, purgeId, complete, runViews.size(),
-                deferred.size(), errors.size(), memory.existed());
+                        + "memoryExisted={}", sessionId, purgeId, complete, CollectionUtils.size(runViews),
+                CollectionUtils.size(deferred), CollectionUtils.size(errors), memory.existed());
         return result;
     }
 
     private SessionView completeDiscoveryIfReady(PurgeExecution execution, SessionView session,
                                                  List<DeferredView> deferred, List<String> errors, List<String> warnings) {
-        if (!errors.isEmpty() || !deferred.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(errors) || CollectionUtils.isNotEmpty(deferred)) {
             return session;
         }
         execution.checkpoint("DELETE_DISCOVERY");
@@ -1509,7 +1538,7 @@ public class AiSessionPurgeService {
     }
 
     private void recordIncompleteDeletion(PurgeExecution execution, List<DeferredView> deferred, List<String> errors) {
-        String reason = !errors.isEmpty() ? errors.getFirst()
+        String reason = CollectionUtils.isNotEmpty(errors) ? errors.getFirst()
                 : "deferred runs: " + deferred.stream().map(DeferredView::runId).toList();
         if (!isRecordFailureQuietly(execution, reason)) {
             errors.add("pending: 已被另一轮销毁接管或无法更新（旧重试停止）");
@@ -1524,6 +1553,7 @@ public class AiSessionPurgeService {
         try {
             retained = this.guard.isRetainedOrArmedIfOwner(sessionId, purgeId, actor, guardTtl());
         } catch (RuntimeException ex) {
+            log.warn("session purge guard finalize failed sessionId={} purgeId={} (fail-closed)", sessionId, purgeId, ex);
             retained = false;
             errors.add("guard: 收尾失败（fail-closed，保留 pending）：" + safeFailure());
         }
@@ -1534,9 +1564,11 @@ public class AiSessionPurgeService {
                     errors.add("pending: 已被另一轮销毁接管，未排程记忆复核");
                 }
             } catch (RuntimeException ex) {
+                log.warn("memory verify scheduling failed sessionId={} purgeId={} (pending kept)",
+                        sessionId, purgeId, ex);
                 errors.add("pending: 记忆复核排程失败（保留 pending 以便重试）：" + safeFailure());
             }
-        } else if (errors.isEmpty()) {
+        } else if (CollectionUtils.isEmpty(errors)) {
             errors.add("guard: 未被当前 purgeId 持有（owner 已变更），保留 pending");
         }
     }

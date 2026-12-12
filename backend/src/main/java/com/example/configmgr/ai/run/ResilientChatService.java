@@ -12,17 +12,13 @@ import com.example.configmgr.ai.context.ContextMeter;
 import com.example.configmgr.ai.context.ContextState;
 import com.example.configmgr.ai.context.MemoryWindow;
 import com.example.configmgr.ai.feedback.ExcerptGuard;
-import com.example.configmgr.ai.form.ExportStartForm;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
-import com.example.configmgr.ai.gate.ToolTargetResolver;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.history.SyntheticMessages;
 import com.example.configmgr.ai.history.TranscriptEntries;
-import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.gate.ToolExecutionEnvelope;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.kb.KbPromptSection;
 import com.example.configmgr.ai.memory.MemoryTurn;
@@ -52,8 +48,11 @@ import com.example.configmgr.common.ErrorCodes;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.RegExUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -568,7 +567,7 @@ public class ResilientChatService {
     private FirstTurnMemory prepareFirstTurnMemory(String runId, AiChatRequest request) {
         String sessionId = request.sessionId();
         AiContext context = toContext(request.context());
-        boolean expectExisting = Boolean.TRUE.equals(request.expectExistingSession());
+        boolean expectExisting = BooleanUtils.isTrue(request.expectExistingSession());
         boolean existed = expectExisting ? this.sessionService.ensureExisting(sessionId)
                 : this.sessionService.ensure(sessionId);
         if (expectExisting && !existed) {
@@ -576,7 +575,7 @@ public class ResilientChatService {
         }
         boolean firstTurn = false;
         try {
-            firstTurn = this.store.sessionRunIds(sessionId).isEmpty();
+            firstTurn = CollectionUtils.isEmpty(this.store.sessionRunIds(sessionId));
         } catch (RuntimeException ex) {
             log.warn("session first-turn probe failed; keeping the existing memory window sessionId={}", sessionId, ex);
         }
@@ -613,7 +612,7 @@ public class ResilientChatService {
     }
 
     private boolean isCancelledBeforeSnapshot(String runId, SseChatEmitter out, FirstTurnSetup setup) {
-        if (!cancellationRequested(runId) && !isClientRequestCancelled(setup.sessionId(), setup.request().clientRequestId())) {
+        if (!isCancellationRequested(runId) && !isClientRequestCancelled(setup.sessionId(), setup.request().clientRequestId())) {
             return false;
         }
         log.info("cancel received before first-turn snapshot/compaction/model call runId={} sessionId={}", runId,
@@ -634,7 +633,7 @@ public class ResilientChatService {
         if (keepalive != null) {
             keepalive.phase(TurnKeepalive.PHASE_STREAMING);
         }
-        List<Message> full = new ArrayList<>(memory.size() + setup.instructions().size());
+        List<Message> full = new ArrayList<>(CollectionUtils.size(memory) + CollectionUtils.size(setup.instructions()));
         full.add(setup.instructions().getFirst());
         full.addAll(memory);
         full.add(setup.instructions().get(1));
@@ -652,7 +651,7 @@ public class ResilientChatService {
 
     private boolean isCancelledDuringCompaction(String runId, SseChatEmitter out, FirstTurnSetup setup,
                                                 Compaction compaction, List<Message> memory, List<Message> full) {
-        if (!cancellationRequested(runId) && !isClientRequestCancelled(setup.sessionId(), setup.request().clientRequestId())) {
+        if (!isCancellationRequested(runId) && !isClientRequestCancelled(setup.sessionId(), setup.request().clientRequestId())) {
             return false;
         }
         log.info("cancel during first-turn compaction runId={} (minimal CANCELLED snapshot saved, no model call)", runId);
@@ -697,19 +696,21 @@ public class ResilientChatService {
                 setup.tools().stream().map(t -> t.getToolDefinition().name()).toList(),
                 this.properties.getResilience().getFirstByteTimeout(), this.properties.getResilience().getInterEventTimeout(),
                 this.properties.getResilience().getMaxAttempts(), this.properties.getResilience().getTotalBudget());
-        if (log.isDebugEnabled()) log.debug("AI turn model identity runId={} provider={} model={}", runId,
-                setup.runtime().providerCode(), setup.runtime().modelId());
+        if (log.isDebugEnabled()) {
+            log.debug("AI turn model identity runId={} provider={} model={}", runId,
+                    setup.runtime().providerCode(), setup.runtime().modelId());
+        }
         long queueMs = queueMs(System.currentTimeMillis());
         AiTrace.event("turn_start", "model", setup.runtime().modelId(), "provider", setup.runtime().providerCode(),
                 "attempt", 1, "resumed", false, "resumeReason", "none", "context", setup.context().getContextKey(),
-                "tools", setup.tools().size(), "inputEst", setup.inputTokens(), "compact", compaction.levelWire(),
+                "tools", CollectionUtils.size(setup.tools()), "inputEst", setup.inputTokens(), "compact", compaction.levelWire(),
                 "newSession", !setup.isExistingSession(), "maxAttempts", this.properties.getResilience().getMaxAttempts(),
                 "budgetMs", this.properties.getResilience().getTotalBudget().toMillis());
         return queueMs;
     }
 
     private boolean isCancelledBeforeHandoff(String runId, SseChatEmitter out, FirstTurnSetup setup, TurnContext turn) {
-        if (!cancellationRequested(runId) && !isClientRequestCancelled(setup.sessionId(), setup.request().clientRequestId())) {
+        if (!isCancellationRequested(runId) && !isClientRequestCancelled(setup.sessionId(), setup.request().clientRequestId())) {
             return false;
         }
         log.info("cancel received before first-turn handoff runId={} (no model call)", runId);
@@ -738,7 +739,7 @@ public class ResilientChatService {
                                 .advisors(advisors -> advisors.param(ChatMemory.CONVERSATION_ID, setup.sessionId()))
                                 .toolContext(toolContext(runId, setup.sessionId(), execution.snapshot(), out.lastIssuedSeq(),
                                         turnTextBody));
-                        var withTools = setup.tools().isEmpty() ? spec : spec.toolCallbacks(setup.tools());
+                        var withTools = CollectionUtils.isEmpty(setup.tools()) ? spec : spec.toolCallbacks(setup.tools());
                         return withTools.stream().chatResponse();
                     });
                 });
@@ -832,7 +833,7 @@ public class ResilientChatService {
                     turnStartedAtMs, snapshot);
             AiTrace.event("turn_start", "model", runtime.modelId(), "provider", runtime.providerCode(), "attempt", 1,
                     "resumed", true, "resumeReason", resumeReason(), "context", context.getContextKey(), "history",
-                    history.size(), "compact", turn.compactionLevel(), "maxAttempts",
+                    CollectionUtils.size(history), "compact", turn.compactionLevel(), "maxAttempts",
                     this.properties.getResilience().getMaxAttempts(),
                     "budgetMs", this.properties.getResilience().getTotalBudget().toMillis());
             keepalive = startKeepalive(runId, out, TurnKeepalive.PHASE_STREAMING, false);
@@ -853,7 +854,7 @@ public class ResilientChatService {
                         List<Message> requestHistory = retryHistory == null ? modelHistory : retryHistory;
                         if (log.isDebugEnabled()) {
                             log.debug("rebuilding full history for attempt {} runId={} sessionId={} historyEntries={}", attempt, runId,
-                                    sessionId, requestHistory.size());
+                                    sessionId, CollectionUtils.size(requestHistory));
                         }
                         Prompt prompt = buildResumedPrompt(runtime, runId, sessionId, context, requestHistory, snapshot,
                                 out == null ? this.store.lastIssuedSeq(runId) : out.lastIssuedSeq(), turnTextBody);
@@ -1122,8 +1123,10 @@ public class ResilientChatService {
         }
         this.beacon.restoreBudgetArmed(runId, snapshot.getBudgetArmedAtMs());
         this.beacon.restoreBudgetSkippedBatches(runId, snapshot.getBudgetSkippedBatches());
-        if (log.isDebugEnabled()) log.debug("turn budget re-armed runId={} armedAtMs={} skippedBatches={}", runId,
-                snapshot.getBudgetArmedAtMs(), snapshot.getBudgetSkippedBatches());
+        if (log.isDebugEnabled()) {
+            log.debug("turn budget re-armed runId={} armedAtMs={} skippedBatches={}", runId,
+                    snapshot.getBudgetArmedAtMs(), snapshot.getBudgetSkippedBatches());
+        }
     }
 
     /**
@@ -1333,7 +1336,8 @@ public class ResilientChatService {
         long beaconBefore = this.beacon.startedCount(state.runId);
         Accumulator accumulator = new Accumulator(state.runId, state.turnTextBody);
         state.turnTextBody.reset(state.prefixSegment);
-        if (state.turn != null && state.turn.compactionLevel() != null && !"none".equals(state.turn.compactionLevel())) {
+        if (state.turn != null && state.turn.compactionLevel() != null
+                && !Objects.equals("none", state.turn.compactionLevel())) {
             accumulator.meter().allowPromptDecline();
         }
         if (StringUtils.isNotBlank(state.prefixText) || StringUtils.isNotBlank(state.prefixReasoning)) {
@@ -1413,7 +1417,7 @@ public class ResilientChatService {
         emitFirstByte(state.attempt, round.startedAtMs, round.accumulator);
         UpstreamErrorClassifier.Outcome outcome = UpstreamErrorClassifier.classify(error);
         StreamViolationException violation = asViolation(error, outcome);
-        if (StreamViolationException.CANCELLED.equals(violation.getCode())) {
+        if (Objects.equals(StreamViolationException.CANCELLED, violation.getCode())) {
             stopKeepalive(state.keepalive);
             cancelTerminal(state.runId, state.sessionId, round.accumulator, state.budgetedAttempts, round.watchdog,
                     state.out, state.turn, violation.isUserStopped());
@@ -1639,19 +1643,19 @@ public class ResilientChatService {
             return 0;
         }
         int lastRealUser = -1;
-        for (int i = history.size() - 1; i >= 0; i--) {
+        for (int i = CollectionUtils.size(history) - 1; i >= 0; i--) {
             Message message = history.get(i);
             if (message instanceof UserMessage && !SyntheticMessages.isSynthetic(message)) {
                 lastRealUser = i;
                 break;
             }
         }
-        for (int i = history.size() - 1; i > lastRealUser; i--) {
+        for (int i = CollectionUtils.size(history) - 1; i > lastRealUser; i--) {
             Message message = history.get(i);
             // 只删"纯正文前缀"：带 tool_calls 的 assistant 是本轮工具卡，删掉会破坏工具配对；
             // 当工具卡正文恰好等于前缀时（纠正轮模型立即发工具调用），它才更容易先被扫到。
             if (message instanceof AssistantMessage assistant && !assistant.hasToolCalls()
-                    && prefix.equals(assistant.getText())) {
+                    && Objects.equals(prefix, assistant.getText())) {
                 history.remove(i);
                 return 1;
             }
@@ -1678,11 +1682,11 @@ public class ResilientChatService {
     }
 
     private static boolean isEndsWithAssistantText(List<Message> history, String text) {
-        if (history.isEmpty()) {
+        if (CollectionUtils.isEmpty(history)) {
             return false;
         }
         Message last = history.getLast();
-        return last instanceof AssistantMessage assistant && text.equals(assistant.getText());
+        return last instanceof AssistantMessage assistant && Objects.equals(text, assistant.getText());
     }
 
     /**
@@ -1732,6 +1736,7 @@ public class ResilientChatService {
                 Thread.sleep(slice);
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
+                log.warn("retry backoff interrupted runId={} retry={} (stops waiting)", runId, retryNo, ex);
                 return false;
             }
         }
@@ -1748,6 +1753,9 @@ public class ResilientChatService {
         try {
             lastToolAtMs = this.beacon.lastActivityAtMs(runId);
         } catch (RuntimeException ex) {
+            if (LogSampling.canAcquire("tool-activity-idle-read-failed")) {
+                log.warn("tool activity idle read failed runId={} (reported as no anchor)", runId, ex);
+            }
             return -1L;
         }
         return lastToolAtMs <= 0L ? -1L : Math.max(0L, nowMs - lastToolAtMs);
@@ -1766,7 +1774,7 @@ public class ResilientChatService {
             return;
         }
         AiTrace.event("upstream_first_byte", "attempt", attempt, "ms", ms, "chars",
-                accumulator.text().length(), "events", accumulator.meter().frames());
+                StringUtils.length(accumulator.text()), "events", accumulator.meter().frames());
     }
 
     /**
@@ -2096,8 +2104,9 @@ public class ResilientChatService {
     private SseChatEmitter.TerminalMaterial minimalTerminalMaterial(RunSnapshot snapshot, String status, String code,
                                                                     String message) {
         UiRunSnapshot.Terminal terminal = new UiRunSnapshot.Terminal(
-                RunSnapshot.CANCELLED.equals(status) || RunSnapshot.DONE.equals(status) ? "done" : "error",
-                RunSnapshot.CANCELLED.equals(status), code, message, null, null);
+                Objects.equals(RunSnapshot.CANCELLED, status) || Objects.equals(RunSnapshot.DONE, status)
+                        ? "done" : "error",
+                Objects.equals(RunSnapshot.CANCELLED, status), code, message, null, null);
         long version = nextUiVersion(snapshot.getRunId());
         // 无 emitter/无帧路径没有可证明的归档末号：coveredSeq 置 0（0 = 尚无业务帧可覆盖），
         // 不得复制 snapshotVersion，否则读方会跳过未覆盖的增量。
@@ -2152,8 +2161,8 @@ public class ResilientChatService {
         TerminalCommitOutcome outcome = commitTerminal(snapshot, out, RunSnapshot.DONE, null, null, false);
         historyComplete = outcome.historyComplete();
         persisted = readSnapshotQuietly(runId);
-        if ("ALREADY_TERMINAL".equals(outcome.reason())) {
-            historyComplete = existingOutboxHistoryComplete(runId);
+        if (Objects.equals("ALREADY_TERMINAL", outcome.reason())) {
+            historyComplete = isExistingOutboxHistoryComplete(runId);
         }
         return resolveSuccessTerminal(runId, sessionId, accumulator, attempts, watchdog, out, turn, snapshot,
                 history, persisted, historyComplete);
@@ -2164,7 +2173,7 @@ public class ResilientChatService {
                                                 String text) {
         List<Message> history = new ArrayList<>(this.codec.deserializeAll(snapshot.getMessageJson()));
         removeAssistantWithText(history, correctionPrefix(snapshot));
-        if (!finalSegment.isEmpty()) {
+        if (StringUtils.isNotEmpty(finalSegment)) {
             AssistantMessage finalAssistant = ReasoningOrigin.stamp(
                     assistantMessage(finalSegment, storedReasoning(reasoning), lengthTruncated),
                     snapshot.getProviderId(), snapshot.getModelId());
@@ -2191,11 +2200,11 @@ public class ResilientChatService {
             cancelTerminal(runId, sessionId, null, attempts, watchdog, out, turn);
             return new SuccessPersistence(null, history, true, null);
         }
-        if (persisted != null && RunSnapshot.FAILED.equals(persisted.getStatus())) {
+        if (persisted != null && Objects.equals(RunSnapshot.FAILED, persisted.getStatus())) {
             emitExistingFailureTerminal(runId, sessionId, accumulator, attempts, out, turn, persisted, historyComplete);
             return new SuccessPersistence(null, history, true, null);
         }
-        if (persisted == null || !RunSnapshot.DONE.equals(persisted.getStatus())) {
+        if (persisted == null || ObjectUtils.notEqual(RunSnapshot.DONE, persisted.getStatus())) {
             emitUnconfirmedTerminal(runId, sessionId, persisted, accumulator, attempts, out, turn, snapshot, history);
             return new SuccessPersistence(null, history, true, null);
         }
@@ -2209,12 +2218,12 @@ public class ResilientChatService {
         Map<String, Object> extra = new LinkedHashMap<>();
         putHistoryComplete(extra, historyComplete);
         isEmitFailureTerminal(runId, out, code, messageFor(code), extra,
-                accumulator == null ? 0 : accumulator.text().length());
+                accumulator == null ? 0 : StringUtils.length(accumulator.text()));
         emitTurnEnd(runId, sessionId, "failed", code, attempts, accumulator, turn, null);
         clearTerminalRunState(runId, persisted);
     }
 
-    private Boolean existingOutboxHistoryComplete(String runId) {
+    private Boolean isExistingOutboxHistoryComplete(String runId) {
         try {
             RunStore.TerminalOutboxState state = this.store.readTerminalOutbox(runId);
             return state == null ? null : state.historyWritten();
@@ -2229,8 +2238,8 @@ public class ResilientChatService {
         if (StringUtils.isBlank(error)) {
             return ErrorCodes.AI_RUN_FAILED;
         }
-        int separator = error.indexOf('：');
-        return separator > 0 ? error.substring(0, separator) : error;
+        int separator = Strings.CS.indexOf(error, "：");
+        return separator > 0 ? StringUtils.left(error, separator) : error;
     }
 
     /**
@@ -2279,7 +2288,7 @@ public class ResilientChatService {
         // W-30（run 40232440965 · runId 816aa484…）的 20s 轮询正是读到被覆盖后的 DONE。
         // 口径与 cancelTerminalLocked 的"取消收尾绝不改写 DONE/FAILED"对称：终态先到者赢；
         // 重复收尾交给 cancelTerminal 自己的归档幂等（已有终帧就什么都不做）。
-        if (cancelledBeforeSuccess(runId, snapshot)) {
+        if (isCancelledBeforeSuccess(runId, snapshot)) {
             log.info("cancel detected before success terminal, handing to cancel finalize runId={} (no DONE, no done{cancelled:false})", runId);
             cancelTerminal(runId, sessionId, isCancelledSnapshot(snapshot) ? null : accumulator, attempts, watchdog, out,
                     turn);
@@ -2300,7 +2309,7 @@ public class ResilientChatService {
             convergeMemory(runId, sessionId, history);
         } finally {
             log.info("AI turn end runId={} sessionId={} historyEntries={} attempts={} terminal=done lastFrames=[{}]", runId, sessionId,
-                    history.size(), attempts, accumulator.tailSummary());
+                    CollectionUtils.size(history), attempts, accumulator.tailSummary());
         }
         Map<String, Object> extra = new LinkedHashMap<>();
         extra.put("cancelled", false);
@@ -2315,11 +2324,11 @@ public class ResilientChatService {
         putHistoryComplete(extra, historyComplete);
         putParamsLocked(extra, turn);
         // T5：正文段收尾（未开过段则不发 —— 纯工具轮没有正文）
-        out.isTextEnded(text.length());
+        out.isTextEnded(StringUtils.length(text));
         // 上下文专项批①：先记账（真值回填 ai:ctx:），再发终帧（done.context 与端点必须同源）
         Map<String, Object> context = contextTelemetry(sessionId, turn, accumulator);
         out.done(accumulator.usage(turn.promptEstimate()), doneModel(accumulator, turn), extra, context);
-        emitTurnEnd(runId, sessionId, "done", null, attempts, accumulator, turn, watchdog, text.length());
+        emitTurnEnd(runId, sessionId, "done", null, attempts, accumulator, turn, watchdog, StringUtils.length(text));
         // F：统一终态出口的进程内清理（终帧之后；幂等，失败只 WARN）。
         clearTerminalRunState(runId, terminalSnapshot);
     }
@@ -2469,7 +2478,7 @@ public class ResilientChatService {
      * DONE 覆盖"由 {@code RunStore#save} 的 DONE 状态 CAS 兜住（Lua 里 {@code cjson} 检查当前快照），
      * 本方法只回答"这一拍读到的取消事实"，不单独声称跨实例已闭合。
      */
-    private boolean cancelledBeforeSuccess(String runId, RunSnapshot snapshot) {
+    private boolean isCancelledBeforeSuccess(String runId, RunSnapshot snapshot) {
         if (isCancelledSnapshot(snapshot)) {
             return true;
         }
@@ -2487,7 +2496,8 @@ public class ResilientChatService {
      * 快照本身是不是取消态（终态 CANCELLED 或取消位已置位）。
      */
     private static boolean isCancelledSnapshot(RunSnapshot snapshot) {
-        return snapshot != null && (RunSnapshot.CANCELLED.equals(snapshot.getStatus()) || snapshot.isCancelled());
+        return snapshot != null
+                && (Objects.equals(RunSnapshot.CANCELLED, snapshot.getStatus()) || snapshot.isCancelled());
     }
 
     /**
@@ -2496,7 +2506,7 @@ public class ResilientChatService {
      * <p>读不出来（{@code UNKNOWN} / 异常）按未取消继续：这两个位置都还没有不可逆动作
      * （没建快照 / 还没发起上游调用），不能被一次读抖动改判成硬失败（与 C2 的退避口径同源）。
      */
-    private boolean cancellationRequested(String runId) {
+    private boolean isCancellationRequested(String runId) {
         try {
             return this.cancellations.cancelState(runId) == CancellationRegistry.CancelState.CANCELLED;
         } catch (RuntimeException ex) {
@@ -2568,7 +2578,7 @@ public class ResilientChatService {
         log.warn("cannot confirm authoritative state after success terminal write: closing "
                         + "as unknown runId={} reread={} (no snapshot rewrite, no done frame)", runId,
                 persisted == null ? "(read failed or run absent)" : persisted.getStatus());
-        int partialChars = accumulator == null ? 0 : accumulator.text().length();
+        int partialChars = accumulator == null ? 0 : StringUtils.length(accumulator.text());
         // additive 明确字段：这条 error 的语义是"终态暂不可确认"，不是普通失败。
         // code 仍是既有的 AI_REDIS_UNAVAILABLE（真实故障码不动）；前端只能凭本键（或 turn_end=unconfirmed）
         // 进入中性视图，不得自行拿故障码猜"可能成功"。
@@ -2603,7 +2613,7 @@ public class ResilientChatService {
     private boolean isEmitFailureTerminal(String runId, SseChatEmitter out, String code, String message,
                                           Map<String, Object> extra, int closeTextLength) {
         Boolean archived = out.terminalFrameArchivedSinceDriveStart();
-        if (Boolean.TRUE.equals(archived)) {
+        if (BooleanUtils.isTrue(archived)) {
             if (log.isDebugEnabled()) {
                 log.debug("failure terminal frame already archived for this drive, skipping "
                         + "duplicate error runId={} code={} (at most one per drive)", runId, code);
@@ -2634,7 +2644,7 @@ public class ResilientChatService {
     private void emitTurnEnd(String runId, String sessionId, String status, String code, int attempts,
                              Accumulator accumulator, TurnContext turn, StreamWatchdog watchdog) {
         emitTurnEnd(runId, sessionId, status, code, attempts, accumulator, turn, watchdog,
-                accumulator == null ? 0 : accumulator.text().length());
+                accumulator == null ? 0 : StringUtils.length(accumulator.text()));
     }
 
     private void emitTurnEnd(String runId, String sessionId, String status, String code, int attempts,
@@ -2681,6 +2691,7 @@ public class ResilientChatService {
             return Math.max(0L, System.currentTimeMillis() - snapshot.getCreatedAtMs());
         } catch (RuntimeException ex) {
             // 终态行是"必须有"的那一行：读快照失败不得把它吞掉
+            log.warn("run total time read failed runId={} (reported as unknown)", runId, ex);
             return -1L;
         }
     }
@@ -2754,18 +2765,18 @@ public class ResilientChatService {
                     .filter(pending -> isAttemptTool(pending, attemptStartedAtMs)).toList();
             long started = this.beacon.startedCount(runId) - beaconBefore;
             int ledger = this.store.ledgerCountSince(runId, attemptStartedAtMs);
-            if (current.isEmpty()) {
+            if (CollectionUtils.isEmpty(current)) {
                 return !accumulator.hasToolCalls() && started == 0L && ledger == 0;
             }
-            if (started != current.size() || ledger != current.size()
+            if (started != CollectionUtils.size(current) || ledger != CollectionUtils.size(current)
                     || !current.stream().allMatch(this::isCompletedReadTool)) {
                 return false;
             }
-            List<Message> latestHistory = latestReadToolHistory(runId, current);
-            if (latestHistory == null) {
+            HistoryRead latestHistory = latestReadToolHistory(runId, current);
+            if (!latestHistory.isPresent()) {
                 return false;
             }
-            accumulator.retryHistory(latestHistory);
+            accumulator.retryHistory(latestHistory.history());
             return true;
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("empty-reply-read-evidence")) {
@@ -2775,25 +2786,31 @@ public class ResilientChatService {
         }
     }
 
-    private List<Message> latestReadToolHistory(String runId, List<PendingToolCall> current) {
+    private HistoryRead latestReadToolHistory(String runId, List<PendingToolCall> current) {
         RunSnapshot snapshot = this.store.get(runId);
         if (snapshot == null) {
-            return null;
+            return HistoryRead.absent();
         }
         List<Message> history = this.codec.deserializeAll(snapshot.getMessageJson());
         for (PendingToolCall pending : current) {
             if (!isHistoryHasToolCall(history, pending.getToolCallId())
                     || !isHistoryHasToolResponse(history, pending)) {
-                return null;
+                return HistoryRead.absent();
             }
         }
-        return history;
+        return new HistoryRead(true, history);
+    }
+
+    private record HistoryRead(boolean isPresent, List<Message> history) {
+        private static HistoryRead absent() {
+            return new HistoryRead(false, List.of());
+        }
     }
 
     private static boolean isHistoryHasToolResponse(List<Message> history, PendingToolCall pending) {
         return history.stream().filter(ToolResponseMessage.class::isInstance).map(ToolResponseMessage.class::cast)
                 .flatMap(message -> message.getResponses().stream())
-                .anyMatch(response -> pending.getToolCallId().equals(response.id())
+                .anyMatch(response -> Objects.equals(pending.getToolCallId(), response.id())
                         && isHistoryToolResultCurrent(pending, response.responseData()));
     }
 
@@ -2806,7 +2823,7 @@ public class ResilientChatService {
     private static boolean isHistoryHasToolResponseId(List<Message> history, String toolCallId) {
         return history.stream().filter(ToolResponseMessage.class::isInstance).map(ToolResponseMessage.class::cast)
                 .flatMap(message -> message.getResponses().stream())
-                .anyMatch(response -> toolCallId.equals(response.id()));
+                .anyMatch(response -> Objects.equals(toolCallId, response.id()));
     }
 
     private static boolean isHistoryToolResultCurrent(PendingToolCall pending, String responseData) {
@@ -2824,7 +2841,7 @@ public class ResilientChatService {
 
     private boolean isCompletedReadTool(PendingToolCall pending) {
         ToolMeta meta = pending.getName() == null ? null : this.toolRegistry.getMeta(pending.getName());
-        return PendingToolCall.EXECUTED.equals(pending.getStatus()) && pending.isExecuted()
+        return Objects.equals(PendingToolCall.EXECUTED, pending.getStatus()) && pending.isExecuted()
                 && pending.effectiveOutcome() == ToolOutcome.OK && pending.getResultText() != null
                 && pending.getExecutedAtMs() > 0L && pending.getResolvedAtMs() > 0L
                 && meta != null && meta.getRiskLevel() == ToolMeta.RiskLevel.READ
@@ -2921,10 +2938,10 @@ public class ResilientChatService {
                                                                  SseChatEmitter out) {
         // 读侧先行：取消态一票否决（不写 FAILED）。写侧还有同一判据的原子 CAS（见下），
         // 两者是"同一口径的两道门"，不是两次不同判定。
-        // 快照为 null（请求前压缩窗口）也查一次取消事实：{@link #cancelledBeforeSuccess} 对 null 快照
+        // 快照为 null（请求前压缩窗口）也查一次取消事实：{@link #isCancelledBeforeSuccess} 对 null 快照
         // 只返回取消登记表那一侧，正是"没有快照可写时唯一还读得到的取消信号"。
         if (snapshot == null) {
-            if (cancelledBeforeSuccess(runId, null)) {
+            if (isCancelledBeforeSuccess(runId, null)) {
                 log.info("cancel detected before failure terminal runId={} (snapshot not "
                                 + "built: no error frame; cancel finalize owns terminal state/frame)",
                         runId);
@@ -2932,7 +2949,7 @@ public class ResilientChatService {
             }
             return new TerminalCommitOutcome(true, null, "NO_SNAPSHOT");
         }
-        if (cancelledBeforeSuccess(runId, snapshot)) {
+        if (isCancelledBeforeSuccess(runId, snapshot)) {
             log.info("cancel detected before failure terminal runId={} (no FAILED, "
                     + "no error frame; cancel finalize owns terminal state/frame)", runId);
             return new TerminalCommitOutcome(false, false, "CANCELLED_PRIORITY");
@@ -2981,43 +2998,11 @@ public class ResilientChatService {
                 + "常见成因：上游静默截断产出 0 字符的\"成功\"响应，或模型返回空回复；请重试或换一种问法。";
         String message = messageFor(ErrorCodes.EMPTY_REPLY, detail);
         log.error("AI turn empty reply runId={} sessionId={} attempts={} rawChars={} lastFrames=[{}]", runId, sessionId, attempts,
-                text.length(), accumulator.tailSummary());
-        RunSnapshot snapshot = this.store.get(runId);
-        Boolean outboxHistoryComplete = null;
-        if (snapshot == null) {
-            // 快照尚未建立（请求前压缩窗口）也先查取消：取消已成立 ⇒ 终态与终帧归取消收尾，不发 error。
-            if (cancelledBeforeSuccess(runId, null)) {
-                log.info("cancel detected before empty-reply terminal runId={} (snapshot not "
-                                + "built: no error frame; cancel finalize owns terminal state/frame)",
-                        runId);
-                cancelTerminal(runId, sessionId, accumulator, attempts, null, out, turn);
-                return;
-            }
-        } else {
-            List<Message> history = failureHistory(snapshot, accumulator.unpersistedText(),
-                    accumulator.unpersistedReasoning(), terminalCode, message);
-            TerminalCommitOutcome written = isFailRunUnlessCancelled(runId, snapshot, terminalCode, message, attempts,
-                    target -> {
-                        target.setMessageJson(this.codec.serializeAll(history));
-                        target.setInFlightToolCalls(new ArrayList<>());
-                        target.setAssistantContent(null);
-                        target.setFinalText(text);
-                        target.setCancelled(false);
-                    }, out);
-            if (!written.committed()) {
-                if ("CANCELLED_PRIORITY".equals(written.reason())) {
-                    cancelTerminal(runId, sessionId, accumulator, attempts, null, out, turn);
-                    return;
-                }
-                outboxHistoryComplete = "NO_SNAPSHOT".equals(written.reason()) ? null : Boolean.FALSE;
-            } else {
-                outboxHistoryComplete = written.historyComplete();
-                try {
-                    convergeMemory(runId, sessionId, history);
-                } catch (RuntimeException ex) {
-                    log.warn("empty-reply memory convergence failed runId={} (terminal frame unaffected)", runId, ex);
-                }
-            }
+                StringUtils.length(text), accumulator.tailSummary());
+        EmptyReplyCommit commit = commitEmptyReplyTerminal(runId, sessionId, accumulator, attempts, out, turn,
+                terminalCode, message, text);
+        if (commit.isCancelledOwned()) {
+            return;
         }
         // 失败出口统一走 emitFailureTerminal（发帧前判归档终帧）——
         // 另一驱动方已落 done/error 时，这里不得把一轮翻成两条终帧。
@@ -3026,11 +3011,62 @@ public class ResilientChatService {
             extra.put(TRUNCATED_KEY, true);
             extra.put("terminalSignal", accumulator.terminalSignal());
         }
-        putHistoryComplete(extra, outboxHistoryComplete);
-        isEmitFailureTerminal(runId, out, terminalCode, message, extra, text.length());
+        putHistoryComplete(extra, commit.isOutboxHistoryComplete());
+        isEmitFailureTerminal(runId, out, terminalCode, message, extra, StringUtils.length(text));
         emitTurnEnd(runId, sessionId, "failed", terminalCode, attempts, accumulator, turn, null);
         // F：统一终态出口的进程内清理（终帧之后；幂等，失败只 WARN）。直接交出手里的快照。
-        clearTerminalRunState(runId, snapshot);
+        clearTerminalRunState(runId, commit.snapshot());
+    }
+
+    /**
+     * 空回复终态提交：快照未建立时先判取消；已建立时按取消优先提交失败终态并尽量收敛记忆。
+     * 取消已接管时 {@code isCancelledOwned=true}，调用方不再发失败终帧。
+     */
+    private EmptyReplyCommit commitEmptyReplyTerminal(String runId, String sessionId, Accumulator accumulator,
+                                                      int attempts, SseChatEmitter out, TurnContext turn,
+                                                      String terminalCode, String message, String text) {
+        RunSnapshot snapshot = this.store.get(runId);
+        if (snapshot == null) {
+            // 快照尚未建立（请求前压缩窗口）也先查取消：取消已成立 ⇒ 终态与终帧归取消收尾，不发 error。
+            if (isCancelledBeforeSuccess(runId, null)) {
+                log.info("cancel detected before empty-reply terminal runId={} (snapshot not "
+                                + "built: no error frame; cancel finalize owns terminal state/frame)",
+                        runId);
+                cancelTerminal(runId, sessionId, accumulator, attempts, null, out, turn);
+                return new EmptyReplyCommit(true, null, snapshot);
+            }
+            return new EmptyReplyCommit(false, null, snapshot);
+        }
+        List<Message> history = failureHistory(snapshot, accumulator.unpersistedText(),
+                accumulator.unpersistedReasoning(), terminalCode, message);
+        TerminalCommitOutcome written = isFailRunUnlessCancelled(runId, snapshot, terminalCode, message, attempts,
+                target -> {
+                    target.setMessageJson(this.codec.serializeAll(history));
+                    target.setInFlightToolCalls(new ArrayList<>());
+                    target.setAssistantContent(null);
+                    target.setFinalText(text);
+                    target.setCancelled(false);
+                }, out);
+        if (!written.committed()) {
+            if (Objects.equals("CANCELLED_PRIORITY", written.reason())) {
+                cancelTerminal(runId, sessionId, accumulator, attempts, null, out, turn);
+                return new EmptyReplyCommit(true, null, snapshot);
+            }
+            return new EmptyReplyCommit(false,
+                    Objects.equals("NO_SNAPSHOT", written.reason()) ? null : Boolean.FALSE, snapshot);
+        }
+        try {
+            convergeMemory(runId, sessionId, history);
+        } catch (RuntimeException ex) {
+            log.warn("empty-reply memory convergence failed runId={} (terminal frame unaffected)", runId, ex);
+        }
+        return new EmptyReplyCommit(false, written.historyComplete(), snapshot);
+    }
+
+    /**
+     * 空回复终态提交结果：取消是否已接管，以及失败终帧需要携带的历史完整性标记。
+     */
+    private record EmptyReplyCommit(boolean isCancelledOwned, Boolean isOutboxHistoryComplete, RunSnapshot snapshot) {
     }
 
     /**
@@ -3048,11 +3084,11 @@ public class ResilientChatService {
                                  SseChatEmitter out, TurnContext turn) {
         String text = accumulator.text();
         StreamViolationException violation = new StreamViolationException(ErrorCodes.CONTENT_FILTERED,
-                "upstream ended with finishReason=content_filter (" + text.length() + " chars emitted); closing as failure");
+                "upstream ended with finishReason=content_filter (" + StringUtils.length(text) + " chars emitted); closing as failure");
         boolean emitted = accumulator.emittedVisible();
         boolean sideEffect = this.beacon.startedCount(runId) > 0;
         log.error("AI turn blocked by content filter runId={} sessionId={} attempts={} rawChars={} lastFrames=[{}]", runId, sessionId,
-                attempts, text.length(), accumulator.tailSummary());
+                attempts, StringUtils.length(text), accumulator.tailSummary());
         fail(runId, sessionId, violation, attempts, emitted, sideEffect, accumulator, out, turn);
     }
 
@@ -3081,12 +3117,12 @@ public class ResilientChatService {
     private List<Message> cancelledRoundMessages(List<Message> history, RunSnapshot snapshot, String partial,
                                                  String reasoning, boolean userStopped) {
         TerminalToolPairing pairing = terminalToolPairing(history, snapshot);
-        List<ToolResponseMessage.ToolResponse> linkedResponses = new ArrayList<>(pairing.linked().size());
+        List<ToolResponseMessage.ToolResponse> linkedResponses = new ArrayList<>(CollectionUtils.size(pairing.linked()));
         for (TerminalToolCall linked : pairing.linked()) {
             linkedResponses.add(terminalToolResponse(linked, userStopped));
         }
-        List<AssistantMessage.ToolCall> calls = new ArrayList<>(pairing.missing().size());
-        List<ToolResponseMessage.ToolResponse> responses = new ArrayList<>(pairing.missing().size());
+        List<AssistantMessage.ToolCall> calls = new ArrayList<>(CollectionUtils.size(pairing.missing()));
+        List<ToolResponseMessage.ToolResponse> responses = new ArrayList<>(CollectionUtils.size(pairing.missing()));
         for (TerminalToolCall missing : pairing.missing()) {
             String arguments = missing.settled() != null && StringUtils.isNotBlank(missing.settled().getArguments())
                     ? missing.settled().getArguments() : missing.item().getArguments();
@@ -3096,11 +3132,11 @@ public class ResilientChatService {
             responses.add(terminalToolResponse(missing, userStopped));
         }
         List<Message> out = new ArrayList<>(3);
-        if (!linkedResponses.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(linkedResponses)) {
             out.add(ToolResponseMessage.builder().responses(linkedResponses).build());
         }
         boolean hasSegment = StringUtils.isNotBlank(partial) || StringUtils.isNotBlank(reasoning);
-        if (!hasSegment && calls.isEmpty()) {
+        if (!hasSegment && CollectionUtils.isEmpty(calls)) {
             return out;
         }
         Map<String, Object> metadata = new LinkedHashMap<>();
@@ -3111,12 +3147,12 @@ public class ResilientChatService {
         AssistantMessage.Builder builder = AssistantMessage.builder()
                 .content(partial)
                 .properties(metadata);
-        if (!calls.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(calls)) {
             builder.toolCalls(calls);
         }
         // 跨供应方隔离：取消半截同样是"某供应方产生的推理"，必须带来源标记
         out.add(ReasoningOrigin.stamp(builder.build(), snapshot.getProviderId(), snapshot.getModelId()));
-        if (!responses.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(responses)) {
             out.add(ToolResponseMessage.builder().responses(responses).build());
         }
         return out;
@@ -3173,10 +3209,10 @@ public class ResilientChatService {
     }
 
     private static ToolResultEnvelope cancelledRoundToolResult(PendingToolCall item, String text) {
-        if (PendingToolCall.REJECTED.equals(item.getStatus())) {
+        if (Objects.equals(PendingToolCall.REJECTED, item.getStatus())) {
             return ToolResultEnvelope.of(ToolOutcome.REJECTED, ToolOutcome.CODE_REJECTED, text, item.getArguments());
         }
-        if (PendingToolCall.FRONTEND_CANCELLED.equals(item.getStatus())) {
+        if (Objects.equals(PendingToolCall.FRONTEND_CANCELLED, item.getStatus())) {
             return ToolResultEnvelope.of(ToolOutcome.CANCELLED, ToolOutcome.CODE_FRONTEND_CANCELLED, text,
                     item.getArguments());
         }
@@ -3243,14 +3279,14 @@ public class ResilientChatService {
     private CorrectionResume correctionResume(RunSnapshot snapshot, List<Message> history) {
         String prefix = correctionPrefix(snapshot);
         String parkedFullText = CorrectionPrefixes.parkedFullText(snapshot);
-        if (prefix.isEmpty() && parkedFullText.isEmpty()) {
+        if (StringUtils.isEmpty(prefix) && StringUtils.isEmpty(parkedFullText)) {
             return new CorrectionResume("", "");
         }
         if (snapshot != null && CollectionUtils.isNotEmpty(snapshot.getInFlightToolCalls())) {
             return new CorrectionResume(StringUtils.defaultIfEmpty(parkedFullText, prefix), "");
         }
         int lastRealUser = -1;
-        for (int i = history.size() - 1; i >= 0; i--) {
+        for (int i = CollectionUtils.size(history) - 1; i >= 0; i--) {
             Message message = history.get(i);
             if (message instanceof UserMessage && !SyntheticMessages.isSynthetic(message)) {
                 lastRealUser = i;
@@ -3258,11 +3294,11 @@ public class ResilientChatService {
             }
         }
         boolean persisted = false;
-        for (int i = lastRealUser + 1; i < history.size(); i++) {
+        for (int i = lastRealUser + 1; i < CollectionUtils.size(history); i++) {
             if (!(history.get(i) instanceof AssistantMessage assistant) || assistant.getText() == null) {
                 continue;
             }
-            if (assistant.hasToolCalls() || prefix.equals(assistant.getText())) {
+            if (assistant.hasToolCalls() || Objects.equals(prefix, assistant.getText())) {
                 persisted = true;
             }
         }
@@ -3275,7 +3311,7 @@ public class ResilientChatService {
     private static boolean isHistoryHasToolCall(List<Message> history, String toolCallId) {
         for (Message message : history) {
             if (message instanceof AssistantMessage assistant && assistant.hasToolCalls()
-                    && assistant.getToolCalls().stream().anyMatch(call -> toolCallId.equals(call.id()))) {
+                    && assistant.getToolCalls().stream().anyMatch(call -> Objects.equals(toolCallId, call.id()))) {
                 return true;
             }
         }
@@ -3304,7 +3340,7 @@ public class ResilientChatService {
         String sessionId = snapshot.getSessionId();
         List<Message> history = this.codec.deserializeAll(snapshot.getMessageJson());
         TurnContext turn = resumedTurn(runId, AiContext.fromMap(snapshot.getContext()), history, snapshot.getModelId(),
-                ObjectUtils.toString(snapshot.getProviderId(), (String) null),
+                Objects.toString(snapshot.getProviderId(), null),
                 System.currentTimeMillis(), snapshot);
         cancelTerminal(runId, sessionId, null, snapshot.getAttempts(), null, this.registry.of(runId), turn, userStopped);
     }
@@ -3439,7 +3475,8 @@ public class ResilientChatService {
      */
     private CancelledPersistence cancelledRepairPersistence(RunSnapshot snapshot, SseChatEmitter out, String partial,
                                                             List<Message> history, TerminalCommitOutcome outcome) {
-        if ("ALREADY_TERMINAL".equals(outcome.reason()) && RunSnapshot.CANCELLED.equals(snapshot.getStatus())) {
+        if (Objects.equals("ALREADY_TERMINAL", outcome.reason())
+                && Objects.equals(RunSnapshot.CANCELLED, snapshot.getStatus())) {
             TerminalAttempt repairAttempt = terminalAttempt(snapshot, out, RunSnapshot.CANCELLED,
                     ErrorCodes.AI_RUN_CANCELLED, "本轮已取消", false, partial);
             if (repairAttempt == null) {
@@ -3450,7 +3487,7 @@ public class ResilientChatService {
                     repairAttempt.outbox().toJson());
             if (repair.outbox() != null
                     && (repair.result() == RunStore.TerminalRepairResult.CLAIMED
-                        || repair.result() == RunStore.TerminalRepairResult.RESUMED)) {
+                    || repair.result() == RunStore.TerminalRepairResult.RESUMED)) {
                 return new CancelledPersistence(snapshot, history, false, false, repair.outbox().payload());
             }
         }
@@ -3461,8 +3498,6 @@ public class ResilientChatService {
                                       StreamWatchdog watchdog, SseChatEmitter out, TurnContext turn,
                                       boolean userStopped) {
         RunSnapshot snapshot = this.store.get(runId);
-        // 只有真正落库的取消态才交给完成态写入；交棒/被拒写时由接手的执行体收尾。
-        RunSnapshot terminalSnapshot = null;
         // 帧面 chars 仍按本轮全部可见正文；停止消息只写尚未作为工具卡持久化的余下部分。
         String fullText = accumulator != null ? accumulator.text()
                 : snapshot == null ? "" : snapshot.getAssistantContent();
@@ -3475,30 +3510,7 @@ public class ResilientChatService {
             partial = snapshot.getAssistantContent();
         }
         int partialChars = StringUtils.length(fullText);
-        // ===== 幂等判据：归档里有没有终帧（不是快照状态）=====
-        // save(CANCELLED) 与 out.done 是两个存储、两次写：save 成功而终帧被写门/投递丢弃时，
-        // 快照终态并不能证明"终帧已发"（W-30 的 boot.log:6740/6741 就是同一判据同时拒绝了两者）。
-        // 故判据只认归档；读不出来（null）时按"未归档"继续收尾 —— 写门会再拦一次，且这条路径
-        // 必须保持"快照已 CANCELLED 但 done 缺失时能被补上"，不能把不可恢复性做大。
-        Boolean archived = out.terminalFrameArchived();
-        if (Boolean.TRUE.equals(archived)) {
-            log.info("cancel terminal already archived, skipping duplicate finalize "
-                    + "runId={} (no snapshot rewrite, no duplicate terminal frame)", runId);
-            return;
-        }
-        if (archived == null) {
-            log.warn("cancel terminal archive state unreadable, continuing as not "
-                    + "archived runId={} (write gate re-checks; handoff retries)", runId);
-        }
-        // ===== 终态保护（I-1）：取消收尾绝不改写 DONE/FAILED =====
-        // RunStore#save 的取消态 CAS 只拦"DONE 覆盖取消"（单向）；反方向（取消覆盖 DONE/FAILED）只能
-        // 靠这里判终态。延迟交棒（LEASE_HELD_ELSEWHERE 会按租约 TTL
-        // 反复重排）期间另一实例可以合法接管并把这一轮跑成 DONE 并释放租约 —— 下一次交棒能全新
-        // 抢到租约并通过 verifyHeld，若这里不判终态就会把 DONE 改写成 CANCELLED 并补第二个 done。
-        if (snapshot != null && RunSnapshot.isTerminal(snapshot.getStatus())
-                && !RunSnapshot.CANCELLED.equals(snapshot.getStatus())) {
-            log.warn("cancel finalize refused terminal rewrite runId={} status={} (DONE/FAILED is not cancelled: no rewrite, no frame)", runId,
-                    snapshot.getStatus());
+        if (isCancelFinalizeSettled(runId, out, snapshot)) {
             return;
         }
         // L-75：**先**把未决条目收敛成 CANCELLED，再写记忆 —— 否则记忆里的段级状态可能是
@@ -3511,7 +3523,6 @@ public class ResilientChatService {
         List<PendingToolCall> cancelledPendings = this.store.pendingsLenient(runId);
         CancelledPersistence persistence = persistCancelledSnapshot(runId, sessionId, accumulator, attempts, snapshot,
                 partial, userStopped, out);
-        terminalSnapshot = persistence.snapshot();
         List<Message> history = persistence.history();
         if (persistence.repairOutbox() != null) {
             repairCancelledTerminal(runId, sessionId, accumulator, attempts, watchdog, out, turn, userStopped,
@@ -3521,18 +3532,69 @@ public class ResilientChatService {
         if (persistence.persisted()) {
             convergeMemory(runId, sessionId, history);
         } else if (this.cancelFinalizer != null) {
-            // 这一笔没落库（写权限不可确认：一次在飞的 Redis 命令被打断 ⇒ 全局健康位 + 1s 节流；
-            // 或被接管后推进的 fence / 取消优先守卫拒写）：不能把"取消已确认"留成 SUSPENDED/RUNNING
-            // 且无人管（主 CI run 40211303032 · W-30）。交棒给非驱动执行器：它重新取租
-            // （fencing 不绕过）后只做取消收尾，不发起模型/工具。
-            // 本线程随即退出：不落快照、不出帧（此刻出帧也会被同一判据丢弃），终帧由交棒侧恰发一次。
-            boolean handed = isHandOffDeniedFinalization(runId);
-            log.warn("cancel terminal state not persisted (write authority unconfirmed or refused), handed to a non-driver executor "
-                    + "runId={} handed={} (no frames from this thread; handoff re-acquires the lease and writes CANCELLED + terminal frame)", runId, handed);
+            handOffCancelFinalization(runId);
             return;
         }
         // 未装配交棒器（轻装配/直接 new 的单测）：保持原口径继续走 —— 出帧仍会被写门丢弃，
         // 结算/轮末照发，行为不变。
+        emitCancelledTerminal(runId, sessionId, accumulator, attempts, watchdog, out, turn, userStopped,
+                partialChars, cancelledPendings, persistence);
+    }
+
+    /**
+     * 取消终帧的幂等与终态保护：归档已有终帧则跳过；快照已是 DONE/FAILED（非取消）则拒绝改写。
+     */
+    private boolean isCancelFinalizeSettled(String runId, SseChatEmitter out, RunSnapshot snapshot) {
+        // ===== 幂等判据：归档里有没有终帧（不是快照状态）=====
+        // save(CANCELLED) 与 out.done 是两个存储、两次写：save 成功而终帧被写门/投递丢弃时，
+        // 快照终态并不能证明"终帧已发"（W-30 的 boot.log:6740/6741 就是同一判据同时拒绝了两者）。
+        // 故判据只认归档；读不出来（null）时按"未归档"继续收尾 —— 写门会再拦一次，且这条路径
+        // 必须保持"快照已 CANCELLED 但 done 缺失时能被补上"，不能把不可恢复性做大。
+        Boolean archived = out.terminalFrameArchived();
+        if (BooleanUtils.isTrue(archived)) {
+            log.info("cancel terminal already archived, skipping duplicate finalize "
+                    + "runId={} (no snapshot rewrite, no duplicate terminal frame)", runId);
+            return true;
+        }
+        if (archived == null) {
+            log.warn("cancel terminal archive state unreadable, continuing as not "
+                    + "archived runId={} (write gate re-checks; handoff retries)", runId);
+        }
+        // ===== 终态保护（I-1）：取消收尾绝不改写 DONE/FAILED =====
+        // RunStore#save 的取消态 CAS 只拦"DONE 覆盖取消"（单向）；反方向（取消覆盖 DONE/FAILED）只能
+        // 靠这里判终态。延迟交棒（LEASE_HELD_ELSEWHERE 会按租约 TTL
+        // 反复重排）期间另一实例可以合法接管并把这一轮跑成 DONE 并释放租约 —— 下一次交棒能全新
+        // 抢到租约并通过 verifyHeld，若这里不判终态就会把 DONE 改写成 CANCELLED 并补第二个 done。
+        if (snapshot != null && RunSnapshot.isTerminal(snapshot.getStatus())
+                && ObjectUtils.notEqual(RunSnapshot.CANCELLED, snapshot.getStatus())) {
+            log.warn("cancel finalize refused terminal rewrite runId={} status={} (DONE/FAILED is not cancelled: no rewrite, no frame)", runId,
+                    snapshot.getStatus());
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * 取消终态未落库且装配了交棒器时，交给非驱动执行器重新取租并只做取消收尾。
+     */
+    private void handOffCancelFinalization(String runId) {
+        // 这一笔没落库（写权限不可确认：一次在飞的 Redis 命令被打断 ⇒ 全局健康位 + 1s 节流；
+        // 或被接管后推进的 fence / 取消优先守卫拒写）：不能把"取消已确认"留成 SUSPENDED/RUNNING
+        // 且无人管（主 CI run 40211303032 · W-30）。交棒给非驱动执行器：它重新取租
+        // （fencing 不绕过）后只做取消收尾，不发起模型/工具。
+        // 本线程随即退出：不落快照、不出帧（此刻出帧也会被同一判据丢弃），终帧由交棒侧恰发一次。
+        boolean handed = isHandOffDeniedFinalization(runId);
+        log.warn("cancel terminal state not persisted (write authority unconfirmed or refused), handed to a non-driver executor "
+                + "runId={} handed={} (no frames from this thread; handoff re-acquires the lease and writes CANCELLED + terminal frame)", runId, handed);
+    }
+
+    /**
+     * 取消收尾的出帧：补发取消裁决帧、结算 park 卡片，再发取消终帧并在之后做进程内清理。
+     */
+    private void emitCancelledTerminal(String runId, String sessionId, Accumulator accumulator, int attempts,
+                                       StreamWatchdog watchdog, SseChatEmitter out, TurnContext turn,
+                                       boolean userStopped, int partialChars, List<PendingToolCall> cancelledPendings,
+                                       CancelledPersistence persistence) {
         try {
             emitCancelOutcomes(runId, out, cancelledPendings);
             // park 结算（独立复审 M-2′）：取消是这些卡的终局 —— 批循环早在 park 处穿出，这条
@@ -3562,7 +3624,7 @@ public class ResilientChatService {
                     watchdog);
         } finally {
             // F：统一终态出口的进程内清理（终帧之后；幂等，失败只 WARN）。落库过的取消态直接交出。
-            clearTerminalRunState(runId, terminalSnapshot);
+            clearTerminalRunState(runId, persistence.snapshot());
         }
     }
 
@@ -3643,14 +3705,14 @@ public class ResilientChatService {
     static int emitCancelOutcomes(String runId, SseChatEmitter out, List<PendingToolCall> cancelledEntries) {
         int emitted = 0;
         for (PendingToolCall settled : cancelledEntries) {
-            if (!PendingToolCall.CANCELLED.equals(settled.getStatus())) {
+            if (ObjectUtils.notEqual(PendingToolCall.CANCELLED, settled.getStatus())) {
                 // first-wins：已执行/已拒绝的条目不得被改写成"已取消"
                 continue;
             }
-            if (PendingToolCall.KIND_CONFIRM.equals(settled.getKind())) {
+            if (Objects.equals(PendingToolCall.KIND_CONFIRM, settled.getKind())) {
                 out.confirmDecision(settled, "cancel", "RUN_CANCELLED", 0L);
                 emitted++;
-            } else if (PendingToolCall.KIND_FRONTEND.equals(settled.getKind())) {
+            } else if (Objects.equals(PendingToolCall.KIND_FRONTEND, settled.getKind())) {
                 out.frontendToolResult(settled, "本轮对话已被用户取消，该工具未执行。");
                 emitted++;
             }
@@ -3724,7 +3786,7 @@ public class ResilientChatService {
         }
         int lastRealUser = -1;
         int lastAssistant = -1;
-        for (int i = 0; i < history.size(); i++) {
+        for (int i = 0; i < CollectionUtils.size(history); i++) {
             Message item = history.get(i);
             if (item instanceof UserMessage && !SyntheticMessages.isSynthetic(item)) {
                 lastRealUser = i;
@@ -3763,7 +3825,7 @@ public class ResilientChatService {
         for (TerminalToolCall linked : terminalToolPairing(history, snapshot).linked()) {
             responses.add(terminalToolResponse(linked, false));
         }
-        if (!responses.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(responses)) {
             history.add(ToolResponseMessage.builder().responses(responses).build());
         }
     }
@@ -3797,7 +3859,7 @@ public class ResilientChatService {
 
     private void failLocked(String runId, String sessionId, StreamViolationException violation, int attempts,
                             boolean emitted, boolean sideEffect, Accumulator accumulator, SseChatEmitter out, TurnContext turn) {
-        int partialChars = accumulator == null ? 0 : accumulator.text().length();
+        int partialChars = accumulator == null ? 0 : StringUtils.length(accumulator.text());
         String code = failureCode(violation.getCode(), sideEffect, emitted);
         String message = messageFor(code);
         // 原始上游 body / 异常只进日志台账：用户面（error 帧）与快照只拿白名单短句
@@ -3809,7 +3871,7 @@ public class ResilientChatService {
         boolean failurePersisted = false;
         Boolean outboxHistoryComplete = null;
         // N2：快照还没建立（请求前压缩窗口）也要先问一次取消 —— 取消侧才是这一轮的终帧。
-        if (snapshot == null || !RunSnapshot.DONE.equals(snapshot.getStatus())) {
+        if (snapshot == null || ObjectUtils.notEqual(RunSnapshot.DONE, snapshot.getStatus())) {
             TerminalCommitOutcome written = isFailRunUnlessCancelled(runId, snapshot, code, message, attempts, target -> {
                 target.setMessageJson(this.codec.serializeAll(failureHistory));
                 target.setInFlightToolCalls(new ArrayList<>());
@@ -3817,13 +3879,13 @@ public class ResilientChatService {
                 target.setFinalText(accumulator.unpersistedText());
             }, out);
             if (!written.committed()) {
-                if ("CANCELLED_PRIORITY".equals(written.reason())) {
+                if (Objects.equals("CANCELLED_PRIORITY", written.reason())) {
                     cancelTerminal(runId, sessionId, accumulator, attempts, null, out, turn);
                     return;
                 }
                 // 提交失败（PROJECTION/COMMIT/STALE/READ_ONLY/ALREADY_TERMINAL）保留失败终帧；
                 // 只有真正的取消先到才让位给取消收尾。
-                outboxHistoryComplete = "NO_SNAPSHOT".equals(written.reason()) ? null : Boolean.FALSE;
+                outboxHistoryComplete = Objects.equals("NO_SNAPSHOT", written.reason()) ? null : Boolean.FALSE;
             } else {
                 failurePersisted = true;
                 outboxHistoryComplete = written.historyComplete();
@@ -3865,7 +3927,7 @@ public class ResilientChatService {
             return new TerminalTranscriptRecovery(false, false);
         }
         TerminalOutboxRelay.Result relay = this.terminalRelay.relay(runId);
-        if ("ABSENT".equals(relay.reason())) {
+        if (Objects.equals("ABSENT", relay.reason())) {
             return new TerminalTranscriptRecovery(false, false);
         }
         return new TerminalTranscriptRecovery(true, relay.historyComplete());
@@ -3897,7 +3959,7 @@ public class ResilientChatService {
         // 排在后面开的轮之前，即使它到很晚才收敛。
         RunSnapshot snapshot = this.store.get(runId);
         long turnStartedAtMs = snapshot == null ? 0L : snapshot.getCreatedAtMs();
-        if (memoryPortion.isEmpty()) {
+        if (CollectionUtils.isEmpty(memoryPortion)) {
             // 空窗 = 只清<b>本 run 的块</b>（仓储按轮合并；同会话其它 run 的成功轮不得被删）。
             // 不再"空窗直接 return"：本 run 旧历史若在（例如只剩 system 提示的异常轮），必须被清掉。
             persistMemory(runId, sessionId, List.of(), "memory convergence", turnStartedAtMs);
@@ -3910,7 +3972,7 @@ public class ResilientChatService {
                 pendingsById.put(pending.getToolCallId(), pending);
             }
         }
-        List<Message> withStates = new ArrayList<>(memoryPortion.size());
+        List<Message> withStates = new ArrayList<>(CollectionUtils.size(memoryPortion));
         for (Message message : memoryPortion) {
             if (message instanceof AssistantMessage assistant && assistant.hasToolCalls()) {
                 withStates.add(attachToolCallStates(runId, assistant, pendingsById, snapshotStatus));
@@ -3975,7 +4037,7 @@ public class ResilientChatService {
                 return;
             }
             this.chatMemory.clear(sessionId);
-            if (!messages.isEmpty()) {
+            if (CollectionUtils.isNotEmpty(messages)) {
                 this.chatMemory.add(sessionId, messages);
             }
         } catch (RuntimeException ex) {
@@ -4110,10 +4172,10 @@ public class ResilientChatService {
         // APPROVED（executeOnce 仅对 KIND_BACKEND 置 EXECUTED），但「已批准且已执行」等价于 EXECUTED
         // （executed 标志或台账命中即已执行）。非未决状态不会触发台账读。
         String settled = TranscriptEntries.settledStatus(pending, executedInLedger);
-        if (!status.equals(settled)) {
+        if (!Objects.equals(status, settled)) {
             return toolCallState(pending, settled);
         }
-        if (PendingToolCall.PENDING.equals(status) || PendingToolCall.APPROVED.equals(status)) {
+        if (Objects.equals(PendingToolCall.PENDING, status) || Objects.equals(PendingToolCall.APPROVED, status)) {
             if (RunSnapshot.isTerminal(snapshotStatus)) {
                 String snapshotCode = snapshotTerminalCode(snapshotStatus);
                 if (snapshotCode != null) {
@@ -4155,10 +4217,10 @@ public class ResilientChatService {
      * CANCELLED → cancelled、DONE → succeeded；FAILED / REJECTED 别名不参与段态推导（返回 null）。
      */
     private static String snapshotTerminalCode(String snapshotStatus) {
-        if (RunSnapshot.CANCELLED.equals(snapshotStatus)) {
+        if (Objects.equals(RunSnapshot.CANCELLED, snapshotStatus)) {
             return PendingToolCall.CANCELLED;
         }
-        if (RunSnapshot.DONE.equals(snapshotStatus)) {
+        if (Objects.equals(RunSnapshot.DONE, snapshotStatus)) {
             return RunSnapshot.DONE;
         }
         return null;
@@ -4249,17 +4311,17 @@ public class ResilientChatService {
      * 替换字符（U+FFFD）的观测口径：只记计数与首个偏移，绝不打印正文。
      */
     private static void observeReplacementCharacters(String runId, String text) {
-        int first = text.indexOf('\uFFFD');
+        int first = Strings.CS.indexOf(text, "\uFFFD");
         if (first < 0) {
             return;
         }
         int count = 0;
-        for (int at = first; at >= 0; at = text.indexOf('\uFFFD', at + 1)) {
+        for (int at = first; at >= 0; at = Strings.CS.indexOf(text, "\uFFFD", at + 1)) {
             count++;
         }
         log.warn("upstream text contains replacement chars runId={} "
                         + "replacementCount={} textLength={} firstReplacementOffset={}", runId, count,
-                text.length(), first);
+                StringUtils.length(text), first);
     }
 
     /**
@@ -4272,7 +4334,7 @@ public class ResilientChatService {
             return null;
         }
         Generation first = generations.getFirst();
-        if (generations.size() == 1) {
+        if (CollectionUtils.size(generations) == 1) {
             return generationText(first);
         }
         StringBuilder text = new StringBuilder();
@@ -4365,7 +4427,7 @@ public class ResilientChatService {
             this.correctionPrefix = new CorrectionPrefixes.StreamState(prefixSegment);
             if (prefixText != null) {
                 this.text.append(prefixText);
-                this.seededBodyChars += prefixText.length();
+                this.seededBodyChars += StringUtils.length(prefixText);
             }
             if (prefixReasoning != null) {
                 this.reasoning.append(prefixReasoning);
@@ -4528,7 +4590,7 @@ public class ResilientChatService {
             } catch (RuntimeException ex) {
                 throw CorrectionPrefixes.normalizationFailure(ex);
             }
-            if (!pending.isEmpty()) {
+            if (StringUtils.isNotEmpty(pending)) {
                 this.text.append(pending);
             }
             return pending;
@@ -4627,18 +4689,18 @@ public class ResilientChatService {
                     + "|finishReason="
                     + (generation == null || generation.getMetadata() == null ? "null" : generation.getMetadata().getFinishReason())
                     + "|textLen=" + (generation == null || generation.getOutput() == null || generation.getOutput().getText() == null
-                    ? -1 : generation.getOutput().getText().length())
+                    ? -1 : StringUtils.length(generation.getOutput().getText()))
                     + "|hasToolCalls=" + hasToolCalls
                     + "|usage=" + (usage == null ? "null"
                     : usage.getPromptTokens() + "/" + usage.getCompletionTokens() + "/" + usage.getTotalTokens());
-            if (this.tail.size() >= TAIL_SIZE) {
+            if (CollectionUtils.size(this.tail) >= TAIL_SIZE) {
                 this.tail.pollFirst();
             }
             this.tail.addLast(descriptor);
         }
 
         String tailSummary() {
-            return String.join(" ; ", this.tail);
+            return StringUtils.join(this.tail, " ; ");
         }
 
         /**
@@ -4881,7 +4943,7 @@ public class ResilientChatService {
                 return new Compaction(currentMemory, limit, null);
             }
             currentMemory = baseline.messages();
-            if (currentMemory.isEmpty()) {
+            if (CollectionUtils.isEmpty(currentMemory)) {
                 return new Compaction(currentMemory, limit, null);
             }
         }
@@ -4915,7 +4977,7 @@ public class ResilientChatService {
     private boolean isPersistedParkedToolRound(String runId) {
         try {
             RunSnapshot snapshot = this.store.get(runId);
-            return snapshot != null && RunSnapshot.SUSPENDED.equals(snapshot.getStatus())
+            return snapshot != null && Objects.equals(RunSnapshot.SUSPENDED, snapshot.getStatus())
                     && CollectionUtils.isNotEmpty(snapshot.getInFlightToolCalls());
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("resilient-chat-runtime-catch")) {
@@ -4955,7 +5017,7 @@ public class ResilientChatService {
         }
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(state.upstreamIdentity)) {
             RunSnapshot snapshot = this.store.get(state.runId);
-            if (snapshot == null || !RunSnapshot.SUSPENDED.equals(snapshot.getStatus())) {
+            if (snapshot == null || ObjectUtils.notEqual(RunSnapshot.SUSPENDED, snapshot.getStatus())) {
                 return;
             }
             Map<String, Object> metadata = snapshot.getAssistantMetadata();
@@ -5108,7 +5170,7 @@ public class ResilientChatService {
         }
         // B1 / I6：同会话其他活跃 run 的未决条目同样不得清除（用户可能正在那张卡上复核）
         for (String active : protectedActiveRunIds(runId, sessionId)) {
-            if (!active.equals(runId)) {
+            if (!Objects.equals(active, runId)) {
                 collectPendingIds(ids, active);
             }
         }
@@ -5133,8 +5195,8 @@ public class ResilientChatService {
     private void collectPendingIds(Set<String> ids, String runId) {
         try {
             for (PendingToolCall pending : this.store.pendingsLenient(runId)) {
-                boolean unresolved = PendingToolCall.PENDING.equals(pending.getStatus())
-                        || (PendingToolCall.APPROVED.equals(pending.getStatus()) && !pending.isExecuted());
+                boolean unresolved = Objects.equals(PendingToolCall.PENDING, pending.getStatus())
+                        || (Objects.equals(PendingToolCall.APPROVED, pending.getStatus()) && !pending.isExecuted());
                 if (unresolved && pending.getToolCallId() != null) {
                     ids.add(pending.getToolCallId());
                 }
@@ -5167,8 +5229,8 @@ public class ResilientChatService {
         String languageSection = ReplyLanguage.current().directive();
         AiContext effective = ObjectUtils.getIfNull(context, AiContext::empty);
         String capabilityRules = capabilityRulesText(effective, toolsAllowed);
-        return SYSTEM_PROMPT + (capabilityRules.isEmpty() ? "" : "\n\n" + capabilityRules) + "\n\n"
-                + (kbSection.isEmpty() ? "" : kbSection + "\n\n")
+        return SYSTEM_PROMPT + (StringUtils.isEmpty(capabilityRules) ? "" : "\n\n" + capabilityRules) + "\n\n"
+                + (StringUtils.isEmpty(kbSection) ? "" : kbSection + "\n\n")
                 + languageSection + "\n"
                 + this.contextBuilder.buildContextMessage(effective);
     }
@@ -5307,7 +5369,7 @@ public class ResilientChatService {
             level = "none";
         }
         // L-26：paramsLocked 冻结在快照里（首轮"参数被策略锁住"是这一轮的事实，续跑不许改口）。
-        boolean paramsLocked = snapshot != null && Boolean.TRUE.equals(snapshot.getParamsLocked());
+        boolean paramsLocked = snapshot != null && BooleanUtils.isTrue(snapshot.getParamsLocked());
         int maxOutput = snapshot == null || snapshot.getMaxTokens() == null ? 0
                 : Math.max(0, snapshot.getMaxTokens());
         return new TurnContext(systemTokens, toolsTokens, 0, systemTokens + toolsTokens + historyTokens, limit, model,
@@ -5433,7 +5495,7 @@ public class ResilientChatService {
             return zhFallback;
         }
         boolean english = ReplyLanguage.current().english();
-        boolean derived = !StringUtils.equals(baseCode(code), code);
+        boolean derived = !Strings.CS.equals(baseCode(code), code);
         if (!english && !derived) {
             // 中文 + 基础码：白名单短句（既有文案逐字不变）
             return zhFallback;
@@ -5442,16 +5504,17 @@ public class ResilientChatService {
             return this.messageSource.getMessage("error." + code, null,
                     english ? java.util.Locale.ENGLISH : java.util.Locale.SIMPLIFIED_CHINESE);
         } catch (org.springframework.context.NoSuchMessageException ex) {
+            log.warn("missing localized error message code={} (using zh fallback)", code, ex);
             return zhFallback;
         }
     }
 
     private static String baseCode(String code) {
-        if (code.endsWith(AFTER_TOOL_SIDE_EFFECT)) {
-            return code.substring(0, code.length() - AFTER_TOOL_SIDE_EFFECT.length());
+        if (Strings.CS.endsWith(code, AFTER_TOOL_SIDE_EFFECT)) {
+            return Strings.CS.removeEnd(code, AFTER_TOOL_SIDE_EFFECT);
         }
-        if (code.endsWith(AFTER_PARTIAL)) {
-            return code.substring(0, code.length() - AFTER_PARTIAL.length());
+        if (Strings.CS.endsWith(code, AFTER_PARTIAL)) {
+            return Strings.CS.removeEnd(code, AFTER_PARTIAL);
         }
         return code;
     }
@@ -5464,7 +5527,7 @@ public class ResilientChatService {
      */
     static String failureCode(String base, boolean sideEffect, boolean emitted) {
         String suffix = sideEffect ? AFTER_TOOL_SIDE_EFFECT : emitted ? AFTER_PARTIAL : "";
-        if (suffix.isEmpty()) {
+        if (StringUtils.isEmpty(suffix)) {
             return base;
         }
         String derived = base + suffix;
@@ -5520,7 +5583,7 @@ public class ResilientChatService {
                     + loggableBody(upstream.getResponseBodyAsString());
         }
         if (error instanceof IllegalStateException && error.getMessage() != null
-                && error.getMessage().startsWith("Timeout on blocking read")) {
+                && Strings.CS.startsWith(error.getMessage(), "Timeout on blocking read")) {
             return "AI call exceeded segment budget " + this.properties.getResilience().getTotalBudget()
                     + " (segment-level; dual-timeout thresholds pending load test)";
         }
@@ -5538,14 +5601,14 @@ public class ResilientChatService {
             return "";
         }
         if (ExcerptGuard.isSensitive(body)) {
-            return "[sensitive body redacted, original length " + body.length() + " chars]";
+            return "[sensitive body redacted, original length " + StringUtils.length(body) + " chars]";
         }
-        String singleLine = body.replaceAll("\\R", " ");
-        if (singleLine.length() <= LOG_BODY_MAX_CHARS) {
+        String singleLine = RegExUtils.replaceAll(body, "\\R", " ");
+        if (StringUtils.length(singleLine) <= LOG_BODY_MAX_CHARS) {
             return singleLine;
         }
-        return singleLine.substring(0, LOG_BODY_MAX_CHARS)
-                + "…(truncated, original body " + body.length() + " chars)";
+        return StringUtils.left(singleLine, LOG_BODY_MAX_CHARS)
+                + "…(truncated, original body " + StringUtils.length(body) + " chars)";
     }
 
     /**

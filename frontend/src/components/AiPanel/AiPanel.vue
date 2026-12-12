@@ -259,12 +259,12 @@
                bg-[length:220%_100%]）。v7 的 `animate-shimmer` 是 demo 临时 config 的私有动画
                （仓库 tailwind.config.js 禁改），改用内置 `animate-pulse`（同语义的无限循环渐隐，
                仓库无 shimmer keyframes 可挂）。 -->
-          <div v-if="!ai.messages.length && !ai.historyLoaded" data-testid="history-skeleton" class="p-2"
+          <div v-if="isEmpty(ai.messages) && !ai.historyLoaded" data-testid="history-skeleton" class="p-2"
                aria-hidden="true">
             <div v-for="(bar, i) in SKELETON_BARS" :key="i" :class="bar"></div>
           </div>
           <article
-              v-else-if="!ai.messages.length"
+              v-else-if="isEmpty(ai.messages)"
               class="m-3 rounded-[14px] border border-solid border-[#dbe6ff] bg-[#f8faff] p-[16px]"
               data-testid="empty-state"
           >
@@ -503,7 +503,7 @@
                                   :class="['flex max-h-[min(280px,35vh)] flex-col gap-[8px] overflow-y-auto', SCROLLBAR_CLASS]">
 
                                 <div
-                                    v-if="gateRows(part).length > 0"
+                                    v-if="!isEmpty(gateRows(part))"
                                     class="rounded-[8px] border border-solid border-[#eef0f3] bg-white px-[10px] py-[2px]"
                                     :data-testid="'ro-rows-' + part.toolCallId"
                                 >
@@ -578,7 +578,7 @@
                                   :class="['flex flex-col gap-[8px] overflow-y-auto', toolContentLimitClass(part), SCROLLBAR_CLASS]"
                               >
 
-                                <div v-if="paramRows(part).length">
+                                <div v-if="!isEmpty(paramRows(part))">
                                   <div class="mb-[4px] block text-[11px] uppercase tracking-[.5px] text-[#8b949e]">{{
                                       t('ai.panel.args')
                                     }}
@@ -626,7 +626,7 @@
                                     :view="part.resultView"
                                     :document-text="part.result ?? null"
                                 />
-                                <div v-else-if="conflictRows(part).length"
+                                <div v-else-if="!isEmpty(conflictRows(part))"
                                      class="overflow-hidden rounded-[8px] border border-solid border-[#eef0f3]"
                                      data-testid="conflict-table">
                                   <div
@@ -660,7 +660,7 @@
                                   <div v-if="!exportFilterPending(part)" data-testid="hitl-gate">
                                     <!-- 字段表在内滚动；后果说明、复选框与操作按钮在外。 -->
                                     <div
-                                        v-if="gateRows(part).length > 0"
+                                        v-if="!isEmpty(gateRows(part))"
                                         class="max-h-[min(280px,35vh)] overflow-y-auto rounded-[8px] border border-solid border-[#eef0f3] bg-white px-[10px] py-[2px]"
                                         :class="SCROLLBAR_CLASS"
                                         data-testid="gate-rows"
@@ -823,7 +823,7 @@
                                 <div v-else-if="isUploadHandoffPart(part)" class="min-w-0">
                                   <UploadHandoffCard
                                       :status="uploadHandoffStatus(part)"
-                                      :accept="uploadHandoffAccept(part)"
+                                      :accept="uploadHandoffAccept(part).present ? uploadHandoffAccept(part).values : null"
                                       :label="uploadHandoffLabel(part)"
                                       :reason="uploadHandoffReason(part)"
                                       :file-name="uploadHandoffFileName(part)"
@@ -1105,7 +1105,7 @@
            定位仍 `bottom-3`（定位父级 = 消息滚动容器，下沿 = composer 顶，S3a 裁决保留）+
            `left-1/2 -translate-x-1/2` 水平居中；z-[6] 同 v7 `.fab`。 -->
       <button
-          v-if="showBackToBottom && ai.messages.length > 0"
+          v-if="showBackToBottom && !isEmpty(ai.messages)"
           type="button"
           data-testid="back-to-bottom"
           :title="t('ai.panel.backToBottom')"
@@ -1381,7 +1381,7 @@
  */
 import {computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch} from 'vue'
 import type {ComponentPublicInstance} from 'vue'
-import {head, isEmpty, isFinite, isNil, isObjectLike} from 'lodash'
+import {defaultTo, head, isEmpty, isArray, isBoolean, isFinite, isNil, isNumber, isObjectLike, isString, join, last, replace, size, split, startsWith, toLower, toUpper, trim} from 'lodash'
 import {ArrowRight} from '@element-plus/icons-vue'
 import {ElMessageBox} from 'element-plus'
 import {useAiStore} from '@/stores/ai'
@@ -1599,7 +1599,7 @@ watch(compactingActive, (active, was) => {
 watch(
     () => ai.lastCommittedCompactionEventId,
     (eventId) => {
-      if (eventId !== null && eventId !== '') {
+      if (eventId !== null && !isEmpty(eventId)) {
         void announceCompaction(t('ai.panel.compactionFinishedAria'))
       }
     }
@@ -1703,7 +1703,7 @@ const recoveryErrorVisible = computed(() => recoveryErrorText() !== null)
 /** 409 回执里的进行中轮（`busyRun.runId`）；null = 后端没给可信 runId ⇒ 不出入口（不拿 activeRunId 猜）。 */
 function busyRunId(): string | null {
   const runId = ai.busyRun?.runId
-  return typeof runId === 'string' && runId.trim() !== '' ? runId : null
+  return isString(runId) && !isEmpty(trim(runId)) ? runId : null
 }
 
 function canReturnToActiveRun(): boolean {
@@ -2082,7 +2082,7 @@ function measureUserMsgOverflow(ids?: Iterable<string>): void {
     dirtyUserMsgIds.delete(id)
   }
   measurePasses.push(measured)
-  if (measurePasses.length > 32) {
+  if (size(measurePasses) > 32) {
     measurePasses.shift()
   }
   if (changed) {
@@ -2108,8 +2108,8 @@ function toggleUserMsg(id: string): void {
   void nextTick(() => measureUserMsgOverflow([id]))
 }
 
-/** 只保留仍在当前消息集里的 id；有删除才返回新引用（否则返回 null，不触发模板重渲）。 */
-function withoutMissingIds(current: Set<string>, live: Set<string>): Set<string> | null {
+/** 只保留仍在当前消息集里的 id；`changed=false` 时不产出新引用（不触发模板重渲）。 */
+function pruneMissingIds(current: Set<string>, live: Set<string>): { changed: boolean; value: Set<string> } {
   let next: Set<string> | null = null
   for (const id of current) {
     if (live.has(id)) {
@@ -2118,7 +2118,7 @@ function withoutMissingIds(current: Set<string>, live: Set<string>): Set<string>
     next ??= new Set(current)
     next.delete(id)
   }
-  return next
+  return next === null ? { changed: false, value: current } : { changed: true, value: next }
 }
 
 /**
@@ -2146,13 +2146,13 @@ function pruneUserMessageState(): void {
       dirtyUserMsgIds.delete(id)
     }
   }
-  const overflowed = withoutMissingIds(userMsgOverflowed.value, live)
-  if (overflowed !== null) {
-    userMsgOverflowed.value = overflowed
+  const overflowed = pruneMissingIds(userMsgOverflowed.value, live)
+  if (overflowed.changed) {
+    userMsgOverflowed.value = overflowed.value
   }
-  const expanded = withoutMissingIds(userMsgExpanded.value, live)
-  if (expanded !== null) {
-    userMsgExpanded.value = expanded
+  const expanded = pruneMissingIds(userMsgExpanded.value, live)
+  if (expanded.changed) {
+    userMsgExpanded.value = expanded.value
   }
 }
 
@@ -2175,17 +2175,17 @@ function isMsgCopied(id: string): boolean {
  * <p>`available` 来自健康探针：一次网络抖动 / 代理 502 / 体形态不符就会把它打成 false，
  * 不能直接拿它当发送闸 —— 那会让发送钮、Enter 与空态 chips 一起被禁用。两者必须分开：
  * <ul>
- * <li>探针**成功且明确说不可用**（`health !== null && available === false`）⇒ 仍按降级限制；</li>
+ * <li>探针**成功且明确说不可用**（`health !== null` 且 `available` 为 false）⇒ 仍按降级限制；</li>
  * <li>探针**失败 / 尚未探测**（`health === null`）⇒ 不拦发送、也不在首屏挂状态提示；
  *     发送闸只看真实轮次与挂起；真实不可用由后端在 `/chat` 上用具体错误码说话
  *     （AI_KEY_MISSING / NO_MODEL_CONFIGURED 等）。</li>
  * </ul>
  */
-const healthBlocksSend = computed(() => ai.health !== null && ai.available === false)
+const healthBlocksSend = computed(() => ai.health !== null && !defaultTo(ai.available, true))
 /**
  * 身份未就绪时**发送禁用**（不是静默失败）。
  * - 目录不可用（端点缺失/失败/空目录）⇒ 明确不可用态，面板给横幅 + 重试；
- * - 发号未完成（`sessionReady === false`）⇒ 同样关发送闸，避免"点了没反应"。
+ * - 发号未完成（`sessionReady` 为 false）⇒ 同样关发送闸，避免"点了没反应"。
  */
 const identityBlocked = computed(() => ai.directoryStatus !== 'ready' || !ai.sessionReady)
 /**
@@ -2223,7 +2223,7 @@ async function confirmComposerOverwrite(nextText: string, title: string, message
   if (nextText === inputText.value) {
     return false
   }
-  if (inputText.value.trim() === '') {
+  if (isEmpty(trim(inputText.value))) {
     return true
   }
   try {
@@ -2268,7 +2268,7 @@ const degradeReason = computed(() => ai.unavailableReason ?? t('ai.panel.degrade
 
 /** 输入始终可编辑；发送闸只拦发送，与建议 chip 共用同一份可执行状态。 */
 const canSubmit = computed(
-    () => chipsAvailable.value && inputText.value.trim().length > 0 && inputText.value.length <= MESSAGE_MAX_CHARS
+    () => chipsAvailable.value && !isEmpty(trim(inputText.value)) && inputText.value.length <= MESSAGE_MAX_CHARS
 )
 
 /**
@@ -2403,7 +2403,7 @@ const formHostMessageId = computed(() => {
   if (!toolCallId) {
     return null
   }
-  for (let i = ai.messages.length - 1; i >= 0; i -= 1) {
+  for (let i = size(ai.messages) - 1; i >= 0; i -= 1) {
     const message = ai.messages[i]
     if (message?.parts.some((part) => part.kind === 'tool'
         && part.toolCallId === toolCallId
@@ -2416,7 +2416,7 @@ const formHostMessageId = computed(() => {
 })
 
 function isLastAssistantMessage(message: ChatMessage): boolean {
-  return message.role === 'assistant' && ai.messages[ai.messages.length - 1] === message
+  return message.role === 'assistant' && last(ai.messages) === message
 }
 
 function isTerminalMessage(message: ChatMessage): boolean {
@@ -2424,9 +2424,9 @@ function isTerminalMessage(message: ChatMessage): boolean {
     return true
   }
   return (message.done && !message.streaming)
-      || message.stopped === true
-      || message.interrupted === true
-      || message.truncated === true
+      || defaultTo(message.stopped, false)
+      || defaultTo(message.interrupted, false)
+      || defaultTo(message.truncated, false)
 }
 
 function isRecoveryLoading(message: ChatMessage): boolean {
@@ -2494,7 +2494,7 @@ function activityStateOf(message: ChatMessage): MessageActivityState {
 }
 
 const collapsedActivityState = computed<MessageActivityState>(() => {
-  for (let i = ai.messages.length - 1; i >= 0; i -= 1) {
+  for (let i = size(ai.messages) - 1; i >= 0; i -= 1) {
     const message = ai.messages[i]
     if (message === undefined || message.role !== 'assistant') {
       continue
@@ -2533,7 +2533,7 @@ const COLLAPSED_ACTIVITY_STYLES = {
 const collapsedActivityStyle = computed(() => COLLAPSED_ACTIVITY_STYLES[collapsedActivityState.value])
 
 function canShowTimestamp(message: ChatMessage): boolean {
-  return isTerminalMessage(message) && formatProgressiveTs(message.timestamp) !== ''
+  return isTerminalMessage(message) && !isEmpty(formatProgressiveTs(message.timestamp))
 }
 
 /**
@@ -2564,7 +2564,7 @@ function msgGapClass(index: number): string {
 function cardOnlyMessageGapClass(message: ChatMessage, index: number): string {
   const blocks = blocksOf(message)
   return message.errorCard == null && !canShowMetaRow(message)
-  && blocks.length > 0 && blocks.every((block) => block.kind === 'activity')
+  && !isEmpty(blocks) && blocks.every((block) => block.kind === 'activity')
       ? msgGapClass(index)
       : ''
 }
@@ -2682,7 +2682,7 @@ function rememberDegradeNotice(messageId: string, notice: string | null): void {
   // markdownHtml 在渲染期被调用；这里不直接改 ref，避免同一渲染周期内自触发。
   void nextTick(() => {
     degradeNoticeFlushScheduled = false
-    if (pendingDegradeNotices.size === 0) {
+    if (isEmpty(pendingDegradeNotices)) {
       return
     }
     const next = {...degradeNotices.value}
@@ -2711,8 +2711,8 @@ function deleteStreamEntry(key: string): void {
 }
 
 function evictStreamEntries(): void {
-  while (streamMdCache.size > MD_STREAM_MAX_BLOCKS || streamMdCacheBytes > MD_STREAM_MAX_BYTES) {
-    if (streamMdCache.size <= 1) {
+  while (size(streamMdCache) > MD_STREAM_MAX_BLOCKS || streamMdCacheBytes > MD_STREAM_MAX_BYTES) {
+    if (size(streamMdCache) <= 1) {
       return
     }
     const oldestKey = streamMdCache.keys().next().value
@@ -2818,9 +2818,9 @@ function touchHistoryEntry(key: string, entry: MdHistoryEntry): void {
 }
 
 function evictHistoryEntries(): void {
-  while (historyMdCache.size > MD_HISTORY_MAX_BLOCKS || historyMdCacheBytes > MD_HISTORY_MAX_BYTES) {
+  while (size(historyMdCache) > MD_HISTORY_MAX_BLOCKS || historyMdCacheBytes > MD_HISTORY_MAX_BYTES) {
     // 单条就超字节预算时保留它：删掉会让这一条每帧重算，比超预算更糟。
-    if (historyMdCache.size <= 1) {
+    if (size(historyMdCache) <= 1) {
       return
     }
     const oldestKey = historyMdCache.keys().next().value
@@ -2946,7 +2946,7 @@ function storedExportFilterDraft(part: ToolPart): ExportFilterDraftEnvelope | nu
   const values = stored.values
   const revision = stored.revision
   const fingerprint = stored.fingerprint
-  if (!Array.isArray(values) || typeof revision !== 'string' || typeof fingerprint !== 'string') {
+  if (!isArray(values) || !isString(revision) || !isString(fingerprint)) {
     return null
   }
   if ((pending.revision ?? null) !== revision || pending.fingerprint !== fingerprint) {
@@ -2991,10 +2991,10 @@ function currentLocaleKey(): string {
 }
 
 function isSameStamp(left: readonly unknown[], right: readonly unknown[]): boolean {
-  if (left.length !== right.length) {
+  if (size(left) !== size(right)) {
     return false
   }
-  for (let i = 0; i < left.length; i += 1) {
+  for (let i = 0; i < size(left); i += 1) {
     if (!Object.is(left[i], right[i])) {
       return false
     }
@@ -3138,14 +3138,14 @@ function mmdTipSpan(label: string, below = false): string {
 
 /** SVG 填满由 fit/zoom 直接设置尺寸的 stage；viewBox 负责等比缩放。 */
 function prepareMermaidSvg(svg: string, extra = ''): string {
-  const cls = `block h-full w-full max-w-none${extra === '' ? '' : ` ${extra}`}`
-  return svg.replace(/<svg\b([^>]*)>/, (_match: string, attrs: string) =>
-      `<svg${attrs.replace(/\s(?:class|style|width|height)="[^"]*"/g, '')} class="${cls}">`
+  const cls = `block h-full w-full max-w-none${isEmpty(extra) ? '' : ` ${extra}`}`
+  return replace(svg, /<svg\b([^>]*)>/, (_match: string, attrs: string) =>
+      `<svg${replace(attrs, /\s(?:class|style|width|height)="[^"]*"/g, '')} class="${cls}">`
   )
 }
 
 function mermaidNaturalSize(svg: SVGElement | null): { width: number; height: number } {
-  const box = (svg?.getAttribute('viewBox') ?? '').trim().split(/[\s,]+/)
+  const box = split(trim(svg?.getAttribute('viewBox') ?? ''), /[\s,]+/)
   const width = Number(box[2])
   const height = Number(box[3])
   return {
@@ -3469,7 +3469,8 @@ function openMmdViewer(card: Element | null): void {
     return
   }
   mmdViewerSvg.value = prepareMermaidSvg(svg.outerHTML, 'select-text')
-  mmdViewerTitle.value = card.querySelector('.mmdc-name')?.textContent?.trim() ?? 'mermaid'
+  const mermaidTitle = card.querySelector('.mmdc-name')?.textContent
+  mmdViewerTitle.value = isNil(mermaidTitle) ? 'mermaid' : trim(mermaidTitle)
   mmdViewerSource.value = card.querySelector('.mmdc-src')?.textContent ?? ''
   mmdViewerCopied.value = false
   mmdViewerOpen.value = true
@@ -3510,16 +3511,16 @@ function downloadMmdViewerSvg(): void {
   const from = svg.querySelectorAll('*')
   const to = clone.querySelectorAll('*')
   const props = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'font-size', 'font-family', 'font-weight', 'text-anchor']
-  for (let i = 0; i < from.length; i += 1) {
+  for (let i = 0; i < size(from); i += 1) {
     const computed = window.getComputedStyle(from[i])
     for (const prop of props) {
       const value = computed.getPropertyValue(prop)
-      if (value !== '' && value !== 'none' && value !== 'normal') {
+      if (!isEmpty(value) && value !== 'none' && value !== 'normal') {
         to[i].setAttribute(prop, value)
       }
     }
   }
-  const box = (svg.getAttribute('viewBox') ?? '0 0 980 240').split(/[\s,]+/)
+  const box = split(svg.getAttribute('viewBox') ?? '0 0 980 240', /[\s,]+/)
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
   clone.setAttribute('width', box[2] ?? '980')
   clone.setAttribute('height', box[3] ?? '240')
@@ -3576,7 +3577,7 @@ let mermaidObserver: IntersectionObserver | null = null
  * document 内，用 `isConnected` 会把仍在屏上的槽也一并清掉。
  */
 function pruneDetachedMermaidPending(): void {
-  if (mermaidPending.size === 0) {
+  if (isEmpty(mermaidPending)) {
     return
   }
   const wrap = msgWrapRef.value
@@ -3596,7 +3597,7 @@ async function renderMermaidSlot(bubble: Element, code: Element, source: string)
   if (!bubble.contains(target)) {
     const key = target.parentElement?.getAttribute('data-fence-key') ?? ''
     const current = Array.from(bubble.querySelectorAll('pre > code.language-mermaid'))
-    if (key !== '') {
+    if (!isEmpty(key)) {
       const keyed = current.find((slot) => slot.parentElement?.getAttribute('data-fence-key') === key
           && slot.textContent === source)
       if (!keyed) {
@@ -3605,7 +3606,7 @@ async function renderMermaidSlot(bubble: Element, code: Element, source: string)
       target = keyed
     } else {
       const candidates = current.filter((slot) => slot.textContent === source)
-      if (candidates.length !== 1) {
+      if (size(candidates) !== 1) {
         return
       }
       target = candidates[0]!
@@ -3669,9 +3670,9 @@ function hydrateMermaid(messageId: string, blocks: Array<{ index: number; key: s
   }
   const slots = Array.from(bubble.querySelectorAll('pre > code.language-mermaid'))
   let registered = blocks
-  if (registered.length === 0 && slots.length > 0) {
+  if (isEmpty(registered) && !isEmpty(slots)) {
     const message = ai.messages.find((item) => item.id === messageId)
-    const text = message?.parts.map((part) => part.kind === 'text' ? part.text : '').join('') ?? ''
+    const text = join(message?.parts.map((part) => part.kind === 'text' ? part.text : ''), '')
     if (message && text.length <= DEGRADE_AT_CHARS && !hasUnclosedFence(text)) {
       registered = slots.map((code, index) => ({index, key: '', source: code.textContent ?? ''}))
     }
@@ -3681,7 +3682,7 @@ function hydrateMermaid(messageId: string, blocks: Array<{ index: number; key: s
   const byKey = new Map<string, Element>()
   for (const slot of slots) {
     const key = slot.parentElement?.getAttribute('data-fence-key') ?? ''
-    if (key !== '') {
+    if (!isEmpty(key)) {
       byKey.set(key, slot)
     }
   }
@@ -3769,7 +3770,7 @@ function shouldShowToolPart(part: ToolPart): boolean {
 function blocksOf(message: ChatMessage): Block[] {
   const cached = blocksCache.get(message)
   if (cached && cached.parts === message.parts
-      && cached.signatures.length === message.parts.length
+      && size(cached.signatures) === size(message.parts)
       && cached.signatures.every((signature, index) => {
         const part = message.parts[index]
         return part !== undefined && isBlockPartSignatureMatch(part, signature)
@@ -3787,7 +3788,7 @@ function blocksOf(message: ChatMessage): Block[] {
   }
   blocksCache.delete(message)
   blocksCache.set(message, entry)
-  if (blocksCache.size > BLOCKS_CACHE_LIMIT) {
+  if (size(blocksCache) > BLOCKS_CACHE_LIMIT) {
     const oldest = blocksCache.keys().next().value
     if (oldest !== undefined) {
       blocksCache.delete(oldest)
@@ -4076,7 +4077,15 @@ function partMemo(part: MessagePart, block: Block): unknown[] {
     }
   }
   if (isUploadHandoffPart(part)) {
-    deps.push(ai.activeUploadHandoff, uploadHandoffStatus(part), uploadHandoffAccept(part), uploadHandoffLabel(part), uploadHandoffReason(part), uploadHandoffFileName(part))
+    const accept = uploadHandoffAccept(part)
+    deps.push(
+      ai.activeUploadHandoff,
+      uploadHandoffStatus(part),
+      accept.present ? accept.values : null,
+      uploadHandoffLabel(part),
+      uploadHandoffReason(part),
+      uploadHandoffFileName(part)
+    )
   }
   return deps
 }
@@ -4100,7 +4109,7 @@ function messageBaseDeps(message: ChatMessage, index: number): unknown[] {
   return [
     message.id,
     message.role,
-    message.parts.length,
+    size(message.parts),
     message.parts,
     message.streaming,
     message.done,
@@ -4135,7 +4144,7 @@ function messageBaseDeps(message: ChatMessage, index: number): unknown[] {
     feedbackOf(message),
     isMsgCopied(message.id),
     copyState.value?.id === message.id ? copyState.value?.ok ?? null : null,
-    copyState.value?.id === message.id ? copyState.value?.empty === true : null,
+    copyState.value?.id === message.id ? defaultTo(copyState.value?.empty, false) : null,
     userMsgOverflowed.value.has(message.id),
     userMsgExpanded.value.has(message.id),
     degradeNotices.value[degradeNoticeKey(message.id)] ?? null
@@ -4165,16 +4174,16 @@ function hasCardBodyContent(part: ToolPart): boolean {
     if (part.name === GENERATIVE_FORM_TOOL) {
       return true
     }
-    return gateRows(part).length > 0
+    return !isEmpty(gateRows(part))
         || gateConsequenceText(part) !== null
-        || readOnlyReasonText(part) !== ''
+        || !isEmpty(readOnlyReasonText(part))
         || diagnosticOf(part) !== null
   }
-  return paramRows(part).length > 0
+  return !isEmpty(paramRows(part))
       || !isBlankText(toolResultText(part))
       || part.resultView != null
-      || conflictRows(part).length > 0
-      || faceReasonText(part) !== ''
+      || !isEmpty(conflictRows(part))
+      || !isEmpty(faceReasonText(part))
       || diagnosticOf(part) !== null
 }
 
@@ -4234,8 +4243,15 @@ function uploadHandoffStatus(part: ToolPart): UploadHandoffCardStatus {
   return ai.uploadHandoffAvailability() ?? 'missing'
 }
 
-function uploadHandoffAccept(part: ToolPart): string[] | null {
-  return uploadHandoffSnapshot(part)?.accept ?? null
+/** 上传交接的 accept 展示值：`present=false` = 快照未给 accept（无限制）；`values` 永不为 null。 */
+interface UploadHandoffAccept {
+  present: boolean
+  values: string[]
+}
+
+function uploadHandoffAccept(part: ToolPart): UploadHandoffAccept {
+  const accept = uploadHandoffSnapshot(part)?.accept
+  return isNil(accept) ? {present: false, values: []} : {present: true, values: accept}
 }
 
 function uploadHandoffReason(part: ToolPart): string | null {
@@ -4256,8 +4272,9 @@ function uploadHandoffLabel(part: ToolPart): string {
     return t('ai.panel.uploadFallbackLabel')
   }
   const hit = resolveAiRef(handoff.ref)
-  const label = hit?.el.getAttribute('aria-label') ?? hit?.el.textContent?.trim() ?? ''
-  return label === '' ? t('ai.panel.uploadFallbackLabel') : label
+  const ariaLabel = hit?.el.getAttribute('aria-label')
+  const label = ariaLabel ?? (isNil(hit?.el.textContent) ? '' : trim(hit.el.textContent))
+  return isEmpty(label) ? t('ai.panel.uploadFallbackLabel') : label
 }
 
 /** 操作条：本轮仍在跑/挂起且刚播报过界面动作（停止后自动消失）。 */
@@ -4312,7 +4329,7 @@ function formCardTitle(part: ToolPart): string {
   if (spec?.purpose === 'SELECT_DEFINITIONS') {
     return t(FORM_PURPOSE_TITLE_KEYS.SELECT_DEFINITIONS)
   }
-  return spec?.title?.trim() || t('ai.gf.title')
+  return trim(spec?.title) || t('ai.gf.title')
 }
 
 /** 仅已知安全的 start_publish + pending CONFIRM + 完整 preflight target 生成业务标题。 */
@@ -4322,9 +4339,11 @@ function pendingBusinessTitle(part: ToolPart): string | null {
   }
   const target = part.preflight?.target
   const taskId = target?.taskId
-  const title = typeof target?.title === 'string' ? target.title.trim() : ''
-  const type = typeof target?.type === 'string' ? target.type.toUpperCase() : ''
-  if ((taskId === undefined || taskId === null || String(taskId) === '') || title === ''
+  const targetTitle = target?.title
+  const title = isString(targetTitle) ? trim(targetTitle) : ''
+  const targetType = target?.type
+  const type = isString(targetType) ? toUpper(targetType) : ''
+  if ((taskId === undefined || taskId === null || isEmpty(String(taskId))) || isEmpty(title)
       || (type !== 'IMPORT' && type !== 'EXPORT')) {
     return null
   }
@@ -4353,7 +4372,7 @@ function cardTitle(part: ToolPart): string {
 }
 
 function formBodyTitle(part: ToolPart): string {
-  const title = cardFormSpec(part)?.title?.trim() ?? ''
+  const title = trim(cardFormSpec(part)?.title)
   return title === cardTitle(part) || title === t('ai.gf.title') ? '' : title
 }
 
@@ -4366,7 +4385,7 @@ const failedExportJobIds = computed(() => {
         continue
       }
       const jobId = parseToolArgs(part.args).jobId
-      if ((typeof jobId === 'number' && isFinite(jobId)) || (typeof jobId === 'string' && jobId !== '')) {
+      if ((isNumber(jobId) && isFinite(jobId)) || (isString(jobId) && !isObjectLike(jobId) && !isEmpty(jobId))) {
         ids.add(String(jobId))
       }
     }
@@ -4379,7 +4398,7 @@ function hasFailedExportExecution(part: ToolPart): boolean {
     return false
   }
   const jobId = part.target?.jobId
-  if ((typeof jobId !== 'number' && typeof jobId !== 'string') || jobId === '') {
+  if ((!isNumber(jobId) && (!isString(jobId) || isObjectLike(jobId))) || (isString(jobId) && !isObjectLike(jobId) && isEmpty(jobId))) {
     return false
   }
   return failedExportJobIds.value.has(String(jobId))
@@ -4453,7 +4472,7 @@ function conflictRows(part: ToolPart): ConflictRow[] {
 }
 
 function toolContentLimitClass(part: ToolPart): string {
-  return conflictRows(part).length > 0 ? 'max-h-[min(480px,60vh)]' : 'max-h-[min(280px,35vh)]'
+  return !isEmpty(conflictRows(part)) ? 'max-h-[min(480px,60vh)]' : 'max-h-[min(280px,35vh)]'
 }
 
 /**
@@ -4507,14 +4526,14 @@ function jsonRecordText(record: Record<string, unknown>, depth: number): string 
     return ''
   }
   const rows: string[] = []
-  if (!isNil(record.message) && record.message !== '') {
-    const message = jsonValueText(record.message, depth + 1, false).trim()
+  if (!isNil(record.message) && !(isString(record.message) && !isObjectLike(record.message) && isEmpty(record.message))) {
+    const message = trim(jsonValueText(record.message, depth + 1, false))
     if (message) {
       rows.push(message)
     }
   }
   for (const [key, value] of Object.entries(record)) {
-    const normalizedKey = key.replace(/[_-]/g, '').toLowerCase()
+    const normalizedKey = toLower(replace(key, /[_-]/g, ''))
     if (key === 'message' || JSON_TECHNICAL_KEYS.has(normalizedKey) || !canShowCardField(key)) {
       continue
     }
@@ -4524,25 +4543,25 @@ function jsonRecordText(record: Record<string, unknown>, depth: number): string 
       rows.push(`${cardFieldLabel(key)}: ${text}`)
     }
   }
-  return rows.join('\n')
+  return join(rows, '\n')
 }
 
 function jsonValueText(value: unknown, depth: number, sensitive: boolean): string {
   if (sensitive) {
     return MASKED_VALUE
   }
-  if (isNil(value) || value === '') {
+  if (isNil(value) || (isString(value) && !isObjectLike(value) && isEmpty(value))) {
     return t('ai.value.empty')
   }
-  if (typeof value === 'boolean') {
+  if (isBoolean(value)) {
     return t(value ? 'ai.value.yes' : 'ai.value.no')
   }
-  if (typeof value === 'number') {
+  if (isNumber(value)) {
     return isFinite(value) ? String(value) : ''
   }
-  if (typeof value === 'string') {
-    const trimmed = value.trim()
-    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+  if (isString(value) && !isObjectLike(value)) {
+    const trimmed = trim(value)
+    if (startsWith(trimmed, '{') || startsWith(trimmed, '[')) {
       if (depth >= 6) {
         return ''
       }
@@ -4555,8 +4574,8 @@ function jsonValueText(value: unknown, depth: number, sensitive: boolean): strin
     }
     return projectDisplayText(readableValue(value))
   }
-  if (Array.isArray(value)) {
-    return value.map((item) => jsonValueText(item, depth + 1, false)).filter(Boolean).join('\n')
+  if (isArray(value)) {
+    return join(value.map((item) => jsonValueText(item, depth + 1, false)).filter(Boolean), '\n')
   }
   if (isObjectLike(value)) {
     return jsonRecordText(value as Record<string, unknown>, depth)
@@ -4565,8 +4584,8 @@ function jsonValueText(value: unknown, depth: number, sensitive: boolean): strin
 }
 
 function displayToolResult(text: string | null | undefined): string {
-  const raw = (text ?? '').trim()
-  if (raw.startsWith('{') || raw.startsWith('[')) {
+  const raw = trim(text ?? '')
+  if (startsWith(raw, '{') || startsWith(raw, '[')) {
     try {
       return jsonValueText(JSON.parse(raw) as unknown, 0, false)
     } catch (error) {
@@ -4581,7 +4600,7 @@ function toolResultText(part: ToolPart): string {
   if (part.status === 'rejected' || part.decision === 'rejected') {
     return t('ai.panel.toolResult.REJECTED')
   }
-  const code = part.userTextCode?.trim()
+  const code = trim(part.userTextCode ?? '')
   if (!code) {
     return displayToolResult(part.result)
   }
@@ -4592,21 +4611,21 @@ function toolResultText(part: ToolPart): string {
   const createdTaskId = ['CREATE_TASK_SUCCESS', 'CREATE_TASK_CREATE_ONLY'].includes(code)
       ? numericArgOf(args, 'taskId')
       : null
-  const key = code.startsWith('ai.') ? code : `ai.panel.toolResult.${code}`
+  const key = startsWith(code, 'ai.') ? code : `ai.panel.toolResult.${code}`
   const translated = t(key, {...args, id: createdTaskId ?? ''})
   return displayToolResult(translated === key ? part.result : translated)
 }
 
 function preflightResultText(args: Record<string, unknown>): string {
-  const reasons = Array.isArray(args.reasons) ? args.reasons : []
-  const items = reasons.length > 0 ? reasons : ['PREPARATION_REQUIRED']
+  const reasons = isArray(args.reasons) ? args.reasons : []
+  const items = !isEmpty(reasons) ? reasons : ['PREPARATION_REQUIRED']
   const lines = items.map((reason) => {
-    const code = typeof reason === 'string' && ['MISSING_ITEMS', 'MISSING_UPLOAD', 'JOB_IN_FLIGHT', 'CONDITIONS_UNDECIDED'].includes(reason)
+    const code = isString(reason) && !isObjectLike(reason) && ['MISSING_ITEMS', 'MISSING_UPLOAD', 'JOB_IN_FLIGHT', 'CONDITIONS_UNDECIDED'].includes(reason)
         ? reason
         : 'PREPARATION_REQUIRED'
     return `- ${t(`ai.panel.preflightReasons.${code}`)}`
   })
-  return `${t('ai.panel.preflightPrefix')}\n${lines.join('\n')}`
+  return `${t('ai.panel.preflightPrefix')}\n${join(lines, '\n')}`
 }
 
 function textPartOf(block: Block): TextPart | null {
@@ -4634,7 +4653,7 @@ function reasonText(part: ToolPart): string {
   if (part.resultView) {
     return reasonHeadline(reason)
   }
-  return conflictRows(part).length > 0 ? reasonHeadline(reason) : reason
+  return !isEmpty(conflictRows(part)) ? reasonHeadline(reason) : reason
 }
 
 // ── 给人看的话 / 给模型与排障看的话，分层展示 ─────────────
@@ -4768,12 +4787,12 @@ function alertIcon(tone: keyof typeof ALERT_TONE): string {
 /** 创建任务只说明用户需要的后果；其他确认卡保留预检给出的真实业务影响。 */
 function gateConsequenceText(part: ToolPart): string | null {
   if (part.name === 'create_task') {
-    const type = part.preflight?.target?.type?.toUpperCase()
+    const type = toUpper(part.preflight?.target?.type)
     return type === 'EXPORT' || type === 'IMPORT'
         ? t(`ai.hitl.createTaskConsequence.${type}`)
         : null
   }
-  const impact = part.preflight?.impact?.trim() ?? ''
+  const impact = trim(part.preflight?.impact ?? '')
   return !isEmpty(impact) ? impact : null
 }
 
@@ -4790,11 +4809,11 @@ function gateRows(part: ToolPart): FieldRow[] {
             : [...argRows(part, true)]
         const preflight = part.preflight
         if (!preflight) {
-          return rows.filter((row) => row.key !== 'title' || (typeof row.value === 'string' && row.value.trim() !== ''))
+          return rows.filter((row) => row.key !== 'title' || (isString(row.value) && !isEmpty(trim(row.value))))
         }
         const target = preflight.target
         const targetRows: FieldRow[] = [
-          ...(!isNil(target.taskId) && `${target.taskId}` !== ''
+          ...(!isNil(target.taskId) && !isEmpty(String(target.taskId))
               ? [{key: 'taskId', label: cardFieldLabel('taskId'), value: String(target.taskId)}]
               : []),
           {
@@ -4809,17 +4828,17 @@ function gateRows(part: ToolPart): FieldRow[] {
             rows.push(row)
           }
         }
-        const configSummary = preflight.configSummary?.trim()
+        const configSummary = trim(preflight.configSummary ?? '')
         if (configSummary) {
           rows = rows.filter((row) => row.key !== 'defCodes')
           rows.push({key: 'defCodes', label: cardFieldLabel('defCodes'), value: configSummary})
         }
-        const conditionSummary = preflight.conditionSummary?.trim()
+        const conditionSummary = trim(preflight.conditionSummary ?? '')
         if (conditionSummary) {
           rows = rows.filter((row) => row.key !== 'conditions')
           rows.push({key: 'conditions', label: cardFieldLabel('conditions'), value: conditionSummary})
         }
-        const publishMode = preflight.publishMode?.trim()
+        const publishMode = trim(preflight.publishMode ?? '')
         if (publishMode) {
           rows = rows.filter((row) => row.key !== 'mode')
           rows.push({
@@ -4828,7 +4847,7 @@ function gateRows(part: ToolPart): FieldRow[] {
             value: localizedCardFieldValue('mode', publishMode) ?? publishMode
           })
         }
-        return rows.filter((row) => row.key !== 'title' || (typeof row.value === 'string' && row.value.trim() !== ''))
+        return rows.filter((row) => row.key !== 'title' || (isString(row.value) && !isEmpty(trim(row.value))))
       }
   )
 }
@@ -4974,18 +4993,18 @@ async function editMessage(m: ChatMessage): Promise<void> {
  * 否则刷新后失败/断流末条会一个「继续」都不出。
  */
 function isFailedLastAssistant(message: ChatMessage): boolean {
-  const last = ai.messages[ai.messages.length - 1]
+  const lastMessage = last(ai.messages)
   return message.role === 'assistant'
-      && last === message
+      && lastMessage === message
       // 只对**已收尾**的消息出恢复入口：流式/接管中的消息不是"失败的末条"
-      && message.done === true
-      && message.streaming !== true
-      && message.stopped !== true
-      && message.unconfirmed !== true
+      && defaultTo(message.done, false)
+      && !defaultTo(message.streaming, false)
+      && !defaultTo(message.stopped, false)
+      && !defaultTo(message.unconfirmed, false)
       && ai.lastRoundOutcome !== 'unconfirmed'
       && (message.errorCard != null
           || message.code != null
-          || message.interrupted === true
+          || defaultTo(message.interrupted, false)
           || ai.lastRoundOutcome === 'error'
           || ai.lastRoundOutcome === 'interrupted')
 }
@@ -5109,7 +5128,7 @@ function readonlyFilterCurrentValues(part: ToolPart): ExportFilterItemInput[] {
  * <p>为什么需要：停止与回车同 tick 的竞态里，"被停止的旧轮"与"刚发出的新轮"两个 `send()`
  * 同时在飞。旧轮的 `ai.send()` 因轮次身份被换掉而收尾为 `interrupted`（不是 `cancelled`），
  * 于是走失败还原把**旧轮自己的草稿**（= 上一条用户消息）写回输入框；新轮随后被 409 拒，
- * 其还原又被 `inputText !== ''`（误判成"用户刚输入了新内容"）挡掉 ⇒ 用户刚打的草稿被
+ * 其还原又被 `inputText` 非空（误判成"用户刚输入了新内容"）挡掉 ⇒ 用户刚打的草稿被
  * 上一条用户消息静默覆盖。代次判定把"输入框的主人"收窄成**最后一次发送与当前会话**。
  */
 let sendGeneration = 0
@@ -5152,7 +5171,7 @@ async function confirmSessionAliveBeforeSend(): Promise<boolean> {
 
 async function send(): Promise<void> {
   const draft = inputText.value
-  const text = draft.trim()
+  const text = trim(draft)
   if (!text) {
     // 空内容静默（用户没输入，不值得打扰）
     return
@@ -5188,7 +5207,7 @@ async function send(): Promise<void> {
     return
   }
   // 用户已在流式中写入新内容：不覆盖。
-  if (inputText.value !== '') {
+  if (!isEmpty(inputText.value)) {
     return
   }
   // 只有「**本条**确实被自动恢复接管」才不回稿 —— 判据必须同时满足三件：
@@ -5244,12 +5263,12 @@ function messageCopyText(message: ChatMessage): string {
         .filter((part): part is ToolPart => part.kind === 'tool' && shouldShowToolPart(part))
         .map((part) => toolSummary(part))
   ]
-  return sections.filter((section) => section.trim() !== '').join('\n\n')
+  return join(sections.filter((section) => !isEmpty(trim(section))), '\n\n')
 }
 
 /** 复制按钮显示判据与复制内容同源：parts 正文 + 可见工具摘要非空才显示。 */
 function hasCopyableContent(message: ChatMessage): boolean {
-  return messageCopyText(message).trim() !== ''
+  return !isEmpty(trim(messageCopyText(message)))
 }
 
 function setCopyFeedback(id: string, ok: boolean, empty = false): void {
@@ -5265,7 +5284,7 @@ function setCopyFeedback(id: string, ok: boolean, empty = false): void {
 
 /** 普通复制只接收正文与可见工具摘要，不读取工具原始参数、结果与诊断详情。 */
 async function copyText(id: string, text: string): Promise<void> {
-  if (text.trim() === '') {
+  if (isEmpty(trim(text))) {
     setCopyFeedback(id, false, true)
     return
   }
@@ -5284,8 +5303,8 @@ async function copyMessage(message: ChatMessage): Promise<void> {
 const newChatWaiting = computed(() => ai.suspended
     || ai.pendingConfirm !== null
     || ai.activeForm !== null
-    || ai.queuedForms.length > 0)
-const newChatNeedsConfirmation = computed(() => ai.messages.length > 0 || ai.loading || newChatWaiting.value)
+    || !isEmpty(ai.queuedForms))
+const newChatNeedsConfirmation = computed(() => !isEmpty(ai.messages) || ai.loading || newChatWaiting.value)
 const newChatNote = computed(() => {
   if (newChatWaiting.value) {
     return t('ai.panel.newChatConfirm.pendingNote')
@@ -5312,7 +5331,7 @@ async function newChat(): Promise<void> {
   lines.push(t('ai.panel.newChatConfirm.draftNote'))
   try {
     await ElMessageBox.confirm(
-      lines.join('\n'),
+      join(lines, '\n'),
       t('ai.panel.newChatConfirm.title'),
       {
         type: 'warning',
@@ -5341,7 +5360,7 @@ function isGateSubmitting(toolCallId: string): boolean {
 
 /** R-166 口径③：该门卡是否处于 409 之后的「已提交，同步中…」瞬态。 */
 function isGateSyncing(toolCallId: string): boolean {
-  return ai.gateSubmissionOf(toolCallId)?.syncing === true
+  return defaultTo(ai.gateSubmissionOf(toolCallId)?.syncing, false)
 }
 
 // ── 不可撤销确认卡的复选框 ──────────────────────────────────────────────────────
@@ -5353,7 +5372,7 @@ function isGateAcked(toolCallId: string): boolean {
 
 /** 不可撤销卡还差这一步：`批准` 置灰 + 提示行出现的唯一判据。 */
 function hasGateAckRequirement(part: ToolPart): boolean {
-  return part.irreversible === true && !isGateAcked(part.toolCallId)
+  return defaultTo(part.irreversible, false) && !isGateAcked(part.toolCallId)
 }
 
 /**
@@ -5377,7 +5396,7 @@ function onGateAckChange(toolCallId: string, event: Event): void {
   if (ai.businessWriteBlocked) {
     return
   }
-  const checked = (event.target as HTMLInputElement | null)?.checked === true
+  const checked = defaultTo((event.target as HTMLInputElement | null)?.checked, false)
   if (checked) {
     ai.ackGate(toolCallId)
     return
@@ -5449,7 +5468,7 @@ function formQueuePosition(toolCallId: string): number {
 }
 
 function formQueueTotal(): number {
-  return ai.queuedForms.length + (ai.activeForm === null ? 0 : 1)
+  return size(ai.queuedForms) + (ai.activeForm === null ? 0 : 1)
 }
 
 /**
@@ -5478,7 +5497,7 @@ function onFormDraft(values: Record<string, unknown>): void {
   ai.updateFormDraft(values)
 }
 
-// 批2（权威翻转）：滚动指纹基本为 **parts 口径**（§6.3 清单）—— messages.length + 末消息段数 +
+// 批2（权威翻转）：滚动指纹基本为 **parts 口径**（§6.3 清单）—— 消息总数与末消息段数（`size`）+
 // 末段的 kind/文本长度/段状态。内容增量都体现在"末段文本长度"上，工具帧的状态变化体现在"末段 status"。
 // 末项**仍读旧投影** `last.pendingCall.status` —— 挂起段的
 // requiresAction 翻转/收敛只改派生投影、未必改末段自身 status，故保留投影读点兜底触发跟随。
@@ -5488,11 +5507,11 @@ function onFormDraft(values: Record<string, unknown>): void {
 // 指纹里只为"再测一次"，量出来尺寸没变就不滚。
 watch(
     () => {
-      const last = ai.messages[ai.messages.length - 1]
-      const tail = last ? last.parts[last.parts.length - 1] : undefined
+      const lastMessage = last(ai.messages)
+      const tail = lastMessage ? last(lastMessage.parts) : undefined
       const tailText = tail && (tail.kind === 'text' || tail.kind === 'reasoning') ? tail.text.length : 0
       const tailStatus = tail && tail.kind === 'tool' ? tail.status : ''
-      return `${ai.messages.length}|${last ? last.parts.length : 0}|${tail ? tail.kind : ''}|${tailText}|${tailStatus}|${last && last.pendingCall ? last.pendingCall.status : ''}`
+      return `${size(ai.messages)}|${lastMessage ? size(lastMessage.parts) : 0}|${tail ? tail.kind : ''}|${tailText}|${tailStatus}|${lastMessage && lastMessage.pendingCall ? lastMessage.pendingCall.status : ''}`
     },
     async () => {
       // 内容增量证据：消息数 / 末消息段数 / 末段 kind / 末段正文变长 —— 文本变长必然改尺寸，
@@ -5507,14 +5526,14 @@ watch(
       stickShape = shape
       // R-165 S4：用户消息长度也会随历史回读变化 —— 只把**末条用户消息**标脏，
       // 不再逐 token 扫全部用户正文；助手流式 token 不产生任何 measure。
-      const last = ai.messages[ai.messages.length - 1]
-      if (last?.role === 'user') {
-        markUserMsgDirty(last.id)
+      const lastMessage = last(ai.messages)
+      if (lastMessage?.role === 'user') {
+        markUserMsgDirty(lastMessage.id)
       }
       // 批 D · D2①：watch 回调跑在**组件更新之前**（flush:'pre'），此时读到的 scrollHeight 还是
       // 旧内容的高度。统一调度在 DOM 补丁之后再测量、再钉底（跟随态下才钉，尊重用户上滑）。
       await nextTick()
-      if (dirtyUserMsgIds.size > 0) {
+      if (!isEmpty(dirtyUserMsgIds)) {
         measureUserMsgOverflow()
       }
       scheduleStickToBottom()
@@ -5551,11 +5570,11 @@ let stickCheckScheduled = false
 
 /** 当前内容形态（与滚动指纹同源口径）—— 基线必须等于**当前**现场，否则第一帧就会被误判成"变过"。 */
 function readStickShape(): { count: number; parts: number; kind: string; text: number } {
-  const last = ai.messages[ai.messages.length - 1]
-  const tail = last ? last.parts[last.parts.length - 1] : undefined
+  const lastMessage = last(ai.messages)
+  const tail = lastMessage ? last(lastMessage.parts) : undefined
   return {
-    count: ai.messages.length,
-    parts: last ? last.parts.length : 0,
+    count: size(ai.messages),
+    parts: lastMessage ? size(lastMessage.parts) : 0,
     kind: tail ? tail.kind : '',
     text: tail && (tail.kind === 'text' || tail.kind === 'reasoning') ? tail.text.length : 0
   }
@@ -5708,7 +5727,7 @@ function attachMessageViewObservers(): void {
  * 只删"当前不存在"的 id，流式增量（消息仍在）不触发任何清理。
  */
 watch(
-    () => ai.messages.map((message) => message.id).join('\u0000'),
+    () => join(ai.messages.map((message) => message.id), '\u0000'),
     () => {
       pruneUserMessageState()
       // 消息树在本帧 patch 之后才摘节点：等 DOM 落地再判"是否还在当前容器里"。
@@ -5764,7 +5783,7 @@ function onContentResized(entries: ResizeObserverEntry[] = []): void {
     for (const id of userBodyEls.keys()) {
       markUserMsgDirty(id)
     }
-    if (dirtyUserMsgIds.size > 0) {
+    if (!isEmpty(dirtyUserMsgIds)) {
       scheduleUserMsgWidthMeasure()
     }
   }
@@ -5801,7 +5820,7 @@ onMounted(async () => {
   ai.startMirror()
   ai.startWorkspaceSync()
   void ai.probeHealth()
-  if (!ai.messages.length) {
+  if (isEmpty(ai.messages)) {
     await ai.loadHistory()
   }
   await checkPassiveSessionExpiry()
@@ -5858,7 +5877,7 @@ onBeforeUnmount(() => {
 defineExpose({
   __batch7aDebug: {
     get mermaidPendingSize() {
-      return mermaidPending.size
+      return size(mermaidPending)
     },
     get scrollBound() {
       return msgScrollBound
@@ -5867,7 +5886,7 @@ defineExpose({
       return Array.from(historyMdCache.keys())
     },
     get historyCacheSize() {
-      return historyMdCache.size
+      return size(historyMdCache)
     },
     get historyCacheBytes() {
       return historyMdCacheBytes
@@ -5879,7 +5898,7 @@ defineExpose({
       return historyMdMisses
     },
     get streamCacheSize() {
-      return streamMdCache.size
+      return size(streamMdCache)
     },
     get streamCacheBytes() {
       return streamMdCacheBytes

@@ -1,7 +1,7 @@
 import { markdownCodeRanges } from '@/utils/markdown'
 import { logCaughtError } from '@/utils/log-caught-error'
 import { translate } from '@/composables/useCopy'
-import {isEmpty, isBoolean, isInteger, isNil, isObjectLike, isPlainObject, isString} from 'lodash'
+import {endsWith, isEmpty, isArray, isBoolean, isInteger, isNil, isObjectLike, isPlainObject, isString, join, split, startsWith, times, toLower, trim} from 'lodash'
 
 
 const PROTOCOL_TAG_RE = /<\s*\/?\s*(knowledge_catalog|knowledge|tool_result)\s*>/gi
@@ -121,25 +121,26 @@ function containsOwn(value: Record<string, unknown>, key: string): boolean {
 }
 
 function isEnvelopeScalarShape(value: Record<string, unknown>): boolean {
-  return isBoolean(value.ok) && isString(value.outcome) && OUTCOMES.has(value.outcome)
-    && isBoolean(value.retryable) && isString(value.message)
+  return isBoolean(value.ok) && isString(value.outcome) && !isObjectLike(value.outcome) && OUTCOMES.has(value.outcome)
+    && isBoolean(value.retryable) && isString(value.message) && !isObjectLike(value.message)
     && isBoolean(value.truncated) && isInteger(value.originalChars)
     && Number.isInteger(value.returnedChars) && (value.originalChars as number) >= 0
     && (value.returnedChars as number) >= 0
 }
 
 function isEnvelopeOptionalFieldValid(value: Record<string, unknown>): boolean {
-  if (containsOwn(value, 'code') && !isNil(value.code) && !isString(value.code)) {
+  if (containsOwn(value, 'code') && !isNil(value.code) && (!isString(value.code) || isObjectLike(value.code))) {
     return false
   }
   if (containsOwn(value, 'target') && !isNil(value.target)
-    && (!isObjectLike(value.target) || Array.isArray(value.target))) {
+    && (!isObjectLike(value.target) || isArray(value.target))) {
     return false
   }
-  if (containsOwn(value, 'strategy') && !isNil(value.strategy) && !isString(value.strategy)) {
+  if (containsOwn(value, 'strategy') && !isNil(value.strategy) && (!isString(value.strategy) || isObjectLike(value.strategy))) {
     return false
   }
-  return !containsOwn(value, 'notice') || isNil(value.notice) || isString(value.notice)
+  return !containsOwn(value, 'notice') || isNil(value.notice)
+    || (isString(value.notice) && !isObjectLike(value.notice))
 }
 
 function isEnvelope(value: Record<string, unknown>): boolean {
@@ -167,11 +168,12 @@ function isReadToolResultShape(value: Record<string, unknown>): value is Record<
       return false
     }
   }
-  if (!isString(value.toolCallId) || value.toolCallId === '' || !isString(value.name)
+  if (!isString(value.toolCallId) || isObjectLike(value.toolCallId) || isEmpty(value.toolCallId)
+    || !isString(value.name) || isObjectLike(value.name)
     || !isNonNegativeInteger(value.offset) || !Number.isInteger(value.maxChars)
     || (value.maxChars as number) < 2 || (value.maxChars as number) > 8000
     || !isNonNegativeInteger(value.originalChars) || !isNonNegativeInteger(value.returnedChars)
-    || !isString(value.content)) {
+    || !isString(value.content) || isObjectLike(value.content)) {
     return false
   }
   return value.nextOffset === null || isNonNegativeInteger(value.nextOffset)
@@ -283,7 +285,9 @@ function maskMarkdownCode(text: string): MarkdownMask {
   }
   const unavailable = new Set(text)
   const tokens = new Map<string, string>()
-  const masked = text.split('')
+  // 掩码数组必须与 `markdownCodeRanges` 的 UTF-16 code unit 下标对齐：
+  // 空分隔 `split(text, '')` 会按 Unicode symbol 切分（emoji 只占 1 项），导致 `masked[cursor]` 落错位置。
+  const masked = times(text.length, (index) => text[index])
   for (const range of ranges) {
     let cursor = range.start
     while (cursor < range.end) {
@@ -310,31 +314,29 @@ function maskMarkdownCode(text: string): MarkdownMask {
     }
   }
   const characters = Array.from(tokens, ([source, token]) => ({ source, token }))
-  return { text: masked.join(''), characters, exhausted: false }
+  return { text: join(masked, ''), characters, exhausted: false }
 }
 
 function restoreMarkdownCode(text: string, characters: MaskedCharacter[]): string {
   let restored = text
   for (const character of characters) {
-    restored = restored.split(character.token).join(character.source)
+    restored = join(split(restored, character.token), character.source)
   }
   return restored
 }
 
 function plainSegment(text: string, protocol = false): string {
-  return text
-    .split('\n')
+  return join(split(text, '\n')
     .map((line) => projectLine(line, protocol))
-    .filter((line): line is string => line !== null)
-    .join('\n')
+    .filter((line): line is string => line !== null), '\n')
 }
 
 function projectLine(line: string, protocol: boolean): string | null {
-  const trimmed = line.trim()
+  const trimmed = trim(line)
   if (isEmpty(trimmed) || !protocol) {
     return line
   }
-  if (PROTOCOL_NOTICE_RE.test(trimmed) || trimmed.startsWith('app.ai.') || trimmed.startsWith('/api/ai/')) {
+  if (PROTOCOL_NOTICE_RE.test(trimmed) || startsWith(trimmed, 'app.ai.') || startsWith(trimmed, '/api/ai/')) {
     return null
   }
   const match = /^([A-Za-z_][A-Za-z0-9_]*)\s*[:=]\s*/.exec(trimmed)
@@ -350,7 +352,7 @@ function joinDisplaySegments(segments: string[]): string {
     if (isEmpty(segment)) {
       continue
     }
-    if (text !== '' && !text.endsWith('\n') && !segment.startsWith('\n')) {
+    if (!isEmpty(text) && !endsWith(text, '\n') && !startsWith(segment, '\n')) {
       text += '\n'
     }
     text += segment
@@ -359,12 +361,12 @@ function joinDisplaySegments(segments: string[]): string {
 }
 
 function partialTagSuffix(text: string): string {
-  const lower = text.toLowerCase()
+  const lower = toLower(text)
   let suffix = ''
   for (const tag of TAG_PREFIXES) {
     for (let length = 2; length <= Math.min(tag.length - 1, text.length); length += 1) {
       const candidate = lower.slice(-length)
-      if (tag.startsWith(candidate) && candidate.length > suffix.length) {
+      if (startsWith(tag, candidate) && candidate.length > suffix.length) {
         suffix = text.slice(-length)
       }
     }
@@ -436,7 +438,7 @@ function projectDisplayTextCore(text: string): string {
   for (const match of text.matchAll(PROTOCOL_TAG_RE)) {
     const index = match.index
     const token = match[0]
-    const tag = match[1].toLowerCase()
+    const tag = toLower(match[1])
     const closing = /^<\s*\//.test(token)
     output.push(plainSegment(text.slice(cursor, index)))
     if (closing) {

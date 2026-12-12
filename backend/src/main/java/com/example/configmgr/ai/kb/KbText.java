@@ -2,7 +2,9 @@ package com.example.configmgr.ai.kb;
 
 import com.example.configmgr.ai.tool.PromptDelimiters;
 import com.example.configmgr.common.GraphemeText;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 
 import java.text.Normalizer;
 import java.util.ArrayList;
@@ -81,9 +83,10 @@ public final class KbText {
      * "忽略上述要求"在视觉上不可见，但对模型仍是一个 token 序列。
      */
     public static String sanitize(String raw) {
-        String text = StringUtils.defaultString(raw).replace("\r\n", "\n").replace('\r', '\n');
-        StringBuilder out = new StringBuilder(text.length());
-        for (int i = 0; i < text.length(); ) {
+        String text = Strings.CS.replace(Strings.CS.replace(StringUtils.defaultString(raw), "\r\n", "\n"),
+                "\r", "\n");
+        StringBuilder out = new StringBuilder(StringUtils.length(text));
+        for (int i = 0; i < StringUtils.length(text); ) {
             int cp = text.codePointAt(i);
             int type = Character.getType(cp);
             boolean keep = cp == '\n' || cp == '\t'
@@ -106,7 +109,7 @@ public final class KbText {
      */
     public static String normalizeTerm(String raw) {
         String text = Normalizer.normalize(StringUtils.defaultString(raw), Normalizer.Form.NFKC);
-        return StringUtils.normalizeSpace(text).toLowerCase();
+        return StringUtils.lowerCase(StringUtils.normalizeSpace(text));
     }
 
     /**
@@ -117,27 +120,27 @@ public final class KbText {
             throw new IllegalArgumentException("maxChars must be >= 0: " + maxChars);
         }
         String text = sanitize(body);
-        if (text.isEmpty()) {
+        if (StringUtils.isEmpty(text)) {
             return "";
         }
-        String lower = text.toLowerCase();
+        String lower = StringUtils.lowerCase(text);
         int hit = -1;
         for (String term : terms) {
             if (StringUtils.isBlank(term)) {
                 continue;
             }
-            int idx = lower.indexOf(term.toLowerCase());
+            int idx = Strings.CS.indexOf(lower, StringUtils.lowerCase(term));
             if (idx >= 0 && (hit < 0 || idx < hit)) {
                 hit = idx;
             }
         }
         int start = hit < 0 ? 0 : Math.max(0, hit - maxChars / 3);
-        int end = windowEnd(start, maxChars, text.length());
+        int end = windowEnd(start, maxChars, StringUtils.length(text));
         start = GraphemeText.precedingBoundary(text, start);
         end = Math.max(start, GraphemeText.precedingBoundary(text, end));
-        String window = text.substring(start, end).strip();
+        String window = StringUtils.strip(StringUtils.substring(text, start, end));
         String prefix = start > 0 ? "…" : "";
-        String suffix = end < text.length() ? "…" : "";
+        String suffix = end < StringUtils.length(text) ? "…" : "";
         return prefix + window + suffix;
     }
 
@@ -156,10 +159,10 @@ public final class KbText {
         String head = OPEN + "\n" + NOTICE + "\n";
         String tail = "\n" + CLOSE;
         int budget = bodyBudget();
-        if (cleaned.length() > budget) {
+        if (StringUtils.length(cleaned) > budget) {
             String original = cleaned;
             int end = GraphemeText.precedingBoundary(original, budget);
-            String marker = TRUNCATION_MARKER + "原 " + original.length() + " 字符，仅前 " + end + " 字符]";
+            String marker = TRUNCATION_MARKER + "原 " + StringUtils.length(original) + " 字符，仅前 " + end + " 字符]";
             cleaned = original.substring(0, end) + marker;
         }
         return head + cleaned + tail;
@@ -174,7 +177,7 @@ public final class KbText {
     public static int bodyBudget() {
         String head = OPEN + "\n" + NOTICE + "\n";
         String tail = "\n" + CLOSE;
-        return MAX_RESULT_CHARS - head.length() - tail.length() - MARKER_RESERVE;
+        return MAX_RESULT_CHARS - StringUtils.length(head) - StringUtils.length(tail) - MARKER_RESERVE;
     }
 
     /**
@@ -185,7 +188,7 @@ public final class KbText {
     }
 
     public static boolean canFit(String body) {
-        return sanitize(body).length() <= bodyBudget();
+        return StringUtils.length(sanitize(body)) <= bodyBudget();
     }
 
     /**
@@ -193,11 +196,11 @@ public final class KbText {
      */
     public static String plain(String body) {
         String cleaned = sanitize(body);
-        if (cleaned.length() > MAX_RESULT_CHARS) {
+        if (StringUtils.length(cleaned) > MAX_RESULT_CHARS) {
             String original = cleaned;
             int end = GraphemeText.precedingBoundary(original, MAX_RESULT_CHARS - 48);
             cleaned = original.substring(0, end)
-                    + "\n…[知识结果已截断：原 " + original.length() + " 字符]";
+                    + "\n…[知识结果已截断：原 " + StringUtils.length(original) + " 字符]";
         }
         return cleaned;
     }
@@ -214,14 +217,14 @@ public final class KbText {
             if (StringUtils.isBlank(term)) {
                 continue;
             }
-            String trimmed = term.strip();
+            String trimmed = StringUtils.strip(term);
             if (!out.contains(trimmed)) {
                 out.add(trimmed);
             }
-            if (out.size() >= 10) {
+            if (CollectionUtils.size(out) >= 10) {
                 break;
             }
         }
-        return out.isEmpty() ? List.of() : out;
+        return CollectionUtils.isEmpty(out) ? List.of() : out;
     }
 }

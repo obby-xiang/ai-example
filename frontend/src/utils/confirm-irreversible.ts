@@ -4,6 +4,7 @@
  * beforeClose 是唯一确认闸：未勾选时不关闭对话框，取消和关闭始终放行。
  * 动作对象与后果保留在标题和正文，按钮使用简洁动作文案。
  */
+import { defaultTo } from 'lodash'
 import { h, ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { translate } from '@/composables/useCopy'
@@ -41,7 +42,7 @@ export async function confirmIrreversible(options: IrreversibleConfirmOptions): 
               class: 'mt-[2px] flex-none cursor-pointer accent-[#2563eb]',
               'data-testid': 'irreversible-ack-box',
               onChange: (event: Event) => {
-                acked.value = (event.target as HTMLInputElement | null)?.checked === true
+                acked.value = defaultTo((event.target as HTMLInputElement | null)?.checked, false)
               }
             }),
             h('span', { 'data-testid': 'irreversible-ack-label' }, options.ack)

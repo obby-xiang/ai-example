@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.context;
 
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 
 import java.util.List;
 import java.util.Locale;
@@ -39,9 +40,9 @@ public final class ContextOverflow {
             if (StringUtils.isEmpty(text)) {
                 continue;
             }
-            String lower = text.toLowerCase(Locale.ROOT);
+            String lower = StringUtils.lowerCase(text, Locale.ROOT);
             for (String marker : MARKERS) {
-                if (lower.contains(marker)) {
+                if (Strings.CS.contains(lower, marker)) {
                     return true;
                 }
             }

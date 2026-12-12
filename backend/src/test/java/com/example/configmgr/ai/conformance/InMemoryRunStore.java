@@ -873,7 +873,7 @@ public class InMemoryRunStore extends RunStore {
 	public List<com.example.configmgr.ai.tenant.RunKeyScope.IndexRef> allRunRecords() {
 		List<com.example.configmgr.ai.tenant.RunKeyScope.IndexRef> out = new ArrayList<>();
 		for (RunSnapshot snapshot : this.runs.values()) {
-			if (com.example.configmgr.ai.tenant.RunIdentityScope.usable(snapshot.getTenantId(),
+			if (com.example.configmgr.ai.tenant.RunIdentityScope.isUsable(snapshot.getTenantId(),
 					snapshot.getUserId())) {
 				out.add(new com.example.configmgr.ai.tenant.RunKeyScope.IndexRef(snapshot.getTenantId(),
 						snapshot.getUserId(), snapshot.getRunId()));
@@ -931,7 +931,7 @@ public class InMemoryRunStore extends RunStore {
 				new com.example.configmgr.ai.tenant.TenantUser(tenantId, userId);
 		List<RunSnapshot> visible = new ArrayList<>();
 		for (RunSnapshot snapshot : this.runs.values()) {
-			if (com.example.configmgr.ai.tenant.RunIdentityScope.usable(snapshot.getTenantId(),
+			if (com.example.configmgr.ai.tenant.RunIdentityScope.isUsable(snapshot.getTenantId(),
 					snapshot.getUserId())
 					&& snapshot.getTenantId() == owner.tenantId() && snapshot.getUserId() == owner.userId()) {
 				visible.add(snapshot);

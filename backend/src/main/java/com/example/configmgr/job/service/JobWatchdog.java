@@ -10,7 +10,6 @@ import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
-import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
 import org.springframework.stereotype.Component;
@@ -24,6 +23,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
@@ -239,9 +239,9 @@ public class JobWatchdog {
         body.put("skippedUnavailableTotal", this.skippedUnavailableTotal.get());
         body.put("skippedNotLeaderTotal", this.skippedNotLeaderTotal.get());
         body.put("issueSuppressedTotal", this.issueSuppressedTotal.get());
-        body.put("judgedTracked", this.judgedJobIds.size());
-        body.put("failClosedTracked", this.failClosedLogged.size());
-        body.put("lastScanAt", ObjectUtils.toString(this.lastScanAt, (String) null));
+        body.put("judgedTracked", CollectionUtils.size(this.judgedJobIds));
+        body.put("failClosedTracked", CollectionUtils.size(this.failClosedLogged));
+        body.put("lastScanAt", Objects.toString(this.lastScanAt, null));
         return body;
     }
 
@@ -270,7 +270,7 @@ public class JobWatchdog {
         // 同一作业可能在下一拍被二次判死（重复写 issue、重复累加计数）。
         // 因此这里不得加排序分页、不得按批拆分调用。
         List<Job> inFlight = this.jobRepository.findByStatusIn(IN_FLIGHT);
-        this.trackedLastScan = inFlight.size();
+        this.trackedLastScan = CollectionUtils.size(inFlight);
         this.lastScanAt = Instant.now(this.clock);
         retainTracked(inFlight);
         long nowMs = this.clock.millis();
@@ -307,10 +307,10 @@ public class JobWatchdog {
      * 见 {@link #scan()} 处的约束说明 —— 截断的"快照"会把这批作业误判成已离场。
      */
     private void retainTracked(List<Job> inFlight) {
-        if (this.judgedJobIds.isEmpty() && this.failClosedLogged.isEmpty()) {
+        if (CollectionUtils.isEmpty(this.judgedJobIds) && CollectionUtils.isEmpty(this.failClosedLogged)) {
             return;
         }
-        Set<Long> trackedIds = new HashSet<>(Math.max(16, inFlight.size() * 2));
+        Set<Long> trackedIds = new HashSet<>(Math.max(16, CollectionUtils.size(inFlight) * 2));
         CollectionUtils.collect(inFlight, Job::getId, trackedIds);
         this.judgedJobIds.retainAll(trackedIds);
         this.failClosedLogged.retainAll(trackedIds);

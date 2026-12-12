@@ -216,7 +216,7 @@ public class ToolResourceLocks {
         if (CollectionUtils.isEmpty(created)) {
             return;
         }
-        for (int i = created.size() - 1; i >= 0; i--) {
+        for (int i = CollectionUtils.size(created) - 1; i >= 0; i--) {
             Lease lease = created.get(i);
             try {
                 if (!this.leaseService.isReleased(lease)) {

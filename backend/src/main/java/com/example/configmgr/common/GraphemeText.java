@@ -1,5 +1,7 @@
 package com.example.configmgr.common;
 
+import org.apache.commons.lang3.StringUtils;
+
 import java.text.BreakIterator;
 import java.util.Locale;
 import java.util.Objects;
@@ -32,7 +34,7 @@ public final class GraphemeText {
     public static int followingBoundary(String text, int offset) {
         Objects.requireNonNull(text, "text");
         int clamped = clamp(text, offset);
-        if (clamped == text.length()) {
+        if (clamped == StringUtils.length(text)) {
             return clamped;
         }
         BreakIterator iterator = BreakIterator.getCharacterInstance(Locale.ROOT);
@@ -41,6 +43,6 @@ public final class GraphemeText {
     }
 
     private static int clamp(String text, int offset) {
-        return Math.max(0, Math.min(offset, text.length()));
+        return Math.max(0, Math.min(offset, StringUtils.length(text)));
     }
 }

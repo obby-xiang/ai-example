@@ -145,6 +145,7 @@
 </template>
 
 <script setup lang="ts">
+import { defaultTo, trim } from 'lodash'
 import { useI18n } from 'vue-i18n'
 /**
  * 任务中心（五页之①）。
@@ -229,7 +230,7 @@ function onVisibilityChange(): void {
  * 草稿有实质改动时页码回到第一页（否则新筛选可能落在空页上）。
  */
 function canCommitFilterDraft(): boolean {
-  const keyword = filterKeyword.value.trim()
+  const keyword = trim(filterKeyword.value)
   if (
     keyword === taskStore.filterKeyword &&
     filterType.value === taskStore.filterType &&
@@ -247,7 +248,7 @@ function canCommitFilterDraft(): boolean {
 }
 
 function applyFilters(): void {
-  const keyword = filterKeyword.value.trim()
+  const keyword = trim(filterKeyword.value)
   filterKeyword.value = keyword
   taskStore.applyFilters({
     keyword,
@@ -417,7 +418,7 @@ function defaultTaskTitle(type: TaskType): string {
 
 async function createTask(): Promise<void> {
   // 名称非必填：留空取默认名；title 恒为非空字符串（后端列为 NOT NULL，传 null 会 500）
-  const title = createForm.title.trim() || defaultTaskTitle(createForm.type)
+  const title = trim(createForm.title) || defaultTaskTitle(createForm.type)
   creating.value = true
   try {
     const task = await taskStore.createTask(createForm.type, title)
@@ -449,7 +450,7 @@ onMounted(() => {
   disposeJobEvents = onWorkspaceEvent('ui_event_result', (payload) => {
     const result = payload as { event?: unknown; handled?: unknown } | null
     // 被拒 / 失败的动作没有改变列表事实（失败不记"已同步"）⇒ 不构成"事件后"
-    if (result?.handled === false) {
+    if (!defaultTo(result?.handled, true)) {
       return
     }
     const event: unknown = result?.event

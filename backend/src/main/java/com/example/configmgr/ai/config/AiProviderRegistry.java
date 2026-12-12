@@ -5,7 +5,9 @@ import com.example.configmgr.ai.gate.SpToolCallingManager;
 import io.micrometer.observation.ObservationRegistry;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.api.BaseChatMemoryAdvisor;
@@ -161,13 +163,13 @@ public class AiProviderRegistry {
         ensureConfigVersion();
         String key = resolved.runtimeKey();
         ProviderRuntime cached = this.runtimes.get(key);
-        if (cached != null && cached.modelId().equals(resolved.modelId())) {
+        if (cached != null && Strings.CS.equals(cached.modelId(), resolved.modelId())) {
             return cached;
         }
         synchronized (this.buildLock) {
             long lockedVersion = ensureConfigVersionLocked();
             cached = this.runtimes.get(key);
-            if (cached != null && cached.modelId().equals(resolved.modelId())) {
+            if (cached != null && Strings.CS.equals(cached.modelId(), resolved.modelId())) {
                 return cached;
             }
             // 同 key 换模型 = 轻量重绑：复用已有的 OpenAiApi（不重建 WebClient）。
@@ -234,7 +236,7 @@ public class AiProviderRegistry {
         if (version == last) {
             return;
         }
-        int evicted = this.runtimes.size();
+        int evicted = MapUtils.size(this.runtimes);
         this.runtimes.clear();
         this.lastEvictedConfigVersion.set(version);
         if (evicted > 0) {
@@ -286,7 +288,7 @@ public class AiProviderRegistry {
      * 模型能力位（{@code supports_tool_calling}；无行可查时按支持处理，避免误拦）。
      */
     public boolean supportsToolCalling(Long providerId, String modelId) {
-        return this.configService.supportsToolCalling(providerId, modelId);
+        return this.configService.isToolCallingSupported(providerId, modelId);
     }
 
     /**
@@ -310,9 +312,9 @@ public class AiProviderRegistry {
                                       Overrides overrides) {
         ensureConfigVersion();
         ProviderRuntime base = runtimeFor(resolved);
-        String effectiveModel = StringUtils.isNotBlank(modelId) ? modelId.trim() : base.modelId();
+        String effectiveModel = StringUtils.isNotBlank(modelId) ? StringUtils.trim(modelId) : base.modelId();
         Overrides effectiveOverrides = ObjectUtils.getIfNull(overrides, Overrides.NONE);
-        if (effectiveModel.equals(base.modelId()) && effectiveOverrides.isEmpty()) {
+        if (Strings.CS.equals(effectiveModel, base.modelId()) && effectiveOverrides.isEmpty()) {
             return base;
         }
         OpenAiChatOptions options = buildOptions(effectiveModel, effectiveOverrides,
@@ -353,7 +355,7 @@ public class AiProviderRegistry {
         }
         ensureConfigVersion();
         OpenAiApi api = apiForFrozenRequest(resolved);
-        String effectiveModel = StringUtils.isNotBlank(modelId) ? modelId.trim() : resolved.modelId();
+        String effectiveModel = StringUtils.isNotBlank(modelId) ? StringUtils.trim(modelId) : resolved.modelId();
         OpenAiChatOptions options = buildOptions(effectiveModel, Overrides.NONE);
         options.setExtraBody(null);
         mergeRequestExtraBody(options, requestExtraBody);
@@ -372,7 +374,7 @@ public class AiProviderRegistry {
      * 缓存条目数（取证/热生效用例：换 base-url 后仍是 1 条；条目身份变了才说明真的重建）。
      */
     public int runtimeCount() {
-        return this.runtimes.size();
+        return MapUtils.size(this.runtimes);
     }
 
     /**
@@ -394,7 +396,7 @@ public class AiProviderRegistry {
             log.warn("cannot read config version while clearing provider runtimes (next use realigns)", ex);
         }
         synchronized (this.buildLock) {
-            int evicted = this.runtimes.size();
+            int evicted = MapUtils.size(this.runtimes);
             this.runtimes.clear();
             // 手动/写路径的"全清"连 HTTP 客户端一起清（KEK 轮换等安全面操作）。
             this.apis.clear();
@@ -465,7 +467,7 @@ public class AiProviderRegistry {
 
     private ChatModel newModel(OpenAiApi api, OpenAiChatOptions options, Long providerId, Boolean reasoningReplay) {
         boolean replayEnabled = reasoningReplay == null
-                ? this.configService.supportsReasoning(providerId, options.getModel()) : reasoningReplay;
+                ? this.configService.isReasoningSupported(providerId, options.getModel()) : reasoningReplay;
         return new ReasoningAwareOpenAiChatModel(api, options, this.toolCallingManager,
                 // 超时面治理批① 第 2 项：默认策略显式化为「仅瞬时故障 + 0.5s×2 上限 5s + 抖动」
                 //（见 AiRetryDefaults；自有的 retryTemplate bean 由 AiRetryConfig 提供，
@@ -527,7 +529,7 @@ public class AiProviderRegistry {
     }
 
     private static void mergeRequestExtraBody(OpenAiChatOptions options, Map<String, Object> requestExtraBody) {
-        if (requestExtraBody == null || requestExtraBody.isEmpty()) {
+        if (requestExtraBody == null || MapUtils.isEmpty(requestExtraBody)) {
             return;
         }
         Map<String, Object> merged = new LinkedHashMap<>(ObjectUtils.getIfNull(options.getExtraBody(), Map.of()));
@@ -575,7 +577,7 @@ public class AiProviderRegistry {
 
     private void applyDouble(String settingKey, String raw, Consumer<Double> setter) {
         try {
-            double value = Double.parseDouble(raw.trim());
+            double value = Double.parseDouble(StringUtils.trim(raw));
             if (!Double.isFinite(value)) {
                 throw new NumberFormatException("non-finite value");
             }
@@ -588,7 +590,7 @@ public class AiProviderRegistry {
 
     private void applyMaxTokens(String settingKey, String raw, Consumer<Integer> setter) {
         try {
-            int value = Integer.parseInt(raw.trim());
+            int value = Integer.parseInt(StringUtils.trim(raw));
             if (value <= 0) {
                 throw new NumberFormatException("must be a positive integer");
             }
@@ -601,6 +603,6 @@ public class AiProviderRegistry {
 
     private static String abbreviate(String raw) {
         String text = StringUtils.trimToEmpty(raw);
-        return text.length() <= 32 ? text : text.substring(0, 32) + "…";
+        return StringUtils.length(text) <= 32 ? text : StringUtils.left(text, 32) + "…";
     }
 }

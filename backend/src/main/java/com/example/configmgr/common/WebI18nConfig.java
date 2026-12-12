@@ -3,6 +3,7 @@ package com.example.configmgr.common;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
@@ -98,7 +99,7 @@ public class WebI18nConfig {
             if (StringUtils.isBlank(range) || "*".equals(range)) {
                 return null;
             }
-            String tag = range.startsWith("*-") ? "" : range;
+            String tag = Strings.CS.startsWith(range, "*-") ? "" : range;
             Locale declared;
             try {
                 declared = Locale.forLanguageTag(tag);
@@ -111,7 +112,7 @@ public class WebI18nConfig {
                 return null;
             }
             for (Locale supported : SUPPORTED_LOCALES) {
-                if (supported.getLanguage().equalsIgnoreCase(language)) {
+                if (Strings.CI.equals(supported.getLanguage(), language)) {
                     return supported;
                 }
             }

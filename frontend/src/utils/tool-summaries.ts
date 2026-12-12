@@ -18,6 +18,7 @@
  */
 
 import { translate, type CopyArgs } from '@/composables/useCopy'
+import {isEmpty, isArray, isNumber, isObjectLike, isString, size} from 'lodash'
 import type { ToolPart, ToolRunStatus } from '@/types/ai'
 import { TOOL_STATUSES, toolArgsOf } from '@/utils/blocks'
 import {
@@ -46,12 +47,12 @@ function optional(key: string, params?: CopyArgs): string | null {
 
 function str(args: ToolArgs, key: string): string {
   const value = args[key]
-  return typeof value === 'string' && value ? value : ''
+  return isString(value) && !isObjectLike(value) && !isEmpty(value) ? value : ''
 }
 
 function num(args: ToolArgs, key: string): string {
   const value = args[key]
-  return typeof value === 'number' ? String(value) : typeof value === 'string' && value ? value : ''
+  return isNumber(value) ? String(value) : isString(value) && !isObjectLike(value) && !isEmpty(value) ? value : ''
 }
 
 function taskTypeLabel(args: ToolArgs): string {
@@ -110,7 +111,7 @@ function summaryFor(name: string, args: ToolArgs): string | null {
       return taskId ? optional('tool.restore_task.withTask', { taskId }) : optional('tool.restore_task.summary')
     case 'download_export_files': {
       const codes = args['defCodes']
-      const count = Array.isArray(codes) ? codes.length : 0
+      const count = isArray(codes) ? size(codes) : 0
       return count > 0
         ? optional('tool.download_export_files.withCount', { count })
         : optional('tool.download_export_files.summary')

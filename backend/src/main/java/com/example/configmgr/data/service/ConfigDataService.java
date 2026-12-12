@@ -68,10 +68,10 @@ public class ConfigDataService {
         }
         List<ConfigDataRow> matched = filterRows(defCode, scopeKey, condition, fieldTypes);
         PageRequest pageable = PageRequest.of(page, size);
-        int from = (int) Math.min(pageable.getOffset(), matched.size());
+        int from = (int) Math.min(pageable.getOffset(), CollectionUtils.size(matched));
         long requestedEnd = (long) from + pageable.getPageSize();
-        int to = (int) Math.min(requestedEnd, matched.size());
-        return new PageImpl<>(matched.subList(from, to), pageable, matched.size());
+        int to = (int) Math.min(requestedEnd, CollectionUtils.size(matched));
+        return new PageImpl<>(matched.subList(from, to), pageable, CollectionUtils.size(matched));
     }
 
     /**
@@ -243,6 +243,6 @@ public class ConfigDataService {
                 dataRowRepository.delete(row);
             }
         }
-        return protectedRows.isEmpty() ? List.of() : protectedRows;
+        return CollectionUtils.isEmpty(protectedRows) ? List.of() : protectedRows;
     }
 }

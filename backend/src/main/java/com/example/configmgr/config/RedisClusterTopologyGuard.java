@@ -2,6 +2,7 @@ package com.example.configmgr.config;
 
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.Profile;
@@ -58,7 +59,7 @@ public class RedisClusterTopologyGuard {
                     + NODES_ENV + " as a comma-separated host:port list for " + NODES_PROPERTY);
         }
         for (String node : nodes) {
-            if (StringUtils.isBlank(node) || node.contains("${")) {
+            if (StringUtils.isBlank(node) || Strings.CS.contains(node, "${")) {
                 throw new IllegalStateException("cluster profile has an unresolved Redis seed node (current = " + node
                         + "); configure environment variable " + NODES_ENV + " as a comma-separated host:port list");
             }

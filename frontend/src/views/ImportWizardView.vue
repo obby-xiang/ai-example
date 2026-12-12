@@ -51,23 +51,23 @@
       <div
           class="flex items-center gap-3 my-3"
       >
-        <el-button v-if="!isReadOnly" size="small" :disabled="!selectedDefs.length" :loading="busy === 'templates'"
+        <el-button v-if="!isReadOnly" size="small" :disabled="isEmpty(selectedDefs)" :loading="busy === 'templates'"
                    @click="downloadTemplates">
-          {{ t('views.import.downloadTemplate', {format: selectedDefs.length > 1 ? 'zip' : 'xlsx'}) }}
+          {{ t('views.import.downloadTemplate', {format: size(selectedDefs) > 1 ? 'zip' : 'xlsx'}) }}
         </el-button>
         <el-upload
             v-if="!isReadOnly"
             :auto-upload="false"
             :show-file-list="false"
             :accept="UPLOAD_ACCEPT"
-            :disabled="!selectedDefs.length || busy === 'upload'"
+            :disabled="isEmpty(selectedDefs) || busy === 'upload'"
             :on-change="handleUpload"
         >
-          <el-button size="small" type="primary" :loading="busy === 'upload'" :disabled="!selectedDefs.length">
+          <el-button size="small" type="primary" :loading="busy === 'upload'" :disabled="isEmpty(selectedDefs)">
             {{ t('views.import.upload') }}
           </el-button>
         </el-upload>
-        <el-button v-if="!isReadOnly" size="small" :disabled="!selectedDefs.length" :loading="busy === 'flush'"
+        <el-button v-if="!isReadOnly" size="small" :disabled="isEmpty(selectedDefs)" :loading="busy === 'flush'"
                    @click="flushEditors">
           {{ t('views.import.saveDraft') }}
         </el-button>
@@ -76,7 +76,7 @@
         </span>
       </div>
 
-      <template v-if="editorDefs.length">
+      <template v-if="!isEmpty(editorDefs)">
         <div>
           <el-tabs v-model="activeEditorTab" type="border-card" @tab-change="onEditorTabChange">
             <el-tab-pane v-for="def in editorDefs" :key="def.code" :name="def.code">
@@ -191,7 +191,7 @@
             </div>
           </div>
         </template>
-        <el-empty v-if="!staging.length" :description="t('views.import.emptyStaging')" :image-size="60"/>
+        <el-empty v-if="isEmpty(staging)" :description="t('views.import.emptyStaging')" :image-size="60"/>
         <el-collapse v-else v-model="stagingOpen">
           <el-collapse-item v-for="group in staging" :key="group.defCode" :name="group.defCode">
             <template #title>
@@ -249,7 +249,7 @@
           show-icon
           class="mb-3"
           :title="t('views.import.conflictTitle', { message: publishConflict.message })"
-          :description="t('views.import.conflictDesc', { jobId: publishConflict.jobId, status: publishConflict.jobStatus, keys: publishConflict.issueKeys.slice(0, 8).join('、'), more: publishConflict.issueKeys.length > 8 ? t('views.import.conflictMore') : '' })"
+          :description="t('views.import.conflictDesc', { jobId: publishConflict.jobId, status: publishConflict.jobStatus, keys: join(take(publishConflict.issueKeys, 8), '、'), more: size(publishConflict.issueKeys) > 8 ? t('views.import.conflictMore') : '' })"
       />
 
       <JobProgress
@@ -280,7 +280,7 @@ import {useI18n} from 'vue-i18n'
 import {computed, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
 import {onBeforeRouteLeave, useRoute, useRouter} from 'vue-router'
 import {ElMessage, ElMessageBox, type UploadFile} from 'element-plus'
-import {compact, find, head, isEmpty, isNil, isObjectLike} from 'lodash'
+import {compact, defaultTo, find, head, isEmpty, isNil, isObjectLike, join, size, take} from 'lodash'
 import DefSelector from '@/components/wizard/DefSelector.vue'
 import JobProgress from '@/components/JobProgress.vue'
 import SpreadGrid from '@/components/SpreadGrid.vue'
@@ -338,7 +338,7 @@ type BusyKind = 'persist' | 'templates' | 'upload' | 'flush' | 'check' | 'import
 const STEP_KEYS = TaskSteps.IMPORT
 /** 步骤文案（i18n L-69：label 由 locale 派生，渲染期读 ⇒ 切语言即重算） */
 const WIZARD_STEPS = computed(() => [
-  {key: STEP_KEYS[0], label: t('views.import.steps.upload')},
+  {key: head(STEP_KEYS)!, label: t('views.import.steps.upload')},
   {key: STEP_KEYS[1], label: t('views.import.steps.check')},
   {key: STEP_KEYS[2], label: t('views.import.steps.import')},
   {key: STEP_KEYS[3], label: t('views.import.steps.publish')}
@@ -575,7 +575,7 @@ function cellValue(row: ConfigStagingRow, fieldCode: string): string {
 function syncSelectedDefsToWorkspace(source: WorkspaceActionSource = 'UI'): void {
   const codes = [...selectedDefs.value]
   const current = new Set(workspace.selectedDefs)
-  if (current.size === codes.length && codes.every((code) => current.has(code))) {
+  if (size(current) === size(codes) && codes.every((code) => current.has(code))) {
     return
   }
   workspace.setSelectedDefs(codes, 'REPLACE', source)
@@ -668,7 +668,7 @@ async function canAwaitDefinitionsReady(timeoutMs = DEFINITIONS_READY_TIMEOUT_MS
   })
   try {
     const ok = await Promise.race([defsInFlight, expired])
-    return ok === true && !isEmpty(defs.value)
+    return defaultTo(ok, false) && !isEmpty(defs.value)
   } finally {
     if (timer !== null) {
       clearTimeout(timer)
@@ -1038,7 +1038,7 @@ async function attachJob(
  * 不得借这两个动作把选择集写进 task_items。
  */
 async function persistSelection(forTask: string | null = taskId.value): Promise<void> {
-  if (forTask === null || selectedDefs.value.length === 0) {
+  if (forTask === null || isEmpty(selectedDefs.value)) {
     return
   }
   await tasksApi.selectDefs(forTask, [...selectedDefs.value])
@@ -1056,14 +1056,14 @@ async function downloadTemplates(): Promise<void> {
     ElMessage.warning(t('views.import.msg.noTaskBound'))
     return
   }
-  if (selectedDefs.value.length === 0) {
+  if (isEmpty(selectedDefs.value)) {
     ElMessage.warning(t('views.import.msg.pickDefs'))
     return
   }
   busy.value = 'templates'
   try {
     const blob = await tasksApi.downloadTemplates(taskId.value, [...selectedDefs.value])
-    const name = selectedDefs.value.length === 1
+    const name = size(selectedDefs.value) === 1
         ? xlsxFileName(head(selectedDefs.value) ?? '', defName(head(selectedDefs.value) ?? ''))
         : `templates-${taskId.value}.zip`
     downloadBlob(blob, name)
@@ -1120,7 +1120,7 @@ async function canConfirmDirtyBeforeUpload(): Promise<boolean> {
   }
   return await canConfirmDiscardEdits(
       t('views.import.dialog.unsavedUploadTitle'),
-      t('views.import.msg.unsavedUploadConfirm', {codes: [...dirtyDefs].join('、')}),
+      t('views.import.msg.unsavedUploadConfirm', {codes: join([...dirtyDefs], '、')}),
       t('views.import.dialog.unsavedUploadConfirm')
   )
 }
@@ -1140,7 +1140,7 @@ async function showUnmatchedFiles(files: string[] | undefined): Promise<void> {
     return
   }
   await ElMessageBox.alert(
-      h('span', {class: 'whitespace-pre-line'}, files.join('\n')),
+      h('span', {class: 'whitespace-pre-line'}, join(files, '\n')),
       t('views.import.unmatchedFiles'),
       {type: 'warning'}
   )
@@ -1187,13 +1187,13 @@ async function uploadOne(file: File): Promise<string> {
     const matched = result.matchedFiles ?? []
     applyUploadedMatches(matched)
     await showUnmatchedFiles(result.unmatchedFiles)
-    ElMessage.success(t('views.import.msg.uploadedMatched', {count: matched.length}))
+    ElMessage.success(t('views.import.msg.uploadedMatched', {count: size(matched)}))
     // 用服务端刚存下的文件刷新编辑区（保证"所见即服务端所有"）
     await nextTick()
     // **只**重载本次被替换的配置项 —— 整页 `loadEditors(true)` 会把其它配置项
     // 未保存的编辑一并换成服务端旧文件（这正是不该被上传偷偷带走的数据）
     await loadEditors(true, matched.map((item) => item.defCode))
-    return `已上传并匹配 ${matched.length} 个文件`
+    return `已上传并匹配 ${size(matched)} 个文件`
   } catch (error) {
     logCaughtError(error, 'views/ImportWizardView.vue:891')
     const message = t('views.import.msg.uploadFailed')
@@ -1235,12 +1235,12 @@ let editorLoadKey: string | null = null
 
 /** 在途编辑区批次的结构键：代次 + 任务 + 选择集 + only。 */
 function editorBatchKey(only?: readonly string[]): string {
-  return [
+  return join([
     taskGeneration,
     taskId.value ?? '',
-    selectedDefs.value.join('\u0000'),
-    only === undefined ? '*' : `only:${only.join('\u0000')}`
-  ].join('\u0001')
+    join(selectedDefs.value, '\u0000'),
+    only === undefined ? '*' : `only:${join(only, '\u0000')}`
+  ], '\u0001')
 }
 
 async function loadEditors(force = false, only?: readonly string[]): Promise<void> {
@@ -1249,7 +1249,7 @@ async function loadEditors(force = false, only?: readonly string[]): Promise<voi
     resetDefinitionsRetryCooldown()
   }
   // 非 force 空目标没有可载入项，不占用单飞
-  if (!force && (only === undefined ? isEmpty(selectedDefs.value) : only.length === 0)) {
+  if (!force && (only === undefined ? isEmpty(selectedDefs.value) : isEmpty(only))) {
     return
   }
   if (editorLoadInFlight !== null) {
@@ -1340,7 +1340,7 @@ async function loadEditorsNow(force: boolean, only?: readonly string[]): Promise
         }
         const {missingHeaders} = await grid.loadFromXlsx(blob, def.fields)
         if (!isEmpty(missingHeaders)) {
-          ElMessage.warning(t('views.import.msg.missingHeaders', {code: def.code, headers: missingHeaders.join(', ')}))
+          ElMessage.warning(t('views.import.msg.missingHeaders', {code: def.code, headers: join(missingHeaders, ', ')}))
         }
         if (generation !== taskGeneration) {
           return
@@ -1483,12 +1483,12 @@ async function flushEditors(): Promise<FlushOutcome> {
         const first = head(issues)
         ElMessage.warning(t('views.import.msg.localIssues', {
           code: def.code,
-          count: issues.length,
+          count: size(issues),
           row: first?.rowIndex ?? '',
           reason: first ? excelIssueText(first, t) : ''
         }))
         ok = false
-        failureReason = `${def.code} 存在 ${issues.length} 处本地校验问题（如第 ${first?.rowIndex ?? ''} 行：${first?.reason ?? ''}）`
+        failureReason = `${def.code} 存在 ${size(issues)} 处本地校验问题（如第 ${first?.rowIndex ?? ''} 行：${first?.reason ?? ''}）`
         continue
       }
       const blob = await grid.toXlsxBlob()
@@ -1506,9 +1506,9 @@ async function flushEditors(): Promise<FlushOutcome> {
     }
     if (!isEmpty(skipped)) {
       ok = false
-      const skippedReason = `${skipped.join('、')} 的编辑区未载入（文件读取失败或载入未完成），本次未写回`
+      const skippedReason = `${join(skipped, '、')} 的编辑区未载入（文件读取失败或载入未完成），本次未写回`
           + ' —— 请先重试打开对应编辑区，再推进'
-      ElMessage.warning(t('views.import.msg.editorsNotLoaded', {codes: skipped.join('、')}))
+      ElMessage.warning(t('views.import.msg.editorsNotLoaded', {codes: join(skipped, '、')}))
       failureReason = failureReason ? `${failureReason}；${skippedReason}` : skippedReason
     }
     if (ok) {
@@ -1582,7 +1582,7 @@ async function flushDirtyDefs(
         const first = head(issues)
         failed.push(t('views.import.msg.localIssuesDetail', {
           code,
-          count: issues.length,
+          count: size(issues),
           row: first?.rowIndex ?? '',
           reason: first ? excelIssueText(first, t) : ''
         }))
@@ -1605,7 +1605,7 @@ async function flushDirtyDefs(
       }
     }
     // 尽量写回后仍失败的那些：把「丢数据」的决定交回用户（reason 逐项点名，不统一甩锅）
-    return isEmpty(failed) ? {ok: true} : {ok: false, reason: failed.join('；')}
+    return isEmpty(failed) ? {ok: true} : {ok: false, reason: join(failed, '；')}
   } catch (error) {
     return {ok: false, reason: userFacingErrorText(error, t('views.import.msg.draftSaveFailed'))}
   } finally {
@@ -1664,7 +1664,7 @@ async function canSettleDirtyBeforeSwitch(from: string): Promise<boolean> {
       t('views.import.dialog.unsavedSwitchTitle'),
       t('views.import.dialog.unsavedSwitchConfirm'),
       (reason) => t('views.import.msg.unsavedSwitchConfirm', {
-        codes: codes.join('、'),
+        codes: join(codes, '、'),
         taskId: from,
         reason
       })
@@ -1690,7 +1690,7 @@ async function canSettleDirtyBeforeDeselect(codes: readonly string[]): Promise<b
       t('views.import.dialog.unsavedDeselectTitle'),
       t('views.import.dialog.unsavedDeselectConfirm'),
       (reason) => t('views.import.msg.unsavedDeselectConfirm', {
-        codes: codes.join('、'),
+        codes: join(codes, '、'),
         reason
       })
   )
@@ -1741,7 +1741,7 @@ interface StepAdvanceOutcome {
  *   ⇒ 不切步骤、不写工作区（"超时/已停止"不得被迟到的步骤推进推翻）。
  */
 async function goStep(next: number, guard?: () => boolean): Promise<StepAdvanceOutcome> {
-  if (next < 0 || next >= STEP_KEYS.length) {
+  if (next < 0 || next >= size(STEP_KEYS)) {
     return {ok: false, reason: `目标步骤 ${next} 不在导入向导范围内`}
   }
   const generation = taskGeneration
@@ -1762,7 +1762,7 @@ async function goStep(next: number, guard?: () => boolean): Promise<StepAdvanceO
     }
     writtenDefs = flushed.savedDefs
   }
-  if (guard?.() === true) {
+  if (defaultTo(guard?.(), false)) {
     return {
       ok: false,
       reason: '前端工具预算已到点或本轮已停止：步骤未推进（工作区与页面步骤均未改动）',
@@ -1794,7 +1794,7 @@ async function goStep(next: number, guard?: () => boolean): Promise<StepAdvanceO
  * 不调 `syncStepToBackend`（不发 `PUT /step`）—— 刷新后浏览位置仍以后端 `currentStep` 为准。
  */
 async function viewStep(index: number): Promise<void> {
-  if (index < 0 || index >= STEP_KEYS.length) {
+  if (index < 0 || index >= size(STEP_KEYS)) {
     return
   }
   stepIndex.value = index
@@ -2097,7 +2097,7 @@ async function startPublish(): Promise<PublishStartOutcome> {
         kind: 'failed',
         reason: started.error ?? '发布作业未能启动，请重试',
         displayReason: started.displayError ?? t('views.import.msg.jobStartFailed'),
-        notified: started.errorNotified === true
+        notified: defaultTo(started.errorNotified, false)
       }
     }
     const note = publishStartWarning({...started, job: started.job}, id)
@@ -2113,7 +2113,7 @@ async function startPublish(): Promise<PublishStartOutcome> {
 
 async function onStartPublishClick(): Promise<void> {
   const outcome = await startPublish()
-  if (outcome.kind === 'failed' && outcome.notified !== true) {
+  if (outcome.kind === 'failed' && !defaultTo(outcome.notified, false)) {
     ElMessage.warning(outcome.displayReason)
   }
 }
@@ -2339,7 +2339,7 @@ async function loadStaging(): Promise<void> {
     }
     staging.value = [...grouped.entries()].map(([defCode, list]) => ({
       defCode,
-      rowCount: list.length,
+      rowCount: size(list),
       rows: list
     }))
     stagingOpen.value = staging.value.map((group) => group.defCode)
@@ -2431,7 +2431,7 @@ onBeforeRouteLeave(async () => {
       t('views.import.dialog.unsavedLeaveTitle'),
       t('views.import.dialog.unsavedLeaveConfirm'),
       (reason) => t('views.import.msg.unsavedLeaveConfirm', {
-        codes: codes.join('、'),
+        codes: join(codes, '、'),
         reason
       })
   )

@@ -1,6 +1,8 @@
 package com.example.configmgr.ai.gate;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import org.apache.commons.lang3.Strings;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
 import java.text.Normalizer;
@@ -75,7 +77,7 @@ public class InputSanitizer {
          * 归一前后的字符数差（负数 = 变短）。
          */
         public int lengthDelta() {
-            return this.text.length() - this.originalLength;
+            return StringUtils.length(this.text) - this.originalLength;
         }
 
     }
@@ -96,13 +98,13 @@ public class InputSanitizer {
             removedFormat += counts[0];
             removedControl += counts[1];
             String normalized = Normalizer.normalize(stripped, Normalizer.Form.NFKC);
-            boolean stable = normalized.equals(current);
+            boolean stable = Strings.CS.equals(normalized, current);
             current = normalized;
             if (stable) {
                 break;
             }
         }
-        return new Result(current, raw.length(), removedFormat, removedControl, !current.equals(raw));
+        return new Result(current, StringUtils.length(raw), removedFormat, removedControl, !Strings.CS.equals(current, raw));
     }
 
     /**
@@ -112,8 +114,8 @@ public class InputSanitizer {
      * @param counts 出参：{@code [0]} = 剥离的格式/孤立代理字符数，{@code [1]} = 剥离的控制字符数
      */
     private static String stripInvisible(String text, int[] counts) {
-        StringBuilder out = new StringBuilder(text.length());
-        for (int i = 0; i < text.length(); ) {
+        StringBuilder out = new StringBuilder(StringUtils.length(text));
+        for (int i = 0; i < StringUtils.length(text); ) {
             int codePoint = text.codePointAt(i);
             int type = Character.getType(codePoint);
             boolean format = type == Character.FORMAT || type == Character.SURROGATE;

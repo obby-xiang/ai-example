@@ -1,8 +1,10 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.common.ErrorBodyFactory;
+import org.apache.commons.lang3.Strings;
 
 import java.util.Locale;
+import java.util.Objects;
 
 /**
  * 系统消息中「回答语言（本轮）」段的唯一出口。
@@ -43,7 +45,7 @@ public record ReplyLanguage(String tag) {
      * 语言归一：只有 {@code en} 走英文，其余（含 null / 其它语言）一律中文。
      */
     public static ReplyLanguage of(Locale locale) {
-        return locale != null && "en".equalsIgnoreCase(locale.getLanguage())
+        return locale != null && Strings.CI.equals("en", locale.getLanguage())
                 ? new ReplyLanguage(EN_US) : DEFAULT;
     }
 
@@ -55,7 +57,7 @@ public record ReplyLanguage(String tag) {
     }
 
     public boolean english() {
-        return EN_US.equals(this.tag);
+        return Objects.equals(EN_US, this.tag);
     }
 
     /**

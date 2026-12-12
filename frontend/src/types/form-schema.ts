@@ -9,7 +9,7 @@
  * 安全边界：文案一律文本插值渲染，永不 v-html；选项只做成员比较，不执行表达式。
  */
 
-import { head, isEmpty, isNil, isPlainObject, isString, uniq } from 'lodash'
+import { head, isEmpty, isArray, isBoolean, isNil, isObjectLike, isPlainObject, isString, size, trim, uniq } from 'lodash'
 
 /** 共享渲染支持的字段类型（生成式表单只使用 multi_select）。 */
 export type FormFieldType = 'text' | 'enum' | 'multi_select'
@@ -77,20 +77,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function parseOptions(raw: unknown): FormFieldOption[] | null {
-  if (!Array.isArray(raw) || isEmpty(raw)) {
+  if (!isArray(raw) || isEmpty(raw)) {
     return null
   }
   const values = new Set<string>()
   const options: FormFieldOption[] = []
   for (const item of raw) {
-    if (!isRecord(item) || !isString(item.value) || item.value === '') {
+    if (!isRecord(item) || !isString(item.value) || isObjectLike(item.value) || isEmpty(item.value)) {
       return null
     }
     if (values.has(item.value)) {
       return null
     }
     values.add(item.value)
-    options.push(isString(item.label) ? { value: item.value, label: item.label } : { value: item.value })
+    options.push(isString(item.label) && !isObjectLike(item.label) ? { value: item.value, label: item.label } : { value: item.value })
   }
   return options
 }
@@ -99,10 +99,10 @@ function parseSelectionField(raw: unknown): FormFieldSpec | null {
   if (!isRecord(raw) || Object.keys(raw).some((key) => !FIELD_KEYS.has(key))) {
     return null
   }
-  if (raw.key !== SELECTION_FIELD_KEY || raw.type !== 'multi_select' || raw.required !== true) {
+  if (raw.key !== SELECTION_FIELD_KEY || raw.type !== 'multi_select' || !(isBoolean(raw.required) && raw.required)) {
     return null
   }
-  if (!isString(raw.label) || raw.label === '') {
+  if (!isString(raw.label) || isObjectLike(raw.label) || isEmpty(raw.label)) {
     return null
   }
   const options = parseOptions(raw.options)
@@ -131,14 +131,14 @@ function parseSelectionDefault(raw: unknown, options: readonly FormFieldOption[]
   if (raw === undefined) {
     return undefined
   }
-  if (!Array.isArray(raw)) {
+  if (!isArray(raw)) {
     return null
   }
   const allowed = new Set(options.map((option) => option.value))
   const values: string[] = []
   const seen = new Set<string>()
   for (const item of raw) {
-    if (typeof item !== 'string' || !allowed.has(item) || seen.has(item)) {
+    if (!isString(item) || isObjectLike(item) || !allowed.has(item) || seen.has(item)) {
       return null
     }
     seen.add(item)
@@ -158,19 +158,19 @@ export function parseFormSchema(raw: unknown): FormSpec | null {
   if (raw.purpose !== SELECTION_FORM_PURPOSE) {
     return null
   }
-  if (raw.title !== undefined && !isString(raw.title)) {
+  if (raw.title !== undefined && (!isString(raw.title) || isObjectLike(raw.title))) {
     return null
   }
-  if (!Array.isArray(raw.fields) || raw.fields.length !== 1) {
+  if (!isArray(raw.fields) || size(raw.fields) !== 1) {
     return null
   }
-  const field = parseSelectionField(raw.fields[0])
+  const field = parseSelectionField(head(raw.fields))
   if (field === null || !KEY_PATTERN.test(field.key) || FORBIDDEN_FIELD_KEYS.has(field.key)) {
     return null
   }
   return {
     purpose: SELECTION_FORM_PURPOSE,
-    ...(typeof raw.title === 'string' && raw.title !== '' ? { title: raw.title } : {}),
+    ...(isString(raw.title) && !isObjectLike(raw.title) && !isEmpty(raw.title) ? { title: raw.title } : {}),
     fields: [field]
   }
 }
@@ -188,18 +188,18 @@ function initialValueOf(field: FormFieldSpec): unknown {
   const candidate = field.defaultValue
   switch (field.type) {
     case 'text':
-      return typeof candidate === 'string' ? candidate : ''
+      return isString(candidate) && !isObjectLike(candidate) ? candidate : ''
     case 'enum':
       if (field.variant === 'radio') {
-        return candidate === '' || (isString(candidate) && isInOptions(field, candidate)) ? candidate : ''
+        return isString(candidate) && !isObjectLike(candidate) && (isEmpty(candidate) || isInOptions(field, candidate)) ? candidate : ''
       }
-      if (isString(candidate) && isInOptions(field, candidate)) {
+      if (isString(candidate) && !isObjectLike(candidate) && isInOptions(field, candidate)) {
         return candidate
       }
       return head(field.options)?.value ?? ''
     case 'multi_select':
-      return Array.isArray(candidate)
-        ? candidate.filter((item): item is string => typeof item === 'string' && isInOptions(field, item))
+      return isArray(candidate)
+        ? candidate.filter((item): item is string => isString(item) && !isObjectLike(item) && isInOptions(field, item))
         : []
   }
 }
@@ -209,13 +209,13 @@ function isInOptions(field: FormFieldSpec, value: string): boolean {
 }
 
 function isFilled(value: unknown): boolean {
-  if (isNil(value) || value === '') {
+  if (isNil(value) || (isString(value) && !isObjectLike(value) && isEmpty(value))) {
     return false
   }
-  if (typeof value === 'string') {
-    return value.trim() !== ''
+  if (isString(value) && !isObjectLike(value)) {
+    return !isEmpty(trim(value))
   }
-  return !Array.isArray(value) || value.length > 0
+  return !isArray(value) || !isEmpty(value)
 }
 
 export const EMPTY_FORM_FIELD_OPTIONS: readonly FormFieldOption[] = Object.freeze([])
@@ -253,7 +253,7 @@ export function checkFormIssues(
   for (const field of spec.fields) {
     const value = values[field.key]
     if (!isFilled(value)) {
-      if (field.required === true) {
+      if (isBoolean(field.required) && field.required) {
         issues.push({
           key: field.key,
           code: 'VALUE_REQUIRED_MISSING',
@@ -278,16 +278,17 @@ function fieldValueIssues(
   }
   switch (field.type) {
     case 'text': {
-      if (!isString(value)) {
+      if (!isString(value) || isObjectLike(value)) {
         push('VALUE_TYPE_MISMATCH', `「${field.label}」应为文本`)
       } else if (value.length > MAX_TEXT_VALUE_CHARS) {
+        // 文本预算按 UTF-16 code unit（String.length）计，与输入框 maxlength 同尺
         push('VALUE_TOO_LONG', `「${field.label}」过长：${value.length} 字符（上限 ${MAX_TEXT_VALUE_CHARS}）`)
       }
       break
     }
     case 'enum': {
       const options = field.options ?? externalOptions?.[field.key]
-      if (!isString(value)) {
+      if (!isString(value) || isObjectLike(value)) {
         push('VALUE_TYPE_MISMATCH', `「${field.label}」应为单选值`)
       } else if (options !== undefined && !options.some((option) => option.value === value)) {
         push('VALUE_OUT_OF_OPTIONS', `「${field.label}」的取值不在选项内`)
@@ -296,7 +297,7 @@ function fieldValueIssues(
     }
     case 'multi_select': {
       const options = field.options ?? externalOptions?.[field.key]
-      if (!Array.isArray(value) || value.some((item) => !isString(item))) {
+      if (!isArray(value) || value.some((item) => !isString(item) || isObjectLike(item))) {
         push('VALUE_TYPE_MISMATCH', `「${field.label}」应为多选值数组`)
         break
       }
@@ -304,7 +305,7 @@ function fieldValueIssues(
       if (options !== undefined && list.some((item) => !options.some((option) => option.value === item))) {
         push('VALUE_OUT_OF_OPTIONS', `「${field.label}」的取值应在选项内`)
       }
-      if (uniq(list).length !== list.length) {
+      if (size(uniq(list)) !== size(list)) {
         push('VALUE_DUPLICATE', `「${field.label}」的取值不得重复`)
       }
       break
@@ -320,7 +321,7 @@ export function visibleValues(spec: FormSpec, values: Record<string, unknown>): 
   const out: Record<string, unknown> = {}
   for (const field of spec.fields) {
     const value = values[field.key]
-    if (value === '' && field.required !== true) {
+    if (isString(value) && !isObjectLike(value) && isEmpty(value) && !(isBoolean(field.required) && field.required)) {
       continue
     }
     out[field.key] = value

@@ -6,8 +6,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -189,7 +192,7 @@ public class RedisTaskEventBus implements TaskEventBus {
                              @Qualifier(TaskEventDispatchConfig.SUBSCRIPTION_EXECUTOR_BEAN)
                              Executor subscriptionExecutor) {
         this.redis = redis;
-        this.redisMode = !"memory".equalsIgnoreCase(storeMode);
+        this.redisMode = !Strings.CI.equals("memory", storeMode);
         this.redisAvailability = redisAvailability;
         this.dispatchExecutor = dispatchExecutor;
         this.subscriptionExecutor = subscriptionExecutor;
@@ -212,7 +215,7 @@ public class RedisTaskEventBus implements TaskEventBus {
             this.ownedSubscriptionExecutor = null;
         }
         this.instanceId = "taskbus-" + hostName() + "-pid" + ProcessHandle.current().pid()
-                + "-" + UUID.randomUUID().toString().substring(0, 6);
+                + "-" + StringUtils.left(UUID.randomUUID().toString(), 6);
     }
 
     @Override
@@ -349,7 +352,7 @@ public class RedisTaskEventBus implements TaskEventBus {
      * 当前本机登记的任务订阅数（诊断/断言用）。
      */
     int subscribedTasks() {
-        return this.subscribers.size();
+        return MapUtils.size(this.subscribers);
     }
 
     /**
@@ -372,7 +375,7 @@ public class RedisTaskEventBus implements TaskEventBus {
         body.put("dispatchFailures", this.dispatchFailures.get());
         body.put("dispatchRejections", this.dispatchRejections.get());
         body.put("subscriptionRejections", this.subscriptionRejections.get());
-        body.put("subscribedTasks", this.subscribers.size());
+        body.put("subscribedTasks", MapUtils.size(this.subscribers));
         return body;
     }
 

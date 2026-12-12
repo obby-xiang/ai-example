@@ -11,6 +11,8 @@
  * 预检放行的文件后端照样可能拒（内容损坏、匹配不到配置项等），反向也绝不替后端"补收"。
  */
 
+import {join, toLower} from 'lodash'
+
 /** 允许的上传扩展名（小写，含点）。 */
 export const UPLOAD_EXTENSIONS = ['.xlsx', '.zip'] as const
 
@@ -20,7 +22,7 @@ export const UPLOAD_EXTENSIONS = ['.xlsx', '.zip'] as const
  * 浏览器 `accept` 只是**软过滤**（用户仍可在部分系统里选到别的文件），硬拦在
  * {@link checkUploadFile} —— 两处读同一份常量，口径不会分叉。
  */
-export const UPLOAD_ACCEPT = UPLOAD_EXTENSIONS.join(',')
+export const UPLOAD_ACCEPT = join(UPLOAD_EXTENSIONS, ',')
 
 /**
  * 单文件大小上限（字节）= 后端 `spring.servlet.multipart.max-file-size: 5MB`。
@@ -49,10 +51,10 @@ export interface UploadRejection {
   name: string
 }
 
-/** 取文件名的小写扩展名（含点）；没有点或点在末尾 ⇒ 空串。 */
+/** 取文件名的小写扩展名（含点）；没有点或点在末尾 ⇒ 空串。下标按 UTF-16 code unit（String.length）计。 */
 export function uploadExtensionOf(name: string): string {
   const dot = name.lastIndexOf('.')
-  return dot < 0 || dot === name.length - 1 ? '' : name.slice(dot).toLowerCase()
+  return dot < 0 || dot === name.length - 1 ? '' : toLower(name.slice(dot))
 }
 
 /** 扩展名是否在允许表内。 */

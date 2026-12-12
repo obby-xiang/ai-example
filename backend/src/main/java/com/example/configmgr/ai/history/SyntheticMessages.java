@@ -1,7 +1,11 @@
 package com.example.configmgr.ai.history;
 
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+
+import java.util.Objects;
+
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 
@@ -90,7 +94,7 @@ public final class SyntheticMessages {
      */
     public static boolean isCompactionSummary(Message message) {
         Map<String, Object> metadata = message == null ? null : message.getMetadata();
-        return metadata != null && ORIGIN_COMPACTION_SUMMARY.equals(metadata.get(ORIGIN));
+        return metadata != null && Objects.equals(ORIGIN_COMPACTION_SUMMARY, metadata.get(ORIGIN));
     }
 
     /**
@@ -104,13 +108,13 @@ public final class SyntheticMessages {
         if (isCompactionSummary(message) || metadata.containsKey(COMPACTED_FROM)) {
             return Kind.COMPACTION;
         }
-        if (!ORIGIN_SYNTHETIC.equals(metadata.get(ORIGIN))
+        if (ObjectUtils.notEqual(ORIGIN_SYNTHETIC, metadata.get(ORIGIN))
                 || !(metadata.get(MESSAGE_ID) instanceof String messageId) || StringUtils.isBlank(messageId)) {
             return null;
         }
         Object wire = metadata.get(KIND);
         for (Kind kind : Kind.values()) {
-            if (kind.wire.equals(wire)) {
+            if (Objects.equals(kind.wire, wire)) {
                 return kind;
             }
         }
@@ -128,12 +132,12 @@ public final class SyntheticMessages {
         if (CollectionUtils.isEmpty(messages)) {
             return List.of();
         }
-        List<Message> out = new ArrayList<>(messages.size());
+        List<Message> out = new ArrayList<>(CollectionUtils.size(messages));
         for (Message message : messages) {
             if (message != null && kindOf(message) != Kind.CORRECTION) {
                 out.add(message);
             }
         }
-        return out.isEmpty() ? List.of() : out;
+        return CollectionUtils.isEmpty(out) ? List.of() : out;
     }
 }

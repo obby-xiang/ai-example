@@ -2,6 +2,8 @@ package com.example.configmgr.ai.context;
 
 import com.example.configmgr.ai.config.AiProperties;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 
 /**
  * 触发判定（设计稿 §3.2）。
@@ -10,7 +12,7 @@ import org.apache.commons.lang3.ObjectUtils;
  * <ul>
  * <li><b>展示用真值</b>：{@code usedNow = 最后一次成功请求的 usage.promptTokens}；</li>
  * <li><b>触发用预估</b>：{@code nextEst = usedNow + lastCompletion + estimate(本轮新输入)
- * + Σ(上次真值之后新增的工具结果)}</b> —— 判的是"下一次请求会有多大"，而不是"上一次有多大"。
+ * + Σ(上次真值之后新增的工具结果)} —— 判的是"下一次请求会有多大"，而不是"上一次有多大"。
  * 若拿上一次的 {@code used} 判，轮内工具回环会一路撞到上游 400 才发现（晚一轮）。</li>
  * </ul>
  * 两者的偏差被"<b>触发看估算、展示看真值</b>"隔离；滞回只看真值，故不会因估算抖动反复触发。
@@ -76,7 +78,7 @@ public final class ContextTrigger {
                 return NONE;
             }
             for (Level level : values()) {
-                if (level.wire().equalsIgnoreCase(raw.trim())) {
+                if (Strings.CI.equals(level.wire(), StringUtils.trim(raw))) {
                     return level;
                 }
             }

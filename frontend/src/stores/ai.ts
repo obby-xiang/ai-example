@@ -14,14 +14,12 @@
 
 import {defineStore, getActivePinia} from 'pinia'
 import {markRaw, watch} from 'vue'
-import {findLast, head, isEmpty, isFinite, isNil, isObjectLike, last, uniq} from 'lodash'
+import {defaultTo, findLast, head, isEmpty, isArray, isBoolean, isFinite, isFunction, isNil, isNumber, isObjectLike, isString, join, last, replace, size, split, startsWith, toUpper, trim, uniq} from 'lodash'
 import {isBlankText} from '@/utils/blocks'
 import {ApiError, FRONTEND_ERROR_CODES} from '@/api/http'
 import {aiApi, type AiHistoryPage} from '@/api/ai'
 import {
     AI_MIRROR_PREFIX,
-    AI_SESSION_ID_KEY,
-    AI_SESSION_LOCK_PREFIX,
     currentAiIdentity,
     identityFingerprint,
     identityHeaders,
@@ -170,7 +168,6 @@ import {logCaughtError} from '@/utils/log-caught-error'
 import {feedbackMessageId} from '@/utils/feedback'
 
 /** sessionStorage 键：会话 id 与镜像前缀（Task 4 起带身份时追加 `tenantId:userId` 指纹）。 */
-export const SESSION_ID_KEY = AI_SESSION_ID_KEY
 export const MIRROR_PREFIX = AI_MIRROR_PREFIX
 
 /**
@@ -255,7 +252,7 @@ function historyRunKey(sessionId: string, runId: string): string {
 function clearTerminalHistoryFollowups(sessionId: string): void {
     const prefix = `${sessionId}\0`
     for (const key of [...terminalHistoryFollowups.keys()]) {
-        if (key.startsWith(prefix)) {
+        if (startsWith(key, prefix)) {
             terminalHistoryFollowups.delete(key)
         }
     }
@@ -277,12 +274,12 @@ function clearTerminalHistoryState(sessionId: string, runId?: string): void {
     clearTerminalHistoryFollowups(sessionId)
     const prefix = `${sessionId}\0`
     for (const [key] of unconfirmedHistoryRequestFloors) {
-        if (key.startsWith(prefix)) {
+        if (startsWith(key, prefix)) {
             unconfirmedHistoryRequestFloors.delete(key)
         }
     }
     for (const [key] of historyDoneRequestGenerations) {
-        if (key.startsWith(prefix)) {
+        if (startsWith(key, prefix)) {
             historyDoneRequestGenerations.delete(key)
         }
     }
@@ -321,7 +318,7 @@ function noteHistoryDoneEvidence(
     entries: readonly AiHistoryMessage[]
 ): void {
     for (const entry of entries) {
-        if (entry.type.toUpperCase() !== 'ASSISTANT' || !entry.runId
+        if (toUpper(entry.type) !== 'ASSISTANT' || !entry.runId
             || entry.outcome !== 'DONE' || isTranscriptDegraded(entry)) {
             continue
         }
@@ -479,7 +476,7 @@ let roundStartSeq = 0
  * send 实际以 HTTP 409 `SESSION_BUSY` 收尾（后端拒绝、从未收到 `start` 帧），它并没有占场。
  * 票据绑定**同一会话 + 同一 send 轮次代次**（`roundEpoch`），由 send 的 409 收尾形成；
  * 历史提交决策点只在现场已无宿主/可见轮/挂起/活连接、`roundStartSeq` 未变时一次性放行，
- * 其余情况仍走原 `inFlightAtEntry`/`newRoundOccupies()` 保护。新 send/停止/换会话推进代次、
+ * 其余情况仍走原 `inFlightAtEntry`/`isNewRoundOccupying()` 保护。新 send/停止/换会话推进代次、
  * `start` 帧推进 start 计数，票据随之失效（另在 send 起点与 `start` 帧显式清除）。
  */
 interface PreStartBusyTicket {
@@ -532,7 +529,7 @@ function recordRunSeq(runSeqs: Record<string, string>, runId: string, seq: strin
     const previous = runSeqs[runId]
     runSeqs[runId] = previous === undefined || compareSeq(seq, previous) > 0 ? seq : previous
     const ids = Object.keys(runSeqs)
-    if (ids.length <= RUN_SEQ_MAX_RUNS) {
+    if (size(ids) <= RUN_SEQ_MAX_RUNS) {
         return runSeqs
     }
     return Object.fromEntries(
@@ -571,13 +568,13 @@ function snapshotAnchorOf(runId: string): RunSnapshotAnchor | null {
  * 快照序号字段归一为十进制字符串：缺省/空串/非法一律 `null`（**不得**折成 `'0'` 当锚点）。
  */
 function seqTextOf(value: string | number | null | undefined): string | null {
-    if (typeof value === 'number') {
+    if (isNumber(value)) {
         return Number.isInteger(value) && value >= 0 ? String(value) : null
     }
-    if (typeof value !== 'string') {
+    if (!isString(value)) {
         return null
     }
-    const text = value.trim()
+    const text = trim(value)
     // 只接受十进制序号身份；"abc"/"-1"/"1.5" 都不得被当成锚点。
     return /^\d+$/.test(text) ? text : null
 }
@@ -630,7 +627,7 @@ function isRestorableSnapshotPending(pending: UiSnapshotPending): boolean {
 
 /** 自动前端工具条目：无人工卡、需要浏览器执行后回灌。 */
 function isAutomatedSnapshotPending(pending: UiSnapshotPending): boolean {
-    if (pending.status !== 'PENDING' || pending.kind !== 'FRONTEND' || pending.executed === true) {
+    if (pending.status !== 'PENDING' || pending.kind !== 'FRONTEND' || defaultTo(pending.executed, false)) {
         return false
     }
     if (pending.name === GENERATIVE_FORM_TOOL || UI_HANDOFF_TOOLS.has(pending.name)) {
@@ -655,11 +652,11 @@ function snapshotPartOf(
             kind: 'text',
             // 快照局部展示下标，不是帧号：大 seq 不参与 seg，避免稀疏/精度失真。
             seg: displaySeg,
-            text: typeof part.text === 'string' ? part.text : '',
+            text: isString(part.text) ? part.text : '',
             // 权威消息边界/非末尾/非 RUNNING 一律封口；仅末尾未封口段供 live 续写。
-            streaming: canStream && part.messageBoundary !== true,
+            streaming: canStream && !defaultTo(part.messageBoundary, false),
             ...(seq === undefined ? {} : {seq}),
-            ...(typeof part.entryId === 'string' && part.entryId !== '' ? {entryId: part.entryId} : {})
+            ...(isString(part.entryId) && !isEmpty(part.entryId) ? {entryId: part.entryId} : {})
         }
     }
     if (part.kind === 'reasoning') {
@@ -671,13 +668,13 @@ function snapshotPartOf(
         return {
             kind: 'reasoning',
             seg: displaySeg,
-            text: typeof part.text === 'string' ? part.text : '',
-            streaming: canStream && !endedAtPresent && part.messageBoundary !== true,
+            text: isString(part.text) ? part.text : '',
+            streaming: canStream && !endedAtPresent && !defaultTo(part.messageBoundary, false),
             ...(seq === undefined ? {} : {seq}),
             ...(startedAt !== null ? {startedAt} : {}),
             ...(endedAt !== null ? {endedAt} : {}),
             ...(lastFrameAt !== null ? {lastFrameAt} : {}),
-            ...(typeof part.entryId === 'string' && part.entryId !== '' ? {entryId: part.entryId} : {})
+            ...(isString(part.entryId) && !isEmpty(part.entryId) ? {entryId: part.entryId} : {})
         }
     }
     if (part.kind !== 'tool') {
@@ -688,7 +685,7 @@ function snapshotPartOf(
     if (tool === null || toolCallId === null) {
         return null
     }
-    const status = snapshotToolStatusOf(pending, tool.executed === true)
+    const status = snapshotToolStatusOf(pending, defaultTo(tool.executed, false))
     const decidedAt = toSafeEpochMs(pending?.decidedAt)
     const submittedValues = parseAuthoritativeSubmittedValues(pending?.submittedValues)
     return {
@@ -710,20 +707,20 @@ function snapshotPartOf(
             ? {preflight: pending.preflight}
             : tool.preflight != null ? {preflight: tool.preflight} : {}),
         ...(pending?.expiresAt != null ? {expiresAt: pending.expiresAt} : {}),
-        ...(pending?.irreversible === true ? {irreversible: true} : {}),
+        ...(defaultTo(pending?.irreversible, false) ? {irreversible: true} : {}),
         ...(seq === undefined ? {} : {seq}),
-        ...(typeof part.entryId === 'string' && part.entryId !== '' ? {entryId: part.entryId} : {})
+        ...(isString(part.entryId) && !isEmpty(part.entryId) ? {entryId: part.entryId} : {})
     }
 }
 
 /** 快照里 `submittedValues` 为整段 JSON 对象文档；非对象/空值不生成回执。 */
 function parseAuthoritativeSubmittedValues(raw: string | null | undefined): Record<string, unknown> | null {
-    if (typeof raw !== 'string' || raw.trim() === '') {
+    if (!isString(raw) || isEmpty(trim(raw))) {
         return null
     }
     try {
         const parsed: unknown = JSON.parse(raw)
-        return isObjectLike(parsed) && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null
+        return isObjectLike(parsed) && !isArray(parsed) ? parsed as Record<string, unknown> : null
     } catch (error) {
         logCaughtError(error, 'stores/ai.ts:snapshotSubmittedValues')
         return null
@@ -742,11 +739,11 @@ function snapshotPendingEntryOf(pending: UiSnapshotPending): AiRunCurrentEntry {
         kind: pending.kind,
         name: pending.name,
         arguments: pending.args ?? '{}',
-        ...(typeof pending.batchIndex === 'number' ? {batchIndex: pending.batchIndex} : {}),
+        ...(isNumber(pending.batchIndex) ? {batchIndex: pending.batchIndex} : {}),
         ...(pending.req !== undefined ? {req: pending.req} : {}),
         ...(pending.expiresAt != null ? {expiresAt: pending.expiresAt} : {}),
         ...(pending.preflight !== undefined ? {preflight: pending.preflight as AiRunCurrentEntry['preflight']} : {}),
-        ...(pending.irreversible === true ? {irreversible: true} : {})
+        ...(defaultTo(pending.irreversible, false) ? {irreversible: true} : {})
     }
 }
 
@@ -818,7 +815,7 @@ function cancelMirrorSchedule(): void {
     }
     if (mirrorIdleHandle !== null) {
         const cancel = (window as unknown as { cancelIdleCallback?: (handle: number) => void }).cancelIdleCallback
-        if (typeof cancel === 'function') {
+        if (isFunction(cancel)) {
             cancel(mirrorIdleHandle)
         }
         mirrorIdleHandle = null
@@ -840,7 +837,7 @@ function writeMirrorWhenIdle(run: () => void): void {
     const requestIdle = (window as unknown as {
         requestIdleCallback?: (callback: () => void, options?: { timeout?: number }) => number
     }).requestIdleCallback
-    if (typeof requestIdle !== 'function') {
+    if (!isFunction(requestIdle)) {
         run()
         return
     }
@@ -853,7 +850,7 @@ function writeMirrorWhenIdle(run: () => void): void {
 /**
  * **开流前**瞬时失败的有界重试。
  *
- * <p>判据极窄 —— 只有"一个帧都没收到"（`sawAnyFrame === false`）、本轮仍属当前连接、且失败是
+ * <p>判据极窄 —— 只有"一个帧都没收到"（`sawAnyFrame` 为 false）、本轮仍属当前连接、且失败是
  * 瞬时类型（网络不可达 / 502/503/504 的传输层失败）时才重试；`SESSION_BUSY` / `SESSION_PURGED`
  * 与配置类 503（无 key / 无模型 / Redis 不可用）都**不**重试。重试复用同一条用户气泡与同一条
  * 助手消息（零副作用：不追加消息、不重跑工具、不换会话），次数 = 1（共 2 次尝试）。
@@ -947,7 +944,7 @@ function purgeManualSendGate(store: {
     // attempt 在途时 loadHistory 自身会再开嵌套 operation，因此以 in-flight 事实为准；
     // 嵌套 operation 属于本次 purged attempt，不是“其它恢复类型”。
     const inFlight = autoRecoveryInFlight.get('purged') === operation
-    if (!inFlight && (activeRecoveryOperations.size !== 1 || !activeRecoveryOperations.has(operation.token))) {
+    if (!inFlight && (size(activeRecoveryOperations) !== 1 || !activeRecoveryOperations.has(operation.token))) {
         return null
     }
     return {operation, phase: inFlight ? 'in-flight' : 'scheduled'}
@@ -984,7 +981,7 @@ function beginRecoveryOperation(store: { restoringRecovery: boolean }): number {
 
 function endRecoveryOperation(store: { restoringRecovery: boolean }, token: number): void {
     activeRecoveryOperations.delete(token)
-    if (activeRecoveryOperations.size === 0) {
+    if (isEmpty(activeRecoveryOperations)) {
         store.restoringRecovery = false
     }
 }
@@ -1177,7 +1174,7 @@ function markSessionStopIntentsCancelOnly(
 
 function rememberPendingStopIntent(entry: PendingStopIntentEntry): void {
     pendingStopIntents.set(entry.transport, entry)
-    while (pendingStopIntents.size > STOP_INTENT_MAX_ENTRIES) {
+    while (size(pendingStopIntents) > STOP_INTENT_MAX_ENTRIES) {
         const oldest = pendingStopIntents.keys().next().value
         if (oldest === undefined) {
             break
@@ -1200,7 +1197,7 @@ function isStopIntentHostMatch(intent: PendingStopIntentEntry, hostMessageId: st
 
 /** 该传输是否已被标记为"只取消、不再写入本地现场"（切身份 / 换会话后的旧传输）。 */
 function isCancelOnlyStopTransport(transport: AbortController): boolean {
-    return pendingStopIntents.get(transport)?.cancelOnly === true
+    return defaultTo(pendingStopIntents.get(transport)?.cancelOnly, false)
 }
 
 /** 该传输是否已被消费（已补过 cancel）—— 之后任何帧都不得写本地现场。 */
@@ -1259,7 +1256,7 @@ function canMarkPendingStopIntentCancelOnly(
  */
 function newClientRequestId(): string {
     const cryptoApi = globalThis.crypto as (Crypto & { randomUUID?: () => string }) | undefined
-    if (cryptoApi && typeof cryptoApi.randomUUID === 'function') {
+    if (cryptoApi && isFunction(cryptoApi.randomUUID)) {
         return cryptoApi.randomUUID()
     }
     return `creq-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
@@ -1278,9 +1275,9 @@ function canBeginClientRequestCancel(clientRequestId: string): boolean {
         return false
     }
     clientRequestCancelSent.add(clientRequestId)
-    if (clientRequestCancelSent.size > CLIENT_REQUEST_CANCEL_MAX) {
+    if (size(clientRequestCancelSent) > CLIENT_REQUEST_CANCEL_MAX) {
         const oldest = clientRequestCancelSent.values().next().value
-        if (typeof oldest === 'string') {
+        if (isString(oldest)) {
             clientRequestCancelSent.delete(oldest)
         }
     }
@@ -1292,9 +1289,9 @@ function canBeginTombstoneRecancel(runId: string): boolean {
         return false
     }
     stopTombstoneRecancelled.add(runId)
-    if (stopTombstoneRecancelled.size > STOP_TOMBSTONE_RECANCEL_MAX) {
+    if (size(stopTombstoneRecancelled) > STOP_TOMBSTONE_RECANCEL_MAX) {
         const oldest = stopTombstoneRecancelled.values().next().value
-        if (typeof oldest === 'string') {
+        if (isString(oldest)) {
             stopTombstoneRecancelled.delete(oldest)
         }
     }
@@ -1308,11 +1305,11 @@ function stoppedRunKey(sessionId: string, runId: string, identity: AiIdentity | 
     if (identity === null) {
         return null
     }
-    return `${STOP_RUN_PREFIX}${[identityFingerprint(identity), sessionId, runId].map((part) => encodeURIComponent(part)).join(':')}`
+    return `${STOP_RUN_PREFIX}${join([identityFingerprint(identity), sessionId, runId].map((part) => encodeURIComponent(part)), ':')}`
 }
 
 function rememberStoppedRun(sessionId: string, runId: string, identity: AiIdentity | null): void {
-    const key = sessionId === '' ? null : stoppedRunKey(sessionId, runId, identity)
+    const key = isEmpty(sessionId) ? null : stoppedRunKey(sessionId, runId, identity)
     if (key === null) {
         return
     }
@@ -1325,7 +1322,7 @@ function rememberStoppedRun(sessionId: string, runId: string, identity: AiIdenti
 }
 
 function hasStoppedRun(sessionId: string, runId: string, identity: AiIdentity | null): boolean {
-    const key = sessionId === '' ? null : stoppedRunKey(sessionId, runId, identity)
+    const key = isEmpty(sessionId) ? null : stoppedRunKey(sessionId, runId, identity)
     if (key === null) {
         return false
     }
@@ -1335,7 +1332,7 @@ function hasStoppedRun(sessionId: string, runId: string, identity: AiIdentity | 
             return false
         }
         const value = JSON.parse(raw) as { at?: unknown }
-        if (typeof value.at !== 'number' || Date.now() - value.at > STOP_RUN_TTL_MS) {
+        if (!isNumber(value.at) || Date.now() - value.at > STOP_RUN_TTL_MS) {
             localStorage.removeItem(key)
             return false
         }
@@ -1356,7 +1353,7 @@ function clearStoppedRuns(sessionId: string, identity: AiIdentity | null): void 
         const keys: string[] = []
         for (let index = 0; index < localStorage.length; index += 1) {
             const key = localStorage.key(index)
-            if (key?.startsWith(prefix)) {
+            if (isString(key) && startsWith(key, prefix)) {
                 keys.push(key)
             }
         }
@@ -1463,10 +1460,10 @@ function duplicateClientRequestRunId(error: unknown, clientRequestId: string): s
         return null
     }
     const body = error.bodyAs<{ duplicateRequest?: unknown; clientRequestId?: unknown; runId?: unknown }>()
-    if (!body || body.duplicateRequest !== true || body.clientRequestId !== clientRequestId) {
+    if (!body || !(isBoolean(body.duplicateRequest) && body.duplicateRequest) || body.clientRequestId !== clientRequestId) {
         return null
     }
-    return typeof body.runId === 'string' && body.runId !== '' ? body.runId : null
+    return isString(body.runId) && !isObjectLike(body.runId) && !isEmpty(body.runId) ? body.runId : null
 }
 
 /** 任意异常 → 视图错误现场（机器码，不含文案）。 */
@@ -1485,7 +1482,7 @@ function heartbeatElapsedMs(frame: { elapsedMs?: unknown }): number | null {
 
 /** `/history.total` 的入站契约：只认十进制字符串；归一为非负安全整数，非法 = null。 */
 function historyTotalOf(value: unknown): number | null {
-    if (typeof value !== 'string' || value === '') {
+    if (!isString(value) || isObjectLike(value) || isEmpty(value)) {
         return null
     }
     const parsed = toSafeEpochMs(value)
@@ -1495,7 +1492,7 @@ function historyTotalOf(value: unknown): number | null {
 /** 409 回执 → 可手动指回的进行中轮（runId 不可用时返回 null）。 */
 function readBusyRunRef(error: ApiError): AiBusyRunRef | null {
     const body = error.bodyAs<{ runId?: unknown; unknown?: unknown }>()
-    if (!body || body.unknown === true || typeof body.runId !== 'string' || body.runId.trim() === '') {
+    if (!body || (isBoolean(body.unknown) && body.unknown) || !isString(body.runId) || isObjectLike(body.runId) || isEmpty(trim(body.runId))) {
         return null
     }
     return {runId: body.runId}
@@ -1510,11 +1507,11 @@ function readBusyRunRef(error: ApiError): AiBusyRunRef | null {
  */
 function isUnconfirmedTerminal(frame: unknown): boolean {
     const raw = frame as { code?: unknown; turnEnd?: unknown; unconfirmed?: unknown }
-    return raw.code === 'TURN_UNCONFIRMED' || raw.turnEnd === 'unconfirmed' || raw.unconfirmed === true
+    return raw.code === 'TURN_UNCONFIRMED' || raw.turnEnd === 'unconfirmed' || (isBoolean(raw.unconfirmed) && raw.unconfirmed)
 }
 
 function isTranscriptErrorCode(code: unknown): boolean {
-    return typeof code === 'string'
+    return isString(code) && !isObjectLike(code)
         && (baseErrorCode(code) === 'AI_TRANSCRIPT_INCOMPLETE' || baseErrorCode(code) === 'AI_TRANSCRIPT_WRITE_FAILED')
 }
 
@@ -1524,7 +1521,7 @@ function isTranscriptDegraded(source: {
     code?: unknown
     errorCode?: unknown
 }): boolean {
-    if (source.transcriptDegraded === true || source.historyComplete === false) {
+    if (defaultTo(source.transcriptDegraded, false) || !defaultTo(source.historyComplete, true)) {
         return true
     }
     return [source.code, source.errorCode].some(isTranscriptErrorCode)
@@ -1540,7 +1537,7 @@ function clearTranscriptErrorPresentation(message: ChatMessage): void {
 }
 
 function hasOtherFailurePresentation(message: ChatMessage): boolean {
-    if (typeof message.code === 'string' && message.code.trim() !== '' && !isTranscriptErrorCode(message.code)) {
+    if (isString(message.code) && !isEmpty(trim(message.code)) && !isTranscriptErrorCode(message.code)) {
         return true
     }
     return message.errorCard != null && !isTranscriptErrorCode(message.errorCard.baseCode)
@@ -1559,7 +1556,7 @@ function isCompletedTranscriptDegraded(source: {
     errorCode?: unknown
 }): boolean {
     const completed = source.runStatus === 'DONE' || source.outcome === 'DONE'
-        || (source.type === 'done' && source.cancelled !== true)
+        || (source.type === 'done' && (!isBoolean(source.cancelled) || source.cancelled))
     return completed && !isUnconfirmedTerminal(source) && isTranscriptDegraded(source)
 }
 
@@ -1573,7 +1570,7 @@ function isCompletedTranscriptDegraded(source: {
  */
 function isCancelledTerminalError(frame: unknown): boolean {
     const code = (frame as { code?: unknown }).code
-    return typeof code === 'string' && code !== '' && baseErrorCode(code) === ErrorCode.AI_RUN_CANCELLED
+    return isString(code) && !isObjectLike(code) && !isEmpty(code) && baseErrorCode(code) === ErrorCode.AI_RUN_CANCELLED
 }
 
 /**
@@ -1586,7 +1583,7 @@ function normalizeTenantEntry(raw: unknown): TenantUsersEntry | null {
     }
     const candidate = raw as { tenantId?: unknown; tenantName?: unknown; users?: unknown }
     const tenantId = toTaskIdText(candidate.tenantId)
-    if (tenantId === null || !Array.isArray(candidate.users)) {
+    if (tenantId === null || !isArray(candidate.users)) {
         return null
     }
     const users = candidate.users
@@ -1599,16 +1596,16 @@ function normalizeTenantEntry(raw: unknown): TenantUsersEntry | null {
             if (userId === null) {
                 return null
             }
-            const label = typeof user.displayName === 'string' && user.displayName !== ''
+            const label = isString(user.displayName) && !isObjectLike(user.displayName) && !isEmpty(user.displayName)
                 ? user.displayName
-                : (typeof user.userName === 'string' && user.userName !== '' ? user.userName : String(userId))
+                : (isString(user.userName) && !isObjectLike(user.userName) && !isEmpty(user.userName) ? user.userName : String(userId))
             return {userId, displayName: label}
         })
         .filter((user): user is { userId: string; displayName: string } => user !== null)
-    return users.length > 0
+    return !isEmpty(users)
         ? {
             tenantId,
-            ...(typeof candidate.tenantName === 'string' && candidate.tenantName !== '' ? {tenantName: candidate.tenantName} : {}),
+            ...(isString(candidate.tenantName) && !isObjectLike(candidate.tenantName) && !isEmpty(candidate.tenantName) ? {tenantName: candidate.tenantName} : {}),
             users
         }
         : null
@@ -1657,7 +1654,7 @@ const SILENT_SUCCESS_UI_EVENTS: ReadonlySet<string> = new Set([
  */
 export function createPageIdToken(): string {
     try {
-        if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        if (typeof crypto !== 'undefined' && isFunction(crypto.randomUUID)) {
             return crypto.randomUUID()
         }
     } catch (error) {
@@ -1681,7 +1678,7 @@ let claimantIdFallback: string | null = null
 export function currentClaimantId(): string {
     try {
         const existing = sessionStorage.getItem(AI_CLAIMANT_ID_KEY)
-        if (typeof existing === 'string' && existing !== '') {
+        if (isString(existing) && !isEmpty(existing)) {
             return existing
         }
         const created = createPageIdToken()
@@ -1771,7 +1768,7 @@ function isUnknownOutcomeError(error: ApiError): boolean {
  * </ul>
  *
  * <h3>bfcache</h3>
- * `pagehide.persisted === true` = 文档进 bfcache（还会回来）⇒ **不广播、不释放**；`pageshow`
+ * `pagehide.persisted` 为 true = 文档进 bfcache（还会回来）⇒ **不广播、不释放**；`pageshow`
  * 恢复后做一次**有界重认领**：锁仍归我 ⇒ 重播 `claim`；锁已归别人 ⇒ 角色降级为 'duplicate'，
  * 但不清会话（清屏在 bfcache 恢复时是灾难），也不再自认 owner（不双广播）。
  *
@@ -1781,8 +1778,6 @@ function isUnknownOutcomeError(error: ApiError): boolean {
 
 /** 本页签 pageId 的 sessionStorage 键（RC-4 ①）。 */
 export const PAGE_ID_KEY = 'ai-tab-page-id'
-/** 会话所有权锁名前缀（RC-4 ②）：`ai-session-<sessionId>`；带身份时 `ai-session-<t>:<u>:<sessionId>`。 */
-export const SESSION_LOCK_PREFIX = AI_SESSION_LOCK_PREFIX
 /** 所有权广播通道名（RC-4 ③）。 */
 export const OWNERSHIP_CHANNEL_NAME = 'ai-session-ownership'
 /** 锁探活次数与间隔（RC-4 ②）：刷新时旧文档的锁可能尚未随文档销毁释放，限次重试再判"被占"。 */
@@ -1906,7 +1901,7 @@ function readPageId(): string {
 /** 本页签 pageId（RC-4 ①）：缺失即生成落盘；复制页签继承原值，判为复制品时由调用方轮换。 */
 function ensurePageId(): string {
     const stored = readPageId()
-    return stored !== '' ? stored : rotatePageId()
+    return !isEmpty(stored) ? stored : rotatePageId()
 }
 
 function rotatePageId(): string {
@@ -1922,7 +1917,7 @@ function rotatePageId(): string {
 
 function channelCtor(): (new (name: string) => OwnershipChannel) | null {
     const ctor = (globalThis as { BroadcastChannel?: new (name: string) => OwnershipChannel }).BroadcastChannel
-    return typeof ctor === 'function' ? ctor : null
+    return isFunction(ctor) ? ctor : null
 }
 
 /** 关掉旧通道再开新的（RC-4 ③）：同一文档只留一条所有权通道，重复初始化不叠加监听。 */
@@ -1936,17 +1931,18 @@ function openOwnershipChannel(onMessage: (message: OwnershipMessage) => void): v
         const channel = new ctor(OWNERSHIP_CHANNEL_NAME)
         channel.onmessage = (event) => {
             const data = event.data as Partial<OwnershipMessage> | null
-            if (!data || (data.kind !== 'claim' && data.kind !== 'released') || typeof data.sessionId !== 'string') {
+            if (!data || (data.kind !== 'claim' && data.kind !== 'released')
+                || !isString(data.sessionId) || isObjectLike(data.sessionId)) {
                 return
             }
             onMessage({
                 kind: data.kind,
                 sessionId: data.sessionId,
-                pageId: typeof data.pageId === 'string' ? data.pageId : '',
-                ...(typeof data.tenantId === 'number' ? {tenantId: data.tenantId} : {}),
-                ...(typeof data.userId === 'number' ? {userId: data.userId} : {}),
+                pageId: isString(data.pageId) && !isObjectLike(data.pageId) ? data.pageId : '',
+                ...(isNumber(data.tenantId) ? {tenantId: data.tenantId} : {}),
+                ...(isNumber(data.userId) ? {userId: data.userId} : {}),
                 // F1：返回意向必须随消息透传（被丢弃就等于"慢重载只能坐等被抢"）
-                ...(data.returning === true ? {returning: true} : {})
+                ...(isBoolean(data.returning) && data.returning ? {returning: true} : {})
             })
         }
         ownershipChannel = channel
@@ -2000,7 +1996,7 @@ function postOwnership(
         pageId: readPageId(),
         ...(identity ? {tenantId: identity.tenantId, userId: identity.userId} : {}),
         // F1：返回意向（只由"带有效返回意向、却被判 duplicate 的原页签"发出）
-        ...(options.returning === true ? {returning: true} : {})
+        ...(defaultTo(options.returning, false) ? {returning: true} : {})
     }
     try {
         ownershipChannel?.postMessage(message)
@@ -2014,7 +2010,7 @@ function postOwnership(
 function lockManager(): LockManager | null {
     try {
         const locks = typeof navigator === 'undefined' ? undefined : navigator.locks
-        return locks && typeof locks.request === 'function' ? locks : null
+        return locks && isFunction(locks.request) ? locks : null
     } catch (error) {
         logCaughtError(error, 'stores/ai.ts:1371')
         return null
@@ -2070,7 +2066,10 @@ async function probeSessionLock(
                 return new Promise<void>((release) => {
                     heldLock = {name, release}
                 })
-            }).catch(() => settle('unsupported'))
+            }).catch((error) => {
+                logCaughtError(error, 'stores/ai.ts:lockRequest')
+                settle('unsupported')
+            })
         } catch (error) {
             logCaughtError(error, 'stores/ai.ts:1422')
             settle('unsupported')
@@ -2180,7 +2179,7 @@ function canTakeReturnIntent(sessionId: string): boolean {
         return value.sessionId === sessionId
             && value.pageId === readPageId()
             && fingerprintMatches
-            && typeof value.at === 'number'
+            && isNumber(value.at)
             && Date.now() - value.at <= RETURN_INTENT_TTL_MS
     } catch (error) {
         logCaughtError(error, 'stores/ai.ts:1523')
@@ -2286,7 +2285,7 @@ async function resolveTabOwnership(
  * <p>`pagehide` 不再同步释放锁 —— 刷新场景里新的文档要能立刻重新拿到同一把锁（浏览器在文档
  * 销毁时才释放）。宽限到期仍未销毁的文档自己做一次清理，避免长期占着"已让渡"的锁。
  *
- * <p>`pagehide.persisted === true`（进 bfcache）连意向都不发：文档还活着，锁与会话都在，
+ * <p>`pagehide.persisted` 为 true（进 bfcache）连意向都不发：文档还活着，锁与会话都在，
  * 广播只会让空白副本接手一个还会回来的页签。
  */
 function bindOwnershipLifecycle(): void {
@@ -2299,7 +2298,7 @@ function bindOwnershipLifecycle(): void {
             return
         }
         ownershipHidden = true
-        if ((event as PageTransitionEvent).persisted === true) {
+        if (defaultTo((event as PageTransitionEvent).persisted, false)) {
             return
         }
         const sid = ownedSessionId
@@ -2329,7 +2328,7 @@ function clearMirrorRefs(): void {
         const doomed: string[] = []
         for (let i = 0; i < sessionStorage.length; i += 1) {
             const key = sessionStorage.key(i)
-            if (key && key.startsWith(MIRROR_PREFIX)) {
+            if (isString(key) && startsWith(key, MIRROR_PREFIX)) {
                 doomed.push(key)
             }
         }
@@ -2451,8 +2450,8 @@ function readMirror(sessionId: string): AiSessionMirror | null {
  */
 function isCurrentMirror(mirror: AiSessionMirror): boolean {
     return mirror.v === MIRROR_VERSION
-        && Array.isArray(mirror.messages)
-        && mirror.messages.every((message) => Array.isArray(message?.parts))
+        && isArray(mirror.messages)
+        && mirror.messages.every((message) => isArray(message?.parts))
 }
 
 interface ComposerDraftOwnerState {
@@ -2486,7 +2485,7 @@ function ensureComposerDraftOwner(state: ComposerDraftOwnerState): void {
 }
 
 function inheritPendingComposerDraftOnFirstIssue(state: ComposerDraftOwnerState, issuedSessionId: string): void {
-    if (!state.composerDraftDirty || state.sessionId !== '') {
+    if (!state.composerDraftDirty || !isEmpty(state.sessionId)) {
         return
     }
     const identityKey = composerIdentityKey(state.sessionIdentity)
@@ -2585,7 +2584,7 @@ const START_JOB_SYNC: Readonly<Record<string, string>> = {
  * 页面同步 handler 的**失败**结局（失败回执必须可见，不得静默）。
  *
  * 页面 handler 的约定形态：成功回说明字符串；失败回结构化 `{ ok: false, reason }`。
- * 本函数只认严格 `ok === false`：字符串、缺省与其它畸形形态均不产生失败回执（按“无失败”处理）。
+ * 本函数只认严格 `ok` 为 false：字符串、缺省与其它畸形形态均不产生失败回执（按“无失败”处理）。
  * 通用执行器 `interpretHandlerOutcome` 对畸形形态落 `unknown`，两者不是同一口径，不得互相套用。
  *
  * @returns `{ reason }`（`reason === null` = 页面没给原因）；`null` = 成功
@@ -2595,11 +2594,11 @@ function startJobSyncFailure(outcome: unknown): { reason: string | null } | null
         return null
     }
     const structured = outcome as { ok: unknown; reason?: unknown }
-    if (structured.ok !== false) {
+    if (isBoolean(structured.ok) ? structured.ok : true) {
         return null
     }
     return {
-        reason: typeof structured.reason === 'string' && structured.reason !== '' ? structured.reason : null
+        reason: isString(structured.reason) && !isObjectLike(structured.reason) && !isEmpty(structured.reason) ? structured.reason : null
     }
 }
 
@@ -2632,7 +2631,7 @@ const frontendToolChains = new Map<string, Promise<void>>()
  */
 function enqueueFrontendTool(
     messageId: string,
-    stillCurrent: () => boolean,
+    isStillCurrentEntry: () => boolean,
     // 执行体可带返回值（`canRunFrontendToolAttempt` 回"回灌是否受理"）：队列本身只关心"排到即执行"，
     // 返回值由执行体自己的收尾（`onSettled` / `.then`）消费。
     run: () => Promise<unknown>,
@@ -2641,14 +2640,16 @@ function enqueueFrontendTool(
     const previous = frontendToolChains.get(messageId) ?? Promise.resolve()
     const settled = previous
         .then(async () => {
-            if (stillCurrent()) {
+            if (isStillCurrentEntry()) {
                 await run()
             }
         })
-        .catch(() => undefined)
+        .catch((error) => {
+            logCaughtError(error, 'stores/ai.ts:toolChain')
+        })
         .finally(() => {
             // 入队占位（执行中 toolCallId 去重）必须在**结算**时释放 ——
-            // 包括"轮到它时已被 stillCurrent 判掉"的分支（否则占位永久泄漏，后续同名调用全被挡）。
+            // 包括"轮到它时已被 isStillCurrentEntry 判掉"的分支（否则占位永久泄漏，后续同名调用全被挡）。
             onSettled?.()
         })
     frontendToolChains.set(messageId, settled)
@@ -2663,7 +2664,7 @@ function enqueueFrontendTool(
  * 换轮 / 换会话时丢弃排队链表（B2）。
  *
  * <p>只清 map 是不够的：已排队的 promise 已经挂在前一条的 then 上，清掉 map 不会让它们停下 ——
- * 真正的"停"由每条队列项自带的轮次现场判据（`enqueueFrontendTool` 的 `stillCurrent`）执行。
+ * 真正的"停"由每条队列项自带的轮次现场判据（`enqueueFrontendTool` 的 `isStillCurrentEntry`）执行。
  * 这里清 map 的作用是**不把新会话的新动作排到旧链尾**（否则新动作要等一条可能永远不返回的
  * 旧执行器），并让旧链的引用随会话一起被回收。
  */
@@ -2685,7 +2686,7 @@ const COMPLETED_SNAPSHOT_RESTORES_MAX = 8
 function rememberCompletedSnapshotRestore(key: string, value: string): void {
     completedSnapshotRestores.delete(key)
     completedSnapshotRestores.set(key, value)
-    while (completedSnapshotRestores.size > COMPLETED_SNAPSHOT_RESTORES_MAX) {
+    while (size(completedSnapshotRestores) > COMPLETED_SNAPSHOT_RESTORES_MAX) {
         const oldest = completedSnapshotRestores.keys().next().value
         if (oldest === undefined) {
             break
@@ -2720,8 +2721,8 @@ function frontendToolJournalKey(
     if (identity === null) {
         return null
     }
-    return `${FRONTEND_TOOL_JOURNAL_PREFIX}${[identityFingerprint(identity), sessionId, runId, toolCallId]
-        .map((part) => encodeURIComponent(part)).join(':')}`
+    return `${FRONTEND_TOOL_JOURNAL_PREFIX}${join([identityFingerprint(identity), sessionId, runId, toolCallId]
+        .map((part) => encodeURIComponent(part)), ':')}`
 }
 
 function readFrontendToolJournal(
@@ -2730,7 +2731,7 @@ function readFrontendToolJournal(
     runId: string,
     toolCallId: string
 ): FrontendToolJournalEntry | null {
-    if (sessionId === '') {
+    if (isEmpty(sessionId)) {
         return null
     }
     const key = frontendToolJournalKey(identity, sessionId, runId, toolCallId)
@@ -2745,11 +2746,11 @@ function readFrontendToolJournal(
         }
         const value = JSON.parse(raw) as Partial<FrontendToolJournalEntry>
         if (value.sessionId !== sessionId || value.runId !== runId || value.toolCallId !== toolCallId
-            || (value.state !== 'claimed' && value.state !== 'completed') || typeof value.token !== 'string'
-            || typeof value.updatedAt !== 'number') {
+            || (value.state !== 'claimed' && value.state !== 'completed') || !isString(value.token) || isObjectLike(value.token)
+            || !isNumber(value.updatedAt)) {
             return null
         }
-        if (value.state === 'completed' && (typeof value.result !== 'string'
+        if (value.state === 'completed' && (!isString(value.result)
             || !['ok', 'failed', 'rejected', 'blocked', 'timeout', 'cancelled', 'unknown', 'skipped']
                 .includes(value.outcome ?? ''))) {
             return null
@@ -2766,7 +2767,7 @@ function readFrontendToolJournal(
 }
 
 function canWriteFrontendToolJournal(entry: FrontendToolJournalEntry, identity: AiIdentity | null): boolean {
-    if (entry.sessionId === '') {
+    if (isEmpty(entry.sessionId)) {
         return false
     }
     const key = frontendToolJournalKey(identity, entry.sessionId, entry.runId, entry.toolCallId)
@@ -2794,7 +2795,7 @@ function clearFrontendToolJournals(sessionId: string, identity: AiIdentity | nul
         const keys: string[] = []
         for (let index = 0; index < localStorage.length; index += 1) {
             const key = localStorage.key(index)
-            if (key?.startsWith(prefix)) {
+            if (isString(key) && startsWith(key, prefix)) {
                 keys.push(key)
             }
         }
@@ -2825,7 +2826,7 @@ export function sweepExpiredBrowserArtifacts(
     const doomed: string[] = []
     try {
         const available = Math.min(localStorage.length, BROWSER_ARTIFACT_SWEEP_MAX_KEYS)
-        for (let index = 0; index < available && doomed.length < BROWSER_ARTIFACT_SWEEP_MAX_DELETIONS; index += 1) {
+        for (let index = 0; index < available && size(doomed) < BROWSER_ARTIFACT_SWEEP_MAX_DELETIONS; index += 1) {
             const key = localStorage.key(index)
             if (key === null) {
                 continue
@@ -2861,13 +2862,13 @@ function isCurrentArtifact(parts: string[], fingerprint: string | null, sessionI
     return fingerprint !== null && parts[0] === fingerprint && parts[1] === sessionId
 }
 
-/** 解析 `前缀 + 冒号分隔的 encodeURIComponent 段`；编码非法 ⇒ null（不猜键形）。 */
-function decodedStorageKeyParts(key: string, prefix: string): string[] | null {
+/** 解析 `前缀 + 冒号分隔的 encodeURIComponent 段`；编码非法 ⇒ `ok=false`（不猜键形）。 */
+function decodeStorageKeyParts(key: string, prefix: string): { ok: true; parts: string[] } | { ok: false } {
     try {
-        return key.slice(prefix.length).split(':').map((part) => decodeURIComponent(part))
+        return {ok: true, parts: split(key.slice(prefix.length), ':').map((part) => decodeURIComponent(part))}
     } catch (error) {
         logCaughtError(error, 'stores/ai.ts:storage-key-parts')
-        return null
+        return {ok: false}
     }
 }
 
@@ -2884,7 +2885,7 @@ function isExpiredLocalRecord(
     try {
         const parsed = JSON.parse(raw) as Record<string, unknown>
         const stamp = parsed[field]
-        return typeof stamp === 'number' && isFinite(stamp) && now - stamp > ttlMs
+        return isNumber(stamp) && isFinite(stamp) && now - stamp > ttlMs
     } catch (error) {
         logCaughtError(error, 'stores/ai.ts:local-record-expiry')
         return false
@@ -2898,16 +2899,16 @@ function isExpiredNonCurrentArtifact(
     sessionId: string,
     now: number
 ): boolean {
-    if (key.startsWith(STOP_RUN_PREFIX)) {
-        const parts = decodedStorageKeyParts(key, STOP_RUN_PREFIX)
-        if (parts === null || parts.length !== 3 || isCurrentArtifact(parts, fingerprint, sessionId)) {
+    if (startsWith(key, STOP_RUN_PREFIX)) {
+        const decoded = decodeStorageKeyParts(key, STOP_RUN_PREFIX)
+        if (!decoded.ok || size(decoded.parts) !== 3 || isCurrentArtifact(decoded.parts, fingerprint, sessionId)) {
             return false
         }
         return isExpiredLocalRecord(localStorage.getItem(key), 'at', STOP_RUN_TTL_MS, now)
     }
-    if (key.startsWith(FRONTEND_TOOL_JOURNAL_PREFIX)) {
-        const parts = decodedStorageKeyParts(key, FRONTEND_TOOL_JOURNAL_PREFIX)
-        if (parts === null || parts.length !== 4 || isCurrentArtifact(parts, fingerprint, sessionId)) {
+    if (startsWith(key, FRONTEND_TOOL_JOURNAL_PREFIX)) {
+        const decoded = decodeStorageKeyParts(key, FRONTEND_TOOL_JOURNAL_PREFIX)
+        if (!decoded.ok || size(decoded.parts) !== 4 || isCurrentArtifact(decoded.parts, fingerprint, sessionId)) {
             return false
         }
         return isExpiredLocalRecord(localStorage.getItem(key), 'updatedAt', FRONTEND_TOOL_JOURNAL_TTL_MS, now)
@@ -2926,7 +2927,7 @@ const recoveryEntriesByRun = new Map<string, RecoveryEntries>()
 
 function rememberRecoveryEntries(runId: string, current: AiRunCurrent): void {
     recoveryEntriesByRun.set(runId, {
-        trusted: Array.isArray(current.pendingEntries),
+        trusted: isArray(current.pendingEntries),
         byToolCallId: new Map((current.pendingEntries ?? []).map((entry) => [entry.toolCallId, entry])),
         advancedDecisions: recoveryEntriesByRun.get(runId)?.advancedDecisions ?? new Set<string>(),
         context: current.context
@@ -3021,7 +3022,7 @@ function clearReissuedExecutionTokens(runId?: string): void {
         return
     }
     for (const key of reissuedExecutionTokens.keys()) {
-        if (key.startsWith(`${runId}:`)) {
+        if (startsWith(key, `${runId}:`)) {
             reissuedExecutionTokens.delete(key)
         }
     }
@@ -3033,11 +3034,11 @@ function rememberReissuedExecutionTokens(
     reissued: readonly FrontendToolReissueItem[],
     runEpoch?: string
 ): void {
-    if (typeof runEpoch === 'string' && runEpoch !== '') {
+    if (isString(runEpoch) && !isEmpty(runEpoch)) {
         runReissueEpochs.set(runId, runEpoch)
     }
     for (const item of reissued) {
-        if (typeof item?.executionToken === 'string' && item.executionToken !== '') {
+        if (isString(item?.executionToken) && !isObjectLike(item?.executionToken) && !isEmpty(item.executionToken)) {
             reissuedExecutionTokens.set(reissueTokenKey(runId, item.toolCallId), item.executionToken)
         }
     }
@@ -3049,7 +3050,7 @@ function rememberReissuedExecutionTokens(
  * <p>缺省即 `undefined` —— 调用方必须失败关闭，不得回退到客户端自造令牌。
  */
 function serverExecutionTokenOf(runId: string, frame: Extract<SseFrame, { type: 'frontend_tool_request' }>): string | undefined {
-    if (typeof frame.executionToken === 'string' && frame.executionToken !== '') {
+    if (isString(frame.executionToken) && !isObjectLike(frame.executionToken) && !isEmpty(frame.executionToken)) {
         return frame.executionToken
     }
     return reissuedExecutionTokens.get(reissueTokenKey(runId, frame.toolCallId))
@@ -3069,7 +3070,7 @@ function isAfterSnapshotAnchor(runId: string | null | undefined, seq: string | n
     if (anchor === null) {
         return false
     }
-    if (typeof seq !== 'string' || seq === '') {
+    if (!isString(seq) || isObjectLike(seq) || isEmpty(seq)) {
         return false
     }
     return compareSeq(seq, anchor.coveredSeq) > 0
@@ -3088,8 +3089,8 @@ async function withFrontendToolFence<T>(
         return {acquired: false, failed: true}
     }
     const fingerprint = identity === null ? '' : identityFingerprint(identity)
-    const name = `ai-frontend-tool:${[fingerprint, sessionId, runId, toolCallId]
-        .map((part) => encodeURIComponent(part)).join(':')}`
+    const name = `ai-frontend-tool:${join([fingerprint, sessionId, runId, toolCallId]
+        .map((part) => encodeURIComponent(part)), ':')}`
     try {
         return await locks.request(name, {ifAvailable: true}, async (lock) => {
             if (!lock) {
@@ -3189,10 +3190,10 @@ function mirrorSnapshotOf(message: ChatMessage): MirrorMessageSnapshot {
 /** 段字段浅比较（值按 `===`；正文/args 都是不可变字符串，同引用时 O(1)）。 */
 function hasSameMirrorPartFields(previous: Array<[string, unknown]>, part: MessagePart): boolean {
     const comparable = Object.keys(part).filter((key) => key !== 'lastFrameLocalAt')
-    if (comparable.length !== previous.length) {
+    if (size(comparable) !== size(previous)) {
         return false
     }
-    for (let index = 0; index < comparable.length; index += 1) {
+    for (let index = 0; index < size(comparable); index += 1) {
         const key = comparable[index] as string
         const prev = previous[index]
         if (prev === undefined || prev[0] !== key || prev[1] !== (part as unknown as Record<string, unknown>)[key]) {
@@ -3203,15 +3204,15 @@ function hasSameMirrorPartFields(previous: Array<[string, unknown]>, part: Messa
 }
 
 function isSameMirrorSnapshot(snapshot: MirrorMessageSnapshot, message: ChatMessage): boolean {
-    for (let index = 0; index < MIRROR_MESSAGE_SCALAR_KEYS.length; index += 1) {
+    for (let index = 0; index < size(MIRROR_MESSAGE_SCALAR_KEYS); index += 1) {
         if (snapshot.scalars[index] !== message[MIRROR_MESSAGE_SCALAR_KEYS[index]]) {
             return false
         }
     }
-    if (snapshot.parts.length !== message.parts.length) {
+    if (size(snapshot.parts) !== size(message.parts)) {
         return false
     }
-    for (let index = 0; index < message.parts.length; index += 1) {
+    for (let index = 0; index < size(message.parts); index += 1) {
         const previous = snapshot.parts[index]
         const part = message.parts[index]
         if (previous === undefined || part === undefined || previous.part !== part) {
@@ -3255,10 +3256,10 @@ function mirrorMessageOf(message: ChatMessage): MirroredMessage {
 
 /** 末条 assistant 是否以断流收尾（镜像 `inFlight` 判据：#1 断流后仍要能刷新恢复半截 + 继续）。 */
 function isLastAssistantInterrupted(messages: ChatMessage[]): boolean {
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
+    for (let index = size(messages) - 1; index >= 0; index -= 1) {
         const message = messages[index]
         if (message?.role === 'assistant') {
-            return message.interrupted === true && message.stopped !== true
+            return defaultTo(message.interrupted, false) && !defaultTo(message.stopped, false)
         }
     }
     return false
@@ -3298,7 +3299,7 @@ function mirrorMessageJsonOf(message: ChatMessage): string {
 function mirrorBoundedMessages(messages: ChatMessage[]): string[] {
     let lastUserIndex = -1
     let lastAssistantIndex = -1
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
+    for (let index = size(messages) - 1; index >= 0; index -= 1) {
         const role = messages[index]?.role
         if (lastAssistantIndex < 0 && role === 'assistant') {
             lastAssistantIndex = index
@@ -3312,15 +3313,15 @@ function mirrorBoundedMessages(messages: ChatMessage[]): string[] {
     }
     const json: string[] = []
     let chars = 0
-    for (let index = messages.length - 1; index >= 0 && json.length < MIRROR_MAX_MESSAGES; index -= 1) {
+    for (let index = size(messages) - 1; index >= 0 && size(json) < MIRROR_MAX_MESSAGES; index -= 1) {
         const message = messages[index]
         if (message === undefined) {
             continue
         }
         const serialized = mirrorMessageJsonOf(message)
         // 最新一条 / 最后一条助手 / 最后一条用户：不受字符预算约束（条数上限仍生效）。
-        const preserved = index === messages.length - 1 || index === lastAssistantIndex || index === lastUserIndex
-        if (!preserved && json.length > 0 && chars + serialized.length > MIRROR_MAX_CHARS) {
+        const preserved = index === size(messages) - 1 || index === lastAssistantIndex || index === lastUserIndex
+        if (!preserved && !isEmpty(json) && chars + serialized.length > MIRROR_MAX_CHARS) {
             break
         }
         json.push(serialized)
@@ -3400,10 +3401,10 @@ function writeMirror(
         composerDraft?: string
     } = {}
 ): MirrorWriteOutcome {
-    const inFlight = extra.inFlight === true
+    const inFlight = defaultTo(extra.inFlight, false)
     const stoppedRunId = extra.stoppedRunId ?? null
     const clientRequestId = extra.clientRequestId ?? null
-    const clientRequestStopped = extra.clientRequestStopped === true
+    const clientRequestStopped = defaultTo(extra.clientRequestStopped, false)
     const contextUsageJson = JSON.stringify(extra.contextUsage ?? null)
     const composerDraft = extra.composerDraft ?? ''
     const memo = mirrorMemoOf(sink)
@@ -3415,7 +3416,7 @@ function writeMirror(
         messageJsons = mirrorBoundedMessages(messages)
         if (
             memo.sessionId === sessionId
-            && memo.messageCount === messages.length
+            && memo.messageCount === size(messages)
             && memo.lastRunId === lastRunId
             && memo.inFlight === inFlight
             && memo.runSeq === runSeqJson
@@ -3424,7 +3425,7 @@ function writeMirror(
             && memo.clientRequestStopped === clientRequestStopped
             && memo.contextUsageJson === contextUsageJson
             && memo.composerDraft === composerDraft
-            && memo.messages.length === messageJsons.length
+            && size(memo.messages) === size(messageJsons)
             && memo.messages.every((json, index) => json === messageJsons[index])
         ) {
             return 'unchanged'
@@ -3442,9 +3443,9 @@ function writeMirror(
             ...(clientRequestId !== null ? {clientRequestId} : {}),
             ...(clientRequestStopped ? {clientRequestStopped: true} : {}),
             ...(extra.contextUsage !== undefined ? {contextUsage: extra.contextUsage} : {}),
-            ...(composerDraft !== '' ? {composerDraft} : {})
+            ...(!isEmpty(composerDraft) ? {composerDraft} : {})
         })
-        payload = `${envelope.slice(0, -1)},"messages":[${messageJsons.join(',')}]}`
+        payload = `${envelope.slice(0, -1)},"messages":[${join(messageJsons, ',')}]}`
     } catch (error) {
         logCaughtError(error, 'stores/ai.ts:2494')
         // 序列化异常（脏段 / 循环引用等）：异常不得外溢 —— 镜像是刷新体验
@@ -3460,7 +3461,7 @@ function writeMirror(
     try {
         sessionStorage.setItem(mirrorKey, payload)
         memo.sessionId = sessionId
-        memo.messageCount = messages.length
+        memo.messageCount = size(messages)
         memo.messages = messageJsons
         memo.lastRunId = lastRunId
         memo.inFlight = inFlight
@@ -3486,10 +3487,9 @@ function writeMirror(
 
 /** 一条消息的全部正文（段是唯一真值；`content` 只是同一份数据的派生投影）。 */
 function messageText(message: ChatMessage): string {
-    return message.parts
+    return join(message.parts
         .filter((part): part is Extract<ChatMessage['parts'][number], { kind: 'text' }> => part.kind === 'text')
-        .map((part) => part.text)
-        .join('')
+        .map((part) => part.text), '')
 }
 
 function assistantMessageId(runId: string): string {
@@ -3497,7 +3497,8 @@ function assistantMessageId(runId: string): string {
 }
 
 function hasMessageTimestamp(message: ChatMessage): boolean {
-    return !isNil(message.timestamp) && message.timestamp !== ''
+    return !isNil(message.timestamp)
+        && !(isString(message.timestamp) && !isObjectLike(message.timestamp) && isEmpty(message.timestamp))
 }
 
 function messageTimestampMs(message: ChatMessage): number | null {
@@ -3505,7 +3506,7 @@ function messageTimestampMs(message: ChatMessage): number | null {
     if (numeric !== null) {
         return numeric
     }
-    if (typeof message.timestamp === 'string') {
+    if (isString(message.timestamp) && !isObjectLike(message.timestamp)) {
         const parsed = Date.parse(message.timestamp)
         return Number.isNaN(parsed) ? null : parsed
     }
@@ -3529,18 +3530,18 @@ function mergeMessageOutcomeFacts(target: ChatMessage, member: ChatMessage, pref
     if (hasMessageTimestamp(member) && (memberIsAuthority || (preferTarget && !hasMessageTimestamp(target)))) {
         target.timestamp = member.timestamp
     }
-    if (member.stopped === true) {
+    if (defaultTo(member.stopped, false)) {
         target.stopped = true
     }
-    if (member.truncated === true) {
+    if (defaultTo(member.truncated, false)) {
         target.truncated = true
     }
     if (member.recoveryGapReason === 'archive-window') {
         target.recoveryGap = true
         target.recoveryGapReason = 'archive-window'
     }
-    if (memberIsAuthority && member.done === true) {
-        if (member.interrupted === true) {
+    if (memberIsAuthority && defaultTo(member.done, false)) {
+        if (defaultTo(member.interrupted, false)) {
             target.interrupted = true
             if (member.interruptedReason !== undefined) {
                 target.interruptedReason = member.interruptedReason
@@ -3551,17 +3552,17 @@ function mergeMessageOutcomeFacts(target: ChatMessage, member: ChatMessage, pref
             delete target.interrupted
             delete target.interruptedReason
         }
-        if (member.unconfirmed === true) {
+        if (defaultTo(member.unconfirmed, false)) {
             target.unconfirmed = true
         }
-        if (member.transcriptDegraded === true) {
+        if (defaultTo(member.transcriptDegraded, false)) {
             target.transcriptDegraded = true
             target.unconfirmed = false
             clearTranscriptErrorPresentation(target)
         }
         if (target.recoveryGapReason === 'archive-window') {
             target.recoveryGap = true
-        } else if (member.recoveryGap === true) {
+        } else if (defaultTo(member.recoveryGap, false)) {
             target.recoveryGap = true
             delete target.recoveryGapReason
         } else {
@@ -3571,7 +3572,7 @@ function mergeMessageOutcomeFacts(target: ChatMessage, member: ChatMessage, pref
     const targetHasError = target.errorCard !== undefined || target.code !== undefined
     if ((member.errorCard !== undefined || member.code !== undefined)
         && (memberIsAuthority || (preferTarget && !targetHasError))) {
-        if (member.transcriptDegraded === true) {
+        if (defaultTo(member.transcriptDegraded, false)) {
             if (member.errorCard != null && !isTranscriptErrorCode(member.errorCard.baseCode)) {
                 target.errorCard = member.errorCard
             }
@@ -3605,10 +3606,10 @@ function projectMirrorAssistantsPerRun(messages: ChatMessage[]): ChatMessage[] {
             continue
         }
         mergeMessageOutcomeFacts(existing, message)
-        const outcomeGap = existing.recoveryGap === true
+        const outcomeGap = defaultTo(existing.recoveryGap, false)
         delete existing.recoveryGap
         canMergeMirrorRoundParts(existing, message, false)
-        if (existing.recoveryGap === true) {
+        if (defaultTo(existing.recoveryGap, false)) {
             partGaps.add(runId)
         }
         if (outcomeGap || partGaps.has(runId)) {
@@ -3644,7 +3645,7 @@ function clearRecoveryGapSource(message: ChatMessage, reason: AiRecoveryGapReaso
     if (!sources?.delete(reason)) {
         return false
     }
-    if (sources.size === 0) {
+    if (isEmpty(sources)) {
         recoveryGapSources.delete(message)
         if (message.recoveryGapReason !== 'archive-window') {
             delete message.recoveryGap
@@ -3689,7 +3690,7 @@ function stripReasoningLocalAnchors(parts: MessagePart[]): MessagePart[] {
  * 因此计入真实已用时长，且不落任何新持久化字段。已有的运行时锚（同一次页面会话）不覆盖。
  */
 function seedReasoningLocalAnchors(messages: ChatMessage[], savedAtMs: unknown): void {
-    if (typeof savedAtMs !== 'number' || !isFinite(savedAtMs)) {
+    if (!isNumber(savedAtMs) || !isFinite(savedAtMs)) {
         return
     }
     for (const message of messages) {
@@ -3714,13 +3715,13 @@ function seedReasoningLocalAnchors(messages: ChatMessage[], savedAtMs: unknown):
  * 的例外），再折叠空白。只用于**判定"是不是同一句"**，不参与任何展示 —— 界面照旧显示各自原文。
  */
 function normalizeUserText(text: string): string {
-    const strip = (value: string): string => value
+    const strip = (value: string): string => replace(replace(value,
         // Cf = 格式字符（零宽/BOM/双向控制符）、Cs = 孤立代理项 —— 肉眼不可见，整类剥掉
-        .replace(/[\p{Cf}\p{Cs}]/gu, '')
+        /[\p{Cf}\p{Cs}]/gu, ''),
         // Cc = 控制字符，保留换行与制表（与后端 stripInvisible 的例外一字对齐）
-        .replace(/\p{Cc}/gu, (char) => (char === '\n' || char === '\t' ? char : ''))
+        /\p{Cc}/gu, (char) => (char === '\n' || char === '\t' ? char : ''))
     // 与后端同序：先剥再 NFKC，再收敛一次（剥字符可能让新的组合序列浮现）
-    return strip(strip(text).normalize('NFKC')).replace(/\s+/g, ' ').trim()
+    return trim(replace(strip(strip(text).normalize('NFKC')), /\s+/g, ' '))
 }
 
 /**
@@ -3731,7 +3732,7 @@ function normalizeUserText(text: string): string {
  */
 function stampRoundUserRunId(messages: ChatMessage[], host: ChatMessage, runId: string): void {
     let lastUserIndex = -1
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
+    for (let index = size(messages) - 1; index >= 0; index -= 1) {
         if (messages[index]?.role === 'user') {
             lastUserIndex = index
             break
@@ -3827,7 +3828,7 @@ function reserveSuspendedToolPartSeqs(runId: string | null, seq: string | null, 
             continue
         }
         pendingToolPartSeqs.set(key, seq)
-        if (pendingToolPartSeqs.size > PENDING_TOOL_PART_SEQ_MAX_ENTRIES) {
+        if (size(pendingToolPartSeqs) > PENDING_TOOL_PART_SEQ_MAX_ENTRIES) {
             const oldest = pendingToolPartSeqs.keys().next().value
             if (oldest !== undefined) {
                 pendingToolPartSeqs.delete(oldest)
@@ -3855,7 +3856,7 @@ function clearPendingToolPartSeqs(runId?: string): void {
     }
     const prefix = `${runId}\0`
     for (const key of pendingToolPartSeqs.keys()) {
-        if (key.startsWith(prefix)) {
+        if (startsWith(key, prefix)) {
             pendingToolPartSeqs.delete(key)
         }
     }
@@ -3875,7 +3876,7 @@ function stampFramePartSeq(
     if (frame.type === 'delta') {
         const part = last(message.parts)
         if (part && (part.kind === 'text' || part.kind === 'reasoning') && part.seq === undefined
-            && (part !== beforeLast || beforeLastText === '')) {
+            && (part !== beforeLast || isEmpty(beforeLastText))) {
             part.seq = seq
         }
         return
@@ -3897,14 +3898,14 @@ function applyFrameToPartsAndClearPlaceholder(message: ChatMessage, frame: SseFr
         ? beforeLast.text
         : undefined
     const tracksToolParts = frame.type === 'suspended'
-        || ('toolCallId' in frame && typeof frame.toolCallId === 'string')
+        || ('toolCallId' in frame && isString(frame.toolCallId) && !isObjectLike(frame.toolCallId))
     const beforeToolCallIds = tracksToolParts
         ? new Set(message.parts.flatMap((part) => part.kind === 'tool' ? [part.toolCallId] : []))
         : null
-    if (frame.type === 'delta' && typeof frame.messageId === 'string' && !message.messageId) {
+    if (frame.type === 'delta' && isString(frame.messageId) && !isObjectLike(frame.messageId) && !message.messageId) {
         message.messageId = frame.messageId
     }
-    if (!('toolCallId' in frame) || typeof frame.toolCallId !== 'string') {
+    if (!('toolCallId' in frame) || !isString(frame.toolCallId) || isObjectLike(frame.toolCallId)) {
         applyFrameToPartsRaw(message, frame)
         stampFramePartSeq(message, frame, beforeLast, beforeLastText, beforeToolCallIds)
         return
@@ -4017,15 +4018,15 @@ const HISTORY_UNKNOWN_TOOL_NAME = '未知工具'
 
 function mergeToolPartFields(target: ToolPart, source: ToolPart, mirrorWins: boolean, status: ToolPart['status']): void {
     // args 跟随状态胜者；空串/空白视为占位，不得用它反写对方的真实 args。
-    const mirrorArgs = isEmpty(source.args?.trim()) ? undefined : source.args
-    const historyArgs = isEmpty(target.args?.trim()) ? undefined : target.args
+    const mirrorArgs = isEmpty(trim(source.args)) ? undefined : source.args
+    const historyArgs = isEmpty(trim(target.args)) ? undefined : target.args
     target.args = mirrorWins
         ? (mirrorArgs ?? historyArgs ?? target.args)
         : (historyArgs ?? mirrorArgs ?? target.args)
     // name 同理：镜像的占位名（空/空白/“未知工具”）不得覆盖历史真实名；历史仍是占位时由镜像补真实名。
-    const sourceName = source.name?.trim() ?? ''
+    const sourceName = trim(source.name)
     const mirrorName = isEmpty(sourceName) || sourceName === HISTORY_UNKNOWN_TOOL_NAME ? undefined : sourceName
-    const targetName = target.name?.trim() ?? ''
+    const targetName = trim(target.name)
     if ((mirrorWins || isEmpty(targetName) || targetName === HISTORY_UNKNOWN_TOOL_NAME) && !isNil(mirrorName)) {
         target.name = mirrorName
     }
@@ -4109,7 +4110,7 @@ function mergeToolPartState(target: ToolPart, source: ToolPart): void {
 
 function hasOutcomeMarkers(message: ChatMessage): boolean {
     return message.errorCard != null || message.code != null
-        || message.unconfirmed === true || message.transcriptDegraded === true || message.recoveryGap === true
+        || defaultTo(message.unconfirmed, false) || defaultTo(message.transcriptDegraded, false) || defaultTo(message.recoveryGap, false)
 }
 
 function isSameUserRound(historical: ChatMessage[], mirrorMessages: ChatMessage[]): boolean {
@@ -4124,7 +4125,7 @@ function mirrorOutcomePair(
     mirrorMessages: ChatMessage[]
 ): { tail: ChatMessage; target: ChatMessage } | null {
     const tail = last(mirrorMessages)
-    if (!tail || tail.role !== 'assistant' || typeof tail.runId !== 'string' || tail.runId === '') {
+    if (!tail || tail.role !== 'assistant' || !isString(tail.runId) || isEmpty(tail.runId)) {
         return null
     }
     if (!hasOutcomeMarkers(tail)) {
@@ -4134,7 +4135,7 @@ function mirrorOutcomePair(
     if (!target || target.role !== 'assistant') {
         return null
     }
-    const targetRunId = typeof target.runId === 'string' && target.runId !== '' ? target.runId : null
+    const targetRunId = isString(target.runId) && !isEmpty(target.runId) ? target.runId : null
     if (targetRunId !== null && targetRunId !== tail.runId) {
         return null
     }
@@ -4146,7 +4147,7 @@ function copyMirrorOutcomeMarkers(target: ChatMessage, tail: ChatMessage): void 
         target.recoveryGap = true
         target.recoveryGapReason = 'archive-window'
     }
-    if (tail.transcriptDegraded === true) {
+    if (defaultTo(tail.transcriptDegraded, false)) {
         target.transcriptDegraded = true
         target.unconfirmed = false
         clearTranscriptErrorPresentation(target)
@@ -4156,12 +4157,12 @@ function copyMirrorOutcomeMarkers(target: ChatMessage, tail: ChatMessage): void 
         if (target.code == null && tail.code != null && !isTranscriptErrorCode(tail.code)) {
             target.code = tail.code
         }
-        if (tail.recoveryGap === true) {
+        if (defaultTo(tail.recoveryGap, false)) {
             target.recoveryGap = true
         }
         return
     }
-    if (tail.unconfirmed === true) {
+    if (defaultTo(tail.unconfirmed, false)) {
         target.unconfirmed = true
     }
     if (hasOutcomeMarkers(target)) {
@@ -4173,7 +4174,7 @@ function copyMirrorOutcomeMarkers(target: ChatMessage, tail: ChatMessage): void 
     if (tail.code != null) {
         target.code = tail.code
     }
-    if (tail.recoveryGap === true) {
+    if (defaultTo(tail.recoveryGap, false)) {
         target.recoveryGap = true
     }
 }
@@ -4181,11 +4182,11 @@ function copyMirrorOutcomeMarkers(target: ChatMessage, tail: ChatMessage): void 
 type MirrorTextPart = Extract<MessagePart, { kind: 'text' } | { kind: 'reasoning' }>
 
 function partSeq(part: MessagePart): string | null {
-    return typeof part.seq === 'string' ? part.seq : null
+    return isString(part.seq) ? part.seq : null
 }
 
 function partEntryId(part: MessagePart): string | null {
-    return typeof part.entryId === 'string' && part.entryId !== '' ? part.entryId : null
+    return isString(part.entryId) && !isEmpty(part.entryId) ? part.entryId : null
 }
 
 /**
@@ -4194,7 +4195,7 @@ function partEntryId(part: MessagePart): string | null {
  */
 function isBlankStreamPlaceholder(part: MessagePart): boolean {
     return (part.kind === 'text' || part.kind === 'reasoning')
-        && part.text === '' && partSeq(part) === null
+        && isEmpty(part.text) && partSeq(part) === null
 }
 
 /**
@@ -4207,7 +4208,7 @@ function isBlankStreamPlaceholder(part: MessagePart): boolean {
  */
 function mergeSnapshotPartsWithLive(nextParts: MessagePart[], oldParts: MessagePart[], coveredSeq: string,
                                     runId: string, hostRunId: string | undefined): MessagePart[] | null {
-    if (hostRunId !== undefined && hostRunId !== '' && hostRunId !== runId) {
+    if (hostRunId !== undefined && !isEmpty(hostRunId) && hostRunId !== runId) {
         return null
     }
     const live: MessagePart[] = []
@@ -4222,7 +4223,7 @@ function mergeSnapshotPartsWithLive(nextParts: MessagePart[], oldParts: MessageP
         if (compareSeq(seq, coveredSeq) <= 0) {
             continue
         }
-        const previous = live.length === 0 ? null : partSeq(live[live.length - 1])
+        const previous = isEmpty(live) ? null : partSeq(live[size(live) - 1])
         if (previous !== null && compareSeq(seq, previous) < 0) {
             return null
         }
@@ -4265,8 +4266,8 @@ function mirrorTextCandidates(pool: MirrorTextPart[], source: MirrorTextPart): M
 }
 
 function mergeMirrorTextPart(target: MirrorTextPart, source: MirrorTextPart): boolean {
-    const sourceExtendsTarget = source.text.startsWith(target.text)
-    if (!sourceExtendsTarget && !target.text.startsWith(source.text)) {
+    const sourceExtendsTarget = startsWith(source.text, target.text)
+    if (!sourceExtendsTarget && !startsWith(target.text, source.text)) {
         return false
     }
     if (partEntryId(target) === null && partEntryId(source) !== null) {
@@ -4314,7 +4315,7 @@ function canMergeMirrorRoundParts(
     historyAuthoritative = true,
     roundToolIds?: ReadonlySet<string>
 ): boolean {
-    if (target.parts.length === 0 && source.parts.length === 0) {
+    if (isEmpty(target.parts) && isEmpty(source.parts)) {
         return false
     }
     const targetTools = new Map<string, ToolPart>()
@@ -4334,8 +4335,8 @@ function canMergeMirrorRoundParts(
     const hasLegacyAfterLatestIdentified = target.parts.some((part, index) => index > latestIdentifiedPartIndex
         && (part.kind === 'text' || part.kind === 'reasoning') && partSeq(part) === null)
     const sourceLegacyCounts = {
-        text: source.parts.filter((part) => part.kind === 'text' && partSeq(part) === null).length,
-        reasoning: source.parts.filter((part) => part.kind === 'reasoning' && partSeq(part) === null).length
+        text: size(source.parts.filter((part) => part.kind === 'text' && partSeq(part) === null)),
+        reasoning: size(source.parts.filter((part) => part.kind === 'reasoning' && partSeq(part) === null))
     }
     let previousAnchor: MessagePart | null = null
     for (const sourcePart of source.parts) {
@@ -4369,7 +4370,7 @@ function canMergeMirrorRoundParts(
                 }
                 const uncertain = seq === null
                     || (latestTargetSeq !== null && compareSeq(seq, latestTargetSeq) < 0)
-                if (!historyAuthoritative || !uncertain || mirrorPartHasLocalFacts(sourcePart)) {
+                if (!historyAuthoritative || !uncertain || hasMirrorPartLocalFacts(sourcePart)) {
                     insertMirrorPart(mergedParts, addition, previousAnchor)
                     targetTools.set(addition.toolCallId, addition)
                     previousAnchor = addition
@@ -4382,11 +4383,11 @@ function canMergeMirrorRoundParts(
             continue
         }
         if (seq === null) {
-            if (sourcePart.text === '') {
+            if (isEmpty(sourcePart.text)) {
                 continue
             }
             const legacyTargets = textPool.filter((part) => part.kind === sourcePart.kind && partSeq(part) === null)
-            if (legacyTargets.length === 1 && sourceLegacyCounts[sourcePart.kind] === 1) {
+            if (size(legacyTargets) === 1 && sourceLegacyCounts[sourcePart.kind] === 1) {
                 const existing = legacyTargets[0] as MirrorTextPart
                 const merged = mergeMirrorTextPart(existing, sourcePart)
                 if (!merged) {
@@ -4412,9 +4413,9 @@ function canMergeMirrorRoundParts(
             continue
         }
         const legacyCandidates = mirrorLegacyTextCandidates(textPool, sourcePart)
-        const duplicateMirrorCandidates = source.parts.filter((part) => part.kind === sourcePart.kind
-            && partSeq(part) === seq && isCompatiblePersistentEntry(part, sourcePart)).length
-        if (legacyCandidates.length === 1 && duplicateMirrorCandidates === 1) {
+        const duplicateMirrorCandidates = size(source.parts.filter((part) => part.kind === sourcePart.kind
+            && partSeq(part) === seq && isCompatiblePersistentEntry(part, sourcePart)))
+        if (size(legacyCandidates) === 1 && duplicateMirrorCandidates === 1) {
             const existing = legacyCandidates[0] as MirrorTextPart
             if (mergeMirrorTextPart(existing, sourcePart)) {
                 existing.seq = seq
@@ -4423,12 +4424,12 @@ function canMergeMirrorRoundParts(
                 continue
             }
         }
-        if (legacyCandidates.length > 0) {
+        if (!isEmpty(legacyCandidates)) {
             target.recoveryGap = true
         }
         const sameFrame = mirrorTextFrameCandidates(textPool, sourcePart)
         const candidates = mirrorTextCandidates(textPool, sourcePart)
-        if (candidates.length === 1) {
+        if (size(candidates) === 1) {
             const existing = candidates[0] as MirrorTextPart
             const merged = mergeMirrorTextPart(existing, sourcePart)
             if (!merged) {
@@ -4443,7 +4444,7 @@ function canMergeMirrorRoundParts(
                 previousAnchor = existing
             }
         } else {
-            const uncertain = sameFrame.length > 0 || hasLegacyAfterLatestIdentified
+            const uncertain = !isEmpty(sameFrame) || hasLegacyAfterLatestIdentified
                 || (latestTargetSeq !== null && compareSeq(seq, latestTargetSeq) < 0)
             if (!historyAuthoritative || !uncertain) {
                 const addition = {...sourcePart}
@@ -4475,14 +4476,14 @@ function findHistoryRoundUserIndex(
     roundRunId: string | null
 ): number {
     if (roundRunId !== null) {
-        for (let index = historical.length - 1; index >= 0; index -= 1) {
+        for (let index = size(historical) - 1; index >= 0; index -= 1) {
             const candidate = historical[index]
             if (candidate?.role === 'user' && candidate.runId === roundRunId) {
                 return index
             }
         }
     }
-    const tailIndex = historical.length - 1
+    const tailIndex = size(historical) - 1
     const tail = historical[tailIndex]
     if (!tail || tail.role !== 'user') {
         return -1
@@ -4494,7 +4495,7 @@ function findHistoryRoundUserIndex(
         return -1
     }
     const tailText = normalizeUserText(messageText(tail))
-    return tailText !== '' && tailText === normalizeUserText(messageText(mirrorUser))
+    return !isEmpty(tailText) && tailText === normalizeUserText(messageText(mirrorUser))
         ? tailIndex
         : -1
 }
@@ -4502,7 +4503,7 @@ function findHistoryRoundUserIndex(
 /**
  * 镜像工具段是否带“历史不可能携带”的本地事实；这类段即使 seq 缺失也必须保留，不能以顺序不确定为由丢弃。
  */
-function mirrorPartHasLocalFacts(part: ToolPart): boolean {
+function hasMirrorPartLocalFacts(part: ToolPart): boolean {
     return part.submittedValues !== undefined || part.exportFilterDraft !== undefined
         || part.decision !== undefined || part.decidedAt !== undefined
 }
@@ -4513,7 +4514,7 @@ function mirrorPartHasLocalFacts(part: ToolPart): boolean {
  * <p>历史载荷只在 FRONTEND 条目投影 `submittedValues`，且结算前仍是旧 args —— 这些事实
  * 若因"历史已有同 toolCallId"就被判成已覆盖，刷新后筛选卡会丢提交值/草稿、确认卡会重新开放。
  */
-function mirrorPartAddsLocalFacts(mirrorPart: ToolPart, targetPart: ToolPart | undefined): boolean {
+function hasMirrorPartExtraLocalFacts(mirrorPart: ToolPart, targetPart: ToolPart | undefined): boolean {
     if (!targetPart) {
         return true
     }
@@ -4533,7 +4534,7 @@ function isMirrorToolCovered(targetTool: ToolPart | undefined, mirrorTool: ToolP
     if (!targetTool) {
         return false
     }
-    if (mirrorPartAddsLocalFacts(mirrorTool, targetTool)) {
+    if (hasMirrorPartExtraLocalFacts(mirrorTool, targetTool)) {
         return false
     }
     const targetPlaceholder = isHistoryPlaceholderStatus(targetTool.toolCallId, targetTool.status)
@@ -4562,7 +4563,7 @@ function isMirrorToolCovered(targetTool: ToolPart | undefined, mirrorTool: ToolP
  * 抹掉（#6）。已决段上的残留草稿同样按本地事实处理：合并按状态序 target-wins，不会覆盖权威值。
  */
 function hasHistoryCoveredMirrorRound(target: ChatMessage, mirror: ChatMessage): boolean {
-    if (target.done !== true || target.streaming) {
+    if (!defaultTo(target.done, false) || target.streaming) {
         return false
     }
     const toolParts = new Map<string, ToolPart>()
@@ -4572,8 +4573,8 @@ function hasHistoryCoveredMirrorRound(target: ChatMessage, mirror: ChatMessage):
         }
     }
     const textPool = target.parts.filter((part): part is MirrorTextPart => part.kind === 'text' || part.kind === 'reasoning')
-    const legacyTextCovered = messageText(target).startsWith(messageText(mirror))
-        && target.reasoning.startsWith(mirror.reasoning)
+    const legacyTextCovered = startsWith(messageText(target), messageText(mirror))
+        && startsWith(target.reasoning, mirror.reasoning)
     return mirror.parts.every((part) => {
         if (part.kind === 'event') {
             return true
@@ -4585,7 +4586,7 @@ function hasHistoryCoveredMirrorRound(target: ChatMessage, mirror: ChatMessage):
             return legacyTextCovered
         }
         const candidates = mirrorTextCandidates(textPool, part)
-        return candidates.length === 1 && (candidates[0] as MirrorTextPart).text.startsWith(part.text)
+        return size(candidates) === 1 && startsWith((candidates[0] as MirrorTextPart).text, part.text)
     })
 }
 
@@ -4600,11 +4601,11 @@ function roundAssistantMessages(
     roundRunId: string | null
 ): ChatMessage[] {
     const matched = historical.filter((message) => isSameRoundAssistant(message, roundRunId))
-    if (roundRunId === null || matched.length > 0 || historyUserIndex < 0) {
+    if (roundRunId === null || !isEmpty(matched) || historyUserIndex < 0) {
         return matched
     }
     const legacy: ChatMessage[] = []
-    for (let index = historyUserIndex + 1; index < historical.length; index += 1) {
+    for (let index = historyUserIndex + 1; index < size(historical); index += 1) {
         const message = historical[index]
         if (!message) {
             continue
@@ -4634,10 +4635,10 @@ function assistantMessageByToolCallId(
             ids.add(part.toolCallId)
         }
     }
-    if (ids.size === 0) {
+    if (isEmpty(ids)) {
         return null
     }
-    for (let index = historical.length - 1; index >= 0; index -= 1) {
+    for (let index = size(historical) - 1; index >= 0; index -= 1) {
         const message = historical[index]
         if (message?.role === 'assistant'
             && message.parts.some((part) => part.kind === 'tool' && ids.has(part.toolCallId))) {
@@ -4649,13 +4650,13 @@ function assistantMessageByToolCallId(
 
 /** 轮次快照状态是否已终态（`/runs/current` 的 `snapshotStatus` 口径）。 */
 function isTerminalRunStatus(status: string | null | undefined): boolean {
-    const normalized = (status ?? '').toUpperCase()
+    const normalized = toUpper(status ?? '')
     return normalized === 'DONE' || normalized === 'FAILED' || normalized === 'CANCELLED' || normalized === 'REJECTED'
 }
 
 /** 历史消息 type → 展示角色。 */
 function roleOf(type: string): ChatMessage['role'] {
-    const normalized = (type || '').toUpperCase()
+    const normalized = toUpper(type ?? '')
     if (normalized === 'USER') {
         return 'user'
     }
@@ -4692,20 +4693,20 @@ function historyTruncationFields(
         strategy?: unknown
     }
     const fields: Partial<MessageTruncationFields> = {}
-    if (options.includeTruncated !== false && typeof value.truncated === 'boolean') {
+    if (defaultTo(options.includeTruncated, true) && isBoolean(value.truncated)) {
         fields.truncated = value.truncated
     }
     if (value.noticeCode === 'frame_truncated' || value.noticeCode === 'frame_limit_unreached'
         || value.noticeCode === 'model_view_truncated') {
         fields.noticeCode = value.noticeCode as TruncationNoticeCode
     }
-    if (typeof value.originalChars === 'number') {
+    if (isNumber(value.originalChars)) {
         fields.originalChars = value.originalChars
     }
-    if (typeof value.returnedChars === 'number') {
+    if (isNumber(value.returnedChars)) {
         fields.returnedChars = value.returnedChars
     }
-    if (typeof value.strategy === 'string' || value.strategy === null) {
+    if ((isString(value.strategy) && !isObjectLike(value.strategy)) || value.strategy === null) {
         fields.strategy = value.strategy as string | null
     }
     return fields
@@ -4719,9 +4720,9 @@ type IdentifiedHistoryToolCall = HistoryToolCall & { id: string }
  * `text` / `toolCalls` 只提供旧聚合字段的展示模板。归档裁剪后 segments 缺 reasoning 时，
  * 用该条目真实 `reasoningContent` 补回一个无精确时间/顺序证据的思考段；已有 reasoning 段不重复补。
  */
-function orderedHistoryParts(item: AiHistoryMessage, fallback: MessagePart[]): MessagePart[] | null {
-    if (!Array.isArray(item.segments)) {
-        return null
+function orderedHistoryParts(item: AiHistoryMessage, fallback: MessagePart[]): { ok: true; parts: MessagePart[] } | { ok: false } {
+    if (!isArray(item.segments)) {
+        return {ok: false}
     }
     const tools = new Map<string, ToolPart>()
     for (const part of fallback) {
@@ -4736,24 +4737,24 @@ function orderedHistoryParts(item: AiHistoryMessage, fallback: MessagePart[]): M
         // 同一条 suspended 帧可携带多个工具段，因此 seq 允许相等，只拒绝倒序。
         const segmentSeq = seqIdentityOf(segment?.seq)
         if (segmentSeq === null || (previousSeq !== null && compareSeq(segmentSeq, previousSeq) < 0)) {
-            return null
+            return {ok: false}
         }
         previousSeq = segmentSeq
-        const persistentIdentity = typeof item.entryId === 'string' && item.entryId !== ''
+        const persistentIdentity = isString(item.entryId) && !isEmpty(item.entryId)
             ? {entryId: item.entryId, seq: segmentSeq}
             : {}
         if (segment.kind === 'tool') {
             const id = segment.toolCallId
-            const tool = typeof id === 'string' ? tools.get(id) : undefined
+            const tool = isString(id) ? tools.get(id) : undefined
             if (!tool || usedTools.has(tool.toolCallId)) {
-                return null
+                return {ok: false}
             }
             usedTools.add(tool.toolCallId)
             parts.push({...tool, ...persistentIdentity})
             continue
         }
-        if ((segment.kind !== 'text' && segment.kind !== 'reasoning') || typeof segment.text !== 'string') {
-            return null
+        if ((segment.kind !== 'text' && segment.kind !== 'reasoning') || !isString(segment.text) || isObjectLike(segment.text)) {
+            return {ok: false}
         }
         const template = fallback.find((part) => part.kind === segment.kind)
         parts.push({
@@ -4777,7 +4778,7 @@ function orderedHistoryParts(item: AiHistoryMessage, fallback: MessagePart[]): M
     parts.forEach((part, seg) => {
         part.seg = seg
     })
-    return parts
+    return {ok: true, parts}
 }
 
 /**
@@ -4869,11 +4870,11 @@ function isFrameDecidedPendingStatus(status: PendingToolCall['status'] | ToolRun
  * 不算它，`resumeSnapshotStream` 就会按"无人在等"建连：服务端 park 收流后这条正常收尾被判成
  * 断流（误报"结果可能不完整"），且挂起态被判成空闲。
  *
- * <p>`req !== true` 不计入：请求帧还没发（或旧载荷缺键）时后端可能仍在跑工具，此时的断流要保留
+ * <p>`req` 不为 true 不计入：请求帧还没发（或旧载荷缺键）时后端可能仍在跑工具，此时的断流要保留
  * 自动重连（sse 的 `awaitingInput` 会关掉重连）。BACKEND 条目后端直接执行，同样不计入。
  */
 function isAwaitingClientEntry(entry: AiRunCurrentEntry): boolean {
-    return entry.entryStatus === 'PENDING' && entry.req === true && entry.kind !== 'BACKEND'
+    return entry.entryStatus === 'PENDING' && defaultTo(entry.req, false) && entry.kind !== 'BACKEND'
 }
 
 /**
@@ -5075,15 +5076,15 @@ function cleanupSessionLocalArtifacts(
     if (identity === null || !isSameIdentity(identity, currentAiIdentity())) {
         return
     }
-    const draftIds = Array.isArray(cleanup?.draftToolCallIds) ? cleanup.draftToolCallIds : []
+    const draftIds = isArray(cleanup?.draftToolCallIds) ? cleanup.draftToolCallIds : []
     // clientCleanup 的新键形由后端给出（`cm.ai.form.draft.<tenant>:<user>.`）；前端按契约同时
     // 认自己的身份前缀与后端给的 draftPrefix（两者一致时就是同一个键），多清一次也不会误删 ——
     // 两个键都带同一身份指纹，且 id 来自本会话的清理清单。
-    const serverPrefix = typeof cleanup?.draftPrefix === 'string' && cleanup.draftPrefix.startsWith(FORM_DRAFT_PREFIX)
+    const serverPrefix = isString(cleanup?.draftPrefix) && !isObjectLike(cleanup?.draftPrefix) && startsWith(cleanup.draftPrefix, FORM_DRAFT_PREFIX)
         ? cleanup.draftPrefix
         : null
     for (const toolCallId of draftIds) {
-        if (typeof toolCallId === 'string' && toolCallId.length > 0) {
+        if (isString(toolCallId) && !isEmpty(toolCallId)) {
             clearFormDraft(toolCallId)
             if (serverPrefix !== null) {
                 try {
@@ -5111,7 +5112,7 @@ function sessionResetKey(sessionId: string, identity: AiIdentity | null): string
 }
 
 function purgeSession(sessionId: string, identity: AiIdentity | null): Promise<void> {
-    if (sessionId === '') {
+    if (isEmpty(sessionId)) {
         return Promise.resolve()
     }
     const key = sessionResetKey(sessionId, identity)
@@ -5178,9 +5179,9 @@ function issueSelectionSyncFence(
     const key = selectionSyncFenceKey(identity, sessionId, taskId)
     const generation = ++selectionSyncFenceSeq
     selectionSyncFences.set(key, generation)
-    if (selectionSyncFences.size > SELECTION_SYNC_FENCE_LIMIT) {
+    if (size(selectionSyncFences) > SELECTION_SYNC_FENCE_LIMIT) {
         const oldest = selectionSyncFences.keys().next()
-        if (oldest.done !== true) {
+        if (isString(oldest.value)) {
             selectionSyncFences.delete(oldest.value)
         }
     }
@@ -5196,8 +5197,8 @@ function clearSelectionSyncFences(): void {
     selectionSyncFences.clear()
 }
 
-function sameCodeSet(left: readonly string[], right: ReadonlySet<string>): boolean {
-    return left.length === right.size && left.every((code) => right.has(code))
+function isSameCodeSet(left: readonly string[], right: ReadonlySet<string>): boolean {
+    return size(left) === size(right) && left.every((code) => right.has(code))
 }
 
 /**
@@ -5217,7 +5218,7 @@ function authoritativeTaskFromAck(ack: unknown, forTask: string): Task | null {
             continue
         }
         const task = candidate as {id?: unknown; items?: unknown}
-        if (!Array.isArray(task.items)) {
+        if (!isArray(task.items)) {
             continue
         }
         const id = toTaskIdText(task.id)
@@ -5420,7 +5421,7 @@ export const useAiStore = defineStore('ai', {
         /**
          * **不可撤销确认卡的勾选态**（`toolCallId → true`）。
          *
-         * 只对 `part.irreversible === true` 的门卡有意义（普通后果确认卡不读本表）。键缺省 = 未勾选；
+         * 只对 `part.irreversible` 为 true 的门卡有意义（普通后果确认卡不读本表）。键缺省 = 未勾选；
          * **变更即复位**：新的 `confirm_request` 帧 / 结局帧（`confirm_decision`）/ 提交成功 /
          * 会话或轮次收口都清 —— 不让"上一张卡的勾选"变成下一张卡的默认同意。
          */
@@ -5546,11 +5547,11 @@ export const useAiStore = defineStore('ai', {
          * 这是"不发空 id"的引导门只读标志（真正的闸在 `ensureSession()`）。
          */
         sessionReady(state): boolean {
-            return state.sessionId !== ''
+            return !isEmpty(state.sessionId)
         },
         /** 当前待处理（待确认 / 待前端执行）的工具调用。 */
         pendingToolCall(state): PendingToolCall | null {
-            for (let i = state.messages.length - 1; i >= 0; i -= 1) {
+            for (let i = size(state.messages) - 1; i >= 0; i -= 1) {
                 const message = state.messages[i]
                 if (!message) {
                     continue
@@ -5666,7 +5667,7 @@ export const useAiStore = defineStore('ai', {
          * 面板据此禁用「批准」并显示提示行 —— 拒绝永远可用。
          */
         gateAckOf(state) {
-            return (toolCallId: string): boolean => state.gateAcks[toolCallId] === true
+            return (toolCallId: string): boolean => defaultTo(state.gateAcks[toolCallId], false)
         }
     },
 
@@ -5994,16 +5995,16 @@ export const useAiStore = defineStore('ai', {
          */
         writeMirrorNow(): void {
             ensureComposerDraftOwner(this)
-            const hasTerminalRecoveryMarker = this.messages.some((message) => message.unconfirmed === true
-                || message.transcriptDegraded === true)
-            const preserveMirror = !hasTerminalRecoveryMarker && (this.restoringRecovery || (this.messages.length === 0
+            const hasTerminalRecoveryMarker = this.messages.some((message) => defaultTo(message.unconfirmed, false)
+                || defaultTo(message.transcriptDegraded, false))
+            const preserveMirror = !hasTerminalRecoveryMarker && (this.restoringRecovery || (isEmpty(this.messages)
                 && (!this.composerDraftMirrorRead || !this.historyLoaded || this.historyError !== null)))
             if (preserveMirror && !this.composerDraftDirty) {
                 return
             }
             // 没有后端发号的会话、或会话归属身份已与当前身份不一致（切换在途）⇒ 不落盘，
             // 否则旧身份的在途帧会写进新身份的镜像键（跨身份污染）。
-            if (this.sessionId === '' || !isSameIdentity(this.identity, this.sessionIdentity)) {
+            if (isEmpty(this.sessionId) || !isSameIdentity(this.identity, this.sessionIdentity)) {
                 return
             }
             const mirror = readMirror(this.sessionId)
@@ -6020,8 +6021,8 @@ export const useAiStore = defineStore('ai', {
                     // interrupted，若只看 loading，镜像会把断流轮的半截回答标成"不在途"，刷新后被历史
                     // 整体替换且不出现「继续」。只认**末条** assistant（新轮一开始就不再命中）。
                     // 表单填写/提交/已受理与续跑建连也是在途；已取消表单不算。
-                    inFlight: preserved !== null ? preserved.inFlight === true
-                        : hasTerminalRecoveryMarker && mirror?.inFlight === true
+                    inFlight: preserved !== null ? defaultTo(preserved.inFlight, false)
+                        : hasTerminalRecoveryMarker && defaultTo(mirror?.inFlight, false)
                         && authoritativeTerminalSealedRunId !== this.activeRunId ? true
                             : (this.loading || this.suspended || isLastAssistantInterrupted(this.messages)
                             || ((this.currentError !== null || this.historyError !== null)
@@ -6068,18 +6069,18 @@ export const useAiStore = defineStore('ai', {
                         return
                     }
                     const record = payload as { event?: unknown; handled?: unknown; message?: unknown } | null
-                    if (record === null || !isObjectLike(record) || typeof record.event !== 'string') {
+                    if (record === null || !isObjectLike(record) || !isString(record.event) || isObjectLike(record.event)) {
                         return
                     }
                     // 无噪声成功：这类动作的成功不写回执位（见 SILENT_SUCCESS_UI_EVENTS）。
                     // 槽位保持原样 —— 上一手**确实是失败**的那条事实不该被一次成功的导航抹掉。
-                    if (record.handled === true && SILENT_SUCCESS_UI_EVENTS.has(record.event)) {
+                    if (isBoolean(record.handled) && record.handled && SILENT_SUCCESS_UI_EVENTS.has(record.event)) {
                         return
                     }
                     this.lastUiEventResult = {
                         event: record.event,
-                        handled: record.handled === true,
-                        message: typeof record.message === 'string' ? record.message : ''
+                        handled: isBoolean(record.handled) && record.handled,
+                        message: isString(record.message) && !isObjectLike(record.message) ? record.message : ''
                     }
                 })
             )
@@ -6166,7 +6167,7 @@ export const useAiStore = defineStore('ai', {
             }
             // Task 4 引导门：没有后端发号的会话就**不发请求**（空 id 一律不落网）。
             // 已就绪时**不**多切一个 microtask（既有调用时序/同步断言不变）。
-            if (this.sessionId === '' && (await this.ensureSession()) === '') {
+            if (isEmpty(this.sessionId) && isEmpty(await this.ensureSession())) {
                 return
             }
             const sid = this.sessionId
@@ -6210,9 +6211,9 @@ export const useAiStore = defineStore('ai', {
             }
             // 入口无号才可能等待目录门：局部捕获**这一次**的门，落定后读它的私有结果。
             const entrySessionId = this.sessionId
-            const gateAtEntry = entrySessionId === '' ? directoryGate : null
+            const gateAtEntry = isEmpty(entrySessionId) ? directoryGate : null
             // Task 4 引导门：history 必须先有后端发号的会话（空 id 不发请求）。
-            if (this.sessionId === '' && (await this.ensureSession()) === '') {
+            if (isEmpty(this.sessionId) && isEmpty(await this.ensureSession())) {
                 this.historyLoaded = true
                 return false
             }
@@ -6324,7 +6325,7 @@ export const useAiStore = defineStore('ai', {
                 this.contextUsage = mirror.contextUsage
             }
             // G4：镜像里的在途标记与帧序号在**归一之前**取出 —— 归一会把消息一律标成 done
-            const mirrorInFlight = !inFlightAtEntry && mirror?.inFlight === true
+            const mirrorInFlight = !inFlightAtEntry && defaultTo(mirror?.inFlight, false)
             const mirrorRunSeq = mirror?.runSeq ?? {}
             /**
              * ⑦ 快捷动作的"镜像证据"：本页签镜像**被本次恢复采用**，且写它时**没有在途轮**
@@ -6334,15 +6335,15 @@ export const useAiStore = defineStore('ai', {
              * （错误轮在无镜像时与正常轮在载荷上无法区分）。
              */
             const mirrorProvesCompleted = !inFlightAtEntry && mirror !== null
-                && isCurrentMirror(mirror) && mirror.messages.length > 0 && mirror.inFlight === false
+                && isCurrentMirror(mirror) && !isEmpty(mirror.messages) && !defaultTo(mirror.inFlight, true)
             /** 归一后的镜像消息快照（G3 合并要用 —— this.messages 随后会被历史整体替换） */
             let mirrorMessages: ChatMessage[] = []
             // 当前协议且结构完整才用镜像；旧版本 / 损坏镜像直接丢弃（服务端 history 会重建）。
-            if (!inFlightAtEntry && mirror && isCurrentMirror(mirror) && mirror.messages.length > 0) {
+            if (!inFlightAtEntry && mirror && isCurrentMirror(mirror) && !isEmpty(mirror.messages)) {
                 // B5 读侧收口：旧镜像可能仍带 `synthetic=true`（压缩摘要等系统提示）—— 与历史侧同口径
                 // 逐条丢弃，绝不把摘要正文当普通消息渲染；新镜像已不再写该键。
                 this.messages = projectMirrorAssistantsPerRun(mirror.messages
-                    .filter((message) => (message as { synthetic?: unknown }).synthetic !== true)
+                    .filter((message) => !(isBoolean((message as { synthetic?: unknown }).synthetic) && (message as { synthetic?: unknown }).synthetic))
                     .map((message) => ({
                         ...message,
                         streaming: false,
@@ -6366,16 +6367,16 @@ export const useAiStore = defineStore('ai', {
                 this.activeRunId = mirror.lastRunId ?? null
                 // run 级停止墓碑随镜像回来：刷新后要能识别"本端已停掉的那一轮"（取消请求可能没送达）。
                 // 只补空位 —— 不覆盖本次现场里已有的停止事实。
-                if (this.stoppedRunId === null && typeof mirror.stoppedRunId === 'string'
-                    && mirror.stoppedRunId !== '') {
+                if (this.stoppedRunId === null && isString(mirror.stoppedRunId)
+                    && !isEmpty(mirror.stoppedRunId)) {
                     this.stoppedRunId = mirror.stoppedRunId
                 }
                 // 停止闭环：恢复发送前生成的 clientRequestId（runId 未知的停止唯一可证明的关联键）
                 // 与"本端已停止"事实。只在本次现场没有当前轮 id 时补，不覆盖正在跑的新轮。
-                if (this.pendingClientRequestId === null && typeof mirror.clientRequestId === 'string'
-                    && mirror.clientRequestId !== '') {
+                if (this.pendingClientRequestId === null && isString(mirror.clientRequestId)
+                    && !isEmpty(mirror.clientRequestId)) {
                     this.pendingClientRequestId = mirror.clientRequestId
-                    this.clientRequestStopped = mirror.clientRequestStopped === true
+                    this.clientRequestStopped = defaultTo(mirror.clientRequestStopped, false)
                 }
                 // G4：帧序号随镜像回来（增量续收的锚点）；刷新后本轮之前没有更新的序号，直接接管
                 this.runSeq = {...mirrorRunSeq}
@@ -6451,14 +6452,14 @@ export const useAiStore = defineStore('ai', {
             // 只要窗口内真的开过流，这份历史就是过期现场，不得整替掉刚完成的问答/错误卡。
             // `stopped` 之后的残留句柄不算（特意保留的 pre-start 传输是"被放弃的那一轮"的收尾）；
             // 409 未起轮的发送不产生 start 帧，故仍不会误判。
-            const newRoundOccupies = (): boolean => this.loading || this.suspended
+            const isNewRoundOccupying = (): boolean => this.loading || this.suspended
                 || (currentAbort !== null && !this.stopped)
                 || roundStartSeq !== roundStartAtEntry
             /**
              * R04（pre-start 409 一次性票据）：入口时的在途轮若正是那条 409 `SESSION_BUSY`
              * 收尾且从未开流的 send，则这份历史不是过期现场。放行前再核现场：无
              * loading/挂起/活连接/宿主，会话与 send 代次仍是入口那一次，`roundStartSeq` 未变；
-             * 用掉即作废。其余情况仍由 `newRoundOccupies()` 原样保护。
+             * 用掉即作废。其余情况仍由 `isNewRoundOccupying()` 原样保护。
              */
             const consumePreStartBusyTicket = (): boolean => {
                 const ticket = preStartBusyTicket
@@ -6480,12 +6481,12 @@ export const useAiStore = defineStore('ai', {
                 return true
             }
             const pageEntries = [...(history.messages ?? [])]
-            const total = historyTotalOf(history.total) ?? pageEntries.length
-            const pageOffset = Math.max(0, total - pageEntries.length)
+            const total = historyTotalOf(history.total) ?? size(pageEntries)
+            const pageOffset = Math.max(0, total - size(pageEntries))
             const commitHistoryProjection = (): void => {
                 this.historyTotal = total
                 this.historyOffset = pageOffset
-                this.historyHasMore = history.hasMore === true
+                this.historyHasMore = defaultTo(history.hasMore, false)
                 this.historyNextCursor = history.nextCursor ?? null
                 this.historyRevision = history.revision ?? ''
                 this.historyEvents = history.events ?? []
@@ -6506,7 +6507,7 @@ export const useAiStore = defineStore('ai', {
                 return true
             }
             const preStartBusyBypass = consumePreStartBusyTicket()
-            if ((inFlightAtEntry && !preStartBusyBypass) || newRoundOccupies()) {
+            if ((inFlightAtEntry && !preStartBusyBypass) || isNewRoundOccupying()) {
                 const completed = completeHistoryWithoutMessageCommit()
                 // 真轮占场时消息不替换，但权威仍 PENDING 的未受理表单尝试必须就地复位（只动表单单例）。
                 this.reconcilePendingFormsFromSnapshot(await currentPreload, sid, requestGeneration)
@@ -6527,7 +6528,7 @@ export const useAiStore = defineStore('ai', {
                             && roundStartSeq === settledRoundStart
                             && currentAbort === settledAbort
                     }
-                    return !newRoundOccupies()
+                    return !isNewRoundOccupying()
                 },
                 settle: (): void => {
                     settled = true
@@ -6552,9 +6553,9 @@ export const useAiStore = defineStore('ai', {
                 this.clearHistoryRecoveryGap()
                 commitHistoryProjection()
                 this.historyLoaded = true
-                if (!history.messages || history.messages.length === 0) {
+                if (!history.messages || isEmpty(history.messages)) {
                     const current = preloaded.current
-                    const hasActiveSnapshot = (current?.found === true && current.runId !== null
+                    const hasActiveSnapshot = (current !== null && defaultTo(current.found, false) && current.runId !== null
                             && !isTerminalRunStatus(current.snapshotStatus))
                         || probe?.preparing != null
                         || (probe?.status === 200 && !isTerminalRunStatus(probe.runStatus ?? probe.snapshotStatus))
@@ -6637,13 +6638,13 @@ export const useAiStore = defineStore('ai', {
                 && mirrorUser !== null && historyUser !== null
                 && normalizeUserText(messageText(mirrorUser)) === normalizeUserText(messageText(historyUser))
                 && messageText(mirrorTail) === messageText(tail)
-            const completedNormally = tail.done === true
-                && typeof mirrorLastRunId === 'string'
+            const completedNormally = defaultTo(tail.done, false)
+                && isString(mirrorLastRunId)
                 && (tail.runId === mirrorLastRunId || sameRoundWithoutRunId)
-                && tail.stopped !== true
-                && tail.interrupted !== true
-                && tail.unconfirmed !== true
-                && tail.recoveryGap !== true
+                && !defaultTo(tail.stopped, false)
+                && !defaultTo(tail.interrupted, false)
+                && !defaultTo(tail.unconfirmed, false)
+                && !defaultTo(tail.recoveryGap, false)
                 && tail.errorCard == null
                 && tail.code == null
             this.followupReady = completedNormally
@@ -6683,11 +6684,11 @@ export const useAiStore = defineStore('ai', {
             // （consume-on-match：命中即从索引摘除）；配不上保持 result=null，卡片保留不丢。
             // 跨页配对窗口：本页 + 相邻窗口的**原始条目**（含 TOOL）。页边界切开 call 与 TOOL 条目时，
             // 结果按 id 从相邻窗口回填；无 id / 孤儿响应一律丢弃，不做序位或名字配对。
-            const pairingWindow = pairingEntries.length > 0 ? [...entries, ...pairingEntries] : entries
+            const pairingWindow = !isEmpty(pairingEntries) ? [...entries, ...pairingEntries] : entries
             const windowCallIds = new Set<string>()
             for (const item of pairingWindow) {
                 for (const call of item.toolCalls ?? []) {
-                    if (!isNil(call.id) && call.id !== '') {
+                    if (!isNil(call.id) && !isEmpty(call.id)) {
                         windowCallIds.add(call.id)
                     }
                 }
@@ -6700,7 +6701,7 @@ export const useAiStore = defineStore('ai', {
             const silentSystemRejectIds = new Set<string>()
             for (const item of pairingWindow) {
                 for (const call of item.toolCalls ?? []) {
-                    const state = !isNil(call.id) && call.id !== ''
+                    const state = !isNil(call.id) && !isEmpty(call.id)
                         ? item.toolCallStates?.[call.id]
                         : undefined
                     if (call.id && isSystemRejectPhantom(call.name, state?.code)) {
@@ -6710,12 +6711,12 @@ export const useAiStore = defineStore('ai', {
             }
             const indexResponses = (items: AiHistoryMessage[]): void => {
                 for (const item of items) {
-                    if ((item.type || '').toUpperCase() !== 'TOOL') {
+                    if (toUpper(item.type ?? '') !== 'TOOL') {
                         continue
                     }
                     for (const response of item.toolResponses ?? []) {
                         const id = response.id
-                        if (isNil(id) || id === '') {
+                        if (isNil(id) || isEmpty(id)) {
                             continue
                         }
                         if (silentSystemRejectIds.has(id) || !windowCallIds.has(id)) {
@@ -6728,7 +6729,7 @@ export const useAiStore = defineStore('ai', {
                 }
             }
             indexResponses(entries)
-            if (pairingEntries.length > 0) {
+            if (!isEmpty(pairingEntries)) {
                 indexResponses(pairingEntries)
             }
             // 整条不产出消息的历史下标（当前唯一来源 = 只带槽位放行幻影卡的 assistant）。
@@ -6737,14 +6738,14 @@ export const useAiStore = defineStore('ai', {
             // 异常被 loadHistory 吞成 historyError，界面表现为历史加载失败 + 内容错位）。
             const suppressedHistoryIndexes = new Set<number>()
             const builtMessages = entries.flatMap((item, index) => {
-                if ((item.type || '').toUpperCase() === 'TOOL') {
+                if (toUpper(item.type ?? '') === 'TOOL') {
                     return [] // TOOL 条目：响应已并入 ASSISTANT 工具段，本身不再产生消息
                 }
                 // B5：合成/系统提示（压缩摘要、步数/预算收尾、内部纠正）一律不进展示历史。
                 // 旧后端的 `synthetic=true`（无 kind）同样丢弃；真实压缩节点只由 B3 已提交事件恢复，
                 // 不从 synthetic 补造 —— 否则记忆回落或旧后端会让界面凭空多出「已压缩」灰条。
                 // 展示历史里也不再保留 `synthetic` 标记（消息级灰条已随之下线）。
-                if (item.synthetic === true) {
+                if (defaultTo(item.synthetic, false)) {
                     suppressedHistoryIndexes.add(index)
                     return []
                 }
@@ -6759,23 +6760,23 @@ export const useAiStore = defineStore('ai', {
                 // 两者的响应都已从响应索引摘除，孤儿响应继续丢弃，不会错配给后面的卡。
                 const calls = (item.toolCalls ?? []).filter(
                     (call): call is IdentifiedHistoryToolCall =>
-                        typeof call.id === 'string' && call.id !== '' && !silentSystemRejectIds.has(call.id)
+                        isString(call.id) && !isEmpty(call.id) && !silentSystemRejectIds.has(call.id)
                 )
                 const validCallIds = new Set(calls.map((call) => call.id))
                 const blankText = isBlankText(item.text)
-                const historyErrorCode = typeof item.errorCode === 'string' ? item.errorCode : ''
-                const historyErrorMessage = typeof item.errorMessage === 'string' ? item.errorMessage : ''
+                const historyErrorCode = isString(item.errorCode) ? item.errorCode : ''
+                const historyErrorMessage = isString(item.errorMessage) ? item.errorMessage : ''
                 const transcriptDegraded = role === 'assistant' && isCompletedTranscriptDegraded(item)
                 const hasHistoryError = !(transcriptDegraded && isTranscriptErrorCode(historyErrorCode))
-                    && (historyErrorCode.trim() !== '' || historyErrorMessage.trim() !== '')
+                    && (!isEmpty(trim(historyErrorCode)) || !isEmpty(trim(historyErrorMessage)))
                 // 全部调用都被隐藏（幻影卡 / 缺稳定 id）⇒ 不补空 text 段：那会留下一个空气泡。
-                const allCallsHidden = (item.toolCalls ?? []).length > 0 && calls.length === 0
-                const hasTextPart = !blankText || (calls.length === 0 && !allCallsHidden)
+                const allCallsHidden = !isEmpty(item.toolCalls) && isEmpty(calls)
+                const hasTextPart = !blankText || (isEmpty(calls) && !allCallsHidden)
                 // 聚合 reasoningContent 先形成无计时的模板；规范 segments 自带真实帧时间时由
                 // orderedHistoryParts 透出，只有 segments 缺 reasoning 才用这个模板补回唯一思考段。
                 // 通道缺 reasoningContent 则不出思考卡，也不新写持久化。
-                const reasoningText = typeof item.reasoningContent === 'string' ? item.reasoningContent : ''
-                const hasReasoningPart = reasoningText.trim() !== ''
+                const reasoningText = isString(item.reasoningContent) ? item.reasoningContent : ''
+                const hasReasoningPart = !isEmpty(trim(reasoningText))
                 const textSeg = hasReasoningPart ? 1 : 0
                 const toolSegBase = textSeg + (hasTextPart ? 1 : 0)
                 const hasTextFrameTruncation = item.noticeCode !== undefined
@@ -6797,7 +6798,7 @@ export const useAiStore = defineStore('ai', {
                         : []),
                     ...calls.map((call, toolIndex): ToolPart => {
                         const name = call.name ?? HISTORY_UNKNOWN_TOOL_NAME
-                        const state = !isNil(call.id) && call.id !== ''
+                        const state = !isNil(call.id) && !isEmpty(call.id)
                             ? item.toolCallStates?.[call.id]
                             : undefined
                         // 治理 P0-1：结局八态 **outcome 优先**（新载荷）—— 有合法 outcome 即用，缺/域外值才
@@ -6811,7 +6812,7 @@ export const useAiStore = defineStore('ai', {
                         const mappedStatus = keepEntryStatus ? statusDerived : outcomeDerived ?? statusDerived
                         const kind = state?.kind
                         let matched: NonNullable<AiHistoryMessage['toolResponses']>[number] | undefined
-                        if (!isNil(call.id) && call.id !== '') {
+                        if (!isNil(call.id) && !isEmpty(call.id)) {
                             const hit = responseIndex.get(call.id)
                             if (hit) {
                                 responseIndex.delete(call.id) // consume-on-match：命中即从索引摘除
@@ -6853,7 +6854,7 @@ export const useAiStore = defineStore('ai', {
                                 ? mappedStatus === 'succeeded'
                                 : kind === 'CONFIRM' && name === 'start_export'
                                     && (mappedStatus === 'succeeded' || mappedStatus === 'running')
-                            if (acceptsSubmittedValues && typeof state.submittedValues === 'string') {
+                            if (acceptsSubmittedValues && isString(state.submittedValues)) {
                                 part.submittedValues =
                                     submittedValuesFromResult(name, state.submittedValues) ?? undefined
                             }
@@ -6892,13 +6893,13 @@ export const useAiStore = defineStore('ai', {
                 // 连带把同一消息里的真实工具卡降级掉。文本段不受影响，正文内容照常保留。
                 const visibleSegments = item.segments?.filter(
                     (segment) => segment.kind !== 'tool'
-                        || (typeof segment.toolCallId === 'string' && validCallIds.has(segment.toolCallId))
+                        || (isString(segment.toolCallId) && validCallIds.has(segment.toolCallId))
                 )
                 const orderedParts = orderedHistoryParts(
                     visibleSegments === undefined ? item : {...item, segments: visibleSegments},
                     legacyParts
                 )
-                const ordered = orderedParts !== null && orderedParts.length > 0 ? orderedParts : null
+                const ordered = orderedParts.ok && !isEmpty(orderedParts.parts) ? orderedParts.parts : null
                 // 无 segments 时保留所有非空文本类段（legacy 顺序 reasoning → text），历史思考有则展示。
                 // 一个非空段都没有才保留旧 C188 停止态的唯一占位（优先空 text）：history 会为无调用
                 // 的空正文保留空 text 段，不能当普通段丢掉，也不能为此补造思考段。两段都不写计时、
@@ -6906,8 +6907,8 @@ export const useAiStore = defineStore('ai', {
                 const textLikeParts = legacyParts.filter(
                     (part) => part.kind === 'text' || part.kind === 'reasoning'
                 )
-                const nonEmptyTextLikeParts = textLikeParts.filter((part) => !isEmpty(part.text.trim()))
-                const keptTextParts = nonEmptyTextLikeParts.length > 0
+                const nonEmptyTextLikeParts = textLikeParts.filter((part) => !isEmpty(trim(part.text)))
+                const keptTextParts = !isEmpty(nonEmptyTextLikeParts)
                     ? nonEmptyTextLikeParts
                     : textLikeParts.slice(0, 1)
                 // 无 segments 时按保守顺序保留已构造的工具段：文本类在前、工具段追加；
@@ -6917,16 +6918,16 @@ export const useAiStore = defineStore('ai', {
                     : []
                 const fallbackParts: MessagePart[] = keptTextParts.map((part, seg) => ({...part, seg}))
                 unorderedTools.forEach((part) => {
-                    fallbackParts.push({...part, seg: fallbackParts.length})
+                    fallbackParts.push({...part, seg: size(fallbackParts)})
                 })
                 const parts = ordered ?? fallbackParts
-                if (parts.length === 0) {
+                if (isEmpty(parts)) {
                     // 本条的段全被隐藏（例如整条只带一张槽位放行的幻影表单卡）⇒ 不产空消息；
                     // 下标登记给 R-150 合并 pass，保证"按位游标"与 `entries` 不错位。
                     suppressedHistoryIndexes.add(index)
                     return []
                 }
-                const runId = typeof item.runId === 'string' && item.runId !== '' ? item.runId : null
+                const runId = isString(item.runId) && !isEmpty(item.runId) ? item.runId : null
                 const logicalMessageId = role === 'assistant' && runId !== null ? assistantMessageId(runId) : null
                 const message: ChatMessage = {
                     // 有 run 的助手与实时协议共用身份；history-数组下标只保留给旧数据展示。
@@ -6947,18 +6948,18 @@ export const useAiStore = defineStore('ai', {
                         ? {feedback: feedbacks[logicalMessageId]}
                         : {}),
                     ...(hasHistoryError ? {
-                        code: historyErrorCode.trim() !== '' ? historyErrorCode : null,
+                        code: !isEmpty(trim(historyErrorCode)) ? historyErrorCode : null,
                         errorCard: buildErrorCard(historyErrorCode, historyErrorMessage)
                     } : {}),
                     ...(transcriptDegraded ? {transcriptDegraded: true} : {}),
-                    ...(unorderedTools.length > 0 ? {recoveryGap: true} : {}),
-                    ...(item.unconfirmed === true || item.outcome === 'UNCONFIRMED' ? {unconfirmed: true} : {}),
+                    ...(!isEmpty(unorderedTools) ? {recoveryGap: true} : {}),
+                    ...(defaultTo(item.unconfirmed, false) || item.outcome === 'UNCONFIRMED' ? {unconfirmed: true} : {}),
                     // 服务端条目带 runId 时落消息，保留恢复链路的 run 归属（40 条记忆窗口通常无此键）
                     ...(runId !== null ? {runId} : {}),
                     // 只有明确的 stopped 元数据代表用户主动停止整轮；CANCELLED 也可能是 HITL 拒绝或放弃当前动作。
-                    ...(item.stopped === true ? {stopped: true} : {}),
+                    ...(defaultTo(item.stopped, false) ? {stopped: true} : {}),
                     // 截断专项：长度截断（finish_reason=length）的回答不完整 —— 刷新后仍要提示
-                    ...(item.truncated === true ? {truncated: true} : {})
+                    ...(defaultTo(item.truncated, false) ? {truncated: true} : {})
                 }
                 deriveProjections(message)
                 return [message]
@@ -6970,10 +6971,10 @@ export const useAiStore = defineStore('ai', {
             let builtCursor = 0
             let group: ChatMessage[] = []
             const flushGroup = (): void => {
-                if (group.length === 0) {
+                if (isEmpty(group)) {
                     return
                 }
-                if (group.length === 1) {
+                if (size(group) === 1) {
                     mergedMessages.push(head(group) as ChatMessage)
                 } else {
                     // 合并：parts 顺次拼接（保留空 text 段），seg 全局单调重排（渲染 key = kind+'-'+seg）；
@@ -6990,7 +6991,7 @@ export const useAiStore = defineStore('ai', {
                 group = []
             }
             for (const [historyIndex, item] of entries.entries()) {
-                const type = (item.type || '').toUpperCase()
+                const type = toUpper(item.type ?? '')
                 if (type === 'TOOL') {
                     continue // 无消息产出（R-149 已跳过），不断窗
                 }
@@ -7007,10 +7008,10 @@ export const useAiStore = defineStore('ai', {
                 }
                 const calls = item.toolCalls ?? []
                 // 只带思考正文或失败事实的 assistant 都不是可丢弃的"空白条目"。
-                const blankReasoning = typeof item.reasoningContent !== 'string'
-                    || item.reasoningContent.trim().length === 0
-                if (calls.length === 0 && isBlankText(item.text) && blankReasoning
-                    && message.errorCard == null && message.code == null && message.transcriptDegraded !== true) {
+                const blankReasoning = !isString(item.reasoningContent)
+                    || isEmpty(trim(item.reasoningContent))
+                if (isEmpty(calls) && isBlankText(item.text) && blankReasoning
+                    && message.errorCard == null && message.code == null && !defaultTo(message.transcriptDegraded, false)) {
                     continue // 空白条目仅丢弃，不额外断开同 run 合并窗
                 }
                 const previous = last(group)
@@ -7042,7 +7043,7 @@ export const useAiStore = defineStore('ai', {
                 const hosts = this.messages.filter(
                     (item) => item.role === 'assistant' && item.runId === event.runId
                 )
-                if (hosts.length === 0) {
+                if (isEmpty(hosts)) {
                     continue
                 }
                 const anchored = event.anchorToolCallId
@@ -7091,17 +7092,17 @@ export const useAiStore = defineStore('ai', {
                     return
                 }
                 const pageMessages = [...(page.messages ?? [])]
-                const start = Math.max(0, this.historyOffset - pageMessages.length)
-                const older = pageMessages.length > 0
+                const start = Math.max(0, this.historyOffset - size(pageMessages))
+                const older = !isEmpty(pageMessages)
                     ? this.buildHistoryMessages(pageMessages, start, this.historyWindowEntries, page.feedbacks)
                     : []
                 this.prependHistoryMessages(older)
-                if (pageMessages.length > 0) {
+                if (!isEmpty(pageMessages)) {
                     this.historyOffset = start
                     this.historyWindowEntries = markRaw([...pageMessages, ...this.historyWindowEntries])
                 }
                 this.historyTotal = historyTotalOf(page.total) ?? this.historyTotal
-                this.historyHasMore = page.hasMore === true
+                this.historyHasMore = defaultTo(page.hasMore, false)
                 this.historyNextCursor = page.nextCursor ?? null
                 this.historyRevision = page.revision ?? revision
                 this.historyEvents = page.events ?? this.historyEvents
@@ -7123,7 +7124,7 @@ export const useAiStore = defineStore('ai', {
          * 按 R-150 同口径合并成一条，避免同一轮被拆成两个气泡。保留**当前首条**的 id（屏上块的展开态不跳）。
          */
         prependHistoryMessages(older: ChatMessage[]): void {
-            if (older.length === 0) {
+            if (isEmpty(older)) {
                 return
             }
             const headMessage = head(this.messages)
@@ -7183,34 +7184,34 @@ export const useAiStore = defineStore('ai', {
         /** 同 run 的 history 尚无终局时，保留 last-good 停止现场；真实终局到达后仍由 history 接管。 */
         shouldPreserveStoppedRound(entries: AiHistoryMessage[], mirrorMessages: ChatMessage[]): boolean {
             const tail = last(mirrorMessages)
-            if (!tail || tail.role !== 'assistant' || tail.stopped !== true) {
+            if (!tail || tail.role !== 'assistant' || !defaultTo(tail.stopped, false)) {
                 return false
             }
             const runId = tail.runId
             if (!runId) {
                 return false
             }
-            return !entries.some((item) => item.type.toUpperCase() === 'ASSISTANT' && item.runId === runId
-                && typeof item.outcome === 'string' && item.outcome.trim() !== '')
+            return !entries.some((item) => toUpper(item.type) === 'ASSISTANT' && item.runId === runId
+                && isString(item.outcome) && !isEmpty(trim(item.outcome)))
         },
 
         /** 没有新的非降级 DONE 证据时保留 unconfirmed 宿主；后续只能由该证据 reconcile 清除。 */
         shouldPreserveUnconfirmedRound(entries: AiHistoryMessage[], mirrorMessages: ChatMessage[]): boolean {
             const tail = last(mirrorMessages)
-            if (!tail || tail.role !== 'assistant' || tail.unconfirmed !== true || !tail.runId) {
+            if (!tail || tail.role !== 'assistant' || !defaultTo(tail.unconfirmed, false) || !tail.runId) {
                 return false
             }
-            return !entries.some((item) => item.type.toUpperCase() === 'ASSISTANT' && item.runId === tail.runId
+            return !entries.some((item) => toUpper(item.type) === 'ASSISTANT' && item.runId === tail.runId
                 && item.outcome === 'DONE' && !isTranscriptDegraded(item))
         },
 
         /** transcript 同样只由新的非降级 DONE 证据清除，空历史不删除宿主。 */
         shouldPreserveTranscriptRound(entries: AiHistoryMessage[], mirrorMessages: ChatMessage[]): boolean {
             const tail = last(mirrorMessages)
-            if (!tail || tail.role !== 'assistant' || tail.transcriptDegraded !== true || !tail.runId) {
+            if (!tail || tail.role !== 'assistant' || !defaultTo(tail.transcriptDegraded, false) || !tail.runId) {
                 return false
             }
-            return !entries.some((item) => item.type.toUpperCase() === 'ASSISTANT' && item.runId === tail.runId
+            return !entries.some((item) => toUpper(item.type) === 'ASSISTANT' && item.runId === tail.runId
                 && item.outcome === 'DONE' && !isTranscriptDegraded(item))
         },
 
@@ -7229,7 +7230,7 @@ export const useAiStore = defineStore('ai', {
             preserveStoppedRound = false,
             preserveUncertainMirror = false
         ): ChatMessage[] {
-            if (mirrorMessages.length === 0) {
+            if (isEmpty(mirrorMessages)) {
                 return historical
             }
             const source = last(mirrorMessages)
@@ -7237,7 +7238,7 @@ export const useAiStore = defineStore('ai', {
                 return historical
             }
             const mirrorUser = findLast(mirrorMessages, (item) => item.role === 'user') ?? null
-            const roundRunId = typeof source.runId === 'string' && source.runId !== ''
+            const roundRunId = isString(source.runId) && !isEmpty(source.runId)
                 ? source.runId
                 : (mirrorUser?.runId ?? null)
             if (roundRunId === null) {
@@ -7288,7 +7289,7 @@ export const useAiStore = defineStore('ai', {
                         break
                     }
                     if (!hasPrecedingUser) {
-                        merged.splice(targetIndex < 0 ? merged.length : targetIndex, 0, cloneMessage(mirrorUser))
+                        merged.splice(targetIndex < 0 ? size(merged) : targetIndex, 0, cloneMessage(mirrorUser))
                     }
                 } else {
                     merged.push(cloneMessage(mirrorUser))
@@ -7328,8 +7329,8 @@ export const useAiStore = defineStore('ai', {
                 target.stopped = true
             }
             if (last(merged) === target) {
-                target.streaming = typeof source.streaming === 'boolean' ? source.streaming : true
-                target.done = typeof source.done === 'boolean' ? source.done : false
+                target.streaming = isBoolean(source.streaming) ? source.streaming : true
+                target.done = isBoolean(source.done) ? source.done : false
             }
             return merged
         },
@@ -7414,7 +7415,7 @@ export const useAiStore = defineStore('ai', {
                     return
                 }
                 // Task 4 引导门：runs/current 属于对话域，必须带后端发号的会话。
-                if (this.sessionId === '' && (await this.ensureSession()) === '') {
+                if (isEmpty(this.sessionId) && isEmpty(await this.ensureSession())) {
                     return
                 }
                 // 问题3：发号 await 期间用户可能已停止 —— 任何 await 之后写回前都要重判，旧现场一律不落。
@@ -7452,8 +7453,8 @@ export const useAiStore = defineStore('ai', {
                     if (commitHistory) {
                         const recoveryRunId = this.activeRunId
                         commitHistory()
-                        const terminal = this.historyWindowEntries.find((item) => item.type.toUpperCase() === 'ASSISTANT'
-                            && item.runId === recoveryRunId && typeof item.outcome === 'string' && item.outcome.trim() !== ''
+                        const terminal = this.historyWindowEntries.find((item) => toUpper(item.type) === 'ASSISTANT'
+                            && item.runId === recoveryRunId && isString(item.outcome) && !isEmpty(trim(item.outcome))
                             && item.outcome !== 'UNCONFIRMED' && (!isTranscriptDegraded(item) || item.outcome === 'DONE'))
                         if (terminal?.runId && terminal.outcome) {
                             this.sealAuthoritativeTerminal(terminal.runId, {
@@ -7477,7 +7478,7 @@ export const useAiStore = defineStore('ai', {
                     return
                 }
                 if (current.found && current.runId
-                    && (!Array.isArray(current.pendingEntries) || typeof current.awaitingExternal !== 'boolean')) {
+                    && (!isArray(current.pendingEntries) || !isBoolean(current.awaitingExternal))) {
                     this.sealRecovery('current', new ApiError('Run snapshot incomplete', 500, 'RUN_SNAPSHOT_INCOMPLETE', null))
                     return
                 }
@@ -7535,7 +7536,7 @@ export const useAiStore = defineStore('ai', {
                     ? findLast(this.messages, (item) => item.role === 'assistant'
                     && !item.done
                     && item.runId !== undefined
-                    && item.runId !== '') ?? null
+                    && !isEmpty(item.runId)) ?? null
                     : null
                 const recoveryRunId = preloadedInFlightHost?.runId ?? this.activeRunId
                 if ((!current.found || !current.runId) && recoveryRunId && preloadedInFlightHost) {
@@ -7619,19 +7620,19 @@ export const useAiStore = defineStore('ai', {
             const frame = facts.lastFrame ?? null
             const code = facts.code ?? (frame?.type === 'error' ? frame.code : null)
             const message = facts.message ?? (frame?.type === 'error' ? frame.message : null)
-            const unconfirmed = facts.unconfirmed === true || code === 'TURN_UNCONFIRMED'
+            const unconfirmed = defaultTo(facts.unconfirmed, false) || code === 'TURN_UNCONFIRMED'
                 || (frame !== null && isUnconfirmedTerminal(frame))
-            const cancelled = facts.cancelled === true || isCancelledTerminalError({code})
-                || (frame?.type === 'done' && frame.cancelled === true)
-            const transcriptDegraded = facts.transcriptDegraded === true
+            const cancelled = defaultTo(facts.cancelled, false) || isCancelledTerminalError({code})
+                || (frame?.type === 'done' && defaultTo(frame.cancelled, false))
+            const transcriptDegraded = defaultTo(facts.transcriptDegraded, false)
                 || (frame !== null && isCompletedTranscriptDegraded(frame))
-            const explicitStatus = (facts.runStatus ?? facts.snapshotStatus ?? '').toUpperCase()
-            const normalized = cancelled ? 'CANCELLED' : explicitStatus !== '' ? explicitStatus
+            const explicitStatus = toUpper(facts.runStatus ?? facts.snapshotStatus ?? '')
+            const normalized = cancelled ? 'CANCELLED' : !isEmpty(explicitStatus) ? explicitStatus
                 : frame?.type === 'done' ? 'DONE' : 'FAILED'
             const hosts = this.messages.filter((item) => item.role === 'assistant' && item.runId === runId
                 && (isNil(hostMessageId) || item.id === hostMessageId))
-            const hasUnconfirmed = unconfirmed || hosts.some((host) => host.unconfirmed === true)
-            const hasTranscriptDegraded = transcriptDegraded || hosts.some((host) => host.transcriptDegraded === true)
+            const hasUnconfirmed = unconfirmed || hosts.some((host) => defaultTo(host.unconfirmed, false))
+            const hasTranscriptDegraded = transcriptDegraded || hosts.some((host) => defaultTo(host.transcriptDegraded, false))
             const failed = normalized === 'FAILED' || normalized === 'REJECTED' || hasUnconfirmed
             const unconfirmedRecoveryRegistered = hasUnconfirmed && hasTerminalFollowupRecovery(this, runId)
             const transcriptRecoveryRegistered = hasTranscriptDegraded
@@ -7670,7 +7671,7 @@ export const useAiStore = defineStore('ai', {
                 sealTrailingStreamPart(host)
                 expireResidueToolParts(host)
                 // 没有 done/error 终帧时，CANCELLED 快照不能证明主动停止；已有本地 stopped 事实保持不动。
-                if (cancelled && (frame?.type === 'done' || frame?.type === 'error') && terminalUserStopped !== false) {
+                if (cancelled && (frame?.type === 'done' || frame?.type === 'error') && defaultTo(terminalUserStopped, true)) {
                     host.stopped = true
                 } else if (!cancelled && hasUnconfirmed) {
                     host.code = code ?? host.code ?? null
@@ -7713,7 +7714,7 @@ export const useAiStore = defineStore('ai', {
             } else if (normalized === 'DONE' || hasTranscriptDegraded) {
                 const otherFailure = hosts.some((host) => hasOtherFailurePresentation(host))
                 this.lastRoundOutcome = otherFailure ? 'error' : 'ok'
-                this.followupReady = !otherFailure && !hosts.some((host) => host.recoveryGap === true)
+                this.followupReady = !otherFailure && !hosts.some((host) => defaultTo(host.recoveryGap, false))
             }
             this.cleanupTerminalInteractionState()
             this.clearGateSubmissions()
@@ -7743,7 +7744,7 @@ export const useAiStore = defineStore('ai', {
                 return
             }
             const unconfirmedHost = findLast(this.messages, (item) => item.role === 'assistant'
-                && item.runId === runId && item.unconfirmed === true)
+                && item.runId === runId && defaultTo(item.unconfirmed, false))
             if (unconfirmedHost) {
                 this.activeRunId = runId
                 this.sealAuthoritativeTerminal(runId, {
@@ -7784,13 +7785,13 @@ export const useAiStore = defineStore('ai', {
          */
         findInFlightHost(): ChatMessage | null {
             let lastUserIndex = -1
-            for (let index = this.messages.length - 1; index >= 0; index -= 1) {
+            for (let index = size(this.messages) - 1; index >= 0; index -= 1) {
                 if (this.messages[index]?.role === 'user') {
                     lastUserIndex = index
                     break
                 }
             }
-            for (let index = this.messages.length - 1; index > lastUserIndex; index -= 1) {
+            for (let index = size(this.messages) - 1; index > lastUserIndex; index -= 1) {
                 const item = this.messages[index]
                 if (item && item.role === 'assistant' && !item.done) {
                     return item
@@ -7811,7 +7812,7 @@ export const useAiStore = defineStore('ai', {
                 ? this.messages.find((item) => item.id === hostMessageId) ?? null
                 : this.findInFlightHost()
             return host !== null && host.parts.some(
-                (part) => part.kind === 'tool' && part.requiresAction === true
+                (part) => part.kind === 'tool' && defaultTo(part.requiresAction, false)
             )
         },
 
@@ -7835,7 +7836,7 @@ export const useAiStore = defineStore('ai', {
                 }
                 message.streaming = false
                 message.done = true
-                if (message.stopped !== true) {
+                if (!defaultTo(message.stopped, false)) {
                     message.interrupted = true
                 }
                 sealTrailingStreamPart(message)
@@ -7899,7 +7900,7 @@ export const useAiStore = defineStore('ai', {
                 if (clearRecoveryGapSource(message, 'snapshot-unavailable')) {
                     changed = true
                 } else if (clearGlobal && !recoveryGapSources.has(message)
-                    && message.recoveryGap === true && message.recoveryGapReason !== 'archive-window') {
+                    && defaultTo(message.recoveryGap, false) && message.recoveryGapReason !== 'archive-window') {
                     delete message.recoveryGap
                     changed = true
                 }
@@ -7920,7 +7921,7 @@ export const useAiStore = defineStore('ai', {
                 if (clearRecoveryGapSource(message, 'history-unavailable')) {
                     changed = true
                 } else if (clearGlobal && !recoveryGapSources.has(message)
-                    && message.recoveryGap === true && message.recoveryGapReason !== 'archive-window') {
+                    && defaultTo(message.recoveryGap, false) && message.recoveryGapReason !== 'archive-window') {
                     delete message.recoveryGap
                     changed = true
                 }
@@ -7964,7 +7965,7 @@ export const useAiStore = defineStore('ai', {
             ))
             this.currentError = error
             const host = this.messages.find((item) => item.id === activeRoundHostId)
-                ?? findLast(this.messages, (item) => item.interrupted === true)
+                ?? findLast(this.messages, (item) => defaultTo(item.interrupted, false))
             if (host) {
                 host.interrupted = true
                 host.interruptedReason = reason
@@ -8001,7 +8002,7 @@ export const useAiStore = defineStore('ai', {
         },
 
         sealRecordedRecovery(): void {
-            if (this.messages.length > 0) {
+            if (!isEmpty(this.messages)) {
                 this.writeMirrorNow()
             }
         },
@@ -8016,7 +8017,7 @@ export const useAiStore = defineStore('ai', {
             }
             this.recoveryGap = {reason, fromSeq: span.fromSeq, toSeq: span.toSeq, at: Date.now()}
             for (const message of this.messages) {
-                if (message.recoveryGap === true) {
+                if (defaultTo(message.recoveryGap, false)) {
                     noteRecoveryGapSource(message, reason)
                 }
             }
@@ -8059,10 +8060,10 @@ export const useAiStore = defineStore('ai', {
             const previous = this.manualRecovery
             const sessionId = this.sessionId
             const unconfirmed = previous?.reason === 'unconfirmed'
-                ? this.messages.find((item) => item.unconfirmed === true) ?? null
+                ? this.messages.find((item) => defaultTo(item.unconfirmed, false)) ?? null
                 : null
             const transcriptDegraded = previous?.reason === 'transcript-degraded'
-                ? this.messages.find((item) => item.transcriptDegraded === true) ?? null
+                ? this.messages.find((item) => defaultTo(item.transcriptDegraded, false)) ?? null
                 : null
             const pendingAtStart = unconfirmed ?? transcriptDegraded
             const targetRunId = pendingAtStart ? pendingAtStart.runId ?? '' : this.activeRunId ?? ''
@@ -8091,7 +8092,7 @@ export const useAiStore = defineStore('ai', {
             }
             const pending = pendingAtStart ?? findLast(
                 this.messages,
-                (item) => item.unconfirmed === true || item.transcriptDegraded === true
+                (item) => defaultTo(item.unconfirmed, false) || defaultTo(item.transcriptDegraded, false)
             )
             if (pending) {
                 const followup: TerminalHistoryFollowup = {
@@ -8104,7 +8105,7 @@ export const useAiStore = defineStore('ai', {
                     return
                 }
                 if (resolved.kind === 'pending') {
-                    if (pending.transcriptDegraded === true) {
+                    if (defaultTo(pending.transcriptDegraded, false)) {
                         this.reconcileTranscriptDegradedTerminal(pending, true, unconfirmedHistoryFloor(sessionId, followup.runId))
                     } else {
                         this.keepUnconfirmedRecovery(true)
@@ -8112,7 +8113,7 @@ export const useAiStore = defineStore('ai', {
                     return
                 }
                 const floor = unconfirmedHistoryFloor(sessionId, resolved.followup.runId)
-                if (resolved.message.transcriptDegraded === true) {
+                if (defaultTo(resolved.message.transcriptDegraded, false)) {
                     this.reconcileTranscriptDegradedTerminal(resolved.message, true, floor)
                 } else {
                     this.reconcileUnconfirmedTerminal(resolved.message, true, floor)
@@ -8247,18 +8248,18 @@ export const useAiStore = defineStore('ai', {
                 return false
             }
             const activeRunId = this.activeRunId ?? ''
-            if (targetRunId !== '' && activeRunId !== '' && targetRunId !== activeRunId) {
+            if (!isEmpty(targetRunId) && !isEmpty(activeRunId) && targetRunId !== activeRunId) {
                 return false
             }
-            const targetMessage = targetMessageId === ''
+            const targetMessage = isEmpty(targetMessageId)
                 ? undefined
                 : this.messages.find((item) => item.id === targetMessageId)
             if (targetMessage) {
                 const messageRunId = targetMessage.runId ?? ''
-                if (targetRunId !== '' && messageRunId !== '' && targetRunId !== messageRunId) {
+                if (!isEmpty(targetRunId) && !isEmpty(messageRunId) && targetRunId !== messageRunId) {
                     return false
                 }
-                if (messageRunId !== '' && activeRunId !== '' && messageRunId !== activeRunId) {
+                if (!isEmpty(messageRunId) && !isEmpty(activeRunId) && messageRunId !== activeRunId) {
                     return false
                 }
                 if (activeRoundHostId !== null && activeRoundHostId !== targetMessageId) {
@@ -8274,13 +8275,13 @@ export const useAiStore = defineStore('ai', {
                 if (!activeHost?.runId) {
                     return false
                 }
-                if (targetRunId === '' && targetMessageId !== '' && activeHost.unconfirmed !== true) {
+                if (isEmpty(targetRunId) && !isEmpty(targetMessageId) && !defaultTo(activeHost.unconfirmed, false)) {
                     return false
                 }
-                if (targetRunId !== '' && activeHost.runId !== targetRunId) {
+                if (!isEmpty(targetRunId) && activeHost.runId !== targetRunId) {
                     return false
                 }
-                if (targetRunId === '' && activeRunId !== '' && activeHost.runId !== activeRunId) {
+                if (isEmpty(targetRunId) && !isEmpty(activeRunId) && activeHost.runId !== activeRunId) {
                     return false
                 }
             }
@@ -8291,12 +8292,12 @@ export const useAiStore = defineStore('ai', {
             if (!this.isHistoryRecoveryIdentityCurrent(sessionId, targetRunId, targetMessageId)) {
                 return false
             }
-            if (targetMessageId === '') {
+            if (isEmpty(targetMessageId)) {
                 return true
             }
             const targetMessage = this.messages.find((item) => item.id === targetMessageId)
             return !targetMessage
-                || (targetMessage.runId !== undefined && targetMessage.runId !== '')
+                || (targetMessage.runId !== undefined && !isEmpty(targetMessage.runId))
                 || activeRoundHostId === targetMessageId
         },
 
@@ -8306,30 +8307,33 @@ export const useAiStore = defineStore('ai', {
             }
             const activeRunId = this.activeRunId ?? ''
             let runId = followup.runId
-            const activeHost = activeRoundHostId === null ? null : this.messages.find((item) => item.id === activeRoundHostId)
+            const activeHost = activeRoundHostId === null
+                ? null
+                : this.messages.find((item) => item.id === activeRoundHostId) ?? null
             let message = this.messages.find((item) => item.id === followup.messageId)
-            if (!message && (activeHost?.unconfirmed === true || activeHost?.transcriptDegraded === true)
+            if (!message && activeHost !== null
+                && (defaultTo(activeHost.unconfirmed, false) || defaultTo(activeHost.transcriptDegraded, false))
                 && (activeHost.runId ?? '') === runId) {
                 message = activeHost
             }
-            if (!message && runId !== '') {
+            if (!message && !isEmpty(runId)) {
                 message = findLast(this.messages, (item) =>
-                    (item.unconfirmed === true || item.transcriptDegraded === true) && (item.runId ?? '') === runId)
+                    (defaultTo(item.unconfirmed, false) || defaultTo(item.transcriptDegraded, false)) && (item.runId ?? '') === runId)
             }
             if (!message) {
                 return {kind: 'pending'}
             }
             const messageRunId = message.runId ?? ''
-            if (messageRunId !== '' && runId !== '' && messageRunId !== runId) {
+            if (!isEmpty(messageRunId) && !isEmpty(runId) && messageRunId !== runId) {
                 return {kind: 'invalid'}
             }
-            if (message.unconfirmed !== true && message.transcriptDegraded !== true) {
+            if (!defaultTo(message.unconfirmed, false) && !defaultTo(message.transcriptDegraded, false)) {
                 return {kind: 'invalid'}
             }
-            if (runId === '') {
+            if (isEmpty(runId)) {
                 runId = messageRunId
             }
-            if (runId !== '' && activeRunId !== '' && runId !== activeRunId) {
+            if (!isEmpty(runId) && !isEmpty(activeRunId) && runId !== activeRunId) {
                 return {kind: 'invalid'}
             }
             const resolved = {...followup, runId, messageId: message.id}
@@ -8385,7 +8389,7 @@ export const useAiStore = defineStore('ai', {
             }
             const prefix = `${sessionId}\0`
             for (const [key, followup] of [...terminalHistoryFollowups]) {
-                if (!key.startsWith(prefix)) {
+                if (!startsWith(key, prefix)) {
                     continue
                 }
                 terminalHistoryFollowups.delete(key)
@@ -8395,7 +8399,7 @@ export const useAiStore = defineStore('ai', {
                 }
                 if (resolved.kind === 'pending') {
                     const pending = this.messages.find((item) => item.id === followup.messageId)
-                    if (pending?.transcriptDegraded === true) {
+                    if (defaultTo(pending?.transcriptDegraded, false)) {
                         this.keepTranscriptDegradedRecovery(true)
                     } else {
                         this.keepUnconfirmedRecovery(true)
@@ -8413,7 +8417,7 @@ export const useAiStore = defineStore('ai', {
             const targetRunId = followup === undefined ? this.activeRunId ?? '' : followup.runId
             const targetMessageId = followup?.messageId ?? activeRoundHostId ?? ''
             const pendingAtStart = followup === undefined
-                ? findLast(this.messages, (item) => item.unconfirmed === true || item.transcriptDegraded === true)
+                ? findLast(this.messages, (item) => defaultTo(item.unconfirmed, false) || defaultTo(item.transcriptDegraded, false))
                 : undefined
             const chain = followup ?? (pendingAtStart
                 ? {
@@ -8429,8 +8433,8 @@ export const useAiStore = defineStore('ai', {
             const scheduled = this.canStartAutoRecovery('history', async () => {
                 if (chain) {
                     const pending = this.resolveTerminalHistoryFollowup(chain)
-                    if (pending.kind === 'ready' && pending.message.transcriptDegraded === true
-                        && pending.followup.runId !== '') {
+                    if (pending.kind === 'ready' && defaultTo(pending.message.transcriptDegraded, false)
+                        && !isEmpty(pending.followup.runId)) {
                         await aiApi.resumeRun(pending.followup.runId)
                     }
                     if (!this.isHistoryRecoveryIdentityCurrent(sessionId, targetRunId, targetMessageId)) {
@@ -8453,7 +8457,7 @@ export const useAiStore = defineStore('ai', {
                         return this.keepUnconfirmedRecovery(false)
                     }
                     const floor = unconfirmedHistoryFloor(sessionId, resolved.followup.runId)
-                    return resolved.message.transcriptDegraded === true
+                    return defaultTo(resolved.message.transcriptDegraded, false)
                         ? this.reconcileTranscriptDegradedTerminal(resolved.message, false, floor)
                         : this.reconcileUnconfirmedTerminal(resolved.message, false, floor)
                 }
@@ -8476,7 +8480,7 @@ export const useAiStore = defineStore('ai', {
                         return
                     }
                     const floor = unconfirmedHistoryFloor(sessionId, resolved.followup.runId)
-                    if (resolved.message.transcriptDegraded === true) {
+                    if (defaultTo(resolved.message.transcriptDegraded, false)) {
                         this.reconcileTranscriptDegradedTerminal(resolved.message, true, floor)
                     } else {
                         this.reconcileUnconfirmedTerminal(resolved.message, true, floor)
@@ -8520,7 +8524,7 @@ export const useAiStore = defineStore('ai', {
         recoverTranscriptDegradedTerminal(message: ChatMessage): void {
             message.transcriptDegraded = true
             message.unconfirmed = false
-            this.followupReady = !hasOtherFailurePresentation(message) && message.recoveryGap !== true
+            this.followupReady = !hasOtherFailurePresentation(message) && !defaultTo(message.recoveryGap, false)
             this.publishTranscriptDegradedRecovery()
             const followup: TerminalHistoryFollowup = {
                 sessionId: this.sessionId,
@@ -8535,13 +8539,13 @@ export const useAiStore = defineStore('ai', {
 
         hasRunTerminal(runId: string | null | undefined): boolean {
             return !isNil(runId) && this.historyWindowEntries.some((entry) =>
-                entry.type.toUpperCase() === 'ASSISTANT' && entry.runId === runId
-                && typeof entry.outcome === 'string' && entry.outcome.trim() !== '' && entry.outcome !== 'UNCONFIRMED'
+                toUpper(entry.type) === 'ASSISTANT' && entry.runId === runId
+                && isString(entry.outcome) && !isEmpty(trim(entry.outcome)) && entry.outcome !== 'UNCONFIRMED'
                 && (!isTranscriptDegraded(entry) || entry.outcome === 'DONE'))
         },
 
         settleInterruptedRecovery(reason: 'interrupted' | 'first-frame'): boolean {
-            const host = findLast(this.messages, (item) => item.interrupted === true)
+            const host = findLast(this.messages, (item) => defaultTo(item.interrupted, false))
             const runId = host?.runId ?? this.activeRunId
             const attached = !isNil(runId)
                 ? this.activeStreamRunId === runId || (this.activeStreamParked && this.activeRunId === runId)
@@ -8601,17 +8605,17 @@ export const useAiStore = defineStore('ai', {
                 this.reconcileArchiveRecovery()
                 return
             }
-            const transcriptDegraded = findLast(this.messages, (item) => item.transcriptDegraded === true)
+            const transcriptDegraded = findLast(this.messages, (item) => defaultTo(item.transcriptDegraded, false))
             if (transcriptDegraded) {
                 this.recoverTranscriptDegradedTerminal(transcriptDegraded)
                 return
             }
-            const unconfirmed = findLast(this.messages, (item) => item.unconfirmed === true)
+            const unconfirmed = findLast(this.messages, (item) => defaultTo(item.unconfirmed, false))
             if (unconfirmed) {
                 this.recoverUnconfirmedTerminal(unconfirmed)
                 return
             }
-            const interrupted = findLast(this.messages, (item) => item.interrupted === true)
+            const interrupted = findLast(this.messages, (item) => defaultTo(item.interrupted, false))
             if (interrupted) {
                 this.settleInterruptedRecovery(interrupted.interruptedReason ?? 'interrupted')
             }
@@ -8832,7 +8836,7 @@ export const useAiStore = defineStore('ai', {
                     saveFormDraft(toolCallId, part.submittedValues)
                 }
                 const submittedItems = part.submittedValues?.items
-                const restoredDraft = part.name === 'start_export' && Array.isArray(submittedItems)
+                const restoredDraft = part.name === 'start_export' && isArray(submittedItems)
                     && part.exportFilterDraft === undefined
                     ? submittedItems as ExportFilterItemInput[]
                     : null
@@ -8919,7 +8923,7 @@ export const useAiStore = defineStore('ai', {
             requestGeneration: number
         ): void {
             const current = preloaded.current
-            if (!current?.found || current.awaitingExternal !== true) {
+            if (!current?.found || !defaultTo(current.awaitingExternal, false)) {
                 return
             }
             if (this.stopped || this.clientRequestStopped || this.loading
@@ -8996,17 +9000,17 @@ export const useAiStore = defineStore('ai', {
                 ...(entry.preflight ? {preflight: entry.preflight} : {}),
                 // 批4-D：不可撤销位同口径落段 —— 刷新恢复要能把复选框重建出来（且勾选态从零开始：
                 // 恢复动作本身不得代替用户勾选，否则"刷新"就等于"已同意"）。
-                ...(entry.irreversible === true ? {irreversible: true} : {})
+                ...(defaultTo(entry.irreversible, false) ? {irreversible: true} : {})
             })
             if (existing === null) {
                 const created = findToolPart(host, entry.toolCallId)
                 if (created) {
                     host.parts.splice(host.parts.indexOf(created), 1)
-                    let insertAt = host.parts.length
+                    let insertAt = size(host.parts)
                     while (insertAt > 0 && host.parts[insertAt - 1]?.kind === 'event') {
                         insertAt -= 1
                     }
-                    if (typeof entry.batchIndex === 'number' && Number.isInteger(entry.batchIndex)) {
+                    if (isNumber(entry.batchIndex) && Number.isInteger(entry.batchIndex)) {
                         const authorities = recoveryEntriesByRun.get(runId)?.byToolCallId
                         let previous: ToolPart | null = null
                         let next: ToolPart | null = null
@@ -9015,7 +9019,7 @@ export const useAiStore = defineStore('ai', {
                                 continue
                             }
                             const batchIndex = authorities?.get(part.toolCallId)?.batchIndex
-                            if (typeof batchIndex !== 'number' || !Number.isInteger(batchIndex)) {
+                            if (!isNumber(batchIndex) || !Number.isInteger(batchIndex)) {
                                 continue
                             }
                             if (batchIndex < entry.batchIndex
@@ -9051,7 +9055,7 @@ export const useAiStore = defineStore('ai', {
                 const validated = validateUploadArgs(args)
                 if (validated.ok) {
                     const target = resolveUploadRegion(validated.value.ref)
-                    const status: ActiveUploadHandoff['status'] = target && target.region.root.isConnected === true
+                    const status: ActiveUploadHandoff['status'] = target && defaultTo(target.region.root.isConnected, false)
                         ? 'waiting'
                         : 'missing'
                     this.activeUploadHandoff = {
@@ -9095,7 +9099,7 @@ export const useAiStore = defineStore('ai', {
             if (this.activeRunId !== runId) {
                 return
             }
-            if (this.restoredPendingQueue.length === 0) {
+            if (isEmpty(this.restoredPendingQueue)) {
                 clearRecoveryEntries(runId)
                 return
             }
@@ -9109,7 +9113,7 @@ export const useAiStore = defineStore('ai', {
             recovery.advancedDecisions.add(toolCallId)
             this.revealNextRestoredPendingCard(runId)
             this.promoteNextForm()
-            if (this.restoredPendingQueue.length === 0) {
+            if (isEmpty(this.restoredPendingQueue)) {
                 clearRecoveryEntries(runId)
             }
         },
@@ -9123,7 +9127,7 @@ export const useAiStore = defineStore('ai', {
          * 挂起态与输入禁用语义自然延续（全部决完后才收口）。
          */
         revealNextRestoredPendingCard(runId: string): void {
-            if (!this.suspended || this.restoredPendingQueue.length === 0) {
+            if (!this.suspended || isEmpty(this.restoredPendingQueue)) {
                 return
             }
             if (this.activeRunId !== runId) {
@@ -9159,23 +9163,23 @@ export const useAiStore = defineStore('ai', {
             // 入口代次：任何 await 之后写回前都必须仍是同一会话/同一轮次纪元。
             // 快照读取前**不**中断已有连接：同键重复恢复必须原样保留活连接。
             let guardEpoch = roundEpoch
-            const stillValid = (): boolean => this.sessionId === sid && roundEpoch === guardEpoch
+            const isStillValid = (): boolean => this.sessionId === sid && roundEpoch === guardEpoch
             let view: UiSnapshotView
             try {
                 view = await aiApi.uiSnapshot(runId)
             } catch (error) {
                 logCaughtError(error, 'stores/ai.ts:restoreRunFromSnapshot')
-                if (stillValid()) {
+                if (isStillValid()) {
                     this.noteSnapshotRestoreGap(runId, hostMessageId)
                 }
                 return false
             }
             // 代次失效：旧请求不得再写任何现场（含缺口/loading/镜像）。
-            if (!stillValid()) {
+            if (!isStillValid()) {
                 return false
             }
             if (view?.runId !== runId
-                || (typeof view.sessionId === 'string' && view.sessionId !== sid)) {
+                || (isString(view.sessionId) && view.sessionId !== sid)) {
                 this.noteSnapshotRestoreGap(runId, hostMessageId)
                 return false
             }
@@ -9183,7 +9187,7 @@ export const useAiStore = defineStore('ai', {
             const runEpoch = seqTextOf(view.runEpoch)
             const snapshotVersion = seqTextOf(view.snapshotVersion)
             if (coveredSeq === null || runEpoch === null || snapshotVersion === null
-                || !Array.isArray(view.parts) || !Array.isArray(view.pending)) {
+                || !isArray(view.parts) || !isArray(view.pending)) {
                 this.noteSnapshotRestoreGap(runId, hostMessageId)
                 return false
             }
@@ -9199,7 +9203,7 @@ export const useAiStore = defineStore('ai', {
             // 同一轮只允许一份权威投影：最后一条 user 之后的助手消息（含未标 runId 的历史合并
             // 视图）都是同源的旧视图，保留会与新快照并存成两张互相矛盾的卡。
             let lastUserIndex = -1
-            for (let index = this.messages.length - 1; index >= 0; index -= 1) {
+            for (let index = size(this.messages) - 1; index >= 0; index -= 1) {
                 if (this.messages[index]?.role === 'user') {
                     lastUserIndex = index
                     break
@@ -9209,7 +9213,7 @@ export const useAiStore = defineStore('ai', {
             // “最后一条 user 之后”的窗口。其它 run 的助手消息一律保留。
             this.messages = this.messages.filter((item, index) => item.id === host.id
                 || item.role !== 'assistant'
-                || (item.runId !== undefined && item.runId !== ''
+                || (item.runId !== undefined && !isEmpty(item.runId)
                     ? item.runId !== runId
                     : index < lastUserIndex))
             const pendingById = new Map(view.pending.map((entry) => [entry.toolCallId, entry]))
@@ -9223,11 +9227,11 @@ export const useAiStore = defineStore('ai', {
                 (last, part, index) => part.kind === 'text' || part.kind === 'reasoning' ? index : last,
                 -1
             )
-            const canStreamLast = (view.status ?? '').toUpperCase() === 'RUNNING'
-                && lastStreamableIndex === view.parts.length - 1
+            const canStreamLast = toUpper(view.status ?? '') === 'RUNNING'
+                && lastStreamableIndex === size(view.parts) - 1
             const lastStreamablePart = lastStreamableIndex >= 0 ? view.parts[lastStreamableIndex] : undefined
             const lastStreamableClosed = lastStreamablePart !== undefined
-                && (lastStreamablePart.messageBoundary === true
+                && (defaultTo(lastStreamablePart.messageBoundary, false)
                     || (lastStreamablePart.kind === 'reasoning'
                         && lastStreamablePart.endedAt !== undefined
                         && lastStreamablePart.endedAt !== null))
@@ -9305,14 +9309,14 @@ export const useAiStore = defineStore('ai', {
             }
             this.backfillRestoredGenerativeForms(runId)
             this.activeRunId = runId
-            this.suspended = restorable.length > 0
+            this.suspended = !isEmpty(restorable)
             this.clearRecoveryGap()
             if (isTerminalRunStatus(view.status) || view.terminal != null) {
                 this.sealAuthoritativeTerminal(runId, {
                     snapshotStatus: view.status,
                     code: view.terminal?.code ?? null,
                     message: view.terminal?.message ?? null,
-                    cancelled: view.terminal?.cancelled === true
+                    cancelled: defaultTo(view.terminal?.cancelled, false)
                 }, host.id)
                 rememberCompletedSnapshotRestore(restoreKey, view.status)
                 return true
@@ -9323,19 +9327,19 @@ export const useAiStore = defineStore('ai', {
                     clearReissuedExecutionTokens(runId)
                     const ack = await aiApi.reissueFrontendToolRequests(runId, {runEpoch, snapshotVersion})
                     // 只接受成功重发的条目：`skipped[]` 不提供执行权（没有令牌就无法 claim）。
-                    const reissued = Array.isArray(ack?.reissued) ? ack.reissued : []
+                    const reissued = isArray(ack?.reissued) ? ack.reissued : []
                     rememberReissuedExecutionTokens(runId, reissued, runEpoch)
                 } catch (error) {
                     logCaughtError(error, 'stores/ai.ts:reissueFrontendToolRequests')
                     // 迟到的旧 reissue 失败不得污染新现场。
-                    if (!stillValid()) {
+                    if (!isStillValid()) {
                         return false
                     }
                     this.noteSnapshotRestoreGap(runId, host.id)
                     return false
                 }
                 // reissue 是写操作：回包后现场已换代则不得继续收尾/建连。
-                if (!stillValid()) {
+                if (!isStillValid()) {
                     return false
                 }
             }
@@ -9349,7 +9353,7 @@ export const useAiStore = defineStore('ai', {
             // resume 的同步段会重新打开宿主末段（供 live delta 续写）。权威快照的 tail 段若
             // 后面拼了 live 段（不是 mergedParts 实际末段），或它已封口/非 RUNNING，都不得保持
             // streaming=true；只有它仍是实际末段且可流、未 endedAt/messageBoundary 封口才保留。
-            const snapshotTailIsMergedTail = mergedParts[mergedParts.length - 1] === snapshotTailPart
+            const snapshotTailIsMergedTail = mergedParts[size(mergedParts) - 1] === snapshotTailPart
             if (snapshotTailPart !== null
                 && (!snapshotTailIsMergedTail || !canStreamLast || lastStreamableClosed)) {
                 snapshotTailPart.streaming = false
@@ -9377,7 +9381,7 @@ export const useAiStore = defineStore('ai', {
         ensureRunHost(runId: string, hostMessageId?: string | null): ChatMessage {
             const explicit = hostMessageId
                 ? this.messages.find((item) => item.id === hostMessageId && item.role === 'assistant'
-                    && (item.runId === runId || item.runId === undefined || item.runId === ''))
+                    && (item.runId === runId || item.runId === undefined || isEmpty(item.runId)))
                 : undefined
             // 只认同 run 或**尚未标记 runId** 的助手消息；不得回落到其它 run 的在途宿主
             // （否则会整段覆盖上一轮回答）。镜像读回的在途宿主通常还没有 runId，必须复用。
@@ -9387,13 +9391,13 @@ export const useAiStore = defineStore('ai', {
             )
             const inFlight = this.findInFlightHost()
             const reusableInFlight = inFlight !== null
-                && (inFlight.runId === undefined || inFlight.runId === '' || inFlight.runId === runId)
+                && (inFlight.runId === undefined || isEmpty(inFlight.runId) || inFlight.runId === runId)
                 ? inFlight
                 : null
             // 历史合并出来的“本轮答案位”可能已 done 且没有 runId：只要它排在最后一条用户消息
             // 之后，就是本轮的宿主，复用而不是新起气泡（上一轮的助手在更早的 user 之前）。
             let lastUserIndex = -1
-            for (let index = this.messages.length - 1; index >= 0; index -= 1) {
+            for (let index = size(this.messages) - 1; index >= 0; index -= 1) {
                 if (this.messages[index]?.role === 'user') {
                     lastUserIndex = index
                     break
@@ -9402,7 +9406,7 @@ export const useAiStore = defineStore('ai', {
             const tailAssistant = lastUserIndex < 0 ? null : findLast(
                 this.messages.slice(lastUserIndex + 1),
                 (item) => item.role === 'assistant'
-                    && (item.runId === undefined || item.runId === '' || item.runId === runId)
+                    && (item.runId === undefined || isEmpty(item.runId) || item.runId === runId)
             ) ?? null
             const host = sameRun ?? reusableInFlight ?? tailAssistant ?? this.appendAssistantMessage('')
             host.runId = runId
@@ -9444,7 +9448,7 @@ export const useAiStore = defineStore('ai', {
                 return
             }
             // Task 4 引导门：续收是对话域 SSE（带身份头），无后端发号会话不建连。
-            if (this.sessionId === '') {
+            if (isEmpty(this.sessionId)) {
                 const sessionId = await this.ensureSession()
                 if (entrySessionEpoch !== sessionEpoch || entryRoundEpoch !== roundEpoch) {
                     if (pendingAttachRunId === runId) {
@@ -9452,7 +9456,7 @@ export const useAiStore = defineStore('ai', {
                     }
                     return
                 }
-                if (sessionId === '') {
+                if (isEmpty(sessionId)) {
                     if (pendingAttachRunId === runId) {
                         pendingAttachRunId = null
                     }
@@ -9700,7 +9704,7 @@ export const useAiStore = defineStore('ai', {
             // 决策后的续跑属于**同一连接轮次**：游标只认本连接已应用序号；连游标都没有时
             // 由权威快照重建（不得用 0 当锚点）。
             const appliedSeq = this.runSeq[runId]
-            if (typeof appliedSeq !== 'string' || appliedSeq === '') {
+            if (!isString(appliedSeq) || isEmpty(appliedSeq)) {
                 void this.restoreRunFromSnapshot(runId, host.id)
                 return
             }
@@ -9715,14 +9719,14 @@ export const useAiStore = defineStore('ai', {
          * 所有发送都会记录并展示用户消息（不存在"跳过用户气泡"的通道）。
          */
         async send(text: string): Promise<AiSendResult> {
-            const content = text.trim()
+            const content = trim(text)
             if (isEmpty(content)) {
                 // 空内容依旧静默（面板层已用 trim 拦过，此处只是防御）
                 return {outcome: 'not-sent', userMessageId: null}
             }
             // 本轮是否“已有历史”：只看本地实际历史（发号/乐观消息之前捕获）。
             // 已发号本身不等于续聊——首轮新会话必须为 false。
-            const expectExistingSession = this.messages.length > 0
+            const expectExistingSession = !isEmpty(this.messages)
             // O02：同 tick 的「停止 + 发送」—— 停止是一个决策，必须**先落地**（本地收敛同步生效，
             // 这里等 cancel 送达）再判断能不能发、是不是忙态：否则 /chat 会撞上停止尚未传播的
             // 残留 409，界面随即谎报"上一轮仍在进行中"。等待有界（见 waitForStopSettlement）。
@@ -9759,7 +9763,7 @@ export const useAiStore = defineStore('ai', {
                 // Task 4 引导门：会话必须由后端发号；拿不到号（身份未就绪/发号失败）就**不发请求**，
                 // 也绝不把空 id 交给后端（前端已在入口处拒绝，服务端 identity/session 校验才有意义）。
                 sessionId = await this.ensureSession()
-                if (sessionId === '' || this.loading || this.businessWriteBlocked) {
+                if (isEmpty(sessionId) || this.loading || this.businessWriteBlocked) {
                     return {outcome: 'not-sent', userMessageId: null}
                 }
                 purgeHandedOff = true
@@ -9905,7 +9909,7 @@ export const useAiStore = defineStore('ai', {
                         return
                     }
                     if (isCancelOnlyStopTransport(controller)) {
-                        if (frame.type === 'start' && frame.runId !== undefined && frame.runId !== '') {
+                        if (frame.type === 'start' && frame.runId !== undefined && !isEmpty(frame.runId)) {
                             this.canCancelRunIfStopIntended(frame.runId, assistant.id, controller)
                         }
                         return
@@ -9919,7 +9923,7 @@ export const useAiStore = defineStore('ai', {
                     // 是"连接句柄"级的，任何被替换过的句柄都会把这一帧挡在补 cancel 之外；归属改由
                     // `canCancelRunIfStopIntended` 的"同一传输 + 同一宿主"判据保证（不同宿主的 start 只忽略，
                     // 不清除旧意向、也不误取消新轮）。
-                    if (frame.type === 'start' && frame.runId !== undefined && frame.runId !== '') {
+                    if (frame.type === 'start' && frame.runId !== undefined && !isEmpty(frame.runId)) {
                         if (this.canCancelRunIfStopIntended(frame.runId, assistant.id, controller)) {
                             // 已精确补过 cancel：这一帧及其后的旧帧不再进入本地现场（停止轮已封口）。
                             return
@@ -10008,7 +10012,7 @@ export const useAiStore = defineStore('ai', {
                 /**
                  * **开流前**瞬时失败的有界重试。
                  *
-                 * <p>零副作用的判据是结构性的：一个帧都没收到（`sawAnyFrame === false`）⇒ 后端没有产出
+                 * <p>零副作用的判据是结构性的：一个帧都没收到（`sawAnyFrame` 为 false）⇒ 后端没有产出
                  * 任何可观察的东西，重发同一条请求不会重复正文/工具副作用；重试**复用**同一条用户气泡与
                  * 同一个 assistant 宿主（不追加消息）。一旦收到任何帧，退化为既有失败路径（绝不重放）。
                  */
@@ -10349,7 +10353,7 @@ export const useAiStore = defineStore('ai', {
             const entrySessionEpoch = sessionEpoch
             const entryRoundEpoch = roundEpoch
             void this.checkSessionExpiryOnReconnect()
-            const explicit = typeof runId === 'string' && runId.trim() !== '' ? runId : null
+            const explicit = isString(runId) && !isEmpty(trim(runId)) ? runId : null
             const targetRunId = explicit ?? this.activeRunId
             // 问题2：在首个 await 之前同步登记"正在接管的 run"—— 同一 tick 的 stop 才停得到它。
             if (targetRunId) {
@@ -10362,7 +10366,7 @@ export const useAiStore = defineStore('ai', {
                 return
             }
             // Task 4 引导门：SSE 重挂带身份头与会话身份，没有后端发号的会话就不建连。
-            if (this.sessionId === '') {
+            if (isEmpty(this.sessionId)) {
                 const sessionId = await this.ensureSession()
                 if (entrySessionEpoch !== sessionEpoch || entryRoundEpoch !== roundEpoch) {
                     if (pendingAttachRunId === targetRunId) {
@@ -10370,7 +10374,7 @@ export const useAiStore = defineStore('ai', {
                     }
                     return
                 }
-                if (sessionId === '') {
+                if (isEmpty(sessionId)) {
                     if (pendingAttachRunId === targetRunId) {
                         pendingAttachRunId = null
                     }
@@ -10459,11 +10463,11 @@ export const useAiStore = defineStore('ai', {
             // 接管连接默认不是挂起等待语义（续跑帧会经它送达）；调用方已由 probe/快照**证明**
             // 本轮仍 park（快照 SUSPENDED + 屏上确有待决卡）时才按 park 建连：服务端的收流属正常收尾，
             // 不误报断流，也不做无意义重连。
-            this.activeStreamParked = options.awaitingInput === true
+            this.activeStreamParked = defaultTo(options.awaitingInput, false)
             // 仅设 activeStreamParked 不够：`suspended` 才是"这一轮在等人"的对外语义（面板的等待
             // 提示、输入区、后续决策 POST 的 `parkedAtDecision` 都读它）。probe 已证明 park 时同步恢复；
             // 结局帧 / 决策帧 / 停止 / 终态会由既有路径收口，这里不新增任何计时或重试。
-            if (options.awaitingInput === true) {
+            if (defaultTo(options.awaitingInput, false)) {
                 this.suspended = true
             }
             activeRoundHostId = assistant.id
@@ -10567,7 +10571,7 @@ export const useAiStore = defineStore('ai', {
                             }
                         }
                     },
-                    {signal: controller.signal, lastSeq, awaitingInput: options.awaitingInput === true}
+                    {signal: controller.signal, lastSeq, awaitingInput: defaultTo(options.awaitingInput, false)}
                 )
             } catch (error) {
                 logCaughtError(error, 'stores/ai.ts:7742')
@@ -10633,19 +10637,19 @@ export const useAiStore = defineStore('ai', {
                 return
             }
             const part = findToolPart(message, frame.toolCallId)
-            if (!part || part.name !== 'start_export' || !Array.isArray(part.exportFilterDraft)) {
+            if (!part || part.name !== 'start_export' || !isArray(part.exportFilterDraft)) {
                 return
             }
-            if (part.decision !== 'approved' || part.status !== 'running' || part.requiresAction !== false) {
+            if (part.decision !== 'approved' || part.status !== 'running' || defaultTo(part.requiresAction, true)) {
                 return
             }
             const args = parseToolArgs(part.args)
             const taskId = args.taskId
             const revision = args.revision
             const fingerprint = args.fingerprint
-            if (typeof taskId !== 'string' || taskId === ''
-                || typeof revision !== 'string' || revision === ''
-                || typeof fingerprint !== 'string' || fingerprint === '') {
+            if (!isString(taskId) || isObjectLike(taskId) || isEmpty(taskId)
+                || !isString(revision) || isObjectLike(revision) || isEmpty(revision)
+                || !isString(fingerprint) || isObjectLike(fingerprint) || isEmpty(fingerprint)) {
                 return
             }
             this.writeSubmittedValues(frame.toolCallId, {
@@ -10709,7 +10713,7 @@ export const useAiStore = defineStore('ai', {
             if (this.businessWriteBlocked) {
                 return
             }
-            if (this.gateAcks[toolCallId] === true) {
+            if (defaultTo(this.gateAcks[toolCallId], false)) {
                 return
             }
             this.gateAcks = {...this.gateAcks, [toolCallId]: true}
@@ -10807,7 +10811,7 @@ export const useAiStore = defineStore('ai', {
             // 409 校正计时器可能落在身份切换/发号失败窗口 —— 空号一律早退，
             // 绝不给 `/runs/current?sessionId=` 发空 id 请求。
             const sid = await this.ensureSession()
-            if (sid === '') {
+            if (isEmpty(sid)) {
                 this.retryOrGiveUpGateSync(toolCallId)
                 return
             }
@@ -10824,7 +10828,7 @@ export const useAiStore = defineStore('ai', {
                 // 取数窗口内换了会话：旧快照不得写回（同 restoreSuspendedSnapshot 的身份对账）
                 return
             }
-            const entry = Array.isArray(current?.pendingEntries)
+            const entry = isArray(current?.pendingEntries)
                 ? current.pendingEntries.find((item) => item.toolCallId === toolCallId)
                 : undefined
             const receipt = entry ? gateReceiptOfStatus(entry.entryStatus) : null
@@ -10834,9 +10838,9 @@ export const useAiStore = defineStore('ai', {
                     toolCallId,
                     {
                         ...receipt,
-                        ...(typeof entry?.arguments === 'string' ? {args: entry.arguments} : {})
+                        ...(isString(entry?.arguments) ? {args: entry.arguments} : {})
                     },
-                    Array.isArray(current?.pendingEntries) ? current.pendingEntries : undefined
+                    isArray(current?.pendingEntries) ? current.pendingEntries : undefined
                 )
                 return
             }
@@ -10888,7 +10892,7 @@ export const useAiStore = defineStore('ai', {
             const hasPendingPart = this.messages.some((message) => message.parts.some(
                 (part): boolean => part.kind === 'tool'
                     && part.toolCallId !== toolCallId
-                    && part.requiresAction === true
+                    && defaultTo(part.requiresAction, false)
                     && part.status === 'pending'
                     && (part.kind2 === 'CONFIRM' || part.kind2 === 'FRONTEND')
             ))
@@ -10994,7 +10998,7 @@ export const useAiStore = defineStore('ai', {
          * 这里只处置"尚未建段"的队列条目。
          */
         reconcileRestoredQueueWithAuthority(authorities: readonly AiRunCurrentEntry[]): void {
-            if (this.restoredPendingQueue.length === 0 || authorities.length === 0) {
+            if (isEmpty(this.restoredPendingQueue) || isEmpty(authorities)) {
                 return
             }
             const byId = new Map(authorities.map((entry) => [entry.toolCallId, entry] as const))
@@ -11056,9 +11060,9 @@ export const useAiStore = defineStore('ai', {
                 name: entry.name,
                 kind2: entry.kind === 'CONFIRM' ? 'CONFIRM' : 'FRONTEND',
                 status: receipt.status,
-                ...(typeof entry.arguments === 'string' ? {args: entry.arguments} : {}),
+                ...(isString(entry.arguments) ? {args: entry.arguments} : {}),
                 ...(entry.preflight ? {preflight: entry.preflight} : {}),
-                ...(entry.irreversible === true ? {irreversible: true} : {}),
+                ...(defaultTo(entry.irreversible, false) ? {irreversible: true} : {}),
                 ...(receipt.decision !== undefined ? {decision: receipt.decision} : {}),
                 decidedAt: Date.now(),
                 requiresAction: false
@@ -11127,7 +11131,7 @@ export const useAiStore = defineStore('ai', {
             // 这里拦住程序化/键盘/竞态路径（拒绝不受限：不勾选也能否掉）。
             // 勾选态只认段上的 irreversible（旧段无该键 ⇒ 与可逆卡同路，行为一字不动）。
             const targetPart = host ? findToolPart(host, toolCallId) : null
-            if (approved && targetPart?.irreversible === true && this.gateAcks[toolCallId] !== true) {
+            if (approved && defaultTo(targetPart?.irreversible, false) && !defaultTo(this.gateAcks[toolCallId], false)) {
                 setNotice(this, 'ai.notice.ackRequired')
                 return
             }
@@ -11465,9 +11469,9 @@ export const useAiStore = defineStore('ai', {
                     // 但语义是"缩短可重试"——挂起仍在等待，表单不得被吞成终态失败。
                     const body = error.bodyAs<{ message?: unknown; reasons?: unknown }>()
                     const reasons = body?.reasons
-                    const detail = Array.isArray(reasons) && !isEmpty(reasons)
-                        ? reasons.map((item) => String(item)).join('；')
-                        : typeof body?.message === 'string' && body.message !== ''
+                    const detail = isArray(reasons) && !isEmpty(reasons)
+                        ? join(reasons.map((item) => String(item)), '；')
+                        : isString(body?.message) && !isObjectLike(body.message) && !isEmpty(body.message)
                             ? body.message
                             : error.message
                     return {ok: false, rejected: detail, issues: [], retryable: true, tooLarge: true}
@@ -11477,24 +11481,24 @@ export const useAiStore = defineStore('ai', {
                     // 用户改值后用同一 toolCallId 重发，或改发取消
                     const body = error.bodyAs<{ reasons?: unknown; issues?: unknown; retryable?: unknown }>()
                     const reasons = body?.reasons
-                    const detail = Array.isArray(reasons) && !isEmpty(reasons)
-                        ? reasons.map((item) => String(item)).join('；')
+                    const detail = isArray(reasons) && !isEmpty(reasons)
+                        ? join(reasons.map((item) => String(item)), '；')
                         : error.message
                     // G-A：结构化错误随拒绝体下发 —— 抽出 {key, code, message} 供表单按字段点亮
-                    const issues: FormValueIssue[] = Array.isArray(body?.issues)
+                    const issues: FormValueIssue[] = isArray(body?.issues)
                         ? body.issues
                             .filter((item): item is Record<string, unknown> => isObjectLike(item))
                             .map((item) => ({
-                                key: typeof item.key === 'string' ? item.key : '',
-                                code: typeof item.code === 'string' ? item.code : 'FORM_RESULT_REJECTED',
-                                message: typeof item.message === 'string' ? item.message : ''
+                                key: isString(item.key) && !isObjectLike(item.key) ? item.key : '',
+                                code: isString(item.code) && !isObjectLike(item.code) ? item.code : 'FORM_RESULT_REJECTED',
+                                message: isString(item.message) && !isObjectLike(item.message) ? item.message : ''
                             }))
                         : []
                     return {
                         ok: false,
                         rejected: detail,
                         issues,
-                        retryable: body?.retryable !== false,
+                        retryable: isBoolean(body?.retryable) ? body.retryable : true,
                         // FORM_RESULT_REJECTED 内层 issue code = RESULT_TOO_LARGE 时与
                         // FRONTEND_RESULT_TOO_LARGE 同语义（体积超限 ⇒ 缩短可重试）
                         ...(issues.some((issue) => issue.code === 'RESULT_TOO_LARGE') ? {tooLarge: true} : {})
@@ -11510,6 +11514,7 @@ export const useAiStore = defineStore('ai', {
                     return {ok: false, message: error.message, uncertain: isUnknownOutcomeError(error)}
                 }
                 // 非后端错误（内部异常 / 网络桩）一律落本地化兜底 —— 原文不上屏、也不回给表单。
+                logCaughtError(error, 'stores/ai.ts:toolSubmit')
                 const fallback = translate('ai.notice.toolSubmitFailed')
                 if (this.activeForm?.toolCallId !== toolCallId || this.activeForm.status !== 'submitting') {
                     setNotice(this, 'ai.notice.toolSubmitFailed')
@@ -11653,7 +11658,7 @@ export const useAiStore = defineStore('ai', {
             if (next && this.restoredPendingQueue.some((entry) => entry.toolCallId === next.toolCallId)) {
                 return
             }
-            while (this.queuedForms.length > 0) {
+            while (!isEmpty(this.queuedForms)) {
                 const next = head(this.queuedForms) as QueuedGenerativeForm
                 this.queuedForms = this.queuedForms.slice(1)
                 if (this.hasDecidedPendingResidue(next.toolCallId)) {
@@ -11680,7 +11685,7 @@ export const useAiStore = defineStore('ai', {
             this.queuedForms = this.queuedForms.filter((entry) => entry !== hit)
             if (preserveDraft) {
                 const draft = loadFormDraft(toolCallId)
-                if (draft !== null && Object.keys(draft).length > 0) {
+                if (draft !== null && !isEmpty(draft)) {
                     this.unsubmittedFormValues[toolCallId] = draft
                 }
             } else {
@@ -11742,8 +11747,8 @@ export const useAiStore = defineStore('ai', {
             if (preserve) {
                 // 取消/过期不是“用户放弃了已填内容”：草稿留在既有 sessionStorage 键，
                 // 并提供当前会话内的只读回退（不写 submittedValues、不复活 requiresAction）。
-                const values = Object.keys(form.values).length > 0 ? form.values : loadFormDraft(toolCallId)
-                if (values !== null && Object.keys(values).length > 0) {
+                const values = !isEmpty(form.values) ? form.values : loadFormDraft(toolCallId)
+                if (values !== null && !isEmpty(values)) {
                     saveFormDraft(toolCallId, values)
                     this.unsubmittedFormValues[toolCallId] = {...values}
                 }
@@ -11816,7 +11821,7 @@ export const useAiStore = defineStore('ai', {
             }
             for (const entry of this.queuedForms) {
                 const draft = loadFormDraft(entry.toolCallId)
-                if (draft !== null && Object.keys(draft).length > 0) {
+                if (draft !== null && !isEmpty(draft)) {
                     this.unsubmittedFormValues[entry.toolCallId] = draft
                 }
                 flushFormDraft(entry.toolCallId)
@@ -11950,7 +11955,7 @@ export const useAiStore = defineStore('ai', {
                 await fail(UPLOAD_NO_REGION_TEXT())
                 return
             }
-            if (target.region.readOnly?.() === true) {
+            if (defaultTo(target.region.readOnly?.(), false)) {
                 await fail(UPLOAD_READONLY_TEXT())
                 return
             }
@@ -12010,7 +12015,7 @@ export const useAiStore = defineStore('ai', {
                 // 不打开文件对话框：区域都没了，选了也无处可交 —— 直接如实收口（不谎报、不留死卡）。
                 // A09：ref 缺省时同样按区域实况回落（缺 ref ≠ 没有落点，区域可能刚刚才注册）。
                 const target = resolveUploadRegion(handoff.ref)
-                const readOnly = target?.region.readOnly?.() === true
+                const readOnly = defaultTo(target?.region.readOnly?.(), false)
                 await this.finishUploadHandoff(handoff, 'failed', readOnly ? UPLOAD_READONLY_TEXT() : UPLOAD_NO_REGION_TEXT(), false)
                 return
             }
@@ -12068,7 +12073,7 @@ export const useAiStore = defineStore('ai', {
             // A09：ref 缺省的交接同样要按区域声明的 uploadEntry 回落 —— 否则卡面刚转 waiting，
             // 用户点下去却在这里被判成"没有入口"（同一缺陷的第二道否决）。
             const region = resolveUploadRegion(receivingHandoff.ref)?.region ?? null
-            if (region === null || region.root.isConnected !== true) {
+            if (region === null || !defaultTo(region.root.isConnected, false)) {
                 await this.finishUploadHandoff(receivingHandoff, 'failed', UPLOAD_NO_REGION_TEXT(), false)
                 return
             }
@@ -12116,7 +12121,7 @@ export const useAiStore = defineStore('ai', {
             if (!handoff) {
                 return
             }
-            if (toolCallId !== undefined && toolCallId !== '' && toolCallId !== handoff.toolCallId) {
+            if (toolCallId !== undefined && !isEmpty(toolCallId) && toolCallId !== handoff.toolCallId) {
                 return
             }
             await this.finishUploadHandoff(handoff, 'cancelled', '用户已放弃本次上传交接，未上传任何文件。', true)
@@ -12155,10 +12160,10 @@ export const useAiStore = defineStore('ai', {
                 return 'unsupported'
             }
             const target = resolveUploadRegion(handoff.ref)
-            if (!target || target.region.root.isConnected !== true) {
+            if (!target || !defaultTo(target.region.root.isConnected, false)) {
                 return 'missing'
             }
-            return target.region.readOnly?.() === true ? 'missing' : 'waiting'
+            return defaultTo(target.region.readOnly?.(), false) ? 'missing' : 'waiting'
         },
 
         /** 恢复路：后端快照里的 PENDING 交接条目重建卡（不依赖本地 plan，与表格预览的"失效卡"不同）。 */
@@ -12171,7 +12176,7 @@ export const useAiStore = defineStore('ai', {
                 return
             }
             const target = resolveUploadRegion(validated.value.ref)
-            const status: ActiveUploadHandoff['status'] = target && target.region.root.isConnected === true
+            const status: ActiveUploadHandoff['status'] = target && defaultTo(target.region.root.isConnected, false)
                 ? 'waiting'
                 : 'missing'
             this.activeUploadHandoff = {
@@ -12340,7 +12345,7 @@ export const useAiStore = defineStore('ai', {
                 return
             }
             const expected = new Set(submittedCodes)
-            if (expected.size === 0) {
+            if (isEmpty(expected)) {
                 return
             }
             let hinted = authoritativeTaskFromAck(ack, forTask)
@@ -12360,13 +12365,13 @@ export const useAiStore = defineStore('ai', {
                     return
                 }
                 const items = task.items
-                if (!Array.isArray(items)) {
+                if (!isArray(items)) {
                     return
                 }
                 const codes = uniq(items
-                    .map((item) => String(item.defCode ?? '').trim())
-                    .filter((code) => code !== ''))
-                if (sameCodeSet(codes, expected)) {
+                    .map((item) => trim(String(item.defCode ?? '')))
+                    .filter((code) => !isEmpty(code)))
+                if (isSameCodeSet(codes, expected)) {
                     // 只读镜像：不记 recentActions（这不是用户/AI 的一次新动作，权威写已由后端完成）。
                     workspace.selectedDefs = codes
                     workspace.setSelectionInitialized(true)
@@ -12401,8 +12406,8 @@ export const useAiStore = defineStore('ai', {
             // 刷新恢复读到的仍是用户最后填的那份（成功后由下方 clearFormDraft 连同待写值一并清掉）。
             flushFormDraft(form.toolCallId)
             const problems = checkFormIssues(form.form, values).map((issue) => issue.message)
-            if (problems.length > 0) {
-                form.error = problems.join('；')
+            if (!isEmpty(problems)) {
+                form.error = join(problems, '；')
                 return
             }
             // 结构化回灌体的发送前预检：普通字段与后端同一 max-chars（8000）。
@@ -12426,7 +12431,7 @@ export const useAiStore = defineStore('ai', {
             form.fieldErrors = []
             // 提交时刻的任务现场：回包回来时若已切任务，权威选择不得写进新任务。
             const syncTaskId = useWorkspaceStore().taskId
-            const submittedDefCodes = Array.isArray(values.defCodes)
+            const submittedDefCodes = isArray(values.defCodes)
                 ? values.defCodes.map((code) => String(code))
                 : null
             // 新提交一落定就作废**同任务**的旧同步（即使本次最终被拒/未知，也不让更旧的响应反写）；
@@ -12447,7 +12452,7 @@ export const useAiStore = defineStore('ai', {
             const stoppedRound = this.stopped
                 || (this.stoppedRunId !== null && this.stoppedRunId === form.runId)
             if (stoppedRound) {
-                const accepted = outcome.ok || outcome.duplicate || outcome.accepted === true
+                const accepted = outcome.ok || outcome.duplicate || defaultTo(outcome.accepted, false)
                 if (accepted) {
                     clearFormDraft(form.toolCallId)
                     form.values = {}
@@ -12471,7 +12476,7 @@ export const useAiStore = defineStore('ai', {
                 }
                 return
             }
-            if (outcome.ok || outcome.duplicate || outcome.accepted === true) {
+            if (outcome.ok || outcome.duplicate || defaultTo(outcome.accepted, false)) {
                 // 提交成功 ⇒ 草稿镜像即清（草稿只是"未提交"的浏览器临时态）
                 clearFormDraft(form.toolCallId)
                 form.values = {}
@@ -12503,8 +12508,8 @@ export const useAiStore = defineStore('ai', {
                 // 400 FORM_RESULT_REJECTED：挂起仍在等待 —— 回填写态，同一 toolCallId 可改值重发或取消。
                 // 结构化错误按 key 落到字段；无法归属的部分才留在卡级错误条。
                 const issues = outcome.issues ?? []
-                const keyed = issues.filter((issue) => issue.key !== '')
-                const unkeyed = issues.filter((issue) => issue.key === '')
+                const keyed = issues.filter((issue) => !isEmpty(issue.key))
+                const unkeyed = issues.filter((issue) => isEmpty(issue.key))
                 form.status = 'filling'
                 form.fieldErrors = keyed
                 if (outcome.tooLarge) {
@@ -12512,9 +12517,9 @@ export const useAiStore = defineStore('ai', {
                     form.error = translate('ai.notice.formResultTooLargeRejected')
                     return
                 }
-                form.error = unkeyed.length > 0
-                    ? unkeyed.map((issue) => issue.message).join('；')
-                    : issues.length > 0
+                form.error = !isEmpty(unkeyed)
+                    ? join(unkeyed.map((issue) => issue.message), '；')
+                    : !isEmpty(issues)
                         ? null
                         : translate('ai.notice.formRejected', {reason: outcome.rejected})
                 return
@@ -12549,7 +12554,7 @@ export const useAiStore = defineStore('ai', {
                         continue
                     }
                     const draft = loadFormDraft(part.toolCallId)
-                    if (draft !== null && Object.keys(draft).length > 0) {
+                    if (draft !== null && !isEmpty(draft)) {
                         this.unsubmittedFormValues[part.toolCallId] = draft
                     }
                 }
@@ -12575,7 +12580,7 @@ export const useAiStore = defineStore('ai', {
                 this.unsubmittedFormValues[toolCallId] = {...draft}
             }
             let host: ChatMessage | undefined
-            for (let i = this.messages.length - 1; i >= 0; i--) {
+            for (let i = size(this.messages) - 1; i >= 0; i--) {
                 const message = this.messages[i]
                 if (message && message.parts.some(
                     (part) => part.kind === 'tool' && part.toolCallId === toolCallId)) {
@@ -12673,7 +12678,7 @@ export const useAiStore = defineStore('ai', {
                 // 已有可判定结局：先留只读展示副本，再按原口径清草稿、收卡（明确失败只落原因）。
                 this.unsubmittedFormValues[form.toolCallId] = {...values}
                 // 取消保留用户已填内容：草稿写实而不清（只读回退与刷新恢复都读它）。
-                if (Object.keys(values).length > 0) {
+                if (!isEmpty(values)) {
                     saveFormDraft(form.toolCallId, values)
                 }
                 form.values = {}
@@ -12741,7 +12746,7 @@ export const useAiStore = defineStore('ai', {
                 }
                 this.restoredPendingQueue = this.restoredPendingQueue.filter((item) => item.toolCallId !== toolCallId)
                 const queuedDraft = loadFormDraft(toolCallId)
-                if (queuedDraft !== null && Object.keys(queuedDraft).length > 0) {
+                if (queuedDraft !== null && !isEmpty(queuedDraft)) {
                     this.unsubmittedFormValues[toolCallId] = queuedDraft
                 }
                 this.discardQueuedForm(toolCallId, true)
@@ -12778,7 +12783,7 @@ export const useAiStore = defineStore('ai', {
                 message: translate('ai.notice.networkError')
             })
             let host: ChatMessage | undefined
-            for (let i = this.messages.length - 1; i >= 0; i--) {
+            for (let i = size(this.messages) - 1; i >= 0; i--) {
                 const message = this.messages[i]
                 if (message && message.parts.some((part) => part.kind === 'tool' && part.toolCallId === form.toolCallId)) {
                     host = message
@@ -12811,7 +12816,7 @@ export const useAiStore = defineStore('ai', {
          */
         writePendingFormReason(toolCallId: string, reason: string): void {
             let host: ChatMessage | undefined
-            for (let i = this.messages.length - 1; i >= 0; i--) {
+            for (let i = size(this.messages) - 1; i >= 0; i--) {
                 const message = this.messages[i]
                 if (message && message.parts.some((part) => part.kind === 'tool' && part.toolCallId === toolCallId)) {
                     host = message
@@ -12845,7 +12850,7 @@ export const useAiStore = defineStore('ai', {
             // formHostMessageId（AiPanel.vue 倒序扫末条）同口径。误取首条时，双卡/重投
             // 场景下用户在末条宿主卡上取消，reason 会落到首条消息卡上，与操作位错位。
             let host: ChatMessage | undefined
-            for (let i = this.messages.length - 1; i >= 0; i--) {
+            for (let i = size(this.messages) - 1; i >= 0; i--) {
                 const message = this.messages[i]
                 if (message && message.parts.some((part) => part.kind === 'tool' && part.toolCallId === toolCallId)) {
                     host = message
@@ -12894,7 +12899,7 @@ export const useAiStore = defineStore('ai', {
             if (pendingAttachRunId !== null) {
                 return pendingAttachRunId
             }
-            if (this.activeStreamRunId !== null && this.activeStreamRunId !== '') {
+            if (this.activeStreamRunId !== null && !isEmpty(this.activeStreamRunId)) {
                 return this.activeStreamRunId
             }
             if (activeRoundHostId !== null) {
@@ -12974,7 +12979,7 @@ export const useAiStore = defineStore('ai', {
                     hostMessageId: activeRoundHostId,
                     at,
                     transport,
-                    sessionId: this.sessionId === '' ? null : this.sessionId,
+                    sessionId: isEmpty(this.sessionId) ? null : this.sessionId,
                     identity: this.sessionIdentity,
                     cancelOnly: false
                 })
@@ -12998,7 +13003,7 @@ export const useAiStore = defineStore('ai', {
             hostMessageId: string,
             transport?: AbortController | null
         ): boolean {
-            if (runId === '') {
+            if (isEmpty(runId)) {
                 return false
             }
             const boundTransport = transport ?? this.stopIntent?.transport ?? null
@@ -13026,7 +13031,7 @@ export const useAiStore = defineStore('ai', {
             if (this.stopIntent?.transport === boundTransport) {
                 this.stopIntent = null
             }
-            const stopSessionId = intent.sessionId ?? (this.sessionId === '' ? null : this.sessionId)
+            const stopSessionId = intent.sessionId ?? (isEmpty(this.sessionId) ? null : this.sessionId)
             if (stopSessionId !== null) {
                 rememberStoppedRun(stopSessionId, runId, intent.identity ?? this.sessionIdentity)
             }
@@ -13108,7 +13113,7 @@ export const useAiStore = defineStore('ai', {
         async cancelStoppedClientRequest(): Promise<void> {
             const clientRequestId = this.pendingClientRequestId
             const sessionId = this.sessionId
-            if (clientRequestId === null || sessionId === '') {
+            if (clientRequestId === null || isEmpty(sessionId)) {
                 return
             }
             const pending = clientRequestCancelInFlight.get(clientRequestId)
@@ -13256,7 +13261,7 @@ export const useAiStore = defineStore('ai', {
                 // 没有本连接游标时不得从 0 起收（reattachActive 不清 parts，旧帧会重复追加）：
                 // 交棒权威快照（整体替换 + coveredSeq 游标）。
                 const appliedSeq = this.runSeq[runId]
-                if (typeof appliedSeq === 'string' && appliedSeq !== '') {
+                if (isString(appliedSeq) && !isEmpty(appliedSeq)) {
                     void this.reattachActive(runId, {
                         hostMessageId,
                         lastSeq: appliedSeq,
@@ -13337,7 +13342,7 @@ export const useAiStore = defineStore('ai', {
                         // 与首次 probe 同口径：有本连接游标才增量接管；没有则交棒权威快照，
                         // 不得用 0 锚点向未清 parts 的宿主重灌旧帧。
                         const appliedSeq = this.runSeq[runId]
-                        if (typeof appliedSeq === 'string' && appliedSeq !== '') {
+                        if (isString(appliedSeq) && !isEmpty(appliedSeq)) {
                             void this.reattachActive(runId, {
                                 hostMessageId,
                                 lastSeq: appliedSeq,
@@ -13521,7 +13526,7 @@ export const useAiStore = defineStore('ai', {
             // 让这一段保持既有「✓ 已提交 / 结果待确认」只读态，而不是被下面伪记成取消。
             const submittingForm = this.activeForm
             if (submittingForm !== null && submittingForm.status === 'submitting'
-                && submittingForm.cancelling !== true) {
+                && !defaultTo(submittingForm.cancelling, false)) {
                 this.holdSubmittedFormPart(submittingForm.toolCallId, submittingForm.values)
             }
             // 停止只收起表单卡，**保留未提交草稿**（只有明确放弃才清 —— 见
@@ -13552,7 +13557,7 @@ export const useAiStore = defineStore('ai', {
                     // S2：读 alreadyCancelled —— 服务端幂等已生效（另一页签/重复点击已取消过）。
                     // 本地收口在上方早就完成，这里只对齐轮次结局，不追加任何提示（同一件事不说两遍）。
                     // 迟到回包不得改写**新身份/新轮**的结局（旧轮的取消是旧轮的事实）。
-                    if (response?.alreadyCancelled === true && isStillOwnStop()) {
+                    if (defaultTo(response?.alreadyCancelled, false) && isStillOwnStop()) {
                         this.lastRoundOutcome = 'cancelled'
                     }
                 } else if (preStartCancel !== null) {
@@ -13685,7 +13690,7 @@ export const useAiStore = defineStore('ai', {
             }
             // Task 4 引导门：反馈属于对话域（带身份头 + 会话号），未就绪不发空 id。
             const sessionId = await this.ensureSession()
-            if (sessionId === '') {
+            if (isEmpty(sessionId)) {
                 return false
             }
             const target = this.messages.find((message) => message.id === messageId)
@@ -13741,7 +13746,7 @@ export const useAiStore = defineStore('ai', {
                 return NO_RESTORED_HISTORY
             }
             const load = aiApi.tenantUsers
-            if (typeof load !== 'function') {
+            if (!isFunction(load)) {
                 this.directoryStatus = 'unavailable'
                 this.directoryError = translate('ai.notice.directoryFailed')
                 return NO_RESTORED_HISTORY
@@ -13771,9 +13776,9 @@ export const useAiStore = defineStore('ai', {
             if (entryEpoch !== sessionEpoch) {
                 return NO_RESTORED_HISTORY
             }
-            directory = Array.isArray(raw) ? raw.map(normalizeTenantEntry).filter((entry): entry is TenantUsersEntry => entry !== null) : []
+            directory = isArray(raw) ? raw.map(normalizeTenantEntry).filter((entry): entry is TenantUsersEntry => entry !== null) : []
             this.tenantDirectory = directory
-            if (directory.length === 0) {
+            if (isEmpty(directory)) {
                 this.directoryStatus = 'unavailable'
                 this.directoryError = translate('ai.notice.directoryEmpty')
                 return NO_RESTORED_HISTORY
@@ -13853,7 +13858,7 @@ export const useAiStore = defineStore('ai', {
             // 拿它取消会误杀旧轮、放任新轮（新身份接管的是新会话，不给旧会话补取消）。
             const oldRunId = this.stoppableRunId()
             const oldIdentity = this.sessionIdentity
-            if (oldRunId !== null && oldRunId !== '') {
+            if (oldRunId !== null && !isEmpty(oldRunId)) {
                 void this.cancelStoppedRun(oldRunId, oldIdentity)
             }
             await this.enterIdentity(next, {forceNewSession: true})
@@ -13920,14 +13925,14 @@ export const useAiStore = defineStore('ai', {
             writeAiIdentity(identity)
             this.identity = identity
             this.sessionIdentity = identity
-            if (pointer !== '') {
+            if (!isEmpty(pointer)) {
                 const verdict = await probeSessionLock(pointer, identity)
                 // 探活是异步的（最多 3×150ms），期间用户可能已经又切了身份/换了会话。
                 // 三道再校验缺一不可：令牌（清场/发号已换代）、身份（仍是本次目标）、会话号仍空
                 // （别把 A 的号写到 B 已发号的会话上）。任一不符即**整体放弃**本次恢复。
                 if (entryToken !== sessionGateToken
                     || !isSameIdentity(this.identity, identity)
-                    || this.sessionId !== '') {
+                    || !isEmpty(this.sessionId)) {
                     // 本次探活若真的拿到了锁（verdict !== 'occupied'），必须
                     // **还回去** —— 它已经把账本改成这把锁；带着"放弃"返回会把会话锁句柄覆盖掉/泄漏，
                     // 之后本页签再也认领不到自己的会话锁。这里用文档级 releaseSessionLock()（释放的正是
@@ -13981,12 +13986,12 @@ export const useAiStore = defineStore('ai', {
          */
         async checkSessionStatus(): Promise<'ALIVE' | 'EXPIRED' | 'PURGED' | 'UNKNOWN'> {
             const sessionId = this.sessionId
-            if (sessionId === '') {
+            if (isEmpty(sessionId)) {
                 return 'ALIVE'
             }
             const probe = (aiApi as { sessionStatus?: (id: string) => Promise<'ALIVE' | 'EXPIRED' | 'PURGED' | 'UNKNOWN'> })
                 .sessionStatus
-            if (typeof probe !== 'function') {
+            if (!isFunction(probe)) {
                 return 'UNKNOWN'
             }
             try {
@@ -14040,7 +14045,7 @@ export const useAiStore = defineStore('ai', {
             if (this.sessionExpiryPrompted.includes(key)) {
                 return
             }
-            if (this.sessionExpiryPrompted.length >= 32) {
+            if (size(this.sessionExpiryPrompted) >= 32) {
                 this.sessionExpiryPrompted.shift()
             }
             this.sessionExpiryPrompted.push(key)
@@ -14049,12 +14054,12 @@ export const useAiStore = defineStore('ai', {
 
         async ensureSession(): Promise<string> {
             const entryEpoch = sessionEpoch
-            if (this.sessionId !== '') {
+            if (!isEmpty(this.sessionId)) {
                 const ownership = this.ensureTabOwnership()
                 if (ownership !== null) {
                     await ownership
                 }
-                if (this.sessionId === '' || entryEpoch !== sessionEpoch) {
+                if (isEmpty(this.sessionId) || entryEpoch !== sessionEpoch) {
                     return ''
                 }
                 // 已有号即视为恢复：清掉上一次失败态/失败通知（如切回有指针的身份后）。
@@ -14074,7 +14079,7 @@ export const useAiStore = defineStore('ai', {
                 // 复用必须同时满足：当前身份已落定（匿名 null/null 不得作为依据）、有号、号归属当前身份，
                 // 否则继续走既有 epoch/fail-closed（门内发号已成功时不重复发号）。
                 if (this.identity !== null
-                    && this.sessionId !== ''
+                    && !isEmpty(this.sessionId)
                     && isSameIdentity(this.sessionIdentity, this.identity)) {
                     return this.sessionId
                 }
@@ -14091,7 +14096,7 @@ export const useAiStore = defineStore('ai', {
                 return sessionGate
             }
             const issue = aiApi.createSession
-            if (typeof issue !== 'function') {
+            if (!isFunction(issue)) {
                 return ''
             }
             const token = ++sessionGateToken
@@ -14116,7 +14121,7 @@ export const useAiStore = defineStore('ai', {
                         return ''
                     }
                 }
-                if (issued === '' || token !== sessionGateToken || entryEpoch !== sessionEpoch || !isSameIdentity(this.identity, identity)) {
+                if (isEmpty(issued) || token !== sessionGateToken || entryEpoch !== sessionEpoch || !isSameIdentity(this.identity, identity)) {
                     return ''
                 }
                 this.sessionIssueFailed = false
@@ -14210,7 +14215,7 @@ export const useAiStore = defineStore('ai', {
              */
             // 本会话所有 pre-start 停止意向转"只取消"（不只是 currentAbort 那条）：
             // 任意一条旧传输稍后收到 start，都只能按旧身份取消，绝不写新会话的 stoppedRunId/镜像。
-            markSessionStopIntentsCancelOnly(oldSessionId === '' ? null : oldSessionId, oldIdentity)
+            markSessionStopIntentsCancelOnly(isEmpty(oldSessionId) ? null : oldSessionId, oldIdentity)
             const abortingTransport = currentAbort
             if (abortingTransport !== null && pendingStopIntents.has(abortingTransport)) {
                 // 保留传输等旧轮 start；consumed/cancelOnly 由 send 的帧入口拦截，不写新现场。
@@ -14236,7 +14241,7 @@ export const useAiStore = defineStore('ai', {
             try {
                 // 旧镜像按**旧身份**键删。`keepMirror` 只剩"启动补入"那条恢复入口用（指针还在、
                 // 会话可恢复 ⇒ 镜像必须留着给 `loadHistory` 读）；用户身份切换/新建对话/接管一律删。
-                if (!options.keepMirror && oldSessionId !== '' && oldIdentity !== null) {
+                if (!options.keepMirror && !isEmpty(oldSessionId) && oldIdentity !== null) {
                     sessionStorage.removeItem(mirrorStorageKey(oldSessionId, oldIdentity))
                 }
                 // 会话指针：普通换会话（新建对话/410/复制页签）与用户身份切换都要抹掉，避免刷新复活旧会话；
@@ -14295,7 +14300,7 @@ export const useAiStore = defineStore('ai', {
             // 回收按 sessionId 累积的历史/上下文请求代次，避免长页签每次换会话都留一条永不删除的键。
             // keepSessionPointer 的启动补入仍可能恢复旧会话，保留其代次以防旧在途响应与
             // 新请求同代次（ABA）。
-            if (!options.keepSessionPointer && oldSessionId !== '') {
+            if (!options.keepSessionPointer && !isEmpty(oldSessionId)) {
                 historyRequestGenerations.delete(oldSessionId)
                 contextRequestGenerations.delete(oldSessionId)
             }
@@ -14377,7 +14382,7 @@ export const useAiStore = defineStore('ai', {
             }
             // 没有后端发号的会话时没有可判/可认领的锁（空 id 不参与所有权判定）。
             // 发号成功后 `ensureSession()` 会再调一次本方法补判。
-            if (this.sessionId === '') {
+            if (isEmpty(this.sessionId)) {
                 return null
             }
             // 生命周期监听只绑一次，回调里的 store 面取**最近一次**判定的实例（pinia 可能被换掉）
@@ -14480,7 +14485,7 @@ export const useAiStore = defineStore('ai', {
          * claim 贴上错误指纹（真正的主人再也接不回来）。
          */
         async claimSessionOwnership(sessionId: string): Promise<void> {
-            if (sessionId === '') {
+            if (isEmpty(sessionId)) {
                 return
             }
             const identity = this.sessionIdentity
@@ -14525,7 +14530,7 @@ export const useAiStore = defineStore('ai', {
             const sessionIdentity = this.sessionIdentity
             if (message.kind === 'claim') {
                 // F1：慢重载回来的原页签带有效返回意向 ⇒ 本页签是接管方且仍空白就让回（静默）。
-                if (message.returning === true
+                if (defaultTo(message.returning, false)
                     && this.sessionId === message.sessionId
                     && this.tabOwnership === 'owner'
                     && isTookOverOriginMatch(message.sessionId, sessionIdentity)) {
@@ -14555,7 +14560,7 @@ export const useAiStore = defineStore('ai', {
             if (!handoff) {
                 return
             }
-            if (this.messages.length > 0 || this.loading || this.activeRunId !== null) {
+            if (!isEmpty(this.messages) || this.loading || this.activeRunId !== null) {
                 // 已经在这页签产生内容 ⇒ 永不接手，且**资格作废**（此后即便屏被清空也不得再回头接手）
                 if (isHandoffOriginMatch(message.sessionId, sessionIdentity)) {
                     clearHandoffOrigin()
@@ -14592,7 +14597,7 @@ export const useAiStore = defineStore('ai', {
             if (this.sessionId !== sessionId || this.tabOwnership !== 'owner') {
                 return
             }
-            if (this.messages.length > 0 || this.loading || this.activeRunId !== null) {
+            if (!isEmpty(this.messages) || this.loading || this.activeRunId !== null) {
                 // 已经在这条会话里产生了内容 ⇒ 让回会换掉用户眼前内容：保持现状，资格作废（不再反复让回）
                 clearHandoffOrigin()
                 return
@@ -14669,7 +14674,7 @@ export const useAiStore = defineStore('ai', {
                 releaseOwnLock(sessionId, identityAtEntry)
                 return
             }
-            if (this.messages.length > 0 || this.loading || this.activeRunId !== null) {
+            if (!isEmpty(this.messages) || this.loading || this.activeRunId !== null) {
                 // 探活已把账本换成"待接手"的锁，但二次判据不允许接手 ⇒ 立刻还回去（不占别人的会话）
                 releaseOwnLock(sessionId, identityAtEntry)
                 // 用户已经在这页签说话 ⇒ 复制来源的接手资格作废（不把眼前内容换掉，也不再反复重试）
@@ -14688,7 +14693,7 @@ export const useAiStore = defineStore('ai', {
             this.clearSessionExpiryState()
             // 接手让渡会话 = 放弃本页签的空白旧会话（指针已被新会话覆盖，旧 id 不再可恢复）：
             // 回收其请求代次，避免每次接手让渡都留下一条永不删除的 sessionId 键。
-            if (previous !== '' && previous !== sessionId) {
+            if (!isEmpty(previous) && previous !== sessionId) {
                 historyRequestGenerations.delete(previous)
                 contextRequestGenerations.delete(previous)
             }
@@ -14727,7 +14732,7 @@ export const useAiStore = defineStore('ai', {
             const fingerprint = purgeIdentity === null ? '' : identityFingerprint(purgeIdentity)
             const key = sessionResetKey(oldSessionId, purgeIdentity)
             const active = resetSessionGate
-            if (active !== null && (active.key === key || (oldSessionId === '' && active.fingerprint === fingerprint))) {
+            if (active !== null && (active.key === key || (isEmpty(oldSessionId) && active.fingerprint === fingerprint))) {
                 return active.task
             }
             const task = (async (): Promise<void> => {
@@ -14738,7 +14743,7 @@ export const useAiStore = defineStore('ai', {
                 // 输入框草稿跨会话保留：先捕获，换会话后立即恢复，再由首次发号继承到新会话。
                 const draft = this.composerDraft
                 this.adoptFreshSession()
-                if (draft !== '') {
+                if (!isEmpty(draft)) {
                     this.setComposerDraft(draft)
                 }
                 void purgeSession(oldSessionId, purgeIdentity)
@@ -14796,7 +14801,7 @@ export const useAiStore = defineStore('ai', {
 
         /** 当前正在流式输出的助手消息（没有则新建）。 */
         currentAssistantMessage(): ChatMessage {
-            for (let i = this.messages.length - 1; i >= 0; i -= 1) {
+            for (let i = size(this.messages) - 1; i >= 0; i -= 1) {
                 const message = this.messages[i]
                 if (!message) {
                     continue
@@ -14828,7 +14833,7 @@ export const useAiStore = defineStore('ai', {
              * 已点过的确认门 / 已发出的表单提交；普通 BACKEND 段凭既有段身份），只允许收敛对应段；
              * delta / 新工具 / 新请求帧继续丢弃，不恢复整轮、不新增正文或工具。
              */
-            const stoppedFrame = this.stopped || (typeof frame.runId === 'string' && frame.runId !== ''
+            const stoppedFrame = this.stopped || (isString(frame.runId) && !isEmpty(frame.runId)
                 && frame.runId === this.stoppedRunId)
             const backendStopOutcome = stoppedFrame && frame.type === 'tool_result'
                 && this.messages.some((message) => findToolPart(message, frame.toolCallId)?.kind2 === 'BACKEND')
@@ -14928,7 +14933,7 @@ export const useAiStore = defineStore('ai', {
                 // N4（R2）：**先证明归属再记 seq**。这里只有"自带 runId"的迟到帧可以记 —— 它记的是
                 // **它自己那个 run** 的锚点（自证归属）；没有 runId 的旧帧一律不记：`frame.runId ?? activeRunId`
                 // 会把它借用成**新轮**的锚点，下一次 reattach 就以错误的 lastSeq 起收（缺帧）。
-                if (seq !== null && frame.runId !== undefined && frame.runId !== '') {
+                if (seq !== null && frame.runId !== undefined && !isEmpty(frame.runId)) {
                     this.runSeq = recordRunSeq(this.runSeq, frame.runId, seq)
                 }
                 if (isTerminalFrame(frame)) {
@@ -15001,7 +15006,7 @@ export const useAiStore = defineStore('ai', {
                         message.timestamp = frame.atMs
                     }
                     // 把 run 归属钉在宿主消息上 —— 断流重挂/恢复只认它（刷新后 activeRunId 可能为空/换轮）
-                    if (typeof frame.runId === 'string' && frame.runId !== '') {
+                    if (isString(frame.runId) && !isEmpty(frame.runId)) {
                         message.runId = frame.runId
                         message.messageId = assistantMessageId(frame.runId)
                         // 刷新回归：只给"列表最后一条 USER 且紧邻宿主之前"的本轮提问补 runId（不改 id）。
@@ -15028,7 +15033,7 @@ export const useAiStore = defineStore('ai', {
                     // T5 三段式的 start/end：本段边界（正文/思考段共用同一套帧）—— 只写消息身份与段边界
                     // （message_end 顺带封口末尾流式段，o-R1），**不改段结构**（R2-2：段收口只发生在工具类帧
                     // 与轮终态）。批2：写入统一走 applyFrameToParts。
-                    if (typeof frame.runId === 'string' && frame.runId !== '' && !message.runId) {
+                    if (isString(frame.runId) && !isEmpty(frame.runId) && !message.runId) {
                         message.runId = frame.runId
                         message.messageId = assistantMessageId(frame.runId)
                     }
@@ -15122,7 +15127,7 @@ export const useAiStore = defineStore('ai', {
                     const round = captureRound(this.sessionId, frame.runId ?? this.activeRunId ?? null)
                     // 执行中 toolCallId 去重 —— 占位在**入队**就取（同一批复放
                     // 可能在首条开跑前就把两条同 id 请求都送达），释放交给队列结算（含"轮到它时已被
-                    // stillCurrent 判掉"的分支）。不占位 ⇒ 回灌窗口里会真的再跑一遍。
+                    // isStillCurrentEntry 判掉"的分支）。不占位 ⇒ 回灌窗口里会真的再跑一遍。
                     if (frontendToolsInFlight.has(frame.toolCallId)) {
                         break
                     }
@@ -15206,8 +15211,8 @@ export const useAiStore = defineStore('ai', {
                 }
                 case 'context': {
                     // B3：已提交压缩事实 → 消息 parts 时序节点（按 eventId 幂等；失败/未提交帧没有 eventId）。
-                    if (frame.committed === true && typeof frame.eventId === 'string' && frame.eventId !== '') {
-                        const runId = typeof frame.runId === 'string' && frame.runId !== '' ? frame.runId : this.activeRunId
+                    if (defaultTo(frame.committed, false) && isString(frame.eventId) && !isEmpty(frame.eventId)) {
+                        const runId = isString(frame.runId) && !isEmpty(frame.runId) ? frame.runId : this.activeRunId
                         const hosts = runId
                             ? this.messages.filter((item) => item.role === 'assistant' && item.runId === runId)
                             : []
@@ -15249,7 +15254,7 @@ export const useAiStore = defineStore('ai', {
                                 : message.compactingStartedAtMs ?? Date.now()
                         }
                     } else if (frame.phase === 'preparing') {
-                        const runId = typeof frame.runId === 'string' && frame.runId !== ''
+                        const runId = isString(frame.runId) && !isEmpty(frame.runId)
                             ? frame.runId
                             : this.activeRunId
                         if (runId) {
@@ -15265,7 +15270,7 @@ export const useAiStore = defineStore('ai', {
                 }
                 case 'retry':
                     // 空回复内部重试静默；若最终仍失败，EMPTY_REPLY 终帧继续显示真实错误。
-                    if (frame.emptyReply === true) {
+                    if (defaultTo(frame.emptyReply, false)) {
                         break
                     }
                     setNotice(this, 'ai.notice.upstreamRetry')
@@ -15322,7 +15327,7 @@ export const useAiStore = defineStore('ai', {
                         // tool_result），并在消息尾打「已停止」标记（与「继续」入口互斥）。
                         // 问题1：零产出轮同样要打停止事实 —— 否则面板会把这次取消读成可重试的失败轮。
                         this.cancelRoundParts(message.runId)
-                        if (frame.userStopped !== false) {
+                        if (defaultTo(frame.userStopped, true)) {
                             message.stopped = true
                         }
                         this.lastRoundOutcome = 'cancelled'
@@ -15332,11 +15337,11 @@ export const useAiStore = defineStore('ai', {
                     }
                     // 截断专项：`done.extra.truncated` 只在 finish_reason=length 时出现（后端口径）。
                     // 消息级标记 —— 面板据此显示「已截断」，刷新后由历史/镜像恢复；取消轮不写（cancelled 优先）。
-                    if (!frame.cancelled && frame.truncated === true) {
+                    if (!frame.cancelled && defaultTo(frame.truncated, false)) {
                         message.truncated = true
                     }
                     // 批 E · E2：取消的轮次不算"正常完成"—— 建议条只在非取消的 done 后出现
-                    this.followupReady = !frame.cancelled && message.unconfirmed !== true && message.recoveryGap !== true
+                    this.followupReady = !frame.cancelled && !defaultTo(message.unconfirmed, false) && !defaultTo(message.recoveryGap, false)
                         && !hasOtherFailure
                     // 上下文专项批①：轮末占用（唯一刷新点 —— 流式中不跳动，C-36）
                     if (frame.context) {
@@ -15393,7 +15398,7 @@ export const useAiStore = defineStore('ai', {
                         if (message.runId) {
                             clearUnconfirmedHistoryMarkers(this.sessionId, message.runId)
                         }
-                        if (frame.userStopped !== false) {
+                        if (defaultTo(frame.userStopped, true)) {
                             message.stopped = true
                         }
                         message.errorCard = null
@@ -15668,7 +15673,7 @@ export const useAiStore = defineStore('ai', {
             }
             const entrySessionEpoch = sessionEpoch
             const round = captureRound(this.sessionId, frame.runId ?? this.activeRunId ?? null)
-            const stillCurrent = (): boolean => entrySessionEpoch === sessionEpoch
+            const isStillCurrent = (): boolean => entrySessionEpoch === sessionEpoch
                 && isStillSameRound(round, this.sessionId, this.activeRunId ?? null)
             const attempt = async (): Promise<{ reason: string | null } | null> => {
                 try {
@@ -15680,10 +15685,10 @@ export const useAiStore = defineStore('ai', {
             }
             void (async () => {
                 let failure = await attempt()
-                if (failure !== null && stillCurrent()) {
+                if (failure !== null && isStillCurrent()) {
                     failure = await attempt()
                 }
-                if (failure !== null && stillCurrent()) {
+                if (failure !== null && isStillCurrent()) {
                     this.noticeStartJobSyncFailure()
                 }
             })()
@@ -15797,7 +15802,7 @@ export const useAiStore = defineStore('ai', {
                 () => this.canExecuteFencedFrontendTool(message, frame, round, runId)
             )
             if (!fenced.acquired && isStillSameRound(round, this.sessionId, this.activeRunId ?? null)) {
-                if (fenced.failed !== true) {
+                if (!defaultTo(fenced.failed, false)) {
                     // 锁已由他端持有：他端负责执行与回灌，本端只等既有结果帧/恢复通道的权威结局。
                     return false
                 }
@@ -15836,26 +15841,26 @@ export const useAiStore = defineStore('ai', {
             // 终态不推进 roundEpoch 也不清 activeRunId，必须显式捕获 roundTerminalSeq/宿主 done。
             const terminalSeqAtEntry = roundTerminalSeq
             const hostAtEntry = this.messages.find((item) => item.id === hostMessageId)
-            if (hostAtEntry?.done === true) {
+            if (defaultTo(hostAtEntry?.done, false)) {
                 return
             }
-            const stillSameRun = (): boolean => this.sessionId === round.sessionId
+            const isStillSameRun = (): boolean => this.sessionId === round.sessionId
                 && this.activeRunId === runId
                 && !this.stopped && this.stoppedRunId !== runId
                 && !hasStoppedRun(this.sessionId, runId, this.sessionIdentity)
                 && roundTerminalSeq === terminalSeqAtEntry
-                && hostAtEntry?.done !== true
+                && !defaultTo(hostAtEntry?.done, false)
             const task = (async (): Promise<void> => {
                 const sid = this.sessionId
                 try {
                     // 只读最新权威代次用于 reissue：不重建 parts/连接/activeRunId，
                     // 避免恢复一个旧 run 时覆盖另一 run 刚建立的现场。
                     const view = await aiApi.uiSnapshot(runId)
-                    if (!stillSameRun() || this.sessionId !== sid) {
+                    if (!isStillSameRun() || this.sessionId !== sid) {
                         return
                     }
                     if (view?.runId !== runId
-                        || (typeof view.sessionId === 'string' && view.sessionId !== sid)) {
+                        || (isString(view.sessionId) && view.sessionId !== sid)) {
                         this.noteSnapshotRestoreGap(runId, hostMessageId)
                         return
                     }
@@ -15870,10 +15875,10 @@ export const useAiStore = defineStore('ai', {
                     // STALE（失败关闭），终态/reset 会清。
                     runReissueEpochs.set(runId, runEpoch)
                     const ack = await aiApi.reissueFrontendToolRequests(runId, {runEpoch, snapshotVersion})
-                    if (!stillSameRun() || this.sessionId !== sid) {
+                    if (!isStillSameRun() || this.sessionId !== sid) {
                         return
                     }
-                    const reissued = Array.isArray(ack?.reissued) ? ack.reissued : []
+                    const reissued = isArray(ack?.reissued) ? ack.reissued : []
                     rememberReissuedExecutionTokens(runId, reissued, runEpoch)
                     const token = reissuedExecutionTokens.get(reissueTokenKey(runId, toolCallId))
                     if (token === undefined) {
@@ -15886,7 +15891,7 @@ export const useAiStore = defineStore('ai', {
                     }
                 } catch (error) {
                     logCaughtError(error, 'stores/ai.ts:tokenlessFrontendReissue')
-                    if (stillSameRun() && this.sessionId === sid) {
+                    if (isStillSameRun() && this.sessionId === sid) {
                         this.noteSnapshotRestoreGap(runId, hostMessageId)
                     }
                 }
@@ -15952,8 +15957,8 @@ export const useAiStore = defineStore('ai', {
                 return
             }
             const host = this.messages.find((item) => item.id === pending.hostMessageId)
-            if (!host || host.done === true
-                || (host.runId !== undefined && host.runId !== '' && host.runId !== runId)) {
+            if (!host || defaultTo(host.done, false)
+                || (host.runId !== undefined && !isEmpty(host.runId) && host.runId !== runId)) {
                 drop()
                 return
             }
@@ -15977,7 +15982,7 @@ export const useAiStore = defineStore('ai', {
             }
             const appliedSeq = this.runSeq[runId]
             drop()
-            if (typeof appliedSeq !== 'string' || appliedSeq === '') {
+            if (!isString(appliedSeq) || isEmpty(appliedSeq)) {
                 this.noteSnapshotRestoreGap(runId, pending.hostMessageId)
                 return
             }
@@ -16042,7 +16047,7 @@ export const useAiStore = defineStore('ai', {
                     || hasStoppedRun(sessionId, runId, identity)) {
                     return false
                 }
-                if (claim?.outcome !== 'WON' || claim?.won !== true) {
+                if (claim?.outcome !== 'WON' || !defaultTo(claim?.won, false)) {
                     return false
                 }
             }
@@ -16211,7 +16216,7 @@ export const useAiStore = defineStore('ai', {
                         name: frame.name,
                         kind2: 'FRONTEND',
                         status: 'unknown',
-                        ...(detail !== '' ? {reason: detail} : {}),
+                        ...(!isEmpty(detail) ? {reason: detail} : {}),
                         requiresAction: false
                     }, false)
                     deriveProjections(message)

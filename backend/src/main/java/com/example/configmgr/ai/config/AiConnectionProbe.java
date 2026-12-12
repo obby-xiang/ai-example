@@ -1,11 +1,14 @@
 package com.example.configmgr.ai.config;
 
 import com.example.configmgr.common.ErrorCodes;
+import com.example.configmgr.ai.observe.LogSampling;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Component;
@@ -19,7 +22,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -138,7 +140,7 @@ public class AiConnectionProbe {
         try {
             base = this.guard.checkForOutbound(baseUrl, trusted);
         } catch (AiEndpointGuard.GuardException ex) {
-            String message = AiEndpointGuard.CODE_BLOCKED_PRIVATE_ENDPOINT.equals(ex.getCode())
+            String message = Strings.CS.equals(AiEndpointGuard.CODE_BLOCKED_PRIVATE_ENDPOINT, ex.getCode())
                     ? "模型服务地址不符合安全要求，请检查配置" : "模型服务地址不合法，请检查配置";
             return new ProbeResult(false, null, 0L, ex.getCode(), message, 0, List.of());
         }
@@ -210,17 +212,17 @@ public class AiConnectionProbe {
         if (ArrayUtils.isEmpty(body)) {
             return "";
         }
-        int length = Math.min(body.length, MAX_BODY_BYTES);
-        if (length < body.length && log.isDebugEnabled()) {
-            log.debug("probe response body {} bytes, truncating to {} bytes before parsing (MODELS_INVALID is an acceptable outcome)", body.length,
-                    MAX_BODY_BYTES);
+        int length = Math.min(ArrayUtils.getLength(body), MAX_BODY_BYTES);
+        if (length < ArrayUtils.getLength(body) && log.isDebugEnabled()) {
+            log.debug("probe response body {} bytes, truncating to {} bytes before parsing (MODELS_INVALID is an acceptable outcome)",
+                    ArrayUtils.getLength(body), MAX_BODY_BYTES);
         }
         return new String(body, 0, length, StandardCharsets.UTF_8);
     }
 
     private static String normalisePath(String modelsPath) {
-        String path = StringUtils.isNotBlank(modelsPath) ? modelsPath.trim() : "/models";
-        return path.startsWith("/") ? path : "/" + path;
+        String path = StringUtils.isNotBlank(modelsPath) ? StringUtils.trim(modelsPath) : "/models";
+        return Strings.CS.prependIfMissing(path, "/");
     }
 
     /**
@@ -234,28 +236,28 @@ public class AiConnectionProbe {
             return new ProbeResult(false, status, latencyMs, CODE_MODELS_UNSUPPORTED, MESSAGE_MODELS_UNSUPPORTED, 0,
                     List.of());
         }
-        Optional<List<String>> ids = parseModelIds(body);
-        if (ids.isEmpty()) {
+        ParsedModelIds parsed = parseModelIds(body);
+        if (!parsed.isValid()) {
             return new ProbeResult(false, status, latencyMs, CODE_MODELS_INVALID, MESSAGE_MODELS_INVALID, 0,
                     List.of());
         }
-        return new ProbeResult(true, status, latencyMs, null, null, ids.get().size(), ids.get());
+        return new ProbeResult(true, status, latencyMs, null, null, CollectionUtils.size(parsed.ids()), parsed.ids());
     }
 
     /**
      * 从 {@code {data:[{id:"..."}]}} 抽 id；也容 {@code {data:["..."]}} 与顶层数组。
      *
-     * @return {@code empty} = 200 但不是模型数组（MODELS_INVALID）
+     * @return {@code isValid=false} = 200 但不是模型数组（MODELS_INVALID）
      */
-    private Optional<List<String>> parseModelIds(String body) {
+    private ParsedModelIds parseModelIds(String body) {
         if (StringUtils.isBlank(body)) {
-            return Optional.empty();
+            return ParsedModelIds.invalid();
         }
         try {
             JsonNode root = AiJsonUtils.OBJECT_MAPPER.readTree(body);
             JsonNode array = root.isArray() ? root : root.path("data");
             if (!array.isArray()) {
-                return Optional.empty();
+                return ParsedModelIds.invalid();
             }
             List<String> ids = new ArrayList<>();
             for (JsonNode item : array) {
@@ -264,9 +266,24 @@ public class AiConnectionProbe {
                     ids.add(id);
                 }
             }
-            return Optional.of(ids);
+            return new ParsedModelIds(true, ids);
         } catch (Exception ex) {
-            return Optional.empty();
+            if (LogSampling.canAcquire("ai-probe-models-json")) {
+                log.warn("model list response could not be parsed; treating it as MODELS_INVALID chars={}",
+                        StringUtils.length(body), ex);
+            }
+            return ParsedModelIds.invalid();
+        }
+    }
+
+    private record ParsedModelIds(boolean isValid, List<String> ids) {
+
+        private ParsedModelIds {
+            ids = List.copyOf(CollectionUtils.emptyIfNull(ids));
+        }
+
+        private static ParsedModelIds invalid() {
+            return new ParsedModelIds(false, List.of());
         }
     }
 

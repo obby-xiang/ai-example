@@ -19,7 +19,9 @@ import lombok.RequiredArgsConstructor;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.IterableUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.RegExUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -46,6 +48,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -80,13 +83,13 @@ public class FileController {
             throws Exception {
         List<String> matchCodes = requireMatchDefCodes(defCodes);
         lockTask(taskId);
-        String originalName = StringUtils.defaultString(file.getOriginalFilename(), "upload.xlsx");
+        String originalName = Objects.toString(file.getOriginalFilename(), "upload.xlsx");
 
-        if (originalName.toLowerCase(Locale.ROOT).endsWith(".zip")) {
+        if (Strings.CS.endsWith(StringUtils.lowerCase(originalName, Locale.ROOT), ".zip")) {
             return uploadZip(taskId, file, matchCodes);
         }
 
-        if (!originalName.toLowerCase(Locale.ROOT).endsWith(".xlsx")) {
+        if (!Strings.CS.endsWith(StringUtils.lowerCase(originalName, Locale.ROOT), ".xlsx")) {
             throw new CodedIllegalArgumentException(ErrorCodes.FILE_TYPE_UNSUPPORTED,
                     "Only .xlsx or .zip files are supported");
         }
@@ -128,7 +131,7 @@ public class FileController {
         try {
             for (ZipFileEntry entry : entries) {
                 String name = entry.name();
-                if (!name.toLowerCase(Locale.ROOT).endsWith(".xlsx")) {
+                if (!Strings.CS.endsWith(StringUtils.lowerCase(name, Locale.ROOT), ".xlsx")) {
                     unmatched.add(name + "（非 Excel 文件）");
                     continue;
                 }
@@ -144,7 +147,7 @@ public class FileController {
             storedPaths.forEach(fileStorage::delete);
             throw e;
         }
-        if (matched.isEmpty()) {
+        if (CollectionUtils.isEmpty(matched)) {
             throw new IllegalArgumentException(
                     "The ZIP archive contains no matchable files; include a configuration code in each file name "
                             + "(for example, CONFIG_CODE.xlsx). Unmatched: " + unmatched);
@@ -152,7 +155,7 @@ public class FileController {
         return ApiResponse.ok(Map.of(
                 "matchedFiles", matched,
                 "unmatchedFiles", unmatched,
-                "count", matched.size()));
+                "count", CollectionUtils.size(matched)));
     }
 
     private String storeUploadFile(Long taskId, String defCode, String fileName, byte[] content) throws IOException {
@@ -195,7 +198,7 @@ public class FileController {
      */
     private List<ZipFileEntry> readZipEntries(byte[] zipBytes) throws IOException {
         List<ZipFileEntry> utf8 = extractZip(zipBytes, StandardCharsets.UTF_8);
-        if (IterableUtils.matchesAny(utf8, e -> e.name().contains("\uFFFD"))) {
+        if (IterableUtils.matchesAny(utf8, e -> Strings.CS.contains(e.name(), "\uFFFD"))) {
             return extractZip(zipBytes, Charset.forName("GBK"));
         }
         return utf8;
@@ -307,22 +310,21 @@ public class FileController {
     /**
      * 下载勾选的文件：<b>单个编码回该文件本身的字节</b>，多编码才打包 zip。
      *
-     * <p>修复前不论命中几个文件一律 {@code buildZip}：单编码下载回的是"再包一层的 zip"，
-     * 字节与库里的文件不同（多实例验收 shared-file-download：A 上传 sha256=4172fd…、
-     * B 下载 sha256=2207a8…），而响应头仍声称 xlsx —— 调用方按字节比对、按类型解析都会错。
+     * <p>单编码响应必须是该文件本身而不是"再包一层的 zip"：打包会改变字节，与响应头声称的
+     * xlsx 类型不符，调用方按字节比对、按类型解析都会错。
      * 前端 {@code api/tasks.ts#downloadSelected} 的契约本来就是"单个 xlsx 或 zip"。
      *
      * <p>每个编码只取<b>一个</b>文件（EXPORT 优先、回退 UPLOAD，与 {@code GET /files/{defCode}}
-     * 同一优先级）：修复前同一编码若同时存在 EXPORT 与 UPLOAD 行，zip 里会出现两个同名 entry。
+     * 同一优先级），保证 zip 内不会出现同一编码的两个同名 entry。
      */
     @GetMapping("/download")
     public ResponseEntity<byte[]> downloadSelected(@PathVariable Long taskId,
                                                    @RequestParam List<String> codes) throws Exception {
         List<TaskFile> selected = selectOnePerCode(taskFileRepository.findByTaskId(taskId), codes);
-        if (selected.isEmpty()) {
-            throw ResourceNotFoundException.of("Export file", String.join(",", codes));
+        if (CollectionUtils.isEmpty(selected)) {
+            throw ResourceNotFoundException.of("Export file", StringUtils.join(codes, ","));
         }
-        if (selected.size() == 1) {
+        if (CollectionUtils.size(selected) == 1) {
             TaskFile only = selected.getFirst();
             byte[] bytes = fileStorage.read(only.getStoragePath());
             String filename = ObjectUtils.getIfNull(only.getFileName(), () -> only.getDefCode() + ".xlsx");
@@ -387,7 +389,7 @@ public class FileController {
         List<String> targetCodes = CollectionUtils.isNotEmpty(codes) ? codes
                 : items.stream().map(TaskItem::getDefCode).toList();
 
-        if (targetCodes.size() == 1) {
+        if (CollectionUtils.size(targetCodes) == 1) {
             var def = definitionService.findByCode(targetCodes.getFirst());
             byte[] bytes = templateBuilder.build(def);
             String filename = URLEncoder.encode(def.getCode() + "_" + def.getName() + ".xlsx", StandardCharsets.UTF_8);
@@ -465,16 +467,17 @@ public class FileController {
     }
 
     private String matchDefCode(List<String> defCodes, String filename) {
-        String base = filename.replaceAll("(?i)\\.xlsx?$", "").toUpperCase(Locale.ROOT);
+        String base = StringUtils.upperCase(RegExUtils.replaceAll(filename, "(?i)\\.xlsx?$", ""), Locale.ROOT);
         // Match by code prefix in filename（取最长前缀匹配，避免 PROJECT_PRICE 被 PROJECT 抢先命中）
         String best = null;
         int bestLen = 0;
         for (String defCode : defCodes) {
-            String code = defCode.toUpperCase(Locale.ROOT);
-            if (base.equals(code) || base.startsWith(code + "_") || base.startsWith(code + "-")) {
-                if (code.length() > bestLen) {
+            String code = StringUtils.upperCase(defCode, Locale.ROOT);
+            if (base.equals(code) || Strings.CS.startsWith(base, code + "_")
+                    || Strings.CS.startsWith(base, code + "-")) {
+                if (StringUtils.length(code) > bestLen) {
                     best = defCode;
-                    bestLen = code.length();
+                    bestLen = StringUtils.length(code);
                 }
             }
         }

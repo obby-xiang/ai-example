@@ -6,6 +6,7 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantUser;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -241,7 +242,7 @@ public class SessionPurgeRetryRunner {
                                 + "global due member removed; a manual DELETE is required to re-enter auto-advance)",
                         counters.retired());
             }
-            return new RetryReport(true, due.size(), counters.attempted(), counters.completed(), counters.failed(),
+            return new RetryReport(true, CollectionUtils.size(due), counters.attempted(), counters.completed(), counters.failed(),
                     counters.skipped());
         } finally {
             releaseRoundLease(lease, roundLive);
@@ -362,8 +363,9 @@ public class SessionPurgeRetryRunner {
         try {
             this.leases.stopDriving(LOCK_KEY, lease.owner());
         } catch (RuntimeException ex) {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("Failed to stop session purge retry lock renewal (TTL self-clears)", ex);
+            }
         }
         try {
             this.leases.release(lease);

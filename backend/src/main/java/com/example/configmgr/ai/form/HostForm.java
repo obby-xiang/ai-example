@@ -17,6 +17,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.math.NumberUtils;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -26,6 +27,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -97,12 +99,13 @@ abstract class HostForm {
             log.warn("host form serialization failed; not sent this time", ex);
             return Optional.empty();
         }
-        if (json.length() > GenerativeFormRules.MAX_FORM_CHARS) {
-            log.warn("host form length {} exceeds limit {}; not sent", json.length(), GenerativeFormRules.MAX_FORM_CHARS);
+        if (StringUtils.length(json) > GenerativeFormRules.MAX_FORM_CHARS) {
+            log.warn("host form length {} exceeds limit {}; not sent", StringUtils.length(json),
+                    GenerativeFormRules.MAX_FORM_CHARS);
             return Optional.empty();
         }
         List<FormIssue> issues = GenerativeFormRules.argumentIssues(parseJson(json));
-        if (!issues.isEmpty()) {
+        if (!CollectionUtils.isEmpty(issues)) {
             // 宿主自己写坏的表单：宁可不下发，也不能让用户看到一张"点了也没用"的卡
             log.warn("host form failed whitelist validation; not sent codes={}", issues.stream().map(i -> i.code()).toList());
             return Optional.empty();
@@ -125,7 +128,7 @@ abstract class HostForm {
             return true;
         }
         for (PendingToolCall pending : ObjectUtils.getIfNull(pendings, List.<PendingToolCall>of())) {
-            if (pending != null && toolCallId.equals(pending.getToolCallId()) && pending.isHostIssued()) {
+            if (pending != null && Strings.CS.equals(toolCallId, pending.getToolCallId()) && pending.isHostIssued()) {
                 return true;
             }
         }
@@ -237,7 +240,7 @@ abstract class HostForm {
             states.put(pending.getToolCallId(), TranscriptEntries.toolCallState(pending,
                     StringUtils.defaultIfBlank(pending.getStatus(), PendingToolCall.PENDING)));
         }
-        if (calls.isEmpty()) {
+        if (CollectionUtils.isEmpty(calls)) {
             return history;
         }
         List<Message> out = new ArrayList<>(history);
@@ -261,7 +264,7 @@ abstract class HostForm {
         for (Message message : history) {
             if (message instanceof AssistantMessage assistant) {
                 for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
-                    if (call != null && toolCallId.equals(call.id())) {
+                    if (call != null && Strings.CS.equals(toolCallId, call.id())) {
                         return true;
                     }
                 }
@@ -301,13 +304,13 @@ abstract class HostForm {
     }
 
     private static List<String> toolCallIds(List<PendingToolCall> pendings) {
-        List<String> ids = new ArrayList<>(pendings.size());
+        List<String> ids = new ArrayList<>(CollectionUtils.size(pendings));
         for (PendingToolCall pending : pendings) {
             if (pending != null) {
                 ids.add(pending.getToolCallId());
             }
         }
-        return ids.isEmpty() ? List.of() : ids;
+        return CollectionUtils.isEmpty(ids) ? List.of() : ids;
     }
 
     /**
@@ -397,10 +400,10 @@ abstract class HostForm {
             return null;
         }
         for (Map<String, Object> record : ledger) {
-            if (record == null || !RunContextRefresher.TOOL_CREATE_TASK.equals(record.get("name"))) {
+            if (record == null || !Objects.equals(RunContextRefresher.TOOL_CREATE_TASK, record.get("name"))) {
                 continue;
             }
-            if (!ToolOutcome.OK.wire().equals(String.valueOf(record.get("outcome")))) {
+            if (!Strings.CS.equals(ToolOutcome.OK.wire(), String.valueOf(record.get("outcome")))) {
                 continue;
             }
             Long taskId = positiveTaskId(record.get(PendingToolCall.CREATED_TASK_ID));
@@ -438,7 +441,7 @@ abstract class HostForm {
                 continue;
             }
             for (String toolName : toolNames) {
-                if (toolName.equals(settled.getName())) {
+                if (Strings.CS.equals(toolName, settled.getName())) {
                     return true;
                 }
             }
@@ -453,6 +456,8 @@ abstract class HostForm {
         try {
             return AiJsonUtils.OBJECT_MAPPER.readTree(json);
         } catch (Exception ex) {
+            log.warn("host form JSON could not be parsed; treating it as missing chars={}",
+                    StringUtils.length(json), ex);
             return null;
         }
     }

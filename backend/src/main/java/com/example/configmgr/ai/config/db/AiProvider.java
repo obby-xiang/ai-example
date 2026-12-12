@@ -13,6 +13,7 @@ import jakarta.persistence.Transient;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
+import org.apache.commons.lang3.Strings;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 import org.springframework.data.domain.Persistable;
@@ -170,7 +171,7 @@ public class AiProvider implements Persistable<Long> {
      */
     @JsonIgnore
     public boolean isKeyDeclared() {
-        return !KEY_REF_NONE.equals(this.keyRef) && this.keyRef != null;
+        return !Strings.CS.equals(KEY_REF_NONE, this.keyRef) && this.keyRef != null;
     }
 
     @JsonIgnore

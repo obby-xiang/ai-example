@@ -39,7 +39,7 @@
           @update:model-value="updateCommonTaxUnits"
       />
       <span
-          v-if="fieldError('__common__', commonTaxUnitField.key) !== ''"
+          v-if="!isEmpty(fieldError('__common__', commonTaxUnitField.key))"
           class="mt-[4px] block text-[12px] text-[#c0392b]"
           role="alert"
           :data-testid="`field-error-__common__-${commonTaxUnitField.key}`"
@@ -91,8 +91,8 @@
               :data-testid="`filter-${entry.defCode}-${field.key}`"
               :required="field.required"
               :value="textValue(entry.defCode, field.key)"
-              :aria-invalid="fieldError(entry.defCode, field.key) !== ''"
-              :aria-describedby="fieldError(entry.defCode, field.key) !== '' ? `${inputId(entry.defCode, field.key)}-error` : undefined"
+              :aria-invalid="!isEmpty(fieldError(entry.defCode, field.key))"
+              :aria-describedby="!isEmpty(fieldError(entry.defCode, field.key)) ? `${inputId(entry.defCode, field.key)}-error` : undefined"
               type="text"
               @input="updateText(entry.defCode, field.key, $event)"
           />
@@ -102,7 +102,7 @@
                   type="radio"
                   :name="`${entry.defCode}.${field.key}`"
                   value=""
-                  :checked="textValue(entry.defCode, field.key) === ''"
+                  :checked="isEmpty(textValue(entry.defCode, field.key))"
                   :data-testid="`filter-${entry.defCode}-${field.key}-all`"
                   @change="updateSingle(entry.defCode, field.key, '')"
               />
@@ -142,7 +142,7 @@
             </label>
           </div>
           <span
-              v-if="fieldError(entry.defCode, field.key) !== ''"
+              v-if="!isEmpty(fieldError(entry.defCode, field.key))"
               :id="`${inputId(entry.defCode, field.key)}-error`"
               class="mt-[4px] block text-[12px] text-[#c0392b]"
               role="alert"
@@ -157,7 +157,7 @@
 <script setup lang="ts">
 import {computed, onMounted, reactive, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
-import {isEmpty, isString, uniq} from 'lodash'
+import {isEmpty, isArray, isObjectLike, isString, join, trim, uniq} from 'lodash'
 import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
 import {exportFilterApi} from '@/api/export-filter'
 import {logCaughtError} from '@/utils/log-caught-error'
@@ -196,7 +196,7 @@ const commonTaxUnitField = computed(() => props.schema.flatMap((entry) => entry.
 const dedicatedSchema = computed(() => props.schema.map((entry) => ({
   ...entry,
   fields: entry.fields.filter((field) => !isTaxUnitField(field))
-})).filter((entry) => entry.fields.length > 0))
+})).filter((entry) => !isEmpty(entry.fields)))
 
 onMounted(() => {
   if (commonTaxUnitField.value) {
@@ -252,7 +252,7 @@ function hasUnavailableSingleValue(defCode: string, field: ExportFilterField): b
     return false
   }
   const value = textValue(defCode, field.key)
-  return value !== '' && !optionsFor(defCode, field).some((option) => option.value === value)
+  return !isEmpty(value) && !optionsFor(defCode, field).some((option) => option.value === value)
 }
 
 async function loadOptions(defCode: string, field: ExportFilterField): Promise<void> {
@@ -295,7 +295,7 @@ function isTaxUnitField(field: ExportFilterField): boolean {
 function commonTaxUnitValue(): string[] {
   for (const item of props.modelValue) {
     const value = item.conditions.taxCalcCommunityCode
-    if (Array.isArray(value)) {
+    if (isArray(value)) {
       return uniq(value)
     }
   }
@@ -322,12 +322,12 @@ function inputId(defCode: string, key: string): string {
 
 function textValue(defCode: string, key: string): string {
   const value = props.modelValue.find((item) => item.defCode === defCode)?.conditions[key]
-  return isString(value) ? value : ''
+  return isString(value) && !isObjectLike(value) ? value : ''
 }
 
 function multiValue(defCode: string, key: string): string[] {
   const value = props.modelValue.find((item) => item.defCode === defCode)?.conditions[key]
-  return Array.isArray(value) ? value : []
+  return isArray(value) ? value : []
 }
 
 function updateText(defCode: string, key: string, event: Event): void {
@@ -363,17 +363,17 @@ function validate(): boolean {
       const stateKey = `${entry.defCode}:${field.key}`
       const text = textValue(entry.defCode, field.key)
       const selected = multiValue(entry.defCode, field.key)
-      if (field.required && (field.control === 'MULTI_SELECT' ? isEmpty(selected) : isEmpty(text.trim()))) {
+      if (field.required && (field.control === 'MULTI_SELECT' ? isEmpty(selected) : isEmpty(trim(text)))) {
         fieldErrors[stateKey] = t('exportFilter.required', {label: field.label})
         continue
       }
       const invalid = field.control === 'SINGLE_SELECT'
-          ? text !== '' && !optionsFor(entry.defCode, field).some((option) => option.value === text)
+          ? !isEmpty(text) && !optionsFor(entry.defCode, field).some((option) => option.value === text)
           : field.control === 'MULTI_SELECT'
               ? selected.some((value) => !optionsFor(entry.defCode, field).some((option) => option.value === value))
               : false
       if (invalid) {
-        const value = field.control === 'MULTI_SELECT' ? selected.join(', ') : text
+        const value = field.control === 'MULTI_SELECT' ? join(selected, ', ') : text
         fieldErrors[stateKey] = t('exportFilter.invalidOption', {value})
       }
     }
@@ -385,7 +385,7 @@ function validate(): boolean {
     if (field.required && isEmpty(selected)) {
       fieldErrors[stateKey] = t('exportFilter.required', {label: field.label})
     } else if (selected.some((value) => !optionsFor('__common__', field).some((option) => option.value === value))) {
-      fieldErrors[stateKey] = t('exportFilter.invalidOption', {value: selected.join(', ')})
+      fieldErrors[stateKey] = t('exportFilter.invalidOption', {value: join(selected, ', ')})
     }
   }
   return isEmpty(fieldErrors)

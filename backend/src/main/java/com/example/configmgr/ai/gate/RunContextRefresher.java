@@ -20,7 +20,10 @@ import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.service.TaskService;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -150,12 +153,13 @@ public class RunContextRefresher {
      * 该工具是否会推进运行上下文（调用方据此跳过无谓的 Redis 读）。
      */
     public static boolean isSupported(String toolName) {
-        return TOOL_NAVIGATE.equals(toolName) || TOOL_CREATE_TASK.equals(toolName);
+        return Strings.CS.equals(TOOL_NAVIGATE, toolName) || Strings.CS.equals(TOOL_CREATE_TASK, toolName);
     }
 
     public static boolean hasExportFilterDraftWriteFailure(AiContext context) {
-        return context != null && context.getExtra() != null
-                && Boolean.TRUE.equals(context.getExtra().get(EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED));
+        Object raw = context == null || context.getExtra() == null ? null
+                : context.getExtra().get(EXTRA_EXPORT_FILTER_DRAFT_WRITE_FAILED);
+        return raw instanceof Boolean failed && BooleanUtils.isTrue(failed);
     }
 
     /**
@@ -178,12 +182,12 @@ public class RunContextRefresher {
         }
         AiContext before = ObjectUtils.getIfNull(current, AiContext::empty);
         AiContext base = copyOf(before);
-        if (TOOL_NAVIGATE.equals(settled.getName())) {
+        if (Strings.CS.equals(TOOL_NAVIGATE, settled.getName())) {
             applyNavigate(runId, base, settled);
         } else {
             applyCreateTask(runId, base, settled);
         }
-        return base.equals(before) ? Optional.empty() : Optional.of(base);
+        return Objects.equals(base, before) ? Optional.empty() : Optional.of(base);
     }
 
     /**
@@ -205,7 +209,7 @@ public class RunContextRefresher {
         }
         AiContext base = copyOf(current);
         applyTask(null, base, requireTask(current.getTaskId()));
-        return base.equals(current) ? Optional.empty() : Optional.of(base);
+        return Objects.equals(base, current) ? Optional.empty() : Optional.of(base);
     }
 
     /**
@@ -271,7 +275,7 @@ public class RunContextRefresher {
         Map<String, Object> extra = ObjectUtils.getIfNull(base.getExtra(), LinkedHashMap::new);
         extra.put(EXTRA_CREATE_TASK_TASK_ID, String.valueOf(taskId));
         if (StringUtils.isNotBlank(runId)) {
-            extra.put(EXTRA_CREATE_TASK_RUN_ID, runId.trim());
+            extra.put(EXTRA_CREATE_TASK_RUN_ID, StringUtils.trim(runId));
         }
         base.setExtra(extra);
     }
@@ -286,23 +290,24 @@ public class RunContextRefresher {
      */
     private static void applyCreateTaskDefCodes(AiContext base, PendingToolCall settled, Task task) {
         JsonNode args = parse(settled.getArguments());
-        List<String> requested = defCodesOrNull(args);
+        DefCodesInput requestedInput = defCodesInput(args);
+        List<String> requested = requestedInput.isPresent() ? requestedInput.codes() : null;
         boolean clear = clearDefinitions(args);
         List<String> defCodes = TaskService.effectiveDefinitionCodes(task, requested, clear);
-        if (defCodes.isEmpty() && requested == null && !clear) {
+        if (CollectionUtils.isEmpty(defCodes) && requested == null && !clear) {
             return;
         }
         Map<String, Object> extra = ObjectUtils.getIfNull(base.getExtra(), LinkedHashMap::new);
         extra.put(EXTRA_CREATE_TASK_DEF_CODES, defCodes);
         boolean selectionUpdate = isContinuation(settled, task.getId())
-                && (clear || (requested != null && !requested.isEmpty()
-                && !defCodes.equals(TaskSlotResolver.savedDefCodes(task))));
+                && (clear || (requested != null && !CollectionUtils.isEmpty(requested)
+                && !Objects.equals(defCodes, TaskSlotResolver.savedDefCodes(task))));
         if (selectionUpdate) {
             // 续接的明确修改/清空是用户期望的最终集合：选择卡精确预填，提交后写回任务。
             // 明确清空必须 0 勾选（selectionInitialized=true），不能回落成默认全选。
             extra.put(EXTRA_CREATE_TASK_SELECTION_UPDATE, true);
             extra.put(TaskSlots.EXTRA_KEY,
-                    new TaskSlots(base.getTaskType(), defCodes, false, defCodes.isEmpty()).toMap());
+                    new TaskSlots(base.getTaskType(), defCodes, false, CollectionUtils.isEmpty(defCodes)).toMap());
         } else {
             extra.remove(EXTRA_CREATE_TASK_SELECTION_UPDATE);
             // 新任务尚未首次持久化时才用候选；续接无修改时仍以任务最新集合为权威。
@@ -355,8 +360,10 @@ public class RunContextRefresher {
         if (conditions == null || conditions.isNull()) {
             return;
         }
-        List<String> defCodes = TaskService.effectiveDefinitionCodes(task, defCodesOrNull(args), false);
-        if (defCodes.isEmpty()) {
+        DefCodesInput requestedInput = defCodesInput(args);
+        List<String> defCodes = TaskService.effectiveDefinitionCodes(task,
+                requestedInput.isPresent() ? requestedInput.codes() : null, false);
+        if (CollectionUtils.isEmpty(defCodes)) {
             // 归一后的有效最终集合为空（任务本身没有配置项）：没有条目可承载条件，清掉当前 run 草案，
             // 避免重新勾选同一配置后旧字段/公共计税单元复活；明确清空已在上方单独处理。
             writeExportFilterDraft(runId, List.of());
@@ -409,7 +416,7 @@ public class RunContextRefresher {
                 }
             }
         }
-        List<ExportJobInput.Item> items = new ArrayList<>(defCodes.size());
+        List<ExportJobInput.Item> items = new ArrayList<>(CollectionUtils.size(defCodes));
         for (String defCode : defCodes) {
             items.add(new ExportJobInput.Item(defCode, conditionsByCode.getOrDefault(defCode, Map.of())));
         }
@@ -495,9 +502,10 @@ public class RunContextRefresher {
             return;
         }
         JsonNode args = parse(settled.getArguments());
-        List<String> defCodes = TaskService.effectiveDefinitionCodes(task, defCodesOrNull(args),
-                clearDefinitions(args));
-        if (defCodes.isEmpty()) {
+        DefCodesInput requestedInput = defCodesInput(args);
+        List<String> defCodes = TaskService.effectiveDefinitionCodes(task,
+                requestedInput.isPresent() ? requestedInput.codes() : null, clearDefinitions(args));
+        if (CollectionUtils.isEmpty(defCodes)) {
             return;
         }
         try {
@@ -579,7 +587,7 @@ public class RunContextRefresher {
      * 写 0 会拿旧页的数字冒充新页事实，也会在后续上送前制造一个假的"确定无 UI"。
      */
     private static void applyPage(AiContext base, String page) {
-        if (StringUtils.isBlank(page) || page.equals(base.getPage())) {
+        if (StringUtils.isBlank(page) || Strings.CS.equals(page, base.getPage())) {
             return;
         }
         base.setPage(page);
@@ -635,6 +643,10 @@ public class RunContextRefresher {
         try {
             return AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
         } catch (Exception ex) {
+            if (LogSampling.canAcquire("run-context-json-invalid")) {
+                log.warn("run context arguments are not valid JSON; treating them as missing chars={}",
+                        StringUtils.length(argumentsJson), ex);
+            }
             return null;
         }
     }
@@ -663,18 +675,29 @@ public class RunContextRefresher {
     /**
      * {@code defCodes}：缺失/null/空数组 = 未修改（配合 {@code clearDefinitions} 区分清空）；非空数组 = 最终集合。
      */
-    private static List<String> defCodesOrNull(JsonNode args) {
+    private static DefCodesInput defCodesInput(JsonNode args) {
         if (args == null || !args.has("defCodes")) {
-            return null;
+            return DefCodesInput.absent();
         }
         JsonNode raw = args.get("defCodes");
         if (raw == null || raw.isNull()) {
-            return null;
+            return DefCodesInput.absent();
         }
         if (!raw.isArray()) {
-            return List.of();
+            return new DefCodesInput(true, List.of());
         }
-        return defCodesOf(args);
+        return new DefCodesInput(true, defCodesOf(args));
+    }
+
+    private record DefCodesInput(boolean isPresent, List<String> codes) {
+
+        private DefCodesInput {
+            codes = List.copyOf(CollectionUtils.emptyIfNull(codes));
+        }
+
+        private static DefCodesInput absent() {
+            return new DefCodesInput(false, List.of());
+        }
     }
 
     private static List<String> defCodesOf(JsonNode args) {
@@ -687,9 +710,9 @@ public class RunContextRefresher {
         }
         List<String> out = new ArrayList<>();
         for (JsonNode element : raw) {
-            if (element != null && element.isTextual() && !element.asText().isBlank()
-                    && !out.contains(element.asText().trim())) {
-                out.add(element.asText().trim());
+            if (element != null && element.isTextual() && !StringUtils.isBlank(element.asText())
+                    && !out.contains(StringUtils.trim(element.asText()))) {
+                out.add(StringUtils.trim(element.asText()));
             }
         }
         return out;
@@ -700,7 +723,7 @@ public class RunContextRefresher {
             return null;
         }
         String value = node.asText();
-        return StringUtils.isBlank(value) ? null : value.trim();
+        return StringUtils.isBlank(value) ? null : StringUtils.trim(value);
     }
 
 }

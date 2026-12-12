@@ -16,6 +16,7 @@ import com.example.configmgr.ai.tenant.TenantKeyScope;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -104,7 +105,14 @@ public class SettlementObservationStore {
 
     @Autowired
     public SettlementObservationStore(ObjectProvider<StringRedisTemplate> redisProvider, AiProperties properties) {
-        this((StringRedisTemplate) (redisProvider == null ? null : redisProvider.getIfAvailable()), properties);
+        this(availableRedis(redisProvider), properties);
+    }
+
+    private static StringRedisTemplate availableRedis(ObjectProvider<StringRedisTemplate> redisProvider) {
+        if (redisProvider == null) {
+            return null;
+        }
+        return redisProvider.getIfAvailable();
     }
 
     /**
@@ -173,7 +181,7 @@ public class SettlementObservationStore {
         String key = observedKey(handle.runId());
         if (this.redis == null) {
             Map<String, String> ids = this.observed.get(key);
-            if (ids != null && handle.token().equals(ids.get(handle.toolCallId()))) {
+            if (ids != null && Objects.equals(handle.token(), ids.get(handle.toolCallId()))) {
                 ids.remove(handle.toolCallId());
             }
             return;

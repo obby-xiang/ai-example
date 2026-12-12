@@ -5,6 +5,7 @@ import com.example.configmgr.ai.web.AiController;
 import com.google.common.net.InternetDomainName;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
@@ -90,7 +91,7 @@ public class WebConfig implements WebMvcConfigurer {
         String[] parts = StringUtils.split(StringUtils.defaultString(configuredOrigins), ',');
         for (String origin : ArrayUtils.nullToEmpty(parts)) {
             if (StringUtils.isNotBlank(origin)) {
-                String value = origin.strip();
+                String value = StringUtils.strip(origin);
                 if (isAnyHostPattern(value)) {
                     throw new IllegalStateException("app.web.cors.allowed-origins must not contain '*' or a"
                             + " host pattern that is too broad while credentials are enabled: " + value);
@@ -102,21 +103,21 @@ public class WebConfig implements WebMvcConfigurer {
     }
 
     private static boolean isAnyHostPattern(String pattern) {
-        int schemeSeparator = pattern.indexOf("://");
-        String hostAndPort = schemeSeparator < 0 ? pattern : pattern.substring(schemeSeparator + 3);
-        int portSeparator = hostAndPort.lastIndexOf(':');
-        String host = portSeparator < 0 ? hostAndPort : hostAndPort.substring(0, portSeparator);
-        if (!StringUtils.contains(host, '*')) {
+        int schemeSeparator = Strings.CS.indexOf(pattern, "://");
+        String hostAndPort = schemeSeparator < 0 ? pattern : StringUtils.substring(pattern, schemeSeparator + 3);
+        int portSeparator = Strings.CS.lastIndexOf(hostAndPort, ":");
+        String host = portSeparator < 0 ? hostAndPort : StringUtils.substring(hostAndPort, 0, portSeparator);
+        if (!Strings.CS.contains(host, "*")) {
             return false;
         }
-        if (!StringUtils.startsWith(host, "*.")) {
+        if (!Strings.CS.startsWith(host, "*.")) {
             return true;
         }
-        String suffix = host.substring(2);
-        if (StringUtils.contains(suffix, '*')
-                || StringUtils.startsWith(suffix, ".")
-                || StringUtils.endsWith(suffix, ".")
-                || StringUtils.contains(suffix, "..")) {
+        String suffix = StringUtils.substring(host, 2);
+        if (Strings.CS.contains(suffix, "*")
+                || Strings.CS.startsWith(suffix, ".")
+                || Strings.CS.endsWith(suffix, ".")
+                || Strings.CS.contains(suffix, "..")) {
             return true;
         }
         String[] labels = StringUtils.split(suffix, '.');

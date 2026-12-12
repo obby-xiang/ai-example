@@ -17,31 +17,32 @@ import org.apache.commons.lang3.StringUtils;
  */
 public final class SessionKeyCodec {
 
-	private SessionKeyCodec() {
-	}
+    private SessionKeyCodec() {
+    }
 
-	/**
-	 * 非空白会话 id（空白会产出空 hash tag，Cluster 下 staging/final 不同槽）。
-	 */
-	public static String requireId(String conversationId) {
-		if (StringUtils.isBlank(conversationId)) {
-			throw new IllegalArgumentException("conversationId must not be blank");
-		}
-		return conversationId;
-	}
+    /**
+     * 非空白会话 id（空白会产出空 hash tag，Cluster 下 staging/final 不同槽）。
+     */
+    public static String requireId(String conversationId) {
+        if (StringUtils.isBlank(conversationId)) {
+            throw new IllegalArgumentException("conversationId must not be blank");
+        }
+        return conversationId;
+    }
 
-	/**
-	 * 无碰撞转义（规则见类注；同一份输入永远得到同一份输出）。
-	 */
-	public static String escapedId(String conversationId) {
-		return requireId(conversationId).replace("%", "%25").replace("{", "%7B").replace("}", "%7D");
-	}
+    /**
+     * 无碰撞转义（规则见类注；同一份输入永远得到同一份输出）。
+     */
+    public static String escapedId(String conversationId) {
+        return StringUtils.replaceEach(requireId(conversationId),
+                new String[]{"%", "{", "}"}, new String[]{"%25", "%7B", "%7D"});
+    }
 
-	/**
-	 * Redis hash tag 片段：{@code {<escapedId>}}。
-	 */
-	public static String hashTag(String conversationId) {
-		return "{" + escapedId(conversationId) + "}";
-	}
+    /**
+     * Redis hash tag 片段：{@code {<escapedId>}}。
+     */
+    public static String hashTag(String conversationId) {
+        return "{" + escapedId(conversationId) + "}";
+    }
 
 }

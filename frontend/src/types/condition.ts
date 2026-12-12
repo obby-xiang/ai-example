@@ -22,7 +22,7 @@
 
 import type {ConfigField, FieldType} from './definition'
 import {parseFieldOptions} from './definition'
-import {compact, find, isEmpty, isNil} from 'lodash'
+import {compact, find, isArray, isEmpty, isNil, join, split, toLower, trim} from 'lodash'
 
 /**
  * 操作符白名单（ConditionEvaluator.matchesOp 的 case 全量，含 LIKE）。
@@ -220,16 +220,16 @@ function expandFields(model: ConditionDraftModel): {
             continue
         }
         if (operator === 'BETWEEN') {
-            const from = draft.value.trim()
-            const to = draft.value2.trim()
-            if (from === '' && to === '') {
+            const from = trim(draft.value)
+            const to = trim(draft.value2)
+            if (isEmpty(from) && isEmpty(to)) {
                 issues.push({fieldCode, operator, code: 'EMPTY_VALUE', value: ''})
                 continue
             }
-            if (from !== '') {
+            if (!isEmpty(from)) {
                 conditions.push({fieldCode, operator: 'GTE', value: from})
             }
-            if (to !== '') {
+            if (!isEmpty(to)) {
                 conditions.push({fieldCode, operator: 'LTE', value: to})
             }
             continue
@@ -238,7 +238,7 @@ function expandFields(model: ConditionDraftModel): {
             // 表单以逗号串承载多选（`ConditionForm` 的 placeholder 同口径），但后端 IN 的口径是
             // **数组**（`ConditionEvaluator.matchesOp` 的 List 分支）：压成单个字符串会退化成
             // "整串等于行值"（几乎必不命中）。这里拆回数组，空列表仍判非法（不得静默变全量）。
-            const values = compact(draft.value.split(',').map((item) => item.trim()))
+            const values = compact(split(draft.value, ',').map((item) => trim(item)))
             if (isEmpty(values)) {
                 issues.push({fieldCode, operator, code: 'EMPTY_IN', value: ''})
                 continue
@@ -246,8 +246,8 @@ function expandFields(model: ConditionDraftModel): {
             conditions.push({fieldCode, operator, value: values})
             continue
         }
-        const value = draft.value.trim()
-        if (value === '') {
+        const value = trim(draft.value)
+        if (isEmpty(value)) {
             issues.push({fieldCode, operator, code: 'EMPTY_VALUE', value})
             continue
         }
@@ -277,11 +277,11 @@ export function buildFieldConditions(model: ConditionDraftModel): FieldCondition
  */
 export function buildConditionOutcome(model: ConditionDraftModel): ConditionBuildOutcome {
     const {conditions, issues} = expandFields(model)
-    if (issues.length > 0) {
+    if (!isEmpty(issues)) {
         return {status: 'invalid', condition: null, issues}
     }
     const condition: FieldQueryCondition = {}
-    const scopeKeys = compact(model.scopeKeys.map((key) => key.trim()))
+    const scopeKeys = compact(model.scopeKeys.map((key) => trim(key)))
     if (!isEmpty(scopeKeys)) {
         condition.scopeKeys = scopeKeys
     }
@@ -307,7 +307,7 @@ export interface ConditionIssue {
 
 /** 数字文本判定（空串不算数字；与后端解析同口径的常见形态）。 */
 function isNumberText(text: string): boolean {
-    return text !== '' && Number.isFinite(Number(text))
+    return !isEmpty(text) && Number.isFinite(Number(text))
 }
 
 /** 日期文本判定（表单的日期控件固定 `YYYY-MM-DD`）。 */
@@ -328,21 +328,21 @@ function isDateText(text: string): boolean {
  * 返回定位信息而非成文文案：文案走 i18n（双 locale），本函数保持无 UI 依赖。
  */
 function validateNumberDraft(fieldCode: string, value: string, value2: string, issues: ConditionIssue[]): void {
-    if ((value !== '' && !isNumberText(value)) || (value2 !== '' && !isNumberText(value2))) {
+    if ((!isEmpty(value) && !isNumberText(value)) || (!isEmpty(value2) && !isNumberText(value2))) {
         issues.push({fieldCode, code: 'NUMBER', value, value2})
         return
     }
-    if (value !== '' && value2 !== '' && Number(value) > Number(value2)) {
+    if (!isEmpty(value) && !isEmpty(value2) && Number(value) > Number(value2)) {
         issues.push({fieldCode, code: 'RANGE', value, value2})
     }
 }
 
 function validateDateDraft(fieldCode: string, value: string, value2: string, issues: ConditionIssue[]): void {
-    if ((value !== '' && !isDateText(value)) || (value2 !== '' && !isDateText(value2))) {
+    if ((!isEmpty(value) && !isDateText(value)) || (!isEmpty(value2) && !isDateText(value2))) {
         issues.push({fieldCode, code: 'DATE', value, value2})
         return
     }
-    if (value !== '' && value2 !== '' && value > value2) {
+    if (!isEmpty(value) && !isEmpty(value2) && value > value2) {
         issues.push({fieldCode, code: 'RANGE', value, value2})
     }
 }
@@ -358,9 +358,9 @@ export function validateDraftModel(
         if (!field || !hasOperatorValueRequirement(draft.operator)) {
             continue
         }
-        const value = draft.value.trim()
-        const value2 = draft.operator === 'BETWEEN' ? draft.value2.trim() : ''
-        if (value === '' && value2 === '') {
+        const value = trim(draft.value)
+        const value2 = draft.operator === 'BETWEEN' ? trim(draft.value2) : ''
+        if (isEmpty(value) && isEmpty(value2)) {
             continue
         }
         if (field.fieldType === 'NUMBER') {
@@ -398,14 +398,14 @@ export function conditionSummary(condition: FieldQueryCondition | null | undefin
         return '全部数据（无条件）'
     }
     const parts: string[] = []
-    if (view.scopeKeys.length > 0) {
-        parts.push(`范围 = ${view.scopeKeys.join('、')}`)
+    if (!isEmpty(view.scopeKeys)) {
+        parts.push(`范围 = ${join(view.scopeKeys, '、')}`)
     }
     for (const field of view.fields) {
-        const value = field.values.join('、')
-        parts.push(`${field.fieldCode} ${operatorLabel(field.operator)}${value === '' ? '' : ` ${value}`}`)
+        const value = join(field.values, '、')
+        parts.push(`${field.fieldCode} ${operatorLabel(field.operator)}${isEmpty(value) ? '' : ` ${value}`}`)
     }
-    return parts.join('；')
+    return join(parts, '；')
 }
 
 /** 操作符中文名（送模型/诊断用；界面用 {@link operatorLabelCode} + `t()`）。 */
@@ -472,7 +472,7 @@ export function conditionSummaryView(condition: FieldQueryCondition | null | und
     const fields = (condition?.fields ?? []).map((field) => ({
         fieldCode: field.fieldCode,
         operator: field.operator,
-        values: Array.isArray(field.value)
+        values: isArray(field.value)
             ? field.value.map((item) => String(item))
             : isNil(field.value)
                 ? []
@@ -503,14 +503,14 @@ export function conditionSummaryText(view: ConditionSummaryView, t: ConditionTra
     }
     const valueJoin = t('conditions.valueJoin')
     const clauses: string[] = []
-    if (view.scopeKeys.length > 0) {
-        clauses.push(t('conditions.scope', {keys: view.scopeKeys.join(valueJoin)}))
+    if (!isEmpty(view.scopeKeys)) {
+        clauses.push(t('conditions.scope', {keys: join(view.scopeKeys, valueJoin)}))
     }
     for (const field of view.fields) {
         const operator = t(operatorLabelCode(field.operator))
         // 空串值（`EQ ""` / 多值里的空项）不参与展示：否则 `"{field} {op} {value}"` 会留一个
         // 尾随空格（并让"没有值"看起来像"值为空"）。全空 ⇒ 走无值词条。
-        const shown = field.values.filter((value) => value !== '')
+        const shown = field.values.filter((value) => !isEmpty(value))
         if (isEmpty(shown)) {
             clauses.push(t('conditions.field', {field: field.fieldCode, op: operator}))
             continue
@@ -518,10 +518,10 @@ export function conditionSummaryText(view: ConditionSummaryView, t: ConditionTra
         clauses.push(t('conditions.fieldValue', {
             field: field.fieldCode,
             op: operator,
-            value: shown.join(valueJoin)
+            value: join(shown, valueJoin)
         }))
     }
-    return clauses.join(t('conditions.clauseJoin'))
+    return join(clauses, t('conditions.clauseJoin'))
 }
 
 // ── 展示辅助 ─────────────────────────────────────────────────────────────────
@@ -537,7 +537,7 @@ export function displayFieldValue(field: ConfigField, value: unknown): string {
         return hit ? hit.label : String(value)
     }
     if (field.fieldType === 'BOOLEAN') {
-        return String(value).toLowerCase() === 'true' ? '是' : '否'
+        return toLower(String(value)) === 'true' ? '是' : '否'
     }
     return String(value)
 }

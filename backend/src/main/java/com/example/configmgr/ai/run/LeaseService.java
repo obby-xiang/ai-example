@@ -8,8 +8,13 @@ import com.example.configmgr.ai.tenant.TenantUser;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
+import org.apache.commons.lang3.math.NumberUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.core.RedisCallback;
@@ -679,7 +684,7 @@ public class LeaseService {
             // （整轮静默退化为进程内互斥，最难查）。无 tag 的资源锁同理（没有同槽的 fence）。
             // 这是编程错误，不是运行时降级面，故在 try 之外直接抛。
             String fenceTag = hashTagOf(fenceKey);
-            if (leaseTag == null || !leaseTag.equals(fenceTag)) {
+            if (leaseTag == null || ObjectUtils.notEqual(leaseTag, fenceTag)) {
                 throw new IllegalArgumentException("fenceKey must share the lease key slot (same hash tag): key=" + key
                         + " tag=" + leaseTag + ", fence=" + fenceKey + " tag=" + fenceTag);
             }
@@ -740,7 +745,7 @@ public class LeaseService {
                 log.warn("lease current value malformed key={} value={} (treating as held; not stealing another owner's lease)", key, current);
                 return new AcquireResult(AcquireOutcome.HELD_ELSEWHERE, null);
             }
-            if (!holder.equals(present.owner())) {
+            if (ObjectUtils.notEqual(holder, present.owner())) {
                 return new AcquireResult(AcquireOutcome.HELD_ELSEWHERE, null);
             }
             // 视图丢失但 Redis 里仍是自己那一任：重入，created=false（没有释放权）
@@ -767,7 +772,7 @@ public class LeaseService {
             log.warn("lease script returned empty key={} owner={} (treating as held; not stealing another owner's lease)", key, holder);
             return new AcquireResult(AcquireOutcome.HELD_ELSEWHERE, null);
         }
-        if (!holder.equals(current.owner())) {
+        if (ObjectUtils.notEqual(holder, current.owner())) {
             return new AcquireResult(AcquireOutcome.HELD_ELSEWHERE, null);
         }
         this.held.put(viewKey, current);
@@ -1040,7 +1045,7 @@ public class LeaseService {
      * @return 已登记的已结束租约墓碑数量
      */
     public int endedTombstones() {
-        return this.ended.size();
+        return CollectionUtils.size(this.ended);
     }
 
     /**
@@ -1066,7 +1071,7 @@ public class LeaseService {
      * "设施其实刚刚已经坏了"的 {@code true}。探针在飞时（抢不到节流令牌 / 未出结论）同样返回
      * 缓存值 —— 此时缓存已被失败观测置假，结果是"状态不可知 ⇒ 只读"，不会放大成可写。
      *
-     * <p><b>唯一的例外</b>：探针被<b>本线程的中断</b>打断（{@link #probeFacility()} 返回 {@code null}）。
+     * <p><b>唯一的例外</b>：探针被<b>本线程的中断</b>打断（{@link #isFacilityProbeOk()} 返回 {@code null}）。
      * 那不是设施结论，既不写 {@code lastProbeOk} 也不留在节流窗口里 —— 只放掉节流令牌让下一个
      * 调用方（通常是别的线程）立刻重探，本次仍回答"不可知 ⇒ 只读"。否则一个被取消的线程就能
      * 替整个实例宣布"设施坏了"。
@@ -1083,7 +1088,7 @@ public class LeaseService {
         if (!this.lastHealthProbeMs.compareAndSet(last, now)) {
             return this.lastProbeOk;
         }
-        Boolean ok = probeFacility();
+        Boolean ok = isFacilityProbeOk();
         if (ok == null) {
             // 探针被本线程中断打断：不是设施结论。放掉节流令牌（下一个调用方立刻重探），
             // 本次按"状态不可知 ⇒ 只读"回答。
@@ -1169,13 +1174,13 @@ public class LeaseService {
                 this.ended.put(viewKey, existing == LeaseAuthority.LOST ? LeaseAuthority.LOST : state);
                 return;
             }
-            if (this.ended.size() >= MAX_ENDED_TOMBSTONES) {
+            if (CollectionUtils.size(this.ended) >= MAX_ENDED_TOMBSTONES) {
                 if (!this.endedOverflow) {
                     this.endedOverflow = true;
                     log.error("lease ended tombstone capacity exhausted (max={}, current={}); instance fail-closed: "
                                     + "authority() returns UNAVAILABLE for keys without tombstone or held view "
                                     + "(no TTL/LRU eviction, LOST never becomes writable)", MAX_ENDED_TOMBSTONES,
-                            this.ended.size());
+                            CollectionUtils.size(this.ended));
                 }
                 return;
             }
@@ -1243,7 +1248,7 @@ public class LeaseService {
             if (existing != null && existing.epoch() == lease.epoch()) {
                 return;
             }
-            if (existing == null && this.driving.size() >= MAX_DRIVING_TASKS) {
+            if (existing == null && CollectionUtils.size(this.driving) >= MAX_DRIVING_TASKS) {
                 throw new IllegalStateException("Renew task capacity exhausted (max=" + MAX_DRIVING_TASKS + ")");
             }
             AutoCloseable handle = this.scheduler.schedule(() -> renewTick(lease, throttled, identity, renewTtl), interval);
@@ -1274,10 +1279,10 @@ public class LeaseService {
         java.util.concurrent.atomic.AtomicReference<Boolean> lastVerdict = new java.util.concurrent.atomic.AtomicReference<>();
         return () -> {
             Boolean cached = lastVerdict.get();
-            if (Boolean.FALSE.equals(cached)) {
+            if (BooleanUtils.isFalse(cached)) {
                 return false;
             }
-            if (Boolean.TRUE.equals(cached)
+            if (BooleanUtils.isTrue(cached)
                     && ticks.incrementAndGet() % ALIVE_CHECK_EVERY_TICKS != 0) {
                 return true;
             }
@@ -1310,7 +1315,7 @@ public class LeaseService {
         }
         String prefix = key + VIEW_SEPARATOR;
         for (String viewKey : List.copyOf(this.driving.keySet())) {
-            if (viewKey.equals(key) || viewKey.startsWith(prefix)) {
+            if (Objects.equals(viewKey, key) || Strings.CS.startsWith(viewKey, prefix)) {
                 stopDrivingExact(viewKey);
             }
         }
@@ -1435,7 +1440,7 @@ public class LeaseService {
             return false;
         }
         try {
-            return Boolean.TRUE.equals(this.redis.hasKey(key));
+            return BooleanUtils.isTrue(this.redis.hasKey(key));
         } catch (Exception ex) {
             if (LogSampling.canAcquire("lease-read-only-probe")) {
                 log.warn("lease read-only probe failed key={}", key, ex);
@@ -1461,7 +1466,7 @@ public class LeaseService {
         if (key == null) {
             return false;
         }
-        return Boolean.TRUE.equals(this.redis.hasKey(key));
+        return BooleanUtils.isTrue(this.redis.hasKey(key));
     }
 
     // ── 健康度 ──────────────────────────────────────────────────────────────
@@ -1473,7 +1478,7 @@ public class LeaseService {
      * （Redis 恢复后需要能自己回绿）。中断线程上的失败同样只回答"这次探不出来"，不宣布设施坏。
      */
     public boolean leaseOk() {
-        return Boolean.TRUE.equals(probeFacility());
+        return BooleanUtils.isTrue(isFacilityProbeOk());
     }
 
     /**
@@ -1484,10 +1489,10 @@ public class LeaseService {
      * <p>为什么要三态：探针的结论会被 {@link #isFacilityHealthy()} 写进 1s 节流的 {@code lastProbeOk}。
      * 把"中断线程上的 PING 失败"当成设施结论，等于让一个被取消的线程替整个实例宣布"设施坏了"。
      */
-    private Boolean probeFacility() {
+    private Boolean isFacilityProbeOk() {
         try {
             String pong = this.redis.execute((RedisCallback<String>) RedisConnection::ping);
-            boolean ok = pong != null && "PONG".equalsIgnoreCase(pong);
+            boolean ok = pong != null && Strings.CI.equals("PONG", pong);
             if (ok) {
                 this.facilityHealthy = true;
             }
@@ -1566,15 +1571,15 @@ public class LeaseService {
         if (key == null) {
             return null;
         }
-        int open = key.indexOf('{');
+        int open = Strings.CS.indexOf(key, "{");
         if (open < 0) {
             return null;
         }
-        int close = key.indexOf('}', open + 1);
+        int close = Strings.CS.indexOf(key, "}", open + 1);
         if (close <= open + 1) {
             return null;
         }
-        return key.substring(open, close + 1);
+        return StringUtils.substring(key, open, close + 1);
     }
 
     /**
@@ -1619,15 +1624,12 @@ public class LeaseService {
             return null;
         }
         // 形态：{@code <epoch>|<owner>} 或 {@code <epoch>|<owner>|<created>}
-        String[] parts = raw.split(java.util.regex.Pattern.quote("|"), -1);
-        if (parts.length < 2 || parts[0].isEmpty() || parts[1].isEmpty()) {
+        String[] parts = StringUtils.splitPreserveAllTokens(raw, '|');
+        if (ArrayUtils.getLength(parts) < 2 || StringUtils.isEmpty(parts[0]) || StringUtils.isEmpty(parts[1])) {
             return null;
         }
-        try {
-            return new Lease(key, Long.parseLong(parts[0]), parts[1]);
-        } catch (NumberFormatException ex) {
-            return null;
-        }
+        Long epoch = NumberUtils.createLong(parts[0]);
+        return epoch == null ? null : new Lease(key, epoch, parts[1]);
     }
 
     /**
@@ -1637,9 +1639,9 @@ public class LeaseService {
         if (raw == null) {
             return false;
         }
-        int last = raw.lastIndexOf('|');
-        return last > 0 && raw.length() > last + 1 && raw.charAt(last + 1) == '1'
-                && raw.indexOf('|') != last;
+        int last = Strings.CS.lastIndexOf(raw, "|");
+        return last > 0 && StringUtils.length(raw) > last + 1 && raw.charAt(last + 1) == '1'
+                && Strings.CS.indexOf(raw, "|") != last;
     }
 
     /**

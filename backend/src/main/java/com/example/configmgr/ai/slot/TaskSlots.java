@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.slot;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.ListUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -43,11 +44,11 @@ public record TaskSlots(@JsonProperty("taskType") String taskType,
     }
 
     public boolean isEmpty() {
-        return taskType == null && defCodes.isEmpty() && !isUnavailable && !selectionInitialized;
+        return taskType == null && CollectionUtils.isEmpty(defCodes) && !isUnavailable && !selectionInitialized;
     }
 
     public boolean hasDefCodes() {
-        return !defCodes.isEmpty();
+        return !CollectionUtils.isEmpty(defCodes);
     }
 
     public Map<String, Object> toMap() {
@@ -55,7 +56,7 @@ public record TaskSlots(@JsonProperty("taskType") String taskType,
         if (taskType != null) {
             out.put("taskType", taskType);
         }
-        if (!defCodes.isEmpty()) {
+        if (!CollectionUtils.isEmpty(defCodes)) {
             out.put("defCodes", defCodes);
         }
         if (isUnavailable) {

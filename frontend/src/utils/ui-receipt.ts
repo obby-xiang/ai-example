@@ -6,6 +6,7 @@
  * 2. 8 态结局 → 卡面状态映射（`unknown` 不再吃掉 `timeout` / `rejected`）；
  * 3. 「结论 / 原因 / 下一步」三段式成文 —— 任何回执文本不得手写第三句。
  */
+import {isEmpty, isObjectLike, isString, join, trim} from 'lodash'
 import type {ToolRunStatus} from '@/types/ai'
 import type {FrontendToolOutcome} from '@/types/tools'
 
@@ -27,12 +28,9 @@ export const UI_CODES = [
 
 export type UiCode = (typeof UI_CODES)[number]
 
-/** 入口白名单形态（与后端 `FrontendToolResultRequest` 的校验正则同源）。 */
-export const UI_CODE_PATTERN = /^UI_[A-Z_]{2,40}$/
-
 /** 是否为本模块声明的机器码（闭集判定）。 */
 export function isUiCode(value: unknown): value is UiCode {
-    return typeof value === 'string' && (UI_CODES as readonly string[]).includes(value)
+    return isString(value) && !isObjectLike(value) && (UI_CODES as readonly string[]).includes(value)
 }
 
 /**
@@ -59,13 +57,13 @@ export interface UiReceiptInput {
 /** 成文：结论必填，原因与下一步仅在有内容时输出。 */
 export function formatUiReceipt(input: UiReceiptInput): string {
     const sections = [`${input.tool}：结论：${input.conclusion}`]
-    if (input.reason?.trim()) {
+    if (!isEmpty(trim(input.reason))) {
         sections.push(`原因：${input.reason}`)
     }
-    if (input.next?.trim()) {
+    if (!isEmpty(trim(input.next))) {
         sections.push(`下一步：${input.next}`)
     }
-    return sections.join('。') + '。'
+    return `${join(sections, '。')}。`
 }
 
 /**

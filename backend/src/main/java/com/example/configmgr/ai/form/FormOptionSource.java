@@ -5,6 +5,7 @@ import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.service.DefinitionService;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
@@ -72,7 +73,7 @@ public interface FormOptionSource {
         public List<Map<String, String>> options(String parentValue) {
             List<Map<String, String>> out = new ArrayList<>();
             if (StringUtils.isBlank(parentValue)) {
-                return out.isEmpty() ? List.of() : out;
+                return CollectionUtils.isEmpty(out) ? List.of() : out;
             }
             ConfigDefinition definition;
             try {
@@ -86,7 +87,7 @@ public interface FormOptionSource {
                 throw new FormOptionSourceUnavailableException(ID, ex);
             }
             if (definition == null || definition.getFields() == null) {
-                return out.isEmpty() ? List.of() : out;
+                return CollectionUtils.isEmpty(out) ? List.of() : out;
             }
             for (var field : definition.getFields()) {
                 if (field == null) {
@@ -98,7 +99,7 @@ public interface FormOptionSource {
                         ? field.getCode() : field.getLabel());
                 out.add(option);
             }
-            return out.isEmpty() ? List.of() : out;
+            return CollectionUtils.isEmpty(out) ? List.of() : out;
         }
     }
 
@@ -138,7 +139,7 @@ public interface FormOptionSource {
             List<Map<String, String>> out = new ArrayList<>();
             ConfigDefinition.ConfigLevel level = levelOf(parentValue);
             if (level == null) {
-                return out.isEmpty() ? List.of() : out;
+                return CollectionUtils.isEmpty(out) ? List.of() : out;
             }
             List<ConfigDefinition> definitions;
             try {
@@ -150,7 +151,7 @@ public interface FormOptionSource {
                 throw new FormOptionSourceUnavailableException(ID, ex);
             }
             if (definitions == null) {
-                return out.isEmpty() ? List.of() : out;
+                return CollectionUtils.isEmpty(out) ? List.of() : out;
             }
             List<ConfigDefinition> ordered = new ArrayList<>();
             for (ConfigDefinition definition : definitions) {
@@ -161,7 +162,7 @@ public interface FormOptionSource {
             ordered.sort(Comparator.comparingInt(ConfigDefinition::getSortOrder)
                     .thenComparing(ConfigDefinition::getCode));
             for (ConfigDefinition definition : ordered) {
-                if (out.size() >= MAX_SOURCE_OPTIONS) {
+                if (CollectionUtils.size(out) >= MAX_SOURCE_OPTIONS) {
                     break;
                 }
                 Map<String, String> option = new LinkedHashMap<>();
@@ -170,7 +171,7 @@ public interface FormOptionSource {
                         ? definition.getCode() : definition.getName());
                 out.add(option);
             }
-            return out.isEmpty() ? List.of() : out;
+            return CollectionUtils.isEmpty(out) ? List.of() : out;
         }
 
         /**
@@ -181,8 +182,11 @@ public interface FormOptionSource {
                 return null;
             }
             try {
-                return ConfigDefinition.ConfigLevel.valueOf(parentValue.trim().toUpperCase(Locale.ROOT));
+                return ConfigDefinition.ConfigLevel.valueOf(
+                        StringUtils.upperCase(StringUtils.trim(parentValue), Locale.ROOT));
             } catch (IllegalArgumentException ex) {
+                log.warn("unknown config level in form option source; returning no options parentValueLength={}",
+                        StringUtils.length(parentValue), ex);
                 return null;
             }
         }

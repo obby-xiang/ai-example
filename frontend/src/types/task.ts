@@ -1,3 +1,4 @@
+import {isBoolean} from 'lodash'
 import {logCaughtError} from '@/utils/log-caught-error'
 import type {ExportJobInput} from './export-filter'
 import type {JobType} from './job'
@@ -124,13 +125,13 @@ export interface TaskOverview {
  *
  * 只反映服务端事实；非空条目本身也代表已持久化，由调用方一并判断。
  */
-export function readSelectionInitialized(task: Pick<Task, 'settingsJson'>): boolean {
+export function isSelectionInitialized(task: Pick<Task, 'settingsJson'>): boolean {
   if (!task.settingsJson) {
     return false
   }
   try {
     const parsed = JSON.parse(task.settingsJson) as { selectionInitialized?: unknown }
-    return parsed.selectionInitialized === true
+    return isBoolean(parsed.selectionInitialized) && parsed.selectionInitialized
   } catch (error) {
     logCaughtError(error, 'types/task.ts:150')
     return false

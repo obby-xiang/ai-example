@@ -8,6 +8,7 @@ import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.service.TaskService;
 import lombok.RequiredArgsConstructor;
+import org.apache.commons.collections4.CollectionUtils;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -59,7 +60,8 @@ public class ExportLaunchService {
     private ExportFilterDraftStore.Draft validate(ExportJobInput submitted) {
         this.taskService.lockForUpdate(submitted.taskId());
         List<TaskItem> selected = this.taskItemRepository.findByTaskIdOrderBySortOrder(submitted.taskId());
-        if (submitted.items().isEmpty() || submitted.items().size() != selected.size()) {
+        if (CollectionUtils.isEmpty(submitted.items())
+                || CollectionUtils.size(submitted.items()) != CollectionUtils.size(selected)) {
             throw new IllegalArgumentException("Export configuration selection does not match the task");
         }
         Set<String> selectedCodes = new HashSet<>();

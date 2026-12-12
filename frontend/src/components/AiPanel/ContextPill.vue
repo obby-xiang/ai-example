@@ -25,7 +25,7 @@
  * - 与发送钮的间距 = 父容器 `gap-[6px]` + 本组件 `mr-[18px]` = 24px（父容器不归本组件改）。
  */
 import { computed } from 'vue'
-import { isFinite } from 'lodash'
+import { find, isFinite, split, startsWith } from 'lodash'
 import { useI18n } from 'vue-i18n'
 import { useAiStore } from '@/stores/ai'
 import { contextTier, formatPercent, formatTokens, tierClass } from '@/utils/context-usage'
@@ -50,7 +50,7 @@ const value = computed<number | null>(() => {
 
 /** 档位配色只取文字色：圆环用 currentColor 填，边框/底色在圆环上没有意义。 */
 const ringClass = computed(
-  () => tierClass(tier.value).split(/\s+/).find((name) => name.startsWith('text-')) ?? ''
+  () => find(split(tierClass(tier.value), /\s+/), (name) => startsWith(name, 'text-')) ?? ''
 )
 
 /** 缺键回落内置中文（与批 E · E3 的文案出口同一惯例）。 */

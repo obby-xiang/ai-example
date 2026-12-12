@@ -18,6 +18,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -109,11 +110,13 @@ public class CreateTaskReferenceResolver {
             return new ConditionPrefill(original,
                     List.of(new DiscardedCondition(-1, "CONDITIONS", "INVALID_STRUCTURE", original)), audits);
         }
-        if (!invalid.isEmpty()) {
+        if (!CollectionUtils.isEmpty(invalid)) {
             discarded.addAll(discardInvalidFields(root, invalid));
         }
         discarded.addAll(discardOutsideFixedSchema(root));
-        return new ConditionPrefill(discarded.isEmpty() && audits.isEmpty() ? null : original, discarded, audits);
+        return new ConditionPrefill(
+                CollectionUtils.isEmpty(discarded) && CollectionUtils.isEmpty(audits) ? null : original,
+                discarded, audits);
     }
 
     /**
@@ -160,8 +163,8 @@ public class CreateTaskReferenceResolver {
         if (owner != null) {
             return codes.contains(owner) && schemas.getOrDefault(owner, Set.of()).contains(fieldCode);
         }
-        if (codes.isEmpty()) {
-            return TaxUnitCatalog.COMMON_FIELD_CODE.equals(fieldCode);
+        if (CollectionUtils.isEmpty(codes)) {
+            return Strings.CS.equals(TaxUnitCatalog.COMMON_FIELD_CODE, fieldCode);
         }
         return codes.stream().anyMatch(code -> schemas.getOrDefault(code, Set.of()).contains(fieldCode));
     }
@@ -178,7 +181,7 @@ public class CreateTaskReferenceResolver {
         for (int index = 0; index < array.size(); index++) {
             int current = index;
             List<UnresolvedReference> issues = invalid.stream().filter(issue -> issue.fieldIndex() == current).toList();
-            if (issues.isEmpty()) {
+            if (CollectionUtils.isEmpty(issues)) {
                 retained.add(array.get(index));
                 continue;
             }
@@ -236,62 +239,69 @@ public class CreateTaskReferenceResolver {
             String reference = referenceNode.asText();
             List<SlotDefinition> matches = StringUtils.isBlank(reference) ? List.of()
                     : catalogEntries.stream().filter(entry -> isDefinitionMatch(reference, entry)).toList();
-            CompositeDefinition composite = matches.isEmpty() ? compositeDefinition(index, reference, catalogEntries) : null;
+            CompositeDefinition composite = CollectionUtils.isEmpty(matches)
+                    ? compositeDefinition(index, reference, catalogEntries) : null;
             if (composite != null) {
                 matches = composite.matches();
                 if (composite.audit() != null) {
                     audits.add(composite.audit());
                 }
             }
-            if (matches.size() == 1) {
+            if (CollectionUtils.size(matches) == 1) {
                 SlotDefinition match = matches.getFirst();
                 retained.add(AiJsonUtils.OBJECT_MAPPER.getNodeFactory().textNode(match.code()));
                 resolved.add(match);
                 continue;
             }
-            if (matches.size() > 1) {
-                List<String> candidates = matches.stream().map(SlotDefinition::code).distinct().limit(20).toList();
-                log.info("create_task definition reference is ambiguous; dropped and left to the selection card "
-                        + "reference={} candidates={}", reference, candidates);
-                audits.add(new ResolutionAudit(index, "DEFINITION", "AMBIGUOUS", reference, null, null));
-                continue;
-            }
-            TaxUnitMatch taxUnit = taxUnitMatch(reference);
-            if (taxUnit.exact().size() == 1) {
-                audits.add(new ResolutionAudit(index, "TAX_UNIT_REFERENCE", "EXACT_TAX_UNIT", reference, null,
-                        inferredTaxUnitCondition(taxUnit.exact().getFirst())));
-            } else {
-                // 未识别的配置项不阻断创建：丢弃该引用，由创建后的选择配置卡让用户选择。
-                audits.add(new ResolutionAudit(index, "DEFINITION", "DROPPED_NOT_FOUND", reference, null, null));
-            }
+            recordUnresolvedDefinition(index, reference, matches, audits);
         }
         root.set("defCodes", retained);
         applyInferredConditions(root, originalConditions, audits);
         return new DefinitionResolution(resolved, audits);
     }
 
+    private void recordUnresolvedDefinition(int index, String reference, List<SlotDefinition> matches,
+                                            List<ResolutionAudit> audits) {
+        if (CollectionUtils.size(matches) > 1) {
+            List<String> candidates = matches.stream().map(SlotDefinition::code).distinct().limit(20).toList();
+            log.info("create_task definition reference is ambiguous; dropped and left to the selection card "
+                    + "reference={} candidates={}", reference, candidates);
+            audits.add(new ResolutionAudit(index, "DEFINITION", "AMBIGUOUS", reference, null, null));
+            return;
+        }
+        TaxUnitMatch taxUnit = taxUnitMatch(reference);
+        if (CollectionUtils.size(taxUnit.exact()) == 1) {
+            audits.add(new ResolutionAudit(index, "TAX_UNIT_REFERENCE", "EXACT_TAX_UNIT", reference, null,
+                    inferredTaxUnitCondition(taxUnit.exact().getFirst())));
+        } else {
+            // 未识别的配置项不阻断创建：丢弃该引用，由创建后的选择配置卡让用户选择。
+            audits.add(new ResolutionAudit(index, "DEFINITION", "DROPPED_NOT_FOUND", reference, null, null));
+        }
+    }
+
     private CompositeDefinition compositeDefinition(int index, String reference, List<SlotDefinition> catalogEntries) {
         String candidate = StringUtils.trim(reference);
         List<SlotDefinition> matches = catalogEntries.stream()
                 .filter(entry -> entry != null && StringUtils.isNotBlank(entry.name())
-                        && candidate.length() > entry.name().trim().length()
-                        && candidate.endsWith(entry.name().trim()))
+                        && StringUtils.length(candidate) > StringUtils.length(StringUtils.trim(entry.name()))
+                        && Strings.CS.endsWith(candidate, StringUtils.trim(entry.name())))
                 .toList();
-        if (matches.isEmpty()) {
+        if (CollectionUtils.isEmpty(matches)) {
             return null;
         }
-        if (matches.size() > 1) {
+        if (CollectionUtils.size(matches) > 1) {
             return new CompositeDefinition(matches, null);
         }
         SlotDefinition definition = matches.getFirst();
         String prefix = compositePrefix(candidate, List.of(definition));
         TaxUnitMatch taxUnit = taxUnitMatch(prefix);
-        if (taxUnit.exact().isEmpty() && taxUnit.candidates().isEmpty()) {
+        if (CollectionUtils.isEmpty(taxUnit.exact()) && CollectionUtils.isEmpty(taxUnit.candidates())) {
             return null;
         }
-        String reason = taxUnit.exact().size() == 1 ? "EXACT_TAX_UNIT"
+        String reason = CollectionUtils.size(taxUnit.exact()) == 1 ? "EXACT_TAX_UNIT"
                 : taxUnit.reason() == Reason.AMBIGUOUS ? "TAX_UNIT_AMBIGUOUS" : "TAX_UNIT_NOT_FOUND";
-        String condition = taxUnit.exact().size() == 1 ? inferredTaxUnitCondition(taxUnit.exact().getFirst()) : null;
+        String condition = CollectionUtils.size(taxUnit.exact()) == 1
+                ? inferredTaxUnitCondition(taxUnit.exact().getFirst()) : null;
         return new CompositeDefinition(matches,
                 new ResolutionAudit(index, "DIRECTORY_COMPOSITE", reason, reference, definition.code(), condition));
     }
@@ -303,7 +313,8 @@ public class CreateTaskReferenceResolver {
         List<ResolutionAudit> candidates = audits.stream().filter(audit -> audit.condition() != null).toList();
         Set<String> owners = candidates.stream().map(ResolutionAudit::resolvedDefCode).collect(Collectors.toSet());
         Set<String> conditions = candidates.stream().map(ResolutionAudit::condition).collect(Collectors.toSet());
-        if (candidates.isEmpty() || owners.size() != 1 || conditions.size() != 1) {
+        if (CollectionUtils.isEmpty(candidates) || CollectionUtils.size(owners) != 1
+                || CollectionUtils.size(conditions) != 1) {
             return;
         }
         ResolutionAudit selected = candidates.getFirst();
@@ -337,10 +348,11 @@ public class CreateTaskReferenceResolver {
             if (entry == null || StringUtils.isBlank(entry.name())) {
                 continue;
             }
-            String name = entry.name().trim();
-            if (candidate.length() > name.length() && candidate.endsWith(name) && name.length() > longestName) {
-                prefix = candidate.substring(0, candidate.length() - name.length()).trim();
-                longestName = name.length();
+            String name = StringUtils.trim(entry.name());
+            if (StringUtils.length(candidate) > StringUtils.length(name) && Strings.CS.endsWith(candidate, name)
+                    && StringUtils.length(name) > longestName) {
+                prefix = StringUtils.trim(Strings.CS.removeEnd(candidate, name));
+                longestName = StringUtils.length(name);
             }
         }
         return prefix;
@@ -353,8 +365,8 @@ public class CreateTaskReferenceResolver {
     }
 
     private static boolean isDefinitionMatch(String reference, SlotDefinition definition) {
-        return definition != null && (StringUtils.equalsIgnoreCase(reference, definition.code())
-                || StringUtils.equals(StringUtils.trim(reference), StringUtils.trim(definition.name())));
+        return definition != null && (Strings.CI.equals(reference, definition.code())
+                || Strings.CS.equals(StringUtils.trim(reference), StringUtils.trim(definition.name())));
     }
 
     private void resolveFields(ObjectNode root, List<SlotDefinition> definitions,
@@ -383,19 +395,29 @@ public class CreateTaskReferenceResolver {
         }
         validateConditionShapes(fieldArray);
         defaultUnspecifiedFields(fieldArray);
-        if (definitions.isEmpty()) {
-            for (int index = 0; index < fieldArray.size(); index++) {
-                if (!(fieldArray.get(index) instanceof ObjectNode field)) {
-                    throw new IllegalArgumentException("conditions.fields entries must be objects");
-                }
-                if (isTaxUnitField(field) && !field.hasNonNull("defCode")) {
-                    resolveTaxUnitValues(field, index, unresolved);
-                    continue;
-                }
-                unresolved.add(unresolvedField(index, field.path("fieldCode").asText(), Reason.NO_UNIQUE_OWNER));
-            }
+        if (CollectionUtils.isEmpty(definitions)) {
+            resolveFieldsWithoutDefinitions(fieldArray, unresolved);
             return;
         }
+        resolveFieldsWithDefinitions(fieldArray, (ObjectNode) conditions, definitions, unresolved);
+    }
+
+    private void resolveFieldsWithoutDefinitions(ArrayNode fieldArray, List<UnresolvedReference> unresolved) {
+        for (int index = 0; index < fieldArray.size(); index++) {
+            if (!(fieldArray.get(index) instanceof ObjectNode field)) {
+                throw new IllegalArgumentException("conditions.fields entries must be objects");
+            }
+            if (isTaxUnitField(field) && !field.hasNonNull("defCode")) {
+                resolveTaxUnitValues(field, index, unresolved);
+                continue;
+            }
+            unresolved.add(unresolvedField(index, field.path("fieldCode").asText(), Reason.NO_UNIQUE_OWNER));
+        }
+    }
+
+    private void resolveFieldsWithDefinitions(ArrayNode fieldArray, ObjectNode conditions,
+                                              List<SlotDefinition> definitions,
+                                              List<UnresolvedReference> unresolved) {
         for (int index = 0; index < fieldArray.size(); index++) {
             if (!(fieldArray.get(index) instanceof ObjectNode field)) {
                 throw new IllegalArgumentException("conditions.fields entries must be objects");
@@ -407,7 +429,7 @@ public class CreateTaskReferenceResolver {
             if (isTaxUnitField(field)) {
                 resolveTaxUnitValues(field, index, unresolved);
             } else {
-                resolveField(field, owner, (ObjectNode) conditions, index, unresolved);
+                resolveField(field, owner, conditions, index, unresolved);
             }
         }
     }
@@ -477,7 +499,7 @@ public class CreateTaskReferenceResolver {
                                         List<UnresolvedReference> unresolved) {
         JsonNode rawOwner = field.get("defCode");
         JsonNode ownerNode = rawOwner != null && rawOwner.isNull() ? null : rawOwner;
-        if (definitions.size() == 1 && ownerNode == null) {
+        if (CollectionUtils.size(definitions) == 1 && ownerNode == null) {
             return definitions.getFirst();
         }
         if (ownerNode == null && isTaxUnitField(field)) {
@@ -492,9 +514,9 @@ public class CreateTaskReferenceResolver {
         }
         List<SlotDefinition> matches = definitions.stream()
                 .filter(definition -> isDefinitionMatch(ownerNode.asText(), definition)).toList();
-        if (matches.size() != 1) {
+        if (CollectionUtils.size(matches) != 1) {
             unresolved.add(unresolved(Kind.DEFINITION, fieldIndex, fieldIndex, ownerNode.asText(), List.of(),
-                    matchReason(ownerNode.asText(), matches.size())));
+                    matchReason(ownerNode.asText(), CollectionUtils.size(matches))));
             return null;
         }
         field.put("defCode", matches.getFirst().code());
@@ -503,11 +525,11 @@ public class CreateTaskReferenceResolver {
 
     private static boolean isTaxUnitField(ObjectNode field) {
         return field.path("fieldCode").isTextual()
-                && TaxUnitCatalog.COMMON_FIELD_CODE.equals(field.path("fieldCode").asText());
+                && Strings.CS.equals(TaxUnitCatalog.COMMON_FIELD_CODE, field.path("fieldCode").asText());
     }
 
     private static boolean isSharedTaxUnit(ObjectNode field, List<SlotDefinition> definitions) {
-        return definitions.size() > 1 && isTaxUnitField(field) && !field.hasNonNull("defCode");
+        return CollectionUtils.size(definitions) > 1 && isTaxUnitField(field) && !field.hasNonNull("defCode");
     }
 
     private void resolveTaxUnitValues(ObjectNode field, int fieldIndex, List<UnresolvedReference> unresolved) {
@@ -515,14 +537,14 @@ public class CreateTaskReferenceResolver {
         JsonNode source = field.get("value");
         ArrayNode values = taxUnitValues(operator, source);
         String original = source == null ? "null" : source.toString();
-        boolean isArray = "IN".equals(operator);
+        boolean isArray = Strings.CS.equals("IN", operator);
         List<String> resolved = new ArrayList<>();
         for (JsonNode value : values) {
             if (!value.isTextual()) {
                 throw new IllegalArgumentException("Tax unit references must be strings");
             }
             TaxUnitMatch match = taxUnitMatch(value.asText());
-            if (match.exact().size() == 1) {
+            if (CollectionUtils.size(match.exact()) == 1) {
                 resolved.add(match.exact().getFirst().taxCalcCommunityCode());
                 continue;
             }
@@ -539,10 +561,10 @@ public class CreateTaskReferenceResolver {
     }
 
     private ArrayNode taxUnitValues(String operator, JsonNode source) {
-        if ("EQ".equals(operator) && source != null && source.isTextual()) {
+        if (Strings.CS.equals("EQ", operator) && source != null && source.isTextual()) {
             return AiJsonUtils.OBJECT_MAPPER.getNodeFactory().arrayNode().add(source.asText());
         }
-        if ("IN".equals(operator) && source instanceof ArrayNode values) {
+        if (Strings.CS.equals("IN", operator) && source instanceof ArrayNode values) {
             return values;
         }
         throw new IllegalArgumentException("Tax unit references must use EQ text or an IN string array");
@@ -555,24 +577,25 @@ public class CreateTaskReferenceResolver {
         }
         List<TaxUnitOption> exact = this.taxUnitCatalog.enabledUnits().stream()
                 .filter(unit -> isExactTaxUnit(reference, unit)).toList();
-        if (exact.size() == 1) {
+        if (CollectionUtils.size(exact) == 1) {
             return new TaxUnitMatch(exact, exact, null);
         }
-        if (!exact.isEmpty()) {
+        if (!CollectionUtils.isEmpty(exact)) {
             return new TaxUnitMatch(exact, exact, Reason.AMBIGUOUS);
         }
-        String lower = reference.toLowerCase(Locale.ROOT);
+        String lower = StringUtils.lowerCase(reference, Locale.ROOT);
         List<TaxUnitOption> candidates = this.taxUnitCatalog.enabledUnits().stream()
-                .filter(unit -> unit.taxCalcCommunityCode().toLowerCase(Locale.ROOT).contains(lower)
-                        || unit.taxCalcCommunityName().toLowerCase(Locale.ROOT).contains(lower)
-                        || unit.taxCalcCommunityNameAlias().contains(reference)).toList();
-        Reason reason = candidates.size() > 1 ? Reason.AMBIGUOUS : Reason.NOT_FOUND;
+                .filter(unit -> Strings.CS.contains(StringUtils.lowerCase(unit.taxCalcCommunityCode(), Locale.ROOT), lower)
+                        || Strings.CS.contains(StringUtils.lowerCase(unit.taxCalcCommunityName(), Locale.ROOT), lower)
+                        || Strings.CS.contains(unit.taxCalcCommunityNameAlias(), reference)).toList();
+        Reason reason = CollectionUtils.size(candidates) > 1 ? Reason.AMBIGUOUS : Reason.NOT_FOUND;
         return new TaxUnitMatch(List.of(), candidates, reason);
     }
 
     private static boolean isExactTaxUnit(String reference, TaxUnitOption unit) {
-        return reference.equals(unit.taxCalcCommunityCode()) || reference.equals(unit.taxCalcCommunityName())
-                || reference.equals(unit.taxCalcCommunityNameAlias());
+        return Strings.CS.equals(reference, unit.taxCalcCommunityCode())
+                || Strings.CS.equals(reference, unit.taxCalcCommunityName())
+                || Strings.CS.equals(reference, unit.taxCalcCommunityNameAlias());
     }
 
     private record TaxUnitMatch(List<TaxUnitOption> exact, List<TaxUnitOption> candidates, Reason reason) {
@@ -587,8 +610,8 @@ public class CreateTaskReferenceResolver {
         String reference = referenceNode.asText();
         List<SlotField> matches = StringUtils.isBlank(reference) ? List.of()
                 : definition.fields().stream().filter(candidate -> isFieldMatch(reference, candidate)).toList();
-        if (matches.size() != 1) {
-            unresolved.add(unresolvedField(fieldIndex, reference, matchReason(reference, matches.size())));
+        if (CollectionUtils.size(matches) != 1) {
+            unresolved.add(unresolvedField(fieldIndex, reference, matchReason(reference, CollectionUtils.size(matches))));
             return;
         }
         SlotField match = matches.getFirst();
@@ -598,7 +621,7 @@ public class CreateTaskReferenceResolver {
 
     private void resolveValue(ObjectNode field, SlotDefinition owner, SlotField fieldDefinition,
                               ObjectNode conditions, int fieldIndex, List<UnresolvedReference> unresolved) {
-        if (!fieldDefinition.optionValues().isEmpty()) {
+        if (!CollectionUtils.isEmpty(fieldDefinition.optionValues())) {
             resolveEnumValue(field, fieldDefinition, fieldIndex, unresolved);
             return;
         }
@@ -628,8 +651,8 @@ public class CreateTaskReferenceResolver {
             return;
         }
         Set<String> candidates = new LinkedHashSet<>();
-        candidates.add(original.toUpperCase(Locale.ROOT));
-        candidates.add(original.toLowerCase(Locale.ROOT));
+        candidates.add(StringUtils.upperCase(original, Locale.ROOT));
+        candidates.add(StringUtils.lowerCase(original, Locale.ROOT));
         candidates.remove(original);
         LinkedHashSet<String> matchedRowKeys = new LinkedHashSet<>();
         for (String candidate : candidates) {
@@ -639,15 +662,16 @@ public class CreateTaskReferenceResolver {
                 matchedRowKeys.add(authoritativeRowKey(row.get()));
             }
         }
-        if (matchedRowKeys.size() == 1) {
+        if (CollectionUtils.size(matchedRowKeys) == 1) {
             field.put("value", matchedRowKeys.getFirst());
         }
     }
 
     private boolean canResolvePrimaryKeyValue(ObjectNode field, SlotDefinition definition) {
         JsonNode value = field.get("value");
-        return value != null && value.isTextual() && "EQ".equals(field.path("operator").asText())
-                && definition.keyFields().size() == 1 && this.definitionService != null && this.dataRowRepository != null;
+        return value != null && value.isTextual() && Strings.CS.equals("EQ", field.path("operator").asText())
+                && CollectionUtils.size(definition.keyFields()) == 1 && this.definitionService != null
+                && this.dataRowRepository != null;
     }
 
     private static String authoritativeRowKey(ConfigDataRow row) {
@@ -658,20 +682,20 @@ public class CreateTaskReferenceResolver {
     }
 
     private static boolean isFieldMatch(String reference, SlotField field) {
-        return field != null && (StringUtils.equalsIgnoreCase(reference, field.code())
-                || StringUtils.equals(StringUtils.trim(reference), StringUtils.trim(field.label())));
+        return field != null && (Strings.CI.equals(reference, field.code())
+                || Strings.CS.equals(StringUtils.trim(reference), StringUtils.trim(field.label())));
     }
 
     private void resolveEnumValue(ObjectNode field, SlotField definition, int fieldIndex,
                                   List<UnresolvedReference> unresolved) {
-        if (definition.optionValues().isEmpty()) {
+        if (CollectionUtils.isEmpty(definition.optionValues())) {
             return;
         }
         JsonNode value = field.get("value");
         if (value == null || value.isNull()) {
             return;
         }
-        if (value.isArray() && "IN".equals(field.path("operator").asText())) {
+        if (value.isArray() && Strings.CS.equals("IN", field.path("operator").asText())) {
             resolveEnumArray(field, (ArrayNode) value, definition, fieldIndex, unresolved);
             return;
         }
@@ -681,7 +705,7 @@ public class CreateTaskReferenceResolver {
     private void resolveScalarEnum(ObjectNode field, String reference, SlotField definition, int fieldIndex,
                                    List<UnresolvedReference> unresolved) {
         List<String> matches = optionMatches(reference, definition.options());
-        if (matches.size() == 1) {
+        if (CollectionUtils.size(matches) == 1) {
             field.put("value", matches.getFirst());
             return;
         }
@@ -689,7 +713,7 @@ public class CreateTaskReferenceResolver {
             return;
         }
         unresolved.add(unresolved(Kind.ENUM_VALUE, 0, fieldIndex, reference, definition.optionValues(),
-                matchReason(reference, matches.size())));
+                matchReason(reference, CollectionUtils.size(matches))));
     }
 
     private void resolveEnumArray(ObjectNode field, ArrayNode values, SlotField definition, int fieldIndex,
@@ -703,11 +727,11 @@ public class CreateTaskReferenceResolver {
                 throw new IllegalArgumentException("IN enum values must be strings");
             }
             List<String> matches = optionMatches(value.asText(), definition.options());
-            if (matches.size() == 1) {
+            if (CollectionUtils.size(matches) == 1) {
                 values.set(index, AiJsonUtils.OBJECT_MAPPER.getNodeFactory().textNode(matches.getFirst()));
                 resolvedValues.add(matches.getFirst());
             } else if (reason == null && isUnresolvedOption(definition, matches)) {
-                reason = matchReason(value.asText(), matches.size());
+                reason = matchReason(value.asText(), CollectionUtils.size(matches));
             }
         }
         if (reason == null) {
@@ -718,20 +742,20 @@ public class CreateTaskReferenceResolver {
     }
 
     private static boolean isUnresolvedOption(SlotField definition, List<String> matches) {
-        return matches.size() > 1 || !definition.openText();
+        return CollectionUtils.size(matches) > 1 || !definition.openText();
     }
 
     private static List<String> optionMatches(String reference, List<SlotOption> options) {
         List<String> exact = options.stream()
-                .filter(option -> StringUtils.equals(reference, option.value())
-                        || StringUtils.equals(reference, option.label()))
+                .filter(option -> Strings.CS.equals(reference, option.value())
+                        || Strings.CS.equals(reference, option.label()))
                 .map(SlotOption::value).distinct().toList();
-        if (!exact.isEmpty()) {
+        if (!CollectionUtils.isEmpty(exact)) {
             return exact;
         }
         return options.stream()
-                .filter(option -> StringUtils.equalsIgnoreCase(reference, option.value())
-                        || StringUtils.equalsIgnoreCase(reference, option.label()))
+                .filter(option -> Strings.CI.equals(reference, option.value())
+                        || Strings.CI.equals(reference, option.label()))
                 .map(SlotOption::value).distinct().toList();
     }
 

@@ -12,6 +12,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -46,18 +47,18 @@ public class RedisContextStateStore implements ContextStateStore {
             local expected = tonumber(ARGV[1])
             local compactionId = ARGV[3]
             if current ~= expected then
-            	if compactionId ~= '' and redis.call('HGET', KEYS[1], 'lastCompactionId') == compactionId then
-            		redis.call('PEXPIRE', KEYS[1], ARGV[2])
-            		return 2
-            	end
-            	return 0
+                if compactionId ~= '' and redis.call('HGET', KEYS[1], 'lastCompactionId') == compactionId then
+                    redis.call('PEXPIRE', KEYS[1], ARGV[2])
+                    return 2
+                end
+                return 0
             end
             for i = 5, #ARGV, 2 do
-            	redis.call('HSET', KEYS[1], ARGV[i], ARGV[i + 1])
+                redis.call('HSET', KEYS[1], ARGV[i], ARGV[i + 1])
             end
             redis.call('HSET', KEYS[1], 'version', current + 1)
             if compactionId ~= '' then
-            	redis.call('HSET', KEYS[1], 'lastCompactionId', compactionId, 'pendingCompaction', ARGV[4])
+                redis.call('HSET', KEYS[1], 'lastCompactionId', compactionId, 'pendingCompaction', ARGV[4])
             end
             redis.call('PEXPIRE', KEYS[1], ARGV[2])
             return 1
@@ -65,8 +66,8 @@ public class RedisContextStateStore implements ContextStateStore {
 
     private static final RedisScript<Long> RECORD_TURN = new DefaultRedisScript<>("""
             redis.call('HSET', KEYS[1],
-            	'used', ARGV[1], 'completion', ARGV[2], 'est', ARGV[3], 'atMs', ARGV[4],
-            	'systemTokens', ARGV[5], 'toolsTokens', ARGV[6], 'inputTokens', ARGV[7])
+                'used', ARGV[1], 'completion', ARGV[2], 'est', ARGV[3], 'atMs', ARGV[4],
+                'systemTokens', ARGV[5], 'toolsTokens', ARGV[6], 'inputTokens', ARGV[7])
             if ARGV[8] ~= '' then redis.call('HSET', KEYS[1], 'model', ARGV[8]) end
             if ARGV[9] ~= '' then redis.call('HSET', KEYS[1], 'providerId', ARGV[9]) end
             redis.call('HINCRBY', KEYS[1], 'turnNo', 1)
@@ -80,8 +81,8 @@ public class RedisContextStateStore implements ContextStateStore {
             local circuit = 'closed'
             local openUntil = 0
             if fails >= tonumber(ARGV[1]) then
-            	circuit = 'open'
-            	openUntil = tonumber(ARGV[2]) + tonumber(ARGV[3])
+                circuit = 'open'
+                openUntil = tonumber(ARGV[2]) + tonumber(ARGV[3])
             end
             redis.call('HSET', KEYS[1], 'circuit', circuit, 'openUntil', openUntil)
             local version = redis.call('HINCRBY', KEYS[1], 'version', 1)
@@ -93,14 +94,14 @@ public class RedisContextStateStore implements ContextStateStore {
             local payload = ARGV[1]
             local ok, decoded = pcall(cjson.decode, payload)
             if ok and decoded['commitEntryId'] then
-            	local existing = redis.call('LRANGE', KEYS[1], 0, tonumber(ARGV[2]) - 1)
-            	for _, item in ipairs(existing) do
-            		local itemOk, itemDecoded = pcall(cjson.decode, item)
-            		if itemOk and itemDecoded['commitEntryId'] == decoded['commitEntryId'] then
-            			redis.call('PEXPIRE', KEYS[1], ARGV[3])
-            			return 1
-            		end
-            	end
+                local existing = redis.call('LRANGE', KEYS[1], 0, tonumber(ARGV[2]) - 1)
+                for _, item in ipairs(existing) do
+                    local itemOk, itemDecoded = pcall(cjson.decode, item)
+                    if itemOk and itemDecoded['commitEntryId'] == decoded['commitEntryId'] then
+                        redis.call('PEXPIRE', KEYS[1], ARGV[3])
+                        return 1
+                    end
+                end
             end
             redis.call('LPUSH', KEYS[1], payload)
             redis.call('LTRIM', KEYS[1], 0, tonumber(ARGV[2]) - 1)
@@ -112,14 +113,14 @@ public class RedisContextStateStore implements ContextStateStore {
             local payload = ARGV[1]
             local ok, decoded = pcall(cjson.decode, payload)
             if ok and decoded['eventId'] then
-            	local existing = redis.call('LRANGE', KEYS[1], 0, tonumber(ARGV[2]) - 1)
-            	for _, item in ipairs(existing) do
-            		local itemOk, itemDecoded = pcall(cjson.decode, item)
-            		if itemOk and itemDecoded['eventId'] == decoded['eventId'] then
-            			redis.call('PEXPIRE', KEYS[1], ARGV[3])
-            			return 1
-            		end
-            	end
+                local existing = redis.call('LRANGE', KEYS[1], 0, tonumber(ARGV[2]) - 1)
+                for _, item in ipairs(existing) do
+                    local itemOk, itemDecoded = pcall(cjson.decode, item)
+                    if itemOk and itemDecoded['eventId'] == decoded['eventId'] then
+                        redis.call('PEXPIRE', KEYS[1], ARGV[3])
+                        return 1
+                    end
+                end
             end
             redis.call('LPUSH', KEYS[1], payload)
             redis.call('LTRIM', KEYS[1], 0, tonumber(ARGV[2]) - 1)
@@ -130,10 +131,10 @@ public class RedisContextStateStore implements ContextStateStore {
     private static final RedisScript<Long> COMPLETE_COMPACTION = new DefaultRedisScript<>("""
             local raw = redis.call('HGET', KEYS[1], 'pendingCompaction')
             if raw then
-            	local ok, pending = pcall(cjson.decode, raw)
-            	if ok and pending['compactionId'] == ARGV[1] then
-            		redis.call('HDEL', KEYS[1], 'pendingCompaction')
-            	end
+                local ok, pending = pcall(cjson.decode, raw)
+                if ok and pending['compactionId'] == ARGV[1] then
+                    redis.call('HDEL', KEYS[1], 'pendingCompaction')
+                end
             end
             redis.call('PEXPIRE', KEYS[1], ARGV[2])
             return 1
@@ -218,7 +219,7 @@ public class RedisContextStateStore implements ContextStateStore {
         List<Object> result = this.redis.execute(RECORD_FUSE_FAILURE, List.of(contextKey(sessionId)),
                 String.valueOf(Math.max(1, threshold)), String.valueOf(atMs), String.valueOf(Math.max(0L, cooldownMs)),
                 String.valueOf(ttlMillis()));
-        if (result == null || result.size() != 4) {
+        if (CollectionUtils.size(result) != 4) {
             throw new IllegalStateException("Incomplete summary circuit-breaker counter result sessionId=" + sessionId);
         }
         return failed.withFuse(String.valueOf(result.getFirst()), parseInt(result.get(1)), parseLong(result.get(2)))
@@ -339,7 +340,7 @@ public class RedisContextStateStore implements ContextStateStore {
                     }));
                 }
             }
-            if (touch && !out.isEmpty() && this.activityRenewal != null) {
+            if (touch && !CollectionUtils.isEmpty(out) && this.activityRenewal != null) {
                 TenantUser identity = RequestContextUtils.currentOrNull();
                 if (identity != null) {
                     this.activityRenewal.isActivityRenewed(identity.tenantId(), identity.userId(), sessionId, null, key);
@@ -352,7 +353,7 @@ public class RedisContextStateStore implements ContextStateStore {
                 log.warn("context history read failed sessionId={} (returning empty events)", sessionId, ex);
             }
         }
-        return out.isEmpty() ? List.of() : out;
+        return CollectionUtils.isEmpty(out) ? List.of() : out;
     }
 
     private String contextKey(String sessionId) {

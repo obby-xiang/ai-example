@@ -7,6 +7,8 @@ import com.example.configmgr.common.AiStateUnavailableException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
@@ -125,7 +127,7 @@ public class RedisFeedbackStore {
      */
     public boolean deleteSession(String sessionId, long tenantId, long userId) {
         try {
-            return Boolean.TRUE.equals(this.redis.delete(keyFor(sessionId, tenantId, userId)));
+            return BooleanUtils.isTrue(this.redis.delete(keyFor(sessionId, tenantId, userId)));
         } catch (RuntimeException ex) {
             log.warn("failed to delete session feedback sessionId={}", sessionId, ex);
             throw new AiStateUnavailableException("Failed to delete session feedback", ex);
@@ -145,7 +147,7 @@ public class RedisFeedbackStore {
         } catch (RuntimeException ex) {
             throw new AiStateUnavailableException("Failed to read session feedback", ex);
         }
-        if (raw == null || raw.isEmpty()) {
+        if (MapUtils.isEmpty(raw)) {
             return Map.of();
         }
         Map<String, Integer> ratings = new LinkedHashMap<>();
@@ -160,7 +162,7 @@ public class RedisFeedbackStore {
                 ratings.put(String.valueOf(entry.getKey()), rating);
             }
         }
-        return ratings.isEmpty() ? Map.of() : ratings;
+        return MapUtils.isEmpty(ratings) ? Map.of() : ratings;
     }
 
     private String valueJson(int rating, String reason, String excerpt) {

@@ -1,6 +1,9 @@
 package com.example.configmgr.ai.kb;
 
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -40,13 +43,13 @@ public final class MarkdownChunker {
     public static List<KbSection> sections(String content, String docTitle) {
         List<Heading> headings = scanHeadings(content);
         List<KbSection> out = new ArrayList<>();
-        for (int i = 0; i < headings.size(); i++) {
+        for (int i = 0; i < CollectionUtils.size(headings); i++) {
             Heading h = headings.get(i);
             if (h.level < 2) {
                 continue;
             }
-            int end = content.length();
-            for (int j = i + 1; j < headings.size(); j++) {
+            int end = StringUtils.length(content);
+            for (int j = i + 1; j < CollectionUtils.size(headings); j++) {
                 if (headings.get(j).level <= h.level) {
                     end = headings.get(j).lineStart;
                     break;
@@ -55,7 +58,7 @@ public final class MarkdownChunker {
             out.add(new KbSection(h.level, h.title, pathOf(headings, i, docTitle),
                     h.lineStart, h.bodyStart, end));
         }
-        return out.isEmpty() ? List.of() : out;
+        return CollectionUtils.isEmpty(out) ? List.of() : out;
     }
 
     /**
@@ -80,19 +83,19 @@ public final class MarkdownChunker {
 
         private List<Block> scan(String content) {
             int pos = 0;
-            while (pos <= content.length()) {
-                int lineEnd = content.indexOf('\n', pos);
+            while (pos <= StringUtils.length(content)) {
+                int lineEnd = StringUtils.indexOf(content, '\n', pos);
                 if (lineEnd < 0) {
-                    lineEnd = content.length();
+                    lineEnd = StringUtils.length(content);
                 }
                 String line = content.substring(pos, lineEnd);
-                String trimmed = line.stripLeading();
-                boolean fenceLine = trimmed.startsWith("```") || trimmed.startsWith("~~~");
+                String trimmed = StringUtils.stripStart(line, null);
+                boolean fenceLine = Strings.CS.startsWith(trimmed, "```") || Strings.CS.startsWith(trimmed, "~~~");
                 if (this.inFence) {
                     appendFenceLine(line, trimmed, fenceLine);
                 } else if (fenceLine) {
                     startFence(line, trimmed, pos);
-                } else if (line.isBlank()) {
+                } else if (StringUtils.isBlank(line)) {
                     flushParagraph(this.blocks, this.paragraph, this.paragraphStart);
                     flushTable(this.blocks, this.table, this.tableStart);
                     this.table = null;
@@ -111,8 +114,8 @@ public final class MarkdownChunker {
 
         private void appendFenceLine(String line, String trimmed, boolean fenceLine) {
             this.fence.append(line).append('\n');
-            if (fenceLine && trimmed.startsWith(this.fenceMarker)
-                    && trimmed.substring(this.fenceMarker.length()).isBlank()) {
+            if (fenceLine && Strings.CS.startsWith(trimmed, this.fenceMarker)
+                    && StringUtils.isBlank(Strings.CS.removeStart(trimmed, this.fenceMarker))) {
                 this.blocks.add(new Block(this.fence.toString(), this.fenceStartLine));
                 this.fence.setLength(0);
                 this.inFence = false;
@@ -124,13 +127,13 @@ public final class MarkdownChunker {
             flushTable(this.blocks, this.table, this.tableStart);
             this.table = null;
             this.inFence = true;
-            this.fenceMarker = trimmed.startsWith("```") ? "```" : "~~~";
+            this.fenceMarker = Strings.CS.startsWith(trimmed, "```") ? "```" : "~~~";
             this.fenceStartLine = pos;
             this.fence.append(line).append('\n');
         }
 
         private void appendRegularLine(String line, String trimmed, int pos, int lineEnd) {
-            if (trimmed.startsWith("|")) {
+            if (Strings.CS.startsWith(trimmed, "|")) {
                 flushParagraph(this.blocks, this.paragraph, this.paragraphStart);
                 if (this.table == null) {
                     this.table = new StringBuilder();
@@ -168,7 +171,7 @@ public final class MarkdownChunker {
                     stack.clear();
                     path[0] = docTitle;
                 } else {
-                    while (!stack.isEmpty() && stack.getLast().level >= h.level) {
+                    while (!CollectionUtils.isEmpty(stack) && stack.getLast().level >= h.level) {
                         stack.removeLast();
                     }
                     stack.add(h);
@@ -181,8 +184,8 @@ public final class MarkdownChunker {
         }
         flush(out, docId, path[0], buffer, bufferStart);
         // 重新编号（硬切/合并后 ordinal 必须连续）
-        List<KbChunk> renumbered = new ArrayList<>(out.size());
-        for (int i = 0; i < out.size(); i++) {
+        List<KbChunk> renumbered = new ArrayList<>(CollectionUtils.size(out));
+        for (int i = 0; i < CollectionUtils.size(out); i++) {
             KbChunk c = out.get(i);
             renumbered.add(new KbChunk(c.docId(), c.sectionPath(), i, c.body(),
                     c.startOffset(), c.endOffset(), c.indexText()));
@@ -194,22 +197,23 @@ public final class MarkdownChunker {
 
     private static void addBlock(List<KbChunk> out, String docId, String path, StringBuilder buffer,
                                  int[] bufferStart, Block block, int maxChars) {
-        if (block.text.length() > maxChars) {
+        if (StringUtils.length(block.text) > maxChars) {
             flush(out, docId, path, buffer, bufferStart);
-            List<String> pieces = block.text.stripLeading().startsWith("|")
+            List<String> pieces = Strings.CS.startsWith(StringUtils.stripStart(block.text, null), "|")
                     ? splitTable(block.text, maxChars)
                     : splitLong(block.text, maxChars);
             for (String piece : pieces) {
-                if (piece.isBlank()) {
+                if (StringUtils.isBlank(piece)) {
                     continue;
                 }
-                out.add(new KbChunk(docId, path, out.size(), piece.strip(), block.start, block.start + piece.length(),
-                        path + "\n" + piece.strip()));
+                out.add(new KbChunk(docId, path, CollectionUtils.size(out), StringUtils.strip(piece), block.start,
+                        block.start + StringUtils.length(piece),
+                        path + "\n" + StringUtils.strip(piece)));
             }
             return;
         }
         int extra = buffer.length() == 0 ? 0 : 1;
-        if (buffer.length() + extra + block.text.length() > maxChars) {
+        if (buffer.length() + extra + StringUtils.length(block.text) > maxChars) {
             flush(out, docId, path, buffer, bufferStart);
         }
         if (buffer.length() == 0) {
@@ -217,27 +221,27 @@ public final class MarkdownChunker {
         } else {
             buffer.append('\n');
         }
-        buffer.append(block.text.strip());
+        buffer.append(StringUtils.strip(block.text));
     }
 
     private static void flush(List<KbChunk> out, String docId, String path, StringBuilder buffer,
                               int[] bufferStart) {
-        String body = buffer.toString().strip();
+        String body = StringUtils.strip(buffer.toString());
         buffer.setLength(0);
-        if (body.isEmpty()) {
+        if (StringUtils.isEmpty(body)) {
             return;
         }
-        out.add(new KbChunk(docId, path, out.size(), body, bufferStart[0],
-                bufferStart[0] + body.length(), path + "\n" + body));
+        out.add(new KbChunk(docId, path, CollectionUtils.size(out), body, bufferStart[0],
+                bufferStart[0] + StringUtils.length(body), path + "\n" + body));
     }
 
     private static List<String> splitLong(String text, int maxChars) {
         List<String> pieces = new ArrayList<>();
         String rest = text;
-        while (rest.length() > maxChars) {
+        while (StringUtils.length(rest) > maxChars) {
             int cut = maxChars;
             int windowStart = (int) (maxChars * 0.75);
-            int nl = rest.lastIndexOf('\n', cut - 1);
+            int nl = StringUtils.lastIndexOf(rest, '\n', cut - 1);
             if (nl >= windowStart) {
                 cut = nl + 1;
             } else {
@@ -246,13 +250,13 @@ public final class MarkdownChunker {
                     cut = punctuation + 1;
                 }
             }
-            pieces.add(rest.substring(0, cut).stripTrailing());
+            pieces.add(StringUtils.stripEnd(rest.substring(0, cut), null));
             rest = rest.substring(cut);
         }
-        if (!rest.isBlank()) {
+        if (!StringUtils.isBlank(rest)) {
             pieces.add(rest);
         }
-        return pieces.isEmpty() ? List.of() : pieces;
+        return CollectionUtils.isEmpty(pieces) ? List.of() : pieces;
     }
 
     /**
@@ -263,32 +267,33 @@ public final class MarkdownChunker {
      */
     private static List<String> splitTable(String table, int maxChars) {
         String[] lines = table.split("\n", -1);
-        if (lines.length <= 2) {
+        if (ArrayUtils.getLength(lines) <= 2) {
             return splitLong(table, maxChars);
         }
         String header = lines[0] + "\n" + lines[1];
-        if (header.length() + 1 + lines[2].length() > maxChars) {
+        if (StringUtils.length(header) + 1 + StringUtils.length(lines[2]) > maxChars) {
             return splitLong(table, maxChars);
         }
         List<String> pieces = new ArrayList<>();
         StringBuilder piece = new StringBuilder(header);
-        for (int i = 2; i < lines.length; i++) {
+        for (int i = 2; i < ArrayUtils.getLength(lines); i++) {
             String row = lines[i];
-            if (piece.length() > header.length() && piece.length() + 1 + row.length() > maxChars) {
+            if (piece.length() > StringUtils.length(header)
+                    && piece.length() + 1 + StringUtils.length(row) > maxChars) {
                 pieces.add(piece.toString());
                 piece = new StringBuilder(header);
             }
             piece.append('\n').append(row);
         }
-        if (piece.length() > header.length()) {
+        if (piece.length() > StringUtils.length(header)) {
             pieces.add(piece.toString());
         }
-        return pieces.isEmpty() ? List.of() : pieces;
+        return CollectionUtils.isEmpty(pieces) ? List.of() : pieces;
     }
 
     private static int lastIndexOfAny(String text, int from, int to, String chars) {
-        for (int i = Math.min(to, text.length() - 1); i >= from; i--) {
-            if (chars.indexOf(text.charAt(i)) >= 0) {
+        for (int i = Math.min(to, StringUtils.length(text) - 1); i >= from; i--) {
+            if (StringUtils.indexOf(chars, text.charAt(i)) >= 0) {
                 return i;
             }
         }
@@ -299,9 +304,9 @@ public final class MarkdownChunker {
         if (paragraph.length() == 0) {
             return;
         }
-        String text = paragraph.toString().stripTrailing();
+        String text = StringUtils.stripEnd(paragraph.toString(), null);
         paragraph.setLength(0);
-        if (!text.isBlank()) {
+        if (!StringUtils.isBlank(text)) {
             blocks.add(new Block(text, start));
         }
     }
@@ -310,9 +315,9 @@ public final class MarkdownChunker {
         if (StringUtils.isEmpty(table)) {
             return;
         }
-        String text = table.toString().stripTrailing();
+        String text = StringUtils.stripEnd(table.toString(), null);
         table.setLength(0);
-        if (!text.isBlank()) {
+        if (!StringUtils.isBlank(text)) {
             blocks.add(new Block(text, start));
         }
     }
@@ -367,22 +372,23 @@ public final class MarkdownChunker {
     }
 
     private static Heading parseHeadingOrNull(String line) {
-        String stripped = line.stripLeading();
-        if (!stripped.startsWith("#")) {
+        String stripped = StringUtils.stripStart(line, null);
+        if (!Strings.CS.startsWith(stripped, "#")) {
             return null;
         }
         int level = 0;
-        while (level < stripped.length() && stripped.charAt(level) == '#') {
+        while (level < StringUtils.length(stripped) && stripped.charAt(level) == '#') {
             level++;
         }
-        if (level > 6 || level >= stripped.length() || !Character.isWhitespace(stripped.charAt(level))) {
+        if (level > 6 || level >= StringUtils.length(stripped)
+                || !Character.isWhitespace(stripped.charAt(level))) {
             return null;
         }
-        String title = stripped.substring(level).strip();
-        while (title.endsWith("#")) {
-            title = title.substring(0, title.length() - 1).strip();
+        String title = StringUtils.strip(stripped.substring(level));
+        while (Strings.CS.endsWith(title, "#")) {
+            title = StringUtils.strip(title.substring(0, StringUtils.length(title) - 1));
         }
-        if (title.isEmpty()) {
+        if (StringUtils.isEmpty(title)) {
             return null;
         }
         return new Heading(level, title, -1, -1, line);
@@ -393,22 +399,22 @@ public final class MarkdownChunker {
         boolean inFence = false;
         String marker = null;
         int pos = 0;
-        while (pos <= content.length()) {
-            int lineEnd = content.indexOf('\n', pos);
+        while (pos <= StringUtils.length(content)) {
+            int lineEnd = StringUtils.indexOf(content, '\n', pos);
             if (lineEnd < 0) {
-                lineEnd = content.length();
+                lineEnd = StringUtils.length(content);
             }
             String line = content.substring(pos, lineEnd);
-            String trimmed = line.stripLeading();
-            boolean fenceLine = trimmed.startsWith("```") || trimmed.startsWith("~~~");
+            String trimmed = StringUtils.stripStart(line, null);
+            boolean fenceLine = Strings.CS.startsWith(trimmed, "```") || Strings.CS.startsWith(trimmed, "~~~");
             if (inFence) {
-                if (fenceLine && trimmed.startsWith(marker)
-                        && trimmed.substring(marker.length()).isBlank()) {
+                if (fenceLine && Strings.CS.startsWith(trimmed, marker)
+                        && StringUtils.isBlank(Strings.CS.removeStart(trimmed, marker))) {
                     inFence = false;
                 }
             } else if (fenceLine) {
                 inFence = true;
-                marker = trimmed.startsWith("```") ? "```" : "~~~";
+                marker = Strings.CS.startsWith(trimmed, "```") ? "```" : "~~~";
             } else {
                 Heading heading = parseHeadingOrNull(line);
                 if (heading != null) {
@@ -417,7 +423,7 @@ public final class MarkdownChunker {
             }
             pos = lineEnd + 1;
         }
-        return out.isEmpty() ? List.of() : out;
+        return CollectionUtils.isEmpty(out) ? List.of() : out;
     }
 
     private static String pathOf(List<Heading> headings, int index, String docTitle) {
@@ -432,13 +438,13 @@ public final class MarkdownChunker {
             if (h.level < 2) {
                 continue;
             }
-            while (!stack.isEmpty() && stack.getLast().level >= h.level) {
+            while (!CollectionUtils.isEmpty(stack) && stack.getLast().level >= h.level) {
                 stack.removeLast();
             }
             stack.add(h);
         }
         String suffix = joinStack(stack);
-        return suffix.isEmpty() ? docTitle : docTitle + " > " + suffix;
+        return StringUtils.isEmpty(suffix) ? docTitle : docTitle + " > " + suffix;
     }
 
     private static String joinStack(List<Heading> stack) {

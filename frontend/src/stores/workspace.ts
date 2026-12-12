@@ -20,7 +20,7 @@
  */
 
 import { defineStore } from 'pinia'
-import { find, isEmpty, isNil, uniq } from 'lodash'
+import { defaultTo, find, isEmpty, isBoolean, isNil, join, size, uniq } from 'lodash'
 import { isNavigationFailure, NavigationFailureType } from 'vue-router'
 import router, { ROUTE_NAMES } from '@/router'
 import { saveBlob } from '@/api/http'
@@ -96,7 +96,7 @@ function resetWorkspacePage(store: WorkspacePageState, init: Partial<WorkspaceSn
   store.taskId = isNil(init.taskId) ? null : toTaskIdText(init.taskId)
   store.taskStatus = init.taskStatus ?? null
   store.selectedDefs = init.selectedDefs === undefined ? [] : [...init.selectedDefs]
-  store.selectionInitialized = init.selectionInitialized === true
+  store.selectionInitialized = defaultTo(init.selectionInitialized, false)
   store.importMode = init.importMode ?? null
 }
 
@@ -183,9 +183,9 @@ export const useWorkspaceStore = defineStore('workspace', {
         parts.push(translate('ai.workspace.step', { label: taskStepText(state.step) }))
       }
       if (!isEmpty(state.selectedDefs)) {
-        parts.push(translate('ai.workspace.defsSelected', { count: state.selectedDefs.length }))
+        parts.push(translate('ai.workspace.defsSelected', { count: size(state.selectedDefs) }))
       }
-      return parts.join(' · ')
+      return join(parts, ' · ')
     }
   },
 
@@ -318,7 +318,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       } else {
         this.selectedDefs = [...codes]
       }
-      const joined = this.selectedDefs.join('、')
+      const joined = join(this.selectedDefs, '、')
       this.touch(`已选择配置项：${joined || '（空）'}`, source)
     },
 
@@ -407,7 +407,7 @@ export const useWorkspaceStore = defineStore('workspace', {
           contractVersion: this.contractVersion,
           // 披露标签源 —— 只给后端的工具披露判定用，**刻意不进提示词**
           // （ContextBuilder.ALLOWED_EXTRA_KEYS 不含本键，见那里的刻意例外登记）。
-          uiRegionCount: listAiRegions().length,
+          uiRegionCount: size(listAiRegions()),
           // 契约联动：把"用户刚刚手点了什么"一并交给模型（只带最近若干条）
           recentActions: this.recentActions.map((record) => `${record.summary}（来源：${record.source}）`)
         }
@@ -466,7 +466,8 @@ function isTaskDetailApplied(pageId: WorkspacePageId, taskId: string | null): bo
     return false
   }
   try {
-    return handler({}) === true
+    const handled = handler({})
+    return isBoolean(handled) && handled
   } catch (error) {
       logCaughtError(error, 'stores/workspace.ts:465')
     return false
@@ -548,13 +549,6 @@ function fail(message: string, userTextCode?: string): UiEventResult {
  * 是既有红线（R-11 / download 分支同族），故冲突检出时（终态后）经本出口异步回灌。
  * 晚到结果只在发起任务仍是当前任务时写入工作区动作，避免切换后污染新任务上下文。
  */
-export function reportUiEventResult(event: string, message: string, taskId: number | string): void {
-  const workspace = useWorkspaceStore()
-  if (workspace.taskId === toTaskIdText(taskId)) {
-    workspace.touch(message, 'AI')
-  }
-  emitWorkspaceEvent('ui_event_result', { event, handled: true, message })
-}
 
 /**
  * 一次前端工具执行的**存活标记**（定义与完整说明见 `types/workspace.ts#UiEventLifetime`）。
@@ -627,7 +621,7 @@ export async function dispatchUiEvent(event: UiEvent, lifetime?: UiEventLifetime
   const workspace = useWorkspaceStore()
   const taskIdentity = taskIdentityOfUiEvent(event, workspace.taskId)
   const result = await runUiEvent(event, lifetime)
-  if (lifetime?.abandoned === true) {
+  if (defaultTo(lifetime?.abandoned, false)) {
     return result
   }
   if (taskIdentity === undefined || workspace.taskId === taskIdentity) {
@@ -650,7 +644,7 @@ export async function dispatchUiEvent(event: UiEvent, lifetime?: UiEventLifetime
  *
  * 不能因为 `workspace.taskId` 没变就把中止当成功：任务号相同不等于路由动作被执行过。
  */
-function navigationPushFailed(result: unknown): boolean {
+function isNavigationPushFailed(result: unknown): boolean {
     if (!isNavigationFailure(result)) {
         return false
     }
@@ -664,7 +658,7 @@ async function runUiEvent(event: UiEvent, _lifetime?: UiEventLifetime): Promise<
     switch (event.type) {
       case 'open_page': {
         const routeName = PAGE_ROUTES[event.page]
-        if (navigationPushFailed(await router.push({ name: routeName }))) {
+        if (isNavigationPushFailed(await router.push({ name: routeName }))) {
           return fail(`导航被中止（浏览器取消或路由守卫拦截），未进入${PAGE_LABELS[event.page]}`)
         }
         return ok(`已打开${PAGE_LABELS[event.page]}`)
@@ -678,7 +672,7 @@ async function runUiEvent(event: UiEvent, _lifetime?: UiEventLifetime): Promise<
           return fail(`无法确认任务 #${event.taskId} 的类型（任务不存在或读取失败），未导航`)
         }
         const target = taskStore.resolveWizardRoute(event.taskId, taskType)
-        if (navigationPushFailed(await router.push(target))) {
+        if (isNavigationPushFailed(await router.push(target))) {
           return fail(`恢复任务 #${event.taskId} 的导航被中止（浏览器取消或路由守卫拦截），未进入向导`)
         }
         const isImport = target.name === ROUTE_NAMES.importWizard
@@ -694,7 +688,7 @@ async function runUiEvent(event: UiEvent, _lifetime?: UiEventLifetime): Promise<
         return outcome.handled ? ok(outcome.message) : fail(outcome.message)
       }
       case 'export_started': {
-        if (navigationPushFailed(await router.push({
+        if (isNavigationPushFailed(await router.push({
           name: ROUTE_NAMES.exportWizard,
           query: { taskId: String(event.taskId) }
         }))) {

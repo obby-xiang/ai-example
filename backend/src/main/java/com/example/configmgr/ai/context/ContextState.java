@@ -6,6 +6,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.math.NumberUtils;
 
 import java.util.LinkedHashMap;
@@ -162,7 +163,7 @@ public record ContextState(@JsonProperty("usedTokens") int usedTokens,
             return EMPTY;
         }
         return new ContextState(intOf(raw, "used", 0), intOf(raw, "completion", 0), intOf(raw, "turnNo", 0),
-                Boolean.parseBoolean(raw.getOrDefault("est", "false")), longOf(raw, "atMs", 0L), raw.get("model"),
+                Strings.CI.equals("true", raw.getOrDefault("est", "false")), longOf(raw, "atMs", 0L), raw.get("model"),
                 raw.getOrDefault("level", "none"), intOf(raw, "turns", 0), intOf(raw, "lost", 0), raw.get("reason"),
                 raw.getOrDefault("circuit", "closed"), intOf(raw, "fails", 0), intOf(raw, "systemTokens", 0),
                 intOf(raw, "toolsTokens", 0), intOf(raw, "inputTokens", 0), longOf(raw, "openUntil", 0L),
@@ -185,12 +186,8 @@ public record ContextState(@JsonProperty("usedTokens") int usedTokens,
         if (StringUtils.isBlank(value)) {
             return null;
         }
-        try {
-            long parsed = Long.parseLong(value.trim());
-            return parsed > 0L ? parsed : null;
-        } catch (NumberFormatException ex) {
-            return null;
-        }
+        Long parsed = NumberUtils.createLong(StringUtils.trim(value));
+        return parsed != null && parsed > 0L ? parsed : null;
     }
 
 }

@@ -27,109 +27,108 @@ import com.alibaba.ttl.TransmittableThreadLocal;
  */
 public final class RequestContextUtils {
 
-	/**
-	 * 系统账号的 userId（仅系统任务；HTTP 边界拒绝）。
-	 */
-	public static final long SYSTEM_USER_ID = TenantUser.SYSTEM_USER_ID;
+    /**
+     * 系统账号的 userId（仅系统任务；HTTP 边界拒绝）。
+     */
+    public static final long SYSTEM_USER_ID = TenantUser.SYSTEM_USER_ID;
 
-	private static final TransmittableThreadLocal<TenantUser> HOLDER = new TransmittableThreadLocal<>();
+    private static final TransmittableThreadLocal<TenantUser> HOLDER = new TransmittableThreadLocal<>();
 
-	private RequestContextUtils() {
-	}
+    private RequestContextUtils() {
+    }
 
-	/**
-	 * 当前身份；缺失即失败（不回落默认身份）。
-	 */
-	public static TenantUser require() {
-		TenantUser identity = HOLDER.get();
-		if (identity == null) {
-			throw new IllegalStateException("Tenant/user identity context is required; establish it through HTTP identity headers or useContext");
-		}
-		return identity;
-	}
+    /**
+     * 当前身份；缺失即失败（不回落默认身份）。
+     */
+    public static TenantUser require() {
+        TenantUser identity = HOLDER.get();
+        if (identity == null) {
+            throw new IllegalStateException("Tenant/user identity context is required; establish it through HTTP identity headers or useContext");
+        }
+        return identity;
+    }
 
-	/**
-	 * 当前身份；缺失返回 {@code null}（只供"可选登记"类调用方，业务判定必须用 {@link #require()}）。
-	 */
-	public static TenantUser currentOrNull() {
-		return HOLDER.get();
-	}
+    /**
+     * 当前身份；缺失返回 {@code null}（只供"可选登记"类调用方，业务判定必须用 {@link #require()}）。
+     */
+    public static TenantUser currentOrNull() {
+        return HOLDER.get();
+    }
 
-	public static long getTenantId() {
-		return require().tenantId();
-	}
+    public static long getTenantId() {
+        return require().tenantId();
+    }
 
-	public static long getUserId() {
-		return require().userId();
-	}
+    public static long getUserId() {
+        return require().userId();
+    }
 
-	/**
-	 * 建立身份作用域（必须在同一线程关闭）。
-	 *
-	 * @param tenantId 租户 id（正数）
-	 * @param userId   用户 id（正数；{@code -1} = 系统账号）
-	 */
-	public static SafeCloseable useContext(long tenantId, long userId) {
-		TenantUser identity = new TenantUser(tenantId, userId);
-		TenantUser previous = HOLDER.get();
-		HOLDER.set(identity);
-		return new SafeCloseable(previous);
-	}
+    /**
+     * 建立身份作用域（必须在同一线程关闭）。
+     *
+     * @param tenantId 租户 id（正数）
+     * @param userId   用户 id（正数；{@code -1} = 系统账号）
+     */
+    public static SafeCloseable useContext(long tenantId, long userId) {
+        TenantUser identity = new TenantUser(tenantId, userId);
+        TenantUser previous = HOLDER.get();
+        HOLDER.set(identity);
+        return new SafeCloseable(previous);
+    }
 
-	/**
-	 * 建立<b>显式无身份</b>作用域：进入即清空线程绑定，关闭时还原进入前的身份。
-	 *
-	 * <p>为什么必须有这个入口：池化/定时线程上可能残留上一位调用者的身份。要处理"记录本身没有身份"
-	 * （旧快照 {@code 0/0}）的轮次时，<b>不覆盖</b>就等于沿用调用者身份 —— 用别人的身份跑我的轮。
-	 * 因此恢复型入口在"无身份可恢复"时必须显式清空，而不是返回一个什么都不做的句柄。
-	 *
-	 * <p>窗口（包内可见）：只供 {@link RunIdentityScope} 表达"记录无身份"的语义，业务代码不直接调用。
-	 */
-	static SafeCloseable clearContext() {
-		TenantUser previous = HOLDER.get();
-		HOLDER.remove();
-		return new SafeCloseable(previous);
-	}
+    /**
+     * 建立<b>显式无身份</b>作用域：进入即清空线程绑定，关闭时还原进入前的身份。
+     *
+     * <p>为什么必须有这个入口：池化/定时线程上可能残留上一位调用者的身份。要处理"记录本身没有身份"
+     * （旧快照 {@code 0/0}）的轮次时，<b>不覆盖</b>就等于沿用调用者身份 —— 用别人的身份跑我的轮。
+     * 因此恢复型入口在"无身份可恢复"时必须显式清空，而不是返回一个什么都不做的句柄。
+     *
+     * <p>窗口（包内可见）：只供 {@link RunIdentityScope} 表达"记录无身份"的语义，业务代码不直接调用。
+     */
+    static SafeCloseable clearContext() {
+        TenantUser previous = HOLDER.get();
+        HOLDER.remove();
+        return new SafeCloseable(previous);
+    }
 
-	/**
-	 * 作用域句柄：关闭即恢复进入前的身份（无旧值则清空）。
-	 *
-	 * <p>
-	 * 实现 {@link AutoCloseable} 且 {@link #close()} 不抛受检异常，因此可直接用于
-	 * try-with-resources。
-	 */
-	public static final class SafeCloseable implements AutoCloseable {
+    /**
+     * 作用域句柄：关闭即恢复进入前的身份（无旧值则清空）。
+     *
+     * <p>
+     * 实现 {@link AutoCloseable} 且 {@link #close()} 不抛受检异常，因此可直接用于
+     * try-with-resources。
+     */
+    public static final class SafeCloseable implements AutoCloseable {
 
-		private final TenantUser previous;
+        private final TenantUser previous;
 
-		private final long ownerThreadId;
+        private final long ownerThreadId;
 
-		private volatile boolean closed;
+        private volatile boolean closed;
 
-		private SafeCloseable(TenantUser previous) {
-			this.previous = previous;
-			this.ownerThreadId = Thread.currentThread().threadId();
-		}
+        private SafeCloseable(TenantUser previous) {
+            this.previous = previous;
+            this.ownerThreadId = Thread.currentThread().threadId();
+        }
 
-		@Override
-		public void close() {
-			if (this.closed) {
-				return;
-			}
-			if (Thread.currentThread().threadId() != this.ownerThreadId) {
-				throw new IllegalStateException("An identity scope must be closed by its creating thread: owner="
-						+ this.ownerThreadId + " current=" + Thread.currentThread().threadId());
-			}
-			// 先置位再回写：重复关闭不得第二次回写“旧值”（会覆盖后来新开的作用域）。
-			this.closed = true;
-			if (this.previous == null) {
-				HOLDER.remove();
-			}
-			else {
-				HOLDER.set(this.previous);
-			}
-		}
+        @Override
+        public void close() {
+            if (this.closed) {
+                return;
+            }
+            if (Thread.currentThread().threadId() != this.ownerThreadId) {
+                throw new IllegalStateException("An identity scope must be closed by its creating thread: owner="
+                        + this.ownerThreadId + " current=" + Thread.currentThread().threadId());
+            }
+            // 先置位再回写：重复关闭不得第二次回写“旧值”（会覆盖后来新开的作用域）。
+            this.closed = true;
+            if (this.previous == null) {
+                HOLDER.remove();
+            } else {
+                HOLDER.set(this.previous);
+            }
+        }
 
-	}
+    }
 
 }

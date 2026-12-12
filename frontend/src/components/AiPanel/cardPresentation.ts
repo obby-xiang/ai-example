@@ -1,18 +1,19 @@
+import {isEmpty, isString, trim, toLower} from 'lodash'
 import type {ToolPart} from '@/types/ai'
 
 export type BusinessCardTone = 'neutral' | 'blue' | 'green' | 'amber' | 'red' | 'purple' | 'gray'
 export type BusinessCardFamily = 'tool' | 'hitl' | 'form'
 
 export function hasUnknownReviewRequirement(part: ToolPart): boolean {
-    return part.status === 'unknown' && (typeof part.outcome === 'string' && part.outcome.trim() !== ''
-        || typeof part.userTextCode === 'string' && part.userTextCode.trim() !== ''
-        || typeof part.result === 'string' && part.result.trim() !== ''
-        || typeof part.reason === 'string' && part.reason.trim() !== '')
+    return part.status === 'unknown' && (isString(part.outcome) && !isEmpty(trim(part.outcome))
+        || isString(part.userTextCode) && !isEmpty(trim(part.userTextCode))
+        || isString(part.result) && !isEmpty(trim(part.result))
+        || isString(part.reason) && !isEmpty(trim(part.reason)))
 }
 
 export function isUnknownUnrecoverable(part: ToolPart): boolean {
     return part.userTextCode === 'UNRECOVERABLE' || part.userTextCode === 'RECOVERY_UNAVAILABLE'
-        || String(part.outcome ?? '').toLowerCase() === 'unrecoverable'
+        || toLower(String(part.outcome ?? '')) === 'unrecoverable'
 }
 
 const WRENCH = 'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z'
@@ -40,7 +41,7 @@ const EDIT_ICON = ['M12 20h9', 'M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z']
 const DELETE_ICON = ['M3 6h18', 'M8 6V4h8v2', 'M19 6l-1 15H6L5 6', 'M10 11v6M14 11v6']
 
 export function cardIconPaths(icon: string): string[] {
-    const key = icon.trim().toLowerCase()
+    const key = toLower(trim(icon))
     if (key === 'generative_form') {
         return FAMILY_ICONS.form
     }

@@ -1,7 +1,8 @@
 package com.example.configmgr.ai.kb;
 
-import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.observe.LogSampling;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -137,6 +138,7 @@ public final class KbSampleSeeder {
         try {
             return channel.tryLock();
         } catch (OverlappingFileLockException e) {
+            log.warn("KB sample seeding lock is already held in this JVM; treating the seeding as in progress", e);
             return null;
         }
     }
@@ -165,7 +167,7 @@ public final class KbSampleSeeder {
             Files.write(staging.resolve(MANIFEST), manifestText.getBytes(StandardCharsets.UTF_8));
             moveIntoPlace(staging);
             log.info("KB samples seeded from classpath: dir={} docs={} (source classpath:{}/)", this.targetDir,
-                    manifest.docs().size(), CLASSPATH_ROOT);
+                    CollectionUtils.size(manifest.docs()), CLASSPATH_ROOT);
             return true;
         } catch (Exception e) {
             if (staging != null) {
@@ -209,6 +211,9 @@ public final class KbSampleSeeder {
         try {
             Files.move(staging, this.targetDir, StandardCopyOption.ATOMIC_MOVE);
         } catch (AtomicMoveNotSupportedException e) {
+            if (LogSampling.canAcquire("kb-sample-atomic-move")) {
+                log.warn("atomic move is not supported; falling back to a non-atomic KB sample move", e);
+            }
             Files.move(staging, this.targetDir);
         }
     }
@@ -230,10 +235,17 @@ public final class KbSampleSeeder {
                     Files.deleteIfExists(item);
                 } catch (IOException ignored) {
                     // 清理失败留待下轮；staging 目录名不参与知识源扫描
+                    if (LogSampling.canAcquire("kb-sample-cleanup")) {
+                        log.warn("could not delete a KB staging path; it is outside the knowledge source scan",
+                                ignored);
+                    }
                 }
             });
         } catch (IOException ignored) {
             // 同上
+            if (LogSampling.canAcquire("kb-sample-cleanup")) {
+                log.warn("could not walk a KB staging directory; it is outside the knowledge source scan", ignored);
+            }
         }
     }
 

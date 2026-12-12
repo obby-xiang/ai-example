@@ -3,7 +3,9 @@ package com.example.configmgr.ai.gate;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.web.AiChatRequest;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
@@ -83,17 +85,18 @@ public class ContextFieldGate {
         String taskStatus = taskStatus(raw.taskStatus(), reasons);
         Map<String, Object> extra = extra(raw.extra(), reasons);
         AiChatRequest.Context context = new AiChatRequest.Context(page, taskType, step, taskId, taskStatus, extra);
-        if (!reasons.isEmpty()) {
-            log.warn("context field degraded (original value not echoed) fields={} count={}", reasons, reasons.size());
+        if (!CollectionUtils.isEmpty(reasons)) {
+            log.warn("context field degraded (original value not echoed) fields={} count={}", reasons,
+                    CollectionUtils.size(reasons));
         }
-        return new Result(context, reasons.size(), List.copyOf(reasons));
+        return new Result(context, CollectionUtils.size(reasons), List.copyOf(reasons));
     }
 
     private static String page(String raw, List<String> reasons) {
         if (StringUtils.isBlank(raw)) {
             return "";
         }
-        String trimmed = raw.trim();
+        String trimmed = StringUtils.trim(raw);
         if (ContextBuilder.PAGE_LABELS.containsKey(trimmed)) {
             return trimmed;
         }
@@ -105,7 +108,7 @@ public class ContextFieldGate {
         if (StringUtils.isBlank(raw)) {
             return null;
         }
-        String upper = raw.trim().toUpperCase(Locale.ROOT);
+        String upper = StringUtils.upperCase(StringUtils.trim(raw), Locale.ROOT);
         if (TASK_TYPES.contains(upper)) {
             return upper;
         }
@@ -117,7 +120,7 @@ public class ContextFieldGate {
         if (StringUtils.isBlank(raw)) {
             return null;
         }
-        String upper = raw.trim().toUpperCase(Locale.ROOT);
+        String upper = StringUtils.upperCase(StringUtils.trim(raw), Locale.ROOT);
         if (TASK_STATUSES.contains(upper)) {
             return upper;
         }
@@ -129,8 +132,8 @@ public class ContextFieldGate {
         if (StringUtils.isBlank(raw)) {
             return raw == null ? null : raw;
         }
-        StringBuilder out = new StringBuilder(Math.min(raw.length(), STEP_MAX_CHARS));
-        for (int i = 0; i < raw.length() && out.length() < STEP_MAX_CHARS; ) {
+        StringBuilder out = new StringBuilder(Math.min(StringUtils.length(raw), STEP_MAX_CHARS));
+        for (int i = 0; i < StringUtils.length(raw) && out.length() < STEP_MAX_CHARS; ) {
             int codePoint = raw.codePointAt(i);
             int type = Character.getType(codePoint);
             boolean invisible = type == Character.FORMAT || type == Character.SURROGATE || type == Character.CONTROL;
@@ -142,7 +145,7 @@ public class ContextFieldGate {
             i += Character.charCount(codePoint);
         }
         String text = out.toString();
-        if (!text.equals(raw)) {
+        if (!Strings.CS.equals(text, raw)) {
             reasons.add("step");
         }
         return text;
@@ -195,9 +198,11 @@ public class ContextFieldGate {
         }
         if (raw instanceof String text) {
             try {
-                double value = Double.parseDouble(text.trim());
-                return Double.isFinite(value) ? text.trim() : null;
+                double value = Double.parseDouble(StringUtils.trim(text));
+                return Double.isFinite(value) ? StringUtils.trim(text) : null;
             } catch (NumberFormatException ex) {
+                log.warn("context tag value is not a finite number; treating the field as missing valueLength={}",
+                        StringUtils.length(text), ex);
                 return null;
             }
         }

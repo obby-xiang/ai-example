@@ -11,13 +11,15 @@ import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 单个工具调用的外置待决条目（{@code ai:pending:<runId>} HASH 的 field 值）。
@@ -48,7 +50,7 @@ public class PendingToolCall {
     public static final String CODE_HOST_TOOL_CALL_ID_RESERVED = "HOST_TOOL_CALL_ID_RESERVED";
 
     public static boolean isHostToolCallId(String toolCallId) {
-        return toolCallId != null && toolCallId.startsWith(HOST_TOOL_CALL_ID_NAMESPACE);
+        return toolCallId != null && Strings.CS.startsWith(toolCallId, HOST_TOOL_CALL_ID_NAMESPACE);
     }
 
     /**
@@ -401,7 +403,7 @@ public class PendingToolCall {
     }
 
     public boolean resolved() {
-        return !PENDING.equals(this.status);
+        return ObjectUtils.notEqual(PENDING, this.status);
     }
 
     /**
@@ -466,7 +468,7 @@ public class PendingToolCall {
      * <p>入口校验只认这个值 —— 它是<b>服务端写入</b>的事实，客户端传来的任何 kind/字段都不参与。
      */
     public boolean isKind(String expected) {
-        return expected != null && expected.equals(this.kind);
+        return expected != null && Objects.equals(expected, this.kind);
     }
 
     public Map<String, Object> asMap() {
@@ -494,12 +496,12 @@ public class PendingToolCall {
         out.put("resolvedAtMs", Long.toString(this.resolvedAtMs));
         out.put("expiresAt", this.expiresAt == null ? null : String.valueOf(this.expiresAt));
         out.put("atMs", this.atMs == null ? null : String.valueOf(this.atMs));
-        out.put("req", Boolean.TRUE.equals(this.req));
+        out.put("req", BooleanUtils.isTrue(this.req));
         out.put("reqAtMs", Long.toString(this.reqAtMs));
         // 结构化分类与认领者必须随条目走：从 asMap 重建时丢 hitl 会把表单当成自动条目重发。
         out.put("hitl", this.hitl);
         out.put("claimantId", this.claimantId);
-        if (!getPreflight().isEmpty()) {
+        if (MapUtils.isNotEmpty(getPreflight())) {
             out.put("preflight", getPreflight());
         }
         out.put("irreversible", this.irreversible);

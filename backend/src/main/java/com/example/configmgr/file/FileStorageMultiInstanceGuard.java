@@ -5,6 +5,7 @@ import com.example.configmgr.config.AppProperties;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
@@ -120,28 +121,28 @@ public class FileStorageMultiInstanceGuard {
             }
             String datasourceUrl = environment.getProperty("spring.datasource.url");
             if (StringUtils.isNotBlank(datasourceUrl)) {
-                String normalized = datasourceUrl.trim().toLowerCase(Locale.ROOT);
-                if (normalized.startsWith(H2TCP_DATASOURCE_PREFIX)) {
+                String normalized = StringUtils.lowerCase(StringUtils.trim(datasourceUrl), Locale.ROOT);
+                if (Strings.CS.startsWith(normalized, H2TCP_DATASOURCE_PREFIX)) {
                     reasons.add("datasource=" + H2TCP_DATASOURCE_PREFIX);
-                } else if (normalized.startsWith(H2SSL_DATASOURCE_PREFIX)) {
+                } else if (Strings.CS.startsWith(normalized, H2SSL_DATASOURCE_PREFIX)) {
                     reasons.add("datasource=" + H2SSL_DATASOURCE_PREFIX);
-                } else if (normalized.startsWith(POSTGRESQL_DATASOURCE_PREFIX)) {
+                } else if (Strings.CS.startsWith(normalized, POSTGRESQL_DATASOURCE_PREFIX)) {
                     reasons.add("datasource=" + POSTGRESQL_DATASOURCE_PREFIX);
                 }
             }
         }
-        return reasons.isEmpty() ? List.of() : reasons;
+        return CollectionUtils.isEmpty(reasons) ? List.of() : reasons;
     }
 
     private static void validateAbsolute(AppProperties appProperties, List<String> reasons) {
-        String reason = String.join(" / ", reasons);
+        String reason = StringUtils.join(reasons, " / ");
         String value = appProperties.getFile().getStoragePath();
         if (StringUtils.isBlank(value)) {
             throw new IllegalStateException("Multi-instance deployment requires " + STORAGE_PATH_PROPERTY
                     + " (trigger: " + reason + "); configure an absolute shared-storage path or environment variable "
                     + STORAGE_PATH_ENV);
         }
-        if (value.contains("${")) {
+        if (Strings.CS.contains(value, "${")) {
             throw new IllegalStateException(STORAGE_PATH_PROPERTY + " is unresolved (trigger: " + reason
                     + "); multi-instance deployment requires an explicit absolute path via environment variable "
                     + STORAGE_PATH_ENV);

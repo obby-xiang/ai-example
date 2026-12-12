@@ -1,5 +1,7 @@
 package com.example.configmgr.ai.run;
 
+import java.util.Objects;
+
 /**
  * 会话门占位轮是否已经死亡（批G · G6「僵尸轮自动放行」的唯一判据）。
  *
@@ -47,7 +49,8 @@ public final class RunLiveness {
         if (RunSnapshot.isTerminal(status)) {
             return true;
         }
-        boolean activeStatus = RunSnapshot.RUNNING.equals(status) || RunSnapshot.SUSPENDED.equals(status);
+        boolean activeStatus = Objects.equals(RunSnapshot.RUNNING, status)
+                || Objects.equals(RunSnapshot.SUSPENDED, status);
         if (!activeStatus) {
             return true;
         }

@@ -3,13 +3,14 @@ package com.example.configmgr.ai.observe;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
-
 import com.example.configmgr.ai.run.InstanceId;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.math.NumberUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.Callable;
 
 /**
@@ -86,7 +87,7 @@ public final class AiTrace {
         if (StringUtils.isBlank(runId)) {
             return;
         }
-        if (!runId.equals(MDC.get(RUN_ID))) {
+        if (!Objects.equals(runId, MDC.get(RUN_ID))) {
             MDC.remove(SESSION_ID);
             MDC.put(RUN_ID, runId);
         }
@@ -246,9 +247,10 @@ public final class AiTrace {
         // （压缩/决策这类"由旁路线程发射"的事件就是这样丢了行首）。这里临时补绑、发射后还原 ——
         // "显式给了 runId 就一定能在行首看到它"不依赖调用线程的 MDC 运气。
         Map<String, String> previous = MDC.getCopyOfContextMap();
-        if (currentRunId() == null && StringUtils.isNotBlank(runId)) {
+        if (StringUtils.isEmpty(currentRunId()) && StringUtils.isNotBlank(runId)) {
             bind(runId, sessionId);
-        } else if (currentSessionId() == null && StringUtils.isNotBlank(sessionId) && currentRunId() != null) {
+        } else if (StringUtils.isEmpty(currentSessionId()) && StringUtils.isNotBlank(sessionId)
+                && StringUtils.isNotEmpty(currentRunId())) {
             MDC.put(SESSION_ID, sessionId);
         }
         try {
@@ -264,12 +266,13 @@ public final class AiTrace {
         appendField(line, RUN_ID, StringUtils.getIfBlank(runId, AiTrace::currentRunId));
         line.append(' ');
         appendField(line, SESSION_ID, StringUtils.getIfBlank(sessionId, AiTrace::currentSessionId));
-        for (int i = 0; i + 1 < kv.length; i += 2) {
+        int kvLength = ArrayUtils.getLength(kv);
+        for (int i = 0; i + 1 < kvLength; i += 2) {
             line.append(' ');
             appendField(line, String.valueOf(kv[i]), kv[i + 1]);
         }
-        if (kv.length % 2 == 1) {
-            line.append(' ').append(clean(kv[kv.length - 1])).append("=-");
+        if (kvLength % 2 == 1) {
+            line.append(' ').append(clean(ArrayUtils.get(kv, kvLength - 1))).append("=-");
         }
         log.info(line.toString());
     }
@@ -286,15 +289,16 @@ public final class AiTrace {
             return "-";
         }
         String text = String.valueOf(value);
-        StringBuilder out = new StringBuilder(Math.min(text.length(), MAX_VALUE_CHARS));
-        for (int i = 0; i < text.length() && out.length() < MAX_VALUE_CHARS; i++) {
+        int textLength = StringUtils.length(text);
+        StringBuilder out = new StringBuilder(Math.min(textLength, MAX_VALUE_CHARS));
+        for (int i = 0; i < textLength && out.length() < MAX_VALUE_CHARS; i++) {
             char ch = text.charAt(i);
             out.append(ch == '\r' || ch == '\n' || ch == '\t' ? ' ' : ch);
         }
         if (out.length() == 0) {
             return "-";
         }
-        if (text.length() > MAX_VALUE_CHARS) {
+        if (textLength > MAX_VALUE_CHARS) {
             out.append("…");
         }
         return out.toString();

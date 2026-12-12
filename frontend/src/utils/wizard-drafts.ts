@@ -16,7 +16,7 @@
 
 import { currentAiIdentity, identityFingerprint } from '@/utils/ai-identity'
 import { logCaughtError } from '@/utils/log-caught-error'
-import { isEmpty, isNumber, isPlainObject, isString } from 'lodash'
+import { isEmpty, isNumber, isObjectLike, isPlainObject, isString } from 'lodash'
 
 export const WIZARD_DRAFT_PREFIX = 'cm.wizard.draft.'
 
@@ -54,7 +54,7 @@ function storage(): Storage | null {
  * <p>形如 {@code cm.wizard.draft.<tenantId>:<userId>.<kind>.<taskId>}。
  */
 export function wizardDraftKey(kind: WizardDraftKind, taskId: string): string | null {
-  if (taskId === '') {
+  if (isEmpty(taskId)) {
     return null
   }
   const identity = currentAiIdentity()
@@ -104,7 +104,7 @@ export function loadWizardDraft<T>(
   }
   try {
     const raw = target.getItem(key)
-    if (!isString(raw) || isEmpty(raw)) {
+    if (!isString(raw) || isObjectLike(raw) || isEmpty(raw)) {
       return null
     }
     const parsed: unknown = JSON.parse(raw)

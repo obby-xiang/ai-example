@@ -35,7 +35,7 @@ public final class ExportFilterQueryMapper {
         List<String> rowFields = CollectionUtils.emptyIfNull(definition.getFields()).stream()
                 .filter(Objects::nonNull)
                 .map(ConfigField::getCode).toList();
-        List<QueryCondition.FieldCondition> fields = new ArrayList<>(source.getFields().size());
+        List<QueryCondition.FieldCondition> fields = new ArrayList<>(CollectionUtils.size(source.getFields()));
         for (QueryCondition.FieldCondition field : source.getFields()) {
             if (field == null) {
                 continue;

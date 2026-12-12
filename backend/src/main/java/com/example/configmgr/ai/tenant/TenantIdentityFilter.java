@@ -10,6 +10,8 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
+import org.apache.commons.lang3.math.NumberUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
@@ -91,30 +93,31 @@ public class TenantIdentityFilter extends OncePerRequestFilter {
     protected boolean shouldNotFilter(HttpServletRequest request) {
         // CORS 预检不携带真实头值（只有 Access-Control-Request-Headers），
         // 必须放行给 CorsFilter 处理，否则所有跨域 AI 调用在预检阶段就 400。
-        if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
+        if (Strings.CI.equals("OPTIONS", request.getMethod())) {
             return true;
         }
         String path = request.getRequestURI();
-        if (path == null) {
+        if (StringUtils.isEmpty(path)) {
             return true;
         }
         String contextPath = request.getContextPath();
-        if (StringUtils.isNotBlank(contextPath) && path.startsWith(contextPath)) {
-            path = path.substring(contextPath.length());
+        if (StringUtils.isNotBlank(contextPath)) {
+            path = Strings.CS.removeStart(path, contextPath);
         }
-        if (path.equals(TASK_ROOT) || path.startsWith(TASK_PREFIX)) {
+        if (Strings.CS.equals(path, TASK_ROOT) || Strings.CS.startsWith(path, TASK_PREFIX)) {
             return false;
         }
         // /api/ai 本身也明确纳入边界（缺头 = 400），不静默跳过。
-        if (!path.equals(AI_ROOT) && !path.startsWith(AI_PREFIX)) {
+        if (!Strings.CS.equals(path, AI_ROOT) && !Strings.CS.startsWith(path, AI_PREFIX)) {
             return true;
         }
-        String normalized = path.length() > 1 ? StringUtils.removeEnd(path, "/") : path;
+        String normalized = StringUtils.length(path) > 1 ? Strings.CS.removeEnd(path, "/") : path;
         if (EXCLUDED_EXACT.contains(normalized)) {
             return true;
         }
         for (String configSubtree : CONFIG_SUBTREES) {
-            if (normalized.equals(configSubtree) || normalized.startsWith(configSubtree + "/")) {
+            if (Strings.CS.equals(normalized, configSubtree)
+                    || Strings.CS.startsWith(normalized, configSubtree + "/")) {
                 return true;
             }
         }
@@ -130,15 +133,8 @@ public class TenantIdentityFilter extends OncePerRequestFilter {
             reject(response, ErrorCodes.TENANT_IDENTITY_REQUIRED, IDENTITY_REQUIRED_MESSAGE);
             return;
         }
-        long tenantId;
-        long userId;
-        try {
-            tenantId = Long.parseLong(rawTenant.trim());
-            userId = Long.parseLong(rawUser.trim());
-        } catch (NumberFormatException ex) {
-            reject(response, ErrorCodes.TENANT_IDENTITY_REQUIRED, IDENTITY_REQUIRED_MESSAGE);
-            return;
-        }
+        long tenantId = NumberUtils.toLong(StringUtils.trim(rawTenant), 0L);
+        long userId = NumberUtils.toLong(StringUtils.trim(rawUser), 0L);
         if (tenantId <= 0L) {
             reject(response, ErrorCodes.TENANT_IDENTITY_REQUIRED, IDENTITY_REQUIRED_MESSAGE);
             return;

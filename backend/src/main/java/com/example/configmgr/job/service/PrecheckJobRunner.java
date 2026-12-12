@@ -24,7 +24,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -83,7 +83,7 @@ public class PrecheckJobRunner {
         issueRepository.deleteByJobId(jobId);
         Map<String, Map<String, Map<String, Object>>> fingerprintSummary = new LinkedHashMap<>();
         var items = taskItemRepository.findByTaskIdOrderBySortOrder(taskId);
-        if (items.isEmpty()) {
+        if (CollectionUtils.isEmpty(items)) {
             issueRepository.save(jobLevelIssue(jobId, taskId));
             terminalWriter.complete(job, Job.JobStatus.FAILED, 1, 0, 0, 0,
                     doneEvent(job, Job.JobStatus.FAILED, 1));
@@ -92,7 +92,7 @@ public class PrecheckJobRunner {
         List<String> defCodes = items.stream().map(i -> i.getDefCode()).toList();
         try {
             List<String> sorted = dependencyResolver.sort(defCodes);
-            state.totalRows = JobProgressTotals.denominator(0, 0, sorted.size());
+            state.totalRows = JobProgressTotals.denominator(0, 0, CollectionUtils.size(sorted));
             progressService.markRunning(jobId, state.totalRows);
             processItems(job, sorted, fingerprintSummary, state);
         } catch (Exception e) {
@@ -123,7 +123,7 @@ public class PrecheckJobRunner {
                 break;
             }
             state.startedItems++;
-            processItem(job, defCode, itemId, sorted.size(), fingerprintSummary, state);
+            processItem(job, defCode, itemId, CollectionUtils.size(sorted), fingerprintSummary, state);
             if (state.cancelled) {
                 break;
             }
@@ -146,7 +146,7 @@ public class PrecheckJobRunner {
         ConfigDefinition def = definitionService.findByCode(defCode);
         List<ConfigField> keyFields = def.getFields().stream()
                 .filter(ConfigField::isKey).toList();
-        if (keyFields.isEmpty()) {
+        if (CollectionUtils.isEmpty(keyFields)) {
             failItem(job, defCode, itemId, state,
                     "配置定义未声明主键字段，暂不支持数据写入；请先定义行身份策略");
             return;
@@ -167,7 +167,7 @@ public class PrecheckJobRunner {
         fingerprintSummary.computeIfAbsent(defCode, key -> new LinkedHashMap<>())
                 .put(usedFileType, digestOf(fileOpt.get().getStoragePath()));
         List<Map<String, Object>> rows = excelReader.read(def, fileBytes);
-        item.defTotal = rows.size();
+        item.defTotal = CollectionUtils.size(rows);
         state.discoveredRows += item.defTotal;
         state.totalRows = JobProgressTotals.denominator(0, state.discoveredRows,
                 itemCount - state.startedItems);
@@ -201,7 +201,7 @@ public class PrecheckJobRunner {
                               List<Map<String, Object>> rows, Long itemId, RunState state, ItemState item)
             throws InterruptedException {
         Map<String, Integer> keyIndex = new HashMap<>();
-        for (int i = 0; i < rows.size(); i++) {
+        for (int i = 0; i < CollectionUtils.size(rows); i++) {
             Map<String, Object> row = rows.get(i);
             item.rowsSeen = i + 1;
             item.rowErrors += validateRequiredFields(job, def, defCode, row, i);
@@ -227,7 +227,7 @@ public class PrecheckJobRunner {
         for (ConfigField f : def.getFields()) {
             if (f.isRequired()) {
                 Object val = row.get(f.getCode());
-                if (StringUtils.isBlank(ObjectUtils.toString(val, (String) null))) {
+                if (StringUtils.isBlank(Objects.toString(val, null))) {
                     saveRowIssue(job, defCode, f.getCode(), null, rowIndex + 2,
                             "必填字段 [" + f.getLabel() + "] 不能为空");
                     errors++;
@@ -264,9 +264,9 @@ public class PrecheckJobRunner {
     private int validateReferenceField(Job job, String defCode, ConfigField field,
                                        Set<String> validValues, List<Map<String, Object>> rows) {
         int errors = 0;
-        for (int i = 0; i < rows.size(); i++) {
+        for (int i = 0; i < CollectionUtils.size(rows); i++) {
             Object v = rows.get(i).get(field.getCode());
-            if (StringUtils.isBlank(ObjectUtils.toString(v, (String) null))) {
+            if (StringUtils.isBlank(Objects.toString(v, null))) {
                 continue;
             }
             if (!validValues.contains(v.toString())) {
@@ -435,7 +435,7 @@ public class PrecheckJobRunner {
                 Map<String, Object> data = AiJsonUtils.OBJECT_MAPPER.readValue(r.getDataJson(), new TypeReference<>() {
                 });
                 Object v = data.get(refFieldCode);
-                if (StringUtils.isNotBlank(ObjectUtils.toString(v, (String) null))) {
+                if (StringUtils.isNotBlank(Objects.toString(v, null))) {
                     values.add(v.toString());
                 }
             }
@@ -443,7 +443,7 @@ public class PrecheckJobRunner {
                 Map<String, Object> data = AiJsonUtils.OBJECT_MAPPER.readValue(s.getDataJson(), new TypeReference<>() {
                 });
                 Object v = data.get(refFieldCode);
-                if (StringUtils.isNotBlank(ObjectUtils.toString(v, (String) null))) {
+                if (StringUtils.isNotBlank(Objects.toString(v, null))) {
                     values.add(v.toString());
                 }
             }

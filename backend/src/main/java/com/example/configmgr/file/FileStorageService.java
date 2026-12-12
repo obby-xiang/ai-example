@@ -9,6 +9,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -332,8 +333,8 @@ public class FileStorageService {
 
     private static String extensionOf(String filename) {
         String name = StringUtils.defaultString(filename);
-        int dot = name.lastIndexOf('.');
-        return dot < 0 ? "" : name.substring(dot);
+        int dot = Strings.CS.lastIndexOf(name, ".");
+        return dot < 0 ? "" : StringUtils.substring(name, dot);
     }
 
     /**
@@ -343,11 +344,11 @@ public class FileStorageService {
         if (StringUtils.isEmpty(ext)) {
             return "";
         }
-        String candidate = ext.startsWith(".") ? ext : "." + ext;
+        String candidate = Strings.CS.startsWith(ext, ".") ? ext : "." + ext;
         if (!SAFE_EXTENSION.matcher(candidate).matches()) {
             throw new CodedIllegalArgumentException(ErrorCodes.FILE_TYPE_UNSUPPORTED,
                     "Invalid file extension: " + ext);
         }
-        return candidate.toLowerCase(Locale.ROOT);
+        return StringUtils.lowerCase(candidate, Locale.ROOT);
     }
 }

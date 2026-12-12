@@ -1,5 +1,7 @@
 package com.example.configmgr.ai.kb;
 
+import org.apache.commons.lang3.StringUtils;
+
 import java.util.List;
 
 /**
@@ -18,8 +20,8 @@ public record KbSection(int level, String title, String path, int startOffset, i
      * 章节正文（不含标题行）。
      */
     public String body(String content) {
-        int from = Math.min(Math.max(bodyOffset, 0), content.length());
-        int to = Math.min(Math.max(endOffset, from), content.length());
+        int from = Math.min(Math.max(bodyOffset, 0), StringUtils.length(content));
+        int to = Math.min(Math.max(endOffset, from), StringUtils.length(content));
         return content.substring(from, to);
     }
 
@@ -27,8 +29,8 @@ public record KbSection(int level, String title, String path, int startOffset, i
      * 章节全文（含标题行）。
      */
     public String fullText(String content) {
-        int from = Math.min(Math.max(startOffset, 0), content.length());
-        int to = Math.min(Math.max(endOffset, from), content.length());
+        int from = Math.min(Math.max(startOffset, 0), StringUtils.length(content));
+        int to = Math.min(Math.max(endOffset, from), StringUtils.length(content));
         return content.substring(from, to);
     }
 

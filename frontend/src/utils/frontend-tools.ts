@@ -49,7 +49,7 @@
  * （**异步挂起类**不再迟到 / 丢失；**同步阻塞主线程类**的边界见 `runWithBudget` 的说明）。
  */
 
-import {isFinite, isNil, isNumber, isObjectLike} from 'lodash'
+import {defaultTo, isEmpty, isArray, isBoolean, isFinite, isNil, isNumber, isObjectLike, isString, join, size, split, startsWith, toLower} from 'lodash'
 import {HTTP_TIMEOUT_MS} from '@/utils/time-constants'
 import {toSafeEpochMs} from '@/utils/safe-time'
 import {
@@ -179,15 +179,15 @@ export function matchesScope(
             const uiRegionCount = scope.uiRegionCount
             return isNumber(uiRegionCount) && isFinite(uiRegionCount) && uiRegionCount > 0
         }
-        if (pattern.startsWith('page:')) {
+        if (startsWith(pattern, 'page:')) {
             return pattern.slice(5) === page
         }
-        if (pattern.startsWith('task:')) {
+        if (startsWith(pattern, 'task:')) {
             const rest = pattern.slice(5)
             if (rest === '*') {
-                return taskType !== ''
+                return !isEmpty(taskType)
             }
-            const [patternType, patternStep] = rest.split('/')
+            const [patternType, patternStep] = split(rest, '/')
             if (!patternType || patternType !== taskType) {
                 return false
             }
@@ -201,7 +201,7 @@ type CoercedArg = { ok: true; value: unknown } | { ok: false; reason: string }
 
 function coerceArgValue(spec: FrontendToolDescriptor['args'][number], value: unknown): CoercedArg {
     if (spec.type === 'number') {
-        const num = typeof value === 'number' ? value : Number(value)
+        const num = isNumber(value) ? value : Number(value)
         return isFinite(num)
             ? {ok: true, value: num}
             : {ok: false, reason: `参数 ${spec.name} 应为数字，实际为 ${String(value)}`}
@@ -210,26 +210,26 @@ function coerceArgValue(spec: FrontendToolDescriptor['args'][number], value: unk
         return {ok: true, value: String(value)}
     }
     if (spec.type === 'object') {
-        return isObjectLike(value) && !Array.isArray(value)
+        return isObjectLike(value) && !isArray(value)
             ? {ok: true, value}
             : {ok: false, reason: `参数 ${spec.name} 应为对象，实际为 ${String(value)}`}
     }
     if (spec.type === 'object[]') {
-        return Array.isArray(value) && value.every((item) => isObjectLike(item) && !Array.isArray(item))
+        return isArray(value) && value.every((item) => isObjectLike(item) && !isArray(item))
             ? {ok: true, value}
             : {ok: false, reason: `参数 ${spec.name} 应为对象数组`}
     }
     if (spec.type === 'string[]') {
-        if (!Array.isArray(value)) {
+        if (!isArray(value)) {
             return {ok: false, reason: `参数 ${spec.name} 应为字符串数组，实际为 ${String(value)}`}
         }
-        const list = value.map((item) => String(item)).filter((item) => item !== '')
-        if (spec.required && list.length === 0) {
+        const list = value.map((item) => String(item)).filter((item) => !isEmpty(item))
+        if (spec.required && isEmpty(list)) {
             return {ok: false, reason: `参数 ${spec.name} 不能为空（${spec.description}）`}
         }
         return {ok: true, value: list}
     }
-    return typeof value === 'boolean'
+    return isBoolean(value)
         ? {ok: true, value}
         : {ok: false, reason: `参数 ${spec.name} 应为布尔值`}
 }
@@ -242,7 +242,7 @@ function validateArgs(
     const coerced: Record<string, unknown> = {...args}
     for (const spec of descriptor.args) {
         const value = args[spec.name]
-        if (isNil(value) || value === '') {
+        if (isNil(value) || (isString(value) && !isObjectLike(value) && isEmpty(value))) {
             if (spec.required) {
                 return {ok: false, reason: `缺少必填参数 ${spec.name}（${spec.description}）`}
             }
@@ -261,12 +261,12 @@ const EMPTY_TOOL_ARGS: Readonly<Record<string, unknown>> = Object.freeze({})
 
 /** 解析后端帧里的 args（JSON 字符串）。 */
 export function parseToolArgs(raw: string | undefined | null): Readonly<Record<string, unknown>> {
-    if (!raw) {
+    if (!isString(raw) || isEmpty(raw)) {
         return EMPTY_TOOL_ARGS
     }
     try {
         const parsed: unknown = JSON.parse(raw)
-        if (isObjectLike(parsed) && !Array.isArray(parsed)) {
+        if (isObjectLike(parsed) && !isArray(parsed)) {
             return parsed as Record<string, unknown>
         }
         return EMPTY_TOOL_ARGS
@@ -343,7 +343,7 @@ export function deriveFrontendToolBudgetMs(
     if (absoluteMs !== null) {
         return absoluteMs
     }
-    const serverBudgetMs = typeof timeoutSeconds === 'number' && isFinite(timeoutSeconds) && timeoutSeconds > 0
+    const serverBudgetMs = isNumber(timeoutSeconds) && isFinite(timeoutSeconds) && timeoutSeconds > 0
         ? timeoutSeconds * 1000
         : null
     // 溢出防线：`timeoutSeconds` 有限但 ×1000 溢出为 Infinity（如 1e307）时同样判非法 ——
@@ -405,7 +405,7 @@ function normalizeBudgetMs(value: number | undefined, expiresAt: number | string
     if (absoluteMs !== null) {
         return absoluteMs
     }
-    const requestedMs = typeof value === 'number' && isFinite(value) && value > 0
+    const requestedMs = isNumber(value) && isFinite(value) && value > 0
         ? value
         : FRONTEND_TOOL_TIMEOUT_BUDGET_MS
     return Math.min(requestedMs, TIMER_MAX_DELAY_MS)
@@ -453,7 +453,7 @@ export async function executeFrontendTool(call: FrontendToolCall): Promise<Front
                 call,
                 budgetMs,
                 outcome.elapsedMs,
-                outcome.browserSideEffect || lifetime.browserSideEffect === true
+                outcome.browserSideEffect || defaultTo(lifetime.browserSideEffect, false)
             )
             : outcome.execution
     } finally {
@@ -474,7 +474,7 @@ const liveLifetimes = new Set<UiEventLifetime>()
  * 作废**所有在途**前端工具（用户停止本轮时调用）。
  *
  * <p>语义 = "本轮已被放弃，此后不得再写工作区/步骤/选中集"：标记一置，被抛弃的续体在
- * 下一次 await 之后读到的就是 `abandoned === true`（页面 handler / 登记执行器 / 契约层
+ * 下一次 await 之后读到的就是 `abandoned`（页面 handler / 登记执行器 / 契约层
  * `dispatchUiEvent` 三处同源判据）。已发出的 HTTP 请求无法撤回；回执文案仍由各 handler
  * 如实表述"已提交但未写入当前工作区"。
  */
@@ -533,7 +533,7 @@ async function runWithBudget(
             resolve({
                 kind: 'timeout',
                 elapsedMs: Date.now() - startedAt,
-                browserSideEffect: lifetime.browserSideEffect === true
+                browserSideEffect: defaultTo(lifetime.browserSideEffect, false)
             })
         }, budgetMs)
     })
@@ -550,7 +550,7 @@ async function runWithBudget(
                     return {
                         kind: 'timeout',
                         elapsedMs: settledAt - startedAt,
-                        browserSideEffect: lifetime.browserSideEffect === true
+                        browserSideEffect: defaultTo(lifetime.browserSideEffect, false)
                     }
                 }
                 return {kind: 'settled', execution}
@@ -726,7 +726,7 @@ interface DedupeSlot {
 
 function dedupeSlotOf(call: FrontendToolCall): DedupeSlot | null {
     // 缺 runId（旧调用方 / 单测直调）⇒ 不去重（宁可多执行一次，也不跨轮误杀）。
-    if (call.runId === undefined || call.runId === '' || !DEDUPE_TOOL_NAMES.has(call.name)) {
+    if (call.runId === undefined || isEmpty(call.runId) || !DEDUPE_TOOL_NAMES.has(call.name)) {
         return null
     }
     const scope = `${call.runId}|${currentAiEpoch()}|${currentUiDomVersion()}`
@@ -903,7 +903,7 @@ export async function waitForPageReady(page: WorkspacePageId, timeoutMs = PAGE_R
         () => {
             const workspace = useWorkspaceStore()
             return workspace.pageId === page
-                && (probes.length === 0 || probes.some((name) => getPageHandler(name) !== null))
+                && (isEmpty(probes) || probes.some((name) => getPageHandler(name) !== null))
         },
         (ready) => ready,
         timeoutMs
@@ -945,7 +945,8 @@ function isTaskDetailReady(page: WorkspacePageId): boolean {
         return false
     }
     try {
-        return probe({}) === true
+        const ready = probe({})
+        return isBoolean(ready) && ready
     } catch (error) {
         logCaughtError(error, 'utils/frontend-tools.ts:924')
         return false
@@ -1004,7 +1005,7 @@ export async function waitForTaskBound(
             const workspace = useWorkspaceStore()
             return {
                 pageReady: workspace.pageId === page
-                    && (probes.length === 0 || probes.some((name) => getPageHandler(name) !== null)),
+                    && (isEmpty(probes) || probes.some((name) => getPageHandler(name) !== null)),
                 taskBound: workspace.taskId === String(expectedTaskId),
                 detailReady: isTaskDetailReady(page)
             }
@@ -1236,12 +1237,12 @@ export const WORKSPACE_ACTIONS: readonly WorkspaceAction[] = [
  * 否则只是切页（`open_page`，不碰任务绑定）。
  */
 function resolveNavigateIntent(args: Record<string, unknown>): { page: WorkspacePageId; taskId: string | null } | null {
-    const page = typeof args.page === 'string' ? args.page.toLowerCase() : ''
+    const page = isString(args.page) && !isObjectLike(args.page) ? toLower(args.page) : ''
     if (!isWorkspacePageId(page)) {
         return null
     }
     const rawTaskId = args.taskId
-    const hasTaskId = !isNil(rawTaskId) && rawTaskId !== ''
+    const hasTaskId = !isNil(rawTaskId) && !(isString(rawTaskId) && !isObjectLike(rawTaskId) && isEmpty(rawTaskId))
     const taskId = toTaskIdText(rawTaskId)
     if (hasTaskId && taskId === null) {
         return null
@@ -1291,14 +1292,14 @@ function workspaceActionGate(action: WorkspaceAction, context: WorkspaceSnapshot
         return makeExecution({
             outcome: 'failed',
             availability: 'unavailable',
-            result: `当前页面为${context.pageId}，${action.displayName}只支持：${action.allowPages.join('、')}。请先导航到目标页面再执行。`
+            result: `当前页面为${context.pageId}，${action.displayName}只支持：${join(action.allowPages, '、')}。请先导航到目标页面再执行。`
         })
     }
-    if (action.allowSteps.length > 0 && !action.allowSteps.includes(context.step ?? '')) {
+    if (!isEmpty(action.allowSteps) && !action.allowSteps.includes(context.step ?? '')) {
         return makeExecution({
             outcome: 'failed',
             availability: 'unavailable',
-            result: `当前步骤为${context.step ?? '未进入向导'}，${action.displayName}只支持：${action.allowSteps.join('、')}。${stepMismatchHint(action.name)}`
+            result: `当前步骤为${context.step ?? '未进入向导'}，${action.displayName}只支持：${join(action.allowSteps, '、')}。${stepMismatchHint(action.name)}`
         })
     }
     if (action.needsTask && context.taskId === null) {
@@ -1386,7 +1387,7 @@ async function runRegisteredTool(
         page: context.page,
         taskType: context.taskType,
         step: context.step,
-        uiRegionCount: listAiRegions().length
+        uiRegionCount: size(listAiRegions())
     })) {
         return makeExecution({
             outcome: 'failed',
@@ -1425,7 +1426,7 @@ async function runRegisteredTool(
  * 按其 outcome 语义原样落（经工厂重新包装，结局仍单点）。
  */
 function normalizeExecutorReturn(value: string | FrontendToolExecution): FrontendToolExecution {
-    if (typeof value === 'string') {
+    if (isString(value)) {
         return makeExecution({outcome: 'ok', availability: 'available', result: value})
     }
     return makeExecution({
@@ -1576,27 +1577,27 @@ function interpretHandlerOutcome(
     outcome: unknown,
     label: string
 ): { result: string; outcome: FrontendToolOutcome; reason?: string } {
-    if (typeof outcome === 'string') {
+    if (isString(outcome) && !isObjectLike(outcome)) {
         return {result: outcome, outcome: 'ok'}
     }
     if (isObjectLike(outcome) && 'ok' in (outcome as object)) {
         const structured = outcome as { ok: unknown; reason?: unknown; result?: unknown }
-        if (structured.ok === true) {
-            const result = typeof structured.result === 'string' ? structured.result : `${label}已执行`
+        if (isBoolean(structured.ok) && structured.ok) {
+            const result = isString(structured.result) && !isObjectLike(structured.result) ? structured.result : `${label}已执行`
             return {result, outcome: 'ok'}
         }
-        if (structured.ok === false) {
-            const reason = typeof structured.reason === 'string' && structured.reason !== ''
+        if (isBoolean(structured.ok) && !structured.ok) {
+            const reason = isString(structured.reason) && !isObjectLike(structured.reason) && !isEmpty(structured.reason)
                 ? structured.reason
                 : `${label}执行失败`
             return {result: reason, outcome: 'failed', reason}
         }
     }
     const result = `${label}执行结果未确认`
-    const rawReason = outcome !== null && typeof outcome === 'object' && 'reason' in outcome
+    const rawReason = isObjectLike(outcome) && 'reason' in (outcome as object)
         ? (outcome as { reason?: unknown }).reason
         : undefined
-    const reason = typeof rawReason === 'string' && rawReason !== '' ? rawReason : result
+    const reason = isString(rawReason) && !isObjectLike(rawReason) && !isEmpty(rawReason) ? rawReason : result
     return {result, outcome: 'unknown', reason}
 }
 
@@ -1609,7 +1610,7 @@ function toUiEvent(name: UiEvent['type'], args: Record<string, unknown>): UiEven
     switch (name) {
         case 'open_page': {
             const page = args.page
-            return typeof page === 'string' && isWorkspacePageId(page)
+            return isString(page) && !isObjectLike(page) && isWorkspacePageId(page)
                 ? {type: 'open_page', page}
                 : null
         }
@@ -1630,10 +1631,10 @@ function toUiEvent(name: UiEvent['type'], args: Record<string, unknown>): UiEven
         }
         case 'download': {
             const url = args.url
-            if (typeof url !== 'string' || url === '') {
+            if (!isString(url) || isObjectLike(url) || isEmpty(url)) {
                 return null
             }
-            return typeof args.filename === 'string'
+            return isString(args.filename) && !isObjectLike(args.filename)
                 ? {type: 'download', url, filename: args.filename}
                 : {type: 'download', url}
         }

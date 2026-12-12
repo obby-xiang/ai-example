@@ -4,6 +4,7 @@ import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.ai.observe.SettlementObservationStore;
 import com.example.configmgr.ai.run.PendingToolCall;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
@@ -159,7 +160,7 @@ final class ToolCallEndTrace {
      * {@code BACKEND} 的执行由认领（{@code tryClaimExecution}）独占，不占键位。
      */
     private static boolean isArbitrationRequired(String kind) {
-        return !PendingToolCall.KIND_BACKEND.equals(kind);
+        return !Strings.CS.equals(PendingToolCall.KIND_BACKEND, kind);
     }
 
     private static Object[] pairs(PendingToolCall settled, String toolCallId, String tool, String kind, long ms,

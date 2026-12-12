@@ -2,7 +2,6 @@ package com.example.configmgr.ai.kb;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
-import com.example.configmgr.ai.config.AiJsonUtils;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.Getter;
@@ -32,8 +31,14 @@ import org.apache.lucene.search.TermQuery;
 import org.apache.lucene.search.similarities.BM25Similarity;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.store.FSDirectory;
+import com.example.configmgr.ai.observe.LogSampling;
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.RegExUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
@@ -45,7 +50,6 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -278,6 +282,9 @@ public class KbService {
             this.analyzer.close();
         } catch (Exception e) {
             // 停机阶段继续释放其余资源。
+            if (LogSampling.canAcquire("kb-shutdown-close")) {
+                log.warn("could not close the KB analyzer during shutdown; continuing with remaining resources", e);
+            }
         }
     }
 
@@ -412,7 +419,7 @@ public class KbService {
     public boolean isRefreshNowPerformed(boolean force) {
         Duration refreshWaitBudget = this.properties.getKb().getRefreshWaitBudget();
         KbSource.RefreshBudget budget = KbSource.RefreshBudget.within(refreshWaitBudget);
-        if (this.scheduler == null || Boolean.TRUE.equals(this.refreshWorker.get())) {
+        if (this.scheduler == null || BooleanUtils.isTrue(this.refreshWorker.get())) {
             synchronized (this.refreshMonitor) {
                 if (!isRefreshAdmissionAllowed()) {
                     return false;
@@ -457,6 +464,9 @@ public class KbService {
         } catch (RejectedExecutionException e) {
             clearReloadRunning();
             this.lastError = "KB refresh executor is stopped";
+            if (LogSampling.canAcquire("kb-refresh-rejected")) {
+                log.warn("KB refresh executor is stopped; the refresh request was rejected", e);
+            }
             return null;
         }
     }
@@ -481,6 +491,9 @@ public class KbService {
             Thread.currentThread().interrupt();
             cancelAwaitedRefresh(submission);
             this.lastError = "KB reload wait was interrupted";
+            if (LogSampling.canAcquire("kb-refresh-wait-interrupted")) {
+                log.warn("interrupted while waiting for the KB refresh; the reload was cancelled", e);
+            }
             return false;
         } catch (ExecutionException | CancellationException e) {
             if (e instanceof CancellationException && !submission.started.get()) {
@@ -558,7 +571,7 @@ public class KbService {
             budget.check();
             KbDoc previous = old == null ? null : old.docs.get(meta.id());
             if (previous != null && isSameSha(previous.meta().sha(), meta.sha())) {
-                nextDocs.put(meta.id(), previous.meta().equals(meta) ? previous : previous.withMeta(meta));
+                nextDocs.put(meta.id(), Objects.equals(previous.meta(), meta) ? previous : previous.withMeta(meta));
                 continue;
             }
             String rawContent = fetched.contentFor(meta.id());
@@ -596,7 +609,7 @@ public class KbService {
         if (previous != null) {
             previous.retire();
         }
-        log.info("Business KB index rebuilt: docs={} chunks={} source={} dir={}", nextDocs.size(),
+        log.info("Business KB index rebuilt: docs={} chunks={} source={} dir={}", MapUtils.size(nextDocs),
                 built.chunkCount, source.kind(), buildDir.getFileName());
         return true;
     }
@@ -639,7 +652,7 @@ public class KbService {
         try (Stream<Path> children = Files.list(indexDir)) {
             for (Path path : (Iterable<Path>) children::iterator) {
                 budget.check();
-                if (Files.isDirectory(path) && path.getFileName().toString().startsWith("build-")
+                if (Files.isDirectory(path) && Strings.CS.startsWith(path.getFileName().toString(), "build-")
                         && (live == null || !path.equals(live))) {
                     deleteRecursively(path, budget);
                 }
@@ -647,6 +660,9 @@ public class KbService {
             budget.check();
         } catch (IOException e) {
             // 陈旧目录清理失败不影响当前索引，后续刷新会重试。
+            if (LogSampling.canAcquire("kb-cleanup-stale-build-dir")) {
+                log.warn("could not clean a stale KB build directory; the next refresh will retry", e);
+            }
         }
     }
 
@@ -667,13 +683,19 @@ public class KbService {
                 try {
                     reader.close();
                 } catch (IOException ignored) {
-                    // 构建失败路径：清理优先
+                    // 构建失败路径：清理优先（关闭失败不掩盖原始构建异常）
+                    if (LogSampling.canAcquire("kb-close-reader-on-failure")) {
+                        log.warn("could not close the KB index reader while handling a build failure", ignored);
+                    }
                 }
             }
             try {
                 directory.close();
             } catch (IOException ignored) {
-                // 同上
+                // 同上（关闭失败不掩盖原始构建异常）
+                if (LogSampling.canAcquire("kb-close-dir-on-failure")) {
+                    log.warn("could not close the KB index directory while handling a build failure", ignored);
+                }
             }
             throw e;
         }
@@ -688,9 +710,9 @@ public class KbService {
         try (IndexWriter writer = new IndexWriter(directory, config)) {
             for (KbDoc doc : docs.values()) {
                 budget.check();
-                String aliases = String.join(" ", doc.meta().aliases());
-                String aliasesEn = String.join(" ", doc.meta().aliasesEn());
-                String tags = String.join(" ", doc.meta().tags());
+                String aliases = StringUtils.join(doc.meta().aliases(), " ");
+                String aliasesEn = StringUtils.join(doc.meta().aliasesEn(), " ");
+                String tags = StringUtils.join(doc.meta().tags(), " ");
                 for (KbChunk chunk : doc.chunks()) {
                     budget.check();
                     Document document = new Document();
@@ -742,7 +764,7 @@ public class KbService {
 
     private static void addTerm(Map<String, KbTermEntry> index, String raw, KbTermEntry entry) {
         String normalized = KbText.normalizeTerm(raw);
-        if (normalized.isEmpty()) {
+        if (StringUtils.isEmpty(normalized)) {
             return;
         }
         // 先登记者优先（术语级在前、文档级别名在后），避免后登记的文档别名覆盖明确术语
@@ -756,7 +778,7 @@ public class KbService {
             return KbSearchResult.disabled();
         }
         String trimmed = StringUtils.stripToEmpty(query);
-        if (trimmed.isEmpty()) {
+        if (StringUtils.isEmpty(trimmed)) {
             return KbSearchResult.invalid("Search query is required; provide a business term, section name, or question");
         }
         Snapshot acquired = acquire();
@@ -765,12 +787,12 @@ public class KbService {
         }
         try {
             List<String> terms = analyzeTerms(trimmed);
-            if (terms.isEmpty() || terms.stream().allMatch(String::isBlank)) {
+            if (CollectionUtils.isEmpty(terms) || terms.stream().allMatch(StringUtils::isBlank)) {
                 return KbSearchResult.invalid("Search query has no searchable content because it contains only punctuation or stop words; add business keywords");
             }
             int limit = effectiveTopK(topK);
             RankedResult ranked = rankHits(acquired, terms, limit);
-            if (ranked.hits().isEmpty()) {
+            if (CollectionUtils.isEmpty(ranked.hits())) {
                 return KbSearchResult.noMatch(terms, suggestTitles(trimmed));
             }
             return toSearchResult(ranked, limit, terms);
@@ -802,15 +824,15 @@ public class KbService {
             deduped.put(docId, new ScoredHit(hit, scoreDoc.score));
         }
         List<ScoredHit> ranked = new ArrayList<>(deduped.values());
-        if (ranked.size() > limit) {
+        if (CollectionUtils.size(ranked) > limit) {
             ranked = new ArrayList<>(ranked.subList(0, limit));
         }
         return new RankedResult(ranked, topScore);
     }
 
     private KbSearchResult toSearchResult(RankedResult ranked, int limit, List<String> terms) {
-        List<KbSearchHit> hits = new ArrayList<>(ranked.hits().size());
-        boolean lowConfidence = ranked.hits().size() <= 2;
+        List<KbSearchHit> hits = new ArrayList<>(CollectionUtils.size(ranked.hits()));
+        boolean lowConfidence = CollectionUtils.size(ranked.hits()) <= 2;
         float highThreshold = ranked.topScore() * (float) this.properties.getKb().getMatchHighRatio();
         float mediumThreshold = ranked.topScore() * (float) this.properties.getKb().getMatchMediumRatio();
         for (ScoredHit scored : ranked.hits()) {
@@ -852,25 +874,25 @@ public class KbService {
             CharTermAttribute term = stream.addAttribute(CharTermAttribute.class);
             stream.reset();
             while (stream.incrementToken()) {
-                String value = term.toString().strip();
-                if (!value.isEmpty()) {
+                String value = StringUtils.strip(term.toString());
+                if (!StringUtils.isEmpty(value)) {
                     terms.add(value);
                 }
-                if (terms.size() >= 10) {
+                if (CollectionUtils.size(terms) >= 10) {
                     break;
                 }
             }
             stream.end();
         }
-        return terms.isEmpty() ? List.of() : new ArrayList<>(terms);
+        return CollectionUtils.isEmpty(terms) ? List.of() : new ArrayList<>(terms);
     }
 
     private static String stripPathPrefix(String body, String section) {
         if (body == null) {
             return "";
         }
-        if (section != null && body.startsWith(section + "\n")) {
-            return body.substring(section.length() + 1);
+        if (section != null && Strings.CS.startsWith(body, section + "\n")) {
+            return Strings.CS.removeStart(body, section + "\n");
         }
         return body;
     }
@@ -892,7 +914,7 @@ public class KbService {
         List<String> titles = current.manifest.docs().stream().map(KbDocMeta::title).toList();
         List<String> ranked = new ArrayList<>(titles);
         ranked.sort(Comparator.comparingDouble((String title) -> overlap(query, title)).reversed());
-        int count = Math.min(3, ranked.size());
+        int count = Math.min(3, CollectionUtils.size(ranked));
         return count == 0 ? List.of() : new ArrayList<>(ranked.subList(0, count));
     }
 
@@ -902,20 +924,20 @@ public class KbService {
     static double overlap(String query, String title) {
         Set<String> queryGrams = bigrams(KbText.normalizeTerm(query));
         Set<String> titleGrams = bigrams(KbText.normalizeTerm(title));
-        if (queryGrams.isEmpty() || titleGrams.isEmpty()) {
+        if (CollectionUtils.isEmpty(queryGrams) || CollectionUtils.isEmpty(titleGrams)) {
             return 0;
         }
         long common = queryGrams.stream().filter(titleGrams::contains).count();
-        return (double) common / queryGrams.size();
+        return (double) common / CollectionUtils.size(queryGrams);
     }
 
     private static Set<String> bigrams(String text) {
         Set<String> grams = new HashSet<>();
-        String normalized = text.replaceAll("\\s+", "");
-        for (int i = 0; i + 1 < normalized.length(); i++) {
+        String normalized = RegExUtils.replaceAll(text, "\\s+", "");
+        for (int i = 0; i + 1 < StringUtils.length(normalized); i++) {
             grams.add(normalized.substring(i, i + 2));
         }
-        if (normalized.length() == 1) {
+        if (StringUtils.length(normalized) == 1) {
             grams.add(normalized);
         }
         return grams;
@@ -947,7 +969,7 @@ public class KbService {
             return KbReadResult.notReady();
         }
         try {
-            KbDoc doc = acquired.docs.get(docId.strip());
+            KbDoc doc = acquired.docs.get(StringUtils.strip(docId));
             if (doc == null) {
                 return KbReadResult.docNotFound(docId, docCandidates(acquired, docId));
             }
@@ -972,9 +994,9 @@ public class KbService {
     }
 
     private static KbReadResult readPage(KbDoc doc, KbSection target, int from, int limit, int maxRows) {
-        int scopeStart = target == null ? 0 : Math.min(target.bodyOffset(), doc.content().length());
-        int scopeEnd = target == null ? doc.content().length()
-                : Math.min(Math.max(target.endOffset(), scopeStart), doc.content().length());
+        int scopeStart = target == null ? 0 : Math.min(target.bodyOffset(), StringUtils.length(doc.content()));
+        int scopeEnd = target == null ? StringUtils.length(doc.content())
+                : Math.min(Math.max(target.endOffset(), scopeStart), StringUtils.length(doc.content()));
         int scopeLength = scopeEnd - scopeStart;
         if (from > scopeLength) {
             from = scopeLength;
@@ -1021,25 +1043,25 @@ public class KbService {
     }
 
     private SectionMatch resolveSection(KbDoc doc, String section) {
-        String wanted = section.strip();
+        String wanted = StringUtils.strip(section);
         KbSection exact = null;
         List<KbSection> suffixMatches = new ArrayList<>();
         for (KbSection candidate : doc.sections()) {
-            if (candidate.path().equals(wanted) || candidate.title().equals(wanted)) {
+            if (Strings.CS.equals(candidate.path(), wanted) || Strings.CS.equals(candidate.title(), wanted)) {
                 exact = candidate;
                 break;
             }
-            if (candidate.path().endsWith(" > " + wanted)) {
+            if (Strings.CS.endsWith(candidate.path(), " > " + wanted)) {
                 suffixMatches.add(candidate);
             }
         }
         if (exact != null) {
             return new SectionMatch(exact, List.of());
         }
-        if (suffixMatches.size() == 1) {
+        if (CollectionUtils.size(suffixMatches) == 1) {
             return new SectionMatch(suffixMatches.getFirst(), List.of());
         }
-        List<String> candidates = (suffixMatches.isEmpty() ? nearSections(doc, wanted)
+        List<String> candidates = (CollectionUtils.isEmpty(suffixMatches) ? nearSections(doc, wanted)
                 : suffixMatches.stream().map(KbSection::path).toList());
         return new SectionMatch(null, candidates);
     }
@@ -1063,7 +1085,7 @@ public class KbService {
         if (!enabled()) {
             return KbLookupResult.disabled(nullSafe(term), normalized);
         }
-        if (normalized.isEmpty()) {
+        if (StringUtils.isEmpty(normalized)) {
             return KbLookupResult.error(nullSafe(term), normalized, "Term is required; provide a formal or colloquial term");
         }
         Snapshot acquired = acquire();
@@ -1112,7 +1134,7 @@ public class KbService {
                     this.lastError);
         }
         return new KbStatus(true, true, source.kind(), current.manifest.version(),
-                current.docs.size(), current.chunkCount, current.builtAt, this.lastRefreshAt,
+                MapUtils.size(current.docs), current.chunkCount, current.builtAt, this.lastRefreshAt,
                 this.lastError);
     }
 
@@ -1173,12 +1195,12 @@ public class KbService {
     }
 
     private static boolean isSameDocuments(Snapshot old, Map<String, KbDoc> next) {
-        if (!new ArrayList<>(old.docs.keySet()).equals(new ArrayList<>(next.keySet()))) {
+        if (!Objects.equals(new ArrayList<>(old.docs.keySet()), new ArrayList<>(next.keySet()))) {
             return false;
         }
         for (Map.Entry<String, KbDoc> entry : next.entrySet()) {
             KbDoc previous = old.docs.get(entry.getKey());
-            if (previous == null || !previous.meta().equals(entry.getValue().meta())) {
+            if (previous == null || !Objects.equals(previous.meta(), entry.getValue().meta())) {
                 return false;
             }
         }
@@ -1204,10 +1226,18 @@ public class KbService {
                     Files.deleteIfExists(item);
                 } catch (IOException ignored) {
                     // 关闭失败/占用时保留目录，下次刷新再清（不影响检索面）
+                    if (LogSampling.canAcquire("kb-delete-old-snapshot")) {
+                        log.warn("could not delete an old KB snapshot path; it will be cleaned on a later refresh",
+                                ignored);
+                    }
                 }
             });
         } catch (IOException ignored) {
             // 同上
+            if (LogSampling.canAcquire("kb-delete-old-snapshot")) {
+                log.warn("could not walk an old KB snapshot directory; it will be cleaned on a later refresh",
+                        ignored);
+            }
         }
     }
 
@@ -1227,11 +1257,17 @@ public class KbService {
                     Files.deleteIfExists(item);
                 } catch (IOException ignored) {
                     // 单个文件系统调用不可硬中断；下一可控点再检查预算。
+                    if (LogSampling.canAcquire("kb-delete-build-dir")) {
+                        log.warn("could not delete a KB build path under a refresh budget", ignored);
+                    }
                 }
             }
             budget.check();
         } catch (IOException ignored) {
             // 与无预算的快照清理一致：占用或删除失败留待后续收口。
+            if (LogSampling.canAcquire("kb-delete-build-dir")) {
+                log.warn("could not walk a KB build directory under a refresh budget", ignored);
+            }
         }
     }
 
@@ -1284,7 +1320,7 @@ public class KbService {
             this.searcher = new IndexSearcher(reader);
             this.searcher.setSimilarity(new BM25Similarity());
             this.terms = terms;
-            this.chunkCount = docs.values().stream().mapToInt(doc -> doc.chunks().size()).sum();
+            this.chunkCount = docs.values().stream().mapToInt(doc -> CollectionUtils.size(doc.chunks())).sum();
             this.builtAt = Instant.now();
         }
 
@@ -1317,11 +1353,17 @@ public class KbService {
                 this.reader.close();
             } catch (IOException e) {
                 // 关闭失败不掩盖检索面；目录清理仍继续
+                if (LogSampling.canAcquire("kb-close-snapshot-resources")) {
+                    log.warn("could not close the KB index reader; the search surface is unaffected", e);
+                }
             }
             try {
                 this.directory.close();
             } catch (IOException e) {
                 // 同上
+                if (LogSampling.canAcquire("kb-close-snapshot-resources")) {
+                    log.warn("could not close the KB index directory; the search surface is unaffected", e);
+                }
             }
             deleteRecursively(this.dir);
         }

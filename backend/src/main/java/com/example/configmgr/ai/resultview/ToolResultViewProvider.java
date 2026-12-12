@@ -24,32 +24,32 @@ package com.example.configmgr.ai.resultview;
  */
 public interface ToolResultViewProvider {
 
-	/**
-	 * 是否由本实现为该工具出视图。
-	 */
-	boolean supports(String toolName);
+    /**
+     * 是否由本实现为该工具出视图。
+     */
+    boolean isSupported(String toolName);
 
-	/**
-	 * 构造实时帧的视图（确定性：同输入 ⇒ 同载荷）。
-	 *
-	 * @param toolCallId 本次调用的稳定 id（视图 {@code id} 取 {@code rv-<toolCallId>}）
-	 * @param toolName   工具名（{@code supports} 已命中）
-	 * @param resultText 工具结果原文（仅供"是否为空/是否陈述了截断"一类事实判断，<b>不做反解</b>）
-	 * @return 视图；返回 {@code null} = 本次不出视图（旧卡面），异常也不得穿出执行链
-	 */
-	ResultView build(String toolCallId, String toolName, String resultText);
+    /**
+     * 构造实时帧的视图（确定性：同输入 ⇒ 同载荷）。
+     *
+     * @param toolCallId 本次调用的稳定 id（视图 {@code id} 取 {@code rv-<toolCallId>}）
+     * @param toolName   工具名（{@code isSupported} 已命中）
+     * @param resultText 工具结果原文（仅供"是否为空/是否陈述了截断"一类事实判断，<b>不做反解</b>）
+     * @return 视图；返回 {@code null} = 本次不出视图（旧卡面），异常也不得穿出执行链
+     */
+    ResultView build(String toolCallId, String toolName, String resultText);
 
-	/**
-	 * 带通道标记的构造：{@code historical=true} 表示这是历史归档的<b>重放</b>，不是实时帧。
-	 *
-	 * <p>缺省实现忽略该标记并回落 {@link #build} —— 未声明归档语义的投影器行为逐字不变。
-	 * 声明了归档语义的实现（如 {@code ListTasksResultViewProvider}）必须改用持久化的结果原文，
-	 * <b>不得</b>再查实时业务库（那会用今天的数据改写当时的结论）。
-	 *
-	 * @param historical {@code true} = 历史归档重放
-	 */
-	default ResultView build(String toolCallId, String toolName, String resultText, boolean historical) {
-		return build(toolCallId, toolName, resultText);
-	}
+    /**
+     * 带通道标记的构造：{@code historical=true} 表示这是历史归档的<b>重放</b>，不是实时帧。
+     *
+     * <p>缺省实现忽略该标记并回落 {@link #build} —— 未声明归档语义的投影器行为逐字不变。
+     * 声明了归档语义的实现（如 {@code ListTasksResultViewProvider}）必须改用持久化的结果原文，
+     * <b>不得</b>再查实时业务库（那会用今天的数据改写当时的结论）。
+     *
+     * @param historical {@code true} = 历史归档重放
+     */
+    default ResultView build(String toolCallId, String toolName, String resultText, boolean historical) {
+        return build(toolCallId, toolName, resultText);
+    }
 
 }

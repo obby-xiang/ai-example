@@ -1,6 +1,5 @@
 package com.example.configmgr.ai.tools;
 
-import com.example.configmgr.common.BlankText;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ErrorCodes;
@@ -11,7 +10,6 @@ import com.example.configmgr.ai.tool.PlainTextToolResultConverter;
 import com.example.configmgr.ai.tool.ToolCategory;
 import com.example.configmgr.ai.tool.ToolChannel;
 import com.example.configmgr.ai.tool.ToolMeta;
-import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRisk;
 import com.example.configmgr.ai.tool.ToolScope;
 import com.example.configmgr.ai.run.PendingToolCall;
@@ -33,6 +31,7 @@ import com.example.configmgr.task.entity.TaskFile;
 import com.example.configmgr.task.service.TaskService;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.Tool;
@@ -158,7 +157,7 @@ public class AiTools {
     @ToolCategory(ToolMeta.Category.R)
     public String listConfigDefs() {
         List<ConfigDefinition> defs = definitionService.findAll();
-        if (defs.isEmpty()) {
+        if (CollectionUtils.isEmpty(defs)) {
             return LIST_CONFIG_DEFS_EMPTY_TEXT;
         }
         String rows = defs.stream().map(d ->
@@ -166,7 +165,8 @@ public class AiTools {
                                 LIST_CONFIG_DEFS_ROW_PREFIX, d.getCode(), d.getName(), d.getLevel().name(),
                                 StringUtils.defaultString(d.getDescription())))
                 .collect(Collectors.joining("\n"));
-        return LIST_CONFIG_DEFS_TOTAL_PREFIX + defs.size() + " 个，本次返回 " + defs.size()
+        return LIST_CONFIG_DEFS_TOTAL_PREFIX + CollectionUtils.size(defs) + " 个，本次返回 "
+                + CollectionUtils.size(defs)
                 + " 个，完整目录；层级分布:GLOBAL=" + configLevelCount(defs, ConfigDefinition.ConfigLevel.GLOBAL)
                 + ",COUNTRY=" + configLevelCount(defs, ConfigDefinition.ConfigLevel.COUNTRY)
                 + ",TAX_UNIT=" + configLevelCount(defs, ConfigDefinition.ConfigLevel.TAX_UNIT) + "）\n" + rows;
@@ -221,11 +221,11 @@ public class AiTools {
 
     private String configFieldOptions(ConfigField field) {
         List<SlotDefinition.SlotOption> options = this.definitionSlotCatalog.options(field.getOptionsJson());
-        if (options.isEmpty()) {
+        if (CollectionUtils.isEmpty(options)) {
             return "";
         }
         String values = options.stream()
-                .map(option -> option.value() + (option.value().equals(option.label()) ? "" : "(" + option.label() + ")"))
+                .map(option -> option.value() + (Strings.CS.equals(option.value(), option.label()) ? "" : "(" + option.label() + ")"))
                 .collect(Collectors.joining(","));
         return field.getFieldType() == ConfigField.FieldType.STRING
                 ? " 开放建议(非闭集):" + values : " 可选值:" + values;
@@ -291,7 +291,7 @@ public class AiTools {
     @ToolCategory(ToolMeta.Category.R)
     public String listTasks() {
         List<Task> tasks = taskService.findAll();
-        if (tasks.isEmpty()) {
+        if (CollectionUtils.isEmpty(tasks)) {
             return LIST_TASKS_EMPTY_TEXT;
         }
         String rows = tasks.stream().limit(LIST_TASKS_MAX_ROWS).map(t ->
@@ -300,11 +300,12 @@ public class AiTools {
                                 LIST_TASKS_STEP_TOKEN, t.getCurrentStep(),
                                 LIST_TASKS_STATUS_TOKEN, t.getStatus()))
                 .collect(Collectors.joining("\n"));
-        if (tasks.size() <= LIST_TASKS_MAX_ROWS) {
-            return LIST_TASKS_TOTAL_PREFIX + tasks.size() + " 条，本次返回 " + tasks.size()
+        if (CollectionUtils.size(tasks) <= LIST_TASKS_MAX_ROWS) {
+            return LIST_TASKS_TOTAL_PREFIX + CollectionUtils.size(tasks) + " 条，本次返回 "
+                    + CollectionUtils.size(tasks)
                     + " 条，完整列表）\n" + rows;
         }
-        return rows + "\n" + LIST_TASKS_TOTAL_PREFIX + tasks.size() + LIST_TASKS_TOTAL_SUFFIX;
+        return rows + "\n" + LIST_TASKS_TOTAL_PREFIX + CollectionUtils.size(tasks) + LIST_TASKS_TOTAL_SUFFIX;
     }
 
     @Tool(name = AiToolNames.GET_WORKSPACE_STATE, description = "读取当前页面与工作区绑定任务的状态快照：第一行是当前页面；有任务时返回任务 ID、标题、类型、当前步骤、状态、 最近一条作业（id/类型/状态/进度/错误数）、EXPORT 导出文件数量与编码、选择是否已初始化及已保存配置项； 无作业/无文件时明确返回“无作业/无导出文件”。 选择已初始化且当前集合为空时明确返回“空，已明确清空”；未初始化时返回“未初始化”。 未打开任务时只返回页面与提示，不查询任务、作业或文件；只输出最近一条作业和文件数量/编码， 不输出 storagePath、全部历史作业或文件内容。 任务上下文由宿主提供；不自动创建或选择任务。 需要查找已有任务时改用 list_tasks；需要单个作业详情时改用 check_job_status。本工具只读，不推进步骤或启动作业；不得用于作业启动成功后的进度轮询或终态等待。",
@@ -363,17 +364,17 @@ public class AiTools {
     private void appendExportFiles(StringBuilder sb, Long taskId) {
         List<TaskFile> files = this.taskService.getFiles(taskId);
         List<String> codes = CollectionUtils.emptyIfNull(files).stream()
-                .filter(file -> "EXPORT".equals(file.getFileType()))
+                .filter(file -> Strings.CS.equals("EXPORT", file.getFileType()))
                 .map(TaskFile::getDefCode)
                 .filter(StringUtils::isNotBlank)
                 .toList();
-        if (codes.isEmpty()) {
+        if (CollectionUtils.isEmpty(codes)) {
             sb.append("导出文件: 无导出文件\n");
             return;
         }
-        sb.append("导出文件: ").append(codes.size()).append(" 个（")
+        sb.append("导出文件: ").append(CollectionUtils.size(codes)).append(" 个（")
                 .append(codes.stream().limit(WORKSPACE_FILES_MAX_CODES).collect(Collectors.joining(", ")));
-        int omitted = codes.size() - WORKSPACE_FILES_MAX_CODES;
+        int omitted = CollectionUtils.size(codes) - WORKSPACE_FILES_MAX_CODES;
         if (omitted > 0) {
             sb.append("，… 等 ").append(omitted).append(" 个");
         }
@@ -384,8 +385,8 @@ public class AiTools {
         boolean initialized = TaskSlotResolver.hasPersistedSelection(task);
         List<String> savedCodes = TaskSlotResolver.savedDefCodes(task);
         sb.append("已初始化选择: ").append(initialized).append("\n");
-        if (!savedCodes.isEmpty()) {
-            sb.append("已保存配置项: ").append(String.join(", ", savedCodes)).append("\n");
+        if (!CollectionUtils.isEmpty(savedCodes)) {
+            sb.append("已保存配置项: ").append(StringUtils.join(savedCodes, ", ")).append("\n");
         } else if (initialized) {
             sb.append("已保存配置项: （空，已明确清空）\n");
         } else {
@@ -483,7 +484,7 @@ public class AiTools {
         Long currentTaskId = envelope == null ? null : JsonValues.longValueExact(envelope.context().get("taskId"));
         try {
             if (continuationOfTaskId != null
-                    && (continuationOfTaskId <= 0L || !continuationOfTaskId.equals(currentTaskId))) {
+                    && (continuationOfTaskId <= 0L || !Objects.equals(continuationOfTaskId, currentTaskId))) {
                 throw new ConflictException(ErrorCodes.TARGET_INVALID,
                         "Task #" + continuationOfTaskId
                                 + " is not the task bound to the current context; no task was created or continued");

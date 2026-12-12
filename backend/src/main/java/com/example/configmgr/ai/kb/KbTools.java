@@ -11,7 +11,9 @@ import com.example.configmgr.ai.tool.ToolRisk;
 import com.example.configmgr.ai.tool.ToolScope;
 import com.example.configmgr.common.ConflictException;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -141,12 +143,12 @@ public class KbTools {
 
     private String renderSearch(KbSearchResult result, int topK) {
         StringBuilder sb = new StringBuilder();
-        sb.append("状态: ").append(result.state().name().toLowerCase()).append('\n');
-        sb.append("查询词: ").append(String.join(", ", result.searchedTerms())).append('\n');
+        sb.append("状态: ").append(StringUtils.lowerCase(result.state().name())).append('\n');
+        sb.append("查询词: ").append(StringUtils.join(result.searchedTerms(), ", ")).append('\n');
         if (result.state() == KbSearchResult.State.NO_MATCH) {
             sb.append("未检索到相关知识。\n");
-            if (!result.suggestions().isEmpty()) {
-                sb.append("可参考的标题: ").append(String.join("；", result.suggestions())).append('\n');
+            if (!CollectionUtils.isEmpty(result.suggestions())) {
+                sb.append("可参考的标题: ").append(StringUtils.join(result.suggestions(), "；")).append('\n');
                 // 候选只用于换词重查：不带 doc_id（真机 K-10 的泄漏面），且必须说清它不是命中
                 sb.append("提示: 以上仅为近似标题，不是命中；只用于换用同义词/正式名称重查，"
                         + "不得在答复中列举或引用。\n");
@@ -155,7 +157,7 @@ public class KbTools {
                     + "并建议用户联系对应业务负责人。\n");
             return sb.toString();
         }
-        sb.append("命中: ").append(result.hits().size()).append(" 条（top_k=").append(topK).append("）\n");
+        sb.append("命中: ").append(CollectionUtils.size(result.hits())).append(" 条（top_k=").append(topK).append("）\n");
         int index = 1;
         for (KbSearchHit hit : result.hits()) {
             sb.append(index++).append(") doc_id=").append(hit.docId())
@@ -234,8 +236,8 @@ public class KbTools {
             }
             int nextChars = pageChars;
             int excessChars = Math.max(
-                    budget.maxChars() > 0 ? rendered.length() - budget.maxChars() : 0,
-                    body.length() - KbText.bodyBudget());
+                    budget.maxChars() > 0 ? StringUtils.length(rendered) - budget.maxChars() : 0,
+                    StringUtils.length(body) - KbText.bodyBudget());
             if (excessChars > 0 && pageChars > MIN_PAGE_CHARS) {
                 nextChars = Math.max(MIN_PAGE_CHARS, pageChars - excessChars - 1);
             }
@@ -267,10 +269,10 @@ public class KbTools {
         if (budget.maxRows() > 0 && ToolResultLimiter.rowsOf(rendered) > budget.maxRows()) {
             return false;
         }
-        if (budget.maxChars() > 0 && rendered.length() > budget.maxChars()) {
+        if (budget.maxChars() > 0 && StringUtils.length(rendered) > budget.maxChars()) {
             return false;
         }
-        return rendered.endsWith(KbText.CLOSE) && rendered.contains("[truncated=");
+        return Strings.CS.endsWith(rendered, KbText.CLOSE) && Strings.CS.contains(rendered, "[truncated=");
     }
 
     private String renderRead(KbReadResult result, String docId) {
@@ -280,7 +282,7 @@ public class KbTools {
             sb.append(" | section=").append(result.section());
         }
         sb.append('\n');
-        if (!result.toc().isEmpty()) {
+        if (!CollectionUtils.isEmpty(result.toc())) {
             sb.append("--- 目录 ---\n");
             for (String line : result.toc()) {
                 sb.append(line).append('\n');
@@ -297,7 +299,7 @@ public class KbTools {
     }
 
     private static String candidateLine(List<String> candidates) {
-        if (candidates.isEmpty()) {
+        if (CollectionUtils.isEmpty(candidates)) {
             return "";
         }
         return "候选: " + candidates.stream().limit(3).collect(Collectors.joining("；")) + "\n";
@@ -323,7 +325,7 @@ public class KbTools {
         if (result.disabled()) {
             throw disabled();
         }
-        if (!result.error().isEmpty()) {
+        if (!StringUtils.isEmpty(result.error())) {
             throw incomplete("KB term lookup");
         }
         if (!result.found()) {
@@ -331,8 +333,8 @@ public class KbTools {
             sb.append("found=false | term=").append(result.term())
                     .append(" | normalized=").append(result.normalized()).append('\n');
             sb.append("未找到该术语的预制解释。\n");
-            if (!result.suggestions().isEmpty()) {
-                sb.append("相近的预制术语: ").append(String.join("；", result.suggestions())).append('\n');
+            if (!CollectionUtils.isEmpty(result.suggestions())) {
+                sb.append("相近的预制术语: ").append(StringUtils.join(result.suggestions(), "；")).append('\n');
             }
             sb.append("next=use kb_search：请用 kb_search 检索该术语（原词 + 同义词并行），"
                     + "必要时用 kb_read_doc 读原文；仍无结果时明说未找到，不要编造解释。\n");

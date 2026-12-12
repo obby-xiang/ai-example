@@ -2,6 +2,7 @@ package com.example.configmgr.ai.history;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.context.ToolResultClearing;
+import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolOutcome;
@@ -14,9 +15,11 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.ListUtils;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -41,6 +44,7 @@ import java.util.function.Predicate;
  * 才投影为 assistant，其他合成提示仍由 {@link SyntheticMessages#isSynthetic(Message)} 过滤。
  * 来源只存于转录条目，公开历史载荷不透出该来源或摘要的内部 reasoning。
  */
+@Slf4j
 public final class TranscriptEntries {
 
     private static final String REASONING_KEY = "reasoningContent";
@@ -158,7 +162,7 @@ public final class TranscriptEntries {
         int currentRunStart = currentRunStart(messages);
         List<TranscriptEntry> out = new ArrayList<>();
         long atMs = System.currentTimeMillis();
-        for (int i = 0; i < messages.size(); i++) {
+        for (int i = 0; i < CollectionUtils.size(messages); i++) {
             Message message = messages.get(i);
             if (message == null) {
                 continue;
@@ -180,12 +184,12 @@ public final class TranscriptEntries {
                 out.addAll(toolEntries(toolResponse, pendings, statuses, executedInLedger, runId, turnStartedAtMs, atMs));
             }
         }
-        return out.isEmpty() ? List.of() : out;
+        return CollectionUtils.isEmpty(out) ? List.of() : out;
     }
 
     private static int lastAssistantIndex(List<Message> messages) {
         int lastAssistant = -1;
-        for (int i = 0; i < messages.size(); i++) {
+        for (int i = 0; i < CollectionUtils.size(messages); i++) {
             if (messages.get(i) instanceof AssistantMessage) {
                 lastAssistant = i;
             }
@@ -195,7 +199,7 @@ public final class TranscriptEntries {
 
     private static int currentRunStart(List<Message> messages) {
         int currentRunStart = -1;
-        for (int i = 0; i < messages.size(); i++) {
+        for (int i = 0; i < CollectionUtils.size(messages); i++) {
             if (messages.get(i) instanceof UserMessage user && !SyntheticMessages.isSynthetic(user)) {
                 currentRunStart = i;
             }
@@ -224,14 +228,14 @@ public final class TranscriptEntries {
                                           Map<String, Object> states) {
         String reasoning = stringOf(assistant.getMetadata(), REASONING_KEY);
         List<TranscriptEntry.ToolCallView> effectiveCalls = ListUtils.emptyIfNull(calls);
-        if (reasoning == null || effectiveCalls.isEmpty()) {
+        if (reasoning == null || CollectionUtils.isEmpty(effectiveCalls)) {
             return reasoning;
         }
         Map<String, Object> effectiveStates = MapUtils.emptyIfNull(states);
         for (TranscriptEntry.ToolCallView call : effectiveCalls) {
             Object state = call == null ? null : effectiveStates.get(call.id());
             if (!(state instanceof Map<?, ?> values)
-                    || !Boolean.FALSE.equals(values.get("transcriptReasoningVisible"))) {
+                    || !Objects.equals(Boolean.FALSE, values.get("transcriptReasoningVisible"))) {
                 return reasoning;
             }
         }
@@ -256,12 +260,12 @@ public final class TranscriptEntries {
         }
         List<TranscriptEntry.ToolCallView> calls = toolCalls(assistant);
         Map<String, Object> states = mapOf(metadata, TOOL_CALL_STATES_KEY);
-        String entryId = calls.isEmpty() ? textEntryId(runId, assistant, index) : assistantEntryId(runId, calls);
+        String entryId = CollectionUtils.isEmpty(calls) ? textEntryId(runId, assistant, index) : assistantEntryId(runId, calls);
         return new TranscriptEntry(entryId, "assistant", runId, turnStartedAtMs, atMs, assistant.getText(),
                 visibleReasoning(assistant, calls, states),
-                metadata != null && Boolean.TRUE.equals(metadata.get(STOPPED_KEY)) ? Boolean.TRUE : null,
-                metadata != null && Boolean.TRUE.equals(metadata.get(TRUNCATED_KEY)) ? Boolean.TRUE : null,
-                calls.isEmpty() ? null : calls, states, null, null, null, null, null, null, null, null, null, null,
+                metadata != null && Objects.equals(Boolean.TRUE, metadata.get(STOPPED_KEY)) ? Boolean.TRUE : null,
+                metadata != null && Objects.equals(Boolean.TRUE, metadata.get(TRUNCATED_KEY)) ? Boolean.TRUE : null,
+                CollectionUtils.isEmpty(calls) ? null : calls, states, null, null, null, null, null, null, null, null, null, null,
                 stringOf(metadata, ERROR_CODE_KEY), stringOf(metadata, ERROR_MESSAGE_KEY), null, null, null, null);
     }
 
@@ -291,7 +295,7 @@ public final class TranscriptEntries {
                     facts.code(), facts.truncated(), facts.strategy(), facts.originalChars(), facts.returnedChars(),
                     null, null, pending.effectiveOutcome().wire(), null, null, null));
         }
-        return out.isEmpty() ? List.of() : out;
+        return CollectionUtils.isEmpty(out) ? List.of() : out;
     }
 
     /**
@@ -313,7 +317,7 @@ public final class TranscriptEntries {
             }
             statuses.put(pending.getToolCallId(), settledStatus(pending, executedInLedger));
         }
-        return statuses.isEmpty() ? Map.of() : statuses;
+        return MapUtils.isEmpty(statuses) ? Map.of() : statuses;
     }
 
     /**
@@ -335,7 +339,7 @@ public final class TranscriptEntries {
             }
             states.put(pending.getToolCallId(), toolCallState(pending, status));
         }
-        return states.isEmpty() ? Map.of() : states;
+        return MapUtils.isEmpty(states) ? Map.of() : states;
     }
 
     /**
@@ -364,7 +368,7 @@ public final class TranscriptEntries {
         state.put("status", status);
         state.put("transcriptSegmentRequired", pending.isTranscriptSegmentRequired());
         state.put("transcriptReasoningVisible", pending.isTranscriptReasoningVisible());
-        if (!PendingToolCall.PENDING.equals(status) && !PendingToolCall.APPROVED.equals(status)) {
+        if (!Objects.equals(PendingToolCall.PENDING, status) && !Objects.equals(PendingToolCall.APPROVED, status)) {
             ToolOutcome persisted = ToolOutcome.fromWire(pending.getOutcome());
             state.put("outcome", (persisted == null ? ToolOutcome.UNKNOWN : persisted).wire());
         }
@@ -383,18 +387,28 @@ public final class TranscriptEntries {
         if (pending.getResolvedAtMs() > 0) {
             state.put("decidedAt", pending.getResolvedAtMs());
         }
-        if (PendingToolCall.KIND_FRONTEND.equals(kind) && ToolOutcome.fromWire(pending.getOutcome()) == ToolOutcome.OK
+        if (Objects.equals(PendingToolCall.KIND_FRONTEND, kind)
+                && ToolOutcome.fromWire(pending.getOutcome()) == ToolOutcome.OK
                 && isJsonObjectDocument(pending.getResultText())) {
             state.put("submittedValues", pending.getResultText());
         }
         putConfirmedExportValues(state, pending, kind, status);
+        putToolCallDisplayState(state, pending, code, kind);
+        return state;
+    }
+
+    /**
+     * 写入工具调用的展示派生字段；插入顺序与 {@link #toolCallState} 的既有响应形状保持一致。
+     */
+    private static void putToolCallDisplayState(Map<String, Object> state, PendingToolCall pending,
+                                                String code, String kind) {
         Map<String, Object> target = ToolResultEnvelope.targetOf(pending.getArguments(), pending.getCreatedTaskId(),
                 pending.getCreatedJobId());
         if (MapUtils.isNotEmpty(target)) {
             state.put("target", target);
         }
         Map<String, Object> userTextArgs = new LinkedHashMap<>();
-        if (ErrorCodes.PRECHECK_FAILED.equals(code)) {
+        if (Objects.equals(ErrorCodes.PRECHECK_FAILED, code)) {
             userTextArgs.putAll(ToolResultUserText.preflightUserTextArgs(pending.getPreflight()));
         }
         Map<String, Object> displayArgs = new LinkedHashMap<>(target);
@@ -406,11 +420,10 @@ public final class TranscriptEntries {
         if (MapUtils.isNotEmpty(userTextArgs)) {
             state.put("userTextArgs", userTextArgs);
         }
-        Map<String, Object> preflight = displayPreflight(pending.getPreflight());
-        if (preflight != null) {
-            state.put("preflight", preflight);
+        DisplayPreflight preflight = readDisplayPreflight(pending.getPreflight());
+        if (preflight.isPresent()) {
+            state.put("preflight", preflight.value());
         }
-        return state;
     }
 
     /**
@@ -433,6 +446,10 @@ public final class TranscriptEntries {
             JsonNode node = JSON_DOCUMENT_READER.readValue(text);
             return node != null && node.isObject();
         } catch (JsonProcessingException ex) {
+            if (LogSampling.canAcquire("transcript-json-object-check-failed")) {
+                log.warn("transcript json object check failed chars={} (treated as not an object)",
+                        StringUtils.length(text), ex);
+            }
             return false;
         }
     }
@@ -443,12 +460,13 @@ public final class TranscriptEntries {
      */
     private static void putConfirmedExportValues(Map<String, Object> state, PendingToolCall pending,
                                                  String kind, String status) {
-        if (!PendingToolCall.KIND_CONFIRM.equals(kind) || !AiToolNames.START_EXPORT.equals(pending.getName())) {
+        if (!Objects.equals(PendingToolCall.KIND_CONFIRM, kind)
+                || !Objects.equals(AiToolNames.START_EXPORT, pending.getName())) {
             return;
         }
-        boolean accepted = (PendingToolCall.APPROVED.equals(status)
-                && PendingToolCall.APPROVED.equals(pending.getStatus()))
-                || (PendingToolCall.EXECUTED.equals(status)
+        boolean accepted = (Objects.equals(PendingToolCall.APPROVED, status)
+                && Objects.equals(PendingToolCall.APPROVED, pending.getStatus()))
+                || (Objects.equals(PendingToolCall.EXECUTED, status)
                 && ToolOutcome.fromWire(pending.getOutcome()) == ToolOutcome.OK);
         if (!accepted) {
             return;
@@ -484,6 +502,10 @@ public final class TranscriptEntries {
             projected.set("fingerprint", fingerprint);
             return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(projected);
         } catch (JsonProcessingException ex) {
+            if (LogSampling.canAcquire("transcript-export-values-parse-failed")) {
+                log.warn("transcript export values parse failed argsChars={} (treated as absent)",
+                        StringUtils.length(argumentsJson), ex);
+            }
             return null;
         }
     }
@@ -491,8 +513,8 @@ public final class TranscriptEntries {
     /**
      * 预检报告 → 展示摘要（白名单 {@link #PREFLIGHT_DISPLAY_KEYS}）。
      *
-     * <p>没有 target（渲染不出业务标题）或白名单全空 ⇒ {@code null}：不写空键，旧载荷语义不变
-     * （前端"没有就不显示预检区"，卡头回落工具名）。
+     * <p>没有 target（渲染不出业务标题）或白名单全空 ⇒ 空 Map（调用方按 {@code MapUtils.isNotEmpty}
+     * 判断，不写空键），旧载荷语义不变（前端"没有就不显示预检区"，卡头回落工具名）。
      *
      * <p>同一份摘要有两个出口：展示历史（{@code toolCallStates.preflight}）与
      * {@code tool_result} 帧（刷新恢复的全量帧重放会跳过已决工具的 {@code suspended}/
@@ -500,8 +522,12 @@ public final class TranscriptEntries {
      * 两处必须同源，避免"刷新看到的卡"与"历史看到的卡"各说一套。
      */
     public static Map<String, Object> displayPreflight(Map<String, Object> preflight) {
+        return readDisplayPreflight(preflight).value();
+    }
+
+    private static DisplayPreflight readDisplayPreflight(Map<String, Object> preflight) {
         if (MapUtils.isEmpty(preflight) || !hasDisplayValue(preflight.get("target"))) {
-            return null;
+            return DisplayPreflight.absent();
         }
         Map<String, Object> out = new LinkedHashMap<>();
         for (String key : PREFLIGHT_DISPLAY_KEYS) {
@@ -510,7 +536,13 @@ public final class TranscriptEntries {
                 out.put(key, value);
             }
         }
-        return MapUtils.isEmpty(out) ? null : out;
+        return MapUtils.isEmpty(out) ? DisplayPreflight.absent() : new DisplayPreflight(true, out);
+    }
+
+    private record DisplayPreflight(boolean isPresent, Map<String, Object> value) {
+        private static DisplayPreflight absent() {
+            return new DisplayPreflight(false, Map.of());
+        }
     }
 
     /**
@@ -547,7 +579,7 @@ public final class TranscriptEntries {
             }
             Map<String, Object> merged = new LinkedHashMap<>(currentState);
             carryPreflightState(merged, older);
-            if (!merged.equals(currentState)) {
+            if (ObjectUtils.notEqual(merged, currentState)) {
                 states.put(previousState.getKey(), merged);
                 changed = true;
             }
@@ -567,9 +599,9 @@ public final class TranscriptEntries {
         }
         Map<String, Object> current = asMap(newerState.get("preflight"));
         if (current == MISSING_MAP) {
-            Map<String, Object> carried = displayPreflight(older);
-            if (carried != null) {
-                newerState.put("preflight", carried);
+            DisplayPreflight carried = readDisplayPreflight(older);
+            if (carried.isPresent()) {
+                newerState.put("preflight", carried.value());
             }
             return newerState;
         }
@@ -622,7 +654,7 @@ public final class TranscriptEntries {
      */
     public static String settledStatus(PendingToolCall pending, Predicate<String> executedInLedger) {
         String status = pending.getStatus();
-        if (!PendingToolCall.PENDING.equals(status) && !PendingToolCall.APPROVED.equals(status)) {
+        if (!Objects.equals(PendingToolCall.PENDING, status) && !Objects.equals(PendingToolCall.APPROVED, status)) {
             return status;
         }
         if (ToolOutcome.fromWire(pending.getOutcome()) == ToolOutcome.BLOCKED) {
@@ -633,7 +665,7 @@ public final class TranscriptEntries {
         }
         String toolCallId = pending.getToolCallId();
         boolean ledgerHit = executedInLedger != null && toolCallId != null
-                && Boolean.TRUE.equals(executedInLedger.test(toolCallId));
+                && executedInLedger.test(toolCallId);
         return ledgerHit ? PendingToolCall.EXECUTED : status;
     }
 
@@ -642,29 +674,30 @@ public final class TranscriptEntries {
      * （记忆收敛侧与 transcript 都委托到这里；不写数量，增删状态时不必同步改注释）。
      */
     public static boolean isSettledStatus(String status) {
-        return PendingToolCall.EXECUTED.equals(status)
-                || PendingToolCall.REJECTED.equals(status)
-                || PendingToolCall.REJECTED_ARGUMENTS.equals(status)
-                || PendingToolCall.TIMEOUT.equals(status)
-                || PendingToolCall.FRONTEND_RESULT.equals(status)
-                || PendingToolCall.FRONTEND_CANCELLED.equals(status)
-                || PendingToolCall.CANCELLED.equals(status)
-                || PendingToolCall.BLOCKED.equals(status)
-                || PendingToolCall.SKIPPED.equals(status)
-                || PendingToolCall.PRECHECK_FAILED.equals(status);
+        return Objects.equals(PendingToolCall.EXECUTED, status)
+                || Objects.equals(PendingToolCall.REJECTED, status)
+                || Objects.equals(PendingToolCall.REJECTED_ARGUMENTS, status)
+                || Objects.equals(PendingToolCall.TIMEOUT, status)
+                || Objects.equals(PendingToolCall.FRONTEND_RESULT, status)
+                || Objects.equals(PendingToolCall.FRONTEND_CANCELLED, status)
+                || Objects.equals(PendingToolCall.CANCELLED, status)
+                || Objects.equals(PendingToolCall.BLOCKED, status)
+                || Objects.equals(PendingToolCall.SKIPPED, status)
+                || Objects.equals(PendingToolCall.PRECHECK_FAILED, status);
     }
 
     /**
      * 条目态 → 决策口径（APPROVED → approved / 拒绝 → rejected / 取消 → cancel；其它 null）。
      */
     private static String decisionOf(String status) {
-        if (PendingToolCall.APPROVED.equals(status)) {
+        if (Objects.equals(PendingToolCall.APPROVED, status)) {
             return "approved";
         }
-        if (PendingToolCall.REJECTED.equals(status) || PendingToolCall.REJECTED_ARGUMENTS.equals(status)) {
+        if (Objects.equals(PendingToolCall.REJECTED, status)
+                || Objects.equals(PendingToolCall.REJECTED_ARGUMENTS, status)) {
             return "rejected";
         }
-        if (PendingToolCall.CANCELLED.equals(status)) {
+        if (Objects.equals(PendingToolCall.CANCELLED, status)) {
             return "cancel";
         }
         return null;
@@ -700,7 +733,7 @@ public final class TranscriptEntries {
         if (!assistant.hasToolCalls()) {
             return List.of();
         }
-        List<TranscriptEntry.ToolCallView> calls = new ArrayList<>(assistant.getToolCalls().size());
+        List<TranscriptEntry.ToolCallView> calls = new ArrayList<>(CollectionUtils.size(assistant.getToolCalls()));
         for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
             calls.add(new TranscriptEntry.ToolCallView(call.id(), call.type(), call.name(), call.arguments()));
         }
@@ -744,6 +777,9 @@ public final class TranscriptEntries {
             return new EnvelopeFacts(envelopeCode, Boolean.TRUE, envelope.strategy(), envelope.originalChars(),
                     envelope.returnedChars());
         } catch (RuntimeException ex) {
+            if (LogSampling.canAcquire("transcript-envelope-facts-failed")) {
+                log.warn("transcript envelope facts read failed code={} (treated as absent)", code, ex);
+            }
             return new EnvelopeFacts(code, null, null, null, null);
         }
     }

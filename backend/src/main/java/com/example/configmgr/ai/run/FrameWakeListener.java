@@ -4,6 +4,7 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -316,7 +317,7 @@ public class FrameWakeListener {
      * 当前登记句柄数（诊断/断言用：被提升的客人关闭后必须归零，否则写出器被 map 引用）。
      */
     synchronized int registrationCount() {
-        return this.registrations.size();
+        return CollectionUtils.size(this.registrations);
     }
 
     /**
@@ -341,13 +342,13 @@ public class FrameWakeListener {
             }
             bucket.confirmed.remove(target);
             boolean subscribed = bucket.state == State.SUBSCRIBED;
-            if (bucket.targets.isEmpty()) {
+            if (CollectionUtils.isEmpty(bucket.targets)) {
                 // 立刻摘桶 ⇒ 继任者可以马上建新桶订阅（不等旧退订完成）；
                 // 旧退订只摘自己的句柄，晚到也碰不到继任的监听器。
                 released = bucket.subscription;
                 dropBucket(registration.key(), bucket);
                 // 订阅还在途时句柄为 null（发起方返回时会自己走"无可确认持有者 ⇒ 按句柄补偿退订"）。
-            } else if (subscribed && bucket.confirmed.isEmpty()) {
+            } else if (subscribed && CollectionUtils.isEmpty(bucket.confirmed)) {
                 // 最后一个确认者离开，但桶里还有存活目标
                 // （订阅在途时登记、拿到"未确认"的客人）—— 它们<b>仍在正常收流</b>，只是调用方还没再
                 // 登记过。整桶摘掉会让这条 run 的跨实例唤醒从这一刻起静默缺席，直到客人自己再出帧/重挂
@@ -405,7 +406,7 @@ public class FrameWakeListener {
             return 0;
         }
         Bucket bucket = this.buckets.get(keyOf(identity, runId));
-        return bucket == null ? 0 : bucket.targets.size();
+        return bucket == null ? 0 : CollectionUtils.size(bucket.targets);
     }
 
     /**
@@ -415,7 +416,7 @@ public class FrameWakeListener {
         Bucket bucket;
         synchronized (this) {
             bucket = this.buckets.get(key);
-            if (bucket == null || bucket.targets.isEmpty()) {
+            if (bucket == null || CollectionUtils.isEmpty(bucket.targets)) {
                 return;
             }
             bucket.pendingWakeUpper = Math.max(bucket.pendingWakeUpper, upperBoundSeq);
@@ -428,7 +429,7 @@ public class FrameWakeListener {
             List<WakeTarget> snapshot;
             long upper;
             synchronized (this) {
-                if (this.buckets.get(key) != bucket || bucket.targets.isEmpty()) {
+                if (this.buckets.get(key) != bucket || CollectionUtils.isEmpty(bucket.targets)) {
                     return;
                 }
                 upper = bucket.pendingWakeUpper;

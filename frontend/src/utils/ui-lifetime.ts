@@ -2,16 +2,17 @@
  * 页面侧的"本次前端工具已作废"判据（预算到点 / 用户停止共用同一标记）。
  *
  * <p>为什么单列：两个向导的写入口（选配置 / 设条件 / 推进步骤）都要在**每个 await 之后、
- * 每次写页面态或工作区之前**读同一个判据。三处各写一遍 `lifetime?.abandoned === true`
+ * 每次写页面态或工作区之前**读同一个判据。三处各写一遍 `lifetime?.abandoned` 判断
  * 迟早漂移；文案也只该有一份（与契约层 `dispatchUiEvent` 的"预算已到点"口径一致）。
  *
  * <p>缺省（用户手点 / 单测直调）不传 lifetime ⇒ `isUiAbandoned` 恒 false，行为与改动前一致。
  */
+import { defaultTo, isEmpty, join, size } from 'lodash'
 import type { UiEventLifetime } from '@/types/workspace'
 
 /** 本次执行是否已作废（预算到点，或用户停止了本轮）。 */
 export function isUiAbandoned(lifetime?: UiEventLifetime): boolean {
-  return lifetime?.abandoned === true
+  return defaultTo(lifetime?.abandoned, false)
 }
 
 /**
@@ -38,12 +39,12 @@ export function uiStepAbandonedReply(
   savedDefs: readonly string[] = []
 ): { ok: false; reason: string } {
   const base = reason ?? '前端工具预算已到点或本轮已停止：步骤未推进'
-  if (savedDefs.length === 0) {
+  if (isEmpty(savedDefs)) {
     return { ok: false, reason: base }
   }
   return {
     ok: false,
-    reason: `${base}；其中 ${savedDefs.length} 个配置项（${savedDefs.join('、')}）的编辑内容已写回服务端文件`
+    reason: `${base}；其中 ${size(savedDefs)} 个配置项（${join(savedDefs, '、')}）的编辑内容已写回服务端文件`
   }
 }
 

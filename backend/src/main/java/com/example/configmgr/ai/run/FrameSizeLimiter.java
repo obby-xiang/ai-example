@@ -3,7 +3,9 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.tool.TruncationContract;
 import com.example.configmgr.common.GraphemeText;
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.observe.LogSampling;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.StringUtils;
 
@@ -114,7 +116,7 @@ public final class FrameSizeLimiter {
         if (full == null) {
             return null;
         }
-        if (maxBytes <= 0 || full.length <= maxBytes) {
+        if (maxBytes <= 0 || ArrayUtils.getLength(full) <= maxBytes) {
             return full;   // 未超限：一字不改，直接复用本次序列化结果
         }
 
@@ -123,7 +125,7 @@ public final class FrameSizeLimiter {
         for (String field : TRUNCATABLE_FIELDS) {
             if (frame.get(field) instanceof String value) {
                 fields.add(field);
-                originalChars.put(field, value.length());
+                originalChars.put(field, StringUtils.length(value));
             }
         }
         int budget = maxBytes - overhead(frame, fields) - STRUCTURE_MARGIN_BYTES;
@@ -138,18 +140,20 @@ public final class FrameSizeLimiter {
             if (retry == null) {
                 return null;
             }
-            if (retry.length <= maxBytes) {
-                logDownsampled(frame, full.length, retry.length, maxBytes, StringUtils.join(fields, ","), chars[0], chars[1]);
+            if (ArrayUtils.getLength(retry) <= maxBytes) {
+                logDownsampled(frame, ArrayUtils.getLength(full), ArrayUtils.getLength(retry), maxBytes,
+                        StringUtils.join(fields, ","), chars[0], chars[1]);
                 return retry;
             }
             // 复测仍超：按超出量收缩预算再算一轮
-            budget = Math.max(0, budget - (retry.length - maxBytes) - STRUCTURE_MARGIN_BYTES);
+            budget = Math.max(0,
+                    budget - (ArrayUtils.getLength(retry) - maxBytes) - STRUCTURE_MARGIN_BYTES);
         }
         // 迭代到上限仍不满足（超限来自不可截字段）：只挂标记，保持 JSON 合法（绝不字节截断）
         markTruncated(frame, fields, originalChars, TruncationContract.NOTICE_CODE_FRAME_LIMIT_UNREACHED);
         log.warn("SSE frame over limit with non-truncatable fields dominant type={} "
                         + "original={} limit={} fields={} (marked but still above limit)",
-                frame.get("type"), full.length, maxBytes, StringUtils.join(fields, ","));
+                frame.get("type"), ArrayUtils.getLength(full), maxBytes, StringUtils.join(fields, ","));
         return serialize(frame);
     }
 
@@ -222,22 +226,23 @@ public final class FrameSizeLimiter {
         byte[] empty = serialize(probe);
         if (empty == null) {
             throw new IllegalStateException("Failed to serialize frame skeleton: type=" + frame.get("type") + " key=" + field
-                    + " limit=" + maxBytes + " originalChars=" + value.length());
+                    + " limit=" + maxBytes + " originalChars=" + StringUtils.length(value));
         }
-        int budget = maxBytes - empty.length;
+        int budget = maxBytes - ArrayUtils.getLength(empty);
         if (budget <= 0) {
-            throw tooSmall(frame, field, maxBytes, empty.length, value.length(), null, "Frame skeleton already fills the frame limit");
+            throw tooSmall(frame, field, maxBytes, ArrayUtils.getLength(empty), StringUtils.length(value), null,
+                    "Frame skeleton already fills the frame limit");
         }
-        if (value.isEmpty()) {
+        if (StringUtils.isEmpty(value)) {
             return List.of(value);
         }
         // 整帧字节 = 空值骨架 + 该片段的转义后字节（两侧引号已在骨架里），故预算即 budget。
         List<String> chunks = new ArrayList<>();
         int offset = 0;
-        while (offset < value.length()) {
-            String rest = value.substring(offset);
-            chunks.add(fitChunk(rest, frame, field, probe, maxBytes, budget, empty.length, value.length()));
-            offset += chunks.getLast().length();
+        while (offset < StringUtils.length(value)) {
+            String rest = StringUtils.substring(value, offset);
+            chunks.add(fitChunk(rest, frame, field, probe, maxBytes, budget, ArrayUtils.getLength(empty), StringUtils.length(value)));
+            offset += StringUtils.length(chunks.getLast());
         }
         return chunks;
     }
@@ -255,12 +260,12 @@ public final class FrameSizeLimiter {
                                    int originalChars) {
         String chunk = takeChars(rest, budget);
         for (int i = 0; i <= 4; i++) {
-            if (chunk.isEmpty()) {
+            if (StringUtils.isEmpty(chunk)) {
                 int firstGraphemeEnd = GraphemeText.followingBoundary(rest, 0);
-                String firstGrapheme = rest.substring(0, firstGraphemeEnd);
+                String firstGrapheme = StringUtils.left(rest, firstGraphemeEnd);
                 int needed = escapedLength(firstGrapheme);
                 throw tooSmall(frame, field, maxBytes, skeletonBytes, originalChars, needed,
-                        "Budget cannot hold one grapheme (firstGraphemeChars=" + firstGrapheme.length() + ")");
+                        "Budget cannot hold one grapheme (firstGraphemeChars=" + StringUtils.length(firstGrapheme) + ")");
             }
             Map<String, Object> candidate = new LinkedHashMap<>(probe);
             candidate.put(field, chunk);
@@ -269,7 +274,7 @@ public final class FrameSizeLimiter {
                 throw new IllegalStateException("Failed to serialize chunk skeleton: type=" + frame.get("type") + " key=" + field
                         + " limit=" + maxBytes + " originalChars=" + originalChars);
             }
-            int over = bytes.length - maxBytes;
+            int over = ArrayUtils.getLength(bytes) - maxBytes;
             if (over <= 0) {
                 return chunk;
             }
@@ -310,11 +315,11 @@ public final class FrameSizeLimiter {
         for (String field : fields) {
             original += originalChars.getOrDefault(field, 0);
             String value = frame.get(field) instanceof String text ? text : "";
-            returned += value.length();
+            returned += StringUtils.length(value);
         }
         frame.put(TruncationContract.TRUNCATED_FIELD, true);
         frame.put(TruncationContract.NOTICE_CODE_FIELD, noticeCode);
-        if (fields.isEmpty()) {
+        if (CollectionUtils.isEmpty(fields)) {
             frame.remove(TruncationContract.STRATEGY_FIELD);   // 无可压缩字段 ⇒ 可选键缺省，而非写 null
         } else {
             frame.put(TruncationContract.STRATEGY_FIELD, TruncationContract.STRATEGY_HEAD);
@@ -345,7 +350,7 @@ public final class FrameSizeLimiter {
      * 按各字段原始字节大小为权重分配预算，并把每个字段降采样到自己的预算内（末字段拿余量）。
      */
     private static void distribute(Map<String, Object> frame, List<String> fields, int budget) {
-        if (fields.isEmpty()) {
+        if (CollectionUtils.isEmpty(fields)) {
             return;
         }
         if (budget <= 0) {
@@ -354,7 +359,7 @@ public final class FrameSizeLimiter {
             }
             return;
         }
-        int count = fields.size();
+        int count = CollectionUtils.size(fields);
         int[] shares = new int[count];
         if (count == 1) {
             shares[0] = budget;
@@ -393,22 +398,22 @@ public final class FrameSizeLimiter {
         }
         // 该 marker 会原样进入帧 result（用户可见）：语言中立英文、不承诺不可达的“台账/记录”路径。
         String notice = "Structured result exceeded the frame size limit; marked as a JSON envelope with a header preview.";
-        String emptyMarker = TruncationContract.jsonMarker("", value.length(), notice);
+        String emptyMarker = TruncationContract.jsonMarker("", StringUtils.length(value), notice);
         int remaining = byteBudget - escapedLength(emptyMarker);
         String preview = remaining > 0 ? takeChars(value, remaining) : "";
         for (int i = 0; i < 4; i++) {
-            String marker = TruncationContract.jsonMarker(preview, value.length(), notice);
+            String marker = TruncationContract.jsonMarker(preview, StringUtils.length(value), notice);
             int used = escapedLength(marker);
             if (used <= byteBudget) {
                 return marker;
             }
             int over = used - byteBudget;
             preview = takeChars(preview, Math.max(0, escapedLength(preview) - over));
-            if (preview.isEmpty()) {
-                return TruncationContract.jsonMarker("", value.length(), notice);
+            if (StringUtils.isEmpty(preview)) {
+                return TruncationContract.jsonMarker("", StringUtils.length(value), notice);
             }
         }
-        return TruncationContract.jsonMarker(preview, value.length(), notice);
+        return TruncationContract.jsonMarker(preview, StringUtils.length(value), notice);
     }
 
     /**
@@ -419,9 +424,13 @@ public final class FrameSizeLimiter {
             return 0;
         }
         try {
-            return AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(value).length - 2;
+            return ArrayUtils.getLength(AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(value)) - 2;
         } catch (Exception ex) {
-            return value.length();
+            if (LogSampling.canAcquire("frame-escaped-length-fallback")) {
+                log.warn("escaped length serialization failed chars={} (fallback to char length)",
+                        StringUtils.length(value), ex);
+            }
+            return StringUtils.length(value);
         }
     }
 
@@ -438,22 +447,25 @@ public final class FrameSizeLimiter {
             return "";
         }
         int lo = 0;
-        int hi = Math.min(value.length(), byteBudget);
+        int hi = Math.min(StringUtils.length(value), byteBudget);
         while (lo < hi) {
             int mid = (lo + hi + 1) >>> 1;
-            if (escapedLength(value.substring(0, mid)) <= byteBudget) {
+            if (escapedLength(StringUtils.left(value, mid)) <= byteBudget) {
                 lo = mid;
             } else {
                 hi = mid - 1;
             }
         }
-        return value.substring(0, GraphemeText.precedingBoundary(value, lo));
+        return StringUtils.left(value, GraphemeText.precedingBoundary(value, lo));
     }
 
     private static byte[] serialize(Map<String, Object> frame) {
         try {
             return AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(frame);
         } catch (Exception ex) {
+            if (LogSampling.canAcquire("frame-serialize-failed")) {
+                log.warn("frame serialization failed type={} (treated as unencodable)", frame.get("type"), ex);
+            }
             return null;
         }
     }

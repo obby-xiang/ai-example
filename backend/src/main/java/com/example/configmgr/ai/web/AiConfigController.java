@@ -18,6 +18,8 @@ import com.example.configmgr.ai.web.dto.ProviderView;
 import com.example.configmgr.common.ApiResponse;
 import com.example.configmgr.common.ErrorBodyFactory;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -69,7 +71,7 @@ public class AiConfigController {
     private ErrorBodyFactory errorBodyFactory;
 
     public AiConfigController(AiConfigService configService, AiConfigWriter writer, AiConnectionProbe probe,
-            AiModelCatalog catalog) {
+                              AiModelCatalog catalog) {
         this.configService = configService;
         this.writer = writer;
         this.probe = probe;
@@ -87,7 +89,7 @@ public class AiConfigController {
         for (AiProvider provider : this.configService.listProviders()) {
             out.add(toView(provider, this.configService.modelsOf(provider.getId())));
         }
-        return ApiResponse.ok(out.isEmpty() ? List.of() : out);
+        return ApiResponse.ok(CollectionUtils.isEmpty(out) ? List.of() : out);
     }
 
     // ── provider 写 ──────────────────────────────────────────────────────────
@@ -107,7 +109,7 @@ public class AiConfigController {
                     row.displayName(), row.supportsToolCalling(), row.supportsReasoning(),
                     row.maxContext(), row.maxOutput(), row.isDefault()));
         }
-        return ApiResponse.ok(out.isEmpty() ? List.of() : out);
+        return ApiResponse.ok(CollectionUtils.isEmpty(out) ? List.of() : out);
     }
 
     @PostMapping("/providers")
@@ -121,7 +123,7 @@ public class AiConfigController {
 
     @PutMapping("/providers/{id}")
     public ResponseEntity<ApiResponse<ProviderView>> updateProvider(@PathVariable Long id,
-            @RequestBody AiConfigWriter.ProviderCommand command) {
+                                                                    @RequestBody AiConfigWriter.ProviderCommand command) {
         return guarded(() -> {
             AiProvider updated = this.writer.updateProvider(id, command);
             return toView(updated, this.configService.modelsOf(updated.getId()));
@@ -133,7 +135,7 @@ public class AiConfigController {
      */
     @DeleteMapping("/providers/{id}")
     public ResponseEntity<ApiResponse<ProviderView>> deleteProvider(@PathVariable Long id,
-            @RequestParam(name = "hard", defaultValue = "false") boolean hard) {
+                                                                    @RequestParam(name = "hard", defaultValue = "false") boolean hard) {
         return guarded(() -> {
             AiProvider deleted = this.writer.deleteProvider(id, hard);
             return toView(deleted, hard ? List.of() : this.configService.modelsOf(deleted.getId()));
@@ -149,8 +151,8 @@ public class AiConfigController {
     public ResponseEntity<ApiResponse<ProbeView>> testProvider(@PathVariable Long id) {
         return guarded(() -> {
             AiProvider provider = this.configService.provider(id)
-                .orElseThrow(() -> new AiConfigException(AiConfigWriter.CODE_PROVIDER_NOT_FOUND,
-                        "Provider not found: " + id));
+                    .orElseThrow(() -> new AiConfigException(AiConfigWriter.CODE_PROVIDER_NOT_FOUND,
+                            "Provider not found: " + id));
             AiConfigService.KeyResolution key = this.configService.resolveKey(provider);
             // key 声明了但本进程解不开（KEK 缺失/变更/密文损坏）⇒ 探活没有意义，
             // 直接把稳定码报出去。否则会拿 null key 去打上游，回来一个 AUTH_FAILED ——
@@ -173,7 +175,7 @@ public class AiConfigController {
      */
     @PostMapping("/providers/{id}/models/fetch")
     public ResponseEntity<ApiResponse<FetchModelsView>> fetchModels(@PathVariable Long id,
-            @RequestParam(name = "refresh", defaultValue = "true") boolean refresh) {
+                                                                    @RequestParam(name = "refresh", defaultValue = "true") boolean refresh) {
         return guarded(() -> {
             AiModelCatalog.CatalogResult result = this.catalog.fetch(id, refresh);
             return new FetchModelsView(result.ok(), result.models(), result.cached(), result.code(),
@@ -193,19 +195,19 @@ public class AiConfigController {
 
     @PostMapping("/providers/{id}/models")
     public ResponseEntity<ApiResponse<ModelView>> addModel(@PathVariable Long id,
-            @RequestBody AiConfigWriter.ModelCommand command) {
+                                                           @RequestBody AiConfigWriter.ModelCommand command) {
         return guarded(() -> toModelView(this.writer.addModel(id, command)));
     }
 
     @PutMapping("/providers/{id}/models/{modelId}")
     public ResponseEntity<ApiResponse<ModelView>> updateModel(@PathVariable Long id,
-            @PathVariable String modelId, @RequestBody AiConfigWriter.ModelCommand command) {
+                                                              @PathVariable String modelId, @RequestBody AiConfigWriter.ModelCommand command) {
         return guarded(() -> toModelView(this.writer.updateModel(id, modelId, command)));
     }
 
     @DeleteMapping("/providers/{id}/models/{modelId}")
     public ResponseEntity<ApiResponse<ModelView>> deleteModel(@PathVariable Long id,
-            @PathVariable String modelId) {
+                                                              @PathVariable String modelId) {
         return guarded(() -> toModelView(this.writer.deleteModel(id, modelId)));
     }
 
@@ -226,8 +228,8 @@ public class AiConfigController {
 
     private void requireProvider(Long id) {
         this.configService.provider(id)
-            .orElseThrow(() -> new AiConfigException(AiConfigWriter.CODE_PROVIDER_NOT_FOUND,
-                    "Provider not found: " + id));
+                .orElseThrow(() -> new AiConfigException(AiConfigWriter.CODE_PROVIDER_NOT_FOUND,
+                        "Provider not found: " + id));
     }
 
     /**
@@ -236,24 +238,19 @@ public class AiConfigController {
     private <T> ResponseEntity<ApiResponse<T>> guarded(Supplier<T> action) {
         try {
             return ResponseEntity.ok(ApiResponse.ok(action.get()));
-        }
-        catch (AiConfigException ex) {
-            return fail(ex.getStatus(), ex.getCode());
-        }
-        catch (AiEndpointGuard.GuardException ex) {
+        } catch (AiConfigException ex) {
+            return fail(ex.getStatus(), ex.getCode(), ex);
+        } catch (AiEndpointGuard.GuardException ex) {
             // 闸的异常若从写路径以外的口溢出（如直接校验 baseUrl），同样按 400 落
-            return fail(HttpStatus.BAD_REQUEST, ex.getCode());
-        }
-        catch (AiKeyCipher.KeyCipherException ex) {
-            return fail(HttpStatus.BAD_REQUEST, ex.getCode());
+            return fail(HttpStatus.BAD_REQUEST, ex.getCode(), ex);
+        } catch (AiKeyCipher.KeyCipherException ex) {
+            return fail(HttpStatus.BAD_REQUEST, ex.getCode(), ex);
         }
     }
 
-    private <T> ResponseEntity<ApiResponse<T>> fail(HttpStatus status, String code) {
-        // 只记稳定 code + 状态码：异常 message 只留在内部异常对象，不进公开响应或日志。
-        if (log.isDebugEnabled()) {
-            log.debug("config write rejected code={} status={}", code, status.value());
-        }
+    private <T> ResponseEntity<ApiResponse<T>> fail(HttpStatus status, String code, Throwable cause) {
+        // WARN 保留异常对象与稳定 code；公开响应仍只给 code + 本地化安全文案。
+        log.warn("config request rejected code={} status={}", code, status.value(), cause);
         return ResponseEntity.status(status).body(ApiResponse.error(code, localizedMessage(code)));
     }
 
@@ -291,7 +288,7 @@ public class AiConfigController {
     private static ModelView toModelView(AiProviderModel model) {
         return new ModelView(model.getId(), model.getModelId(),
                 ObjectUtils.getIfNull(model.getDisplayName(), model::getModelId),
-                model.isSupportsToolCalling(), Boolean.TRUE.equals(model.getSupportsReasoning()),
+                model.isSupportsToolCalling(), BooleanUtils.isTrue(model.getSupportsReasoning()),
                 model.getMaxContext(), model.getMaxOutput(),
                 model.isEnabled(), model.isDefault(), model.getSortOrder());
     }

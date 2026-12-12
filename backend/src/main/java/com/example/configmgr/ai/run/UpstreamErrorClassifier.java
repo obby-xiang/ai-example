@@ -6,12 +6,17 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.concurrent.TimeoutException;
 
 import com.example.configmgr.ai.context.ContextOverflow;
 import com.example.configmgr.ai.memory.ReasoningReplayMissingException;
+import com.example.configmgr.ai.observe.LogSampling;
+import lombok.extern.slf4j.Slf4j;
 import com.example.configmgr.common.ErrorCodes;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
+import org.apache.commons.lang3.math.NumberUtils;
 import org.springframework.ai.retry.NonTransientAiException;
 import org.springframework.ai.retry.TransientAiException;
 import org.springframework.http.HttpHeaders;
@@ -56,6 +61,7 @@ import org.springframework.web.reactive.function.client.WebClientResponseExcepti
  * 网关/兼容层可能用 HTTP 200 + 错误体返回错误。这类异常带 2xx 状态 ⇒ 归
  * {@link ErrorCodes#UPSTREAM_STREAM_ERROR} 且不重试（协议异常，不是瞬时故障）。
  */
+@Slf4j
 public final class UpstreamErrorClassifier {
 
     private UpstreamErrorClassifier() {
@@ -160,7 +166,7 @@ public final class UpstreamErrorClassifier {
         if (StringUtils.isBlank(raw)) {
             return null;
         }
-        String value = raw.trim().toLowerCase(Locale.ROOT).replace('-', '_');
+        String value = Strings.CS.replace(StringUtils.lowerCase(StringUtils.trim(raw), Locale.ROOT), "-", "_");
         return switch (value) {
             case "stop" -> Finish.STOP;
             case "length" -> Finish.LENGTH;
@@ -223,18 +229,27 @@ public final class UpstreamErrorClassifier {
         if (StringUtils.isBlank(raw)) {
             return null;
         }
-        String value = raw.trim();
-        try {
-            long seconds = Long.parseLong(value);
-            return seconds < 0 ? null : Math.multiplyExact(seconds, 1_000L);
-        } catch (NumberFormatException | ArithmeticException ignored) {
-            // 不是秒数：再试 HTTP-date
+        String value = StringUtils.trim(raw);
+        Long seconds = NumberUtils.createLong(value);
+        if (seconds != null) {
+            if (seconds < 0L) {
+                return null;
+            }
+            if (seconds > Long.MAX_VALUE / 1_000L) {
+                log.warn("retry-after seconds overflow chars={} (treated as absent)", StringUtils.length(value));
+                return null;
+            }
+            return seconds * 1_000L;
         }
         try {
             ZonedDateTime at = ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME);
             long millis = at.toInstant().toEpochMilli() - now.toEpochMilli();
             return Math.max(0L, millis);
-        } catch (DateTimeParseException ignored) {
+        } catch (DateTimeParseException ex) {
+            if (LogSampling.canAcquire("retry-after-parse-failed")) {
+                log.warn("retry-after is neither seconds nor HTTP-date chars={} (treated as absent)",
+                        StringUtils.length(value), ex);
+            }
             return null;
         }
     }
@@ -319,7 +334,7 @@ public final class UpstreamErrorClassifier {
      */
     static boolean isNettyTimeout(Throwable error) {
         for (Class<?> type = error.getClass(); type != null; type = type.getSuperclass()) {
-            if (NETTY_TIMEOUT_TYPE.equals(type.getName())) {
+            if (Objects.equals(NETTY_TIMEOUT_TYPE, type.getName())) {
                 return true;
             }
         }
@@ -333,7 +348,8 @@ public final class UpstreamErrorClassifier {
 
     private static boolean isWebClientRequestException(Throwable error) {
         for (Class<?> type = error.getClass(); type != null; type = type.getSuperclass()) {
-            if ("org.springframework.web.reactive.function.client.WebClientRequestException".equals(type.getName())) {
+            if (Objects.equals("org.springframework.web.reactive.function.client.WebClientRequestException",
+                    type.getName())) {
                 return true;
             }
         }

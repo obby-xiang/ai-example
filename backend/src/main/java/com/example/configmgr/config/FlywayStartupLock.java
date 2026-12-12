@@ -3,6 +3,7 @@ package com.example.configmgr.config;
 import com.example.configmgr.common.LogThrottler;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.FlywayException;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -251,19 +252,19 @@ public class FlywayStartupLock {
     }
 
     private static boolean isAlreadyExists(SQLException e) {
-        String message = StringUtils.defaultString(e.getMessage()).toLowerCase(Locale.ROOT);
-        return message.contains("already exists")
+        String message = StringUtils.lowerCase(StringUtils.defaultString(e.getMessage()), Locale.ROOT);
+        return Strings.CS.contains(message, "already exists")
                 || "23505".equals(e.getSQLState())
-                || message.contains("primary key violation")
-                || message.contains("unique index");
+                || Strings.CS.contains(message, "primary key violation")
+                || Strings.CS.contains(message, "unique index");
     }
 
     static String dialectOf(String url) {
         String normalized = StringUtils.lowerCase(StringUtils.trimToEmpty(url), Locale.ROOT);
-        if (normalized.startsWith("jdbc:h2:")) {
+        if (Strings.CS.startsWith(normalized, "jdbc:h2:")) {
             return "h2";
         }
-        if (normalized.startsWith("jdbc:postgresql:")) {
+        if (Strings.CS.startsWith(normalized, "jdbc:postgresql:")) {
             return "postgresql";
         }
         throw new IllegalStateException("Flyway startup lock supports only H2 and PostgreSQL;"

@@ -8,7 +8,7 @@ import com.example.configmgr.common.ErrorCodes;
  */
 public class FormOptionSourceUnavailableException extends CodedIllegalStateException {
 
-	public FormOptionSourceUnavailableException(String sourceId, Throwable cause) {
-		super(ErrorCodes.FORM_OPTION_SOURCE_UNAVAILABLE, "Form option source read failed sourceId=" + sourceId, cause);
-	}
+    public FormOptionSourceUnavailableException(String sourceId, Throwable cause) {
+        super(ErrorCodes.FORM_OPTION_SOURCE_UNAVAILABLE, "Form option source read failed sourceId=" + sourceId, cause);
+    }
 }

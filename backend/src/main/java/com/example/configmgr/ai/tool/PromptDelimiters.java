@@ -80,17 +80,17 @@ public final class PromptDelimiters {
         int last = 0;
         while (matcher.find()) {
             if (out == null) {
-                out = new StringBuilder(text.length());
+                out = new StringBuilder(StringUtils.length(text));
             }
             out.append(text, last, matcher.start());
             String tag = matcher.group();
-            out.append(FULLWIDTH_LT).append(tag, 1, tag.length() - 1).append(FULLWIDTH_GT);
+            out.append(FULLWIDTH_LT).append(tag, 1, StringUtils.length(tag) - 1).append(FULLWIDTH_GT);
             last = matcher.end();
         }
         if (out == null) {
             return text;
         }
-        return out.append(text, last, text.length()).toString();
+        return out.append(text, last, StringUtils.length(text)).toString();
     }
 
     /**

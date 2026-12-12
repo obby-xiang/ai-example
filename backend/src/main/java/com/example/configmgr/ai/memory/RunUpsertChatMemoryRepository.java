@@ -31,46 +31,46 @@ import org.springframework.ai.chat.memory.ChatMemoryRepository;
  */
 public interface RunUpsertChatMemoryRepository extends ChatMemoryRepository {
 
-	/**
-	 * 按轮合并写回。
-	 *
-	 * @param conversationId 会话 id
-	 * @param turn           本轮归属（runId + 起点）
-	 * @param messages       本 run 的历史或增量消息（不得为 {@code null}）
-	 * @param maxMessages    合并后的窗口条数上限（{@code <=0} = 不限）
-	 * @param replaceRunBlock {@code true} = 用 {@code messages} 替换本 run 的块；{@code false} = 追加
-	 * @return 本次是否真的写入了窗口（CAS 落空且重试用尽时为 {@code false}）
-	 */
-	boolean upsertRun(String conversationId, MemoryTurn turn, List<Message> messages, int maxMessages,
-			boolean replaceRunBlock);
+    /**
+     * 按轮合并写回。
+     *
+     * @param conversationId  会话 id
+     * @param turn            本轮归属（runId + 起点）
+     * @param messages        本 run 的历史或增量消息（不得为 {@code null}）
+     * @param maxMessages     合并后的窗口条数上限（{@code <=0} = 不限）
+     * @param replaceRunBlock {@code true} = 用 {@code messages} 替换本 run 的块；{@code false} = 追加
+     * @return 本次是否真的写入了窗口（CAS 落空且重试用尽时为 {@code false}）
+     */
+    boolean upsertRun(String conversationId, MemoryTurn turn, List<Message> messages, int maxMessages,
+                      boolean replaceRunBlock);
 
-	/**
-	 * 读一次窗口快照（版本 + 清空代次 + 当时的消息）。
-	 *
-	 * <p>供<b>压缩 / 记忆窗口写回</b>用：它们要重写整份窗口（含别的 run 的块），必须拿"读到的那一份"
-	 * 当 CAS 基线，才能在写入时发现"这期间有人改过窗口"。
-	 */
-	MemoryWindowSnapshot readWindow(String conversationId);
+    /**
+     * 读一次窗口快照（版本 + 清空代次 + 当时的消息）。
+     *
+     * <p>供<b>压缩 / 记忆窗口写回</b>用：它们要重写整份窗口（含别的 run 的块），必须拿"读到的那一份"
+     * 当 CAS 基线，才能在写入时发现"这期间有人改过窗口"。
+     */
+    MemoryWindowSnapshot readWindow(String conversationId);
 
-	/**
-	 * <b>整窗替换</b>（只给压缩 / 记忆窗口写回用）。
-	 *
-	 * <p>与 {@link #upsertRun} 的区别：整窗改写的内容就是"压缩算出来的那一份"，不重读、不合并 ——
-	 * 但<b>只能</b>在快照基线仍然成立时落盘：
-	 * <ul>
-	 * <li>版本与 {@code baseline} 一致 ⇒ 写入（staging + RENAME，失败安全同整窗写）；</li>
-	 * <li>版本已变（别的写者落了新消息）或代次已变（会话被清空）⇒ <b>返回 {@code false}，不写、
-	 *     不重试、不拿旧内容重算</b>；调用方记 WARN + 降级计数，下一轮重新压缩。</li>
-	 * </ul>
-	 *
-	 * <p>为什么不能"整窗覆盖 + CAS 重试"：压缩的输入是<b>旧窗口</b>，重试仍是旧内容 ⇒ 一旦重试成功，
-	 * 别的写者在这期间写入的新消息就被覆盖掉了。放弃是唯一不丢新消息的做法。
-	 *
-	 * @param conversationId 会话 id
-	 * @param baseline       压缩计算时读到的快照（不得为 {@code null}）
-	 * @param messages       压缩后的整份窗口（原样写入，不再裁剪）
-	 * @return 是否真的落盘
-	 */
-	boolean replaceWindow(String conversationId, MemoryWindowSnapshot baseline, List<Message> messages);
+    /**
+     * <b>整窗替换</b>（只给压缩 / 记忆窗口写回用）。
+     *
+     * <p>与 {@link #upsertRun} 的区别：整窗改写的内容就是"压缩算出来的那一份"，不重读、不合并 ——
+     * 但<b>只能</b>在快照基线仍然成立时落盘：
+     * <ul>
+     * <li>版本与 {@code baseline} 一致 ⇒ 写入（staging + RENAME，失败安全同整窗写）；</li>
+     * <li>版本已变（别的写者落了新消息）或代次已变（会话被清空）⇒ <b>返回 {@code false}，不写、
+     *     不重试、不拿旧内容重算</b>；调用方记 WARN + 降级计数，下一轮重新压缩。</li>
+     * </ul>
+     *
+     * <p>为什么不能"整窗覆盖 + CAS 重试"：压缩的输入是<b>旧窗口</b>，重试仍是旧内容 ⇒ 一旦重试成功，
+     * 别的写者在这期间写入的新消息就被覆盖掉了。放弃是唯一不丢新消息的做法。
+     *
+     * @param conversationId 会话 id
+     * @param baseline       压缩计算时读到的快照（不得为 {@code null}）
+     * @param messages       压缩后的整份窗口（原样写入，不再裁剪）
+     * @return 是否真的落盘
+     */
+    boolean replaceWindow(String conversationId, MemoryWindowSnapshot baseline, List<Message> messages);
 
 }

@@ -100,7 +100,7 @@ class ConfirmGateDismissAndSettleTest {
 		java.util.List<FrontendToolGuard> guards = new java.util.ArrayList<>();
 		guards.add(new FrontendToolGuard() {
 			@Override
-			public boolean supports(String toolName) {
+			public boolean isSupported(String toolName) {
 				return "generative_form".equals(toolName);
 			}
 
@@ -211,7 +211,7 @@ class ConfirmGateDismissAndSettleTest {
 		private volatile boolean reject;
 
 		@Override
-		public boolean supports(String toolName) {
+		public boolean isSupported(String toolName) {
 			return "generative_form".equals(toolName);
 		}
 

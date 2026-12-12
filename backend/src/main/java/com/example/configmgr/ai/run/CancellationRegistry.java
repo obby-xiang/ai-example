@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.observe.RedisDegradation;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.lang.NonNull;
@@ -274,7 +275,7 @@ public class CancellationRegistry {
             out.put("cancelState", CancelState.NOT_CANCELLED.name());
         }
         out.put("registered", flag != null);
-        out.put("listeners", this.listeners.containsKey(slot) ? this.listeners.get(slot).size() : 0);
+        out.put("listeners", CollectionUtils.size(this.listeners.get(slot)));
         out.put("redisPolls", this.redisPolls.get());
         out.put("cancelReadFailures", RedisDegradation.count(RedisDegradation.A5_CANCEL_READ));
         out.put("degraded", this.degraded);
@@ -301,7 +302,7 @@ public class CancellationRegistry {
      * 当前正在登记（可能仍在跑）的轮数。
      */
     public int registeredRuns() {
-        return this.flags.size();
+        return CollectionUtils.size(this.flags);
     }
 
     // ── 内部 ────────────────────────────────────────────────────────────────
@@ -342,7 +343,7 @@ public class CancellationRegistry {
         long now = System.currentTimeMillis();
         synchronized (this.degradedCancelLock) {
             purgeExpiredDegradedCancels(now);
-            if (this.degradedCancels.size() >= DEGRADED_CANCEL_CAP && !this.degradedCancels.containsKey(slot)) {
+            if (CollectionUtils.size(this.degradedCancels) >= DEGRADED_CANCEL_CAP && !this.degradedCancels.containsKey(slot)) {
                 log.warn("degraded cancel records at cap {}, not adding this one (run stays UNKNOWN, not faked as not cancelled) slot={}",
                         DEGRADED_CANCEL_CAP, slot);
                 return;
@@ -389,8 +390,9 @@ public class CancellationRegistry {
         if (this.degraded
                 && System.currentTimeMillis() - this.lastDegradedPollAtMs.get() < DEGRADED_POLL_BACKOFF_MS) {
             // 退避期不访问 Redis，但仍是 UNKNOWN；调用方（cancelState）会计数，这里留 debug 供排障。
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("cancel flag read in 5s backoff, returning UNKNOWN this tick runId={}", runId);
+            }
             return RedisRead.unknown(this.lastReadFailure);
         }
         this.lastDegradedPollAtMs.set(System.currentTimeMillis());

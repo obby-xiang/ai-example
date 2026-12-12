@@ -6,10 +6,10 @@ import com.example.configmgr.ai.tenant.RunIdentityScope;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.math.NumberUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
-import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -103,7 +103,7 @@ public class TerminalOutboxRelay {
         if (outbox == null) {
             return Result.pending(0, 0, "ABSENT");
         }
-        int total = outbox.entries().size();
+        int total = CollectionUtils.size(outbox.entries());
         if (total == 0) {
             // 0/0 不能证明任何条目已确认：默认视为未完成并保留 outbox 可重入；
             // 合法空条目场景必须由显式 complete 标记区分（当前协议没有该标记，不猜）。
@@ -118,12 +118,12 @@ public class TerminalOutboxRelay {
             List<TranscriptEntry> missing = outbox.entries().stream()
                     .filter(entry -> !persistedIds.contains(entry.entryId()))
                     .toList();
-            if (!missing.isEmpty() && !isAppended(outbox, missing)) {
-                return Result.pending(total, total - missing.size(), "APPEND_REFUSED");
+            if (!CollectionUtils.isEmpty(missing) && !isAppended(outbox, missing)) {
+                return Result.pending(total, total - CollectionUtils.size(missing), "APPEND_REFUSED");
             }
-            Confirmation after = missing.isEmpty() ? confirmation : isConfirmed(outbox);
+            Confirmation after = CollectionUtils.isEmpty(missing) ? confirmation : isConfirmed(outbox);
             if (after == null) {
-                return Result.pending(total, total - missing.size(), "TRANSCRIPT_UNAVAILABLE");
+                return Result.pending(total, total - CollectionUtils.size(missing), "TRANSCRIPT_UNAVAILABLE");
             }
             if (after.confirmedCount() < total) {
                 return Result.pending(total, after.confirmedCount(), "UNCONFIRMED");
@@ -148,7 +148,7 @@ public class TerminalOutboxRelay {
                     outbox.runEpoch());
         } catch (RuntimeException ex) {
             log.warn("terminal outbox transcript append failed runId={} missing={} (kept for reentry)",
-                    outbox.runId(), missing.size(), ex);
+                    outbox.runId(), CollectionUtils.size(missing), ex);
             return false;
         }
     }
@@ -196,9 +196,8 @@ public class TerminalOutboxRelay {
             if (StringUtils.isBlank(persisted.nextCursor())) {
                 return null;
             }
-            try {
-                before = Long.valueOf(persisted.nextCursor());
-            } catch (NumberFormatException ex) {
+            before = NumberUtils.createLong(persisted.nextCursor());
+            if (before == null) {
                 return null;
             }
         }

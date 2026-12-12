@@ -1,3 +1,4 @@
+import { isEmpty } from 'lodash'
 import { ApiError } from '@/api/http'
 import { ErrorCode } from '@/types/api'
 import { logCaughtError } from '@/utils/log-caught-error'
@@ -17,7 +18,7 @@ const SAFE_BUSINESS_MESSAGE_CODES: ReadonlySet<string> = new Set([
 export function userFacingErrorText(error: unknown, fallback: string, key?: string): string {
   logCaughtError(error, key)
   if (error instanceof ApiError) {
-    return SAFE_BUSINESS_MESSAGE_CODES.has(error.code) && error.message !== '' ? error.message : fallback
+    return SAFE_BUSINESS_MESSAGE_CODES.has(error.code) && !isEmpty(error.message) ? error.message : fallback
   }
   return fallback
 }

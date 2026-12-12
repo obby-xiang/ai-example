@@ -49,7 +49,7 @@
  *   ③ **>10000 字符的降级提示按条只出一次**：`renderMarkdown` 产物带 `degraded` 与 `degradeNotice`；
  *      同一消息（`blockKey` 去掉段号）的首个降级帧给文案，后续帧为 null，下一条消息不粘滞。
  */
-import {findLast, isEmpty, isObjectLike} from 'lodash'
+import {defaultTo, endsWith, findLast, includes, isEmpty, isObjectLike, join, replace, size, split, startsWith, trim} from 'lodash'
 import MarkdownIt from 'markdown-it'
 import type { MarkdownIt as MarkdownItInstance } from 'markdown-it'
 import DOMPurify from 'dompurify'
@@ -155,9 +155,9 @@ export const ALLOWED_URI_REGEXP =
 /** 图片 src 的额外约束（比 URI 白名单更严）：只放行 data:image/*（非 svg）与同源地址。 */
 export function isAllowedImageSrc(src: string): boolean {
   if (!src) return false
-  const value = src.trim()
+  const value = trim(src)
   if (/^data:image\/(?!svg)/i.test(value)) return true
-  if (/^[a-z][a-z0-9+.\-]*:/i.test(value) || value.startsWith('//')) {
+  if (/^[a-z][a-z0-9+.\-]*:/i.test(value) || startsWith(value, '//')) {
     // 绝对地址 / 协议相对地址：只有同源才放行（图片是"无需点击即出网"的外泄通道）
     return isSameOrigin(value)
   }
@@ -179,7 +179,7 @@ export function isSameOrigin(url: string): boolean {
 /** 是否站外 http(s) 链接（决定加 rel / 新窗口 / 外链标记）。 */
 export function isExternalHref(href: string): boolean {
   if (!href) return false
-  return /^https?:/i.test(href.trim()) && !isSameOrigin(href)
+  return /^https?:/i.test(trim(href)) && !isSameOrigin(href)
 }
 
 
@@ -215,7 +215,7 @@ const RENDER_MARKER_CLASSES = new Set([
 /** 尾块未闭合围栏判据：``` 围栏标记数为奇 ⇒ 流式尾块在围栏内。 */
 export function hasUnclosedFence(text: string): boolean {
   const matches = text.match(/^```/gm)
-  return matches !== null && matches.length % 2 === 1
+  return matches !== null && size(matches) % 2 === 1
 }
 
 /** hljs 高亮 memo：已完成围栏的高亮结果缓存（块级 memo——已完成块不重解析）。 */
@@ -239,7 +239,7 @@ function highlightCode(lang: string, code: string): string {
       logCaughtError(error, 'utils/markdown.ts:234')
     out = escapeHtml(code)
   }
-  if (highlightCache.size >= HIGHLIGHT_CACHE_MAX) {
+  if (size(highlightCache) >= HIGHLIGHT_CACHE_MAX) {
     const first = highlightCache.keys().next().value
     if (first !== undefined) {
       highlightCache.delete(first)
@@ -318,7 +318,7 @@ const FIG_HLIB_CLASS = `hlib ml-auto text-[10.5px] text-[#8b949e] ${MONO_STACK}`
 
 /** 把类串挂到 token 的 class 属性上（走 markdown-it 的 renderAttrs ⇒ 与库同源的属性转义口径）。 */
 function joinClass(token: { attrJoin: (name: string, value: string) => void }, cls: string): void {
-  if (cls !== '') {
+  if (!isEmpty(cls)) {
     token.attrJoin('class', cls)
   }
 }
@@ -382,7 +382,7 @@ function applyTypographyRules(instance: MarkdownItInstance): void {
   const fence = rules.fence
   rules.fence = (tokens, idx, options, env, self) => {
     const out = fence ? fence(tokens, idx, options, env, self) : ''
-    if (!out.startsWith('<pre>')) {
+    if (!startsWith(out, '<pre>')) {
       return out
     }
     fenceLedger.push(nextFenceKey(tokens[idx].info))
@@ -432,30 +432,30 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
     const cls = node.getAttribute('class') ?? ''
     // R-165 S5a/S5c：tip 气泡/箭头、代码块语言名（lg）/ 高亮库名（hlib）三组渲染层自产 span
     // 整条保留（随行 Tailwind 工具类是版式唯一载体）；其余 span 仍只放行 hljs-*（收窄不变）。
-    if (cls.split(/\s+/).some((c) => RENDER_MARKER_CLASSES.has(c))) {
+    if (split(cls, /\s+/).some((c) => RENDER_MARKER_CLASSES.has(c))) {
       return
     }
     node.setAttribute(
       'class',
-      cls.split(/\s+/).filter((c) => c.startsWith('hljs-') || c === 'hljs').join(' ')
+      join(split(cls, /\s+/).filter((c) => startsWith(c, 'hljs-') || c === 'hljs'), ' ')
     )
   }
   if (node.tagName === 'CODE' || node.tagName === 'PRE') {
     const cls = node.getAttribute('class') ?? ''
     // R-165 S5c：渲染层注入的 md-code / md-pre 标记命中即整条保留（Tailwind 排版类在里面）；
     // 其余仍只放行 language-* / hljs*（hljs 库自产）。
-    if (cls.split(/\s+/).some((c) => RENDER_MARKER_CLASSES.has(c))) {
+    if (split(cls, /\s+/).some((c) => RENDER_MARKER_CLASSES.has(c))) {
       return
     }
     node.setAttribute(
       'class',
-      cls.split(/\s+/).filter((c) => c.startsWith('language-') || c.startsWith('hljs')).join(' ')
+      join(split(cls, /\s+/).filter((c) => startsWith(c, 'language-') || startsWith(c, 'hljs')), ' ')
     )
   }
   if (node.tagName === 'DIV') {
     // R-163D D1 → R-165 S5a：div 仅限表格双区 wrapper（markdown-it 正文渲染不产出其他 div）
     const cls = node.getAttribute('class') ?? ''
-    if (!cls.split(/\s+/).some((c) => RENDER_MARKER_CLASSES.has(c))) {
+    if (!split(cls, /\s+/).some((c) => RENDER_MARKER_CLASSES.has(c))) {
       node.removeAttribute('class')
     }
   }
@@ -646,7 +646,7 @@ const TABLE_MIN_W: Record<number, string> = {
 /** 列数 → 最小宽度档位类（>10 列取最大档；≤2 列返回空串 = 不给最小宽度）。
  *  注意计数用 `<th>` / `<th ` 而非裸 `<th`（`<thead>` 会被裸前缀误计一列）。 */
 function tableMinWidthClass(headHtml: string): string {
-  const cols = (headHtml.match(/<th[ >]/g) ?? []).length
+  const cols = size(headHtml.match(/<th[ >]/g) ?? [])
   if (cols <= 2) {
     return ''
   }
@@ -662,7 +662,8 @@ function tableMinWidthClass(headHtml: string): string {
 const fenceFigureRe = /<pre([^>]*)><code class="language-(?!mermaid)([^"]*)">([\s\S]*?)<\/code><\/pre>/g
 
 function wrapFenceFigures(html: string): string {
-  return html.replace(
+  return replace(
+    html,
     fenceFigureRe,
     (_m, preAttrs: string, lang: string, code: string) =>
       // key 由净化后回填（只落在 pre 槽位上）；figure 不再携带任何槽位属性
@@ -690,12 +691,12 @@ function wrapFenceFigures(html: string): string {
  *  不再是「单容器 + `pr-[6px]` 补偿条」。
  */
 function wrapTables(html: string): string {
-  return html.replace(/<table>([\s\S]*?)<\/table>/g, (_m, inner: string) => {
+  return replace(html, /<table>([\s\S]*?)<\/table>/g, (_m, inner: string) => {
     const headMatch = /<thead>([\s\S]*?)<\/thead>/.exec(inner)
     const head = headMatch === null ? '' : headMatch[0]
-    const body = headMatch === null ? inner : inner.replace(headMatch[0], '')
+    const body = headMatch === null ? inner : replace(inner, headMatch[0], '')
     const cls = `${TABLE_CLASS} ${tableMinWidthClass(head)}`
-    const headZone = head === ''
+    const headZone = isEmpty(head)
       ? ''
       : `<div class="${TABLE_HD_CLASS}"><div class="${TABLE_HD_SCROLL_CLASS}"><table class="${cls}">${head}</table></div>` +
         `<div class="${TABLE_GUTTER_CLASS}"></div></div>`
@@ -719,7 +720,7 @@ let fenceRenderSeq = 0
 /** 当前围栏块的稳定身份（fence 规则内取值；`renderNow` 每块渲染前置位到该块的起始序号）。 */
 function nextFenceKey(info: string | undefined): string {
   fenceRenderSeq += 1
-  const lang = (info ?? '').trim().split(/\s+/)[0] ?? ''
+  const lang = split(trim(info ?? ''), /\s+/)[0] ?? ''
   return `f${fenceRenderSeq}-${lang}`
 }
 
@@ -732,11 +733,10 @@ function nextFenceKey(info: string | undefined): string {
  */
 function backfillFenceKeys(html: string, keys: string[], nonce: string): string {
   let next = 0
-  return html.replace(/<([a-zA-Z][\w:-]*)([^>]*)>/g, (_match, tag: string, attrs: string) => {
-    const claimed = attrs.includes(`data-fence-token="${nonce}"`)
-    const cleaned = attrs
-      .replace(/\sdata-fence-token="[^"]*"/g, '')
-      .replace(/\sdata-fence-key="[^"]*"/g, '')
+  return replace(html, /<([a-zA-Z][\w:-]*)([^>]*)>/g, (_match, tag: string, attrs: string) => {
+    const claimed = includes(attrs, `data-fence-token="${nonce}"`)
+    const cleaned = replace(replace(attrs,
+      /\sdata-fence-token="[^"]*"/g, ''), /\sdata-fence-key="[^"]*"/g, '')
     if (!claimed) {
       return `<${tag}${cleaned}>`
     }
@@ -777,7 +777,7 @@ function claimDegradeNotice(blockKey?: string): string | null {
   if (degradeNotified.has(key)) {
     return null
   }
-  if (degradeNotified.size >= DEGRADE_NOTICE_MAX) {
+  if (size(degradeNotified) >= DEGRADE_NOTICE_MAX) {
     const first = degradeNotified.values().next().value
     if (first !== undefined) {
       degradeNotified.delete(first)
@@ -815,7 +815,7 @@ export function renderMarkdown(text: string, streaming: boolean, blockKey?: stri
   }
   const render = renderNow(text, streaming, blockKey)
   if (streaming && blockKey !== undefined) {
-    if (streamRenders.size >= STREAM_RENDER_MAX) {
+    if (size(streamRenders) >= STREAM_RENDER_MAX) {
       const first = streamRenders.keys().next().value
       if (first !== undefined) {
         streamRenders.delete(first)
@@ -896,10 +896,10 @@ interface PrefixProbe {
 }
 
 function prefixStructure(tokens: ParsedSource['tokens'], boundaryToken: number): string {
-  return tokens.slice(0, boundaryToken).map((token) => {
-    const children = token.children?.map((child) => `${child.type}:${child.tag}:${child.level}`).join(',') ?? ''
+  return join(tokens.slice(0, boundaryToken).map((token) => {
+    const children = join(token.children?.map((child) => `${child.type}:${child.tag}:${child.level}`) ?? [], ',')
     return `${token.type}:${token.tag}:${token.level}[${children}]`
-  }).join('|')
+  }), '|')
 }
 
 /**
@@ -935,7 +935,7 @@ function probePrefix(text: string): PrefixProbe {
   }
   let lastStart = -1
   let boundaryToken = -1
-  for (let i = 0; i < tokens.length; i += 1) {
+  for (let i = 0; i < size(tokens); i += 1) {
     const token = tokens[i]
     if (token.level !== 0 || token.map === null) {
       continue
@@ -952,7 +952,7 @@ function probePrefix(text: string): PrefixProbe {
       return { length: -1, parsed, structure: '' }
     }
     // 行内原生 HTML 挂在 inline token 的 children 上（顶层 token 流里看不到 html_inline 类型）
-    if (token.children?.some((child) => child.type === 'html_inline') === true) {
+    if (defaultTo(token.children?.some((child) => child.type === 'html_inline'), false)) {
       return { length: -1, parsed, structure: '' }
     }
   }
@@ -985,8 +985,8 @@ export interface MarkdownSourceRange {
 type MarkdownToken = ParsedSource['tokens'][number]
 
 function normalizedInlineCode(source: string): string {
-  const normalized = source.replace(/\r?\n/g, ' ')
-  return normalized.startsWith(' ') && normalized.endsWith(' ') && normalized.trim() !== ''
+  const normalized = replace(source, /\r?\n/g, ' ')
+  return startsWith(normalized, ' ') && endsWith(normalized, ' ') && !isEmpty(trim(normalized))
     ? normalized.slice(1, -1)
     : normalized
 }
@@ -1038,16 +1038,16 @@ function inlineCodeSourceRanges(
     }
     const markup = child.markup
     let matched = false
-    for (let openingIndex = cursor; openingIndex < runs.length && !matched; openingIndex += 1) {
+    for (let openingIndex = cursor; openingIndex < size(runs) && !matched; openingIndex += 1) {
       const opening = runs[openingIndex]
       if (source.slice(opening.start, opening.end) !== markup) {
         continue
       }
       let closingIndex = openingIndex + 1
-      while (closingIndex < runs.length && source.slice(runs[closingIndex].start, runs[closingIndex].end) !== markup) {
+      while (closingIndex < size(runs) && source.slice(runs[closingIndex].start, runs[closingIndex].end) !== markup) {
         closingIndex += 1
       }
-      if (closingIndex >= runs.length) {
+      if (closingIndex >= size(runs)) {
         continue
       }
       const closing = runs[closingIndex]
@@ -1103,9 +1103,9 @@ export function markdownCodeRanges(text: string): MarkdownSourceRange[] {
     }
     const inlineRanges = inlineCodeSourceRanges(text.slice(start, end), token.children)
     const absolute = inlineRanges?.ranges.map((range) => ({ ...range, start: start + range.start, end: start + range.end })) ?? null
-    const overlaps = absolute?.some((range) => ranges.some((existing) => (
+    const overlaps = defaultTo(absolute?.some((range) => ranges.some((existing) => (
       range.start < existing.end && existing.start < range.end
-    ))) === true
+    ))), false)
     if (absolute === null || overlaps) {
       ranges.push({ start, end })
     } else {
@@ -1122,7 +1122,7 @@ function escapeUnclosedInlineCode(source: string): string {
   let escaped = source
   const unclosed = markdownCodeRanges(source).filter((range) => range.unclosed)
   for (const range of unclosed.reverse()) {
-    const tail = escaped.slice(range.start, range.end).replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    const tail = replace(replace(escaped.slice(range.start, range.end), /</g, '&lt;'), />/g, '&gt;')
     escaped = escaped.slice(0, range.start) + tail + escaped.slice(range.end)
   }
   return escaped
@@ -1145,7 +1145,7 @@ function renderChunkHtml(
   parsed?: ParsedSource | null
 ): { html: string; keys: string[]; nonce: string; fences: number } {
   const startSeq = fenceRenderSeq
-  const ledgerStart = fenceLedger.length
+  const ledgerStart = size(fenceLedger)
   activeFenceNonce = newFenceNonce()
   const nonce = activeFenceNonce
   const protectedSource = escapeUnclosedInlineCode(source)
@@ -1162,7 +1162,7 @@ function renderChunkHtml(
 
 function stripTailLanguageClass(html: string): string {
   const at = html.lastIndexOf('class="language-')
-  return at < 0 ? html : html.slice(0, at) + html.slice(at).replace(/class="language-[^"]*"/, 'class=""')
+  return at < 0 ? html : html.slice(0, at) + replace(html.slice(at), /class="language-[^"]*"/, 'class=""')
 }
 
 function collectChunkMermaid(safe: string, base: number): ChunkResult['mermaid'] {
@@ -1171,8 +1171,8 @@ function collectChunkMermaid(safe: string, base: number): ChunkResult['mermaid']
   mermaidIndexRe.lastIndex = 0
   while ((match = mermaidIndexRe.exec(safe)) !== null) {
     const key = /data-fence-key="([^"]*)"/.exec(match[1])?.[1] ?? ''
-    if (key !== '') {
-      mermaid.push({ index: base + mermaid.length, key, source: unescapeHtml(match[2]) })
+    if (!isEmpty(key)) {
+      mermaid.push({ index: base + size(mermaid), key, source: unescapeHtml(match[2]) })
     }
   }
   return mermaid
@@ -1253,7 +1253,7 @@ function renderNow(text: string, streaming: boolean, blockKey?: string): Markdow
     }
     const cached = prefixCache.get(cacheKey)
     if (cached !== undefined && cached.structure !== probe.structure
-      && !probe.structure.startsWith(`${cached.structure}|`)) {
+      && !startsWith(probe.structure, `${cached.structure}|`)) {
       // 同一文本前缀在整篇解析中改变了块结构（如段落变表格）：旧 HTML 全部作废。
       prefixCache.delete(cacheKey)
       renderStats.fullRenders += 1
@@ -1272,7 +1272,7 @@ function renderNow(text: string, streaming: boolean, blockKey?: string): Markdow
       cached === undefined ||
       cached.degraded !== useDegraded ||
       cached.src.length > boundary ||
-      !text.startsWith(cached.src)
+      !startsWith(text, cached.src)
     ) {
       renderStats.prefixBuilds += 1
       fenceRenderSeq = 0
@@ -1298,7 +1298,7 @@ function renderNow(text: string, streaming: boolean, blockKey?: string): Markdow
       tailFenceFingerprint = null
       const gap = renderChunk(text.slice(cached.src.length, boundary), instance, {
         collectMermaid: !useDegraded,
-        mermaidBase: cached.mermaid.length,
+        mermaidBase: size(cached.mermaid),
         stripTailLanguage: false
       })
       prefix = {
@@ -1315,7 +1315,7 @@ function renderNow(text: string, streaming: boolean, blockKey?: string): Markdow
     }
     // 刷新 LRU 位置（活跃增长的前缀不被最旧淘汰误伤）
     prefixCache.delete(cacheKey)
-    if (prefixCache.size >= PREFIX_CACHE_MAX) {
+    if (size(prefixCache) >= PREFIX_CACHE_MAX) {
       const first = prefixCache.keys().next().value
       if (first !== undefined) {
         prefixCache.delete(first)
@@ -1328,7 +1328,7 @@ function renderNow(text: string, streaming: boolean, blockKey?: string): Markdow
     tailFenceFingerprint = tailSource
     const rest = renderChunk(text.slice(prefix.src.length), instance, {
       collectMermaid: !useDegraded,
-      mermaidBase: prefix.mermaid.length,
+      mermaidBase: size(prefix.mermaid),
       stripTailLanguage: fenceOpen
     })
     return {
@@ -1343,7 +1343,7 @@ function renderNow(text: string, streaming: boolean, blockKey?: string): Markdow
 }
 
 function escapeHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  return replace(replace(replace(replace(s, /&/g, '&amp;'), /</g, '&lt;'), />/g, '&gt;'), /"/g, '&quot;')
 }
 
 const MERMAID_PROTOCOL_TAG_RE = /^<\s*\/?\s*(knowledge_catalog|knowledge|tool_result)\s*>$/i
@@ -1361,7 +1361,7 @@ function encodeMermaidProtocolTags(source: string): string {
   for (const token of tokens) {
     for (const child of token.children ?? []) {
       if (child.type === 'html_inline' && MERMAID_PROTOCOL_TAG_RE.test(child.content)) {
-        encoded = encoded.split(child.content).join(escapeHtml(child.content))
+        encoded = join(split(encoded, child.content), escapeHtml(child.content))
       }
     }
   }
@@ -1369,12 +1369,8 @@ function encodeMermaidProtocolTags(source: string): string {
 }
 
 function unescapeHtml(s: string): string {
-  return s
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, '&')
+  return replace(replace(replace(replace(replace(s,
+    /&lt;/g, '<'), /&gt;/g, '>'), /&quot;/g, '"'), /&#39;/g, "'"), /&amp;/g, '&')
 }
 
 /** mermaid 模块惰性初始化（securityLevel:'strict' / htmlLabels:false / suppressErrorRendering:true / 图源硬上限）。 */
@@ -1472,7 +1468,7 @@ async function renderMermaidSvgUncached(source: string): Promise<string | null> 
     try {
       const result = (await Promise.race([mod.default.render(id, encodeMermaidProtocolTags(source)), timeout])) as { svg: string }
       const svg = sanitizeSvg(result.svg)
-      if (mermaidCache.size >= MERMAID_CACHE_MAX) {
+      if (size(mermaidCache) >= MERMAID_CACHE_MAX) {
         const first = mermaidCache.keys().next().value
         if (first !== undefined) {
           mermaidCache.delete(first)

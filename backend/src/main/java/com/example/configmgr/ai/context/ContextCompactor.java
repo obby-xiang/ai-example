@@ -22,6 +22,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -308,7 +309,7 @@ public final class ContextCompactor {
         int limit = limitTokens(request.providerId(), request.model());
         int before = ContextEstimator.estimateMessages(allMessages);
         int previousTokens = ContextEstimator.estimateMessages(original);
-        if (original.isEmpty()) {
+        if (CollectionUtils.isEmpty(original)) {
             return noopPlan(request, ContextState.EMPTY, before,
                     new ContextTrigger.Decision(ContextTrigger.Level.NONE, 0d, 0, 0, 0), REASON_NOTHING_TO_CLEAR);
         }
@@ -395,7 +396,8 @@ public final class ContextCompactor {
             return ObjectUtils.getIfNull(request.messages(), List.of());
         }
         return request.messages().stream()
-                .filter(message -> !request.runId().equals(message.getMetadata().get(RunMemoryMerge.RUN_ID_KEY)))
+                .filter(message -> ObjectUtils.notEqual(request.runId(),
+                        message.getMetadata().get(RunMemoryMerge.RUN_ID_KEY)))
                 .toList();
     }
 
@@ -404,19 +406,19 @@ public final class ContextCompactor {
             return compactedPrevious;
         }
         List<Message> current = currentRunMessages(request);
-        if (current.isEmpty()) {
+        if (CollectionUtils.isEmpty(current)) {
             return compactedPrevious;
         }
-        if (compactedPrevious.size() != request.messages().size() - current.size()) {
-            List<Message> merged = new ArrayList<>(compactedPrevious.size() + current.size());
+        if (CollectionUtils.size(compactedPrevious) != CollectionUtils.size(request.messages()) - CollectionUtils.size(current)) {
+            List<Message> merged = new ArrayList<>(CollectionUtils.size(compactedPrevious) + CollectionUtils.size(current));
             merged.addAll(compactedPrevious);
             merged.addAll(current);
             return merged;
         }
-        List<Message> merged = new ArrayList<>(request.messages().size());
+        List<Message> merged = new ArrayList<>(CollectionUtils.size(request.messages()));
         int previousIndex = 0;
         for (Message message : request.messages()) {
-            if (request.runId().equals(message.getMetadata().get(RunMemoryMerge.RUN_ID_KEY))) {
+            if (Objects.equals(request.runId(), message.getMetadata().get(RunMemoryMerge.RUN_ID_KEY))) {
                 merged.add(message);
             } else {
                 merged.add(compactedPrevious.get(previousIndex++));
@@ -434,7 +436,8 @@ public final class ContextCompactor {
 
     private static List<Message> currentRunMessages(Request request) {
         return request.messages().stream()
-                .filter(message -> request.runId().equals(message.getMetadata().get(RunMemoryMerge.RUN_ID_KEY)))
+                .filter(message -> Objects.equals(request.runId(),
+                        message.getMetadata().get(RunMemoryMerge.RUN_ID_KEY)))
                 .toList();
     }
 
@@ -448,8 +451,8 @@ public final class ContextCompactor {
         // 阈值、升级与硬越窗只看可压缩的旧历史、固定前缀和续跑重建的旧工具结果；当前 run 只进入帧的 before/after。
         int wholeRequest = previousTokens + fixedPrefix + Math.max(0, request.toolResultsSinceMeasure());
         // 当前 run 已有消息时，usage 归属不可证明只能算旧 run，保守弃用；没有当前消息时 usage 只能属于旧 run。
-        int usedPrompt = currentRunMessages(request).isEmpty() ? request.usedTokens() : 0;
-        int lastCompletion = currentRunMessages(request).isEmpty() ? request.completionTokens() : 0;
+        int usedPrompt = CollectionUtils.isEmpty(currentRunMessages(request)) ? request.usedTokens() : 0;
+        int lastCompletion = CollectionUtils.isEmpty(currentRunMessages(request)) ? request.completionTokens() : 0;
         // 先算"原始判定"（阈值视为已武装），只用于判断是否允许升级或硬越窗逃逸。
         // 滞回只抑制同级重复：rawLevel 更高 ⇒ 照常升级；nextEst >= limit ⇒ 硬越窗必须逃逸。
         ContextTrigger.Decision raw = trigger.decide(limit, usedPrompt, lastCompletion,
@@ -460,7 +463,7 @@ public final class ContextCompactor {
         ContextTrigger.Decision decision = trigger.decide(limit, usedPrompt, lastCompletion,
                 0, request.toolResultsSinceMeasure(), wholeRequest, armed, maxOutput);
         if (!decision.triggered()) {
-            if (!request.l1Due() || !currentRunMessages(request).isEmpty()) {
+            if (!request.l1Due() || CollectionUtils.isNotEmpty(currentRunMessages(request))) {
                 return new DecisionContext(null, noopPlan(request, state, frameBefore, decision,
                         armed ? REASON_UNDER_THRESHOLD : REASON_HYSTERESIS_LOCKED), false, null);
             }
@@ -521,7 +524,7 @@ public final class ContextCompactor {
         // 摘要模型之前公告阶段。L1/L3（本地操作）、摘要器缺席、没有可摘要旧轮都静默。
         RollingSummarizer.Summarizer summarizer = withStart(
                 withProgress(this.summarizer, onSummaryProgress), onSummaryStart);
-        if (CompactionFuse.OPEN.equals(summaryState[0].circuit())) {
+        if (Objects.equals(CompactionFuse.OPEN, summaryState[0].circuit())) {
             summarizer = withHalfOpenReservation(summarizer, request, summaryState, now);
         }
         if (summarizer == null || request.runtime() == null) {
@@ -534,7 +537,7 @@ public final class ContextCompactor {
         RollingSummarizer.Plan summary = RollingSummarizer.plan(original, config.getKeepRecentTurns(),
                 config.getChunkTokens(), request.protectedToolCallIds(), request.runtime(), summarizer, now);
         if (!summary.changed()) {
-            if (!RollingSummarizer.REASON_NOTHING_TO_SUMMARIZE.equals(summary.reason())) {
+            if (!Objects.equals(RollingSummarizer.REASON_NOTHING_TO_SUMMARIZE, summary.reason())) {
                 return ActionResult.early(failurePlan(request, summaryState[0], before, decision,
                         REASON_SUMMARY_FAILED));
             }
@@ -687,7 +690,7 @@ public final class ContextCompactor {
                 plan.lostTokens(), plan.summaryChars(), plan.reason(), plan.clear(), request, now, compacted.circuit());
         mainLedger.put("commitEntryId", compactionId + ":main");
         ledgerEvents.add(mainLedger);
-        boolean wasOpen = state.circuit() != null && !CompactionFuse.CLOSED.equals(state.circuit());
+        boolean wasOpen = state.circuit() != null && !Objects.equals(CompactionFuse.CLOSED, state.circuit());
         if (wasOpen && plan.summarised()) {
             log.info("context summary circuit recovered sessionId={} level={} fails=0", request.sessionId(),
                     plan.action().wire());
@@ -702,13 +705,13 @@ public final class ContextCompactor {
         log.info("context compacted sessionId={} runId={} level={} eventId={} cause={} anchor={} before={} after={} "
                         + "turns={} lostTokens={} clearedPairs={} summaryChars={} reason={} ratio={}", request.sessionId(),
                 request.runId(), plan.action().wire(), eventId, request.cause(), request.anchorToolCallId(),
-                plan.before(), plan.after(), plan.turns(), plan.lostTokens(), plan.clear().cleared().size(),
+                plan.before(), plan.after(), plan.turns(), plan.lostTokens(), CollectionUtils.size(plan.clear().cleared()),
                 plan.summaryChars(), plan.reason(), String.format(Locale.ROOT, "%.3f", plan.decision().ratio()));
         // 压缩是"这一轮为什么变了/省了多少"的唯一解释项（与上面那行同源，字段可聚合）
         AiTrace.eventOn(request.runId(), request.sessionId(), "compaction", "level", plan.action().wire(),
                 "reason", plan.reason(), "before", plan.before(), "after", plan.after(), "savedTokens",
                 plan.savedTokens(), "lostTokens", plan.lostTokens(), "turns", plan.turns(), "clearedPairs",
-                plan.clear().cleared().size(), "summaryChars", plan.summaryChars(), "limit",
+                CollectionUtils.size(plan.clear().cleared()), "summaryChars", plan.summaryChars(), "limit",
                 plan.decision().limitTokens());
     }
 
@@ -734,7 +737,7 @@ public final class ContextCompactor {
                 + plan.clear().clearedIds();
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(material.getBytes(StandardCharsets.UTF_8));
-            return runId + ":c:" + plan.atMs() + ":" + Hex.encodeHexString(digest).substring(0, 16);
+            return runId + ":c:" + plan.atMs() + ":" + StringUtils.left(Hex.encodeHexString(digest), 16);
         } catch (NoSuchAlgorithmException ex) {
             throw new IllegalStateException("SHA-256 unavailable", ex);
         }
@@ -747,9 +750,9 @@ public final class ContextCompactor {
         if (messages == null) {
             return null;
         }
-        for (int i = messages.size() - 1; i >= 0; i--) {
+        for (int i = CollectionUtils.size(messages) - 1; i >= 0; i--) {
             if (messages.get(i) instanceof ToolResponseMessage tool) {
-                for (int j = tool.getResponses().size() - 1; j >= 0; j--) {
+                for (int j = CollectionUtils.size(tool.getResponses()) - 1; j >= 0; j--) {
                     String id = tool.getResponses().get(j).id();
                     if (StringUtils.isNotBlank(id)) {
                         return id;
@@ -854,7 +857,7 @@ public final class ContextCompactor {
             committed = false;
             log.warn("circuit-breaker counter write failed sessionId={} (continuing uncounted)", request.sessionId(), ex);
         }
-        if (CompactionFuse.OPEN.equals(failed.circuit())) {
+        if (Objects.equals(CompactionFuse.OPEN, failed.circuit())) {
             log.warn("context summary circuit opened sessionId={} fails={} openUntil={} (L1 only from now on)", request.sessionId(),
                     failed.fuseFails(), failed.openUntilMs());
         }
@@ -886,7 +889,7 @@ public final class ContextCompactor {
         }
         ContextState effective = ObjectUtils.getIfNull(stateAfter, () -> plan.state());
         return new Outcome(plan.action(), plan.messages(), plan.before(), plan.after(), plan.savedTokens(),
-                plan.clear().cleared().size(), plan.clear().clearedIds(), plan.reason(),
+                CollectionUtils.size(plan.clear().cleared()), plan.clear().clearedIds(), plan.reason(),
                 plan.decision().limitTokens(), effective.usedTokens(), effective.est(), effective.circuit(),
                 plan.decision().ratio(), plan.decision().nextEst(), plan.turns(), plan.lostTokens(),
                 plan.summaryChars(), committed, eventId, request.runId(), request.cause(),
@@ -906,7 +909,7 @@ public final class ContextCompactor {
         event.put("est", false);
         event.put("atMs", Long.toString(now));
         event.put("reason", reason);
-        event.put("clearedPairs", plan.cleared().size());
+        event.put("clearedPairs", CollectionUtils.size(plan.cleared()));
         event.put("clearedToolCallIds", plan.clearedIds());
         event.put("circuit", ObjectUtils.getIfNull(circuit, CompactionFuse.CLOSED));
         return event;
@@ -972,6 +975,7 @@ public final class ContextCompactor {
                     hook.run();
                 } catch (RuntimeException ex) {
                     // 阶段信号失败不影响压缩。
+                    log.warn("context compaction progress hook failed (compaction continues)", ex);
                 }
             }
             return delegate.summarize(systemPrompt, userPrompt, runtime);

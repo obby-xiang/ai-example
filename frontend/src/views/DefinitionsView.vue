@@ -42,18 +42,18 @@
       <el-table-column :label="t('views.definitions.fields')" min-width="260" show-overflow-tooltip>
         <template #default="{ row }: { row: ConfigDefinition }">
           <span class="text-[#606266]">
-            {{ (row.fields ?? []).map((field) => `${field.label}(${typeLabel(field.fieldType)})`).join('、') || '—' }}
+            {{ join((row.fields ?? []).map((field) => `${field.label}(${typeLabel(field.fieldType)})`), '、') || '—' }}
           </span>
         </template>
       </el-table-column>
       <el-table-column :label="t('views.definitions.key')" width="140" show-overflow-tooltip>
         <template #default="{ row }: { row: ConfigDefinition }">
-          <span class="text-[#606266]">{{ keyFieldsOf(row).join('、') || '—' }}</span>
+          <span class="text-[#606266]">{{ join(keyFieldsOf(row), '、') || '—' }}</span>
         </template>
       </el-table-column>
       <el-table-column :label="t('views.definitions.dependencies')" width="150" show-overflow-tooltip>
         <template #default="{ row }: { row: ConfigDefinition }">
-          <span v-if="dependenciesOf(row).length" class="text-[#606266]">{{ dependenciesOf(row).join('、') }}</span>
+          <span v-if="!isEmpty(dependenciesOf(row))" class="text-[#606266]">{{ join(dependenciesOf(row), '、') }}</span>
           <span v-else class="text-[#c0c4cc]">{{ t('views.definitions.none') }}</span>
         </template>
       </el-table-column>
@@ -86,12 +86,12 @@
           <el-descriptions-item :label="t('views.definitions.name')">{{ detail.name }}</el-descriptions-item>
           <el-descriptions-item :label="t('views.definitions.level')">{{ levelLabel(detail.level) }}
           </el-descriptions-item>
-          <el-descriptions-item :label="t('views.definitions.fieldCount')">{{ detail.fields?.length ?? 0 }}
+          <el-descriptions-item :label="t('views.definitions.fieldCount')">{{ size(detail.fields) }}
           </el-descriptions-item>
-          <el-descriptions-item :label="t('views.definitions.dependenciesOf')">{{ dependenciesOf(detail).join('、') ||
+          <el-descriptions-item :label="t('views.definitions.dependenciesOf')">{{ join(dependenciesOf(detail), '、') ||
             t('views.definitions.none') }}
           </el-descriptions-item>
-          <el-descriptions-item :label="t('views.definitions.keyFields')">{{ keyFieldsOf(detail).join('、') || '—' }}
+          <el-descriptions-item :label="t('views.definitions.keyFields')">{{ join(keyFieldsOf(detail), '、') || '—' }}
           </el-descriptions-item>
           <el-descriptions-item :label="t('views.definitions.catalogKeyword')" :span="2">{{ detail.keyword || '—' }}
           </el-descriptions-item>
@@ -123,7 +123,7 @@
           <el-table-column :label="t('views.definitions.optionsRef')" min-width="184">
             <template #default="{ row }: { row: ConfigField }">
               <span v-if="row.fieldType === 'ENUM'">
-                {{ parseFieldOptions(row).map((option) => `${option.value}=${option.label}`).join('、') || '—' }}
+                {{ join(parseFieldOptions(row).map((option) => `${option.value}=${option.label}`), '、') || '—' }}
               </span>
               <span v-else-if="row.fieldType === 'REFERENCE'">
                 {{ row.refDefCode }}.{{ row.refFieldCode }}
@@ -264,7 +264,7 @@ import {useI18n} from 'vue-i18n'
  * —— 因此字段的增删改与定义属性一次提交，无需逐字段接口。
  */
 import {computed, onMounted, reactive, ref} from 'vue'
-import {compact, find, isEmpty, uniq} from 'lodash'
+import {compact, find, isEmpty, join, size, split, toLower, toUpper, trim, uniq} from 'lodash'
 import {useRouter} from 'vue-router'
 import {ElMessage} from 'element-plus'
 import {Plus, Refresh} from '@element-plus/icons-vue'
@@ -345,7 +345,7 @@ function levelType(level: ConfigLevel): 'success' | 'warning' | 'primary' {
 }
 
 function levelLabel(level: ConfigLevel): string {
-  return t(`views.definitions.${level.toLowerCase()}`)
+  return t(`views.definitions.${toLower(level)}`)
 }
 
 function typeLabel(type: FieldType): string {
@@ -377,8 +377,8 @@ async function loadDefs(): Promise<void> {
   if (levelFilter.value) {
     params.level = levelFilter.value
   }
-  if (keyword.value.trim()) {
-    params.keyword = keyword.value.trim()
+  if (!isEmpty(trim(keyword.value))) {
+    params.keyword = trim(keyword.value)
   }
   loading.value = true
   try {
@@ -438,7 +438,7 @@ function openEditor(def: ConfigDefinition | null): void {
       fieldType: field.fieldType,
       required: field.required,
       key: field.key,
-      optionsText: parseFieldOptions(field).map((option) => `${option.value}=${option.label}`).join(','),
+      optionsText: join(parseFieldOptions(field).map((option) => `${option.value}=${option.label}`), ','),
       refDefCode: field.refDefCode ?? '',
       refFieldCode: field.refFieldCode ?? ''
     }))
@@ -461,41 +461,40 @@ function addField(): void {
 
 /** `值=标签` 列表 → optionsJson（同时接受只有值的写法，标签默认等于值）。 */
 function buildOptionsJson(text: string): string | null {
-  const items = compact(text
-      .split(/[,，]/)
-      .map((item) => item.trim()))
+  const items = compact(split(text, /[,，]/)
+      .map((item) => trim(item)))
       .map((item) => {
-        const [value, label] = item.split(/[=:：]/)
-        const safeValue = (value ?? '').trim()
-        return {value: safeValue, label: (label ?? safeValue).trim() || safeValue}
+        const [value, label] = split(item, /[=:：]/)
+        const safeValue = trim(value)
+        return {value: safeValue, label: trim(label ?? safeValue) || safeValue}
       })
-      .filter((item) => item.value !== '')
+      .filter((item) => !isEmpty(item.value))
   return !isEmpty(items) ? JSON.stringify(items) : null
 }
 
 function validateForm(): string | null {
-  if (!form.code.trim()) {
+  if (isEmpty(trim(form.code))) {
     return t('views.definitions.validate.codeRequired')
   }
-  if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(form.code.trim())) {
+  if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(trim(form.code))) {
     return t('views.definitions.validate.codeInvalid')
   }
-  if (!form.name.trim()) {
+  if (isEmpty(trim(form.name))) {
     return t('views.definitions.validate.nameRequired')
   }
   const codes = new Set<string>()
   for (const field of form.fields) {
-    if (!field.code.trim() || !field.label.trim()) {
+    if (isEmpty(trim(field.code)) || isEmpty(trim(field.label))) {
       return t('views.definitions.validate.fieldKeyRequired')
     }
-    if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(field.code.trim())) {
+    if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(trim(field.code))) {
       return t('views.definitions.validate.fieldCodeInvalid', {code: field.code})
     }
-    if (codes.has(field.code.trim())) {
+    if (codes.has(trim(field.code))) {
       return t('views.definitions.validate.fieldCodeDuplicate', {code: field.code})
     }
-    codes.add(field.code.trim())
-    if (field.fieldType === 'REFERENCE' && (!field.refDefCode || !field.refFieldCode.trim())) {
+    codes.add(trim(field.code))
+    if (field.fieldType === 'REFERENCE' && (!field.refDefCode || isEmpty(trim(field.refFieldCode)))) {
       return t('views.definitions.validate.referenceRequired', {code: field.code})
     }
   }
@@ -509,24 +508,24 @@ async function save(): Promise<void> {
     return
   }
   const payload: ConfigDefinition = {
-    code: form.code.trim().toUpperCase(),
-    name: form.name.trim(),
+    code: toUpper(trim(form.code)),
+    name: trim(form.name),
     level: form.level,
-    description: form.description.trim() || null,
+    description: trim(form.description) || null,
     sortOrder: form.sortOrder,
-    deps: form.deps.trim() || null,
-    keyword: form.keyword.trim() || null,
+    deps: trim(form.deps) || null,
+    keyword: trim(form.keyword) || null,
     fields: form.fields.map((field, index): ConfigField => ({
-      defCode: form.code.trim().toUpperCase(),
-      code: field.code.trim(),
-      label: field.label.trim(),
+      defCode: toUpper(trim(form.code)),
+      code: trim(field.code),
+      label: trim(field.label),
       fieldType: field.fieldType,
       required: field.required,
       key: field.key,
       sortOrder: index,
       optionsJson: field.fieldType === 'ENUM' ? buildOptionsJson(field.optionsText) : null,
       refDefCode: field.fieldType === 'REFERENCE' ? field.refDefCode : null,
-      refFieldCode: field.fieldType === 'REFERENCE' ? field.refFieldCode.trim() : null
+      refFieldCode: field.fieldType === 'REFERENCE' ? trim(field.refFieldCode) : null
     }))
   }
   saving.value = true

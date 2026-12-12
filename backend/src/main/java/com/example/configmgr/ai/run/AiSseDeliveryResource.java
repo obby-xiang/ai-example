@@ -6,6 +6,7 @@ import com.example.configmgr.common.LogThrottler;
 import com.example.configmgr.common.sse.SseWriteBudget;
 import com.google.common.util.concurrent.MoreExecutors;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
 import org.springframework.stereotype.Component;
@@ -135,7 +136,7 @@ public class AiSseDeliveryResource implements DisposableBean, AutoCloseable {
     }
 
     int getQueueDepth() {
-        return this.deliveryPool == null ? 0 : this.deliveryPool.getQueue().size();
+        return this.deliveryPool == null ? 0 : CollectionUtils.size(this.deliveryPool.getQueue());
     }
 
     @Override

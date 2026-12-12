@@ -1,7 +1,9 @@
 package com.example.configmgr.ai.web;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.commons.lang3.StringUtils;
 
 import java.util.Map;
 
@@ -52,8 +54,15 @@ public record AiChatRequest(@JsonProperty("sessionId") String sessionId,
     public String toString() {
         return "AiChatRequest[sessionId=" + this.sessionId + ", modelId=" + this.modelId
                 + ", providerId=" + this.providerId + ", clientRequestId=" + this.clientRequestId
-                + ", messageChars=" + (this.message == null ? -1 : this.message.length())
-                + ", displayTextChars=" + (this.displayText == null ? -1 : this.displayText.length()) + "]";
+                + ", messageChars=" + lengthOrAbsent(this.message)
+                + ", displayTextChars=" + lengthOrAbsent(this.displayText) + "]";
+    }
+
+    private static int lengthOrAbsent(String text) {
+        if (text == null) {
+            return -1;
+        }
+        return StringUtils.length(text);
     }
 
     /**
@@ -62,7 +71,7 @@ public record AiChatRequest(@JsonProperty("sessionId") String sessionId,
      * 而默认的 Jackson 配置会在反序列化阶段就因未知键抛错（表现 = 500 INTERNAL_ERROR），
      * 闸门根本轮不到执行。故这里显式放行未知键，由闸门负责丢弃与计数（X-06）。
      */
-    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public record Context(@JsonProperty("page") String page, @JsonProperty("taskType") String taskType,
                           @JsonProperty("step") String step,
                           @JsonProperty("taskId") @JsonFormat(shape = JsonFormat.Shape.STRING) Long taskId,

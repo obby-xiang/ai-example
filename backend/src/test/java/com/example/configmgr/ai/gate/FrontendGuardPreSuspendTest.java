@@ -173,7 +173,7 @@ class FrontendGuardPreSuspendTest {
 		return new FrontendToolGuard() {
 
 			@Override
-			public boolean supports(String toolName) {
+			public boolean isSupported(String toolName) {
 				return "generative_form".equals(toolName);
 			}
 
@@ -206,7 +206,7 @@ class FrontendGuardPreSuspendTest {
 		return new FrontendToolGuard() {
 
 			@Override
-			public boolean supports(String toolName) {
+			public boolean isSupported(String toolName) {
 				return "generative_form".equals(toolName);
 			}
 

@@ -57,7 +57,7 @@ public class AiKbController {
             item.put("tags", doc.tags());
             item.put("updated_at", doc.updatedAt());
             String sha = doc.sha();
-            item.put("sha", StringUtils.length(sha) <= 12 ? sha : sha.substring(0, 12) + "…");
+            item.put("sha", StringUtils.length(sha) <= 12 ? sha : StringUtils.left(sha, 12) + "…");
             items.add(item);
         }
         return ApiResponse.ok(items);

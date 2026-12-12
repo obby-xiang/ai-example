@@ -131,8 +131,8 @@ export interface WorkspaceContract {
 /**
  * ui_event 分发结果（AI 侧据此决定回灌文案）。
  *
- * <p>面板侧口径（C 端减负）：`handled === true` 且结果已在工具卡/业务页可见时不写回执位；
- * `handled === false`（以及下载这类视口外结果）经 `ui_event_result` 进面板回执位，
+ * <p>面板侧口径（C 端减负）：`handled` 为 true 且结果已在工具卡/业务页可见时不写回执位；
+ * `handled` 为 false（以及下载这类视口外结果）经 `ui_event_result` 进面板回执位，
  * 失败同时作为「被拒」留在工作区时间线里。
  */
 export interface UiEventResult {

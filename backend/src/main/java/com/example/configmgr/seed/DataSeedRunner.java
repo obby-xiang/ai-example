@@ -11,6 +11,7 @@ import com.example.configmgr.masterdata.repo.ProjectRepository;
 import com.example.configmgr.masterdata.repo.RegionRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
@@ -80,7 +81,7 @@ public class DataSeedRunner implements ApplicationRunner {
                 region("HB", "华北区"), region("XN", "西南区")
         ).stream().filter(region -> !regionRepository.existsByCode(region.getCode())).toList();
         regionRepository.saveAll(missing);
-        return missing.isEmpty();
+        return CollectionUtils.isEmpty(missing);
     }
 
     private boolean isProjectsComplete() {
@@ -94,7 +95,7 @@ public class DataSeedRunner implements ApplicationRunner {
                 project("XN-P002", "重庆两江新区", "XN")
         ).stream().filter(project -> !projectRepository.existsByCode(project.getCode())).toList();
         projectRepository.saveAll(missing);
-        return missing.isEmpty();
+        return CollectionUtils.isEmpty(missing);
     }
 
     private boolean isDefinitionsComplete() {
@@ -122,7 +123,7 @@ public class DataSeedRunner implements ApplicationRunner {
                 present.add(RowIdentity.of(row));
             }
         }
-        if (!scopeKeys.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(scopeKeys)) {
             for (ConfigDataRow row : this.dataRowRepository
                     .findByDefCodeInAndScopeTypeInAndScopeKeyIn(defCodes, scopeTypes, scopeKeys)) {
                 present.add(RowIdentity.of(row));
@@ -131,10 +132,10 @@ public class DataSeedRunner implements ApplicationRunner {
         List<ConfigDataRow> missing = expected.stream()
                 .filter(row -> !present.contains(RowIdentity.of(row)))
                 .toList();
-        if (!missing.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(missing)) {
             this.dataRowRepository.saveAll(missing);
         }
-        return missing.isEmpty();
+        return CollectionUtils.isEmpty(missing);
     }
 
     private record RowIdentity(String defCode, String scopeType, String scopeKey, String rowKey) {

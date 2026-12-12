@@ -26,6 +26,7 @@
  * - **用户向 ≠ 诊断**：{@link ErrorCard#summary} 是本地化的人类短句，首屏只读它；
  *   {@link ErrorCard#detail} 是后端原文（数据，不翻译），只在「诊断详情」里展示，连同机器码。
  */
+import {endsWith, isEmpty} from 'lodash'
 import {ErrorCode} from '@/types/api'
 import {translate} from '@/composables/useCopy'
 
@@ -90,7 +91,7 @@ export function baseErrorCode(code: string): string {
 /** 拆出基础码与派生语义（完整码本身不丢，调用方按需保留）。 */
 export function splitErrorCode(code: string): { base: string; derived: ErrorCardDerived } {
     for (const item of DERIVED_SUFFIXES) {
-        if (code.endsWith(item.suffix)) {
+        if (endsWith(code, item.suffix)) {
             return {base: code.slice(0, -item.suffix.length), derived: item.kind}
         }
     }
@@ -273,7 +274,7 @@ function errorCardText(code: string, base: string, message: string): ErrorCardTe
 /** 建立错误卡；返回 `null` = 本错误不内联出卡（专属 Alert 承载 / 通知槽承载）。 */
 export function buildErrorCard(code: string, message: string): ErrorCard | null {
     const {base, derived} = splitErrorCode(code)
-    if (base !== '' && DEDICATED_ALERT_CODES.has(base)) {
+    if (!isEmpty(base) && DEDICATED_ALERT_CODES.has(base)) {
         return null
     }
     const text = errorCardText(code, base, message)

@@ -1,12 +1,18 @@
 package com.example.configmgr.ai.resultview;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
+import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.ListUtils;
+import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Pattern;
 
 /**
@@ -29,6 +35,7 @@ import java.util.regex.Pattern;
  * 所以必须在构造期自查：调用方传入的 {@code maxBytes} 应为
  * {@code min(契约上限 256KB, 单帧预算 − 其余字段余量)}。超限时收缩行数，<b>不</b>放宽帧截断面。
  */
+@Slf4j
 public final class ResultViews {
 
     /**
@@ -112,18 +119,15 @@ public final class ResultViews {
                                    List<Map<String, Object>> rows, String fallbackText, String source, int maxBytes, int totalRows,
                                    String emptyText) {
         String safeFallback = requiredText(fallbackText);
-        String safeEmpty = optionalText(emptyText);
-        if (safeEmpty == null) {
-            safeEmpty = DEFAULT_EMPTY_TEXT;
-        }
+        String safeEmpty = Objects.toString(optionalText(emptyText), DEFAULT_EMPTY_TEXT);
         String safeTitle = optionalText(title);
         List<ResultViewColumn> safeColumns = sanitizeColumns(columns);
-        if (safeColumns.isEmpty()) {
+        if (CollectionUtils.isEmpty(safeColumns)) {
             // 列定义缺失 ⇒ 不猜类型，降级为可读出口（§4-规则 5-①）
             return degraded(id, safeFallback);
         }
         List<Map<String, Object>> safeRows = sanitizeRows(rows);
-        int total = Math.max(totalRows, safeRows.size());
+        int total = Math.max(totalRows, CollectionUtils.size(safeRows));
         int byteBudget = maxBytes > 0 ? maxBytes : MAX_BYTES;
 
         if (total == 0) {
@@ -132,7 +136,7 @@ public final class ResultViews {
                     a11y("table", safeTitle), fallback(safeFallback), meta(source, null), 0);
         }
 
-        int cap = Math.min(safeRows.size(), MAX_ROWS);
+        int cap = Math.min(CollectionUtils.size(safeRows), MAX_ROWS);
         int shown = largestFitting(id, safeTitle, safeColumns, safeRows, safeFallback, source, cap, byteBudget, total);
         if (shown == 0) {
             // 连一行的载荷都放不进预算 ⇒ 契约层的 fallback 出口（绝不发超预算的不可渲载荷）
@@ -193,8 +197,9 @@ public final class ResultViews {
                 inlineData(rows.subList(0, shown)), columns, null, null, a11y("table", title),
                 fallback(fallback), meta(source, truncated), shown);
         try {
-            return AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(candidate.toMap()).length;
+            return ArrayUtils.getLength(AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(candidate.toMap()));
         } catch (Exception ex) {
+            log.warn("failed to measure result view bytes id={} shownRows={}", id, shown, ex);
             return Integer.MAX_VALUE;
         }
     }
@@ -205,7 +210,7 @@ public final class ResultViews {
      * 是否含禁形（HTML 可执行标签 / 事件处理器 / 伪协议）。
      */
     public static boolean containsForbiddenMarkup(String text) {
-        return text != null && FORBIDDEN_MARKUP.matcher(text).find();
+        return StringUtils.isNotEmpty(text) && FORBIDDEN_MARKUP.matcher(text).find();
     }
 
     /**
@@ -233,12 +238,9 @@ public final class ResultViews {
     }
 
     private static List<ResultViewColumn> sanitizeColumns(List<ResultViewColumn> columns) {
-        if (columns == null) {
-            return List.of();
-        }
         List<ResultViewColumn> out = new ArrayList<>();
-        for (ResultViewColumn column : columns) {
-            if (out.size() >= MAX_COLUMNS) {
+        for (ResultViewColumn column : ListUtils.emptyIfNull(columns)) {
+            if (CollectionUtils.size(out) >= MAX_COLUMNS) {
                 break;
             }
             if (column == null || StringUtils.isBlank(column.key()) || column.type() == null) {
@@ -252,11 +254,8 @@ public final class ResultViews {
     }
 
     private static List<Map<String, Object>> sanitizeOptions(List<Map<String, Object>> options) {
-        if (options == null) {
-            return List.of();
-        }
-        List<Map<String, Object>> out = new ArrayList<>(options.size());
-        for (Map<String, Object> option : options) {
+        List<Map<String, Object>> out = new ArrayList<>(CollectionUtils.size(options));
+        for (Map<String, Object> option : ListUtils.emptyIfNull(options)) {
             @SuppressWarnings("unchecked")
             Map<String, Object> safe = (Map<String, Object>) sanitizeValue(option);
             out.add(safe);
@@ -265,11 +264,8 @@ public final class ResultViews {
     }
 
     private static List<Map<String, Object>> sanitizeRows(List<Map<String, Object>> rows) {
-        if (rows == null) {
-            return List.of();
-        }
-        List<Map<String, Object>> out = new ArrayList<>(rows.size());
-        for (Map<String, Object> row : rows) {
+        List<Map<String, Object>> out = new ArrayList<>(CollectionUtils.size(rows));
+        for (Map<String, Object> row : ListUtils.emptyIfNull(rows)) {
             if (row == null) {
                 continue;
             }
@@ -277,7 +273,7 @@ public final class ResultViews {
             Map<String, Object> safe = (Map<String, Object>) sanitizeValue(row);
             out.add(safe);
         }
-        return out.isEmpty() ? List.of() : out;
+        return List.copyOf(out);
     }
 
     @SuppressWarnings("unchecked")
@@ -286,7 +282,7 @@ public final class ResultViews {
             return sanitize(text);
         }
         if (value instanceof Map<?, ?> map) {
-            if (map.isEmpty()) {
+            if (MapUtils.isEmpty(map)) {
                 return Map.of();
             }
             Map<String, Object> out = new LinkedHashMap<>();
@@ -294,10 +290,10 @@ public final class ResultViews {
             return out;
         }
         if (value instanceof List<?> list) {
-            if (list.isEmpty()) {
+            if (CollectionUtils.isEmpty(list)) {
                 return List.of();
             }
-            List<Object> out = new ArrayList<>(list.size());
+            List<Object> out = new ArrayList<>(CollectionUtils.size(list));
             list.forEach(item -> out.add(sanitizeValue(item)));
             return out;
         }
@@ -323,7 +319,7 @@ public final class ResultViews {
 
     private static Map<String, Object> a11y(String role, String title) {
         Map<String, Object> a11y = new LinkedHashMap<>();
-        if (title != null) {
+        if (StringUtils.isNotEmpty(title)) {
             a11y.put("label", title);
         }
         a11y.put("role", role);
@@ -336,7 +332,7 @@ public final class ResultViews {
         if (StringUtils.isNotBlank(source)) {
             meta.put("source", source);
         }
-        if (truncated != null) {
+        if (MapUtils.isNotEmpty(truncated)) {
             meta.put("truncated", truncated);
         }
         return meta;

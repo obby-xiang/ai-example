@@ -10,18 +10,19 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeParseException;
-import java.time.format.ResolverStyle;
+import java.time.YearMonth;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 查询条件求值器：对动态 JSON 行应用范围过滤与字段级过滤。
@@ -50,10 +51,22 @@ public final class ConditionEvaluator {
             "EQ", "NE", "IN", "GT", "GTE", "LT", "LTE");
 
     /**
-     * 当前 Excel 日期文本（如 {@code 2026/10/1}）；ISO 由 {@link DateTimeFormatter#ISO_LOCAL_DATE} 处理。
+     * 类型收敛只接受业务数据中的两种日期文本与十进制数文本；正则先校验，解析不依赖异常控制流。
+     * ISO 与 Excel 斜杠日期均严格校验：非法日期（如 {@code 2026-02-30}、{@code 2026/2/30}）返回 null。
+     * 十进制文本使用 BMP 范围内的 Unicode Nd 数字类（等价 {@link Character#digit(char, int)} 的十进制接受面），
+     * 指数先去除符号与前导零后按数值判界；补充平面 Nd 与 HEAD 的 {@code BigDecimal} char 解析一致，不接受。
      */
-    private static final DateTimeFormatter EXCEL_DATE = DateTimeFormatter.ofPattern("uuuu/M/d", Locale.ROOT)
-            .withResolverStyle(ResolverStyle.STRICT);
+    private static final Pattern ISO_DATE_PATTERN = Pattern.compile("(\\d{4})-(\\d{2})-(\\d{2})");
+    private static final Pattern EXCEL_DATE_PATTERN = Pattern.compile("(\\d{4})/(\\d{1,2})/(\\d{1,2})");
+    private static final Pattern DOUBLE_LITERAL = Pattern.compile(
+            "[+-]?(?:NaN|Infinity|"
+                    + "(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?[fFdD]?)"
+                    + "|(?:0[xX](?:[0-9a-fA-F]+(?:\\.[0-9a-fA-F]*)?|\\.[0-9a-fA-F]+)[pP][+-]?\\d+[fFdD]?)"
+                    + ")");
+    private static final Pattern DECIMAL_PATTERN = Pattern.compile(
+            "[+-]?(?:[\\p{Nd}&&[\\x00-\\x{FFFF}]]+(?:\\.[\\p{Nd}&&[\\x00-\\x{FFFF}]]*)?"
+                    + "|\\.[\\p{Nd}&&[\\x00-\\x{FFFF}]]+)"
+                    + "(?:[eE][+-]?[\\p{Nd}&&[\\x00-\\x{FFFF}]]+)?");
 
     private ConditionEvaluator() {
     }
@@ -93,7 +106,7 @@ public final class ConditionEvaluator {
             if (BlankText.hasBoundaryWhitespace(fieldCode) || BlankText.hasBoundaryWhitespace(operator)) {
                 throw invalidCondition();
             }
-            String op = operator.toUpperCase(Locale.ROOT);
+            String op = StringUtils.upperCase(operator, Locale.ROOT);
             if (!OPERATORS.contains(op)) {
                 throw unknownOperator(op, fieldCode);
             }
@@ -173,7 +186,7 @@ public final class ConditionEvaluator {
                 continue;
             }
             ConfigField.FieldType type = fieldTypes.get(fc.getFieldCode());
-            String op = fc.getOperator().toUpperCase(Locale.ROOT);
+            String op = StringUtils.upperCase(fc.getOperator(), Locale.ROOT);
             if (type == null || !TYPED_VALUE_OPERATORS.contains(op)) {
                 continue;
             }
@@ -230,7 +243,7 @@ public final class ConditionEvaluator {
         if (fields == null) {
             return;
         }
-        if (fields.isEmpty()) {
+        if (CollectionUtils.isEmpty(fields)) {
             throw invalidCondition();
         }
         for (QueryCondition.FieldCondition fc : fields) {
@@ -238,7 +251,7 @@ public final class ConditionEvaluator {
                     || BlankText.hasBoundaryWhitespace(fc.getFieldCode()) || BlankText.hasBoundaryWhitespace(fc.getOperator())) {
                 throw invalidCondition();
             }
-            String op = fc.getOperator().toUpperCase(Locale.ROOT);
+            String op = StringUtils.upperCase(fc.getOperator(), Locale.ROOT);
             if (!OPERATORS.contains(op)) {
                 throw unknownOperator(op, fc.getFieldCode());
             }
@@ -263,7 +276,7 @@ public final class ConditionEvaluator {
     }
 
     private static void validateInValue(Object value) {
-        if (!(value instanceof List<?> items) || items.isEmpty()) {
+        if (!(value instanceof List<?> items) || CollectionUtils.isEmpty(items)) {
             throw invalidCondition();
         }
         for (Object item : items) {
@@ -277,7 +290,7 @@ public final class ConditionEvaluator {
         if (scopeKeys == null) {
             return;
         }
-        if (scopeKeys.isEmpty()) {
+        if (CollectionUtils.isEmpty(scopeKeys)) {
             throw invalidCondition();
         }
         for (String key : scopeKeys) {
@@ -363,7 +376,7 @@ public final class ConditionEvaluator {
     }
 
     private static boolean isNumberMatch(Object val, QueryCondition.FieldCondition fc) {
-        String op = fc.getOperator().toUpperCase(Locale.ROOT);
+        String op = StringUtils.upperCase(fc.getOperator(), Locale.ROOT);
         if (!TYPED_VALUE_OPERATORS.contains(op)) {
             return isOperatorMatch(val, fc);
         }
@@ -384,11 +397,11 @@ public final class ConditionEvaluator {
             return false;
         }
         BigDecimal expected = decimalOrNull(fc.getValue());
-        return expected != null && compareOutcome(op, actual.compareTo(expected));
+        return expected != null && isComparisonMatch(op, actual.compareTo(expected));
     }
 
     private static boolean isDateMatch(Object val, QueryCondition.FieldCondition fc) {
-        String op = fc.getOperator().toUpperCase(Locale.ROOT);
+        String op = StringUtils.upperCase(fc.getOperator(), Locale.ROOT);
         if (!TYPED_VALUE_OPERATORS.contains(op)) {
             return isOperatorMatch(val, fc);
         }
@@ -409,10 +422,10 @@ public final class ConditionEvaluator {
             return false;
         }
         LocalDate expected = dateOrNull(fc.getValue());
-        return expected != null && compareOutcome(op, actual.compareTo(expected));
+        return expected != null && isComparisonMatch(op, actual.compareTo(expected));
     }
 
-    private static boolean compareOutcome(String op, int cmp) {
+    private static boolean isComparisonMatch(String op, int cmp) {
         return switch (op) {
             case "EQ" -> cmp == 0;
             case "NE" -> cmp != 0;
@@ -429,14 +442,52 @@ public final class ConditionEvaluator {
             return decimal;
         }
         String text = StringUtils.trimToNull(Objects.toString(value, null));
-        if (text == null) {
+        if (text == null || !DECIMAL_PATTERN.matcher(text).matches() || hasUnboundedExponent(text)) {
             return null;
         }
-        try {
-            return new BigDecimal(text);
-        } catch (NumberFormatException ignored) {
-            return null;
+        return new BigDecimal(text);
+    }
+
+    /**
+     * BigDecimal 的指数必须落在 int 标度内；先去除指数符号与前导零，再按数值判定，
+     * 与 HEAD {@code BigDecimal} 对 {@code 1e000…005} 的接受面一致；真正超界仍返回 true。
+     */
+    private static boolean hasUnboundedExponent(String text) {
+        int index = Strings.CS.indexOf(text, "e");
+        if (index < 0) {
+            index = Strings.CS.indexOf(text, "E");
         }
+        if (index < 0) {
+            return false;
+        }
+        int start = index + 1;
+        int length = StringUtils.length(text);
+        boolean negative = false;
+        if (start < length) {
+            char sign = text.charAt(start);
+            if (sign == '+' || sign == '-') {
+                negative = sign == '-';
+                start++;
+            }
+        }
+        while (start < length && Character.digit(text.charAt(start), 10) == 0) {
+            start++;
+        }
+        int digits = length - start;
+        if (digits > 18) {
+            return true;
+        }
+        long exponent = 0L;
+        for (int i = start; i < length; i++) {
+            exponent = exponent * 10 + Character.digit(text.charAt(i), 10);
+        }
+        if (negative) {
+            exponent = -exponent;
+        }
+        int dot = Strings.CS.indexOf(text, ".");
+        int fractionDigits = dot < 0 || dot > index ? 0 : index - dot - 1;
+        long scale = fractionDigits - exponent;
+        return scale > Integer.MAX_VALUE || scale < Integer.MIN_VALUE;
     }
 
     private static LocalDate dateOrNull(Object value) {
@@ -447,20 +498,42 @@ public final class ConditionEvaluator {
         if (text == null) {
             return null;
         }
-        try {
-            return LocalDate.parse(text, DateTimeFormatter.ISO_LOCAL_DATE);
-        } catch (DateTimeParseException ignored) {
-            // 继续尝试 Excel 日期文本
-        }
-        try {
-            return LocalDate.parse(text, EXCEL_DATE);
-        } catch (DateTimeParseException ignored) {
+        LocalDate iso = parseDateOrNull(text, ISO_DATE_PATTERN);
+        return iso != null ? iso : parseExcelDateOrNull(text);
+    }
+
+    private static LocalDate parseExcelDateOrNull(String text) {
+        Matcher matcher = EXCEL_DATE_PATTERN.matcher(text);
+        if (!matcher.matches()) {
             return null;
         }
+        int year = Integer.parseInt(matcher.group(1));
+        int month = Integer.parseInt(matcher.group(2));
+        int day = Integer.parseInt(matcher.group(3));
+        if (month < 1 || month > 12 || day < 1) {
+            return null;
+        }
+        int lastDay = YearMonth.of(year, month).lengthOfMonth();
+        return day >= 1 && day <= lastDay ? LocalDate.of(year, month, day) : null;
+    }
+
+    private static LocalDate parseDateOrNull(String text, Pattern pattern) {
+        Matcher matcher = pattern.matcher(text);
+        if (!matcher.matches()) {
+            return null;
+        }
+        int year = Integer.parseInt(matcher.group(1));
+        int month = Integer.parseInt(matcher.group(2));
+        int day = Integer.parseInt(matcher.group(3));
+        if (month < 1 || month > 12) {
+            return null;
+        }
+        int lastDay = YearMonth.of(year, month).lengthOfMonth();
+        return day >= 1 && day <= lastDay ? LocalDate.of(year, month, day) : null;
     }
 
     private static boolean isOperatorMatch(Object val, QueryCondition.FieldCondition fc) {
-        String op = fc.getOperator().toUpperCase(Locale.ROOT);
+        String op = StringUtils.upperCase(fc.getOperator(), Locale.ROOT);
         String s = Objects.toString(val, null);
         String expect = Objects.toString(fc.getValue(), null);
 
@@ -469,8 +542,8 @@ public final class ConditionEvaluator {
             case "NOT_EMPTY" -> StringUtils.isNotBlank(s);
             case "EQ" -> s != null && s.equals(expect);
             case "NE" -> s == null || !s.equals(expect);
-            case "CONTAINS", "LIKE" -> StringUtils.contains(s, expect);
-            case "STARTS_WITH" -> StringUtils.startsWith(s, expect);
+            case "CONTAINS", "LIKE" -> Strings.CS.contains(s, expect);
+            case "STARTS_WITH" -> Strings.CS.startsWith(s, expect);
             case "IN" -> isInMatch(s, expect, fc.getValue());
             case "GT", "GTE", "LT", "LTE" -> isComparisonMatch(s, expect, op);
             default -> throw unknownOperator(op, fc.getFieldCode());
@@ -504,16 +577,28 @@ public final class ConditionEvaluator {
      * 日期优先、数值次之、字符串兜底的比较
      */
     private static int compareValues(String a, String b) {
-        try {
-            return LocalDate.parse(a).compareTo(LocalDate.parse(b));
-        } catch (DateTimeParseException ignored) {
-            // fall through
+        LocalDate dateA = parseDateOrNull(a, ISO_DATE_PATTERN);
+        LocalDate dateB = parseDateOrNull(b, ISO_DATE_PATTERN);
+        if (dateA != null && dateB != null) {
+            return dateA.compareTo(dateB);
         }
-        try {
-            return Double.compare(Double.parseDouble(a), Double.parseDouble(b));
-        } catch (NumberFormatException ignored) {
-            // fall through
+        Double numberA = parseDoubleOrNull(a);
+        Double numberB = parseDoubleOrNull(b);
+        if (numberA != null && numberB != null) {
+            return Double.compare(numberA, numberB);
         }
         return a.compareTo(b);
+    }
+
+    /**
+     * 与 {@link Double#parseDouble(String)} 同文法（空白、NaN/Infinity、十进制/十六进制、类型后缀），
+     * 先正则校验再解析，非法值返回 null。
+     */
+    private static Double parseDoubleOrNull(String text) {
+        String trimmed = StringUtils.trim(text);
+        if (trimmed == null || !DOUBLE_LITERAL.matcher(trimmed).matches()) {
+            return null;
+        }
+        return Double.parseDouble(trimmed);
     }
 }

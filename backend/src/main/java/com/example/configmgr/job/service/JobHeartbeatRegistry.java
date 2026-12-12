@@ -7,8 +7,11 @@ import com.example.configmgr.job.repo.JobRepository;
 import com.google.common.util.concurrent.MoreExecutors;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.connection.ReturnType;
@@ -199,7 +202,7 @@ public class JobHeartbeatRegistry {
 
     private static final String LOCAL_HOST = hostName();
     private static final String INSTANCE_ID = "runner-" + LOCAL_HOST + "-pid"
-            + ProcessHandle.current().pid() + "-" + UUID.randomUUID().toString().substring(0, 6);
+            + ProcessHandle.current().pid() + "-" + StringUtils.left(UUID.randomUUID().toString(), 6);
     /**
      * 本代 runner 正常结束的 tombstone 值：{@code REVOKED|-1|<instance>}。
      *
@@ -275,7 +278,7 @@ public class JobHeartbeatRegistry {
                                 JobCancellationRegistry cancellationRegistry) {
         this.clock = Clock.systemUTC();
         this.redis = redis;
-        this.redisMode = !"memory".equalsIgnoreCase(storeMode);
+        this.redisMode = !Strings.CI.equals("memory", storeMode);
         this.runnerActiveTtl = runnerActiveTtlFor(appProperties.getJob().getMaxExecutionTime());
         this.beatTtl = beatTtlFor(appProperties);
         this.jobRepository = jobRepository;
@@ -321,6 +324,8 @@ public class JobHeartbeatRegistry {
         try {
             return interval.multipliedBy(multiplier);
         } catch (ArithmeticException e) {
+            log.warn("Heartbeat TTL multiplication overflowed, using default ttl interval={} multiplier={}",
+                    interval, multiplier, e);
             return DEFAULT_BEAT_TTL;
         }
     }
@@ -489,7 +494,7 @@ public class JobHeartbeatRegistry {
         }
         try {
             String value = redis.opsForValue().get(key(jobId));
-            return value != null && !value.startsWith(REVOKED_VALUE_PREFIX);
+            return value != null && !Strings.CS.startsWith(value, REVOKED_VALUE_PREFIX);
         } catch (RuntimeException e) {
             throw new RunnerActiveStateUnavailableException(jobId, e);
         }
@@ -505,24 +510,25 @@ public class JobHeartbeatRegistry {
      */
     void tickOnce() {
         List<Long> jobs = new ArrayList<>(this.activeRunners);
-        if (jobs.isEmpty()) {
+        if (CollectionUtils.isEmpty(jobs)) {
             return;
         }
         jobs.sort(Long::compareTo);
-        int start = Math.floorMod(this.tickCursor.get(), jobs.size());
+        int jobCount = CollectionUtils.size(jobs);
+        int start = Math.floorMod(this.tickCursor.get(), jobCount);
         int examined = 0;
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(
                 Math.max(250L, Math.min(5_000L, this.beatTtl.toMillis() / 6)));
         List<Long> batch = new ArrayList<>(HEARTBEAT_PIPELINE_BATCH);
-        while (examined < jobs.size() && System.nanoTime() < deadline) {
-            Long jobId = jobs.get((start + examined) % jobs.size());
+        while (examined < jobCount && System.nanoTime() < deadline) {
+            Long jobId = jobs.get((start + examined) % jobCount);
             examined++;
             if (this.revokedJobIds.contains(jobId) || !this.activeRunners.contains(jobId)
                     || !isDatabaseInFlight(jobId)) {
                 continue;
             }
             batch.add(jobId);
-            if (batch.size() >= HEARTBEAT_PIPELINE_BATCH) {
+            if (CollectionUtils.size(batch) >= HEARTBEAT_PIPELINE_BATCH) {
                 if (!isHeartbeatBatchWritten(batch)) {
                     batch.clear();
                     break;
@@ -530,13 +536,13 @@ public class JobHeartbeatRegistry {
                 batch = new ArrayList<>(HEARTBEAT_PIPELINE_BATCH);
             }
         }
-        if (!batch.isEmpty() && System.nanoTime() < deadline) {
+        if (CollectionUtils.isNotEmpty(batch) && System.nanoTime() < deadline) {
             isHeartbeatBatchWritten(batch);
         }
         this.tickCursor.set(start + examined);
-        if (examined < jobs.size()) {
+        if (examined < jobCount) {
             log.warn("Shared heartbeat tick budget exhausted jobCount={} examined={} nextCursor={}",
-                    jobs.size(), examined, Math.floorMod(start + examined, jobs.size()));
+                    jobCount, examined, Math.floorMod(start + examined, jobCount));
         }
     }
 
@@ -558,7 +564,7 @@ public class JobHeartbeatRegistry {
         synchronized (this) {
             // 与 stopTickerIfIdle 同一把锁的闭环：登记与排期之间若末个 runner 已退出，
             // 这里必须看到空集合直接返回，否则会留下没有 runner 的永久周期任务。
-            if (this.activeRunners.isEmpty()) {
+            if (CollectionUtils.isEmpty(this.activeRunners)) {
                 return;
             }
             if (this.ticker.isShutdown()) {
@@ -596,7 +602,7 @@ public class JobHeartbeatRegistry {
      */
     private void stopTickerIfIdle() {
         synchronized (this) {
-            if (!this.activeRunners.isEmpty()) {
+            if (CollectionUtils.isNotEmpty(this.activeRunners)) {
                 return;
             }
             cancelTickerTask();
@@ -662,15 +668,16 @@ public class JobHeartbeatRegistry {
         }
         try {
             String beat = redis.opsForValue().get(beatKey(jobId));
-            if (beat != null && !beat.startsWith(REVOKED_VALUE_PREFIX)) {
+            if (beat != null && !Strings.CS.startsWith(beat, REVOKED_VALUE_PREFIX)) {
                 return new SharedBeat(SharedBeatState.ALIVE, instanceOf(beat));
             }
             String anchor = redis.opsForValue().get(key(jobId));
-            if (anchor == null || anchor.startsWith(REVOKED_VALUE_PREFIX)) {
+            if (anchor == null || Strings.CS.startsWith(anchor, REVOKED_VALUE_PREFIX)) {
                 return SharedBeat.absent();
             }
             return new SharedBeat(SharedBeatState.STALE, instanceOf(anchor));
         } catch (RuntimeException e) {
+            log.warn("Shared heartbeat read failed jobId={}", jobId, e);
             return SharedBeat.unavailable();
         }
     }
@@ -809,6 +816,9 @@ public class JobHeartbeatRegistry {
         return cleanupDeadLocalRunner(jobId, null);
     }
 
+    /**
+     * 单键清理：判定走 {@link #shouldCleanDeadLocalRunner(String)}，本方法只做删除、索引清理与日志。
+     */
     private boolean cleanupDeadLocalRunner(Long jobId, String indexedValue) {
         if (!redisMode || redis == null) {
             return false;
@@ -816,17 +826,11 @@ public class JobHeartbeatRegistry {
         try {
             String value = redis.opsForValue().get(key(jobId));
             String ownerValue = ObjectUtils.getIfNull(value, indexedValue);
-            if (ownerValue != null && ownerValue.startsWith(REVOKED_VALUE_PREFIX)) {
+            if (ownerValue != null && Strings.CS.startsWith(ownerValue, REVOKED_VALUE_PREFIX)) {
                 removeRunnerIndex(jobId, generationPrefixOfValue(indexedValue));
                 return false;
             }
-            String instance = instanceOf(ownerValue);
-            Matcher matcher = instance == null ? null : INSTANCE_ID_PATTERN.matcher(instance);
-            if (matcher == null || !matcher.matches() || !LOCAL_HOST.equals(matcher.group(1))) {
-                return false;
-            }
-            long pid = Long.parseLong(matcher.group(2));
-            if (ProcessHandle.of(pid).isPresent()) {
+            if (!shouldCleanDeadLocalRunner(ownerValue)) {
                 return false;
             }
             Long deleted = value == null ? 0L : redis.execute(DELETE_IF_VALUE_SCRIPT, List.of(key(jobId)), value);
@@ -840,6 +844,19 @@ public class JobHeartbeatRegistry {
             log.warn("Runner active key cleanup failed, left to TTL jobId={}", jobId, e);
             return false;
         }
+    }
+
+    /**
+     * 纯判定：登记值是否属于同主机且 PID 已死的进程；不删除键、不清理索引、不写日志。
+     */
+    private static boolean shouldCleanDeadLocalRunner(String ownerValue) {
+        String instance = instanceOf(ownerValue);
+        Matcher matcher = instance == null ? null : INSTANCE_ID_PATTERN.matcher(instance);
+        if (matcher == null || !matcher.matches() || !LOCAL_HOST.equals(matcher.group(1))) {
+            return false;
+        }
+        long pid = Long.parseLong(matcher.group(2));
+        return ProcessHandle.of(pid).isEmpty();
     }
 
     // ── 内部 ────────────────────────────────────────────────────────────────
@@ -867,7 +884,7 @@ public class JobHeartbeatRegistry {
         }
         try {
             String activeValue = redis.opsForValue().get(key(jobId));
-            if (activeValue != null && !activeValue.startsWith(REVOKED_VALUE_PREFIX)) {
+            if (activeValue != null && !Strings.CS.startsWith(activeValue, REVOKED_VALUE_PREFIX)) {
                 return activeValue;
             }
             Object indexedValue = redis.opsForHash().get(hostIndexKey(), jobId.toString());
@@ -925,19 +942,19 @@ public class JobHeartbeatRegistry {
     }
 
     private static String instanceOf(String raw) {
-        if (raw == null || raw.startsWith(REVOKED_VALUE_PREFIX)) {
+        if (raw == null || Strings.CS.startsWith(raw, REVOKED_VALUE_PREFIX)) {
             return null;
         }
-        int sep = raw.indexOf('|');
-        return sep <= 0 ? raw : raw.substring(0, sep);
+        int sep = Strings.CS.indexOf(raw, "|");
+        return sep <= 0 ? raw : StringUtils.left(raw, sep);
     }
 
     private static String generationPrefixOfValue(String value) {
         if (value == null) {
             return null;
         }
-        int sep = value.lastIndexOf('|');
-        return sep < 0 ? value : value.substring(0, sep + 1);
+        int sep = Strings.CS.lastIndexOf(value, "|");
+        return sep < 0 ? value : StringUtils.left(value, sep + 1);
     }
 
     private boolean isDatabaseInFlight(Long jobId) {
@@ -1027,29 +1044,30 @@ public class JobHeartbeatRegistry {
     }
 
     private boolean isHeartbeatBatchWritten(List<Long> jobIds) {
-        if (jobIds.isEmpty()) {
+        if (CollectionUtils.isEmpty(jobIds)) {
             return true;
         }
         long now = this.clock.millis();
-        List<HeartbeatCandidate> candidates = new ArrayList<>(jobIds.size());
+        List<HeartbeatCandidate> candidates = new ArrayList<>(CollectionUtils.size(jobIds));
         for (Long jobId : jobIds) {
             String generation = generationPrefix(jobId);
             if (generation != null && activeRunners.contains(jobId) && !revokedJobIds.contains(jobId)) {
                 candidates.add(new HeartbeatCandidate(jobId, generation, generation + now));
             }
         }
-        if (candidates.isEmpty()) {
+        if (CollectionUtils.isEmpty(candidates)) {
             return true;
         }
         try {
             List<Object> activeResults = writeActiveHeartbeatBatch(candidates);
-            if (activeResults == null || activeResults.size() != candidates.size() * 2) {
+            if (activeResults == null
+                    || CollectionUtils.size(activeResults) != CollectionUtils.size(candidates) * 2) {
                 log.warn("Generation-fenced heartbeat result shape mismatch; host index renewal skipped");
                 return false;
             }
-            List<Long> indexJobIds = new ArrayList<>(candidates.size());
-            List<String> indexValues = new ArrayList<>(candidates.size());
-            for (int i = 0; i < candidates.size(); i++) {
+            List<Long> indexJobIds = new ArrayList<>(CollectionUtils.size(candidates));
+            List<String> indexValues = new ArrayList<>(CollectionUtils.size(candidates));
+            for (int i = 0; i < CollectionUtils.size(candidates); i++) {
                 Object activeResult = activeResults.get(i * 2);
                 if (activeResult instanceof Number number && number.longValue() > 0L) {
                     HeartbeatCandidate candidate = candidates.get(i);
@@ -1057,7 +1075,7 @@ public class JobHeartbeatRegistry {
                     indexValues.add(candidate.value());
                 }
             }
-            if (indexJobIds.isEmpty()) {
+            if (CollectionUtils.isEmpty(indexJobIds)) {
                 return true;
             }
             return isRunnerIndexBatchWritten(indexJobIds, indexValues);
@@ -1078,23 +1096,24 @@ public class JobHeartbeatRegistry {
                 for (HeartbeatCandidate candidate : candidates) {
                     byte[] value = bytes(candidate.value());
                     byte[] generation = bytes(candidate.generation());
-                    connection.eval(bytes(WRITE_GENERATION_LUA), ReturnType.INTEGER, 1,
+                    connection.scriptingCommands().eval(bytes(WRITE_GENERATION_LUA), ReturnType.INTEGER, 1,
                             bytes(key(candidate.jobId())), generation, value,
                             bytes(Long.toString(runnerActiveTtl.toMillis())));
-                    connection.eval(bytes(WRITE_GENERATION_LUA), ReturnType.INTEGER, 1,
+                    connection.scriptingCommands().eval(bytes(WRITE_GENERATION_LUA), ReturnType.INTEGER, 1,
                             bytes(beatKey(candidate.jobId())), generation, value,
                             bytes(Long.toString(beatTtl.toMillis())));
                 }
                 return null;
             });
-            if (pipelined != null && pipelined.size() == candidates.size() * 2) {
+            if (pipelined != null
+                    && CollectionUtils.size(pipelined) == CollectionUtils.size(candidates) * 2) {
                 return pipelined;
             }
             log.warn("Generation-fenced heartbeat pipeline returned an unexpected shape, degrading to per-key writes expected={} actual={}",
-                    candidates.size() * 2, pipelined == null ? -1 : pipelined.size());
+                    CollectionUtils.size(candidates) * 2, pipelined == null ? -1 : CollectionUtils.size(pipelined));
         } catch (RuntimeException ex) {
             log.warn("Generation-fenced heartbeat pipeline failed, degrading to per-key writes candidates={}",
-                    candidates.size(), ex);
+                    CollectionUtils.size(candidates), ex);
         }
         return writeActiveHeartbeatOneByOne(candidates);
     }
@@ -1104,7 +1123,7 @@ public class JobHeartbeatRegistry {
      * 候选的 generation/value 在构造时已绑定；换代后的旧候选由 Redis Lua 前缀守卫拒绝。
      */
     private List<Object> writeActiveHeartbeatOneByOne(List<HeartbeatCandidate> candidates) {
-        List<Object> results = new ArrayList<>(candidates.size() * 2);
+        List<Object> results = new ArrayList<>(CollectionUtils.size(candidates) * 2);
         for (HeartbeatCandidate candidate : candidates) {
             results.add(redis.execute(WRITE_GENERATION_SCRIPT, List.of(key(candidate.jobId())),
                     candidate.generation(), candidate.value(),
@@ -1126,14 +1145,15 @@ public class JobHeartbeatRegistry {
     private boolean isRunnerIndexBatchWritten(List<Long> indexJobIds, List<String> indexValues) {
         List<Object> indexResults = redis.executePipelined((RedisCallback<Object>) connection -> {
             byte[] hostIndex = bytes(hostIndexKey());
-            for (int i = 0; i < indexJobIds.size(); i++) {
-                connection.eval(bytes(WRITE_INDEX_LUA), ReturnType.INTEGER, 1, hostIndex,
+            for (int i = 0; i < CollectionUtils.size(indexJobIds); i++) {
+                connection.scriptingCommands().eval(bytes(WRITE_INDEX_LUA), ReturnType.INTEGER, 1, hostIndex,
                         bytes(indexJobIds.get(i).toString()), bytes(indexValues.get(i)),
                         bytes(Long.toString(runnerActiveTtl.toMillis())));
             }
             return null;
         });
-        if (indexResults == null || indexResults.size() != indexJobIds.size()) {
+        if (indexResults == null
+                || CollectionUtils.size(indexResults) != CollectionUtils.size(indexJobIds)) {
             log.warn("Runner host index renewal result shape mismatch; active key TTL remains authoritative");
             return false;
         }

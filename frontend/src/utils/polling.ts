@@ -55,7 +55,7 @@ export function createPollingController(options: PollingControllerOptions): Poll
   let dirty = false
   let listening = false
 
-  const isHidden = (): boolean => typeof document !== 'undefined' && document.hidden === true
+  const isHidden = (): boolean => typeof document !== 'undefined' && document.hidden
 
   function clearTimer(): void {
     if (timer !== null) {
@@ -113,7 +113,7 @@ export function createPollingController(options: PollingControllerOptions): Poll
     try {
       result = options.run()
     } catch (error) {
-        logCaughtError(error, 'utils/polling.ts:132')
+      logCaughtError(error, 'utils/polling.ts:132')
       // 同步抛错：本次就此结束（异常出口由 `run` 自身承担：store 写 error 字段 / watcher 走 onError），
       // 仍走收尾补发，避免"挡掉的那次刷新"随异常一起丢。
       settleRun()

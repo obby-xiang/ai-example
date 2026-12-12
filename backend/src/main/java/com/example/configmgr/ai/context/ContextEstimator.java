@@ -65,7 +65,7 @@ public final class ContextEstimator {
         }
         int cjk = 0;
         int other = 0;
-        for (int i = 0; i < text.length(); i++) {
+        for (int i = 0; i < StringUtils.length(text); i++) {
             char ch = text.charAt(i);
             if (isCjk(ch)) {
                 cjk++;

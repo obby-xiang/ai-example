@@ -18,7 +18,7 @@
  * <li><b>不猜</b>：ref 只做属性逐字比对（不拼选择器），入参不接受任何路径/选择器类键。</li>
  * </ol>
  */
-import {isEmpty, isNil} from 'lodash'
+import {defaultTo, isEmpty, isArray, isBoolean, isFunction, isNil, isNumber, isObjectLike, isString, join, replace, size, split, startsWith, toLower, trim} from 'lodash'
 import {useWorkspaceStore} from '@/stores/workspace'
 import type {FrontendToolOutcome} from '@/types/tools'
 import {translate} from '@/composables/useCopy'
@@ -188,11 +188,11 @@ function fail(
 }
 
 function asString(value: unknown): string | null {
-    return typeof value === 'string' && value !== '' ? value : null
+    return isString(value) && !isObjectLike(value) && !isEmpty(value) ? value : null
 }
 
 function normalizeSpace(text: string): string {
-    return text.replace(/\s+/g, ' ').trim()
+    return trim(replace(text, /\s+/g, ' '))
 }
 
 function truncate(text: string, max: number): string {
@@ -202,11 +202,11 @@ function truncate(text: string, max: number): string {
 
 function shouldReduceMotion(): boolean {
     const media = typeof window !== 'undefined' ? window.matchMedia : undefined
-    if (typeof media !== 'function') {
+    if (!isFunction(media)) {
         return false
     }
     try {
-        return media.call(window, '(prefers-reduced-motion: reduce)').matches === true
+        return defaultTo(media.call(window, '(prefers-reduced-motion: reduce)').matches, false)
     } catch (error) {
         logCaughtError(error, 'utils/ai-dom-tools.ts:281')
         return false
@@ -239,11 +239,11 @@ function labelTextOf(el: HTMLElement): string {
         return truncate(normalizeSpace(explicit), UI_LABEL_MAX_CHARS)
     }
     const aria = el.getAttribute('aria-label')
-    if (aria && aria.trim() !== '') {
+    if (aria && !isEmpty(trim(aria))) {
         return truncate(normalizeSpace(aria), UI_LABEL_MAX_CHARS)
     }
     const title = el.getAttribute('title')
-    if (title && title.trim() !== '') {
+    if (title && !isEmpty(trim(title))) {
         return truncate(normalizeSpace(title), UI_LABEL_MAX_CHARS)
     }
     const text = childTextExcludingBadges(el)
@@ -282,7 +282,7 @@ const ROLE_FILTER_DEFAULT: readonly UiRole[] = ['button', 'input', 'select', 'to
 
 function nativeInputRoleOf(el: HTMLElement, tag: string): UiRole | null {
     if (tag === 'input') {
-        const type = (el.getAttribute('type') ?? 'text').toLowerCase()
+        const type = toLower(el.getAttribute('type') ?? 'text')
         return type === 'checkbox' || type === 'radio' ? 'toggle' : 'input'
     }
     if (tag === 'textarea' || el.isContentEditable || el.getAttribute('contenteditable') === 'true') {
@@ -302,8 +302,8 @@ function ariaRoleOf(el: HTMLElement, role: string): UiRole | null {
 }
 
 function roleOf(el: HTMLElement): UiRole | null {
-    const tag = el.tagName.toLowerCase()
-    const role = (el.getAttribute('role') ?? '').toLowerCase()
+    const tag = toLower(el.tagName)
+    const role = toLower(el.getAttribute('role') ?? '')
     if (tag === 'button' || role === 'button') {
         return 'button'
     }
@@ -320,14 +320,14 @@ function roleOf(el: HTMLElement): UiRole | null {
 }
 
 function stateOf(el: HTMLElement, role: UiRole): string {
-    const disabled = (el as HTMLButtonElement).disabled === true
+    const disabled = (el as HTMLButtonElement).disabled
         || el.getAttribute('aria-disabled') === 'true'
         || el.hasAttribute('disabled')
     if (disabled) {
         return 'disabled'
     }
     if (role === 'toggle') {
-        const checked = (el as HTMLInputElement).checked === true
+        const checked = (el as HTMLInputElement).checked
             || el.getAttribute('aria-checked') === 'true'
             || el.getAttribute('aria-pressed') === 'true'
         return checked ? 'checked' : 'unchecked'
@@ -340,15 +340,15 @@ function stateOf(el: HTMLElement, role: UiRole): string {
 
 /** 内置 deny（不依赖标注，代码硬判；设计稿 §3.4.2）。 */
 function isBuiltinDenied(el: HTMLElement): boolean {
-    const tag = el.tagName.toLowerCase()
+    const tag = toLower(el.tagName)
     if (tag === 'input') {
-        const type = (el.getAttribute('type') ?? 'text').toLowerCase()
+        const type = toLower(el.getAttribute('type') ?? 'text')
         if (type === 'password' || type === 'file' || type === 'hidden') {
             return true
         }
     }
-    const autocomplete = (el.getAttribute('autocomplete') ?? '').toLowerCase()
-    if (autocomplete.startsWith('cc-')) {
+    const autocomplete = toLower(el.getAttribute('autocomplete') ?? '')
+    if (startsWith(autocomplete, 'cc-')) {
         return true
     }
     if (tag === 'a' && el.hasAttribute('download')) {
@@ -409,7 +409,7 @@ function parentAcrossShadow(node: HTMLElement): HTMLElement | null {
  * 只用几何判据会在单测里把所有控件判成隐藏。
  */
 export function isElementVisibleForAi(el: HTMLElement): boolean {
-    if (el.isConnected !== true) {
+    if (!defaultTo(el.isConnected, false)) {
         return false
     }
     let node: HTMLElement | null = el
@@ -425,7 +425,7 @@ export function isElementVisibleForAi(el: HTMLElement): boolean {
             return false
         }
         const view = node.ownerDocument?.defaultView
-        if (view && typeof view.getComputedStyle === 'function') {
+        if (view && isFunction(view.getComputedStyle)) {
             try {
                 const computed = view.getComputedStyle(node)
                 if (computed.display === 'none' || computed.visibility === 'hidden' || computed.visibility === 'collapse') {
@@ -439,9 +439,10 @@ export function isElementVisibleForAi(el: HTMLElement): boolean {
         node = parentAcrossShadow(node)
     }
     const check = (el as unknown as { checkVisibility?: () => boolean }).checkVisibility
-    if (typeof check === 'function') {
+    if (isFunction(check)) {
         try {
-            if (check.call(el) === false) {
+            const visible = check.call(el)
+            if (isBoolean(visible) && !visible) {
                 return false
             }
         } catch (error) {
@@ -472,7 +473,7 @@ function valueEchoOf(el: HTMLElement): string | null {
     if (role !== 'input') {
         return null
     }
-    const raw = el.tagName.toLowerCase() === 'input' || el.tagName.toLowerCase() === 'textarea'
+    const raw = toLower(el.tagName) === 'input' || toLower(el.tagName) === 'textarea'
         ? (el as HTMLInputElement).value
         : (el.textContent ?? '')
     if (!raw) {
@@ -513,7 +514,7 @@ function parseSnapshotLimit(raw: unknown): SnapshotParse<number> {
     if (isNil(raw)) {
         return {ok: true, value: UI_SNAPSHOT_DEFAULT_ROWS}
     }
-    const numeric = typeof raw === 'number' ? raw : Number(raw)
+    const numeric = isNumber(raw) ? raw : Number(raw)
     if (!Number.isInteger(numeric) || numeric < 1 || numeric > UI_SNAPSHOT_MAX_ROWS) {
         return {ok: false, reason: `limit 必须是 1..${UI_SNAPSHOT_MAX_ROWS} 的整数（收到 ${String(raw)}）。`}
     }
@@ -524,20 +525,20 @@ function parseSnapshotRegions(raw: unknown): SnapshotParse<string[] | null> {
     if (isNil(raw)) {
         return {ok: true, value: null}
     }
-    if (!Array.isArray(raw)) {
+    if (!isArray(raw)) {
         return {ok: false, reason: 'regions 必须是区域 id 的字符串数组（缺省 = 全部已注册区域）。'}
     }
-    return {ok: true, value: raw.map((item) => String(item)).filter((item) => item !== '')}
+    return {ok: true, value: raw.map((item) => String(item)).filter((item) => !isEmpty(item))}
 }
 
 function parseSnapshotKinds(raw: unknown): SnapshotParse<readonly UiRole[]> {
     if (isNil(raw)) {
         return {ok: true, value: ROLE_FILTER_DEFAULT}
     }
-    if (!Array.isArray(raw)) {
+    if (!isArray(raw)) {
         return {ok: false, reason: 'kinds 必须是角色枚举的字符串数组（button/input/select/toggle/tab/link/all）。'}
     }
-    const requested = raw.map((item) => String(item).toLowerCase())
+    const requested: string[] = raw.map((item) => toLower(String(item)))
     if (requested.includes('all')) {
         return {ok: true, value: ['button', 'input', 'select', 'toggle', 'tab', 'link']}
     }
@@ -552,9 +553,15 @@ function parseSnapshotKinds(raw: unknown): SnapshotParse<readonly UiRole[]> {
 }
 
 function parseSnapshotText(raw: unknown): SnapshotParse<boolean> {
-    if (isNil(raw)) return {ok: true, value: false}
-    if (typeof raw === 'boolean') return {ok: true, value: raw}
-    if (raw === 'true' || raw === 'false') return {ok: true, value: raw === 'true'}
+    if (isNil(raw)) {
+        return {ok: true, value: false}
+    }
+    if (isBoolean(raw)) {
+        return {ok: true, value: raw}
+    }
+    if (raw === 'true' || raw === 'false') {
+        return {ok: true, value: raw === 'true'}
+    }
     return {ok: false, reason: `text 必须是布尔值（收到 ${String(raw)}）。`}
 }
 
@@ -617,7 +624,7 @@ export function aiSnapshot(args: Record<string, unknown> = {}): UiToolOutcome {
             // 不能因为"没展示"就把 deny 误报成"未快照"）。
             seenRefs.add(ref)
             rememberAiRef(ref, el, region.id)
-            if (isBuiltinDenied(el) || el.isConnected !== true) {
+            if (isBuiltinDenied(el) || !defaultTo(el.isConnected, false)) {
                 continue
             }
             const role = roleOf(el)
@@ -644,7 +651,7 @@ export function aiSnapshot(args: Record<string, unknown> = {}): UiToolOutcome {
     }
 
     const head = `界面快照：${pageLabelOf(ctx.pageId)} · 步骤「${ctx.step ?? '未进入步骤'}」  epoch=${epoch}`
-        + `  区域 ${selected.length} 个（${selected.map((region) => region.id).join(' / ') || '无'}）  共 ${total} 个元素`
+        + `  区域 ${size(selected)} 个（${join(selected.map((region) => region.id), ' / ') || '无'}）  共 ${total} 个元素`
     // 文本段只在模型**主动付成本**时采集（text=true）：缺省不遍历文本节点，既有快照逐字不变。
     const textSection = text ? collectRegionText(selected) : null
     const built = capUiSnapshot(head, rows, total, limit, textSection)
@@ -708,14 +715,14 @@ export function collectRegionText(regionList: readonly AiRegion[]): UiTextSectio
 
     const push = (raw: string): void => {
         const text = normalizeSpace(raw)
-        if (text === '' || seen.has(text) || scanned >= UI_SNAPSHOT_TEXT_SCAN_MAX_CHARS) {
+        if (isEmpty(text) || seen.has(text) || scanned >= UI_SNAPSHOT_TEXT_SCAN_MAX_CHARS) {
             return
         }
         seen.add(text)
         scanned += text.length
         originalChars += text.length
         for (const chunk of chunkGraphemes(text, UI_SNAPSHOT_LINE_MAX_CHARS)) {
-            if (chunk.text !== '') {
+            if (!isEmpty(chunk.text)) {
                 lines.push(chunk.text)
             } else if (chunk.omitted) {
                 lines.push('…')
@@ -724,19 +731,19 @@ export function collectRegionText(regionList: readonly AiRegion[]): UiTextSectio
     }
 
     for (const region of regionList) {
-        if (region.root.isConnected !== true) {
+        if (!defaultTo(region.root.isConnected, false)) {
             continue
         }
         walkRegionText(region.root, push)
         // 校验错误的第二条承载：`aria-invalid` 的邻接文案（`role=alert` 已被上面的遍历自然收录）
         for (const el of queryRegistered(region.root, '[aria-invalid="true"]')) {
             const hint = invalidHintOf(el)
-            if (hint !== '') {
+            if (!isEmpty(hint)) {
                 push(hint)
             }
         }
     }
-    return {lines, originalChars, originalLines: lines.length}
+    return {lines, originalChars, originalLines: size(lines)}
 }
 
 /**
@@ -755,9 +762,9 @@ function walkRegionText(root: HTMLElement, sink: (text: string) => void): void {
             return
         }
         const children = Array.from(el.children) as HTMLElement[]
-        if (children.length === 0) {
+        if (isEmpty(children)) {
             const text = el.textContent ?? ''
-            if (text.trim() !== '') {
+            if (!isEmpty(trim(text))) {
                 sink(text)
             }
         } else {
@@ -797,7 +804,7 @@ function walkRegionText(root: HTMLElement, sink: (text: string) => void): void {
 
 /** 不可见 / 敏感 / 自身生成的高亮徽标：整棵子树都不采。 */
 function isTextSkipped(el: HTMLElement): boolean {
-    if (TEXT_SKIP_TAGS.has(el.tagName.toLowerCase())) {
+    if (TEXT_SKIP_TAGS.has(toLower(el.tagName))) {
         return true
     }
     if (el.hasAttribute('data-ai-deny') || el.hasAttribute('data-ai-highlight-badge')) {
@@ -814,12 +821,12 @@ function isTextSkipped(el: HTMLElement): boolean {
 function invalidHintOf(el: HTMLElement): string {
     const describedBy = el.getAttribute('aria-describedby') ?? ''
     const doc = el.ownerDocument
-    if (describedBy !== '' && doc) {
-        for (const id of describedBy.split(/\s+/)) {
-            const target = id === '' ? null : doc.getElementById(id)
+    if (!isEmpty(describedBy) && doc) {
+        for (const id of split(describedBy, /\s+/)) {
+            const target = isEmpty(id) ? null : doc.getElementById(id)
             if (target) {
                 const text = normalizeSpace(target.textContent ?? '')
-                if (text !== '') {
+                if (!isEmpty(text)) {
                     return text
                 }
             }
@@ -828,7 +835,7 @@ function invalidHintOf(el: HTMLElement): string {
     const next = el.nextElementSibling as HTMLElement | null
     if (next && !next.hasAttribute('data-ai-ref')) {
         const text = normalizeSpace(next.textContent ?? '')
-        if (text !== '') {
+        if (!isEmpty(text)) {
             return text
         }
     }
@@ -849,26 +856,28 @@ function invalidHintOf(el: HTMLElement): string {
  * `maxChars` 是总闸余量（2000 − 控件行已占用）。余量不够就逐行回退，
  * 放不下「头行 + 至少一行正文」时返回空串，由调用方写「已省略」说明 ——
  * 控件行优先，这是设计稿 §2.3「尺寸闸」的硬口径。
+ * 字符预算一律按 UTF-16 code unit（`String.length`）计：lodash `size` 对字符串按 code point
+ * 计数，emoji 等星平面字符会少算，在这里不适用。
  */
 function renderTextSection(section: UiTextSection, maxChars: number): string {
     const cap = Math.min(UI_SNAPSHOT_TEXT_MAX_CHARS, maxChars)
-    if (section.lines.length === 0 || cap <= TEXT_SECTION_HEAD.length + 8) {
+    if (isEmpty(section.lines) || cap <= TEXT_SECTION_HEAD.length + 8) {
         return ''
     }
     let body = section.lines.slice(0, UI_SNAPSHOT_TEXT_MAX_LINES)
     const compose = (): string => {
-        const cut = body.length < section.lines.length
+        const cut = size(body) < size(section.lines)
         const marker = cut
-            ? [`…[文本已截断：原 ${thousands(section.originalChars)} 字符 / ${section.originalLines} 行，已回 ${body.length} 行]`]
+            ? [`…[文本已截断：原 ${thousands(section.originalChars)} 字符 / ${section.originalLines} 行，已回 ${size(body)} 行]`]
             : []
-        return [TEXT_SECTION_HEAD, ...body, ...marker].join('\n')
+        return join([TEXT_SECTION_HEAD, ...body, ...marker], '\n')
     }
     let out = compose()
-    while (body.length > 1 && out.length > cap) {
-        body = body.slice(0, body.length - 1)
+    while (size(body) > 1 && out.length > cap) {
+        body = body.slice(0, size(body) - 1)
         out = compose()
     }
-    if (body.length === 0 || out.length > cap) {
+    if (isEmpty(body) || out.length > cap) {
         return ''
     }
     return out
@@ -895,18 +904,18 @@ export function capUiSnapshot(
 ): string {
     let lines = [...rows]
     let truncatedBy: 'rows' | 'chars' | null = null
-    if (lines.length > limit) {
+    if (size(lines) > limit) {
         lines = lines.slice(0, limit)
         truncatedBy = 'rows'
     }
-    const originalChars = [head, ...rows, '共 X'].join('\n').length
+    const originalChars = join([head, ...rows, '共 X'], '\n').length
 
     const compose = (body: string[], by: 'rows' | 'chars' | null): string => {
-        const footer = `共 ${total} 个元素（本次回 ${body.length} 个；上限 ${UI_SNAPSHOT_MAX_ROWS} 行 / ${UI_SNAPSHOT_MAX_CHARS} 字符）`
+        const footer = `共 ${total} 个元素（本次回 ${size(body)} 个；上限 ${UI_SNAPSHOT_MAX_ROWS} 行 / ${UI_SNAPSHOT_MAX_CHARS} 字符）`
         const marker = by === null
             ? []
-            : [`…[已截断：原 ${total} ${by === 'rows' ? '个' : '行'} / ${thousands(originalChars)} 字符，已回 ${body.length} 个]`]
-        return [head, ...body, ...marker, footer].join('\n')
+            : [`…[已截断：原 ${total} ${by === 'rows' ? '个' : '行'} / ${thousands(originalChars)} 字符，已回 ${size(body)} 个]`]
+        return join([head, ...body, ...marker, footer], '\n')
     }
 
     // ① 控件行先按既有口径收口（行数 → 字符数）：控件优先，文本框只吃剩下的余量
@@ -915,16 +924,16 @@ export function capUiSnapshot(
         if (truncatedBy === null) {
             truncatedBy = 'chars'
         }
-        while (lines.length > 0 && compose(lines, truncatedBy).length > UI_SNAPSHOT_MAX_CHARS) {
+        while (!isEmpty(lines) && compose(lines, truncatedBy).length > UI_SNAPSHOT_MAX_CHARS) {
             lines.pop()
         }
         control = compose(lines, truncatedBy)
     }
 
     // ② 文本段再塞进余量：余量不够时只有文本段被压缩（逐行回退），控件行一行不动
-    if (text && text.lines.length > 0) {
+    if (text && !isEmpty(text.lines)) {
         const section = renderTextSection(text, UI_SNAPSHOT_MAX_CHARS - control.length - 1)
-        if (section !== '') {
+        if (!isEmpty(section)) {
             return `${control}\n${section}`
         }
         if (control.length + 1 + TEXT_SECTION_OMITTED.length <= UI_SNAPSHOT_MAX_CHARS) {
@@ -1004,17 +1013,17 @@ function checkFences(
                 + `请先导航到「${hit.region.page}」再操作（ref=${ref}）。`)
         }
     }
-    if (hit.region.allowSteps && hit.region.allowSteps.length > 0
+    if (hit.region.allowSteps && !isEmpty(hit.region.allowSteps)
         && (!ctx.step || !hit.region.allowSteps.includes(ctx.step))) {
         return {
             ok: false,
-            outcome: fail(`当前步骤为「${ctx.step ?? '未进入步骤'}」，该控件只在步骤 ${hit.region.allowSteps.join('/')} 可用。`)
+            outcome: fail(`当前步骤为「${ctx.step ?? '未进入步骤'}」，该控件只在步骤 ${join(hit.region.allowSteps, '/')} 可用。`)
         }
     }
     if (hit.region.needsTask && ctx.taskId === null) {
         return {ok: false, outcome: fail('当前没有进行中的任务，该控件需要绑定任务后使用。')}
     }
-    if (hit.region.root.isConnected !== true
+    if (!defaultTo(hit.region.root.isConnected, false)
         || (typeof document !== 'undefined' && hit.region.root.ownerDocument !== document)) {
         return {ok: false, outcome: fail(`控件所在区域已卸载，${verb} 未执行。ref=${ref}`)}
     }
@@ -1029,7 +1038,7 @@ function checkFences(
             outcome: fail(`界面已变化（epoch 不匹配：当前 ${currentAiEpoch()}，调用时 ${epoch}），请核对后再操作。`)
         }
     }
-    if (hit.el.isConnected !== true) {
+    if (!defaultTo(hit.el.isConnected, false)) {
         return {ok: false, outcome: fail(`元素已不在页面上（可能已被卸载）。ref=${ref}`)}
     }
     if (hit.el.getAttribute('data-ai-ref') !== ref || !isWithinRegion(hit.el, hit.region.root)) {
@@ -1081,7 +1090,7 @@ function highlightElement(el: HTMLElement, label: string, note?: string): void {
         el.classList.add('transition-shadow')
     }
     el.setAttribute('data-ai-highlighted', 'true')
-    if (typeof el.scrollIntoView === 'function') {
+    if (isFunction(el.scrollIntoView)) {
         el.scrollIntoView({block: 'nearest', behavior: reduce ? 'auto' : 'smooth'})
     }
     const badge = document.createElement('span')
@@ -1154,20 +1163,20 @@ export function validateUploadArgs(
     const ref = asString(args.ref)
     let accept: string[] | null = null
     if (!isNil(args.accept)) {
-        if (!Array.isArray(args.accept)) {
+        if (!isArray(args.accept)) {
             return {
                 ok: false,
                 outcome: fail('参数不合法，上传交接未执行：accept 必须是扩展名数组（只能收窄页面允许的 .xlsx/.zip）。', 'unavailable')
             }
         }
         const normalized = args.accept
-            .map((item) => String(item).replace(/^\./, '').toLowerCase())
-            .filter((item) => item !== '')
+            .map((item) => toLower(replace(String(item), /^\./, '')))
+            .filter((item) => !isEmpty(item))
         const illegal = normalized.filter((item) => item !== 'xlsx' && item !== 'zip')
-        if (illegal.length > 0) {
+        if (!isEmpty(illegal)) {
             return {
                 ok: false,
-                outcome: fail(`参数不合法，上传交接未执行：accept 只能收窄到 xlsx / zip（收到 ${illegal.join('、')}）。`, 'unavailable')
+                outcome: fail(`参数不合法，上传交接未执行：accept 只能收窄到 xlsx / zip（收到 ${join(illegal, '、')}）。`, 'unavailable')
             }
         }
         accept = normalized
@@ -1188,10 +1197,10 @@ export function requestFilePicker(accept: readonly string[] | null): Promise<Fil
     const picker = (window as unknown as {
         showOpenFilePicker?: (options?: unknown) => Promise<Array<{ getFile: () => Promise<File> }>>
     }).showOpenFilePicker
-    if (typeof picker !== 'function') {
+    if (!isFunction(picker)) {
         return null
     }
-    const extensions = (accept && accept.length > 0 ? accept : ['xlsx', 'zip']).map((ext) => `.${ext}`)
+    const extensions = (accept && !isEmpty(accept) ? accept : ['xlsx', 'zip']).map((ext) => `.${ext}`)
     const options = {
         multiple: false,
         types: [{description: '配置数据文件', accept: {'application/octet-stream': extensions}}],
@@ -1209,8 +1218,8 @@ export function requestFilePicker(accept: readonly string[] | null): Promise<Fil
 
 /** 上传文件名的回显口径：只回 basename、≤64 字符（超长保留扩展名）、永不含盘符/路径分隔。 */
 export function uploadFileNameOf(file: File): string {
-    const raw = typeof file.name === 'string' ? file.name : ''
-    const base = raw.split(/[\\/]/).pop() ?? ''
+    const raw = isString(file.name) ? file.name : ''
+    const base = split(raw, /[\\/]/).pop() ?? ''
     if (base.length <= UI_UPLOAD_NAME_MAX_CHARS) {
         return base
     }
@@ -1223,5 +1232,5 @@ export function uploadFileNameOf(file: File): string {
 /** 浏览器是否支持 `showOpenFilePicker`（供 store 提前分流 available/degraded）。 */
 export function canUseFilePicker(): boolean {
     return typeof window !== 'undefined'
-        && typeof (window as unknown as { showOpenFilePicker?: unknown }).showOpenFilePicker === 'function'
+        && isFunction((window as unknown as { showOpenFilePicker?: unknown }).showOpenFilePicker)
 }

@@ -1,5 +1,7 @@
 package com.example.configmgr.common;
 
+import org.apache.commons.lang3.StringUtils;
+
 /**
  * Unicode 空白判定，包含 {@link Character#isWhitespace(int)} 不覆盖的全角空格等空白字符。
  */
@@ -9,10 +11,11 @@ public final class BlankText {
     }
 
     public static boolean isBlank(String value) {
-        if (value == null || value.isEmpty()) {
+        if (StringUtils.isEmpty(value)) {
             return true;
         }
-        for (int offset = 0; offset < value.length(); ) {
+        int length = StringUtils.length(value);
+        for (int offset = 0; offset < length; ) {
             int codePoint = value.codePointAt(offset);
             if (!isWhitespace(codePoint)) {
                 return false;
@@ -23,10 +26,11 @@ public final class BlankText {
     }
 
     public static boolean hasBoundaryWhitespace(String value) {
-        if (value == null || value.isEmpty()) {
+        if (StringUtils.isEmpty(value)) {
             return false;
         }
-        return isWhitespace(value.codePointAt(0)) || isWhitespace(value.codePointBefore(value.length()));
+        int length = StringUtils.length(value);
+        return isWhitespace(value.codePointAt(0)) || isWhitespace(value.codePointBefore(length));
     }
 
     private static boolean isWhitespace(int codePoint) {

@@ -78,7 +78,7 @@ public class DependencyResolver {
         }
         Map<String, Integer> degree = new HashMap<>();
         for (String code : defCodes) {
-            degree.put(code, deps.get(code).size());
+            degree.put(code, CollectionUtils.size(deps.get(code)));
         }
 
         Queue<String> queue = new LinkedList<>();
@@ -89,7 +89,7 @@ public class DependencyResolver {
         }
 
         List<String> sorted = new ArrayList<>();
-        while (!queue.isEmpty()) {
+        while (!CollectionUtils.isEmpty(queue)) {
             String current = queue.poll();
             sorted.add(current);
             Set<String> successors = revDeps.getOrDefault(current, Collections.emptySet());
@@ -101,7 +101,7 @@ public class DependencyResolver {
             }
         }
 
-        if (sorted.size() != defCodes.size()) {
+        if (CollectionUtils.size(sorted) != CollectionUtils.size(defCodes)) {
             Set<String> remaining = new HashSet<>(defCodes);
             remaining.removeAll(sorted);
             throw new CodedIllegalStateException(ErrorCodes.DEFINITION_DEPENDENCY_CYCLE,

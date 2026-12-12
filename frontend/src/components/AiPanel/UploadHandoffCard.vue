@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue'
-import { isEmpty } from 'lodash'
+import { defaultTo, isEmpty, isArray, isString, join, last, replace, split, trim } from 'lodash'
 import { useI18n } from 'vue-i18n'
 import BusinessCardHeader from '@/components/AiPanel/BusinessCardHeader.vue'
 import { UPLOAD_ACCEPT, UPLOAD_MAX_BYTES } from '@/constants/upload'
@@ -66,29 +66,29 @@ const statusTone = computed<HeaderTone>(() => {
 
 const entryLabel = computed(() => props.label ?? t('ai.uploadHandoff.fallbackEntry'))
 const displayFileName = computed(() => {
-  const raw = props.fileName?.trim() ?? ''
+  const raw = trim(props.fileName ?? '')
   if (isEmpty(raw)) {
     return ''
   }
-  return raw.split(/[\\/]/).pop() ?? ''
+  return last(split(raw, /[\\/]/)) ?? ''
 })
 
 const acceptText = computed(() => {
   const raw = props.accept
-  const list = Array.isArray(raw)
+  const list = isArray(raw)
     ? raw
-    : typeof raw === 'string' && raw !== ''
-      ? raw.split(',').map((item) => item.trim()).filter((item) => item !== '')
-      : UPLOAD_ACCEPT.split(',')
-  const effective = !isEmpty(list) ? list : UPLOAD_ACCEPT.split(',')
-  return effective.map((item) => `.${item.replace(/^\./, '')}`).join(' / ')
+    : isString(raw) && !isEmpty(raw)
+      ? split(raw, ',').map((item) => trim(item)).filter((item) => !isEmpty(item))
+      : split(UPLOAD_ACCEPT, ',')
+  const effective = !isEmpty(list) ? list : split(UPLOAD_ACCEPT, ',')
+  return join(effective.map((item) => `.${replace(item, /^\./, '')}`), ' / ')
 })
 const maxSizeText = `${UPLOAD_MAX_BYTES / 1024 / 1024}MB`
 const maxFilesPerSelection = 1
 
-const hasReason = computed(() => !isEmpty(props.reason?.trim()))
+const hasReason = computed(() => !isEmpty(trim(props.reason ?? '')))
 const isRetry = computed(() => props.status === 'failed' || (props.status === 'waiting' && hasReason.value))
-const chooseDisabled = computed(() => props.disabled === true || props.status === 'unsupported' || props.status === 'missing')
+const chooseDisabled = computed(() => defaultTo(props.disabled, false) || props.status === 'unsupported' || props.status === 'missing')
 const showChoose = computed(() => props.interactive && ['waiting', 'failed', 'unsupported', 'missing'].includes(props.status))
 const showCancel = computed(() => props.interactive && props.status !== 'uploaded' && props.status !== 'cancelled')
 const showEntryHint = computed(() => props.interactive && ['waiting', 'failed', 'unsupported'].includes(props.status))
@@ -118,7 +118,7 @@ function onChoose(): void {
 }
 
 function onCancel(): void {
-  if (props.disabled === true) {
+  if (defaultTo(props.disabled, false)) {
     return
   }
   expandedOverride.value = true

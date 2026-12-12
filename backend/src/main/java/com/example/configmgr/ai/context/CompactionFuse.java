@@ -3,6 +3,8 @@ package com.example.configmgr.ai.context;
 import com.example.configmgr.ai.config.AiProperties;
 import org.apache.commons.lang3.ObjectUtils;
 
+import java.util.Objects;
+
 /**
  * 摘要压缩熔断（设计稿 §3.5"熔断"）。
  *
@@ -57,7 +59,7 @@ public final class CompactionFuse {
             return true;
         }
         String circuit = ObjectUtils.getIfNull(state.circuit(), CLOSED);
-        if (OPEN.equals(circuit)) {
+        if (Objects.equals(OPEN, circuit)) {
             return state.openUntilMs() > 0L && nowMs >= state.openUntilMs();
         }
         return true;

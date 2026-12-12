@@ -12,8 +12,11 @@ import java.util.UUID;
 import java.util.function.Function;
 
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
+import org.apache.commons.lang3.math.NumberUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
@@ -358,21 +361,21 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
         byte[] script = STAGING_DISCARD.getScriptAsString().getBytes(StandardCharsets.UTF_8);
         byte[] index = stagingIndexKey(conversationId).getBytes(StandardCharsets.UTF_8);
         byte[] ttl = Long.toString(stagingTtlMillis()).getBytes(StandardCharsets.UTF_8);
-        List<Long> out = new ArrayList<>(keys.size());
-        for (int from = 0; from < keys.size(); from += 64) {
-            List<String> batch = keys.subList(from, Math.min(keys.size(), from + 64));
+        List<Long> out = new ArrayList<>(CollectionUtils.size(keys));
+        for (int from = 0; from < CollectionUtils.size(keys); from += 64) {
+            List<String> batch = keys.subList(from, Math.min(CollectionUtils.size(keys), from + 64));
             List<Object> results = this.redis.executePipelined((RedisCallback<Object>) connection -> {
                 for (String key : batch) {
-                    if (key == null || !key.startsWith(prefix)) {
+                    if (key == null || !Strings.CS.startsWith(key, prefix)) {
                         throw new IllegalArgumentException("staging key does not belong to conversation");
                     }
-                    String token = key.substring(prefix.length());
-                    connection.eval(script, ReturnType.INTEGER, 2, key.getBytes(StandardCharsets.UTF_8), index,
-                            token.getBytes(StandardCharsets.UTF_8), ttl);
+                    String token = Strings.CS.removeStart(key, prefix);
+                    connection.scriptingCommands().eval(script, ReturnType.INTEGER, 2,
+                            key.getBytes(StandardCharsets.UTF_8), index, token.getBytes(StandardCharsets.UTF_8), ttl);
                 }
                 return null;
             });
-            if (results == null || results.size() < batch.size()) {
+            if (CollectionUtils.size(results) < CollectionUtils.size(batch)) {
                 throw new IllegalStateException("staging delete pipeline result incomplete");
             }
             for (Object result : results) {
@@ -435,22 +438,23 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
      * @return 反转义后的 id；不是数据键返回 {@code null}
      */
     private static String conversationIdOfKey(String key, String prefix) {
-        if (key == null || !key.startsWith(prefix) || !key.endsWith("}")) {
+        if (key == null || !Strings.CS.startsWith(key, prefix) || !Strings.CS.endsWith(key, "}")) {
             return null;
         }
-        String inner = key.substring(prefix.length());
-        if (inner.length() < 3 || inner.charAt(0) != '{' || inner.indexOf('{', 1) >= 0
-                || inner.indexOf('}', 1) != inner.length() - 1) {
+        String inner = Strings.CS.removeStart(key, prefix);
+        if (StringUtils.length(inner) < 3 || inner.charAt(0) != '{' || Strings.CS.indexOf(inner, "{", 1) >= 0
+                || Strings.CS.indexOf(inner, "}", 1) != StringUtils.length(inner) - 1) {
             return null;
         }
-        return unescapeId(inner.substring(1, inner.length() - 1));
+        return unescapeId(StringUtils.substring(inner, 1, StringUtils.length(inner) - 1));
     }
 
     /**
      * {@link #escapedId(String)} 的逆操作（顺序相反：先还原花括号，最后还原 {@code %}）。
      */
     private static String unescapeId(String escaped) {
-        return escaped.replace("%7D", "}").replace("%7B", "{").replace("%25", "%");
+        return StringUtils.replaceEach(escaped,
+                new String[]{"%7D", "%7B", "%25"}, new String[]{"}", "{", "%"});
     }
 
     /**
@@ -460,7 +464,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
      * 必须看数据键本身是否真的不在了。
      */
     public boolean hasLiveMemory(String conversationId) {
-        return Boolean.TRUE.equals(this.redis.hasKey(key(conversationId)));
+        return BooleanUtils.isTrue(this.redis.hasKey(key(conversationId)));
     }
 
     /**
@@ -619,14 +623,14 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
     private MergeAttempt prepareMerge(String conversationId, String finalKey, MemoryTurn turn, List<Message> incoming,
                                       boolean replaceRunBlock, int maxMessages, Set<String> pinnedRunIds) {
         List<String> currentRaw = rawWindow(finalKey);
-        List<Message> current = currentRaw.isEmpty() ? List.of() : this.codec.deserializeAll(currentRaw);
+        List<Message> current = CollectionUtils.isEmpty(currentRaw) ? List.of() : this.codec.deserializeAll(currentRaw);
         List<Message> merged = RunMemoryMerge.merge(current, incoming, turn, replaceRunBlock, maxMessages, pinnedRunIds);
         List<String> payload = this.codec.serializeAll(merged);
         return new MergeAttempt(current, merged, payload, "", null);
     }
 
     private MergeAttempt stageMerge(String conversationId, MergeAttempt merge) {
-        if (merge.payload().isEmpty()) {
+        if (CollectionUtils.isEmpty(merge.payload())) {
             return merge;
         }
         String stagingToken = UUID.randomUUID().toString();
@@ -641,7 +645,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
             return this.redis.execute(MERGE_CAS,
                     List.of(merge.stagingKey() == null ? finalKey : merge.stagingKey(), finalKey, versionKey, generationKey,
                             stagingIndexKey(conversationId)),
-                    expectedVersion, expectedGeneration, merge.payload().isEmpty() ? "delete" : "rename",
+                    expectedVersion, expectedGeneration, CollectionUtils.isEmpty(merge.payload()) ? "delete" : "rename",
                     Long.toString(stagingTtlMillis()), merge.stagingToken());
         } catch (RuntimeException ex) {
             discardStaging(conversationId, merge.stagingKey());
@@ -703,7 +707,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
         long generation = counterValue(readCounter(generationKey(finalKey)));
         List<String> raw = rawWindow(finalKey);
         return new MemoryWindowSnapshot(version, generation,
-                raw.isEmpty() ? List.of() : this.codec.deserializeAll(raw));
+                CollectionUtils.isEmpty(raw) ? List.of() : this.codec.deserializeAll(raw));
     }
 
     /**
@@ -726,8 +730,8 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
             return false;
         }
         List<String> payload = this.codec.serializeAll(ObjectUtils.getIfNull(messages, List.of()));
-        String stagingToken = payload.isEmpty() ? "" : UUID.randomUUID().toString();
-        String stagingKey = payload.isEmpty() ? null : stagingKey(conversationId, stagingToken);
+        String stagingToken = CollectionUtils.isEmpty(payload) ? "" : UUID.randomUUID().toString();
+        String stagingKey = CollectionUtils.isEmpty(payload) ? null : stagingKey(conversationId, stagingToken);
         if (stagingKey != null) {
             stagePayload(conversationId, stagingKey, stagingToken, payload);
         }
@@ -737,7 +741,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
                     List.of(stagingKey == null ? finalKey : stagingKey, finalKey, versionKey(finalKey),
                             generationKey(finalKey), stagingIndexKey(conversationId)),
                     Long.toString(baseline.version()), Long.toString(baseline.generation()),
-                    payload.isEmpty() ? "delete" : "rename", Long.toString(stagingTtlMillis()), stagingToken);
+                    CollectionUtils.isEmpty(payload) ? "delete" : "rename", Long.toString(stagingTtlMillis()), stagingToken);
         } catch (RuntimeException ex) {
             if (stagingKey != null) {
                 deleteStagingQuietly(conversationId, stagingKey);
@@ -764,11 +768,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
     }
 
     private static long counterValue(String raw) {
-        try {
-            return Long.parseLong(raw);
-        } catch (NumberFormatException ex) {
-            return 0L;
-        }
+        return NumberUtils.toLong(raw, 0L);
     }
 
     /**
@@ -827,10 +827,10 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
      * 字节比较会让早退几乎不成立 —— 每次收敛都白写一次、白推一次版本。
      */
     private static boolean isSameWindow(List<Message> left, List<Message> right) {
-        if (left.size() != right.size()) {
+        if (CollectionUtils.size(left) != CollectionUtils.size(right)) {
             return false;
         }
-        for (int index = 0; index < left.size(); index++) {
+        for (int index = 0; index < CollectionUtils.size(left); index++) {
             if (!isSameMessage(left.get(index), right.get(index))) {
                 return false;
             }
@@ -855,14 +855,14 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
                 ? assistant.getToolCalls() : List.of();
         List<AssistantMessage.ToolCall> rightCalls = right instanceof AssistantMessage assistant
                 ? assistant.getToolCalls() : List.of();
-        if (!leftCalls.equals(rightCalls)) {
+        if (ObjectUtils.notEqual(leftCalls, rightCalls)) {
             return false;
         }
         List<ToolResponseMessage.ToolResponse> leftResponses = left instanceof ToolResponseMessage toolResponse
                 ? toolResponse.getResponses() : List.of();
         List<ToolResponseMessage.ToolResponse> rightResponses = right instanceof ToolResponseMessage toolResponse
                 ? toolResponse.getResponses() : List.of();
-        return leftResponses.equals(rightResponses);
+        return Objects.equals(leftResponses, rightResponses);
     }
 
     /**
@@ -874,10 +874,10 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
     }
 
     private void stagePayload(String conversationId, String stagingKey, String stagingToken, List<String> payload) {
-        Object[] args = new Object[payload.size() + 2];
+        Object[] args = new Object[CollectionUtils.size(payload) + 2];
         args[0] = Long.toString(stagingTtlMillis());
         args[1] = stagingToken;
-        for (int i = 0; i < payload.size(); i++) {
+        for (int i = 0; i < CollectionUtils.size(payload); i++) {
             args[i + 2] = payload.get(i);
         }
         this.redis.execute(STAGE_WRITE, List.of(stagingKey, stagingIndexKey(conversationId)), args);
@@ -953,7 +953,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
 
     private void deleteStagingQuietly(String conversationId, String stagingKey) {
         try {
-            String token = stagingKey.substring(stagingKeyPrefix(conversationId).length());
+            String token = Strings.CS.removeStart(stagingKey, stagingKeyPrefix(conversationId));
             this.redis.execute(STAGING_DISCARD, List.of(stagingKey, stagingIndexKey(conversationId)), token,
                     Long.toString(stagingTtlMillis()));
         } catch (RuntimeException ex) {

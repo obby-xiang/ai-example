@@ -3,8 +3,8 @@ package com.example.configmgr.ai.config;
 import com.example.configmgr.ai.config.db.AiSetting;
 import com.example.configmgr.ai.config.db.AiSettingRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
-import org.springframework.util.StringUtils;
 
 import java.util.Optional;
 
@@ -77,11 +77,11 @@ public class AiConfigVersionPublisher {
     }
 
     private static long parseVersion(String raw) {
-        if (!StringUtils.hasText(raw)) {
+        if (!StringUtils.isNotBlank(raw)) {
             return 0L;
         }
         try {
-            return Long.parseLong(raw.trim());
+            return Long.parseLong(StringUtils.trim(raw));
         } catch (NumberFormatException ex) {
             log.warn("config.version is not a numeric value; resetting to 0", ex);
             return 0L;

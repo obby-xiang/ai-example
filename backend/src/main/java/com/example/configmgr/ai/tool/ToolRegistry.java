@@ -6,8 +6,10 @@ import com.example.configmgr.ai.tools.AiTools;
 import com.example.configmgr.ai.observe.LogSampling;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.annotation.Tool;
@@ -79,15 +81,15 @@ public class ToolRegistry implements SmartInitializingSingleton {
             }
             scanBean(bean, beanName);
         }
-        if (!failedToolBeans.isEmpty()) {
-            throw new IllegalStateException("Failed to create " + failedToolBeans.size() + " tool beans: "
-                    + String.join(", ", failedToolBeans)
+        if (!CollectionUtils.isEmpty(failedToolBeans)) {
+            throw new IllegalStateException("Failed to create " + CollectionUtils.size(failedToolBeans) + " tool beans: "
+                    + StringUtils.join(failedToolBeans, ", ")
                     + "; startup aborted because missing tools are harder to diagnose than a startup failure",
                     failures.getFirst());
         }
         assertDisclosureConsistency();
         assertNameRegistryConsistency();
-        log.info("ToolRegistry: registered {} tools (definitions={})", callbackMap.size(), DEFINITIONS_VERSION);
+        log.info("ToolRegistry: registered {} tools (definitions={})", MapUtils.size(callbackMap), DEFINITIONS_VERSION);
     }
 
     private void handleBeanFailure(String beanName, RuntimeException error, List<String> failedToolBeans,
@@ -103,7 +105,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
 
     private void scanBean(Object bean, String beanName) {
         Class<?> cls = bean.getClass();
-        while (cls.isSynthetic() || cls.getName().contains("$$")) {
+        while (cls.isSynthetic() || Strings.CS.contains(cls.getName(), "$$")) {
             cls = cls.getSuperclass();
             if (cls == null || cls == Object.class) {
                 cls = bean.getClass();
@@ -172,7 +174,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
                 .filter(name -> !metaMap.containsKey(name))
                 .sorted()
                 .toList();
-        if (!missingMeta.isEmpty()) {
+        if (!CollectionUtils.isEmpty(missingMeta)) {
             throw new IllegalStateException("Tool callbacks are missing metadata (callbacks must be a subset of metadata): "
                     + missingMeta + "; startup aborted because missing metadata exposes and executes the tool in every context");
         }
@@ -181,7 +183,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
                 .map(ToolMeta::getName)
                 .sorted()
                 .toList();
-        if (!emptyScope.isEmpty()) {
+        if (!CollectionUtils.isEmpty(emptyScope)) {
             throw new IllegalStateException("Tool scope is empty (@ToolScope requires at least one tag): " + emptyScope
                     + "; startup aborted because disclosure and execution would reach opposite conclusions");
         }
@@ -257,15 +259,15 @@ public class ToolRegistry implements SmartInitializingSingleton {
                 backendWrite.add(meta.getName());
             }
         }
-        if (dangerousFrontend.isEmpty() && backendWrite.isEmpty()) {
+        if (CollectionUtils.isEmpty(dangerousFrontend) && CollectionUtils.isEmpty(backendWrite)) {
             return;
         }
         StringBuilder message = new StringBuilder("Tool risk/channel invariant violated (DANGER => BACKEND; BACKEND => READ/DANGER)");
-        if (!dangerousFrontend.isEmpty()) {
+        if (!CollectionUtils.isEmpty(dangerousFrontend)) {
             message.append(": DANGER+FRONTEND tools would deadlock ")
                     .append(dangerousFrontend.stream().sorted().toList());
         }
-        if (!backendWrite.isEmpty()) {
+        if (!CollectionUtils.isEmpty(backendWrite)) {
             message.append(": backend write tools would bypass confirmation ")
                     .append(backendWrite.stream().sorted().toList());
         }
@@ -317,7 +319,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
         for (Class<?> current = ClassUtils.getUserClass(factoryType); current != null && current != Object.class;
              current = current.getSuperclass()) {
             for (Method method : current.getDeclaredMethods()) {
-                if (method.getName().equals(factoryMethodName)) {
+                if (Strings.CS.equals(method.getName(), factoryMethodName)) {
                     return method.getReturnType();
                 }
             }
@@ -329,6 +331,8 @@ public class ToolRegistry implements SmartInitializingSingleton {
         try {
             return ClassUtils.forName(className, ToolRegistry.class.getClassLoader());
         } catch (ClassNotFoundException | LinkageError e) {
+            log.warn("could not resolve class while scanning tool beans; treating it as unresolved className={}",
+                    className, e);
             return null;
         }
     }
@@ -368,7 +372,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
     private ToolCallback normalizeSchema(ToolCallback callback) {
         ToolDefinition definition = callback.getToolDefinition();
         String normalized = ToolSchemaNormalizer.normalize(definition.name(), definition.inputSchema());
-        if (normalized == null || normalized.equals(definition.inputSchema())) {
+        if (normalized == null || Strings.CS.equals(normalized, definition.inputSchema())) {
             return callback;
         }
         ToolDefinition rebuilt = DefaultToolDefinition.builder()
@@ -414,7 +418,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
                 })
                 .map(Map.Entry::getValue)
                 .collect(Collectors.toList());
-        return disclosed.isEmpty() ? List.of() : disclosed;
+        return CollectionUtils.isEmpty(disclosed) ? List.of() : disclosed;
     }
 
     private boolean isKbAllowed(String name) {
@@ -442,7 +446,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
      * 已登记工具总数（只读诊断面 {@code GET /api/ai/tools} 的对照值）。
      */
     public int registeredCount() {
-        return callbackMap.size();
+        return MapUtils.size(callbackMap);
     }
 
     /**
@@ -524,13 +528,19 @@ public class ToolRegistry implements SmartInitializingSingleton {
     private Set<String> buildTags(AiContext ctx) {
         Set<String> tags = new HashSet<>();
         tags.add("*");
-        if (StringUtils.isNotBlank(ctx.getPage())) tags.add("page:" + ctx.getPage());
+        if (StringUtils.isNotBlank(ctx.getPage())) {
+            tags.add("page:" + ctx.getPage());
+        }
         if (ctx.getTaskType() != null) {
             tags.add("task:*");
             tags.add("task:" + ctx.getTaskType());
-            if (ctx.getStep() != null) tags.add("task:" + ctx.getTaskType() + "/" + ctx.getStep());
+            if (ctx.getStep() != null) {
+                tags.add("task:" + ctx.getTaskType() + "/" + ctx.getStep());
+            }
         }
-        if (hasUiRegions(ctx)) tags.add("ui:on");
+        if (hasUiRegions(ctx)) {
+            tags.add("ui:on");
+        }
         return tags;
     }
 

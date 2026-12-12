@@ -14,9 +14,9 @@ import org.springframework.core.task.TaskDecorator;
  */
 public class AiMdcTaskDecorator implements TaskDecorator {
 
-	@Override
-	public Runnable decorate(Runnable runnable) {
-		return AiTrace.wrap(runnable);
-	}
+    @Override
+    public Runnable decorate(Runnable runnable) {
+        return AiTrace.wrap(runnable);
+    }
 
 }

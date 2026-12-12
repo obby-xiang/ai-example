@@ -348,14 +348,14 @@ public class ConversationTranscriptStore {
             return false;
         }
         List<TranscriptEntry> filtered = filter(entries);
-        if (filtered.isEmpty()) {
+        if (CollectionUtils.isEmpty(filtered)) {
             return true;
         }
         try {
             if (this.purgeGuard != null && this.purgeGuard.isArmed(sessionId, tenantId, userId)) {
                 return false;
             }
-            List<String> args = new ArrayList<>(filtered.size() * 3 + 3);
+            List<String> args = new ArrayList<>(CollectionUtils.size(filtered) * 3 + 3);
             args.add(String.valueOf(this.ttl.toMillis()));
             args.add(String.valueOf(this.maxEntries));
             args.add(String.valueOf(this.maxBytes));
@@ -387,21 +387,21 @@ public class ConversationTranscriptStore {
                 ids.add(entryId);
             }
         }
-        if (ids.isEmpty()) {
+        if (CollectionUtils.isEmpty(ids)) {
             return true;
         }
         try {
             if (this.purgeGuard != null && this.purgeGuard.isArmed(sessionId, tenantId, userId)) {
                 return false;
             }
-            List<String> args = new ArrayList<>(ids.size() + 2);
+            List<String> args = new ArrayList<>(CollectionUtils.size(ids) + 2);
             args.add(String.valueOf(this.ttl.toMillis()));
             args.add(String.valueOf(Math.max(0L, runEpoch)));
             args.addAll(ids);
             Long result = this.redis.execute(REMOVE_SCRIPT,
                     List.of(dataKey(sessionId, tenantId, userId), orderKey(sessionId, tenantId, userId),
                             metaKey(sessionId, tenantId, userId), truncatedKey(sessionId, tenantId, userId)), args.toArray());
-            return Long.valueOf(1L).equals(result);
+            return Objects.equals(Long.valueOf(1L), result);
         } catch (RuntimeException ex) {
             if (isTransientResourceFailure(ex)) {
                 throw ex;
@@ -442,11 +442,11 @@ public class ConversationTranscriptStore {
                         metaKey(sessionId, tenantId, userId), truncatedKey(sessionId, tenantId, userId)),
                 String.valueOf(this.ttl.toMillis()), mode, Objects.toString(before, ""),
                 String.valueOf(pageSize));
-        if (raw == null || raw.size() < 5) {
+        if (CollectionUtils.size(raw) < 5) {
             throw new IllegalStateException("transcript page returned no metadata");
         }
-        List<TranscriptEntry> entries = new ArrayList<>(Math.max(0, raw.size() - 5));
-        for (int i = 5; i < raw.size(); i++) {
+        List<TranscriptEntry> entries = new ArrayList<>(Math.max(0, CollectionUtils.size(raw) - 5));
+        for (int i = 5; i < CollectionUtils.size(raw); i++) {
             if (raw.get(i) instanceof String payload) {
                 TranscriptEntry entry = parse(payload, sessionId);
                 if (entry != null) {
@@ -507,7 +507,7 @@ public class ConversationTranscriptStore {
                     metaKey(sessionId, tenantId, userId), truncatedKey(sessionId, tenantId, userId)));
             return false;
         }
-        return Long.valueOf(1L).equals(result);
+        return Objects.equals(Long.valueOf(1L), result);
     }
 
     private String json(TranscriptEntry entry) {
@@ -537,13 +537,13 @@ public class ConversationTranscriptStore {
         if (CollectionUtils.isEmpty(entries)) {
             return List.of();
         }
-        List<TranscriptEntry> out = new ArrayList<>(entries.size());
+        List<TranscriptEntry> out = new ArrayList<>(CollectionUtils.size(entries));
         for (TranscriptEntry entry : entries) {
             if (entry != null && StringUtils.isNotBlank(entry.entryId())) {
                 out.add(entry);
             }
         }
-        return out.isEmpty() ? List.of() : out;
+        return CollectionUtils.isEmpty(out) ? List.of() : out;
     }
 
 }

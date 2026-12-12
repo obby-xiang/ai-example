@@ -52,10 +52,10 @@ class GenerativeFormContractTest {
 
 	@Test
 	void guardClaimsOnlyItsOwnTool() {
-		assertThat(this.guard.supports(GenerativeFormRules.TOOL_NAME)).isTrue();
-		assertThat(this.guard.supports("navigate_to")).isFalse();
-		assertThat(this.guard.supports("unknown_tool")).isFalse();
-		assertThat(this.guard.supports(null)).isFalse();
+		assertThat(this.guard.isSupported(GenerativeFormRules.TOOL_NAME)).isTrue();
+		assertThat(this.guard.isSupported("navigate_to")).isFalse();
+		assertThat(this.guard.isSupported("unknown_tool")).isFalse();
+		assertThat(this.guard.isSupported(null)).isFalse();
 	}
 
 	@Test

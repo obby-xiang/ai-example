@@ -39,7 +39,7 @@ import { useI18n } from 'vue-i18n'
  * 失败态提供「重新加载表格」重试（重跑 `loadSpreadCore`），旧一轮晚到结果由代数闸丢弃。
  */
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { head, isEmpty, sortBy } from 'lodash'
+import { head, isEmpty, size, sortBy } from 'lodash'
 import type GC from '@grapecity/spread-sheets'
 import {
   applyColumnsToSheet,
@@ -361,7 +361,7 @@ onBeforeUnmount(() => {
   }
   workbook.value = null
   // B12：卸载即离开这张表 —— 模块级标记账本一并归零，新实例的 clearMarks 不得去擦旧表坐标
-  markedCells.length = 0
+  markedCells.splice(0)
 })
 
 function activeSheet(): SpreadWorksheet | null {
@@ -653,7 +653,7 @@ function buildSheetAdapter(initial: SpreadWorksheet): SheetAdapter {
     return bound
   }
   const rowCount = (): number => Math.max(0, live().getRowCount() - 1)
-  const colCount = (): number => (!isEmpty(fields) ? fields.length : live().getColumnCount())
+  const colCount = (): number => (!isEmpty(fields) ? size(fields) : live().getColumnCount())
   return {
     rowCount,
     colCount,
@@ -676,7 +676,7 @@ function buildSheetAdapter(initial: SpreadWorksheet): SheetAdapter {
       let cols: number
       try {
         rows = Math.max(0, sheet.getRowCount() - 1)
-        cols = !isEmpty(fields) ? fields.length : sheet.getColumnCount()
+        cols = !isEmpty(fields) ? size(fields) : sheet.getColumnCount()
       } catch (error) {
           logCaughtError(error, 'components/SpreadGrid.vue:655')
         return { applied, error }
@@ -701,7 +701,7 @@ function buildSheetAdapter(initial: SpreadWorksheet): SheetAdapter {
         for (const [col, updatesForColumn] of byColumn) {
           const bucket = sortBy(updatesForColumn, 'row')
           let runStart = 0
-          for (let index = 1; index <= bucket.length; index += 1) {
+          for (let index = 1; index <= size(bucket); index += 1) {
             const prev = bucket[index - 1]
             const next = bucket[index]
             if (next && prev && next.row === prev.row + 1) {
@@ -805,7 +805,7 @@ function buildSheetAdapter(initial: SpreadWorksheet): SheetAdapter {
             target.backColor(undefined)
           }
         }
-        markedCells.length = kept
+        markedCells.splice(kept)
       } finally {
         sheet.resumePaint()
         restoring = false

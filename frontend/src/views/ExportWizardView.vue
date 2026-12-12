@@ -37,7 +37,7 @@
                      @update:model-value="onUserSelectionChanged"/>
       </div>
       <div class="mt-2.5 text-[13px] text-[#909399]">
-        {{ t('views.export.selectedSummary', {count: selectedDefs.length}) }}
+        {{ t('views.export.selectedSummary', {count: size(selectedDefs)}) }}
       </div>
     </div>
 
@@ -50,15 +50,15 @@
         </el-button>
       </el-alert>
       <div class="flex items-center mb-3">
-        <template v-if="exportResults.length">
+        <template v-if="!isEmpty(exportResults)">
           <el-divider direction="vertical"/>
           <el-button v-if="!jobRunning" size="small" :loading="isDownloadingDef(activeTab)"
                      @click="downloadOne(activeTab)">
             {{ t('views.export.downloadCurrent') }}
           </el-button>
-          <el-button v-if="!jobRunning" size="small" :disabled="!checkedDefs.length"
+          <el-button v-if="!jobRunning" size="small" :disabled="isEmpty(checkedDefs)"
                      :loading="isDownloadingPack('checked')" @click="downloadChecked">
-            {{ t('views.export.downloadChecked', {count: checkedDefs.length}) }}
+            {{ t('views.export.downloadChecked', {count: size(checkedDefs)}) }}
           </el-button>
           <el-button v-if="!jobRunning" size="small" :loading="isDownloadingPack('all')" @click="downloadAll">{{
               t('views.export.downloadAll')
@@ -79,7 +79,7 @@
           @cancel="cancelJob"
       />
 
-      <template v-if="exportResults.length">
+      <template v-if="!isEmpty(exportResults)">
         <el-alert
             type="info"
             :closable="false"
@@ -139,7 +139,7 @@ import {useI18n} from 'vue-i18n'
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {ElMessage} from 'element-plus'
-import {compact, debounce, difference, find, head, isEmpty, isString, uniq} from 'lodash'
+import {compact, debounce, defaultTo, difference, find, head, isEmpty, isArray, isString, join, size, trim, uniq} from 'lodash'
 import DefSelector from '@/components/wizard/DefSelector.vue'
 import ExportFilterLaunchDialog from '@/components/export/ExportFilterLaunchDialog.vue'
 import JobProgress from '@/components/JobProgress.vue'
@@ -154,7 +154,7 @@ import {noteAiPage, registerAiRegion, unregisterAiRegion} from '@/utils/ai-regio
 import type {ConfigDefinition, ConfigField} from '@/types/definition'
 import type {ExportFilterItemInput} from '@/types/export-filter'
 import type {Job, ValidationIssue} from '@/types/job'
-import {readSelectionInitialized, TaskSteps, type Task, type TaskFile} from '@/types/task'
+import {isSelectionInitialized, TaskSteps, type Task, type TaskFile} from '@/types/task'
 import {type WorkspaceActionSource} from '@/types/tools'
 import {
   downloadBlob,
@@ -208,7 +208,7 @@ interface ExportResultItem {
 /** 步骤 key（与后端 @ToolScope 标签一致） */
 const STEP_KEYS = TaskSteps.EXPORT
 const WIZARD_STEPS = computed(() => [
-  {key: STEP_KEYS[0], label: t('views.export.steps.select')},
+  {key: head(STEP_KEYS)!, label: t('views.export.steps.select')},
   {key: STEP_KEYS[1], label: t('views.export.steps.export')}
 ])
 
@@ -384,7 +384,7 @@ const listsLoadError = computed(() => {
   if (jobsLoadError.value) {
     parts.push(t('views.export.listsError.jobs', {reason: jobsLoadError.value}))
   }
-  return parts.length > 0 ? parts.join('; ') : null
+  return !isEmpty(parts) ? join(parts, '; ') : null
 })
 
 const taskSubtitle = computed(() => {
@@ -451,7 +451,7 @@ const jobErrorMessage = computed(() => {
 function syncSelectedDefsToWorkspace(source: WorkspaceActionSource = 'UI'): void {
   const codes = [...selectedDefs.value]
   const current = new Set(workspace.selectedDefs)
-  if (current.size === codes.length && codes.every((code) => current.has(code))) {
+  if (size(current) === size(codes) && codes.every((code) => current.has(code))) {
     return
   }
   workspace.setSelectedDefs(codes, 'REPLACE', source)
@@ -491,13 +491,13 @@ interface SelectionPersistResult {
   displayReason?: string
 }
 
-function sameCodeSnapshot(left: readonly string[], right: readonly string[]): boolean {
-  return left.length === right.length && left.every((code, index) => code === right[index])
+function isSameCodeSnapshot(left: readonly string[], right: readonly string[]): boolean {
+  return size(left) === size(right) && left.every((code, index) => code === right[index])
 }
 
 /** 集合比较（顺序不敏感）：镜像里的 confirmed 与任务 items 顺序可能不同。 */
-function sameCodeSet(left: readonly string[], right: readonly string[]): boolean {
-  if (left.length !== right.length) {
+function isSameCodeSet(left: readonly string[], right: readonly string[]): boolean {
+  if (size(left) !== size(right)) {
     return false
   }
   const rightSet = new Set(right)
@@ -554,7 +554,7 @@ function recordSelectionConfirmed(
     return
   }
   confirmedSelection.value = [...savedCodes]
-  if (sameCodeSet(savedCodes, currentCodes)) {
+  if (isSameCodeSet(savedCodes, currentCodes)) {
     clearWizardDraft('export-selection', forTask)
     return
   }
@@ -578,14 +578,14 @@ function readRestoredSelection(serverCodes: readonly string[]): string[] | null 
   }
   const confirmed = envelope.value?.confirmed
   const pending = envelope.value?.pending
-  const valid = Array.isArray(confirmed) && Array.isArray(pending)
-      && confirmed.every((code) => typeof code === 'string')
-      && pending.every((code) => typeof code === 'string')
+  const valid = isArray(confirmed) && isArray(pending)
+      && confirmed.every((code) => isString(code))
+      && pending.every((code) => isString(code))
   if (!valid) {
     clearWizardDraft('export-selection', forTask)
     return null
   }
-  if (!sameCodeSet(confirmed as string[], serverCodes)) {
+  if (!isSameCodeSet(confirmed as string[], serverCodes)) {
     clearWizardDraft('export-selection', forTask)
     return null
   }
@@ -631,7 +631,7 @@ async function persistSelectionSnapshot(
       const currentCodes = [...selectedDefs.value]
       return {
         currentCodes,
-        hasLaterEdits: !sameCodeSnapshot(savedCodes, currentCodes)
+        hasLaterEdits: !isSameCodeSnapshot(savedCodes, currentCodes)
       }
     }
     const switchedAfterWrite = snapshot.generation !== taskGeneration || snapshot.taskId !== taskId.value
@@ -674,7 +674,7 @@ async function persistSelectionSnapshot(
       }
     }
     const {currentCodes, hasLaterEdits} = stateAfter()
-    if (guard?.() === true) {
+    if (defaultTo(guard?.(), false)) {
       return {
         ok: true,
         persisted: true,
@@ -813,7 +813,7 @@ function onUserSelectionChanged(codes: readonly string[]): void {
  */
 function createTaskCandidateDefCodes(forTask: string): string[] {
   const messages = ai.messages
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
+  for (let index = size(messages) - 1; index >= 0; index -= 1) {
     for (const part of messages[index]?.parts ?? []) {
       if (part.kind !== 'tool' || part.name !== 'create_task') {
         continue
@@ -823,10 +823,10 @@ function createTaskCandidateDefCodes(forTask: string): string[] {
       }
       try {
         const parsed = JSON.parse(part.args ?? '') as Record<string, unknown>
-        if (!Array.isArray(parsed.defCodes)) {
+        if (!isArray(parsed.defCodes)) {
           return []
         }
-        const codes = compact(parsed.defCodes.map((item) => String(item).trim()))
+        const codes = compact(parsed.defCodes.map((item) => trim(String(item))))
         return uniq(codes)
       } catch (error) {
         logCaughtError(error, 'views/ExportWizardView.vue:createTaskCandidateDefCodes')
@@ -854,11 +854,11 @@ function applyDefaultSelectionIfDue(): void {
   const allCodes = defs.value.map((definition) => definition.code)
   const known = new Set(allCodes)
   const candidate = createTaskCandidateDefCodes(taskId.value).filter((code) => known.has(code))
-  const codes = candidate.length > 0 ? candidate : allCodes
+  const codes = !isEmpty(candidate) ? candidate : allCodes
   if (!isEmpty(selectedDefs.value)) {
     // 未初始化时非空选中只可能是本函数上一轮写入的系统默认：候选晚到（刷新后历史/镜像先慢）
     // 时允许把"默认全选"收敛成候选。用户/AI 改选已置 selectionInitialized，不会走到这里。
-    if (!sameCodeSnapshot(selectedDefs.value, allCodes)) {
+    if (!isSameCodeSnapshot(selectedDefs.value, allCodes)) {
       return
     }
   }
@@ -989,7 +989,7 @@ async function canLoadDefinitions(): Promise<boolean> {
  */
 async function canAwaitDefinitionsReady(timeoutMs = DEFINITIONS_READY_TIMEOUT_MS): Promise<boolean> {
   if (defsInFlight === null) {
-    return defsLoaded.value && defs.value.length > 0
+    return defsLoaded.value && !isEmpty(defs.value)
   }
   let timer: ReturnType<typeof setTimeout> | null = null
   const expired = new Promise<boolean>((resolve) => {
@@ -997,7 +997,7 @@ async function canAwaitDefinitionsReady(timeoutMs = DEFINITIONS_READY_TIMEOUT_MS
   })
   try {
     const ok = await Promise.race([defsInFlight, expired])
-    return ok === true && defs.value.length > 0
+    return defaultTo(ok, false) && !isEmpty(defs.value)
   } finally {
     if (timer !== null) {
       clearTimeout(timer)
@@ -1015,7 +1015,7 @@ async function recoverGridsAfterDefinitions(): Promise<void> {
     return
   }
   const code = activeTab.value || head(exportResults.value)?.defCode || ''
-  if (code === '') {
+  if (isEmpty(code)) {
     return
   }
   if (!activeTab.value) {
@@ -1046,7 +1046,7 @@ function restoreExportTaskState(loaded: Task): void {
   const pendingCodes = readRestoredSelection(serverCodes)
   selectedDefs.value = pendingCodes ?? serverCodes
   selectionInitialized.value = pendingCodes !== null
-      || readSelectionInitialized(loaded)
+      || isSelectionInitialized(loaded)
       || !isEmpty(selectedDefs.value)
   const restoredStep = STEP_KEYS.indexOf(loaded.currentStep as (typeof STEP_KEYS)[number])
   stepIndex.value = restoredStep >= 0 ? restoredStep : 0
@@ -1077,7 +1077,7 @@ function restoreFilterDraftIfDue(): void {
     return
   }
   const envelope = loadWizardDraft<ExportFilterItemInput[]>('export-filter', forTask)
-  if (envelope === null || !Array.isArray(envelope.value)) {
+  if (envelope === null || !isArray(envelope.value)) {
     return
   }
   const revision = envelope.revision
@@ -1526,7 +1526,7 @@ interface StepAdvanceOutcome {
  *   已作废 ⇒ 不切步骤、不写工作区（"超时/已停止"不得被迟到的步骤推进推翻）。
  */
 async function goStep(next: number, guard?: () => boolean): Promise<StepAdvanceOutcome> {
-  if (next < 0 || next >= STEP_KEYS.length) {
+  if (next < 0 || next >= size(STEP_KEYS)) {
     return {ok: false, reason: `目标步骤 ${next} 不在导出向导范围内`}
   }
   // 代次捕获（N2 导出孪生）：落库与步骤同步都是 await，换任务后不得把 A 的推进/响应算到 B 上
@@ -1549,7 +1549,7 @@ async function goStep(next: number, guard?: () => boolean): Promise<StepAdvanceO
       displayReason: persisted.displayReason
     }
   }
-  if (guard?.() === true) {
+  if (defaultTo(guard?.(), false)) {
     return {ok: false, reason: '前端工具预算已到点或本轮已停止：步骤未推进（工作区与页面步骤均未改动）'}
   }
   stepIndex.value = next
@@ -1579,7 +1579,7 @@ async function goStep(next: number, guard?: () => boolean): Promise<StepAdvanceO
  * 结果步的标签懒加载仍走 `onTabChange → ensureGridLoaded`（`ensureStepLoaded(1)` 只负责刷结果与首个标签）。
  */
 async function viewStep(index: number): Promise<void> {
-  if (index < 0 || index >= STEP_KEYS.length) {
+  if (index < 0 || index >= size(STEP_KEYS)) {
     return
   }
   stepIndex.value = index
@@ -1659,7 +1659,7 @@ async function saveSelectionAndOpenFilter(guard?: () => boolean): Promise<StepAd
       displayReason: persisted.displayReason
     }
   }
-  if (persisted.abandoned || guard?.() === true) {
+  if (persisted.abandoned || defaultTo(guard?.(), false)) {
     return {ok: false, reason: '前端工具预算已到点或本轮已停止：选择已保存，筛选未打开'}
   }
   if (persisted.hasLaterEdits) {
@@ -1988,7 +1988,7 @@ async function loadGrid(code: string): Promise<{ ok: boolean; error: string }> {
     // 内容真的进了表格才置位（在下载前就置位会让在途保存写空工作簿）
     loadedGrids.add(code)
     if (!isEmpty(missingHeaders)) {
-      ElMessage.warning(t('views.export.msg.missingHeaders', {code, headers: missingHeaders.join(', ')}))
+      ElMessage.warning(t('views.export.msg.missingHeaders', {code, headers: join(missingHeaders, ', ')}))
     }
     return {ok: true, error: ''}
   } catch (error) {
@@ -2154,7 +2154,7 @@ function describeDownloadSource(code: string): string {
 }
 
 function describeDownloadSources(codes: readonly string[]): string {
-  return codes.map(describeDownloadSource).join('；')
+  return join(codes.map(describeDownloadSource), '；')
 }
 
 /** 下载成功 toast 的成文（含字节来源与真实行数 —— 三态可区分，文案全部走 locale）。 */
@@ -2337,7 +2337,7 @@ function startBatchDownloadInBackground(codes: readonly string[]): void {
           throw new DownloadSuperseded()
         }
         downloadBlob(zipped, `export-${task}.zip`)
-        ElMessage.success(t('views.export.msg.zipDownloaded', {count: batch.length}))
+        ElMessage.success(t('views.export.msg.zipDownloaded', {count: size(batch)}))
       })
       .catch((error: unknown) => {
         if (error instanceof DownloadSuperseded) {
@@ -2347,7 +2347,7 @@ function startBatchDownloadInBackground(codes: readonly string[]): void {
         }
         // 整批显式失败：不产出残缺 zip、不下载一部分（否则用户以为拿到了全部文件）
         ElMessage.error(t('views.export.msg.zipBatchFailed', {
-          count: batch.length,
+          count: size(batch),
           reason: downloadErrorText(error, t('api.error.safeUnknown'))
         }))
       })
@@ -2368,7 +2368,7 @@ async function downloadChecked(): Promise<void> {
   const slot: DownloadSlot = {kind: 'checked'}
   downloading.value = slot
   try {
-    if (batch.length === 1) {
+    if (size(batch) === 1) {
       // 单文件：结局（含失败原因）由 `downloadOne` 自己 toast，此处不判读返回值、也不重复报错
       await downloadOne(head(batch) ?? '')
       return
@@ -2378,10 +2378,10 @@ async function downloadChecked(): Promise<void> {
       return {name: fileName, blob}
     }))
     downloadBlob(await zipBlobs(entries), `export-selected-${taskId.value ?? 0}.zip`)
-    ElMessage.success(t('views.export.msg.zipDownloaded', {count: entries.length}))
+    ElMessage.success(t('views.export.msg.zipDownloaded', {count: size(entries)}))
   } catch (error) {
     ElMessage.error(t('views.export.msg.zipBatchFailed', {
-      count: batch.length,
+      count: size(batch),
       reason: downloadErrorText(error, t('api.error.safeUnknown'))
     }))
   } finally {
@@ -2398,7 +2398,7 @@ async function downloadAll(): Promise<void> {
   const slot: DownloadSlot = {kind: 'all'}
   downloading.value = slot
   try {
-    if (batch.length === 1) {
+    if (size(batch) === 1) {
       // 单文件：结局（含失败原因）由 `downloadOne` 自己 toast，此处不判读返回值、也不重复报错
       await downloadOne(head(batch) ?? '')
       return
@@ -2408,10 +2408,10 @@ async function downloadAll(): Promise<void> {
       return {name: fileName, blob}
     }))
     downloadBlob(await zipBlobs(entries), `export-${taskId.value ?? 0}.zip`)
-    ElMessage.success(t('views.export.msg.zipDownloaded', {count: entries.length}))
+    ElMessage.success(t('views.export.msg.zipDownloaded', {count: size(entries)}))
   } catch (error) {
     ElMessage.error(t('views.export.msg.zipBatchFailed', {
-      count: batch.length,
+      count: size(batch),
       reason: downloadErrorText(error, t('api.error.safeUnknown'))
     }))
   } finally {
@@ -2491,7 +2491,7 @@ async function saveEdits(): Promise<SaveOutcome> {
         const first = head(issues)
         ElMessage.warning(t('views.export.msg.localIssues', {
           code: item.defCode,
-          count: issues.length,
+          count: size(issues),
           row: first?.rowIndex ?? '',
           reason: first ? excelIssueText(first, t) : ''
         }))
@@ -2519,25 +2519,25 @@ async function saveEdits(): Promise<SaveOutcome> {
     ElMessage.warning(t('views.export.msg.saveAborted'))
     return {ok: false, saved, skipped, invalid, unsupported, reason: t('views.export.msg.saveAborted')}
   }
-  const incomplete = skipped.length + invalid.length + unsupported.length
+  const incomplete = size(skipped) + size(invalid) + size(unsupported)
   if (failed !== null || incomplete > 0) {
     const parts: string[] = []
     if (!isEmpty(saved)) {
-      parts.push(t('views.export.msg.savePartSaved', {count: saved.length, codes: saved.join('、')}))
+      parts.push(t('views.export.msg.savePartSaved', {count: size(saved), codes: join(saved, '、')}))
     }
     if (!isEmpty(unsupported)) {
-      parts.push(`${unsupported.join('、')} 的配置定义字段不可用（未写回，避免空文件覆盖服务端导出结果）`)
+      parts.push(`${join(unsupported, '、')} 的配置定义字段不可用（未写回，避免空文件覆盖服务端导出结果）`)
     }
     if (!isEmpty(invalid)) {
-      parts.push(t('views.export.msg.savePartInvalid', {count: invalid.length, codes: invalid.join('、')}))
+      parts.push(t('views.export.msg.savePartInvalid', {count: size(invalid), codes: join(invalid, '、')}))
     }
     if (!isEmpty(skipped)) {
-      parts.push(t('views.export.msg.savePartSkipped', {count: skipped.length, codes: skipped.join('、')}))
+      parts.push(t('views.export.msg.savePartSkipped', {count: size(skipped), codes: join(skipped, '、')}))
     }
     if (failed !== null) {
       parts.push(t('views.export.msg.savePartWriteFailed', {reason: failed}))
     }
-    const reason = t('views.export.msg.saveIncomplete', {parts: parts.join('; ')})
+    const reason = t('views.export.msg.saveIncomplete', {parts: join(parts, '; ')})
     ElMessage.warning(reason)
     return {ok: false, saved, skipped, invalid, unsupported, reason}
   }
@@ -2664,18 +2664,18 @@ function downloadingLabel(slot: DownloadSlot): string {
 function downloadCodesProblem(defCodes: readonly string[]): string | null {
   const available = exportResults.value.map((item) => item.defCode)
   if (isEmpty(available) && filesLoadError.value) {
-    return `任务 #${taskId.value} 的导出文件清单读取失败（${filesLoadError.value}），无法确认 ${defCodes.join('、')} 是否有导出文件。请稍后重试（或让用户点导出向导里的「重试读取」）；本次未触发下载`
+    return `任务 #${taskId.value} 的导出文件清单读取失败（${filesLoadError.value}），无法确认 ${join(defCodes, '、')} 是否有导出文件。请稍后重试（或让用户点导出向导里的「重试读取」）；本次未触发下载`
   }
   const invalid = difference(defCodes, available)
-  if (invalid.length > 0) {
-    return `无效码 ${invalid.join('、')}；可用码清单 = ${available.join('、') || '（无）'}。`
+  if (!isEmpty(invalid)) {
+    return `无效码 ${join(invalid, '、')}；可用码清单 = ${join(available, '、') || '（无）'}。`
         + `请在任务 #${taskId.value} 上完成上述配置的导出后重试，或核对传入的 taskId 与 defCodes；本次未触发下载`
   }
   const unusable = defCodes
       .map((code) => [code, fieldsUnavailableReason(code)] as const)
       .filter((entry): entry is readonly [string, string] => entry[1] !== null)
-  if (unusable.length > 0) {
-    return `${unusable.map(([code, reason]) => `${code}：${reason}`).join('；')}。`
+  if (!isEmpty(unusable)) {
+    return `${join(unusable.map(([code, reason]) => `${code}：${reason}`), '；')}。`
         + '没有字段就无法确认导出文件的表格列，无法构建文件（不产出空文件）；本次未触发下载'
   }
   return null
@@ -2691,19 +2691,19 @@ async function ensureDownloadStep(): Promise<string | null> {
 async function preflightDownload(
     args: Record<string, unknown>
 ): Promise<{ ok: true; defCodes: string[] } | { ok: false; message: string }> {
-  const rawCodes = Array.isArray(args.defCodes)
-      ? args.defCodes.map((item) => String(item)).filter((item) => item !== '')
+  const rawCodes = isArray(args.defCodes)
+      ? args.defCodes.map((item) => String(item)).filter((item) => !isEmpty(item))
       : []
   // 去重：同一编码重复传入（模型抖动）不该退化成"2 个码"的 zip 分支，更不该在 zip 里出现
   // DEMO.xlsx / DEMO(2).xlsx 两份同源文件。
   const defCodes = uniq(rawCodes)
-  if (defCodes.length === 0) {
+  if (isEmpty(defCodes)) {
     return {ok: false, message: '缺少 defCodes（本工具必填非空）：请传入至少一个配置定义编码'}
   }
   // 与 open 执行器同因同修 —— 否则会拿**当前任务**（或当前任务里同名配置）的文件去下载
   const gate = await ensureTaskBoundForTool(args.taskId)
   if (!gate.ok) {
-    return {ok: false, message: `${gate.message}。${defCodes.join('、')} 的导出文件未下载`}
+    return {ok: false, message: `${gate.message}。${join(defCodes, '、')} 的导出文件未下载`}
   }
   if (jobRunning.value) {
     return {ok: false, message: `导出作业 #${exportJob.value?.id ?? ''} 尚未完成，本次未触发下载；请等待完成后再试`}
@@ -2809,7 +2809,7 @@ function registerHandlers(): void {
     if (forTask === null) {
       return {ok: false, reason: '当前没有进行中的任务，未保存所选配置项'}
     }
-    const codes = normalizeDefinitionCodes(Array.isArray(payload.defCodes) ? payload.defCodes : [])
+    const codes = normalizeDefinitionCodes(isArray(payload.defCodes) ? payload.defCodes : [])
     // 编码必须存在于**当前**定义列表（空清单 = 不知道可用编码，同样拒绝）：非法码不写
     // 选中集、不收敛工作区、不落库
     const problem = selectDefsProblem(codes)
@@ -2851,11 +2851,11 @@ function registerHandlers(): void {
     }
     const savedCodes = persisted.savedCodes ?? snapshotCodes
     const currentCodes = [...selectedDefs.value]
-    if (sameCodeSnapshot(savedCodes, currentCodes)) {
-      return `已选择配置项：${currentCodes.join('、') || '（空）'}`
+    if (isSameCodeSnapshot(savedCodes, currentCodes)) {
+      return `已选择配置项：${join(currentCodes, '、') || '（空）'}`
     }
-    return `已保存配置项：${savedCodes.join('、') || '（空）'}；此后用户又改为：`
-        + `${currentCodes.join('、') || '（空）'}（尚未保存）`
+    return `已保存配置项：${join(savedCodes, '、') || '（空）'}；此后用户又改为：`
+        + `${join(currentCodes, '、') || '（空）'}（尚未保存）`
   })
 
   // 前端工具 download_export_files：副作用在浏览器，必须由页面执行器完成（单工具按数量分流）
@@ -2903,7 +2903,7 @@ function registerHandlers(): void {
     // 失败只能落在异步侧（toast 点名"表格未载入 + 回落失败"），回执不预设成败。
     const sources = describeDownloadSources(defCodes)
     const busy = downloading.value
-    if (defCodes.length === 1) {
+    if (size(defCodes) === 1) {
       const defCode = head(defCodes) ?? ''
       const requestedInFlight = inFlightDownloads.has(defCode)
       if (requestedInFlight || isDownloadingDef(defCode)) {
@@ -2920,22 +2920,22 @@ function registerHandlers(): void {
           + '下载由浏览器执行 —— 若弹出保存位置选择框或提示被拦截，请让用户在浏览器侧放行并确认；'
           + '文件落盘以浏览器下载目录为准。本次调用到此结束，无需重试。'
     }
-    const codeList = defCodes.join('、')
+    const codeList = join(defCodes, '、')
     // 场景②的判据：**本次请求的每个码都已在途**才算"重复投递"（同一笔打包被投递两次）。
     // 只重叠一部分（或页面上在途的是别的打包）走场景③ —— 否则会把"没在下的那几个"也说成
     // "已在下载"，模型随即不再补发，而用户实际拿不到它们（复核 N-1 的同型失真）。
     const requestedInFlight = defCodes.every((code) => inFlightDownloads.has(code))
     if (requestedInFlight) {
-      return `任务 #${taskId.value} 的 ${codeList} 导出文件（共 ${defCodes.length} 个）：页面上已有一次下载在进行中`
+      return `任务 #${taskId.value} 的 ${codeList} 导出文件（共 ${size(defCodes)} 个）：页面上已有一次下载在进行中`
           + `（${downloadingLabel(busy ?? defSlot(head(defCodes) ?? ''))}），本次未重复发起。`
           + '下载由浏览器执行，文件落盘以浏览器下载目录为准；本次调用到此结束，无需重试。'
     }
     if (busy !== null) {
-      return `任务 #${taskId.value} 的 ${codeList} 导出文件（共 ${defCodes.length} 个）：本次未发起这笔打包下载`
+      return `任务 #${taskId.value} 的 ${codeList} 导出文件（共 ${size(defCodes)} 个）：本次未发起这笔打包下载`
           + `（页面正有 ${downloadingLabel(busy)}在进行中），可稍后重试本项。`
     }
     startBatchDownloadInBackground(defCodes)
-    return `已发起打包下载：任务 #${taskId.value} 的 ${defCodes.length} 个导出文件（${codeList}）`
+    return `已发起打包下载：任务 #${taskId.value} 的 ${size(defCodes)} 个导出文件（${codeList}）`
         + `将合并为单个 zip（内容来源：${sources}）。`
         + '下载由浏览器执行 —— 若弹出保存位置选择框或提示被拦截，请让用户在浏览器侧放行并确认；'
         + '文件落盘以浏览器下载目录为准。本次调用到此结束，无需重试。'
@@ -2943,7 +2943,7 @@ function registerHandlers(): void {
 }
 
 onMounted(async () => {
-  workspace.enterPage({pageId: 'export', page: 'export', taskType: 'EXPORT', step: STEP_KEYS[0], taskId: taskId.value})
+  workspace.enterPage({pageId: 'export', page: 'export', taskType: 'EXPORT', step: head(STEP_KEYS)!, taskId: taskId.value})
   // 声明 AI 当前页（换页才推进 epoch），再注册两个新区域
   noteAiPage('export')
   registerHandlers()
@@ -3044,7 +3044,7 @@ watch(selectedDefs, () => {
  * 否则刷新时 `readRestoredSelection` 会因草稿 confirmed 仍是旧值而丢弃用户更新后的 pending。
  */
 watch(() => workspace.selectedDefs, (codes) => {
-  if (sameCodeSet(selectedDefs.value, codes)) {
+  if (isSameCodeSet(selectedDefs.value, codes)) {
     return
   }
   const forTask = taskId.value
@@ -3055,7 +3055,7 @@ watch(() => workspace.selectedDefs, (codes) => {
     clearWizardDraft('export-selection', forTask)
     return
   }
-  if (!sameCodeSet(selectedDefs.value, confirmedSelection.value)) {
+  if (!isSameCodeSet(selectedDefs.value, confirmedSelection.value)) {
     confirmedSelection.value = [...codes]
     if (forTask !== null) {
       saveSelectionDraft(forTask, selectedDefs.value)

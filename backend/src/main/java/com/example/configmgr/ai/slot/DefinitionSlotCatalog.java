@@ -40,11 +40,11 @@ public class DefinitionSlotCatalog implements DefinitionCatalog {
         if (CollectionUtils.isEmpty(definitions)) {
             return List.of();
         }
-        List<SlotDefinition> out = new ArrayList<>(definitions.size());
+        List<SlotDefinition> out = new ArrayList<>(CollectionUtils.size(definitions));
         for (ConfigDefinition definition : definitions) {
             out.add(toSlot(definition));
         }
-        return out.isEmpty() ? List.of() : out;
+        return CollectionUtils.isEmpty(out) ? List.of() : out;
     }
 
     private SlotDefinition toSlot(ConfigDefinition definition) {
@@ -76,7 +76,7 @@ public class DefinitionSlotCatalog implements DefinitionCatalog {
                     options.add(new SlotDefinition.SlotOption(value, label));
                 }
             }
-            return options.isEmpty() ? List.of() : options;
+            return CollectionUtils.isEmpty(options) ? List.of() : options;
         } catch (Exception ex) {
             if (LogSampling.canAcquire("slot-options-parse")) {
                 log.warn("could not parse options_json; treating options as unenumerable", ex);

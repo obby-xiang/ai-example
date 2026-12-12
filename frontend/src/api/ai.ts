@@ -6,7 +6,7 @@
  */
 
 import type {AxiosRequestConfig} from 'axios'
-import {isObjectLike} from 'lodash'
+import {defaultTo, isBoolean, isEmpty, isNumber, isObjectLike, isString} from 'lodash'
 import {ApiError, del, get, post} from './http'
 import {reattach, streamChat} from './sse'
 import {logCaughtError} from '@/utils/log-caught-error'
@@ -86,7 +86,7 @@ export function frontendToolResult(
  * 只有挂起归属可证明时才附带当前工作区；明确跨任务或证据缺失均不附带，由后端做最终校验。
  */
 function withWorkspaceContext<T extends object>(request: T, evidence?: WorkspaceOwnerEvidence): T {
-    if (evidence?.known !== true) {
+    if (!evidence || !defaultTo(evidence.known, false)) {
         return request
     }
     const context = currentWorkspaceContext()
@@ -179,19 +179,19 @@ export function history(
     page: { latest?: number; before?: string } = {}
 ): Promise<AiHistoryPage> {
     const query = new URLSearchParams()
-    if (typeof page.latest === 'number') {
+    if (isNumber(page.latest)) {
         query.set('latest', String(page.latest))
     }
-    if (typeof page.before === 'string' && page.before !== '') {
+    if (isString(page.before) && !isEmpty(page.before)) {
         query.set('before', page.before)
     }
-    const suffix = query.toString() === '' ? '' : `?${query.toString()}`
+    const suffix = isEmpty(query.toString()) ? '' : `?${query.toString()}`
     return get<AiHistoryPage>(`/ai/history/${encodeURIComponent(sessionId)}${suffix}`)
 }
 
 /** 信封拆包：业务端点 `{success,data}` 取 `data`；AI 域的裸对象原样返回（与 http.ts 拦截器同口径）。 */
 function unwrapApiData(body: unknown): unknown {
-    if (isObjectLike(body) && typeof (body as { success?: unknown }).success === 'boolean') {
+    if (isObjectLike(body) && isBoolean((body as { success?: unknown }).success)) {
         return (body as { data?: unknown }).data
     }
     return body
@@ -231,7 +231,7 @@ export async function health(): Promise<AiHealth> {
     } catch (error) {
         if (error instanceof ApiError && error.status === 503) {
             const body = error.bodyAs<AiHealth>()
-            if (body && typeof body.available === 'boolean') {
+            if (body && isBoolean(body.available)) {
                 return body
             }
         }

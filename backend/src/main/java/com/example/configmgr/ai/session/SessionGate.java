@@ -4,9 +4,12 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
+import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.common.AiStateUnavailableException;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -18,6 +21,7 @@ import org.springframework.stereotype.Component;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -74,11 +78,10 @@ import java.util.function.LongSupplier;
  * 503/{@code AI_REDIS_UNAVAILABLE}；不得以进程内单值门冒充跨实例互斥继续。确定被他主占用仍返回 409。
  *
  * <h2>降级必须"事后也可见"</h2>
- * 两条曾经只在日志里说一句的路子现在已经收口：
+ * 两条降级路径都必须让事实事后可见：
  * <ul>
  * <li><b>续期失败</b>（脚本返回 0 或异常）⇒ 置 holder 的 {@code degraded} 并累加
- * {@link #lockLost()}：跨实例互斥已失效，后续 409 的 {@code degraded} 字段会把事实带给调用方，
- * 不再"日志里说一句、对外一切如常"；</li>
+ * {@link #lockLost()}：跨实例互斥已失效，后续 409 的 {@code degraded} 字段会把事实带给调用方；</li>
  * <li><b>诊断 GET 失败</b> ⇒ 持有者<b>不可知</b>（{@link Busy#unknown()}，{@code runId = null}），
  * <b>绝不</b>回退成调用方自己的 runId —— 否则续跑方会把"没取到门"读成"取到了"，
  * 在没有跨实例会话门的情况下与另一实例并发。</li>
@@ -363,7 +366,7 @@ public class SessionGate {
         sweepExpiredHolders(now);
         candidate.acquiredAtMs = now;
         Holder previous = this.inProcess.putIfAbsent(gateKey, candidate);
-        if (previous != null && !previous.runId.equals(runId)) {
+        if (previous != null && !Objects.equals(previous.runId, runId)) {
             // 防永久 409 的兜底：这一拍就要拒绝，先把"已过期且不再持锁"的残留清掉再试一次。
             // 仍持有 Redis 锁的活跃门不会被清（见 sweepExpiredHolders），因此单值门语义不变。
             if (sweepExpiredHolders(nowMs()) > 0) {
@@ -371,12 +374,12 @@ public class SessionGate {
             }
         }
         if (previous != null) {
-            if (!previous.runId.equals(runId)) {
+            if (!Objects.equals(previous.runId, runId)) {
                 return new Busy(previous.runId, previous.degraded);
             }
             // 重入（同一轮再次 acquire，例如"首轮 park 后由 ResumeService 重新取门"）
-            Boolean taken = takeLock(gateKey, runId, token);
-            if (Boolean.TRUE.equals(taken)) {
+            Boolean taken = lockTakeOutcome(gateKey, runId, token);
+            if (BooleanUtils.isTrue(taken)) {
                 previous.token = token;
                 previous.lockValue = encode(runId, token);
                 previous.lastConfirmedAtMs = nowMs();
@@ -386,7 +389,7 @@ public class SessionGate {
                 startWatchdog(gateKey, runId, previous.lockValue, previous);
                 return null;
             }
-            if (Boolean.FALSE.equals(taken)) {
+            if (BooleanUtils.isFalse(taken)) {
                 // 锁已被另一轮拿走（park 期间锁到期后别人接管）：不覆盖、不续看门狗，
                 // holder 保持原 token（本轮进程内仍是它的门），对外如实报"另一轮在跑"
                 return busyHeldByAnother(gateKey, sessionId);
@@ -398,14 +401,14 @@ public class SessionGate {
                     + " runId=" + runId);
         }
 
-        Boolean taken = takeLock(gateKey, runId, token);
-        if (Boolean.TRUE.equals(taken)) {
+        Boolean taken = lockTakeOutcome(gateKey, runId, token);
+        if (BooleanUtils.isTrue(taken)) {
             candidate.lockValue = encode(runId, token);
             candidate.lastConfirmedAtMs = nowMs();
             startWatchdog(gateKey, runId, candidate.lockValue, candidate);
             return null;
         }
-        if (Boolean.FALSE.equals(taken)) {
+        if (BooleanUtils.isFalse(taken)) {
             // 另一实例持有：让出进程内门，按对方 runId 拒绝（读不到持有者 ⇒ unknown，不回退成自己）
             this.inProcess.remove(gateKey, candidate);
             return busyHeldByAnother(gateKey, sessionId);
@@ -423,8 +426,8 @@ public class SessionGate {
      * @return {@code TRUE} = 脚本确认本 run 现在持有；{@code FALSE} = 另一轮持有；
      * {@code null} = Redis 异常或结果不可知（<b>不得</b>当成功）
      */
-    private Boolean takeLock(String gateKey, String runId, String token) {
-        return runLockScript(gateKey, ACQUIRE_SCRIPT, "acquire/takeover", encode(runId, token), ttlMs(), runId);
+    private Boolean lockTakeOutcome(String gateKey, String runId, String token) {
+        return getLockScriptResult(gateKey, ACQUIRE_SCRIPT, "acquire/takeover", encode(runId, token), ttlMs(), runId);
     }
 
     /**
@@ -475,8 +478,8 @@ public class SessionGate {
                 expected = holder.lockValue;
             }
         }
-        Boolean deleted = runLockScript(gateKey, RELEASE_SCRIPT, "release", expected);
-        if (Boolean.TRUE.equals(deleted)) {
+        Boolean deleted = getLockScriptResult(gateKey, RELEASE_SCRIPT, "release", expected);
+        if (BooleanUtils.isTrue(deleted)) {
             released = true;
         } else if (deleted == null) {
             this.lockLost.incrementAndGet();
@@ -488,7 +491,7 @@ public class SessionGate {
     }
 
     private static boolean isMatches(Holder holder, String runId, String token) {
-        return holder != null && holder.runId.equals(runId) && token.equals(holder.token);
+        return holder != null && Objects.equals(holder.runId, runId) && Objects.equals(token, holder.token);
     }
 
     /**
@@ -505,10 +508,10 @@ public class SessionGate {
     private Holder findHolder(String sessionId, String runId, String token) {
         Holder found = null;
         for (Holder holder : this.inProcess.values()) {
-            if (!holder.sessionId.equals(sessionId) || !isMatches(holder, runId, token)) {
+            if (!Objects.equals(holder.sessionId, sessionId) || !isMatches(holder, runId, token)) {
                 continue;
             }
-            if (!holder.gateKey.equals(gateKeyOf(holder))) {
+            if (!Objects.equals(holder.gateKey, gateKeyOf(holder))) {
                 // 记录自洽校验：身份必须与锁键逐字对应（防止按记录兜底时用错身份段的键）
                 continue;
             }
@@ -556,12 +559,12 @@ public class SessionGate {
         if (holder == null) {
             holder = findDeadHolder(sessionId, runId, identity);
         }
-        if (holder != null && holder.runId.equals(runId) && isSameIdentity(holder, identity)) {
+        if (holder != null && Objects.equals(holder.runId, runId) && isSameIdentity(holder, identity)) {
             this.inProcess.remove(holder.gateKey, holder);
             cancelWatchdog(holder);
             gateKey = holder.gateKey;
         }
-        Boolean deleted = runLockScript(gateKey, RELEASE_DEAD_SCRIPT, "force-release", runId);
+        Boolean deleted = getLockScriptResult(gateKey, RELEASE_DEAD_SCRIPT, "force-release", runId);
         if (deleted == null) {
             log.warn("Session lock force release outcome unknown sessionId={} runId={} (no bare DEL; lock expires by TTL)",
                     sessionId, runId);
@@ -579,6 +582,9 @@ public class SessionGate {
         try {
             return runIdOfValue(this.redis.opsForValue().get(gateKey(sessionId)));
         } catch (Exception ex) {
+            if (LogSampling.canAcquire("session-gate-current-read-failed")) {
+                log.warn("session gate current run read failed sessionId={} (reported as unknown)", sessionId, ex);
+            }
             return null;
         }
     }
@@ -589,7 +595,7 @@ public class SessionGate {
     }
 
     public int heldSessions() {
-        return this.inProcess.size();
+        return CollectionUtils.size(this.inProcess);
     }
 
     public long renewals() {
@@ -627,7 +633,7 @@ public class SessionGate {
      */
     private Holder findDeadHolder(String sessionId, String runId, TenantUser identity) {
         for (Holder holder : this.inProcess.values()) {
-            if (holder.sessionId.equals(sessionId) && holder.runId.equals(runId)
+            if (Objects.equals(holder.sessionId, sessionId) && Objects.equals(holder.runId, runId)
                     && isSameIdentity(holder, identity)) {
                 return holder;
             }
@@ -639,7 +645,7 @@ public class SessionGate {
      * 持有者身份与给定身份是否同一。
      */
     private static boolean isSameIdentity(Holder holder, TenantUser identity) {
-        return holder.identity.equals(identity);
+        return Objects.equals(holder.identity, identity);
     }
 
     /**
@@ -668,7 +674,7 @@ public class SessionGate {
             return false;
         }
         this.renewals.incrementAndGet();
-        if (holder != null && expectedValue.equals(holder.lockValue)) {
+        if (holder != null && Objects.equals(expectedValue, holder.lockValue)) {
             holder.lastConfirmedAtMs = nowMs();
         }
         return true;
@@ -744,10 +750,11 @@ public class SessionGate {
             return false;
         }
         try {
-            return holder.lockValue.equals(this.redis.opsForValue().get(holder.gateKey));
+            return Objects.equals(holder.lockValue, this.redis.opsForValue().get(holder.gateKey));
         } catch (Exception ex) {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("Session gate sweep could not verify lock key={} (treated as still held)", holder.gateKey, ex);
+            }
             return true;
         }
     }
@@ -761,18 +768,20 @@ public class SessionGate {
      *
      * @return {@code TRUE} = 脚本返回 1；{@code FALSE} = 脚本返回 0；{@code null} = 异常或结果不可知
      */
-    private Boolean runLockScript(String gateKey, RedisScript<Long> script, String action, Object... args) {
+    private Boolean getLockScriptResult(String gateKey, RedisScript<Long> script, String action, Object... args) {
         try {
             Long result = this.redis.execute(script, List.of(gateKey), args);
             if (result == null) {
-                if (log.isDebugEnabled())
+                if (log.isDebugEnabled()) {
                     log.debug("Session lock {} outcome unknown (script returned null) key={} (no fallback write)", action, gateKey);
+                }
                 return null;
             }
             return result == 1L;
         } catch (Exception ex) {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("Session lock {} failed key={} (Redis error, no fallback write)", action, gateKey, ex);
+            }
             return null;
         }
     }
@@ -787,9 +796,10 @@ public class SessionGate {
     private Busy busyHeldByAnother(String gateKey, String sessionId) {
         String observed = observedRunId(gateKey);
         if (observed == null) {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("Session gate busy but holder unknown sessionId={} (diagnostic read failed / lock gone: "
                         + "reject as unknown, never fall back to the caller runId)", sessionId);
+            }
             return new Busy(null, true, true);
         }
         return new Busy(observed, false);
@@ -804,8 +814,9 @@ public class SessionGate {
         try {
             return runIdOfValue(this.redis.opsForValue().get(gateKey));
         } catch (Exception ex) {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("Failed to read session gate holder key={} (treated as unknown)", gateKey, ex);
+            }
             return null;
         }
     }
@@ -881,15 +892,14 @@ public class SessionGate {
     }
 
     private static String encode(String runId, String token) {
-        return token == null || token.equals(runId) ? runId : runId + "|" + token;
+        return token == null || Objects.equals(token, runId) ? runId : runId + "|" + token;
     }
 
     private static String runIdOfValue(String value) {
         if (value == null) {
             return null;
         }
-        int separator = value.indexOf('|');
-        return separator < 0 ? value : value.substring(0, separator);
+        return StringUtils.substringBefore(value, "|");
     }
 
     private void cancelWatchdog(Holder holder) {
@@ -914,7 +924,7 @@ public class SessionGate {
      * 持有者<b>不可知</b>，绝不能回退成调用方自己的 runId：
      * <ul>
      * <li>{@code AiController} 会拿它去判"死轮"并强释放，还会把 {@code reattach} 指到一个不存在的流；</li>
-     * <li>{@code ResumeService} 的判据是 {@code runId.equals(busy.runId())} —— 回退成自己就等于把
+     * <li>{@code ResumeService} 的判据是 {@code Objects.equals(runId, busy.runId())} —— 回退成自己就等于把
      *     "没取到门"读成"取到了"，在没有跨实例会话门的情况下与另一实例并发。</li>
      * </ul>
      * 因此不可知时 {@code runId = null} + {@code unknown = true}：两个消费方都会把它当"被占用"

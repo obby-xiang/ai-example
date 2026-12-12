@@ -76,7 +76,7 @@ public final class ToolResultShrink {
     public record Plan(List<Message> messages, List<Shrunk> shrunk, int savedTokens) {
 
         public boolean changed() {
-            return !this.shrunk.isEmpty();
+            return CollectionUtils.isNotEmpty(this.shrunk);
         }
 
         public List<String> shrunkIds() {
@@ -113,11 +113,11 @@ public final class ToolResultShrink {
             return new Plan(messages, List.of(), 0);
         }
         List<Slot> candidates = candidates(messages, protectedToolCallIds);
-        if (candidates.isEmpty()) {
+        if (CollectionUtils.isEmpty(candidates)) {
             return new Plan(messages, List.of(), 0);
         }
         ShrinkPlan shrink = planShrink(candidates, needToSave, limiter);
-        if (shrink.shrunk().isEmpty()) {
+        if (CollectionUtils.isEmpty(shrink.shrunk())) {
             return new Plan(messages, List.of(), 0);
         }
         List<Message> out = applyShrink(messages, shrink.replacements());
@@ -170,7 +170,7 @@ public final class ToolResultShrink {
                 break;
             }
             int capChars = ToolResultLimiter.charsForRemainingTokens(messageTokens - take);
-            if (capChars <= 0 || envelope.message().length() <= capChars) {
+            if (capChars <= 0 || StringUtils.length(envelope.message()) <= capChars) {
                 break;
             }
             ToolResultLimiter.Truncation truncation = limiter.forModel(slot.name(), envelope.message(), capChars);
@@ -194,8 +194,8 @@ public final class ToolResultShrink {
     }
 
     private static List<Message> applyShrink(List<Message> messages, Map<Integer, Map<Integer, String>> replacements) {
-        List<Message> out = new ArrayList<>(messages.size());
-        for (int i = 0; i < messages.size(); i++) {
+        List<Message> out = new ArrayList<>(CollectionUtils.size(messages));
+        for (int i = 0; i < CollectionUtils.size(messages); i++) {
             Map<Integer, String> patch = replacements.get(i);
             out.add(patch == null ? messages.get(i) : rebuild((ToolResponseMessage) messages.get(i), patch));
         }
@@ -230,12 +230,12 @@ public final class ToolResultShrink {
      */
     private static List<Slot> candidates(List<Message> messages, Set<String> protectedIds) {
         List<Slot> candidates = new ArrayList<>();
-        for (int i = messages.size() - 1; i >= 0; i--) {
+        for (int i = CollectionUtils.size(messages) - 1; i >= 0; i--) {
             if (!(messages.get(i) instanceof ToolResponseMessage toolResponse)) {
                 continue;
             }
             List<ToolResponseMessage.ToolResponse> responses = toolResponse.getResponses();
-            for (int j = responses.size() - 1; j >= 0; j--) {
+            for (int j = CollectionUtils.size(responses) - 1; j >= 0; j--) {
                 ToolResponseMessage.ToolResponse response = responses.get(j);
                 String data = response.responseData();
                 if (StringUtils.isEmpty(data) || ToolResultClearing.isAlreadyCleared(data)) {

@@ -8,7 +8,9 @@ import com.example.configmgr.common.AiStateUnavailableException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -174,8 +176,8 @@ public class SessionPurgeGuard {
     }
 
     private static String purgeOwnerPrefix(String purgeId) {
-        int separator = purgeId.indexOf('|');
-        return separator >= 0 ? purgeId.substring(0, separator + 1) : purgeId + "|";
+        int separator = Strings.CS.indexOf(purgeId, "|");
+        return separator >= 0 ? StringUtils.left(purgeId, separator + 1) : purgeId + "|";
     }
 
     private ObjectNode readAnchor(String key, String sessionId) {
@@ -228,8 +230,8 @@ public class SessionPurgeGuard {
             return false;
         }
         try {
-            if (Boolean.TRUE.equals(this.redis.hasKey(keyFor(sessionId, tenantId, userId)))
-                    || Boolean.TRUE.equals(this.redis.hasKey(pendingKey(sessionId, tenantId, userId)))) {
+            if (BooleanUtils.isTrue(this.redis.hasKey(keyFor(sessionId, tenantId, userId)))
+                    || BooleanUtils.isTrue(this.redis.hasKey(pendingKey(sessionId, tenantId, userId)))) {
                 return true;
             }
             ObjectNode anchor = readAnchor(AiSessionService.keyFor(sessionId, tenantId, userId), sessionId);

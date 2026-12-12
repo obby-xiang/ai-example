@@ -10,7 +10,7 @@
  *
  * 本文件**不依赖 store**（纯函数：入参 message 就地改写、返回 void），便于仓内 vitest 直测。
  */
-import { isFinite, isNil, isObjectLike, uniq } from 'lodash'
+import { isEmpty, isArray, isBoolean, isFinite, isNil, isNumber, isObjectLike, isString, join, last, size, toLower, toUpper, trim } from 'lodash'
 import { toTaskIdText } from '@/utils/task-id'
 import { toSafeEpochMs } from '@/utils/safe-time'
 import {
@@ -54,15 +54,15 @@ export function nextSeg(parts: MessagePart[]): number {
  */
 export function openStreamPart(message: ChatMessage, kind: 'text' | 'reasoning', atMs?: number | string): TextPart | ReasoningPart {
   const at = toSafeEpochMs(atMs)
-  const last = message.parts[message.parts.length - 1]
-  if (last && last.kind === kind && last.streaming) {
-    if (last.kind === 'reasoning') {
-      noteReasoningFrame(last, at ?? undefined)
+  const tail = last(message.parts)
+  if (tail && tail.kind === kind && tail.streaming) {
+    if (tail.kind === 'reasoning') {
+      noteReasoningFrame(tail, at ?? undefined)
     }
-    return last
+    return tail
   }
-  if (last && (last.kind === 'text' || last.kind === 'reasoning') && last.streaming) {
-    sealStreamPart(last, at ?? undefined)
+  if (tail && (tail.kind === 'text' || tail.kind === 'reasoning') && tail.streaming) {
+    sealStreamPart(tail, at ?? undefined)
   }
   const seg = nextSeg(message.parts)
   if (kind === 'reasoning') {
@@ -123,7 +123,7 @@ function noteReasoningFrame(part: ReasoningPart, atMs?: number | string, receive
 
 /** 消息内最后一个思考段（`message_end{kind:'reasoning'}` 落 `endedAt` 的定位口径）。 */
 function lastReasoningPart(message: ChatMessage): ReasoningPart | null {
-  for (let index = message.parts.length - 1; index >= 0; index -= 1) {
+  for (let index = size(message.parts) - 1; index >= 0; index -= 1) {
     const part = message.parts[index]
     if (part && part.kind === 'reasoning') {
       return part
@@ -157,7 +157,7 @@ export function reasoningElapsedMs(part: ReasoningPart, nowMs: number): number |
   const lastFrameAt = toSafeEpochMs(part.lastFrameAt)
   const confirmed = lastFrameAt !== null ? Math.max(0, lastFrameAt - startedAt) : 0
   if (part.streaming) {
-    if (typeof part.lastFrameLocalAt === 'number' && isFinite(part.lastFrameLocalAt)) {
+    if (isNumber(part.lastFrameLocalAt) && isFinite(part.lastFrameLocalAt)) {
       return confirmed + Math.max(0, nowMs - part.lastFrameLocalAt)
     }
     return confirmed
@@ -175,9 +175,9 @@ export function reasoningElapsedMs(part: ReasoningPart, nowMs: number): number |
  * 否则"已完成的消息里仍有 streaming 段"（刷新后由镜像重建会把这个假态一并持久化）。
  */
 export function sealTrailingStreamPart(message: ChatMessage): void {
-  const last = message.parts[message.parts.length - 1]
-  if (last && (last.kind === 'text' || last.kind === 'reasoning') && last.streaming) {
-    sealStreamPart(last)
+  const tail = last(message.parts)
+  if (tail && (tail.kind === 'text' || tail.kind === 'reasoning') && tail.streaming) {
+    sealStreamPart(tail)
   }
 }
 
@@ -186,17 +186,19 @@ export function sealTrailingStreamPart(message: ChatMessage): void {
  * 只改 streaming，保留段身份、计时锚和文本；已结束或跨工具边界时不重开。
  */
 export function reopenRecoveredStreamPart(message: ChatMessage): void {
-  if (message.streaming !== true || message.done !== false) {
+  const streaming = isBoolean(message.streaming) ? message.streaming : false
+  const done = isBoolean(message.done) ? message.done : true
+  if (!streaming || done) {
     return
   }
-  const last = message.parts[message.parts.length - 1]
-  if (isNil(last) || (last.kind !== 'text' && last.kind !== 'reasoning')) {
+  const tail = last(message.parts)
+  if (isNil(tail) || (tail.kind !== 'text' && tail.kind !== 'reasoning')) {
     return
   }
-  if (last.kind === 'reasoning' && last.endedAt !== undefined) {
+  if (tail.kind === 'reasoning' && tail.endedAt !== undefined) {
     return
   }
-  last.streaming = true
+  tail.streaming = true
 }
 
 /**
@@ -251,17 +253,6 @@ export function isPartResultInternal(part: MessagePart): boolean {
  * 人话字段不高亮进诊断层（否则同一句人话会在「输出」与「诊断详情」各出现一次）。
  * 无分层或无可收原文 ⇒ null。
  */
-export function partDiagnosticText(part: MessagePart): string | null {
-  if (part.kind !== 'tool' || partDiagnosticOf(part) === null) {
-    return null
-  }
-  const values = [part.reason, part.result]
-    .filter((value): value is string => typeof value === 'string'
-      && value.trim() !== ''
-      && INTERNAL_MARKER_RE.test(value))
-  const unique = uniq(values)
-  return unique.length > 0 ? unique.join('\n\n') : null
-}
 
 /** 定位工具段（不建段）。 */
 export function findToolPart(message: ChatMessage, toolCallId: string): ToolPart | null {
@@ -283,11 +274,11 @@ export function findToolPart(message: ChatMessage, toolCallId: string): ToolPart
  */
 export function userTextArgsOf(part: Pick<ToolPart, 'userTextArgs' | 'target'>): Record<string, unknown> | null {
   const args = part.userTextArgs
-  if (args && typeof args === 'object') {
-    return args
+  if (isObjectLike(args)) {
+    return args as Record<string, unknown>
   }
   const target = part.target
-  return target && typeof target === 'object' ? target : null
+  return isObjectLike(target) ? target as Record<string, unknown> : null
 }
 
 /** 结构化插值里的数值参数（`12` 与 `"12"` 同义）；非整正数一律 `null`。 */
@@ -296,7 +287,7 @@ export function numericArgOf(args: Record<string, unknown> | null, key: string):
     return null
   }
   const raw = args[key]
-  const parsed = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : Number.NaN
+  const parsed = isNumber(raw) ? raw : isString(raw) && !isObjectLike(raw) && !isEmpty(trim(raw)) ? Number(raw) : Number.NaN
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
 }
 
@@ -356,7 +347,7 @@ function pendingStatusOf(status: ToolRunStatus): PendingToolCall['status'] {
 }
 
 /**
- * 批3③a X1 dev 断言：`unknown` 段与 `requiresAction === false` 互锁。
+ * 批3③a X1 dev 断言：`unknown` 段与 `requiresAction` 为 false 互锁。
  * 违例（unknown + requiresAction=true，只能来自镜像迁移或未来写点的缺陷）在此留痕，
  * 但**不阻断**投影 —— 挂起卡被 deriveProjections 跳过，工具卡仍如实显示 unknown。
  *
@@ -377,7 +368,7 @@ function assertUnknownTerminalInvariant(part: ToolPart): void {
  * 工具段 → 挂起投影（复刻原 `toPendingCall` 的形状：args 已解析、rawArgs 原样、
  * 倒计时元数据随段持久化）。`kind` 由段 kind2 派生；非 FRONTEND 一律按 CONFIRM 卡展示
  * （段 kind2 是后端三值原文，而落段白名单早已收窄到 CONFIRM/FRONTEND —— 刷新恢复只为
- * `kind ∈ {CONFIRM, FRONTEND}` 且 `req !== false`（缺键 = 孤儿轮可建）的条目建段，
+ * `kind ∈ {CONFIRM, FRONTEND}` 且 `req` 不为 false（缺键 = 孤儿轮可建）的条目建段，
  * `suspended` 帧路径同样按 `kind === 'CONFIRM' || kind === 'FRONTEND'` 择条，
  * 故 BACKEND 条目不会走到这里）。
  */
@@ -399,7 +390,7 @@ function toPendingCallProjection(part: ToolPart): PendingToolCall {
  * - `content` = 全部 text 段 join（现状是"整轮文本按到达顺序拼接"，段只切显示不丢字符 ⇒ 等价）；
  * - `reasoning` = 全部 reasoning 段 join；
  * - `toolRuns` = 全部工具段逐字段映射（`kind` ← 段 `kind2`）；
- * - `pendingCall` = 该消息**最后一个** `requiresAction === true` 的工具段（等人工/前端动作的
+ * - `pendingCall` = 该消息**最后一个** `requiresAction` 为 true 的工具段（等人工/前端动作的
  *   那一个）按上面口径映射；没有则 `null`。
  *
  * 调用时机（§6.1 性能注）：工具类帧 / message_start / message_end / done / error 之后全量重算；
@@ -434,7 +425,7 @@ export function deriveProjections(message: ChatMessage): void {
       messageId: part.messageId
     })
     if (part.requiresAction) {
-      // 批3③a X1 不变式：unknown 段永不复活为挂起卡（unknown ⇒ requiresAction === false）。
+      // 批3③a X1 不变式：unknown 段永不复活为挂起卡（unknown ⇒ requiresAction 为 false）。
       // 镜像/未来写点若产出 unknown+requiresAction:true 的违例段，这里显式跳过挂起投影并
       // 触发 dev 断言（不阻断投影 —— 工具卡仍如实显示 unknown）。
       if (part.status === 'unknown') {
@@ -444,8 +435,8 @@ export function deriveProjections(message: ChatMessage): void {
       }
     }
   }
-  message.content = texts.join('')
-  message.reasoning = reasonings.join('')
+  message.content = join(texts, '')
+  message.reasoning = join(reasonings, '')
   message.toolRuns = runs
   message.pendingCall = pending
 }
@@ -519,7 +510,7 @@ export function insertCompactionEvent(message: ChatMessage, event: CompactionEve
   let index = anchorIndex >= 0 ? anchorIndex + 1 : 0
   // 同一位置已有事件段：按 atMs + eventId 数值序号插到首个更大的事件之前
   // （c2 < c10；乱序重放也稳定，不会因字符串序把 c10 排到 c2 前）
-  while (index < message.parts.length && message.parts[index]?.kind === 'event') {
+  while (index < size(message.parts) && message.parts[index]?.kind === 'event') {
     const existing = message.parts[index] as CompactionEventPart
     if (compareCompactionEvents(existing, event) > 0) {
       break
@@ -618,7 +609,7 @@ const SYSTEM_REJECT_GENERATIVE_FORM_CODES = new Set([FORM_SLOTS_ALREADY_KNOWN, F
  * 其它拒绝、取消和真实失败仍要让用户看到，别的工具即便带同名码也不隐藏。
  */
 export function isSystemRejectPhantom(name: unknown, code?: string | null): boolean {
-  if (typeof code !== 'string') {
+  if (!isString(code)) {
     return false
   }
   return name === GENERATIVE_FORM_TOOL && SYSTEM_REJECT_GENERATIVE_FORM_CODES.has(code)
@@ -726,8 +717,8 @@ type ConfirmOutcome =
   | { state: 'cancelled' }
 
 function confirmDecisionOutcome(frame: { decision?: unknown; status?: unknown }): ConfirmOutcome | null {
-  const status = typeof frame.status === 'string' ? frame.status.toUpperCase() : ''
-  const decision = typeof frame.decision === 'string' ? frame.decision.toLowerCase() : ''
+  const status = isString(frame.status) && !isObjectLike(frame.status) ? toUpper(frame.status) : ''
+  const decision = isString(frame.decision) && !isObjectLike(frame.decision) ? toLower(frame.decision) : ''
   // **具体终态 status 先于 decision 词表**。后端 cancel 对非 PENDING 条目
   // 仍发 decision='cancel' + 真实 status（APPROVED/EXECUTED/REJECTED/…）的帧 —— 若让 decision
   // 先行，会把「已批准（后执行失败）」「已拒绝」等真实结局误读成「已取消 → 卡面已超时」。
@@ -760,17 +751,17 @@ function confirmDecisionOutcome(frame: { decision?: unknown; status?: unknown })
  */
 export function submittedValuesFromResult(name: string, result: string | null | undefined): Record<string, unknown> | null {
   if ((name !== GENERATIVE_FORM_TOOL && name !== 'start_export')
-      || typeof result !== 'string' || result === '') {
+      || !isString(result) || isEmpty(result)) {
     return null
   }
   let parsed: unknown
   try {
     parsed = JSON.parse(result)
   } catch (error) {
-      logCaughtError(error, 'utils/parts.ts:771')
+    logCaughtError(error, 'utils/parts.ts:771')
     return null
   }
-  if (!isObjectLike(parsed) || Array.isArray(parsed)) {
+  if (!isObjectLike(parsed) || isArray(parsed)) {
     return null
   }
   return parsed as Record<string, unknown>
@@ -799,7 +790,7 @@ export function canWriteSubmittedValuesToMessage(
 ): boolean {
   let touched = false
   const decidedAt = options.decidedAt ?? Date.now()
-  for (let index = 0; index < message.parts.length; index += 1) {
+  for (let index = 0; index < size(message.parts); index += 1) {
     const part = message.parts[index]
     if (!part || part.kind !== 'tool' || part.toolCallId !== toolCallId) {
       continue
@@ -1021,7 +1012,7 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
         ...(frame.preflight ? { preflight: frame.preflight } : {}),
         // 不可撤销位落段（只在 true 时产生键 —— 普通后果
         // 确认卡的段形状与既有实现逐字节一致）。
-        ...(frame.irreversible === true ? { irreversible: true } : {}),
+        ...(isBoolean(frame.irreversible) && frame.irreversible ? { irreversible: true } : {}),
         // 待确认 = 等人工动作（该段此刻正在等用户）
         requiresAction: true
       })
@@ -1184,7 +1175,7 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
           ...(call.preflight ? { preflight: call.preflight } : {}),
           // 批4-D：不可撤销位同口径落段（suspended 先于 confirm_request 到达时，
           // 复选框不该等到请求帧才出现）。
-          ...(call.irreversible === true ? { irreversible: true } : {}),
+          ...(isBoolean(call.irreversible) && call.irreversible ? { irreversible: true } : {}),
           requiresAction: true
         })
         waitingCreated = true
@@ -1205,15 +1196,14 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
  * **不碰** deriveProjections / 镜像 / delta 路径。
  */
 export function deriveCopyText(message: ChatMessage): string {
-  return projectDisplayText(message.parts
+  return projectDisplayText(join(message.parts
     .filter((part): part is TextPart => part.kind === 'text')
-    .map((part) => part.text)
-    .join('\n\n'))
+    .map((part) => part.text), '\n\n'))
 }
 
 /** 该帧是否已应用过（消息级幂等记账，R2-1：只去重、不做连续性判定）。 */
 export function alreadyApplied(message: ChatMessage, seq: string): boolean {
-  return Array.isArray(message.appliedSeqs) && message.appliedSeqs.includes(seq)
+  return isArray(message.appliedSeqs) && message.appliedSeqs.includes(seq)
 }
 
 /**
@@ -1227,7 +1217,7 @@ export const APPLIED_SEQ_WINDOW = 64
 
 /** 记账一条已应用的帧序号（幂等；保留最近 {@link APPLIED_SEQ_WINDOW} 条，仍按成员去重）。 */
 export function markApplied(message: ChatMessage, seq: string): void {
-  if (!Array.isArray(message.appliedSeqs)) {
+  if (!isArray(message.appliedSeqs)) {
     message.appliedSeqs = []
   }
   const applied = message.appliedSeqs
@@ -1235,7 +1225,7 @@ export function markApplied(message: ChatMessage, seq: string): void {
     return
   }
   applied.push(seq)
-  if (applied.length > APPLIED_SEQ_WINDOW) {
-    applied.splice(0, applied.length - APPLIED_SEQ_WINDOW)
+  if (size(applied) > APPLIED_SEQ_WINDOW) {
+    applied.splice(0, size(applied) - APPLIED_SEQ_WINDOW)
   }
 }

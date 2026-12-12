@@ -2,8 +2,6 @@ package com.example.configmgr.ai.kb;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 
-import java.util.List;
-
 /**
  * 一条检索命中（已去重到文档级：同一文档多块命中只保留最高分的那块）。
  *
@@ -18,8 +16,8 @@ import java.util.List;
  * @param match     命中档 high/medium/low
  */
 public record KbSearchHit(@JsonProperty("docId") String docId, @JsonProperty("title") String title,
-        @JsonProperty("section") String section, @JsonProperty("snippet") String snippet,
-        @JsonProperty("updatedAt") String updatedAt, @JsonProperty("match") String match) {
+                          @JsonProperty("section") String section, @JsonProperty("snippet") String snippet,
+                          @JsonProperty("updatedAt") String updatedAt, @JsonProperty("match") String match) {
 
     public static final String HIGH = "high";
     public static final String MEDIUM = "medium";

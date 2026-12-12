@@ -5,8 +5,13 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -60,6 +65,11 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
      * {@code toolContext} 里的键名（写入方与读取方共用这一个常量）。
      */
     public static final String TOOL_CONTEXT_KEY = "executionEnvelope";
+
+    /**
+     * 记录类不使用 Lombok 日志注解，按 SLF4J 直接声明。
+     */
+    private static final Logger log = LoggerFactory.getLogger(ToolExecutionEnvelope.class);
 
     public ToolExecutionEnvelope {
         context = copyOf(context);
@@ -193,7 +203,7 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
     public String toString() {
         return "ToolExecutionEnvelope[runId=" + this.runId + ", sessionId=" + this.sessionId
                 + ", tenantId=" + this.tenantId + ", userId=" + this.userId + ", providerId=" + this.providerId
-                + ", modelId=" + this.modelId + ", contextCount=" + this.context.size() + ", round=" + this.round
+                + ", modelId=" + this.modelId + ", contextCount=" + MapUtils.size(this.context) + ", round=" + this.round
                 + ", toolSteps=" + this.toolSteps + ", budgetArmedAtMs=" + this.budgetArmedAtMs
                 + ", budgetSkippedBatches=" + this.budgetSkippedBatches + ", createdAtMs=" + this.createdAtMs
                 + ", createdBy=" + this.createdBy + ", seqFloor=" + this.seqFloor + "]";
@@ -207,7 +217,7 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
         if (this.runId == null || this.createdBy == null) {
             return false;
         }
-        if (expectedRunId != null && !expectedRunId.equals(this.runId)) {
+        if (expectedRunId != null && !Strings.CS.equals(expectedRunId, this.runId)) {
             return false;
         }
         return Objects.equals(this.createdBy, instanceId);
@@ -223,7 +233,8 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
         Double temperature = doubleOrNull(map.get("temperature"));
         Double topP = doubleOrNull(map.get("topP"));
         Integer maxTokens = intOrNull(map.get("maxTokens"));
-        boolean paramsLocked = Boolean.TRUE.equals(map.get("paramsLocked"));
+        Object rawLocked = map.get("paramsLocked");
+        boolean paramsLocked = rawLocked instanceof Boolean locked && BooleanUtils.isTrue(locked);
         return new RunSnapshot.FrozenParams(temperature, topP, maxTokens, paramsLocked);
     }
 
@@ -233,12 +244,12 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
     }
 
     private static Map<String, Object> copyOf(Map<String, Object> source) {
-        return source == null || source.isEmpty() ? Map.of()
+        return MapUtils.isEmpty(source) ? Map.of()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(source));
     }
 
     private static String text(Object raw) {
-        return ObjectUtils.toString(raw, (String) null);
+        return Objects.toString(raw, null);
     }
 
     private static Long longOrNull(Object raw) {
@@ -251,6 +262,8 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
         try {
             return Long.valueOf(String.valueOf(raw));
         } catch (NumberFormatException ex) {
+            log.warn("tool envelope long value is not numeric; treating it as null valueLength={}",
+                    StringUtils.length(String.valueOf(raw)), ex);
             return null;
         }
     }
@@ -280,6 +293,8 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
         try {
             return Double.valueOf(String.valueOf(raw));
         } catch (NumberFormatException ex) {
+            log.warn("tool envelope double value is not numeric; treating it as null valueLength={}",
+                    StringUtils.length(String.valueOf(raw)), ex);
             return null;
         }
     }

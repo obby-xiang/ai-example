@@ -65,7 +65,7 @@ import java.util.Set;
  * <h2>draining 是终态</h2>
  * {@code drainingSince} 是<b>唯一真源</b>（volatile，先写后读一次取齐）：一旦置位永不清除，
  * 因此端点不会在 draining 期间"恢复 available"；也避免"draining=false 但 drainingSince 已存在"
- * 这种自相矛盾的快照（修复前两个字段各自读，跨线程会读到半更新状态）。
+ * 这种自相矛盾的快照（两个字段各自读会让跨线程读到半更新状态）。
  *
  * <h2>fail 的口径</h2>
  * 探针抛异常不会让端点 500：收敛成该维度 DOWN + 异常摘要（诊断可读、不带堆栈）。

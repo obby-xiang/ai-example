@@ -39,7 +39,7 @@ final class FakeJobRedis {
     /** 模拟宕机：所有命令抛出。 */
     volatile boolean down;
 
-    /** 单键 DEL 的尝试顺序（断言"先删 beat、后删 anchor"用）。 */
+    /** 单键 DEL 的尝试顺序（endRunner 已改为写墓碑；这里只记录 DEL 类脚本与单键删除）。 */
     final List<String> deleteAttempts = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     /** 成功的单键 DEL 顺序（半失败时可能短于 attempts）。 */
@@ -47,6 +47,12 @@ final class FakeJobRedis {
 
     /** 需要模拟"单键删除失败"的键（Redis 部分命令失败，而非整体宕机）。 */
     final java.util.Set<String> failingDeletes = ConcurrentHashMap.newKeySet();
+
+    /** 需要模拟"代次围栏写失败"的键（{@code WRITE_GENERATION_SCRIPT} 路径，即结束 tombstone 写）。 */
+    final java.util.Set<String> failingGenerationWrites = ConcurrentHashMap.newKeySet();
+
+    /** 代次围栏写成功的顺序记录（断言结束 tombstone 的值与 TTL 用）。 */
+    final List<GenerationWrite> generationWrites = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     private final Clock clock;
 
@@ -126,6 +132,10 @@ final class FakeJobRedis {
                 }
                 return removed ? 1L : 0L;
             }
+            if (text != null && text.contains("string.len(ARGV[1])")
+                    && this.failingGenerationWrites.contains(key)) {
+                throw new IllegalStateException("代次围栏写失败（模拟单键半失败）：" + key);
+            }
             if (args == null || args.length < 3) {
                 return null;
             }
@@ -140,7 +150,9 @@ final class FakeJobRedis {
                 // 真实 WRITE_GENERATION_LUA：当前值属于另一代时拒绝写入。
                 return 0L;
             }
-            put(key, String.valueOf(args[1]), Duration.ofMillis(Long.parseLong(String.valueOf(args[2]))));
+            Duration ttl = Duration.ofMillis(Long.parseLong(String.valueOf(args[2])));
+            this.generationWrites.add(new GenerationWrite(key, String.valueOf(args[1]), ttl));
+            put(key, String.valueOf(args[1]), ttl);
             return 1L;
         });
     }
@@ -157,6 +169,11 @@ final class FakeJobRedis {
     /** 只让指定键的 DEL 失败（模拟 anchor/beat 单键半失败，其余命令正常）。 */
     void failDeleteOf(String key) {
         this.failingDeletes.add(key);
+    }
+
+    /** 只让指定键的代次围栏写（{@code WRITE_GENERATION_SCRIPT}）失败，模拟结束 tombstone 写失败。 */
+    void failGenerationWriteOf(String key) {
+        this.failingGenerationWrites.add(key);
     }
 
     /** 直接铺一个键（不走 TTL 时钟，用于"另一实例写入的旧心跳"语料）。 */
@@ -205,5 +222,9 @@ final class FakeJobRedis {
         if (this.down) {
             throw new IllegalStateException("Redis 不可用（模拟宕机）");
         }
+    }
+
+    /** 一次成功的代次围栏写：{@code SET key value PX ttl} 的入参快照。 */
+    record GenerationWrite(String key, String value, Duration ttl) {
     }
 }

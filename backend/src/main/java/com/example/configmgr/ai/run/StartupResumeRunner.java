@@ -12,7 +12,8 @@ import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.ErrorCodes;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
@@ -25,6 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
@@ -358,7 +360,7 @@ public class StartupResumeRunner {
                 candidates.add(item);
             }
         }
-        long next = page.size() < RUN_INDEX_PAGE_SIZE ? 0L : offset + page.size();
+        long next = CollectionUtils.size(page) < RUN_INDEX_PAGE_SIZE ? 0L : offset + CollectionUtils.size(page);
         this.runIndexOffsets.put(cursorScope, next);
         return dueCursor;
     }
@@ -373,7 +375,7 @@ public class StartupResumeRunner {
         try {
             // 每拍只取一页；下一拍从 score + member 游标后继续，而不是重读前 256 条。
             candidates = recoveryPage(pageCursor);
-            if (candidates.isEmpty() && pageCursor != null) {
+            if (CollectionUtils.isEmpty(candidates) && pageCursor != null) {
                 this.scanCursors.remove(cursorScope);
                 candidates = recoveryPage(null);
             }
@@ -400,7 +402,7 @@ public class StartupResumeRunner {
         report.put("scanned", true);
         report.put("at", Instant.now().toString());
         report.put("instanceId", this.store.instanceId());
-        report.put("candidates", candidates.size());
+        report.put("candidates", CollectionUtils.size(candidates));
         report.put("resumed", result.resumed());
         report.put("expired", result.expired());
         report.put("skipped", result.skipped());
@@ -409,8 +411,8 @@ public class StartupResumeRunner {
         report.put("scanLease", flight.outcome());
         this.lastScan = report;
         log.info("startup auto-resume done: candidates={} resumed={} expired={} skipped={} (single-flight={}, see GET /api/ai/startup-resume)",
-                candidates.size(), result.resumed().size(), result.expired().size(), result.skipped().size(),
-                flight.outcome());
+                CollectionUtils.size(candidates), CollectionUtils.size(result.resumed()),
+                CollectionUtils.size(result.expired()), CollectionUtils.size(result.skipped()), flight.outcome());
         return report;
     }
 
@@ -461,7 +463,7 @@ public class StartupResumeRunner {
     private void startupScan() {
         for (int attempt = 1; attempt <= STARTUP_SCAN_ATTEMPTS; attempt++) {
             Map<String, Object> report = scan(false);
-            if (!Boolean.TRUE.equals(report.get("deferred"))) {
+            if (!Objects.equals(Boolean.TRUE, report.get("deferred"))) {
                 return;
             }
             this.scanned.set(false);
@@ -512,7 +514,8 @@ public class StartupResumeRunner {
             scoped.put("skipped", skipped);
         }
         if (report.containsKey("candidates")) {
-            scoped.put("candidates", resumed.size() + expired.size() + skipped.size());
+            scoped.put("candidates", CollectionUtils.size(resumed) + CollectionUtils.size(expired)
+                    + CollectionUtils.size(skipped));
         }
         scoped.put("identityScoped", true);
         return scoped;
@@ -539,7 +542,7 @@ public class StartupResumeRunner {
      * 的调用方认领，也不得被请求面扫描拾起。
      */
     private static boolean isSameIdentity(TenantUser identity, long tenantId, long userId) {
-        return identity != null && RunIdentityScope.usable(tenantId, userId) && identity.tenantId() == tenantId
+        return identity != null && RunIdentityScope.isUsable(tenantId, userId) && identity.tenantId() == tenantId
                 && identity.userId() == userId;
     }
 
@@ -602,7 +605,7 @@ public class StartupResumeRunner {
         List<Map<String, Object>> candidates;
         try {
             candidates = recoveryPage(pageCursor);
-            if (candidates.isEmpty() && pageCursor != null) {
+            if (CollectionUtils.isEmpty(candidates) && pageCursor != null) {
                 this.scanCursors.remove(cursorScope);
                 candidates = recoveryPage(null);
             }
@@ -626,7 +629,7 @@ public class StartupResumeRunner {
         report.put("swept", true);
         report.put("at", Instant.now().toString());
         report.put("instanceId", this.store.instanceId());
-        report.put("candidates", candidates.size());
+        report.put("candidates", CollectionUtils.size(candidates));
         report.put("resumed", result.resumed());
         report.put("finalized", result.finalized());
         report.put("expired", result.expired());
@@ -636,8 +639,9 @@ public class StartupResumeRunner {
         this.lastSweep = report;
         log.info("runtime dead-run sweep done: candidates={} resumed={} finalized={} "
                         + "expired={} skipped={} (zombieAge={}, single-flight={})",
-                candidates.size(), result.resumed().size(), result.finalized().size(), result.expired().size(),
-                result.skipped().size(), this.properties.getResume().getZombieAge(), flight.outcome());
+                CollectionUtils.size(candidates), CollectionUtils.size(result.resumed()),
+                CollectionUtils.size(result.finalized()), CollectionUtils.size(result.expired()),
+                CollectionUtils.size(result.skipped()), this.properties.getResume().getZombieAge(), flight.outcome());
         return report;
     }
 
@@ -693,7 +697,7 @@ public class StartupResumeRunner {
         Set<String> converged = new LinkedHashSet<>();
         for (RunStore.RecoveryCandidate candidate : candidates) {
             RunKeyScope.IndexRef ref = candidate.ref();
-            if (ref == null || !RunIdentityScope.usable(ref.tenantId(), ref.userId())) {
+            if (ref == null || !RunIdentityScope.isUsable(ref.tenantId(), ref.userId())) {
                 continue;
             }
             if (!hasStartupExpiryBudget(budget, result)) {
@@ -794,7 +798,7 @@ public class StartupResumeRunner {
     private void processPipelineCandidate(Map<String, Object> run, Mode mode, TenantUser caller,
                                           PipelineBudget budget, PipelineResult result, Set<String> expired) {
         String runId = String.valueOf(run.get("runId"));
-        String status = ObjectUtils.toString(run.get("status"), (String) null);
+        String status = Objects.toString(run.get("status"), null);
         long tenantId = identityField(run, "tenantId");
         long userId = identityField(run, "userId");
         if (caller != null && !isSameIdentity(caller, tenantId, userId)) {
@@ -803,7 +807,7 @@ public class StartupResumeRunner {
             }
             return;
         }
-        if (!RunIdentityScope.usable(tenantId, userId)) {
+        if (!RunIdentityScope.isUsable(tenantId, userId)) {
             result.skipped().add(mode == Mode.STARTUP
                     ? scanDiscoverySkipItem(runId, status, tenantId, userId, run, LEGACY_NO_IDENTITY)
                     : sweepSkipItem(runId, status, LEGACY_NO_IDENTITY));
@@ -842,7 +846,7 @@ public class StartupResumeRunner {
      * 终态 outbox 是“已结束、但历史未转发”的轮次：只推进 relay，不驱动模型、不复活终态。
      */
     private static boolean isTerminalOutboxPending(Map<String, Object> run, String status) {
-        return RunSnapshot.isTerminal(status) && Boolean.TRUE.equals(run.get("outboxPending"));
+        return RunSnapshot.isTerminal(status) && Objects.equals(Boolean.TRUE, run.get("outboxPending"));
     }
 
     private void processTerminalOutbox(String runId, String status, long tenantId, long userId,
@@ -876,7 +880,7 @@ public class StartupResumeRunner {
 
     private boolean processRuntimeCancellation(Map<String, Object> run, String runId, String status, long tenantId,
                                                long userId, PipelineBudget budget, PipelineResult result) {
-        if (!Boolean.TRUE.equals(run.get("cancelled")) || RunSnapshot.isTerminal(status)) {
+        if (!Objects.equals(Boolean.TRUE, run.get("cancelled")) || RunSnapshot.isTerminal(status)) {
             return false;
         }
         if (productive(result.resumed(), result.finalized(), result.expired()) >= budget.limit()) {
@@ -945,7 +949,7 @@ public class StartupResumeRunner {
             result.skipped().add(sweepSkipItem(runId, status, "ACTIVE"));
             return;
         }
-        if (result.resumed().size() >= budget.limit()) {
+        if (CollectionUtils.size(result.resumed()) >= budget.limit()) {
             result.skipped().add(sweepSkipItem(runId, status, "MAX_PER_SWEEP_REACHED"));
             return;
         }
@@ -969,7 +973,7 @@ public class StartupResumeRunner {
         }
         budget.attempts++;
         result.resumed().add(resumeStartupCandidate(runId, tenantId, userId,
-                Boolean.TRUE.equals(run.get("zombieRunning"))));
+                Objects.equals(Boolean.TRUE, run.get("zombieRunning"))));
     }
 
     private static Map<String, Object> startupBudgetSkipItem(String runId, long tenantId, long userId,
@@ -1024,7 +1028,7 @@ public class StartupResumeRunner {
     }
 
     private Map<String, Object> resumeRuntimeCandidate(String runId, String status, long tenantId, long userId) {
-        boolean takeover = RunSnapshot.RUNNING.equals(status);
+        boolean takeover = Objects.equals(RunSnapshot.RUNNING, status);
         AiTrace.bind(runId, null);
         try {
             ResumeService.ResumeResult result = resumeWithRunIdentity(runId, takeover, tenantId, userId);
@@ -1087,7 +1091,7 @@ public class StartupResumeRunner {
     }
 
     private static RecoveryPageCursor cursorOfLast(List<Map<String, Object>> candidates) {
-        if (candidates.isEmpty()) {
+        if (CollectionUtils.isEmpty(candidates)) {
             return null;
         }
         Map<String, Object> last = candidates.getLast();
@@ -1103,7 +1107,7 @@ public class StartupResumeRunner {
             this.scanCursors.remove(scope);
             return;
         }
-        if (this.scanCursors.size() >= MAX_SCAN_CURSORS && !this.scanCursors.containsKey(scope)
+        if (CollectionUtils.size(this.scanCursors) >= MAX_SCAN_CURSORS && !this.scanCursors.containsKey(scope)
                 && !isEvictIdentityCursor()) {
             // 理论上不可达（系统面至多 2 条 < 上限 ⇒ 达上限时必有请求面游标可淘汰）。
             // 真到这里就宁可不记（该身份下一次从头部开始），也守住"游标表有界"这条硬约束。
@@ -1117,7 +1121,7 @@ public class StartupResumeRunner {
      */
     private boolean isEvictIdentityCursor() {
         for (String scope : this.scanCursors.keySet()) {
-            if (!scope.endsWith("/system") && this.scanCursors.remove(scope) != null) {
+            if (!Strings.CS.endsWith(scope, "/system") && this.scanCursors.remove(scope) != null) {
                 return true;
             }
         }
@@ -1129,7 +1133,7 @@ public class StartupResumeRunner {
      */
     private static int productive(List<Map<String, Object>> resumed, List<Map<String, Object>> finalized,
                                   List<Map<String, Object>> expired) {
-        return resumed.size() + finalized.size() + expired.size();
+        return CollectionUtils.size(resumed) + CollectionUtils.size(finalized) + CollectionUtils.size(expired);
     }
 
     /**
@@ -1221,7 +1225,7 @@ public class StartupResumeRunner {
     }
 
     private static boolean isUnavailableFlight(ScanFlight flight) {
-        return "UNAVAILABLE".equals(flight.outcome());
+        return Objects.equals("UNAVAILABLE", flight.outcome());
     }
 
     private ScanFlight tryStartScan(String trigger, long waitMs) {
@@ -1293,6 +1297,7 @@ public class StartupResumeRunner {
             return waitMs <= 0L ? this.scanGate.tryLock() : this.scanGate.tryLock(waitMs, TimeUnit.MILLISECONDS);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
+            log.warn("startup resume scan gate lock interrupted (lock not acquired)", ex);
             return false;
         }
     }
@@ -1315,6 +1320,7 @@ public class StartupResumeRunner {
             return true;
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
+            log.warn("startup resume sleep interrupted (stops waiting)", ex);
             return false;
         }
     }
@@ -1663,19 +1669,19 @@ public class StartupResumeRunner {
     }
 
     private static Discovery discoveryOf(Map<String, Object> run) {
-        if (Boolean.TRUE.equals(run.get("cancelled"))) {
+        if (Objects.equals(Boolean.TRUE, run.get("cancelled"))) {
             return Discovery.CANCELLED;
         }
         Object unresolved = run.get("unresolvedExternal");
-        if (unresolved instanceof List<?> list && !list.isEmpty()) {
+        if (unresolved instanceof List<?> list && CollectionUtils.isNotEmpty(list)) {
             return Discovery.PENDING_UNRESOLVED;
         }
         Object rawStatus = run.get("status");
-        String status = ObjectUtils.toString(rawStatus, (String) null);
+        String status = Objects.toString(rawStatus, null);
         if (status == null || RunSnapshot.isTerminal(status)) {
             return Discovery.TERMINAL;
         }
-        if (RunSnapshot.RUNNING.equals(status) && !Boolean.TRUE.equals(run.get("zombieRunning"))) {
+        if (Strings.CS.equals(RunSnapshot.RUNNING, status) && !Objects.equals(Boolean.TRUE, run.get("zombieRunning"))) {
             return Discovery.RUNNING_ACTIVE;
         }
         return Discovery.TAKEABLE;

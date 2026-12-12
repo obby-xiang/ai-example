@@ -13,13 +13,16 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectReader;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.ai.model.openai.autoconfigure.OpenAiChatProperties;
 import org.springframework.ai.model.openai.autoconfigure.OpenAiConnectionProperties;
 import org.springframework.core.env.Environment;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Service;
-import org.springframework.util.StringUtils;
 
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -218,8 +221,10 @@ public class AiConfigService {
             return flight.get(REFRESH_WAIT_SECONDS, TimeUnit.SECONDS);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
+            log.warn("AI config refresh wait was interrupted; using the current snapshot", ex);
         } catch (Exception ex) {
             // 等待失败时保留当前快照，并按原契约返回未刷新结果。
+            log.warn("AI config refresh wait failed; using the current snapshot", ex);
         }
         return new RefreshOutcome(new ReloadResult(this.snapshot, false), forced);
     }
@@ -313,7 +318,7 @@ public class AiConfigService {
                 }
                 ConfigSnapshot loaded = loadOnce();
                 Long after = readDbVersion();
-                if (after != null && before.equals(after) && loaded.version() == after) {
+                if (after != null && Objects.equals(before, after) && loaded.version() == after) {
                     return new LoadOutcome(loaded, true);
                 }
                 if (log.isDebugEnabled()) {
@@ -334,7 +339,7 @@ public class AiConfigService {
     private ConfigSnapshot loadOnce() {
         List<AiProvider> providers = this.providerRepository.findAllByOrderBySortOrderAscIdAsc();
         List<Long> ids = providers.stream().map(AiProvider::getId).filter(Objects::nonNull).toList();
-        List<AiProviderModel> models = ids.isEmpty() ? List.of()
+        List<AiProviderModel> models = CollectionUtils.isEmpty(ids) ? List.of()
                 : this.modelRepository.findByProviderIdInOrderBySortOrderAscIdAsc(ids);
         Map<String, String> settings = new LinkedHashMap<>();
         this.settingRepository.findAll().forEach(setting -> settings.put(setting.getSettingKey(), setting.getValueJson()));
@@ -342,12 +347,13 @@ public class AiConfigService {
     }
 
     private static long parseVersion(String raw) {
-        if (!StringUtils.hasText(raw)) {
+        if (StringUtils.isBlank(raw)) {
             return 0L;
         }
         try {
-            return Long.parseLong(raw.trim());
+            return Long.parseLong(StringUtils.trim(raw));
         } catch (NumberFormatException ex) {
+            log.warn("invalid AI config version value; treating it as 0 raw={}", raw, ex);
             return 0L;
         }
     }
@@ -368,7 +374,7 @@ public class AiConfigService {
         if (providerId == null) {
             return Optional.empty();
         }
-        return current().providers().stream().filter(provider -> providerId.equals(provider.getId())).findFirst();
+        return current().providers().stream().filter(provider -> Objects.equals(providerId, provider.getId())).findFirst();
     }
 
     /**
@@ -416,26 +422,27 @@ public class AiConfigService {
     }
 
     private static Long parseLong(String raw) {
-        if (!StringUtils.hasText(raw)) {
+        if (StringUtils.isBlank(raw)) {
             return null;
         }
         try {
-            return Long.parseLong(raw.trim());
+            return Long.parseLong(StringUtils.trim(raw));
         } catch (NumberFormatException ex) {
+            log.warn("invalid AI config long value; treating it as null raw={}", raw, ex);
             return null;
         }
     }
 
     private static String text(String raw) {
-        return StringUtils.hasText(raw) ? raw.trim() : null;
+        return StringUtils.isNotBlank(raw) ? StringUtils.trim(raw) : null;
     }
 
     private static Double parseDouble(String raw) {
-        if (!StringUtils.hasText(raw)) {
+        if (StringUtils.isBlank(raw)) {
             return null;
         }
         try {
-            double value = Double.parseDouble(raw.trim());
+            double value = Double.parseDouble(StringUtils.trim(raw));
             if (Double.isNaN(value) || Double.isInfinite(value)) {
                 if (log.isDebugEnabled()) {
                     log.debug("ignoring invalid ai_setting decimal value={}", raw);
@@ -444,16 +451,17 @@ public class AiConfigService {
             }
             return value;
         } catch (NumberFormatException ex) {
+            log.warn("invalid AI config decimal value; treating it as null raw={}", raw, ex);
             return null;
         }
     }
 
     private static Integer parseInteger(String raw) {
-        if (!StringUtils.hasText(raw)) {
+        if (StringUtils.isBlank(raw)) {
             return null;
         }
         try {
-            int value = Integer.parseInt(raw.trim());
+            int value = Integer.parseInt(StringUtils.trim(raw));
             if (value < 1) {
                 if (log.isDebugEnabled()) {
                     log.debug("ignoring invalid ai_setting integer value={}", raw);
@@ -462,15 +470,16 @@ public class AiConfigService {
             }
             return value;
         } catch (NumberFormatException ex) {
+            log.warn("invalid AI config integer value; treating it as null raw={}", raw, ex);
             return null;
         }
     }
 
     private static Boolean getBooleanValue(String raw) {
-        if (!StringUtils.hasText(raw)) {
+        if (StringUtils.isBlank(raw)) {
             return null;
         }
-        String trimmed = raw.trim();
+        String trimmed = StringUtils.trim(raw);
         if ("true".equalsIgnoreCase(trimmed)) {
             return Boolean.TRUE;
         }
@@ -491,11 +500,11 @@ public class AiConfigService {
         if (providerId == null) {
             return List.of();
         }
-        return current().models().stream().filter(model -> providerId.equals(model.getProviderId())).toList();
+        return current().models().stream().filter(model -> Objects.equals(providerId, model.getProviderId())).toList();
     }
 
     public Optional<AiProviderModel> model(Long providerId, String modelId) {
-        return modelsOf(providerId).stream().filter(model -> model.getModelId().equals(modelId)).findFirst();
+        return modelsOf(providerId).stream().filter(model -> Strings.CS.equals(model.getModelId(), modelId)).findFirst();
     }
 
     /**
@@ -506,10 +515,10 @@ public class AiConfigService {
     }
 
     private List<AiProvider> effectiveProviders(ConfigSnapshot snap) {
-        if (!snap.providers().isEmpty()) {
+        if (!CollectionUtils.isEmpty(snap.providers())) {
             return snap.providers();
         }
-        return StringUtils.hasText(envApiKey()) ? List.of(envSeedProvider()) : List.of();
+        return StringUtils.isNotBlank(envApiKey()) ? List.of(envSeedProvider()) : List.of();
     }
 
     /**
@@ -550,7 +559,7 @@ public class AiConfigService {
     public Map<String, Object> requestExtraBody(Long providerId, String modelId) {
         String raw = providerId == null ? envSeedModel().getRequestExtraBody()
                 : model(providerId, modelId).map(AiProviderModel::getRequestExtraBody).orElse(null);
-        if (!StringUtils.hasText(raw)) {
+        if (StringUtils.isBlank(raw)) {
             return Map.of();
         }
         try {
@@ -595,7 +604,7 @@ public class AiConfigService {
         if (configuredProviderId != null) {
             String configuredModel = text(snap.settings().get(AiSetting.DEFAULT_MODEL_ID));
             AiProvider bound = providers.stream()
-                    .filter(provider -> configuredProviderId.equals(provider.getId()))
+                    .filter(provider -> Objects.equals(configuredProviderId, provider.getId()))
                     .findFirst()
                     .orElse(null);
             // 硬绑定：不用 firstOwnTarget，任何不可用都明确为空（availability 给出对应档）
@@ -677,9 +686,9 @@ public class AiConfigService {
      * 必须返回空；调用方应改用 {@link #resolveChatTarget(Long, String)} 传递显式二元组。
      */
     public Optional<ChatTarget> resolveChatTarget(String requestedModelId) {
-        if (!StringUtils.hasText(requestedModelId)) {
+        if (StringUtils.isBlank(requestedModelId)) {
             return resolveDefault().map(resolved -> new ChatTarget(resolved, resolved.modelId(),
-                    supportsToolCalling(resolved.providerId(), resolved.modelId())));
+                    isToolCallingSupported(resolved.providerId(), resolved.modelId())));
         }
         return Optional.empty();
     }
@@ -711,16 +720,17 @@ public class AiConfigService {
         ConfigSnapshot snap = current();
         AiProvider bound = effectiveProviders(snap)
                 .stream()
-                .filter(provider -> providerId == null ? provider.getId() == null : providerId.equals(provider.getId()))
+                .filter(provider -> Objects.equals(providerId, provider.getId()))
                 .findFirst()
                 .orElse(null);
         if (bound == null) {
             return Optional.empty();
         }
-        String preferred = StringUtils.hasText(requestedModelId) ? requestedModelId.trim() : null;
+        String preferred = StringUtils.isNotBlank(requestedModelId)
+                ? StringUtils.trim(requestedModelId) : null;
         return targetFor(snap, bound, preferred)
                 .map(resolved -> new ChatTarget(resolved, resolved.modelId(),
-                        supportsToolCalling(resolved.providerId(), resolved.modelId())));
+                        isToolCallingSupported(resolved.providerId(), resolved.modelId())));
     }
 
     /**
@@ -766,13 +776,14 @@ public class AiConfigService {
         ConfigSnapshot snap = current();
         AiProvider bound = effectiveProviders(snap)
                 .stream()
-                .filter(provider -> providerId == null ? provider.getId() == null : providerId.equals(provider.getId()))
+                .filter(provider -> Objects.equals(providerId, provider.getId()))
                 .findFirst()
                 .orElse(null);
         if (bound == null || !bound.isEnabled()) {
             return BindingState.ABSENT;
         }
-        String preferred = StringUtils.hasText(modelId) ? modelId.trim() : null;
+        String preferred = StringUtils.isNotBlank(modelId)
+                ? StringUtils.trim(modelId) : null;
         if (ownModelId(snap, bound, preferred) == null) {
             return BindingState.ABSENT;
         }
@@ -795,15 +806,19 @@ public class AiConfigService {
     private AiProviderModel selectableModel(ConfigSnapshot snap, AiProvider provider, String modelId) {
         if (provider.getId() == null) {
             AiProviderModel seed = envSeedModel();
-            return seed.getModelId().equals(modelId) ? seed : null;
+            return Strings.CS.equals(seed.getModelId(), modelId) ? seed : null;
         }
         return snap.models()
                 .stream()
-                .filter(model -> provider.getId().equals(model.getProviderId()))
+                .filter(model -> Objects.equals(provider.getId(), model.getProviderId()))
                 .filter(AiProviderModel::isEnabled)
-                .filter(model -> modelId.equals(model.getModelId()))
+                .filter(model -> Strings.CS.equals(modelId, model.getModelId()))
                 .findFirst()
                 .orElse(null);
+    }
+
+    public boolean allowUserParams() {
+        return isUserParamsAllowed();
     }
 
     /**
@@ -812,14 +827,6 @@ public class AiConfigService {
      * <p>
      * 未显式声明能力的模型一律不下发 tools；找不到模型行或模型名时按普通文本处理。
      */
-    public boolean supportsToolCalling(Long providerId, String modelId) {
-        return isToolCallingSupported(providerId, modelId);
-    }
-
-    public boolean allowUserParams() {
-        return isUserParamsAllowed();
-    }
-
     public boolean isToolCallingSupported(Long providerId, String modelId) {
         if (modelId == null || providerId == null) {
             return false;
@@ -827,8 +834,8 @@ public class AiConfigService {
         ConfigSnapshot snap = current();
         return snap.models()
                 .stream()
-                .filter(model -> providerId.equals(model.getProviderId()))
-                .filter(model -> modelId.equals(model.getModelId()))
+                .filter(model -> Objects.equals(providerId, model.getProviderId()))
+                .filter(model -> Strings.CS.equals(modelId, model.getModelId()))
                 .map(AiProviderModel::isSupportsToolCalling)
                 .findFirst()
                 .orElse(false);
@@ -837,16 +844,16 @@ public class AiConfigService {
     /**
      * reasoning_content 回放能力：只有当前 provider + model 显式声明时才为 true。
      */
-    public boolean supportsReasoning(Long providerId, String modelId) {
-        if (!StringUtils.hasText(modelId)) {
+    public boolean isReasoningSupported(Long providerId, String modelId) {
+        if (StringUtils.isBlank(modelId)) {
             return false;
         }
         if (providerId == null) {
             AiProviderModel seed = envSeedModel();
-            return modelId.equals(seed.getModelId()) && Boolean.TRUE.equals(seed.getSupportsReasoning());
+            return Strings.CS.equals(modelId, seed.getModelId()) && BooleanUtils.isTrue(seed.getSupportsReasoning());
         }
         return model(providerId, modelId)
-                .map(model -> Boolean.TRUE.equals(model.getSupportsReasoning()))
+                .map(model -> BooleanUtils.isTrue(model.getSupportsReasoning()))
                 .orElse(false);
     }
 
@@ -858,7 +865,7 @@ public class AiConfigService {
      * 是同一口径），只有显式 {@code false} 才锁。
      */
     public boolean isUserParamsAllowed() {
-        return !Boolean.FALSE.equals(defaults().allowUserParams());
+        return !BooleanUtils.isFalse(defaults().allowUserParams());
     }
 
     /**
@@ -885,18 +892,18 @@ public class AiConfigService {
             } else {
                 rows = snap.models()
                         .stream()
-                        .filter(model -> provider.getId().equals(model.getProviderId()))
+                        .filter(model -> Objects.equals(provider.getId(), model.getProviderId()))
                         .filter(AiProviderModel::isEnabled)
                         .toList();
             }
             for (AiProviderModel row : rows) {
                 out.add(new AvailableModel(provider.getId(), provider.getCode(), provider.getDisplayName(),
                         row.getModelId(), ObjectUtils.getIfNull(row.getDisplayName(), row::getModelId),
-                        row.isSupportsToolCalling(), Boolean.TRUE.equals(row.getSupportsReasoning()),
+                        row.isSupportsToolCalling(), BooleanUtils.isTrue(row.getSupportsReasoning()),
                         row.getMaxContext(), row.getMaxOutput(), row.isDefault()));
             }
         }
-        return out.isEmpty() ? List.of() : out;
+        return CollectionUtils.isEmpty(out) ? List.of() : out;
     }
 
     /**
@@ -909,8 +916,8 @@ public class AiConfigService {
      * 库内 provider 在没有任何可用模型时返回 {@code null}（不借 env / 别家的模型名）。
      */
     private String ownModelId(ConfigSnapshot snap, AiProvider provider, String preferredModelId) {
-        if (StringUtils.hasText(preferredModelId)) {
-            String wanted = preferredModelId.trim();
+        if (StringUtils.isNotBlank(preferredModelId)) {
+            String wanted = StringUtils.trim(preferredModelId);
             return selectableModel(snap, provider, wanted) != null ? wanted : null;
         }
         List<AiProviderModel> models;
@@ -921,7 +928,7 @@ public class AiConfigService {
         } else {
             models = snap.models()
                     .stream()
-                    .filter(model -> provider.getId().equals(model.getProviderId()))
+                    .filter(model -> Objects.equals(provider.getId(), model.getProviderId()))
                     .toList();
             // 缺模型就是缺模型：env AI_MODEL 不是这家 provider 的 allowlist，不许借用
             envFallback = null;
@@ -974,23 +981,23 @@ public class AiConfigService {
      * 解析一行的 key（fail-closed；DB 解不开<b>不</b>回落 env）。
      */
     public KeyResolution resolveKey(AiProvider provider) {
-        if (provider == null || !StringUtils.hasText(provider.getKeyRef())) {
+        if (provider == null || StringUtils.isBlank(provider.getKeyRef())) {
             return KeyResolution.missing();
         }
-        if (AiProvider.KEY_REF_ENV.equals(provider.getKeyRef())) {
+        if (Strings.CS.equals(AiProvider.KEY_REF_ENV, provider.getKeyRef())) {
             String envKey = envApiKey();
-            if (!StringUtils.hasText(envKey)) {
+            if (StringUtils.isBlank(envKey)) {
                 return KeyResolution.missing();
             }
             return KeyResolution.ok(envKey, fingerprintOf(provider, envKey));
         }
-        if (AiProvider.KEY_REF_DB.equals(provider.getKeyRef())) {
-            if (!StringUtils.hasText(provider.getKeyCipher())) {
+        if (Strings.CS.equals(AiProvider.KEY_REF_DB, provider.getKeyRef())) {
+            if (StringUtils.isBlank(provider.getKeyCipher())) {
                 return KeyResolution.missing();
             }
             try {
                 String plain = this.cipher.decrypt(provider.getKeyCipher(), provider.getCode(), provider.getKeyRef());
-                if (!StringUtils.hasText(plain)) {
+                if (StringUtils.isBlank(plain)) {
                     return KeyResolution.missing();
                 }
                 return KeyResolution.ok(plain, fingerprintOf(provider, plain));
@@ -1003,7 +1010,7 @@ public class AiConfigService {
     }
 
     private String fingerprintOf(AiProvider provider, String apiKey) {
-        if (StringUtils.hasText(provider.getKeyFingerprint())) {
+        if (StringUtils.isNotBlank(provider.getKeyFingerprint())) {
             return provider.getKeyFingerprint();
         }
         if (this.cipher.isConfigured()) {
@@ -1011,10 +1018,13 @@ public class AiConfigService {
                 return this.cipher.fingerprint(apiKey);
             } catch (AiKeyCipher.KeyCipherException ex) {
                 // 指纹不可用时沿用原有 env/null 缓存键回退。
+                if (LogSampling.canAcquire("ai-config-fingerprint")) {
+                    log.warn("could not compute the API key fingerprint; falling back to the provider keyRef", ex);
+                }
             }
         }
         // 无 KEK 时，env key 只能重启才变 ⇒ 用固定标记作缓存键成分（不含任何 key 片段）
-        return AiProvider.KEY_REF_ENV.equals(provider.getKeyRef()) ? "env" : null;
+        return Strings.CS.equals(AiProvider.KEY_REF_ENV, provider.getKeyRef()) ? "env" : null;
     }
 
     private void warnOnceUnreadable(AiProvider provider, AiKeyCipher.KeyCipherException ex) {
@@ -1054,7 +1064,7 @@ public class AiConfigService {
             return boundAvailability(snap, providers, boundProviderId);
         }
         List<AiProvider> enabled = providers.stream().filter(AiProvider::isEnabled).toList();
-        if (enabled.isEmpty()) {
+        if (CollectionUtils.isEmpty(enabled)) {
             // 空表 + 无 env：AI_UNAVAILABLE，并指向设置页
             return new Availability(false, CODE_UNAVAILABLE, UNAVAILABLE_REASON);
         }
@@ -1085,7 +1095,7 @@ public class AiConfigService {
      */
     private Availability boundAvailability(ConfigSnapshot snap, List<AiProvider> providers, Long boundProviderId) {
         AiProvider bound = providers.stream()
-                .filter(provider -> boundProviderId.equals(provider.getId()))
+                .filter(provider -> Objects.equals(boundProviderId, provider.getId()))
                 .findFirst()
                 .orElse(null);
         if (bound == null) {
@@ -1112,7 +1122,7 @@ public class AiConfigService {
      */
     public String envApiKey() {
         String chatKey = this.chatProperties.getApiKey();
-        if (StringUtils.hasText(chatKey)) {
+        if (StringUtils.isNotBlank(chatKey)) {
             return chatKey;
         }
         return this.connectionProperties.getApiKey();
@@ -1120,33 +1130,35 @@ public class AiConfigService {
 
     public String resolveEnvBaseUrl() {
         String chatBaseUrl = this.chatProperties.getBaseUrl();
-        return StringUtils.hasText(chatBaseUrl) ? chatBaseUrl : this.connectionProperties.getBaseUrl();
+        return StringUtils.isNotBlank(chatBaseUrl) ? chatBaseUrl : this.connectionProperties.getBaseUrl();
     }
 
     public static String sanitizeBaseUrl(String raw) {
-        if (!StringUtils.hasText(raw)) {
+        if (StringUtils.isBlank(raw)) {
             return null;
         }
         try {
-            URI uri = new URI(raw.trim());
+            URI uri = new URI(StringUtils.trim(raw));
             if (uri.getScheme() == null || uri.getHost() == null) {
                 return null;
             }
             return new URI(uri.getScheme(), null, uri.getHost(), uri.getPort(), uri.getPath(), null, null).toString();
         } catch (URISyntaxException ex) {
+            log.warn("invalid AI config base URL; treating it as unset rawLength={}",
+                    StringUtils.length(raw), LogSafeThrowables.forLog("invalid base URL", ex));
             return null;
         }
     }
 
     public String resolveEnvCompletionsPath() {
         String path = this.chatProperties.getCompletionsPath();
-        return StringUtils.hasText(path) ? path : "/chat/completions";
+        return StringUtils.isNotBlank(path) ? path : "/chat/completions";
     }
 
     public String resolveEnvModelId() {
         if (this.chatProperties.getOptions() != null
-                && StringUtils.hasText(this.chatProperties.getOptions().getModel())) {
-            return this.chatProperties.getOptions().getModel().trim();
+                && StringUtils.isNotBlank(this.chatProperties.getOptions().getModel())) {
+            return StringUtils.trim(this.chatProperties.getOptions().getModel());
         }
         return null;
     }
@@ -1155,7 +1167,7 @@ public class AiConfigService {
      * 全局默认参数（{@code ai_setting}）里的一项；缺省返回空。
      */
     public Optional<String> setting(String key) {
-        return Optional.ofNullable(current().settings().get(key)).filter(StringUtils::hasText);
+        return Optional.ofNullable(current().settings().get(key)).filter(StringUtils::isNotBlank);
     }
 
     // ── 快照与解析结果 ────────────────────────────────────────────────────────
@@ -1170,7 +1182,7 @@ public class AiConfigService {
         }
 
         public List<AiProviderModel> modelsOf(Long providerId) {
-            return this.models.stream().filter(model -> model.getProviderId().equals(providerId)).toList();
+            return this.models.stream().filter(model -> Objects.equals(model.getProviderId(), providerId)).toList();
         }
     }
 
@@ -1237,6 +1249,6 @@ public class AiConfigService {
             row.put("status", provider.isEnabled() ? key.status().name() : "DISABLED");
             out.add(row);
         }
-        return out.isEmpty() ? List.of() : out;
+        return CollectionUtils.isEmpty(out) ? List.of() : out;
     }
 }

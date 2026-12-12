@@ -9,7 +9,7 @@
  * 全部 Tailwind 类，无手写 style。
  */
 import { computed } from 'vue'
-import { isNil } from 'lodash'
+import { isBoolean, isNil } from 'lodash'
 import { useI18n } from 'vue-i18n'
 import { SCROLLBAR_CLASS } from '@/utils/markdown'
 import { resolveViewText } from '@/utils/resultview'
@@ -48,7 +48,7 @@ function cellText(row: Record<string, unknown>, column: ResultViewColumn): strin
   if (isNil(value)) {
     return ''
   }
-  if (typeof value === 'boolean') {
+  if (isBoolean(value)) {
     return value ? t('resultview.boolean.true') : t('resultview.boolean.false')
   }
   if ((column.type === 'enum' || column.type === 'badge') && column.options) {

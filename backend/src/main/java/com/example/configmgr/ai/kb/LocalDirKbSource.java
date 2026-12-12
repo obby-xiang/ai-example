@@ -1,6 +1,6 @@
 package com.example.configmgr.ai.kb;
 
-import com.example.configmgr.ai.config.AiJsonUtils;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.lang3.StringUtils;
 
@@ -71,7 +71,7 @@ public class LocalDirKbSource implements KbSource {
         }
         KbManifest manifest = KbManifest.parse(raw);
         manifest.validate();
-        List<KbDocMeta> resolved = new ArrayList<>(manifest.docs().size());
+        List<KbDocMeta> resolved = new ArrayList<>(CollectionUtils.size(manifest.docs()));
         Map<String, String> contents = new LinkedHashMap<>();
         for (KbDocMeta meta : manifest.docs()) {
             ResolvedDoc doc = resolveDoc(meta, budget);

@@ -1,5 +1,8 @@
 package com.example.configmgr.ai.resultview;
 
+import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
+
 import java.util.Arrays;
 import java.util.Optional;
 
@@ -29,9 +32,9 @@ public enum ResultViewKind {
      * 未知值返回空 —— 调用方降级为 {@code fallback}，<b>不抛错</b>（§4-规则 1）。
      */
     public static Optional<ResultViewKind> fromWire(String wire) {
-        if (wire == null) {
+        if (StringUtils.isEmpty(wire)) {
             return Optional.empty();
         }
-        return Arrays.stream(values()).filter(kind -> kind.wire.equals(wire)).findFirst();
+        return Arrays.stream(values()).filter(kind -> Strings.CS.equals(kind.wire, wire)).findFirst();
     }
 }

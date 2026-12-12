@@ -8,7 +8,9 @@ import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.SystemMessage;
@@ -215,21 +217,21 @@ public final class ContextSummaryClient implements RollingSummarizer.Summarizer 
      */
     static String requireClosedSummary(String raw) {
         String text = StringUtils.trimToEmpty(raw);
-        if (text.isEmpty()) {
+        if (StringUtils.isEmpty(text)) {
             throw unavailable("summary output is empty");
         }
-        int open = text.indexOf(SUMMARY_OPEN);
-        int close = text.lastIndexOf(SUMMARY_CLOSE);
-        if (open != 0 || close < 0 || close + SUMMARY_CLOSE.length() != text.length()) {
+        int open = Strings.CS.indexOf(text, SUMMARY_OPEN);
+        int close = Strings.CS.lastIndexOf(text, SUMMARY_CLOSE);
+        if (open != 0 || close < 0 || close + StringUtils.length(SUMMARY_CLOSE) != StringUtils.length(text)) {
             throw unavailable("summary output must be closed exactly once inside " + SUMMARY_OPEN + "..." + SUMMARY_CLOSE
                     + " delimiters");
         }
-        String inner = text.substring(SUMMARY_OPEN.length(), close);
-        if (inner.contains(SUMMARY_OPEN) || inner.contains(SUMMARY_CLOSE)) {
+        String inner = StringUtils.substring(text, StringUtils.length(SUMMARY_OPEN), close);
+        if (Strings.CS.contains(inner, SUMMARY_OPEN) || Strings.CS.contains(inner, SUMMARY_CLOSE)) {
             throw unavailable("summary output contains a nested delimiter (injected close rejected)");
         }
-        inner = inner.trim();
-        if (inner.isEmpty()) {
+        inner = StringUtils.trim(inner);
+        if (StringUtils.isEmpty(inner)) {
             throw unavailable("summary output is empty");
         }
         return inner;
@@ -273,7 +275,7 @@ public final class ContextSummaryClient implements RollingSummarizer.Summarizer 
             }
         }
         log.warn("summary executor cancelled unfinished tasks (reason={} queued={} active={} terminated={})", reason,
-                queued.size(), active, this.executor.isTerminated());
+                CollectionUtils.size(queued), active, this.executor.isTerminated());
     }
 
     /**

@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.tool;
 
+import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.form.FormIssue;
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -8,9 +9,13 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.ListUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * 前端通道工具的"下发前 / 回灌前"复核扩展点（安全闸）。
@@ -35,7 +40,7 @@ import java.util.List;
  * <h2>为什么是接口而不是在挂起机制里写 if</h2>
  * 挂起机制（{@code SpToolCallingManager}/{@code ConfirmGate}）对具体工具名<b>零知识</b>
  * —— 它们只读 {@code @ToolChannel}/{@code @ToolRisk} 元数据（见 {@code AiTools} 的类注释）。
- * 复核属于"某个工具自己的参数契约"，因此做成<b>按工具名自认领</b>的扩展点（{@link #supports}）：
+ * 复核属于"某个工具自己的参数契约"，因此做成<b>按工具名自认领</b>的扩展点（{@link #isSupported}）：
  * 新增需要复核的工具只需再加一个实现 Bean，挂起机制一行不改。
  * <b>未声明复核的工具一律不受影响</b>（其余前端工具的"任意文本结果"语义原样保留）。
  */
@@ -44,11 +49,7 @@ public interface FrontendToolGuard {
     /**
      * 是否由本实现复核该工具（按模型给出的工具名原文判定）。
      */
-    boolean supports(String toolName);
-
-    default boolean isSupported(String toolName) {
-        return supports(toolName);
-    }
+    boolean isSupported(String toolName);
 
     /**
      * 下发前的入参复核。
@@ -143,7 +144,7 @@ public interface FrontendToolGuard {
             return false;
         }
         String stripped = StringUtils.stripStart(resultJson, null);
-        if (stripped.isEmpty()) {
+        if (StringUtils.isEmpty(stripped)) {
             return false;
         }
         char first = stripped.charAt(0);
@@ -154,7 +155,12 @@ public interface FrontendToolGuard {
             JsonNode root = AiJsonUtils.OBJECT_MAPPER.readTree(resultJson);
             return root != null && (root.isObject() || root.isArray());
         } catch (Exception notJson) {
-            // 坏 JSON / 超深嵌套 / 超长字符串：一律按普通文本处理
+            // 坏 JSON / 超深嵌套 / 超长字符串：一律按普通文本处理（正常回退，按类别采样）
+            if (LogSampling.canAcquire("frontend-tool-structured-fallback")) {
+                FrontendToolGuardLogs.LOG.warn(
+                        "frontend tool result is not parseable as structured JSON; treating it as plain text "
+                                + "tool={} chars={}", toolName, StringUtils.length(resultJson), notJson);
+            }
             return false;
         }
     }
@@ -206,7 +212,7 @@ public interface FrontendToolGuard {
          */
         @JsonIgnore
         public boolean isRetryable() {
-            return this.accepted || StringUtils.endsWith(this.code, "_RESULT_REJECTED");
+            return this.accepted || Strings.CS.endsWith(this.code, "_RESULT_REJECTED");
         }
 
         /**
@@ -217,23 +223,23 @@ public interface FrontendToolGuard {
          */
         public String render() {
             StringBuilder sb = new StringBuilder();
-            sb.append(StringUtils.defaultString(this.code, "FRONTEND_TOOL_REJECTED"));
+            sb.append(Objects.toString(this.code, "FRONTEND_TOOL_REJECTED"));
             if (StringUtils.isNotBlank(this.message)) {
                 sb.append('：').append(this.message);
             }
             if (CollectionUtils.isNotEmpty(this.reasons)) {
                 sb.append("\n被拒原因：");
-                for (int i = 0; i < this.reasons.size(); i++) {
+                for (int i = 0; i < CollectionUtils.size(this.reasons); i++) {
                     sb.append("\n").append(i + 1).append(". ").append(this.reasons.get(i));
                 }
             }
             // 机器可读清单（与上面的人读清单同源）—— 模型可据此精准定位字段与问题类别
             if (CollectionUtils.isNotEmpty(this.issues)) {
                 sb.append("\n机器可读：");
-                for (int i = 0; i < this.issues.size(); i++) {
+                for (int i = 0; i < CollectionUtils.size(this.issues); i++) {
                     FormIssue issue = this.issues.get(i);
                     sb.append("\n").append(i + 1).append(") key=")
-                            .append(issue.key().isEmpty() ? "(form)" : issue.key())
+                            .append(StringUtils.isEmpty(issue.key()) ? "(form)" : issue.key())
                             .append(" code=").append(issue.code());
                 }
             }
@@ -241,4 +247,15 @@ public interface FrontendToolGuard {
         }
     }
 
+}
+
+/**
+ * 接口不能使用 Lombok 的 {@code @Slf4j}；用包私有顶层持有类保留 logger，避免新增公开类型。
+ */
+final class FrontendToolGuardLogs {
+
+    static final Logger LOG = LoggerFactory.getLogger(FrontendToolGuard.class);
+
+    private FrontendToolGuardLogs() {
+    }
 }

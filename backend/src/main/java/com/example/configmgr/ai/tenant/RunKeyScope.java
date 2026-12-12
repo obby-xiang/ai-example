@@ -1,6 +1,9 @@
 package com.example.configmgr.ai.tenant;
 
+import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
+import org.apache.commons.lang3.math.NumberUtils;
 
 /**
  * run 级 Redis 键的<b>身份段 / hash tag</b>唯一拼接口（租户任务 2 核心组）。
@@ -63,7 +66,7 @@ public final class RunKeyScope {
         if (StringUtils.isBlank(runId)) {
             throw new IllegalArgumentException("runId must not be blank; a run key hash tag consists of identity and runId");
         }
-        if (StringUtils.containsAny(runId, "{", "}")) {
+        if (Strings.CS.containsAny(runId, "{", "}")) {
             throw new IllegalArgumentException("runId must not contain braces because they break hash tag boundaries: " + runId);
         }
         return "{" + identitySegment + RUN_MARK + runId + "}";
@@ -110,7 +113,7 @@ public final class RunKeyScope {
             throw new IllegalArgumentException("Tenant/user identity is required; identity-less index members are forbidden");
         }
         // segment 形如 "<tenantId>:<userId>:" → 成员形如 "<tenantId>/<userId>/<runId>"
-        return identitySegment.replace(':', INDEX_SEPARATOR.charAt(0)) + runId;
+        return StringUtils.replaceChars(identitySegment, ':', INDEX_SEPARATOR.charAt(0)) + runId;
     }
 
     /**
@@ -123,25 +126,21 @@ public final class RunKeyScope {
         if (StringUtils.isBlank(member)) {
             return null;
         }
-        int first = member.indexOf(INDEX_SEPARATOR);
-        int second = first < 0 ? -1 : member.indexOf(INDEX_SEPARATOR, first + 1);
+        int first = Strings.CS.indexOf(member, INDEX_SEPARATOR);
+        int second = first < 0 ? -1 : Strings.CS.indexOf(member, INDEX_SEPARATOR, first + 1);
         if (first <= 0 || second <= first + 1) {
             return null;
         }
-        String runId = member.substring(second + 1);
+        String runId = StringUtils.substring(member, second + 1);
         if (StringUtils.isBlank(runId)) {
             return null;
         }
-        try {
-            long tenantId = Long.parseLong(member.substring(0, first));
-            long userId = Long.parseLong(member.substring(first + 1, second));
-            if (tenantId <= 0L || (userId <= 0L && userId != TenantUser.SYSTEM_USER_ID)) {
-                return null;
-            }
-            return new IndexRef(tenantId, userId, runId);
-        } catch (NumberFormatException ex) {
+        long tenantId = NumberUtils.toLong(StringUtils.substring(member, 0, first), 0L);
+        long userId = NumberUtils.toLong(StringUtils.substring(member, first + 1, second), 0L);
+        if (tenantId <= 0L || (userId <= 0L && userId != TenantUser.SYSTEM_USER_ID)) {
             return null;
         }
+        return new IndexRef(tenantId, userId, runId);
     }
 
     /**
@@ -151,40 +150,36 @@ public final class RunKeyScope {
      * 没有可恢复的身份，返回 {@code null}。
      */
     public static RunRef parseScopedKey(String prefix, String key) {
-        if (!StringUtils.startsWith(key, prefix)) {
+        if (!Strings.CS.startsWith(key, prefix)) {
             return null;
         }
-        String tail = key.substring(prefix.length());
-        if (!StringUtils.startsWith(tail, "{") || !StringUtils.endsWith(tail, "}")) {
+        String tail = StringUtils.substring(key, StringUtils.length(prefix));
+        if (!Strings.CS.startsWith(tail, "{") || !Strings.CS.endsWith(tail, "}")) {
             return null;
         }
-        String inner = tail.substring(1, tail.length() - 1);
-        int runMark = inner.indexOf(RUN_MARK);
+        String inner = StringUtils.substring(tail, 1, StringUtils.length(tail) - 1);
+        int runMark = Strings.CS.indexOf(inner, RUN_MARK);
         if (runMark <= 0) {
             return null;
         }
-        String identity = inner.substring(0, runMark);
-        if (!identity.endsWith(":")) {
+        String identity = StringUtils.substring(inner, 0, runMark);
+        if (!Strings.CS.endsWith(identity, ":")) {
             return null;
         }
-        String runId = inner.substring(runMark + RUN_MARK.length());
+        String runId = StringUtils.substring(inner, runMark + StringUtils.length(RUN_MARK));
         if (StringUtils.isEmpty(runId)) {
             return null;
         }
-        String[] parts = identity.substring(0, identity.length() - 1).split(":", 2);
-        if (parts.length != 2) {
+        String[] parts = Strings.CS.removeEnd(identity, ":").split(":", 2);
+        if (ArrayUtils.getLength(parts) != 2) {
             return null;
         }
-        try {
-            long tenantId = Long.parseLong(parts[0]);
-            long userId = Long.parseLong(parts[1]);
-            if (tenantId <= 0L || (userId <= 0L && userId != TenantUser.SYSTEM_USER_ID)) {
-                return null;
-            }
-            return new RunRef(tenantId, userId, runId);
-        } catch (NumberFormatException ex) {
+        long tenantId = NumberUtils.toLong(parts[0], 0L);
+        long userId = NumberUtils.toLong(parts[1], 0L);
+        if (tenantId <= 0L || (userId <= 0L && userId != TenantUser.SYSTEM_USER_ID)) {
             return null;
         }
+        return new RunRef(tenantId, userId, runId);
     }
 
     /**

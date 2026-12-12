@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.kb;
 
 import lombok.RequiredArgsConstructor;
+import org.apache.commons.collections4.CollectionUtils;
 import org.springframework.stereotype.Component;
 
 /**
@@ -34,7 +35,7 @@ public class KbPromptSection {
         }
         StringBuilder sb = new StringBuilder();
         sb.append("## 业务知识库\n");
-        if (this.kbService.catalog().isEmpty()) {
+        if (CollectionUtils.isEmpty(this.kbService.catalog())) {
             sb.append("（知识库当前不可用：索引尚未就绪。"
                     + "不要用通用知识冒充官方口径 —— 涉及制度/流程/口径/术语/系统使用说明/操作指南/FAQ 的问题，"
                     + "应说明知识库暂不可用，并建议用户联系对应业务负责人。）\n");

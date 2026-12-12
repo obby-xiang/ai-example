@@ -8,7 +8,6 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectReader;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
-import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -96,7 +95,8 @@ public class CreateTaskDraftStore {
      * 无碰撞转义（顺序不能反：先 {@code %} 再花括号，避免二次转义）。
      */
     private static String escapedSessionId(String sessionId) {
-        return sessionId.replace("%", "%25").replace("{", "%7B").replace("}", "%7D");
+        return StringUtils.replaceEach(sessionId,
+                new String[]{"%", "{", "}"}, new String[]{"%25", "%7B", "%7D"});
     }
 
     /**
@@ -185,10 +185,10 @@ public class CreateTaskDraftStore {
         if (defCodes != null) {
             mergedDefCodes.addAll(defCodes);
         }
-        if (mergedDefCodes.isEmpty()) {
+        if (CollectionUtils.isEmpty(mergedDefCodes)) {
             return null;
         }
-        String expectedRaw = ObjectUtils.toString(raw, "");
+        String expectedRaw = Objects.toString(raw, "");
         return new MergeResult(expectedRaw,
                 new Draft(List.copyOf(mergedDefCodes), System.currentTimeMillis()));
     }

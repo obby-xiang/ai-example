@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit;
  * 任务通道 SSE 的<b>专用</b>有界事件调度器（线程治理·T-01/T-03）。
  *
  * <h2>为什么不复用 {@code aiStreamWatchdog}</h2>
- * 任务通道的跨实例注册重试原先复用 AI 的 2 线程看门狗（{@code app.ai.exec#aiStreamWatchdog}）。
+ * 任务通道的跨实例注册重试若复用 AI 的 2 线程看门狗（{@code app.ai.exec#aiStreamWatchdog}），
  * 那个调度器承担每轮一条 1Hz 判定节拍 + 一条 5s 心跳，且线程数固定 2；任务通道的重试量随
  * "打开的任务页数"增长，和 AI 轮次抢同一组线程 —— 跨模块耦合，任务通道的推送/重试跟着
  * AI 链路是否健康一起抖动。本 Bean 给它一条<b>独立、有界</b>的时间线：任务通道的推送/重试不再依赖

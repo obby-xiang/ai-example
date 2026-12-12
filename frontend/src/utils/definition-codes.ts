@@ -10,7 +10,7 @@
  * 也不能说成"没有可用编码"（那会把一次未校验写成事实）。
  */
 
-import {difference, uniq} from 'lodash'
+import {difference, isEmpty, join, uniq} from 'lodash'
 
 /** 校验上下文（只影响加载中/不可用的措辞，不改变判据）。 */
 export interface DefinitionCodesContext {
@@ -46,22 +46,22 @@ export function definitionCodesProblem(
   available: readonly string[],
   context: DefinitionCodesContext = {}
 ): string | null {
-  if (codes.length === 0) {
+  if (isEmpty(codes)) {
     return '未指定任何配置项（codes 为空）：本次未改动所选配置项，也未落库。'
   }
-  if (available.length === 0) {
-    return `配置定义列表${context.loading === true ? '仍在加载' : '不可用'}，无法校验 ${codes.join('、')} 是否为可用编码`
+  if (isEmpty(available)) {
+    return `配置定义列表${context.loading ? '仍在加载' : '不可用'}，无法校验 ${join(codes, '、')} 是否为可用编码`
       + '（当前拿不到可用编码清单）。本次未改动所选配置项，也未落库。'
   }
   const invalid = difference(codes, available)
-  if (invalid.length === 0) {
+  if (isEmpty(invalid)) {
     return null
   }
-  return `无效配置编码 ${invalid.join('、')}：当前定义列表里没有这些编码。`
-    + `可用编码：${available.join('、')}。本次未改动所选配置项，也未落库。`
+  return `无效配置编码 ${join(invalid, '、')}：当前定义列表里没有这些编码。`
+    + `可用编码：${join(available, '、')}。本次未改动所选配置项，也未落库。`
 }
 
 /** 编码归一：字符串化、去空、去重（保持首次出现的顺序）。 */
 export function normalizeDefinitionCodes(codes: readonly unknown[]): string[] {
-  return uniq(codes.map((code) => String(code)).filter((code) => code !== ''))
+  return uniq(codes.map((code) => String(code)).filter((code) => !isEmpty(code)))
 }

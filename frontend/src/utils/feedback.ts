@@ -67,7 +67,8 @@ export function readFeedbackCache(
   let raw: string | null = null
   try {
     raw = window.sessionStorage.getItem(key)
-  } catch {
+  } catch (error) {
+    console.warn('[ui] feedback cache read failed', error instanceof Error ? error.name : typeof error)
     return cached
   }
   if (raw === null) {
@@ -76,14 +77,15 @@ export function readFeedbackCache(
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
-  } catch {
+  } catch (error) {
+    console.warn('[ui] feedback cache parse failed', error instanceof Error ? error.name : typeof error)
     return cached
   }
   if (!isPlainObject(parsed)) {
     return cached
   }
   for (const [messageId, rating] of Object.entries(parsed as Record<string, unknown>)) {
-    if (messageId !== '' && isFeedbackRating(rating)) {
+    if (!isEmpty(messageId) && isFeedbackRating(rating)) {
       cached.set(messageId, rating)
     }
   }
@@ -104,7 +106,7 @@ export function writeFeedbackCache(
   }
   const payload: Record<string, FeedbackRating> = {}
   ratings.forEach((rating, messageId) => {
-    if (messageId !== '' && isFeedbackRating(rating)) {
+    if (!isEmpty(messageId) && isFeedbackRating(rating)) {
       payload[messageId] = rating
     }
   })
@@ -114,8 +116,8 @@ export function writeFeedbackCache(
       return
     }
     window.sessionStorage.setItem(key, JSON.stringify(payload))
-  } catch {
-    // 缓存是展示增强：写不进去时只保留内存态。
+  } catch (error) {
+    console.warn('[ui] feedback cache write failed', error instanceof Error ? error.name : typeof error)
   }
 }
 
@@ -154,10 +156,10 @@ export function rollbackFeedbackCache(
  * `assistant-{runId}`（start 帧稳定后键不变）；无 runId 的历史条目才退回展示 id。
  */
 export function feedbackMessageId(message: Pick<ChatMessage, 'id' | 'messageId' | 'runId'>): string {
-  if (message.messageId !== undefined && message.messageId !== '') {
+  if (message.messageId !== undefined && !isEmpty(message.messageId)) {
     return message.messageId
   }
-  if (message.runId !== undefined && message.runId !== '') {
+  if (message.runId !== undefined && !isEmpty(message.runId)) {
     return `assistant-${message.runId}`
   }
   return message.id

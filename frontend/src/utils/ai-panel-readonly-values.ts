@@ -6,6 +6,7 @@
 import type { ToolPart } from '@/types/ai'
 import type { FormSpec } from '@/types/form-schema'
 import type { ExportFilterItemInput } from '@/types/export-filter'
+import { defaultTo, isArray } from 'lodash'
 import { exportFilterPendingOf } from '@/utils/blocks'
 
 export interface ReadonlyFilterGate {
@@ -39,19 +40,19 @@ export function readonlyFilterCurrentValues(
     gate: ReadonlyFilterGate | undefined
 ): ExportFilterItemInput[] {
     const submitted = part.submittedValues?.items
-    if (Array.isArray(submitted)) {
+    if (isArray(submitted)) {
         return submitted as ExportFilterItemInput[]
     }
-    if (gate?.decision === 'approved' && gate.syncing === false
-        && part.decision === 'approved' && part.status === 'running' && part.requiresAction === false
-        && Array.isArray(part.exportFilterDraft)) {
+    if (gate?.decision === 'approved' && !defaultTo(gate.syncing, true)
+        && part.decision === 'approved' && part.status === 'running' && !defaultTo(part.requiresAction, true)
+        && isArray(part.exportFilterDraft)) {
         return part.exportFilterDraft
     }
-    if (part.requiresAction === true && Array.isArray(part.exportFilterDraft)) {
+    if (defaultTo(part.requiresAction, false) && isArray(part.exportFilterDraft)) {
         return part.exportFilterDraft
     }
     const authoritative = exportFilterPendingOf(part)?.currentValues
-    if (Array.isArray(authoritative)) {
+    if (isArray(authoritative)) {
         return authoritative
     }
     return []

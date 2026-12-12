@@ -1,7 +1,10 @@
 package com.example.configmgr.ai.config;
 
 import com.example.configmgr.common.ErrorCodes;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.binary.Hex;
+import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
@@ -45,6 +48,7 @@ import java.util.regex.Pattern;
  * 现有边界改为：明文只在 {@code encrypt}/{@code decrypt} 的局部变量里存在、绝不进日志/异常消息。
  */
 @Component
+@Slf4j
 public class AiKeyCipher {
 
     /**
@@ -142,7 +146,7 @@ public class AiKeyCipher {
         if (StringUtils.isBlank(kid)) {
             return DEFAULT_KID;
         }
-        String trimmed = kid.trim();
+        String trimmed = StringUtils.trim(kid);
         return isKidValid(trimmed) ? trimmed : DEFAULT_KID;
     }
 
@@ -157,7 +161,7 @@ public class AiKeyCipher {
      * KEK 是否可用（能解出 32 字节）。<b>不</b>暴露 KEK 本身。
      */
     public boolean isConfigured() {
-        return resolveKek().length == KEK_BYTES;
+        return ArrayUtils.getLength(resolveKek()) == KEK_BYTES;
     }
 
     public String kid() {
@@ -204,10 +208,10 @@ public class AiKeyCipher {
     public String decrypt(String envelope, String providerCode, String keyRef) {
         byte[] kek = requireKek();
         String[] parts = envelope == null ? new String[0] : envelope.split("\\.");
-        if (parts.length != 4 || !ENVELOPE_VERSION.equals(parts[0])) {
+        if (ArrayUtils.getLength(parts) != 4 || !Strings.CS.equals(ENVELOPE_VERSION, parts[0])) {
             throw new KeyCipherException(CODE_KEY_UNREADABLE, "Invalid ciphertext envelope format");
         }
-        if (!this.kid.equals(parts[1])) {
+        if (!Strings.CS.equals(this.kid, parts[1])) {
             // P1 单 kid：kid 不认识 = 这把钥匙不在本进程手里，绝不猜
             throw new KeyCipherException(CODE_KEY_UNREADABLE, "Ciphertext kid does not match this process KEK; restart with the correct KEK or re-enter the key");
         }
@@ -238,7 +242,7 @@ public class AiKeyCipher {
             byte[] digest = mac.doFinal(StringUtils.defaultString(plaintext)
                     .getBytes(StandardCharsets.UTF_8));
             String hex = Hex.encodeHexString(digest);
-            return hex.substring(0, FINGERPRINT_HEX_CHARS);
+            return StringUtils.left(hex, FINGERPRINT_HEX_CHARS);
         } catch (Exception ex) {
             throw new KeyCipherException(CODE_KEK_MISSING, "Failed to compute the key fingerprint", ex);
         }
@@ -251,14 +255,14 @@ public class AiKeyCipher {
         if (StringUtils.isBlank(key)) {
             return null;
         }
-        return key.length() <= 4 ? key : key.substring(key.length() - 4);
+        return StringUtils.length(key) <= 4 ? key : StringUtils.right(key, 4);
     }
 
     // ── 内部 ────────────────────────────────────────────────────────────────
 
     private byte[] requireKek() {
         byte[] kek = resolveKek();
-        if (kek.length != KEK_BYTES) {
+        if (ArrayUtils.getLength(kek) != KEK_BYTES) {
             throw new KeyCipherException(CODE_KEK_MISSING,
                     "AI_SECRET_KEK is missing or invalid; expected base64-encoded 32 bytes. Key encryption and decryption fail closed without plaintext fallback");
         }
@@ -270,9 +274,10 @@ public class AiKeyCipher {
             return new byte[0];
         }
         try {
-            byte[] decoded = Base64.getDecoder().decode(this.kekBase64.trim());
-            return decoded.length == KEK_BYTES ? decoded : new byte[0];
+            byte[] decoded = Base64.getDecoder().decode(StringUtils.trim(this.kekBase64));
+            return ArrayUtils.getLength(decoded) == KEK_BYTES ? decoded : new byte[0];
         } catch (IllegalArgumentException ex) {
+            log.warn("AI secret KEK is not valid base64; treating the KEK as missing", ex);
             return new byte[0];
         }
     }

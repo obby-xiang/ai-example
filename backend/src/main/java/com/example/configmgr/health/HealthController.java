@@ -44,34 +44,34 @@ import java.util.Map;
 @RequestMapping("/health")
 public class HealthController {
 
-	private final ReadinessService readinessService;
+    private final ReadinessService readinessService;
 
-	public HealthController(ReadinessService readinessService) {
-		this.readinessService = readinessService;
-	}
+    public HealthController(ReadinessService readinessService) {
+        this.readinessService = readinessService;
+    }
 
-	/**
-	 * 存活：恒 200（draining 也 200），不带任何外部依赖探测。
-	 */
-	@GetMapping("/live")
-	public ResponseEntity<Map<String, Object>> live() {
-		Map<String, Object> body = new LinkedHashMap<>();
-		body.put("status", "UP");
-		body.put("draining", this.readinessService.isDraining());
-		body.put("checkedAt", Instant.now().toString());
-		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body);
-	}
+    /**
+     * 存活：恒 200（draining 也 200），不带任何外部依赖探测。
+     */
+    @GetMapping("/live")
+    public ResponseEntity<Map<String, Object>> live() {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("status", "UP");
+        body.put("draining", this.readinessService.isDraining());
+        body.put("checkedAt", Instant.now().toString());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body);
+    }
 
-	/**
-	 * 就绪：200 = 可接流量；503 = 摘流（依赖不可用或正在关闭）。
-	 */
-	@GetMapping("/ready")
-	public ResponseEntity<Map<String, Object>> ready() {
-		ReadinessService.Snapshot snapshot = this.readinessService.check();
-		ResponseEntity.BodyBuilder builder = ResponseEntity
-				.status(snapshot.ready() ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE)
-				.cacheControl(CacheControl.noStore());
-		return builder.body(snapshot.body());
-	}
+    /**
+     * 就绪：200 = 可接流量；503 = 摘流（依赖不可用或正在关闭）。
+     */
+    @GetMapping("/ready")
+    public ResponseEntity<Map<String, Object>> ready() {
+        ReadinessService.Snapshot snapshot = this.readinessService.check();
+        ResponseEntity.BodyBuilder builder = ResponseEntity
+                .status(snapshot.ready() ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE)
+                .cacheControl(CacheControl.noStore());
+        return builder.body(snapshot.body());
+    }
 
 }

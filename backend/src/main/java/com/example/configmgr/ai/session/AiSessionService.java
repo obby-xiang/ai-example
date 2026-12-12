@@ -9,9 +9,14 @@ import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.common.SessionPurgedException;
+import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.BooleanUtils;
+import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
+import org.apache.commons.lang3.math.NumberUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.event.EventListener;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -24,6 +29,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Pattern;
 
 /**
@@ -88,12 +94,7 @@ public class AiSessionService {
         if (sessionId == null || !POSITIVE_LONG_TEXT.matcher(sessionId).matches()) {
             return false;
         }
-        try {
-            Long.parseLong(sessionId);
-            return true;
-        } catch (NumberFormatException ex) {
-            return false;
-        }
+        return NumberUtils.createLong(sessionId) != null;
     }
 
     /**
@@ -212,7 +213,7 @@ public class AiSessionService {
                 return Registration.EXISTED;
             }
             // 原子"不存在才创建"（SET NX EX）：两个实例拿到同一个号时，只有先到者写入。
-            if (Boolean.TRUE.equals(this.redis.opsForValue().setIfAbsent(key, valueOf(sessionId, identity), ttl))) {
+            if (BooleanUtils.isTrue(this.redis.opsForValue().setIfAbsent(key, valueOf(sessionId, identity), ttl))) {
                 return Registration.CREATED;
             }
             refreshUserActivity(sessionId, identity);
@@ -257,8 +258,11 @@ public class AiSessionService {
         try {
             TenantUser identity = RequestContextUtils.require();
             refreshUserActivity(sessionId, identity);
-            return Boolean.TRUE.equals(this.redis.hasKey(keyFor(sessionId, identity)));
+            return BooleanUtils.isTrue(this.redis.hasKey(keyFor(sessionId, identity)));
         } catch (Exception ex) {
+            if (LogSampling.canAcquire("session-exists-probe-failed")) {
+                log.warn("session exists probe failed sessionId={} (treated as absent)", sessionId, ex);
+            }
             return false;
         }
     }
@@ -272,7 +276,7 @@ public class AiSessionService {
     public boolean anchorExists(String sessionId, long tenantId, long userId) {
         requireValidSessionId(sessionId);
         try {
-            return Boolean.TRUE.equals(this.redis.hasKey(keyFor(sessionId, tenantId, userId)));
+            return BooleanUtils.isTrue(this.redis.hasKey(keyFor(sessionId, tenantId, userId)));
         } catch (RuntimeException ex) {
             throw new AiStateUnavailableException("Failed to read session anchor", ex);
         }
@@ -294,7 +298,7 @@ public class AiSessionService {
             if (isPurgeGuarded(sessionId, identity)) {
                 return SessionState.PURGED;
             }
-            return Boolean.TRUE.equals(this.redis.hasKey(keyFor(sessionId, identity)))
+            return BooleanUtils.isTrue(this.redis.hasKey(keyFor(sessionId, identity)))
                     ? SessionState.ALIVE : SessionState.EXPIRED;
         } catch (RuntimeException ex) {
             throw new AiStateUnavailableException("Failed to read session status", ex);
@@ -318,7 +322,7 @@ public class AiSessionService {
         TenantUser identity = RequestContextUtils.require();
         boolean exists;
         try {
-            exists = Boolean.TRUE.equals(this.redis.hasKey(keyFor(sessionId, identity)));
+            exists = BooleanUtils.isTrue(this.redis.hasKey(keyFor(sessionId, identity)));
         } catch (RuntimeException ex) {
             throw new AiStateUnavailableException("Failed to read session anchor", ex);
         }
@@ -342,7 +346,7 @@ public class AiSessionService {
         }
         boolean stillExists;
         try {
-            stillExists = Boolean.TRUE.equals(this.redis.hasKey(keyFor(sessionId, identity)));
+            stillExists = BooleanUtils.isTrue(this.redis.hasKey(keyFor(sessionId, identity)));
         } catch (RuntimeException ex) {
             throw new AiStateUnavailableException("Failed to re-read session anchor", ex);
         }
@@ -380,15 +384,15 @@ public class AiSessionService {
 
     @EventListener
     public void onUserSessionRead(ServletRequestHandledEvent event) {
-        if (!"GET".equals(event.getMethod()) || event.getFailureCause() != null
+        if (!Objects.equals("GET", event.getMethod()) || event.getFailureCause() != null
                 || event.getStatusCode() < 200 || event.getStatusCode() >= 300) {
             return;
         }
         String uri = event.getRequestUrl();
         if (uri != null && event.getSource() instanceof HttpServletRequest request) {
             String contextPath = request.getContextPath();
-            if (contextPath != null && !contextPath.isEmpty() && uri.startsWith(contextPath)) {
-                uri = uri.substring(contextPath.length());
+            if (StringUtils.isNotEmpty(contextPath) && Strings.CS.startsWith(uri, contextPath)) {
+                uri = Strings.CS.removeStart(uri, contextPath);
             }
         }
         String sessionId = userReadSessionId(uri);
@@ -408,23 +412,24 @@ public class AiSessionService {
     }
 
     private static String sessionIdAfterPrefix(String uri, String prefix) {
-        if (uri == null || !uri.startsWith(prefix)) {
+        if (uri == null || !Strings.CS.startsWith(uri, prefix)) {
             return null;
         }
-        String raw = uri.substring(prefix.length());
-        return raw.isEmpty() || raw.indexOf('/') >= 0 ? null : UriUtils.decode(raw, StandardCharsets.UTF_8);
+        String raw = Strings.CS.removeStart(uri, prefix);
+        return StringUtils.isEmpty(raw) || Strings.CS.indexOf(raw, "/") >= 0 ? null
+                : UriUtils.decode(raw, StandardCharsets.UTF_8);
     }
 
     private boolean isPurgeGuarded(String sessionId, TenantUser identity) {
-        return Boolean.TRUE.equals(this.redis.hasKey(SessionPurgeGuard.keyFor(sessionId, identity.tenantId(), identity.userId())))
-                || Boolean.TRUE.equals(this.redis.hasKey(
+        return BooleanUtils.isTrue(this.redis.hasKey(SessionPurgeGuard.keyFor(sessionId, identity.tenantId(), identity.userId())))
+                || BooleanUtils.isTrue(this.redis.hasKey(
                 SessionPurgePendingStore.pendingKey(sessionId, identity.tenantId(), identity.userId())));
     }
 
     private boolean isRetainedPurge(String sessionId, TenantUser identity) {
-        boolean guarded = Boolean.TRUE.equals(this.redis.hasKey(
+        boolean guarded = BooleanUtils.isTrue(this.redis.hasKey(
                 SessionPurgeGuard.keyFor(sessionId, identity.tenantId(), identity.userId())));
-        boolean pending = Boolean.TRUE.equals(this.redis.hasKey(
+        boolean pending = BooleanUtils.isTrue(this.redis.hasKey(
                 SessionPurgePendingStore.pendingKey(sessionId, identity.tenantId(), identity.userId())));
         return guarded && !pending;
     }

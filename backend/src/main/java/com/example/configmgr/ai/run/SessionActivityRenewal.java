@@ -21,7 +21,14 @@ import io.lettuce.core.ScanCursor;
 import io.lettuce.core.ValueScanCursor;
 import io.lettuce.core.cluster.api.async.RedisClusterAsyncCommands;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.BooleanUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
+import org.apache.commons.lang3.math.NumberUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.core.HashOperations;
@@ -38,6 +45,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -308,7 +316,7 @@ public class SessionActivityRenewal {
         if (acquired == null) {
             return Result.FAILED;
         }
-        if (Boolean.FALSE.equals(acquired)) {
+        if (BooleanUtils.isFalse(acquired)) {
             return Result.SKIPPED;
         }
         if (!renewAll(tenantId, userId, sessionId, runId, dataKey)) {
@@ -378,9 +386,9 @@ public class SessionActivityRenewal {
             signature.append(field).append('=').append(updates.getOrDefault(field, "")).append(';');
         }
         updates.entrySet().stream()
-                .filter(entry -> entry.getKey().startsWith(FORM_CURSOR_PREFIX)
-                        || entry.getKey().startsWith(FORM_NEXT_PREFIX)
-                        || entry.getKey().startsWith(FORM_PENDING_PREFIX))
+                .filter(entry -> Strings.CS.startsWith(entry.getKey(), FORM_CURSOR_PREFIX)
+                        || Strings.CS.startsWith(entry.getKey(), FORM_NEXT_PREFIX)
+                        || Strings.CS.startsWith(entry.getKey(), FORM_PENDING_PREFIX))
                 .sorted(Map.Entry.comparingByKey())
                 .forEach(entry -> signature.append(entry.getKey()).append('=').append(entry.getValue()).append(';'));
         return signature.toString();
@@ -391,7 +399,7 @@ public class SessionActivityRenewal {
      */
     private static boolean hasFormBacklog(Map<String, String> updates) {
         return updates.entrySet().stream()
-                .anyMatch(entry -> entry.getKey().startsWith(FORM_PENDING_PREFIX)
+                .anyMatch(entry -> Strings.CS.startsWith(entry.getKey(), FORM_PENDING_PREFIX)
                         && StringUtils.isNotBlank(entry.getValue()));
     }
 
@@ -433,7 +441,7 @@ public class SessionActivityRenewal {
                 return renewGate(gateKey, gateTtl, sessionId);
             }
             String progress = progressSignature(plan.updates);
-            if (progress.equals(previousProgress)) {
+            if (Objects.equals(progress, previousProgress)) {
                 logNoProgress(sessionId, page, progress);
                 return false;
             }
@@ -463,11 +471,11 @@ public class SessionActivityRenewal {
                               String dataKey) {
         if (plan.oversized && LogSampling.canAcquire("session-activity-oversized-page")) {
             log.warn("session activity oversized scan page processed with a bounded budget sessionId={} keys={}",
-                    sessionId, plan.keys.size());
+                    sessionId, CollectionUtils.size(plan.keys));
         }
-        if (plan.keys.size() > KEYS_PER_PASS && !plan.oversized) {
+        if (CollectionUtils.size(plan.keys) > KEYS_PER_PASS && !plan.oversized) {
             log.error("session activity renewal page exceeds the key budget sessionId={} keys={} cap={}",
-                    sessionId, plan.keys.size(), KEYS_PER_PASS);
+                    sessionId, CollectionUtils.size(plan.keys), KEYS_PER_PASS);
             return false;
         }
         if (!renewContentKeys(new ArrayList<>(plan.keys), contentTtl, sessionId, dataKey)) {
@@ -513,13 +521,13 @@ public class SessionActivityRenewal {
     private boolean renewGate(String gateKey, Duration ttl, String sessionId) {
         try {
             List<Object> results = this.redis.executePipelined((RedisCallback<Object>) connection -> {
-                connection.pExpire(bytes(gateKey), ttl.toMillis());
+                connection.keyCommands().pExpire(bytes(gateKey), ttl.toMillis());
                 return null;
             });
-            if (results == null || results.size() != 1 || !(results.getFirst() instanceof Boolean renewed)) {
+            if (CollectionUtils.size(results) != 1 || !(results.getFirst() instanceof Boolean renewed)) {
                 return false;
             }
-            if (!Boolean.TRUE.equals(renewed)) {
+            if (!BooleanUtils.isTrue(renewed)) {
                 if (log.isDebugEnabled()) {
                     log.debug("session activity gate missing sessionId={} (not renewed)", sessionId);
                 }
@@ -539,7 +547,7 @@ public class SessionActivityRenewal {
      */
     private Map<String, String> readFields(String cursorKey, List<String> fields) {
         Map<String, String> state = new LinkedHashMap<>();
-        if (fields.isEmpty()) {
+        if (CollectionUtils.isEmpty(fields)) {
             return state;
         }
         HashOperations<String, String, String> hashes = this.redis.opsForHash();
@@ -547,7 +555,7 @@ public class SessionActivityRenewal {
         if (values == null) {
             return state;
         }
-        for (int index = 0; index < fields.size() && index < values.size(); index++) {
+        for (int index = 0; index < CollectionUtils.size(fields) && index < CollectionUtils.size(values); index++) {
             if (values.get(index) != null) {
                 state.put(fields.get(index), values.get(index));
             }
@@ -571,10 +579,10 @@ public class SessionActivityRenewal {
      * @throws IllegalStateException 游标没有写成功（本页按失败上报，下一窗从同一位置重试）
      */
     private void persistState(String cursorKey, Map<String, String> updates, Duration ttl, String sessionId) {
-        if (updates.isEmpty()) {
+        if (MapUtils.isEmpty(updates)) {
             return;
         }
-        List<Object> arguments = new ArrayList<>(updates.size() * 2 + 1);
+        List<Object> arguments = new ArrayList<>(CollectionUtils.size(updates) * 2 + 1);
         arguments.add(String.valueOf(ttl.toMillis()));
         for (Map.Entry<String, String> entry : updates.entrySet()) {
             arguments.add(entry.getKey());
@@ -604,13 +612,13 @@ public class SessionActivityRenewal {
         PageState page = readPageState(fixed, RUNS_PAGES, sessionId);
         long offset = longValue(fixed.get(RUNS_OFFSET_FIELD));
         List<String> slice = List.of();
-        if (!page.pending().isEmpty()) {
+        if (CollectionUtils.isNotEmpty(page.pending())) {
             plan.updates.put(RUNS_OFFSET_FIELD, "");
             slice = planRunPageSlice(sessionId, cursorKey, page, plan);
         } else {
             ScanPage fetched = scanSetPage(runsIndexKey(tenantId, userId, sessionId), page.cursor(),
                     SCAN_HINT_COUNT);
-            if (fitsPending(fetched.members())) {
+            if (isPendingCapacitySufficient(fetched.members())) {
                 plan.updates.put(RUNS_OFFSET_FIELD, "");
                 slice = planRunPageSlice(sessionId, cursorKey,
                         new PageState(page.cursor(), valueOrZero(fetched.nextCursor()), fetched.members()), plan);
@@ -635,7 +643,7 @@ public class SessionActivityRenewal {
                                       String pageCursor, ScanPage fetched, long offset, RenewalPlan plan) {
         List<String> members = fetched.members();
         long nextOffset = offset;
-        int limit = (int) Math.min((long) RUNS_PER_PASS, members.size() - nextOffset);
+        int limit = (int) Math.min((long) RUNS_PER_PASS, CollectionUtils.size(members) - nextOffset);
         List<String> window = new ArrayList<>(Math.max(limit, 0));
         for (int index = 0; index < limit; index++) {
             window.add(members.get((int) nextOffset + index));
@@ -648,7 +656,7 @@ public class SessionActivityRenewal {
             }
             nextOffset++;
         }
-        if (nextOffset >= members.size()) {
+        if (nextOffset >= CollectionUtils.size(members)) {
             recordPage(plan, RUNS_PAGES, new PageState(valueOrZero(fetched.nextCursor()), INITIAL_CURSOR, List.of()));
             plan.updates.put(RUNS_OFFSET_FIELD, "");
         } else {
@@ -673,8 +681,8 @@ public class SessionActivityRenewal {
                 remaining.add(pageRunId);
             }
         }
-        remaining.addAll(page.pending().subList(slice.size(), page.pending().size()));
-        recordPage(plan, RUNS_PAGES, remaining.isEmpty()
+        remaining.addAll(page.pending().subList(CollectionUtils.size(slice), CollectionUtils.size(page.pending())));
+        recordPage(plan, RUNS_PAGES, CollectionUtils.isEmpty(remaining)
                 ? new PageState(valueOrZero(page.next()), INITIAL_CURSOR, List.of())
                 : new PageState(page.cursor(), page.next(), remaining));
         return slice;
@@ -684,7 +692,7 @@ public class SessionActivityRenewal {
      * 一次读取切片内 run 的表单字段（≤ {@link #RUNS_PER_PASS} × 3），不做全量读取。
      */
     private Map<String, String> readFormFields(String cursorKey, List<String> runs) {
-        List<String> fields = new ArrayList<>(runs.size() * 3);
+        List<String> fields = new ArrayList<>(CollectionUtils.size(runs) * 3);
         for (String runId : runs) {
             fields.addAll(formFields(runId).all());
         }
@@ -710,28 +718,28 @@ public class SessionActivityRenewal {
     private boolean planFormPage(String sessionId, String runId, Map<String, String> formState, RenewalPlan plan) {
         PageFields fields = formFields(runId);
         PageState page = readPageState(formState, fields, sessionId);
-        if (!page.pending().isEmpty() && !fitsPending(page.pending())) {
+        if (CollectionUtils.isNotEmpty(page.pending()) && !isPendingCapacitySufficient(page.pending())) {
             addFormKeys(plan, runId, page.pending());
-            boolean finished = INITIAL_CURSOR.equals(page.next());
+            boolean finished = Objects.equals(INITIAL_CURSOR, page.next());
             countFormPage(plan, page.next(), finished);
             recordPage(plan, fields, new PageState(valueOrZero(page.next()), INITIAL_CURSOR, List.of()));
             plan.oversized = true;
             return finished;
         }
-        if (page.pending().isEmpty()) {
+        if (CollectionUtils.isEmpty(page.pending())) {
             FormPage fetched = scanHashPage(RunStore.runScopedKey(RunStore.PENDING_PREFIX, runId),
                     page.cursor(), SCAN_HINT_COUNT);
-            if (!fitsPending(fetched.toolCallIds())) {
+            if (!isPendingCapacitySufficient(fetched.toolCallIds())) {
                 addFormKeys(plan, runId, fetched.toolCallIds());
-                boolean finished = INITIAL_CURSOR.equals(fetched.nextCursor());
+                boolean finished = Objects.equals(INITIAL_CURSOR, fetched.nextCursor());
                 countFormPage(plan, fetched.nextCursor(), finished);
                 recordPage(plan, fields,
                         new PageState(valueOrZero(fetched.nextCursor()), INITIAL_CURSOR, List.of()));
                 plan.oversized = true;
                 return finished;
             }
-            if (fetched.toolCallIds().isEmpty()) {
-                boolean finished = INITIAL_CURSOR.equals(fetched.nextCursor());
+            if (CollectionUtils.isEmpty(fetched.toolCallIds())) {
+                boolean finished = Objects.equals(INITIAL_CURSOR, fetched.nextCursor());
                 countFormPage(plan, fetched.nextCursor(), finished);
                 recordPage(plan, fields,
                         new PageState(valueOrZero(fetched.nextCursor()), INITIAL_CURSOR, List.of()));
@@ -741,15 +749,15 @@ public class SessionActivityRenewal {
         }
         List<String> slice = take(page.pending(), FORM_ITEMS_PER_PASS);
         addFormKeys(plan, runId, slice);
-        boolean consumedAll = slice.size() == page.pending().size();
-        boolean finished = consumedAll && INITIAL_CURSOR.equals(page.next());
+        boolean consumedAll = CollectionUtils.size(slice) == CollectionUtils.size(page.pending());
+        boolean finished = consumedAll && Objects.equals(INITIAL_CURSOR, page.next());
         if (consumedAll) {
             countFormPage(plan, page.next(), finished);
         }
         recordPage(plan, fields, consumedAll
                 ? new PageState(valueOrZero(page.next()), INITIAL_CURSOR, List.of())
-                : new PageState(page.cursor(), page.next(), page.pending().subList(slice.size(),
-                page.pending().size())));
+                : new PageState(page.cursor(), page.next(), page.pending().subList(CollectionUtils.size(slice),
+                CollectionUtils.size(page.pending()))));
         return finished;
     }
 
@@ -758,7 +766,7 @@ public class SessionActivityRenewal {
      * 与本页是否形成 {@code formPending} 积压无关（空 HSCAN 页同样计入）。
      */
     private static void countFormPage(RenewalPlan plan, String nextCursor, boolean finished) {
-        if (!finished && !INITIAL_CURSOR.equals(valueOrZero(nextCursor))) {
+        if (!finished && !Objects.equals(INITIAL_CURSOR, valueOrZero(nextCursor))) {
             plan.extraPages++;
         }
     }
@@ -837,7 +845,7 @@ public class SessionActivityRenewal {
     private void planSetFamily(Map<String, String> fixed, String key, PageFields fields, int perPass,
                                String sessionId, RenewalPlan plan, Consumer<String> keyAdder) {
         PageState page = readPageState(fixed, fields, sessionId);
-        if (!page.pending().isEmpty() && !fitsPending(page.pending())) {
+        if (CollectionUtils.isNotEmpty(page.pending()) && !isPendingCapacitySufficient(page.pending())) {
             for (String member : page.pending()) {
                 keyAdder.accept(member);
             }
@@ -845,9 +853,9 @@ public class SessionActivityRenewal {
             plan.oversized = true;
             return;
         }
-        if (page.pending().isEmpty()) {
+        if (CollectionUtils.isEmpty(page.pending())) {
             ScanPage fetched = scanSetPage(key, page.cursor(), SCAN_HINT_COUNT);
-            if (!fitsPending(fetched.members())) {
+            if (!isPendingCapacitySufficient(fetched.members())) {
                 for (String member : fetched.members()) {
                     keyAdder.accept(member);
                 }
@@ -862,11 +870,11 @@ public class SessionActivityRenewal {
         for (String member : slice) {
             keyAdder.accept(member);
         }
-        boolean consumedAll = slice.size() == page.pending().size();
+        boolean consumedAll = CollectionUtils.size(slice) == CollectionUtils.size(page.pending());
         recordPage(plan, fields, consumedAll
                 ? new PageState(valueOrZero(page.next()), INITIAL_CURSOR, List.of())
-                : new PageState(page.cursor(), page.next(), page.pending().subList(slice.size(),
-                page.pending().size())));
+                : new PageState(page.cursor(), page.next(), page.pending().subList(CollectionUtils.size(slice),
+                CollectionUtils.size(page.pending()))));
     }
 
     /**
@@ -884,7 +892,7 @@ public class SessionActivityRenewal {
     private static void recordPage(RenewalPlan plan, PageFields fields, PageState page) {
         plan.updates.put(fields.cursorField(), initialAsEmpty(page.cursor()));
         plan.updates.put(fields.nextField(), initialAsEmpty(page.next()));
-        plan.updates.put(fields.pendingField(), page.pending().isEmpty() ? "" : encodeIds(page.pending()));
+        plan.updates.put(fields.pendingField(), CollectionUtils.isEmpty(page.pending()) ? "" : encodeIds(page.pending()));
     }
 
     /**
@@ -980,17 +988,17 @@ public class SessionActivityRenewal {
     }
 
     private static <T> List<T> take(List<T> values, int limit) {
-        if (values.isEmpty() || limit <= 0) {
+        if (CollectionUtils.isEmpty(values) || limit <= 0) {
             return List.of();
         }
-        return values.subList(0, Math.min(values.size(), limit));
+        return values.subList(0, Math.min(CollectionUtils.size(values), limit));
     }
 
     /**
      * 页成员是否放得进一个 pending 字段（成员数与序列化字节双重上限）。
      */
-    private static boolean fitsPending(List<String> members) {
-        if (members.size() > PENDING_MEMBER_CAP) {
+    private static boolean isPendingCapacitySufficient(List<String> members) {
+        if (CollectionUtils.size(members) > PENDING_MEMBER_CAP) {
             return false;
         }
         return encodedBytes(members) <= PENDING_BYTE_CAP;
@@ -998,7 +1006,7 @@ public class SessionActivityRenewal {
 
     private static int encodedBytes(List<String> ids) {
         try {
-            return AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(ids).length;
+            return ArrayUtils.getLength(AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(ids));
         } catch (JsonProcessingException ex) {
             throw new IllegalStateException("Failed to size the session renewal cursor page", ex);
         }
@@ -1009,18 +1017,14 @@ public class SessionActivityRenewal {
     }
 
     private static String initialAsEmpty(String cursor) {
-        return INITIAL_CURSOR.equals(cursor) ? "" : cursor;
+        return Objects.equals(INITIAL_CURSOR, cursor) ? "" : cursor;
     }
 
     private static long longValue(String value) {
         if (StringUtils.isBlank(value)) {
             return 0L;
         }
-        try {
-            return Long.parseLong(value);
-        } catch (NumberFormatException ex) {
-            return 0L;
-        }
+        return NumberUtils.toLong(value, 0L);
     }
 
     /**
@@ -1072,7 +1076,7 @@ public class SessionActivityRenewal {
      */
     private Set<String> contentKeys(long tenantId, long userId, String sessionId, String dataKey, String gateKey) {
         Set<String> keys = new LinkedHashSet<>();
-        if (StringUtils.isNotBlank(dataKey) && !dataKey.equals(gateKey)) {
+        if (StringUtils.isNotBlank(dataKey) && ObjectUtils.notEqual(dataKey, gateKey)) {
             keys.add(dataKey);
         }
         keys.add(TenantKeyScope.scoped(RunStore.SESSION_CURRENT_PREFIX, tenantId, userId, sessionId));
@@ -1116,34 +1120,35 @@ public class SessionActivityRenewal {
         boolean dataKeyPlanned = StringUtils.isNotBlank(dataKey) && ordered.contains(dataKey);
         boolean dataKeyRenewed = false;
         int missingKeys = 0;
-        for (int from = 0; from < ordered.size(); from += PIPELINE_BATCH_SIZE) {
-            List<String> batch = ordered.subList(from, Math.min(ordered.size(), from + PIPELINE_BATCH_SIZE));
+        for (int from = 0; from < CollectionUtils.size(ordered); from += PIPELINE_BATCH_SIZE) {
+            List<String> batch = ordered.subList(from, Math.min(CollectionUtils.size(ordered), from + PIPELINE_BATCH_SIZE));
             try {
                 List<Object> results = this.redis.executePipelined((RedisCallback<Object>) connection -> {
                     for (String key : batch) {
-                        connection.pExpire(bytes(key), ttl.toMillis());
+                        connection.keyCommands().pExpire(bytes(key), ttl.toMillis());
                     }
                     return null;
                 });
-                if (results == null || results.size() != batch.size()) {
+                if (CollectionUtils.size(results) != CollectionUtils.size(batch)) {
                     success = false;
                     continue;
                 }
-                for (int index = 0; index < batch.size(); index++) {
+                for (int index = 0; index < CollectionUtils.size(batch); index++) {
                     Object result = results.get(index);
                     String key = batch.get(index);
                     if (!(result instanceof Boolean)) {
                         success = false;
-                    } else if (Boolean.FALSE.equals(result)) {
+                    } else if (Objects.equals(Boolean.FALSE, result)) {
                         missingKeys++;
-                    } else if (dataKeyPlanned && key.equals(dataKey)) {
+                    } else if (dataKeyPlanned && Objects.equals(key, dataKey)) {
                         dataKeyRenewed = true;
                     }
                 }
             } catch (RuntimeException ex) {
                 success = false;
                 if (LogSampling.canAcquire("session-activity-renew-batch")) {
-                    log.warn("session activity renewal batch failed sessionId={} keys={}", sessionId, batch.size(), ex);
+                    log.warn("session activity renewal batch failed sessionId={} keys={}", sessionId,
+                            CollectionUtils.size(batch), ex);
                 }
             }
         }

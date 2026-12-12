@@ -16,7 +16,7 @@ import { tasksApi } from '@/api/tasks'
 import type { ImportMode } from '@/types/task'
 import { translate } from '@/composables/useCopy'
 import { logCaughtError } from '@/utils/log-caught-error'
-import { isNil, isString } from 'lodash'
+import { isEmpty, isNil, isObjectLike, isString, trim, toUpper } from 'lodash'
 
 export type PublishModeResolution =
   | { ok: true; mode: ImportMode }
@@ -41,7 +41,7 @@ export function parsePublishMode(settingsJson: string | null | undefined): Publi
       displayReason: translate('views.import.msg.publishModeUnreadable')
     }
   }
-  if (settingsJson.trim() === '') {
+  if (isEmpty(trim(settingsJson))) {
     return { ok: true, mode: 'MERGE' }
   }
   try {
@@ -49,7 +49,7 @@ export function parsePublishMode(settingsJson: string | null | undefined): Publi
     const raw = parsed?.importMode
     return {
       ok: true,
-      mode: isString(raw) && raw.toUpperCase() === 'REPLACE' ? 'REPLACE' : 'MERGE'
+      mode: isString(raw) && !isObjectLike(raw) && toUpper(raw) === 'REPLACE' ? 'REPLACE' : 'MERGE'
     }
   } catch (error) {
     logCaughtError(error, 'utils/publish-mode.ts:47')

@@ -2,7 +2,10 @@ package com.example.configmgr.ai.kb;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.observe.LogSampling;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
 
@@ -158,7 +161,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
             return coldStart(previousEtag, budget);
         }
         String version = this.cache.corpusVersion();
-        if (!this.reconcileAfterDirect && version != null && !version.equals(this.lastSeenVersion)) {
+        if (!this.reconcileAfterDirect && version != null && !Strings.CS.equals(version, this.lastSeenVersion)) {
             return fromCache("Cached manifest is unreadable after a version change");
         }
         if (!this.reconcileAfterDirect && isHttp() && !force
@@ -250,7 +253,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
             return false;
         }
         return this.cache.manifest()
-                .map(entry -> previousEtag.equals(entry.etag()))
+                .map(entry -> Strings.CS.equals(previousEtag, entry.etag()))
                 .orElse(false);
     }
 
@@ -266,7 +269,11 @@ public class CachedKbSource implements KbSource, AutoCloseable {
             try {
                 this.cache.unlock(token);
             } catch (RuntimeException ignored) {
-                // 锁按 TTL 过期。
+                // 锁按 TTL 过期；记录释放失败但保留原始异常
+                if (LogSampling.canAcquire("kb-cache-lease-unlock")) {
+                    log.warn("could not release the KB lock while handling lease creation failure; TTL will expire it",
+                            ignored);
+                }
             }
             throw e;
         }
@@ -298,8 +305,8 @@ public class CachedKbSource implements KbSource, AutoCloseable {
 
     private SyncRound collectRound(KbManifest sourceManifest, Map<String, String> sourceContents, long generation,
                                    Lease lease, KbSource.RefreshBudget budget) throws KbSourceException {
-        List<KbDocMeta> effectiveDocs = new ArrayList<>(sourceManifest.docs().size());
-        List<String> fetchedContents = new ArrayList<>(sourceManifest.docs().size());
+        List<KbDocMeta> effectiveDocs = new ArrayList<>(CollectionUtils.size(sourceManifest.docs()));
+        List<String> fetchedContents = new ArrayList<>(CollectionUtils.size(sourceManifest.docs()));
         Map<String, String> roundContents = new java.util.LinkedHashMap<>();
         int sinceLeaseCheck = 0;
         for (KbDocMeta declared : sourceManifest.docs()) {
@@ -331,7 +338,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
     private void writeRound(SyncRound round, long generation, Lease lease, KbSource.RefreshBudget budget)
             throws KbSourceException {
         int sinceLeaseCheck = 0;
-        for (int i = 0; i < round.effectiveDocs().size(); i++) {
+        for (int i = 0; i < CollectionUtils.size(round.effectiveDocs()); i++) {
             budget.check();
             if (++sinceLeaseCheck >= CACHE_BATCH_SIZE) {
                 lease.requireValid(budget);
@@ -385,13 +392,13 @@ public class CachedKbSource implements KbSource, AutoCloseable {
         for (String id : ids) {
             budget.check();
             batch.add(id);
-            if (batch.size() >= CACHE_BATCH_SIZE) {
+            if (CollectionUtils.size(batch) >= CACHE_BATCH_SIZE) {
                 lease.requireValid(budget);
                 this.cache.putDocIds(batch, generation);
                 batch.clear();
             }
         }
-        if (!batch.isEmpty()) {
+        if (!CollectionUtils.isEmpty(batch)) {
             lease.requireValid(budget);
             this.cache.putDocIds(batch, generation);
         }
@@ -418,9 +425,9 @@ public class CachedKbSource implements KbSource, AutoCloseable {
             return;
         }
         KbManifest manifest = KbManifest.parse(cached.get().json().getBytes(StandardCharsets.UTF_8));
-        for (int from = 0; from < manifest.docs().size(); from += CACHE_BATCH_SIZE) {
+        for (int from = 0; from < CollectionUtils.size(manifest.docs()); from += CACHE_BATCH_SIZE) {
             lease.requireValid(budget);
-            int to = Math.min(manifest.docs().size(), from + CACHE_BATCH_SIZE);
+            int to = Math.min(CollectionUtils.size(manifest.docs()), from + CACHE_BATCH_SIZE);
             for (KbDocMeta doc : manifest.docs().subList(from, to)) {
                 this.cache.touchDoc(doc.id());
             }
@@ -466,6 +473,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
                 try {
                     lease.requireValid(budget);
                 } catch (Exception e) {
+                    log.warn("cached KB lease became invalid during retirement; stopping this retirement pass", e);
                     return;
                 }
             }
@@ -515,7 +523,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
         if (isBlank(manifestSha)) {
             return !isBlank(cachedSha);
         }
-        return StringUtils.equalsIgnoreCase(cachedSha, manifestSha);
+        return Strings.CI.equals(cachedSha, manifestSha);
     }
 
     private boolean isHttp() {
@@ -560,15 +568,6 @@ public class CachedKbSource implements KbSource, AutoCloseable {
         }).orElse(Set.of());
     }
 
-    public Optional<Map<String, String>> rawDoc(String docId) {
-        return this.cache.doc(docId).map(doc -> Map.of(
-                "content", doc.content(), "sha", nullSafe(doc.sha()), "updatedAt", nullSafe(doc.updatedAt())));
-    }
-
-    private static String nullSafe(String value) {
-        return StringUtils.defaultString(value);
-    }
-
     @Override
     public void close() {
         this.leaseScheduler.shutdownNow();
@@ -598,6 +597,9 @@ public class CachedKbSource implements KbSource, AutoCloseable {
                 }
             } catch (RuntimeException e) {
                 this.valid.set(false);
+                if (LogSampling.canAcquire("kb-cache-lease-renew")) {
+                    log.warn("could not renew the KB refresh lease; marking the lease invalid", e);
+                }
             }
         }
 
@@ -617,6 +619,9 @@ public class CachedKbSource implements KbSource, AutoCloseable {
                 CachedKbSource.this.cache.unlock(this.token);
             } catch (RuntimeException e) {
                 // 租约已失效，释放失败由服务端 TTL 收口。
+                if (LogSampling.canAcquire("kb-cache-lease-unlock")) {
+                    log.warn("could not release the KB refresh lease; the server TTL will expire it", e);
+                }
             }
         }
     }

@@ -1,4 +1,4 @@
-import {head, isEmpty, isObjectLike} from 'lodash'
+import {defaultTo, head, isEmpty, isFunction, isNumber, isObjectLike, isString, replace, split, trim} from 'lodash'
 
 /**
  * AI 可视可操作专项 · 区域注册表（设计稿 §3.4.1 / §3.5 围栏①）。
@@ -95,7 +95,7 @@ function makeNonce(): string {
     let out = ''
     const cryptoApi = globalThis.crypto as Crypto | undefined
     const bytes = new Uint8Array(6)
-    if (cryptoApi && typeof cryptoApi.getRandomValues === 'function') {
+    if (cryptoApi && isFunction(cryptoApi.getRandomValues)) {
         cryptoApi.getRandomValues(bytes)
         for (const byte of bytes) {
             out += alphabet[byte % alphabet.length]
@@ -136,7 +136,7 @@ export function aiCurrentPage(): string | null {
 /** 注册区域（幂等：同 id 覆盖 + epoch+1）。缺 risk / 空 id / detached root 一律抛错。 */
 export function registerAiRegion(options: AiRegionOptions): AiRegion {
     assertRegionOptions(options)
-    const page = options.page ?? head(options.id.split('.')) ?? ''
+    const page = options.page ?? head(split(options.id, '.')) ?? ''
     const region: AiRegion = {...options, page}
     regions.set(region.id, region)
     epochCounter += 1
@@ -149,7 +149,7 @@ function assertRegionOptions(options: AiRegionOptions): void {
     if (!isObjectLike(options)) {
         throw new Error('registerAiRegion: options are required')
     }
-    if (typeof options.id !== 'string' || options.id.trim() === '') {
+    if (!isString(options.id) || isEmpty(trim(options.id))) {
         throw new Error('registerAiRegion: a non-empty region id is required (for example, import.upload)')
     }
     if (options.risk !== 'read' && options.risk !== 'mutate-local' && options.risk !== 'consequential') {
@@ -159,10 +159,10 @@ function assertRegionOptions(options: AiRegionOptions): void {
         )
     }
     const root = options.root as Node | undefined
-    if (!root || typeof root.nodeType !== 'number') {
+    if (!root || !isNumber(root.nodeType)) {
         throw new Error(`registerAiRegion(${options.id}): root must be a DOM element`)
     }
-    if (root.isConnected !== true) {
+    if (!defaultTo(root.isConnected, false)) {
         throw new Error(`registerAiRegion(${options.id}): root must be connected to the current document`)
     }
     if (typeof document !== 'undefined' && root.ownerDocument !== document) {
@@ -208,7 +208,7 @@ export function verbsOfElement(el: HTMLElement): AiVerb[] | null {
     if (isEmpty(raw)) {
         return null
     }
-    const allowed = raw.split(',').map((item) => item.trim()).filter((item): item is AiVerb =>
+    const allowed = split(raw, ',').map((item) => trim(item)).filter((item): item is AiVerb =>
         item === 'click' || item === 'fill' || item === 'select' || item === 'scroll' || item === 'highlight')
     return allowed
 }
@@ -232,7 +232,7 @@ export function canUseVerb(el: HTMLElement, region: AiRegion, verb: AiVerb): boo
  * `"import.x"] , [data-y` 一类注入形态天然无效（T-54）。
  */
 export function resolveAiRef(ref: string): AiRegionHit | null {
-    if (typeof ref !== 'string' || ref.trim() === '') {
+    if (!isString(ref) || isEmpty(trim(ref))) {
         return null
     }
     for (const region of regions.values()) {
@@ -377,7 +377,7 @@ function auditRegionElement(
     } else if (owner === undefined) {
         refOwners.set(ref, region.id)
     }
-    if (accessibleNameOf(el) === '') {
+    if (isEmpty(accessibleNameOf(el))) {
         issues.push({
             code: 'missing-name',
             regionId: region.id,
@@ -404,7 +404,7 @@ function auditRegionScope(
     issues: AiRegionAuditIssue[]
 ): void {
     const {region, elements} = target
-    if (region.root.isConnected !== true) {
+    if (!defaultTo(region.root.isConnected, false)) {
         issues.push({
             code: 'root-detached',
             regionId: region.id,
@@ -430,7 +430,7 @@ export function auditAiRegions(targets?: readonly AiRegionAuditTarget[]): AiRegi
     const reportedDuplicate = new Set<string>()
     const scopes: readonly AiRegionAuditTarget[] = targets ?? [...regions.values()].map((region) => ({
         region,
-        elements: region.root.isConnected === true ? queryRegistered(region.root, '[data-ai-ref]') : []
+        elements: defaultTo(region.root.isConnected, false) ? queryRegistered(region.root, '[data-ai-ref]') : []
     }))
     for (const target of scopes) {
         auditRegionScope(target, refOwners, reportedDuplicate, issues)
@@ -461,12 +461,12 @@ export function warnAiRegionAudit(targets?: readonly AiRegionAuditTarget[]): AiR
 /** 可访问名（与快照的 label 推导链同序，但不做 24 字截断）。 */
 function accessibleNameOf(el: HTMLElement): string {
     for (const attr of ['data-ai-label', 'aria-label', 'title']) {
-        const value = el.getAttribute(attr)?.trim() ?? ''
+        const value = trim(el.getAttribute(attr) ?? '')
         if (!isEmpty(value)) {
             return value
         }
     }
-    return (el.textContent ?? '').replace(/\s+/g, ' ').trim()
+    return trim(replace(el.textContent ?? '', /\s+/g, ' '))
 }
 
 /** 测试/页面卸载时清空（不进生产路径的语义：区域必须逐个注销）。 */

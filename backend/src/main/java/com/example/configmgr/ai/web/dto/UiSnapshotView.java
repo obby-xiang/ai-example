@@ -3,6 +3,7 @@ package com.example.configmgr.ai.web.dto;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.UiRunSnapshot;
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.util.List;
 
@@ -12,20 +13,20 @@ import java.util.List;
  * <p>只由完整快照构造；没有"部分快照/complete=false"形态 —— 读不出就是失败，由调用方返回
  * {@code AI_SNAPSHOT_UNAVAILABLE}。
  */
-public record UiSnapshotView(String runId,
-                             String sessionId,
-                             @JsonFormat(shape = JsonFormat.Shape.STRING) long tenantId,
-                             @JsonFormat(shape = JsonFormat.Shape.STRING) long userId,
-                             @JsonFormat(shape = JsonFormat.Shape.STRING) long runEpoch,
-                             @JsonFormat(shape = JsonFormat.Shape.STRING) long snapshotVersion,
-                             @JsonFormat(shape = JsonFormat.Shape.STRING) long coveredSeq,
-                             String status,
-                             List<UiRunSnapshot.Part> parts,
-                             List<UiRunSnapshot.Pending> pending,
-                             UiRunSnapshot.Terminal terminal,
-                             @JsonFormat(shape = JsonFormat.Shape.STRING) long materializedAtMs,
-                             Boolean historyComplete,
-                             Boolean transcriptDegraded) {
+public record UiSnapshotView(@JsonProperty("runId") String runId,
+                             @JsonProperty("sessionId") String sessionId,
+                             @JsonProperty("tenantId") @JsonFormat(shape = JsonFormat.Shape.STRING) long tenantId,
+                             @JsonProperty("userId") @JsonFormat(shape = JsonFormat.Shape.STRING) long userId,
+                             @JsonProperty("runEpoch") @JsonFormat(shape = JsonFormat.Shape.STRING) long runEpoch,
+                             @JsonProperty("snapshotVersion") @JsonFormat(shape = JsonFormat.Shape.STRING) long snapshotVersion,
+                             @JsonProperty("coveredSeq") @JsonFormat(shape = JsonFormat.Shape.STRING) long coveredSeq,
+                             @JsonProperty("status") String status,
+                             @JsonProperty("parts") List<UiRunSnapshot.Part> parts,
+                             @JsonProperty("pending") List<UiRunSnapshot.Pending> pending,
+                             @JsonProperty("terminal") UiRunSnapshot.Terminal terminal,
+                             @JsonProperty("materializedAtMs") @JsonFormat(shape = JsonFormat.Shape.STRING) long materializedAtMs,
+                             @JsonProperty("historyComplete") Boolean historyComplete,
+                             @JsonProperty("transcriptDegraded") Boolean transcriptDegraded) {
 
     public static UiSnapshotView from(UiRunSnapshot snapshot) {
         return from(snapshot, null);

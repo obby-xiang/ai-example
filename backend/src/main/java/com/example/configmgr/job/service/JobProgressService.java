@@ -5,6 +5,7 @@ import com.example.configmgr.job.entity.JobItem;
 import com.example.configmgr.job.repo.JobItemRepository;
 import com.example.configmgr.job.repo.JobRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.BooleanUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -139,7 +140,7 @@ public class JobProgressService {
      * 多实例并发都不会翻写已终态条目。
      */
     public boolean finish(Long jobId, Job.JobStatus jobStatus, int errorCount, int warningCount,
-                       int processed, int total) {
+                          int processed, int total) {
         // 死锁不变量：本方法必须走内部的 REQUIRES_NEW 事务并先提交 job 行，
         // 让 job 行锁在 JobTerminalWriter 写 task 前释放。改成 REQUIRED 会形成
         // “持 job 锁 → 等 task 锁”，与 TaskService.delete 的 task → job 顺序成环。
@@ -148,7 +149,7 @@ public class JobProgressService {
         try {
             // R1-11：终态判定下沉到数据库 —— 单条条件 UPDATE 的影响行数就是「谁胜出」。
             // 读-判-写在应用层跨进程不成立（两个写者都读到 RUNNING 时会双双写终态）。
-            wroteTerminal = Boolean.TRUE.equals(requiresNew.execute(status -> {
+            wroteTerminal = BooleanUtils.isTrue(requiresNew.execute(status -> {
                 int rows = jobRepository.finishIfInFlight(jobId, jobStatus, errorCount, warningCount,
                         processed, total, LocalDateTime.now(), IN_FLIGHT);
                 if (rows > 0) {
@@ -245,7 +246,7 @@ public class JobProgressService {
      * @return true = 实际落写；false = 父作业已终态或条目已收终态，本次迟到写被丢弃
      */
     public boolean updateItem(Long itemId, int processed, int total) {
-        return Boolean.TRUE.equals(requiresNew.execute(status ->
+        return BooleanUtils.isTrue(requiresNew.execute(status ->
                 jobItemRepository.updateProgressIfJobInFlightAndItemOpen(
                         itemId, processed, total, ITEM_OPEN, IN_FLIGHT) > 0));
     }
@@ -267,7 +268,7 @@ public class JobProgressService {
             return false;
         }
         List<Job.JobStatus> allowed = allowedJobStatuses(itemStatus);
-        boolean wrote = Boolean.TRUE.equals(requiresNew.execute(status ->
+        boolean wrote = BooleanUtils.isTrue(requiresNew.execute(status ->
                 jobItemRepository.finishIfJobStatusAllowed(
                         itemId, itemStatus, processed, total, ITEM_OPEN, allowed) > 0));
         if (!wrote) {
@@ -313,7 +314,7 @@ public class JobProgressService {
      * @return true = 实际降级；false = 父作业已终态或条目已 CANCELLED/FAILED
      */
     public boolean compensateItemFailure(Long itemId, int processed, int total) {
-        boolean wrote = Boolean.TRUE.equals(requiresNew.execute(status ->
+        boolean wrote = BooleanUtils.isTrue(requiresNew.execute(status ->
                 jobItemRepository.compensateFailureIfInFlight(
                         itemId, processed, total, COMPENSABLE_ITEM, IN_FLIGHT) > 0));
         if (!wrote) {
@@ -331,7 +332,7 @@ public class JobProgressService {
      * @return true = 实际降级/插入；false = 父作业已终态或条目已 CANCELLED/FAILED
      */
     public boolean compensateItemFailure(Long jobId, String defCode, int processed, int total) {
-        return Boolean.TRUE.equals(requiresNew.execute(status -> {
+        return BooleanUtils.isTrue(requiresNew.execute(status -> {
             JobItem existing = jobItemRepository.findByJobIdAndDefCode(jobId, defCode).orElse(null);
             if (existing != null) {
                 return jobItemRepository.compensateFailureIfInFlight(
@@ -370,7 +371,7 @@ public class JobProgressService {
             log.warn("Item mark-final dropped, missing target status jobId={} defCode={}", jobId, defCode);
             return false;
         }
-        return Boolean.TRUE.equals(requiresNew.execute(status -> {
+        return BooleanUtils.isTrue(requiresNew.execute(status -> {
             JobItem existing = jobItemRepository.findByJobIdAndDefCode(jobId, defCode).orElse(null);
             if (existing != null) {
                 boolean wrote = jobItemRepository.finishIfJobStatusAllowed(existing.getId(), itemStatus,

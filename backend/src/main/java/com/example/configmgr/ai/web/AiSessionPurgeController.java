@@ -7,7 +7,7 @@ import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.ai.tenant.TenantUser;
-import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.collections4.CollectionUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 完整会话销毁端点（{@code DELETE /api/ai/session/{sessionId}}）。
@@ -89,6 +90,7 @@ public class AiSessionPurgeController {
         try {
             result = this.purgeService.purge(sessionId, InstanceId.get());
         } catch (IllegalArgumentException ex) {
+            log.warn("session purge rejected sessionId={}", sessionId, ex);
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                     .body(errorBody("BAD_REQUEST", "会话销毁请求无效，请检查请求后重试"));
         }
@@ -99,7 +101,7 @@ public class AiSessionPurgeController {
         body.put("identity", identity == null ? null
                 : Map.of("tenantId", identity.tenantId(), "userId", identity.userId()));
         log.info("session purge endpoint sessionId={} complete={} deferred={} errors={}", sessionId,
-                result.complete(), result.deferred().size(), result.errors().size());
+                result.complete(), CollectionUtils.size(result.deferred()), CollectionUtils.size(result.errors()));
         return ResponseEntity.ok(body);
     }
 
@@ -112,7 +114,7 @@ public class AiSessionPurgeController {
 
     private Map<String, Object> redisUnavailable() {
         Map<String, Object> body = errorBody(RedisAvailability.code(),
-                StringUtils.defaultString(this.redisAvailability.reason(), "Redis 不可用"));
+                Objects.toString(this.redisAvailability.reason(), "Redis 不可用"));
         body.put("redis", this.redisAvailability.describeForResponse());
         return body;
     }

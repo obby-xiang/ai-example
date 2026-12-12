@@ -29,9 +29,12 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.math.NumberUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -1709,7 +1712,7 @@ public class RunStore {
         if (snapshot == null) {
             return "";
         }
-        if (snapshot.isCancelled() || RunSnapshot.CANCELLED.equals(snapshot.getStatus())) {
+        if (snapshot.isCancelled() || Objects.equals(RunSnapshot.CANCELLED, snapshot.getStatus())) {
             return RunSnapshot.CANCELLED;
         }
         String status = snapshot.getStatus();
@@ -1830,7 +1833,7 @@ public class RunStore {
     public record TerminalOutboxState(TerminalOutbox payload, String state, long runEpoch) {
 
         public boolean historyWritten() {
-            return TerminalOutbox.HISTORY_WRITTEN.equals(this.state);
+            return Objects.equals(TerminalOutbox.HISTORY_WRITTEN, this.state);
         }
 
     }
@@ -1965,7 +1968,8 @@ public class RunStore {
             }
             if (result == 0L) {
                 String current = runStatus(runId);
-                return RunSnapshot.CANCELLED.equals(current) && !RunSnapshot.CANCELLED.equals(stateOf(snapshot))
+                return Objects.equals(RunSnapshot.CANCELLED, current)
+                        && !Objects.equals(RunSnapshot.CANCELLED, stateOf(snapshot))
                         ? TerminalCommitResult.CANCELLED_PRIORITY : TerminalCommitResult.ALREADY_TERMINAL;
             }
             afterTerminalCommit(snapshot, ttl);
@@ -1984,7 +1988,7 @@ public class RunStore {
      */
     public TerminalRepair commitCancelledTerminalRepair(RunSnapshot snapshot, String uiSnapshotJson,
                                                         long snapshotVersion, String outboxJson) {
-        if (snapshot == null || !RunSnapshot.CANCELLED.equals(snapshot.getStatus())) {
+        if (snapshot == null || !Objects.equals(RunSnapshot.CANCELLED, snapshot.getStatus())) {
             return new TerminalRepair(TerminalRepairResult.STATE_MISMATCH, null);
         }
         if (StringUtils.isBlank(uiSnapshotJson) || StringUtils.isBlank(outboxJson)) {
@@ -2014,8 +2018,7 @@ public class RunStore {
         Long result;
         try {
             result = executeTerminalCommit(snapshot, uiSnapshotJson, snapshotVersion, outboxJson, epoch, ttl, true);
-        }
-        catch (RuntimeException ex) {
+        } catch (RuntimeException ex) {
             log.warn("cancelled terminal repair script failed runId={} (kept for retry)", runId, ex);
             return new TerminalRepair(TerminalRepairResult.UNAVAILABLE, null);
         }
@@ -2032,8 +2035,7 @@ public class RunStore {
         TerminalOutboxState stored;
         try {
             stored = readTerminalOutbox(runId);
-        }
-        catch (RuntimeException ex) {
+        } catch (RuntimeException ex) {
             log.warn("cancelled terminal repair outbox reread failed runId={} (no frame from this attempt)", runId, ex);
             return new TerminalRepair(TerminalRepairResult.UNAVAILABLE, null);
         }
@@ -2530,7 +2532,7 @@ public class RunStore {
             return null;
         }
         if (stored == null || !stored.isObject()
-                || !RunSnapshot.SUSPENDED.equals(stored.path("status").asText(null))
+                || !Objects.equals(RunSnapshot.SUSPENDED, stored.path("status").asText(null))
                 || exactSnapshotLong(stored, "runEpoch") != expectedEpoch
                 || exactSnapshotLong(stored, "updatedAtMs") != expectedUpdatedAtMs) {
             return null;
@@ -2605,7 +2607,7 @@ public class RunStore {
             throw new IllegalStateException("Refusing to write run snapshot without ownership (0/0) runId=" + snapshot.getRunId()
                     + " (currentIdentity=" + current + "): missing record identity fails closed; no anonymous namespace exists");
         }
-        if (current != null && !owner.equals(current)) {
+        if (current != null && !Objects.equals(owner, current)) {
             throw new IllegalStateException("Refusing to write a run snapshot owned by another identity runId=" + snapshot.getRunId() + " (recordOwner="
                     + owner + ", currentIdentity=" + current + "): run keys include identity in their hash tag; writing with the wrong identity could overwrite another owner's run");
         }
@@ -2718,7 +2720,7 @@ public class RunStore {
      */
     private void afterSnapshotWrite(RunSnapshot snapshot, String runId) {
         String status = snapshot.getStatus();
-        if (RunSnapshot.SUSPENDED.equals(status) || RunSnapshot.RUNNING.equals(status)) {
+        if (Objects.equals(RunSnapshot.SUSPENDED, status) || Objects.equals(RunSnapshot.RUNNING, status)) {
             markSessionCurrent(snapshot.getSessionId(), runId);
         } else if (RunSnapshot.isTerminal(status)) {
             clearSessionCurrent(snapshot.getSessionId(), runId);
@@ -2760,7 +2762,7 @@ public class RunStore {
             return;
         }
         String member = RunKeyScope.indexMember(tenantId, userId, runId);
-        if (this.runIndexRepairAtMs.size() >= RUN_INDEX_REPAIR_CAP && !this.runIndexRepairAtMs.containsKey(member)) {
+        if (CollectionUtils.size(this.runIndexRepairAtMs) >= RUN_INDEX_REPAIR_CAP && !this.runIndexRepairAtMs.containsKey(member)) {
             this.runIndexRepairAtMs.clear();
         }
         this.runIndexRepairAtMs.put(member, System.currentTimeMillis());
@@ -2788,7 +2790,7 @@ public class RunStore {
         if (last != null && now - last < RUN_INDEX_REPAIR_INTERVAL_MS) {
             return;
         }
-        if (this.runIndexRepairAtMs.size() >= RUN_INDEX_REPAIR_CAP && !this.runIndexRepairAtMs.containsKey(member)) {
+        if (CollectionUtils.size(this.runIndexRepairAtMs) >= RUN_INDEX_REPAIR_CAP && !this.runIndexRepairAtMs.containsKey(member)) {
             // 有界：整体清空（清空只影响"下一次补写提前"，不影响正确性）。
             this.runIndexRepairAtMs.clear();
         }
@@ -2816,7 +2818,7 @@ public class RunStore {
      */
     private static boolean isRepairRunIndexStatus(RunSnapshot snapshot) {
         String status = snapshot.getStatus();
-        return RunSnapshot.SUSPENDED.equals(status) || RunSnapshot.isTerminal(status);
+        return Objects.equals(RunSnapshot.SUSPENDED, status) || RunSnapshot.isTerminal(status);
     }
 
     /**
@@ -2977,7 +2979,7 @@ public class RunStore {
      * "当前快照已是取消态"时一律拒写 —— 这就是"任何状态写入均不得从 CANCELLED 转出"的判据。
      */
     private static boolean isGuardedStatus(String status) {
-        return !RunSnapshot.CANCELLED.equals(status);
+        return !Objects.equals(RunSnapshot.CANCELLED, status);
     }
 
     /**
@@ -3000,6 +3002,9 @@ public class RunStore {
             long fence = Long.parseLong(raw);
             return fence > epoch ? Long.valueOf(fence) : null;
         } catch (Exception ex) {
+            if (LogSampling.canAcquire("fence-ahead-probe-failed")) {
+                log.warn("fence-ahead probe failed runId={} epoch={} (reason stays merged)", runId, epoch, ex);
+            }
             return null;
         }
     }
@@ -3023,15 +3028,16 @@ public class RunStore {
             }
             // R6：按 runId 节流 —— 被推进过 fence 的轮在降级路径上可能每笔写回都走到这里，
             // 逐笔 WARN 会把日志淹掉。首次 WARN（现场只需要知道"这个轮有过一次"），其后 DEBUG。
-            if (fenceAheadWarned.size() > FENCE_AHEAD_WARNED_CAP) {
+            if (CollectionUtils.size(fenceAheadWarned) > FENCE_AHEAD_WARNED_CAP) {
                 fenceAheadWarned.clear();
             }
             if (fenceAheadWarned.add(runId)) {
                 log.warn("lease-less write runId={}: fence advanced to epoch={} (write allowed without lease; no "
                         + "resume-authority semantics; check lease view if this is a stale write after owner change)", runId, fence);
             } else {
-                if (log.isDebugEnabled())
+                if (log.isDebugEnabled()) {
                     log.debug("lease-less write runId={}: fence still epoch={} (already warned for this run; demoted to debug)", runId, fence);
+                }
             }
         } catch (Exception ex) {
             // 旁路观测失败不影响写回（E3 的可用性优先）
@@ -3252,15 +3258,12 @@ public class RunStore {
                 }
             }
         }
-        if (candidates.isEmpty()) {
+        if (CollectionUtils.isEmpty(candidates)) {
             return Set.of();
         }
         List<String> ids = new ArrayList<>(candidates);
-        Map<String, RunLite> statuses = readRunLites(ids);
-        if (statuses == null) {
-            // 批量面不可用 ⇒ 全部走逐条降级（readRunLite），判据一致（读不出来按活跃）。
-            statuses = Map.of();
-        }
+        RunLiteBatch batch = readRunLites(ids);
+        Map<String, RunLite> statuses = batch.isAvailable() ? batch.lites() : Map.of();
         Set<String> active = new java.util.LinkedHashSet<>();
         List<String> stale = new ArrayList<>();
         for (String runId : ids) {
@@ -3275,7 +3278,7 @@ public class RunStore {
             // ACTIVE / UNKNOWN：判不出来就按活跃（保守方向 = 多留一份历史，不少 pin 活轮）
             active.add(runId);
         }
-        if (fromActiveIndex && !stale.isEmpty()) {
+        if (fromActiveIndex && CollectionUtils.isNotEmpty(stale)) {
             forgetActiveRuns(sessionId, stale);
         }
         return active;
@@ -3329,7 +3332,7 @@ public class RunStore {
                 if (tuple != null && StringUtils.isNotBlank(tuple.getValue())) {
                     members.add(tuple.getValue());
                 }
-                if (members.size() > maxRuns) {
+                if (CollectionUtils.size(members) > maxRuns) {
                     throw new AiStateUnavailableException("Session active index exceeds read limit " + sessionId);
                 }
             }
@@ -3370,45 +3373,47 @@ public class RunStore {
      *
      * @return {@code null} = 批量面不可用（替身/包装层未建模 pipeline），调用方回退逐条读
      */
-    private Map<String, RunLite> readRunLites(List<String> runIds) {
+    private RunLiteBatch readRunLites(List<String> runIds) {
         if (CollectionUtils.isEmpty(runIds)) {
-            return Map.of();
+            return new RunLiteBatch(true, Map.of());
         }
-        List<String> stateKeys = new ArrayList<>(runIds.size());
+        List<String> stateKeys = new ArrayList<>(CollectionUtils.size(runIds));
         for (String runId : runIds) {
             stateKeys.add(runStateKey(runId));
         }
-        List<Object> states = pipelineGet(stateKeys);
-        if (states == null) {
-            return null;
+        PipelineRead stateRead = pipelineGet(stateKeys);
+        if (!stateRead.isAvailable()) {
+            return RunLiteBatch.absent();
         }
+        List<Object> states = stateRead.values();
         Map<String, RunLite> out = new java.util.LinkedHashMap<>();
         List<Integer> missing = new ArrayList<>();
-        for (int index = 0; index < runIds.size(); index++) {
-            String state = index < states.size() ? asString(states.get(index)) : null;
+        for (int index = 0; index < CollectionUtils.size(runIds); index++) {
+            String state = index < CollectionUtils.size(states) ? asString(states.get(index)) : null;
             if (StringUtils.isBlank(state)) {
                 missing.add(index);
             } else {
                 out.put(runIds.get(index), liteOf(state));
             }
         }
-        if (missing.isEmpty()) {
-            return out;
+        if (CollectionUtils.isEmpty(missing)) {
+            return new RunLiteBatch(true, out);
         }
-        List<String> snapshotKeys = new ArrayList<>(missing.size());
+        List<String> snapshotKeys = new ArrayList<>(CollectionUtils.size(missing));
         for (int index : missing) {
             snapshotKeys.add(runKey(runIds.get(index)));
         }
-        List<Object> snapshots = pipelineGet(snapshotKeys);
-        if (snapshots == null) {
+        PipelineRead snapshotRead = pipelineGet(snapshotKeys);
+        if (!snapshotRead.isAvailable()) {
             for (int index : missing) {
                 out.put(runIds.get(index), RunLite.UNKNOWN);
             }
-            return out;
+            return new RunLiteBatch(true, out);
         }
-        for (int offset = 0; offset < missing.size(); offset++) {
+        List<Object> snapshots = snapshotRead.values();
+        for (int offset = 0; offset < CollectionUtils.size(missing); offset++) {
             String runId = runIds.get(missing.get(offset));
-            String raw = offset < snapshots.size() ? asString(snapshots.get(offset)) : null;
+            String raw = offset < CollectionUtils.size(snapshots) ? asString(snapshots.get(offset)) : null;
             if (raw == null) {
                 // 状态键与快照键都不在：索引里的死成员（可安全摘除）
                 out.put(runId, RunLite.GONE);
@@ -3417,7 +3422,13 @@ public class RunStore {
             String status = topLevelStatus(raw);
             out.put(runId, status == null ? RunLite.UNKNOWN : liteOf(status));
         }
-        return out;
+        return new RunLiteBatch(true, out);
+    }
+
+    private record RunLiteBatch(boolean isAvailable, Map<String, RunLite> lites) {
+        private static RunLiteBatch absent() {
+            return new RunLiteBatch(false, Map.of());
+        }
     }
 
     /**
@@ -3436,6 +3447,9 @@ public class RunStore {
             String status = topLevelStatus(raw);
             return status == null ? RunLite.UNKNOWN : liteOf(status);
         } catch (RuntimeException ex) {
+            if (LogSampling.canAcquire("run-lite-read-failed")) {
+                log.warn("run lite read failed runId={} (treated as unknown)", runId, ex);
+            }
             return RunLite.UNKNOWN;
         }
     }
@@ -3446,23 +3460,30 @@ public class RunStore {
      *
      * @return 与 {@code keys} 同序的结果；{@code null} = 管道未被执行（替身/包装层）
      */
-    private List<Object> pipelineGet(List<String> keys) {
-        if (keys.isEmpty()) {
-            return List.of();
+    private PipelineRead pipelineGet(List<String> keys) {
+        if (CollectionUtils.isEmpty(keys)) {
+            return new PipelineRead(true, List.of());
         }
         try {
             List<Object> raw = this.redis.executePipelined((RedisCallback<Object>) connection -> {
                 for (String key : keys) {
-                    connection.get(key.getBytes(StandardCharsets.UTF_8));
+                    connection.stringCommands().get(key.getBytes(StandardCharsets.UTF_8));
                 }
                 return null;
             });
-            return raw == null || raw.size() < keys.size() ? null : raw;
+            return CollectionUtils.size(raw) < CollectionUtils.size(keys)
+                    ? PipelineRead.absent() : new PipelineRead(true, raw);
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("batch-run-status-read")) {
                 log.warn("batch run status read failed (falling back to per-run reads)", ex);
             }
-            return null;
+            return PipelineRead.absent();
+        }
+    }
+
+    private record PipelineRead(boolean isAvailable, List<Object> values) {
+        private static PipelineRead absent() {
+            return new PipelineRead(false, List.of());
         }
     }
 
@@ -3547,7 +3568,7 @@ public class RunStore {
                 if (StringUtils.isNotBlank(runId)) {
                     members.add(runId);
                 }
-                if (members.size() > maxRuns) {
+                if (CollectionUtils.size(members) > maxRuns) {
                     throw new AiStateUnavailableException("Session run index exceeds read limit " + sessionId);
                 }
             }
@@ -3574,7 +3595,7 @@ public class RunStore {
         try {
             String key = sessionCurrentKey(sessionId);
             String value = this.redis.opsForValue().get(key);
-            if (!runId.equals(value)) {
+            if (!Objects.equals(runId, value)) {
                 return;
             }
             this.redis.execute(SESSION_CURRENT_CAS_PEXPIRE_SCRIPT, List.of(key), runId,
@@ -3649,7 +3670,7 @@ public class RunStore {
             // 终态轮先摘出活跃索引（幂等）：即使索引当前指向别人，也不该把已终态的轮留在候选里。
             forgetActiveRun(sessionId, runId);
             String value = this.redis.opsForValue().get(key);
-            if (!runId.equals(value)) {
+            if (!Objects.equals(runId, value)) {
                 return;
             }
             Set<ZSetOperations.TypedTuple<String>> ordered = activeRunOrder(sessionId);
@@ -3693,7 +3714,7 @@ public class RunStore {
         }
         String key = sessionCurrentKey(sessionId);
         String current = this.redis.opsForValue().get(key);
-        if (!runId.equals(current)) {
+        if (!Objects.equals(runId, current)) {
             return true;
         }
         forgetActiveRun(sessionId, runId);
@@ -3703,7 +3724,7 @@ public class RunStore {
         } else if (isSetSessionCurrentIfOwned(key, runId, fallback.getRunId())) {
             markActiveRun(sessionId, fallback.getRunId(), fallback.getUpdatedAtMs());
         }
-        return !runId.equals(this.redis.opsForValue().get(key));
+        return !Objects.equals(runId, this.redis.opsForValue().get(key));
     }
 
     /**
@@ -3713,18 +3734,18 @@ public class RunStore {
         Set<String> index = sessionRunIds(sessionId);
         RunSnapshot fallback = null;
         for (String candidateId : index) {
-            if (runId.equals(candidateId)) {
+            if (Objects.equals(runId, candidateId)) {
                 continue;
             }
             RunSnapshot candidate = get(candidateId);
-            if (candidate == null || (!RunSnapshot.SUSPENDED.equals(candidate.getStatus())
-                    && !RunSnapshot.RUNNING.equals(candidate.getStatus()))) {
+            if (candidate == null || (!Objects.equals(RunSnapshot.SUSPENDED, candidate.getStatus())
+                    && !Objects.equals(RunSnapshot.RUNNING, candidate.getStatus()))) {
                 continue;
             }
             if (fallback == null || candidate.getUpdatedAtMs() > fallback.getUpdatedAtMs()
                     || (candidate.getUpdatedAtMs() == fallback.getUpdatedAtMs()
-                    && RunSnapshot.SUSPENDED.equals(candidate.getStatus())
-                    && !RunSnapshot.SUSPENDED.equals(fallback.getStatus()))) {
+                    && Objects.equals(RunSnapshot.SUSPENDED, candidate.getStatus())
+                    && !Objects.equals(RunSnapshot.SUSPENDED, fallback.getStatus()))) {
                 fallback = candidate;
             }
         }
@@ -3743,18 +3764,18 @@ public class RunStore {
         }
         RunSnapshot fallback = null;
         for (String candidateId : index) {
-            if (runId.equals(candidateId)) {
+            if (Objects.equals(runId, candidateId)) {
                 continue;
             }
             RunSnapshot candidate = get(candidateId);
-            if (candidate == null || (!RunSnapshot.SUSPENDED.equals(candidate.getStatus())
-                    && !RunSnapshot.RUNNING.equals(candidate.getStatus()))) {
+            if (candidate == null || (!Objects.equals(RunSnapshot.SUSPENDED, candidate.getStatus())
+                    && !Objects.equals(RunSnapshot.RUNNING, candidate.getStatus()))) {
                 continue;
             }
             if (fallback == null || candidate.getUpdatedAtMs() > fallback.getUpdatedAtMs()
                     || (candidate.getUpdatedAtMs() == fallback.getUpdatedAtMs()
-                    && RunSnapshot.SUSPENDED.equals(candidate.getStatus())
-                    && !RunSnapshot.SUSPENDED.equals(fallback.getStatus()))) {
+                    && Objects.equals(RunSnapshot.SUSPENDED, candidate.getStatus())
+                    && !Objects.equals(RunSnapshot.SUSPENDED, fallback.getStatus()))) {
                 fallback = candidate;
             }
         }
@@ -3808,7 +3829,7 @@ public class RunStore {
                 tied.clear();
                 tieScore = score;
             }
-            if (!excludeRunId.equals(candidateId)) {
+            if (!Objects.equals(excludeRunId, candidateId)) {
                 tied.add(candidateId);
             }
         }
@@ -3821,16 +3842,16 @@ public class RunStore {
     private RunSnapshot pickActive(String sessionId, List<String> candidateIds, String excludeRunId) {
         RunSnapshot running = null;
         for (String candidateId : candidateIds) {
-            if (excludeRunId.equals(candidateId)) {
+            if (Objects.equals(excludeRunId, candidateId)) {
                 continue;
             }
             RunSnapshot candidate = get(candidateId);
-            if (candidate == null || (!RunSnapshot.SUSPENDED.equals(candidate.getStatus())
-                    && !RunSnapshot.RUNNING.equals(candidate.getStatus()))) {
+            if (candidate == null || (!Objects.equals(RunSnapshot.SUSPENDED, candidate.getStatus())
+                    && !Objects.equals(RunSnapshot.RUNNING, candidate.getStatus()))) {
                 forgetActiveRun(sessionId, candidateId);
                 continue;
             }
-            if (RunSnapshot.SUSPENDED.equals(candidate.getStatus())) {
+            if (Objects.equals(RunSnapshot.SUSPENDED, candidate.getStatus())) {
                 return candidate;
             }
             if (running == null) {
@@ -3907,7 +3928,7 @@ public class RunStore {
      * 这种合法形态，缺身份必须 fail-closed，不存在可退的命名空间。
      */
     public RunSnapshot get(String runId, long tenantId, long userId) {
-        if (!RunIdentityScope.usable(tenantId, userId)) {
+        if (!RunIdentityScope.isUsable(tenantId, userId)) {
             throw new IllegalArgumentException("Explicit-identity reads require a valid recorded identity (tenantId>0 and userId>0, or system -1): "
                     + tenantId + "/" + userId + " runId=" + runId);
         }
@@ -3944,7 +3965,7 @@ public class RunStore {
         }
         // 归属复核（纵深防御）：键面已经按身份分开，这里再核一次记录里的身份，
         // 拒绝"键对了但记录不是我的"与"无归属快照进入身份读路径"。
-        if (expected != null && !expected.equals(recordIdentityOf(snapshot))) {
+        if (expected != null && !Objects.equals(expected, recordIdentityOf(snapshot))) {
             log.warn("snapshot owner mismatch runId={} (recorded identity differs from expected): treating "
                     + "as absent; unowned/foreign snapshots must not enter the new-identity read path", runId);
             return null;
@@ -3956,7 +3977,7 @@ public class RunStore {
      * 记录里的身份；身份不可用（字段缺失 / 0 / 负值）返回 {@code null}。
      */
     private static TenantUser recordIdentityOf(RunSnapshot snapshot) {
-        if (snapshot == null || !RunIdentityScope.usable(snapshot.getTenantId(), snapshot.getUserId())) {
+        if (snapshot == null || !RunIdentityScope.isUsable(snapshot.getTenantId(), snapshot.getUserId())) {
             return null;
         }
         return new TenantUser(snapshot.getTenantId(), snapshot.getUserId());
@@ -3984,6 +4005,7 @@ public class RunStore {
                 RunSnapshot snapshot = get(runId);
                 return snapshot == null ? null : snapshot.getStatus();
             } catch (RuntimeException ex) {
+                log.warn("in-memory run status read failed runId={} (reported as unknown)", runId, ex);
                 return null;
             }
         }
@@ -4030,6 +4052,7 @@ public class RunStore {
                 RunSnapshot snapshot = get(runId, identity.tenantId(), identity.userId());
                 return snapshot != null && !RunSnapshot.isTerminal(snapshot.getStatus());
             } catch (RuntimeException ex) {
+                log.warn("in-memory snapshot terminal check failed runId={} (treated as not terminal)", runId, ex);
                 return true;
             }
         }
@@ -4048,6 +4071,7 @@ public class RunStore {
             // status 缺失 = 结构异常（缺省字段按 RUNNING 处理）：按"仍活跃"保守处理。
             return status == null || !RunSnapshot.isTerminal(status);
         } catch (RuntimeException ex) {
+            log.warn("snapshot terminal check failed runId={} (treated as not terminal)", runId, ex);
             return true;
         }
     }
@@ -4073,13 +4097,17 @@ public class RunStore {
             while (parser.nextToken() == JsonToken.FIELD_NAME) {
                 String name = parser.currentName();
                 JsonToken value = parser.nextToken();
-                if ("status".equals(name)) {
+                if (Objects.equals("status", name)) {
                     return value == JsonToken.VALUE_STRING ? parser.getText() : null;
                 }
                 parser.skipChildren();
             }
             return null;
         } catch (Exception ex) {
+            if (LogSampling.canAcquire("top-level-status-parse-failed")) {
+                log.warn("snapshot status parse failed jsonChars={} (reported as unknown)",
+                        StringUtils.length(rawJson), ex);
+            }
             return null;
         }
     }
@@ -4153,7 +4181,7 @@ public class RunStore {
             while (parser.nextToken() == JsonToken.FIELD_NAME) {
                 String name = parser.currentName();
                 JsonToken value = parser.nextToken();
-                if ("sessionId".equals(name)) {
+                if (Objects.equals("sessionId", name)) {
                     if (value == JsonToken.VALUE_STRING) {
                         return SnapshotOwner.attributed(parser.getText());
                     }
@@ -4257,7 +4285,7 @@ public class RunStore {
      * </ul>
      */
     public void deleteRun(String runId, long tenantId, long userId) {
-        if (!RunIdentityScope.usable(tenantId, userId)) {
+        if (!RunIdentityScope.isUsable(tenantId, userId)) {
             throw new IllegalArgumentException("Run deletion requires a valid recorded identity (tenantId>0 and userId>0, or system -1): "
                     + tenantId + "/" + userId + " runId=" + runId);
         }
@@ -4279,7 +4307,7 @@ public class RunStore {
             throw new IllegalArgumentException("Run deletion requires an identity runId=" + runId);
         }
         RunSnapshot snapshot = readForDelete(runId, identity);
-        if (snapshot != null && !identity.equals(recordIdentityOf(snapshot))) {
+        if (snapshot != null && !Objects.equals(identity, recordIdentityOf(snapshot))) {
             // 记录在（且是从调用线程身份那一侧读到的）却与给定删除身份不符 ⇒ 拒绝。
             // 静默 no-op 会让销毁报告"成功"而这一轮的数据仍在。
             throw new IllegalStateException("Refusing identity " + identity + " to delete a run it does not own runId=" + runId
@@ -4365,23 +4393,24 @@ public class RunStore {
             long userId = identity == null ? snapshot.getUserId() : identity.userId();
             sessionRunsKey = sessionRunsKey(sessionId, tenantId, userId);
         }
-        if (zsetRemovals.isEmpty() && sessionRunsKey == null) {
+        if (CollectionUtils.isEmpty(zsetRemovals) && sessionRunsKey == null) {
             return true;
         }
-        int operationCount = zsetRemovals.size() + (sessionRunsKey == null ? 0 : 1);
+        int operationCount = CollectionUtils.size(zsetRemovals) + (sessionRunsKey == null ? 0 : 1);
         try {
             String runsKey = sessionRunsKey;
             List<Object> results = this.redis.executePipelined((RedisCallback<Object>) connection -> {
                 for (IndexRemoval removal : zsetRemovals) {
-                    connection.zRem(removal.key().getBytes(StandardCharsets.UTF_8),
+                    connection.zSetCommands().zRem(removal.key().getBytes(StandardCharsets.UTF_8),
                             removal.member().getBytes(StandardCharsets.UTF_8));
                 }
                 if (runsKey != null) {
-                    connection.sRem(runsKey.getBytes(StandardCharsets.UTF_8), runId.getBytes(StandardCharsets.UTF_8));
+                    connection.setCommands().sRem(runsKey.getBytes(StandardCharsets.UTF_8),
+                            runId.getBytes(StandardCharsets.UTF_8));
                 }
                 return null;
             });
-            return results != null && results.size() >= operationCount;
+            return CollectionUtils.size(results) >= operationCount;
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("pipelined-run-index-cleanup")) {
                 log.warn("pipelined run index cleanup failed runId={} (using separate cleanup)", runId, ex);
@@ -4492,7 +4521,7 @@ public class RunStore {
      * 只读拒绝的节流 WARN（每个 runId 第一条点名动作，其后 debug）。
      */
     private void warnReadOnly(String runId, LeaseService.LeaseAuthority authority, String action) {
-        if (this.readOnlyWarned.size() > FENCE_AHEAD_WARNED_CAP) {
+        if (CollectionUtils.size(this.readOnlyWarned) > FENCE_AHEAD_WARNED_CAP) {
             this.readOnlyWarned.clear();
         }
         String detail = authority == LeaseService.LeaseAuthority.LOST
@@ -4503,8 +4532,9 @@ public class RunStore {
                             + "longer advances this run; recovery/takeover belongs to the new owner", action,
                     runId, detail);
         } else {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("resume authority read-only: refusing {} runId={} ({}; already warned for this run)", action, runId, detail);
+            }
         }
     }
 
@@ -4559,16 +4589,17 @@ public class RunStore {
      * fence 已越过本进程 epoch 的拒写留痕（每个 runId 一条 WARN，其后 debug）。
      */
     private void warnFenceStale(String runId, String action, long epoch, long fence) {
-        if (this.fenceStaleWarned.size() > FENCE_AHEAD_WARNED_CAP) {
+        if (CollectionUtils.size(this.fenceStaleWarned) > FENCE_AHEAD_WARNED_CAP) {
             this.fenceStaleWarned.clear();
         }
         if (this.fenceStaleWarned.add(runId)) {
             log.warn("resume authority stale: refusing {} runId={} (fence={} above local epoch={}: "
                     + "another instance took over; read-only recovery, no frames/ledger/seq)", action, runId, fence, epoch);
         } else {
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("resume authority stale: refusing {} runId={} (fence={} > epoch={}; already warned for this run)", action, runId,
                         fence, epoch);
+            }
         }
     }
 
@@ -4576,7 +4607,7 @@ public class RunStore {
      * fence 读不出来（Redis 抖动/不可用）⇒ 按"无法证明仍是主人"拒写，与认领侧 fail-closed 同口径。
      */
     private void warnFenceUnreadable(String runId, String action, RuntimeException ex) {
-        if (this.fenceStaleWarned.size() > FENCE_AHEAD_WARNED_CAP) {
+        if (CollectionUtils.size(this.fenceStaleWarned) > FENCE_AHEAD_WARNED_CAP) {
             this.fenceStaleWarned.clear();
         }
         if (LogSampling.canAcquire("resume-authority-unconfirmed")) {
@@ -4651,7 +4682,7 @@ public class RunStore {
         if (CollectionUtils.isEmpty(tuples)) {
             return new RunListPage(List.of(), start, pageSize, start, true);
         }
-        List<RunListEntry> entries = new ArrayList<>(tuples.size());
+        List<RunListEntry> entries = new ArrayList<>(CollectionUtils.size(tuples));
         int removed = 0;
         for (ZSetOperations.TypedTuple<String> tuple : tuples) {
             String runId = tuple == null ? null : tuple.getValue();
@@ -4667,8 +4698,8 @@ public class RunStore {
             entries.add(new RunListEntry(runId, score.longValue()));
         }
         // 摘除后后续成员前移，下一页偏移要扣掉摘除数（否则会跳过等量成员）。
-        long next = start + tuples.size() - removed;
-        return new RunListPage(entries, start, pageSize, next, tuples.size() < pageSize);
+        long next = start + CollectionUtils.size(tuples) - removed;
+        return new RunListPage(entries, start, pageSize, next, CollectionUtils.size(tuples) < pageSize);
     }
 
     /**
@@ -4686,9 +4717,9 @@ public class RunStore {
      */
     private boolean isRunListMemberRemoved(long tenantId, long userId, String runId, long expectedScore) {
         try {
-            boolean snapshotGone = !Boolean.TRUE.equals(this.redis.hasKey(
+            boolean snapshotGone = !BooleanUtils.isTrue(this.redis.hasKey(
                     runScopedKey(RUN_PREFIX, tenantId, userId, runId)));
-            boolean stateGone = !Boolean.TRUE.equals(this.redis.hasKey(
+            boolean stateGone = !BooleanUtils.isTrue(this.redis.hasKey(
                     runScopedKey(RUN_STATE_PREFIX, tenantId, userId, runId)));
             if (!snapshotGone || !stateGone) {
                 return false;
@@ -4754,7 +4785,7 @@ public class RunStore {
         if (CollectionUtils.isEmpty(members)) {
             return List.of();
         }
-        List<RecoveryCandidate> out = new ArrayList<>(members.size());
+        List<RecoveryCandidate> out = new ArrayList<>(CollectionUtils.size(members));
         for (ZSetOperations.TypedTuple<String> tuple : members) {
             String member = tuple.getValue();
             Double score = tuple.getScore();
@@ -4784,13 +4815,13 @@ public class RunStore {
         }
         List<RecoveryCandidate> out = new ArrayList<>(pageLimit);
         long offset = 0L;
-        while (out.size() < pageLimit) {
+        while (CollectionUtils.size(out) < pageLimit) {
             Set<ZSetOperations.TypedTuple<String>> members = this.redis.opsForZSet().rangeByScoreWithScores(key,
                     afterDueAtMs, afterDueAtMs, offset, 256);
             if (CollectionUtils.isEmpty(members)) {
                 break;
             }
-            offset += members.size();
+            offset += CollectionUtils.size(members);
             for (ZSetOperations.TypedTuple<String> tuple : members) {
                 String member = tuple.getValue();
                 Double score = tuple.getScore();
@@ -4801,19 +4832,19 @@ public class RunStore {
                         : new RunKeyScope.IndexRef(current.tenantId(), current.userId(), member);
                 if (ref != null) {
                     out.add(new RecoveryCandidate(ref, score.longValue()));
-                    if (out.size() == pageLimit) {
+                    if (CollectionUtils.size(out) == pageLimit) {
                         return out;
                     }
                 }
             }
-            if (members.size() < 256) {
+            if (CollectionUtils.size(members) < 256) {
                 break;
             }
         }
-        if (out.size() < pageLimit && afterDueAtMs < nowMs) {
+        if (CollectionUtils.size(out) < pageLimit && afterDueAtMs < nowMs) {
             Set<ZSetOperations.TypedTuple<String>> members = this.redis.opsForZSet().rangeByScoreWithScores(key,
-                    Math.nextUp((double) afterDueAtMs), nowMs, 0, pageLimit - out.size());
-            out.addAll(recoveryCandidates(members, current, pageLimit - out.size()));
+                    Math.nextUp((double) afterDueAtMs), nowMs, 0, pageLimit - CollectionUtils.size(out));
+            out.addAll(recoveryCandidates(members, current, pageLimit - CollectionUtils.size(out)));
         }
         return out;
     }
@@ -4823,7 +4854,7 @@ public class RunStore {
         if (CollectionUtils.isEmpty(members) || limit <= 0) {
             return List.of();
         }
-        List<RecoveryCandidate> out = new ArrayList<>(Math.min(members.size(), limit));
+        List<RecoveryCandidate> out = new ArrayList<>(Math.min(CollectionUtils.size(members), limit));
         for (ZSetOperations.TypedTuple<String> tuple : members) {
             String member = tuple.getValue();
             Double score = tuple.getScore();
@@ -4831,7 +4862,7 @@ public class RunStore {
                     : new RunKeyScope.IndexRef(current.tenantId(), current.userId(), member);
             if (ref != null && score != null) {
                 out.add(new RecoveryCandidate(ref, score.longValue()));
-                if (out.size() == limit) {
+                if (CollectionUtils.size(out) == limit) {
                     break;
                 }
             }
@@ -4863,7 +4894,7 @@ public class RunStore {
                 this.recoveryReconcileOffset.set(0L);
                 return 0;
             }
-            long nextOffset = offset + members.size();
+            long nextOffset = offset + CollectionUtils.size(members);
             this.recoveryReconcileOffset.set(nextOffset >= total ? 0L : nextOffset);
             return pruneRecoveryMembers(members);
         } catch (Exception ex) {
@@ -4984,7 +5015,7 @@ public class RunStore {
         for (PendingToolCall pending : pendings) {
             // 只给真正挂起的条目打"请求时刻"：预检失败等已结算条目（非 PENDING）在挂起前就写了
             // requestedAtMs/resolvedAtMs，这里再覆写会造出 resolvedAtMs < requestedAtMs 的时间倒挂。
-            if (!PendingToolCall.PENDING.equals(pending.getStatus())) {
+            if (!Objects.equals(PendingToolCall.PENDING, pending.getStatus())) {
                 continue;
             }
             pending.setRequestedAtMs(System.currentTimeMillis());
@@ -5019,8 +5050,8 @@ public class RunStore {
                     List.of(pendingKey(runId), claimKey(runId), fenceKey(runId)), pending.getToolCallId(),
                     expectedClaim, AiJsonUtils.OBJECT_MAPPER.writeValueAsString(pending), String.valueOf(ttlFor(runId).toMillis()),
                     String.valueOf(claimedEpoch));
-            if (result == null || result.size() < 2 || ((Number) result.getFirst()).longValue() != 1L) {
-                String outcome = result == null || result.size() < 2 ? "UNKNOWN" : String.valueOf(result.get(1));
+            if (result == null || CollectionUtils.size(result) < 2 || ((Number) result.getFirst()).longValue() != 1L) {
+                String outcome = result == null || CollectionUtils.size(result) < 2 ? "UNKNOWN" : String.valueOf(result.get(1));
                 throw new AiStateUnavailableException("Execution write-back condition mismatch " + pending.getToolCallId() + ": " + outcome);
             }
         } catch (AiStateUnavailableException ex) {
@@ -5076,15 +5107,15 @@ public class RunStore {
         try {
             List<Object> results = this.redis.executePipelined((RedisCallback<Object>) connection -> {
                 for (String key : keys) {
-                    connection.hGetAll(key.getBytes(StandardCharsets.UTF_8));
+                    connection.hashCommands().hGetAll(key.getBytes(StandardCharsets.UTF_8));
                 }
                 return null;
             });
-            if (results == null || results.size() < keys.size()) {
+            if (results == null || CollectionUtils.size(results) < CollectionUtils.size(keys)) {
                 return null;
             }
-            List<Map<Object, Object>> out = new ArrayList<>(keys.size());
-            for (int index = 0; index < keys.size(); index++) {
+            List<Map<Object, Object>> out = new ArrayList<>(CollectionUtils.size(keys));
+            for (int index = 0; index < CollectionUtils.size(keys); index++) {
                 if (!(results.get(index) instanceof Map<?, ?> entries)) {
                     return null;
                 }
@@ -5260,27 +5291,27 @@ public class RunStore {
      * 也不让用户看到一张没有内容的已决卡）。
      */
     private static void applyDecisionMarker(PendingToolCall pending, Object guardValue) {
-        if (pending == null || guardValue == null || !PendingToolCall.PENDING.equals(pending.getStatus())) {
+        if (pending == null || guardValue == null || !Objects.equals(PendingToolCall.PENDING, pending.getStatus())) {
             return;
         }
         String raw = String.valueOf(guardValue);
-        int sep = raw.indexOf('|');
-        String status = sep < 0 ? raw : raw.substring(0, sep);
+        int sep = Strings.CS.indexOf(raw, "|");
+        String status = StringUtils.substringBefore(raw, "|");
         if (!isDecisionStatusMergeable(status)) {
             return;
         }
         pending.setStatus(status);
         pending.setExecuted(false);
-        if (PendingToolCall.REJECTED.equals(status)) {
+        if (Objects.equals(PendingToolCall.REJECTED, status)) {
             pending.setOutcome(com.example.configmgr.ai.tool.ToolOutcome.REJECTED.wire());
             pending.setCode(null);
             if (pending.getResultText() == null) {
                 pending.setResultText("用户拒绝了该操作，工具未执行。");
             }
-        } else if (PendingToolCall.FRONTEND_CANCELLED.equals(status)) {
+        } else if (Objects.equals(PendingToolCall.FRONTEND_CANCELLED, status)) {
             pending.setOutcome(com.example.configmgr.ai.tool.ToolOutcome.CANCELLED.wire());
             pending.setCode(com.example.configmgr.ai.tool.ToolOutcome.CODE_FRONTEND_CANCELLED);
-        } else if (PendingToolCall.CANCELLED.equals(status)) {
+        } else if (Objects.equals(PendingToolCall.CANCELLED, status)) {
             pending.setOutcome(com.example.configmgr.ai.tool.ToolOutcome.CANCELLED.wire());
             pending.setCode(com.example.configmgr.ai.tool.ToolOutcome.CODE_RUN_CANCELLED);
         }
@@ -5288,15 +5319,12 @@ public class RunStore {
         // 值形可以是 status|atMs|instanceId、status|atMs 或裸 status —— 有第二个 | 取中间段，
         // 否则取余段；空值或非数字只缺时间，不影响已成立的状态。
         if (sep >= 0) {
-            try {
-                int end = raw.indexOf('|', sep + 1);
-                String atMsText = end < 0 ? raw.substring(sep + 1) : raw.substring(sep + 1, end);
-                long atMs = Long.parseLong(atMsText);
-                if (atMs > 0L) {
-                    pending.setResolvedAtMs(atMs);
-                }
-            } catch (RuntimeException ex) {
-                // 坏值：结论成立，时刻缺席
+            int end = Strings.CS.indexOf(raw, "|", sep + 1);
+            String atMsText = end < 0 ? StringUtils.substring(raw, sep + 1)
+                    : StringUtils.substring(raw, sep + 1, end);
+            long atMs = NumberUtils.toLong(atMsText, -1L);
+            if (atMs > 0L) {
+                pending.setResolvedAtMs(atMs);
             }
         }
     }
@@ -5305,8 +5333,9 @@ public class RunStore {
      * 读侧可据 guard 完整重建的结论集合（I1；见 {@link #applyDecisionMarker}）。
      */
     public static boolean isDecisionStatusMergeable(String status) {
-        return PendingToolCall.REJECTED.equals(status) || PendingToolCall.FRONTEND_CANCELLED.equals(status)
-                || PendingToolCall.CANCELLED.equals(status);
+        return Objects.equals(PendingToolCall.REJECTED, status)
+                || Objects.equals(PendingToolCall.FRONTEND_CANCELLED, status)
+                || Objects.equals(PendingToolCall.CANCELLED, status);
     }
 
     public static boolean mergeableDecisionStatus(String status) {
@@ -5354,13 +5383,9 @@ public class RunStore {
             return;
         }
         pending.setReq(Boolean.TRUE);
-        try {
-            long atMs = Long.parseLong(String.valueOf(marker));
-            if (atMs > 0L) {
-                pending.setReqAtMs(atMs);
-            }
-        } catch (NumberFormatException ex) {
-            // 坏值：位仍然成立，只是时刻缺席
+        long atMs = NumberUtils.toLong(String.valueOf(marker), -1L);
+        if (atMs > 0L) {
+            pending.setReqAtMs(atMs);
         }
     }
 
@@ -5398,7 +5423,7 @@ public class RunStore {
                     + "(degrading to unknown, not blocking this turn)", runId, toolCallId, ex);
             pending = pendingLenient(runId, toolCallId);
         }
-        if (pending == null || !PendingToolCall.PENDING.equals(pending.getStatus())) {
+        if (pending == null || !Objects.equals(PendingToolCall.PENDING, pending.getStatus())) {
             return pending;
         }
         try {
@@ -5468,20 +5493,20 @@ public class RunStore {
                 List.of(claimKey(runId), pendingKey(runId), fenceKey(runId), CancellationRegistry.cancelKey(runId)),
                 toolCallId, String.valueOf(epoch), executedBy, String.valueOf(System.currentTimeMillis()),
                 String.valueOf(ttlFor(runId).toMillis()));
-        if (result == null || result.size() < 3) {
+        if (result == null || CollectionUtils.size(result) < 3) {
             throw new AiStateUnavailableException("Claim script returned null " + toolCallId);
         }
         long fence = ((Number) result.get(2)).longValue();
         String outcome = String.valueOf(result.get(1));
-        if ("CANCELLED".equals(outcome)) {
+        if (Objects.equals("CANCELLED", outcome)) {
             return new ClaimResult(ClaimOutcome.CANCELLED, epoch, fence);
         }
-        if ("STALE_EPOCH".equals(outcome)) {
+        if (Objects.equals("STALE_EPOCH", outcome)) {
             log.warn("STALE_EPOCH refused claim runId={} toolCallId={} epoch={} fence={}", runId, toolCallId,
                     epoch, fence);
             return new ClaimResult(ClaimOutcome.STALE_FENCE, epoch, fence);
         }
-        boolean won = ((Number) result.getFirst()).longValue() == 1L && "WON".equals(outcome);
+        boolean won = ((Number) result.getFirst()).longValue() == 1L && Objects.equals("WON", outcome);
         return new ClaimResult(won ? ClaimOutcome.WON : ClaimOutcome.LOST, epoch, fence);
     }
 
@@ -5497,7 +5522,7 @@ public class RunStore {
     public record FrontendClaim(String outcome, long epoch, long fence, long snapshotVersion) {
 
         public boolean isWon() {
-            return "WON".equals(this.outcome);
+            return Objects.equals("WON", this.outcome);
         }
     }
 
@@ -5527,7 +5552,7 @@ public class RunStore {
                         CancellationRegistry.cancelKey(runId), fenceKey(runId), runKey(runId)),
                 toolCallId, token, uiver == null ? "-" : String.valueOf(uiver), String.valueOf(nextVersion),
                 String.valueOf(ttlFor(runId).toMillis()), String.valueOf(runEpoch), nextSnapshot);
-        if (result == null || result.size() < 3) {
+        if (result == null || CollectionUtils.size(result) < 3) {
             throw new AiStateUnavailableException("Frontend token mint returned null " + toolCallId);
         }
         return new FrontendTokenMint(((Number) result.getFirst()).longValue() == 1L, String.valueOf(result.get(1)),
@@ -5560,14 +5585,14 @@ public class RunStore {
                 toolCallId, String.valueOf(runEpoch), claimantId, token, this.instanceId,
                 String.valueOf(nowMs), String.valueOf(ttlFor(runId).toMillis()),
                 uiver == null ? "-" : String.valueOf(uiver), String.valueOf(nextVersion), nextSnapshot);
-        if (result == null || result.size() < 2) {
+        if (result == null || CollectionUtils.size(result) < 2) {
             throw new AiStateUnavailableException("Frontend claim script returned null " + toolCallId);
         }
         String reason = String.valueOf(result.get(1));
-        long fence = result.size() > 2 ? ((Number) result.get(2)).longValue() : 0L;
-        long version = result.size() > 3 ? ((Number) result.get(3)).longValue() : 0L;
+        long fence = CollectionUtils.size(result) > 2 ? ((Number) result.get(2)).longValue() : 0L;
+        long version = CollectionUtils.size(result) > 3 ? ((Number) result.get(3)).longValue() : 0L;
         // 脚本内部把"输在哪里"编码成 LOST_*（排障用）；对外契约只有四态。
-        String outcome = reason.startsWith("LOST") ? "LOST" : reason;
+        String outcome = Strings.CS.startsWith(reason, "LOST") ? "LOST" : reason;
         if (log.isDebugEnabled()) {
             log.debug("frontend claim runId={} toolCallId={} epoch={} reason={} outcome={}", runId, toolCallId,
                     runEpoch, reason, outcome);
@@ -5620,7 +5645,7 @@ public class RunStore {
         JsonNode pending = snapshot.path("pending");
         if (pending.isArray()) {
             for (JsonNode node : pending) {
-                if (node instanceof ObjectNode item && toolCallId.equals(item.path("toolCallId").asText())) {
+                if (node instanceof ObjectNode item && Objects.equals(toolCallId, item.path("toolCallId").asText())) {
                     item.put("claimedAtMs", String.valueOf(nowMs));
                     item.put("claimedEpoch", String.valueOf(epoch));
                     item.put("executedBy", instanceId);
@@ -5703,7 +5728,7 @@ public class RunStore {
      * 不带该前缀的值原样返回（坏值不得被伪造成某个认领者，也不假装认领编号）。
      */
     public static String stripEpochPrefix(String raw) {
-        int sep = raw.indexOf('|');
+        int sep = Strings.CS.indexOf(raw, "|");
         if (sep <= 0) {
             return raw;
         }
@@ -5712,7 +5737,7 @@ public class RunStore {
                 return raw;
             }
         }
-        return raw.substring(sep + 1);
+        return StringUtils.substring(raw, sep + 1);
     }
 
     /**
@@ -5778,11 +5803,12 @@ public class RunStore {
                     String.valueOf(ttlFor(runId).toMillis()), String.valueOf(claimedEpoch), write.json(),
                     write.idemField(), write.indexTail(), IDEM_META_FIELD_PREFIX, write.metaJson(),
                     respectCancel ? "1" : "0");
-            if (result != null && result.size() >= 2 && "CANCELLED".equals(String.valueOf(result.get(1)))) {
+            if (result != null && CollectionUtils.size(result) >= 2
+                    && Objects.equals("CANCELLED", String.valueOf(result.get(1)))) {
                 return false;
             }
-            if (result == null || result.size() < 2 || ((Number) result.getFirst()).longValue() != 1L) {
-                String outcome = result == null || result.size() < 2 ? "UNKNOWN" : String.valueOf(result.get(1));
+            if (result == null || CollectionUtils.size(result) < 2 || ((Number) result.getFirst()).longValue() != 1L) {
+                String outcome = result == null || CollectionUtils.size(result) < 2 ? "UNKNOWN" : String.valueOf(result.get(1));
                 throw new AiStateUnavailableException("Atomic execution settlement condition mismatch " + pending.getToolCallId() + ": " + outcome);
             }
             return true;
@@ -5867,7 +5893,7 @@ public class RunStore {
             return Map.of();
         }
         for (Map<String, Object> record : ledger(runId)) {
-            if (toolCallId.equals(record.get("toolCallId"))) {
+            if (Objects.equals(toolCallId, record.get("toolCallId"))) {
                 return record;
             }
         }
@@ -5896,7 +5922,7 @@ public class RunStore {
         String indexed;
         try {
             Object raw = this.redis.opsForHash().get(idemKey(runId), field);
-            indexed = ObjectUtils.toString(raw, (String) null);
+            indexed = Objects.toString(raw, null);
         } catch (Exception ex) {
             if (LogSampling.canAcquire("idempotency-index-read")) {
                 log.warn("idempotency index read failed runId={} "
@@ -5953,7 +5979,7 @@ public class RunStore {
         if (owner.state() == SnapshotOwner.State.UNREADABLE) {
             throw new AiStateUnavailableException("Tool result ownership cannot be confirmed; retry later");
         }
-        if (owner.state() != SnapshotOwner.State.ATTRIBUTED || !sessionId.equals(owner.sessionId())) {
+        if (owner.state() != SnapshotOwner.State.ATTRIBUTED || !Objects.equals(sessionId, owner.sessionId())) {
             throw new ResourceNotFoundException("The run does not exist under the current identity or read access is denied");
         }
         ToolResultSource source = readToolResultSource(runId, toolCallId);
@@ -5969,7 +5995,7 @@ public class RunStore {
         if (!evidence.truncated()) {
             throw new ResourceNotFoundException("This result has no model-side truncation evidence and does not support read-back");
         }
-        int originalChars = text.length();
+        int originalChars = StringUtils.length(text);
         if (from > originalChars || (from > 0 && from < originalChars
                 && Character.isLowSurrogate(text.charAt(from)) && Character.isHighSurrogate(text.charAt(from - 1)))) {
             throw new ConflictException(ToolOutcome.CODE_ILLEGAL_ARGUMENT,
@@ -5979,14 +6005,14 @@ public class RunStore {
         if (end < originalChars && end > from && Character.isHighSurrogate(text.charAt(end - 1))) {
             end--;
         }
-        String content = text.substring(from, end);
+        String content = StringUtils.substring(text, from, end);
         Map<String, Object> page = new LinkedHashMap<>();
         page.put("toolCallId", toolCallId);
         page.put("name", name);
         page.put("offset", from);
         page.put("maxChars", limit);
         page.put("originalChars", originalChars);
-        page.put("returnedChars", content.length());
+        page.put("returnedChars", StringUtils.length(content));
         page.put("nextOffset", end < originalChars ? end : null);
         page.put("content", content);
         try {
@@ -6002,7 +6028,7 @@ public class RunStore {
     private ToolResultSource readToolResultSource(String runId, String toolCallId) {
         Map<String, Object> record = idemFor(runId, toolCallId);
         if (MapUtils.isNotEmpty(record)) {
-            return new ToolResultSource(ObjectUtils.toString(record.get("name"), ""),
+            return new ToolResultSource(Objects.toString(record.get("name"), ""),
                     record.get("resultText") instanceof String value ? value : null);
         }
         PendingToolCall pending = pending(runId, toolCallId);
@@ -6040,13 +6066,13 @@ public class RunStore {
             while (parser.nextToken() == JsonToken.FIELD_NAME) {
                 String field = parser.currentName();
                 JsonToken value = parser.nextToken();
-                if ("sessionId".equals(field)) {
+                if (Objects.equals("sessionId", field)) {
                     if (value == JsonToken.VALUE_STRING) {
                         sessionId = parser.getText();
                     } else if (value != JsonToken.VALUE_NULL) {
                         return new SnapshotEvidence(SnapshotOwner.unreadable(), false);
                     }
-                } else if ("messageJson".equals(field)) {
+                } else if (Objects.equals("messageJson", field)) {
                     truncated = isReadTruncationEvidence(parser, toolCallId);
                 } else {
                     parser.skipChildren();
@@ -6073,7 +6099,7 @@ public class RunStore {
             if (parser.currentToken() != JsonToken.VALUE_STRING) {
                 throw new IllegalStateException("messageJson entry must be a string");
             }
-            Boolean candidate = readMessageTruncationEvidence(parser.getText(), toolCallId);
+            Boolean candidate = getMessageTruncationEvidence(parser.getText(), toolCallId);
             if (candidate != null) {
                 truncated = candidate;
             }
@@ -6081,7 +6107,7 @@ public class RunStore {
         return truncated;
     }
 
-    private Boolean readMessageTruncationEvidence(String rawMessage, String toolCallId) throws Exception {
+    private Boolean getMessageTruncationEvidence(String rawMessage, String toolCallId) throws Exception {
         try (JsonParser parser = AiJsonUtils.OBJECT_MAPPER.getFactory().createParser(rawMessage)) {
             if (parser.nextToken() != JsonToken.START_OBJECT) {
                 throw new IllegalStateException("messageJson entry must contain an object");
@@ -6091,13 +6117,13 @@ public class RunStore {
             while (parser.nextToken() == JsonToken.FIELD_NAME) {
                 String field = parser.currentName();
                 JsonToken value = parser.nextToken();
-                if ("type".equals(field)) {
+                if (Objects.equals("type", field)) {
                     if (value != JsonToken.VALUE_STRING) {
                         throw new IllegalStateException("message type must be a string");
                     }
                     type = parser.getText();
-                } else if ("toolResponses".equals(field)) {
-                    if (org.springframework.ai.chat.messages.MessageType.TOOL.name().equals(type)) {
+                } else if (Objects.equals("toolResponses", field)) {
+                    if (Objects.equals(org.springframework.ai.chat.messages.MessageType.TOOL.name(), type)) {
                         candidate = readToolResponseEvidence(parser, toolCallId);
                     } else {
                         parser.skipChildren();
@@ -6106,7 +6132,8 @@ public class RunStore {
                     parser.skipChildren();
                 }
             }
-            if (!org.springframework.ai.chat.messages.MessageType.TOOL.name().equals(type) || candidate == null) {
+            if (!Objects.equals(org.springframework.ai.chat.messages.MessageType.TOOL.name(), type)
+                    || candidate == null) {
                 return null;
             }
             return isReadEnvelopeTruncated(candidate.responseData());
@@ -6131,12 +6158,12 @@ public class RunStore {
             while (parser.nextToken() == JsonToken.FIELD_NAME) {
                 String field = parser.currentName();
                 JsonToken value = parser.nextToken();
-                if ("id".equals(field)) {
+                if (Objects.equals("id", field)) {
                     if (value != JsonToken.VALUE_STRING) {
                         throw new IllegalStateException("tool response id must be a string");
                     }
-                    matches = toolCallId.equals(parser.getText());
-                } else if ("responseData".equals(field) && matches) {
+                    matches = Objects.equals(toolCallId, parser.getText());
+                } else if (Objects.equals("responseData", field) && matches) {
                     if (value == JsonToken.VALUE_STRING) {
                         responseData = parser.getText();
                     } else if (value != JsonToken.VALUE_NULL) {
@@ -6166,7 +6193,7 @@ public class RunStore {
             while (parser.nextToken() == JsonToken.FIELD_NAME) {
                 String field = parser.currentName();
                 JsonToken value = parser.nextToken();
-                if ("truncated".equals(field)) {
+                if (Objects.equals("truncated", field)) {
                     if (value == JsonToken.VALUE_TRUE) {
                         truncated = true;
                     } else if (value == JsonToken.VALUE_FALSE) {
@@ -6187,20 +6214,14 @@ public class RunStore {
      */
     private static boolean isMatchesToolCall(Map<String, Object> record, String toolCallId) {
         Object recordId = record.get("toolCallId");
-        return recordId != null && toolCallId.equals(String.valueOf(recordId));
+        return recordId != null && Objects.equals(toolCallId, String.valueOf(recordId));
     }
 
     /**
      * 索引值的下标段（{@code <listIndex>|<outcome>|...}；坏值返回 null）。
      */
     private static Long listIndexOf(String indexed) {
-        int sep = indexed.indexOf('|');
-        String head = sep < 0 ? indexed : indexed.substring(0, sep);
-        try {
-            return Long.valueOf(head);
-        } catch (NumberFormatException ex) {
-            return null;
-        }
+        return NumberUtils.createLong(StringUtils.substringBefore(indexed, "|"));
     }
 
     /**
@@ -6241,7 +6262,7 @@ public class RunStore {
      */
     public Map<String, Integer> ledgerCounts(String runId) {
         LedgerMetadataRead metadata = ledgerMetadata(runId);
-        return ledgerCountsOf(metadata.available() ? metadata.records() : ledger(runId));
+        return ledgerCountsOf(metadata.isAvailable() ? metadata.records() : ledger(runId));
     }
 
     /**
@@ -6266,7 +6287,7 @@ public class RunStore {
      */
     public int ledgerCountSince(String runId, long sinceMs) {
         LedgerMetadataRead metadata = ledgerMetadata(runId);
-        return countLedgerSince(metadata.available() ? metadata.records() : ledger(runId), sinceMs);
+        return countLedgerSince(metadata.isAvailable() ? metadata.records() : ledger(runId), sinceMs);
     }
 
     private static int countLedgerSince(List<Map<String, Object>> records, long sinceMs) {
@@ -6301,16 +6322,16 @@ public class RunStore {
     private ProjectionRead readProjectionByIndex(String runId, Map<Object, Object> entries) {
         Map<Long, Map<String, Object>> byIndex = new TreeMap<>();
         for (Map.Entry<Object, Object> entry : entries.entrySet()) {
-            String field = ObjectUtils.toString(entry.getKey(), "");
+            String field = Objects.toString(entry.getKey(), "");
             // 索引自身的 field（<runId>:<toolCallId>）不参与投影；UUID runId 不会以 '~' 开头。
-            if (!field.startsWith(IDEM_META_FIELD_PREFIX)) {
+            if (!Strings.CS.startsWith(field, IDEM_META_FIELD_PREFIX)) {
                 continue;
             }
             long index;
             try {
-                index = Long.parseLong(field.substring(IDEM_META_FIELD_PREFIX.length()));
+                index = Long.parseLong(Strings.CS.removeStart(field, IDEM_META_FIELD_PREFIX));
             } catch (NumberFormatException ex) {
-                incompleteProjection(runId, "Projection field index is not an integer: " + field);
+                incompleteProjection(runId, "Projection field index is not an integer: " + field, ex);
                 return ProjectionRead.unavailable();
             }
             Object raw = entry.getValue();
@@ -6323,7 +6344,7 @@ public class RunStore {
                 meta = AiJsonUtils.OBJECT_MAPPER.readValue(String.valueOf(raw), new TypeReference<Map<String, Object>>() {
                 });
             } catch (Exception ex) {
-                incompleteProjection(runId, "Projection value is not valid JSON: " + field);
+                incompleteProjection(runId, "Projection value is not valid JSON: " + field, ex);
                 return ProjectionRead.unavailable();
             }
             if (meta.get("atMs") == null || meta.get("toolCallId") == null) {
@@ -6335,7 +6356,7 @@ public class RunStore {
         return new ProjectionRead(true, byIndex);
     }
 
-    private record ProjectionRead(boolean available, Map<Long, Map<String, Object>> byIndex) {
+    private record ProjectionRead(boolean isAvailable, Map<Long, Map<String, Object>> byIndex) {
         private ProjectionRead {
             byIndex = byIndex == null ? Map.of() : Collections.unmodifiableMap(new TreeMap<>(byIndex));
         }
@@ -6374,12 +6395,12 @@ public class RunStore {
             return incompleteProjection(runId, "Projection fields are absent (index incomplete)");
         }
         ProjectionRead projection = readProjectionByIndex(runId, entries);
-        if (!projection.available()) {
+        if (!projection.isAvailable()) {
             return incompleteProjection(runId, "Projection fields are invalid");
         }
         Map<Long, Map<String, Object>> byIndex = projection.byIndex();
-        if (byIndex.size() != (int) size) {
-            return incompleteProjection(runId, "Projection field count " + byIndex.size() + " != ledger length " + size);
+        if (MapUtils.size(byIndex) != (int) size) {
+            return incompleteProjection(runId, "Projection field count " + MapUtils.size(byIndex) + " != ledger length " + size);
         }
         long expected = 0L;
         List<Map<String, Object>> out = new ArrayList<>((int) size);
@@ -6393,7 +6414,7 @@ public class RunStore {
         return new LedgerMetadataRead(true, out);
     }
 
-    private record LedgerMetadataRead(boolean available, List<Map<String, Object>> records) {
+    private record LedgerMetadataRead(boolean isAvailable, List<Map<String, Object>> records) {
         private LedgerMetadataRead {
             records = records == null ? List.of() : Collections.unmodifiableList(new ArrayList<>(records));
         }
@@ -6417,19 +6438,27 @@ public class RunStore {
     }
 
     /**
-     * 投影不可用（数据形态异常）⇒ {@code available=false} 触发回落，并留一条 {@code DEBUG} 原因。
+     * 投影不可用（数据形态异常）⇒ {@code available=false} 触发回落，并留一条节流 {@code WARN} 原因。
      *
      * <p>只打日志、不记账：这条路径的事实是"该 run 的投影不完整"，按 run 记指标会无界增长。
      */
     private static LedgerMetadataRead incompleteProjection(String runId, String reason) {
-        if (log.isDebugEnabled())
+        if (LogSampling.canAcquire("ledger-projection-incomplete")) {
+            log.warn("ledger metadata projection incomplete runId={} ({}; falling back to full scan)", runId, reason);
+        } else if (log.isDebugEnabled()) {
             log.debug("ledger metadata projection incomplete runId={} ({}; falling back to full scan)", runId, reason);
+        }
         return LedgerMetadataRead.unavailable();
     }
 
     private static LedgerMetadataRead incompleteProjection(String runId, String reason, Throwable error) {
-        if (log.isDebugEnabled())
-            log.debug("ledger metadata projection incomplete runId={} ({}; falling back to full scan)", runId, reason, error);
+        if (LogSampling.canAcquire("ledger-projection-incomplete")) {
+            log.warn("ledger metadata projection incomplete runId={} ({}; falling back to full scan)", runId, reason,
+                    error);
+        } else if (log.isDebugEnabled()) {
+            log.debug("ledger metadata projection incomplete runId={} ({}; falling back to full scan)", runId, reason,
+                    error);
+        }
         return LedgerMetadataRead.unavailable();
     }
 
@@ -6453,8 +6482,8 @@ public class RunStore {
     public int cancelPendings(String runId) {
         int changed = 0;
         for (PendingToolCall pending : pendingsLenient(runId)) {
-            if (pending == null || (!PendingToolCall.PENDING.equals(pending.getStatus())
-                    && !PendingToolCall.APPROVED.equals(pending.getStatus()))) {
+            if (pending == null || (!Objects.equals(PendingToolCall.PENDING, pending.getStatus())
+                    && !Objects.equals(PendingToolCall.APPROVED, pending.getStatus()))) {
                 continue;
             }
             pending.setStatus(PendingToolCall.CANCELLED);
@@ -6529,8 +6558,8 @@ public class RunStore {
         if (pending == null) {
             return false;
         }
-        if (!PendingToolCall.PENDING.equals(pending.getStatus())
-                && !PendingToolCall.APPROVED.equals(pending.getStatus())) {
+        if (!Objects.equals(PendingToolCall.PENDING, pending.getStatus())
+                && !Objects.equals(PendingToolCall.APPROVED, pending.getStatus())) {
             return false;
         }
         // 前端认领未执行：认领不等于副作用，取消可以收敛（认领事实保留，不重跑）。
@@ -6546,7 +6575,7 @@ public class RunStore {
      * <p>用于取消收敛：浏览器动作是否真的完成由结果回灌证明，认领本身只证明谁在执行。
      */
     private static boolean isFrontendClaimedNotExecuted(PendingToolCall pending) {
-        return PendingToolCall.KIND_FRONTEND.equals(pending.getKind())
+        return Objects.equals(PendingToolCall.KIND_FRONTEND, pending.getKind())
                 && !pending.isExecuted()
                 && pending.getExecutedAtMs() <= 0L
                 && StringUtils.isBlank(pending.getResultText());
@@ -6757,10 +6786,10 @@ public class RunStore {
             return;
         }
         List<java.util.function.Function<String, String>> builders = SessionKeyRegistry.renewalKeys(renewal);
-        if (builders.isEmpty()) {
+        if (CollectionUtils.isEmpty(builders)) {
             return;
         }
-        List<String> keys = new ArrayList<>(builders.size());
+        List<String> keys = new ArrayList<>(CollectionUtils.size(builders));
         for (java.util.function.Function<String, String> builder : builders) {
             keys.add(builder.apply(runId));
         }
@@ -6768,13 +6797,13 @@ public class RunStore {
     }
 
     private void renewKeyGroups(String runId, Duration ttl, List<String> keys) {
-        int total = keys.size();
+        int total = CollectionUtils.size(keys);
         int attempted = 0;
         for (List<String> group : groupBySlot(keys)) {
-            if (group.size() > 1) {
+            if (CollectionUtils.size(group) > 1) {
                 try {
                     if (isRenewSameSlot(group, ttl)) {
-                        attempted += group.size();
+                        attempted += CollectionUtils.size(group);
                         continue;
                     }
                 } catch (RuntimeException ex) {
@@ -6786,12 +6815,12 @@ public class RunStore {
                     recordNotAttempted(notAttempted);
                     if (LogSampling.canAcquire("same-slot-renew-connection")) {
                         log.warn("same-slot renew hit a connection error runId={} keys={} (skipping timeout waits for the remaining {} keys)", runId,
-                                group.size(), notAttempted, ex);
+                                CollectionUtils.size(group), notAttempted, ex);
                     }
                     return;
                 }
             }
-            for (int i = 0; i < group.size(); i++) {
+            for (int i = 0; i < CollectionUtils.size(group); i++) {
                 String key = group.get(i);
                 try {
                     this.redis.expire(key, ttl);
@@ -6835,12 +6864,12 @@ public class RunStore {
      * 键的槽标识：有 {@code {...}} hash tag 取 tag，否则取整键（⇒ 无 tag 的键恒自成一槽）。
      */
     private static String slotOf(String key) {
-        int open = key.indexOf('{');
+        int open = Strings.CS.indexOf(key, "{");
         if (open < 0) {
             return key;
         }
-        int close = key.indexOf('}', open + 1);
-        return close <= open + 1 ? key : key.substring(open + 1, close);
+        int close = Strings.CS.indexOf(key, "}", open + 1);
+        return close <= open + 1 ? key : StringUtils.substring(key, open + 1, close);
     }
 
     /**
@@ -6859,7 +6888,8 @@ public class RunStore {
                 throw ex;
             }
             if (LogSampling.canAcquire("same-slot-renew-script-unavailable")) {
-                log.warn("same-slot renew script unavailable (falling back to per-key EXPIRE) keys={}", keys.size(), ex);
+                log.warn("same-slot renew script unavailable (falling back to per-key EXPIRE) keys={}",
+                        CollectionUtils.size(keys), ex);
             }
             return false;
         }
@@ -6868,11 +6898,11 @@ public class RunStore {
             return false;
         }
         String[] parts = statuses.split(",", -1);
-        if (parts.length != keys.size()) {
+        if (ArrayUtils.getLength(parts) != CollectionUtils.size(keys)) {
             return false;
         }
-        for (int i = 0; i < parts.length; i++) {
-            if ("-1".equals(parts[i].trim())) {
+        for (int i = 0; i < ArrayUtils.getLength(parts); i++) {
+            if (Objects.equals("-1", StringUtils.trim(parts[i]))) {
                 // 单键失败已在脚本内隔离（pcall）：只计数，其余键的续期不受影响
                 RedisDegradation.record(RedisDegradation.L139_RENEW_KEY);
                 if (LogSampling.canAcquire("renew-key-isolated-failure")) {
@@ -6980,7 +7010,7 @@ public class RunStore {
             if (result == SessionActivityRenewal.Result.FAILED) {
                 return false;
             }
-            if (RunSnapshot.SUSPENDED.equals(snapshot.getStatus())) {
+            if (Objects.equals(RunSnapshot.SUSPENDED, snapshot.getStatus())) {
                 touchBusinessActivity(runId, System.currentTimeMillis());
             }
             return true;
@@ -7006,7 +7036,7 @@ public class RunStore {
         // 不得只看自写心跳/空 emitter；有人在读（/runs/current、决策、重挂）就刷新业务活动锚点。
         // 注意写的是 <b>ai:activity</b>（业务活动锚点）而不是 ai:beat —— 后者只证明进程活着；
         // 而且只对 SUSPENDED 写（I5）：RUNNING 轮的活动证据只能来自它自己的业务帧/心跳。
-        if (RunSnapshot.SUSPENDED.equals(snapshot.getStatus())) {
+        if (Objects.equals(RunSnapshot.SUSPENDED, snapshot.getStatus())) {
             touchBusinessActivity(runId, System.currentTimeMillis());
         }
         return true;
@@ -7040,11 +7070,11 @@ public class RunStore {
         try {
             Boolean first = this.redis.opsForHash().putIfAbsent(decidedKey(runId), toolCallId, value);
             this.redis.expire(decidedKey(runId), ttlFor(runId));
-            if (Boolean.TRUE.equals(first)) {
+            if (BooleanUtils.isTrue(first)) {
                 return new DecisionClaim(true, value);
             }
             Object current = this.redis.opsForHash().get(decidedKey(runId), toolCallId);
-            return new DecisionClaim(false, ObjectUtils.toString(current, (String) null));
+            return new DecisionClaim(false, Objects.toString(current, null));
         } catch (Exception ex) {
             throw new AiStateUnavailableException("Failed to write decision guard " + toolCallId, ex);
         }
@@ -7099,12 +7129,12 @@ public class RunStore {
                     AiJsonUtils.OBJECT_MAPPER.writeValueAsString(pending), value, String.valueOf(ttlFor(runId).toMillis()),
                     expectedGuard, expectedClaimedEpoch <= 0L ? "" : String.valueOf(expectedClaimedEpoch),
                     StringUtils.defaultString(claimantId), StringUtils.defaultString(executionToken));
-            if (result == null || result.size() < 2) {
+            if (result == null || CollectionUtils.size(result) < 2) {
                 throw new AiStateUnavailableException("Decision script returned null " + pending.getToolCallId());
             }
             String recorded = String.valueOf(result.get(1));
             return new DecisionClaim(((Number) result.getFirst()).longValue() == 1L,
-                    recorded.isEmpty() ? null : recorded);
+                    StringUtils.isEmpty(recorded) ? null : recorded);
         } catch (AiStateUnavailableException ex) {
             throw ex;
         } catch (Exception ex) {
@@ -7121,7 +7151,7 @@ public class RunStore {
     public String decisionOf(String runId, String toolCallId) {
         try {
             Object value = this.redis.opsForHash().get(decidedKey(runId), toolCallId);
-            return ObjectUtils.toString(value, (String) null);
+            return Objects.toString(value, null);
         } catch (Exception ex) {
             RedisDegradation.record(RedisDegradation.A6_DECISION_GUARD_READ, ex);
             log.warn("decision guard read failed runId={} toolCallId={} (fail-closed: must not treat as undecided)", runId,
@@ -7138,8 +7168,7 @@ public class RunStore {
         if (raw == null) {
             return null;
         }
-        int sep = raw.indexOf('|');
-        return sep < 0 ? raw : raw.substring(0, sep);
+        return StringUtils.substringBefore(raw, "|");
     }
 
     /**
@@ -7213,7 +7242,7 @@ public class RunStore {
         try {
             byte[] key = xeventsKey(runId).getBytes(StandardCharsets.UTF_8);
             Long max = this.redis.execute((RedisCallback<Long>) connection -> {
-                List<ByteRecord> records = connection.xRevRange(key, Range.unbounded(),
+                List<ByteRecord> records = connection.streamCommands().xRevRange(key, Range.unbounded(),
                         Limit.limit().count(ACTIVITY_TAIL_PROBE));
                 if (CollectionUtils.isEmpty(records)) {
                     return 0L;
@@ -7243,12 +7272,15 @@ public class RunStore {
         }
         try {
             JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(raw);
-            if (HEARTBEAT_TYPE.equals(node.path("type").asText())) {
+            if (Objects.equals(HEARTBEAT_TYPE, node.path("type").asText())) {
                 return 0L;
             }
             JsonNode atMs = node.get("atMs");
             return atMs == null ? 0L : atMs.asLong();
         } catch (Exception ex) {
+            if (LogSampling.canAcquire("business-frame-at-ms-corrupt")) {
+                log.warn("business frame atMs read failed bytes={} (treated as 0)", ArrayUtils.getLength(raw), ex);
+            }
             return 0L;
         }
     }
@@ -7258,7 +7290,7 @@ public class RunStore {
      */
     private static byte[] frameFieldOf(ByteRecord record) {
         for (Map.Entry<byte[], byte[]> entry : record.getValue().entrySet()) {
-            if ("frame".equals(org.apache.commons.codec.binary.StringUtils.newStringUtf8(entry.getKey()))) {
+            if (Objects.equals("frame", org.apache.commons.codec.binary.StringUtils.newStringUtf8(entry.getKey()))) {
                 return entry.getValue();
             }
         }
@@ -7275,6 +7307,9 @@ public class RunStore {
             String raw = this.redis.opsForValue().get(beatKey(runId));
             return Long.parseLong(ObjectUtils.getIfNull(raw, "0"));
         } catch (Exception ex) {
+            if (LogSampling.canAcquire("last-beat-read-failed")) {
+                log.warn("last beat read failed runId={} (reported as 0)", runId, ex);
+            }
             return 0L;
         }
     }

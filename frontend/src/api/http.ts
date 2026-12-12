@@ -8,7 +8,7 @@
  */
 
 import axios, { AxiosError, type AxiosInstance, type AxiosRequestConfig } from 'axios'
-import { isObjectLike } from 'lodash'
+import { isBoolean, isObjectLike, isEmpty, isString } from 'lodash'
 import type { ApiErrorBody, ApiResponse } from '@/types/api'
 import { acceptLanguage } from '@/locales'
 import { translate } from '@/composables/useCopy'
@@ -49,7 +49,7 @@ export class ApiError extends Error {
 
 /** 判断是否为业务信封（AI 裸对象没有 success 字段）。 */
 function isApiResponse(body: unknown): body is ApiResponse<unknown> {
-  return isObjectLike(body) && typeof (body as ApiResponse<unknown>).success === 'boolean'
+  return isObjectLike(body) && isBoolean((body as ApiResponse<unknown>).success)
 }
 
 function readBodyField(body: unknown, key: 'code' | 'message'): string | null {
@@ -57,7 +57,7 @@ function readBodyField(body: unknown, key: 'code' | 'message'): string | null {
     return null
   }
   const value = (body as ApiErrorBody)[key]
-  return typeof value === 'string' && value.length > 0 ? value : null
+  return isString(value) && !isObjectLike(value) && !isEmpty(value) ? value : null
 }
 
 /** 诊断面：技术细节只进 console，不进用户可见串（A10 R-06）。 */
@@ -151,8 +151,8 @@ export const http: AxiosInstance = axios.create({
  */
 http.interceptors.request.use((config) => {
   config.headers.set('Accept-Language', acceptLanguage())
-  const url = typeof config.url === 'string' ? config.url : ''
-  if (url && isAiConversationPath(url)) {
+  const url = isString(config.url) ? config.url : ''
+  if (!isEmpty(url) && isAiConversationPath(url)) {
     /**
      * 只补**缺省**：调用方显式给的 `X-Tenant-Id` / `X-User-Id` 优先。
      *

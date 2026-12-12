@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Service;
@@ -50,7 +51,7 @@ public class ExportFilterConditionValidator {
      */
     public List<ExportJobInput.Item> buildDraftItems(List<String> defCodes, JsonNode conditions) {
         List<String> selected = distinctCodes(defCodes);
-        if (selected.isEmpty()) {
+        if (CollectionUtils.isEmpty(selected)) {
             return List.of();
         }
         Map<String, Map<String, Object>> values = new LinkedHashMap<>();
@@ -64,7 +65,7 @@ public class ExportFilterConditionValidator {
                 addDraftEntry(selected, schemas, values, entry);
             }
         }
-        List<ExportJobInput.Item> items = new ArrayList<>(selected.size());
+        List<ExportJobInput.Item> items = new ArrayList<>(CollectionUtils.size(selected));
         for (String defCode : selected) {
             items.add(new ExportJobInput.Item(defCode, values.get(defCode)));
         }
@@ -78,7 +79,7 @@ public class ExportFilterConditionValidator {
         if (CollectionUtils.isEmpty(items)) {
             return List.of();
         }
-        List<ExportJobInput.Item> safe = new ArrayList<>(items.size());
+        List<ExportJobInput.Item> safe = new ArrayList<>(CollectionUtils.size(items));
         Map<String, Map<String, ExportFilterDefinition>> schemas = new LinkedHashMap<>();
         for (ExportJobInput.Item item : items) {
             if (item == null || StringUtils.isBlank(item.defCode())) {
@@ -94,7 +95,7 @@ public class ExportFilterConditionValidator {
     private Map<String, Object> sanitizeConditions(Map<String, ExportFilterDefinition> declared,
                                                    Map<String, Object> conditions) {
         Map<String, Object> safe = new LinkedHashMap<>();
-        if (conditions == null || conditions.isEmpty()) {
+        if (MapUtils.isEmpty(conditions)) {
             return safe;
         }
         for (Map.Entry<String, Object> entry : conditions.entrySet()) {
@@ -140,7 +141,7 @@ public class ExportFilterConditionValidator {
         if (owner != null) {
             return selected.contains(owner) ? List.of(owner) : List.of();
         }
-        if (TaxUnitCatalog.COMMON_FIELD_CODE.equals(fieldCode) || selected.size() == 1) {
+        if (TaxUnitCatalog.COMMON_FIELD_CODE.equals(fieldCode) || CollectionUtils.size(selected) == 1) {
             return selected;
         }
         return List.of();
@@ -188,7 +189,7 @@ public class ExportFilterConditionValidator {
         for (NormalizedField field : normalizeValues(item.defCode(), schema, item.conditions())) {
             fields.add(Map.of("fieldCode", field.key(), "operator", field.operator(), "value", field.value()));
         }
-        Map<String, Object> conditions = fields.isEmpty() ? Map.of() : Map.of("fields", fields);
+        Map<String, Object> conditions = CollectionUtils.isEmpty(fields) ? Map.of() : Map.of("fields", fields);
         return new ExportJobInput.Item(item.defCode(), conditions);
     }
 
@@ -240,7 +241,7 @@ public class ExportFilterConditionValidator {
         if (!(value instanceof List<?> values)) {
             throw new IllegalArgumentException("Export multi-select value must be a list");
         }
-        if (values.isEmpty()) {
+        if (CollectionUtils.isEmpty(values)) {
             return null;
         }
         List<String> selected = new ArrayList<>();
@@ -250,7 +251,7 @@ public class ExportFilterConditionValidator {
                 selected.add(text);
             }
         }
-        if (selected.isEmpty()) {
+        if (CollectionUtils.isEmpty(selected)) {
             return null;
         }
         if (TaxUnitCatalog.COMMON_FIELD_CODE.equals(definition.key())) {

@@ -5,6 +5,7 @@ import com.example.configmgr.ai.tool.AiContext;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -13,6 +14,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 public final class CorrectionPrefixes {
 
@@ -49,7 +51,7 @@ public final class CorrectionPrefixes {
             if (extra == null) {
                 return "";
             }
-            return ObjectUtils.toString(extra.get(EXPORT_CORRECTION_PREFIX_KEY), "");
+            return Objects.toString(extra.get(EXPORT_CORRECTION_PREFIX_KEY), "");
         } catch (RuntimeException ex) {
             throw normalizationFailure(ex);
         }
@@ -97,7 +99,7 @@ public final class CorrectionPrefixes {
                 return "";
             }
             Map<String, Object> extra = AiContext.fromMap(snapshot.getContext()).getExtra();
-            return extra == null ? "" : ObjectUtils.toString(extra.get(PARKED_FULL_TEXT_KEY), "");
+            return extra == null ? "" : Objects.toString(extra.get(PARKED_FULL_TEXT_KEY), "");
         } catch (RuntimeException ex) {
             throw normalizationFailure(ex);
         }
@@ -108,20 +110,20 @@ public final class CorrectionPrefixes {
      */
     public static List<Message> historyWithSingleCorrectionPrefix(List<Message> history, String prefix) {
         try {
-            if (history == null || history.isEmpty() || StringUtils.isEmpty(prefix)) {
+            if (CollectionUtils.isEmpty(history) || StringUtils.isEmpty(prefix)) {
                 return history == null ? List.of() : new ArrayList<>(history);
             }
             int lastRealUser = lastRealUserIndex(history);
-            List<Message> sanitized = new ArrayList<>(history.size());
+            List<Message> sanitized = new ArrayList<>(CollectionUtils.size(history));
             boolean prefixRetained = false;
-            for (int i = 0; i < history.size(); i++) {
+            for (int i = 0; i < CollectionUtils.size(history); i++) {
                 Message message = history.get(i);
                 if (!(message instanceof AssistantMessage assistant) || i <= lastRealUser) {
                     sanitized.add(message);
                     continue;
                 }
                 String text = assistant.getText();
-                if (!StringUtils.startsWith(text, prefix)) {
+                if (!Strings.CS.startsWith(text, prefix)) {
                     sanitized.add(assistant);
                     continue;
                 }
@@ -129,7 +131,7 @@ public final class CorrectionPrefixes {
                 if (!prefixRetained) {
                     sanitized.add(copyAssistantWithText(assistant, withSingleCorrectionPrefix(text, prefix)));
                     prefixRetained = true;
-                } else if (assistant.hasToolCalls() || !suffix.isEmpty()) {
+                } else if (assistant.hasToolCalls() || StringUtils.isNotEmpty(suffix)) {
                     sanitized.add(copyAssistantWithText(assistant, suffix));
                 }
             }
@@ -140,7 +142,7 @@ public final class CorrectionPrefixes {
     }
 
     static String withSingleCorrectionPrefix(String text, String prefix) {
-        if (StringUtils.isEmpty(text) || StringUtils.isEmpty(prefix) || !text.startsWith(prefix + prefix)) {
+        if (StringUtils.isEmpty(text) || StringUtils.isEmpty(prefix) || !Strings.CS.startsWith(text, prefix + prefix)) {
             return text;
         }
         return prefix + stripLeadingCorrectionPrefix(text, prefix);
@@ -151,10 +153,10 @@ public final class CorrectionPrefixes {
             return text;
         }
         int suffixStart = 0;
-        while (text.startsWith(prefix, suffixStart)) {
-            suffixStart += prefix.length();
+        while (Strings.CS.indexOf(text, prefix, suffixStart) == suffixStart) {
+            suffixStart += StringUtils.length(prefix);
         }
-        return text.substring(suffixStart);
+        return StringUtils.substring(text, suffixStart);
     }
 
     static final class StreamState {
@@ -174,14 +176,14 @@ public final class CorrectionPrefixes {
             if (!this.matching || chunk == null) {
                 return chunk;
             }
-            StringBuilder emitted = new StringBuilder(chunk.length());
-            for (int i = 0; i < chunk.length(); i++) {
+            StringBuilder emitted = new StringBuilder(StringUtils.length(chunk));
+            for (int i = 0; i < StringUtils.length(chunk); i++) {
                 char current = chunk.charAt(i);
                 if (!this.matching) {
                     emitted.append(current);
                 } else if (current == this.prefix.charAt(this.pending.length())) {
                     this.pending.append(current);
-                    if (this.pending.length() == this.prefix.length()) {
+                    if (this.pending.length() == StringUtils.length(this.prefix)) {
                         this.pending.setLength(0);
                         this.matching = false;
                     }
@@ -207,7 +209,7 @@ public final class CorrectionPrefixes {
     }
 
     private static int lastRealUserIndex(List<Message> history) {
-        for (int i = history.size() - 1; i >= 0; i--) {
+        for (int i = CollectionUtils.size(history) - 1; i >= 0; i--) {
             if (history.get(i) instanceof UserMessage message && !SyntheticMessages.isSynthetic(message)) {
                 return i;
             }

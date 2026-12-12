@@ -7,6 +7,7 @@ import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.poi.ss.usermodel.CellStyle;
@@ -32,6 +33,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 @Service
 public class ExcelTemplateBuilder {
@@ -46,14 +48,14 @@ public class ExcelTemplateBuilder {
             throw new CodedIllegalArgumentException(ErrorCodes.ILLEGAL_ARGUMENT,
                     "Definition fields must not be null");
         }
-        List<List<Map<String, String>>> enumOptions = parseEnumOptions(fields);
+        List<Optional<List<Map<String, String>>>> enumOptions = parseEnumOptions(fields);
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
             XSSFSheet dataSheet = wb.createSheet(def.getName());
 
             // Header row
             XSSFRow header = dataSheet.createRow(0);
             CellStyle headerStyle = createHeaderStyle(wb);
-            for (int c = 0; c < fields.size(); c++) {
+            for (int c = 0; c < CollectionUtils.size(fields); c++) {
                 ConfigField f = fields.get(c);
                 XSSFCell cell = header.createCell(c);
                 cell.setCellValue((f.isRequired() ? "*" : "") + f.getLabel());
@@ -88,22 +90,23 @@ public class ExcelTemplateBuilder {
     }
 
     private void addDictSheet(XSSFWorkbook wb, List<ConfigField> fields,
-                              List<List<Map<String, String>>> enumOptions) {
+                              List<Optional<List<Map<String, String>>>> enumOptions) {
         XSSFSheet dict = wb.createSheet("_dict");
         wb.setSheetHidden(wb.getSheetIndex("_dict"), true);
         int col = 0;
-        for (int fieldIndex = 0; fieldIndex < fields.size(); fieldIndex++) {
-            List<Map<String, String>> opts = enumOptions.get(fieldIndex);
-            if (opts == null) {
+        for (int fieldIndex = 0; fieldIndex < CollectionUtils.size(fields); fieldIndex++) {
+            Optional<List<Map<String, String>>> maybeOptions = enumOptions.get(fieldIndex);
+            if (maybeOptions.isEmpty()) {
                 continue;
             }
+            List<Map<String, String>> opts = maybeOptions.get();
             ConfigField f = fields.get(fieldIndex);
             XSSFRow labelRow = dict.getRow(0);
             if (labelRow == null) {
                 labelRow = dict.createRow(0);
             }
             labelRow.createCell(col).setCellValue(f.getCode());
-            for (int i = 0; i < opts.size(); i++) {
+            for (int i = 0; i < CollectionUtils.size(opts); i++) {
                 XSSFRow row = dict.getRow(i + 1);
                 if (row == null) {
                     row = dict.createRow(i + 1);
@@ -117,7 +120,7 @@ public class ExcelTemplateBuilder {
     }
 
     private void addDataValidations(XSSFWorkbook wb, XSSFSheet dataSheet,
-                                    List<List<Map<String, String>>> enumOptions) {
+                                    List<Optional<List<Map<String, String>>>> enumOptions) {
         XSSFSheet dict = wb.getSheet("_dict");
         if (dict == null) {
             return;
@@ -125,12 +128,13 @@ public class ExcelTemplateBuilder {
         XSSFDataValidationHelper dvHelper = new XSSFDataValidationHelper(dataSheet);
 
         int dictCol = 0;
-        for (int c = 0; c < enumOptions.size(); c++) {
-            List<Map<String, String>> opts = enumOptions.get(c);
-            if (opts == null) {
+        for (int c = 0; c < CollectionUtils.size(enumOptions); c++) {
+            Optional<List<Map<String, String>>> maybeOptions = enumOptions.get(c);
+            if (maybeOptions.isEmpty()) {
                 continue;
             }
-            int optCount = opts.size();
+            List<Map<String, String>> opts = maybeOptions.get();
+            int optCount = CollectionUtils.size(opts);
             String dictSheetName = "_dict";
             String formula = "'" + dictSheetName + "'!$" + CellReference.convertNumToColString(dictCol)
                     + "$2:$" + CellReference.convertNumToColString(dictCol) + "$" + (optCount + 1);
@@ -147,8 +151,8 @@ public class ExcelTemplateBuilder {
         }
     }
 
-    private static List<List<Map<String, String>>> parseEnumOptions(List<ConfigField> fields) {
-        List<List<Map<String, String>>> parsed = new ArrayList<>(fields.size());
+    private static List<Optional<List<Map<String, String>>>> parseEnumOptions(List<ConfigField> fields) {
+        List<Optional<List<Map<String, String>>>> parsed = new ArrayList<>(CollectionUtils.size(fields));
         for (ConfigField field : fields) {
             parsed.add(parseEnumOptions(field));
         }
@@ -156,11 +160,12 @@ public class ExcelTemplateBuilder {
     }
 
     /**
-     * 解析一次 ENUM 的 optionsJson，供 _dict 与 validation 共用；null = 非 ENUM 或未配置。
+     * 解析一次 ENUM 的 optionsJson，供 _dict 与 validation 共用；empty = 非 ENUM 或未配置，
+     * 空列表 = ENUM 已配置但没有任何选项。
      */
-    private static List<Map<String, String>> parseEnumOptions(ConfigField field) {
+    private static Optional<List<Map<String, String>>> parseEnumOptions(ConfigField field) {
         if (field.getFieldType() != ConfigField.FieldType.ENUM || field.getOptionsJson() == null) {
-            return null;
+            return Optional.empty();
         }
         try {
             List<Map<String, String>> options = AiJsonUtils.OBJECT_MAPPER.readValue(field.getOptionsJson(),
@@ -169,7 +174,7 @@ public class ExcelTemplateBuilder {
             if (options == null || options.contains(null)) {
                 throw invalidOptions(field, null);
             }
-            return options;
+            return Optional.of(options);
         } catch (JsonProcessingException ex) {
             throw invalidOptions(field, ex);
         }
@@ -189,7 +194,7 @@ public class ExcelTemplateBuilder {
         XSSFRow codeRow = meta.createRow(1);
         labelRow.createCell(0).setCellValue("def_code");
         codeRow.createCell(0).setCellValue(defCode);
-        for (int i = 0; i < fields.size(); i++) {
+        for (int i = 0; i < CollectionUtils.size(fields); i++) {
             labelRow.createCell(i + 1).setCellValue(fields.get(i).getLabel());
             codeRow.createCell(i + 1).setCellValue(fields.get(i).getCode());
         }

@@ -39,7 +39,7 @@
         />
       </div>
       <p
-          v-if="visibleLaunchError !== ''"
+          v-if="!isEmpty(visibleLaunchError)"
           class="pt-[10px] text-[12.5px] text-[#c0392b]"
           role="alert"
           data-testid="export-filter-launch-error"
@@ -66,7 +66,7 @@
 
 <script setup lang="ts">
 import {computed, nextTick, onMounted, ref, watch} from 'vue'
-import {cloneDeep, isEqual} from 'lodash'
+import {cloneDeep, defaultTo, isEmpty, isEqual} from 'lodash'
 import {useI18n} from 'vue-i18n'
 import ExportFilterFields from './ExportFilterFields.vue'
 import ExportFilterForm from './ExportFilterForm.vue'
@@ -132,24 +132,35 @@ function cloneItems(items: readonly ExportFilterItemInput[]): ExportFilterItemIn
   return cloneDeep(items as ExportFilterItemInput[])
 }
 
+/** inline 草稿恢复结果：`applied=false` 即未采用；`values` 回退 `currentValues` 副本（永不为 null）。 */
+interface RestoredInlineValues {
+  /** 是否采用了父级草稿（inline + 提供 restoreDraft + revision/fingerprint 均未变）。 */
+  applied: boolean
+  /** 采用草稿时为草稿副本；未采用时回退 `currentValues` 副本。 */
+  values: ExportFilterItemInput[]
+}
+
 /**
  * inline 卡片的草稿恢复：父级从既有表单草稿存储取得信封，profile 未变才采用。
  *
  * <p>inline 模式拿的是快照里的 schema/revision，不走 {@link initializeSchema}；因此恢复必须在
  * 初始化 ref 时完成，否则第二次刷新后 `part.exportFilterDraft` 缺失就只剩权威空值。
+ *
+ * <p>onMounted 与初始化共用同一结果判定（提供了草稿但 `applied=false` ⇒ 通知父级清存储）。
  */
-function restoredInlineValues(): ExportFilterItemInput[] | null {
+function restoredInlineValues(): RestoredInlineValues {
   const restore = props.restoreDraft
   if (!props.inline || restore === null) {
-    return null
+    return {applied: false, values: cloneItems(props.currentValues)}
   }
   if ((props.revision ?? null) !== restore.revision || props.fingerprint !== restore.fingerprint) {
-    return null
+    return {applied: false, values: cloneItems(props.currentValues)}
   }
-  return cloneItems(restore.values)
+  return {applied: true, values: cloneItems(restore.values)}
 }
 
-const draft = ref<ExportFilterItemInput[]>(cloneItems(restoredInlineValues() ?? props.currentValues))
+const restoredAtInit = restoredInlineValues()
+const draft = ref<ExportFilterItemInput[]>(restoredAtInit.values)
 /** 服务端返回（或父级提供）的权威值：草稿与它相等即视为“没有未提交编辑”。 */
 const baselineValues = ref<ExportFilterItemInput[]>(cloneItems(props.currentValues))
 const activeSchema = ref<ExportFilterSchema[]>(props.schema ?? [])
@@ -164,7 +175,7 @@ let schemaLoaded = props.schema !== undefined
 let schemaRequestSeq = 0
 
 onMounted(() => {
-  if (props.inline && props.restoreDraft !== null && restoredInlineValues() === null) {
+  if (props.inline && props.restoreDraft !== null && !restoredInlineValues().applied) {
     // 服务端方案已变化：草稿作废，由父级清存储。
     emit('draftRejected')
   }
@@ -196,7 +207,7 @@ watch(
       if (revision === previousRevision) {
         // 只读实例（已决/提交在途）：同一 revision 下 currentValues 变化也要重新水合，
         // 让 submittedValues/权威值在提交回包前后都能落到卡体；可编辑实例保持本地草稿。
-        if (props.readonly === true && !isEqual(currentValues, draft.value)) {
+        if (defaultTo(props.readonly, false) && !isEqual(currentValues, draft.value)) {
           baselineValues.value = cloneItems(currentValues)
           draft.value = cloneItems(currentValues)
           activeFingerprint.value = fingerprint
@@ -313,7 +324,7 @@ function submitInline(items: ExportFilterItemInput[]): void {
 }
 
 async function submit(): Promise<void> {
-  if (props.readonly || launchOwner !== null || (!props.inline && fieldsRef.value?.validate() !== true)) {
+  if (props.readonly || launchOwner !== null || (!props.inline && !defaultTo(fieldsRef.value?.validate(), false))) {
     return
   }
   const input = currentInput()

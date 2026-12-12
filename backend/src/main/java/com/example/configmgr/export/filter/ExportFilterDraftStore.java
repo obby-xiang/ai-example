@@ -6,6 +6,7 @@ import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
@@ -65,10 +66,9 @@ public class ExportFilterDraftStore {
 
     private final StringRedisTemplate redis;
 
-
     private final Duration ttl;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public ExportFilterDraftStore(@NonNull StringRedisTemplate redis, @NonNull AiProperties properties) {
         this.redis = Objects.requireNonNull(redis, "redis");
         this.ttl = Objects.requireNonNull(properties, "properties").getEffectiveSessionContentTtl();
@@ -154,7 +154,9 @@ public class ExportFilterDraftStore {
     }
 
     private static String escape(String value) {
-        return value.replace("%", "%25").replace("{", "%7B").replace("}", "%7D").replace(":", "%3A");
+        return StringUtils.replaceEach(value,
+                new String[]{"%", "{", "}", ":"},
+                new String[]{"%25", "%7B", "%7D", "%3A"});
     }
 
     private String writeValue(Object value) {

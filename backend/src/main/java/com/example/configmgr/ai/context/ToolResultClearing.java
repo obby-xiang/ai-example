@@ -4,6 +4,7 @@ import com.example.configmgr.ai.memory.RunMemoryMerge;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 
@@ -70,7 +71,7 @@ public final class ToolResultClearing {
     public record Plan(List<Message> messages, List<Cleared> cleared, int savedTokens) {
 
         public boolean changed() {
-            return !this.cleared.isEmpty();
+            return CollectionUtils.isNotEmpty(this.cleared);
         }
 
         public List<String> clearedIds() {
@@ -108,11 +109,11 @@ public final class ToolResultClearing {
             return new Plan(ObjectUtils.getIfNull(messages, List.of()), List.of(), 0);
         }
         List<Slot> slots = collectSlots(messages);
-        if (slots.isEmpty()) {
+        if (CollectionUtils.isEmpty(slots)) {
             return new Plan(messages, List.of(), 0);
         }
         ClearingPlan clearing = planClearing(messages, slots, keepToolPairs, protectedToolCallIds, protectedRunIds);
-        if (clearing.cleared().isEmpty()) {
+        if (CollectionUtils.isEmpty(clearing.cleared())) {
             return new Plan(messages, List.of(), 0);
         }
         List<Message> out = applyClearing(messages, clearing.replacements());
@@ -123,13 +124,13 @@ public final class ToolResultClearing {
 
     private static List<Slot> collectSlots(List<Message> messages) {
         List<Slot> slots = new ArrayList<>();
-        for (int i = 0; i < messages.size(); i++) {
+        for (int i = 0; i < CollectionUtils.size(messages); i++) {
             Message message = messages.get(i);
             if (!(message instanceof ToolResponseMessage toolResponse)) {
                 continue;
             }
             List<ToolResponseMessage.ToolResponse> responses = toolResponse.getResponses();
-            for (int j = 0; j < responses.size(); j++) {
+            for (int j = 0; j < CollectionUtils.size(responses); j++) {
                 ToolResponseMessage.ToolResponse response = responses.get(j);
                 slots.add(new Slot(i, j, response.id(), response.name(), response.responseData()));
             }
@@ -142,7 +143,8 @@ public final class ToolResultClearing {
         Set<String> protectedIds = ObjectUtils.getIfNull(protectedToolCallIds, Set.of());
         Set<String> protectedRuns = ObjectUtils.getIfNull(protectedRunIds, Set.of());
         // pin 窗口 = 最后 keepToolPairs 条（按"工具结果条数"数对，与 keep-tool-pairs 的键名一致）
-        int pinnedFrom = keepToolPairs <= 0 ? slots.size() : Math.max(0, slots.size() - keepToolPairs);
+        int pinnedFrom = keepToolPairs <= 0 ? CollectionUtils.size(slots)
+                : Math.max(0, CollectionUtils.size(slots) - keepToolPairs);
         List<Cleared> cleared = new ArrayList<>();
         Map<Integer, Map<Integer, String>> replacements = new HashMap<>();
         int savedTokens = 0;
@@ -151,7 +153,7 @@ public final class ToolResultClearing {
             if (slot.toolCallId() != null && protectedIds.contains(slot.toolCallId())) {
                 continue;
             }
-            if (!protectedRuns.isEmpty() && isInProtectedRun(messages.get(slot.messageIndex()), protectedRuns)) {
+            if (CollectionUtils.isNotEmpty(protectedRuns) && isInProtectedRun(messages.get(slot.messageIndex()), protectedRuns)) {
                 continue;
             }
             if (isAlreadyCleared(slot.data())) {
@@ -168,8 +170,8 @@ public final class ToolResultClearing {
     }
 
     private static List<Message> applyClearing(List<Message> messages, Map<Integer, Map<Integer, String>> replacements) {
-        List<Message> out = new ArrayList<>(messages.size());
-        for (int i = 0; i < messages.size(); i++) {
+        List<Message> out = new ArrayList<>(CollectionUtils.size(messages));
+        for (int i = 0; i < CollectionUtils.size(messages); i++) {
             Map<Integer, String> patch = replacements.get(i);
             if (patch == null) {
                 out.add(messages.get(i));
@@ -199,7 +201,7 @@ public final class ToolResultClearing {
      * 是否已是占位符（幂等判据：只认当前唯一占位符）。
      */
     public static boolean isAlreadyCleared(String data) {
-        return data != null && data.startsWith(PLACEHOLDER_PREFIX);
+        return data != null && Strings.CS.startsWith(data, PLACEHOLDER_PREFIX);
     }
 
     /**

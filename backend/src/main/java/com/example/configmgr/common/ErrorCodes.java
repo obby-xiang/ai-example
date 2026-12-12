@@ -556,8 +556,8 @@ public final class ErrorCodes {
     /**
      * 终局失败派生码：工具预算耗尽（收尾指令被连续无视）+ <b>本轮已执行过工具</b>。
      *
-     * <p>为什么需要它（C13）：{@code TOOL_BUDGET_EXHAUSTED} 原先只在"轮内拦下某一步"时出现，
-     * 作为<b>整轮失败码</b>是 C13 新引入的（收尾被无视不再冒充 {@code CONTEXT_OVERFLOW}）。
+     * <p>为什么需要它（C13）：{@code TOOL_BUDGET_EXHAUSTED} 作为<b>整轮失败码</b>是 C13 引入的
+     * （不用于"轮内拦下某一步"的提示；收尾被无视不再冒充 {@code CONTEXT_OVERFLOW}）。
      * 派生规则与既有 {@code *_AFTER_TOOL_SIDE_EFFECT} 同源：{@code failureCode(base, sideEffect, emitted)}
      * 只会返回<b>已登记</b>的组合，未登记就退回基础码 —— 所以这里必须显式登记，否则"本轮已执行工具"
      * 这条现场信息会被静默丢掉，用户会按"重试一次就好"处理一件已经产生副作用的事。

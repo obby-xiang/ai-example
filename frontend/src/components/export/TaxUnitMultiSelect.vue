@@ -31,7 +31,7 @@
 
 <script setup lang="ts">
 import {computed, ref} from 'vue'
-import {uniq} from 'lodash'
+import {includes, isEmpty, toLower, trim, uniq} from 'lodash'
 import {ElOption, ElSelect} from 'element-plus'
 import type {ExportFilterOption} from '@/types/export-filter'
 
@@ -67,10 +67,10 @@ const filteredOptions = computed(() => {
   const selected = new Set(props.modelValue)
   const selectedOptions = props.modelValue.map((value) => props.options.find((option) => option.value === value)
       ?? {value, label: value})
-  const keyword = query.value.trim().toLowerCase()
-  const visible = keyword === ''
+  const keyword = toLower(trim(query.value))
+  const visible = isEmpty(keyword)
       ? props.options
-      : props.options.filter((option) => `${option.value} ${option.label ?? ''}`.toLowerCase().includes(keyword))
+      : props.options.filter((option) => includes(toLower(`${option.value} ${option.label ?? ''}`), keyword))
   return [...selectedOptions, ...visible.filter((option) => !selected.has(option.value))]
 })
 

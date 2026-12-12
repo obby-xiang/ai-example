@@ -184,7 +184,7 @@ public final class IdentityBoundChatMemoryAdvisor implements BaseChatMemoryAdvis
      */
     private static TenantUser resolveIdentity(ChatClientRequest chatClientRequest) {
         ToolExecutionEnvelope envelope = envelopeOf(chatClientRequest);
-        TenantUser fromRecord = envelope != null && RunIdentityScope.usable(envelope.tenantId(), envelope.userId())
+        TenantUser fromRecord = envelope != null && RunIdentityScope.isUsable(envelope.tenantId(), envelope.userId())
                 ? new TenantUser(envelope.tenantId(), envelope.userId()) : null;
         return fromRecord != null ? fromRecord : RequestContextUtils.currentOrNull();
     }
@@ -195,7 +195,7 @@ public final class IdentityBoundChatMemoryAdvisor implements BaseChatMemoryAdvis
      * <p>信封由本轮请求边界冻结（{@code ResilientChatService#toolContext}），随
      * {@code ToolCallingChatOptions.toolContext} 进请求；它不是客户端可填的字段，因此可作身份与
      * 轮次归属的来源。旧快照的 {@code 0/0} 信封<b>没有身份</b>（返回的信封仍可用于 runId，
-     * 身份侧由 {@link RunIdentityScope#usable} 判定）。
+     * 身份侧由 {@link RunIdentityScope#isUsable} 判定）。
      */
     private static ToolExecutionEnvelope envelopeOf(ChatClientRequest chatClientRequest) {
         return ToolExecutionEnvelope.fromToolContext(toolContextOf(chatClientRequest));

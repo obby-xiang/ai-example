@@ -4,7 +4,7 @@ import com.example.configmgr.config.AppProperties;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.repo.JobRepository;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.collections4.MapUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -198,7 +199,7 @@ public class JobCancellationRegistry {
      * 当前正在登记（可能仍在跑）的作业数。
      */
     public int registeredJobs() {
-        return this.flags.size();
+        return MapUtils.size(this.flags);
     }
 
     // ── 内部 ────────────────────────────────────────────────────────────────
@@ -240,7 +241,7 @@ public class JobCancellationRegistry {
     private boolean isRedisFlagWritten(Long jobId, String requestedBy, long version) {
         try {
             Long written = this.redis.execute(WRITE_MONOTONIC_CANCEL_SCRIPT, List.of(keyFor(jobId)),
-                    Long.toString(version), version + "|" + StringUtils.defaultString(requestedBy, "unknown"),
+                    Long.toString(version), version + "|" + Objects.toString(requestedBy, "unknown"),
                     Long.toString(this.cancelTtl.toMillis()));
             return written != null && written > 0L;
         } catch (Exception ex) {
@@ -253,11 +254,11 @@ public class JobCancellationRegistry {
     /**
      * 一次取消的落地形态。
      *
-     * @param redisWritten DB 取消版本的 Redis 加速镜像是否写入成功
+     * @param redisWritten  DB 取消版本的 Redis 加速镜像是否写入成功
      * @param wokeInProcess 本进程加速态是否"本次刚置位"（并已唤起当时存在的监听者）。
      *                      false = 本实例没有该作业的本地登记 / 该作业在本实例已置位过；
      *                      作业线程仍在别的进程或已死时，靠分片轮询 Redis 兜住。
-     * @param key Redis 键名（取证）
+     * @param key           Redis 键名（取证）
      */
     public record CancelResult(boolean redisWritten, boolean wokeInProcess, Long jobId, String key) {
     }

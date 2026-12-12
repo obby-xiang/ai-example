@@ -147,7 +147,7 @@ class GenerativeFormDisclosureTest {
 
     @Test
     void guardBeanIsWiredForTheTool() {
-        assertThat(guard.supports(GenerativeFormRules.TOOL_NAME)).isTrue();
+        assertThat(guard.isSupported(GenerativeFormRules.TOOL_NAME)).isTrue();
     }
 
     /** 与 TC15 同一取证面：只读端点 {@code GET /api/ai/tools} 必须与披露集同源。 */

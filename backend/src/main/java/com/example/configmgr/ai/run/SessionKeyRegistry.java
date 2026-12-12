@@ -4,10 +4,12 @@ import com.example.configmgr.ai.feedback.RedisFeedbackStore;
 import com.example.configmgr.ai.observe.SettlementObservationStore;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
+import org.apache.commons.collections4.CollectionUtils;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Function;
 
 /**
@@ -151,13 +153,20 @@ public final class SessionKeyRegistry {
     /**
      * run 级登记条数（20：9 心跳 + 5 读侧追加〔含取号计数器〕+ 6 随写）。
      */
-    public static final int RUN_KEY_COUNT = RUN_KEYS.size();
+    public static final int RUN_KEY_COUNT = CollectionUtils.size(RUN_KEYS);
 
     private SessionKeyRegistry() {
     }
 
     private static List<RunKey> runKeys() {
         List<RunKey> keys = new ArrayList<>();
+        addHeartbeatKeys(keys);
+        addReadKeys(keys);
+        addWriteKeys(keys);
+        return List.copyOf(keys);
+    }
+
+    private static void addHeartbeatKeys(List<RunKey> keys) {
         // 1) 挂起期心跳面（9 类）：会话活着，卡的后台数据就活着
         keys.add(new RunKey(RunStore.RUN_PREFIX, runId -> RunStore.runScopedKey(RunStore.RUN_PREFIX, runId),
                 List.of(Renewal.HEARTBEAT), "轮快照（含挂起中的 assistant(tool_calls)）"));
@@ -182,6 +191,9 @@ public final class SessionKeyRegistry {
         keys.add(new RunKey(RunStore.TERMINAL_OUTBOX_PREFIX,
                 runId -> RunStore.runScopedKey(RunStore.TERMINAL_OUTBOX_PREFIX, runId),
                 List.of(Renewal.HEARTBEAT), "终态待转发 outbox（relay 未完成前与 run 同寿）"));
+    }
+
+    private static void addReadKeys(List<RunKey> keys) {
         // 2) 读侧续期面追加（契约位 / 决策 guard / fence / 取消信号）
         keys.add(new RunKey(RunStore.REQ_PREFIX, runId -> RunStore.runScopedKey(RunStore.REQ_PREFIX, runId),
                 List.of(Renewal.READ), "请求帧已发位（L0 契约位）"));
@@ -195,6 +207,9 @@ public final class SessionKeyRegistry {
                 "取号计数器（per-run、与租约键同槽；与 fence 同面同寿）"));
         keys.add(new RunKey(CancellationRegistry.CANCEL_PREFIX, CancellationRegistry::cancelKey, List.of(Renewal.READ),
                 "取消标志（带身份段；随会话共亡）"));
+    }
+
+    private static void addWriteKeys(List<RunKey> keys) {
         // 3) 随写续期（只登记）
         keys.add(new RunKey(RunStore.BEAT_PREFIX,
                 runId -> TenantKeyScope.scoped(RunStore.BEAT_PREFIX, runId), List.of(Renewal.WRITE),
@@ -211,7 +226,6 @@ public final class SessionKeyRegistry {
         keys.add(new RunKey(SettlementObservationStore.KEY_PREFIX,
                 runId -> TenantKeyScope.scoped(SettlementObservationStore.KEY_PREFIX, runId), List.of(Renewal.WRITE),
                 "工具结算观测位（裸前缀 + 身份段；随会话续期）"));
-        return List.copyOf(keys);
     }
 
     private static List<Entry> buildEntries() {
@@ -245,8 +259,8 @@ public final class SessionKeyRegistry {
      * 拼键的真实入口；这里用固定身份占位，只服务文档/断言里的键形展示。
      */
     private static String sampleKey(String prefix) {
-        if (RunStore.BEAT_PREFIX.equals(prefix) || RunStore.ACTIVITY_PREFIX.equals(prefix)
-                || SettlementObservationStore.KEY_PREFIX.equals(prefix)) {
+        if (Objects.equals(RunStore.BEAT_PREFIX, prefix) || Objects.equals(RunStore.ACTIVITY_PREFIX, prefix)
+                || Objects.equals(SettlementObservationStore.KEY_PREFIX, prefix)) {
             return TenantKeyScope.scoped(prefix, 1L, 1L, "<runId>");
         }
         return RunKeyScope.scoped(prefix, 1L, 1L, "<runId>");

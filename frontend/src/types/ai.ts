@@ -17,6 +17,7 @@ import type {
   ToolPreflightSummary,
   TruncationNoticeCode
 } from './sse'
+import { toUpper } from 'lodash'
 import type { FormSpec, FormValueIssue } from './form-schema'
 import type { TaskStatus } from './task'
 import type { ResultView } from './resultview'
@@ -1150,7 +1151,7 @@ export function summarizeHistory(history: AiHistory): AiHistorySnapshot {
   let assistantCount = 0
   let userCount = 0
   for (const message of history.messages) {
-    const type = (message.type || '').toUpperCase()
+    const type = toUpper(message.type ?? '')
     if (type === 'ASSISTANT') {
       assistantCount += 1
     } else if (type === 'USER') {
@@ -1185,7 +1186,7 @@ export interface AiRunCurrentEntry {
   /**
    * 该条目的请求帧（`confirm_request` / `frontend_tool_request`）**真的发过**。
    *
-   * 一批多调用挂起时请求帧是逐条发的，`pendingEntries` 却是整批一起落库的 —— `req === false`
+   * 一批多调用挂起时请求帧是逐条发的，`pendingEntries` 却是整批一起落库的 —— `req` 为 false
    * 的条目（同批尚未轮到）刷新恢复时不建卡，等实时帧到达，否则会画出一张"后端还没走到、
    * 请求帧还没发出"的卡并被提前点击。
    * **缺键 = 无法判定的遗留轮**（按可建处理，无感恢复）；已决条目恒 false。

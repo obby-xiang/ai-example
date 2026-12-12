@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.math.NumberUtils;
 import org.springframework.ai.chat.messages.AssistantMessage;
 
 import java.util.LinkedHashMap;
@@ -89,11 +90,7 @@ public record ReasoningOrigin(
             return number.longValue();
         }
         if (raw instanceof String text) {
-            try {
-                return Long.valueOf(text);
-            } catch (NumberFormatException ex) {
-                return null;
-            }
+            return NumberUtils.createLong(text);
         }
         return null;
     }

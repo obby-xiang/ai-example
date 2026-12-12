@@ -20,21 +20,21 @@ import org.apache.commons.lang3.StringUtils;
  */
 public record MemoryTurn(String runId, long turnStartedAtMs) {
 
-	public MemoryTurn {
-		if (StringUtils.isBlank(runId)) {
-			throw new IllegalArgumentException("runId must not be blank because memory write-back requires turn ownership");
-		}
-		if (turnStartedAtMs <= 0L) {
-			throw new IllegalArgumentException("turnStartedAtMs must be positive because the turn start is required");
-		}
-	}
+    public MemoryTurn {
+        if (StringUtils.isBlank(runId)) {
+            throw new IllegalArgumentException("runId must not be blank because memory write-back requires turn ownership");
+        }
+        if (turnStartedAtMs <= 0L) {
+            throw new IllegalArgumentException("turnStartedAtMs must be positive because the turn start is required");
+        }
+    }
 
-	/**
-	 * 若 runId/起点可用则构造，否则返回 {@code null}（调用方按失败处理，不伪造 run）。
-	 */
-	public static MemoryTurn of(String runId, long turnStartedAtMs) {
-		return StringUtils.isBlank(runId) || turnStartedAtMs <= 0L
-				? null : new MemoryTurn(runId, turnStartedAtMs);
-	}
+    /**
+     * 若 runId/起点可用则构造，否则返回 {@code null}（调用方按失败处理，不伪造 run）。
+     */
+    public static MemoryTurn of(String runId, long turnStartedAtMs) {
+        return StringUtils.isBlank(runId) || turnStartedAtMs <= 0L
+                ? null : new MemoryTurn(runId, turnStartedAtMs);
+    }
 
 }

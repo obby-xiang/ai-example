@@ -5,10 +5,14 @@ import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.tools.AiTools;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.TaskService;
+import com.google.common.primitives.Longs;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.math.NumberUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -75,26 +79,27 @@ public class ListTasksResultViewProvider implements ToolResultViewProvider {
     }
 
     @Override
-    public boolean supports(String toolName) {
-        return TOOL_NAME.equals(toolName);
+    public boolean isSupported(String toolName) {
+        return Strings.CS.equals(TOOL_NAME, toolName);
     }
 
     @Override
     public ResultView build(String toolCallId, String toolName, String resultText) {
-        if (!supports(toolName)) {
+        if (!isSupported(toolName)) {
             return null;
         }
         try {
             List<Task> tasks = this.taskService.findAll();
             List<Map<String, Object>> rows = new ArrayList<>();
             for (Task task : tasks) {
-                if (rows.size() >= AiTools.LIST_TASKS_MAX_ROWS) {
+                if (CollectionUtils.size(rows) >= AiTools.LIST_TASKS_MAX_ROWS) {
                     break;
                 }
                 rows.add(row(task));
             }
             return ResultViews.table("rv-" + toolCallId, "i18n:resultview.listTasks.title", columns(), rows,
-                    "i18n:resultview.listTasks.fallback", "list_tasks", viewBudget(), tasks.size(), EMPTY_TEXT);
+                    "i18n:resultview.listTasks.fallback", "list_tasks", viewBudget(), CollectionUtils.size(tasks),
+                    EMPTY_TEXT);
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("list-tasks-view-build")) {
                 log.warn("list_tasks view build failed (no resultView this time; card falls back to legacy shape) toolCallId={}",
@@ -115,7 +120,7 @@ public class ListTasksResultViewProvider implements ToolResultViewProvider {
      */
     @Override
     public ResultView build(String toolCallId, String toolName, String resultText, boolean historical) {
-        if (!supports(toolName)) {
+        if (!isSupported(toolName)) {
             return null;
         }
         return historical ? fromPersistedText(toolCallId, resultText) : build(toolCallId, toolName, resultText);
@@ -130,17 +135,17 @@ public class ListTasksResultViewProvider implements ToolResultViewProvider {
      */
     private ResultView fromPersistedText(String toolCallId, String resultText) {
         String text = StringUtils.stripToEmpty(resultText);
-        if (text.isEmpty()) {
+        if (StringUtils.isEmpty(text)) {
             return null;
         }
         List<Map<String, Object>> rows = new ArrayList<>();
         for (String line : text.split("\n")) {
-            String trimmed = line.strip();
-            if (!trimmed.startsWith(AiTools.LIST_TASKS_ROW_PREFIX)) {
+            String trimmed = StringUtils.strip(line);
+            if (!Strings.CS.startsWith(trimmed, AiTools.LIST_TASKS_ROW_PREFIX)) {
                 continue;
             }
             Map<String, Object> row = parseRow(trimmed);
-            if (row.isEmpty()) {
+            if (MapUtils.isEmpty(row)) {
                 if (log.isDebugEnabled()) {
                     log.debug("list_tasks history result row format is unparseable (no view this turn; card shows raw text) toolCallId={}",
                             toolCallId);
@@ -149,9 +154,9 @@ public class ListTasksResultViewProvider implements ToolResultViewProvider {
             }
             rows.add(row);
         }
-        if (rows.isEmpty()) {
+        if (CollectionUtils.isEmpty(rows)) {
             // 零任务原文 = "当时确实没有任务"；其它形态一律不出视图
-            return text.startsWith(AiTools.LIST_TASKS_EMPTY_TEXT)
+            return Strings.CS.startsWith(text, AiTools.LIST_TASKS_EMPTY_TEXT)
                     ? ResultViews.table("rv-" + toolCallId, "i18n:resultview.listTasks.title", columns(),
                     List.of(), "i18n:resultview.listTasks.fallback", "list_tasks", viewBudget(), 0,
                     EMPTY_TEXT)
@@ -159,36 +164,36 @@ public class ListTasksResultViewProvider implements ToolResultViewProvider {
         }
         return ResultViews.table("rv-" + toolCallId, "i18n:resultview.listTasks.title", columns(), rows,
                 "i18n:resultview.listTasks.fallback", "list_tasks", viewBudget(),
-                totalRowsOf(text, rows.size()), EMPTY_TEXT);
+                totalRowsOf(text, CollectionUtils.size(rows)), EMPTY_TEXT);
     }
 
     /**
      * 一行结果原文 → 视图行：{@code - #7 [EXPORT] 标题 步骤:SELECT_DEFS 状态:ACTIVE}。
      */
     private static Map<String, Object> parseRow(String line) {
-        int prefixLength = AiTools.LIST_TASKS_ROW_PREFIX.length();
-        int statusAt = line.lastIndexOf(AiTools.LIST_TASKS_STATUS_TOKEN);
-        int stepAt = line.lastIndexOf(AiTools.LIST_TASKS_STEP_TOKEN);
-        int typeStart = line.indexOf('[');
-        int typeEnd = line.indexOf(']');
-        int idEnd = line.indexOf(' ', prefixLength);
+        int prefixLength = StringUtils.length(AiTools.LIST_TASKS_ROW_PREFIX);
+        int statusAt = Strings.CS.lastIndexOf(line, AiTools.LIST_TASKS_STATUS_TOKEN);
+        int stepAt = Strings.CS.lastIndexOf(line, AiTools.LIST_TASKS_STEP_TOKEN);
+        int typeStart = Strings.CS.indexOf(line, "[");
+        int typeEnd = Strings.CS.indexOf(line, "]");
+        int idEnd = Strings.CS.indexOf(line, " ", prefixLength);
         if (statusAt < 0 || stepAt < 0 || statusAt <= stepAt
                 || typeStart < prefixLength || typeEnd < typeStart || idEnd < prefixLength || idEnd > typeStart
                 || stepAt <= typeEnd) {
             return Map.of();
         }
-        String id = line.substring(prefixLength, idEnd).strip();
-        String type = line.substring(typeStart + 1, typeEnd).strip();
-        String title = line.substring(typeEnd + 1, stepAt).strip();
-        String step = line.substring(stepAt + AiTools.LIST_TASKS_STEP_TOKEN.length(), statusAt).strip();
-        String status = line.substring(statusAt + AiTools.LIST_TASKS_STATUS_TOKEN.length()).strip();
+        String id = StringUtils.strip(StringUtils.substring(line, prefixLength, idEnd));
+        String type = StringUtils.strip(line.substring(typeStart + 1, typeEnd));
+        String title = StringUtils.strip(StringUtils.substring(line, typeEnd + 1, stepAt));
+        String step = StringUtils.strip(
+                line.substring(stepAt + StringUtils.length(AiTools.LIST_TASKS_STEP_TOKEN), statusAt));
+        String status = StringUtils.strip(
+                StringUtils.substring(line, statusAt + StringUtils.length(AiTools.LIST_TASKS_STATUS_TOKEN)));
         if (StringUtils.isAnyEmpty(type, step, status)) {
             return Map.of();
         }
-        long taskId;
-        try {
-            taskId = Long.parseLong(id);
-        } catch (NumberFormatException ex) {
+        Long taskId = Longs.tryParse(id);
+        if (taskId == null) {
             return Map.of();
         }
         Map<String, Object> row = new LinkedHashMap<>();
@@ -204,16 +209,9 @@ public class ListTasksResultViewProvider implements ToolResultViewProvider {
      * 当时的"共 N 条"告知（截断三件套的口径必须与当时一致）；没有告知 ⇒ 以实际行数为准。
      */
     private static int totalRowsOf(String text, int fallback) {
-        int from = text.indexOf(AiTools.LIST_TASKS_TOTAL_PREFIX);
-        if (from < 0) {
-            return fallback;
-        }
-        from += AiTools.LIST_TASKS_TOTAL_PREFIX.length();
-        int to = text.indexOf(AiTools.LIST_TASKS_TOTAL_SUFFIX, from);
-        if (to < 0) {
-            return fallback;
-        }
-        return Math.max(fallback, NumberUtils.toInt(text.substring(from, to).strip(), fallback));
+        String totalText = StringUtils.substringBetween(text, AiTools.LIST_TASKS_TOTAL_PREFIX,
+                AiTools.LIST_TASKS_TOTAL_SUFFIX);
+        return Math.max(fallback, NumberUtils.toInt(StringUtils.strip(totalText), fallback));
     }
 
     /**

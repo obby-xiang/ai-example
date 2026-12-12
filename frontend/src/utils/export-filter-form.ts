@@ -1,4 +1,4 @@
-import {isEmpty, isString, uniq} from 'lodash'
+import {isEmpty, isArray, isObjectLike, isString, trim, uniq} from 'lodash'
 import type {
     ExportFilterItemInput,
     ExportFilterSchema,
@@ -38,8 +38,8 @@ export function createExportFilterFormPlan(
         const value = currentValues.find((item) => item.defCode === entry.defCode)
             ?.conditions.taxCalcCommunityCode
         normalizedCommonValues.set(entry.defCode,
-            JSON.stringify(Array.isArray(value) ? uniq(value) : value ?? ''))
-        return Array.isArray(value) ? value.length > 0 : value !== undefined && value !== ''
+            JSON.stringify(isArray(value) ? uniq(value) : value ?? ''))
+        return isArray(value) ? !isEmpty(value) : value !== undefined && !isEmpty(value)
     })
     const firstCommonValue = !isEmpty(commonOwners)
         ? normalizedCommonValues.get(commonOwners[0]!.defCode)
@@ -158,9 +158,9 @@ export function exportFilterItems(
 }
 
 function writeCondition(item: ExportFilterItemInput, key: string, value: unknown): void {
-    const normalized = Array.isArray(value) ? uniq(value) : value
-    if ((isString(normalized) && normalized.trim() !== '')
-        || (Array.isArray(normalized) && !isEmpty(normalized))) {
+    const normalized = isArray(value) ? uniq(value) : value
+    if ((isString(normalized) && !isObjectLike(normalized) && !isEmpty(trim(normalized)))
+        || (isArray(normalized) && !isEmpty(normalized))) {
         item.conditions[key] = normalized as string | string[]
     } else {
         delete item.conditions[key]

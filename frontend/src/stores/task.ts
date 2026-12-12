@@ -27,7 +27,7 @@
  */
 
 import { defineStore } from 'pinia'
-import { find, isEmpty, isSafeInteger, isString } from 'lodash'
+import { defaultTo, find, isEmpty, isObjectLike, isSafeInteger, isString, join, size, trim } from 'lodash'
 import { ElMessage } from 'element-plus'
 import { ApiError } from '@/api/http'
 import { jobsApi } from '@/api/jobs'
@@ -127,7 +127,7 @@ export const TASK_CENTER_REFRESH_EVENTS: ReadonlySet<string> = new Set([
 
 /** 事件名是否在白名单内（视图订阅 `ui_event_result` 时的唯一判据）。 */
 export function isTaskCenterRefreshEvent(event: unknown): event is string {
-  return isString(event) && TASK_CENTER_REFRESH_EVENTS.has(event)
+  return isString(event) && !isObjectLike(event) && TASK_CENTER_REFRESH_EVENTS.has(event)
 }
 
 /**
@@ -186,10 +186,10 @@ function notifyJobWatch(message: string): void {
 function formatPublishConflictSummary(jobId: number | string, issues: ValidationIssue[]): string {
   const lines = issues.slice(0, 5).map((issue, index) =>
     `${index + 1}. ${issue.defCode}#${issue.rowKey ?? '-'}：${issue.message}`)
-  const head = issues.length > 5
-    ? `发布作业 #${jobId} 校验冲突明细（共 ${issues.length} 处，仅列前 5 条）`
-    : `发布作业 #${jobId} 校验冲突明细（共 ${issues.length} 处）`
-  return [head, ...lines].join('\n')
+  const head = size(issues) > 5
+    ? `发布作业 #${jobId} 校验冲突明细（共 ${size(issues)} 处，仅列前 5 条）`
+    : `发布作业 #${jobId} 校验冲突明细（共 ${size(issues)} 处）`
+  return join([head, ...lines], '\n')
 }
 
 /**
@@ -293,8 +293,8 @@ export const useTaskStore = defineStore('task', {
       if (state.filterStatus) {
         params.status = state.filterStatus
       }
-      if (state.filterKeyword.trim()) {
-        params.keyword = state.filterKeyword.trim()
+      if (!isEmpty(trim(state.filterKeyword))) {
+        params.keyword = trim(state.filterKeyword)
       }
       return params
     }
@@ -583,7 +583,7 @@ export const useTaskStore = defineStore('task', {
         }, PUBLISH_WATCH_WALL_CLOCK_MS)
       }
       publishWatchers.set(key, dispose)
-      if (handlers.requireActive === true) {
+      if (defaultTo(handlers.requireActive, false)) {
         void jobsApi.getJob(jobId).then((job) => {
           if (isJobFinal(job.status)) {
             dispose()
@@ -641,7 +641,7 @@ export const useTaskStore = defineStore('task', {
       // 冲突项 = ERROR 级（沿袭原 publishConflict.issueKeys 口径）；无 ERROR 条目时降级用全量清单
       const conflictIssues = issues.filter((issue) => issue.severity === 'ERROR')
       const counted = !isEmpty(conflictIssues) ? conflictIssues : issues
-      notifyJobWatch(translate('views.tasks.msg.conflictSummary', { count: counted.length }))
+      notifyJobWatch(translate('views.tasks.msg.conflictSummary', { count: size(counted) }))
       handlers.onConflict?.(formatPublishConflictSummary(jobId, counted), counted)
     },
 
@@ -712,7 +712,7 @@ export const useTaskStore = defineStore('task', {
         return known
       }
       const backoffMs = [200, 400]
-      for (let attempt = 0; attempt <= backoffMs.length; attempt += 1) {
+      for (let attempt = 0; attempt <= size(backoffMs); attempt += 1) {
         if (attempt > 0) {
           await new Promise<void>((resolve) => {
             setTimeout(resolve, backoffMs[attempt - 1])

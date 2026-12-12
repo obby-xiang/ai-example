@@ -22,7 +22,7 @@
  * "打开表单看到上次的脏值"的困惑，也扩大了敏感输入在本机的驻留面。
  */
 
-import { isEmpty, isObjectLike } from 'lodash'
+import { isEmpty, isArray, isFunction, isObjectLike, size, startsWith } from 'lodash'
 import { AI_FORM_DRAFT_PREFIX, formDraftPrefix, formDraftStorageKey } from '@/utils/ai-identity'
 import { logCaughtError } from '@/utils/log-caught-error'
 
@@ -144,7 +144,7 @@ function bindExitFlush(): void {
     addEventListener?: (type: string, listener: () => void) => void
     document?: { visibilityState?: string }
   }
-  if (typeof host.addEventListener !== 'function') {
+  if (!isFunction(host.addEventListener)) {
     return
   }
   exitFlushBound = true
@@ -255,7 +255,7 @@ function readFormDraft(toolCallId: string): Record<string, unknown> | null {
       return null
     }
     const parsed: unknown = JSON.parse(raw)
-    if (!isObjectLike(parsed) || Array.isArray(parsed)) {
+    if (!isObjectLike(parsed) || isArray(parsed)) {
       return null
     }
     return { ...(parsed as Record<string, unknown>) }
@@ -340,7 +340,7 @@ export function pruneFormDrafts(present: Iterable<string>): number {
   // 待写值同样按「在场白名单」收口（F-1）：保留项先写实（不让一次换会话/停止丢掉最后几个字），
   // 其余一律取消 —— 否则合并窗口到点会在清理之后凭空写回一个孤儿键。
   for (const [key, entry] of [...pendingWrites]) {
-    if (key.startsWith(prefix) && keep.has(entry.toolCallId)) {
+    if (startsWith(key, prefix) && keep.has(entry.toolCallId)) {
       flushKey(key)
     } else {
       discardPendingKey(key)
@@ -354,7 +354,7 @@ export function pruneFormDrafts(present: Iterable<string>): number {
   try {
     for (let i = 0; i < target.length; i += 1) {
       const key = target.key(i) ?? ''
-      if (isEmpty(key) || !key.startsWith(prefix)) {
+      if (isEmpty(key) || !startsWith(key, prefix)) {
         continue
       }
       const toolCallId = key.slice(prefix.length)
@@ -373,5 +373,5 @@ export function pruneFormDrafts(present: Iterable<string>): number {
     // 隐私模式/配额：清理失败不影响主流程（孤儿键只是卫生问题）
     return 0
   }
-  return doomed.length
+  return size(doomed)
 }

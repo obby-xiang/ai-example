@@ -6,11 +6,12 @@ import com.example.configmgr.ai.tool.ToolOutcome;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.MapUtils;
-import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 历史结局为 {@code unknown} 的条目的<b>最小对账器</b>（B23L1 批③ 的 UNKNOWN 首跳，设计稿 §2.4）。
@@ -67,7 +68,7 @@ public class ToolUnknownReconciler {
         if (pending == null) {
             return null;
         }
-        if (PendingToolCall.KIND_FRONTEND.equals(pending.getKind())) {
+        if (Strings.CS.equals(PendingToolCall.KIND_FRONTEND, pending.getKind())) {
             if (log.isDebugEnabled()) {
                 log.debug("UNKNOWN reconciliation skips frontend channel runId={} toolCallId={}", runId, pending.getToolCallId());
             }
@@ -124,7 +125,7 @@ public class ToolUnknownReconciler {
     }
 
     private static String textOf(Object value) {
-        return ObjectUtils.toString(value, (String) null);
+        return Objects.toString(value, null);
     }
 
     /**

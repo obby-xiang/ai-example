@@ -71,13 +71,13 @@ public final class HardTrim {
         // 续跑保 system 批：SYSTEM 前缀不参与硬截断（它不是 turn，丢了模型就没人设/工作区约束）。
         List<Message> system = SystemMessages.leading(messages);
         List<Message> body = SystemMessages.body(messages);
-        if (body.isEmpty()) {
+        if (CollectionUtils.isEmpty(body)) {
             return new Plan(messages, 0, 0, REASON_NOTHING_TO_TRIM);
         }
         // 压缩摘要钉在头部：不属于任何 turn，不参与 pin 计数，也永不被 L3 丢弃。
         List<Message> digests = digestsOf(body);
         List<Message> trimmable = withoutDigests(body);
-        if (trimmable.isEmpty()) {
+        if (CollectionUtils.isEmpty(trimmable)) {
             return new Plan(messages, 0, 0, REASON_NOTHING_TO_TRIM);
         }
         List<ConversationTurns.Segment> segments = ConversationTurns.split(trimmable);
@@ -89,7 +89,7 @@ public final class HardTrim {
         int cutIndex = segments.get(cut).startIndex();
         List<Message> dropped = trimmable.subList(0, cutIndex);
         List<Message> kept = new ArrayList<>(SystemMessages.reattach(system,
-                withDigests(digests, trimmable.subList(cutIndex, trimmable.size()))));
+                withDigests(digests, trimmable.subList(cutIndex, CollectionUtils.size(trimmable)))));
         return new Plan(kept, cut, ContextEstimator.estimateMessages(dropped), REASON_HARD_TRIM);
     }
 
@@ -107,7 +107,7 @@ public final class HardTrim {
     }
 
     private static List<Message> withoutDigests(List<Message> messages) {
-        List<Message> rest = new ArrayList<>(messages.size());
+        List<Message> rest = new ArrayList<>(CollectionUtils.size(messages));
         for (Message message : messages) {
             if (!RunMemoryMerge.isCompactionDigest(message)) {
                 rest.add(message);
@@ -117,10 +117,10 @@ public final class HardTrim {
     }
 
     private static List<Message> withDigests(List<Message> digests, List<Message> messages) {
-        if (digests.isEmpty()) {
+        if (CollectionUtils.isEmpty(digests)) {
             return messages;
         }
-        List<Message> combined = new ArrayList<>(digests.size() + messages.size());
+        List<Message> combined = new ArrayList<>(CollectionUtils.size(digests) + CollectionUtils.size(messages));
         combined.addAll(digests);
         combined.addAll(messages);
         return combined;

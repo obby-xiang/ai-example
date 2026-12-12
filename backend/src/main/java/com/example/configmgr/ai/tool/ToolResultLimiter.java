@@ -3,6 +3,7 @@ package com.example.configmgr.ai.tool;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.context.ContextEstimator;
 import com.example.configmgr.common.GraphemeText;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -110,7 +111,7 @@ public class ToolResultLimiter {
          */
         public static Truncation untouched(String text) {
             String value = StringUtils.defaultString(text);
-            return new Truncation(false, null, value.length(), value.length(), null, value);
+            return new Truncation(false, null, StringUtils.length(value), StringUtils.length(value), null, value);
         }
     }
 
@@ -193,7 +194,7 @@ public class ToolResultLimiter {
         if (remainingChars > 0) {
             maxChars = maxChars <= 0 ? remainingChars : Math.min(maxChars, remainingChars);
         }
-        int originalChars = text.length();
+        int originalChars = StringUtils.length(text);
         if (TruncationContract.looksStructured(text)) {
             if (maxChars <= 0 || originalChars <= maxChars) {
                 return Truncation.untouched(text);
@@ -207,49 +208,51 @@ public class ToolResultLimiter {
         int totalRows = countRows(text);
         boolean rowsCut = maxRows > 0 && totalRows > maxRows;
         String kept = rowsCut ? firstRows(text, maxRows) : text;
-        boolean charsCut = maxChars > 0 && kept.length() > maxChars;
+        boolean charsCut = maxChars > 0 && StringUtils.length(kept) > maxChars;
         if (!rowsCut && !charsCut) {
             return Truncation.untouched(text);
         }
         if (maxChars <= 0) {
-            String notice = notice(originalChars, totalRows, kept.length(), maxRows, 0, rowsCut);
+            String notice = notice(originalChars, totalRows, StringUtils.length(kept), maxRows, 0, rowsCut);
             String visited = kept + marker(notice);
-            return new Truncation(true, TruncationContract.STRATEGY_HEAD, originalChars, visited.length(), notice,
-                    visited);
+            return new Truncation(true, TruncationContract.STRATEGY_HEAD, originalChars,
+                    StringUtils.length(visited), notice, visited);
         }
-        String notice = notice(originalChars, totalRows, kept.length(), maxRows, maxChars, rowsCut);
+        String notice = notice(originalChars, totalRows, StringUtils.length(kept), maxRows, maxChars, rowsCut);
         String marker = marker(notice);
-        if (marker.length() > maxChars) {
+        if (StringUtils.length(marker) > maxChars) {
             return markerOnlyTruncation(originalChars, maxChars);
         }
-        kept = cutChars(kept, maxChars - marker.length());
-        notice = notice(originalChars, totalRows, kept.length(), maxRows, maxChars, rowsCut);
-        int second = maxChars - marker(notice).length();
-        if (kept.length() > second) {
+        kept = cutChars(kept, maxChars - StringUtils.length(marker));
+        notice = notice(originalChars, totalRows, StringUtils.length(kept), maxRows, maxChars, rowsCut);
+        int second = maxChars - StringUtils.length(marker(notice));
+        if (StringUtils.length(kept) > second) {
             kept = cutChars(kept, Math.max(0, second));
-            notice = notice(originalChars, totalRows, kept.length(), maxRows, maxChars, rowsCut);
+            notice = notice(originalChars, totalRows, StringUtils.length(kept), maxRows, maxChars, rowsCut);
         }
         String visited = kept + marker(notice);
-        return new Truncation(true, TruncationContract.STRATEGY_HEAD, originalChars, visited.length(), notice,
-                visited);
+        return new Truncation(true, TruncationContract.STRATEGY_HEAD, originalChars,
+                StringUtils.length(visited), notice, visited);
     }
 
     private Truncation markerOnlyTruncation(int originalChars, int maxChars) {
         String markerOnly = markerOnly(originalChars);
-        if (markerOnly.length() > maxChars) {
+        if (StringUtils.length(markerOnly) > maxChars) {
             String trimmed = cutChars(markerOnly, maxChars);
-            return new Truncation(true, TruncationContract.STRATEGY_HEAD, originalChars, trimmed.length(),
-                    compactNotice(originalChars, trimmed.length()), trimmed);
+            return new Truncation(true, TruncationContract.STRATEGY_HEAD, originalChars,
+                    StringUtils.length(trimmed),
+                    compactNotice(originalChars, StringUtils.length(trimmed)), trimmed);
         }
-        return new Truncation(true, TruncationContract.STRATEGY_HEAD, originalChars, markerOnly.length(),
-                compactNotice(originalChars, markerOnly.length()), markerOnly);
+        return new Truncation(true, TruncationContract.STRATEGY_HEAD, originalChars,
+                StringUtils.length(markerOnly), compactNotice(originalChars, StringUtils.length(markerOnly)),
+                markerOnly);
     }
 
     /**
      * 是否被裁剪过（判据只认标记，避免"恰好等长"的误判）。
      */
     public boolean isTruncated(String text) {
-        return StringUtils.contains(text, TRUNCATION_MARKER);
+        return Strings.CS.contains(text, TRUNCATION_MARKER);
     }
 
     private int maxCharsFor(String toolName, AiProperties.ResultBudget.Model model) {
@@ -274,26 +277,26 @@ public class ToolResultLimiter {
      * Jackson 负责），既让模型能判读"这大概是什么"，又不产生半截 JSON。
      */
     private static Truncation structured(String text, int maxChars) {
-        int originalChars = text.length();
+        int originalChars = StringUtils.length(text);
         String notice = "结构化结果（JSON）超限：原 " + originalChars + " 字符 > 上限 " + maxChars
                 + " 字符，未做字符截断（截断会产生非法 JSON）；已整体标记并保留头部预览，"
                 + "完整结果见本轮工具调用记录；非 KB 结果可用 read_tool_result 按 toolCallId+offset 有界回读。如需更多细节，请缩小查询范围或分页获取。";
         String marker = TruncationContract.jsonMarker("", originalChars, notice);
-        int previewBudget = maxChars - marker.length();
+        int previewBudget = maxChars - StringUtils.length(marker);
         String preview = previewBudget > 0 ? cutChars(text, previewBudget) : "";
         for (int i = 0; i < 4; i++) {
             marker = TruncationContract.jsonMarker(preview, originalChars, notice);
-            if (marker.length() <= maxChars) {
-                return new Truncation(true, TruncationContract.STRATEGY_HEAD, originalChars, marker.length(),
-                        notice, marker);
+            if (StringUtils.length(marker) <= maxChars) {
+                return new Truncation(true, TruncationContract.STRATEGY_HEAD, originalChars,
+                        StringUtils.length(marker), notice, marker);
             }
-            int over = marker.length() - maxChars;
-            preview = cutChars(preview, Math.max(0, preview.length() - over));
+            int over = StringUtils.length(marker) - maxChars;
+            preview = cutChars(preview, Math.max(0, StringUtils.length(preview) - over));
         }
         marker = TruncationContract.jsonMarker(preview, originalChars, notice);
-        if (marker.length() <= maxChars) {
-            return new Truncation(true, TruncationContract.STRATEGY_HEAD, originalChars, marker.length(), notice,
-                    marker);
+        if (StringUtils.length(marker) <= maxChars) {
+            return new Truncation(true, TruncationContract.STRATEGY_HEAD, originalChars,
+                    StringUtils.length(marker), notice, marker);
         }
         // I7：额度连"完整契约标记"都装不下 ⇒ 逐级退让，但<b>每一步仍是合法 JSON</b>
         // （绝不按字符切 JSON）。顺序：短说明 → 只留 truncated/originalChars → {"truncated":true} → {}。
@@ -301,15 +304,15 @@ public class ToolResultLimiter {
         // 否则说明与 returnedChars 会互相矛盾（标记长度随说明长度变化，凑不出稳定值）。
         notice = lengthFreeNotice(originalChars);
         String compactMarker = TruncationContract.jsonMarker("", originalChars, notice);
-        if (compactMarker.length() <= maxChars) {
-            return new Truncation(true, TruncationContract.STRATEGY_HEAD, originalChars, compactMarker.length(),
-                    notice, compactMarker);
+        if (StringUtils.length(compactMarker) <= maxChars) {
+            return new Truncation(true, TruncationContract.STRATEGY_HEAD, originalChars,
+                    StringUtils.length(compactMarker), notice, compactMarker);
         }
         for (String candidate : new String[]{"{\"truncated\":true,\"originalChars\":" + originalChars + "}",
                 "{\"truncated\":true}", "{}"}) {
-            if (candidate.length() <= maxChars) {
-                return new Truncation(true, TruncationContract.STRATEGY_HEAD, originalChars, candidate.length(),
-                        notice, candidate);
+            if (StringUtils.length(candidate) <= maxChars) {
+                return new Truncation(true, TruncationContract.STRATEGY_HEAD, originalChars,
+                        StringUtils.length(candidate), notice, candidate);
             }
         }
         // 额度小到连 {} 都放不下：给空串（不给半截 JSON —— 半截 JSON 会被下游整段丢弃）
@@ -323,10 +326,10 @@ public class ToolResultLimiter {
     private static String markerOnly(int originalChars) {
         String candidate = marker(compactNotice(originalChars, 0));
         for (int i = 0; i < 5; i++) {
-            int length = candidate.length();
+            int length = StringUtils.length(candidate);
             String next = marker(compactNotice(originalChars, length));
             candidate = next;
-            if (next.length() == length) {
+            if (StringUtils.length(next) == length) {
                 break;
             }
         }
@@ -348,7 +351,7 @@ public class ToolResultLimiter {
     }
 
     private static String marker(String notice) {
-        String body = StringUtils.removeStart(notice, NOTICE_PREFIX);
+        String body = Strings.CS.removeStart(notice, NOTICE_PREFIX);
         return TRUNCATION_MARKER + body + "]";
     }
 
@@ -381,10 +384,11 @@ public class ToolResultLimiter {
      */
     private static String firstRows(String text, int rows) {
         int seen = 0;
-        for (int i = 0; i < text.length(); i++) {
+        for (int i = 0; i < StringUtils.length(text); i++) {
             if (text.charAt(i) == '\n') {
                 seen++;
-            } else if (text.charAt(i) == '\\' && i + 1 < text.length() && text.charAt(i + 1) == 'n') {
+            } else if (text.charAt(i) == '\\' && i + 1 < StringUtils.length(text)
+                    && text.charAt(i + 1) == 'n') {
                 seen++;
                 i++;
             }
@@ -402,7 +406,7 @@ public class ToolResultLimiter {
         if (text == null || budget <= 0) {
             return "";
         }
-        if (text.length() <= budget) {
+        if (StringUtils.length(text) <= budget) {
             return text;
         }
         return text.substring(0, GraphemeText.precedingBoundary(text, budget));

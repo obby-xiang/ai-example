@@ -27,6 +27,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.IterableUtils;
+import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.RegExUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
@@ -50,6 +52,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -174,7 +177,7 @@ public class TaskService {
      */
     public CreateOutcome createIdempotent(Task.TaskType type, String title, String runId, Long continuationTaskId) {
         String normalizedTitle = normalizeCreateName(title);
-        String runToken = StringUtils.isBlank(runId) ? null : runId.trim();
+        String runToken = StringUtils.isBlank(runId) ? null : StringUtils.trim(runId);
         String key = createIdempotencyKey(type, normalizedTitle, runToken);
         Object lock = createLock(runToken == null ? "key:" + key : "run:" + runToken);
         synchronized (lock) {
@@ -340,7 +343,7 @@ public class TaskService {
 
     public static String effectiveCreateTitle(Task.TaskType type, String title) {
         if (StringUtils.isNotBlank(title)) {
-            return title.trim();
+            return StringUtils.trim(title);
         }
         if (type == Task.TaskType.EXPORT) {
             return "导出任务";
@@ -477,11 +480,11 @@ public class TaskService {
     }
 
     private static Object createLock(String scope) {
-        return CREATE_LOCKS[Math.floorMod(scope.hashCode(), CREATE_LOCKS.length)];
+        return CREATE_LOCKS[Math.floorMod(scope.hashCode(), ArrayUtils.getLength(CREATE_LOCKS))];
     }
 
     private static String normalizeCreateName(String title) {
-        String normalized = StringUtils.trimToEmpty(title).replaceAll("\\s+", " ");
+        String normalized = RegExUtils.replaceAll(StringUtils.trimToEmpty(title), "\\s+", " ");
         return StringUtils.defaultIfEmpty(normalized, "未命名任务");
     }
 
@@ -489,7 +492,7 @@ public class TaskService {
      * 幂等键：name（规范化标题）+ parent（runId）+ 稳定参数（type）的 sha256。
      */
     static String createIdempotencyKey(Task.TaskType type, String normalizedTitle, String runToken) {
-        String material = "create_task|name=" + normalizedTitle + "|parent=" + StringUtils.defaultString(runToken, "-")
+        String material = "create_task|name=" + normalizedTitle + "|parent=" + Objects.toString(runToken, "-")
                 + "|params=" + type.name();
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
@@ -530,7 +533,7 @@ public class TaskService {
         // Add new items
         List<TaskItem> existing = taskItemRepository.findByTaskIdOrderBySortOrder(taskId);
         List<String> existingCodes = existing.stream().map(TaskItem::getDefCode).toList();
-        for (int i = 0; i < uniqueDefCodes.size(); i++) {
+        for (int i = 0; i < CollectionUtils.size(uniqueDefCodes); i++) {
             String code = uniqueDefCodes.get(i);
             if (!existingCodes.contains(code)) {
                 TaskItem item = new TaskItem();
@@ -576,7 +579,7 @@ public class TaskService {
         if (StringUtils.isBlank(step)) {
             throw new CodedIllegalArgumentException(ErrorCodes.STEP_REQUIRED, "Target step must not be empty");
         }
-        String normalized = step.trim();
+        String normalized = StringUtils.trim(step);
         if (!STEP_FORMAT.matcher(normalized).matches()) {
             throw new CodedIllegalArgumentException(ErrorCodes.STEP_INVALID, "Invalid target step format: " + step
                     + "; use uppercase letters, digits, and underscores (for example, "
@@ -830,12 +833,13 @@ public class TaskService {
 
         List<TaskFile> files = taskFileRepository.findByTaskId(taskId);
         List<Long> jobIds = jobs.stream().map(Job::getId).toList();
-        long stagingRows = stagingRowRepository.findByTaskId(taskId).size();
+        long stagingRows = CollectionUtils.size(stagingRowRepository.findByTaskId(taskId));
 
         // FR-4.4「删除动作入操作流水」本期形态：结构化日志行（动作/对象/前值摘要/来源/时间，
         // 无主体维度）。AuditLog 表尚未落库，当前只写日志。
         log.info("audit action=DELETE_TASK object=task#{} before=type={} status={} jobs={} stagingRows={} files={} source=ui/api at={}",
-                taskId, task.getType(), task.getStatus(), jobIds.size(), stagingRows, files.size(), LocalDateTime.now());
+                taskId, task.getType(), task.getStatus(), CollectionUtils.size(jobIds), stagingRows,
+                CollectionUtils.size(files), LocalDateTime.now());
 
         deleteTaskRecords(taskId, jobIds);
 
@@ -867,7 +871,7 @@ public class TaskService {
     }
 
     private void deleteTaskRecords(Long taskId, List<Long> jobIds) {
-        if (!jobIds.isEmpty()) {
+        if (CollectionUtils.isNotEmpty(jobIds)) {
             issueRepository.deleteByJobIdIn(jobIds);
             jobItemRepository.deleteByJobIdIn(jobIds);
         }

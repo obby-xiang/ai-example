@@ -81,6 +81,3 @@ export function loadSpreadExcelIO(): Promise<SpreadExcelIOModule> {
 }
 
 /** 是否已加载核心（供 UI 显示"表格引擎准备中/已就绪"）。 */
-export function isSpreadCoreLoaded(): boolean {
-  return spreadCorePromise !== null
-}

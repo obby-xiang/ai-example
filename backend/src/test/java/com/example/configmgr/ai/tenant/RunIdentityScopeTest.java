@@ -49,10 +49,10 @@ class RunIdentityScopeTest {
 				.as("系统账号（userId=-1）是合法身份").isEqualTo(new TenantUser(5L, TenantUser.SYSTEM_USER_ID));
 		}
 		assertThat(RequestContextUtils.currentOrNull()).as("作用域结束不得残留").isNull();
-		assertThat(RunIdentityScope.usable(5L, TenantUser.SYSTEM_USER_ID)).isTrue();
-		assertThat(RunIdentityScope.usable(0L, 7L)).as("tenantId=0 ⇒ 无身份").isFalse();
-		assertThat(RunIdentityScope.usable(9L, 0L)).as("userId=0 ⇒ 无身份").isFalse();
-		assertThat(RunIdentityScope.usable(9L, -2L)).as("userId<-1 ⇒ 无身份").isFalse();
+		assertThat(RunIdentityScope.isUsable(5L, TenantUser.SYSTEM_USER_ID)).isTrue();
+		assertThat(RunIdentityScope.isUsable(0L, 7L)).as("tenantId=0 ⇒ 无身份").isFalse();
+		assertThat(RunIdentityScope.isUsable(9L, 0L)).as("userId=0 ⇒ 无身份").isFalse();
+		assertThat(RunIdentityScope.isUsable(9L, -2L)).as("userId<-1 ⇒ 无身份").isFalse();
 	}
 
 }

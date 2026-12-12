@@ -2,6 +2,7 @@ package com.example.configmgr.ai.context;
 
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -10,6 +11,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 上下文类目拆分（设计稿 §3.3：六项 + {@code free}）。
@@ -152,13 +154,13 @@ public final class ContextBreakdown {
             return out;
         }
         int lastUserIndex = -1;
-        for (int i = 0; i < messages.size(); i++) {
+        for (int i = 0; i < CollectionUtils.size(messages); i++) {
             Message message = messages.get(i);
             if (message != null && message.getMessageType() == MessageType.USER) {
                 lastUserIndex = i;
             }
         }
-        for (int i = 0; i < messages.size(); i++) {
+        for (int i = 0; i < CollectionUtils.size(messages); i++) {
             Message message = messages.get(i);
             if (message == null || message.getMessageType() == MessageType.SYSTEM) {
                 continue;
@@ -186,7 +188,8 @@ public final class ContextBreakdown {
             return false;
         }
         Object flag = message.getMetadata().get(ContextEstimator.COMPACTED_KEY);
-        return Boolean.TRUE.equals(flag) || "true".equalsIgnoreCase(String.valueOf(flag));
+        return Objects.equals(Boolean.TRUE, flag)
+                || Strings.CI.equals("true", String.valueOf(flag));
     }
 
     /**
@@ -198,7 +201,7 @@ public final class ContextBreakdown {
      */
     public static List<Map<String, Object>> parts(Map<String, Integer> values, int usedTokens, int limitTokens) {
         Map<String, Integer> normalized = normalizeTo(values, usedTokens);
-        List<Map<String, Object>> out = new ArrayList<>(ALL_KEYS.size());
+        List<Map<String, Object>> out = new ArrayList<>(CollectionUtils.size(ALL_KEYS));
         for (Map.Entry<String, Integer> entry : normalized.entrySet()) {
             out.add(part(entry.getKey(), entry.getValue()));
         }

@@ -2,7 +2,6 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.ProtocolJson;
 import com.fasterxml.jackson.annotation.JsonFormat;
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
@@ -13,6 +12,7 @@ import lombok.Setter;
 import lombok.ToString;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
@@ -20,6 +20,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 一轮对话的完整外置状态（{@code ai:run:<runId>} 的 JSON 值对象）。
@@ -76,7 +77,8 @@ public class RunSnapshot {
      * @param status 轮次状态串（可为 null / 未知串 → false）
      */
     public static boolean isTerminal(String status) {
-        return DONE.equals(status) || FAILED.equals(status) || CANCELLED.equals(status);
+        return Objects.equals(DONE, status) || Objects.equals(FAILED, status)
+                || Objects.equals(CANCELLED, status);
     }
 
     @JsonProperty("runId")
@@ -380,7 +382,7 @@ public class RunSnapshot {
      */
     public FrozenParams frozenParams() {
         return new FrozenParams(this.temperature, this.topP, this.maxTokens,
-                Boolean.TRUE.equals(this.paramsLocked));
+                BooleanUtils.isTrue(this.paramsLocked));
     }
 
     public void freezeReasoningPolicies(String initialReasoningEffort, boolean initialReasoningReplayEnabled) {
@@ -402,7 +404,7 @@ public class RunSnapshot {
     }
 
     public Map<String, Object> getRequestExtraBody() {
-        return this.requestExtraBody == null || this.requestExtraBody.isEmpty() ? Map.of()
+        return MapUtils.isEmpty(this.requestExtraBody) ? Map.of()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(this.requestExtraBody));
     }
 
@@ -410,7 +412,7 @@ public class RunSnapshot {
      * Jackson 恢复入口：只承载扩展值本身；presence 由同名必需字段单独恢复。
      */
     public void setRequestExtraBody(Map<String, Object> requestExtraBody) {
-        this.requestExtraBody = requestExtraBody == null || requestExtraBody.isEmpty() ? Map.of()
+        this.requestExtraBody = MapUtils.isEmpty(requestExtraBody) ? Map.of()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(requestExtraBody));
     }
 
@@ -531,8 +533,8 @@ public class RunSnapshot {
         out.put("attempts", this.attempts);
         out.put("toolSteps", this.toolSteps);
         out.put("cancelled", this.cancelled);
-        out.put("messageCount", getMessageJson().size());
-        out.put("inFlight", getInFlightToolCalls().size());
+        out.put("messageCount", CollectionUtils.size(getMessageJson()));
+        out.put("inFlight", CollectionUtils.size(getInFlightToolCalls()));
         out.put("assistantContent", this.assistantContent);
         out.put("finalText", this.finalText);
         out.put("error", this.error);

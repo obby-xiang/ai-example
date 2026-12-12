@@ -11,12 +11,12 @@ import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.service.TaskService;
 import com.example.configmgr.task.service.TaskSseService;
 import lombok.RequiredArgsConstructor;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.util.CollectionUtils;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -76,10 +76,10 @@ public class TaskController {
 
     private TaskSummary toSummary(Task task) {
         List<Job> jobs = jobRepository.findByTaskIdOrderByCreatedAtDescIdDesc(task.getId());
-        Job latest = CollectionUtils.firstElement(jobs);
-        int fileCount = taskFileRepository.findByTaskId(task.getId()).size();
+        Job latest = CollectionUtils.isEmpty(jobs) ? null : jobs.getFirst();
+        int fileCount = CollectionUtils.size(taskFileRepository.findByTaskId(task.getId()));
         return new TaskSummary(task,
-                task.getItems() != null ? task.getItems().size() : 0,
+                CollectionUtils.size(task.getItems()),
                 fileCount, latest);
     }
 
@@ -116,7 +116,7 @@ public class TaskController {
                     "Task type must be EXPORT or IMPORT");
         }
         try {
-            return Task.TaskType.valueOf(normalized.toUpperCase(Locale.ROOT));
+            return Task.TaskType.valueOf(StringUtils.upperCase(normalized, Locale.ROOT));
         } catch (IllegalArgumentException ex) {
             throw new CodedIllegalArgumentException(ErrorCodes.TASK_TYPE_INVALID,
                     "Task type must be EXPORT or IMPORT: " + raw, ex);
@@ -130,7 +130,7 @@ public class TaskController {
                     "Task status must not be blank");
         }
         try {
-            return Task.TaskStatus.valueOf(normalized.toUpperCase(Locale.ROOT));
+            return Task.TaskStatus.valueOf(StringUtils.upperCase(normalized, Locale.ROOT));
         } catch (IllegalArgumentException ex) {
             throw new CodedIllegalArgumentException(ErrorCodes.ILLEGAL_ARGUMENT,
                     "Unknown task status: " + raw, ex);
@@ -145,17 +145,22 @@ public class TaskController {
     @DeleteMapping("/{id}")
     public ApiResponse<?> delete(@PathVariable Long id,
                                  @RequestParam(required = false) List<Long> expectedJobIds) {
-        taskService.delete(id, parseExpectedJobIds(expectedJobIds));
+        ParsedExpectedJobIds expected = parseExpectedJobIds(expectedJobIds);
+        taskService.delete(id, expected.isSpecified() ? expected.jobIds() : null);
         return ApiResponse.ok();
     }
 
-    private static Set<Long> parseExpectedJobIds(List<Long> rawJobIds) {
+    /**
+     * 解析期望作业集合：返回值显式区分“是否指定”，且内部集合永不为 null。
+     * 未传参 = {@code isSpecified=false}；显式空值（如 {@code ?expectedJobIds=}）= {@code isSpecified=true} + 空集合。
+     */
+    private static ParsedExpectedJobIds parseExpectedJobIds(List<Long> rawJobIds) {
         if (rawJobIds == null) {
-            return null;
+            return new ParsedExpectedJobIds(false, Set.of());
         }
         Set<Long> expectedJobIds = new LinkedHashSet<>();
-        if (rawJobIds.size() == 1 && rawJobIds.getFirst() == null) {
-            return expectedJobIds;
+        if (CollectionUtils.size(rawJobIds) == 1 && rawJobIds.getFirst() == null) {
+            return new ParsedExpectedJobIds(true, expectedJobIds);
         }
         for (Long jobId : rawJobIds) {
             if (jobId == null || !expectedJobIds.add(jobId)) {
@@ -163,7 +168,13 @@ public class TaskController {
                         "expectedJobIds must not contain null or duplicate job IDs");
             }
         }
-        return expectedJobIds;
+        return new ParsedExpectedJobIds(true, expectedJobIds);
+    }
+
+    /**
+     * 期望作业集合的解析结果；{@code isSpecified} 表示是否显式传参，集合组件始终非 null。
+     */
+    private record ParsedExpectedJobIds(boolean isSpecified, Set<Long> jobIds) {
     }
 
     @PostMapping("/{id}/select-defs")

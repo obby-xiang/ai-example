@@ -72,7 +72,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
-import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.beans.factory.ObjectProvider;
@@ -87,9 +86,11 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.math.NumberUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.web.HttpMediaTypeNotAcceptableException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -101,6 +102,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.math.BigDecimal;
+import java.text.BreakIterator;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -464,26 +466,27 @@ public class AiController {
      */
     private ChatInput sanitizeChatInput(AiChatRequest request) {
         InputSanitizer.Result sanitized = this.inputSanitizer.sanitize(request.message());
+        int textLength = StringUtils.length(sanitized.text());
         if (sanitized.isChanged()) {
             // 只记长度差与剥离计数：原文可能含敏感数据，日志里不得出现
             log.info("input normalized sessionId={} chars {}->{} (formatRemoved={} controlRemoved={})",
-                    request.sessionId(), sanitized.originalLength(), sanitized.text().length(), sanitized.removedFormat(),
+                    request.sessionId(), sanitized.originalLength(), textLength, sanitized.removedFormat(),
                     sanitized.removedControl());
         }
         if (StringUtils.isBlank(sanitized.text())) {
             deny(HttpStatus.BAD_REQUEST, ErrorCodes.BAD_REQUEST, request.sessionId(), null, "reason",
-                    "empty_after_sanitize", "chars", sanitized.text().length());
+                    "empty_after_sanitize", "chars", textLength);
             return new ChatInput(json(HttpStatus.BAD_REQUEST,
                     errorBody(ErrorCodes.BAD_REQUEST, "message 归一化后为空（原文仅含不可见字符），请重新输入")), null);
         }
         int maxChars = this.properties.getInput().getMaxChars();
-        if (sanitized.text().length() > maxChars) {
+        if (textLength > maxChars) {
             if (this.securityEvents != null) {
                 this.securityEvents.inputRejected();
             }
             deny(HttpStatus.BAD_REQUEST, ErrorCodes.MESSAGE_TOO_LONG, request.sessionId(), null,
-                    "chars", sanitized.text().length(), "limit", maxChars);
-            return new ChatInput(json(HttpStatus.BAD_REQUEST, messageTooLong(sanitized.text().length(), maxChars)), null);
+                    "chars", textLength, "limit", maxChars);
+            return new ChatInput(json(HttpStatus.BAD_REQUEST, messageTooLong(textLength, maxChars)), null);
         }
         return new ChatInput(null, sanitized.text());
     }
@@ -525,13 +528,15 @@ public class AiController {
      * 状态读失败 ⇒ 503，不冒充过期或销毁。
      */
     private ResponseEntity<?> sessionExpiredRejection(AiChatRequest request) {
-        if (!Boolean.TRUE.equals(request.expectExistingSession()) || this.aiSessionService == null) {
+        if (!BooleanUtils.isTrue(request.expectExistingSession()) || this.aiSessionService == null) {
             return null;
         }
         AiSessionService.SessionState state;
         try {
             state = this.aiSessionService.status(request.sessionId());
         } catch (AiStateUnavailableException ex) {
+            log.warn("session status unreadable sessionId={} reason=session_status_unreadable",
+                    request.sessionId(), ex);
             deny(HttpStatus.SERVICE_UNAVAILABLE, RedisAvailability.code(), request.sessionId(), null,
                     "reason", "session_status_unreadable");
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
@@ -565,6 +570,8 @@ public class AiController {
         try {
             state = this.aiSessionService.status(sessionId);
         } catch (AiStateUnavailableException ex) {
+            log.warn("session status unreadable sessionId={} runId={} reason=session_status_unreadable",
+                    sessionId, runId, ex);
             deny(HttpStatus.SERVICE_UNAVAILABLE, RedisAvailability.code(), sessionId, runId,
                     "reason", "session_status_unreadable");
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
@@ -604,6 +611,7 @@ public class AiController {
         try {
             purged = this.sessionPurgeGuard.isArmed(sessionId);
         } catch (AiStateUnavailableException ex) {
+            log.warn("session purge guard unreadable sessionId={} reason=purge_guard_unreadable", sessionId, ex);
             deny(HttpStatus.SERVICE_UNAVAILABLE, RedisAvailability.code(), sessionId, null, "reason",
                     "purge_guard_unreadable");
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
@@ -697,7 +705,8 @@ public class AiController {
         AiTrace.event("turn_accepted",
                 "context", effective.context() == null || effective.context().page() == null ? "none"
                         : effective.context().page(),
-                "model", effective.modelId() == null ? "default" : effective.modelId(), "chars", modelText.length());
+                "model", ObjectUtils.getIfNull(effective.modelId(), "default"), "chars",
+                StringUtils.length(modelText));
         Locale replyLocale = ErrorBodyFactory.requestLocale();
         try {
             this.aiRunExecutor.execute(() -> runChatTurn(service, effective, out, replyLocale, runId));
@@ -753,7 +762,7 @@ public class AiController {
                 ? "该会话已被销毁，请新建对话后重试" : "AI 服务暂时不可用，请稍后重试。";
         writeOutsideTurnFailure(runId, errorCode, out, result -> {
             service.clearTerminalRunState(runId);
-            if (Boolean.TRUE.equals(out.terminalFrameArchivedSinceDriveStart())) {
+            if (BooleanUtils.isTrue(out.terminalFrameArchivedSinceDriveStart())) {
                 log.info("failure terminal frame already archived for this drive; skipping outside-turn error runId={}", runId);
                 return;
             }
@@ -764,7 +773,7 @@ public class AiController {
                     extra.put("transcriptDegraded", true);
                 }
             }
-            if (extra.isEmpty()) {
+            if (MapUtils.isEmpty(extra)) {
                 out.error(errorCode, localize(errorCode, fallbackMessage));
             } else {
                 out.error(errorCode, localize(errorCode, fallbackMessage), extra);
@@ -965,7 +974,7 @@ public class AiController {
     private ResponseEntity<?> applyWorkspaceContext(String runId, AiChatRequest.Context raw, PendingToolCall entry,
                                                     String expectedKind) {
         if (raw == null || entry == null || expectedKind == null
-                || (entry.getKind() != null && !expectedKind.equals(entry.getKind()))
+                || (entry.getKind() != null && !Objects.equals(expectedKind, entry.getKind()))
                 || !PendingToolCall.PENDING.equals(entry.getStatus())) {
             return null;
         }
@@ -987,6 +996,7 @@ public class AiController {
                 return taskRejection;
             }
         } catch (RuntimeException ex) {
+            log.warn("workspace context validation failed during suspension runId={}", runId, ex);
             deny(HttpStatus.CONFLICT, ErrorCodes.TASK_CONTEXT_MISMATCH, null, runId,
                     "reason", "workspace_context_validation_failed");
             return json(HttpStatus.CONFLICT, errorBody(ErrorCodes.TASK_CONTEXT_MISMATCH,
@@ -1027,7 +1037,7 @@ public class AiController {
             return workspaceTaskMismatch(runId);
         }
         Long originalTaskId = intendedNavigation ? entryTaskId
-                : snapshotTaskId != null ? snapshotTaskId : entryTaskId;
+                : ObjectUtils.getIfNull(snapshotTaskId, entryTaskId);
         if (originalTaskId == null && !AiToolNames.CREATE_TASK.equals(entry.getName())
                 || originalTaskId != null && ObjectUtils.notEqual(originalTaskId, effective.taskId())) {
             return workspaceTaskMismatch(runId);
@@ -1041,7 +1051,7 @@ public class AiController {
                 && PendingToolCall.KIND_FRONTEND.equals(entry.getKind())
                 && AiToolNames.NAVIGATE_TO.equals(entry.getName())
                 && entryTaskId != null
-                && entryTaskId.equals(effective.taskId());
+                && Objects.equals(entryTaskId, effective.taskId());
     }
 
     private ResponseEntity<?> workspaceTaskMismatch(String runId) {
@@ -1069,7 +1079,7 @@ public class AiController {
             throw new IllegalStateException("pending tool arguments are not a JSON object");
         }
         Long taskId = argumentTaskId(arguments, "taskId");
-        return taskId != null ? taskId : argumentTaskId(arguments, "draftTaskId");
+        return ObjectUtils.getIfNull(taskId, () -> argumentTaskId(arguments, "draftTaskId"));
     }
 
     private static Long argumentTaskId(JsonNode arguments, String field) {
@@ -1188,7 +1198,7 @@ public class AiController {
         if (contextRejection != null) {
             return contextRejection;
         }
-        boolean approved = Boolean.TRUE.equals(request.approved());
+        boolean approved = BooleanUtils.isTrue(request.approved());
         ConfirmGate.Submission submission = submitConfirmation(request, approved, confirmationReason.reason());
         ResponseEntity<?> rejection = confirmationRejection(request, submission);
         return rejection != null ? rejection : confirmationResponse(request, submission, approved);
@@ -1201,12 +1211,13 @@ public class AiController {
         InputSanitizer.Result sanitizedReason = this.inputSanitizer.sanitize(request.reason());
         if (sanitizedReason.isChanged()) {
             log.info("confirmation reason normalized runId={} chars {}->{} (formatRemoved={} controlRemoved={})", request.runId(),
-                    sanitizedReason.originalLength(), sanitizedReason.text().length(),
+                    sanitizedReason.originalLength(), StringUtils.length(sanitizedReason.text()),
                     sanitizedReason.removedFormat(), sanitizedReason.removedControl());
         }
         String reason = StringUtils.isNotBlank(sanitizedReason.text()) ? sanitizedReason.text() : null;
-        if (reason != null && reason.length() > REASON_MAX_CHARS) {
-            return new ConfirmationReason(null, json(HttpStatus.BAD_REQUEST, reasonTooLong(reason.length())));
+        int reasonLength = StringUtils.length(reason);
+        if (reasonLength > REASON_MAX_CHARS) {
+            return new ConfirmationReason(null, json(HttpStatus.BAD_REQUEST, reasonTooLong(reasonLength)));
         }
         return new ConfirmationReason(reason, null);
     }
@@ -1276,7 +1287,7 @@ public class AiController {
             return sessionRejection;
         }
         this.runStore.touchActiveRun(request.runId());
-        boolean cancelled = Boolean.TRUE.equals(request.cancelled());
+        boolean cancelled = BooleanUtils.isTrue(request.cancelled());
         PendingToolCall entry = this.runStore.pendingLenient(request.runId(), request.toolCallId());
         PendingToolCall wrongKind = wrongKindEntry(entry, PendingToolCall.KIND_FRONTEND);
         if (wrongKind != null) {
@@ -1317,24 +1328,21 @@ public class AiController {
             return new FrontendResultPayload(json(HttpStatus.BAD_REQUEST, frontendResultTooLarge(request.runId(),
                     request.toolCallId(), entry, originalChars, limit)), null, false, originalChars, originalChars);
         }
-        if (result == null || result.length() <= limit) {
+        if (StringUtils.length(result) <= limit) {
             return new FrontendResultPayload(null, result, false, originalChars, originalChars);
         }
         String notice = "结果过长已截断：原 " + originalChars + " 字符，上限 " + limit
                 + " 字符；strategy=" + TruncationContract.STRATEGY_HEAD;
         String marker = "…（" + notice + "）";
-        int budget = Math.max(0, limit - marker.length());
-        int end = Math.min(budget, result.length());
-        if (end > 0 && Character.isHighSurrogate(result.charAt(end - 1))) {
-            end--;
-        }
-        result = result.substring(0, end) + marker;
+        int budget = Math.max(0, limit - StringUtils.length(marker));
+        int end = graphemeBoundary(result, Math.min(budget, StringUtils.length(result)));
+        result = StringUtils.left(result, end) + marker;
         if (this.securityEvents != null) {
             this.securityEvents.payloadTruncated();
         }
         log.info("frontend tool result truncated runId={} toolCallId={} originalChars={} limit={}", request.runId(),
                 request.toolCallId(), originalChars, limit);
-        return new FrontendResultPayload(null, result, true, originalChars, result.length());
+        return new FrontendResultPayload(null, result, true, originalChars, StringUtils.length(result));
     }
 
     /**
@@ -1359,6 +1367,7 @@ public class AiController {
         try {
             return FormPurposes.isSelection(AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson).path("form"));
         } catch (Exception ex) {
+            log.warn("selection arguments are not parseable JSON; treating as non-selection", ex);
             return false;
         }
     }
@@ -1466,6 +1475,7 @@ public class AiController {
             reissue = this.confirmGate.reissueFrontendRequests(runId, request.runEpoch(), request.snapshotVersion());
         } catch (AiStateUnavailableException ex) {
             // 读不出待决条目/版本就是"状态不可用"，绝不降级成"没有要重发的"。
+            log.warn("frontend tool reissue state unreadable runId={} reason=reissue_state_unreadable", runId, ex);
             deny(HttpStatus.SERVICE_UNAVAILABLE, ErrorCodes.AI_REDIS_UNAVAILABLE, null, runId,
                     "reason", "reissue_state_unreadable");
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
@@ -1761,7 +1771,7 @@ public class AiController {
             body.put("cancelled", snapshot.isCancelled());
         }
         Map<String, Object> terminal = this.terminalArchiveEnd(frames, runId, last.getAsLong());
-        if (!terminal.isEmpty()) {
+        if (MapUtils.isNotEmpty(terminal)) {
             String terminalStatus = terminalRunStatus(terminal);
             body.put("status", terminalStatus);
             body.put("runStatus", terminalStatus);
@@ -1773,11 +1783,12 @@ public class AiController {
 
     private static String terminalRunStatus(Map<String, Object> frame) {
         Object explicit = frame.get("runStatus");
-        if (explicit instanceof String status && !status.isBlank()) {
+        if (explicit instanceof String status && StringUtils.isNotBlank(status)) {
             return status;
         }
         String code = stringField(frame, "code");
-        if (isCancellationCode(code) || Boolean.TRUE.equals(frame.get("cancelled"))) {
+        if (isCancellationCode(code)
+                || (frame.get("cancelled") instanceof Boolean cancelled && BooleanUtils.isTrue(cancelled))) {
             return RunSnapshot.CANCELLED;
         }
         return "done".equals(frame.get("type")) ? RunSnapshot.DONE : RunSnapshot.FAILED;
@@ -1785,21 +1796,25 @@ public class AiController {
 
     private static String stringField(Map<String, Object> frame, String key) {
         Object value = frame.get(key);
-        return value instanceof String text && !text.isBlank() ? text : null;
+        return value instanceof String text && StringUtils.isNotBlank(text) ? text : null;
     }
 
     private static boolean isCancellationCode(String code) {
-        return ErrorCodes.AI_RUN_CANCELLED.equals(code)
-                || code != null && code.startsWith(ErrorCodes.AI_RUN_CANCELLED + "_");
+        return Strings.CS.equals(ErrorCodes.AI_RUN_CANCELLED, code)
+                || Strings.CS.startsWith(code, ErrorCodes.AI_RUN_CANCELLED + "_");
     }
 
     private static void putTerminalFacts(Map<String, Object> body, Map<String, Object> frame) {
         String code = stringField(frame, "code");
         String message = stringField(frame, "message");
-        boolean unconfirmed = Boolean.TRUE.equals(frame.get("unconfirmed"))
+        boolean unconfirmed = (frame.get("unconfirmed") instanceof Boolean unconfirmedValue
+                && BooleanUtils.isTrue(unconfirmedValue))
                 || "TURN_UNCONFIRMED".equals(code) || "unconfirmed".equals(frame.get("turnEnd"));
-        boolean transcriptDegraded = Boolean.TRUE.equals(frame.get("transcriptDegraded"));
-        boolean cancelled = isCancellationCode(code) || Boolean.TRUE.equals(frame.get("cancelled"));
+        boolean transcriptDegraded = frame.get("transcriptDegraded") instanceof Boolean degradedValue
+                && BooleanUtils.isTrue(degradedValue);
+        boolean cancelled = isCancellationCode(code)
+                || (frame.get("cancelled") instanceof Boolean frameCancelled
+                && BooleanUtils.isTrue(frameCancelled));
         Object complete = frame.get("historyComplete");
         if (code != null) {
             body.put("code", code);
@@ -1936,7 +1951,7 @@ public class AiController {
      * 业务帧是帧序不变量，所以"末帧不是终帧"就等于"没有终帧"。
      */
     private boolean hasTerminalArchiveEnd(FrameStore frames, String runId, long lastSeq) {
-        return !this.terminalArchiveEnd(frames, runId, lastSeq).isEmpty();
+        return MapUtils.isNotEmpty(this.terminalArchiveEnd(frames, runId, lastSeq));
     }
 
     private Map<String, Object> terminalArchiveEnd(FrameStore frames, String runId, long lastSeq) {
@@ -2174,7 +2189,8 @@ public class AiController {
         }
         body.putAll(cancelBody);
         body.put("alreadyCancelled", outcome.alreadyCancelled()
-                || Boolean.TRUE.equals(cancelBody.get("alreadyCancelled")));
+                || (cancelBody.get("alreadyCancelled") instanceof Boolean alreadyCancelled
+                && BooleanUtils.isTrue(alreadyCancelled)));
         return ResponseEntity.ok(body);
     }
 
@@ -2220,8 +2236,10 @@ public class AiController {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("runId", runId);
         body.put("cancelled", true);
-        body.put("alreadyCancelled", Boolean.TRUE.equals(before.get("redisFlag"))
-                || Boolean.TRUE.equals(before.get("localFlag")));
+        body.put("alreadyCancelled",
+                (before.get("redisFlag") instanceof Boolean redisFlag && BooleanUtils.isTrue(redisFlag))
+                        || (before.get("localFlag") instanceof Boolean localFlag
+                        && BooleanUtils.isTrue(localFlag)));
         body.put("redisFlagWritten", result.redisWritten());
         body.put("wokeInProcess", result.wokeInProcess());
         body.put("cancelKey", this.cancellations.keyFor(runId));
@@ -2229,27 +2247,34 @@ public class AiController {
         body.put("runExists", snapshot != null);
         body.put("statusBeforeCancel", snapshot == null ? null : snapshot.getStatus());
         body.put("storedBy", this.runStore.instanceId());
+        appendCancelConvergence(body, runId, snapshot);
+        return body;
+    }
+
+    /**
+     * 写取消后的收敛说明：park 挂起轮触发一次收敛派发，其余运行轮按需交棒取消收尾。
+     */
+    private void appendCancelConvergence(Map<String, Object> body, String runId, RunSnapshot snapshot) {
         // park 的挂起轮没有等待线程：取消必须触发续跑收敛，而不是只留一个取消标志。
         if (this.properties.getPark().isEnabled() && snapshot != null
                 && RunSnapshot.SUSPENDED.equals(snapshot.getStatus())) {
             ConfirmGate.ResumeTrigger parked = this.confirmGate.triggerResumeForParked(runId);
             body.put("parkedResume", parked == null ? null : parked.outcome());
             body.put("note", "取消以 Redis 标志为准；挂起中的轮已触发一次收敛派发（parkedResume）");
-        } else {
-            boolean handedOff = false;
-            if (snapshot != null && !isTerminal(snapshot.getStatus())) {
-                // F3：运行中（或 park 关闭的挂起态）没有进程内触发点时，取消收尾必须交棒 ——
-                // 否则驱动进程一死，旗标就只是一个没人消费的事实（快照永远 RUNNING，销毁永久重试）。
-                // 交棒只做取消收尾（重取租约 + 校验取消事实 + 归档终帧幂等），绝不驱动模型。
-                handedOff = this.cancelFinalizer != null
-                        && this.cancelFinalizer.handOff(runId, CancelledRunFinalizer.CAUSE_REQUEST);
-                body.put("cancelFinalize", handedOff ? "HANDED_OFF" : "IN_PROCESS_OR_UNAVAILABLE");
-            }
-            body.put("note", handedOff
-                    ? "取消以 Redis 标志为准；本实例已交棒一次取消收尾（重取租约后落 CANCELLED 终态/终帧）"
-                    : "取消以 Redis 标志为准；运行中的轮次会在事件边界以 done{cancelled:true} 收尾");
+            return;
         }
-        return body;
+        boolean handedOff = false;
+        if (snapshot != null && !isTerminal(snapshot.getStatus())) {
+            // F3：运行中（或 park 关闭的挂起态）没有进程内触发点时，取消收尾必须交棒 ——
+            // 否则驱动进程一死，旗标就只是一个没人消费的事实（快照永远 RUNNING，销毁永久重试）。
+            // 交棒只做取消收尾（重取租约 + 校验取消事实 + 归档终帧幂等），绝不驱动模型。
+            handedOff = this.cancelFinalizer != null
+                    && this.cancelFinalizer.handOff(runId, CancelledRunFinalizer.CAUSE_REQUEST);
+            body.put("cancelFinalize", handedOff ? "HANDED_OFF" : "IN_PROCESS_OR_UNAVAILABLE");
+        }
+        body.put("note", handedOff
+                ? "取消以 Redis 标志为准；本实例已交棒一次取消收尾（重取租约后落 CANCELLED 终态/终帧）"
+                : "取消以 Redis 标志为准；运行中的轮次会在事件边界以 done{cancelled:true} 收尾");
     }
 
     /**
@@ -2314,10 +2339,10 @@ public class AiController {
                     snapshot.getRunId());
             return false;
         }
-        if (!RunIdentityScope.usable(snapshot.getTenantId(), snapshot.getUserId())) {
+        if (!RunIdentityScope.isUsable(snapshot.getTenantId(), snapshot.getUserId())) {
             return false;
         }
-        return current.equals(new TenantUser(snapshot.getTenantId(), snapshot.getUserId()));
+        return Objects.equals(current, new TenantUser(snapshot.getTenantId(), snapshot.getUserId()));
     }
 
     /**
@@ -2502,7 +2527,7 @@ public class AiController {
         boolean readable = true;
         boolean gap = false;
         long firstSeq = 0L;
-        if (!Boolean.TRUE.equals(body.get("exists"))) {
+        if (!(body.get("exists") instanceof Boolean exists && BooleanUtils.isTrue(exists))) {
             return;
         }
         try {
@@ -2588,7 +2613,8 @@ public class AiController {
         body.put("pendingEntries", projection.entries());
         body.put("unresolvedExternal", projection.unresolvedExternal());
         body.put("awaitingExternal",
-                RunSnapshot.SUSPENDED.equals(snapshot.getStatus()) && !projection.unresolvedExternal().isEmpty());
+                RunSnapshot.SUSPENDED.equals(snapshot.getStatus())
+                        && CollectionUtils.isNotEmpty(projection.unresolvedExternal()));
         return currentRunSnapshotResponse(runId, snapshot, body);
     }
 
@@ -2604,19 +2630,19 @@ public class AiController {
                 unresolvedExternal.add(pending.getToolCallId());
             }
         }
-        return new PendingEntriesProjection(entries.isEmpty() ? List.of() : entries,
-                unresolvedExternal.isEmpty() ? List.of() : unresolvedExternal);
+        return new PendingEntriesProjection(CollectionUtils.isEmpty(entries) ? List.of() : entries,
+                CollectionUtils.isEmpty(unresolvedExternal) ? List.of() : unresolvedExternal);
     }
 
     private static Map<String, Integer> batchIndexes(List<PendingToolCall> batchOrder) {
         Map<String, Integer> batchIndexes = new LinkedHashMap<>();
-        for (int i = 0; batchOrder != null && i < batchOrder.size(); i++) {
+        for (int i = 0; batchOrder != null && i < CollectionUtils.size(batchOrder); i++) {
             PendingToolCall pending = batchOrder.get(i);
             if (pending != null && pending.getToolCallId() != null) {
                 batchIndexes.putIfAbsent(pending.getToolCallId(), i);
             }
         }
-        return batchIndexes.isEmpty() ? Map.of() : batchIndexes;
+        return MapUtils.isEmpty(batchIndexes) ? Map.of() : batchIndexes;
     }
 
     /**
@@ -2640,7 +2666,7 @@ public class AiController {
         entry.put("kind", pending.getKind());
         entry.put("name", pending.getName());
         entry.put("arguments", pending.getArguments());
-        entry.put("req", Boolean.TRUE.equals(pending.getReq()));
+        entry.put("req", BooleanUtils.isTrue(pending.getReq()));
         entry.put("reqAtMs", pending.getReqAtMs() > 0L ? pending.getReqAtMs() : null);
         entry.put("expiresAt", pending.getExpiresAt());
         entry.put("atMs", pending.getAtMs());
@@ -2654,10 +2680,10 @@ public class AiController {
         try {
             String json = this.runStore.readUiSnapshot(runId);
             Long version = this.runStore.readUiSnapshotVersion(runId);
-            java.util.OptionalLong last = this.frameStore == null ? java.util.OptionalLong.empty()
+            OptionalLong last = this.frameStore == null ? OptionalLong.empty()
                     : this.frameStore.lastSeqIfKnown(runId);
             if (last == null) {
-                last = java.util.OptionalLong.empty();
+                last = OptionalLong.empty();
             }
             if (last.isEmpty()) {
                 return snapshotUnavailable();
@@ -2875,7 +2901,7 @@ public class AiController {
         List<Map<String, Object>> page = transcriptItems(projectableTranscriptEntries(transcriptPage.entries()));
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("sessionId", sessionId);
-        body.put("count", page.size());
+        body.put("count", CollectionUtils.size(page));
         body.put("messages", page);
         body.put("total", transcriptPage.total());
         body.put("hasMore", transcriptPage.hasMore());
@@ -2952,7 +2978,7 @@ public class AiController {
             return byAt != 0 ? byAt : String.valueOf(left.get("eventId"))
                     .compareTo(String.valueOf(right.get("eventId")));
         });
-        List<Map<String, Object>> out = new ArrayList<>(sorted.size());
+        List<Map<String, Object>> out = new ArrayList<>(CollectionUtils.size(sorted));
         for (Map<String, Object> event : sorted) {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("eventId", event.get("eventId"));
@@ -2968,18 +2994,18 @@ public class AiController {
      * B2：transcript 条目 → 既有 history 载荷形状。
      *
      * <p>只做形状映射，不做排序/去重（存储读取时已完成 last-wins + turnStartedAtMs 排序）。
-     * 工具结果仍走 {@link #historyToolResponses} 同一份用户面投影（信封解包 / 文案码 / resultView），
-     * 因此展示历史的卡面语义与实时帧同源。
+     * 工具结果由 {@link #transcriptToolResponse(TranscriptEntry)} 直接投影（用户面原文 / 文案码 /
+     * resultView），不从模型信封反解，因此展示历史的卡面语义与实时帧同源。
      */
     private List<Map<String, Object>> transcriptItems(List<TranscriptEntry> entries) {
-        List<Map<String, Object>> items = new ArrayList<>(entries.size());
+        List<Map<String, Object>> items = new ArrayList<>(CollectionUtils.size(entries));
         for (TranscriptEntry entry : entries) {
             Map<String, Object> item = transcriptItem(entry);
             if (MapUtils.isNotEmpty(item)) {
                 items.add(item);
             }
         }
-        return items.isEmpty() ? List.of() : items;
+        return CollectionUtils.isEmpty(items) ? List.of() : items;
     }
 
     /**
@@ -2987,20 +3013,20 @@ public class AiController {
      */
     private static List<TranscriptEntry> projectableTranscriptEntries(
             List<TranscriptEntry> entries) {
-        List<TranscriptEntry> out = new ArrayList<>(entries.size());
+        List<TranscriptEntry> out = new ArrayList<>(CollectionUtils.size(entries));
         for (TranscriptEntry entry : entries) {
             if (transcriptType(entry) != null) {
                 out.add(entry);
             }
         }
-        return out.isEmpty() ? List.of() : out;
+        return CollectionUtils.isEmpty(out) ? List.of() : out;
     }
 
     private static String transcriptType(TranscriptEntry entry) {
         if (StringUtils.isBlank(entry.kind())) {
             return null;
         }
-        String type = entry.kind().toUpperCase();
+        String type = StringUtils.upperCase(entry.kind(), Locale.ROOT);
         return "USER".equals(type) || "ASSISTANT".equals(type) || "TOOL".equals(type) ? type : null;
     }
 
@@ -3057,13 +3083,13 @@ public class AiController {
         if (StringUtils.isNotBlank(entry.errorCardKey())) {
             item.put("errorCardKey", entry.errorCardKey());
         }
-        if (Boolean.TRUE.equals(entry.unconfirmed())) {
+        if (BooleanUtils.isTrue(entry.unconfirmed())) {
             item.put("unconfirmed", true);
         }
     }
 
     private static List<Map<String, Object>> transcriptToolCalls(List<TranscriptEntry.ToolCallView> toolCalls) {
-        List<Map<String, Object>> calls = new ArrayList<>(toolCalls.size());
+        List<Map<String, Object>> calls = new ArrayList<>(CollectionUtils.size(toolCalls));
         for (TranscriptEntry.ToolCallView call : toolCalls) {
             Map<String, Object> view = new LinkedHashMap<>();
             view.put("id", call.id());
@@ -3072,11 +3098,11 @@ public class AiController {
             view.put("arguments", call.arguments());
             calls.add(view);
         }
-        return calls.isEmpty() ? List.of() : calls;
+        return CollectionUtils.isEmpty(calls) ? List.of() : calls;
     }
 
     private List<Map<String, Object>> transcriptSegments(List<TranscriptEntry.SegmentView> entrySegments) {
-        List<Map<String, Object>> segments = new ArrayList<>(entrySegments.size());
+        List<Map<String, Object>> segments = new ArrayList<>(CollectionUtils.size(entrySegments));
         for (TranscriptEntry.SegmentView segment : entrySegments) {
             Map<String, Object> view = new LinkedHashMap<>();
             view.put("kind", segment.kind());
@@ -3094,7 +3120,7 @@ public class AiController {
             }
             segments.add(view);
         }
-        return segments.isEmpty() ? List.of() : segments;
+        return CollectionUtils.isEmpty(segments) ? List.of() : segments;
     }
 
     private void addAssistantStateFacts(Map<String, Object> item, TranscriptEntry entry) {
@@ -3102,10 +3128,10 @@ public class AiController {
                 && StringUtils.isNotBlank(entry.reasoning())) {
             item.put(ResilientChatService.REASONING_METADATA_KEY, entry.reasoning());
         }
-        if (Boolean.TRUE.equals(entry.stopped())) {
+        if (BooleanUtils.isTrue(entry.stopped())) {
             item.put("stopped", true);
         }
-        if (Boolean.TRUE.equals(entry.truncated())) {
+        if (BooleanUtils.isTrue(entry.truncated())) {
             item.put(ResilientChatService.TRUNCATED_KEY, true);
         }
     }
@@ -3123,7 +3149,7 @@ public class AiController {
         if (StringUtils.isNotBlank(userTextCode)) {
             item.put("userTextCode", userTextCode);
         }
-        if (Boolean.TRUE.equals(entry.toolTruncated())) {
+        if (BooleanUtils.isTrue(entry.toolTruncated())) {
             item.put(TruncationContract.TRUNCATED_FIELD, true);
             item.put(TruncationContract.NOTICE_CODE_FIELD,
                     TruncationContract.NOTICE_CODE_MODEL_VIEW_TRUNCATED);
@@ -3137,131 +3163,13 @@ public class AiController {
                 item.put(TruncationContract.RETURNED_CHARS_FIELD, entry.toolReturnedChars());
             }
         }
-        return item;
-    }
-
-    /**
-     * 历史通道的工具结果（P0-1 信封解包 + N9 用户面摘要）。
-     *
-     * <p>模型记忆里 {@code role:tool} 继续带信封 JSON（续跑与首轮同形），但 {@code /history}
-     * 是<b>回显给人/前端</b>的通道 —— 前端按 {@code responseData} 渲染工具结果原文，
-     * 直接透传信封会让卡片里出现一整段 {@code {"ok":...}}。因此先剥壳取 {@code message}，
-     * 再按 {@code code} 换成用户摘要（预算/步数/上游失败/资源锁/错入口/关闸/越 scope/超时/
-     * 他实例认领）；{@code outcome}/{@code code} 仍由 {@code toolCallStates} 原样回放。
-     * 命中摘要时以同名 {@code userTextCode} 透出原码供前端本地化；只有真正的模型信封才解包投影，
-     * 非信封结果按安全默认（未知）处理，不把技术原文透给用户。transcript 原文不走本方法，
-     * 由 {@link #transcriptToolResponse(TranscriptEntry)} 按写入的 outcome 单次投影。
-     */
-    private List<Map<String, Object>> historyToolResponses(ToolResponseMessage message) {
-        List<Map<String, Object>> out = new ArrayList<>(message.getResponses().size());
-        for (ToolResponseMessage.ToolResponse response : message.getResponses()) {
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("id", response.id());
-            item.put("name", response.name());
-            EnvelopeDisplayFacts facts = envelopeDisplayFacts(response.responseData());
-            item.put("responseData", ToolResultUserText.forUser(facts.outcome(), response.name(), facts.code(),
-                    historyMessageText(response.responseData()), facts.target()));
-            item.put("userTextCode", ToolResultUserText.userTextCode(facts.outcome(), response.name(), facts.code(),
-                    facts.target()));
-            if (MapUtils.isNotEmpty(facts.target())) {
-                item.put("target", facts.target());
-            }
-            // A10 R-15：模型侧视图截断是**持久事实**（信封五字段），历史通道必须原样透出，
-            // 否则刷新后截断角标与 locale hover 消失（帧只活在实时流里）。
-            Map<String, Object> truncation = historyTruncation(response.responseData());
-            if (MapUtils.isNotEmpty(truncation)) {
-                item.putAll(truncation);
-            }
-            Map<String, Object> view = historyResultView(response);
+        if (entryOutcome == null || entryOutcome == ToolOutcome.OK) {
+            Map<String, Object> view = historyResultView(entry.toolCallId(), entry.name(), entry.result());
             if (MapUtils.isNotEmpty(view)) {
                 item.put("resultView", view);
             }
-            out.add(item);
         }
-        return out.isEmpty() ? List.of() : out;
-    }
-
-    /**
-     * 历史摘要只读信封里的机器码与结构化目标；非信封保持空事实。
-     */
-    private EnvelopeDisplayFacts envelopeDisplayFacts(String responseData) {
-        String json = ToolResultEnvelope.unwrapModelJson(responseData);
-        if (!StringUtils.startsWith(StringUtils.trim(json), "{")) {
-            return EnvelopeDisplayFacts.EMPTY;
-        }
-        try {
-            JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(json);
-            if (node == null || !node.isObject() || !isToolResultEnvelope(node)) {
-                return EnvelopeDisplayFacts.EMPTY;
-            }
-            JsonNode code = node.get("code");
-            JsonNode outcome = node.get("outcome");
-            Map<String, Object> target = node.path("target").isObject()
-                    ? AiJsonUtils.OBJECT_MAPPER.convertValue(node.get("target"), Map.class) : Map.of();
-            return new EnvelopeDisplayFacts(ToolOutcome.fromWire(
-                    outcome == null || outcome.isNull() ? null : outcome.asText()),
-                    code == null || code.isNull() ? null : code.asText(), target);
-        } catch (Exception ex) {
-            // 展示增强不得让 /history 500：解析失败按"无码"处理，原文照旧
-            if (LogSampling.canAcquire("history-envelope-code-parse")) {
-                log.warn("history tool result envelope code parse failed; passing through without code", ex);
-            }
-            return EnvelopeDisplayFacts.EMPTY;
-        }
-    }
-
-    private record EnvelopeDisplayFacts(ToolOutcome outcome, String code, Map<String, Object> target) {
-        private static final EnvelopeDisplayFacts EMPTY = new EnvelopeDisplayFacts(null, null, Map.of());
-    }
-
-    /**
-     * 历史通道的截断元数据（A10 R-15）：从持久化的工具结果信封里取回
-     * {@code truncated/strategy/originalChars/returnedChars}，并映射成前端段字段
-     * {@code noticeCode=model_view_truncated}。
-     *
-     * <p>为什么读信封而不是另存一份：模型侧裁剪就发生在
-     * {@code ToolResultEnvelope#toModelJson}，信封是这份事实的唯一持久来源；实时帧的截断字段
-     * 也由同一个 limiter 现算（{@code SseChatEmitter#markModelView}），两侧因此同源。
-     *
-     * <p>只对 {@code truncated=true} 出键：未截断/无信封保持载荷形状逐字不变。
-     * 信封可能带模型侧定界外壳（{@code <tool_result>}），先剥壳再解析。
-     */
-    private Map<String, Object> historyTruncation(String responseData) {
-        if (StringUtils.isBlank(responseData)) {
-            return Map.of();
-        }
-        try {
-            String json = ToolResultEnvelope.unwrapModelJson(responseData);
-            if (!StringUtils.startsWith(StringUtils.trim(json), "{")) {
-                return Map.of();
-            }
-            JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(json);
-            if (node == null || !node.isObject() || !isToolResultEnvelope(node)
-                    || !node.path(TruncationContract.TRUNCATED_FIELD).asBoolean(false)) {
-                return Map.of();
-            }
-            Map<String, Object> fields = new LinkedHashMap<>();
-            fields.put(TruncationContract.TRUNCATED_FIELD, true);
-            fields.put(TruncationContract.NOTICE_CODE_FIELD, TruncationContract.NOTICE_CODE_MODEL_VIEW_TRUNCATED);
-            JsonNode strategy = node.get(TruncationContract.STRATEGY_FIELD);
-            if (strategy != null && strategy.isTextual()) {
-                fields.put(TruncationContract.STRATEGY_FIELD, strategy.asText());
-            }
-            for (String key : List.of(TruncationContract.ORIGINAL_CHARS_FIELD,
-                    TruncationContract.RETURNED_CHARS_FIELD)) {
-                JsonNode value = node.get(key);
-                if (value != null && value.isNumber()) {
-                    fields.put(key, value.asInt());
-                }
-            }
-            return fields;
-        } catch (Exception ex) {
-            // 展示增强不得让 /history 500：解析失败按"无截断元数据"处理
-            if (LogSampling.canAcquire("history-truncation-parse")) {
-                log.warn("history tool result truncation metadata parse failed; passing through without fields", ex);
-            }
-            return Map.of();
-        }
+        return item;
     }
 
     /**
@@ -3278,27 +3186,35 @@ public class AiController {
      * {@code list_tasks} 重跑一次 {@code taskService.findAll()}）。
      */
     private Map<String, Object> historyResultView(ToolResponseMessage.ToolResponse response) {
-        if (this.resultViewProviders.isEmpty() || response.name() == null || response.id() == null) {
+        if (CollectionUtils.isEmpty(this.resultViewProviders) || response.name() == null || response.id() == null) {
             return Map.of();
         }
         if (!isHistoryOutcomeOk(response.responseData())) {
             return Map.of();
         }
-        String resultText = historyMessageText(response.responseData());
+        return historyResultView(response.id(), response.name(), historyMessageText(response.responseData()));
+    }
+
+    /**
+     * 按文本三参的归档投影：{@code historical=true}；空 Map 表示不写键，投影器异常只 WARN 一次。
+     */
+    private Map<String, Object> historyResultView(String toolCallId, String toolName, String resultText) {
+        if (CollectionUtils.isEmpty(this.resultViewProviders) || toolName == null || toolCallId == null) {
+            return Map.of();
+        }
         for (ToolResultViewProvider provider : this.resultViewProviders) {
-            if (!provider.supports(response.name())) {
+            if (!provider.isSupported(toolName)) {
                 continue;
             }
             try {
                 // Task 6 / BZ-33：历史是"重放"，不是"重新查库"。投影器据此改用那次调用的结果原文，
                 // 不得用当前业务库改写归档卡面（不能每次 /history 都重跑 taskService.findAll()）。
-                ResultView view = provider.build(response.id(),
-                        response.name(), resultText, true);
+                ResultView view = provider.build(toolCallId, toolName, resultText, true);
                 return view == null ? Map.of() : view.toMap();
             } catch (RuntimeException ex) {
                 if (LogSampling.canAcquire("history-result-view-build")) {
                     log.warn("history resultView build failed (no view this time, card shape without view) tool={} toolCallId={}",
-                            response.name(), response.id(), ex);
+                            toolName, toolCallId, ex);
                 }
                 return Map.of();
             }
@@ -3312,13 +3228,14 @@ public class AiController {
      */
     private boolean isHistoryOutcomeOk(String responseData) {
         String json = ToolResultEnvelope.unwrapModelJson(responseData);
-        if (!StringUtils.startsWith(StringUtils.trim(json), "{")) {
+        if (!Strings.CS.startsWith(StringUtils.trim(json), "{")) {
             return true;
         }
         try {
             JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(json);
             return node == null || !node.isObject() || node.path("ok").asBoolean(true);
         } catch (Exception ex) {
+            log.warn("history tool result outcome is not parseable JSON; treating as ok", ex);
             return true;
         }
     }
@@ -3328,8 +3245,8 @@ public class AiController {
      *
      * <p>生产记忆里的 {@code responseData} 是 {@code toModelJson} 的产物
      * （{@code （声明）<tool_result>{…}</tool_result>}）。只做 {@link #unwrapEnvelope} 会因"整串不是以
-     * {@code {} 开头"而原样返回 ⇒ 卡面出现声明与内部信封 JSON。两步固定顺序：外壳 → 信封。</p>
-    */
+     * {@code &#123;} 开头"而原样返回 ⇒ 卡面出现声明与内部信封 JSON。两步固定顺序：外壳 → 信封。</p>
+     */
     private String historyMessageText(String responseData) {
         return unwrapEnvelope(ToolResultEnvelope.unwrapModelJson(responseData));
     }
@@ -3338,7 +3255,7 @@ public class AiController {
      * 信封 JSON → {@code message} 原文；识别不了（非信封/普通 JSON 结果）一律原样返回。
      */
     private String unwrapEnvelope(String responseData) {
-        if (!StringUtils.startsWith(StringUtils.trim(responseData), "{")) {
+        if (!Strings.CS.startsWith(StringUtils.trim(responseData), "{")) {
             return responseData;
         }
         try {
@@ -3405,9 +3322,10 @@ public class AiController {
             memory = this.chatMemory.get(sessionId);
         } catch (RuntimeException ex) {
             // 读记忆失败 = Redis 抖动：与 /history 同口径如实 503，不假装"用了 0"
+            log.warn("context memory read failed sessionId={}", sessionId, ex);
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
-        return ResponseEntity.ok(this.contextBreakdownService.snapshot(sessionId, memory, Boolean.TRUE.equals(ledger)));
+        return ResponseEntity.ok(this.contextBreakdownService.snapshot(sessionId, memory, BooleanUtils.isTrue(ledger)));
     }
 
     /**
@@ -3446,7 +3364,7 @@ public class AiController {
         body.put("compactionOn", this.contextCompactor != null && contextLimitTokens > 0);
         body.put("providers", this.aiConfigService == null ? List.of() : this.aiConfigService.describeProviders());
         AiConfigService.Defaults defaults = this.aiConfigService == null ? null : this.aiConfigService.defaults();
-        body.put("allowedParams", defaults == null || !Boolean.FALSE.equals(defaults.allowUserParams()));
+        body.put("allowedParams", defaults == null || BooleanUtils.isNotFalse(defaults.allowUserParams()));
         Map<String, Object> defaultParams = new LinkedHashMap<>();
         defaultParams.put("temperature", defaults == null ? null : defaults.temperature());
         defaultParams.put("topP", defaults == null ? null : defaults.topP());
@@ -3496,7 +3414,7 @@ public class AiController {
         }
         body.put("message", localize(availabilityCode, StringUtils.defaultString(this.availability.reason())));
         Map<String, Object> diagnostics = keyDiagnostics(availabilityCode);
-        if (!diagnostics.isEmpty()) {
+        if (MapUtils.isNotEmpty(diagnostics)) {
             body.put("keyDiagnostics", diagnostics);
         }
         return json(HttpStatus.SERVICE_UNAVAILABLE, body);
@@ -3787,7 +3705,7 @@ public class AiController {
         for (PendingToolCall pending : this.runStore.pendingsLenient(runId)) {
             items.add(pending.asMap());
         }
-        return ApiResponse.ok(items.isEmpty() ? List.of() : items);
+        return ApiResponse.ok(CollectionUtils.isEmpty(items) ? List.of() : items);
     }
 
     // ── 对话内赞踩反馈（R2：每会话 Redis HASH；无列表/GET） ──
@@ -3813,19 +3731,9 @@ public class AiController {
                     errorBody(ErrorCodes.TENANT_IDENTITY_REQUIRED, "缺少租户/用户身份上下文，反馈不可跨身份读写"));
         }
         FeedbackInput input = feedbackInput(body);
-        if (input.messageId() == null || input.sessionId() == null || input.rating() == null
-                || (input.rating() != 1 && input.rating() != -1 && input.rating() != 0)) {
-            return json(HttpStatus.BAD_REQUEST,
-                    errorBody(ErrorCodes.BAD_REQUEST, "messageId/sessionId 必填，rating ∈ 1/-1/0"));
-        }
-        if (!AiSessionService.isValidSessionId(input.sessionId())) {
-            return json(HttpStatus.BAD_REQUEST,
-                    errorBody(ErrorCodes.BAD_REQUEST, "sessionId 必须是正十进制 Long 字符串"));
-        }
-        if (input.messageId().length() > FEEDBACK_ID_MAX_CHARS
-                || input.sessionId().length() > FEEDBACK_ID_MAX_CHARS) {
-            return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST,
-                    "messageId 和 sessionId 长度均不得超过 " + FEEDBACK_ID_MAX_CHARS + " 个字符"));
+        ResponseEntity<?> validation = feedbackValidationRejection(input);
+        if (validation != null) {
+            return validation;
         }
         RedisFeedbackStore store = this.feedbackStore;
         AiSessionService sessions = this.aiSessionService;
@@ -3846,7 +3754,7 @@ public class AiController {
                 cancelled = store.cancel(input.sessionId(), input.messageId(), identity.tenantId(), identity.userId());
             } else {
                 saved = store.upsert(input.sessionId(), input.messageId(), input.rating(),
-                        StringUtils.left(input.reason(), 1024), safeFeedbackExcerpt(input.excerpt()),
+                        graphemeLeft(input.reason(), 1024), safeFeedbackExcerpt(input.excerpt()),
                         identity.tenantId(), identity.userId());
             }
             ResponseEntity<?> postWriteRejection = feedbackPostWriteRejection(input.sessionId(), identity);
@@ -3856,8 +3764,32 @@ public class AiController {
             renewSessionActivity(input.sessionId(), null);
             return ResponseEntity.ok(ApiResponse.ok(Map.of("saved", saved, "cancelled", cancelled)));
         } catch (AiStateUnavailableException ex) {
+            log.warn("session feedback write failed sessionId={}", input.sessionId(), ex);
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
+    }
+
+    /**
+     * 反馈入参校验：必填、rating 取值、sessionId 形态与两个 id 的长度上限。
+     *
+     * @return 需要直接返回的 400 响应；{@code null} = 通过
+     */
+    private ResponseEntity<?> feedbackValidationRejection(FeedbackInput input) {
+        if (input.messageId() == null || input.sessionId() == null || input.rating() == null
+                || (input.rating() != 1 && input.rating() != -1 && input.rating() != 0)) {
+            return json(HttpStatus.BAD_REQUEST,
+                    errorBody(ErrorCodes.BAD_REQUEST, "messageId/sessionId 必填，rating ∈ 1/-1/0"));
+        }
+        if (!AiSessionService.isValidSessionId(input.sessionId())) {
+            return json(HttpStatus.BAD_REQUEST,
+                    errorBody(ErrorCodes.BAD_REQUEST, "sessionId 必须是正十进制 Long 字符串"));
+        }
+        if (StringUtils.length(input.messageId()) > FEEDBACK_ID_MAX_CHARS
+                || StringUtils.length(input.sessionId()) > FEEDBACK_ID_MAX_CHARS) {
+            return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST,
+                    "messageId 和 sessionId 长度均不得超过 " + FEEDBACK_ID_MAX_CHARS + " 个字符"));
+        }
+        return null;
     }
 
     /**
@@ -3870,12 +3802,14 @@ public class AiController {
             armed = this.sessionPurgeGuard != null
                     && this.sessionPurgeGuard.isArmed(sessionId, identity.tenantId(), identity.userId());
         } catch (AiStateUnavailableException ex) {
+            log.warn("feedback purge guard read failed sessionId={}", sessionId, ex);
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
         boolean anchored;
         try {
             anchored = this.aiSessionService.anchorExists(sessionId, identity.tenantId(), identity.userId());
         } catch (AiStateUnavailableException ex) {
+            log.warn("feedback session anchor read failed sessionId={}", sessionId, ex);
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
         if (!armed && anchored) {
@@ -3884,6 +3818,7 @@ public class AiController {
         try {
             this.feedbackStore.deleteSession(sessionId, identity.tenantId(), identity.userId());
         } catch (AiStateUnavailableException ex) {
+            log.warn("feedback cleanup after revoked session failed sessionId={}", sessionId, ex);
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
         return armed ? json(HttpStatus.GONE, sessionPurged(sessionId)) : feedbackMissingSession();
@@ -3899,7 +3834,31 @@ public class AiController {
             return null;
         }
         String safe = ExcerptGuard.isSensitive(excerpt) ? "[已隐去]" : excerpt;
-        return StringUtils.left(safe, 200);
+        return graphemeLeft(safe, 200);
+    }
+
+    /**
+     * 取不超过 {@code maxCodeUnits} 的最近 grapheme 边界，避免截断代理对、组合字符或 ZWJ 序列。
+     */
+    private static int graphemeBoundary(String text, int maxCodeUnits) {
+        int length = StringUtils.length(text);
+        if (maxCodeUnits <= 0) {
+            return 0;
+        }
+        if (maxCodeUnits >= length) {
+            return length;
+        }
+        BreakIterator iterator = BreakIterator.getCharacterInstance(Locale.ROOT);
+        iterator.setText(text);
+        return iterator.isBoundary(maxCodeUnits) ? maxCodeUnits : Math.max(0, iterator.preceding(maxCodeUnits));
+    }
+
+    /**
+     * 按 grapheme 边界截断到至多 {@code maxCodeUnits} 个 UTF-16 单元（{@code null} 原样返回）。
+     */
+    private static String graphemeLeft(String text, int maxCodeUnits) {
+        int end = graphemeBoundary(text, maxCodeUnits);
+        return end >= StringUtils.length(text) ? text : StringUtils.left(text, end);
     }
 
     private static FeedbackInput feedbackInput(Map<String, Object> body) {
@@ -3923,6 +3882,7 @@ public class AiController {
         try {
             return new BigDecimal(number.toString()).intValueExact();
         } catch (NumberFormatException | ArithmeticException ex) {
+            log.warn("rejected non-integral feedback rating type={}", raw.getClass().getSimpleName(), ex);
             return null;
         }
     }

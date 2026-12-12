@@ -21,6 +21,7 @@ import com.example.configmgr.ai.config.AiJsonUtils;
 import com.fasterxml.jackson.databind.node.MissingNode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.data.domain.Page;
@@ -256,82 +257,108 @@ public class JobService {
             asyncJobExecutor.execute(savedJob);
         } catch (RuntimeException e) {
             log.error("Failed to start async job execution jobId={}", savedJob.getId(), e);
-            try {
-                heartbeatRegistry.endRunner(savedJob.getId());
-            } catch (RuntimeException cleanup) {
-                if (cleanup != e) {
-                    e.addSuppressed(cleanup);
-                }
-                log.error("Runner-start cleanup failed: endRunner jobId={}", savedJob.getId(), cleanup);
-            }
-            try {
-                heartbeatRegistry.clear(savedJob.getId());
-            } catch (RuntimeException cleanup) {
-                if (cleanup != e) {
-                    e.addSuppressed(cleanup);
-                }
-                log.error("Runner-start cleanup failed: clear heartbeat jobId={}", savedJob.getId(), cleanup);
-            }
-            try {
-                cancellationRegistry.unregister(savedJob.getId());
-            } catch (RuntimeException cleanup) {
-                if (cleanup != e) {
-                    e.addSuppressed(cleanup);
-                }
-                log.error("Runner-start cleanup failed: unregister cancellation jobId={}", savedJob.getId(), cleanup);
-            }
-            if (markRunnerStartFailed(savedJob, e)) {
-                Job persisted = null;
-                try {
-                    persisted = jobRepository.findById(savedJob.getId()).orElse(null);
-                } catch (RuntimeException reRead) {
-                    if (reRead != e) {
-                        e.addSuppressed(reRead);
-                    }
-                    log.error("Runner-start failure state re-read failed jobId={}", savedJob.getId(), reRead);
-                }
-                if (persisted != null) {
-                    savedJob.setStatus(persisted.getStatus());
-                    savedJob.setFinishedAt(persisted.getFinishedAt());
-                    savedJob.setErrorCount(persisted.getErrorCount());
-                    if (persisted.getStatus() == Job.JobStatus.PENDING) {
-                        log.warn("Runner-start failure convergence left job PENDING, job watchdog will converge jobId={}",
-                                savedJob.getId());
-                    }
-                }
-            }
-            if (e.getSuppressed().length > 0) {
-                log.error("Runner-start failure convergence had secondary failures jobId={}", savedJob.getId(), e);
-            }
+            cleanupRunnerRegistrations(savedJob, e);
+            compensateAfterRunnerStartFailure(savedJob, e);
         }
     }
 
     /**
-     * 异步启动失败（如线程池拒绝，作业已提交）的终态收敛：沿用 JobTerminalWriter 的
-     * REQUIRES_NEW + 条件 finish（取消/其它终态先到者胜），并落一条作业级 issue 让失败可见。
-     *
-     * <p>二级失败不阻断后续收敛：每一步独立 catch，异常挂到原始启动失败的 suppressed 链并记录；
-     * 终态写失败后由调用方重读真实行，只同步持久化状态，只有确认 PENDING 才交既有看门狗。
-     *
-     * @return 预读成功且确认作业已删除或已终态时返回 false；预读失败仍返回 true 并尝试补偿
+     * 启动失败后的三步登记清理；每步独立 catch，异常挂到原始失败链并记录。
      */
-    private boolean markRunnerStartFailed(Job job, RuntimeException failure) {
-        Long jobId = job.getId();
-        boolean preReadFailed = false;
-        Job current = null;
+    private void cleanupRunnerRegistrations(Job savedJob, RuntimeException failure) {
         try {
-            current = jobRepository.findById(jobId).orElse(null);
-        } catch (RuntimeException e) {
-            preReadFailed = true;
-            if (e != failure) {
-                failure.addSuppressed(e);
+            heartbeatRegistry.endRunner(savedJob.getId());
+        } catch (RuntimeException cleanup) {
+            if (cleanup != failure) {
+                failure.addSuppressed(cleanup);
             }
-            log.error("Runner-start failure pre-read failed jobId={}", jobId, e);
+            log.error("Runner-start cleanup failed: endRunner jobId={}", savedJob.getId(), cleanup);
         }
-        if (!preReadFailed && (current == null || !IN_FLIGHT.contains(current.getStatus()))) {
+        try {
+            heartbeatRegistry.clear(savedJob.getId());
+        } catch (RuntimeException cleanup) {
+            if (cleanup != failure) {
+                failure.addSuppressed(cleanup);
+            }
+            log.error("Runner-start cleanup failed: clear heartbeat jobId={}", savedJob.getId(), cleanup);
+        }
+        try {
+            cancellationRegistry.unregister(savedJob.getId());
+        } catch (RuntimeException cleanup) {
+            if (cleanup != failure) {
+                failure.addSuppressed(cleanup);
+            }
+            log.error("Runner-start cleanup failed: unregister cancellation jobId={}", savedJob.getId(), cleanup);
+        }
+    }
+
+    /**
+     * 启动失败后的终态补偿与状态回读；顺序与异常抑制语义保持不变。
+     */
+    private void compensateAfterRunnerStartFailure(Job savedJob, RuntimeException failure) {
+        RunnerStartFailureCheck check = readRunnerStartFailure(savedJob);
+        if (shouldCompensateRunnerStartFailure(check)) {
+            compensateRunnerStartFailure(savedJob, failure, check.readFailure());
+            Job persisted = null;
+            try {
+                persisted = jobRepository.findById(savedJob.getId()).orElse(null);
+            } catch (RuntimeException reRead) {
+                if (reRead != failure) {
+                    failure.addSuppressed(reRead);
+                }
+                log.error("Runner-start failure state re-read failed jobId={}", savedJob.getId(), reRead);
+            }
+            if (persisted != null) {
+                savedJob.setStatus(persisted.getStatus());
+                savedJob.setFinishedAt(persisted.getFinishedAt());
+                savedJob.setErrorCount(persisted.getErrorCount());
+                if (persisted.getStatus() == Job.JobStatus.PENDING) {
+                    log.warn("Runner-start failure convergence left job PENDING, job watchdog will converge jobId={}",
+                            savedJob.getId());
+                }
+            }
+        } else {
+            Job current = check.current();
             log.info("Job left in-flight state, runner-start failure convergence skipped jobId={} state={}",
-                    jobId, current == null ? "DELETED" : current.getStatus());
-            return false;
+                    savedJob.getId(), current == null ? "DELETED" : current.getStatus());
+        }
+        if (ArrayUtils.isNotEmpty(failure.getSuppressed())) {
+            log.error("Runner-start failure convergence had secondary failures jobId={}", savedJob.getId(), failure);
+        }
+    }
+
+    /**
+     * 读取当前作业行供判定；不写日志、不改 suppressed 链。
+     */
+    private RunnerStartFailureCheck readRunnerStartFailure(Job job) {
+        try {
+            return new RunnerStartFailureCheck(jobRepository.findById(job.getId()).orElse(null), null);
+        } catch (RuntimeException e) {
+            return new RunnerStartFailureCheck(null, e);
+        }
+    }
+
+    /**
+     * 纯判定：预读失败（状态未知）或作业仍在途时需要收敛；作业已删除/已终态时跳过。
+     */
+    private static boolean shouldCompensateRunnerStartFailure(RunnerStartFailureCheck check) {
+        return check.readFailure() != null
+                || (check.current() != null && IN_FLIGHT.contains(check.current().getStatus()));
+    }
+
+    private record RunnerStartFailureCheck(Job current, RuntimeException readFailure) {
+    }
+
+    /**
+     * 写入启动失败 issue 并收敛作业终态；二级失败不阻断后续步骤，异常挂到原始失败链。
+     */
+    private void compensateRunnerStartFailure(Job job, RuntimeException failure, RuntimeException readFailure) {
+        Long jobId = job.getId();
+        if (readFailure != null) {
+            if (readFailure != failure) {
+                failure.addSuppressed(readFailure);
+            }
+            log.error("Runner-start failure pre-read failed jobId={}", jobId, readFailure);
         }
         try {
             ValidationIssue issue = new ValidationIssue();
@@ -359,7 +386,6 @@ public class JobService {
             }
             log.error("Runner-start failure terminal write unconfirmed jobId={}", jobId, e);
         }
-        return true;
     }
 
     public Job findById(Long jobId) {
@@ -527,7 +553,7 @@ public class JobService {
                 return stale(defCode, IMPORT_FILE_TYPE + " file was replaced (precheck sha256="
                         + StringUtils.left(expectedSha, 12)
                         + " size=" + expectedSize + "; current sha256="
-                        + current.sha256().substring(0, 12) + " size=" + current.size() + ")");
+                        + StringUtils.left(current.sha256(), 12) + " size=" + current.size() + ")");
             }
         }
         return null;

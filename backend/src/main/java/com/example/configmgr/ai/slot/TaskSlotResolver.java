@@ -11,6 +11,7 @@ import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.service.TaskService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
@@ -23,6 +24,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 槽位解析器（小型、可测试，不引入新框架）。
@@ -104,6 +106,8 @@ public class TaskSlotResolver {
         try {
             task = task(ctx);
         } catch (ResourceNotFoundException ex) {
+            log.warn("task referenced by the context no longer exists; task slots unavailable taskId={}",
+                    ctx.getTaskId(), ex);
             task = null;
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("task-slot-read")) {
@@ -119,7 +123,7 @@ public class TaskSlotResolver {
         // 用户提交后才写回任务；无本次更新时仍以任务持久化选择为权威。
         boolean selectionUpdate = selectionUpdatePending(ctx);
         List<String> authoritativeDefCodes = persisted && !selectionUpdate ? taskDefCodes : createTaskDefCodes(ctx);
-        boolean initialized = selectionUpdate ? authoritativeDefCodes.isEmpty() : persisted;
+        boolean initialized = selectionUpdate ? CollectionUtils.isEmpty(authoritativeDefCodes) : persisted;
         return new TaskSlots(taskType, authoritativeDefCodes, false, initialized);
     }
 
@@ -180,7 +184,7 @@ public class TaskSlotResolver {
                 codes.add(String.valueOf(element));
             }
         }
-        if (codes.isEmpty() && !(extra.get(ContextBuilder.SELECTION_SYNCED_KEY) instanceof Boolean synced
+        if (CollectionUtils.isEmpty(codes) && !(extra.get(ContextBuilder.SELECTION_SYNCED_KEY) instanceof Boolean synced
                 && BooleanUtils.isTrue(synced))) {
             // 未水合：[] 不代表"用户清空"，按未同步处理（允许回落任务条目/历史）
             return PageSelection.absent();
@@ -199,7 +203,7 @@ public class TaskSlotResolver {
             return false;
         }
         Long boundTaskId = JsonValues.longValueExact(context.getExtra().get(CREATE_TASK_TASK_ID_KEY));
-        return boundTaskId != null && boundTaskId.equals(context.getTaskId());
+        return boundTaskId != null && Objects.equals(boundTaskId, context.getTaskId());
     }
 
     /**
@@ -214,7 +218,7 @@ public class TaskSlotResolver {
             return List.of();
         }
         Long boundTaskId = JsonValues.longValueExact(context.getExtra().get(CREATE_TASK_TASK_ID_KEY));
-        if (boundTaskId == null || !boundTaskId.equals(context.getTaskId())) {
+        if (boundTaskId == null || !Objects.equals(boundTaskId, context.getTaskId())) {
             return List.of();
         }
         List<String> out = new ArrayList<>();
@@ -224,14 +228,14 @@ public class TaskSlotResolver {
                 out.add(String.valueOf(element));
             }
         }
-        return out.isEmpty() ? List.of() : out;
+        return CollectionUtils.isEmpty(out) ? List.of() : out;
     }
 
     /**
      * 任务是否已持久化过选择：显式标记为 true，或已有非空条目。
      */
     public static boolean hasPersistedSelection(Task task) {
-        return task != null && (isSelectionInitialized(task) || !taskDefCodes(task).isEmpty());
+        return task != null && (isSelectionInitialized(task) || !CollectionUtils.isEmpty(taskDefCodes(task)));
     }
 
     /**
@@ -276,7 +280,7 @@ public class TaskSlotResolver {
                 codes.add(item.getDefCode());
             }
         }
-        return codes.isEmpty() ? List.of() : codes;
+        return CollectionUtils.isEmpty(codes) ? List.of() : codes;
     }
 
     private Task task(AiContext context) {

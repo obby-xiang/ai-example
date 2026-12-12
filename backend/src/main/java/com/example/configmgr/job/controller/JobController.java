@@ -19,6 +19,7 @@ import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.RequiredArgsConstructor;
+import org.apache.commons.collections4.CollectionUtils;
 import org.springframework.data.domain.Page;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -77,7 +78,7 @@ public class JobController {
         List<ExportJobInput.Item> currentValues = new ArrayList<>();
         for (TaskItem item : this.taskItemRepository.findByTaskIdOrderBySortOrder(taskId)) {
             List<ExportFilterDefinition> fields = this.exportFilterSchemaService.schemaFor(item.getDefCode());
-            if (!fields.isEmpty()) {
+            if (CollectionUtils.isNotEmpty(fields)) {
                 schema.add(new ExportFilterSchemaResponse.Schema(item.getDefCode(),
                         this.exportFilterSchemaService.displayNameFor(item.getDefCode()),
                         this.exportFilterSchemaService.levelFor(item.getDefCode()), fields));

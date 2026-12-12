@@ -1,10 +1,10 @@
-import {isEmpty} from 'lodash'
+import {isEmpty, isArray, isObjectLike, isString, join, replace, toLower, toUpper, trim} from 'lodash'
 import {translate} from '@/composables/useCopy'
 
 const PUBLIC_ENUM_CODE_RE = /^[A-Z][A-Z0-9_]{0,63}$/
 
 function enumRaw(value: unknown): string {
-    return typeof value === 'string' ? value.trim() : String(value ?? '').trim()
+    return isString(value) && !isObjectLike(value) ? trim(value) : trim(String(value ?? ''))
 }
 
 function unknownEnumText(value: unknown): string {
@@ -21,7 +21,7 @@ function translated(key: string, value: unknown): string {
 
 export function taskTypeText(value: unknown): string {
     const raw = enumRaw(value)
-    switch (raw.toUpperCase()) {
+    switch (toUpper(raw)) {
         case 'EXPORT':
             return translate('views.tasks.exportType')
         case 'IMPORT':
@@ -33,7 +33,7 @@ export function taskTypeText(value: unknown): string {
 
 export function jobTypeText(value: unknown): string {
     const raw = enumRaw(value)
-    switch (raw.toUpperCase()) {
+    switch (toUpper(raw)) {
         case 'EXPORT':
             return translate('tool.start_export.title')
         case 'PRECHECK':
@@ -49,7 +49,7 @@ export function jobTypeText(value: unknown): string {
 
 export function configLevelText(value: unknown): string {
     const raw = enumRaw(value)
-    switch (raw.toUpperCase()) {
+    switch (toUpper(raw)) {
         case 'GLOBAL':
             return translated('ai.values.level.GLOBAL', raw)
         case 'COUNTRY':
@@ -63,7 +63,7 @@ export function configLevelText(value: unknown): string {
 
 export function importModeText(value: unknown): string {
     const raw = enumRaw(value)
-    switch (raw.toUpperCase()) {
+    switch (toUpper(raw)) {
         case 'MERGE':
             return translate('views.import.mergeMode')
         case 'REPLACE':
@@ -77,7 +77,7 @@ export function importModeText(value: unknown): string {
 
 export function taskStepText(value: unknown): string {
     const raw = enumRaw(value)
-    switch (raw.toUpperCase()) {
+    switch (toUpper(raw)) {
         case 'SELECT_DEFS':
             return translate('views.export.steps.select')
         case 'EXPORT':
@@ -99,7 +99,7 @@ export function taskStepText(value: unknown): string {
 
 export function workspacePageText(value: unknown): string {
     const raw = enumRaw(value)
-    return translated(`ai.workspace.page.${raw.toLowerCase()}`, raw)
+    return translated(`ai.workspace.page.${toLower(raw)}`, raw)
 }
 
 export function sheetScopeText(value: unknown): string {
@@ -109,17 +109,17 @@ export function sheetScopeText(value: unknown): string {
 
 export function textFormatText(value: unknown): string {
     const raw = enumRaw(value)
-    return translated(`ai.gf.formats.${raw.toLowerCase()}`, raw)
+    return translated(`ai.gf.formats.${toLower(raw)}`, raw)
 }
 
 export function configFieldTypeText(value: unknown): string {
     const raw = enumRaw(value)
-    return translated(`views.definitions.types.${raw.toUpperCase()}`, raw)
+    return translated(`views.definitions.types.${toUpper(raw)}`, raw)
 }
 
 function taskStatusText(value: string): string {
     const raw = enumRaw(value)
-    switch (raw.toUpperCase()) {
+    switch (toUpper(raw)) {
         case 'ACTIVE':
             return translate('views.tasks.active')
         case 'COMPLETED':
@@ -129,7 +129,7 @@ function taskStatusText(value: string): string {
         case 'FAILED':
             return translate('views.tasks.failed')
         default:
-            return translated(`tool.status.${raw.toLowerCase()}`, raw)
+            return translated(`tool.status.${toLower(raw)}`, raw)
     }
 }
 
@@ -210,7 +210,7 @@ const INTERNAL_FIELDS = new Set([
 ])
 
 export function canShowCardField(key: string): boolean {
-    return !INTERNAL_FIELDS.has(key.replace(/[_-]/g, '').toLowerCase())
+    return !INTERNAL_FIELDS.has(toLower(replace(key, /[_-]/g, '')))
 }
 
 export function cardFieldLabel(key: string): string {
@@ -219,7 +219,7 @@ export function cardFieldLabel(key: string): string {
 }
 
 function scalarCardFieldValue(key: string, value: unknown): string | undefined {
-    if (typeof value !== 'string') {
+    if (!isString(value) || isObjectLike(value)) {
         return undefined
     }
     switch (key) {
@@ -260,13 +260,13 @@ function scalarCardFieldValue(key: string, value: unknown): string | undefined {
 }
 
 export function localizedCardFieldValue(key: string, value: unknown): string | undefined {
-    if (Array.isArray(value)) {
+    if (isArray(value)) {
         if (isEmpty(value)) {
             return undefined
         }
         const items = value.map((item) => scalarCardFieldValue(key, item))
         if (items.every((item) => item !== undefined)) {
-            return items.join(translate('ai.value.listSeparator'))
+            return join(items, translate('ai.value.listSeparator'))
         }
         return undefined
     }

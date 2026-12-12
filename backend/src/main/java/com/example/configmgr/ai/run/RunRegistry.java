@@ -3,13 +3,14 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.LocalRunKey;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
-import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.common.sse.SseWriteBudget;
 import com.example.configmgr.common.sse.SseWriteResource;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -283,8 +284,8 @@ public class RunRegistry {
      * @return {@code true} = 该精确身份条目存在且有订阅者；其余（含非法 runId/身份）一律 {@code false}
      */
     public boolean hasLiveSubscriber(String runId, long tenantId, long userId) {
-        if (StringUtils.isBlank(runId) || runId.indexOf('{') >= 0 || runId.indexOf('}') >= 0
-                || !RunIdentityScope.usable(tenantId, userId)) {
+        if (StringUtils.isBlank(runId) || Strings.CS.indexOf(runId, "{") >= 0 || Strings.CS.indexOf(runId, "}") >= 0
+                || !RunIdentityScope.isUsable(tenantId, userId)) {
             return false;
         }
         EmitterEntry entry = this.emitters.get(LocalRunKey.of(tenantId, userId, runId));
@@ -376,13 +377,14 @@ public class RunRegistry {
             }
             if (this.emitters.remove(candidate.getKey(), entry)) {
                 removed++;
-                if (log.isDebugEnabled())
+                if (log.isDebugEnabled()) {
                     log.debug("idle emitter entry reclaimed key={} runId={} (no subscribers/not writing/non-terminal)", candidate.getKey(),
                             entry.runId());
+                }
             }
         }
         if (removed > 0) {
-            log.info("reclaimed {} idle emitter entries (remaining {})", removed, this.emitters.size());
+            log.info("reclaimed {} idle emitter entries (remaining {})", removed, CollectionUtils.size(this.emitters));
         }
         return removed;
     }

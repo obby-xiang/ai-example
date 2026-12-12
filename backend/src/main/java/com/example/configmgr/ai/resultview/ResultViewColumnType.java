@@ -1,5 +1,8 @@
 package com.example.configmgr.ai.resultview;
 
+import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
+
 import java.util.Arrays;
 import java.util.Optional;
 
@@ -11,38 +14,38 @@ import java.util.Optional;
  */
 public enum ResultViewColumnType {
 
-	STRING("string"),
+    STRING("string"),
 
-	NUMBER("number"),
+    NUMBER("number"),
 
-	INTEGER("integer"),
+    INTEGER("integer"),
 
-	BOOLEAN("boolean"),
+    BOOLEAN("boolean"),
 
-	DATE("date"),
+    DATE("date"),
 
-	DATETIME("datetime"),
+    DATETIME("datetime"),
 
-	ENUM("enum"),
+    ENUM("enum"),
 
-	LINK("link"),
+    LINK("link"),
 
-	BADGE("badge");
+    BADGE("badge");
 
-	private final String wire;
+    private final String wire;
 
-	ResultViewColumnType(String wire) {
-		this.wire = wire;
-	}
+    ResultViewColumnType(String wire) {
+        this.wire = wire;
+    }
 
-	public String wire() {
-		return this.wire;
-	}
+    public String wire() {
+        return this.wire;
+    }
 
-	public static Optional<ResultViewColumnType> fromWire(String wire) {
-		if (wire == null) {
-			return Optional.empty();
-		}
-		return Arrays.stream(values()).filter(type -> type.wire.equals(wire)).findFirst();
-	}
+    public static Optional<ResultViewColumnType> fromWire(String wire) {
+        if (StringUtils.isEmpty(wire)) {
+            return Optional.empty();
+        }
+        return Arrays.stream(values()).filter(type -> Strings.CS.equals(type.wire, wire)).findFirst();
+    }
 }

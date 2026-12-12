@@ -73,11 +73,11 @@
         </template>
       </el-table-column>
       <el-table-column v-if="props.showMeta" :label="t('wizard.defs.fieldCount')" width="90">
-        <template #default="{ row }">{{ row.fields?.length ?? 0 }}</template>
+        <template #default="{ row }">{{ size(row.fields) }}</template>
       </el-table-column>
       <el-table-column v-if="props.showMeta" :label="t('wizard.defs.dependencies')" min-width="140">
         <template #default="{ row }">
-          <span v-if="dependenciesOf(row).length">{{ dependenciesOf(row).join(', ') }}</span>
+          <span v-if="!isEmpty(dependenciesOf(row))">{{ join(dependenciesOf(row), ', ') }}</span>
           <span v-else class="text-[#c0c4cc]">{{ t('wizard.defs.none') }}</span>
         </template>
       </el-table-column>
@@ -102,7 +102,7 @@ import {useI18n} from 'vue-i18n'
  * 带 `data-ai-*`；行勾选框与表头全选由本组件渲染，选中集以 `modelValue` 为权威。
  */
 import {computed, nextTick, ref, watch} from 'vue'
-import {isEmpty} from 'lodash'
+import {includes, isEmpty, join, size, toLower, trim} from 'lodash'
 import type {ConfigLevel, SelectorDefRow} from '@/types/definition'
 
 const {t} = useI18n()
@@ -192,20 +192,20 @@ const selectedSet = computed(() => new Set(effectiveSelection.value))
 
 /** 行里没有层级/描述（AI 只读卡由 options 派生）⇒ 隐藏对应列，不补假值。 */
 const hasLevel = computed(() => props.defs.some((def) => def.level !== undefined))
-const hasDescription = computed(() => props.defs.some((def) => (def.description ?? '') !== ''))
+const hasDescription = computed(() => props.defs.some((def) => !isEmpty(def.description)))
 
 function isSelected(row: SelectorDefRow): boolean {
   return selectedSet.value.has(row.code)
 }
 
 const filteredDefs = computed(() => {
-  const kw = keyword.value.trim().toLowerCase()
+  const kw = toLower(trim(keyword.value))
   return props.defs.filter((item) => {
     if (levelFilter.value && item.level !== levelFilter.value) {
       return false
     }
-    if (kw && !item.code.toLowerCase().includes(kw) && !item.name.toLowerCase().includes(kw)
-        && !(item.keyword ?? '').toLowerCase().includes(kw)) {
+    if (kw && !includes(toLower(item.code), kw) && !includes(toLower(item.name), kw)
+        && !includes(toLower(item.keyword ?? ''), kw)) {
       return false
     }
     return true
@@ -218,8 +218,8 @@ const allVisibleSelected = computed(() => !isEmpty(visibleCodes.value)
     && visibleCodes.value.every((code) => selectedSet.value.has(code)))
 
 const partiallyVisibleSelected = computed(() => {
-  const selected = visibleCodes.value.filter((code) => selectedSet.value.has(code)).length
-  return selected > 0 && selected < visibleCodes.value.length
+  const selected = size(visibleCodes.value.filter((code) => selectedSet.value.has(code)))
+  return selected > 0 && selected < size(visibleCodes.value)
 })
 
 /**
@@ -271,6 +271,6 @@ function levelType(level?: ConfigLevel): 'success' | 'warning' | 'primary' | 'in
 }
 
 function levelLabel(level?: ConfigLevel): string {
-  return level ? t(`views.definitions.${level.toLowerCase()}`) : ''
+  return level ? t(`views.definitions.${toLower(level)}`) : ''
 }
 </script>

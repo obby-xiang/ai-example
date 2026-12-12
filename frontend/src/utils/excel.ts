@@ -16,7 +16,7 @@
  */
 
 import JSZip from 'jszip'
-import { find, head, isEmpty, isNil, isObjectLike, uniq } from 'lodash'
+import { defaultTo, find, head, isEmpty, isBoolean, isNil, isNumber, isObjectLike, isString, join, replace, size, startsWith, toLower, toUpper, trim, uniq } from 'lodash'
 import type GC from '@grapecity/spread-sheets'
 import { parseFieldOptions, type ConfigField } from '@/types/definition'
 import { loadSpreadCore, loadSpreadExcelIO, type SpreadSheets } from '@/utils/spreadjs'
@@ -47,7 +47,7 @@ export function headerText(field: ConfigField): string {
 
 /** 工作表名安全化（Excel 限制 31 字符且禁 `\ / ? * [ ] :`）。 */
 export function safeSheetName(name: string | null | undefined): string {
-  const cleaned = String(name ?? 'Sheet1').replace(/[\\/?*[\]:]/g, '_')
+  const cleaned = replace(String(name ?? 'Sheet1'), /[\\/?*[\]:]/g, '_')
   return cleaned.slice(0, 31) || 'Sheet1'
 }
 
@@ -110,8 +110,8 @@ export function normalizeCellValue(field: ConfigField, value: unknown): string {
   if (isNil(value)) {
     return ''
   }
-  const text = String(value).trim()
-  if (text === '') {
+  const text = trim(String(value))
+  if (isEmpty(text)) {
     return ''
   }
   switch (field.fieldType) {
@@ -125,12 +125,12 @@ export function normalizeCellValue(field: ConfigField, value: unknown): string {
 }
 
 function isTruthyText(text: string): boolean {
-  const lower = text.toLowerCase()
+  const lower = toLower(text)
   return lower === 'true' || lower === '1' || text === '是' || text === 'Y' || lower === 'y'
 }
 
 function isFalsyText(text: string): boolean {
-  const lower = text.toLowerCase()
+  const lower = toLower(text)
   return lower === 'false' || lower === '0' || text === '否' || text === 'N' || lower === 'n'
 }
 
@@ -139,7 +139,7 @@ const EMPTY_ENUM_VALUES: readonly string[] = Object.freeze([])
 /** ENUM 字段的合法取值集合（同时接受 code 与 label，便于用户按中文填）。 */
 export function enumValues(field: ConfigField): readonly string[] {
   const values = uniq(parseFieldOptions(field).flatMap((option) => [option.value, option.label].filter(Boolean)))
-  return values.length === 0 ? EMPTY_ENUM_VALUES : values
+  return isEmpty(values) ? EMPTY_ENUM_VALUES : values
 }
 
 /**
@@ -155,8 +155,8 @@ export function enumValues(field: ConfigField): readonly string[] {
  * - REFERENCE 不做本地校验（引用完整性由后端预检查的 DependencyResolver 把关）。
  */
 export function validateCell(field: ConfigField, rawValue: unknown): ExcelCellIssue | null {
-  const value = isNil(rawValue) ? '' : String(rawValue).trim()
-  if (value === '') {
+  const value = isNil(rawValue) ? '' : trim(String(rawValue))
+  if (isEmpty(value)) {
     return field.required
       ? { code: 'REQUIRED', params: { fieldLabel: field.label }, reason: `必填字段 [${field.label}] 不能为空` }
       : null
@@ -169,7 +169,7 @@ export function validateCell(field: ConfigField, rawValue: unknown): ExcelCellIs
         : { code: 'NUMBER', params: { fieldLabel: field.label, value }, reason: `字段 [${field.label}] 应为数字，实际为「${value}」` }
     }
     case 'DATE': {
-      const normalized = value.replace(/\//g, '-')
+      const normalized = replace(value, /\//g, '-')
       if (!/^\d{4}-\d{1,2}-\d{1,2}$/.test(normalized)) {
         return { code: 'DATE_FORMAT', params: { fieldLabel: field.label, value }, reason: `字段 [${field.label}] 应为日期（yyyy-MM-dd），实际为「${value}」` }
       }
@@ -189,8 +189,8 @@ export function validateCell(field: ConfigField, rawValue: unknown): ExcelCellIs
       const shown = allowed.slice(0, 6)
       return {
         code: 'ENUM',
-        params: { fieldLabel: field.label, value, allowed: shown, allowedMore: allowed.length > 6 },
-        reason: `字段 [${field.label}] 取值「${value}」不在可选范围（${shown.join('、')}${allowed.length > 6 ? '…' : ''}）`
+        params: { fieldLabel: field.label, value, allowed: shown, allowedMore: size(allowed) > 6 },
+        reason: `字段 [${field.label}] 取值「${value}」不在可选范围（${join(shown, '、')}${size(allowed) > 6 ? '…' : ''}）`
       }
     }
     case 'BOOLEAN': {
@@ -232,16 +232,16 @@ export function validateRows(fields: readonly ConfigField[], rows: readonly Reco
         })
       }
     }
-    if (keyFields.length > 0) {
-      const keyText = keyFields.map((field) => String(row[field.code] ?? '').trim()).join('|')
-      if (keyText.replace(/\|/g, '').trim() !== '') {
+    if (!isEmpty(keyFields)) {
+      const keyText = join(keyFields.map((field) => trim(String(row[field.code] ?? ''))), '|')
+      if (!isEmpty(trim(replace(keyText, /\|/g, '')))) {
         const first = seenKeys.get(keyText)
         if (first !== undefined) {
           issues.push({
             kind: 'duplicateKey',
             rowIndex,
-            fieldCode: keyFields.map((field) => field.code).join('+'),
-            fieldLabel: keyFields.map((field) => field.label).join('+'),
+            fieldCode: join(keyFields.map((field) => field.code), '+'),
+            fieldLabel: join(keyFields.map((field) => field.label), '+'),
             value: keyText,
             code: 'DUPLICATE_KEY',
             params: { keyText, firstRow: first },
@@ -272,19 +272,15 @@ export function excelIssueText(issue: ExcelRowIssue, translate: ExcelIssueTransl
     value: issue.params.value ?? issue.value,
     keyText: issue.params.keyText ?? issue.value,
     firstRow: issue.params.firstRow ?? '',
-    allowedText: allowed.join(', '),
-    allowedMoreText: issue.params.allowedMore === true ? '…' : ''
+    allowedText: join(allowed, ', '),
+    allowedMoreText: isBoolean(issue.params.allowedMore) && issue.params.allowedMore ? '…' : ''
   })
 }
 
 /** 表头归一化匹配：trim、剥 `*` 前缀、全角括号转半角、小写。 */
 function normalizeHeader(value: unknown): string {
-  return String(value ?? '')
-    .trim()
-    .replace(/^\*\s*/, '')
-    .replace(/（/g, '(')
-    .replace(/）/g, ')')
-    .toLowerCase()
+  return toLower(replace(replace(replace(trim(String(value ?? '')),
+    /^\*\s*/, ''), /（/g, '('), /）/g, ')'))
 }
 
 // ── 工作表写入（模板/编辑） ────────────────────────────────────────────────────
@@ -302,6 +298,8 @@ function applyColumnField(
   index: number
 ): void {
   const SheetArea = gs.Spread.Sheets.SheetArea
+  // 列宽按 UTF-16 code unit 估算（旧口径每字符 16px）：lodash `size` 对字符串按 code point 计，
+  // 换成它会让含代理对的表头估宽偏小；这里保留 `String.length` 以维持既有渲染宽度。
   sheet.setColumnWidth(index, Math.min(200, Math.max(90, headerText(field).length * 16 + 30)), SheetArea.viewport)
   const columnCell = sheet.getCell(-1, index, SheetArea.viewport)
   if (field.fieldType === 'DATE') {
@@ -358,7 +356,7 @@ export function applyColumnsToSheet(gs: SpreadSheets, sheet: SpreadWorksheet, fi
   sheet.suspendPaint()
   try {
     sheet.setRowCount(Math.max(sheet.getRowCount(), DEFAULT_SHEET_ROWS), SheetArea.viewport)
-    sheet.setColumnCount(Math.max(fields.length, 1), SheetArea.viewport)
+    sheet.setColumnCount(Math.max(size(fields), 1), SheetArea.viewport)
     fields.forEach((field, index) => applyColumnField(gs, sheet, field, index))
     applyHeaderRow(gs, sheet, fields)
     applySheetDisplayOptions(sheet)
@@ -380,9 +378,9 @@ function buildValidator(
       if (isEmpty(list)) {
         return null
       }
-      validator = DataValidation.createListValidator(list.join(','))
+      validator = DataValidation.createListValidator(join(list, ','))
       validator.inputTitle('请选择')
-      validator.inputMessage(`可选值：${list.join('、')}`)
+      validator.inputMessage(`可选值：${join(list, '、')}`)
       break
     }
     case 'BOOLEAN': {
@@ -422,7 +420,7 @@ export function setRows(
 ): void {
   sheet.suspendPaint()
   try {
-    sheet.setRowCount(Math.max(rows.length + 2, DEFAULT_SHEET_ROWS))
+    sheet.setRowCount(Math.max(size(rows) + 2, DEFAULT_SHEET_ROWS))
     fields.forEach((field, columnIndex) => {
       rows.forEach((row, rowIndex) => {
         sheet.setValue(rowIndex + 1, columnIndex, spreadValue(field, row[field.code]))
@@ -436,7 +434,7 @@ export function setRows(
 /** 字段值 → 单元格值（数值/布尔写成原生类型，便于 Excel 端格式与排序）。 */
 function spreadValue(field: ConfigField, value: unknown): string | number | boolean {
   const text = normalizeCellValue(field, value)
-  if (text === '') {
+  if (isEmpty(text)) {
     return ''
   }
   if (field.fieldType === 'NUMBER') {
@@ -460,7 +458,7 @@ export function readRows(
 
   for (let column = 0; column < columnCount; column += 1) {
     const raw = sheet.getValue(0, column)
-    if (isNil(raw) || String(raw).trim() === '') {
+    if (isNil(raw) || isEmpty(trim(String(raw)))) {
       continue
     }
     const normalized = normalizeHeader(raw)
@@ -489,8 +487,8 @@ export function readRows(
     }
     for (const [column, field] of columnToField) {
       const raw = sheet.getValue(row, column)
-      const text = isNil(raw) ? '' : String(raw).trim()
-      if (text !== '') {
+      const text = isNil(raw) ? '' : trim(String(raw))
+      if (!isEmpty(text)) {
         hasValue = true
       }
       record[field.code] = normalizeCellValue(field, text)
@@ -577,7 +575,7 @@ function buildDictSheet(fields: readonly ConfigField[]): XlsxSheet {
   const enumFields = fields.filter((field) => field.fieldType === 'ENUM')
   const rows: XlsxCell[][] = [enumFields.map((field) => field.code)]
   const optionColumns = enumFields.map((field) => parseFieldOptions(field).map((option) => option.label))
-  const depth = optionColumns.reduce((max, list) => Math.max(max, list.length), 0)
+  const depth = optionColumns.reduce((max, list) => Math.max(max, size(list)), 0)
   for (let index = 0; index < depth; index += 1) {
     rows.push(optionColumns.map((list) => list[index] ?? null))
   }
@@ -587,7 +585,7 @@ function buildDictSheet(fields: readonly ConfigField[]): XlsxSheet {
 /** 字段值 → 单元格值（NUMBER 写数字，其余写文本；空值写 null 即跳过该单元格）。 */
 function cellValueForXlsx(field: ConfigField, value: unknown): XlsxCell {
   const text = normalizeCellValue(field, value)
-  if (text === '') {
+  if (isEmpty(text)) {
     return null
   }
   if (field.fieldType === 'NUMBER') {
@@ -619,12 +617,8 @@ export function columnLetter(index: number): string {
 
 /** XML 文本转义（含控制字符剔除，非法字符会让 Excel/POI 直接报错）。 */
 function escapeXmlText(value: string): string {
-  return value
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
+  return replace(replace(replace(replace(replace(value,
+    /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, ''), /&/g, '&amp;'), /</g, '&lt;'), />/g, '&gt;'), /"/g, '&quot;')
 }
 
 const XML_HEADER = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -640,46 +634,42 @@ async function buildXlsx(sheets: readonly XlsxSheet[]): Promise<Blob> {
     if (existing !== undefined) {
       return existing
     }
-    const index = sharedStrings.length
+    const index = size(sharedStrings)
     sharedStrings.push(text)
     sharedIndex.set(text, index)
     return index
   }
 
   const sheetXmlList = sheets.map((sheet) => {
-    const rowsXml = sheet.rows
+    const rowsXml = join(sheet.rows
       .map((cells, rowIndex) => {
-        const cellsXml = cells
+        const cellsXml = join(cells
           .map((cell, columnIndex) => {
-            if (isNil(cell) || cell === '') {
+            if (isNil(cell) || (isString(cell) && !isObjectLike(cell) && isEmpty(cell))) {
               return ''
             }
             const ref = `${columnLetter(columnIndex)}${rowIndex + 1}`
-            if (typeof cell === 'number') {
+            if (isNumber(cell)) {
               return `<c r="${ref}"><v>${cell}</v></c>`
             }
             return `<c r="${ref}" t="s"><v>${toShared(cell)}</v></c>`
-          })
-          .join('')
-        return cellsXml === '' ? '' : `<row r="${rowIndex + 1}">${cellsXml}</row>`
-      })
-      .join('')
+          }), '')
+        return isEmpty(cellsXml) ? '' : `<row r="${rowIndex + 1}">${cellsXml}</row>`
+      }), '')
     return `${XML_HEADER}<worksheet xmlns="${MAIN_NS}"><sheetData>${rowsXml}</sheetData></worksheet>`
   })
 
-  const workbookSheets = sheets
+  const workbookSheets = join(sheets
     .map((sheet, index) => {
       const state = sheet.hidden ? ' state="hidden"' : ''
       return `<sheet name="${escapeXmlText(sheet.name)}" sheetId="${index + 1}"${state} r:id="rId${index + 1}"/>`
-    })
-    .join('')
+    }), '')
   const workbookXml = `${XML_HEADER}<workbook xmlns="${MAIN_NS}" xmlns:r="${REL_NS}"><sheets>${workbookSheets}</sheets></workbook>`
 
-  const rels = sheets
-    .map((_, index) => `<Relationship Id="rId${index + 1}" Type="${REL_NS}/worksheet" Target="worksheets/sheet${index + 1}.xml"/>`)
-    .join('')
-  const stylesId = sheets.length + 1
-  const sharedStringsId = sheets.length + 2
+  const rels = join(sheets
+    .map((_, index) => `<Relationship Id="rId${index + 1}" Type="${REL_NS}/worksheet" Target="worksheets/sheet${index + 1}.xml"/>`), '')
+  const stylesId = size(sheets) + 1
+  const sharedStringsId = size(sheets) + 2
   const workbookRels = `${XML_HEADER}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels}`
     + `<Relationship Id="rId${stylesId}" Type="${REL_NS}/styles" Target="styles.xml"/>`
     + `<Relationship Id="rId${sharedStringsId}" Type="${REL_NS}/sharedStrings" Target="sharedStrings.xml"/>`
@@ -689,7 +679,7 @@ async function buildXlsx(sheets: readonly XlsxSheet[]): Promise<Blob> {
     + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
     + '<Default Extension="xml" ContentType="application/xml"/>'
     + `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>`
-    + sheets.map((_, index) => `<Override PartName="/xl/worksheets/sheet${index + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')
+    + join(sheets.map((_, index) => `<Override PartName="/xl/worksheets/sheet${index + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`), '')
     + '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
     + '<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>'
     + '</Types>'
@@ -706,8 +696,8 @@ async function buildXlsx(sheets: readonly XlsxSheet[]): Promise<Blob> {
     + '<cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs>'
     + '</styleSheet>'
 
-  const sharedStringsXml = `${XML_HEADER}<sst xmlns="${MAIN_NS}" count="${sharedStrings.length}" uniqueCount="${sharedStrings.length}">`
-    + sharedStrings.map((text) => `<si><t xml:space="preserve">${escapeXmlText(text)}</t></si>`).join('')
+  const sharedStringsXml = `${XML_HEADER}<sst xmlns="${MAIN_NS}" count="${size(sharedStrings)}" uniqueCount="${size(sharedStrings)}">`
+    + join(sharedStrings.map((text) => `<si><t xml:space="preserve">${escapeXmlText(text)}</t></si>`), '')
     + '</sst>'
 
   const zip = new JSZip()
@@ -772,10 +762,10 @@ export async function buildTemplateWorkbookJson(
     applyColumnsToSheet(gs, sheet, fields)
 
     const rows: Array<Record<string, unknown>> = options.initialRows ? [...options.initialRows] : []
-    if (rows.length === 0 && options.sample !== false) {
+    if (isEmpty(rows) && defaultTo(options.sample, true)) {
       rows.push(sampleRow(fields))
     }
-    if (rows.length > 0) {
+    if (!isEmpty(rows)) {
       setRows(sheet, fields, rows)
     }
 
@@ -819,7 +809,7 @@ export function findDataSheet(workbook: GC.Spread.Sheets.Workbook): SpreadWorksh
   for (let index = 0; index < count; index += 1) {
     const sheet = workbook.getSheet(index)
     const name = sheet.name()
-    if (!name.startsWith('_')) {
+    if (!startsWith(name, '_')) {
       return sheet
     }
   }
@@ -871,20 +861,20 @@ export async function zipBlobs(entries: ReadonlyArray<{ name: string; blob: Blob
  * 文件名 → 配置编码（最长前缀匹配，容忍序号后缀与分隔符）。
  *
  * 后端规则：`base = 去掉 .xlsx/.xls 后缀的大写文件名`，
- * 命中条件 `base === code || base.startsWith(code + '_') || base.startsWith(code + '-')`，
+ * 命中条件 `base === code`，或 `base` 以 `code + '_'` / `code + '-'` 开头，
  * 多个命中取**最长**编码（避免 PROJECT_PRICE 被 PROJECT 抢先命中）。
  * 序号后缀（`CURRENCY_1.xlsx`、`CURRENCY-2.xlsx`、`CURRENCY(3).xlsx`）因此天然命中。
  */
 export function matchDefCode(fileName: string, defCodes: readonly string[]): string | null {
-  const base = fileName.replace(/(?:\.[^.]+)?$/, '').toUpperCase()
+  const base = toUpper(replace(fileName, /(?:\.[^.]+)?$/, ''))
   let best: string | null = null
   let bestLength = 0
   for (const code of defCodes) {
-    const upper = code.toUpperCase()
-    if (base === upper || base.startsWith(`${upper}_`) || base.startsWith(`${upper}-`) || base.startsWith(`${upper}(`)) {
-      if (upper.length > bestLength) {
+    const upper = toUpper(code)
+    if (base === upper || startsWith(base, `${upper}_`) || startsWith(base, `${upper}-`) || startsWith(base, `${upper}(`)) {
+      if (size(upper) > bestLength) {
         best = code
-        bestLength = upper.length
+        bestLength = size(upper)
       }
     }
   }
@@ -909,20 +899,3 @@ export function downloadBlob(blob: Blob, fileName: string): void {
 }
 
 /** 从响应头解析文件名（后端用 `filename*=UTF-8''` 形态）。 */
-export function parseContentDisposition(header: string | null | undefined, fallback: string): string {
-  if (isEmpty(header)) {
-    return fallback
-  }
-  const value = header ?? ''
-  const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(value)
-  if (utf8 && utf8[1]) {
-    try {
-      return decodeURIComponent(utf8[1])
-    } catch (error) {
-        logCaughtError(error, 'utils/excel.ts:864')
-      return utf8[1]
-    }
-  }
-  const plain = /filename="?([^";]+)"?/i.exec(value)
-  return plain && plain[1] ? plain[1] : fallback
-}

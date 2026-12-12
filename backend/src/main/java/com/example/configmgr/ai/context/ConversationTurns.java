@@ -49,14 +49,14 @@ public final class ConversationTurns {
         }
         List<Segment> segments = new ArrayList<>();
         int start = 0;
-        for (int i = 1; i < messages.size(); i++) {
+        for (int i = 1; i < CollectionUtils.size(messages); i++) {
             Message message = messages.get(i);
             if (message != null && message.getMessageType() == MessageType.USER) {
                 segments.add(new Segment(start, i));
                 start = i;
             }
         }
-        segments.add(new Segment(start, messages.size()));
+        segments.add(new Segment(start, CollectionUtils.size(messages)));
         return segments;
     }
 
@@ -84,8 +84,8 @@ public final class ConversationTurns {
         if (CollectionUtils.isEmpty(segments)) {
             return 0;
         }
-        int cut = Math.max(0, segments.size() - Math.max(0, keepRecentTurns));
-        cut = Math.min(cut, segments.size() - 1);
+        int cut = Math.max(0, CollectionUtils.size(segments) - Math.max(0, keepRecentTurns));
+        cut = Math.min(cut, CollectionUtils.size(segments) - 1);
         Set<String> activeRuns = ObjectUtils.getIfNull(protectedRunIds, Set.of());
         for (int i = 0; i < cut; i++) {
             if (containsRun(messages, segments.get(i), activeRuns)) {
@@ -93,7 +93,7 @@ public final class ConversationTurns {
             }
         }
         Set<String> protectedIds = ObjectUtils.getIfNull(protectedToolCallIds, Set.of());
-        if (protectedIds.isEmpty()) {
+        if (CollectionUtils.isEmpty(protectedIds)) {
             return cut;
         }
         for (int i = 0; i < cut; i++) {

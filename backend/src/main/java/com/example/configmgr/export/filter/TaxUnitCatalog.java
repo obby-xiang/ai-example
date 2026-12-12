@@ -1,5 +1,8 @@
 package com.example.configmgr.export.filter;
 
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Component;
@@ -58,12 +61,12 @@ public class TaxUnitCatalog {
             List<TaxUnitOption> units = new ArrayList<>(500);
             String line;
             while ((line = reader.readLine()) != null) {
-                if (units.size() >= 500) {
+                if (CollectionUtils.size(units) >= 500) {
                     throw new IllegalStateException("Tax unit seed exceeds 500 rows");
                 }
-                units.add(parse(line, units.size()));
+                units.add(parse(line, CollectionUtils.size(units)));
             }
-            if (units.size() != 500) {
+            if (CollectionUtils.size(units) != 500) {
                 throw new IllegalStateException("Tax unit seed must contain exactly 500 rows");
             }
             validateUnique(units);
@@ -75,7 +78,7 @@ public class TaxUnitCatalog {
 
     private TaxUnitOption parse(String line, int index) {
         String[] columns = line.split(",", -1);
-        if (columns.length != 7) {
+        if (ArrayUtils.getLength(columns) != 7) {
             throw new IllegalStateException("Tax unit seed row must contain seven columns");
         }
         String sequence = String.format(Locale.ROOT, "%04d", index + 1);
@@ -84,10 +87,10 @@ public class TaxUnitCatalog {
         boolean valid = unit.taxCalcCommunityCode().equals(sequence)
                 && unit.taxCalcCommunityName().equals("Synthetic Tax Unit " + sequence)
                 && unit.taxCalcCommunityNameAlias().equals("示例计税单元" + sequence)
-                && unit.territoryCode().equals(TERRITORIES.get(index % TERRITORIES.size()))
+                && unit.territoryCode().equals(TERRITORIES.get(index % CollectionUtils.size(TERRITORIES)))
                 && unit.enableFlag().equals("Y")
                 && unit.effectiveDate().equals("2026-01-01")
-                && unit.disableDate().isEmpty();
+                && StringUtils.isEmpty(unit.disableDate());
         if (!valid) {
             throw new IllegalStateException("Tax unit seed row does not match the approved synthetic catalog");
         }

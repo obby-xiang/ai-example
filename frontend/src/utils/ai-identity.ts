@@ -1,4 +1,4 @@
-import { isObjectLike } from 'lodash'
+import { endsWith, isObjectLike, isString, size, startsWith } from 'lodash'
 import { logCaughtError } from '@/utils/log-caught-error'
 import { toTaskIdText } from '@/utils/task-id'
 /**
@@ -213,7 +213,7 @@ export function sessionLockName(
  * 可能已被舍入，不能作为会话身份。
  */
 export function normalizeSessionId(raw: unknown): string {
-  return typeof raw === 'string' && /^[1-9]\d*$/.test(raw) ? raw : ''
+  return isString(raw) && !isObjectLike(raw) && /^[1-9]\d*$/.test(raw) ? raw : ''
 }
 
 /**
@@ -234,25 +234,25 @@ const IDENTITY_CONFIG_SUBTREES = ['/ai/providers', '/ai/models', '/ai/settings']
  * 之外的全部入口都带身份头 —— 包括 `startup-resume` 的读取/扫描，以及 `tools/...` 子路径。
  */
 export function isAiConversationPath(url: string): boolean {
-  let path = url.startsWith('/api/') ? url.slice(4) : url
+  let path = startsWith(url, '/api/') ? url.slice(4) : url
   const query = path.indexOf('?')
   if (query >= 0) {
     path = path.slice(0, query)
   }
   // 后端只剥一个结尾斜杠再比对（`/api/ai/tools/` 视同精确路径）。
-  if (path.length > 1 && path.endsWith('/')) {
+  if (size(path) > 1 && endsWith(path, '/')) {
     path = path.slice(0, -1)
   }
-  if (path === '/tasks' || path.startsWith('/tasks/')) {
+  if (path === '/tasks' || startsWith(path, '/tasks/')) {
     return true
   }
-  if (path !== '/ai' && !path.startsWith('/ai/')) {
+  if (path !== '/ai' && !startsWith(path, '/ai/')) {
     return false
   }
   if (IDENTITY_EXCLUDED_EXACT.includes(path)) {
     return false
   }
   return !IDENTITY_CONFIG_SUBTREES.some(
-    (prefix) => path === prefix || path.startsWith(`${prefix}/`)
+    (prefix) => path === prefix || startsWith(path, `${prefix}/`)
   )
 }

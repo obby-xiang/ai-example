@@ -1,6 +1,9 @@
 package com.example.configmgr.ai.kb;
 
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 
 import java.time.Duration;
@@ -40,6 +43,7 @@ import java.util.Set;
  * JSON/version（最后分批回收下线文档）。索引先于正文是硬约束：正文与索引在写入或 304 活动时续 30 分钟 TTL，索引用于找回待删正文；
  * 反过来"索引有、正文无"无害，下一轮补写正文或删空键后摘索引。
  */
+@Slf4j
 public class KbCache {
 
     public static final String DOC_PREFIX = "kb:cache:doc:";
@@ -115,7 +119,7 @@ public class KbCache {
 
     public Optional<DocEntry> doc(String docId) {
         Map<String, String> hash = this.store.hashGetAll(docKey(docId));
-        if (hash.isEmpty() || !hash.containsKey(F_CONTENT)) {
+        if (MapUtils.isEmpty(hash) || !hash.containsKey(F_CONTENT)) {
             return Optional.empty();
         }
         return Optional.of(new DocEntry(hash.get(F_CONTENT), hash.get(F_ETAG),
@@ -173,7 +177,7 @@ public class KbCache {
                 ids.add(id);
             }
         }
-        return ids.isEmpty() ? Set.of() : ids;
+        return CollectionUtils.isEmpty(ids) ? Set.of() : ids;
     }
 
     /**
@@ -196,7 +200,7 @@ public class KbCache {
                 fields.put(id, String.valueOf(Math.max(0L, generation)));
             }
         }
-        if (!fields.isEmpty()) {
+        if (!MapUtils.isEmpty(fields)) {
             this.store.hashPutFieldsIfValueAtMost(DOC_IDS_KEY, fields);
         }
     }
@@ -240,7 +244,7 @@ public class KbCache {
 
     public Optional<ManifestEntry> manifest() {
         Map<String, String> hash = this.store.hashGetAll(MANIFEST_KEY);
-        if (hash.isEmpty() || !hash.containsKey(F_JSON)) {
+        if (MapUtils.isEmpty(hash) || !hash.containsKey(F_JSON)) {
             return Optional.empty();
         }
         return Optional.of(new ManifestEntry(hash.get(F_ETAG), hash.get(F_VERSION), hash.get(F_JSON)));
@@ -271,9 +275,9 @@ public class KbCache {
             return 0L;
         }
         try {
-            return Long.parseLong(raw.strip());
-        }
-        catch (NumberFormatException e) {
+            return Long.parseLong(StringUtils.strip(raw));
+        } catch (NumberFormatException e) {
+            log.warn("invalid KB cache generation value; treating it as 0 raw={}", raw, e);
             return 0L;
         }
     }
@@ -293,7 +297,7 @@ public class KbCache {
     }
 
     public boolean isLockOwned(String token) {
-        return token.equals(this.store.get(LOCK_KEY));
+        return Strings.CS.equals(token, this.store.get(LOCK_KEY));
     }
 
     public boolean isLockRenewed(String token, Duration ttl) {

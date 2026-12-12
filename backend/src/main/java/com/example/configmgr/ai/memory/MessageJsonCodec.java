@@ -8,6 +8,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -45,7 +47,7 @@ public final class MessageJsonCodec {
     }
 
     public List<String> serializeAll(List<Message> messages) {
-        List<String> out = new ArrayList<>(messages.size());
+        List<String> out = new ArrayList<>(CollectionUtils.size(messages));
         for (Message message : messages) {
             out.add(serialize(message));
         }
@@ -53,7 +55,7 @@ public final class MessageJsonCodec {
     }
 
     public List<Message> deserializeAll(List<String> rawMessages) {
-        List<Message> out = new ArrayList<>(rawMessages.size());
+        List<Message> out = new ArrayList<>(CollectionUtils.size(rawMessages));
         for (String raw : rawMessages) {
             out.add(deserialize(raw));
         }
@@ -62,7 +64,7 @@ public final class MessageJsonCodec {
 
     public String serialize(Message message) {
         Map<String, Object> metadata = new LinkedHashMap<>();
-        if (message.getMetadata() != null) {
+        if (MapUtils.isNotEmpty(message.getMetadata())) {
             metadata.putAll(message.getMetadata());
         }
         String timestamp = metadata.get(FIELD_TIMESTAMP) instanceof String existing ? existing
@@ -83,7 +85,7 @@ public final class MessageJsonCodec {
      */
     public String canonicalJson(Message message) {
         Map<String, Object> metadata = new LinkedHashMap<>();
-        if (message.getMetadata() != null) {
+        if (MapUtils.isNotEmpty(message.getMetadata())) {
             metadata.putAll(message.getMetadata());
         }
         metadata.remove(FIELD_TIMESTAMP);
@@ -182,7 +184,7 @@ public final class MessageJsonCodec {
         if (!calls.isArray()) {
             throw new IllegalStateException("Stored chat message toolCalls is not a JSON array");
         }
-        List<AssistantMessage.ToolCall> toolCalls = new ArrayList<>(calls.size());
+        List<AssistantMessage.ToolCall> toolCalls = new ArrayList<>(CollectionUtils.size(calls));
         for (JsonNode item : calls) {
             if (!item.isObject()) {
                 throw new IllegalStateException("Stored chat message toolCalls element is not a JSON object");

@@ -6,16 +6,17 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Service;
-import org.springframework.util.StringUtils;
 
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 
 /**
  * 远端模型清单（{@code POST /api/ai/providers/{id}/models/fetch}；设计稿 §3.5）。
@@ -67,13 +68,13 @@ public class AiModelCatalog {
                     "库里的密钥无法解密：请到「设置 → AI」重新录入密钥，或让管理员恢复加密配置");
         }
         if (!refresh) {
-            Optional<List<String>> cached = readCache(providerId);
-            if (cached.isPresent()) {
-                return new CatalogResult(true, cached.get(), true, null, null);
+            CachedModels cached = readCache(providerId);
+            if (cached.isHit()) {
+                return new CatalogResult(true, cached.models(), true, null, null);
             }
         }
         // env 种子行是受信来源（私网闸对它是例外；否则 CI 的 127.0.0.1 桩会被拦）
-        boolean trusted = AiProvider.SOURCE_ENV_SEED.equals(provider.getSource());
+        boolean trusted = Strings.CS.equals(AiProvider.SOURCE_ENV_SEED, provider.getSource());
         AiConnectionProbe.ProbeResult result = this.probe.fetchModels(provider.getBaseUrl(),
                 provider.getModelsPath(), key.apiKey(), trusted);
         if (!result.ok()) {
@@ -83,27 +84,42 @@ public class AiModelCatalog {
         return new CatalogResult(true, result.models(), false, null, null);
     }
 
-    private Optional<List<String>> readCache(Long providerId) {
+    private CachedModels readCache(Long providerId) {
         if (this.redis == null) {
-            return Optional.empty();
+            return CachedModels.miss();
         }
         try {
             String key = CACHE_KEY_PREFIX + providerId;
             String raw = this.redis.opsForValue().get(key);
-            if (!StringUtils.hasText(raw)) {
-                return Optional.empty();
+            if (StringUtils.isBlank(raw)) {
+                return CachedModels.miss();
             }
-            if (Long.valueOf(-1L).equals(this.redis.getExpire(key))) {
+            if (Objects.equals(-1L, this.redis.getExpire(key))) {
                 this.redis.delete(key);
-                return Optional.empty();
+                return CachedModels.miss();
             }
-            return Optional.of(AiJsonUtils.OBJECT_MAPPER.readValue(raw, new TypeReference<List<String>>() {
-            }));
+            List<String> models = AiJsonUtils.OBJECT_MAPPER.readValue(raw, new TypeReference<List<String>>() {
+            });
+            if (models == null) {
+                return CachedModels.miss();
+            }
+            return new CachedModels(true, models);
         } catch (Exception ex) {
             if (LogSampling.canAcquire("model-catalog-cache-read")) {
                 log.warn("model catalog cache read failed providerId={} (treating as cache miss)", providerId, ex);
             }
-            return Optional.empty();
+            return CachedModels.miss();
+        }
+    }
+
+    private record CachedModels(boolean isHit, List<String> models) {
+
+        private CachedModels {
+            models = List.copyOf(CollectionUtils.emptyIfNull(models));
+        }
+
+        private static CachedModels miss() {
+            return new CachedModels(false, List.of());
         }
     }
 

@@ -10,8 +10,10 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -22,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -369,7 +372,7 @@ public class SessionPurgePendingStore {
                 Long.toString(nowMs), Long.toString(leaseTtlMs), Long.toString(retentionTtl().toMillis()));
         String status = text(result, 1);
         if (CollectionUtils.isEmpty(result) || number(result.getFirst()) != 1L) {
-            String raw = result != null && result.size() > 2 ? text(result.get(2)) : null;
+            String raw = CollectionUtils.size(result) > 2 ? text(result.get(2)) : null;
             Pending pending = StringUtils.isBlank(raw) ? null : parse(sessionId, raw);
             return new AcquireResult(null, pending, ObjectUtils.getIfNull(status, "BUSY"));
         }
@@ -453,8 +456,8 @@ public class SessionPurgePendingStore {
 
     private Pending ownedPending(Execution execution) {
         Pending pending = current(execution.sessionId());
-        if (pending == null || !execution.purgeId().equals(pending.purgeId())
-                || !execution.owner().equals(pending.executionOwner())
+        if (pending == null || ObjectUtils.notEqual(execution.purgeId(), pending.purgeId())
+                || ObjectUtils.notEqual(execution.owner(), pending.executionOwner())
                 || pending.executionEpoch() == null || pending.executionEpoch() != execution.epoch()) {
             return null;
         }
@@ -476,7 +479,7 @@ public class SessionPurgePendingStore {
     }
 
     private static String text(List<?> values, int index) {
-        return values == null || values.size() <= index ? null : text(values.get(index));
+        return CollectionUtils.size(values) <= index ? null : text(values.get(index));
     }
 
     private static String text(Object value) {
@@ -537,7 +540,7 @@ public class SessionPurgePendingStore {
             String raw = this.redis.execute(REGISTER_IF_ABSENT, List.of(key), json(candidate),
                     Long.toString(retentionTtl().toMillis()));
             Pending effective = resolveRegisteredPending(candidate, key, raw, nowMs);
-            boolean created = purgeId.equals(effective.purgeId());
+            boolean created = Objects.equals(purgeId, effective.purgeId());
             schedule(key, effective.nextAtMs(), "align registration");
             return new Registration(effective, created);
         } catch (RuntimeException ex) {
@@ -553,11 +556,11 @@ public class SessionPurgePendingStore {
         boolean created;
         if (raw == null) {
             effective = candidate;
-            created = candidate.purgeId().equals(effective.purgeId());
+            created = Objects.equals(candidate.purgeId(), effective.purgeId());
         } else {
             try {
                 effective = parse(candidate.sessionId(), raw);
-                created = candidate.purgeId().equals(effective.purgeId());
+                created = Objects.equals(candidate.purgeId(), effective.purgeId());
             } catch (RuntimeException parseEx) {
                 // 坏 JSON 的手工恢复入口：只有当前值仍是刚读到的坏值才覆盖，避免覆盖并发合法台账。
                 log.warn("Corrupt session purge pending JSON sessionId={} (manual DELETE overwrite recovers; recovery entry kept)",
@@ -623,7 +626,7 @@ public class SessionPurgePendingStore {
             return false;
         }
         try {
-            return Boolean.TRUE.equals(this.redis.hasKey(pendingKey(sessionId)));
+            return BooleanUtils.isTrue(this.redis.hasKey(pendingKey(sessionId)));
         } catch (RuntimeException ex) {
             throw new AiStateUnavailableException("Failed to read session purge pending state sessionId=" + sessionId, ex);
         }
@@ -642,7 +645,7 @@ public class SessionPurgePendingStore {
      * pending 键读取失败（Redis 不可用）仍然整轮抛出 —— "读不出来"不能当成"没有台账"。
      */
     private Pending duePending(String member, long nowMs) {
-        if (StringUtils.isBlank(member) || !member.startsWith(PENDING_PREFIX)) {
+        if (StringUtils.isBlank(member) || !Strings.CS.startsWith(member, PENDING_PREFIX)) {
             // 污染成员：无法定位带身份的台账，摘掉不猜。
             removeDueMember(member);
             return null;
@@ -702,7 +705,7 @@ public class SessionPurgePendingStore {
             if (pending != null) {
                 out.add(pending);
             }
-            if (out.size() >= bounded) {
+            if (CollectionUtils.size(out) >= bounded) {
                 break;
             }
         }
@@ -734,7 +737,7 @@ public class SessionPurgePendingStore {
 
     public boolean isVerifyScheduled(String sessionId, String purgeId, long verifyAtMs) {
         Pending pending = current(sessionId);
-        if (pending == null || !purgeId.equals(pending.purgeId())) {
+        if (pending == null || ObjectUtils.notEqual(purgeId, pending.purgeId())) {
             return false;
         }
         // 复核是新阶段 —— 预算从 0 起；沿用主体阶段的旧计数会被 MAX_ATTEMPTS 短路在复核分支之前。
@@ -768,7 +771,7 @@ public class SessionPurgePendingStore {
 
     public boolean isFailureRecorded(String sessionId, String purgeId, String error) {
         Pending pending = current(sessionId);
-        if (pending == null || !purgeId.equals(pending.purgeId())) {
+        if (pending == null || ObjectUtils.notEqual(purgeId, pending.purgeId())) {
             return false;
         }
         int attempts = pending.attempts() + 1;
@@ -809,7 +812,7 @@ public class SessionPurgePendingStore {
             // 避免并发 register 刚建的新台账被误删发现项。
             return false;
         }
-        if (!purgeId.equals(pending.purgeId())) {
+        if (ObjectUtils.notEqual(purgeId, pending.purgeId())) {
             // 已换主：按新台账的 nextAt 对齐到期分，避免旧分数继续占工作窗口；不改新台账。
             rescheduleQuietly(pending.key(), pending.nextAtMs());
             return false;
@@ -873,7 +876,7 @@ public class SessionPurgePendingStore {
         if (pending == null) {
             return false;
         }
-        if (!purgeId.equals(pending.purgeId())) {
+        if (ObjectUtils.notEqual(purgeId, pending.purgeId())) {
             // 已换主：按最新台账对齐到期分（可重试才补回），绝不摘掉它的发现项。
             restoreDueAccordingToLatest(pending.key(), sessionId);
             return false;
@@ -921,8 +924,9 @@ public class SessionPurgePendingStore {
         } catch (RuntimeException ex) {
             // 读不回来：无法确认是否已重置。不猜着补回（退役态不占发现面）；
             // 并发 register 自己的 schedule 已写过到期项，手工路径不会因这次失败而丢。
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("Ledger re-check after failed retirement failed key={} (not restored; next registration/operation self-heals)", key, ex);
+            }
             return;
         }
         if (latest == null) {
@@ -955,8 +959,9 @@ public class SessionPurgePendingStore {
         } catch (RuntimeException ex) {
             // 读不回来：无法确认是否已重置。不猜着补回（退役态不占发现面）；
             // 并发 register 自己的 schedule 已写过到期项，手工路径不会因这次失败而丢。
-            if (log.isDebugEnabled())
+            if (log.isDebugEnabled()) {
                 log.debug("Ledger re-check after retirement failed key={} (stays removed; next registration/operation self-heals)", key, ex);
+            }
             return;
         }
         if (latest == null) {
@@ -965,7 +970,8 @@ public class SessionPurgePendingStore {
         // "仍是退役态"的判据不比较具体 nextAt：并发另一实例退役同一台账时会取不同的 nowMs，
         // 按值比较会把刚摘掉的成员又按未来分数放回去。耗尽即退役态。
         // 也不再要求 nextAt 在未来：并发的失败记录可能把 nextAt 留在过去，耗尽记录同样不该回到发现面。
-        boolean stillRetired = purgeId.equals(latest.purgeId()) && latest.attempts() >= MAX_AUTO_ATTEMPTS;
+        boolean stillRetired = Objects.equals(purgeId, latest.purgeId())
+                && latest.attempts() >= MAX_AUTO_ATTEMPTS;
         if (stillRetired) {
             // 退役前已摘过成员；这里只保持摘除，绝不再 ZREM（重读后并发 register 可能刚补回），
             // 也绝不按长未来分数重新 ZADD。
@@ -999,7 +1005,7 @@ public class SessionPurgePendingStore {
             // 误删它的发现项会让新 pending 持续 410。幽灵成员由 listDue 读不到台账时清理。
             return true;
         }
-        if (!purgeId.equals(pending.purgeId())) {
+        if (ObjectUtils.notEqual(purgeId, pending.purgeId())) {
             return false;
         }
         String key = pending.key();
@@ -1062,7 +1068,9 @@ public class SessionPurgePendingStore {
             this.redis.execute(SCHEDULE_DUE, List.of(DUE_KEY), Long.toString(nextAtMs), key,
                     Long.toString(retentionTtl().toMillis()));
         } catch (RuntimeException ex) {
-            if (log.isDebugEnabled()) log.debug("Failed to correct session purge retry due score key={}", key, ex);
+            if (log.isDebugEnabled()) {
+                log.debug("Failed to correct session purge retry due score key={}", key, ex);
+            }
         }
     }
 

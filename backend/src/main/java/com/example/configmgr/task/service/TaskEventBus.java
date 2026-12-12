@@ -7,8 +7,8 @@ import java.util.function.Consumer;
  *
  * <h2>为什么需要它</h2>
  * 作业跑在 A 实例、浏览器连在 B 实例的 {@code GET /api/tasks/{id}/events} 上是多实例部署的常态。
- * 修复前 {@code TaskSseService.publish} 只扇出到<b>本进程</b>的 emitter 表，A 上的
- * {@code JOB_PROGRESS}/{@code JOB_DONE} 永远到不了 B 的订阅者（只能靠前端 3s 快照轮询兜底）。
+ * 若 {@code TaskSseService.publish} 只扇出到<b>本进程</b>的 emitter 表，A 上的
+ * {@code JOB_PROGRESS}/{@code JOB_DONE} 就到不了 B 的订阅者（只能靠前端 3s 快照轮询兜底）。
  *
  * <h2>载荷口径（与状态不丢的边界）</h2>
  * 传输的只是<b>已序列化好的帧原文</b>（{@code {"type":..,"data":..}}）—— 帧是"状态投影"，

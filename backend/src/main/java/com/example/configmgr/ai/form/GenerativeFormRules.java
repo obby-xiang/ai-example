@@ -5,6 +5,8 @@ import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
@@ -111,7 +113,7 @@ public final class GenerativeFormRules {
             return issues;
         }
         for (String name : names(arguments)) {
-            if (!"form".equals(name)) {
+            if (!Strings.CS.equals("form", name)) {
                 issues.add(FormIssue.form(FormIssueCodes.ARG_EXTRA_KEY,
                         "工具参数只接受 form 一个键，出现了多余的键：" + name));
             }
@@ -145,11 +147,11 @@ public final class GenerativeFormRules {
         for (String name : names(form)) {
             if (!FORM_ATTRIBUTES.contains(name)) {
                 issues.add(FormIssue.form(FormIssueCodes.FORM_EXTRA_ATTRIBUTE,
-                        "form 不允许的属性：" + name + "（表单属性白名单：" + String.join("/", sorted(FORM_ATTRIBUTES))
+                        "form 不允许的属性：" + name + "（表单属性白名单：" + StringUtils.join(sorted(FORM_ATTRIBUTES), "/")
                                 + "）"));
             }
         }
-        int size = form.toString().length();
+        int size = StringUtils.length(form.toString());
         if (size > MAX_FORM_CHARS) {
             issues.add(FormIssue.form(FormIssueCodes.FORM_TOO_LARGE,
                     "表单 schema 过大：" + size + " 字符（上限 " + MAX_FORM_CHARS + "）"));
@@ -159,9 +161,9 @@ public final class GenerativeFormRules {
         if (title != null) {
             if (!title.isTextual()) {
                 issues.add(FormIssue.form(FormIssueCodes.FORM_TITLE_INVALID, "title 必须是文本"));
-            } else if (title.asText().length() > MAX_TITLE_CHARS) {
+            } else if (StringUtils.length(title.asText()) > MAX_TITLE_CHARS) {
                 issues.add(FormIssue.form(FormIssueCodes.FORM_TITLE_TOO_LONG,
-                        "title 过长：" + title.asText().length() + " 字符（上限 " + MAX_TITLE_CHARS + "）"));
+                        "title 过长：" + StringUtils.length(title.asText()) + " 字符（上限 " + MAX_TITLE_CHARS + "）"));
             }
         }
         issues.addAll(selectionFieldIssues(form.get("fields")));
@@ -171,7 +173,7 @@ public final class GenerativeFormRules {
     private static List<FormIssue> purposeIssues(JsonNode form) {
         List<FormIssue> issues = new ArrayList<>();
         JsonNode purpose = form.get("purpose");
-        if (purpose == null || !purpose.isTextual() || !PURPOSE_SELECT_DEFINITIONS.equals(purpose.asText())) {
+        if (purpose == null || !purpose.isTextual() || !Strings.CS.equals(PURPOSE_SELECT_DEFINITIONS, purpose.asText())) {
             issues.add(FormIssue.form(FormIssueCodes.FORM_PURPOSE_INVALID,
                     "purpose 必须是 " + PURPOSE_SELECT_DEFINITIONS + "（实际："
                             + (purpose == null ? "缺失" : purpose.asText()) + "）"));
@@ -207,28 +209,28 @@ public final class GenerativeFormRules {
         for (String name : names(field)) {
             if (!FIELD_ATTRIBUTES.contains(name)) {
                 issues.add(FormIssue.form(FormIssueCodes.FIELD_EXTRA_ATTRIBUTE,
-                        "字段不允许的属性：" + name + "（字段属性白名单：" + String.join("/", sorted(FIELD_ATTRIBUTES))
+                        "字段不允许的属性：" + name + "（字段属性白名单：" + StringUtils.join(sorted(FIELD_ATTRIBUTES), "/")
                                 + "）"));
             }
         }
         JsonNode key = field.get("key");
         if (key == null || !key.isTextual()) {
             issues.add(FormIssue.form(FormIssueCodes.FIELD_KEY_MISSING, "字段缺少 key"));
-        } else if (!DEF_CODES_KEY.equals(key.asText())) {
+        } else if (!Strings.CS.equals(DEF_CODES_KEY, key.asText())) {
             issues.add(FormIssue.field(DEF_CODES_KEY, FormIssueCodes.FIELD_KEY_INVALID,
                     "字段 key 必须是 " + DEF_CODES_KEY + "（实际：" + key.asText() + "）"));
         }
         JsonNode label = field.get("label");
         if (label == null || !label.isTextual() || StringUtils.isBlank(label.asText())) {
             issues.add(FormIssue.field(DEF_CODES_KEY, FormIssueCodes.FIELD_LABEL_MISSING, "字段 label 必填且不得为空"));
-        } else if (label.asText().length() > MAX_LABEL_CHARS) {
+        } else if (StringUtils.length(label.asText()) > MAX_LABEL_CHARS) {
             issues.add(FormIssue.field(DEF_CODES_KEY, FormIssueCodes.FIELD_LABEL_TOO_LONG,
-                    "字段 label 过长：" + label.asText().length() + " 字符（上限 " + MAX_LABEL_CHARS + "）"));
+                    "字段 label 过长：" + StringUtils.length(label.asText()) + " 字符（上限 " + MAX_LABEL_CHARS + "）"));
         }
         JsonNode type = field.get("type");
         if (type == null || !type.isTextual()) {
             issues.add(FormIssue.field(DEF_CODES_KEY, FormIssueCodes.FIELD_TYPE_MISSING, "字段缺少 type"));
-        } else if (!"multi_select".equals(type.asText())) {
+        } else if (!Strings.CS.equals("multi_select", type.asText())) {
             issues.add(FormIssue.field(DEF_CODES_KEY, FormIssueCodes.FIELD_TYPE_UNSUPPORTED,
                     "字段 type 必须是 multi_select（实际：" + type.asText() + "）"));
         }
@@ -278,7 +280,7 @@ public final class GenerativeFormRules {
                         where + ".value 必填且不得为空"));
                 continue;
             }
-            if (value.asText().length() > MAX_OPTION_TEXT_CHARS) {
+            if (StringUtils.length(value.asText()) > MAX_OPTION_TEXT_CHARS) {
                 issues.add(FormIssue.field(DEF_CODES_KEY, FormIssueCodes.OPTION_VALUE_TOO_LONG,
                         where + ".value 过长（上限 " + MAX_OPTION_TEXT_CHARS + "）"));
             }
@@ -287,7 +289,7 @@ public final class GenerativeFormRules {
                         where + ".value 重复：" + value.asText()));
             }
             JsonNode label = option.get("label");
-            if (label != null && (!label.isTextual() || label.asText().length() > MAX_OPTION_TEXT_CHARS)) {
+            if (label != null && (!label.isTextual() || StringUtils.length(label.asText()) > MAX_OPTION_TEXT_CHARS)) {
                 issues.add(FormIssue.field(DEF_CODES_KEY, FormIssueCodes.OPTION_LABEL_TOO_LONG,
                         where + ".label 必须是不超过 " + MAX_OPTION_TEXT_CHARS + " 字符的文本"));
             }
@@ -342,13 +344,13 @@ public final class GenerativeFormRules {
             return issues;
         }
         Set<String> optionValues = formOptionValues(form);
-        if (optionValues.isEmpty()) {
+        if (CollectionUtils.isEmpty(optionValues)) {
             issues.add(FormIssue.form(FormIssueCodes.RESULT_SCHEMA_UNAVAILABLE,
                     "表单 schema 不可用（缺少 defCodes 选项），无法复核回灌结果"));
             return issues;
         }
         for (String name : names(values)) {
-            if (!DEF_CODES_KEY.equals(name) && !DISPLAY_SNAPSHOT_KEY.equals(name)) {
+            if (!Strings.CS.equals(DEF_CODES_KEY, name) && !Strings.CS.equals(DISPLAY_SNAPSHOT_KEY, name)) {
                 issues.add(FormIssue.form(FormIssueCodes.RESULT_UNKNOWN_FIELD,
                         "未知字段：" + name + "（只接受 " + DEF_CODES_KEY + " 与 " + DISPLAY_SNAPSHOT_KEY + "）"));
             }
@@ -421,11 +423,11 @@ public final class GenerativeFormRules {
     private static List<FormIssue> ordinarySizeIssues(JsonNode values) {
         ObjectNode ordinary = AiJsonUtils.OBJECT_MAPPER.createObjectNode();
         for (String name : names(values)) {
-            if (!DISPLAY_SNAPSHOT_KEY.equals(name)) {
+            if (!Strings.CS.equals(DISPLAY_SNAPSHOT_KEY, name)) {
                 ordinary.set(name, values.get(name));
             }
         }
-        int size = ordinary.toString().length();
+        int size = StringUtils.length(ordinary.toString());
         if (size <= MAX_RESULT_CHARS) {
             return List.of();
         }
@@ -439,15 +441,7 @@ public final class GenerativeFormRules {
             issues.add(snapshotInvalid(DISPLAY_SNAPSHOT_KEY + " 必须是数组"));
             return issues;
         }
-        if (snapshot.size() > MAX_SNAPSHOT_ROWS) {
-            issues.add(snapshotInvalid(DISPLAY_SNAPSHOT_KEY + " 行数过多：" + snapshot.size()
-                    + " 行（上限 " + MAX_SNAPSHOT_ROWS + "）"));
-        }
-        int chars = snapshot.toString().length();
-        if (chars > MAX_SNAPSHOT_CHARS) {
-            issues.add(snapshotInvalid(DISPLAY_SNAPSHOT_KEY + " 过大：" + chars
-                    + " 字符（上限 " + MAX_SNAPSHOT_CHARS + "）"));
-        }
+        snapshotSizeIssues(snapshot, issues);
         Set<String> seenCodes = new LinkedHashSet<>();
         Set<String> selectedCodes = new LinkedHashSet<>();
         for (int index = 0; index < snapshot.size(); index++) {
@@ -467,6 +461,24 @@ public final class GenerativeFormRules {
                 issues.add(snapshotInvalid(DISPLAY_SNAPSHOT_KEY + " 第 " + (index + 1) + " 条.code 不在选项内：" + code));
             }
         }
+        snapshotCoverageIssues(defCodes, optionValues, seenCodes, selectedCodes, issues);
+        return issues;
+    }
+
+    private static void snapshotSizeIssues(JsonNode snapshot, List<FormIssue> issues) {
+        if (snapshot.size() > MAX_SNAPSHOT_ROWS) {
+            issues.add(snapshotInvalid(DISPLAY_SNAPSHOT_KEY + " 行数过多：" + snapshot.size()
+                    + " 行（上限 " + MAX_SNAPSHOT_ROWS + "）"));
+        }
+        int chars = StringUtils.length(snapshot.toString());
+        if (chars > MAX_SNAPSHOT_CHARS) {
+            issues.add(snapshotInvalid(DISPLAY_SNAPSHOT_KEY + " 过大：" + chars
+                    + " 字符（上限 " + MAX_SNAPSHOT_CHARS + "）"));
+        }
+    }
+
+    private static void snapshotCoverageIssues(JsonNode defCodes, Set<String> optionValues, Set<String> seenCodes,
+                                               Set<String> selectedCodes, List<FormIssue> issues) {
         Set<String> expectedCodes = new LinkedHashSet<>();
         if (defCodes != null && defCodes.isArray()) {
             for (JsonNode code : defCodes) {
@@ -475,16 +487,15 @@ public final class GenerativeFormRules {
                 }
             }
         }
-        if (!seenCodes.equals(optionValues)) {
+        if (!CollectionUtils.isEqualCollection(seenCodes, optionValues)) {
             Set<String> missing = new LinkedHashSet<>(optionValues);
             missing.removeAll(seenCodes);
             issues.add(snapshotInvalid(DISPLAY_SNAPSHOT_KEY + " 必须覆盖当次 options 的全量行（缺少："
-                    + String.join(", ", missing) + "）"));
+                    + StringUtils.join(missing, ", ") + "）"));
         }
-        if (!selectedCodes.equals(expectedCodes)) {
+        if (!CollectionUtils.isEqualCollection(selectedCodes, expectedCodes)) {
             issues.add(snapshotInvalid(DISPLAY_SNAPSHOT_KEY + " 的 selected=true 项必须与 defCodes 精确一致"));
         }
-        return issues;
     }
 
     private static String snapshotItemIssues(JsonNode item, int index, List<FormIssue> issues,
@@ -517,8 +528,8 @@ public final class GenerativeFormRules {
             return null;
         }
         String text = node.asText();
-        if (text.length() > maxChars) {
-            issues.add(snapshotInvalid(where + " 过长：" + text.length() + " 字符（上限 " + maxChars + "）"));
+        if (StringUtils.length(text) > maxChars) {
+            issues.add(snapshotInvalid(where + " 过长：" + StringUtils.length(text) + " 字符（上限 " + maxChars + "）"));
         }
         return text;
     }

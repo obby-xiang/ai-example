@@ -30,7 +30,7 @@ class SpToolCallingManagerInjectionNullnessTest {
     void optionalInjectionListsAcceptNullAndCopyTheirSources() {
         FrontendToolGuard guard = new FrontendToolGuard() {
             @Override
-            public boolean supports(String toolName) {
+            public boolean isSupported(String toolName) {
                 return true;
             }
 
@@ -60,7 +60,7 @@ class SpToolCallingManagerInjectionNullnessTest {
 
         ToolResultViewProvider provider = new ToolResultViewProvider() {
             @Override
-            public boolean supports(String toolName) {
+            public boolean isSupported(String toolName) {
                 return true;
             }
 

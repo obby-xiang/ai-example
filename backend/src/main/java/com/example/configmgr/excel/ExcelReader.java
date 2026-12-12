@@ -7,6 +7,7 @@ import com.example.configmgr.definition.entity.ConfigField;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.DataFormatter;
 import org.apache.poi.ss.usermodel.FormulaEvaluator;
@@ -62,9 +63,9 @@ public class ExcelReader {
                 }
 
                 Map<String, Object> rowData = new LinkedHashMap<>();
-                for (int c = 0; c < fieldCodes.size(); c++) {
+                for (int c = 0; c < CollectionUtils.size(fieldCodes); c++) {
                     String code = fieldCodes.get(c);
-                    if (StringUtils.isBlank(code) || code.startsWith("_")) {
+                    if (StringUtils.isBlank(code) || Strings.CS.startsWith(code, "_")) {
                         continue;
                     }
                     Cell cell = row.getCell(c);
@@ -78,7 +79,7 @@ public class ExcelReader {
                 }
             }
         }
-        return result.isEmpty() ? List.of() : result;
+        return CollectionUtils.isEmpty(result) ? List.of() : result;
     }
 
     /**
@@ -100,14 +101,14 @@ public class ExcelReader {
         // 模板第 0 列是 def_code 元信息列（row0 标签为 "def_code"），跳过以保证与数据列对齐
         Row labelRow = meta.getRow(0);
         boolean firstIsDefCode = labelRow != null
-                && "def_code".equals(fmt.formatCellValue(labelRow.getCell(0)).trim());
-        String defCode = firstIsDefCode ? fmt.formatCellValue(row.getCell(0)).trim() : null;
+                && "def_code".equals(StringUtils.trim(fmt.formatCellValue(labelRow.getCell(0))));
+        String defCode = firstIsDefCode ? StringUtils.trim(fmt.formatCellValue(row.getCell(0))) : null;
         List<String> codes = new ArrayList<>();
         for (int c = 0; c < row.getLastCellNum(); c++) {
             if (c == 0 && firstIsDefCode) {
                 continue;
             }
-            codes.add(fmt.formatCellValue(row.getCell(c)).trim());
+            codes.add(StringUtils.trim(fmt.formatCellValue(row.getCell(c))));
         }
         return new MetaSheet(codes, defCode);
     }
@@ -143,23 +144,23 @@ public class ExcelReader {
         // Build label -> code map
         Map<String, String> labelToCode = new HashMap<>();
         for (ConfigField f : def.getFields()) {
-            labelToCode.put(f.getLabel().replace("*", "").trim(), f.getCode());
+            labelToCode.put(StringUtils.trim(Strings.CS.remove(f.getLabel(), "*")), f.getCode());
             labelToCode.put(f.getCode(), f.getCode());
         }
 
         DataFormatter fmt = new DataFormatter();
         List<String> codes = new ArrayList<>();
         for (int c = 0; c < header.getLastCellNum(); c++) {
-            String label = fmt.formatCellValue(header.getCell(c)).replace("*", "").trim();
+            String label = StringUtils.trim(Strings.CS.remove(fmt.formatCellValue(header.getCell(c)), "*"));
             codes.add(labelToCode.getOrDefault(label, "_unknown_" + c));
         }
-        return codes.isEmpty() ? List.of() : codes;
+        return CollectionUtils.isEmpty(codes) ? List.of() : codes;
     }
 
     private Sheet findDataSheet(XSSFWorkbook wb) {
         for (int i = 0; i < wb.getNumberOfSheets(); i++) {
             String name = wb.getSheetName(i);
-            if (!name.startsWith("_") && !wb.isSheetHidden(i)) {
+            if (!Strings.CS.startsWith(name, "_") && !wb.isSheetHidden(i)) {
                 return wb.getSheetAt(i);
             }
         }

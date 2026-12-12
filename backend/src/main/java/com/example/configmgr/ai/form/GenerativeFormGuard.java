@@ -9,6 +9,9 @@ import com.example.configmgr.ai.tool.FrontendToolGuard;
 import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.RegExUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -39,8 +42,8 @@ public class GenerativeFormGuard implements FrontendToolGuard {
     }
 
     @Override
-    public boolean supports(String toolName) {
-        return GenerativeFormRules.TOOL_NAME.equals(toolName);
+    public boolean isSupported(String toolName) {
+        return Strings.CS.equals(GenerativeFormRules.TOOL_NAME, toolName);
     }
 
     /**
@@ -66,7 +69,7 @@ public class GenerativeFormGuard implements FrontendToolGuard {
                     "表单 schema 不是合法 JSON，工具未执行（未向前端下发表单）", issues);
         }
         List<FormIssue> issues = GenerativeFormRules.argumentIssues(arguments);
-        if (!issues.isEmpty()) {
+        if (!CollectionUtils.isEmpty(issues)) {
             log.warn("generative_form schema failed whitelist validation (not parked, not sent to frontend) codes={}",
                     issues.stream().map(FormIssue::code).toList());
             return Verdict.rejectIssues(GenerativeFormRules.SCHEMA_REJECTED,
@@ -85,10 +88,10 @@ public class GenerativeFormGuard implements FrontendToolGuard {
      */
     private static boolean allowsModelSelection(AiContext context, TaskSlots slots) {
         return context != null
-                && "export".equals(context.getPage())
+                && Strings.CS.equals("export", context.getPage())
                 && context.getTaskId() != null && context.getTaskId() > 0L
-                && "EXPORT".equals(context.getTaskType())
-                && "SELECT_DEFS".equals(context.getStep())
+                && Strings.CS.equals("EXPORT", context.getTaskType())
+                && Strings.CS.equals("SELECT_DEFS", context.getStep())
                 && !slots.isUnavailable()
                 && slots.selectionInitialized();
     }
@@ -97,16 +100,17 @@ public class GenerativeFormGuard implements FrontendToolGuard {
      * 选项必须与当次完整目录精确一致：缺项、多项都拒绝，绝不静默补齐。
      */
     private Verdict inspectCatalogOptions(JsonNode arguments) {
-        Set<String> expected = catalogCodes();
-        if (expected == null) {
+        CatalogCodes catalog = catalogCodes();
+        if (!catalog.isAvailable()) {
             return Verdict.reject(ErrorCodes.AI_CONTEXT_UNAVAILABLE,
                     "配置目录暂不可用，选择表单未下发（零副作用）",
                     List.of("无法读取当次完整配置目录，不能确认选项是否完整", "请稍后重试，不要据此生成新的选择动作"));
         }
+        Set<String> expected = catalog.codes();
         Set<String> provided = providedOptionValues(arguments);
-        if (!expected.equals(provided)) {
+        if (!CollectionUtils.isEqualCollection(expected, provided)) {
             log.warn("generative_form options do not match the current catalog (expected={} provided={}; not parked, not sent)",
-                    expected.size(), provided.size());
+                    CollectionUtils.size(expected), CollectionUtils.size(provided));
             return Verdict.reject(GenerativeFormRules.SCHEMA_REJECTED,
                     "表单选项与当前完整配置目录不一致，工具未执行（未向前端下发表单）",
                     List.of("options.value 必须与当次完整配置目录完全一致",
@@ -115,19 +119,19 @@ public class GenerativeFormGuard implements FrontendToolGuard {
         return Verdict.accept();
     }
 
-    private Set<String> catalogCodes() {
+    private CatalogCodes catalogCodes() {
         if (this.catalog == null) {
-            return Set.of();
+            return new CatalogCodes(true, Set.of());
         }
         List<SlotDefinition> definitions;
         try {
             definitions = this.catalog.list();
         } catch (RuntimeException ex) {
             log.warn("could not read definition catalog for generative_form options; rejecting (fail-closed)", ex);
-            return null;
+            return CatalogCodes.unavailable();
         }
         if (definitions == null) {
-            return Set.of();
+            return new CatalogCodes(true, Set.of());
         }
         Set<String> codes = new LinkedHashSet<>();
         for (SlotDefinition definition : definitions) {
@@ -135,7 +139,18 @@ public class GenerativeFormGuard implements FrontendToolGuard {
                 codes.add(definition.code());
             }
         }
-        return codes;
+        return new CatalogCodes(true, codes);
+    }
+
+    private record CatalogCodes(boolean isAvailable, Set<String> codes) {
+
+        private CatalogCodes {
+            codes = Set.copyOf(CollectionUtils.emptyIfNull(codes));
+        }
+
+        private static CatalogCodes unavailable() {
+            return new CatalogCodes(false, Set.of());
+        }
     }
 
     private static Set<String> providedOptionValues(JsonNode arguments) {
@@ -166,7 +181,7 @@ public class GenerativeFormGuard implements FrontendToolGuard {
                     List.of("任务信息暂不可用，配置项是未知而不是缺失", "请稍后重试，不要据此生成新的选择动作"),
                     List.of());
         }
-        String known = slots.hasDefCodes() ? "已确定配置项：" + String.join(", ", slots.defCodes())
+        String known = slots.hasDefCodes() ? "已确定配置项：" + StringUtils.join(slots.defCodes(), ", ")
                 : "配置项选择由宿主选择卡完成";
         List<FormIssue> issues = List.of(FormIssue.form(FormIssueCodes.FORM_SLOT_ALREADY_KNOWN, known));
         List<String> reasons = List.of(known,
@@ -187,7 +202,7 @@ public class GenerativeFormGuard implements FrontendToolGuard {
         JsonNode values = parse(resultJson);
         if (values == null) {
             log.warn("generative_form submission is not valid JSON; submission rejected chars={}",
-                    resultJson == null ? 0 : resultJson.length());
+                    resultJson == null ? 0 : StringUtils.length(resultJson));
             List<FormIssue> issues = List.of(FormIssue.form(FormIssueCodes.RESULT_NOT_OBJECT,
                     "回灌内容无法解析为 JSON：" + abbreviate(resultJson)
                             + "（应回灌 defCodes 与 definitionDisplaySnapshot；用户放弃请带 cancelled=true）"));
@@ -195,7 +210,7 @@ public class GenerativeFormGuard implements FrontendToolGuard {
                     "回灌的表单结果不是合法 JSON 对象，本次回灌被拒（挂起仍在等待）", issues);
         }
         List<FormIssue> issues = new ArrayList<>(GenerativeFormRules.resultIssues(form, values));
-        if (!issues.isEmpty()) {
+        if (!CollectionUtils.isEmpty(issues)) {
             log.warn("generative_form submission failed validation (rejected; park stays pending) codes={}",
                     issues.stream().map(FormIssue::code).toList());
             return Verdict.rejectIssues(GenerativeFormRules.RESULT_REJECTED,
@@ -211,6 +226,8 @@ public class GenerativeFormGuard implements FrontendToolGuard {
         try {
             return AiJsonUtils.OBJECT_MAPPER.readTree(json);
         } catch (Exception ex) {
+            log.warn("generative_form JSON could not be parsed; treating it as missing chars={}",
+                    StringUtils.length(json), ex);
             return null;
         }
     }
@@ -222,8 +239,8 @@ public class GenerativeFormGuard implements FrontendToolGuard {
         if (text == null) {
             return "(空)";
         }
-        String flat = text.replaceAll("\\s+", " ").trim();
-        return flat.length() <= 200 ? flat : flat.substring(0, 200) + "…";
+        String flat = StringUtils.trim(RegExUtils.replaceAll(text, "\\s+", " "));
+        return StringUtils.length(flat) <= 200 ? flat : StringUtils.left(flat, 200) + "…";
     }
 
 }

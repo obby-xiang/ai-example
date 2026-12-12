@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.web;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.apache.commons.lang3.StringUtils;
 
 import java.util.regex.Pattern;
 
@@ -33,7 +34,7 @@ public record FrontendToolClaimRequest(@JsonProperty("runId") String runId,
     private static final Pattern CLAIMANT_ID = Pattern.compile("^[A-Za-z0-9_-]{1,64}$");
 
     public static boolean isValidClaimantId(String raw) {
-        return raw != null && CLAIMANT_ID.matcher(raw).matches();
+        return StringUtils.isNotEmpty(raw) && CLAIMANT_ID.matcher(raw).matches();
     }
 
     @Override

@@ -2,6 +2,8 @@ package com.example.configmgr.ai.context;
 
 import com.example.configmgr.common.ErrorCodes;
 
+import java.util.Objects;
+
 /**
  * 轮内（工具回环）上下文预算判定。
  *
@@ -186,7 +188,7 @@ public final class TurnBudgetPlan {
          * 已登记的 {@code TOOL_BUDGET_EXHAUSTED}（与轮内被拦下的工具调用同一个原因码）。
          */
         public String failureCode() {
-            return REASON_WRAP_UP_IGNORED.equals(this.reason) ? ErrorCodes.TOOL_BUDGET_EXHAUSTED
+            return Objects.equals(REASON_WRAP_UP_IGNORED, this.reason) ? ErrorCodes.TOOL_BUDGET_EXHAUSTED
                     : ErrorCodes.CONTEXT_OVERFLOW;
         }
 

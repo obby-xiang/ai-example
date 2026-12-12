@@ -5,7 +5,10 @@ import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.config.AppProperties;
 import com.example.configmgr.job.service.JobHeartbeatRegistry;
 import com.fasterxml.jackson.databind.ObjectWriter;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import org.apache.commons.codec.digest.DigestUtils;
+import org.apache.commons.lang3.BooleanUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
@@ -32,16 +35,15 @@ public class ExportJobInputStore {
 
     private final StringRedisTemplate redis;
 
-
     private final ObjectWriter canonicalWriter;
 
     private final Duration ttl;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public ExportJobInputStore(@NonNull StringRedisTemplate redis, @NonNull AppProperties properties) {
         this.redis = Objects.requireNonNull(redis, "redis");
         this.canonicalWriter = AiJsonUtils.OBJECT_MAPPER.writer()
-                .with(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
+                .with(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
         this.ttl = JobHeartbeatRegistry.runnerActiveTtlFor(
                 Objects.requireNonNull(properties, "properties").getJob().getMaxExecutionTime());
     }
@@ -90,7 +92,7 @@ public class ExportJobInputStore {
     public void renew(long tenantId, long userId, long jobId) {
         try {
             Boolean renewed = this.redis.expire(inputKey(tenantId, userId, jobId), this.ttl);
-            if (!Boolean.TRUE.equals(renewed)) {
+            if (!BooleanUtils.isTrue(renewed)) {
                 throw new IllegalStateException("Cannot renew missing export job input");
             }
         } catch (RuntimeException ex) {

@@ -7,6 +7,7 @@ import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.TaskService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -234,9 +235,9 @@ public class ContextBuilder {
                     // 页面已同步过选中集（**含空集合**）⇒ 以页面真值为准：手动勾选/减选不落库，
                     // 任务条目代表的是"上一次落库"而非"用户当下选的"，两者对立时模型会答错。
                     sb.append("已选配置项: ")
-                            .append(pageDefs.isEmpty() ? "（空）" : renderDefCodes(pageDefs))
+                            .append(CollectionUtils.isEmpty(pageDefs) ? "（空）" : renderDefCodes(pageDefs))
                             .append("（来源：页面实时勾选）\n");
-                } else if (!taskDefs.isEmpty()) {
+                } else if (!CollectionUtils.isEmpty(taskDefs)) {
                     // 页面从未同步（不在拥有选中集的向导页上 / 客户端未上报）：退回任务已存条目。
                     sb.append("已选配置项: ").append(renderDefCodes(taskDefs)).append("（来源：任务条目）\n");
                 }
@@ -249,7 +250,7 @@ public class ContextBuilder {
         }
 
         String extra = renderExtra(ctx.getExtra());
-        if (!extra.isEmpty()) {
+        if (!StringUtils.isEmpty(extra)) {
             sb.append("额外上下文: ").append(extra).append("\n");
         }
         sb.append(renderTaskSlots(TaskSlots.fromExtra(ctx.getExtra())));
@@ -281,25 +282,26 @@ public class ContextBuilder {
         if (!slots.hasDefCodes()) {
             lines.add("- 缺失（需要时收集，不要猜测）: 配置项");
         } else {
-            lines.add("- 已确定配置项: " + String.join(", ", safeSortedCodes(slots.defCodes())));
+            lines.add("- 已确定配置项: " + StringUtils.join(safeSortedCodes(slots.defCodes()), ", "));
         }
         return appendSlotLines(lines);
     }
 
     private static List<String> safeSortedCodes(List<String> codes) {
-        List<String> safe = new ArrayList<>(codes.size());
+        List<String> safe = new ArrayList<>(CollectionUtils.size(codes));
         for (String code : codes) {
             safe.add(safeDelimitedField(code, SELECTED_DEF_MAX_CHARS));
         }
         safe.sort(String::compareTo);
-        return safe.isEmpty() ? List.of() : safe;
+        return CollectionUtils.isEmpty(safe) ? List.of() : safe;
     }
 
     private static String appendSlotLines(List<String> lines) {
         StringBuilder sb = new StringBuilder();
         int omitted = 0;
         for (String line : lines) {
-            if (sb.length() + line.length() + 1 + TASK_SLOTS_OMITTED.length() > TASK_SLOTS_MAX_CHARS) {
+            if (sb.length() + StringUtils.length(line) + 1 + StringUtils.length(TASK_SLOTS_OMITTED)
+                    > TASK_SLOTS_MAX_CHARS) {
                 omitted++;
                 continue;
             }
@@ -326,9 +328,9 @@ public class ContextBuilder {
         if (raw == null) {
             return "";
         }
-        StringBuilder out = new StringBuilder(Math.min(raw.length(), maxChars));
+        StringBuilder out = new StringBuilder(Math.min(StringUtils.length(raw), maxChars));
         int i = 0;
-        while (i < raw.length() && out.length() < maxChars) {
+        while (i < StringUtils.length(raw) && out.length() < maxChars) {
             int codePoint = raw.codePointAt(i);
             int type = Character.getType(codePoint);
             boolean invisible = type == Character.FORMAT || type == Character.SURROGATE || type == Character.CONTROL
@@ -348,7 +350,7 @@ public class ContextBuilder {
             i += Character.charCount(codePoint);
         }
         // 截断标记：只有在"输入还没读完"时才算截断（剥控制字符导致的变短不算）
-        return i < raw.length() ? out + "…" : out.toString();
+        return i < StringUtils.length(raw) ? out + "…" : out.toString();
     }
 
 
@@ -398,12 +400,12 @@ public class ContextBuilder {
             return UNSYNCED_SELECTION;
         }
         List<String> codes = list.stream().map(String::valueOf).toList();
-        if (codes.isEmpty() && !(extra.get(SELECTION_SYNCED_KEY) instanceof Boolean synced
+        if (CollectionUtils.isEmpty(codes) && !(extra.get(SELECTION_SYNCED_KEY) instanceof Boolean synced
                 && BooleanUtils.isTrue(synced))) {
             // 未水合 / 未上报：[] 只表示"还不知道"，不是"用户清空"
             return UNSYNCED_SELECTION;
         }
-        return codes.isEmpty() ? List.of() : codes;
+        return CollectionUtils.isEmpty(codes) ? List.of() : codes;
     }
 
     /**
@@ -431,8 +433,8 @@ public class ContextBuilder {
         int used = 0;
         int omitted = 0;
         for (Map.Entry<String, String> entry : allowed.entrySet()) {
-            int cost = entry.getKey().length() + entry.getValue().length() + 3;
-            if (used + cost > EXTRA_TOTAL_MAX_CHARS && !kept.isEmpty()) {
+            int cost = StringUtils.length(entry.getKey()) + StringUtils.length(entry.getValue()) + 3;
+            if (used + cost > EXTRA_TOTAL_MAX_CHARS && !MapUtils.isEmpty(kept)) {
                 omitted++;
                 continue;
             }
@@ -476,12 +478,12 @@ public class ContextBuilder {
      * 也不会撑成 66（溢出 + 标记）。
      */
     static String renderDefCodes(List<String> defs) {
-        List<String> safe = new ArrayList<>(defs.size());
+        List<String> safe = new ArrayList<>(CollectionUtils.size(defs));
         for (String def : defs) {
             safe.add(renderDefCode(def));
         }
-        String joined = String.join(", ", safe);
-        if (joined.length() <= SELECTED_DEFS_MAX_CHARS) {
+        String joined = StringUtils.join(safe, ", ");
+        if (StringUtils.length(joined) <= SELECTED_DEFS_MAX_CHARS) {
             return joined;
         }
         int end = SELECTED_DEFS_MAX_CHARS;
@@ -496,7 +498,7 @@ public class ContextBuilder {
      */
     private static String renderDefCode(String raw) {
         String safe = safeDelimitedField(raw, SELECTED_DEF_MAX_CHARS);
-        if (safe.length() <= SELECTED_DEF_MAX_CHARS) {
+        if (StringUtils.length(safe) <= SELECTED_DEF_MAX_CHARS) {
             return safe;
         }
         int end = SELECTED_DEF_MAX_CHARS - 1;

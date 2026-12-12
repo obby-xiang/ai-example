@@ -7,7 +7,9 @@ import com.example.configmgr.ai.tenant.TenantUser;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.binary.StringUtils;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.math.NumberUtils;
 import org.springframework.data.redis.connection.Message;
 import org.springframework.data.redis.connection.MessageListener;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
@@ -141,18 +143,20 @@ public class RedisFrameWakeBus implements FrameWakeBus {
                 TimeUnit.SECONDS, new LinkedBlockingQueue<>(DISPATCH_QUEUE_CAPACITY), Executors.defaultThreadFactory(),
                 (runnable, executor) -> {
                     WAKE_DISPATCH_SATURATIONS.incrementAndGet();
-                    if (log.isDebugEnabled())
+                    if (log.isDebugEnabled()) {
                         log.debug("frame wake dispatch executor saturated (threads {} / queue {}): running inline on caller (no notification lost)",
-                                executor.getMaximumPoolSize(), executor.getQueue().size());
+                                executor.getMaximumPoolSize(), CollectionUtils.size(executor.getQueue()));
+                    }
                     runnable.run();
                 });
         this.dispatchExecutor.allowCoreThreadTimeOut(true);
         this.subscriptionExecutor = new ThreadPoolExecutor(SUBSCRIBE_CORE_THREADS, SUBSCRIBE_MAX_THREADS,
                 60L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(SUBSCRIBE_QUEUE_CAPACITY), Executors.defaultThreadFactory(),
                 (runnable, executor) -> {
-                    if (log.isDebugEnabled())
+                    if (log.isDebugEnabled()) {
                         log.debug("frame wake subscription executor saturated (threads {} / queue {}): running inline on caller",
-                                executor.getMaximumPoolSize(), executor.getQueue().size());
+                                executor.getMaximumPoolSize(), CollectionUtils.size(executor.getQueue()));
+                    }
                     runnable.run();
                 });
         this.subscriptionExecutor.allowCoreThreadTimeOut(true);
@@ -433,11 +437,8 @@ public class RedisFrameWakeBus implements FrameWakeBus {
         if (ArrayUtils.isEmpty(body)) {
             return 0L;
         }
-        try {
-            return Long.parseLong(StringUtils.newStringUtf8(body).trim());
-        } catch (NumberFormatException ex) {
-            return 0L;
-        }
+        return NumberUtils.toLong(
+                org.apache.commons.lang3.StringUtils.trim(StringUtils.newStringUtf8(body)), 0L);
     }
 
 }

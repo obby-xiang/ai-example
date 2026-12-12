@@ -26,39 +26,39 @@ package com.example.configmgr.health;
  */
 public interface ReadinessProbe {
 
-	/**
-	 * 维度名（响应体 {@code checks.<name>} 的键，同时是断言锚点，禁止改名）。
-	 */
-	String name();
+    /**
+     * 维度名（响应体 {@code checks.<name>} 的键，同时是断言锚点，禁止改名）。
+     */
+    String name();
 
-	ProbeResult check();
+    ProbeResult check();
 
-	/**
-	 * 该维度是否是 ready 的**硬依赖**（默认 {@code true}）。
-	 *
-	 * <p>只有明确"故障时仍应接业务流量"的设施才返回 {@code false}，且必须在实现的类注里写清
-	 * 降级后的行为与用户可见影响。
-	 */
-	default boolean required() {
-		return true;
-	}
+    /**
+     * 该维度是否是 ready 的**硬依赖**（默认 {@code true}）。
+     *
+     * <p>只有明确"故障时仍应接业务流量"的设施才返回 {@code false}，且必须在实现的类注里写清
+     * 降级后的行为与用户可见影响。
+     */
+    default boolean required() {
+        return true;
+    }
 
-	/**
-	 * 本维度 DOWN 时要标记降级的能力名（响应体 {@code capabilities.<name>.degraded}），
-	 * {@code null} = 不影响能力面（默认）。
-	 *
-	 * <p>为什么不让 ReadinessService 按维度名/降级列表推断：能力面是**语义**，不是"任意一个
-	 * required=false 维度挂了"。例如未来加入"指标推送"这类可选维度，它 DOWN 只该进 {@code degraded}
-	 * 列表，不该把 {@code capabilities.ai.degraded} 点亮。由探针自己声明它承载哪个能力面，
-	 * 调用方按能力名聚合，新增可选维度时不会误标。
-	 */
-	default String capability() {
-		return null;
-	}
+    /**
+     * 本维度 DOWN 时要标记降级的能力名（响应体 {@code capabilities.<name>.degraded}），
+     * {@code null} = 不影响能力面（默认）。
+     *
+     * <p>为什么不让 ReadinessService 按维度名/降级列表推断：能力面是**语义**，不是"任意一个
+     * required=false 维度挂了"。例如未来加入"指标推送"这类可选维度，它 DOWN 只该进 {@code degraded}
+     * 列表，不该把 {@code capabilities.ai.degraded} 点亮。由探针自己声明它承载哪个能力面，
+     * 调用方按能力名聚合，新增可选维度时不会误标。
+     */
+    default String capability() {
+        return null;
+    }
 
-	/**
-	 * AI 能力面的名字（{@link #capability()} 的返回值之一）。
-	 */
-	String CAPABILITY_AI = "ai";
+    /**
+     * AI 能力面的名字（{@link #capability()} 的返回值之一）。
+     */
+    String CAPABILITY_AI = "ai";
 
 }

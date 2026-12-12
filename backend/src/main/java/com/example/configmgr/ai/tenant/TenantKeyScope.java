@@ -29,66 +29,66 @@ package com.example.configmgr.ai.tenant;
  */
 public final class TenantKeyScope {
 
-	private TenantKeyScope() {
-	}
+    private TenantKeyScope() {
+    }
 
-	/**
-	 * 当前线程身份段（含结尾冒号）。
-	 *
-	 * @throws IllegalStateException 没有身份上下文（fail-closed，不生成无身份键）
-	 */
-	public static String currentSegment() {
-		return segmentOf(RequestContextUtils.require());
-	}
+    /**
+     * 当前线程身份段（含结尾冒号）。
+     *
+     * @throws IllegalStateException 没有身份上下文（fail-closed，不生成无身份键）
+     */
+    public static String currentSegment() {
+        return segmentOf(RequestContextUtils.require());
+    }
 
-	/**
-	 * 给定身份的身份段（含结尾冒号）。
-	 *
-	 * @throws IllegalArgumentException 身份为空或不可用
-	 */
-	public static String segmentOf(TenantUser identity) {
-		if (identity == null) {
-			throw new IllegalArgumentException("Tenant/user identity is required; identity-less keys are forbidden");
-		}
-		return segmentOf(identity.tenantId(), identity.userId());
-	}
+    /**
+     * 给定身份的身份段（含结尾冒号）。
+     *
+     * @throws IllegalArgumentException 身份为空或不可用
+     */
+    public static String segmentOf(TenantUser identity) {
+        if (identity == null) {
+            throw new IllegalArgumentException("Tenant/user identity is required; identity-less keys are forbidden");
+        }
+        return segmentOf(identity.tenantId(), identity.userId());
+    }
 
-	/**
-	 * 显式身份的身份段（{@code tenantId/userId} 由记录提供时用这个，不读线程上下文）。
-	 *
-	 * @throws IllegalArgumentException 身份不可用（租户非正、用户非正且不是系统账号）
-	 */
-	public static String segmentOf(long tenantId, long userId) {
-		if (!hasIdentity(tenantId, userId)) {
-			throw new IllegalArgumentException(
-					"Invalid tenant/user identity (tenantId > 0 and userId > 0 or system -1): " + tenantId + "/" + userId);
-		}
-		return tenantId + ":" + userId + ":";
-	}
+    /**
+     * 显式身份的身份段（{@code tenantId/userId} 由记录提供时用这个，不读线程上下文）。
+     *
+     * @throws IllegalArgumentException 身份不可用（租户非正、用户非正且不是系统账号）
+     */
+    public static String segmentOf(long tenantId, long userId) {
+        if (!hasIdentity(tenantId, userId)) {
+            throw new IllegalArgumentException(
+                    "Invalid tenant/user identity (tenantId > 0 and userId > 0 or system -1): " + tenantId + "/" + userId);
+        }
+        return tenantId + ":" + userId + ":";
+    }
 
-	/**
-	 * 当前线程身份的键：{@code prefix + 身份段 + suffix}。
-	 */
-	public static String scoped(String prefix, String suffix) {
-		return prefix + currentSegment() + suffix;
-	}
+    /**
+     * 当前线程身份的键：{@code prefix + 身份段 + suffix}。
+     */
+    public static String scoped(String prefix, String suffix) {
+        return prefix + currentSegment() + suffix;
+    }
 
-	/**
-	 * 显式身份的键：{@code prefix + <tenantId>:<userId>: + suffix}。
-	 */
-	public static String scoped(String prefix, long tenantId, long userId, String suffix) {
-		return prefix + segmentOf(tenantId, userId) + suffix;
-	}
+    /**
+     * 显式身份的键：{@code prefix + <tenantId>:<userId>: + suffix}。
+     */
+    public static String scoped(String prefix, long tenantId, long userId, String suffix) {
+        return prefix + segmentOf(tenantId, userId) + suffix;
+    }
 
-	/**
-	 * 记录里是否带<b>可用身份</b>（租户正数、用户为正数或系统账号 {@code -1}）。
-	 *
-	 * <p>判据与 {@link TenantUser} 的构造约束、{@link RunIdentityScope#usable(long, long)} 逐字同源：
-	 * 只有 {@code > 0} 与 {@code -1}（系统账号）可用，其余负值都是<b>坏值</b>。
-	 */
-	public static boolean hasIdentity(Long tenantId, Long userId) {
-		return tenantId != null && userId != null && tenantId > 0
-				&& (userId > 0 || userId == TenantUser.SYSTEM_USER_ID);
-	}
+    /**
+     * 记录里是否带<b>可用身份</b>（租户正数、用户为正数或系统账号 {@code -1}）。
+     *
+     * <p>判据与 {@link TenantUser} 的构造约束、{@link RunIdentityScope#isUsable(long, long)} 逐字同源：
+     * 只有 {@code > 0} 与 {@code -1}（系统账号）可用，其余负值都是<b>坏值</b>。
+     */
+    public static boolean hasIdentity(Long tenantId, Long userId) {
+        return tenantId != null && userId != null && tenantId > 0
+                && (userId > 0 || userId == TenantUser.SYSTEM_USER_ID);
+    }
 
 }

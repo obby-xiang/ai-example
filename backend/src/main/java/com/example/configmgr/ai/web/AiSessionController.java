@@ -6,7 +6,7 @@ import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ApiResponse;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.common.id.IdGenerator;
-import org.springframework.beans.factory.annotation.Autowired;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -30,7 +30,7 @@ import java.util.concurrent.ThreadLocalRandom;
  *
  * <h2>号值形态</h2>
  * 号值可能超过 JS {@code Number.MAX_SAFE_INTEGER}；JSON number 在多数语言里会被
- * 解析成另一个数（double 在该量级间隔 256），且**不报错**。统一 mapper 已把 long/Long
+ * 解析成另一个数（double 在该量级间隔 256），且<b>不报错</b>。统一 mapper 已把 long/Long
  * 序列化为十进制字符串，因此线上 {@code sessionId} 本身就是逐位保留的字符串，
  * 消费方按字符串处理即可。
  *
@@ -53,6 +53,7 @@ import java.util.concurrent.ThreadLocalRandom;
  * <b>为什么必须由后端发号</b>：前端生成的 id 无法证明归属；归属仍以
  * {@code (tenantId,userId,sessionId)} 为准（唯一性不等于隔离）。
  */
+@Slf4j
 @RestController
 @RequestMapping("/api/ai")
 public class AiSessionController {
@@ -82,12 +83,6 @@ public class AiSessionController {
 
     private final AiSessionService sessionService;
 
-    /**
-     * 生产装配入口（<b>必须显式 {@code @Autowired}</b>）：本类有多个构造器时，Spring 找不到唯一候选
-     * 也没有无参构造器，会走 {@code instantiateBean} 并抛 {@code No default constructor found} ——
-     * 整个应用上下文刷新失败（不只是发号接口不可用）。仓库既有约定同此（{@code SessionGate} 等）。
-     */
-    @Autowired
     public AiSessionController(IdGenerator idGenerator, AiSessionService sessionService) {
         this.idGenerator = idGenerator;
         this.sessionService = sessionService;
@@ -111,13 +106,15 @@ public class AiSessionController {
             data.put("state", state.name());
             return ResponseEntity.ok(ApiResponse.ok(data));
         } catch (AiStateUnavailableException ex) {
+            log.warn("session status unavailable sessionId={}", sessionId, ex);
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                     .body(ApiResponse.error(ErrorCodes.AI_REDIS_UNAVAILABLE, "会话状态暂不可确认，请稍后重试"));
         }
     }
 
     @PostMapping("/session")
-    public ResponseEntity<ApiResponse<Map<String, Object>>> create() {        // 身份缺失即失败（不落默认身份）；HTTP 边界已校验，这里再取一次保证"无上下文不登记"。
+    public ResponseEntity<ApiResponse<Map<String, Object>>> create() {
+        // 身份缺失即失败（不落默认身份）；HTTP 边界已校验，这里再取一次保证"无上下文不登记"。
         long tenantId = RequestContextUtils.getTenantId();
         long userId = RequestContextUtils.getUserId();
         for (int attempt = 0; attempt < SESSION_ID_ATTEMPTS; attempt++) {
@@ -160,6 +157,7 @@ public class AiSessionController {
             Thread.sleep(millis);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
+            log.warn("session id renumbering pause interrupted; retrying without delay", ex);
         }
     }
 

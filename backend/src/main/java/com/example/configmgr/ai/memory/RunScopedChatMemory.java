@@ -21,13 +21,13 @@ import org.springframework.ai.chat.messages.Message;
  */
 public interface RunScopedChatMemory extends ChatMemory {
 
-	/**
-	 * 把消息写进<b>指定轮</b>的块（追加），其余 run 的块保持不变。
-	 *
-	 * @param conversationId 会话 id
-	 * @param turn           本轮归属（advisor 从本轮执行信封/日志锚点解析）
-	 * @param messages       增量消息
-	 */
-	void add(String conversationId, MemoryTurn turn, List<Message> messages);
+    /**
+     * 把消息写进<b>指定轮</b>的块（追加），其余 run 的块保持不变。
+     *
+     * @param conversationId 会话 id
+     * @param turn           本轮归属（advisor 从本轮执行信封/日志锚点解析）
+     * @param messages       增量消息
+     */
+    void add(String conversationId, MemoryTurn turn, List<Message> messages);
 
 }

@@ -21,10 +21,10 @@
     <div v-if="job && errorMessage" class="mb-2.5">
       <el-alert type="error" :title="errorMessage" :closable="false" show-icon />
     </div>
-    <el-table v-if="job && items.length" :data="items" size="small" border>
+    <el-table v-if="job && size(items)" :data="items" size="small" border>
       <el-table-column v-if="hasAnyDetail" type="expand">
         <template #default="{ row }">
-          <el-table v-if="detailOf(row.defCode).length" :data="detailOf(row.defCode)" size="small" class="my-1 mx-4">
+          <el-table v-if="size(detailOf(row.defCode))" :data="detailOf(row.defCode)" size="small" class="my-1 mx-4">
             <el-table-column prop="rowIndex" :label="t('job.rowIndex')" width="80">
               <template #default="{ row: issue }">{{ issue.rowIndex ?? '—' }}</template>
             </el-table-column>
@@ -77,7 +77,7 @@ import { useI18n } from 'vue-i18n'
  *   （发布冲突的 Q4 文案也从这里读，见 ImportWizardView 第 4 步）。
  */
 import { computed } from 'vue'
-import { findLast, orderBy } from 'lodash'
+import { findLast, orderBy, size } from 'lodash'
 import type { Job, JobStatus, Severity, ValidationIssue } from '@/types/job'
 import { progressView } from '@/utils/format'
 
@@ -138,7 +138,7 @@ function detailOf(defCode: string): ValidationIssue[] {
 }
 
 function errorRowsOf(defCode: string): number {
-  return props.issues.filter((issue) => issue.defCode === defCode && issue.severity === 'ERROR').length
+  return size(props.issues.filter((issue) => issue.defCode === defCode && issue.severity === 'ERROR'))
 }
 
 function firstMessageOf(defCode: string): string {

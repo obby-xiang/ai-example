@@ -44,7 +44,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
@@ -298,7 +300,7 @@ public class ToolPreflightService {
         if (AiToolNames.ConfirmTool.of(toolName).isPresent()) {
             return true;
         }
-        return TOOL_CREATE_TASK.equals(toolName);
+        return Strings.CS.equals(TOOL_CREATE_TASK, toolName);
     }
 
     public String prepareExport(String sessionId, String runId, String argumentsJson, AiContext context) {
@@ -418,14 +420,14 @@ public class ToolPreflightService {
         }
         List<String> missing = items.stream().map(ExportJobInput.Item::defCode)
                 .filter(defCode -> !hasDraftItem(current, defCode)).toList();
-        if (missing.isEmpty()) {
+        if (CollectionUtils.isEmpty(missing)) {
             return items;
         }
         Map<String, Map<String, Object>> rebuilt = new LinkedHashMap<>();
         for (ExportJobInput.Item item : this.exportFilterConditionValidator.buildDraftItems(missing, conditions)) {
             rebuilt.put(item.defCode(), item.conditions());
         }
-        List<ExportJobInput.Item> merged = new ArrayList<>(items.size());
+        List<ExportJobInput.Item> merged = new ArrayList<>(CollectionUtils.size(items));
         for (ExportJobInput.Item item : items) {
             merged.add(hasDraftItem(current, item.defCode()) ? item
                     : new ExportJobInput.Item(item.defCode(), rebuilt.getOrDefault(item.defCode(), Map.of())));
@@ -435,7 +437,7 @@ public class ToolPreflightService {
 
     private static boolean hasDraftItem(ExportFilterDraftStore.Draft current, String defCode) {
         return current != null && CollectionUtils.isNotEmpty(current.items())
-                && current.items().stream().anyMatch(item -> item != null && defCode.equals(item.defCode()));
+                && current.items().stream().anyMatch(item -> item != null && Strings.CS.equals(defCode, item.defCode()));
     }
 
     private List<ExportJobInput.Item> exportItems(Task task, ExportFilterDraftStore.Draft current) {
@@ -449,7 +451,7 @@ public class ToolPreflightService {
     private static Map<String, Object> currentConditions(ExportFilterDraftStore.Draft current, String defCode) {
         if (current != null) {
             for (ExportJobInput.Item item : current.items()) {
-                if (defCode.equals(item.defCode())) {
+                if (Strings.CS.equals(defCode, item.defCode())) {
                     return item.conditions();
                 }
             }
@@ -484,7 +486,7 @@ public class ToolPreflightService {
             field.put("control", definition.control());
             field.put("required", definition.required());
             if (definition.optionProvider() != null
-                    && !TaxUnitCatalog.COMMON_FIELD_CODE.equals(definition.key())) {
+                    && !Strings.CS.equals(TaxUnitCatalog.COMMON_FIELD_CODE, definition.key())) {
                 field.put("options", this.exportFilterOptionService.options(definition.optionProvider()));
             }
             fields.add(field);
@@ -520,7 +522,7 @@ public class ToolPreflightService {
      */
     public PreflightReport inspect(String toolName, String argumentsJson, AiContext context,
                                    ExportStepPolicy exportStepPolicy) {
-        if (TOOL_CREATE_TASK.equals(toolName)) {
+        if (Strings.CS.equals(TOOL_CREATE_TASK, toolName)) {
             return inspectCreate(argumentsJson, context);
         }
         boolean english = isEnglish();
@@ -567,7 +569,7 @@ public class ToolPreflightService {
         // ⑥ 目标一致（把 ToolTargetResolver 的"参数目标 vs 工作区任务"判据前移；执行前仍复核）
         checks.add(targetConsistencyCheck(taskId, task.isPresent(), context, english));
 
-        if (TOOL_EXPORT.equals(toolName)) {
+        if (Strings.CS.equals(TOOL_EXPORT, toolName)) {
             checks.add(exportStepCheck(taskId, task.orElse(null), exportStepPolicy, english));
             checks.add(exportDraftConditionCheck(taskId, argumentsJson, english));
         }
@@ -575,7 +577,7 @@ public class ToolPreflightService {
         Task present = task.orElse(null);
         String publishMode = publishModeOf(jobType, present, context);
         Impact impact = impactOf(toolName, taskId, present, english, publishMode);
-        ConditionView conditions = TOOL_EXPORT.equals(toolName) ? exportConditionView(argumentsJson, english)
+        ConditionView conditions = Strings.CS.equals(TOOL_EXPORT, toolName) ? exportConditionView(argumentsJson, english)
                 : new ConditionView("", "none");
         boolean pass = checks.stream().allMatch(PreflightReport.Check::pass);
         String reportHash = reportHash(toolName, target, checks, impact.fact(), conditions.fact(), publishMode);
@@ -618,7 +620,7 @@ public class ToolPreflightService {
         List<String> defCodes = requested.codes();
         List<String> summaryDefCodes = create.continuationTask() == null ? defCodes
                 : TaskService.effectiveDefinitionCodes(create.continuationTask(),
-                requested.present() ? defCodes : null, clear);
+                requested.isPresent() ? defCodes : null, clear);
         CreateImpact impact = renderCreateImpact(argumentsJson, create.type(), create.title(), defCodes,
                 requestedConditions, create.continuationTask(), create.english());
         String configSummary = createConfigSummary(requested, create.continuationTask(), clear, create.english());
@@ -641,8 +643,8 @@ public class ToolPreflightService {
         String title = argumentText(argumentsJson, "title");
         boolean typeValid = "EXPORT".equalsIgnoreCase(type) || "IMPORT".equalsIgnoreCase(type);
         Task.TaskType requestedType = typeValid
-                ? Task.TaskType.valueOf(type.trim().toUpperCase(Locale.ROOT)) : null;
-        target.put("type", typeValid ? type.trim().toUpperCase(Locale.ROOT) : null);
+                ? Task.TaskType.valueOf(StringUtils.upperCase(StringUtils.trim(type), Locale.ROOT)) : null;
+        target.put("type", typeValid ? StringUtils.upperCase(StringUtils.trim(type), Locale.ROOT) : null);
         target.put("title", title);
         target.put("openWizard", RunContextRefresher.openWizard(argumentsJson));
         ContinuationRequest continuationRequest = continuationRequest(argumentsJson);
@@ -666,9 +668,9 @@ public class ToolPreflightService {
                 create.typeValid() ? "" : create.english()
                         ? "Illegal task type: " + create.type() + " (EXPORT / IMPORT only)"
                         : "任务类型不合法：" + create.type() + "（只支持 EXPORT / IMPORT）"));
-        if (create.continuationRequest().present()) {
+        if (create.continuationRequest().isPresent()) {
             checks.add(PreflightReport.check(CheckCode.CREATE_CONTINUATION,
-                    create.continuation().failure().isEmpty(),
+                    StringUtils.isEmpty(create.continuation().failure()),
                     argsOf("continuationOfTaskId", create.continuationRequest().taskId()),
                     create.continuation().failure()));
         }
@@ -679,9 +681,9 @@ public class ToolPreflightService {
                                              List<PreflightReport.Check> checks) {
         DefCodes requested = defCodesOf(argumentsJson);
         PreflightReport.Check defCodeCheck = checkCreateDefCodes(requested,
-                create.continuationRequest().present(), create.english());
+                create.continuationRequest().isPresent(), create.english());
         if (defCodeCheck != null) {
-            if (!requested.codes().isEmpty() || requested.invalid()) {
+            if (!CollectionUtils.isEmpty(requested.codes()) || requested.isInvalid()) {
                 create.target().put("defCodes", requested.codes());
             }
             checks.add(defCodeCheck);
@@ -695,13 +697,13 @@ public class ToolPreflightService {
     private boolean applyClearDefinitionsCheck(String argumentsJson, CreateInputs create, DefCodes requested,
                                                List<PreflightReport.Check> checks) {
         ClearDefinitions clearDefinitions = clearDefinitionsOf(argumentsJson);
-        boolean clear = clearDefinitions.present() && clearDefinitions.value();
+        boolean clear = clearDefinitions.isPresent() && clearDefinitions.isValue();
         if (clear) {
             create.target().put("clearDefinitions", true);
         }
-        if (clearDefinitions.invalid() || clear) {
+        if (clearDefinitions.isInvalid() || clear) {
             String failure = clearDefinitionsFailure(clearDefinitions, create, requested);
-            checks.add(PreflightReport.check(CheckCode.CREATE_CLEAR_DEFINITIONS, failure.isEmpty(),
+            checks.add(PreflightReport.check(CheckCode.CREATE_CLEAR_DEFINITIONS, StringUtils.isEmpty(failure),
                     argsOf("clearDefinitions", clear), failure));
         }
         return clear;
@@ -710,14 +712,14 @@ public class ToolPreflightService {
     private String clearDefinitionsFailure(ClearDefinitions clearDefinitions, CreateInputs create,
                                            DefCodes requested) {
         boolean english = create.english();
-        if (clearDefinitions.invalid()) {
+        if (clearDefinitions.isInvalid()) {
             return english ? "clearDefinitions must be a boolean" : "clearDefinitions 必须是布尔值";
         }
-        if (!create.continuationRequest().present()) {
+        if (!create.continuationRequest().isPresent()) {
             return english ? "clearDefinitions is only allowed when continuing an existing task"
                     : "clearDefinitions 只允许在续接当前任务时使用";
         }
-        if (requested.present() && !requested.codes().isEmpty()) {
+        if (requested.isPresent() && !CollectionUtils.isEmpty(requested.codes())) {
             return english ? "clearDefinitions=true conflicts with non-empty defCodes"
                     : "clearDefinitions=true 与非空 defCodes 冲突";
         }
@@ -727,11 +729,11 @@ public class ToolPreflightService {
     private ConditionsRequest applyCreateConditionsCheck(String argumentsJson, CreateInputs create,
                                                          List<PreflightReport.Check> checks) {
         ConditionsRequest requestedConditions = conditionsOf(argumentsJson);
-        if (requestedConditions.present()) {
+        if (requestedConditions.isPresent()) {
             create.target().put("conditions", conditionsMap(requestedConditions.node()));
         }
-        if (!create.continuationRequest().present() && "EXPORT".equalsIgnoreCase(create.type())
-                && !requestedConditions.present()) {
+        if (!create.continuationRequest().isPresent() && "EXPORT".equalsIgnoreCase(create.type())
+                && !requestedConditions.isPresent()) {
             checks.add(PreflightReport.check(CheckCode.CREATE_CONDITIONS, false, argsOf(),
                     create.english()
                             ? "NEW EXPORT create_task must pass conditions explicitly (use {} when there is no filter)"
@@ -807,7 +809,7 @@ public class ToolPreflightService {
     private PreflightReport.Check checkCreateDefCodes(DefCodes requested, boolean continuationRequested, boolean english) {
         // 结构化 defCodes：宿主校验通过后才允许成为"已知配置"候选
         List<String> defCodes = requested.codes();
-        if (!requested.present()) {
+        if (!requested.isPresent()) {
             if (continuationRequested) {
                 // 续接省略/null = 不修改配置（空数组在下方同样不产生检查）。
                 return null;
@@ -817,50 +819,63 @@ public class ToolPreflightService {
                             ? "NEW create_task must pass defCodes explicitly (use [] when none)"
                             : "NEW 创建任务必须显式传 defCodes（没有配置时传 []）");
         }
-        if (!requested.invalid() && defCodes.isEmpty()) {
+        if (!requested.isInvalid() && CollectionUtils.isEmpty(defCodes)) {
             // 空数组没有可校验项；NEW 由选择卡默认全选，续接按无修改处理（清空只由 clearDefinitions 表达）。
             return null;
         }
-        if (!requested.invalid()) {
-            List<String> missing = new ArrayList<>();
-            boolean valid = true;
-            String detail = "";
-            if (this.definitionService == null) {
-                // 少了校验器不得静默跳过校验（直调/测试构造器路径）
-                valid = false;
-                detail = english
-                        ? "Configuration items cannot be verified right now; the task was not created"
-                        : "暂时无法核对配置项，本次未创建";
-            } else {
-                for (String defCode : defCodes) {
-                    try {
-                        this.definitionService.findByCode(defCode);
-                    } catch (ResourceNotFoundException ex) {
-                        missing.add(defCode);
-                    }
-                }
-                valid = missing.isEmpty();
-                if (!valid) {
-                    detail = english
-                            ? "Unknown configuration items: " + String.join(", ", missing)
-                            + "; choose existing configuration items before creating the task"
-                            : "配置项不存在：" + String.join(", ", missing) + "；请选择存在的配置项后再创建";
-                }
-            }
-            return PreflightReport.check(CheckCode.CREATE_DEF_CODES, valid,
-                    argsOf("defCodes", defCodes, "missing", missing), detail);
+        if (!requested.isInvalid()) {
+            return knownDefCodesCheck(defCodes, english);
         }
-        if (requested.present()) {
-            // 形状非法（非字符串数组/含空编码）：同样不得创建
-            String invalidDetail = english
-                    ? defCodes.isEmpty() ? "The configuration item code list must not be empty (task not created)"
-                    : "Configuration item codes must not be blank or invalid (task not created)"
-                    : defCodes.isEmpty() ? "配置项编码列表不能为空（本次未创建）"
-                    : "配置项编码不能为空或包含无效内容（本次未创建）";
-            return PreflightReport.check(CheckCode.CREATE_DEF_CODES, false,
-                    argsOf("defCodes", defCodes, "missing", defCodes), invalidDetail);
+        if (requested.isPresent()) {
+            return invalidDefCodesCheck(defCodes, english);
         }
         return null;
+    }
+
+    private PreflightReport.Check knownDefCodesCheck(List<String> defCodes, boolean english) {
+        List<String> missing = new ArrayList<>();
+        boolean valid = true;
+        String detail = "";
+        if (this.definitionService == null) {
+            // 少了校验器不得静默跳过校验（直调/测试构造器路径）
+            valid = false;
+            detail = english
+                    ? "Configuration items cannot be verified right now; the task was not created"
+                    : "暂时无法核对配置项，本次未创建";
+        } else {
+            for (String defCode : defCodes) {
+                try {
+                    this.definitionService.findByCode(defCode);
+                } catch (ResourceNotFoundException ex) {
+                    missing.add(defCode);
+                }
+            }
+            valid = CollectionUtils.isEmpty(missing);
+            if (!valid) {
+                detail = english
+                        ? "Unknown configuration items: " + StringUtils.join(missing, ", ")
+                        + "; choose existing configuration items before creating the task"
+                        : "配置项不存在：" + StringUtils.join(missing, ", ") + "；请选择存在的配置项后再创建";
+            }
+        }
+        return PreflightReport.check(CheckCode.CREATE_DEF_CODES, valid,
+                argsOf("defCodes", defCodes, "missing", missing), detail);
+    }
+
+    private PreflightReport.Check invalidDefCodesCheck(List<String> defCodes, boolean english) {
+        // 形状非法（非字符串数组/含空编码）：同样不得创建
+        String invalidDetail;
+        if (english) {
+            invalidDetail = CollectionUtils.isEmpty(defCodes)
+                    ? "The configuration item code list must not be empty (task not created)"
+                    : "Configuration item codes must not be blank or invalid (task not created)";
+        } else {
+            invalidDetail = CollectionUtils.isEmpty(defCodes)
+                    ? "配置项编码列表不能为空（本次未创建）"
+                    : "配置项编码不能为空或包含无效内容（本次未创建）";
+        }
+        return PreflightReport.check(CheckCode.CREATE_DEF_CODES, false,
+                argsOf("defCodes", defCodes, "missing", defCodes), invalidDetail);
     }
 
     private record CreateImpact(String text, String fact, String conditionFact) {
@@ -891,10 +906,10 @@ public class ToolPreflightService {
         String title = task.getTitle();
         String text = english
                 ? "Will continue " + task.getType() + " task #" + task.getId()
-                + (StringUtils.isBlank(title) ? "" : " \"" + title.trim() + "\"")
+                + (StringUtils.isBlank(title) ? "" : " \"" + StringUtils.trim(title) + "\"")
                 + "; configuration or condition differences will be merged into the selection and filter cards"
                 : "将续接 " + task.getType() + " 任务 #" + task.getId()
-                + (StringUtils.isBlank(title) ? "" : "「" + title.trim() + "」")
+                + (StringUtils.isBlank(title) ? "" : "「" + StringUtils.trim(title) + "」")
                 + "；本次配置/条件更新会刷新选择与筛选卡，提交后继续";
         String fact = "continue:" + task.getType() + ":" + task.getId() + ":" + StringUtils.defaultString(title);
         return new CreateImpact(text, fact, continued.fact());
@@ -903,15 +918,17 @@ public class ToolPreflightService {
     private CreateImpact renderNewImpact(String type, String title, List<String> defCodes,
                                          ConditionsRequest requested, boolean english) {
         boolean typeValid = "EXPORT".equalsIgnoreCase(type) || "IMPORT".equalsIgnoreCase(type);
-        String label = typeValid ? type.trim().toUpperCase(Locale.ROOT) : english ? "unknown type" : "未知类型";
-        String codesText = defCodes.isEmpty() ? "" : english ? " · configuration items: " + String.join(", ", defCodes)
-                : " · 配置项：" + String.join("、", defCodes);
+        String label = typeValid ? StringUtils.upperCase(StringUtils.trim(type), Locale.ROOT)
+                : english ? "unknown type" : "未知类型";
+        String codesText = CollectionUtils.isEmpty(defCodes) ? ""
+                : english ? " · configuration items: " + StringUtils.join(defCodes, ", ")
+                : " · 配置项：" + StringUtils.join(defCodes, "、");
         String text = english ? "Will create a " + label + " task"
-                + (StringUtils.isBlank(title) ? "" : " \"" + title.trim() + "\"") + codesText
-                : "将创建 " + label + " 任务" + (StringUtils.isBlank(title) ? "" : "「" + title.trim() + "」") + codesText;
-        String fact = "create:" + (typeValid ? type.trim().toUpperCase(Locale.ROOT) : "-") + ":"
-                + StringUtils.defaultString(title) + ":" + String.join(",", defCodes)
-                + (requested.present() ? ":" + requested.node() : "");
+                + (StringUtils.isBlank(title) ? "" : " \"" + StringUtils.trim(title) + "\"") + codesText
+                : "将创建 " + label + " 任务" + (StringUtils.isBlank(title) ? "" : "「" + StringUtils.trim(title) + "」") + codesText;
+        String fact = "create:" + (typeValid ? StringUtils.upperCase(StringUtils.trim(type), Locale.ROOT) : "-") + ":"
+                + StringUtils.defaultString(title) + ":" + StringUtils.join(defCodes, ",")
+                + (requested.isPresent() ? ":" + requested.node() : "");
         return new CreateImpact(text, fact, "create:none");
     }
 
@@ -920,7 +937,7 @@ public class ToolPreflightService {
      * 无事实时统一“暂未确定”；不推断“全部配置项”，也不读页面选择状态。
      */
     private String createConfigSummary(DefCodes requested, Task continuationTask, boolean clear, boolean english) {
-        if (requested.invalid()) {
+        if (requested.isInvalid()) {
             return notDetermined(english);
         }
         List<String> requestedCodes = requested.codes();
@@ -929,12 +946,12 @@ public class ToolPreflightService {
         }
         List<String> currentCodes = taskDefCodes(continuationTask);
         String current = renderConfigCodes(currentCodes, english);
-        if (!clear && (!requested.present() || requestedCodes.isEmpty())) {
+        if (!clear && (!requested.isPresent() || CollectionUtils.isEmpty(requestedCodes))) {
             return (english ? "Current: " : "当前：") + current;
         }
         List<String> candidate = TaskService.effectiveDefinitionCodes(continuationTask,
-                requested.present() ? requestedCodes : null, clear);
-        String candidateText = candidate.isEmpty() ? (english ? "(empty)" : "（空）")
+                requested.isPresent() ? requestedCodes : null, clear);
+        String candidateText = CollectionUtils.isEmpty(candidate) ? (english ? "(empty)" : "（空）")
                 : renderConfigCodes(candidate, english);
         return (english ? "Current: " : "当前：") + current
                 + (english ? "; this request: " : "；本次候选：") + candidateText;
@@ -944,11 +961,11 @@ public class ToolPreflightService {
         if (CollectionUtils.isEmpty(codes)) {
             return notDetermined(english);
         }
-        List<String> parts = new ArrayList<>(codes.size());
+        List<String> parts = new ArrayList<>(CollectionUtils.size(codes));
         for (String code : codes) {
             parts.add(configSummaryPart(code, english));
         }
-        return String.join("、", parts);
+        return StringUtils.join(parts, "、");
     }
 
     private static List<String> taskDefCodes(Task task) {
@@ -967,14 +984,16 @@ public class ToolPreflightService {
             try {
                 name = this.exportFilterSchemaService.displayNameFor(code);
             } catch (RuntimeException ex) {
+                log.warn("could not resolve export filter field display name; falling back to the field code "
+                        + "fieldCode={}", code, ex);
                 name = null;
             }
         }
         if (StringUtils.isBlank(name)) {
             return code;
         }
-        String trimmedName = name.trim();
-        if (code.equals(trimmedName)) {
+        String trimmedName = StringUtils.trim(name);
+        if (Strings.CS.equals(code, trimmedName)) {
             return code;
         }
         return english ? code + " (" + trimmedName + ")" : code + "（" + trimmedName + "）";
@@ -986,7 +1005,7 @@ public class ToolPreflightService {
      */
     private String createConditionSummary(ConditionsRequest requested, String type,
                                           List<String> defCodes, boolean english) {
-        if (!"EXPORT".equalsIgnoreCase(type) || !requested.present()) {
+        if (!"EXPORT".equalsIgnoreCase(type) || !requested.isPresent()) {
             return notDetermined(english);
         }
         JsonNode node = requested.node();
@@ -1002,7 +1021,7 @@ public class ToolPreflightService {
             }
             clauses.add(clause);
         }
-        return String.join(english ? "; " : "；", clauses);
+        return StringUtils.join(clauses, english ? "; " : "；");
     }
 
     private String conditionSummaryClause(JsonNode entry, List<String> defCodes, boolean english) {
@@ -1013,25 +1032,11 @@ public class ToolPreflightService {
         if (fieldCodeNode != null && !fieldCodeNode.isNull() && !fieldCodeNode.isTextual()) {
             return null;
         }
-        JsonNode operatorNode = entry.get("operator");
-        if (operatorNode == null || !operatorNode.isTextual()
-                || !ConditionOperators.isKnown(operatorNode.asText())) {
+        String operator = conditionOperator(entry);
+        if (operator == null) {
             return null;
         }
-        // 未指定字段的条件项按公共计税单元展示（与创建阶段解析同一口径）
-        String fieldCode = fieldCodeNode == null || fieldCodeNode.isNull()
-                || StringUtils.isBlank(fieldCodeNode.asText())
-                ? TaxUnitCatalog.COMMON_FIELD_CODE : fieldCodeNode.asText().trim();
-        String operator = ConditionOperators.normalize(operatorNode.asText());
-        String entryDefCode = null;
-        if (entry.hasNonNull("defCode")) {
-            JsonNode defCodeNode = entry.get("defCode");
-            if (!defCodeNode.isTextual() || StringUtils.isBlank(defCodeNode.asText())) {
-                return null;
-            }
-            entryDefCode = defCodeNode.asText().trim();
-        }
-        String label = conditionFieldLabel(fieldCode, entryDefCode, defCodes);
+        String label = conditionEntryLabel(entry, defCodes);
         if (label == null) {
             return null;
         }
@@ -1040,14 +1045,40 @@ public class ToolPreflightService {
             return label + " " + operatorLabel;
         }
         List<String> values = conditionValues(entry.get("value"));
-        if (values == null || values.isEmpty()) {
+        if (CollectionUtils.isEmpty(values)) {
             return null;
         }
-        String joined = String.join(english ? ", " : "、", values);
-        if ("EQ".equals(operator) || "IN".equals(operator)) {
+        String joined = StringUtils.join(values, english ? ", " : "、");
+        if (Strings.CS.equals("EQ", operator) || Strings.CS.equals("IN", operator)) {
             return label + (english ? ": " : "：") + joined;
         }
         return label + " " + operatorLabel + " " + joined;
+    }
+
+    private String conditionOperator(JsonNode entry) {
+        JsonNode operatorNode = entry.get("operator");
+        if (operatorNode == null || !operatorNode.isTextual()
+                || !ConditionOperators.isKnown(operatorNode.asText())) {
+            return null;
+        }
+        return ConditionOperators.normalize(operatorNode.asText());
+    }
+
+    private String conditionEntryLabel(JsonNode entry, List<String> defCodes) {
+        JsonNode fieldCodeNode = entry.get("fieldCode");
+        // 未指定字段的条件项按公共计税单元展示（与创建阶段解析同一口径）
+        String fieldCode = fieldCodeNode == null || fieldCodeNode.isNull()
+                || StringUtils.isBlank(fieldCodeNode.asText())
+                ? TaxUnitCatalog.COMMON_FIELD_CODE : StringUtils.trim(fieldCodeNode.asText());
+        String entryDefCode = null;
+        if (entry.hasNonNull("defCode")) {
+            JsonNode defCodeNode = entry.get("defCode");
+            if (!defCodeNode.isTextual() || StringUtils.isBlank(defCodeNode.asText())) {
+                return null;
+            }
+            entryDefCode = StringUtils.trim(defCodeNode.asText());
+        }
+        return conditionFieldLabel(fieldCode, entryDefCode, defCodes);
     }
 
     private String conditionFieldLabel(String fieldCode, String entryDefCode, List<String> defCodes) {
@@ -1066,12 +1097,15 @@ public class ToolPreflightService {
         for (String defCode : candidates) {
             try {
                 for (ExportFilterDefinition definition : this.exportFilterSchemaService.schemaFor(defCode)) {
-                    if (fieldCode.equals(definition.key())) {
+                    if (Strings.CS.equals(fieldCode, definition.key())) {
                         return definition.label();
                     }
                 }
             } catch (RuntimeException ex) {
                 // 该配置取不到 schema：继续尝试其他候选，不用字段编码冒充标签
+                if (LogSampling.canAcquire("preflight-schema-candidate")) {
+                    log.warn("could not read export filter schema for a defCode candidate; continuing", ex);
+                }
             }
         }
         if (StringUtils.isNotBlank(entryDefCode)) {
@@ -1084,12 +1118,15 @@ public class ToolPreflightService {
                 return null;
             }
             for (ExportFilterDefinition definition : commonFilters) {
-                if (definition != null && fieldCode.equals(definition.key())) {
+                if (definition != null && Strings.CS.equals(fieldCode, definition.key())) {
                     return definition.label();
                 }
             }
         } catch (RuntimeException ex) {
             // 公共筛选取不到：保持“暂未确定”
+            if (LogSampling.canAcquire("preflight-schema-candidate")) {
+                log.warn("could not read common export filter schema; keeping the field label undetermined", ex);
+            }
         }
         return null;
     }
@@ -1102,22 +1139,22 @@ public class ToolPreflightService {
             List<String> values = new ArrayList<>(valueNode.size());
             for (JsonNode item : valueNode) {
                 String value = scalarText(item);
-                if (value == null || value.isEmpty()) {
-                    return null;
+                if (value == null || StringUtils.isEmpty(value)) {
+                    return List.of();
                 }
                 values.add(value);
             }
             return values;
         }
         String value = scalarText(valueNode);
-        return value == null ? null : value.isEmpty() ? List.of() : List.of(value);
+        return StringUtils.isEmpty(value) ? List.of() : List.of(value);
     }
 
     private static String scalarText(JsonNode node) {
         if (node == null || !(node.isTextual() || node.isNumber() || node.isBoolean())) {
             return null;
         }
-        return node.asText().trim();
+        return StringUtils.trim(node.asText());
     }
 
     private static String notDetermined(boolean english) {
@@ -1127,7 +1164,7 @@ public class ToolPreflightService {
     /**
      * {@code continuationOfTaskId} 的存在性与合法值：缺省 = 新建；显式给值才可能续接。
      */
-    private record ContinuationRequest(boolean present, Long taskId) {
+    private record ContinuationRequest(boolean isPresent, Long taskId) {
 
         static ContinuationRequest absent() {
             return new ContinuationRequest(false, null);
@@ -1137,7 +1174,7 @@ public class ToolPreflightService {
     /**
      * {@code clearDefinitions} 的三态：缺省 = false；显式布尔才有效；非布尔失败关闭。
      */
-    private record ClearDefinitions(boolean present, boolean value, boolean invalid) {
+    private record ClearDefinitions(boolean isPresent, boolean isValue, boolean isInvalid) {
 
         static ClearDefinitions absent() {
             return new ClearDefinitions(false, false, false);
@@ -1184,7 +1221,7 @@ public class ToolPreflightService {
      */
     private ContinuationTarget continuationTarget(ContinuationRequest request, AiContext context,
                                                   Task.TaskType requestedType, boolean english) {
-        if (!request.present()) {
+        if (!request.isPresent()) {
             return new ContinuationTarget(null, "");
         }
         Long taskId = request.taskId();
@@ -1230,9 +1267,9 @@ public class ToolPreflightService {
     }
 
     /**
-     * {@code conditions} 的解析结果：{@code present=false} 表示入参没给（或显式 null）。
+     * {@code conditions} 的解析结果：{@code isPresent=false} 表示入参没给（或显式 null）。
      */
-    private record ConditionsRequest(boolean present, JsonNode node) {
+    private record ConditionsRequest(boolean isPresent, JsonNode node) {
     }
 
     /**
@@ -1258,6 +1295,11 @@ public class ToolPreflightService {
             JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
             return node != null && node.isObject() ? node : null;
         } catch (Exception ex) {
+            // 同一非法入参在本次预检里只按类别采样记录一次；argumentText/defCodesOf 静默复用失败结果
+            if (LogSampling.canAcquire("tool-preflight-json-invalid")) {
+                log.warn("tool preflight arguments are not valid JSON; treating them as missing chars={}",
+                        StringUtils.length(argumentsJson), ex);
+            }
             return null;
         }
     }
@@ -1273,21 +1315,25 @@ public class ToolPreflightService {
         try {
             return AiJsonUtils.OBJECT_MAPPER.convertValue(conditionsNode, Map.class);
         } catch (RuntimeException ex) {
+            if (LogSampling.canAcquire("preflight-conditions-map")) {
+                log.warn("could not convert the preflight conditions snapshot; reporting no conditions fields={}",
+                        conditionsNode.size(), ex);
+            }
             return Map.of();
         }
     }
 
     /**
-     * {@code defCodes} 的解析结果：{@code present=false} 表示入参没给该键。
+     * {@code defCodes} 的解析结果：{@code isPresent=false} 表示入参没给该键。
      */
-    private record DefCodes(boolean present, boolean invalid, List<String> codes) {
+    private record DefCodes(boolean isPresent, boolean isInvalid, List<String> codes) {
     }
 
     /**
      * 从 {@code create_task} 入参取 {@code defCodes}：去空白、去重并保持顺序。
      *
      * <p>形状判据（fail-closed）：该键存在时必须是数组，元素必须是文本且非空 —— 否则
-     * {@code invalid=true}（调用方据此判预检失败）。缺失该键 ⇒ {@code present=false}。
+     * {@code isInvalid=true}（调用方据此判预检失败）。缺失该键 ⇒ {@code isPresent=false}。
      */
     private static DefCodes defCodesOf(String argumentsJson) {
         if (StringUtils.isBlank(argumentsJson)) {
@@ -1297,6 +1343,7 @@ public class ToolPreflightService {
         try {
             node = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
         } catch (Exception ex) {
+            // 入口 inspect 已统一记录一次
             return new DefCodes(false, false, List.of());
         }
         if (node == null || !node.isObject() || !node.has("defCodes")) {
@@ -1312,16 +1359,16 @@ public class ToolPreflightService {
         List<String> codes = new ArrayList<>();
         boolean invalid = false;
         for (JsonNode element : raw) {
-            if (element == null || !element.isTextual() || element.asText().isBlank()) {
+            if (element == null || !element.isTextual() || StringUtils.isBlank(element.asText())) {
                 invalid = true;
                 continue;
             }
-            String code = element.asText().trim();
+            String code = StringUtils.trim(element.asText());
             if (!codes.contains(code)) {
                 codes.add(code);
             }
         }
-        if (codes.isEmpty()) {
+        if (CollectionUtils.isEmpty(codes)) {
             // 空数组/全是空串：不给候选（但形状若含非法元素仍判非法）
             return new DefCodes(true, invalid, List.of());
         }
@@ -1336,8 +1383,8 @@ public class ToolPreflightService {
                     english ? "Task not found; configuration items cannot be checked" : "任务不存在，无法检查配置项");
         }
         List<TaskItem> items = ObjectUtils.getIfNull(task.getItems(), List.of());
-        Map<String, Object> args = argsOf("taskId", taskId, "itemCount", items.size());
-        if (items.isEmpty()) {
+        Map<String, Object> args = argsOf("taskId", taskId, "itemCount", CollectionUtils.size(items));
+        if (CollectionUtils.isEmpty(items)) {
             return PreflightReport.check(CheckCode.HAS_ITEMS, false, args,
                     english
                             ? "Task #" + taskId + " has no configuration items selected; select them before continuing"
@@ -1358,7 +1405,7 @@ public class ToolPreflightService {
         }
         try {
             boolean hasUpload = this.taskFileRepository.findByTaskId(taskId).stream()
-                    .anyMatch(file -> IMPORT_FILE_TYPE.equals(file.getFileType()));
+                    .anyMatch(file -> Strings.CS.equals(IMPORT_FILE_TYPE, file.getFileType()));
             return PreflightReport.check(CheckCode.HAS_UPLOAD, hasUpload, args,
                     hasUpload ? "" : english
                             ? "Task #" + taskId + " has no uploaded data file yet; upload it in the import wizard "
@@ -1390,7 +1437,7 @@ public class ToolPreflightService {
                     english ? "Workspace is not bound to a task (no conflict)"
                             : "当前工作区未绑定任务（不构成冲突）");
         }
-        if (workspaceTaskId.equals(taskId)) {
+        if (Objects.equals(workspaceTaskId, taskId)) {
             return PreflightReport.check(CheckCode.TARGET_CONSISTENT, true, args, "");
         }
         return PreflightReport.check(CheckCode.TARGET_CONSISTENT, false, args,
@@ -1418,7 +1465,7 @@ public class ToolPreflightService {
         }
         String step = StringUtils.trimToEmpty(task.getCurrentStep());
         Map<String, Object> args = argsOf("taskId", taskId, "step", step, "expectedStep", expected);
-        if (step.isEmpty()) {
+        if (StringUtils.isEmpty(step)) {
             // fail-closed：步骤未知时不能声称"已到 EXPORT"，否则直接 start_export 会同时绕过步骤与条件
             return PreflightReport.check(CheckCode.STEP_READY, false, args,
                     english
@@ -1429,7 +1476,7 @@ public class ToolPreflightService {
         if (TaskSteps.isExportExecutionStep(step)) {
             return PreflightReport.check(CheckCode.STEP_READY, true, args, "");
         }
-        if (hostAfterSelection && TaskSteps.SELECT_DEFS.equals(step) && CollectionUtils.isNotEmpty(task.getItems())) {
+        if (hostAfterSelection && Strings.CS.equals(TaskSteps.SELECT_DEFS, step) && CollectionUtils.isNotEmpty(task.getItems())) {
             return PreflightReport.check(CheckCode.STEP_READY, true, args, "");
         }
         return PreflightReport.check(CheckCode.STEP_READY, false, args,
@@ -1451,6 +1498,10 @@ public class ToolPreflightService {
             }
             return PreflightReport.check(CheckCode.CONDITIONS_DECIDED, true, argsOf("taskId", taskId), "");
         } catch (Exception ex) {
+            if (LogSampling.canAcquire("preflight-export-draft-conditions")) {
+                log.warn("could not validate the editable export filter form; reporting the conditions check as failed taskId={}",
+                        taskId, ex);
+            }
             return PreflightReport.check(CheckCode.CONDITIONS_DECIDED, false, argsOf("taskId", taskId),
                     english ? "The editable export filter form is invalid"
                             : "可编辑的导出筛选表单无效，请重新打开确认卡");
@@ -1465,11 +1516,15 @@ public class ToolPreflightService {
     private static ConditionView exportConditionView(String argumentsJson, boolean english) {
         try {
             ExportJobInput input = readExportInput(argumentsJson);
-            boolean filtered = input.items().stream().anyMatch(item -> !item.conditions().isEmpty());
+            boolean filtered = input.items().stream().anyMatch(item -> !MapUtils.isEmpty(item.conditions()));
             String summary = filtered ? english ? "Filter conditions set" : "已设置筛选条件"
                     : english ? "No filters (all data)" : "不筛选（全部数据）";
             return new ConditionView(summary, "export-filter:" + exportFingerprint(input.taskId(), input.items()));
         } catch (RuntimeException ex) {
+            if (LogSampling.canAcquire("preflight-export-condition-view")) {
+                log.warn("could not derive the export filter summary from the confirmed input; falling back to the card hint chars={}",
+                        StringUtils.length(argumentsJson), ex);
+            }
             return new ConditionView(english ? "Review filter values in the confirmation card" : "在确认卡中核对筛选条件",
                     "editable");
         }
@@ -1503,14 +1558,14 @@ public class ToolPreflightService {
                 }
                 List<String> values = conditionValues(
                         AiJsonUtils.OBJECT_MAPPER.valueToTree(condition.getValue()));
-                if (values == null || values.isEmpty()) {
+                if (CollectionUtils.isEmpty(values)) {
                     return hint;
                 }
                 ObjectNode entry = AiJsonUtils.OBJECT_MAPPER.createObjectNode();
                 entry.put("fieldCode", condition.getKey());
-                entry.put("operator", values.size() > 1 ? "IN" : "EQ");
+                entry.put("operator", CollectionUtils.size(values) > 1 ? "IN" : "EQ");
                 entry.put("defCode", item.defCode());
-                if (values.size() > 1) {
+                if (CollectionUtils.size(values) > 1) {
                     var array = entry.putArray("value");
                     values.forEach(array::add);
                 } else {
@@ -1523,7 +1578,7 @@ public class ToolPreflightService {
                 clauses.add(clause);
             }
         }
-        return hasConditions ? String.join("；", clauses) : "不筛选（全部数据）";
+        return hasConditions ? StringUtils.join(clauses, "；") : "不筛选（全部数据）";
     }
 
     private static ConditionView continuationConditionViewOf(Task task) {
@@ -1551,7 +1606,7 @@ public class ToolPreflightService {
             return fromTask;
         }
         Object raw = context == null || context.getExtra() == null ? null : context.getExtra().get("importMode");
-        String fromContext = normalizeImportMode(ObjectUtils.toString(raw, (String) null));
+        String fromContext = normalizeImportMode(Objects.toString(raw, null));
         return ObjectUtils.getIfNull(fromContext, "MERGE");
     }
 
@@ -1562,6 +1617,8 @@ public class ToolPreflightService {
         try {
             return normalizeImportMode(AiJsonUtils.OBJECT_MAPPER.readTree(task.getSettingsJson()).path("importMode").asText(null));
         } catch (Exception ex) {
+            log.warn("task settings JSON could not be parsed; treating import mode as unset taskId={}",
+                    task.getId(), ex);
             return null;
         }
     }
@@ -1570,8 +1627,8 @@ public class ToolPreflightService {
         if (raw == null) {
             return null;
         }
-        String mode = raw.trim().toUpperCase(Locale.ROOT);
-        return "MERGE".equals(mode) || "REPLACE".equals(mode) ? mode : null;
+        String mode = StringUtils.upperCase(StringUtils.trim(raw), Locale.ROOT);
+        return Strings.CS.equals("MERGE", mode) || Strings.CS.equals("REPLACE", mode) ? mode : null;
     }
 
     // ── 影响面 ──────────────────────────────────────────────────────────────
@@ -1587,7 +1644,7 @@ public class ToolPreflightService {
             return new Impact(IMPACT_UNKNOWN, "unknown");
         }
         List<TaskItem> items = ObjectUtils.getIfNull(task.getItems(), List.of());
-        int defs = items.size();
+        int defs = CollectionUtils.size(items);
         if (defs == 0) {
             return new Impact(IMPACT_UNKNOWN, "unknown");
         }
@@ -1619,7 +1676,7 @@ public class ToolPreflightService {
                     english ? "Will publish " + defs + " configuration items" : "将发布 " + defs + " 个配置项",
                     "publish:" + defs + ":unknown");
         }
-        if (!"REPLACE".equals(publishMode)) {
+        if (!Strings.CS.equals("REPLACE", publishMode)) {
             String formatted = String.format(Locale.ROOT, "%,d", rows);
             return new Impact(
                     english ? "Will publish " + defs + " configuration items · " + formatted + " rows affected"
@@ -1725,10 +1782,10 @@ public class ToolPreflightService {
 
     private static void updateFactPart(MessageDigest digest, String value) {
         byte[] bytes = String.valueOf(value).getBytes(StandardCharsets.UTF_8);
-        digest.update((byte) (bytes.length >>> 24));
-        digest.update((byte) (bytes.length >>> 16));
-        digest.update((byte) (bytes.length >>> 8));
-        digest.update((byte) bytes.length);
+        digest.update((byte) (ArrayUtils.getLength(bytes) >>> 24));
+        digest.update((byte) (ArrayUtils.getLength(bytes) >>> 16));
+        digest.update((byte) (ArrayUtils.getLength(bytes) >>> 8));
+        digest.update((byte) ArrayUtils.getLength(bytes));
         digest.update(bytes);
     }
 
@@ -1742,7 +1799,7 @@ public class ToolPreflightService {
     }
 
     private static String toHex(byte[] bytes) {
-        StringBuilder hex = new StringBuilder(bytes.length * 2);
+        StringBuilder hex = new StringBuilder(ArrayUtils.getLength(bytes) * 2);
         for (byte value : bytes) {
             hex.append(String.format(Locale.ROOT, "%02x", value));
         }
@@ -1791,7 +1848,7 @@ public class ToolPreflightService {
         boolean known = false;
         try {
             for (TaskFile file : this.taskFileRepository.findByTaskId(taskId)) {
-                if (!fileType.equals(file.getFileType()) || file.getRowCount() == null) {
+                if (!Strings.CS.equals(fileType, file.getFileType()) || file.getRowCount() == null) {
                     continue;
                 }
                 rows += file.getRowCount();
@@ -1866,6 +1923,7 @@ public class ToolPreflightService {
             }
             return hex.append('…').toString();
         } catch (NoSuchAlgorithmException ex) {
+            log.warn("SHA-256 is unavailable; using the placeholder publish impact fingerprint", ex);
             return "…";
         }
     }
@@ -1887,7 +1945,7 @@ public class ToolPreflightService {
      */
     static Map<String, Object> argsOf(Object... keyValues) {
         Map<String, Object> args = new LinkedHashMap<>();
-        for (int i = 0; i + 1 < keyValues.length; i += 2) {
+        for (int i = 0; i + 1 < ArrayUtils.getLength(keyValues); i += 2) {
             String key = String.valueOf(keyValues[i]);
             Object value = keyValues[i + 1];
             if (value != null && ID_ARG_KEYS.contains(key)) {
@@ -1911,6 +1969,8 @@ public class ToolPreflightService {
             JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(argumentsJson);
             return node == null ? null : JsonValues.longValueExact(node.get("taskId"));
         } catch (Exception ex) {
+            log.warn("tool preflight arguments are not valid JSON; treating taskId as missing chars={}",
+                    StringUtils.length(argumentsJson), ex);
             return null;
         }
     }
@@ -1927,6 +1987,7 @@ public class ToolPreflightService {
             JsonNode value = node == null ? null : node.get(field);
             return value == null || value.isNull() ? null : value.asText();
         } catch (Exception ex) {
+            // 入口 inspect 已统一记录一次
             return null;
         }
     }
@@ -1995,7 +2056,7 @@ public class ToolPreflightService {
         public Map<String, Object> asMap() {
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("target", this.target);
-            List<Map<String, Object>> rendered = new ArrayList<>(this.checks.size());
+            List<Map<String, Object>> rendered = new ArrayList<>(CollectionUtils.size(this.checks));
             for (Check check : this.checks) {
                 Map<String, Object> item = new LinkedHashMap<>();
                 item.put("code", check.code());
@@ -2037,7 +2098,7 @@ public class ToolPreflightService {
                     : NOT_APPROVED_NOT_EXECUTED + "（预检未通过）：本次未进入确认门、未执行"
                     + "（用户未被打扰确认）。未通过项：");
             List<Check> failed = failures();
-            for (int i = 0; i < failed.size(); i++) {
+            for (int i = 0; i < CollectionUtils.size(failed); i++) {
                 Check check = failed.get(i);
                 sb.append('\n').append(i + 1).append(". ").append(check.code()).append(" / ")
                         .append(check.name()).append(english ? ": " : "：").append(check.detail());
