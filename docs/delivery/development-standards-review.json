@@ -213,6 +213,102 @@
           "reason": "两份文档逐段核对：并发与限流条款已删除且无残留正面表述，容量口径三处一致，租户隔离与拓扑中性条款齐全；归档 19 条与迁移前逐条一致且 archiveIndex 计数正确；K3 最终审查 APPROVED；本批未跑测试与 E2E，PMD 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:cb25eb9487061462fa59a53a73e9139d8bbe9bd4ab4cbb78f3e918157dece395",
+      "status": "reviewed",
+      "reason": "B0 目标架构规格冻结：暂存 6 个纳管文档（AGENTS.md、实现计划、B0 冻结、架构裁决、06 用例、开发规范）并逐文件核对七域；指纹按 development-standards/v4 对 6 个文件的状态、mode、blob 与路径计算后写入本记录；specChanges 覆盖用户授权的目标架构、D20 两条用例修正、TTL 分档、B7 依赖与旧链类名修正、无限流/配额与拓扑中性及整域删除重写。K3 对 B0 最终审查 APPROVED；本批为文档冻结，未运行生产测试、E2E 与 PMD（NOT_RUN）。",
+      "reviewedAt": "2026-12-13T01:05:06+08:00",
+      "reviewer": "DeepSeek agent-398；K3 APPROVED",
+      "specChanges": [
+        {
+          "change": "用户授权的目标架构以 B0 冻结文档与架构裁决落盘：实现计划状态改为“已授权开工（2026-12-13）”，新增 2026-12-13-ai-dialogue-target-b0-freeze.md 与 ai-dialogue-architecture-rulings-2026-12-13.md，以 184 用例矩阵、B1–B8 依赖和代码落位表作为施工基线。",
+          "reason": "用户明确授权按目标方案开工，并要求先把规格、批次依赖、TTL 与关键裁决冻结，避免施工中再解释。",
+          "impact": "实现计划从“待批准”改为“已授权开工”；B0/B7 等批次按冻结文档执行；后续施工不得偏离冻结矩阵与落位表。"
+        },
+        {
+          "change": "D20-ISO-001 改为“不得存在跨会话枚举，只能通过当前授权会话 ID 访问，越权 404/不可见”，主责批次由 B1 移至 B6；D20-ISO-005 改为验证 meta.owner + API 身份鉴权 + 跨租户/跨用户 404，键名不再要求含 tenant/user。",
+          "reason": "原用例要求按租户/用户列出会话、要求键前缀含 tenant/user，与本期“无用户会话索引、键为 ai:v1:{c:<cid>}”的目标架构冲突。",
+          "impact": "06 文档第 491/495 行同步；B0 矩阵 D20 分工改为 ISO-001 归 B6，其余仍按原批次；不改变用例总数 184。"
+        },
+        {
+          "change": "开发规范 §6.2 的“内容 TTL = 口子 + 固定 2 小时（默认 26 小时）”改为 B0 分档：meta/turn/turns +5 分钟，pending/summary/feedback/artifactRefs +30 分钟，guard +48 小时，run 记录与 stream 终态独立 1 小时；第 339 行“不得机械延长为 26 小时”改为“不得机械延长为上述内容分档的上限”。",
+          "reason": "旧 +2h 单一宽限与 B0 冻结的按类分档冲突，会掩盖短生命周期键与 guard 的不同回收边界。",
+          "impact": "会话锚点仍 24 小时滑动且不叠加固定保留期；内容按类续期且口子最后续；旧 26 小时口径在开发规范中删除。"
+        },
+        {
+          "change": "B0 §7 将 B7 压缩依赖由 B2+B3 修正为 B2+B3+B5；§10 旧链删除清单中的 ToolClearing 修正为实际类名 ToolResultClearing。",
+          "reason": "压缩需要 artifact 引用与业务边界（B5）已就绪；旧类名与实际 Java 类 ToolResultClearing 不一致会导致删除清单指错对象。",
+          "impact": "B7 施工必须等 B5 验收；删除顺序表指向 ToolResultClearing/ToolResultShrink；其他批次依赖不变。"
+        },
+        {
+          "change": "AGENTS.md 新增“整域删除重写，不做连续补丁”红线；实现计划删除“模型并发上限 10”，改为模型调用不设并发配额、只受超时/重试/连接与队列上限约束；冻结文档与裁决重申无限流、拓扑中性、整域删除重写。",
+          "reason": "用户已裁决不做请求限流/配额，要求单 Redis 与 Cluster、单实例与多实例同一套代码运行，并对旧实现整域删除重写而非叠加兼容层。",
+          "impact": "旧并发 10 与限流/配额表述不再作为施工依据；禁止 isCluster/isMultiInstance/节点数/实例数分支；新域验收后删除旧链，不保留双写或适配器。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "新增“整域删除重写，不做连续补丁”文件级红线：要求对不合理旧实现整域删除并按新规格重写，禁止连续补丁、兼容层、双写或适配器，新域验收后立即删除旧链；其余拓扑中性、租户隔离、容量口径与资源有界条款保持原文。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-12-ai-dialogue-target-implementation.md",
+          "status": "checked",
+          "reason": "状态行由“待批准，不是开工指令”改为“已授权开工（2026-12-13）”并引用 B0 冻结与架构裁决文件；约束条“模型并发上限 10”改为“模型调用不设并发配额”，只受超时、重试、连接与请求队列上限约束。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-13-ai-dialogue-target-b0-freeze.md",
+          "status": "checked",
+          "reason": "新增冻结文档：184 用例矩阵（D20 修正后 B1–B8 合计 184）、D20-ISO-001/005 规格修正、TTL 与租约数值、B1–B8 依赖（B7 依赖 B2+B3+B5）、代码落位与旧链删除顺序（ToolResultClearing）。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-architecture-rulings-2026-12-13.md",
+          "status": "checked",
+          "reason": "新增架构裁决台账：R1–R9 覆盖无限流/配额、配置按租户隔离、AI 数据租户+用户隔离、容量口径、拓扑中性、资源有界、整域删除重写与 D20 两条用例修正，并写明规格变化与证据边界。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/06-完整测试用例.md",
+          "status": "checked",
+          "reason": "D20 表格第 491 行改为禁止跨会话枚举、仅访问当前授权会话；第 495 行改为 meta.owner + API 身份鉴权 + 跨租户/跨用户 404，键名不必含 tenant/user；用例总数与其他用例不变。"
+        },
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "开发规范文件 §6.2 第 338 行把“口子 + 固定 2 小时（默认 26 小时）”改为 B0 分档（meta/turn/turns +5min、pending/summary/feedback/artifactRefs +30min、guard +48h、run/stream 1h）；第 339 行改为不得延长到上述内容分档上限；24h 滑动锚点与口子最后续纪律保留。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "本批只改规范与计划文档，未新增或升级任何依赖，也未改工具选型；B0 落位表仅引用既有组件（Redis、线程池、调度）。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "本批无 Java 生产代码；B0 代码落位表约束新域模块边界与旧链删除类名（如 ToolResultClearing），未放宽命名、集合或方法规模规则。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "本批无日志与异常代码；未改 catch、日志级别或可观测性要求，也未放宽失败边界。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "本批不涉及用户文案、卡片或交互；06 文档只改测试步骤与预期，不改 ToC 呈现。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "TTL 由 +2h 改为 +5min/+30min/+48h/1h 分档；D20 改为 meta.owner + API 鉴权与跨租户/跨用户 404，键名不塞 tenant/user；无限流/配额、拓扑中性、整域删除重写与跨实例协调要求保持。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "本批不涉及 Unicode、代理对、截断或流式解析；run/stream 仅作为 TTL 分档对象出现，未改帧协议。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐文件核对 6 个暂存文档与七域：D20 两条语义、TTL 分档、B7 依赖与 ToolResultClearing 类名、无限流/拓扑中性/整域删除重写均已落实；K3 对 B0 审查 APPROVED；本批未跑生产测试、E2E 与 PMD（NOT_RUN）。"
+        }
+      }
     }
   ]
 }

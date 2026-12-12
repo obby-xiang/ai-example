@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**状态：待批准，不是开工指令。** 本计划在 00/04 获批后执行；压缩按 03 的既定规格**默认启用**（溢出保护），不存在"是否启用"的裁决门。仍待实测校准的只有 04 §5 的数值（预算阈值、`W`/`O` 生效值、缓存参数、TTL 宽限）。执行前必须重新核对 `AGENTS.md` 与 `docs/delivery/development-standards.md`。
+**状态：已授权开工（2026-12-13）。** 用户已明确“开始吧”授权按本计划与目标方案施工；B0 规格冻结见 `docs/superpowers/plans/2026-12-13-ai-dialogue-target-b0-freeze.md`，架构裁决见 `docs/delivery/ai-dialogue-architecture-rulings-2026-12-13.md`。压缩按 03 的既定规格**默认启用**（溢出保护），不存在"是否启用"的裁决门。仍待实测校准的只有 04 §5 的数值（预算阈值、`W`/`O` 生效值、缓存参数、TTL 宽限）。执行前必须重新核对 `AGENTS.md` 与 `docs/delivery/development-standards.md`。
 
 **Goal:** 交付一套 Redis-only、24h 滑动、多实例可协调的临时任务型对话能力：五份事实各归其位，模型每轮只读一份投影；业务产物独立于会话生命周期。
 
@@ -17,7 +17,7 @@
 - **AI 会话数据只落 Redis**：transcript、run 现场、待决卡、租约、guard、游标一律不得读写数据库表；业务表不得被借作会话状态存储（AGENTS 第 25 行）。
 - **24h 滑动，不叠加固定保留期**：TTL 只由真实用户活动推进；只增不减（`EXPIRE ... GT`）；裸键必须创建即带 TTL 并显式修复；清理宽限为 `meta/turns/turn:*` +5min、`pending/summary/feedback/artifactRefs` +30min；不设 `createdAt + 固定天数` 上限（AGENTS 第 40 行；01 C4/§3.1；调研 01 §3.1）。
 - **多实例 + Redis Cluster**：跨实例操作必须有共享协调、幂等、代次/fence、同槽保证；禁用进程内锁、ThreadLocal、本地文件作为唯一事实源（AGENTS 第 40 行）。
-- **模型并发上限 10**：所有直接/间接模型调用（含摘要、重试、后台任务）共用同一配额（AGENTS 第 41 行）。
+- **模型调用不设并发配额**：按用户裁决删除模型并发上限与一切请求限流/配额；所有直接/间接模型调用（含摘要、重试、后台任务）只受超时、重试、连接与请求队列上限约束（裁决 R2；AGENTS 资源管理条）。
 - **业务产物独立**：产物在业务库/对象存储，按业务 TTL；会话只存引用信封，删除互不级联（调研 03 §7 Q3）。
 - **压缩默认启用**：按 03 §4–§8 作为溢出保护默认生效；低频按需同步触发（先裁剪大工具结果、再增量摘要）；预算阈值/保留比例是初始参考，待真实负载校准；不设"是否启用"的功能开关。
 - **待决项保护**：待决卡/审批记录不进入模型输入、不被摘要；压缩只覆盖已闭合轮次（调研 02 §4.2、§5.3）。
