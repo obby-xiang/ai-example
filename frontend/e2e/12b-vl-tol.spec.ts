@@ -10,7 +10,8 @@
  *   - 前端工具：真模块直调 `executeFrontendTool`（真 DOM、真下载、真落库）。
  */
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
-import { api, createExportedTask, sendMessage, waitRoundSettled } from './support/helpers'
+import { apiUrl, createExportedTask, sendMessage, waitRoundSettled } from './support/helpers'
+import { aiIdentityHeaders } from './support/ai-identity'
 import {
   ensureVlStack,
   stopVlStack,
@@ -81,12 +82,21 @@ async function createExportTaskAtSelectDefs(
   request: APIRequestContext,
   defCodes: string[] = ['MERP_HTAX_SS_040']
 ): Promise<number> {
-  const task = await api.post<{ id: number }>(request, '/api/tasks', {
+  const task = await postTaskApi<{ id: number }>(request, '/api/tasks', {
     type: 'EXPORT',
     title: `E2E-VL-SELECT-${Date.now()}`
   })
-  await api.post(request, `/api/tasks/${task.id}/select-defs`, { defCodes })
+  await postTaskApi(request, `/api/tasks/${task.id}/select-defs`, { defCodes })
   return task.id
+}
+
+/** 任务业务面同样在身份边界内：夹具直连必须带 `X-Tenant-Id` / `X-User-Id`。 */
+async function postTaskApi<T>(request: APIRequestContext, path: string, body: unknown): Promise<T> {
+  const res = await request.post(apiUrl(path), { data: body, headers: aiIdentityHeaders() })
+  if (!res.ok()) throw new Error(`POST ${path} => HTTP ${res.status()} ${await res.text()}`)
+  const json = (await res.json()) as { success?: boolean; data?: T }
+  if (json.success === false) throw new Error(`POST ${path} => success=false`)
+  return json.data as T
 }
 
 interface SelectionFlowWrites {
@@ -168,10 +178,13 @@ test.describe('@stub L 工具全量面（12b）', () => {
     await vlSnapshotWithRegion(page, 'export.selectDefs')
 
     await openManualFilterCard(page)
-    // 草案阶段：只填字段、不提交 —— 业务库与作业都必须零写入
-    const regime = page.locator('[data-testid="filter-MERP_HTAX_SS_040-taxRegimeCode"]')
-    await expect(regime).toBeVisible({ timeout: 30_000 })
-    await regime.fill('R1')
+    // 当前仅公共计税单元可筛选：配置专属字段不得再出现在卡面
+    await expect(page.locator('[data-testid="filter-MERP_HTAX_SS_040-taxRegimeCode"]')).toHaveCount(0)
+    // 草案阶段：只填公共条件、不提交 —— 业务库与作业都必须零写入
+    await page.locator('[data-testid="filter-__common__-taxCalcCommunityCode"]').click()
+    await expect(page.locator('[data-testid="tax-unit-option-0001"]')).toBeVisible({ timeout: 30_000 })
+    await page.locator('[data-testid="tax-unit-option-0001"]').click()
+    await page.keyboard.press('Escape')
     await page.waitForTimeout(500)
     expect(writes.conditionWrites).toHaveLength(0)
     expect(writes.jobPosts).toHaveLength(0)
@@ -192,7 +205,8 @@ test.describe('@stub L 工具全量面（12b）', () => {
     expect(writes.jobPosts).toHaveLength(1)
     expect(writes.conditionWrites).toHaveLength(0)
     const item = body.input?.items?.find((entry) => entry.defCode === 'MERP_HTAX_SS_040')
-    expect(item?.conditions?.taxRegimeCode).toBe('R1')
+    expect(item?.conditions?.taxCalcCommunityCode).toEqual(['0001'])
+    expect(item?.conditions).not.toHaveProperty('taxRegimeCode')
   })
 
   test('E2E-L12b 人工筛选卡：多值以数组提交，不换义成字符串', async ({ page, request }) => {

@@ -24,36 +24,11 @@ public class ExportFilterSchemaService {
     private static final ExportFilterDefinition COMMON_TAX_UNIT = new ExportFilterDefinition(
             TaxUnitCatalog.COMMON_FIELD_CODE, "计税单元", ExportFilterControl.MULTI_SELECT, null, false);
 
-    private static final Map<String, ExportFilterDefinition> FILTER_DEFINITIONS = Map.ofEntries(
-            Map.entry("040.taxRegimeCode", new ExportFilterDefinition("taxRegimeCode", "税制编码",
-                    ExportFilterControl.EXACT_TEXT, null, false)),
-            Map.entry("040.taxRegimeName", new ExportFilterDefinition("taxRegimeName", "税制名称",
-                    ExportFilterControl.FUZZY_TEXT, null, false)),
-            Map.entry("040.taxSystemType", new ExportFilterDefinition("taxSystemType", "税务体系类型",
-                    ExportFilterControl.SINGLE_SELECT, "static:MERP_HTAX_SS_040.taxSystemType", false)),
-            Map.entry("040.enableFlag", new ExportFilterDefinition("enableFlag", "有效标识",
-                    ExportFilterControl.SINGLE_SELECT, "static:MERP_HTAX_SS_040.enableFlag", false)),
-            Map.entry("050.taxCategoryCode", new ExportFilterDefinition("taxCategoryCode", "税种编码",
-                    ExportFilterControl.EXACT_TEXT, null, false)),
-            Map.entry("050.taxCategoryName", new ExportFilterDefinition("taxCategoryName", "税种名称",
-                    ExportFilterControl.FUZZY_TEXT, null, false)),
-            Map.entry("050.taxCategoryType", new ExportFilterDefinition("taxCategoryType", "税种类型",
-                    ExportFilterControl.EXACT_TEXT, null, false)),
-            Map.entry("050.enableFlag", new ExportFilterDefinition("enableFlag", "有效标识",
-                    ExportFilterControl.SINGLE_SELECT, "static:MERP_HTAX_SS_050.enableFlag", false)),
-            Map.entry("090.taxRateCode", new ExportFilterDefinition("taxRateCode", "税码编码",
-                    ExportFilterControl.EXACT_TEXT, null, false)),
-            Map.entry("090.taxRateCodeName", new ExportFilterDefinition("taxRateCodeName", "税码名称",
-                    ExportFilterControl.FUZZY_TEXT, null, false)),
-            Map.entry("090.enableFlag", new ExportFilterDefinition("enableFlag", "有效标识",
-                    ExportFilterControl.SINGLE_SELECT, "static:MERP_HTAX_SS_090.enableFlag", false)));
+    // 当前只保留公共计税单元筛选；配置专属筛选定义当前置空。
+    private static final Map<String, ExportFilterDefinition> FILTER_DEFINITIONS = Map.of();
 
-    private static final Map<String, List<String>> CONFIGURATION_FILTER_KEYS = Map.of(
-            "MERP_HTAX_SS_040", List.of("040.taxRegimeCode", "040.taxRegimeName", "040.taxSystemType",
-                    "040.enableFlag"),
-            "MERP_HTAX_SS_050", List.of("050.taxCategoryCode", "050.taxCategoryName", "050.taxCategoryType",
-                    "050.enableFlag"),
-            "MERP_HTAX_SS_090", List.of("090.taxRateCode", "090.taxRateCodeName", "090.enableFlag"));
+    // 与 FILTER_DEFINITIONS 同步置空，使定义与配置引用保持双向闭合。
+    private static final Map<String, List<String>> CONFIGURATION_FILTER_KEYS = Map.of();
 
     static {
         validateFilterTables(FILTER_DEFINITIONS, CONFIGURATION_FILTER_KEYS);
