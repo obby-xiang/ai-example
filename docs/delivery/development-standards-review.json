@@ -565,6 +565,51 @@
           "reason": "逐 hunk 对照复审报告与 05:17、03:81、11:311/315、09:27/515-517、01:14-15、08:19；确认只改总结且未新增事实；实际执行 check-docs（仅既有 4 处旧仓名命中）与 check-d6-sync --standards；未运行外部产品，真实阈值/并发/故障验证仍为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:979c32edfbc0ef92296a389aba8c6df54218f8664cade5d8f1146c3e79d54cbc",
+      "status": "reviewed",
+      "reason": "按 scoped 复审 agent-hgkszo96 的唯一阻断项，修正 00-调研总结.md 两处 Semantic Kernel Python 默认过滤行为：第 60 行表格与第 75 行共同原则均改为“Python 默认也过滤，include_function_content_in_summary=True 才按对保留”。依据 05:17（默认 False、True 时按对保留）与 05:404/409（.NET 恒定过滤、Python 默认排除工具内容）。仅改这两行，未改其他内容、原文、README、代码、测试或其他文档。独立DeepSeek和K3最终均APPROVED；每日归档合入时仅转换本记录为v4。",
+      "reviewedAt": "2026-12-12T01:22:28+08:00",
+      "reviewer": "DeepSeek agent-370；独立DeepSeek agent-399；K3 agent-1722；主控v4集成",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/research/ai-context-compaction-industry-2026-12-11/00-调研总结.md",
+          "status": "checked",
+          "reason": "逐 hunk 核对 2 行：第 60 行把“Python 默认不过滤（可配）”改为“Python 默认也过滤、include_function_content_in_summary=True 才按对保留”；第 75 行同样修正括注。与 05:17/404/409 一致，消除同句“默认过滤”与“默认不过滤”的自相矛盾；未触碰其余行。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅改 Markdown 两处事实表述，未新增/升级/替换依赖。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "没有 Java、TypeScript、Vue 代码或 API/JSON 契约变化。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改日志、异常处理、重试或对外错误文案。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改产品交互、界面或用户可见文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改本项目 SSE/AG-UI、Redis、锁、事务或并发实现。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改流解析、UTF-8 或代理对处理代码与说明。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 对照 05:17/404/409 与复审报告，确认两行修正一致且无其他改动；实际执行 check-docs（仅既有 4 处旧仓名命中）与 check-d6-sync --standards；未运行外部产品，动态验证仍为 NOT_RUN。"
+        }
+      }
     }
   ]
 }
