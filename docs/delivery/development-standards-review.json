@@ -470,6 +470,56 @@
           "reason": "逐份核对来源、行数与首尾完整性，并做脱敏前后 diff：仅路径行变化；实际执行 check-docs（仅既有 4 处旧仓名命中）与 check-d6-sync --standards；未运行任何外部框架实例，真实阈值/并发/故障验证为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:6e5f13f54bf44fa8883e61dc8fa4bba200df6d072a0758928a4d11f1bbebc691",
+      "status": "reviewed",
+      "reason": "本提交新增本批研究的 README 索引与 00 调研总结。逐 hunk 对照 01–11 原文核对：版本坐标、对象数量（12 个对象/13 行）、对照表八维度、共同原则、失败模式、可借鉴/不可照搬、24h TTL/多实例/claim/fence 约束、NOT_RUN 均与原文一致；未新增外部事实、未选择施工方案、未修改既有压缩规格。README 披露 01–03 的来源为代理日志、11 为完整 407 行、路径占位符与 3 处纯空白清理。每日归档合入时仅转换本记录为当天v4。",
+      "reviewedAt": "2026-12-12T01:20:46+08:00",
+      "reviewer": "DeepSeek agent-370；主控v4集成",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/research/ai-context-compaction-industry-2026-12-11/README.md",
+          "status": "checked",
+          "reason": "逐行核对文件清单、11 个来源与版本 SHA/tag、01–03 无法落盘的说明、11 的 407 行完整性、占位符清单与脱敏范围；确认无本机盘符路径/用户名，未改原文结论。"
+        },
+        {
+          "path": "docs/research/ai-context-compaction-industry-2026-12-11/00-调研总结.md",
+          "status": "checked",
+          "reason": "逐节对照原文：五类机制区分、12 对象横向对照、八条共同原则、九类失败模式、可借鉴/不可照搬与既有约束；所有数字（0.85、80000、0.9、16k/20%、60/15 等）均能在对应原文定位；明确写入“不选择施工方案、不修改既有压缩规格、后续需用户审查”。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅新增 Markdown 索引与归纳，未新增/升级/替换依赖。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "没有 Java、TypeScript、Vue 代码或 API/JSON 契约变化。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改日志、异常、重试或对外错误文案；文档不在运行时链路上。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改产品交互、界面或用户可见文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改本项目 SSE/AG-UI、Redis、锁、事务或并发实现；总结只引用既有 24h TTL/多实例/claim/fence 约束，不构成实现变更。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改流解析、UTF-8 或代理对处理代码与说明。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 对照 01–11 与总结/索引；实际执行 check-docs（仅既有 4 处旧仓名命中）、check-d6-sync --standards 与 git diff --cached --check；未运行外部产品，真实阈值/并发/故障验证为 NOT_RUN。"
+        }
+      }
     }
   ]
 }
