@@ -520,6 +520,51 @@
           "reason": "逐 hunk 对照 01–11 与总结/索引；实际执行 check-docs（仅既有 4 处旧仓名命中）、check-d6-sync --standards 与 git diff --cached --check；未运行外部产品，真实阈值/并发/故障验证为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:4680baa0f4439665832520d14ac172a73035084aa7630050c153076e94e1f99a",
+      "status": "reviewed",
+      "reason": "按独立复审 agent-10204y60（CHANGES_REQUIRED）逐项返修 00-调研总结.md 的 5 个 hunk / 10 行：I-1 把 Semantic Kernel 的 function call/result 过滤从“reasoning 风险”拆为“工具事实丢失风险”，reasoning 风险仅保留 Anthropic/OpenAI/Spring AI（Spring 标推断）；I-2 失败模式表头改为“样本/风险（含推断）”，OpenAI truncation 标推断、Open WebUI 空摘要标潜在缺陷未实测、并发行区分代码事实与推断；I-3 AG-UI 行补官方文档与 1.0.5 实现三处不一致并指向 09:27、09:515-517；M-1 注明 01/08 的 Vercel 版本坐标各自独立；M-2 首段明确 01–03 为代理日志原文；M-3 二级裁剪后果改为“可能被 provider 拒绝（推断）”。仅改该总结，未改 11 份原文、README、代码、测试或其他文档，未新增调研结论，保留原文事实与或然性。每日归档合入时仅转换本记录为当天v4。",
+      "reviewedAt": "2026-12-12T01:21:36+08:00",
+      "reviewer": "DeepSeek agent-370；独立DeepSeek agent-399；主控v4集成",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/research/ai-context-compaction-industry-2026-12-11/00-调研总结.md",
+          "status": "checked",
+          "reason": "逐 hunk 对照复审报告与原文：I-1 对应 05:17 的“function call/result 过滤”事实；I-2 对应 03:81 的【推断】与 11:311 的潜在缺陷/未实测；I-3 对应 09:27 与证据表 20–22 行（09:515-517）的三处文档/实现不一致；M-1 对应 01:14-15 的 7.0.0-beta.182 与 08:19 的 7.1.4；M-2 与 README:23-25 的来源说明一致；M-3 对应 11:315 的“由 provider 报错”。修改仅调整措辞与证据标注，未改任何量化阈值、版本 SHA、URL 或结论方向。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "返修只改 Markdown 归纳措辞，未新增、升级或替换依赖。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "没有 Java、TypeScript、Vue 代码或 API/JSON 契约变化。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改日志、异常处理、重试或对外错误文案；文档不在运行时链路上。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "未改产品交互、界面、卡片或用户可见文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改本项目 SSE/AG-UI、Redis、锁、事务或并发实现；仅把 Open WebUI 并发重复压缩明确标为推断。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改流解析、UTF-8 或代理对处理代码与说明。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "逐 hunk 对照复审报告与 05:17、03:81、11:311/315、09:27/515-517、01:14-15、08:19；确认只改总结且未新增事实；实际执行 check-docs（仅既有 4 处旧仓名命中）与 check-d6-sync --standards；未运行外部产品，真实阈值/并发/故障验证仍为 NOT_RUN。"
+        }
+      }
     }
   ]
 }
