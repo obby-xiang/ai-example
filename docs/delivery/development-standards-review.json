@@ -756,6 +756,86 @@
           "reason": "规范经独立DeepSeek多轮复核并修正Optional例外、catch级别、废弃API和Boolean重载，K3终审APPROVED；check-docs仅既有4个历史命名命中；staged指纹d651c962。未运行产品代码整改或测试，后续单独施工验证。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:3698b401b96c63e8717be8b9850f8a054f0eb6108a5f2adef0742b2e38be7641",
+      "status": "reviewed",
+      "reason": "形成AI对话目标方案完整文档包：00总览、01领域与Redis生命周期、02运行恢复与C端交互、03模型上下文与压缩、04扩展边界、06完整测试用例、README及依赖施工计划。方案以24h临时会话、Redis-only对话数据、业务产物独立、固定导出向导和多实例低频场景为边界，仅预留持久对话/多会话/长期记忆扩展。关键决策均附官方URL与本地调研章节，含Mermaid架构、状态、时序和测试矩阵。独立DeepSeek多轮复核与K3终审APPROVED，未读取当前AI产品实现、未运行实现或测试。",
+      "reviewedAt": "2026-12-12T03:48:50+08:00",
+      "reviewer": "DeepSeek agent-370/371/383/384/398；独立DeepSeek agent-296；K3 agent-1723",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/superpowers/plans/2026-12-12-ai-dialogue-target-implementation.md",
+          "status": "checked",
+          "reason": "施工计划覆盖B0-B8依赖、接口输入输出、TDD单点步骤、独立审查和最终回归；B7依赖B2+B3+B5，24域184用例逐域映射，允许隔离资源并行单点。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/00-目标方案总览.md",
+          "status": "checked",
+          "reason": "统一五份事实+一份模型投影、Redis-only、业务产物独立、24h滑动无硬上限、压缩默认溢出保护和扩展边界，含Mermaid总览。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/01-领域模型与Redis生命周期.md",
+          "status": "checked",
+          "reason": "明确conversation/turn/message/part/run/toolExchange/pendingCard/artifact/summary/feedback/streamFrame模型、同槽Redis键、24h TTL、节流续期、run与压缩租约、清扫和多实例规则，含4张Mermaid。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/02-运行恢复与交互规格.md",
+          "status": "checked",
+          "reason": "明确会话级全量快照、连续eventSeq、reset与无副作用恢复、固定双卡导出、思考/输入/滚动/停止/过期/赞踩等C端规格，含4张Mermaid。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/03-模型上下文与压缩规格.md",
+          "status": "checked",
+          "reason": "明确上下文投影、实际W/O预算、pending业务文本与tool pair、DeepSeek全量reasoning、q/h/m成本、按需压缩、summaryCoveredSeq、CAS续租与失败降级，含5张Mermaid。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/04-扩展边界与决策.md",
+          "status": "checked",
+          "reason": "明确当前不实现长期记忆/向量库/多会话UI/持久迁移/复杂后台，只保留Store/Projection/Budget/Artifact/Claim/时钟等扩展缝和校准项。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/06-完整测试用例.md",
+          "status": "checked",
+          "reason": "D00-D23共24域184条用例，含ID/优先级/前置/步骤/预期/证据、独立单点并行规则、故障注入与3张Mermaid，全部NOT_RUN未伪造PASS。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/README.md",
+          "status": "checked",
+          "reason": "导航全套规格、测试、施工与三份调研总结，声明Redis-only、临时会话、扩展边界、官方示例与项目裁决及NOT_RUN口径。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅新增Markdown规格和Mermaid，未新增或升级依赖。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "未修改Java、TypeScript、Vue或API/JSON实现。"
+        },
+        "logging-exception-safety": {
+          "status": "not-affected",
+          "reason": "未改产品日志、异常、重试或用户错误文案。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批只形成目标交互规格，未改当前产品界面或文案。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改当前Redis、锁、事务、并发或协议实现，目标设计不属于运行时代码变更。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改SSE、UTF-8、代理对或流解析实现。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "全套文档经多轮独立DeepSeek事实与一致性复核，修正摘要游标、压缩租约、pending投影、状态枚举、测试键生命周期和依赖映射，最终APPROVED；K3终审APPROVED。check-docs仅既有4个历史命名命中；staged指纹3698b401。未运行实现、真实模型、Mermaid渲染器或测试，均保留NOT_RUN。"
+        }
+      }
     }
   ]
 }
