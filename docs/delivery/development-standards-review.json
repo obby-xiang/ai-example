@@ -1607,6 +1607,47 @@
           "reason": "13个文件逐 hunk 审查；证据为 pure-style-frontend-typecheck.log（exit 0）、pure-style-frontend-lint.log（exit 0）、pure-style-final-backend-compile.log（382源文件 BUILD SUCCESS）、pure-style-final-backend-checkstyle.log（0违规）；DeepSeek 独立审查 APPROVED，K3 最终审查 APPROVED（结论：暂存恰好 13 文件、改动等价、无功能逻辑变化）；未跑测试与 E2E，PMD 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:8ff5814729216fee52005732b49de6d27679791436710b3c9eca3493a2a62673",
+      "status": "reviewed",
+      "reason": "本批仅新增1个非测试文档：docs/delivery/htax-multi-instance-sse-stuck-remediation-plan-2026-12-12.md（189行）。内容为 htax 多实例 SSE 停等的两处最小修复方案——5s attach 节拍内幂等重订唤醒订阅（异常时稳定 key 采样 WARN、回退 wakeRegistered=false、仍执行 30s 对账且节拍不死），以及基于 driveGeneration 令牌在 emitLock 内取 token、endDrive 仅在代次匹配且仍驱动时复位 drivingHere 并在解锁后恢复 syncAttachKeepalive；含两个驱动入口的嵌套 finally、10 行内伪代码、四个必验场景、9 项可量化验收矩阵、上线/回滚与不改清单。当前仓只新增该方案文档，无生产代码改动，无功能逻辑变化；方案对象在 htax，按同名类/方法定位、行号以 htax 源码为准。证据为 K3 最终审查 APPROVED（agent-otokvd0b）；本仓未跑测试与 E2E，PMD 为 NOT_RUN。",
+      "reviewedAt": "2026-12-12T18:21:32+08:00",
+      "reviewer": "DeepSeek agent-405；K3 agent-1724",
+      "specChanges": [],
+      "files": [
+        {"path": "docs/delivery/htax-multi-instance-sse-stuck-remediation-plan-2026-12-12.md", "status": "checked", "reason": "新增方案文档全文：只含两处最小修改（wake 5s 节拍重试、drivingHere 代次令牌复位）、K3 三项安全修正、四场景与验收矩阵、上线回滚与不改边界；文档声明当前仓不改生产代码、htax 按同名类/方法定位，未引用或修改任何本仓源码。"}
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "纯文档新增，未增加或升级任何依赖，未改 import、工具库或前端 lodash/后端 Commons 的既有用法。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "本仓无 Java 代码变更；文档所述 htax 方案只把 beginDrive 返回值由 void 改为 long 令牌并新增私有 endDrive，属对方后续施工参考，不改变本仓任何签名或可见性。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "文档规定 wake 重试遇 RuntimeException 时用稳定 key 采样 WARN、日志携带 runId 与 Throwable 且节拍继续；本仓无日志或 catch 代码改动。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "文档不涉及用户文案、卡片渲染或 i18n；仅明确 SUSPENDED 不得被伪造成终态、不新增业务静默超时。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "文档明确不改 SSE 协议、Redis 键与 TTL、30s reconcile 周期与并发语义；无协议字段或状态机变更。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "文档不涉及 UTF-8 增量解码、字素边界或流式帧解析，未改任何截断与解析口径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "本批唯一改动为方案文档，已逐段核对与 K3 复核结论一致（两处修改、三项修正、四场景、可量化验收）；K3 最终审查 APPROVED；本仓未跑测试与 E2E，PMD 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }
