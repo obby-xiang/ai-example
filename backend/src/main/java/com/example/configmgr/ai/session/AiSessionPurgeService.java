@@ -454,7 +454,7 @@ public class AiSessionPurgeService {
             return null;
         }
         SessionPurgePendingStore.Pending pending = this.pendingStore.current(sessionId);
-        if (pending == null || !Objects.equals(purgeId, pending.purgeId())) {
+        if (pending == null || ObjectUtils.notEqual(purgeId, pending.purgeId())) {
             return null;
         }
         String actor = StringUtils.defaultIfBlank(requestedBy, "unknown");
@@ -632,7 +632,7 @@ public class AiSessionPurgeService {
         if (snapshot == null) {
             return named ? new RunTarget(runId, "UNKNOWN", true) : null;
         }
-        if (!Objects.equals(sessionId, snapshot.getSessionId())) {
+        if (ObjectUtils.notEqual(sessionId, snapshot.getSessionId())) {
             return null;
         }
         if (!isBelongsToCurrentIdentity(snapshot)) {
@@ -1073,7 +1073,7 @@ public class AiSessionPurgeService {
             return null;
         }
         SessionPurgePendingStore.Pending pending = this.pendingStore.current(sessionId);
-        if (pending == null || !Objects.equals(purgeId, pending.purgeId())
+        if (pending == null || ObjectUtils.notEqual(purgeId, pending.purgeId())
                 || pending.verifyAtMs() == null) {
             return null;
         }

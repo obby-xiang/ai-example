@@ -7,6 +7,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.api.BaseChatMemoryAdvisor;
@@ -29,7 +30,6 @@ import org.springframework.web.reactive.function.client.WebClient;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -163,13 +163,13 @@ public class AiProviderRegistry {
         ensureConfigVersion();
         String key = resolved.runtimeKey();
         ProviderRuntime cached = this.runtimes.get(key);
-        if (cached != null && Objects.equals(cached.modelId(), resolved.modelId())) {
+        if (cached != null && Strings.CS.equals(cached.modelId(), resolved.modelId())) {
             return cached;
         }
         synchronized (this.buildLock) {
             long lockedVersion = ensureConfigVersionLocked();
             cached = this.runtimes.get(key);
-            if (cached != null && Objects.equals(cached.modelId(), resolved.modelId())) {
+            if (cached != null && Strings.CS.equals(cached.modelId(), resolved.modelId())) {
                 return cached;
             }
             // 同 key 换模型 = 轻量重绑：复用已有的 OpenAiApi（不重建 WebClient）。
@@ -188,9 +188,9 @@ public class AiProviderRegistry {
                         lockedVersion, afterBuild, resolved.providerCode(), resolved.modelId());
                 return rebuilt;
             }
-            this.runtimes.keySet().removeIf(existing -> !Objects.equals(existing, key));
+            this.runtimes.keySet().removeIf(existing -> ObjectUtils.notEqual(existing, key));
             this.runtimes.put(key, rebuilt);
-            this.apis.keySet().removeIf(existing -> !Objects.equals(existing, key));
+            this.apis.keySet().removeIf(existing -> ObjectUtils.notEqual(existing, key));
             this.apis.put(key, api);
             this.lastEvictedConfigVersion.set(lockedVersion);
             log.info("AI provider runtime {} provider={} model={} providerId={} configVersion={}",
@@ -236,7 +236,7 @@ public class AiProviderRegistry {
         if (version == last) {
             return;
         }
-        int evicted = this.runtimes.size();
+        int evicted = MapUtils.size(this.runtimes);
         this.runtimes.clear();
         this.lastEvictedConfigVersion.set(version);
         if (evicted > 0) {
@@ -314,7 +314,7 @@ public class AiProviderRegistry {
         ProviderRuntime base = runtimeFor(resolved);
         String effectiveModel = StringUtils.isNotBlank(modelId) ? StringUtils.trim(modelId) : base.modelId();
         Overrides effectiveOverrides = ObjectUtils.getIfNull(overrides, Overrides.NONE);
-        if (Objects.equals(effectiveModel, base.modelId()) && effectiveOverrides.isEmpty()) {
+        if (Strings.CS.equals(effectiveModel, base.modelId()) && effectiveOverrides.isEmpty()) {
             return base;
         }
         OpenAiChatOptions options = buildOptions(effectiveModel, effectiveOverrides,
@@ -374,7 +374,7 @@ public class AiProviderRegistry {
      * 缓存条目数（取证/热生效用例：换 base-url 后仍是 1 条；条目身份变了才说明真的重建）。
      */
     public int runtimeCount() {
-        return this.runtimes.size();
+        return MapUtils.size(this.runtimes);
     }
 
     /**
@@ -396,7 +396,7 @@ public class AiProviderRegistry {
             log.warn("cannot read config version while clearing provider runtimes (next use realigns)", ex);
         }
         synchronized (this.buildLock) {
-            int evicted = this.runtimes.size();
+            int evicted = MapUtils.size(this.runtimes);
             this.runtimes.clear();
             // 手动/写路径的"全清"连 HTTP 客户端一起清（KEK 轮换等安全面操作）。
             this.apis.clear();
@@ -421,7 +421,7 @@ public class AiProviderRegistry {
             if (api == null) {
                 api = newApi(resolved);
             }
-            this.apis.keySet().removeIf(existing -> !Objects.equals(existing, key));
+            this.apis.keySet().removeIf(existing -> ObjectUtils.notEqual(existing, key));
             this.apis.put(key, api);
             return api;
         }

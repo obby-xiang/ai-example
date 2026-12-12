@@ -15,7 +15,7 @@
  * （SseChatEmitter#emit），所以两种通道共用同一个帧解析器。
  */
 
-import { defaultTo, endsWith, isEmpty, isBoolean, isObjectLike, join, replace, split, startsWith, toLower, toUpper, trim } from 'lodash'
+import { defaultTo, endsWith, isEmpty, isBoolean, isObjectLike, isString, join, replace, split, startsWith, toLower, toUpper, trim } from 'lodash'
 import { ApiError, FRONTEND_ERROR_CODES } from './http'
 import { acceptLanguage } from '@/locales'
 import { translate } from '@/composables/useCopy'
@@ -462,7 +462,7 @@ function consumeFrame(
    * 帧不带 runId（旧帧 / 心跳）与尚未确立 runId 的窗口一律照收，保持既有兼容口径。
    */
   const incomingRunId = (frame as { runId?: unknown }).runId
-  if (state.runId !== null && typeof incomingRunId === 'string' && incomingRunId !== state.runId) {
+  if (state.runId !== null && isString(incomingRunId) && !isObjectLike(incomingRunId) && incomingRunId !== state.runId) {
     return
   }
   state.lastFrame = frame
@@ -515,10 +515,10 @@ async function toResponseError(response: Response): Promise<ApiError> {
   }
   if (isObjectLike(body)) {
     const candidate = body as { code?: unknown; message?: unknown }
-    if (typeof candidate.code === 'string') {
+    if (isString(candidate.code) && !isObjectLike(candidate.code)) {
       code = candidate.code
     }
-    if (typeof candidate.message === 'string') {
+    if (isString(candidate.message) && !isObjectLike(candidate.message)) {
       message = candidate.message
     }
   }
@@ -752,7 +752,7 @@ export async function probeReattach(runId: string, signal?: AbortSignal): Promis
         return {
           status: response.status,
           preparing: {
-            runId: typeof candidate.runId === 'string' && !isEmpty(candidate.runId) ? candidate.runId : runId,
+            runId: isString(candidate.runId) && !isObjectLike(candidate.runId) && !isEmpty(candidate.runId) ? candidate.runId : runId,
             elapsedMs: elapsedMs !== null ? Math.max(0, elapsedMs) : null,
             retryAfterMs: retryAfterMs !== null ? Math.max(0, retryAfterMs) : null
           }
@@ -775,13 +775,13 @@ export async function probeReattach(runId: string, signal?: AbortSignal): Promis
         jsonReadSucceeded = true
         if (isObjectLike(body)) {
           const payload = body as Record<string, unknown>
-          const text = (key: string): string | null => typeof payload[key] === 'string' && !isEmpty(payload[key]) ? payload[key] as string : null
+          const text = (key: string): string | null => isString(payload[key]) && !isObjectLike(payload[key]) && !isEmpty(payload[key]) ? payload[key] as string : null
           const flag = (key: string): boolean | undefined => isBoolean(payload[key]) ? payload[key] as boolean : undefined
           terminalFacts = {
             snapshotStatus: text('status'),
             runStatus: text('runStatus'),
             code: text('code'),
-            message: typeof payload.message === 'string' ? payload.message : null,
+            message: isString(payload.message) && !isObjectLike(payload.message) ? payload.message : null,
             transcriptDegraded: flag('transcriptDegraded'),
             historyComplete: flag('historyComplete'),
             unconfirmed: flag('unconfirmed'),

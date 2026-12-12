@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -351,7 +352,7 @@ public class RedisTaskEventBus implements TaskEventBus {
      * 当前本机登记的任务订阅数（诊断/断言用）。
      */
     int subscribedTasks() {
-        return this.subscribers.size();
+        return MapUtils.size(this.subscribers);
     }
 
     /**
@@ -374,7 +375,7 @@ public class RedisTaskEventBus implements TaskEventBus {
         body.put("dispatchFailures", this.dispatchFailures.get());
         body.put("dispatchRejections", this.dispatchRejections.get());
         body.put("subscriptionRejections", this.subscriptionRejections.get());
-        body.put("subscribedTasks", this.subscribers.size());
+        body.put("subscribedTasks", MapUtils.size(this.subscribers));
         return body;
     }
 

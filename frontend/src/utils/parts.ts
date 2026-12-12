@@ -287,7 +287,7 @@ export function numericArgOf(args: Record<string, unknown> | null, key: string):
     return null
   }
   const raw = args[key]
-  const parsed = isNumber(raw) ? raw : typeof raw === 'string' && !isEmpty(trim(raw)) ? Number(raw) : Number.NaN
+  const parsed = isNumber(raw) ? raw : isString(raw) && !isObjectLike(raw) && !isEmpty(trim(raw)) ? Number(raw) : Number.NaN
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
 }
 
@@ -717,8 +717,8 @@ type ConfirmOutcome =
   | { state: 'cancelled' }
 
 function confirmDecisionOutcome(frame: { decision?: unknown; status?: unknown }): ConfirmOutcome | null {
-  const status = typeof frame.status === 'string' ? toUpper(frame.status) : ''
-  const decision = typeof frame.decision === 'string' ? toLower(frame.decision) : ''
+  const status = isString(frame.status) && !isObjectLike(frame.status) ? toUpper(frame.status) : ''
+  const decision = isString(frame.decision) && !isObjectLike(frame.decision) ? toLower(frame.decision) : ''
   // **具体终态 status 先于 decision 词表**。后端 cancel 对非 PENDING 条目
   // 仍发 decision='cancel' + 真实 status（APPROVED/EXECUTED/REJECTED/…）的帧 —— 若让 decision
   // 先行，会把「已批准（后执行失败）」「已拒绝」等真实结局误读成「已取消 → 卡面已超时」。

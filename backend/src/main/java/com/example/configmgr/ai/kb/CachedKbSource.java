@@ -16,7 +16,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -162,7 +161,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
             return coldStart(previousEtag, budget);
         }
         String version = this.cache.corpusVersion();
-        if (!this.reconcileAfterDirect && version != null && !Objects.equals(version, this.lastSeenVersion)) {
+        if (!this.reconcileAfterDirect && version != null && !Strings.CS.equals(version, this.lastSeenVersion)) {
             return fromCache("Cached manifest is unreadable after a version change");
         }
         if (!this.reconcileAfterDirect && isHttp() && !force
@@ -254,7 +253,7 @@ public class CachedKbSource implements KbSource, AutoCloseable {
             return false;
         }
         return this.cache.manifest()
-                .map(entry -> Objects.equals(previousEtag, entry.etag()))
+                .map(entry -> Strings.CS.equals(previousEtag, entry.etag()))
                 .orElse(false);
     }
 

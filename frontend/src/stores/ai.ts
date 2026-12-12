@@ -1463,7 +1463,7 @@ function duplicateClientRequestRunId(error: unknown, clientRequestId: string): s
     if (!body || !(isBoolean(body.duplicateRequest) && body.duplicateRequest) || body.clientRequestId !== clientRequestId) {
         return null
     }
-    return typeof body.runId === 'string' && !isEmpty(body.runId) ? body.runId : null
+    return isString(body.runId) && !isObjectLike(body.runId) && !isEmpty(body.runId) ? body.runId : null
 }
 
 /** 任意异常 → 视图错误现场（机器码，不含文案）。 */
@@ -1482,7 +1482,7 @@ function heartbeatElapsedMs(frame: { elapsedMs?: unknown }): number | null {
 
 /** `/history.total` 的入站契约：只认十进制字符串；归一为非负安全整数，非法 = null。 */
 function historyTotalOf(value: unknown): number | null {
-    if (typeof value !== 'string' || isEmpty(value)) {
+    if (!isString(value) || isObjectLike(value) || isEmpty(value)) {
         return null
     }
     const parsed = toSafeEpochMs(value)
@@ -1492,7 +1492,7 @@ function historyTotalOf(value: unknown): number | null {
 /** 409 回执 → 可手动指回的进行中轮（runId 不可用时返回 null）。 */
 function readBusyRunRef(error: ApiError): AiBusyRunRef | null {
     const body = error.bodyAs<{ runId?: unknown; unknown?: unknown }>()
-    if (!body || (isBoolean(body.unknown) && body.unknown) || typeof body.runId !== 'string' || isEmpty(trim(body.runId))) {
+    if (!body || (isBoolean(body.unknown) && body.unknown) || !isString(body.runId) || isObjectLike(body.runId) || isEmpty(trim(body.runId))) {
         return null
     }
     return {runId: body.runId}
@@ -1511,7 +1511,7 @@ function isUnconfirmedTerminal(frame: unknown): boolean {
 }
 
 function isTranscriptErrorCode(code: unknown): boolean {
-    return typeof code === 'string'
+    return isString(code) && !isObjectLike(code)
         && (baseErrorCode(code) === 'AI_TRANSCRIPT_INCOMPLETE' || baseErrorCode(code) === 'AI_TRANSCRIPT_WRITE_FAILED')
 }
 
@@ -1570,7 +1570,7 @@ function isCompletedTranscriptDegraded(source: {
  */
 function isCancelledTerminalError(frame: unknown): boolean {
     const code = (frame as { code?: unknown }).code
-    return typeof code === 'string' && !isEmpty(code) && baseErrorCode(code) === ErrorCode.AI_RUN_CANCELLED
+    return isString(code) && !isObjectLike(code) && !isEmpty(code) && baseErrorCode(code) === ErrorCode.AI_RUN_CANCELLED
 }
 
 /**
@@ -1596,16 +1596,16 @@ function normalizeTenantEntry(raw: unknown): TenantUsersEntry | null {
             if (userId === null) {
                 return null
             }
-            const label = typeof user.displayName === 'string' && !isEmpty(user.displayName)
+            const label = isString(user.displayName) && !isObjectLike(user.displayName) && !isEmpty(user.displayName)
                 ? user.displayName
-                : (typeof user.userName === 'string' && !isEmpty(user.userName) ? user.userName : String(userId))
+                : (isString(user.userName) && !isObjectLike(user.userName) && !isEmpty(user.userName) ? user.userName : String(userId))
             return {userId, displayName: label}
         })
         .filter((user): user is { userId: string; displayName: string } => user !== null)
     return !isEmpty(users)
         ? {
             tenantId,
-            ...(typeof candidate.tenantName === 'string' && !isEmpty(candidate.tenantName) ? {tenantName: candidate.tenantName} : {}),
+            ...(isString(candidate.tenantName) && !isObjectLike(candidate.tenantName) && !isEmpty(candidate.tenantName) ? {tenantName: candidate.tenantName} : {}),
             users
         }
         : null
@@ -1932,13 +1932,13 @@ function openOwnershipChannel(onMessage: (message: OwnershipMessage) => void): v
         channel.onmessage = (event) => {
             const data = event.data as Partial<OwnershipMessage> | null
             if (!data || (data.kind !== 'claim' && data.kind !== 'released')
-                || typeof data.sessionId !== 'string') {
+                || !isString(data.sessionId) || isObjectLike(data.sessionId)) {
                 return
             }
             onMessage({
                 kind: data.kind,
                 sessionId: data.sessionId,
-                pageId: typeof data.pageId === 'string' ? data.pageId : '',
+                pageId: isString(data.pageId) && !isObjectLike(data.pageId) ? data.pageId : '',
                 ...(isNumber(data.tenantId) ? {tenantId: data.tenantId} : {}),
                 ...(isNumber(data.userId) ? {userId: data.userId} : {}),
                 // F1：返回意向必须随消息透传（被丢弃就等于"慢重载只能坐等被抢"）
@@ -2598,7 +2598,7 @@ function startJobSyncFailure(outcome: unknown): { reason: string | null } | null
         return null
     }
     return {
-        reason: typeof structured.reason === 'string' && !isEmpty(structured.reason) ? structured.reason : null
+        reason: isString(structured.reason) && !isObjectLike(structured.reason) && !isEmpty(structured.reason) ? structured.reason : null
     }
 }
 
@@ -2746,7 +2746,7 @@ function readFrontendToolJournal(
         }
         const value = JSON.parse(raw) as Partial<FrontendToolJournalEntry>
         if (value.sessionId !== sessionId || value.runId !== runId || value.toolCallId !== toolCallId
-            || (value.state !== 'claimed' && value.state !== 'completed') || typeof value.token !== 'string'
+            || (value.state !== 'claimed' && value.state !== 'completed') || !isString(value.token) || isObjectLike(value.token)
             || !isNumber(value.updatedAt)) {
             return null
         }
@@ -3038,7 +3038,7 @@ function rememberReissuedExecutionTokens(
         runReissueEpochs.set(runId, runEpoch)
     }
     for (const item of reissued) {
-        if (typeof item?.executionToken === 'string' && !isEmpty(item.executionToken)) {
+        if (isString(item?.executionToken) && !isObjectLike(item?.executionToken) && !isEmpty(item.executionToken)) {
             reissuedExecutionTokens.set(reissueTokenKey(runId, item.toolCallId), item.executionToken)
         }
     }
@@ -3050,7 +3050,7 @@ function rememberReissuedExecutionTokens(
  * <p>缺省即 `undefined` —— 调用方必须失败关闭，不得回退到客户端自造令牌。
  */
 function serverExecutionTokenOf(runId: string, frame: Extract<SseFrame, { type: 'frontend_tool_request' }>): string | undefined {
-    if (typeof frame.executionToken === 'string' && !isEmpty(frame.executionToken)) {
+    if (isString(frame.executionToken) && !isObjectLike(frame.executionToken) && !isEmpty(frame.executionToken)) {
         return frame.executionToken
     }
     return reissuedExecutionTokens.get(reissueTokenKey(runId, frame.toolCallId))
@@ -3070,7 +3070,7 @@ function isAfterSnapshotAnchor(runId: string | null | undefined, seq: string | n
     if (anchor === null) {
         return false
     }
-    if (typeof seq !== 'string' || isEmpty(seq)) {
+    if (!isString(seq) || isObjectLike(seq) || isEmpty(seq)) {
         return false
     }
     return compareSeq(seq, anchor.coveredSeq) > 0
@@ -3498,7 +3498,7 @@ function assistantMessageId(runId: string): string {
 
 function hasMessageTimestamp(message: ChatMessage): boolean {
     return !isNil(message.timestamp)
-        && !(typeof message.timestamp === 'string' && isEmpty(message.timestamp))
+        && !(isString(message.timestamp) && !isObjectLike(message.timestamp) && isEmpty(message.timestamp))
 }
 
 function messageTimestampMs(message: ChatMessage): number | null {
@@ -3506,7 +3506,7 @@ function messageTimestampMs(message: ChatMessage): number | null {
     if (numeric !== null) {
         return numeric
     }
-    if (typeof message.timestamp === 'string') {
+    if (isString(message.timestamp) && !isObjectLike(message.timestamp)) {
         const parsed = Date.parse(message.timestamp)
         return Number.isNaN(parsed) ? null : parsed
     }
@@ -3898,14 +3898,14 @@ function applyFrameToPartsAndClearPlaceholder(message: ChatMessage, frame: SseFr
         ? beforeLast.text
         : undefined
     const tracksToolParts = frame.type === 'suspended'
-        || ('toolCallId' in frame && typeof frame.toolCallId === 'string')
+        || ('toolCallId' in frame && isString(frame.toolCallId) && !isObjectLike(frame.toolCallId))
     const beforeToolCallIds = tracksToolParts
         ? new Set(message.parts.flatMap((part) => part.kind === 'tool' ? [part.toolCallId] : []))
         : null
-    if (frame.type === 'delta' && typeof frame.messageId === 'string' && !message.messageId) {
+    if (frame.type === 'delta' && isString(frame.messageId) && !isObjectLike(frame.messageId) && !message.messageId) {
         message.messageId = frame.messageId
     }
-    if (!('toolCallId' in frame) || typeof frame.toolCallId !== 'string') {
+    if (!('toolCallId' in frame) || !isString(frame.toolCallId) || isObjectLike(frame.toolCallId)) {
         applyFrameToPartsRaw(message, frame)
         stampFramePartSeq(message, frame, beforeLast, beforeLastText, beforeToolCallIds)
         return
@@ -4706,7 +4706,7 @@ function historyTruncationFields(
     if (isNumber(value.returnedChars)) {
         fields.returnedChars = value.returnedChars
     }
-    if (typeof value.strategy === 'string' || value.strategy === null) {
+    if ((isString(value.strategy) && !isObjectLike(value.strategy)) || value.strategy === null) {
         fields.strategy = value.strategy as string | null
     }
     return fields
@@ -4753,7 +4753,7 @@ function orderedHistoryParts(item: AiHistoryMessage, fallback: MessagePart[]): {
             parts.push({...tool, ...persistentIdentity})
             continue
         }
-        if ((segment.kind !== 'text' && segment.kind !== 'reasoning') || typeof segment.text !== 'string') {
+        if ((segment.kind !== 'text' && segment.kind !== 'reasoning') || !isString(segment.text) || isObjectLike(segment.text)) {
             return {ok: false}
         }
         const template = fallback.find((part) => part.kind === segment.kind)
@@ -5080,7 +5080,7 @@ function cleanupSessionLocalArtifacts(
     // clientCleanup 的新键形由后端给出（`cm.ai.form.draft.<tenant>:<user>.`）；前端按契约同时
     // 认自己的身份前缀与后端给的 draftPrefix（两者一致时就是同一个键），多清一次也不会误删 ——
     // 两个键都带同一身份指纹，且 id 来自本会话的清理清单。
-    const serverPrefix = typeof cleanup?.draftPrefix === 'string' && startsWith(cleanup.draftPrefix, FORM_DRAFT_PREFIX)
+    const serverPrefix = isString(cleanup?.draftPrefix) && !isObjectLike(cleanup?.draftPrefix) && startsWith(cleanup.draftPrefix, FORM_DRAFT_PREFIX)
         ? cleanup.draftPrefix
         : null
     for (const toolCallId of draftIds) {
@@ -6069,7 +6069,7 @@ export const useAiStore = defineStore('ai', {
                         return
                     }
                     const record = payload as { event?: unknown; handled?: unknown; message?: unknown } | null
-                    if (record === null || !isObjectLike(record) || typeof record.event !== 'string') {
+                    if (record === null || !isObjectLike(record) || !isString(record.event) || isObjectLike(record.event)) {
                         return
                     }
                     // 无噪声成功：这类动作的成功不写回执位（见 SILENT_SUCCESS_UI_EVENTS）。
@@ -6080,7 +6080,7 @@ export const useAiStore = defineStore('ai', {
                     this.lastUiEventResult = {
                         event: record.event,
                         handled: isBoolean(record.handled) && record.handled,
-                        message: typeof record.message === 'string' ? record.message : ''
+                        message: isString(record.message) && !isObjectLike(record.message) ? record.message : ''
                     }
                 })
             )
@@ -10647,9 +10647,9 @@ export const useAiStore = defineStore('ai', {
             const taskId = args.taskId
             const revision = args.revision
             const fingerprint = args.fingerprint
-            if (typeof taskId !== 'string' || isEmpty(taskId)
-                || typeof revision !== 'string' || isEmpty(revision)
-                || typeof fingerprint !== 'string' || isEmpty(fingerprint)) {
+            if (!isString(taskId) || isObjectLike(taskId) || isEmpty(taskId)
+                || !isString(revision) || isObjectLike(revision) || isEmpty(revision)
+                || !isString(fingerprint) || isObjectLike(fingerprint) || isEmpty(fingerprint)) {
                 return
             }
             this.writeSubmittedValues(frame.toolCallId, {
@@ -11471,7 +11471,7 @@ export const useAiStore = defineStore('ai', {
                     const reasons = body?.reasons
                     const detail = isArray(reasons) && !isEmpty(reasons)
                         ? join(reasons.map((item) => String(item)), '；')
-                        : typeof body?.message === 'string' && !isEmpty(body.message)
+                        : isString(body?.message) && !isObjectLike(body.message) && !isEmpty(body.message)
                             ? body.message
                             : error.message
                     return {ok: false, rejected: detail, issues: [], retryable: true, tooLarge: true}
@@ -11489,9 +11489,9 @@ export const useAiStore = defineStore('ai', {
                         ? body.issues
                             .filter((item): item is Record<string, unknown> => isObjectLike(item))
                             .map((item) => ({
-                                key: typeof item.key === 'string' ? item.key : '',
-                                code: typeof item.code === 'string' ? item.code : 'FORM_RESULT_REJECTED',
-                                message: typeof item.message === 'string' ? item.message : ''
+                                key: isString(item.key) && !isObjectLike(item.key) ? item.key : '',
+                                code: isString(item.code) && !isObjectLike(item.code) ? item.code : 'FORM_RESULT_REJECTED',
+                                message: isString(item.message) && !isObjectLike(item.message) ? item.message : ''
                             }))
                         : []
                     return {

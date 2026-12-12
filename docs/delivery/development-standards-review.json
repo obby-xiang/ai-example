@@ -1401,6 +1401,159 @@
           "reason": "前端/规范与后端独立DeepSeek复核均APPROVED；证据：runtime-logs/standards-full-remediation/simplify-backend-compile.log（382个主源码BUILD SUCCESS）、simplify-checkstyle.log（0违规）、simplify-frontend-typecheck.log、simplify-frontend-lint.log；70个后端文件IDEA Reformat返回ok。K3 agent-1724最终审查结论为APPROVED，确认102个暂存文件范围准确、替换等价且无功能逻辑变化。未跑全量/单点测试与E2E；PMD为NOT_RUN（既有pmd-java 7.29.0与pmd-core 7.17.0依赖冲突）。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:5aa6ef449dc3a8f085613aaf661a6f8208f6bffa38a86c821b4c7e899d366189",
+      "status": "reviewed",
+      "reason": "按用户授权整体回退 a08675a4：102 个纳管文件中 101 个（70 个后端生产 Java、30 个前端生产文件与 review 账本之外的同批文件）精确回到父提交字节内容，仅 AGENTS.md 与 docs/delivery/development-standards.md 保留必要口径修正——成熟工具优先、不因实参看似非空改用原生写法、Objects.equals 与 Strings.CS.equals 均正确且不要求互改、ObjectUtils.notEqual 等正确工具保留、既有正确代码不得为统一风格或精简反复改写。无产品功能逻辑变化：协议字段、SSE 帧结构、Redis 键/TTL、状态机与前端交互均与父提交一致。证据为 revert-a08675a4-backend-compile.log、revert-a08675a4-backend-checkstyle.log、revert-a08675a4-frontend-typecheck.log、revert-a08675a4-frontend-lint.log，DeepSeek agent-398 施工逐文件核对与 K3 独立审查 APPROVED；未运行测试与 E2E，PMD 为 NOT_RUN。",
+      "reviewedAt": "2026-12-12T17:18:27+08:00",
+      "reviewer": "DeepSeek agent-398；K3 独立审查 APPROVED",
+      "specChanges": [
+        {
+          "change": "规范明确成熟工具优先：凡 String/Collection/Map/数组及项目自有容器/DTO 的判空、长度/大小、默认值、转换、首尾与相等比较，有现成工具就必须使用，禁止仅因当前实参看似非空或集合已是 Set 就改用原生写法；并把正确 StringUtils/CollectionUtils/MapUtils/ArrayUtils.getLength 调用列为返工项明确定为禁止。",
+          "reason": "上一轮按“已知非空”删除工具包装的做法被用户判定为过度精简；成熟工具统一处理 null、空值、边界与校验，收益不因当前调用点恰好非空而消失。",
+          "impact": "新增代码与后续审查按工具优先执行；既有正确工具调用不再被要求精简，回退恢复的包装方法保持原样。"
+        },
+        {
+          "change": "相等比较口径：Objects.equals 与 Strings.CS.equals 对 String 语义相同、均为正确写法且不要求互相返工；不等比较使用 ObjectUtils.notEqual，不得展开成 !Objects.equals；前端原始类型可使用 typeof，禁止新增 isString/isNumber/isBoolean 与 !isObjectLike 配对复刻 typeof，既有 lodash 守卫与 typeof 写法均保留且不强制互改。",
+          "reason": "用户明确两类等价写法都正确，只禁止把正确写法当问题返工；回退会把既有 isString 配对守卫恢复入册，规范不能反向要求再改一次。",
+          "impact": "AGENTS.md 第 27/31/32 段与规范 §2.1/§2.2 口径一致；审查不再以互改为由提改，产品行为无变化。"
+        }
+      ],
+      "files": [
+        {"path": "AGENTS.md", "status": "checked", "reason": "第 27 段改为禁止新增 isString/isNumber/isBoolean 与 !isObjectLike 配对复刻 typeof、既有配对与 typeof 均正确且不强制互改；第 31 段明确 Objects.equals 与 Strings.CS.equals 并列、ObjectUtils.notEqual 保留、正确工具调用不返工；第 32 段已废弃 StringUtils.equals 可选 Strings.CS.equals 或 Objects.equals。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigSeeder.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigService.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigWriter.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/AiConnectionProbe.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/AiEndpointGuard.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/AiKeyCipher.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/AiModelCatalog.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/AiProviderRegistry.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/db/AiProvider.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/context/ContextCompactor.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/FormPurposes.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormGuard.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormRules.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/HostForm.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/ContextFieldGate.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/InputSanitizer.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolCallEndTrace.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolExecutionEnvelope.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolUnknownReconciler.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/history/SyntheticMessages.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/kb/CachedKbSource.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/kb/HttpKbSource.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/kb/KbCache.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/kb/KbService.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/kb/MarkdownChunker.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/memory/RedisChatMemoryRepository.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/memory/RunMemoryMerge.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/observe/AiTrace.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/resultview/ListTasksResultViewProvider.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultViewColumnType.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultViewKind.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultViews.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/UsageDetails.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgePendingStore.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tenant/RunKeyScope.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tenant/TenantIdentityFilter.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/AiToolNames.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolOutcome.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultEnvelope.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultUserText.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolSchemaNormalizer.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/export/filter/TaxUnitCatalog.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/job/service/ExportJobRunner.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/job/service/JobCancellationRegistry.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/job/service/JobService.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/seed/HtaxCatalog.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/task/controller/FileController.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/task/service/RedisTaskEventBus.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "backend/src/main/java/com/example/configmgr/task/service/TaskService.java", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其等价精简改写），逐 hunk 无残留差异；编译与 Checkstyle 通过，无功能逻辑变化。"},
+        {"path": "docs/delivery/development-standards.md", "status": "checked", "reason": "§2.1 与 §2.2 两个 hunk：改为成熟工具优先且不因实参看似非空换原生，正确 StringUtils/CollectionUtils/MapUtils/ArrayUtils.getLength 调用不得列为返工项；相等行改为 Objects.equals 或 Strings.CS.equals 并列且禁止互改、notEqual 不得展开；前端类型守卫表行恢复装箱/NaN 语义并允许 typeof、禁止新增配对；新增既有正确写法不得为统一风格反复改写。"},
+        {"path": "frontend/src/api/http.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，无功能逻辑变化。"},
+        {"path": "frontend/src/api/sse.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，SSE 帧结构未变。"},
+        {"path": "frontend/src/components/AiPanel/AiPanel.vue", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，交互与文案未变。"},
+        {"path": "frontend/src/components/AiPanel/FormRenderer.vue", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，表单卡交互未变。"},
+        {"path": "frontend/src/components/export/ExportFilterFields.vue", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，筛选卡交互未变。"},
+        {"path": "frontend/src/constants/ai-settings-copy.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，无功能逻辑变化。"},
+        {"path": "frontend/src/locales/index.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，文案键未变。"},
+        {"path": "frontend/src/router/index.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，路由表未变。"},
+        {"path": "frontend/src/stores/ai.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，会话状态机未变。"},
+        {"path": "frontend/src/stores/task.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，任务列表状态未变。"},
+        {"path": "frontend/src/types/form-schema.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 通过，类型契约未变。"},
+        {"path": "frontend/src/types/sse.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 通过，SSE 帧类型未变。"},
+        {"path": "frontend/src/utils/ai-dom-tools.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，工具契约未变。"},
+        {"path": "frontend/src/utils/ai-identity.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，身份判定未变。"},
+        {"path": "frontend/src/utils/blocks.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，卡片状态映射未变。"},
+        {"path": "frontend/src/utils/card-content.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，卡片内容解析未变。"},
+        {"path": "frontend/src/utils/display-text.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，展示文本处理未变。"},
+        {"path": "frontend/src/utils/excel.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，无功能逻辑变化。"},
+        {"path": "frontend/src/utils/export-filter-form.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，筛选表单构建未变。"},
+        {"path": "frontend/src/utils/frontend-tools.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，工具参数校验未变。"},
+        {"path": "frontend/src/utils/log-caught-error.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，日志脱敏与去重未变。"},
+        {"path": "frontend/src/utils/parts.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，段合并逻辑未变。"},
+        {"path": "frontend/src/utils/publish-mode.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，无功能逻辑变化。"},
+        {"path": "frontend/src/utils/resultview.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，结果视图解析未变。"},
+        {"path": "frontend/src/utils/safe-time.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，无功能逻辑变化。"},
+        {"path": "frontend/src/utils/task-id.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，无功能逻辑变化。"},
+        {"path": "frontend/src/utils/tool-summaries.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，工具摘要文案未变。"},
+        {"path": "frontend/src/utils/ui-receipt.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，回执处理未变。"},
+        {"path": "frontend/src/utils/wizard-drafts.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，向导草稿逻辑未变。"},
+        {"path": "frontend/src/utils/workspace-owner.ts", "status": "checked", "reason": "与 a08675a4^ 同路径字节一致（逆向回退其工具包装精简），逐 hunk 无残留差异；typecheck 与 eslint 通过，工作区归属判定未变。"}
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "规范改为成熟工具优先且不因实参看似非空换原生，正确 StringUtils/CollectionUtils/MapUtils/ArrayUtils.getLength 调用不得列为返工项；回退后 70 个后端文件与 30 个前端文件恢复父提交既有工具调用，未新增手搓同义逻辑。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "70 个后端 Java 文件回到父提交版本，命名、方法长度、布尔前缀与 getFirst/getLast 形态与父提交一致；mvn compile 与 checkstyle:check 均为 BUILD SUCCESS、0 违规。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "回退恢复父提交的 catch 记录形态（WARN 及以上并保留 Throwable 与上下文），未新增空 catch 或只记 message 的写法；编译通过，日志实现未改协议。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "回退只恢复父提交实现，SSE 帧结构、Redis 键与 TTL、租约与并发协调语义与 a08675a4^ 字节一致，未改协议字段或状态机。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "前端交互回到父提交行为：错误卡、错误条、表单卡与导出筛选卡的状态与文案未变；typecheck 与 eslint 通过，无新增技术话术或重复确认。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "截断与帧预算实现回到父提交（FrameSizeLimiter 字素边界与 UTF-16 口径不变），未破坏 JSON/SSE 帧结构；与 a08675a4^ 字节一致。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "102 个纳管文件逐一以 blob 比对确认与 a08675a4^ 一致（仅两份规范文档保留口径修正）；证据为 runtime-logs/standards-full-remediation/revert-a08675a4-backend-compile.log、revert-a08675a4-backend-checkstyle.log、revert-a08675a4-frontend-typecheck.log、revert-a08675a4-frontend-lint.log，DeepSeek agent-398 施工核对与 K3 独立审查 APPROVED；未运行测试与 E2E，PMD 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

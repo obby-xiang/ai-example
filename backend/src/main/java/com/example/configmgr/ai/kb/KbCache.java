@@ -3,6 +3,7 @@ package com.example.configmgr.ai.kb;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 
 import java.time.Duration;
@@ -11,7 +12,6 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -297,7 +297,7 @@ public class KbCache {
     }
 
     public boolean isLockOwned(String token) {
-        return Objects.equals(token, this.store.get(LOCK_KEY));
+        return Strings.CS.equals(token, this.store.get(LOCK_KEY));
     }
 
     public boolean isLockRenewed(String token, Duration ttl) {

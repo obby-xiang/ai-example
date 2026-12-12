@@ -1,9 +1,9 @@
 package com.example.configmgr.ai.tool;
 
 import com.example.configmgr.common.ErrorCodes;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 
-import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -199,7 +199,7 @@ public enum ToolOutcome {
      */
     public boolean retryable(String code) {
         if (this == BLOCKED) {
-            return Objects.equals(CODE_RESOURCE_LOCKED, code);
+            return Strings.CS.equals(CODE_RESOURCE_LOCKED, code);
         }
         if (this != FAILED || code == null) {
             return false;

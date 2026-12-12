@@ -57,7 +57,7 @@ function readBodyField(body: unknown, key: 'code' | 'message'): string | null {
     return null
   }
   const value = (body as ApiErrorBody)[key]
-  return typeof value === 'string' && !isEmpty(value) ? value : null
+  return isString(value) && !isObjectLike(value) && !isEmpty(value) ? value : null
 }
 
 /** 诊断面：技术细节只进 console，不进用户可见串（A10 R-06）。 */

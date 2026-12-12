@@ -5,6 +5,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.ListUtils;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
@@ -196,7 +197,7 @@ public final class ResultViews {
                 inlineData(rows.subList(0, shown)), columns, null, null, a11y("table", title),
                 fallback(fallback), meta(source, truncated), shown);
         try {
-            return AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(candidate.toMap()).length;
+            return ArrayUtils.getLength(AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(candidate.toMap()));
         } catch (Exception ex) {
             log.warn("failed to measure result view bytes id={} shownRows={}", id, shown, ex);
             return Integer.MAX_VALUE;

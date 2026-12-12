@@ -4,11 +4,11 @@ import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.ai.observe.SettlementObservationStore;
 import com.example.configmgr.ai.run.PendingToolCall;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 
 /**
  * {@code tool_call_end} 的<b>唯一载荷构造点</b>（字段集合、键序、取值口径）与<b>结算仲裁口</b>。
@@ -160,7 +160,7 @@ final class ToolCallEndTrace {
      * {@code BACKEND} 的执行由认领（{@code tryClaimExecution}）独占，不占键位。
      */
     private static boolean isArbitrationRequired(String kind) {
-        return !Objects.equals(PendingToolCall.KIND_BACKEND, kind);
+        return !Strings.CS.equals(PendingToolCall.KIND_BACKEND, kind);
     }
 
     private static Object[] pairs(PendingToolCall settled, String toolCallId, String tool, String kind, long ms,

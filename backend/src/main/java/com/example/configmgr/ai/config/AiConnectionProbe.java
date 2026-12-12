@@ -140,7 +140,7 @@ public class AiConnectionProbe {
         try {
             base = this.guard.checkForOutbound(baseUrl, trusted);
         } catch (AiEndpointGuard.GuardException ex) {
-            String message = Objects.equals(AiEndpointGuard.CODE_BLOCKED_PRIVATE_ENDPOINT, ex.getCode())
+            String message = Strings.CS.equals(AiEndpointGuard.CODE_BLOCKED_PRIVATE_ENDPOINT, ex.getCode())
                     ? "模型服务地址不符合安全要求，请检查配置" : "模型服务地址不合法，请检查配置";
             return new ProbeResult(false, null, 0L, ex.getCode(), message, 0, List.of());
         }

@@ -157,7 +157,7 @@
 <script setup lang="ts">
 import {computed, onMounted, reactive, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
-import {isEmpty, isArray, join, trim, uniq} from 'lodash'
+import {isEmpty, isArray, isObjectLike, isString, join, trim, uniq} from 'lodash'
 import TaxUnitMultiSelect from '@/components/export/TaxUnitMultiSelect.vue'
 import {exportFilterApi} from '@/api/export-filter'
 import {logCaughtError} from '@/utils/log-caught-error'
@@ -322,7 +322,7 @@ function inputId(defCode: string, key: string): string {
 
 function textValue(defCode: string, key: string): string {
   const value = props.modelValue.find((item) => item.defCode === defCode)?.conditions[key]
-  return typeof value === 'string' ? value : ''
+  return isString(value) && !isObjectLike(value) ? value : ''
 }
 
 function multiValue(defCode: string, key: string): string[] {

@@ -13,7 +13,6 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.Objects;
 
 /**
  * 生产 HTTP 知识源（追加 2）：从 {@code base-url} 拉 {@code manifest.json}，再按需拉各文档正文。
@@ -204,7 +203,7 @@ public class HttpKbSource implements KbSource {
         String path = meta.effectiveFile();
         StringBuilder encoded = new StringBuilder();
         for (String segment : path.split("/")) {
-            if (segment.isEmpty() || Objects.equals(".", segment) || Objects.equals("..", segment)) {
+            if (StringUtils.isEmpty(segment) || Strings.CS.equals(".", segment) || Strings.CS.equals("..", segment)) {
                 throw new KbSourceException("Invalid document path: " + meta.id());
             }
             if (encoded.length() > 0) {

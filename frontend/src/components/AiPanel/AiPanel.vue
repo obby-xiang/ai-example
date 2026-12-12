@@ -4385,7 +4385,7 @@ const failedExportJobIds = computed(() => {
         continue
       }
       const jobId = parseToolArgs(part.args).jobId
-      if ((isNumber(jobId) && isFinite(jobId)) || (typeof jobId === 'string' && !isEmpty(jobId))) {
+      if ((isNumber(jobId) && isFinite(jobId)) || (isString(jobId) && !isObjectLike(jobId) && !isEmpty(jobId))) {
         ids.add(String(jobId))
       }
     }
@@ -4398,7 +4398,7 @@ function hasFailedExportExecution(part: ToolPart): boolean {
     return false
   }
   const jobId = part.target?.jobId
-  if ((!isNumber(jobId) && typeof jobId !== 'string') || (typeof jobId === 'string' && isEmpty(jobId))) {
+  if ((!isNumber(jobId) && (!isString(jobId) || isObjectLike(jobId))) || (isString(jobId) && !isObjectLike(jobId) && isEmpty(jobId))) {
     return false
   }
   return failedExportJobIds.value.has(String(jobId))
@@ -4526,7 +4526,7 @@ function jsonRecordText(record: Record<string, unknown>, depth: number): string 
     return ''
   }
   const rows: string[] = []
-  if (!isNil(record.message) && !(typeof record.message === 'string' && isEmpty(record.message))) {
+  if (!isNil(record.message) && !(isString(record.message) && !isObjectLike(record.message) && isEmpty(record.message))) {
     const message = trim(jsonValueText(record.message, depth + 1, false))
     if (message) {
       rows.push(message)
@@ -4550,7 +4550,7 @@ function jsonValueText(value: unknown, depth: number, sensitive: boolean): strin
   if (sensitive) {
     return MASKED_VALUE
   }
-  if (isNil(value) || (typeof value === 'string' && isEmpty(value))) {
+  if (isNil(value) || (isString(value) && !isObjectLike(value) && isEmpty(value))) {
     return t('ai.value.empty')
   }
   if (isBoolean(value)) {
@@ -4559,7 +4559,7 @@ function jsonValueText(value: unknown, depth: number, sensitive: boolean): strin
   if (isNumber(value)) {
     return isFinite(value) ? String(value) : ''
   }
-  if (typeof value === 'string') {
+  if (isString(value) && !isObjectLike(value)) {
     const trimmed = trim(value)
     if (startsWith(trimmed, '{') || startsWith(trimmed, '[')) {
       if (depth >= 6) {
@@ -4620,7 +4620,7 @@ function preflightResultText(args: Record<string, unknown>): string {
   const reasons = isArray(args.reasons) ? args.reasons : []
   const items = !isEmpty(reasons) ? reasons : ['PREPARATION_REQUIRED']
   const lines = items.map((reason) => {
-    const code = typeof reason === 'string' && ['MISSING_ITEMS', 'MISSING_UPLOAD', 'JOB_IN_FLIGHT', 'CONDITIONS_UNDECIDED'].includes(reason)
+    const code = isString(reason) && !isObjectLike(reason) && ['MISSING_ITEMS', 'MISSING_UPLOAD', 'JOB_IN_FLIGHT', 'CONDITIONS_UNDECIDED'].includes(reason)
         ? reason
         : 'PREPARATION_REQUIRED'
     return `- ${t(`ai.panel.preflightReasons.${code}`)}`

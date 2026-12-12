@@ -1,11 +1,11 @@
 package com.example.configmgr.ai.gate;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
 import java.text.Normalizer;
-import java.util.Objects;
 
 /**
  * 用户输入归一化（{@code 调研-AI输入输出安全防护业界惯例} §4.5）。
@@ -98,13 +98,13 @@ public class InputSanitizer {
             removedFormat += counts[0];
             removedControl += counts[1];
             String normalized = Normalizer.normalize(stripped, Normalizer.Form.NFKC);
-            boolean stable = Objects.equals(normalized, current);
+            boolean stable = Strings.CS.equals(normalized, current);
             current = normalized;
             if (stable) {
                 break;
             }
         }
-        return new Result(current, StringUtils.length(raw), removedFormat, removedControl, !Objects.equals(current, raw));
+        return new Result(current, StringUtils.length(raw), removedFormat, removedControl, !Strings.CS.equals(current, raw));
     }
 
     /**

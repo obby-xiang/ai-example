@@ -27,7 +27,7 @@
  */
 
 import { defineStore } from 'pinia'
-import { defaultTo, find, isEmpty, isSafeInteger, join, size, trim } from 'lodash'
+import { defaultTo, find, isEmpty, isObjectLike, isSafeInteger, isString, join, size, trim } from 'lodash'
 import { ElMessage } from 'element-plus'
 import { ApiError } from '@/api/http'
 import { jobsApi } from '@/api/jobs'
@@ -127,7 +127,7 @@ export const TASK_CENTER_REFRESH_EVENTS: ReadonlySet<string> = new Set([
 
 /** 事件名是否在白名单内（视图订阅 `ui_event_result` 时的唯一判据）。 */
 export function isTaskCenterRefreshEvent(event: unknown): event is string {
-  return typeof event === 'string' && TASK_CENTER_REFRESH_EVENTS.has(event)
+  return isString(event) && !isObjectLike(event) && TASK_CENTER_REFRESH_EVENTS.has(event)
 }
 
 /**

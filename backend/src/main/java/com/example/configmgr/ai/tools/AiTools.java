@@ -31,6 +31,7 @@ import com.example.configmgr.task.entity.TaskFile;
 import com.example.configmgr.task.service.TaskService;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.Tool;
@@ -224,7 +225,7 @@ public class AiTools {
             return "";
         }
         String values = options.stream()
-                .map(option -> option.value() + (Objects.equals(option.value(), option.label()) ? "" : "(" + option.label() + ")"))
+                .map(option -> option.value() + (Strings.CS.equals(option.value(), option.label()) ? "" : "(" + option.label() + ")"))
                 .collect(Collectors.joining(","));
         return field.getFieldType() == ConfigField.FieldType.STRING
                 ? " 开放建议(非闭集):" + values : " 可选值:" + values;
@@ -363,7 +364,7 @@ public class AiTools {
     private void appendExportFiles(StringBuilder sb, Long taskId) {
         List<TaskFile> files = this.taskService.getFiles(taskId);
         List<String> codes = CollectionUtils.emptyIfNull(files).stream()
-                .filter(file -> Objects.equals("EXPORT", file.getFileType()))
+                .filter(file -> Strings.CS.equals("EXPORT", file.getFileType()))
                 .map(TaskFile::getDefCode)
                 .filter(StringUtils::isNotBlank)
                 .toList();

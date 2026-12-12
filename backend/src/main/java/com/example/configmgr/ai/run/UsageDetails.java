@@ -3,12 +3,12 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.observe.LogSampling;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.math.NumberUtils;
 
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.Map;
-import java.util.Objects;
 
 /**
  * {@code done} 帧 usage 的可选维度扩展（DC-14 T8 / R11-1）：{@code cachedTokens} 与
@@ -123,7 +123,7 @@ public final class UsageDetails {
             try {
                 Method method = Arrays.stream(source.getClass().getMethods())
                         .filter(candidate -> candidate.getParameterCount() == 0)
-                        .filter(candidate -> Objects.equals(methodName, candidate.getName()))
+                        .filter(candidate -> Strings.CS.equals(methodName, candidate.getName()))
                         .findFirst().orElse(null);
                 if (method == null) {
                     continue;

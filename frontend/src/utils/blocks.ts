@@ -182,13 +182,13 @@ export function readableValue(value: unknown): string {
         const separator = translate('ai.value.listSeparator')
         return !isEmpty(value) ? join(value.map((item) => readableValue(item)), separator) : translate('ai.value.empty')
     }
-    if (isNil(value) || (typeof value === 'string' && isEmpty(value))) {
+    if (isNil(value) || (isString(value) && !isObjectLike(value) && isEmpty(value))) {
         return translate('ai.value.empty')
     }
     if (isNumber(value)) {
         return String(value)
     }
-    if (typeof value === 'string') {
+    if (isString(value) && !isObjectLike(value)) {
         return fileBasename(value)
     }
     // 对象 / 其它：只报"有值"，不把 JSON 泄进卡面
@@ -332,7 +332,7 @@ export function toolArgsOf(part: ToolPart): Record<string, unknown> | null {
 
 /** 十进制 Long 身份：只认十进制字符串并原样保留（不 Number，超 2^53 不丢位）。 */
 function decimalIdOf(value: unknown): string | null {
-    return typeof value === 'string' && /^\d+$/.test(value) ? value : null
+    return isString(value) && !isObjectLike(value) && /^\d+$/.test(value) ? value : null
 }
 
 export function exportFilterPendingOf(part: ToolPart): SseExportFilterPending | null {
@@ -340,7 +340,7 @@ export function exportFilterPendingOf(part: ToolPart): SseExportFilterPending | 
         return null
     }
     const value = toolArgsOf(part)
-    if (value === null || typeof value.fingerprint !== 'string'
+    if (value === null || !isString(value.fingerprint) || isObjectLike(value.fingerprint)
         || !isArray(value.schema) || !isArray(value.currentValues)) {
         return null
     }
@@ -406,7 +406,7 @@ function argValueText(key: string, value: unknown): string {
 
 /** 可展示的编码/字段名：仅非空字符串；其它类型一律视为不可展示。 */
 function displayableCode(value: unknown): string | null {
-    return typeof value === 'string' && !isEmpty(trim(value)) ? value : null
+    return isString(value) && !isObjectLike(value) && !isEmpty(trim(value)) ? value : null
 }
 
 /** 固定创建摘要里的配置文案：非空编码按展示快照补名称；其余（缺失/null/空/不可解析）统一“暂未确定”。 */
@@ -434,7 +434,7 @@ function fixedConfigText(parsed: Record<string, unknown>, preflightSummary: stri
             }
             const code = (row as {code?: unknown}).code
             const name = (row as {name?: unknown}).name
-            if (typeof code === 'string' && typeof name === 'string' && !isEmpty(name)) {
+            if (isString(code) && !isObjectLike(code) && isString(name) && !isObjectLike(name) && !isEmpty(name)) {
                 names.set(code, name)
             }
         }
@@ -448,7 +448,7 @@ function fixedConfigText(parsed: Record<string, unknown>, preflightSummary: stri
 
 /** 仅展示用的标量：字符串/有限数字/布尔；null、对象、数组等无法展示的值一律丢弃。 */
 function displayableScalar(value: unknown): string | null {
-    if (typeof value === 'string') {
+    if (isString(value) && !isObjectLike(value)) {
         return isEmpty(trim(value)) ? null : value
     }
     if (isNumber(value)) {
@@ -469,7 +469,7 @@ const KNOWN_CONDITION_OPERATORS: readonly ConditionOperator[] = [
 const CONDITION_OPERATORS_WITHOUT_VALUE: readonly ConditionOperator[] = ['EMPTY', 'NOT_EMPTY']
 
 function knownConditionOperator(value: unknown): ConditionOperator | null {
-    return typeof value === 'string' && (KNOWN_CONDITION_OPERATORS as readonly string[]).includes(value)
+    return isString(value) && !isObjectLike(value) && (KNOWN_CONDITION_OPERATORS as readonly string[]).includes(value)
         ? value as ConditionOperator
         : null
 }
@@ -639,26 +639,26 @@ function buildFormFields(parsed: Record<string, unknown>): FormFieldLite[] {
         }
         const key = (item as { key?: unknown }).key
         const label = (item as { label?: unknown }).label
-        if (typeof key !== 'string' || isEmpty(key) || typeof label !== 'string' || isEmpty(label)) {
+        if (!isString(key) || isObjectLike(key) || isEmpty(key) || !isString(label) || isObjectLike(label) || isEmpty(label)) {
             continue
         }
         const field: FormFieldLite = {key, label}
         const type = (item as { type?: unknown }).type
-        if (typeof type === 'string') {
+        if (isString(type) && !isObjectLike(type)) {
             field.type = type
         }
         const format = (item as { format?: unknown }).format
-        if (typeof format === 'string') {
+        if (isString(format) && !isObjectLike(format)) {
             field.format = format
         }
         const options = (item as { options?: unknown }).options
         if (isArray(options)) {
             const parsedOptions: Array<{ value: string; label?: string }> = []
             for (const option of options) {
-                if (isObjectLike(option) && typeof (option as { value?: unknown }).value === 'string') {
+                if (isObjectLike(option) && isString((option as { value?: unknown }).value) && !isObjectLike((option as { value?: unknown }).value)) {
                     const value = (option as { value: string }).value
                     const optionLabel = (option as { label?: unknown }).label
-                    parsedOptions.push(typeof optionLabel === 'string' ? {value, label: optionLabel} : {value})
+                    parsedOptions.push(isString(optionLabel) && !isObjectLike(optionLabel) ? {value, label: optionLabel} : {value})
                 }
             }
             field.options = parsedOptions
@@ -726,7 +726,7 @@ function optionLabel(field: FormFieldLite, value: unknown): string {
     }
     const labels = new Map((field.options ?? []).map((option) => [option.value, option.label ?? option.value]))
     const pick = (item: unknown): string =>
-        typeof item === 'string' && labels.has(item) ? (labels.get(item) as string) : readableValue(item)
+        isString(item) && !isObjectLike(item) && labels.has(item) ? (labels.get(item) as string) : readableValue(item)
     if (isArray(value)) {
         const separator = translate('ai.value.listSeparator')
         return !isEmpty(value) ? join(value.map(pick), separator) : translate('ai.value.empty')

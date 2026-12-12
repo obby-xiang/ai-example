@@ -36,6 +36,8 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.ObjectUtils;
@@ -546,7 +548,7 @@ public class ConfirmGate {
      * 取消或前端主动放弃（{@code cancelled=true}）。
      */
     public Integer suspendWaitSeconds(PendingToolCall pending) {
-        if (pending == null || !Objects.equals(PendingToolCall.KIND_FRONTEND, pending.getKind())) {
+        if (pending == null || !Strings.CS.equals(PendingToolCall.KIND_FRONTEND, pending.getKind())) {
             return null;
         }
         if (HUMAN_WAIT_FRONTEND_TOOLS.contains(pending.getName())) {
@@ -649,8 +651,8 @@ public class ConfirmGate {
         }
         SseChatEmitter out = this.registry.of(runId);
         for (PendingToolCall pending : pendings) {
-            boolean confirm = Objects.equals(PendingToolCall.KIND_CONFIRM, pending.getKind());
-            if (!confirm && !Objects.equals(PendingToolCall.KIND_FRONTEND, pending.getKind())) {
+            boolean confirm = Strings.CS.equals(PendingToolCall.KIND_CONFIRM, pending.getKind());
+            if (!confirm && !Strings.CS.equals(PendingToolCall.KIND_FRONTEND, pending.getKind())) {
                 continue;
             }
             if (BooleanUtils.isTrue(pending.getReq())) {
@@ -660,7 +662,7 @@ public class ConfirmGate {
             PendingToolCall marked;
             synchronized (submitLockFor(runId)) {
                 PendingToolCall fresh = this.store.pendingLenient(runId, pending.getToolCallId());
-                if (fresh == null || !Objects.equals(PendingToolCall.PENDING, fresh.getStatus())) {
+                if (fresh == null || !Strings.CS.equals(PendingToolCall.PENDING, fresh.getStatus())) {
                     // 已决/已消失：交给 await 的 L0 分支直接消费既有决策，这里不补发
                     continue;
                 }
@@ -816,8 +818,8 @@ public class ConfirmGate {
     private void scheduleParkedExpiries(AwaitState state) {
         boolean scheduled = false;
         for (PendingToolCall parked : this.store.pendingsLenient(state.runId)) {
-            if (!Objects.equals(PendingToolCall.PENDING, parked.getStatus())
-                    || !Objects.equals(PendingToolCall.KIND_FRONTEND, parked.getKind())) {
+            if (!Strings.CS.equals(PendingToolCall.PENDING, parked.getStatus())
+                    || !Strings.CS.equals(PendingToolCall.KIND_FRONTEND, parked.getKind())) {
                 continue;
             }
             Integer parkedTimeout = suspendWaitSeconds(parked);
@@ -1332,7 +1334,7 @@ public class ConfirmGate {
         if (fresh == null) {
             fresh = pending;
         }
-        if (Objects.equals(PendingToolCall.PENDING, fresh.getStatus())) {
+        if (Strings.CS.equals(PendingToolCall.PENDING, fresh.getStatus())) {
             fresh.setStatus(PendingToolCall.CANCELLED);
             fresh.setOutcome(ToolOutcome.CANCELLED.wire());
             fresh.setCode(ToolOutcome.CODE_RUN_CANCELLED);
@@ -1390,7 +1392,7 @@ public class ConfirmGate {
         if (fresh == null) {
             fresh = pending;
         }
-        if (!Objects.equals(PendingToolCall.PENDING, fresh.getStatus())) {
+        if (!Strings.CS.equals(PendingToolCall.PENDING, fresh.getStatus())) {
             return new ExpiryResult(fresh, false, ExpiryEmission.NOT_ATTEMPTED, ExpiryEmission.NOT_ATTEMPTED);
         }
         PendingToolCall timedOut = applyFrontendTimeout(fresh, timeoutSeconds);
@@ -1401,9 +1403,9 @@ public class ConfirmGate {
         if (!claim.won()) {
             PendingToolCall current = this.store.pendingLenient(runId, pending.getToolCallId());
             PendingToolCall entry = ObjectUtils.getIfNull(current, pending);
-            if (Objects.equals(PendingToolCall.PENDING, entry.getStatus()) && isStaleExpiryClaim(claim.recorded())) {
+            if (Strings.CS.equals(PendingToolCall.PENDING, entry.getStatus()) && isStaleExpiryClaim(claim.recorded())) {
                 PendingToolCall raw = rawOr(entry, runId, pending.getToolCallId());
-                if (Objects.equals(PendingToolCall.PENDING, raw.getStatus())) {
+                if (Strings.CS.equals(PendingToolCall.PENDING, raw.getStatus())) {
                     PendingToolCall repaired = applyFrontendTimeout(raw, timeoutSeconds);
                     RunStore.DecisionClaim repair = this.store.tryRepairDecision(runId, repaired, claim.recorded());
                     if (repair != null && repair.won()) {
@@ -1428,7 +1430,7 @@ public class ConfirmGate {
             return false;
         }
         String[] parts = recorded.split(java.util.regex.Pattern.quote("|"), -1);
-        if (parts.length < 2 || !Objects.equals(PendingToolCall.TIMEOUT, parts[0])) {
+        if (ArrayUtils.getLength(parts) < 2 || !Strings.CS.equals(PendingToolCall.TIMEOUT, parts[0])) {
             return false;
         }
         try {
@@ -1590,7 +1592,7 @@ public class ConfirmGate {
                 return null;
             }
             PendingToolCall fresh = this.store.pendingLenient(runId, toolCallId);
-            if (fresh == null || !Objects.equals(PendingToolCall.PENDING, fresh.getStatus())) {
+            if (fresh == null || !Strings.CS.equals(PendingToolCall.PENDING, fresh.getStatus())) {
                 return null;
             }
             ExpiryResult result = expireFrontendClaimed(runId, fresh, timeoutSeconds);
@@ -1632,8 +1634,8 @@ public class ConfirmGate {
     }
 
     private static boolean isRetriableParkedFrontendResume(ResumeTrigger trigger) {
-        return Objects.equals("EXECUTOR_SATURATED", trigger.outcome())
-                || Objects.equals("DISPATCH_FAILED", trigger.outcome());
+        return Strings.CS.equals("EXECUTOR_SATURATED", trigger.outcome())
+                || Strings.CS.equals("DISPATCH_FAILED", trigger.outcome());
     }
 
     private void retryParkedFrontendExpiryDecision(String runId, String toolCallId, String toolName,
@@ -1760,8 +1762,8 @@ public class ConfirmGate {
     }
 
     private boolean convergeExpiredFrontendEntry(String runId, PendingToolCall pending, long now) {
-        if (!Objects.equals(PendingToolCall.PENDING, pending.getStatus())
-                || !Objects.equals(PendingToolCall.KIND_FRONTEND, pending.getKind())) {
+        if (!Strings.CS.equals(PendingToolCall.PENDING, pending.getStatus())
+                || !Strings.CS.equals(PendingToolCall.KIND_FRONTEND, pending.getKind())) {
             return false;
         }
         Long expiresAt = pending.getExpiresAt();
@@ -1941,10 +1943,10 @@ public class ConfirmGate {
         if (isKindMismatch(pending, PendingToolCall.KIND_CONFIRM, "confirm")) {
             return new Submission(Outcome.TOOL_KIND_MISMATCH, pending, false, null);
         }
-        if (!Objects.equals(PendingToolCall.PENDING, pending.getStatus())) {
+        if (!Strings.CS.equals(PendingToolCall.PENDING, pending.getStatus())) {
             return new Submission(Outcome.DUPLICATE, pending, false, null);
         }
-        if (approved && Objects.equals(AiToolNames.START_EXPORT, pending.getName())) {
+        if (approved && Strings.CS.equals(AiToolNames.START_EXPORT, pending.getName())) {
             Submission rejected = prepareExportConfirmation(runId, pending, input);
             if (rejected != null) {
                 return rejected;
@@ -2097,9 +2099,9 @@ public class ConfirmGate {
                 || pendingInput.revision() != current.revision()
                 || !sameDefinitions(current.items(), input.items())
                 || !sameDefinitions(current.items(), pendingInput.items())
-                || !Objects.equals(ToolPreflightService.exportFingerprint(taskId, current.items()),
+                || !Strings.CS.equals(ToolPreflightService.exportFingerprint(taskId, current.items()),
                 pendingInput.fingerprint())
-                || !Objects.equals(ToolPreflightService.exportFingerprint(taskId, current.items()),
+                || !Strings.CS.equals(ToolPreflightService.exportFingerprint(taskId, current.items()),
                 input.fingerprint())) {
             throw new IllegalArgumentException("Export filter submission does not match the pending draft");
         }
@@ -2108,7 +2110,7 @@ public class ConfirmGate {
     private static void assertConfirmedDraft(long taskId, ExportFilterDraftStore.Draft written,
                                              ExportFilterDraftStore.Draft confirmed) {
         if (confirmed == null || confirmed.revision() != written.revision()
-                || !Objects.equals(ToolPreflightService.exportFingerprint(taskId, written.items()),
+                || !Strings.CS.equals(ToolPreflightService.exportFingerprint(taskId, written.items()),
                 ToolPreflightService.exportFingerprint(taskId, confirmed.items()))) {
             throw new IllegalStateException("Confirmed export filter draft does not match the submitted values");
         }
@@ -2120,7 +2122,7 @@ public class ConfirmGate {
             return false;
         }
         for (int index = 0; index < CollectionUtils.size(expected); index++) {
-            if (!Objects.equals(expected.get(index).defCode(), actual.get(index).defCode())) {
+            if (!Strings.CS.equals(expected.get(index).defCode(), actual.get(index).defCode())) {
                 return false;
             }
         }
@@ -2145,7 +2147,7 @@ public class ConfirmGate {
             waitedMs = Math.max(0L, pending.getResolvedAtMs() - pending.getReqAtMs());
         }
         String kind = pending == null ? "none"
-                : (Objects.equals(PendingToolCall.KIND_FRONTEND, pending.getKind()) ? "frontend" : "confirm");
+                : (Strings.CS.equals(PendingToolCall.KIND_FRONTEND, pending.getKind()) ? "frontend" : "confirm");
         // timeoutS：本条目等待上限（none = 无上限）；与 approval_suspend 的同一把尺（suspendWaitSeconds）
         Integer timeoutS = pending == null ? null : suspendWaitSeconds(pending);
         long resolvedAtMs = pending == null ? 0L : pending.getResolvedAtMs();
@@ -2237,7 +2239,7 @@ public class ConfirmGate {
         if (pending == null) {
             return new Submission(Outcome.NOT_FOUND, null, false, null);
         }
-        if (!Objects.equals(PendingToolCall.PENDING, pending.getStatus())) {
+        if (!Strings.CS.equals(PendingToolCall.PENDING, pending.getStatus())) {
             return new Submission(Outcome.DUPLICATE, pending, false, null);
         }
         if (decidedStatus == null || !RunStore.isDecisionStatusMergeable(decidedStatus)) {
@@ -2252,14 +2254,14 @@ public class ConfirmGate {
         pending.setExecuted(false);
         pending.setResolvedAtMs(System.currentTimeMillis());
         pending.setReason("由另一实例落库的决策（guard=" + decidedStatus + "）；本条为 WAL 补齐");
-        if (Objects.equals(PendingToolCall.REJECTED, decidedStatus)) {
+        if (Strings.CS.equals(PendingToolCall.REJECTED, decidedStatus)) {
             pending.setOutcome(ToolOutcome.REJECTED.wire());
             pending.setCode(null);
             pending.setResultText("用户拒绝了该操作，工具未执行。");
-        } else if (Objects.equals(PendingToolCall.FRONTEND_CANCELLED, decidedStatus)) {
+        } else if (Strings.CS.equals(PendingToolCall.FRONTEND_CANCELLED, decidedStatus)) {
             pending.setOutcome(ToolOutcome.CANCELLED.wire());
             pending.setCode(ToolOutcome.CODE_FRONTEND_CANCELLED);
-        } else if (Objects.equals(PendingToolCall.CANCELLED, decidedStatus)) {
+        } else if (Strings.CS.equals(PendingToolCall.CANCELLED, decidedStatus)) {
             pending.setOutcome(ToolOutcome.CANCELLED.wire());
             pending.setCode(ToolOutcome.CODE_RUN_CANCELLED);
         }
@@ -2377,10 +2379,10 @@ public class ConfirmGate {
         if (snapshot == null) {
             return new FrontendReissue(false, "NOT_FOUND", runEpoch, snapshotVersion, List.of(), List.of());
         }
-        if (Objects.equals(RunSnapshot.CANCELLED, snapshot.getStatus())) {
+        if (Strings.CS.equals(RunSnapshot.CANCELLED, snapshot.getStatus())) {
             return new FrontendReissue(false, "CANCELLED", runEpoch, snapshotVersion, List.of(), List.of());
         }
-        if (!Objects.equals(RunSnapshot.SUSPENDED, snapshot.getStatus())) {
+        if (!Strings.CS.equals(RunSnapshot.SUSPENDED, snapshot.getStatus())) {
             String outcome = isTerminalStatus(snapshot.getStatus()) ? "TERMINAL" : "NOT_SUSPENDED";
             return new FrontendReissue(false, outcome, runEpoch, snapshotVersion, List.of(), List.of());
         }
@@ -2423,7 +2425,7 @@ public class ConfirmGate {
                 continue;
             }
             skipped.add(skippedEntry(pending.getToolCallId(), mint.outcome()));
-            if (Objects.equals("STALE", mint.outcome())) {
+            if (Strings.CS.equals("STALE", mint.outcome())) {
                 return new MintPhase(version, CollectionUtils.isEmpty(minted));
             }
         }
@@ -2482,7 +2484,7 @@ public class ConfirmGate {
     private static boolean isReissuableFrontend(PendingToolCall pending) {
         return pending.isKind(PendingToolCall.KIND_FRONTEND)
                 && !pending.isHitl()
-                && Objects.equals(PendingToolCall.PENDING, pending.getStatus())
+                && Strings.CS.equals(PendingToolCall.PENDING, pending.getStatus())
                 && BooleanUtils.isTrue(pending.getReq())
                 && !pending.isExecuted()
                 && !pending.isClaimed()
@@ -2490,8 +2492,8 @@ public class ConfirmGate {
     }
 
     private static boolean isTerminalStatus(String status) {
-        return Objects.equals(RunSnapshot.DONE, status) || Objects.equals(RunSnapshot.FAILED, status)
-                || Objects.equals(RunSnapshot.CANCELLED, status);
+        return Strings.CS.equals(RunSnapshot.DONE, status) || Strings.CS.equals(RunSnapshot.FAILED, status)
+                || Strings.CS.equals(RunSnapshot.CANCELLED, status);
     }
 
     /**
@@ -2522,8 +2524,8 @@ public class ConfirmGate {
         if (StringUtils.isBlank(pending.getExecutionToken())) {
             return false;
         }
-        return !Objects.equals(pending.getExecutionToken(), executionToken)
-                || !Objects.equals(pending.getClaimantId(), claimantId);
+        return !Strings.CS.equals(pending.getExecutionToken(), executionToken)
+                || !Strings.CS.equals(pending.getClaimantId(), claimantId);
     }
 
     /**
@@ -2535,8 +2537,8 @@ public class ConfirmGate {
         return pending.getClaimedEpoch() > 0L
                 && StringUtils.isNotBlank(executionToken)
                 && StringUtils.isNotBlank(claimantId)
-                && Objects.equals(pending.getExecutionToken(), executionToken)
-                && Objects.equals(pending.getClaimantId(), claimantId);
+                && Strings.CS.equals(pending.getExecutionToken(), executionToken)
+                && Strings.CS.equals(pending.getClaimantId(), claimantId);
     }
 
     private boolean emitFrontendDecision(String runId, String toolCallId, PendingToolCall pending,
@@ -2581,7 +2583,7 @@ public class ConfirmGate {
         if (isKindMismatch(pending, PendingToolCall.KIND_FRONTEND, "frontend-tool-result")) {
             return new Submission(Outcome.TOOL_KIND_MISMATCH, pending, false, null);
         }
-        if (!Objects.equals(PendingToolCall.PENDING, pending.getStatus())) {
+        if (!Strings.CS.equals(PendingToolCall.PENDING, pending.getStatus())) {
             return new Submission(Outcome.DUPLICATE, pending, false, null);
         }
         if (isExecutionTokenMismatch(pending, executionToken, claimantId)) {
@@ -2612,7 +2614,7 @@ public class ConfirmGate {
         // 表单已经通过结构化复核并被本入口受理；空对象与留空提交同样是确定结果。
         // 其它工具及显式 UNKNOWN 仍不得推断成功。
         if (declared == null && verdict != null && verdict.accepted()
-                && Objects.equals(AiToolNames.GENERATIVE_FORM, pending.getName())) {
+                && Strings.CS.equals(AiToolNames.GENERATIVE_FORM, pending.getName())) {
             declared = ToolOutcome.OK;
         }
         if (declared == null) {
@@ -2791,7 +2793,7 @@ public class ConfirmGate {
         Map<String, PendingToolCall> cancelled = new LinkedHashMap<>();
         for (PendingToolCall pending : this.store.pendingsLenient(runId)) {
             if (pending != null && pending.getToolCallId() != null
-                    && Objects.equals(PendingToolCall.CANCELLED, pending.getStatus())) {
+                    && Strings.CS.equals(PendingToolCall.CANCELLED, pending.getStatus())) {
                 cancelled.put(pending.getToolCallId(), pending);
             }
         }
@@ -2812,7 +2814,7 @@ public class ConfirmGate {
      * {@link ToolCallEndTrace} 的仲裁口径同源（{@code BACKEND} 由执行认领独占，不占观测位）。
      */
     private static boolean isSettlesOnPark(String kind) {
-        return Objects.equals(PendingToolCall.KIND_CONFIRM, kind) || Objects.equals(PendingToolCall.KIND_FRONTEND, kind);
+        return Strings.CS.equals(PendingToolCall.KIND_CONFIRM, kind) || Strings.CS.equals(PendingToolCall.KIND_FRONTEND, kind);
     }
 
     /**
@@ -2878,7 +2880,7 @@ public class ConfirmGate {
             return ResumeTrigger.skipped("ACTIVE_LATCH_IN_PROCESS", null);
         }
         RunSnapshot snapshot = this.store.get(runId);
-        if (snapshot == null || !Objects.equals(RunSnapshot.SUSPENDED, snapshot.getStatus())) {
+        if (snapshot == null || !Strings.CS.equals(RunSnapshot.SUSPENDED, snapshot.getStatus())) {
             return ResumeTrigger.skipped("SNAPSHOT_NOT_SUSPENDED",
                     snapshot == null ? "快照不存在" : "快照状态 " + snapshot.getStatus());
         }
@@ -3485,7 +3487,7 @@ public class ConfirmGate {
      * 供诊断/取证：当前进程内有几个挂起闸门。
      */
     public int pendingGates() {
-        return this.latches.size();
+        return MapUtils.size(this.latches);
     }
 
     /**

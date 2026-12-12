@@ -762,7 +762,7 @@ public class ResumeService {
     private static List<String> pendingIds(List<PendingToolCall> pendings, boolean externalOnly) {
         return pendings.stream()
                 .filter(pending -> Objects.equals(PendingToolCall.PENDING, pending.getStatus()))
-                .filter(pending -> !externalOnly || !Objects.equals(PendingToolCall.KIND_BACKEND, pending.getKind()))
+                .filter(pending -> !externalOnly || ObjectUtils.notEqual(PendingToolCall.KIND_BACKEND, pending.getKind()))
                 .map(PendingToolCall::getToolCallId)
                 .toList();
     }
@@ -843,7 +843,7 @@ public class ResumeService {
         scene.put("partialChars", StringUtils.length(snapshot.getAssistantContent()));
         scene.put("toolCallsSettled", pendings.stream()
                 .noneMatch(pending -> Objects.equals(PendingToolCall.PENDING, pending.getStatus())
-                        && !Objects.equals(PendingToolCall.KIND_BACKEND, pending.getKind())));
+                        && ObjectUtils.notEqual(PendingToolCall.KIND_BACKEND, pending.getKind())));
         scene.put("toolPairsComplete", toolPairsComplete(history));
         scene.put("attempts", snapshot.getAttempts());
         return scene;
@@ -1137,7 +1137,7 @@ public class ResumeService {
             }
             return null;
         }
-        if (snapshot == null || !Objects.equals(RunSnapshot.RUNNING, snapshot.getStatus())) {
+        if (snapshot == null || ObjectUtils.notEqual(RunSnapshot.RUNNING, snapshot.getStatus())) {
             return null;
         }
         long activeAtMs = activeAtMs(snapshot);
@@ -1460,8 +1460,8 @@ public class ResumeService {
     private ResumeResult liveDriverResumeResult(ResumeState state) {
         String status = state.snapshot.getStatus();
         if (state.freshLease || state.lease == null || this.chatService == null
-                || (!Objects.equals(RunSnapshot.SUSPENDED, status)
-                && !Objects.equals(RunSnapshot.RUNNING, status))
+                || (ObjectUtils.notEqual(RunSnapshot.SUSPENDED, status)
+                && ObjectUtils.notEqual(RunSnapshot.RUNNING, status))
                 || !this.chatService.isDriving(state.runId)) {
             return null;
         }
@@ -1475,7 +1475,7 @@ public class ResumeService {
     }
 
     private ResumeResult runningResumeResult(ResumeState state, boolean forceTakeover) {
-        if (!Objects.equals(RunSnapshot.RUNNING, state.snapshot.getStatus())) {
+        if (ObjectUtils.notEqual(RunSnapshot.RUNNING, state.snapshot.getStatus())) {
             return null;
         }
         if (!forceTakeover) {
@@ -1585,7 +1585,7 @@ public class ResumeService {
     private ResumeResult unresolvedResumeResult(ResumeState state) {
         List<PendingToolCall> unresolved = state.pendings.stream()
                 .filter(pending -> Objects.equals(PendingToolCall.PENDING, pending.getStatus()))
-                .filter(pending -> !Objects.equals(PendingToolCall.KIND_BACKEND, pending.getKind()))
+                .filter(pending -> ObjectUtils.notEqual(PendingToolCall.KIND_BACKEND, pending.getKind()))
                 .toList();
         if (CollectionUtils.isEmpty(unresolved)) {
             return null;
@@ -1720,7 +1720,7 @@ public class ResumeService {
         try {
             text = this.toolCallingManager.resolvePending(state.runId, prompt, effective);
         } catch (AiStateUnavailableException ex) {
-            if (!Objects.equals(com.example.configmgr.ai.tool.ToolOutcome.CODE_CREATE_TASK_TURN_LIMIT,
+            if (ObjectUtils.notEqual(com.example.configmgr.ai.tool.ToolOutcome.CODE_CREATE_TASK_TURN_LIMIT,
                     effective.effectiveCode())) {
                 throw ex;
             }
@@ -1731,7 +1731,7 @@ public class ResumeService {
             state.body.put("code", ErrorCodes.AI_REDIS_UNAVAILABLE);
             return new RebuildItem(new ResumeResult(Outcome.STATE_UNKNOWN, state.body), null, null, null);
         } catch (StreamViolationException ex) {
-            if (!Objects.equals(StreamViolationException.STATE_UNAVAILABLE, ex.getCode())) {
+            if (ObjectUtils.notEqual(StreamViolationException.STATE_UNAVAILABLE, ex.getCode())) {
                 throw ex;
             }
             log.warn("cancel state unknown during resume rebuild, closing with UNKNOWN outcome runId={} toolCallId={}",
@@ -2694,7 +2694,7 @@ public class ResumeService {
             return new CancelAdmission(snapshot, null, false, CancelFinalize.NO_RUN);
         }
         if (RunSnapshot.isTerminal(snapshot.getStatus())
-                && !Objects.equals(RunSnapshot.CANCELLED, snapshot.getStatus())) {
+                && ObjectUtils.notEqual(RunSnapshot.CANCELLED, snapshot.getStatus())) {
             // I-1：延迟交棒绝不能把 DONE/FAILED 改写成 CANCELLED
             return new CancelAdmission(snapshot, null, false, CancelFinalize.ALREADY_TERMINAL);
         }
@@ -2796,7 +2796,7 @@ public class ResumeService {
             }
             RunSnapshot latest = this.store.get(runId);
             if (latest != null && RunSnapshot.isTerminal(latest.getStatus())
-                    && !Objects.equals(RunSnapshot.CANCELLED, latest.getStatus())) {
+                    && ObjectUtils.notEqual(RunSnapshot.CANCELLED, latest.getStatus())) {
                 // 并发方把它收成了 DONE/FAILED（合法终态）：没有终帧可补，也绝不改写
                 return CancelFinalize.ALREADY_TERMINAL;
             }

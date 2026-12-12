@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.kb;
 
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 
@@ -266,16 +267,16 @@ public final class MarkdownChunker {
      */
     private static List<String> splitTable(String table, int maxChars) {
         String[] lines = table.split("\n", -1);
-        if (lines.length <= 2) {
+        if (ArrayUtils.getLength(lines) <= 2) {
             return splitLong(table, maxChars);
         }
         String header = lines[0] + "\n" + lines[1];
-        if (header.length() + 1 + lines[2].length() > maxChars) {
+        if (StringUtils.length(header) + 1 + StringUtils.length(lines[2]) > maxChars) {
             return splitLong(table, maxChars);
         }
         List<String> pieces = new ArrayList<>();
         StringBuilder piece = new StringBuilder(header);
-        for (int i = 2; i < lines.length; i++) {
+        for (int i = 2; i < ArrayUtils.getLength(lines); i++) {
             String row = lines[i];
             if (piece.length() > StringUtils.length(header)
                     && piece.length() + 1 + StringUtils.length(row) > maxChars) {

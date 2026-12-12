@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.tenant;
 
+import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.math.NumberUtils;
@@ -170,7 +171,7 @@ public final class RunKeyScope {
             return null;
         }
         String[] parts = Strings.CS.removeEnd(identity, ":").split(":", 2);
-        if (parts.length != 2) {
+        if (ArrayUtils.getLength(parts) != 2) {
             return null;
         }
         long tenantId = NumberUtils.toLong(parts[0], 0L);

@@ -396,7 +396,7 @@ public final class ContextCompactor {
             return ObjectUtils.getIfNull(request.messages(), List.of());
         }
         return request.messages().stream()
-                .filter(message -> !Objects.equals(request.runId(),
+                .filter(message -> ObjectUtils.notEqual(request.runId(),
                         message.getMetadata().get(RunMemoryMerge.RUN_ID_KEY)))
                 .toList();
     }

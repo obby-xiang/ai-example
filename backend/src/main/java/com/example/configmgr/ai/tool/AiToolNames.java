@@ -3,10 +3,10 @@ package com.example.configmgr.ai.tool;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.TaskSteps;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -149,7 +149,7 @@ public final class AiToolNames {
                 return Optional.empty();
             }
             for (ConfirmTool tool : values()) {
-                if (Objects.equals(tool.toolName, toolName)) {
+                if (Strings.CS.equals(tool.toolName, toolName)) {
                     return Optional.of(tool);
                 }
             }

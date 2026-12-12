@@ -23,6 +23,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -152,7 +153,7 @@ public class RunContextRefresher {
      * 该工具是否会推进运行上下文（调用方据此跳过无谓的 Redis 读）。
      */
     public static boolean isSupported(String toolName) {
-        return Objects.equals(TOOL_NAVIGATE, toolName) || Objects.equals(TOOL_CREATE_TASK, toolName);
+        return Strings.CS.equals(TOOL_NAVIGATE, toolName) || Strings.CS.equals(TOOL_CREATE_TASK, toolName);
     }
 
     public static boolean hasExportFilterDraftWriteFailure(AiContext context) {
@@ -181,7 +182,7 @@ public class RunContextRefresher {
         }
         AiContext before = ObjectUtils.getIfNull(current, AiContext::empty);
         AiContext base = copyOf(before);
-        if (Objects.equals(TOOL_NAVIGATE, settled.getName())) {
+        if (Strings.CS.equals(TOOL_NAVIGATE, settled.getName())) {
             applyNavigate(runId, base, settled);
         } else {
             applyCreateTask(runId, base, settled);
@@ -586,7 +587,7 @@ public class RunContextRefresher {
      * 写 0 会拿旧页的数字冒充新页事实，也会在后续上送前制造一个假的"确定无 UI"。
      */
     private static void applyPage(AiContext base, String page) {
-        if (StringUtils.isBlank(page) || Objects.equals(page, base.getPage())) {
+        if (StringUtils.isBlank(page) || Strings.CS.equals(page, base.getPage())) {
             return;
         }
         base.setPage(page);

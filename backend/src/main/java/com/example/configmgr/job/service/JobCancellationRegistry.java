@@ -4,6 +4,7 @@ import com.example.configmgr.config.AppProperties;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.repo.JobRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.MapUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -198,7 +199,7 @@ public class JobCancellationRegistry {
      * 当前正在登记（可能仍在跑）的作业数。
      */
     public int registeredJobs() {
-        return this.flags.size();
+        return MapUtils.size(this.flags);
     }
 
     // ── 内部 ────────────────────────────────────────────────────────────────

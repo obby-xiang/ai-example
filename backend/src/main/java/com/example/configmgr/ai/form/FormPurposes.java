@@ -1,8 +1,7 @@
 package com.example.configmgr.ai.form;
 
 import com.fasterxml.jackson.databind.JsonNode;
-
-import java.util.Objects;
+import org.apache.commons.lang3.Strings;
 
 /**
  * 生成式表单 {@code purpose} 的唯一注册定义与解析入口。
@@ -28,6 +27,6 @@ public final class FormPurposes {
             return false;
         }
         JsonNode purpose = form.get("purpose");
-        return purpose != null && purpose.isTextual() && Objects.equals(SELECT_DEFINITIONS, purpose.asText());
+        return purpose != null && purpose.isTextual() && Strings.CS.equals(SELECT_DEFINITIONS, purpose.asText());
     }
 }

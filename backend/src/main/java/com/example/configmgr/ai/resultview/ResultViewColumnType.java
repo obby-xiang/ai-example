@@ -1,9 +1,9 @@
 package com.example.configmgr.ai.resultview;
 
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 
 import java.util.Arrays;
-import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -46,6 +46,6 @@ public enum ResultViewColumnType {
         if (StringUtils.isEmpty(wire)) {
             return Optional.empty();
         }
-        return Arrays.stream(values()).filter(type -> Objects.equals(type.wire, wire)).findFirst();
+        return Arrays.stream(values()).filter(type -> Strings.CS.equals(type.wire, wire)).findFirst();
     }
 }

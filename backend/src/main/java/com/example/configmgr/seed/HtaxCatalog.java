@@ -3,6 +3,7 @@ package com.example.configmgr.seed;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
+import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.Strings;
 
 import java.util.ArrayList;
@@ -443,7 +444,7 @@ final class HtaxCatalog {
         definition.setDeps(deps);
         definition.setKeyword(keyword);
         List<ConfigField> assigned = new ArrayList<>();
-        for (int index = 0; index < fields.length; index++) {
+        for (int index = 0; index < ArrayUtils.getLength(fields); index++) {
             ConfigField field = fields[index];
             field.setDefCode(code);
             field.setSortOrder(index);

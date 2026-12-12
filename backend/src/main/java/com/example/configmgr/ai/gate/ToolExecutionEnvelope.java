@@ -8,6 +8,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -216,7 +217,7 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
         if (this.runId == null || this.createdBy == null) {
             return false;
         }
-        if (expectedRunId != null && !Objects.equals(expectedRunId, this.runId)) {
+        if (expectedRunId != null && !Strings.CS.equals(expectedRunId, this.runId)) {
             return false;
         }
         return Objects.equals(this.createdBy, instanceId);
@@ -262,7 +263,7 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
             return Long.valueOf(String.valueOf(raw));
         } catch (NumberFormatException ex) {
             log.warn("tool envelope long value is not numeric; treating it as null valueLength={}",
-                    String.valueOf(raw).length(), ex);
+                    StringUtils.length(String.valueOf(raw)), ex);
             return null;
         }
     }
@@ -293,7 +294,7 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
             return Double.valueOf(String.valueOf(raw));
         } catch (NumberFormatException ex) {
             log.warn("tool envelope double value is not numeric; treating it as null valueLength={}",
-                    String.valueOf(raw).length(), ex);
+                    StringUtils.length(String.valueOf(raw)), ex);
             return null;
         }
     }

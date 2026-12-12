@@ -1,4 +1,4 @@
-import { isNumber } from 'lodash'
+import { isNumber, isObjectLike, isString } from 'lodash'
 
 /**
  * 任务号/作业号等正整数 ID 的字符串收口（全仓唯一入口）。
@@ -10,7 +10,7 @@ export function toTaskIdText(value: unknown): string | null {
   if (isNumber(value)) {
     return Number.isSafeInteger(value) && value > 0 ? String(value) : null
   }
-  if (typeof value === 'string' && /^[1-9]\d*$/.test(value)) {
+  if (isString(value) && !isObjectLike(value) && /^[1-9]\d*$/.test(value)) {
     return value
   }
   return null

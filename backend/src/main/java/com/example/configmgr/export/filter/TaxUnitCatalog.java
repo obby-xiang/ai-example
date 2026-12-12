@@ -1,6 +1,7 @@
 package com.example.configmgr.export.filter;
 
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.lang.NonNull;
@@ -77,7 +78,7 @@ public class TaxUnitCatalog {
 
     private TaxUnitOption parse(String line, int index) {
         String[] columns = line.split(",", -1);
-        if (columns.length != 7) {
+        if (ArrayUtils.getLength(columns) != 7) {
             throw new IllegalStateException("Tax unit seed row must contain seven columns");
         }
         String sequence = String.format(Locale.ROOT, "%04d", index + 1);

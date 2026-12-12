@@ -29,7 +29,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -165,7 +164,7 @@ public class CreateTaskReferenceResolver {
             return codes.contains(owner) && schemas.getOrDefault(owner, Set.of()).contains(fieldCode);
         }
         if (CollectionUtils.isEmpty(codes)) {
-            return Objects.equals(TaxUnitCatalog.COMMON_FIELD_CODE, fieldCode);
+            return Strings.CS.equals(TaxUnitCatalog.COMMON_FIELD_CODE, fieldCode);
         }
         return codes.stream().anyMatch(code -> schemas.getOrDefault(code, Set.of()).contains(fieldCode));
     }
@@ -367,7 +366,7 @@ public class CreateTaskReferenceResolver {
 
     private static boolean isDefinitionMatch(String reference, SlotDefinition definition) {
         return definition != null && (Strings.CI.equals(reference, definition.code())
-                || Objects.equals(StringUtils.trim(reference), StringUtils.trim(definition.name())));
+                || Strings.CS.equals(StringUtils.trim(reference), StringUtils.trim(definition.name())));
     }
 
     private void resolveFields(ObjectNode root, List<SlotDefinition> definitions,
@@ -526,7 +525,7 @@ public class CreateTaskReferenceResolver {
 
     private static boolean isTaxUnitField(ObjectNode field) {
         return field.path("fieldCode").isTextual()
-                && Objects.equals(TaxUnitCatalog.COMMON_FIELD_CODE, field.path("fieldCode").asText());
+                && Strings.CS.equals(TaxUnitCatalog.COMMON_FIELD_CODE, field.path("fieldCode").asText());
     }
 
     private static boolean isSharedTaxUnit(ObjectNode field, List<SlotDefinition> definitions) {
@@ -538,7 +537,7 @@ public class CreateTaskReferenceResolver {
         JsonNode source = field.get("value");
         ArrayNode values = taxUnitValues(operator, source);
         String original = source == null ? "null" : source.toString();
-        boolean isArray = Objects.equals("IN", operator);
+        boolean isArray = Strings.CS.equals("IN", operator);
         List<String> resolved = new ArrayList<>();
         for (JsonNode value : values) {
             if (!value.isTextual()) {
@@ -562,10 +561,10 @@ public class CreateTaskReferenceResolver {
     }
 
     private ArrayNode taxUnitValues(String operator, JsonNode source) {
-        if (Objects.equals("EQ", operator) && source != null && source.isTextual()) {
+        if (Strings.CS.equals("EQ", operator) && source != null && source.isTextual()) {
             return AiJsonUtils.OBJECT_MAPPER.getNodeFactory().arrayNode().add(source.asText());
         }
-        if (Objects.equals("IN", operator) && source instanceof ArrayNode values) {
+        if (Strings.CS.equals("IN", operator) && source instanceof ArrayNode values) {
             return values;
         }
         throw new IllegalArgumentException("Tax unit references must use EQ text or an IN string array");
@@ -594,9 +593,9 @@ public class CreateTaskReferenceResolver {
     }
 
     private static boolean isExactTaxUnit(String reference, TaxUnitOption unit) {
-        return Objects.equals(reference, unit.taxCalcCommunityCode())
-                || Objects.equals(reference, unit.taxCalcCommunityName())
-                || Objects.equals(reference, unit.taxCalcCommunityNameAlias());
+        return Strings.CS.equals(reference, unit.taxCalcCommunityCode())
+                || Strings.CS.equals(reference, unit.taxCalcCommunityName())
+                || Strings.CS.equals(reference, unit.taxCalcCommunityNameAlias());
     }
 
     private record TaxUnitMatch(List<TaxUnitOption> exact, List<TaxUnitOption> candidates, Reason reason) {
@@ -670,7 +669,7 @@ public class CreateTaskReferenceResolver {
 
     private boolean canResolvePrimaryKeyValue(ObjectNode field, SlotDefinition definition) {
         JsonNode value = field.get("value");
-        return value != null && value.isTextual() && Objects.equals("EQ", field.path("operator").asText())
+        return value != null && value.isTextual() && Strings.CS.equals("EQ", field.path("operator").asText())
                 && CollectionUtils.size(definition.keyFields()) == 1 && this.definitionService != null
                 && this.dataRowRepository != null;
     }
@@ -684,7 +683,7 @@ public class CreateTaskReferenceResolver {
 
     private static boolean isFieldMatch(String reference, SlotField field) {
         return field != null && (Strings.CI.equals(reference, field.code())
-                || Objects.equals(StringUtils.trim(reference), StringUtils.trim(field.label())));
+                || Strings.CS.equals(StringUtils.trim(reference), StringUtils.trim(field.label())));
     }
 
     private void resolveEnumValue(ObjectNode field, SlotField definition, int fieldIndex,
@@ -696,7 +695,7 @@ public class CreateTaskReferenceResolver {
         if (value == null || value.isNull()) {
             return;
         }
-        if (value.isArray() && Objects.equals("IN", field.path("operator").asText())) {
+        if (value.isArray() && Strings.CS.equals("IN", field.path("operator").asText())) {
             resolveEnumArray(field, (ArrayNode) value, definition, fieldIndex, unresolved);
             return;
         }
@@ -748,8 +747,8 @@ public class CreateTaskReferenceResolver {
 
     private static List<String> optionMatches(String reference, List<SlotOption> options) {
         List<String> exact = options.stream()
-                .filter(option -> Objects.equals(reference, option.value())
-                        || Objects.equals(reference, option.label()))
+                .filter(option -> Strings.CS.equals(reference, option.value())
+                        || Strings.CS.equals(reference, option.label()))
                 .map(SlotOption::value).distinct().toList();
         if (!CollectionUtils.isEmpty(exact)) {
             return exact;

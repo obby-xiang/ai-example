@@ -23,7 +23,9 @@ import io.lettuce.core.cluster.api.async.RedisClusterAsyncCommands;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
+import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.BooleanUtils;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.math.NumberUtils;
@@ -1004,7 +1006,7 @@ public class SessionActivityRenewal {
 
     private static int encodedBytes(List<String> ids) {
         try {
-            return AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(ids).length;
+            return ArrayUtils.getLength(AiJsonUtils.OBJECT_MAPPER.writeValueAsBytes(ids));
         } catch (JsonProcessingException ex) {
             throw new IllegalStateException("Failed to size the session renewal cursor page", ex);
         }
@@ -1074,7 +1076,7 @@ public class SessionActivityRenewal {
      */
     private Set<String> contentKeys(long tenantId, long userId, String sessionId, String dataKey, String gateKey) {
         Set<String> keys = new LinkedHashSet<>();
-        if (StringUtils.isNotBlank(dataKey) && !Objects.equals(dataKey, gateKey)) {
+        if (StringUtils.isNotBlank(dataKey) && ObjectUtils.notEqual(dataKey, gateKey)) {
             keys.add(dataKey);
         }
         keys.add(TenantKeyScope.scoped(RunStore.SESSION_CURRENT_PREFIX, tenantId, userId, sessionId));

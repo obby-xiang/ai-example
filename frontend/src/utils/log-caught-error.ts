@@ -1,5 +1,5 @@
 import { sanitizeUrl } from '@/utils/url-sanitize'
-import { defaultTo, isEmpty, isNumber, isObjectLike, join, replace, size, split } from 'lodash'
+import { defaultTo, isEmpty, isNumber, isObjectLike, isString, join, replace, size, split } from 'lodash'
 
 const LOG_DEDUP_INTERVAL_MS = 5000
 const LOG_KEY_LIMIT = 512
@@ -24,9 +24,10 @@ function sanitizeStack(stack: string): string | undefined {
 
 /**
  * 只认原始字符串：`new String('x')` 这类装箱形态不得进入日志投影（p11-boxed 用例锁死）。
+ * lodash `isString` 对装箱字符串也返回 true，故再排除对象形态。
  */
 function isPrimitiveString(value: unknown): value is string {
-  return typeof value === 'string'
+  return isString(value) && !isObjectLike(value)
 }
 
 function errorLogProjection(error: unknown): ErrorLogProjection {

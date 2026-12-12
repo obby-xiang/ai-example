@@ -5,7 +5,9 @@ import com.example.configmgr.ai.config.db.AiProviderModel;
 import com.example.configmgr.ai.config.db.AiProviderModelRepository;
 import com.example.configmgr.ai.config.db.AiProviderRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
@@ -194,7 +196,7 @@ public class AiConfigSeeder implements ApplicationRunner {
             return this.providerRepository.saveAndFlush(provider);
         }
         AiProvider provider = existing.get();
-        if (!Objects.equals(AiProvider.SOURCE_ENV_SEED, provider.getSource())) {
+        if (!Strings.CS.equals(AiProvider.SOURCE_ENV_SEED, provider.getSource())) {
             // 用户在 UI 改过这一行 ⇒ 不碰（seed-force 也只重灌"来源=ENV_SEED"的行）
             log.info("AI config re-seed skipped: provider={} source={} (not ENV_SEED)",
                     provider.getCode(), provider.getSource());
@@ -226,10 +228,10 @@ public class AiConfigSeeder implements ApplicationRunner {
      * 那种情况必须补齐（否则实例永远拿不到可用模型）。
      */
     private boolean isSeedAlreadyLanded(AiProvider provider) {
-        if (!Objects.equals(provider.getDisplayName(), AiConfigService.ENV_PROVIDER_DISPLAY_NAME)
-                || !Objects.equals(provider.getBaseUrl(), this.configService.resolveEnvBaseUrl())
-                || !Objects.equals(provider.getCompletionsPath(), this.configService.resolveEnvCompletionsPath())
-                || !Objects.equals(provider.getKeyLast4(),
+        if (ObjectUtils.notEqual(provider.getDisplayName(), AiConfigService.ENV_PROVIDER_DISPLAY_NAME)
+                || ObjectUtils.notEqual(provider.getBaseUrl(), this.configService.resolveEnvBaseUrl())
+                || ObjectUtils.notEqual(provider.getCompletionsPath(), this.configService.resolveEnvCompletionsPath())
+                || ObjectUtils.notEqual(provider.getKeyLast4(),
                 AiKeyCipher.last4(this.configService.envApiKey()))) {
             return false;
         }
@@ -242,7 +244,7 @@ public class AiConfigSeeder implements ApplicationRunner {
         }
         AiProviderModel model = existingModel.get();
         if (!model.isEnabled() || !model.isDefault()
-                || !Objects.equals(model.getRequestExtraBody(),
+                || ObjectUtils.notEqual(model.getRequestExtraBody(),
                 this.configService.envSeedModel().getRequestExtraBody())) {
             // 目标模型行停用/非默认/扩展不一致 ⇒ 数据不齐，仍要补（并 bump）
             return false;

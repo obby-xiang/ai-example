@@ -35,7 +35,6 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -223,7 +222,7 @@ public class DefinitionSelectionForm extends HostForm {
         }
         try {
             Long createdTaskId = createdTaskInRun(runId);
-            if (createdTaskId == null || !Objects.equals(createdTaskId, context.getTaskId())) {
+            if (createdTaskId == null || ObjectUtils.notEqual(createdTaskId, context.getTaskId())) {
                 // 不是本轮新建并已绑定的任务：不改既有页面（旧 run 恢复同口径）
                 return false;
             }
@@ -264,7 +263,7 @@ public class DefinitionSelectionForm extends HostForm {
             // create_task 固定创建 EXPORT；配置选择卡是必需流程，openWizard=false 也不能跳过。
             String page = EXPORT_PAGE;
             if (settledBatch.stream()
-                    .filter(settled -> settled != null && Objects.equals(AiToolNames.NAVIGATE_TO, settled.getName()))
+                    .filter(settled -> settled != null && Strings.CS.equals(AiToolNames.NAVIGATE_TO, settled.getName()))
                     .anyMatch(settled -> !settled.resolved() || settled.effectiveOutcome() == ToolOutcome.OK)) {
                 // 成功或仍在等待的导航不重复；非 OK 终态由宿主在创建成功后接管一次
                 return null;
@@ -298,8 +297,8 @@ public class DefinitionSelectionForm extends HostForm {
             return false;
         }
         try {
-            if (!Objects.equals(EXPORT_PAGE, context.getPage()) || context.getTaskId() == null
-                    || !Objects.equals(SELECT_DEFS_STEP, context.getStep())) {
+            if (!Strings.CS.equals(EXPORT_PAGE, context.getPage()) || context.getTaskId() == null
+                    || !Strings.CS.equals(SELECT_DEFS_STEP, context.getStep())) {
                 return false;
             }
             SubmittedSelection submitted = submittedDefinitionCodes(settledBatch);
@@ -325,14 +324,14 @@ public class DefinitionSelectionForm extends HostForm {
 
     private static SubmittedSelection submittedDefinitionCodes(List<PendingToolCall> settledBatch) {
         for (PendingToolCall pending : ObjectUtils.getIfNull(settledBatch, List.<PendingToolCall>of())) {
-            if (pending == null || !Objects.equals(GenerativeFormRules.TOOL_NAME, pending.getName()) || !pending.resolved()
-                    || !Objects.equals(PendingToolCall.KIND_FRONTEND, pending.getKind())
-                    || !Objects.equals(PendingToolCall.FRONTEND_RESULT, pending.getStatus())
+            if (pending == null || !Strings.CS.equals(GenerativeFormRules.TOOL_NAME, pending.getName()) || !pending.resolved()
+                    || !Strings.CS.equals(PendingToolCall.KIND_FRONTEND, pending.getKind())
+                    || !Strings.CS.equals(PendingToolCall.FRONTEND_RESULT, pending.getStatus())
                     || pending.effectiveOutcome() != ToolOutcome.OK) {
                 continue;
             }
             JsonNode arguments = parseJson(pending.getArguments());
-            if (arguments == null || !Objects.equals(GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS,
+            if (arguments == null || !Strings.CS.equals(GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS,
                     arguments.path("form").path("purpose").asText())) {
                 continue;
             }
@@ -396,7 +395,7 @@ public class DefinitionSelectionForm extends HostForm {
             return null;
         }
         for (PendingToolCall settled : settledBatch) {
-            if (settled == null || !Objects.equals(AiToolNames.CREATE_TASK, settled.getName())
+            if (settled == null || !Strings.CS.equals(AiToolNames.CREATE_TASK, settled.getName())
                     || !settled.resolved() || settled.effectiveOutcome() != ToolOutcome.OK) {
                 continue;
             }
@@ -421,8 +420,8 @@ public class DefinitionSelectionForm extends HostForm {
             return null;
         }
         for (PendingToolCall settled : settledBatch) {
-            if (settled == null || !Objects.equals(AiToolNames.NAVIGATE_TO, settled.getName())
-                    || !Objects.equals(PendingToolCall.KIND_FRONTEND, settled.getKind())
+            if (settled == null || !Strings.CS.equals(AiToolNames.NAVIGATE_TO, settled.getName())
+                    || !Strings.CS.equals(PendingToolCall.KIND_FRONTEND, settled.getKind())
                     || !settled.resolved() || settled.effectiveOutcome() == ToolOutcome.OK) {
                 continue;
             }
@@ -475,8 +474,8 @@ public class DefinitionSelectionForm extends HostForm {
             return false;
         }
         for (PendingToolCall settled : settledBatch) {
-            if (settled != null && Objects.equals(AiToolNames.NAVIGATE_TO, settled.getName())
-                    && (excludedToolCallId == null || !Objects.equals(excludedToolCallId, settled.getToolCallId()))) {
+            if (settled != null && Strings.CS.equals(AiToolNames.NAVIGATE_TO, settled.getName())
+                    && (excludedToolCallId == null || !Strings.CS.equals(excludedToolCallId, settled.getToolCallId()))) {
                 return true;
             }
         }
@@ -533,8 +532,8 @@ public class DefinitionSelectionForm extends HostForm {
             // 只有 ACTIVE 任务才需要选择卡；COMPLETED/CANCELLED/FAILED 的旧任务浏览不得重新弹。
             return Optional.empty();
         }
-        if (!Objects.equals(EXPORT_PAGE, context.getPage())
-                || !Objects.equals(SELECT_DEFS_STEP, context.getStep())) {
+        if (!Strings.CS.equals(EXPORT_PAGE, context.getPage())
+                || !Strings.CS.equals(SELECT_DEFS_STEP, context.getStep())) {
             return Optional.empty();
         }
         if (!ownsCurrentTaskPage(runId, context, settledBatch, taskId)) {
@@ -579,7 +578,7 @@ public class DefinitionSelectionForm extends HostForm {
         }
         Object pageId = context.getExtra().get(EXTRA_PAGE_ID);
         Object selectionSynced = context.getExtra().get(EXTRA_SELECTION_SYNCED);
-        return Objects.equals(EXPORT_PAGE, String.valueOf(pageId))
+        return Strings.CS.equals(EXPORT_PAGE, String.valueOf(pageId))
                 && BooleanUtils.toBoolean(String.valueOf(selectionSynced));
     }
 
@@ -588,12 +587,12 @@ public class DefinitionSelectionForm extends HostForm {
      */
     private static boolean hasSuccessfulExportNavigation(List<PendingToolCall> settledBatch, long taskId) {
         for (PendingToolCall settled : ObjectUtils.getIfNull(settledBatch, List.<PendingToolCall>of())) {
-            if (settled == null || !Objects.equals(AiToolNames.NAVIGATE_TO, settled.getName())
+            if (settled == null || !Strings.CS.equals(AiToolNames.NAVIGATE_TO, settled.getName())
                     || !settled.resolved() || settled.effectiveOutcome() != ToolOutcome.OK) {
                 continue;
             }
             JsonNode arguments = parseJson(settled.getArguments());
-            if (arguments == null || !Objects.equals(EXPORT_PAGE, arguments.path("page").asText())
+            if (arguments == null || !Strings.CS.equals(EXPORT_PAGE, arguments.path("page").asText())
                     || arguments.path("taskId").asLong(-1L) != taskId) {
                 continue;
             }
@@ -609,8 +608,8 @@ public class DefinitionSelectionForm extends HostForm {
     private static boolean hostSelectionFormHandled(String runId, List<PendingToolCall> settledBatch, long taskId) {
         String expected = toolCallId(runId, taskId);
         for (PendingToolCall pending : ObjectUtils.getIfNull(settledBatch, List.<PendingToolCall>of())) {
-            if (pending != null && pending.isHostIssued() && Objects.equals(GenerativeFormRules.TOOL_NAME, pending.getName())
-                    && Objects.equals(expected, pending.getToolCallId()) && pending.resolved()
+            if (pending != null && pending.isHostIssued() && Strings.CS.equals(GenerativeFormRules.TOOL_NAME, pending.getName())
+                    && Strings.CS.equals(expected, pending.getToolCallId()) && pending.resolved()
                     && pending.effectiveOutcome() == ToolOutcome.OK) {
                 return true;
             }
@@ -623,11 +622,11 @@ public class DefinitionSelectionForm extends HostForm {
      */
     private static boolean selectionFormSettled(List<PendingToolCall> settledBatch) {
         for (PendingToolCall pending : ObjectUtils.getIfNull(settledBatch, List.<PendingToolCall>of())) {
-            if (pending == null || !Objects.equals(GenerativeFormRules.TOOL_NAME, pending.getName()) || !pending.resolved()) {
+            if (pending == null || !Strings.CS.equals(GenerativeFormRules.TOOL_NAME, pending.getName()) || !pending.resolved()) {
                 continue;
             }
             JsonNode arguments = parseJson(pending.getArguments());
-            if (arguments != null && Objects.equals(GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS,
+            if (arguments != null && Strings.CS.equals(GenerativeFormRules.PURPOSE_SELECT_DEFINITIONS,
                     arguments.path("form").path("purpose").asText())) {
                 return true;
             }

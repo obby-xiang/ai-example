@@ -1,4 +1,4 @@
-import { isFinite, isNumber } from 'lodash'
+import { isFinite, isNumber, isObjectLike, isString } from 'lodash'
 
 /**
  * 服务端数值时间的统一安全转换（Long 字符串契约，全仓唯一入口）。
@@ -14,7 +14,7 @@ export function toSafeEpochMs(value: number | string | null | undefined): number
   if (isNumber(value)) {
     return isFinite(value) ? value : null
   }
-  if (typeof value === 'string' && /^\d+$/.test(value)) {
+  if (isString(value) && !isObjectLike(value) && /^\d+$/.test(value)) {
     const parsed = Number(value)
     return Number.isSafeInteger(parsed) ? parsed : null
   }

@@ -11,6 +11,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.RegExUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -18,7 +19,6 @@ import org.springframework.stereotype.Component;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -43,7 +43,7 @@ public class GenerativeFormGuard implements FrontendToolGuard {
 
     @Override
     public boolean isSupported(String toolName) {
-        return Objects.equals(GenerativeFormRules.TOOL_NAME, toolName);
+        return Strings.CS.equals(GenerativeFormRules.TOOL_NAME, toolName);
     }
 
     /**
@@ -88,10 +88,10 @@ public class GenerativeFormGuard implements FrontendToolGuard {
      */
     private static boolean allowsModelSelection(AiContext context, TaskSlots slots) {
         return context != null
-                && Objects.equals("export", context.getPage())
+                && Strings.CS.equals("export", context.getPage())
                 && context.getTaskId() != null && context.getTaskId() > 0L
-                && Objects.equals("EXPORT", context.getTaskType())
-                && Objects.equals("SELECT_DEFS", context.getStep())
+                && Strings.CS.equals("EXPORT", context.getTaskType())
+                && Strings.CS.equals("SELECT_DEFS", context.getStep())
                 && !slots.isUnavailable()
                 && slots.selectionInitialized();
     }
@@ -108,7 +108,7 @@ public class GenerativeFormGuard implements FrontendToolGuard {
         }
         Set<String> expected = catalog.codes();
         Set<String> provided = providedOptionValues(arguments);
-        if (!Objects.equals(expected, provided)) {
+        if (!CollectionUtils.isEqualCollection(expected, provided)) {
             log.warn("generative_form options do not match the current catalog (expected={} provided={}; not parked, not sent)",
                     CollectionUtils.size(expected), CollectionUtils.size(provided));
             return Verdict.reject(GenerativeFormRules.SCHEMA_REJECTED,

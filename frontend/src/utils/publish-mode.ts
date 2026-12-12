@@ -16,7 +16,7 @@ import { tasksApi } from '@/api/tasks'
 import type { ImportMode } from '@/types/task'
 import { translate } from '@/composables/useCopy'
 import { logCaughtError } from '@/utils/log-caught-error'
-import { isEmpty, isNil, isString, trim, toUpper } from 'lodash'
+import { isEmpty, isNil, isObjectLike, isString, trim, toUpper } from 'lodash'
 
 export type PublishModeResolution =
   | { ok: true; mode: ImportMode }
@@ -49,7 +49,7 @@ export function parsePublishMode(settingsJson: string | null | undefined): Publi
     const raw = parsed?.importMode
     return {
       ok: true,
-      mode: typeof raw === 'string' && toUpper(raw) === 'REPLACE' ? 'REPLACE' : 'MERGE'
+      mode: isString(raw) && !isObjectLike(raw) && toUpper(raw) === 'REPLACE' ? 'REPLACE' : 'MERGE'
     }
   } catch (error) {
     logCaughtError(error, 'utils/publish-mode.ts:47')

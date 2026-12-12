@@ -17,6 +17,7 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.ai.model.openai.autoconfigure.OpenAiChatProperties;
 import org.springframework.ai.model.openai.autoconfigure.OpenAiConnectionProperties;
 import org.springframework.core.env.Environment;
@@ -503,7 +504,7 @@ public class AiConfigService {
     }
 
     public Optional<AiProviderModel> model(Long providerId, String modelId) {
-        return modelsOf(providerId).stream().filter(model -> Objects.equals(model.getModelId(), modelId)).findFirst();
+        return modelsOf(providerId).stream().filter(model -> Strings.CS.equals(model.getModelId(), modelId)).findFirst();
     }
 
     /**
@@ -805,13 +806,13 @@ public class AiConfigService {
     private AiProviderModel selectableModel(ConfigSnapshot snap, AiProvider provider, String modelId) {
         if (provider.getId() == null) {
             AiProviderModel seed = envSeedModel();
-            return Objects.equals(seed.getModelId(), modelId) ? seed : null;
+            return Strings.CS.equals(seed.getModelId(), modelId) ? seed : null;
         }
         return snap.models()
                 .stream()
                 .filter(model -> Objects.equals(provider.getId(), model.getProviderId()))
                 .filter(AiProviderModel::isEnabled)
-                .filter(model -> Objects.equals(modelId, model.getModelId()))
+                .filter(model -> Strings.CS.equals(modelId, model.getModelId()))
                 .findFirst()
                 .orElse(null);
     }
@@ -834,7 +835,7 @@ public class AiConfigService {
         return snap.models()
                 .stream()
                 .filter(model -> Objects.equals(providerId, model.getProviderId()))
-                .filter(model -> Objects.equals(modelId, model.getModelId()))
+                .filter(model -> Strings.CS.equals(modelId, model.getModelId()))
                 .map(AiProviderModel::isSupportsToolCalling)
                 .findFirst()
                 .orElse(false);
@@ -849,7 +850,7 @@ public class AiConfigService {
         }
         if (providerId == null) {
             AiProviderModel seed = envSeedModel();
-            return Objects.equals(modelId, seed.getModelId()) && BooleanUtils.isTrue(seed.getSupportsReasoning());
+            return Strings.CS.equals(modelId, seed.getModelId()) && BooleanUtils.isTrue(seed.getSupportsReasoning());
         }
         return model(providerId, modelId)
                 .map(model -> BooleanUtils.isTrue(model.getSupportsReasoning()))
@@ -983,14 +984,14 @@ public class AiConfigService {
         if (provider == null || StringUtils.isBlank(provider.getKeyRef())) {
             return KeyResolution.missing();
         }
-        if (Objects.equals(AiProvider.KEY_REF_ENV, provider.getKeyRef())) {
+        if (Strings.CS.equals(AiProvider.KEY_REF_ENV, provider.getKeyRef())) {
             String envKey = envApiKey();
             if (StringUtils.isBlank(envKey)) {
                 return KeyResolution.missing();
             }
             return KeyResolution.ok(envKey, fingerprintOf(provider, envKey));
         }
-        if (Objects.equals(AiProvider.KEY_REF_DB, provider.getKeyRef())) {
+        if (Strings.CS.equals(AiProvider.KEY_REF_DB, provider.getKeyRef())) {
             if (StringUtils.isBlank(provider.getKeyCipher())) {
                 return KeyResolution.missing();
             }
@@ -1023,7 +1024,7 @@ public class AiConfigService {
             }
         }
         // 无 KEK 时，env key 只能重启才变 ⇒ 用固定标记作缓存键成分（不含任何 key 片段）
-        return Objects.equals(AiProvider.KEY_REF_ENV, provider.getKeyRef()) ? "env" : null;
+        return Strings.CS.equals(AiProvider.KEY_REF_ENV, provider.getKeyRef()) ? "env" : null;
     }
 
     private void warnOnceUnreadable(AiProvider provider, AiKeyCipher.KeyCipherException ex) {
