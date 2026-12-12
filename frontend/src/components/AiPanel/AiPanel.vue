@@ -1556,7 +1556,7 @@ function compactingSeconds(message: ChatMessage): number {
   if (message.compactingStartedAtMs === undefined) {
     return 0
   }
-  return Math.max(0, Math.floor((compactingNow.value - message.compactingStartedAtMs) / 1000))
+  return Math.max(1, Math.ceil((compactingNow.value - message.compactingStartedAtMs) / 1000))
 }
 
 function compactingLabel(message: ChatMessage): string {

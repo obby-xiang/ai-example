@@ -178,20 +178,40 @@ public class AiConnectionProbe {
             String body = boundedBody(response.body());
             return interpret(response.statusCode(), body, latencyMs);
         } catch (TimeoutException ex) {
-            return new ProbeResult(false, null, elapsedMs(startedAt), CODE_UNREACHABLE, MESSAGE_UNREACHABLE, 0,
+            long elapsed = elapsedMs(startedAt);
+            warnProbeFailure("timeout", elapsed, ex);
+            return new ProbeResult(false, null, elapsed, CODE_UNREACHABLE, MESSAGE_UNREACHABLE, 0,
                     List.of());
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            return new ProbeResult(false, null, elapsedMs(startedAt), CODE_UNREACHABLE, MESSAGE_UNREACHABLE, 0,
+            long elapsed = elapsedMs(startedAt);
+            warnProbeFailure("interrupted", elapsed, ex);
+            return new ProbeResult(false, null, elapsed, CODE_UNREACHABLE, MESSAGE_UNREACHABLE, 0,
                     List.of());
         } catch (ExecutionException ex) {
-            return new ProbeResult(false, null, elapsedMs(startedAt), CODE_UNREACHABLE, MESSAGE_UNREACHABLE, 0,
+            long elapsed = elapsedMs(startedAt);
+            warnProbeFailure("execution", elapsed, ex);
+            return new ProbeResult(false, null, elapsed, CODE_UNREACHABLE, MESSAGE_UNREACHABLE, 0,
                     List.of());
         } catch (RuntimeException ex) {
             // URI/客户端装配期的 IllegalArgument 等：仍然只回稳定 code（绝不把上游异常文本漏给前端）
-            return new ProbeResult(false, null, elapsedMs(startedAt), CODE_UNREACHABLE, MESSAGE_UNREACHABLE, 0,
+            long elapsed = elapsedMs(startedAt);
+            warnProbeFailure("runtime", elapsed, ex);
+            return new ProbeResult(false, null, elapsed, CODE_UNREACHABLE, MESSAGE_UNREACHABLE, 0,
                     List.of());
         }
+    }
+
+    /**
+     * 探活网络层失败的采样告警：只带阶段、耗时与稳定 code，绝不带 URL/key/上游原文。
+     * 异常经 {@link LogSafeThrowables#forLog} 脱敏：保留栈帧、去掉可能夹带 host/key 的 message 与 cause。
+     */
+    private static void warnProbeFailure(String stage, long elapsedMs, Throwable error) {
+        if (!LogSampling.canAcquire("ai-probe-" + stage)) {
+            return;
+        }
+        log.warn("model probe request failed stage={} elapsedMs={} code={}", stage, elapsedMs, CODE_UNREACHABLE,
+                LogSafeThrowables.forLog("model probe " + stage, error));
     }
 
     private static long elapsedMs(long startedAt) {

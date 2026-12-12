@@ -183,6 +183,66 @@ class AiConnectionProbeTest {
 	}
 
 	@Test
+	void interruptedProbeLogsWarnAndKeepsTheUnreachableResult() {
+		ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory
+			.getLogger(AiConnectionProbe.class);
+		ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender = new ch.qos.logback.core.read.ListAppender<>();
+		appender.start();
+		logger.addAppender(appender);
+		Thread.currentThread().interrupt();
+		try {
+			AiConnectionProbe.ProbeResult result = probe(true, Duration.ofSeconds(2)).fetchModels(this.baseUrl,
+					"/models", "probe-key", false);
+
+			assertThat(result.ok()).isFalse();
+			assertThat(result.code()).isEqualTo(AiConnectionProbe.CODE_UNREACHABLE);
+			assertThat(Thread.currentThread().isInterrupted()).as("中断标记必须恢复").isTrue();
+			assertThat(appender.list).anySatisfy(event -> {
+				assertThat(event.getLevel()).isEqualTo(ch.qos.logback.classic.Level.WARN);
+				assertThat(event.getFormattedMessage()).doesNotContain("probe-key");
+				assertThat(event.getThrowableProxy()).isNotNull();
+			});
+		}
+		finally {
+			Thread.interrupted();
+			logger.detachAppender(appender);
+		}
+	}
+
+	@Test
+	void warnProbeFailureLogStripsSensitiveThrowableContext() throws Exception {
+		ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory
+			.getLogger(AiConnectionProbe.class);
+		ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender = new ch.qos.logback.core.read.ListAppender<>();
+		appender.start();
+		logger.addAppender(appender);
+		String secretHost = "probe-secret-host.internal";
+		String secretKey = "probe-secret-key";
+		java.util.concurrent.ExecutionException leaky = new java.util.concurrent.ExecutionException(
+				"java.net.UnknownHostException: " + secretHost,
+				new java.net.UnknownHostException(secretHost + "?key=" + secretKey));
+		try {
+			java.lang.reflect.Method warn = AiConnectionProbe.class.getDeclaredMethod("warnProbeFailure",
+					String.class, long.class, Throwable.class);
+			warn.setAccessible(true);
+			warn.invoke(null, "execution", 7L, leaky);
+
+			assertThat(appender.list).anySatisfy(event -> assertThat(event.getLevel())
+				.isEqualTo(ch.qos.logback.classic.Level.WARN));
+			assertThat(appender.list).allSatisfy(event -> {
+				assertThat(event.getFormattedMessage()).doesNotContain(secretHost).doesNotContain(secretKey);
+				for (ch.qos.logback.classic.spi.IThrowableProxy proxy = event
+					.getThrowableProxy(); proxy != null; proxy = proxy.getCause()) {
+					assertThat(proxy.getMessage()).doesNotContain(secretHost).doesNotContain(secretKey);
+				}
+			});
+		}
+		finally {
+			logger.detachAppender(appender);
+		}
+	}
+
+	@Test
 	void twoHundredButNotAnArrayMapsToModelsInvalid() {
 		AiConnectionProbe.ProbeResult result = probe(true, Duration.ofSeconds(2)).fetchModels(this.baseUrl,
 				"/models-notarray/models", "probe-key", false);

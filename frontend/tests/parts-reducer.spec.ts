@@ -29,6 +29,7 @@ import {
 } from '@/utils/parts'
 import { cardStatusOf, readOnlyStateOf } from '@/utils/blocks'
 import { useAiStore } from '@/stores/ai'
+import { translate } from '@/composables/useCopy'
 import { installIdentityFixture } from './ai-identity-fixture'
 
 const api = vi.hoisted(() => ({
@@ -154,7 +155,7 @@ describe('①③④⑤ applyFrameToParts：段写入（纯函数层）', () => {
     expect(toolPart(blocked, 'c1')).toMatchObject({
       seg,
       status: 'blocked',
-      reason: '该工具不在当前工作区上下文的披露范围内，未执行',
+      reason: translate('ai.panel.toolResult.SCOPE_NOT_DISCLOSED'),
       requiresAction: false
     })
 
@@ -180,6 +181,25 @@ describe('①③④⑤ applyFrameToParts：段写入（纯函数层）', () => {
 
     expect(rejected.parts).toHaveLength(2)
     expect(toolPart(rejected, 'c2')).toMatchObject({ status: 'rejected', reason: '用户拒绝', requiresAction: false })
+  })
+
+  it('阻断原因按 code 映射既有 ai.panel.toolResult.* 键（五个 code 全走 i18n）', () => {
+    const codes = ['TOOL_ALREADY_CLAIMED', 'RESOURCE_LOCKED', 'TARGET_INVALID', 'TOOL_KIND_MISMATCH', 'SCOPE_NOT_DISCLOSED']
+    for (const code of codes) {
+      const message = makeMessage()
+      applyFrameToParts(message, {
+        type: 'tool_result',
+        toolCallId: `c-${code}`,
+        name: 'probe_tool',
+        kind: 'BACKEND',
+        executed: false,
+        status: 'BLOCKED',
+        code
+      })
+      expect(toolPart(message, `c-${code}`).status).toBe('blocked')
+      expect(toolPart(message, `c-${code}`).reason)
+        .toBe(translate(`ai.panel.toolResult.${code}`))
+    }
   })
 
   it('⑤ message_end 不改段结构：只封口末尾流式段 + 写 messageId', () => {

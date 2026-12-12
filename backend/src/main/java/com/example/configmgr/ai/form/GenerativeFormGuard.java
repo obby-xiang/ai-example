@@ -7,6 +7,7 @@ import com.example.configmgr.ai.slot.TaskSlots;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.FrontendToolGuard;
 import com.example.configmgr.common.ErrorCodes;
+import com.example.configmgr.common.GraphemeText;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
@@ -240,7 +241,9 @@ public class GenerativeFormGuard implements FrontendToolGuard {
             return "(空)";
         }
         String flat = StringUtils.trim(RegExUtils.replaceAll(text, "\\s+", " "));
-        return StringUtils.length(flat) <= 200 ? flat : StringUtils.left(flat, 200) + "…";
+        return StringUtils.length(flat) <= 200
+                ? flat
+                : StringUtils.left(flat, GraphemeText.precedingBoundary(flat, 200)) + "…";
     }
 
 }

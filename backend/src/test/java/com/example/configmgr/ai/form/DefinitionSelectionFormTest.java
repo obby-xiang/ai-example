@@ -270,6 +270,37 @@ class DefinitionSelectionFormTest {
 	}
 
 	@Test
+	void longOptionLabelIsTruncatedOnAGraphemeBoundary() {
+		String longName = "x".repeat(99) + "😀" + "y".repeat(5);
+		this.catalogEntries.clear();
+		this.catalogEntries.add(new SlotDefinition("LONG_NAME", longName, List.of()));
+
+		this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
+				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history());
+
+		JsonNode options = parse(capturedPending().getArguments()).path("form").path("fields").get(0)
+			.path("options");
+		String label = options.findValuesAsText("label").get(0);
+		assertThat(label.length()).isLessThanOrEqualTo(GenerativeFormRules.MAX_OPTION_TEXT_CHARS);
+		assertThat(hasLoneSurrogate(label)).as("截断不得劈开代理对").isFalse();
+	}
+
+	private static boolean hasLoneSurrogate(String text) {
+		for (int i = 0; i < text.length(); i++) {
+			char c = text.charAt(i);
+			if (Character.isHighSurrogate(c)) {
+				if (i + 1 >= text.length() || !Character.isLowSurrogate(text.charAt(i + 1))) {
+					return true;
+				}
+				i++;
+			} else if (Character.isLowSurrogate(c)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	@Test
 	void importWizardNeverPopsTheSelectionForm() {
 		// 导入向导的首步是 UPLOAD（没有"选择配置项"这一步），因此这里不该有宿主表单
 		AiContext context = AiContext.of("import", "IMPORT", "UPLOAD", TASK_ID, "ACTIVE", Map.of());

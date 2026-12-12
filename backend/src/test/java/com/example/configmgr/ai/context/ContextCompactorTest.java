@@ -831,6 +831,32 @@ class ContextCompactorTest {
 		assertThat(progress.get()).as("至少一次摘要完成就应刷新一次业务锚点").isPositive();
 	}
 
+	@Test
+	void summaryProgressHookFailureIsLoggedAsWarnWithoutChangingTheOutcome() {
+		seed("L1", 70000);
+		ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory
+			.getLogger(ContextCompactor.class);
+		ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender = new ch.qos.logback.core.read.ListAppender<>();
+		appender.start();
+		logger.addAppender(appender);
+		try {
+			ContextCompactor.Outcome outcome = compactorWith((system, user, runtime) -> "摘要正文")
+				.compact(requestWith(longTurns(), 70000, 25000, Set.of()), () -> {
+					throw new IllegalStateException("progress hook boom");
+				});
+
+			assertThat(outcome.level()).isEqualTo(ContextTrigger.Level.L2);
+			assertThat(appender.list).anySatisfy(event -> {
+				assertThat(event.getLevel()).isEqualTo(ch.qos.logback.classic.Level.WARN);
+				assertThat(event.getFormattedMessage()).contains("progress hook failed");
+				assertThat(event.getThrowableProxy()).isNotNull();
+			});
+		}
+		finally {
+			logger.detachAppender(appender);
+		}
+	}
+
 	/** 摘要失败同样算一次“尝试结束”——否则失败也要等满 60s 才可能被外部判死。 */
 	@Test
 	void summaryProgressHookFiresEvenWhenTheSummaryFails() {

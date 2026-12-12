@@ -219,6 +219,14 @@ export type PartDiagnostic = 'skipped' | 'staleGate' | 'internal'
 const INTERNAL_MARKER_RE = /(?:^|[^A-Za-z0-9_])(?:TOOL_BUDGET_EXHAUSTED|TOOL_STEP_LIMIT|TOOL_KIND_MISMATCH|RESOURCE_LOCKED|SCOPE_NOT_DISCLOSED|UPSTREAM_FAILED|TOOL_ALREADY_CLAIMED|CREATE_TASK_TURN_LIMIT|UNKNOWN_TOOL_CALL|UNKNOWN_RUN)(?:[^A-Za-z0-9_]|$)|app\.ai\.[a-z]|\/api\/ai\/frontend-tool-result|toolCallId=|runId\/toolCallId/
 const TECHNICAL_ERROR_RE = /\b[A-Za-z_$][\w$]*(?:Error|Exception)\b\s*[:：]?|\b(?:error|exception)\s*[:：]|\b(?:runId|toolCallId|fileId|sessionId)\s*[=:]|[A-Za-z]:\\|\/(?:home|var|usr|etc|opt|tmp|private)\//i
 
+/** 防线③阻断的可见原因：后端 code → 既有 locale 键（未知 code 走 SCOPE_NOT_DISCLOSED）。 */
+const BLOCKED_REASON_KEYS: Record<string, string> = {
+  TOOL_ALREADY_CLAIMED: 'ai.panel.toolResult.TOOL_ALREADY_CLAIMED',
+  RESOURCE_LOCKED: 'ai.panel.toolResult.RESOURCE_LOCKED',
+  TARGET_INVALID: 'ai.panel.toolResult.TARGET_INVALID',
+  TOOL_KIND_MISMATCH: 'ai.panel.toolResult.TOOL_KIND_MISMATCH'
+}
+
 function hasInternalMarker(part: ToolPart): boolean {
   return INTERNAL_MARKER_RE.test(`${part.reason ?? ''}\n${part.result ?? ''}`)
 }
@@ -968,15 +976,7 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
       // 错入口（TOOL_KIND_MISMATCH）不是"越出披露范围"，而是走错通道 ——
       // 后端桩不执行前端工具，正确出口是当前页面。文案走 locale（与用户摘要同义）。
       const reason = blocked
-        ? (frame.code === 'TOOL_ALREADY_CLAIMED'
-            ? '该操作已由另一实例执行，本次未重复执行'
-            : frame.code === 'RESOURCE_LOCKED'
-              ? '该任务已有作业在执行，本次未执行'
-              : frame.code === 'TARGET_INVALID'
-                ? '目标资源不存在或不在当前任务内，本次未执行'
-                : frame.code === 'TOOL_KIND_MISMATCH'
-                  ? translate('ai.panel.toolKindMismatch')
-                  : '该工具不在当前工作区上下文的披露范围内，未执行')
+        ? translate(BLOCKED_REASON_KEYS[frame.code ?? ''] ?? 'ai.panel.toolResult.SCOPE_NOT_DISCLOSED')
         : rejected ? (existing?.reason ?? '用户拒绝执行') : null
       upsertToolPart(message, {
         toolCallId: frame.toolCallId,

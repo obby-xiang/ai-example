@@ -5,7 +5,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -575,13 +574,13 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
         String versionKey = versionKey(finalKey);
         String generationKey = generationKey(finalKey);
         List<Message> incoming = ObjectUtils.getIfNull(messages, List.of());
-        Optional<Set<String>> pinnedRunIds = pinnedRunIds(conversationId);
+        PinnedRuns pinnedRuns = pinnedRunIds(conversationId);
         // 代次只读一次：本次写回启动之后发生的任何清空，都会让下面每一次 CAS（含重试）作废。
         String expectedGeneration = readCounter(generationKey);
         for (int attempt = 1; attempt <= MERGE_ATTEMPTS; attempt++) {
             String expectedVersion = readCounter(versionKey);
             MergeAttempt merge = prepareMerge(conversationId, finalKey, turn, incoming, replaceRunBlock, maxMessages,
-                    pinnedRunIds.orElse(null));
+                    pinnedRuns.isAvailable() ? pinnedRuns.ids() : null);
             if (isUnchangedWindow(merge, finalKey)) {
                 return true;
             }
@@ -672,17 +671,36 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
         }
     }
 
-    private Optional<Set<String>> pinnedRunIds(String conversationId) {
+    /**
+     * 活跃 run 查询的三态结果：{@code available=false}（查询不可用）⇒ 调用方跳过裁剪；
+     * {@code available=true} 时 {@code ids} 可为空集（查询成功但没有活跃 run ⇒ 正常裁剪）。
+     * 用私有 record 承载，不用 Optional 包集合。
+     */
+    private record PinnedRuns(boolean available, Set<String> ids) {
+
+        private static PinnedRuns unavailable() {
+            return new PinnedRuns(false, Set.of());
+        }
+
+        private static PinnedRuns of(Set<String> ids) {
+            return new PinnedRuns(true, ObjectUtils.getIfNull(ids, Set.of()));
+        }
+
+        private boolean isAvailable() {
+            return this.available;
+        }
+    }
+
+    private PinnedRuns pinnedRunIds(String conversationId) {
         Function<String, Set<String>> lookup = this.activeRunLookup;
         if (lookup == null) {
-            return Optional.of(Set.of());
+            return PinnedRuns.of(Set.of());
         }
         try {
-            Set<String> active = lookup.apply(conversationId);
-            return Optional.of(ObjectUtils.getIfNull(active, Set.of()));
+            return PinnedRuns.of(lookup.apply(conversationId));
         } catch (RuntimeException ex) {
             log.warn("active run lookup failed, skipping message trim in this merge conversationId={}", conversationId, ex);
-            return Optional.empty();
+            return PinnedRuns.unavailable();
         }
     }
 

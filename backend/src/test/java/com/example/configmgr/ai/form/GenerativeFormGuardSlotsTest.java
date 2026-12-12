@@ -28,6 +28,33 @@ class GenerativeFormGuardSlotsTest {
 	private final GenerativeFormGuard guard = new GenerativeFormGuard(CATALOG);
 
 	@Test
+	void abbreviatedArgumentPreviewNeverSplitsAGrapheme() {
+		String payload = "{\"a\":\"" + "x".repeat(193) + "😀" + "y".repeat(30);
+
+		FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME, payload);
+
+		assertThat(verdict.accepted()).isFalse();
+		String message = verdict.issues().get(0).message();
+		assertThat(message).endsWith("…");
+		assertThat(hasLoneSurrogate(message)).as("截断不得劈开代理对").isFalse();
+	}
+
+	private static boolean hasLoneSurrogate(String text) {
+		for (int i = 0; i < text.length(); i++) {
+			char c = text.charAt(i);
+			if (Character.isHighSurrogate(c)) {
+				if (i + 1 >= text.length() || !Character.isLowSurrogate(text.charAt(i + 1))) {
+					return true;
+				}
+				i++;
+			} else if (Character.isLowSurrogate(c)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	@Test
 	void initializedExportSelectionStepAllowsExactCatalog() {
 		FrontendToolGuard.Verdict verdict = this.guard.inspectArguments(GenerativeFormRules.TOOL_NAME,
 				args("CURRENCY", "DOC_TYPE"), initializedContext());

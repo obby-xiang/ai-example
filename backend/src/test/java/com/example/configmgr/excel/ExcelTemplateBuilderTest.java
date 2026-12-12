@@ -87,6 +87,29 @@ class ExcelTemplateBuilderTest {
     }
 
     @Test
+    void enumWithEmptyOptionsKeepsItsDictionaryColumnWithoutRows() throws Exception {
+        ConfigField field = new ConfigField();
+        field.setDefCode("DOC");
+        field.setCode("status");
+        field.setLabel("状态");
+        field.setFieldType(FieldType.ENUM);
+        field.setOptionsJson("[]");
+        ConfigDefinition definition = new ConfigDefinition();
+        definition.setCode("DOC");
+        definition.setName("文档");
+        definition.setFields(List.of(field));
+
+        byte[] bytes = builder.build(definition);
+
+        try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
+            assertThat(workbook.getSheet("_dict").getRow(0).getCell(0).getStringCellValue())
+                    .as("成功空集仍占一列（与不可用区分）")
+                    .isEqualTo("status");
+            assertThat((Object) workbook.getSheet("_dict").getRow(1)).as("空集没有数据行").isNull();
+        }
+    }
+
+    @Test
     void openStringSuggestionsDoNotCreateDictionaryValidationAndAllowGst() throws Exception {
         ConfigField field = new ConfigField();
         field.setDefCode("MERP_HTAX_SS_050");

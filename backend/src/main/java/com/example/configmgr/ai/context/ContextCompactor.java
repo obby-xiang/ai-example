@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.ProviderRuntime;
 import com.example.configmgr.ai.memory.RunMemoryMerge;
 import com.example.configmgr.ai.observe.AiTrace;
+import com.example.configmgr.ai.observe.LogSampling;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.binary.Hex;
@@ -999,7 +1000,10 @@ public final class ContextCompactor {
                 try {
                     hook.run();
                 } catch (RuntimeException ex) {
-                    // 进度信号失败不影响摘要结果。
+                    // 进度信号失败不影响摘要结果 —— 但必须可观测（稳定 key 采样，保留 Throwable）。
+                    if (LogSampling.canAcquire("context-compaction-progress-hook")) {
+                        log.warn("context compaction progress hook failed (compaction continues)", ex);
+                    }
                 }
             }
         };

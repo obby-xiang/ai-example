@@ -244,6 +244,24 @@ describe('2 · 准备中阶段条已退役', () => {
     expect(compacting.text()).toMatch(/已用 1[23] 秒/)
     wrapper.unmount()
   })
+  it('压缩计时按秒向上取整：1.6s 显示 2 秒而非 1 秒', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-12-12T00:00:00Z'))
+      const store = useAiStore()
+      store.loading = true
+      const host = buildMessage([{ kind: 'text', seg: 0, text: '', streaming: true }], null, true)
+      host.compactingStartedAtMs = Date.now() - 1_600
+
+      const wrapper = await mountPanel([host])
+      const compacting = wrapper.find('[data-testid="compaction-message"]')
+      expect(compacting.exists()).toBe(true)
+      expect(compacting.text()).toContain('已用 2 秒')
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('3 · 生成式表单提交后保留 submitting 只读态直到结局', () => {

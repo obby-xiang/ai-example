@@ -33,7 +33,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 
 @Service
 public class ExcelTemplateBuilder {
@@ -48,7 +47,7 @@ public class ExcelTemplateBuilder {
             throw new CodedIllegalArgumentException(ErrorCodes.ILLEGAL_ARGUMENT,
                     "Definition fields must not be null");
         }
-        List<Optional<List<Map<String, String>>>> enumOptions = parseEnumOptions(fields);
+        List<EnumOptions> enumOptions = parseEnumOptions(fields);
         try (XSSFWorkbook wb = new XSSFWorkbook()) {
             XSSFSheet dataSheet = wb.createSheet(def.getName());
 
@@ -89,17 +88,16 @@ public class ExcelTemplateBuilder {
         }
     }
 
-    private void addDictSheet(XSSFWorkbook wb, List<ConfigField> fields,
-                              List<Optional<List<Map<String, String>>>> enumOptions) {
+    private void addDictSheet(XSSFWorkbook wb, List<ConfigField> fields, List<EnumOptions> enumOptions) {
         XSSFSheet dict = wb.createSheet("_dict");
         wb.setSheetHidden(wb.getSheetIndex("_dict"), true);
         int col = 0;
         for (int fieldIndex = 0; fieldIndex < CollectionUtils.size(fields); fieldIndex++) {
-            Optional<List<Map<String, String>>> maybeOptions = enumOptions.get(fieldIndex);
-            if (maybeOptions.isEmpty()) {
+            EnumOptions maybeOptions = enumOptions.get(fieldIndex);
+            if (!maybeOptions.isPresent()) {
                 continue;
             }
-            List<Map<String, String>> opts = maybeOptions.get();
+            List<Map<String, String>> opts = maybeOptions.values();
             ConfigField f = fields.get(fieldIndex);
             XSSFRow labelRow = dict.getRow(0);
             if (labelRow == null) {
@@ -119,8 +117,7 @@ public class ExcelTemplateBuilder {
         }
     }
 
-    private void addDataValidations(XSSFWorkbook wb, XSSFSheet dataSheet,
-                                    List<Optional<List<Map<String, String>>>> enumOptions) {
+    private void addDataValidations(XSSFWorkbook wb, XSSFSheet dataSheet, List<EnumOptions> enumOptions) {
         XSSFSheet dict = wb.getSheet("_dict");
         if (dict == null) {
             return;
@@ -129,11 +126,11 @@ public class ExcelTemplateBuilder {
 
         int dictCol = 0;
         for (int c = 0; c < CollectionUtils.size(enumOptions); c++) {
-            Optional<List<Map<String, String>>> maybeOptions = enumOptions.get(c);
-            if (maybeOptions.isEmpty()) {
+            EnumOptions maybeOptions = enumOptions.get(c);
+            if (!maybeOptions.isPresent()) {
                 continue;
             }
-            List<Map<String, String>> opts = maybeOptions.get();
+            List<Map<String, String>> opts = maybeOptions.values();
             int optCount = CollectionUtils.size(opts);
             String dictSheetName = "_dict";
             String formula = "'" + dictSheetName + "'!$" + CellReference.convertNumToColString(dictCol)
@@ -151,8 +148,28 @@ public class ExcelTemplateBuilder {
         }
     }
 
-    private static List<Optional<List<Map<String, String>>>> parseEnumOptions(List<ConfigField> fields) {
-        List<Optional<List<Map<String, String>>>> parsed = new ArrayList<>(CollectionUtils.size(fields));
+    /**
+     * 一个字段的 ENUM 选项解析结果：{@code present=false}（非 ENUM 或无配置）与
+     * {@code present=true} 且 {@code values} 为空集是两种不同状态 —— 空集仍占一列字典，只是没有可选项。
+     * 用私有 record 承载三态，不用 Optional 包集合。
+     */
+    private record EnumOptions(boolean present, List<Map<String, String>> values) {
+
+        private static EnumOptions unavailable() {
+            return new EnumOptions(false, List.of());
+        }
+
+        private static EnumOptions of(List<Map<String, String>> values) {
+            return new EnumOptions(true, values);
+        }
+
+        private boolean isPresent() {
+            return this.present;
+        }
+    }
+
+    private static List<EnumOptions> parseEnumOptions(List<ConfigField> fields) {
+        List<EnumOptions> parsed = new ArrayList<>(CollectionUtils.size(fields));
         for (ConfigField field : fields) {
             parsed.add(parseEnumOptions(field));
         }
@@ -160,12 +177,12 @@ public class ExcelTemplateBuilder {
     }
 
     /**
-     * 解析一次 ENUM 的 optionsJson，供 _dict 与 validation 共用；empty = 非 ENUM 或未配置，
-     * 空列表 = ENUM 已配置但没有任何选项。
+     * 解析一次 ENUM 的 optionsJson，供 _dict 与 validation 共用；not present = 非 ENUM 或未配置，
+     * present + 空列表 = ENUM 已配置但没有任何选项。
      */
-    private static Optional<List<Map<String, String>>> parseEnumOptions(ConfigField field) {
+    private static EnumOptions parseEnumOptions(ConfigField field) {
         if (field.getFieldType() != ConfigField.FieldType.ENUM || field.getOptionsJson() == null) {
-            return Optional.empty();
+            return EnumOptions.unavailable();
         }
         try {
             List<Map<String, String>> options = AiJsonUtils.OBJECT_MAPPER.readValue(field.getOptionsJson(),
@@ -174,7 +191,7 @@ public class ExcelTemplateBuilder {
             if (options == null || options.contains(null)) {
                 throw invalidOptions(field, null);
             }
-            return Optional.of(options);
+            return EnumOptions.of(options);
         } catch (JsonProcessingException ex) {
             throw invalidOptions(field, ex);
         }

@@ -71,6 +71,36 @@ class RedisChatMemoryRunUpsertTest {
 	}
 
 	@Test
+	void emptyActiveRunLookupStillTrimsToMaxMessages() {
+		List<Message> six = new ArrayList<>();
+		six.addAll(history("问1", "答1"));
+		six.addAll(history("问2", "答2"));
+		six.addAll(history("问3", "答3"));
+		this.repository.setActiveRunLookup(id -> java.util.Set.of());
+
+		this.repository.upsertRun(CID, A, six, 4, true);
+
+		assertThat(this.repository.findByConversationId(CID)).as("活跃 run 查询成功但为空集 ⇒ 不得冻结窗口")
+			.hasSize(4);
+	}
+
+	@Test
+	void unavailableActiveRunLookupSkipsTrimming() {
+		List<Message> six = new ArrayList<>();
+		six.addAll(history("问1", "答1"));
+		six.addAll(history("问2", "答2"));
+		six.addAll(history("问3", "答3"));
+		this.repository.setActiveRunLookup(id -> {
+			throw new IllegalStateException("active run lookup down");
+		});
+
+		this.repository.upsertRun(CID, A, six, 4, true);
+
+		assertThat(this.repository.findByConversationId(CID)).as("查询不可用 ⇒ 冻结窗口，不按空集裁剪")
+			.hasSize(6);
+	}
+
+	@Test
 	void earlierRunConvergingAfterTheLaterOneKeepsBothRounds() {
 		this.repository.upsertRun(CID, B, history("B问", "B答"), WINDOW, true);
 

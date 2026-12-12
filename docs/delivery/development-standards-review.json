@@ -1648,6 +1648,86 @@
           "reason": "本批唯一改动为方案文档，已逐段核对与 K3 复核结论一致（两处修改、三项修正、四场景、可量化验收）；K3 最终审查 APPROVED；本仓未跑测试与 E2E，PMD 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:737c7ea2035d3c5d1aada323fce9008798b6f508f98e9eb0fabe7f4f2cb03a8f",
+      "status": "reviewed",
+      "reason": "本批9个纳管文件（6个后端生产Java、2个前端生产文件、1个挂起事项文档），8个测试文件按 v4 排除。内容为上一轮 K3 确定修改的 5 项整改加本轮独立审查的 1 处日志脱敏阻断返修：Optional 承载集合改为私有结果 record（ExcelTemplateBuilder 的 EnumOptions、RedisChatMemoryRepository 的 PinnedRuns，三态与调用分支不变）；ContextCompactor 进度钩子与 AiConnectionProbe 四条网络失败路径补稳定 key 采样 WARN；生成式表单参数摘要与选择卡选项标签改为先取 GraphemeText.precedingBoundary 再 StringUtils.left（预算不变）；前端 parts.ts 五类阻断原因改用既有 ai.panel.toolResult.* 键；AiPanel 压缩计时改 Math.max(1, ceil)；AiConnectionProbe 的 WARN 改用同包 LogSafeThrowables.forLog 保留栈帧、去掉可能夹带 host/key 的 message 与 cause。挂起事项文档只登记 6 项待裁决事项，未施工。Optional 两项为类型重构，先写的特征测试在重构前即通过，证明基线三态本就正确，故无 RED（如实记录，未伪造成红）；其余四项均先见预期 RED 再 GREEN。证据为 runtime-logs/standards-full-remediation/remaining-standards-*.log 的逐项 RED/GREEN 与相邻单点日志、后端 compile BUILD SUCCESS、Checkstyle 0 违规、前端 typecheck/lint exit 0、后端 5 文件 IDEA Reformat 完成；DeepSeek 两轮审查均 APPROVED，K3 最终审查 APPROVED。曾因 item1b 两项与相邻五项合并运行被指出测试执行口径问题，随后已把这 7 个方法分别单点重跑（每条命令只含一个完整方法名），证据为 remaining-standards-method-*.log 的七个日志，均为 Tests run: 1、Failures: 0、Errors: 0、BUILD SUCCESS；旧合并运行日志仅作历史保留，不再作为单点证据引用。未运行全量测试与 E2E，PMD 为 NOT_RUN。",
+      "reviewedAt": "2026-12-12T18:54:55+08:00",
+      "reviewer": "DeepSeek agent-405；K3 agent-1724",
+      "specChanges": [
+        {
+          "change": "用户可见截断改为字素安全：GenerativeFormGuard 的参数摘要（上限 200 code unit）与 DefinitionSelectionForm 的选项标签（上限 100 code unit）先取 GraphemeText.precedingBoundary 再 StringUtils.left。",
+          "reason": "原 StringUtils.left/truncate 按 UTF-16 code unit 硬切，会把代理对劈成半个 emoji。",
+          "impact": "预算与省略号规则不变；仅字素跨边界时少 1 个 code unit，不再产生非法代理对；选择卡标签仍满足不超过 100 的现有校验。"
+        },
+        {
+          "change": "压缩计时由 Math.max(0, floor) 改为 Math.max(1, ceil)，与同屏思考计时口径一致。",
+          "reason": "floor 在 1.0 至 2.0 秒区间显示偏小，与 ReasoningHeader 的 ceil 口径不一致。",
+          "impact": "1.0 至 2.0 秒显示 2 秒；0 至 1 秒由纯压缩中文案变为附带已用 1 秒；不显示 0 秒。"
+        },
+        {
+          "change": "tool_result 被阻断的五类可见原因改用既有 ai.panel.toolResult.{TOOL_ALREADY_CLAIMED,RESOURCE_LOCKED,TARGET_INVALID,TOOL_KIND_MISMATCH,SCOPE_NOT_DISCLOSED} 键。",
+          "reason": "原实现硬编码中文，英文界面会出现中文；TOOL_KIND_MISMATCH 还绕过了 toolResult 键表。",
+          "impact": "阻断原因随语言切换；TOOL_KIND_MISMATCH 文案由请重新发起这项操作改为该操作需要由当前页面完成；状态、code 与渲染位置不变。"
+        },
+        {
+          "change": "日志面：ContextCompactor 进度钩子与 AiConnectionProbe 四条网络失败路径由静默或直接记录原始异常改为采样 WARN，并统一经 LogSafeThrowables.forLog 脱敏。",
+          "reason": "静默 catch 不可观测；直接记录原始 Throwable 会把用户配置的 host、URL 或 header 输入带进日志。",
+          "impact": "采样键为 context-compaction-progress-hook 与 ai-probe-<stage>；格式化消息仍只含 stage、elapsedMs、code；保留栈帧、去掉 message 与 cause；返回值、稳定 code、中断标记与采样键语义不变。"
+        },
+        {
+          "change": "Optional 承载集合改为私有结果 record：ExcelTemplateBuilder 用 EnumOptions(present, values)，RedisChatMemoryRepository 用 PinnedRuns(available, ids)。",
+          "reason": "规范要求 Optional 只承载单个非容器值；原类型让不可用与成功空集的区分依赖 Optional 语义，可读性差。",
+          "impact": "三态与调用分支完全不变，无行为变化；两项均无 RED，因为特征测试在重构前即通过。"
+        },
+        {
+          "change": "新增 docs/delivery/development-standards-pending-decisions-2026-12-12.md，登记 6 项待裁决事项。",
+          "reason": "把未批准事项集中留痕，避免散落在审查报告里被误当作施工清单。",
+          "impact": "纯文档，每项标注暂时挂起并列出候选方案与恢复裁决条件；本轮不实施任何一项。"
+        }
+      ],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/AiConnectionProbe.java", "status": "checked", "reason": "timeout/interrupted/execution/runtime 四条 catch 增加采样 WARN（stage、elapsedMs、稳定 code，不含 URL/key/上游原文）；WARN 最后参数改用同包 LogSafeThrowables.forLog 保留栈帧、去掉携带 host/key 的 message 与 cause；返回值、中断恢复与 catch 结构不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/context/ContextCompactor.java", "status": "checked", "reason": "withProgress 的进度钩子异常由静默改为稳定 key 采样 WARN 并保留 Throwable；摘要结果与返回路径不变，withStart 既有口径未动。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java", "status": "checked", "reason": "选项标签截断改为 GraphemeText.precedingBoundary 加 StringUtils.left，预算仍为 MAX_OPTION_TEXT_CHARS=100，选项顺序与编码回落逻辑不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormGuard.java", "status": "checked", "reason": "参数无法解析时的摘要截断改为字素边界，仍保留 200 code unit 上限与省略号；拒绝码与 issue 结构不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/memory/RedisChatMemoryRepository.java", "status": "checked", "reason": "活跃 run 查询由 Optional<Set> 改为私有 PinnedRuns(available, ids)：不可用跳过裁剪、成功空集正常裁剪、成功非空正常裁剪；upsert 合并与 CAS 分支未动。"},
+        {"path": "backend/src/main/java/com/example/configmgr/excel/ExcelTemplateBuilder.java", "status": "checked", "reason": "ENUM 选项由 Optional<List> 改为私有 EnumOptions(present, values)：非 ENUM 或无配置跳过字典列与校验，present 空集仍占一列且无数据行；生成的工作簿结构不变。"},
+        {"path": "frontend/src/components/AiPanel/AiPanel.vue", "status": "checked", "reason": "压缩计时改为 Math.max(1, ceil)，其余压缩文案分支未动；同屏思考计时口径保持原样。"},
+        {"path": "frontend/src/utils/parts.ts", "status": "checked", "reason": "五类阻断原因改用 BLOCKED_REASON_KEYS 映射到 ai.panel.toolResult.* 键，未知 code 回落 SCOPE_NOT_DISCLOSED；状态裁决、段写入与拒绝分支未动。"},
+        {"path": "docs/delivery/development-standards-pending-decisions-2026-12-12.md", "status": "checked", "reason": "新增挂起事项文档：仅 6 项（正常等待/停机 catch、日志摘要 grapheme、模型总并发 10、feedback.ts 异常日志、stale 等正常控制流、两个自写 CI 分析脚本），每项标注暂时挂起、列出当前发现/影响/互斥候选方案/恢复裁决条件；明确未批准施工，未新增问题，已完成项不列入。"}
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖；新增代码复用既有 GraphemeText、StringUtils、LogSampling、LogSafeThrowables 与 ai.panel.toolResult 键表；Optional 改为私有 record，未引入新工具库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "Optional 不再承载集合，改为带 isPresent/isAvailable 的私有 record，三态与调用分支不变；方法签名、可见性与布尔命名未改；Checkstyle 0 违规。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "两处静默 catch 改为采样 WARN 并保留 Throwable；探活日志改用 LogSafeThrowables.forLog，保留栈帧并去掉 message 与 cause，新增测试证明 execution 异常携带 host/key 时日志不再泄露；采样键、级别与返回值不变。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "用户可见变化仅三项：截断按字素边界、压缩计时向上取整、五类阻断原因走 i18n；文案不含技术话术，卡片结构与交互未变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未改 API、SSE 帧结构、Redis 键与 TTL、状态机与并发语义；memory 仓储仅把活跃 run 查询结果换成私有 record，裁剪行为保持三态。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "两处用户可见截断改为按字素边界取前缀，预算仍按 UTF-16 code unit 计，未改流式解析、增量解码或帧结构。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "四项行为改动均先写测试见 RED 再 GREEN（summaryProgressHookFailureIsLoggedAsWarnWithoutChangingTheOutcome、interruptedProbeLogsWarnAndKeepsTheUnreachableResult、warnProbeFailureLogStripsSensitiveThrowableContext、abbreviatedArgumentPreviewNeverSplitsAGrapheme、longOptionLabelIsTruncatedOnAGraphemeBoundary、阻断原因按 code 映射、压缩计时按秒向上取整）；Optional 两项特征测试在重构前即通过，无 RED，如实记录；相邻方法单点回归均通过（item1b 两项与相邻五项曾合并运行被指出口径问题后，已分别单点重跑，证据为 remaining-standards-method-*.log 七个日志，均 Tests run: 1 且 Failures/Errors 为 0；旧合并日志仅历史保留，不作单点证据）；后端 compile BUILD SUCCESS、Checkstyle 0 违规，前端 typecheck/lint exit 0，后端 5 文件 IDEA Reformat 完成；DeepSeek 两轮审查 APPROVED，K3 最终审查 APPROVED；未跑全量测试与 E2E，PMD 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }
