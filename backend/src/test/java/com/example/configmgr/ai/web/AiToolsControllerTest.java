@@ -5,7 +5,9 @@ import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.common.ApiResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 
 import java.util.List;
 import java.util.Map;
@@ -41,5 +43,38 @@ class AiToolsControllerTest {
 
         assertThat(tools).hasSize(1);
         assertThat(tools.getFirst().get("scopePatterns")).isEqualTo(List.of());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void apiResponseDropsTitleAndPinsAnnotationsVersion() {
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+            context.registerBean(ListTasksSample.class);
+            context.registerBean(ToolRegistry.class);
+            context.refresh();
+
+            ToolRegistry registry = context.getBean(ToolRegistry.class);
+            ApiResponse<Map<String, Object>> response =
+                    new AiToolsController(registry).tools("tasks", null, null, null);
+            Map<String, Object> body = response.getData();
+            assertThat(body.get("definitionsVersion")).isEqualTo("annotations");
+
+            List<Map<String, Object>> tools = (List<Map<String, Object>>) body.get("tools");
+            Map<String, Object> listTasks = tools.stream()
+                    .filter(item -> "list_tasks".equals(item.get("name")))
+                    .findFirst()
+                    .orElseThrow();
+            assertThat(listTasks).doesNotContainKey("title");
+            assertThat(listTasks.get("titleKey")).isEqualTo("tool.list_tasks.title");
+            assertThat(listTasks.get("riskLevel")).isEqualTo("READ");
+            assertThat(listTasks.get("channel")).isEqualTo("BACKEND");
+        }
+    }
+
+    static class ListTasksSample {
+        @Tool(name = "list_tasks", description = "按任务记录更新时间倒序列出最近的任务")
+        public String listTasks() {
+            return "ok";
+        }
     }
 }

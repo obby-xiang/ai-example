@@ -12,14 +12,13 @@ import java.util.Optional;
  * AI 工具名的<b>唯一注册定义</b>（后端所有消费方共用这一份字面量）。
  *
  * <h2>为什么要有它</h2>
- * 工具名同时出现在 {@code @Tool(name=…)}、{@code resources/ai/tools.yaml} 的
- * {@code toolKey}、闸门/预检常量、{@code GenerativeFormRules.TOOL_NAME} 与各前端守卫的
- * {@code SUPPORTED} 集合里。副本漂移时，守卫按旧名放行/拦截一个已改名的工具 —— 不报错，
- * 只表现为"某些调用静默不生效"。
+ * 工具名同时出现在 {@code @Tool(name=…)}、闸门/预检常量、
+ * {@code GenerativeFormRules.TOOL_NAME} 与各前端守卫的 {@code SUPPORTED} 集合里。
+ * 副本漂移时，守卫按旧名放行/拦截一个已改名的工具 —— 不报错，只表现为"某些调用静默不生效"。
  *
  * <p>注解要求编译期常量，故这里用 {@code public static final String}
- * （常量变量可合法出现在 {@code @Tool(name=…)} 里）；YAML 的 {@code toolKey} 无法引用 Java 常量，
- * 但 {@code ToolRegistry#applyOverrides} 会拒绝指向未注册工具的 toolKey —— 两侧因此仍收敛到本表。
+ * （常量变量可合法出现在 {@code @Tool(name=…)} 里）；
+ * {@code ToolRegistry} 在启动时校验本表与已注册回调集合完全一致，副本因此收敛到本表。
  *
  * <h2>范围</h2>
  * 本表登记<b>全部</b>后端 {@code @Tool} 名：{@code AiTools} 的业务/向导/表单/UI 工具与

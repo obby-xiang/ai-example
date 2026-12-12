@@ -141,11 +141,6 @@ const BLOCK_RULES = [
     match: (p) => p.startsWith('backend/src/main/java/com/example/configmgr/ai/'),
   },
   {
-    id: 'backend-ai-tools',
-    label: 'tool disclosure list (resources/ai/**; changing a description affects the prompt cache)',
-    match: (p) => p.startsWith('backend/src/main/resources/ai/'),
-  },
-  {
     id: 'backend-id',
     label: 'session ID issuance (common/id/**)',
     match: (p) => p.startsWith('backend/src/main/java/com/example/configmgr/common/id/'),

@@ -1,13 +1,10 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.tool.AiToolNames;
-import com.example.configmgr.ai.tool.ToolDefinitionOverride;
-import com.example.configmgr.ai.tool.YamlToolDefinitionSource;
 import com.example.configmgr.ai.tools.AiTools;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.tool.annotation.Tool;
 
-import java.util.List;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -69,26 +66,17 @@ class PromptRulePacksTest {
     }
 
     @Test
-    void toolDescriptionsAndYamlUseFixedFilterLaunchWorkflowAndVersion() throws NoSuchMethodException {
-        YamlToolDefinitionSource yamlSource = new YamlToolDefinitionSource();
-        List<ToolDefinitionOverride> overrides = List.of(yamlSource.load().find(AiToolNames.CREATE_TASK));
-        List<Tool> annotations = List.of(
-                AiTools.class.getMethod("createTask", String.class, String[].class,
+    void toolDescriptionsUseFixedFilterLaunchWorkflow() throws NoSuchMethodException {
+        Tool annotation = AiTools.class.getMethod("createTask", String.class, String[].class,
                         AiTools.CreateTaskFieldQueryCondition.class, Boolean.class, Long.class, Boolean.class,
-                        org.springframework.ai.chat.model.ToolContext.class).getAnnotation(Tool.class));
+                        org.springframework.ai.chat.model.ToolContext.class).getAnnotation(Tool.class);
 
-        for (ToolDefinitionOverride override : overrides) {
-            assertThat(override.description()).doesNotContain("set_conditions", "QUERY_COND", "SET_CONDITIONS");
-        }
-        assertThat(overrides.getFirst().description()).contains("多配置专属条件必须带属于所选 defCodes 的 defCode")
+        assertThat(annotation.description()).doesNotContain("set_conditions", "QUERY_COND", "SET_CONDITIONS")
+                .contains("多配置专属条件必须带属于所选 defCodes 的 defCode")
                 .contains("公共计税单元只在 conditions.fields 中使用 taxCalcCommunityCode")
                 .contains("也接受 EQ+单个字符串并由宿主归一为 IN 数组")
                 .contains("完整英文名/完整中文别名")
                 .doesNotContain("非空 conditions 只允许一个 defCode");
-        for (Tool annotation : annotations) {
-            assertThat(annotation.description()).doesNotContain("set_conditions", "QUERY_COND", "SET_CONDITIONS");
-        }
-        assertThat(yamlSource.version()).isEqualTo("2026-12-07.6");
     }
 
     @Test
@@ -128,21 +116,13 @@ class PromptRulePacksTest {
 
     @Test
     void navigateToAllowsPureSettingsAndImportPageTargets() throws NoSuchMethodException {
-        YamlToolDefinitionSource yamlSource = new YamlToolDefinitionSource();
-        ToolDefinitionOverride override = yamlSource.load().find(AiToolNames.NAVIGATE_TO);
         Tool annotation = AiTools.class.getMethod("navigateTo", String.class, Long.class)
                 .getAnnotation(Tool.class);
 
-        assertThat(override.description()).contains("settings_ai")
-                .doesNotContain("settings_ai_feedback")
-                .contains("import")
-                .contains("纯页面")
-                .contains("不绑定任务");
         assertThat(annotation.description()).contains("settings_ai")
                 .doesNotContain("settings_ai_feedback")
                 .contains("import")
                 .contains("纯页面")
                 .contains("不绑定任务");
-        assertThat(yamlSource.version()).isEqualTo("2026-12-07.6");
     }
 }

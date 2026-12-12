@@ -2,7 +2,6 @@ package com.example.configmgr.ai.run;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
-import java.util.List;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
@@ -11,8 +10,6 @@ import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 
 import com.example.configmgr.ai.tool.AiToolNames;
-import com.example.configmgr.ai.tool.ToolDefinitionOverride;
-import com.example.configmgr.ai.tool.YamlToolDefinitionSource;
 import com.example.configmgr.ai.tools.AiTools;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -45,18 +42,15 @@ class CreateTaskOpenWizardPromptContractTest {
 
     @Test
     void toolDefinitionsShareTheDefaultAndParameterOnlyDescribesItsShape() throws NoSuchMethodException {
-        ToolDefinitionOverride override = new YamlToolDefinitionSource().load().find(AiToolNames.CREATE_TASK);
         Method method = AiTools.class.getMethod("createTask", String.class, String[].class,
                 AiTools.CreateTaskFieldQueryCondition.class, Boolean.class, Long.class, Boolean.class,
                 ToolContext.class);
         Tool tool = method.getAnnotation(Tool.class);
 
-        for (String description : List.of(override.description(), tool.description())) {
-            assertThat(description).contains("默认新建")
-                    .contains("只有用户明确要求继续当前导出任务时才传 continuationOfTaskId")
-                    .contains("标题不是续接身份")
-                    .contains(DEFAULT_CONTINUATION);
-        }
+        assertThat(tool.description()).contains("默认新建")
+                .contains("只有用户明确要求继续当前导出任务时才传 continuationOfTaskId")
+                .contains("标题不是续接身份")
+                .contains(DEFAULT_CONTINUATION);
 
         Parameter continuation = method.getParameters()[4];
         ToolParam continuationParam = continuation.getAnnotation(ToolParam.class);
@@ -89,6 +83,5 @@ class CreateTaskOpenWizardPromptContractTest {
         assertThat(param.description()).contains("是否打开向导")
                 .contains("省略或 true 表示打开")
                 .contains("明确限定创建后停止时传 false");
-        assertThat(new YamlToolDefinitionSource().version()).isEqualTo("2026-12-07.6");
     }
 }

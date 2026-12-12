@@ -65,11 +65,8 @@ public class AiToolsController {
             ToolMeta meta = toolRegistry.getMeta(name);
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("name", name);
-            // 展示名唯一来源是前端 i18n `tool.<name>.title`；本端点只回 titleKey 与可选 title。
+            // 展示名唯一来源是前端 i18n `tool.<name>.title`；本端点只回 titleKey。
             item.put("titleKey", meta == null ? "tool." + name + ".title" : meta.getTitleKey());
-            if (meta != null && meta.getTitle() != null) {
-                item.put("title", meta.getTitle());
-            }
             item.put("lang", meta == null || meta.getLang() == null ? "zh" : meta.getLang());
             item.put("riskLevel", toolRegistry.riskOf(name).name());
             item.put("channel", toolRegistry.channelOf(name).name());

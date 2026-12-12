@@ -198,6 +198,127 @@
         "unicode-stream-parsing": {"status":"not-affected","reason":"未改SSE、Unicode或流解析；JSON按UTF-8读写并逐项校验。"},
         "verification-review": {"status":"checked","reason":"22条具名能力用例逐一单点运行；25归档493条与HEAD逐项深比较且493个fingerprint唯一；真实staged门禁读取归档并生成最终v4指纹a809c5de，迁移前仅因current空而拒绝，追加本记录后复验。check-docs仅允许既有4个历史命名命中；pre-commit、提交后CI范围另记真实结果，未运行项不冒称PASS。"}
       }
+    },
+    {
+      "fingerprint": "sha256:4f3337543f79686cf5d08e12abd51878d005d2b1e1190488e4b3a73992b0c83a",
+      "status": "reviewed",
+      "reason": "AI 工具定义收敛到 AiTools 注解：逐字迁回10条YAML有效description，删除tools.yaml及加载/覆盖/快照/对账类型，ToolRegistry固定definitionsVersion=annotations，ToolMeta/AiToolsController删除title；同步测试、CI、E2E与落地指南。13个纳管文件逐hunk审查；生产compile 382源文件SUCCESS；10条描述SHA 10/10匹配，13工具基线一致；独立DeepSeek与K3均APPROVED；主控E2E-L17单点1 passed(24.4s)。合入每日归档时仅将本记录转为2026-12-12的v4指纹，产品diff与既有历史不变。",
+      "reviewedAt": "2026-12-12T00:57:42+08:00",
+      "reviewer": "DeepSeek施工agent-384；独立DeepSeek agent-399；K3 agent-1722；主控v4集成",
+      "specChanges": [
+        {
+          "change": "GET /api/ai/tools 的 tools[] 不再输出 title 字段；ToolMeta.title 删除。",
+          "reason": "title 仅由 YAML 写入，前端展示一直使用 titleKey 对应 i18n；删除 YAML 后保留 title 只会是永远为 null 的冗余字段。",
+          "impact": "API 响应少一个可选字段；前端展示名不变。外部若有按 title 读取的脚本会取不到值（本仓无此消费）。"
+        },
+        {
+          "change": "GET /api/ai/tools 的 definitionsVersion 由 2026-12-07.6 变为固定值 annotations。",
+          "reason": "YAML 版本文件删除后不再有可变定义版本；保留字段用于诊断与 prompt 缓存排查。",
+          "impact": "响应字段仍在且非空；scripts/verification/ai-progressive-disclosure-eval.mjs 只要求非空字符串，不受影响。"
+        },
+        {
+          "change": "10 个非 KB 工具的模型侧 description 由 YAML 覆盖改为 AiTools 的 @Tool(description) 唯一来源。",
+          "reason": "删除外置定义源，消除双源漂移与启动期覆盖。",
+          "impact": "模型侧 payload 逐字不变（迁移前后具名基线一致）；后续改描述只需改注解。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/AiToolNames.java",
+          "status": "checked",
+          "reason": "仅更新类注释：删除 tools.yaml toolKey 与 applyOverrides 描述，改为 ToolRegistry 启动期校验本表与已注册回调一致；常量与 ALL 顺序未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolDefinitionOverride.java",
+          "status": "checked",
+          "reason": "删除仅服务 YAML 覆盖的记录类型；生产与测试消费已清空，compile 通过。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolDefinitionSource.java",
+          "status": "checked",
+          "reason": "删除仅服务外置定义加载的接口；不再保留空加载器或未来 DB 回退。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolMeta.java",
+          "status": "checked",
+          "reason": "删除 title 字段及其 YAML 注释；titleKey/lang/scopePatterns/riskLevel/channel/category 全部保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java",
+          "status": "checked",
+          "reason": "删除 ToolDefinitionSource 注入、applyOverrides、外部 description/schema/title/lang/status 覆盖与可变版本；definitionsVersion 固定 annotations；normalizeSchema、OverriddenToolCallback、披露/名称/风险/通道不变量保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolSchemaReconciler.java",
+          "status": "checked",
+          "reason": "删除仅用于 YAML inputSchema 与反射 schema 对账的类；YAML 删除后无消费。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolSnapshot.java",
+          "status": "checked",
+          "reason": "删除仅服务 YAML 加载结果的只读快照；不再保留空快照回退。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/YamlToolDefinitionSource.java",
+          "status": "checked",
+          "reason": "删除 classpath:ai/tools.yaml 加载器及其解析/校验逻辑；生产不再有 YAML 定义源。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java",
+          "status": "checked",
+          "reason": "10 条 @Tool description 按 YAML 实际解析结果逐字迁回；@ToolParam、方法签名及其他注解未改；迁移测试 RED→GREEN，13 工具基线前后一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiToolsController.java",
+          "status": "checked",
+          "reason": "删除条件 title 输出与注释；titleKey/lang/riskLevel/channel/scopePatterns/definitionsVersion 等其余诊断字段保留。"
+        },
+        {
+          "path": "backend/src/main/resources/ai/tools.yaml",
+          "status": "checked",
+          "reason": "删除已无加载器的 10 工具 YAML 定义文件；目录不再保留空壳。"
+        },
+        {
+          "path": "docs/delivery/06-新项目复用与落地指南.md",
+          "status": "checked",
+          "reason": "工具描述唯一来源改为 AiTools 注解；删除 YAML 条目迁移、version 升级、双源同步与 tools.yaml 配置行；历史带日期文档未回改。"
+        },
+        {
+          "path": "scripts/ci/check-d6-sync.mjs",
+          "status": "checked",
+          "reason": "删除无消费的 backend/src/main/resources/ai/** block 规则；其他 CI 规则未改，分类自检 1/1。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖；继续使用 Spring AI、Apache Commons 与既有工具链；SnakeYAML 依赖按批准方案保留未删。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "删除的是无消费类型与方法，未新增手写工具；ToolRegistry 方法规模下降，import、集合与空值处理沿用既有公共能力；definitionsVersion 改为私有常量，无新的可空/装箱问题。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "启动日志仍输出 registered N tools (definitions=annotations)；删除覆盖应用日志但未吞异常、未改用户可见错误文案；无新增日志采样或降级。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "API 删除冗余 title，但前端展示仍走 titleKey/i18n；E2E-L17 改为注解契约，仅删 displayName/title 期待，保留 titleKey/lang/risk/channel；无用户文案变化。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "仅工具注册表与 /api/ai/tools 元数据字段变化；未改 SSE、Redis 脚本、锁、事务、状态机或并发路径。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "中文描述按 YAML 有效字符串逐字复制并保持 UTF-8；未改流式分帧、代理对、字素簇或降级逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "13个纳管文件逐hunk审查；生产compile 382源文件SUCCESS；13工具基线一致、10条描述SHA 10/10匹配；API契约、decorator及受影响语义方法逐一GREEN；主控E2E-L17单点1 passed(24.4s)，VL三件套正常启停；独立DeepSeek与K3终审APPROVED。每日归档合入后按v4重算指纹4f333754，真实模型多跳、多实例等未运行项不冒称PASS。"
+        }
+      }
     }
   ]
 }

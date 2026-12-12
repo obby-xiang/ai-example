@@ -26,7 +26,6 @@ function mark(tag: string): string {
 
 interface ToolView {
   name: string
-  displayName: string
   titleKey: string
   lang: string
   riskLevel: string
@@ -290,16 +289,14 @@ test.describe('@stub L 工具全量面（12b）', () => {
     expect(String(denied.result)).toContain('不支持下载导出文件')
   })
 
-  test('E2E-L17 工具定义 YAML 覆盖生效：标题/风险/通道与覆盖声明一致', async ({ request }) => {
+  test('E2E-L17 工具定义注解契约：titleKey/语言/风险/通道与注解一致', async ({ request }) => {
     const data = await toolsFor(request, 'page=tasks')
     const listTasks = data.tools.find((tool) => tool.name === 'list_tasks')
-    // YAML（backend/src/main/resources/ai/tools.yaml）里 list_tasks 的 title 是「列出任务」
-    expect(listTasks?.displayName).toBe('列出任务')
     expect(listTasks?.titleKey).toBe('tool.list_tasks.title')
     expect(listTasks?.lang).toBe('zh')
     const createTask = data.tools.find((tool) => tool.name === 'create_task')
-    expect(createTask?.displayName).toBe('创建任务')
-    // 覆盖只改 UI 面，不改风险/通道
+    expect(createTask?.titleKey).toBe('tool.create_task.title')
+    // 展示名只走前端 i18n，风险/通道来自注解
     expect(listTasks?.riskLevel).toBe('READ')
     expect(listTasks?.channel).toBe('BACKEND')
   })

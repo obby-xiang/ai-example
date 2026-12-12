@@ -50,10 +50,9 @@ public class ToolRegistry implements SmartInitializingSingleton {
     private ApplicationContext applicationContext;
 
     /**
-     * 工具定义覆盖源（YAML 阶段；缺失 ⇒ 空快照 ⇒ 全部回落注解）。
+     * 工具定义唯一来源是注解，诊断面 / 日志使用固定版本标识。
      */
-    @Autowired(required = false)
-    private ToolDefinitionSource toolDefinitionSource;
+    private static final String DEFINITIONS_VERSION = "annotations";
 
     @Autowired(required = false)
     private KbService kbService;
@@ -61,11 +60,6 @@ public class ToolRegistry implements SmartInitializingSingleton {
     // name -> (meta, callback)
     private final Map<String, ToolMeta> metaMap = new LinkedHashMap<>();
     private final Map<String, ToolCallback> callbackMap = new LinkedHashMap<>();
-
-    /**
-     * 已应用的快照版本（诊断面 / 日志用；空快照 = "annotations"）。
-     */
-    private String snapshotVersion = "annotations";
 
     @Override
     public void afterSingletonsInstantiated() {
@@ -91,10 +85,9 @@ public class ToolRegistry implements SmartInitializingSingleton {
                     + "; startup aborted because missing tools are harder to diagnose than a startup failure",
                     failures.getFirst());
         }
-        applyOverrides();
         assertDisclosureConsistency();
         assertNameRegistryConsistency();
-        log.info("ToolRegistry: registered {} tools (definitions={})", callbackMap.size(), snapshotVersion);
+        log.info("ToolRegistry: registered {} tools (definitions={})", callbackMap.size(), DEFINITIONS_VERSION);
     }
 
     private void handleBeanFailure(String beanName, RuntimeException error, List<String> failedToolBeans,
@@ -390,66 +383,10 @@ public class ToolRegistry implements SmartInitializingSingleton {
     }
 
     /**
-     * 应用外置定义（YAML）：只换送模型的 definition 与 UI 标题，**执行路径不动**。
-     *
-     * <p>
-     * 三条校验（只对"写了覆盖"的条目生效）：
-     * ① toolKey 必须能对上已注册的模型侧 name（否则覆盖永远不生效，属配置错误）；
-     * ② 提供 inputSchema 时与反射生成的对账（property 名/类型 + required 集合），不一致**启动失败**；
-     * ③ status 非 published 的条目忽略。
-     */
-    private void applyOverrides() {
-        if (toolDefinitionSource == null) {
-            return;
-        }
-        ToolSnapshot snapshot = toolDefinitionSource.load();
-        this.snapshotVersion = snapshot.isEmpty() ? "annotations" : snapshot.version();
-        for (ToolDefinitionOverride override : snapshot.byToolKey().values()) {
-            String modelName = override.effectiveModelName();
-            ToolCallback original = callbackMap.get(modelName);
-            if (original == null) {
-                throw new IllegalStateException("Tool definition override targets an unregistered tool: " + override.toolKey()
-                        + " (modelName=" + modelName + ")");
-            }
-            if (!override.isPublished()) {
-                if (log.isDebugEnabled()) {
-                    log.debug("tool definition override skipped: {} status={} (not in snapshot)", override.toolKey(), override.status());
-                }
-                continue;
-            }
-            ToolMeta meta = metaMap.get(modelName);
-            if (meta != null) {
-                meta.setTitleKey(override.effectiveTitleKey());
-                meta.setTitle(override.title());
-                meta.setLang(StringUtils.defaultString(override.lang(), "zh"));
-            }
-            ToolDefinition reflected = original.getToolDefinition();
-            String schema = reflected.inputSchema();
-            if (override.hasSchema()) {
-                ToolSchemaReconciler.reconcile(override.toolKey(), reflected.inputSchema(), override.inputSchema());
-                // 覆盖 schema 同样过归一化：外置定义也可能带参数级 $defs（同一把 $ref 口径）。
-                schema = ToolSchemaNormalizer.normalize(override.toolKey(), override.inputSchema());
-            }
-            if (!override.hasDescription() && !override.hasSchema()) {
-                continue;
-            }
-            ToolDefinition overridden = DefaultToolDefinition.builder()
-                    .name(reflected.name())
-                    .description(override.hasDescription() ? override.description() : reflected.description())
-                    .inputSchema(schema)
-                    .build();
-            callbackMap.put(modelName, new OverriddenToolCallback(original, overridden));
-            log.info("tool definition override applied: {} description={} schema={}", modelName,
-                    override.hasDescription() ? "overridden" : "annotation",
-                    override.hasSchema() ? "overridden" : "reflection");
-        }
-    }
-
-    /**
-     * 快照版本（诊断面 `GET /api/ai/tools` 可观测；改描述会击穿 prompt 缓存）。
+     * 定义版本（诊断面 `GET /api/ai/tools` 可观测；唯一来源是注解）。
      */
     public String snapshotVersion() {
-        return snapshotVersion;
+        return DEFINITIONS_VERSION;
     }
 
     /**
