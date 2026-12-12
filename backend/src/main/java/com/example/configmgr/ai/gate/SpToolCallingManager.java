@@ -68,7 +68,6 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
-import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -637,7 +636,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             }
             List<ToolCallback> frozen = ObjectUtils.getIfNull(options.getToolCallbacks(), List.of());
             if (frozen.stream().anyMatch(callback -> callback != null && toolName != null
-                    && Strings.CS.equals(toolName, toolNameOf(callback)))) {
+                    && Objects.equals(toolName, toolNameOf(callback)))) {
                 return prompt;
             }
             String runId = runIdOf(prompt);
@@ -656,7 +655,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             // 仍解析不到（该工具现在本来就不该被披露）⇒ 保留原 options，让既有失败口径如实回填，
             // 不在这里伪造"可解析"；集合没变化 ⇒ 也不必复制 options
             if (merged.stream().noneMatch(callback -> callback != null && toolName != null
-                    && Strings.CS.equals(toolName, toolNameOf(callback)))) {
+                    && Objects.equals(toolName, toolNameOf(callback)))) {
                 return prompt;
             }
             if (Objects.equals(names(merged), names(frozen))) {
@@ -937,7 +936,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private void resolveCreateTaskReferences(String runId, AiContext context, PendingToolCall pending) {
-        if (!Strings.CS.equals(TOOL_CREATE_TASK, pending.getName())) {
+        if (!Objects.equals(TOOL_CREATE_TASK, pending.getName())) {
             return;
         }
         pending.setArguments(withFixedExportType(pending.getArguments()));
@@ -1026,7 +1025,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private static boolean isCreateTaskReferenceBlocked(PendingToolCall pending) {
-        return Strings.CS.equals(CreateTaskReferenceResolver.FAILED_CODE, pending.getCode());
+        return Objects.equals(CreateTaskReferenceResolver.FAILED_CODE, pending.getCode());
     }
 
     private void prepareBatch(ToolBatchState state, List<PendingToolCall> pendings) {
@@ -1057,7 +1056,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             state.preflightBlocked.add(pending.getToolCallId());
             return true;
         }
-        if (state.budgetArmed || this.preflight == null || !Strings.CS.equals(PendingToolCall.KIND_CONFIRM, pending.getKind())
+        if (state.budgetArmed || this.preflight == null || !Objects.equals(PendingToolCall.KIND_CONFIRM, pending.getKind())
                 || !ToolPreflightService.isSupported(pending.getName())
                 || !this.toolRegistry.isContextMatched(pending.getName(), state.context)) {
             return false;
@@ -1065,11 +1064,11 @@ public class SpToolCallingManager implements ToolCallingManager {
         this.beacon.markPassiveActivity(state.runId);
         ToolPreflightService.PreflightReport report;
         try {
-            if (Strings.CS.equals(AiToolNames.START_EXPORT, pending.getName())
+            if (Objects.equals(AiToolNames.START_EXPORT, pending.getName())
                     && RunContextRefresher.hasExportFilterDraftWriteFailure(state.context)) {
                 throw new IllegalStateException("Export filter draft write failed; launch remains blocked");
             }
-            if (Strings.CS.equals(AiToolNames.START_EXPORT, pending.getName())) {
+            if (Objects.equals(AiToolNames.START_EXPORT, pending.getName())) {
                 pending.setArguments(this.preflight.prepareExport(state.snapshot.getSessionId(), state.runId,
                         pending.getArguments(), state.context));
             }
@@ -1097,8 +1096,8 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private boolean isCreateTaskBlocked(ToolBatchState state, PendingToolCall pending) {
-        if (state.budgetArmed || !Strings.CS.equals(TOOL_CREATE_TASK, pending.getName())
-                || !Strings.CS.equals(PendingToolCall.KIND_CONFIRM, pending.getKind())) {
+        if (state.budgetArmed || !Objects.equals(TOOL_CREATE_TASK, pending.getName())
+                || !Objects.equals(PendingToolCall.KIND_CONFIRM, pending.getKind())) {
             return false;
         }
         if (!state.createTaskChecked) {
@@ -1115,7 +1114,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private boolean isFrontendSkipped(ToolBatchState state, PendingToolCall pending) {
-        if (state.budgetArmed || !Strings.CS.equals(PendingToolCall.KIND_FRONTEND, pending.getKind())) {
+        if (state.budgetArmed || !Objects.equals(PendingToolCall.KIND_FRONTEND, pending.getKind())) {
             return false;
         }
         FrontendToolGuard.Verdict verdict = inspectFrontendArguments(pending, state.context);
@@ -1171,9 +1170,9 @@ public class SpToolCallingManager implements ToolCallingManager {
     private boolean hasUnexecutedCreateTask(String runId) {
         try {
             for (PendingToolCall pending : this.store.pendings(runId)) {
-                if (pending != null && Strings.CS.equals(TOOL_CREATE_TASK, pending.getName()) && !pending.isExecuted()
-                        && (Strings.CS.equals(PendingToolCall.PENDING, pending.getStatus())
-                        || Strings.CS.equals(PendingToolCall.APPROVED, pending.getStatus()))) {
+                if (pending != null && Objects.equals(TOOL_CREATE_TASK, pending.getName()) && !pending.isExecuted()
+                        && (Objects.equals(PendingToolCall.PENDING, pending.getStatus())
+                        || Objects.equals(PendingToolCall.APPROVED, pending.getStatus()))) {
                     return true;
                 }
             }
@@ -1189,9 +1188,9 @@ public class SpToolCallingManager implements ToolCallingManager {
             return null;
         }
         for (PendingToolCall previous : ObjectUtils.getIfNull(history, List.<PendingToolCall>of())) {
-            if (previous != null && !Strings.CS.equals(candidate.getToolCallId(), previous.getToolCallId())
-                    && Strings.CS.equals(candidate.getName(), previous.getName())
-                    && Strings.CS.equals(candidate.getArguments(), previous.getArguments())
+            if (previous != null && !Objects.equals(candidate.getToolCallId(), previous.getToolCallId())
+                    && Objects.equals(candidate.getName(), previous.getName())
+                    && Objects.equals(candidate.getArguments(), previous.getArguments())
                     && previous.effectiveOutcome() == ToolOutcome.OK && previous.getResultText() != null) {
                 return previous;
             }
@@ -1327,8 +1326,8 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private void skipHaltedPending(ToolBatchState state, PendingToolCall pending) {
-        boolean skippedNow = !pending.isExecuted() && (Strings.CS.equals(PendingToolCall.PENDING, pending.getStatus())
-                || Strings.CS.equals(PendingToolCall.APPROVED, pending.getStatus()));
+        boolean skippedNow = !pending.isExecuted() && (Objects.equals(PendingToolCall.PENDING, pending.getStatus())
+                || Objects.equals(PendingToolCall.APPROVED, pending.getStatus()));
         state.responses.add(skipAsUpstreamFailed(state.runId, pending, state.haltedBy));
         if (skippedNow) {
             traceToolSkipped(state.runId, state.snapshot.getSessionId(), pending, ToolOutcome.CODE_UPSTREAM_FAILED);
@@ -1389,8 +1388,8 @@ public class SpToolCallingManager implements ToolCallingManager {
         this.beacon.enter(state.runId, pending.getName(), pending.getKind());
         AiTrace.eventOn(state.runId, state.snapshot.getSessionId(), "tool_call_start", "toolCallId",
                 pending.getToolCallId(), "tool", pending.getName(), "kind", pending.getKind(), "approval",
-                Strings.CS.equals(PendingToolCall.KIND_CONFIRM, pending.getKind())
-                        || Strings.CS.equals(PendingToolCall.KIND_FRONTEND, pending.getKind()), "index", CollectionUtils.size(state.responses));
+                Objects.equals(PendingToolCall.KIND_CONFIRM, pending.getKind())
+                        || Objects.equals(PendingToolCall.KIND_FRONTEND, pending.getKind()), "index", CollectionUtils.size(state.responses));
         long startedAt = System.currentTimeMillis();
         String text = invokeLiveTool(state, pending, startedAt);
         settleLiveResponse(state, pending, text, startedAt, batchSize);
@@ -1572,7 +1571,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         List<String> ids = new ArrayList<>(CollectionUtils.size(pendings));
         for (PendingToolCall pending : pendings) {
             String kind = pending.getKind();
-            if ((Strings.CS.equals(PendingToolCall.KIND_CONFIRM, kind) || Strings.CS.equals(PendingToolCall.KIND_FRONTEND, kind))
+            if ((Objects.equals(PendingToolCall.KIND_CONFIRM, kind) || Objects.equals(PendingToolCall.KIND_FRONTEND, kind))
                     && pending.getToolCallId() != null) {
                 ids.add(pending.getToolCallId());
             }
@@ -1597,7 +1596,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             return false;
         }
         ToolOutcome outcome = pending.effectiveOutcome();
-        return Strings.CS.equals(PendingToolCall.REJECTED, pending.getStatus()) && outcome == ToolOutcome.REJECTED
+        return Objects.equals(PendingToolCall.REJECTED, pending.getStatus()) && outcome == ToolOutcome.REJECTED
                 || outcome == ToolOutcome.FAILED && !outcome.retryable(pending.effectiveCode());
     }
 
@@ -1612,8 +1611,8 @@ public class SpToolCallingManager implements ToolCallingManager {
      */
     public ToolResponseMessage.ToolResponse skipAsUpstreamFailed(String runId, PendingToolCall pending,
                                                                  PendingToolCall upstream) {
-        if (pending.isExecuted() || !Strings.CS.equals(PendingToolCall.PENDING, pending.getStatus())
-                && !Strings.CS.equals(PendingToolCall.APPROVED, pending.getStatus())) {
+        if (pending.isExecuted() || !Objects.equals(PendingToolCall.PENDING, pending.getStatus())
+                && !Objects.equals(PendingToolCall.APPROVED, pending.getStatus())) {
             String existing = frameText(pending.getResultText());
             return new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
                     modelData(pending, existing));
@@ -1731,7 +1730,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         for (Map<String, Object> record : ledger) {
             if (Objects.equals(TOOL_CREATE_TASK, record.get("name"))
-                    && Strings.CS.equals(ToolOutcome.OK.wire(), String.valueOf(record.get("outcome")))) {
+                    && Objects.equals(ToolOutcome.OK.wire(), String.valueOf(record.get("outcome")))) {
                 Long taskId = createdTaskIdOf(record.get(PendingToolCall.CREATED_TASK_ID));
                 return taskId == null ? CreateTaskInRun.unknown() : new CreateTaskInRun(true, taskId, false);
             }
@@ -1753,7 +1752,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             return Long.valueOf(StringUtils.trim(String.valueOf(raw)));
         } catch (NumberFormatException ex) {
             log.warn("tool context long value is not numeric; treating it as null valueLength={}",
-                    StringUtils.length(String.valueOf(raw)), ex);
+                    String.valueOf(raw).length(), ex);
             return null;
         }
     }
@@ -1865,7 +1864,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             }
             state.needRejudge = false;
             boolean overflow = state.decision.action() == TurnBudgetPlan.Action.OVERFLOW
-                    && Strings.CS.equals(TurnBudgetPlan.REASON_OVERFLOW, state.decision.reason());
+                    && Objects.equals(TurnBudgetPlan.REASON_OVERFLOW, state.decision.reason());
             if ((state.decision.action() == TurnBudgetPlan.Action.CLEAR_TOOL_RESULTS || overflow)
                     && state.cleared == 0 && !state.clearAttempted && state.protectedIds != null
                     && applyTurnClear(runId, state, commit)) {
@@ -2466,8 +2465,8 @@ public class SpToolCallingManager implements ToolCallingManager {
             Set<String> ids = new HashSet<>();
             for (PendingToolCall pending : this.store.pendingsLenient(runId)) {
                 // 与轮首同一"未决"口径：待处理，或已批准但尚未执行（用户可能正在复核）
-                boolean unresolved = Strings.CS.equals(PendingToolCall.PENDING, pending.getStatus())
-                        || (Strings.CS.equals(PendingToolCall.APPROVED, pending.getStatus()) && !pending.isExecuted());
+                boolean unresolved = Objects.equals(PendingToolCall.PENDING, pending.getStatus())
+                        || (Objects.equals(PendingToolCall.APPROVED, pending.getStatus()) && !pending.isExecuted());
                 if (unresolved && pending.getToolCallId() != null) {
                     ids.add(pending.getToolCallId());
                 }
@@ -2537,8 +2536,8 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (source == null) {
             return total;
         }
-        boolean humanWait = Strings.CS.equals(PendingToolCall.KIND_CONFIRM, source.getKind())
-                || Strings.CS.equals(PendingToolCall.KIND_FRONTEND, source.getKind());
+        boolean humanWait = Objects.equals(PendingToolCall.KIND_CONFIRM, source.getKind())
+                || Objects.equals(PendingToolCall.KIND_FRONTEND, source.getKind());
         if (!humanWait) {
             return total;
         }
@@ -2584,7 +2583,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                                   RuntimeException error) {
         long ms = Math.max(0L, System.currentTimeMillis() - startedAtMs);
         boolean cancelled = error instanceof StreamViolationException violation
-                && Strings.CS.equals(StreamViolationException.CANCELLED, violation.getCode());
+                && Objects.equals(StreamViolationException.CANCELLED, violation.getCode());
         PendingToolCall settled;
         try {
             settled = this.store.pendingLenient(runId, pending.getToolCallId());
@@ -2601,7 +2600,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         PendingToolCall source = settled;
         // 用户拒绝是"该动作被否"，不是"整轮被停止"：结算行必须保留 rejected，与 park 决策路径同口径。
-        boolean rejected = Strings.CS.equals(PendingToolCall.REJECTED, source.getStatus());
+        boolean rejected = Objects.equals(PendingToolCall.REJECTED, source.getStatus());
         boolean runCancelled = cancelled && !rejected;
         String outcome = rejected ? ToolOutcome.REJECTED.wire()
                 : runCancelled ? ToolOutcome.CANCELLED.wire() : ToolOutcome.FAILED.wire();
@@ -2611,7 +2610,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                 pending.getToolCallId(), "tool", pending.getName(), "kind", pending.getKind(), "ms", ms, "execMs", ms,
                 "skipped", false, "ok", false, "outcome", outcome, "code", code, "executed", source.isExecuted(),
                 "chars", 0, "cancelled", runCancelled);
-        if (Strings.CS.equals(PendingToolCall.PENDING, source.getStatus())) {
+        if (Objects.equals(PendingToolCall.PENDING, source.getStatus())) {
             line.run();
         } else {
             ToolCallEndTrace.emitCustomOnce(this.settlementObservations, runId, pending.getToolCallId(),
@@ -2776,8 +2775,8 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private static void throwIfUserDecision(PendingToolCall resolved) {
-        if (Strings.CS.equals(PendingToolCall.FRONTEND_CANCELLED, resolved.getStatus())
-                || Strings.CS.equals(PendingToolCall.REJECTED, resolved.getStatus())) {
+        if (Objects.equals(PendingToolCall.FRONTEND_CANCELLED, resolved.getStatus())
+                || Objects.equals(PendingToolCall.REJECTED, resolved.getStatus())) {
             throw new StreamViolationException(StreamViolationException.CANCELLED,
                     "User decision received; closing this turn as cancelled", false);
         }
@@ -2897,7 +2896,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      */
     private String awaitConfirm(String runId, Prompt prompt, PendingToolCall pending, AiContext context) {
         PendingToolCall resolved = this.gate.awaitDecision(runId, pending);
-        if (Strings.CS.equals(PendingToolCall.APPROVED, resolved.getStatus())) {
+        if (Objects.equals(PendingToolCall.APPROVED, resolved.getStatus())) {
             return executeOnce(runId, prompt, resolved, context);
         }
         throwIfUserDecision(resolved);
@@ -3047,7 +3046,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         // ⓪ 入口 kind 硬闸（入口 kind 校验批）：前端通道工具的桩体永不由后端执行。
         // 位置在台账重放与认领<b>之前</b>：既不能"重放"一条历史成功台账把假执行说成成功，
         // 也不能占认领、写新台账。正常路径走不到这里（FRONTEND 走 awaitFrontend），本闸是兜底。
-        if (Strings.CS.equals(PendingToolCall.KIND_FRONTEND, pending.getKind())) {
+        if (Objects.equals(PendingToolCall.KIND_FRONTEND, pending.getKind())) {
             log.warn("refused backend execution for frontend-channel tool (explicitly blocked, no ledger row) runId={} toolCallId={} name={} status={}",
                     runId, pending.getToolCallId(), pending.getName(), pending.getStatus());
             return settleBlocked(runId, pending, ToolOutcome.CODE_TOOL_KIND_MISMATCH, KIND_MISMATCH_TEXT);
@@ -3061,7 +3060,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         // start_export 已退出模型工具注册：只有精确的宿主筛选确认卡（host 条目 + APPROVED）
         // 才能在 claimed execution 叶直接启动；模型直调/PENDING/拒绝/取消一律不执行。
         // 闸门放在 confirmed draft 读取之前：非宿主条目不得触碰草案/预检，也不得被别的阻断文案掩盖。
-        if (Strings.CS.equals(AiToolNames.START_EXPORT, pending.getName()) && !isHostStartApproved(runId, pending)) {
+        if (Objects.equals(AiToolNames.START_EXPORT, pending.getName()) && !isHostStartApproved(runId, pending)) {
             log.warn("refused non-host start_export execution (model tool retired) runId={} toolCallId={} status={}",
                     runId, pending.getToolCallId(), pending.getStatus());
             return settleBlocked(runId, pending, ToolOutcome.CODE_SCOPE_NOT_DISCLOSED, NON_HOST_START_EXPORT_TEXT);
@@ -3124,15 +3123,15 @@ public class SpToolCallingManager implements ToolCallingManager {
      */
     private boolean isHostStartApproved(String runId, PendingToolCall pending) {
         return pending != null
-                && Strings.CS.equals(AiToolNames.START_EXPORT, pending.getName())
-                && Strings.CS.equals(PendingToolCall.KIND_CONFIRM, pending.getKind())
-                && Strings.CS.equals(PendingToolCall.APPROVED, pending.getStatus())
+                && Objects.equals(AiToolNames.START_EXPORT, pending.getName())
+                && Objects.equals(PendingToolCall.KIND_CONFIRM, pending.getKind())
+                && Objects.equals(PendingToolCall.APPROVED, pending.getStatus())
                 && ExportStartForm.isHostLaunchApproved(this.store, runId, pending);
     }
 
     private String applyConfirmedExportInput(String runId, PendingToolCall pending, AiContext context) {
-        if (!Strings.CS.equals(AiToolNames.START_EXPORT, pending.getName())
-                || !Strings.CS.equals(PendingToolCall.APPROVED, pending.getStatus())) {
+        if (!Objects.equals(AiToolNames.START_EXPORT, pending.getName())
+                || !Objects.equals(PendingToolCall.APPROVED, pending.getStatus())) {
             return null;
         }
         try {
@@ -3205,7 +3204,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             // 已认领/已执行/认领表已有 → 绝不伪装未执行；交给既有 claim 失败与对账口径。
             return null;
         }
-        if (Strings.CS.equals(PendingToolCall.CANCELLED, fresh.getStatus())) {
+        if (Objects.equals(PendingToolCall.CANCELLED, fresh.getStatus())) {
             // 存储里已经是取消终态、且没有任何执行证据（调用方手里是旧的 APPROVED/PENDING 副本）：
             // 不认领、不执行，直接返回既有取消文本。在这里返回 null ⇒ 掉回 tryClaimExecution，
             // 会把一条已取消的调用真正执行掉。
@@ -3214,8 +3213,8 @@ public class SpToolCallingManager implements ToolCallingManager {
                     pending.getName(), pending.getToolCallId());
             return StringUtils.defaultIfBlank(text, CANCELLED_BEFORE_CLAIM_TEXT);
         }
-        if (!Strings.CS.equals(PendingToolCall.PENDING, fresh.getStatus())
-                && !Strings.CS.equals(PendingToolCall.APPROVED, fresh.getStatus())) {
+        if (!Objects.equals(PendingToolCall.PENDING, fresh.getStatus())
+                && !Objects.equals(PendingToolCall.APPROVED, fresh.getStatus())) {
             return null;
         }
         fresh.setStatus(PendingToolCall.CANCELLED);
@@ -3275,7 +3274,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         PendingToolCall fresh = freshForSettlement(runId, jobScope.prompt(), pending, execution, jobScope);
         // start_export 已退出工具注册：riskOf 对未登记工具回落 READ，必须显式排除宿主启动，
         // 保证作业启动后的非 READ 结算不会被取消丢弃（respectCancel=false）。
-        boolean respectCancel = !Strings.CS.equals(AiToolNames.START_EXPORT, pending.getName())
+        boolean respectCancel = !Objects.equals(AiToolNames.START_EXPORT, pending.getName())
                 && this.toolRegistry.riskOf(pending.getName()) == ToolMeta.RiskLevel.READ;
         if (!this.store.isExecutionCompletedWithLedger(runId, fresh, execution.text(), claimedEpoch, claimedBy,
                 respectCancel)) {
@@ -3333,7 +3332,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private ToolExecution executeClaimedTool(String runId, Prompt prompt, PendingToolCall pending, long claimedAtMs) {
-        if (Strings.CS.equals(AiToolNames.START_EXPORT, pending.getName())) {
+        if (Objects.equals(AiToolNames.START_EXPORT, pending.getName())) {
             return executeHostStartExport(runId, prompt, pending, claimedAtMs);
         }
         try {
@@ -3428,9 +3427,9 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (CollectionUtils.isEmpty(input.items())) {
             return base;
         }
-        boolean confirmed = Strings.CS.equals(PendingToolCall.KIND_CONFIRM, pending.getKind())
-                && (Strings.CS.equals(PendingToolCall.APPROVED, pending.getStatus())
-                || Strings.CS.equals(PendingToolCall.EXECUTED, pending.getStatus()));
+        boolean confirmed = Objects.equals(PendingToolCall.KIND_CONFIRM, pending.getKind())
+                && (Objects.equals(PendingToolCall.APPROVED, pending.getStatus())
+                || Objects.equals(PendingToolCall.EXECUTED, pending.getStatus()));
         String codes = StringUtils.join(input.items().stream()
                 .map(ExportJobInput.Item::defCode)
                 .filter(StringUtils::isNotBlank)
@@ -3688,7 +3687,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         fresh.setOutcome(pending.getOutcome());
         fresh.setCode(pending.getCode());
-        if (execution.ok() && Strings.CS.equals(TOOL_CREATE_TASK, pending.getName())) {
+        if (execution.ok() && Objects.equals(TOOL_CREATE_TASK, pending.getName())) {
             fresh.setCreatedTaskId(createdTaskIdOf(((ToolCallingChatOptions) prompt.getOptions()).getToolContext()
                     .get(PendingToolCall.CREATED_TASK_ID)));
         }
@@ -3700,14 +3699,14 @@ public class SpToolCallingManager implements ToolCallingManager {
         fresh.setExecuted(true);
         fresh.setExecutedBy(this.store.instanceId());
         fresh.setExecutedAtMs(System.currentTimeMillis());
-        fresh.setReason(Strings.CS.equals(PendingToolCall.KIND_BACKEND, fresh.getKind()) ? "IN_PROCESS_EXECUTION" : fresh.getReason());
-        if (Strings.CS.equals(PendingToolCall.KIND_BACKEND, fresh.getKind())) {
+        fresh.setReason(Objects.equals(PendingToolCall.KIND_BACKEND, fresh.getKind()) ? "IN_PROCESS_EXECUTION" : fresh.getReason());
+        if (Objects.equals(PendingToolCall.KIND_BACKEND, fresh.getKind())) {
             fresh.setStatus(PendingToolCall.EXECUTED);
             fresh.setResolvedAtMs(fresh.getExecutedAtMs());
         }
         // 同步不可识别结果（如 null Job）：调用已返回，条目按既有 EXECUTED 状态落库，
         // 结局仍由 outcome=UNKNOWN 表达，不伪造成功、也不写成超时。
-        if (Strings.CS.equals(PendingToolCall.EXECUTED, pending.getStatus())) {
+        if (Objects.equals(PendingToolCall.EXECUTED, pending.getStatus())) {
             fresh.setStatus(PendingToolCall.EXECUTED);
             fresh.setResolvedAtMs(fresh.getExecutedAtMs());
         }
@@ -4163,7 +4162,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                 .map(ToolResponseMessage.class::cast)
                 .flatMap(message -> message.getResponses().stream())
                 .filter(response -> pending.getToolCallId() != null
-                        && Strings.CS.equals(pending.getToolCallId(), response.id()))
+                        && Objects.equals(pending.getToolCallId(), response.id()))
                 .map(ToolResponseMessage.ToolResponse::responseData)
                 .findFirst()
                 .orElse(null);
@@ -4302,8 +4301,8 @@ public class SpToolCallingManager implements ToolCallingManager {
         // kind 缺失硬闸：无法证明该走哪条通道 ⇒ 不执行（也不说成"失败"或"成功"）。
         // 只拦"本来会执行"的三种态（APPROVED / PENDING / EXECUTED 但 executed=false）；
         // 已结算的历史条目仍复用 resultText，绝不改写既有结局。
-        boolean wouldExecute = Strings.CS.equals(PendingToolCall.APPROVED, status) || Strings.CS.equals(PendingToolCall.PENDING, status)
-                || (Strings.CS.equals(PendingToolCall.EXECUTED, status) && !pending.isExecuted());
+        boolean wouldExecute = Objects.equals(PendingToolCall.APPROVED, status) || Objects.equals(PendingToolCall.PENDING, status)
+                || (Objects.equals(PendingToolCall.EXECUTED, status) && !pending.isExecuted());
         if (!pending.hasKind() && wouldExecute) {
             log.warn("resume found a pending entry without kind: explicitly blocked, not approved, not executed, no ledger row runId={} toolCallId={} name={} status={}", runId, pending.getToolCallId(), pending.getName(), status);
             ensureToolStartBeforeSettlement(runId, pending);
@@ -4312,14 +4311,14 @@ public class SpToolCallingManager implements ToolCallingManager {
         // 入口 kind 校验（续跑假批准）：APPROVED + FRONTEND 是"人根本没点过、前端也没执行过"的
         // 假批准（错入口写入的数据）。它<b>绝不能</b>进 executeOnce —— 那会把前端工具的
         // 后端哨兵桩跑一遍并写成功台账。这里显式结算成 blocked（不认领、不写台账、executed=false）。
-        if (Strings.CS.equals(PendingToolCall.APPROVED, status) && Strings.CS.equals(PendingToolCall.KIND_FRONTEND, pending.getKind())) {
+        if (Objects.equals(PendingToolCall.APPROVED, status) && Objects.equals(PendingToolCall.KIND_FRONTEND, pending.getKind())) {
             log.warn("resume found APPROVED+FRONTEND (invalid false approval / wrong-endpoint decision): explicitly blocked, backend stub not executed, no ledger row runId={} toolCallId={} name={}", runId, pending.getToolCallId(), pending.getName());
             ensureToolStartBeforeSettlement(runId, pending);
             return settleBlocked(runId, pending, ToolOutcome.CODE_TOOL_KIND_MISMATCH, KIND_MISMATCH_TEXT);
         }
-        boolean shouldExecute = Strings.CS.equals(PendingToolCall.APPROVED, status)
-                || (Strings.CS.equals(PendingToolCall.PENDING, status) && Strings.CS.equals(PendingToolCall.KIND_BACKEND, pending.getKind()))
-                || (Strings.CS.equals(PendingToolCall.EXECUTED, status) && !pending.isExecuted());
+        boolean shouldExecute = Objects.equals(PendingToolCall.APPROVED, status)
+                || (Objects.equals(PendingToolCall.PENDING, status) && Objects.equals(PendingToolCall.KIND_BACKEND, pending.getKind()))
+                || (Objects.equals(PendingToolCall.EXECUTED, status) && !pending.isExecuted());
         if (shouldExecute) {
             // 结算侧帧册不变量：本分支的所有出口（台账重放 / 目标校验 / 资源锁 / 认领 / 执行 / 超时）
             // 都会<b>请求</b>发 tool_result（失去续跑权的旧驱动那条会被写门丢弃，见 {@link #settleBlocked}），
@@ -4332,11 +4331,11 @@ public class SpToolCallingManager implements ToolCallingManager {
         // 台账里有确定结局就采用它（含原文与执行者），否则如实保持 UNKNOWN 并给出"为什么"。
         if (this.unknownReconciler != null && pending.resolved()
                 && pending.effectiveOutcome() == ToolOutcome.UNKNOWN
-                && !Strings.CS.equals(PendingToolCall.KIND_FRONTEND, pending.getKind())) {
+                && !Objects.equals(PendingToolCall.KIND_FRONTEND, pending.getKind())) {
             return applyReconciliation(runId, pending);
         }
-        if (Strings.CS.equals(PendingToolCall.SKIPPED, status)
-                && Strings.CS.equals(ToolOutcome.CODE_CREATE_TASK_TURN_LIMIT, pending.effectiveCode())) {
+        if (Objects.equals(PendingToolCall.SKIPPED, status)
+                && Objects.equals(ToolOutcome.CODE_CREATE_TASK_TURN_LIMIT, pending.effectiveCode())) {
             ensureCreateTaskLimitResultBeforeSettlement(runId, pending);
         }
         String text = StringUtils.defaultString(pending.getResultText());
@@ -4710,7 +4709,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             }
             // 本批一张都还没结算（park 在首张卡就穿出）⇒ 挂起写点那份就是真值，不重复追加同内容。
             boolean anySettled = settledBatch.stream()
-                    .anyMatch(pending -> !Strings.CS.equals(PendingToolCall.PENDING, pending.getStatus()));
+                    .anyMatch(pending -> !Objects.equals(PendingToolCall.PENDING, pending.getStatus()));
             if (!anySettled) {
                 return;
             }
@@ -4771,7 +4770,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             RunSnapshot latest = this.store.get(runId);
             // 只核对本跳序号与运行态，不比较整份 messageJson。
             return latest != null && latest.getRound() == snapshot.getRound()
-                    && Strings.CS.equals(RunSnapshot.RUNNING, latest.getStatus())
+                    && Objects.equals(RunSnapshot.RUNNING, latest.getStatus())
                     && (CollectionUtils.isEmpty(latest.getInFlightToolCalls()));
         } catch (RuntimeException ex) {
             log.warn("could not verify the saved run snapshot; treating it as not current runId={}", runId, ex);
@@ -4787,9 +4786,9 @@ public class SpToolCallingManager implements ToolCallingManager {
      */
     private static boolean isSystemRejectedWithoutUserFrames(PendingToolCall pending) {
         String code = pending.effectiveCode();
-        return Strings.CS.equals(GenerativeFormRules.TOOL_NAME, pending.getName())
-                && (Strings.CS.equals(ErrorCodes.FORM_SCHEMA_REJECTED, code)
-                || Strings.CS.equals(ErrorCodes.FORM_SLOTS_ALREADY_KNOWN, code));
+        return Objects.equals(GenerativeFormRules.TOOL_NAME, pending.getName())
+                && (Objects.equals(ErrorCodes.FORM_SCHEMA_REJECTED, code)
+                || Objects.equals(ErrorCodes.FORM_SLOTS_ALREADY_KNOWN, code));
     }
 
     /**
@@ -4896,7 +4895,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     private boolean isSuspendedHopPersisted(String runId, AssistantMessage assistant) {
         try {
             RunSnapshot latest = this.store.get(runId);
-            if (latest == null || !Strings.CS.equals(RunSnapshot.SUSPENDED, latest.getStatus())
+            if (latest == null || !Objects.equals(RunSnapshot.SUSPENDED, latest.getStatus())
                     || latest.getInFlightToolCalls() == null) {
                 return false;
             }
@@ -4952,7 +4951,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      */
     private static AssistantMessage assistantWithTurnContent(AssistantMessage assistant, String turnText,
                                                              String turnReasoning, boolean suppressReasoning) {
-        boolean replaceText = StringUtils.isNotEmpty(turnText) && !Strings.CS.equals(turnText, assistant.getText());
+        boolean replaceText = StringUtils.isNotEmpty(turnText) && !Objects.equals(turnText, assistant.getText());
         Object currentReasoning = assistant.getMetadata().get("reasoningContent");
         String currentReasoningText = currentReasoning instanceof String text ? text : null;
         boolean replaceReasoning = StringUtils.isNotEmpty(turnReasoning)
@@ -5210,7 +5209,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * @return 阻断文本；{@code null} = 可继续执行
      */
     private String verifyApprovedReport(String runId, PendingToolCall pending, AiContext context) {
-        if (this.preflight == null || !Strings.CS.equals(PendingToolCall.KIND_CONFIRM, pending.getKind())
+        if (this.preflight == null || !Objects.equals(PendingToolCall.KIND_CONFIRM, pending.getKind())
                 || !ToolPreflightService.isSupported(pending.getName())) {
             return null;
         }
@@ -5233,7 +5232,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             return settleBlocked(runId, pending, ToolOutcome.CODE_PRECHECK_UNAVAILABLE,
                     PRECHECK_REVERIFY_UNAVAILABLE_TEXT);
         }
-        if (Strings.CS.equals(String.valueOf(storedHash), fresh.reportHash())) {
+        if (Objects.equals(String.valueOf(storedHash), fresh.reportHash())) {
             return null;
         }
         log.warn("preflight report changed between confirm card and execution (not executed; reconfirmation required) runId={} tool={} toolCallId={} cardHash={} currentHash={}",

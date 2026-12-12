@@ -161,7 +161,7 @@ export function resolveViewRows(
     if (data.inline !== undefined && data.inline !== null) {
         return rowsOf(data.inline)
     }
-    if (isString(data.ref) && !isObjectLike(data.ref)) {
+    if (typeof data.ref === 'string') {
         if (!isString(documentText) || isEmpty(trim(documentText))) {
             return null
         }
@@ -185,7 +185,7 @@ function fallbackTextOf(raw: unknown): string {
         const fallback = (raw as Record<string, unknown>).fallback
         if (isObjectLike(fallback)) {
             const text = (fallback as Record<string, unknown>).text
-            if (isString(text) && !isObjectLike(text) && !isEmpty(trim(text))) {
+            if (typeof text === 'string' && !isEmpty(trim(text))) {
                 return text
             }
         }
@@ -194,7 +194,7 @@ function fallbackTextOf(raw: unknown): string {
 }
 
 function majorOf(version: unknown): string | null {
-    if (!isString(version) || isObjectLike(version)) {
+    if (typeof version !== 'string') {
         return null
     }
     const [major] = split(version, '.')
@@ -216,9 +216,9 @@ function isColumn(raw: unknown): raw is ResultViewColumn {
         return false
     }
     const column = raw as Record<string, unknown>
-    return isString(column.key) && !isObjectLike(column.key)
+    return typeof column.key === 'string'
         && !isEmpty(column.key)
-        && isString(column.type) && !isObjectLike(column.type)
+        && typeof column.type === 'string'
         && (COLUMN_TYPES as readonly string[]).includes(column.type)
 }
 
@@ -254,11 +254,11 @@ function resultViewCandidate(raw: unknown): Record<string, unknown> | null {
         return null
     }
     const candidate = raw as Record<string, unknown>
-    if (majorOf(candidate.version) !== '1' || !isString(candidate.kind) || isObjectLike(candidate.kind)
+    if (majorOf(candidate.version) !== '1' || typeof candidate.kind !== 'string'
         || !(IMPLEMENTED_KINDS as readonly string[]).includes(candidate.kind)) {
         return null
     }
-    if (!isString(candidate.status) || isObjectLike(candidate.status) || !(STATUSES as readonly string[]).includes(candidate.status)) {
+    if (typeof candidate.status !== 'string' || !(STATUSES as readonly string[]).includes(candidate.status)) {
         return null
     }
     // 规格：TEXT 只允许 ERROR（正常 text 造口已删除）；table 的任意合法 status 保持原语义。
@@ -267,8 +267,7 @@ function resultViewCandidate(raw: unknown): Record<string, unknown> | null {
     }
     const fallback = candidate.fallback
     return isObjectLike(fallback)
-    && isString((fallback as Record<string, unknown>).text)
-    && !isObjectLike((fallback as Record<string, unknown>).text)
+    && typeof (fallback as Record<string, unknown>).text === 'string'
     && !isEmpty(trim((fallback as Record<string, unknown>).text as string))
         ? candidate
         : null

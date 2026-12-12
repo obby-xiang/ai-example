@@ -266,7 +266,7 @@ public final class AiTrace {
         appendField(line, RUN_ID, StringUtils.getIfBlank(runId, AiTrace::currentRunId));
         line.append(' ');
         appendField(line, SESSION_ID, StringUtils.getIfBlank(sessionId, AiTrace::currentSessionId));
-        int kvLength = ArrayUtils.getLength(kv);
+        int kvLength = kv.length;
         for (int i = 0; i + 1 < kvLength; i += 2) {
             line.append(' ');
             appendField(line, String.valueOf(kv[i]), kv[i + 1]);

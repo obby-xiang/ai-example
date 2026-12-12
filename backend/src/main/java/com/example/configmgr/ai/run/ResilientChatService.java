@@ -1173,7 +1173,7 @@ public class ResilientChatService {
         if (target == null) {
             throw new ProviderGoneException(runId, providerId, modelId);
         }
-        if (providerId != null && ObjectUtils.notEqual(providerId, target.provider().providerId())) {
+        if (providerId != null && !Objects.equals(providerId, target.provider().providerId())) {
             // 防御：精确解析不应返回别家；真出现说明解析实现漂移，宁可失败也不跨家
             throw new ProviderGoneException(runId, providerId, modelId,
                     "Resolved provider=" + target.provider().providerId() + " does not match the snapshot provider");
@@ -2204,7 +2204,7 @@ public class ResilientChatService {
             emitExistingFailureTerminal(runId, sessionId, accumulator, attempts, out, turn, persisted, historyComplete);
             return new SuccessPersistence(null, history, true, null);
         }
-        if (persisted == null || ObjectUtils.notEqual(RunSnapshot.DONE, persisted.getStatus())) {
+        if (persisted == null || !Objects.equals(RunSnapshot.DONE, persisted.getStatus())) {
             emitUnconfirmedTerminal(runId, sessionId, persisted, accumulator, attempts, out, turn, snapshot, history);
             return new SuccessPersistence(null, history, true, null);
         }
@@ -3566,7 +3566,7 @@ public class ResilientChatService {
         // 反复重排）期间另一实例可以合法接管并把这一轮跑成 DONE 并释放租约 —— 下一次交棒能全新
         // 抢到租约并通过 verifyHeld，若这里不判终态就会把 DONE 改写成 CANCELLED 并补第二个 done。
         if (snapshot != null && RunSnapshot.isTerminal(snapshot.getStatus())
-                && ObjectUtils.notEqual(RunSnapshot.CANCELLED, snapshot.getStatus())) {
+                && !Objects.equals(RunSnapshot.CANCELLED, snapshot.getStatus())) {
             log.warn("cancel finalize refused terminal rewrite runId={} status={} (DONE/FAILED is not cancelled: no rewrite, no frame)", runId,
                     snapshot.getStatus());
             return true;
@@ -3705,7 +3705,7 @@ public class ResilientChatService {
     static int emitCancelOutcomes(String runId, SseChatEmitter out, List<PendingToolCall> cancelledEntries) {
         int emitted = 0;
         for (PendingToolCall settled : cancelledEntries) {
-            if (ObjectUtils.notEqual(PendingToolCall.CANCELLED, settled.getStatus())) {
+            if (!Objects.equals(PendingToolCall.CANCELLED, settled.getStatus())) {
                 // first-wins：已执行/已拒绝的条目不得被改写成"已取消"
                 continue;
             }
@@ -3871,7 +3871,7 @@ public class ResilientChatService {
         boolean failurePersisted = false;
         Boolean outboxHistoryComplete = null;
         // N2：快照还没建立（请求前压缩窗口）也要先问一次取消 —— 取消侧才是这一轮的终帧。
-        if (snapshot == null || ObjectUtils.notEqual(RunSnapshot.DONE, snapshot.getStatus())) {
+        if (snapshot == null || !Objects.equals(RunSnapshot.DONE, snapshot.getStatus())) {
             TerminalCommitOutcome written = isFailRunUnlessCancelled(runId, snapshot, code, message, attempts, target -> {
                 target.setMessageJson(this.codec.serializeAll(failureHistory));
                 target.setInFlightToolCalls(new ArrayList<>());
@@ -5017,7 +5017,7 @@ public class ResilientChatService {
         }
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(state.upstreamIdentity)) {
             RunSnapshot snapshot = this.store.get(state.runId);
-            if (snapshot == null || ObjectUtils.notEqual(RunSnapshot.SUSPENDED, snapshot.getStatus())) {
+            if (snapshot == null || !Objects.equals(RunSnapshot.SUSPENDED, snapshot.getStatus())) {
                 return;
             }
             Map<String, Object> metadata = snapshot.getAssistantMetadata();
@@ -5160,7 +5160,7 @@ public class ResilientChatService {
         collectPendingIds(ids, runId);
         try {
             String current = this.store.sessionCurrentRunId(sessionId);
-            if (current != null && ObjectUtils.notEqual(current, runId)) {
+            if (current != null && !Objects.equals(current, runId)) {
                 collectPendingIds(ids, current);
             }
         } catch (RuntimeException ex) {
@@ -5495,7 +5495,7 @@ public class ResilientChatService {
             return zhFallback;
         }
         boolean english = ReplyLanguage.current().english();
-        boolean derived = !Strings.CS.equals(baseCode(code), code);
+        boolean derived = !Objects.equals(baseCode(code), code);
         if (!english && !derived) {
             // 中文 + 基础码：白名单短句（既有文案逐字不变）
             return zhFallback;

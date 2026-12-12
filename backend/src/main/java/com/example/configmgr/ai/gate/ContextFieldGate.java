@@ -5,7 +5,6 @@ import com.example.configmgr.ai.web.AiChatRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
-import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
@@ -14,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * {@code context} 字段形状闸（防护批③ B2-5）：<b>白名单化 + 降级不回显</b>，不拒绝请求。
@@ -145,7 +145,7 @@ public class ContextFieldGate {
             i += Character.charCount(codePoint);
         }
         String text = out.toString();
-        if (!Strings.CS.equals(text, raw)) {
+        if (!Objects.equals(text, raw)) {
             reasons.add("step");
         }
         return text;

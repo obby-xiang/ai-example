@@ -16,7 +16,7 @@
 
 import { currentAiIdentity, identityFingerprint } from '@/utils/ai-identity'
 import { logCaughtError } from '@/utils/log-caught-error'
-import { isEmpty, isNumber, isObjectLike, isPlainObject, isString } from 'lodash'
+import { isEmpty, isNumber, isPlainObject } from 'lodash'
 
 export const WIZARD_DRAFT_PREFIX = 'cm.wizard.draft.'
 
@@ -104,7 +104,7 @@ export function loadWizardDraft<T>(
   }
   try {
     const raw = target.getItem(key)
-    if (!isString(raw) || isObjectLike(raw) || isEmpty(raw)) {
+    if (typeof raw !== 'string' || isEmpty(raw)) {
       return null
     }
     const parsed: unknown = JSON.parse(raw)

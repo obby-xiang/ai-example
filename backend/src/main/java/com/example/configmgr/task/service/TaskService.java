@@ -27,7 +27,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.IterableUtils;
-import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.RegExUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -480,7 +479,7 @@ public class TaskService {
     }
 
     private static Object createLock(String scope) {
-        return CREATE_LOCKS[Math.floorMod(scope.hashCode(), ArrayUtils.getLength(CREATE_LOCKS))];
+        return CREATE_LOCKS[Math.floorMod(scope.hashCode(), CREATE_LOCKS.length)];
     }
 
     private static String normalizeCreateName(String title) {

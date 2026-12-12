@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -80,7 +81,7 @@ public class ListTasksResultViewProvider implements ToolResultViewProvider {
 
     @Override
     public boolean isSupported(String toolName) {
-        return Strings.CS.equals(TOOL_NAME, toolName);
+        return Objects.equals(TOOL_NAME, toolName);
     }
 
     @Override

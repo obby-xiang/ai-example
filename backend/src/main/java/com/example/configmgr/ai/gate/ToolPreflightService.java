@@ -46,7 +46,6 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.ObjectUtils;
-import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
@@ -300,7 +299,7 @@ public class ToolPreflightService {
         if (AiToolNames.ConfirmTool.of(toolName).isPresent()) {
             return true;
         }
-        return Strings.CS.equals(TOOL_CREATE_TASK, toolName);
+        return Objects.equals(TOOL_CREATE_TASK, toolName);
     }
 
     public String prepareExport(String sessionId, String runId, String argumentsJson, AiContext context) {
@@ -437,7 +436,7 @@ public class ToolPreflightService {
 
     private static boolean hasDraftItem(ExportFilterDraftStore.Draft current, String defCode) {
         return current != null && CollectionUtils.isNotEmpty(current.items())
-                && current.items().stream().anyMatch(item -> item != null && Strings.CS.equals(defCode, item.defCode()));
+                && current.items().stream().anyMatch(item -> item != null && Objects.equals(defCode, item.defCode()));
     }
 
     private List<ExportJobInput.Item> exportItems(Task task, ExportFilterDraftStore.Draft current) {
@@ -451,7 +450,7 @@ public class ToolPreflightService {
     private static Map<String, Object> currentConditions(ExportFilterDraftStore.Draft current, String defCode) {
         if (current != null) {
             for (ExportJobInput.Item item : current.items()) {
-                if (Strings.CS.equals(defCode, item.defCode())) {
+                if (Objects.equals(defCode, item.defCode())) {
                     return item.conditions();
                 }
             }
@@ -486,7 +485,7 @@ public class ToolPreflightService {
             field.put("control", definition.control());
             field.put("required", definition.required());
             if (definition.optionProvider() != null
-                    && !Strings.CS.equals(TaxUnitCatalog.COMMON_FIELD_CODE, definition.key())) {
+                    && !Objects.equals(TaxUnitCatalog.COMMON_FIELD_CODE, definition.key())) {
                 field.put("options", this.exportFilterOptionService.options(definition.optionProvider()));
             }
             fields.add(field);
@@ -522,7 +521,7 @@ public class ToolPreflightService {
      */
     public PreflightReport inspect(String toolName, String argumentsJson, AiContext context,
                                    ExportStepPolicy exportStepPolicy) {
-        if (Strings.CS.equals(TOOL_CREATE_TASK, toolName)) {
+        if (Objects.equals(TOOL_CREATE_TASK, toolName)) {
             return inspectCreate(argumentsJson, context);
         }
         boolean english = isEnglish();
@@ -569,7 +568,7 @@ public class ToolPreflightService {
         // ⑥ 目标一致（把 ToolTargetResolver 的"参数目标 vs 工作区任务"判据前移；执行前仍复核）
         checks.add(targetConsistencyCheck(taskId, task.isPresent(), context, english));
 
-        if (Strings.CS.equals(TOOL_EXPORT, toolName)) {
+        if (Objects.equals(TOOL_EXPORT, toolName)) {
             checks.add(exportStepCheck(taskId, task.orElse(null), exportStepPolicy, english));
             checks.add(exportDraftConditionCheck(taskId, argumentsJson, english));
         }
@@ -577,7 +576,7 @@ public class ToolPreflightService {
         Task present = task.orElse(null);
         String publishMode = publishModeOf(jobType, present, context);
         Impact impact = impactOf(toolName, taskId, present, english, publishMode);
-        ConditionView conditions = Strings.CS.equals(TOOL_EXPORT, toolName) ? exportConditionView(argumentsJson, english)
+        ConditionView conditions = Objects.equals(TOOL_EXPORT, toolName) ? exportConditionView(argumentsJson, english)
                 : new ConditionView("", "none");
         boolean pass = checks.stream().allMatch(PreflightReport.Check::pass);
         String reportHash = reportHash(toolName, target, checks, impact.fact(), conditions.fact(), publishMode);
@@ -993,7 +992,7 @@ public class ToolPreflightService {
             return code;
         }
         String trimmedName = StringUtils.trim(name);
-        if (Strings.CS.equals(code, trimmedName)) {
+        if (Objects.equals(code, trimmedName)) {
             return code;
         }
         return english ? code + " (" + trimmedName + ")" : code + "（" + trimmedName + "）";
@@ -1049,7 +1048,7 @@ public class ToolPreflightService {
             return null;
         }
         String joined = StringUtils.join(values, english ? ", " : "、");
-        if (Strings.CS.equals("EQ", operator) || Strings.CS.equals("IN", operator)) {
+        if (Objects.equals("EQ", operator) || Objects.equals("IN", operator)) {
             return label + (english ? ": " : "：") + joined;
         }
         return label + " " + operatorLabel + " " + joined;
@@ -1097,7 +1096,7 @@ public class ToolPreflightService {
         for (String defCode : candidates) {
             try {
                 for (ExportFilterDefinition definition : this.exportFilterSchemaService.schemaFor(defCode)) {
-                    if (Strings.CS.equals(fieldCode, definition.key())) {
+                    if (Objects.equals(fieldCode, definition.key())) {
                         return definition.label();
                     }
                 }
@@ -1118,7 +1117,7 @@ public class ToolPreflightService {
                 return null;
             }
             for (ExportFilterDefinition definition : commonFilters) {
-                if (definition != null && Strings.CS.equals(fieldCode, definition.key())) {
+                if (definition != null && Objects.equals(fieldCode, definition.key())) {
                     return definition.label();
                 }
             }
@@ -1231,7 +1230,7 @@ public class ToolPreflightService {
                     : "continuationOfTaskId 必须是有效的任务号");
         }
         Long currentTaskId = context == null ? null : context.getTaskId();
-        if (ObjectUtils.notEqual(currentTaskId, taskId)) {
+        if (!Objects.equals(currentTaskId, taskId)) {
             return ContinuationTarget.failed(english
                     ? "Task #" + taskId + " is not the task bound to the current context; nothing was continued"
                     : "任务 #" + taskId + " 不是当前上下文绑定的任务，本次未续接");
@@ -1405,7 +1404,7 @@ public class ToolPreflightService {
         }
         try {
             boolean hasUpload = this.taskFileRepository.findByTaskId(taskId).stream()
-                    .anyMatch(file -> Strings.CS.equals(IMPORT_FILE_TYPE, file.getFileType()));
+                    .anyMatch(file -> Objects.equals(IMPORT_FILE_TYPE, file.getFileType()));
             return PreflightReport.check(CheckCode.HAS_UPLOAD, hasUpload, args,
                     hasUpload ? "" : english
                             ? "Task #" + taskId + " has no uploaded data file yet; upload it in the import wizard "
@@ -1476,7 +1475,7 @@ public class ToolPreflightService {
         if (TaskSteps.isExportExecutionStep(step)) {
             return PreflightReport.check(CheckCode.STEP_READY, true, args, "");
         }
-        if (hostAfterSelection && Strings.CS.equals(TaskSteps.SELECT_DEFS, step) && CollectionUtils.isNotEmpty(task.getItems())) {
+        if (hostAfterSelection && Objects.equals(TaskSteps.SELECT_DEFS, step) && CollectionUtils.isNotEmpty(task.getItems())) {
             return PreflightReport.check(CheckCode.STEP_READY, true, args, "");
         }
         return PreflightReport.check(CheckCode.STEP_READY, false, args,
@@ -1628,7 +1627,7 @@ public class ToolPreflightService {
             return null;
         }
         String mode = StringUtils.upperCase(StringUtils.trim(raw), Locale.ROOT);
-        return Strings.CS.equals("MERGE", mode) || Strings.CS.equals("REPLACE", mode) ? mode : null;
+        return Objects.equals("MERGE", mode) || Objects.equals("REPLACE", mode) ? mode : null;
     }
 
     // ── 影响面 ──────────────────────────────────────────────────────────────
@@ -1676,7 +1675,7 @@ public class ToolPreflightService {
                     english ? "Will publish " + defs + " configuration items" : "将发布 " + defs + " 个配置项",
                     "publish:" + defs + ":unknown");
         }
-        if (!Strings.CS.equals("REPLACE", publishMode)) {
+        if (!Objects.equals("REPLACE", publishMode)) {
             String formatted = String.format(Locale.ROOT, "%,d", rows);
             return new Impact(
                     english ? "Will publish " + defs + " configuration items · " + formatted + " rows affected"
@@ -1848,7 +1847,7 @@ public class ToolPreflightService {
         boolean known = false;
         try {
             for (TaskFile file : this.taskFileRepository.findByTaskId(taskId)) {
-                if (!Strings.CS.equals(fileType, file.getFileType()) || file.getRowCount() == null) {
+                if (!Objects.equals(fileType, file.getFileType()) || file.getRowCount() == null) {
                     continue;
                 }
                 rows += file.getRowCount();
@@ -1945,7 +1944,7 @@ public class ToolPreflightService {
      */
     static Map<String, Object> argsOf(Object... keyValues) {
         Map<String, Object> args = new LinkedHashMap<>();
-        for (int i = 0; i + 1 < ArrayUtils.getLength(keyValues); i += 2) {
+        for (int i = 0; i + 1 < keyValues.length; i += 2) {
             String key = String.valueOf(keyValues[i]);
             Object value = keyValues[i + 1];
             if (value != null && ID_ARG_KEYS.contains(key)) {

@@ -8,7 +8,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.commons.lang3.Strings;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Service;
@@ -74,7 +73,7 @@ public class AiModelCatalog {
             }
         }
         // env 种子行是受信来源（私网闸对它是例外；否则 CI 的 127.0.0.1 桩会被拦）
-        boolean trusted = Strings.CS.equals(AiProvider.SOURCE_ENV_SEED, provider.getSource());
+        boolean trusted = Objects.equals(AiProvider.SOURCE_ENV_SEED, provider.getSource());
         AiConnectionProbe.ProbeResult result = this.probe.fetchModels(provider.getBaseUrl(),
                 provider.getModelsPath(), key.apiKey(), trusted);
         if (!result.ok()) {

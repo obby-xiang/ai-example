@@ -18,7 +18,7 @@
  * <li><b>不猜</b>：ref 只做属性逐字比对（不拼选择器），入参不接受任何路径/选择器类键。</li>
  * </ol>
  */
-import {defaultTo, isEmpty, isArray, isBoolean, isFunction, isNil, isNumber, isObjectLike, isString, join, replace, size, split, startsWith, toLower, trim} from 'lodash'
+import {defaultTo, isEmpty, isArray, isBoolean, isFunction, isNil, isNumber, isString, join, replace, size, split, startsWith, toLower, trim} from 'lodash'
 import {useWorkspaceStore} from '@/stores/workspace'
 import type {FrontendToolOutcome} from '@/types/tools'
 import {translate} from '@/composables/useCopy'
@@ -188,7 +188,7 @@ function fail(
 }
 
 function asString(value: unknown): string | null {
-    return isString(value) && !isObjectLike(value) && !isEmpty(value) ? value : null
+    return typeof value === 'string' && !isEmpty(value) ? value : null
 }
 
 function normalizeSpace(text: string): string {

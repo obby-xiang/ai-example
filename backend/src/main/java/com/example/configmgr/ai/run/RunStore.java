@@ -6399,8 +6399,8 @@ public class RunStore {
             return incompleteProjection(runId, "Projection fields are invalid");
         }
         Map<Long, Map<String, Object>> byIndex = projection.byIndex();
-        if (MapUtils.size(byIndex) != (int) size) {
-            return incompleteProjection(runId, "Projection field count " + MapUtils.size(byIndex) + " != ledger length " + size);
+        if (byIndex.size() != (int) size) {
+            return incompleteProjection(runId, "Projection field count " + byIndex.size() + " != ledger length " + size);
         }
         long expected = 0L;
         List<Map<String, Object>> out = new ArrayList<>((int) size);
@@ -6898,10 +6898,10 @@ public class RunStore {
             return false;
         }
         String[] parts = statuses.split(",", -1);
-        if (ArrayUtils.getLength(parts) != CollectionUtils.size(keys)) {
+        if (parts.length != CollectionUtils.size(keys)) {
             return false;
         }
-        for (int i = 0; i < ArrayUtils.getLength(parts); i++) {
+        for (int i = 0; i < parts.length; i++) {
             if (Objects.equals("-1", StringUtils.trim(parts[i]))) {
                 // 单键失败已在脚本内隔离（pcall）：只计数，其余键的续期不受影响
                 RedisDegradation.record(RedisDegradation.L139_RENEW_KEY);

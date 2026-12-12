@@ -1157,10 +1157,10 @@ public class RedisFrameStore implements FrameStore {
         }
         long configuredBudget = this.properties.getStream().getByteBudget();
         long snapshotByteBudget = configuredBudget > 0 ? configuredBudget : snapshotByteLimit;
-        if (ArrayUtils.getLength(snapshotJson.getBytes(StandardCharsets.UTF_8)) > snapshotByteBudget) {
+        if (snapshotJson.getBytes(StandardCharsets.UTF_8).length > snapshotByteBudget) {
             log.error("ui snapshot exceeds stream byte budget runId={} type={} bytes={} budget={} "
                             + "(frame not archived; no truncation)", runId, type,
-                    ArrayUtils.getLength(snapshotJson.getBytes(StandardCharsets.UTF_8)), snapshotByteBudget);
+                    snapshotJson.getBytes(StandardCharsets.UTF_8).length, snapshotByteBudget);
             return -1;
         }
         int snapshotPlaceholders = snapshotPlaceholderCount(snapshotJson, Long.toString(placeholder));
@@ -1220,7 +1220,7 @@ public class RedisFrameStore implements FrameStore {
             }
             return -1;
         }
-        if (root == null || !root.isObject() || ObjectUtils.notEqual(placeholder, nodeText(root.get("coveredSeq")))) {
+        if (root == null || !root.isObject() || !Objects.equals(placeholder, nodeText(root.get("coveredSeq")))) {
             return -1;
         }
         int expected = 1;

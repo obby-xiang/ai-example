@@ -16,7 +16,7 @@
  */
 
 import JSZip from 'jszip'
-import { defaultTo, find, head, isEmpty, isBoolean, isNil, isNumber, isObjectLike, isString, join, replace, size, startsWith, toLower, toUpper, trim, uniq } from 'lodash'
+import { defaultTo, find, head, isEmpty, isBoolean, isNil, isNumber, isObjectLike, join, replace, size, startsWith, toLower, toUpper, trim, uniq } from 'lodash'
 import type GC from '@grapecity/spread-sheets'
 import { parseFieldOptions, type ConfigField } from '@/types/definition'
 import { loadSpreadCore, loadSpreadExcelIO, type SpreadSheets } from '@/utils/spreadjs'
@@ -645,7 +645,7 @@ async function buildXlsx(sheets: readonly XlsxSheet[]): Promise<Blob> {
       .map((cells, rowIndex) => {
         const cellsXml = join(cells
           .map((cell, columnIndex) => {
-            if (isNil(cell) || (isString(cell) && !isObjectLike(cell) && isEmpty(cell))) {
+            if (isNil(cell) || (typeof cell === 'string' && isEmpty(cell))) {
               return ''
             }
             const ref = `${columnLetter(columnIndex)}${rowIndex + 1}`

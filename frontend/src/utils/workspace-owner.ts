@@ -1,7 +1,7 @@
 import type { AiRunCurrentContext, AiRunCurrentEntry, ToolPart } from '@/types/ai'
 import { toTaskIdText } from '@/utils/task-id'
 import { logCaughtError } from '@/utils/log-caught-error'
-import { isEmpty, isNil, isObjectLike, isString, trim } from 'lodash'
+import { isEmpty, isNil, trim } from 'lodash'
 
 export interface WorkspaceOwnerEvidence {
   known: boolean
@@ -25,7 +25,7 @@ function pendingTaskId(candidate: PendingOwnerEvidence | null | undefined): stri
     return direct
   }
   const raw = candidate.arguments ?? candidate.args
-  if (isString(raw) && !isObjectLike(raw) && !isEmpty(trim(raw))) {
+  if (typeof raw === 'string' && !isEmpty(trim(raw))) {
     try {
       const parsed = JSON.parse(raw) as Record<string, unknown>
       return toTaskIdText(parsed.taskId) ?? toTaskIdText(parsed.draftTaskId)

@@ -23,7 +23,6 @@ import com.example.configmgr.common.sse.SseWriteBudget;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
-import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -2208,7 +2207,7 @@ public class SseChatEmitter {
                 logReplayFrameDropped("serialization", next.frame().get("type"), next.frame().get("seq"), ex);
                 continue;
             }
-            int payloadBytes = ArrayUtils.getLength(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            int payloadBytes = payload.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
             if (staged > 0 && bytes + payloadBytes > REPLAY_ENQUEUE_BYTES) {
                 break;
             }

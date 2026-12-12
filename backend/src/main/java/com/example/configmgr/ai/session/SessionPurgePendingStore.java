@@ -456,8 +456,8 @@ public class SessionPurgePendingStore {
 
     private Pending ownedPending(Execution execution) {
         Pending pending = current(execution.sessionId());
-        if (pending == null || ObjectUtils.notEqual(execution.purgeId(), pending.purgeId())
-                || ObjectUtils.notEqual(execution.owner(), pending.executionOwner())
+        if (pending == null || !Objects.equals(execution.purgeId(), pending.purgeId())
+                || !Objects.equals(execution.owner(), pending.executionOwner())
                 || pending.executionEpoch() == null || pending.executionEpoch() != execution.epoch()) {
             return null;
         }
@@ -737,7 +737,7 @@ public class SessionPurgePendingStore {
 
     public boolean isVerifyScheduled(String sessionId, String purgeId, long verifyAtMs) {
         Pending pending = current(sessionId);
-        if (pending == null || ObjectUtils.notEqual(purgeId, pending.purgeId())) {
+        if (pending == null || !Objects.equals(purgeId, pending.purgeId())) {
             return false;
         }
         // 复核是新阶段 —— 预算从 0 起；沿用主体阶段的旧计数会被 MAX_ATTEMPTS 短路在复核分支之前。
@@ -771,7 +771,7 @@ public class SessionPurgePendingStore {
 
     public boolean isFailureRecorded(String sessionId, String purgeId, String error) {
         Pending pending = current(sessionId);
-        if (pending == null || ObjectUtils.notEqual(purgeId, pending.purgeId())) {
+        if (pending == null || !Objects.equals(purgeId, pending.purgeId())) {
             return false;
         }
         int attempts = pending.attempts() + 1;
@@ -812,7 +812,7 @@ public class SessionPurgePendingStore {
             // 避免并发 register 刚建的新台账被误删发现项。
             return false;
         }
-        if (ObjectUtils.notEqual(purgeId, pending.purgeId())) {
+        if (!Objects.equals(purgeId, pending.purgeId())) {
             // 已换主：按新台账的 nextAt 对齐到期分，避免旧分数继续占工作窗口；不改新台账。
             rescheduleQuietly(pending.key(), pending.nextAtMs());
             return false;
@@ -876,7 +876,7 @@ public class SessionPurgePendingStore {
         if (pending == null) {
             return false;
         }
-        if (ObjectUtils.notEqual(purgeId, pending.purgeId())) {
+        if (!Objects.equals(purgeId, pending.purgeId())) {
             // 已换主：按最新台账对齐到期分（可重试才补回），绝不摘掉它的发现项。
             restoreDueAccordingToLatest(pending.key(), sessionId);
             return false;
@@ -1005,7 +1005,7 @@ public class SessionPurgePendingStore {
             // 误删它的发现项会让新 pending 持续 410。幽灵成员由 listDue 读不到台账时清理。
             return true;
         }
-        if (ObjectUtils.notEqual(purgeId, pending.purgeId())) {
+        if (!Objects.equals(purgeId, pending.purgeId())) {
             return false;
         }
         String key = pending.key();

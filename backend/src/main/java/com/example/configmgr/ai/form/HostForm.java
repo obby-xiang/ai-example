@@ -17,7 +17,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
-import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.math.NumberUtils;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -128,7 +127,7 @@ abstract class HostForm {
             return true;
         }
         for (PendingToolCall pending : ObjectUtils.getIfNull(pendings, List.<PendingToolCall>of())) {
-            if (pending != null && Strings.CS.equals(toolCallId, pending.getToolCallId()) && pending.isHostIssued()) {
+            if (pending != null && Objects.equals(toolCallId, pending.getToolCallId()) && pending.isHostIssued()) {
                 return true;
             }
         }
@@ -264,7 +263,7 @@ abstract class HostForm {
         for (Message message : history) {
             if (message instanceof AssistantMessage assistant) {
                 for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
-                    if (call != null && Strings.CS.equals(toolCallId, call.id())) {
+                    if (call != null && Objects.equals(toolCallId, call.id())) {
                         return true;
                     }
                 }
@@ -403,7 +402,7 @@ abstract class HostForm {
             if (record == null || !Objects.equals(RunContextRefresher.TOOL_CREATE_TASK, record.get("name"))) {
                 continue;
             }
-            if (!Strings.CS.equals(ToolOutcome.OK.wire(), String.valueOf(record.get("outcome")))) {
+            if (!Objects.equals(ToolOutcome.OK.wire(), String.valueOf(record.get("outcome")))) {
                 continue;
             }
             Long taskId = positiveTaskId(record.get(PendingToolCall.CREATED_TASK_ID));
@@ -441,7 +440,7 @@ abstract class HostForm {
                 continue;
             }
             for (String toolName : toolNames) {
-                if (Strings.CS.equals(toolName, settled.getName())) {
+                if (Objects.equals(toolName, settled.getName())) {
                     return true;
                 }
             }

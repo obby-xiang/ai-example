@@ -1,4 +1,4 @@
-import {isEmpty, isArray, isObjectLike, isString, trim, uniq} from 'lodash'
+import {isEmpty, isArray, trim, uniq} from 'lodash'
 import type {
     ExportFilterItemInput,
     ExportFilterSchema,
@@ -159,7 +159,7 @@ export function exportFilterItems(
 
 function writeCondition(item: ExportFilterItemInput, key: string, value: unknown): void {
     const normalized = isArray(value) ? uniq(value) : value
-    if ((isString(normalized) && !isObjectLike(normalized) && !isEmpty(trim(normalized)))
+    if ((typeof normalized === 'string' && !isEmpty(trim(normalized)))
         || (isArray(normalized) && !isEmpty(normalized))) {
         item.conditions[key] = normalized as string | string[]
     } else {

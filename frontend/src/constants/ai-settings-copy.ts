@@ -1,4 +1,4 @@
-import { isEmpty, isObjectLike, isString } from 'lodash'
+import { isEmpty, isObjectLike } from 'lodash'
 import { translate } from '@/composables/useCopy'
 
 /**
@@ -185,7 +185,7 @@ export function softDeleteHint(modelCount: number): string {
 export function errorCodeOf(error: unknown): string | null {
   if (isObjectLike(error) && 'code' in (error as object)) {
     const code = (error as { code?: unknown }).code
-    if (isString(code) && !isObjectLike(code) && !isEmpty(code)) {
+    if (typeof code === 'string' && !isEmpty(code)) {
       return code
     }
   }

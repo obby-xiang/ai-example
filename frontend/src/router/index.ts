@@ -7,7 +7,7 @@
  */
 
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
-import { isEmpty, isObjectLike, isString } from 'lodash'
+import { isEmpty } from 'lodash'
 import i18n from '@/locales'
 
 export const ROUTE_NAMES = {
@@ -74,7 +74,7 @@ const router = createRouter({
  */
 export function applyDocumentTitle(to: { meta: Record<string | number | symbol, unknown> }): void {
   const key = to.meta.titleKey
-  if (isString(key) && !isObjectLike(key) && !isEmpty(key)) {
+  if (typeof key === 'string' && !isEmpty(key)) {
     document.title = i18n.global.t(key)
   }
 }

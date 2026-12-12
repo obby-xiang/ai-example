@@ -4,7 +4,6 @@ import com.example.configmgr.common.ErrorCodes;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.lang3.ArrayUtils;
-import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
@@ -17,6 +16,7 @@ import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.Base64;
+import java.util.Objects;
 import java.util.regex.Pattern;
 
 /**
@@ -208,10 +208,10 @@ public class AiKeyCipher {
     public String decrypt(String envelope, String providerCode, String keyRef) {
         byte[] kek = requireKek();
         String[] parts = envelope == null ? new String[0] : envelope.split("\\.");
-        if (ArrayUtils.getLength(parts) != 4 || !Strings.CS.equals(ENVELOPE_VERSION, parts[0])) {
+        if (parts.length != 4 || !Objects.equals(ENVELOPE_VERSION, parts[0])) {
             throw new KeyCipherException(CODE_KEY_UNREADABLE, "Invalid ciphertext envelope format");
         }
-        if (!Strings.CS.equals(this.kid, parts[1])) {
+        if (!Objects.equals(this.kid, parts[1])) {
             // P1 单 kid：kid 不认识 = 这把钥匙不在本进程手里，绝不猜
             throw new KeyCipherException(CODE_KEY_UNREADABLE, "Ciphertext kid does not match this process KEK; restart with the correct KEK or re-enter the key");
         }

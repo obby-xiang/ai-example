@@ -27,26 +27,26 @@
 4. **其他通用能力**：仅可使用项目已有依赖中成熟、通用的包或框架能力；业务专用、项目内部或供应商特定实现不得冒充通用工具库。
 5. **手搓**：只有上述能力确实不满足时才自行实现，并在审查理由中说明已核对的库能力和缺口。
 
-- 对 **String、Collection、Map、数组及项目自有容器/DTO** 的**判空、长度/大小、默认值、转换、首尾和相等比较**，必须使用公共工具方法；禁止直接对这些对象调用 `isEmpty()`、`size()`、`length` 或手写同义分支。框架/库标准 API 与重写契约不套用本禁令（见下文）；若其返回集合/Map/数组，仍须遵守 §3.1。默认映射如下（仅生产代码）：
+- 对 **String、Collection、Map、数组及项目自有容器/DTO** 的判空、长度/大小、默认值、转换、首尾和相等比较，值可能为 `null` 或公共工具能提供空白、大小写、深比较等额外语义时，必须使用匹配的公共方法；已由类型、初始化或上游校验明确保证非空时，直接使用标准 API，禁止为包装而包装。框架/库标准 API 与重写契约不套用可空包装规则（见下文）；若其返回集合/Map/数组，仍须遵守 §3.1。默认映射如下（仅生产代码）：
 
 | 场景 | 必须使用（后端） | 禁止 |
 |---|---|---|
-| 字符串判空/长度 | `StringUtils.isEmpty`、`isBlank`、`length` | `s.isEmpty()`、`s.isBlank()`、`s.length()`、仅 `s == null` |
-| 集合判空/大小 | `CollectionUtils.isEmpty`、`size` | `c.isEmpty()`、`c.size()` |
-| Map 判空/大小 | `MapUtils.isEmpty`、`size` | `m.isEmpty()`、`m.size()` |
-| 数组判空/长度 | `ArrayUtils.isEmpty`、`getLength` | `a.length == 0`、`a.length` |
+| 字符串判空/长度 | 可空时用 `StringUtils.isEmpty`、`isBlank`、`length`；已确定非空时用 `s.isEmpty()`、`s.isBlank()`、`s.length()` | 可空时直接调用标准方法、仅 `s == null` 代替空串/空白判断 |
+| 集合判空/大小 | 可空时用 `CollectionUtils.isEmpty`、`size`；已确定非空时用 `c.isEmpty()`、`c.size()` | 可空时直接调用标准方法 |
+| Map 判空/大小 | 可空时用 `MapUtils.isEmpty`、`size`；已确定非空时用 `m.isEmpty()`、`m.size()` | 可空时直接调用标准方法 |
+| 数组判空/长度 | 可空时用 `ArrayUtils.isEmpty`、`getLength`；已确定非空时用 `a.length` | 可空时直接用 `a.length == 0`、`a.length` |
 | 默认值/空值归一 | `ObjectUtils.defaultIfNull`、`StringUtils.defaultString`、`CollectionUtils.emptyIfNull`、`ListUtils.emptyIfNull/defaultIfNull`、`MapUtils.emptyIfNull`、`ArrayUtils.nullToEmpty` | `x == null ? ...`、用共享可变空集合代替空值 |
 | 类型转换 | `StringUtils.trimToNull`、`NumberUtils.toInt/toLong`、`BooleanUtils.toBooleanObject`、`Objects.toString` | 裸 `Integer.parseInt`、`String.valueOf(null)`、裸 `Boolean.parseBoolean` |
 | 首尾 | 有序集合 `getFirst()`/`getLast()`；数组用 `ArrayUtils.get` 或显式边界校验 | `get(0)`、`get(size()-1)`、`a[0]`、`a[a.length-1]` |
-| 相等 | `Objects.equals`、`ObjectUtils.notEqual`、`BooleanUtils` | 未判空直接 `equals`、包装类型用 `==` |
+| 相等 | `Objects.equals`、`!Objects.equals`、`BooleanUtils`；忽略大小写才用 `Strings.CI.equals` | 未判空直接 `equals`、包装类型用 `==`、普通判等使用 `Strings.CS.equals` 或 `ObjectUtils.notEqual` |
 
-- 上表是默认映射。仅当业务明确只区分 `null` 与非 `null`，且公共工具没有对应语义时，才可直接判 `null`，并在审查中说明；不得用直接 `isEmpty()`/`size()`/`length` 代替项目自有容器/DTO 的空值或长度判断。基本类型、枚举、明确的引用同一性比较及框架重写契约可例外，但必须说明依据。
-- 框架/库标准 API 与重写契约（如 `Optional.isEmpty()/isPresent()`、`Page.isEmpty()`、`MultipartFile.isEmpty()`、`StringBuilder.length()`）按其官方语义直接使用，不属于本禁令；项目自有容器/DTO 不因名称相似而豁免。若这些 API 返回集合/Map/数组，仍须遵守 §3.1。
+- 上表是默认映射。仅当业务明确只区分 `null` 与非 `null`，且公共工具没有对应语义时，才可直接判 `null`，并在审查中说明。基本类型、枚举、明确的引用同一性比较及框架重写契约可例外，但必须说明依据。无额外语义的包装不得新增；存量可空保护不得借精简删除。
+- 框架/库标准 API 与重写契约（如 `Optional.isEmpty()/isPresent()`、`Page.isEmpty()`、`MultipartFile.isEmpty()`、`StringBuilder.length()`）按其官方语义直接使用，不属于可空包装规则；项目自有容器/DTO 不因名称相似而豁免。若这些 API 返回集合/Map/数组，仍须遵守 §3.1。
 - 公共库确无对应能力时，必须先查对应库的官方源码/文档确认缺口，再使用语言或框架的最小标准能力，并在审查中说明；不得另写同名工具类、复制库源码或引入第二套平行工具库。
-- 常用公共能力的语义边界必须按官方契约使用，不得为套工具改变语义：`Strings.CS.equals`/`Strings.CI.equals`、`StringUtils.defaultIfBlank/trimToNull`、`NumberUtils.toInt/toLong`、`CollectionUtils.containsAny/containsAll/isEqualCollection`、`MapUtils.getString/getInteger/getObject`、`Objects.equals`/`ObjectUtils.notEqual`。**commons-lang3 3.18 已废弃的 `StringUtils` 重载（`equals`/`equalsIgnoreCase`/`contains`/`startsWith`/`endsWith`/`compare`/`indexOf`/`appendIfMissing`/`removeStart`/`replace`/`replaceOnce` 等）一律改用 `Strings.CS`/`Strings.CI`，正则替换/删除改用 `RegExUtils`**；迁移映射见 §2.3.2。数值比较使用 `Integer.compare`、`Long.compare`、`Short.compare`、`Byte.compare` 或 `Comparator`，不得使用已废弃的 `NumberUtils.compare`。上述明确列出的非容器标准 API/框架 API（`Optional`、`Page`、`MultipartFile`、`StringBuilder`、`Instant`、`BigDecimal`、`Path`）按其契约直接使用，不强制包装成项目工具；String、Collection、Map、数组及项目自有容器/DTO 不在豁免范围。
+- 常用公共能力的语义边界必须按官方契约使用，不得为套工具改变语义：`Strings.CI.equals`、`StringUtils.defaultIfBlank/trimToNull`、`NumberUtils.toInt/toLong`、`CollectionUtils.containsAny/containsAll/isEqualCollection`、`MapUtils.getString/getInteger/getObject`、`Objects.equals`。**commons-lang3 3.18 已废弃的 `StringUtils` 重载不得继续使用；官方迁移为 `equals`→`Strings.CS.equals`、`equalsIgnoreCase`→`Strings.CI.equals`，其余按 §2.3.2 使用 `Strings.CS/CI` 或 `RegExUtils`；本项目普通 String 判等统一使用无语义差异且更简单的 `Objects.equals`，不等比较用 `!Objects.equals`，忽略大小写用 `Strings.CI.equals`**；迁移映射见 §2.3.2。数值比较使用 `Integer.compare`、`Long.compare`、`Short.compare`、`Byte.compare` 或 `Comparator`，不得使用已废弃的 `NumberUtils.compare`。上述明确列出的非容器标准 API/框架 API（`Optional`、`Page`、`MultipartFile`、`StringBuilder`、`Instant`、`BigDecimal`、`Path`）按其契约直接使用，不强制包装成项目工具。
 - `Optional` 只承载**单个非容器值**（可含 DTO、字符串、数值等）的缺失语义；不得用于集合、Map、数组返回值，也不得用 `Optional` 包装空容器规避空返回规则；其具体使用边界另行规范。
 - 空值归一、默认值和包装同样必须复用语义匹配的公共方法，不得手写 `x == null ? empty : x` 等同义分支。例如按实际类型使用 `CollectionUtils.emptyIfNull`、`ListUtils.emptyIfNull`、`ListUtils.defaultIfNull`、`MapUtils.emptyIfNull`、`ArrayUtils.nullToEmpty`、`ObjectUtils.defaultIfNull`；使用前必须核对空实现的可变性、默认值类型和返回契约，不得为套工具方法改变原有语义。
-- 对象值相等比较优先使用 `Objects.equals(xxx, yyy)`，不等比较优先使用 Apache Commons Lang 的 `ObjectUtils.notEqual(xxx, yyy)`，不得重复手写一方判空后再调用 `equals` 的模板逻辑。基本类型、枚举和明确的引用同一性比较不受此限，不得把值相等与引用相等混用。
+- 对象值相等比较使用 `Objects.equals(xxx, yyy)`，不等比较使用 `!Objects.equals(xxx, yyy)`，不得重复手写一方判空后再调用 `equals` 的模板逻辑，也不再使用等价包装 `ObjectUtils.notEqual`。基本类型、枚举和明确的引用同一性比较不受此限，不得把值相等与引用相等混用。
 - 对象复制、资源与线程池关闭等常见能力同样先查公共库。例如当前 Guava 提供 `MoreExecutors.shutdownAndAwaitTermination` 时，不得另写一套相同关闭流程；库能力不能满足本项目的异常保序或多资源释放要求时，只补缺口，不重复实现已有部分。
 - 不得复制库源码、另写同名工具类或引入第二套并行工具库来绕过该顺序。
 - 字符串截断、拼接、前后缀、填充、大小写、替换、切分与去空白的专用映射见 §2.3。
@@ -54,17 +54,17 @@
 ### 2.2 前端
 
 - 本节仅适用于前端生产代码；测试代码不新增开发规范负担，测试真实性要求不变。
-- 样式优先使用 **Tailwind CSS** 与项目现有组件；数据处理必须使用项目已有 **lodash** 的适配能力，确认 lodash 没有对应能力后才允许手写。
-- 判空、大小、类型判断、默认值、深层读取、集合处理、深拷贝、防抖、分组和排序等必须优先使用 lodash，不得重复手写同义工具。常用语义与反例如下：
+- 样式优先使用 **Tailwind CSS** 与项目现有组件；数据处理优先使用项目已有 **lodash** 的适配能力，但标准 API 更简单且语义完全相同时不得增加无收益包装。
+- 判空、大小、默认值、深层读取、集合处理、深拷贝、防抖、分组和排序等，仅在 lodash 提供 `null`/`NaN`/装箱值、深比较等额外语义时优先使用；只接受原始 string/number/boolean 时直接使用 `typeof`，禁止用 lodash 类型守卫与 `!isObjectLike` 配对复刻 `typeof`。常用语义与反例如下：
 
 | 方法 | 正确语义/用途 | 反例与边界 |
 |---|---|---|
 | `isEmpty` | 对象无自有可枚举键、数组/字符串/arguments 长度为 0、Map/Set size 为 0 时为 true；`null`/`undefined`、数字、布尔也为 true | 不得用 `isEmpty(0)`、`isEmpty(false)` 判断“有值”；数字/布尔存在性用 `isNil`/`isNumber`/显式比较 |
 | `size` | 数组/字符串/arguments 返回 length，Map/Set 返回 size，对象返回自有可枚举键数；`null`/`undefined` 返回 0 | 不得用 `size(number)` 判断存在；不得用 `Object.keys` 手写同义计数 |
 | `isNil` | 仅 `null`/`undefined` 为 true | `''`、`0`、`NaN`、`false` 均不是 nil；不得用 `isNil` 判空字符串或空数组 |
-| `isString` / `isArray` | 类型判断；`isArray` 对数组为 true | 不得用 `typeof` 手写同义判断；`isString(new String('x'))` 为 true，不要与原始字符串混用 |
-| `isNumber` / `isFinite` | `isNumber` 判断 number 类型；`isFinite` 仅对有限 number 为 true | 不得用全局 `isFinite` 做类型判断（会强制转数字）；`NaN`/`Infinity` 不是有限值 |
-| `isBoolean` | 仅判断 `boolean` 原始值或 `Boolean` 对象类型，不判断真假 | 不得用 `isBoolean` 代替真假条件；`new Boolean(false)` 是对象且为 truthy，禁止使用装箱 `Boolean` |
+| `isString` / `isArray` | `isString` 同时接受原始与装箱 String；`isArray` 对数组为 true | 只接受原始字符串时用 `typeof x === 'string'`；不得用 `isString(x) && !isObjectLike(x)` 复刻 `typeof` |
+| `isNumber` / `isFinite` | `isNumber` 判断 number 类型并包含 `NaN`；`isFinite` 仅对有限原始 number 为 true | 只接受原始 number 时用 `typeof x === 'number'`；不得用全局 `isFinite` 做类型判断；不得与 `!isObjectLike` 配对复刻 `typeof` |
+| `isBoolean` | 同时接受原始 `boolean` 或装箱 `Boolean`，不判断真假 | 只接受原始 boolean 时用 `typeof x === 'boolean'`；不得用 `isBoolean` 代替真假条件或配对复刻 `typeof`；禁止装箱 `Boolean` |
 | `isPlainObject` | 仅普通对象（`Object` 构造或原型为 `null`）为 true | 数组、Map/Set、类实例、函数为 false；不要用它判断响应式代理、跨 realm 对象或“任意对象” |
 | `get` | 按路径安全读取；仅解析结果为 `undefined` 时返回默认值 | `get({a:null}, 'a', 'x')` 返回 `null` 而非 `'x'`；需要 null 也兜底时用 `defaultTo(get(...), x)` |
 | `has` | 检查**自有**属性路径 | 不检查继承属性；`has(obj, 'toString')` 为 false；需要继承属性时用 `hasIn` |
@@ -128,9 +128,11 @@
 
 **commons-lang3 3.18 废弃迁移表**（项目 `backend/pom.xml` 锁定 3.18.0；以下 `StringUtils` 重载在 3.18 源码中带 `@Deprecated`，不得继续使用）：
 
-| 已废弃（禁止新增/继续调用） | 官方替代 | 说明 |
+| 已废弃（禁止新增/继续调用） | 官方替代与本项目采用 | 说明 |
 | --- | --- | --- |
-| `StringUtils.equals` / `equalsIgnoreCase` / `equalsAny` / `equalsAnyIgnoreCase` / `compare` / `compareIgnoreCase` / `contains` / `containsIgnoreCase` / `containsAny` / `containsAnyIgnoreCase` / `startsWith` / `startsWithAny` / `startsWithIgnoreCase` / `endsWith` / `endsWithAny` / `endsWithIgnoreCase` / `indexOf` / `indexOfIgnoreCase` / `lastIndexOf` / `lastIndexOfIgnoreCase` | `Strings.CS` / `Strings.CI` 的同名实例方法 | `CS` 大小写敏感、`CI` 忽略大小写；不得再写 `StringUtils.*IgnoreCase` |
+| `StringUtils.equals` | 官方迁移为 `Strings.CS.equals`；本项目统一用 `Objects.equals` | 对 String 均为区分大小写、双方 null 安全的值比较，本项目选择更简单的通用写法 |
+| `StringUtils.equalsIgnoreCase` | `Strings.CI.equals` | 保留忽略大小写语义 |
+| `StringUtils.equalsAny` / `equalsAnyIgnoreCase` / `compare` / `compareIgnoreCase` / `contains` / `containsIgnoreCase` / `containsAny` / `containsAnyIgnoreCase` / `startsWith` / `startsWithAny` / `startsWithIgnoreCase` / `endsWith` / `endsWithAny` / `endsWithIgnoreCase` / `indexOf` / `indexOfIgnoreCase` / `lastIndexOf` / `lastIndexOfIgnoreCase` | `Strings.CS` / `Strings.CI` 的同名实例方法 | `CS` 大小写敏感、`CI` 忽略大小写；不得再写 `StringUtils.*IgnoreCase` |
 | `StringUtils.appendIfMissing` / `appendIfMissingIgnoreCase` / `prependIfMissing` / `prependIfMissingIgnoreCase` | `Strings.CS/CI.appendIfMissing` / `prependIfMissing` | `wrapIfMissing` 未废弃，仍用 `StringUtils` |
 | `StringUtils.remove` / `removeIgnoreCase` / `removeStart` / `removeStartIgnoreCase` / `removeEnd` / `removeEndIgnoreCase` | `Strings.CS/CI` 对应方法 | 只做字面量前后缀/子串移除 |
 | `StringUtils.replace` / `replaceIgnoreCase` / `replaceOnce` / `replaceOnceIgnoreCase` | `Strings.CS/CI.replace` / `replaceOnce` | 字面量替换；`replaceEach`/`overlay` 未废弃 |
@@ -174,7 +176,7 @@
 - 替换前必须核对：`null` vs `""`、纯空白、末尾分隔符、省略号是否计入长度、大小写/locale、是否保留 Markdown/HTML 标记、是否改变 JSON 结构。
 - 公共方法语义与当前行为不一致时（例如 `StringUtils.split` 合并相邻分隔符、`String.split` 保留空段），**选与当前行为一致的那个**，不得为套工具改变输出；确需改变输出，必须在 `specChanges` 写明。
 - 审查归属 `dependency-reuse` 域：逐处说明所选方法、`null`/空值语义、是否涉及用户可见截断或协议截断、是否做了 grapheme 校验；测试仍按单点执行，不扩大测试代码规范范围。
-- **3.18 废弃检查**：本节所有 `StringUtils` 条目以 commons-lang3 **3.18.0** 源码为准；审查时必须先确认是否 `@Deprecated`，废弃项改用 `Strings.CS/CI` 或 `RegExUtils`，不得因“仍能编译”保留废弃调用；未废弃方法（见 §2.3.2 末段）继续用 `StringUtils`，不得无意义改写为 `Strings`。
+- **3.18 废弃检查**：本节所有 `StringUtils` 条目以 commons-lang3 **3.18.0** 源码为准；审查时必须先确认是否 `@Deprecated`，不得因“仍能编译”保留废弃调用。普通 String 判等按本项目规则改用 `Objects.equals`，忽略大小写用 `Strings.CI.equals`，其余废弃项按 §2.3.2 改用 `Strings.CS/CI` 或 `RegExUtils`；未废弃方法（见 §2.3.2 末段）继续用 `StringUtils`，不得无意义改写为 `Strings`。
 
 ### 2.4 禁止自写脚本分析或修改源代码
 

@@ -1005,7 +1005,7 @@ public class AiController {
         try {
             AiContext merged = mergeWorkspaceFacts(runId, server, effective);
             Map<String, Object> mergedContext = merged.toMap();
-            if (ObjectUtils.notEqual(mergedContext, snapshot.getContext())) {
+            if (!Objects.equals(mergedContext, snapshot.getContext())) {
                 if (this.runStore.isContextUpdatedIfSuspended(snapshot, mergedContext)) {
                     log.info("workspace context written back to snapshot during suspension runId={} page={} taskId={} step={}",
                             runId, merged.getPage(), merged.getTaskId(), merged.getStep());
@@ -1033,13 +1033,13 @@ public class AiController {
         Long entryTaskId = pendingTaskId(entry);
         boolean intendedNavigation = isIntendedNavigateSwitch(expectedKind, entry, entryTaskId, effective);
         if (!intendedNavigation && snapshotTaskId != null && entryTaskId != null
-                && ObjectUtils.notEqual(snapshotTaskId, entryTaskId)) {
+                && !Objects.equals(snapshotTaskId, entryTaskId)) {
             return workspaceTaskMismatch(runId);
         }
         Long originalTaskId = intendedNavigation ? entryTaskId
                 : ObjectUtils.getIfNull(snapshotTaskId, entryTaskId);
         if (originalTaskId == null && !AiToolNames.CREATE_TASK.equals(entry.getName())
-                || originalTaskId != null && ObjectUtils.notEqual(originalTaskId, effective.taskId())) {
+                || originalTaskId != null && !Objects.equals(originalTaskId, effective.taskId())) {
             return workspaceTaskMismatch(runId);
         }
         return null;
@@ -1130,7 +1130,7 @@ public class AiController {
      */
     private AiContext mergeWorkspaceFacts(String runId, AiContext server, AiChatRequest.Context client) {
         Map<String, Object> clientExtra = MapUtils.emptyIfNull(client.extra());
-        boolean taskChanged = ObjectUtils.notEqual(server.getTaskId(), client.taskId());
+        boolean taskChanged = !Objects.equals(server.getTaskId(), client.taskId());
         AiContext merged = AiContext.of(client.page(),
                 taskChanged ? client.taskType() : server.getTaskType(), client.step(), client.taskId(),
                 taskChanged ? client.taskStatus() : server.getTaskStatus(), new LinkedHashMap<>(server.getExtra()));
@@ -1800,7 +1800,7 @@ public class AiController {
     }
 
     private static boolean isCancellationCode(String code) {
-        return Strings.CS.equals(ErrorCodes.AI_RUN_CANCELLED, code)
+        return Objects.equals(ErrorCodes.AI_RUN_CANCELLED, code)
                 || Strings.CS.startsWith(code, ErrorCodes.AI_RUN_CANCELLED + "_");
     }
 

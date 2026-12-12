@@ -6,7 +6,6 @@ import com.example.configmgr.ai.tools.AiTools;
 import com.example.configmgr.ai.observe.LogSampling;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
-import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.Strings;
@@ -31,6 +30,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -89,7 +89,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
         }
         assertDisclosureConsistency();
         assertNameRegistryConsistency();
-        log.info("ToolRegistry: registered {} tools (definitions={})", MapUtils.size(callbackMap), DEFINITIONS_VERSION);
+        log.info("ToolRegistry: registered {} tools (definitions={})", callbackMap.size(), DEFINITIONS_VERSION);
     }
 
     private void handleBeanFailure(String beanName, RuntimeException error, List<String> failedToolBeans,
@@ -319,7 +319,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
         for (Class<?> current = ClassUtils.getUserClass(factoryType); current != null && current != Object.class;
              current = current.getSuperclass()) {
             for (Method method : current.getDeclaredMethods()) {
-                if (Strings.CS.equals(method.getName(), factoryMethodName)) {
+                if (Objects.equals(method.getName(), factoryMethodName)) {
                     return method.getReturnType();
                 }
             }
@@ -372,7 +372,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
     private ToolCallback normalizeSchema(ToolCallback callback) {
         ToolDefinition definition = callback.getToolDefinition();
         String normalized = ToolSchemaNormalizer.normalize(definition.name(), definition.inputSchema());
-        if (normalized == null || Strings.CS.equals(normalized, definition.inputSchema())) {
+        if (normalized == null || Objects.equals(normalized, definition.inputSchema())) {
             return callback;
         }
         ToolDefinition rebuilt = DefaultToolDefinition.builder()
@@ -446,7 +446,7 @@ public class ToolRegistry implements SmartInitializingSingleton {
      * 已登记工具总数（只读诊断面 {@code GET /api/ai/tools} 的对照值）。
      */
     public int registeredCount() {
-        return MapUtils.size(callbackMap);
+        return callbackMap.size();
     }
 
     /**

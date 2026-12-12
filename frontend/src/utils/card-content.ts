@@ -1,10 +1,10 @@
-import {isEmpty, isArray, isObjectLike, isString, join, replace, toLower, toUpper, trim} from 'lodash'
+import {isEmpty, isArray, join, replace, toLower, toUpper, trim} from 'lodash'
 import {translate} from '@/composables/useCopy'
 
 const PUBLIC_ENUM_CODE_RE = /^[A-Z][A-Z0-9_]{0,63}$/
 
 function enumRaw(value: unknown): string {
-    return isString(value) && !isObjectLike(value) ? trim(value) : trim(String(value ?? ''))
+    return typeof value === 'string' ? trim(value) : trim(String(value ?? ''))
 }
 
 function unknownEnumText(value: unknown): string {
@@ -219,7 +219,7 @@ export function cardFieldLabel(key: string): string {
 }
 
 function scalarCardFieldValue(key: string, value: unknown): string | undefined {
-    if (!isString(value) || isObjectLike(value)) {
+    if (typeof value !== 'string') {
         return undefined
     }
     switch (key) {

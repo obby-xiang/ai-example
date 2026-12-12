@@ -6,7 +6,7 @@
  * 2. 8 态结局 → 卡面状态映射（`unknown` 不再吃掉 `timeout` / `rejected`）；
  * 3. 「结论 / 原因 / 下一步」三段式成文 —— 任何回执文本不得手写第三句。
  */
-import {isEmpty, isObjectLike, isString, join, trim} from 'lodash'
+import {isEmpty, join, trim} from 'lodash'
 import type {ToolRunStatus} from '@/types/ai'
 import type {FrontendToolOutcome} from '@/types/tools'
 
@@ -30,7 +30,7 @@ export type UiCode = (typeof UI_CODES)[number]
 
 /** 是否为本模块声明的机器码（闭集判定）。 */
 export function isUiCode(value: unknown): value is UiCode {
-    return isString(value) && !isObjectLike(value) && (UI_CODES as readonly string[]).includes(value)
+    return typeof value === 'string' && (UI_CODES as readonly string[]).includes(value)
 }
 
 /**

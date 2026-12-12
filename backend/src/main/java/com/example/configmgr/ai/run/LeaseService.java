@@ -9,7 +9,6 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
-import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -684,7 +683,7 @@ public class LeaseService {
             // （整轮静默退化为进程内互斥，最难查）。无 tag 的资源锁同理（没有同槽的 fence）。
             // 这是编程错误，不是运行时降级面，故在 try 之外直接抛。
             String fenceTag = hashTagOf(fenceKey);
-            if (leaseTag == null || ObjectUtils.notEqual(leaseTag, fenceTag)) {
+            if (leaseTag == null || !Objects.equals(leaseTag, fenceTag)) {
                 throw new IllegalArgumentException("fenceKey must share the lease key slot (same hash tag): key=" + key
                         + " tag=" + leaseTag + ", fence=" + fenceKey + " tag=" + fenceTag);
             }
@@ -745,7 +744,7 @@ public class LeaseService {
                 log.warn("lease current value malformed key={} value={} (treating as held; not stealing another owner's lease)", key, current);
                 return new AcquireResult(AcquireOutcome.HELD_ELSEWHERE, null);
             }
-            if (ObjectUtils.notEqual(holder, present.owner())) {
+            if (!Objects.equals(holder, present.owner())) {
                 return new AcquireResult(AcquireOutcome.HELD_ELSEWHERE, null);
             }
             // 视图丢失但 Redis 里仍是自己那一任：重入，created=false（没有释放权）
@@ -772,7 +771,7 @@ public class LeaseService {
             log.warn("lease script returned empty key={} owner={} (treating as held; not stealing another owner's lease)", key, holder);
             return new AcquireResult(AcquireOutcome.HELD_ELSEWHERE, null);
         }
-        if (ObjectUtils.notEqual(holder, current.owner())) {
+        if (!Objects.equals(holder, current.owner())) {
             return new AcquireResult(AcquireOutcome.HELD_ELSEWHERE, null);
         }
         this.held.put(viewKey, current);
@@ -1625,7 +1624,7 @@ public class LeaseService {
         }
         // 形态：{@code <epoch>|<owner>} 或 {@code <epoch>|<owner>|<created>}
         String[] parts = StringUtils.splitPreserveAllTokens(raw, '|');
-        if (ArrayUtils.getLength(parts) < 2 || StringUtils.isEmpty(parts[0]) || StringUtils.isEmpty(parts[1])) {
+        if (parts.length < 2 || parts[0].isEmpty() || parts[1].isEmpty()) {
             return null;
         }
         Long epoch = NumberUtils.createLong(parts[0]);

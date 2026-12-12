@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 工具 inputSchema 的结构归一化（纯函数）：把<b>参数级子 schema 里的 {@code $defs}</b> 合并提升到
@@ -150,7 +151,7 @@ public final class ToolSchemaNormalizer {
             Map.Entry<String, JsonNode> entry = fields.next();
             String key = entry.getKey();
             JsonNode value = entry.getValue();
-            if (Strings.CS.equals("$ref", key) && value.isTextual()) {
+            if (Objects.equals("$ref", key) && value.isTextual()) {
                 String ref = value.asText();
                 if (Strings.CS.startsWith(ref, "#/")
                         && resolvePointer(root, Strings.CS.removeStart(ref, "#")) == null) {

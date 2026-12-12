@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.history;
 
 import org.apache.commons.collections4.CollectionUtils;
-import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.Objects;
@@ -108,7 +107,7 @@ public final class SyntheticMessages {
         if (isCompactionSummary(message) || metadata.containsKey(COMPACTED_FROM)) {
             return Kind.COMPACTION;
         }
-        if (ObjectUtils.notEqual(ORIGIN_SYNTHETIC, metadata.get(ORIGIN))
+        if (!Objects.equals(ORIGIN_SYNTHETIC, metadata.get(ORIGIN))
                 || !(metadata.get(MESSAGE_ID) instanceof String messageId) || StringUtils.isBlank(messageId)) {
             return null;
         }

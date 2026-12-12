@@ -1,4 +1,4 @@
-import { endsWith, isObjectLike, isString, size, startsWith } from 'lodash'
+import { endsWith, isObjectLike, size, startsWith } from 'lodash'
 import { logCaughtError } from '@/utils/log-caught-error'
 import { toTaskIdText } from '@/utils/task-id'
 /**
@@ -213,7 +213,7 @@ export function sessionLockName(
  * 可能已被舍入，不能作为会话身份。
  */
 export function normalizeSessionId(raw: unknown): string {
-  return isString(raw) && !isObjectLike(raw) && /^[1-9]\d*$/.test(raw) ? raw : ''
+  return typeof raw === 'string' && /^[1-9]\d*$/.test(raw) ? raw : ''
 }
 
 /**

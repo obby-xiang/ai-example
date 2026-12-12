@@ -242,7 +242,7 @@ function validateArgs(
     const coerced: Record<string, unknown> = {...args}
     for (const spec of descriptor.args) {
         const value = args[spec.name]
-        if (isNil(value) || (isString(value) && !isObjectLike(value) && isEmpty(value))) {
+        if (isNil(value) || (typeof value === 'string' && isEmpty(value))) {
             if (spec.required) {
                 return {ok: false, reason: `缺少必填参数 ${spec.name}（${spec.description}）`}
             }
@@ -1237,12 +1237,12 @@ export const WORKSPACE_ACTIONS: readonly WorkspaceAction[] = [
  * 否则只是切页（`open_page`，不碰任务绑定）。
  */
 function resolveNavigateIntent(args: Record<string, unknown>): { page: WorkspacePageId; taskId: string | null } | null {
-    const page = isString(args.page) && !isObjectLike(args.page) ? toLower(args.page) : ''
+    const page = typeof args.page === 'string' ? toLower(args.page) : ''
     if (!isWorkspacePageId(page)) {
         return null
     }
     const rawTaskId = args.taskId
-    const hasTaskId = !isNil(rawTaskId) && !(isString(rawTaskId) && !isObjectLike(rawTaskId) && isEmpty(rawTaskId))
+    const hasTaskId = !isNil(rawTaskId) && !(typeof rawTaskId === 'string' && isEmpty(rawTaskId))
     const taskId = toTaskIdText(rawTaskId)
     if (hasTaskId && taskId === null) {
         return null
@@ -1577,17 +1577,17 @@ function interpretHandlerOutcome(
     outcome: unknown,
     label: string
 ): { result: string; outcome: FrontendToolOutcome; reason?: string } {
-    if (isString(outcome) && !isObjectLike(outcome)) {
+    if (typeof outcome === 'string') {
         return {result: outcome, outcome: 'ok'}
     }
     if (isObjectLike(outcome) && 'ok' in (outcome as object)) {
         const structured = outcome as { ok: unknown; reason?: unknown; result?: unknown }
         if (isBoolean(structured.ok) && structured.ok) {
-            const result = isString(structured.result) && !isObjectLike(structured.result) ? structured.result : `${label}已执行`
+            const result = typeof structured.result === 'string' ? structured.result : `${label}已执行`
             return {result, outcome: 'ok'}
         }
         if (isBoolean(structured.ok) && !structured.ok) {
-            const reason = isString(structured.reason) && !isObjectLike(structured.reason) && !isEmpty(structured.reason)
+            const reason = typeof structured.reason === 'string' && !isEmpty(structured.reason)
                 ? structured.reason
                 : `${label}执行失败`
             return {result: reason, outcome: 'failed', reason}
@@ -1597,7 +1597,7 @@ function interpretHandlerOutcome(
     const rawReason = isObjectLike(outcome) && 'reason' in (outcome as object)
         ? (outcome as { reason?: unknown }).reason
         : undefined
-    const reason = isString(rawReason) && !isObjectLike(rawReason) && !isEmpty(rawReason) ? rawReason : result
+    const reason = typeof rawReason === 'string' && !isEmpty(rawReason) ? rawReason : result
     return {result, outcome: 'unknown', reason}
 }
 
@@ -1610,7 +1610,7 @@ function toUiEvent(name: UiEvent['type'], args: Record<string, unknown>): UiEven
     switch (name) {
         case 'open_page': {
             const page = args.page
-            return isString(page) && !isObjectLike(page) && isWorkspacePageId(page)
+            return typeof page === 'string' && isWorkspacePageId(page)
                 ? {type: 'open_page', page}
                 : null
         }
@@ -1631,10 +1631,10 @@ function toUiEvent(name: UiEvent['type'], args: Record<string, unknown>): UiEven
         }
         case 'download': {
             const url = args.url
-            if (!isString(url) || isObjectLike(url) || isEmpty(url)) {
+            if (typeof url !== 'string' || isEmpty(url)) {
                 return null
             }
-            return isString(args.filename) && !isObjectLike(args.filename)
+            return typeof args.filename === 'string'
                 ? {type: 'download', url, filename: args.filename}
                 : {type: 'download', url}
         }

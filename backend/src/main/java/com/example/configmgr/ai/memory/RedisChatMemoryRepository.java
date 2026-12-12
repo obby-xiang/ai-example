@@ -855,7 +855,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
                 ? assistant.getToolCalls() : List.of();
         List<AssistantMessage.ToolCall> rightCalls = right instanceof AssistantMessage assistant
                 ? assistant.getToolCalls() : List.of();
-        if (ObjectUtils.notEqual(leftCalls, rightCalls)) {
+        if (!Objects.equals(leftCalls, rightCalls)) {
             return false;
         }
         List<ToolResponseMessage.ToolResponse> leftResponses = left instanceof ToolResponseMessage toolResponse

@@ -6,7 +6,6 @@ import com.example.configmgr.ai.tool.ToolOutcome;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.MapUtils;
-import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
@@ -68,7 +67,7 @@ public class ToolUnknownReconciler {
         if (pending == null) {
             return null;
         }
-        if (Strings.CS.equals(PendingToolCall.KIND_FRONTEND, pending.getKind())) {
+        if (Objects.equals(PendingToolCall.KIND_FRONTEND, pending.getKind())) {
             if (log.isDebugEnabled()) {
                 log.debug("UNKNOWN reconciliation skips frontend channel runId={} toolCallId={}", runId, pending.getToolCallId());
             }

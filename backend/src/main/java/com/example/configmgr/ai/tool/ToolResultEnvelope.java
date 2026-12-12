@@ -24,6 +24,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Pattern;
 
 /**
@@ -222,7 +223,7 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
             for (String key : TARGET_KEYS) {
                 JsonNode value = node.get(key);
                 if (value != null && !value.isNull()) {
-                    target.put(key, Strings.CS.equals("taskId", key) && value.isNumber() ? value.asText()
+                    target.put(key, Objects.equals("taskId", key) && value.isNumber() ? value.asText()
                             : AiJsonUtils.OBJECT_MAPPER.convertValue(value, Object.class));
                 }
             }

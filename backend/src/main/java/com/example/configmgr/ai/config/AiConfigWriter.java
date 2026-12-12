@@ -14,7 +14,6 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
-import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -331,12 +330,12 @@ public class AiConfigWriter {
 
     private ProviderUpdate prepareProviderUpdate(Long providerId, ProviderCommand command) {
         AiProvider existing = requireProvider(providerId);
-        if (StringUtils.isNotBlank(command.code()) && ObjectUtils.notEqual(StringUtils.trim(command.code()), existing.getCode())) {
+        if (StringUtils.isNotBlank(command.code()) && !Objects.equals(StringUtils.trim(command.code()), existing.getCode())) {
             throw new AiConfigException(CODE_CODE_IMMUTABLE,
                     "Provider code is immutable because it is part of the key ciphertext AAD; changing it would make the existing ciphertext undecryptable");
         }
         String requestedBaseUrl = trimToNull(command.baseUrl());
-        String baseUrl = requestedBaseUrl == null || Strings.CS.equals(requestedBaseUrl, existing.getBaseUrl())
+        String baseUrl = requestedBaseUrl == null || Objects.equals(requestedBaseUrl, existing.getBaseUrl())
                 ? existing.getBaseUrl() : checkBaseUrl(requestedBaseUrl);
         String displayName = StringUtils.isNotBlank(command.displayName())
                 ? requireText(command.displayName(), "displayName", 128) : existing.getDisplayName();
@@ -347,7 +346,7 @@ public class AiConfigWriter {
                 ? requirePath(command.modelsPath(), "/models", "modelsPath") : existing.getModelsPath();
         KeyMaterial key = providerKey(command, existing);
         if (key == null && existing.isKeyDeclared()
-                && ObjectUtils.notEqual(originOf(existing.getBaseUrl()), originOf(baseUrl))) {
+                && !Objects.equals(originOf(existing.getBaseUrl()), originOf(baseUrl))) {
             throw new AiConfigException(CODE_KEY_BOUND_TO_HOST,
                     "Changing the origin requires re-entering or clearing the key; the existing key is sent only to its original host (old "
                             + originOf(existing.getBaseUrl()) + " to " + originOf(baseUrl) + ")");
@@ -376,7 +375,7 @@ public class AiConfigWriter {
         existing.setModelsPath(update.modelsPath());
         existing.setEnabled(ObjectUtils.getIfNull(update.enabled(), existing.isEnabled()));
         existing.setSortOrder(ObjectUtils.getIfNull(update.sortOrder(), existing.getSortOrder()));
-        if (!Strings.CS.equals(AiProvider.SOURCE_DB, existing.getSource())) {
+        if (!Objects.equals(AiProvider.SOURCE_DB, existing.getSource())) {
             existing.setSource(AiProvider.SOURCE_DB);
         }
         if (key != null) {
@@ -484,7 +483,7 @@ public class AiConfigWriter {
             AiProviderModel existing = this.modelRepository.findByProviderIdAndModelId(providerId, modelId)
                     .orElseThrow(() -> new AiConfigException(CODE_MODEL_NOT_FOUND,
                             "Model not found: " + providerId + "/" + modelId));
-            if (StringUtils.isNotBlank(command.modelId()) && ObjectUtils.notEqual(StringUtils.trim(command.modelId()), modelId)) {
+            if (StringUtils.isNotBlank(command.modelId()) && !Objects.equals(StringUtils.trim(command.modelId()), modelId)) {
                 throw new AiConfigException(CODE_INVALID_MODEL,
                         "modelId is immutable because provider_id + model_id is the unique key; delete it and create a new entry");
             }
@@ -697,7 +696,7 @@ public class AiConfigWriter {
 
     private Map<String, Object> diffOf(Object... pairs) {
         Map<String, Object> diff = new LinkedHashMap<>();
-        for (int i = 0; i + 1 < ArrayUtils.getLength(pairs); i += 2) {
+        for (int i = 0; i + 1 < pairs.length; i += 2) {
             if (pairs[i + 1] != null) {
                 diff.put(String.valueOf(pairs[i]), pairs[i + 1]);
             }
@@ -876,7 +875,7 @@ public class AiConfigWriter {
     }
 
     private static int defaultPort(String scheme) {
-        return Strings.CS.equals("https", scheme) ? 443 : (Strings.CS.equals("http", scheme) ? 80 : -1);
+        return Objects.equals("https", scheme) ? 443 : (Objects.equals("http", scheme) ? 80 : -1);
     }
 
     /**

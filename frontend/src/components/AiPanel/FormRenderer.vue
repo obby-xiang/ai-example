@@ -322,7 +322,7 @@ import {
   type FormValueIssue
 } from '@/types/form-schema'
 import {SCROLLBAR_CLASS} from '@/utils/markdown'
-import {defaultTo, head, isEmpty, isArray, isObjectLike, isString, join, size} from 'lodash'
+import {defaultTo, head, isEmpty, isArray, isObjectLike, join, size} from 'lodash'
 import {nextReadonlyFormScope} from '@/utils/form-scope'
 import {flushFormDraft} from '@/utils/form-draft'
 import {definitionsApi} from '@/api/definitions'
@@ -418,20 +418,20 @@ function initialModel(): Record<string, FormModelValue> {
     }
     const value = values[field.key]
     if (field.type === 'text') {
-      if (isString(value) && !isObjectLike(value)) {
+      if (typeof value === 'string') {
         base[field.key] = value
       }
     } else if (field.type === 'enum') {
-      if (isString(value) && !isObjectLike(value) && (field.optionsFrom?.sourceId !== undefined
+      if (typeof value === 'string' && (field.optionsFrom?.sourceId !== undefined
           || (field.options ?? []).some((option) => option.value === value))) {
         base[field.key] = value
       }
     } else if (field.type === 'multi_select' && isArray(value)) {
       if (field.optionsFrom?.sourceId !== undefined) {
-        base[field.key] = value.filter((item): item is string => isString(item) && !isObjectLike(item))
+        base[field.key] = value.filter((item): item is string => typeof item === 'string')
       } else {
         const allowed = new Set((field.options ?? []).map((option) => option.value))
-        base[field.key] = value.filter((item): item is string => isString(item) && !isObjectLike(item) && allowed.has(item))
+        base[field.key] = value.filter((item): item is string => typeof item === 'string' && allowed.has(item))
       }
     }
   }
@@ -518,7 +518,7 @@ function isDisabled(): boolean {
 
 function textValue(key: string): string {
   const value = model.value[key]
-  return isString(value) && !isObjectLike(value) ? value : ''
+  return typeof value === 'string' ? value : ''
 }
 
 function setValue(key: string, value: FormModelValue): void {
@@ -620,14 +620,14 @@ const readonlySnapshotRows = computed<ConfigDefinition[]>(() => {
       continue
     }
     const item = entry as Record<string, unknown>
-    if (!isString(item.code) || isObjectLike(item.code) || isEmpty(item.code)) {
+    if (typeof item.code !== 'string' || isEmpty(item.code)) {
       continue
     }
     rows.push({
       code: item.code,
-      name: isString(item.name) && !isObjectLike(item.name) ? item.name : '',
-      level: (isString(item.level) && !isObjectLike(item.level) && !isEmpty(item.level) ? item.level : 'GLOBAL') as ConfigLevel,
-      description: isString(item.description) && !isObjectLike(item.description) ? item.description : '',
+      name: typeof item.name === 'string' ? item.name : '',
+      level: (typeof item.level === 'string' && !isEmpty(item.level) ? item.level : 'GLOBAL') as ConfigLevel,
+      description: typeof item.description === 'string' ? item.description : '',
       sortOrder: size(rows),
       fields: []
     })
@@ -746,7 +746,7 @@ function freezeSelectionSnapshot(values: Record<string, unknown>): Array<Record<
     return null
   }
   const raw = values[field.key]
-  const codes = isArray(raw) ? raw.filter((item): item is string => isString(item) && !isObjectLike(item)) : []
+  const codes = isArray(raw) ? raw.filter((item): item is string => typeof item === 'string') : []
   const byCode = new Map(selectionRows.value.map((definition) => [definition.code, definition]))
   for (const code of codes) {
     if (!byCode.has(code)) {
@@ -765,7 +765,7 @@ function freezeSelectionSnapshot(values: Record<string, unknown>): Array<Record<
 
 function multiValues(field: FormFieldSpec): string[] {
   const value = model.value[field.key]
-  return isArray(value) ? value.filter((item): item is string => isString(item) && !isObjectLike(item)) : []
+  return isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
 }
 
 function isMultiChecked(field: FormFieldSpec, value: string): boolean {
@@ -821,8 +821,8 @@ function optionsOf(field: FormFieldSpec): readonly FormFieldOption[] {
   }
   const value = model.value[field.key]
   const values = isArray(value)
-      ? value.filter((item): item is string => isString(item) && !isObjectLike(item) && !isEmpty(item))
-      : isString(value) && !isObjectLike(value) && !isEmpty(value) ? [value] : []
+      ? value.filter((item): item is string => typeof item === 'string' && !isEmpty(item))
+      : typeof value === 'string' && !isEmpty(value) ? [value] : []
   return values.map((item) => ({value: item}))
 }
 

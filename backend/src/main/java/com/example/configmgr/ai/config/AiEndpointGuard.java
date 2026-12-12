@@ -12,6 +12,7 @@ import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
 import java.util.Locale;
+import java.util.Objects;
 
 /**
  * URL 闸（模型配置专项 §3.5；调研 §3.1d）—— SSRF 的唯一落点。
@@ -87,7 +88,7 @@ public class AiEndpointGuard {
         String url = normalise(baseUrl);
         URI uri = parse(url);
         String scheme = StringUtils.lowerCase(uri.getScheme(), Locale.ROOT);
-        if (!Strings.CS.equals("http", scheme) && !Strings.CS.equals("https", scheme)) {
+        if (!Objects.equals("http", scheme) && !Objects.equals("https", scheme)) {
             throw invalid();
         }
         if (uri.getRawUserInfo() != null) {

@@ -14,7 +14,7 @@
  * 本文件按后端实测帧集定义。
  */
 
-import { isNil, isObjectLike, isString } from 'lodash'
+import { isNil, isObjectLike } from 'lodash'
 import type { ResultView } from './resultview'
 import type { ExportFilterItemInput, ExportFilterSchema } from './export-filter'
 
@@ -644,7 +644,7 @@ export function toSseFrame(value: unknown): SseFrame | null {
     return null
   }
   const candidate = value as { type?: unknown }
-  if (!isString(candidate.type) || isObjectLike(candidate.type)) {
+  if (typeof candidate.type !== 'string') {
     return null
   }
   return (SseFrameTypes as readonly string[]).includes(candidate.type) ? (value as SseFrame) : null
@@ -652,7 +652,7 @@ export function toSseFrame(value: unknown): SseFrame | null {
 
 /** 十进制序号身份：只认十进制字符串并原样返回；其余（含 number）一律 null。 */
 export function seqIdentityOf(value: unknown): string | null {
-  return isString(value) && !isObjectLike(value) && /^\d+$/.test(value) ? value : null
+  return typeof value === 'string' && /^\d+$/.test(value) ? value : null
 }
 
 /**

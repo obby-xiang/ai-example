@@ -18,7 +18,7 @@
  */
 
 import { translate, type CopyArgs } from '@/composables/useCopy'
-import {isEmpty, isArray, isNumber, isObjectLike, isString, size} from 'lodash'
+import {isEmpty, isArray, isNumber, size} from 'lodash'
 import type { ToolPart, ToolRunStatus } from '@/types/ai'
 import { TOOL_STATUSES, toolArgsOf } from '@/utils/blocks'
 import {
@@ -47,12 +47,12 @@ function optional(key: string, params?: CopyArgs): string | null {
 
 function str(args: ToolArgs, key: string): string {
   const value = args[key]
-  return isString(value) && !isObjectLike(value) && !isEmpty(value) ? value : ''
+  return typeof value === 'string' && !isEmpty(value) ? value : ''
 }
 
 function num(args: ToolArgs, key: string): string {
   const value = args[key]
-  return isNumber(value) ? String(value) : isString(value) && !isObjectLike(value) && !isEmpty(value) ? value : ''
+  return isNumber(value) ? String(value) : typeof value === 'string' && !isEmpty(value) ? value : ''
 }
 
 function taskTypeLabel(args: ToolArgs): string {

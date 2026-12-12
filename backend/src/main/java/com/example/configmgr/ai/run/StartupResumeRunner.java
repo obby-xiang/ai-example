@@ -1681,7 +1681,7 @@ public class StartupResumeRunner {
         if (status == null || RunSnapshot.isTerminal(status)) {
             return Discovery.TERMINAL;
         }
-        if (Strings.CS.equals(RunSnapshot.RUNNING, status) && !Objects.equals(Boolean.TRUE, run.get("zombieRunning"))) {
+        if (Objects.equals(RunSnapshot.RUNNING, status) && !Objects.equals(Boolean.TRUE, run.get("zombieRunning"))) {
             return Discovery.RUNNING_ACTIVE;
         }
         return Discovery.TAKEABLE;

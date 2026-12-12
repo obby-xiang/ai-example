@@ -403,7 +403,7 @@ public class PendingToolCall {
     }
 
     public boolean resolved() {
-        return ObjectUtils.notEqual(PENDING, this.status);
+        return !Objects.equals(PENDING, this.status);
     }
 
     /**

@@ -16,6 +16,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -104,11 +105,11 @@ public class TenantIdentityFilter extends OncePerRequestFilter {
         if (StringUtils.isNotBlank(contextPath)) {
             path = Strings.CS.removeStart(path, contextPath);
         }
-        if (Strings.CS.equals(path, TASK_ROOT) || Strings.CS.startsWith(path, TASK_PREFIX)) {
+        if (Objects.equals(path, TASK_ROOT) || Strings.CS.startsWith(path, TASK_PREFIX)) {
             return false;
         }
         // /api/ai 本身也明确纳入边界（缺头 = 400），不静默跳过。
-        if (!Strings.CS.equals(path, AI_ROOT) && !Strings.CS.startsWith(path, AI_PREFIX)) {
+        if (!Objects.equals(path, AI_ROOT) && !Strings.CS.startsWith(path, AI_PREFIX)) {
             return true;
         }
         String normalized = StringUtils.length(path) > 1 ? Strings.CS.removeEnd(path, "/") : path;
@@ -116,7 +117,7 @@ public class TenantIdentityFilter extends OncePerRequestFilter {
             return true;
         }
         for (String configSubtree : CONFIG_SUBTREES) {
-            if (Strings.CS.equals(normalized, configSubtree)
+            if (Objects.equals(normalized, configSubtree)
                     || Strings.CS.startsWith(normalized, configSubtree + "/")) {
                 return true;
             }

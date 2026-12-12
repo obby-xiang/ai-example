@@ -121,26 +121,26 @@ function containsOwn(value: Record<string, unknown>, key: string): boolean {
 }
 
 function isEnvelopeScalarShape(value: Record<string, unknown>): boolean {
-  return isBoolean(value.ok) && isString(value.outcome) && !isObjectLike(value.outcome) && OUTCOMES.has(value.outcome)
-    && isBoolean(value.retryable) && isString(value.message) && !isObjectLike(value.message)
+  return isBoolean(value.ok) && typeof value.outcome === 'string' && OUTCOMES.has(value.outcome)
+    && isBoolean(value.retryable) && typeof value.message === 'string'
     && isBoolean(value.truncated) && isInteger(value.originalChars)
     && Number.isInteger(value.returnedChars) && (value.originalChars as number) >= 0
     && (value.returnedChars as number) >= 0
 }
 
 function isEnvelopeOptionalFieldValid(value: Record<string, unknown>): boolean {
-  if (containsOwn(value, 'code') && !isNil(value.code) && (!isString(value.code) || isObjectLike(value.code))) {
+  if (containsOwn(value, 'code') && !isNil(value.code) && typeof value.code !== 'string') {
     return false
   }
   if (containsOwn(value, 'target') && !isNil(value.target)
     && (!isObjectLike(value.target) || isArray(value.target))) {
     return false
   }
-  if (containsOwn(value, 'strategy') && !isNil(value.strategy) && (!isString(value.strategy) || isObjectLike(value.strategy))) {
+  if (containsOwn(value, 'strategy') && !isNil(value.strategy) && typeof value.strategy !== 'string') {
     return false
   }
   return !containsOwn(value, 'notice') || isNil(value.notice)
-    || (isString(value.notice) && !isObjectLike(value.notice))
+    || (typeof value.notice === 'string')
 }
 
 function isEnvelope(value: Record<string, unknown>): boolean {
@@ -168,12 +168,12 @@ function isReadToolResultShape(value: Record<string, unknown>): value is Record<
       return false
     }
   }
-  if (!isString(value.toolCallId) || isObjectLike(value.toolCallId) || isEmpty(value.toolCallId)
-    || !isString(value.name) || isObjectLike(value.name)
+  if (typeof value.toolCallId !== 'string' || isEmpty(value.toolCallId)
+    || typeof value.name !== 'string'
     || !isNonNegativeInteger(value.offset) || !Number.isInteger(value.maxChars)
     || (value.maxChars as number) < 2 || (value.maxChars as number) > 8000
     || !isNonNegativeInteger(value.originalChars) || !isNonNegativeInteger(value.returnedChars)
-    || !isString(value.content) || isObjectLike(value.content)) {
+    || typeof value.content !== 'string') {
     return false
   }
   return value.nextOffset === null || isNonNegativeInteger(value.nextOffset)

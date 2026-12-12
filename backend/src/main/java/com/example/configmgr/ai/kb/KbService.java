@@ -1047,7 +1047,7 @@ public class KbService {
         KbSection exact = null;
         List<KbSection> suffixMatches = new ArrayList<>();
         for (KbSection candidate : doc.sections()) {
-            if (Strings.CS.equals(candidate.path(), wanted) || Strings.CS.equals(candidate.title(), wanted)) {
+            if (Objects.equals(candidate.path(), wanted) || Objects.equals(candidate.title(), wanted)) {
                 exact = candidate;
                 break;
             }

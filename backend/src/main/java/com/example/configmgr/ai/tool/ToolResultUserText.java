@@ -4,7 +4,6 @@ import com.example.configmgr.common.ErrorCodes;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.ObjectUtils;
-import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.math.NumberUtils;
 
@@ -12,6 +11,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -121,7 +121,7 @@ public final class ToolResultUserText {
                                       Map<String, Object> structuredArgs) {
         ToolOutcome effective = effectiveOutcome(outcome);
         if (effective == ToolOutcome.OK) {
-            if (Strings.CS.equals(TOOL_CREATE_TASK, toolName) && positiveTaskId(structuredArgs) != null) {
+            if (Objects.equals(TOOL_CREATE_TASK, toolName) && positiveTaskId(structuredArgs) != null) {
                 return isCreateOnly(structuredArgs) ? CREATE_TASK_CREATE_ONLY : CREATE_TASK_SUCCESS;
             }
             return null;
@@ -135,7 +135,7 @@ public final class ToolResultUserText {
         if (StringUtils.isBlank(code)) {
             return TOOL_FAILED_GENERIC;
         }
-        return Strings.CS.equals(ErrorCodes.PRECHECK_FAILED, code) || summaryOf(code) != null
+        return Objects.equals(ErrorCodes.PRECHECK_FAILED, code) || summaryOf(code) != null
                 ? code : TOOL_FAILED_GENERIC;
     }
 
@@ -153,7 +153,7 @@ public final class ToolResultUserText {
         ToolOutcome effective = effectiveOutcome(outcome);
         Long taskId = positiveTaskId(structuredArgs);
         if (effective == ToolOutcome.OK) {
-            if (Strings.CS.equals(TOOL_CREATE_TASK, toolName) && taskId != null) {
+            if (Objects.equals(TOOL_CREATE_TASK, toolName) && taskId != null) {
                 return "任务 #" + taskId + " 已创建";
             }
             return modelText;
@@ -165,10 +165,10 @@ public final class ToolResultUserText {
             String summary = summaryOf(code);
             return summary == null ? UNCERTAIN_TEXT : summary;
         }
-        if (Strings.CS.equals(ErrorCodes.CREATE_TASK_TURN_LIMIT, code) && taskId != null) {
+        if (Objects.equals(ErrorCodes.CREATE_TASK_TURN_LIMIT, code) && taskId != null) {
             return "本轮已创建任务 #" + taskId + "；同一轮只允许创建一次任务，这一次没有再创建。";
         }
-        if (Strings.CS.equals(ErrorCodes.PRECHECK_FAILED, code)) {
+        if (Objects.equals(ErrorCodes.PRECHECK_FAILED, code)) {
             return preflightSummary(structuredArgs);
         }
         String summary = summaryOf(code);
@@ -192,7 +192,7 @@ public final class ToolResultUserText {
         boolean taskMissing = false;
         for (Object rawCheck : checks) {
             if (rawCheck instanceof Map<?, ?> check && check.get("pass") instanceof Boolean pass
-                    && BooleanUtils.isFalse(pass) && Strings.CS.equals("TASK_EXISTS", String.valueOf(check.get("code")))) {
+                    && BooleanUtils.isFalse(pass) && Objects.equals("TASK_EXISTS", String.valueOf(check.get("code")))) {
                 taskMissing = true;
             }
         }
@@ -200,7 +200,7 @@ public final class ToolResultUserText {
             if (rawCheck instanceof Map<?, ?> check && check.get("pass") instanceof Boolean pass
                     && BooleanUtils.isFalse(pass)) {
                 String code = String.valueOf(check.get("code"));
-                reasons.add(taskMissing && Strings.CS.equals("NO_JOB_IN_FLIGHT", code)
+                reasons.add(taskMissing && Objects.equals("NO_JOB_IN_FLIGHT", code)
                         ? "PREPARATION_REQUIRED" : preflightReasonCode(code));
             }
         }

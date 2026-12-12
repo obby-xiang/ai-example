@@ -1253,6 +1253,154 @@
           "reason": "逐hunk审查300个纳管文件；证据为runtime-logs/standards-full-remediation/main-backend-compile-final.log、main-backend-deprecation-final.log、main-checkstyle-final.log、main-frontend-typecheck.log、main-frontend-lint.log、main-test-compile.log与21个单点通过日志（原17个main-test-*.log，另补main-test-history-derives-view.log、main-test-history-failed-outcome.log、main-test-history-moment-view.log、main-test-history-unparseable.log）；PMD为NOT_RUN（pmd-java 7.29.0与pmd-core 7.17.0依赖冲突）；未跑全量测试与E2E。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:a7e56ed0cabb958bc00663d375500bab18a38a89a18c60f5c1c34e8f97eb6d0f",
+      "status": "reviewed",
+      "reason": "本批102个纳管文件（70个后端生产Java、30个前端生产文件、AGENTS.md与docs/delivery/development-standards.md）。后端按已批准清单做等价精简：Strings.CS.equals改Objects.equals（271处，44文件，清零）、ObjectUtils.notEqual改!Objects.equals（60处）、Set场景CollectionUtils.isEqualCollection改Objects.equals（4处）、明确非空的ArrayUtils.getLength/StringUtils.length/StringUtils.isEmpty/MapUtils.size改标准.length()/.length()/.size()（19/8/3/11处），并按实际引用增删Objects/Strings/ObjectUtils/ArrayUtils/MapUtils导入（+28/-27/-6/-11/-4，StringUtils导入未删）；前端把isString/isNumber/isBoolean与!isObjectLike的成对守卫还原为typeof（142处，含34处否定式与1处跨行），并按引用清理isString/isObjectLike导入及过时注释；AGENTS.md与规范同步为普通判等Objects.equals、明确非空用标准API、原始类型用typeof。70个后端文件经IDEA Reformat返回ok。未改测试、协议、Redis键/TTL与SSE帧语义。",
+      "reviewedAt": "2026-12-12T16:37:37+08:00",
+      "reviewer": "DeepSeek agent-405；K3 agent-1724",
+      "specChanges": [
+        {
+          "change": "开发规范口径调整：普通判等统一用Objects.equals/!Objects.equals；明确非空时直接使用标准API（.isEmpty()/.size()/.length()）而非无收益包装；前端只接受原始类型时用typeof；公共包装仅在提供null、空白、大小写、深比较等额外语义时使用。",
+          "reason": "用户要求去除无收益复杂化，避免用公共工具重复标准API或typeof的等价语义。",
+          "impact": "仅非测试代码与规范的等价精简；可空保护、Strings.CI.equals、BooleanUtils三态、深比较isEqual与协议字段保留；无API/JSON/Redis/SSE/交互变化。"
+        }
+      ],
+      "files": [
+        {"path": "AGENTS.md", "status": "checked", "reason": "第27/31/32行口径更新：前端只接受原始string/number/boolean时用typeof，禁止isString/isNumber/isBoolean与!isObjectLike配对复刻；普通判等改Objects.equals/!Objects.equals，Strings.CS.equals与ObjectUtils.notEqual不再用于普通判等；可空时保留包装、明确非空时用标准API；与规范同步。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigSeeder.java", "status": "checked", "reason": "config种子：StringUtils.hasText改Apache isBlank；默认模型比较Long.equals改Objects.equals；来源常量比较改Objects.equals并删除不用的Strings/ObjectUtils导入；strict seed跳过逻辑不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigService.java", "status": "checked", "reason": "config服务：集合判空改CollectionUtils；supportsToolCalling/supportsReasoning改isToolCallingSupported/isReasoningSupported并删除兼容委托；Boolean.TRUE.equals改BooleanUtils.isTrue；版本与模型id比较改Objects.equals（含Strings.CS.equals清零）；数值解析catch补参数化WARN；删除不用的Strings导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/AiConfigWriter.java", "status": "checked", "reason": "config写入：集合size改CollectionUtils.size、字符串长度改StringUtils.length；BooleanUtils.isTrue；originOf的URISyntaxException改LogSafeThrowables.forLog；scheme判等改Objects.equals；删除不用的ArrayUtils导入；写入校验顺序不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/AiConnectionProbe.java", "status": "checked", "reason": "探活阻断码常量比较改Objects.equals，探活链路与超时不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/AiEndpointGuard.java", "status": "checked", "reason": "端点守卫：scheme白名单改Objects.equals；URI/DNS异常经LogSafeThrowables.forLog记录WARN，日志不含URL/host；新增java.util.Objects导入，保留Strings用于其他前缀判断。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/AiKeyCipher.java", "status": "checked", "reason": "信封版本与kid比较改Objects.equals；parts非空数组的ArrayUtils.getLength改parts.length；加解密与密钥引用不变；删除不用的Strings导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/AiModelCatalog.java", "status": "checked", "reason": "模型目录：来源常量比较改Objects.equals，Redis -1L TTL判断改Objects.equals，缓存键与TTL不变；删除不用的Strings导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/AiProviderRegistry.java", "status": "checked", "reason": "provider注册表：缓存模型名与请求模型名比较改Objects.equals；移除缓存项改!Objects.equals；final runtimes的MapUtils.size改runtimes.size；supportsReasoning调用点随改名同步；删除不用的Strings与MapUtils导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/db/AiProvider.java", "status": "checked", "reason": "KEY_REF_NONE.equals(keyRef)改Objects.equals，provider实体字段与JSON名不变；删除不用的Strings导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/context/ContextCompactor.java", "status": "checked", "reason": "集合判空改CollectionUtils.isEmpty，runId比较改!Objects.equals，压缩分块与摘要顺序不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java", "status": "checked", "reason": "工具名/kind/status/purpose常量比较改Objects.equals；Optional<List>改SubmittedSelection(isPresent,codes) record；createdTaskId比较改!Objects.equals；回执解析与选择卡行为不变；新增Objects导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java", "status": "checked", "reason": "工具名/状态常量改Objects.equals；Set相等的isEqualCollection改Objects.equals；Long任务号与toolCallId比较改Objects.equals；导出筛选卡行为不变；删除不用的Strings导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/FormPurposes.java", "status": "checked", "reason": "purpose常量比较改Objects.equals，用途枚举不变；删除不用的Strings导入并新增Objects导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormGuard.java", "status": "checked", "reason": "工具名/page/taskType/step常量改Objects.equals；Set相等的isEqualCollection改Objects.equals；supports改isSupported实现同步；删除不用的Strings导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormRules.java", "status": "checked", "reason": "字段名/类型/purpose常量改Objects.equals；两处Set相等改Objects.equals；普通字符串长度改.toString().length()；表单规则判定不变；删除不用的Strings导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/HostForm.java", "status": "checked", "reason": "toolCallId与ledger record.get(name)比较改Objects.equals，outcome与工具名比较改Objects.equals，宿主表单上下文不变；删除不用的Strings导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java", "status": "checked", "reason": "工具名/状态/终态常量改Objects.equals，Boolean.TRUE.equals改BooleanUtils.isTrue，集合与数组长度改标准API（parts.length、latches.size）；exportFingerprint比较改Objects.equals；ObjectUtils.hashCode改Objects.hashCode；确认/取消状态机不变；删除不用的ArrayUtils与MapUtils导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/ContextFieldGate.java", "status": "checked", "reason": "清洗后文本比较改Objects.equals，字段门判定不变；删除不用的Strings导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/CreateTaskReferenceResolver.java", "status": "checked", "reason": "字段码/操作符/税局单元code/name/alias比较改Objects.equals（含小写归一串contains），引用解析不变；新增Objects导入并保留Strings用于contains/startsWith。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/InputSanitizer.java", "status": "checked", "reason": "归一化稳定性与原文比较改Objects.equals，清洗规则不变；行内StringUtils.length(raw)未动；删除不用的Strings导入并新增Objects导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java", "status": "checked", "reason": "工具名/页面/AiContext值比较改Objects.equals；defCodes List保持顺序敏感的Objects.equals；删除不用的Strings导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java", "status": "checked", "reason": "工具名/KIND/STATUS/RunSnapshot/TurnBudgetPlan常量比较改Objects.equals；Long任务号与List相等改Objects.equals；resultViewProviders判空改CollectionUtils；provider.supports改isSupported；日志valueLength改用String.valueOf(raw).length()；工具调用状态机不变；删除不用的Strings导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolCallEndTrace.java", "status": "checked", "reason": "kind判断改Objects.equals，trace字段不变；删除不用的Strings导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolExecutionEnvelope.java", "status": "checked", "reason": "MapUtils判空与BooleanUtils.isTrue；ObjectUtils.toString改Objects.toString；runId比较改Objects.equals；两处日志valueLength改String.valueOf(raw).length()；工具执行信封形状不变；删除不用的Strings导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolPreflightService.java", "status": "checked", "reason": "工具名/字段key/文件类型/Long workspaceTaskId/步骤/操作符常量改Objects.equals；私有record present/invalid改isPresent/isInvalid；keyValues非空可变参数的ArrayUtils.getLength改keyValues.length；补采样WARN；删除不用的Strings导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolUnknownReconciler.java", "status": "checked", "reason": "kind判断改Objects.equals，未知工具对账不变；删除不用的Strings导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/history/SyntheticMessages.java", "status": "checked", "reason": "ORIGIN常量比较改Objects.equals，kind.wire比较改Objects.equals，合成消息判定不变；删除不用的ObjectUtils导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java", "status": "checked", "reason": "集合判空与size、Boolean.TRUE.equals改Objects.equals；merged/currentState比较改!Objects.equals；抽出putToolCallDisplayState保持响应键顺序；历史工具展示状态投影不变；删除不用的ObjectUtils导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/kb/CachedKbSource.java", "status": "checked", "reason": "corpusVersion与etag比较改Objects.equals，缓存失效判定不变；新增Objects导入并保留Strings用于其他判断。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/kb/HttpKbSource.java", "status": "checked", "reason": "路径段点与双点比较改Objects.equals；split元素segment的StringUtils.isEmpty改segment.isEmpty()；safeAuthFailure保持脱敏WARN；新增Objects导入并保留Strings。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/kb/KbCache.java", "status": "checked", "reason": "锁token比较改Objects.equals，Redis锁键与TTL不变；删除不用的Strings导入并新增Objects导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/kb/KbService.java", "status": "checked", "reason": "章节path/title比较改Objects.equals（同行两处）；元数据/文档key比较与集合判空保持；缓存重建日志字段不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/kb/MarkdownChunker.java", "status": "checked", "reason": "标题/行扫描下标与集合长度改StringUtils/CollectionUtils；lines非空数组的ArrayUtils.getLength改lines.length；表头长度判断改header.length()+lines[2].length()；delete不用的ArrayUtils导入；substring保留行与字素边界。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/memory/RedisChatMemoryRepository.java", "status": "checked", "reason": "leftCalls/rightCalls比较改!Objects.equals；key前后缀/indexOf/substring/replaceEach保持既有工具；Redis键编码顺序不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/memory/RunMemoryMerge.java", "status": "checked", "reason": "messageOwner与owner.runId比较改!Objects.equals，run记忆合并不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/observe/AiTrace.java", "status": "checked", "reason": "runId与MDC比较改Objects.equals；kv非空可变参数的ArrayUtils.getLength改kv.length；trace字段与截断口径不变；删除不用的ArrayUtils导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/resultview/ListTasksResultViewProvider.java", "status": "checked", "reason": "supports改isSupported，工具名比较改Objects.equals；行解析与集合判空保持；新增Objects导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultViewColumnType.java", "status": "checked", "reason": "枚举wire值解析的Strings.CS.equals改Objects.equals，枚举常量与wire值不变；删除不用的Strings导入并新增Objects导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultViewKind.java", "status": "checked", "reason": "枚举wire值解析的Strings.CS.equals改Objects.equals，枚举查找不变；删除不用的Strings导入并新增Objects导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/resultview/ResultViews.java", "status": "checked", "reason": "writeValueAsBytes非空数组的ArrayUtils.getLength改.length；集合/Map/数组判空保持；视图归一化与固定字段拷贝不变；删除不用的ArrayUtils导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java", "status": "checked", "reason": "leaseTag/holder比较改!Objects.equals；splitPreserveAllTokens结果parts非空，ArrayUtils.getLength改parts.length且parts[0]/parts[1]的StringUtils.isEmpty改isEmpty()；租约脚本与TTL不变；删除不用的ArrayUtils导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java", "status": "checked", "reason": "状态比较ObjectUtils.notEqual改!Objects.equals，待决条目状态字段不变；删除不用的ObjectUtils导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java", "status": "checked", "reason": "placeholder比较改!Objects.equals；getBytes非空数组的ArrayUtils.getLength改.length；帧字节预算与Redis快照结构不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java", "status": "checked", "reason": "providerId、RunSnapshot/PendingToolCall状态等比较改!Objects.equals；baseCode比较改Objects.equals；SSE收流与重试状态机不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java", "status": "checked", "reason": "RunSnapshot/PendingToolCall/StreamViolationException常量比较改!Objects.equals；恢复段解析与状态判定不变；新增Objects导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java", "status": "checked", "reason": "parts非空数组的ArrayUtils.getLength改parts.length（6901/6904）；ProjectionRead的byIndex非空，MapUtils.size改byIndex.size；其余split/substring/trim保持既有边界；Redis键与帧结构不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java", "status": "checked", "reason": "dataKey/gateKey比较改!Objects.equals；writeValueAsBytes非空数组的ArrayUtils.getLength改.length；续期集合与TTL不变；删除不用的ObjectUtils/ArrayUtils导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java", "status": "checked", "reason": "payload.getBytes非空数组的ArrayUtils.getLength改.length；SSE帧字段、截断标记与字素边界不变；删除不用的ArrayUtils导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java", "status": "checked", "reason": "RunSnapshot.RUNNING与status比较改Objects.equals，启动恢复不变；删除不用的Strings导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/UsageDetails.java", "status": "checked", "reason": "方法名比较改Objects.equals，用量明细不变；删除不用的Strings导入并新增Objects导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java", "status": "checked", "reason": "purgeId/sessionId比较改!Objects.equals，清理选择与脚本不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgePendingStore.java", "status": "checked", "reason": "purgeId/execution.owner比较改!Objects.equals，pending集合与TTL不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tenant/RunKeyScope.java", "status": "checked", "reason": "parts非空数组的ArrayUtils.getLength改parts.length；indexOf/substring/endsWith保持既有工具；键解析不变；删除不用的ArrayUtils导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tenant/TenantIdentityFilter.java", "status": "checked", "reason": "路径equals比较改Objects.equals，startsWith保留Strings.CS；过滤器顺序不变；新增Objects导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/AiToolNames.java", "status": "checked", "reason": "工具名比较改Objects.equals，工具名表不变；删除不用的Strings导入并新增Objects导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolOutcome.java", "status": "checked", "reason": "失败码常量比较改Objects.equals，outcome wire值不变；删除不用的Strings导入并新增Objects导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolRegistry.java", "status": "checked", "reason": "方法名与schema字符串比较改Objects.equals；final callbackMap的MapUtils.size改callbackMap.size；工具注册日志级别/消息不变；删除不用的Strings与MapUtils导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultEnvelope.java", "status": "checked", "reason": "taskId键比较改Objects.equals，信封JSON形状不变；删除不用的ObjectUtils导入并新增Objects导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultUserText.java", "status": "checked", "reason": "工具名与错误码常量比较改Objects.equals，用户文案映射不变；删除不用的Strings与ObjectUtils导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolSchemaNormalizer.java", "status": "checked", "reason": "ref键比较改Objects.equals，JsonNode.equals保留；删除不用的Strings导入并新增Objects导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/tools/AiTools.java", "status": "checked", "reason": "option value/label比较与文件类型比较改Objects.equals；集合判空/size与join保持既有工具；Long任务号改Objects.equals；删除不用的Strings导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java", "status": "checked", "reason": "错误码比较改Objects.equals；taskChanged等ObjectUtils.notEqual改!Objects.equals；transcript历史resultView投影与grapheme截断保持；删除不用的ObjectUtils导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/export/filter/TaxUnitCatalog.java", "status": "checked", "reason": "split结果columns非空，ArrayUtils.getLength改columns.length；CSV split逗号负一保留以校验列数；目录解析不变；删除不用的ArrayUtils导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/job/service/ExportJobRunner.java", "status": "checked", "reason": "previousKey与item.storageKey比较改!Objects.equals；导出批处理与进度不变；删除不用的ObjectUtils导入并新增Objects导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/job/service/JobCancellationRegistry.java", "status": "checked", "reason": "final flags的MapUtils.size改flags.size；取消版本与TTL不变；删除不用的MapUtils导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/job/service/JobService.java", "status": "checked", "reason": "expectedSha与current.sha256比较改!Objects.equals；启动失败清理异常仍addSuppressed并记录；作业创建/取消语义不变；删除不用的ObjectUtils导入并新增Objects导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/seed/HtaxCatalog.java", "status": "checked", "reason": "ConfigField可变参数fields的ArrayUtils.getLength改fields.length；字段编码endsWith保持Strings.CS；目录解析不变；删除不用的ArrayUtils导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/task/controller/FileController.java", "status": "checked", "reason": "previousKey与storageKey/stored.key比较改!Objects.equals；文件替换判定不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/task/service/RedisTaskEventBus.java", "status": "checked", "reason": "final subscribers的MapUtils.size改subscribers.size（两处）；事件总线键与发布不变；删除不用的MapUtils导入。"},
+        {"path": "backend/src/main/java/com/example/configmgr/task/service/TaskService.java", "status": "checked", "reason": "static final CREATE_LOCKS的ArrayUtils.getLength改CREATE_LOCKS.length；任务创建/更新与标题归一化不变；删除不用的ArrayUtils导入。"},
+        {"path": "docs/delivery/development-standards.md", "status": "checked", "reason": "§2.1/§2.2/§2.3.2等同步：可空时用包装、明确非空用标准API；普通判等改Objects.equals/!Objects.equals，Strings.CS.equals与ObjectUtils.notEqual不再用于普通判等，Strings.CI.equals保留；前端原始类型用typeof，禁止与!isObjectLike配对；文档无残留矛盾。"},
+        {"path": "frontend/src/api/http.ts", "status": "checked", "reason": "读错误体字段的成对守卫isString加!isObjectLike改typeof string，isEmpty保留；请求头与错误映射不变。"},
+        {"path": "frontend/src/api/sse.ts", "status": "checked", "reason": "SSE入站runId/code/message与payload键的成对守卫改typeof string；事件大小仍按UTF-16 code unit；删除不用的isString导入。"},
+        {"path": "frontend/src/components/AiPanel/AiPanel.vue", "status": "checked", "reason": "jsonValueText/jobId等成对isString守卫改typeof string；0/false/{}边界与isEmpty逻辑不变；保留JSON/卡片渲染与v-memo行为。"},
+        {"path": "frontend/src/components/AiPanel/FormRenderer.vue", "status": "checked", "reason": "initialValues与多选过滤的isString加!isObjectLike改typeof string；集合过滤与类型谓词保持；删除不用的isString导入。"},
+        {"path": "frontend/src/components/export/ExportFilterFields.vue", "status": "checked", "reason": "textValue的成对isString守卫改typeof string；字段取值与校验不变；删除不用的isString/isObjectLike导入。"},
+        {"path": "frontend/src/constants/ai-settings-copy.ts", "status": "checked", "reason": "错误码守卫改typeof string并保留isEmpty；文案映射不变；删除不用的isString导入。"},
+        {"path": "frontend/src/locales/index.ts", "status": "checked", "reason": "isAppLocale的成对守卫改typeof string；语言回落不变；删除整行不再使用的lodash导入。"},
+        {"path": "frontend/src/router/index.ts", "status": "checked", "reason": "titleKey守卫改typeof string并保留isEmpty；文档标题逻辑不变；删除不用的isString/isObjectLike导入。"},
+        {"path": "frontend/src/stores/ai.ts", "status": "checked", "reason": "32处成对isString守卫（含否定式）改typeof string/number语义等价形式；hasMessageTimestamp等0/false/{}边界保持；isEmpty/trim/集合处理不变。"},
+        {"path": "frontend/src/stores/task.ts", "status": "checked", "reason": "isTaskCenterRefreshEvent的成对守卫改typeof string；刷新事件白名单不变；删除不用的isString/isObjectLike导入。"},
+        {"path": "frontend/src/types/form-schema.ts", "status": "checked", "reason": "16处schema/value解析的成对isString守卫改typeof string；required严格布尔与isFilled/visibleValues语义保持；删除不用的isString/isObjectLike导入。"},
+        {"path": "frontend/src/types/sse.ts", "status": "checked", "reason": "toSseFrame/seqIdentityOf的成对守卫改typeof string；帧类型白名单与十进制序号判定不变；删除不用的isString导入。"},
+        {"path": "frontend/src/utils/ai-dom-tools.ts", "status": "checked", "reason": "asString的成对守卫改typeof string并保留isEmpty；快照字符预算与grapheme边界不变；删除不用的isObjectLike导入。"},
+        {"path": "frontend/src/utils/ai-identity.ts", "status": "checked", "reason": "normalizeSessionId的成对守卫改typeof string与正则；身份标识生成不变；删除不用的isString导入。"},
+        {"path": "frontend/src/utils/blocks.ts", "status": "checked", "reason": "readableValue/displayableCode/parseForm等16处成对isString守卫改typeof string；0/false/{}边界与raw args字符预算保持。"},
+        {"path": "frontend/src/utils/card-content.ts", "status": "checked", "reason": "enumRaw与scalarCardFieldValue的成对守卫改typeof string；枚举展示与数组分支不变；删除不用的isString/isObjectLike导入。"},
+        {"path": "frontend/src/utils/display-text.ts", "status": "checked", "reason": "信封形状/可选字段校验的8处成对isString守卫改typeof string；HTML与内联标记扫描的UTF-16下标及掩码数组不变。"},
+        {"path": "frontend/src/utils/excel.ts", "status": "checked", "reason": "XLSX单元格空判定改为typeof string加isEmpty，仅原始空串跳过、数字0不再丢；列宽预算保留String.length；删除不用的isString导入。"},
+        {"path": "frontend/src/utils/export-filter-form.ts", "status": "checked", "reason": "writeCondition的成对守卫改typeof string；数组分支与条件删除逻辑不变；删除不用的isString/isObjectLike导入。"},
+        {"path": "frontend/src/utils/frontend-tools.ts", "status": "checked", "reason": "10处参数/导航/回执解析的成对isString守卫改typeof string；validateArgs空串与navigate_to的taskId判定保持。"},
+        {"path": "frontend/src/utils/log-caught-error.ts", "status": "checked", "reason": "isPrimitiveString改为typeof string并删除过时的lodash isString注释；日志脱敏与采样不变；删除不用的isString导入。"},
+        {"path": "frontend/src/utils/parts.ts", "status": "checked", "reason": "numericArgOf/confirmDecisionOutcome的3处成对isString守卫改typeof string；数值解析与confirm结局判定不变。"},
+        {"path": "frontend/src/utils/publish-mode.ts", "status": "checked", "reason": "importMode守卫改typeof string；MERGE/REPLACE回落不变；删除不用的isObjectLike导入。"},
+        {"path": "frontend/src/utils/resultview.ts", "status": "checked", "reason": "8处视图字段成对isString守卫改typeof string（含fallback.text跨行合并）；空值/类型判定与视图归一不变。"},
+        {"path": "frontend/src/utils/safe-time.ts", "status": "checked", "reason": "toSafeEpochMs的成对守卫改typeof string；0/负数与非法值语义不变；删除不用的isString/isObjectLike导入。"},
+        {"path": "frontend/src/utils/task-id.ts", "status": "checked", "reason": "toTaskIdText的成对守卫改typeof string与正则；任务号归一不变；删除不用的isString/isObjectLike导入。"},
+        {"path": "frontend/src/utils/tool-summaries.ts", "status": "checked", "reason": "str/num的成对isString守卫改typeof string并保留isEmpty；工具摘要文案不变；删除不用的isString/isObjectLike导入。"},
+        {"path": "frontend/src/utils/ui-receipt.ts", "status": "checked", "reason": "isUiCode的成对守卫改typeof string；回执码白名单不变；删除不用的isString/isObjectLike导入。"},
+        {"path": "frontend/src/utils/wizard-drafts.ts", "status": "checked", "reason": "草稿raw守卫改typeof string加isEmpty；revision/fingerprint判定不变；删除不用的isString/isObjectLike导入。"},
+        {"path": "frontend/src/utils/workspace-owner.ts", "status": "checked", "reason": "所有者证据raw守卫改typeof string加trim判空；解析失败仍logCaughtError；删除不用的isString/isObjectLike导入。"}
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖；后端复用项目已有commons-lang3、commons-collections4与JDK标准API，前端仅保留lodash中仍承担额外语义的isEmpty/size/defaultTo/isEqual等；删除的是无额外语义的重复包装及其导入。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "普通判等统一Objects.equals/!Objects.equals；明确非空集合/字符串/数组直接用.size()/.length()；BooleanUtils三态、Strings.CI.equals、深比较isEqual保留；方法签名/注解未改；导入按引用增删且无重复。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "唯一日志行为变化是ToolRegistry登记日志改用callbackMap.size()，级别、消息与参数语义不变；catch与异常出口未改，未新增或删除日志、脱敏与采样逻辑。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "前端仅把成对类型守卫还原为typeof，0/false/{}边界与既有展示分支不变；文案、卡片、i18n与用户交互未改。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "Redis键、脚本、TTL与tombstone语义未改；API/SSE帧结构未改；本批无测试文件，未调整任何测试契约。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "保留FrameSizeLimiter/BreakIterator字素边界与SSE buffer的UTF-16口径；StringUtils.length替换仅用于已证明非空的toString/String.valueOf表达式，未改变code unit口径，未二次转码。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "前端/规范与后端独立DeepSeek复核均APPROVED；证据：runtime-logs/standards-full-remediation/simplify-backend-compile.log（382个主源码BUILD SUCCESS）、simplify-checkstyle.log（0违规）、simplify-frontend-typecheck.log、simplify-frontend-lint.log；70个后端文件IDEA Reformat返回ok。K3 agent-1724最终审查结论为APPROVED，确认102个暂存文件范围准确、替换等价且无功能逻辑变化。未跑全量/单点测试与E2E；PMD为NOT_RUN（既有pmd-java 7.29.0与pmd-core 7.17.0依赖冲突）。"
+        }
+      }
     }
   ]
 }

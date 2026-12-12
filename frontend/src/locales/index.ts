@@ -16,7 +16,6 @@
  */
 
 import { createI18n } from 'vue-i18n'
-import { isObjectLike, isString } from 'lodash'
 import zhCN from './zh-CN.json'
 import enUS from './en-US.json'
 import { logCaughtError } from '@/utils/log-caught-error'
@@ -43,7 +42,7 @@ export const i18n = createI18n({
 })
 
 export function isAppLocale(value: unknown): value is AppLocale {
-  return isString(value) && !isObjectLike(value) && (SUPPORTED_LOCALES as readonly string[]).includes(value)
+  return typeof value === 'string' && (SUPPORTED_LOCALES as readonly string[]).includes(value)
 }
 
 /** 读持久化语言；缺失或非法值一律回落 zh-CN（不写脏值、不抛）。 */
