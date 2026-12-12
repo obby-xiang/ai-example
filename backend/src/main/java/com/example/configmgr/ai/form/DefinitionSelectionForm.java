@@ -536,7 +536,7 @@ public class DefinitionSelectionForm extends HostForm {
                 || !Strings.CS.equals(SELECT_DEFS_STEP, context.getStep())) {
             return Optional.empty();
         }
-        if (!ownsCurrentTaskPage(runId, context, settledBatch, taskId)) {
+        if (!isCurrentTaskPageOwned(runId, context, settledBatch, taskId)) {
             return Optional.empty();
         }
         TaskSlots slots = TaskSlots.fromExtra(context.getExtra());
@@ -544,10 +544,10 @@ public class DefinitionSelectionForm extends HostForm {
             // 读取不可用 ≠ 配置缺失：不得据此生成新的收集动作
             return Optional.empty();
         }
-        if (hostSelectionFormHandled(runId, settledBatch, taskId)) {
+        if (isHostSelectionFormHandled(runId, settledBatch, taskId)) {
             return Optional.empty();
         }
-        if (slots.selectionInitialized() && selectionFormSettled(settledBatch)) {
+        if (slots.selectionInitialized() && isSelectionFormSettled(settledBatch)) {
             // 模型已用选择 GF 承接本次增量（OK/取消/拒绝）：宿主不再自动补第二张卡
             return Optional.empty();
         }
@@ -567,8 +567,8 @@ public class DefinitionSelectionForm extends HostForm {
      * <p>不要求 {@code createdTaskInRun} 必须存在：既有任务手工切换后没有本 run 创建记录，合法路径由
      * 同步页面事实证明。
      */
-    private boolean ownsCurrentTaskPage(String runId, AiContext context, List<PendingToolCall> settledBatch,
-                                        long taskId) {
+    private boolean isCurrentTaskPageOwned(String runId, AiContext context, List<PendingToolCall> settledBatch,
+                                           long taskId) {
         Long createdTaskId = createdTaskInRun(runId);
         if (createdTaskId != null && createdTaskId.longValue() != taskId) {
             return false;
@@ -605,7 +605,7 @@ public class DefinitionSelectionForm extends HostForm {
      * 本批是否已经处理过<b>当前任务真实宿主选择卡</b>：只认确定性 toolCallId 且已成功结算。
      * 模型自发的选择表/通用澄清/失败或取消的表单都不算。
      */
-    private static boolean hostSelectionFormHandled(String runId, List<PendingToolCall> settledBatch, long taskId) {
+    private static boolean isHostSelectionFormHandled(String runId, List<PendingToolCall> settledBatch, long taskId) {
         String expected = toolCallId(runId, taskId);
         for (PendingToolCall pending : ObjectUtils.getIfNull(settledBatch, List.<PendingToolCall>of())) {
             if (pending != null && pending.isHostIssued() && Strings.CS.equals(GenerativeFormRules.TOOL_NAME, pending.getName())
@@ -620,7 +620,7 @@ public class DefinitionSelectionForm extends HostForm {
     /**
      * 本批是否已有模型选择 GF 的结算记录（OK/取消/拒绝均可）；只认 SELECT_DEFINITIONS 用途。
      */
-    private static boolean selectionFormSettled(List<PendingToolCall> settledBatch) {
+    private static boolean isSelectionFormSettled(List<PendingToolCall> settledBatch) {
         for (PendingToolCall pending : ObjectUtils.getIfNull(settledBatch, List.<PendingToolCall>of())) {
             if (pending == null || !Strings.CS.equals(GenerativeFormRules.TOOL_NAME, pending.getName()) || !pending.resolved()) {
                 continue;

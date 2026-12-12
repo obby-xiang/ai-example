@@ -567,13 +567,21 @@ function parseSnapshotText(raw: unknown): SnapshotParse<boolean> {
 
 function parseSnapshotArgs(args: Record<string, unknown>): SnapshotParse<SnapshotArgs> {
     const limit = parseSnapshotLimit(args.limit)
-    if (!limit.ok) return limit
+    if (!limit.ok) {
+        return limit
+    }
     const regions = parseSnapshotRegions(args.regions)
-    if (!regions.ok) return regions
+    if (!regions.ok) {
+        return regions
+    }
     const kinds = parseSnapshotKinds(args.kinds)
-    if (!kinds.ok) return kinds
+    if (!kinds.ok) {
+        return kinds
+    }
     const text = parseSnapshotText(args.text)
-    if (!text.ok) return text
+    if (!text.ok) {
+        return text
+    }
     return {
         ok: true,
         value: {

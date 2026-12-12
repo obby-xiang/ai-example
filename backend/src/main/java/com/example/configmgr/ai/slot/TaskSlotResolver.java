@@ -121,7 +121,7 @@ public class TaskSlotResolver {
         boolean persisted = hasPersistedSelection(task);
         // 显式续接带来的草稿更新优先于旧持久化集合：选择卡必须预填“最新集合 + 本次新增”，
         // 用户提交后才写回任务；无本次更新时仍以任务持久化选择为权威。
-        boolean selectionUpdate = selectionUpdatePending(ctx);
+        boolean selectionUpdate = isSelectionUpdatePending(ctx);
         List<String> authoritativeDefCodes = persisted && !selectionUpdate ? taskDefCodes : createTaskDefCodes(ctx);
         boolean initialized = selectionUpdate ? CollectionUtils.isEmpty(authoritativeDefCodes) : persisted;
         return new TaskSlots(taskType, authoritativeDefCodes, false, initialized);
@@ -196,7 +196,7 @@ public class TaskSlotResolver {
      * 本次续接是否带着新的 defCodes（候选覆盖旧持久化集合的预填信号）。
      * 必须同时绑定当前任务，旧任务的更新标记不得污染新任务。
      */
-    private static boolean selectionUpdatePending(AiContext context) {
+    private static boolean isSelectionUpdatePending(AiContext context) {
         if (context == null || context.getExtra() == null
                 || !(context.getExtra().get(CREATE_TASK_SELECTION_UPDATE_KEY) instanceof Boolean pending)
                 || !BooleanUtils.isTrue(pending)) {

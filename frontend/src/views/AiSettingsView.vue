@@ -19,7 +19,7 @@ import { useCopy } from '@/composables/useCopy'
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { defaultTo, head, isEmpty, isFinite, size, startsWith, trim } from 'lodash'
+import { defaultTo, head, isEmpty, isFinite, isNil, size, startsWith, trim } from 'lodash'
 import { aiApi } from '@/api/ai'
 import type { AiHealth } from '@/types/ai'
 import { aiConfigApi, type AiDefaults, type AiModelRow, type AiProbeResult, type AiProviderView } from '@/api/aiConfig'
@@ -271,9 +271,9 @@ function fillDefaults(): void {
   const current = defaults.value
   const server: DefaultsSnapshot = {
     target: defaultTargetKeyOf(current?.providerId, current?.modelId),
-    temperature: current?.temperature == null ? '' : String(current.temperature),
-    topP: current?.topP == null ? '' : String(current.topP),
-    maxTokens: current?.maxTokens == null ? '' : String(current.maxTokens),
+    temperature: isNil(current?.temperature) ? '' : String(current.temperature),
+    topP: isNil(current?.topP) ? '' : String(current.topP),
+    maxTokens: isNil(current?.maxTokens) ? '' : String(current.maxTokens),
     allowUserParams: defaultTo(current?.allowUserParams, true)
   }
   const baseline = defaultsBaseline
@@ -304,7 +304,7 @@ function applyProviders(nextProviders: AiProviderView[]): void {
   providers.value = nextProviders
   fillForms()
   fillDefaults()
-  if (selectedProviderId.value == null && !isEmpty(providers.value)) {
+  if (isNil(selectedProviderId.value) && !isEmpty(providers.value)) {
     selectedProviderId.value = head(providers.value)!.id
   }
 }

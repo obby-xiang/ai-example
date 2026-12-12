@@ -239,7 +239,7 @@ public class ExportStartForm extends HostForm {
         Long taskId = context.getTaskId();
         Task current = this.taskService.findById(taskId);
         boolean alreadySaved = current != null && TaskSlotResolver.hasPersistedSelection(current)
-                && sameCodes(current, defCodes);
+                && isSameCodes(current, defCodes);
         Task selected;
         try {
             selected = alreadySaved ? current : this.taskService.selectDefs(taskId, defCodes);
@@ -281,7 +281,7 @@ public class ExportStartForm extends HostForm {
         return ParkResult.PARKED;
     }
 
-    private static boolean sameCodes(Task task, List<String> submitted) {
+    private static boolean isSameCodes(Task task, List<String> submitted) {
         Set<String> current = new LinkedHashSet<>();
         task.getItems().forEach(item -> current.add(item.getDefCode()));
         return CollectionUtils.isEqualCollection(current, new LinkedHashSet<>(submitted));
@@ -352,14 +352,14 @@ public class ExportStartForm extends HostForm {
                 continue;
             }
             PendingToolCall stored = hostLaunchEntry(this.store, runId, pending);
-            if (stored != null && acceptableHostLaunchState(pending) && acceptableHostLaunchState(stored)) {
+            if (stored != null && isHostLaunchStateAcceptable(pending) && isHostLaunchStateAcceptable(stored)) {
                 return stored;
             }
         }
         return null;
     }
 
-    private static boolean acceptableHostLaunchState(PendingToolCall pending) {
+    private static boolean isHostLaunchStateAcceptable(PendingToolCall pending) {
         if (pending.isExecuted()
                 || !(Strings.CS.equals(PendingToolCall.PENDING, pending.getStatus())
                 || Strings.CS.equals(PendingToolCall.APPROVED, pending.getStatus()))) {

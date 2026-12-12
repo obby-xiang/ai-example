@@ -1554,6 +1554,59 @@
           "reason": "102 个纳管文件逐一以 blob 比对确认与 a08675a4^ 一致（仅两份规范文档保留口径修正）；证据为 runtime-logs/standards-full-remediation/revert-a08675a4-backend-compile.log、revert-a08675a4-backend-checkstyle.log、revert-a08675a4-frontend-typecheck.log、revert-a08675a4-frontend-lint.log，DeepSeek agent-398 施工核对与 K3 独立审查 APPROVED；未运行测试与 E2E，PMD 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:0612616302af5d54a958f934ab17f9c18b1d2dbd770520b23abeed85e1652d10",
+      "status": "reviewed",
+      "reason": "本批13个纳管文件（8个前端生产文件、5个后端生产Java），纯规范整改：4个前端文件补18处控制块花括号（ai-dom-tools.ts 4处、blocks.ts 6处、markdown.ts 3处、parts.ts 5处）；AiPanel.vue 把 Boolean(card.action) 改为 !isEmpty(card.action)、并把1行 errorCard == null 改为 isNil；FormRenderer.vue 把 Boolean(props.error) 改为 !isEmpty(props.error)；stores/ai.ts 5行共6个 == null 改为 isNil；AiSettingsView.vue 4行 == null 改为 isNil 并补 isNil import；后端5个文件把9个同类内私有布尔查询改名为 is 前缀（DefinitionSelectionForm 3个、ExportStartForm 2个、GenerativeFormGuard 1个、ConfirmGate 2个、TaskSlotResolver 1个），声明与12个调用点同步；5个后端文件经 IDEA Reformat 完成（两处参数缩进）。替换均等价：Boolean 与 !isEmpty 在 string/string|null 输入上同值，== null 与 isNil 均只匹配 null/undefined，后端只改名。无产品功能逻辑变化，未改测试、文档或其他文件。证据为 pure-style-frontend-typecheck.log、pure-style-frontend-lint.log、pure-style-final-backend-compile.log、pure-style-final-backend-checkstyle.log；DeepSeek 独立审查 APPROVED；K3 最终审查已 APPROVED，本记录按 K3 结论如实登记。未跑测试与 E2E，PMD 为 NOT_RUN。",
+      "reviewedAt": "2026-12-12T18:08:31+08:00",
+      "reviewer": "DeepSeek agent-405；K3 agent-1724",
+      "specChanges": [],
+      "files": [
+        {"path": "frontend/src/components/AiPanel/AiPanel.vue", "status": "checked", "reason": "1952行 Boolean(card.action) 改为 !isEmpty(card.action)（ErrorCard.action 为 string，空串表示无按钮）；2566行 message.errorCard == null 改为 isNil(...)；isEmpty 与 isNil 原已从 lodash 导入，无新增依赖，其余模板与状态未动。"},
+        {"path": "frontend/src/components/AiPanel/FormRenderer.vue", "status": "checked", "reason": "908行 Boolean(props.error) 改为 !isEmpty(props.error)（error 为 string|null）；isEmpty 原已导入；表单校验与渲染分支未变。"},
+        {"path": "frontend/src/stores/ai.ts", "status": "checked", "reason": "4154、4157、6648、6649、7014 五行共6个 == null 改为 isNil(...)；同行 != null 按批准范围保留；isNil 原已导入，会话状态机分支未变。"},
+        {"path": "frontend/src/utils/ai-dom-tools.ts", "status": "checked", "reason": "parseSnapshotArgs 内570-576四处 if 补 {}，条件表达式与返回顺序不变，快照参数解析行为未变。"},
+        {"path": "frontend/src/utils/blocks.ts", "status": "checked", "reason": "decisionReadOnlyState 三处、readOnlyLabelKeyOf 三处补 {}，保持独立 if、未合并分支，只读态映射结果不变。"},
+        {"path": "frontend/src/utils/markdown.ts", "status": "checked", "reason": "isAllowedImageSrc 两处、isExternalHref 一处补 {}，URI 白名单与同源判断条件未改。"},
+        {"path": "frontend/src/utils/parts.ts", "status": "checked", "reason": "五处 frame.truncated/noticeCode/originalChars/returnedChars/strategy 透传赋值补 {}，保持五个独立 if 未合并，段字段写入语义不变。"},
+        {"path": "frontend/src/views/AiSettingsView.vue", "status": "checked", "reason": "274-276 行 temperature/topP/maxTokens 与307行 selectedProviderId 的 == null 改为 isNil，并在既有 lodash import 中补 isNil；默认值表单填充与 provider 选择逻辑未变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/DefinitionSelectionForm.java", "status": "checked", "reason": "同类内三个私有布尔查询改名并同步调用点：selectionFormSettled 改 isSelectionFormSettled、hostSelectionFormHandled 改 isHostSelectionFormHandled、ownsCurrentTaskPage 改 isCurrentTaskPageOwned；签名与判定逻辑未变，IDEA Reformat 完成。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/ExportStartForm.java", "status": "checked", "reason": "sameCodes 改 isSameCodes、acceptableHostLaunchState 改 isHostLaunchStateAcceptable（355行两处调用同步）；私有静态方法，签名与比较逻辑未变，IDEA Reformat 完成。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/GenerativeFormGuard.java", "status": "checked", "reason": "allowsModelSelection 改 isModelSelectionAllowed（声明与79行调用同步）；窄口径判定条件未变，IDEA Reformat 完成。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java", "status": "checked", "reason": "sameDefinitions 改 isSameDefinitions（2051、2100、2101行及声明）、claimedFrontendResultEligible 改 isClaimedFrontendResultEligible（2632行及声明）；比较与 claim 判定逻辑未变，IDEA Reformat 完成。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/slot/TaskSlotResolver.java", "status": "checked", "reason": "selectionUpdatePending 改 isSelectionUpdatePending（声明与124行调用同步）；草稿更新优先判据未变，IDEA Reformat 完成。"}
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增或升级依赖；仅 AiSettingsView.vue 在既有 lodash import 中补 isNil，其余文件复用已导入的 isEmpty/isNil，未手写同义判空逻辑。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "5个后端文件只把同类内私有布尔方法改为 is 前缀，无签名、返回类型、注解或可见性变化；checkstyle:check 为 0 违规，IDEA Reformat 后两处参数缩进已统一。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "本批不涉及 catch、异常出口或日志语句，未新增、删除或改写任何日志、脱敏与采样逻辑。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "前端改动限于控制块形态与等价判空（isEmpty/isNil）；用户文案、卡片渲染、i18n 键与交互行为未变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "未触碰 API、SSE、Redis、租约与状态机代码；无协议字段、帧结构、TTL 或并发语义变化。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "未改截断、字素边界或流式解析；parts.ts 仅为既有 frame 字段透传补花括号，UTF-16 口径与帧结构未变。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "13个文件逐 hunk 审查；证据为 pure-style-frontend-typecheck.log（exit 0）、pure-style-frontend-lint.log（exit 0）、pure-style-final-backend-compile.log（382源文件 BUILD SUCCESS）、pure-style-final-backend-checkstyle.log（0违规）；DeepSeek 独立审查 APPROVED，K3 最终审查 APPROVED（结论：暂存恰好 13 文件、改动等价、无功能逻辑变化）；未跑测试与 E2E，PMD 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

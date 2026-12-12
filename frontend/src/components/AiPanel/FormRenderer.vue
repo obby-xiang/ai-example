@@ -905,7 +905,7 @@ const canRetry = computed(() => (props.fieldErrors ?? []).every((issue) => isRet
 const cardError = computed(() => {
   const hasCardIssue = localIssues.value.some((issue) => !props.schema.fields.some((field) => issue.key === field.key))
       || (props.fieldErrors ?? []).some((issue) => !props.schema.fields.some((field) => issue.key === field.key))
-      || Boolean(props.error)
+      || !isEmpty(props.error)
   return hasCardIssue ? t('ai.gf.cardError') : ''
 })
 

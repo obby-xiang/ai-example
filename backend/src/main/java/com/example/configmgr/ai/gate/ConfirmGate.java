@@ -2048,7 +2048,7 @@ public class ConfirmGate {
         validateExportSubmission(runId, pending, input);
         ExportFilterDraftStore.Draft written = this.exportFilterDraftStore.write(sessionId, runId, input.items());
         if (written == null || written.revision() != current.revision() + 1L
-                || !sameDefinitions(current.items(), written.items())) {
+                || !isSameDefinitions(current.items(), written.items())) {
             throw new IllegalStateException("Export filter draft revision changed during confirmation");
         }
         return new ExportSubmission(taskId, sessionId, written);
@@ -2097,8 +2097,8 @@ public class ConfirmGate {
         if (taskId == null || current == null || input == null || pendingInput.taskId() != taskId
                 || input.taskId() != taskId || input.revision() != current.revision()
                 || pendingInput.revision() != current.revision()
-                || !sameDefinitions(current.items(), input.items())
-                || !sameDefinitions(current.items(), pendingInput.items())
+                || !isSameDefinitions(current.items(), input.items())
+                || !isSameDefinitions(current.items(), pendingInput.items())
                 || !Strings.CS.equals(ToolPreflightService.exportFingerprint(taskId, current.items()),
                 pendingInput.fingerprint())
                 || !Strings.CS.equals(ToolPreflightService.exportFingerprint(taskId, current.items()),
@@ -2116,7 +2116,7 @@ public class ConfirmGate {
         }
     }
 
-    private static boolean sameDefinitions(List<ExportJobInput.Item> expected, List<ExportJobInput.Item> actual) {
+    private static boolean isSameDefinitions(List<ExportJobInput.Item> expected, List<ExportJobInput.Item> actual) {
         if (CollectionUtils.isEmpty(expected) || CollectionUtils.isEmpty(actual)
                 || CollectionUtils.size(expected) != CollectionUtils.size(actual)) {
             return false;
@@ -2532,8 +2532,8 @@ public class ConfirmGate {
      * 本次前端结果是否走 claim-aware 写口：条目已被服务端令牌认领（claim WON 写了 epoch/认领者），
      * 且请求携带的令牌与认领者与条目一致。未签发令牌的实时/HITL 结果不满足此条件，保持旧写口。
      */
-    private static boolean claimedFrontendResultEligible(PendingToolCall pending, String claimantId,
-                                                         String executionToken) {
+    private static boolean isClaimedFrontendResultEligible(PendingToolCall pending, String claimantId,
+                                                           String executionToken) {
         return pending.getClaimedEpoch() > 0L
                 && StringUtils.isNotBlank(executionToken)
                 && StringUtils.isNotBlank(claimantId)
@@ -2629,7 +2629,7 @@ public class ConfirmGate {
         pending.setResolvedAtMs(System.currentTimeMillis());
         // 认领者交回结果：条目已有服务端令牌与认领者（claim WON 写入）时走 claim-aware 写口，
         // 精确匹配 run/tool/epoch/claimant/token 才绕过 claim 证据；未认领的实时/HITL 结果仍走原口。
-        RunStore.DecisionClaim claim = claimedFrontendResultEligible(pending, claimantId, executionToken)
+        RunStore.DecisionClaim claim = isClaimedFrontendResultEligible(pending, claimantId, executionToken)
                 ? this.store.tryApplyClaimedFrontendResult(runId, pending, claimantId, executionToken)
                 : this.store.tryApplyDecision(runId, pending);
         if (claim != null && !claim.won()) {

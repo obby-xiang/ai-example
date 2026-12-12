@@ -4151,10 +4151,10 @@ function copyMirrorOutcomeMarkers(target: ChatMessage, tail: ChatMessage): void 
         target.transcriptDegraded = true
         target.unconfirmed = false
         clearTranscriptErrorPresentation(target)
-        if (target.errorCard == null && tail.errorCard != null && !isTranscriptErrorCode(tail.errorCard.baseCode)) {
+        if (isNil(target.errorCard) && tail.errorCard != null && !isTranscriptErrorCode(tail.errorCard.baseCode)) {
             target.errorCard = tail.errorCard
         }
-        if (target.code == null && tail.code != null && !isTranscriptErrorCode(tail.code)) {
+        if (isNil(target.code) && tail.code != null && !isTranscriptErrorCode(tail.code)) {
             target.code = tail.code
         }
         if (defaultTo(tail.recoveryGap, false)) {
@@ -6645,8 +6645,8 @@ export const useAiStore = defineStore('ai', {
                 && !defaultTo(tail.interrupted, false)
                 && !defaultTo(tail.unconfirmed, false)
                 && !defaultTo(tail.recoveryGap, false)
-                && tail.errorCard == null
-                && tail.code == null
+                && isNil(tail.errorCard)
+                && isNil(tail.code)
             this.followupReady = completedNormally
                 && !this.stopped
                 && !this.loading
@@ -7011,7 +7011,7 @@ export const useAiStore = defineStore('ai', {
                 const blankReasoning = !isString(item.reasoningContent)
                     || isEmpty(trim(item.reasoningContent))
                 if (isEmpty(calls) && isBlankText(item.text) && blankReasoning
-                    && message.errorCard == null && message.code == null && !defaultTo(message.transcriptDegraded, false)) {
+                    && isNil(message.errorCard) && isNil(message.code) && !defaultTo(message.transcriptDegraded, false)) {
                     continue // 空白条目仅丢弃，不额外断开同 run 合并窗
                 }
                 const previous = last(group)

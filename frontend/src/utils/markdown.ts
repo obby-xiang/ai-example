@@ -154,9 +154,13 @@ export const ALLOWED_URI_REGEXP =
 
 /** 图片 src 的额外约束（比 URI 白名单更严）：只放行 data:image/*（非 svg）与同源地址。 */
 export function isAllowedImageSrc(src: string): boolean {
-  if (!src) return false
+  if (!src) {
+    return false
+  }
   const value = trim(src)
-  if (/^data:image\/(?!svg)/i.test(value)) return true
+  if (/^data:image\/(?!svg)/i.test(value)) {
+    return true
+  }
   if (/^[a-z][a-z0-9+.\-]*:/i.test(value) || startsWith(value, '//')) {
     // 绝对地址 / 协议相对地址：只有同源才放行（图片是"无需点击即出网"的外泄通道）
     return isSameOrigin(value)
@@ -178,7 +182,9 @@ export function isSameOrigin(url: string): boolean {
 
 /** 是否站外 http(s) 链接（决定加 rel / 新窗口 / 外链标记）。 */
 export function isExternalHref(href: string): boolean {
-  if (!href) return false
+  if (!href) {
+    return false
+  }
   return /^https?:/i.test(trim(href)) && !isSameOrigin(href)
 }
 

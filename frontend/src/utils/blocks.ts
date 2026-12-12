@@ -816,9 +816,15 @@ function formReadOnlyState(part: ToolPart): ReadOnlyState {
 }
 
 function decisionReadOnlyState(part: ToolPart): ReadOnlyState | null {
-    if (part.decision === 'approved') return 'approved'
-    if (part.decision === 'rejected') return 'rejected'
-    if (part.decision === 'cancel') return 'cancelled'
+    if (part.decision === 'approved') {
+        return 'approved'
+    }
+    if (part.decision === 'rejected') {
+        return 'rejected'
+    }
+    if (part.decision === 'cancel') {
+        return 'cancelled'
+    }
     return null
 }
 
@@ -921,9 +927,15 @@ const READ_ONLY_LABEL_KEY: Record<ReadOnlyState, string> = {
 function readOnlyLabelKeyOf(part: ToolPart, state: ReadOnlyState): string {
     if (cardTypeOf(part) === 'form') {
         // 导出筛选卡没有独立"提交审核"步骤：用户点取消/拒绝即一次撤销，按取消呈现而非"提交未通过"。
-        if (exportFilterPendingOf(part) !== null && state === 'rejected') return 'ai.card.status.cancelled'
-        if (state === 'failed') return 'ai.card.readonly.formFailed'
-        if (state === 'rejected') return 'ai.card.status.submissionRejected'
+        if (exportFilterPendingOf(part) !== null && state === 'rejected') {
+            return 'ai.card.status.cancelled'
+        }
+        if (state === 'failed') {
+            return 'ai.card.readonly.formFailed'
+        }
+        if (state === 'rejected') {
+            return 'ai.card.status.submissionRejected'
+        }
     }
     return READ_ONLY_LABEL_KEY[state]
 }

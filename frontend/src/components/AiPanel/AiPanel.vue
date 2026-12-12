@@ -1949,7 +1949,7 @@ const ERROR_CARD_TONE: Record<ErrorCardVariant, { box: string; icon: string; gly
 function isErrorCardContinueVisible(message: ChatMessage): boolean {
   const card = message.errorCard
   return card != null && card.variant === 'quota'
-      && Boolean(card.action)
+      && !isEmpty(card.action)
       && isFailedLastAssistant(message)
 }
 
@@ -2563,7 +2563,7 @@ function msgGapClass(index: number): string {
 
 function cardOnlyMessageGapClass(message: ChatMessage, index: number): string {
   const blocks = blocksOf(message)
-  return message.errorCard == null && !canShowMetaRow(message)
+  return isNil(message.errorCard) && !canShowMetaRow(message)
   && !isEmpty(blocks) && blocks.every((block) => block.kind === 'activity')
       ? msgGapClass(index)
       : ''

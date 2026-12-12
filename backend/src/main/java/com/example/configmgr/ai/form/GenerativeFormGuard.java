@@ -76,7 +76,7 @@ public class GenerativeFormGuard implements FrontendToolGuard {
                     "表单 schema 未通过白名单校验，工具未执行（未向前端下发表单）", issues);
         }
         TaskSlots slots = TaskSlots.fromExtra(context == null ? null : context.getExtra());
-        if (!allowsModelSelection(context, slots)) {
+        if (!isModelSelectionAllowed(context, slots)) {
             return rejectSlots(slots);
         }
         return inspectCatalogOptions(arguments);
@@ -86,7 +86,7 @@ public class GenerativeFormGuard implements FrontendToolGuard {
      * 模型重开选择卡的窄口径：已初始化选择、仍在导出选择步，才允许用现有 GF 展示增量结果；
      * 首次/未初始化仍由宿主选择卡负责。
      */
-    private static boolean allowsModelSelection(AiContext context, TaskSlots slots) {
+    private static boolean isModelSelectionAllowed(AiContext context, TaskSlots slots) {
         return context != null
                 && Strings.CS.equals("export", context.getPage())
                 && context.getTaskId() != null && context.getTaskId() > 0L
