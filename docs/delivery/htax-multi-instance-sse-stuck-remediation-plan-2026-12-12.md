@@ -1,22 +1,23 @@
-# htax 多实例 SSE 卡顿整改方案（2026-12-12，最终四项修复）
+# htax 多实例 SSE 卡顿整改方案（2026-12-12，最终五项修复）
 
 > **文档性质**：方案定稿，不是施工记录，也不是验收证据。本仓基线 `HEAD = 67bba627`；当前仓只改本文档，未改任何生产代码、未运行测试、未提交。
 > **适用范围**：htax 环境的 `SseChatEmitter` / `ResilientChatService` / `ResumeService` / `ConfirmGate`（同名类、同名方法）。
 > **定位口径**：htax 源码根目录：`<HTAX_REPO>`（由施工人员在本机替换为实际路径），下文 htax 文件均以该根下的同名类/方法定位；主仓对应文件与行号**只作阅读参考**，htax 实际行号以对方源码为准。
-> **结论口径**：本方案是"四项最小修改 + 十场景 + 租约 8 个单点测试"的定稿；不承诺系统绝对不出错，防回归依靠第 8 节验收矩阵与第 7 节复跑，已知事实边界见第 10.3 节。
+> **结论口径**：本方案是"五项最小修改 + 十个必验场景 + 租约 8 个单点测试 + replay 缓冲 6 个单点测试"的定稿；不承诺系统绝对不出错，防回归依靠第 8 节验收矩阵与第 7 节复跑，已知事实边界见第 10.3 节。
 
 ---
 
 ## 1. 目标
 
-在不改协议、不改 Redis 键、不引入新线程/配置/退避框架、不新增状态机的前提下，消除四类"连接还在、业务帧不来"或"驱动已死、租约仍续"的状态缺陷：
+在不改协议、不改 Redis 键、不引入新线程/配置/退避框架、不新增状态机的前提下，消除五类"连接还在、业务帧不来"或"驱动已死、租约仍续"的状态缺陷：
 
 1. **唤醒订阅首订失败后无周期重试**：非驱动实例的 attach 连接永久退化为 30s 对账批补。
 2. **`drivingHere` 只置位不复位**：曾驱动过该 run 的实例，在真实驱动退出后仍抑制 5s 本地保活与 30s 对账。
 3. **租约续租缺少"本进程仍有续跑执行体"判据**：派发后进入续租的实例即使续跑执行体已退出，仍按快照非终态与 epoch 继续续租，形成"无 `resuming` 的死驱动仍续租"。
 4. **订阅静默丢失**：Redis 频道订阅在容器内部失效（`isRegistered` 仍为 true、桶状态仍为 `SUBSCRIBED`），但本实例不再收到 wake，业务帧只能等 30s 对账批量补；必须用"有订阅者 + 未读帧 + 10s 无 wake"识别并强制重订。
+5. **replay 期间实时业务帧无缓冲**：`replayActive=true` 时业务帧只 `kickDrain` 不入队，回放已读到底后到达的实时帧既不在回放页也不在队列，静默丢帧；必须给每个订阅增加 replay 专用有界缓冲，回放结束后按 seq 升序、`wakeFloor` 去重补发后再恢复直投。
 
-目标状态：跨实例业务帧回到唤醒实时投递；曾经驱动的实例在驱动退出后恢复保活与对账；续租只在"快照非终态 + epoch 匹配 + 本进程确实仍有该 run 的续跑执行体"三者同时成立时继续；静默丢失只在“曾真实收到 wake + 非 SUSPENDED + 有未读帧 + 10s 无 wake + 60s 间隔”时强制重订，首订失败走有界退避、A 发布失败走 A 侧有界重试，重订期间 5s 对账兜底，真实 wake 恢复后回到 30s；30s 对账与 30s TTL 继续作为既有兜底而非主路径。
+目标状态：跨实例业务帧回到唤醒实时投递；曾经驱动的实例在驱动退出后恢复保活与对账；续租只在"快照非终态 + epoch 匹配 + 本进程确实仍有该 run 的续跑执行体"三者同时成立时继续；静默丢失只在“曾真实收到 wake + 非 SUSPENDED + 有未读帧 + 10s 无 wake + 60s 间隔”时强制重订，首订失败走有界退避、A 发布失败走 A 侧有界重试，重订期间 5s 对账兜底，真实 wake 恢复后回到 30s；replay 期间业务帧进入订阅私有有界缓冲，心跳继续直入队列，回放结束后按 seq 升序 + `wakeFloor` 去重补发并恢复直投，溢出显式摘除；30s 对账与 30s TTL 继续作为既有兜底而非主路径。
 
 ---
 
@@ -38,10 +39,11 @@
 6. `FrameWakeListener.isRegistered` 的 `SUBSCRIBED` 分支只看桶状态，不看句柄是否仍有效；`FrameWakeBus.Subscription` 静默失效后桶仍为 `SUBSCRIBED`，`wakeRegistered=true` 阻止任何重订。`lastSeqIfKnown()` 可能返回 `null`，未知/读失败不得当作丢失。
 7. `RedisFrameWakeBus.publishNow` 失败当前只 WARN 丢弃，没有同一合流波次内的有界重试；A 侧发布失败会让 B 长期收不到 wake。
 8. `ensureWakeSubscribed` 首订失败当前没有退避，5s 节拍会每拍重试；需改为 5/10/20/40/60s 有界退避，且首订失败永不进入 force。
+9. `Subscription.queue` 是单条 FIFO；`replayActive=true` 时 `fanOutToSubscribers`/`processWakePage`/`deliverReconciledPage` 对业务帧只 `kickDrain` 不入队（心跳例外），回放读到底后到达的实时帧既不在回放页也不在队列，形成静默丢帧；直接追加到现有 `queue` 会破坏 seq 顺序。
 
 ### 2.3 明确不在本方案范围
 
-现有证据不指向 replay/seq/归档裁剪、身份体系、终态合成、全局 reconcile 周期或 latch 语义；这些一律不改（理由见第 10 节）。本方案不引入跨实例 pending 通知、不新增 Redis 键/线程/状态机、不改变 30s TTL、不增加第二次 35s 重试、不清理 latch、不改 `PENDING_UNRESOLVED`。不使用 `PUBSUB NUMSUB`、不读 `RedisMessageListenerContainer` 内部订阅状态、不新增健康探针或拓扑分支。
+现有证据不指向回放分页、seq 与归档裁剪、身份体系、终态合成、全局 reconcile 周期或 latch 语义；这些一律不改（理由见第 10 节）。第五项只关闭“replay 期间实时帧不入队”这一条路径，不改 `replayPending`/`replayMorePages`/`replayCursor` 分页语义、不改回放内容与页边界。本方案不引入跨实例 pending 通知、不新增 Redis 键/线程/状态机、不改变 30s TTL、不增加第二次 35s 重试、不清理 latch、不改 `PENDING_UNRESOLVED`。不使用 `PUBSUB NUMSUB`、不读 `RedisMessageListenerContainer` 内部订阅状态、不新增健康探针或拓扑分支。
 
 ---
 
@@ -284,6 +286,83 @@ private void forceWakeResubscribe(long now, long from, long head) {
 
 ---
 
+## 5B. 修改点 5：replay 期间实时帧的独立缓冲与补发
+
+- **缺陷路径**：`SseChatEmitter` 的 `Subscription.queue` 是单条 FIFO。回放页由 `replayPending` 分页入队；`replayActive=true` 时 `fanOutToSubscribers`、`processWakePage`、`deliverReconciledPage` 对业务帧只 `kickDrain` 不入队，心跳例外直入队列。若回放已在实时帧到达前读到归档尾/读到底，`replayActive` 转 false 后该帧既不在回放页也不在队列，形成静默丢帧。**不能**把实时帧直接追加到现有 `queue`：回放未来页仍是更早/更小的 seq，会造成大号排在小号之前、破坏 seq 顺序。
+- **文件与方法**：htax `<HTAX_REPO>\…\SseChatEmitter.java` 的 `fanOutToSubscribers`、`processWakePage`、`deliverReconciledPage`、`refreshReplayActive`、`finishDegradedReplay`、`abortReplayLocked`、`closeSubscription`；诊断口 `replayLiveBufferedCount`。
+- **缓冲类型与字段**：`Subscription` 新增 `final ArrayDeque<ReplayLiveFrame> replayLivePending`（guarded by `SseChatEmitter.emitLock`，不是 `LinkedBlockingQueue`）；`ReplayLiveFrame` 为 `SseChatEmitter` 静态嵌套私有类，精确字段 `long seq`、`String payload`、`boolean terminal`（`true` = `done/error`）。心跳不入该缓冲，仍走现有 `isEnqueueLive` 直接入队。
+- **容量**：帧数上限复用 `queueCapacity`，不新增配置项；入缓冲前判 `sub.liveQueued.get() + sub.replayLivePending.size() >= queueCapacity` ⇒ `evict`，显式摘除 + complete，前端带 `lastSeq` 重挂补差量，不静默覆盖。字节上界由 `queueCapacity × maxFrameBytes` 自然约束，不新增第二套字节配置。
+- **诊断口**：包内可见 `int replayLiveBufferedCount()`，在 `emitLock` 内汇总 `subscribers` 各订阅 `replayLivePending.size()`；仅测试/诊断，不改变公共 API。
+
+### 5B.1 三条入缓冲路径
+
+- `fanOutToSubscribers(byte[] payloadBytes, long liveSeq, String frameType)` 增加 `frameType` 参数；调用点：`attachKeepaliveBeat()` 传 `RunStore.HEARTBEAT_TYPE`，`archiveAndFanOut(...)` 传真实帧类型。
+- `fanOutToSubscribers` 的心跳分支保持在前：`liveSeq <= 0L` 仍走 `isEnqueueLive` 直入队（失败 `evict(sub, "live queue overflow ...")`）；`replayActive` 分支改为 `bufferReplayLiveLocked(sub, liveSeq, payload, isTerminalType(frameType)); kickDrain(sub); continue;`。
+- `processWakePage(...)` 与 `deliverReconciledPage(...)` 的 `replayActive` 分支统一改为 `bufferReplayLiveLocked(sub, next.seq(), next.payload(), isTerminalType(next.type())); kickDrain(sub); continue;`。
+
+```text
+bufferReplayLiveLocked(sub, seq, payload, terminal):
+  if (sub.closed || seq <= 0) return;
+  if (sub.liveQueued.get() + sub.replayLivePending.size() >= queueCapacity) {
+    evict(sub, "replay live buffer overflow (capacity " + queueCapacity + ")"); return;
+  }
+  sub.replayLivePending.addLast(new ReplayLiveFrame(seq, payload, terminal));
+```
+
+- 溢出即显式摘除 + complete，前端重挂补差量；`evict` 走 `closeSubscription`，同点清空缓冲，不泄漏。
+
+### 5B.2 唯一补发收口
+
+- `refreshReplayActive(Subscription)` 由 `private static` 改为实例方法：`sub.replayActive = sub.replayMorePages || CollectionUtils.isNotEmpty(sub.replayPending)`；false 时在**同一把 `emitLock`** 内调用 `flushReplayLiveLocked(sub)`。现有调用点（`applyReplayStartLocked`、`recheckReplayTailAfterAttach`、`enqueueReplayPendingLocked`、`flushReplayPendingLocked`、`isAdvanceReplay`、`isMergeReplayPageLocked`）均已在 `emitLock` 内，无需新增锁。
+- 补发规则：拷贝 `replayLivePending` 后清空，按 `seq` 升序排序；逐帧 `if (frame.seq <= sub.wakeFloor || frame.seq == lastSeq) continue;`；`isEnqueueLive` 成功后才 `sub.wakeFloor = Math.max(sub.wakeFloor, frame.seq)` 并记录 `lastSeq`；`terminal` 帧额外置 `replayTerminalSeen=true`、`terminating=true`、`terminalFrameSeen.set(true)`；最后 `kickDrain(sub)`。
+- **`wakeFloor` 只在本帧实际入队后推进**；回放已入队/已读帧 seq ≤ `wakeFloor` 全部跳过；同 seq 重复只保留一条。
+- 补发追加在回放队列之后；回放帧 seq ≤ `replayCursor`，补发帧 seq > `wakeFloor`（≥ 回放已入队最大号），FIFO 仍是 seq 升序。`kickDrain` 在 `emitLock` 内只 CAS `draining` 并提交既有 `deliveryExecutor`，不阻塞、不重入。
+- 补发完成后 `replayActive` 保持 false，后续 `fanOutToSubscribers`/`processWakePage`/`deliverReconciledPage` 立即恢复实时直投；不存在“先恢复实时、后补缓冲”的乱序窗口。
+
+```text
+refreshReplayActive(sub):                       // emitLock 内
+  sub.replayActive = sub.replayMorePages || !sub.replayPending.isEmpty();
+  if (!sub.replayActive) flushReplayLiveLocked(sub);
+
+flushReplayLiveLocked(sub):
+  frames = copy(sub.replayLivePending); clear; sortBy(seq); lastSeq = -1; enqueued = false
+  for frame in frames:
+    if (frame.seq <= sub.wakeFloor || frame.seq == lastSeq) continue;
+    if (!isEnqueueLive(sub, frame.payload)) { evict(sub, "replay live flush overflow"); return; }
+    sub.wakeFloor = max(sub.wakeFloor, frame.seq); lastSeq = frame.seq; enqueued = true
+    if (frame.terminal) { replayTerminalSeen = terminating = true; terminalFrameSeen.set(true); }
+  if (enqueued) kickDrain(sub)
+```
+
+### 5B.3 降级、溢出、取消与关闭
+
+- **降级/失败**（`finishDegradedReplay(sub, plan)`）：先 `flushReplayPendingLocked(sub)`，置 `replayMorePages=false`、`replayActive=false`，再 `flushReplayLiveLocked(sub)`；随后仅当 `!plan.terminalFrame() && !sub.replayTerminalSeen` 才追加现有 typed error 帧（帧构造与入队不变）；`sub.terminating=true` 后 `kickDrain(sub)`。缓冲业务帧先于 typed error 交付，error 仍是最后一帧；若缓冲已有 `done/error`，`replayTerminalSeen` 已置位，不再补合成 error；若补发因溢出 `evict`，`sub.closed=true` 直接返回，不向已关闭队列追加 error。
+- **缓冲溢出**：入缓冲时占用 ≥ `queueCapacity` 或补发时 `isEnqueueLive` 失败，均 `evict` 并 complete（`replay live buffer overflow ...` / `replay live flush overflow ...`）；`evict` 只执行一次（`evicted` CAS），`closeSubscription` 清空 `replayLivePending` 与 `queue`，无内存泄漏。
+- **取消/关闭/身份失败**：`abortReplayLocked(sub)` 增加 `sub.replayLivePending.clear()`；`closeSubscription`（生命周期 onCompletion/onTimeout/onError、evict、completeOne）保留既有 `queue.clear()`/`liveQueued.set(0)` 并在同点清空缓冲；`isAdvanceReplay` 身份不可确认时先记录 `dropped = sub.replayLivePending.size()` 再 abort，并按既有 WARN 采样口径记录“回放中止，N 条缓冲实时帧丢弃，客户端重挂补差量”，不静默。
+- **一次性 replay**：`replayToWithStatus` 的 `Subscription` 不在 `subscribers` 中，`fanOut` 不会触及；缓冲字段恒空，不影响现有一次性回放。
+
+### 5B.4 不新增资源与不修改面
+
+- 不新增线程（补发只 `kickDrain`，复用既有 `deliveryExecutor`）、不新增 Redis 键/频道（缓冲是 `Subscription` 内存字段）、不新增配置（容量复用 `queueCapacity`）、不新增拓扑分支（无 `isCluster`/实例数判断）。
+- 不改 `Subscription.queue` 单 FIFO、`QueuedFrame` 字段、`drainFrames`/`finishDrain`/`completeWhenDrained` 收尾顺序；不改 `replayPending`/`replayMorePages`/`replayCursor` 分页语义；不改心跳路径与 `isEnqueueLive` 实时容量口径（回放批豁免不变）；不改变 typed error 帧形态、HITL 卡协议、终帧唯一性。
+
+### 5B.5 实施步骤（唯一顺序）
+
+1. `Subscription` 增加 `replayLivePending` 与 `ReplayLiveFrame`；增加 `replayLiveBufferedCount()` 诊断口。
+2. `fanOutToSubscribers` 增加 `frameType` 参数并更新两个调用点；`replayActive` 分支改为 `bufferReplayLiveLocked`。
+3. `processWakePage`、`deliverReconciledPage` 的 `replayActive` 分支改为 `bufferReplayLiveLocked`。
+4. `refreshReplayActive` 改为实例方法；false 分支调用 `flushReplayLiveLocked`。
+5. 实现 `bufferReplayLiveLocked`、`flushReplayLiveLocked`、`isTerminalType`；`finishDegradedReplay` 增加“先 flush 缓冲、再 typed error、terminal 时跳过 error”。
+6. `abortReplayLocked` 清空 `replayLivePending`；`closeSubscription` 同点清空。
+7. 按第 7.3 节新增 6 个单点测试，每个方法独立 RED→GREEN，不得用类级合并日志替代；回归 `SseChatEmitterDeliveryTest`、`SseChatEmitterDeliveryInvariantTest`、`SseChatEmitterCrossInstanceWakeTest`、`SseChatEmitterWakeFloorTest`、`SseChatEmitterAttachKeepaliveTest`。
+
+### 5B.6 回滚
+
+- 只回退第五项：删除 `ReplayLiveFrame`/`replayLivePending`/`replayLiveBufferedCount`，三条路径恢复“replayActive 只 kickDrain 不入队”，`refreshReplayActive` 恢复静态方法，`finishDegradedReplay`/`abortReplayLocked` 去掉缓冲调用。
+- 缓冲是进程内状态，无 Redis 键、无持久化数据，回滚零清理；回滚后回到现有“回放页 + 30s 对账 + 客户端 `?lastSeq` 重挂”兜底。
+
+---
+
 ## 6. 伪代码（每项 ≤10 行）
 
 ```text
@@ -337,11 +416,21 @@ forceWakeResubscribe(now, from, head.getAsLong());
 MAX=3; BACKOFF={50,150}; attemptedSeq=seq on each attempt;
 publishNow -> boolean; 失败 attempts++、pendingSeq=max、retryAt=now+BACKOFF[attempts-1];
 attempts==3: if (pendingSeq > attemptedSeq) reset as new wave; else remove state and stop.
+
+// 修改 5：replay 期间实时帧缓冲（全部在 emitLock 内）
+// fanOut/processWake/deliverReconciled 的 replayActive 分支：
+bufferReplayLiveLocked(sub, seq, payload, isTerminalType(type)); kickDrain(sub); continue;
+// 容量：liveQueued + replayLivePending.size() >= queueCapacity -> evict；否则 addLast
+// refreshReplayActive: replayActive=false 的同一拍 -> flushReplayLiveLocked(sub)
+// flush: sort(seq); skip seq<=wakeFloor || seq==lastSeq; isEnqueueLive 成功后 wakeFloor=max(...)
+// terminal -> replayTerminalSeen/terminating/terminalFrameSeen; 末尾 kickDrain
+// finishDegradedReplay: flushPending -> replayActive=false -> flushLive -> (无终帧时) typed error
+// abort/close: replayLivePending.clear()
 ```
 
 ---
 
-## 7. 验收：十个必验场景 + 租约 8 个单点测试
+## 7. 验收：十个必验场景 + 租约 8 个单点测试 + replay 缓冲 6 个单点测试
 
 ### 7.1 前两项的四个必验场景
 
@@ -420,6 +509,17 @@ run 状态为 `SUSPENDED`，存在未读的挂起/HITL 帧，10s 内没有新 wa
 7. `MultiCardParkResumeTest#oneStillPendingCardKeepsTheRunSuspended`（保留现有单点）：`PENDING_UNRESOLVED`、快照 `SUSPENDED`、`driveResumed` 从未调用。
 8. `ConfirmGateLeaseTest#staleDriverStopsRenewalAndOtherInstanceDispatchesOnce`：A 实例停止续租后（租约键 null、`activeCount == 0`），B 实例提交同一 run 的决策/触发；B 的 `dispatchedOnB` 恰好 1 次、`resume` 恰好 1 次，无第二次重试或重派，B 的 epoch 严格大于 A 的 epoch，**A/B 接管不得重复执行**。
 
+### 7.3 replay 实时帧缓冲的 6 个单点测试
+
+每个方法必须单独运行（`-Dtest=类#方法`），不得整类、整包或全量运行。测试文件 `<HTAX_REPO>/backend/src/test/java/com/example/configmgr/ai/run/SseChatEmitterDeliveryTest.java`（复用 `TerminalSemanticsEmitter` 阻塞首写、`FrameWire`、`InMemoryFrameStore`；降级用局部 `BlockingThenFailingFrameStore`）。
+
+1. `replayBuffersLiveBusinessFramesAndFlushesThemAfterReplayInSeqOrder`：归档 3000 帧后 `replayAndAttach(slow.emitter())` 并阻塞首写；replay 期间调用 `out.heartbeat(...)` 与 `out.delta("实时")`。断言 `replayLiveBufferedCount()==1`（只有业务帧，心跳不在缓冲）、`slow.completes()==0`、`subscriberCount()==1`；`slow.release()` 后回放 seq 1..3000 升序，实时 delta 的 seq=3001 且只出现一次，心跳出现，总帧数 3002，`replayLiveBufferedCount()==0`。
+2. `replayLiveBufferDropsDuplicateSeqAlreadyDeliveredByReplay`：归档 3000；replay 阻塞期间 `out.delta("实时")` 产生 seq=3001，释放后回放继续读到 3001。断言交付序列中 seq=3001 恰好一次，不存在“回放 3001 + 缓冲 3001”两条，`replayLiveBufferedCount()==0`。
+3. `replayLiveBufferOverflowEvictsSubscriberInsteadOfDropping`：`emitter(..., queueCapacity=8)`；3000 帧回放且首写阻塞；连续 `out.delta` 9 次（期间不释放）。断言 `slow.completes()==1`、`subscriberCount()==0`、日志/事件含 `replay live buffer overflow`；不得出现“缓冲静默丢弃但订阅者仍在”。
+4. `degradedReplayFlushesBufferedLiveFramesBeforeTypedError`：使用 `BlockingThenFailingFrameStore`（首页成功，第二页阻塞后抛读异常）；replay 阻塞期间 `out.delta("实时")`，释放后触发 `finishDegradedReplay`。断言已缓冲 delta 在 typed error 之前交付、error 是最后一帧、delta 只出现一次、`error.code=AI_REDIS_UNAVAILABLE`、`degraded=true`、订阅者最终完成/摘除。
+5. `closingDuringReplayClearsBufferedLiveFrames`：replay 阻塞期间 `out.delta("实时")`，断言 `replayLiveBufferedCount()==1`；触发 `slow.fireCompletion()`。断言 `replayLiveBufferedCount()==0`、`queue` 为空、`subscriberCount()==0`、释放后不再写出任何帧、无内存残留。
+6. `replayLiveBufferKeepsSingleHitlToolStart`：replay 阻塞期间 `out.toolStart(pending(KIND_CONFIRM, "call-hitl"))`；释放后回放/补发完成。断言 `tool_start` 帧恰好一条、`toolCallId="call-hitl"`、位于回放帧之后、心跳与业务帧顺序无重复、HITL 卡不被回放与缓冲各投一次。
+
 ---
 
 ## 8. 可量化验收矩阵
@@ -446,6 +546,13 @@ run 状态为 `SUSPENDED`，存在未读的挂起/HITL 帧，10s 内没有新 wa
 | 18 | 强制重订频率 | 任意两次 `forceWakeResubscribe` 间隔 ≥60s；59s 内即使条件再次满足也不调用 `resubscribe` |
 | 19 | A 侧 publish 重试 | 每波最多 3 次，退避 50/150ms，总等待 ≤200ms；第三次失败且 `pendingSeq == attemptedSeq` 时移除 state 停止；`pendingSeq > attemptedSeq` 时开新波次；无新增线程 |
 | 20 | SUSPENDED 真实性 | `SUSPENDED` 期间 `resubscribe` 调用数 = 0；快照仍为 `SUSPENDED`；无合成终帧 |
+| 21 | replay 缓冲隔离 | `replayActive=true` 期间业务帧进入 `Subscription.replayLivePending`，心跳仍直入 `queue`；`replayLiveBufferedCount()` 只统计业务帧；缓冲大小 ≤ `queueCapacity` |
+| 22 | 补发顺序与去重 | 补发按 seq 升序；`seq <= wakeFloor` 与同 seq 重复被跳过；`wakeFloor` 仅在本帧实际入队后推进；交付无洞、无重、无乱序 |
+| 23 | 溢出显式摘除 | 入缓冲或补发溢出均 `evict` 并 complete；`subscriberCount()==0`；日志含 `replay live buffer overflow`/`replay live flush overflow`；不得静默丢弃 |
+| 24 | 降级顺序 | 缓冲业务帧先于 typed error 交付；error 为最后一帧；缓冲已有终帧时不再合成 error；`degraded=true`、`AI_REDIS_UNAVAILABLE` 保持 |
+| 25 | 关闭清理 | 取消/关闭/abort 后 `replayLiveBufferedCount()==0`、`queue` 为空、订阅者摘除；释放后不再写出任何帧 |
+| 26 | HITL 唯一 | replay 缓冲 + 补发后 `tool_start` 只一条，`toolCallId` 不变，HITL 卡不被回放与缓冲各投一次 |
+| 27 | replay 缓冲资源面 | 新增线程 0、Redis 键 0、配置项 0、拓扑分支 0；容量复用 `queueCapacity`；不改 `QueuedFrame` 与 `Subscription.queue` 单 FIFO |
 
 ---
 
@@ -455,15 +562,17 @@ run 状态为 `SUSPENDED`，存在未读的挂起/HITL 帧，10s 内没有新 wa
 
 1. **先落修改点 1（首订有界退避）**：补单点用例覆盖"登记返回 false"与"登记抛异常"；验证重试间隔 5/10/20/40/60s 封顶、`wakeRegistered` 由 false 转 true、节拍存活、无重复订阅、`resubscribe` 调用数为 0。
 2. **再落修改点 2（`drivingHere` 令牌复位）**：补单点用例覆盖旧代次不复位新代次、`finishTurn` 抛异常仍复位；验证五类出口后 `drivingHere` 为 false。
-3. **最后落修改点 3（续租判据）**：先落 `ResumeService.isResuming`，再替换 `ConfirmGate.isStillDriving` 方法体，`markDrivingForDispatch` 条件原样保留；逐个运行第 7.2 节 8 个单点测试。
+3. **落修改点 3（续租判据）**：先落 `ResumeService.isResuming`，再替换 `ConfirmGate.isStillDriving` 方法体，`markDrivingForDispatch` 条件原样保留；逐个运行第 7.2 节 8 个单点测试。
 4. **落修改点 4（订阅静默丢失）**：先落 `FrameWakeListener.resubscribe`/`isRegistered`/`subscribedRuns` 与测试 1–3；再落 `SseChatEmitter` 强制闸门（`lastWakeReceivedAtMs>0`、非 `SUSPENDED`、60s 间隔、`deliveryIdentity` + 身份作用域 `store.get`）、首订退避、`onWake` 时间戳与 5s/30s，跑测试 4–7、11；再落 `RedisFrameWakeBus` 有界重试与 `attemptedSeq`，跑测试 8–10。
-5. **联合验收**：单实例 + 双实例 A/B 环境跑完第 7.1/7.1A 节十个场景，并复跑第 7.2 节 8 个单点测试；观察唤醒重试、`drivingHere`、attach 保活、静默重订、首订退避、A 侧发布重试、续租停止、A/B 接管（派发与 resume 各 1 次）、30s 对账、seq、租约键与 epoch。
-6. **发布**：先 canary 一个实例，再滚动；无配置、无 Redis 键、无数据库变更，新旧实例协议兼容。滚动期间旧实例仍可能表现原缺陷，属预期短暂窗口。
-7. **发布后监控**：首订退避 5/10/20/40/60s、`frame wake force skipped`、`frame wake resubscribed after silence`、`frame wake force not installed`、`frame wake publish failed ... attempt`、`forceResubscribe` 间隔是否 ≥60s、`attemptedSeq` 停止/新波次、reconcile 5s/30s 切换、A/B 重复派发计数（应为 0）、跨实例帧延迟、合成终帧计数（应为 0）、seq 缺口/重复。
+5. **落修改点 5（replay 实时帧缓冲）**：按 5B.5 的顺序先落 `replayLivePending`/`ReplayLiveFrame`/`replayLiveBufferedCount()`，再改三条入缓冲路径、`refreshReplayActive`/`flushReplayLiveLocked`、`finishDegradedReplay`、`abortReplayLocked`/`closeSubscription`；逐个运行第 7.3 节 6 个单点测试，再回归 5B.5 列出的 5 个既有类。
+6. **联合验收**：单实例 + 双实例 A/B 环境跑完第 7.1/7.1A 节十个场景，并复跑第 7.2 节 8 个单点测试与第 7.3 节 6 个单点测试；观察唤醒重试、`drivingHere`、attach 保活、静默重订、首订退避、A 侧发布重试、续租停止、A/B 接管（派发与 resume 各 1 次）、replay 缓冲计数与补发顺序、30s 对账、seq、租约键与 epoch。
+7. **发布**：先 canary 一个实例，再滚动；无配置、无 Redis 键、无数据库变更，新旧实例协议兼容。滚动期间旧实例仍可能表现原缺陷，属预期短暂窗口。
+8. **发布后监控**：首订退避 5/10/20/40/60s、`frame wake force skipped`、`frame wake resubscribed after silence`、`frame wake force not installed`、`frame wake publish failed ... attempt`、`forceResubscribe` 间隔是否 ≥60s、`attemptedSeq` 停止/新波次、`replayLiveBufferedCount`、`replay live buffer overflow`/`replay live flush overflow`、补发 seq 是否升序且无重复、reconcile 5s/30s 切换、A/B 重复派发计数（应为 0）、跨实例帧延迟、合成终帧计数（应为 0）、seq 缺口/重复。
 
 **回滚**
 
-- 四项均为进程内逻辑，无数据迁移；直接回退到上一版本二进制即可，无需清理 Redis 键、归档或租约。
+- 五项均为进程内逻辑，无数据迁移；直接回退到上一版本二进制即可，无需清理 Redis 键、归档或租约。
+- 若只回退第五项：删除 `ReplayLiveFrame`/`replayLivePending`/`replayLiveBufferedCount`，三条路径恢复“replayActive 只 kickDrain 不入队”，`refreshReplayActive` 恢复静态方法；缓冲无持久状态，重启即消失，回到“回放页 + 30s 对账 + 客户端 `?lastSeq`”兜底。
 - 若只回退第四项：`FrameWakeListener.resubscribe` 与 `SseChatEmitter` 的静默检测/5s 切换恢复旧实现，回到“30s reconcile + 客户端 `?lastSeq` 重连”兜底；桶与订阅随进程重启消失，无遗留状态。
 - 若只回退第三项：`isResuming` 与 `isStillDriving` 恢复旧实现即回到"快照 + epoch"口径，续租行为随二进制回滚，无遗留状态。
 - 在飞轮次沿用现有 resume/reattach 恢复；本方案不持久化新状态，回滚不产生孤儿数据。
@@ -471,19 +580,20 @@ run 状态为 `SUSPENDED`，存在未读的挂起/HITL 帧，10s 内没有新 wa
 
 ---
 
-## 10. 为什么四项、哪些不改
+## 10. 为什么五项、哪些不改
 
-### 10.1 四项各自关闭一条独立路径
+### 10.1 五项各自关闭一条独立路径
 
 1. **首订退避**：首订失败后无周期重试 ⇒ 非驱动连接只能靠 30s 对账；5s 节拍内按 5/10/20/40/60s 有界退避重试，首订失败永不 force。
 2. **`drivingHere` 复位**：曾驱动实例在真实退出后仍为 true ⇒ 5s 保活与 30s 对账同时被抑制；令牌复位让该实例恢复两条兜底（修改 1 在该实例上才有执行机会）。
 3. **续租判据**：`isStillDriving` 只看快照与 epoch ⇒ 续跑执行体退出后仍续租，形成死驱动占租约、其他实例无法干净接管或重复驱动；补 `isResuming` 后，续租与"本进程是否仍有执行体"绑定，`hasActiveLatch` 仍保护真实等待方。
 4. **订阅静默丢失**：`isRegistered` 只看桶状态 ⇒ 句柄失效后仍返回 true。force 只处理“曾真实收到 wake + 非 `SUSPENDED` + 有未读帧 + 10s 无 wake + 60s 间隔”的已建立订阅；首订失败只走 ensure 有界退避，A 从未发 wake 不 force；A 侧 publish 失败在 `RedisFrameWakeBus` 内做有界重试。
+5. **replay 期间实时帧缓冲**：`replayActive=true` 时业务帧只 `kickDrain` 不入队 ⇒ 回放读到底后的实时帧静默丢失；给每个订阅增加 `replayLivePending`（`ArrayDeque`，容量 `queueCapacity`，guarded by `emitLock`），心跳仍直入队列，`replayActive` 转 false 的同一拍按 seq 升序、`wakeFloor` 去重补发并恢复直投，溢出显式 `evict`，降级先补业务帧再 typed error，取消/关闭/abort 清空缓冲。
 
 ### 10.2 明确不改
 
 - 不增加跨实例 pending 通知；不新增 Redis 键、线程、状态机；租约 TTL 保持 30s；不增加第二次 35s 重试（`scheduleLeaseRetry` 不动）；不清理 latch；不改 `PENDING_UNRESOLVED`。
-- 归档/回放/seq 正常 → 不改 replay、归档与序号；正常 30s 对账周期不变，仅静默、首订失败/从未 wake、`SUSPENDED` 且有未读帧时切 5s，真实 wake 后回 30s；5s 心跳机制正常 → 不新增心跳。
+- 归档/回放分页/seq/归档裁剪正常 → 不改 `replayPending`/`replayMorePages`/`replayCursor` 分页语义、归档与序号；第五项只增加 replay 期间的实时帧缓冲与补发，不改回放内容与页边界。正常 30s 对账周期不变，仅静默、首订失败/从未 wake、`SUSPENDED` 且有未读帧时切 5s，真实 wake 后回 30s；5s 心跳机制正常 → 不新增心跳。
 - 公共 `FrameWakeBus.publish` 签名不变；允许 `RedisFrameWakeBus` 内部 `PublishState/drainPublish/publishNow` 增加有界重试（private 方法可返回 boolean），不改频道、键、线程、容器生命周期。
 - 身份、终态合成、SSE 协议、Redis 键均无证据指向问题 → 不改；不引入业务静默超时，不合成终帧。
 - 不在终态方法分散复位 `drivingHere`；不区分真实 latch 与残留 latch。
@@ -494,8 +604,9 @@ run 状态为 `SUSPENDED`，存在未读的挂起/HITL 帧，10s 内没有新 wa
 2. 驱动线程永不返回：`finally` 不执行，`endDrive` 不会复位。
 3. 残留 latch：`hasActiveLatch` 保留意味着残留 latch 仍按活跃保护，可能多续租若干拍，直到 latch 自然消失。
 4. 服务缺席、`identity == null` 或状态读取异常：`isStillDriving` 保守返回 true，可能延长"无执行体仍续租"的窗口，直到上述条件恢复。
+5. replay 缓冲溢出：业务帧在 replay 期间超过 `queueCapacity` 时显式 `evict` 并断开，差量由前端带 `lastSeq` 重挂补齐；这是显式丢弃连接而非静默丢帧，不承诺连接永不中断。
 
-以上边界由第 8 节指标 1、3、5、9、10 观测；超出阈值时另立证据处理。
+以上边界由第 8 节指标 1、3、5、9、10、21–27 观测；超出阈值时另立证据处理。
 
 ---
 
@@ -513,5 +624,6 @@ sequenceDiagram
   B-->>B: 实时投递（≤5s）
   Note over B: 首订失败 → 5s 节拍重试；仍失败则 30s 对账兜底
   Note over B: 静默丢失 → 有订阅者+未读帧+10s 无 wake → 强制重订；失败 5s 对账，真实 wake 回 30s
+  Note over B: replayActive 期间业务帧进 replayLivePending；心跳直入队列；回放结束按 seq 升序 + wakeFloor 去重补发后恢复直投
   Note over A: 驱动退出后 endDrive 清 drivingHere；续租仅在快照非终态 + epoch 匹配 + isResuming=true 时继续
 ```

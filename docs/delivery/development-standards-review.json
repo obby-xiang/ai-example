@@ -423,6 +423,51 @@
           "reason": "本合并只解决账本与代码冲突，合并前 B1/B2 已由 feature 分支持续 compile/checkstyle 与逐方法单点测试覆盖（证据与 K3 结论在 feature 提交历史）；合并后未重跑全量测试与 E2E，PMD 为 NOT_RUN，不能据此宣称产品级通过。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:d1db60557fed9395e7c1ec44a4f0531a64401a5927cda067281c8321e53d3a19",
+      "status": "reviewed",
+      "reason": "本批仅更新 1 个非测试方案文档 docs/delivery/htax-multi-instance-sse-stuck-remediation-plan-2026-12-12.md：新增第五项 replay 期间实时帧缓冲与补发（Subscription.replayLivePending，ArrayDeque，容量复用 queueCapacity，guarded by emitLock；心跳直入原队列；replayActive 转 false 的同一拍按 seq 升序 + wakeFloor 去重补发后恢复直投；溢出显式 evict；降级先补业务帧再 typed error；取消/关闭/abort 清空缓冲；HITL tool_start 唯一），并把全文“四项”统一为“五项”，补 6 个单点测试与验收指标。不新增线程、Redis 键、配置项或拓扑分支；未改生产代码。K3 已 APPROVED（tasks/agent-6w4d2wql）；本仓未跑测试/E2E，PMD 为 NOT_RUN。",
+      "reviewedAt": "2026-12-13T15:23:22+08:00",
+      "reviewer": "DeepSeek agent-398；K3 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/delivery/htax-multi-instance-sse-stuck-remediation-plan-2026-12-12.md",
+          "status": "checked",
+          "reason": "新增 §5B 修改点 5：精确文件/方法（SseChatEmitter 的 fanOutToSubscribers/processWakePage/deliverReconciledPage/refreshReplayActive/finishDegradedReplay/abortReplayLocked/closeSubscription）、缓冲类型与字段（ArrayDeque<ReplayLiveFrame>、long seq/String payload/boolean terminal）、容量 queueCapacity、三条入缓冲路径、唯一补发收口与 wakeFloor 推进口径、降级/溢出/取消/关闭处理、不新增资源、实施步骤与回滚；§7.3 新增 6 个单点测试，§8 新增指标 21–27，§9/§10 同步五项。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "纯文档变更，未新增依赖、import 或工具选型；方案只复用既有 ArrayDeque、queueCapacity、emitLock、kickDrain 与 deliveryExecutor。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "文档给出的 ReplayLiveFrame 为 emitter 私有静态嵌套类，Subscription 增加包内可见诊断口 replayLiveBufferedCount()，不改公共 API；refreshReplayActive 改实例方法不新增公共签名。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "溢出与 abort 均要求显式 evict/close 并按既有 WARN 采样口径记录 dropped 数量与原因，不静默丢弃、不吞异常；降级保留既有 typed error 形态。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "文档明确不改 SSE 协议、HITL 卡协议与 tool_start 唯一性；用户可见帧只多不少，无文案或交互变化。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "缓冲是进程内 Subscription 内存字段，不新增 Redis 键/频道、不新增线程、不改 queueCapacity 与 seq 语义；补发与实时直投在同一 emitLock 内，无跨实例/拓扑分支。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "本批不涉及 UTF-8 解码、字素边界或流式解析；ReplayLiveFrame 原样保存既有 payload 字符串，不改帧协议与截断口径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "文档给出 6 个单点测试（正常补发、同 seq 去重、溢出摘除、降级顺序、关闭清理、HITL 唯一）与指标 21–27，要求每方法独立 RED→GREEN；K3 已 APPROVED（tasks/agent-6w4d2wql）；本仓未跑测试/E2E，PMD 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }
