@@ -276,3 +276,23 @@
 - **非法 JSON 分类**：RecoveryViewMapper 在 Jackson 前先检查 `"outcome"/"retryable"/"message"` 三个字段名是否同现；不同现按普通结果，无 Jackson/catch/WARN。同现但语法非法按损坏候选 WARN+Throwable并保留 modelStripped；语法合法后再校验 outcome文本/retryable布尔/message文本，类型不符按普通结果不WARN；签名满足但 fromJson 失败继续 WARN。字段名预检只用于日志分类，不代替业务反序列化。
 - **currentEpoch 冲突**：后续审查提出的 `currentEpochRejectsPurgingAndPurgedGuard` 不予采用，因为它与此前 `currentEpoch` 只读 meta 的既有语义和 K3 静态终审直接冲突。最终口径：currentEpoch 不新增 guard 拒绝；ownerAccess 才返回 OWNED/NOT_FOUND/EXPIRED/PURGING，写路径继续由原 Lua guard 强制。ownerMeta 用 MapUtils.isEmpty，guard状态比较用 Objects.equals。新增 currentEpochKeepsLegacyGuardSemantics 与 ownerAccessReturnsGuardStateWithoutReadingTurns，不新增 guard拒绝测试。
 - **验证**：所有新增/受影响方法仍逐方法独立执行。错误代价：released=0 毒化会使新执行错误只读；提前 WARN 会把普通用户结果变成故障噪声；currentEpoch 擅自加 guard 会破坏现有只读调用契约。
+
+## R34 B4 生命周期、due 与 purge 职责定稿（2026-12-13）
+
+- **Redis 5 GT**：续期统一同槽 Lua PTTL 比较；-2=MISSING、-1=REPAIRED_NAKED+WARN、已有TTL仅更大时PEXPIRE；每批64逐键结果，禁止字面EXPIRE GT/KEEPTTL。due前移用单键ZSCORE+比较+ZADD，禁止ZADD GT。所有到期判断使用Redis TIME。
+- **due**：B4 SessionDueIndex拥有注册/前移/查询/删除/孤儿回收；create/touch成功后调用，失败可观测并释放throttle。最终顺序为事实删除→guard PTTL+SET PURGED XX PX→due ZSCORE/ZREM/复核；guard finish失败保留due，PURGED遗留due下轮幂等清理。此裁决替代旧R15“due核对后才PURGED”的顺序，01同步。
+- **purge职责**：B4拥有编排与guard；B1 delete仅删pending→summary→feedback→artifactRefs→turn:*→turns→meta，不操作guard/due/claim/run。B4顺序为活跃run收口→PURGING→stream→lease→compaction-lease→RunStore.deleteRun→claim三键→B1事实→PURGED→due。
+- **活动**：唯一SessionActivityService.recordUserActivity；主动发送/决策/取消/反馈/刷新/查询成功后续期，后台replay/reattach/polling/SSE/心跳/sweeper不续期，存储读取不自行续期。run记录随活动，stream/run lease/compaction-lease不随活动。
+- **依赖**：B3c提供ClaimCoordinator.claimEpochKey，三键为两个ai:v1键+一个ai:lease:epoch键；B3d提供幂等expire，B4只算deadline并编排；B3d/B6区分用户动作与后台动作。依赖未齐不得以跳过活跃run或NOT_RUN冒充完成。
+- **DELETE与旧链**：显式DELETE归B4，与sweeper共用ConversationPurgeService，先用户owner校验再系统purge。验收后删除旧session/TTL六类及旧调度，引用未清不得宣称完成，SessionGate归B3d。
+- **资源**：复用现有purge调度，不新增第二套线程池/固定周期；due100/批、删除续期64/批、run枚举有界，全局sweep lease，loser不扫描，无SCAN/KEYS/FLUSH。完整测试矩阵以新建K3 `agent-uacm5lzb`为准。
+
+## R35 B5 Artifact 引用、投影与业务所有权定稿（2026-12-13）
+
+- **信封**：ArtifactRef=(artifactId,version,sha256,name,mime,size,summary,preview)。sha256仅该名，64位小写可验证；缺失标UNVERIFIABLE，非法输入拒绝。name/mime/summary必填，size取digest真实字节，preview按GraphemeText 2048；禁止正文/URL/path/token。toolCallId只在ToolResultView/partId，不进ref；part payload仅{artifactId,version}。
+- **存储**：沿用ConversationFactStore.artifactRefs，field=artifactId:version只构造不解析，value八字段ProtocolJson。put单条同槽Lua校验owner/schema/guard/expires/epoch，TTL=expiresAt+30min-now，精确重放幂等、字段不同冲突，推进新事实epoch/version，不推进用户活动。只提供单个/窗口keys批量读，禁止HGETALL/list。
+- **投影**：仅ToolResultView增加artifactRef，其他投影对象不增加第二列表。ProjectionBuilder遇ref只渲染八字段+verifiable，禁止回退fullText；普通tool_result逻辑不变。append/replace把artifact_ref当完成tool result配对；RCS只按有界窗口keys HMGET，缺引用/故障fail-closed，先putRef再append part。
+- **版本与hash**：(artifactId,version,sha256)不可变，version是业务行版本、hash是该版字节指纹，必须同时匹配；内容变化必须推进TaskFile.version，旧version不得按最新或hash相同接受。
+- **Resolver**：唯一com.example.configmgr.task.service.ArtifactRefResolver，不新增Reader端口/新包。register从已有TaskFile/digest登记；resolve(conversationId,artifactId,version)依次校验会话owner与引用、TaskFile→Task业务owner、version/hash/size。Gone为正常sealed结果（REFERENCE_MISSING/ARTIFACT_MISSING/UNVERIFIABLE/VERSION_MISMATCH/HASH_MISMATCH/METADATA_MISMATCH），依赖故障不是Gone；后续统一404+RESOURCE_NOT_FOUND，会话过期仍410。
+- **业务所有权（P0）**：tasks增加tenant_id/user_id，task_files通过task继承；普通与AI幂等创建写身份，幂等查询/唯一约束带身份。findAll/search/findById/getFiles只返回当前身份，FileController读写下载先owner校验，他人/不存在404，无owner历史行fail-closed。H2/PostgreSQL新增下一版迁移，不改任务/作业状态机，不把AI会话写业务表。
+- **边界**：B5不包含通用大结果外置生产者，不改ToolResultLimiter/Shrink、C_tool_max、SSE/UI；D07/D14/D20-ISO-004/D23-FAULT-009仍归B5。文档同步02 ToolResultView、03信封、04 Resolver/Gone/鉴权。完整矩阵以新建K3 `agent-ltit0vtc`为准。

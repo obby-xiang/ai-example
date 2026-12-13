@@ -1224,6 +1224,87 @@
           "reason": "证据：控制器身份 55+2、同槽 47、C4/C7 51+19 修复、快照 33+25 修复、恢复帧 174+49 修复、会话 9+13 修复，均为单方法离线 Maven；RunStore delete 新增 2 个与拆分读口、排序修复、续跑 2 个、purge 新增 4 个+原 24 个+残留 11 个、帧 49 个修复；最后 3 个夹具 AiResumeExactProviderBindingTest 11/11、HostFormParkAllTest 5/5、DefinitionSelectionFormSettlementTest 11/11 全部 1/0/0；IDEA Reformat 18 个文件 ok；compile+Checkstyle 0 违规、test-compile 通过；最终 delivery 编译已完成且 0 违规；真实 Redis Cluster、E2E、PMD NOT_RUN；日志统一使用 <B3C_TEST_LOGS>/<B3C_BUILD_LOGS> 占位，未写本机绝对路径。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:ab293f2bbb87d799ed339b74f4764f1c64c932c27c8c0353bcacf181d5db87b3",
+      "status": "reviewed",
+      "reason": "对当前暂存区的 B4 基座 7 个文件逐文件、逐 hunk 复核：新增 RedisSessionClock/SessionTtlPolicy/SessionDueIndex 3 个生产类、3 个对应测试文件（v4 排除测试指纹与 files）及 R34/R35 架构裁决文档。RedisSessionClock 只读 Redis TIME 毫秒并 fail-closed；SessionTtlPolicy 固化 24h 滑动、24h 上限、5/30min 宽限；SessionDueIndex 以单键 Lua 实现 due 只增、score-CAS 孤儿删除、最晚 member score+48h 的 due TTL 只增、ZRANGEBYSCORE LIMIT≤100、null/incomplete/删除异常失败关闭。R34/R35 是后续 B4 生命周期/purge 与 B5 Artifact 的方案裁决，不是本批实现；本批未改 ConversationFactStore，未接 purge、活动执行链、B3c/d/B6。证据：主仓 37/37 个方法逐方法独立 Maven GREEN（RedisSessionClockTest 6、SessionTtlPolicyTest 8、SessionDueIndexTest 23），含 TIME 0/负值、due TTL 创建/前移/扩展/不缩短、score-CAS、null/incomplete、写入/删除异常；真实 RED 不足已如实记录（11 个新增行为 RED；TIME 0/负值、写入异常、不缩短为既有 GREEN 回归；K3 点名 4 方法为修复后 GREEN）。IDEA Reformat 3 个生产文件 ok；compile+Checkstyle 0 违规、test-compile 通过；真实 Redis 5.0.14 Cluster/E2E/PMD NOT_RUN；日志占位 <B4_TEST_LOGS>/<B4_BUILD_LOGS>。K3 agent-1751 STATIC_APPROVED，本记录为 DeepSeek agent-1743 的逐 hunk 结论。",
+      "reviewedAt": "2026-12-13T19:40:02Z",
+      "reviewer": "DeepSeek agent-1743；K3 agent-1751 STATIC_APPROVED",
+      "specChanges": [
+        {
+          "change": "新增 RedisSessionClock：所有到期判断读取 Redis TIME 毫秒值；null、0、负数与 Redis 异常统一抛 AiStateUnavailableException，无本地时钟回退。",
+          "reason": "多实例本地时钟偏差会造成提前过期或过期仍可续；B4 定稿要求统一 Redis TIME。",
+          "impact": "未接线，现有调用路径与 API 不变；RedisSessionClockTest 6 个单方法覆盖正常、缺失、0、负数、异常与测试接缝。"
+        },
+        {
+          "change": "新增 SessionTtlPolicy：expiresAt=lastActivityAt+24h；配置大于 24h 收口到 24h、小于 24h 保留；非法配置失败关闭；META/CONTENT 宽限分别 +5min/+30min；isExpired 使用 Redis TIME；ttlMillis 到期后返回非正值由调用方拒绝写回。",
+          "reason": "冻结 24h 滑动、不叠加固定保留期与 5/30min 宽限，避免各子系统自建 TTL 时钟。",
+          "impact": "纯计算类，未接线；原 ConversationFactStore/AiProperties TTL 路径未改；SessionTtlPolicyTest 8 个单方法覆盖滑动、上限、下限、非法配置、档位、等值边界与非正值。"
+        },
+        {
+          "change": "新增 SessionDueIndex：ai:v1:due 的 register/reschedule 用单键 Lua ZSCORE 比较后 ZADD（只前移）；同一 Lua 以 Redis TIME 与最晚 member score+48h 维护 due TTL，PTTL 只增，空集合 DEL；findDue 用 ZRANGEBYSCORE LIMIT≤100；remove/removeIfScore 走单键 Lua；孤儿回收仅 ZSCORE 等于查询 score 才 ZREM；rows/tuple/字段/ZREM null 统一 AiStateUnavailableException；hasMeta/hasGuard 用 BooleanUtils.isFalse。",
+          "reason": "Redis 5 不支持 ZADD GT/EXPIRE GT；due 必须有生命周期且不得先于 guard 消失；查询后前移不得被孤儿回收误删；未知结果不得包装成空成功。",
+          "impact": "未接线；B1 create/touch、purge、sweeper 与活动入口未改；SessionDueIndexTest 23 个单方法覆盖只增、TTL 创建/前移/扩展/不缩短/删空、score-CAS、≤100、null/incomplete、写入/删除异常与空白 id。"
+        },
+        {
+          "change": "R34 追加 B4 生命周期、due、purge/guard、活动、B3c/B3d 依赖、显式 DELETE、旧链删除与资源上限的后续裁决；R35 追加 B5 Artifact 信封、存储、投影、版本/hash、Resolver 与业务所有权的后续裁决。",
+          "reason": "为后续批次冻结方案与依赖边界；本批只落 B4 三个独立基座。",
+          "impact": "R34/R35 是后续方案文档，不是本批实现；本批未改 ConversationFactStore、purge、活动执行链、B3c/d 或 B6，不声称完成 R34/R35 的接线与验收。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/RedisSessionClock.java",
+          "status": "checked",
+          "reason": "新增 final class：生产构造器读取 Redis TIME 的 MILLISECONDS，null/0/负值与 Redis 异常抛 AiStateUnavailableException；同包包私有构造器只作确定性测试接缝；无本地时钟回退；未接线。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionTtlPolicy.java",
+          "status": "checked",
+          "reason": "新增 final class：nextDeadline 只用 lastActivityAt+sessionTtl；effectiveSessionTtl 对 null/0/负值抛 IllegalArgumentException 并把大于 24h 压到 24h；Tier META/CONTENT 分别加 5/30min；isExpired 用 RedisSessionClock，ttlMillis 到期后返回非正值；未接线。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionDueIndex.java",
+          "status": "checked",
+          "reason": "新增 final class：DUE_PUT_FORWARD 单键 Lua 只前移并在同一脚本内用 TIME+ZREVRANGE+PTTL+PEXPIRE 维护最晚 score+48h 的 due TTL（只增、空集合 DEL）；DUE_REMOVE_IF_SCORE 仅在 ZSCORE 等于查询 score 时 ZREM；DUE_REMOVE 保留无条件删除并在 ZCARD=0 时 DEL；findDue 的 rows/tuple/字段 null 与 remove 的 null 结果统一抛 AiStateUnavailableException；hasMeta/hasGuard 用 BooleanUtils.isFalse；LIMIT≤100；未接线。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-architecture-rulings-2026-12-13.md",
+          "status": "checked",
+          "reason": "仅追加 R34/R35 两节：R34 冻结 B4 的 Redis 5 PTTL/GT、due 归属与 TTL、purge 顺序、活动入口、B3c/B3d 依赖、显式 DELETE、旧链删除与资源上限；R35 冻结 B5 Artifact 信封、存储、投影、版本/hash、Resolver 与业务所有权。两节均为后续方案裁决，本批只实现三个基座，未接线、未声称完成 R34/R35。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用 Spring Data Redis 的 StringRedisTemplate/DefaultRedisScript/RedisScript 与 commons-lang3 3.18 StringUtils/BooleanUtils、common AiStateUnavailableException；测试复用既有 JUnit 5/AssertJ/Mockito，未新增依赖、未自写正则或解析器、未改 ObjectMapper。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "三个生产类均为 final class，DueEntry/OrphanSweepResult 用 record；集合返回 List.of/List.copyOf，缺失用 Objects.requireNonNull 或明确抛错，不用 Optional 承载容器；三态布尔用 BooleanUtils.isFalse；无 Lombok、无 get(0)、无包装类型 ==；IDEA Reformat 3 个生产文件返回 ok。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "RedisSessionClock 对 Redis TIME 失败保留 cause 并抛 AiStateUnavailableException；SessionDueIndex 对 query/write/remove/score-CAS 的 null、异常和空 tuple 统一失败关闭，不静默返回空成功；无空 catch、无日志采样掩盖、无敏感正文，异常消息只含 conversationId 与固定技术原因，由调用方记录 WARN+Throwable。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批只新增未接线的 session 基座，无 Controller、API/SSE 响应、前端文案、卡片或用户交互变化；ToC 交互路径未触碰。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "due 写入/删除均为单键 Lua，无跨槽多键 Lua；Redis 5 兼容，不使用 ZADD GT/EXPIRE GT/KEEPTTL；due TTL 取最晚 member score+48h 且 PTTL 只增，空集合 DEL；score-CAS 防止查询后前移被误删；LIMIT≤100，无 SCAN/KEYS/FLUSH/无界批量；Redis TIME 作为唯一到期时钟；未接线，无拓扑分支。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "三个基座不解析 JSON/SSE 帧、不做文本截断或用户可见输出；只处理 conversationId、Instant 与 Redis score，未改变既有 grapheme/UTF-8 边界。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "证据：主仓 37/37 个方法逐方法独立离线 Maven GREEN（RedisSessionClockTest 6、SessionTtlPolicyTest 8、SessionDueIndexTest 23）；其中 11 个新增行为 RED，TIME 0/负值、写入异常与不缩短为既有 GREEN 回归，K3 点名 4 方法为修复后 GREEN，报告已如实记录 RED 不足；IDEA Reformat 3 个生产文件 ok；compile+Checkstyle 0 违规、test-compile 通过；真实 Redis 5.0.14 Cluster、E2E、PMD NOT_RUN；日志占位 <B4_TEST_LOGS>/<B4_BUILD_LOGS>，未写本机绝对路径；K3 agent-1751 STATIC_APPROVED。"
+        }
+      }
     }
   ]
 }
