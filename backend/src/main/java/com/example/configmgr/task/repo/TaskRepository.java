@@ -30,39 +30,43 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
     Optional<Task> findByIdForUpdate(@Param("id") Long id);
 
     /**
-     * AI 创建任务的宿主幂等查询（AR-03）：按可索引镜像列查同一轮（{@code ai_create_run}）
-     * 或同一幂等键（{@code ai_create_key}）已创建的任务。
-     *
-     * <p>两列是 {@code settings_json} 中 {@code aiCreateRun}/{@code aiCreateKey} 的副本，
-     * 由 V12 迁移建立唯一约束 —— 幂等标记仍写在 {@code settings_json}（原规格不变），
-     * 唯一性由列约束裁决，不依赖 {@code settings_json} 的 LIKE 扫描（CLOB 无法建索引）。
+     * 按任务 id + 当前 owner 读取；他人任务与不存在统一 empty。
      */
-    Optional<Task> findFirstByAiCreateRunOrderByIdAsc(String aiCreateRun);
+    Optional<Task> findByIdAndTenantIdAndUserId(Long id, long tenantId, long userId);
 
     /**
-     * 同 {@link #findFirstByAiCreateRunOrderByIdAsc}：无 runId 时的键级幂等。
+     * AI 创建任务的宿主幂等查询（AR-03）：owner 边界内按 {@code ai_create_run} 查同一轮。
      */
-    Optional<Task> findFirstByAiCreateKeyOrderByIdAsc(String aiCreateKey);
+    Optional<Task> findFirstByTenantIdAndUserIdAndAiCreateRunOrderByIdAsc(
+            long tenantId, long userId, String aiCreateRun);
 
     /**
-     * 按任务记录更新时间倒序；同一时间按 id 兜底，保证跨页顺序稳定。
+     * 同 {@link #findFirstByTenantIdAndUserIdAndAiCreateRunOrderByIdAsc}：无 runId 时的键级幂等。
      */
-    @Query("SELECT t FROM Task t ORDER BY t.updatedAt DESC, t.id DESC")
-    List<Task> findAllOrdered();
+    Optional<Task> findFirstByTenantIdAndUserIdAndAiCreateKeyOrderByIdAsc(
+            long tenantId, long userId, String aiCreateKey);
 
     /**
-     * 历史任务检索：类型 / 状态 / 关键词（标题或 ID）筛选 + 分页，按创建时间倒序、id 兜底。
+     * 当前 owner 的任务列表，按记录更新时间倒序；同一时间按 id 兜底，保证跨页顺序稳定。
+     */
+    List<Task> findAllByTenantIdAndUserIdOrderByUpdatedAtDescIdDesc(long tenantId, long userId);
+
+    /**
+     * 当前 owner 的历史任务检索：类型 / 状态 / 关键词筛选 + 分页，按创建时间倒序、id 兜底。
      *
      * <p>关键词里的 {@code %} / {@code _} / {@code \} 由调用方按 ESCAPE '\' 口径转义后传入
      * （Q16②：防止 {@code %} 命中全表）。{@code CAST(t.id AS string)} 只可能命中数字，
      * 转义后的通配符不会在其中产生命中。
      */
-    @Query("SELECT t FROM Task t WHERE (:type IS NULL OR t.type = :type) "
+    @Query("SELECT t FROM Task t WHERE t.tenantId = :tenantId AND t.userId = :userId "
+            + "AND (:type IS NULL OR t.type = :type) "
             + "AND (:status IS NULL OR t.status = :status) "
             + "AND (:kw IS NULL OR :kw = '' OR t.title LIKE CONCAT('%', :kw, '%') ESCAPE '\\' "
             + "     OR CAST(t.id AS string) LIKE CONCAT('%', :kw, '%') ESCAPE '\\') "
             + "ORDER BY t.createdAt DESC, t.id DESC")
-    Page<Task> search(@Param("type") Task.TaskType type,
+    Page<Task> search(@Param("tenantId") long tenantId,
+                      @Param("userId") long userId,
+                      @Param("type") Task.TaskType type,
                       @Param("status") Task.TaskStatus status,
                       @Param("kw") String kw,
                       Pageable pageable);

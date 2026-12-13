@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.tools;
 
 import com.example.configmgr.ai.tool.AiToolNames;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.data.repo.ConfigDataRowRepository;
@@ -9,12 +10,16 @@ import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.excel.ExcelWriter;
 import com.example.configmgr.file.FileStorageService;
 import com.example.configmgr.file.StoredFile;
+import com.example.configmgr.job.entity.Job;
+import com.example.configmgr.job.repo.JobRepository;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskFile;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskRepository;
 import com.example.configmgr.task.service.TaskService;
 import com.fasterxml.jackson.databind.JsonNode;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
@@ -87,6 +92,8 @@ class AiToolsInvocationTest {
     @Autowired
     private TaskRepository taskRepository;
     @Autowired
+    private JobRepository jobRepository;
+    @Autowired
     private TaskFileRepository taskFileRepository;
     @Autowired
     private ConfigDataRowRepository dataRowRepository;
@@ -96,6 +103,18 @@ class AiToolsInvocationTest {
     private ExcelWriter excelWriter;
     @Autowired
     private FileStorageService fileStorage;
+
+    private RequestContextUtils.SafeCloseable identity;
+
+    @BeforeEach
+    void setUpIdentity() {
+        this.identity = RequestContextUtils.useContext(1L, 101L);
+    }
+
+    @AfterEach
+    void tearDownIdentity() {
+        this.identity.close();
+    }
 
     // ── 用例 1：目录类只读工具 ──
 
@@ -138,6 +157,20 @@ class AiToolsInvocationTest {
                 .contains("S5A-AI-工作区")
                 .contains("SELECT_DEFS")
                 .contains(SYS_PARAM);
+    }
+
+    @Test
+    void checkJobStatusCannotReadAnotherOwnersJob() {
+        Task other = createTaskAs(2L, 202L, "S5A-AI-作业-他人");
+        Job job = new Job();
+        job.setTaskId(other.getId());
+        job.setJobType(Job.JobType.EXPORT);
+        job.setStatus(Job.JobStatus.COMPLETED);
+        Long jobId = this.jobRepository.save(job).getId();
+
+        assertThatThrownBy(() -> aiTools.checkJobStatus(jobId))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessageContaining("Job not found");
     }
 
     // ── 用例 3：create_task 创建即落库，并给出下一个动作 ──
@@ -240,6 +273,12 @@ class AiToolsInvocationTest {
             throw new AssertionError("工具返回文本里没有任务 id: " + text);
         }
         return Long.parseLong(m.group(1));
+    }
+
+    private Task createTaskAs(long tenantId, long userId, String title) {
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(tenantId, userId)) {
+            return this.taskService.create(Task.TaskType.EXPORT, title);
+        }
     }
 
     /** 上传件准备（前端上传通道的等价物）：真写 xlsx + 真落 task_files(UPLOAD)。 */

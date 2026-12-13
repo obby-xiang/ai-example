@@ -1,20 +1,19 @@
 package com.example.configmgr.task.controller;
 
-import com.example.configmgr.common.CodedIllegalArgumentException;
-import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.common.ApiResponse;
+import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ConflictException;
+import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.common.ResourceNotFoundException;
 import com.example.configmgr.definition.service.DefinitionService;
 import com.example.configmgr.excel.ExcelTemplateBuilder;
 import com.example.configmgr.file.FileStorageService;
 import com.example.configmgr.file.StoredFile;
-import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskFile;
 import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskItemRepository;
-import com.example.configmgr.task.repo.TaskRepository;
+import com.example.configmgr.task.service.TaskService;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.IterableUtils;
@@ -62,7 +61,7 @@ public class FileController {
     private final FileStorageService fileStorage;
     private final TaskFileRepository taskFileRepository;
     private final TaskItemRepository taskItemRepository;
-    private final TaskRepository taskRepository;
+    private final TaskService taskService;
     private final DefinitionService definitionService;
     private final ExcelTemplateBuilder templateBuilder;
 
@@ -81,6 +80,7 @@ public class FileController {
                                                    @RequestParam("file") MultipartFile file,
                                                    @RequestParam(value = "defCodes", required = false) List<String> defCodes)
             throws Exception {
+        this.taskService.requireOwnedTask(taskId);
         List<String> matchCodes = requireMatchDefCodes(defCodes);
         lockTask(taskId);
         String originalName = Objects.toString(file.getOriginalFilename(), "upload.xlsx");
@@ -225,6 +225,7 @@ public class FileController {
     @GetMapping("/{defCode}")
     public ResponseEntity<byte[]> download(@PathVariable Long taskId,
                                            @PathVariable String defCode) throws Exception {
+        this.taskService.requireOwnedTask(taskId);
         Optional<TaskFile> fileOpt = taskFileRepository
                 .findByTaskIdAndDefCodeAndFileType(taskId, defCode, "EXPORT");
         if (fileOpt.isEmpty()) {
@@ -297,6 +298,7 @@ public class FileController {
 
     @GetMapping("/download-all")
     public ResponseEntity<byte[]> downloadAll(@PathVariable Long taskId) throws Exception {
+        this.taskService.requireOwnedTask(taskId);
         List<TaskFile> files = taskFileRepository.findByTaskId(taskId).stream()
                 .filter(f -> "EXPORT".equals(f.getFileType()) || "UPLOAD".equals(f.getFileType()))
                 .toList();
@@ -320,6 +322,7 @@ public class FileController {
     @GetMapping("/download")
     public ResponseEntity<byte[]> downloadSelected(@PathVariable Long taskId,
                                                    @RequestParam List<String> codes) throws Exception {
+        this.taskService.requireOwnedTask(taskId);
         List<TaskFile> selected = selectOnePerCode(taskFileRepository.findByTaskId(taskId), codes);
         if (CollectionUtils.isEmpty(selected)) {
             throw ResourceNotFoundException.of("Export file", StringUtils.join(codes, ","));
@@ -383,8 +386,7 @@ public class FileController {
     @GetMapping("/templates")
     public ResponseEntity<byte[]> downloadTemplates(@PathVariable Long taskId,
                                                     @RequestParam(required = false) List<String> codes) throws Exception {
-        Task task = taskRepository.findById(taskId)
-                .orElseThrow(() -> ResourceNotFoundException.of("Task", taskId));
+        this.taskService.requireOwnedTask(taskId);
         List<TaskItem> items = taskItemRepository.findByTaskIdOrderBySortOrder(taskId);
         List<String> targetCodes = CollectionUtils.isNotEmpty(codes) ? codes
                 : items.stream().map(TaskItem::getDefCode).toList();
@@ -424,8 +426,7 @@ public class FileController {
      * 先删则这里拿不到任务行直接 404。FK 冲突的兜底仍由各写入点 catch 后映射 404。
      */
     private void lockTask(Long taskId) {
-        taskRepository.findByIdForUpdate(taskId)
-                .orElseThrow(() -> ResourceNotFoundException.of("Task", taskId));
+        this.taskService.lockForUpdate(taskId);
     }
 
     /**

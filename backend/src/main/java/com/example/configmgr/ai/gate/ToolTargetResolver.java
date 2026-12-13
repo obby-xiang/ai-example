@@ -8,7 +8,7 @@ import com.example.configmgr.common.jackson.JsonValues;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskItem;
-import com.example.configmgr.task.repo.TaskRepository;
+import com.example.configmgr.task.service.TaskService;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.ObjectUtils;
@@ -39,6 +39,9 @@ import java.util.Optional;
  * 仓储异常（数据库抖动）不判"目标非法"：{@link Verdict#ok()} 放行并留 WARN。把"查不了"报成
  * "不存在"会让一次抖动变成模型层面的错误结论（模型会据此告诉用户任务没了），而执行路径本来
  * 也会在真正读写时把异常如实浮出。这与资源锁对 {@code UNAVAILABLE} 的处理同一口径。
+ *
+ * <p>任务读取走当前 owner 的 owner-scoped 查询：他人任务、历史 NULL owner 与不存在同判
+ * {@code TARGET_INVALID}，不泄露任务存在性与类型。
  */
 @Slf4j
 @Component
@@ -69,10 +72,10 @@ public class ToolTargetResolver {
     }
 
 
-    private final TaskRepository taskRepository;
+    private final TaskService taskService;
 
-    public ToolTargetResolver(TaskRepository taskRepository) {
-        this.taskRepository = taskRepository;
+    public ToolTargetResolver(TaskService taskService) {
+        this.taskService = taskService;
     }
 
     /**
@@ -139,7 +142,8 @@ public class ToolTargetResolver {
         }
         Optional<Task> found;
         try {
-            found = this.taskRepository.findById(taskId);
+            // owner-scoped 且不水合 items：他人任务与历史 NULL owner 都按"不存在"处理。
+            found = this.taskService.findOwnedTaskRaw(taskId);
         } catch (RuntimeException ex) {
             // 失败开放：查不了 ≠ 不存在（见类注"失败开放"）
             log.warn("target resource validation could not read repository; allowing taskId={} tool={}", taskId, toolName, ex);

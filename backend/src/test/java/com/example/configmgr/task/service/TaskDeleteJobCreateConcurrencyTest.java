@@ -2,12 +2,15 @@ package com.example.configmgr.task.service;
 
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ResourceNotFoundException;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.repo.JobRepository;
 import com.example.configmgr.job.service.AsyncJobExecutor;
 import com.example.configmgr.job.service.JobService;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.repo.TaskRepository;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -56,6 +59,18 @@ class TaskDeleteJobCreateConcurrencyTest {
     @Autowired
     private JobRepository jobRepository;
 
+    private RequestContextUtils.SafeCloseable identity;
+
+    @BeforeEach
+    void setUpIdentity() {
+        this.identity = RequestContextUtils.useContext(1L, 101L);
+    }
+
+    @AfterEach
+    void tearDownIdentity() {
+        this.identity.close();
+    }
+
     @MockitoBean
     private AsyncJobExecutor asyncJobExecutor;
 
@@ -70,7 +85,8 @@ class TaskDeleteJobCreateConcurrencyTest {
 
                 Future<Throwable> create = pool.submit(() -> {
                     start.await();
-                    try {
+                    try (RequestContextUtils.SafeCloseable ignored =
+                                 RequestContextUtils.useContext(1L, 101L)) {
                         jobService.createAndStart(taskId, Job.JobType.EXPORT);
                         return null;
                     } catch (Throwable e) {
@@ -79,7 +95,8 @@ class TaskDeleteJobCreateConcurrencyTest {
                 });
                 Future<Throwable> delete = pool.submit(() -> {
                     start.await();
-                    try {
+                    try (RequestContextUtils.SafeCloseable ignored =
+                                 RequestContextUtils.useContext(1L, 101L)) {
                         taskService.delete(taskId);
                         return null;
                     } catch (Throwable e) {

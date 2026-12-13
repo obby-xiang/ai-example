@@ -115,15 +115,21 @@ public class JobService {
     }
 
     /**
-     * 任务原始记录（AI 预检要读标题/类型/状态做目标摘要；找不到即 empty）。
+     * 任务原始记录（AI 预检要读标题/类型/状态做目标摘要；他人任务与不存在均 empty）。
      */
     public Optional<Task> findTask(Long taskId) {
-        return taskId == null ? Optional.empty() : taskService.findByIdRaw(taskId);
+        return taskId == null ? Optional.empty() : taskService.findOwnedTaskRaw(taskId);
+    }
+
+    /**
+     * 任务 owner 校验（不水合 items）；他人、不存在及历史 NULL owner 统一 404。
+     */
+    public void requireOwnedTask(Long taskId) {
+        this.taskService.requireOwnedTaskRaw(taskId);
     }
 
     private Task task(Long taskId) {
-        return taskService.findByIdRaw(taskId)
-                .orElseThrow(() -> ResourceNotFoundException.of("Task", taskId));
+        return taskService.requireOwnedTaskRaw(taskId);
     }
 
     private final JobRepository jobRepository;
@@ -388,9 +394,22 @@ public class JobService {
         }
     }
 
+    /**
+     * 当前 owner 的作业读取：先按 {@code job.taskId} 校验任务归属，再返回作业数据。
+     *
+     * <p>他人作业、不存在及历史 NULL owner 统一 404；越权时不返回任何作业字段
+     * （{@code resultJson/items} 等业务数据）。
+     */
     public Job findById(Long jobId) {
-        return jobRepository.findById(jobId)
+        Job job = jobRepository.findById(jobId)
                 .orElseThrow(() -> ResourceNotFoundException.of("Job", jobId));
+        try {
+            taskService.requireOwnedTaskRaw(job.getTaskId());
+        } catch (ResourceNotFoundException ex) {
+            // 非 owner 与不存在同口径 404；不通过消息泄露他人任务的 taskId。
+            throw ResourceNotFoundException.of("Job", jobId);
+        }
+        return job;
     }
 
     /**
@@ -583,11 +602,19 @@ public class JobService {
                         + "and pass precheck again before importing");
     }
 
+    /**
+     * 当前 owner 的任务作业列表；他人任务、不存在及历史 NULL owner 统一 404。
+     */
     public List<Job> findByTaskId(Long taskId) {
+        this.taskService.requireOwnedTaskRaw(taskId);
         return jobRepository.findByTaskIdOrderByCreatedAtDescIdDesc(taskId);
     }
 
+    /**
+     * 当前 owner 的作业校验问题分页；先按 {@code job.taskId} 校验任务归属，他人/不存在统一 404。
+     */
     public Page<ValidationIssue> findIssues(Long jobId, int page, int size) {
+        findById(jobId);
         return issueRepository.findByJobIdOrderByIdAsc(jobId, PageRequest.of(page, size));
     }
 
@@ -608,9 +635,9 @@ public class JobService {
      * （不是 fire-and-forget）；旁路失败只记日志/降级，不回滚已提交的取消，
      * 响应字段（{@code redisWritten}/{@code wokeInProcess}）语义不变。
      *
-     * <p><b>任务不存在语义</b>：先读 job 再锁 task；若任务已被并发删除（或历史孤儿 job），
-     * 抛 {@link ResourceNotFoundException}（404），不返回 {@code JOB_ALREADY_FINAL}——前者是“对象没了”，
-     * 后者是“作业已是终态”，不可混淆。
+     * <p><b>owner 与任务存在语义</b>：{@code findById} 先按 {@code job.taskId} 校验当前 owner；
+     * 他人作业、不存在及历史 NULL owner 统一 404，且在终态 409 判定之前返回 —— 非 owner 不能借
+     * {@code JOB_ALREADY_FINAL} 探测他人作业状态。任务被并发删除（或历史孤儿 job）同样 404。
      *
      * @return 取消落地形态（供端点/验证取证）
      */

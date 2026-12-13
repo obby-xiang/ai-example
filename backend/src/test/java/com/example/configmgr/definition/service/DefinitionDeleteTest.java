@@ -9,7 +9,9 @@ import com.example.configmgr.definition.repo.ConfigFieldRepository;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.service.TaskService;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -60,21 +62,32 @@ class DefinitionDeleteTest {
 
     private Long createdTaskId;
 
+    private RequestContextUtils.SafeCloseable identity;
+
+    @BeforeEach
+    void setUpIdentity() {
+        this.identity = RequestContextUtils.useContext(1L, 101L);
+    }
+
     /**
      * 自产数据清理（S44F 前缀）。用 JDBC 直删而非派生删除方法：{@code @Modifying} 查询要求事务，
      * 而 {@code @AfterEach} 不在事务里（踩过一次 TransactionRequiredException → 残留定义让后续用例 500）。
      */
     @AfterEach
     void cleanup() {
-        if (createdTaskId != null) {
-            taskService.delete(createdTaskId);
-            createdTaskId = null;
+        try {
+            if (createdTaskId != null) {
+                taskService.delete(createdTaskId);
+                createdTaskId = null;
+            }
+            jdbcTemplate.update("DELETE FROM task_items WHERE def_code IN (?, ?)", TARGET, HOLDER);
+            jdbcTemplate.update("DELETE FROM config_staging_rows WHERE def_code = ?", TARGET);
+            jdbcTemplate.update("DELETE FROM config_data_rows WHERE def_code = ?", TARGET);
+            jdbcTemplate.update("DELETE FROM config_fields WHERE def_code IN (?, ?)", TARGET, HOLDER);
+            jdbcTemplate.update("DELETE FROM config_definitions WHERE code IN (?, ?)", TARGET, HOLDER);
+        } finally {
+            this.identity.close();
         }
-        jdbcTemplate.update("DELETE FROM task_items WHERE def_code IN (?, ?)", TARGET, HOLDER);
-        jdbcTemplate.update("DELETE FROM config_staging_rows WHERE def_code = ?", TARGET);
-        jdbcTemplate.update("DELETE FROM config_data_rows WHERE def_code = ?", TARGET);
-        jdbcTemplate.update("DELETE FROM config_fields WHERE def_code IN (?, ?)", TARGET, HOLDER);
-        jdbcTemplate.update("DELETE FROM config_definitions WHERE code IN (?, ?)", TARGET, HOLDER);
     }
 
     @Test

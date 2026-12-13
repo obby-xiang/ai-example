@@ -225,7 +225,11 @@ class TaskDeleteInFlightGuardTest {
     }
 
     private Fixture seed(Job.JobStatus status, String title) throws Exception {
-        long taskId = taskService.create(Task.TaskType.EXPORT, title).getId();
+        long taskId;
+        try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
+                     com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
+            taskId = taskService.create(Task.TaskType.EXPORT, title).getId();
+        }
 
         Job job = new Job();
         job.setTaskId(taskId);

@@ -32,9 +32,11 @@ import java.util.List;
 @Setter
 @Entity
 @Table(name = "tasks", uniqueConstraints = {
-        // 与 V12 的约束名逐字一致：唯一性的权威在 DB 迁移，实体注解只做同一份声明的镜像
-        @UniqueConstraint(name = "uq_tasks_ai_create_run", columnNames = "ai_create_run"),
-        @UniqueConstraint(name = "uq_tasks_ai_create_key", columnNames = "ai_create_key")
+        // 唯一性按租户+用户收敛：不同 owner 可以使用相同 AI 幂等键
+        @UniqueConstraint(name = "uq_tasks_ai_create_run",
+                columnNames = {"tenant_id", "user_id", "ai_create_run"}),
+        @UniqueConstraint(name = "uq_tasks_ai_create_key",
+                columnNames = {"tenant_id", "user_id", "ai_create_key"})
 })
 public class Task {
 
@@ -42,6 +44,20 @@ public class Task {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
+    /**
+     * 任务归属租户；历史无 owner 行保持 null，读取时 fail-closed。
+     */
+    @JsonIgnore
+    @Column(name = "tenant_id")
+    private Long tenantId;
+
+    /**
+     * 任务归属用户；历史无 owner 行保持 null，读取时 fail-closed。
+     */
+    @JsonIgnore
+    @Column(name = "user_id")
+    private Long userId;
 
     @JsonProperty("type")
     @Column(nullable = false, length = 32)

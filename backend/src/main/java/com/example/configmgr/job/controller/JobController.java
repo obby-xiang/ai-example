@@ -74,6 +74,7 @@ public class JobController {
 
     @GetMapping("/tasks/{taskId}/export-filter-schema")
     public ApiResponse<ExportFilterSchemaResponse> exportFilterSchema(@PathVariable Long taskId) {
+        this.jobService.requireOwnedTask(taskId);
         List<ExportFilterSchemaResponse.Schema> schema = new ArrayList<>();
         List<ExportJobInput.Item> currentValues = new ArrayList<>();
         for (TaskItem item : this.taskItemRepository.findByTaskIdOrderBySortOrder(taskId)) {

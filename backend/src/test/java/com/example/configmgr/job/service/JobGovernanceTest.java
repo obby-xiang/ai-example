@@ -8,6 +8,9 @@ import com.example.configmgr.job.repo.JobRepository;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.repo.TaskRepository;
 import com.example.configmgr.task.service.TaskService;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -57,6 +60,18 @@ class JobGovernanceTest {
     private PlatformTransactionManager transactionManager;
     @Autowired
     private DataSource dataSource;
+
+    private RequestContextUtils.SafeCloseable identity;
+
+    @BeforeEach
+    void setUpIdentity() {
+        this.identity = RequestContextUtils.useContext(1L, 101L);
+    }
+
+    @AfterEach
+    void tearDownIdentity() {
+        this.identity.close();
+    }
 
     // ── 修正①②：PENDING 与 RUNNING 两类残留都收；作业 FAILED 且任务态联动为 FAILED ──
 

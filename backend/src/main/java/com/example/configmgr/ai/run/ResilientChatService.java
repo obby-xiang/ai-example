@@ -10,9 +10,7 @@ import com.example.configmgr.ai.context.ContextCompactor;
 import com.example.configmgr.ai.context.ContextEstimator;
 import com.example.configmgr.ai.context.ContextMeter;
 import com.example.configmgr.ai.context.ContextState;
-import com.example.configmgr.ai.feedback.ExcerptGuard;
-import com.example.configmgr.ai.gate.ConfirmGate;
-import com.example.configmgr.ai.gate.SpToolCallingManager;
+import com.example.configmgr.ai.fact.ArtifactRef;
 import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.fact.ConversationSnapshot;
 import com.example.configmgr.ai.fact.FactAccessException;
@@ -20,16 +18,12 @@ import com.example.configmgr.ai.fact.PendingCard;
 import com.example.configmgr.ai.fact.PendingCardFact;
 import com.example.configmgr.ai.fact.PendingStatus;
 import com.example.configmgr.ai.fact.TurnFact;
-import com.example.configmgr.ai.projection.ModelProjection;
-import com.example.configmgr.ai.projection.ProjectionBuilder;
-import com.example.configmgr.ai.projection.ProjectionInput;
-import com.example.configmgr.ai.projection.ProjectionMessage;
-import com.example.configmgr.ai.projection.ToolResultView;
+import com.example.configmgr.ai.feedback.ExcerptGuard;
+import com.example.configmgr.ai.gate.ConfirmGate;
+import com.example.configmgr.ai.gate.SpToolCallingManager;
+import com.example.configmgr.ai.gate.ToolExecutionEnvelope;
 import com.example.configmgr.ai.history.SyntheticMessages;
 import com.example.configmgr.ai.history.TranscriptEntries;
-import com.example.configmgr.ai.gate.ToolExecutionEnvelope;
-import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.kb.KbPromptSection;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.memory.ReasoningOrigin;
@@ -37,20 +31,27 @@ import com.example.configmgr.ai.memory.RunMemoryMerge;
 import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.observe.RedisDegradation;
+import com.example.configmgr.ai.projection.ModelProjection;
+import com.example.configmgr.ai.projection.ProjectionBuilder;
+import com.example.configmgr.ai.projection.ProjectionInput;
+import com.example.configmgr.ai.projection.ProjectionMessage;
+import com.example.configmgr.ai.projection.ToolResultView;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.slot.TaskSlotResolver;
 import com.example.configmgr.ai.tenant.LocalRunKey;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ContextBuilder;
-import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolMeta;
-import com.example.configmgr.ai.tool.ToolResultEnvelope;
+import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolRegistry;
+import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.web.AiChatRequest;
 import com.example.configmgr.common.AiStateUnavailableException;
-import com.example.configmgr.common.SessionExpiredException;
 import com.example.configmgr.common.ErrorCodes;
+import com.example.configmgr.common.SessionExpiredException;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
@@ -479,6 +480,20 @@ public class ResilientChatService {
     }
 
     // ── 首轮：ChatClient + 记忆 Advisor 路径 ────────────────────────────────
+
+    /**
+     * B3d 显式执行上下文入口：claimToken 随调用链传入；驱动开始前用组合写门复核，
+     * claim 由调用方持有到本次驱动返回（不在服务内部提前释放）。
+     */
+    public void chatWithContext(RunExecutionContext context, AiChatRequest request, SseChatEmitter out) {
+        if (context == null) {
+            throw new IllegalArgumentException("run execution context is required");
+        }
+        if (this.store == null || !this.store.isWritePermitted(context.runId(), context.claimToken(), "chat drive")) {
+            throw new AiStateUnavailableException("conversation claim lost before chat drive runId=" + context.runId());
+        }
+        chat(context.runId(), request, out);
+    }
 
     public void chat(String runId, AiChatRequest request, SseChatEmitter out) {
         out.beginDrive();
@@ -3960,6 +3975,7 @@ public class ResilientChatService {
         if (run == null) {
             throw new AiStateUnavailableException("Run snapshot is required for B1 fact append runId=" + runId);
         }
+        String turnId = run.getTurnId();
         String clientRequestId = StringUtils.defaultIfBlank(run.getClientRequestId(), runId);
         for (int attempt = 1; attempt <= 3; attempt++) {
             try (RunIdentityScope.Scope ignored = RunIdentityScope.open(run.getTenantId(), run.getUserId())) {
@@ -3970,11 +3986,11 @@ public class ResilientChatService {
                 }
                 long epoch = current.exists() ? current.epoch() : 1L;
                 List<Message> currentTurn = MessageTurnFactAdapter.currentTurn(history, run.getRequestText());
-                MessageTurnFactAdapter.AdaptedTurn adapted = new MessageTurnFactAdapter().adapt(runId, epoch,
+                MessageTurnFactAdapter.AdaptedTurn adapted = new MessageTurnFactAdapter().adapt(turnId, epoch,
                         clientRequestId, status, java.time.Instant.ofEpochMilli(run.getCreatedAtMs()), currentTurn);
                 long nextEpoch = this.conversationFactStore.replaceTurn(sessionId, adapted.turn());
                 for (String toolCallId : adapted.unresolvedToolCallIds()) {
-                    PendingCardFact card = new PendingCardFact("tool:" + toolCallId, "TOOL", runId, runId,
+                    PendingCardFact card = new PendingCardFact("tool:" + toolCallId, "TOOL", runId, turnId,
                             1, 1, PendingStatus.PENDING, null, toolCallId, java.time.Instant.now());
                     nextEpoch = this.conversationFactStore.putPending(sessionId, card, nextEpoch);
                 }
@@ -4022,9 +4038,11 @@ public class ResilientChatService {
             return false;
         }
         try {
-            ConversationSnapshot facts = this.conversationFactStore.loadTail(run.getSessionId(), 1, Set.of(run.getRunId()));
+            String turnId = run.getTurnId();
+            ConversationSnapshot facts = this.conversationFactStore.loadTail(run.getSessionId(), 1,
+                    Set.of(turnId));
             return facts.turns().stream()
-                    .filter(turn -> Objects.equals(turn.turnId(), run.getRunId()))
+                    .filter(turn -> Objects.equals(turn.turnId(), turnId))
                     .flatMap(turn -> turn.messages().stream())
                     .anyMatch(message -> Objects.equals("user", message.role()));
         } catch (RuntimeException ex) {
@@ -5157,18 +5175,45 @@ public class ResilientChatService {
         return turns.subList(start, turns.size());
     }
 
-    private static List<ToolResultView> toolResultViews(List<TurnFact> turns) {
+    private List<ToolResultView> toolResultViews(String conversationId, List<TurnFact> turns) {
+        Map<String, String> pointerFields = new LinkedHashMap<>();
+        Set<String> requestedFields = new LinkedHashSet<>();
+        for (TurnFact turn : turns) {
+            for (com.example.configmgr.ai.fact.MessageFact message : turn.messages()) {
+                for (com.example.configmgr.ai.fact.PartFact part : message.parts()) {
+                    if ("artifact_ref".equals(part.kind())) {
+                        String field = ArtifactRef.pointerField(part.payload());
+                        pointerFields.put(partKey(turn.turnId(), part.partId()), field);
+                        requestedFields.add(field);
+                    }
+                }
+            }
+        }
+        Map<String, ArtifactRef> refs = requestedFields.isEmpty() ? Map.of()
+                : this.conversationFactStore.findArtifactRefs(conversationId, requestedFields);
         List<ToolResultView> views = new ArrayList<>();
         for (TurnFact turn : turns) {
             for (com.example.configmgr.ai.fact.MessageFact message : turn.messages()) {
                 for (com.example.configmgr.ai.fact.PartFact part : message.parts()) {
                     if ("tool_result".equals(part.kind())) {
                         views.add(new ToolResultView(turn.turnId(), part.partId(), part.payload(), null));
+                    } else if ("artifact_ref".equals(part.kind())) {
+                        String field = pointerFields.get(partKey(turn.turnId(), part.partId()));
+                        ArtifactRef ref = refs.get(field);
+                        if (ref == null) {
+                            throw new AiStateUnavailableException(
+                                    "artifact reference is missing from the conversation: " + field);
+                        }
+                        views.add(new ToolResultView(turn.turnId(), part.partId(), null, null, ref));
                     }
                 }
             }
         }
         return views;
+    }
+
+    private static String partKey(String turnId, String partId) {
+        return turnId + "\u0000" + partId;
     }
 
     /**
@@ -5193,7 +5238,7 @@ public class ResilientChatService {
             ConversationSnapshot snapshot = this.conversationFactStore.loadTail(
                     sessionId, 10 + pending.size(), pendingTurnIds);
             List<TurnFact> recentTurns = windowTurns(snapshot.turns(), pendingTurnIds);
-            List<ToolResultView> toolResults = toolResultViews(recentTurns);
+            List<ToolResultView> toolResults = toolResultViews(sessionId, recentTurns);
             List<ToolCallback> callbacks = toolsAllowed && this.toolRegistry != null
                     ? this.toolRegistry.forContext(effective) : List.of();
             List<String> toolNames = callbacks.stream()

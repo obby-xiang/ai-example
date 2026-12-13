@@ -10,6 +10,8 @@ import com.example.configmgr.job.repo.JobRepository;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.repo.TaskRepository;
 import com.example.configmgr.task.service.TaskService;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -55,6 +57,18 @@ class AiToolsThrowPathTest {
     private JobRepository jobRepository;
     @Autowired
     private ExportLaunchService exportLaunchService;
+
+    private RequestContextUtils.SafeCloseable identity;
+
+    @BeforeEach
+    void setUpIdentity() {
+        this.identity = RequestContextUtils.useContext(1L, 101L);
+    }
+
+    @AfterEach
+    void tearDownIdentity() {
+        this.identity.close();
+    }
 
     // ── T6 重抛面：终态任务上启动导出抛 ConflictException（不再吞成字符串） ──
 

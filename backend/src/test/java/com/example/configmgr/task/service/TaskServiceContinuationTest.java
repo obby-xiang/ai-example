@@ -1,5 +1,6 @@
 package com.example.configmgr.task.service;
 
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.ConflictException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.data.repo.ConfigStagingRowRepository;
@@ -12,6 +13,8 @@ import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.repo.TaskRepository;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
@@ -28,14 +31,30 @@ import static org.mockito.Mockito.when;
 
 class TaskServiceContinuationTest {
 
+    private static final long TENANT_ID = 1L;
+    private static final long USER_ID = 101L;
+
     private final TaskRepository taskRepository = mock(TaskRepository.class);
 
     private final TaskService service = service();
 
+    private RequestContextUtils.SafeCloseable identity;
+
+    @BeforeEach
+    void setUp() {
+        this.identity = RequestContextUtils.useContext(TENANT_ID, USER_ID);
+    }
+
+    @AfterEach
+    void tearDown() {
+        this.identity.close();
+    }
+
     @Test
     void sameRunRetryReusesTheTaskWithoutCreatingAnother() {
         java.util.concurrent.atomic.AtomicReference<Task> saved = new java.util.concurrent.atomic.AtomicReference<>();
-        when(this.taskRepository.findFirstByAiCreateRunOrderByIdAsc("run-same"))
+        when(this.taskRepository.findFirstByTenantIdAndUserIdAndAiCreateRunOrderByIdAsc(
+                TENANT_ID, USER_ID, "run-same"))
                 .thenReturn(Optional.empty())
                 .thenAnswer(invocation -> Optional.ofNullable(saved.get()));
         when(this.taskRepository.saveAndFlush(any(Task.class))).thenAnswer(invocation -> {
@@ -61,7 +80,9 @@ class TaskServiceContinuationTest {
         Task task = task(9L, Task.TaskType.EXPORT, Task.TaskStatus.ACTIVE);
         task.setTitle("导出任务");
         when(this.taskRepository.findByIdForUpdate(9L)).thenReturn(Optional.of(task));
-        when(this.taskRepository.findFirstByAiCreateRunOrderByIdAsc(org.mockito.ArgumentMatchers.anyString()))
+        when(this.taskRepository.findFirstByTenantIdAndUserIdAndAiCreateRunOrderByIdAsc(
+                org.mockito.ArgumentMatchers.eq(TENANT_ID), org.mockito.ArgumentMatchers.eq(USER_ID),
+                org.mockito.ArgumentMatchers.anyString()))
                 .thenReturn(Optional.empty());
         when(this.taskRepository.saveAndFlush(any(Task.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -85,7 +106,8 @@ class TaskServiceContinuationTest {
     @Test
     void sameRunExplicitContinuationCannotReturnAnotherTaskCreatedInTheRun() {
         java.util.concurrent.atomic.AtomicReference<Task> saved = new java.util.concurrent.atomic.AtomicReference<>();
-        when(this.taskRepository.findFirstByAiCreateRunOrderByIdAsc("run-same-target"))
+        when(this.taskRepository.findFirstByTenantIdAndUserIdAndAiCreateRunOrderByIdAsc(
+                TENANT_ID, USER_ID, "run-same-target"))
                 .thenReturn(Optional.empty())
                 .thenAnswer(invocation -> Optional.ofNullable(saved.get()));
         when(this.taskRepository.saveAndFlush(any(Task.class))).thenAnswer(invocation -> {
@@ -108,7 +130,8 @@ class TaskServiceContinuationTest {
     @Test
     void sameRunContinuationOfTheInRunTaskReusesIt() {
         java.util.concurrent.atomic.AtomicReference<Task> saved = new java.util.concurrent.atomic.AtomicReference<>();
-        when(this.taskRepository.findFirstByAiCreateRunOrderByIdAsc("run-same-own"))
+        when(this.taskRepository.findFirstByTenantIdAndUserIdAndAiCreateRunOrderByIdAsc(
+                TENANT_ID, USER_ID, "run-same-own"))
                 .thenReturn(Optional.empty())
                 .thenAnswer(invocation -> Optional.ofNullable(saved.get()));
         when(this.taskRepository.saveAndFlush(any(Task.class))).thenAnswer(invocation -> {
@@ -129,7 +152,8 @@ class TaskServiceContinuationTest {
     @Test
     void sameRunContinuationOfTheInRunTaskWithDifferentKeyConflicts() {
         java.util.concurrent.atomic.AtomicReference<Task> saved = new java.util.concurrent.atomic.AtomicReference<>();
-        when(this.taskRepository.findFirstByAiCreateRunOrderByIdAsc("run-same-own-key"))
+        when(this.taskRepository.findFirstByTenantIdAndUserIdAndAiCreateRunOrderByIdAsc(
+                TENANT_ID, USER_ID, "run-same-own-key"))
                 .thenReturn(Optional.empty())
                 .thenAnswer(invocation -> Optional.ofNullable(saved.get()));
         when(this.taskRepository.saveAndFlush(any(Task.class))).thenAnswer(invocation -> {
@@ -200,6 +224,8 @@ class TaskServiceContinuationTest {
     private static Task task(long id, Task.TaskType type, Task.TaskStatus status) {
         Task task = new Task();
         task.setId(id);
+        task.setTenantId(TENANT_ID);
+        task.setUserId(USER_ID);
         task.setType(type);
         task.setStatus(status);
         task.setTitle("导出任务");

@@ -3,9 +3,12 @@ package com.example.configmgr.ai.fact;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.ProtocolJson;
 import com.example.configmgr.ai.memory.SessionKeyCodec;
+import com.example.configmgr.ai.run.ClaimCoordinator;
+import com.example.configmgr.ai.run.ClaimToken;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
+import com.example.configmgr.common.AiStateUnavailableException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
@@ -22,7 +25,9 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -89,6 +94,8 @@ public class ConversationFactStore {
 
     private static final RedisScript<Long> APPEND_SCRIPT = new DefaultRedisScript<>("""
             -- FACT_APPEND
+            -- CLAIM_GATE: KEYS[5]=会话 claim 键, ARGV[11]=期望值（- = 不校验）
+            if ARGV[11] ~= '-' and redis.call('GET', KEYS[5]) ~= ARGV[11] then return -13 end
             if redis.call('EXISTS', KEYS[4]) == 1 then return -1 end
             local now = tonumber(ARGV[3])
             local expiresAt = tonumber(redis.call('HGET', KEYS[1], 'expiresAt'))
@@ -125,7 +132,7 @@ public class ConversationFactStore {
                       local priorTurn = redis.call('HGET', KEYS[1], 'tool:' .. partId)
                       if priorTurn and priorTurn ~= ARGV[7] then return -7 end
                       calls[partId] = true
-                    elseif kind == 'tool_result' then
+                    elseif kind == 'tool_result' or kind == 'artifact_ref' then
                       if results[partId] then return -8 end
                       if not calls[partId] then return -9 end
                       if previousKind ~= 'tool_call' or previousId ~= partId then return -12 end
@@ -181,6 +188,8 @@ public class ConversationFactStore {
      */
     private static final RedisScript<Long> REPLACE_SCRIPT = new DefaultRedisScript<>("""
             -- FACT_REPLACE
+            -- CLAIM_GATE: KEYS[5]=会话 claim 键, ARGV[11]=期望值（- = 不校验）
+            if ARGV[11] ~= '-' and redis.call('GET', KEYS[5]) ~= ARGV[11] then return -13 end
             if redis.call('EXISTS', KEYS[4]) == 1 then return -1 end
             local now = tonumber(ARGV[3])
             local expiresAt = tonumber(redis.call('HGET', KEYS[1], 'expiresAt'))
@@ -208,7 +217,7 @@ public class ConversationFactStore {
                       local priorTurn = redis.call('HGET', KEYS[1], 'tool:' .. partId)
                       if priorTurn and priorTurn ~= ARGV[7] then return -7 end
                       calls[partId] = true
-                    elseif kind == 'tool_result' then
+                    elseif kind == 'tool_result' or kind == 'artifact_ref' then
                       if results[partId] then return -8 end
                       if not calls[partId] then return -9 end
                       if previousKind ~= 'tool_call' or previousId ~= partId then return -12 end
@@ -481,6 +490,39 @@ public class ConversationFactStore {
             """, Long.class);
 
     /**
+     * 单条 artifact 引用写入（B5b）：KEYS meta/artifactRefs/guard。
+     * ARGV: tenant, user, now, expectedEpoch, field, refJson, contentGrace。
+     * owner/schema/guard/expiry 校验后先读 existing：完整信封精确重放（含原 expectedEpoch）
+     * 刷新既定 TTL 并返回当前 epoch；同 field 不同信封返回 -3 且不写；只有新 field 才校验
+     * expectedEpoch 并推进 epoch/version。不更新 {@code lastUserActivityAt}。
+     */
+    private static final RedisScript<Long> ARTIFACT_PUT_SCRIPT = new DefaultRedisScript<>("""
+            -- FACT_ARTIFACT_PUT
+            if redis.call('EXISTS', KEYS[3]) == 1 then return -1 end
+            local now = tonumber(ARGV[3])
+            local expiresAt = tonumber(redis.call('HGET', KEYS[1], 'expiresAt'))
+            if not expiresAt then return -2 end
+            if now >= expiresAt then return -5 end
+            if redis.call('HGET', KEYS[1], 'tenantId') ~= ARGV[1]
+               or redis.call('HGET', KEYS[1], 'userId') ~= ARGV[2] then return -2 end
+            if redis.call('HGET', KEYS[1], 'schemaVersion') ~= '1' then return -6 end
+            local epoch = tonumber(redis.call('HGET', KEYS[1], 'epoch')) or 1
+            local ttl = expiresAt + tonumber(ARGV[7]) - now
+            local existing = redis.call('HGET', KEYS[2], ARGV[5])
+            if existing then
+              if existing ~= ARGV[6] then return -3 end
+              redis.call('PEXPIRE', KEYS[2], ttl)
+              return epoch
+            end
+            if tonumber(ARGV[4]) <= 0 or tonumber(ARGV[4]) ~= epoch then return -4 end
+            redis.call('HSET', KEYS[2], ARGV[5], ARGV[6])
+            redis.call('PEXPIRE', KEYS[2], ttl)
+            redis.call('HSET', KEYS[1], 'epoch', epoch + 1)
+            redis.call('HINCRBY', KEYS[1], 'version', 1)
+            return epoch + 1
+            """, Long.class);
+
+    /**
      * KEYS: guard, meta。ARGV: fence, now, ttlMs。
      */
     private static final RedisScript<String> ZSCORE_EXISTS_SCRIPT = new DefaultRedisScript<>("""
@@ -669,24 +711,60 @@ public class ConversationFactStore {
         }
     }
 
-    public long append(String conversationId, TurnFact turn) {
-        if (turn == null || StringUtils.isBlank(turn.turnId())) {
-            throw new IllegalArgumentException("turn and turnId are required");
+    /**
+     * 组合写门的事实写前置：会话 claim 现值必须等于 {@code <fence>|<ownerToken>}。
+     * 仅用于显式传入 claim 的执行链；null 保持旧行为。
+     */
+    private void requireClaim(String conversationId, ClaimToken claim) {
+        if (claim == null) {
+            return;
         }
+        String current;
+        try {
+            current = this.redis.opsForValue().get(ClaimCoordinator.claimKey(conversationId));
+        } catch (RuntimeException ex) {
+            throw new AiStateUnavailableException("conversation claim read failed conversationId="
+                    + conversationId, ex);
+        }
+        if (!claimExpected(claim).equals(current)) {
+            throw new AiStateUnavailableException("conversation claim lost; refusing fact write conversationId="
+                    + conversationId);
+        }
+    }
+
+    private static String claimExpected(ClaimToken claim) {
+        return claim == null ? "-" : claim.fence() + "|" + claim.ownerToken();
+    }
+
+    public long append(String conversationId, TurnFact turn) {
+        return append(conversationId, turn, null);
+    }
+
+    /**
+     * 组合写门事实追加：claim 期望值在 Java 预检与 Lua 同槽校验双重把关。
+     */
+    public long append(String conversationId, TurnFact turn, ClaimToken claim) {
+        requireClaim(conversationId, claim);
+        validateTurnForWrite(turn);
         TenantUser owner = RequestContextUtils.require();
         Instant now = this.clock.instant();
         long nowMs = now.toEpochMilli();
         long expiresAt = now.plus(this.sessionTtl).toEpochMilli();
         Long result = this.redis.execute(APPEND_SCRIPT,
                 List.of(metaKey(conversationId), turnsKey(conversationId),
-                        turnKey(conversationId, turn.turnId()), guardKey(conversationId)),
+                        turnKey(conversationId, turn.turnId()), guardKey(conversationId),
+                        ClaimCoordinator.claimKey(conversationId)),
                 String.valueOf(owner.tenantId()), String.valueOf(owner.userId()),
                 String.valueOf(nowMs), String.valueOf(expiresAt),
                 String.valueOf(META_GRACE.toMillis()), String.valueOf(META_GRACE.toMillis()),
                 turn.turnId(), write(turn), String.valueOf(turn.epoch()),
-                StringUtils.defaultString(turn.clientRequestId()));
+                StringUtils.defaultString(turn.clientRequestId()), claimExpected(claim));
         if (result == null) {
             throw new IllegalStateException("append did not return a turn sequence");
+        }
+        if (result == -13L) {
+            throw new AiStateUnavailableException("conversation claim lost; refusing fact append conversationId="
+                    + conversationId);
         }
         if (result == -1L) {
             throw FactAccessException.purging();
@@ -720,23 +798,34 @@ public class ConversationFactStore {
      * turnSeq 不重复增加；不同 {@code clientRequestId} 不再触发跨轮 tool_call 拒绝。
      */
     public long replaceTurn(String conversationId, TurnFact turn) {
-        if (turn == null || StringUtils.isBlank(turn.turnId())) {
-            throw new IllegalArgumentException("turn and turnId are required");
-        }
+        return replaceTurn(conversationId, turn, null);
+    }
+
+    /**
+     * 组合写门同 turn 替换：claim 期望值在 Java 预检与 Lua 同槽校验双重把关。
+     */
+    public long replaceTurn(String conversationId, TurnFact turn, ClaimToken claim) {
+        requireClaim(conversationId, claim);
+        validateTurnForWrite(turn);
         TenantUser owner = RequestContextUtils.require();
         Instant now = this.clock.instant();
         long nowMs = now.toEpochMilli();
         long expiresAt = now.plus(this.sessionTtl).toEpochMilli();
         Long result = this.redis.execute(REPLACE_SCRIPT,
                 List.of(metaKey(conversationId), turnsKey(conversationId),
-                        turnKey(conversationId, turn.turnId()), guardKey(conversationId)),
+                        turnKey(conversationId, turn.turnId()), guardKey(conversationId),
+                        ClaimCoordinator.claimKey(conversationId)),
                 String.valueOf(owner.tenantId()), String.valueOf(owner.userId()),
                 String.valueOf(nowMs), String.valueOf(expiresAt),
                 String.valueOf(META_GRACE.toMillis()), String.valueOf(META_GRACE.toMillis()),
                 turn.turnId(), write(turn), String.valueOf(turn.epoch()),
-                StringUtils.defaultString(turn.clientRequestId()));
+                StringUtils.defaultString(turn.clientRequestId()), claimExpected(claim));
         if (result == null) {
             throw new IllegalStateException("replaceTurn did not return a turn sequence");
+        }
+        if (result == -13L) {
+            throw new AiStateUnavailableException("conversation claim lost; refusing fact replace conversationId="
+                    + conversationId);
         }
         if (result == -1L) {
             throw FactAccessException.purging();
@@ -1030,6 +1119,100 @@ public class ConversationFactStore {
         }
         checkWriteResult(result, "card already closed");
         return result;
+    }
+
+    /**
+     * 登记一条 artifact 引用（B5b）：单条同槽 Lua 校验 owner/schema/guard/expiry，
+     * owner/schema/guard/expiry 后先读 existing；完整信封精确重放（含原 expectedEpoch）
+     * 刷新既定 TTL 并返回当前 epoch，不同信封 CONFLICT，只有新 field 才校验 expectedEpoch
+     * 并推进。TTL={@code meta.expiresAt+contentGrace-now}。
+     */
+    public long putArtifactRef(String conversationId, ArtifactRef ref, long expectedEpoch) {
+        if (ref == null) {
+            throw new IllegalArgumentException("artifact ref is required");
+        }
+        TenantUser owner = RequestContextUtils.require();
+        Long result = this.redis.execute(ARTIFACT_PUT_SCRIPT,
+                List.of(metaKey(conversationId), artifactRefsKey(conversationId),
+                        guardKey(conversationId)),
+                String.valueOf(owner.tenantId()), String.valueOf(owner.userId()),
+                String.valueOf(this.clock.instant().toEpochMilli()), String.valueOf(expectedEpoch),
+                ref.storageField(), write(ref), String.valueOf(CONTENT_GRACE.toMillis()));
+        if (result == null) {
+            throw new IllegalStateException("artifact ref write did not return a result");
+        }
+        if (result == -1L) {
+            throw FactAccessException.purging();
+        }
+        if (result == -2L) {
+            throw FactAccessException.notFound();
+        }
+        if (result == -3L) {
+            throw FactAccessException.conflict(
+                    "artifact ref already stored with a different envelope");
+        }
+        if (result == -4L) {
+            throw FactAccessException.staleEpoch();
+        }
+        if (result == -5L) {
+            throw FactAccessException.expired();
+        }
+        if (result == -6L) {
+            throw FactAccessException.schemaUnsupported(SCHEMA_VERSION + 1);
+        }
+        return result;
+    }
+
+    /**
+     * 单条 artifact 引用读取；不存在返回 {@code null}（缺失项由调用方 fail-closed 处理）。
+     */
+    public ArtifactRef findArtifactRef(String conversationId, String artifactId, long version) {
+        String field = ArtifactRef.storageField(artifactId, version);
+        return findArtifactRefs(conversationId, List.of(field)).get(field);
+    }
+
+    /**
+     * 按投影窗口的 field 集合批量 HMGET；只返回请求且存在的引用，坏 JSON fail-closed。
+     * 不提供 HGETALL / listArtifactRefs。
+     */
+    public Map<String, ArtifactRef> findArtifactRefs(String conversationId,
+                                                     Collection<String> fields) {
+        if (CollectionUtils.isEmpty(fields)) {
+            return Map.of();
+        }
+        requireReadable(conversationId);
+        LinkedHashSet<String> requested = new LinkedHashSet<>();
+        for (String field : fields) {
+            if (StringUtils.isNotBlank(field)) {
+                requested.add(field);
+            }
+        }
+        if (requested.isEmpty()) {
+            return Map.of();
+        }
+        List<String> fieldList = new ArrayList<>(requested);
+        List<Object> results = this.redis.executePipelined((RedisCallback<Object>) connection -> {
+            byte[][] fieldBytes = new byte[fieldList.size()][];
+            for (int index = 0; index < fieldList.size(); index++) {
+                fieldBytes[index] = fieldList.get(index).getBytes(StandardCharsets.UTF_8);
+            }
+            connection.hMGet(artifactRefsKey(conversationId).getBytes(StandardCharsets.UTF_8),
+                    fieldBytes);
+            return null;
+        });
+        if (results == null || results.isEmpty()
+                || !(results.getFirst() instanceof List<?> values)) {
+            throw new IllegalStateException("artifact ref read did not return values");
+        }
+        Map<String, ArtifactRef> refs = new LinkedHashMap<>();
+        for (int index = 0; index < fieldList.size() && index < values.size(); index++) {
+            Object raw = values.get(index);
+            if (raw == null) {
+                continue;
+            }
+            refs.put(fieldList.get(index), read(text(raw), ArtifactRef.class));
+        }
+        return refs;
     }
 
     /**
@@ -1374,6 +1557,37 @@ public class ConversationFactStore {
             throw accessFailure(meta.access());
         }
         return meta.meta();
+    }
+
+    private void requireReadable(String conversationId) {
+        TenantUser owner = RequestContextUtils.require();
+        checkGuard(conversationId);
+        Map<Object, Object> meta = this.redis.opsForHash().entries(metaKey(conversationId));
+        if (MapUtils.isEmpty(meta) || !owns(meta, owner)) {
+            throw FactAccessException.notFound();
+        }
+        requireSchema(meta);
+        if (this.clock.instant().toEpochMilli()
+                >= Long.parseLong(string(meta.get("expiresAt")))) {
+            throw FactAccessException.expired();
+        }
+    }
+
+    private static void validateTurnForWrite(TurnFact turn) {
+        if (turn == null || StringUtils.isBlank(turn.turnId())) {
+            throw new IllegalArgumentException("turn and turnId are required");
+        }
+        validateArtifactParts(turn);
+    }
+
+    private static void validateArtifactParts(TurnFact turn) {
+        for (MessageFact message : turn.messages()) {
+            for (PartFact part : message.parts()) {
+                if ("artifact_ref".equals(part.kind())) {
+                    ArtifactRef.pointerField(part.payload());
+                }
+            }
+        }
     }
 
     private static boolean owns(Map<Object, Object> meta, TenantUser owner) {

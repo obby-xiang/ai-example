@@ -24,6 +24,8 @@ import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.repo.TaskRepository;
 import com.example.configmgr.task.service.TaskService;
 import com.example.configmgr.support.ConfigSeedFixtures;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -128,13 +130,21 @@ class ImportFlowJobTest {
     @Autowired
     private PublishJobRunner publishJobRunner;
 
+    private RequestContextUtils.SafeCloseable identity;
+
     /**
      * 原依赖 glm 种子（SYS_PARAM 40 行、地区网络、指标/角色字典、告警阈值）；
      * 现由测试自建同形最小数据。只写本测试的内存库，不恢复生产种子。
      */
     @BeforeEach
     void seedFixture() {
+        this.identity = RequestContextUtils.useContext(1L, 101L);
         ConfigSeedFixtures.seedImportFlowDataset(definitionService, definitionRepository, dataRowRepository);
+    }
+
+    @AfterEach
+    void closeIdentity() {
+        this.identity.close();
     }
 
     // ── 用例 1：建导入任务、选 3 个配置项、上传 3 份带缺陷的文件 ──

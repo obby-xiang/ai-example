@@ -47,6 +47,8 @@ public final class FakeFactRedis {
 
     final List<String> commands = new ArrayList<>();
 
+    final List<String> hMGetFields = new ArrayList<>();
+
     volatile String failDeleteContaining;
 
     volatile Runnable beforeZCard;
@@ -260,10 +262,17 @@ public final class FakeFactRedis {
                     Object[] all = invocation.getArguments();
                     List<byte[]> values = new ArrayList<>(all.length - 1);
                     Map<String, String> map = this.hashes.getOrDefault(key, Map.of());
+                    List<String> requested = new ArrayList<>();
                     for (int i = 1; i < all.length; i++) {
                         byte[] field = (byte[]) all[i];
-                        String value = map.get(new String(field, StandardCharsets.UTF_8));
+                        String fieldName = new String(field, StandardCharsets.UTF_8);
+                        requested.add(fieldName);
+                        String value = map.get(fieldName);
                         values.add(value == null ? null : value.getBytes(StandardCharsets.UTF_8));
+                    }
+                    synchronized (this.hMGetFields) {
+                        this.hMGetFields.clear();
+                        this.hMGetFields.addAll(requested);
                     }
                     this.pipelineResults.add(values);
                     return null;
@@ -302,6 +311,9 @@ public final class FakeFactRedis {
         if (text.contains("FACT_ZSCORE_EXISTS")) {
             return this.zsets.getOrDefault(keys.get(0), Map.of())
                     .containsKey(String.valueOf(args[0])) ? "1" : "0";
+        }
+        if (text.contains("FACT_ARTIFACT_PUT")) {
+            return factArtifactPut(keys, args);
         }
         if (text.contains("FACT_CREATE")) {
             return factCreate(keys, args);
@@ -374,6 +386,57 @@ public final class FakeFactRedis {
         return 1L;
     }
 
+    private Long factArtifactPut(List<String> keys, Object[] args) {
+        String metaKey = keys.get(0);
+        String refsKey = keys.get(1);
+        String guardKey = keys.get(2);
+        if (exists(guardKey)) {
+            return -1L;
+        }
+        Map<String, String> metaHash = hash(metaKey);
+        long now = Long.parseLong(String.valueOf(args[2]));
+        String currentExpires = metaHash.get("expiresAt");
+        if (currentExpires == null) {
+            return -2L;
+        }
+        if (now >= Long.parseLong(currentExpires)) {
+            return -5L;
+        }
+        if (!String.valueOf(args[0]).equals(metaHash.get("tenantId"))
+                || !String.valueOf(args[1]).equals(metaHash.get("userId"))) {
+            return -2L;
+        }
+        if (!"1".equals(metaHash.get("schemaVersion"))) {
+            return -6L;
+        }
+        synchronized (metaHash) {
+            long epoch = Long.parseLong(metaHash.getOrDefault("epoch", "1"));
+            long ttl = Long.parseLong(currentExpires)
+                    + Long.parseLong(String.valueOf(args[6])) - now;
+            Map<String, String> refs = hash(refsKey);
+            String field = String.valueOf(args[4]);
+            String value = String.valueOf(args[5]);
+            String existing = refs.get(field);
+            if (existing != null) {
+                if (!existing.equals(value)) {
+                    return -3L;
+                }
+                this.ttls.put(refsKey, Duration.ofMillis(ttl));
+                return epoch;
+            }
+            long expectedEpoch = Long.parseLong(String.valueOf(args[3]));
+            if (expectedEpoch <= 0 || expectedEpoch != epoch) {
+                return -4L;
+            }
+            refs.put(field, value);
+            this.ttls.put(refsKey, Duration.ofMillis(ttl));
+            metaHash.put("epoch", Long.toString(epoch + 1));
+            metaHash.put("version", Long.toString(Long.parseLong(
+                    metaHash.getOrDefault("version", "0")) + 1));
+            return epoch + 1;
+        }
+    }
+
     private Long factAppend(List<String> keys, Object[] args) {
         String meta = keys.get(0);
         String turns = keys.get(1);
@@ -429,7 +492,8 @@ public final class FakeFactRedis {
                         if (priorTurn != null && !priorTurn.equals(fact.turnId())) {
                             return -7L;
                         }
-                    } else if ("tool_result".equals(part.kind())) {
+                    } else if ("tool_result".equals(part.kind())
+                            || "artifact_ref".equals(part.kind())) {
                         if (results.put(part.partId(), Boolean.TRUE) != null) {
                             return -8L;
                         }
@@ -539,7 +603,8 @@ public final class FakeFactRedis {
                         if (priorTurn != null && !priorTurn.equals(fact.turnId())) {
                             return -7L;
                         }
-                    } else if ("tool_result".equals(part.kind())) {
+                    } else if ("tool_result".equals(part.kind())
+                            || "artifact_ref".equals(part.kind())) {
                         if (results.put(part.partId(), Boolean.TRUE) != null) {
                             return -8L;
                         }

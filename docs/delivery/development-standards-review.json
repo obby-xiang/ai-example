@@ -1305,6 +1305,469 @@
           "reason": "证据：主仓 37/37 个方法逐方法独立离线 Maven GREEN（RedisSessionClockTest 6、SessionTtlPolicyTest 8、SessionDueIndexTest 23）；其中 11 个新增行为 RED，TIME 0/负值、写入异常与不缩短为既有 GREEN 回归，K3 点名 4 方法为修复后 GREEN，报告已如实记录 RED 不足；IDEA Reformat 3 个生产文件 ok；compile+Checkstyle 0 违规、test-compile 通过；真实 Redis 5.0.14 Cluster、E2E、PMD NOT_RUN；日志占位 <B4_TEST_LOGS>/<B4_BUILD_LOGS>，未写本机绝对路径；K3 agent-1751 STATIC_APPROVED。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:bfe10ae2ce1f46c02994c162665a91232e160259fe54c34bbae3cbf97884a114",
+      "status": "reviewed",
+      "reason": "对当前暂存区的 B5a 业务所有权 11 个纳管文件逐文件、逐 hunk 复核：tasks 新增 tenant_id/user_id 并允许历史 NULL，H2/PostgreSQL 各新增 V9 owner-scoped 唯一约束；普通与 AI 幂等创建写当前身份，AI 幂等查询/冲突回查按 owner 收敛；TaskService/TaskRepository 的 findAll/search/findById/getFiles/lockForUpdate 改 owner-scoped，历史 NULL owner 与不存在统一 404；FileController 上传/保存/单文件/批量/选择/模板下载在仓储/文件系统访问前校验 owner；JobService/JobController、ToolTargetResolver、RunContextRefresher 的用户面任务/作业读取改 owner-scoped，AiTools.checkJobStatus 经 JobService 自动获得校验；未改任务/作业状态机，未把 conversation/transcript/artifactRef 写入业务表。测试证据为新增 10 个 owner 方法与受影响 17 个单方法逐方法离线 Maven；生产 compile 通过；test-compile 当前仅被 B3d 正在修改的 RecoveryCoordinatorTest 构造器（4 参测试 vs 3 参生产）及 :116 String/capture 类型错误阻断，未用旧结果掩盖；真实 Redis Cluster、E2E、PMD NOT_RUN；日志占位 <B5_OWNER_TEST_LOGS>/<B5_BUILD_LOGS>，未写本机绝对路径。K3 agent-1753 前次 CHANGES_REQUIRED，本次 P0 owner 旁路返修后待其复核。",
+      "reviewedAt": "2026-12-13T19:55:00Z",
+      "reviewer": "DeepSeek agent-1744；K3 agent-1753 前次 CHANGES_REQUIRED，本次修复后待复核",
+      "specChanges": [
+        {
+          "change": "tasks 新增 tenant_id/user_id（Long，允许历史 NULL），task_files 通过 task_id 继承归属；H2/PostgreSQL 新增 V9 迁移，把 AI 幂等唯一约束改为 (tenant_id,user_id,ai_create_run) 与 (tenant_id,user_id,ai_create_key)。",
+          "reason": "业务任务必须按租户+用户隔离；历史行没有可恢复 owner，保留 NULL 并由 owner 查询 fail-closed；不同 owner 可使用相同 AI 幂等键。",
+          "impact": "普通创建与 AI 幂等创建写当前身份；同一 owner 同键仍复用、异键仍冲突；无 owner 历史行对任何 owner 不可见（404/empty）。"
+        },
+        {
+          "change": "TaskRepository/TaskService 的 findAll/search/findById/getFiles/lockForUpdate 改为 owner-scoped；新增 requireOwnedTaskRaw/findOwnedTaskRaw；findByIdRaw/tryLockForUpdate 仅保留给后台恢复/终态写入。",
+          "reason": "用户面任务读取、锁、文件列表与创建不得跨 owner；历史 NULL owner 不得被默认所有者兜底。",
+          "impact": "当前 owner 的排序、分页、items 水合、锁顺序 task→job、文件列表内容保持不变；他人/不存在统一 404。"
+        },
+        {
+          "change": "JobService.findById/findByTaskId/findIssues/findTask 与 JobController.exportFilterSchema 增加 owner 校验；ToolTargetResolver 改依赖 TaskService.findOwnedTaskRaw；RunContextRefresher 改 findOwnedTaskRaw；AiTools.checkJobStatus 经 JobService 自动获得 owner 校验。",
+          "reason": "补齐 job/resultJson/issues、AI 预检目标、运行上下文与导出 schema 的跨用户裸查询旁路。",
+          "impact": "当前 owner 的作业详情、列表、问题分页、预检、目标校验、上下文刷新与 schema 字段不变；非 owner 统一 404/empty，且不泄露 taskId。"
+        },
+        {
+          "change": "FileController 上传/保存/单文件/批量/选择/模板下载在仓储或文件系统访问前 requireOwnedTask；上传先于 defCodes 定义查询校验 owner；TaskController SSE 订阅前 findById。",
+          "reason": "D20-ISO-004 要求知道 taskId 也不能跨用户读写文件或订阅任务流。",
+          "impact": "当前 owner 的上传匹配/zip/回滚、保存覆盖/版本冲突、下载字节/MIME、模板与 SSE 正常路径不变；非 owner 返回 404。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/entity/Task.java",
+          "status": "checked",
+          "reason": "新增 tenantId/userId（@JsonIgnore，Long 允许历史 NULL）；@Table 唯一约束改为 (tenant_id,user_id,ai_create_run) 与 (tenant_id,user_id,ai_create_key)；未改任务状态枚举、items 关系或 JSON 既有字段集。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/repo/TaskRepository.java",
+          "status": "checked",
+          "reason": "新增 findByIdAndTenantIdAndUserId、owner-scoped findAll/search 与 AI 幂等查询；删除无 owner 的 findAllOrdered/search/幂等查询；search 在类型/状态/关键词/排序前加 tenantId/userId 条件；findByIdForUpdate 保留给锁入口后置 owner 校验。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskService.java",
+          "status": "checked",
+          "reason": "findAll/search/findById/getFiles/lockForUpdate owner 化；新增 requireOwnedTaskRaw/findOwnedTaskRaw；create 与 createIdempotent 写 owner，AI 幂等查询/冲突回查/续接按 owner；findByIdRaw 注释限定后台恢复/终态写入；未改 task/job 状态机。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/FileController.java",
+          "status": "checked",
+          "reason": "注入 TaskService 替代 TaskRepository；upload/save/download/download-all/download-selected/templates 均在仓储/文件系统访问前 requireOwnedTask；lockTask 改 TaskService.lockForUpdate；当前 owner 的 defCodes 匹配、zip、覆盖/回滚、字节与 MIME 路径不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/TaskController.java",
+          "status": "checked",
+          "reason": "SSE /{id}/events 订阅前 taskService.findById(id) 做 owner 校验；list/get/overview/files 经既有 owner-scoped service 读取；响应字段与事件流格式未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/controller/JobController.java",
+          "status": "checked",
+          "reason": "export-filter-schema 在读取 task_items 前调用 jobService.requireOwnedTask(taskId)；schema/currentValues/fingerprint 结构不变，非 owner 404。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobService.java",
+          "status": "checked",
+          "reason": "findById 先按 job.taskId 做 owner 校验，owner 失败转 Job not found 不泄露 taskId；findByTaskId/findIssues/findTask/task() 改 owner-scoped；cancel 经 owner-safe findById 在终态 409 之前返回 404；作业 CAS/Redis/SSE 与状态机未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolTargetResolver.java",
+          "status": "checked",
+          "reason": "依赖由 TaskRepository 改为 TaskService；任务读取改 findOwnedTaskRaw，他人/历史 NULL owner 与不存在同判 TARGET_INVALID；仓储/身份异常仍失败开放；任务类型与 defCode 校验逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "requireTask 由 findByIdRaw 改 findOwnedTaskRaw（owner-scoped、不水合 items）；当前 owner 的 type/currentStep/status 刷新与异常路径不变。"
+        },
+        {
+          "path": "backend/src/main/resources/db/migration/V9__task_ownership.sql",
+          "status": "checked",
+          "reason": "H2：tasks 加 tenant_id/user_id；删除旧 owner-unaware 幂等唯一约束并重建 owner-scoped 约束；列可空以保留历史 NULL；未改其他表。"
+        },
+        {
+          "path": "backend/src/main/resources/db/postgresql/V9__task_ownership.sql",
+          "status": "checked",
+          "reason": "PostgreSQL 同义 V9：加列、DROP CONSTRAINT IF EXISTS、重建 owner-scoped 唯一约束；与 H2 迁移语义一致。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 RequestContextUtils/TenantUser 身份上下文、TaskService/TaskRepository、ResourceNotFoundException、Spring Data JPA 派生查询；未新增依赖、未新增公共工具、未改 AiJsonUtils/ObjectMapper，未自写解析器或批量脚本。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "owner 字段为 Long 并 @JsonIgnore；无 Lombok 隐式 equals/hashCode；集合/字符串判空沿用现状；新增方法为 private/public 明确命名，未用 get(0) 或包装类型 ==；方法体保持显式大括号；本次为 owner hunk 合并，未引入无关格式改动。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "owner 失败统一走 ResourceNotFoundException 404/empty，JobService 将 owner 失败转为 Job not found 且不泄露他人 taskId/resultJson；未新增空 catch、静默降级或敏感日志；ToolTargetResolver 继续对仓储/身份异常失败开放并保留 WARN+Throwable；未把异常包装成成功。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "用户面越权统一 404/empty，不新增技术话术、重复确认或状态探测；当前 owner 的上传/下载/SSE/导出 schema 正常路径与既有文案不变；历史 NULL owner 视为不存在，不向前端暴露。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "本批只改业务 DB owner 列/唯一约束与查询，不新增 Redis 键、Lua、TTL 或拓扑分支；owner-scoped 唯一约束由数据库保证，不同 owner 同名幂等键不冲突；锁顺序 task→job 未变，无跨槽或全局限流改动。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "不解析 JSON/SSE 帧、不改文本截断或用户可见输出；owner 校验只读取 Long/String 身份与 taskId，不触碰 grapheme/UTF-8 边界或流结构。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "证据：新增 10 个 owner 目标方法与受影响 17 个单方法逐方法离线 Maven GREEN，RED 日志覆盖 job/findTask/history-NULL/export-schema/AiTools/run-context/target-validator 等旁路；生产 compile 通过；test-compile 当前仅被 B3d 正在修改的 RecoveryCoordinatorTest 构造器（4 参测试 vs 3 参生产）及 :116 String/capture 类型错误阻断，未写成 PASS；真实 Redis Cluster、E2E、PMD NOT_RUN；日志占位 <B5_OWNER_TEST_LOGS>/<B5_BUILD_LOGS>，未写本机绝对路径；K3 agent-1753 前次 CHANGES_REQUIRED，本次修复后待复核。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:81db56696c6772184cfa3c4482d5d17d390d1dfb9f5e148f2b871f96e0c4f2d9",
+      "status": "reviewed",
+      "reason": "对当前暂存区 B5 完整 20 个纳管文件与 29 个测试逐文件、逐 hunk 复核：B5a 在 tasks 增加 tenant_id/user_id（历史 NULL fail-closed），H2/PostgreSQL V9 将 AI 幂等唯一约束改为 owner-scoped；TaskService/TaskRepository 的创建、列表、搜索、单读、文件列表与行锁改 owner-scoped，FileController 上传/保存/下载/批量/选择/模板在仓储或文件系统前校验 owner，TaskController SSE 订阅前校验 owner，JobService/JobController、ToolTargetResolver、RunContextRefresher 的用户面任务/作业读取统一经 owner 查询，未改任务/作业状态机。B5b 新增 ArtifactRef 八字段信封，ConversationFactStore 以 artifactId:version 为 field、同槽 Lua 先读 existing 实现原 expectedEpoch 精确重放/异信封冲突/新 field 校验 epoch，TTL=expiresAt+30min-now，提供单条与有界 HMGET；ToolResultView/ProjectionBuilder 遇 artifact_ref 只渲染八字段+verifiable，不回退 fullText；ResilientChatService 只对投影窗口一次批量 HMGET，缺失/故障 fail-closed，并保留 B3c/B3d turnId。B5c 新增唯一 ArtifactRefResolver：register 从已有 TaskFile+流式 digest 登记且不建作业；resolve 依次校验会话 owner/引用、TaskFile→Task 业务 owner、version、hash、size，失败返回 sealed Gone 六态，依赖故障抛异常不折 Gone；ref 过期 AI 取 Gone 但 owner 业务下载仍可用，删 transcript 不影响文件，删 TaskFile 行后 Gone。文档 02/03/04 同步 B5 契约。证据：owner 新增 10 个方法与受影响 17 个单方法逐方法 GREEN；Artifact 主仓合并 7 个方法、Resolver 13 个方法逐方法 RED→GREEN；生产 compile 与 B5 合并后 test-compile 通过；Checkstyle 未作为 B5 门槛，若仍有 B3d 正在修改文件的告警不归 B5；真实 Redis Cluster、E2E、PMD NOT_RUN；日志占位 <B5_TEST_LOGS>/<B5_BUILD_LOGS>，未写本机绝对路径。K3 agent-1756 终审中。",
+      "reviewedAt": "2026-12-13T21:08:49.192Z",
+      "reviewer": "DeepSeek agent-1740；K3 agent-1756 终审中",
+      "specChanges": [
+        {
+          "change": "tasks 增加 tenant_id/user_id（允许历史 NULL），task_files 通过 task_id 继承；H2/PostgreSQL 新增 V9，把 AI 幂等唯一约束改为 (tenant_id,user_id,ai_create_run) 与 (tenant_id,user_id,ai_create_key)。",
+          "reason": "任务与文件必须按租户+用户隔离；历史行没有可恢复 owner，保留 NULL 并由 owner 查询 fail-closed。",
+          "impact": "普通与 AI 幂等创建写当前身份；同一 owner 同键仍复用、异键仍冲突；无 owner 历史行对任何 owner 不可见。"
+        },
+        {
+          "change": "TaskService/TaskRepository 的创建、列表、搜索、单读、getFiles、lockForUpdate 改 owner-scoped；FileController 各上传/保存/下载入口与 TaskController SSE 订阅在仓储或文件系统访问前校验 owner；JobService/JobController、ToolTargetResolver、RunContextRefresher 的用户面任务/作业读取改 owner-scoped。",
+          "reason": "D20-ISO-004 要求知道 taskId/jobId 也不能跨用户读写任务、作业、文件或订阅事件流；历史 NULL owner 必须 fail-closed。",
+          "impact": "当前 owner 的排序、分页、items 水合、上传匹配、zip、覆盖回滚、下载字节/MIME、SSE 与作业字段不变；他人/不存在统一 404/empty，不泄露 taskId/resultJson。"
+        },
+        {
+          "change": "新增 ArtifactRef 八字段信封（artifactId/version/sha256/name/mime/size/summary/preview）；ConversationFactStore 新增 artifactId:version field 的同槽 Lua 与单条/有界 HMGET 读取；append/replace 把 artifact_ref 视为完成 tool result 配对。",
+          "reason": "会话只保存可验证指针，不复制产物正文；版本/hash 必须与业务文件精确绑定，重复登记幂等、异信封冲突。",
+          "impact": "Lua 在 owner/schema/guard/expiry 后先读 existing：原 expectedEpoch 的完整信封精确重放刷 TTL 返回当前 epoch，不同信封 CONFLICT，只有新 field 才校验 expectedEpoch 并推进；TTL 与既有 artifactRefs 生命周期一致；普通 tool_result 路径不变。"
+        },
+        {
+          "change": "ToolResultView 增加 artifactRef；ProjectionBuilder 遇 artifact_ref 只渲染八字段+verifiable，不回退 fullText；ResilientChatService 对投影窗口内指针只做一次批量 findArtifactRefs，缺失/读取故障 fail-closed。",
+          "reason": "模型上下文只应看到指针信封，不得回退正文或第二份列表；缺引用必须失败关闭。",
+          "impact": "普通 tool_result 最近轮全文、旧轮摘要/grapheme 预览不变；artifact_ref 计入已完成调用；B3c/B3d 的 turnId 与 claim 写门保持不变。"
+        },
+        {
+          "change": "新增唯一 ArtifactRefResolver：register 从已有 TaskFile 与流式 digest 生成八字段并 putArtifactRef，不创建任务/作业/物理文件；resolve 依次校验会话 owner/引用、TaskFile→Task 业务 owner、version、sha256、size，失败返回 sealed Gone(REFERENCE_MISSING/ARTIFACT_MISSING/UNVERIFIABLE/VERSION_MISMATCH/HASH_MISMATCH/METADATA_MISMATCH)。",
+          "reason": "会话引用必须与业务文件的双重 owner、版本与内容指纹绑定；正常失效与基础设施故障必须区分。",
+          "impact": "成功返回已验证引用与业务下载字节；ref/会话过期时 AI 取 Gone 但 owner 业务下载仍成功；删 transcript 不删文件；删 TaskFile 行后 Gone；IOException/仓储/事实存储故障抛异常，不映射 Gone。"
+        },
+        {
+          "change": "同步 02 运行恢复与交互规格、03 模型上下文与压缩规格、04 扩展边界与决策的 B5 契约。",
+          "reason": "B5 定稿要求 ToolResultView、八字段信封/存储/投影与 Resolver/Gone/双重 owner 鉴权进入规格正文。",
+          "impact": "仅文档契约更新，不改运行时行为；02/03/04 与当前实现一致。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/ArtifactRef.java",
+          "status": "checked",
+          "reason": "新增八字段 record；artifactId/name/mime/summary 必填、version>0、size>=0，sha256 仅 64 位小写可验证；preview 按 GraphemeText 2048；八字段逐一 @JsonProperty，verifiable 用 @JsonIgnore；指针 reader 派生自 ProtocolJson 并开启 FAIL_ON_TRAILING_TOKENS，BigInteger version 先校验 long 范围。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/ConversationFactStore.java",
+          "status": "checked",
+          "reason": "新增 FACT_ARTIFACT_PUT：owner/schema/guard/expiry 后先读 existing，相同信封刷既定 TTL 返回当前 epoch，不同信封 -3，新 field 才校验 expectedEpoch 并推进；新增单条 findArtifactRef 与一次 HMGET pipeline 的 findArtifactRefs；append/replace 接受 artifact_ref 配对；保留 B3c/B3d claim 写门与三参 append/replaceTurn。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "用户面任务读取改走 TaskService.findOwnedTaskRaw，他人/不存在任务不再进入运行上下文；刷新失败保留原快照步骤并记录 WARN，未改正常 owner 刷新路径。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolTargetResolver.java",
+          "status": "checked",
+          "reason": "任务目标校验改依赖 TaskService.findOwnedTaskRaw；他人/不存在任务按 invalid 处理且不泄露存在性；仓储/身份异常保持 fail-open 并记录 WARN+Throwable，未改任务类型不匹配与四工具目标校验。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionBuilder.java",
+          "status": "checked",
+          "reason": "新增 artifact_ref 分支：有 view 时只渲染八字段+verifiable，缺失 envelope 抛 IllegalStateException，不回退 fullText/summary/payload；artifact_ref 计入已完成 tool result；普通 tool_result 最近轮全文/旧轮预览逻辑不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ToolResultView.java",
+          "status": "checked",
+          "reason": "record 增加 ArtifactRef artifactRef，并保留四参构造委托 null；普通 tool_result 调用方无需改动，artifact 分支由 ProjectionBuilder 消费。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "toolResultViews 先扫描有界窗口内的 artifact_ref 指针并只调用一次 findArtifactRefs，缺引用抛 AiStateUnavailableException；普通 tool_result 仍按原 payload 生成 view；未改 B3c/B3d 的 turnId、claim 与运行链。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/controller/JobController.java",
+          "status": "checked",
+          "reason": "exportFilterSchema 在读取 taskItemRepository 前经 TaskService 校验任务 owner；作业列表/详情/issues/diff/cancel 经 JobService owner-safe 查询；响应字段与正常导出 schema 不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobService.java",
+          "status": "checked",
+          "reason": "findById/findByTaskId/findIssues/cancel/findTask 的用户面调用链先由 job.taskId 建立 Task.owner 鉴权；他人、不存在与历史 NULL owner 统一 404/empty；findByIdRaw/tryLockForUpdate 仅保留给已确认的后台恢复/终态写入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/FileController.java",
+          "status": "checked",
+          "reason": "上传/保存/单文件/批量/选择/模板下载均在仓储或文件系统访问前 requireOwnedTask；上传先于 defCodes 定义查询校验 owner；当前 owner 的 zip、覆盖回滚、字节与 MIME 路径不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/TaskController.java",
+          "status": "checked",
+          "reason": "SSE 订阅前通过 findById 做 owner 校验，他人/不存在任务不建立事件流；当前 owner 的订阅路径与事件帧不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/entity/Task.java",
+          "status": "checked",
+          "reason": "新增 tenantId/userId（Long，允许历史 NULL，@JsonIgnore）；唯一约束改为 (tenant_id,user_id,ai_create_run) 与 (tenant_id,user_id,ai_create_key)；未改任务状态枚举、items 关系或既有 JSON 字段集。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/repo/TaskRepository.java",
+          "status": "checked",
+          "reason": "新增 owner-scoped 单条/列表/搜索与 AI 幂等查询；删除无 owner 的全局查询；findByIdForUpdate 保留给锁入口后置 owner 校验；搜索条件与排序保持原语义。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/ArtifactRefResolver.java",
+          "status": "checked",
+          "reason": "新增唯一 Resolver（既有 task.service 包）：register 读取已有 TaskFile、校验 Task owner、流式 digest 后 putArtifactRef；resolve 按会话引用→TaskFile→Task owner→version→sha256→size 校验，成功返回引用与内容，正常失效返回 sealed Gone 六态，IO/仓储/事实存储故障抛异常；未新增端口/包/HTTP 路由。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskService.java",
+          "status": "checked",
+          "reason": "普通与 AI 幂等创建写当前 owner；findAll/search/findById/getFiles/lockForUpdate owner 化；新增 requireOwnedTaskRaw/findOwnedTaskRaw；AI 幂等查询/冲突回查/续接按 owner；findByIdRaw 仍限后台恢复与终态写入；未改任务/作业状态机。"
+        },
+        {
+          "path": "backend/src/main/resources/db/migration/V9__task_ownership.sql",
+          "status": "checked",
+          "reason": "H2 迁移新增 tasks.tenant_id/user_id，删除旧全局 AI 幂等约束并建立 owner-scoped 唯一约束；不改 task_files 列，不写历史 owner。"
+        },
+        {
+          "path": "backend/src/main/resources/db/postgresql/V9__task_ownership.sql",
+          "status": "checked",
+          "reason": "PostgreSQL 同义迁移；使用 IF EXISTS 删除旧约束并建立 owner-scoped 唯一约束，与 H2 版本语义一致。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/02-运行恢复与交互规格.md",
+          "status": "checked",
+          "reason": "§4.1 增加 B5 ToolResultView.artifactRef、artifact_ref 指针 payload、八字段信封与投影不回退 fullText 的契约。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/03-模型上下文与压缩规格.md",
+          "status": "checked",
+          "reason": "新增 §2.1，写明 artifactId:version field、八字段严格 JSON、指针尾随 token/long 范围拒绝、精确重放与有界 HMGET 契约。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/04-扩展边界与决策.md",
+          "status": "checked",
+          "reason": "ArtifactRefResolver 行更新为八字段指针、会话 owner + TaskFile/Task 业务 owner 双重鉴权与 sealed Gone 六态，依赖故障不算 Gone。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 TaskService/TaskRepository/TaskFileRepository、FileStorageService.digest/read、ConversationFactStore、ProtocolJson、Spring MediaTypeFactory、Apache StringUtils/ObjectUtils；未新增依赖、公共工具、Reader 端口或新包，未自写解析器/批量脚本。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "ArtifactRef 为 record 并逐字段 @JsonProperty；Resolver 使用嵌套 sealed Result/record/enum，register 14 行、resolve 27 行；owner 字段 Long 且 @JsonIgnore；未用 get(0)，方法体显式大括号，无 Lombok 隐式 equals/hashCode。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "Resolver 仅把 IOException 包装为 AiStateUnavailableException 并保留 cause，fact store/仓储故障原样抛出，不折 Gone；owner 失败统一 404/empty；ToolTargetResolver 仓储异常保持 fail-open 并 WARN+Throwable；无空 catch、静默降级或敏感日志。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "跨 owner 的任务/文件/作业/SSE 统一 404/empty，不暴露存在性；B5 未新增 AI HTTP 路由、错误码或用户文案，Gone 的 404 映射留给后续；当前 owner 的上传/下载/导出/SSE 正常路径与文案不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "artifactRefs 使用 meta/artifactRefs/guard 同槽 Lua；精确重放先读 existing、同槽 TTL 与 epoch 推进原子完成；读取仅单条/窗口 HMGET，无 HGETALL/SCAN/KEYS/无界批量；B3c/B3d claim 写门与 fence 语义保留，无拓扑判断或全局限流。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "preview 使用 GraphemeText 2048 边界；指针解析使用 ProtocolJson 派生 reader 并拒绝尾随 token；投影信封使用 ProtocolJson.WRITER；未手写 JSON/SSE 解析或 grapheme 不安全截断，未改流式帧结构。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "证据：owner 新增 10 个目标方法与受影响 17 个单方法逐方法 GREEN；Artifact 主仓合并 7 个方法（八字段/精确重放/并发/指针/投影/HMGET）逐方法通过；Resolver 13 个方法逐方法 RED→GREEN；生产 compile 与 B5 合并后 test-compile 通过；Checkstyle 未作为 B5 门槛，若仍有 B3d 正在修改文件的告警不归 B5；真实 Redis Cluster、E2E、PMD NOT_RUN；日志占位 <B5_TEST_LOGS>/<B5_BUILD_LOGS>，未写本机绝对路径；K3 agent-1756 终审中。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:074b3701e13dc9d3f30a0ac820a8d9c1eaa3b2874a688af9e90351b7c3f358b2",
+      "status": "reviewed",
+      "reason": "对更新后的暂存区 B5 20 个纳管文件与 29 个测试复核：在上一轮 81db 记录基础上，K3 agent-1756 已 APPROVED Resolver 三项返修——fileName 缺失/空白回退 `defCode + .xlsx` 且 storagePath 不进入信封；digest 与最终 read 的 NoSuchFileException 分别映射 Gone(ARTIFACT_MISSING)，其他 IOException 仍为依赖故障；artifactId 改用 Apache Commons NumberUtils.toLong 默认重载，非数字/非正按缺失产物处理。另完成 Checkstyle B5 收口：8 个生产文件星号导入改精确导入，ProjectionBuilder#build 由 57 行拆为 35 行并提取 30 行 appendPartMessage（行为不变），ConfirmGate/AiController 未触碰。IDEA Reformat 已执行 14 个 B5 生产文件，随后精确导入与 helper 提取经逐 hunk 审查。功能逻辑清单与当前 diff 一致。证据：owner 新增 10 + 受影响 17；Artifact 主仓合并 7；Resolver 原 13 + 返修 11 个单方法 GREEN；最终生产 compile+Checkstyle 通过 <B5_BUILD_LOGS>/final-compile-checkstyle-05.log；最终 test-compile 通过 <B5_BUILD_LOGS>/test-compile-current-04.log；真实 Cluster/E2E/PMD NOT_RUN。K3 agent-1756 APPROVED。",
+      "reviewedAt": "2026-12-13T21:48:53Z",
+      "reviewer": "DeepSeek agent-1740；K3 agent-1756 APPROVED",
+      "specChanges": [
+        {
+          "change": "tasks 增加 tenant_id/user_id（允许历史 NULL），task_files 通过 task_id 继承；H2/PostgreSQL 新增 V9，把 AI 幂等唯一约束改为 (tenant_id,user_id,ai_create_run) 与 (tenant_id,user_id,ai_create_key)。",
+          "reason": "任务与文件必须按租户+用户隔离；历史行没有可恢复 owner，保留 NULL 并由 owner 查询 fail-closed。",
+          "impact": "普通与 AI 幂等创建写当前身份；同一 owner 同键仍复用、异键仍冲突；无 owner 历史行对任何 owner 不可见。"
+        },
+        {
+          "change": "TaskService/TaskRepository 的创建、列表、搜索、单读、getFiles、lockForUpdate 改 owner-scoped；FileController 各上传/保存/下载入口与 TaskController SSE 订阅在仓储或文件系统访问前校验 owner；JobService/JobController、ToolTargetResolver、RunContextRefresher 的用户面任务/作业读取改 owner-scoped。",
+          "reason": "D20-ISO-004 要求知道 taskId/jobId 也不能跨用户读写任务、作业、文件或订阅事件流；历史 NULL owner 必须 fail-closed。",
+          "impact": "当前 owner 的排序、分页、items 水合、上传匹配、zip、覆盖回滚、下载字节/MIME、SSE 与作业字段不变；他人/不存在统一 404/empty，不泄露 taskId/resultJson。"
+        },
+        {
+          "change": "新增 ArtifactRef 八字段信封（artifactId/version/sha256/name/mime/size/summary/preview）；ConversationFactStore 新增 artifactId:version field 的同槽 Lua 与单条/有界 HMGET 读取；append/replace 把 artifact_ref 视为完成 tool result 配对。",
+          "reason": "会话只保存可验证指针，不复制产物正文；版本/hash 必须与业务文件精确绑定，重复登记幂等、异信封冲突。",
+          "impact": "Lua 在 owner/schema/guard/expiry 后先读 existing：原 expectedEpoch 的完整信封精确重放刷 TTL 返回当前 epoch，不同信封 CONFLICT，只有新 field 才校验 expectedEpoch 并推进；TTL 与既有 artifactRefs 生命周期一致；普通 tool_result 路径不变。"
+        },
+        {
+          "change": "ToolResultView 增加 artifactRef；ProjectionBuilder 遇 artifact_ref 只渲染八字段+verifiable，不回退 fullText；ResilientChatService 对投影窗口内指针只做一次批量 findArtifactRefs，缺失/读取故障 fail-closed。",
+          "reason": "模型上下文只应看到指针信封，不得回退正文或第二份列表；缺引用必须失败关闭。",
+          "impact": "普通 tool_result 最近轮全文、旧轮摘要/grapheme 预览不变；artifact_ref 计入已完成调用；B3c/B3d 的 turnId 与 claim 写门保持不变。"
+        },
+        {
+          "change": "新增唯一 ArtifactRefResolver：register 从已有 TaskFile 与流式 digest 生成八字段并 putArtifactRef，不创建任务/作业/物理文件；fileName 缺失/空白回退 defCode + .xlsx 且不写 storagePath；resolve 依次校验会话 owner/引用、TaskFile→Task 业务 owner、version、sha256、size，失败返回 sealed Gone 六态；digest/最终 read 的 NoSuchFileException 映射 Gone(ARTIFACT_MISSING)，其他 IOException 仍抛依赖故障；artifactId 用 NumberUtils.toLong，非数字/非正按缺失产物。",
+          "reason": "会话引用必须与业务文件的双重 owner、版本与内容指纹绑定；正常失效与基础设施故障必须区分；文件名不能泄露内部存储键，异常不作为正常无效引用的控制流。",
+          "impact": "成功返回已验证引用与业务下载字节；ref/会话过期时 AI 取 Gone 但 owner 业务下载仍成功；删 transcript 不删文件；删 TaskFile 行或物理文件缺失后 Gone；其他 IO/仓储/事实存储故障仍抛异常。"
+        },
+        {
+          "change": "同步 02 运行恢复与交互规格、03 模型上下文与压缩规格、04 扩展边界与决策的 B5 契约。",
+          "reason": "B5 定稿要求 ToolResultView、八字段信封/存储/投影与 Resolver/Gone/双重 owner 鉴权进入规格正文。",
+          "impact": "仅文档契约更新，不改运行时行为；02/03/04 与当前实现一致。"
+        },
+        {
+          "change": "Checkstyle B5 收口：ConversationFactStore/ProjectionBuilder/ResilientChatService/JobController/FileController/TaskController/Task/TaskService 的星号导入改精确导入；ProjectionBuilder#build 提取 appendPartMessage（build 57→35 行，helper 30 行）。",
+          "reason": "消除 B5 相关 AvoidStarImport 与方法长度告警；ConfirmGate/AiController 由另一组负责，未触碰。",
+          "impact": "无功能逻辑变化：导入仅声明变化；part 处理顺序、text 累积、flushText 调用点与最终 ModelProjection 构造不变；IDEA Reformat 后已逐 hunk 审查。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/ArtifactRef.java",
+          "status": "checked",
+          "reason": "新增八字段 record；artifactId/name/mime/summary 必填、version>0、size>=0，sha256 仅 64 位小写可验证；preview 按 GraphemeText 2048；八字段逐一 @JsonProperty，verifiable 用 @JsonIgnore；指针 reader 派生自 ProtocolJson 并开启 FAIL_ON_TRAILING_TOKENS，BigInteger version 先校验 long 范围。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/ConversationFactStore.java",
+          "status": "checked",
+          "reason": "新增 FACT_ARTIFACT_PUT：owner/schema/guard/expiry 后先读 existing，相同信封刷既定 TTL 返回当前 epoch，不同信封 -3，新 field 才校验 expectedEpoch 并推进；新增单条 findArtifactRef 与一次 HMGET pipeline 的 findArtifactRefs；append/replace 接受 artifact_ref 配对；保留 B3c/B3d claim 写门与三参 append/replaceTurn；java.util 星号导入已改精确导入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/RunContextRefresher.java",
+          "status": "checked",
+          "reason": "用户面任务读取改走 TaskService.findOwnedTaskRaw，他人/不存在任务不再进入运行上下文；刷新失败保留原快照步骤并记录 WARN，未改正常 owner 刷新路径。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolTargetResolver.java",
+          "status": "checked",
+          "reason": "任务目标校验改依赖 TaskService.findOwnedTaskRaw；他人/不存在任务按 invalid 处理且不泄露存在性；仓储/身份异常保持 fail-open 并记录 WARN+Throwable，未改任务类型不匹配与四工具目标校验。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionBuilder.java",
+          "status": "checked",
+          "reason": "artifact_ref 分支只渲染八字段+verifiable，缺失 envelope 抛 IllegalStateException，不回退 fullText/summary/payload；普通 tool_result 逻辑不变；fact/java.util 星号导入改精确导入；build 57→35 行，提取 appendPartMessage 30 行，part 处理顺序与调用点不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ToolResultView.java",
+          "status": "checked",
+          "reason": "record 增加 ArtifactRef artifactRef，并保留四参构造委托 null；普通 tool_result 调用方无需改动，artifact 分支由 ProjectionBuilder 消费。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "toolResultViews 先扫描有界窗口内的 artifact_ref 指针并只调用一次 findArtifactRefs，缺引用抛 AiStateUnavailableException；普通 tool_result 仍按原 payload 生成 view；未改 B3c/B3d turnId、claim 与运行链；9 个星号导入已改精确导入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/controller/JobController.java",
+          "status": "checked",
+          "reason": "exportFilterSchema 在读取 taskItemRepository 前经 TaskService 校验任务 owner；作业列表/详情/issues/diff/cancel 经 JobService owner-safe 查询；响应字段与正常导出 schema 不变；export.filter 与 web.bind.annotation 星号导入已改精确导入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/job/service/JobService.java",
+          "status": "checked",
+          "reason": "findById/findByTaskId/findIssues/cancel/findTask 的用户面调用链先由 job.taskId 建立 Task.owner 鉴权；他人、不存在与历史 NULL owner 统一 404/empty；findByIdRaw/tryLockForUpdate 仅保留给已确认的后台恢复/终态写入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/FileController.java",
+          "status": "checked",
+          "reason": "上传/保存/单文件/批量/选择/模板下载均在仓储或文件系统访问前 requireOwnedTask；上传先于 defCodes 定义查询校验 owner；当前 owner 的 zip、覆盖回滚、字节与 MIME 路径不变；common/web.bind.annotation/java.util 星号导入已改精确导入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/controller/TaskController.java",
+          "status": "checked",
+          "reason": "SSE 订阅前通过 findById 做 owner 校验，他人/不存在任务不建立事件流；当前 owner 的订阅路径与事件帧不变；web.bind.annotation/java.util 星号导入已改精确导入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/entity/Task.java",
+          "status": "checked",
+          "reason": "新增 tenantId/userId（Long，允许历史 NULL，@JsonIgnore）；唯一约束改为 (tenant_id,user_id,ai_create_run) 与 (tenant_id,user_id,ai_create_key)；未改任务状态枚举、items 关系或既有 JSON 字段集；jakarta.persistence 星号导入已改精确导入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/repo/TaskRepository.java",
+          "status": "checked",
+          "reason": "新增 owner-scoped 单条/列表/搜索与 AI 幂等查询；删除无 owner 的全局查询；findByIdForUpdate 保留给锁入口后置 owner 校验；搜索条件与排序保持原语义。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/ArtifactRefResolver.java",
+          "status": "checked",
+          "reason": "唯一 Resolver：register 从已有 TaskFile 与流式 digest 登记；name 缺失/空白回退 defCode + .xlsx，storagePath 不进入信封；resolve 按会话引用→TaskFile→Task owner→version→sha256→size 校验，成功返回引用与内容，正常失效返回 sealed Gone 六态；digest/read 的 NoSuchFileException → ARTIFACT_MISSING，其他 IOException 抛依赖故障；artifactId 用 NumberUtils.toLong，非数字/非正按缺失产物；未新增端口/包/HTTP 路由。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/task/service/TaskService.java",
+          "status": "checked",
+          "reason": "普通与 AI 幂等创建写当前 owner；findAll/search/findById/getFiles/lockForUpdate owner 化；新增 requireOwnedTaskRaw/findOwnedTaskRaw；AI 幂等查询/冲突回查/续接按 owner；findByIdRaw 仍限后台恢复与终态写入；未改任务/作业状态机；common/java.util 星号导入已改精确导入。"
+        },
+        {
+          "path": "backend/src/main/resources/db/migration/V9__task_ownership.sql",
+          "status": "checked",
+          "reason": "H2 迁移新增 tasks.tenant_id/user_id，删除旧全局 AI 幂等约束并建立 owner-scoped 唯一约束；不改 task_files 列，不写历史 owner。"
+        },
+        {
+          "path": "backend/src/main/resources/db/postgresql/V9__task_ownership.sql",
+          "status": "checked",
+          "reason": "PostgreSQL 同义迁移；使用 IF EXISTS 删除旧约束并建立 owner-scoped 唯一约束，与 H2 版本语义一致。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/02-运行恢复与交互规格.md",
+          "status": "checked",
+          "reason": "§4.1 增加 B5 ToolResultView.artifactRef、artifact_ref 指针 payload、八字段信封与投影不回退 fullText 的契约。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/03-模型上下文与压缩规格.md",
+          "status": "checked",
+          "reason": "新增 §2.1，写明 artifactId:version field、八字段严格 JSON、指针尾随 token/long 范围拒绝、精确重放与有界 HMGET 契约。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/04-扩展边界与决策.md",
+          "status": "checked",
+          "reason": "ArtifactRefResolver 行更新为八字段指针、会话 owner + TaskFile/Task 业务 owner 双重鉴权与 sealed Gone 六态，依赖故障不算 Gone。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用既有 TaskService/TaskRepository/TaskFileRepository、FileStorageService.digest/read、ConversationFactStore、ProtocolJson、Spring MediaTypeFactory、Apache StringUtils/ObjectUtils/NumberUtils；未新增依赖、公共工具、Reader 端口或新包，未自写解析器/批量脚本。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "ArtifactRef 为 record 并逐字段 @JsonProperty；Resolver 使用嵌套 sealed Result/record/enum；ProjectionBuilder#build 35 行、appendPartMessage 30 行；8 个生产文件星号导入已改精确导入；未用 get(0)，方法体显式大括号，无 Lombok 隐式 equals/hashCode。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "Resolver 对 digest/read 的 NoSuchFileException 返回 Gone(ARTIFACT_MISSING)，其他 IOException 包装 AiStateUnavailableException 并保留 cause；fact store/仓储故障原样抛出；owner 失败统一 404/empty；ToolTargetResolver 仓储异常保持 fail-open 并 WARN+Throwable；无空 catch、静默降级或敏感日志。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "跨 owner 的任务/文件/作业/SSE 统一 404/empty，不暴露存在性；B5 未新增 AI HTTP 路由、错误码或用户文案；当前 owner 的上传/下载/导出/SSE 正常路径与文案不变。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "artifactRefs 使用 meta/artifactRefs/guard 同槽 Lua；精确重放先读 existing、同槽 TTL 与 epoch 推进原子完成；读取仅单条/窗口 HMGET，无 HGETALL/SCAN/KEYS/无界批量；B3c/B3d claim 写门与 fence 语义保留，无拓扑判断或全局限流。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "preview 使用 GraphemeText 2048 边界；指针解析使用 ProtocolJson 派生 reader 并拒绝尾随 token；投影信封使用 ProtocolJson.WRITER；未手写 JSON/SSE 解析或 grapheme 不安全截断，未改流式帧结构。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "证据：owner 新增 10 + 受影响 17；Artifact 主仓合并 7 个方法逐方法通过；Resolver 原 13 个方法 RED→GREEN，返修 11 个单方法 GREEN（filename null/blank、digest/read 缺失、read 其他 IO、非数字、成功/注册/过期回归）；IDEA Reformat 已执行 14 个 B5 生产文件，随后精确导入与 ProjectionBuilder helper 提取经逐 hunk 审查；最终生产 compile+Checkstyle 通过 <B5_BUILD_LOGS>/final-compile-checkstyle-05.log；最终 test-compile 通过 <B5_BUILD_LOGS>/test-compile-current-04.log；真实 Redis Cluster、E2E、PMD NOT_RUN；日志占位 <B5_TEST_LOGS>/<B5_BUILD_LOGS>，未写本机绝对路径；K3 agent-1756 APPROVED。"
+        }
+      }
     }
   ]
 }

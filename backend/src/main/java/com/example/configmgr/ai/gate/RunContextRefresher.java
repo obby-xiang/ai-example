@@ -600,13 +600,13 @@ public class RunContextRefresher {
     /**
      * 任务权威值（{@code type/currentStep/status}）。
      *
-     * <p>用 {@link TaskService#findByIdRaw} 而不是 {@code findById}：披露只需要这三个标量，
-     * 不该为一次刷新把整份任务条目集合（含文件/暂存行）都水合出来。
+     * <p>走 {@link TaskService#findOwnedTaskRaw}：owner-scoped、历史 NULL owner 不可见，
+     * 且不水合任务条目集合（披露只需要这三个标量）。
      */
     private Task requireTask(long taskId) {
         Optional<Task> found;
         try {
-            found = this.taskService.findByIdRaw(taskId);
+            found = this.taskService.findOwnedTaskRaw(taskId);
         } catch (RuntimeException ex) {
             throw new IllegalStateException("Failed to read task #" + taskId + "; run context unchanged", ex);
         }

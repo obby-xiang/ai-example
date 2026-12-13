@@ -1,6 +1,8 @@
 package com.example.configmgr.task.service;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.CodedIllegalStateException;
 import com.example.configmgr.common.ConflictException;
@@ -14,11 +16,11 @@ import com.example.configmgr.job.repo.JobRepository;
 import com.example.configmgr.job.repo.ValidationIssueRepository;
 import com.example.configmgr.job.service.JobHeartbeatRegistry;
 import com.example.configmgr.task.entity.Task;
-import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.entity.TaskFile;
-import com.example.configmgr.task.repo.TaskRepository;
-import com.example.configmgr.task.repo.TaskItemRepository;
+import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskFileRepository;
+import com.example.configmgr.task.repo.TaskItemRepository;
+import com.example.configmgr.task.repo.TaskRepository;
 import com.fasterxml.jackson.core.type.TypeReference;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
@@ -51,8 +53,8 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -76,17 +78,21 @@ public class TaskService {
     private final PlatformTransactionManager transactionManager;
 
     public List<Task> findAll() {
-        return taskRepository.findAllOrdered();
+        TenantUser owner = RequestContextUtils.require();
+        return taskRepository.findAllByTenantIdAndUserIdOrderByUpdatedAtDescIdDesc(
+                owner.tenantId(), owner.userId());
     }
 
     /**
-     * 历史任务检索（任务中心列表）。
+     * 历史任务检索（任务中心列表）：只检索当前 owner 的任务。
      *
      * <p>关键词里的 LIKE 通配符在此转义（Q16②）：调换 {@code \} 在前，避免二次转义；
      * 转义后的 {@code %} / {@code _} 只作字面量匹配，配合查询里的 {@code ESCAPE '\'}。
      */
     public Page<Task> search(Task.TaskType type, Task.TaskStatus status, String keyword, Pageable pageable) {
-        return taskRepository.search(type, status, escapeLike(keyword), pageable);
+        TenantUser owner = RequestContextUtils.require();
+        return taskRepository.search(owner.tenantId(), owner.userId(), type, status,
+                escapeLike(keyword), pageable);
     }
 
     static String escapeLike(String keyword) {
@@ -94,24 +100,63 @@ public class TaskService {
                 new String[]{"\\", "%", "_"}, new String[]{"\\\\", "\\%", "\\_"});
     }
 
+    /**
+     * 当前 owner 的任务读取；他人任务与不存在统一 404。
+     */
     public Task findById(Long id) {
-        Task task = taskRepository.findById(id)
-                .orElseThrow(() -> ResourceNotFoundException.of("Task", id));
+        Task task = requireOwnedTask(id);
         task.setItems(taskItemRepository.findByTaskIdOrderBySortOrder(id));
         return task;
     }
 
     /**
-     * 事务内锁任务行（{@code SELECT ... FOR UPDATE}）。
+     * 当前 owner 的任务读取，不水合 items；他人任务与不存在统一 404。
+     */
+    public Task requireOwnedTask(Long id) {
+        return requireOwnedTaskRaw(id);
+    }
+
+    /**
+     * 当前 owner 的任务读取，不水合 items；他人任务、不存在及历史 NULL owner 统一 404。
+     *
+     * <p>用户面（REST/AI 工具/运行上下文刷新）只允许走本方法或 {@link #findOwnedTaskRaw(Long)}；
+     * {@link #findByIdRaw(Long)} 仅供已确认的后台作业恢复与终态写入。
+     */
+    public Task requireOwnedTaskRaw(Long id) {
+        TenantUser owner = RequestContextUtils.require();
+        return taskRepository.findByIdAndTenantIdAndUserId(id, owner.tenantId(), owner.userId())
+                .orElseThrow(() -> ResourceNotFoundException.of("Task", id));
+    }
+
+    /**
+     * 当前 owner 的任务读取（不水合 items，找不到即 empty）；他人任务与历史 NULL owner 不可见。
+     */
+    public Optional<Task> findOwnedTaskRaw(Long id) {
+        TenantUser owner = RequestContextUtils.require();
+        return taskRepository.findByIdAndTenantIdAndUserId(id, owner.tenantId(), owner.userId());
+    }
+
+    /**
+     * 事务内锁任务行（{@code SELECT ... FOR UPDATE}），并校验当前 owner。
      *
      * <p>删除与建作业共用此锁，调用方必须已处于事务中。锁只覆盖任务行，作业状态写入走各自的
      * 短事务/条件 UPDATE，不反向往等待任务行，故不形成 job → task 的反向锁环。
      *
-     * @throws ResourceNotFoundException 任务不存在（删除后又被建作业并发读到的情形）
+     * @throws ResourceNotFoundException 任务不存在或不属于当前身份
      */
     public Task lockForUpdate(Long id) {
-        return taskRepository.findByIdForUpdate(id)
+        TenantUser owner = RequestContextUtils.require();
+        Task task = taskRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> ResourceNotFoundException.of("Task", id));
+        assertOwned(task, owner);
+        return task;
+    }
+
+    private static void assertOwned(Task task, TenantUser owner) {
+        if (!Objects.equals(task.getTenantId(), owner.tenantId())
+                || !Objects.equals(task.getUserId(), owner.userId())) {
+            throw ResourceNotFoundException.of("Task", task.getId());
+        }
     }
 
     /**
@@ -122,8 +167,10 @@ public class TaskService {
     }
 
     /**
-     * R-137：仅供状态判定的裸取（不水合 items）—— 守卫只读 status/type，
-     * 不该为一次布尔判定拉整份任务条目集合。
+     * 后台作业恢复/终态写入的裸取（不水合 items，<b>不带 owner 过滤</b>）。
+     *
+     * <p>用户面读取必须使用 {@link #requireOwnedTaskRaw(Long)} / {@link #findOwnedTaskRaw(Long)}；
+     * 本方法只保留给已确认的后台恢复与终态写入路径。
      */
     public Optional<Task> findByIdRaw(Long id) {
         return taskRepository.findById(id);
@@ -131,7 +178,10 @@ public class TaskService {
 
     @Transactional
     public Task create(Task.TaskType type, String title) {
+        TenantUser owner = RequestContextUtils.require();
         Task task = new Task();
+        task.setTenantId(owner.tenantId());
+        task.setUserId(owner.userId());
         task.setType(type);
         task.setTitle(title);
         task.setCurrentStep(TaskSteps.first(type));
@@ -176,6 +226,7 @@ public class TaskService {
      * 不改写原始 {@code ai_create_run}/{@code ai_create_key}。任务行锁让跨实例的同槽位续跑串行。
      */
     public CreateOutcome createIdempotent(Task.TaskType type, String title, String runId, Long continuationTaskId) {
+        TenantUser owner = RequestContextUtils.require();
         String normalizedTitle = normalizeCreateName(title);
         String runToken = StringUtils.isBlank(runId) ? null : StringUtils.trim(runId);
         String key = createIdempotencyKey(type, normalizedTitle, runToken);
@@ -186,11 +237,12 @@ public class TaskService {
             TransactionTemplate tx = new TransactionTemplate(this.transactionManager);
             tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
             try {
-                return tx.execute(status -> createChecked(type, normalizedTitle, runToken, key, continuationTaskId));
+                return tx.execute(status -> createChecked(type, normalizedTitle, runToken, key,
+                        continuationTaskId, owner));
             } catch (DataIntegrityViolationException conflict) {
                 // 另一个实例（或另一线程）先落库：查重快照看不到未提交插入，由唯一约束拒绝。
                 // 冲突事务已回滚，另开事务回查赢家 —— 同键复用、同轮不同键明确冲突。
-                return resolveCreateConflict(runToken, key, conflict);
+                return resolveCreateConflict(runToken, key, conflict, owner);
             }
         }
     }
@@ -199,9 +251,11 @@ public class TaskService {
      * {@link #createIdempotent} 的事务体：查重 → 续跑复用/插入。
      */
     private CreateOutcome createChecked(Task.TaskType type, String normalizedTitle, String runToken, String key,
-                                        Long continuationTaskId) {
+                                        Long continuationTaskId, TenantUser owner) {
         if (runToken != null) {
-            Optional<Task> inRun = this.taskRepository.findFirstByAiCreateRunOrderByIdAsc(runToken);
+            Optional<Task> inRun = this.taskRepository
+                    .findFirstByTenantIdAndUserIdAndAiCreateRunOrderByIdAsc(
+                            owner.tenantId(), owner.userId(), runToken);
             if (inRun.isPresent()) {
                 if (continuationTaskId != null && !inRun.get().getId().equals(continuationTaskId)) {
                     throw new ConflictException(ErrorCodes.CREATE_TASK_CONFLICT,
@@ -213,10 +267,12 @@ public class TaskService {
             }
         }
         if (continuationTaskId != null) {
-            return continueCurrentTask(type, runToken, key, continuationTaskId);
+            return continueCurrentTask(type, runToken, key, continuationTaskId, owner);
         }
         if (runToken == null) {
-            Optional<Task> sameKey = this.taskRepository.findFirstByAiCreateKeyOrderByIdAsc(key);
+            Optional<Task> sameKey = this.taskRepository
+                    .findFirstByTenantIdAndUserIdAndAiCreateKeyOrderByIdAsc(
+                            owner.tenantId(), owner.userId(), key);
             if (sameKey.isPresent()) {
                 Task existing = sameKey.get();
                 log.info("create_task idempotency key hit, task reused taskId={}", existing.getId());
@@ -224,7 +280,18 @@ public class TaskService {
             }
         }
 
+        Task task = newIdempotentTask(type, normalizedTitle, runToken, key, owner);
+        // flush 而非 save：让唯一约束在本事务内立即裁决（冲突在锁内收敛，不留到提交时才发现）
+        Task saved = this.taskRepository.saveAndFlush(task);
+        log.info("create_task task persisted taskId={} idemKey={} runId={}", saved.getId(), key, runToken);
+        return new CreateOutcome(saved, false);
+    }
+
+    private static Task newIdempotentTask(Task.TaskType type, String normalizedTitle, String runToken,
+                                          String key, TenantUser owner) {
         Task task = new Task();
+        task.setTenantId(owner.tenantId());
+        task.setUserId(owner.userId());
         task.setType(type);
         task.setTitle(normalizedTitle);
         task.setCurrentStep(TaskSteps.first(type));
@@ -241,19 +308,17 @@ public class TaskService {
         }
         task.setAiCreateKey(key);
         task.setAiCreateRun(runToken);
-        // flush 而非 save：让唯一约束在本事务内立即裁决（冲突在锁内收敛，不留到提交时才发现）
-        Task saved = this.taskRepository.saveAndFlush(task);
-        log.info("create_task task persisted taskId={} idemKey={} runId={}", saved.getId(), key, runToken);
-        return new CreateOutcome(saved, false);
+        return task;
     }
 
     private CreateOutcome continueCurrentTask(Task.TaskType type, String runToken, String key,
-                                              Long continuationTaskId) {
+                                              Long continuationTaskId, TenantUser owner) {
         Optional<Task> found = this.taskRepository.findByIdForUpdate(continuationTaskId);
         if (found.isEmpty()) {
             throw continuationInvalid(continuationTaskId, "does not exist");
         }
         Task existing = found.get();
+        assertOwned(existing, owner);
         if (!isContinuationEligible(existing, type)) {
             throw continuationInvalid(continuationTaskId,
                     existing.getStatus() != Task.TaskStatus.ACTIVE
@@ -425,7 +490,7 @@ public class TaskService {
      * 上抛（由全局异常处理按 500 + 原文记录），fail-closed 且原因可追。
      */
     private CreateOutcome resolveCreateConflict(String runToken, String key,
-                                                DataIntegrityViolationException conflict) {
+                                                DataIntegrityViolationException conflict, TenantUser owner) {
         log.info("create_task unique constraint hit on concurrent create, re-querying runId={}", runToken);
         TransactionTemplate readTx = new TransactionTemplate(this.transactionManager);
         readTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -434,11 +499,15 @@ public class TaskService {
         try {
             resolved = readTx.execute(status -> {
                 if (runToken != null) {
-                    return this.taskRepository.findFirstByAiCreateRunOrderByIdAsc(runToken)
+                    return this.taskRepository
+                            .findFirstByTenantIdAndUserIdAndAiCreateRunOrderByIdAsc(
+                                    owner.tenantId(), owner.userId(), runToken)
                             .map(existing -> reuseOrConflict(existing, key, runToken))
                             .orElse(null);
                 }
-                return this.taskRepository.findFirstByAiCreateKeyOrderByIdAsc(key)
+                return this.taskRepository
+                        .findFirstByTenantIdAndUserIdAndAiCreateKeyOrderByIdAsc(
+                                owner.tenantId(), owner.userId(), key)
                         .map(existing -> new CreateOutcome(existing, true))
                         .orElse(null);
             });
@@ -571,8 +640,7 @@ public class TaskService {
 
     @Transactional
     public Task goToStep(Long taskId, String step) {
-        Task task = taskRepository.findById(taskId)
-                .orElseThrow(() -> ResourceNotFoundException.of("Task", taskId));
+        Task task = requireOwnedTask(taskId);
         // R-137 双守卫：①终态守卫（与 JobService.assertTaskNotFinalized / 前端 isCurrentTaskReadOnly 同口径）
         assertTaskNotFinalized(task);
         // ②step 校验：非空 + 格式 + 按任务类型白名单（非法 → IllegalArgumentException → 400）
@@ -673,8 +741,7 @@ public class TaskService {
             throw new CodedIllegalArgumentException(ErrorCodes.IMPORT_MODE_INVALID,
                     "Import mode must be MERGE or REPLACE");
         }
-        Task task = taskRepository.findById(taskId)
-                .orElseThrow(() -> ResourceNotFoundException.of("Task", taskId));
+        Task task = requireOwnedTask(taskId);
 
         // settings 不可解析时 fail-closed：不得以空 Map 重建并丢掉 aiCreateKey/aiCreateRun 等幂等标记。
         Map<String, Object> settings = readSettings(task);
@@ -897,6 +964,7 @@ public class TaskService {
     }
 
     public List<TaskFile> getFiles(Long taskId) {
+        requireOwnedTask(taskId);
         return taskFileRepository.findByTaskId(taskId);
     }
 }

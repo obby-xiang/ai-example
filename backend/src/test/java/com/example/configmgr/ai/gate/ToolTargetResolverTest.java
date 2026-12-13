@@ -3,7 +3,7 @@ package com.example.configmgr.ai.gate;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskItem;
-import com.example.configmgr.task.repo.TaskRepository;
+import com.example.configmgr.task.service.TaskService;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -32,9 +32,9 @@ class ToolTargetResolverTest {
 
 	private static final long TASK_ID = 7L;
 
-	private final TaskRepository tasks = mock(TaskRepository.class);
+	private final TaskService taskService = mock(TaskService.class);
 
-	private final ToolTargetResolver resolver = new ToolTargetResolver(this.tasks);
+	private final ToolTargetResolver resolver = new ToolTargetResolver(this.taskService);
 
 	private static final AiContext CONTEXT = AiContext.of("import", "IMPORT", "IMPORT", TASK_ID, null);
 
@@ -52,7 +52,7 @@ class ToolTargetResolverTest {
 
 	@Test
 	void unknownTaskIsInvalid() {
-		when(this.tasks.findById(TASK_ID)).thenReturn(Optional.empty());
+		when(this.taskService.findOwnedTaskRaw(TASK_ID)).thenReturn(Optional.empty());
 
 		ToolTargetResolver.Verdict verdict = this.resolver.check(ToolTargetResolver.TOOL_IMPORT,
 				"{\"taskId\":7}", CONTEXT);
@@ -61,12 +61,24 @@ class ToolTargetResolverTest {
 		assertThat(verdict.detail()).contains("任务 #7 不存在");
 	}
 
+	@Test
+	void otherOwnerTaskIsInvalid() {
+		// owner-scoped 查询对"他人任务/historical NULL owner"返回 empty：与不存在同判。
+		when(this.taskService.findOwnedTaskRaw(TASK_ID)).thenReturn(Optional.empty());
+
+		ToolTargetResolver.Verdict verdict = this.resolver.check(ToolTargetResolver.TOOL_EXPORT,
+				"{\"taskId\":7}", AiContext.of("tasks", null, null, null, null));
+
+		assertThat(verdict.valid()).as("他人任务不得成为作业目标").isFalse();
+		assertThat(verdict.detail()).contains("任务 #7 不存在");
+	}
+
 	// ── F3：类型不符 ───────────────────────────────────────────────────────
 
 	@Test
 	void taskTypeMismatchIsInvalid() {
 		// 导出任务不能发起导入作业（作业类型由任务类型决定）
-		when(this.tasks.findById(TASK_ID)).thenReturn(Optional.of(task(Task.TaskType.EXPORT)));
+		when(this.taskService.findOwnedTaskRaw(TASK_ID)).thenReturn(Optional.of(task(Task.TaskType.EXPORT)));
 
 		ToolTargetResolver.Verdict importVerdict = this.resolver.check(ToolTargetResolver.TOOL_IMPORT,
 				"{\"taskId\":7}", CONTEXT);
@@ -80,7 +92,7 @@ class ToolTargetResolverTest {
 
 	@Test
 	void exportJobNeedsExportTask() {
-		when(this.tasks.findById(TASK_ID)).thenReturn(Optional.of(task(Task.TaskType.IMPORT)));
+		when(this.taskService.findOwnedTaskRaw(TASK_ID)).thenReturn(Optional.of(task(Task.TaskType.IMPORT)));
 
 		ToolTargetResolver.Verdict verdict = this.resolver.check(ToolTargetResolver.TOOL_EXPORT,
 				"{\"taskId\":7}", AiContext.of("tasks", null, null, null, null));
@@ -106,7 +118,7 @@ class ToolTargetResolverTest {
 
 	@Test
 	void validTargetPassesForAllFourJobTools() {
-		when(this.tasks.findById(TASK_ID)).thenReturn(Optional.of(task(Task.TaskType.IMPORT)));
+		when(this.taskService.findOwnedTaskRaw(TASK_ID)).thenReturn(Optional.of(task(Task.TaskType.IMPORT)));
 		assertThat(this.resolver.check(ToolTargetResolver.TOOL_PRECHECK, "{\"taskId\":7}", CONTEXT).valid()).isTrue();
 		assertThat(this.resolver.check(ToolTargetResolver.TOOL_IMPORT, "{\"taskId\":7}", CONTEXT).valid()).isTrue();
 		assertThat(this.resolver.check(ToolTargetResolver.TOOL_PUBLISH, "{\"taskId\":7}", CONTEXT).valid()).isTrue();
@@ -114,7 +126,7 @@ class ToolTargetResolverTest {
 		// 数字写成串也接受（模型的 JSON 偶尔把数字写成文本）
 		assertThat(this.resolver.check(ToolTargetResolver.TOOL_IMPORT, "{\"taskId\":\"7\"}", CONTEXT).valid()).isTrue();
 
-		when(this.tasks.findById(TASK_ID)).thenReturn(Optional.of(task(Task.TaskType.EXPORT)));
+		when(this.taskService.findOwnedTaskRaw(TASK_ID)).thenReturn(Optional.of(task(Task.TaskType.EXPORT)));
 		assertThat(this.resolver.check(ToolTargetResolver.TOOL_EXPORT, "{\"taskId\":7}",
 				AiContext.of("tasks", null, null, null, null)).valid()).isTrue();
 	}
@@ -147,7 +159,7 @@ class ToolTargetResolverTest {
 
 	@Test
 	void taskIdOutsideLongRangeIsInvalidEvenWhenItWrapsToAValidId() {
-		when(this.tasks.findById(TASK_ID)).thenReturn(Optional.of(task(Task.TaskType.IMPORT)));
+		when(this.taskService.findOwnedTaskRaw(TASK_ID)).thenReturn(Optional.of(task(Task.TaskType.IMPORT)));
 
 		// 2^64 + 7 超出 Long：旧实现 BigInteger.longValue() 回绕成 7（真实任务），必须判非法
 		ToolTargetResolver.Verdict overflow = this.resolver.check(ToolTargetResolver.TOOL_IMPORT,
@@ -166,7 +178,7 @@ class ToolTargetResolverTest {
 	void defCodeMustBelongToTheTask() {
 		Task task = task(Task.TaskType.IMPORT);
 		task.setItems(new ArrayList<>(List.of(item("CURRENCY"), item("REGION"))));
-		when(this.tasks.findById(TASK_ID)).thenReturn(Optional.of(task));
+		when(this.taskService.findOwnedTaskRaw(TASK_ID)).thenReturn(Optional.of(task));
 
 		assertThat(this.resolver.check(ToolTargetResolver.TOOL_IMPORT, "{\"taskId\":7,\"defCode\":\"CURRENCY\"}",
 				CONTEXT).valid()).isTrue();
@@ -183,7 +195,7 @@ class ToolTargetResolverTest {
 
 	@Test
 	void repositoryFailureFailsOpen() {
-		when(this.tasks.findById(anyLong())).thenThrow(new IllegalStateException("DB 抖动"));
+		when(this.taskService.findOwnedTaskRaw(anyLong())).thenThrow(new IllegalStateException("DB 抖动"));
 
 		assertThat(this.resolver.check(ToolTargetResolver.TOOL_IMPORT, "{\"taskId\":7}", CONTEXT).valid())
 			.as("查不了不等于不存在（交给执行路径如实报错）").isTrue();

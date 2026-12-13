@@ -1,6 +1,9 @@
 package com.example.configmgr.task.service;
 
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.task.entity.Task;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -33,6 +36,18 @@ class TaskCenterQueryTest {
     private TaskService taskService;
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    private RequestContextUtils.SafeCloseable identity;
+
+    @BeforeEach
+    void setUpIdentity() {
+        this.identity = RequestContextUtils.useContext(1L, 101L);
+    }
+
+    @AfterEach
+    void tearDownIdentity() {
+        this.identity.close();
+    }
 
     @Test
     void sameCreatedAtIsBrokenByIdAcrossPages() {

@@ -1,6 +1,7 @@
 package com.example.configmgr.file;
 
 import com.example.configmgr.task.controller.FileController;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.definition.entity.ConfigDefinition;
 import com.example.configmgr.definition.entity.ConfigField;
 import com.example.configmgr.definition.repo.ConfigDefinitionRepository;
@@ -11,6 +12,8 @@ import com.example.configmgr.task.repo.TaskFileRepository;
 import com.example.configmgr.task.service.TaskService;
 import com.example.configmgr.file.FileStorageService;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -75,6 +78,18 @@ class FileControllerStorageLifecycleTest {
     private FileController fileController;
     @Autowired
     private TaskService taskService;
+
+    private RequestContextUtils.SafeCloseable identity;
+
+    @BeforeEach
+    void setUpIdentity() {
+        this.identity = RequestContextUtils.useContext(1L, 101L);
+    }
+
+    @AfterEach
+    void tearDownIdentity() {
+        this.identity.close();
+    }
     @Autowired
     private FileStorageService fileStorage;
     @MockitoSpyBean
@@ -252,9 +267,12 @@ class FileControllerStorageLifecycleTest {
 
     private long taskWithDef(String title) {
         ensureRoleDictDefinition();
-        Task task = this.taskService.create(Task.TaskType.EXPORT, title);
-        this.taskService.selectDefs(task.getId(), List.of(DEF_CODE));
-        return task.getId();
+        try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
+                     com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
+            Task task = this.taskService.create(Task.TaskType.EXPORT, title);
+            this.taskService.selectDefs(task.getId(), List.of(DEF_CODE));
+            return task.getId();
+        }
     }
 
     private void ensureRoleDictDefinition() {

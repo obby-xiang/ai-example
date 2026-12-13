@@ -1,15 +1,20 @@
 package com.example.configmgr.ai.projection;
 
+import com.example.configmgr.ai.config.ProtocolJson;
+import com.example.configmgr.ai.fact.ArtifactRef;
 import com.example.configmgr.ai.fact.MessageFact;
 import com.example.configmgr.ai.fact.PartFact;
 import com.example.configmgr.ai.fact.PendingCard;
 import com.example.configmgr.ai.fact.TurnFact;
 import com.example.configmgr.common.GraphemeText;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -18,6 +23,7 @@ import java.util.Set;
  * 模型投影构建：稳定 system + 业务现场（含 pendingCard 状态文本）+ 最近轮次。
  * 不摘要、不发模型调用、不读取全历史。
  */
+@Slf4j
 public class ProjectionBuilder {
 
     /**
@@ -53,25 +59,48 @@ public class ProjectionBuilder {
                 List<PartFact> parts = new ArrayList<>(message.parts());
                 parts.sort(Comparator.comparingInt(PartFact::partSeq));
                 for (PartFact part : parts) {
-                    if ("text".equals(part.kind()) && part.payload() != null) {
-                        text.append(part.payload());
-                    } else if ("tool_call".equals(part.kind())
-                            && completedCalls.contains(part.partId())) {
-                        messages.add(new ProjectionMessage("assistant", text.toString(), null,
-                                List.of(toolCall(part)), message.metadata()));
-                        metadataPlaced = true;
-                        text.setLength(0);
-                    } else if ("tool_result".equals(part.kind())) {
-                        flushText(messages, message, text, metadataPlaced);
-                        messages.add(new ProjectionMessage("tool",
-                                toolResultContent(input, turn, latestTurnId, protectedFrom, part),
-                                part.partId()));
-                    }
+                    metadataPlaced = appendPartMessage(input, turn, latestTurnId, protectedFrom,
+                            completedCalls, messages, message, text, metadataPlaced, part);
                 }
                 flushText(messages, message, text, metadataPlaced);
             }
         }
         return new ModelProjection(input.systemRules(), messages, input.tools());
+    }
+
+    /**
+     * 按 part 类型把投影消息追加到 messages：text 累积，完成的 tool_call、tool_result 与
+     * artifact_ref 依次落位；返回本次处理后 assistant metadata 是否已随 tool_call 落位。
+     */
+    private static boolean appendPartMessage(ProjectionInput input, TurnFact turn, String latestTurnId,
+                                             long protectedFrom, Set<String> completedCalls,
+                                             List<ProjectionMessage> messages, MessageFact message,
+                                             StringBuilder text, boolean metadataPlaced,
+                                             PartFact part) {
+        if ("text".equals(part.kind()) && part.payload() != null) {
+            text.append(part.payload());
+        } else if ("tool_call".equals(part.kind())
+                && completedCalls.contains(part.partId())) {
+            messages.add(new ProjectionMessage("assistant", text.toString(), null,
+                    List.of(toolCall(part)), message.metadata()));
+            text.setLength(0);
+            return true;
+        } else if ("tool_result".equals(part.kind())) {
+            flushText(messages, message, text, metadataPlaced);
+            messages.add(new ProjectionMessage("tool",
+                    toolResultContent(input, turn, latestTurnId, protectedFrom, part),
+                    part.partId()));
+        } else if ("artifact_ref".equals(part.kind())) {
+            flushText(messages, message, text, metadataPlaced);
+            ToolResultView view = findView(input, turn.turnId(), part.partId());
+            if (view == null || view.artifactRef() == null) {
+                throw new IllegalStateException(
+                        "artifact_ref projection input is missing the envelope: " + part.partId());
+            }
+            messages.add(new ProjectionMessage("tool",
+                    artifactRefContent(view.artifactRef()), part.partId()));
+        }
+        return metadataPlaced;
     }
 
     /**
@@ -103,7 +132,7 @@ public class ProjectionBuilder {
         Set<String> results = new HashSet<>();
         for (MessageFact message : messages) {
             for (PartFact part : message.parts()) {
-                if ("tool_result".equals(part.kind())) {
+                if ("tool_result".equals(part.kind()) || "artifact_ref".equals(part.kind())) {
                     results.add(part.partId());
                 }
             }
@@ -155,6 +184,29 @@ public class ProjectionBuilder {
         }
         int boundary = GraphemeText.precedingBoundary(text, TOOL_PREVIEW_MAX_CHARS - 3);
         return text.substring(0, boundary) + "...";
+    }
+
+    /**
+     * artifact 信封投影：只渲染八字段与派生的 verifiable，不回退 fullText / part.payload。
+     */
+    private static String artifactRefContent(ArtifactRef ref) {
+        Map<String, Object> envelope = new LinkedHashMap<>();
+        envelope.put("artifactId", ref.artifactId());
+        envelope.put("version", ref.version());
+        envelope.put("sha256", ref.sha256());
+        envelope.put("name", ref.name());
+        envelope.put("mime", ref.mime());
+        envelope.put("size", ref.size());
+        envelope.put("summary", ref.summary());
+        envelope.put("preview", ref.preview());
+        envelope.put("verifiable", ref.isVerifiable());
+        try {
+            return ProtocolJson.WRITER.writeValueAsString(envelope);
+        } catch (JsonProcessingException ex) {
+            log.warn("artifact_ref projection envelope serialization failed artifactId={} version={}",
+                    ref.artifactId(), ref.version(), ex);
+            throw new IllegalStateException("artifact_ref projection envelope failed", ex);
+        }
     }
 
     private static ToolResultView findView(ProjectionInput input, String turnId, String toolCallId) {

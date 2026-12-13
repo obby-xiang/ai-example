@@ -20,7 +20,7 @@ import com.example.configmgr.ai.tool.ToolRegistry;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.task.entity.Task;
-import com.example.configmgr.task.repo.TaskRepository;
+import com.example.configmgr.task.service.TaskService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -91,9 +91,9 @@ class ToolTargetResolverGateTest {
 	private final ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations,
 			this.beacon, List.of());
 
-	private final TaskRepository tasks = mock(TaskRepository.class);
+	private final TaskService taskService = mock(TaskService.class);
 
-	private final ToolTargetResolver resolver = new ToolTargetResolver(this.tasks);
+	private final ToolTargetResolver resolver = new ToolTargetResolver(this.taskService);
 
 	private final SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, this.gate,
 			this.toolRegistry, this.codec, this.beacon, this.cancellations, new ToolResultLimiter(this.properties),
@@ -122,7 +122,7 @@ class ToolTargetResolverGateTest {
 	@Test
 	void invalidTargetIsBlockedWithoutClaimOrLedgerAndBatchContinues() {
 		FrameWire wire = attach();
-		when(this.tasks.findById(TASK_ID)).thenReturn(Optional.empty());
+		when(this.taskService.findOwnedTaskRaw(TASK_ID)).thenReturn(Optional.empty());
 
 		ToolExecutionResult result = this.manager.executeToolCalls(promptWithBothTools(RUN_ID),
 				response(new AssistantMessage.ToolCall("call-target-1", "function", "start_import",
@@ -174,7 +174,7 @@ class ToolTargetResolverGateTest {
 	@Test
 	void taskIdOutsideContextIsBlocked() {
 		FrameWire wire = attach();
-		when(this.tasks.findById(9L)).thenReturn(Optional.of(task(9L, Task.TaskType.IMPORT)));
+		when(this.taskService.findOwnedTaskRaw(9L)).thenReturn(Optional.of(task(9L, Task.TaskType.IMPORT)));
 
 		this.manager.executeToolCalls(prompt(RUN_ID), response("start_import", "{\"taskId\":9}"));
 		finish();
@@ -193,7 +193,7 @@ class ToolTargetResolverGateTest {
 		seedLedger("call-target-1", "原结果：导入作业已启动（作业 #4221）");
 		FrameWire wire = attach();
 		// 目标此处已失效（任务被删），但台账命中 ⇒ 不得再校验、不得再执行
-		when(this.tasks.findById(TASK_ID)).thenReturn(Optional.empty());
+		when(this.taskService.findOwnedTaskRaw(TASK_ID)).thenReturn(Optional.empty());
 
 		this.manager.executeToolCalls(prompt(RUN_ID), response("start_import", "{\"taskId\":7}"));
 		finish();
@@ -221,7 +221,7 @@ class ToolTargetResolverGateTest {
 	@Test
 	void approvedCardWithVanishedTargetIsBlockedWithoutClaimOrLedger() {
 		FrameWire wire = attach();
-		when(this.tasks.findById(TASK_ID)).thenReturn(Optional.empty());
+		when(this.taskService.findOwnedTaskRaw(TASK_ID)).thenReturn(Optional.empty());
 		PendingToolCall approved = approvedPending("start_import", "{\"taskId\":7}");
 
 		String text = this.manager.resolvePending(RUN_ID, prompt(RUN_ID), approved);

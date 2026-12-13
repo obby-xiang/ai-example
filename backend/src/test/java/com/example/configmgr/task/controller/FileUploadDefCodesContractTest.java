@@ -281,7 +281,10 @@ class FileUploadDefCodesContractTest {
     }
 
     private long importTask(String title) {
-        return taskService.create(Task.TaskType.IMPORT, "DEFCODES-" + title).getId();
+        try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
+                     com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
+            return taskService.create(Task.TaskType.IMPORT, "DEFCODES-" + title).getId();
+        }
     }
 
     private void define(String code) {

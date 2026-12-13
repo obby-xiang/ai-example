@@ -100,8 +100,11 @@ class ConditionOperatorGuardTest {
 
     private boolean createdSysParamDefinition;
 
+    private RequestContextUtils.SafeCloseable identity;
+
     @BeforeEach
     void seedSysParamRow() {
+        this.identity = RequestContextUtils.useContext(1L, 101L);
         this.createdSysParamDefinition = !this.definitionRepository.existsByCode(DEF);
         ConfigSeedFixtures.ensureDefinition(this.definitionService, this.definitionRepository,
                 ConfigSeedFixtures.definition(DEF, "系统参数",
@@ -121,6 +124,7 @@ class ConditionOperatorGuardTest {
 
     @AfterEach
     void removeSysParamRow() {
+        this.identity.close();
         this.dataRowRepository.findRow(DEF, "GLOBAL", null, SYS_PARAM_ROW_KEY)
                 .ifPresent(this.dataRowRepository::delete);
         if (this.createdSysParamDefinition) {

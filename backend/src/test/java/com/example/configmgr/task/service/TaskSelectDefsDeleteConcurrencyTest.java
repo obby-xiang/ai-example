@@ -5,6 +5,9 @@ import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskItemRepository;
 import com.example.configmgr.task.repo.TaskRepository;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -53,6 +56,18 @@ class TaskSelectDefsDeleteConcurrencyTest {
     @Autowired
     private DataSource dataSource;
 
+    private RequestContextUtils.SafeCloseable identity;
+
+    @BeforeEach
+    void setUpIdentity() {
+        this.identity = RequestContextUtils.useContext(1L, 101L);
+    }
+
+    @AfterEach
+    void tearDownIdentity() {
+        this.identity.close();
+    }
+
     @Test
     void selectDefsAndDeleteDoNotDeadlockOnTaskChildLockOrder() throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(2);
@@ -64,7 +79,8 @@ class TaskSelectDefsDeleteConcurrencyTest {
 
                 Future<Throwable> select = pool.submit(() -> {
                     start.await();
-                    try {
+                    try (RequestContextUtils.SafeCloseable ignored =
+                                 RequestContextUtils.useContext(1L, 101L)) {
                         taskService.selectDefs(taskId, List.of("SYS_PARAM"));
                         return null;
                     } catch (Throwable e) {
@@ -73,7 +89,8 @@ class TaskSelectDefsDeleteConcurrencyTest {
                 });
                 Future<Throwable> delete = pool.submit(() -> {
                     start.await();
-                    try {
+                    try (RequestContextUtils.SafeCloseable ignored =
+                                 RequestContextUtils.useContext(1L, 101L)) {
                         taskService.delete(taskId);
                         return null;
                     } catch (Throwable e) {

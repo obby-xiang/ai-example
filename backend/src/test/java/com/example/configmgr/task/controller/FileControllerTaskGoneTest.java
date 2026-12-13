@@ -180,7 +180,11 @@ class FileControllerTaskGoneTest {
     }
 
     private long taskWithItem() {
-        Task task = taskService.create(Task.TaskType.EXPORT, "R113-FILE-TASK");
+        Task task;
+        try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
+                     com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
+            task = taskService.create(Task.TaskType.EXPORT, "R113-FILE-TASK");
+        }
         TaskItem item = new TaskItem();
         item.setTaskId(task.getId());
         item.setDefCode(DEF_CODE);

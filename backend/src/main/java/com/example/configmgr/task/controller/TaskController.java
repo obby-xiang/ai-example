@@ -1,8 +1,8 @@
 package com.example.configmgr.task.controller;
 
+import com.example.configmgr.common.ApiResponse;
 import com.example.configmgr.common.CodedIllegalArgumentException;
 import com.example.configmgr.common.ErrorCodes;
-import com.example.configmgr.common.ApiResponse;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.repo.JobRepository;
 import com.example.configmgr.task.entity.Task;
@@ -213,6 +213,7 @@ public class TaskController {
 
     @GetMapping(value = "/{id}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter taskEvents(@PathVariable Long id) {
+        taskService.findById(id);
         return taskSseService.subscribe(id);
     }
 
