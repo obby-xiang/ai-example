@@ -44,7 +44,7 @@
 
 | 概念 | 定义 | 稳定 ID | 关键字段 | 生命周期 |
 |---|---|---|---|---|
-| conversation | 一次临时对话的聚合根；所有会话数据的命名空间 | `conversationId`（服务端生成，永不复用） | owner、createdAt、lastUserActivityAt、expiresAt、state、schemaVersion、epoch | 创建 → ACTIVE → EXPIRING → PURGED |
+| conversation | 一次临时对话的聚合根；所有会话数据的命名空间；创建与 append 分离（B1 `create` 建 meta，`append` 只写已存在会话，避免用 append 探测他人会话） | `conversationId`（服务端生成，永不复用） | owner、createdAt、lastUserActivityAt、expiresAt、state、schemaVersion、epoch | 创建 → ACTIVE → EXPIRING → PURGED |
 | turn | 一次用户输入到本轮终态的完整轮次；顺序与压缩边界的最小单位 | `turnId` | `turnSeq`（会话内单调）、startedAt、status、firstMessageSeq、lastMessageSeq | 随 conversation；终态后只追加不修改 |
 | message | 一个 role（user/assistant/tool/system）的完整消息；user 必须最先落 | `messageId` | `messageSeq`（会话内单调）、turnId、role、status（DRAFT/FINAL）、parts | 创建即带 TTL；FINAL 后不可变 |
 | part | message 内的有序片段：text、reasoning、tool_call、tool_result、artifact_ref、card_ref、summary_ref、error | `partId` | `partSeq`（message 内单调）、kind、payload/ref | 与 message 同寿；FINAL 后不可变 |
@@ -138,7 +138,7 @@ erDiagram
 
 | 角色 | 逻辑键模式 | 类型 | 内容 | TTL（相对 `expiresAt`） |
 |---|---|---|---|---|
-| 会话元数据 | `ai:v1:{c:<cid>}:meta` | HASH | owner、createdAt、lastUserActivityAt、expiresAt、state、schemaVersion、epoch、activeRunId、turnSeq、messageSeq | +5min |
+| 会话元数据 | `ai:v1:{c:<cid>}:meta` | HASH | owner、createdAt、lastUserActivityAt、expiresAt、state、schemaVersion、epoch（唯一代次链，create=1，每次被接受的新事实写入+1）、version（快照版本）、activeRunId、turnSeq、messageSeq；不设独立 fence，purge 复用 epoch | +5min |
 | turn 索引 | `ai:v1:{c:<cid>}:turns` | ZSET | member=turnId，score=turnSeq | +5min |
 | turn 数据 | `ai:v1:{c:<cid>}:turn:<turnId>` | HASH | turnMeta、`m:<messageId>`（message 信封 + 有序 parts） | +5min |
 | run 记录 | `ai:v1:{c:<cid>}:run:<runId>` | HASH | turnId、status、epoch、attempt、errorCode、runDeadline、timestamps | 运行中：每次心跳 `PEXPIRE` 到 `runDeadline + 5min`（GT）；终态 +5min |
@@ -147,7 +147,7 @@ erDiagram
 | stream 帧 | `ai:v1:{c:<cid>}:stream:<runId>` | STREAM | frameSeq、kind、payload | 运行中：每次心跳 `PEXPIRE` 到 `lease + 5min`（GT）；终态 +1h |
 | pending 卡 | `ai:v1:{c:<cid>}:pending` | HASH | cardId → card 信封（runId、turnId、kind、schemaVersion、version、status、decision） | +30min |
 | summary | `ai:v1:{c:<cid>}:summary` | HASH | summaryId → 摘要信封（覆盖范围、模型、promptVersion、degraded） | +30min |
-| feedback | `ai:v1:{c:<cid>}:feedback` | HASH | feedbackId → {messageId, rating, reasonCode, createdAt} | +30min |
+| feedback | `ai:v1:{c:<cid>}:feedback` | HASH | field=messageId → {feedbackId, messageId, rating, reasonCode, createdAt}（每消息一条，改赞覆盖、取消删字段） | +30min |
 | artifactRef 索引 | `ai:v1:{c:<cid>}:artifactRefs` | HASH | `artifactId:version` → {artifactId, version, sha256, name, mime, size, summary, preview} | +30min |
 | 续期令牌 | `ai:v1:{c:<cid>}:throttle` | STRING | owner:epoch，PX 60s | 60s |
 | 清理守卫 | `ai:v1:{c:<cid>}:guard` | STRING | `PURGING|PURGED` + purgeEpoch | +48h（`PX` 毫秒值见 §3.5） |
@@ -275,9 +275,9 @@ expiresAt = lastUserActivityAt + 24h
 **流程**：
 
 1. 从 `ai:v1:due` 取 `score <= now` 的会话（分批，建议 100/批）。
-2. 对每个会话尝试取得清理守卫：`guardDeadline = expiresAt + 48h`；执行 `SET guard PURGING NX PX <毫秒数：max(1, (expiresAt + 48h) - now)>`；未获取则跳过（其它实例在处理）。若 `guardDeadline` 已过，按最小可执行值设置并记录 overdue。
+2. 对每个会话尝试取得清理守卫：`guardDeadline = expiresAt + 48h`；执行 `SET guard PURGING:<epoch>:<tenantId> NX PX <毫秒数：max(1, (expiresAt + 48h) - now)>`；未获取且为同 epoch/tenant 可续，否则跳过（IN_PROGRESS）。若 `guardDeadline` 已过，按最小可执行值设置并记录 overdue。purge fence 直接取 `meta.epoch`，不设独立 `meta.fence`，获取 guard 不推进 epoch。
 3. 检查活跃 run/lease：有活跃 run 时，推迟到 `min(run 租约到期, expiresAt + 5min)` 的收口窗口；窗口结束仍未终态则终止 run（显式 `EXPIRED`），再清理；无活跃 run 直接清理。
-4. 删除顺序：stream → lease → compaction-lease → run → pending → summary → feedback → artifactRefs → turn:* → turns → meta；随后把 guard 置为 `PURGED` 并保持 TTL：`SET guard PURGED XX KEEPTTL`，再 `PEXPIRE guard <毫秒数：max(1, (expiresAt + 48h) - now)> GT`（只增不减）。
+4. 删除顺序：stream → lease → compaction-lease → run → pending → summary → feedback → artifactRefs → turn:* → turns → meta → due；随后把 guard 置为 `PURGED:<epoch>:<tenantId>`：Redis 5.0 兼容用 `PTTL guard` 读取剩余 TTL，再 `SET guard PURGED:<epoch>:<tenantId> XX PX <剩余 TTL>`（不使用 KEEPTTL/GT）；due 经 ZSCORE+ZREM+ZSCORE 核对后才完成。
 5. 从 `due` 移除；失败保留并重试（指数退避），记录 `conversationId`、阶段、错误码。
 6. 清理完成后，迟到请求命中 guard=`PURGED` 返回过期，不再创建同名键。
 
@@ -301,7 +301,7 @@ expiresAt = lastUserActivityAt + 24h
 
 ### 3.7 反馈
 
-- 每个 conversation 一个 feedback HASH：`feedbackId → {messageId, rating, reasonCode, createdAt}`；不复制消息正文。【项目裁决】
+- 每个 conversation 一个 feedback HASH：field=`messageId`，value=`{feedbackId, messageId, rating, reasonCode, createdAt}`；同一消息改赞覆盖、取消删字段、重复提交幂等；不复制消息正文。【项目裁决】
 - TTL 与 transcript 同寿 + 30min；会话清理时一并删除。
 - 反馈提交必须在会话 `ACTIVE/EXPIRING` 内；过期后返回“会话已过期”，不新建 feedback。
 - 若未来需要跨会话质量分析，属于§7 的扩展边界：先聚合/脱敏到独立分析域，不得把 feedback HASH 变成永久 Redis 数据。
@@ -356,14 +356,14 @@ sequenceDiagram
     participant S as Sweeper
     participant R as Redis
     S->>R: ZRANGE ai:v1:due <= now（分批）
-    S->>R: SET guard PURGING NX PX <max(1, (expiresAt+48h)-now) 毫秒>
+    S->>R: SET guard PURGING:<epoch>:<tenantId> NX PX <max(1, (expiresAt+48h)-now) 毫秒>
     S->>R: 读 run/lease
     alt 有活跃 run（收口窗口内）
         S->>S: 推迟到 min(lease 到期, expiresAt+5min)
     else 可清理
         S->>R: DEL stream/lease/compaction-lease/run/pending/summary/feedback/artifactRefs
         S->>R: DEL turn:* / turns / meta
-        S->>R: SET guard PURGED XX KEEPTTL + PEXPIRE ... GT
+        S->>R: PTTL guard + SET guard PURGED:<epoch>:<tenantId> XX PX <ttl>
         S->>R: ZREM due
     end
 ```

@@ -1,0 +1,1039 @@
+package com.example.configmgr.ai.fact;
+
+import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.RunIdentityScope;
+import com.example.configmgr.ai.tenant.TenantUser;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class ConversationFactStoreTest {
+
+    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-12-13T00:00:00Z"), ZoneOffset.UTC);
+
+    private final FakeFactRedis redis = new FakeFactRedis();
+
+    private final java.util.Set<String> created = ConcurrentHashMap.newKeySet();
+
+    private RequestContextUtils.SafeCloseable identity;
+
+    private ConversationFactStore store;
+
+    @BeforeEach
+    void setUp() {
+        this.identity = RequestContextUtils.useContext(1L, 101L);
+        this.store = new ConversationFactStore(this.redis.redis, new AiProperties(), CLOCK);
+    }
+
+    @AfterEach
+    void tearDown() {
+        this.identity.close();
+    }
+
+    private void append(String conversationId, TurnFact turn) {
+        if (this.created.add(conversationId)) {
+            this.store.create(conversationId, turn.startedAt());
+        }
+        FactAccessException last = null;
+        for (int attempt = 0; attempt < 5; attempt++) {
+            long epoch = this.store.currentEpoch(conversationId);
+            try {
+                this.store.append(conversationId, turn.withEpoch(epoch));
+                return;
+            } catch (FactAccessException ex) {
+                if (ex.reason() != FactAccessException.Reason.STALE_EPOCH) {
+                    throw ex;
+                }
+                last = ex;
+            }
+        }
+        throw last;
+    }
+
+    private void putSummary(String conversationId, SummaryView view) {
+        this.store.putSummaryView(conversationId, view, this.store.currentEpoch(conversationId));
+    }
+
+    private void advanceSummary(String conversationId, long seq) {
+        this.store.advanceSummaryCoveredSeq(conversationId, seq,
+                this.store.currentEpoch(conversationId));
+    }
+
+    private void putFeedbackCurrent(String conversationId, FeedbackFact feedback) {
+        this.store.putFeedback(conversationId, feedback, this.store.currentEpoch(conversationId));
+    }
+
+    private void cancelFeedbackCurrent(String conversationId, String messageId) {
+        this.store.cancelFeedback(conversationId, messageId,
+                this.store.currentEpoch(conversationId));
+    }
+
+    private void putPendingCurrent(String conversationId, PendingCardFact card) {
+        this.store.putPending(conversationId, card, this.store.currentEpoch(conversationId));
+    }
+
+    private long systemEpoch(String conversationId) {
+        try (RunIdentityScope.Scope ignored =
+                     RunIdentityScope.open(1L, TenantUser.SYSTEM_USER_ID)) {
+            Long epoch = this.store.currentEpochForSystem(conversationId);
+            assertThat(epoch).isNotNull();
+            return epoch;
+        }
+    }
+
+    private void closeCardCurrent(String conversationId, String cardId, PendingStatus status) {
+        FactAccessException last = null;
+        for (int attempt = 0; attempt < 5; attempt++) {
+            try {
+                this.store.closeCard(conversationId, cardId, status,
+                        this.store.currentEpoch(conversationId));
+                return;
+            } catch (FactAccessException ex) {
+                if (ex.reason() != FactAccessException.Reason.STALE_EPOCH) {
+                    throw ex;
+                }
+                last = ex;
+            }
+        }
+        throw last;
+    }
+
+    @Test
+    void loadUnknownReturnsEmptySnapshot() {
+        ConversationSnapshot snapshot = this.store.load("conv-unknown");
+
+        assertThat(snapshot.exists()).isFalse();
+        assertThat(snapshot.conversationId()).isEqualTo("conv-unknown");
+        assertThat(snapshot.turns()).isEmpty();
+        assertThat(snapshot.summaryView()).isNull();
+        assertThat(snapshot.feedback()).isEmpty();
+    }
+
+    @Test
+    void summaryViewIsSeparateAndCoveredSeqMonotonic() {
+        Instant t0 = CLOCK.instant();
+        append("conv-s", new TurnFact("turn-s", 0L, 1L, null, t0, "DONE",
+                List.of(new MessageFact("m1", 1L, "user", "FINAL",
+                        List.of(new PartFact("p1", 1, "text", "hello"))))));
+        SummaryView view = new SummaryView("s1", 1L, "deepseek", "v1", false, t0, "summary-text");
+
+        putSummary("conv-s", view);
+        assertThat(this.store.load("conv-s").turns()).hasSize(1);
+        assertThat(this.store.load("conv-s").turns().get(0).messages().get(0).parts().get(0).payload())
+                .isEqualTo("hello");
+        assertThat(this.store.load("conv-s").summaryView().summaryCoveredSeq()).isEqualTo(1L);
+
+        advanceSummary("conv-s", 1L);
+        assertThat(this.store.load("conv-s").summaryView().summaryCoveredSeq()).isEqualTo(1L);
+        advanceSummary("conv-s", 2L);
+
+        assertThat(this.store.load("conv-s").summaryView().summaryCoveredSeq()).isEqualTo(2L);
+        assertThat(this.store.load("conv-s").turns().get(0).messages().get(0).parts().get(0).payload())
+                .isEqualTo("hello");
+    }
+
+    @Test
+    void feedbackGoesOnlyToFeedbackHash() {
+        Instant t0 = CLOCK.instant();
+        append("conv-f", new TurnFact("turn-f", 0L, 1L, null, t0, "DONE",
+                List.of(new MessageFact("m1", 1L, "assistant", "FINAL",
+                        List.of(new PartFact("p1", 1, "text", "answer"))))));
+
+        putFeedbackCurrent("conv-f", new FeedbackFact("f1", "m1", 1, "helpful", t0));
+
+        ConversationSnapshot snapshot = this.store.load("conv-f");
+        assertThat(snapshot.feedback()).extracting(FeedbackFact::feedbackId).containsExactly("f1");
+        assertThat(snapshot.turns()).hasSize(1);
+        assertThat(snapshot.turns().get(0).messages()).hasSize(1);
+        assertThat(snapshot.turns().get(0).messages().get(0).messageId()).isEqualTo("m1");
+        assertThat(this.redis.hash(ConversationFactStore.feedbackKey("conv-f")))
+                .containsKey("m1");
+        assertThat(this.redis.hash(ConversationFactStore.turnKey("conv-f", "turn-f")))
+                .doesNotContainKey("f1");
+    }
+
+    @Test
+    void touchOnlyExtendsAndNeverShortens() {
+        Instant t0 = CLOCK.instant();
+        append("conv-t", new TurnFact("turn-t", 0L, 1L, null, t0, "DONE",
+                List.of(new MessageFact("m1", 1L, "user", "FINAL",
+                        List.of(new PartFact("p1", 1, "text", "hi"))))));
+        String meta = ConversationFactStore.metaKey("conv-t");
+        long expiresBefore = Long.parseLong(this.redis.hash(meta).get("expiresAt"));
+        Duration ttlBefore = this.redis.ttls.get(meta);
+
+        this.store.touch("conv-t", t0.minusSeconds(60));
+        assertThat(Long.parseLong(this.redis.hash(meta).get("expiresAt")))
+                .isEqualTo(expiresBefore);
+        assertThat(this.redis.ttls.get(meta)).isGreaterThanOrEqualTo(ttlBefore);
+        this.redis.strings.remove(ConversationFactStore.throttleKey("conv-t"));
+
+        ConversationFactStore later = new ConversationFactStore(this.redis.redis,
+                new AiProperties(), Clock.fixed(t0.plusSeconds(60), ZoneOffset.UTC));
+        later.touch("conv-t", t0.plusSeconds(30));
+        assertThat(Long.parseLong(this.redis.hash(meta).get("expiresAt")))
+                .isEqualTo(t0.plusSeconds(30).plus(Duration.ofHours(24)).toEpochMilli());
+        assertThat(this.redis.ttls.get(meta)).isGreaterThan(Duration.ofHours(24));
+    }
+
+    @Test
+    void deleteClearsSnapshotAndRejectsTouchAtSameFence() {
+        Instant t0 = CLOCK.instant();
+        append("conv-d", new TurnFact("turn-d", 0L, 1L, null, t0, "DONE",
+                List.of(new MessageFact("m1", 1L, "user", "FINAL",
+                        List.of(new PartFact("p1", 1, "text", "bye"))))));
+
+        long epoch = systemEpoch("conv-d");
+        try (RunIdentityScope.Scope ignored =
+                     RunIdentityScope.open(1L, TenantUser.SYSTEM_USER_ID)) {
+            PurgeResult result = this.store.delete("conv-d", epoch);
+            assertThat(result.completed()).isTrue();
+        }
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> this.store.load("conv-d"))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.EXPIRED));
+        String guard = this.redis.strings.get(ConversationFactStore.guardKey("conv-d"));
+        assertThat(guard).isEqualTo("PURGED:" + epoch + ":1");
+        assertThat(this.redis.ttls.get(ConversationFactStore.guardKey("conv-d")))
+                .isGreaterThan(Duration.ofHours(48));
+        assertThat(this.redis.exists(ConversationFactStore.metaKey("conv-d"))).isFalse();
+        assertThat(this.redis.exists(ConversationFactStore.turnsKey("conv-d"))).isFalse();
+        assertThat(this.redis.exists(ConversationFactStore.turnKey("conv-d", "turn-d"))).isFalse();
+
+        this.store.touch("conv-d", t0.plusSeconds(60));
+        assertThat(this.redis.exists(ConversationFactStore.metaKey("conv-d"))).isFalse();
+    }
+
+    @Test
+    void pendingCardsCloseToDistinctTerminalStatuses() {
+        Instant t0 = CLOCK.instant();
+        append("conv-p", new TurnFact("turn-p", 0L, 1L, null, t0, "DONE", List.of()));
+        putPendingCurrent("conv-p", new PendingCardFact("c1", "CONFIRM", "run-1", "turn-p", 1,
+                PendingStatus.PENDING, t0));
+        putPendingCurrent("conv-p", new PendingCardFact("c2", "CONFIRM", "run-1", "turn-p", 1,
+                PendingStatus.PENDING, t0));
+        putPendingCurrent("conv-p", new PendingCardFact("c3", "CONFIRM", "run-1", "turn-p", 1,
+                PendingStatus.PENDING, t0));
+        putPendingCurrent("conv-p", new PendingCardFact("c4", "CONFIRM", "run-1", "turn-p", 1,
+                PendingStatus.PENDING, t0));
+
+        closeCardCurrent("conv-p", "c1", PendingStatus.APPROVED);
+        closeCardCurrent("conv-p", "c2", PendingStatus.REJECTED);
+        closeCardCurrent("conv-p", "c3", PendingStatus.CANCELLED);
+        closeCardCurrent("conv-p", "c4", PendingStatus.EXPIRED);
+
+        assertThat(this.store.listPending("conv-p")).extracting(PendingCard::status)
+                .containsExactly(PendingStatus.APPROVED, PendingStatus.REJECTED,
+                        PendingStatus.CANCELLED, PendingStatus.EXPIRED);
+    }
+
+    @Test
+    void listPendingProjectsOnlyIdTypeStatus() throws Exception {
+        Instant t0 = CLOCK.instant();
+        append("conv-pl", new TurnFact("turn-pl", 0L, 1L, null, t0, "DONE", List.of()));
+        putPendingCurrent("conv-pl", new PendingCardFact("card-1", "FILTER", "run-secret",
+                "turn-pl", 3, PendingStatus.PENDING, t0));
+
+        List<PendingCard> cards = this.store.listPending("conv-pl");
+
+        assertThat(cards).containsExactly(new PendingCard("card-1", "FILTER", PendingStatus.PENDING));
+        assertThat(PendingCard.class.getRecordComponents()).extracting(
+                component -> component.getName()).containsExactly("id", "type", "status");
+        String json = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.writeValueAsString(cards.get(0));
+        assertThat(json).doesNotContain("run-secret", "turn-pl", "version");
+    }
+
+    @Test
+    void concurrentAppendAndTouchKeepUniqueSeqAndTtl() throws Exception {
+        Instant t0 = CLOCK.instant();
+        append("conv-c", new TurnFact("base", 0L, 1L, null, t0, "DONE", List.of()));
+        String meta = ConversationFactStore.metaKey("conv-c");
+        Duration ttlBefore = this.redis.ttls.get(meta);
+        int workers = 4;
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(workers);
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        List<java.util.concurrent.Future<?>> futures = new java.util.ArrayList<>();
+        for (int i = 0; i < workers; i++) {
+            int index = i;
+            futures.add(pool.submit(() -> {
+                try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+                    start.await();
+                    append("conv-c", new TurnFact("t" + index, 0L, 1L, null,
+                            t0.plusSeconds(index + 1), "DONE", List.of()));
+                    this.store.touch("conv-c", t0.plusSeconds(index + 1));
+                }
+                return null;
+            }));
+        }
+        start.countDown();
+        for (java.util.concurrent.Future<?> future : futures) {
+            future.get(20, java.util.concurrent.TimeUnit.SECONDS);
+        }
+        pool.shutdownNow();
+
+        ConversationSnapshot snapshot = this.store.load("conv-c");
+        assertThat(snapshot.turns()).hasSize(workers + 1);
+        assertThat(snapshot.turns()).extracting(TurnFact::turnSeq).doesNotHaveDuplicates();
+        assertThat(this.redis.ttls.get(meta)).isGreaterThanOrEqualTo(ttlBefore);
+    }
+
+    @Test
+    void crossTenantLoadReturnsEmptyAndWritesAreRejected() {
+        Instant t0 = CLOCK.instant();
+        append("conv-iso", new TurnFact("turn-iso", 0L, 1L, null, t0, "DONE", List.of()));
+        putPendingCurrent("conv-iso", new PendingCardFact("card-iso", "CONFIRM", "run-1",
+                "turn-iso", 1, PendingStatus.PENDING, t0));
+
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(2L, 202L)) {
+            assertThat(this.store.load("conv-iso").exists()).isFalse();
+            assertThat(this.store.listPending("conv-iso")).isEmpty();
+            org.assertj.core.api.Assertions.assertThatThrownBy(
+                            () -> append("conv-iso",
+                                    new TurnFact("turn-x", 0L, 1L, null, t0, "DONE", List.of())))
+                    .isInstanceOfSatisfying(FactAccessException.class,
+                            ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.NOT_FOUND));
+            org.assertj.core.api.Assertions.assertThatThrownBy(
+                            () -> closeCardCurrent("conv-iso", "card-iso", PendingStatus.APPROVED))
+                    .isInstanceOfSatisfying(FactAccessException.class,
+                            ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.NOT_FOUND));
+        }
+    }
+
+    @Test
+    void sessionKeysShareSlotAndCarryTieredTtl() {
+        Instant t0 = CLOCK.instant();
+        append("conv-k", new TurnFact("turn-k", 0L, 1L, null, t0, "DONE", List.of()));
+        putSummary("conv-k", new SummaryView("s-k", 0L, "m", "v1", false, t0, "x"));
+        putFeedbackCurrent("conv-k", new FeedbackFact("f-k", "m1", 1, "r", t0));
+        putPendingCurrent("conv-k", new PendingCardFact("card-k", "CONFIRM", "run-1",
+                "turn-k", 1, PendingStatus.PENDING, t0));
+
+        String base = ConversationFactStore.baseKey("conv-k");
+        assertThat(base).isEqualTo("ai:v1:{c:conv-k}");
+        assertThat(base).doesNotContain("1:101");
+        assertThat(ConversationFactStore.metaKey("conv-k")).startsWith(base + ":");
+        assertThat(ConversationFactStore.turnsKey("conv-k")).startsWith(base + ":");
+        assertThat(ConversationFactStore.turnKey("conv-k", "turn-k")).startsWith(base + ":");
+        assertThat(ConversationFactStore.summaryKey("conv-k")).startsWith(base + ":");
+        assertThat(ConversationFactStore.feedbackKey("conv-k")).startsWith(base + ":");
+        assertThat(ConversationFactStore.pendingKey("conv-k")).startsWith(base + ":");
+
+        Duration five = Duration.ofHours(24).plusMinutes(5);
+        Duration thirty = Duration.ofHours(24).plusMinutes(30);
+        assertThat(this.redis.ttls.get(ConversationFactStore.metaKey("conv-k"))).isEqualTo(five);
+        assertThat(this.redis.ttls.get(ConversationFactStore.turnsKey("conv-k"))).isEqualTo(five);
+        assertThat(this.redis.ttls.get(ConversationFactStore.turnKey("conv-k", "turn-k"))).isEqualTo(five);
+        assertThat(this.redis.ttls.get(ConversationFactStore.summaryKey("conv-k"))).isEqualTo(thirty);
+        assertThat(this.redis.ttls.get(ConversationFactStore.feedbackKey("conv-k"))).isEqualTo(thirty);
+        assertThat(this.redis.ttls.get(ConversationFactStore.pendingKey("conv-k"))).isEqualTo(thirty);
+    }
+
+    @Test
+    void putSummaryViewCannotMoveCoveredSeqBackward() {
+        Instant t0 = CLOCK.instant();
+        append("conv-sb", new TurnFact("turn-sb", 0L, 1L, null, t0, "DONE", List.of()));
+        putSummary("conv-sb",
+                new SummaryView("s1", 3L, "m", "v1", false, t0, "new"));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> putSummary("conv-sb",
+                        new SummaryView("s2", 2L, "m", "v1", false, t0, "old")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(this.store.load("conv-sb").summaryView().summaryCoveredSeq()).isEqualTo(3L);
+    }
+
+    @Test
+    void expiredConversationRejectsWritesAndDoesNotExtend() {
+        Instant t0 = CLOCK.instant();
+        append("conv-e", new TurnFact("turn-e", 0L, 1L, null, t0, "DONE", List.of()));
+        putPendingCurrent("conv-e", new PendingCardFact("card-e", "CONFIRM", "r", "turn-e",
+                1, PendingStatus.PENDING, t0));
+        String meta = ConversationFactStore.metaKey("conv-e");
+        long expiresBefore = Long.parseLong(this.redis.hash(meta).get("expiresAt"));
+        ConversationFactStore expired = new ConversationFactStore(this.redis.redis,
+                new AiProperties(), Clock.fixed(t0.plus(Duration.ofHours(25)), ZoneOffset.UTC));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> expired.append("conv-e",
+                        new TurnFact("turn-e2", 0L, 1L, null, t0, "DONE", List.of())))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.EXPIRED));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> expired.putSummaryView("conv-e",
+                        new SummaryView("s", 1L, "m", "v1", false, t0, "x"), 1L))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.EXPIRED));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> expired.putFeedback("conv-e",
+                        new FeedbackFact("f", "m1", 1, "r", t0), 1L))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.EXPIRED));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> expired.putPending("conv-e",
+                        new PendingCardFact("card-e2", "CONFIRM", "r", "turn-e",
+                                1, PendingStatus.PENDING, t0), 1L))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.EXPIRED));
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> expired.closeCard("conv-e", "card-e", PendingStatus.APPROVED, 1L))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.EXPIRED));
+
+        expired.touch("conv-e", t0.plus(Duration.ofHours(25)));
+        assertThat(Long.parseLong(this.redis.hash(meta).get("expiresAt"))).isEqualTo(expiresBefore);
+    }
+
+    @Test
+    void guardBlocksEveryWriteAndKeepsOldFeedback() {
+        Instant t0 = CLOCK.instant();
+        append("conv-g", new TurnFact("turn-g", 0L, 1L, null, t0, "DONE", List.of()));
+        putSummary("conv-g", new SummaryView("s", 1L, "m", "v1", false, t0, "old"));
+        putFeedbackCurrent("conv-g", new FeedbackFact("f", "m1", 1, "old", t0));
+        putPendingCurrent("conv-g", new PendingCardFact("card-g", "CONFIRM", "r", "turn-g",
+                1, PendingStatus.PENDING, t0));
+        String feedbackBefore = this.redis.hash(ConversationFactStore.feedbackKey("conv-g")).get("m1");
+        this.redis.strings.put(ConversationFactStore.guardKey("conv-g"), "PURGING:9");
+        this.redis.ttls.put(ConversationFactStore.guardKey("conv-g"), Duration.ofHours(1));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> append("conv-g",
+                        new TurnFact("turn-g2", 0L, 1L, null, t0, "DONE", List.of())))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.PURGING));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> putSummary("conv-g",
+                        new SummaryView("s2", 2L, "m", "v1", false, t0, "new")))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.PURGING));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> putFeedbackCurrent("conv-g",
+                        new FeedbackFact("f2", "m1", -1, "new", t0)))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.PURGING));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> putPendingCurrent("conv-g",
+                        new PendingCardFact("card-g2", "CONFIRM", "r", "turn-g",
+                                1, PendingStatus.PENDING, t0)))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.PURGING));
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> closeCardCurrent("conv-g", "card-g", PendingStatus.APPROVED))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.PURGING));
+
+        assertThat(this.redis.hash(ConversationFactStore.feedbackKey("conv-g")).get("m1"))
+                .isEqualTo(feedbackBefore);
+    }
+
+    @Test
+    void unknownSchemaVersionFailsClosed() {
+        Instant t0 = CLOCK.instant();
+        append("conv-sv", new TurnFact("turn-sv", 0L, 1L, null, t0, "DONE", List.of()));
+        this.redis.hash(ConversationFactStore.metaKey("conv-sv")).put("schemaVersion", "99");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> this.store.load("conv-sv"))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason())
+                                .isEqualTo(FactAccessException.Reason.SCHEMA_UNSUPPORTED));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> putSummary("conv-sv",
+                        new SummaryView("s", 1L, "m", "v1", false, t0, "x")))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason())
+                                .isEqualTo(FactAccessException.Reason.SCHEMA_UNSUPPORTED));
+    }
+
+    @Test
+    void feedbackSupportsChangeCancelAndIdempotent() {
+        Instant t0 = CLOCK.instant();
+        append("conv-fb", new TurnFact("turn-fb", 0L, 1L, null, t0, "DONE", List.of()));
+        FeedbackFact first = new FeedbackFact("f1", "m1", 1, "old", t0);
+        putFeedbackCurrent("conv-fb", first);
+        putFeedbackCurrent("conv-fb", new FeedbackFact("f2", "m1", 1, "old", t0.plusSeconds(5)));
+
+        List<FeedbackFact> afterDuplicate = this.store.load("conv-fb").feedback();
+        assertThat(afterDuplicate).hasSize(1);
+        assertThat(afterDuplicate.get(0).feedbackId()).isEqualTo("f1");
+        assertThat(afterDuplicate.get(0).createdAt()).isEqualTo(t0);
+
+        putFeedbackCurrent("conv-fb", new FeedbackFact("f2", "m1", -1, "new", t0.plusSeconds(9)));
+        List<FeedbackFact> afterChange = this.store.load("conv-fb").feedback();
+        assertThat(afterChange).hasSize(1);
+        assertThat(afterChange.get(0).rating()).isEqualTo(-1);
+        assertThat(afterChange.get(0).reasonCode()).isEqualTo("new");
+        assertThat(afterChange.get(0).feedbackId()).isEqualTo("f1");
+
+        cancelFeedbackCurrent("conv-fb", "m1");
+        cancelFeedbackCurrent("conv-fb", "m1");
+        assertThat(this.store.load("conv-fb").feedback()).isEmpty();
+    }
+
+    @Test
+    void d03AssignsOrderAndEnforcesClientRequestIdempotency() {
+        Instant t0 = CLOCK.instant();
+        TurnFact turn = new TurnFact("turn-d3", 0L, 1L, "req-1", t0, "DONE",
+                List.of(new MessageFact("m1", 0L, "user", "FINAL",
+                                List.of(new PartFact("p1", 0, "text", "one"),
+                                        new PartFact("p2", 0, "text", "two"))),
+                        new MessageFact("m2", 0L, "assistant", "FINAL",
+                                List.of(new PartFact("p3", 0, "text", "three")))));
+        append("conv-d3", turn);
+        append("conv-d3", new TurnFact("turn-d3", 0L, 1L, "req-1", t0, "DONE",
+                turn.messages()));
+
+        ConversationSnapshot snapshot = this.store.load("conv-d3");
+        assertThat(snapshot.turns()).hasSize(1);
+        assertThat(snapshot.turns().get(0).messages()).extracting(MessageFact::messageSeq)
+                .containsExactly(1L, 2L);
+        assertThat(snapshot.turns().get(0).messages().get(0).parts())
+                .extracting(PartFact::partSeq).containsExactly(1, 2);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> append("conv-d3",
+                        new TurnFact("turn-other", 0L, 1L, "req-1", t0, "DONE", List.of())))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.CONFLICT));
+    }
+
+    @Test
+    void d03ToolPairingIsEnforcedInB1() {
+        Instant t0 = CLOCK.instant();
+        String callId = "call-1";
+        TurnFact valid = new TurnFact("turn-pair", 0L, 1L, null, t0, "DONE",
+                List.of(new MessageFact("m1", 0L, "assistant", "FINAL",
+                        List.of(new PartFact(callId, 0, "tool_call", "{}"),
+                                new PartFact(callId, 0, "tool_result", "{}")))));
+        append("conv-pair", valid);
+        assertThat(this.store.load("conv-pair").turns()).hasSize(1);
+
+        TurnFact orphan = new TurnFact("turn-orphan", 0L, 1L, null, t0, "DONE",
+                List.of(new MessageFact("m1", 0L, "tool", "FINAL",
+                        List.of(new PartFact("orphan", 0, "tool_result", "{}")))));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> append("conv-orphan", orphan))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.CONFLICT));
+
+        TurnFact duplicate = new TurnFact("turn-dup", 0L, 1L, null, t0, "DONE",
+                List.of(new MessageFact("m1", 0L, "assistant", "FINAL",
+                        List.of(new PartFact("dup", 0, "tool_call", "{}"),
+                                new PartFact("dup", 0, "tool_result", "{}"),
+                                new PartFact("dup", 0, "tool_result", "{}")))));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> append("conv-dup", duplicate))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.CONFLICT));
+
+        TurnFact unpaired = new TurnFact("turn-unpaired", 0L, 1L, null, t0, "DONE",
+                List.of(new MessageFact("m1", 0L, "assistant", "FINAL",
+                        List.of(new PartFact("unpaired", 0, "tool_call", "{}")))));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> append("conv-unpaired", unpaired))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.CONFLICT));
+
+        TurnFact reuse = new TurnFact("turn-reuse", 0L, 1L, null, t0, "DONE",
+                List.of(new MessageFact("m1", 0L, "assistant", "FINAL",
+                        List.of(new PartFact(callId, 0, "tool_call", "{}"),
+                                new PartFact(callId, 0, "tool_result", "{}")))));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> append("conv-pair", reuse))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.CONFLICT));
+
+        TurnFact interleaved = new TurnFact("turn-interleaved", 0L, 1L, null, t0, "DONE",
+                List.of(new MessageFact("m1", 0L, "assistant", "FINAL",
+                        List.of(new PartFact("a", 0, "tool_call", "{}"),
+                                new PartFact("b", 0, "tool_call", "{}"),
+                                new PartFact("a", 0, "tool_result", "{}"),
+                                new PartFact("b", 0, "tool_result", "{}")))));
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> append("conv-interleaved", interleaved))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.CONFLICT));
+
+        append("conv-pending", new TurnFact("turn-pending-0", 0L, 1L, null, t0, "DONE", List.of()));
+        putPendingCurrent("conv-pending", new PendingCardFact("card-pending", "CONFIRM", "r",
+                "turn-pending", 1, 1, PendingStatus.PENDING, null, "call-pending", t0));
+        append("conv-pending", new TurnFact("turn-pending", 0L, 1L, null, t0, "DONE",
+                List.of(new MessageFact("m1", 0L, "assistant", "FINAL",
+                        List.of(new PartFact("call-pending", 0, "tool_call", "{}"))))));
+        assertThat(this.store.load("conv-pending").turns()).hasSize(2);
+    }
+
+    @Test
+    void d03ReplayDoesNotAdvanceEpochOrAddFacts() {
+        Instant t0 = CLOCK.instant();
+        this.store.create("conv-replay", t0);
+        TurnFact turn = new TurnFact("turn-replay", 0L, 1L, "req-replay", t0, "DONE",
+                List.of(new MessageFact("m1", 0L, "assistant", "FINAL",
+                        List.of(new PartFact("call-r", 0, "tool_call", "{}"),
+                                new PartFact("call-r", 0, "tool_result", "{}")))));
+        long firstEpoch = this.store.append("conv-replay", turn);
+        long secondEpoch = this.store.append("conv-replay", turn);
+
+        assertThat(secondEpoch).isEqualTo(firstEpoch);
+        ConversationSnapshot snapshot = this.store.load("conv-replay");
+        assertThat(firstEpoch).isEqualTo(2L);
+        assertThat(snapshot.turns()).hasSize(1);
+        assertThat(snapshot.turns().get(0).turnSeq()).isEqualTo(1L);
+        assertThat(snapshot.turns().get(0).messages()).hasSize(1);
+        assertThat(snapshot.turns().get(0).messages().get(0).parts()).hasSize(2);
+        assertThat(snapshot.turns().get(0).messages().get(0).parts())
+                .extracting(PartFact::kind).containsExactly("tool_call", "tool_result");
+        assertThat(snapshot.epoch()).isEqualTo(firstEpoch);
+        assertThat(this.redis.hash(ConversationFactStore.metaKey("conv-replay")).get("turnSeq"))
+                .isEqualTo("1");
+        assertThat(this.redis.hash(ConversationFactStore.metaKey("conv-replay")).get("version"))
+                .isEqualTo("1");
+    }
+
+    @Test
+    void d03TwoClientsBothStartAtEpochOneAndSecondIsStale() {
+        Instant t0 = CLOCK.instant();
+        this.store.create("conv-race", t0);
+        long firstSees = this.store.currentEpoch("conv-race");
+        long secondSees = this.store.currentEpoch("conv-race");
+
+        this.store.append("conv-race", new TurnFact("turn-first", 0L, firstSees, null, t0,
+                "DONE", List.of()));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> this.store.append("conv-race",
+                        new TurnFact("turn-second", 0L, secondSees, null, t0, "DONE", List.of())))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.STALE_EPOCH));
+    }
+
+    @Test
+    void staleEpochIsRejected() {
+        Instant t0 = CLOCK.instant();
+        append("conv-ep", new TurnFact("turn-ep1", 0L, 1L, null, t0, "DONE", List.of()));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> this.store.append("conv-ep",
+                        new TurnFact("turn-ep2", 0L, 1L, null, t0, "DONE", List.of())))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.STALE_EPOCH));
+
+        this.store.append("conv-ep",
+                new TurnFact("turn-ep3", 0L, 2L, null, t0, "DONE", List.of()));
+        assertThat(this.store.load("conv-ep").turns()).hasSize(2);
+    }
+
+    @Test
+    void purgeGuardFenceOnlyMovesForward() {
+        Instant t0 = CLOCK.instant();
+        append("conv-gf", new TurnFact("turn-gf", 0L, 1L, null, t0, "DONE", List.of()));
+        long epoch = systemEpoch("conv-gf");
+
+        try (RunIdentityScope.Scope ignored =
+                     RunIdentityScope.open(1L, TenantUser.SYSTEM_USER_ID)) {
+            assertThat(this.store.delete("conv-gf", epoch).completed()).isTrue();
+            assertThat(this.redis.strings.get(ConversationFactStore.guardKey("conv-gf")))
+                    .isEqualTo("PURGED:" + epoch + ":1");
+            assertThat(this.redis.ttls.get(ConversationFactStore.guardKey("conv-gf")))
+                    .isGreaterThan(Duration.ofHours(48));
+            assertThat(this.store.delete("conv-gf", epoch - 1L).stale()).isTrue();
+            assertThat(this.store.delete("conv-gf", epoch).completed()).isTrue();
+        }
+        assertThat(this.redis.strings.get(ConversationFactStore.guardKey("conv-gf")))
+                .isEqualTo("PURGED:" + epoch + ":1");
+    }
+
+    @Test
+    void loadReadsAllBatchesAndDetectsEpochChange() {
+        Instant t0 = CLOCK.instant();
+        for (int i = 0; i < 65; i++) {
+            append("conv-pg", new TurnFact("turn-" + i, 0L, 1L, null, t0, "DONE", List.of()));
+        }
+        assertThat(this.store.load("conv-pg").turns()).hasSize(65);
+
+        String meta = ConversationFactStore.metaKey("conv-pg");
+        long version = Long.parseLong(this.redis.hash(meta).get("version"));
+        this.redis.beforeZCard = () -> this.redis.hash(meta).put("version", Long.toString(version + 1));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> this.store.load("conv-pg"))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.CONFLICT));
+    }
+
+    @Test
+    void purgePartialFailureKeepsPurgingAndCanResume() {
+        Instant t0 = CLOCK.instant();
+        append("conv-pf", new TurnFact("turn-pf", 0L, 1L, null, t0, "DONE", List.of()));
+        putPendingCurrent("conv-pf", new PendingCardFact("card-pf", "CONFIRM", "r", "turn-pf",
+                1, PendingStatus.PENDING, t0));
+        this.redis.failDeleteContaining = ":pending";
+        long epoch = systemEpoch("conv-pf");
+
+        try (RunIdentityScope.Scope ignored =
+                     RunIdentityScope.open(1L, TenantUser.SYSTEM_USER_ID)) {
+            PurgeResult partial = this.store.delete("conv-pf", epoch);
+            assertThat(partial.completed()).isFalse();
+            assertThat(this.redis.strings.get(ConversationFactStore.guardKey("conv-pf")))
+                    .isEqualTo("PURGING:" + epoch + ":1");
+            assertThat(this.redis.exists(ConversationFactStore.metaKey("conv-pf"))).isTrue();
+
+            this.redis.failDeleteContaining = null;
+            PurgeResult completed = this.store.delete("conv-pf", epoch);
+            assertThat(completed.completed()).isTrue();
+        }
+        assertThat(this.redis.strings.get(ConversationFactStore.guardKey("conv-pf")))
+                .isEqualTo("PURGED:" + epoch + ":1");
+    }
+
+    @Test
+    void touchIsThrottledForSixtySeconds() {
+        Instant t0 = CLOCK.instant();
+        append("conv-th", new TurnFact("turn-th", 0L, 1L, null, t0, "DONE", List.of()));
+        String meta = ConversationFactStore.metaKey("conv-th");
+        ConversationFactStore at60 = new ConversationFactStore(this.redis.redis,
+                new AiProperties(), Clock.fixed(t0.plusSeconds(60), ZoneOffset.UTC));
+        at60.touch("conv-th", t0.plusSeconds(60));
+        long afterFirst = Long.parseLong(this.redis.hash(meta).get("expiresAt"));
+
+        at60.touch("conv-th", t0.plusSeconds(60));
+        assertThat(Long.parseLong(this.redis.hash(meta).get("expiresAt"))).isEqualTo(afterFirst);
+
+        this.redis.strings.remove(ConversationFactStore.throttleKey("conv-th"));
+        ConversationFactStore at121 = new ConversationFactStore(this.redis.redis,
+                new AiProperties(), Clock.fixed(t0.plusSeconds(121), ZoneOffset.UTC));
+        at121.touch("conv-th", t0.plusSeconds(121));
+        assertThat(Long.parseLong(this.redis.hash(meta).get("expiresAt")))
+                .isEqualTo(t0.plusSeconds(121).plus(Duration.ofHours(24)).toEpochMilli());
+    }
+
+    @Test
+    void concurrentCloseKeepsFirstTerminalStatus() throws Exception {
+        Instant t0 = CLOCK.instant();
+        append("conv-cc", new TurnFact("turn-cc", 0L, 1L, null, t0, "DONE", List.of()));
+        putPendingCurrent("conv-cc", new PendingCardFact("card-cc", "CONFIRM", "r", "turn-cc",
+                1, PendingStatus.PENDING, t0));
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        List<java.util.concurrent.Future<?>> futures = new java.util.ArrayList<>();
+        for (PendingStatus status : List.of(PendingStatus.APPROVED, PendingStatus.REJECTED)) {
+            futures.add(pool.submit(() -> {
+                try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+                    start.await();
+                    closeCardCurrent("conv-cc", "card-cc", status);
+                }
+                return null;
+            }));
+        }
+        start.countDown();
+        for (java.util.concurrent.Future<?> future : futures) {
+            future.get(20, java.util.concurrent.TimeUnit.SECONDS);
+        }
+        pool.shutdownNow();
+
+        List<PendingCard> cards = this.store.listPending("conv-cc");
+        assertThat(cards).hasSize(1);
+        assertThat(cards.get(0).status()).isIn(PendingStatus.APPROVED, PendingStatus.REJECTED);
+    }
+
+    @Test
+    void closedPendingCardNoLongerExemptsUnpairedToolCall() {
+        Instant t0 = CLOCK.instant();
+        for (PendingStatus status : List.of(PendingStatus.APPROVED,
+                PendingStatus.CANCELLED, PendingStatus.EXPIRED)) {
+            String conversationId = "conv-close-" + status;
+            String cardId = "card-close-" + status;
+            String callId = "call-close-" + status;
+            append(conversationId, new TurnFact("turn-close-" + status, 0L, 1L, null, t0,
+                    "DONE", List.of()));
+            putPendingCurrent(conversationId, new PendingCardFact(cardId, "CONFIRM", "r",
+                    "turn-close-" + status, 1, 1, PendingStatus.PENDING, null, callId, t0));
+            closeCardCurrent(conversationId, cardId, status);
+
+            TurnFact unpaired = new TurnFact("turn-after-" + status, 0L, 1L, null, t0, "DONE",
+                    List.of(new MessageFact("m1", 0L, "assistant", "FINAL",
+                            List.of(new PartFact(callId, 0, "tool_call", "{}")))));
+            org.assertj.core.api.Assertions.assertThatThrownBy(
+                            () -> append(conversationId, unpaired))
+                    .isInstanceOfSatisfying(FactAccessException.class,
+                            ex -> assertThat(ex.reason())
+                                    .isEqualTo(FactAccessException.Reason.CONFLICT));
+        }
+    }
+
+    @Test
+    void systemPurgeHandlesExpiredMetaAndIsIdempotent() {
+        Instant t0 = CLOCK.instant();
+        append("conv-exp-sys", new TurnFact("turn-exp-sys", 0L, 1L, null, t0, "DONE", List.of()));
+        ConversationFactStore expired = new ConversationFactStore(this.redis.redis,
+                new AiProperties(), Clock.fixed(t0.plus(Duration.ofHours(25)), ZoneOffset.UTC));
+
+        try (RunIdentityScope.Scope ignored =
+                     RunIdentityScope.open(1L, TenantUser.SYSTEM_USER_ID)) {
+            Long epoch = expired.currentEpochForSystem("conv-exp-sys");
+            assertThat(epoch).isNotNull();
+            assertThat(expired.delete("conv-exp-sys", epoch).completed()).isTrue();
+            assertThat(expired.delete("conv-exp-sys", epoch).completed()).isTrue();
+        }
+        assertThat(this.redis.strings.get(ConversationFactStore.guardKey("conv-exp-sys")))
+                .startsWith("PURGED:");
+        assertThat(this.redis.exists(ConversationFactStore.metaKey("conv-exp-sys"))).isFalse();
+    }
+
+    @Test
+    void currentEpochForSystemReadsMetaGuardAndAbsent() {
+        Instant t0 = CLOCK.instant();
+        try (RunIdentityScope.Scope ignored =
+                     RunIdentityScope.open(1L, TenantUser.SYSTEM_USER_ID)) {
+            this.store.create("conv-sys", t0);
+            assertThat(this.store.currentEpochForSystem("conv-sys")).isEqualTo(1L);
+            this.store.append("conv-sys", new TurnFact("turn-sys", 0L, 1L, null, t0,
+                    "DONE", List.of()));
+            assertThat(this.store.currentEpochForSystem("conv-sys")).isEqualTo(2L);
+
+            this.redis.strings.put(ConversationFactStore.guardKey("conv-sys"), "PURGING:2:1");
+            this.redis.hash(ConversationFactStore.metaKey("conv-sys")).clear();
+            this.redis.hash(ConversationFactStore.metaKey("conv-sys")).put("expiresAt", "1");
+            assertThat(this.store.currentEpochForSystem("conv-sys")).isEqualTo(2L);
+
+            this.redis.strings.put(ConversationFactStore.guardKey("conv-sys"), "PURGED:2:1");
+            assertThat(this.store.currentEpochForSystem("conv-sys")).isEqualTo(2L);
+
+            this.redis.strings.remove(ConversationFactStore.guardKey("conv-sys"));
+            this.redis.hash(ConversationFactStore.metaKey("conv-sys")).clear();
+            assertThat(this.store.currentEpochForSystem("conv-sys")).isNull();
+        }
+    }
+
+    @Test
+    void purgeRequiresSystemIdentityAndExactFence() {
+        Instant t0 = CLOCK.instant();
+        append("conv-auth", new TurnFact("turn-auth", 0L, 1L, null, t0, "DONE", List.of()));
+        long epoch = systemEpoch("conv-auth");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> this.store.delete("conv-auth", epoch))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason())
+                                .isEqualTo(FactAccessException.Reason.UNAUTHORIZED));
+        try (RunIdentityScope.Scope ignored =
+                     RunIdentityScope.open(2L, TenantUser.SYSTEM_USER_ID)) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(
+                            () -> this.store.delete("conv-auth", epoch))
+                    .isInstanceOfSatisfying(FactAccessException.class,
+                            ex -> assertThat(ex.reason())
+                                    .isEqualTo(FactAccessException.Reason.UNAUTHORIZED));
+        }
+        try (RunIdentityScope.Scope ignored =
+                     RunIdentityScope.open(1L, TenantUser.SYSTEM_USER_ID)) {
+            assertThat(this.store.delete("conv-auth", epoch).completed()).isTrue();
+        }
+    }
+
+    @Test
+    void purgeInProgressBlocksHigherFenceAndResumesSameFence() {
+        Instant t0 = CLOCK.instant();
+        append("conv-in", new TurnFact("turn-in", 0L, 1L, null, t0, "DONE", List.of()));
+        putPendingCurrent("conv-in", new PendingCardFact("card-in", "CONFIRM", "r", "turn-in",
+                1, PendingStatus.PENDING, t0));
+        long epoch = systemEpoch("conv-in");
+        this.redis.failDeleteContaining = ":pending";
+        try (RunIdentityScope.Scope ignored =
+                     RunIdentityScope.open(1L, TenantUser.SYSTEM_USER_ID)) {
+            assertThat(this.store.delete("conv-in", epoch).completed()).isFalse();
+            this.redis.hash(ConversationFactStore.metaKey("conv-in")).clear();
+            assertThat(this.store.delete("conv-in", epoch + 1L).phase()).isEqualTo("IN_PROGRESS");
+            this.redis.failDeleteContaining = null;
+            assertThat(this.store.delete("conv-in", epoch).completed()).isTrue();
+        }
+        assertThat(this.redis.strings.get(ConversationFactStore.guardKey("conv-in")))
+                .isEqualTo("PURGED:" + epoch + ":1");
+    }
+
+    @Test
+    void purgeResumesFromGuardAfterMetaDeleted() {
+        Instant t0 = CLOCK.instant();
+        append("conv-mg", new TurnFact("turn-mg", 0L, 1L, null, t0, "DONE", List.of()));
+        long epoch = systemEpoch("conv-mg");
+        this.redis.strings.put(ConversationFactStore.guardKey("conv-mg"), "PURGING:" + epoch + ":1");
+        this.redis.ttls.put(ConversationFactStore.guardKey("conv-mg"), Duration.ofHours(1));
+        this.redis.hash(ConversationFactStore.metaKey("conv-mg")).clear();
+
+        try (RunIdentityScope.Scope ignored =
+                     RunIdentityScope.open(1L, TenantUser.SYSTEM_USER_ID)) {
+            assertThat(this.store.delete("conv-mg", epoch).completed()).isTrue();
+        }
+        assertThat(this.redis.strings.get(ConversationFactStore.guardKey("conv-mg")))
+                .isEqualTo("PURGED:" + epoch + ":1");
+        assertThat(this.redis.exists(ConversationFactStore.turnsKey("conv-mg"))).isFalse();
+    }
+
+    @Test
+    void purgeVerifiesDueRemovalBeforePurged() {
+        Instant t0 = CLOCK.instant();
+        append("conv-due", new TurnFact("turn-due", 0L, 1L, null, t0, "DONE", List.of()));
+        this.redis.zsets.computeIfAbsent("ai:v1:due", ignored -> new ConcurrentHashMap<>())
+                .put("conv-due", 1.0);
+        long epoch = systemEpoch("conv-due");
+        this.redis.failDueRemove = true;
+        try (RunIdentityScope.Scope ignored =
+                     RunIdentityScope.open(1L, TenantUser.SYSTEM_USER_ID)) {
+            PurgeResult partial = this.store.delete("conv-due", epoch);
+            assertThat(partial.completed()).isFalse();
+            assertThat(partial.phase()).isEqualTo("due");
+            assertThat(this.redis.strings.get(ConversationFactStore.guardKey("conv-due")))
+                    .isEqualTo("PURGING:" + epoch + ":1");
+            this.redis.failDueRemove = false;
+            assertThat(this.store.delete("conv-due", epoch).completed()).isTrue();
+        }
+        assertThat(this.redis.zsets.get("ai:v1:due")).doesNotContainKey("conv-due");
+    }
+
+    @Test
+    void purgeTreatsDueZremZeroAsIdempotentWhenMemberGone() {
+        Instant t0 = CLOCK.instant();
+        append("conv-dz", new TurnFact("turn-dz", 0L, 1L, null, t0, "DONE", List.of()));
+        this.redis.zsets.computeIfAbsent("ai:v1:due", ignored -> new ConcurrentHashMap<>())
+                .put("conv-dz", 1.0);
+        long epoch = systemEpoch("conv-dz");
+        this.redis.dueRemoveReturnsZero = true;
+        try (RunIdentityScope.Scope ignored =
+                     RunIdentityScope.open(1L, TenantUser.SYSTEM_USER_ID)) {
+            assertThat(this.store.delete("conv-dz", epoch).completed()).isTrue();
+        }
+        assertThat(this.redis.zsets.get("ai:v1:due")).doesNotContainKey("conv-dz");
+    }
+
+    @Test
+    void listPendingRejectsPurgingAndExpired() {
+        Instant t0 = CLOCK.instant();
+        append("conv-lp", new TurnFact("turn-lp", 0L, 1L, null, t0, "DONE", List.of()));
+        putPendingCurrent("conv-lp", new PendingCardFact("card-lp", "CONFIRM", "r", "turn-lp",
+                1, PendingStatus.PENDING, t0));
+        this.redis.strings.put(ConversationFactStore.guardKey("conv-lp"), "PURGING:2:1");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> this.store.listPending("conv-lp"))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.PURGING));
+
+        this.redis.strings.remove(ConversationFactStore.guardKey("conv-lp"));
+        ConversationFactStore expired = new ConversationFactStore(this.redis.redis,
+                new AiProperties(), Clock.fixed(t0.plus(Duration.ofHours(25)), ZoneOffset.UTC));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> expired.listPending("conv-lp"))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.EXPIRED));
+    }
+
+    @Test
+    void schemaVersionIsEnforcedOnAppendTouchAndList() {
+        Instant t0 = CLOCK.instant();
+        append("conv-si", new TurnFact("turn-si", 0L, 1L, null, t0, "DONE", List.of()));
+        this.redis.hash(ConversationFactStore.metaKey("conv-si")).put("schemaVersion", "99");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> append("conv-si",
+                        new TurnFact("turn-si2", 0L, 1L, null, t0, "DONE", List.of())))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason())
+                                .isEqualTo(FactAccessException.Reason.SCHEMA_UNSUPPORTED));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> this.store.touch("conv-si", t0))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason())
+                                .isEqualTo(FactAccessException.Reason.SCHEMA_UNSUPPORTED));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> this.store.listPending("conv-si"))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason())
+                                .isEqualTo(FactAccessException.Reason.SCHEMA_UNSUPPORTED));
+    }
+
+    @Test
+    void epochZeroCannotBypassStaleWriteProtection() {
+        Instant t0 = CLOCK.instant();
+        append("conv-e0", new TurnFact("turn-e0", 0L, 1L, null, t0, "DONE", List.of()));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new TurnFact("turn-zero", 0L, 0L,
+                        null, t0, "DONE", List.of()))
+                .isInstanceOf(IllegalArgumentException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> this.store.append("conv-e0",
+                        new TurnFact("turn-e0b", 0L, 1L, null, t0, "DONE", List.of())))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.STALE_EPOCH));
+    }
+
+    @Test
+    void unknownAndForeignCardUseOwnerAndForeignIdentity() {
+        Instant t0 = CLOCK.instant();
+        append("conv-nf2", new TurnFact("turn-nf2", 0L, 1L, null, t0, "DONE", List.of()));
+        putPendingCurrent("conv-nf2", new PendingCardFact("card-nf2", "CONFIRM", "r", "turn-nf2",
+                1, PendingStatus.PENDING, t0));
+
+        FactAccessException unknown = org.assertj.core.api.Assertions.catchThrowableOfType(
+                () -> closeCardCurrent("conv-nf2", "card-random", PendingStatus.APPROVED),
+                FactAccessException.class);
+        FactAccessException foreign;
+        FactAccessException appendUnknown;
+        FactAccessException appendForeign;
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(2L, 202L)) {
+            foreign = org.assertj.core.api.Assertions.catchThrowableOfType(
+                    () -> closeCardCurrent("conv-nf2", "card-nf2", PendingStatus.APPROVED),
+                    FactAccessException.class);
+            appendUnknown = org.assertj.core.api.Assertions.catchThrowableOfType(
+                    () -> this.store.append("conv-random-new", new TurnFact("turn-random", 0L, 1L,
+                            null, t0, "DONE", List.of())), FactAccessException.class);
+            appendForeign = org.assertj.core.api.Assertions.catchThrowableOfType(
+                    () -> this.store.append("conv-nf2", new TurnFact("turn-foreign", 0L, 1L,
+                            null, t0, "DONE", List.of())), FactAccessException.class);
+        }
+        assertThat(unknown.reason()).isEqualTo(FactAccessException.Reason.NOT_FOUND);
+        assertThat(foreign.reason()).isEqualTo(FactAccessException.Reason.NOT_FOUND);
+        assertThat(unknown.getMessage()).isEqualTo(foreign.getMessage());
+        assertThat(appendUnknown.reason()).isEqualTo(FactAccessException.Reason.NOT_FOUND);
+        assertThat(appendForeign.reason()).isEqualTo(FactAccessException.Reason.NOT_FOUND);
+        assertThat(appendUnknown.getMessage()).isEqualTo(appendForeign.getMessage());
+    }
+
+    @Test
+    void touchRenewsAllTurnBatches() {
+        Instant t0 = CLOCK.instant();
+        for (int i = 0; i < 65; i++) {
+            append("conv-tb", new TurnFact("turn-tb-" + i, 0L, 1L, null, t0,
+                    "DONE", List.of()));
+        }
+        String lastTurn = ConversationFactStore.turnKey("conv-tb", "turn-tb-64");
+        this.redis.ttls.remove(lastTurn);
+        ConversationFactStore later = new ConversationFactStore(this.redis.redis,
+                new AiProperties(), Clock.fixed(t0.plusSeconds(60), ZoneOffset.UTC));
+        later.touch("conv-tb", t0.plusSeconds(60));
+
+        assertThat(this.redis.ttls.get(lastTurn)).isNotNull();
+        assertThat(this.redis.ttls.get(lastTurn)).isGreaterThan(Duration.ofHours(24));
+    }
+
+    @Test
+    void loadReportsGuardAndMetaDisappearance() {
+        Instant t0 = CLOCK.instant();
+        append("conv-lg", new TurnFact("turn-lg", 0L, 1L, null, t0, "DONE", List.of()));
+        this.redis.strings.put(ConversationFactStore.guardKey("conv-lg"), "PURGING:7:1");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> this.store.load("conv-lg"))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.PURGING));
+
+        this.redis.strings.put(ConversationFactStore.guardKey("conv-lg"), "PURGED:7:1");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> this.store.load("conv-lg"))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.EXPIRED));
+
+        this.redis.strings.remove(ConversationFactStore.guardKey("conv-lg"));
+        this.redis.hash(ConversationFactStore.metaKey("conv-lg")).clear();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> this.store.load("conv-lg"))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.EXPIRED));
+    }
+
+    @Test
+    void appendThenLoadIsVisibleAndOrderStable() {
+        Instant t0 = CLOCK.instant();
+        append("conv-a", new TurnFact("turn-1", 0L, 1L, null, t0, "DONE",
+                List.of(new MessageFact("m1", 1L, "user", "FINAL",
+                        List.of(new PartFact("p1", 1, "text", "hello"))))));
+        append("conv-a", new TurnFact("turn-2", 0L, 1L, null, t0.plusSeconds(1), "DONE",
+                List.of(new MessageFact("m2", 2L, "assistant", "FINAL",
+                        List.of(new PartFact("p2", 1, "text", "world"))))));
+
+        ConversationSnapshot snapshot = this.store.load("conv-a");
+
+        assertThat(snapshot.exists()).isTrue();
+        assertThat(snapshot.turns()).extracting(TurnFact::turnId)
+                .containsExactly("turn-1", "turn-2");
+        assertThat(snapshot.turns()).extracting(TurnFact::turnSeq)
+                .containsExactly(1L, 2L);
+        assertThat(snapshot.turns().get(0).messages()).extracting(MessageFact::messageId)
+                .containsExactly("m1");
+    }
+}

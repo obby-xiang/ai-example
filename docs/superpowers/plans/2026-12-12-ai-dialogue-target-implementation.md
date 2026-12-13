@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**状态：待批准，不是开工指令。** 本计划在 00/04 获批后执行；压缩按 03 的既定规格**默认启用**（溢出保护），不存在"是否启用"的裁决门。仍待实测校准的只有 04 §5 的数值（预算阈值、`W`/`O` 生效值、缓存参数、TTL 宽限）。执行前必须重新核对 `AGENTS.md` 与 `docs/delivery/development-standards.md`。
+**状态：已授权开工（2026-12-13）。** 用户已明确“开始吧”授权按本计划与目标方案施工；B0 规格冻结见 `docs/superpowers/plans/2026-12-13-ai-dialogue-target-b0-freeze.md`，架构裁决见 `docs/delivery/ai-dialogue-architecture-rulings-2026-12-13.md`。压缩按 03 的既定规格**默认启用**（溢出保护），不存在"是否启用"的裁决门。仍待实测校准的只有 04 §5 的数值（预算阈值、`W`/`O` 生效值、缓存参数、TTL 宽限）。执行前必须重新核对 `AGENTS.md` 与 `docs/delivery/development-standards.md`。
 
 **Goal:** 交付一套 Redis-only、24h 滑动、多实例可协调的临时任务型对话能力：五份事实各归其位，模型每轮只读一份投影；业务产物独立于会话生命周期。
 
@@ -17,7 +17,7 @@
 - **AI 会话数据只落 Redis**：transcript、run 现场、待决卡、租约、guard、游标一律不得读写数据库表；业务表不得被借作会话状态存储（AGENTS 第 25 行）。
 - **24h 滑动，不叠加固定保留期**：TTL 只由真实用户活动推进；只增不减（`EXPIRE ... GT`）；裸键必须创建即带 TTL 并显式修复；清理宽限为 `meta/turns/turn:*` +5min、`pending/summary/feedback/artifactRefs` +30min；不设 `createdAt + 固定天数` 上限（AGENTS 第 40 行；01 C4/§3.1；调研 01 §3.1）。
 - **多实例 + Redis Cluster**：跨实例操作必须有共享协调、幂等、代次/fence、同槽保证；禁用进程内锁、ThreadLocal、本地文件作为唯一事实源（AGENTS 第 40 行）。
-- **模型并发上限 10**：所有直接/间接模型调用（含摘要、重试、后台任务）共用同一配额（AGENTS 第 41 行）。
+- **模型调用不设并发配额**：按用户裁决删除模型并发上限与一切请求限流/配额；所有直接/间接模型调用（含摘要、重试、后台任务）只受超时、重试、连接与请求队列上限约束（裁决 R2；AGENTS 资源管理条）。
 - **业务产物独立**：产物在业务库/对象存储，按业务 TTL；会话只存引用信封，删除互不级联（调研 03 §7 Q3）。
 - **压缩默认启用**：按 03 §4–§8 作为溢出保护默认生效；低频按需同步触发（先裁剪大工具结果、再增量摘要）；预算阈值/保留比例是初始参考，待真实负载校准；不设"是否启用"的功能开关。
 - **待决项保护**：待决卡/审批记录不进入模型输入、不被摘要；压缩只覆盖已闭合轮次（调研 02 §4.2、§5.3）。
@@ -168,18 +168,22 @@ Expected: PASS——24 域、184 用例全部有批次归属，无孤儿用例�
 **Interfaces:**
 - Consumes: B0 的术语与矩阵。
 - Produces（后续批次只依赖这些签名）：
-  - `ConversationSnapshot load(String conversationId)`
-  - `void append(String conversationId, TurnFact turn)`
-  - `void putSummaryView(String conversationId, SummaryView view)`——摘要**派生视图**，独立键，不修改 `turn/message` 历史
-  - `void advanceSummaryCoveredSeq(String conversationId, long summaryCoveredSeq)`——单调前进，不得回退
-  - `void putFeedback(String conversationId, FeedbackFact feedback)`
-  - `void touch(String conversationId, Instant activityAt)`；`void delete(String conversationId, long fence)`
-  - `List<PendingCard> listPending(String conversationId)`；`void closeCard(String cardId, PendingStatus status)`，`PendingStatus ∈ {PENDING, APPROVED, REJECTED, CANCELLED, EXPIRED}`
-  - 键规范：所有会话键同槽 `{c:<conversationId>}`，创建即带 TTL；`fence` 为单调代次。
+  - `ConversationSnapshot load(String conversationId)`——按 turns ZSET 顺序游标每批 64 读取；先记 ZCARD/version，读完核 version，变化返回版本冲突，不静默截断
+  - `void create(String conversationId, Instant createdAt)`——只建 meta/owner/TTL，epoch=1/version=0/序号=0；创建与 append 分离
+  - `long append(String conversationId, TurnFact turn)`——只写已存在会话；`TurnFact` 必须显式携带当前 epoch（0 非法）；被接受的新事实在 Lua 内校验 requestedEpoch==meta.epoch 并原子+1，返回实际 epoch；`(conversationId, clientRequestId)` 幂等重放返回原 epoch，不推进；服务端按 `turnSeq→messageSeq→partSeq` 定序，并校验 tool_call/tool_result 配对
+  - `long putSummaryView(String conversationId, SummaryView view, long expectedEpoch)`——摘要**派生视图**，独立键；`summaryCoveredSeq` 只增，接受写入推进 epoch
+  - `long advanceSummaryCoveredSeq(String conversationId, long summaryCoveredSeq, long expectedEpoch)`——单调前进；summary view 不存在时拒绝；无变化不推进 epoch
+  - `long putFeedback(String conversationId, FeedbackFact feedback, long expectedEpoch)`；`long cancelFeedback(String conversationId, String messageId, long expectedEpoch)`——按 message 改赞/取消/幂等，失败保留旧值；幂等/无变化不推进 epoch
+  - `void touch(String conversationId, Instant activityAt)`——只延长不缩短，60s 节流；不推进 epoch
+  - `PurgeResult delete(String conversationId, long expectedEpoch)`——B4 系统 purge，不要求用户上下文；第二参数是当前 meta.epoch，系统身份 + epoch 授权；purge 不推进 epoch，分批删除，部分失败保留 PURGING
+  - `List<PendingCard> listPending(String conversationId)`；`long closeCard(String conversationId, String cardId, PendingStatus status, long expectedEpoch)`，`PendingStatus ∈ {PENDING, APPROVED, REJECTED, CANCELLED, EXPIRED}`；同槽 CAS，首个终态优先
+  - `long putPending(String conversationId, PendingCardFact card, long expectedEpoch)`；`long currentEpoch(String conversationId)`
+  - `void putPending(String conversationId, PendingCardFact card)`——待决卡创建入口，初始状态必须 PENDING
+  - 键规范：所有会话键同槽 `{c:<conversationId>}`，创建即带 TTL；`epoch` 为单调代次，purge fence 直接取 `meta.epoch`（不设独立 `meta.fence`）；不设跨槽 card 索引。
 
 - [ ] **Step 1: 写失败测试（契约）**
 
-断言：`load` 未知会话返回空快照；`append` 后 `load` 可见且顺序稳定；`putSummaryView` **不改变** 任何 turn/message，且 `summaryCoveredSeq` 只能前进；`putFeedback` 只进入 feedback HASH、不出现在 `messages`；`touch` 只延长不缩短；`delete` 后 `load` 为空且同 fence 的 `touch` 被拒绝。测试名：`fact_store_contract_*`。
+断言：`load` 未知会话返回空快照；`append` 后 `load` 可见且顺序稳定；`putSummaryView` **不改变** 任何 turn/message，且 `summaryCoveredSeq` 只能前进；`putFeedback` 只进入 feedback HASH、不出现在 `messages`；`touch` 只延长不缩短；`delete` 后 `load` 为 EXPIRED 且同 epoch 的 `touch` 被拒绝。测试名：`fact_store_contract_*`。
 
 - [ ] **Step 2: 运行，确认 RED**
 
@@ -260,7 +264,7 @@ Run: 测试域 `budget-policy`（逐用例单点）。Expected: PASS。
 - 测试域：`recovery-coordinator`、`claim-coordinator`
 
 **Interfaces:**
-- Consumes: B1 的 `load`/`listPending`/`closeCard`；B2 的 `build`（只读展示）。
+- Consumes: B1 的 `load`/`currentEpoch`/`listPending`/`closeCard(conversationId, cardId, status, expectedEpoch)`；B2 的 `build`（只读展示）。
 - Produces:
   - `RecoveryView resume(String conversationId, String runId, ResumeCommand cmd)`；`ResumeCommand = {cardId, decision, expectedVersion}`
   - `Optional<ClaimToken> tryClaim(ClaimRequest req)`；`ClaimRequest = {conversationId, runId, kind, ownerToken}`；`ClaimToken = {ownerToken, fence, expiresAt}`
@@ -308,7 +312,7 @@ Run: 测试域 `claim-coordinator`（逐用例单点，含并发）。Expected: 
 - Produces:
   - `Instant nextDeadline(Instant lastActivityAt)`
   - `SweepResult sweepOnce(int limit)`；结果含 `scanned/purged/skippedByGuard/failed`
-  - `boolean isPurgeAllowed(String conversationId, long fence)`
+  - `boolean isPurgeAllowed(String conversationId, long expectedEpoch)`——实现使用 B1 `currentEpochForSystem` 读取 meta/guard 的 epoch
 
 - [ ] **Step 1: 写失败测试（裸键，Review Focus #2）**
 
