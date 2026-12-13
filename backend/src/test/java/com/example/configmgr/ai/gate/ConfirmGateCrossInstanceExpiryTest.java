@@ -207,7 +207,6 @@ class ConfirmGateCrossInstanceExpiryTest {
 			snapshot.setTenantId(TENANT_ID);
 			snapshot.setUserId(USER_ID);
 			snapshot.setStatus(RunSnapshot.SUSPENDED);
-			snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("继续"))));
 			this.store.save(snapshot);
 			long atMs = System.currentTimeMillis() - Duration.ofMinutes(10).toMillis();
 			snapshot.setUpdatedAtMs(atMs);

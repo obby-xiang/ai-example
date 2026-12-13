@@ -7,6 +7,7 @@ import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ResilientChatService;
 import com.example.configmgr.ai.run.ResumeService;
+import com.example.configmgr.ai.run.ResumeTestFixture;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
@@ -70,7 +71,9 @@ class ResumeSkipCascadeTest {
 
     private final SseChatEmitter emitter = mock(SseChatEmitter.class);
 
-    private final ResilientChatService chatService = mock(ResilientChatService.class);
+    private final ResumeTestFixture fixture = new ResumeTestFixture();
+
+    private final ResilientChatService chatService = this.fixture.chatService();
 
     private final ConfirmGate gate = mock(ConfirmGate.class);
 
@@ -106,10 +109,16 @@ class ResumeSkipCascadeTest {
 
     private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
 
+    private List<Message> drivenHistory = List.of();
+
     @BeforeEach
     void setUp() {
         // 续跑键/租约按 tenant/user 分槽：直接续跑必须显式建立调用身份。
         this.identity = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            this.drivenHistory = invocation.getArgument(3);
+            return null;
+        }).when(this.chatService).driveResumed(anyString(), anyString(), any(AiContext.class), any(), any());
         when(this.chatService.buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any()))
                 .thenReturn(new Prompt(List.of()));
         // 历史缺 SYSTEM 时重建权威 SYSTEM；给非空文本，避免停在 SYSTEM 缺失早退链。
@@ -153,7 +162,7 @@ class ResumeSkipCascadeTest {
                 contains("本调用已跳过"));
 
         // 重放历史与首轮同形：3 个 toolCallId 各一条 ToolResponse，第二条起 outcome=skipped
-        List<Message> history = this.codec.deserializeAll(this.store.get(RUN_ID).getMessageJson());
+        List<Message> history = this.drivenHistory;
         ToolResponseMessage toolMessage = history.stream()
                 .filter(ToolResponseMessage.class::isInstance)
                 .map(ToolResponseMessage.class::cast)
@@ -220,7 +229,7 @@ class ResumeSkipCascadeTest {
         // 模拟"待决条目已结算、快照未保存"的崩溃：把快照退回续跑前的挂起形态
         RunSnapshot crashed = this.store.get(RUN_ID);
         crashed.setStatus(RunSnapshot.SUSPENDED);
-        crashed.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("请执行导入链路"))));
+        this.fixture.seedHistory(SESSION_ID, List.of(new UserMessage("请执行导入链路")));
         crashed.setAssistantContent(null);
         crashed.setInFlightToolCalls(new ArrayList<>(List.of(entry("c-1", "fake_j_tool"),
                 entry("c-2", "fake_j_tool_next"), entry("c-3", "fake_p_tool"))));
@@ -278,7 +287,7 @@ class ResumeSkipCascadeTest {
     }
 
     private List<ToolResponseMessage.ToolResponse> replayedResponses() {
-        List<Message> history = this.codec.deserializeAll(this.store.get(RUN_ID).getMessageJson());
+        List<Message> history = this.drivenHistory;
         return history.stream()
                 .filter(ToolResponseMessage.class::isInstance)
                 .map(ToolResponseMessage.class::cast)
@@ -299,7 +308,7 @@ class ResumeSkipCascadeTest {
         snapshot.setModelId("test-model");
         snapshot.setStatus(RunSnapshot.SUSPENDED);
         snapshot.setContext(AiContext.of("import", "IMPORT", "IMPORT", 7L, null).toMap());
-        snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("请执行导入链路"))));
+        this.fixture.seedHistory(SESSION_ID, List.of(new UserMessage("请执行导入链路")));
         snapshot.setInFlightToolCalls(new ArrayList<>(inFlight));
         this.store.save(snapshot);
         for (PendingToolCall pending : inFlight) {

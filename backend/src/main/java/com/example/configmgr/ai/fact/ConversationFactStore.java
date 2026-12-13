@@ -8,6 +8,7 @@ import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.data.redis.core.RedisCallback;
@@ -21,6 +22,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -150,6 +152,92 @@ public class ConversationFactStore {
             end
             if clientRequestId ~= '' then
               redis.call('HSET', KEYS[1], 'req:' .. clientRequestId, ARGV[7])
+            end
+            redis.call('HSET', KEYS[1], 'epoch', nextEpoch)
+            redis.call('HINCRBY', KEYS[1], 'version', 1)
+            redis.call('PEXPIRE', KEYS[1], expiresAt + tonumber(ARGV[5]) - now)
+            redis.call('PEXPIRE', KEYS[2], expiresAt + tonumber(ARGV[6]) - now)
+            redis.call('PEXPIRE', KEYS[3], expiresAt + tonumber(ARGV[6]) - now)
+            return nextEpoch
+            """, Long.class);
+
+    /**
+     * 同一 turnId 的完整替换（B1 same-turn replace）：owner/epoch/status/schema/guard 与
+     * tool 配对校验同 {@link #APPEND_SCRIPT}；同一 turn 已存在时保留其 turnSeq，不再递增，
+     * 也不再按 {@code tool:<partId> != clientRequestId} 拒绝同 turn 的 tool_call。
+     *
+     * <p>KEYS/ARGV 与 {@link #APPEND_SCRIPT} 相同。
+     */
+    private static final RedisScript<Long> REPLACE_SCRIPT = new DefaultRedisScript<>("""
+            -- FACT_REPLACE
+            if redis.call('EXISTS', KEYS[4]) == 1 then return -1 end
+            local now = tonumber(ARGV[3])
+            local expiresAt = tonumber(redis.call('HGET', KEYS[1], 'expiresAt'))
+            if not expiresAt then return -2 end
+            if now >= expiresAt then return -5 end
+            if redis.call('HGET', KEYS[1], 'tenantId') ~= ARGV[1]
+               or redis.call('HGET', KEYS[1], 'userId') ~= ARGV[2] then return -2 end
+            if redis.call('HGET', KEYS[1], 'schemaVersion') ~= '1' then return -6 end
+            local currentEpoch = tonumber(redis.call('HGET', KEYS[1], 'epoch')) or 1
+            local requestedEpoch = tonumber(ARGV[9])
+            if requestedEpoch <= 0 or requestedEpoch ~= currentEpoch then return -4 end
+            local fact = cjson.decode(ARGV[8])
+            local calls = {}
+            local results = {}
+            local previousKind = nil
+            local previousId = nil
+            if type(fact.messages) == 'table' then
+              for _, message in ipairs(fact.messages) do
+                if type(message.parts) == 'table' then
+                  for _, part in ipairs(message.parts) do
+                    local kind = part.kind
+                    local partId = part.partId
+                    if kind == 'tool_call' then
+                      if calls[partId] then return -10 end
+                      local priorTurn = redis.call('HGET', KEYS[1], 'tool:' .. partId)
+                      if priorTurn and priorTurn ~= ARGV[7] then return -7 end
+                      calls[partId] = true
+                    elseif kind == 'tool_result' then
+                      if results[partId] then return -8 end
+                      if not calls[partId] then return -9 end
+                      if previousKind ~= 'tool_call' or previousId ~= partId then return -12 end
+                      results[partId] = true
+                    end
+                    previousKind = kind
+                    previousId = partId
+                  end
+                end
+              end
+            end
+            if fact.status == 'DONE' or fact.status == 'FINAL' then
+              for partId in pairs(calls) do
+                if not results[partId] then
+                  if not redis.call('HGET', KEYS[1], 'pendingTool:' .. partId) then return -11 end
+                end
+              end
+            end
+            local nextEpoch = currentEpoch + 1
+            local seq = tonumber(redis.call('HGET', KEYS[3], 'turnSeq'))
+            if not seq then
+              seq = redis.call('HINCRBY', KEYS[1], 'turnSeq', 1)
+            end
+            fact.turnSeq = seq
+            fact.epoch = nextEpoch
+            if type(fact.messages) == 'table' then
+              for i, message in ipairs(fact.messages) do
+                message.messageSeq = i
+                if type(message.parts) == 'table' then
+                  for j, part in ipairs(message.parts) do part.partSeq = j end
+                end
+              end
+            end
+            redis.call('HSET', KEYS[3], 'fact', cjson.encode(fact), 'turnSeq', seq, 'epoch', nextEpoch)
+            redis.call('ZADD', KEYS[2], seq, ARGV[7])
+            for partId in pairs(calls) do
+              redis.call('HSET', KEYS[1], 'tool:' .. partId, ARGV[7])
+            end
+            if ARGV[10] ~= '' then
+              redis.call('HSET', KEYS[1], 'req:' .. ARGV[10], ARGV[7])
             end
             redis.call('HSET', KEYS[1], 'epoch', nextEpoch)
             redis.call('HINCRBY', KEYS[1], 'version', 1)
@@ -444,6 +532,69 @@ public class ConversationFactStore {
                 string(meta.get("state")), schemaVersion, epoch, turns, summaryView, feedback);
     }
 
+    /**
+     * 有界投影读口：只取末尾 {@code maxTurns} 个 turn，meta/epoch/version 校验与 {@link #load} 同口径。
+     */
+    public ConversationSnapshot loadTail(String conversationId, int maxTurns) {
+        return loadTail(conversationId, maxTurns, Set.of());
+    }
+
+    /**
+     * 有界投影读口 + 必读 turn 补齐：pending 卡可能落在最近 {@code maxTurns} 轮之外，
+     * 只按 id 追加读取这些 turn；读取上界 = {@code maxTurns + requiredTurnIds.size()}，
+     * 仍是单次 ZREVRANGE + 按 id 的 HGET 批读，不新增键或命令类型。
+     */
+    public ConversationSnapshot loadTail(String conversationId, int maxTurns, Set<String> requiredTurnIds) {
+        if (maxTurns <= 0 && CollectionUtils.isEmpty(requiredTurnIds)) {
+            return ConversationSnapshot.empty(conversationId);
+        }
+        TenantUser owner = RequestContextUtils.require();
+        checkGuard(conversationId);
+        Map<Object, Object> meta = this.redis.opsForHash().entries(metaKey(conversationId));
+        if (meta == null || meta.isEmpty()) {
+            if (BooleanUtils.isTrue(this.redis.hasKey(turnsKey(conversationId)))) {
+                throw FactAccessException.expired();
+            }
+            return ConversationSnapshot.empty(conversationId);
+        }
+        if (!owns(meta, owner)) {
+            return ConversationSnapshot.empty(conversationId);
+        }
+        int schemaVersion = requireSchema(meta);
+        long epoch = Long.parseLong(string(meta.get("epoch")));
+        long version = Long.parseLong(string(meta.get("version")));
+        Set<String> ids = new LinkedHashSet<>();
+        if (maxTurns > 0) {
+            Set<String> tail = this.redis.opsForZSet()
+                    .reverseRange(turnsKey(conversationId), 0, maxTurns - 1L);
+            if (tail != null) {
+                ids.addAll(tail);
+            }
+        }
+        if (requiredTurnIds != null) {
+            ids.addAll(requiredTurnIds);
+        }
+        List<TurnFact> turns = ids.isEmpty() ? new ArrayList<>() : readTurns(conversationId, ids);
+        checkGuard(conversationId);
+        Object versionAfter = this.redis.opsForHash().get(metaKey(conversationId), "version");
+        if (versionAfter == null) {
+            checkGuard(conversationId);
+            throw FactAccessException.expired();
+        }
+        if (Long.parseLong(versionAfter.toString()) != version) {
+            throw FactAccessException.conflict("conversation changed while loading tail");
+        }
+        turns.sort(Comparator.comparingLong(TurnFact::turnSeq));
+        return new ConversationSnapshot(conversationId,
+                Long.parseLong(string(meta.get("tenantId"))),
+                Long.parseLong(string(meta.get("userId"))),
+                Instant.ofEpochMilli(Long.parseLong(string(meta.get("createdAt")))),
+                Instant.ofEpochMilli(Long.parseLong(string(meta.get("lastUserActivityAt")))),
+                Instant.ofEpochMilli(Long.parseLong(string(meta.get("expiresAt")))),
+                string(meta.get("state")), schemaVersion, epoch, turns,
+                readSummaryView(conversationId), readFeedback(conversationId));
+    }
+
     public void create(String conversationId, Instant createdAt) {
         TenantUser owner = RequestContextUtils.require();
         Instant created = createdAt == null ? this.clock.instant() : createdAt;
@@ -495,6 +646,53 @@ public class ConversationFactStore {
         }
         if (result == -3L) {
             throw FactAccessException.conflict("clientRequestId already used by another turn");
+        }
+        if (result == -4L) {
+            throw FactAccessException.staleEpoch();
+        }
+        if (result == -5L) {
+            throw FactAccessException.expired();
+        }
+        if (result == -6L) {
+            throw FactAccessException.schemaUnsupported(SCHEMA_VERSION + 1);
+        }
+        if (result == -7L || result == -10L) {
+            throw FactAccessException.conflict("toolCallId reused across turns");
+        }
+        if (result == -8L || result == -9L || result == -11L || result == -12L) {
+            throw FactAccessException.conflict("tool_call/tool_result pairing is invalid");
+        }
+        return result;
+    }
+
+    /**
+     * 同一 {@code turnId} 的完整替换：工具批与最终终态共用同一 B1 turn，后写覆盖前写，
+     * turnSeq 不重复增加；不同 {@code clientRequestId} 不再触发跨轮 tool_call 拒绝。
+     */
+    public long replaceTurn(String conversationId, TurnFact turn) {
+        if (turn == null || StringUtils.isBlank(turn.turnId())) {
+            throw new IllegalArgumentException("turn and turnId are required");
+        }
+        TenantUser owner = RequestContextUtils.require();
+        Instant now = this.clock.instant();
+        long nowMs = now.toEpochMilli();
+        long expiresAt = now.plus(this.sessionTtl).toEpochMilli();
+        Long result = this.redis.execute(REPLACE_SCRIPT,
+                List.of(metaKey(conversationId), turnsKey(conversationId),
+                        turnKey(conversationId, turn.turnId()), guardKey(conversationId)),
+                String.valueOf(owner.tenantId()), String.valueOf(owner.userId()),
+                String.valueOf(nowMs), String.valueOf(expiresAt),
+                String.valueOf(META_GRACE.toMillis()), String.valueOf(META_GRACE.toMillis()),
+                turn.turnId(), write(turn), String.valueOf(turn.epoch()),
+                StringUtils.defaultString(turn.clientRequestId()));
+        if (result == null) {
+            throw new IllegalStateException("replaceTurn did not return a turn sequence");
+        }
+        if (result == -1L) {
+            throw FactAccessException.purging();
+        }
+        if (result == -2L) {
+            throw FactAccessException.notFound();
         }
         if (result == -4L) {
             throw FactAccessException.staleEpoch();
@@ -656,7 +854,8 @@ public class ConversationFactStore {
                         Comparator.nullsFirst(Comparator.naturalOrder()))
                 .thenComparing(PendingCardFact::cardId));
         return facts.stream()
-                .map(fact -> new PendingCard(fact.cardId(), fact.type(), fact.status()))
+                .map(fact -> new PendingCard(fact.cardId(), fact.type(), fact.status(),
+                        fact.turnId()))
                 .toList();
     }
 

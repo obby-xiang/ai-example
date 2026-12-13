@@ -112,8 +112,6 @@ class UpstreamErrorRetryPolicyTest {
 
 	private final ToolActivityBeacon beacon = mock(ToolActivityBeacon.class);
 
-	private final ConversationTranscriptStore transcript = mock(ConversationTranscriptStore.class);
-
 	private ScheduledExecutorService watchdogExecutor;
 
 	private ResilientChatService service;
@@ -137,13 +135,9 @@ class UpstreamErrorRetryPolicyTest {
 			thread.setDaemon(true);
 			return thread;
 		});
-		this.service = new ResilientChatService(this.providerRegistry, this.chatMemory, this.codec,
+		this.service = com.example.configmgr.ai.run.TestChatServices.create(this.providerRegistry, this.chatMemory, this.codec,
 				this.store, this.registry, this.toolRegistry, this.contextBuilder, this.sessionService,
 				this.properties, this.cancellations, this.beacon, this.watchdogExecutor);
-		when(this.transcript.append(anyString(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
-		when(this.transcript.readPage(anyString(), anyLong(), anyLong(), any(), anyInt()))
-				.thenReturn(ConversationTranscriptStore.ReadPage.EMPTY);
-		ReflectionTestUtils.setField(this.service, "transcript", this.transcript);
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});

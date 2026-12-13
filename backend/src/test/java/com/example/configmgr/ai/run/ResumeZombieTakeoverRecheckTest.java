@@ -92,7 +92,9 @@ class ResumeZombieTakeoverRecheckTest {
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
-	private final ResilientChatService chatService = mock(ResilientChatService.class);
+	private final ResumeTestFixture fixture = new ResumeTestFixture();
+
+	private final ResilientChatService chatService = this.fixture.chatService();
 
 	private final RunRegistry registry = mock(RunRegistry.class);
 
@@ -248,7 +250,7 @@ class ResumeZombieTakeoverRecheckTest {
 		snapshot.setModelId("model-x");
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
-		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("问题"))));
+		this.fixture.seedHistory(SESSION_ID, List.of(new UserMessage("问题")));
 		this.store.save(snapshot);
 		// save 会把 updatedAtMs 刷成"现在"：超龄现场只能在落库之后铺（本替身返回同一对象引用）
 		snapshot.setUpdatedAtMs(System.currentTimeMillis() - Duration.ofMinutes(10).toMillis());

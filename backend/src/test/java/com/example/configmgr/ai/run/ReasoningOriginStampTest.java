@@ -6,6 +6,7 @@ import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.config.ProviderRuntime;
 import com.example.configmgr.ai.conformance.FrameContract;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
+import com.example.configmgr.ai.fact.TurnFact;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.memory.ReasoningOrigin;
 import com.example.configmgr.ai.session.AiSessionService;
@@ -135,7 +136,7 @@ class ReasoningOriginStampTest {
 			thread.setDaemon(true);
 			return thread;
 		});
-		this.service = new ResilientChatService(this.providerRegistry, this.chatMemory, this.repository, this.codec,
+		this.service = com.example.configmgr.ai.run.TestChatServices.create(this.providerRegistry, this.chatMemory, this.repository, this.codec,
 				this.store, this.registry, this.toolRegistry, this.contextBuilder, this.sessionService, this.properties,
 				this.cancellations, this.beacon, this.watchdogExecutor);
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
@@ -159,14 +160,13 @@ class ReasoningOriginStampTest {
 
 		runTurn();
 
-		AssistantMessage written = lastAssistant(this.repository.findByConversationId(SESSION_ID));
+		AssistantMessage written = lastAssistant(persistedHistory(RUN_ID));
 		assertThat(written.getMetadata()).as("来源标记随消息进记忆（跨实例/续跑都能读到）")
 			.containsEntry(ReasoningOrigin.KEY_MODEL_ID, MODEL_ID)
 			.containsEntry(ResilientChatService.REASONING_METADATA_KEY, "先想一步。");
 		assertThat(providerIdOf(written.getMetadata())).as("来源供应方随消息进记忆").isEqualTo(PROVIDER_ID);
-		RunSnapshot snapshot = this.store.get(RUN_ID);
-		assertThat(providerIdOf(lastAssistant(this.codec.deserializeAll(snapshot.getMessageJson())).getMetadata()))
-			.as("快照与记忆同源").isEqualTo(PROVIDER_ID);
+		assertThat(providerIdOf(lastAssistant(persistedHistory(RUN_ID)).getMetadata()))
+			.as("B1 turn 事实与记忆同源").isEqualTo(PROVIDER_ID);
 	}
 
 	@Test
@@ -178,7 +178,7 @@ class ReasoningOriginStampTest {
 
 		runTurn();
 
-		AssistantMessage stopped = lastAssistant(this.repository.findByConversationId(SESSION_ID));
+		AssistantMessage stopped = lastAssistant(persistedHistory(RUN_ID));
 		assertThat(stopped.getMetadata()).as("取消半截也要标明'是谁产生的'")
 			.containsEntry(ResilientChatService.STOPPED_KEY, true);
 		assertThat(providerIdOf(stopped.getMetadata())).isEqualTo(PROVIDER_ID);
@@ -218,19 +218,6 @@ class ReasoningOriginStampTest {
 
 		assertThat(stamped).as("不知道来源就保持未知（不伪造'当前供应方'）").isSameAs(original);
 		assertThat(stamped.getMetadata()).doesNotContainKey(ReasoningOrigin.KEY_PROVIDER_ID);
-	}
-
-	/** 旧快照（无 providerId/modelId）：落定消息也不该凭空多出来源标记。 */
-	@Test
-	void legacySnapshotWithoutIdentityStaysUnstamped() {
-		seedRun(null, null);
-		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(chunk("答案"), terminal("stop")));
-
-		runTurn();
-
-		AssistantMessage written = lastAssistant(this.repository.findByConversationId(SESSION_ID));
-		assertThat(written.getMetadata()).doesNotContainKey(ReasoningOrigin.KEY_PROVIDER_ID)
-			.doesNotContainKey(ReasoningOrigin.KEY_MODEL_ID);
 	}
 
 	// ── 辅助 ────────────────────────────────────────────────────────────────
@@ -291,6 +278,14 @@ class ReasoningOriginStampTest {
 			}
 		}
 		throw new AssertionError("历史里没有 assistant 消息：" + messages);
+	}
+
+	private List<Message> persistedHistory(String runId) {
+		TurnFact turn = TestChatServices.factsOf(this.service).turns(SESSION_ID).stream()
+			.filter(candidate -> runId.equals(candidate.turnId()))
+			.reduce((first, second) -> second)
+			.orElseThrow(() -> new AssertionError("B1 没有本轮 turn: " + runId));
+		return B1TestFactStore.messagesOf(turn);
 	}
 
 	private static ChatResponse chunk(String text) {

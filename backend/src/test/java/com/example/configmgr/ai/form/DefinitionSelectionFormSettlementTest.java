@@ -420,9 +420,6 @@ class DefinitionSelectionFormSettlementTest {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, "s-def-settle");
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		snapshot.setContext(wizardContext(Map.of()).toMap());
-		snapshot.setMessageJson(this.codec.serializeAll(List.of(
-				new org.springframework.ai.chat.messages.SystemMessage("PERSONA"),
-				new UserMessage("帮我新建一个导出任务"))));
 		this.store.save(snapshot);
 		PendingToolCall createTask = new PendingToolCall();
 		createTask.setToolCallId("call-create");

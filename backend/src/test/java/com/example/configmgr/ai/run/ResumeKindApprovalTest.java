@@ -66,7 +66,9 @@ class ResumeKindApprovalTest {
 
 	private final SseChatEmitter emitter = mock(SseChatEmitter.class);
 
-	private final ResilientChatService chatService = mock(ResilientChatService.class);
+	private final ResumeTestFixture fixture = new ResumeTestFixture();
+
+	private final ResilientChatService chatService = this.fixture.chatService();
 
 	private final ToolRegistry toolRegistry = mock(ToolRegistry.class);
 
@@ -167,8 +169,11 @@ class ResumeKindApprovalTest {
 	private void seedSuspendedRun() {
 		RunSnapshot snapshot = this.store.seedRun(RUN, SESSION);
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
+		snapshot.setModelId("test-model");
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.of("export", "EXPORT", "EXPORT", 7L, null).toMap());
-		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("请生成表单"))));
+		this.fixture.seedHistory(SESSION, List.of(new UserMessage("请生成表单")));
 		PendingToolCall approved = entry(PendingToolCall.APPROVED, PendingToolCall.KIND_FRONTEND);
 		snapshot.setInFlightToolCalls(new ArrayList<>(List.of(approved)));
 		this.store.save(snapshot);

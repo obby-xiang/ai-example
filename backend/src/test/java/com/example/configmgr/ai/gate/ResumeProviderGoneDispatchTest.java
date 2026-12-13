@@ -9,6 +9,7 @@ import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ResilientChatService;
 import com.example.configmgr.ai.run.ResumeService;
+import com.example.configmgr.ai.run.ResumeTestFixture;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
@@ -79,7 +80,9 @@ class ResumeProviderGoneDispatchTest {
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
-	private final ResilientChatService chatService = mock(ResilientChatService.class);
+	private final ResumeTestFixture fixture = new ResumeTestFixture();
+
+	private final ResilientChatService chatService = this.fixture.chatService();
 
 	private final AiConfigService configService = mock(AiConfigService.class);
 
@@ -228,7 +231,7 @@ class ResumeProviderGoneDispatchTest {
 		snapshot.setProviderId(PROVIDER_ID);
 		snapshot.setModelId(MODEL_ID);
 		snapshot.setContext(AiContext.empty().toMap());
-		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("你好"))));
+		this.fixture.seedHistory(SESSION_ID, List.of(new UserMessage("你好")));
 		this.store.save(snapshot);
 	}
 

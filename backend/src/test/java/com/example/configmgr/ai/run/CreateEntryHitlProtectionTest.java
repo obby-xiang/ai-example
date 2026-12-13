@@ -16,6 +16,7 @@ import com.example.configmgr.ai.gate.RunContextRefresher;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.gate.ToolPreflightService;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
+import com.example.configmgr.ai.fact.TurnFact;
 import com.example.configmgr.ai.history.SyntheticMessages;
 import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
@@ -311,11 +312,10 @@ class CreateEntryHitlProtectionTest {
         cny.setRowKey("CNY");
         when(this.dataRows.findRow("CURRENCY", "GLOBAL", null, "CNY")).thenReturn(Optional.of(cny));
         manager.setContextRefresher(new RunContextRefresher(this.taskService));
-        ReflectionTestUtils.setField(manager, "transcript", this.transcript);
         this.model = new ReasoningAwareOpenAiChatModel(this.api,
                 OpenAiChatOptions.builder().model("test-model").build(), manager, RetryTemplate.defaultInstance(),
                 ObservationRegistry.NOOP, 7L, true);
-        this.service = new ResilientChatService(this.providerRegistry, this.chatMemory, this.codec, this.store,
+        this.service = com.example.configmgr.ai.run.TestChatServices.create(this.providerRegistry, this.chatMemory, this.codec, this.store,
                 this.registry, toolRegistry, mock(ContextBuilder.class), this.sessionService, this.properties,
                 this.cancellations, this.beacon, this.watchdogExecutor);
         when(this.transcript.append(anyString(), org.mockito.ArgumentMatchers.anyLong(),
@@ -324,7 +324,6 @@ class CreateEntryHitlProtectionTest {
         when(this.transcript.readPage(anyString(), org.mockito.ArgumentMatchers.anyLong(),
                 org.mockito.ArgumentMatchers.anyLong(), any(), org.mockito.ArgumentMatchers.anyInt()))
                 .thenReturn(ConversationTranscriptStore.ReadPage.EMPTY);
-        ReflectionTestUtils.setField(this.service, "transcript", this.transcript);
         this.service.setTaskSlotResolver(new TaskSlotResolver());
         ThreadPoolTaskExecutor suspendExecutor = mock(ThreadPoolTaskExecutor.class);
         org.mockito.Mockito.doAnswer(invocation -> {
@@ -778,7 +777,7 @@ class CreateEntryHitlProtectionTest {
         verifyNoInteractions(this.jobService);
         assertThat(this.store.ledger(RUN_ID)).noneMatch(record -> AiToolNames.CREATE_TASK.equals(record.get("name"))
                 && Boolean.TRUE.equals(record.get("executed")));
-        List<Message> settledHistory = this.codec.deserializeAll(this.store.get(RUN_ID).getMessageJson());
+        List<Message> settledHistory = persistedHistory(RUN_ID);
         assertThat(settledHistory).filteredOn(AssistantMessage.class::isInstance)
                 .map(AssistantMessage.class::cast)
                 .allSatisfy(assistant -> assertThat(assistant.getMetadata())
@@ -816,7 +815,7 @@ class CreateEntryHitlProtectionTest {
 
             assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.CANCELLED);
             assertThat(this.store.pending(RUN_ID, CALL_ID).getStatus()).isEqualTo(PendingToolCall.REJECTED);
-            List<Message> settledHistory = this.codec.deserializeAll(this.store.get(RUN_ID).getMessageJson());
+            List<Message> settledHistory = persistedHistory(RUN_ID);
             assertThat(settledHistory).filteredOn(AssistantMessage.class::isInstance)
                     .map(AssistantMessage.class::cast)
                     .allSatisfy(assistant -> assertThat(assistant.getMetadata())
@@ -843,7 +842,7 @@ class CreateEntryHitlProtectionTest {
 
         assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.CANCELLED);
         assertThat(this.store.pending(RUN_ID, CALL_ID).getStatus()).isEqualTo(PendingToolCall.CANCELLED);
-        List<Message> settledHistory = this.codec.deserializeAll(this.store.get(RUN_ID).getMessageJson());
+        List<Message> settledHistory = persistedHistory(RUN_ID);
         assertThat(settledHistory).anyMatch(message -> message instanceof AssistantMessage assistant
                 && Boolean.TRUE.equals(assistant.getMetadata().get(ResilientChatService.STOPPED_KEY)));
         assertHistoryToolResult(settledHistory, CALL_ID, "cancelled", "RUN_CANCELLED",
@@ -872,7 +871,7 @@ class CreateEntryHitlProtectionTest {
             this.service.cancelParkedForDecision(RUN_ID);
         }
 
-        List<Message> settledHistory = this.codec.deserializeAll(this.store.get(RUN_ID).getMessageJson());
+        List<Message> settledHistory = persistedHistory(RUN_ID);
         assertHistoryToolResult(settledHistory, CALL_ID, "cancelled", "FRONTEND_CANCELLED",
                 "已取消，本次操作未完成。", "前端原始放弃回执");
         assertThat(settledHistory).filteredOn(AssistantMessage.class::isInstance)
@@ -1036,6 +1035,8 @@ class CreateEntryHitlProtectionTest {
     @Test
     void predecessorDoneDoesNotPolluteDirectCreateTaskInNewRun() {
         useRealChatClient();
+        ReflectionTestUtils.setField(this.manager, "conversationFactStore",
+                TestChatServices.factsOf(this.service));
         String predecessorRun = "run-predecessor-done";
         String currentRun = "run-current-direct-create";
         when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
@@ -1065,7 +1066,7 @@ class CreateEntryHitlProtectionTest {
         RunSnapshot done = this.store.get(currentRun);
         assertThat(done.getStatus()).isEqualTo(RunSnapshot.DONE);
         assertThat(done.getFinalText()).isEqualTo("已创建任务");
-        List<AssistantMessage> toolAssistants = this.codec.deserializeAll(done.getMessageJson()).stream()
+        List<AssistantMessage> toolAssistants = persistedHistory(currentRun).stream()
                 .filter(AssistantMessage.class::isInstance).map(AssistantMessage.class::cast)
                 .filter(AssistantMessage::hasToolCalls).toList();
         assertThat(AiContext.fromMap(done.getContext()).getExtra())
@@ -1080,24 +1081,31 @@ class CreateEntryHitlProtectionTest {
         org.mockito.Mockito.verify(this.taskService).createIdempotent(Task.TaskType.EXPORT, "raw title", currentRun);
         org.mockito.Mockito.verify(this.api, org.mockito.Mockito.times(3))
                 .chatCompletionStream(any(ChatCompletionRequest.class), any());
-        @SuppressWarnings({ "unchecked", "rawtypes" })
-        ArgumentCaptor<List<TranscriptEntry>> appended = ArgumentCaptor.forClass((Class) List.class);
-        org.mockito.Mockito.verify(this.transcript, org.mockito.Mockito.atLeastOnce()).append(anyString(),
-                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(), appended.capture(),
-                org.mockito.ArgumentMatchers.anyLong());
-        for (List<TranscriptEntry> batch : appended.getAllValues()) {
-            assertThat(batch).extracting(TranscriptEntry::entryId).doesNotHaveDuplicates();
+        List<TurnFact> appendedTurns = TestChatServices.factsOf(this.service).appendedTurns();
+        for (TurnFact turn : appendedTurns) {
+            assertThat(turn.messages().stream().map(message -> message.messageId()).toList())
+                    .doesNotHaveDuplicates();
         }
-        List<TranscriptEntry> currentEntries = appended.getAllValues().stream().flatMap(List::stream)
-                .filter(entry -> currentRun.equals(entry.runId())).toList();
-        List<TranscriptEntry> finalEntries = appended.getAllValues().getLast().stream()
-                .filter(entry -> currentRun.equals(entry.runId())).toList();
-        assertThat(currentEntries).anyMatch(entry -> "assistant".equals(entry.kind()) && !entry.toolCalls().isEmpty()
-                && "当前正文".equals(entry.text()));
-        assertThat(finalEntries).filteredOn(entry -> "assistant".equals(entry.kind()) && !entry.toolCalls().isEmpty())
-                .singleElement().satisfies(entry -> assertThat(entry.toolCalls()).singleElement().satisfies(call ->
-                        assertThat(call.arguments()).isEqualTo(ARGUMENTS)));
-        assertThat(currentEntries).allSatisfy(entry -> assertThat(String.valueOf(entry.text())).doesNotContain("前驱正文"));
+        List<TurnFact> currentTurns = appendedTurns.stream()
+                .filter(turn -> currentRun.equals(turn.turnId())).toList();
+        assertThat(currentTurns).anyMatch(turn -> turn.messages().stream().anyMatch(message ->
+                "assistant".equals(message.role())
+                        && message.parts().stream().anyMatch(part -> "tool_call".equals(part.kind()))
+                        && message.parts().stream().anyMatch(part -> "text".equals(part.kind())
+                        && "当前正文".equals(part.payload()))));
+        TurnFact finalTurn = currentTurns.getLast();
+        assertThat(finalTurn.messages().stream()
+                .filter(message -> "assistant".equals(message.role())
+                        && message.parts().stream().anyMatch(part -> "tool_call".equals(part.kind())))
+                .toList()).singleElement().satisfies(message ->
+                assertThat(message.parts().stream().filter(part -> "tool_call".equals(part.kind()))
+                        .map(part -> part.payload()).toList())
+                        .singleElement().asString().endsWith("\u0000" + ARGUMENTS));
+        assertThat(currentTurns).allSatisfy(turn -> assertThat(turn.messages().stream()
+                .flatMap(message -> message.parts().stream())
+                .filter(part -> "text".equals(part.kind()))
+                .map(part -> String.valueOf(part.payload())).toList())
+                .allSatisfy(text -> assertThat(text).doesNotContain("前驱正文")));
     }
 
     private void assertHistoryToolResult(List<Message> history, String toolCallId, String outcome, String code,
@@ -1130,6 +1138,14 @@ class CreateEntryHitlProtectionTest {
         when(this.providerRegistry.forRequest(any(), any(), any())).thenReturn(runtime);
         when(this.providerRegistry.forFrozenRequest(any(), any(), any(), any(),
                 org.mockito.ArgumentMatchers.anyBoolean(), any(), any())).thenReturn(runtime);
+    }
+
+    private List<Message> persistedHistory(String runId) {
+        TurnFact turn = TestChatServices.factsOf(this.service).turns(SESSION_ID).stream()
+                .filter(candidate -> runId.equals(candidate.turnId()))
+                .reduce((first, second) -> second)
+                .orElseThrow(() -> new AssertionError("B1 没有本轮 turn: " + runId));
+        return B1TestFactStore.messagesOf(turn);
     }
 
     private void chat() {

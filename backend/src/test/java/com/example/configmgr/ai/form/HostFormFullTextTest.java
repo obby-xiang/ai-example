@@ -57,10 +57,10 @@ class HostFormFullTextTest {
 				ToolResponseMessage.builder()
 					.responses(List.of(new ToolResponseMessage.ToolResponse("create-1", AiToolNames.CREATE_TASK, "waiting")))
 					.build());
-		snapshot.setMessageJson(codec.serializeAll(history));
+		List<List<Message>> persistedCalls = new ArrayList<>();
 		doAnswer(invocation -> {
 			CorrectionPrefixes.recordParkedFullText(snapshot, invocation.getArgument(2));
-			snapshot.setMessageJson(codec.serializeAll(invocation.getArgument(4)));
+			persistedCalls.add(invocation.getArgument(4));
 			return null;
 		}).when(store).saveSuspended(eq(RUN_ID), any(), any(), anyList(), anyList(), eq(codec), any());
 		TestHostForm form = new TestHostForm(store, registry, mock(ConfirmGate.class), codec);
@@ -69,7 +69,7 @@ class HostFormFullTextTest {
 		assertThat(form.park(history, pending("call-2"))).isTrue();
 
 		assertThat(CorrectionPrefixes.parkedFullText(snapshot)).isEqualTo("P+A+B");
-		List<Message> persisted = codec.deserializeAll(snapshot.getMessageJson());
+		List<Message> persisted = persistedCalls.getLast();
 		AssistantMessage assistant = (AssistantMessage) persisted.get(0);
 		ToolResponseMessage response = (ToolResponseMessage) persisted.get(1);
 		assertThat(assistant.getToolCalls()).extracting(AssistantMessage.ToolCall::id).containsExactly("create-1");

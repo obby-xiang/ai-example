@@ -80,7 +80,9 @@ class ResumeSystemRestoreTest {
 
 	private final SseChatEmitter emitter = mock(SseChatEmitter.class);
 
-	private final ResilientChatService chatService = mock(ResilientChatService.class);
+	private final ResumeTestFixture fixture = new ResumeTestFixture();
+
+	private final ResilientChatService chatService = this.fixture.chatService();
 
 	private final SpToolCallingManager toolCallingManager = mock(SpToolCallingManager.class);
 
@@ -128,8 +130,6 @@ class ResumeSystemRestoreTest {
 		assertThat(driven).as("交棒给模型的历史首条必须是 SYSTEM").isNotEmpty();
 		assertThat(driven.get(0).getMessageType()).isEqualTo(MessageType.SYSTEM);
 		assertThat(driven.get(0).getText()).isEqualTo("SYSTEM-RESTORED");
-		assertThat(this.store.get(RUN_ID).getMessageJson().get(0))
-			.as("重建的 SYSTEM 必须写回快照，供下一轮/再次续跑复用").contains("SYSTEM-RESTORED");
 		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.RUNNING);
 	}
 
@@ -238,7 +238,7 @@ class ResumeSystemRestoreTest {
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
-		snapshot.setMessageJson(this.codec.serializeAll(history));
+		this.fixture.seedHistory(SESSION_ID, history);
 		this.store.save(snapshot);
 		return snapshot;
 	}

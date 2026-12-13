@@ -2,11 +2,16 @@ package com.example.configmgr.ai.form;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.fact.ConversationFactStore;
+import com.example.configmgr.ai.fact.ConversationSnapshot;
+import com.example.configmgr.ai.fact.PendingCardFact;
+import com.example.configmgr.ai.fact.PendingStatus;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.RunContextRefresher;
 import com.example.configmgr.ai.history.SyntheticMessages;
 import com.example.configmgr.ai.history.TranscriptEntries;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.run.MessageTurnFactAdapter;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
@@ -22,7 +27,9 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.math.NumberUtils;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.beans.factory.annotation.Autowired;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -67,6 +74,13 @@ abstract class HostForm {
     protected final MessageJsonCodec codec;
 
     protected final AiProperties properties;
+
+    /**
+     * B1 事实存储：宿主表单挂起时把本跳 assistant(tool_call) 落 turn 事实，
+     * 续跑/终态历史都只从 B1 投影重建。
+     */
+    @Autowired(required = false)
+    private ConversationFactStore conversationFactStore;
 
     protected HostForm(RunStore store, RunRegistry registry, ConfirmGate gate, MessageJsonCodec codec,
                        AiProperties properties) {
@@ -289,6 +303,7 @@ abstract class HostForm {
             out.flushReasoningTail();
             String fullText = out.transcriptFullText();
             this.store.saveSuspended(runId, content, fullText, pendings, persistedHistory, this.codec, metadata);
+            persistParkedTurnFacts(runId, persistedHistory);
             return true;
         } catch (RuntimeException ex) {
             // 写挂起态失败：<b>不得留下一条看不见的待决条目</b>（saveSuspended 先写条目再写快照，
@@ -300,6 +315,39 @@ abstract class HostForm {
                 }
             }
             return false;
+        }
+    }
+
+    /**
+     * 挂起跳的 turn 事实：当前请求 user + 带宿主表单 tool_call 的 assistant 一次写入；
+     * 未决调用同时写 PENDING 卡（id 幂等）。写失败只 WARN，park 本身不受影响。
+     */
+    private void persistParkedTurnFacts(String runId, List<Message> history) {
+        if (this.conversationFactStore == null) {
+            return;
+        }
+        try {
+            RunSnapshot snapshot = this.store.get(runId);
+            if (snapshot == null) {
+                return;
+            }
+            ConversationSnapshot current = this.conversationFactStore.loadTail(snapshot.getSessionId(), 1);
+            if (!current.exists()) {
+                this.conversationFactStore.create(snapshot.getSessionId(), Instant.now());
+            }
+            long epoch = current.exists() ? current.epoch() : 1L;
+            String clientRequestId = StringUtils.defaultIfBlank(snapshot.getClientRequestId(), runId);
+            List<Message> currentTurn = MessageTurnFactAdapter.currentTurn(history, snapshot.getRequestText());
+            MessageTurnFactAdapter.AdaptedTurn adapted = new MessageTurnFactAdapter().adapt(runId, epoch,
+                    clientRequestId, "SUSPENDED", Instant.now(), currentTurn);
+            long nextEpoch = this.conversationFactStore.replaceTurn(snapshot.getSessionId(), adapted.turn());
+            for (String toolCallId : adapted.unresolvedToolCallIds()) {
+                PendingCardFact card = new PendingCardFact("tool:" + toolCallId, "TOOL", runId, runId,
+                        1, 1, PendingStatus.PENDING, null, toolCallId, Instant.now());
+                nextEpoch = this.conversationFactStore.putPending(snapshot.getSessionId(), card, nextEpoch);
+            }
+        } catch (RuntimeException ex) {
+            log.warn("host form parked turn facts not persisted runId={} (park unaffected)", runId, ex);
         }
     }
 

@@ -128,7 +128,9 @@ class StartupResumeRunnerRuntimeSweepTest {
 
 	private final SessionGate sessionGate = mock(SessionGate.class);
 
-	private final ResilientChatService chatService = mock(ResilientChatService.class);
+	private final ResumeTestFixture fixture = new ResumeTestFixture();
+
+	private final ResilientChatService chatService = this.fixture.chatService();
 
 	private final ThreadPoolTaskExecutor executor = mock(ThreadPoolTaskExecutor.class);
 
@@ -353,7 +355,7 @@ class StartupResumeRunnerRuntimeSweepTest {
 			snapshot.setTenantId(TENANT_ID);
 			snapshot.setUserId(USER_ID);
 			snapshot.setStatus(status);
-			snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("继续"))));
+			this.fixture.seedHistory("s-" + runId, List.of(new UserMessage("继续")));
 			// save() 会把 updatedAtMs 刷成当下 —— 超龄现场必须在保存<b>之后</b>铺
 			this.store.save(snapshot);
 			long atMs = System.currentTimeMillis() - businessAge.toMillis();

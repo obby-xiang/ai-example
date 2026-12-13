@@ -129,7 +129,7 @@ class ConvergeMemoryToolCallStatesTest {
 			thread.setDaemon(true);
 			return thread;
 		});
-		this.service = new ResilientChatService(this.providerRegistry, this.chatMemory, this.codec,
+		this.service = com.example.configmgr.ai.run.TestChatServices.create(this.providerRegistry, this.chatMemory, this.codec,
 				this.store, this.registry, this.toolRegistry, this.contextBuilder, this.sessionService,
 				this.properties, this.cancellations, this.beacon, this.watchdogExecutor);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
@@ -448,7 +448,6 @@ class ConvergeMemoryToolCallStatesTest {
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.empty().toMap());
-		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("发布 P12"))));
 		snapshot.setCreatedAtMs(2L);
 		snapshot.setTurnStartedAtMs(1L);
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
@@ -485,7 +484,6 @@ class ConvergeMemoryToolCallStatesTest {
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.empty().toMap());
-		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("发布 P12"))));
 		snapshot.setCreatedAtMs(2L);
 		snapshot.setTurnStartedAtMs(1L);
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
@@ -540,7 +538,6 @@ class ConvergeMemoryToolCallStatesTest {
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.empty().toMap());
-		snapshot.setMessageJson(this.codec.serializeAll(history));
 		snapshot.setCreatedAtMs(2L);
 		snapshot.setTurnStartedAtMs(1L);
 		snapshot.setStatus(snapshotStatus);

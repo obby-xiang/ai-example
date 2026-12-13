@@ -8,6 +8,7 @@ import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.ResilientChatService;
 import com.example.configmgr.ai.run.ResumeService;
+import com.example.configmgr.ai.run.ResumeTestFixture;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.tool.AiContext;
@@ -68,7 +69,9 @@ class AiResumeExactProviderBindingTest {
 
 	private final MessageJsonCodec codec = new MessageJsonCodec();
 
-	private final ResilientChatService chatService = mock(ResilientChatService.class);
+	private final ResumeTestFixture resumeFixture = new ResumeTestFixture();
+
+	private final ResilientChatService chatService = this.resumeFixture.chatService();
 
 	private final AiProperties properties = new AiProperties();
 
@@ -356,7 +359,7 @@ class AiResumeExactProviderBindingTest {
 		snapshot.setProviderId(providerId);
 		snapshot.setModelId(modelId);
 		snapshot.setContext(AiContext.empty().toMap());
-		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("你好"))));
+		this.resumeFixture.seedHistory(SESSION_ID, List.of(new UserMessage("你好")));
 		this.store.save(snapshot);
 	}
 

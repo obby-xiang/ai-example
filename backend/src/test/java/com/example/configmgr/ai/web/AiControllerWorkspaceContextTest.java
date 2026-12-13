@@ -856,7 +856,6 @@ class AiControllerWorkspaceContextTest {
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		snapshot.setContext(AiContext.of("export", "EXPORT", "SELECT_DEFS", 42L, "ACTIVE",
 				Map.of("pageId", "export", "selectedDefs", List.of("CURRENCY"), "selectionSynced", true)).toMap());
-		snapshot.setMessageJson(List.of());
 		return snapshot;
 	}
 

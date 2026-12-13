@@ -16,9 +16,6 @@ import com.example.configmgr.ai.context.ToolResultClearing;
 import com.example.configmgr.ai.context.ToolResultShrink;
 import com.example.configmgr.ai.context.ContextCompactor;
 import com.example.configmgr.ai.context.TurnBudgetPlan;
-import com.example.configmgr.ai.history.ConversationTranscriptStore;
-import com.example.configmgr.ai.history.TranscriptEntries;
-import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.form.ExportStartForm;
 import com.example.configmgr.ai.form.FormIssue;
 import com.example.configmgr.ai.history.SyntheticMessages;
@@ -90,8 +87,18 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
+import com.example.configmgr.ai.projection.ModelProjection;
+import com.example.configmgr.ai.projection.ProjectionBuilder;
+import com.example.configmgr.ai.projection.ProjectionInput;
+
 import java.time.Duration;
+import java.time.Instant;
 import java.time.ZoneId;
+import com.example.configmgr.ai.fact.ConversationFactStore;
+import com.example.configmgr.ai.fact.ConversationSnapshot;
+import com.example.configmgr.ai.fact.PendingCardFact;
+import com.example.configmgr.ai.fact.PendingStatus;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -186,7 +193,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * 官方实现本身不丢。本类按官方口径拼装，因此：
  * <ul>
  * <li>本轮内每一跳请求都保留 system/user（P1 的 req13/15/17 报文为同一口径：4/6/8 条消息）；</li>
- * <li>{@link RunSnapshot#getMessageJson()} 写的就是模型实际看到的那串历史，续跑据此重建。</li>
+ * <li>模型历史只来自 B1 {@code ConversationSnapshot} + {@code ProjectionBuilder}；挂起/落定写 B1 turn/pending 事实，不再读写 {@code RunSnapshot.messageJson}。</li>
  * </ul>
  *
  * <h2>快照缺失时的执行路径（危险工具不得直执行）</h2>
@@ -407,14 +414,10 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     /**
-     * 用户展示历史（B2）：挂起时补 pending 工具卡条目，终态由收尾写点覆盖。
+     * B1 事实存储：挂起/结算的待决卡事实写入；缺失时只跳过展示面事实，不影响 park/执行。
      */
-    private ConversationTranscriptStore transcript;
-
     @Autowired(required = false)
-    public void setConversationTranscriptStore(ConversationTranscriptStore transcript) {
-        this.transcript = transcript;
-    }
+    private ConversationFactStore conversationFactStore;
 
     /**
      * 结果视图投影器（S6 批 2）：{@code tool_result} 帧的 {@code resultView} 由它们按工具名自认领。
@@ -850,7 +853,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         // 流式工具调用跳：正文与推理分片早已消费，这个 ChatResponse 可能只带 tool_calls 和空推理串。
         // 用本轮累加器经 toolContext 同步过来的两段内容补全 assistant，后续普通续轮、saveSuspended /
-        // transcript / 宿主表单挂起都消费同一个完整对象（不解析帧、不另建第二份聚合）。
+        // B1 turn 事实 / 宿主表单挂起都消费同一个完整对象（不解析帧、不另建第二份聚合）。
         TurnTextCapture turnText = turnTextOf(prompt);
         if (turnText != null) {
             turnText.flushPendingSegment();
@@ -923,7 +926,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         this.gate.arm(runId, gateWaitIds);
         try {
             executeBatch(state, pendings);
-            recordSettledBatchTranscript(runId, snapshot, assistant, pendings);
+            recordSettledBatchFacts(runId, snapshot, pendings);
             return settleBatch(state, chatResponse, pendings);
         } finally {
             this.gate.disarm(runId, gateWaitIds);
@@ -1253,8 +1256,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         state.out.flushReasoningTail();
         persistToolSteps(state.runId, state.stepsUsed);
         List<Message> suspendedHistory = SyntheticMessages.withoutCorrectionInstruction(
-                CollectionUtils.isEmpty(state.snapshot.getMessageJson()) ? state.prompt.getInstructions()
-                        : this.codec.deserializeAll(state.snapshot.getMessageJson()));
+                b1History(state.snapshot));
         this.store.saveSuspended(state.runId, state.assistant.getText(), state.out.transcriptFullText(), pendings,
                 suspendedHistory, this.codec, state.assistant.getMetadata());
         if (isSuspendedHopPersisted(state.runId, state.assistant)) {
@@ -1262,7 +1264,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         boolean publishAhead = this.gate.canPublishRequestsAheadOfLoop();
         if (!publishAhead) {
-            recordPendingTranscript(state.runId, state.snapshot, state.prompt, state.assistant, pendings);
+            recordPendingFacts(state.runId, state.snapshot, pendings);
         }
         state.out.suspended(state.suspended, this.store.runKey(state.runId), this.store.pendingKey(state.runId),
                 this.store.instanceId());
@@ -1270,7 +1272,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             for (PendingToolCall pending : state.suspended) {
                 emitToolStartOnce(state.runId, state.toolStarted, pending);
             }
-            recordPendingTranscript(state.runId, state.snapshot, state.prompt, state.assistant, pendings);
+            recordPendingFacts(state.runId, state.snapshot, pendings);
         }
         this.gate.publishRequestsForParkedBatch(state.runId, state.suspended);
     }
@@ -1405,7 +1407,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                 AiTrace.eventOn(state.runId, state.snapshot.getSessionId(), "tool_call_park", "toolCallId",
                         pending.getToolCallId(), "tool", pending.getName(), "kind", pending.getKind(), "parkKind",
                         parked.kind());
-                recordSettledBatchTranscript(state.runId, state.snapshot, state.assistant, state.pendings);
+                recordSettledBatchFacts(state.runId, state.snapshot, state.pendings);
                 throw ex;
             }
             traceToolAborted(state.runId, state.snapshot.getSessionId(), pending, startedAt, ex);
@@ -1429,7 +1431,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         return switch (pending.getKind()) {
             case PendingToolCall.KIND_FRONTEND -> awaitFrontend(state.runId, pending, state.context);
             case PendingToolCall.KIND_CONFIRM -> awaitConfirm(state.runId, state.prompt, pending, state.context);
-            default -> executeOnce(state.runId, state.prompt, pending, state.context);
+            default -> executeOnce(state.runId, state.prompt, pending, state.context, false, state.modelBudget);
         };
     }
 
@@ -1470,8 +1472,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         ToolResponseMessage toolMessage = ToolResponseMessage.builder().responses(state.responses).build();
         // prompt 可能已是删除重复 correction prefix 的模型输入；预算与持久历史必须分别推进。
         List<Message> modelHistory = new ArrayList<>(state.prompt.getInstructions());
-        List<Message> persistedHistory = new ArrayList<>(CollectionUtils.isEmpty(state.snapshot.getMessageJson())
-                ? state.prompt.getInstructions() : this.codec.deserializeAll(state.snapshot.getMessageJson()));
+        List<Message> persistedHistory = new ArrayList<>(b1History(state.snapshot));
         modelHistory.add(state.assistant);
         modelHistory.add(toolMessage);
         persistedHistory.add(state.assistant);
@@ -2178,7 +2179,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 可清条目（{@code plan.changed()=false}）⇒ 根本进不到本方法（前提是调用方喂的是清除后的历史）。
      * 同一 run 的并发驱动通常被 run 租约挡住；但上下文台账（{@code appendLedger(sessionId,…)}）没有
      * run 围栏，已失去租约的僵尸实例仍可能补写一条。同轮<b>多次</b> L1 清除（后续批次又清掉别的对）
-     * 会各记一条事件，这是两件真事；B5 起不再写 archive，原文由台账/transcript 承担。
+     * 会各记一条事件，这是两件真事；B5 起不再写 archive，原文由台账与 B1 turn 事实（{@code tool_result}）承担。
      * 本方法不引入任何新锁，也不承诺跨进程 exactly-once。
      *
      * @return 是否允许把清除结果落到历史（{@code false} = 记账失败，本批不清）
@@ -2210,7 +2211,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             int before = ContextEstimator.estimateMessages(beforeClear);
             int after = ContextEstimator.estimateMessages(plan.messages());
             int turnNo = state.turnNo() + 1;
-            // B5：不再写 ai:ctx:archive（只写不读、turnNo 会复用）；原文在台账/transcript。
+            // B5：不再写 ai:ctx:archive（只写不读、turnNo 会复用）；原文在台账/B1 turn 事实。
             // ① 真值：level 必须被快照看到（否则"清了但显示没压过"）；turns/lostTokens 与轮首 L1 同口径。
             // 只升不降：`level` 同时是谱系的"当前位置"（ContextTrigger#advanceTo 从这里往上推一格），
             // 已经到 L2/L3 的会话不能被一次轮内 L1 回退成 L1 —— 那会让下一轮重新爬 L1→L2（摘要重做、
@@ -2294,7 +2295,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             int before = ContextEstimator.estimateMessages(beforeTrim);
             int after = ContextEstimator.estimateMessages(plan.messages());
             int turnNo = state.turnNo() + 1;
-            // B5：不再写 ai:ctx:archive（只写不读、turnNo 会复用）；原文在台账/transcript。
+            // B5：不再写 ai:ctx:archive（只写不读、turnNo 会复用）；原文在台账/B1 turn 事实。
             // ① 真值/档位：基线同轮首（含本轮 system + tools）。
             // N1：<b>至多升一级</b> —— 当前 NONE/L1 ⇒ 最多写 L2，已到 L2/L3 保持原级。
             // 为什么不是无条件 L3：`level` 同时是谱系当前位置（advanceTo 从这里往上推一格、只升不降），
@@ -3038,6 +3039,11 @@ public class SpToolCallingManager implements ToolCallingManager {
      */
     private String executeOnce(String runId, Prompt prompt, PendingToolCall pending, AiContext context,
                                boolean settleObservation) {
+        return executeOnce(runId, prompt, pending, context, settleObservation, ModelWriteBudget.unlimited());
+    }
+
+    private String executeOnce(String runId, Prompt prompt, PendingToolCall pending, AiContext context,
+                               boolean settleObservation, ModelWriteBudget budget) {
         // ⓪-a kind 缺失硬闸：无法证明该走确认门/前端通道，既不批准也不执行（不认领、不写台账）。
         if (!pending.hasKind()) {
             log.warn("refused backend execution for entry without kind (explicitly blocked, no ledger row) runId={} toolCallId={} name={} status={}",
@@ -3096,7 +3102,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             return settleBlocked(runId, pending, ToolOutcome.CODE_PRECHECK_UNAVAILABLE, RESOURCE_LOCK_UNAVAILABLE_TEXT);
         }
         try {
-            return claimAndExecute(runId, prompt, pending, settleObservation);
+            return claimAndExecute(runId, prompt, pending, settleObservation, budget);
         } finally {
             // 终态与异常路径都必须归还（只放本次创建的那一任；重入没有释放权）
             locks.close();
@@ -3253,7 +3259,8 @@ public class SpToolCallingManager implements ToolCallingManager {
      * {@code tool_call_end}（{@code settleObservation=true} 时）。重挂/重试走到认领失败——
      * 那时不补，否则"重挂一次"就等于"多记一次工具调用"。
      */
-    private String claimAndExecute(String runId, Prompt prompt, PendingToolCall pending, boolean settleObservation) {
+    private String claimAndExecute(String runId, Prompt prompt, PendingToolCall pending, boolean settleObservation,
+                                   ModelWriteBudget budget) {
         ClaimStep step = claimExecution(runId, pending);
         if (step.finished()) {
             return step.result();
@@ -3272,7 +3279,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             jobScope.takeCreatedJobId();
             return settleToolUnknown(runId, pending, execution.text(), settleObservation, claimedEpoch, claimedBy);
         }
-        PendingToolCall fresh = freshForSettlement(runId, jobScope.prompt(), pending, execution, jobScope);
+        PendingToolCall fresh = freshForSettlement(runId, jobScope.prompt(), pending, execution, jobScope, budget);
         // start_export 已退出工具注册：riskOf 对未登记工具回落 READ，必须显式排除宿主启动，
         // 保证作业启动后的非 READ 结算不会被取消丢弃（respectCancel=false）。
         boolean respectCancel = !Strings.CS.equals(AiToolNames.START_EXPORT, pending.getName())
@@ -3672,7 +3679,8 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private PendingToolCall freshForSettlement(String runId, Prompt prompt, PendingToolCall pending,
-                                               ToolExecution execution, JobExecutionScope jobScope) {
+                                               ToolExecution execution, JobExecutionScope jobScope,
+                                               ModelWriteBudget budget) {
         PendingToolCall fresh;
         try {
             fresh = this.store.pendingLenient(runId, pending.getToolCallId());
@@ -3696,6 +3704,8 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (createdJobId != null) {
             fresh.setCreatedJobId(createdJobId);
         }
+        ToolResultLimiter.Truncation truncation = modelTruncation(pending, execution.text(), budget);
+        fresh.setResultTruncated(truncation.truncated());
         fresh.setResultText(execution.text());
         fresh.setExecuted(true);
         fresh.setExecutedBy(this.store.instanceId());
@@ -4056,6 +4066,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         pending.setCreatedTaskId(createdTaskIdOf(ledger.get(PendingToolCall.CREATED_TASK_ID)));
         pending.setCreatedJobId(createdTaskIdOf(ledger.get(PendingToolCall.CREATED_JOB_ID)));
         pending.setResultText(reusedText);
+        pending.setResultTruncated(BooleanUtils.isTrue((Boolean) ledger.get("resultTruncated")));
         this.store.putPending(runId, pending);
         // 重放不重新执行：帧的结局由条目持久化的 outcome 决定，调用方不再传布尔结局。
         this.registry.of(runId).toolResult(pending, true, frameText(reusedText));
@@ -4180,12 +4191,22 @@ public class SpToolCallingManager implements ToolCallingManager {
      * @param budget 本批剩余窗口（{@code unlimited()} = 不按窗口收缩）
      */
     private String modelData(PendingToolCall pending, String text, ModelWriteBudget budget) {
+        ToolResultLimiter.Truncation truncation = modelTruncation(pending, text, budget);
+        pending.setResultTruncated(truncation.truncated());
         String modelJson = ToolResultEnvelope
                 .of(pending.effectiveOutcome(), pending.effectiveCode(), text, pending.getArguments(),
                         pending.getCreatedTaskId(), pending.getCreatedJobId())
-                .toModelJson(this.limiter, pending.getName(), budget.nextCapChars());
+                .toModelJsonWith(truncation);
         budget.consume(modelJson);
         return modelJson;
+    }
+
+    private ToolResultLimiter.Truncation modelTruncation(PendingToolCall pending, String text,
+                                                         ModelWriteBudget budget) {
+        int cap = budget == null ? 0 : budget.nextCapChars();
+        return this.limiter == null
+                ? ToolResultLimiter.Truncation.untouched(text)
+                : this.limiter.forModel(pending.getName(), text, cap);
     }
 
     /**
@@ -4268,9 +4289,11 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private String modelData(PendingToolCall pending, String text) {
+        ToolResultLimiter.Truncation truncation = modelTruncation(pending, text, null);
+        pending.setResultTruncated(truncation.truncated());
         return ToolResultEnvelope.of(pending.effectiveOutcome(), pending.effectiveCode(), text,
                         pending.getArguments(), pending.getCreatedTaskId(), pending.getCreatedJobId())
-                .toModelJson(this.limiter, pending.getName());
+                .toModelJsonWith(truncation);
     }
 
     // ── 辅助 ────────────────────────────────────────────────────────────────
@@ -4472,56 +4495,26 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     /**
-     * 宿主表单提前 park 的展示历史写点：挂起快照成功后，把"本段正文 + 实际挂起的表单调用"
-     * 写进 transcript，刷新时仍能看到这段正文与卡（不是只等续跑/取消）。
-     *
-     * <p>失败只 DEBUG：展示面不得反噬已成功的 park；正文已在快照 {@code assistantContent} 里。
+     * 挂起时把本批待决工具写成 B1 PENDING 卡：cardId/toolCallId 幂等，后续结算写点按同一 id 覆盖。
      */
-    private void recordParkedHostFormTranscript(String runId, Prompt prompt, AssistantMessage assistant) {
-        if (this.transcript == null) {
-            return;
-        }
-        try {
-            // 用快照里的 inFlightToolCalls 顺序（saveSuspended 原样保存的列表），不要读 Redis hash：
-            // hash 迭代顺序不保证，会让 assistant entryId（取首个 toolCallId）在续跑/终态写点分叉。
-            RunSnapshot latest = this.store.get(runId);
-            if (latest == null) {
-                return;
-            }
-            recordPendingTranscript(runId, latest, prompt, assistant, latest.getInFlightToolCalls());
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("parked-host-form-transcript")) {
-                log.warn("parked host form transcript write failed runId={} (park unaffected)", runId, ex);
-            }
-        }
-    }
-
-    /**
-     * B2：挂起时把本批工具卡写进 transcript（status=pending 的进展示历史）。
-     *
-     * <p>只写用户面原文：assistant 的工具调用（id/name/arguments）+ 每条 pending 的
-     * {@code resultText}（已执行的那些就是原文）。后续终态写点用同一 {@code entryId} 覆盖，
-     * 因此 pending → 已决/失败/取消不会留下两张卡。
-     */
-    private void recordPendingTranscript(String runId, RunSnapshot snapshot, Prompt prompt, AssistantMessage assistant,
-                                         List<PendingToolCall> pendings) {
-        if (this.transcript == null || snapshot == null || CollectionUtils.isEmpty(pendings)
+    private void recordPendingFacts(String runId, RunSnapshot snapshot, List<PendingToolCall> pendings) {
+        if (this.conversationFactStore == null || snapshot == null || CollectionUtils.isEmpty(pendings)
                 || !TenantKeyScope.hasIdentity(snapshot.getTenantId(), snapshot.getUserId())) {
             return;
         }
         // R4：toolCallId 缺失 ⇒ 整批不写（与结算写点同一口径）：不产出无归属卡。
         if (pendings.stream().anyMatch(pending -> pending == null || pending.getToolCallId() == null)) {
             if (log.isDebugEnabled()) {
-                log.debug("transcript park entry skipped: batch has an entry without toolCallId runId={}", runId);
+                log.debug("pending fact park write skipped: batch has an entry without toolCallId runId={}", runId);
             }
             return;
         }
         // 轮次已终态（取消/完成/失败）⇒ 不写：挂起写点若在取消终态之后执行，会把 CANCELLED 覆盖回
-        // PENDING/APPROVED。终态写点负责最终展示历史。
+        // PENDING/APPROVED。终态写点负责最终事实。
         if (RunSnapshot.isTerminal(snapshot.getStatus())) {
             if (log.isDebugEnabled()) {
-                log.debug("transcript park entry skipped: turn already terminal runId={} status={} (terminal write owns it)", runId,
-                        snapshot.getStatus());
+                log.debug("pending fact park write skipped: turn already terminal runId={} status={} (terminal write owns it)",
+                        runId, snapshot.getStatus());
             }
             return;
         }
@@ -4530,75 +4523,50 @@ public class SpToolCallingManager implements ToolCallingManager {
                 return;
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("transcript-park-write-ownership")) {
-                log.warn("transcript write-ownership check failed (not written) runId={}", runId, ex);
+            if (LogSampling.canAcquire("pending-fact-park-write-ownership")) {
+                log.warn("pending fact write-ownership check failed (not written) runId={}", runId, ex);
             }
             return;
         }
-        try {
-            List<TranscriptEntry.ToolCallView> calls = toolCallViews(pendings);
-            long turnStartedAtMs = snapshot.transcriptToolTurnStartedAtMs();
-            // 与结算写点同一口径：assistant 的 toolCallStates 与 tool 条目的 status 同源（每卡只解析一次）。
-            Map<String, String> statuses = TranscriptEntries.settledStatuses(pendings, null);
-            List<TranscriptEntry> entries = new ArrayList<>(CollectionUtils.size(pendings) + 1);
-            entries.add(assistantTranscript(runId, snapshot, turnStartedAtMs, System.currentTimeMillis(), assistant, calls,
-                    TranscriptEntries.statesFrom(pendings, statuses)));
-            for (PendingToolCall pending : pendings) {
-                entries.add(TranscriptEntries.tool(runId, turnStartedAtMs, System.currentTimeMillis(),
-                                pending.getToolCallId(), pending.getName(), pending.getKind(),
-                                statuses.get(pending.getToolCallId()), pending.getResultText())
-                        .withOutcome(pending.effectiveOutcome().wire(), null, null, null, null));
-            }
-            this.transcript.append(snapshot.getSessionId(), snapshot.getTenantId(), snapshot.getUserId(), entries,
-                    snapshot.getRunEpoch());
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("transcript-park-append")) {
-                log.warn("failed to write transcript park entry (park/wait unaffected) runId={}", runId, ex);
-            }
-        }
+        writePendingFacts(snapshot, pendings);
     }
 
     /**
-     * 续跑侧入口：整批挂起条目结算后重写本批工具卡（与执行循环同一个实现，快照自取）。
+     * 续跑侧入口：整批挂起条目结算后按存储真值重写本批 PENDING 卡（与执行循环同一个实现，快照自取）。
      *
      * <p>续跑由 {@link RunStore} 的在飞条目驱动、不走 {@code executeToolCalls}，因此执行循环尾部的
      * 写点覆盖不到它；这里补同一个口径（失败只 WARN，展示面不影响续跑）。
      */
-    public void refreshSettledBatchTranscript(String runId, AssistantMessage assistant, List<PendingToolCall> batch) {
-        if (this.transcript == null || runId == null || CollectionUtils.isEmpty(batch)) {
+    public void refreshSettledBatchFacts(String runId, List<PendingToolCall> batch) {
+        if (this.conversationFactStore == null || runId == null || CollectionUtils.isEmpty(batch)) {
             return;
         }
         RunSnapshot snapshot;
         try {
             snapshot = this.store.get(runId);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("transcript-batch-snapshot-read")) {
-                log.warn("transcript batch rewrite could not read snapshot (not written) runId={}", runId, ex);
+            if (LogSampling.canAcquire("settled-fact-snapshot-read")) {
+                log.warn("settled fact rewrite could not read snapshot (not written) runId={}", runId, ex);
             }
             return;
         }
-        recordSettledBatchTranscript(runId, snapshot, assistant, batch);
+        recordSettledBatchFacts(runId, snapshot, batch);
     }
 
     /**
-     * B2：本批工具<b>结算之后</b>重写本批的 assistant/tool 条目（同一 {@code entryId}/{@code toolCallId}，
-     * 读取时 last-wins，不会产生第二张卡）。
+     * 本批工具<b>结算之后</b>按存储真值重写本批 PENDING 卡（同一 {@code toolCallId} 幂等覆盖）。
      *
      * <p>为什么必须有这个写点：挂起写点记的是"等待那一刻"的状态，终态写点要等整轮收尾。中间这段
-     * （多跳工具轮、长批次、用户刷新）如果只有挂起快照，用户看到的就是一张永远"待确认"的卡 ——
+     * （多跳工具轮、长批次、用户刷新）如果只有挂起快照，投影里就是一张永远"待确认"的卡 ——
      * 即使工具早已执行完。这里按<b>结算后的条目真值</b>重写：
      * <ul>
-     * <li>状态 = {@link TranscriptEntries#settledStatuses}（每张卡只解析一次：已执行但条目态停在
-     *     APPROVED/PENDING 的投影成 EXECUTED，台账命中同样算已执行证据）；</li>
-     * <li>状态映射 = {@link TranscriptEntries#statesFrom}（与记忆收敛同一份投影，保留
-     *     outcome/code/decision/decidedAt/submittedValues，未决条目不写 outcome）——
-     *     assistant 的 toolCallStates 与 tool 条目的 status <b>同源</b>；</li>
+     * <li>状态取存储里的最新副本（每张卡只读一次）；</li>
      * <li>待决条目<b>读不全就整批不写</b>：缺失 toolCallId 若只出现在 assistant 的 toolCalls 里，
      *     前端会把它占位成 succeeded；等终态写点补比写一张假卡安全；</li>
-     * <li>只写本批的 toolCallId，不写用户条目 —— 用户原文的唯一权威是轮首写点，这里不参与。</li>
+     * <li>只写本批的 toolCallId，不写用户条目 —— 用户原文的唯一权威是 B1 turn 事实。</li>
      * </ul>
      *
-     * <p>失败只 WARN：展示历史是观测面，不能反噬工具执行/续跑。挂起写点与终态写点保持原样（幂等）。
+     * <p>失败只 WARN：投影/历史是观测面，不能反噬工具执行/续跑。挂起写点与终态写点保持原样（幂等）。
      */
     private SettledBatchRead readSettledBatch(String runId, List<PendingToolCall> batch) {
         // 只写存储里的真值：确认门/前端通道结算的是外置存储的新副本，循环里那份可能仍是旧的。
@@ -4611,8 +4579,8 @@ public class SpToolCallingManager implements ToolCallingManager {
                 }
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("transcript-batch-pending-read")) {
-                log.warn("transcript batch rewrite could not read pending entries (not written) runId={}", runId, ex);
+            if (LogSampling.canAcquire("settled-fact-pending-read")) {
+                log.warn("settled fact rewrite could not read pending entries (not written) runId={}", runId, ex);
             }
             return SettledBatchRead.incomplete();
         }
@@ -4624,7 +4592,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                 // 读不全（Redis 降级/条目被清）⇒ <b>整批不写</b>：缺状态的 toolCallId 留在 assistant 的
                 // toolCalls 里会被前端占位成 succeeded，比"暂缺一次更新"更假。等终态写点补。
                 if (log.isDebugEnabled()) {
-                    log.debug("transcript batch rewrite skipped: pending entries read incomplete runId={} batch={} fresh={}", runId,
+                    log.debug("settled fact rewrite skipped: pending entries read incomplete runId={} batch={} fresh={}", runId,
                             CollectionUtils.size(batch), CollectionUtils.size(fresh));
                 }
                 return SettledBatchRead.incomplete();
@@ -4644,47 +4612,62 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
     }
 
-    private void appendSettledTranscript(String runId, RunSnapshot snapshot, AssistantMessage assistant,
-                                         List<PendingToolCall> settledBatch) {
-        long atMs = System.currentTimeMillis();
-        // 每张卡只解析一次状态（台账只查一遍）：assistant 的 toolCallStates 与 tool 条目的 status 同源，
-        // 不会出现 assistant=EXECUTED 而 tool=APPROVED。
-        Map<String, String> statuses = TranscriptEntries.settledStatuses(settledBatch,
-                toolCallId -> ledgerOf(runId, toolCallId) != null);
-        List<TranscriptEntry> entries = new ArrayList<>(CollectionUtils.size(settledBatch) + 1);
-        long turnStartedAtMs = snapshot.transcriptToolTurnStartedAtMs();
-        entries.add(assistantTranscript(runId, snapshot, turnStartedAtMs, atMs, assistant, toolCallViews(settledBatch),
-                TranscriptEntries.statesFrom(settledBatch, statuses)));
-        for (PendingToolCall pending : settledBatch) {
-            entries.add(TranscriptEntries.tool(runId, turnStartedAtMs, atMs, pending.getToolCallId(),
-                            pending.getName(), pending.getKind(), statuses.get(pending.getToolCallId()),
-                            pending.getResultText())
-                    .withOutcome(pending.effectiveOutcome().wire(), null, null, null, null));
-        }
-        this.transcript.append(snapshot.getSessionId(), snapshot.getTenantId(), snapshot.getUserId(), entries,
-                snapshot.getRunEpoch());
+    private void appendSettledPendingFacts(RunSnapshot snapshot, List<PendingToolCall> settledBatch) {
+        writePendingFacts(snapshot, settledBatch);
     }
 
-    private void recordSettledBatchTranscript(String runId, RunSnapshot snapshot, AssistantMessage assistant,
-                                              List<PendingToolCall> batch) {
-        if (this.transcript == null || snapshot == null || assistant == null || CollectionUtils.isEmpty(batch)
+    /**
+     * 把本批待决卡写入 B1 pending 事实：cardId/toolCallId 幂等，状态保留 PENDING/APPROVED 等真值。
+     */
+    private void writePendingFacts(RunSnapshot snapshot, List<PendingToolCall> pendings) {
+        if (this.conversationFactStore == null || snapshot == null || CollectionUtils.isEmpty(pendings)) {
+            return;
+        }
+        try {
+            ConversationSnapshot current = this.conversationFactStore.loadTail(snapshot.getSessionId(), 1);
+            if (!current.exists()) {
+                this.conversationFactStore.create(snapshot.getSessionId(), Instant.now());
+            }
+            long epoch = current.exists() ? current.epoch() : 1L;
+            for (PendingToolCall pending : pendings) {
+                if (pending == null || pending.getToolCallId() == null) {
+                    continue;
+                }
+                if (!PendingToolCall.PENDING.equals(pending.getStatus())) {
+                    continue;
+                }
+                PendingCardFact card = new PendingCardFact("tool:" + pending.getToolCallId(), "TOOL",
+                        snapshot.getRunId(), snapshot.getRunId(), 1, 1, PendingStatus.PENDING,
+                        null, pending.getToolCallId(), Instant.now());
+                epoch = this.conversationFactStore.putPending(snapshot.getSessionId(), card, epoch);
+            }
+        } catch (RuntimeException ex) {
+            if (LogSampling.canAcquire("fact-pending-write")) {
+                log.warn("B1 pending fact write failed runId={} (park/display unaffected)",
+                        snapshot.getRunId(), ex);
+            }
+        }
+    }
+
+    private void recordSettledBatchFacts(String runId, RunSnapshot snapshot, List<PendingToolCall> batch) {
+        if (this.conversationFactStore == null || snapshot == null || CollectionUtils.isEmpty(batch)
                 || !TenantKeyScope.hasIdentity(snapshot.getTenantId(), snapshot.getUserId())) {
             return;
         }
-        // R1：轮次已终态（取消/完成/失败）⇒ 不写。终态写点（finish/cancel/fail）负责最终展示历史，
+        // R1：轮次已终态（取消/完成/失败）⇒ 不写。终态写点（finish/cancel/fail）负责最终事实，
         // 这里若在取消终态之后补写，会把已经写好的 CANCELLED 覆盖回 APPROVED/PENDING。
         if (RunSnapshot.isTerminal(snapshot.getStatus())) {
             if (log.isDebugEnabled()) {
-                log.debug("transcript batch rewrite skipped: turn already terminal runId={} status={} (terminal write owns it)", runId,
+                log.debug("settled fact rewrite skipped: turn already terminal runId={} status={} (terminal write owns it)", runId,
                         snapshot.getStatus());
             }
             return;
         }
-        // R4：toolCallId 缺失的条目无法形成有归属的卡（statuses/states 都以 id 为键）⇒ 整批不写，
+        // R4：toolCallId 缺失的条目无法形成有归属的卡（pendings 以 id 为键）⇒ 整批不写，
         // 不产出无归属卡（否则 assistant 里会留一个没有状态的调用，前端占位成 succeeded）。
         if (batch.stream().anyMatch(pending -> pending == null || pending.getToolCallId() == null)) {
             if (log.isDebugEnabled()) {
-                log.debug("transcript batch rewrite skipped: batch has an entry without toolCallId runId={}", runId);
+                log.debug("settled fact rewrite skipped: batch has an entry without toolCallId runId={}", runId);
             }
             return;
         }
@@ -4693,8 +4676,8 @@ public class SpToolCallingManager implements ToolCallingManager {
                 return;
             }
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("transcript-batch-write-ownership")) {
-                log.warn("transcript write-ownership check failed (batch settlement does not rewrite tool cards) runId={}", runId, ex);
+            if (LogSampling.canAcquire("settled-fact-write-ownership")) {
+                log.warn("pending fact write-ownership check failed (batch settlement does not rewrite cards) runId={}", runId, ex);
             }
             return;
         }
@@ -4714,54 +4697,102 @@ public class SpToolCallingManager implements ToolCallingManager {
             if (!anySettled) {
                 return;
             }
-            appendSettledTranscript(runId, snapshot, assistant, settledBatch);
+            appendSettledPendingFacts(snapshot, settledBatch);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("transcript-batch-settlement-append")) {
-                log.warn("transcript batch settlement rewrite failed (tool execution/resume unaffected) runId={}", runId, ex);
+            if (LogSampling.canAcquire("settled-fact-batch-append")) {
+                log.warn("settled fact batch rewrite failed (tool execution/resume unaffected) runId={}", runId, ex);
             }
         }
-    }
-
-    private TranscriptEntry assistantTranscript(String runId, RunSnapshot snapshot, long turnStartedAtMs, long atMs,
-                                                AssistantMessage assistant, List<TranscriptEntry.ToolCallView> calls, Map<String, Object> states) {
-        String reasoning = TranscriptEntries.visibleReasoning(assistant, calls, states);
-        TranscriptEntry entry = TranscriptEntries.assistant(runId, turnStartedAtMs, atMs, assistant.getText(), calls,
-                states).withContent(assistant.getText(), reasoning);
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(snapshot.getTenantId(), snapshot.getUserId())) {
-            SseChatEmitter out = this.registry.find(runId);
-            String visibleReasoning = entry.reasoning();
-            return out == null ? entry : entry.withSegments(out.transcriptSegments(entry.entryId(), calls, entry.text(),
-                    visibleReasoning));
-        }
-    }
-
-    /**
-     * 待决条目 → assistant 条目的工具调用视图（挂起写点与批次结算写点同一份构造）。
-     */
-    private static List<TranscriptEntry.ToolCallView> toolCallViews(List<PendingToolCall> pendings) {
-        List<TranscriptEntry.ToolCallView> calls = new ArrayList<>(CollectionUtils.size(pendings));
-        for (PendingToolCall pending : pendings) {
-            if (pending == null) {
-                continue;
-            }
-            calls.add(new TranscriptEntry.ToolCallView(pending.getToolCallId(),
-                    ObjectUtils.getIfNull(pending.getType(), "function"), pending.getName(),
-                    pending.getArguments()));
-        }
-        return calls;
     }
 
     /**
      * 落定本跳聚合消息。写口抛错时不提交正文段；不做 messageJson 读回对账，
      * 持久化身份由本跳 assistant(tool_calls) 自身承担。
      */
+    private List<Message> b1History(RunSnapshot snapshot) {
+        if (this.conversationFactStore == null || snapshot == null) {
+            return List.of();
+        }
+        try {
+            List<com.example.configmgr.ai.fact.PendingCard> pending =
+                    this.conversationFactStore.listPending(snapshot.getSessionId());
+            java.util.Set<String> pendingTurnIds = pending.stream()
+                    .map(com.example.configmgr.ai.fact.PendingCard::turnId)
+                    .filter(org.apache.commons.lang3.StringUtils::isNotBlank)
+                    .collect(java.util.stream.Collectors.toSet());
+            ConversationSnapshot current = this.conversationFactStore.loadTail(
+                    snapshot.getSessionId(), 10 + pending.size(), pendingTurnIds);
+            ModelProjection projection = new ProjectionBuilder().build(new ProjectionInput(
+                    "", "", pending, current.turns(), List.of(), pendingTurnIds, List.of()));
+            List<Message> out = new ArrayList<>(
+                    com.example.configmgr.ai.projection.ProjectionMessages.toSpringMessages(projection.messages()));
+            appendCurrentRequestUserIfAbsent(out, current, snapshot);
+            return out;
+        } catch (RuntimeException ex) {
+            log.warn("B1 history rebuild failed runId={} (falling back to current prompt)", snapshot.getRunId(), ex);
+            return List.of();
+        }
+    }
+
+    /**
+     * 工具批历史补当前请求 user：当前 run 尚无 B1 user 事实时追加，确保
+     * {@link com.example.configmgr.ai.run.MessageTurnFactAdapter#currentTurn(List, String)}
+     * 从本轮开始截取，不把上一轮 tool_call 再次适配进本轮。
+     */
+    private static void appendCurrentRequestUserIfAbsent(List<Message> history, ConversationSnapshot facts,
+                                                         RunSnapshot run) {
+        String requestText = run.getRequestText();
+        if (StringUtils.isBlank(requestText)) {
+            return;
+        }
+        boolean currentRunHasUser = facts.turns().stream()
+                .filter(turn -> Objects.equals(turn.turnId(), run.getRunId()))
+                .flatMap(turn -> turn.messages().stream())
+                .anyMatch(message -> Objects.equals("user", message.role()));
+        if (currentRunHasUser) {
+            return;
+        }
+        history.add(new UserMessage(requestText));
+    }
+
+    private void appendHistoryFacts(String runId, List<Message> history, String status) {
+        if (this.conversationFactStore == null || CollectionUtils.isEmpty(history)) {
+            return;
+        }
+        try {
+            RunSnapshot snapshot = this.store.get(runId);
+            if (snapshot == null) {
+                return;
+            }
+            ConversationSnapshot current = this.conversationFactStore.loadTail(snapshot.getSessionId(), 1);
+            if (!current.exists()) {
+                this.conversationFactStore.create(snapshot.getSessionId(), Instant.now());
+            }
+            long epoch = current.exists() ? current.epoch() : 1L;
+            String clientRequestId = StringUtils.defaultIfBlank(snapshot.getClientRequestId(), runId);
+            List<Message> currentTurn = com.example.configmgr.ai.run.MessageTurnFactAdapter
+                    .currentTurn(history, snapshot.getRequestText());
+            com.example.configmgr.ai.run.MessageTurnFactAdapter.AdaptedTurn adapted =
+                    new com.example.configmgr.ai.run.MessageTurnFactAdapter().adapt(runId, epoch, clientRequestId,
+                            status, Instant.now(), currentTurn);
+            long nextEpoch = this.conversationFactStore.replaceTurn(snapshot.getSessionId(), adapted.turn());
+            for (String toolCallId : adapted.unresolvedToolCallIds()) {
+                PendingCardFact card = new PendingCardFact("tool:" + toolCallId, "TOOL", runId, runId,
+                        1, 1, PendingStatus.PENDING, null, toolCallId, Instant.now());
+                nextEpoch = this.conversationFactStore.putPending(snapshot.getSessionId(), card, nextEpoch);
+            }
+        } catch (RuntimeException ex) {
+            log.warn("B1 history append failed runId={} status={}", runId, status, ex);
+        }
+    }
+
     private boolean isSettle(String runId, List<Message> history) {
         history = SyntheticMessages.withoutCorrectionInstruction(history);
         RunSnapshot snapshot = this.store.get(runId);
         if (snapshot == null) {
             return false;
         }
-        snapshot.setMessageJson(this.codec.serializeAll(history));
+        appendHistoryFacts(runId, history, "RUNNING");
         snapshot.setInFlightToolCalls(new ArrayList<>());
         snapshot.setAssistantContent(null);
         snapshot.setStatus(RunSnapshot.RUNNING);
@@ -4955,16 +4986,17 @@ public class SpToolCallingManager implements ToolCallingManager {
         boolean replaceText = StringUtils.isNotEmpty(turnText) && !Strings.CS.equals(turnText, assistant.getText());
         Object currentReasoning = assistant.getMetadata().get("reasoningContent");
         String currentReasoningText = currentReasoning instanceof String text ? text : null;
+        boolean blankReasoning = currentReasoningText != null && StringUtils.isEmpty(currentReasoningText);
         boolean replaceReasoning = StringUtils.isNotEmpty(turnReasoning)
                 && (suppressReasoning || StringUtils.isEmpty(currentReasoningText)
                 || StringUtils.length(turnReasoning) > StringUtils.length(currentReasoningText));
         boolean removeReasoning = suppressReasoning && assistant.getMetadata().containsKey("reasoningContent");
-        if (!replaceText && !replaceReasoning && !removeReasoning) {
+        if (!replaceText && !replaceReasoning && !removeReasoning && !blankReasoning) {
             return assistant;
         }
         Map<String, Object> metadata = new LinkedHashMap<>(
                 ObjectUtils.getIfNull(assistant.getMetadata(), Map.of()));
-        if (removeReasoning) {
+        if (removeReasoning || blankReasoning) {
             metadata.remove("reasoningContent");
         }
         if (replaceReasoning) {

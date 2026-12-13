@@ -70,8 +70,6 @@ class TerminalTranscriptOrderTest {
 		snapshot.setCreatedAtMs(2L);
 		snapshot.setTurnStartedAtMs(1L);
 		snapshot.setStatus(RunSnapshot.RUNNING);
-		snapshot.setMessageJson(new com.example.configmgr.ai.memory.MessageJsonCodec()
-				.serializeAll(List.of(new org.springframework.ai.chat.messages.UserMessage("问"))));
 		snapshot.setContext(com.example.configmgr.ai.tool.AiContext.empty().toMap());
 		org.mockito.Mockito.when(store.get(RUN_ID)).thenReturn(snapshot);
 		org.mockito.Mockito.when(store.isWritePermitted(RUN_ID, "terminal snapshot/memory")).thenReturn(true);
@@ -108,7 +106,7 @@ class TerminalTranscriptOrderTest {
 	private ResilientChatService service(RunStore store,
 			com.example.configmgr.ai.history.ConversationTranscriptStore transcript,
 			TerminalOutboxRelay relay) {
-		ResilientChatService service = new ResilientChatService(
+		ResilientChatService service = com.example.configmgr.ai.run.TestChatServices.create(
 				org.mockito.Mockito.mock(com.example.configmgr.ai.config.AiProviderRegistry.class),
 				org.mockito.Mockito.mock(org.springframework.ai.chat.memory.ChatMemory.class),
 				new com.example.configmgr.ai.memory.MessageJsonCodec(), store,
@@ -119,7 +117,6 @@ class TerminalTranscriptOrderTest {
 				new com.example.configmgr.ai.config.AiProperties(),
 				org.mockito.Mockito.mock(CancellationRegistry.class),
 				org.mockito.Mockito.mock(ToolActivityBeacon.class), null);
-		org.springframework.test.util.ReflectionTestUtils.setField(service, "transcript", transcript);
 		org.springframework.test.util.ReflectionTestUtils.setField(service, "terminalRelay", relay);
 		return service;
 	}
@@ -326,8 +323,6 @@ class TerminalTranscriptOrderTest {
 		snapshot.setCreatedAtMs(2L);
 		snapshot.setTurnStartedAtMs(1L);
 		snapshot.setStatus(status);
-		snapshot.setMessageJson(new com.example.configmgr.ai.memory.MessageJsonCodec()
-				.serializeAll(List.of(new org.springframework.ai.chat.messages.UserMessage("问"))));
 		snapshot.setContext(com.example.configmgr.ai.tool.AiContext.empty().toMap());
 		return snapshot;
 	}

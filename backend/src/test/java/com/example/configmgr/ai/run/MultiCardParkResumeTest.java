@@ -72,7 +72,7 @@ class MultiCardParkResumeTest {
 	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.properties,
 			this.emitter);
 
-	private final ResilientChatService chatService = spy(new ResilientChatService(mock(AiProviderRegistry.class),
+	private final ResilientChatService chatService = spy(com.example.configmgr.ai.run.TestChatServices.create(mock(AiProviderRegistry.class),
 			mock(ChatMemory.class), this.codec, this.store, this.registry, mock(ToolRegistry.class),
 			mock(ContextBuilder.class), mock(AiSessionService.class), this.properties, this.cancellations,
 			mock(ToolActivityBeacon.class), mock(ScheduledExecutorService.class)));
@@ -305,7 +305,8 @@ class MultiCardParkResumeTest {
 		snapshot.setModelId("test-model");
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		snapshot.setContext(AiContext.empty().toMap());
-		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("启动两个导入"))));
+		com.example.configmgr.ai.run.TestChatServices.seedHistory(this.chatService, SESSION_ID,
+			List.of(new UserMessage("启动两个导入")));
 		snapshot.setInFlightToolCalls(new ArrayList<>(List.of(pendings).stream()
 			.map(MultiCardParkResumeTest::snapshotPending)
 			.toList()));

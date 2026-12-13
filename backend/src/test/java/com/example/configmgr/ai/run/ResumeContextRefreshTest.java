@@ -98,7 +98,9 @@ class ResumeContextRefreshTest {
 
 	private final SseChatEmitter emitter = mock(SseChatEmitter.class);
 
-	private final ResilientChatService chatService = mock(ResilientChatService.class);
+	private final ResumeTestFixture fixture = new ResumeTestFixture();
+
+	private final ResilientChatService chatService = this.fixture.chatService();
 
 	private final SpToolCallingManager toolCallingManager = mock(SpToolCallingManager.class);
 
@@ -482,8 +484,8 @@ class ResumeContextRefreshTest {
 	private void seedSuspendedContext(AiContext context) {
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		snapshot.setContext(context.toMap());
-		snapshot.setMessageJson(this.codec.serializeAll(
-				List.of(new SystemMessage(SYSTEM_TEXT), new UserMessage("做一个导出"))));
+		this.fixture.seedHistory(SESSION_ID,
+				List.of(new SystemMessage(SYSTEM_TEXT), new UserMessage("做一个导出")));
 		this.store.save(snapshot);
 	}
 
@@ -513,7 +515,7 @@ class ResumeContextRefreshTest {
 		snapshot.setModelId("test-model");
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		snapshot.setContext(AiContext.of("tasks", null, null, null, null).toMap());
-		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("做一个导出"))));
+		this.fixture.seedHistory(SESSION_ID, List.of(new UserMessage("做一个导出")));
 		snapshot.setInFlightToolCalls(new ArrayList<>(inFlight));
 		this.store.save(snapshot);
 		for (PendingToolCall pending : inFlight) {

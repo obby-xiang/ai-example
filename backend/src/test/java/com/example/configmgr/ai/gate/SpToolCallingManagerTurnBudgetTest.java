@@ -15,12 +15,15 @@ import com.example.configmgr.ai.context.ToolResultClearing;
 import com.example.configmgr.ai.context.TurnBudgetPlan;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.B1TestFactStore;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.StreamViolationException;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.fact.PartFact;
+import com.example.configmgr.ai.fact.TurnFact;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
 import com.example.configmgr.ai.tool.ToolOutcome;
@@ -46,6 +49,7 @@ import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.model.tool.ToolExecutionResult;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -111,6 +115,8 @@ class SpToolCallingManagerTurnBudgetTest {
 
 	private final ToolResultLimiter limiter = new ToolResultLimiter(this.properties);
 
+	private B1TestFactStore facts;
+
 	/** 执行替身调用次数（断言「armed 之后真的没执行」）。 */
 	private final List<String> executed = new ArrayList<>();
 
@@ -155,12 +161,44 @@ class SpToolCallingManagerTurnBudgetTest {
 			pending.setStatus(PendingToolCall.APPROVED);
 			return pending;
 		});
+		this.facts = new B1TestFactStore();
+		ReflectionTestUtils.setField(this.manager, "conversationFactStore", this.facts);
+	}
+
+	private void seedFacts(List<Message> history) {
+		seedFacts(this.manager, history);
+	}
+
+	/**
+	 * 把本跳的 prompt 历史种进 B1：B2 迁移后 {@code persistedHistory} 只来自 B1，不再回落到
+	 * prompt instructions。每个 {@code executeToolCalls} 之前都按同一份历史种一次，保证
+	 * "模型看到的 = B1 事实里的"（多跳用例逐跳重种，避免上一跳的 turn 与本跳历史重复）。
+	 */
+	private void seedFacts(SpToolCallingManager manager, List<Message> history) {
+		this.facts = new B1TestFactStore();
+		this.facts.seedHistory(SESSION_ID, "seed", history);
+		ReflectionTestUtils.setField(manager, "conversationFactStore", this.facts);
+	}
+
+	private TurnFact lastRunTurn() {
+		return this.facts.turns(SESSION_ID).stream()
+				.filter(turn -> RUN_ID.equals(turn.turnId()))
+				.reduce((first, second) -> second)
+				.orElseThrow(() -> new AssertionError("B1 没有本轮 turn"));
+	}
+
+	private static String turnPayloads(TurnFact turn) {
+		return turn.messages().stream()
+				.flatMap(message -> message.parts().stream())
+				.map(part -> part.partId() + "\n" + part.payload())
+				.reduce("", (left, right) -> left + "\n" + right);
 	}
 
 	// ── 70 档：只清旧工具结果 ────────────────────────────────────────────────
 
 	@Test
 	void l1TierClearsOnlyOldToolResultsAndKeepsPairing() {
+		seedFacts(historyWithOldResults());
 		ToolExecutionResult result = this.manager.executeToolCalls(prompt(historyWithOldResults()), response(7200, 0, "c-1"));
 
 		List<Message> history = result.conversationHistory();
@@ -174,6 +212,7 @@ class SpToolCallingManagerTurnBudgetTest {
 	/** B3：轮内 L1 真实提交后写 event + context 帧（cause=turn_loop，anchor=变更前最后一条工具 id）。 */
 	@Test
 	void inRoundL1CommitWritesEventAndContextFrame() {
+		seedFacts(historyWithOldResults());
 		this.manager.executeToolCalls(prompt(historyWithOldResults()), response(7200, 0, "c-1"));
 
 		assertThat(this.contextStore.events(SESSION_ID)).hasSize(1);
@@ -204,6 +243,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		unresolved.setStatus(PendingToolCall.PENDING);
 		this.store.putPending(RUN_ID, unresolved);
 
+		seedFacts(historyWithOldResults());
 		ToolExecutionResult result = this.manager.executeToolCalls(prompt(historyWithOldResults()), response(7200, 0, "c-1"));
 
 		List<Message> history = result.conversationHistory();
@@ -216,10 +256,12 @@ class SpToolCallingManagerTurnBudgetTest {
 
 	@Test
 	void l1ClearingIsIdempotentAcrossBatches() {
+		seedFacts(historyWithOldResults());
 		List<Message> firstHistory = this.manager
 			.executeToolCalls(prompt(historyWithOldResults()), response(7200, 0, "c-1"))
 			.conversationHistory();
 
+		seedFacts(firstHistory);
 		ToolExecutionResult second = this.manager.executeToolCalls(prompt(firstHistory), response(7200, 0, "c-2"));
 
 		List<Message> history = second.conversationHistory();
@@ -233,6 +275,7 @@ class SpToolCallingManagerTurnBudgetTest {
 
 	@Test
 	void belowL1NothingChanges() {
+		seedFacts(historyWithOldResults());
 		ToolExecutionResult result = this.manager.executeToolCalls(prompt(historyWithOldResults()), response(1000, 0, "c-1"));
 
 		List<Message> history = result.conversationHistory();
@@ -245,6 +288,7 @@ class SpToolCallingManagerTurnBudgetTest {
 
 	@Test
 	void wrapUpTierAppendsInstructionAndArmsTheTurn() {
+		seedFacts(historyWithOldResults());
 		ToolExecutionResult result = this.manager.executeToolCalls(prompt(historyWithOldResults()), response(9600, 0, "c-1"));
 
 		List<Message> history = result.conversationHistory();
@@ -256,10 +300,12 @@ class SpToolCallingManagerTurnBudgetTest {
 
 	@Test
 	void armedBatchDoesNotExecuteNewTools() {
+		seedFacts(historyWithOldResults());
 		List<Message> armedHistory = this.manager
 			.executeToolCalls(prompt(historyWithOldResults()), response(9600, 0, "c-1"))
 			.conversationHistory();
 
+		seedFacts(armedHistory);
 		ToolExecutionResult second = this.manager.executeToolCalls(prompt(armedHistory), response(9600, 0, "c-2"));
 
 		assertThat(this.executed).as("armed 之后新工具不执行").containsExactly("c-1");
@@ -287,12 +333,15 @@ class SpToolCallingManagerTurnBudgetTest {
 	 */
 	@Test
 	void ignoredWrapUpReportsItsOwnBudgetCodeAndReason() {
+		seedFacts(historyWithOldResults());
 		List<Message> armedHistory = this.manager
 			.executeToolCalls(prompt(historyWithOldResults()), response(9600, 0, "c-1"))
 			.conversationHistory();
+		seedFacts(armedHistory);
 		List<Message> skippedHistory = this.manager.executeToolCalls(prompt(armedHistory), response(9600, 0, "c-2"))
 			.conversationHistory();
 
+		seedFacts(skippedHistory);
 		assertThatThrownBy(() -> this.manager.executeToolCalls(prompt(skippedHistory), response(9600, 0, "c-3")))
 			.isInstanceOfSatisfying(StreamViolationException.class, ex -> {
 				assertThat(ex.getCode()).isEqualTo(com.example.configmgr.common.ErrorCodes.TOOL_BUDGET_EXHAUSTED);
@@ -305,20 +354,23 @@ class SpToolCallingManagerTurnBudgetTest {
 
 	@Test
 	void repeatedArmedBatchesStopWithOverflowAfterSettle() {
+		seedFacts(historyWithOldResults());
 		List<Message> armedHistory = this.manager
 			.executeToolCalls(prompt(historyWithOldResults()), response(9600, 0, "c-1"))
 			.conversationHistory();
+		seedFacts(armedHistory);
 		List<Message> skippedHistory = this.manager.executeToolCalls(prompt(armedHistory), response(9600, 0, "c-2"))
 			.conversationHistory();
 
 		// C13 第 5 项：收尾被无视有自己的码（不再是 CONTEXT_OVERFLOW）——"先落定再失败"的语义不变
+		seedFacts(skippedHistory);
 		assertThatThrownBy(() -> this.manager.executeToolCalls(prompt(skippedHistory), response(9600, 0, "c-3")))
 			.isInstanceOfSatisfying(StreamViolationException.class,
 					ex -> assertThat(ex.getCode()).isEqualTo(com.example.configmgr.common.ErrorCodes.TOOL_BUDGET_EXHAUSTED));
 
 		assertThat(this.executed).as("硬停之前一个工具都没有再执行").containsExactly("c-1");
 		RunSnapshot snapshot = this.store.get(RUN_ID);
-		assertThat(String.join("\n", snapshot.getMessageJson())).as("先 settle：被拦下的调用也写进了快照").contains("c-3");
+		assertThat(turnPayloads(lastRunTurn())).as("先 settle：被拦下的调用也写进了 B1 事实").contains("c-3");
 		assertThat(snapshot.getInFlightToolCalls()).isEmpty();
 	}
 
@@ -352,6 +404,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		big.setContextLimitResolver(new ContextLimitResolver((providerId, modelId) -> 15000));
 		big.setContextStateStore(this.contextStore);
 
+		seedFacts(big, historyWithOldResults());
 		ToolExecutionResult result = big.executeToolCalls(prompt(historyWithOldResults()),
 				response(1000, 0, "big-1", "big-2", "big-3", "big-4"));
 
@@ -396,6 +449,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		this.manager.setContextLimitResolver(new ContextLimitResolver((providerId, modelId) -> 10_000));
 		List<Message> pinned = historyWithClearableOldResults();
 
+		seedFacts(pinned);
 		ToolExecutionResult result = this.manager.executeToolCalls(prompt(pinned),
 				response(ContextEstimator.estimateMessages(pinned), 0, "c-1"));
 
@@ -434,6 +488,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		List<Message> pinned = historyWithPinnedBigResults();
 		// 真值 = 这份历史本身的估算（上一跳已经把窗口吃满）—— 这正是 C13 的现场：
 		// 工具已产生副作用、下一跳发不出去，而 keep-tool-pairs 让 L1 一条都清不掉。
+		seedFacts(pinned);
 		ToolExecutionResult result = this.manager.executeToolCalls(prompt(pinned),
 				response(ContextEstimator.estimateMessages(pinned), 0, "c-1"));
 
@@ -462,6 +517,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		this.properties.getContext().setKeepToolPairs(5);
 		this.manager.setContextLimitResolver(new ContextLimitResolver((providerId, modelId) -> 10_000));
 		List<Message> longHistory = historyWithLongTurns();
+		seedFacts(longHistory);
 
 		ToolExecutionResult result = this.manager.executeToolCalls(prompt(longHistory),
 				response(ContextEstimator.estimateMessages(longHistory), 0, "c-1"));
@@ -472,9 +528,8 @@ class SpToolCallingManagerTurnBudgetTest {
 			.isGreaterThan(2);
 		assertThat(oldResultText(history, "c-1")).as("本批结果在").isNotNull();
 		assertPairing(history);
-		RunSnapshot snapshot = this.store.get(RUN_ID);
-		assertThat(this.codec.deserializeAll(snapshot.getMessageJson()))
-			.as("落定的是同一份压缩后的历史（模型看到的 = 快照里的）")
+		assertThat(B1TestFactStore.messagesOf(lastRunTurn()))
+			.as("落定的是同一份压缩后的历史（模型看到的 = B1 事实里的）")
 			.hasSameSizeAs(history);
 	}
 
@@ -493,6 +548,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		this.manager.setContextLimitResolver(new ContextLimitResolver((providerId, modelId) -> 10_000));
 		List<Message> longHistory = historyWithLongTurns();
 
+		seedFacts(longHistory);
 		ToolExecutionResult result = this.manager.executeToolCalls(prompt(longHistory),
 				response(ContextEstimator.estimateMessages(longHistory), 0, "c-1"));
 
@@ -541,6 +597,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		this.manager.setContextLimitResolver(new ContextLimitResolver((providerId, modelId) -> 10_000));
 		List<Message> longHistory = historyWithLongTurns();
 
+		seedFacts(longHistory);
 		this.manager.executeToolCalls(prompt(longHistory),
 				response(ContextEstimator.estimateMessages(longHistory), 0, "c-1"));
 
@@ -596,6 +653,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		this.manager.setContextStateStore(broken);
 		List<Message> history = historyWithClearableOldResults();
 
+		seedFacts(history);
 		ToolExecutionResult result = this.manager.executeToolCalls(prompt(history),
 				response(ContextEstimator.estimateMessages(history), 0, "c-1"));
 
@@ -621,6 +679,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		this.properties.getContext().setReserveTokens(6_000);
 		this.manager.setContextLimitResolver(new ContextLimitResolver((providerId, modelId) -> 10_000));
 		List<Message> longHistory = historyWithLongTurns();
+		seedFacts(longHistory);
 
 		assertThatThrownBy(() -> this.manager.executeToolCalls(prompt(longHistory),
 				response(ContextEstimator.estimateMessages(longHistory), 0, "c-1")))
@@ -630,8 +689,8 @@ class SpToolCallingManagerTurnBudgetTest {
 		// 裁后 = 14313 − 5680 = 8633，8633 + 5000 = 13633 > 10000 ⇒ 裁了也没用 ⇒ 不裁
 		assertThat(this.contextStore.archiveCount()).as("不裁剪就不归档").isZero();
 		assertThat(this.contextStore.contextLedger(SESSION_ID)).isEmpty();
-		assertThat(this.codec.deserializeAll(this.store.get(RUN_ID).getMessageJson()))
-			.as("历史一轮都没丢（模型看到的 = 快照里的）").hasSize(longHistory.size() + 2);
+		assertThat(B1TestFactStore.messagesOf(lastRunTurn()))
+			.as("历史一轮都没丢（模型看到的 = B1 事实里的）").hasSize(longHistory.size() + 2);
 		assertThat(this.executed).as("工具只执行一次").containsExactly("c-1");
 	}
 
@@ -651,6 +710,7 @@ class SpToolCallingManagerTurnBudgetTest {
 			.withUsage(5_000, 0, 3, false, 1_000L, "m", 0, 0, 0));
 		List<Message> longHistory = historyWithLongTurns();
 
+		seedFacts(longHistory);
 		this.manager.executeToolCalls(prompt(longHistory),
 				response(ContextEstimator.estimateMessages(longHistory), 0, "c-1"));
 
@@ -678,14 +738,15 @@ class SpToolCallingManagerTurnBudgetTest {
 		};
 		this.manager.setContextStateStore(broken);
 		List<Message> longHistory = historyWithLongTurns();
+		seedFacts(longHistory);
 
 		assertThatThrownBy(() -> this.manager.executeToolCalls(prompt(longHistory),
 				response(ContextEstimator.estimateMessages(longHistory), 0, "c-1")))
 			.isInstanceOfSatisfying(StreamViolationException.class,
 					ex -> assertThat(ex.getCode()).isEqualTo(StreamViolationException.CONTEXT_OVERFLOW));
 
-		assertThat(this.codec.deserializeAll(this.store.get(RUN_ID).getMessageJson()))
-			.as("截断没记账 ⇒ 不应用；快照里第 1 轮还在").hasSize(longHistory.size() + 2);
+		assertThat(B1TestFactStore.messagesOf(lastRunTurn()))
+			.as("截断没记账 ⇒ 不应用；B1 事实里第 1 轮还在").hasSize(longHistory.size() + 2);
 		assertThat(broken.contextLedger(SESSION_ID)).isEmpty();
 		assertThat(broken.archiveCount()).as("B5：不再写 archive（部分失败窗口只剩状态/台账）").isZero();
 		// N1：记账失败不得把"压过"留在状态里 —— 否则这个会话被永久记成"已 L2/L3 截断过"
@@ -698,6 +759,7 @@ class SpToolCallingManagerTurnBudgetTest {
 	@Test
 	void overflowSettlesExecutedRecordsBeforeFailing() {
 		List<Message> history = historyWithOldResults();
+		seedFacts(history);
 
 		assertThatThrownBy(() -> this.manager.executeToolCalls(prompt(history), response(LIMIT, 0, "c-1")))
 			.isInstanceOfSatisfying(StreamViolationException.class,
@@ -705,7 +767,7 @@ class SpToolCallingManagerTurnBudgetTest {
 
 		assertThat(this.executed).as("工具真的执行过（副作用已发生），只是下一发不发").containsExactly("c-1");
 		RunSnapshot snapshot = this.store.get(RUN_ID);
-		assertThat(String.join("\n", snapshot.getMessageJson())).as("settle 先于失败：已执行记录在快照里")
+		assertThat(turnPayloads(lastRunTurn())).as("settle 先于失败：已执行记录在 B1 事实里")
 			.contains("c-1");
 		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.RUNNING);
 		assertThat(snapshot.getInFlightToolCalls()).isEmpty();
@@ -721,6 +783,7 @@ class SpToolCallingManagerTurnBudgetTest {
 	 */
 	@Test
 	void cancelAfterToolSettlementStopsBeforeNextModelTurn() {
+		seedFacts(historyWithOldResults());
 		when(this.cancellations.cancelState(RUN_ID)).thenAnswer(invocation -> {
 			RunSnapshot snapshot = this.store.get(RUN_ID);
 			return snapshot != null && snapshot.getRound() > 0
@@ -735,7 +798,7 @@ class SpToolCallingManagerTurnBudgetTest {
 
 		assertThat(this.executed).as("工具只执行一次（取消不撤回已发生的副作用）").containsExactly("c-1");
 		RunSnapshot snapshot = this.store.get(RUN_ID);
-		assertThat(String.join("\n", snapshot.getMessageJson())).as("历史先 settle：工具结果已写进快照")
+		assertThat(turnPayloads(lastRunTurn())).as("历史先 settle：工具结果已写进 B1 事实")
 			.contains("c-1");
 		assertThat(snapshot.getInFlightToolCalls()).isEmpty();
 		PendingToolCall entry = this.store.pending(RUN_ID, "c-1");
@@ -753,6 +816,7 @@ class SpToolCallingManagerTurnBudgetTest {
 	 */
 	@Test
 	void unknownCancelStateAfterToolSettlementFailsClosedWithStateUnavailable() {
+		seedFacts(historyWithOldResults());
 		when(this.cancellations.cancelState(RUN_ID)).thenAnswer(invocation -> {
 			RunSnapshot snapshot = this.store.get(RUN_ID);
 			return snapshot != null && snapshot.getRound() > 0
@@ -767,7 +831,7 @@ class SpToolCallingManagerTurnBudgetTest {
 
 		assertThat(this.executed).as("工具只执行一次（UNKNOWN 不撤回已发生的副作用，也不重放）").containsExactly("c-1");
 		RunSnapshot snapshot = this.store.get(RUN_ID);
-		assertThat(String.join("\n", snapshot.getMessageJson())).as("历史先 settle：工具结果已写进快照")
+		assertThat(turnPayloads(lastRunTurn())).as("历史先 settle：工具结果已写进 B1 事实")
 			.contains("c-1");
 		assertThat(snapshot.getInFlightToolCalls()).isEmpty();
 		PendingToolCall entry = this.store.pending(RUN_ID, "c-1");
@@ -783,6 +847,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		List<Message> longHistory = historyWithOldResults();
 		longHistory.add(0, new UserMessage("a".repeat(28000)));
 
+		seedFacts(longHistory);
 		ToolExecutionResult result = this.manager.executeToolCalls(prompt(longHistory), response(3000, 0, "c-1"));
 
 		List<Message> history = result.conversationHistory();
@@ -797,6 +862,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		List<Message> longHistory = historyWithOldResults();
 		longHistory.add(0, new UserMessage("a".repeat(28000)));
 
+		seedFacts(longHistory);
 		ToolExecutionResult result = this.manager.executeToolCalls(prompt(longHistory), responseWithoutUsage("c-1"));
 
 		assertThat(oldResultText(result.conversationHistory(), "old-1"))
@@ -818,12 +884,14 @@ class SpToolCallingManagerTurnBudgetTest {
 		assertThat(ContextEstimator.estimate(hugeOld)).as("旧结果必须足够大：重复计入必然越线").isGreaterThan(3000);
 
 		// 第一跳：上游真值 5000（这 ≈4000 token 的旧结果已经算在 promptTokens 里）
+		seedFacts(historyWithLargeOldResult(hugeOld));
 		List<Message> afterFirst = this.manager
 			.executeToolCalls(prompt(historyWithLargeOldResult(hugeOld)), response(5000, 0, "c-1"))
 			.conversationHistory();
 		assertThat(oldResultText(afterFirst, "old-1")).as("70% 线未到 ⇒ 不清").isEqualTo(hugeOld);
 
 		// 第二跳：同一真值。若 delta 重复计入旧结果 ⇒ nextEst≈9000 > 7000（L1 线）⇒ 会清结果
+		seedFacts(afterFirst);
 		ToolExecutionResult second = this.manager.executeToolCalls(prompt(afterFirst), response(5000, 0, "c-2"));
 
 		List<Message> history = second.conversationHistory();
@@ -859,6 +927,7 @@ class SpToolCallingManagerTurnBudgetTest {
 			}
 		};
 
+		seedFacts(bare, historyWithOldResults());
 		ToolExecutionResult result = bare.executeToolCalls(prompt(historyWithOldResults()),
 				response(7200, 0, "c-9"));
 
@@ -877,6 +946,7 @@ class SpToolCallingManagerTurnBudgetTest {
 	 */
 	@Test
 	void l1ClearWritesCompactionLedgerWithRealAccounting() {
+		seedFacts(historyWithOldResults());
 		ToolExecutionResult result = this.manager.executeToolCalls(prompt(historyWithOldResults()),
 				response(7200, 0, "c-1"));
 
@@ -907,6 +977,7 @@ class SpToolCallingManagerTurnBudgetTest {
 	/** B5：轮内 L1 不再写只写不读的 archive。 */
 	@Test
 	void l1ClearNoLongerWritesArchive() {
+		seedFacts(historyWithOldResults());
 		this.manager.executeToolCalls(prompt(historyWithOldResults()), response(7200, 0, "c-1"));
 
 		assertThat(this.contextStore.archiveCount()).as("B5：不再写 archive").isZero();
@@ -916,6 +987,7 @@ class SpToolCallingManagerTurnBudgetTest {
 	/** `/context` 快照的 level 必须能看到这次轮内 L1（否则"清了但显示没压过"）。 */
 	@Test
 	void l1ClearMarksTheCompactionStateForSnapshotReaders() {
+		seedFacts(historyWithOldResults());
 		this.manager.executeToolCalls(prompt(historyWithOldResults()), response(7200, 0, "c-1"));
 
 		ContextState state = this.contextStore.read(SESSION_ID);
@@ -949,6 +1021,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		this.contextStore.write(SESSION_ID, ContextState.EMPTY
 			.withCompaction(ContextTrigger.Level.L1, 0, 0, "l1_tool_result_clearing", 1_000L)
 			.withUsage(7200, 100, 3, false, 1_000L, "m", 0, 0, 0));
+		seedFacts(historyWithOldResults());
 		List<Message> postClear = this.manager
 			.executeToolCalls(prompt(historyWithOldResults()), response(7200, 100, "c-1"))
 			.conversationHistory();
@@ -979,6 +1052,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		String systemText = "系统人设与工作区快照：" + "设".repeat(3_000);
 		List<ToolCallback> tools = List.of(toolCallback());
 
+		seedFacts(historyWithOldResults());
 		List<Message> postClear = this.manager
 			.executeToolCalls(promptWithPrefix(historyWithOldResults(), systemText, tools), response(7200, 0, "c-1"))
 			.conversationHistory();
@@ -1000,6 +1074,7 @@ class SpToolCallingManagerTurnBudgetTest {
 			.withCompaction(ContextTrigger.Level.L3, 2, 900, "hard_trim", 1_000L)
 			.withUsage(5000, 100, 3, false, 1_000L, "m", 0, 0, 0));
 
+		seedFacts(historyWithOldResults());
 		this.manager.executeToolCalls(prompt(historyWithOldResults()), response(7200, 0, "c-1"));
 
 		ContextState state = this.contextStore.read(SESSION_ID);
@@ -1013,9 +1088,11 @@ class SpToolCallingManagerTurnBudgetTest {
 	/** 重复触发不重复记账：已清成占位符的结果不会再产生一条事件。 */
 	@Test
 	void repeatedBatchesRecordEachRealClearExactlyOnce() {
+		seedFacts(historyWithOldResults());
 		List<Message> first = this.manager.executeToolCalls(prompt(historyWithOldResults()), response(7200, 0, "c-1"))
 			.conversationHistory();
 
+		seedFacts(first);
 		this.manager.executeToolCalls(prompt(first), response(7200, 0, "c-2"));
 
 		List<Map<String, Object>> ledger = this.contextStore.contextLedger(SESSION_ID);
@@ -1034,7 +1111,9 @@ class SpToolCallingManagerTurnBudgetTest {
 	 */
 	@Test
 	void belowThresholdAndWrapUpWriteNoLedgerOrArchive() {
+		seedFacts(historyWithOldResults());
 		this.manager.executeToolCalls(prompt(historyWithOldResults()), response(1000, 0, "c-1"));
+		seedFacts(historyWithOldResults());
 		this.manager.executeToolCalls(prompt(historyWithOldResults()), response(9600, 0, "c-2"));
 
 		assertThat(this.contextStore.ledgerCount()).isZero();
@@ -1060,6 +1139,7 @@ class SpToolCallingManagerTurnBudgetTest {
 		};
 		this.manager.setContextStateStore(broken);
 
+		seedFacts(historyWithOldResults());
 		ToolExecutionResult result = this.manager.executeToolCalls(prompt(historyWithOldResults()), response(7200, 0, "c-1"));
 
 		// ① 历史真的没清（模型看到的东西不因记账失败而少一半）

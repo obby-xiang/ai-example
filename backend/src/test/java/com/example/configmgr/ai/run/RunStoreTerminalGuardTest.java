@@ -188,7 +188,6 @@ class RunStoreTerminalGuardTest {
 		snapshot.setStatus(status);
 		snapshot.setCancelled(cancelled);
 		snapshot.setError(error);
-		snapshot.setMessageJson(List.of());
 		return snapshot;
 	}
 }

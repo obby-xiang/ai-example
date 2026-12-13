@@ -141,16 +141,9 @@ class FirstTurnDriveOwnershipTest {
 			thread.setDaemon(true);
 			return thread;
 		});
-		this.service = new ResilientChatService(this.providerRegistry, this.chatMemory, this.codec, this.store,
+		this.service = com.example.configmgr.ai.run.TestChatServices.create(this.providerRegistry, this.chatMemory, this.codec, this.store,
 				this.registry, this.toolRegistry, this.contextBuilder, this.sessionService, this.properties,
 				this.cancellations, this.beacon, this.watchdogExecutor);
-		com.example.configmgr.ai.history.ConversationTranscriptStore transcript = mock(
-				com.example.configmgr.ai.history.ConversationTranscriptStore.class);
-		when(transcript.readPage(anyString(), org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(),
-				any(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(com.example.configmgr.ai.history.ConversationTranscriptStore.ReadPage.EMPTY);
-		when(transcript.append(anyString(), org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(),
-				org.mockito.ArgumentMatchers.anyList(), org.mockito.ArgumentMatchers.anyLong())).thenReturn(true);
-		org.springframework.test.util.ReflectionTestUtils.setField(this.service, "transcript", transcript);
 		when(this.providerRegistry.current()).thenReturn(this.runtime);
 		when(this.providerRegistry.tryCurrent()).thenReturn(Optional.of(this.runtime));
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
@@ -259,25 +252,20 @@ class FirstTurnDriveOwnershipTest {
 	}
 
 	@Test
-	void l2SummaryBeforeSnapshotCreationDoesNotReleaseTheNewLease() {
-		com.example.configmgr.ai.context.InMemoryContextStateStore contextStore = installL2Compactor();
-		AtomicInteger renewalsAtSummary = new AtomicInteger(-1);
-		when(this.chatModel.call(any(org.springframework.ai.chat.prompt.Prompt.class))).thenAnswer(invocation -> {
+	void firstTurnModelCallBeforeSnapshotKeepsTheNewLeaseWithoutL2Plan() {
+		installL2Compactor();
+		AtomicInteger renewalsAtModelCall = new AtomicInteger(-1);
+		when(this.chatModel.stream(any(org.springframework.ai.chat.prompt.Prompt.class))).thenAnswer(invocation -> {
 			this.renewScheduler.tick();
-			renewalsAtSummary.set((int) this.renewScheduler.activeCount());
-			return new ChatResponse(List.of(new Generation(AssistantMessage.builder()
-					.content("<conversation_summary>旧对话摘要</conversation_summary>").build())));
+			renewalsAtModelCall.set((int) this.renewScheduler.activeCount());
+			return Flux.just(chunk("好了"), terminal());
 		});
 		SseChatEmitter out = this.registry.of(RUN_ID);
 
 		this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null, null), out);
 
-		assertThat(this.compactionPlan.get().action())
-			.as("reason=%s nextEst=%s limit=%s prefixDominated=%s", this.compactionPlan.get().reason(),
-					this.compactionPlan.get().decision().nextEst(), this.compactionPlan.get().decision().limitTokens(),
-					this.compactionPlan.get().prefixDominated())
-			.isEqualTo(com.example.configmgr.ai.context.ContextTrigger.Level.L2);
-		assertThat(renewalsAtSummary.get()).as("快照未建立时不得因存活判据误还新租约").isEqualTo(1);
+		assertThat(this.compactionPlan.get()).as("B2 首轮不再在快照创建前跑 L2 plan").isNull();
+		assertThat(renewalsAtModelCall.get()).as("快照未建立时不得因存活判据误还新租约").isEqualTo(1);
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.DONE);
 	}
 
@@ -303,7 +291,7 @@ class FirstTurnDriveOwnershipTest {
 			history.add(new UserMessage(longTurn));
 			history.add(new AssistantMessage(longTurn));
 		}
-		when(this.chatMemory.get(SESSION_ID)).thenReturn(history);
+		com.example.configmgr.ai.run.TestChatServices.seedHistory(this.service, SESSION_ID, history);
 		return contextStore;
 	}
 
@@ -358,7 +346,7 @@ class FirstTurnDriveOwnershipTest {
 			worker.shutdownNow();
 		}
 
-		verify(this.chatClient, times(1)).prompt();
+		verify(this.chatModel, times(1)).stream(any(org.springframework.ai.chat.prompt.Prompt.class));
 		assertThat(FrameContract.oneOfType(wire.frames(), "done")).as("恰好一条终帧（oneOfType 自带唯一性）")
 			.isNotNull();
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.DONE);
@@ -497,6 +485,8 @@ class FirstTurnDriveOwnershipTest {
 		when(this.requestSpec.toolCallbacks(any(java.util.List.class))).thenReturn(this.requestSpec);
 		when(this.requestSpec.stream()).thenReturn(this.streamSpec);
 		when(this.streamSpec.chatResponse()).thenReturn(Flux.just(chunk("好了"), terminal()));
+		when(this.chatModel.stream(any(org.springframework.ai.chat.prompt.Prompt.class)))
+			.thenAnswer(invocation -> this.streamSpec.chatResponse());
 	}
 
 	private static ChatResponse chunk(String text) {

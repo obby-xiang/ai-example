@@ -111,9 +111,6 @@ class AiTurnLogTraceTest {
 
 	private final AiSessionService sessionService = mock(AiSessionService.class);
 
-	private final com.example.configmgr.ai.history.ConversationTranscriptStore transcript =
-			mock(com.example.configmgr.ai.history.ConversationTranscriptStore.class);
-
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
 	private final ToolActivityBeacon beacon = mock(ToolActivityBeacon.class);
@@ -156,6 +153,7 @@ class AiTurnLogTraceTest {
 		when(this.chatClient.prompt()).thenReturn(this.requestSpec);
 		when(this.requestSpec.stream()).thenReturn(this.streamSpec);
 		when(this.streamSpec.chatResponse()).thenAnswer(invocation -> this.upstream.get());
+		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> this.upstream.get());
 		when(this.chatMemory.get(anyString())).thenReturn(List.of());
 		when(this.contextBuilder.buildContextMessage(any(AiContext.class))).thenReturn("");
 		this.watchdogExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
@@ -163,16 +161,9 @@ class AiTurnLogTraceTest {
 			thread.setDaemon(true);
 			return thread;
 		});
-		this.service = new ResilientChatService(this.providerRegistry, this.chatMemory, this.codec,
+		this.service = com.example.configmgr.ai.run.TestChatServices.create(this.providerRegistry, this.chatMemory, this.codec,
 				this.store, this.registry, this.toolRegistry, this.contextBuilder, this.sessionService,
 				this.properties, this.cancellations, this.beacon, this.watchdogExecutor);
-		org.springframework.test.util.ReflectionTestUtils.setField(this.service, "transcript", this.transcript);
-		when(this.transcript.append(anyString(), org.mockito.ArgumentMatchers.anyLong(),
-				org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyList(),
-				org.mockito.ArgumentMatchers.anyLong())).thenReturn(true);
-		when(this.transcript.readPage(anyString(), org.mockito.ArgumentMatchers.anyLong(),
-				org.mockito.ArgumentMatchers.anyLong(), any(), org.mockito.ArgumentMatchers.eq(500)))
-			.thenReturn(com.example.configmgr.ai.history.ConversationTranscriptStore.ReadPage.EMPTY);
 	}
 
 	@AfterEach

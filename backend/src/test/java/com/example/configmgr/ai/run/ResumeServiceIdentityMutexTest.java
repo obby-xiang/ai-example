@@ -73,7 +73,9 @@ class ResumeServiceIdentityMutexTest {
 
 	private final RunRegistry registry = mock(RunRegistry.class);
 
-	private final ResilientChatService chatService = mock(ResilientChatService.class);
+	private final ResumeTestFixture fixture = new ResumeTestFixture();
+
+	private final ResilientChatService chatService = this.fixture.chatService();
 
 	private final SpToolCallingManager toolCallingManager = mock(SpToolCallingManager.class);
 
@@ -130,7 +132,7 @@ class ResumeServiceIdentityMutexTest {
 			snapshot.setTenantId(identity.tenantId());
 			snapshot.setUserId(identity.userId());
 			snapshot.setContext(AiContext.empty().toMap());
-			snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("继续"))));
+			this.fixture.seedHistory(SESSION_ID, List.of(new UserMessage("继续")));
 			bucket.save(snapshot);
 		}
 	}

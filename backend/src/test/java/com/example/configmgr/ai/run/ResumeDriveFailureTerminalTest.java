@@ -69,7 +69,9 @@ class ResumeDriveFailureTerminalTest {
 
 	private final SseChatEmitter emitter = mock(SseChatEmitter.class);
 
-	private final ResilientChatService chatService = mock(ResilientChatService.class);
+	private final ResumeTestFixture fixture = new ResumeTestFixture();
+
+	private final ResilientChatService chatService = this.fixture.chatService();
 
 	private final ThreadPoolTaskExecutor executor = mock(ThreadPoolTaskExecutor.class);
 
@@ -145,7 +147,7 @@ class ResumeDriveFailureTerminalTest {
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.empty().toMap());
-		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("问题"))));
+		this.fixture.seedHistory(SESSION_ID, List.of(new UserMessage("问题")));
 		this.store.save(snapshot);
 	}
 

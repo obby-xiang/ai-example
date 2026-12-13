@@ -66,7 +66,9 @@ class StartupResumeRunnerSessionGateTest {
 
 	private final MessageJsonCodec codec = new MessageJsonCodec();
 
-	private final ResilientChatService chatService = mock(ResilientChatService.class);
+	private final ResumeTestFixture fixture = new ResumeTestFixture();
+
+	private final ResilientChatService chatService = this.fixture.chatService();
 
 	private final ThreadPoolTaskExecutor executor = mock(ThreadPoolTaskExecutor.class);
 
@@ -107,7 +109,7 @@ class StartupResumeRunnerSessionGateTest {
 		snapshot.setModelId("test-model");
 		snapshot.setContext(AiContext.empty().toMap());
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
-		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("继续"))));
+		this.fixture.seedHistory(SESSION_ID, List.of(new UserMessage("继续")));
 		this.store.save(snapshot);
 		snapshot.setUpdatedAtMs(777L);
 		// 会话门的键按身份分桶（TenantKeyScope）：语料带归属后，抢门的也必须在同一身份下抢

@@ -35,7 +35,7 @@ import static org.mockito.Mockito.when;
  * <p>脚本按首行标记在 Java 侧执行同一语义；pipeline 只用于批量 HMGET。
  */
 @SuppressWarnings({"unchecked", "rawtypes"})
-final class FakeFactRedis {
+public final class FakeFactRedis {
 
     final Map<String, Map<String, String>> hashes = new ConcurrentHashMap<>();
 
@@ -55,7 +55,7 @@ final class FakeFactRedis {
 
     volatile boolean dueRemoveReturnsZero;
 
-    final StringRedisTemplate redis = mock(StringRedisTemplate.class);
+    public final StringRedisTemplate redis = mock(StringRedisTemplate.class);
 
     private final HashOperations<String, Object, Object> hashOps = mock(HashOperations.class);
 
@@ -67,7 +67,7 @@ final class FakeFactRedis {
 
     private final List<Object> pipelineResults = new ArrayList<>();
 
-    FakeFactRedis() {
+    public FakeFactRedis() {
         when(this.redis.opsForHash()).thenReturn(this.hashOps);
         when(this.redis.opsForZSet()).thenReturn(this.zSetOps);
         when(this.redis.opsForValue()).thenReturn(this.valueOps);
@@ -106,6 +106,23 @@ final class FakeFactRedis {
             List<Map.Entry<String, Double>> ordered = new ArrayList<>(target.entrySet());
             ordered.sort(Comparator.<Map.Entry<String, Double>>comparingDouble(Map.Entry::getValue)
                     .thenComparing(Map.Entry::getKey));
+            int from = (int) Math.max(0, start);
+            int to = end < 0 ? ordered.size() + (int) end : (int) end;
+            Set<String> out = new LinkedHashSet<>();
+            for (int i = from; i <= to && i < ordered.size(); i++) {
+                out.add(ordered.get(i).getKey());
+            }
+            return out;
+        });
+        when(this.zSetOps.reverseRange(anyString(), org.mockito.ArgumentMatchers.anyLong(),
+                org.mockito.ArgumentMatchers.anyLong())).thenAnswer(invocation -> {
+            Map<String, Double> target = this.zsets.getOrDefault(
+                    String.valueOf((Object) invocation.getArgument(0)), Map.of());
+            long start = ((Number) invocation.getArgument(1)).longValue();
+            long end = ((Number) invocation.getArgument(2)).longValue();
+            List<Map.Entry<String, Double>> ordered = new ArrayList<>(target.entrySet());
+            ordered.sort(Comparator.<Map.Entry<String, Double>>comparingDouble(Map.Entry::getValue)
+                    .thenComparing(Map.Entry::getKey).reversed());
             int from = (int) Math.max(0, start);
             int to = end < 0 ? ordered.size() + (int) end : (int) end;
             Set<String> out = new LinkedHashSet<>();
@@ -289,6 +306,9 @@ final class FakeFactRedis {
         if (text.contains("FACT_CREATE")) {
             return factCreate(keys, args);
         }
+        if (text.contains("FACT_REPLACE")) {
+            return factReplace(keys, args);
+        }
         if (text.contains("FACT_APPEND")) {
             return factAppend(keys, args);
         }
@@ -456,6 +476,118 @@ final class FakeFactRedis {
             }
             if (!clientRequestId.isEmpty()) {
                 metaHash.put("req:" + clientRequestId, String.valueOf(args[6]));
+            }
+            metaHash.put("epoch", Long.toString(nextEpoch));
+            metaHash.put("version", Long.toString(Long.parseLong(
+                    metaHash.getOrDefault("version", "0")) + 1));
+            this.ttls.put(meta, Duration.ofMillis(expiresAt
+                    + Long.parseLong(String.valueOf(args[4])) - now));
+            this.ttls.put(turns, Duration.ofMillis(expiresAt
+                    + Long.parseLong(String.valueOf(args[5])) - now));
+            this.ttls.put(turnKey, Duration.ofMillis(expiresAt
+                    + Long.parseLong(String.valueOf(args[5])) - now));
+            return nextEpoch;
+        }
+    }
+
+    private Long factReplace(List<String> keys, Object[] args) {
+        String meta = keys.get(0);
+        String turns = keys.get(1);
+        String turnKey = keys.get(2);
+        String guard = keys.get(3);
+        if (exists(guard)) {
+            return -1L;
+        }
+        Map<String, String> metaHash = hash(meta);
+        long now = Long.parseLong(String.valueOf(args[2]));
+        String currentExpires = metaHash.get("expiresAt");
+        if (currentExpires != null && now >= Long.parseLong(currentExpires)) {
+            return -5L;
+        }
+        String ownerTenant = metaHash.get("tenantId");
+        if (ownerTenant == null
+                || !ownerTenant.equals(String.valueOf(args[0]))
+                || !String.valueOf(args[1]).equals(metaHash.get("userId"))) {
+            return -2L;
+        }
+        if (!"1".equals(metaHash.get("schemaVersion"))) {
+            return -6L;
+        }
+        synchronized (metaHash) {
+            long expiresAt = Long.parseLong(currentExpires);
+            long currentEpoch = Long.parseLong(metaHash.getOrDefault("epoch", "1"));
+            String clientRequestId = String.valueOf(args[9]);
+            long requestedEpoch = Long.parseLong(String.valueOf(args[8]));
+            if (requestedEpoch <= 0 || requestedEpoch != currentEpoch) {
+                return -4L;
+            }
+            TurnFact fact = read(String.valueOf(args[7]), TurnFact.class);
+            java.util.Map<String, Boolean> calls = new java.util.HashMap<>();
+            java.util.Map<String, Boolean> results = new java.util.HashMap<>();
+            String previousKind = null;
+            String previousId = null;
+            for (MessageFact message : fact.messages()) {
+                for (PartFact part : message.parts()) {
+                    if ("tool_call".equals(part.kind())) {
+                        if (calls.put(part.partId(), Boolean.TRUE) != null) {
+                            return -10L;
+                        }
+                        String priorTurn = metaHash.get("tool:" + part.partId());
+                        if (priorTurn != null && !priorTurn.equals(fact.turnId())) {
+                            return -7L;
+                        }
+                    } else if ("tool_result".equals(part.kind())) {
+                        if (results.put(part.partId(), Boolean.TRUE) != null) {
+                            return -8L;
+                        }
+                        if (!calls.containsKey(part.partId())) {
+                            return -9L;
+                        }
+                        if (!"tool_call".equals(previousKind)
+                                || !part.partId().equals(previousId)) {
+                            return -12L;
+                        }
+                    }
+                    previousKind = part.kind();
+                    previousId = part.partId();
+                }
+            }
+            if ("DONE".equals(fact.status()) || "FINAL".equals(fact.status())) {
+                for (String callId : calls.keySet()) {
+                    if (!results.containsKey(callId)
+                            && !metaHash.containsKey("pendingTool:" + callId)) {
+                        return -11L;
+                    }
+                }
+            }
+            long nextEpoch = currentEpoch + 1;
+            String existingSeq = hash(turnKey).get("turnSeq");
+            long seq = existingSeq != null ? Long.parseLong(existingSeq)
+                    : Long.parseLong(metaHash.getOrDefault("turnSeq", "0")) + 1;
+            List<MessageFact> messages = new ArrayList<>();
+            long messageSeq = 0L;
+            for (MessageFact message : fact.messages()) {
+                messageSeq++;
+                List<PartFact> parts = new ArrayList<>();
+                int partSeq = 0;
+                for (PartFact part : message.parts()) {
+                    parts.add(part.withPartSeq(++partSeq));
+                }
+                messages.add(new MessageFact(message.messageId(), messageSeq,
+                        message.role(), message.status(), parts, message.metadata()));
+            }
+            TurnFact stored = new TurnFact(fact.turnId(), seq, nextEpoch,
+                    fact.clientRequestId(), fact.startedAt(), fact.status(), messages);
+            metaHash.put("turnSeq", Long.toString(seq));
+            hash(turnKey).put("fact", write(stored));
+            hash(turnKey).put("turnSeq", Long.toString(seq));
+            hash(turnKey).put("epoch", Long.toString(nextEpoch));
+            zset(turns).put(fact.turnId(), (double) seq);
+            for (String callId : calls.keySet()) {
+                metaHash.put("tool:" + callId, fact.turnId());
+            }
+            if (!clientRequestId.isEmpty()) {
+                metaHash.put("req:" + clientRequestId, fact.turnId());
             }
             metaHash.put("epoch", Long.toString(nextEpoch));
             metaHash.put("version", Long.toString(Long.parseLong(

@@ -133,7 +133,7 @@ class CancelRepairOutcomeTest {
 		when(this.sessionGate.release(anyString(), anyString(), anyString())).thenReturn(true);
 		when(this.relay.relay(any(TerminalOutbox.class), eq(false)))
 			.thenReturn(new TerminalOutboxRelay.Result(true, true, 1, 1, null));
-		this.service = new ResilientChatService(this.providerRegistry, this.chatMemory, this.codec, this.store,
+		this.service = com.example.configmgr.ai.run.TestChatServices.create(this.providerRegistry, this.chatMemory, this.codec, this.store,
 				this.registry, this.toolRegistry, this.contextBuilder, this.sessionService, this.properties,
 				this.cancellations, this.beacon, this.watchdogExecutor);
 		this.service.setParkSettlement(this.parkSettlement);
@@ -237,7 +237,8 @@ class CancelRepairOutcomeTest {
 	}
 
 	private void assertPositiveEffects() {
-		assertThat(this.memoryWrites).as("成功结局必须收敛记忆").isNotEmpty();
+		assertThat(com.example.configmgr.ai.run.TestChatServices.factsOf(this.service).appendedTurns())
+			.as("成功结局必须收敛 B1 事实").isNotEmpty();
 		verify(this.parkSettlement, times(1)).settleCancelledToolCalls(eq(RUN_ID), anyList());
 		verify(this.parkSettlement, times(1)).clearRunState(RUN_ID);
 		verify(this.beacon, times(1)).clearRun(RUN_ID);
@@ -250,9 +251,11 @@ class CancelRepairOutcomeTest {
 		assertThat(after.getStatus()).as(label + "：不得改写 run 终态").isEqualTo(RunSnapshot.CANCELLED);
 		assertThat(after.isCancelled()).isTrue();
 		assertThat(after.getAssistantContent()).as(label + "：不得改写 run 权威正文").isEqualTo("权威正文");
-		assertThat(after.getMessageJson()).as(label + "：不得把成功正文写进 run 历史")
-			.hasSize(2)
-			.noneMatch(json -> json.contains("成功正文"));
+		assertThat(com.example.configmgr.ai.run.TestChatServices.factsOf(this.service).turns(SESSION_ID)
+			.stream().flatMap(turn -> turn.messages().stream())
+			.flatMap(message -> message.parts().stream())
+			.noneMatch(part -> part.payload() != null && part.payload().contains("成功正文")))
+			.as(label + "：不得把成功正文写进 B1 历史").isTrue();
 		assertThat(this.service.cancelDoneArchived(RUN_ID)).as(label + "：不得声称取消终帧已归档").isFalse();
 		String payloadBefore = this.store.readTerminalOutbox(RUN_ID).payload().toJson();
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
@@ -290,8 +293,8 @@ class CancelRepairOutcomeTest {
 		snapshot.setStatus(RunSnapshot.CANCELLED);
 		snapshot.setCancelled(true);
 		snapshot.setAssistantContent("权威正文");
-		snapshot.setMessageJson(this.codec.serializeAll(
-				List.of(new SystemMessage("系统提示"), new UserMessage("按原语执行一次。"))));
+		com.example.configmgr.ai.run.TestChatServices.seedHistory(this.service, SESSION_ID,
+				List.of(new SystemMessage("系统提示"), new UserMessage("按原语执行一次。")));
 		this.store.save(snapshot);
 	}
 

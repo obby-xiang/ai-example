@@ -33,6 +33,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.publisher.Flux;
 
 import java.util.List;
@@ -125,7 +126,7 @@ class CancelDuringRetryBackoffTest {
 	private ResilientChatService service;
 
 	private ResilientChatService buildService(RunRegistry runRegistry) {
-		return new ResilientChatService(this.providerRegistry, this.chatMemory, this.codec, this.store, runRegistry,
+		return com.example.configmgr.ai.run.TestChatServices.create(this.providerRegistry, this.chatMemory, this.codec, this.store, runRegistry,
 				this.toolRegistry, this.contextBuilder, this.sessionService, this.properties, this.cancellations,
 				this.beacon, this.watchdogExecutor);
 	}
@@ -441,17 +442,11 @@ class CancelDuringRetryBackoffTest {
 		RunRegistry frameRegistry = new RunRegistry(this.store, null, frames, null, null, null);
 		ResilientChatService svc = buildService(frameRegistry);
 		svc.setCancelFinalizer(newFinalizer());
-		List<List<Message>> memoryWrites = new CopyOnWriteArrayList<>();
-		doAnswer(invocation -> {
-			memoryWrites.add(List.copyOf((List<Message>) invocation.getArgument(1)));
-			return null;
-		}).when(this.chatMemory).add(anyString(), anyList());
 
 		// 另一实例已取消的权威历史：半截正文 + 归档尚无终帧
 		RunSnapshot cancelled = this.store.get(RUN_ID);
 		cancelled.setAssistantContent("半截正文");
-		cancelled.setMessageJson(
-				this.codec.serializeAll(List.of(new SystemMessage("系统提示"), new UserMessage("按原语执行一次。"))));
+		TestChatServices.factsOf(svc).seedHistory(SESSION_ID, RUN_ID, List.of(new UserMessage("按原语执行一次。")));
 		this.store.save(cancelled);
 		((CopyStore) this.store).cancelJustBeforeDoneCommit = true;
 
@@ -460,10 +455,10 @@ class CancelDuringRetryBackoffTest {
 
 		RunSnapshot after = this.store.get(RUN_ID);
 		assertThat(after.getStatus()).isEqualTo(RunSnapshot.CANCELLED);
-		// 快照 messageJson 是 JSON 字符串列表（不是 Message 对象）：直接按正文字面量断言
-		List<String> snapshotJson = after.getMessageJson();
-		assertThat(snapshotJson).as("成功正文不得被合成进停止历史").noneMatch(json -> json.contains("完整回答"));
-		// repair 不写 ai:run：取消历史的权威事实由 outbox→transcript 承接，直接断言其内容。
+		List<String> persistedTexts = persistedHistory(svc, RUN_ID).stream().map(Message::getText)
+			.filter(Objects::nonNull).toList();
+		assertThat(persistedTexts).as("成功正文不得被合成进停止历史").noneMatch(text -> text.contains("完整回答"));
+		// repair 不写 ai:run：取消历史的权威事实由 outbox→B1 承接，直接断言其内容。
 		RunStore.TerminalOutboxState outbox = this.store.readTerminalOutbox(RUN_ID);
 		assertThat(outbox).as("repair 必须留下承接取消历史的 outbox").isNotNull();
 		assertThat(outboxText(outbox)).as("outbox 必须承接权威半截正文").contains("半截正文");
@@ -474,17 +469,14 @@ class CancelDuringRetryBackoffTest {
 				outbox.payload().toJson());
 		assertThat(resumed.result()).isEqualTo(RunStore.TerminalRepairResult.RESUMED);
 		assertThat(((CopyStore) this.store).cancelledRepairClaims()).as("RESUMED 不算新 claim").isEqualTo(1);
-		// outbox→transcript 链必须真正写入权威半截正文（relay 用受控 transcript 捕获 append）。
-		List<TranscriptEntry> appended = replayOutboxToTranscript(outbox.payload());
-		assertThat(appended.stream().map(CancelDuringRetryBackoffTest::entryText).toList())
-			.as("transcript 必须承接权威半截正文").anySatisfy(text -> assertThat(text).contains("半截正文"));
-		assertThat(appended.stream().map(CancelDuringRetryBackoffTest::entryText).toList())
-			.as("transcript 不得承接成功正文").noneMatch(text -> text.contains("完整回答"));
-		List<String> memoryTexts = memoryWrites.stream().flatMap(List::stream).map(Message::getText)
-			.filter(Objects::nonNull).toList();
-		assertThat(memoryTexts).as("chat memory 是整窗覆盖：不得把成功正文写进去")
+		// outbox→B1 链必须真正承接权威半截正文（relay 用同一份 B1 事实校验）。
+		List<Message> replayed = replayOutboxToTranscript(svc, outbox.payload());
+		List<String> replayedTexts = replayed.stream().map(Message::getText).filter(Objects::nonNull).toList();
+		assertThat(replayedTexts).as("B1 事实必须承接权威半截正文").anyMatch(text -> text.contains("半截正文"));
+		assertThat(replayedTexts).as("B1 事实不得承接成功正文").noneMatch(text -> text.contains("完整回答"));
+		assertThat(persistedTexts).as("B1 是整轮事实：不得把成功正文写进去")
 			.noneMatch(text -> text.contains("完整回答"));
-		assertThat(memoryTexts).as("停止记忆取权威半截正文，而不是成功 accumulator")
+		assertThat(persistedTexts).as("停止事实取权威半截正文，而不是成功 accumulator")
 			.anyMatch(text -> text.contains("半截正文"));
 		assertThat(doneFrames(frames.readFrom(RUN_ID, 0, 0))).as("取消终帧仍恰一条")
 			.hasSize(1)
@@ -498,17 +490,11 @@ class CancelDuringRetryBackoffTest {
 		RunRegistry frameRegistry = new RunRegistry(this.store, null, frames, null, null, null);
 		ResilientChatService svc = buildService(frameRegistry);
 		svc.setCancelFinalizer(newFinalizer());
-		List<List<Message>> memoryWrites = new CopyOnWriteArrayList<>();
-		doAnswer(invocation -> {
-			memoryWrites.add(List.copyOf((List<Message>) invocation.getArgument(1)));
-			return null;
-		}).when(this.chatMemory).add(anyString(), anyList());
 		RunSnapshot cancelled = this.store.get(RUN_ID);
 		cancelled.setStatus(RunSnapshot.CANCELLED);
 		cancelled.setCancelled(true);
 		cancelled.setAssistantContent("权威半截");
-		cancelled.setMessageJson(
-				this.codec.serializeAll(List.of(new SystemMessage("系统提示"), new UserMessage("按原语执行一次。"))));
+		TestChatServices.factsOf(svc).seedHistory(SESSION_ID, RUN_ID, List.of(new UserMessage("按原语执行一次。")));
 		this.store.save(cancelled);
 		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> {
 			this.streams.incrementAndGet();
@@ -520,8 +506,10 @@ class CancelDuringRetryBackoffTest {
 		assertThat(this.streams.get()).as("必须实际走到成功收尾前的取消检查").isEqualTo(1);
 		RunSnapshot after = this.store.get(RUN_ID);
 		assertThat(after.getStatus()).isEqualTo(RunSnapshot.CANCELLED);
-		assertThat(after.getMessageJson()).noneMatch(json -> json.contains("迟到成功正文"));
-		// repair 不写 ai:run：权威取消历史由 outbox 承接；记忆断言仍保留。
+		List<String> persistedTexts = persistedHistory(svc, RUN_ID).stream().map(Message::getText)
+			.filter(Objects::nonNull).toList();
+		assertThat(persistedTexts).noneMatch(text -> text.contains("迟到成功正文"));
+		// repair 不写 ai:run：权威取消历史由 outbox 承接；B1 事实断言仍保留。
 		RunStore.TerminalOutboxState outbox = this.store.readTerminalOutbox(RUN_ID);
 		assertThat(outbox).as("repair 必须留下承接取消历史的 outbox").isNotNull();
 		assertThat(outboxText(outbox)).as("outbox 必须承接权威半截正文").contains("权威半截");
@@ -530,11 +518,9 @@ class CancelDuringRetryBackoffTest {
 			.as("纯 repair 场景不得有普通取消终态提交").isZero();
 		assertThat(((CopyStore) this.store).cancelledRepairClaims())
 			.as("纯 repair 场景只允许一次修复 claim").isEqualTo(1);
-		assertThat(memoryWrites).as("记忆收敛必须实际发生，不能空断言").isNotEmpty();
-		List<String> memoryTexts = memoryWrites.stream().flatMap(List::stream).map(Message::getText)
-			.filter(Objects::nonNull).toList();
-		assertThat(memoryTexts).noneMatch(text -> text.contains("迟到成功正文"));
-		assertThat(memoryTexts).anyMatch(text -> text.contains("权威半截"));
+		assertThat(persistedTexts).as("B1 事实收敛必须实际发生，不能空断言").isNotEmpty();
+		assertThat(persistedTexts).noneMatch(text -> text.contains("迟到成功正文"));
+		assertThat(persistedTexts).anyMatch(text -> text.contains("权威半截"));
 		assertThat(doneFrames(frames.readFrom(RUN_ID, 0, 0))).hasSize(1)
 			.allSatisfy(frame -> assertThat(frame).containsEntry("cancelled", true));
 		assertThat(doneFrames(wire)).hasSize(1);
@@ -559,23 +545,24 @@ class CancelDuringRetryBackoffTest {
 			.map(CancelDuringRetryBackoffTest::entryText).toList());
 	}
 
-	/** 用受控 transcript 真跑一遍 outbox relay，返回实际 append 的条目。 */
-	private List<TranscriptEntry> replayOutboxToTranscript(TerminalOutbox outbox) {
-		ConversationTranscriptStore transcript = mock(ConversationTranscriptStore.class);
-		AtomicReference<List<TranscriptEntry>> appended = new AtomicReference<>(List.of());
-		when(transcript.readPage(anyString(), anyLong(), anyLong(), any(), anyInt())).thenAnswer(invocation ->
-			new ConversationTranscriptStore.ReadPage(appended.get(), appended.get().size(), 1L, null, false, false));
-		when(transcript.append(anyString(), anyLong(), anyLong(), anyList(), anyLong())).thenAnswer(invocation -> {
-			List<TranscriptEntry> entries = invocation.getArgument(3);
-			appended.set(List.copyOf(entries));
-			return true;
-		});
+	/** 用受控 B1 真跑一遍 outbox relay，返回本轮事实消息。 */
+	private List<Message> replayOutboxToTranscript(ResilientChatService svc, TerminalOutbox outbox) {
 		// B1 的替身不维护 session→current：按"他轮/已清理"口径放行 relay 的严格清理步骤。
 		RunStore relayStore = spy(this.store);
 		doReturn(true).when(relayStore).clearSessionCurrentStrict(anyString(), anyString());
-		TerminalOutboxRelay.Result relayed = new TerminalOutboxRelay(relayStore, transcript).relay(outbox, false);
-		assertThat(relayed.completed()).as("outbox→transcript relay 必须完成").isTrue();
-		return appended.get();
+		TerminalOutboxRelay relay = new TerminalOutboxRelay(relayStore);
+		ReflectionTestUtils.setField(relay, "conversationFactStore", TestChatServices.factsOf(svc));
+		TerminalOutboxRelay.Result relayed = relay.relay(outbox, false);
+		assertThat(relayed.completed()).as("outbox→B1 relay 必须完成").isTrue();
+		return persistedHistory(svc, outbox.runId());
+	}
+
+	private List<Message> persistedHistory(ResilientChatService svc, String runId) {
+		return TestChatServices.factsOf(svc).turns(SESSION_ID).stream()
+			.filter(turn -> runId.equals(turn.turnId()))
+			.reduce((first, second) -> second)
+			.map(B1TestFactStore::messagesOf)
+			.orElseThrow(() -> new AssertionError("B1 没有本轮 turn: " + runId));
 	}
 
 	/** 真实交棒器（生产同款：{@link CancelledRunFinalizer#finalizeMonitor} 条带化、per-run 恒定）。 */

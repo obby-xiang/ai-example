@@ -280,7 +280,7 @@ class TranscriptWritePointsTest {
 	}
 
 	@Test
-	void terminalOutboxRelayWritesProjectorEntriesIdempotentlyByEntryId() {
+	void terminalOutboxRelayConfirmsB1TurnBeforeCompleting() {
 		UiRunProjector projector = new UiRunProjector(RUN_ID);
 		projector.recordFrame(frame("start", "sessionId", SESSION_ID), 1L);
 		projector.recordFrame(frame("message_start", "kind", "text"), 2L);
@@ -291,24 +291,16 @@ class TranscriptWritePointsTest {
 		TerminalOutbox outbox = new TerminalOutbox(RUN_ID, SESSION_ID, TENANT, USER, 0L, RunSnapshot.DONE, 2L,
 				entries, false, 1L);
 		RunStore store = mock(RunStore.class);
-		ConversationTranscriptStore transcript = mock(ConversationTranscriptStore.class);
-		TerminalOutboxRelay relay = new TerminalOutboxRelay(store, transcript);
+		TerminalOutboxRelay relay = new TerminalOutboxRelay(store);
 
-		when(transcript.readPage(SESSION_ID, TENANT, USER, null, 500))
-			.thenReturn(page(List.of(entries.getFirst())));
-		when(transcript.append(eq(SESSION_ID), eq(TENANT), eq(USER), any(), eq(0L))).thenReturn(true);
-
+		OutboxRelayTestSupport.bindNoFact(relay, SESSION_ID);
 		TerminalOutboxRelay.Result partial = relay.relay(outbox, false);
 
 		assertThat(partial.completed()).isFalse();
-		ArgumentCaptor<List<TranscriptEntry>> appended = ArgumentCaptor.forClass(List.class);
-		verify(transcript).append(eq(SESSION_ID), eq(TENANT), eq(USER), appended.capture(), eq(0L));
-		assertThat(appended.getValue()).extracting(TranscriptEntry::entryId)
-			.as("已确认的用户条目不得重复写入，只补缺失的 assistant")
-			.containsExactly(entries.get(1).entryId());
+		assertThat(partial.reason()).isEqualTo("FACT_NOT_WRITTEN");
+		verify(store, never()).markTerminalOutboxHistoryWritten(RUN_ID);
 
-		when(transcript.readPage(SESSION_ID, TENANT, USER, null, 500))
-			.thenReturn(page(entries));
+		OutboxRelayTestSupport.bindFactTurn(relay, SESSION_ID, RUN_ID);
 		when(store.markTerminalOutboxHistoryWritten(RUN_ID)).thenReturn(true);
 		when(store.clearSessionCurrentStrict(SESSION_ID, RUN_ID)).thenReturn(true);
 		when(store.deleteTerminalOutbox(RUN_ID, 0L)).thenReturn(true);
@@ -320,7 +312,6 @@ class TranscriptWritePointsTest {
 		verify(store).markTerminalOutboxHistoryWritten(RUN_ID);
 		verify(store).clearSessionCurrentStrict(SESSION_ID, RUN_ID);
 		verify(store).deleteTerminalOutbox(RUN_ID, 0L);
-		verify(transcript, times(1)).append(eq(SESSION_ID), eq(TENANT), eq(USER), any(), eq(0L));
 	}
 
 	@Test
@@ -341,7 +332,8 @@ class TranscriptWritePointsTest {
 		SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, runRegistry, gate,
 				mock(ToolRegistry.class), this.codec, mock(ToolActivityBeacon.class),
 				mock(CancellationRegistry.class), new ToolResultLimiter(this.properties), List.of());
-		manager.setConversationTranscriptStore(this.transcript);
+		com.example.configmgr.ai.run.B1TestFactStore facts = new com.example.configmgr.ai.run.B1TestFactStore();
+		ReflectionTestUtils.setField(manager, "conversationFactStore", facts);
 		RunSnapshot snapshot = snapshot();
 		when(this.store.get(RUN_ID)).thenReturn(snapshot);
 		when(this.store.isWritePermitted(eq(RUN_ID), eq("transcript"))).thenReturn(true);
@@ -379,22 +371,15 @@ class TranscriptWritePointsTest {
 			saveLengths.add(deltaLengths(frames.readFrom(RUN_ID, 0L, 0)));
 			return null;
 		}).when(this.store).saveSuspended(eq(RUN_ID), any(), any(), anyList(), anyList(), eq(this.codec), any());
-		List<int[]> appendLengths = new ArrayList<>();
-		doAnswer(invocation -> {
-			appendLengths.add(deltaLengths(frames.readFrom(RUN_ID, 0L, 0)));
-			return true;
-		}).when(this.transcript).append(anyString(), anyLong(), anyLong(), any(), anyLong());
-
 		ReflectionTestUtils.invokeMethod(manager, "persistSuspendedBatch", state, List.of(pending));
 
 		assertThat(saveLengths).singleElement().satisfies(lengths -> {
 			assertThat(lengths[0]).as("saveSuspended 前归档 reasoning 已含尾段").isEqualTo(398);
 			assertThat(lengths[1]).as("saveSuspended 前尚无正文").isZero();
 		});
-		assertThat(appendLengths).singleElement().satisfies(lengths -> {
-			assertThat(lengths[0]).as("park transcript 回调时归档 reasoning 已含尾段").isEqualTo(398);
-			assertThat(lengths[1]).as("park transcript 回调时尚无正文").isZero();
-		});
+		assertThat(facts.appendedPending())
+			.extracting(com.example.configmgr.ai.fact.PendingCardFact::toolCallId)
+			.contains("park-1");
 	}
 
 	@Test
@@ -402,7 +387,8 @@ class TranscriptWritePointsTest {
 		SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, mock(RunRegistry.class),
 				mock(ConfirmGate.class), mock(ToolRegistry.class), this.codec, mock(ToolActivityBeacon.class),
 				mock(CancellationRegistry.class), new ToolResultLimiter(this.properties), List.of());
-		manager.setConversationTranscriptStore(this.transcript);
+		ReflectionTestUtils.setField(manager, "conversationFactStore",
+				new com.example.configmgr.ai.run.B1TestFactStore());
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId(RUN_ID);
 		snapshot.setSessionId(SESSION_ID);
@@ -414,8 +400,7 @@ class TranscriptWritePointsTest {
 				.toolCalls(List.of(new AssistantMessage.ToolCall("anon-park", "function", "list_tasks", "{}")))
 				.build();
 
-		ReflectionTestUtils.invokeMethod(manager, "recordPendingTranscript", RUN_ID, snapshot,
-				new Prompt(List.of(new UserMessage("原话"))), assistant, List.of(pending));
+		ReflectionTestUtils.invokeMethod(manager, "recordPendingFacts", RUN_ID, snapshot, List.of(pending));
 
 		verify(this.transcript, never()).append(anyString(), anyLong(), anyLong(), any(), anyLong());
 	}
@@ -442,10 +427,10 @@ class TranscriptWritePointsTest {
 		snapshot.setInFlightToolCalls(List.of(inFlight));
 		when(this.store.pending(RUN_ID, "export-rejected")).thenReturn(settled);
 
-		ReflectionTestUtils.invokeMethod(newChatService(), "persistCancelledSnapshot", RUN_ID, SESSION_ID,
+		Object persistence = ReflectionTestUtils.invokeMethod(newChatService(), "persistCancelledSnapshot", RUN_ID, SESSION_ID,
 				accumulator(""), 1, snapshot, "", true, null);
-
-		List<Message> cancelled = this.codec.deserializeAll(snapshot.getMessageJson());
+		@SuppressWarnings("unchecked")
+		List<Message> cancelled = (List<Message>) ReflectionTestUtils.getField(persistence, "history");
 		AssistantMessage assistant = cancelled.stream().filter(message -> message instanceof AssistantMessage candidate
 				&& candidate.hasToolCalls()).map(AssistantMessage.class::cast).findFirst().orElseThrow();
 		assertThat(assistant.getToolCalls().getFirst().arguments()).isEqualTo(latest);
@@ -464,17 +449,17 @@ class TranscriptWritePointsTest {
 		RunSnapshot snapshot = cancellationSnapshot(List.of(new UserMessage("原话")));
 		snapshot.setInFlightToolCalls(List.of(inFlight));
 
-		ReflectionTestUtils.invokeMethod(newChatService(), "persistCancelledSnapshot", RUN_ID, SESSION_ID,
+		Object persistence = ReflectionTestUtils.invokeMethod(newChatService(), "persistCancelledSnapshot", RUN_ID, SESSION_ID,
 				accumulator(""), 1, snapshot, "", true, null);
-
-		List<Message> cancelled = this.codec.deserializeAll(snapshot.getMessageJson());
+		@SuppressWarnings("unchecked")
+		List<Message> cancelled = (List<Message>) ReflectionTestUtils.getField(persistence, "history");
 		AssistantMessage assistant = cancelled.stream().filter(message -> message instanceof AssistantMessage candidate
 				&& candidate.hasToolCalls()).map(AssistantMessage.class::cast).findFirst().orElseThrow();
 		assertThat(assistant.getToolCalls().getFirst().arguments()).isEqualTo(inFlight.getArguments());
 	}
 
 	private ResilientChatService newChatService() {
-		return new ResilientChatService(mock(AiProviderRegistry.class), mock(ChatMemory.class), this.codec,
+		return com.example.configmgr.ai.run.TestChatServices.create(mock(AiProviderRegistry.class), mock(ChatMemory.class), this.codec,
 				this.store, mock(RunRegistry.class), mock(ToolRegistry.class), mock(ContextBuilder.class),
 				mock(AiSessionService.class), this.properties, mock(CancellationRegistry.class),
 				mock(ToolActivityBeacon.class), mock(ScheduledExecutorService.class));
@@ -484,7 +469,6 @@ class TranscriptWritePointsTest {
 		RunSnapshot snapshot = snapshot();
 		snapshot.setStatus(RunSnapshot.RUNNING);
 		snapshot.setModelId("test-model");
-		snapshot.setMessageJson(this.codec.serializeAll(history));
 		snapshot.setInFlightToolCalls(List.of());
 		when(this.store.get(RUN_ID)).thenReturn(snapshot);
 		return snapshot;

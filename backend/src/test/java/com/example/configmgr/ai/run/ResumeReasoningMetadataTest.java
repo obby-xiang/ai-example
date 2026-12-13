@@ -90,7 +90,9 @@ class ResumeReasoningMetadataTest {
 
 	private final SseChatEmitter emitter = mock(SseChatEmitter.class);
 
-	private final ResilientChatService chatService = mock(ResilientChatService.class);
+	private final ResumeTestFixture fixture = new ResumeTestFixture();
+
+	private final ResilientChatService chatService = this.fixture.chatService();
 
 	private final SpToolCallingManager toolCallingManager = mock(SpToolCallingManager.class);
 
@@ -296,8 +298,8 @@ class ResumeReasoningMetadataTest {
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.empty().toMap());
-		snapshot.setMessageJson(this.codec.serializeAll(
-				List.of(new SystemMessage("系统提示"), new UserMessage("请启动导出"))));
+		this.fixture.seedHistory(SESSION_ID,
+				List.of(new SystemMessage("系统提示"), new UserMessage("请启动导出")));
 		snapshot.setAssistantContent("");
 		snapshot.setAssistantMetadata(metadata);
 		snapshot.setInFlightToolCalls(new ArrayList<>(List.of(entry())));

@@ -320,7 +320,7 @@ public class AiProviderRegistry {
         OpenAiChatOptions options = buildOptions(effectiveModel, effectiveOverrides,
                 this.configService.requestExtraBody(base.providerId(), effectiveModel));
         ChatModel model = newModel(base.api(), options, base.providerId());
-        ChatClient client = ChatClient.builder(model).defaultAdvisors(this.memoryAdvisor).build();
+        ChatClient client = ChatClient.builder(model).build();
         return new ProviderRuntime(base.providerId(), base.providerCode(), effectiveModel, base.baseUrl(),
                 base.completionsPath(), base.runtimeKey(), options, base.api(), model, client);
     }
@@ -364,7 +364,7 @@ public class AiProviderRegistry {
         options.setMaxTokens(frozen == null ? null : frozen.maxTokens());
         options.setReasoningEffort(reasoningEffort);
         ChatModel model = newModel(api, options, resolved.providerId(), reasoningReplayEnabled);
-        ChatClient client = ChatClient.builder(model).defaultAdvisors(this.memoryAdvisor).build();
+        ChatClient client = ChatClient.builder(model).build();
         return new ProviderRuntime(resolved.providerId(), resolved.providerCode(), effectiveModel, resolved.baseUrl(),
                 resolved.completionsPath(), resolved.runtimeKey(), options, api, model, client);
     }
@@ -450,7 +450,7 @@ public class AiProviderRegistry {
         OpenAiChatOptions options = buildOptions(resolved.modelId(), Overrides.NONE,
                 this.configService.requestExtraBody(resolved.providerId(), resolved.modelId()));
         ChatModel model = newModel(api, options, resolved.providerId());
-        ChatClient client = ChatClient.builder(model).defaultAdvisors(this.memoryAdvisor).build();
+        ChatClient client = ChatClient.builder(model).build();
         return new ProviderRuntime(resolved.providerId(), resolved.providerCode(), resolved.modelId(),
                 resolved.baseUrl(), resolved.completionsPath(), key, options, api, model, client);
     }

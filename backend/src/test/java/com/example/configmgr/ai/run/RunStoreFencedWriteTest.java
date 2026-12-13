@@ -213,7 +213,6 @@ class RunStoreFencedWriteTest {
 		assertThat(stored.getStatus()).isEqualTo(RunSnapshot.DONE);
 		assertThat(stored.getFinalText()).isEqualTo("owner-done");
 		assertThat(stored.getRound()).isEqualTo(9);
-		assertThat(stored.getMessageJson()).containsExactly("owner-message");
 		assertThat(stored.getContext()).containsEntry("page", "owner");
 
 		seedSnapshot(RunSnapshot.SUSPENDED, epoch, updatedAt, 4, "old-text",
@@ -250,7 +249,6 @@ class RunStoreFencedWriteTest {
 		RunSnapshot stored = load();
 		assertThat(stored.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
 		assertThat(stored.getContext()).containsEntry("page", "export").containsEntry("step", "EXPORT");
-		assertThat(stored.getMessageJson()).containsExactly("m1", "m2");
 		assertThat(stored.getRound()).isEqualTo(4);
 		assertThat(stored.getFinalText()).isEqualTo("keep-text");
 		assertThat(stored.getRunEpoch()).as("runEpoch 保持读取值").isEqualTo(3L);

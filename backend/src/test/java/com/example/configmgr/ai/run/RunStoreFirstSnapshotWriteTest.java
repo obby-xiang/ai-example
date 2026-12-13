@@ -98,8 +98,7 @@ class RunStoreFirstSnapshotWriteTest {
 						CorrectionPrefixes.EXPORT_CORRECTION_PREFIX_KEY, CorrectionPrefixes.PARKED_FULL_TEXT_KEY,
 						CorrectionPrefixes.PENDING_SEGMENT_KEY)
 				.containsEntry("businessValue", "保留");
-		assertThat(this.codec.deserializeAll(snapshot.getMessageJson())).hasSize(2);
-		assertThat(this.codec.deserializeAll(snapshot.getMessageJson()).get(1).getText()).isEqualTo("历史正文");
+		assertThat(snapshot.isMessageJsonPresent()).as("历史只由 B1 会话事实承载，首笔快照不再复制一份").isFalse();
 	}
 
 	@Test
@@ -113,7 +112,6 @@ class RunStoreFirstSnapshotWriteTest {
 		cancelled.setUserId(101L);
 		cancelled.setStatus(RunSnapshot.CANCELLED);
 		cancelled.setCancelled(true);
-		cancelled.setMessageJson(this.codec.serializeAll(List.of()));
 		this.store.save(cancelled);
 
 		assertThatThrownBy(() -> this.store.create(RUN_ID, SESSION_ID, AiContext.empty(),
@@ -136,7 +134,6 @@ class RunStoreFirstSnapshotWriteTest {
 		cancelled.setUserId(101L);
 		cancelled.setStatus(RunSnapshot.CANCELLED);
 		cancelled.setCancelled(true);
-		cancelled.setMessageJson(this.codec.serializeAll(List.of()));
 		this.store.save(cancelled);
 		this.fake.setsByKey.clear();
 		// 身份列表索引现在是 ZSET（ai:runs:<t>:<u>）：种子 save 会登记它，先清空，才测得到"失败创建不得补登记"。
@@ -234,7 +231,7 @@ class RunStoreFirstSnapshotWriteTest {
 		when(cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
 		when(chatMemory.get(SESSION_ID)).thenReturn(new ArrayList<>());
-		this.service = new ResilientChatService(this.providerRegistry, chatMemory, this.codec, this.chatStore,
+		this.service = com.example.configmgr.ai.run.TestChatServices.create(this.providerRegistry, chatMemory, this.codec, this.chatStore,
 				this.chatRegistry, toolRegistry, mock(ContextBuilder.class), sessionService, this.properties,
 				cancellations, beacon, this.watchdogExecutor);
 	}

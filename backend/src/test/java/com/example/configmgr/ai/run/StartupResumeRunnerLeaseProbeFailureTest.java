@@ -57,8 +57,10 @@ class StartupResumeRunnerLeaseProbeFailureTest {
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
+	private final ResumeTestFixture fixture = new ResumeTestFixture();
+
 	private final ResumeService service = new ResumeService(this.store, mock(RunRegistry.class), this.codec,
-			mock(ResilientChatService.class), mock(SpToolCallingManager.class),
+			this.fixture.chatService(), mock(SpToolCallingManager.class),
 			mock(org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor.class),
 			this.properties, this.cancellations,
 			new ToolResultLimiter(this.properties));
@@ -115,7 +117,7 @@ class StartupResumeRunnerLeaseProbeFailureTest {
 			snapshot.setTenantId(TENANT_ID);
 			snapshot.setUserId(USER_ID);
 			snapshot.setStatus(RunSnapshot.RUNNING);
-			snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("继续"))));
+			this.fixture.seedHistory("s-" + RUN_ZOMBIE, List.of(new UserMessage("继续")));
 			this.store.save(snapshot);
 			long atMs = System.currentTimeMillis() - STALE.toMillis();
 			snapshot.setUpdatedAtMs(atMs);

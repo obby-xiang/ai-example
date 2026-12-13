@@ -10,7 +10,13 @@ import com.example.configmgr.ai.config.RedisAvailability;
 import com.example.configmgr.ai.context.ContextLimitResolver;
 import com.example.configmgr.ai.form.FormPurposes;
 import com.example.configmgr.ai.form.GenerativeFormRules;
-import com.example.configmgr.ai.history.ConversationTranscriptStore;
+import com.example.configmgr.ai.fact.ConversationFactStore;
+import com.example.configmgr.ai.fact.ConversationSnapshot;
+import com.example.configmgr.ai.fact.FeedbackFact;
+import com.example.configmgr.ai.fact.MessageFact;
+import com.example.configmgr.ai.fact.PartFact;
+import com.example.configmgr.ai.fact.PendingCard;
+import com.example.configmgr.ai.fact.TurnFact;
 import com.example.configmgr.ai.history.SyntheticMessages;
 import com.example.configmgr.ai.history.TranscriptEntries;
 import com.example.configmgr.ai.history.TranscriptEntry;
@@ -30,8 +36,6 @@ import com.example.configmgr.ai.gate.ContextFieldGate;
 import com.example.configmgr.ai.gate.InputSanitizer;
 import com.example.configmgr.ai.gate.RunContextRefresher;
 import com.example.configmgr.ai.feedback.ExcerptGuard;
-import com.example.configmgr.ai.feedback.RedisFeedbackStore;
-import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.run.CancellationRegistry;
@@ -137,7 +141,7 @@ import java.util.concurrent.RejectedExecutionException;
  * <tr><td>{@code GET /api/ai/runs} / {@code GET /api/ai/runs/{runId}}</td><td>重启后的
  * "发现待续跑轮次"与单轮明细（台账/待决/历史角色）</td></tr>
  * <tr><td>{@code POST /api/ai/runs/{runId}/resume}</td><td>续跑（重建完整历史 → 官方循环）</td></tr>
- * <tr><td>{@code GET /api/ai/history/{sessionId}}</td><td>用户展示历史（transcript，唯一读源）</td></tr>
+ * <tr><td>{@code GET /api/ai/history/{sessionId}}</td><td>用户展示历史（B1 turn 事实投影）</td></tr>
  * <tr><td>{@code DELETE /api/ai/session/{sessionId}}</td>
  * <td><b>完整会话销毁</b>：删除该会话全部 AI 数据（记忆/run 15 键/
  * 上下文/反馈/会话索引），业务数据不碰；幂等 200，Redis 不可用 503，
@@ -219,11 +223,13 @@ public class AiController {
     private final JobWatchdog jobWatchdog;
 
     /**
-     * 赞踩反馈存储（R2：每会话 Redis HASH）。**字段注入**（非构造器）——只有赞踩端点需要该存储，
-     * 构造器签名不变 ⇒ 既有 AiController 全部测试零触碰。
+     * B1 会话事实存储：history/feedback 的唯一读写源；未注入时端点 503 失败关闭。
      */
     @Autowired(required = false)
-    private RedisFeedbackStore feedbackStore;
+    private ConversationFactStore conversationFactStore;
+
+    @Autowired(required = false)
+    private com.example.configmgr.ai.projection.ProjectionBuilder projectionBuilder;
 
     /**
      * 严格会话锚点读（R2 反馈防孤儿）：字段注入保持构造器签名不变；未注入时反馈端点按 503 失败关闭。
@@ -305,13 +311,6 @@ public class AiController {
 
     @Autowired(required = false)
     private ContextBreakdownService contextBreakdownService;
-
-    /**
-     * 用户展示历史（transcript）。字段注入（构造器签名不变 ⇒ 既有单测零触碰）；
-     * 未注入时 {@code /history} 返回 503（展示历史只有一个读源）。
-     */
-    @Autowired(required = false)
-    private ConversationTranscriptStore transcript;
 
     /**
      * L-78（真机 E2E 批② NFEZUI 域 Z-06）：历史面的**结果视图投影器**（与帧面同一批 Bean）。
@@ -867,7 +866,7 @@ public class AiController {
             List<Message> failureHistory = service == null ? null
                     : service.failureHistory(snapshot, snapshot.getAssistantContent(), "", code, failureMessage);
             if (failureHistory != null) {
-                snapshot.setMessageJson(new MessageJsonCodec().serializeAll(failureHistory));
+                this.appendFailureFacts(snapshot, code, failureHistory);
             }
             snapshot.setStatus(RunSnapshot.FAILED);
             snapshot.setInFlightToolCalls(new ArrayList<>());
@@ -2871,11 +2870,10 @@ public class AiController {
     }
 
     /**
-     * 用户展示历史（transcript 是唯一读源；<b>不</b>回读模型记忆窗口）。
+     * 用户展示历史：唯一读源是 B1 turn 事实（<b>不</b>回读模型记忆窗口或旧 transcript）。
      *
-     * <p>默认读取最近一页；{@code before} 以本页最早条目的稳定顺序号向更早翻页。分页只读取本页 HASH 条目，
-     * 响应带 {@code revision} 与可选 {@code nextCursor}。{@code chat:mem} 只服务模型上下文，
-     * 压缩/窗口改写不会污染这里的原文。
+     * <p>默认读取最近一页；{@code before} 以本页最早条目的稳定顺序号向更早翻页。分页只读取本页 turn，
+     * 响应带 {@code revision} 与可选 {@code nextCursor}。压缩/窗口改写不会污染这里的原文。
      */
     @GetMapping("/history/{sessionId}")
     public ResponseEntity<?> history(@PathVariable String sessionId,
@@ -2885,62 +2883,250 @@ public class AiController {
             return json(HttpStatus.BAD_REQUEST,
                     errorBody(ErrorCodes.BAD_REQUEST, "sessionId 必须是正十进制 Long 字符串"));
         }
-        if (this.transcript == null) {
-            log.warn("history transcript store not wired sessionId={}", sessionId);
+        ConversationFactStore store = this.conversationFactStore;
+        if (store == null) {
+            log.warn("history fact store not wired sessionId={}", sessionId);
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
-        ConversationTranscriptStore.ReadPage transcriptPage;
+        ConversationSnapshot snapshot;
         try {
-            transcriptPage = this.transcript.readPage(sessionId, before, latest);
+            snapshot = store.load(sessionId);
         } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("history-transcript-read")) {
-                log.warn("history transcript read failed sessionId={}", sessionId, ex);
+            if (LogSampling.canAcquire("history-fact-read")) {
+                log.warn("history fact read failed sessionId={}", sessionId, ex);
             }
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
-        List<Map<String, Object>> page = transcriptItems(projectableTranscriptEntries(transcriptPage.entries()));
+        int limit = latest == null ? 20 : Math.max(0, latest);
+        List<TurnFact> eligible = before == null ? snapshot.turns()
+                : snapshot.turns().stream().filter(turn -> turn.turnSeq() < before).toList();
+        int from = limit == 0 ? eligible.size() : Math.max(0, eligible.size() - limit);
+        List<TurnFact> pageTurns = limit == 0 ? List.of() : eligible.subList(from, eligible.size());
+        List<Map<String, Object>> page = b1HistoryItems(pageTurns);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("sessionId", sessionId);
         body.put("count", CollectionUtils.size(page));
         body.put("messages", page);
-        body.put("total", transcriptPage.total());
-        body.put("hasMore", transcriptPage.hasMore());
-        body.put("revision", transcriptPage.revision());
-        if (transcriptPage.nextCursor() != null) {
-            body.put("nextCursor", transcriptPage.nextCursor());
+        body.put("total", String.valueOf(snapshot.turns().stream()
+                .mapToInt(turn -> turn.messages().size()).sum()));
+        body.put("hasMore", limit > 0 && from > 0);
+        body.put("revision", snapshot.epoch());
+        if (limit > 0 && from > 0 && !pageTurns.isEmpty()) {
+            body.put("nextCursor", pageTurns.getFirst().turnSeq());
         }
-        if (transcriptPage.truncated()) {
-            body.put("truncated", true);
-        }
-        // B3：已提交压缩事实（有效 atMs 升序、非法/缺失 atMs 排最后；同时间按 eventId）；读失败只降级为空事件，不拖垮历史正文。
         body.put("events", historyCompactionEvents(sessionId));
-        body.put("feedbacks", historyFeedbacks(sessionId));
+        body.put("feedbacks", historyFeedbacks(snapshot));
         return ResponseEntity.ok(ApiResponse.ok(body));
+    }
+
+    private List<Map<String, Object>> b1HistoryItems(List<TurnFact> turns) {
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (TurnFact turn : turns) {
+            Map<String, HistoryToolCall> calls = historyToolCalls(turn);
+            for (MessageFact message : turn.messages()) {
+                Map<String, Object> item = b1HistoryItem(turn, message, calls);
+                if (MapUtils.isNotEmpty(item)) {
+                    items.add(item);
+                }
+            }
+        }
+        return items;
+    }
+
+    /**
+     * 本轮 tool_callId → 真实 name/arguments：B1 的 tool_call payload 是 {@code name\0arguments}，
+     * 历史载荷必须拆回既有 {@code {id,type,name,arguments}} 形状，不能把整串当 arguments。
+     */
+    private static Map<String, HistoryToolCall> historyToolCalls(TurnFact turn) {
+        Map<String, HistoryToolCall> calls = new LinkedHashMap<>();
+        for (MessageFact message : turn.messages()) {
+            for (PartFact part : message.parts()) {
+                if (!"tool_call".equals(part.kind())) {
+                    continue;
+                }
+                String payload = StringUtils.defaultString(part.payload());
+                int separator = payload.indexOf('\u0000');
+                if (separator < 0) {
+                    calls.putIfAbsent(part.partId(), new HistoryToolCall("tool", payload));
+                } else {
+                    calls.putIfAbsent(part.partId(), new HistoryToolCall(
+                            payload.substring(0, separator), payload.substring(separator + 1)));
+                }
+            }
+        }
+        return calls;
+    }
+
+    private record HistoryToolCall(String name, String arguments) {
+    }
+
+    private Map<String, Object> b1HistoryItem(TurnFact turn, MessageFact message,
+                                              Map<String, HistoryToolCall> calls) {
+        StringBuilder text = new StringBuilder();
+        List<Map<String, Object>> toolCalls = new ArrayList<>();
+        List<Map<String, Object>> toolResponses = new ArrayList<>();
+        for (PartFact part : message.parts()) {
+            if ("text".equals(part.kind())) {
+                text.append(StringUtils.defaultString(part.payload()));
+            } else if ("tool_call".equals(part.kind())) {
+                HistoryToolCall call = calls.getOrDefault(part.partId(),
+                        new HistoryToolCall("tool", StringUtils.defaultString(part.payload())));
+                toolCalls.add(Map.of("id", part.partId(), "type", "function", "name", call.name(),
+                        "arguments", call.arguments()));
+            } else if ("tool_result".equals(part.kind())) {
+                toolResponses.add(historyToolResponse(part, calls.get(part.partId())));
+            }
+        }
+        String type = historyType(message.role());
+        boolean metadataOnlyAssistant = "ASSISTANT".equals(type) && text.length() == 0
+                && toolCalls.isEmpty() && toolResponses.isEmpty() && hasHistoryMetadata(message.metadata());
+        if (type == null || (text.length() == 0 && toolCalls.isEmpty() && toolResponses.isEmpty()
+                && !metadataOnlyAssistant)) {
+            return Map.of();
+        }
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("type", type);
+        item.put("text", text.toString());
+        item.put("entryId", message.messageId());
+        item.put("runId", turn.turnId());
+        if (turn.startedAt() != null) {
+            item.put("timestamp", turn.startedAt().toEpochMilli());
+        }
+        if (!toolCalls.isEmpty()) {
+            item.put("toolCalls", toolCalls);
+        }
+        if (!toolResponses.isEmpty()) {
+            item.put("toolResponses", toolResponses);
+        }
+        if ("ASSISTANT".equals(type)) {
+            addHistoryAssistantMetadata(item, message.metadata());
+        }
+        return item;
+    }
+
+    private static String historyType(String role) {
+        String upper = StringUtils.upperCase(StringUtils.defaultString(role), Locale.ROOT);
+        return switch (upper) {
+            case "USER" -> "USER";
+            case "ASSISTANT" -> "ASSISTANT";
+            case "TOOL" -> "TOOL";
+            default -> null;
+        };
+    }
+
+    /**
+     * assistant metadata 按旧载荷契约 additive 透出；压缩摘要（origin=COMPACTION_SUMMARY）不带 reasoning，
+     * 空正文但带 reasoning/stopped/errorCode 的失败事实仍保留为 ASSISTANT 条目。
+     */
+    private static void addHistoryAssistantMetadata(Map<String, Object> item, Map<String, Object> metadata) {
+        if (metadata == null || metadata.isEmpty()) {
+            return;
+        }
+        Object states = metadata.get("toolCallStates");
+        if (states instanceof Map<?, ?> map && !map.isEmpty()) {
+            item.put("toolCallStates", map);
+        }
+        Object origin = metadata.get("origin");
+        Object reasoning = metadata.get(ResilientChatService.REASONING_METADATA_KEY);
+        if (!Objects.equals(SyntheticMessages.ORIGIN_COMPACTION_SUMMARY, origin)
+                && reasoning instanceof String value && StringUtils.isNotBlank(value)) {
+            item.put(ResilientChatService.REASONING_METADATA_KEY, value);
+        }
+        if (BooleanUtils.isTrue(bool(metadata.get("stopped")))) {
+            item.put("stopped", true);
+        }
+        if (BooleanUtils.isTrue(bool(metadata.get(ResilientChatService.TRUNCATED_KEY)))) {
+            item.put(ResilientChatService.TRUNCATED_KEY, true);
+        }
+        putIfNotBlank(item, TranscriptEntries.ERROR_CODE_KEY, metadata.get(TranscriptEntries.ERROR_CODE_KEY));
+        putIfNotBlank(item, TranscriptEntries.ERROR_MESSAGE_KEY, metadata.get(TranscriptEntries.ERROR_MESSAGE_KEY));
+        putIfNotBlank(item, "outcome", metadata.get("outcome"));
+        putIfNotBlank(item, "errorCardKey", metadata.get("errorCardKey"));
+        if (BooleanUtils.isTrue(bool(metadata.get("unconfirmed")))) {
+            item.put("unconfirmed", true);
+        }
+    }
+
+    private static Boolean bool(Object value) {
+        return value instanceof Boolean flag ? flag : null;
+    }
+
+    private static void putIfNotBlank(Map<String, Object> item, String key, Object value) {
+        if (value instanceof String text && StringUtils.isNotBlank(text)) {
+            item.put(key, text);
+        }
+    }
+
+    private static boolean hasHistoryMetadata(Map<String, Object> metadata) {
+        return metadata != null && metadata.keySet().stream()
+                .anyMatch(key -> !org.springframework.ai.chat.messages.AbstractMessage.MESSAGE_TYPE.equals(key));
+    }
+
+    /**
+     * tool_result 按旧 /history 契约恢复用户面原文：先剥模型侧 {@code <tool_result>} 外壳，再解信封取
+     * message/outcome/code/截断事实，最后走 {@link ToolResultUserText#forUser}；不是信封的普通结果原样返回。
+     */
+    private Map<String, Object> historyToolResponse(PartFact part, HistoryToolCall call) {
+        String raw = StringUtils.defaultString(part.payload());
+        String modelStripped = ToolResultEnvelope.unwrapModelJson(raw);
+        ToolResultEnvelope envelope = parseHistoryEnvelope(modelStripped);
+        String name = call == null ? "tool" : call.name();
+        ToolOutcome outcome = envelope == null ? null : ToolOutcome.fromWire(envelope.outcome());
+        String code = envelope == null ? null : envelope.code();
+        String messageText = envelope == null ? raw : envelope.message();
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("id", part.partId());
+        item.put("name", name);
+        item.put("responseData", ToolResultUserText.forUser(outcome, name, code, messageText, Map.of()));
+        String userTextCode = ToolResultUserText.userTextCode(outcome, name, code, Map.of());
+        if (StringUtils.isNotBlank(userTextCode)) {
+            item.put("userTextCode", userTextCode);
+        }
+        if (envelope != null && envelope.truncated()) {
+            item.put(TruncationContract.TRUNCATED_FIELD, true);
+            item.put(TruncationContract.NOTICE_CODE_FIELD, TruncationContract.NOTICE_CODE_MODEL_VIEW_TRUNCATED);
+            if (envelope.strategy() != null) {
+                item.put(TruncationContract.STRATEGY_FIELD, envelope.strategy());
+            }
+            if (envelope.originalChars() > 0) {
+                item.put(TruncationContract.ORIGINAL_CHARS_FIELD, envelope.originalChars());
+            }
+            if (envelope.returnedChars() > 0) {
+                item.put(TruncationContract.RETURNED_CHARS_FIELD, envelope.returnedChars());
+            }
+        }
+        if (outcome == null || outcome == ToolOutcome.OK) {
+            Map<String, Object> view = historyResultView(part.partId(), name, messageText);
+            if (MapUtils.isNotEmpty(view)) {
+                item.put("resultView", view);
+            }
+        }
+        return item;
+    }
+
+    private static ToolResultEnvelope parseHistoryEnvelope(String responseData) {
+        try {
+            return ToolResultEnvelope.fromJson(responseData);
+        } catch (RuntimeException ex) {
+            return null;
+        }
     }
 
     /**
      * 当前请求身份下的会话反馈映射（{@code messageId -> 1/-1}，一次 HGETALL）。
      *
      * <p>读取/解析失败按用户口径降级为 {@code {}}，history 继续 200；但必须留 WARN，
-     * 不得静默吞异常。其他 history 读失败（如 transcript）不受此影响，仍按各自出口处理。
+     * 不得静默吞异常。其他历史读点按各自出口处理。
      */
-    private Map<String, Integer> historyFeedbacks(String sessionId) {
-        RedisFeedbackStore store = this.feedbackStore;
-        if (store == null) {
+    private Map<String, Integer> historyFeedbacks(ConversationSnapshot snapshot) {
+        if (snapshot == null) {
             return Map.of();
         }
-        TenantUser identity = RequestContextUtils.currentOrNull();
-        if (identity == null) {
-            return Map.of();
+        Map<String, Integer> ratings = new LinkedHashMap<>();
+        for (FeedbackFact feedback : snapshot.feedback()) {
+            ratings.put(feedback.messageId(), feedback.rating());
         }
-        try {
-            return store.ratingsByMessage(sessionId, identity.tenantId(), identity.userId());
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("history-feedback-read")) {
-                log.warn("history feedback read failed sessionId={} (returning empty feedbacks)", sessionId, ex);
-            }
-            return Map.of();
-        }
+        return ratings;
     }
 
     private List<Map<String, Object>> historyCompactionEvents(String sessionId) {
@@ -3318,11 +3504,22 @@ public class AiController {
                     "上下文计量暂不可用，请稍后重试"));
         }
         List<Message> memory;
+        if (this.conversationFactStore == null || this.projectionBuilder == null) {
+            log.warn("/context projection not wired sessionId={}", sessionId);
+            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
+        }
         try {
-            memory = this.chatMemory.get(sessionId);
+            List<PendingCard> pending = this.conversationFactStore.listPending(sessionId);
+            java.util.Set<String> pendingTurnIds = pending.stream()
+                    .map(PendingCard::turnId).filter(StringUtils::isNotBlank)
+                    .collect(java.util.stream.Collectors.toSet());
+            ConversationSnapshot snapshot = this.conversationFactStore.loadTail(
+                    sessionId, 10 + pending.size(), pendingTurnIds);
+            var projection = this.projectionBuilder.build(new com.example.configmgr.ai.projection.ProjectionInput(
+                    "", "", pending, snapshot.turns(), List.of(), pendingTurnIds, List.of()));
+            memory = com.example.configmgr.ai.projection.ProjectionMessages.toSpringMessages(projection.messages());
         } catch (RuntimeException ex) {
-            // 读记忆失败 = Redis 抖动：与 /history 同口径如实 503，不假装"用了 0"
-            log.warn("context memory read failed sessionId={}", sessionId, ex);
+            log.warn("context B1 projection read failed sessionId={}", sessionId, ex);
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
         return ResponseEntity.ok(this.contextBreakdownService.snapshot(sessionId, memory, BooleanUtils.isTrue(ledger)));
@@ -3373,7 +3570,7 @@ public class AiController {
     }
 
     private void addHealthRuntime(Map<String, Object> body) {
-        body.put("memoryBackend", this.chatMemoryRepository.getClass().getSimpleName());
+        body.put("memoryBackend", "b1-conversation-facts");
         body.put("sessionTtl", String.valueOf(this.properties.getSessionTtl()));
         body.put("frontendToolTimeoutSeconds", this.confirmGate.frontendToolTimeoutSeconds());
         body.put("suspendPoolSize", this.properties.getSuspend().getPoolSize());
@@ -3735,7 +3932,7 @@ public class AiController {
         if (validation != null) {
             return validation;
         }
-        RedisFeedbackStore store = this.feedbackStore;
+        ConversationFactStore store = this.conversationFactStore;
         AiSessionService sessions = this.aiSessionService;
         if (store == null || sessions == null) {
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
@@ -3750,12 +3947,16 @@ public class AiController {
             }
             boolean saved = false;
             boolean cancelled = false;
+            // 只取 epoch 做反馈写入的 CAS 基线：1 条 tail 足以读 meta，不拉整份会话 turn。
+            long epoch = store.loadTail(input.sessionId(), 1).epoch();
             if (input.rating() == 0) {
-                cancelled = store.cancel(input.sessionId(), input.messageId(), identity.tenantId(), identity.userId());
+                store.cancelFeedback(input.sessionId(), input.messageId(), epoch);
+                cancelled = true;
             } else {
-                saved = store.upsert(input.sessionId(), input.messageId(), input.rating(),
-                        graphemeLeft(input.reason(), 1024), safeFeedbackExcerpt(input.excerpt()),
-                        identity.tenantId(), identity.userId());
+                store.putFeedback(input.sessionId(), new FeedbackFact(UUID.randomUUID().toString(),
+                        input.messageId(), input.rating(), graphemeLeft(input.reason(), 1024),
+                        Instant.now()), epoch);
+                saved = true;
             }
             ResponseEntity<?> postWriteRejection = feedbackPostWriteRejection(input.sessionId(), identity);
             if (postWriteRejection != null) {
@@ -3816,12 +4017,50 @@ public class AiController {
             return null;
         }
         try {
-            this.feedbackStore.deleteSession(sessionId, identity.tenantId(), identity.userId());
+            ConversationFactStore store = this.conversationFactStore;
+            ConversationSnapshot snapshot = store.load(sessionId);
+            long epoch = snapshot.epoch();
+            for (FeedbackFact feedback : snapshot.feedback()) {
+                epoch = store.cancelFeedback(sessionId, feedback.messageId(), epoch);
+            }
         } catch (AiStateUnavailableException ex) {
             log.warn("feedback cleanup after revoked session failed sessionId={}", sessionId, ex);
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
         return armed ? json(HttpStatus.GONE, sessionPurged(sessionId)) : feedbackMissingSession();
+    }
+
+    private void appendFailureFacts(RunSnapshot snapshot, String code, List<Message> history) {
+        ConversationFactStore store = this.conversationFactStore;
+        if (store == null) {
+            log.warn("outside-turn failure facts not written: B1 store absent runId={} code={}",
+                    snapshot.getRunId(), code);
+            return;
+        }
+        try {
+            // 只取 epoch/exists 做 CAS 基线：1 条 tail 足以读 meta，不拉整份会话 turn。
+            ConversationSnapshot current = store.loadTail(snapshot.getSessionId(), 1);
+            if (!current.exists()) {
+                store.create(snapshot.getSessionId(), Instant.now());
+            }
+            long epoch = current.exists() ? current.epoch() : 1L;
+            String clientRequestId = org.apache.commons.lang3.StringUtils.defaultIfBlank(
+                    snapshot.getClientRequestId(), snapshot.getRunId());
+            com.example.configmgr.ai.run.MessageTurnFactAdapter.AdaptedTurn adapted =
+                    new com.example.configmgr.ai.run.MessageTurnFactAdapter().adapt(
+                            snapshot.getRunId(), epoch, clientRequestId, "FAILED", Instant.now(), history);
+            long nextEpoch = store.replaceTurn(snapshot.getSessionId(), adapted.turn());
+            for (String toolCallId : adapted.unresolvedToolCallIds()) {
+                com.example.configmgr.ai.fact.PendingCardFact card =
+                        new com.example.configmgr.ai.fact.PendingCardFact("tool:" + toolCallId, "TOOL",
+                                snapshot.getRunId(), snapshot.getRunId(), 1, 1,
+                                com.example.configmgr.ai.fact.PendingStatus.PENDING, null, toolCallId,
+                                Instant.now());
+                nextEpoch = store.putPending(snapshot.getSessionId(), card, nextEpoch);
+            }
+        } catch (RuntimeException ex) {
+            log.warn("outside-turn failure facts write failed runId={} code={}", snapshot.getRunId(), code, ex);
+        }
     }
 
     private ResponseEntity<?> feedbackMissingSession() {

@@ -5,6 +5,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.conformance.FrameContract;
 import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.run.B1TestFactStore;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.FakeLeaseRedis;
 import com.example.configmgr.ai.run.PendingToolCall;
@@ -29,6 +30,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -105,6 +107,8 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 
 	private final MessageJsonCodec codec = new MessageJsonCodec();
 
+	private B1TestFactStore facts;
+
 	private SpToolCallingManager manager;
 
 	@BeforeEach
@@ -127,6 +131,8 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 				List.of());
 		this.manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, gate, this.toolRegistry, this.codec,
 				this.beacon, this.cancellations, new ToolResultLimiter(this.properties), List.of());
+		this.facts = new B1TestFactStore();
+		ReflectionTestUtils.setField(this.manager, "conversationFactStore", this.facts);
 	}
 
 	// ── ① 无身份线程 + 快照确实缺失：凭执行信封恢复到记录身份上，并挂起 navigate_to ──────
@@ -235,9 +241,11 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 		assertThat(after).isNotNull();
 		// 时间戳是“首次序列化时刻”，同一内存对象再序列化会得到新时间戳（见 MessageJsonCodec#canonicalJson），
 		// 故按去时间戳的规范形态比对：恢复写若覆盖活快照，这里就是空列表。
-		assertThat(canonicalHistory(after.getMessageJson()))
-			.as("恢复写不得把活快照的完整历史抹成空")
-			.isEqualTo(prompt.getInstructions().stream().map(this.codec::canonicalJson).toList());
+		assertThat(this.facts.turns(SESSION_ID).stream()
+				.flatMap(turn -> B1TestFactStore.messagesOf(turn).stream())
+				.map(org.springframework.ai.chat.messages.Message::getText))
+			.as("恢复写不得把 B1 的完整历史抹成空")
+			.contains(USER_TEXT);
 		assertThat(after.getRound()).as("恢复写不得把活快照的轮次回拨到信封旧值").isEqualTo(5);
 		assertThat(after.getToolSteps()).as("恢复写不得把活快照的步数回拨到信封旧值").isEqualTo(9);
 		assertThat(after.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
@@ -282,6 +290,7 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 	// ── 辅助 ────────────────────────────────────────────────────────────────
 
 	private RunSnapshot seedRun(TenantUser identity) {
+		this.facts.seedHistory(SESSION_ID, "seed-identity", List.of(new UserMessage(USER_TEXT)));
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(identity.tenantId(),
 				identity.userId())) {
 			return this.store.create(RUN_ID, SESSION_ID, AiContext.empty(),
@@ -315,10 +324,6 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 	}
 
 	/** 历史 JSON → 去时间戳的规范形态（时间戳是首次序列化时刻，不能当等值判据）。 */
-	private List<String> canonicalHistory(List<String> rawMessages) {
-		return this.codec.deserializeAll(rawMessages).stream().map(this.codec::canonicalJson).toList();
-	}
-
 	private static void assertThatRequestThreadHasNoIdentity() {
 		assertThat(RequestContextUtils.currentOrNull()).as("前置：执行线程模拟官方上游线程（无身份）").isNull();
 	}

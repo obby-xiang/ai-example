@@ -108,7 +108,7 @@ class ResilientChatStaleDriverGuardTest {
 			thread.setDaemon(true);
 			return thread;
 		});
-		this.service = new ResilientChatService(this.providerRegistry, this.chatMemory, this.repository, this.codec,
+		this.service = com.example.configmgr.ai.run.TestChatServices.create(this.providerRegistry, this.chatMemory, this.repository, this.codec,
 				this.store, this.registry, this.toolRegistry, this.contextBuilder, this.sessionService, this.properties,
 				this.cancellations, this.beacon, this.watchdogExecutor);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
@@ -135,9 +135,8 @@ class ResilientChatStaleDriverGuardTest {
 		long now = System.currentTimeMillis();
 		snapshot.setCreatedAtMs(now);
 		snapshot.setTurnStartedAtMs(now - 1L);
-		// 本轮输入历史（与记忆写回用例同口径）：终局整窗 = 1 条 user + 1 条 assistant。
-		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("第一轮问题"))));
 		this.store.save(snapshot);
+		TestChatServices.seedHistory(this.service, SESSION_ID, List.of(new UserMessage("第一轮问题")));
 	}
 
 	@AfterEach
@@ -152,8 +151,10 @@ class ResilientChatStaleDriverGuardTest {
 
 		List<Map<String, Object>> frames = runTurn();
 
-		assertThat(this.repository.saves).as("RT-20：丢租的旧驱动不得整窗覆写记忆").isZero();
-		assertThat(this.repository.ops).as("记忆面一次写/删都不许发生").isEmpty();
+		assertThat(turns()).as("RT-20：丢租的旧驱动不得写回本轮事实").hasSize(1);
+		assertThat(turnsTexts()).as("作废回答不得进入 B1 历史").noneMatch(text -> text.contains("旧驱动的作废回答"));
+		assertThat(TestChatServices.factsOf(this.service).appendedPending())
+			.as("记忆面一次写/删都不许发生").isEmpty();
 		assertThat(terminalFrameTypes(frames)).as("旧驱动不得再发一份终帧（前端会提前收敛到作废回答）").isEmpty();
 	}
 
@@ -164,7 +165,8 @@ class ResilientChatStaleDriverGuardTest {
 
 		List<Map<String, Object>> frames = runTurn();
 
-		assertThat(this.repository.saves).as("无法确认续跑权 ⇒ 不写记忆（宁可不写也不能写错）").isZero();
+		assertThat(turns()).as("无法确认续跑权 ⇒ 不写 B1 事实（宁可不写也不能写错）").hasSize(1);
+		assertThat(turnsTexts()).noneMatch(text -> text.contains("不可确认时的回答"));
 		assertThat(terminalFrameTypes(frames)).isEmpty();
 	}
 
@@ -179,7 +181,8 @@ class ResilientChatStaleDriverGuardTest {
 
 		runTurn();
 
-		assertThat(this.repository.saves).as("fence 已过本实例 epoch ⇒ 不得写记忆").isZero();
+		assertThat(turns()).as("fence 已过本实例 epoch ⇒ 不得写 B1 事实").hasSize(1);
+		assertThat(turnsTexts()).noneMatch(text -> text.contains("被接管后的回答"));
 	}
 
 	@Test
@@ -190,8 +193,9 @@ class ResilientChatStaleDriverGuardTest {
 
 		List<Map<String, Object>> frames = runTurn();
 
-		assertThat(this.repository.saves).as("正常收尾照旧整窗写一次").isEqualTo(1);
-		assertThat(this.repository.findByConversationId(SESSION_ID)).hasSize(2);
+		assertThat(turns()).as("正常收尾照旧写一次本轮事实").hasSize(2);
+		assertThat(turns().getLast().status()).isEqualTo("DONE");
+		assertThat(turnsTexts()).as("整窗历史按原样写回").contains("第一轮问题", "正常回答");
 		assertThat(terminalFrameTypes(frames)).as("正常收尾必须有终帧").contains("done");
 	}
 
@@ -204,6 +208,19 @@ class ResilientChatStaleDriverGuardTest {
 		FrameWire wire = FrameWire.attachTo(out);
 		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("第一轮问题")), out);
 		return wire.frames();
+	}
+
+	private List<com.example.configmgr.ai.fact.TurnFact> turns() {
+		return TestChatServices.factsOf(this.service).turns(SESSION_ID);
+	}
+
+	private List<String> turnsTexts() {
+		return turns().stream()
+			.flatMap(turn -> turn.messages().stream())
+			.flatMap(message -> message.parts().stream())
+			.filter(part -> "text".equals(part.kind()))
+			.map(com.example.configmgr.ai.fact.PartFact::payload)
+			.toList();
 	}
 
 	/** 终帧类型（done / error）：旧驱动一条都不许发。 */

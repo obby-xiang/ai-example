@@ -486,11 +486,13 @@ class ConfirmGateLeaseTest {
 		snapshot.setModelId("test-model");
 		com.example.configmgr.ai.memory.MessageJsonCodec codec =
 				new com.example.configmgr.ai.memory.MessageJsonCodec();
-		snapshot.setMessageJson(codec.serializeAll(List.of(new org.springframework.ai.chat.messages.SystemMessage("system"),
-				new org.springframework.ai.chat.messages.UserMessage("request"))));
 		this.store.save(snapshot);
-		com.example.configmgr.ai.run.ResilientChatService chatService =
-				mock(com.example.configmgr.ai.run.ResilientChatService.class);
+		com.example.configmgr.ai.run.ResumeTestFixture fixture =
+				new com.example.configmgr.ai.run.ResumeTestFixture();
+		fixture.seedHistory(SESSION_ID, List.of(
+				new org.springframework.ai.chat.messages.SystemMessage("system"),
+				new org.springframework.ai.chat.messages.UserMessage("request")));
+		com.example.configmgr.ai.run.ResilientChatService chatService = fixture.chatService();
 		when(chatService.buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID), any(), any()))
 			.thenReturn(new org.springframework.ai.chat.prompt.Prompt(
 					List.of(new org.springframework.ai.chat.messages.SystemMessage("system"))));

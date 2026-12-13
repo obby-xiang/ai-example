@@ -153,15 +153,9 @@ class RunParamsFreezeTest {
 			thread.setDaemon(true);
 			return thread;
 		});
-		this.service = new ResilientChatService(this.providerRegistry, this.chatMemory, this.codec, this.store,
+		this.service = com.example.configmgr.ai.run.TestChatServices.create(this.providerRegistry, this.chatMemory, this.codec, this.store,
 				this.registry, this.toolRegistry, this.contextBuilder, this.sessionService, this.properties,
 				this.cancellations, this.beacon, this.watchdogExecutor);
-		// 终态 transcript 写点已进入生产路径：轻装配用例注入一个永远接受的替身，
-		// 避免"未注入 ⇒ 降级成 error 终帧"掩盖本轮要断言的 done 帧。
-		com.example.configmgr.ai.history.ConversationTranscriptStore transcript = mock(
-				com.example.configmgr.ai.history.ConversationTranscriptStore.class);
-		when(transcript.append(any(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
-		org.springframework.test.util.ReflectionTestUtils.setField(this.service, "transcript", transcript);
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});

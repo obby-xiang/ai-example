@@ -6,8 +6,7 @@ import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.config.ProviderRuntime;
-import com.example.configmgr.ai.history.ConversationTranscriptStore;
-import com.example.configmgr.ai.history.TranscriptEntry;
+import com.example.configmgr.ai.fact.TurnFact;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
@@ -94,7 +93,43 @@ class EmptyReplyTerminalTest {
 
 		private final CountDownLatch failedWritten = new CountDownLatch(1);
 
+		/**
+		 * 已落库状态（生产 commitTerminal 读 Redis 里的旧状态；替身共享同一对象引用，
+		 * 调用方在提交前已把状态改成终态，这里用落库状态还原生产语义）。
+		 */
+		private final Map<String, String> persistedStatus = new java.util.concurrent.ConcurrentHashMap<>();
+
 		private boolean pendingReadFails;
+
+		@Override
+		public void save(RunSnapshot snapshot) {
+			super.save(snapshot);
+			this.persistedStatus.put(snapshot.getRunId(), snapshot.getStatus());
+		}
+
+		@Override
+		public RunStore.TerminalCommitResult commitTerminal(RunSnapshot snapshot, String uiSnapshotJson,
+															long snapshotVersion, String outboxJson) {
+			String incoming = snapshot.getStatus();
+			String stored = this.persistedStatus.get(snapshot.getRunId());
+			if (stored == null) {
+				return super.commitTerminal(snapshot, uiSnapshotJson, snapshotVersion, outboxJson);
+			}
+			snapshot.setStatus(stored);
+			RunStore.TerminalCommitResult result;
+			try {
+				result = super.commitTerminal(snapshot, uiSnapshotJson, snapshotVersion, outboxJson);
+			} finally {
+				snapshot.setStatus(incoming);
+			}
+			if (result == RunStore.TerminalCommitResult.COMMITTED) {
+				this.persistedStatus.put(snapshot.getRunId(), incoming);
+				if (RunSnapshot.FAILED.equals(incoming)) {
+					this.failedWritten.countDown();
+				}
+			}
+			return result;
+		}
 
 		@Override
 		public List<PendingToolCall> pendings(String runId) {
@@ -143,8 +178,6 @@ class EmptyReplyTerminalTest {
 	/** 注册表桩：取用即返回同一个运行态（模型 = 下面那个 ChatModel 桩）。 */
 	private final AiProviderRegistry providerRegistry = mock(AiProviderRegistry.class);
 
-	private final ConversationTranscriptStore transcript = mock(ConversationTranscriptStore.class);
-
 	private final ProviderRuntime runtime = new ProviderRuntime(null, "test-provider", "test-model",
 			"http://localhost", "/chat/completions", "test|runtime", null, null, this.chatModel,
 			mock(ChatClient.class));
@@ -185,13 +218,9 @@ class EmptyReplyTerminalTest {
 			return thread;
 		});
 		// 模型配置专项批①：模型侧改成从注册表取用（ProviderRuntime 包住 api/model/client 三件套）
-		this.service = new ResilientChatService(this.providerRegistry, this.chatMemory, this.codec,
+		this.service = com.example.configmgr.ai.run.TestChatServices.create(this.providerRegistry, this.chatMemory, this.codec,
 				this.store, this.registry, this.toolRegistry, this.contextBuilder, this.sessionService,
 				this.properties, this.cancellations, this.beacon, this.watchdogExecutor);
-		org.springframework.test.util.ReflectionTestUtils.setField(this.service, "transcript", this.transcript);
-		when(this.transcript.append(anyString(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
-		when(this.transcript.readPage(anyString(), anyLong(), anyLong(), any(), eq(500)))
-			.thenReturn(ConversationTranscriptStore.ReadPage.EMPTY);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
@@ -339,7 +368,6 @@ class EmptyReplyTerminalTest {
 		RunSnapshot frozen = this.store.get(RUN_ID);
 		frozen.setMaxTokens(8192);
 		frozen.setRequestText("问");
-		frozen.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("问"))));
 		this.store.save(frozen);
 		String reasoningChunk = "推".repeat(100);
 		List<ChatResponse> attempt = new ArrayList<>();
@@ -350,50 +378,40 @@ class EmptyReplyTerminalTest {
 		when(this.chatModel.stream(any(Prompt.class)))
 			.thenReturn(Flux.fromIterable(attempt), Flux.fromIterable(attempt));
 
-		List<TranscriptEntry> appended = new ArrayList<>();
-		doAnswer(invocation -> {
-			appended.addAll(invocation.getArgument(3));
-			return true;
-		}).when(this.transcript).append(anyString(), anyLong(), anyLong(), any(), anyLong());
-
 		FrameWire wire = runTurn();
 
 		assertThat(FrameContract.oneOfType(clientView(wire), "error"))
 			.containsEntry("code", ResilientChatService.EMPTY_REPLY_CODE)
 			.containsEntry("truncated", true);
-		TranscriptEntry failed = appended.stream()
-			.filter(entry -> "assistant".equals(entry.kind()))
+		AssistantMessage failed = persistedHistory(RUN_ID).stream()
+			.filter(AssistantMessage.class::isInstance).map(AssistantMessage.class::cast)
+			.filter(message -> ResilientChatService.EMPTY_REPLY_CODE.equals(message.getMetadata().get("errorCode")))
 			.findFirst().orElse(null);
-		assertThat(failed).as("失败终态的展示历史必须包含带完整思考的失败 assistant").isNotNull();
-		assertThat(failed.errorCode()).isEqualTo(ResilientChatService.EMPTY_REPLY_CODE);
-		assertThat(failed.reasoning()).hasSize(67 * reasoningChunk.length() * 2);
+		assertThat(failed).as("失败终态的 B1 事实必须包含带完整思考的失败 assistant").isNotNull();
+		assertThat(failed.getMetadata().get(ResilientChatService.REASONING_METADATA_KEY)).asString()
+			.hasSize(67 * reasoningChunk.length() * 2);
 	}
 
 	@Test
 	void productionMemoryAndChatClientRetryUsesOnlyFrozenHistoryAndPreservesOtherRuns() {
-		RunBlocksRepository repository = new RunBlocksRepository();
-		UserMessage otherRunUser = new UserMessage("其他run的问题");
-		AssistantMessage otherRunAssistant = AssistantMessage.builder().content("其他run的回答")
-			.properties(Map.of(ResilientChatService.REASONING_METADATA_KEY, "其他run的推理")).build();
-		repository.window.add(otherRunUser);
-		repository.window.add(otherRunAssistant);
-		com.example.configmgr.ai.memory.PerRunChatMemory productionMemory = new com.example.configmgr.ai.memory.PerRunChatMemory(
-				org.springframework.ai.chat.memory.MessageWindowChatMemory.builder()
-					.chatMemoryRepository(repository).maxMessages(100).build(), repository, 100);
 		org.springframework.ai.openai.OpenAiChatOptions initialOptions =
 				org.springframework.ai.openai.OpenAiChatOptions.builder().maxTokens(8192).reasoningEffort("high").build();
 		RecordingChatModel initialModel = new RecordingChatModel(initialOptions, Flux.just(terminal("length")),
 				Flux.just(chunk("恢复正文"), terminal("stop")));
-		ChatClient initialClient = ChatClient.builder(initialModel)
-			.defaultAdvisors(new com.example.configmgr.ai.memory.IdentityBoundChatMemoryAdvisor(productionMemory)).build();
 		ProviderRuntime initialRuntime = new ProviderRuntime(null, "test-provider", "test-model", "http://localhost",
-				"/chat/completions", "test|runtime", initialOptions, null, initialModel, initialClient);
+				"/chat/completions", "test|runtime", initialOptions, null, initialModel,
+				ChatClient.builder(initialModel).build());
 		when(this.providerRegistry.current()).thenReturn(initialRuntime);
 		when(this.providerRegistry.tryCurrent()).thenReturn(java.util.Optional.of(initialRuntime));
-		ResilientChatService productionService = new ResilientChatService(this.providerRegistry, productionMemory,
-				repository, this.codec, this.store, this.registry, this.toolRegistry, this.contextBuilder,
-				this.sessionService, this.properties, this.cancellations, this.beacon, this.watchdogExecutor);
-		org.springframework.test.util.ReflectionTestUtils.setField(productionService, "transcript", this.transcript);
+		ResilientChatService productionService = com.example.configmgr.ai.run.TestChatServices.create(
+				this.providerRegistry, this.chatMemory, this.codec, this.store, this.registry, this.toolRegistry,
+				this.contextBuilder, this.sessionService, this.properties, this.cancellations, this.beacon,
+				this.watchdogExecutor);
+		UserMessage otherRunUser = new UserMessage("其他run的问题");
+		AssistantMessage otherRunAssistant = AssistantMessage.builder().content("其他run的回答")
+			.properties(Map.of(ResilientChatService.REASONING_METADATA_KEY, "其他run的推理")).build();
+		TestChatServices.factsOf(productionService).seedHistory(SESSION_ID, "other-run",
+				List.of(otherRunUser, otherRunAssistant));
 		SseChatEmitter out = this.registry.of(RUN_ID);
 
 		productionService.chat(RUN_ID, new com.example.configmgr.ai.web.AiChatRequest(SESSION_ID, "本轮问题", null, null,
@@ -409,9 +427,10 @@ class EmptyReplyTerminalTest {
 			.noneMatch(message -> ((AssistantMessage) message).getText().isEmpty());
 		assertThat(secondUpstream).filteredOn(UserMessage.class::isInstance)
 			.filteredOn(message -> "本轮问题".equals(message.getText())).hasSize(1);
-		assertThat(repository.window).filteredOn(message -> message == otherRunUser || message == otherRunAssistant)
-			.hasSize(2);
-		assertThat(repository.deleteCalls).isZero();
+		TurnFact otherTurn = TestChatServices.factsOf(productionService).turns(SESSION_ID).stream()
+			.filter(turn -> turn.turnId().startsWith("other-run")).findFirst().orElseThrow();
+		assertThat(B1TestFactStore.messagesOf(otherTurn)).extracting(Message::getText)
+			.containsExactly("其他run的问题", "其他run的回答");
 	}
 
 	@Test
@@ -551,7 +570,7 @@ class EmptyReplyTerminalTest {
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.DONE);
 		assertThat(snapshot.getFinalText()).isEqualTo("恢复正文");
-		assertThat(snapshot.getMessageJson().toString()).contains("第一段思考", "第二段思考");
+		assertThat(persistedHistory(RUN_ID).toString()).contains("第一段思考", "第二段思考");
 	}
 
 	@Test
@@ -627,7 +646,7 @@ class EmptyReplyTerminalTest {
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.DONE);
 		assertThat(snapshot.getFinalText()).isEqualTo("我先确认系统中恢复后的完整回答");
-		assertThat(snapshot.getMessageJson().toString().split("我先确认系统中", -1)).hasSize(2);
+		assertThat(persistedHistory(RUN_ID).toString().split("我先确认系统中", -1)).hasSize(2);
 		assertThat(this.store.ledger(RUN_ID)).hasSize(1);
 		assertThat(prompts).hasSize(2);
 		assertThat(prompts.get(1).getInstructions().toString())
@@ -643,16 +662,14 @@ class EmptyReplyTerminalTest {
 		when(this.beacon.startedCount(RUN_ID)).thenAnswer(invocation -> started.get());
 		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> {
 			if (calls.getAndIncrement() == 0) {
-				seedExecutedTool("kb_search");
-				RunSnapshot snapshot = this.store.get(RUN_ID);
-				List<Message> corrupted = this.codec.deserializeAll(snapshot.getMessageJson()).stream()
-						.filter(message -> !(message instanceof ToolResponseMessage)).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+				seedExecutedPending("kb_search");
+				List<Message> corrupted = new ArrayList<>();
+				corrupted.add(assistantToolCall("call-kb_search", "kb_search"));
 				if ("mismatch".equals(fault)) {
 					corrupted.add(ToolResponseMessage.builder().responses(List.of(new ToolResponseMessage.ToolResponse(
 							"call-kb_search", "kb_search", "not-the-authoritative-result"))).build());
 				}
-				snapshot.setMessageJson(this.codec.serializeAll(corrupted));
-				this.store.save(snapshot);
+				TestChatServices.factsOf(this.service).seedHistory(SESSION_ID, RUN_ID, corrupted);
 				started.set(1L);
 				return Flux.just(terminal("length"));
 			}
@@ -932,18 +949,15 @@ class EmptyReplyTerminalTest {
 
 	@Test
 	void emptyTextAfterAToolRoundAlsoBecomesFailed() {
-		// 造"本轮已用过工具"的事实：快照历史里已有 assistant(tool_calls) + tool 配对
-		RunSnapshot seeded = this.store.get(RUN_ID);
+		// 造"本轮已用过工具"的事实：B1 里已有 assistant(tool_calls) + tool 配对
 		AssistantMessage assistantWithToolCall = AssistantMessage.builder()
 			.toolCalls(List.of(new AssistantMessage.ToolCall("call-1", "function", "list_config_defs", "{}")))
 			.build();
 		ToolResponseMessage toolResponse = ToolResponseMessage.builder()
 			.responses(List.of(new ToolResponseMessage.ToolResponse("call-1", "list_config_defs", "OK")))
 			.build();
-		seeded.setMessageJson(this.codec.serializeAll(
-				List.of(new UserMessage("你好"), assistantWithToolCall, toolResponse)));
-		this.store.save(seeded);
-		int before = seeded.getMessageJson().size();
+		TestChatServices.factsOf(this.service).seedHistory(SESSION_ID, RUN_ID,
+				List.of(new UserMessage("你好"), assistantWithToolCall, toolResponse));
 
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(terminal("stop")));
 
@@ -954,9 +968,14 @@ class EmptyReplyTerminalTest {
 				.containsEntry("code", ResilientChatService.EMPTY_REPLY_CODE);
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		assertThat(snapshot.getStatus()).as("用过工具不豁免空回复").isEqualTo(RunSnapshot.FAILED);
-		assertThat(snapshot.getMessageJson()).as("空正文不写成 assistant 消息（不污染下一轮记忆）")
-				.hasSize(before);
-		assertThat(snapshot.getMessageJson().get(before - 1)).contains("list_config_defs");
+		List<Message> persisted = persistedHistory(RUN_ID);
+		assertThat(persisted).as("空正文不写成 assistant 消息（不污染下一轮记忆）")
+				.noneMatch(message -> message instanceof AssistantMessage assistant
+						&& assistant.getText().isEmpty() && !assistant.hasToolCalls()
+						&& assistant.getMetadata().keySet().stream()
+								.noneMatch(key -> !"messageType".equals(key)));
+		assertThat(persisted).anyMatch(message -> message instanceof AssistantMessage assistant
+				&& assistant.getToolCalls().stream().anyMatch(call -> "list_config_defs".equals(call.name())));
 	}
 
 	// ── ③b N2：取消事实先到 ⇒ 失败终局让位给取消终帧（不含 error） ──
@@ -1038,6 +1057,12 @@ class EmptyReplyTerminalTest {
 			errorInMonitor.set(Thread.holdsLock(monitor));
 			return null;
 		}).when(out).error(anyString(), anyString());
+		doAnswer(invocation -> {
+			archived.set(true);
+			terminals.incrementAndGet();
+			errorInMonitor.set(Thread.holdsLock(monitor));
+			return null;
+		}).when(out).error(anyString(), anyString(), anyMap());
 
 		Thread canceller = new Thread(() -> {
 			try {
@@ -1169,8 +1194,8 @@ class EmptyReplyTerminalTest {
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.DONE);
 		assertThat(snapshot.getFinalText()).isEqualTo("恢复后的正文");
-		assertThat(snapshot.getMessageJson().toString()).contains("先想一下");
-		assertThat(snapshot.getMessageJson().toString().split("先想一下", -1)).hasSize(2);
+		assertThat(persistedHistory(RUN_ID).toString()).contains("先想一下");
+		assertThat(persistedHistory(RUN_ID).toString().split("先想一下", -1)).hasSize(2);
 		verify(this.chatModel, org.mockito.Mockito.times(2)).stream(any(Prompt.class));
 	}
 
@@ -1195,7 +1220,7 @@ class EmptyReplyTerminalTest {
 		verify(this.chatModel, org.mockito.Mockito.times(2)).stream(any(Prompt.class));
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		assertThat(snapshot.getStatus()).isEqualTo(RunSnapshot.FAILED);
-		assertThat(snapshot.getMessageJson().toString()).contains("第一次推理", "第二次推理");
+		assertThat(persistedHistory(RUN_ID).toString()).contains("第一次推理", "第二次推理");
 	}
 
 	// ── ⑤ 终态判定函数（参数化，A13/A14） ──
@@ -1233,6 +1258,15 @@ class EmptyReplyTerminalTest {
 	}
 
 	private void seedExecutedTool(String name) {
+		PendingToolCall pending = seedExecutedPending(name);
+		TestChatServices.factsOf(this.service).seedHistory(SESSION_ID, RUN_ID, List.of(
+				assistantToolCall(pending.getToolCallId(), name),
+				ToolResponseMessage.builder().responses(List.of(
+						new ToolResponseMessage.ToolResponse(pending.getToolCallId(), name, pending.getResultText())))
+						.build()));
+	}
+
+	private PendingToolCall seedExecutedPending(String name) {
 		String id = "call-" + name;
 		long now = System.currentTimeMillis();
 		PendingToolCall pending = new PendingToolCall();
@@ -1250,14 +1284,20 @@ class EmptyReplyTerminalTest {
 		pending.setResolvedAtMs(now);
 		this.store.isExecutionCompletedWithLedger(RUN_ID, pending, pending.getResultText(), 0L,
 				"test-instance", false);
-		RunSnapshot snapshot = this.store.get(RUN_ID);
-		List<Message> history = new ArrayList<>(this.codec.deserializeAll(snapshot.getMessageJson()));
-		history.add(AssistantMessage.builder().content("")
-				.toolCalls(List.of(new AssistantMessage.ToolCall(id, "function", name, "{}"))).build());
-		history.add(ToolResponseMessage.builder().responses(List.of(
-				new ToolResponseMessage.ToolResponse(id, name, pending.getResultText()))).build());
-		snapshot.setMessageJson(this.codec.serializeAll(history));
-		this.store.save(snapshot);
+		return pending;
+	}
+
+	private static AssistantMessage assistantToolCall(String id, String name) {
+		return AssistantMessage.builder().content("")
+				.toolCalls(List.of(new AssistantMessage.ToolCall(id, "function", name, "{}"))).build();
+	}
+
+	private List<Message> persistedHistory(String runId) {
+		return TestChatServices.factsOf(this.service).turns(SESSION_ID).stream()
+				.filter(turn -> runId.equals(turn.turnId()))
+				.reduce((first, second) -> second)
+				.map(B1TestFactStore::messagesOf)
+				.orElseThrow(() -> new AssertionError("B1 没有本轮 turn: " + runId));
 	}
 
 	private FrameWire runTurn() {

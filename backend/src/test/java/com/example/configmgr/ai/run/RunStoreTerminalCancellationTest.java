@@ -164,7 +164,6 @@ class RunStoreTerminalCancellationTest {
 		snapshot.setUserId(101L);
 		snapshot.setStatus(status);
 		snapshot.setCancelled(cancelled);
-		snapshot.setMessageJson(List.of());
 		return snapshot;
 	}
 }

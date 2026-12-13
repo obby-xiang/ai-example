@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -28,6 +29,8 @@ import static org.mockito.Mockito.when;
 class TerminalToolPairingTest {
 
 	private static final String RUN_ID = "run-tool-pairing";
+
+	private static final String SESSION_ID = "session-tool-pairing";
 
 	private static final String CALL_A = "call-a";
 
@@ -113,25 +116,28 @@ class TerminalToolPairingTest {
 	}
 
 	@Test
-	void failureHistoryFillsMissingResponseBeforeAppendingFailureAssistant() {
+	void failureHistoryDoesNotFabricateMissingResponseBeforeFailureAssistant() {
 		ResilientChatService service = service();
 		List<Message> history = List.of(new UserMessage("导出这个定义"), assistantWithCalls(CALL_A, CALL_B),
 				responsesRow(CALL_B));
 		RunSnapshot snapshot = snapshot(history,
 				pending(CALL_A), pending(CALL_B));
+		TestChatServices.seedHistory(service, SESSION_ID, history);
 
 		List<Message> result = service.failureHistory(snapshot, "半截正文", "", "AI_UPSTREAM_TIMEOUT", "上游超时");
 
-		assertThat(result).hasSize(history.size() + 2);
-		assertThat(result.get(result.size() - 2)).as("先补 response").isInstanceOf(ToolResponseMessage.class);
-		assertThat(responseIds(result.get(result.size() - 2))).containsExactly(CALL_A);
-		Message failed = result.getLast();
+		List<Message> conversation = withoutSystem(result);
+		assertThat(conversation).as("B1 投影丢弃无响应的 call-a：失败终态不伪造它的响应，只追加失败 assistant")
+				.hasSize(history.size() + 1);
+		Message failed = conversation.getLast();
 		assertThat(failed).isInstanceOf(AssistantMessage.class);
 		assertThat(((AssistantMessage) failed).getText()).isEqualTo("半截正文");
+		assertThat(((AssistantMessage) failed).hasToolCalls()).isFalse();
 		assertThat(((AssistantMessage) failed).getMetadata()).containsEntry(TranscriptEntries.ERROR_CODE_KEY,
 				"AI_UPSTREAM_TIMEOUT");
 		assertThat(countResponseOccurrences(result, CALL_B)).as("已有响应不得重复").isEqualTo(1);
-		assertThat(countResponseOccurrences(result, CALL_A)).isEqualTo(1);
+		assertThat(countResponseOccurrences(result, CALL_A)).as("历史里缺失的响应不得被伪造").isZero();
+		assertEveryToolCallIsPairedImmediately(conversation);
 	}
 
 	@Test
@@ -166,26 +172,27 @@ class TerminalToolPairingTest {
 		ResilientChatService service = service();
 		AssistantMessage parked = AssistantMessage.builder().content("已有正文")
 				.toolCalls(List.of(new AssistantMessage.ToolCall(CALL_A, "function", "list_task_defs", "{}"))).build();
-		List<Message> history = List.of(new UserMessage("导出这个定义"), parked);
+		List<Message> history = List.of(new UserMessage("导出这个定义"), parked, responsesRow(CALL_A));
 		RunSnapshot snapshot = snapshot(history, pending(CALL_A));
+		TestChatServices.seedHistory(service, SESSION_ID, history);
 
 		List<Message> result = service.failureHistory(snapshot, "", "", "AI_UPSTREAM_TIMEOUT", "上游超时");
 
-		assertThat(result).as("无新正文：原地更新既有 assistant，不追加新 assistant").hasSize(3);
+		assertThat(result).as("无新正文：原地更新既有 assistant，不追加新 assistant").hasSize(history.size() + 1);
 		assertThat(countAssistantMessages(result)).isEqualTo(1);
-		Message updated = result.get(1);
+		Message updated = result.get(2);
 		assertThat(updated).isInstanceOf(AssistantMessage.class);
 		assertThat(((AssistantMessage) updated).getText()).isEqualTo("已有正文");
 		assertThat(((AssistantMessage) updated).getMetadata()).containsEntry(TranscriptEntries.ERROR_CODE_KEY,
 				"AI_UPSTREAM_TIMEOUT");
 		assertThat(callIds(updated)).containsExactly(CALL_A);
-		assertThat(result.get(2)).as("补的 response 紧跟在被更新的 assistant 之后").isInstanceOf(ToolResponseMessage.class);
-		assertThat(responseIds(result.get(2))).containsExactly(CALL_A);
+		assertThat(result.get(3)).as("既有 response 紧跟在被更新的 assistant 之后").isInstanceOf(ToolResponseMessage.class);
+		assertThat(responseIds(result.get(3))).containsExactly(CALL_A);
 		assertThat(countResponseOccurrences(result, CALL_A)).isEqualTo(1);
 	}
 
 	private ResilientChatService service() {
-		return new ResilientChatService(mock(AiProviderRegistry.class), mock(ChatMemory.class), this.codec, this.store,
+		return com.example.configmgr.ai.run.TestChatServices.create(mock(AiProviderRegistry.class), mock(ChatMemory.class), this.codec, this.store,
 				mock(RunRegistry.class), mock(ToolRegistry.class), mock(ContextBuilder.class),
 				mock(AiSessionService.class), mock(AiProperties.class), mock(CancellationRegistry.class),
 				mock(ToolActivityBeacon.class), mock(ScheduledExecutorService.class));
@@ -194,7 +201,9 @@ class TerminalToolPairingTest {
 	private RunSnapshot snapshot(List<Message> history, PendingToolCall... inFlight) {
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId(RUN_ID);
-		snapshot.setMessageJson(this.codec.serializeAll(history));
+		snapshot.setSessionId(SESSION_ID);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
 		snapshot.setInFlightToolCalls(new ArrayList<>(List.of(inFlight)));
 		return snapshot;
 	}
@@ -233,6 +242,12 @@ class TerminalToolPairingTest {
 	private static List<String> responseIds(Message message) {
 		return ((ToolResponseMessage) message).getResponses().stream()
 				.map(ToolResponseMessage.ToolResponse::id).toList();
+	}
+
+	private static List<Message> withoutSystem(List<Message> messages) {
+		return messages.stream()
+				.filter(message -> message.getMessageType() != MessageType.SYSTEM)
+				.toList();
 	}
 
 	private static List<ToolResponseMessage.ToolResponse> allResponses(List<Message> messages) {

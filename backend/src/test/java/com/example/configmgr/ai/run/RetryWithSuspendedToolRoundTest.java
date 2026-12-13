@@ -19,7 +19,6 @@ import com.example.configmgr.ai.tenant.TenantContextExtension;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.AssistantMessage;
-import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.metadata.ChatGenerationMetadata;
 import org.springframework.ai.chat.model.ChatModel;
@@ -48,7 +47,7 @@ import static org.mockito.Mockito.when;
  * <h2>现场（run 40247120358 · runId {@code 5df1ce3c…}）</h2>
  * <ol>
  * <li>模型发 {@code navigate_to}；{@code SpToolCallingManager} 调 {@code saveSuspended}：快照 SUSPENDED +
- *     in-flight + 请求帧公布（此刻 {@code messageJson} 仍是 {@code [SYSTEM, USER]}）；</li>
+ *     in-flight + 请求帧公布（此刻快照仍停在挂起态）；</li>
  * <li>工具执行前的取消检查读到 UNKNOWN（上一轮打断 Redis GET 留下的进程级 5s 退避）⇒
  *     {@code AI_REDIS_UNAVAILABLE}；{@code emitted=false / sideEffect=false} ⇒ 重试判据放行；</li>
  * <li>重试从 memory 重建请求（user 被 advisor 复制、assistant(tool_calls)/TOOL 都不在），桩按幂等闸
@@ -57,7 +56,7 @@ import static org.mockito.Mockito.when;
  * </ol>
  *
  * <p>本用例把"失败那一刻的状态"确定化：attempt 1 的模型流在返回错误前先把
- * SUSPENDED + in-flight + messageJson + pending 写好（等价于 {@code saveSuspended} 已完成），
+ * SUSPENDED + in-flight + pending 写好（等价于 {@code saveSuspended} 已完成），
  * 然后抛 {@code STATE_UNAVAILABLE}。旧代码会发第 2 次上游请求并收尾成 DONE（红）；修复后只调 1 次，
  * 快照保持 SUSPENDED、in-flight/pending 原样、无终帧、记忆不被覆写（绿）。
  * 另附回归：真正 RUNNING 的普通失败仍照旧重试（不把合法重试一起关掉）。
@@ -115,7 +114,7 @@ class RetryWithSuspendedToolRoundTest {
 			thread.setDaemon(true);
 			return thread;
 		});
-		this.service = new ResilientChatService(this.providerRegistry, this.chatMemory, this.codec, this.store,
+		this.service = com.example.configmgr.ai.run.TestChatServices.create(this.providerRegistry, this.chatMemory, this.codec, this.store,
 				this.registry, this.toolRegistry, this.contextBuilder, this.sessionService, this.properties,
 				this.cancellations, this.beacon, this.watchdogExecutor);
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
@@ -155,13 +154,11 @@ class RetryWithSuspendedToolRoundTest {
 				// 旧行为：第 2 次尝试从 memory 重建（没有工具段），桩只会回纯文本 ⇒ finish 收尾成 DONE。
 				return Flux.just(chunk("重试的纯文本"), terminal("stop"));
 			}
-			// 现场：saveSuspended 已完成（SUSPENDED + in-flight + messageJson + pending），随后取消检查读 UNKNOWN。
+			// 现场：saveSuspended 已完成（SUSPENDED + in-flight + pending），随后取消检查读 UNKNOWN。
 			RunSnapshot suspended = this.store.get(RUN_ID);
 			suspended.setStatus(RunSnapshot.SUSPENDED);
 			suspended.setInFlightToolCalls(List.of(pending));
 			suspended.setAssistantContent("{\"toolCalls\":[{\"id\":\"" + CALL_ID + "\",\"name\":\"navigate_to\"}]}");
-			suspended.setMessageJson(
-					this.codec.serializeAll(List.of(new SystemMessage("系统提示"), new UserMessage("点一下「选择文件」"))));
 			this.store.save(suspended);
 			this.store.putPending(RUN_ID, pending);
 			return Flux.error(new StreamViolationException(StreamViolationException.STATE_UNAVAILABLE,
@@ -179,7 +176,8 @@ class RetryWithSuspendedToolRoundTest {
 			softly.assertThat(after.getStatus()).as("快照必须保持 SUSPENDED（等 resume 物化）")
 				.isEqualTo(RunSnapshot.SUSPENDED);
 			softly.assertThat(after.getInFlightToolCalls()).as("in-flight 不得被清空").hasSize(1);
-			softly.assertThat(after.getMessageJson()).as("挂起轮的消息面不得被改写成完轮").hasSize(2);
+			softly.assertThat(TestChatServices.factsOf(this.service).turns(SESSION_ID))
+				.as("挂起轮的消息面不得被改写成完轮（不追加任何 DONE 事实）").isEmpty();
 			softly.assertThat(after.getFinalText()).as("不得写成功终局正文").isNull();
 			softly.assertThat(this.store.pending(RUN_ID, CALL_ID).getStatus()).as("待决条目原样保留")
 				.isEqualTo(PendingToolCall.PENDING);
@@ -206,8 +204,6 @@ class RetryWithSuspendedToolRoundTest {
 			suspended.setStatus(RunSnapshot.SUSPENDED);
 			suspended.setInFlightToolCalls(List.of(pending));
 			suspended.setAssistantContent("{\"toolCalls\":[{\"id\":\"" + CALL_ID + "\",\"name\":\"navigate_to\"}]}");
-			suspended.setMessageJson(
-					this.codec.serializeAll(List.of(new SystemMessage("系统提示"), new UserMessage("点一下「选择文件」"))));
 			this.store.save(suspended);
 			this.store.putPending(RUN_ID, pending);
 			// 已产出正文后失败：emittedAny=true ⇒ 旧判据 retryable=false 且 parkedToolRound=false ⇒ fail()

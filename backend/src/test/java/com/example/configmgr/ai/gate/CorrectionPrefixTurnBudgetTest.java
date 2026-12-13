@@ -12,6 +12,7 @@ import com.example.configmgr.ai.memory.ReasoningOrigin;
 import com.example.configmgr.ai.memory.RunMemoryMerge;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.CorrectionPrefixes;
+import com.example.configmgr.ai.run.B1TestFactStore;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
@@ -19,6 +20,7 @@ import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.StreamViolationException;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.fact.TurnFact;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
 import com.example.configmgr.ai.tool.ToolOutcome;
@@ -40,6 +42,7 @@ import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.model.tool.ToolExecutionResult;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -85,6 +88,7 @@ class CorrectionPrefixTurnBudgetTest {
     private final List<String> executed = new ArrayList<>();
     private RunSnapshot snapshot;
     private SpToolCallingManager manager;
+    private B1TestFactStore facts;
 
     @BeforeEach
     void setUp() {
@@ -96,7 +100,6 @@ class CorrectionPrefixTurnBudgetTest {
         this.snapshot.setUserId(1L);
         this.snapshot.setProviderId(1L);
         this.snapshot.setModelId("test-model");
-        this.snapshot.setMessageJson(this.codec.serializeAll(correctionHistory()));
         this.snapshot.setContext(AiContext.of("tasks", null, null, null, null,
                 Map.of("exportCorrectionPrefix", PREFIX)).toMap());
         this.properties.getContext().setReserveTokens(0);
@@ -121,6 +124,7 @@ class CorrectionPrefixTurnBudgetTest {
             }
         };
         this.manager.setContextLimitResolver(new ContextLimitResolver((providerId, modelId) -> this.limit.get()));
+        seedFacts(correctionHistory());
     }
 
     @AfterEach
@@ -212,7 +216,7 @@ class CorrectionPrefixTurnBudgetTest {
         this.properties.getContext().setKeepToolPairs(5);
         this.properties.getContext().setKeepRecentTurns(0);
         List<Message> original = hardTrimHistory();
-        this.snapshot.setMessageJson(this.codec.serializeAll(original));
+        seedFacts(original);
         List<Message> model = CorrectionPrefixes.historyWithSingleCorrectionPrefix(original, PREFIX);
         AssistantMessage current = currentToolAssistant();
         List<Message> modelWithCurrent = withCurrentTool(model, current);
@@ -249,7 +253,7 @@ class CorrectionPrefixTurnBudgetTest {
     void trimMappingFailureDoesNotCommitEarlierL1OrAnyOtherBudgetState() {
         this.properties.getContext().setKeepRecentTurns(0);
         List<Message> original = hardTrimHistory();
-        this.snapshot.setMessageJson(this.codec.serializeAll(original));
+        seedFacts(original);
         List<Message> mismatched = new ArrayList<>(original);
         mismatched.set(5, new UserMessage("模型创建任务"));
         List<Message> model = CorrectionPrefixes.historyWithSingleCorrectionPrefix(mismatched, PREFIX);
@@ -278,7 +282,8 @@ class CorrectionPrefixTurnBudgetTest {
         assertThat(afterClear).isGreaterThanOrEqualTo(this.limit.get());
         when(this.contextStore.read(SESSION_ID)).thenReturn(ContextState.EMPTY);
         this.manager.setContextStateStore(this.contextStore);
-        List<String> before = List.copyOf(this.snapshot.getMessageJson());
+        int turnsBefore = this.facts.turns(SESSION_ID).size();
+        int appendedBefore = this.facts.appendedTurns().size();
 
         assertThatThrownBy(() -> this.manager.executeToolCalls(prompt(model), responseWithUsage(promptTokens)))
                 .isInstanceOfSatisfying(StreamViolationException.class,
@@ -289,7 +294,8 @@ class CorrectionPrefixTurnBudgetTest {
         verify(this.contextStore, never()).appendEvent(anyString(), any());
         verify(this.store, never()).markTurnBudget(anyString(), anyLong(), anyInt());
         verify(this.store, never()).save(any(RunSnapshot.class));
-        assertThat(this.snapshot.getMessageJson()).isEqualTo(before);
+        assertThat(this.facts.turns(SESSION_ID)).as("失败路径不得提交新的 B1 turn").hasSize(turnsBefore);
+        assertThat(this.facts.appendedTurns()).hasSize(appendedBefore);
         assertThat(this.snapshot.getRound()).isZero();
     }
 
@@ -340,8 +346,21 @@ class CorrectionPrefixTurnBudgetTest {
         assertThat(nextEst).isLessThan(this.limit.get());
     }
 
+    private void seedFacts(List<Message> history) {
+        this.facts = new B1TestFactStore();
+        this.facts.seedHistory(SESSION_ID, "seed", history);
+        ReflectionTestUtils.setField(this.manager, "conversationFactStore", this.facts);
+    }
+
+    private TurnFact lastRunTurn() {
+        return this.facts.turns(SESSION_ID).stream()
+                .filter(turn -> RUN_ID.equals(turn.turnId()))
+                .reduce((first, second) -> second)
+                .orElseThrow(() -> new AssertionError("B1 没有本轮 turn"));
+    }
+
     private List<Message> persistedHistory() {
-        return this.codec.deserializeAll(this.snapshot.getMessageJson());
+        return B1TestFactStore.messagesOf(lastRunTurn());
     }
 
     private void assertOriginalPersistedAndNormalizedModel(ToolExecutionResult result) {
@@ -419,7 +438,28 @@ class CorrectionPrefixTurnBudgetTest {
                 .build());
         out.add(new UserMessage("旧轮问题二"));
         out.add(AssistantMessage.builder().content("旧轮回答" + "旧".repeat(1_500)).build());
-        out.addAll(correctionHistory("旧结果一：" + "保".repeat(4_000), "旧结果二：" + "保".repeat(4_000)));
+        out.add(new UserMessage("创建任务"));
+        out.add(AssistantMessage.builder().content(PREFIX).build());
+        out.add(AssistantMessage.builder().content(PREFIX + SUFFIX)
+                .toolCalls(List.of(new AssistantMessage.ToolCall("create-1", "function", "create_task", "{}")))
+                .build());
+        out.add(ToolResponseMessage.builder()
+                .responses(List.of(new ToolResponseMessage.ToolResponse("create-1", "create_task", "已拒绝创建")))
+                .build());
+        out.add(AssistantMessage.builder()
+                .toolCalls(List.of(new AssistantMessage.ToolCall("old-1", "function", TOOL, "{}")))
+                .build());
+        out.add(ToolResponseMessage.builder()
+                .responses(List.of(new ToolResponseMessage.ToolResponse("old-1", TOOL,
+                        "旧结果一：" + "保".repeat(4_000))))
+                .build());
+        out.add(AssistantMessage.builder()
+                .toolCalls(List.of(new AssistantMessage.ToolCall("old-2", "function", TOOL, "{}")))
+                .build());
+        out.add(ToolResponseMessage.builder()
+                .responses(List.of(new ToolResponseMessage.ToolResponse("old-2", TOOL,
+                        "旧结果二：" + "保".repeat(4_000))))
+                .build());
         return out;
     }
 

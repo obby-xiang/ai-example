@@ -74,7 +74,9 @@ class ResumeSessionGateTest {
 
 	private final SseChatEmitter emitter = mock(SseChatEmitter.class);
 
-	private final ResilientChatService chatService = mock(ResilientChatService.class);
+	private final ResumeTestFixture fixture = new ResumeTestFixture();
+
+	private final ResilientChatService chatService = this.fixture.chatService();
 
 	private final SpToolCallingManager toolCallingManager = mock(SpToolCallingManager.class);
 
@@ -201,7 +203,7 @@ class ResumeSessionGateTest {
 		snapshot.setModelId("test-model");
 		snapshot.setContext(AiContext.empty().toMap());
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
-		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("继续"))));
+		this.fixture.seedHistory(SESSION_ID, List.of(new UserMessage("继续")));
 		this.store.save(snapshot);
 		snapshot.setUpdatedAtMs(updatedAtMs);
 		return snapshot;

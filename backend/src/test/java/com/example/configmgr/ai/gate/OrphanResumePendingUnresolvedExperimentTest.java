@@ -10,6 +10,7 @@ import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ResilientChatService;
 import com.example.configmgr.ai.run.ResumeService;
+import com.example.configmgr.ai.run.ResumeTestFixture;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
@@ -93,7 +94,9 @@ class OrphanResumePendingUnresolvedExperimentTest {
 
 	private final SseChatEmitter emitter = mock(SseChatEmitter.class);
 
-	private final ResilientChatService chatService = mock(ResilientChatService.class);
+	private final ResumeTestFixture fixture = new ResumeTestFixture();
+
+	private final ResilientChatService chatService = this.fixture.chatService();
 
 	private final SpToolCallingManager toolCallingManager = mock(SpToolCallingManager.class);
 
@@ -276,7 +279,7 @@ class OrphanResumePendingUnresolvedExperimentTest {
 		snapshot.setModelId("test-model");
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		snapshot.setContext(AiContext.of("sheet", "SHEET", "SHEET", 7L, null).toMap());
-		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("请更新三张表"))));
+		this.fixture.seedHistory(SESSION_ID, List.of(new UserMessage("请更新三张表")));
 		List<PendingToolCall> items = new ArrayList<>();
 		for (int index = 1; index <= count; index++) {
 			PendingToolCall pending = new PendingToolCall();

@@ -136,7 +136,9 @@ class DefinitionFormResumeParkTest {
 
 	private final SseChatEmitter emitter = mock(SseChatEmitter.class);
 
-	private final ResilientChatService chatService = mock(ResilientChatService.class);
+	private final ResumeTestFixture fixture = new ResumeTestFixture();
+
+	private final ResilientChatService chatService = this.fixture.chatService();
 
 	private final SpToolCallingManager toolCallingManager = mock(SpToolCallingManager.class);
 
@@ -232,6 +234,7 @@ class DefinitionFormResumeParkTest {
 		DefinitionSelectionForm selectionForm = new DefinitionSelectionForm(this.store, this.registry, gate,
 				this.codec, this.properties, this.catalog);
 		this.selectionForm = selectionForm;
+		ReflectionTestUtils.setField(selectionForm, "conversationFactStore", this.fixture.facts());
 		selectionForm.setExportStartForm(this.exportStartForm);
 		this.service.setDefinitionSelectionForm(selectionForm);
 		// 条件表在真实链路上是同一次交棒前的最后一个宿主动作；桩只回答"该不该挂起"，候选用例不在本类。
@@ -292,7 +295,7 @@ class DefinitionFormResumeParkTest {
 
 		// 本批的 navigate_to 结果仍在交棒历史里；host form 的 assistant/toolCall 也必须持久化，
 		// 且只能有一条携带 CALL_FORM 的 assistant，紧跟在 TOOL 响应之后。
-		List<Message> persisted = this.codec.deserializeAll(snapshot.getMessageJson());
+		List<Message> persisted = parkedHistory();
 		assertThat(persisted).hasSizeGreaterThanOrEqualTo(2);
 		assertThat(persisted.get(persisted.size() - 2).getMessageType().name()).isEqualTo("TOOL");
 		assertThat(persisted.getLast()).isInstanceOf(AssistantMessage.class);
@@ -318,7 +321,7 @@ class DefinitionFormResumeParkTest {
 		parked.setCreatedAtMs(System.currentTimeMillis());
 		parked.setTurnStartedAtMs(System.currentTimeMillis());
 		assertThat(this.store.pending(RUN_ID, CALL_FORM)).as("host form must be parked").isNotNull();
-		List<Message> persisted = this.codec.deserializeAll(parked.getMessageJson());
+		List<Message> persisted = parkedHistory();
 		assertThat(persisted).extracting(message -> message.getMessageType().name()).contains("ASSISTANT");
 		AssistantMessage formAssistant = persisted.stream()
 			.filter(AssistantMessage.class::isInstance)
@@ -355,17 +358,23 @@ class DefinitionFormResumeParkTest {
 		when(cancelStore.pendingsLenient(RUN_ID)).thenReturn(List.of(form));
 		when(cancelStore.commitTerminal(any(), anyString(), anyLong(), anyString()))
 			.thenReturn(RunStore.TerminalCommitResult.COMMITTED);
+		when(cancelStore.isWritePermitted(RUN_ID, "memory convergence")).thenReturn(true);
 		TerminalOutboxRelay relay = mock(TerminalOutboxRelay.class);
 		when(relay.relay(any(TerminalOutbox.class), eq(false)))
 			.thenReturn(new TerminalOutboxRelay.Result(true, true, 1, 1, null));
-		ResilientChatService chat = new ResilientChatService(mock(AiProviderRegistry.class), mock(ChatMemory.class),
+		ResilientChatService chat = com.example.configmgr.ai.run.TestChatServices.create(mock(AiProviderRegistry.class), mock(ChatMemory.class),
 			this.codec, cancelStore, this.registry, mock(ToolRegistry.class), mock(ContextBuilder.class),
 			mock(AiSessionService.class), this.properties, this.cancellations, this.beacon,
 			mock(ScheduledExecutorService.class));
 		ReflectionTestUtils.setField(chat, "terminalRelay", relay);
+		ReflectionTestUtils.setField(chat, "conversationFactStore", this.fixture.facts());
 
-		ReflectionTestUtils.invokeMethod(chat, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1, parked,
+		Object persistence = ReflectionTestUtils.invokeMethod(chat, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1, parked,
 			"", false, out);
+		@SuppressWarnings("unchecked")
+		List<Message> cancelled = (List<Message>) ReflectionTestUtils.getField(persistence, "history");
+		// 与生产 cancelTerminalLocked 同序：落库成功后把本轮事实收敛进 B1，重复取消从 B1 重建。
+		ReflectionTestUtils.invokeMethod(chat, "convergeMemory", RUN_ID, SESSION_ID, cancelled);
 
 		verify(cancelStore).commitTerminal(eq(parked), anyString(), anyLong(), anyString());
 		verify(cancelStore, never()).save(any(RunSnapshot.class));
@@ -385,16 +394,16 @@ class DefinitionFormResumeParkTest {
 		assertThat(terminal).as("cancel must keep the host form assistant entryId").isNotNull();
 		assertThat(terminal.toolCallStates().get(CALL_FORM)).asString().contains("FRONTEND_CANCELLED");
 
-		List<Message> cancelled = this.codec.deserializeAll(parked.getMessageJson());
 		assertThat(parked.getStatus()).isEqualTo(RunSnapshot.CANCELLED);
 		assertExactlyOnePair(cancelled, CALL_FORM);
 		assertResponseOutcome(cancelled, CALL_FORM, ToolOutcome.CANCELLED.wire(),
 			ToolOutcome.CODE_FRONTEND_CANCELLED);
 		int historySize = cancelled.size();
 
-		ReflectionTestUtils.invokeMethod(chat, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1, parked,
+		Object second = ReflectionTestUtils.invokeMethod(chat, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1, parked,
 			"", false, out);
-		List<Message> again = this.codec.deserializeAll(parked.getMessageJson());
+		@SuppressWarnings("unchecked")
+		List<Message> again = (List<Message>) ReflectionTestUtils.getField(second, "history");
 		assertThat(again).as("重复取消不得重复追加终态条目").hasSize(historySize);
 		assertExactlyOnePair(again, CALL_FORM);
 	}
@@ -560,8 +569,8 @@ class DefinitionFormResumeParkTest {
 				GenerativeFormRules.TOOL_NAME, form.getArguments())))
 			.build();
 		RunSnapshot snapshot = this.store.get(RUN_ID);
-		snapshot.setMessageJson(this.codec.serializeAll(
-			List.of(new SystemMessage(SYSTEM_TEXT), new UserMessage("帮我新建一个导出任务"), rebuilt)));
+		this.fixture.seedHistory(SESSION_ID,
+			List.of(new SystemMessage(SYSTEM_TEXT), new UserMessage("帮我新建一个导出任务"), rebuilt));
 		this.store.save(snapshot);
 
 		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
@@ -715,10 +724,9 @@ class DefinitionFormResumeParkTest {
 		assertThat(this.store.pending(RUN_ID, CALL_FORM).effectiveOutcome()).isEqualTo(ToolOutcome.CANCELLED);
 		assertThat(this.store.pending(RUN_ID, CALL_FORM).isExecuted()).isFalse();
 
-		terminalCancel();
+		List<Message> history = terminalCancel();
 		RunSnapshot terminal = this.store.get(RUN_ID);
 		assertThat(terminal.getStatus()).isEqualTo(RunSnapshot.CANCELLED);
-		List<Message> history = this.codec.deserializeAll(terminal.getMessageJson());
 		assertExactlyOnePair(history, CALL_FORM);
 		assertResponseOutcome(history, CALL_FORM, ToolOutcome.CANCELLED.wire(), ToolOutcome.CODE_FRONTEND_CANCELLED);
 		assertPriorPairUnchanged(history);
@@ -751,10 +759,9 @@ class DefinitionFormResumeParkTest {
 		assertThat(this.store.pending(RUN_ID, launchId).effectiveOutcome()).isEqualTo(ToolOutcome.REJECTED);
 		assertThat(this.store.pending(RUN_ID, launchId).isExecuted()).isFalse();
 
-		terminalCancel();
+		List<Message> history = terminalCancel();
 		RunSnapshot terminal = this.store.get(RUN_ID);
 		assertThat(terminal.getStatus()).isEqualTo(RunSnapshot.CANCELLED);
-		List<Message> history = this.codec.deserializeAll(terminal.getMessageJson());
 		assertExactlyOnePair(history, CALL_FORM);
 		assertExactlyOnePair(history, launchId);
 		assertResponseOutcome(history, CALL_FORM, ToolOutcome.OK.wire(), null);
@@ -776,20 +783,33 @@ class DefinitionFormResumeParkTest {
 		ToolResponseMessage priorResponse = ToolResponseMessage.builder().responses(List.of(
 				new ToolResponseMessage.ToolResponse(PRIOR_FORM_ID, GenerativeFormRules.TOOL_NAME,
 						PRIOR_RESULT))).build();
-		snapshot.setMessageJson(this.codec.serializeAll(List.of(
+		snapshot.setRequestText("当前任务");
+		this.fixture.seedHistory(SESSION_ID, List.of(
 				new SystemMessage(SYSTEM_TEXT), new UserMessage("之前的任务"), priorAssistant, priorResponse,
-				new UserMessage("当前任务"))));
+				new UserMessage("当前任务")));
 		this.store.save(snapshot);
 	}
 
-	private void terminalCancel() {
+	private List<Message> parkedHistory() {
+		return this.fixture.facts().turns(SESSION_ID).stream()
+			.filter(turn -> RUN_ID.equals(turn.turnId()))
+			.reduce((first, second) -> second)
+			.map(B1TestFactStore::messagesOf)
+			.orElseThrow(() -> new AssertionError("B1 没有本轮 turn: " + RUN_ID));
+	}
+
+	private List<Message> terminalCancel() {
 		RunSnapshot snapshot = this.store.get(RUN_ID);
-		ResilientChatService chat = new ResilientChatService(mock(AiProviderRegistry.class), mock(ChatMemory.class),
+		ResilientChatService chat = com.example.configmgr.ai.run.TestChatServices.create(mock(AiProviderRegistry.class), mock(ChatMemory.class),
 				this.codec, this.store, this.registry, mock(ToolRegistry.class), mock(ContextBuilder.class),
 				mock(AiSessionService.class), this.properties, this.cancellations, this.beacon,
 				mock(ScheduledExecutorService.class));
-		ReflectionTestUtils.invokeMethod(chat, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1,
+		ReflectionTestUtils.setField(chat, "conversationFactStore", this.fixture.facts());
+		Object persistence = ReflectionTestUtils.invokeMethod(chat, "persistCancelledSnapshot", RUN_ID, SESSION_ID, null, 1,
 				snapshot, "", false, null);
+		@SuppressWarnings("unchecked")
+		List<Message> history = (List<Message>) ReflectionTestUtils.getField(persistence, "history");
+		return history == null ? List.of() : history;
 	}
 
 	private static void assertExactlyOnePair(List<Message> history, String toolCallId) {
@@ -921,8 +941,10 @@ class DefinitionFormResumeParkTest {
 			return selected;
 		});
 		when(jobService.findTask(NEW_TASK_ID)).thenAnswer(invocation -> Optional.ofNullable(this.taskState.get()));
-		this.selectionForm.setExportStartForm(new ExportStartForm(this.store, this.registry, this.gate,
-				this.codec, this.properties, this.taskService, jobService, preflight));
+		ExportStartForm realExportStartForm = new ExportStartForm(this.store, this.registry, this.gate,
+				this.codec, this.properties, this.taskService, jobService, preflight);
+		ReflectionTestUtils.setField(realExportStartForm, "conversationFactStore", this.fixture.facts());
+		this.selectionForm.setExportStartForm(realExportStartForm);
 	}
 
 	private void seedSuspendedRun(List<PendingToolCall> inFlight, String userMessage) {
@@ -936,8 +958,9 @@ class DefinitionFormResumeParkTest {
 		snapshot.setModelId("test-model");
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		snapshot.setContext(context.toMap());
-		snapshot.setMessageJson(this.codec.serializeAll(
-				List.of(new SystemMessage(SYSTEM_TEXT), new UserMessage(userMessage))));
+		snapshot.setRequestText(userMessage);
+		this.fixture.seedHistory(SESSION_ID,
+				List.of(new SystemMessage(SYSTEM_TEXT), new UserMessage(userMessage)));
 		snapshot.setInFlightToolCalls(new ArrayList<>(inFlight));
 		this.store.save(snapshot);
 		for (PendingToolCall pending : inFlight) {

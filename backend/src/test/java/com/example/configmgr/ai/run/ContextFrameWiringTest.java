@@ -122,7 +122,7 @@ class ContextFrameWiringTest {
 			thread.setDaemon(true);
 			return thread;
 		});
-		this.service = new ResilientChatService(this.providerRegistry, this.chatMemory, this.codec, this.store,
+		this.service = com.example.configmgr.ai.run.TestChatServices.create(this.providerRegistry, this.chatMemory, this.codec, this.store,
 				this.registry, this.toolRegistry, this.contextBuilder, this.sessionService, this.properties,
 				this.cancellations, this.beacon, this.watchdogExecutor);
 		ReflectionTestUtils.setField(this.service, "contextCompactor", this.compactor);
@@ -308,7 +308,7 @@ class ContextFrameWiringTest {
 	/** 未注入压缩设施（既有单测直接 new 的场景）⇒ 不带 context 键：未装配 ≠ 计量为 0。 */
 	@Test
 	void unassembledServiceOmitsContextKey() {
-		ResilientChatService bare = new ResilientChatService(this.providerRegistry, this.chatMemory, this.codec,
+		ResilientChatService bare = com.example.configmgr.ai.run.TestChatServices.create(this.providerRegistry, this.chatMemory, this.codec,
 				this.store, this.registry, this.toolRegistry, this.contextBuilder, this.sessionService, this.properties,
 				this.cancellations, this.beacon, this.watchdogExecutor);
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(response("你好", 42000, 900)));

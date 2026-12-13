@@ -153,7 +153,6 @@ class RunListPagingContractTest {
 		snapshot.setTenantId(TENANT);
 		snapshot.setUserId(USER);
 		snapshot.setStatus(RunSnapshot.RUNNING);
-		snapshot.setMessageJson(List.of());
 		snapshot.setUpdatedAtMs(updatedAtMs);
 		this.fake.strings.put(RunStore.runScopedKey(RunStore.RUN_PREFIX, TENANT, USER, runId),
 				AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot));

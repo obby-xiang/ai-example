@@ -62,7 +62,7 @@ class CorrectionPrefixResumeTest {
 		create.setName(AiToolNames.CREATE_TASK);
 		snapshot.setInFlightToolCalls(List.of(create));
 		snapshot.setAssistantContent("后缀");
-		ResilientChatService service = new ResilientChatService(mock(AiProviderRegistry.class), mock(ChatMemory.class),
+		ResilientChatService service = com.example.configmgr.ai.run.TestChatServices.create(mock(AiProviderRegistry.class), mock(ChatMemory.class),
 				new MessageJsonCodec(), mock(RunStore.class), mock(RunRegistry.class),
 				mock(ToolRegistry.class), mock(ContextBuilder.class), mock(AiSessionService.class), new AiProperties(),
 				mock(CancellationRegistry.class), mock(ToolActivityBeacon.class), null);
@@ -84,7 +84,7 @@ class CorrectionPrefixResumeTest {
 		create.setName(AiToolNames.CREATE_TASK);
 		snapshot.setInFlightToolCalls(List.of(create));
 		snapshot.setAssistantContent("前缀后缀");
-		ResilientChatService service = new ResilientChatService(mock(AiProviderRegistry.class), mock(ChatMemory.class),
+		ResilientChatService service = com.example.configmgr.ai.run.TestChatServices.create(mock(AiProviderRegistry.class), mock(ChatMemory.class),
 				new MessageJsonCodec(), mock(RunStore.class), mock(RunRegistry.class),
 				mock(ToolRegistry.class), mock(ContextBuilder.class), mock(AiSessionService.class), new AiProperties(),
 				mock(CancellationRegistry.class), mock(ToolActivityBeacon.class), null);
@@ -101,7 +101,7 @@ class CorrectionPrefixResumeTest {
 		snapshot.setContext(AiContext.of("export", "EXPORT", null, null,
 				Map.of(CorrectionPrefixes.EXPORT_CORRECTION_PREFIX_KEY, "前缀",
 						"correctionParkedFullText", "前缀后缀")).toMap());
-		ResilientChatService service = new ResilientChatService(mock(AiProviderRegistry.class), mock(ChatMemory.class),
+		ResilientChatService service = com.example.configmgr.ai.run.TestChatServices.create(mock(AiProviderRegistry.class), mock(ChatMemory.class),
 				new MessageJsonCodec(), mock(RunStore.class), mock(RunRegistry.class),
 				mock(ToolRegistry.class), mock(ContextBuilder.class), mock(AiSessionService.class), new AiProperties(),
 				mock(CancellationRegistry.class), mock(ToolActivityBeacon.class), null);
@@ -121,7 +121,7 @@ class CorrectionPrefixResumeTest {
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setContext(AiContext.of("export", "EXPORT", null, null,
 				Map.of(CorrectionPrefixes.EXPORT_CORRECTION_PREFIX_KEY, "前缀后缀")).toMap());
-		ResilientChatService service = new ResilientChatService(mock(AiProviderRegistry.class), mock(ChatMemory.class),
+		ResilientChatService service = com.example.configmgr.ai.run.TestChatServices.create(mock(AiProviderRegistry.class), mock(ChatMemory.class),
 				new MessageJsonCodec(), mock(RunStore.class), mock(RunRegistry.class),
 				mock(ToolRegistry.class), mock(ContextBuilder.class), mock(AiSessionService.class), new AiProperties(),
 				mock(CancellationRegistry.class), mock(ToolActivityBeacon.class), null);
@@ -143,7 +143,7 @@ class CorrectionPrefixResumeTest {
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setContext(AiContext.of("export", "EXPORT", null, null,
 				Map.of("correctionParkedFullText", "完整正文")).toMap());
-		ResilientChatService service = new ResilientChatService(mock(AiProviderRegistry.class), mock(ChatMemory.class),
+		ResilientChatService service = com.example.configmgr.ai.run.TestChatServices.create(mock(AiProviderRegistry.class), mock(ChatMemory.class),
 				new MessageJsonCodec(), mock(RunStore.class), mock(RunRegistry.class),
 				mock(ToolRegistry.class), mock(ContextBuilder.class), mock(AiSessionService.class), new AiProperties(),
 				mock(CancellationRegistry.class), mock(ToolActivityBeacon.class), null);

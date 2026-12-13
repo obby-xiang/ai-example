@@ -105,7 +105,9 @@ class KnownInfoHandoffResumeTest {
 
 	private final SseChatEmitter emitter = mock(SseChatEmitter.class);
 
-	private final ResilientChatService chatService = mock(ResilientChatService.class);
+	private final ResumeTestFixture fixture = new ResumeTestFixture();
+
+	private final ResilientChatService chatService = this.fixture.chatService();
 
 	private final SpToolCallingManager toolCallingManager = mock(SpToolCallingManager.class);
 
@@ -349,7 +351,7 @@ class KnownInfoHandoffResumeTest {
 		for (String userMessage : userMessages) {
 			history.add(new UserMessage(userMessage));
 		}
-		snapshot.setMessageJson(this.codec.serializeAll(history));
+		this.fixture.seedHistory(SESSION_ID, history);
 		snapshot.setInFlightToolCalls(new ArrayList<>(inFlight));
 		this.store.save(snapshot);
 		for (PendingToolCall pending : inFlight) {

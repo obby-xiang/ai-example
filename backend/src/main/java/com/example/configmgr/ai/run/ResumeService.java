@@ -7,21 +7,15 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.example.configmgr.ai.config.AiConfigService;
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.ai.config.ProviderRuntime;
 import com.example.configmgr.ai.context.ContextCompactor;
 import com.example.configmgr.ai.context.ContextEstimator;
-import com.example.configmgr.ai.context.ContextState;
-import com.example.configmgr.ai.context.MemoryWindow;
 import com.example.configmgr.ai.context.SystemMessages;
-import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.gate.RunContextRefresher;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.ai.observe.LogSampling;
-import com.example.configmgr.ai.memory.MemoryTurn;
-import com.example.configmgr.ai.memory.MemoryWindowSnapshot;
+import com.example.configmgr.ai.projection.ModelProjection;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
-import com.example.configmgr.ai.memory.RunMemoryMerge;
 import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.session.SessionPurgeGuard;
 import com.example.configmgr.ai.tenant.LocalRunKey;
@@ -42,9 +36,9 @@ import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.math.NumberUtils;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
-import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -73,8 +67,8 @@ import java.util.stream.Collectors;
  * 续跑服务（S4.2 §2 {@code run/ResumeService}，SM-04「重启续跑全链路」的本体）。
  *
  * <h2>硬规范②：必须重建完整历史</h2>
- * 重建的输入一律是 {@link RunSnapshot#getMessageJson()}（模型当时真正看到的那串消息：
- * system ×2 + user + 历轮 {@code assistant(tool_calls)}/{@code tool}），再加上
+ * 重建的输入一律是 B1 事实投影（模型当时真正看到的那串消息：system + user + 历轮
+ * {@code assistant(tool_calls)}/{@code tool}；见 {@link ResilientChatService#buildProjection}），再加上
  * <b>挂起那一轮</b>的 {@code assistant(tool_calls)}（取自快照 in-flight + 待决条目的 id/type/name/arguments）
  * 与按同一顺序拼出的 {@code ToolResponseMessage}。绝不复用官方循环自己那份"只有 assistant+tool"的续跑请求。
  *
@@ -201,13 +195,6 @@ public class ResumeService {
      */
     @Autowired(required = false)
     private ContextCompactor contextCompactor;
-
-    /**
-     * 用户展示历史（B2）：续跑是"同会话运行中升级/重启"的另一条入口，必须在压缩/窗口之前
-     * 用快照历史补一次 baseline，避免 transcript 缺失时刷新只剩本轮。
-     */
-    @Autowired(required = false)
-    private ConversationTranscriptStore transcript;
 
     @Autowired(required = false)
     private SessionPurgeGuard sessionPurgeGuard;
@@ -647,7 +634,7 @@ public class ResumeService {
         item.put("sessionId", snapshot.getSessionId());
         item.put("status", snapshot.getStatus());
         item.put("round", snapshot.getRound());
-        item.put("messageCount", CollectionUtils.size(snapshot.getMessageJson()));
+        item.put("messageCount", CollectionUtils.size(b1Messages(snapshot)));
         item.put("createdBy", snapshot.getCreatedBy());
         item.put("resumedBy", snapshot.getResumedBy());
         item.put("updatedAtMs", snapshot.getUpdatedAtMs());
@@ -804,7 +791,7 @@ public class ResumeService {
         if (snapshot == null) {
             return Map.of("exists", false);
         }
-        List<Message> history = this.codec.deserializeAll(snapshot.getMessageJson());
+        List<Message> history = b1Messages(snapshot);
         List<String> roles = history.stream()
                 .map(message -> message.getMessageType().name())
                 .collect(Collectors.toList());
@@ -1291,10 +1278,7 @@ public class ResumeService {
             if (result != null) {
                 return result;
             }
-            result = compactResumeHistory(state);
-            if (result != null) {
-                return result;
-            }
+            state.compaction = null;
             return completeResumeHandoff(state);
         } finally {
             finishResume(state);
@@ -1632,15 +1616,42 @@ public class ResumeService {
 
     private void restoreResumeHistory(ResumeState state) {
         AiContext context = AiContext.fromMap(state.snapshot.getContext());
-        List<Message> loaded = new ArrayList<>(this.codec.deserializeAll(state.snapshot.getMessageJson()));
+        boolean toolsAllowed = this.chatService != null
+                && this.chatService.isToolCallingAllowed(state.runId);
+        ModelProjection projection = this.chatService == null ? null
+                : this.chatService.buildProjection(state.sessionId, context, toolsAllowed, null);
+        if (projection == null) {
+            throw new AiStateUnavailableException("B1 projection is required for resume history runId=" + state.runId);
+        }
+        List<Message> loaded = new ArrayList<>(ResilientChatService.toSpringMessages(projection.messages()));
         boolean hadSystem = SystemMessages.leadingCount(loaded) > 0;
         state.history = restoreSystem(state.runId, state.sessionId, loaded, context, state.replyLocale);
+        appendCurrentRequestUserIfAbsent(state);
         state.body.put("systemRestored", !hadSystem && SystemMessages.leadingCount(state.history) > 0);
-        if (state.history != loaded) {
-            state.snapshot.setMessageJson(this.codec.serializeAll(state.history));
-        }
         state.nextHopContext = context;
         state.settledInBatch = new ArrayList<>(CollectionUtils.size(state.snapshot.getInFlightToolCalls()));
+    }
+
+    /**
+     * 续跑历史以 B1 投影为底，挂起跳尚未落 turn 事实时投影里没有当前请求 user；
+     * 补一条，既保证续跑请求带用户原话，也让终态按"最后一条 user"截取得到完整本轮。
+     */
+    private void appendCurrentRequestUserIfAbsent(ResumeState state) {
+        String requestText = state.snapshot.getRequestText();
+        if (StringUtils.isBlank(requestText) || this.chatService == null
+                || this.chatService.hasUserFactForRun(state.snapshot)) {
+            return;
+        }
+        state.history.add(new UserMessage(requestText));
+    }
+
+    private List<Message> b1Messages(RunSnapshot snapshot) {
+        if (this.chatService == null) {
+            return List.of();
+        }
+        ModelProjection projection = this.chatService.buildProjection(snapshot.getSessionId(),
+                AiContext.fromMap(snapshot.getContext()), false, null);
+        return ResilientChatService.toSpringMessages(projection.messages());
     }
 
     private ResumeResult rebuildResumeTools(ResumeState state) {
@@ -1677,7 +1688,7 @@ public class ResumeService {
                 }
             }
         } finally {
-            this.toolCallingManager.refreshSettledBatchTranscript(state.runId, assistant,
+            this.toolCallingManager.refreshSettledBatchFacts(state.runId,
                     state.snapshot.getInFlightToolCalls());
         }
         return completeToolRebuild(state, responses);
@@ -1753,12 +1764,13 @@ public class ResumeService {
     private ResumeResult completeToolRebuild(ResumeState state, List<ToolResponseMessage.ToolResponse> responses) {
         state.nextHopContext = refreshRunContextAfterBatch(state.runId, state.snapshot, state.settledInBatch);
         state.nextHopContext = syncAuthorityForHandoff(state.runId, state.nextHopContext, state.history);
-        state.history = rewriteAuthoritativeSystem(state.history, state.nextHopContext, state.runId);
+        state.history = rewriteAuthoritativeSystem(state.history, state.nextHopContext, state.runId,
+                state.snapshot.getSessionId());
         state.history.add(ToolResponseMessage.builder().responses(responses).build());
+        this.chatService.persistResumedTurnFacts(state.runId, state.snapshot.getSessionId(), state.history);
         state.rebuiltToolTokens = responses.stream()
                 .mapToInt(response -> ContextEstimator.estimate(response.responseData()))
                 .sum();
-        state.snapshot.setMessageJson(this.codec.serializeAll(state.history));
         state.snapshot.setContext(state.nextHopContext.toMap());
         state.snapshot.setInFlightToolCalls(new ArrayList<>());
         state.snapshot.setAssistantContent(null);
@@ -1780,12 +1792,9 @@ public class ResumeService {
 
     private ResumeResult rebuildWithoutTools(ResumeState state) {
         state.nextHopContext = syncAuthorityForHandoff(state.runId, state.nextHopContext, state.history);
-        List<Message> beforeRewrite = state.history;
-        state.history = rewriteAuthoritativeSystem(state.history, state.nextHopContext, state.runId);
+        state.history = rewriteAuthoritativeSystem(state.history, state.nextHopContext, state.runId,
+                state.snapshot.getSessionId());
         state.snapshot.setContext(state.nextHopContext.toMap());
-        if (state.history != beforeRewrite) {
-            state.snapshot.setMessageJson(this.codec.serializeAll(state.history));
-        }
         markResumedByCurrentInstance(state);
         state.snapshot.setStatus(RunSnapshot.RUNNING);
         if (!this.store.isStatusSavedUnlessCancelled(state.snapshot)) {
@@ -1845,132 +1854,6 @@ public class ResumeService {
             return new ResumeResult(Outcome.ACCEPTED, state.body);
         }
         return null;
-    }
-
-    private ResumeResult compactResumeHistory(ResumeState state) {
-        List<Message> rebuiltHistory = state.history;
-        state.compaction = null;
-        for (int attempt = 0; attempt < 3; attempt++) {
-            state.history = rebuiltHistory;
-            MemoryWindowContext window = buildMemoryWindow(state);
-            CompactionAttempt compacted = compactResumeAttempt(state, window, attempt);
-            if (compacted.abort() != null) {
-                return compacted.abort();
-            }
-            if (compacted.isRetry()) {
-                continue;
-            }
-            state.compaction = compacted.compaction();
-            return null;
-        }
-        log.warn("resume memory CAS remained contested runId={} sessionId={} (no driver handoff)", state.runId,
-                state.sessionId);
-        return resumeStatusWriteRefused(state.runId, state.body);
-    }
-
-    private MemoryWindowContext buildMemoryWindow(ResumeState state) {
-        Set<String> protectedIds = new LinkedHashSet<>();
-        for (PendingToolCall pending : this.store.pendingsLenient(state.runId)) {
-            if (Objects.equals(PendingToolCall.PENDING, pending.getStatus())
-                    || Objects.equals(PendingToolCall.APPROVED, pending.getStatus()) && !pending.isExecuted()) {
-                protectedIds.add(pending.getToolCallId());
-            }
-        }
-        Set<String> activeRunIds = new LinkedHashSet<>(this.store.activeRunIds(state.sessionId));
-        activeRunIds.add(state.runId);
-        MemoryWindowSnapshot snapshot = this.chatService == null ? null
-                : this.chatService.memoryWindowSnapshot(state.sessionId);
-        List<Message> input = state.history;
-        if (snapshot != null) {
-            List<Message> ownRun = state.history.stream()
-                    .filter(message -> message.getMessageType() != MessageType.SYSTEM)
-                    .toList();
-            List<Message> merged = RunMemoryMerge.merge(snapshot.messages(), ownRun,
-                    MemoryTurn.of(state.runId, state.snapshot.getCreatedAtMs()), true, 0, activeRunIds);
-            input = new ArrayList<>();
-            for (Message message : state.history) {
-                if (message.getMessageType() == MessageType.SYSTEM) {
-                    input.add(message);
-                }
-            }
-            input.addAll(merged);
-        }
-        MemoryWindow.Budget budget = MemoryWindow.Budget.from(this.properties);
-        MemoryWindow.Plan plan = MemoryWindow.plan(input, budget, protectedIds, activeRunIds);
-        MemoryWindow.emit(state.runId, state.sessionId, plan, budget);
-        state.history = plan.messages();
-        return new MemoryWindowContext(protectedIds, activeRunIds, snapshot, plan);
-    }
-
-    private CompactionAttempt compactResumeAttempt(ResumeState state, MemoryWindowContext window, int attempt) {
-        if (this.contextCompactor == null || CollectionUtils.isEmpty(state.history)) {
-            return new CompactionAttempt(null, false, null);
-        }
-        CompactionPlanContext planned = planResumeCompaction(state, window);
-        if (planned.plan() != null && planned.plan().changed()) {
-            state.history = com.example.configmgr.ai.history.SyntheticMessages
-                    .withoutCorrectionInstruction(planned.plan().messages());
-            List<Message> memoryWindow = state.history.stream()
-                    .filter(message -> message.getMessageType() != MessageType.SYSTEM)
-                    .toList();
-            if (!this.chatService.replaceMemoryWindow(state.runId, state.sessionId, memoryWindow, window.snapshot())) {
-                if (log.isDebugEnabled()) {
-                    log.debug("resume memory CAS conflict, rereading and rebuilding runId={} attempt={}",
-                            state.runId, attempt + 1);
-                }
-                return new CompactionAttempt(null, true, null);
-            }
-            state.snapshot.setMessageJson(this.codec.serializeAll(state.history));
-            if (!this.store.isStatusSavedUnlessCancelled(state.snapshot)) {
-                log.info("compacted snapshot write refused by write gate runId={} (cancel/authority recheck then close, no drive)",
-                        state.runId);
-                return new CompactionAttempt(resumeStatusWriteRefused(state.runId, state.body), false, null);
-            }
-        }
-        ContextCompactor.Outcome outcome = this.contextCompactor.commit(planned.request(), planned.plan());
-        if (outcome.changed()) {
-            state.body.put("contextCompaction", outcome.levelWire());
-        } else {
-            state.body.put("contextCompaction", "none");
-            state.body.put("contextCompactionReason", outcome.reason());
-        }
-        return new CompactionAttempt(null, false, outcome);
-    }
-
-    private CompactionPlanContext planResumeCompaction(ResumeState state, MemoryWindowContext window) {
-        TurnKeepalive keepalive = this.chatService == null || this.registry == null ? null
-                : this.chatService.startKeepalive(state.runId, this.registry.of(state.runId),
-                TurnKeepalive.PHASE_STREAMING, true);
-        try {
-            ContextState contextState = this.contextCompactor.readState(state.sessionId);
-            List<Message> input = com.example.configmgr.ai.history.SyntheticMessages
-                    .withoutCorrectionInstruction(state.history);
-            int systemTokens = 0;
-            for (Message message : input) {
-                if (message.getMessageType() == MessageType.SYSTEM) {
-                    systemTokens += ContextEstimator.estimate(message.getText());
-                }
-            }
-            ProviderRuntime runtime = this.chatService == null ? null : this.chatService.runtimeForCompaction(state.runId);
-            Runnable onSummaryStart = keepalive == null ? null : () -> keepalive.phase(TurnKeepalive.PHASE_COMPACTING);
-            int maxOutput = Math.max(0, ObjectUtils.getIfNull(state.snapshot.getMaxTokens(), 0));
-            ContextCompactor.Request request = new ContextCompactor.Request(state.sessionId, state.runId,
-                    state.snapshot.getModelId(), state.snapshot.getProviderId(), input, contextState.usedTokens(),
-                    contextState.completionTokens(), 0, state.rebuiltToolTokens, systemTokens,
-                    this.chatService.disclosedToolTokens(state.nextHopContext), window.protectedIds(), runtime,
-                    window.activeRunIds(), maxOutput, window.plan().stillOverBudget(), "resume",
-                    ContextCompactor.lastToolCallId(input));
-            ContextCompactor.Plan plan = this.contextCompactor.plan(request,
-                    () -> this.store.touchBusinessActivity(state.runId, System.currentTimeMillis()), onSummaryStart);
-            if (keepalive != null) {
-                keepalive.phase(TurnKeepalive.PHASE_STREAMING);
-            }
-            return new CompactionPlanContext(request, plan);
-        } finally {
-            if (keepalive != null) {
-                keepalive.close();
-            }
-        }
     }
 
     private ResumeResult completeResumeHandoff(ResumeState state) {
@@ -2145,16 +2028,6 @@ public class ResumeService {
 
     private record RebuildItem(ResumeResult abort, ToolResponseMessage.ToolResponse response, String label,
                                PendingToolCall source) {
-    }
-
-    private record MemoryWindowContext(Set<String> protectedIds, Set<String> activeRunIds,
-                                       MemoryWindowSnapshot snapshot, MemoryWindow.Plan plan) {
-    }
-
-    private record CompactionPlanContext(ContextCompactor.Request request, ContextCompactor.Plan plan) {
-    }
-
-    private record CompactionAttempt(ResumeResult abort, boolean isRetry, ContextCompactor.Outcome compaction) {
     }
 
     private final class ResumeState {
@@ -2359,16 +2232,17 @@ public class ResumeService {
      * 当前协议结构无效时，才按最新上下文和快照模型的真实能力完整重建；不提供旧格式回退。
      * 重建异常或空文本直接失败，不得把无权威 SYSTEM 的历史交给模型。
      */
-    private List<Message> rewriteAuthoritativeSystem(List<Message> history, AiContext context, String runId) {
+    private List<Message> rewriteAuthoritativeSystem(List<Message> history, AiContext context,
+                                                     String runId, String sessionId) {
         if (SystemMessages.leadingCount(history) == 0) {
             throw new AiStateUnavailableException("Authoritative SYSTEM is still missing after resume recovery runId=" + runId);
         }
         boolean toolsAllowed = this.chatService.isToolCallingAllowed(runId);
         String capabilityRules = this.chatService.capabilityRulesText(context, toolsAllowed);
-        String workspace = this.chatService.workspaceStateText(context);
+        String workspace = this.chatService.workspaceStateText(context, sessionId);
         String rewritten = replaceDynamicSections(history.getFirst().getText(), capabilityRules, workspace, toolsAllowed);
         if (rewritten == null) {
-            rewritten = this.chatService.systemPromptText(context, toolsAllowed);
+            rewritten = this.chatService.systemPromptText(context, toolsAllowed, sessionId);
         }
         if (StringUtils.isBlank(rewritten)) {
             throw new AiStateUnavailableException("Rebuilt authoritative SYSTEM is empty runId=" + runId);
@@ -2531,9 +2405,6 @@ public class ResumeService {
                                            String failureMessage) {
         List<Message> failureHistory = this.chatService == null ? null
                 : this.chatService.failureHistory(target, target.getAssistantContent(), "", failureCode, failureMessage);
-        if (failureHistory != null) {
-            target.setMessageJson(this.codec.serializeAll(failureHistory));
-        }
         target.setStatus(RunSnapshot.FAILED);
         target.setError((ex instanceof ProviderGoneException
                 ? "PROVIDER_GONE：该轮使用的模型端点此刻不可用，无法按原模型续跑"
@@ -2605,7 +2476,7 @@ public class ResumeService {
         }
         try {
             rebuiltText = this.chatService == null ? null : this.chatService.systemPromptText(context,
-                    this.chatService.isToolCallingAllowed(runId));
+                    this.chatService.isToolCallingAllowed(runId), sessionId);
         } catch (RuntimeException ex) {
             throw new AiStateUnavailableException(
                     "Authoritative SYSTEM is missing and reconstruction failed runId=" + runId + " sessionId=" + sessionId, ex);
@@ -3126,9 +2997,6 @@ public class ResumeService {
             settleProviderGoneTools(runId);
             String failureMessage = providerGoneMessage();
             List<Message> failureHistory = providerGoneFailureHistory(target, failureMessage);
-            if (failureHistory != null) {
-                target.setMessageJson(this.codec.serializeAll(failureHistory));
-            }
             target.setStatus(RunSnapshot.FAILED);
             target.setError("PROVIDER_GONE：" + PROVIDER_GONE_MESSAGE);
             target.setInFlightToolCalls(new ArrayList<>());
@@ -3181,7 +3049,7 @@ public class ResumeService {
     }
 
     private List<Message> providerGoneFailureHistory(RunSnapshot target, String failureMessage) {
-        List<Message> history = new ArrayList<>(this.codec.deserializeAll(target.getMessageJson()));
+        List<Message> history = new ArrayList<>(b1Messages(target));
         if (CollectionUtils.isNotEmpty(target.getInFlightToolCalls())) {
             history.add(rebuildAssistant(target));
             List<ToolResponseMessage.ToolResponse> responses = new ArrayList<>();
@@ -3196,7 +3064,6 @@ public class ResumeService {
             }
             history.add(ToolResponseMessage.builder().responses(responses).build());
         }
-        target.setMessageJson(this.codec.serializeAll(history));
         return this.chatService == null ? history
                 : this.chatService.failureHistory(target, target.getAssistantContent(), "",
                 ErrorCodes.AI_PROVIDER_GONE, failureMessage);

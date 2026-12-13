@@ -13,6 +13,7 @@ import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ResilientChatService;
 import com.example.configmgr.ai.run.ResumeService;
+import com.example.configmgr.ai.run.ResumeTestFixture;
 import com.example.configmgr.ai.run.RunParkedException;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
@@ -116,7 +117,9 @@ class ParkSettlementAuditTest {
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
-	private final ResilientChatService chatService = mock(ResilientChatService.class);
+	private final ResumeTestFixture fixture = new ResumeTestFixture();
+
+	private final ResilientChatService chatService = this.fixture.chatService();
 
 	private final ThreadPoolTaskExecutor taskExecutor = mock(ThreadPoolTaskExecutor.class);
 
@@ -166,8 +169,8 @@ class ParkSettlementAuditTest {
 		snapshot.setProviderId(1L);
 		snapshot.setModelId("test-model");
 		snapshot.setContext(AiContext.of("export", "EXPORT", "EXPORT", 1L, Map.of()).toMap());
-		snapshot.setMessageJson(this.codec.serializeAll(List.of(new SystemMessage("system"),
-				new UserMessage("请下载导出的文件"))));
+		this.fixture.seedHistory(SESSION_ID, List.of(new SystemMessage("system"),
+				new UserMessage("请下载导出的文件")));
 		this.store.save(snapshot);
 		when(this.resumeProvider.getIfAvailable()).thenReturn(this.dispatchedResume);
 		when(this.dispatchedResume.resume(RUN_ID)).thenReturn(new ResumeService.ResumeResult(

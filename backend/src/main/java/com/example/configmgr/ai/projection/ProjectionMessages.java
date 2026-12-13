@@ -10,7 +10,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 模型投影消息到 Spring AI 消息的唯一转换口；保留已完成 assistant toolCalls。
+ * 模型投影消息到 Spring AI 消息的唯一转换口；保留已完成 assistant toolCalls 与
+ * assistant 的 reasoning/stopped/errorCode 等 metadata。
  */
 public final class ProjectionMessages {
 
@@ -27,6 +28,9 @@ public final class ProjectionMessages {
                 case "system" -> out.add(new SystemMessage(message.content()));
                 case "assistant" -> {
                     AssistantMessage.Builder builder = AssistantMessage.builder().content(message.content());
+                    if (!message.metadata().isEmpty()) {
+                        builder.properties(message.metadata());
+                    }
                     if (!message.toolCalls().isEmpty()) {
                         builder.toolCalls(message.toolCalls().stream()
                                 .map(call -> new AssistantMessage.ToolCall(call.id(), "function",

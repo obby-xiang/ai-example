@@ -2,7 +2,6 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
-import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tool.AiContext;
@@ -51,8 +50,6 @@ class TerminalProjectionFailureCommitTest {
 		snapshot.setCreatedAtMs(2L);
 		snapshot.setTurnStartedAtMs(1L);
 		snapshot.setStatus(RunSnapshot.RUNNING);
-		snapshot.setMessageJson(new MessageJsonCodec().serializeAll(
-				List.of(new org.springframework.ai.chat.messages.UserMessage("问"))));
 		snapshot.setContext(AiContext.empty().toMap());
 
 		Object outcome = ReflectionTestUtils.invokeMethod(service, "commitTerminal", snapshot, out,
@@ -68,12 +65,11 @@ class TerminalProjectionFailureCommitTest {
 	}
 
 	private ResilientChatService service(RunStore store) {
-		ResilientChatService service = new ResilientChatService(
+		ResilientChatService service = com.example.configmgr.ai.run.TestChatServices.create(
 				mock(AiProviderRegistry.class), mock(ChatMemory.class), new MessageJsonCodec(), store,
 				mock(RunRegistry.class), mock(ToolRegistry.class), mock(ContextBuilder.class),
 				mock(AiSessionService.class), new AiProperties(), mock(CancellationRegistry.class),
 				mock(ToolActivityBeacon.class), null);
-		ReflectionTestUtils.setField(service, "transcript", mock(ConversationTranscriptStore.class));
 		ReflectionTestUtils.setField(service, "terminalRelay", mock(TerminalOutboxRelay.class));
 		return service;
 	}

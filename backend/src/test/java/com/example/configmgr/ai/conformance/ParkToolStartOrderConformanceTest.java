@@ -94,7 +94,10 @@ class ParkToolStartOrderConformanceTest {
 	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	/** 续跑侧：模型驱动面替身（只关心"有没有被派发"与它拿到的历史）。 */
-	private final ResilientChatService chatService = mock(ResilientChatService.class);
+	private final com.example.configmgr.ai.run.ResumeTestFixture fixture =
+			new com.example.configmgr.ai.run.ResumeTestFixture();
+
+	private final ResilientChatService chatService = this.fixture.chatService();
 
 	private final ThreadPoolTaskExecutor executor = mock(ThreadPoolTaskExecutor.class);
 
@@ -177,9 +180,9 @@ class ParkToolStartOrderConformanceTest {
 		snapshot.setTurnStartedAtMs(600L);
 		this.store.save(snapshot);
 		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
-		ConversationTranscriptStore transcript = mock(ConversationTranscriptStore.class);
 		SpToolCallingManager manager = manager();
-		manager.setConversationTranscriptStore(transcript);
+		com.example.configmgr.ai.run.B1TestFactStore facts = new com.example.configmgr.ai.run.B1TestFactStore();
+		org.springframework.test.util.ReflectionTestUtils.setField(manager, "conversationFactStore", facts);
 		String reasoning = "首个创建前的纯思考".repeat(100);
 		this.registry.of(RUN_ID).reasoningDelta(reasoning);
 		AssistantMessage assistant = AssistantMessage.builder().content("")
@@ -193,20 +196,14 @@ class ParkToolStartOrderConformanceTest {
 		assertThatThrownBy(() -> manager.executeToolCalls(prompt(), response))
 			.isInstanceOf(RunParkedException.class);
 
-		@SuppressWarnings("unchecked")
-		org.mockito.ArgumentCaptor<List<TranscriptEntry>> entries =
-				org.mockito.ArgumentCaptor.forClass(List.class);
-		verify(transcript).append(eq(SESSION_ID), eq(1L), eq(101L), entries.capture(), any(Long.class));
-		TranscriptEntry persisted = entries.getValue().getFirst();
-		assertThat(persisted.text()).isEmpty();
-		assertThat(persisted.reasoning()).isEqualTo(reasoning);
-		assertThat(persisted.segments()).extracting(TranscriptEntry.SegmentView::kind)
-			.containsExactly("reasoning", "tool");
-		assertThat(persisted.segments().getFirst().startedAt()).isNotNull();
-		assertThat(persisted.segments().getFirst().lastFrameAt()).isNotNull();
-		assertThat(persisted.segments().get(0).seq()).isLessThan(persisted.segments().get(1).seq());
-		assertThat(persisted.segments().get(1).toolCallId()).isEqualTo("call-reasoning-only");
-		assertThat(persisted.segments().get(1).seq()).isPositive();
+		assertThat(facts.appendedPending())
+			.extracting(com.example.configmgr.ai.fact.PendingCardFact::toolCallId)
+			.contains("call-reasoning-only");
+		assertThat(facts.appendedPending())
+			.filteredOn(card -> "call-reasoning-only".equals(card.toolCallId()))
+			.singleElement()
+			.satisfies(card -> assertThat(card.status())
+				.isEqualTo(com.example.configmgr.ai.fact.PendingStatus.PENDING));
 		List<Map<String, Object>> events = this.store.events(RUN_ID);
 		assertThat(countOf(events, "tool_start", "call-reasoning-only")).isEqualTo(1);
 		assertThat(indexOf(events, "tool_start", "call-reasoning-only"))
@@ -244,6 +241,8 @@ class ParkToolStartOrderConformanceTest {
 			invocation.getArgument(0, Runnable.class).run();
 			return null;
 		}).when(this.executor).execute(any(Runnable.class));
+		this.fixture.seedHistory(SESSION_ID,
+				List.of(new org.springframework.ai.chat.messages.UserMessage("park")));
 
 		ResumeService service = new ResumeService(this.store, this.registry, this.codec, this.chatService, manager,
 				this.executor, this.properties, this.cancellations,

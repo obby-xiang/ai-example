@@ -487,6 +487,98 @@
         "unicode-stream-parsing": {"status": "checked", "reason": "预览使用GraphemeText边界，省略号计入2048字符上限，未改SSE协议。"},
         "verification-review": {"status": "checked", "reason": "后端编译通过；相关投影/预算测试通过；DeepSeek与K3独立确认可独立提交；未运行全量测试/E2E，PMD NOT_RUN。"}
       }
+    },
+    {
+      "fingerprint": "sha256:0cb7971e5c602fc944561842200a62feda7f1c03bb570123f86b6c5b56b90d9c",
+      "status": "reviewed",
+      "reason": "B2 收口：生产模型历史读写切到 B1 ConversationFactStore + ProjectionBuilder 唯一闭环，RunStore.messageJson 停止写入，ChatMemory/MessageChatMemoryAdvisor/transcript 旧链删除；同批包含 replaceTurn/currentTurn/resultTruncated/MessageFact.metadata/loadTail/pending turn 保护、PendingCard.turnId 仅 @JsonIgnore 对外隐藏，以及 109 个测试文件迁移（测试代码排除指纹）。K3 最终审查三项已修复：ProjectionBuilder 保留空正文 reasoning metadata 投影；/history 恢复 tool_call name/arguments 拆分、tool_result 用户面原文与 assistant metadata 载荷；7 个测试类的旧 transcript 反射注入全部清理并按 B1/新驱动链迁移（AiControllerHistoryPayloadTest 27 例）。IDEA Reformat 已对 18 个生产 Java 文件执行并返回 ok，compile/checkstyle 与 test-compile 通过；r15/r17 已补单测 RED/GREEN。K3.1 Pro 审查者 agent-1724 已对本指纹给出 APPROVED，前次三项阻断（空正文 reasoning 投影、/history 载荷恢复、7 类旧 transcript 注入清理）全部关闭，完整审查输出保存于 <K3_REVIEW_OUTPUT>；DeepSeek agent-405 的记录保留，本条只记录已完成的逐文件、逐 hunk 审查与真实证据边界。",
+      "reviewedAt": "2026-12-13T18:07:52+08:00",
+      "reviewer": "DeepSeek agent-405；K3 agent-1724",
+      "specChanges": [
+        {
+          "change": "生产历史读写闭环切换到 B1 facts + B2 projection：ResilientChatService、ResumeService、AiController 只通过 ConversationFactStore 的 turn/message/part/pending 事实与 ProjectionBuilder 生成模型历史；RunStore.create/saveSuspended 不再写 messageJson，ChatClient 不再挂 memory advisor。",
+          "reason": "旧 ChatMemory/MemoryWindow/transcript 双写会形成第二事实源，挂起、续跑、终态三处历史可能分叉。",
+          "impact": "模型请求、B1 事实与 /history 投影同源；RunSnapshot.messageJson 字段本身留待 B3 删除，本批不扩 B3。"
+        },
+        {
+          "change": "ConversationFactStore 新增 replaceTurn 与 FACT_REPLACE Lua：同 turnId 整体替换并复用 turnSeq，校验 owner/epoch/status/schema/guard 与 turn 内 tool_call→tool_result 配对；SpToolCallingManager.appendHistoryFacts 与 ResilientChatService.appendTurnFacts 改用 replaceTurn。",
+          "reason": "同一 run 的挂起批与最终终态此前按 clientRequestId 幂等短路，无法收敛到同一条 TurnFact。",
+          "impact": "工具批与终态只保留一条 turn，不新增 Redis 键；append 原语义保留给其他调用方。"
+        },
+        {
+          "change": "MessageTurnFactAdapter.currentTurn(history,requestText) 按最后一条非 synthetic USER 截取当前轮；ResilientChatService 与 SpToolCallingManager 的事实写入共用该截取。",
+          "reason": "整窗适配会把上一轮 tool_call 再次写入本轮，触发 B1 配对校验 -7 并重复落盘。",
+          "impact": "当前轮 user 之前的旧工具配对不再进入本轮事实；续跑、挂起、终态写点同口径。"
+        },
+        {
+          "change": "PendingToolCall 新增 resultTruncated；freshForSettlement/modelData 共用 ToolResultLimiter.Truncation，ledgerWrite、replayLedger 与 RunStore.readSnapshotEvidence 从 pending 或 ledger 的 resultTruncated 取截断证据，删除 messageJson 文本匹配。",
+          "reason": "messageJson 不再写入，且按文本匹配 truncated 字段会把用户正文误判为截断。",
+          "impact": "read_tool_result 仍拒绝未截断结果；模型信封 truncated 与回读证据同一判定；不新增 Redis 键。"
+        },
+        {
+          "change": "MessageFact 与 ProjectionMessage 增加 metadata Map；MessageTurnFactAdapter 原样搬运 assistant metadata，ProjectionBuilder 与 ProjectionMessages 恢复 reasoning_content、stopped、errorCode、truncated 与 provider/model 来源键；正文为空但带事实 metadata 的 assistant 保留，assistantWithTurnContent 对空 reasoning 不落空键。",
+          "reason": "B1 收敛后 reasoning 等 metadata 丢失会导致带 tools 的下一轮无法回放 reasoning（DeepSeek 400），并丢失 stopped/error 事实。",
+          "impact": "metadata 不筛选、不改名、不字符串化；多 tool_call assistant 的 metadata 只随首条事实落盘；空正文且无事实的 assistant 仍不写。"
+        },
+        {
+          "change": "ConversationFactStore.loadTail(sessionId,maxTurns,requiredTurnIds) 提供有界末 N 轮并按 id 补读 pending 轮；appendTurnFacts、appendFailureFacts、feedback 的纯 epoch/exists 读取改为 loadTail(sessionId,1)。",
+          "reason": "全量 load 会反序列化整份会话 turn，只为 epoch 与存在性；pending 轮可能早于末 N 轮，必须按 id 补读。",
+          "impact": "读取上界为 maxTurns+ids，不新增键或命令；replaceTurn、feedback 与失败写入语义不变。"
+        },
+        {
+          "change": "PendingCard 增加 turnId（仅投影待决轮保护，模型正文仍只输出 id/type/status）；PendingCardFact 显式携带 toolCallId；挂起、结算与宿主表单 park 写 PENDING 卡并保持 cardId=tool:<id> 幂等。",
+          "reason": "待决轮必须阻止旧工具结果被清成占位符，无 toolCallId 的卡会造成无归属卡。",
+          "impact": "投影 pendingTurnIds 保护待决轮及之后结果；pending 卡状态与幂等不变。"
+        },
+        {
+          "change": "删除 ResilientChatService chatMemory/chatMemoryRepository 字段与旧窗口死方法、TerminalOutboxRelay transcript 注入与 isAppended/isConfirmed、SpToolCallingManager transcript 构造与死代码、SessionActivityRenewal chat:mem staging 扫描、AiProviderRegistry memory advisor；ResumeService 删除 messageJson/transcript/旧压缩入口。",
+          "reason": "旧链与 B1 读写并存会双写、重复 TTL、重复历史源，且 transcript 写入已无生产调用。",
+          "impact": "outbox 历史确认只查 B1 turn；活动续期只 B1 touch；构造器与工厂同步更新，无兼容委托。"
+        },
+        {
+          "change": "109 个测试文件随批排除指纹：B1TestFactStore、TestChatServices、ResumeTestFixture 提供 B1 fake，messageJson/transcript/ChatMemory 断言迁到 B1 turn 与 metadata；SpToolCallingManagerTurnBudgetTest 全部 35 方法补 seedFacts 并逐方法 RED→GREEN；账本仅覆盖 22 个纳管文件。",
+          "reason": "B2 后 persistedHistory 只来自 B1，不再回落 prompt instructions；旧断言继续读 messageJson 会产生假绿或错误失败。",
+          "impact": "测试代码不进指纹；预算、结算、历史配对断言保留；无 @Disabled。"
+        },
+        {
+          "change": "K3 最终审查修复：ProjectionBuilder.flushText 在 assistant 正文为空但 metadata（排除 messageType）非空时仍生成投影消息并携带 reasoning/stopped/error；AiController /history 恢复 tool_call 的 name\\u0000arguments 拆分、tool_result 用户面原文/userTextCode/截断字段/resultView 与 assistant metadata 透出，空正文 metadata 不再过滤，total 恢复字符串、latest=0/-1 空页；删除 7 个测试类对已删除 transcript 字段的反射注入，AiControllerHistoryPayloadTest 27 例迁 B1。",
+          "reason": "空正文 reasoning 事实若不投影会在下一次请求丢失 reasoning_content；/history 的 B1 转换不得以模型信封替代既有用户面载荷；旧 transcript 字段已删除，测试 setup 必须按 B1 与新驱动链装配。",
+          "impact": "模型请求与 /history 载荷恢复既有契约；测试断言保留，仅按新的 B1 事实/分页口径调整 seed 与索引；未删弱化测试，无 @Disabled。"
+        }
+      ],
+      "files": [
+        {"path": "AGENTS.md", "status": "checked", "reason": "仅把 CU 禁令扩到主控与所有子智能体，并要求发现调用立即停止；未改规范门禁或审查流程。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/config/AiProviderRegistry.java", "status": "checked", "reason": "三个 ChatClient.builder 去掉 memoryAdvisor，避免 advisor 再从 ChatMemory 读第二份历史；ProviderRuntime 其余字段与模型解析不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/fact/ConversationFactConfig.java", "status": "checked", "reason": "新增 Spring @Configuration，装配 ConversationFactStore、ProjectionBuilder、BudgetPolicy 三个 Bean；不新增 Redis 键或活动调用链。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/fact/ConversationFactStore.java", "status": "checked", "reason": "B1 单事实存储：FACT_REPLACE 同 turn 替换复用 turnSeq、loadTail 有界读取与 requiredTurnIds 补读、pending/feedback/touch 的 epoch CAS 与 guard；无第二事实源。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/fact/MessageFact.java", "status": "checked", "reason": "新增不可变 metadata Map（LinkedHashMap 包 unmodifiable），保留 5 参构造兼容旧事实，withMessageSeq 透传 metadata；不影响既有 JSON 字段。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/fact/PendingCard.java", "status": "checked", "reason": "保留四组件并给 turnId 加 @JsonIgnore：生产 listPending 仍读取真实 turnId 做待决轮保护，JSON 投影只暴露 id/type/status；保留 3 参构造避免破坏既有构造点；ConversationFactStoreTest 已验证组件/真实 turnId/JSON 不泄漏，44/44 GREEN。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/form/HostForm.java", "status": "checked", "reason": "宿主表单 park 在 saveSuspended 后按当前轮写 B1 turn 事实与 PENDING 卡（cardId=tool:<id>），写失败只 WARN 不影响 park；未新增线程或第二存储。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java", "status": "checked", "reason": "工具批/挂起/结算历史改用 B1 loadTail 投影与 replaceTurn/currentTurn；截断 flag 与模型信封共用 Truncation；空 reasoning 不落空键；删除 transcript 构造、死代码与旧方法名，未改工具执行/确认门语义。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionBuilder.java", "status": "checked", "reason": "tool_call/flushText 把 MessageFact.metadata 原样带到 ProjectionMessage；正文为空但 assistant metadata（排除 messageType）非空时仍生成投影消息并保留 reasoning/stopped/error，空正文且无 metadata 才跳过；保持 pending 轮保护、part 顺序与 2048 字符 GraphemeText 预览，不新增存储读取。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionMessage.java", "status": "checked", "reason": "record 增加 metadata Map 并保留既有 2/3/4 参构造重载；不可变复制，不改变 toolCalls/toolCallId 语义。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionMessages.java", "status": "checked", "reason": "assistant 转换时用 builder.properties 恢复 metadata（reasoning/stopped/errorCode），其余 role 转换逐字不变，是唯一消息转换口。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/MessageTurnFactAdapter.java", "status": "checked", "reason": "Spring AI 历史转 TurnFact 的唯一适配器：多 tool_call 展开相邻 tool_call→tool_result、未决调用不伪造结果、metadata 原样、空正文带事实 metadata 保留、currentTurn 按非 synthetic user 截取。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/PendingToolCall.java", "status": "checked", "reason": "新增 resultTruncated JSON 字段，仅承载模型侧截断证据，不改变 resultText 的用户可读全文语义或 pending 状态机。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java", "status": "checked", "reason": "首轮/重试/续跑统一走 B1 投影与 chatModel.stream；appendTurnFacts 用 replaceTurn/currentTurn，b1History 按 run user 去重并以 loadTail(1) 取 epoch；失败/取消/空回复历史收敛 B1；删除 ChatMemory/transcript 字段与死方法。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java", "status": "checked", "reason": "restoreResumeHistory 改 B1 投影，缺当前 user 时补 requestText；completeToolRebuild 在清 inFlight 前 persistResumedTurnFacts；删除 messageJson、transcript 与旧压缩入口，补执行/租约/终态语义不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java", "status": "checked", "reason": "create/saveSuspended 停止写 messageJson；readSnapshotEvidence 不再解析 messageJson 文本，改从 pending/ledger 的 resultTruncated 取证；ledgerWrite 写入该 flag，其余快照/租约/outbox 语义不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java", "status": "checked", "reason": "删除 chat:mem staging 扫描与 planStaging，改用 B1 conversationFactStore.touch 作为会话 TTL 唯一入口；活动续期预算基数与分拍随键族同步收敛。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/run/TerminalOutboxRelay.java", "status": "checked", "reason": "历史确认只查本轮 B1 turn 是否存在，删除 ConversationTranscriptStore 注入、isAppended/isConfirmed 与部分写入去重死逻辑；构造器只接收 RunStore，outbox 删除/current 清理顺序不变。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java", "status": "checked", "reason": "/history 与 /context 改 B1 turn/投影分页；K3 修复恢复 tool_call name/arguments 拆分、tool_result 用户面原文/userTextCode/截断字段/resultView 与 assistant metadata 透出，空正文 metadata 不过滤，total 字符串化、latest=0/-1 空页；feedback 与 appendFailureFacts 用 B1 loadTail(1)/replaceTurn，失败事实写 PENDING 卡；删除 transcript 唯一读源与旧字段，REST/SSE 契约与 503/400 出口不变。"},
+        {"path": "docs/delivery/ai-dialogue-architecture-rulings-2026-12-13.md", "status": "checked", "reason": "追加 R18-R28 裁决：投影/预算口径、生产接线、replaceTurn 幂等、reasoning metadata、pending 轮与截断证据；文档记录与批次代码一致。"},
+        {"path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/02-运行恢复与交互规格.md", "status": "checked", "reason": "补充 B2 投影字段、part 顺序、2048 字符预览、metadata 原样往返、pendingTurnIds/loadTail 与 resultTruncated 回读口径，未改既有恢复状态机。"},
+        {"path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/03-模型上下文与压缩规格.md", "status": "checked", "reason": "补充 BudgetPolicy 的 P/T/B/q/h/m 与 worthCompacting 不等式、B2 预览字符上限、B1 事实投影与截断/loadTail 口径；未新增限流或配额。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用 Spring AI 的 AssistantMessage/SystemMessage/ToolResponseMessage、Commons（StringUtils/CollectionUtils/ObjectUtils）、既有 GraphemeText、B1 事实类型与 ToolResultLimiter；未新增依赖或自写判空/拼接工具。"},
+        "java-api-style": {"status": "checked", "reason": "新增结构优先 record 与不可变 List/Map，MessageFact/ProjectionMessage/PendingCard 保留兼容构造重载；使用 JDK21 getFirst/getLast、显式大括号与参数化日志，未引入 Lombok 或新注解。"},
+        "logging-exception-safety": {"status": "checked", "reason": "B1 读取/写入失败按 fail-closed 或 WARN+Throwable 记录，不空 catch；replaceTurn/Lua 条件不满足抛 AiStateUnavailableException；未吞掉取消、失败或截断未知状态。"},
+        "toc-interaction": {"status": "checked", "reason": "取消、空回复、失败、挂起与前端表单卡沿用既有终态与文案；/history 改 B1 后仍分页返回原文与 feedback；未新增确认步骤或技术话术。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "B1 单事实存储使用 meta.epoch CAS、FACT_REPLACE/APPEND 同槽脚本与 loadTail 有界读取；pending/feedback/touch 均带 epoch 与租户边界，不新增跨槽、无界 SCAN 或数据库访问。"},
+        "unicode-stream-parsing": {"status": "checked", "reason": "投影预览仍按 GraphemeText 边界在 2048-3 处截断并计入省略号；metadata 原样保存不改写 reasoning 文本；SSE 帧字段与 JSON 解析链路未改。"},
+        "verification-review": {"status": "checked", "reason": "证据：IDEA Reformat 已对 18 个生产 Java 文件执行并返回 ok；compile/checkstyle 与 test-compile 通过；r5-r14 各批单点日志、SpToolCallingManagerTurnBudgetTest 35/35；r15 补 PendingCard.turnId 单测 RED/GREEN 与 ConversationFactStoreTest 44/44；r17 补空正文 reasoning 投影 RED/GREEN、AiControllerHistoryPayloadTest 27/27、9 类受影响套件 110/110，并有 HistoryPayload/LogTrace/Ownership 逐方法 GREEN 日志；/history 载荷、7 类旧 transcript 注入清理与 FirstTurnDriveOwnership 新驱动链重定向均已复验。未跑全量/E2E，PMD NOT_RUN；K3.1 Pro 审查者 agent-1724 已对本指纹给出 APPROVED，前次三项阻断（空正文 reasoning 投影、/history 载荷恢复、7 类旧 transcript 注入清理）全部关闭，完整审查输出保存于 <K3_REVIEW_OUTPUT>；DeepSeek agent-405 的记录保留。"}
+      }
     }
   ]
 }

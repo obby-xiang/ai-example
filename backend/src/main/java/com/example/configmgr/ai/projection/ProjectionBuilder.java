@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -48,6 +49,7 @@ public class ProjectionBuilder {
             Set<String> completedCalls = completedToolCallIds(turnMessages);
             for (MessageFact message : turnMessages) {
                 StringBuilder text = new StringBuilder();
+                boolean metadataPlaced = false;
                 List<PartFact> parts = new ArrayList<>(message.parts());
                 parts.sort(Comparator.comparingInt(PartFact::partSeq));
                 for (PartFact part : parts) {
@@ -56,24 +58,45 @@ public class ProjectionBuilder {
                     } else if ("tool_call".equals(part.kind())
                             && completedCalls.contains(part.partId())) {
                         messages.add(new ProjectionMessage("assistant", text.toString(), null,
-                                List.of(toolCall(part))));
+                                List.of(toolCall(part)), message.metadata()));
+                        metadataPlaced = true;
                         text.setLength(0);
                     } else if ("tool_result".equals(part.kind())) {
-                        if (StringUtils.isNotBlank(text)) {
-                            messages.add(new ProjectionMessage(message.role(), text.toString()));
-                            text.setLength(0);
-                        }
+                        flushText(messages, message, text, metadataPlaced);
                         messages.add(new ProjectionMessage("tool",
                                 toolResultContent(input, turn, latestTurnId, protectedFrom, part),
                                 part.partId()));
                     }
                 }
-                if (StringUtils.isNotBlank(text)) {
-                    messages.add(new ProjectionMessage(message.role(), text.toString()));
-                }
+                flushText(messages, message, text, metadataPlaced);
             }
         }
         return new ModelProjection(input.systemRules(), messages, input.tools());
+    }
+
+    /**
+     * 正文非空时按原顺序落位；正文为空但 assistant 带真实 metadata（reasoning/stopped/errorCode 等）时
+     * 也要保留一条投影消息，否则“只输出思考后失败/取消”的轮次丢 reasoning；两者都空才跳过。
+     * metadata 已随 tool_call 消息落盘时不再重复生成。
+     */
+    private static void flushText(List<ProjectionMessage> messages, MessageFact message, StringBuilder text,
+                                  boolean metadataPlaced) {
+        boolean hasText = StringUtils.isNotBlank(text);
+        boolean metadataOnly = !hasText && !metadataPlaced && "assistant".equals(message.role())
+                && hasMeaningfulMetadata(message.metadata());
+        if (hasText || metadataOnly) {
+            messages.add(new ProjectionMessage(message.role(), text.toString(), null,
+                    List.of(), metadataPlaced ? Map.of() : message.metadata()));
+            text.setLength(0);
+        }
+    }
+
+    /**
+     * 除 Spring AI 自动写入的 {@code messageType} 外还有协议 metadata。
+     */
+    private static boolean hasMeaningfulMetadata(Map<String, Object> metadata) {
+        return metadata != null && metadata.keySet().stream()
+                .anyMatch(key -> !org.springframework.ai.chat.messages.AbstractMessage.MESSAGE_TYPE.equals(key));
     }
 
     private static Set<String> completedToolCallIds(List<MessageFact> messages) {

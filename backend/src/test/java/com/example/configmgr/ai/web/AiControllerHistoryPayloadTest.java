@@ -14,6 +14,7 @@ import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.TaskService;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.commons.lang3.StringUtils;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
@@ -77,9 +78,9 @@ class AiControllerHistoryPayloadTest {
 
 	private static final long TRANSCRIPT_AT_MS = 1_700_000_000_000L;
 
-	/** 历史读源已切 transcript：把现有 ChatMemory 消息集按生产转录形状投影成分页结果。 */
-	private final com.example.configmgr.ai.history.ConversationTranscriptStore transcript =
-			mock(com.example.configmgr.ai.history.ConversationTranscriptStore.class);
+	/** B1 事实存储：/history 的唯一读源；每个用例按消息序列 seed。 */
+	private final com.example.configmgr.ai.run.B1TestFactStore facts =
+			new com.example.configmgr.ai.run.B1TestFactStore();
 
 	private final SessionGate sessionGate = mock(SessionGate.class);
 
@@ -102,7 +103,7 @@ class AiControllerHistoryPayloadTest {
 					"tc-1", Map.of("status", "EXECUTED", "kind", "CONFIRM"),
 					"tc-2", Map.of("status", "BLOCKED", "kind", "FRONTEND"))))
 			.build();
-		when(this.chatMemory.get("1001")).thenReturn(List.of(assistant));
+		seedB1(List.of(assistant));
 
 		this.mockMvc.perform(get("/api/ai/history/1001"))
 			.andExpect(status().isOk())
@@ -120,7 +121,7 @@ class AiControllerHistoryPayloadTest {
 			.toolCalls(List.of(new AssistantMessage.ToolCall("tc-1", "function", "start_publish", "{}")))
 			.properties(Map.of("timestamp", "2026-10-12T00:00:00Z"))
 			.build();
-		when(this.chatMemory.get("1001")).thenReturn(List.of(assistant));
+		seedB1(List.of(assistant));
 
 		this.mockMvc.perform(get("/api/ai/history/1001"))
 			.andExpect(status().isOk())
@@ -143,7 +144,7 @@ class AiControllerHistoryPayloadTest {
 					ResilientChatService.REASONING_METADATA_KEY, "压缩过程的内部思考"))
 			.build();
 		UserMessage real = new UserMessage("真的问题");
-		when(this.chatMemory.get("1001")).thenReturn(List.of(summary, real));
+		seedB1(List.of(summary, real));
 
 		this.mockMvc.perform(get("/api/ai/history/1001"))
 			.andExpect(status().isOk())
@@ -168,7 +169,7 @@ class AiControllerHistoryPayloadTest {
 			.properties(Map.of(ResilientChatService.REASONING_METADATA_KEY, "先看任务再决定",
 					"startedAt", 1_000L, "endedAt", 2_000L))
 			.build();
-		when(this.chatMemory.get("1001")).thenReturn(List.of(assistant));
+		seedB1(List.of(assistant));
 
 		this.mockMvc.perform(get("/api/ai/history/1001"))
 			.andExpect(status().isOk())
@@ -189,7 +190,7 @@ class AiControllerHistoryPayloadTest {
 			.properties(Map.of("origin", "COMPACTION_SUMMARY", SyntheticMessages.COMPACTED_FROM, 42,
 					ResilientChatService.REASONING_METADATA_KEY, "压缩过程的内部思考"))
 			.build();
-		when(this.chatMemory.get("1001")).thenReturn(List.of(synthetic));
+		seedB1(List.of(synthetic));
 
 		this.mockMvc.perform(get("/api/ai/history/1001"))
 			.andExpect(status().isOk())
@@ -223,7 +224,7 @@ class AiControllerHistoryPayloadTest {
 			.build();
 		AssistantMessage complete = AssistantMessage.builder().content("完整回答").build();
 		UserMessage user = new UserMessage("问题");
-		when(this.chatMemory.get("1001")).thenReturn(List.of(user, truncated, complete));
+		seedB1(List.of(user, truncated, complete));
 
 		this.mockMvc.perform(get("/api/ai/history/1001"))
 			.andExpect(status().isOk())
@@ -245,14 +246,14 @@ class AiControllerHistoryPayloadTest {
 		ToolResponseMessage toolResponse = ToolResponseMessage.builder()
 			.responses(List.of(new ToolResponseMessage.ToolResponse("tc-1", "start_import", envelopeJson)))
 			.build();
-		when(this.chatMemory.get("1001")).thenReturn(List.of(toolResponse));
+		seedB1(List.of(toolResponse));
 
 		this.mockMvc.perform(get("/api/ai/history/1001"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.data.messages[0].type").value("TOOL"))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].id").value("tc-1"))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].name").value("start_import"))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData")
+			.andExpect(jsonPath("$.data.messages[1].type").value("TOOL"))
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].id").value("tc-1"))
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].name").value("start_import"))
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].responseData")
 				.value("导入作业已启动（作业 #4242）"));
 	}
 
@@ -296,14 +297,14 @@ class AiControllerHistoryPayloadTest {
 		ToolResponseMessage toolResponse = ToolResponseMessage.builder()
 				.responses(List.of(new ToolResponseMessage.ToolResponse("tc-user-text", "list_tasks", envelopeJson)))
 				.build();
-		when(this.chatMemory.get("1001")).thenReturn(List.of(toolResponse));
+		seedB1(List.of(toolResponse));
 
 		this.mockMvc.perform(get("/api/ai/history/1001"))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].userTextCode").value(code))
-				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData")
+				.andExpect(jsonPath("$.data.messages[1].toolResponses[0].userTextCode").value(code))
+				.andExpect(jsonPath("$.data.messages[1].toolResponses[0].responseData")
 						.value(org.hamcrest.Matchers.containsString("这一步没有执行")))
-				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].locale").doesNotExist());
+				.andExpect(jsonPath("$.data.messages[1].toolResponses[0].locale").doesNotExist());
 	}
 
 	@Test
@@ -327,12 +328,12 @@ class AiControllerHistoryPayloadTest {
 		ToolResponseMessage toolResponse = ToolResponseMessage.builder()
 				.responses(List.of(new ToolResponseMessage.ToolResponse("tc-create-only", "create_task", envelope.toJson())))
 				.build();
-		when(this.chatMemory.get("1001")).thenReturn(List.of(toolResponse));
+		seedB1(List.of(toolResponse));
 
 		this.mockMvc.perform(get("/api/ai/history/1001"))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].userTextCode").doesNotExist())
-				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData")
+				.andExpect(jsonPath("$.data.messages[1].toolResponses[0].userTextCode").doesNotExist())
+				.andExpect(jsonPath("$.data.messages[1].toolResponses[0].responseData")
 						.value("Task #996 was created without opening the wizard"));
 	}
 
@@ -344,12 +345,12 @@ class AiControllerHistoryPayloadTest {
 		ToolResponseMessage okMessage = ToolResponseMessage.builder()
 				.responses(List.of(new ToolResponseMessage.ToolResponse("call-ok", "navigate_to", ok.toJson())))
 				.build();
-		when(this.chatMemory.get("1001")).thenReturn(List.of(okMessage));
+		seedB1(List.of(okMessage));
 
 		this.mockMvc.perform(get("/api/ai/history/1001"))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData").value("已打开任务 #7"))
-				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].userTextCode").doesNotExist());
+				.andExpect(jsonPath("$.data.messages[1].toolResponses[0].responseData").value("已打开任务 #7"))
+				.andExpect(jsonPath("$.data.messages[1].toolResponses[0].userTextCode").doesNotExist());
 
 		com.example.configmgr.ai.tool.ToolResultEnvelope unknown =
 				new com.example.configmgr.ai.tool.ToolResultEnvelope(false, "UI_BUDGET_EXHAUSTED", "unknown", false,
@@ -357,15 +358,15 @@ class AiControllerHistoryPayloadTest {
 		ToolResponseMessage unknownMessage = ToolResponseMessage.builder()
 				.responses(List.of(new ToolResponseMessage.ToolResponse("call-unknown", "run_job", unknown.toJson())))
 				.build();
-		when(this.chatMemory.get("1001")).thenReturn(List.of(unknownMessage));
+		seedB1(List.of(unknownMessage));
 
 		this.mockMvc.perform(get("/api/ai/history/1001"))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData")
+				.andExpect(jsonPath("$.data.messages[1].toolResponses[0].responseData")
 						.value(org.hamcrest.Matchers.containsString("结果尚未确认")))
-				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData")
+				.andExpect(jsonPath("$.data.messages[1].toolResponses[0].responseData")
 						.value(org.hamcrest.Matchers.containsString("先核对")))
-				.andExpect(jsonPath("$.data.messages[0].toolResponses[0].userTextCode")
+				.andExpect(jsonPath("$.data.messages[1].toolResponses[0].userTextCode")
 						.value("TOOL_RESULT_UNCERTAIN"));
 	}
 
@@ -405,7 +406,7 @@ class AiControllerHistoryPayloadTest {
 					com.example.configmgr.ai.tool.ToolResultEnvelope.ok("OK", "{}").toJson())))
 			.metadata(Map.of("timestamp", "ts-2"))
 			.build();
-		when(this.chatMemory.get("1001")).thenReturn(List.of(assistant, toolResponse));
+		seedB1(List.of(assistant, toolResponse));
 
 		this.mockMvc.perform(get("/api/ai/history/1001"))
 			.andExpect(status().isOk())
@@ -417,14 +418,14 @@ class AiControllerHistoryPayloadTest {
 			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].id").value("tc-1"))
 			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].name").value("start_publish"))
 			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].responseData").value("OK"))
-			.andExpect(jsonPath("$.data.messages[1].timestamp").value(TRANSCRIPT_AT_MS + 1));
+			.andExpect(jsonPath("$.data.messages[1].timestamp").value(TRANSCRIPT_AT_MS));
 	}
 
 	// ── R-154 #16 分页参数 ──
 
 	@Test
 	void paginationDefaultsToFullSemantics() throws Exception {
-		when(this.chatMemory.get("1001")).thenReturn(List.of(new UserMessage("m0"), new UserMessage("m1"),
+		seedB1(List.of(new UserMessage("m0"), new UserMessage("m1"),
 				new UserMessage("m2")));
 
 		this.mockMvc.perform(get("/api/ai/history/1001"))
@@ -440,7 +441,7 @@ class AiControllerHistoryPayloadTest {
 
 	@Test
 	void paginationCursorSlicesWindowInOrder() throws Exception {
-		when(this.chatMemory.get("1001")).thenReturn(List.of(new UserMessage("m0"), new UserMessage("m1"),
+		seedB1(List.of(new UserMessage("m0"), new UserMessage("m1"),
 				new UserMessage("m2"), new UserMessage("m3"), new UserMessage("m4")));
 
 		// 游标口径（当前端点只认 before/latest）：before=4 表示"取第 4 条之前"，再取最近 2 条 ⇒ m1,m2。
@@ -457,7 +458,7 @@ class AiControllerHistoryPayloadTest {
 
 	@Test
 	void paginationHasMoreReflectsOlderMessagesBeforeSlice() throws Exception {
-		when(this.chatMemory.get("1001")).thenReturn(List.of(new UserMessage("m0"), new UserMessage("m1"),
+		seedB1(List.of(new UserMessage("m0"), new UserMessage("m1"),
 				new UserMessage("m2"), new UserMessage("m3"), new UserMessage("m4")));
 
 		this.mockMvc.perform(get("/api/ai/history/1001").param("latest", "2"))
@@ -472,7 +473,7 @@ class AiControllerHistoryPayloadTest {
 
 	@Test
 	void paginationLimitZeroReturnsEmptySliceWithTotal() throws Exception {
-		when(this.chatMemory.get("1001")).thenReturn(List.of(new UserMessage("m0"), new UserMessage("m1")));
+		seedB1(List.of(new UserMessage("m0"), new UserMessage("m1")));
 
 		this.mockMvc.perform(get("/api/ai/history/1001").param("latest", "0"))
 			.andExpect(status().isOk())
@@ -485,7 +486,7 @@ class AiControllerHistoryPayloadTest {
 
 	@Test
 	void paginationNegativeOffsetAndLimitClampToZero() throws Exception {
-		when(this.chatMemory.get("1001")).thenReturn(List.of(new UserMessage("m0"), new UserMessage("m1")));
+		seedB1(List.of(new UserMessage("m0"), new UserMessage("m1")));
 
 		this.mockMvc.perform(get("/api/ai/history/1001").param("latest", "-1"))
 			.andExpect(status().isOk())
@@ -498,7 +499,7 @@ class AiControllerHistoryPayloadTest {
 
 	@Test
 	void paginationOffsetBeyondTotalReturnsEmptySliceWithTotal() throws Exception {
-		when(this.chatMemory.get("1001")).thenReturn(List.of(new UserMessage("m0"), new UserMessage("m1")));
+		seedB1(List.of(new UserMessage("m0"), new UserMessage("m1")));
 
 		this.mockMvc.perform(get("/api/ai/history/1001").param("before", "1"))
 			.andExpect(status().isOk())
@@ -536,16 +537,16 @@ class AiControllerHistoryPayloadTest {
 					com.example.configmgr.ai.tool.ToolResultEnvelope.ok(
 							"- #7 [IMPORT] 发布用例 步骤:PUBLISH 状态:ACTIVE", "{}").toJson())))
 			.build();
-		when(this.chatMemory.get("1001")).thenReturn(List.of(ok));
+		seedB1(List.of(ok));
 
 		mvc.perform(get("/api/ai/history/1001"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.kind").value("table"))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.id").value("rv-tc-1"))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.columns[0].key").value("id"))
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].resultView.kind").value("table"))
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].resultView.id").value("rv-tc-1"))
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].resultView.columns[0].key").value("id"))
 			// 行 id 来自 long（历史文本解析）→ 线上十进制字符串
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[0].id").isString())
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[0].id").value("7"));
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].resultView.data.inline.rows[0].id").isString())
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].resultView.data.inline.rows[0].id").value("7"));
 	}
 
 	/**
@@ -581,18 +582,18 @@ class AiControllerHistoryPayloadTest {
 			.responses(List.of(new ToolResponseMessage.ToolResponse("tc-1", "list_tasks",
 					com.example.configmgr.ai.tool.ToolResultEnvelope.ok(historicalText, "{}").toJson())))
 			.build();
-		when(this.chatMemory.get("1001")).thenReturn(List.of(ok));
+		seedB1(List.of(ok));
 
 		mvc.perform(get("/api/ai/history/1001"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[0].id").isString())
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[0].id").value("7"))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[0].title")
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].resultView.data.inline.rows[0].id").isString())
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].resultView.data.inline.rows[0].id").value("7"))
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].resultView.data.inline.rows[0].title")
 				.value("当时的标题"))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[0].step")
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].resultView.data.inline.rows[0].step")
 				.value("PRECHECK"))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[1].id").isString())
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView.data.inline.rows[1].id").value("8"));
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].resultView.data.inline.rows[1].id").isString())
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].resultView.data.inline.rows[1].id").value("8"));
 
 		verify(taskService, never()).findAll();
 	}
@@ -615,11 +616,11 @@ class AiControllerHistoryPayloadTest {
 			.responses(List.of(new ToolResponseMessage.ToolResponse("tc-1", "list_tasks",
 					com.example.configmgr.ai.tool.ToolResultEnvelope.ok("- #7 [IMPORT] 旧形态只有三列", "{}").toJson())))
 			.build();
-		when(this.chatMemory.get("1001")).thenReturn(List.of(ok));
+		seedB1(List.of(ok));
 
 		mvc.perform(get("/api/ai/history/1001"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView").doesNotExist());
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].resultView").doesNotExist());
 
 		verify(taskService, never()).findAll();
 	}
@@ -639,11 +640,11 @@ class AiControllerHistoryPayloadTest {
 					com.example.configmgr.ai.tool.ToolResultEnvelope.failed("TOOL_FAILED", "任务列表读取失败", "{}")
 						.toJson())))
 			.build();
-		when(this.chatMemory.get("1001")).thenReturn(List.of(failed));
+		seedB1(List.of(failed));
 
 		mvc.perform(get("/api/ai/history/1001"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].resultView").doesNotExist());
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].resultView").doesNotExist());
 	}
 
 	/**
@@ -658,18 +659,18 @@ class AiControllerHistoryPayloadTest {
 		ToolResponseMessage toolResponse = ToolResponseMessage.builder()
 			.responses(List.of(new ToolResponseMessage.ToolResponse("tc-1", "get_row_count", truncated)))
 			.build();
-		when(this.chatMemory.get("1001")).thenReturn(List.of(toolResponse));
+		seedB1(List.of(toolResponse));
 
 		this.mockMvc.perform(get("/api/ai/history/1001"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData").value("前 64KB…"))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].truncated").value(true))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].noticeCode").value("model_view_truncated"))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].originalChars").value(25_000))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].returnedChars").value(19_000))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].strategy").value("head"))
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].responseData").value("前 64KB…"))
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].truncated").value(true))
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].noticeCode").value("model_view_truncated"))
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].originalChars").value(25_000))
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].returnedChars").value(19_000))
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].strategy").value("head"))
 			// legacy 别名 truncatedReason 已退役（与 ToolResultDualChannelContractTest 同口径）
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].truncatedReason").doesNotExist());
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].truncatedReason").doesNotExist());
 	}
 
 	@Test
@@ -680,12 +681,12 @@ class AiControllerHistoryPayloadTest {
 		ToolResponseMessage toolResponse = ToolResponseMessage.builder()
 			.responses(List.of(new ToolResponseMessage.ToolResponse("tc-1", "start_import", modelJson)))
 			.build();
-		when(this.chatMemory.get("1001")).thenReturn(List.of(toolResponse));
+		seedB1(List.of(toolResponse));
 
 		this.mockMvc.perform(get("/api/ai/history/1001"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData").value("导入作业已启动"))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].truncated").doesNotExist());
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].responseData").value("导入作业已启动"))
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].truncated").doesNotExist());
 	}
 
 	@Test
@@ -694,13 +695,13 @@ class AiControllerHistoryPayloadTest {
 		ToolResponseMessage toolResponse = ToolResponseMessage.builder()
 			.responses(List.of(new ToolResponseMessage.ToolResponse("tc-1", "get_row_count", envelope)))
 			.build();
-		when(this.chatMemory.get("1001")).thenReturn(List.of(toolResponse));
+		seedB1(List.of(toolResponse));
 
 		this.mockMvc.perform(get("/api/ai/history/1001"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData").value("完整结果"))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].truncated").doesNotExist())
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].noticeCode").doesNotExist());
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].responseData").value("完整结果"))
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].truncated").doesNotExist())
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].noticeCode").doesNotExist());
 	}
 
 	@Test
@@ -712,14 +713,14 @@ class AiControllerHistoryPayloadTest {
 		ToolResponseMessage toolResponse = ToolResponseMessage.builder()
 			.responses(List.of(new ToolResponseMessage.ToolResponse("tc-1", "get_row_count", modelJson)))
 			.build();
-		when(this.chatMemory.get("1001")).thenReturn(List.of(toolResponse));
+		seedB1(List.of(toolResponse));
 
 		this.mockMvc.perform(get("/api/ai/history/1001"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].truncated").value(true))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].noticeCode").value("model_view_truncated"))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].originalChars").value(25_000))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData").value(
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].truncated").value(true))
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].noticeCode").value("model_view_truncated"))
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].originalChars").value(25_000))
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].responseData").value(
 					org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("<tool_result>"))));
 	}
 
@@ -731,14 +732,14 @@ class AiControllerHistoryPayloadTest {
 						.rejected(null, "用户拒绝了该操作，工具未执行。", "{}")
 						.toJson())))
 			.build();
-		when(this.chatMemory.get("1001")).thenReturn(List.of(rejected));
+		seedB1(List.of(rejected));
 
 		this.mockMvc.perform(get("/api/ai/history/1001"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.data.messages[0].type").value("TOOL"))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].responseData")
+			.andExpect(jsonPath("$.data.messages[1].type").value("TOOL"))
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].responseData")
 				.value("本次操作未完成，请稍后重试或联系管理员。"))
-			.andExpect(jsonPath("$.data.messages[0].toolResponses[0].userTextCode")
+			.andExpect(jsonPath("$.data.messages[1].toolResponses[0].userTextCode")
 				.value("TOOL_FAILED_GENERIC"));
 	}
 
@@ -838,17 +839,57 @@ class AiControllerHistoryPayloadTest {
 		return entry.withOrigin(origin);
 	}
 
+	/**
+	 * 把一组 Spring AI 消息按 B1 契约 seed：assistant(tool_call)+tool(result) 必须同轮相邻；
+	 * 只有 tool 结果的旧用例（transcript 原子条目形态）补一条同轮 assistant 调用，保证事实可投影。
+	 * 每条消息/每组工具对独占一轮，startedAt 依次递增，保持旧 /history 的时间戳与分页口径。
+	 */
+	private void seedB1(List<org.springframework.ai.chat.messages.Message> messages) {
+		this.facts.reset();
+		this.facts.create("1001", java.time.Instant.now());
+		int turnIndex = 0;
+		int index = 0;
+		while (index < messages.size()) {
+			org.springframework.ai.chat.messages.Message current = messages.get(index);
+			List<org.springframework.ai.chat.messages.Message> turn = new java.util.ArrayList<>();
+			if (current instanceof AssistantMessage assistant && assistant.hasToolCalls()
+					&& index + 1 < messages.size()
+					&& messages.get(index + 1) instanceof ToolResponseMessage) {
+				turn.add(assistant);
+				turn.add(messages.get(index + 1));
+				index += 2;
+			} else if (current instanceof ToolResponseMessage tool) {
+				turn.add(syntheticToolCall(tool));
+				turn.add(tool);
+				index += 1;
+			} else {
+				turn.add(current);
+				index += 1;
+			}
+			com.example.configmgr.ai.run.MessageTurnFactAdapter.AdaptedTurn adapted =
+					new com.example.configmgr.ai.run.MessageTurnFactAdapter().adapt(
+							TRANSCRIPT_RUN + "-t" + turnIndex, 1L, "req-" + turnIndex, "DONE",
+							java.time.Instant.ofEpochMilli(TRANSCRIPT_AT_MS + turnIndex), turn);
+			this.facts.append("1001", adapted.turn());
+			turnIndex++;
+		}
+	}
+
+	private static AssistantMessage syntheticToolCall(ToolResponseMessage tool) {
+		List<AssistantMessage.ToolCall> calls = tool.getResponses().stream()
+				.map(response -> new AssistantMessage.ToolCall(response.id(), "function",
+						StringUtils.defaultIfBlank(response.name(), "tool"), "{}"))
+				.toList();
+		return AssistantMessage.builder().content("").toolCalls(calls).build();
+	}
+
 	private AiController controller(AiAvailability availability) {
 		AiController built = new AiController(availability, provider(), provider(), provider(), this.chatMemory,
 				this.chatMemoryRepository, this.sessionGate, mock(ConfirmGate.class), this.runStore,
 				mock(RunRegistry.class), mock(CancellationRegistry.class), this.redisAvailability,
 				mock(ThreadPoolTaskExecutor.class), displayProperties(), mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));
-		when(this.transcript.readPage(org.mockito.ArgumentMatchers.anyString(),
-				org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
-			.thenAnswer(invocation -> transcriptPage(invocation.getArgument(0), invocation.getArgument(1),
-					invocation.getArgument(2)));
-		ReflectionTestUtils.setField(built, "transcript", this.transcript);
+		ReflectionTestUtils.setField(built, "conversationFactStore", this.facts);
 		return built;
 	}
 

@@ -57,7 +57,9 @@ class ResumeProviderGoneTest {
 
 	private final MessageJsonCodec codec = new MessageJsonCodec();
 
-	private final ResilientChatService chatService = mock(ResilientChatService.class);
+	private final ResumeTestFixture fixture = new ResumeTestFixture();
+
+	private final ResilientChatService chatService = this.fixture.chatService();
 
 	private final AiConfigService configService = mock(AiConfigService.class);
 
@@ -168,7 +170,7 @@ class ResumeProviderGoneTest {
 	void unavailableProviderDoesNotOverrideRejectedUserDecision() {
 		seedSnapshot(7L, "deepseek-flash");
 		seedUserDecision(PendingToolCall.REJECTED, PendingToolCall.KIND_CONFIRM);
-		stubCancelParked();
+		stubCancelParkedForDecision();
 
 		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
 
@@ -179,7 +181,7 @@ class ResumeProviderGoneTest {
 	void unavailableProviderDoesNotOverrideFrontendCancellation() {
 		seedSnapshot(7L, "deepseek-flash");
 		seedUserDecision(PendingToolCall.FRONTEND_CANCELLED, PendingToolCall.KIND_FRONTEND);
-		stubCancelParked();
+		stubCancelParkedForDecision();
 
 		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
 
@@ -190,7 +192,8 @@ class ResumeProviderGoneTest {
 		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ALREADY_CANCELLED);
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.CANCELLED);
 		assertThat(this.store.pending(RUN_ID, "call-user-decision").getStatus()).isEqualTo(status);
-		verify(this.chatService).cancelParked(RUN_ID);
+		verify(this.chatService).cancelParkedForDecision(RUN_ID);
+		verify(this.chatService, never()).cancelParked(RUN_ID);
 		verify(this.chatService, never()).driveResumed(anyString(), anyString(), any(), any(), any());
 		verify(this.chatService, never()).systemPromptText(any(AiContext.class), anyBoolean());
 		verify(this.configService, never()).resolveChatTarget(any(Long.class), anyString());
@@ -211,14 +214,14 @@ class ResumeProviderGoneTest {
 		this.store.putPending(RUN_ID, pending);
 	}
 
-	private void stubCancelParked() {
+	private void stubCancelParkedForDecision() {
 		doAnswer(invocation -> {
 			RunSnapshot snapshot = this.store.get(RUN_ID);
 			snapshot.setStatus(RunSnapshot.CANCELLED);
 			snapshot.setInFlightToolCalls(List.of());
 			this.store.save(snapshot);
 			return null;
-		}).when(this.chatService).cancelParked(RUN_ID);
+		}).when(this.chatService).cancelParkedForDecision(RUN_ID);
 	}
 
 	// ── 装配 ────────────────────────────────────────────────────────────────
@@ -231,8 +234,8 @@ class ResumeProviderGoneTest {
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.empty().toMap());
-		snapshot.setMessageJson(this.codec.serializeAll(List.of(
-				new org.springframework.ai.chat.messages.UserMessage("你好"))));
+		this.fixture.seedHistory(SESSION_ID, List.of(
+				new org.springframework.ai.chat.messages.UserMessage("你好")));
 		this.store.save(snapshot);
 	}
 

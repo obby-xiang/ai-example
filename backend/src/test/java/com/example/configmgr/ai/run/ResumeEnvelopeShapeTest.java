@@ -64,7 +64,9 @@ class ResumeEnvelopeShapeTest {
 
 	private final SseChatEmitter emitter = mock(SseChatEmitter.class);
 
-	private final ResilientChatService chatService = mock(ResilientChatService.class);
+	private final ResumeTestFixture fixture = new ResumeTestFixture();
+
+	private final ResilientChatService chatService = this.fixture.chatService();
 
 	private final SpToolCallingManager toolCallingManager = mock(SpToolCallingManager.class);
 
@@ -117,8 +119,11 @@ class ResumeEnvelopeShapeTest {
 		assertThat(result.body()).containsEntry("resumed", true)
 			.containsEntry("promptRoles", List.of("SYSTEM", "USER", "ASSISTANT", "TOOL"));
 
-		RunSnapshot snapshot = this.store.get(RUN_ID);
-		ToolResponseMessage toolMessage = toolMessage(this.codec.deserializeAll(snapshot.getMessageJson()));
+		@SuppressWarnings("unchecked")
+		org.mockito.ArgumentCaptor<List<Message>> historyCaptor = org.mockito.ArgumentCaptor.forClass(List.class);
+		org.mockito.Mockito.verify(this.chatService).driveResumed(eq(RUN_ID), eq(SESSION_ID),
+				any(AiContext.class), historyCaptor.capture(), any());
+		ToolResponseMessage toolMessage = toolMessage(historyCaptor.getValue());
 		String modelText = toolMessage.getResponses().get(0).responseData();
 
 		ToolResultEnvelope envelope = ToolResultEnvelope.fromJson(modelText);
@@ -142,8 +147,8 @@ class ResumeEnvelopeShapeTest {
 		snapshot.setModelId("deepseek-flash");
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		snapshot.setContext(AiContext.of("export", "EXPORT", "EXPORT", 7L, null).toMap());
-		snapshot.setMessageJson(this.codec.serializeAll(List.of(
-				new org.springframework.ai.chat.messages.SystemMessage("system"), new UserMessage("请启动导出"))));
+		this.fixture.seedHistory(SESSION_ID, List.of(
+				new org.springframework.ai.chat.messages.SystemMessage("system"), new UserMessage("请启动导出")));
 		PendingToolCall inFlight = entry();
 		snapshot.setInFlightToolCalls(new ArrayList<>(List.of(inFlight)));
 		this.store.save(snapshot);

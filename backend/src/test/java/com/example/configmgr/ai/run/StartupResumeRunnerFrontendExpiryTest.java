@@ -74,6 +74,8 @@ class StartupResumeRunnerFrontendExpiryTest {
 
 	private final AiAvailability availability = mock(AiAvailability.class);
 
+	private final ResumeTestFixture fixture = new ResumeTestFixture();
+
 	private ResumeService resumeService;
 
 	private ConfirmGate gate;
@@ -88,7 +90,7 @@ class StartupResumeRunnerFrontendExpiryTest {
 		// 扫描的候选清单来自真 listRuns（ai:runs 索引），只有 resume 本身用 spy 桩住
 		// （死卡兜底的派发动作不是本用例的被测对象）。
 		this.resumeService = org.mockito.Mockito.spy(new ResumeService(this.store, this.registry, this.codec,
-				mock(ResilientChatService.class), mock(SpToolCallingManager.class),
+				this.fixture.chatService(), mock(SpToolCallingManager.class),
 				mock(org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor.class),
 				this.properties, this.cancellations, new ToolResultLimiter(this.properties)));
 		org.mockito.Mockito.doReturn(new ResumeService.ResumeResult(ResumeService.Outcome.ACCEPTED, Map.of()))
@@ -136,7 +138,7 @@ class StartupResumeRunnerFrontendExpiryTest {
 			snapshot.setTenantId(TENANT_ID);
 			snapshot.setUserId(USER_ID);
 			snapshot.setStatus(RunSnapshot.SUSPENDED);
-			snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("继续"))));
+			this.fixture.seedHistory(SESSION_ID, List.of(new UserMessage("继续")));
 			this.store.save(snapshot);
 			long atMs = System.currentTimeMillis() - Duration.ofMinutes(10).toMillis();
 			snapshot.setUpdatedAtMs(atMs);

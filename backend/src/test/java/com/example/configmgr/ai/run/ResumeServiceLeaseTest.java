@@ -90,7 +90,9 @@ class ResumeServiceLeaseTest {
 
 	private final SseChatEmitter emitter = mock(SseChatEmitter.class);
 
-	private final ResilientChatService chatService = mock(ResilientChatService.class);
+	private final ResumeTestFixture fixture = new ResumeTestFixture();
+
+	private final ResilientChatService chatService = this.fixture.chatService();
 
 	private final SpToolCallingManager toolCallingManager = mock(SpToolCallingManager.class);
 
@@ -735,7 +737,7 @@ class ResumeServiceLeaseTest {
 		snapshot.setModelId("test-model");
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		snapshot.setContext(AiContext.of("export", "EXPORT", "EXPORT", 7L, null).toMap());
-		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("请启动导出"))));
+		this.fixture.seedHistory(SESSION_ID, List.of(new UserMessage("请启动导出")));
 		PendingToolCall inFlight = entry(PendingToolCall.EXECUTED);
 		snapshot.setInFlightToolCalls(new ArrayList<>(List.of(inFlight)));
 		target.save(snapshot);

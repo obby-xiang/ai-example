@@ -137,6 +137,90 @@
 - **文档统一**：epoch 为唯一单调代次；purge fence 取 meta.epoch；delete 第二参数 expectedEpoch；不设独立 meta.fence；guard `PURGING/PURGED:<epoch>:<tenantId>`。
 - **模型约束**：项目约束 DeepSeek 施工、K3 独立审查优先；round4 未更换模型，实际 coder 仍为 agent-398/DeepSeek/deepseek-flash，不声称升级，不降低审查与验收标准。
 
+## R18 B2 投影/预算修复裁决（2026-12-13）
+
+- 投影：`pendingTurnIds` 标记待决轮，待决轮及之后工具结果保持原文；text/tool_result 按 part 顺序；最新轮与待决轮优先 `ToolResultView.fullText`；更早轮 summary 或 GraphemeText 安全预览（2048 字符）；tools 原样保序。
+- 预算：worthCompacting 使用 03 §4.3 的 q/h/m 完整成本不等式，不再等价于 P>T。
+- 生产接线：`ResilientChatService`/`ResumeService` 的 SYSTEM 业务段通过 B1 Store + B2 Projection 生成；历史/记忆链仍由 ChatMemory/MemoryWindow/RunStore 提供，旧链删除未在 B2 完成，登记为后续切换项。
+
+## R19 B2 fix round 2 投影生产接线裁决（2026-12-13）
+
+- B1 `PendingCard` 增加 `turnId`，仅用于投影待决轮保护；模型正文仍只输出 `{id,type,status}`。
+- 生产 `workspaceStateText(context, sessionId)` 将 pendingTurnIds 与 tools 传入 ProjectionBuilder，并在 Store/Projection 缺失或异常时 fail-closed，不再静默回退旧 workspace。
+- `worthCompacting` 的缓存重建成本仅在原本命中（`h>0`）时计入；`h=0` 且 `compressedTokens>0` 不计该成本。
+- B2 投影预览 2048 为**字符**上限，不是 `C_tool_max` 的 8KiB/2048 tokens 口径。
+- 历史/记忆仍由 ChatMemory/MemoryWindow/RunStore 提供，完整历史切换与旧链删除未在 B2 完成，登记为未完成项。
+
+## R20 B2 fix round 3 投影入口与主线切换阻塞（2026-12-13）
+
+- 已交付：`ResilientChatService.buildProjection(sessionId, context, toolsAllowed, currentUserMessage)` 作为唯一投影入口，使用 B1 `load/listPending` + `ContextBuilder` taskView + 披露工具名称，返回含 system/facts 历史/current user 的完整 `ModelProjection`；装配缺失、sessionId 空、读取异常均 `AiStateUnavailableException`。`ProjectionBuilder` 将稳定 system 指令与业务现场合并为一条 system message。
+- 未交付：`prepareFirstTurn`/`prepareFirstTurnExecution`/`startFirstTurnAttempts` 仍走 `ChatClient` + `ChatMemory`；`ResumeService.restoreResumeHistory` 仍读 `RunSnapshot.messageJson`；`/history`/feedback 仍走 transcript/Redis feedback。
+- 阻塞：生产无 `conversationFactStore.append` 调用；B1 append 要求 tool_call/tool_result 相邻配对，Spring AI 多工具调用/批量结果无适配器；70 个测试文件用 `setMessageJson` 构造历史、112 个测试涉及 `ResumeService`；B1 无 `/history` 分页契约；`TerminalOutboxRelay`/`SessionActivityRenewal` 仍依赖 transcript。
+- 裁决请求：正式修订 B0 §10/B2 brief，允许分阶段切换（先写适配器/夹具，B3/B6 后切读并删旧链），或将完整历史切换移入 B3/B6。裁决前不执行半切换。
+
+## R21 B2 fix round 4 读写闭环裁决（2026-12-13）
+
+- 新增 `MessageTurnFactAdapter`：Spring AI 历史转 B1 `TurnFact`；多工具按 `toolCallId` 展开为相邻 `tool_call → tool_result`；未决调用不伪造结果，保留 tool_call 并把轮次状态降为 `SUSPENDED`，同时写 PENDING pendingCard；携带 `epoch/clientRequestId`，同一 run 幂等。
+- 首轮/重试/续跑统一使用完整 `ModelProjection.messages/tools`，`Prompt(messages, options)` + `chatModel.stream`；旧 `ChatClient` advisor 与 `ChatMemory` 历史读写停止。
+- 事实只经 B1 `append/putPending` 写入；`RunStore.messageJson` 历史读写停止，run 状态/lease/outbox 不动；`ResumeService` 不再以 `messageJson` 为历史源。
+- `/history`/feedback/outbox 历史确认/活动续期改 B1；transcript 与旧 feedback 不再参与生产读写。
+- 兼容性：不为旧测试加生产回退。依赖 ChatClient/ChatMemory/messageJson 的旧测试按设计失败，需删除或按新链重写；B3/B4/B6 职责未扩张。
+
+## R22 B2 fix round 5 事实写入与投影闭环裁决（2026-12-13）
+
+- `appendTurnFacts`：`RunIdentityScope.open(run.tenantId,userId)` 包住 B1 `load/create/append/putPending`；`clientRequestId` 空回退 `runId`；`STALE_EPOCH` 最多 3 次重读重试；未决 `PendingCardFact` 显式携带 `toolCallId`；非重试写失败抛 `AiStateUnavailableException`，不静默丢事实。
+- `buildProjection`：从 B1 parts 构造真实 `ToolResultView`，`recentTurns` 截取最近 10 轮并保留 pending 轮及之后；`ContextBuilder` 仅当前请求业务渲染器，不是第二事实源。
+- `SessionActivityRenewal`：删除 `chat:mem:staging` 扫描与续期，B1 `touch` 是唯一会话 TTL 入口。
+- 旧字段：删除 `AiController.feedbackStore/transcript`、`ResilientChatService.transcript`；ChatMemory/MemoryWindow 字段与死方法、TerminalOutboxRelay transcript 构造器、ResumeService 压缩死方法仍未删，需随旧测试迁移一并处理。
+- 测试：新增/修改用例逐方法 RED→GREEN；`FirstTurnCompactionStageTest`/`ResumeContextCompactionTest` 移 B7，`SessionActivityRenewalTest` 移 B4，`AiControllerHistoryTranscriptTest`/`AiControllerFeedbackTest` 移 B6；标准套件仍有未迁移的 ResumeService/ChatMemory 用例。
+
+## R23 B2 closeout 裁决（2026-12-13）
+
+- 生产删除：`TerminalOutboxRelay` 已去掉 `ConversationTranscriptStore` 注入与 `isAppended/isConfirmed` 死方法，构造器只接收 `RunStore`；历史确认只查 B1 turn。
+- 测试处理：`FirstTurnCompactionStageTest`/`ResumeContextCompactionTest` 删除归 B7；`SessionActivityRenewalTest` 删除归 B4；`AiControllerHistoryTranscriptTest`/`AiControllerFeedbackTest` 删除归 B6；相关 `TerminalOutboxRelay` 构造器同步更新。
+- 未完成：`ResilientChatService` 的 ChatMemory 字段与旧窗口死方法、`ResumeService` 旧压缩死方法未删；`ResumeService` 恢复类用例与 `TerminalOutboxRelay` transcript 断言未迁 B1 fake，标准套件仍不绿。无 `@Disabled`。
+- 证据边界：`test-compile` 与 `compile/checkstyle` 通过；新增核心测试逐方法 GREEN；未跑整类/整包/全量测试，真实模型/Cluster/E2E、PMD NOT_RUN。
+
+## R24 B2 closeout 续（2026-12-13）
+
+- `ResilientChatService`：删除 `chatMemory/chatMemoryRepository` 字段与构造器参数，删除旧窗口死方法（`compactMemoryWindow/compactBeforeRequest/replaceMemoryWindow/memoryWindowSnapshot/isWriteBackMemory/isPersistWindowReplace`）。
+- `TerminalOutboxRelay`：删除 transcript 注入、`isAppended/isConfirmed`、相关 imports；构造器只收 `RunStore`。
+- 测试支持层：`B1TestFactStore`、`TestChatServices`、`ResumeTestFixture`、`OutboxRelayTestSupport`；48 个 RCS 构造点改用工厂。
+- Resume 迁移样本：`KnownInfoHandoffResumeTest`、`ResumeServiceLeaseTest`、`ResumeSystemRestoreTest` 改 B1 fixture，27 tests green；删除旧 messageJson 写回断言。
+- 未完成：其余约 34 个 Resume/Confirm/Startup 用例仍 seed messageJson；relay transcript 断言未全部改 B1；`ResumeService` 旧压缩死方法未删；标准套件未全绿。
+
 ---
 
 **追溯汇总**：用户授权与口径（2026-12-13 指令，“开始吧”）；B0 映射报告 `agents/main/tasks/agent-75v9ewxj/output.log`；K3 终审 `agents/main/tasks/agent-7nchei1d/output.log`；规范 `docs/delivery/development-standards.md` §6.3/§6.7/§6.8/§6.13；`AGENTS.md` 核心施工红线；B0 冻结 `docs/superpowers/plans/2026-12-13-ai-dialogue-target-b0-freeze.md`。
+
+## R25 B2 最终审查修复裁决（2026-12-13）
+
+- P0-1：`MessageTurnFactAdapter.currentTurn(history,requestText)` 统一截取当前轮；RCS `appendTurnFacts` 与 `SpToolCallingManager.appendHistoryFacts` 共用，避免跨轮 tool_call 触发 B1 `-7`。
+- P0-2：`RunStore.readSnapshotEvidence` 不再读 `messageJson`，改从本轮 `PendingToolCall.resultText` 的 `"truncated":true` 取证据。
+- P1：`ProjectionMessages.toSpringMessages` 统一转换并保留 assistant toolCalls；pending cardId 统一 `tool:<toolCallId>`；B1 `loadTail` 有界投影；`/context` 改 B1 projection 且 `memoryBackend=b1-conversation-facts`；`AiProviderRegistry` 不再挂 memory advisor；预览省略号计入 2048；`/history` 复用 `snapshot.feedback()`；`B1TestFactStore.append` 按 clientRequestId 幂等。
+- 未完成：54 个 `setMessageJson`、21 个 `getMessageJson` 测试文件未迁移，标准套件不绿；过时 Javadoc 未全部清理；`read_tool_result` 证据无独立 RED/GREEN；逐方法日志不完整。
+
+## R26 reasoning 事实与投影往返补齐裁决（2026-12-13）
+
+- 缺口：`PartFact` 虽预留 `reasoning` kind，但 `MessageTurnFactAdapter`/`ProjectionBuilder`/`ProjectionMessages` 不承载 assistant metadata；B1 收敛后 `reasoning_content`、`stopped`、`errorCode`、`truncated` 全部丢失，带 tools 的下一轮请求无法回放 reasoning（DeepSeek 400 风险），L-98 写入面失效。
+- 结构：`MessageFact` 增加 `Map<String,Object> metadata`。`PartFact` 的 payload 是字符串，承载类型化 metadata 只能字符串化，会损失 Boolean/数值/键结构，故采用消息级等价结构；保留 5 参构造兼容既有事实构造。`MessageTurnFactAdapter` 原样搬运 assistant metadata（不筛选、不改写），一个 assistant 拆成多个 tool_call 事实时只随第一条落盘，避免回放重复。`ProjectionMessage` 增加 `metadata` 并保留既有构造重载；`ProjectionBuilder` 原样下传；`ProjectionMessages` 用 `AssistantMessage.builder().properties(...)` 恢复。
+- JSON 契约：`MessageFact` 经 ProtocolJson 序列化/反序列化；append Lua 只重写 `messageSeq`/`partSeq`，metadata 原样保留；空 metadata 归一为 `Map.of()`，不影响既有事实读取。
+- 测试：`ReasoningMemoryConvergenceTest` 7 个用例全部迁到 B1：记忆读取改为服务真实 `b1History` 投影（去掉 system），落盘断言改为 `TestChatServices.factsOf(service)` 的最后一个 assistant 事实；`convergeMemoryKeepsPreviousRoundsReasoning...` 的上一轮 seed 由 messageJson 改为 `seedHistory`，并设置 `snapshot.requestText` 以按当前轮截取，避免跨轮重复落盘。7 个方法逐方法 RED→GREEN；positive 5 个在临时回退 metadata 承载时 RED，两个“不得伪造/不得误标”负向断言保持 GREEN（缺 metadata 不会触发它们，这是断言语义而非弱化）。
+- 断言替换边界：删除 `lastSnapshotAssistant()`（run 快照不再保存 messageJson）；“快照与记忆同源”替换为“B1 事实与投影同源”（同一 metadata 既出现在落盘事实、又出现在 `b1History` 投影中）。reasoning/stopped/errorCode/truncated 断言全部保留，未删除或放宽。
+- 证据边界：`test-compile` 与 `compile/checkstyle` 通过；未跑全量/整包/真实 Cluster/E2E，PMD 为 NOT_RUN。
+
+## R27 B2 生产阻断修复裁决（2026-12-13）
+
+- 问题 A（工具批缺当前 user）：`SpToolCallingManager.b1History` 在返回前按“当前 run 是否已有 user 事实”补 `UserMessage(requestText)`（新增 `appendCurrentRequestUserIfAbsent`）；`MessageTurnFactAdapter.currentTurn` 增加 `!SyntheticMessages.isSynthetic(message)`。效果：`settleBatch`/`persistSuspendedBatch` 的持久历史从本轮 user 起截取，上一轮 `tool_call` 不再被再次适配，消除 B1 `-7` 与旧轮重复写入。保持不变：同一 run 后续工具跳不重复追加；B1 append/配对脚本未改。
+- 问题 B（截断证据）：`PendingToolCall` 新增 `resultTruncated`（现有 pending/ledger JSON 字段，不新增 Redis 键）；`RunStore.ledgerWrite` 写入该字段；`freshForSettlement` 在原子写前用 `ToolResultLimiter.Truncation` 置 flag，`modelData` 复用同一 `Truncation` 生成模型信封（`toModelJsonWith`），`replayLedger` 从 ledger 回填；`RunStore.isPendingTruncated` 改为 pending 字段优先、ledger 字段兜底（去掉对 `resultText` 的 `"truncated":true` 文本匹配）。`read_tool_result` 语义不变：未截断仍拒绝回读。
+- 问题 C（pending 轮越界）：`ConversationFactStore.loadTail(conversationId, maxTurns, requiredTurnIds)` 按 id 补读，读取上界 `maxTurns + ids`，不新增键/命令类型；`ResilientChatService.buildProjection`/`workspaceTaskView`、`SpToolCallingManager.b1History`、`AiController.context` 传 `pendingTurnIds`；`appendHistoryFacts` 用 `loadTail(sessionId,1)` 取代全量 `load`。`B1TestFactStore` override 3 参读口；`FakeFactRedis` 补 `reverseRange` 仿真。
+- 测试：新增 `SpToolCallingManagerHistoryTest`(5)、`PendingToolCallJsonRoundTripTest`(1)、`SpToolCallingManagerTruncationPersistenceTest`(2)、`RunStoreToolResultReadBackTest`(2)；`ConversationFactStoreTest` 增 `loadTailWithRequiredTurnIncludesTurnOlderThanTail`；`ResilientChatServiceProjectionWiringTest` 四个投影用例改 stub 3 参 `loadTail` 并断言 pending ids。逐方法 RED→GREEN：A 组 3 个 RED（`DoesNotDuplicate` 为负向守卫，缺修复也 GREEN）、截断回读 RED、结算 flag RED、loadTail RED、b1History pending 轮 RED；恢复后全部复验 GREEN。
+- 证据边界：`test-compile` 与 `compile/checkstyle` 通过；未跑全量/整包/真实 Cluster/E2E，PMD 为 NOT_RUN。剩余：`writePendingFacts` 仍全量 `load`；`ConversationFactStoreTest#listPendingProjectsOnlyIdTypeStatus` 为既有无关红；真实 Redis Cluster 的 `ZREVRANGE + id 补读` 未实测。
+
+## R28 B1 同轮写入幂等裁决（2026-12-13）
+
+- 缺陷：同一 run 存在两个 TurnFact 写入点——`SpToolCallingManager.appendHistoryFacts` 以 `clientRequestId=runId` 写，`ResilientChatService.appendTurnFacts` 以 `run.getClientRequestId()` 写同一 `turnId=runId`。`APPEND_SCRIPT` 对 `tool:<partId>` 的 `priorTurn != clientRequestId` 返回 `-7`，同 clientRequestId 又幂等短路不更新；工具批与最终终态无法收敛到同一条 turn。
+- 修复：新增 `ConversationFactStore.replaceTurn(conversationId, turn)` 与 `FACT_REPLACE` 脚本：同 `turnId` 完整替换；owner/epoch/status/schema/guard 与 turn 内 tool_call→tool_result 配对校验保持；`turnSeq` 复用既有 turn 的序号、不递增；epoch/version 单调；不再按 `clientRequestId` 短路，也不再拒绝同 turn 的 tool_call；不新增 Redis 键。`append` 原语义保留给其它调用方。
+- 调用点：`SpToolCallingManager.appendHistoryFacts` 与 `ResilientChatService.appendTurnFacts` 统一 `replaceTurn`，clientRequestId 统一 `defaultIfBlank(run.getClientRequestId(), runId)`；`writePendingFacts` 改 `loadTail(sessionId,1)`。
+- 测试：`ConversationFactStoreTest` 新增 3 个 `replaceTurn*` 单测；新增 `SpToolCallingManagerB1WriteTest#toolBatchAndFinalAppendProduceSingleTurnFact`；`ResilientChatServiceProjectionWiringTest` 两个写入用例改 `replaceTurn`。逐方法 RED→GREEN：同 turn 替换/重复替换/工具批+最终 3 个 RED，配对校验为负向守卫；恢复后全部 GREEN。
+- 证据边界：`test-compile` 与 `compile/checkstyle` 通过；未跑全量/整包/真实 Cluster/E2E，PMD 为 NOT_RUN。剩余：复核列出的 47 个 `getMessageJson` 测试文件仍未迁移，标准套件不绿；`replaceTurn` 的真实 Redis/Cluster Lua 未实测；`AiController.appendFailureFacts` 仍用 `append` + clientRequestId=runId，环外失败仍可能幂等短路，未纳入本批。

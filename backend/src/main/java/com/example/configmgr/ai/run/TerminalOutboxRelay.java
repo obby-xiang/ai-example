@@ -1,31 +1,23 @@
 package com.example.configmgr.ai.run;
 
-import com.example.configmgr.ai.history.ConversationTranscriptStore;
-import com.example.configmgr.ai.history.TranscriptEntry;
+import com.example.configmgr.ai.fact.ConversationFactStore;
+import com.example.configmgr.ai.fact.ConversationSnapshot;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.commons.lang3.math.NumberUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
-
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Set;
 
 /**
  * 终态 outbox 的跨槽幂等 relay。
  *
- * <p>顺序固定：<b>全部 transcript entries 按 entryId 确认 → {@code HISTORY_WRITTEN} →
+ * <p>顺序固定：<b>本轮 B1 turn 事实存在 → {@code HISTORY_WRITTEN} →
  * 严格条件清理/回指 {@code session:current} → 删除 outbox</b>。每一步失败都保留 outbox；
  * 下一次终态同步快路径或现有启动/续跑入口原样重入。
  *
  * <p><b>不新增线程/不新增无界扫描</b>：触发面只有终态快路径与既有 startup/resume 入口；
  * 本类只做一次有界推进。异步入口完成时不发第二 {@code done} —— 终帧仍由原终态出口唯一发出。
- *
- * <p><b>部分写入不重复</b>：每次先读已持久化条目，只 append 缺失 entryId；确认以 entryId
- * 存在为准，不重复写已确认条目。
  */
 @Slf4j
 @Component
@@ -35,12 +27,29 @@ public class TerminalOutboxRelay {
 
     private final RunStore store;
 
-    private final ConversationTranscriptStore transcript;
+    @Autowired(required = false)
+    private ConversationFactStore conversationFactStore;
 
     @Autowired
-    public TerminalOutboxRelay(RunStore store, ConversationTranscriptStore transcript) {
+    public TerminalOutboxRelay(RunStore store) {
         this.store = store;
-        this.transcript = transcript;
+    }
+
+    /**
+     * B1 是否已有本轮 turn 事实；终态事实由 {@code appendTurnFacts} 一次写入。
+     */
+    private boolean isFactTurnPresent(TerminalOutbox outbox) {
+        if (this.conversationFactStore == null) {
+            return false;
+        }
+        try {
+            ConversationSnapshot snapshot = this.conversationFactStore.load(outbox.sessionId());
+            return snapshot.turns().stream()
+                    .anyMatch(turn -> StringUtils.equals(turn.turnId(), outbox.runId()));
+        } catch (RuntimeException ex) {
+            log.warn("terminal outbox fact read failed runId={} (kept for reentry)", outbox.runId(), ex);
+            return false;
+        }
     }
 
     /**
@@ -110,23 +119,8 @@ public class TerminalOutboxRelay {
             return Result.pending(0, 0, "EMPTY_OUTBOX");
         }
         if (!historyWritten) {
-            Confirmation confirmation = isConfirmed(outbox);
-            if (confirmation == null) {
-                return Result.pending(total, 0, "TRANSCRIPT_UNAVAILABLE");
-            }
-            Set<String> persistedIds = confirmation.entryIds();
-            List<TranscriptEntry> missing = outbox.entries().stream()
-                    .filter(entry -> !persistedIds.contains(entry.entryId()))
-                    .toList();
-            if (!CollectionUtils.isEmpty(missing) && !isAppended(outbox, missing)) {
-                return Result.pending(total, total - CollectionUtils.size(missing), "APPEND_REFUSED");
-            }
-            Confirmation after = CollectionUtils.isEmpty(missing) ? confirmation : isConfirmed(outbox);
-            if (after == null) {
-                return Result.pending(total, total - CollectionUtils.size(missing), "TRANSCRIPT_UNAVAILABLE");
-            }
-            if (after.confirmedCount() < total) {
-                return Result.pending(total, after.confirmedCount(), "UNCONFIRMED");
+            if (!isFactTurnPresent(outbox)) {
+                return Result.pending(total, 0, "FACT_NOT_WRITTEN");
             }
             if (!this.store.markTerminalOutboxHistoryWritten(outbox.runId())) {
                 return Result.pendingHistory(total, "MARK_WRITTEN_FAILED");
@@ -142,17 +136,6 @@ public class TerminalOutboxRelay {
         return Result.complete(total);
     }
 
-    private boolean isAppended(TerminalOutbox outbox, List<TranscriptEntry> missing) {
-        try {
-            return this.transcript.append(outbox.sessionId(), outbox.tenantId(), outbox.userId(), missing,
-                    outbox.runEpoch());
-        } catch (RuntimeException ex) {
-            log.warn("terminal outbox transcript append failed runId={} missing={} (kept for reentry)",
-                    outbox.runId(), CollectionUtils.size(missing), ex);
-            return false;
-        }
-    }
-
     /**
      * 严格清理 current：失败不吞（抛错 ⇒ 保留 outbox），CAS 未命中他轮视为已完成。
      */
@@ -164,57 +147,6 @@ public class TerminalOutboxRelay {
                     outbox.runId(), ex);
             return false;
         }
-    }
-
-    /**
-     * 读全部页并按 entryId 收集已确认条目；截断不失败（缺失条目会幂等 append 后重读），
-     * 读失败/游标异常返回 {@code null}（不猜）。
-     */
-    private Confirmation isConfirmed(TerminalOutbox outbox) {
-        Set<String> ids = new LinkedHashSet<>();
-        Long before = null;
-        for (int page = 0; page < ConversationTranscriptStore.MAX_ENTRIES / PAGE_SIZE; page++) {
-            ConversationTranscriptStore.ReadPage persisted;
-            try {
-                persisted = this.transcript.readPage(outbox.sessionId(), outbox.tenantId(), outbox.userId(),
-                        before, PAGE_SIZE);
-            } catch (RuntimeException ex) {
-                log.warn("terminal outbox transcript read failed runId={} (kept for reentry)", outbox.runId(), ex);
-                return null;
-            }
-            if (persisted == null || persisted.entries() == null) {
-                return null;
-            }
-            for (TranscriptEntry entry : persisted.entries()) {
-                if (entry != null && StringUtils.isNotBlank(entry.entryId())) {
-                    ids.add(entry.entryId());
-                }
-            }
-            if (!persisted.hasMore()) {
-                return new Confirmation(ids, entriesCount(ids, outbox));
-            }
-            if (StringUtils.isBlank(persisted.nextCursor())) {
-                return null;
-            }
-            before = NumberUtils.createLong(persisted.nextCursor());
-            if (before == null) {
-                return null;
-            }
-        }
-        return null;
-    }
-
-    private static int entriesCount(Set<String> persistedIds, TerminalOutbox outbox) {
-        int count = 0;
-        for (TranscriptEntry entry : CollectionUtils.emptyIfNull(outbox.entries())) {
-            if (persistedIds.contains(entry.entryId())) {
-                count++;
-            }
-        }
-        return count;
-    }
-
-    private record Confirmation(Set<String> entryIds, int confirmedCount) {
     }
 
 }

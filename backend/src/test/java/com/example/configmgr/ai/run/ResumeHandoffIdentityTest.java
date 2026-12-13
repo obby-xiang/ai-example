@@ -53,7 +53,9 @@ class ResumeHandoffIdentityTest {
 
 	private final SseChatEmitter emitter = mock(SseChatEmitter.class);
 
-	private final ResilientChatService chatService = mock(ResilientChatService.class);
+	private final ResumeTestFixture fixture = new ResumeTestFixture();
+
+	private final ResilientChatService chatService = this.fixture.chatService();
 
 	private final SpToolCallingManager toolCallingManager = mock(SpToolCallingManager.class);
 
@@ -114,7 +116,7 @@ class ResumeHandoffIdentityTest {
 			List<Message> history = new ArrayList<>();
 			history.add(new SystemMessage("PERSONA"));
 			history.add(new UserMessage("继续"));
-			snapshot.setMessageJson(this.codec.serializeAll(history));
+			this.fixture.seedHistory(SESSION_ID, history);
 			this.store.save(snapshot);
 		}
 	}

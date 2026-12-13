@@ -196,7 +196,6 @@ class AiControllerActivityRenewalTest {
         snapshot.setTenantId(1L);
         snapshot.setUserId(101L);
         snapshot.setStatus(status);
-        snapshot.setMessageJson(new java.util.ArrayList<>());
         return snapshot;
     }
 }

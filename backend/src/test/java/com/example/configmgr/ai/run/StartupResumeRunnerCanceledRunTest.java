@@ -73,7 +73,9 @@ class StartupResumeRunnerCanceledRunTest {
 	/** 终帧是否已归档（取消收尾的幂等判据）。 */
 	private final AtomicBoolean archived = new AtomicBoolean();
 
-	private final ResilientChatService chatService = mock(ResilientChatService.class);
+	private final ResumeTestFixture fixture = new ResumeTestFixture();
+
+	private final ResilientChatService chatService = this.fixture.chatService();
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
@@ -143,7 +145,7 @@ class StartupResumeRunnerCanceledRunTest {
 			snapshot.setTenantId(TENANT_ID);
 			snapshot.setUserId(USER_ID);
 			snapshot.setStatus(RunSnapshot.RUNNING);
-			snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("继续"))));
+			this.fixture.seedHistory(SESSION_ID, List.of(new UserMessage("继续")));
 			this.store.save(snapshot);
 			long atMs = System.currentTimeMillis() - STALE.toMillis();
 			snapshot.setUpdatedAtMs(atMs);

@@ -38,7 +38,7 @@ class ResilientChatServiceCompactionHandoffIdentityTest {
 
 	private static final TenantUser B = new TenantUser(2L, 202L);
 
-	private final ResilientChatService service = new ResilientChatService(mock(AiProviderRegistry.class),
+	private final ResilientChatService service = com.example.configmgr.ai.run.TestChatServices.create(mock(AiProviderRegistry.class),
 			mock(ChatMemory.class), new MessageJsonCodec(),
 			new com.example.configmgr.ai.conformance.InMemoryRunStore(), mock(RunRegistry.class),
 			mock(ToolRegistry.class), mock(ContextBuilder.class), mock(AiSessionService.class), new AiProperties(),

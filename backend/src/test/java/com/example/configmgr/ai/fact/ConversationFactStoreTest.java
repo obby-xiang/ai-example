@@ -247,11 +247,12 @@ class ConversationFactStoreTest {
 
         List<PendingCard> cards = this.store.listPending("conv-pl");
 
-        assertThat(cards).containsExactly(new PendingCard("card-1", "FILTER", PendingStatus.PENDING));
+        assertThat(cards).containsExactly(new PendingCard("card-1", "FILTER", PendingStatus.PENDING,
+                "turn-pl"));
         assertThat(PendingCard.class.getRecordComponents()).extracting(
-                component -> component.getName()).containsExactly("id", "type", "status");
+                component -> component.getName()).containsExactly("id", "type", "status", "turnId");
         String json = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.writeValueAsString(cards.get(0));
-        assertThat(json).doesNotContain("run-secret", "turn-pl", "version");
+        assertThat(json).doesNotContain("run-secret", "turn-pl", "version", "turnId");
     }
 
     @Test
@@ -1033,7 +1034,88 @@ class ConversationFactStoreTest {
                 .containsExactly("turn-1", "turn-2");
         assertThat(snapshot.turns()).extracting(TurnFact::turnSeq)
                 .containsExactly(1L, 2L);
-        assertThat(snapshot.turns().get(0).messages()).extracting(MessageFact::messageId)
+        assertThat(snapshot.turns().getFirst().messages()).extracting(MessageFact::messageId)
                 .containsExactly("m1");
+    }
+
+    @Test
+    void loadTailWithRequiredTurnIncludesTurnOlderThanTail() {
+        Instant t0 = CLOCK.instant();
+        for (int index = 1; index <= 12; index++) {
+            append("conv-tail", new TurnFact("turn-" + index, 0L, 1L, null, t0.plusSeconds(index),
+                    "DONE", List.of()));
+        }
+
+        ConversationSnapshot snapshot = this.store.loadTail("conv-tail", 5, java.util.Set.of("turn-1"));
+
+        assertThat(snapshot.turns()).extracting(TurnFact::turnId)
+                .containsExactly("turn-1", "turn-8", "turn-9", "turn-10", "turn-11", "turn-12");
+        assertThat(snapshot.turns()).extracting(TurnFact::turnSeq).isSorted();
+    }
+
+    @Test
+    void replaceTurnReplacesSameRunWithoutCrossTurnToolConflict() {
+        append("conv-replace", toolTurn("turn-replace", "req-tool", 1L, ""));
+        long seqBefore = this.store.load("conv-replace").turns().getFirst().turnSeq();
+        long epoch = this.store.currentEpoch("conv-replace");
+
+        this.store.replaceTurn("conv-replace", toolTurn("turn-replace", "req-final", epoch, "最终答案"));
+
+        ConversationSnapshot snapshot = this.store.load("conv-replace");
+        assertThat(snapshot.turns()).extracting(TurnFact::turnId).containsExactly("turn-replace");
+        assertThat(snapshot.turns().getFirst().turnSeq()).isEqualTo(seqBefore);
+        assertThat(snapshot.turns().getFirst().messages()).flatExtracting(MessageFact::parts)
+                .extracting(PartFact::partId).contains("call-1");
+        assertThat(snapshot.turns().getFirst().messages().getLast().parts())
+                .extracting(PartFact::payload).contains("最终答案");
+    }
+
+    @Test
+    void replaceTurnKeepsToolPairingValidationWithinTurn() {
+        Instant t0 = CLOCK.instant();
+        append("conv-replace-pair", toolTurn("turn-pair", "req-tool", 1L, ""));
+        long epoch = this.store.currentEpoch("conv-replace-pair");
+        TurnFact broken = new TurnFact("turn-pair", 0L, epoch, "req-final", t0, "DONE",
+                List.of(new MessageFact("m1", 1L, "tool", "FINAL",
+                        List.of(new PartFact("call-1", 1, "tool_result", "orphan")))));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> this.store.replaceTurn("conv-replace-pair", broken))
+                .isInstanceOfSatisfying(FactAccessException.class, ex ->
+                        assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.CONFLICT));
+    }
+
+    @Test
+    void replaceTurnDoesNotIncreaseTurnSeqOnRepeat() {
+        append("conv-replace-repeat", toolTurn("turn-repeat", "req-tool", 1L, ""));
+        long seqBefore = this.store.load("conv-replace-repeat").turns().getFirst().turnSeq();
+
+        long epoch = this.store.currentEpoch("conv-replace-repeat");
+        this.store.replaceTurn("conv-replace-repeat", toolTurn("turn-repeat", "req-final", epoch, "答案一"));
+        long epochAfterFirst = this.store.currentEpoch("conv-replace-repeat");
+        this.store.replaceTurn("conv-replace-repeat", toolTurn("turn-repeat", "req-final-2",
+                epochAfterFirst, "答案二"));
+
+        ConversationSnapshot snapshot = this.store.load("conv-replace-repeat");
+        assertThat(snapshot.turns().getFirst().turnSeq()).isEqualTo(seqBefore);
+        assertThat(snapshot.turns()).hasSize(1);
+        assertThat(this.store.currentEpoch("conv-replace-repeat")).isEqualTo(epochAfterFirst + 1L);
+        assertThat(snapshot.turns().getFirst().messages().getLast().parts())
+                .extracting(PartFact::payload).contains("答案二");
+    }
+
+    private static TurnFact toolTurn(String turnId, String clientRequestId, long epoch, String finalText) {
+        List<MessageFact> messages = new java.util.ArrayList<>(List.of(
+                new MessageFact(turnId + ":m1", 1L, "user", "FINAL",
+                        List.of(new PartFact("p1", 1, "text", "问题"))),
+                new MessageFact(turnId + ":m2", 2L, "assistant", "FINAL",
+                        List.of(new PartFact("call-1", 1, "tool_call", "tool\u0000{}"))),
+                new MessageFact(turnId + ":m3", 3L, "tool", "FINAL",
+                        List.of(new PartFact("call-1", 1, "tool_result", "ok")))));
+        if (!finalText.isEmpty()) {
+            messages.add(new MessageFact(turnId + ":m4", 4L, "assistant", "FINAL",
+                    List.of(new PartFact("p4", 1, "text", finalText))));
+        }
+        return new TurnFact(turnId, 0L, epoch, clientRequestId, CLOCK.instant(), "DONE", messages);
     }
 }

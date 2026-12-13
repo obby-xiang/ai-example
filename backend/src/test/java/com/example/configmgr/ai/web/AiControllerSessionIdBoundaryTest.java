@@ -5,7 +5,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.RedisAvailability;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.InputSanitizer;
-import com.example.configmgr.ai.history.ConversationTranscriptStore;
+import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.ResilientChatService;
 import com.example.configmgr.ai.run.ResumeService;
@@ -37,7 +37,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * sessionId 严格边界覆盖所有 {@link AiController} 入参端点：非法值必须在任何 Redis 读/写之前 400。
  *
- * <p>本类只验证入口顺序：非法历史/上下文/当前轮次请求不得触达 transcript、chat memory 或 run store。
+ * <p>本类只验证入口顺序：非法历史/上下文/当前轮次请求不得触达 B1 事实存储、chat memory 或 run store。
  */
 class AiControllerSessionIdBoundaryTest {
 
@@ -47,7 +47,7 @@ class AiControllerSessionIdBoundaryTest {
 
     private final ChatMemory chatMemory = mock(ChatMemory.class);
 
-    private final ConversationTranscriptStore transcript = mock(ConversationTranscriptStore.class);
+    private final ConversationFactStore factStore = mock(ConversationFactStore.class);
 
     private final RedisAvailability redisAvailability = mock(RedisAvailability.class);
 
@@ -58,17 +58,17 @@ class AiControllerSessionIdBoundaryTest {
 
     @BeforeEach
     void wireOptionalStores() {
-        ReflectionTestUtils.setField(this.controller, "transcript", this.transcript);
+        ReflectionTestUtils.setField(this.controller, "conversationFactStore", this.factStore);
         ReflectionTestUtils.setField(this.controller, "contextBreakdownService", null);
     }
 
     @Test
-    void historyRejectsInvalidSessionIdBeforeTranscriptRead() throws Exception {
+    void historyRejectsInvalidSessionIdBeforeFactRead() throws Exception {
         this.mockMvc.perform(get("/api/ai/history/{sessionId}", "{1}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
 
-        verifyNoInteractions(this.transcript);
+        verifyNoInteractions(this.factStore);
     }
 
     @Test

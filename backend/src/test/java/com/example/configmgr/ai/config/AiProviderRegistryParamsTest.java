@@ -279,7 +279,8 @@ class AiProviderRegistryParamsTest {
 		model.setSupportsReasoning(false);
 		this.fixture.chatProperties.getOptions().setReasoningEffort("high");
 		this.fixture.bumpVersion();
-		com.example.configmgr.ai.run.ResilientChatService resumed = new com.example.configmgr.ai.run.ResilientChatService(
+		com.example.configmgr.ai.run.ResilientChatService resumed =
+				com.example.configmgr.ai.run.TestChatServices.create(
 				registry, null, null, null, null, null, null, null, new AiProperties(), null, null, null);
 		ProviderRuntime initial = org.springframework.test.util.ReflectionTestUtils.invokeMethod(resumed,
 				"runtimeForSnapshot", "run-frozen", snapshot);

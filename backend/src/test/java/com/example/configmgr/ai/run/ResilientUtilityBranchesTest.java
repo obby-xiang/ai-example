@@ -65,7 +65,7 @@ class ResilientUtilityBranchesTest {
 			mock(org.springframework.ai.chat.model.ChatModel.class),
 			mock(org.springframework.ai.chat.client.ChatClient.class));
 
-	private final ResilientChatService service = new ResilientChatService(this.providerRegistry,
+	private final ResilientChatService service = com.example.configmgr.ai.run.TestChatServices.create(this.providerRegistry,
 			mock(ChatMemory.class), this.codec, this.store, mock(RunRegistry.class), mock(ToolRegistry.class),
 			mock(ContextBuilder.class), mock(AiSessionService.class), this.properties,
 			mock(CancellationRegistry.class), mock(ToolActivityBeacon.class), mock(ScheduledExecutorService.class));

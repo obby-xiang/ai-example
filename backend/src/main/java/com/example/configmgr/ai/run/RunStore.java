@@ -2279,7 +2279,6 @@ public class RunStore {
         snapshot.setUserId(identity.userId());
         snapshot.setStatus(RunSnapshot.RUNNING);
         snapshot.setContext(CorrectionPrefixes.withoutRunInternalState(context).toMap());
-        snapshot.setMessageJson(codec.serializeAll(history));
         snapshot.setProviderId(providerId);
         snapshot.setModelId(modelId);
         snapshot.freezeParams(frozen);
@@ -5025,7 +5024,6 @@ public class RunStore {
         snapshot.setAssistantContent(assistantContent);
         snapshot.setAssistantMetadata(assistantMetadata == null ? null : new LinkedHashMap<>(assistantMetadata));
         snapshot.setInFlightToolCalls(pendings);
-        snapshot.setMessageJson(codec.serializeAll(history));
         snapshot.setStatus(RunSnapshot.SUSPENDED);
         save(snapshot);
     }
@@ -5848,6 +5846,7 @@ public class RunStore {
         record.put("epoch", Long.toString(pending.getClaimedEpoch() > 0L ? pending.getClaimedEpoch() : heldRunEpoch(runId)));
         record.put("idemKey", idemField);
         record.put("resultText", resultText);
+        record.put("resultTruncated", pending.isResultTruncated());
         if (pending.getCreatedTaskId() != null) {
             record.put(PendingToolCall.CREATED_TASK_ID, String.valueOf(pending.getCreatedTaskId()));
         }
@@ -6058,7 +6057,6 @@ public class RunStore {
             return new SnapshotEvidence(SnapshotOwner.missing(), false);
         }
         String sessionId = null;
-        boolean truncated = false;
         try (JsonParser parser = AiJsonUtils.OBJECT_MAPPER.getFactory().createParser(raw)) {
             if (parser.nextToken() != JsonToken.START_OBJECT) {
                 return new SnapshotEvidence(SnapshotOwner.unreadable(), false);
@@ -6073,7 +6071,7 @@ public class RunStore {
                         return new SnapshotEvidence(SnapshotOwner.unreadable(), false);
                     }
                 } else if (Objects.equals("messageJson", field)) {
-                    truncated = isReadTruncationEvidence(parser, toolCallId);
+                    parser.skipChildren();
                 } else {
                     parser.skipChildren();
                 }
@@ -6084,7 +6082,25 @@ public class RunStore {
             throw new AiStateUnavailableException("Cannot confirm tool result ownership", ex);
         }
         SnapshotOwner owner = sessionId == null ? SnapshotOwner.absent() : SnapshotOwner.attributed(sessionId);
-        return new SnapshotEvidence(owner, truncated);
+        return new SnapshotEvidence(owner, isPendingTruncated(runId, toolCallId));
+    }
+
+    /**
+     * 截断证据来自本轮待决/幂等记录（{@code resultTruncated} 字段，与模型信封同一截断判定）。
+     */
+    private boolean isPendingTruncated(String runId, String toolCallId) {
+        try {
+            PendingToolCall pending = pending(runId, toolCallId);
+            if (pending != null) {
+                return pending.isResultTruncated();
+            }
+            Map<String, Object> ledger = idemFor(runId, toolCallId);
+            return ledger != null && BooleanUtils.isTrue((Boolean) ledger.get("resultTruncated"));
+        } catch (RuntimeException ex) {
+            log.warn("read_tool_result truncation evidence unreadable runId={} toolCallId={} (fail closed)",
+                    runId, toolCallId, ex);
+            return false;
+        }
     }
 
     /**

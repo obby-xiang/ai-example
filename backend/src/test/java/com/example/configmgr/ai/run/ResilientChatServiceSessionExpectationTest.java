@@ -39,7 +39,7 @@ class ResilientChatServiceSessionExpectationTest {
 
 	private final RunStore store = mock(RunStore.class);
 
-	private final ResilientChatService service = new ResilientChatService(mock(AiProviderRegistry.class),
+	private final ResilientChatService service = com.example.configmgr.ai.run.TestChatServices.create(mock(AiProviderRegistry.class),
 			this.chatMemory, new MessageJsonCodec(), this.store, mock(RunRegistry.class), mock(ToolRegistry.class),
 			mock(ContextBuilder.class), this.sessionService, new AiProperties(), mock(CancellationRegistry.class),
 			mock(ToolActivityBeacon.class), mock(ScheduledExecutorService.class));

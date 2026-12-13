@@ -36,7 +36,7 @@ class StartupRunIndexOutboxFallbackTest {
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
 			RunStore store = mock(RunStore.class);
 			ConversationTranscriptStore transcript = mock(ConversationTranscriptStore.class);
-			TerminalOutboxRelay relay = new TerminalOutboxRelay(store, transcript);
+			TerminalOutboxRelay relay = new TerminalOutboxRelay(store);
 			TerminalOutbox outbox = new TerminalOutbox(RUN_ID, "session-index", 1L, 101L, 0L, RunSnapshot.DONE,
 					3L, List.of(TranscriptEntries.user(RUN_ID, 1L, 1L, "问")), false, 1L);
 			when(store.readTerminalOutbox(RUN_ID)).thenReturn(new RunStore.TerminalOutboxState(

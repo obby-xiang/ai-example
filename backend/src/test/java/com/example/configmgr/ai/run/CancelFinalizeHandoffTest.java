@@ -265,7 +265,7 @@ class CancelFinalizeHandoffTest {
 			when(transcript.readPage(eq(SESSION_ID), eq(1L), eq(101L), isNull(), eq(500)))
 				.thenReturn(new ConversationTranscriptStore.ReadPage(outboxEntries, outboxEntries.size(), 1L, null,
 						false, false));
-			TerminalOutboxRelay.Result relayed = new TerminalOutboxRelay(this.store, transcript).relay(RUN_ID);
+			TerminalOutboxRelay.Result relayed = new TerminalOutboxRelay(this.store).relay(RUN_ID);
 			assertThat(relayed.completed()).as("relay 必须完成（含 current 清理）").isTrue();
 
 			assertThat(this.doneArchivedBy.get())
@@ -571,7 +571,7 @@ class CancelFinalizeHandoffTest {
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.CANCELLED);
 		when(this.toolRegistry.forContext(any(AiContext.class))).thenReturn(List.of());
-		this.service = new ResilientChatService(this.providerRegistry, this.chatMemory, this.codec, this.store,
+		this.service = com.example.configmgr.ai.run.TestChatServices.create(this.providerRegistry, this.chatMemory, this.codec, this.store,
 				this.registry, this.toolRegistry, this.contextBuilder, this.sessionService, this.properties,
 				this.cancellations, this.beacon, this.watchdogExecutor);
 		this.resumeService = new ResumeService(this.store, this.registry, this.codec, this.service,

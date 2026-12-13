@@ -221,6 +221,14 @@ public class PendingToolCall {
     private String resultText;
 
     /**
+     * 模型侧结果是否被 {@link com.example.configmgr.ai.tool.ToolResultLimiter} 截断
+     * （与模型信封 {@code truncated} 同一判定）。仅用于 {@code read_tool_result} 的回读证据，
+     * 不改变 {@code resultText} 的用户可读全文语义。
+     */
+    @JsonProperty("resultTruncated")
+    private boolean resultTruncated;
+
+    /**
      * create_task 已落库任务号（结构化控制流事实；不从 resultText 反解）。
      */
     @JsonProperty("createdTaskId")

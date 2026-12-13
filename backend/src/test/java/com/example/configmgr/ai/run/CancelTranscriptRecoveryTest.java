@@ -29,7 +29,7 @@ class CancelTranscriptRecoveryTest {
 	void cancelledOutboxStaysPendingWhenCurrentCleanupFailsThenResumes() {
 		RunStore store = mock(RunStore.class);
 		ConversationTranscriptStore transcript = mock(ConversationTranscriptStore.class);
-		TerminalOutboxRelay relay = new TerminalOutboxRelay(store, transcript);
+		TerminalOutboxRelay relay = new TerminalOutboxRelay(store);
 		List<TranscriptEntry> entries = List.of(TranscriptEntries.user(RUN_ID, 1L, 1L, "问"));
 		TerminalOutbox outbox = new TerminalOutbox(RUN_ID, SESSION_ID, 1L, 101L, 0L, RunSnapshot.CANCELLED,
 				3L, entries, false, 1L);

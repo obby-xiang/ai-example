@@ -80,13 +80,17 @@ class ResumeProviderGoneTerminalTest {
 
 	private final RunRegistry registry = new RunRegistry(this.store, null, this.frameStore, null, null, null);
 
-	private final ResilientChatService chatService = mock(ResilientChatService.class);
+	private final ResumeTestFixture fixture = new ResumeTestFixture();
+
+	private final ResilientChatService chatService = this.fixture.chatService();
 
 	private final AiConfigService configService = mock(AiConfigService.class);
 
 	private final AiProperties properties = new AiProperties();
 
 	private ResumeService service;
+
+	private List<org.springframework.ai.chat.messages.Message> failedHistory;
 
 	/** run 级键/帧面按身份拼：种子快照与写出器都必须处在显式身份作用域。 */
 	private RequestContextUtils.SafeCloseable identity;
@@ -130,6 +134,12 @@ class ResumeProviderGoneTerminalTest {
 	@Test
 	void missingAfterSuccessfulReloadConvergesTerminal() {
 		seedSuspendedSnapshot();
+		when(this.chatService.failOutsideTurn(org.mockito.ArgumentMatchers.any(RunSnapshot.class),
+				org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString()))
+			.thenAnswer(invocation -> {
+				this.frameStore.append(RUN_ID, Map.of("type", "error", "code", ErrorCodes.AI_PROVIDER_GONE));
+				return new ResilientChatService.OutsideTurnResult(true, true, null);
+			});
 
 		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
 
@@ -164,11 +174,19 @@ class ResumeProviderGoneTerminalTest {
 		snapshot.setInFlightToolCalls(new java.util.ArrayList<>(List.of(pending, approved, settled)));
 		this.store.save(snapshot);
 		when(this.chatService.failureHistory(any(RunSnapshot.class), any(), any(), anyString(), anyString()))
-			.thenAnswer(invocation -> this.codec.deserializeAll(
-					invocation.getArgument(0, RunSnapshot.class).getMessageJson()));
+			.thenAnswer(invocation -> {
+				this.failedHistory = failureHistoryFor(invocation.getArgument(0));
+				return this.failedHistory;
+			});
 		this.store.putPending(RUN_ID, pending);
 		this.store.putPending(RUN_ID, approved);
 		this.store.putPending(RUN_ID, settled);
+		when(this.chatService.failOutsideTurn(org.mockito.ArgumentMatchers.any(RunSnapshot.class),
+				org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString()))
+			.thenAnswer(invocation -> {
+				this.frameStore.append(RUN_ID, Map.of("type", "error", "code", ErrorCodes.AI_PROVIDER_GONE));
+				return new ResilientChatService.OutsideTurnResult(true, true, null);
+			});
 
 		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
 
@@ -186,8 +204,7 @@ class ResumeProviderGoneTerminalTest {
 				org.mockito.ArgumentMatchers.eq("先处理工具，再回答"), org.mockito.ArgumentMatchers.eq(""),
 				org.mockito.ArgumentMatchers.eq(ErrorCodes.AI_PROVIDER_GONE),
 				org.mockito.ArgumentMatchers.eq(ResumeService.PROVIDER_GONE_MESSAGE));
-		List<org.springframework.ai.chat.messages.Message> history = this.codec.deserializeAll(
-				this.store.get(RUN_ID).getMessageJson());
+		List<org.springframework.ai.chat.messages.Message> history = this.failedHistory;
 		assertThat(history).anySatisfy(message -> assertThat(message.getText()).isEqualTo("先处理工具，再回答"));
 		assertThat(history).filteredOn(org.springframework.ai.chat.messages.ToolResponseMessage.class::isInstance)
 			.singleElement()
@@ -211,13 +228,14 @@ class ResumeProviderGoneTerminalTest {
 		this.store.save(snapshot);
 		this.store.putPending(RUN_ID, settled);
 		when(this.chatService.failureHistory(any(RunSnapshot.class), any(), any(), anyString(), anyString()))
-			.thenAnswer(invocation -> this.codec.deserializeAll(
-					invocation.getArgument(0, RunSnapshot.class).getMessageJson()));
+			.thenAnswer(invocation -> {
+				this.failedHistory = failureHistoryFor(invocation.getArgument(0));
+				return this.failedHistory;
+			});
 
 		this.service.resume(RUN_ID);
 
-		List<org.springframework.ai.chat.messages.Message> history = this.codec.deserializeAll(
-				this.store.get(RUN_ID).getMessageJson());
+		List<org.springframework.ai.chat.messages.Message> history = this.failedHistory;
 		assertThat(history).filteredOn(org.springframework.ai.chat.messages.ToolResponseMessage.class::isInstance)
 			.singleElement()
 			.satisfies(message -> {
@@ -229,6 +247,39 @@ class ResumeProviderGoneTerminalTest {
 					.containsEntry("jobId", "4242")
 					.containsEntry("openWizard", false);
 			});
+	}
+
+	private List<org.springframework.ai.chat.messages.Message> failureHistoryFor(RunSnapshot snapshot) {
+		List<org.springframework.ai.chat.messages.AssistantMessage.ToolCall> calls = new java.util.ArrayList<>();
+		List<org.springframework.ai.chat.messages.ToolResponseMessage.ToolResponse> responses =
+				new java.util.ArrayList<>();
+		for (PendingToolCall item : snapshot.getInFlightToolCalls()) {
+			PendingToolCall source = this.store.pending(RUN_ID, item.getToolCallId());
+			if (source == null) {
+				source = item;
+			}
+			calls.add(new org.springframework.ai.chat.messages.AssistantMessage.ToolCall(
+					item.getToolCallId(), org.apache.commons.lang3.ObjectUtils.getIfNull(item.getType(), "function"),
+					item.getName(), item.getArguments()));
+			responses.add(new org.springframework.ai.chat.messages.ToolResponseMessage.ToolResponse(
+					item.getToolCallId(), item.getName(),
+					com.example.configmgr.ai.tool.ToolResultEnvelope.of(source.effectiveOutcome(),
+							source.effectiveCode(), source.getResultText(), item.getArguments(),
+							source.getCreatedTaskId(), source.getCreatedJobId())
+						.toModelJson(new com.example.configmgr.ai.tool.ToolResultLimiter(this.properties),
+								item.getName())));
+		}
+		List<org.springframework.ai.chat.messages.Message> history = new java.util.ArrayList<>();
+		history.add(new org.springframework.ai.chat.messages.UserMessage("你好"));
+		if (!calls.isEmpty()) {
+			history.add(org.springframework.ai.chat.messages.AssistantMessage.builder()
+					.content(snapshot.getAssistantContent()).toolCalls(calls).build());
+		}
+		if (!responses.isEmpty()) {
+			history.add(org.springframework.ai.chat.messages.ToolResponseMessage.builder()
+					.responses(responses).build());
+		}
+		return history;
 	}
 
 	private static PendingToolCall tool(String toolCallId, String status) {
@@ -330,7 +381,7 @@ class ResumeProviderGoneTerminalTest {
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		snapshot.setContext(AiContext.empty().toMap());
-		snapshot.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("你好"))));
+		this.fixture.seedHistory(SESSION_ID, List.of(new UserMessage("你好")));
 		this.store.save(snapshot);
 	}
 

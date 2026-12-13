@@ -145,15 +145,9 @@ class PerDriveTerminalFrameTest {
 			thread.setDaemon(true);
 			return thread;
 		});
-		this.service = new ResilientChatService(this.providerRegistry, this.chatMemory, this.codec, this.store,
+		this.service = com.example.configmgr.ai.run.TestChatServices.create(this.providerRegistry, this.chatMemory, this.codec, this.store,
 				this.registry, this.toolRegistry, this.contextBuilder, this.sessionService, this.properties,
 				this.cancellations, this.beacon, this.watchdogExecutor);
-		// 终态 transcript 写点已进入生产路径：注入永远接受的替身，避免"未注入 ⇒ 降级成 error 终帧"
-		// 掩盖本类要断言的 done/error 终帧判据（与 RunParamsFreezeTest 同一装配口径）。
-		com.example.configmgr.ai.history.ConversationTranscriptStore transcript = mock(
-				com.example.configmgr.ai.history.ConversationTranscriptStore.class);
-		when(transcript.append(any(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
-		org.springframework.test.util.ReflectionTestUtils.setField(this.service, "transcript", transcript);
 		// 真实 create（顺带走一遍本批的首笔快照显式判定路径）
 		this.store.create(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("问题")), this.codec,
 				1L, "test-model", new RunSnapshot.FrozenParams(null, null, 4096, false), "client-test", "问题", 1000L);

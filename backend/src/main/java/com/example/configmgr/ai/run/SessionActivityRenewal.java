@@ -2,9 +2,7 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.ai.feedback.RedisFeedbackStore;
-import com.example.configmgr.ai.history.ConversationTranscriptStore;
-import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
+import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.memory.SessionKeyCodec;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.session.AiSessionService;
@@ -271,6 +269,9 @@ public class SessionActivityRenewal {
 
     private final AiProperties properties;
 
+    @Autowired(required = false)
+    private ConversationFactStore conversationFactStore;
+
     private SessionPurgeGuard purgeGuard;
 
     public SessionActivityRenewal(StringRedisTemplate redis, AiProperties properties) {
@@ -354,19 +355,16 @@ public class SessionActivityRenewal {
         Long runs = this.redis.opsForSet().size(runsIndexKey(tenantId, userId, sessionId));
         Long active = this.redis.opsForZSet()
                 .size(TenantKeyScope.scoped(RunStore.SESSION_ACTIVE_PREFIX, tenantId, userId, sessionId));
-        Long staging = this.redis.opsForSet()
-                .size(RedisChatMemoryRepository.stagingIndexKey(sessionId, tenantId, userId));
-        if (runs == null || active == null || staging == null) {
+        if (runs == null || active == null) {
             if (LogSampling.canAcquire("session-activity-budget")) {
                 log.warn("session activity renewal base size unavailable sessionId={}", sessionId);
             }
             return 0L;
         }
-        long base = runs + active + staging + 2L;
+        long base = runs + active + 2L;
         return base
                 + ceilDiv(runs, RUNS_PER_PASS)
                 + ceilDiv(active, ACTIVE_RUNS_PER_PASS)
-                + ceilDiv(staging, STAGING_TOKENS_PER_PASS)
                 + 4L;
     }
 
@@ -461,8 +459,10 @@ public class SessionActivityRenewal {
         RenewalPlan plan = new RenewalPlan();
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(tenantId, userId)) {
             plan.keys.addAll(contentKeys(tenantId, userId, sessionId, dataKey, gateKey));
+            if (this.conversationFactStore != null) {
+                this.conversationFactStore.touch(sessionId, java.time.Instant.now());
+            }
             planRuns(tenantId, userId, sessionId, runId, cursorKey, fixed, plan);
-            planStaging(tenantId, userId, sessionId, fixed, plan);
         }
         return plan;
     }
@@ -825,21 +825,6 @@ public class SessionActivityRenewal {
     }
 
     /**
-     * 暂存索引一页：按 {@link #STAGING_TOKENS_PER_PASS} 分拍消费，整页成功才推进 SSCAN 游标。
-     */
-    private void planStaging(long tenantId, long userId, String sessionId, Map<String, String> fixed,
-                             RenewalPlan plan) {
-        String prefix = "chat:mem:staging:" + TenantKeyScope.segmentOf(tenantId, userId)
-                + SessionKeyCodec.hashTag(sessionId) + ":";
-        planSetFamily(fixed, RedisChatMemoryRepository.stagingIndexKey(sessionId, tenantId, userId), STAGING_PAGES,
-                STAGING_TOKENS_PER_PASS, sessionId, plan, token -> {
-                    if (StringUtils.isNotBlank(token)) {
-                        plan.keys.add(prefix + token);
-                    }
-                });
-    }
-
-    /**
      * 通用 SET 扫描族：pending 非空时背压消费；空时取一页；整页放不进 pending 容量则本拍整页消费。
      */
     private void planSetFamily(Map<String, String> fixed, String key, PageFields fields, int perPass,
@@ -1088,19 +1073,8 @@ public class SessionActivityRenewal {
         keys.add(TenantKeyScope.scoped("ai:ctx:events:", tenantId, userId, sessionId));
         keys.add(TenantKeyScope.scoped(RunStore.SAFETY_PREFIX, tenantId, userId, sessionId));
         keys.add(TenantKeyScope.scoped(ClientRequestRegistry.KEY_PREFIX, tenantId, userId, sessionId));
-        keys.add(RedisFeedbackStore.keyFor(sessionId, tenantId, userId));
         keys.add(CreateTaskDraftStore.KEY_PREFIX + "{" + TenantKeyScope.segmentOf(tenantId, userId) + "session:"
                 + SessionKeyCodec.escapedId(sessionId) + "}");
-        String memoryKey = "chat:mem:" + TenantKeyScope.segmentOf(tenantId, userId)
-                + SessionKeyCodec.hashTag(sessionId);
-        keys.add(memoryKey);
-        keys.add(memoryKey + ":ver");
-        keys.add(memoryKey + ":gen");
-        keys.add(ConversationTranscriptStore.dataKey(sessionId, tenantId, userId));
-        keys.add(ConversationTranscriptStore.orderKey(sessionId, tenantId, userId));
-        keys.add(ConversationTranscriptStore.metaKey(sessionId, tenantId, userId));
-        keys.add(ConversationTranscriptStore.truncatedKey(sessionId, tenantId, userId));
-        keys.add(RedisChatMemoryRepository.stagingIndexKey(sessionId, tenantId, userId));
         return keys;
     }
 

@@ -7,7 +7,8 @@ import com.example.configmgr.ai.config.AiConfigService;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.config.ProviderRuntime;
-import com.example.configmgr.ai.history.ConversationTranscriptStore;
+import com.example.configmgr.ai.fact.MessageFact;
+import com.example.configmgr.ai.fact.TurnFact;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
@@ -15,14 +16,15 @@ import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.commons.lang3.StringUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.metadata.ChatGenerationMetadata;
 import org.springframework.ai.chat.model.ChatModel;
@@ -40,12 +42,8 @@ import java.util.concurrent.ScheduledExecutorService;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
-import static org.mockito.ArgumentMatchers.anyList;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -93,8 +91,6 @@ class ReasoningMemoryConvergenceTest {
 
 	private final ChatMemory chatMemory = mock(ChatMemory.class);
 
-	private final ConversationTranscriptStore transcript = mock(ConversationTranscriptStore.class);
-
 	private final ToolRegistry toolRegistry = mock(ToolRegistry.class);
 
 	private final ContextBuilder contextBuilder = mock(ContextBuilder.class);
@@ -131,16 +127,9 @@ class ReasoningMemoryConvergenceTest {
 			thread.setDaemon(true);
 			return thread;
 		});
-		this.service = new ResilientChatService(this.providerRegistry, this.chatMemory, this.codec, this.store,
+		this.service = com.example.configmgr.ai.run.TestChatServices.create(this.providerRegistry, this.chatMemory, this.codec, this.store,
 				this.registry, this.toolRegistry, this.contextBuilder, this.sessionService, this.properties,
 				this.cancellations, this.beacon, this.watchdogExecutor);
-		// 终态 transcript 写点已进入生产路径：注入永远接受的替身，否则终帧会被转录写失败拒绝，
-		// 连带跳过记忆收敛（本类断言的是记忆/快照里的思考，不是 transcript 的持久化实现）。
-		when(this.transcript.readPage(anyString(), anyLong(), anyLong(), any(), any()))
-			.thenReturn(ConversationTranscriptStore.ReadPage.EMPTY);
-		when(this.transcript.append(anyString(), anyLong(), anyLong(), anyList(), anyLong())).thenReturn(true);
-		when(this.transcript.remove(anyString(), anyLong(), anyLong(), any(), anyLong())).thenReturn(true);
-		ReflectionTestUtils.setField(this.service, "transcript", this.transcript);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
@@ -151,6 +140,8 @@ class ReasoningMemoryConvergenceTest {
 		snapshot.setUserId(USER_ID);
 		// 首笔快照必须冻结模型身份：续跑只按快照的 provider/model 精确绑定。
 		snapshot.setModelId("test-model");
+		// 本轮请求原话：B1 投影据此追加当前 user，终态收敛据此截取当前轮，避免跨轮重复落盘。
+		snapshot.setRequestText("1+1 为什么等于 2？");
 		// 按轮记忆写回要求本轮起点：0 会被当成"无归属"而跳过写回；终态 transcript 排序也读它。
 		snapshot.setCreatedAtMs(1_000L);
 		snapshot.setTurnStartedAtMs(999L);
@@ -187,8 +178,30 @@ class ReasoningMemoryConvergenceTest {
 		assertThat(assistant.getMetadata()).as("思考全文（两片拼接，不截断）随 assistant 消息进记忆")
 			.containsEntry(ResilientChatService.REASONING_METADATA_KEY, "先想一步。再想一步。");
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.DONE);
-		assertThat(lastSnapshotAssistant().getMetadata()).as("快照与记忆同源")
+		assertThat(lastPersistedAssistantFact().metadata()).as("B1 事实与投影同源")
 			.containsEntry(ResilientChatService.REASONING_METADATA_KEY, "先想一步。再想一步。");
+	}
+
+	@Test
+	void reasoningOnlyFailureKeepsEmptyAssistantInProjectionForNextRequest() {
+		this.properties.getResilience().setMaxAttempts(1);
+		when(this.chatModel.stream(any(Prompt.class)))
+			.thenReturn(Flux.just(reasoning("只想了这一步。"), terminal("length")));
+
+		runTurn();
+
+		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
+		MessageFact failed = lastPersistedAssistantFact();
+		assertThat(failed.parts()).as("失败 assistant 正文为空")
+			.noneMatch(part -> "text".equals(part.kind()) && StringUtils.isNotEmpty(part.payload()));
+		assertThat(failed.metadata()).containsEntry(ResilientChatService.REASONING_METADATA_KEY, "只想了这一步。");
+
+		List<Message> nextRequest = nextRequestHistory();
+		AssistantMessage projected = nextRequest.stream()
+			.filter(AssistantMessage.class::isInstance).map(AssistantMessage.class::cast)
+			.filter(message -> message.getText().isEmpty()).findFirst().orElse(null);
+		assertThat(projected).as("空正文 reasoning 事实必须进入下一次请求投影").isNotNull();
+		assertThat(projected.getMetadata()).containsEntry(ResilientChatService.REASONING_METADATA_KEY, "只想了这一步。");
 	}
 
 	@Test
@@ -262,7 +275,7 @@ class ReasoningMemoryConvergenceTest {
 			.containsEntry(com.example.configmgr.ai.history.TranscriptEntries.ERROR_CODE_KEY,
 					com.example.configmgr.common.ErrorCodes.UPSTREAM_STREAM_INCOMPLETE_AFTER_PARTIAL)
 			.doesNotContainKey(ResilientChatService.TRUNCATED_KEY);
-		assertThat(lastSnapshotAssistant().getMetadata()).as("快照与记忆同源")
+		assertThat(lastPersistedAssistantFact().metadata()).as("B1 事实与投影同源")
 			.containsEntry(com.example.configmgr.ai.history.TranscriptEntries.ERROR_CODE_KEY,
 					com.example.configmgr.common.ErrorCodes.UPSTREAM_STREAM_INCOMPLETE_AFTER_PARTIAL)
 			.doesNotContainKey(ResilientChatService.TRUNCATED_KEY);
@@ -275,7 +288,7 @@ class ReasoningMemoryConvergenceTest {
 		FrameWire wire = runTurn();
 
 		assertThat(lastMemoryAssistant().getMetadata()).doesNotContainKey(ResilientChatService.TRUNCATED_KEY);
-		assertThat(lastSnapshotAssistant().getMetadata()).doesNotContainKey(ResilientChatService.TRUNCATED_KEY);
+		assertThat(lastPersistedAssistantFact().metadata()).doesNotContainKey(ResilientChatService.TRUNCATED_KEY);
 		assertThat(doneFrame(wire)).as("正常 stop 不是截断").doesNotContainKey(ResilientChatService.TRUNCATED_KEY);
 	}
 
@@ -283,23 +296,20 @@ class ReasoningMemoryConvergenceTest {
 
 	@Test
 	void convergeMemoryKeepsPreviousRoundsReasoningWhileAppendingTheNewOne() {
-		RunSnapshot seeded = this.store.get(RUN_ID);
-		// 续跑快照 = 完整历史，含本轮用户消息：终态投影按"最后一个真实 user"划出本轮边界，
-		// 上一轮的 assistant 不属于本轮 transcript（本轮 emitter 里没有它的段落）。
-		seeded.setMessageJson(this.codec.serializeAll(List.of(new UserMessage("上一轮的问题"),
+		// 上一轮已落在 B1：续跑历史由事实投影重建，当前 user 由请求原话追加，
+		// 终态收敛按"最后一个真实 user"截取当前轮，上一轮的 assistant 不重复落盘。
+		TestChatServices.seedHistory(this.service, SESSION_ID, List.of(new UserMessage("上一轮的问题"),
 				AssistantMessage.builder()
 					.content("上一轮的回答")
 					.properties(Map.of(ResilientChatService.REASONING_METADATA_KEY, "上一轮的思考"))
-					.build(),
-				new UserMessage("1+1 为什么等于 2？"))));
-		this.store.save(seeded);
+					.build()));
 
 		when(this.chatModel.stream(any(Prompt.class)))
 			.thenReturn(Flux.just(reasoning("这一轮的思考"), chunk("这一轮的回答"), terminal("stop")));
 
 		runTurn();
 
-		List<Message> written = memoryWrite();
+		List<Message> written = nextRequestHistory();
 		assertThat(written).hasSize(4);
 		assertThat(written.get(1).getMetadata()).as("历史轮次的思考不因整体覆盖写而丢失")
 			.containsEntry(ResilientChatService.REASONING_METADATA_KEY, "上一轮的思考");
@@ -336,23 +346,34 @@ class ReasoningMemoryConvergenceTest {
 			.orElseThrow(() -> new AssertionError("本轮没有 error 终帧：" + wire.types()));
 	}
 
+	/**
+	 * 下一次模型请求会拿到的历史：走服务真实的 B1 投影（b1History），只去掉 system。
+	 * 不读 ChatMemory：B2 起事实存储是唯一记忆写口。
+	 */
 	@SuppressWarnings("unchecked")
-	private List<Message> memoryWrite() {
-		ArgumentCaptor<List<Message>> captor = ArgumentCaptor.forClass(List.class);
-		verify(this.chatMemory).add(eq(SESSION_ID), captor.capture());
-		return captor.getValue();
+	private List<Message> nextRequestHistory() {
+		List<Message> history = (List<Message>) ReflectionTestUtils.invokeMethod(this.service, "b1History",
+				this.store.get(RUN_ID));
+		return history.stream()
+			.filter(message -> message.getMessageType() != MessageType.SYSTEM)
+			.toList();
 	}
 
 	private AssistantMessage lastMemoryAssistant() {
-		List<Message> written = memoryWrite();
-		Message last = written.get(written.size() - 1);
+		List<Message> written = nextRequestHistory();
+		Message last = written.getLast();
 		assertThat(last).isInstanceOf(AssistantMessage.class);
 		return (AssistantMessage) last;
 	}
 
-	private AssistantMessage lastSnapshotAssistant() {
-		List<Message> snapshot = this.codec.deserializeAll(this.store.get(RUN_ID).getMessageJson());
-		return (AssistantMessage) snapshot.get(snapshot.size() - 1);
+	/** 落盘事实里的最后一条 assistant：证明 metadata 经事实 JSON 往返后仍然原样。 */
+	private MessageFact lastPersistedAssistantFact() {
+		List<TurnFact> turns = TestChatServices.factsOf(this.service).turns(SESSION_ID);
+		TurnFact last = turns.getLast();
+		return last.messages().stream()
+			.filter(message -> "assistant".equals(message.role()))
+			.reduce((first, second) -> second)
+			.orElseThrow(() -> new AssertionError("B1 事实里没有 assistant 消息"));
 	}
 
 	private static ChatResponse reasoning(String text) {

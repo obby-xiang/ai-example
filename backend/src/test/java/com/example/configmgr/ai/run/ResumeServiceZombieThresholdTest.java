@@ -64,8 +64,10 @@ class ResumeServiceZombieThresholdTest {
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
+	private final ResumeTestFixture fixture = new ResumeTestFixture();
+
 	private final ResumeService service = new ResumeService(this.store, mock(RunRegistry.class),
-			mock(MessageJsonCodec.class), mock(ResilientChatService.class), mock(SpToolCallingManager.class),
+			mock(MessageJsonCodec.class), this.fixture.chatService(), mock(SpToolCallingManager.class),
 			mock(ThreadPoolTaskExecutor.class), this.properties, this.cancellations,
 			mock(ToolResultLimiter.class));
 
@@ -136,7 +138,6 @@ class ResumeServiceZombieThresholdTest {
 				mock(MessageJsonCodec.class), 7L, "test-model",
 				new RunSnapshot.FrozenParams(null, null, 4096, false), "client-test", "问题", 1000L);
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
-		snapshot.setMessageJson(List.of());
 		snapshot.setUpdatedAtMs(System.currentTimeMillis() - Duration.ofDays(3).toMillis());
 		this.store.appendEvent(RUN_ID, Map.of("type", "confirm_request", "seq", 1L, "atMs",
 				System.currentTimeMillis() - Duration.ofDays(3).toMillis()));
@@ -156,7 +157,6 @@ class ResumeServiceZombieThresholdTest {
 				mock(MessageJsonCodec.class), 7L, "test-model",
 				new RunSnapshot.FrozenParams(null, null, 4096, false), "client-test", "问题", 1000L);
 		snapshot.setStatus(RunSnapshot.RUNNING);
-		snapshot.setMessageJson(List.of());
 		snapshot.setUpdatedAtMs(System.currentTimeMillis() - Duration.ofMinutes(10).toMillis());
 		this.store.appendEvent(RUN_ID, Map.of("type", "tool_start", "seq", 1L, "atMs",
 				System.currentTimeMillis() - businessAge.toMillis()));
