@@ -224,3 +224,55 @@
 - 调用点：`SpToolCallingManager.appendHistoryFacts` 与 `ResilientChatService.appendTurnFacts` 统一 `replaceTurn`，clientRequestId 统一 `defaultIfBlank(run.getClientRequestId(), runId)`；`writePendingFacts` 改 `loadTail(sessionId,1)`。
 - 测试：`ConversationFactStoreTest` 新增 3 个 `replaceTurn*` 单测；新增 `SpToolCallingManagerB1WriteTest#toolBatchAndFinalAppendProduceSingleTurnFact`；`ResilientChatServiceProjectionWiringTest` 两个写入用例改 `replaceTurn`。逐方法 RED→GREEN：同 turn 替换/重复替换/工具批+最终 3 个 RED，配对校验为负向守卫；恢复后全部 GREEN。
 - 证据边界：`test-compile` 与 `compile/checkstyle` 通过；未跑全量/整包/真实 Cluster/E2E，PMD 为 NOT_RUN。剩余：复核列出的 47 个 `getMessageJson` 测试文件仍未迁移，标准套件不绿；`replaceTurn` 的真实 Redis/Cluster Lua 未实测；`AiController.appendFailureFacts` 仍用 `append` + clientRequestId=runId，环外失败仍可能幂等短路，未纳入本批。
+
+## R29 B3 恢复、卡版本与会话单飞定稿（2026-12-13）
+
+- **恢复接口**：保留 `RecoveryView resume(String conversationId, String runId, @Nullable ResumeCommand cmd)` 为纯只读入口；`cmd=null` 仅展示，非 null 仅做版本与陈旧卡检查。副作用只能经独立 `execute/stop/expire`。`RecoveryView.outcome/code` 明确承载 `VERSION_MISMATCH/SCENE_CHANGED` 与 `STALE_CARD/CARD_REASK_REQUIRED`，不得用异常充当正常业务拒绝。
+- **卡版本**：`PendingCardFact.version` 是卡版本唯一权威，`meta.epoch` 仅作事实 CAS。B1 增加 `listPendingFacts` 与五参 `closeCard(...expectedEpoch,expectedVersion)`；原四参仅用于 stop/expiry 系统收口。卡不存在、非 PENDING 或不属于指定 run 都是陈旧卡。精确幂等重放返回原结果，其余终态重复提交按陈旧卡拒绝。`PendingCard` 对模型仍只暴露 id/type/status；恢复专用视图才携带 runId/version。
+- **展示边界**：UI 全量消息来自 B1 `load`，B2 十轮有界投影仅供模型与 `/context`，不得充当全量 UI 历史。`resume` 不 touch、不 claim、不创建 run/作业、不调工具；用户主动刷新/查询成功后由控制器走既有活动续期，后台恢复不续期。
+- **会话单飞**：每个 conversationId 仅一把 claim，runId/kind 只作诊断，不能分键。键为 `ai:v1:{c:<cid>}:claim`，fence/计数器同槽且独立于 meta.epoch/run fence；Redis 值与续租/释放同时校验 ownerToken+fence。第二次 tryClaim 包括同 owner 重试均返回 empty；UNAVAILABLE 必须失败关闭，不能折成 empty。TTL=60s、执行期续租=20s；expiresAt 由协调器时钟生成，Redis TTL 是失效权威。
+- **资源复用**：不新建第二套调度器；`LeaseService.markDriving` 增加可传 renewInterval 的重载，复用现有两线程、1024 项上限、身份传播与有限停机，run 继续使用 30s/10s。
+- **安全底座**：会话 claim 管 run/压缩高层单飞；run lease/fence 管执行存活与 fenced write；`(runId,toolCallId)` claim 管工具恰好一次，三者不得合并或互相绕过。删除的是旧恢复调用链，不是 fenced write、终态 CAS、台账幂等和工具认领算法。run/lease/fence/tool-claim/ledger/stream 键迁到 `{c:<cid>}` 同槽，不做旧键兼容、双读或迁移。
+- **旧链退出**：chat/恢复/取消收尾改接会话 claim；SessionGate 锁链在 B3 退出。ConfirmGate latch/maybeTriggerResume、StartupResumeRunner 自动执行与 ResumeService 旧恢复入口在调用点迁移后删除；CancelledRunFinalizer 仅保留有界取消收尾。启动、定时扫描与人工 scan 不得创建 run、调用模型或工具。
+- **跨域边界**：D06-CTRL-003 只验证业务作业取消不改变 run，不改业务状态机；D19-CLU-003 在 B3 仅提供单 claim 副作用证据，真实 SSE 回放/扇出归 B6。
+- **错误代价**：若偏离上述裁决，可能出现展示误建作业、版本冲突漏检、run/压缩并发、CROSSSLOT、旧驱动覆盖终态或工具重复执行。独立依据：DeepSeek 恢复/租约盘点与 K3.1 Pro `agent-1727` 最终 APPROVED；所有实现和测试必须按该映射分批验收。
+
+## R30 B3 基础模块审查返修裁决（2026-12-13）
+
+- **claim 生命周期**：`ClaimCoordinator.release` 必须以 `try/finally` 调 `LeaseService.stopDriving(lease)`，禁止按 key 停别人的任务；`LeaseService.isReleased` 的带 tag 异常分支必须精确 `held.remove(viewKey,lease)` + `stopDrivingExact(viewKey)`，同时保留 UNAVAILABLE 墓碑。仅停任务不够，旧 held 还会让同 owner 重入；不得新增硬编码最大续租时长，B3d 执行方必须 try/finally release。
+- **有界 owner 校验**：claim 不得用全量 `load` 做 owner 校验。B1 从 `requireOwned` 抽取共享 meta-only 实现并提供结果型 `ownerAccess`（OWNED/NOT_FOUND/EXPIRED/PURGING），`currentEpoch` 与新读口共用。正常不存在/跨身份/过期/清理中用结果表达且不刷 WARN；schema/基础设施不可确认按 UNAVAILABLE 并 WARN+Throwable。tryClaim 失败关闭，renew 映射 LOST/UNAVAILABLE，release false 且停续租。null token 在 Redis 前抛 IllegalArgumentException。
+- **恢复错误与日志**：正常 NOT_FOUND/跨身份不 WARN；DataAccessException/AiStateUnavailableException 映射 UNAVAILABLE 并 WARN+Throwable；EXPIRED/PURGING 保留 B0 的独立 outcome，B3d 映射 410 与 409/425。普通文本和普通 JSON 工具结果不 WARN；只有符合 outcome 文本+retryable 布尔+message 文本三键签名但解析失败的候选信封才 WARN，且回退保留 modelStripped 文本。
+- **规范修正**：RecoveryCoordinator 的废弃 StringUtils.equals 改 Objects.equals；tool_call 分隔符用 Strings.CS.contains + StringUtils.substringBefore/After；RecoveryView/mapper 的集合与 Map 判空统一 CollectionUtils/MapUtils，含 toolCalls/toolResponses。
+- **边界**：RecoveryView.resultView 不在本返修提前改公开构造；B3d 生产装配必须注入 RecoveryViewMapper.ResultViewResolver 并透传，业务 provider 留在 Web 层。
+- **验证**：新增 K3 指定的 B3a/B3b/LeaseService 单方法测试，并逐方法复验全部受影响既有方法；禁止整类、整包、循环或批量。独立复核：DeepSeek 02 `agent-838atjqi`，K3.1 Pro `agent-m1x25ixr`。
+
+## R31 B3c run 同槽键与准备窗口归属定稿（2026-12-13）
+
+- **runId**：采用 `<cid>.<canonical-lowercase-uuid>`，以最后一个 `.` 分隔；cid 用 SessionKeyCodec.requireId，UUID 必须 canonical lowercase，裸 UUID/大写/缩写/后缀均非法。RunSnapshot.sessionId 仍是 conversationId，创建时二者必须一致，不新增反向索引、扫描或重复字段。
+- **键形**：run/lease/fence/tool-claim/ledger/stream/cancel/xack/xtrim 统一 `prefix + {c:<escaped-cid>} + ":" + runId`。beat/activity/observed、session current/active/runs、ai:creq 保持 tenant/user 单键边界；recovery due/runs 索引不变。
+- **计数器**：LeaseService.epochKeyFor 使用 tag+完整后缀；run 为 `ai:lease:epoch:{c:<cid>}:<runId>`，会话 claim 为 `...:{c:<cid>}:claim`。deleteRun 仍为 16 键原子 DEL。B4 仅登记 claim/claim:fence/claim epoch 三会話键的清理/TTL责任，B3c 不实现 purge。
+- **准备窗口归属**：快照存在时核对 RunSnapshot.tenantId/userId；快照未建时仅接受当前身份的 `sessionGate.currentRunIdStrict(RunIds.conversationIdOf(runId)) == runId` 作为证明。两者都缺失或 runId 非法统一 404，hasOwnArchive 不再证明归属；cancel/client-request 保持 ClientRequestRegistry 身份映射。
+- **create 防覆盖**：使用现有原子 create-if-absent；已有快照不覆盖，只有 created=true 才 afterSnapshotWrite/登记索引。created<=0 不得用调用方快照盲补索引；如需自愈只能读取实际记录并校验 owner。get(String) 显式 require 身份，get(runId,t,u) 保留记录身份复核。
+- **fixture**：新增 TestRunIds.of(conversationId,seed)，用 UUID.nameUUIDFromBytes 生成确定性合法 runId。先共享夹具、再键断言、再跨身份入口；纯 mock/DTO/InMemoryRunStore 不改。每文件 Read+Edit，禁止全局替换、兼容双键及“同一 runId 两身份”旧前提。
+- **顺序**：RunIds→RunKeyScope→RunStore/create→epoch/SessionKeyRegistry→AiController 两级归属→其他编译适配→夹具与逐方法验证；不接 B3d 执行链、不做 B4 清理。
+- **验证**：新增及复验方法以 K3 `agent-fixl4jld` 输出为完整清单。错误代价包括错误槽位/键碰撞、run/claim fence 串线、跨身份取消或帧泄漏、非原子覆盖快照和索引。
+
+## R32 B3d 执行恢复与旧链退出定稿（2026-12-13）
+
+- **APPROVE**：取得会话 claim并校验后，以原 run/toolCall 经 resolvePending 恰好一次结算，卡 APPROVED、工具结果写回原 B1 turn；旧执行尝试满足终态栅栏后 DONE。随后创建具有业务幂等键的新 run，继承原 turnId/requestText/冻结参数/context，只从 B1 投影继续模型，不重放旧工具。REJECT 写结构化结果后旧 run DONE且不建新 run；CANCEL 旧 run CANCELLED。RunSnapshot 增加 turnId，目标状态不使用 SUSPENDED，不新增 SUPERSEDED。
+- **同 turn 事实**：ResilientChatService 的 adapt/loadTail/user 检测/pending 关联全面按 turnId，不按新 runId 建第二 turn；currentTurn 仍定位原真实 user，新 run 不重复 user/tool_call，最终 replaceTurn 同一 turn。
+- **首轮与写门**：/chat 先幂等 ConversationFactStore.create 再 tryClaim，NOT_FOUND 不得放行。新增 RunExecutionContext={conversationId,runId,turnId,claimToken} 显式传播；RunStore.isWritePermitted 同时检查 run lease 与 claim，快照/终态/stream/tool claim/ledger/decision/B1写回的原子 Lua 同槽校验 claim owner+fence，LOST/UNAVAILABLE 全拒写，不只靠 Java 预检或停续租。
+- **REJECT**：五参 closeCard(REJECTED) 后，对原 pending 走 resolvePending 的非执行分支，取得 ToolOutcome.REJECTED 结构化 tool_result 并写回原 turn；不执行工具、不建任务/作业、不调用模型，下一次用户显式发消息由 B2 自然投影。
+- **端点**：ConfirmRequest 改 {conversationId,runId,cardId,decision,expectedVersion,reason?,input?,context?}；APPROVE 202，REJECT/CANCEL 200，响应 RecoveryExecutionResult。POST /runs/{runId}/resume 与前端 resumeRun/自动调用同批删除，不做薄适配或双协议；显式继续走普通 /chat，内部宿主轮走 continuation。
+- **展示与装配**：抽取 ai/web/HistoryResultViewResolver 为独立 Bean，controller 与 RecoveryCoordinator 共用，禁止 controller 循环依赖。resume 先校验 run，再读 B1；授权活动 run 无事实仍 READY 空消息/卡，终态缺必要事实 UNAVAILABLE。scene 只用有界白名单，不含 assistantContent/finalText/error 正文。
+- **读模型**：新增 RunQueryService 唯一承接 ResumeService.listRuns/describe/RunPage/helpers，使用 RunRef，列表项携带 conversationId，不复制进 RecoveryCoordinator。
+- **continuation**：新增非 HTTP executeContinuation(conversationId,runId,cause)，cause 仅 FRONTEND_RESULT/FRONTEND_TIMEOUT；只允许 ConfirmGate 原子结算胜者调用，同 run/turn 结算并 driveResumed，finally release。宿主超时保留 UNKNOWN，不写 EXPIRED；启动/扫描/history/reattach/refresh 禁止调用，旧 maybeTriggerResume/runResume 删除。
+- **删除与保留**：删除 StartupResumeRunner、/startup-resume*、启动/扫描配置及健康字段；保留 triggerPoolSize=2/triggerQueueCapacity=16。新链证据齐全后删除 ConfirmGate latch/自动 resume、ResumeService旧恢复入口、SessionGate，不保留开关双链；CancelledRunFinalizer有界重试/monitor/forget/取消优先与工具恰好一次保留。
+- **前置与验证**：可先抽 resolver、做活动 run 空事实展示与失败测试；组合写门、execute/stop/expire/continuation、端点与旧链删除必须等 B3c 完成。完整新增/复验矩阵以 K3 `agent-0l4vprsv` 为准，逐方法执行。
+
+## R33 B3 基础模块残留修复与冲突裁决（2026-12-13）
+
+- **released=0**：LeaseService.isReleased 复用同一个 `removed=held.remove(viewKey,lease)`；released>0 清 ended 不变，released=0/null 仅在 removed=true 且带 tag 时写 LOST/UNAVAILABLE。旧 lease 未移除本地 held 时不得毒化同 owner 新 epoch；R30 异常分支不动。新增 `lateReleasedZeroDoesNotPoisonNewEpoch`，并复验异常分支。
+- **非法 JSON 分类**：RecoveryViewMapper 在 Jackson 前先检查 `"outcome"/"retryable"/"message"` 三个字段名是否同现；不同现按普通结果，无 Jackson/catch/WARN。同现但语法非法按损坏候选 WARN+Throwable并保留 modelStripped；语法合法后再校验 outcome文本/retryable布尔/message文本，类型不符按普通结果不WARN；签名满足但 fromJson 失败继续 WARN。字段名预检只用于日志分类，不代替业务反序列化。
+- **currentEpoch 冲突**：后续审查提出的 `currentEpochRejectsPurgingAndPurgedGuard` 不予采用，因为它与此前 `currentEpoch` 只读 meta 的既有语义和 K3 静态终审直接冲突。最终口径：currentEpoch 不新增 guard 拒绝；ownerAccess 才返回 OWNED/NOT_FOUND/EXPIRED/PURGING，写路径继续由原 Lua guard 强制。ownerMeta 用 MapUtils.isEmpty，guard状态比较用 Objects.equals。新增 currentEpochKeepsLegacyGuardSemantics 与 ownerAccessReturnsGuardStateWithoutReadingTurns，不新增 guard拒绝测试。
+- **验证**：所有新增/受影响方法仍逐方法独立执行。错误代价：released=0 毒化会使新执行错误只读；提前 WARN 会把普通用户结果变成故障噪声；currentEpoch 擅自加 guard 会破坏现有只读调用契约。

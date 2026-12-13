@@ -13,8 +13,6 @@ import com.example.configmgr.ai.form.GenerativeFormRules;
 import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.fact.ConversationSnapshot;
 import com.example.configmgr.ai.fact.FeedbackFact;
-import com.example.configmgr.ai.fact.MessageFact;
-import com.example.configmgr.ai.fact.PartFact;
 import com.example.configmgr.ai.fact.PendingCard;
 import com.example.configmgr.ai.fact.TurnFact;
 import com.example.configmgr.ai.history.SyntheticMessages;
@@ -43,6 +41,7 @@ import com.example.configmgr.ai.run.CancelledRunFinalizer;
 import com.example.configmgr.ai.run.ClientRequestRegistry;
 import com.example.configmgr.ai.run.FrameStore;
 import com.example.configmgr.ai.run.PendingToolCall;
+import com.example.configmgr.ai.run.RecoveryViewMapper;
 import com.example.configmgr.ai.run.ResilientChatService;
 import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunRegistry;
@@ -2869,6 +2868,8 @@ public class AiController {
         return body;
     }
 
+    private static final RecoveryViewMapper HISTORY_MAPPER = new RecoveryViewMapper();
+
     /**
      * 用户展示历史：唯一读源是 B1 turn 事实（<b>不</b>回读模型记忆窗口或旧 transcript）。
      *
@@ -2902,7 +2903,7 @@ public class AiController {
                 : snapshot.turns().stream().filter(turn -> turn.turnSeq() < before).toList();
         int from = limit == 0 ? eligible.size() : Math.max(0, eligible.size() - limit);
         List<TurnFact> pageTurns = limit == 0 ? List.of() : eligible.subList(from, eligible.size());
-        List<Map<String, Object>> page = b1HistoryItems(pageTurns);
+        List<Map<String, Object>> page = HISTORY_MAPPER.mapTurns(pageTurns, this::historyResultView);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("sessionId", sessionId);
         body.put("count", CollectionUtils.size(page));
@@ -2917,199 +2918,6 @@ public class AiController {
         body.put("events", historyCompactionEvents(sessionId));
         body.put("feedbacks", historyFeedbacks(snapshot));
         return ResponseEntity.ok(ApiResponse.ok(body));
-    }
-
-    private List<Map<String, Object>> b1HistoryItems(List<TurnFact> turns) {
-        List<Map<String, Object>> items = new ArrayList<>();
-        for (TurnFact turn : turns) {
-            Map<String, HistoryToolCall> calls = historyToolCalls(turn);
-            for (MessageFact message : turn.messages()) {
-                Map<String, Object> item = b1HistoryItem(turn, message, calls);
-                if (MapUtils.isNotEmpty(item)) {
-                    items.add(item);
-                }
-            }
-        }
-        return items;
-    }
-
-    /**
-     * 本轮 tool_callId → 真实 name/arguments：B1 的 tool_call payload 是 {@code name\0arguments}，
-     * 历史载荷必须拆回既有 {@code {id,type,name,arguments}} 形状，不能把整串当 arguments。
-     */
-    private static Map<String, HistoryToolCall> historyToolCalls(TurnFact turn) {
-        Map<String, HistoryToolCall> calls = new LinkedHashMap<>();
-        for (MessageFact message : turn.messages()) {
-            for (PartFact part : message.parts()) {
-                if (!"tool_call".equals(part.kind())) {
-                    continue;
-                }
-                String payload = StringUtils.defaultString(part.payload());
-                int separator = payload.indexOf('\u0000');
-                if (separator < 0) {
-                    calls.putIfAbsent(part.partId(), new HistoryToolCall("tool", payload));
-                } else {
-                    calls.putIfAbsent(part.partId(), new HistoryToolCall(
-                            payload.substring(0, separator), payload.substring(separator + 1)));
-                }
-            }
-        }
-        return calls;
-    }
-
-    private record HistoryToolCall(String name, String arguments) {
-    }
-
-    private Map<String, Object> b1HistoryItem(TurnFact turn, MessageFact message,
-                                              Map<String, HistoryToolCall> calls) {
-        StringBuilder text = new StringBuilder();
-        List<Map<String, Object>> toolCalls = new ArrayList<>();
-        List<Map<String, Object>> toolResponses = new ArrayList<>();
-        for (PartFact part : message.parts()) {
-            if ("text".equals(part.kind())) {
-                text.append(StringUtils.defaultString(part.payload()));
-            } else if ("tool_call".equals(part.kind())) {
-                HistoryToolCall call = calls.getOrDefault(part.partId(),
-                        new HistoryToolCall("tool", StringUtils.defaultString(part.payload())));
-                toolCalls.add(Map.of("id", part.partId(), "type", "function", "name", call.name(),
-                        "arguments", call.arguments()));
-            } else if ("tool_result".equals(part.kind())) {
-                toolResponses.add(historyToolResponse(part, calls.get(part.partId())));
-            }
-        }
-        String type = historyType(message.role());
-        boolean metadataOnlyAssistant = "ASSISTANT".equals(type) && text.length() == 0
-                && toolCalls.isEmpty() && toolResponses.isEmpty() && hasHistoryMetadata(message.metadata());
-        if (type == null || (text.length() == 0 && toolCalls.isEmpty() && toolResponses.isEmpty()
-                && !metadataOnlyAssistant)) {
-            return Map.of();
-        }
-        Map<String, Object> item = new LinkedHashMap<>();
-        item.put("type", type);
-        item.put("text", text.toString());
-        item.put("entryId", message.messageId());
-        item.put("runId", turn.turnId());
-        if (turn.startedAt() != null) {
-            item.put("timestamp", turn.startedAt().toEpochMilli());
-        }
-        if (!toolCalls.isEmpty()) {
-            item.put("toolCalls", toolCalls);
-        }
-        if (!toolResponses.isEmpty()) {
-            item.put("toolResponses", toolResponses);
-        }
-        if ("ASSISTANT".equals(type)) {
-            addHistoryAssistantMetadata(item, message.metadata());
-        }
-        return item;
-    }
-
-    private static String historyType(String role) {
-        String upper = StringUtils.upperCase(StringUtils.defaultString(role), Locale.ROOT);
-        return switch (upper) {
-            case "USER" -> "USER";
-            case "ASSISTANT" -> "ASSISTANT";
-            case "TOOL" -> "TOOL";
-            default -> null;
-        };
-    }
-
-    /**
-     * assistant metadata 按旧载荷契约 additive 透出；压缩摘要（origin=COMPACTION_SUMMARY）不带 reasoning，
-     * 空正文但带 reasoning/stopped/errorCode 的失败事实仍保留为 ASSISTANT 条目。
-     */
-    private static void addHistoryAssistantMetadata(Map<String, Object> item, Map<String, Object> metadata) {
-        if (metadata == null || metadata.isEmpty()) {
-            return;
-        }
-        Object states = metadata.get("toolCallStates");
-        if (states instanceof Map<?, ?> map && !map.isEmpty()) {
-            item.put("toolCallStates", map);
-        }
-        Object origin = metadata.get("origin");
-        Object reasoning = metadata.get(ResilientChatService.REASONING_METADATA_KEY);
-        if (!Objects.equals(SyntheticMessages.ORIGIN_COMPACTION_SUMMARY, origin)
-                && reasoning instanceof String value && StringUtils.isNotBlank(value)) {
-            item.put(ResilientChatService.REASONING_METADATA_KEY, value);
-        }
-        if (BooleanUtils.isTrue(bool(metadata.get("stopped")))) {
-            item.put("stopped", true);
-        }
-        if (BooleanUtils.isTrue(bool(metadata.get(ResilientChatService.TRUNCATED_KEY)))) {
-            item.put(ResilientChatService.TRUNCATED_KEY, true);
-        }
-        putIfNotBlank(item, TranscriptEntries.ERROR_CODE_KEY, metadata.get(TranscriptEntries.ERROR_CODE_KEY));
-        putIfNotBlank(item, TranscriptEntries.ERROR_MESSAGE_KEY, metadata.get(TranscriptEntries.ERROR_MESSAGE_KEY));
-        putIfNotBlank(item, "outcome", metadata.get("outcome"));
-        putIfNotBlank(item, "errorCardKey", metadata.get("errorCardKey"));
-        if (BooleanUtils.isTrue(bool(metadata.get("unconfirmed")))) {
-            item.put("unconfirmed", true);
-        }
-    }
-
-    private static Boolean bool(Object value) {
-        return value instanceof Boolean flag ? flag : null;
-    }
-
-    private static void putIfNotBlank(Map<String, Object> item, String key, Object value) {
-        if (value instanceof String text && StringUtils.isNotBlank(text)) {
-            item.put(key, text);
-        }
-    }
-
-    private static boolean hasHistoryMetadata(Map<String, Object> metadata) {
-        return metadata != null && metadata.keySet().stream()
-                .anyMatch(key -> !org.springframework.ai.chat.messages.AbstractMessage.MESSAGE_TYPE.equals(key));
-    }
-
-    /**
-     * tool_result 按旧 /history 契约恢复用户面原文：先剥模型侧 {@code <tool_result>} 外壳，再解信封取
-     * message/outcome/code/截断事实，最后走 {@link ToolResultUserText#forUser}；不是信封的普通结果原样返回。
-     */
-    private Map<String, Object> historyToolResponse(PartFact part, HistoryToolCall call) {
-        String raw = StringUtils.defaultString(part.payload());
-        String modelStripped = ToolResultEnvelope.unwrapModelJson(raw);
-        ToolResultEnvelope envelope = parseHistoryEnvelope(modelStripped);
-        String name = call == null ? "tool" : call.name();
-        ToolOutcome outcome = envelope == null ? null : ToolOutcome.fromWire(envelope.outcome());
-        String code = envelope == null ? null : envelope.code();
-        String messageText = envelope == null ? raw : envelope.message();
-        Map<String, Object> item = new LinkedHashMap<>();
-        item.put("id", part.partId());
-        item.put("name", name);
-        item.put("responseData", ToolResultUserText.forUser(outcome, name, code, messageText, Map.of()));
-        String userTextCode = ToolResultUserText.userTextCode(outcome, name, code, Map.of());
-        if (StringUtils.isNotBlank(userTextCode)) {
-            item.put("userTextCode", userTextCode);
-        }
-        if (envelope != null && envelope.truncated()) {
-            item.put(TruncationContract.TRUNCATED_FIELD, true);
-            item.put(TruncationContract.NOTICE_CODE_FIELD, TruncationContract.NOTICE_CODE_MODEL_VIEW_TRUNCATED);
-            if (envelope.strategy() != null) {
-                item.put(TruncationContract.STRATEGY_FIELD, envelope.strategy());
-            }
-            if (envelope.originalChars() > 0) {
-                item.put(TruncationContract.ORIGINAL_CHARS_FIELD, envelope.originalChars());
-            }
-            if (envelope.returnedChars() > 0) {
-                item.put(TruncationContract.RETURNED_CHARS_FIELD, envelope.returnedChars());
-            }
-        }
-        if (outcome == null || outcome == ToolOutcome.OK) {
-            Map<String, Object> view = historyResultView(part.partId(), name, messageText);
-            if (MapUtils.isNotEmpty(view)) {
-                item.put("resultView", view);
-            }
-        }
-        return item;
-    }
-
-    private static ToolResultEnvelope parseHistoryEnvelope(String responseData) {
-        try {
-            return ToolResultEnvelope.fromJson(responseData);
-        } catch (RuntimeException ex) {
-            return null;
-        }
     }
 
     /**

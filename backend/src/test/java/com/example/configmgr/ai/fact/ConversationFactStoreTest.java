@@ -601,6 +601,53 @@ class ConversationFactStoreTest {
     }
 
     @Test
+    void currentEpochKeepsLegacyGuardSemantics() {
+        Instant t0 = CLOCK.instant();
+        append("conv-eg", new TurnFact("turn-eg", 0L, 1L, null, t0, "DONE", List.of()));
+        assertThat(this.store.currentEpoch("conv-eg")).isEqualTo(2L);
+
+        this.redis.strings.put(ConversationFactStore.guardKey("conv-eg"), "PURGING:9:1");
+        assertThat(this.store.currentEpoch("conv-eg")).isEqualTo(2L);
+
+        this.redis.strings.put(ConversationFactStore.guardKey("conv-eg"), "PURGED:9:1");
+        assertThat(this.store.currentEpoch("conv-eg")).isEqualTo(2L);
+    }
+
+    @Test
+    void ownerAccessReturnsGuardStateWithoutReadingTurns() {
+        Instant t0 = CLOCK.instant();
+        append("conv-oa", new TurnFact("turn-oa", 0L, 1L, null, t0, "DONE", List.of()));
+        this.redis.hash(ConversationFactStore.turnKey("conv-oa", "turn-oa"))
+                .put("fact", "{not-json");
+
+        assertThat(this.store.ownerAccess("conv-oa"))
+                .isEqualTo(ConversationFactStore.OwnerAccess.OWNED);
+
+        this.redis.strings.put(ConversationFactStore.guardKey("conv-oa"), "PURGING:9:1");
+        assertThat(this.store.ownerAccess("conv-oa"))
+                .isEqualTo(ConversationFactStore.OwnerAccess.PURGING);
+
+        this.redis.strings.put(ConversationFactStore.guardKey("conv-oa"), "PURGED:9:1");
+        assertThat(this.store.ownerAccess("conv-oa"))
+                .isEqualTo(ConversationFactStore.OwnerAccess.EXPIRED);
+        this.redis.strings.remove(ConversationFactStore.guardKey("conv-oa"));
+
+        org.mockito.Mockito.verify(this.redis.redis.opsForZSet(), org.mockito.Mockito.never())
+                .zCard(org.mockito.ArgumentMatchers.anyString());
+        org.mockito.Mockito.verify(this.redis.redis.opsForZSet(), org.mockito.Mockito.never())
+                .reverseRange(org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong());
+        org.mockito.Mockito.verify(this.redis.redis.opsForZSet(), org.mockito.Mockito.never())
+                .range(org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong());
+
+        try (RequestContextUtils.SafeCloseable other = RequestContextUtils.useContext(1L, 202L)) {
+            assertThat(this.store.ownerAccess("conv-oa"))
+                    .isEqualTo(ConversationFactStore.OwnerAccess.NOT_FOUND);
+        }
+    }
+
+    @Test
     void staleEpochIsRejected() {
         Instant t0 = CLOCK.instant();
         append("conv-ep", new TurnFact("turn-ep1", 0L, 1L, null, t0, "DONE", List.of()));
@@ -1102,6 +1149,81 @@ class ConversationFactStoreTest {
         assertThat(this.store.currentEpoch("conv-replace-repeat")).isEqualTo(epochAfterFirst + 1L);
         assertThat(snapshot.turns().getFirst().messages().getLast().parts())
                 .extracting(PartFact::payload).contains("答案二");
+    }
+
+    @Test
+    void listPendingFactsKeepsModelViewMinimal() {
+        Instant t0 = CLOCK.instant();
+        append("conv-pf", new TurnFact("turn-pf", 0L, 1L, null, t0, "DONE", List.of()));
+        putPendingCurrent("conv-pf", new PendingCardFact("card-pf", "FILTER", "run-pf-secret",
+                "turn-pf", 1, 7, PendingStatus.PENDING, null, "call-pf-secret", t0));
+
+        List<PendingCardFact> facts = this.store.listPendingFacts("conv-pf");
+
+        assertThat(facts).hasSize(1);
+        PendingCardFact stored = facts.getFirst();
+        assertThat(stored.cardId()).isEqualTo("card-pf");
+        assertThat(stored.type()).isEqualTo("FILTER");
+        assertThat(stored.runId()).isEqualTo("run-pf-secret");
+        assertThat(stored.version()).isEqualTo(7);
+        assertThat(stored.toolCallId()).isEqualTo("call-pf-secret");
+        assertThat(stored.status()).isEqualTo(PendingStatus.PENDING);
+
+        PendingCard modelCard = this.store.listPending("conv-pf").getFirst();
+        assertThat(PendingCard.class.getRecordComponents()).extracting(
+                component -> component.getName()).containsExactly("id", "type", "status", "turnId");
+        var projection = new com.example.configmgr.ai.projection.ProjectionBuilder()
+                .build(new com.example.configmgr.ai.projection.ProjectionInput(
+                        "", "", List.of(modelCard), List.of()));
+        String rendered = String.valueOf(projection);
+        assertThat(rendered).contains("card-pf", "FILTER", "PENDING");
+        assertThat(rendered).doesNotContain("run-pf-secret", "call-pf-secret");
+    }
+
+    @Test
+    void closeCardVersionMismatchDoesNotWrite() {
+        Instant t0 = CLOCK.instant();
+        append("conv-vm", new TurnFact("turn-vm", 0L, 1L, null, t0, "DONE", List.of()));
+        putPendingCurrent("conv-vm", new PendingCardFact("card-vm", "TOOL", "run-vm", "turn-vm",
+                1, 1, PendingStatus.PENDING, null, "call-vm", t0));
+        long epoch = this.store.currentEpoch("conv-vm");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                        this.store.closeCard("conv-vm", "card-vm", PendingStatus.APPROVED, epoch, 2))
+                .isInstanceOfSatisfying(FactAccessException.class, ex ->
+                        assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.VERSION_MISMATCH));
+
+        assertThat(this.store.listPendingFacts("conv-vm").getFirst().status())
+                .isEqualTo(PendingStatus.PENDING);
+        assertThat(this.store.currentEpoch("conv-vm")).isEqualTo(epoch);
+    }
+
+    @Test
+    void closeCardTerminalKeepsFirstOutcome() {
+        Instant t0 = CLOCK.instant();
+        append("conv-tf", new TurnFact("turn-tf", 0L, 1L, null, t0, "DONE", List.of()));
+        putPendingCurrent("conv-tf", new PendingCardFact("card-tf", "TOOL", "run-tf", "turn-tf",
+                1, 1, PendingStatus.PENDING, null, "call-tf", t0));
+        long epoch = this.store.currentEpoch("conv-tf");
+
+        long first = this.store.closeCard("conv-tf", "card-tf", PendingStatus.APPROVED, epoch, 1);
+        assertThat(first).isGreaterThan(epoch);
+        assertThat(this.store.currentEpoch("conv-tf")).isEqualTo(first);
+        assertThat(this.store.listPendingFacts("conv-tf").getFirst().status())
+                .isEqualTo(PendingStatus.APPROVED);
+
+        long replay = this.store.closeCard("conv-tf", "card-tf", PendingStatus.APPROVED, epoch, 1);
+        assertThat(replay).isEqualTo(first);
+        assertThat(this.store.currentEpoch("conv-tf")).isEqualTo(first);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                        this.store.closeCard("conv-tf", "card-tf", PendingStatus.REJECTED, epoch, 1))
+                .isInstanceOfSatisfying(FactAccessException.class, ex ->
+                        assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.STALE_CARD));
+
+        assertThat(this.store.listPendingFacts("conv-tf").getFirst().status())
+                .isEqualTo(PendingStatus.APPROVED);
+        assertThat(this.store.currentEpoch("conv-tf")).isEqualTo(first);
     }
 
     private static TurnFact toolTurn(String turnId, String clientRequestId, long epoch, String finalText) {

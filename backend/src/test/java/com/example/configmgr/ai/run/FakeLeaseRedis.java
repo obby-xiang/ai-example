@@ -272,6 +272,14 @@ public final class FakeLeaseRedis {
 	volatile boolean verifyUnavailable;
 
 	/**
+	 * 置 true = <b>只有释放脚本</b>抛异常（owner 读取、续租等其它命令仍正常）。
+	 *
+	 * <p>不能复用 {@link #goDown()}：那会同时打坏 owner 读取，无法把"释放失败后 held/TTL/续租
+	 * 如何收敛"与"owner 读取失败"分开验证。
+	 */
+	volatile boolean releaseUnavailable;
+
+	/**
 	 * 置 true = 按<b>原生 Cluster</b> 口径判槽：多键脚本与多键 {@code DEL} 的键必须同槽，
 	 * 否则抛 {@link CrossSlotException}（真 Redis 回 {@code CROSSSLOT}）。
 	 *
@@ -792,6 +800,9 @@ public final class FakeLeaseRedis {
 			return verify(str(keys.get(0)), str(args.get(0)));
 		}
 		if (body.contains(RELEASE_MARK)) {
+			if (this.releaseUnavailable) {
+				throw new IllegalStateException("Redis 释放不可用（模拟）");
+			}
 			return release(str(keys.get(0)), str(args.get(0)));
 		}
 		if (body.contains(FENCED_CREATE_IF_ABSENT_MARK)) {
@@ -1925,6 +1936,11 @@ public final class FakeLeaseRedis {
 	/** 让续租脚本单独失败（见 {@link #renewUnavailable}）；{@code false} = 恢复。 */
 	public void failRenew(boolean fail) {
 		this.renewUnavailable = fail;
+	}
+
+	/** 让释放脚本单独失败（见 {@link #releaseUnavailable}）；{@code false} = 恢复。 */
+	public void failRelease(boolean fail) {
+		this.releaseUnavailable = fail;
 	}
 
 	int getCount(String key) {

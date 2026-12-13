@@ -12,7 +12,9 @@ public class FactAccessException extends RuntimeException {
         CONFLICT,
         STALE_EPOCH,
         SCHEMA_UNSUPPORTED,
-        UNAUTHORIZED
+        UNAUTHORIZED,
+        VERSION_MISMATCH,
+        STALE_CARD
     }
 
     private final Reason reason;
@@ -53,5 +55,20 @@ public class FactAccessException extends RuntimeException {
     public static FactAccessException schemaUnsupported(int version) {
         return new FactAccessException(Reason.SCHEMA_UNSUPPORTED,
                 "unsupported schemaVersion: " + version);
+    }
+
+    /**
+     * 卡版本与命令携带的 expectedVersion 不一致：现场已变化，不写卡。
+     */
+    public static FactAccessException versionMismatch(int expectedVersion) {
+        return new FactAccessException(Reason.VERSION_MISMATCH,
+                "card version mismatch: expected " + expectedVersion);
+    }
+
+    /**
+     * 陈旧卡：卡不存在、已非 PENDING，或与命令指定的 run 不一致。
+     */
+    public static FactAccessException staleCard(String cardId) {
+        return new FactAccessException(Reason.STALE_CARD, "card is stale or not actionable: " + cardId);
     }
 }

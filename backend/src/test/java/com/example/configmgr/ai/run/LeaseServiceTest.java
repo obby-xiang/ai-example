@@ -21,9 +21,9 @@ import static org.mockito.Mockito.verify;
  * {@link LeaseService} 的设施语义（B23L1 批②a / 设计稿 §2.2）。
  *
  * <h2>为什么整族都走 Lua</h2>
- * 现实现（{@code ResumeService#releaseResumeLock}）是 {@code GET} → Java 比对 → {@code DEL}：
- * 比对与删除之间租约可能已经过期并被别的实例重抢，于是<b>删掉别人的租约</b>（本类 L6 锁的就是它）。
- * 抢/续/放三条路径因此全部收敛成一次 {@code redis.execute(RedisScript, keys, args)}（L7）。
+ * 抢/续/放三条路径都收敛成一次 {@code redis.execute(RedisScript, keys, args)}（L7）：
+ * 比对与删除在同一原子步内完成，避免 {@code GET} → Java 比对 → {@code DEL} 之间租约
+ * 过期被别的实例重抢后误删新租约（本类 L6 锁的就是这一语义）。
  *
  * <p>epoch 取号是<b>与租约键同槽</b>的 per-run 计数器（{@code ai:lease:epoch:{run:<runId>}}），
  * {@code INCR + SET} 在同一条 Lua 里（评审 I-1：取号与占用一旦分开，迟到者会用更小的号占租、
@@ -153,7 +153,7 @@ class LeaseServiceTest {
 		assertThat(this.fake.expiry(KEY)).isEqualTo(Duration.ofSeconds(30));
 	}
 
-	/** L6：释放比对 epoch —— 错 epoch 不删（GET-比对-DELETE 非原子的缺陷锁）。 */
+	/** L6：释放比对 epoch —— 错 epoch 不删；删除在 Lua 脚本内与比对同一步完成。 */
 	@Test
 	void releaseOnlyDeletesItsOwnEpoch() {
 		LeaseService.Lease lease = this.service.tryAcquireFenced(KEY, FENCE_KEY, this.ttl).orElseThrow();
@@ -165,6 +165,95 @@ class LeaseServiceTest {
 		assertThat(this.service.release(lease)).as("对得上 ⇒ 删").isTrue();
 		assertThat(this.fake.string(KEY)).isNull();
 		assertThat(this.fake.scriptDeletes.get()).as("删除发生在脚本里（比对与删除同一原子步）").isEqualTo(1);
+	}
+
+	/**
+	 * R30：释放脚本异常时精确清掉本进程这一任的 held 并停续租，保留 UNAVAILABLE 墓碑；
+	 * Redis 键交给原 TTL 收敛，之后同 owner 可重新抢到更高 epoch。
+	 */
+	@Test
+	void releaseFailureRemovesHeldAndStopsRenew() {
+		LeaseService.Lease lease = this.service.tryAcquireFenced(KEY, FENCE_KEY, this.ttl).orElseThrow();
+		this.service.markDriving(lease);
+		this.fake.failRelease(true);
+
+		assertThat(this.service.release(lease)).isFalse();
+
+		assertThat(this.service.heldEpoch(KEY)).as("释放失败也不得留下本地 held 视图").isZero();
+		assertThat(this.scheduler.activeCount()).as("释放失败必须停止续租").isZero();
+		assertThat(this.service.authority(KEY)).as("保留 UNAVAILABLE 墓碑（写入仍只读）")
+			.isEqualTo(LeaseService.LeaseAuthority.UNAVAILABLE);
+		assertThat(this.fake.string(KEY)).as("Redis 键由原 TTL 收敛，不做伪删除")
+			.isEqualTo(lease.epoch() + "|inst-a");
+		assertThat(this.fake.expiry(KEY)).isEqualTo(this.ttl);
+
+		this.fake.failRelease(false);
+		this.fake.advanceTime(this.ttl.plusSeconds(1));
+		LeaseService.Lease reacquired = this.service.tryAcquireFenced(KEY, FENCE_KEY, this.ttl).orElseThrow();
+		assertThat(reacquired.epoch()).as("旧 held 不得永久挡住同 owner 重抢").isGreaterThan(lease.epoch());
+		assertThat(this.service.authority(KEY)).isEqualTo(LeaseService.LeaseAuthority.HELD);
+	}
+
+	/**
+	 * 迟到的旧 epoch release 失败不得误杀同 (key, owner) 的新一任：held、写权限与续租任务
+	 * 都必须仍归新一任。
+	 */
+	@Test
+	void lateReleaseFailureDoesNotStopNewEpoch() {
+		LeaseService.Lease oldLease = this.service.tryAcquireFenced(KEY, FENCE_KEY, this.ttl).orElseThrow();
+		this.service.markDriving(oldLease);
+		this.fake.dropKey(KEY);
+		assertThat(this.service.verifyHeld(KEY, oldLease.epoch())).as("旧任已丢租并清掉本地视图")
+			.isEqualTo(LeaseService.Hold.LOST);
+		LeaseService.Lease newLease = this.service.tryAcquireFenced(KEY, FENCE_KEY, this.ttl).orElseThrow();
+		this.service.markDriving(newLease);
+		assertThat(newLease.epoch()).isGreaterThan(oldLease.epoch());
+
+		this.fake.failRelease(true);
+		assertThat(this.service.release(oldLease)).isFalse();
+
+		assertThat(this.service.heldEpoch(KEY)).as("新一任的 held 不得被旧 release 摘掉")
+			.isEqualTo(newLease.epoch());
+		assertThat(this.service.authority(KEY)).as("旧 release 失败不得把新一任毒化为只读")
+			.isEqualTo(LeaseService.LeaseAuthority.HELD);
+		assertThat(this.scheduler.activeCount()).as("新一任的续租任务必须保留").isEqualTo(1);
+
+		this.fake.expiries.put(KEY, Duration.ofSeconds(1));
+		this.scheduler.tick();
+		assertThat(this.fake.renewCalls.get()).as("新一任仍按自己的 token 续租").isPositive();
+		assertThat(this.fake.expiry(KEY)).isEqualTo(this.ttl);
+		assertThat(this.service.heldEpoch(KEY)).isEqualTo(newLease.epoch());
+	}
+
+	/**
+	 * 迟到的旧 epoch release 自然返回 released=0（Redis 现值已是同 owner 的新一任）时，不得把
+	 * 新一任毒化成只读：held、HELD 与续租任务都必须仍归新一任。
+	 */
+	@Test
+	void lateReleasedZeroDoesNotPoisonNewEpoch() {
+		LeaseService.Lease oldLease = this.service.tryAcquireFenced(KEY, FENCE_KEY, this.ttl).orElseThrow();
+		this.service.markDriving(oldLease);
+		this.fake.dropKey(KEY);
+		assertThat(this.service.verifyHeld(KEY, oldLease.epoch())).as("旧任已丢租并清掉本地视图")
+			.isEqualTo(LeaseService.Hold.LOST);
+		LeaseService.Lease newLease = this.service.tryAcquireFenced(KEY, FENCE_KEY, this.ttl).orElseThrow();
+		this.service.markDriving(newLease);
+		assertThat(newLease.epoch()).isGreaterThan(oldLease.epoch());
+
+		assertThat(this.service.release(oldLease)).as("旧 token 已不是 Redis 现值 ⇒ 脚本自然返回 0").isFalse();
+
+		assertThat(this.service.heldEpoch(KEY)).as("新一任的 held 不得被旧 release 摘掉")
+			.isEqualTo(newLease.epoch());
+		assertThat(this.service.authority(KEY)).as("released=0 不得把新一任毒化为只读")
+			.isEqualTo(LeaseService.LeaseAuthority.HELD);
+		assertThat(this.scheduler.activeCount()).as("新一任的续租任务必须保留").isEqualTo(1);
+
+		this.fake.expiries.put(KEY, Duration.ofSeconds(1));
+		this.scheduler.tick();
+		assertThat(this.fake.renewCalls.get()).as("下一拍仍按新一任的 token 续租").isPositive();
+		assertThat(this.fake.expiry(KEY)).as("续租成功 ⇒ TTL 回到配置值").isEqualTo(this.ttl);
+		assertThat(this.service.heldEpoch(KEY)).as("续租后仍归新一任").isEqualTo(newLease.epoch());
+		assertThat(this.service.authority(KEY)).as("续租成功后仍是可写").isEqualTo(LeaseService.LeaseAuthority.HELD);
 	}
 
 	/** L7：抢/续/放三条写路径都只走 Lua —— 不出现裸 DEL / SET / HSET。 */

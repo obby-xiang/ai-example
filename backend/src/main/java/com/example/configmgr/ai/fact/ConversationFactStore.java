@@ -9,6 +9,7 @@ import com.example.configmgr.ai.tenant.TenantUser;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.data.redis.core.RedisCallback;
@@ -25,6 +26,7 @@ import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -41,6 +43,15 @@ public class ConversationFactStore {
     public static final String PREFIX = "ai:v1:";
 
     public static final int SCHEMA_VERSION = 1;
+
+    /**
+     * meta-only owner 校验结果：正常不存在、跨身份、过期与清理中都由结果值表达，不进入异常路径。
+     */
+    public enum OwnerAccess {
+
+        OWNED, NOT_FOUND, EXPIRED, PURGING
+
+    }
 
     static final int BATCH_SIZE = 64;
 
@@ -431,6 +442,45 @@ public class ConversationFactStore {
             """, Long.class);
 
     /**
+     * 版本化卡关闭（显式用户决策）：KEYS meta/pending/guard。
+     * ARGV: cardId, status, decision, now, contentGrace, expectedEpoch, expectedVersion。
+     * 返回新 epoch；-3 卡缺失（陈旧）、-5 版本不匹配、-6 已终态且非精确重放（陈旧）。
+     * 精确重放返回首次关闭结果，不重复写、不推进 epoch。
+     */
+    private static final RedisScript<Long> PENDING_CLOSE_VERSIONED_SCRIPT = new DefaultRedisScript<>("""
+            -- FACT_PENDING_CLOSE_VERSIONED
+            if redis.call('EXISTS', KEYS[3]) == 1 then return -1 end
+            local now = tonumber(ARGV[4])
+            local expiresAt = tonumber(redis.call('HGET', KEYS[1], 'expiresAt'))
+            if not expiresAt or now >= expiresAt then return -2 end
+            local epoch = tonumber(redis.call('HGET', KEYS[1], 'epoch'))
+            local raw = redis.call('HGET', KEYS[2], ARGV[1])
+            if not raw then return -3 end
+            local card = cjson.decode(raw)
+            local expectedVersion = tonumber(ARGV[7])
+            local cardVersion = tonumber(card.version) or 0
+            if card.status ~= 'PENDING' then
+              if card.status == ARGV[2] and cardVersion == expectedVersion then
+                return tonumber(redis.call('HGET', KEYS[1], 'cardClosedEpoch:' .. ARGV[1])) or epoch
+              end
+              return -6
+            end
+            if tonumber(ARGV[6]) <= 0 or tonumber(ARGV[6]) ~= epoch then return -4 end
+            if cardVersion ~= expectedVersion then return -5 end
+            card.status = ARGV[2]
+            card.decision = ARGV[3]
+            redis.call('HSET', KEYS[2], ARGV[1], cjson.encode(card))
+            redis.call('HSET', KEYS[1], 'cardClosedEpoch:' .. ARGV[1], epoch + 1)
+            if card.toolCallId and card.toolCallId ~= '' then
+              redis.call('HDEL', KEYS[1], 'pendingTool:' .. card.toolCallId)
+            end
+            redis.call('PEXPIRE', KEYS[2], expiresAt + tonumber(ARGV[5]) - now)
+            redis.call('HSET', KEYS[1], 'epoch', epoch + 1)
+            redis.call('HINCRBY', KEYS[1], 'version', 1)
+            return epoch + 1
+            """, Long.class);
+
+    /**
      * KEYS: guard, meta。ARGV: fence, now, ttlMs。
      */
     private static final RedisScript<String> ZSCORE_EXISTS_SCRIPT = new DefaultRedisScript<>("""
@@ -712,8 +762,66 @@ public class ConversationFactStore {
         return result;
     }
 
+    /**
+     * meta-only owner 校验：只读 guard 与 meta，不读取 turn/message/part 正文。
+     *
+     * <p>正常不存在、跨身份、过期与清理中都用结果表达；schema 不支持属于状态不可确认，
+     * 仍抛 {@link FactAccessException#schemaUnsupported(int)}，由调用方按不可用处理。
+     */
+    public OwnerAccess ownerAccess(String conversationId) {
+        OwnerMeta meta = ownerMeta(conversationId);
+        return meta.access() == OwnerAccess.OWNED ? guardAccess(conversationId) : meta.access();
+    }
+
     public long currentEpoch(String conversationId) {
-        return Long.parseLong(string(requireOwned(conversationId).get("epoch")));
+        OwnerMeta meta = ownerMeta(conversationId);
+        if (meta.access() != OwnerAccess.OWNED) {
+            throw accessFailure(meta.access());
+        }
+        return Long.parseLong(string(meta.meta().get("epoch")));
+    }
+
+    private static FactAccessException accessFailure(OwnerAccess access) {
+        return switch (access) {
+            case NOT_FOUND -> FactAccessException.notFound();
+            case EXPIRED -> FactAccessException.expired();
+            case PURGING -> FactAccessException.purging();
+            case OWNED -> throw new IllegalStateException("OWNED has no access failure");
+        };
+    }
+
+    private OwnerMeta ownerMeta(String conversationId) {
+        TenantUser owner = RequestContextUtils.require();
+        Map<Object, Object> meta = this.redis.opsForHash().entries(metaKey(conversationId));
+        if (MapUtils.isEmpty(meta) || !owns(meta, owner)) {
+            return new OwnerMeta(OwnerAccess.NOT_FOUND, Map.of());
+        }
+        int schemaVersion = Integer.parseInt(string(meta.get("schemaVersion")));
+        if (schemaVersion != SCHEMA_VERSION) {
+            throw FactAccessException.schemaUnsupported(schemaVersion);
+        }
+        if (this.clock.instant().toEpochMilli() >= Long.parseLong(string(meta.get("expiresAt")))) {
+            return new OwnerMeta(OwnerAccess.EXPIRED, meta);
+        }
+        return new OwnerMeta(OwnerAccess.OWNED, meta);
+    }
+
+    private OwnerAccess guardAccess(String conversationId) {
+        String guard = this.redis.opsForValue().get(guardKey(conversationId));
+        if (guard == null) {
+            return OwnerAccess.OWNED;
+        }
+        GuardState state = parseGuard(guard);
+        if (state == null) {
+            return OwnerAccess.EXPIRED;
+        }
+        if (Objects.equals(state.state(), "PURGING")) {
+            return OwnerAccess.PURGING;
+        }
+        return Objects.equals(state.state(), "PURGED") ? OwnerAccess.EXPIRED : OwnerAccess.OWNED;
+    }
+
+    private record OwnerMeta(OwnerAccess access, Map<Object, Object> meta) {
     }
 
     /**
@@ -835,7 +943,11 @@ public class ConversationFactStore {
         return result;
     }
 
-    public List<PendingCard> listPending(String conversationId) {
+    /**
+     * 完整待决卡事实读口（恢复用）：供协调器判断 run 归属、卡版本与陈旧卡；
+     * 模型侧仍只消费 {@link #listPending(String)} 的最小视图。
+     */
+    public List<PendingCardFact> listPendingFacts(String conversationId) {
         TenantUser owner = RequestContextUtils.require();
         checkGuard(conversationId);
         Map<Object, Object> meta = this.redis.opsForHash().entries(metaKey(conversationId));
@@ -853,7 +965,11 @@ public class ConversationFactStore {
         facts.sort(Comparator.comparing(PendingCardFact::createdAt,
                         Comparator.nullsFirst(Comparator.naturalOrder()))
                 .thenComparing(PendingCardFact::cardId));
-        return facts.stream()
+        return List.copyOf(facts);
+    }
+
+    public List<PendingCard> listPending(String conversationId) {
+        return listPendingFacts(conversationId).stream()
                 .map(fact -> new PendingCard(fact.cardId(), fact.type(), fact.status(),
                         fact.turnId()))
                 .toList();
@@ -875,6 +991,42 @@ public class ConversationFactStore {
                 String.valueOf(CONTENT_GRACE.toMillis()), String.valueOf(expectedEpoch));
         if (result == null || result == -3L) {
             throw FactAccessException.notFound();
+        }
+        checkWriteResult(result, "card already closed");
+        return result;
+    }
+
+    /**
+     * 版本化卡关闭（显式用户决策）：同一脚本内校验 owner/epoch/卡版本/PENDING。
+     * 版本不匹配与陈旧卡分别以 {@link FactAccessException.Reason#VERSION_MISMATCH} /
+     * {@link FactAccessException.Reason#STALE_CARD} 区分；精确重放返回首次关闭结果。
+     */
+    public long closeCard(String conversationId, String cardId, PendingStatus status,
+                          long expectedEpoch, int expectedVersion) {
+        if (StringUtils.isBlank(cardId)) {
+            throw new IllegalArgumentException("cardId is required");
+        }
+        if (status == null || !status.isTerminal()) {
+            throw new IllegalArgumentException("closeCard requires a terminal status");
+        }
+        if (expectedVersion <= 0) {
+            throw new IllegalArgumentException("expectedVersion must be positive");
+        }
+        requireOwned(conversationId);
+        Long result = this.redis.execute(PENDING_CLOSE_VERSIONED_SCRIPT,
+                List.of(metaKey(conversationId), pendingKey(conversationId), guardKey(conversationId)),
+                cardId, status.name(), StringUtils.defaultString(status.name()),
+                String.valueOf(this.clock.instant().toEpochMilli()),
+                String.valueOf(CONTENT_GRACE.toMillis()), String.valueOf(expectedEpoch),
+                String.valueOf(expectedVersion));
+        if (result == null) {
+            throw new IllegalStateException("versioned card close did not return a result");
+        }
+        if (result == -3L || result == -6L) {
+            throw FactAccessException.staleCard(cardId);
+        }
+        if (result == -5L) {
+            throw FactAccessException.versionMismatch(expectedVersion);
         }
         checkWriteResult(result, "card already closed");
         return result;
@@ -1217,19 +1369,11 @@ public class ConversationFactStore {
     }
 
     private Map<Object, Object> requireOwned(String conversationId) {
-        TenantUser owner = RequestContextUtils.require();
-        Map<Object, Object> meta = this.redis.opsForHash().entries(metaKey(conversationId));
-        if (meta == null || meta.isEmpty() || !owns(meta, owner)) {
-            throw FactAccessException.notFound();
+        OwnerMeta meta = ownerMeta(conversationId);
+        if (meta.access() != OwnerAccess.OWNED) {
+            throw accessFailure(meta.access());
         }
-        if (Integer.parseInt(string(meta.get("schemaVersion"))) != SCHEMA_VERSION) {
-            throw FactAccessException.schemaUnsupported(
-                    Integer.parseInt(string(meta.get("schemaVersion"))));
-        }
-        if (this.clock.instant().toEpochMilli() >= Long.parseLong(string(meta.get("expiresAt")))) {
-            throw FactAccessException.expired();
-        }
-        return meta;
+        return meta.meta();
     }
 
     private static boolean owns(Map<Object, Object> meta, TenantUser owner) {

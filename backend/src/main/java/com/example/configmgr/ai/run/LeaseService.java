@@ -897,26 +897,27 @@ public class LeaseService {
         try {
             Long released = this.redis.execute(RELEASE_SCRIPT, List.of(lease.key()), lease.token());
             this.facilityHealthy = true;
-            // R3：<b>条件删除</b> —— 只有"本进程的视图仍是这一任"才摘视图、才停续租任务。
+            // R3：<b>条件删除</b> —— 只有"本进程的视图仍是这一任"才摘视图、才停续租任务、才落失败墓碑。
             // 入口就无条件 stopDriving、失败分支无条件 held.remove(key) 时：一个迟到的
             // release(旧租约) 会把本进程<b>当前</b>那一任的视图与续租任务一起误杀（新主人于是
-            // 拿不回 fencing 依据、续租也停了）。"错 epoch 不删别人的键"由脚本保证，
-            // "错 epoch 不动别人的进程内状态"由这里的条件删除保证。
+            // 拿不回 fencing 依据、续租也停了），released=0 时还会把新一任误标成 LOST。
+            // "错 epoch 不删别人的键"由脚本保证；"错 epoch 不动别人的进程内状态"由这里的条件删除保证。
             // 视图与续租任务按 (key, owner) 记账 —— 错 owner 的 release 也摘不到别人那一任。
             String viewKey = viewKey(lease.key(), lease.owner());
-            if (this.held.remove(viewKey, lease)) {
+            boolean removed = this.held.remove(viewKey, lease);
+            if (removed) {
                 stopDrivingExact(viewKey);
             }
             if (released != null && released > 0L) {
                 // 自愿归还：这一任已经结束，墓碑一并清掉（之后若还有迟到写，那是调用方 bug，
                 // 由 RunStore 的"终态之后不再写"契约兜底；保留墓碑会让正常的下一任被误判只读）。
                 this.ended.remove(viewKey);
-            } else if (hashTagOf(lease.key()) != null) {
+            } else if (removed && hashTagOf(lease.key()) != null) {
                 markEnded(viewKey, released == null ? LeaseAuthority.UNAVAILABLE : LeaseAuthority.LOST);
             }
             return released != null && released > 0L;
         } catch (Exception ex) {
-            // run 租约保留进程内视图与 fencing 墓碑；资源锁不参与 authority，失败后立即忘掉这一任，
+            // run 租约保留 fencing 墓碑；资源锁不参与 authority，失败后立即忘掉这一任，
             // 周期任务的唯一 owner 因此不会随扫描次数在 held/ended 中累积。Redis 键仍由原 TTL 收敛。
             markFacilityUnhealthy(ex);
             String viewKey = viewKey(lease.key(), lease.owner());
@@ -925,7 +926,9 @@ public class LeaseService {
                     stopDrivingExact(viewKey);
                 }
                 this.ended.remove(viewKey);
-            } else {
+            } else if (this.held.remove(viewKey, lease)) {
+                // 只清理"这一任"：迟到旧 epoch 的释放失败不得摘掉/毒化同 (key, owner) 的新一任。
+                stopDrivingExact(viewKey);
                 markEnded(viewKey, LeaseAuthority.UNAVAILABLE);
             }
             if (LogSampling.canAcquire("lease-release")) {
@@ -1236,12 +1239,26 @@ public class LeaseService {
      * @param renewTtl 续租时写回的 TTL（{@code null}/0/负 = 用 {@code app.ai.lease.ttl}）
      */
     public void markDriving(Lease lease, BooleanSupplier alive, TenantUser identity, Duration renewTtl) {
+        markDriving(lease, alive, identity, renewTtl, null);
+    }
+
+    /**
+     * 开始续租，并显式指定调度间隔（claim 的 60s TTL / 20s 续租复用同一有界调度池）。
+     *
+     * <p>不新建调度器：登记容量、身份传播、停机语义与原重载完全一致；原重载仍按
+     * {@code app.ai.lease.renew-interval}（run 默认 10s）调度。
+     *
+     * @param renewInterval 续租调度间隔（{@code null}/0/负 = 用 {@code app.ai.lease.renew-interval}）
+     */
+    public void markDriving(Lease lease, BooleanSupplier alive, TenantUser identity, Duration renewTtl,
+                            Duration renewInterval) {
         if (lease == null) {
             return;
         }
         BooleanSupplier check = ObjectUtils.getIfNull(alive, ALWAYS_ALIVE);
         BooleanSupplier throttled = throttled(check);
-        Duration interval = this.properties.getLease().getRenewInterval();
+        Duration interval = renewInterval == null || renewInterval.isZero() || renewInterval.isNegative()
+                ? this.properties.getLease().getRenewInterval() : renewInterval;
         String viewKey = viewKey(lease.key(), lease.owner());
         synchronized (this.drivingLock) {
             DrivingTask existing = this.driving.get(viewKey);

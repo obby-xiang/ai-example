@@ -330,6 +330,9 @@ public final class FakeFactRedis {
         if (text.contains("FACT_PENDING_PUT")) {
             return factPendingPut(keys, args);
         }
+        if (text.contains("FACT_PENDING_CLOSE_VERSIONED")) {
+            return factPendingCloseVersioned(keys, args);
+        }
         if (text.contains("FACT_PENDING_CLOSE")) {
             return factPendingClose(keys, args);
         }
@@ -842,6 +845,60 @@ public final class FakeFactRedis {
             if (closed.toolCallId() != null && !closed.toolCallId().isEmpty()) {
                 meta.remove("pendingTool:" + closed.toolCallId());
             }
+            this.ttls.put(keys.get(1), Duration.ofMillis(Long.parseLong(expires)
+                    + Long.parseLong(String.valueOf(args[4])) - now));
+            meta.put("epoch", Long.toString(epoch + 1));
+            meta.put("version", Long.toString(Long.parseLong(meta.getOrDefault("version", "0")) + 1));
+            return epoch + 1;
+        }
+    }
+
+    /**
+     * 版本化卡关闭：与产品脚本同语义（owner/epoch/卡版本/PENDING/精确重放）。
+     */
+    private Long factPendingCloseVersioned(List<String> keys, Object[] args) {
+        if (exists(keys.get(2))) {
+            return -1L;
+        }
+        Map<String, String> meta = hash(keys.get(0));
+        long now = Long.parseLong(String.valueOf(args[3]));
+        String expires = meta.get("expiresAt");
+        if (expires == null || now >= Long.parseLong(expires)) {
+            return -2L;
+        }
+        long epoch = Long.parseLong(meta.get("epoch"));
+        long expectedEpoch = Long.parseLong(String.valueOf(args[5]));
+        Map<String, String> pending = hash(keys.get(1));
+        synchronized (pending) {
+            String cardId = String.valueOf(args[0]);
+            String raw = pending.get(cardId);
+            if (raw == null) {
+                return -3L;
+            }
+            PendingCardFact card = read(raw, PendingCardFact.class);
+            int expectedVersion = Integer.parseInt(String.valueOf(args[6]));
+            if (card.status() != PendingStatus.PENDING) {
+                boolean exactReplay = card.status().name().equals(String.valueOf(args[1]))
+                        && card.version() == expectedVersion;
+                if (!exactReplay) {
+                    return -6L;
+                }
+                String closedEpoch = meta.get("cardClosedEpoch:" + cardId);
+                return closedEpoch == null ? epoch : Long.parseLong(closedEpoch);
+            }
+            if (expectedEpoch <= 0 || expectedEpoch != epoch) {
+                return -4L;
+            }
+            if (card.version() != expectedVersion) {
+                return -5L;
+            }
+            PendingCardFact closed = card.withStatus(PendingStatus.valueOf(String.valueOf(args[1])),
+                    String.valueOf(args[2]));
+            pending.put(cardId, write(closed));
+            if (closed.toolCallId() != null && !closed.toolCallId().isEmpty()) {
+                meta.remove("pendingTool:" + closed.toolCallId());
+            }
+            meta.put("cardClosedEpoch:" + cardId, Long.toString(epoch + 1));
             this.ttls.put(keys.get(1), Duration.ofMillis(Long.parseLong(expires)
                     + Long.parseLong(String.valueOf(args[4])) - now));
             meta.put("epoch", Long.toString(epoch + 1));
