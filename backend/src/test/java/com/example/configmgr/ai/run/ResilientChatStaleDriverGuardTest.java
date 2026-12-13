@@ -59,9 +59,9 @@ import static org.mockito.Mockito.when;
 @ExtendWith(TenantContextExtension.class)
 class ResilientChatStaleDriverGuardTest {
 
-	private static final String RUN_ID = "run-stale-driver";
-
 	private static final String SESSION_ID = "s-stale-driver";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "stale-driver");
 
 	private final StaleAuthorityStore store = new StaleAuthorityStore();
 

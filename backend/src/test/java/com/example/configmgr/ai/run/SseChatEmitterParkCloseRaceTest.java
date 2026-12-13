@@ -55,7 +55,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class SseChatEmitterParkCloseRaceTest {
 
-	private static final String RUN_ID = "run-park-close-race";
+	private static final String SESSION_ID = "s-1";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "park-close-race");
 
 	private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 

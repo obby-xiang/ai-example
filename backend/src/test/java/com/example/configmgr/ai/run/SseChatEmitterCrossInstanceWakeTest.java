@@ -28,7 +28,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class SseChatEmitterCrossInstanceWakeTest {
 
-	private static final String RUN_ID = "run-multi";
+	private static final String SESSION_ID = "s-1";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "multi");
 
 	private final List<String> journal = new CopyOnWriteArrayList<>();
 

@@ -50,10 +50,11 @@ class RunSnapshotModelIdentityTest {
 
 	@Test
 	void createPersistsTheModelIdentityOfTheTurn() {
-		RunSnapshot snapshot = this.store.create("run-identity", "s-identity", AiContext.empty(),
+		String runId = TestRunIds.of("s-identity", "identity");
+		RunSnapshot snapshot = this.store.create(runId, "s-identity", AiContext.empty(),
 				List.of(new UserMessage("你好")), this.codec, 42L, "deepseek-flash", frozen());
 
-		RunSnapshot stored = this.store.get("run-identity");
+		RunSnapshot stored = this.store.get(runId);
 		assertThat(stored.getProviderId()).isEqualTo(42L);
 		assertThat(stored.getModelId()).isEqualTo("deepseek-flash");
 		assertThat(snapshot.getModelId()).isEqualTo("deepseek-flash");
@@ -61,7 +62,7 @@ class RunSnapshotModelIdentityTest {
 
 	@Test
 	void asMapExposesTheIdentityForEvidence() {
-		RunSnapshot snapshot = this.store.create("run-identity-2", "s-identity", AiContext.empty(),
+		RunSnapshot snapshot = this.store.create(TestRunIds.of("s-identity", "identity-2"), "s-identity", AiContext.empty(),
 				List.of(new UserMessage("你好")), this.codec, 7L, "deepseek-pro", frozen());
 
 		Map<String, Object> view = snapshot.asMap();
@@ -70,7 +71,7 @@ class RunSnapshotModelIdentityTest {
 
 	@Test
 	void legacySnapshotWithoutIdentityLeavesTheIdentityNull() {
-		RunSnapshot snapshot = this.store.create("run-legacy", "s-legacy", AiContext.empty(),
+		RunSnapshot snapshot = this.store.create(TestRunIds.of("s-legacy", "legacy"), "s-legacy", AiContext.empty(),
 				List.of(new UserMessage("你好")), this.codec, null, null, frozen());
 
 		assertThat(snapshot.getProviderId()).isNull();

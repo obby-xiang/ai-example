@@ -32,14 +32,15 @@ import java.util.function.Function;
  * <li>{@link Renewal#READ}：任何实例的读/决策（{@code touchActiveRun}）在心跳面<b>之上追加</b>的键
  * （与心跳面不重叠，避免同一键一拍发两次 EXPIRE）：契约位 {@code ai:req} / 决策 guard {@code ai:decided} /
  * fence {@code ai:fence:run} + <b>{@code ai:cancel}</b>（取消信号随会话共亡
- * —— 它不该比会话先死）+ <b>取号计数器 {@code ai:lease:epoch}</b>（必须与 fence 同面：号比 fence
- * 先过期 = 新租约从 1 起算、被残留 fence 拒死）。</li>
+ * —— 它不该比会话先死）+ <b>取号计数器 {@code ai:lease:epoch:{c:<cid>}:<runId>}</b>（per-run，
+ * 必须与 fence 同面：号比 fence 先过期 = 新租约从 1 起算、被残留 fence 拒死）。</li>
  * <li>{@link Renewal#WRITE}：随写续期（写路径各自 SET/EXPIRE 整额 TTL）。只登记，不参与上面两个面。</li>
  * </ul>
  *
  * <h2>显式不进本表（分类而不遗漏）</h2>
  * <ul>
- * <li><b>全局键</b>：{@code ai:lease:epoch}（全局计数，<b>不参与 fencing</b>，只作资源锁 token 编号）；</li>
+ * <li><b>全局键</b>：无 tag 资源锁的 {@code ai:lease:epoch}（<b>不参与 fencing</b>，只作资源锁 token
+ * 编号）；run/claim 的计数器在 {@code ai:lease:epoch:} 下按 tag + 完整后缀派生，已登记在本表读侧；</li>
  * <li><b>短命协调键</b>：{@code ai:lock:task|job:* } 与 {@code ai:lease:run:*}（短临界区/租约，不随会话续期）。</li>
  * </ul>
  *
@@ -47,7 +48,7 @@ import java.util.function.Function;
  * <ul>
  * <li><b>本表的 run 级登记 = 20 条</b>（见 {@link #RUN_KEY_COUNT}）：快照 / 轻量状态 / 待决 / seq /
  * 事件 Stream / xtrim / UI 快照 / UI 快照版本 / 终态 outbox（心跳 9）＋ req / decided / fence / cancel（读侧 4）＋
- * beat / ledger / idem / activity / claim / observed（随写 6）＋ <b>取号计数器</b>（读侧，与 fence 同面）。
+ * beat / ledger / idem / activity / claim / observed（随写 6）＋ <b>per-run 取号计数器</b>（读侧，与 fence 同面）。
  * 本表只登记"谁需要被续期"，不登记"谁要被删除"。</li>
  * <li><b>{@code deleteRun} 手里的 = 16 个</b>：本表 20 条里去掉 {@code ai:beat:} / {@code ai:activity:}
  * / {@code ai:cancel:} / {@code ai:observed:}（各自按 TTL 走），加上本表不登记的 {@code ai:lease:run:}；
@@ -58,8 +59,8 @@ import java.util.function.Function;
  * <h2>hash tag 口径（B23L1 批① Cluster 硬阻断）</h2>
  * 判定标准 = <b>"它是不是 {@code deleteRun} 手里那一轮 16 键中的一员"</b>（这一族全部同 tag ⇒ 同槽）：
  * <ul>
- * <li><b>带 {@code {<tenantId>:<userId>:run:<runId>}} tag</b>（16 键，全在 {@link RunStore} 的键方法里；
- * 无身份上下文 = 拼键失败，不存在无身份键形）：
+ * <li><b>带 {@code {c:<escaped-conversationId>}} 会话槽 tag</b>（16 键，全在 {@link RunStore} 的键方法里；
+ * runId 非法 = 拼键失败，不存在无归属键形）：
  * {@code ai:run:} / {@code ai:runstate:} / {@code ai:pending:} / {@code ai:claim:} /
  * {@code ai:ledger:} / {@code ai:idem:} /
  * {@code ai:seq:} / {@code ai:xevents:} / {@code ai:lease:run:} /
@@ -145,6 +146,8 @@ public final class SessionKeyRegistry {
     private record RunKey(String prefix, Function<String, String> builder, List<Renewal> renewals, String note) {
 
     }
+
+    private static final String SAMPLE_RUN_ID = "sample-conversation.00000000-0000-0000-0000-000000000000";
 
     private static final List<RunKey> RUN_KEYS = runKeys();
 
@@ -256,14 +259,16 @@ public final class SessionKeyRegistry {
 
     /**
      * 登记样例键（<b>静态生成，不读线程身份</b>）：类加载发生在任意线程上，不能调用按当前上下文
-     * 拼键的真实入口；这里用固定身份占位，只服务文档/断言里的键形展示。
+     * 拼键的真实入口；run 级键改用固定的合法样例 runId（会话槽由 runId 自带），
+     * 取号计数器按同一合法 runId 展示为 {@code ai:lease:epoch:{c:<cid>}:<runId>}；
+     * 单键身份键用固定身份占位，只服务文档/断言里的键形展示。
      */
     private static String sampleKey(String prefix) {
         if (Objects.equals(RunStore.BEAT_PREFIX, prefix) || Objects.equals(RunStore.ACTIVITY_PREFIX, prefix)
                 || Objects.equals(SettlementObservationStore.KEY_PREFIX, prefix)) {
             return TenantKeyScope.scoped(prefix, 1L, 1L, "<runId>");
         }
-        return RunKeyScope.scoped(prefix, 1L, 1L, "<runId>");
+        return RunKeyScope.scoped(prefix, SAMPLE_RUN_ID);
     }
 
     /**

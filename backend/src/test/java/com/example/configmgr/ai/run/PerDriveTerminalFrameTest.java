@@ -67,9 +67,9 @@ import static org.mockito.Mockito.when;
  */
 class PerDriveTerminalFrameTest {
 
-	private static final String RUN_ID = "run-per-drive-terminal";
-
 	private static final String SESSION_ID = "s-per-drive-terminal";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "per-drive-terminal");
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 

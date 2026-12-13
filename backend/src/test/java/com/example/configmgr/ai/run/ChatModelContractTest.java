@@ -63,9 +63,9 @@ import static org.mockito.Mockito.when;
 @ExtendWith(TenantContextExtension.class)
 class ChatModelContractTest {
 
-	private static final String RUN_ID = "run-model-contract";
-
 	private static final String SESSION_ID = "s-model-contract";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "model-contract");
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 

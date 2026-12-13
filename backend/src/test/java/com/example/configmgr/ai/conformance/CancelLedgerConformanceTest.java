@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.conformance;
 
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.TestRunRegistryFactory;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -85,21 +86,21 @@ import static org.mockito.Mockito.when;
  */
 class CancelLedgerConformanceTest {
 
-	private static final String RUN_ID = "run-cancel-ledger";
-
 	private static final String SESSION_ID = "s-cancel-ledger";
 
-	/** 「取消恰在批首卡被 checkCancelled 看到」的复现轮（与上两个用例的轮次隔离）。 */
-	private static final String ABORT_RUN = "run-cancel-abort";
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "cancel-ledger");
 
+	/** 「取消恰在批首卡被 checkCancelled 看到」的复现轮（与上两个用例的轮次隔离）。 */
 	private static final String ABORT_SESSION = "s-cancel-abort";
+
+	private static final String ABORT_RUN = TestRunIds.of(ABORT_SESSION, "cancel-abort");
 
 	private static final String ABORT_CALL = "c-abort-frontier";
 
 	/** 「已批准但尚未认领/执行即被停止」的复现轮（R1）。 */
-	private static final String PRE_RUN = "run-preexec-cancel";
-
 	private static final String PRE_SESSION = "s-preexec-cancel";
+
+	private static final String PRE_RUN = TestRunIds.of(PRE_SESSION, "preexec-cancel");
 
 	private static final String PRE_CALL = "c-pre-exec";
 

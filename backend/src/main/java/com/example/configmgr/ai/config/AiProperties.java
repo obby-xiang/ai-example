@@ -1304,7 +1304,7 @@ public class AiProperties {
      * 租约（fencing）设施参数（设计稿 §2.2）。
      *
      * <p>续跑权 fencing 与 L1（目标资源互斥）共用同一组原语：run 租约的 epoch 由
-     * <b>与租约键同槽</b>的 per-run 计数器（{@code ai:lease:epoch:{run:<runId>}}）在抢租脚本内
+     * <b>与租约键同槽</b>的 per-run 计数器（{@code ai:lease:epoch:{c:<escaped-cid>}:<runId>}）在抢租脚本内
      * {@code INCR+SET} 发放（与 fence 同面同寿；号与占用必然同序）；资源锁仍用全局
      * {@code ai:lease:epoch}，只作 token 编号、不参与 fencing。租约键带 TTL 并由持有者续租。
      *

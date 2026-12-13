@@ -25,10 +25,9 @@ final class ProductionDomainSupport {
 			dataset.runIds.add(runId);
 		}
 		for (String prefix : RUN_KEY_PREFIXES) {
-			support.own(dataset, RunStore.runScopedKey(prefix, support.cfg.tenantId, support.cfg.userId, runId));
+			support.own(dataset, RunStore.runScopedKey(prefix, runId));
 		}
-		support.own(dataset, RunStore.runScopedKey(CancellationRegistry.CANCEL_PREFIX,
-				support.cfg.tenantId, support.cfg.userId, runId));
+		support.own(dataset, RunStore.runScopedKey(CancellationRegistry.CANCEL_PREFIX, runId));
 	}
 
 	static RunSnapshot snapshot(ProductionSupport support, Manifest.Dataset dataset, String runId, String status) {

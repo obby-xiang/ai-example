@@ -24,9 +24,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class RunStoreTouchTest {
 
-	private static final String RUN_ID = "run-touch";
-
 	private static final String SESSION_ID = "s-touch";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "touch");
 
 	private static final String RUN_KEY;
 
@@ -122,7 +122,8 @@ class RunStoreTouchTest {
 		assertThat(this.fake.expiry(RUN_KEY)).as("终态的快照 TTL 不被读侧续期").isEqualTo(Duration.ofSeconds(5));
 		assertThat(this.fake.expiry(this.store.pendingKey(RUN_ID))).isNull();
 
-		assertThat(this.store.touchActiveRun("run-touch-missing")).as("快照缺失 ⇒ 不续").isFalse();
+		assertThat(this.store.touchActiveRun(TestRunIds.of(SESSION_ID, "touch-missing")))
+			.as("快照缺失 ⇒ 不续").isFalse();
 	}
 
 	/**
@@ -208,7 +209,7 @@ class RunStoreTouchTest {
 	 */
 	@Test
 	void anotherInstancesReadKeepsASuspensionAliveAcrossAPausedClock() {
-		String controlRunId = "run-touch-control";
+		String controlRunId = TestRunIds.of(SESSION_ID, "touch-control");
 		this.properties.setSessionTtl(Duration.ofMinutes(40));
 		RunSnapshot suspended = this.store.get(RUN_ID);
 		suspended.setStatus(RunSnapshot.SUSPENDED);

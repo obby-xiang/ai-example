@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.tenant.RunKeyScope;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -11,6 +12,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.never;
@@ -25,29 +27,37 @@ import static org.mockito.Mockito.verify;
  * 比对与删除在同一原子步内完成，避免 {@code GET} → Java 比对 → {@code DEL} 之间租约
  * 过期被别的实例重抢后误删新租约（本类 L6 锁的就是这一语义）。
  *
- * <p>epoch 取号是<b>与租约键同槽</b>的 per-run 计数器（{@code ai:lease:epoch:{run:<runId>}}），
+ * <p>epoch 取号是<b>与租约键同槽</b>的 per-run 计数器（{@code ai:lease:epoch:{c:<cid>}:<runId>}），
  * {@code INCR + SET} 在同一条 Lua 里（评审 I-1：取号与占用一旦分开，迟到者会用更小的号占租、
  * 让这一轮永久写不进去）。计数器与 fence 同面同寿：TTL 只约束"这一任/这一轮活多久"，
  * 但不允许比 fence 先过期（否则号从 1 重来又被残留 fence 拒死）。L4 锁"新 epoch 严格更大"。
  */
 class LeaseServiceTest {
 
-	/**
-	 * 生产键形（run 租约带 {@code {run:<runId>}} tag）：取号走<b>与租约键同槽</b>的 per-run 计数器，
-	 * {@code INCR + SET} 在同一条 Lua 里 —— 这才是线上跑的那条路径（评审 I-1）。
-	 * 无 tag 的资源锁路径由 {@code LeaseServiceDistinctOwnerTest} 覆盖。
-	 */
-	private static final String KEY = "ai:lease:run:{run:r-1}";
+	private static final String CID = "conv-lease-service";
 
-	/** 与 {@link #KEY} 同槽的取号计数器（LeaseService 按 tag 推导，这里直写以免测试自证）。 */
-	private static final String EPOCH_KEY = "ai:lease:epoch:{run:r-1}";
+	private static final String RUN_ID = TestRunIds.of(CID, "lease-service");
 
-	/** 与 {@link #KEY} 同槽的 fence（生产路径的第三个键：取号时与它对齐）。 */
-	private static final String FENCE_KEY = "ai:fence:run:{run:r-1}";
+	private static final String OTHER_RUN_ID = TestRunIds.of(CID, "lease-service-other");
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
 	private final AiProperties properties = new AiProperties();
+
+	private final RunStore store = new RunStore(this.fake.redis, this.properties);
+
+	/**
+	 * 生产键形（run 租约带 {@code {c:<cid>}} tag，runId 在 tag 之后）：取号走<b>与租约键同槽</b>
+	 * 的 per-run 计数器，{@code INCR + SET} 在同一条 Lua 里 —— 这才是线上跑的那条路径（评审 I-1）。
+	 * 无 tag 的资源锁路径由 {@code LeaseServiceDistinctOwnerTest} 覆盖。
+	 */
+	private final String KEY = this.store.runLeaseKey(RUN_ID);
+
+	/** 与 {@link #KEY} 同槽的 per-run 取号计数器（{@code tag + ":" + runId}）。 */
+	private final String EPOCH_KEY = this.store.runLeaseEpochKey(RUN_ID);
+
+	/** 与 {@link #KEY} 同槽的 fence（生产路径的第三个键：取号时与它对齐）。 */
+	private final String FENCE_KEY = this.store.fenceKey(RUN_ID);
 
 	private final FakeRenewScheduler scheduler = new FakeRenewScheduler();
 
@@ -100,6 +110,20 @@ class LeaseServiceTest {
 
 		assertThat(acquired).isPresent();
 		assertThat(this.fake.expiry(EPOCH_KEY)).as("6h 口子 + 2h ⇒ 8h").isEqualTo(Duration.ofHours(8));
+	}
+
+	/**
+	 * 取号键必须带完整后缀：tag 后为空一律抛 {@link IllegalArgumentException}，不得让不同用途
+	 * 静默共享同一计数器；无 tag 的资源锁没有同槽计数器（走全局）。
+	 */
+	@Test
+	void epochKeyRequiresAFullSuffixAfterTheTag() {
+		String tagOnlyKey = RunStore.LEASE_RUN_PREFIX + RunKeyScope.tag(RUN_ID);
+
+		assertThatThrownBy(() -> LeaseService.epochKeyFor(tagOnlyKey))
+			.as("tag 后无后缀 ⇒ 不得退化成会话级共享计数器")
+			.isInstanceOf(IllegalArgumentException.class);
+		assertThat(LeaseService.epochKeyFor(LeaseKeys.task(7L))).as("无 tag 的资源锁走全局计数器").isNull();
 	}
 
 	/** L2：已被他实例占用 ⇒ 拒绝且不覆盖原值、不消耗新 epoch。 */
@@ -295,7 +319,7 @@ class LeaseServiceTest {
 
 		LeaseService.Lease lease = this.service.tryAcquireFenced(KEY, FENCE_KEY, this.ttl).orElseThrow();
 		assertThat(this.service.heldEpoch(KEY)).isEqualTo(lease.epoch());
-		assertThat(this.service.heldEpoch("ai:lease:run:other")).as("键之间互不影响").isZero();
+		assertThat(this.service.heldEpoch(this.store.runLeaseKey(OTHER_RUN_ID))).as("键之间互不影响").isZero();
 		assertThat(this.other.heldEpoch(KEY)).as("别的实例不共享进程内视图").isZero();
 
 		this.service.release(lease);

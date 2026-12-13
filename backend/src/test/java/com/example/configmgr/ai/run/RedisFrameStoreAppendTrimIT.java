@@ -36,7 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @EnabledIfSystemProperty(named = "frameStoreItRedisPort", matches = "\\d+")
 class RedisFrameStoreAppendTrimIT {
 
-	private static final String RUN_ID = "append-trim-it";
+	private static final String RUN_ID = TestRunIds.of("conv-append-trim", "append-trim-it");
 
 	private static final int WINDOW = 8;
 

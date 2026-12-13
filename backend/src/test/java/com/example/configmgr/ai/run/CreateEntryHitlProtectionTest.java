@@ -109,9 +109,9 @@ import static org.mockito.Mockito.when;
 
 class CreateEntryHitlProtectionTest {
 
-    private static final String RUN_ID = "run-create-entry-hitl";
-
     private static final String SESSION_ID = "s-create-entry-hitl";
+
+    private static final String RUN_ID = TestRunIds.of(SESSION_ID, "create-entry-hitl");
 
     private static final String CALL_ID = "call-create-entry";
 
@@ -1037,8 +1037,8 @@ class CreateEntryHitlProtectionTest {
         useRealChatClient();
         ReflectionTestUtils.setField(this.manager, "conversationFactStore",
                 TestChatServices.factsOf(this.service));
-        String predecessorRun = "run-predecessor-done";
-        String currentRun = "run-current-direct-create";
+        String predecessorRun = TestRunIds.of(SESSION_ID, "create-entry-predecessor-done");
+        String currentRun = TestRunIds.of(SESSION_ID, "create-entry-current");
         when(this.api.chatCompletionStream(any(ChatCompletionRequest.class), any()))
                 .thenReturn(Flux.just(textChunk("前驱正文")),
                         Flux.just(toolCallChunkWithText(CALL_ID, AiToolNames.CREATE_TASK, ARGUMENTS, "当前正文")),

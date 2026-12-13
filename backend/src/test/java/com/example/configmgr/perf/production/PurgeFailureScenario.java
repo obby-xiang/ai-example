@@ -26,6 +26,7 @@ import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.session.AiSessionPurgeService;
 import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.session.SessionPurgeGuard;
@@ -361,10 +362,9 @@ final class PurgeFailureScenario {
 			for (String prefix : List.of("ai:run:", "ai:runstate:", "ai:pending:", "ai:claim:", "ai:ledger:",
 					"ai:idem:", "ai:seq:", "ai:xevents:", "ai:lease:run:", "ai:fence:run:", "ai:req:",
 					"ai:decided:", "ai:lease:epoch:", "ai:xack:", "ai:xtrim:")) {
-				support.own(dataset, RunStore.runScopedKey(prefix, support.cfg.tenantId, support.cfg.userId, runId));
+				support.own(dataset, RunStore.runScopedKey(prefix, runId));
 			}
-			support.own(dataset, RunStore.runScopedKey(CancellationRegistry.CANCEL_PREFIX,
-					support.cfg.tenantId, support.cfg.userId, runId));
+			support.own(dataset, RunStore.runScopedKey(CancellationRegistry.CANCEL_PREFIX, runId));
 		}
 
 		static RunSnapshot snapshot(ProductionSupport support, Manifest.Dataset dataset, String runId, String sessionId) {
@@ -403,7 +403,7 @@ final class PurgeFailureScenario {
 		static void seed(ProductionSupport support, Manifest.Dataset dataset, PurgeFixture fixture, String sessionId,
 				String purgeId, long dueAt) {
 			ownMemory(support, dataset, sessionId);
-			String runId = sessionId + "-run";
+			String runId = TestRunIds.of(sessionId, "purge-failure");
 			ownRun(support, dataset, runId);
 			support.stage(dataset, "purge_seed_" + sessionId, () -> support.identity(() -> {
 				fixture.runStore.save(snapshot(support, dataset, runId, sessionId));

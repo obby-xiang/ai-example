@@ -11,6 +11,7 @@ import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
@@ -65,9 +66,9 @@ import static org.mockito.Mockito.when;
 @ExtendWith(TenantContextExtension.class)
 class ToolTargetResolverGateTest {
 
-	private static final String RUN_ID = "run-target";
-
 	private static final String SESSION_ID = "s-target";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "target");
 
 	private static final String CALL_ID = "call-target-1";
 

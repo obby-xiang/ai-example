@@ -16,6 +16,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -28,6 +30,16 @@ class RunListPagingContractTest {
 	private static final long TENANT = 1L;
 
 	private static final long USER = 101L;
+
+	private static final String CONVERSATION_ID = "s-paging";
+
+	private static final String RUN_1 = TestRunIds.of(CONVERSATION_ID, "run-1");
+
+	private static final String RUN_2 = TestRunIds.of(CONVERSATION_ID, "run-2");
+
+	private static final String RUN_3 = TestRunIds.of(CONVERSATION_ID, "run-3");
+
+	private static final String DEAD_RUN = TestRunIds.of(CONVERSATION_ID, "run-dead");
 
 	private final AiProperties properties = new AiProperties();
 
@@ -56,13 +68,13 @@ class RunListPagingContractTest {
 
 	@Test
 	void pagesFollowTheServerNextOffsetWithoutDuplicatesOrGaps() throws Exception {
-		seedLiveRun("run-1", 1_000L);
-		seedLiveRun("run-2", 2_000L);
-		seedLiveRun("run-3", 3_000L);
+		seedLiveRun(RUN_1, 1_000L);
+		seedLiveRun(RUN_2, 2_000L);
+		seedLiveRun(RUN_3, 3_000L);
 
 		ResumeService.RunPage first = this.service.listRuns(0L, 2);
 
-		assertThat(first.items()).extracting(item -> item.get("runId")).containsExactly("run-1", "run-2");
+		assertThat(first.items()).extracting(item -> item.get("runId")).containsExactly(RUN_1, RUN_2);
 		assertThat(first.offset()).isZero();
 		assertThat(first.limit()).isEqualTo(2);
 		assertThat(first.nextOffset()).isEqualTo(2L);
@@ -70,7 +82,7 @@ class RunListPagingContractTest {
 
 		ResumeService.RunPage second = this.service.listRuns(first.nextOffset(), 2);
 
-		assertThat(second.items()).extracting(item -> item.get("runId")).containsExactly("run-3");
+		assertThat(second.items()).extracting(item -> item.get("runId")).containsExactly(RUN_3);
 		assertThat(second.offset()).isEqualTo(2L);
 		assertThat(second.nextOffset()).isEqualTo(3L);
 		assertThat(second.complete()).isTrue();
@@ -82,22 +94,42 @@ class RunListPagingContractTest {
 	 */
 	@Test
 	void reconcileFailureStillAdvancesByTheAuthoritativeNextOffset() throws Exception {
-		seedLiveRun("run-1", 1_000L);
-		seedListMember("run-dead", 2_000L);
-		seedLiveRun("run-3", 3_000L);
+		seedLiveRun(RUN_1, 1_000L);
+		seedListMember(DEAD_RUN, 2_000L);
+		seedLiveRun(RUN_3, 3_000L);
 		when(this.fake.redis.hasKey(anyString())).thenThrow(new IllegalStateException("reconcile unavailable"));
 
 		ResumeService.RunPage first = this.service.listRuns(0L, 2);
 
 		assertThat(first.items()).as("死成员没有快照，不产生列表项").extracting(item -> item.get("runId"))
-			.containsExactly("run-1");
+			.containsExactly(RUN_1);
 		assertThat(first.nextOffset()).as("推进量按读取的索引区间，不按条目数").isEqualTo(2L);
 		assertThat(first.complete()).isFalse();
 
 		ResumeService.RunPage second = this.service.listRuns(first.nextOffset(), 2);
 
-		assertThat(second.items()).extracting(item -> item.get("runId")).containsExactly("run-3");
+		assertThat(second.items()).extracting(item -> item.get("runId")).containsExactly(RUN_3);
 		assertThat(second.complete()).isTrue();
+	}
+
+	/**
+	 * 死成员判活必须查<b>会话槽键形</b>（{@code ai:run:{c:<cid>}:<runId>} /
+	 * {@code ai:runstate:{c:<cid>}:<runId>}），不得退回裸 runId 或旧身份 tag。
+	 */
+	@Test
+	void deadMemberCheckUsesConversationKeys() throws Exception {
+		seedLiveRun(RUN_1, 1_000L);
+		seedListMember(DEAD_RUN, 2_000L);
+
+		ResumeService.RunPage page = this.service.listRuns(0L, 64);
+
+		assertThat(page.items()).extracting(item -> item.get("runId")).containsExactly(RUN_1);
+		verify(this.fake.redis, atLeastOnce()).hasKey(RunStore.runScopedKey(RunStore.RUN_PREFIX, DEAD_RUN));
+		verify(this.fake.redis, atLeastOnce()).hasKey(RunStore.runScopedKey(RunStore.RUN_STATE_PREFIX, DEAD_RUN));
+		assertThat(RunStore.runScopedKey(RunStore.RUN_PREFIX, DEAD_RUN))
+			.as("死成员判活使用会话槽键").isEqualTo("ai:run:{c:" + CONVERSATION_ID + "}:" + DEAD_RUN);
+		assertThat(this.fake.zsetsByKey.get(RunStore.RUN_LIST_INDEX_PREFIX + TENANT + ":" + USER))
+			.as("无会话槽快照的死成员已摘除").doesNotContainKey(DEAD_RUN);
 	}
 
 	/**
@@ -105,16 +137,16 @@ class RunListPagingContractTest {
 	 */
 	@Test
 	void successfulReconcileRemovesTheDeadMemberFromTheAdvance() throws Exception {
-		seedLiveRun("run-1", 1_000L);
-		seedListMember("run-dead", 2_000L);
+		seedLiveRun(RUN_1, 1_000L);
+		seedListMember(DEAD_RUN, 2_000L);
 
 		ResumeService.RunPage page = this.service.listRuns(0L, 64);
 
-		assertThat(page.items()).extracting(item -> item.get("runId")).containsExactly("run-1");
+		assertThat(page.items()).extracting(item -> item.get("runId")).containsExactly(RUN_1);
 		assertThat(page.nextOffset()).isEqualTo(1L);
 		assertThat(page.complete()).isTrue();
 		assertThat(this.fake.zsetsByKey.get(RunStore.RUN_LIST_INDEX_PREFIX + TENANT + ":" + USER))
-			.as("死成员已从索引摘除").doesNotContainKey("run-dead");
+			.as("死成员已从索引摘除").doesNotContainKey(DEAD_RUN);
 	}
 
 	@Test
@@ -149,12 +181,12 @@ class RunListPagingContractTest {
 	private void seedLiveRun(String runId, long updatedAtMs) throws Exception {
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId(runId);
-		snapshot.setSessionId("s-paging");
+		snapshot.setSessionId(CONVERSATION_ID);
 		snapshot.setTenantId(TENANT);
 		snapshot.setUserId(USER);
 		snapshot.setStatus(RunSnapshot.RUNNING);
 		snapshot.setUpdatedAtMs(updatedAtMs);
-		this.fake.strings.put(RunStore.runScopedKey(RunStore.RUN_PREFIX, TENANT, USER, runId),
+		this.fake.strings.put(RunStore.runScopedKey(RunStore.RUN_PREFIX, runId),
 				AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot));
 		seedListMember(runId, updatedAtMs);
 	}

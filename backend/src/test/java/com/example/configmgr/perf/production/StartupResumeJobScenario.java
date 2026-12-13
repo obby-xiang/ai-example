@@ -70,9 +70,9 @@ final class StartupResumeCandidateStormScenario implements ProductionScenario {
 		AiProperties properties = recoveryProperties(2, 2);
 		RunStore store = P1ScenarioSupport.runStore(support, properties, null);
 		for (int i = 1; i <= 4; i++) {
-			String runId = dataset.sessionId + "-candidate-" + i;
+			String runId = com.example.configmgr.ai.run.TestRunIds.of(dataset.sessionId, "candidate-" + i);
 			P1ScenarioSupport.seedRun(support, dataset, store, runId, RunSnapshot.SUSPENDED);
-			makeDue(support, dataset.sessionId + "-candidate-" + i, store);
+			makeDue(support, runId, store);
 		}
 		List<Long> jobIds = List.of(support.jobId(dataset, 101), support.jobId(dataset, 102));
 		for (Long jobId : jobIds) {
@@ -271,7 +271,7 @@ final class StartupDependencyFailureMatrixScenario implements ProductionScenario
 		AiProperties properties = StartupResumeCandidateStormScenario.recoveryProperties(2, 2);
 		RunStore store = P1ScenarioSupport.runStore(support, properties, null);
 		for (int i = 1; i <= 2; i++) {
-			String runId = dataset.sessionId + "-dependency-" + i;
+			String runId = com.example.configmgr.ai.run.TestRunIds.of(dataset.sessionId, "dependency-" + i);
 			P1ScenarioSupport.seedRun(support, dataset, store, runId, com.example.configmgr.ai.run.RunSnapshot.SUSPENDED);
 			StartupResumeCandidateStormScenario.makeDue(support, runId, store);
 		}

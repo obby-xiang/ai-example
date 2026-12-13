@@ -62,9 +62,9 @@ import static org.mockito.Mockito.when;
  */
 class ResumeProviderGoneTerminalTest {
 
-	private static final String RUN_ID = "run-provider-gone-terminal";
-
 	private static final String SESSION_ID = "s-provider-gone-terminal";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "provider-gone-terminal");
 
 	private static final Long PROVIDER_ID = 7L;
 

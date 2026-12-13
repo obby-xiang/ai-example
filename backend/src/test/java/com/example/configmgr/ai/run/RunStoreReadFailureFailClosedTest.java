@@ -26,7 +26,7 @@ import static org.mockito.Mockito.doThrow;
  */
 class RunStoreReadFailureFailClosedTest {
 
-	private static final String RUN_ID = "run-read-failure";
+	private static final String RUN_ID = TestRunIds.of("conv-read-failure", "read-failure");
 
 	private static final String CALL_ID = "call-1";
 

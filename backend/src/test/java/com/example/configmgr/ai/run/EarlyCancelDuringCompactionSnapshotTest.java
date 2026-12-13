@@ -67,9 +67,9 @@ import static org.mockito.Mockito.when;
  */
 class EarlyCancelDuringCompactionSnapshotTest {
 
-	private static final String RUN_ID = "run-early-cancel";
-
 	private static final String SESSION_ID = "s-early-cancel";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "early-cancel");
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 

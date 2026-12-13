@@ -14,6 +14,7 @@ import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.perf.redis.Manifest;
 import com.example.configmgr.perf.redis.RedisSlots;
 
@@ -35,7 +36,7 @@ final class RunHitlDecisionScenario implements ProductionScenario {
 	@Override
 	public Manifest.Dataset generate(ProductionSupport support, Manifest.Dataset dataset) {
 		for (String kind : List.of("read", "write", "race")) {
-			String runId = dataset.sessionId + "-" + kind;
+			String runId = TestRunIds.of(dataset.sessionId, kind);
 			dataset.runIds.add(runId);
 			Fixture fixture = fixture(support, dataset, runId);
 			support.identity(() -> {
@@ -46,10 +47,9 @@ final class RunHitlDecisionScenario implements ProductionScenario {
 				fixture.lease.release(fixture.acquisition.lease());
 			});
 			for (String prefix : RUN_KEY_PREFIXES) {
-				support.own(dataset, RunStore.runScopedKey(prefix, support.cfg.tenantId, support.cfg.userId, runId));
+				support.own(dataset, RunStore.runScopedKey(prefix, runId));
 			}
-			support.own(dataset, RunStore.runScopedKey(CancellationRegistry.CANCEL_PREFIX,
-					support.cfg.tenantId, support.cfg.userId, runId));
+			support.own(dataset, RunStore.runScopedKey(CancellationRegistry.CANCEL_PREFIX, runId));
 			support.own(dataset, com.example.configmgr.perf.redis.KeyShapes.sessionRunsKey(
 					support.cfg.tenantId, support.cfg.userId, dataset.sessionId));
 			support.own(dataset, com.example.configmgr.perf.redis.KeyShapes.sessionActiveKey(
@@ -67,7 +67,7 @@ final class RunHitlDecisionScenario implements ProductionScenario {
 	@Override
 	public void measure(ProductionSupport support, Manifest.Dataset dataset) throws Exception {
 		for (String kind : List.of("read", "write", "race")) {
-			String runId = dataset.sessionId + "-" + kind;
+			String runId = TestRunIds.of(dataset.sessionId, kind);
 			Fixture fixture = fixture(support, dataset, runId);
 			support.stage(dataset, kind + "_concurrent_decision_and_claim", () -> {
 				try {
@@ -183,7 +183,7 @@ final class RunHitlDecisionScenario implements ProductionScenario {
 	}
 
 	private void oldEpochCannotAdvance(ProductionSupport support, Manifest.Dataset dataset, Fixture fixture) {
-		String runId = fixture.runId + "-uncancelled-old-epoch";
+		String runId = TestRunIds.of(dataset.sessionId, "old-epoch-" + fixture.runId);
 		Fixture old = fixture(support, dataset, runId);
 		dataset.runIds.add(runId);
 		support.identity(() -> {
@@ -191,10 +191,9 @@ final class RunHitlDecisionScenario implements ProductionScenario {
 			old.store.putPending(runId, pending(runId, PendingToolCall.PENDING));
 		});
 		for (String prefix : RUN_KEY_PREFIXES) {
-			support.own(dataset, RunStore.runScopedKey(prefix, support.cfg.tenantId, support.cfg.userId, runId));
+			support.own(dataset, RunStore.runScopedKey(prefix, runId));
 		}
-		support.own(dataset, RunStore.runScopedKey(CancellationRegistry.CANCEL_PREFIX,
-				support.cfg.tenantId, support.cfg.userId, runId));
+		support.own(dataset, RunStore.runScopedKey(CancellationRegistry.CANCEL_PREFIX, runId));
 		LeaseService newService = lease(support, "new-owner-" + runId);
 		RunStore newStore = new RunStore(support.redis, support.aiProperties, newService);
 		support.stage(dataset, runId + "_old_epoch_fence", () -> support.identity(() -> {
@@ -303,14 +302,12 @@ final class RunHitlDecisionScenario implements ProductionScenario {
 	}
 
 	private static List<String> sixKeys(ProductionSupport support, String runId) {
-		long tenant = support.cfg.tenantId;
-		long user = support.cfg.userId;
-		return List.of(RunStore.runScopedKey("ai:pending:", tenant, user, runId),
-				RunStore.runScopedKey("ai:claim:", tenant, user, runId),
-				RunStore.runScopedKey("ai:fence:run:", tenant, user, runId),
-				RunStore.runScopedKey("ai:ledger:", tenant, user, runId),
-				RunStore.runScopedKey("ai:idem:", tenant, user, runId),
-				RunStore.runScopedKey(CancellationRegistry.CANCEL_PREFIX, tenant, user, runId));
+		return List.of(RunStore.runScopedKey("ai:pending:", runId),
+				RunStore.runScopedKey("ai:claim:", runId),
+				RunStore.runScopedKey("ai:fence:run:", runId),
+				RunStore.runScopedKey("ai:ledger:", runId),
+				RunStore.runScopedKey("ai:idem:", runId),
+				RunStore.runScopedKey(CancellationRegistry.CANCEL_PREFIX, runId));
 	}
 
 }

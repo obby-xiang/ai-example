@@ -58,6 +58,16 @@ public final class ResumeTestFixture {
         return this.chatService;
     }
 
+    /**
+     * 为外部包（如 ai.web）的 ResumeService 测试补 B1 投影替身；{@code buildProjection} 是
+     * {@code ai.run} 包内可见，只有本夹具能直接 stub。
+     */
+    public static void stubProjection(ResilientChatService chatService) {
+        when(chatService.buildProjection(anyString(), any(AiContext.class), anyBoolean(), any()))
+                .thenReturn(new ModelProjection(DEFAULT_SYSTEM,
+                        List.of(new ProjectionMessage("system", DEFAULT_SYSTEM)), List.of()));
+    }
+
     public void seedHistory(String sessionId, List<Message> history) {
         this.histories.put(sessionId, List.copyOf(history));
         this.facts.seedHistory(sessionId, "fixture-" + sessionId, history);

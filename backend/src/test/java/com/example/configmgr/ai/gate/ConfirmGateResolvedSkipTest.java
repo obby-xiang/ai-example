@@ -12,6 +12,7 @@ import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.StreamViolationException;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
@@ -67,7 +68,9 @@ import static org.mockito.Mockito.when;
  */
 class ConfirmGateResolvedSkipTest {
 
-	private static final String RUN_ID = "run-resolved-skip";
+	private static final String SESSION_ID = "sess-1";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "resolved-skip");
 
 	private final RequestContextUtils.SafeCloseable identity = RequestContextUtils.useContext(1L, 101L);
 
@@ -94,7 +97,7 @@ class ConfirmGateResolvedSkipTest {
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any())).thenAnswer(invocation -> (AutoCloseable) () -> {
 		});
-		RunSnapshot snapshot = this.store.seedRun(RUN_ID, "sess-1");
+		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		this.store.save(snapshot);

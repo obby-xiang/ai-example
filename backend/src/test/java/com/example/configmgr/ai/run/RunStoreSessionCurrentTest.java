@@ -45,6 +45,22 @@ import static org.mockito.Mockito.when;
 @SuppressWarnings({ "unchecked", "rawtypes" })
 class RunStoreSessionCurrentTest {
 
+	private static final String RUN_1 = TestRunIds.of("s-1", "r1");
+
+	private static final String RUN_2 = TestRunIds.of("s-1", "r2");
+
+	private static final String RUN_PARKED_S1 = TestRunIds.of("s-1", "parked");
+
+	private static final String RUN_NEXT_S1 = TestRunIds.of("s-1", "next");
+
+	private static final String RUN_OLD_DEL = TestRunIds.of("s-del", "old");
+
+	private static final String RUN_PARKED_SET = TestRunIds.of("s-set", "parked");
+
+	private static final String RUN_LEGACY_DONE = TestRunIds.of("s-legacy-del", "legacy-done");
+
+	private static final String RUN_LEGACY_PARKED = TestRunIds.of("s-legacy-set", "legacy-parked");
+
 	private final Map<String, String> strings = new HashMap<>();
 
 	private final Map<String, Map<String, String>> hashes = new HashMap<>();
@@ -124,30 +140,30 @@ class RunStoreSessionCurrentTest {
 
 	@Test
 	void suspendedSaveWritesIndexWithSessionTtl() {
-		this.store.save(snapshot("r-1", "s-1", RunSnapshot.SUSPENDED));
+		this.store.save(snapshot(RUN_1, "s-1", RunSnapshot.SUSPENDED));
 
-		assertEquals("r-1", this.store.sessionCurrentRunId("s-1"));
+		assertEquals(RUN_1, this.store.sessionCurrentRunId("s-1"));
 		// TTL 期望值从测试所用的 AiProperties 实例实读（P2-3：取值源 app.ai.session-ttl，
 		// 与会话/快照同寿；不再复用会话锁的 10m），不硬编码默认值（红队 S3-7）
-		verify(this.valueOps).set(eq("ai:session:current:1:101:s-1"), eq("r-1"), eq(expectedIndexTtl()));
+		verify(this.valueOps).set(eq("ai:session:current:1:101:s-1"), eq(RUN_1), eq(expectedIndexTtl()));
 	}
 
 	@Test
 	void terminalSaveClearsIndex() {
 		for (String terminal : new String[] { RunSnapshot.DONE, RunSnapshot.FAILED, RunSnapshot.CANCELLED }) {
-			this.store.save(snapshot("r-1", "s-1", RunSnapshot.SUSPENDED));
-			this.store.save(snapshot("r-1", "s-1", terminal));
+			this.store.save(snapshot(RUN_1, "s-1", RunSnapshot.SUSPENDED));
+			this.store.save(snapshot(RUN_1, "s-1", terminal));
 			assertNull(this.store.sessionCurrentRunId("s-1"), "终态 " + terminal + " 应清除索引");
 		}
 	}
 
 	@Test
 	void runningSaveKeepsIndex() {
-		this.store.save(snapshot("r-1", "s-1", RunSnapshot.SUSPENDED));
+		this.store.save(snapshot(RUN_1, "s-1", RunSnapshot.SUSPENDED));
 		// settle 会把快照打回 RUNNING —— 轮仍是 current，索引必须保留
-		this.store.save(snapshot("r-1", "s-1", RunSnapshot.RUNNING));
+		this.store.save(snapshot(RUN_1, "s-1", RunSnapshot.RUNNING));
 
-		assertEquals("r-1", this.store.sessionCurrentRunId("s-1"));
+		assertEquals(RUN_1, this.store.sessionCurrentRunId("s-1"));
 	}
 
 	/**
@@ -157,22 +173,22 @@ class RunStoreSessionCurrentTest {
 	 */
 	@Test
 	void runningSaveWritesIndexForInFlightRound() {
-		this.store.save(snapshot("r-1", "s-1", RunSnapshot.RUNNING));
+		this.store.save(snapshot(RUN_1, "s-1", RunSnapshot.RUNNING));
 
-		assertEquals("r-1", this.store.sessionCurrentRunId("s-1"));
-		verify(this.valueOps).set(eq("ai:session:current:1:101:s-1"), eq("r-1"), eq(expectedIndexTtl()));
+		assertEquals(RUN_1, this.store.sessionCurrentRunId("s-1"));
+		verify(this.valueOps).set(eq("ai:session:current:1:101:s-1"), eq(RUN_1), eq(expectedIndexTtl()));
 	}
 
 	@Test
 	void renewOnlyExtendsMatchingRunId() {
-		this.store.markSessionCurrent("s-1", "r-1");
+		this.store.markSessionCurrent("s-1", RUN_1);
 		String key = "ai:session:current:1:101:s-1";
 		int before = ttlTouchCount(key);
 
-		this.store.renewSessionCurrent("s-1", "r-2");
+		this.store.renewSessionCurrent("s-1", RUN_2);
 		assertEquals(before, ttlTouchCount(key), "值不匹配时不得续期");
 
-		this.store.renewSessionCurrent("s-1", "r-1");
+		this.store.renewSessionCurrent("s-1", RUN_1);
 		assertEquals(before + 1, ttlTouchCount(key), "值匹配时续期一次（模板 EXPIRE 或单键 Lua PEXPIRE）");
 	}
 
@@ -184,7 +200,7 @@ class RunStoreSessionCurrentTest {
 	 */
 	@Test
 	void renewDoesNotExtendWhenCurrentChangesAfterGet() {
-		this.store.markSessionCurrent("s-renew", "r-1");
+		this.store.markSessionCurrent("s-renew", RUN_1);
 		String key = this.store.sessionCurrentKey("s-renew");
 		int before = ttlTouchCount(key);
 		this.afterValueGet = readKey -> {
@@ -193,7 +209,7 @@ class RunStoreSessionCurrentTest {
 			}
 		};
 
-		this.store.renewSessionCurrent("s-renew", "r-1");
+		this.store.renewSessionCurrent("s-renew", RUN_1);
 
 		assertEquals(before, ttlTouchCount(key), "current 已被换成他轮：不得按旧值续期");
 		assertEquals("r-new", this.store.sessionCurrentRunId("s-renew"));
@@ -207,39 +223,39 @@ class RunStoreSessionCurrentTest {
 	@Test
 	void clearDoesNotWriteWhenCurrentChangesAfterFallbackChosen() {
 		// 形态①：无回退（唯一候选已终态）⇒ 旧实现删键
-		this.store.save(snapshot("r-old", "s-del", RunSnapshot.DONE));
-		this.store.markSessionCurrent("s-del", "r-1");
+		this.store.save(snapshot(RUN_OLD_DEL, "s-del", RunSnapshot.DONE));
+		this.store.markSessionCurrent("s-del", RUN_1);
 		ZSetOperations<String, String> active = mock(ZSetOperations.class);
 		Set<ZSetOperations.TypedTuple<String>> delOrdered = new LinkedHashSet<>();
-		delOrdered.add(ZSetOperations.TypedTuple.of("r-old", 10d));
+		delOrdered.add(ZSetOperations.TypedTuple.of(RUN_OLD_DEL, 10d));
 		when(active.reverseRangeWithScores(this.store.sessionActiveKey("s-del"), 0, -1)).thenReturn(delOrdered);
 		when(this.redis.opsForZSet()).thenReturn(active);
 		String delKey = this.store.sessionCurrentKey("s-del");
 		this.afterValueGet = key -> {
-			if (this.store.runKey("r-old").equals(key)) {
+			if (this.store.runKey(RUN_OLD_DEL).equals(key)) {
 				this.strings.put(delKey, "r-new");
 			}
 		};
 
-		this.store.clearSessionCurrent("s-del", "r-1");
+		this.store.clearSessionCurrent("s-del", RUN_1);
 
 		assertEquals("r-new", this.store.sessionCurrentRunId("s-del"),
 				"回退为空时只能删仍指向本 runId 的 current，不得删掉已换成他轮的 current");
 
 		// 形态②：有回退（候选仍 SUSPENDED）⇒ 旧实现把 current 覆盖成 fallback
-		this.store.save(snapshot("r-parked", "s-set", RunSnapshot.SUSPENDED));
-		this.store.markSessionCurrent("s-set", "r-1");
+		this.store.save(snapshot(RUN_PARKED_SET, "s-set", RunSnapshot.SUSPENDED));
+		this.store.markSessionCurrent("s-set", RUN_1);
 		Set<ZSetOperations.TypedTuple<String>> setOrdered = new LinkedHashSet<>();
-		setOrdered.add(ZSetOperations.TypedTuple.of("r-parked", 10d));
+		setOrdered.add(ZSetOperations.TypedTuple.of(RUN_PARKED_SET, 10d));
 		when(active.reverseRangeWithScores(this.store.sessionActiveKey("s-set"), 0, -1)).thenReturn(setOrdered);
 		String setKey = this.store.sessionCurrentKey("s-set");
 		this.afterValueGet = key -> {
-			if (this.store.runKey("r-parked").equals(key)) {
+			if (this.store.runKey(RUN_PARKED_SET).equals(key)) {
 				this.strings.put(setKey, "r-new2");
 			}
 		};
 
-		this.store.clearSessionCurrent("s-set", "r-1");
+		this.store.clearSessionCurrent("s-set", RUN_1);
 
 		assertEquals("r-new2", this.store.sessionCurrentRunId("s-set"),
 				"回退回填只能写仍指向本 runId 的 current，不得覆盖已换成他轮的 current");
@@ -258,35 +274,35 @@ class RunStoreSessionCurrentTest {
 	@Test
 	void legacyFallbackDoesNotWriteWhenCurrentChangesAfterFallbackComputed() {
 		// 形态①：候选只剩终态轮 ⇒ 回退为空 ⇒ 最终写是 DEL
-		this.store.save(snapshot("r-legacy-done", "s-legacy-del", RunSnapshot.DONE));
-		this.store.markSessionCurrent("s-legacy-del", "r-1");
+		this.store.save(snapshot(RUN_LEGACY_DONE, "s-legacy-del", RunSnapshot.DONE));
+		this.store.markSessionCurrent("s-legacy-del", RUN_1);
 		when(this.setOps.members(this.store.sessionRunsKey("s-legacy-del")))
-			.thenReturn(Set.of("r-legacy-done"));
+			.thenReturn(Set.of(RUN_LEGACY_DONE));
 		String delKey = this.store.sessionCurrentKey("s-legacy-del");
 		this.afterValueGet = key -> {
-			if (this.store.runKey("r-legacy-done").equals(key)) {
+			if (this.store.runKey(RUN_LEGACY_DONE).equals(key)) {
 				this.strings.put(delKey, "r-new");
 			}
 		};
 
-		this.store.clearSessionCurrent("s-legacy-del", "r-1");
+		this.store.clearSessionCurrent("s-legacy-del", RUN_1);
 
 		assertEquals("r-new", this.store.sessionCurrentRunId("s-legacy-del"),
 				"老会话回退为空时也只能删仍指向本 runId 的 current，不得删掉已换成他轮的 current");
 
 		// 形态②：候选仍 SUSPENDED ⇒ 回退非空 ⇒ 最终写是 SET fallback
-		this.store.save(snapshot("r-legacy-parked", "s-legacy-set", RunSnapshot.SUSPENDED));
-		this.store.markSessionCurrent("s-legacy-set", "r-1");
+		this.store.save(snapshot(RUN_LEGACY_PARKED, "s-legacy-set", RunSnapshot.SUSPENDED));
+		this.store.markSessionCurrent("s-legacy-set", RUN_1);
 		when(this.setOps.members(this.store.sessionRunsKey("s-legacy-set")))
-			.thenReturn(Set.of("r-legacy-parked"));
+			.thenReturn(Set.of(RUN_LEGACY_PARKED));
 		String setKey = this.store.sessionCurrentKey("s-legacy-set");
 		this.afterValueGet = key -> {
-			if (this.store.runKey("r-legacy-parked").equals(key)) {
+			if (this.store.runKey(RUN_LEGACY_PARKED).equals(key)) {
 				this.strings.put(setKey, "r-new2");
 			}
 		};
 
-		this.store.clearSessionCurrent("s-legacy-set", "r-1");
+		this.store.clearSessionCurrent("s-legacy-set", RUN_1);
 
 		assertEquals("r-new2", this.store.sessionCurrentRunId("s-legacy-set"),
 				"老会话回退回填只能写仍指向本 runId 的 current，不得覆盖已换成他轮的 current");
@@ -346,13 +362,13 @@ class RunStoreSessionCurrentTest {
 
 	@Test
 	void clearOnlyDeletesMatchingRunId() {
-		this.store.markSessionCurrent("s-1", "r-1");
+		this.store.markSessionCurrent("s-1", RUN_1);
 
-		this.store.clearSessionCurrent("s-1", "r-2");
-		assertEquals("r-1", this.store.sessionCurrentRunId("s-1"));
+		this.store.clearSessionCurrent("s-1", RUN_2);
+		assertEquals(RUN_1, this.store.sessionCurrentRunId("s-1"));
 		verify(this.redis, never()).delete("ai:session:current:1:101:s-1");
 
-		this.store.clearSessionCurrent("s-1", "r-1");
+		this.store.clearSessionCurrent("s-1", RUN_1);
 		assertNull(this.store.sessionCurrentRunId("s-1"));
 	}
 
@@ -361,34 +377,35 @@ class RunStoreSessionCurrentTest {
 		when(this.redis.opsForValue()).thenThrow(new RuntimeException("boom"));
 
 		// 索引是体验优化：Redis 异常一律降级（log.warn/debug），不向上抛
-		assertDoesNotThrow(() -> this.store.markSessionCurrent("s-1", "r-1"));
-		assertDoesNotThrow(() -> this.store.renewSessionCurrent("s-1", "r-1"));
-		assertDoesNotThrow(() -> this.store.clearSessionCurrent("s-1", "r-1"));
+		assertDoesNotThrow(() -> this.store.markSessionCurrent("s-1", RUN_1));
+		assertDoesNotThrow(() -> this.store.renewSessionCurrent("s-1", RUN_1));
+		assertDoesNotThrow(() -> this.store.clearSessionCurrent("s-1", RUN_1));
 		assertNull(this.store.sessionCurrentRunId("s-1"));
 	}
 
 	@Test
 	void sameToolCallIdPutPendingTwiceKeepsSingleEntry() {
 		PendingToolCall first = pending("c-1", PendingToolCall.PENDING);
-		this.store.putPending("r-1", first);
+		this.store.putPending(RUN_1, first);
 
 		PendingToolCall rewrite = pending("c-1", PendingToolCall.FRONTEND_RESULT);
-		this.store.putPending("r-1", rewrite);
+		this.store.putPending(RUN_1, rewrite);
 
-		assertEquals(1, this.store.pendings("r-1").size());
-		assertEquals(PendingToolCall.FRONTEND_RESULT, this.store.pendings("r-1").get(0).getStatus());
+		assertEquals(1, this.store.pendings(RUN_1).size());
+		assertEquals(PendingToolCall.FRONTEND_RESULT, this.store.pendings(RUN_1).get(0).getStatus());
 	}
 
 	@Test
 	void newerTerminalRoundRestoresTheOlderSuspendedPointer() {
-		this.store.save(snapshot("r-parked", "s-1", RunSnapshot.SUSPENDED));
-		this.store.save(snapshot("r-next", "s-1", RunSnapshot.RUNNING));
-		when(this.setOps.members(this.store.sessionRunsKey("s-1"))).thenReturn(Set.of("r-parked", "r-next"));
+		this.store.save(snapshot(RUN_PARKED_S1, "s-1", RunSnapshot.SUSPENDED));
+		this.store.save(snapshot(RUN_NEXT_S1, "s-1", RunSnapshot.RUNNING));
+		when(this.setOps.members(this.store.sessionRunsKey("s-1")))
+			.thenReturn(Set.of(RUN_PARKED_S1, RUN_NEXT_S1));
 
-		this.store.save(snapshot("r-next", "s-1", RunSnapshot.DONE));
+		this.store.save(snapshot(RUN_NEXT_S1, "s-1", RunSnapshot.DONE));
 
-		assertEquals("r-parked", this.store.sessionCurrentRunId("s-1"));
-		this.store.save(snapshot("r-parked", "s-1", RunSnapshot.CANCELLED));
+		assertEquals(RUN_PARKED_S1, this.store.sessionCurrentRunId("s-1"));
+		this.store.save(snapshot(RUN_PARKED_S1, "s-1", RunSnapshot.CANCELLED));
 		assertNull(this.store.sessionCurrentRunId("s-1"));
 	}
 
@@ -401,18 +418,18 @@ class RunStoreSessionCurrentTest {
 		ZSetOperations<String, String> active = mock(ZSetOperations.class);
 		when(this.redis.opsForZSet()).thenReturn(active);
 
-		this.store.save(snapshot("r-parked", "s-1", RunSnapshot.SUSPENDED));
-		this.store.save(snapshot("r-next", "s-1", RunSnapshot.RUNNING));
+		this.store.save(snapshot(RUN_PARKED_S1, "s-1", RunSnapshot.SUSPENDED));
+		this.store.save(snapshot(RUN_NEXT_S1, "s-1", RunSnapshot.RUNNING));
 
 		// 活跃索引按最近一次活跃倒序：当前轮 r-next(20) 在前，r-parked(10) 在后。
 		Set<ZSetOperations.TypedTuple<String>> ordered = new LinkedHashSet<>();
-		ordered.add(ZSetOperations.TypedTuple.of("r-next", 20d));
-		ordered.add(ZSetOperations.TypedTuple.of("r-parked", 10d));
+		ordered.add(ZSetOperations.TypedTuple.of(RUN_NEXT_S1, 20d));
+		ordered.add(ZSetOperations.TypedTuple.of(RUN_PARKED_S1, 10d));
 		when(active.reverseRangeWithScores(this.store.sessionActiveKey("s-1"), 0, -1)).thenReturn(ordered);
 
-		this.store.save(snapshot("r-next", "s-1", RunSnapshot.DONE));
+		this.store.save(snapshot(RUN_NEXT_S1, "s-1", RunSnapshot.DONE));
 
-		assertEquals("r-parked", this.store.sessionCurrentRunId("s-1"));
+		assertEquals(RUN_PARKED_S1, this.store.sessionCurrentRunId("s-1"));
 		verify(this.setOps, never()).members(this.store.sessionRunsKey("s-1"));
 	}
 

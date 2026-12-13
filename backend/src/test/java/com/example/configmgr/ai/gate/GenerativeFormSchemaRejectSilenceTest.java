@@ -11,6 +11,7 @@ import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.FrontendToolGuard;
@@ -74,9 +75,9 @@ class GenerativeFormSchemaRejectSilenceTest {
 		}
 	}
 
-	private static final String RUN_ID = "run-form-schema-silence";
-
 	private static final String SESSION_ID = "s-form-schema-silence";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "form-schema-silence");
 
 	private static final String ILLEGAL_CALL_ID = "call-form-illegal";
 

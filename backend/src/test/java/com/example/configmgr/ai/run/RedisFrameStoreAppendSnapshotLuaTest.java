@@ -49,7 +49,7 @@ class RedisFrameStoreAppendSnapshotLuaTest {
     @BeforeEach
     void bindIdentity() {
         this.identity = RequestContextUtils.useContext(1L, 101L);
-        this.runId = "snapshot-lua-" + UUID.randomUUID();
+        this.runId = TestRunIds.of("conv-snapshot-lua", "snapshot-lua-" + UUID.randomUUID());
     }
 
     @AfterEach

@@ -62,9 +62,9 @@ import static org.mockito.Mockito.when;
  */
 class ResumeServiceLeaseTest {
 
-	private static final String RUN_ID = "run-lease-resume";
-
 	private static final String SESSION_ID = "s-lease-resume";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "lease-resume");
 
 	private static final String CALL_ID = "call-lease-resume";
 
@@ -695,7 +695,7 @@ class ResumeServiceLeaseTest {
 	 */
 	@Test
 	void unknownRunStillReleasesTheLeaseBecauseNobodyCanTakeOver() {
-		String missing = "run-l19-missing";
+		String missing = TestRunIds.of(SESSION_ID, "l19-missing");
 
 		ResumeService.ResumeResult result = this.service.resume(missing);
 

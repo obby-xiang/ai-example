@@ -32,7 +32,7 @@ import static org.mockito.Mockito.verify;
  */
 class SseChatEmitterUiSnapshotMaterializationTest {
 
-	private static final String RUN_ID = "run-emitter-snap";
+	private static final String RUN_ID = TestRunIds.of("conv-emitter-snap", "emitter-snap");
 
 	private RequestContextUtils.SafeCloseable identityScope;
 

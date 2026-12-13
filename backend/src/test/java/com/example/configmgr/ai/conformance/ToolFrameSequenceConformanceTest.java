@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.conformance;
 
 import com.example.configmgr.ai.gate.GateCalls;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.TestRunRegistryFactory;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.ConfirmGate;
@@ -87,9 +88,9 @@ import static org.mockito.Mockito.when;
  */
 class ToolFrameSequenceConformanceTest {
 
-	private static final String RUN_ID = "run-tool-frames";
-
 	private static final String SESSION_ID = "s-tool-frames";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "tool-frames");
 
 	private static final String CALL_ID = "call-tool-frames-1";
 

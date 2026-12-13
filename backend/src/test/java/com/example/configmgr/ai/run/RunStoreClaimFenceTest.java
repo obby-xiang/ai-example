@@ -12,6 +12,8 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -27,7 +29,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class RunStoreClaimFenceTest {
 
-	private static final String RUN_ID = "run-claim-fence";
+	private static final String SESSION_ID = "s-claim-fence";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "claim-fence");
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
@@ -128,6 +132,21 @@ class RunStoreClaimFenceTest {
 	}
 
 	@Test
+	void claimScriptKeysShareConversationSlot() {
+		assertThat(this.storeA.claimExecution(RUN_ID, "c-1", this.storeA.instanceId())).isTrue();
+
+		List<String> keys = this.fake.lastScriptKeys().stream().map(String::valueOf).toList();
+		assertThat(keys).as("认领脚本的四个键")
+			.containsExactly(this.storeA.claimKey(RUN_ID), this.storeA.pendingKey(RUN_ID),
+					this.storeA.fenceKey(RUN_ID), CancellationRegistry.cancelKey(RUN_ID));
+		assertThat(keys).allSatisfy(key -> assertThat(key).as("键形必须带会话槽")
+			.contains("{c:" + SESSION_ID + "}:" + RUN_ID));
+		int slot = FakeLeaseRedis.slot(this.storeA.claimKey(RUN_ID));
+		assertThat(keys).allSatisfy(key -> assertThat(FakeLeaseRedis.slot(key)).as("同槽：%s", key)
+			.isEqualTo(slot));
+	}
+
+	@Test
 	void claimWithoutALeaseKeepsThePreviousSemantics() {
 		// epoch == 0（本实例未持租）：E3 红线 —— 不看 fence，照旧认领
 		this.fake.strings.put(RunStore.runScopedKey(RunStore.FENCE_RUN_PREFIX, RUN_ID), "9");
@@ -180,7 +199,7 @@ class RunStoreClaimFenceTest {
 	private RunSnapshot snapshot(String status) {
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId(RUN_ID);
-		snapshot.setSessionId("s-claim-fence");
+		snapshot.setSessionId(SESSION_ID);
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		snapshot.setStatus(status);

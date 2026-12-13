@@ -5,6 +5,7 @@ import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.common.AiStateUnavailableException;
@@ -34,7 +35,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class InMemoryRunStoreContractTest {
 
-	private static final String RUN_ID = "run-atomic-settlement";
+	private static final String SETTLE_SESSION = "s-settle";
+
+	private static final String RUN_ID = TestRunIds.of(SETTLE_SESSION, "atomic-settlement");
 
 	private static final String CALL_ID = "call-settle";
 
@@ -133,13 +136,14 @@ class InMemoryRunStoreContractTest {
 			}
 		};
 
-		RunSnapshot snapshot = counting.createWithRequestExtraBody("run-create-once", "s-create-once",
+		String createOnceRun = TestRunIds.of("s-create-once", "create-once");
+		RunSnapshot snapshot = counting.createWithRequestExtraBody(createOnceRun, "s-create-once",
 				AiContext.empty(), List.of(), new MessageJsonCodec(), 7L, "test-model",
 				new RunSnapshot.FrozenParams(null, null, 1024, false), Map.of("k", "v"), "cid-1", "hi", 1_000L);
 
 		assertThat(saves).as("一次性构造后只 save 一次（updatedAt 只刷一次）").hasValue(1);
 		assertThat(snapshot.getUpdatedAtMs()).isPositive();
-		assertThat(counting.get("run-create-once")).as("单次 save 后快照可见").isNotNull();
+		assertThat(counting.get(createOnceRun)).as("单次 save 后快照可见").isNotNull();
 	}
 
 	@Test
@@ -147,20 +151,23 @@ class InMemoryRunStoreContractTest {
 		long zombieAgeMs = new AiProperties().getResume().getZombieAge().toMillis();
 		long dueA = 1_000_000L;
 		long dueC = 2_000_000L;
-		seedDue("run-due-a", dueA - zombieAgeMs);
-		seedDue("run-due-b", dueA - zombieAgeMs);
-		seedDue("run-due-c", dueC - zombieAgeMs);
+		String dueRunA = TestRunIds.of("s-due", "due-0");
+		String dueRunB = TestRunIds.of("s-due", "due-1");
+		String dueRunC = TestRunIds.of("s-due", "due-2");
+		seedDue(dueRunA, dueA - zombieAgeMs);
+		seedDue(dueRunB, dueA - zombieAgeMs);
+		seedDue(dueRunC, dueC - zombieAgeMs);
 
 		long now = 10_000_000L;
-		String memberA = RunKeyScope.indexMember(1L, 101L, "run-due-a");
+		String memberA = RunKeyScope.indexMember(1L, 101L, dueRunA);
 		List<RunStore.RecoveryCandidate> page = this.store.recoveryDueRecordsAfter(now, dueA, memberA, 10);
 
 		assertThat(page).as("游标模式不得把更高 score 的候选提前带出")
 			.extracting(candidate -> candidate.ref().runId())
-			.containsExactly("run-due-b");
+			.containsExactly(dueRunB);
 		assertThat(this.store.recoveryDueRecords(now, 10))
 			.extracting(candidate -> candidate.ref().runId())
-			.contains("run-due-a", "run-due-b", "run-due-c");
+			.contains(dueRunA, dueRunB, dueRunC);
 	}
 
 	@Test
@@ -184,7 +191,7 @@ class InMemoryRunStoreContractTest {
 			}
 			assertThat(settle.get(2, TimeUnit.SECONDS)).isTrue();
 
-			String decisionRun = "run-atomic-decision";
+			String decisionRun = TestRunIds.of("s-atomic-decision", "atomic-decision");
 			RunSnapshot snapshot = this.store.seedRun(decisionRun, "s-atomic-decision");
 			snapshot.setTenantId(1L);
 			snapshot.setUserId(101L);

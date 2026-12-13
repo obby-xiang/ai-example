@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.web;
 
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.TestRunRegistryFactory;
 import com.example.configmgr.ai.config.AiAvailability;
 import com.example.configmgr.ai.config.AiProperties;
@@ -60,9 +61,9 @@ import static org.mockito.Mockito.when;
  */
 class AiControllerEventsParkCloseTest {
 
-	private static final String RUN_ID = "run-park-close";
-
 	private static final String SESSION_ID = "s-park-close";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "park-close");
 
 	private static final String CALL_ID = "call-park-close-1";
 

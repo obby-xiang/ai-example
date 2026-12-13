@@ -78,9 +78,9 @@ import static org.mockito.Mockito.when;
  */
 class UpstreamErrorRetryPolicyTest {
 
-	private static final String RUN_ID = "run-upstream-policy";
-
 	private static final String SESSION_ID = "s-upstream-policy";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "upstream-policy");
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
@@ -418,7 +418,7 @@ class UpstreamErrorRetryPolicyTest {
 		verify(this.chatModel, times(1)).stream(any(Prompt.class));
 
 		// 锁存之后又来一条<b>真实</b>工具调用分片（无 finishReason）：这是新的工具轮，不是完成
-		String runId = "run-upstream-policy-tool-after-stop";
+		String runId = TestRunIds.of("s-upstream-policy-tool-after-stop", "tool-after-stop");
 		String sessionId = "s-upstream-policy-tool-after-stop";
 		seedRun(runId, sessionId);
 		when(this.chatModel.stream(any(Prompt.class)))
@@ -454,7 +454,7 @@ class UpstreamErrorRetryPolicyTest {
 			.containsEntry("terminalSignal", "finishReason=stop");
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.FAILED);
 
-		String runId = "run-upstream-policy-filter-after-stop";
+		String runId = TestRunIds.of("s-upstream-policy-filter-after-stop", "filter-after-stop");
 		String sessionId = "s-upstream-policy-filter-after-stop";
 		seedRun(runId, sessionId);
 		when(this.chatModel.stream(any(Prompt.class)))
@@ -491,10 +491,12 @@ class UpstreamErrorRetryPolicyTest {
 			when(this.chatModel.stream(any(Prompt.class)))
 				.thenReturn(Flux.error(httpBody(401, sensitiveBody)));
 
-			seedRun("run-upstream-log-sensitive", "s-upstream-log-sensitive");
-			runTurn("run-upstream-log-sensitive", "s-upstream-log-sensitive");
+			String sensitiveSession = "s-upstream-log-sensitive";
+			String sensitiveRun = TestRunIds.of(sensitiveSession, "log-sensitive");
+			seedRun(sensitiveRun, sensitiveSession);
+			runTurn(sensitiveRun, sensitiveSession);
 
-			String sensitiveLine = logLineFor(appender, "run-upstream-log-sensitive");
+			String sensitiveLine = logLineFor(appender, sensitiveRun);
 			assertThat(sensitiveLine).as("HTTP 状态保留").contains("HTTP 401");
 			assertThat(sensitiveLine).as("命中凭据 ⇒ 整段隐去，原文不落日志")
 				.doesNotContain(secret)
@@ -511,10 +513,12 @@ class UpstreamErrorRetryPolicyTest {
 			when(this.chatModel.stream(any(Prompt.class)))
 				.thenReturn(Flux.error(httpBody(502, longBody.toString())));
 
-			seedRun("run-upstream-log-long", "s-upstream-log-long");
-			runTurn("run-upstream-log-long", "s-upstream-log-long");
+			String longSession = "s-upstream-log-long";
+			String longRun = TestRunIds.of(longSession, "log-long");
+			seedRun(longRun, longSession);
+			runTurn(longRun, longSession);
 
-			String longLine = logLineFor(appender, "run-upstream-log-long");
+			String longLine = logLineFor(appender, longRun);
 			assertThat(longLine).as("HTTP 状态保留").contains("HTTP 502").contains("row-0-");
 			assertThat(longLine).as("body 折成单行（换行可伪造日志行）").doesNotContain("\n").doesNotContain("\r");
 			assertThat(longLine).as("超出上限的部分被截断且带标记").contains("(truncated, original body")

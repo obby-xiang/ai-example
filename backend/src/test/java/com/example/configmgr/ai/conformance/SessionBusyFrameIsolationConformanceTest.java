@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.conformance;
 
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.TestRunRegistryFactory;
 import com.example.configmgr.ai.config.AiAvailability;
 import com.example.configmgr.ai.config.AiProperties;
@@ -66,6 +67,8 @@ import static org.mockito.Mockito.when;
 class SessionBusyFrameIsolationConformanceTest {
 
 	private static final String SESSION_ID = "1001";
+
+	private static final String REATTACH_RUN_ID = TestRunIds.of(SESSION_ID, "reattach-endpoint");
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
@@ -350,16 +353,16 @@ class SessionBusyFrameIsolationConformanceTest {
 		// 重挂是 HTTP 数据面入口：在本身份作用域内 seed（快照带记录身份）+ 调用，
 		// 否则无上下文的归属复核按 fail-closed 判"不存在"。
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
-			RunSnapshot seeded = this.store.seedRun("run-reattach-endpoint", SESSION_ID);
+			RunSnapshot seeded = this.store.seedRun(REATTACH_RUN_ID, SESSION_ID);
 			// 替身的 seedRun 不读线程身份：显式钉上记录身份，与"HTTP 面必然带身份"同形
 			seeded.setTenantId(1L);
 			seeded.setUserId(101L);
-			this.store.seedArchive("run-reattach-endpoint",
-					FrameContract.fixture("start", 1L, "runId", "run-reattach-endpoint", "sessionId", SESSION_ID),
+			this.store.seedArchive(REATTACH_RUN_ID,
+					FrameContract.fixture("start", 1L, "runId", REATTACH_RUN_ID, "sessionId", SESSION_ID),
 					FrameContract.fixture("suspended", 2L));
-			this.store.get("run-reattach-endpoint").setStatus(RunSnapshot.SUSPENDED);
+			this.store.get(REATTACH_RUN_ID).setStatus(RunSnapshot.SUSPENDED);
 
-			ResponseEntity<?> reattached = this.controller.events("run-reattach-endpoint", 1L);
+			ResponseEntity<?> reattached = this.controller.events(REATTACH_RUN_ID, 1L);
 			assertThat(reattached.getStatusCode()).isEqualTo(HttpStatus.OK);
 			assertThat(reattached.getBody()).as("重挂成功时回体是 SSE 流（回放帧写在 controller 自建的 emitter 上）")
 					.isInstanceOf(SseEmitter.class);

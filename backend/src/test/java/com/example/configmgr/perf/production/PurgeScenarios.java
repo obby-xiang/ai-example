@@ -9,6 +9,7 @@ import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.session.AiSessionPurgeService;
 import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.session.SessionPurgeGuard;
@@ -129,7 +130,7 @@ final class PurgeScenarios {
 			support.require(dataset, "active_run_deferred", !deferred.complete() && !deferred.deferred().isEmpty(),
 					"active run remains deferred instead of being half-deleted");
 			support.require(dataset, "active_run_keys_retained", dataset.runIds.stream().allMatch(runId ->
-							support.redis.hasKey(RunStore.runScopedKey("ai:run:", support.cfg.tenantId, support.cfg.userId, runId))),
+							support.redis.hasKey(RunStore.runScopedKey("ai:run:", runId))),
 					"all active run snapshots remain");
 			support.require(dataset, "deferred_pending_retained",
 					support.identity(() -> fixture.pending.current(dataset.sessionId)) != null,
@@ -148,7 +149,7 @@ final class PurgeScenarios {
 						"retry after terminal completion removes the remaining run state");
 			}));
 			support.require(dataset, "terminal_run_keys_removed", dataset.runIds.stream().noneMatch(runId ->
-							support.redis.hasKey(RunStore.runScopedKey("ai:run:", support.cfg.tenantId, support.cfg.userId, runId))),
+							support.redis.hasKey(RunStore.runScopedKey("ai:run:", runId))),
 					"no active run key is half-deleted or left after terminal retry");
 			dataset.state = "measured";
 		}
@@ -231,7 +232,7 @@ final class PurgeScenarios {
 	private abstract static class Base implements ProductionScenario {
 		Manifest.Dataset seed(ProductionSupport support, Manifest.Dataset dataset, String status) {
 			Fixture fixture = fixture(support);
-			String runId = dataset.sessionId + "-run";
+			String runId = TestRunIds.of(dataset.sessionId, "purge");
 			dataset.runIds.add(runId);
 			support.identity(() -> {
 				RunSnapshot snapshot = new RunSnapshot();
@@ -248,10 +249,9 @@ final class PurgeScenarios {
 			for (String prefix : List.of("ai:run:", "ai:runstate:", "ai:pending:", "ai:claim:", "ai:ledger:",
 					"ai:idem:", "ai:seq:", "ai:xevents:", "ai:lease:run:", "ai:fence:run:", "ai:req:",
 					"ai:decided:", "ai:lease:epoch:")) {
-				support.own(dataset, RunStore.runScopedKey(prefix, support.cfg.tenantId, support.cfg.userId, runId));
+				support.own(dataset, RunStore.runScopedKey(prefix, runId));
 			}
-			support.own(dataset, RunStore.runScopedKey(CancellationRegistry.CANCEL_PREFIX,
-					support.cfg.tenantId, support.cfg.userId, runId));
+			support.own(dataset, RunStore.runScopedKey(CancellationRegistry.CANCEL_PREFIX, runId));
 			support.own(dataset, com.example.configmgr.perf.redis.KeyShapes.sessionRunsKey(
 					support.cfg.tenantId, support.cfg.userId, dataset.sessionId));
 			support.own(dataset, com.example.configmgr.perf.redis.KeyShapes.sessionActiveKey(

@@ -15,6 +15,7 @@ import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
@@ -77,11 +78,11 @@ import static org.mockito.Mockito.when;
  */
 class ToolResourceLockGateTest {
 
-	private static final String RUN_A = "run-lock-a";
-
-	private static final String RUN_B = "run-lock-b";
-
 	private static final String SESSION_ID = "s-lock";
+
+	private static final String RUN_A = TestRunIds.of(SESSION_ID, "lock-a");
+
+	private static final String RUN_B = TestRunIds.of(SESSION_ID, "lock-b");
 
 	private static final String CALL_ID = "call-lock-1";
 

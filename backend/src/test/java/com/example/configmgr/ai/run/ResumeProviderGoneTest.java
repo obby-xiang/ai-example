@@ -47,9 +47,9 @@ import static org.mockito.Mockito.when;
  */
 class ResumeProviderGoneTest {
 
-	private static final String RUN_ID = "run-provider-gone";
-
 	private static final String SESSION_ID = "s-provider-gone";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "provider-gone");
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 

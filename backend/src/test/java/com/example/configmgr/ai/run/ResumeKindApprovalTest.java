@@ -50,9 +50,9 @@ import static org.mockito.Mockito.when;
  */
 class ResumeKindApprovalTest {
 
-	private static final String RUN = "run-resume-kind";
-
 	private static final String SESSION = "s-resume-kind";
+
+	private static final String RUN = TestRunIds.of(SESSION, "resume-kind");
 
 	private static final String CALL = "call-resume-kind";
 

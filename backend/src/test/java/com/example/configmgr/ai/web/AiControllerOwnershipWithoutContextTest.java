@@ -11,6 +11,7 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.StartupResumeRunner;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.common.ErrorCodes;
@@ -54,7 +55,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 class AiControllerOwnershipWithoutContextTest {
 
-	private static final String RUN_ID = "run-legacy-no-context";
+	private static final String CID = "conv-legacy-no-context";
+
+	private static final String RUN_ID = TestRunIds.of(CID, "legacy-no-context");
 
 	private final RunStore store = mock(RunStore.class);
 
@@ -86,10 +89,11 @@ class AiControllerOwnershipWithoutContextTest {
 
 		try (RunIdentityScope.Scope ignored = RunIdentityScope.denied()) {
 			this.mvc.perform(get("/api/ai/runs/{runId}", RUN_ID))
-				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.data.exists").value(false));
+				.andExpect(status().isNotFound())
+				.andExpect(jsonPath("$.code").value(ErrorCodes.UNKNOWN_RUN));
 		}
 
+		verify(this.store, never()).get(anyString());
 		verify(this.resumeService, never()).describe(anyString());
 	}
 
@@ -104,13 +108,14 @@ class AiControllerOwnershipWithoutContextTest {
 				.andExpect(jsonPath("$.cancelled").value(false));
 		}
 
+		verify(this.store, never()).get(anyString());
 		verify(this.cancellations, never()).cancel(anyString(), anyString());
 	}
 
 	private static RunSnapshot legacySnapshot() {
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId(RUN_ID);
-		snapshot.setSessionId("s-legacy-no-context");
+		snapshot.setSessionId(CID);
 		snapshot.setTenantId(0L);
 		snapshot.setUserId(0L);
 		snapshot.setStatus(RunSnapshot.RUNNING);

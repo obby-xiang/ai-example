@@ -8,6 +8,7 @@ import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.InputSanitizer;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.ResilientChatService;
+import com.example.configmgr.ai.run.RunIds;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
@@ -66,6 +67,8 @@ class AiControllerChatModelTest {
 
 	private final AiConfigService configService = mock(AiConfigService.class);
 
+	private final SessionGate sessionGate = mock(SessionGate.class);
+
 	private final AiController controller = controller();
 
 	@Test
@@ -117,6 +120,19 @@ class AiControllerChatModelTest {
 	}
 
 	@Test
+	void runIdCarriesSessionId() {
+		ResponseEntity<?> response = this.controller.chat(
+				new AiChatRequest(SESSION, "你好", null, null, null, null, null, null, null));
+
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+		ArgumentCaptor<String> runId = ArgumentCaptor.forClass(String.class);
+		verify(this.sessionGate).acquire(org.mockito.ArgumentMatchers.eq(SESSION), runId.capture());
+		assertThat(RunIds.isValid(runId.getValue())).as("runId 必须是 <cid>.<canonical-uuid>：%s", runId.getValue())
+			.isTrue();
+		assertThat(RunIds.conversationIdOf(runId.getValue())).as("runId 必须自带会话").isEqualTo(SESSION);
+	}
+
+	@Test
 	void unknownJsonKeyIsIgnoredByProductionObjectMapper() throws Exception {
 		// 当前 mapper 配置 FAIL_ON_UNKNOWN_PROPERTIES=false：未知键被忽略，请求照常进入控制器。
 		// 共享工厂已绑定生产同款 mapper，断言对应真实部署行为。
@@ -150,7 +166,7 @@ class AiControllerChatModelTest {
 		AiController built = new AiController(availability, providerOf(this.service),
 				providerOf((com.example.configmgr.ai.run.ResumeService) null),
 				providerOf((com.example.configmgr.ai.run.StartupResumeRunner) null), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), mock(SessionGate.class), mock(ConfirmGate.class),
+				mock(ChatMemoryRepository.class), this.sessionGate, mock(ConfirmGate.class),
 				mock(RunStore.class), this.runRegistry, mock(CancellationRegistry.class), redisAvailability,
 				directExecutor(), this.properties, mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));

@@ -81,15 +81,15 @@ import static org.mockito.Mockito.when;
  */
 class CancelFinalizeHandoffTest {
 
-	private static final String RUN_ID = "run-cancel-finalize";
-
 	private static final String SESSION_ID = "s-cancel-finalize";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "cancel-finalize");
 
 	private static final String CALL_ID = "call-cancel-finalize";
 
-	private static final String DONE_RUN = "run-cancel-finalize-done";
+	private static final String DONE_RUN = TestRunIds.of(SESSION_ID, "cancel-finalize-done");
 
-	private static final String FAILED_RUN = "run-cancel-finalize-failed";
+	private static final String FAILED_RUN = TestRunIds.of(SESSION_ID, "cancel-finalize-failed");
 
 	private static final String OTHER_RUN = "run-other-turn";
 

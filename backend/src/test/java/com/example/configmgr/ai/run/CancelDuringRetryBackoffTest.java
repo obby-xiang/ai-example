@@ -87,9 +87,9 @@ import static org.mockito.Mockito.when;
 @ExtendWith(TenantContextExtension.class)
 class CancelDuringRetryBackoffTest {
 
-	private static final String RUN_ID = "run-cancel-retry-backoff";
-
 	private static final String SESSION_ID = "s-cancel-retry-backoff";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "cancel-retry-backoff");
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 

@@ -37,7 +37,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * <li><b>键形</b>：{@code ai:observed:<tenantId>:<userId>:<runId>}（HASH；field = {@code toolCallId}，
  * value = {@code <atMs>|<instanceId>|<randomOwnerToken>}）。身份段来自 {@code TenantKeyScope#scoped}（与
  * {@code ai:beat:} / {@code ai:activity:} 同族）；<b>裸前缀、不带
- * {@code {run:<runId>}} tag</b> —— 只进单键命令/单键脚本（{@code EVAL} 只有一把 KEYS，
+ * run 会话槽 {@code {c:<escaped-cid>}} tag</b> —— 只进单键命令/单键脚本（{@code EVAL} 只有一把 KEYS，
  * Cluster 下天然同槽）。<b>无身份上下文时不拼键</b>：{@link TenantKeyScope#scoped} 直接抛
  * {@link IllegalStateException}（fail-closed），不存在无身份键形或 legacy 命名空间；
  * <b>跨租户同 runId 不共享观测位</b>（身份段进键，进程内退化表也按整键分槽）；</li>
@@ -76,7 +76,7 @@ public class SettlementObservationStore {
      * <p>为什么必须原子：两条独立命令时"写成功、过期失败"会留下<b>永不过期</b>的键
      * （复审 C-1 的探针实测）。脚本在 Redis 内一次执行，二者要么都生效、要么都没发生；
      * 且"已存在但没 TTL"的旧墓碑也会在这一步被补上。
-     * 只有一把 KEYS ⇒ 不是多键脚本、不需要 {@code {run:<runId>}} tag。
+     * 只有一把 KEYS ⇒ 不是多键脚本、不需要 run 会话槽 {@code {c:<escaped-cid>}} tag。
      */
     private static final RedisScript<Long> OBSERVE_SCRIPT = new DefaultRedisScript<>(
             "local claimed = redis.call('HSETNX', KEYS[1], ARGV[1], ARGV[2])\n" //

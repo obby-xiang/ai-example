@@ -39,7 +39,7 @@ import static org.mockito.Mockito.when;
  */
 class RunStoreFencedWriteTest {
 
-	private static final String RUN_ID = "run-fence";
+	private static final String RUN_ID = TestRunIds.of("conv-fence", "fence");
 
 	private static final String RUN_KEY;
 
@@ -380,7 +380,7 @@ class RunStoreFencedWriteTest {
 		assertThat(this.appender.list).as("现行日志按具体拒写动作/原因可观测")
 			.anySatisfy(event -> assertThat(event.getFormattedMessage())
 				.contains("refused snapshot write")
-				.contains("runId=run-fence")
+				.contains("runId=" + RUN_ID)
 				.contains("snapshot already cancelled"));
 		assertThat(this.appender.list).as("fence 未推进 + 已是取消态：不得误报 STALE_EPOCH")
 			.noneMatch(event -> event.getFormattedMessage().contains("STALE_EPOCH"));

@@ -36,7 +36,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class DeltaFrameSplitLimitGuardTest {
 
-	private static final String RUN_ID = "run-delta-split";
+	private static final String CONVERSATION_ID = "s-delta-split";
+
+	private static final String RUN_ID = TestRunIds.of(CONVERSATION_ID, "delta-split");
 
 	private static final String MESSAGE_ID = "assistant-" + RUN_ID;
 

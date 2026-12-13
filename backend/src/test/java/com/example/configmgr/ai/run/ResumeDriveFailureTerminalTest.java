@@ -45,9 +45,9 @@ import static org.mockito.Mockito.when;
  */
 class ResumeDriveFailureTerminalTest {
 
-	private static final String RUN_ID = "run-drive-failure";
-
 	private static final String SESSION_ID = "s-drive-failure";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "drive-failure");
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 

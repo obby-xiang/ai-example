@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.feedback.RedisFeedbackStore;
 import com.example.configmgr.ai.observe.SettlementObservationStore;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.TestRunIds;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -23,8 +24,8 @@ import static org.mockito.Mockito.when;
  * 跨租户同 id 的三条"不共享"底线（租户任务 2 收尾组的最小单点）。
  *
  * <ol>
- * <li>{@code ai:cancel:<runId>}：两个身份各自生成同一个 runId 是合法的，取消旗标必须<b>各自一份</b>；</li>
- * <li>{@code ai:observed:<runId>}：结算观测位同理（跨身份共享会让别人的结算行被永久让位）；</li>
+ * <li>{@code ai:cancel:{c:<cid>}:<runId>}：不同 run 的取消旗标必须<b>各自一份</b>；</li>
+ * <li>{@code ai:observed:<tenant>:<user>:<runId>}：结算观测位按身份单键，跨身份不得共享；</li>
  * <li>{@code ai:fb}：两个身份用同一个 sessionId，销毁 A 的会话<b>不得</b>删掉 B 的反馈 HASH。</li>
  * </ol>
  *
@@ -36,9 +37,11 @@ class TenantCancelAndFeedbackIsolationTest {
 
 	private static final TenantUser TENANT_B = new TenantUser(2L, 201L);
 
-	private static final String RUN_ID = "run-shared-id";
-
 	private static final String SESSION_ID = "sess-shared";
+
+	private static final String RUN_A = TestRunIds.of(SESSION_ID, "tenant-a");
+
+	private static final String RUN_B = TestRunIds.of(SESSION_ID, "tenant-b");
 
 	@Test
 	void crossTenantSameRunIdCancelAndSameSessionIdFeedbackStayIsolated() {
@@ -55,13 +58,13 @@ class TenantCancelAndFeedbackIsolationTest {
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A.tenantId(),
 				TENANT_A.userId())) {
-			registry.cancel(RUN_ID, "inst-a");
-			softly.assertThat(registry.cancelState(RUN_ID)).as("A 自己发起的取消必须可见")
+			registry.cancel(RUN_A, "inst-a");
+			softly.assertThat(registry.cancelState(RUN_A)).as("A 自己发起的取消必须可见")
 				.isEqualTo(CancellationRegistry.CancelState.CANCELLED);
 		}
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B.tenantId(),
 				TENANT_B.userId())) {
-			softly.assertThat(registry.cancelState(RUN_ID)).as("B 不得看到 A 的取消旗标（同 runId 不是共享证明）")
+			softly.assertThat(registry.cancelState(RUN_B)).as("B 不得看到 A 的取消旗标")
 				.isEqualTo(CancellationRegistry.CancelState.NOT_CANCELLED);
 		}
 	}
@@ -71,12 +74,12 @@ class TenantCancelAndFeedbackIsolationTest {
 		boolean claimedByA;
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A.tenantId(),
 				TENANT_A.userId())) {
-			claimedByA = store.claim(RUN_ID, "call-1").claimed();
+			claimedByA = store.claim(RUN_A, "call-1").claimed();
 		}
 		boolean claimedByB;
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B.tenantId(),
 				TENANT_B.userId())) {
-			claimedByB = store.claim(RUN_ID, "call-1").claimed();
+			claimedByB = store.claim(RUN_B, "call-1").claimed();
 		}
 
 		softly.assertThat(claimedByA).isTrue();

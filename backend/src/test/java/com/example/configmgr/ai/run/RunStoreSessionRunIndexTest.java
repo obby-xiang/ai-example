@@ -29,7 +29,7 @@ class RunStoreSessionRunIndexTest {
 
 	private static final String SESSION = "s-index";
 
-	private static final String RUN = "run-index-1";
+	private static final String RUN = TestRunIds.of(SESSION, "index-1");
 
 	private static final long TENANT_A = 1L;
 
@@ -87,30 +87,33 @@ class RunStoreSessionRunIndexTest {
 	/** 索引按 (身份, sessionId) 分桶：同 sessionId/同 runId 跨身份、以及同身份不同会话都互不污染。 */
 	@Test
 	void sessionIndexIsIdentityAndSessionScoped() throws Exception {
-		createAs(TENANT_A, USER_A, "run-a", SESSION);
-		createAs(TENANT_B, USER_B, "run-b", SESSION);
-		createAs(TENANT_A, USER_A, "run-c", "s-other");
+		String runA = TestRunIds.of(SESSION, "a");
+		String runB = TestRunIds.of(SESSION, "b");
+		String runC = TestRunIds.of("s-other", "c");
+		createAs(TENANT_A, USER_A, runA, SESSION);
+		createAs(TENANT_B, USER_B, runB, SESSION);
+		createAs(TENANT_A, USER_A, runC, "s-other");
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A, USER_A)) {
-			assertThat(this.store.sessionRunIds(SESSION)).containsExactly("run-a");
-			assertThat(this.store.sessionRunIds("s-other")).containsExactly("run-c");
+			assertThat(this.store.sessionRunIds(SESSION)).containsExactly(runA);
+			assertThat(this.store.sessionRunIds("s-other")).containsExactly(runC);
 		}
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B, USER_B)) {
 			assertThat(this.store.sessionRunIds(SESSION)).as("B 读取同 sessionId 只看到自己的成员")
-				.containsExactly("run-b");
+				.containsExactly(runB);
 		}
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A, USER_A)) {
-			this.store.deleteRun("run-a");
+			this.store.deleteRun(runA);
 		}
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A, USER_A)) {
 			assertThat(this.store.sessionRunIds(SESSION)).isEmpty();
-			assertThat(this.store.sessionRunIds("s-other")).as("其他会话不受影响").containsExactly("run-c");
+			assertThat(this.store.sessionRunIds("s-other")).as("其他会话不受影响").containsExactly(runC);
 		}
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B, USER_B)) {
 			assertThat(this.store.sessionRunIds(SESSION)).as("B 的成员不受 A 的删除影响")
-				.containsExactly("run-b");
+				.containsExactly(runB);
 		}
 	}
 

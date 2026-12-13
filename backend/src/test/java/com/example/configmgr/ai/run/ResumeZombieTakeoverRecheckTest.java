@@ -58,9 +58,9 @@ import static org.mockito.Mockito.when;
  */
 class ResumeZombieTakeoverRecheckTest {
 
-	private static final String RUN_ID = "run-zombie-recheck";
-
 	private static final String SESSION_ID = "s-zombie-recheck";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "zombie-recheck");
 
 	private final AiProperties properties = new AiProperties();
 

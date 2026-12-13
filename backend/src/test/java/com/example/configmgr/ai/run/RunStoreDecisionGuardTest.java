@@ -24,7 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class RunStoreDecisionGuardTest {
 
-	private static final String RUN_ID = "run-decided";
+	private static final String RUN_ID = TestRunIds.of("conv-decided", "decided");
 
 	private static final String CALL_ID = "call-1";
 

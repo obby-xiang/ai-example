@@ -16,8 +16,6 @@ import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
-import io.lettuce.core.RedisFuture;
-import io.lettuce.core.cluster.api.async.RedisClusterAsyncCommands;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
@@ -44,14 +42,14 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 
 /**
  * 会话销毁（{@code DELETE /api/ai/session/{sessionId}} 的本体）。
  *
  * <h2>身份隔离（2026-10-30，租户任务 2）</h2>
- * 销毁是<b>身份内</b>的操作：run/session 数据键都带 {@code tenantId/userId}（{@link TenantKeyScope}，
- * run 级键是带身份的 hash tag），跨租户/跨用户即使 sessionId 相同也互不可见、互不删除。
+ * 销毁是<b>身份内</b>的操作：run 级键按会话槽 {@code {c:<escaped-cid>}:<runId>} 落同一槽，
+ * session/beat/activity/observed 等会话级键保持 {@code tenantId/userId} 单键边界
+ * （{@link TenantKeyScope}），跨租户/跨用户即使 sessionId 相同也互不可见、互不删除。
  * 销毁<b>不读</b>全局 {@code ai:runs}：轮次候选来自本身份的 session→runs SET、
  * session:active ZSET 与会话门/current 点名（键面均已带身份），
  * 因此既不需要扫描租户列表，也没有跨身份过滤面。
@@ -116,7 +114,7 @@ import java.util.concurrent.CompletableFuture;
  *
  * <h2>活跃 run</h2>
  * 非终态快照（或会话门仍指向它）= 活跃：先 {@link CancellationRegistry#cancel}（已取消则跳过，
- * 不重复副作用），再在短窗口内等它落终态。落不了终态的 run <b>不删 15 键</b>（会被正在收尾的
+ * 不重复副作用），再在短窗口内等它落终态。落不了终态的 run <b>不删 16 键</b>（会被正在收尾的
  * 写回/重启续跑复活），列入 {@code deferred}；结果 {@code complete=false}，pending 保留由调度
  * 在终态后补删。记忆写回由 {@link SessionPurgeGuard} 单独拦截（终局 {@code saveAll} 不再复活历史）。
  *
@@ -199,7 +197,7 @@ public class AiSessionPurgeService {
 
     /**
      * 取消收尾的窄入口（F3）：取消旗标写完之后，驱动进程已死的轮次没有任何人写终态 ——
-     * 只等 {@code awaitTerminal} 必然超时，15 键会被反复延后（pending 与守卫只在重试/真实用户活动时
+     * 只等 {@code awaitTerminal} 必然超时，16 键会被反复延后（pending 与守卫只在重试/真实用户活动时
      * 按 24h 滑动续期，停止活动后随整组会话数据到期）。**字段注入 + ObjectProvider** 保持构造器签名（多份既有用例
      * 直接 {@code new}），也不把销毁流程与 AI 运行面的创建顺序耦合；未装配（轻装配/单测）时
      * 保持旧行为：只写旗标 + 等一个短窗口。
@@ -258,7 +256,7 @@ public class AiSessionPurgeService {
     }
 
     /**
-     * 延后删除的活跃 run（终态后重试同一端点即可补删 15 键）。
+     * 延后删除的活跃 run（终态后重试同一端点即可补删 16 键）。
      */
     public record DeferredView(String runId, String status, String reason) {
     }
@@ -497,7 +495,7 @@ public class AiSessionPurgeService {
 
     private DeletionViews deleteAllTargets(PurgeExecution execution, Enumeration current, List<String> errors,
                                            List<String> warnings) {
-        // Redis 面：记忆 → 按 run 删 15 键 → 上下文 → 会话记录/草稿
+        // Redis 面：记忆 → 按 run 删 16 键 → 上下文 → 会话记录/草稿
         // → 最后才删 sessionRuns/sessionActive/sessionCurrent 三把发现键（仅当主体无错误且无 defer）。
         // 状态刷新阶段读到的终态快照随枚举结果带下来：删除阶段对同一把键不再整份重读
         // （活跃轮不受影响 —— 它们仍要重新读一次判活，见 deleteOrDefer）。
@@ -1200,7 +1198,7 @@ public class AiSessionPurgeService {
             try {
                 latest = this.runStore.get(target.runId());
             } catch (RuntimeException ex) {
-                // 读不出来就保守地不删（15 键删一半比延后更糟）；重试时再判。
+                // 读不出来就保守地不删（16 键删一半比延后更糟）；重试时再判。
                 deferred.add(new DeferredView(target.runId(), target.status(), "STATUS_UNREADABLE"));
                 runViews.add(new RunView(target.runId(), target.status(), true, false, true));
                 errors.add("run[" + target.runId() + "]: 读状态失败（" + safeFailure() + "）");
@@ -1238,7 +1236,7 @@ public class AiSessionPurgeService {
             runViews.add(new RunView(target.runId(), status, false, true, false));
         } catch (RuntimeException ex) {
             log.warn("purge run key deletion failed runId={} (retryable)", target.runId(), ex);
-            errors.add("run[" + target.runId() + "]: 15 键删除失败（可重试）：" + safeFailure());
+            errors.add("run[" + target.runId() + "]: 16 键删除失败（可重试）：" + safeFailure());
             runViews.add(new RunView(target.runId(), status, false, false, false));
         }
     }
@@ -1261,8 +1259,9 @@ public class AiSessionPurgeService {
     }
 
     /**
-     * 15 键之外的观测/取消键与帧附加键。单键 DEL 在受管连接的 Lettuce async 回调内统一等待；
-     * xack 的固定 run HASH 在此精确删除，旧动态 token 键仍按原短 TTL 退出。
+     * 16 键之外的观测/取消键与帧附加键。逐键 DEL 在受管连接的 pipeline 内执行，
+     * standalone 与 Cluster 走同一实现；xack 的固定 run HASH 在此精确删除，
+     * 旧动态 token 键仍按原短 TTL 退出。
      */
     private void deleteObservabilityKeys(PurgeExecution execution, String runId, List<String> errors) {
         execution.checkpoint("DELETE_RUN_ANCHORS");
@@ -1270,25 +1269,20 @@ public class AiSessionPurgeService {
                 this.cancellations.keyFor(runId), TenantKeyScope.scoped(OBSERVED_PREFIX, runId),
                 RunStore.runScopedKey("ai:xtrim:", runId), RunStore.runScopedKey("ai:xack:", runId));
         try {
-            List<Long> results = this.redis.execute((RedisCallback<List<Long>>) connection -> {
-                Object nativeConnection = connection.getNativeConnection();
-                if (!(nativeConnection instanceof RedisClusterAsyncCommands<?, ?>)) {
-                    throw new IllegalStateException("Lettuce cluster async commands unavailable");
-                }
-                RedisClusterAsyncCommands<byte[], byte[]> async =
-                        (RedisClusterAsyncCommands<byte[], byte[]>) nativeConnection;
-                List<RedisFuture<Long>> futures = new ArrayList<>(CollectionUtils.size(keys));
+            List<Object> results = this.redis.executePipelined((RedisCallback<Object>) connection -> {
                 for (String key : keys) {
-                    futures.add(async.del(key.getBytes(StandardCharsets.UTF_8)));
+                    connection.keyCommands().del(key.getBytes(StandardCharsets.UTF_8));
                 }
-                CompletableFuture<?>[] waits = futures.stream().map(RedisFuture::toCompletableFuture)
-                        .toArray(CompletableFuture<?>[]::new);
-                CompletableFuture.allOf(waits).join();
-                execution.checkDeadline();
-                return futures.stream().map(future -> future.toCompletableFuture().join()).toList();
+                return null;
             });
             if (results == null || CollectionUtils.size(results) < CollectionUtils.size(keys)) {
                 errors.add("run[" + runId + "]: 观测/帧附加键删除回包不完整（可重试）");
+                return;
+            }
+            for (int index = 0; index < CollectionUtils.size(keys); index++) {
+                if (!(results.get(index) instanceof Number)) {
+                    errors.add("run[" + runId + "]: 观测/帧附加键删除结果不可知（可重试）：" + keys.get(index));
+                }
             }
         } catch (RuntimeException ex) {
             log.warn("observability key deletion failed runId={} (result unknown, retryable)", runId, ex);

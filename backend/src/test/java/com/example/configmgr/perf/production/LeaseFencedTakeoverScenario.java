@@ -12,6 +12,7 @@ import java.util.concurrent.Future;
 import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.perf.redis.Manifest;
 import com.example.configmgr.perf.redis.RedisSlots;
 
@@ -24,11 +25,11 @@ final class LeaseFencedTakeoverScenario implements ProductionScenario {
 
 	@Override
 	public Manifest.Dataset generate(ProductionSupport support, Manifest.Dataset dataset) {
-		String runId = dataset.sessionId + "-run";
+		String runId = TestRunIds.of(dataset.sessionId, "lease");
 		dataset.runIds.add(runId);
-		String lease = RunStore.runScopedKey("ai:lease:run:", support.cfg.tenantId, support.cfg.userId, runId);
-		String epoch = RunStore.runScopedKey("ai:lease:epoch:", support.cfg.tenantId, support.cfg.userId, runId);
-		String fence = RunStore.runScopedKey("ai:fence:run:", support.cfg.tenantId, support.cfg.userId, runId);
+		String lease = RunStore.runScopedKey("ai:lease:run:", runId);
+		String epoch = RunStore.runScopedKey("ai:lease:epoch:", runId);
+		String fence = RunStore.runScopedKey("ai:fence:run:", runId);
 		support.own(dataset, lease);
 		support.own(dataset, epoch);
 		support.own(dataset, fence);

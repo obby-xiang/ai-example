@@ -10,10 +10,13 @@ import com.example.configmgr.ai.run.FrameStore;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.session.SessionGate;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.job.service.JobWatchdog;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -35,6 +38,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -61,9 +65,9 @@ import static org.mockito.Mockito.when;
  */
 class AiControllerEventsPreparingTest {
 
-	private static final String RUN_ID = "run-preparing";
-
 	private static final String SESSION_ID = "s-preparing";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "preparing");
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
@@ -71,6 +75,8 @@ class AiControllerEventsPreparingTest {
 	private final RunStore store = mock(RunStore.class);
 
 	private final RunRegistry registry = mock(RunRegistry.class);
+
+	private final SessionGate sessionGate = mock(SessionGate.class);
 
 	private final AiProperties properties = new AiProperties();
 
@@ -80,20 +86,32 @@ class AiControllerEventsPreparingTest {
 
 	private AiController controller;
 
+	private RequestContextUtils.SafeCloseable tenantScope;
+
 	@BeforeEach
 	void setUp() {
+		this.tenantScope = RequestContextUtils.useContext(1L, 101L);
 		this.controller = new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
-				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class),
+				mock(ChatMemory.class), mock(ChatMemoryRepository.class), this.sessionGate,
 				mock(ConfirmGate.class), this.store, this.registry, this.cancellations,
 				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), this.properties,
 				mock(Environment.class), mock(JobWatchdog.class));
 		ReflectionTestUtils.setField(this.controller, "frameStore", this.frameStore);
+		// 快照未建时，会话门里"当前这一轮"是唯一的归属证明；默认视为正是本 runId。
+		when(this.sessionGate.currentRunIdStrict(SESSION_ID)).thenReturn(RUN_ID);
 		// registry 必须给出真实写出器替身：否则终帧归档已存在的 200 回放分支会 NPE。
 		SseChatEmitter out = mock(SseChatEmitter.class);
 		when(out.replayAndAttachWithStatus(any(), any(), anyBoolean()))
 				.thenReturn(new SseChatEmitter.ReplayResult(1, false, false));
 		when(this.registry.of(RUN_ID)).thenReturn(out);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
+	}
+
+	@AfterEach
+	void tearDown() {
+		if (this.tenantScope != null) {
+			this.tenantScope.close();
+		}
 	}
 
 	@Test
@@ -147,6 +165,34 @@ class AiControllerEventsPreparingTest {
 
 		assertThat(response.getStatusCode().value()).as("回放路径仍是 200 SSE").isEqualTo(200);
 		assertThat(response.getBody()).isInstanceOf(SseEmitter.class);
+	}
+
+	@Test
+	void eventsAllowsOwnedPreparingRun() {
+		long startedAtMs = System.currentTimeMillis() - 5_000L;
+		armArchive(List.of(startFrame(startedAtMs)), 1L);
+
+		ResponseEntity<?> response = this.controller.events(RUN_ID, null);
+
+		assertThat(response.getStatusCode().value()).as("会话门证明这一轮正在准备 ⇒ 202").isEqualTo(202);
+		@SuppressWarnings("unchecked")
+		Map<String, Object> body = (Map<String, Object>) response.getBody();
+		assertThat(body).containsEntry("preparing", true).containsEntry("runId", RUN_ID);
+		verify(this.sessionGate, org.mockito.Mockito.atLeastOnce()).currentRunIdStrict(SESSION_ID);
+	}
+
+	@Test
+	void eventsRejectsForeignPreparingRun() {
+		armArchive(List.of(startFrame(System.currentTimeMillis())), 1L);
+		when(this.sessionGate.currentRunIdStrict(SESSION_ID))
+			.thenReturn(TestRunIds.of(SESSION_ID, "another-run"));
+
+		ResponseEntity<?> response = this.controller.events(RUN_ID, null);
+
+		assertThat(response.getStatusCode().value()).as("会话门当前不是这一轮 ⇒ 按不存在回答").isEqualTo(404);
+		@SuppressWarnings("unchecked")
+		Map<String, Object> body = (Map<String, Object>) response.getBody();
+		assertThat(body).containsEntry("code", ErrorCodes.UNKNOWN_RUN);
 	}
 
 	@Test

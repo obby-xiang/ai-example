@@ -11,6 +11,7 @@ import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.ResumeTestFixture;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -57,9 +58,9 @@ import static org.mockito.Mockito.verify;
 @ExtendWith(TenantContextExtension.class)
 class AiResumeExactProviderBindingTest {
 
-	private static final String RUN_ID = "run-exact-binding";
-
 	private static final String SESSION_ID = "s-exact-binding";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "exact-binding");
 
 	private static final String SHARED_MODEL = "shared-model";
 

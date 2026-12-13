@@ -39,9 +39,9 @@ import static org.mockito.Mockito.when;
  */
 class ResumeHandoffIdentityTest {
 
-	private static final String RUN_ID = "run-resume-identity";
-
 	private static final String SESSION_ID = "s-resume-identity";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "resume-identity");
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 

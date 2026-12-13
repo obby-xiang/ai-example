@@ -7,6 +7,7 @@ import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -37,9 +38,9 @@ import static org.mockito.Mockito.when;
  */
 class ConfirmGateToolKindTest {
 
-	private static final String RUN = "run-kind-gate";
-
 	private static final String SESSION = "s-kind-gate";
+
+	private static final String RUN = TestRunIds.of(SESSION, "kind-gate");
 
 	private static final String CALL = "call-kind-gate";
 

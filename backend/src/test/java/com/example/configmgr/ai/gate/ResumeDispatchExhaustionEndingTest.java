@@ -9,6 +9,7 @@ import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
@@ -62,9 +63,9 @@ import static org.mockito.Mockito.when;
  */
 class ResumeDispatchExhaustionEndingTest {
 
-	private static final String RUN_ID = "run-dispatch-ending";
-
 	private static final String SESSION_ID = "s-dispatch-ending";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "dispatch-ending");
 
 	private static final String CALL_ID = "call-dispatch-ending";
 

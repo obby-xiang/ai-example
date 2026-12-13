@@ -20,6 +20,8 @@ import static org.mockito.Mockito.when;
 
 class RedisFrameStoreTerminalKeyTest {
 
+    private static final String RUN_ID = TestRunIds.of("s-frame-slot", "run-slot");
+
     @Test
     void appendScriptUsesNineKeysInTheSameRunSlot() {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
@@ -33,18 +35,18 @@ class RedisFrameStoreTerminalKeyTest {
             Map<String, Object> frame = new LinkedHashMap<>();
             frame.put("type", "delta");
 
-            FrameStore.AppendResult result = store.appendAndAllocateSeq("run-slot", frame,
+            FrameStore.AppendResult result = store.appendAndAllocateSeq(RUN_ID, frame,
                     RedisFrameStoreTerminalKeyTest::payload, 0L);
 
             assertThat(result.seq()).isEqualTo(1L);
-            assertThat(scriptKeys.get()).containsExactly(store.seqKey("run-slot"), store.streamKey("run-slot"),
-                    RunStore.runScopedKey(RedisFrameStore.ACK_PREFIX, "run-slot"), store.trimKey("run-slot"),
-                    RunStore.runScopedKey(RunStore.FENCE_RUN_PREFIX, "run-slot"),
-                    RunStore.runScopedKey(RunStore.RUN_STATE_PREFIX, "run-slot"),
-                    RunStore.runScopedKey(RunStore.RUN_PREFIX, "run-slot"),
-                    RunStore.runScopedKey(RunStore.UI_SNAPSHOT_PREFIX, "run-slot"),
-                    RunStore.runScopedKey(RunStore.UI_SNAPSHOT_VERSION_PREFIX, "run-slot"));
-            int slot = FakeLeaseRedis.slot(store.streamKey("run-slot"));
+            assertThat(scriptKeys.get()).containsExactly(store.seqKey(RUN_ID), store.streamKey(RUN_ID),
+                    RunStore.runScopedKey(RedisFrameStore.ACK_PREFIX, RUN_ID), store.trimKey(RUN_ID),
+                    RunStore.runScopedKey(RunStore.FENCE_RUN_PREFIX, RUN_ID),
+                    RunStore.runScopedKey(RunStore.RUN_STATE_PREFIX, RUN_ID),
+                    RunStore.runScopedKey(RunStore.RUN_PREFIX, RUN_ID),
+                    RunStore.runScopedKey(RunStore.UI_SNAPSHOT_PREFIX, RUN_ID),
+                    RunStore.runScopedKey(RunStore.UI_SNAPSHOT_VERSION_PREFIX, RUN_ID));
+            int slot = FakeLeaseRedis.slot(store.streamKey(RUN_ID));
             assertThat(scriptKeys.get()).allSatisfy(key -> assertThat(FakeLeaseRedis.slot(key)).isEqualTo(slot));
         }
     }

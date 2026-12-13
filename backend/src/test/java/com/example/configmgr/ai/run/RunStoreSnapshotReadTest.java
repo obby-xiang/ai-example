@@ -34,7 +34,7 @@ import static org.mockito.Mockito.when;
  */
 class RunStoreSnapshotReadTest {
 
-	private static final String RUN_ID = "run-snapshot-read";
+	private static final String RUN_ID = TestRunIds.of("conv-snapshot-read", "snapshot-read");
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 

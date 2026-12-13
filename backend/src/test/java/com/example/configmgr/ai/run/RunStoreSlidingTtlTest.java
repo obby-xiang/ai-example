@@ -88,7 +88,7 @@ class RunStoreSlidingTtlTest {
 
 	@Test
 	void heartbeatRenewsTheFullTtlEvenForAnOldRun() {
-		String runId = "run-old-heartbeat";
+		String runId = TestRunIds.of("conv-slide-old", "old-heartbeat");
 		// 创建于 20 小时前：旧逻辑（创建+6h 封顶）下这个键早该"不再续期"
 		seedSnapshot(runId, System.currentTimeMillis() - Duration.ofHours(20).toMillis());
 
@@ -101,7 +101,7 @@ class RunStoreSlidingTtlTest {
 
 	@Test
 	void savingAnOldSnapshotAlsoRenewsTheFullTtl() {
-		String runId = "run-old-save";
+		String runId = TestRunIds.of("conv-slide-old", "old-save");
 		RunSnapshot snapshot = seedSnapshot(runId, System.currentTimeMillis() - Duration.ofHours(30).toMillis());
 
 		this.store.save(snapshot);
@@ -113,7 +113,7 @@ class RunStoreSlidingTtlTest {
 
 	@Test
 	void pendingAndLedgerKeysFollowTheSameSlidingTtl() {
-		String runId = "run-old-pending";
+		String runId = TestRunIds.of("conv-slide-old", "old-pending");
 		seedSnapshot(runId, System.currentTimeMillis() - Duration.ofHours(10).toMillis());
 		when(this.redis.opsForHash()).thenReturn(mock(org.springframework.data.redis.core.HashOperations.class));
 		when(this.redis.opsForList()).thenReturn(mock(org.springframework.data.redis.core.ListOperations.class));
@@ -135,7 +135,7 @@ class RunStoreSlidingTtlTest {
 
 	@Test
 	void suspensionHeartbeatRenewsEveryCardBackingKey() {
-		String runId = "run-suspended-renew";
+		String runId = TestRunIds.of("conv-slide-renew", "suspended-renew");
 
 		this.store.renewSuspensionTtl(runId);
 
@@ -157,7 +157,7 @@ class RunStoreSlidingTtlTest {
 	 */
 	@Test
 	void oneFailedRenewalDoesNotStopTheRestAndIsCounted() {
-		String runId = "run-suspended-renew-failure";
+		String runId = TestRunIds.of("conv-slide-renew-fail", "suspended-renew-failure");
 		when(this.redis.expire(eq(this.store.pendingKey(runId)), any(Duration.class)))
 			.thenThrow(new IllegalStateException("模拟单键 EXPIRE 失败"));
 		long before = RedisDegradation.count(RedisDegradation.L139_RENEW_KEY);
@@ -176,7 +176,7 @@ class RunStoreSlidingTtlTest {
 	/** I-3：连接类失败立即收手，不逐个键等 2s；剩余键计为"未尝试"。 */
 	@Test
 	void connectionFailureStopsFurtherRenewalsAndCountsNotAttempted() {
-		String runId = "run-suspended-connection-failure";
+		String runId = TestRunIds.of("conv-slide-conn", "suspended-connection-failure");
 		when(this.redis.expire(eq(this.store.runKey(runId)), any(Duration.class)))
 			.thenThrow(new RedisConnectionFailureException("模拟连接挂死"));
 		long notAttemptedBefore = RedisDegradation.count(RedisDegradation.L139_RENEW_NOT_ATTEMPTED);
@@ -194,7 +194,7 @@ class RunStoreSlidingTtlTest {
 	/** I-3 / Minor4：连接类异常被包装时也要沿 cause 链快速停止。 */
 	@Test
 	void wrappedConnectionFailureAlsoStopsFurtherRenewals() {
-		String runId = "run-suspended-wrapped-connection-failure";
+		String runId = TestRunIds.of("conv-slide-wrapped", "suspended-wrapped-connection-failure");
 		when(this.redis.expire(eq(this.store.runKey(runId)), any(Duration.class)))
 			.thenThrow(new RuntimeException("包装层", new RedisConnectionFailureException("连接挂死")));
 		long before = RedisDegradation.count(RedisDegradation.L139_RENEW_NOT_ATTEMPTED);
@@ -212,7 +212,7 @@ class RunStoreSlidingTtlTest {
 	 */
 	@Test
 	void sameSlotBatchConnectionFailureCountsTheWholeGroupAsNotAttempted() {
-		String runId = "run-suspended-same-slot-failure";
+		String runId = TestRunIds.of("conv-slide-same-slot", "suspended-same-slot-failure");
 		when(this.redis.execute(any(RedisScript.class), anyList(), anyString()))
 			.thenThrow(new RedisConnectionFailureException("模拟同槽脚本连接失败"));
 		long before = RedisDegradation.count(RedisDegradation.L139_RENEW_NOT_ATTEMPTED);

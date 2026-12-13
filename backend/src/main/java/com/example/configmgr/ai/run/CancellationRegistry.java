@@ -25,11 +25,11 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <h2>ADR-8 修正③：Redis 为准，直通知仅加速</h2>
  * <ul>
- * <li><b>权威态</b>：{@code ai:cancel:{<tenantId>:<userId>:run:<runId>}}（STRING，值 = 发起取消的实例标识，
+ * <li><b>权威态</b>：{@code ai:cancel:{c:<escaped-cid>}:<runId>}（STRING，值 = 发起取消的实例标识，
  * 带 TTL；键形见 {@link #cancelKey(String)} 与 {@link RunStore#runScopedKey(String, String)}）。取消端点只写这一个键 ——
  * 于是"取消那一轮的是另一个进程/另一个实例"同样成立，且进程重启后取消意图仍在（续跑会拒绝已取消的
- * 轮次，见 {@link ResumeService}）；<b>两个身份各自生成同一个 runId 是合法的</b> ⇒ 身份段进键后，
- * 跨租户同 runId 的取消旗标互不可见，进程内的 {@code flags}/{@code listeners} 也按同一把键分槽；</li>
+ * 轮次，见 {@link ResumeService}）；tag 只承接 runId 自带的会话槽，身份不再进入 Redis 键，
+ * 跨身份访问由记录归属校验拒绝，进程内的 {@code flags}/{@code listeners} 也按同一把键分槽；</li>
  * <li><b>加速态</b>：进程内的 {@link AtomicBoolean} + 监听者集合。取消方与运行方同进程时，
  * 监听者立即被唤起（{@link StreamWatchdog} 据此当场断开上游、{@code ConfirmGate} 据此立刻解开
  * 挂起闸门），不必等下一个轮询节拍；跨进程时监听者为空，靠<b>轮询</b>发现 ——
@@ -123,8 +123,8 @@ public class CancellationRegistry {
     }
 
     /**
-     * 取消标志的键名（带身份与 run hash tag）：{@code ai:cancel:{<tenantId>:<userId>:run:<runId>}}。
-     * 与认领脚本的 claim/pending/fence 同槽，取消检查可以在同一原子步完成；不读无 tag 的旧键。
+     * 取消标志的键名（带 run 会话槽 tag）：{@code ai:cancel:{c:<escaped-cid>}:<runId>}。
+     * 与认领脚本的 claim/pending/fence 同槽，取消检查可以在同一原子步完成；不认无 tag 或旧身份 tag 的键。
      */
     public static String cancelKey(String runId) {
         return RunStore.runScopedKey(CANCEL_PREFIX, runId);

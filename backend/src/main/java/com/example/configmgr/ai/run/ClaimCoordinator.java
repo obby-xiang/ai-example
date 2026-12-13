@@ -19,8 +19,9 @@ import java.util.function.LongSupplier;
  * 会话级单飞 claim（B3b）：每个 {@code conversationId} 只有一把 claim，runId/kind 只作诊断。
  *
  * <p>键为 {@link ConversationFactStore#baseKey(String)} 派生的
- * {@code :claim} / {@code :claim:fence}；fence/计数器复用 {@link LeaseService#EPOCH_PREFIX} 的
- * 同槽计数器。抢租只走 {@link LeaseService#acquireFenced}，且只有 {@code created=true} 才返回 token：
+ * {@code :claim} / {@code :claim:fence}；计数器由 {@link #claimEpochKey(String)} 统一派生为
+ * {@code ai:lease:epoch:{c:<cid>}:claim}，与 run 的 per-run 计数器相互独立、同槽。
+ * 抢租只走 {@link LeaseService#acquireFenced}，且只有 {@code created=true} 才返回 token：
  * 同 owner 重试与异 owner 占用均返回 empty。TTL=60s，执行期续租=20s；续租/释放同时校验
  * owner+fence，UNAVAILABLE 失败关闭，LOST 后停止写入。
  */
@@ -56,6 +57,16 @@ public final class ClaimCoordinator {
      */
     public static String claimFenceKey(String conversationId) {
         return ConversationFactStore.baseKey(conversationId) + ":claim:fence";
+    }
+
+    /**
+     * claim 的取号计数器键：{@code ai:lease:epoch:{c:<cid>}:claim}。
+     *
+     * <p>由 claim 键经 {@link LeaseService#epochKeyFor(String)} 统一派生，保证与 claim/fence 同槽，
+     * 且与任何 run 的 {@code :<runId>} 计数器相互独立。
+     */
+    public static String claimEpochKey(String conversationId) {
+        return LeaseService.epochKeyFor(claimKey(conversationId));
     }
 
     /**

@@ -166,7 +166,7 @@ final class ScanLeaseLongAndStalledScenario implements ProductionScenario {
 	public Manifest.Dataset generate(ProductionSupport support, Manifest.Dataset dataset) {
 		AiProperties properties = properties();
 		RunStore store = P1ScenarioSupport.runStore(support, properties, null);
-		String runId = dataset.sessionId + "-long-scan";
+		String runId = com.example.configmgr.ai.run.TestRunIds.of(dataset.sessionId, "long-scan");
 		P1ScenarioSupport.seedRun(support, dataset, store, runId, com.example.configmgr.ai.run.RunSnapshot.SUSPENDED);
 		StartupResumeCandidateStormScenario.makeDue(support, runId, store);
 		support.own(dataset, SCAN_KEY);

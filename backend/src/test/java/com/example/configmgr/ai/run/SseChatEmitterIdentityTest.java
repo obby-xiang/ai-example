@@ -50,9 +50,9 @@ import static org.mockito.Mockito.mock;
  */
 class SseChatEmitterIdentityTest {
 
-	private static final String RUN_ID = "run-sse-identity";
-
 	private static final String SESSION_ID = "s-sse-identity";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "sse-identity");
 
 	private static final TenantUser RECORD_IDENTITY = new TenantUser(9001L, 7L);
 

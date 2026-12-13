@@ -10,6 +10,7 @@ import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.run.UiRunProjector;
 import com.example.configmgr.ai.run.UiRunSnapshot;
@@ -46,9 +47,9 @@ import static org.mockito.Mockito.when;
  */
 class ConfirmGateCrossInstanceExpiryTest {
 
-	private static final String RUN_ID = "run-cross-instance-expiry";
-
 	private static final String SESSION_ID = "s-cross-instance-expiry";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "cross-instance-expiry");
 
 	private static final String CALL_ID = "call-cross-instance-expiry";
 

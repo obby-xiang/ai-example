@@ -17,9 +17,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class RunStoreTerminalOutboxAtomicTest {
 
-	private static final String RUN_ID = "run-terminal-outbox";
-
 	private static final String SESSION_ID = "session-terminal-outbox";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "terminal-outbox");
 
 	private static final String UI_SNAPSHOT_JSON = "{\"runId\":\"" + RUN_ID + "\",\"coveredSeq\":\"9\"}";
 

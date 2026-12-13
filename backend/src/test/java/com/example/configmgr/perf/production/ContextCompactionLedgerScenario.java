@@ -213,7 +213,7 @@ final class LedgerIdemLargeProjectionScenario implements ProductionScenario {
 
 	@Override
 	public Manifest.Dataset generate(ProductionSupport support, Manifest.Dataset dataset) {
-		String runId = dataset.sessionId + "-run";
+		String runId = com.example.configmgr.ai.run.TestRunIds.of(dataset.sessionId, "compaction");
 		ProductionDomainSupport.ownRun(support, dataset, runId);
 		dataset.attributes.put("runId", runId);
 		this.leases = ProductionDomainSupport.lease(support, "ledger-projection-owner");

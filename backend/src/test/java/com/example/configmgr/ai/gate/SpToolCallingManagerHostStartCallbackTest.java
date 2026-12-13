@@ -9,6 +9,7 @@ import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
@@ -67,9 +68,9 @@ import static org.mockito.Mockito.when;
  */
 class SpToolCallingManagerHostStartCallbackTest {
 
-	private static final String RUN_ID = "run-host-start";
-
 	private static final String SESSION_ID = "session-host-start";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "host-start");
 
 	private static final long TASK_ID = 7L;
 

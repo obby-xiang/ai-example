@@ -13,6 +13,7 @@ import com.example.configmgr.ai.run.RunParkedException;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
@@ -73,9 +74,11 @@ import static org.mockito.Mockito.when;
  */
 class SpToolCallingManagerRecordIdentityRecoveryTest {
 
-	private static final String RUN_ID = "run-record-identity";
-
 	private static final String SESSION_ID = "s-record-identity";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "record-identity");
+
+	private static final String RESIDUAL_RUN_ID = TestRunIds.of(SESSION_ID, "record-identity-residual");
 
 	private static final String CALL_ID = "call-nav-identity";
 
@@ -192,7 +195,7 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 		Throwable signal;
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
 				RESIDUAL_IDENTITY.tenantId(), RESIDUAL_IDENTITY.userId())) {
-			assertThat(this.store.get(RUN_ID)).as("前置：残留身份下首次读会命中同名的另一轮").isNotNull();
+			assertThat(this.store.get(RUN_ID)).as("前置：残留身份读不到记录身份的 run").isNull();
 			signal = catchThrowable(() -> this.manager.executeToolCalls(prompt(envelope), navigateToResponse()));
 			assertThat(RequestContextUtils.currentOrNull()).as("记录身份作用域不得泄漏到调用线程")
 				.isEqualTo(RESIDUAL_IDENTITY);
@@ -293,7 +296,7 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 		this.facts.seedHistory(SESSION_ID, "seed-identity", List.of(new UserMessage(USER_TEXT)));
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(identity.tenantId(),
 				identity.userId())) {
-			return this.store.create(RUN_ID, SESSION_ID, AiContext.empty(),
+			return this.store.create(runIdFor(identity), SESSION_ID, AiContext.empty(),
 					List.of(new UserMessage(USER_TEXT)), this.codec, 1L, "test-model",
 					new RunSnapshot.FrozenParams(null, null, 4096, false), "client-test", USER_TEXT, 1000L);
 		}
@@ -307,20 +310,24 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 
 	private RunSnapshot snapshotAs(TenantUser identity) {
 		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
-			return this.store.get(RUN_ID);
+			return this.store.get(runIdFor(identity));
 		}
 	}
 
 	private PendingToolCall pendingAs(TenantUser identity, String callId) {
 		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
-			return this.store.pending(RUN_ID, callId);
+			return this.store.pending(runIdFor(identity), callId);
 		}
 	}
 
 	private List<Map<String, Object>> framesAs(TenantUser identity) {
 		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
-			return FrameWire.normalize(this.frames.readFrom(RUN_ID, 0L, 1000));
+			return FrameWire.normalize(this.frames.readFrom(runIdFor(identity), 0L, 1000));
 		}
+	}
+
+	private static String runIdFor(TenantUser identity) {
+		return identity.equals(RECORD_IDENTITY) ? RUN_ID : RESIDUAL_RUN_ID;
 	}
 
 	/** 历史 JSON → 去时间戳的规范形态（时间戳是首次序列化时刻，不能当等值判据）。 */

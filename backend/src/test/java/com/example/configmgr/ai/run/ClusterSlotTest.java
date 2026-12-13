@@ -48,7 +48,9 @@ import static org.mockito.Mockito.mock;
 @ExtendWith(TenantContextExtension.class)
 class ClusterSlotTest {
 
-	private static final String RUN_ID = "run-cluster-1";
+	private static final String CONVERSATION_ID = "s-cluster";
+
+	private static final String RUN_ID = TestRunIds.of(CONVERSATION_ID, "cluster-1");
 
 	private static final Duration TTL = Duration.ofSeconds(30);
 
@@ -133,7 +135,7 @@ class ClusterSlotTest {
 
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId(RUN_ID);
-		snapshot.setSessionId("session-cluster");
+		snapshot.setSessionId(CONVERSATION_ID);
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		snapshot.setStatus(RunSnapshot.RUNNING);
@@ -148,8 +150,9 @@ class ClusterSlotTest {
 			.as("幂等索引与台账同一个原子步落库").containsKey(RunStore.idemField(RUN_ID, "call-1"));
 		assertThat(this.store.idemFor(RUN_ID, "call-1")).as("读口命中索引").isNotNull();
 
-		// 键名解释：两族各自同槽（hash tag = {<tenantId>:<userId>:run:<runId>}），tag 含身份与 runId。
-		assertThat(this.store.runKey(RUN_ID)).contains(":run:" + RUN_ID + "}");
+		// 键名解释：两族各自同槽（hash tag = {c:<escaped-conversationId>}），runId 放在 tag 之后。
+		assertThat(this.store.runKey(RUN_ID))
+			.isEqualTo("ai:run:{c:" + CONVERSATION_ID + "}:" + RUN_ID);
 		assertThat(FakeLeaseRedis.slot(this.store.runKey(RUN_ID)))
 			.as("FENCED_SET：快照与 fence 必须同槽").isEqualTo(FakeLeaseRedis.slot(this.store.fenceKey(RUN_ID)));
 		assertThat(FakeLeaseRedis.slot(this.store.ledgerKey(RUN_ID)))
@@ -159,7 +162,8 @@ class ClusterSlotTest {
 	// ── R1-05：deleteRun 的 16 键同槽，一条 DEL 原子清空 ─────────────────────
 
 	/**
-	 * 一轮的<b>16 个键必须落同一槽</b>（tag = {@code {run:<runId>}}，且不许留旧裸键形）。
+	 * 一轮的<b>16 个键必须落同一槽</b>（tag = {@code {c:<escaped-conversationId>}}，runId 放在 tag 之后，
+	 * 且不许留旧裸键形）。
 	 *
 	 * <p>为什么是"全部 16"而不是"多键脚本用到的那几个"：{@code deleteRun} 用<b>一条</b>
 	 * {@code DEL} 清这一轮的全部键 —— 只要有一个键在别的槽上，这条命令在 Cluster 下就会被拆成
@@ -176,8 +180,8 @@ class ClusterSlotTest {
 				this.store.terminalOutboxKey(RUN_ID)));
 
 		assertThat(keys).as("16 个键两两不同（拼接口没把两个键名合成一个）").hasSize(16);
-		assertThat(keys).allSatisfy(key -> assertThat(key).as("键形必须带身份 run tag")
-			.contains(":run:" + RUN_ID + "}"));
+		assertThat(keys).allSatisfy(key -> assertThat(key).as("键形必须带会话槽")
+			.contains("{c:" + CONVERSATION_ID + "}:" + RUN_ID));
 		int slot = FakeLeaseRedis.slot(this.store.runKey(RUN_ID));
 		assertThat(keys).allSatisfy(key -> assertThat(FakeLeaseRedis.slot(key)).as("同槽：%s", key).isEqualTo(slot));
 
@@ -214,25 +218,32 @@ class ClusterSlotTest {
 	}
 
 	/**
-	 * 租约键反解只认带身份的当前键形（不带身份 tag 的键一律 {@code null}，不猜 runId）。
+	 * 租约键反解只认<b>会话槽</b>当前键形：tag 必须是 {@code {c:<escaped-cid>}} 且与 runId 自带会话一致；
+	 * 无 tag、旧身份 tag、tag/runId 不匹配一律 {@code null}，不猜归属。
 	 *
 	 * <p>{@code ConfirmGate#runIdOf} 靠它做"续跑权还归我吗"的存活判据；反解错 = 判据转假 =
-	 * 每拍释放租约（续跑权静默丢失），所以当前键形必须钉住，无身份键必须拒绝。
+	 * 每拍释放租约（续跑权静默丢失），所以当前键形必须钉住，无会话槽/不匹配的键必须拒绝。
 	 */
 	@Test
-	void leaseKeyReverseParseAcceptsOnlyTheIdentityTaggedShape() {
+	void leaseKeyReverseParseAcceptsOnlyTheConversationSlotShape() {
 		String leaseKey;
 		try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
 				com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
 			leaseKey = this.store.runLeaseKey(RUN_ID);
 		}
-		assertThat(leaseKey).as("键形带含身份的 hash tag").contains("{1:101:run:" + RUN_ID + "}");
-		assertThat(RunStore.runIdFromLeaseKey(leaseKey)).as("带身份的当前键形")
-			.isEqualTo(RUN_ID);
-		assertThat(RunStore.runIdFromLeaseKey(RunStore.LEASE_RUN_PREFIX + RUN_ID)).as("无身份裸键不得被猜成 runId")
+		assertThat(leaseKey).as("键形带会话槽 hash tag")
+			.isEqualTo("ai:lease:run:{c:" + CONVERSATION_ID + "}:" + RUN_ID);
+		assertThat(RunStore.runIdFromLeaseKey(leaseKey)).as("会话槽当前键形").isEqualTo(RUN_ID);
+		com.example.configmgr.ai.tenant.RunKeyScope.RunRef ref = RunStore.runRefFromLeaseKey(leaseKey);
+		assertThat(ref).isNotNull();
+		assertThat(ref.conversationId()).isEqualTo(CONVERSATION_ID);
+		assertThat(ref.runId()).isEqualTo(RUN_ID);
+		assertThat(RunStore.runIdFromLeaseKey(RunStore.LEASE_RUN_PREFIX + RUN_ID)).as("无 tag 裸键不得被猜成 runId")
 			.isNull();
-		assertThat(RunStore.runIdFromLeaseKey(RunStore.LEASE_RUN_PREFIX + "{run:" + RUN_ID + "}"))
-			.as("不含身份段的 tag 同样不得被猜成 runId").isNull();
+		assertThat(RunStore.runIdFromLeaseKey(RunStore.LEASE_RUN_PREFIX + "{1:101:run:" + RUN_ID + "}"))
+			.as("旧身份 tag 不再有可恢复的会话槽").isNull();
+		assertThat(RunStore.runIdFromLeaseKey(RunStore.LEASE_RUN_PREFIX + "{c:other}:" + RUN_ID))
+			.as("tag 会话与 runId 不一致必须拒绝").isNull();
 		assertThat(RunStore.runIdFromLeaseKey("ai:lock:task:7")).as("不是租约键 ⇒ null（判据退化，不误判）").isNull();
 	}
 
@@ -246,9 +257,15 @@ class ClusterSlotTest {
 	@Test
 	void writeReadThenDeleteAllSixteenKeysInOneCommand() {
 		this.store.tryAcquireRunLease(RUN_ID).orElseThrow();
+		assertThat(this.store.runKey(RUN_ID)).isEqualTo("ai:run:{c:" + CONVERSATION_ID + "}:" + RUN_ID);
+		com.example.configmgr.ai.tenant.RunKeyScope.RunRef ref =
+			RunStore.runRefFromLeaseKey(this.store.runLeaseKey(RUN_ID));
+		assertThat(ref).isNotNull();
+		assertThat(ref.conversationId()).isEqualTo(CONVERSATION_ID);
+		assertThat(ref.runId()).isEqualTo(RUN_ID);
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId(RUN_ID);
-		snapshot.setSessionId("session-cluster");
+		snapshot.setSessionId(CONVERSATION_ID);
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		snapshot.setStatus(RunSnapshot.RUNNING);

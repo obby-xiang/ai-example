@@ -12,6 +12,7 @@ import com.example.configmgr.ai.run.RunParkedException;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
@@ -69,9 +70,9 @@ import static org.mockito.Mockito.when;
  */
 class ParkedFrontendExpiryIdentityTest {
 
-	private static final String RUN_ID = "run-parked-expiry-identity";
-
 	private static final String SESSION_ID = "s-parked-expiry-identity";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "parked-expiry-identity");
 
 	private static final String CALL_ID = "call-nav-identity";
 
@@ -80,11 +81,13 @@ class ParkedFrontendExpiryIdentityTest {
 	/** 调度线程上<b>残留</b>的另一个身份（池化/复用线程的真实形态）。 */
 	private static final TenantUser RESIDUAL_IDENTITY = new TenantUser(9002L, 8L);
 
-	private static final String RESIDUAL_RUN_ID = "run-parked-expiry-residual-identity";
-
 	private static final String RESIDUAL_SESSION_A = "s-parked-expiry-a";
 
 	private static final String RESIDUAL_SESSION_B = "s-parked-expiry-b";
+
+	private static final String RESIDUAL_RUN_A = TestRunIds.of(RESIDUAL_SESSION_A, "parked-residual-a");
+
+	private static final String RESIDUAL_RUN_B = TestRunIds.of(RESIDUAL_SESSION_B, "parked-residual-b");
 
 	private static final String RESIDUAL_CALL_ID = "call-nav-residual";
 
@@ -222,31 +225,31 @@ class ParkedFrontendExpiryIdentityTest {
 
 			try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(RECORD_IDENTITY.tenantId(),
 					RECORD_IDENTITY.userId())) {
-				this.store.create(RESIDUAL_RUN_ID, RESIDUAL_SESSION_A, AiContext.empty(),
+				this.store.create(RESIDUAL_RUN_A, RESIDUAL_SESSION_A, AiContext.empty(),
 						List.of(new UserMessage("跳到编辑器")), this.codec, 1L, "test-model", new RunSnapshot.FrozenParams(null, null, 4096, false), "client-test", "请求文本", 1000L);
-				RunSnapshot snapshot = this.store.get(RESIDUAL_RUN_ID);
+				RunSnapshot snapshot = this.store.get(RESIDUAL_RUN_A);
 				snapshot.setContext(AiContext.empty().toMap());
 				this.store.save(snapshot);
-				assertThatThrownBy(() -> manager.executeToolCalls(prompt(RESIDUAL_RUN_ID),
+				assertThatThrownBy(() -> manager.executeToolCalls(prompt(RESIDUAL_RUN_A),
 						response(RESIDUAL_CALL_ID))).isInstanceOf(RunParkedException.class);
 			}
 
 			awaitTrue(() -> {
-				PendingToolCall current = pendingAs(RECORD_IDENTITY, RESIDUAL_RUN_ID, RESIDUAL_CALL_ID);
+				PendingToolCall current = pendingAs(RECORD_IDENTITY, RESIDUAL_RUN_A, RESIDUAL_CALL_ID);
 				return current != null && !PendingToolCall.PENDING.equals(current.getStatus());
 			}, 8000, "残留 B 身份的调度线程上，A 的 park 条目必须按 A 的记录身份收敛");
 
-			PendingToolCall owner = pendingAs(RECORD_IDENTITY, RESIDUAL_RUN_ID, RESIDUAL_CALL_ID);
+			PendingToolCall owner = pendingAs(RECORD_IDENTITY, RESIDUAL_RUN_A, RESIDUAL_CALL_ID);
 			assertThat(owner.getStatus()).as("A 的条目照常收敛为 TIMEOUT").isEqualTo(PendingToolCall.TIMEOUT);
 			assertThat(owner.getReason()).isEqualTo("FRONTEND_TIMEOUT");
-			verify(this.resumeService, timeout(3000)).resume(RESIDUAL_RUN_ID);
+			verify(this.resumeService, timeout(3000)).resume(RESIDUAL_RUN_A);
 
-			PendingToolCall foreign = pendingAs(RESIDUAL_IDENTITY, RESIDUAL_RUN_ID, RESIDUAL_CALL_ID);
+			PendingToolCall foreign = pendingAs(RESIDUAL_IDENTITY, RESIDUAL_RUN_B, RESIDUAL_CALL_ID);
 			assertThat(foreign.getStatus()).as("残留身份 B 的同名条目不得被 A 的到期裁决打到")
 				.isEqualTo(PendingToolCall.PENDING);
 			assertThat(foreign.getOutcome()).isNull();
 			try (RunIdentityScope.Scope ignored = RunIdentityScope.open(RESIDUAL_IDENTITY)) {
-				RunSnapshot foreignSnapshot = this.store.get(RESIDUAL_RUN_ID);
+				RunSnapshot foreignSnapshot = this.store.get(RESIDUAL_RUN_B);
 				assertThat(foreignSnapshot.getSessionId()).isEqualTo(RESIDUAL_SESSION_B);
 				assertThat(foreignSnapshot.getStatus()).as("B 的快照不得被改写").isEqualTo(RunSnapshot.RUNNING);
 				assertThat(foreignSnapshot.getUpdatedAtMs()).as("B 的快照一个字段都不该动")
@@ -306,7 +309,7 @@ class ParkedFrontendExpiryIdentityTest {
 	/** B 侧诱饵：同 runId / 同 toolCallId 的已过期待决条目（残留身份若被沿用就会收敛到它）。 */
 	private long seedForeignParkedRun() {
 		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(RESIDUAL_IDENTITY)) {
-			RunSnapshot snapshot = this.store.create(RESIDUAL_RUN_ID, RESIDUAL_SESSION_B, AiContext.empty(),
+			RunSnapshot snapshot = this.store.create(RESIDUAL_RUN_B, RESIDUAL_SESSION_B, AiContext.empty(),
 					List.of(new UserMessage("B 的轮")), this.codec, 1L, "test-model", new RunSnapshot.FrozenParams(null, null, 4096, false), "client-test", "请求文本", 1000L);
 			PendingToolCall bait = new PendingToolCall();
 			bait.setToolCallId(RESIDUAL_CALL_ID);
@@ -316,7 +319,7 @@ class ParkedFrontendExpiryIdentityTest {
 			long now = System.currentTimeMillis();
 			bait.setAtMs(now - 60_000L);
 			bait.setExpiresAt(now - 1_000L);
-			this.store.putPending(RESIDUAL_RUN_ID, bait);
+			this.store.putPending(RESIDUAL_RUN_B, bait);
 			return snapshot.getUpdatedAtMs();
 		}
 	}

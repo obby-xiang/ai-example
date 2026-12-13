@@ -41,10 +41,12 @@ import static org.mockito.Mockito.when;
  */
 class LeaseAuthorityProbeFailClosedTest {
 
-	private static final String KEY = RunStore.runScopedKey(RunStore.LEASE_RUN_PREFIX, 1L, 1L, "run-probe");
+	private static final String RUN_ID = TestRunIds.of("conv-probe", "probe");
+
+	private static final String KEY = RunStore.runScopedKey(RunStore.LEASE_RUN_PREFIX, RUN_ID);
 
 	/** run 租约没有无 fence 形态：同槽 fence 键是抢租的必需入参。 */
-	private static final String FENCE_KEY = RunStore.runScopedKey(RunStore.FENCE_RUN_PREFIX, 1L, 1L, "run-probe");
+	private static final String FENCE_KEY = RunStore.runScopedKey(RunStore.FENCE_RUN_PREFIX, RUN_ID);
 
 	private final AiProperties properties = new AiProperties();
 

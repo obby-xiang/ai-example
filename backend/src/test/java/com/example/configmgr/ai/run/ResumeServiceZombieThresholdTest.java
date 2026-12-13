@@ -39,9 +39,9 @@ import static org.mockito.Mockito.when;
  */
 class ResumeServiceZombieThresholdTest {
 
-	private static final String RUN_ID = "run-zombie";
-
 	private static final String SESSION_ID = "s-zombie";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "zombie");
 
 	private final AiProperties properties = new AiProperties();
 

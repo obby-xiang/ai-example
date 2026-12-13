@@ -34,7 +34,9 @@ import static org.mockito.Mockito.when;
  */
 class CancellationRegistryFailClosedTest {
 
-	private static final String RUN_ID = "run-cancel-a5";
+	private static final String RUN_ID = TestRunIds.of("conv-cancel-a5", "cancel-a5");
+
+	private static final String OTHER_RUN_ID = TestRunIds.of("conv-cancel-a5", "cancel-other");
 
 	private final AiProperties properties = new AiProperties();
 
@@ -181,7 +183,7 @@ class CancellationRegistryFailClosedTest {
 		long pollsBefore = registry.polls();
 		// 重打桩必须用 doReturn：when(mock.get(...)) 会真的调用到已配置的 thenThrow 上
 		doReturn(null).when(values).get(anyString());
-		assertThat(registry.cancelState("run-cancel-other"))
+		assertThat(registry.cancelState(OTHER_RUN_ID))
 			.as("上一轮被中断 ≠ Redis 坏了：别的轮这一拍必须重新问 Redis，而不是吃 5s 全局 UNKNOWN")
 			.isEqualTo(CancellationRegistry.CancelState.NOT_CANCELLED);
 		assertThat(registry.polls()).as("退避不该被线程局部失败触发").isGreaterThan(pollsBefore);

@@ -50,14 +50,15 @@ class RunSnapshotTenantIdentityTest {
 		RunStore realStore = new RunStore(fake.redis, new AiProperties());
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(2L, 202L)) {
-			realStore.create("run-real-tenant", "s-real-tenant", AiContext.empty(),
+			realStore.create(TestRunIds.of("s-real-tenant", "real-tenant"), "s-real-tenant", AiContext.empty(),
 					List.of(new UserMessage("你好")), new MessageJsonCodec(), 7L, "test-model",
 					new RunSnapshot.FrozenParams(null, null, 4096, false), "client-test", "你好", 1000L);
 		}
 
-		// 读回同样必须带身份：键面按身份分开，无身份读只落到 legacy 命名空间（读不到新键）。
+		// 读回同样必须带身份：当前 run 键按会话槽拼（{c:<cid>}:<runId>），get 先要求身份、
+		// 再复核记录 tenantId/userId；无身份读 fail-closed，不存在可读的 legacy 命名空间。
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(2L, 202L)) {
-			RunSnapshot persisted = realStore.get("run-real-tenant");
+			RunSnapshot persisted = realStore.get(TestRunIds.of("s-real-tenant", "real-tenant"));
 			assertThat(persisted.getTenantId()).as("真实 RunStore 的 JSON 持久化必须带上租户").isEqualTo(2L);
 			assertThat(persisted.getUserId()).isEqualTo(202L);
 		}

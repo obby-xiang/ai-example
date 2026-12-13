@@ -43,7 +43,9 @@ import static org.mockito.Mockito.verify;
  */
 class SseChatEmitterAttachKeepaliveTest {
 
-	private static final String RUN_ID = "run-attach-keepalive";
+	private static final String SESSION_ID = "s-attach-keepalive";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "attach-keepalive");
 
 	/** 用例节拍（生产缺省 5s；压到 40ms 让断言确定性收敛）。 */
 	private static final long BEAT_MS = 40L;

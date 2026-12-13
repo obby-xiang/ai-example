@@ -33,9 +33,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class TurnKeepaliveTest {
 
-	private static final String RUN_ID = "run-keepalive";
-
 	private static final String SESSION_ID = "s-keepalive";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "keepalive");
 
 	/** 节拍（毫秒）：比生产 5s 小两个数量级，让"等两拍"在用例里是几十毫秒的事。 */
 	private static final long BEAT_MS = 30L;

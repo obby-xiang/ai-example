@@ -10,6 +10,7 @@ import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
@@ -66,9 +67,9 @@ import static org.mockito.Mockito.when;
  */
 class SpToolCallingManagerRecoveryTest {
 
-	private static final String RUN_ID = "run-recovery";
-
 	private static final String SESSION_ID = "s-recovery";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "recovery");
 
 	private static final String CALL_ID = "call-recovery-1";
 

@@ -8,6 +8,7 @@ import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
@@ -55,9 +56,9 @@ import static org.mockito.Mockito.when;
 @ExtendWith(TenantContextExtension.class)
 class SpToolCallingManagerStepLimitTest {
 
-	private static final String RUN_ID = "run-step-limit";
-
 	private static final String SESSION_ID = "s-step-limit";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "step-limit");
 
 	private static final String TOOL = "list_tasks";
 

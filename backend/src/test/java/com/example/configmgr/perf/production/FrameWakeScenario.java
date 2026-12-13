@@ -15,6 +15,7 @@ import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.RedisFrameStore;
 import com.example.configmgr.ai.run.RedisFrameWakeBus;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.perf.redis.Manifest;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.data.redis.core.RedisCallback;
@@ -33,13 +34,13 @@ final class FrameWakeScenario {
 
 		@Override
 		public Manifest.Dataset generate(ProductionSupport support, Manifest.Dataset dataset) {
-			FrameScenarioSupport.ownRun(support, dataset, dataset.sessionId + "-run");
+			FrameScenarioSupport.ownRun(support, dataset, scenarioRunId(dataset));
 			return dataset;
 		}
 
 		@Override
 		public void measure(ProductionSupport support, Manifest.Dataset dataset) {
-			String runId = dataset.sessionId + "-run";
+			String runId = scenarioRunId(dataset);
 			RedisFrameStore store = new RedisFrameStore(support.redis, support.aiProperties);
 			List<Long> seqs = new ArrayList<>();
 			boolean fault = support.faultEnabled("AI_FRAME_APPEND");
@@ -87,13 +88,13 @@ final class FrameWakeScenario {
 
 		@Override
 		public Manifest.Dataset generate(ProductionSupport support, Manifest.Dataset dataset) {
-			FrameScenarioSupport.ownRun(support, dataset, dataset.sessionId + "-run");
+			FrameScenarioSupport.ownRun(support, dataset, scenarioRunId(dataset));
 			return dataset;
 		}
 
 		@Override
 		public void measure(ProductionSupport support, Manifest.Dataset dataset) {
-			String runId = dataset.sessionId + "-run";
+			String runId = scenarioRunId(dataset);
 			RedisFrameStore store = FrameScenarioStore.smallWindow(support, 16);
 			support.stage(dataset, "frame_trim_seed_256", () -> support.identity(() -> {
 				for (int i = 0; i < 256; i++) {
@@ -156,13 +157,13 @@ final class FrameWakeScenario {
 
 		@Override
 		public Manifest.Dataset generate(ProductionSupport support, Manifest.Dataset dataset) {
-			FrameScenarioSupport.ownRun(support, dataset, dataset.sessionId + "-run");
+			FrameScenarioSupport.ownRun(support, dataset, scenarioRunId(dataset));
 			return dataset;
 		}
 
 		@Override
 		public void measure(ProductionSupport support, Manifest.Dataset dataset) {
-			String runId = dataset.sessionId + "-run";
+			String runId = scenarioRunId(dataset);
 			RedisFrameWakeBus bus = new RedisFrameWakeBus(support.redis);
 			Queue<Long> wakes = new ConcurrentLinkedQueue<>();
 			try {
@@ -254,6 +255,10 @@ final class FrameWakeScenario {
 		}
 	}
 
+	private static String scenarioRunId(Manifest.Dataset dataset) {
+		return TestRunIds.of(dataset.sessionId, "frame");
+	}
+
 	private static final class FrameScenarioSupport {
 		private FrameScenarioSupport() {
 		}
@@ -265,10 +270,10 @@ final class FrameWakeScenario {
 			for (String prefix : List.of("ai:run:", "ai:runstate:", "ai:pending:", "ai:claim:", "ai:ledger:",
 					"ai:idem:", "ai:seq:", "ai:xevents:", "ai:lease:run:", "ai:fence:run:", "ai:req:",
 					"ai:decided:", "ai:lease:epoch:", "ai:xack:", "ai:xtrim:")) {
-				support.own(dataset, RunStore.runScopedKey(prefix, support.cfg.tenantId, support.cfg.userId, runId));
+				support.own(dataset, RunStore.runScopedKey(prefix, runId));
 			}
 			support.own(dataset, RunStore.runScopedKey(com.example.configmgr.ai.run.CancellationRegistry.CANCEL_PREFIX,
-					support.cfg.tenantId, support.cfg.userId, runId));
+					runId));
 		}
 
 		static FrameStore.PayloadFactory payload(ObjectMapper mapper) {

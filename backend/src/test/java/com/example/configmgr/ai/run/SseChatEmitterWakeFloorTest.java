@@ -33,9 +33,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class SseChatEmitterWakeFloorTest {
 
-	private static final String RUN_ID = "run-wake-floor";
-
 	private static final String SESSION_ID = "s-wake-floor";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "wake-floor");
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 

@@ -4,6 +4,7 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
+import com.example.configmgr.common.AiStateUnavailableException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -13,24 +14,25 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.when;
 
 /**
- * run 级<b>身份端口</b>的四条单点（真实 {@link RunStore} + 真实键形）：
+ * run 级<b>身份端口</b>的单点（真实 {@link RunStore} + B3c·R31 会话槽键形）：
  * <ol>
- * <li>{@link RunStore#get(String, long, long)}：无身份线程上也读得到带身份的轮次（键由<b>入参身份</b>拼）；</li>
- * <li>{@link RunStore#deleteRun(String, long, long)}：身份不符<b>响亮失败</b>，不得静默 no-op；
- *     发现面已从全局 {@code ai:runs} SET 改为<b>按身份 ZSET</b>（{@code ai:runs:<t>:<u>}）+
- *     全局/身份恢复 due 索引，因此索引断言直接看 ZSET；</li>
- * <li>{@link RunStore#pruneRunIndex()}：恢复 due 索引里的<b>裸 runId</b>（迁移前遗留，无法还原身份）
- *     被机会式摘掉；仍存活的复合成员原样保留（不得误删活轮次的发现面）；</li>
+ * <li>{@link RunStore#get(String)}：<b>显式要求身份</b>，无身份线程直接失败；显式身份读口
+ *     {@link RunStore#get(String, long, long)} 仍按记录身份复核；</li>
+ * <li>{@link RunStore#deleteRun(String, long, long)}：会话槽键不再按身份分键，错误身份删除
+ *     必须由记录归属复核<b>响亮失败</b>，不得删掉别人的共享槽键；</li>
+ * <li>{@link RunStore#pruneRunIndex()}：恢复 due 索引里的<b>裸成员</b>（无复合身份，无法还原身份）
+ *     被机会式摘掉；仍存活的复合成员原样保留；</li>
  * <li>快照写口：0/0 记录在<b>有身份</b>的线程上必须 fail-closed，<b>不得 adopt</b> 成当前身份。</li>
  * </ol>
  */
 class RunStoreIdentityPortTest {
 
-	private static final String RUN_ID = "run-identity-port";
-
 	private static final String SESSION_ID = "s-identity-port";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "identity-port");
 
 	private static final long TENANT_A = 1L;
 
@@ -51,15 +53,23 @@ class RunStoreIdentityPortTest {
 	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	@Test
-	void explicitIdentityReadPortReadsTheRecordFromANonIdentityThread() {
+	void threadIdentityReadFailsClosedWithoutIdentity() {
 		createRun(TENANT_A, USER_A);
 		assertThat(RequestContextUtils.currentOrNull()).as("前置：读线程没有身份").isNull();
 
 		assertThatThrownBy(() -> this.store.get(RUN_ID))
-			.as("线程身份读口在无身份线程上直接失败（不存在无身份 run 键；显式身份读口才是唯一读法）")
+			.as("get(String) 必须显式要求身份（B3c·R31），无身份线程不得猜读共享会话槽键")
 			.isInstanceOf(IllegalStateException.class);
-		assertThat(this.store.get(RUN_ID, TENANT_A, USER_A)).as("显式身份读口必须命中本身份的记录").isNotNull();
-		assertThat(this.store.get(RUN_ID, TENANT_B, USER_B)).as("别人的身份读不到这一轮（键面 + 归属复核）").isNull();
+	}
+
+	@Test
+	void explicitIdentityReadUsesRunIdEncodedConversation() {
+		createRun(TENANT_A, USER_A);
+
+		assertThat(RunIds.conversationIdOf(RUN_ID)).isEqualTo(SESSION_ID);
+		assertThat(this.store.runKey(RUN_ID)).isEqualTo("ai:run:{c:" + SESSION_ID + "}:" + RUN_ID);
+		assertThat(this.store.get(RUN_ID, TENANT_A, USER_A)).as("显式身份读口命中记录身份").isNotNull();
+		assertThat(this.store.get(RUN_ID, TENANT_B, USER_B)).as("记录身份不符 ⇒ 按不存在处理").isNull();
 		assertThatThrownBy(() -> this.store.get(RUN_ID, 0L, 0L))
 			.as("显式读口没有'无身份'这种合法形态：缺身份 fail-closed")
 			.isInstanceOf(IllegalArgumentException.class);
@@ -68,34 +78,82 @@ class RunStoreIdentityPortTest {
 	@Test
 	void deleteRunWithAMismatchedIdentityFailsLoudlyInsteadOfNoop() {
 		createRun(TENANT_A, USER_A);
-		String listKey = RunStore.RUN_LIST_INDEX_PREFIX + TENANT_A + ":" + USER_A;
-		String identityDueKey = RunStore.RECOVERY_DUE_IDENTITY_PREFIX + TENANT_A + ":" + USER_A;
-		String member = TENANT_A + "/" + USER_A + "/" + RUN_ID;
+		String listKeyA = RunStore.RUN_LIST_INDEX_PREFIX + TENANT_A + ":" + USER_A;
+		String memberA = TENANT_A + "/" + USER_A + "/" + RUN_ID;
 
-		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A, USER_A)) {
-			assertThat(this.fake.zsetsByKey.getOrDefault(listKey, Map.of())).as("创建时登记身份列表索引")
-				.containsKey(RUN_ID);
-			assertThat(this.fake.zsetsByKey.getOrDefault(RunStore.RECOVERY_DUE_INDEX, Map.of()))
-				.as("创建时登记全局恢复发现面").containsKey(member);
+		assertThat(RequestContextUtils.currentOrNull()).as("前置：无身份线程").isNull();
+		assertThatThrownBy(() -> this.store.deleteRun(RUN_ID, TENANT_B, USER_B))
+			.as("会话槽键按 runId 共享：错误身份删除必须由记录归属复核响亮失败")
+			.isInstanceOf(IllegalStateException.class);
 
-			assertThatThrownBy(() -> this.store.deleteRun(RUN_ID, TENANT_B, USER_B))
-				.as("身份不符的删除必须响亮失败（静默 no-op 会让销毁报告成功而数据仍在）")
-				.isInstanceOf(IllegalStateException.class);
-			assertThat(this.store.get(RUN_ID)).as("拒绝之后数据仍在").isNotNull();
-			assertThat(this.fake.zsetsByKey.getOrDefault(listKey, Map.of()))
-				.as("拒绝时不得摘掉身份列表索引").containsKey(RUN_ID);
-			assertThat(this.fake.zsetsByKey.getOrDefault(RunStore.RECOVERY_DUE_INDEX, Map.of()))
-				.as("拒绝时不得摘掉全局恢复发现面").containsKey(member);
+		assertThat(this.store.get(RUN_ID, TENANT_A, USER_A)).as("拒绝之后记录仍在").isNotNull();
+		assertThat(this.fake.zsetsByKey.getOrDefault(listKeyA, Map.of()))
+			.as("拒绝时不得摘掉记录身份的列表索引").containsKey(RUN_ID);
+		assertThat(this.fake.zsetsByKey.getOrDefault(RunStore.RECOVERY_DUE_INDEX, Map.of()))
+			.as("拒绝时不得摘掉全局恢复发现面").containsKey(memberA);
+		assertThat(this.fake.zsetsByKey)
+			.as("错误身份不得凭空生成自己的列表索引")
+			.doesNotContainKey(RunStore.RUN_LIST_INDEX_PREFIX + TENANT_B + ":" + USER_B);
 
-			this.store.deleteRun(RUN_ID, TENANT_A, USER_A);
-			assertThat(this.store.get(RUN_ID)).isNull();
-			assertThat(this.fake.zsetsByKey.getOrDefault(listKey, Map.of()))
-				.as("删除后身份列表索引清空").doesNotContainKey(RUN_ID);
-			assertThat(this.fake.zsetsByKey.getOrDefault(identityDueKey, Map.of()))
-				.as("删除后身份恢复 due 索引清空").doesNotContainKey(RUN_ID);
-			assertThat(this.fake.zsetsByKey.getOrDefault(RunStore.RECOVERY_DUE_INDEX, Map.of()))
-				.as("删除后全局恢复发现面清空").doesNotContainKey(member);
-		}
+		this.store.deleteRun(RUN_ID, TENANT_A, USER_A);
+		assertThat(this.store.get(RUN_ID, TENANT_A, USER_A)).isNull();
+		assertThat(this.fake.zsetsByKey.getOrDefault(listKeyA, Map.of()))
+			.as("删除后记录身份的列表索引清空").doesNotContainKey(RUN_ID);
+		assertThat(this.fake.zsetsByKey.getOrDefault(RunStore.RECOVERY_DUE_INDEX, Map.of()))
+			.as("删除后全局恢复发现面清空").doesNotContainKey(memberA);
+	}
+
+	@Test
+	void deleteRunFailsClosedWhenSnapshotReadFails() {
+		createRun(TENANT_A, USER_A);
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("c-delete-read");
+		pending.setName("start_import");
+		pending.setKind(PendingToolCall.KIND_BACKEND);
+		this.store.putPending(RUN_ID, pending);
+		String runKey = this.store.runKey(RUN_ID);
+		String listKeyA = RunStore.RUN_LIST_INDEX_PREFIX + TENANT_A + ":" + USER_A;
+		String memberA = TENANT_A + "/" + USER_A + "/" + RUN_ID;
+		this.fake.resetCounters();
+		when(this.fake.redis.opsForValue().get(runKey)).thenThrow(new IllegalStateException("redis read failed"));
+
+		assertThatThrownBy(() -> this.store.deleteRun(RUN_ID, TENANT_A, USER_A))
+			.as("快照读取失败时无法确认归属 ⇒ 必须重抛，不得删除共享槽数据")
+			.isInstanceOf(AiStateUnavailableException.class);
+
+		assertThat(this.fake.strings).containsKey(runKey);
+		assertThat(this.fake.hashTables.get(this.store.pendingKey(RUN_ID))).isNotNull();
+		assertThat(this.fake.templateDeletes).hasValue(0);
+		assertThat(this.fake.zsetsByKey.getOrDefault(listKeyA, Map.of())).containsKey(RUN_ID);
+		assertThat(this.fake.zsetsByKey.getOrDefault(RunStore.RECOVERY_DUE_INDEX, Map.of()))
+			.containsKey(memberA);
+	}
+
+	@Test
+	void deleteRunRejectsSnapshotWithoutRecordedIdentity() throws Exception {
+		RunSnapshot unowned = new RunSnapshot();
+		unowned.setRunId(RUN_ID);
+		unowned.setSessionId(SESSION_ID);
+		unowned.setStatus(RunSnapshot.RUNNING);
+		this.fake.strings.put(this.store.runKey(RUN_ID), this.mapper.writeValueAsString(unowned));
+		this.fake.strings.put(this.store.uiSnapshotKey(RUN_ID), "{}");
+		String listKeyA = RunStore.RUN_LIST_INDEX_PREFIX + TENANT_A + ":" + USER_A;
+		String memberA = TENANT_A + "/" + USER_A + "/" + RUN_ID;
+		this.fake.zsetsByKey.computeIfAbsent(listKeyA, ignored -> new java.util.concurrent.ConcurrentHashMap<>())
+			.put(RUN_ID, 0.0);
+		this.fake.zsetsByKey.computeIfAbsent(RunStore.RECOVERY_DUE_INDEX,
+				ignored -> new java.util.concurrent.ConcurrentHashMap<>()).put(memberA, 0.0);
+
+		assertThatThrownBy(() -> this.store.deleteRun(RUN_ID, TENANT_A, USER_A))
+			.as("快照存在但无记录身份 ⇒ 归属不可确认，必须拒绝删除")
+			.isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining("recorded identity");
+
+		assertThat(this.fake.strings).containsKey(this.store.runKey(RUN_ID));
+		assertThat(this.fake.strings).containsKey(this.store.uiSnapshotKey(RUN_ID));
+		assertThat(this.fake.zsetsByKey.getOrDefault(listKeyA, Map.of())).containsKey(RUN_ID);
+		assertThat(this.fake.zsetsByKey.getOrDefault(RunStore.RECOVERY_DUE_INDEX, Map.of()))
+			.containsKey(memberA);
 	}
 
 	@Test

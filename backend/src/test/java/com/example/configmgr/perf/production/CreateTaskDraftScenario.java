@@ -34,7 +34,7 @@ final class CreateTaskDraftScenario implements ProductionScenario {
 
 	@Override
 	public Manifest.Dataset generate(ProductionSupport support, Manifest.Dataset dataset) {
-		String runId = dataset.sessionId + "-draft-run";
+		String runId = com.example.configmgr.ai.run.TestRunIds.of(dataset.sessionId, "draft-run");
 		ProductionDomainSupport.ownRun(support, dataset, runId);
 		dataset.attributes.put("runId", runId);
 		String draftKey = support.identity(() -> CreateTaskDraftStore.sessionKey(dataset.sessionId));

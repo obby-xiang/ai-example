@@ -18,6 +18,7 @@ import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.connection.RedisKeyCommands;
 import org.springframework.data.redis.connection.ReturnType;
 import io.lettuce.core.RedisFuture;
+import io.lettuce.core.api.async.RedisAsyncCommands;
 import io.lettuce.core.cluster.api.async.RedisClusterAsyncCommands;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -83,7 +84,7 @@ final class PurgeFakeRedis {
 	/**
 	 * 只让<b>包含该子串</b>的键 DEL 失败（{@code null} = 关闭）。
 	 *
-	 * <p>为什么不只用 {@link #failDelete}：整面失败会让"按 run 删 13 键"先抛错，
+	 * <p>为什么不只用 {@link #failDelete}：整面失败会让"按 run 删 16 键"先抛错，
 	 * 后续的观测键删除根本走不到 —— 那样就测不到"某个具体键删不掉"这条可重试语义。
 	 */
 	volatile String failDeleteContaining;
@@ -160,6 +161,12 @@ final class PurgeFakeRedis {
 	private final List<Object> pipelineResults = new ArrayList<>();
 
 	private final RedisConnection pipelineConnection = mock(RedisConnection.class);
+
+	/** TYPE+DEL 是否经 {@code scriptingCommands()} 下发（防止夹具再次绕过真实调用面）。 */
+	final AtomicInteger scriptingCommandsCalls = new AtomicInteger();
+
+	/** standalone native 连接必须不是 Cluster 命令面。 */
+	final RedisAsyncCommands<byte[], byte[]> standaloneNativeAsync = mock(RedisAsyncCommands.class);
 
 	private final RedisClusterAsyncCommands<byte[], byte[]> nativeAsync = mock(RedisClusterAsyncCommands.class);
 
@@ -757,6 +764,27 @@ final class PurgeFakeRedis {
 			this.pipelineResults.add(removed);
 			return removed;
 		});
+		when(this.pipelineConnection.scriptingCommands()).thenAnswer(invocation -> {
+			this.scriptingCommandsCalls.incrementAndGet();
+			return this.pipelineConnection;
+		});
+		when(this.pipelineConnection.keyCommands()).thenReturn(this.keyCommands);
+		when(this.keyCommands.del(any(byte[].class))).thenAnswer(invocation -> {
+			long removed = 0L;
+			for (byte[] key : delKeys(invocation.getArgument(0))) {
+				if (Boolean.TRUE.equals(remove(text(key)))) {
+					removed++;
+				}
+			}
+			this.pipelineResults.add(removed);
+			return removed;
+		});
+		when(this.standaloneNativeAsync.del(any(byte[].class))).thenAnswer(invocation -> {
+			RedisFuture<Long> future = mock(RedisFuture.class);
+			long deleted = Boolean.TRUE.equals(remove(text(invocation.getArgument(0)))) ? 1L : 0L;
+			when(future.toCompletableFuture()).thenReturn(CompletableFuture.completedFuture(deleted));
+			return future;
+		});
 		when(this.redis.executePipelined(any(RedisCallback.class))).thenAnswer(invocation -> {
 			RedisCallback<?> callback = invocation.getArgument(0);
 			synchronized (this.pipelineResults) {
@@ -769,8 +797,21 @@ final class PurgeFakeRedis {
 			RedisCallback<?> callback = invocation.getArgument(0);
 			return callback.doInRedis(this.standaloneConnection);
 		});
-		when(this.standaloneConnection.getNativeConnection()).thenReturn(this.nativeAsync);
+		when(this.standaloneConnection.getNativeConnection()).thenReturn(this.standaloneNativeAsync);
 		when(this.clusterConnection.getNativeConnection()).thenReturn(this.nativeAsync);
+	}
+
+	private static List<byte[]> delKeys(Object raw) {
+		List<byte[]> keys = new ArrayList<>();
+		if (raw instanceof byte[][] nested) {
+			for (byte[] key : nested) {
+				keys.add(key);
+			}
+		}
+		else if (raw instanceof byte[] single) {
+			keys.add(single);
+		}
+		return keys;
 	}
 
 	/**

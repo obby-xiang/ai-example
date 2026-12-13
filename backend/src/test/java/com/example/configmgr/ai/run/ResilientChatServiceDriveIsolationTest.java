@@ -59,9 +59,9 @@ import static org.mockito.Mockito.when;
  */
 class ResilientChatServiceDriveIsolationTest {
 
-	private static final String RUN_ID = "run-shared-drive";
-
 	private static final String SESSION_ID = "s-shared-drive";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "shared-drive");
 
 	private static final TenantUser A = new TenantUser(1L, 101L);
 

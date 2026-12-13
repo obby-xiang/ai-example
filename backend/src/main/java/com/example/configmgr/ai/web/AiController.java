@@ -46,6 +46,7 @@ import com.example.configmgr.ai.run.ResilientChatService;
 import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunLiveness;
+import com.example.configmgr.ai.run.RunIds;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SecurityEvents;
@@ -142,9 +143,9 @@ import java.util.concurrent.RejectedExecutionException;
  * <tr><td>{@code POST /api/ai/runs/{runId}/resume}</td><td>续跑（重建完整历史 → 官方循环）</td></tr>
  * <tr><td>{@code GET /api/ai/history/{sessionId}}</td><td>用户展示历史（B1 turn 事实投影）</td></tr>
  * <tr><td>{@code DELETE /api/ai/session/{sessionId}}</td>
- * <td><b>完整会话销毁</b>：删除该会话全部 AI 数据（记忆/run 15 键/
+ * <td><b>完整会话销毁</b>：删除该会话全部 AI 数据（记忆/run 16 键/
  * 上下文/反馈/会话索引），业务数据不碰；幂等 200，Redis 不可用 503，
- * 有活跃 run 时先取消、其 15 键延后（{@code complete=false} + {@code deferred}），不 409</td></tr>
+ * 有活跃 run 时先取消、其 16 键延后（{@code complete=false} + {@code deferred}），不 409</td></tr>
  * <tr><td>{@code GET /api/ai/health}</td><td>AI 可用性/模型名/记忆后端（供前端降级提示）</td></tr>
  * </table>
  *
@@ -396,7 +397,7 @@ public class AiController {
         if (rejection != null) {
             return rejection;
         }
-        String runId = UUID.randomUUID().toString();
+        String runId = RunIds.newRunId(effective.sessionId());
         SessionGate.Busy busy = acquireSessionGate(effective.sessionId(), runId);
         if (busy != null) {
             return sessionBusy(effective.sessionId(), busy);
@@ -1178,6 +1179,13 @@ public class AiController {
         if (confirmationReason.rejection() != null) {
             return confirmationReason.rejection();
         }
+        if (!RunIds.isValid(request.runId())) {
+            return unknownRun(request.runId());
+        }
+        if (!accessRun(request.runId()).accessible()) {
+            // 知道他人 cid+runId 也不能进入真实待决/执行写入。
+            return json(HttpStatus.CONFLICT, unknownToolCall(request.runId(), request.toolCallId()));
+        }
         ResponseEntity<?> sessionRejection = sessionExpiredRejectionForRun(request.runId());
         if (sessionRejection != null) {
             return sessionRejection;
@@ -1279,6 +1287,13 @@ public class AiController {
         if (request == null || StringUtils.isBlank(request.runId())
                 || StringUtils.isBlank(request.toolCallId())) {
             return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST, "runId 与 toolCallId 均为必填"));
+        }
+        if (!RunIds.isValid(request.runId())) {
+            return unknownRun(request.runId());
+        }
+        if (!accessRun(request.runId()).accessible()) {
+            // 知道他人 cid+runId 也不能进入真实待决/执行写入。
+            return json(HttpStatus.CONFLICT, unknownToolCall(request.runId(), request.toolCallId()));
         }
         ResponseEntity<?> sessionRejection = sessionExpiredRejectionForRun(request.runId());
         if (sessionRejection != null) {
@@ -1578,7 +1593,11 @@ public class AiController {
     @GetMapping(value = "/events/{runId}", params = "probe!=1", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<?> events(@PathVariable String runId,
                                     @RequestParam(required = false) Long lastSeq, HttpServletResponse response) {
-        RunSnapshot snapshot = ownedRun(runId);
+        RunAccess access = accessRun(runId);
+        if (!access.accessible()) {
+            return unknownRun(runId);
+        }
+        RunSnapshot snapshot = access.snapshot();
         ResponseEntity<?> early = prepareReattach(runId, snapshot);
         if (early != null) {
             return early;
@@ -1744,7 +1763,11 @@ public class AiController {
      * 探测的响应体构造（只读；见 {@link #probeEvents} 的口径）。
      */
     private ResponseEntity<?> probe(String runId) {
-        RunSnapshot snapshot = ownedRun(runId);
+        RunAccess access = accessRun(runId);
+        if (!access.accessible()) {
+            return unknownRun(runId);
+        }
+        RunSnapshot snapshot = access.snapshot();
         if (snapshot == null) {
             ResponseEntity<?> early = this.preparingOrUnknown(runId);
             if (early != null) {
@@ -2046,7 +2069,7 @@ public class AiController {
      * 取消一轮对话：{@code POST /api/ai/cancel/{runId}}。
      *
      * <p>
-     * 权威态写进 Redis（{@code ai:cancel:{<tenantId>:<userId>:run:<runId>}}，键形见
+     * 权威态写进 Redis（{@code ai:cancel:{c:<escaped-cid>}:<runId>}，键形见
      * {@link CancellationRegistry#cancelKey(String)}），因此跨实例/跨进程同样生效；
      * 同进程时还会当场唤醒挂起闸门与流式看门狗（加速，不改变语义）。
      * 该轮随即以 {@code done{cancelled:true}} 收尾，快照转 {@code CANCELLED}，
@@ -2058,15 +2081,15 @@ public class AiController {
      */
     @PostMapping("/cancel/{runId}")
     public ResponseEntity<?> cancel(@PathVariable String runId) {
-        RunSnapshot snapshot = ownedRun(runId);
-        if (snapshot == null && !hasOwnArchive(runId)) {
+        RunAccess access = accessRun(runId);
+        if (!access.accessible()) {
             // 归属不明 ⇒ 不写任何取消事实（取消会中断那一轮的执行：跨身份写全局旗标 = DoS / 误杀他人轮次）。
-            // 快照未建但归档里有本命名空间的帧（"已 start、快照未建"的准备窗口）仍允许取消：
-            // 归档键同样按身份分开，能读到就证明是本身份的这一轮。
-            log.warn("cancel rejected: runId has no owner or does not exist runId={} (cancel flag not written, no side effects)", runId);
+            // runId 形态非法、记录不属于当前身份、快照未建且会话门也没有当前这一轮，三种情况统一按不存在。
+            log.warn("cancel rejected: runId is malformed, unowned, or does not exist runId={} (cancel flag not written, no side effects)", runId);
             return json(HttpStatus.NOT_FOUND, Map.of("code", ErrorCodes.UNKNOWN_RUN, "runId", runId, "cancelled",
                     false));
         }
+        RunSnapshot snapshot = access.snapshot();
         Map<String, Object> body = cancelKnownRun(runId, snapshot);
         renewSessionActivity(snapshot == null ? null : snapshot.getSessionId(), runId);
         return ResponseEntity.ok(body);
@@ -2280,52 +2303,15 @@ public class AiController {
      */
     @GetMapping("/cancel/{runId}")
     public ResponseEntity<?> cancelStatus(@PathVariable String runId) {
-        RunSnapshot snapshot = ownedRun(runId);
-        if (snapshot == null && !hasOwnArchive(runId)) {
+        if (!accessRun(runId).accessible()) {
             // 不区分"不存在"与"不是我的"：回显任何一种事实都属于跨身份状态探测。
-            return json(HttpStatus.NOT_FOUND, Map.of("code", ErrorCodes.UNKNOWN_RUN, "runId", runId));
+            return unknownRun(runId);
         }
         return ResponseEntity.ok(ApiResponse.ok(this.cancellations.status(runId)));
     }
 
     /**
-     * 归档里是否有<b>本命名空间</b>的帧（{@code ai:xevents:{<t>:<u>:run:<id>}}）。
-     *
-     * <p>只用于"快照还没建立"的准备窗口：那一轮确实属于当前身份（归档键按身份分开），
-     * 但还没有可核对的记录。归档末号读不出来（Redis 抖动）按<b>无归属</b>处理 ——
-     * 取消/状态查询这类带副作用或探测性的动作宁可不做，也不猜。
-     */
-    private boolean hasOwnArchive(String runId) {
-        FrameStore frames = this.frameStore;
-        if (StringUtils.isBlank(runId)) {
-            return false;
-        }
-        try {
-            OptionalLong last = frames.lastSeqIfKnown(runId);
-            return last.isPresent() && last.getAsLong() > 0L;
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("cancel-archive-ownership")) {
-                log.warn("reading archive for cancel ownership check failed runId={} (treating as unowned, cancel flag not written)",
-                        runId, ex);
-            }
-            return false;
-        }
-    }
-
-    /**
-     * <b>只带 runId 的接口的归属核对</b>（设计稿「ID 与归属约束」）：runId <b>不是</b>跨租户归属证明，
-     * 因此任何只凭 runId 驱动的端点（事件/探测/取消/待决/续跑/列表单项）都必须把快照读出来、
-     * 核对记录里的 {@code tenantId/userId}，<b>不能只看"键里有这条记录"</b>。
-     *
-     * <p>键面本身已按身份分开（同 runId 不同身份落在不同键上），这里是<b>第二层</b>：
-     * 无身份记录（{@code tenantId=0/userId=0}）同样不算"我的"—— 它不得进入新身份读路径。
-     *
-     * <p>返回 {@code false} 时调用方一律按<b>不存在</b>处理（不回显"这一轮在别人手里"）。
-     *
-     * <h2>无上下文 = fail-closed</h2>
-     * 没有身份上下文时<b>不能</b>放行：无法证明这一轮属于谁，放行等于让无身份记录进入新的
-     * 读/写路径 —— 归属复核就此形同虚设。归属只能由<b>显式作用域</b>（HTTP 头 /
-     * {@link RunIdentityScope}）证明，因此这里返回 {@code false}，调用方按"不存在"处理。
+     * 记录身份复核：无身份上下文或无身份记录一律 fail-closed。
      */
     private boolean isOwnedByCurrentIdentity(RunSnapshot snapshot) {
         if (snapshot == null) {
@@ -2344,26 +2330,102 @@ public class AiController {
     }
 
     /**
-     * 只带 runId 的端点（续跑/重跑/列表单项）：快照不存在也算"可继续按原语义处理"，
-     * 只有<b>存在但不属于当前身份</b>时才拒绝。
+     * <b>只带 runId 端点的两级归属证明</b>（R31）。
+     *
+     * <ol>
+     * <li>runId 必须是 {@code <conversationId>.<canonical-lowercase-uuid>}；非法即无归属；</li>
+     * <li>快照存在：核对记录 {@code tenantId/userId} 是否等于当前身份；</li>
+     * <li>快照未建：仅接受当前身份的
+     *     {@code sessionGate.currentRunIdStrict(RunIds.conversationIdOf(runId)) == runId}
+     *     作为"正在准备"的证明；归档不再证明归属。</li>
+     * </ol>
+     *
+     * <p>两级都缺失时调用方一律按"不存在"处理，不回显"这一轮在别人手里"。
+     * {@code accessible=true} 且 {@code snapshot=null} 表示"准备中"——此时没有可读取的权威记录，
+     * 实际待决/执行仍必须回到 {@link RunStore} 查真实记录。
      */
-    private boolean isOwnedOrAbsent(String runId) {
+    private RunAccess accessRun(String runId) {
+        if (!RunIds.isValid(runId)) {
+            log.warn("run access rejected: malformed runId={}", runId);
+            return RunAccess.denied();
+        }
+        if (RequestContextUtils.currentOrNull() == null) {
+            log.warn("run access rejected: no identity context on this thread runId={} (fail-closed, treated as nonexistent)",
+                    runId);
+            return RunAccess.denied();
+        }
         RunSnapshot snapshot = this.runStore.get(runId);
-        return snapshot == null || isOwnedByCurrentIdentity(snapshot);
+        if (snapshot != null) {
+            if (isOwnedByCurrentIdentity(snapshot)) {
+                return RunAccess.owned(snapshot);
+            }
+            TenantUser current = RequestContextUtils.currentOrNull();
+            log.warn("cross-identity access rejected runId={} (snapshotOwner={}/{} currentIdentity={}); treated as nonexistent",
+                    runId, snapshot.getTenantId(), snapshot.getUserId(), current);
+            return RunAccess.denied();
+        }
+        if (isPreparingRunOwned(runId)) {
+            return RunAccess.preparing();
+        }
+        log.warn("run access rejected: no owned snapshot and session gate does not hold this run runId={}", runId);
+        return RunAccess.denied();
     }
 
     /**
-     * 只带 runId 的端点：读快照并核归属；他人/无归属/不存在统一返回 {@code null}。
+     * 快照未建时的准备窗口证明：当前身份的会话门里"当前这一轮"必须正是 runId。
+     */
+    private boolean isPreparingRunOwned(String runId) {
+        if (RequestContextUtils.currentOrNull() == null) {
+            return false;
+        }
+        // accessRun 已用 RunIds.isValid 校验过形态，这里直接反解；失败即编程错误，不得静默吞掉。
+        String conversationId = RunIds.conversationIdOf(runId);
+        try {
+            return Strings.CS.equals(this.sessionGate.currentRunIdStrict(conversationId), runId);
+        } catch (RuntimeException ex) {
+            log.warn("session gate ownership read failed runId={} (treated as unowned)", runId, ex);
+            return false;
+        }
+    }
+
+    private static ResponseEntity<Map<String, Object>> unknownRun(String runId) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("code", ErrorCodes.UNKNOWN_RUN, "runId", runId));
+    }
+
+    /**
+     * 两级归属证明结果：{@code accessible=false} 一律按不存在；{@code snapshot=null} 表示准备窗口。
+     */
+    private record RunAccess(RunSnapshot snapshot, boolean accessible) {
+
+        static RunAccess denied() {
+            return new RunAccess(null, false);
+        }
+
+        static RunAccess owned(RunSnapshot snapshot) {
+            return new RunAccess(snapshot, true);
+        }
+
+        static RunAccess preparing() {
+            return new RunAccess(null, true);
+        }
+    }
+
+    /**
+     * 只带 runId 的端点（续跑/重跑/列表单项）：准备窗口可继续按原语义处理，
+     * 但必须有快照归属或会话门证明，不能因为"快照缺失"就自动放行。
+     */
+    private boolean isOwnedOrAbsent(String runId) {
+        return accessRun(runId).accessible();
+    }
+
+    /**
+     * 只带 runId 的端点：在两级归属证明内返回快照；准备窗口返回 {@code null}；
+     * 非法/他人/无证明统一返回 {@code null}。需要区分"准备中"的入口必须直接用 {@link #accessRun(String)}。
      */
     private RunSnapshot ownedRun(String runId) {
-        RunSnapshot snapshot = this.runStore.get(runId);
-        if (snapshot != null && !isOwnedByCurrentIdentity(snapshot)) {
-            TenantUser current = RequestContextUtils.currentOrNull();
-            log.warn("cross-identity access rejected runId={} (snapshotOwner={}/{} currentIdentity={}); treated as nonexistent", runId,
-                    snapshot.getTenantId(), snapshot.getUserId(), current);
-            return null;
-        }
-        return snapshot;
+        RunAccess access = accessRun(runId);
+        return access.accessible() ? access.snapshot() : null;
     }
 
     // ── 启动自动续跑（N3/N8） ───────────────────────────────────────────────
@@ -2449,14 +2511,17 @@ public class AiController {
     }
 
     @GetMapping("/runs/{runId}")
-    public ApiResponse<Map<String, Object>> run(@PathVariable String runId) {
+    public ResponseEntity<?> run(@PathVariable String runId) {
+        if (!accessRun(runId).accessible()) {
+            return unknownRun(runId);
+        }
         ResumeService service = this.resumeService.getIfAvailable();
-        if (service == null || !isOwnedOrAbsent(runId)) {
-            return ApiResponse.ok(Map.of("exists", false));
+        if (service == null) {
+            return ResponseEntity.ok(ApiResponse.ok(Map.of("exists", false)));
         }
         Map<String, Object> body = new LinkedHashMap<>(service.describe(runId));
         putArchiveRecoverability(body, runId);
-        return ApiResponse.ok(body);
+        return ResponseEntity.ok(ApiResponse.ok(body));
     }
 
     /**
@@ -2467,7 +2532,7 @@ public class AiController {
      */
     @GetMapping("/runs/{runId}/ui-snapshot")
     public ResponseEntity<?> uiSnapshot(@PathVariable String runId) {
-        if (ownedRun(runId) == null) {
+        if (!accessRun(runId).accessible()) {
             return json(HttpStatus.NOT_FOUND, errorBody(ErrorCodes.UNKNOWN_RUN, "轮次不存在"));
         }
         try {
@@ -2581,7 +2646,7 @@ public class AiController {
      * <p>
      * <b>AR-10（批次3 补齐，additive）</b>：另透出 {@code snapshotRemainingMs} /
      * {@code snapshotExpiresAt} —— 由 {@link RunStore#runKeyTtlRemainingMs(String)} 对
-     * {@code ai:run:<runId>} 做 <b>只读</b> {@code PTTL} 推导。这是"卡面剩余时间 / 已到期"的
+     * {@code ai:run:{c:<escaped-cid>}:<runId>} 做 <b>只读</b> {@code PTTL} 推导。这是"卡面剩余时间 / 已到期"的
      * 唯一权威来源：<b>不改 TTL、不续期、不新增持久化</b>，前端也不必用 session-ttl 常量自算另一套。
      * 未知（键刚过期 / 读失败 / 无 TTL）时为 {@code null}，前端按"不显示时间"处理。
      */
@@ -3701,16 +3766,16 @@ public class AiController {
      * 挂起项快照（诊断用：确认门/前端工具各自等在哪里）。
      */
     @GetMapping("/pending/{runId}")
-    public ApiResponse<List<Map<String, Object>>> pending(@PathVariable String runId) {
-        if (!isOwnedOrAbsent(runId)) {
-            // 他人/无归属的轮次按"没有待决条目"回答：不泄漏这一轮在谁手里
-            return ApiResponse.ok(List.of());
+    public ResponseEntity<?> pending(@PathVariable String runId) {
+        if (!accessRun(runId).accessible()) {
+            // 他人/无归属/非法 runId 一律按不存在回答：不泄漏这一轮在谁手里，也不读取待决条目。
+            return unknownRun(runId);
         }
         List<Map<String, Object>> items = new ArrayList<>();
         for (PendingToolCall pending : this.runStore.pendingsLenient(runId)) {
             items.add(pending.asMap());
         }
-        return ApiResponse.ok(CollectionUtils.isEmpty(items) ? List.of() : items);
+        return ResponseEntity.ok(ApiResponse.ok(CollectionUtils.isEmpty(items) ? List.of() : items));
     }
 
     // ── 对话内赞踩反馈（R2：每会话 Redis HASH；无列表/GET） ──

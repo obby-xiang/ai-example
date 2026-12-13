@@ -14,6 +14,7 @@ import com.example.configmgr.ai.run.ResumeTestFixture;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
@@ -70,9 +71,9 @@ import static org.mockito.Mockito.when;
  */
 class OrphanResumePendingUnresolvedExperimentTest {
 
-	private static final String RUN_ID = "run-orphan-hitl";
-
 	private static final String SESSION_ID = "s-orphan-hitl";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "orphan-hitl");
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 

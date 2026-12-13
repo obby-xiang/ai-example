@@ -36,9 +36,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class LeaseLossReadOnlyTest {
 
-	private static final String RUN_ID = "run-lease-lost";
-
 	private static final String SESSION_ID = "s-lease-lost";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "lease-lost");
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 

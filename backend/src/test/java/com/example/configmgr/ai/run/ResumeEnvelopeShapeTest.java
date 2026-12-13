@@ -44,9 +44,9 @@ import static org.mockito.Mockito.when;
  */
 class ResumeEnvelopeShapeTest {
 
-	private static final String RUN_ID = "run-resume-envelope";
-
 	private static final String SESSION_ID = "s-resume-envelope";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "resume-envelope");
 
 	private static final String CALL_ID = "call-resume-1";
 

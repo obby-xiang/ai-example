@@ -37,7 +37,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class SseChatEmitterPromotedWakeTargetTest {
 
-	private static final String RUN_ID = "run-promoted-wake-target";
+	private static final String SESSION_ID = "s-promoted";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "promoted-wake-target");
 
 	private static final TenantUser IDENTITY = new TenantUser(1L, 101L);
 

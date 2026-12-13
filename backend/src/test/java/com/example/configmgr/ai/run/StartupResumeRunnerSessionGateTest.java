@@ -43,11 +43,11 @@ import static org.mockito.Mockito.when;
  */
 class StartupResumeRunnerSessionGateTest {
 
-	private static final String RUN_ID = "run-startup-gate";
+	private static final String SESSION_ID = "s-startup-gate";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "startup-gate");
 
 	private static final String OTHER_RUN = "run-startup-other";
-
-	private static final String SESSION_ID = "s-startup-gate";
 
 	/** 语料带归属：启动扫描只推进带身份的轮次（无身份 legacy 轮一律跳过，见 LEGACY_NO_IDENTITY）。 */
 	private static final long TENANT_ID = 1L;

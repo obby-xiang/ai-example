@@ -11,6 +11,7 @@ import com.example.configmgr.ai.run.RunParkedException;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
@@ -80,7 +81,11 @@ class HumanWaitParkTest {
 
 	private static final String SESSION_ID = "s-park";
 
-	private static final String[] RUNS = { "run-park-1", "run-park-2", "run-park-3" };
+	private static final String[] RUNS = {
+			TestRunIds.of(SESSION_ID, "park-1"),
+			TestRunIds.of(SESSION_ID, "park-2"),
+			TestRunIds.of(SESSION_ID, "park-3")
+	};
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 

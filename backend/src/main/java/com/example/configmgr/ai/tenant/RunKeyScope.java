@@ -1,33 +1,28 @@
 package com.example.configmgr.ai.tenant;
 
-import org.apache.commons.lang3.ArrayUtils;
+import com.example.configmgr.ai.memory.SessionKeyCodec;
+import com.example.configmgr.ai.run.RunIds;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.math.NumberUtils;
 
 /**
- * run 级 Redis 键的<b>身份段 / hash tag</b>唯一拼接口（租户任务 2 核心组）。
+ * run 级 Redis 键的<b>会话槽 hash tag</b>唯一拼接口（B3c·R31）。
  *
  * <h2>键形</h2>
  * <ul>
- * <li>{@code <prefix>{<tenantId>:<userId>:run:<runId>}}，例如
- * {@code ai:run:{1:101:run:9f…}}。</li>
+ * <li>{@code <prefix>{c:<escaped-conversationId>}:<runId>}，例如
+ * {@code ai:run:{c:conv-a}:conv-a.6f1c2f8a-0b1c-4d2e-8f3a-1a2b3c4d5e6f}}。</li>
  * </ul>
- * 身份缺失时拼键直接失败（与 {@link TenantKeyScope} 同一口径）—— 不存在"无身份 run 键"。
- *
- * <h2>为什么 tag 必须同时含身份与 runId</h2>
- * <ul>
- * <li><b>隔离</b>：两个租户各自生成同形 runId 是合法且必然的（runId 不是跨租户唯一性证明）。
- * tag 进键之后，"同 id 不同身份"落到两个键上，读写删不再依赖"每次都记得查归属"；</li>
- * <li><b>同槽</b>：一轮的 15 个键共享同一 tag ⇒ {@code deleteRun} 的多键 {@code DEL} 是一条原子命令；
- * {@code FENCED_SET}（快照+fence）、{@code IDEM_PUSH}（台账+索引）、{@code ACQUIRE}（租约+取号计数器
- * +fence）三条多键 Lua 不会 {@code CROSSSLOT}。取号计数器必须与租约键同槽（号与占用同序）。</li>
- * </ul>
+ * runId 自带会话（{@link RunIds}），tag 只保留会话槽：同一轮的 run/lease/fence/claim/ledger/
+ * stream/cancel/xack/xtrim 键共享同一 tag ⇒ {@code deleteRun} 的多键 {@code DEL} 与三条多键 Lua
+ * 不会 {@code CROSSSLOT}。租户/用户隔离由会话归属与记录身份校验保证，键内不再编码身份。
  *
  * <h2>解析口径</h2>
- * {@link #parseScopedKey(String, String)} 只认<b>带身份</b>的 tag：无 tag 的键、以及 tag 内不含
- * {@code <tenantId>:<userId>} 身份段的键都返回 {@code null}（"无归属"）—— 判据退化比猜一个身份安全。
- * 需要按记录恢复身份的路径一律先取复合索引成员（{@link #parseIndexMember(String)}）再 {@code useContext}。
+ * {@link #parseScopedKey(String, String)} 只认当前键形：tag 必须是 {@code {c:<escaped-cid>}}，
+ * 且转义后的会话必须与 runId 自带的会话逐字一致；旧身份 tag、无 tag、不匹配的 tag 一律返回
+ * {@code null}（"无归属"）—— 判据退化比猜一个会话安全。需要按记录恢复身份的路径先取复合索引
+ * 成员（{@link #parseIndexMember(String)}）再 {@code useContext}。
  */
 public final class RunKeyScope {
 
@@ -36,58 +31,30 @@ public final class RunKeyScope {
      */
     public static final String INDEX_SEPARATOR = "/";
 
-    private static final String RUN_MARK = "run:";
+    private static final String CONVERSATION_MARK = "c:";
+
+    private static final String TAG_OPEN = "{";
+
+    private static final String TAG_CLOSE = "}";
+
+    private static final String RUN_SEPARATOR = ":";
 
     private RunKeyScope() {
     }
 
     /**
-     * 当前线程身份的 run tag（无上下文 = 失败，不生成无身份 tag）。
+     * runId 的会话槽 tag：{@code {c:<escaped-conversationId>}}（runId 非法 = 失败）。
      */
     public static String tag(String runId) {
-        return tagContent(TenantKeyScope.currentSegment(), runId);
+        return TAG_OPEN + CONVERSATION_MARK + SessionKeyCodec.escapedId(RunIds.conversationIdOf(runId))
+                + TAG_CLOSE;
     }
 
     /**
-     * 显式身份的 run tag。
-     */
-    public static String tag(long tenantId, long userId, String runId) {
-        return tagContent(TenantKeyScope.segmentOf(tenantId, userId), runId);
-    }
-
-    public static String tag(TenantUser identity, String runId) {
-        return tagContent(TenantKeyScope.segmentOf(identity), runId);
-    }
-
-    private static String tagContent(String identitySegment, String runId) {
-        if (StringUtils.isEmpty(identitySegment)) {
-            throw new IllegalArgumentException("Tenant/user identity is required; identity-less run keys are forbidden");
-        }
-        if (StringUtils.isBlank(runId)) {
-            throw new IllegalArgumentException("runId must not be blank; a run key hash tag consists of identity and runId");
-        }
-        if (Strings.CS.containsAny(runId, "{", "}")) {
-            throw new IllegalArgumentException("runId must not contain braces because they break hash tag boundaries: " + runId);
-        }
-        return "{" + identitySegment + RUN_MARK + runId + "}";
-    }
-
-    /**
-     * 当前线程身份的 run 级键。
+     * run 级键：{@code prefix + tag + ":" + runId}。
      */
     public static String scoped(String prefix, String runId) {
-        return prefix + tag(runId);
-    }
-
-    /**
-     * 显式身份的 run 级键。
-     */
-    public static String scoped(String prefix, long tenantId, long userId, String runId) {
-        return prefix + tag(tenantId, userId, runId);
-    }
-
-    public static String scoped(String prefix, TenantUser identity, String runId) {
-        return prefix + tag(identity, runId);
+        return prefix + tag(runId) + RUN_SEPARATOR + runId;
     }
 
     /**
@@ -144,52 +111,43 @@ public final class RunKeyScope {
     }
 
     /**
-     * 从带 tag 的 run 级键反解身份与 runId。
+     * 从带会话槽 tag 的 run 级键反解会话与 runId。
      *
-     * <p>只认当前键形 {@code <prefix>{<tenantId>:<userId>:run:<runId>}}；不带该身份 tag 的键
-     * 没有可恢复的身份，返回 {@code null}。
+     * <p>只认当前键形 {@code <prefix>{c:<escaped-cid>}:<runId>}，并要求 tag 内转义后的会话与
+     * runId 自带的会话一致；旧身份 tag、无 tag、不匹配、runId 非法都返回 {@code null}。
      */
     public static RunRef parseScopedKey(String prefix, String key) {
-        if (!Strings.CS.startsWith(key, prefix)) {
+        if (StringUtils.isEmpty(prefix) || StringUtils.isEmpty(key) || !Strings.CS.startsWith(key, prefix)) {
             return null;
         }
         String tail = StringUtils.substring(key, StringUtils.length(prefix));
-        if (!Strings.CS.startsWith(tail, "{") || !Strings.CS.endsWith(tail, "}")) {
+        if (!Strings.CS.startsWith(tail, TAG_OPEN + CONVERSATION_MARK)) {
             return null;
         }
-        String inner = StringUtils.substring(tail, 1, StringUtils.length(tail) - 1);
-        int runMark = Strings.CS.indexOf(inner, RUN_MARK);
-        if (runMark <= 0) {
+        int tagEnd = Strings.CS.indexOf(tail, TAG_CLOSE);
+        if (tagEnd <= 0) {
             return null;
         }
-        String identity = StringUtils.substring(inner, 0, runMark);
-        if (!Strings.CS.endsWith(identity, ":")) {
+        String suffix = StringUtils.substring(tail, tagEnd + 1);
+        if (!Strings.CS.startsWith(suffix, RUN_SEPARATOR)) {
             return null;
         }
-        String runId = StringUtils.substring(inner, runMark + StringUtils.length(RUN_MARK));
-        if (StringUtils.isEmpty(runId)) {
+        String runId = StringUtils.substring(suffix, 1);
+        if (!RunIds.isValid(runId)) {
             return null;
         }
-        String[] parts = Strings.CS.removeEnd(identity, ":").split(":", 2);
-        if (ArrayUtils.getLength(parts) != 2) {
+        String escapedConversationId = StringUtils.substring(tail, 1 + StringUtils.length(CONVERSATION_MARK), tagEnd);
+        String conversationId = RunIds.conversationIdOf(runId);
+        if (!Strings.CS.equals(escapedConversationId, SessionKeyCodec.escapedId(conversationId))) {
             return null;
         }
-        long tenantId = NumberUtils.toLong(parts[0], 0L);
-        long userId = NumberUtils.toLong(parts[1], 0L);
-        if (tenantId <= 0L || (userId <= 0L && userId != TenantUser.SYSTEM_USER_ID)) {
-            return null;
-        }
-        return new RunRef(tenantId, userId, runId);
+        return new RunRef(conversationId, runId);
     }
 
     /**
-     * 解析出的 run 级键归属。
+     * 解析出的 run 级键会话槽归属（身份由 runId 对应的会话记录提供，不在键内）。
      */
-    public record RunRef(long tenantId, long userId, String runId) {
-
-        public TenantUser identity() {
-            return new TenantUser(this.tenantId, this.userId);
-        }
+    public record RunRef(String conversationId, String runId) {
 
     }
 

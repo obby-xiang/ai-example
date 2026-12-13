@@ -28,6 +28,9 @@ final class InMemoryFrameStore implements FrameStore {
 	/** 共享操作流水（跨替身：{@code next:} / {@code append:} / {@code publish:} / {@code send:}）。 */
 	private final List<String> journal;
 
+	/** false = 模拟只实现 readFrom/lastSeq 的兼容实现：raw 读口不可用。 */
+	private final boolean rawReadsEnabled;
+
 	/** 原子物化写入的 UI 快照（runId → 已替换最终号的 JSON）。 */
 	private final Map<String, String> uiSnapshots = new ConcurrentHashMap<>();
 
@@ -52,11 +55,20 @@ final class InMemoryFrameStore implements FrameStore {
 	}
 
 	InMemoryFrameStore() {
-		this(new CopyOnWriteArrayList<>());
+		this(new CopyOnWriteArrayList<>(), true);
 	}
 
 	InMemoryFrameStore(List<String> journal) {
+		this(journal, true);
+	}
+
+	InMemoryFrameStore(boolean rawReadsEnabled) {
+		this(new CopyOnWriteArrayList<>(), rawReadsEnabled);
+	}
+
+	private InMemoryFrameStore(List<String> journal, boolean rawReadsEnabled) {
 		this.journal = journal;
+		this.rawReadsEnabled = rawReadsEnabled;
 	}
 
 	@Override
@@ -269,6 +281,9 @@ final class InMemoryFrameStore implements FrameStore {
 	 */
 	@Override
 	public List<RawFrame> readRawFrom(String runId, long afterSeq, int limit) {
+		if (!this.rawReadsEnabled) {
+			return List.of();
+		}
 		List<RawFrame> out = new ArrayList<>();
 		for (Map<String, Object> frame : readFrom(runId, afterSeq, limit)) {
 			Object seq = frame.get("seq");

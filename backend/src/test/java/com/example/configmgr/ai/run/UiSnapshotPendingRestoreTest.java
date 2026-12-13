@@ -60,7 +60,7 @@ class UiSnapshotPendingRestoreTest {
 		this.redis = new StringRedisTemplate(this.factory);
 		this.redis.afterPropertiesSet();
 		this.store = new RunStore(this.redis, new AiProperties());
-		this.runId = "claim-" + UUID.randomUUID();
+		this.runId = TestRunIds.of("conv-ui-restore", "claim-" + UUID.randomUUID());
 		seedSuspendedRun(INITIAL_TOKEN);
 	}
 

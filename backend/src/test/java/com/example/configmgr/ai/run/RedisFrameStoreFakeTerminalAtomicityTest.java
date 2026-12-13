@@ -14,7 +14,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class RedisFrameStoreFakeTerminalAtomicityTest {
 
-    private static final String RUN_ID = "fake-terminal-atomicity";
+    private static final String RUN_ID = TestRunIds.of("conv-fake-terminal", "fake-terminal-atomicity");
 
     private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 

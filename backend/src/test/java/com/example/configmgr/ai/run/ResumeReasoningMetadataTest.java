@@ -70,9 +70,9 @@ import static org.mockito.Mockito.when;
  */
 class ResumeReasoningMetadataTest {
 
-	private static final String RUN_ID = "run-reasoning-resume";
-
 	private static final String SESSION_ID = "s-reasoning-resume";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "reasoning-resume");
 
 	private static final String CALL_ID = "call-reasoning-1";
 

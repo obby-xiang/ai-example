@@ -38,9 +38,9 @@ import static org.mockito.Mockito.when;
  */
 class ScheduledResumeIdentityTest {
 
-	private static final String RUN_ID = "run-scheduled-identity";
-
 	private static final String SESSION_ID = "s-scheduled-identity";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "scheduled-identity");
 
 	private static final long TENANT_ID = 9001L;
 

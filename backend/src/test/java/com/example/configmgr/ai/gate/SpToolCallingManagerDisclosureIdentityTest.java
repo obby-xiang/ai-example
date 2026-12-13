@@ -7,6 +7,7 @@ import com.example.configmgr.ai.run.FakeLeaseRedis;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantUser;
@@ -54,9 +55,11 @@ import static org.mockito.Mockito.mock;
  */
 class SpToolCallingManagerDisclosureIdentityTest {
 
-	private static final String RUN_ID = "run-disclosure-identity";
-
 	private static final String SESSION_ID = "s-disclosure-identity";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "disclosure-identity");
+
+	private static final String RESIDUAL_RUN_ID = TestRunIds.of(SESSION_ID, "disclosure-residual");
 
 	private static final TenantUser RECORD_IDENTITY = new TenantUser(9001L, 7L);
 
@@ -106,7 +109,7 @@ class SpToolCallingManagerDisclosureIdentityTest {
 	void nextHopDisclosureRecomputesFromTheRecordIdentitySnapshot() {
 		RunSnapshot record = seedRun(RECORD_IDENTITY, AiContext.of("export", "EXPORT", "EXPORT", 7L, null));
 		ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromSnapshot(record, 0L);
-		// 残留身份 B：同名 runId 的另一轮，披露面只有 * 级工具 —— 若按线程身份读就会命中它。
+		// 残留身份 B：另一条合法 runId 的另一轮，披露面只有 * 级工具 —— 若按线程身份读就会命中它。
 		seedRun(RESIDUAL_IDENTITY, BOUNDARY_CONTEXT);
 		ToolCallingChatOptions options = options(envelope);
 
@@ -126,9 +129,10 @@ class SpToolCallingManagerDisclosureIdentityTest {
 	// ── 辅助 ────────────────────────────────────────────────────────────────
 
 	private RunSnapshot seedRun(TenantUser identity, AiContext context) {
+		String runId = identity.equals(RECORD_IDENTITY) ? RUN_ID : RESIDUAL_RUN_ID;
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(identity.tenantId(),
 				identity.userId())) {
-			return this.store.create(RUN_ID, SESSION_ID, context, List.of(new UserMessage("看下一批工具")),
+			return this.store.create(runId, SESSION_ID, context, List.of(new UserMessage("看下一批工具")),
 					this.codec, null, "test-model", new RunSnapshot.FrozenParams(null, null, 4096, false), null,
 					"看下一批工具", System.currentTimeMillis());
 		}

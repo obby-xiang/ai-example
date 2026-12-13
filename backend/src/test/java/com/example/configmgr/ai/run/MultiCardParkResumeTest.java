@@ -45,9 +45,9 @@ import static org.mockito.Mockito.when;
  */
 class MultiCardParkResumeTest {
 
-	private static final String RUN_ID = "run-multi-card";
-
 	private static final String SESSION_ID = "s-multi-card";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "multi-card");
 
 	private static final String CALL_1 = "call-1";
 

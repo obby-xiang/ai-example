@@ -45,7 +45,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 @ExtendWith(OutputCaptureExtension.class)
 class RedisStreamCapacityTest {
 
-	private static final String RUN_ID = "run-capacity";
+	private static final String RUN_ID = TestRunIds.of("conv-capacity", "capacity");
 
 	private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 

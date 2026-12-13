@@ -30,9 +30,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class LeaseRenewRecordIdentityTest {
 
-	private static final String RUN_ID = "run-renew-identity";
-
 	private static final String SESSION_ID = "s-renew-identity";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "renew-identity");
 
 	private static final TenantUser RECORD_IDENTITY = new TenantUser(1L, 101L);
 

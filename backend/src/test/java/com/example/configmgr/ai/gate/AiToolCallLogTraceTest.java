@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.gate;
 
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.TestRunRegistryFactory;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -58,9 +59,9 @@ import static org.mockito.Mockito.when;
 @ExtendWith(TenantContextExtension.class)
 class AiToolCallLogTraceTest {
 
-	private static final String RUN_ID = "run-toollog";
-
 	private static final String SESSION_ID = "s-toollog";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "toollog");
 
 	private static final String CALL_ID = "call-toollog-1";
 

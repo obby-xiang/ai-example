@@ -49,20 +49,36 @@ import static org.mockito.Mockito.when;
  */
 class LeaseLocalInterruptHealthTest {
 
-	/** 生产键形：run 租约带 {@code {run:<runId>}} tag（三键同槽脚本才可能成立）。 */
-	private static final String LEASE_A = "ai:lease:run:{run:cancel-a}";
+	private static final String CID = "conv-lease-interrupt";
+
+	private static final String RUN_A = TestRunIds.of(CID, "interrupt-a");
+
+	private static final String RUN_B = TestRunIds.of(CID, "interrupt-b");
+
+	private static final String RUN_C = TestRunIds.of(CID, "interrupt-c");
+
+	private static final String RUN_PROBE = TestRunIds.of(CID, "interrupt-probe");
+
+	private final FakeLeaseRedis fake = new FakeLeaseRedis();
+
+	private final AiProperties properties = new AiProperties();
+
+	private final RunStore store = new RunStore(this.fake.redis, this.properties);
+
+	/** 生产键形：run 租约带 {@code {c:<cid>}} tag、runId 在 tag 之后（三键同槽脚本才可能成立）。 */
+	private final String LEASE_A = this.store.runLeaseKey(RUN_A);
 
 	/** 与租约键同槽的 fence 键（{@link LeaseService#acquireFenced} 的第三键）。 */
-	private static final String FENCE_A = "ai:fence:run:{run:cancel-a}";
+	private final String FENCE_A = this.store.fenceKey(RUN_A);
 
 	/** 同实例上另一个正常轮次（从未持租、也没有墓碑）。 */
-	private static final String LEASE_B = "ai:lease:run:{run:cancel-b}";
+	private final String LEASE_B = this.store.runLeaseKey(RUN_B);
 
 	/** 第二个正常轮次（"中断之后的下一拍"）。 */
-	private static final String LEASE_C = "ai:lease:run:{run:cancel-c}";
+	private final String LEASE_C = this.store.runLeaseKey(RUN_C);
 
 	/** 只用来把"设施刚被 PING 证过一遍"铺成前置状态。 */
-	private static final String LEASE_PROBE = "ai:lease:run:{run:cancel-probe}";
+	private final String LEASE_PROBE = this.store.runLeaseKey(RUN_PROBE);
 
 	/**
 	 * 资源锁（{@code ai:lock:task|job:*}）：<b>无 hash tag、无 fence</b>，owner 由调用方给出，
@@ -71,10 +87,6 @@ class LeaseLocalInterruptHealthTest {
 	private static final String RESOURCE_LOCK = "ai:lock:task:cancel-lock-1";
 
 	private static final Duration TTL = Duration.ofSeconds(30);
-
-	private final FakeLeaseRedis fake = new FakeLeaseRedis();
-
-	private final AiProperties properties = new AiProperties();
 
 	private final LeaseService lease = new LeaseService(this.fake.redis, this.properties, new FakeRenewScheduler(),
 			"inst-cancel");

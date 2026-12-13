@@ -61,9 +61,9 @@ import static org.mockito.Mockito.when;
  */
 class ReasoningMemoryConvergenceTest {
 
-	private static final String RUN_ID = "run-reasoning-memory";
-
 	private static final String SESSION_ID = "s-reasoning-memory";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "reasoning-memory");
 
 	private static final long TENANT_ID = 1L;
 

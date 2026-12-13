@@ -7,6 +7,7 @@ import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
 import com.example.configmgr.ai.observe.SettlementObservationStore;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.ClientRequestRegistry;
 import com.example.configmgr.ai.run.CreateTaskDraftStore;
 import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.PendingToolCall;
@@ -14,6 +15,7 @@ import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SessionActivityRenewal;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
@@ -53,7 +55,7 @@ import static org.mockito.Mockito.when;
  *
  * <p>覆盖用户裁决的验收面：A/B 只删 A、合法号前缀相邻安全、业务数据全在、重复删除幂等、
  * 枚举失败不半删、Redis 部分失败如实且可重试、feedback/chat 删除、
- * 活跃 run 先取消且 13 键延后、销毁后记忆不被写回、本地镜像/草稿给出客户端清理指令。
+ * 活跃 run 先取消且 16 键延后、销毁后记忆不被写回、本地镜像/草稿给出客户端清理指令。
  */
 class AiSessionPurgeServiceTest {
 
@@ -68,6 +70,17 @@ class AiSessionPurgeServiceTest {
 	private static final long TENANT_B = 2L;
 
 	private static final long USER_B = 201L;
+
+	private static final String RUN_A = TestRunIds.of(SESSION_A, "a");
+
+	private static final String RUN_B = TestRunIds.of(SESSION_B, "b");
+
+	private static final String RUN_OLD = TestRunIds.of(SESSION_A, "old");
+
+	private static final String RUN_NEW = TestRunIds.of(SESSION_A, "new");
+
+	/** 同一 sessionId 的另一身份用例：runId 的会话仍是 SESSION_A，只是 run 不同。 */
+	private static final String RUN_B_SAME_SESSION = TestRunIds.of(SESSION_A, "b-same-session");
 
 	@TempDir
 	Path tempDir;
@@ -94,8 +107,8 @@ class AiSessionPurgeServiceTest {
 
 	@Test
 	void purgeDeletesOnlySessionAAndLeavesSessionBAndBusinessDataUntouched() throws Exception {
-		seedFullSession(SESSION_A, "run-a", "call-a");
-		seedFullSession(SESSION_B, "run-b", "call-b");
+		seedFullSession(SESSION_A, RUN_A, "call-a");
+		seedFullSession(SESSION_B, RUN_B, "call-b");
 		Path businessFile = writeFile("business.bin", "keep");
 		seedBusinessKeys();
 		this.fixture.jdbc.execute("CREATE TABLE jobs (id BIGINT PRIMARY KEY, name VARCHAR(50))");
@@ -113,15 +126,15 @@ class AiSessionPurgeServiceTest {
 			.as("镜像键形与身份段一致").isEqualTo("ai-mirror:" + TENANT_A + ":" + USER_A + ":" + SESSION_A);
 
 		// A 的 AI 数据全没了
-		for (String key : thirteenKeys("run-a")) {
-			assertThat(this.fixture.fake.strings).as("run 级 13 键之一必须删除：%s", key)
+		for (String key : sixteenKeys(RUN_A)) {
+			assertThat(this.fixture.fake.strings).as("run 级 16 键之一必须删除：%s", key)
 				.doesNotContainKey(key);
 		}
-		for (String key : List.of(this.fixture.store.beatKey("run-a"), this.fixture.store.activityKey("run-a"),
-				this.fixture.cancellations.keyFor("run-a"))) {
+		for (String key : List.of(this.fixture.store.beatKey(RUN_A), this.fixture.store.activityKey(RUN_A),
+				this.fixture.cancellations.keyFor(RUN_A))) {
 			assertThat(this.fixture.fake.strings).as("观测/取消键也必须删除：%s", key).doesNotContainKey(key);
 		}
-		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.runKey("run-a"));
+		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.runKey(RUN_A));
 		assertThat(this.fixture.fake.hashes).doesNotContainKey(this.fixture.store.contextKey(SESSION_A));
 		assertThat(this.fixture.fake.lists).doesNotContainKey(this.fixture.store.contextLedgerKey(SESSION_A));
 		assertThat(this.fixture.fake.hashes)
@@ -135,23 +148,23 @@ class AiSessionPurgeServiceTest {
 		assertThat(this.fixture.fake.strings)
 			.doesNotContainKey(this.fixture.store.sessionCurrentKey(SESSION_A));
 		assertThat(this.fixture.fake.zsets.getOrDefault(runListIndexKey(), java.util.Map.of()))
-			.as("身份 run 索引里不得再有 run-a").doesNotContainKey("run-a");
+			.as("身份 run 索引里不得再有 run-a").doesNotContainKey(RUN_A);
 		assertThat(this.fixture.store.runListPage(TENANT_A, USER_A, 0L, 64).runIds())
-			.as("重启扫描的发现面只剩 B（A 不会复活）").containsExactly("run-b");
-		assertThat(this.fixture.store.get("run-a")).isNull();
+			.as("重启扫描的发现面只剩 B（A 不会复活）").containsExactly(RUN_B);
+		assertThat(this.fixture.store.get(RUN_A)).isNull();
 		assertThat(this.fixture.store.sessionCurrentRunId(SESSION_A)).isNull();
 		assertThat(countFeedback(SESSION_A)).isZero();
 
 		// B 的 AI 数据一条都没动
-		for (String key : thirteenKeys("run-b")) {
+		for (String key : sixteenKeys(RUN_B)) {
 			assertThat(this.fixture.fake.strings).as("B 的 run 级键必须保留：%s", key).containsKey(key);
 		}
-		assertThat(this.fixture.fake.strings).containsKey(this.fixture.store.runKey("run-b"));
+		assertThat(this.fixture.fake.strings).containsKey(this.fixture.store.runKey(RUN_B));
 		assertThat(this.fixture.fake.hashes).containsKey(this.fixture.store.contextKey(SESSION_B));
 		assertThat(this.fixture.fake.lists).containsKey(this.fixture.memory.keyFor(SESSION_B));
 		assertThat(this.fixture.fake.strings).containsKey(AiSessionService.keyFor(SESSION_B));
 		assertThat(this.fixture.fake.zsets.getOrDefault(runListIndexKey(), java.util.Map.of()))
-			.as("B 的 run 仍在身份索引里").containsKey("run-b");
+			.as("B 的 run 仍在身份索引里").containsKey(RUN_B);
 		assertThat(countFeedback(SESSION_B)).isEqualTo(1);
 
 		// 业务面：键、文件、表都不得被碰
@@ -160,6 +173,32 @@ class AiSessionPurgeServiceTest {
 		}
 		assertThat(Files.exists(businessFile)).as("业务文件不得被删").isTrue();
 		assertThat(this.fixture.jdbc.queryForObject("SELECT COUNT(*) FROM jobs", Integer.class)).isEqualTo(1);
+	}
+
+	/**
+	 * <b>B3c·R31：run 级键按会话槽删除</b>。runId 自带会话，purge 的 16 键必须与写入方落同一把
+	 * {@code {c:<escaped-cid>}:<runId>} 键；旧身份 tag 形不得出现或残留。
+	 */
+	@Test
+	void purgeDeletesConversationScopedRunKeys() throws Exception {
+		seedFullSession(SESSION_A, RUN_A, "call-a");
+		String runKey = this.fixture.store.runKey(RUN_A);
+		assertThat(runKey).as("run 快照使用会话槽")
+			.isEqualTo(RunStore.RUN_PREFIX + "{c:" + SESSION_A + "}:" + RUN_A);
+		assertThat(this.fixture.fake.strings).containsKey(runKey);
+
+		AiSessionPurgeService.PurgeResult result = this.fixture.service.purge(SESSION_A, "test");
+
+		assertThat(result.complete()).isTrue();
+		assertThat(result.deferred()).isEmpty();
+		assertThat(this.fixture.fake.strings).as("会话槽 run 快照已删除").doesNotContainKey(runKey);
+		assertThat(this.fixture.fake.strings)
+			.doesNotContainKey(this.fixture.store.pendingKey(RUN_A))
+			.doesNotContainKey(this.fixture.store.claimKey(RUN_A))
+			.doesNotContainKey(this.fixture.cancellations.keyFor(RUN_A));
+		assertThat(this.fixture.fake.strings)
+			.as("旧身份 tag 的 run 键不得出现")
+			.doesNotContainKey(RunStore.RUN_PREFIX + "{" + TENANT_A + ":" + USER_A + ":run:" + RUN_A + "}");
 	}
 
 	@Test
@@ -254,14 +293,14 @@ class AiSessionPurgeServiceTest {
 
 	@Test
 	void purgeDeletesExportDraftAndConfirmedKeysWithoutTouchingAnotherRun() throws Exception {
-		seedFullSession(SESSION_A, "run-a", "call-a");
+		seedFullSession(SESSION_A, RUN_A, "call-a");
 		ExportFilterDraftStore exportDrafts = new ExportFilterDraftStore(this.fixture.fake.redis,
 				this.fixture.properties);
 		ReflectionTestUtils.setField(this.fixture.service, "exportFilterDraftStore", exportDrafts);
-		String draft = ExportFilterDraftStore.draftKey(SESSION_A, "run-a");
-		String confirmed = ExportFilterDraftStore.confirmedKey("run-a", "call-a");
-		String otherDraft = ExportFilterDraftStore.draftKey(SESSION_B, "run-b");
-		String otherConfirmed = ExportFilterDraftStore.confirmedKey("run-b", "call-b");
+		String draft = ExportFilterDraftStore.draftKey(SESSION_A, RUN_A);
+		String confirmed = ExportFilterDraftStore.confirmedKey(RUN_A, "call-a");
+		String otherDraft = ExportFilterDraftStore.draftKey(SESSION_B, RUN_B);
+		String otherConfirmed = ExportFilterDraftStore.confirmedKey(RUN_B, "call-b");
 		this.fixture.fake.strings.put(draft, "{}");
 		this.fixture.fake.strings.put(confirmed, "{}");
 		this.fixture.fake.strings.put(otherDraft, "{}");
@@ -276,12 +315,12 @@ class AiSessionPurgeServiceTest {
 
 	@Test
 	void exportDraftDeleteFailureKeepsRunDiscoverableForRetry() throws Exception {
-		seedFullSession(SESSION_A, "run-a", "call-a");
+		seedFullSession(SESSION_A, RUN_A, "call-a");
 		ExportFilterDraftStore exportDrafts = new ExportFilterDraftStore(this.fixture.fake.redis,
 				this.fixture.properties);
 		ReflectionTestUtils.setField(this.fixture.service, "exportFilterDraftStore", exportDrafts);
-		String draft = ExportFilterDraftStore.draftKey(SESSION_A, "run-a");
-		String confirmed = ExportFilterDraftStore.confirmedKey("run-a", "call-a");
+		String draft = ExportFilterDraftStore.draftKey(SESSION_A, RUN_A);
+		String confirmed = ExportFilterDraftStore.confirmedKey(RUN_A, "call-a");
 		this.fixture.fake.strings.put(draft, "{}");
 		this.fixture.fake.strings.put(confirmed, "{}");
 		this.fixture.fake.failDeleteContaining = "ai:export:";
@@ -291,7 +330,7 @@ class AiSessionPurgeServiceTest {
 		assertThat(partial.complete()).isFalse();
 		assertThat(partial.errors()).anyMatch(error -> error.contains("export filter draft"));
 		assertThat(this.fixture.fake.strings).containsKey(draft).containsKey(confirmed);
-		assertThat(this.fixture.store.get("run-a")).isNotNull();
+		assertThat(this.fixture.store.get(RUN_A)).isNotNull();
 		assertThat(this.fixture.pendingStore.current(SESSION_A)).isNotNull();
 
 		this.fixture.fake.failDeleteContaining = null;
@@ -352,7 +391,7 @@ class AiSessionPurgeServiceTest {
 
 	@Test
 	void repeatPurgeIsIdempotentAndSecondCallReportsNothingFound() throws Exception {
-		seedFullSession(SESSION_A, "run-a", "call-a");
+		seedFullSession(SESSION_A, RUN_A, "call-a");
 
 		AiSessionPurgeService.PurgeResult first = this.fixture.service.purge(SESSION_A, "test");
 		AiSessionPurgeService.PurgeResult second = this.fixture.service.purge(SESSION_A, "test");
@@ -369,7 +408,7 @@ class AiSessionPurgeServiceTest {
 
 	@Test
 	void enumerationFailureDeletesNothing() throws Exception {
-		seedFullSession(SESSION_A, "run-a", "call-a");
+		seedFullSession(SESSION_A, RUN_A, "call-a");
 		RunStore spyStore = org.mockito.Mockito.spy(this.fixture.store);
 		when(spyStore.sessionRunIds(SESSION_A, AiSessionPurgeService.MAX_ENUMERATED_RUNS))
 			.thenThrow(new com.example.configmgr.common.AiStateUnavailableException("模拟索引读失败", null));
@@ -382,7 +421,7 @@ class AiSessionPurgeServiceTest {
 		assertThat(this.fixture.fake.deleted).as("枚举失败：除登记台账的写路径外一个数据键都不许删")
 			.noneMatch(key -> key.contains(":run:") || key.contains(":ctx:") || key.contains("chat:mem:")
 					|| key.contains("ai:session:") || key.contains("ai:purge:guard:"));
-		assertThat(this.fixture.fake.strings).containsKey(this.fixture.store.runKey("run-a"));
+		assertThat(this.fixture.fake.strings).containsKey(this.fixture.store.runKey(RUN_A));
 		assertThat(this.fixture.fake.hashes).containsKey(this.fixture.store.contextKey(SESSION_A));
 		assertThat(countFeedback(SESSION_A)).isEqualTo(1);
 		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.guard.keyFor(SESSION_A));
@@ -392,7 +431,7 @@ class AiSessionPurgeServiceTest {
 
 	@Test
 	void redisPartialFailureIsReportedThenRetryCompletes() throws Exception {
-		seedFullSession(SESSION_A, "run-a", "call-a");
+		seedFullSession(SESSION_A, RUN_A, "call-a");
 		this.fixture.fake.failDelete = true;
 
 		AiSessionPurgeService.PurgeResult partial = this.fixture.service.purge(SESSION_A, "test");
@@ -400,64 +439,64 @@ class AiSessionPurgeServiceTest {
 		assertThat(partial.complete()).isFalse();
 		assertThat(partial.errors()).as("部分失败必须如实列出").isNotEmpty();
 		assertThat(this.fixture.fake.strings).as("Redis 键仍在（可重试）")
-			.containsKey(this.fixture.store.runKey("run-a"));
+			.containsKey(this.fixture.store.runKey(RUN_A));
 
 		this.fixture.fake.failDelete = false;
 		AiSessionPurgeService.PurgeResult retry = this.fixture.service.purge(SESSION_A, "test");
 
 		assertThat(retry.complete()).as("修复后重试应完成").isTrue();
 		assertThat(retry.errors()).isEmpty();
-		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.runKey("run-a"));
+		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.runKey(RUN_A));
 		assertThat(this.fixture.fake.hashes).doesNotContainKey(RunStore.CONTEXT_PREFIX + SESSION_A);
 	}
 
-	// ── 活跃 run：取消一次 + 13 键延后 + 终态后补删 ─────────────────────────
+	// ── 活跃 run：取消一次 + 16 键延后 + 终态后补删 ─────────────────────────
 
 	@Test
 	void activeRunIsCancelledOnceAndItsRunKeysAreDeferredUntilTerminal() throws Exception {
-		seedRun("run-a", SESSION_A, RunSnapshot.RUNNING);
-		seedPending("run-a", "call-a");
+		seedRun(RUN_A, SESSION_A, RunSnapshot.RUNNING);
+		seedPending(RUN_A, "call-a");
 		seedMemory(SESSION_A);
-		when(this.fixture.gate.currentRunId(SESSION_A)).thenReturn("run-a");
+		when(this.fixture.gate.currentRunId(SESSION_A)).thenReturn(RUN_A);
 
 		AiSessionPurgeService.PurgeResult first = this.fixture.service.purge(SESSION_A, "test");
 
 		assertThat(first.complete()).isFalse();
 		assertThat(first.deferred()).hasSize(1);
-		assertThat(first.deferred().get(0).runId()).isEqualTo("run-a");
+		assertThat(first.deferred().get(0).runId()).isEqualTo(RUN_A);
 		assertThat(first.deferred().get(0).reason()).isEqualTo("RUN_ACTIVE");
-		assertThat(this.fixture.fake.strings).as("活跃 run 的 13 键必须延后").containsKey(
-				this.fixture.store.runKey("run-a"));
-		assertThat(this.fixture.fake.strings).containsKey(this.fixture.store.pendingKey("run-a"));
+		assertThat(this.fixture.fake.strings).as("活跃 run 的 16 键必须延后").containsKey(
+				this.fixture.store.runKey(RUN_A));
+		assertThat(this.fixture.fake.strings).containsKey(this.fixture.store.pendingKey(RUN_A));
 		assertThat(this.fixture.fake.strings).as("取消标志是重启不复活的前提").containsKey(
-				this.fixture.cancellations.keyFor("run-a"));
-		assertThat(this.fixture.cancellations.cancelState("run-a"))
+				this.fixture.cancellations.keyFor(RUN_A));
+		assertThat(this.fixture.cancellations.cancelState(RUN_A))
 			.as("重启续跑扫描看到的是 CANCELLED（不会复活执行）")
 			.isEqualTo(CancellationRegistry.CancelState.CANCELLED);
 		assertThat(this.fixture.store.runListPage(TENANT_A, USER_A, 0L, 64).runIds())
-			.as("活跃 run 仍可被发现，但带着取消标志").contains("run-a");
+			.as("活跃 run 仍可被发现，但带着取消标志").contains(RUN_A);
 		this.fixture.memory.saveAll(SESSION_A, List.of(new UserMessage("终局迟到写回")));
 		assertThat(this.fixture.fake.lists).as("活跃 run 延后期间，终局记忆写仍被 guard 拒绝")
 			.doesNotContainKey(this.fixture.memory.keyFor(SESSION_A));
 		assertThat(first.clientCleanup().draftToolCallIds()).containsExactly("call-a");
-		verify(this.fixture.cancellations, times(1)).cancel("run-a", "test");
+		verify(this.fixture.cancellations, times(1)).cancel(RUN_A, "test");
 
 		// 第二次仍活跃：不得重复取消（真实 CancellationRegistry 从 Redis/本地加速态读到已取消）
 		AiSessionPurgeService.PurgeResult second = this.fixture.service.purge(SESSION_A, "test");
 		assertThat(second.deferred()).hasSize(1);
-		verify(this.fixture.cancellations, times(1)).cancel("run-a", "test");
+		verify(this.fixture.cancellations, times(1)).cancel(RUN_A, "test");
 
-		// 终态后重试：13 键补删，不再调用 cancel
-		writeSnapshot("run-a", SESSION_A, RunSnapshot.CANCELLED);
+		// 终态后重试：16 键补删，不再调用 cancel
+		writeSnapshot(RUN_A, SESSION_A, RunSnapshot.CANCELLED);
 		AiSessionPurgeService.PurgeResult third = this.fixture.service.purge(SESSION_A, "test");
 
 		assertThat(third.complete()).isTrue();
 		assertThat(third.deferred()).isEmpty();
-		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.runKey("run-a"));
-		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.pendingKey("run-a"));
+		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.runKey(RUN_A));
+		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.pendingKey(RUN_A));
 		assertThat(this.fixture.fake.strings).as("终态后取消标志随观测键一起清掉")
-			.doesNotContainKey(this.fixture.cancellations.keyFor("run-a"));
-		verify(this.fixture.cancellations, times(1)).cancel("run-a", "test");
+			.doesNotContainKey(this.fixture.cancellations.keyFor(RUN_A));
+		verify(this.fixture.cancellations, times(1)).cancel(RUN_A, "test");
 	}
 
 	/**
@@ -474,15 +513,15 @@ class AiSessionPurgeServiceTest {
 	 */
 	@Test
 	void canceledRunWithoutDriverIsFinalizedSoThePurgeCompletes() throws Exception {
-		seedRun("run-a", SESSION_A, RunSnapshot.RUNNING);
-		seedPending("run-a", "call-a");
+		seedRun(RUN_A, SESSION_A, RunSnapshot.RUNNING);
+		seedPending(RUN_A, "call-a");
 		seedMemory(SESSION_A);
-		when(this.fixture.gate.currentRunId(SESSION_A)).thenReturn("run-a");
+		when(this.fixture.gate.currentRunId(SESSION_A)).thenReturn(RUN_A);
 
 		ResumeService resume = mock(ResumeService.class);
-		when(resume.cancelConfirmed("run-a")).thenAnswer(invocation -> {
+		when(resume.cancelConfirmed(RUN_A)).thenAnswer(invocation -> {
 			// 复刻 cancelConfirmed 的可判定后果：取消事实成立 ⇒ 快照落 CANCELLED（终帧归档判据另测）。
-			writeSnapshot("run-a", SESSION_A, RunSnapshot.CANCELLED);
+			writeSnapshot(RUN_A, SESSION_A, RunSnapshot.CANCELLED);
 			return ResumeService.CancelFinalize.FINALIZED;
 		});
 		wireResumeService(this.fixture.service, resume);
@@ -491,9 +530,9 @@ class AiSessionPurgeServiceTest {
 
 		assertThat(result.deferred()).as("无驱动方的取消轮不得再被当成活跃 run 延后").isEmpty();
 		assertThat(result.complete()).as("取消收尾落终态后，销毁必须能完成（不再永久重试）").isTrue();
-		verify(resume).cancelConfirmed("run-a");
-		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.runKey("run-a"));
-		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.pendingKey("run-a"));
+		verify(resume).cancelConfirmed(RUN_A);
+		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.runKey(RUN_A));
+		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.pendingKey(RUN_A));
 	}
 
 	/**
@@ -511,7 +550,7 @@ class AiSessionPurgeServiceTest {
 
 	@Test
 	void purgeGuardBlocksLateMemoryWriteBack() throws Exception {
-		seedFullSession(SESSION_A, "run-a", "call-a");
+		seedFullSession(SESSION_A, RUN_A, "call-a");
 		seedMemory(SESSION_A);
 
 		AiSessionPurgeService.PurgeResult result = this.fixture.service.purge(SESSION_A, "test");
@@ -535,21 +574,21 @@ class AiSessionPurgeServiceTest {
 
 	@Test
 	void sessionRunIndexLimitsEnumerationToThisSessionAndLeavesOthersUntouched() throws Exception {
-		seedRun("run-a", SESSION_A, RunSnapshot.DONE);
-		seedRun("run-b", SESSION_B, RunSnapshot.DONE);
+		seedRun(RUN_A, SESSION_A, RunSnapshot.DONE);
+		seedRun(RUN_B, SESSION_B, RunSnapshot.DONE);
 		this.fixture.fake.sets.put(this.fixture.store.sessionRunsKey(SESSION_A),
-				new java.util.LinkedHashSet<>(Set.of("run-a")));
+				new java.util.LinkedHashSet<>(Set.of(RUN_A)));
 		RunStore spyStore = org.mockito.Mockito.spy(this.fixture.store);
 		AiSessionPurgeService service = serviceWithStore(spyStore);
 
 		AiSessionPurgeService.PurgeResult result = service.purge(SESSION_A, "test");
 
 		assertThat(result.complete()).isTrue();
-		assertThat(result.runs()).extracting(AiSessionPurgeService.RunView::runId).containsExactly("run-a");
-		org.mockito.Mockito.verify(spyStore, org.mockito.Mockito.never()).get("run-b");
+		assertThat(result.runs()).extracting(AiSessionPurgeService.RunView::runId).containsExactly(RUN_A);
+		org.mockito.Mockito.verify(spyStore, org.mockito.Mockito.never()).get(RUN_B);
 		assertThat(this.fixture.fake.zsets.getOrDefault(runListIndexKey(), java.util.Map.of()))
-			.as("他会话的 run 仍在自己的身份索引里").containsKey("run-b");
-		assertThat(this.fixture.fake.strings).containsKey(this.fixture.store.runKey("run-b"));
+			.as("他会话的 run 仍在自己的身份索引里").containsKey(RUN_B);
+		assertThat(this.fixture.fake.strings).containsKey(this.fixture.store.runKey(RUN_B));
 		assertThat(this.fixture.store.sessionRunIds(SESSION_A)).as("会话销毁删除本会话索引")
 			.isEmpty();
 		assertThat(this.fixture.fake.sets).doesNotContainKey(this.fixture.store.sessionRunsKey(SESSION_A));
@@ -558,7 +597,7 @@ class AiSessionPurgeServiceTest {
 		AiSessionPurgeService.PurgeResult again = service.purge(SESSION_A, "test");
 		assertThat(again.complete()).isTrue();
 		assertThat(again.runs()).isEmpty();
-		assertThat(this.fixture.fake.strings).containsKey(this.fixture.store.runKey("run-b"));
+		assertThat(this.fixture.fake.strings).containsKey(this.fixture.store.runKey(RUN_B));
 	}
 
 	/**
@@ -569,25 +608,25 @@ class AiSessionPurgeServiceTest {
 	 */
 	@Test
 	void runsMissingFromTheSessionIndexAreNotDeleted() throws Exception {
-		seedRun("run-old", SESSION_A, RunSnapshot.DONE);
-		seedRun("run-new", SESSION_A, RunSnapshot.DONE);
+		seedRun(RUN_OLD, SESSION_A, RunSnapshot.DONE);
+		seedRun(RUN_NEW, SESSION_A, RunSnapshot.DONE);
 		// 升级后 create 只登记了新 run；老 run 没进 session 索引。
 		this.fixture.fake.sets.put(this.fixture.store.sessionRunsKey(SESSION_A),
-				new java.util.LinkedHashSet<>(Set.of("run-new")));
+				new java.util.LinkedHashSet<>(Set.of(RUN_NEW)));
 
 		AiSessionPurgeService.PurgeResult result = this.fixture.service.purge(SESSION_A, "test");
 
 		assertThat(result.complete()).isTrue();
-		assertThat(result.runs()).extracting(AiSessionPurgeService.RunView::runId).containsExactly("run-new");
-		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.runKey("run-new"));
+		assertThat(result.runs()).extracting(AiSessionPurgeService.RunView::runId).containsExactly(RUN_NEW);
+		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.runKey(RUN_NEW));
 		assertThat(this.fixture.fake.strings).as("不在索引里的 run 不在候选面（无全局回退）")
-			.containsKey(this.fixture.store.runKey("run-old"));
+			.containsKey(this.fixture.store.runKey(RUN_OLD));
 	}
 
 	@Test
 	void sessionIndexReadFailureAbortsWithoutDeletingAnything() throws Exception {
-		seedRun("run-old", SESSION_A, RunSnapshot.DONE);
-		seedRun("run-new", SESSION_A, RunSnapshot.DONE);
+		seedRun(RUN_OLD, SESSION_A, RunSnapshot.DONE);
+		seedRun(RUN_NEW, SESSION_A, RunSnapshot.DONE);
 		RunStore spyStore = org.mockito.Mockito.spy(this.fixture.store);
 		when(spyStore.sessionRunIds(SESSION_A, AiSessionPurgeService.MAX_ENUMERATED_RUNS))
 			.thenThrow(new com.example.configmgr.common.AiStateUnavailableException("模拟索引读失败", null));
@@ -597,12 +636,12 @@ class AiSessionPurgeServiceTest {
 
 		assertThat(result.complete()).as("索引读不出来 = 候选不可知，必须 fail-closed").isFalse();
 		assertThat(result.phase()).isEqualTo("enumerate");
-		assertThat(this.fixture.fake.strings).containsKey(this.fixture.store.runKey("run-old"));
-		assertThat(this.fixture.fake.strings).containsKey(this.fixture.store.runKey("run-new"));
+		assertThat(this.fixture.fake.strings).containsKey(this.fixture.store.runKey(RUN_OLD));
+		assertThat(this.fixture.fake.strings).containsKey(this.fixture.store.runKey(RUN_NEW));
 		// 两个 run 都进不了删除阶段
-		for (String runId : List.of("run-old", "run-new")) {
-			for (String key : thirteenKeys(runId)) {
-				assertThat(this.fixture.fake.strings).as("枚举失败不得删 13 键：%s", key).containsKey(key);
+		for (String runId : List.of(RUN_OLD, RUN_NEW)) {
+			for (String key : sixteenKeys(runId)) {
+				assertThat(this.fixture.fake.strings).as("枚举失败不得删 16 键：%s", key).containsKey(key);
 			}
 		}
 	}
@@ -611,7 +650,7 @@ class AiSessionPurgeServiceTest {
 
 	@Test
 	void failedPurgeIsRetriedByRunnerToCompletionAndGuardEntersRetention() throws Exception {
-		seedFullSession(SESSION_A, "run-a", "call-a");
+		seedFullSession(SESSION_A, RUN_A, "call-a");
 		this.fixture.fake.failDelete = true;
 		AiSessionPurgeService.PurgeResult first = this.fixture.service.purge(SESSION_A, "test");
 		assertThat(first.complete()).isFalse();
@@ -631,7 +670,7 @@ class AiSessionPurgeServiceTest {
 		// API 语义不变：report.completed()/PurgeResult.complete() 仍然是"删除主体完成"。
 		assertThat(this.fixture.pendingStore.current(SESSION_A))
 			.as("完成后保留一次性记忆复核台账（fix4）").isNotNull();
-		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.runKey("run-a"));
+		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.runKey(RUN_A));
 		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.contextKey(SESSION_A));
 		assertThat(this.fixture.guard.isArmed(SESSION_A)).as("完成后进入有限保留期").isTrue();
 		assertThat(this.fixture.fake.strings).containsKey(this.fixture.guard.keyFor(SESSION_A));
@@ -651,7 +690,7 @@ class AiSessionPurgeServiceTest {
 
 	@Test
 	void runnerFailureDoesNotDisarmOrDropPending() throws Exception {
-		seedFullSession(SESSION_A, "run-a", "call-a");
+		seedFullSession(SESSION_A, RUN_A, "call-a");
 		this.fixture.fake.failDelete = true;
 		this.fixture.service.purge(SESSION_A, "test");
 		SessionPurgeRetryRunner runner = new SessionPurgeRetryRunner(this.fixture.pendingStore,
@@ -711,10 +750,10 @@ class AiSessionPurgeServiceTest {
 
 	@Test
 	void secondPurgeEnumerateFailureKeepsFirstRoundPendingAndGuard() throws Exception {
-		seedRun("run-a", SESSION_A, RunSnapshot.RUNNING);
-		seedPending("run-a", "call-a");
+		seedRun(RUN_A, SESSION_A, RunSnapshot.RUNNING);
+		seedPending(RUN_A, "call-a");
 		seedMemory(SESSION_A);
-		when(this.fixture.gate.currentRunId(SESSION_A)).thenReturn("run-a");
+		when(this.fixture.gate.currentRunId(SESSION_A)).thenReturn(RUN_A);
 
 		AiSessionPurgeService.PurgeResult first = this.fixture.service.purge(SESSION_A, "test");
 		String firstPurgeId = this.fixture.pendingStore.current(SESSION_A).purgeId();
@@ -733,14 +772,14 @@ class AiSessionPurgeServiceTest {
 		assertThat(pending).as("枚举失败不得删掉第一轮的 pending").isNotNull();
 		assertThat(pending.attempts()).as("每轮失败如实记一次（不重置）").isEqualTo(attempts + 1);
 		assertThat(this.fixture.guard.isArmed(SESSION_A)).isTrue();
-		assertThat(this.fixture.fake.strings).containsKey(this.fixture.store.runKey("run-a"));
+		assertThat(this.fixture.fake.strings).containsKey(this.fixture.store.runKey(RUN_A));
 	}
 
 	// ── 前缀碰撞：ai:session:runs:<sid> 可能是 id="runs:<sid>" 的会话记录 ─────
 
 	@Test
 	void sessionRunsKeyHeldByAnotherSessionRecordIsNotDeleted() throws Exception {
-		seedFullSession(SESSION_A, "run-a", "call-a");
+		seedFullSession(SESSION_A, RUN_A, "call-a");
 		String collidingRecord = this.fixture.store.sessionRunsKey(SESSION_A);
 		this.fixture.fake.strings.put(collidingRecord, "{\"sessionId\":\"runs:" + SESSION_A + "\",\"title\":\"t\"}");
 
@@ -758,17 +797,17 @@ class AiSessionPurgeServiceTest {
 	/**
 	 * <b>跨租户相同 sessionId 的销毁隔离</b>：A 的删除只能碰 A 身份下的键/台账。
 	 *
-	 * <p>覆盖面：会话记录、销毁台账/守卫、run 快照与 13 键、浏览器清理指令键形。
+	 * <p>覆盖面：会话记录、销毁台账/守卫、run 快照与 16 键、浏览器清理指令键形。
 	 */
 	@Test
 	void purgeInOneIdentityDoesNotTouchAnotherIdentityWithTheSameSessionId() throws Exception {
 		try (RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(TENANT_A, USER_A)) {
-			seedIdentitySession("run-a", "call-a");
+			seedIdentitySession(RUN_A, "call-a");
 			this.fixture.fake.hashes.put(RedisFeedbackStore.keyFor(SESSION_A, TENANT_A, USER_A),
 					new LinkedHashMap<>(Map.of("msg-a", "{\"r\":1}")));
 		}
 		try (RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(TENANT_B, USER_B)) {
-			seedIdentitySession("run-b", "call-b");
+			seedIdentitySession(RUN_B_SAME_SESSION, "call-b");
 			this.fixture.fake.hashes.put(RedisFeedbackStore.keyFor(SESSION_A, TENANT_B, USER_B),
 					new LinkedHashMap<>(Map.of("msg-b", "{\"r\":-1}")));
 		}
@@ -798,7 +837,7 @@ class AiSessionPurgeServiceTest {
 			.contains("\"tenantId\":\"1\"", "\"userId\":\"101\"", "\"verifyAtMs\"");
 		assertThat(this.fixture.fake.strings)
 			.containsKey(SessionPurgeGuard.keyFor(SESSION_A, TENANT_A, USER_A));
-		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.runKey("run-a"));
+		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.runKey(RUN_A));
 
 		// B 面一条都没动（同 sessionId、不同身份）
 		try (RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(TENANT_B, USER_B)) {
@@ -807,7 +846,7 @@ class AiSessionPurgeServiceTest {
 				.containsKey(AiSessionService.keyFor(SESSION_A, TENANT_B, USER_B));
 			assertThat(this.fixture.fake.strings)
 				.as("B 的 run 快照必须保留")
-				.containsKey(this.fixture.store.runKey("run-b"));
+				.containsKey(this.fixture.store.runKey(RUN_B_SAME_SESSION));
 			assertThat(this.fixture.fake.strings)
 				.as("B 的销毁台账必须保留")
 				.containsKey(SessionPurgePendingStore.pendingKey(SESSION_A, TENANT_B, USER_B));
@@ -826,33 +865,38 @@ class AiSessionPurgeServiceTest {
 	}
 
 	/**
-	 * <b>销毁面的观测/取消键（租户任务 2 收尾组）</b>：{@code ai:cancel:} / {@code ai:observed:} 带
-	 * {@code <tenantId>:<userId>:} 身份段，删除必须与写入方是<b>同一把键</b> —— 跨租户同 runId 不误删。
+	 * <b>销毁面的观测/取消键</b>：{@code ai:cancel:} 与 run 键共用会话槽
+	 * {@code {c:<escaped-cid>}:<runId>}；{@code ai:observed:} 保持 tenant/user 单键边界。
+	 * 删除必须与写入方是<b>同一把键</b>，不同 run 的键互不误删。
 	 *
-	 * <p>证红：把 {@code deleteObservabilityKeys} 里的 cancel/observed 键改回裸 runId 形 ⇒
-	 * A 的两把键删不掉、B 的两把键被误删，本用例立刻红。
+	 * <p>证红：把 {@code deleteObservabilityKeys} 里的 cancel 键改回旧身份 tag 形 ⇒
+	 * 本会话的取消旗标删不掉、旧键残留，本用例立刻红。
 	 */
 	@Test
 	void observabilityKeysAreDeletedOnlyForTheCurrentIdentity() throws Exception {
 		SettlementObservationStore observations = new SettlementObservationStore();
+		String cancelA = CancellationRegistry.cancelKey(RUN_A);
+		String observedA;
 		try (RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(TENANT_A, USER_A)) {
-			seedIdentitySession("run-a", "call-a");
-			this.fixture.fake.strings.put(CancellationRegistry.cancelKey("run-a"), "inst-a");
-			this.fixture.fake.hashes.put(observations.observedKey("run-a"), new LinkedHashMap<>(Map.of("call-a",
-					"1|inst-a")));
+			observedA = observations.observedKey(RUN_A);
+			seedIdentitySession(RUN_A, "call-a");
+			this.fixture.fake.strings.put(cancelA, "inst-a");
+			this.fixture.fake.hashes.put(observedA, new LinkedHashMap<>(Map.of("call-a", "1|inst-a")));
 		}
 		String cancelB;
 		String observedB;
 		try (RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(TENANT_B, USER_B)) {
-			cancelB = CancellationRegistry.cancelKey("run-a");
-			observedB = observations.observedKey("run-a");
+			cancelB = CancellationRegistry.cancelKey(RUN_B_SAME_SESSION);
+			observedB = observations.observedKey(RUN_B_SAME_SESSION);
 			this.fixture.fake.strings.put(cancelB, "inst-b");
 			this.fixture.fake.hashes.put(observedB, new LinkedHashMap<>(Map.of("call-a", "2|inst-b")));
 		}
-		String cancelA = CancellationRegistry.CANCEL_PREFIX + TENANT_A + ":" + USER_A + ":run-a";
-		String observedA = SettlementObservationStore.KEY_PREFIX + TENANT_A + ":" + USER_A + ":run-a";
-		assertThat(cancelB).as("同 runId 不同身份必须落在不同键上").isNotEqualTo(cancelA);
+		String oldCancelA = CancellationRegistry.CANCEL_PREFIX + "{" + TENANT_A + ":" + USER_A + ":run:" + RUN_A + "}";
+		assertThat(cancelA).as("cancel 键使用会话槽")
+			.isEqualTo(CancellationRegistry.CANCEL_PREFIX + "{c:" + SESSION_A + "}:" + RUN_A);
+		assertThat(cancelB).as("不同 run 的取消键互不相同").isNotEqualTo(cancelA);
 		assertThat(observedB).isNotEqualTo(observedA);
+		assertThat(this.fixture.fake.strings).as("旧身份 tag 的取消键不再产生").doesNotContainKey(oldCancelA);
 
 		AiSessionPurgeService.PurgeResult result;
 		try (RequestContextUtils.SafeCloseable scope = RequestContextUtils.useContext(TENANT_A, USER_A)) {
@@ -866,13 +910,125 @@ class AiSessionPurgeServiceTest {
 		assertThat(this.fixture.fake.hashes).as("B 的结算观测位不得被 A 的销毁误删").containsKey(observedB);
 	}
 
+	/**
+	 * <b>standalone 拓扑中性</b>：native 连接是普通 {@code RedisAsyncCommands}（非 Cluster 命令面）时，
+	 * 销毁仍必须完成；观测/帧附加键按 pipeline 逐键删除。
+	 */
+	@Test
+	void purgeCompletesOnStandaloneConnectionWithoutClusterAsyncCommands() throws Exception {
+		seedFullSession(SESSION_A, RUN_A, "call-a");
+		String observed = TenantKeyScope.scoped(AiSessionPurgeService.OBSERVED_PREFIX, RUN_A);
+		String xtrim = RunStore.runScopedKey("ai:xtrim:", RUN_A);
+		String xack = RunStore.runScopedKey("ai:xack:", RUN_A);
+		this.fixture.fake.hashes.put(observed, new LinkedHashMap<>(Map.of("call-a", "1|inst-a")));
+		this.fixture.fake.strings.put(xtrim, "0");
+		this.fixture.fake.strings.put(xack, "0");
+		assertThat(this.fixture.fake.standaloneNativeAsync)
+			.as("standalone native 连接是普通 RedisAsyncCommands")
+			.isInstanceOf(io.lettuce.core.api.async.RedisAsyncCommands.class);
+
+		AiSessionPurgeService.PurgeResult result = this.fixture.service.purge(SESSION_A, "test");
+
+		verify(this.fixture.fake.standaloneConnection, org.mockito.Mockito.never()).getNativeConnection();
+
+		assertThat(result.complete()).isTrue();
+		assertThat(result.errors()).isEmpty();
+		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.beatKey(RUN_A))
+			.doesNotContainKey(this.fixture.store.activityKey(RUN_A))
+			.doesNotContainKey(this.fixture.cancellations.keyFor(RUN_A))
+			.doesNotContainKey(xtrim)
+			.doesNotContainKey(xack);
+		assertThat(this.fixture.fake.hashes).doesNotContainKey(observed);
+	}
+
+	/** run 级 16 键必须一次删净，包含 UI 快照/版本与终态 outbox。 */
+	@Test
+	void purgeDeletesAllSixteenRunKeys() throws Exception {
+		seedFullSession(SESSION_A, RUN_A, "call-a");
+		List<String> keys = sixteenKeys(RUN_A);
+		assertThat(keys).as("run 级键清单必须完整").hasSize(16).doesNotHaveDuplicates();
+		this.fixture.fake.strings.put(this.fixture.store.uiSnapshotKey(RUN_A), "{}");
+		this.fixture.fake.strings.put(this.fixture.store.uiSnapshotVersionKey(RUN_A), "1");
+		this.fixture.fake.strings.remove(this.fixture.store.terminalOutboxKey(RUN_A));
+		this.fixture.fake.hashes.put(this.fixture.store.terminalOutboxKey(RUN_A),
+				new LinkedHashMap<>(Map.of("payload", "{}", "state", "PENDING", "runEpoch", "0")));
+
+		AiSessionPurgeService.PurgeResult result = this.fixture.service.purge(SESSION_A, "test");
+
+		assertThat(result.complete()).isTrue();
+		assertThat(result.errors()).isEmpty();
+		for (String key : keys) {
+			assertThat(this.fixture.fake.deleted).as("16 键之一必须被删除：%s", key).contains(key);
+		}
+		assertThat(this.fixture.fake.strings).doesNotContainKeys(keys.toArray(String[]::new));
+		assertThat(this.fixture.fake.hashes).doesNotContainKey(this.fixture.store.terminalOutboxKey(RUN_A));
+		assertThat(this.fixture.store.get(RUN_A)).isNull();
+	}
+
+	/** 观测/取消/帧附加键必须与写入方同一把键，standalone 下逐键删净且不产生旧身份 tag。 */
+	@Test
+	void observabilityKeysMatchWritersOnStandalone() throws Exception {
+		seedFullSession(SESSION_A, RUN_A, "call-a");
+		SettlementObservationStore observations = new SettlementObservationStore();
+		String observed = observations.observedKey(RUN_A);
+		String xack = RunStore.runScopedKey("ai:xack:", RUN_A);
+		List<String> expected = List.of(this.fixture.store.beatKey(RUN_A), this.fixture.store.activityKey(RUN_A),
+				this.fixture.cancellations.keyFor(RUN_A), observed, RunStore.runScopedKey("ai:xtrim:", RUN_A), xack);
+		this.fixture.fake.hashes.put(observed, new LinkedHashMap<>(Map.of("call-a", "1|inst-a")));
+		this.fixture.fake.hashes.put(xack, new LinkedHashMap<>(Map.of("call-a", "1")));
+
+		AiSessionPurgeService.PurgeResult result = this.fixture.service.purge(SESSION_A, "test");
+
+		assertThat(result.complete()).isTrue();
+		for (String key : expected) {
+			assertThat(this.fixture.fake.deleted).as("purge 必须删除写入方的同一把键：%s", key).contains(key);
+		}
+		assertThat(this.fixture.fake.strings).as("旧身份 tag 的取消键不得产生")
+			.doesNotContainKey(CancellationRegistry.CANCEL_PREFIX + "{" + TENANT_A + ":" + USER_A + ":run:" + RUN_A
+					+ "}");
+	}
+
+	/** TYPE+DEL 必须经 {@code scriptingCommands()} 下发，并覆盖 HASH/LIST/SET/ZSET/STRING 与类型不符告警。 */
+	@Test
+	void typeDelUsesScriptingCommandsAndDeletesExpectedTypes() throws Exception {
+		seedFullSession(SESSION_A, RUN_A, "call-a");
+		this.fixture.fake.lists.put(this.fixture.store.contextEventsKey(SESSION_A), new ArrayList<>());
+		this.fixture.fake.zsets
+			.computeIfAbsent(this.fixture.store.sessionActiveKey(SESSION_A),
+					ignored -> new java.util.concurrent.ConcurrentHashMap<>())
+			.put(RUN_A, 0.0);
+		this.fixture.fake.strings.put(ClientRequestRegistry.sessionKey(SESSION_A), "collision");
+
+		AiSessionPurgeService.PurgeResult result = this.fixture.service.purge(SESSION_A, "test");
+
+		assertThat(result.complete()).isTrue();
+		assertThat(this.fixture.fake.scriptingCommandsCalls).as("TYPE+DEL 必须经 scriptingCommands() 下发")
+			.hasPositiveValue();
+		assertThat(result.warnings()).anySatisfy(warning -> assertThat(warning).contains("clientreq")
+			.contains("键类型不符"));
+		for (String key : List.of(ConversationTranscriptStore.dataKey(SESSION_A),
+				ConversationTranscriptStore.orderKey(SESSION_A), ConversationTranscriptStore.metaKey(SESSION_A),
+				ConversationTranscriptStore.truncatedKey(SESSION_A), this.fixture.store.contextKey(SESSION_A),
+				this.fixture.store.contextLedgerKey(SESSION_A),
+				TenantKeyScope.scoped(RunStore.SAFETY_PREFIX, SESSION_A),
+				this.fixture.store.contextEventsKey(SESSION_A))) {
+			assertThat(this.fixture.fake.deleted).as("TYPE+DEL 必须删除该键：%s", key).contains(key);
+		}
+		assertThat(this.fixture.fake.hashes).doesNotContainKey(ConversationTranscriptStore.dataKey(SESSION_A));
+		assertThat(this.fixture.fake.zsets).doesNotContainKey(ConversationTranscriptStore.orderKey(SESSION_A))
+			.doesNotContainKey(this.fixture.store.sessionActiveKey(SESSION_A));
+		assertThat(this.fixture.fake.lists).doesNotContainKey(this.fixture.store.contextLedgerKey(SESSION_A));
+		assertThat(this.fixture.fake.sets).doesNotContainKey(this.fixture.store.sessionRunsKey(SESSION_A));
+		assertThat(this.fixture.fake.strings).doesNotContainKey(ConversationTranscriptStore.truncatedKey(SESSION_A));
+	}
+
 	/** 一个身份下的一整套最小可删面（会话记录 + run + 台账 + 记忆 + 守卫）。 */
 	private void seedIdentitySession(String runId, String toolCallId) throws Exception {
 		TenantUser identity = RequestContextUtils.require();
 		this.fixture.fake.zsets
 			.computeIfAbsent(runListIndexKey(), ignored -> new java.util.concurrent.ConcurrentHashMap<>())
 			.put(runId, 0.0);
-		for (String key : thirteenKeys(runId)) {
+		for (String key : sixteenKeys(runId)) {
 			this.fixture.fake.strings.put(key, "seed");
 		}
 		RunSnapshot snapshot = new RunSnapshot();
@@ -949,10 +1105,10 @@ class AiSessionPurgeServiceTest {
 			.computeIfAbsent(this.fixture.store.sessionRunsKey(sessionId),
 					ignored -> java.util.concurrent.ConcurrentHashMap.newKeySet())
 			.add(runId);
-		for (String key : thirteenKeys(runId)) {
+		for (String key : sixteenKeys(runId)) {
 			this.fixture.fake.strings.put(key, "seed");
 		}
-		// 快照必须最后写：13 键清单里也含 ai:run:<runId>，先写会被占位值覆盖。
+		// 快照必须最后写：16 键清单里也含 ai:run:<runId>，先写会被占位值覆盖。
 		writeSnapshot(runId, sessionId, status);
 		this.fixture.fake.strings.put(this.fixture.store.beatKey(runId), "1");
 		this.fixture.fake.strings.put(this.fixture.store.activityKey(runId), "1");
@@ -986,14 +1142,15 @@ class AiSessionPurgeServiceTest {
 		this.fixture.fake.hashes.put(this.fixture.store.pendingKey(runId), table);
 	}
 
-	private List<String> thirteenKeys(String runId) {
+	private List<String> sixteenKeys(String runId) {
 		return List.of(this.fixture.store.runKey(runId), this.fixture.store.runStateKey(runId),
 				this.fixture.store.pendingKey(runId), this.fixture.store.claimKey(runId),
 				this.fixture.store.ledgerKey(runId), this.fixture.store.idemKey(runId),
 				this.fixture.store.seqKey(runId), this.fixture.store.xeventsKey(runId),
 				this.fixture.store.runLeaseKey(runId), this.fixture.store.fenceKey(runId),
 				this.fixture.store.reqKey(runId), this.fixture.store.decidedKey(runId),
-				this.fixture.store.runLeaseEpochKey(runId));
+				this.fixture.store.runLeaseEpochKey(runId), this.fixture.store.uiSnapshotKey(runId),
+				this.fixture.store.uiSnapshotVersionKey(runId), this.fixture.store.terminalOutboxKey(runId));
 	}
 
 	private void seedBusinessKeys() {
@@ -1038,7 +1195,7 @@ class AiSessionPurgeServiceTest {
 	 */
 	@Test
 	void completedPurgeKeepsAOneShotVerifyPendingForCrashResidue() throws Exception {
-		seedFullSession(SESSION_A, "run-a", "call-a");
+		seedFullSession(SESSION_A, RUN_A, "call-a");
 
 		AiSessionPurgeService.PurgeResult result = this.fixture.service.purge(SESSION_A, "test");
 
@@ -1056,7 +1213,7 @@ class AiSessionPurgeServiceTest {
 	 */
 	@Test
 	void crashResidueIsRemovedOnlyAfterTheOneShotVerifyAndDbAndBusinessAreUntouched() throws Exception {
-		seedFullSession(SESSION_A, "run-a", "call-a");
+		seedFullSession(SESSION_A, RUN_A, "call-a");
 		assertThat(this.fixture.service.purge(SESSION_A, "test").complete()).isTrue();
 		// 模拟"RENAME 生效后、finally 复检前 crash"：最终键上留着整窗历史（写者不再运行）
 		List<String> lateHistory = List.of("{\"type\":\"USER\",\"content\":\"崩溃前的写回\"}",
@@ -1097,7 +1254,7 @@ class AiSessionPurgeServiceTest {
 	 */
 	@Test
 	void failedVerifyKeepsThePendingAndSucceedsAfterTheFailureClears() throws Exception {
-		seedFullSession(SESSION_A, "run-a", "call-a");
+		seedFullSession(SESSION_A, RUN_A, "call-a");
 		assertThat(this.fixture.service.purge(SESSION_A, "test").complete()).isTrue();
 		this.fixture.fake.lists.put(this.fixture.memory.keyFor(SESSION_A), new ArrayList<>(List.of("{}")));
 		this.fixture.fake.failDeleteContaining = "chat:mem:";
@@ -1157,7 +1314,7 @@ class AiSessionPurgeServiceTest {
 	 */
 	@Test
 	void verifyStillRunsAfterTheLedgerAlreadyBurnedItsRetryBudget() throws Exception {
-		seedFullSession(SESSION_A, "run-a", "call-a");
+		seedFullSession(SESSION_A, RUN_A, "call-a");
 		String purgeId = "purge-exhausted";
 		long now = System.currentTimeMillis();
 		this.fixture.pendingStore.register(new TenantUser(TENANT_A, USER_A), SESSION_A, purgeId, "test", now);
@@ -1203,7 +1360,7 @@ class AiSessionPurgeServiceTest {
 	 */
 	@Test
 	void exhaustedNormalPendingIsRetiredWithoutExecutingRetry() throws Exception {
-		seedFullSession(SESSION_A, "run-a", "call-a");
+		seedFullSession(SESSION_A, RUN_A, "call-a");
 		String purgeId = "purge-normal";
 		long now = System.currentTimeMillis();
 		this.fixture.pendingStore.register(new TenantUser(TENANT_A, USER_A), SESSION_A, purgeId, "test", now);

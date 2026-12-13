@@ -8,6 +8,7 @@ import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
@@ -39,7 +40,7 @@ class AiSessionPurgeServiceUiSnapshotTest {
 
 	private static final long USER_ID = 101L;
 
-	private static final String RUN_ID = "run-ui-purge";
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "ui-purge");
 
 	private PurgeFakeRedis fake;
 

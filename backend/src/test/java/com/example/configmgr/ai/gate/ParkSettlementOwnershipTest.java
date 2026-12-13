@@ -16,6 +16,7 @@ import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunParkedException;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
@@ -93,9 +94,9 @@ import static org.mockito.Mockito.when;
  */
 class ParkSettlementOwnershipTest {
 
-	private static final String RUN_ID = "run-park-ownership";
-
 	private static final String SESSION_ID = "s-park-ownership";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "park-ownership");
 
 	/** 前序后端工具的 toolCallId（它的执行时长 = 两条序的窗口）。 */
 	private static final String BACKEND_CALL = "call-own-backend";

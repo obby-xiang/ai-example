@@ -41,9 +41,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class LeaseEpochPerRunTest {
 
-	private static final String RUN_ID = "run-epoch-race";
+	private static final String CID = "conv-epoch-race";
 
-	private static final String OTHER_RUN = "run-epoch-other";
+	private static final String OTHER_CID = "conv-epoch-other";
+
+	private static final String RUN_ID = TestRunIds.of(CID, "epoch-race");
+
+	private static final String OTHER_RUN = TestRunIds.of(OTHER_CID, "epoch-other");
 
 	private static final Duration TTL = Duration.ofSeconds(30);
 
@@ -242,6 +246,36 @@ class LeaseEpochPerRunTest {
 			.as("fence TTL 与计数器一致").isEqualTo(this.fake.expiry(this.storeA.runLeaseEpochKey(RUN_ID)));
 	}
 
+	// ── 计数器必须 per-run：同会话多轮不得共用一条 fence 线 ──────────────────
+
+	/**
+	 * 同一会话的两轮各自取号：计数器键必须落到各自的完整 runId，互不推进、互不复用。
+	 *
+	 * <p>R31 的键形是 {@code ai:lease:epoch:{c:<cid>}:<runId>}：tag 只承接会话槽，runId 在 tag 之后。
+	 * 若计数器只取到 tag（{@code ai:lease:epoch:{c:<cid>}}），同会话两轮的 fence 会串成一条线 ——
+	 * 后一轮的取号会推进前一轮的计数器，删除一轮时也会误伤会话级计数。
+	 */
+	@Test
+	void twoRunsInOneConversationUseDistinctCounters() {
+		String sibling = TestRunIds.of(CID, "epoch-sibling");
+
+		LeaseService.Lease first = this.storeA.tryAcquireRunLease(RUN_ID).orElseThrow();
+		LeaseService.Lease second = this.storeA.tryAcquireRunLease(sibling).orElseThrow();
+
+		assertThat(this.storeA.runLeaseEpochKey(RUN_ID))
+			.as("同会话两轮必须有各自的计数器键")
+			.isNotEqualTo(this.storeA.runLeaseEpochKey(sibling));
+		assertThat(first.epoch()).as("第一轮从自己的计数器起算").isEqualTo(1L);
+		assertThat(second.epoch()).as("第二轮不得复用/推进第一轮的计数器").isEqualTo(1L);
+		assertThat(this.fake.string(this.storeA.runLeaseEpochKey(RUN_ID))).isEqualTo("1");
+		assertThat(this.fake.string(this.storeA.runLeaseEpochKey(sibling))).isEqualTo("1");
+		assertThat(this.fake.string(this.storeA.fenceKey(RUN_ID))).isEqualTo("1");
+		assertThat(this.fake.string(this.storeA.fenceKey(sibling))).isEqualTo("1");
+		assertThat(LeaseService.epochKeyFor(this.storeA.runLeaseKey(RUN_ID)))
+			.as("LeaseService 推导 = RunStore 拼接 = tag + 完整 runId")
+			.isEqualTo(this.storeA.runLeaseEpochKey(RUN_ID));
+	}
+
 	// ── P-1：epoch == fence 是"可写的最小边界"，活租约不得被抢 ────────────────
 
 	/**
@@ -324,7 +358,7 @@ class LeaseEpochPerRunTest {
 	private RunSnapshot snapshot(String status) {
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId(RUN_ID);
-		snapshot.setSessionId("session-" + RUN_ID);
+		snapshot.setSessionId(CID);
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		snapshot.setStatus(status);

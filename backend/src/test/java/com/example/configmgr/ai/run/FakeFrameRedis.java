@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.data.domain.Range;
 import org.springframework.data.redis.connection.Limit;
 import org.springframework.data.redis.connection.RedisConnection;
+import org.springframework.data.redis.connection.RedisStreamCommands;
 import org.springframework.data.redis.connection.stream.ByteRecord;
 import org.springframework.data.redis.core.ListOperations;
 import org.springframework.data.redis.core.RedisCallback;
@@ -207,6 +208,8 @@ final class FakeFrameRedis {
 
 	final RedisConnection connection = mock(RedisConnection.class);
 
+	final RedisStreamCommands streamCommands = mock(RedisStreamCommands.class);
+
 	FakeFrameRedis() {
 		when(this.redis.opsForValue()).thenReturn(this.values);
 		when(this.redis.opsForList()).thenReturn(this.listOps);
@@ -348,6 +351,15 @@ final class FakeFrameRedis {
 					Duration.ofSeconds((Long) invocation.getArgument(1)));
 			return true;
 		});
+		when(this.connection.streamCommands()).thenReturn(this.streamCommands);
+		when(this.streamCommands.xRange(any(byte[].class), any(Range.class), any(Limit.class)))
+				.thenAnswer(invocation -> this.connection.xRange(invocation.getArgument(0),
+						invocation.getArgument(1), invocation.getArgument(2)));
+		when(this.streamCommands.xRevRange(any(byte[].class), any(Range.class), any(Limit.class)))
+				.thenAnswer(invocation -> this.connection.xRevRange(invocation.getArgument(0),
+						invocation.getArgument(1), invocation.getArgument(2)));
+		when(this.streamCommands.xLen(any(byte[].class)))
+				.thenAnswer(invocation -> this.connection.xLen(invocation.getArgument(0)));
 	}
 
 	// ── 命令实现 ────────────────────────────────────────────────────────────

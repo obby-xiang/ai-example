@@ -1602,8 +1602,8 @@ public class StartupResumeRunner {
             LeaseService leases = this.store.leaseService();
             // 判死口径必须用严格读取口：isHeld 吞异常返回 false 会把"读不出来"当成"没人持有"
             // ⇒ 仍有租约的活轮被判死接管（双驱动）。异常由下面 catch 折成 fail-closed。
-            // 租约键由身份拼出：按<b>索引成员里的记录身份</b>取键（扫描线程没有身份；用线程身份取键
-            // 会落到另一套键面 ⇒ 恒"无人持有" ⇒ 活跃轮被判死并接管 = 双驱动）。
+            // 租约键由会话槽派生：按<b>索引成员里的 runId</b> 反解（扫描线程没有身份也不影响，
+            // 键不含身份段 ⇒ 扫描与驱动看到同一把锁，避免活跃轮被判死接管 = 双驱动）。
             leaseHeld = leases != null && leases.isHeldStrict(leaseKeyOf(run, runId));
         } catch (Exception ex) {
             if (LogSampling.canAcquire("startup-resume-exception-catch")) {
@@ -1734,11 +1734,10 @@ public class StartupResumeRunner {
     }
 
     /**
-     * 该轮续跑权租约键（按记录身份）。
+     * 该轮续跑权租约键（只按 runId 的会话槽派生）。
      */
     private static String leaseKeyOf(Map<String, Object> run, String runId) {
-        return RunStore.runScopedKey(RunStore.LEASE_RUN_PREFIX, identityField(run, "tenantId"),
-                identityField(run, "userId"), runId);
+        return RunStore.runScopedKey(RunStore.LEASE_RUN_PREFIX, runId);
     }
 
     /**

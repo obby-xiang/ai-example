@@ -9,6 +9,7 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -76,7 +77,7 @@ class ClaimedFrontendResultGateTest {
 	@BeforeEach
 	void setUp() throws Exception {
 		this.identity = RequestContextUtils.useContext(1L, 101L);
-		this.runId = "claim-gate-" + UUID.randomUUID();
+		this.runId = TestRunIds.of(SESSION_ID, "claim-gate-" + UUID.randomUUID());
 		seedSuspendedRun();
 		when(this.registry.of(this.runId)).thenReturn(this.emitter);
 		when(this.emitter.isToolStartEmitted(any())).thenReturn(false);

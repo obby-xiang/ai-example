@@ -50,11 +50,11 @@ import static org.mockito.Mockito.when;
  */
 class ResumeSessionGateTest {
 
-	private static final String RUN_ID = "run-gate-resume";
+	private static final String SESSION_ID = "s-gate-resume";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "gate-resume");
 
 	private static final String OTHER_RUN = "run-gate-other";
-
-	private static final String SESSION_ID = "s-gate-resume";
 
 	private final Map<String, String> locks = new ConcurrentHashMap<>();
 

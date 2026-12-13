@@ -11,6 +11,7 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
@@ -54,7 +55,9 @@ import static org.mockito.Mockito.when;
  */
 class ConfirmGateRequestEmittedTest {
 
-	private static final String RUN_ID = "run-request-emitted";
+	private static final String SESSION_ID = "sess-1";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "request-emitted");
 
 	/**
 	 * 往返读语义（与真实 {@code RunStore} 的 Redis 反序列化同口径）：决策 guard 复读的是落库那份，
@@ -111,7 +114,7 @@ class ConfirmGateRequestEmittedTest {
 		when(this.toolRegistry.riskOf("start_import")).thenReturn(ToolMeta.RiskLevel.DANGER);
 		when(this.toolRegistry.channelOf("read_tasks")).thenReturn(ToolMeta.Channel.BACKEND);
 		when(this.toolRegistry.riskOf("read_tasks")).thenReturn(ToolMeta.RiskLevel.READ);
-		this.store.seedRun(RUN_ID, "sess-1");
+		this.store.seedRun(RUN_ID, SESSION_ID);
 		RunSnapshot snapshot = this.store.get(RUN_ID);
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);

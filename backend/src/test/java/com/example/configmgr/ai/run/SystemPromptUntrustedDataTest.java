@@ -66,9 +66,9 @@ import static org.mockito.Mockito.when;
 @ExtendWith(TenantContextExtension.class)
 class SystemPromptUntrustedDataTest {
 
-	private static final String RUN_ID = "run-system-prompt";
-
 	private static final String SESSION_ID = "s-system-prompt";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "system-prompt");
 
 	private static final long TASK_ID = 7L;
 

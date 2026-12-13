@@ -73,11 +73,11 @@ import static org.mockito.Mockito.when;
 @ExtendWith(TenantContextExtension.class)
 class LanguageDirectiveWiringTest {
 
-	private static final String RUN_ZH = "run-language-zh";
-
-	private static final String RUN_EN = "run-language-en";
-
 	private static final String SESSION_ID = "s-language";
+
+	private static final String RUN_ZH = TestRunIds.of(SESSION_ID, "language-zh");
+
+	private static final String RUN_EN = TestRunIds.of(SESSION_ID, "language-en");
 
 	private static final String DIRECTIVE_HEADING = "回答语言（本轮）";
 

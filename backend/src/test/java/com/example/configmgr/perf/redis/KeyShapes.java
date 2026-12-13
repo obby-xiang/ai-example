@@ -4,9 +4,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 候选协议的键形（与生产键形逐字对齐；候选新增键单独标注）。
+ * 性能验证的候选协议键形（候选新增键单独标注）。
  *
- * <p>所有 run 级键共享 {@code &#123;<tenantId>:<userId>:run:<runId>&#125;} hash tag；
+ * <p><b>旧身份 tag（故意保留，不代表当前生产键形）</b>：本类的 run 级键仍按
+ * {@code &#123;<tenantId>:<userId>:run:<runId>&#125;} 拼装，只服务历史/对照场景与旧键负例；
+ * 当前生产 run 键是 {@code &#123;c:<escaped-cid>&#125;:<runId>} 会话槽（见 {@code RunKeyScope}），
+ * 租户/用户隔离由记录身份复核保证，不再由键面分身份。
  * 会话级 staging / 记忆 / purge 租约共享 {@code &#123;<sessionId>&#125;}。
  * legacy archive 键在生产里没有 hash tag（只能按前缀 SCAN 发现），候选协议增加同会话索引
  * {@code ai:ctx:archive:idx:...}，删除时读索引、对存档键走单键 pipeline（不假设同槽）。

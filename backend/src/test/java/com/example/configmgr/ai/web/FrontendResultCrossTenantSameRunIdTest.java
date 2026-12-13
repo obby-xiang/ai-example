@@ -15,6 +15,7 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
@@ -55,20 +56,18 @@ import static org.mockito.Mockito.when;
  * <li><b>无归属 ⇒ 不落结果</b>：{@code POST /api/ai/frontend-tool-result} 在待决条目不属于调用身份时
  *     必须 {@code 409 UNKNOWN_TOOL_CALL}，本人的条目仍 {@code PENDING}、状态不改、不派发续跑；</li>
  * <li><b>无归属 ⇒ 也不得取消回灌</b>：{@code cancelled=true}（关闭表单/放弃）同样改变状态，因此同样
- *     按不存在拒绝 —— 别人的卡不得被"猜到的 runId"收口成 {@code FRONTEND_CANCELLED}；</li>
- * <li><b>同 runId + 同 toolCallId 各自动自己</b>：A 回灌、B 放弃时，两条条目分别落在各自的键上，
- *     互不覆盖、互不收敛对方的卡。</li>
+ *     按不存在拒绝 —— 别人的卡不得被"知道的 cid+runId"收口成 {@code FRONTEND_CANCELLED}；</li>
+ * <li><b>知道 cid+runId 也不能接管</b>：runId 自带会话、键落在会话槽上，另一个身份拿到完整
+ *     cid+runId 仍不能写别人的条目；本人身份的回灌仍照常受理。</li>
  * </ol>
  */
 class FrontendResultCrossTenantSameRunIdTest {
 
-	private static final String RUN_ID = "run-frontend-shared";
-
-	private static final String TOOL_CALL_ID = "call-frontend-shared";
-
 	private static final String SESSION_A = "s-frontend-a";
 
-	private static final String SESSION_B = "s-frontend-b";
+	private static final String RUN_ID = TestRunIds.of(SESSION_A, "frontend-shared");
+
+	private static final String TOOL_CALL_ID = "call-frontend-shared";
 
 	private static final long TENANT_A = 1L;
 
@@ -142,7 +141,6 @@ class FrontendResultCrossTenantSameRunIdTest {
 			assertThat(this.fake.string(this.store.runLeaseKey(RUN_ID))).as("不得碰 A 的续跑权租约").isNull();
 		}
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B, USER_B)) {
-			assertThat(this.store.pendingRaw(RUN_ID, TOOL_CALL_ID)).as("B 的命名空间里不得凭空出现条目").isNull();
 			assertThat(this.store.get(RUN_ID)).as("B 没有这一轮").isNull();
 		}
 		verify(this.resumeService, never()).resume(anyString(), anyBoolean(), any(LeaseService.Lease.class));
@@ -174,9 +172,25 @@ class FrontendResultCrossTenantSameRunIdTest {
 	}
 
 	@Test
-	void bothIdentitiesSettleOnlyTheirOwnPendingEvenWithTheSameRunIdAndToolCallId() {
+	void ownerResultIsAcceptedAfterForeignAttemptsAndOtherEntryStaysUntouched() {
 		seedSuspended(TENANT_A, USER_A, SESSION_A);
-		seedSuspended(TENANT_B, USER_B, SESSION_B);
+
+		ResponseEntity<?> foreignResult;
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B, USER_B)) {
+			foreignResult = controller().frontendToolResult(
+					new FrontendToolResultRequest(RUN_ID, TOOL_CALL_ID, RESULT_A, "frontend-form", false, null, null,
+							null));
+		}
+		assertThat(foreignResult.getStatusCode().value()).as("B 知道 A 的 cid+runId 也必须被拒绝").isEqualTo(409);
+		assertThat(bodyOf(foreignResult)).containsEntry("code", ErrorCodes.UNKNOWN_TOOL_CALL);
+
+		ResponseEntity<?> foreignCancel;
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B, USER_B)) {
+			foreignCancel = controller().frontendToolResult(
+					new FrontendToolResultRequest(RUN_ID, TOOL_CALL_ID, null, "frontend-form", true, null, null, null));
+		}
+		assertThat(foreignCancel.getStatusCode().value()).as("放弃同样改变状态：无归属必须拒绝").isEqualTo(409);
+		verify(this.resumeService, never()).resume(anyString(), anyBoolean(), any(LeaseService.Lease.class));
 
 		ResponseEntity<?> forA;
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A, USER_A)) {
@@ -187,42 +201,15 @@ class FrontendResultCrossTenantSameRunIdTest {
 		assertThat(forA.getStatusCode().value()).as("本人身份的回灌必须受理").isEqualTo(200);
 		assertThat(bodyOf(forA)).containsEntry("status", PendingToolCall.FRONTEND_RESULT);
 
-		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B, USER_B)) {
-			PendingToolCall pendingB = this.store.pendingRaw(RUN_ID, TOOL_CALL_ID);
-			assertThat(pendingB.getStatus()).as("A 的回灌不得落到 B 的同名条目上")
-				.isEqualTo(PendingToolCall.PENDING);
-			assertThat(pendingB.getResultText()).as("B 的条目不得被写上 A 的结果").isNull();
-			assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
-			assertThat(this.store.decisionOf(RUN_ID, TOOL_CALL_ID)).as("B 的决策 guard 不得被 A 写").isNull();
-		}
-
-		ResponseEntity<?> forB;
-		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B, USER_B)) {
-			forB = controller().frontendToolResult(
-					new FrontendToolResultRequest(RUN_ID, TOOL_CALL_ID, null, "frontend-form", true, null, null, null));
-		}
-		assertThat(forB.getStatusCode().value()).as("B 自己那一轮的放弃同样受理").isEqualTo(200);
-		assertThat(bodyOf(forB)).containsEntry("status", PendingToolCall.FRONTEND_CANCELLED);
-
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A, USER_A)) {
 			PendingToolCall pendingA = this.store.pendingRaw(RUN_ID, TOOL_CALL_ID);
-			assertThat(pendingA.getStatus()).as("B 的放弃不得覆盖 A 已回灌的结果")
-				.isEqualTo(PendingToolCall.FRONTEND_RESULT);
-			assertThat(pendingA.getResultText()).as("A 的结果必须原样保留").isEqualTo(RESULT_A);
+			assertThat(pendingA.getStatus()).isEqualTo(PendingToolCall.FRONTEND_RESULT);
+			assertThat(pendingA.getResultText()).isEqualTo(RESULT_A);
 			assertThat(this.store.decisionOf(RUN_ID, TOOL_CALL_ID)).startsWith(PendingToolCall.FRONTEND_RESULT);
 		}
-		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B, USER_B)) {
-			PendingToolCall pendingB = this.store.pendingRaw(RUN_ID, TOOL_CALL_ID);
-			assertThat(pendingB.getStatus()).isEqualTo(PendingToolCall.FRONTEND_CANCELLED);
-			assertThat(this.store.decisionOf(RUN_ID, TOOL_CALL_ID)).startsWith(PendingToolCall.FRONTEND_CANCELLED);
-		}
-		// 归属收窄不得把正常路径一起关掉：两次受理各派发一次续跑（各自身份的租约）
-		verify(this.resumeService, times(2)).resume(eq(RUN_ID), anyBoolean(), any(LeaseService.Lease.class));
-		String leaseKeyA = runLeaseKeyOf(TENANT_A, USER_A);
-		String leaseKeyB = runLeaseKeyOf(TENANT_B, USER_B);
-		assertThat(leaseKeyA).as("两个身份的同名轮次必须落在不同的续跑租约键上").isNotEqualTo(leaseKeyB);
-		assertThat(this.fake.string(leaseKeyA)).as("A 的续跑租约在 A 自己的键上").isNotNull();
-		assertThat(this.fake.string(leaseKeyB)).as("B 的续跑租约在 B 自己的键上").isNotNull();
+		// 归属收窄不得把正常路径一起关掉：A 的回灌仍派发一次续跑
+		verify(this.resumeService, times(1)).resume(eq(RUN_ID), anyBoolean(), any(LeaseService.Lease.class));
+		assertThat(this.fake.string(this.store.runLeaseKey(RUN_ID))).as("A 的续跑租约在会话槽键上").isNotNull();
 	}
 
 	// ───────────────────────── helpers ─────────────────────────
@@ -244,12 +231,6 @@ class FrontendResultCrossTenantSameRunIdTest {
 			pending.setKind(PendingToolCall.KIND_FRONTEND);
 			pending.setStatus(PendingToolCall.PENDING);
 			this.store.putPending(RUN_ID, pending);
-		}
-	}
-
-	private String runLeaseKeyOf(long tenantId, long userId) {
-		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(tenantId, userId)) {
-			return this.store.runLeaseKey(RUN_ID);
 		}
 	}
 

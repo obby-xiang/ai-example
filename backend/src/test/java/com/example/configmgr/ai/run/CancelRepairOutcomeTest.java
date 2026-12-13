@@ -60,9 +60,9 @@ import static org.mockito.Mockito.when;
  */
 class CancelRepairOutcomeTest {
 
-	private static final String RUN_ID = "run-repair-outcome";
-
 	private static final String SESSION_ID = "s-repair-outcome";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "repair-outcome");
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 

@@ -34,11 +34,13 @@ class RunStoreRunIndexPruneTest {
 
 	private static final long USER_B = 202L;
 
-	private static final String LIVE = "run-live";
-
-	private static final String STALE = "run-stale";
-
 	private static final String SESSION_ID = "s-prune";
+
+	private static final String LIVE = TestRunIds.of(SESSION_ID, "live");
+
+	private static final String STALE = TestRunIds.of(SESSION_ID, "stale");
+
+	private static final String FOREIGN = TestRunIds.of(SESSION_ID, "foreign");
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
@@ -64,7 +66,7 @@ class RunStoreRunIndexPruneTest {
 		assertThat(dueMembers()).as("到期索引只剩活轮").containsExactly(member(TENANT_A, USER_A, LIVE));
 		assertThat(runList(TENANT_A, USER_A)).as("死成员同时从本人身份的 run 索引摘除").containsExactly(LIVE);
 		assertThat(this.fake.strings).as("活轮快照不得被清理顺手删掉")
-			.containsKey(RunStore.runScopedKey(RunStore.RUN_PREFIX, TENANT_A, USER_A, LIVE));
+			.containsKey(RunStore.runScopedKey(RunStore.RUN_PREFIX, LIVE));
 	}
 
 	@Test
@@ -134,7 +136,7 @@ class RunStoreRunIndexPruneTest {
 	@Test
 	void reconciliationIsBoundedTo64PerTickAndRotatesThroughTheRest() {
 		for (int i = 0; i < 70; i++) {
-			seedDue(TENANT_A, USER_A, "run-dead-" + i, 500L);
+			seedDue(TENANT_A, USER_A, TestRunIds.of(SESSION_ID, "dead-" + i), 500L);
 		}
 
 		assertThat(this.store.pruneRunIndex()).as("单拍最多 64 项").isEqualTo(64);
@@ -147,12 +149,13 @@ class RunStoreRunIndexPruneTest {
 
 	@Test
 	void runListPageReadsOnlyTheCallersIdentityWithoutDeserializingSnapshots() throws Exception {
-		seedRunList(TENANT_A, USER_A, LIVE);
-		seedRunList(TENANT_A, USER_A, STALE);
-		seedRunList(TENANT_B, USER_B, "run-foreign");
+		// score 决定分页顺序（updatedAtMs 小者在前）；不使用同分，避免依赖 member 字典序。
+		seedRunList(TENANT_A, USER_A, LIVE, 100L);
+		seedRunList(TENANT_A, USER_A, STALE, 200L);
+		seedRunList(TENANT_B, USER_B, FOREIGN);
 		seedSnapshot(TENANT_A, USER_A, LIVE, RunSnapshot.RUNNING);
 		seedSnapshot(TENANT_A, USER_A, STALE, RunSnapshot.DONE);
-		seedSnapshot(TENANT_B, USER_B, "run-foreign", RunSnapshot.RUNNING);
+		seedSnapshot(TENANT_B, USER_B, FOREIGN, RunSnapshot.RUNNING);
 		this.fake.getCounts.clear();
 
 		RunStore.RunListPage page = this.store.runListPage(TENANT_A, USER_A, 0L, 64);
@@ -205,10 +208,11 @@ class RunStoreRunIndexPruneTest {
 		this.store.reconcileRecoveryIndexThrottled();
 		assertThat(dueMembers()).as("首次调用执行核对").isEmpty();
 
-		seedDue(TENANT_A, USER_A, "run-stale-2", 500L);
+		String staleAgain = TestRunIds.of(SESSION_ID, "stale-2");
+		seedDue(TENANT_A, USER_A, staleAgain, 500L);
 		this.store.reconcileRecoveryIndexThrottled();
 		assertThat(dueMembers()).as("间隔内不再清理（留到下一拍）")
-			.containsExactly(member(TENANT_A, USER_A, "run-stale-2"));
+			.containsExactly(member(TENANT_A, USER_A, staleAgain));
 	}
 
 	@Test
@@ -240,10 +244,14 @@ class RunStoreRunIndexPruneTest {
 	}
 
 	private void seedRunList(long tenantId, long userId, String runId) {
+		seedRunList(tenantId, userId, runId, 0L);
+	}
+
+	private void seedRunList(long tenantId, long userId, String runId, long score) {
 		this.fake.zsetsByKey
 			.computeIfAbsent(RunStore.RUN_LIST_INDEX_PREFIX + tenantId + ":" + userId,
 					ignored -> new ConcurrentHashMap<>())
-			.put(runId, 0.0);
+			.put(runId, (double) score);
 	}
 
 	private void seedSnapshot(long tenantId, long userId, String runId, String status) throws Exception {
@@ -253,7 +261,7 @@ class RunStoreRunIndexPruneTest {
 		snapshot.setStatus(status);
 		snapshot.setTenantId(tenantId);
 		snapshot.setUserId(userId);
-		this.fake.strings.put(RunStore.runScopedKey(RunStore.RUN_PREFIX, tenantId, userId, runId),
+		this.fake.strings.put(RunStore.runScopedKey(RunStore.RUN_PREFIX, runId),
 				this.mapper.writeValueAsString(snapshot));
 	}
 

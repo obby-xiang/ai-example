@@ -64,9 +64,9 @@ import static org.mockito.Mockito.when;
 @ExtendWith(TenantContextExtension.class)
 class RetryWithSuspendedToolRoundTest {
 
-	private static final String RUN_ID = "run-retry-suspended-tool";
-
 	private static final String SESSION_ID = "s-retry-suspended-tool";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "retry-suspended-tool");
 
 	private static final String CALL_ID = "call-stub-205";
 

@@ -65,7 +65,7 @@ class RecoveryCoordinatorTest {
     @Test
     void resumeReturnsFullMessagesSceneAndCards() throws Exception {
         String conversationId = "conv-full";
-        String runId = "run-full";
+        String runId = TestRunIds.of(conversationId, "full");
         this.fixture.seedConversation(conversationId, 12);
         this.fixture.seedRun(conversationId, runId, RunSnapshot.RUNNING);
         this.fixture.seedCard(conversationId, "card-1", runId, 3);
@@ -93,7 +93,7 @@ class RecoveryCoordinatorTest {
     @Test
     void resumeHasNoTouchClaimOrSideEffect() {
         String conversationId = "conv-no-side-effect";
-        String runId = "run-no-side-effect";
+        String runId = TestRunIds.of(conversationId, "no-side-effect");
         this.fixture.seedConversation(conversationId, 3);
         this.fixture.seedRun(conversationId, runId, RunSnapshot.RUNNING);
         this.fixture.seedCard(conversationId, "card-nse", runId, 1);
@@ -117,7 +117,7 @@ class RecoveryCoordinatorTest {
     @Test
     void resumeVersionMismatchReturnsSceneChanged() {
         String conversationId = "conv-version";
-        String runId = "run-version";
+        String runId = TestRunIds.of(conversationId, "version");
         this.fixture.seedConversation(conversationId, 2);
         this.fixture.seedRun(conversationId, runId, RunSnapshot.SUSPENDED);
         this.fixture.seedCard(conversationId, "card-version", runId, 1);
@@ -136,7 +136,7 @@ class RecoveryCoordinatorTest {
     @Test
     void resumeStaleCardRequiresReask() {
         String missingConversation = "conv-card-missing";
-        String missingRun = "run-card-missing";
+        String missingRun = TestRunIds.of(missingConversation, "card-missing");
         this.fixture.seedConversation(missingConversation, 2);
         this.fixture.seedRun(missingConversation, missingRun, RunSnapshot.SUSPENDED);
         RecoveryView missing = this.fixture.coordinator.resume(missingConversation, missingRun,
@@ -145,7 +145,7 @@ class RecoveryCoordinatorTest {
         assertThat(String.valueOf(missing.code())).isEqualTo("CARD_REASK_REQUIRED");
 
         String terminalConversation = "conv-card-terminal";
-        String terminalRun = "run-card-terminal";
+        String terminalRun = TestRunIds.of(terminalConversation, "card-terminal");
         this.fixture.seedConversation(terminalConversation, 2);
         this.fixture.seedRun(terminalConversation, terminalRun, RunSnapshot.SUSPENDED);
         this.fixture.seedCard(terminalConversation, "card-terminal", terminalRun, 1);
@@ -156,7 +156,7 @@ class RecoveryCoordinatorTest {
         assertThat(String.valueOf(terminal.code())).isEqualTo("CARD_REASK_REQUIRED");
 
         String otherConversation = "conv-card-other-run";
-        String otherRun = "run-target";
+        String otherRun = TestRunIds.of(otherConversation, "target");
         this.fixture.seedConversation(otherConversation, 2);
         this.fixture.seedRun(otherConversation, otherRun, RunSnapshot.SUSPENDED);
         this.fixture.seedCard(otherConversation, "card-other-run", "run-other", 1);
@@ -171,7 +171,7 @@ class RecoveryCoordinatorTest {
     @Test
     void backgroundResumeNeverTouches() {
         String conversationId = "conv-background";
-        String runId = "run-background";
+        String runId = TestRunIds.of(conversationId, "background");
         this.fixture.seedConversation(conversationId, 4);
         this.fixture.seedRun(conversationId, runId, RunSnapshot.RUNNING);
         this.fixture.seedCard(conversationId, "card-bg", runId, 1);
@@ -188,7 +188,7 @@ class RecoveryCoordinatorTest {
     @Test
     void userRefreshTouchesOnlyAfterSuccess() {
         String conversationId = "conv-user-refresh";
-        String runId = "run-user-refresh";
+        String runId = TestRunIds.of(conversationId, "user-refresh");
         this.fixture.seedConversation(conversationId, 3);
         this.fixture.seedRun(conversationId, runId, RunSnapshot.SUSPENDED);
         this.fixture.seedCard(conversationId, "card-refresh", runId, 1);
@@ -242,11 +242,11 @@ class RecoveryCoordinatorTest {
     @Test
     void resumeUnknownOrCrossOwnerReturnsNotFoundWithoutWarn() {
         String otherConversation = "conv-other-owner";
-        String otherRun = "run-other-owner";
+        String otherRun = TestRunIds.of(otherConversation, "other-owner");
         this.fixture.seedConversation(otherConversation, 1);
         this.fixture.seedRun(otherConversation, otherRun, RunSnapshot.RUNNING);
 
-        String mismatchedRunId = "run-other-conversation";
+        String mismatchedRunId = TestRunIds.of("conv-run-elsewhere", "other-conversation");
         String mismatchedConversation = "conv-run-mismatch";
         this.fixture.seedConversation(mismatchedConversation, 1);
         this.fixture.seedRun("conv-run-elsewhere", mismatchedRunId, RunSnapshot.RUNNING);
@@ -276,13 +276,13 @@ class RecoveryCoordinatorTest {
     @Test
     void resumeExpiredAndPurgingUseFrozenOutcomes() {
         String expiredConversation = "conv-expired";
-        String expiredRun = "run-expired";
+        String expiredRun = TestRunIds.of(expiredConversation, "expired");
         this.fixture.seedConversation(expiredConversation, 2);
         this.fixture.seedRun(expiredConversation, expiredRun, RunSnapshot.SUSPENDED);
         this.fixture.seedCard(expiredConversation, "card-expired", expiredRun, 1);
 
         String purgingConversation = "conv-purging";
-        String purgingRun = "run-purging";
+        String purgingRun = TestRunIds.of(purgingConversation, "purging");
         this.fixture.seedConversation(purgingConversation, 1);
         this.fixture.seedRun(purgingConversation, purgingRun, RunSnapshot.RUNNING);
         this.fixture.markPurging(purgingConversation);

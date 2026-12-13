@@ -48,9 +48,9 @@ import static org.mockito.Mockito.when;
  */
 class StartupResumeRealStoreDiscoveryTest {
 
-	private static final String RUN_ID = "run-startup-real-store";
-
 	private static final String SESSION_ID = "s-startup-real-store";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "startup-real-store");
 
 	private static final long TENANT_ID = 1L;
 

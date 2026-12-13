@@ -766,6 +766,464 @@
           "reason": "证据：K3 agent-1728 已 APPROVED（agent-2q509hw2）；41/41 个 green-fix 单方法日志均 EXIT=0；残留修复 7/7 逐方法复验，其中 3 条为 -q 无输出日志，报告记录 EXIT=0；currentEpoch 新测试、ownerAccess 新测试及 2 个既有回归方法；IDEA Reformat 对 15 个生产 Java 文件执行，仅 ClaimCoordinator 的 catch/finally 大括号风格被调整，其余已匹配；5 个 /history 端点全 GREEN；compile 与 Checkstyle 0 违规、test-compile 通过；日志统一使用 <B3_TEST_LOGS>/<B3_BUILD_LOGS> 占位，未写本机绝对路径；真实 Redis Cluster、E2E、PMD 仍 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:dda899c8de54fdb2e37bd3b28b1453e86543a25745205ee30c7e07d1b1cf4c36",
+      "status": "reviewed",
+      "reason": "逐 hunk 复核 B3c 暂存的 9 个纳管生产文件：runId 改为 <conversationId>.<canonical-lowercase-uuid> 并成为会话槽唯一来源；run/lease/fence/claim/ledger/stream/cancel/xack/xtrim 键统一 prefix+{c:<escaped-cid>}:\u003crunId\u003e，删除身份拼键重载；RunStore.create 改原子 create-if-absent 并校验 runId 会话与 sessionId 一致，created=true 才登记索引，created<=0 不再用调用方快照盲补；epochKeyFor 使用 tag+完整后缀（run=:<runId>、claim=:claim），无 tag 返回 null、tag 后无后缀抛 IllegalArgumentException；即删除了 hasOwnArchive 归属证明，改为快照记录身份或 sessionGate.currentRunIdStrict 两级证明，非法/无归属统一 404，confirm/frontend 无归属 409，pending/runs/ui-snapshot 不再用 200 空体掩盖；SessionKeyRegistry.sampleKey 改用固定合法样例 runId。测试夹具统一 TestRunIds.of(cid,seed)，测试代码不进指纹。",
+      "reviewedAt": "2026-12-13T16:20:47Z",
+      "reviewer": "DeepSeek agent-1747；K3 agent-1752 终审中",
+      "specChanges": [
+        {
+          "change": "runId 从裸 UUID 改为 <conversationId>.<canonical-lowercase-uuid>，按最后一个点切分；RunIds.newRunId/conversationIdOf/isValid 统一拼写与解析。",
+          "reason": "R31 要求 runId 自描述会话，键槽可由 runId 反解，禁止反向索引、SCAN 或第二份映射。",
+          "impact": "控制器 /chat 的 runId 生成、RunStore.create 的 runId/sessionId 一致校验、RunKeyScope.tag 与 parseScopedKey 全部走同一口径；裸 UUID/大写/缩写/后缀在解析处直接 IllegalArgumentException 或返回 null。证据：RunIds 4/4、RunKeyScope 5/5。"
+        },
+        {
+          "change": "run 级 Redis 键形从 {<tenantId>:<userId>:run:<runId>} 改为 {c:<escaped-conversationId>}:<runId>，删除 RunKeyScope/RunStore 的身份拼键重载；LocalRunKey 改用 TenantKeyScope 的 <tenantId>:<userId>:<runId> 进程内键。",
+          "reason": "R31 冻结会话槽同槽键，身份不得进入 Redis 键；同槽是 deleteRun 16 键原子 DEL 与多键 Lua 不 CROSSSLOT 的前提。",
+          "impact": "run/lease/fence/claim/ledger/stream/cancel/xack/xtrim 键共享 {c:<cid>}；beat/activity/observed、session current/active/runs、ai:creq 仍保持 tenant/user 单键边界；同一 runId 不再按身份分键，跨身份由记录归属校验而非键面隔离。证据：RunStore 19 GREEN、controller 15/15。"
+        },
+        {
+          "change": "RunStore.create 从先登记会话索引再首笔写改为原子 create-if-absent：runId 会话与 sessionId 不一致抛 IllegalArgumentException，已存在快照抛 IllegalStateException 且绝不覆盖，created<=0 不再盲补索引；get(String) 显式 require 身份；deleteRun 先读实际记录核对 owner，错身份响亮失败。",
+          "reason": "R31 要求 create 防并发覆盖与伪造索引，created=true 才 afterSnapshotWrite/登记索引；共享会话槽后键面不再提供身份隔离，删除前必须核对记录归属。",
+          "impact": "正常新建路径仍返回同一 RunSnapshot；已有记录不被覆盖；恢复型显式身份读口改按 runId 的会话槽拼键、身份只做记录复核；deleteRun 仍为 16 键原子 DEL。证据：RunStore 19 GREEN（含 create 三例、identity port、fence-ahead、claim/fence、UI 快照、租户隔离）。"
+        },
+        {
+          "change": "LeaseService.epochKeyFor 从 EPHEMERAL tag-only 改为 EPOCH_PREFIX+tag+完整后缀；run 计数器为 ai:lease:epoch:{c:<cid>}:<runId>，claim 计数器为 ai:lease:epoch:{c:<cid>}:claim；无 tag 返回 null，tag 后无后缀抛 IllegalArgumentException；ClaimCoordinator.claimEpochKey 统一派生 claim 计数器。",
+          "reason": "R31 要求 run/claim 计数器独立同槽，tag-only 会让同会话多轮串线、删除一轮误伤会话级计数；无后缀必须失败关闭。",
+          "impact": "ACQUIRE/续租/释放 Lua 与 TTL 未改，仅取号键派生变化；runLeaseEpochKey 与 epochKeyFor(runLeaseKey) 逐字一致；deleteRun 仍删 16 键。证据：epoch 4 个 RED、4 个 GREEN 与 11 个受影响方法逐条复验。"
+        },
+        {
+          "change": "AiController 只带 runId 的入口改为两级归属证明：快照 tenantId/userId 等于当前身份，或快照未建时 sessionGate.currentRunIdStrict(RunIds.conversationIdOf(runId))==runId；删除 hasOwnArchive；非法 runId 统一 404；confirm/frontend 无归属 409；pending/runs/ui-snapshot 无归属 404，不再返回 200 空体。",
+          "reason": "R31 明确归档不能证明归属，非法 runId 不是归属证明；共享槽键下必须由记录身份或准备窗口证明收口，避免跨身份取消/回放/待决读写。",
+          "impact": "合法且归属当前的 run 仍走原快照/执行链，成功 JSON 形状不变；/pending 与 /runs/{runId} Java 返回类型改为 ResponseEntity<?>；cancel/client-request 的 ClientRequestRegistry 身份映射未改。证据：controller 15/15。"
+        },
+        {
+          "change": "测试夹具新增 TestRunIds.of(cid,seed)，确定性生成合法 runId；RunIdsTest/RunKeyScopeTest 与 C3/C4/C5 受影响测试全部迁移为该夹具并同步键断言；保留旧键/非法 runId 负例。",
+          "reason": "R31 要求先共享夹具再键断言与跨身份入口，禁止全局替换、双键和同一 runId 两身份旧前提。",
+          "impact": "40 个测试文件被门禁排除、不进入指纹；纯 mock/DTO/InMemoryRunStore 未改；负例仍验证旧身份 tag/裸 runId 不被采用。证据：RunIds 4/4、RunKeyScope 5/5、epoch 4+11、RunStore 19 GREEN、controller 15/15。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunIds.java",
+          "status": "checked",
+          "reason": "新增 runId 唯一拼写/解析：newRunId 用 SessionKeyCodec.requireId 校验 cid 后拼 <cid>.<UUID>；conversationIdOf 按最后一个点切分并严格校验 36 位小写 canonical UUID，失败抛 IllegalArgumentException；isValid 不抛异常供键解析候选过滤；无反向索引、无 SCAN、未引入第二份映射。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RunKeyScope.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 tag 改为 {c:<SessionKeyCodec.escapedId(cid)>}，scoped 为 prefix+tag+':'+runId；删除 tag/scoped 的身份重载；parseScopedKey 只认会话槽 tag 且要求转义会话与 runId 自带会话逐字一致，无 tag/旧身份 tag/不匹配/非法 runId 一律 null；RunRef 改为 (conversationId,runId)；indexMember/IndexRef 身份复合索引未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：全部 run 键访问器与内部调用改二参 runScopedKey，删除 runTag/runScopedKey 身份重载；create 增加 runId 会话==sessionId 校验并改 isCreatedIfAbsent 原子条件写，已存在抛 IllegalStateException 不覆盖，created=true 才 afterSnapshotWrite/索引，created<=0 不再盲补索引；get(String) 先 RequestContextUtils.require 再按记录身份复核；readForDelete 直读共享槽实际记录并校验 owner，错身份抛 IllegalStateException；deleteRun 16 键集合与原子 DEL 未改；未改 Lua。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/LocalRunKey.java",
+          "status": "checked",
+          "reason": "本地进程内键从借 Redis 身份 tag 改为 TenantKeyScope.scoped(prefix='', tenantId, userId, runId)，保持 tenant+user 进程内隔离；无身份仍直接失败，不生成无身份本地桶；未改任何 Redis run 键或裸 runId。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java",
+          "status": "checked",
+          "reason": "仅将 leaseKeyOf 的四参身份拼键改为二参 runScopedKey(LEASE_RUN_PREFIX, runId)，租约键改由 runId 的会话槽推导；记录身份仍用于索引成员/身份作用域，续跑选择与执行行为未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 epochKeyFor：tag 为空返回 null；取 tag 后完整后缀，后缀为空抛 IllegalArgumentException；返回 EPOCH_PREFIX+tag+suffix。run 得到 ai:lease:epoch:{c:<cid>}:<runId>，claim 得到 ...:claim；未改 ACQUIRE/RENEW/VERIFY/RELEASE Lua、TTL、fence 对账与 deleteRun 16 键；注释与 EPOCH_PREFIX 文档同步。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ClaimCoordinator.java",
+          "status": "checked",
+          "reason": "新增 public static claimEpochKey(conversationId)，经 LeaseService.epochKeyFor(claimKey(cid)) 统一派生 ai:lease:epoch:{c:<cid>}:claim；抢租仍只走 acquireFenced，created=true 才返回 token；claim TTL 60s、续租 20s、owner+fence 校验与失败关闭未改；类注释同步计数器独立同槽。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionKeyRegistry.java",
+          "status": "checked",
+          "reason": "sampleKey 对 run 级前缀改用固定合法 SAMPLE_RUN_ID 走 RunKeyScope.scoped，类加载不依赖线程身份；beat/activity/observed 仍用 TenantKeyScope 固定身份占位；同步全局资源锁计数器与 per-run/claim 计数器的注释；run 20/session 7 登记数、续期面（心跳 9/读侧 5/写侧 6）与删除面 16 键未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：/chat 改 RunIds.newRunId(sessionId)；新增 accessRun 两级证明（RunIds.isValid、快照记录身份、sessionGate.currentRunIdStrict 准备窗口），删除 hasOwnArchive 及其归属用途；events/probe/cancel/cancelStatus/pending/runs/ui-snapshot/resume 接入；confirm/frontend 非法 404、无归属 409；pending 不再 200 空体，runs 无归属 404；ownedRun/isOwnedOrAbsent 统一包装；成功响应 JSON 形状与执行链未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用 commons-lang3 3.18 的 StringUtils/Strings/NumberUtils、项目 SessionKeyCodec.requireId/escapedId、TenantKeyScope 与既有 LeaseService/RunStore 设施；runId 校验用 UUID.randomUUID 与 nameUUIDFromBytes（测试夹具）；未新增依赖、未自写正则解析器或字符串拆分。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增/修改使用 record（RunKeyScope.RunRef、AiController.RunAccess）、既有 final class 与静态工厂；集合首尾、显式大括号、参数化日志与 UTF-8 空格缩进保持；无废弃 API、无 Lombok 隐式 equals/hashCode、无新的 null 性注解；IDEA Reformat 覆盖 9 个生产 Java 文件并已逐 hunk 复核。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "非法 runId、跨身份/无归属拒绝以 WARN 记录 runId 与 owner/current 上下文；sessionGate 归属读取失败 WARN+Throwable 并 fail-closed；create 的非法参数用 IllegalArgumentException、已存在用 IllegalStateException、Redis 写失败用 AiStateUnavailableException，均保留原因；无空 catch、无把失败包装成成功；未新增限流或采样掩盖。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "只带 runId 的读/写入口对非法、跨身份、无 preparing 证明统一按不存在处理：pending/runs/ui-snapshot/cancel/events 404，confirm/frontend 409；成功路径字段与卡片语义不变，不新增技术话术或重复确认；准备窗口仍可正常取消/挂订阅，不把正常首轮误报为不存在。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "run 级键统一 {c:<escaped-cid>} 会话槽，runId 在 tag 后，三条多键 Lua 与 deleteRun 的 16 键 DEL 保持同槽；epoch 计数器 tag+完整后缀使 run/claim 独立；create 用原子 create-if-absent 防并发覆盖；无跨槽操作、KEYS/SCAN/FLUSH、全局限流；单 Redis/单实例与 Cluster/多实例同一实现，无拓扑分支。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "runId 只接受 ASCII 小写 hex UUID 与 SessionKeyCodec 校验后的 cid，解析失败不带猜测；键解析在解析后的字符串字段上进行，未改 JSON/SSE 帧结构；未新增用户可见截断点，字符串操作复用 commons-lang3/Strings；会话 id 含点按最后一个分隔符切分，不使用正则解析器。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "证据：RunIds 4/4、RunKeyScope 5/5、epoch 4 个 RED + 4 个 GREEN + 11 个受影响方法逐条复验、RunStore 19 个 GREEN、controller 15/15 均为单方法离线 Maven 日志；IDEA Reformat 9 个生产 Java 文件已执行并复核；compile/checkstyle/test-compile 当前进行中，尚未以本轮结果宣称通过；真实 Redis Cluster、E2E、PMD NOT_RUN；日志统一使用 <B3C_TEST_LOGS>/<B3C_BUILD_LOGS> 占位，未写本机绝对路径。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:66007f8e4eee39ab036c59de432e7b5f5c20ae3b091b0a778551ac0318b1eac6",
+      "status": "reviewed",
+      "reason": "对当前暂存区 247 个文件中的 18 个纳管生产 Java 文件逐文件、逐 hunk 复核，228 个测试文件按 v4 规则排除指纹与 files；最终指纹 sha256:66007f8e4eee39ab036c59de432e7b5f5c20ae3b091b0a778551ac0318b1eac6。B3c 以 runId <conversationId>.<canonical-lowercase-uuid> 自描述会话，run/lease/fence/claim/ledger/stream/cancel/xack/xtrim 键统一 <prefix>{c:<escaped-cid>}:<runId> 同槽；RunStore.create 改原子 create-if-absent 且 runId 会话必须等于 sessionId；get(String) 显式 require 身份；deleteRun 先读共享槽实际记录并复核归属，读取失败 WARN+Throwable 后重抛；LeaseService.epochKeyFor 改 tag+完整后缀，run/claim 计数器独立；AiController.accessRun 以 RunIds.isValid、currentOrNull 无身份短路、快照记录身份、sessionGate 准备窗口逐级收口，删除 hasOwnArchive；AiSessionPurgeService 的观测/帧附加键删除改为 executePipelined 并在 standalone/Cluster 同一实现。证据：控制器身份 55+2、同槽 47、C4/C7 51+19 修复、快照 33+25 修复、恢复帧 174+49 修复、会话 9+13 修复均为单方法离线 Maven；RunStore delete 新增 2 个与拆分读口、排序修复、续跑 2 个、purge 新增 4 个+原 24 个+残留 11 个、帧 49 个修复；IDEA Reformat 18 个文件 ok；最终 delivery 编译进行中；真实 Cluster/E2E/PMD NOT_RUN；日志统一使用 <B3C_TEST_LOGS>/<B3C_BUILD_LOGS> 占位。K3 agent-1754 复核中，本记录是 DeepSeek agent-1730 的逐 hunk 结论。",
+      "reviewedAt": "2026-12-13T19:07:01Z",
+      "reviewer": "DeepSeek agent-1730；K3 agent-1754 复核中",
+      "specChanges": [
+        {
+          "change": "runId 由裸 UUID.randomUUID().toString() 改为 <conversationId>.<canonical-lowercase-uuid>：RunIds.newRunId 先经 SessionKeyCodec.requireId 校验 cid 再拼接 UUID，conversationIdOf 按最后一个点切分并严格校验 36 位小写 canonical UUID，isValid 供候选过滤且不抛异常；AiController /chat 改用 RunIds.newRunId(effective.sessionId())。",
+          "reason": "R31 要求 runId 自描述会话，键槽必须能从 runId 反解，禁止反向索引、SCAN 或第二份会话映射。",
+          "impact": "不变路径：合法 runId 仍是贯穿会话门、幂等 claim 与执行链的单一字符串；裸 UUID、大写、无连字符缩写、分组长度不符与尾随内容仍在解析口失败。直接证据：控制器身份 55+2 与同槽 47 个单方法 GREEN，RunIds 4/4。"
+        },
+        {
+          "change": "run 级 Redis 键由 <prefix>{<tenantId>:<userId>:run:<runId>} 改为 <prefix>{c:<escaped-cid>}:<runId>；RunKeyScope 删除身份 tag/scoped 重载，parseScopedKey 只认会话槽 tag 并要求 tag 内转义会话与 runId 自带会话逐字一致，RunRef 由 (tenantId,userId,runId) 改 (conversationId,runId)；LocalRunKey 进程内键改用 TenantKeyScope 的 <tenantId>:<userId>:<runId>。",
+          "reason": "R31 冻结会话槽同槽键，身份不得进入 Redis 键；同槽是 deleteRun 16 键原子 DEL 与 FENCED_SET、IDEM_PUSH、ACQUIRE 三条多键 Lua 不 CROSSSLOT 的前提。",
+          "impact": "不变路径：beat/activity/observed、session current/active/runs、ai:creq 仍按 tenant/user 单键边界；同一轮的 run 级键仍共享一个 tag，16 键集合未变。直接证据：同槽 47 个方法、快照 33+25 个方法 GREEN。"
+        },
+        {
+          "change": "RunStore.create 由 registerSessionRun→primeRunIndexRepair→isPersist 无条件首写改为原子 create-if-absent：先 RunIds.conversationIdOf(runId) 并要求等于 sessionId，快照已存在抛 IllegalStateException 且绝不覆盖，created=true 才 afterSnapshotWrite 与索引补写，created<=0 不再用调用方快照盲补索引。",
+          "reason": "R31 要求首笔快照写与存在性判定处于同一原子步，防止并发创建覆盖与调用方以他身份快照伪造发现面索引。",
+          "impact": "不变路径：合法新建仍返回同一 RunSnapshot，持租时仍走 fenced 条件创建，FENCED_SET、终态 CAS、工具认领与恰好一次路径未改。直接证据：快照 33+25 个单方法 GREEN（RunStoreCreateTest、RunStoreCreateIfAbsentTest 等）。"
+        },
+        {
+          "change": "deleteRun 的 readForDelete 改为直接读共享会话槽实际记录且不做 owner 过滤：读取失败 WARN+Throwable 后原样重抛；快照存在但 recordIdentityOf 为空抛 IllegalStateException；记录身份与删除身份不符抛 IllegalStateException；只有实际读取为 null 才幂等清理 16 键残留。",
+          "reason": "共享会话槽后键面不再隔离身份，错误身份删除必须由实际记录归属拦截；归属不可确认时继续 DEL 会删掉别人的轮次。",
+          "impact": "不变路径：16 键同槽原子 DEL、索引清理、租约释放与终态 outbox 行为不变；记录身份一致时仍正常删除。直接证据：RunStore delete 新增 2 个与拆分读口方法 GREEN。"
+        },
+        {
+          "change": "LeaseService.epochKeyFor 由 EPOCH_PREFIX+hashTag 改为 EPOCH_PREFIX+tag+tag 后完整后缀：run 为 ai:lease:epoch:{c:<cid>}:<runId>，claim 为 ai:lease:epoch:{c:<cid>}:claim；无 tag 返回 null，tag 后无后缀抛 IllegalArgumentException；ClaimCoordinator 新增 claimEpochKey(conversationId) 经同一入口派生 claim 计数器。",
+          "reason": "tag-only 计数器会让同会话多轮与 claim 共用一条线，导致 fence 串线、删除一轮误伤会话级计数；run/claim 必须独立且与各自租约/fence 同槽。",
+          "impact": "不变路径：ACQUIRE/续租/释放 Lua、TTL、owner+fence 校验与 deleteRun 16 键未改；无 tag 资源锁仍走全局 ai:lease:epoch。直接证据：C4/C7 51+19 个修复复验 GREEN。"
+        },
+        {
+          "change": "AiController 只带 runId 的入口统一 accessRun：先 RunIds.isValid，再 RequestContextUtils.currentOrNull 为空直接 denied（无身份不再调用真实 RunStore.get），快照存在核对记录身份，快照缺失仅接受 sessionGate.currentRunIdStrict(RunIds.conversationIdOf(runId))==runId 的准备窗口证明；删除 hasOwnArchive；confirm/frontend 无归属 409，pending/runs/ui-snapshot/events/cancel 无归属 404；/runs/{runId} 与 /pending/{runId} 返回类型改 ResponseEntity<?>。",
+          "reason": "R31 明确归档不能证明归属、非法 runId 不是归属证明；真实 RunStore.get 在无身份时先抛 require 异常，必须前置短路才能保证真实无身份 404。",
+          "impact": "不变路径：合法且归属当前的轮次仍走原快照/执行链，成功 JSON 形状、取消旗标写入与恢复语义不变；准备窗口仍可进入取消与订阅。直接证据：控制器身份 55+2 个单方法 GREEN（含 runDetail/cancel 两个无上下文方法）。"
+        },
+        {
+          "change": "AiSessionPurgeService.deleteObservabilityKeys 由仅 Cluster 的 RedisClusterAsyncCommands+RedisFuture 改为 executePipelined(RedisCallback) 逐键 DEL，并按回包数量与 Number 类型判定成功；相关 15 键表述统一为 16 键。",
+          "reason": "原实现依赖 Cluster 原生连接，standalone 会抛 IllegalStateException 且观测/帧附加键无法删除；pipeline 在单 Redis 与 Cluster 下同一实现，满足拓扑中性。",
+          "impact": "不变路径：16 键主删除、xack/xtrim 键集合、索引清理顺序、活跃 run 延后与 TTL 未改。直接证据：purge 新增 4 个+原 24 个+残留 11 个方法 GREEN。"
+        },
+        {
+          "change": "同步 AiProperties、ConfirmGate、SettlementObservationStore、CancellationRegistry、CancelledRunFinalizer、ClientRequestRegistry、LeaseKeys、RedisFrameStore、SessionKeyRegistry、StartupResumeRunner 等文件中的旧身份 tag、{run:<runId>}、'恒 null'、'15 键' 表述为会话槽键形与 fail-closed 实际行为；测试侧 228 个文件以 TestRunIds.of(cid,seed) 迁移裸 runId，新增 RunIdsTest、RunKeyScopeTest、TestRunIds、RunStoreCreateTest，并保留旧键与非法 runId 负例。",
+          "reason": "注释必须与当前键形和无身份时的抛异常行为一致；测试夹具必须生成可被 RunIds 严格解析的 runId，否则真实 RunStore/RedisFrameStore 路径在运行期直接失败。",
+          "impact": "不变路径：所有键拼装逻辑、Lua、TTL、归属分支与错误码未因注释修改而变化；测试代码按 v4 排除指纹。直接证据：IDEA Reformat 18 个文件 ok，228 个测试文件迁移与修复复验 GREEN。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProperties.java",
+          "status": "checked",
+          "reason": "只改 per-run 计数器 Javadoc：ai:lease:epoch:{run:<runId>} → ai:lease:epoch:{c:<escaped-cid>}:<runId>；租约 TTL、资源锁全局计数器与配置属性未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核为文案/注释：取消权威态与租约键改 ai:cancel/ai:lease:run 的 {c:<escaped-cid>}:<runId> 形态；readIdleSnapshot 与 recordIdentityNow 的 '键由身份拼出/恒 null' 改为 '读口要求身份复核、无身份 get 抛异常'；取消 hand-off 失败告警键形同步。runIdOf 仍委托 RunStore 反解，租约重试、到期裁决、取消与等待分支未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/observe/SettlementObservationStore.java",
+          "status": "checked",
+          "reason": "只改类注与单键脚本注释：observation 键不带 run 会话槽 tag，仅说明从 {run:<runId>} 改为 {c:<escaped-cid>} 语义；OBSERVE_SCRIPT 仍只有一把 KEYS，键拼装、TTL 与身份校验未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CancellationRegistry.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核类注与 cancelKey Javadoc：权威态键由身份 tag 改为 {c:<escaped-cid>}:<runId>，删除'两个身份各自生成同一 runId'旧前提，改为跨身份由记录归属校验；cancelKey 仍走 RunStore.runScopedKey，flags/listeners 加速态与 TTL 未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CancelledRunFinalizer.java",
+          "status": "checked",
+          "reason": "只改 Javadoc：快照'键由身份拼出'改为'读口要求当前身份复核'，取消事实键改 {c:<escaped-cid>}:<runId>；清理范围、幂等语义与不碰租约/帧/快照的行为未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ClaimCoordinator.java",
+          "status": "checked",
+          "reason": "新增 claimEpochKey(conversationId)=LeaseService.epochKeyFor(claimKey(cid))，使 claim 计数器为 ai:lease:epoch:{c:<cid>}:claim 且与 run 计数器独立；tryClaim/renew/release/requireOwner 的 TTL 60s、续租 20s、owner+fence 校验、created=true 才返回 token 与失败关闭语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ClientRequestRegistry.java",
+          "status": "checked",
+          "reason": "只改类注中的取消旗标键形为 {c:<escaped-cid>}:<runId>；单键 HGET/HSET/HDEL/PEXPIRE/HSCAN 与'取消旗标不放进本脚本'的 CROSSSLOT 边界未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseKeys.java",
+          "status": "checked",
+          "reason": "只改类注中续跑权租约键形为 ai:lease:run:{c:<escaped-cid>}:<runId>；按 taskId 记的业务资源锁键形、TTL 与用途未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 epochKeyFor：无 tag 返回 null；tag 后完整后缀为空抛 IllegalArgumentException；返回 EPOCH_PREFIX+tag+suffix，run 与 claim 各一条计数器线。ACQUIRE/RENEW/VERIFY/RELEASE Lua、TTL、fence 对账、held/ended 本地状态与 hashTagOf 规则未改，相关 Javadoc 同步为新键形。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java",
+          "status": "checked",
+          "reason": "只改键族 Javadoc：身份 tag 改 run 会话槽 {c:<escaped-cid>}:<runId>，'一轮 15 键'改 16 键；seq/xevents/ack/xtrim 键仍全部经 RunStore.runScopedKey，取号与九键落档脚本、窗口裁剪与幂等标记逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunIds.java",
+          "status": "checked",
+          "reason": "新增 runId 唯一拼写/解析：newRunId 用 SessionKeyCodec.requireId 校验 cid 后拼 <cid>.<UUID>；conversationIdOf 按最后一个点切分并严格校验 36 位小写 canonical UUID，失败抛 IllegalArgumentException；isValid 对空/无分隔符/非法 UUID 返回 false 且不抛异常；无反向索引、无 SCAN、无第二份映射。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：全部 run 键访问器改二参 runScopedKey 并删除身份重载；create 增加 runId 会话==sessionId 校验并改原子 create-if-absent，已存在抛 IllegalStateException，created=true 才补索引；get(String) 先 RequestContextUtils.require；readForDelete 直读共享槽实际记录、读取失败 WARN+Throwable 重抛、无记录身份或归属不符抛 IllegalStateException，仅记录不存在才幂等清理；deleteRun 16 键集合与原子 DEL 未改；所有旧身份 tag Javadoc 同步。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionKeyRegistry.java",
+          "status": "checked",
+          "reason": "sampleKey 对 run 级前缀改用固定合法 SAMPLE_RUN_ID 走 RunKeyScope.scoped，类加载不依赖线程身份；同步 per-run/claim 计数器与全局计数器的注释；run 20/session 7 登记数、心跳 9/读侧 5/写侧 6 续期面与 16 键删除面未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java",
+          "status": "checked",
+          "reason": "leaseKeyOf 由四参身份拼键改二参 runScopedKey(LEASE_RUN_PREFIX, runId)，租约键由会话槽派生；判死注释同步为'扫描与驱动看到同一把锁'；isHeldStrict 判活、异常折 fail-closed、索引成员与续跑选择未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 deleteObservabilityKeys：删除 Lettuce Cluster 专用 async 分支，改 executePipelined 逐键 DEL，校验回包数量并对非 Number 结果记可重试错误；删除不再使用的 RedisFuture/RedisClusterAsyncCommands/CompletableFuture import；15→16 键与身份隔离注释同步；销毁候选、16 键主删除、索引清理与活跃 run defer 逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/LocalRunKey.java",
+          "status": "checked",
+          "reason": "进程内键从借 Redis 身份 tag 改为 TenantKeyScope.scoped('',tenantId,userId,runId)，保持 tenant+user 本地隔离；无身份仍 RequestContextUtils.require 或显式抛 IllegalArgumentException，不生成无身份本地桶；未改任何 Redis run 键。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RunKeyScope.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 tag 为 {c:<SessionKeyCodec.escapedId(cid)>}，scoped 为 prefix+tag+':'+runId；删除 tag/scoped 的身份重载；parseScopedKey 只认 {c:...} 前缀、要求冒号、RunIds.isValid 与 tag 会话==runId 会话，否则 null；RunRef 改 (conversationId,runId)；indexMember/IndexRef 与 TenantKeyScope 未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：/chat 改 RunIds.newRunId；accessRun 增加 RunIds.isValid、currentOrNull 无身份短路、RunStore.get 后记录身份复核、sessionGate.currentRunIdStrict 准备窗口，删除 hasOwnArchive；events/probe/cancel/cancelStatus/pending/runs/ui-snapshot/resume 接入；confirm/frontend 非法 404、无归属 409；pending 不再 200 空体，runs 无归属 404；ownedRun/isOwnedOrAbsent 统一包装为 RunAccess；成功响应 JSON 形状与执行链未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用 commons-lang3 3.18 StringUtils/Strings/NumberUtils、SessionKeyCodec.requireId/escapedId、TenantKeyScope 与既有 LeaseService/RunStore/DeleteRun 设施；新增 UUID.randomUUID 仅用于 runId，未新增依赖、未自写正则解析器或字符串拼接工具，未引入 lodash 等无关库。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增 RunAccess/RunRef 使用 record，RunIds 为 final class+静态方法；集合首尾与显式大括号、参数化日志、UTF-8 空格缩进保持；未引入 Lombok 隐式 equals/hashCode 或新的 null 性注解；IDEA Reformat 18 个生产 Java 文件执行并返回 ok，差异已逐 hunk 复核。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "非法/无身份/跨身份访问以 WARN 记录 runId 与 owner/current 上下文并 fail-closed；deleteRun 读取失败 WARN+Throwable 后原样重抛，无记录身份与归属不符抛 IllegalStateException；create 参数错误用 IllegalArgumentException、已存在用 IllegalStateException、Redis 写失败用 AiStateUnavailableException；未新增空 catch、静默降级或把失败包装成成功。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "只带 runId 的读写入口对非法、无身份、跨身份与无准备窗口证明统一按不存在回答：events/cancel/cancelStatus/pending/runs/ui-snapshot 404，confirm/frontend 409；成功路径字段与卡片语义不变，不新增技术话术、重复确认或跨身份状态探测。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "run 级 16 键统一 {c:<escaped-cid>} 会话槽，runId 在 tag 后，多键 Lua 与原子 DEL 同槽；create 用原子 create-if-absent 防并发覆盖；epoch 计数器按 tag+完整后缀使 run 与 claim 独立；purge 观测键删除改 pipeline 并校验回包；无跨槽、KEYS/SCAN/FLUSH、全局限流或拓扑分支，单机与 Cluster 同一实现。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "runId 只接受 ASCII 小写 hex UUID 与 SessionKeyCodec 校验/转义后的 cid，按最后一个点切分而不使用正则解析器；键解析只作用于解析后的字符串；JSON 与 SSE 帧结构、用户可见文本与既有 grapheme 截断点未改。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "证据：控制器身份 55+2、同槽 47、C4/C7 51+19 修复、快照 33+25 修复、恢复帧 174+49 修复、会话 9+13 修复，均为单方法离线 Maven；RunStore delete 新增 2 个与拆分读口、排序修复、续跑 2 个、purge 新增 4 个+原 24 个+残留 11 个、帧 49 个修复；IDEA Reformat 18 个文件 ok；最终 delivery 编译进行中，尚无最终编译结论；真实 Redis Cluster、E2E、PMD NOT_RUN；日志统一使用 <B3C_TEST_LOGS>/<B3C_BUILD_LOGS> 占位，未写本机绝对路径。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:d70c91241fbfec46cd8331947a3750aec11a78c668a568b9ab0d9a5f2fd52ae2",
+      "status": "reviewed",
+      "reason": "对当前暂存区 250 个文件中的 18 个纳管生产 Java 文件逐文件、逐 hunk 复核，231 个测试文件按 v4 规则排除指纹与 files；最终指纹 sha256:d70c91241fbfec46cd8331947a3750aec11a78c668a568b9ab0d9a5f2fd52ae2。相对上一条 66007 记录，新增纳入 3 个严格键夹具（AiResumeExactProviderBindingTest、HostFormParkAllTest、DefinitionSelectionFormSettlementTest 的裸 runId 改 TestRunIds.of）与 2 处生产注释（AiController 会话销毁 15→16 键、StartupResumeRunner.leaseKeyOf 改只按 runId 会话槽派生）。B3c 主体仍为：runId <conversationId>.<canonical-lowercase-uuid> 自描述会话，run/lease/fence/claim/ledger/stream/cancel/xack/xtrim 键统一 <prefix>{c:<escaped-cid>}:<runId> 同槽；RunStore.create 原子 create-if-absent 且 runId 会话必须等于 sessionId；get(String) 显式 require 身份；deleteRun 先读共享槽实际记录并复核归属，读取失败 WARN+Throwable 后重抛；LeaseService.epochKeyFor 改 tag+完整后缀，run/claim 计数器独立；AiController.accessRun 以 RunIds.isValid、currentOrNull 无身份短路、快照记录身份、sessionGate 准备窗口逐级收口；AiSessionPurgeService 的观测/帧附加键删除改 executePipelined 并在 standalone/Cluster 同一实现。证据：控制器身份 55+2、同槽 47、C4/C7 51+19 修复、快照 33+25 修复、恢复帧 174+49 修复、会话 9+13 修复，均为单方法离线 Maven；RunStore delete 新增 2 个与拆分读口、排序修复、续跑 2 个、purge 新增 4 个+原 24 个+残留 11 个、帧 49 个修复；AiResumeExactProviderBindingTest 11/11、HostFormParkAllTest 5/5、DefinitionSelectionFormSettlementTest 11/11 全部 1/0/0；compile+Checkstyle 0 违规、test-compile 通过；最终 delivery 编译已完成且 0 违规；真实 Cluster/E2E/PMD NOT_RUN；日志统一使用 <B3C_TEST_LOGS>/<B3C_BUILD_LOGS> 占位。K3 agent-1754 已 APPROVED，本记录是 DeepSeek agent-1730 的逐 hunk 结论。",
+      "reviewedAt": "2026-12-13T19:34:48Z",
+      "reviewer": "DeepSeek agent-1730；K3 agent-1754 APPROVED",
+      "specChanges": [
+        {
+          "change": "runId 由裸 UUID.randomUUID().toString() 改为 <conversationId>.<canonical-lowercase-uuid>：RunIds.newRunId 先经 SessionKeyCodec.requireId 校验 cid 再拼接 UUID，conversationIdOf 按最后一个点切分并严格校验 36 位小写 canonical UUID，isValid 供候选过滤且不抛异常；AiController /chat 改用 RunIds.newRunId(effective.sessionId())。",
+          "reason": "R31 要求 runId 自描述会话，键槽必须能从 runId 反解，禁止反向索引、SCAN 或第二份会话映射。",
+          "impact": "不变路径：合法 runId 仍是贯穿会话门、幂等 claim 与执行链的单一字符串；裸 UUID、大写、无连字符缩写、分组长度不符与尾随内容仍在解析口失败。直接证据：控制器身份 55+2 与同槽 47 个单方法 GREEN，RunIds 4/4。"
+        },
+        {
+          "change": "run 级 Redis 键由 <prefix>{<tenantId>:<userId>:run:<runId>} 改为 <prefix>{c:<escaped-cid>}:<runId>；RunKeyScope 删除身份 tag/scoped 重载，parseScopedKey 只认会话槽 tag 并要求 tag 内转义会话与 runId 自带会话逐字一致，RunRef 由 (tenantId,userId,runId) 改 (conversationId,runId)；LocalRunKey 进程内键改用 TenantKeyScope 的 <tenantId>:<userId>:<runId>。",
+          "reason": "R31 冻结会话槽同槽键，身份不得进入 Redis 键；同槽是 deleteRun 16 键原子 DEL 与 FENCED_SET、IDEM_PUSH、ACQUIRE 三条多键 Lua 不 CROSSSLOT 的前提。",
+          "impact": "不变路径：beat/activity/observed、session current/active/runs、ai:creq 仍按 tenant/user 单键边界；同一轮的 run 级键仍共享一个 tag，16 键集合未变。直接证据：同槽 47 个方法、快照 33+25 个方法 GREEN。"
+        },
+        {
+          "change": "RunStore.create 由 registerSessionRun→primeRunIndexRepair→isPersist 无条件首写改为原子 create-if-absent：先 RunIds.conversationIdOf(runId) 并要求等于 sessionId，快照已存在抛 IllegalStateException 且绝不覆盖，created=true 才 afterSnapshotWrite 与索引补写，created<=0 不再用调用方快照盲补索引。",
+          "reason": "R31 要求首笔快照写与存在性判定处于同一原子步，防止并发创建覆盖与调用方以他身份快照伪造发现面索引。",
+          "impact": "不变路径：合法新建仍返回同一 RunSnapshot，持租时仍走 fenced 条件创建，FENCED_SET、终态 CAS、工具认领与恰好一次路径未改。直接证据：快照 33+25 个单方法 GREEN（RunStoreCreateTest、RunStoreCreateIfAbsentTest 等）。"
+        },
+        {
+          "change": "deleteRun 的 readForDelete 改为直接读共享会话槽实际记录且不做 owner 过滤：读取失败 WARN+Throwable 后原样重抛；快照存在但 recordIdentityOf 为空抛 IllegalStateException；记录身份与删除身份不符抛 IllegalStateException；只有实际读取为 null 才幂等清理 16 键残留。",
+          "reason": "共享会话槽后键面不再隔离身份，错误身份删除必须由实际记录归属拦截；归属不可确认时继续 DEL 会删掉别人的轮次。",
+          "impact": "不变路径：16 键同槽原子 DEL、索引清理、租约释放与终态 outbox 行为不变；记录身份一致时仍正常删除。直接证据：RunStore delete 新增 2 个与拆分读口方法 GREEN。"
+        },
+        {
+          "change": "LeaseService.epochKeyFor 由 EPOCH_PREFIX+hashTag 改为 EPOCH_PREFIX+tag+tag 后完整后缀：run 为 ai:lease:epoch:{c:<cid>}:<runId>，claim 为 ai:lease:epoch:{c:<cid>}:claim；无 tag 返回 null，tag 后无后缀抛 IllegalArgumentException；ClaimCoordinator 新增 claimEpochKey(conversationId) 经同一入口派生 claim 计数器。",
+          "reason": "tag-only 计数器会让同会话多轮与 claim 共用一条线，导致 fence 串线、删除一轮误伤会话级计数；run/claim 必须独立且与各自租约/fence 同槽。",
+          "impact": "不变路径：ACQUIRE/续租/释放 Lua、TTL、owner+fence 校验与 deleteRun 16 键未改；无 tag 资源锁仍走全局 ai:lease:epoch。直接证据：C4/C7 51+19 个修复复验 GREEN。"
+        },
+        {
+          "change": "AiController 只带 runId 的入口统一 accessRun：先 RunIds.isValid，再 RequestContextUtils.currentOrNull 为空直接 denied（无身份不再调用真实 RunStore.get），快照存在核对记录身份，快照缺失仅接受 sessionGate.currentRunIdStrict(RunIds.conversationIdOf(runId))==runId 的准备窗口证明；删除 hasOwnArchive；confirm/frontend 无归属 409，pending/runs/ui-snapshot/events/cancel 无归属 404；/runs/{runId} 与 /pending/{runId} 返回类型改 ResponseEntity<?>。",
+          "reason": "R31 明确归档不能证明归属、非法 runId 不是归属证明；真实 RunStore.get 在无身份时先抛 require 异常，必须前置短路才能保证真实无身份 404。",
+          "impact": "不变路径：合法且归属当前的轮次仍走原快照/执行链，成功 JSON 形状、取消旗标写入与恢复语义不变；准备窗口仍可进入取消与订阅。直接证据：控制器身份 55+2 个单方法 GREEN（含 runDetail/cancel 两个无上下文方法）。"
+        },
+        {
+          "change": "AiSessionPurgeService.deleteObservabilityKeys 由仅 Cluster 的 RedisClusterAsyncCommands+RedisFuture 改为 executePipelined(RedisCallback) 逐键 DEL，并按回包数量与 Number 类型判定成功；相关 15 键表述统一为 16 键。",
+          "reason": "原实现依赖 Cluster 原生连接，standalone 会抛 IllegalStateException 且观测/帧附加键无法删除；pipeline 在单 Redis 与 Cluster 下同一实现，满足拓扑中性。",
+          "impact": "不变路径：16 键主删除、xack/xtrim 键集合、索引清理顺序、活跃 run 延后与 TTL 未改。直接证据：purge 新增 4 个+原 24 个+残留 11 个方法 GREEN。"
+        },
+        {
+          "change": "同步 AiProperties、ConfirmGate、SettlementObservationStore、CancellationRegistry、CancelledRunFinalizer、ClientRequestRegistry、LeaseKeys、RedisFrameStore、SessionKeyRegistry、StartupResumeRunner 等文件中的旧身份 tag、{run:<runId>}、'恒 null'、'15 键' 表述为会话槽键形与 fail-closed 实际行为；新增 3 个严格键夹具把裸 runId 改为 TestRunIds.of(cid,seed)：AiResumeExactProviderBindingTest（11 个方法）、HostFormParkAllTest（5 个方法）、DefinitionSelectionFormSettlementTest（11 个方法）；另将 AiController 会话销毁说明与 StartupResumeRunner.leaseKeyOf Javadoc 改为 16 键与只按 runId 会话槽派生。测试侧共 231 个文件以 TestRunIds.of(cid,seed) 迁移裸 runId，保留旧键与非法 runId 负例。",
+          "reason": "注释必须与当前键形和无身份时的抛异常行为一致；测试夹具必须生成可被 RunIds 严格解析的 runId，否则真实 RunStore/RedisFrameStore 路径在运行期直接失败；InMemoryRunStore 继承的真实键方法同样要求合法 runId。",
+          "impact": "不变路径：所有键拼装逻辑、Lua、TTL、归属分支与错误码未因注释修改而变化；3 个夹具的 seed、mock、业务断言与负例均未改；测试代码按 v4 排除指纹。直接证据：IDEA Reformat 18 个文件 ok；AiResumeExactProviderBindingTest 11/11、HostFormParkAllTest 5/5、DefinitionSelectionFormSettlementTest 11/11 全部 1/0/0。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProperties.java",
+          "status": "checked",
+          "reason": "只改 per-run 计数器 Javadoc：ai:lease:epoch:{run:<runId>} → ai:lease:epoch:{c:<escaped-cid>}:<runId>；租约 TTL、资源锁全局计数器与配置属性未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核为文案/注释：取消权威态与租约键改 ai:cancel/ai:lease:run 的 {c:<escaped-cid>}:<runId> 形态；readIdleSnapshot 与 recordIdentityNow 的 '键由身份拼出/恒 null' 改为 '读口要求身份复核、无身份 get 抛异常'；取消 hand-off 失败告警键形同步。runIdOf 仍委托 RunStore 反解，租约重试、到期裁决、取消与等待分支未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/observe/SettlementObservationStore.java",
+          "status": "checked",
+          "reason": "只改类注与单键脚本注释：observation 键不带 run 会话槽 tag，仅说明从 {run:<runId>} 改为 {c:<escaped-cid>} 语义；OBSERVE_SCRIPT 仍只有一把 KEYS，键拼装、TTL 与身份校验未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CancellationRegistry.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核类注与 cancelKey Javadoc：权威态键由身份 tag 改为 {c:<escaped-cid>}:<runId>，删除'两个身份各自生成同一 runId'旧前提，改为跨身份由记录归属校验；cancelKey 仍走 RunStore.runScopedKey，flags/listeners 加速态与 TTL 未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CancelledRunFinalizer.java",
+          "status": "checked",
+          "reason": "只改 Javadoc：快照'键由身份拼出'改为'读口要求当前身份复核'，取消事实键改 {c:<escaped-cid>}:<runId>；清理范围、幂等语义与不碰租约/帧/快照的行为未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ClaimCoordinator.java",
+          "status": "checked",
+          "reason": "新增 claimEpochKey(conversationId)=LeaseService.epochKeyFor(claimKey(cid))，使 claim 计数器为 ai:lease:epoch:{c:<cid>}:claim 且与 run 计数器独立；tryClaim/renew/release/requireOwner 的 TTL 60s、续租 20s、owner+fence 校验、created=true 才返回 token 与失败关闭语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ClientRequestRegistry.java",
+          "status": "checked",
+          "reason": "只改类注中的取消旗标键形为 {c:<escaped-cid>}:<runId>；单键 HGET/HSET/HDEL/PEXPIRE/HSCAN 与'取消旗标不放进本脚本'的 CROSSSLOT 边界未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseKeys.java",
+          "status": "checked",
+          "reason": "只改类注中续跑权租约键形为 ai:lease:run:{c:<escaped-cid>}:<runId>；按 taskId 记的业务资源锁键形、TTL 与用途未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 epochKeyFor：无 tag 返回 null；tag 后完整后缀为空抛 IllegalArgumentException；返回 EPOCH_PREFIX+tag+suffix，run 与 claim 各一条计数器线。ACQUIRE/RENEW/VERIFY/RELEASE Lua、TTL、fence 对账、held/ended 本地状态与 hashTagOf 规则未改，相关 Javadoc 同步为新键形。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java",
+          "status": "checked",
+          "reason": "只改键族 Javadoc：身份 tag 改 run 会话槽 {c:<escaped-cid>}:<runId>，'一轮 15 键'改 16 键；seq/xevents/ack/xtrim 键仍全部经 RunStore.runScopedKey，取号与九键落档脚本、窗口裁剪与幂等标记逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunIds.java",
+          "status": "checked",
+          "reason": "新增 runId 唯一拼写/解析：newRunId 用 SessionKeyCodec.requireId 校验 cid 后拼 <cid>.<UUID>；conversationIdOf 按最后一个点切分并严格校验 36 位小写 canonical UUID，失败抛 IllegalArgumentException；isValid 对空/无分隔符/非法 UUID 返回 false 且不抛异常；无反向索引、无 SCAN、无第二份映射。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：全部 run 键访问器改二参 runScopedKey 并删除身份重载；create 增加 runId 会话==sessionId 校验并改原子 create-if-absent，已存在抛 IllegalStateException，created=true 才补索引；get(String) 先 RequestContextUtils.require；readForDelete 直读共享槽实际记录、读取失败 WARN+Throwable 重抛、无记录身份或归属不符抛 IllegalStateException，仅记录不存在才幂等清理；deleteRun 16 键集合与原子 DEL 未改；所有旧身份 tag Javadoc 同步。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionKeyRegistry.java",
+          "status": "checked",
+          "reason": "sampleKey 对 run 级前缀改用固定合法 SAMPLE_RUN_ID 走 RunKeyScope.scoped，类加载不依赖线程身份；同步 per-run/claim 计数器与全局计数器的注释；run 20/session 7 登记数、心跳 9/读侧 5/写侧 6 续期面与 16 键删除面未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StartupResumeRunner.java",
+          "status": "checked",
+          "reason": "leaseKeyOf 由四参身份拼键改二参 runScopedKey(LEASE_RUN_PREFIX, runId)，租约键由会话槽派生；本轮再把该 Javadoc 由'按记录身份'改为'只按 runId 的会话槽派生'，并把判死注释同步为'扫描与驱动看到同一把锁'；isHeldStrict 判活、异常折 fail-closed、索引成员与续跑选择未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 deleteObservabilityKeys：删除 Lettuce Cluster 专用 async 分支，改 executePipelined 逐键 DEL，校验回包数量并对非 Number 结果记可重试错误；删除不再使用的 RedisFuture/RedisClusterAsyncCommands/CompletableFuture import；15→16 键与身份隔离注释同步；销毁候选、16 键主删除、索引清理与活跃 run defer 逻辑未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/LocalRunKey.java",
+          "status": "checked",
+          "reason": "进程内键从借 Redis 身份 tag 改为 TenantKeyScope.scoped('',tenantId,userId,runId)，保持 tenant+user 本地隔离；无身份仍 RequestContextUtils.require 或显式抛 IllegalArgumentException，不生成无身份本地桶；未改任何 Redis run 键。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/RunKeyScope.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核 tag 为 {c:<SessionKeyCodec.escapedId(cid)>}，scoped 为 prefix+tag+':'+runId；删除 tag/scoped 的身份重载；parseScopedKey 只认 {c:...} 前缀、要求冒号、RunIds.isValid 与 tag 会话==runId 会话，否则 null；RunRef 改 (conversationId,runId)；indexMember/IndexRef 与 TenantKeyScope 未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "逐 hunk 复核：/chat 改 RunIds.newRunId；accessRun 增加 RunIds.isValid、currentOrNull 无身份短路、RunStore.get 后记录身份复核、sessionGate.currentRunIdStrict 准备窗口，删除 hasOwnArchive；events/probe/cancel/cancelStatus/pending/runs/ui-snapshot/resume 接入；confirm/frontend 非法 404、无归属 409；pending 不再 200 空体，runs 无归属 404；ownedRun/isOwnedOrAbsent 统一包装为 RunAccess；本轮再把会话销毁说明的两处 '15 键' 改为 '16 键'；成功响应 JSON 形状与执行链未改。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用 commons-lang3 3.18 StringUtils/Strings/NumberUtils、SessionKeyCodec.requireId/escapedId、TenantKeyScope 与既有 LeaseService/RunStore/DeleteRun 设施；新增 UUID.randomUUID 仅用于 runId，测试侧复用既有 TestRunIds.of；未新增依赖、未自写正则解析器或字符串拼接工具。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增 RunAccess/RunRef 使用 record，RunIds 为 final class+静态方法；集合首尾与显式大括号、参数化日志、UTF-8 空格缩进保持；3 个夹具只替换 runId 常量与 import，未改方法体；未引入 Lombok 隐式 equals/hashCode 或新的 null 性注解；IDEA Reformat 18 个生产 Java 文件执行并返回 ok。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "非法/无身份/跨身份访问以 WARN 记录 runId 与 owner/current 上下文并 fail-closed；deleteRun 读取失败 WARN+Throwable 后原样重抛，无记录身份与归属不符抛 IllegalStateException；create 参数错误用 IllegalArgumentException、已存在用 IllegalStateException、Redis 写失败用 AiStateUnavailableException；3 个夹具的 RED 均为 RunIds 严格解析抛 IllegalArgumentException，修复未放宽该失败关闭；未新增空 catch 或静默降级。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "只带 runId 的读写入口对非法、无身份、跨身份与无准备窗口证明统一按不存在回答：events/cancel/cancelStatus/pending/runs/ui-snapshot 404，confirm/frontend 409；成功路径字段与卡片语义不变，不新增技术话术、重复确认或跨身份状态探测。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "run 级 16 键统一 {c:<escaped-cid>} 会话槽，runId 在 tag 后，多键 Lua 与原子 DEL 同槽；create 用原子 create-if-absent 防并发覆盖；epoch 计数器按 tag+完整后缀使 run 与 claim 独立；purge 观测键删除改 pipeline 并校验回包；无跨槽、KEYS/SCAN/FLUSH、全局限流或拓扑分支，单机与 Cluster 同一实现。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "runId 只接受 ASCII 小写 hex UUID 与 SessionKeyCodec 校验/转义后的 cid，按最后一个点切分而不使用正则解析器；键解析只作用于解析后的字符串；JSON 与 SSE 帧结构、用户可见文本与既有 grapheme 截断点未改。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "证据：控制器身份 55+2、同槽 47、C4/C7 51+19 修复、快照 33+25 修复、恢复帧 174+49 修复、会话 9+13 修复，均为单方法离线 Maven；RunStore delete 新增 2 个与拆分读口、排序修复、续跑 2 个、purge 新增 4 个+原 24 个+残留 11 个、帧 49 个修复；最后 3 个夹具 AiResumeExactProviderBindingTest 11/11、HostFormParkAllTest 5/5、DefinitionSelectionFormSettlementTest 11/11 全部 1/0/0；IDEA Reformat 18 个文件 ok；compile+Checkstyle 0 违规、test-compile 通过；最终 delivery 编译已完成且 0 违规；真实 Redis Cluster、E2E、PMD NOT_RUN；日志统一使用 <B3C_TEST_LOGS>/<B3C_BUILD_LOGS> 占位，未写本机绝对路径。"
+        }
+      }
     }
   ]
 }

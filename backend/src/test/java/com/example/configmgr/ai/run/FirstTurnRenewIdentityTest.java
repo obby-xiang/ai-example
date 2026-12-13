@@ -68,9 +68,9 @@ import static org.mockito.Mockito.when;
  */
 class FirstTurnRenewIdentityTest {
 
-	private static final String RUN_ID = "run-first-turn-renew";
-
 	private static final String SESSION_ID = "s-first-turn-renew";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "first-turn-renew");
 
 	private static final TenantUser REQUEST_IDENTITY = new TenantUser(9001L, 7L);
 

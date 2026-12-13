@@ -31,7 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class RunStoreActivityAnchorTest {
 
-	private static final String RUN_ID = "run-anchor";
+	private static final String RUN_ID = TestRunIds.of("conv-anchor", "anchor");
 
 	private final FakeFrameRedis fake = new FakeFrameRedis();
 
@@ -79,7 +79,7 @@ class RunStoreActivityAnchorTest {
 			.as("Stream 更新时取 Stream 的时刻")
 			.isEqualTo(5_000L);
 
-		String otherRun = "run-anchor-legacy-newer";
+		String otherRun = TestRunIds.of("conv-anchor", "anchor-other");
 		this.fake.seedLeaseLessSnapshot(otherRun);
 		this.store.touchBusinessActivity(otherRun, 9_000L);
 		appendToStream(otherRun, "delta", 4L, 5_000L);

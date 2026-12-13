@@ -28,7 +28,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @ExtendWith(OutputCaptureExtension.class)
 class SseChatEmitterDeltaCheckpointTest {
-	private static final String RUN_ID = "run-delta-checkpoint";
+	private static final String SESSION_ID = "session-checkpoint";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "delta-checkpoint");
 
 	private static final int MAX_FRAME_BYTES = 4096;
 

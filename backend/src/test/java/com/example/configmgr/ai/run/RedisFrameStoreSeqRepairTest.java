@@ -30,7 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class RedisFrameStoreSeqRepairTest {
 
-	private static final String RUN_ID = "run-seq-repair";
+	private static final String RUN_ID = TestRunIds.of("conv-seq-repair", "seq-repair");
 
 	private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
@@ -187,13 +187,13 @@ class RedisFrameStoreSeqRepairTest {
 		java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong(1_700_000_000_000L);
 		RedisFrameStore store = new RedisFrameStore(redis.redis, this.properties, 6000, now::get);
 
-		store.nextSeq("run-a");
-		store.nextSeq("run-b");
+		store.nextSeq(TestRunIds.of("conv-seq-sweep", "a"));
+		store.nextSeq(TestRunIds.of("conv-seq-sweep", "b"));
 		assertThat(store.trackedRuns()).as("两个活轮各一条簿记").isEqualTo(2);
 
 		// 簿记保留时长 = 归档键的 TTL = 会话内容 TTL（会话 TTL + 2h 冗余），不是会话 TTL 本身。
 		now.addAndGet(this.properties.getEffectiveSessionContentTtl().toMillis() + RedisFrameStore.SWEEP_INTERVAL_MS + 1L);
-		store.nextSeq("run-c");
+		store.nextSeq(TestRunIds.of("conv-seq-sweep", "c"));
 
 		assertThat(store.trackedRuns()).as("归档到期 ⇒ 旧轮簿记被清掉（只剩当前这一轮）").isEqualTo(1);
 	}
@@ -211,7 +211,7 @@ class RedisFrameStoreSeqRepairTest {
 
 		int runs = RedisFrameStore.MAX_TRACKED_RUNS + 200;
 		for (int i = 0; i < runs; i++) {
-			store.nextSeq("run-cap-" + i);
+			store.nextSeq(TestRunIds.of("conv-seq-cap", "run-cap-" + i));
 		}
 
 		assertThat(store.trackedRuns()).as("簿记总量不得随轮数无界增长")

@@ -29,7 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class RunStoreRequestEmittedAtomicTest {
 
-	private static final String RUN_ID = "run-req-atomic";
+	private static final String RUN_ID = TestRunIds.of("conv-req-atomic", "req-atomic");
 
 	private static final String CALL_ID = "call-1";
 

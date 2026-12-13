@@ -12,11 +12,9 @@ import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.UserMessage;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -30,21 +28,18 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
 /**
- * <b>系统扫描必须逐记录恢复身份</b>：两条记录用<b>同一个 runId</b>、分属两个身份，也各自在自己的键上续跑。
+ * <b>知道他人 cid+runId 也不能接管记录</b>：runId 自带会话、记录身份是唯一归属证明。
  *
  * <h2>被钉住的缺陷</h2>
- * 扫描跑在无身份线程上，而 run 级键、待决条目、会话索引的键名都由 {@code tenantId/userId} 拼出。
- * 旧实现"先 {@code store.get(runId)} 再猜身份"在定时线程上只能读到 legacy 键 ⇒ 恒 {@code null}
- * （或者更糟：沿用扫描线程残留的某个身份）。同 runId 的另一个身份则会被写错命名空间 ——
- * A 的续跑读到 B 的快照/会话，runId 与 sessionId 一起串。
+ * 旧实现把 runId 当成跨身份可复用的标识，允许"同一 runId 两身份"各写一份；run 级键改成
+ * {@code {c:<cid>}:<runId>} 之后，同一 runId 只有一个键，第二个身份若还能创建/覆盖，就会直接
+ * 接管别人的快照、会话与恢复索引。另一个身份即使知道完整 cid+runId，也只能读到"不存在"。
  *
  * <h2>本组口径</h2>
  * <ul>
- * <li>候选来自真实 {@code ai:runs} 复合成员（真实 {@link ResumeService#listRunsForRecoveryAfter(int, long, String)}），
- * 两条记录身份不同、runId 相同；</li>
- * <li>每一条续跑都发生在<b>该条记录</b>的身份里：续跑时线程身份 = 记录身份；
- * 线程身份读口 {@code store.get(runId)} 读到的 sessionId 必须是这一条自己的；</li>
- * <li>扫描结束不残留线程身份（下一位使用者不得以别人的身份执行）。</li>
+ * <li>A 先挂起一条记录；B 知道 A 的 cid+runId 后尝试创建同键记录 ⇒ 不覆盖、B 读不到；</li>
+ * <li>系统扫描只恢复 A 的那条记录，身份与会话一一对应；</li>
+ * <li>扫描结束不残留线程身份。</li>
  * </ul>
  */
 class StartupResumeTwoIdentitiesSameRunIdTest {
@@ -53,11 +48,9 @@ class StartupResumeTwoIdentitiesSameRunIdTest {
 
 	private static final TenantUser IDENTITY_B = new TenantUser(2L, 202L);
 
-	private static final String RUN_ID = "run-shared-by-two-identities";
-
 	private static final String SESSION_A = "sess-a-of-shared-run";
 
-	private static final String SESSION_B = "sess-b-of-shared-run";
+	private static final String RUN_ID = TestRunIds.of(SESSION_A, "startup-shared");
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
@@ -72,10 +65,28 @@ class StartupResumeTwoIdentitiesSameRunIdTest {
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
 	@Test
-	void systemScanResumesEachRecordUnderItsOwnIdentityWithoutSessionOrThreadBleed() {
+	void knowingCidAndRunIdDoesNotLetAnotherIdentityTakeOverOrBleedTheRecord() {
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
-		seedSuspendedRun(IDENTITY_A, SESSION_A);
-		seedSuspendedRun(IDENTITY_B, SESSION_B);
+		seedSuspendedRun(IDENTITY_A);
+
+		// B 知道 A 的完整 cid+runId，尝试在同一键上创建自己的记录。
+		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(IDENTITY_B)) {
+			try {
+				this.store.create(RUN_ID, SESSION_A, AiContext.empty(), List.of(new UserMessage("继续这一轮")),
+						this.codec, null, "test-model", new RunSnapshot.FrozenParams(null, null, 4096, false), null,
+						"继续这一轮", System.currentTimeMillis());
+			} catch (RuntimeException rejected) {
+				// create-if-absent 可以以异常拒绝既有记录；关键是不得覆盖 A 的记录。
+			}
+			assertThat(this.store.get(RUN_ID)).as("B 不能以知道的 cid+runId 读到 A 的记录").isNull();
+		}
+
+		RunSnapshot afterForeignAttempt = this.store.get(RUN_ID, IDENTITY_A.tenantId(), IDENTITY_A.userId());
+		assertThat(afterForeignAttempt).as("A 的记录必须仍然存在").isNotNull();
+		assertThat(afterForeignAttempt.getSessionId()).as("B 的 create 不得覆盖 A 的会话").isEqualTo(SESSION_A);
+		assertThat(afterForeignAttempt.getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+		assertThat(afterForeignAttempt.getTenantId()).isEqualTo(IDENTITY_A.tenantId());
+		assertThat(afterForeignAttempt.getUserId()).isEqualTo(IDENTITY_A.userId());
 
 		ResumeService realService = new ResumeService(this.store, mock(RunRegistry.class), this.codec,
 				mock(ResilientChatService.class), mock(SpToolCallingManager.class), mock(ThreadPoolTaskExecutor.class),
@@ -100,39 +111,31 @@ class StartupResumeTwoIdentitiesSameRunIdTest {
 		}
 
 		assertThat(report).containsEntry("scanned", true);
-		assertThat(report).containsEntry("candidates", 2);
-		assertThat(resumedItems(report)).as("同 runId 的两条记录都要在系统扫描里受理").hasSize(2)
-			.allSatisfy(item -> assertThat(item).containsEntry("runId", RUN_ID));
-		assertThat(resumedIdentities).as("续跑必须按记录身份建立作用域（不是扫描线程身份）")
-			.containsExactlyInAnyOrder(IDENTITY_A, IDENTITY_B);
-		assertThat(resumedSessions).as("每条记录读到的必须是自己的会话").containsExactlyInAnyOrder(SESSION_A,
-				SESSION_B);
-		Map<TenantUser, String> sessionByIdentity = new LinkedHashMap<>();
-		for (int i = 0; i < resumedIdentities.size(); i++) {
-			sessionByIdentity.put(resumedIdentities.get(i), resumedSessions.get(i));
-		}
-		assertThat(sessionByIdentity).as("身份与会话必须一一对应，不得串 sessionId")
-			.containsExactlyInAnyOrderEntriesOf(Map.of(IDENTITY_A, SESSION_A, IDENTITY_B, SESSION_B));
-		assertThat(reportIdentityPairs(report)).as("报告项携带各自的记录身份")
-			.containsExactlyInAnyOrder("1/101", "2/202");
+		assertThat(report).containsEntry("candidates", 1);
+		assertThat(resumedItems(report)).as("只恢复记录身份自己的那一条").hasSize(1);
+		assertThat(resumedItems(report).getFirst()).containsEntry("runId", RUN_ID);
+		assertThat(resumedIdentities).as("续跑必须按记录身份建立作用域，而不是知道 cid+runId 的 B")
+			.containsExactly(IDENTITY_A);
+		assertThat(resumedSessions).as("恢复读到的必须是 A 自己的会话").containsExactly(SESSION_A);
+		assertThat(reportIdentityPairs(report)).as("报告项只携带记录身份").containsExactly("1/101");
 		assertThat(RequestContextUtils.currentOrNull()).as("扫描结束不得在扫描线程残留身份").isNull();
 
+		assertThat(this.store.get(RUN_ID, IDENTITY_B.tenantId(), IDENTITY_B.userId()))
+			.as("B 仍然读不到这条记录").isNull();
 		assertThat(this.store.get(RUN_ID, IDENTITY_A.tenantId(), IDENTITY_A.userId()).getSessionId())
-			.as("A 的快照与会话未被 B 的续跑改写").isEqualTo(SESSION_A);
-		assertThat(this.store.get(RUN_ID, IDENTITY_B.tenantId(), IDENTITY_B.userId()).getSessionId())
-			.as("B 的快照与会话未被 A 的续跑改写").isEqualTo(SESSION_B);
+			.as("A 的快照与会话未被任何他人操作改写").isEqualTo(SESSION_A);
 	}
 
-	/** 两条同名 runId 的记录：走真实 {@code ai:runs} 复合成员，系统扫描据此发现。 */
-	private void seedSuspendedRun(TenantUser identity, String sessionId) {
+	/** A 的挂起记录：走真实 {@code ai:runs} 复合成员，系统扫描据此发现。 */
+	private void seedSuspendedRun(TenantUser identity) {
 		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
-			RunSnapshot snapshot = this.store.create(RUN_ID, sessionId, AiContext.empty(),
+			RunSnapshot snapshot = this.store.create(RUN_ID, SESSION_A, AiContext.empty(),
 					List.of(new UserMessage("继续这一轮")), this.codec, null, "test-model",
 					new RunSnapshot.FrozenParams(null, null, 4096, false), null, "继续这一轮",
 					System.currentTimeMillis());
 			snapshot.setStatus(RunSnapshot.SUSPENDED);
 			this.store.save(snapshot);
-			// 启动扫描的发现面是恢复 due 索引（due = updatedAt + zombie-age）；本用例要的是"两条都已到期"的现场。
+			// 启动扫描的发现面是恢复 due 索引（due = updatedAt + zombie-age）；本用例要的是"这一条已到期"的现场。
 			String member = com.example.configmgr.ai.tenant.RunKeyScope.indexMember(identity.tenantId(),
 					identity.userId(), RUN_ID);
 			this.fake.zsetsByKey

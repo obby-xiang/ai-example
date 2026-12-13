@@ -7,6 +7,7 @@ import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantUser;
@@ -32,9 +33,9 @@ import static org.mockito.Mockito.when;
  */
 class ConfirmDispatchIdentityTest {
 
-	private static final String RUN_ID = "run-confirm-dispatch-identity";
-
 	private static final String SESSION_ID = "s-confirm-dispatch-identity";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "confirm-dispatch-identity");
 
 	@Test
 	void deadcardDispatchRunsResumeWithTheParkedRunIdentity() {

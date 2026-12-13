@@ -81,9 +81,9 @@ import static org.mockito.Mockito.when;
  */
 class EmptyReplyTerminalTest {
 
-	private static final String RUN_ID = "run-empty-reply";
-
 	private static final String SESSION_ID = "s-empty-reply";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "empty-reply");
 
 	/**
 	 * 记录"失败终态已落库"的瞬间：并发用例用它把取消线程精确放到"写完 FAILED、还没发 error"这个窗口，

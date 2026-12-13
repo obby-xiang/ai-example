@@ -28,9 +28,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class RunStoreFenceAheadWriteGateTest {
 
-	private static final String RUN_ID = "run-fence-gate";
-
 	private static final String SESSION_ID = "s-fence-gate";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "fence-gate");
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
@@ -125,6 +125,52 @@ class RunStoreFenceAheadWriteGateTest {
 
 		assertThat(this.storeA.ledger(RUN_ID)).hasSize(1);
 		assertThat(this.storeA.lastIssuedSeq(RUN_ID)).isEqualTo(7L);
+	}
+
+	/**
+	 * B3c·R31 迁移后回归：run/lease/fence 键改为会话槽 {@code {c:<cid>}:<runId>}，
+	 * "新主人已推进 fence、旧主人仍 HELD"的窗口必须继续拒写。
+	 */
+	@Test
+	void fenceAheadStillRejectsAfterMigration() {
+		seed();
+		LeaseService.Lease a = this.storeA.tryAcquireRunLease(RUN_ID).orElseThrow();
+		RunSnapshot byA = this.storeA.get(RUN_ID);
+		byA.setStatus(RunSnapshot.SUSPENDED);
+		this.storeA.save(byA);
+		this.fake.dropKey(this.storeA.runLeaseKey(RUN_ID));
+		this.storeB.tryAcquireRunLease(RUN_ID).orElseThrow();
+		RunSnapshot byB = this.storeB.get(RUN_ID);
+		byB.setStatus(RunSnapshot.SUSPENDED);
+		this.storeB.save(byB);
+
+		assertThat(this.storeA.runKey(RUN_ID))
+			.as("迁移后 run 键只带会话槽").isEqualTo("ai:run:{c:" + SESSION_ID + "}:" + RUN_ID);
+		assertThat(this.storeA.runLeaseKey(RUN_ID))
+			.as("租约键与快照同会话槽").contains("{c:" + SESSION_ID + "}:" + RUN_ID);
+		assertThat(FakeLeaseRedis.slot(this.storeA.runKey(RUN_ID)))
+			.as("快照与 fence 同槽").isEqualTo(FakeLeaseRedis.slot(this.storeA.fenceKey(RUN_ID)));
+
+		assertThat(this.storeA.fenceEpoch(RUN_ID)).as("fence 已被新主人推进").isGreaterThan(a.epoch());
+		assertThat(this.storeA.runLeaseAuthority(RUN_ID))
+			.as("A 的租约视图还在（续租未到点）⇒ 仍是 HELD").isEqualTo(LeaseService.LeaseAuthority.HELD);
+		assertThat(this.storeA.isWritePermitted(RUN_ID, "fence gate after migration"))
+			.as("HELD + fence 越过本进程 epoch ⇒ 没有续跑权").isFalse();
+
+		PendingToolCall pending = new PendingToolCall();
+		pending.setToolCallId("call-fence-ahead-migration");
+		pending.setName("start_export");
+		pending.setExecutedBy("inst-a");
+		this.storeA.appendLedger(RUN_ID, pending, "stale-result");
+		this.storeA.ensureIssuedSeqAtLeast(RUN_ID, 99L);
+
+		assertThat(this.storeA.ledger(RUN_ID)).as("迁移后旧 epoch 仍不得写台账").isEmpty();
+		assertThat(this.storeA.lastIssuedSeq(RUN_ID)).as("迁移后旧 epoch 仍不得抬业务号").isZero();
+
+		this.storeB.appendLedger(RUN_ID, pending, "fresh-result");
+		this.storeB.ensureIssuedSeqAtLeast(RUN_ID, 5L);
+		assertThat(this.storeB.ledger(RUN_ID)).as("拒绝只针对旧 epoch").hasSize(1);
+		assertThat(this.storeB.lastIssuedSeq(RUN_ID)).isEqualTo(5L);
 	}
 
 	/**

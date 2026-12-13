@@ -118,7 +118,7 @@ final class MemoryConcurrentCasScenario implements ProductionScenario {
 				List<Future<?>> futures = new ArrayList<>();
 				for (int i = 0; i < runs; i++) {
 					int run = i;
-					String runId = dataset.sessionId + "-run-" + run;
+					String runId = com.example.configmgr.ai.run.TestRunIds.of(dataset.sessionId, "run-" + run);
 					dataset.runIds.add(runId);
 					futures.add(pool.submit(() -> {
 						barrier.await();

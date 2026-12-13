@@ -39,9 +39,9 @@ import static org.mockito.Mockito.when;
  */
 class ResumeServiceIdentityMutexTest {
 
-	private static final String RUN_ID = "run-shared-resume";
-
 	private static final String SESSION_ID = "s-shared-resume";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "shared-resume");
 
 	private static final TenantUser A = new TenantUser(1L, 101L);
 

@@ -8,8 +8,11 @@ import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.FrameStore;
 import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunRegistry;
+import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.session.SessionGate;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
@@ -35,30 +38,49 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 class AiControllerArchiveSeqTest {
 
+    private static final String CID = "conv-archive-seq";
+
+    private static final String RUN_ID = TestRunIds.of(CID, "archive-seq");
+
     @Test
     void stringifiedSeqIsRecoveredAsArchiveFirstSeq() throws Exception {
         ResumeService resumeService = mock(ResumeService.class);
-        when(resumeService.describe("r-1")).thenReturn(Map.<String, Object>of("exists", true));
+        when(resumeService.describe(RUN_ID)).thenReturn(Map.<String, Object>of("exists", true));
         @SuppressWarnings("unchecked")
         ObjectProvider<ResumeService> resumeProvider = mock(ObjectProvider.class);
         when(resumeProvider.getIfAvailable()).thenReturn(resumeService);
 
         FrameStore frameStore = mock(FrameStore.class);
-        when(frameStore.readFromWithStatus("r-1", 0L, 1))
+        when(frameStore.readFromWithStatus(RUN_ID, 0L, 1))
                 .thenReturn(new FrameStore.ReadResult(List.of(Map.of("seq", "42")), false, false, 0L, 0L));
+
+        RunStore runStore = mock(RunStore.class);
+        when(runStore.get(RUN_ID)).thenReturn(ownedSnapshot());
 
         AiController controller = new AiController(mock(AiAvailability.class), provider(), resumeProvider, provider(),
                 mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class),
-                mock(ConfirmGate.class), mock(RunStore.class), mock(RunRegistry.class),
+                mock(ConfirmGate.class), runStore, mock(RunRegistry.class),
                 mock(CancellationRegistry.class), mock(RedisAvailability.class),
                 mock(ThreadPoolTaskExecutor.class), new AiProperties(), mock(Environment.class),
                 mock(com.example.configmgr.job.service.JobWatchdog.class));
         ReflectionTestUtils.setField(controller, "frameStore", frameStore);
 
         MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
-        mvc.perform(get("/api/ai/runs/r-1"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.archiveFirstSeq").value(42));
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
+            mvc.perform(get("/api/ai/runs/{runId}", RUN_ID))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.archiveFirstSeq").value(42));
+        }
+    }
+
+    private static RunSnapshot ownedSnapshot() {
+        RunSnapshot snapshot = new RunSnapshot();
+        snapshot.setRunId(RUN_ID);
+        snapshot.setSessionId(CID);
+        snapshot.setTenantId(1L);
+        snapshot.setUserId(101L);
+        snapshot.setStatus(RunSnapshot.RUNNING);
+        return snapshot;
     }
 
     private static <T> ObjectProvider<T> provider() {

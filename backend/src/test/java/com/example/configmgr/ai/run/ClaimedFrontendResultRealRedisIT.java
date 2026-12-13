@@ -265,7 +265,7 @@ class ClaimedFrontendResultRealRedisIT {
 	}
 
 	private static String newRunId() {
-		return "claim-real-" + UUID.randomUUID();
+		return TestRunIds.of(SESSION_ID, "claim-real-" + UUID.randomUUID());
 	}
 
 }

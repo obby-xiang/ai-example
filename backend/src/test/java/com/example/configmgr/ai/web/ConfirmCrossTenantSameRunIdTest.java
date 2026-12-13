@@ -16,6 +16,7 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
@@ -54,23 +55,21 @@ import static org.mockito.Mockito.when;
  * <h2>被钉住的三条</h2>
  * <ol>
  * <li><b>无归属 ⇒ 无副作用</b>：{@code POST /api/ai/confirm} 在待决条目不属于调用身份时必须以
- *     {@code 409 UNKNOWN_TOOL_CALL} 拒绝，且不得在本人命名空间留下任何痕迹（决策 guard / 续跑租约 /
- *     状态改写），更不得触发续跑；</li>
- * <li><b>同 runId + 同 toolCallId 各自动自己</b>：A、B 各自挂起同一 {@code runId/toolCallId} 时，
- *     一方的确认只收敛自己的条目与自己的决策 guard，对方的条目、理由与状态一个字节都不变；</li>
+ *     {@code 409 UNKNOWN_TOOL_CALL} 拒绝，且不得留下任何痕迹（决策 guard / 续跑租约 / 状态改写），
+ *     更不得触发续跑；知道别人的 cid+runId 也不例外；</li>
+ * <li><b>知道 cid+runId 也不能接管</b>：runId 自带会话、键落在会话槽上，另一个身份拿到完整
+ *     cid+runId 仍不能读/改别人的待决条目；</li>
  * <li><b>本人确认仍照常驱动</b>：确认受理后该身份的续跑租约被抢到、续跑被派发 —— 归属收窄不能把
  *     正常路径一起关掉。</li>
  * </ol>
  */
 class ConfirmCrossTenantSameRunIdTest {
 
-	private static final String RUN_ID = "run-confirm-shared";
-
-	private static final String TOOL_CALL_ID = "call-confirm-shared";
-
 	private static final String SESSION_A = "s-confirm-a";
 
-	private static final String SESSION_B = "s-confirm-b";
+	private static final String RUN_ID = TestRunIds.of(SESSION_A, "confirm-shared");
+
+	private static final String TOOL_CALL_ID = "call-confirm-shared";
 
 	private static final long TENANT_A = 1L;
 
@@ -141,16 +140,22 @@ class ConfirmCrossTenantSameRunIdTest {
 			assertThat(this.fake.string(this.store.runLeaseKey(RUN_ID))).as("不得碰 A 的续跑权租约").isNull();
 		}
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B, USER_B)) {
-			assertThat(this.store.pendingRaw(RUN_ID, TOOL_CALL_ID)).as("B 的命名空间里不得凭空出现条目").isNull();
 			assertThat(this.store.get(RUN_ID)).as("B 没有这一轮").isNull();
 		}
 		verify(this.resumeService, never()).resume(anyString(), anyBoolean(), any(LeaseService.Lease.class));
 	}
 
 	@Test
-	void bothIdentitiesConfirmOnlyTheirOwnPendingEvenWithTheSameRunIdAndToolCallId() {
+	void ownerConfirmationStillDrivesResumeAfterForeignAttempt() {
 		seedSuspended(TENANT_A, USER_A, SESSION_A);
-		seedSuspended(TENANT_B, USER_B, SESSION_B);
+
+		ResponseEntity<?> foreign;
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B, USER_B)) {
+			foreign = controller().confirm(new ConfirmRequest(RUN_ID, TOOL_CALL_ID, true, "B 同意", null, null));
+		}
+		assertThat(foreign.getStatusCode().value()).as("B 知道 A 的 cid+runId 也必须被拒绝").isEqualTo(409);
+		assertThat(bodyOf(foreign)).containsEntry("code", ErrorCodes.UNKNOWN_TOOL_CALL);
+		verify(this.resumeService, never()).resume(anyString(), anyBoolean(), any(LeaseService.Lease.class));
 
 		ResponseEntity<?> forA;
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A, USER_A)) {
@@ -159,42 +164,15 @@ class ConfirmCrossTenantSameRunIdTest {
 		assertThat(forA.getStatusCode().value()).as("本人身份的确认必须受理").isEqualTo(200);
 		assertThat(bodyOf(forA)).containsEntry("status", PendingToolCall.APPROVED);
 
-		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B, USER_B)) {
-			PendingToolCall pendingB = this.store.pendingRaw(RUN_ID, TOOL_CALL_ID);
-			assertThat(pendingB.getStatus()).as("A 的确认不得落到 B 的同名条目上")
-				.isEqualTo(PendingToolCall.PENDING);
-			assertThat(pendingB.getReason()).as("B 的条目不得被打上 A 的理由").isNull();
-			assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
-			assertThat(this.store.decisionOf(RUN_ID, TOOL_CALL_ID)).as("B 的决策 guard 不得被 A 写").isNull();
-		}
-
-		ResponseEntity<?> forB;
-		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B, USER_B)) {
-			forB = controller().confirm(new ConfirmRequest(RUN_ID, TOOL_CALL_ID, false, "B 拒绝", null, null));
-		}
-		assertThat(forB.getStatusCode().value()).as("B 自己那一轮的确认同样受理").isEqualTo(200);
-		assertThat(bodyOf(forB)).containsEntry("status", PendingToolCall.REJECTED);
-
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A, USER_A)) {
 			PendingToolCall pendingA = this.store.pendingRaw(RUN_ID, TOOL_CALL_ID);
-			assertThat(pendingA.getStatus()).as("B 的拒绝不得覆盖 A 的批准").isEqualTo(PendingToolCall.APPROVED);
-			assertThat(pendingA.getReason()).as("A 的理由必须保持原样").isEqualTo("A 同意");
-			assertThat(this.store.decisionOf(RUN_ID, TOOL_CALL_ID)).as("A 的决策 guard 仍是 A 自己的")
-				.startsWith(PendingToolCall.APPROVED);
+			assertThat(pendingA.getStatus()).isEqualTo(PendingToolCall.APPROVED);
+			assertThat(pendingA.getReason()).isEqualTo("A 同意");
+			assertThat(this.store.decisionOf(RUN_ID, TOOL_CALL_ID)).startsWith(PendingToolCall.APPROVED);
 		}
-		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B, USER_B)) {
-			PendingToolCall pendingB = this.store.pendingRaw(RUN_ID, TOOL_CALL_ID);
-			assertThat(pendingB.getStatus()).isEqualTo(PendingToolCall.REJECTED);
-			assertThat(pendingB.getReason()).as("B 的理由落在 B 自己的条目上").isEqualTo("B 拒绝");
-			assertThat(this.store.decisionOf(RUN_ID, TOOL_CALL_ID)).startsWith(PendingToolCall.REJECTED);
-		}
-		// 归属收窄不得把正常路径一起关掉：两次受理各派发一次续跑（各自身份的租约）
-		verify(this.resumeService, times(2)).resume(eq(RUN_ID), anyBoolean(), any(LeaseService.Lease.class));
-		String leaseKeyA = runLeaseKeyOf(TENANT_A, USER_A);
-		String leaseKeyB = runLeaseKeyOf(TENANT_B, USER_B);
-		assertThat(leaseKeyA).as("两个身份的同名轮次必须落在不同的续跑租约键上").isNotEqualTo(leaseKeyB);
-		assertThat(this.fake.string(leaseKeyA)).as("A 的续跑租约在 A 自己的键上").isNotNull();
-		assertThat(this.fake.string(leaseKeyB)).as("B 的续跑租约在 B 自己的键上").isNotNull();
+		// 归属收窄不得把正常路径一起关掉：A 的确认仍派发一次续跑
+		verify(this.resumeService, times(1)).resume(eq(RUN_ID), anyBoolean(), any(LeaseService.Lease.class));
+		assertThat(this.fake.string(this.store.runLeaseKey(RUN_ID))).as("A 的续跑租约在会话槽键上").isNotNull();
 	}
 
 	// ───────────────────────── helpers ─────────────────────────
@@ -216,12 +194,6 @@ class ConfirmCrossTenantSameRunIdTest {
 			pending.setKind(PendingToolCall.KIND_CONFIRM);
 			pending.setStatus(PendingToolCall.PENDING);
 			this.store.putPending(RUN_ID, pending);
-		}
-	}
-
-	private String runLeaseKeyOf(long tenantId, long userId) {
-		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(tenantId, userId)) {
-			return this.store.runLeaseKey(RUN_ID);
 		}
 	}
 

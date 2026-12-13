@@ -36,9 +36,10 @@ class RunStoreJobFactTest {
         }
 
         try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 7L)) {
-            this.store.appendLedger("run-job-ledger", pending, "发布作业已启动（作业 #1）");
+            String runId = TestRunIds.of("conv-job-ledger", "job-ledger");
+            this.store.appendLedger(runId, pending, "发布作业已启动（作业 #1）");
 
-            assertThat(this.store.ledger("run-job-ledger")).singleElement().satisfies(record ->
+            assertThat(this.store.ledger(runId)).singleElement().satisfies(record ->
                     assertThat(record).containsEntry("createdJobId", "9007199254740991"));
         }
     }

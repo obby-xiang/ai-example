@@ -71,9 +71,9 @@ import static org.mockito.Mockito.when;
 @ExtendWith(TenantContextExtension.class)
 class CompactionStageSignalTest {
 
-	private static final String RUN_ID = "run-stage-signal";
-
 	private static final String SESSION_ID = "s-stage-signal";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "stage-signal");
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 

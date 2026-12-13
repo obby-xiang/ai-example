@@ -11,6 +11,7 @@ import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
@@ -75,9 +76,9 @@ import static org.mockito.Mockito.when;
  */
 class ToolPreflightGateTest {
 
-	private static final String RUN_ID = "run-preflight";
-
 	private static final String SESSION_ID = "s-preflight";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "preflight");
 
 	private static final String CALL_ID = "call-preflight-1";
 

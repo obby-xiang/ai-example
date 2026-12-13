@@ -12,6 +12,7 @@ import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.ResumeTestFixture;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
@@ -58,9 +59,9 @@ import static org.mockito.Mockito.when;
 @ExtendWith(TenantContextExtension.class)
 class ResumeProviderGoneDispatchTest {
 
-	private static final String RUN_ID = "run-gone-dispatch";
-
 	private static final String SESSION_ID = "s-gone-dispatch";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "gone-dispatch");
 
 	private static final String TOOL_CALL_ID = "call-gone";
 

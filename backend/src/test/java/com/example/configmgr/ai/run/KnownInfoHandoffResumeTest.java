@@ -83,9 +83,9 @@ import static org.mockito.Mockito.when;
  */
 class KnownInfoHandoffResumeTest {
 
-	private static final String RUN_ID = "run-known-handoff";
-
 	private static final String SESSION_ID = "s-known-handoff";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "known-handoff");
 
 	private static final long TASK_ID = 42L;
 

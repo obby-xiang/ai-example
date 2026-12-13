@@ -78,7 +78,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * {@code status=APPROVED, executed=false} → 唤醒循环内的等待 → 由循环执行工具并记台账；</li>
  * <li><b>拒绝</b>：{@code status=REJECTED}，保留"用户拒绝 + 原因"作为决策事实，<b>不执行</b>；
  * 管理器结果边界以 CANCELLED 终止当前 run，拒绝文本不交给官方模型循环；</li>
- * <li><b>取消</b>：整轮被取消（{@code ai:cancel:{<tenantId>:<userId>:run:<runId>}}）→ {@code status=CANCELLED}，不执行。</li>
+ * <li><b>取消</b>：整轮被取消（{@code ai:cancel:{c:<escaped-cid>}:<runId>}）→ {@code status=CANCELLED}，不执行。</li>
  * </ul>
  *
  * <h2>等待没有时限</h2>
@@ -135,7 +135,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 多实例下"谁在等这张卡 / 谁能推进这一轮"必须有<b>跨进程</b>的答案，进程内的 {@code latches}
  * 与提交锁（{@link #submitLockFor(String)} 的 run 条带）都只是实例内事实。两条接线的落点：
  * <ul>
- * <li><b>等待方持租</b>（{@link #await}）：进入挂起等待即抢 {@code ai:lease:run:<runId>}，
+ * <li><b>等待方持租</b>（{@link #await}）：进入挂起等待即抢 {@code ai:lease:run:{c:<escaped-cid>}:<runId>}，
  * 心跳按 {@code lease.renew-interval} 续租；决策到达时<b>交棒不释放</b>（原循环接手驱动），
  * 取消/中断/前端超时等"本轮不驱动"的出口才释放（epoch scoped，错 epoch 不删别人的租约）；</li>
  * <li><b>触发方抢租</b>（{@link #maybeTriggerResume}）：死卡兜底派发前先抢同一把租约，
@@ -1164,9 +1164,9 @@ public class ConfirmGate {
      * 只读轻量状态键（{@code ai:runstate:}，缺失才回退快照原文的顶层 {@code status}），口径不变 ——
      * <b>不存在/终态</b> ⇒ false；<b>读失败</b> ⇒ true（保守）。
      *
-     * <p><b>身份</b>：本判据跑在续租线程上，那里没有请求身份；状态键与租约键都由身份拼出。
-     * 用显式记录身份的重载，否则带身份的轮次第一拍就判"驱动者已不在" ⇒ 提前还租 ⇒ 另一实例可接管
-     * （双驱动）。
+     * <p><b>身份</b>：本判据跑在续租线程上，那里没有请求身份；状态键按会话槽拼、读口要求记录身份复核。
+     * 用显式记录身份的重载，否则带身份的轮次第一拍就 fail-closed ⇒ 判"驱动者已不在" ⇒ 提前还租 ⇒
+     * 另一实例可接管（双驱动）。
      *
      * <p>读失败（Redis 抖动）按"仍活着"处理：判据误判为假会提前放掉一个正在跑的轮的续跑权，
      * 代价远大于多续一拍（续租本身会失败并走 {@code renewTick} 的既有降级）。
@@ -1184,12 +1184,12 @@ public class ConfirmGate {
     }
 
     /**
-     * 租约键 → runId（键形 {@code ai:lease:run:{run:<runId>}}，迁移期也认旧的
-     * {@code ai:lease:run:<runId>}；不匹配返回 null = 判据退化为恒真）。
+     * 租约键 → runId（键形 {@code ai:lease:run:{c:<escaped-cid>}:<runId>}；不匹配返回 null =
+     * 判据退化为恒真）。
      *
      * <p>反解一律交给 {@link RunStore#runIdFromLeaseKey(String)} —— 键形知识只留在 RunStore 一处。
-     * 这里若自己 {@code substring(前缀长度)}，在租约键加上 {@code {run:<runId>}} tag 之后，
-     * 那个写法会把 runId 反解成 {@code {run:<runId>}} ⇒ 存活判据读不到快照 ⇒ 每拍"判据转假"并释放
+     * 这里若自己 {@code substring(前缀长度)}，在租约键加上 {@code {c:<escaped-cid>}} tag 之后，
+     * 那个写法会把 runId 反解错 ⇒ 存活判据读不到快照 ⇒ 每拍"判据转假"并释放
      * 租约（续跑权静默丢失）。键形一变就要跟着改的反解点，只应存在于拼键的那个类里。
      */
     private static String runIdOf(LeaseService.Lease lease) {
@@ -1320,7 +1320,7 @@ public class ConfirmGate {
             boolean handed = this.cancelFinalizer.handOff(runId, CancelledRunFinalizer.CAUSE_PARK_EXIT);
             log.warn("park cancel: no write access in this process, cancel closeout handed off (receiver re-acquires the lease and writes CANCELLED plus the final frame; this thread emits no more frames) runId={} handed={}", runId, handed);
         } catch (RuntimeException ex) {
-            log.warn("park cancel hand-off failed (cancel fact remains in ai:cancel:{<tenantId>:<userId>:run:<runId>}) runId={}", runId, ex);
+            log.warn("park cancel hand-off failed (cancel fact remains in ai:cancel:{c:<escaped-cid>}:<runId>) runId={}", runId, ex);
         }
     }
 
@@ -1556,7 +1556,7 @@ public class ConfirmGate {
         String toolCallId = pending.getToolCallId();
         String toolName = pending.getName();
         // 身份随任务携带（提交时刻的记录身份）：到期裁决跑在定时线程上，那里<b>没有</b>请求身份，
-        // 而快照/待决条目的键都由身份拼出 —— 在任务体里现读快照只能读到 legacy 键（恒 null ⇒ 永不收敛）。
+        // 而快照/待决条目按会话槽拼键、读口要求当前身份复核 —— 在任务体里现读快照会直接失败（无身份时 get 抛出异常 ⇒ 永不收敛）。
         TenantUser identity = recordIdentityNow(runId);
         scheduleParkedFrontendExpiryAttempt(runId, toolCallId, toolName, timeoutSeconds, identity, delayMs, 0);
     }
@@ -3203,11 +3203,11 @@ public class ConfirmGate {
     /**
      * <b>提交时刻</b>抓取这一轮的身份（随后随定时任务携带）。
      *
-     * <p>定时线程没有请求身份，而快照/待决/租约的键由身份拼出 —— "先读快照再建作用域"在定时线程上
-     * 读到的是 legacy 键（恒 {@code null}），于是所有定时链对带身份的轮次静默失效。身份必须在
+     * <p>定时线程没有请求身份，而快照/待决/租约的读口要求当前身份复核 —— "先读快照再建作用域"在定时线程上
+     * 会直接失败（{@code get} 抛出异常），于是所有定时链对带身份的轮次静默失效。身份必须在
      * <b>还有身份的线程</b>（请求线程 / 驱动线程）上取。
      *
-     * <p>取值顺序 = 记录身份优先（{@code store.get} 在当前身份键下读，命中即用记录里的
+     * <p>取值顺序 = 记录身份优先（{@code store.get} 在当前身份作用域下按会话槽读并复核记录身份，命中即用记录里的
      * {@code tenantId/userId}）；快照<b>尚未建立</b>时退回提交线程的当前身份（那就是即将创建这条记录的
      * 身份）；快照存在但<b>无归属（0/0）</b>时返回 {@code null} —— 不沿用调用者身份（0/0 不得 adopt）。
      */
@@ -3235,7 +3235,7 @@ public class ConfirmGate {
      * 不再排下一次（否则一张死卡会永久占用重试线程）。
      */
     private void scheduleLeaseRetry(String runId) {
-        // 身份随任务携带：租约重试跑在定时线程上（无身份），而租约/快照键都由身份拼出。
+        // 身份随任务携带：租约重试跑在定时线程上（无身份），而租约/快照读口要求当前身份复核。
         TenantUser identity = recordIdentityNow(runId);
         try {
             this.retryScheduler.schedule(() -> {

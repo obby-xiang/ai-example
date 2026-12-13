@@ -35,7 +35,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class FrameCompatReadTest {
 
-	private static final String RUN_ID = "run-compat";
+	private static final String RUN_ID = TestRunIds.of("conv-compat", "compat");
 
 	private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
@@ -64,7 +64,7 @@ class FrameCompatReadTest {
 	/** 仅实现 readFrom/lastSeq 的兼容替身：原文读口默认不可用，调用方必须能回落。 */
 	@Test
 	void compatImplementationFallsBackToReadFromAndKeepsFrameOrder() {
-		InMemoryFrameStore compat = new InMemoryFrameStore();
+		InMemoryFrameStore compat = new InMemoryFrameStore(false);
 		compat.seed(RUN_ID, frame("start", 1L), frame("delta", 2L), frame("done", 3L));
 
 		assertThat(compat.readRawFrom(RUN_ID, 0L, 10)).as("兼容实现的原文读口默认不可用").isEmpty();
@@ -181,9 +181,9 @@ class FrameCompatReadTest {
 	private static List<Long> seqs(List<Map<String, Object>> frames) {
 		List<Long> out = new ArrayList<>();
 		for (Map<String, Object> frame : frames) {
-			Object seq = frame.get("seq");
-			if (seq instanceof Number number) {
-				out.add(number.longValue());
+			Long seq = com.example.configmgr.common.jackson.JsonValues.longValue(frame.get("seq"));
+			if (seq != null) {
+				out.add(seq);
 			}
 		}
 		return out;

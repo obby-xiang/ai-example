@@ -9,6 +9,7 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.StreamViolationException;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
@@ -44,9 +45,9 @@ import static org.mockito.Mockito.when;
 
 class KnowledgeReadDeduplicationTest {
 
-    private static final String RUN_ID = "run-knowledge-deduplication";
-
     private static final String SESSION_ID = "s-knowledge-deduplication";
+
+    private static final String RUN_ID = TestRunIds.of(SESSION_ID, "knowledge-deduplication");
 
     private static final String KB_TOOL = "kb_read_doc";
 

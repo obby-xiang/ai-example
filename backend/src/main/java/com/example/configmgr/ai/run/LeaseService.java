@@ -40,7 +40,7 @@ import java.util.function.BooleanSupplier;
  * <h2>语义</h2>
  * <ul>
  * <li><b>值 = {@code <epoch>|<owner>}</b>：号来自<b>与租约键同槽</b>的计数器
- * （{@code ai:lease:epoch:{run:<runId>}}，见 {@link #EPOCH_PREFIX} / {@link #epochKeyFor}），
+ * （{@code ai:lease:epoch:{c:<cid>}:<runId>}，见 {@link #EPOCH_PREFIX} / {@link #epochKeyFor}），
  * {@code INCR} 与 {@code SET} 在<b>同一条 Lua</b> 里完成 —— 号与占用必然同序
  * （取号若在脚本外，迟到者可能用比 fence 更小的号占住租约 ⇒ 这一轮永久 500、无自愈）。
  * 号跨进程单调由 Redis 的 {@code INCR} 保证，不依赖墙钟，也不依赖任何"每族一个号"的假设
@@ -115,12 +115,13 @@ public class LeaseService {
     public static final String EPOCH_KEY = "ai:lease:epoch";
 
     /**
-     * <b>per-slot</b> 取号键前缀：{@code ai:lease:epoch:{<t>:<u>:run:<runId>}}
-     * （键名由租约键的 hash tag 推导 ⇒ 身份自动进键；legacy 形 {@code {run:<runId>}} 同样适用）。
+     * <b>per-slot</b> 取号键前缀：{@code ai:lease:epoch:{c:<escaped-cid>}:<runId>}（run）或
+     * {@code ai:lease:epoch:{c:<escaped-cid>}:claim}（会话 claim）。
      *
-     * <p>键名 = 本前缀 + 租约键里的 hash tag ⇒ 与租约键<b>同槽</b>（Cluster 下才能放进同一条
-     * {@code EVAL}），于是 {@code INCR} 与 {@code SET} 回到<b>同一个原子步</b>：号与占用必然同序，
-     * "取号后被挂起、醒来用更小的号占住租约"这个窗口在结构上不再存在。
+     * <p>键名 = 本前缀 + 租约键的 hash tag + tag 后的完整后缀 ⇒ 与租约键<b>同槽</b>（Cluster 下才能
+     * 放进同一条 {@code EVAL}），且不同 run / claim 各用一条独立计数器线。于是 {@code INCR} 与
+     * {@code SET} 回到<b>同一个原子步</b>：号与占用必然同序，"取号后被挂起、醒来用更小的号占住租约"
+     * 这个窗口在结构上不再存在。
      */
     public static final String EPOCH_PREFIX = "ai:lease:epoch:";
 
@@ -168,7 +169,7 @@ public class LeaseService {
      *
      * @param KEYS[1] 租约键
      * @param KEYS[2] 与 KEYS[1] 同槽的计数器键
-     * @param KEYS[3] 与 KEYS[1] 同槽的 fence 键（{@code ai:fence:run:{run:<runId>}}）
+     * @param KEYS[3] 与 KEYS[1] 同槽的 fence 键（{@code ai:fence:run:{c:<escaped-cid>}:<runId>}）
      * @param ARGV[1] owner
      * @param ARGV[2] 租约 TTL（毫秒）
      * @param ARGV[3] 计数器 TTL（毫秒；与 fence 同寿，见 {@code RunStore} 的续期面）
@@ -644,7 +645,7 @@ public class LeaseService {
     /**
      * 抢租，<b>带上该租约的 fence 键</b>（run 租约的唯一生产入口）：三键同槽原子自愈。
      *
-     * <p>fence 键必须与租约键<b>同槽</b>（同一 {@code {run:<runId>}} tag），否则脚本本身就是 CROSSSLOT。
+     * <p>fence 键必须与租约键<b>同槽</b>（同一 {@code {c:<escaped-cid>}} tag），否则脚本本身就是 CROSSSLOT。
      * <b>fence 必填</b>：run 租约没有"无 fence"形态；资源锁（无 fence）走
      * {@link #acquire(String, Duration, String)} 的全局 token 口径。
      */
@@ -1563,22 +1564,33 @@ public class LeaseService {
     }
 
     /**
-     * 与租约键<b>同槽</b>的取号键（{@link #EPOCH_PREFIX} + 租约键的 hash tag）；键上没有 tag 时返回 null。
+     * 与租约键<b>同槽</b>的取号键：{@link #EPOCH_PREFIX} + tag + tag 后的完整后缀。
+     *
+     * <p>后缀决定"这是哪一条计数器线"：run 租约
+     * {@code ai:lease:run:{c:<cid>}:<runId>} ⇒ {@code ai:lease:epoch:{c:<cid>}:<runId>}；
+     * 会话 claim 键 {@code ai:v1:{c:<cid>}:claim} ⇒ {@code ai:lease:epoch:{c:<cid>}:claim}。
+     * 同会话的不同 run、run 与 claim 都各用一条线，互不推进。
      *
      * <p>hash tag 规则按 Redis 规范：第一个 {@code {} 与其后的第一个 {@code }} 之间非空才算 tag。
-     * 例：{@code ai:lease:run:{run:abc}} ⇒ {@code ai:lease:epoch:{run:abc}}（同槽）；
-     * {@code ai:lock:task:7} ⇒ null（无 tag ⇒ 走全局计数器）。
-     *
-     * <p>共享同一 tag 的一族键共用一台计数器：run 的 12 个键同 tag，于是"这一轮发过哪些号"
-     * 是单调的一条线 —— 这正是 fence 比较所需要的语义（比较只发生在同一个 run 内）。
+     * 无 tag 的资源锁没有同槽计数器（{@code ai:lock:task:7} ⇒ null，走全局计数器）；
+     * tag 后没有后缀则无法区分计数器用途，直接抛 {@link IllegalArgumentException}，
+     * 不允许退化成会话级共享计数器。
      */
     static String epochKeyFor(String leaseKey) {
         String tag = hashTagOf(leaseKey);
-        return tag == null ? null : EPOCH_PREFIX + tag;
+        if (tag == null) {
+            return null;
+        }
+        String suffix = StringUtils.substringAfter(leaseKey, tag);
+        if (StringUtils.isEmpty(suffix)) {
+            throw new IllegalArgumentException(
+                    "epoch counter key requires a suffix after the hash tag: " + leaseKey);
+        }
+        return EPOCH_PREFIX + tag + suffix;
     }
 
     /**
-     * 键的 hash tag（<b>含花括号</b>，如 {@code {run:abc}}）；无 tag 返回 null。
+     * 键的 hash tag（<b>含花括号</b>，如 {@code {c:conv-a}}）；无 tag 返回 null。
      *
      * <p>规则按 Redis 规范：第一个 {@code {} 与其后的第一个 {@code }} 之间非空才算 tag。
      * 本类只用它做两件事：推导同槽的计数器键（{@link #epochKeyFor}）、以及校验 fence 与租约键

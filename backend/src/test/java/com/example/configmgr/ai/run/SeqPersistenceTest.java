@@ -32,7 +32,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class SeqPersistenceTest {
 
-	private static final String RUN_ID = "run-seq";
+	private static final String SESSION_ID = "s-1";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "seq");
 
 	/** 投递身份作用域：写出器按身份解析后才能归档/取号。 */
 	private RequestContextUtils.SafeCloseable identity;

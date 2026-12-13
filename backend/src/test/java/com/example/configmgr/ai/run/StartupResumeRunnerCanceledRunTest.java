@@ -47,9 +47,9 @@ import static org.mockito.Mockito.when;
  */
 class StartupResumeRunnerCanceledRunTest {
 
-	private static final String RUN_ID = "run-cancel-dead-driver";
-
 	private static final String SESSION_ID = "s-cancel-dead-driver";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "cancel-dead-driver");
 
 	private static final long TENANT_ID = 1L;
 

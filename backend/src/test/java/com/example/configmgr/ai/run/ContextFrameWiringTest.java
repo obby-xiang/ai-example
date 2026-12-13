@@ -59,9 +59,9 @@ import static org.mockito.Mockito.when;
 @ExtendWith(TenantContextExtension.class)
 class ContextFrameWiringTest {
 
-	private static final String RUN_ID = "run-ctx";
-
 	private static final String SESSION_ID = "s-ctx";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "ctx");
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 

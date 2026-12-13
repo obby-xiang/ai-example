@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.conformance;
 
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.TestRunRegistryFactory;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.ConfirmGate;
@@ -68,9 +69,9 @@ import static org.mockito.Mockito.when;
  */
 class ParkToolStartOrderConformanceTest {
 
-	private static final String RUN_ID = "run-park-frame-order";
-
 	private static final String SESSION_ID = "s-park-frame-order";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "park-frame-order");
 
 	private static final String[] CALLS = { "call-form-1", "call-form-2" };
 

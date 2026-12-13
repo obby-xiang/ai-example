@@ -38,9 +38,9 @@ class AiPersistenceStrictJsonTest {
 
     private static final long USER_ID = 101L;
 
-    private static final String RUN_ID = "run-strict";
-
     private static final String SESSION_ID = "sess-strict";
+
+    private static final String RUN_ID = TestRunIds.of(SESSION_ID, "strict");
 
     private static final long TASK_ID = 7L;
 
@@ -72,7 +72,7 @@ class AiPersistenceStrictJsonTest {
 
     @Test
     void runSnapshotReadRejectsUnknownFieldAndAcceptsCurrentSchema() throws Exception {
-        String key = RunStore.runScopedKey(RunStore.RUN_PREFIX, TENANT_ID, USER_ID, RUN_ID);
+        String key = RunStore.runScopedKey(RunStore.RUN_PREFIX, RUN_ID);
         RunStore store = new RunStore(this.redis, new AiProperties());
         when(this.valueOps.get(key)).thenReturn(
                 "{\"runId\":\"" + RUN_ID + "\",\"status\":\"SUSPENDED\",\"roundd\":2}");

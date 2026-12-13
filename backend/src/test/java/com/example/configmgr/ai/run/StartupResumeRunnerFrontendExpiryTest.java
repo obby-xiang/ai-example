@@ -44,9 +44,9 @@ import static org.mockito.Mockito.when;
  */
 class StartupResumeRunnerFrontendExpiryTest {
 
-	private static final String RUN_ID = "run-parked-expiry-sweep";
-
 	private static final String SESSION_ID = "s-parked-expiry-sweep";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "parked-expiry-sweep");
 
 	private static final String FRONTEND_CALL = "call-nav-expired";
 

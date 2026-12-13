@@ -49,7 +49,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class SseFrameSizeLimitTest {
 
-	private static final String RUN_ID = "run-frame-limit";
+	private static final String SESSION_ID = "s-frame-limit";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "frame-limit");
 
 	private static final int LIMIT = 4096;   // 用例自带小上限，等价于生产的 64KB 判定逻辑
 

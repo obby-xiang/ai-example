@@ -51,9 +51,9 @@ import static org.mockito.Mockito.when;
 @ExtendWith(TenantContextExtension.class)
 class ResilientChatServiceParkTest {
 
-	private static final String RUN_ID = "run-service-park";
-
 	private static final String SESSION_ID = "s-service-park";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "service-park");
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 

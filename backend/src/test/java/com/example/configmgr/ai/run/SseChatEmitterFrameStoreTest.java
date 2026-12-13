@@ -40,7 +40,9 @@ import static org.mockito.Mockito.when;
  */
 class SseChatEmitterFrameStoreTest {
 
-	private static final String RUN_ID = "run-emit";
+	private static final String SESSION_ID = "s-emit";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "emit");
 
 	private final List<String> journal = new CopyOnWriteArrayList<>();
 

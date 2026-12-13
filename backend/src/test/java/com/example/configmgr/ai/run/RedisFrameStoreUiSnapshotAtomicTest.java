@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class RedisFrameStoreUiSnapshotAtomicTest {
 
-	private static final String RUN_ID = "run-snap-atomic";
+	private static final String RUN_ID = TestRunIds.of("conv-snap-atomic", "snap-atomic");
 
 	private static final long PLACEHOLDER = 987_654_321_098_765_432L;
 

@@ -31,11 +31,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class RunStoreTerminalGuardTest {
 
-	private static final String PLAIN = "guard-failed-plain";
+	private static final String PLAIN = TestRunIds.of("conv-guard-failed", "plain");
 
-	private static final String FENCED = "guard-failed-fenced";
+	private static final String FENCED = TestRunIds.of("conv-guard-failed", "fenced");
 
-	private static final String ORDINARY = "guard-failed-ordinary";
+	private static final String ORDINARY = TestRunIds.of("conv-guard-failed", "ordinary");
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 

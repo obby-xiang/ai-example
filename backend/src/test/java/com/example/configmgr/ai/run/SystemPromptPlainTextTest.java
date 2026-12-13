@@ -68,9 +68,9 @@ class SystemPromptPlainTextTest {
 	private static final String PLAIN_TEXT_RULE = "正文用纯文本表达：常规汉字与 ASCII、常见标点，必要时可用 Markdown 结构。"
 			+ "不使用 emoji、装饰性符号或生僻排版字符；用户明确要求时除外。";
 
-	private static final String RUN_ID = "run-plain-text";
-
 	private static final String SESSION_ID = "s-plain-text";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "plain-text");
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 

@@ -14,6 +14,7 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.slot.DefinitionCatalog;
 import com.example.configmgr.ai.slot.SlotDefinition;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
@@ -63,7 +64,7 @@ import static org.mockito.Mockito.when;
  */
 class DefinitionSelectionFormSettlementTest {
 
-	private static final String RUN_ID = "run-def-settle";
+	private static final String RUN_ID = TestRunIds.of("s-def-settle", "def-settle");
 
 	private static final long TASK_ID = 42L;
 

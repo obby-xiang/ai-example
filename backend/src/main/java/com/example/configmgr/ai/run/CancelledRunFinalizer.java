@@ -249,7 +249,7 @@ public class CancelledRunFinalizer {
      * 交棒时刻的<b>显式身份</b>：只读调用线程当前的 tenant/user 作用域，随任务携带到执行/重试线程。
      *
      * <p>为什么不读快照：交棒执行体跑在 {@code aiResumeTrigger} / 重试调度线程上，那里没有请求身份，
-     * 而快照键由身份拼出。调用方（取消请求 / 驱动线程 / 确认门退出）都在各自的身份作用域内；
+     * 而快照读口要求当前身份复核。调用方（取消请求 / 驱动线程 / 确认门退出）都在各自的身份作用域内；
      * 记录里的 0/0 旧字段不是"可继承的归属"，这里既不读它、也不拿它冒充身份。
      *
      * <p>当前线程没有显式身份 ⇒ {@code null}：本轮拒绝交棒（进入下一拍/下一次入口重试）。
@@ -303,7 +303,7 @@ public class CancelledRunFinalizer {
      *
      * <p><b>幂等且不改变取消语义</b>：未交棒过 / 已清理 / {@code runId=null} 都不报错；
      * 只清这两个进程内表与 runId 索引，<b>不碰</b>租约（{@code LeaseService} 的 ended/epoch）、帧册、快照与
-     * {@code ai:cancel:{<tenantId>:<userId>:run:<runId>}} 取消事实 —— 清理不等于宣告完成，也不会触发任何交棒或驱动。
+     * {@code ai:cancel:{c:<escaped-cid>}:<runId>} 取消事实 —— 清理不等于宣告完成，也不会触发任何交棒或驱动。
      *
      * <p><b>不要求线程身份</b>：终态可能由无身份的调度线程收尾；本方法只按 runId 查本地索引，
      * 不需要重算 {@link LocalRunKey}、不读快照、不伪造默认租户。索引里的每一项都由

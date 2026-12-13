@@ -106,9 +106,9 @@ import static org.mockito.Mockito.when;
  */
 class DefinitionFormResumeParkTest {
 
-	private static final String RUN_ID = "run-def-form-resume";
-
 	private static final String SESSION_ID = "s-def-form-resume";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "def-form-resume");
 
 	private static final long NEW_TASK_ID = 42L;
 

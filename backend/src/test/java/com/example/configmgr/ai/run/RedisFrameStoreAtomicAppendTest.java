@@ -43,7 +43,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @ExtendWith(OutputCaptureExtension.class)
 class RedisFrameStoreAtomicAppendTest {
-	private static final String RUN_ID = "run-atomic";
+	private static final String RUN_ID = TestRunIds.of("conv-atomic", "atomic");
 
 	private RequestContextUtils.SafeCloseable identity;
 

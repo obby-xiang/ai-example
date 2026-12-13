@@ -36,7 +36,7 @@ class RunStoreClaimEpochTest {
 		// 类初始化即计算 run 键：先建立身份作用域，避免静态初始化阶段被 fail-closed 拒绝；
 		// 初始化结束必须归还，否则线程级身份会泄漏给同一 JVM 的后续测试类。
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
-			RUN_ID = "run-claim-epoch";
+			RUN_ID = TestRunIds.of("conv-claim-epoch", "claim-epoch");
 			CALL_ID = "call-1";
 			CLAIM_KEY = RunStore.runScopedKey(RunStore.CLAIM_PREFIX, RUN_ID);
 		}

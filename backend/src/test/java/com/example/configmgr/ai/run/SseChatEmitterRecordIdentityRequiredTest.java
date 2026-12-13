@@ -43,9 +43,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class SseChatEmitterRecordIdentityRequiredTest {
 
-	private static final String RUN_ID = "run-record-identity-required";
-
 	private static final String SESSION_ID = "s-record-identity-required";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "record-identity-required");
 
 	private static final TenantUser RECORD_IDENTITY = new TenantUser(9001L, 7L);
 

@@ -63,9 +63,11 @@ import static org.mockito.Mockito.when;
  */
 class RunStoreFirstSnapshotWriteTest {
 
-	private static final String RUN_ID = "run-first-snapshot";
-
 	private static final String SESSION_ID = "s-first-snapshot";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "first-snapshot");
+
+	private static final String REUSED_RUN_ID = TestRunIds.of(SESSION_ID, "reused-context");
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
@@ -89,7 +91,7 @@ class RunStoreFirstSnapshotWriteTest {
 		List<Message> history = List.of(new UserMessage("新轮原话"),
 				AssistantMessage.builder().content("历史正文").build());
 
-		RunSnapshot snapshot = this.store.create("run-reused-context", SESSION_ID, reused, history, this.codec, 7L,
+		RunSnapshot snapshot = this.store.create(REUSED_RUN_ID, SESSION_ID, reused, history, this.codec, 7L,
 				"test-model", new RunSnapshot.FrozenParams(null, null, 4096, false), "client-reused", "新轮原话",
 				1000L);
 
@@ -117,8 +119,8 @@ class RunStoreFirstSnapshotWriteTest {
 		assertThatThrownBy(() -> this.store.create(RUN_ID, SESSION_ID, AiContext.empty(),
 				List.of(new UserMessage("问题")), this.codec, 7L, "test-model",
 				new RunSnapshot.FrozenParams(null, null, 4096, false), "client-test", "问题", 1000L))
-			.as("首笔快照被拒写 ⇒ 必须失败，不得返回一个 Redis 里并不存在的快照")
-			.isInstanceOf(AiStateUnavailableException.class);
+			.as("已有快照 ⇒ 原子条件创建失败，必须抛 IllegalStateException，不得覆盖")
+			.isInstanceOf(IllegalStateException.class);
 
 		RunSnapshot persisted = this.store.get(RUN_ID);
 		assertThat(persisted.getStatus()).as("取消态不得被这条静默失败的创建覆盖").isEqualTo(RunSnapshot.CANCELLED);
@@ -142,7 +144,8 @@ class RunStoreFirstSnapshotWriteTest {
 		assertThatThrownBy(() -> this.store.create(RUN_ID, SESSION_ID, AiContext.empty(),
 				List.of(new UserMessage("问题")), this.codec, 7L, "test-model",
 				new RunSnapshot.FrozenParams(null, null, 4096, false), "client-test", "问题", 1000L))
-			.isInstanceOf(AiStateUnavailableException.class);
+			.as("已有快照 ⇒ 原子条件创建失败，必须抛 IllegalStateException")
+			.isInstanceOf(IllegalStateException.class);
 
 		assertThat(this.store.runListPage(1L, 101L, 0, 64).runIds())
 			.as("没有持久面的轮不得登记进 ai:runs 索引").doesNotContain(RUN_ID);

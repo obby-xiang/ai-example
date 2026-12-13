@@ -27,7 +27,7 @@ import static org.mockito.Mockito.when;
  */
 class RunStoreSaveSuspendedTest {
 
-	private static final String RUN_ID = "r-1";
+	private static final String RUN_ID = TestRunIds.of("s-1", "save-suspended");
 
 	private final StringRedisTemplate redis = mock(StringRedisTemplate.class, RETURNS_DEEP_STUBS);
 

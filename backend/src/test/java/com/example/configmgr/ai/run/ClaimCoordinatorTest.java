@@ -5,6 +5,7 @@ import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.fact.ConversationSnapshot;
 import com.example.configmgr.ai.fact.FactAccessException;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.AiStateUnavailableException;
 import ch.qos.logback.classic.Level;
@@ -107,7 +108,7 @@ class ClaimCoordinatorTest {
 
     private String claimEpochKey() {
         // 计数器必须与 claim 键同槽（{c:<cid>}），不能退化成 {<cid>} 的另一槽。
-        return LeaseService.epochKeyFor(claimKey());
+        return ClaimCoordinator.claimEpochKey(CID);
     }
 
     private ClaimRequest request(String runId, String kind, String ownerToken) {
@@ -137,6 +138,40 @@ class ClaimCoordinatorTest {
         assertThat(this.fake.string(claimKey())).isEqualTo(first.fence() + "|" + OWNER_A);
         assertThat(this.fake.string(claimEpochKey())).isEqualTo(epochBefore);
         assertThat(this.fake.expiry(claimKey())).isEqualTo(CLAIM_TTL);
+    }
+
+    /**
+     * claim 计数器与 run 计数器必须各成一条线：claim 后缀是 {@code :claim}，run 后缀是完整 runId。
+     *
+     * <p>契约：{@code epochKeyFor} 在会话 tag 后接完整后缀（claim 为 {@code :claim}，run 为
+     * {@code :<runId>}）。同会话取得 claim 后再抢 run 租约，不得复用或推进 claim 的 fence 线；
+     * 反过来 claim 的取号也不得推进任何 run 的计数器。
+     */
+    @Test
+    void claimCounterIsIndependentOfRunCounter() {
+        String runId = TestRunIds.of(CID, "claim-vs-run");
+        RunStore store = new RunStore(this.fake.redis, this.properties, this.leases);
+        String tag = RunKeyScope.tag(runId);
+
+        ClaimToken claim = claim(runId, "run", OWNER_A);
+
+        String claimEpoch = claimEpochKey();
+        String runEpoch = store.runLeaseEpochKey(runId);
+
+        assertThat(claimEpoch).as("claim 计数器 = tag + :claim")
+            .isEqualTo(LeaseService.EPOCH_PREFIX + tag + ":claim");
+        assertThat(runEpoch).as("run 计数器 = tag + :<runId>")
+            .isEqualTo(LeaseService.EPOCH_PREFIX + tag + ":" + runId);
+        assertThat(claimEpoch).as("claim 与 run 不得共用一个计数器键").isNotEqualTo(runEpoch);
+        assertThat(this.fake.string(claimEpoch)).isEqualTo(String.valueOf(claim.fence()));
+
+        LeaseService.Lease lease = store.tryAcquireRunLease(runId).orElseThrow();
+
+        assertThat(lease.epoch()).as("run 计数器从自己的线起算").isEqualTo(1L);
+        assertThat(this.fake.string(runEpoch)).isEqualTo("1");
+        assertThat(this.fake.string(claimEpoch)).as("run 取号不得推进 claim 计数器")
+            .isEqualTo(String.valueOf(claim.fence()));
+        assertThat(this.fake.string(claimKey())).isEqualTo(claim.fence() + "|" + OWNER_A);
     }
 
     /**

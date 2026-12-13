@@ -41,7 +41,9 @@ import static org.mockito.Mockito.when;
  */
 class StartupResumeRunnerLeaseProbeFailureTest {
 
-	private static final String RUN_ZOMBIE = "run-lease-probe-zombie";
+	private static final String SESSION_ID = "sess-lease-probe-zombie";
+
+	private static final String RUN_ZOMBIE = TestRunIds.of(SESSION_ID, "zombie");
 
 	private static final long TENANT_ID = 1L;
 
@@ -81,7 +83,7 @@ class StartupResumeRunnerLeaseProbeFailureTest {
 		// 抛设施异常 —— 这正是 isHeld 会吞掉、判死路径必须 fail-closed 的现场。
 		FakeLeaseRedis fake = new FakeLeaseRedis();
 		LeaseService leases = spy(new LeaseService(fake.redis, this.properties, new FakeRenewScheduler(), "inst-probe"));
-		String leaseKey = RunStore.runScopedKey(RunStore.LEASE_RUN_PREFIX, TENANT_ID, USER_ID, RUN_ZOMBIE);
+		String leaseKey = RunStore.runScopedKey(RunStore.LEASE_RUN_PREFIX, RUN_ZOMBIE);
 		doThrow(new RedisConnectionFailureException("cluster node down")).when(leases).isHeldStrict(leaseKey);
 		seedZombie();
 
@@ -112,12 +114,12 @@ class StartupResumeRunnerLeaseProbeFailureTest {
 	private void seedZombie() {
 		try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
 				com.example.configmgr.ai.tenant.RequestContextUtils.useContext(TENANT_ID, USER_ID)) {
-			RunSnapshot snapshot = this.store.create(RUN_ZOMBIE, "s-" + RUN_ZOMBIE, AiContext.empty(), List.of(),
+			RunSnapshot snapshot = this.store.create(RUN_ZOMBIE, SESSION_ID, AiContext.empty(), List.of(),
 					this.codec, null, null, new RunSnapshot.FrozenParams(null, null, 4096, false));
 			snapshot.setTenantId(TENANT_ID);
 			snapshot.setUserId(USER_ID);
 			snapshot.setStatus(RunSnapshot.RUNNING);
-			this.fixture.seedHistory("s-" + RUN_ZOMBIE, List.of(new UserMessage("继续")));
+			this.fixture.seedHistory(SESSION_ID, List.of(new UserMessage("继续")));
 			this.store.save(snapshot);
 			long atMs = System.currentTimeMillis() - STALE.toMillis();
 			snapshot.setUpdatedAtMs(atMs);

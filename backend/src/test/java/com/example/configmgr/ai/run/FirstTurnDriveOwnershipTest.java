@@ -72,9 +72,9 @@ import static org.mockito.Mockito.when;
  */
 class FirstTurnDriveOwnershipTest {
 
-	private static final String RUN_ID = "run-first-turn-owner";
-
 	private static final String SESSION_ID = "s-first-turn-owner";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "first-turn-owner");
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 

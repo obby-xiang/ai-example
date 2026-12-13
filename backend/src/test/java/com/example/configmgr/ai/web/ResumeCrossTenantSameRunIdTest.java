@@ -16,7 +16,9 @@ import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.run.ResumeTestFixture;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
@@ -65,7 +67,9 @@ import static org.mockito.Mockito.when;
  */
 class ResumeCrossTenantSameRunIdTest {
 
-	private static final String RUN_ID = "run-resume-shared";
+	private static final String RUN_A = TestRunIds.of("s-resume-a", "resume-a");
+
+	private static final String RUN_B = TestRunIds.of("s-resume-b", "resume-b");
 
 	private static final String TOOL_CALL_ID = "call-resume-shared";
 
@@ -129,11 +133,15 @@ class ResumeCrossTenantSameRunIdTest {
 	void setUp() {
 		when(this.availability.isAvailable()).thenReturn(true);
 		when(this.redisAvailability.isAvailable()).thenReturn(true);
-		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
-		when(this.chatService.buildResumedPrompt(eq(RUN_ID), anyString(), any(AiContext.class), any()))
+		when(this.registry.of(RUN_A)).thenReturn(this.emitter);
+		when(this.registry.of(RUN_B)).thenReturn(this.emitter);
+		when(this.chatService.buildResumedPrompt(anyString(), anyString(), any(AiContext.class), any()))
 			.thenReturn(new Prompt(List.of()));
+		ResumeTestFixture.stubProjection(this.chatService);
 		when(this.chatService.systemPromptText(any(AiContext.class),
 				org.mockito.ArgumentMatchers.anyBoolean())).thenReturn("SYSTEM");
+		when(this.chatService.systemPromptText(any(AiContext.class),
+				org.mockito.ArgumentMatchers.anyBoolean(), anyString())).thenReturn("SYSTEM");
 		// 续跑/重跑的交棒同步执行（断言的是"被驱动"，不是线程时序）
 		doAnswer(invocation -> {
 			invocation.getArgument(0, Runnable.class).run();
@@ -143,67 +151,67 @@ class ResumeCrossTenantSameRunIdTest {
 
 	@Test
 	void resumeWithoutOwnRecordNeverDrivesTheOtherIdentitysRun() {
-		seedSuspendedPending(TENANT_A, USER_A, SESSION_A);
+		seedSuspendedPending(TENANT_A, USER_A, SESSION_A, RUN_A);
 
 		ResponseEntity<?> response;
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B, USER_B)) {
-			response = controller().resume(RUN_ID);
+			response = controller().resume(RUN_A);
 		}
 
 		assertThat(response.getStatusCode().value()).as("B 没有自己这一轮 ⇒ 404").isEqualTo(404);
-		assertThat(bodyOf(response)).containsEntry("reason", "UNKNOWN_RUN");
+		assertThat(bodyOf(response)).containsEntry("code", "UNKNOWN_RUN");
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A, USER_A)) {
-			assertThat(this.store.get(RUN_ID).getStatus()).as("A 的快照不得被 B 的续跑改写")
+			assertThat(this.store.get(RUN_A).getStatus()).as("A 的快照不得被 B 的续跑改写")
 				.isEqualTo(RunSnapshot.SUSPENDED);
-			assertThat(this.store.pendingRaw(RUN_ID, TOOL_CALL_ID).getStatus())
+			assertThat(this.store.pendingRaw(RUN_A, TOOL_CALL_ID).getStatus())
 				.as("A 的待决条目不得被结算")
 				.isEqualTo(PendingToolCall.PENDING);
-			assertThat(this.fake.string(this.store.runLeaseKey(RUN_ID))).as("不得抢 A 的续跑权租约").isNull();
-			assertThat(this.store.fenceEpoch(RUN_ID)).as("不得推进 A 的 fence（B 从未取得 A 的授权）").isZero();
+			assertThat(this.fake.string(this.store.runLeaseKey(RUN_A))).as("不得抢 A 的续跑权租约").isNull();
+			assertThat(this.store.fenceEpoch(RUN_A)).as("不得推进 A 的 fence（B 从未取得 A 的授权）").isZero();
 		}
 		verify(this.chatService, never()).driveResumed(anyString(), anyString(), any(AiContext.class), any(), any());
 	}
 
 	@Test
 	void resumeOfOwnRecordActsOnlyOnItsOwnRunEvenWithTheSameRunId() {
-		seedSuspended(TENANT_A, USER_A, SESSION_A);
-		seedSuspended(TENANT_B, USER_B, SESSION_B);
+		seedSuspended(TENANT_A, USER_A, SESSION_A, RUN_A);
+		seedSuspended(TENANT_B, USER_B, SESSION_B, RUN_B);
 
 		ResponseEntity<?> forB;
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B, USER_B)) {
-			forB = controller().resume(RUN_ID);
+			forB = controller().resume(RUN_B);
 		}
 		assertThat(forB.getStatusCode().value()).as("B 自己的续跑必须受理").isEqualTo(202);
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B, USER_B)) {
-			assertThat(this.store.get(RUN_ID).getStatus()).as("B 推进的是自己那一轮").isEqualTo(RunSnapshot.RUNNING);
+			assertThat(this.store.get(RUN_B).getStatus()).as("B 推进的是自己那一轮").isEqualTo(RunSnapshot.RUNNING);
 		}
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A, USER_A)) {
-			assertThat(this.store.get(RUN_ID).getStatus()).as("A 的状态不得被 B 的续跑改动")
+			assertThat(this.store.get(RUN_A).getStatus()).as("A 的状态不得被 B 的续跑改动")
 				.isEqualTo(RunSnapshot.SUSPENDED);
-			assertThat(this.fake.string(this.store.runLeaseKey(RUN_ID))).as("B 不得持有/改动 A 的续跑租约").isNull();
+			assertThat(this.fake.string(this.store.runLeaseKey(RUN_A))).as("B 不得持有/改动 A 的续跑租约").isNull();
 		}
-		verify(this.chatService).driveResumed(eq(RUN_ID), eq(SESSION_B), any(AiContext.class), any(), same(this.emitter));
+		verify(this.chatService).driveResumed(eq(RUN_B), eq(SESSION_B), any(AiContext.class), any(), same(this.emitter));
 
 		ResponseEntity<?> forA;
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A, USER_A)) {
-			forA = controller().resume(RUN_ID);
+			forA = controller().resume(RUN_A);
 		}
 		assertThat(forA.getStatusCode().value()).as("A 自己的续跑照常按契约受理").isEqualTo(202);
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A, USER_A)) {
-			assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.RUNNING);
+			assertThat(this.store.get(RUN_A).getStatus()).isEqualTo(RunSnapshot.RUNNING);
 		}
-		verify(this.chatService).driveResumed(eq(RUN_ID), eq(SESSION_A), any(AiContext.class), any(), same(this.emitter));
+		verify(this.chatService).driveResumed(eq(RUN_A), eq(SESSION_A), any(AiContext.class), any(), same(this.emitter));
 	}
 
 	// ───────────────────────── helpers ─────────────────────────
 
-	private void seedSuspendedPending(long tenantId, long userId, String sessionId) {
+	private void seedSuspendedPending(long tenantId, long userId, String sessionId, String runId) {
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(tenantId, userId)) {
-			this.store.create(RUN_ID, sessionId, AiContext.empty(), List.of(new UserMessage("请执行导出")), this.codec,
+			this.store.create(runId, sessionId, AiContext.empty(), List.of(new UserMessage("请执行导出")), this.codec,
 					7L, "test-model", new RunSnapshot.FrozenParams(null, null, 4096, false), "client-test", "请执行导出", 1000L);
-			RunSnapshot snapshot = this.store.get(RUN_ID);
+			RunSnapshot snapshot = this.store.get(runId);
 			snapshot.setStatus(RunSnapshot.SUSPENDED);
 			this.store.save(snapshot);
 			PendingToolCall pending = new PendingToolCall();
@@ -213,15 +221,15 @@ class ResumeCrossTenantSameRunIdTest {
 			pending.setArguments("{}");
 			pending.setKind(PendingToolCall.KIND_CONFIRM);
 			pending.setStatus(PendingToolCall.PENDING);
-			this.store.putPending(RUN_ID, pending);
+			this.store.putPending(runId, pending);
 		}
 	}
 
-	private void seedSuspended(long tenantId, long userId, String sessionId) {
+	private void seedSuspended(long tenantId, long userId, String sessionId, String runId) {
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(tenantId, userId)) {
-			this.store.create(RUN_ID, sessionId, AiContext.empty(), List.of(new UserMessage("请执行导出")), this.codec,
+			this.store.create(runId, sessionId, AiContext.empty(), List.of(new UserMessage("请执行导出")), this.codec,
 					7L, "test-model", new RunSnapshot.FrozenParams(null, null, 4096, false), "client-test", "请执行导出", 1000L);
-			RunSnapshot snapshot = this.store.get(RUN_ID);
+			RunSnapshot snapshot = this.store.get(runId);
 			snapshot.setStatus(RunSnapshot.SUSPENDED);
 			this.store.save(snapshot);
 		}

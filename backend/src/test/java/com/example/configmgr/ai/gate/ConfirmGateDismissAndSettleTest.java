@@ -11,6 +11,7 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.FrontendToolGuard;
@@ -45,7 +46,9 @@ import static org.mockito.Mockito.when;
  */
 class ConfirmGateDismissAndSettleTest {
 
-	private static final String RUN_ID = "run-dismiss-settle";
+	private static final String SESSION_ID = "sess-1";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "dismiss-settle");
 
 	private static final String CALL_ID = "call-form";
 
@@ -82,7 +85,7 @@ class ConfirmGateDismissAndSettleTest {
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any())).thenAnswer(invocation -> (AutoCloseable) () -> {
 		});
-		RunSnapshot snapshot = this.store.seedRun(RUN_ID, "sess-1");
+		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setTenantId(TENANT_ID);
 		snapshot.setUserId(USER_ID);
 		this.store.save(snapshot);

@@ -7,6 +7,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -18,6 +19,16 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <b>取消信号的 TTL 与会话同寿</b>（600s → 会话内容 TTL，默认 26h）。
  */
 class SessionKeyRegistryTest {
+
+	private static final String CID = "conv-session-registry";
+
+	private static final String RUN_ID = TestRunIds.of(CID, "session-registry");
+
+	private static final String OTHER_RUN_ID = TestRunIds.of(CID, "session-registry-other");
+
+	private static final String CANCEL_RUN = TestRunIds.of(CID, "cancel-flag");
+
+	private static final String CANCEL_RUN_2 = TestRunIds.of(CID, "cancel-flag-2");
 
 	private final AiProperties properties = new AiProperties();
 
@@ -96,14 +107,40 @@ class SessionKeyRegistryTest {
 		RunStore store = new RunStore(new FakeLeaseRedis().redis,
 				this.properties);
 		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.READ))
-			.extracting(builder -> builder.apply("r1"))
-			.containsExactly(store.reqKey("r1"), store.decidedKey("r1"), store.fenceKey("r1"),
-					store.runLeaseEpochKey("r1"), CancellationRegistry.cancelKey("r1"));
+			.extracting(builder -> builder.apply(RUN_ID))
+			.containsExactly(store.reqKey(RUN_ID), store.decidedKey(RUN_ID), store.fenceKey(RUN_ID),
+					store.runLeaseEpochKey(RUN_ID), CancellationRegistry.cancelKey(RUN_ID));
 		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.HEARTBEAT))
-			.extracting(builder -> builder.apply("r1"))
-			.containsExactly(store.runKey("r1"), store.runStateKey("r1"), store.pendingKey("r1"), store.seqKey("r1"),
-					store.xeventsKey("r1"), RunStore.runScopedKey(RedisFrameStore.XTRIM_PREFIX, "r1"),
-					store.uiSnapshotKey("r1"), store.uiSnapshotVersionKey("r1"), store.terminalOutboxKey("r1"));
+			.extracting(builder -> builder.apply(RUN_ID))
+			.containsExactly(store.runKey(RUN_ID), store.runStateKey(RUN_ID), store.pendingKey(RUN_ID),
+					store.seqKey(RUN_ID), store.xeventsKey(RUN_ID),
+					RunStore.runScopedKey(RedisFrameStore.XTRIM_PREFIX, RUN_ID), store.uiSnapshotKey(RUN_ID),
+					store.uiSnapshotVersionKey(RUN_ID), store.terminalOutboxKey(RUN_ID));
+	}
+
+	/**
+	 * 取号计数器登记为 <b>per-run</b>：同一会话的两轮得到两个键，且与 LeaseService 的实际推导逐字一致。
+	 *
+	 * <p>若登记表仍按 tag 拼计数器（{@code ai:lease:epoch:{c:<cid>}}），同会话多轮会共用一条
+	 * fence 线；登记键与实际取号键分叉则会让续期/删除作用在空键上。
+	 */
+	@Test
+	void epochEntryIsPerRun() {
+		RunStore store = new RunStore(new FakeLeaseRedis().redis, this.properties);
+		Function<String, String> epochBuilder = SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.READ)
+			.stream()
+			.filter(builder -> builder.apply(RUN_ID).startsWith(LeaseService.EPOCH_PREFIX))
+			.findFirst()
+			.orElseThrow(() -> new AssertionError("取号计数器必须登记在读侧续期面"));
+
+		String epochA = epochBuilder.apply(RUN_ID);
+		String epochB = epochBuilder.apply(OTHER_RUN_ID);
+
+		assertThat(epochA).as("登记的 per-run 取号键 = RunStore 的计数器键").isEqualTo(store.runLeaseEpochKey(RUN_ID));
+		assertThat(epochB).isEqualTo(store.runLeaseEpochKey(OTHER_RUN_ID));
+		assertThat(epochA).as("同会话不同 run 不得共用一个计数器").isNotEqualTo(epochB);
+		assertThat(epochA).as("登记键必须与 LeaseService 实际推导逐字一致")
+			.isEqualTo(LeaseService.epochKeyFor(store.runLeaseKey(RUN_ID)));
 	}
 
 	@Test
@@ -124,11 +161,11 @@ class SessionKeyRegistryTest {
 		FakeLeaseRedis fake = new FakeLeaseRedis();
 		CancellationRegistry registry = new CancellationRegistry(fake.redis, this.properties);
 
-		registry.cancel("run-cancel", "inst-a");
+		registry.cancel(CANCEL_RUN, "inst-a");
 
-		assertThat(fake.string(CancellationRegistry.cancelKey("run-cancel"))).as("权威标志已写")
+		assertThat(fake.string(CancellationRegistry.cancelKey(CANCEL_RUN))).as("权威标志已写")
 			.isEqualTo("inst-a");
-		assertThat(fake.expiry(CancellationRegistry.cancelKey("run-cancel")))
+		assertThat(fake.expiry(CancellationRegistry.cancelKey(CANCEL_RUN)))
 			.as("取消信号随会话共亡（原 600s = total-budget×2；现为口子 24h + 固定 2h 宽限）")
 			.isEqualTo(Duration.ofHours(26));
 	}
@@ -140,9 +177,9 @@ class SessionKeyRegistryTest {
 		FakeLeaseRedis fake = new FakeLeaseRedis();
 		CancellationRegistry registry = new CancellationRegistry(fake.redis, custom);
 
-		registry.cancel("run-cancel-2", "inst-a");
+		registry.cancel(CANCEL_RUN_2, "inst-a");
 
-		assertThat(fake.expiry(CancellationRegistry.cancelKey("run-cancel-2")))
+		assertThat(fake.expiry(CancellationRegistry.cancelKey(CANCEL_RUN_2)))
 			.as("口子 6h ⇒ 内容 8h（固定 2h 宽限）")
 			.isEqualTo(Duration.ofHours(8));
 	}

@@ -54,9 +54,9 @@ import static org.mockito.Mockito.when;
  */
 class ResumeSystemRestoreTest {
 
-	private static final String RUN_ID = "run-system-restore";
-
 	private static final String SESSION_ID = "s-system-restore";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "system-restore");
 
 	private final AiProperties properties = new AiProperties();
 

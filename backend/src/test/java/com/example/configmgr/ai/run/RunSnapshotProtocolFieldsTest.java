@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class RunSnapshotProtocolFieldsTest {
 
-    private static final String RUN_ID = "run-protocol-fields";
+    private static final String RUN_ID = TestRunIds.of("conv-protocol-fields", "protocol-fields");
 
     private final FakeLeaseRedis fake = new FakeLeaseRedis();
 

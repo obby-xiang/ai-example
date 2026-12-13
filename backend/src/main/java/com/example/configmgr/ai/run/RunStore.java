@@ -79,12 +79,12 @@ import java.util.concurrent.atomic.AtomicLong;
  * <b>无绝对上限</b>：每次写键/心跳都把该键重新养满一个 TTL，
  * 挂起等待期间的心跳按<b>约 60s 的资源档</b>续期（2s 那一拍只管心跳帧/取消发现/租约）——
  * 会话活着，卡的后台数据就活着。
- * <p><b>hash tag（B23L1 批① Cluster 硬阻断；租户任务2 起 tag 含身份）</b>：run 级键的"一轮 16 键"<b>全部</b>带
- * {@code {<tenantId>:<userId>:run:<runId>}} tag（如 {@code ai:run:{1:101:run:<runId>}}），
- * 见 {@link #runTag(String)} —— 身份不可用时拼键直接失败，不存在无身份 run 键；
- * 既是 {@code FENCED_SET} / {@code IDEM_PUSH} 两条多键脚本的同槽前提，也让 {@link #deleteRun}
- * 的 16 键 {@code DEL} 回到"一条命令、原子生效"。{@code ai:cancel:} 与认领共用同一 tag，
- * 供取消检查与 claim 原子推进；{@code ai:beat:} 只进单键命令、不加 tag。下文的键形为可读性省去 tag。</p>
+ * <p><b>hash tag（B3c·R31 会话槽）</b>：run 级键的"一轮 16 键"<b>全部</b>带
+ * {@code {c:<escaped-conversationId>}} tag（如 {@code ai:run:{c:<cid>}:<runId>}），
+ * 见 {@link #runTag(String)} —— runId 非法时拼键直接失败，不存在无归属 run 键；
+ * 既是多键脚本的同槽前提，也让 {@link #deleteRun} 的 16 键 {@code DEL} 回到"一条命令、原子生效"。
+ * {@code ai:cancel:} 与认领共用同一 tag，供取消检查与 claim 原子推进；{@code ai:beat:} 只进单键命令、
+ * 不加 tag。下文的键形为可读性省去 tag。</p>
  * <ul>
  * <li>{@code ai:run:<runId>} STRING（JSON）—— {@link RunSnapshot}：完整请求历史 +
  * 挂起中的 {@code assistant(tool_calls)} + 状态 + 上下文；</li>
@@ -113,7 +113,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <li>{@code ai:decided:<runId>} HASH（field=toolCallId，value={@code <status>|<atMs>|<instanceId>}）——
  * <b>决策 guard / WAL</b>：新决策与完整 pending 由 {@code DECIDE_PENDING} 同槽原子写入；
  * 另一实例已落 guard、本实例条目仍为 PENDING 的半状态由同值条件修补收敛（WAL 补齐）；</li>
- * <li>{@code ai:lease:run:<runId>} STRING（value={@code <epoch>|<instanceId>}，TTL 30s；带含身份的 run tag）——
+ * <li>{@code ai:lease:run:<runId>} STRING（value={@code <epoch>|<instanceId>}，TTL 30s；带会话槽 run tag）——
  * <b>续跑权租约</b>（B23L1 批②a；{@link LeaseService}）：持租者才是本轮的续跑主人，
  * 续租失败即被别的实例接管；</li>
  * <li>{@code ai:fence:run:<runId>} STRING —— <b>fence</b>：已落库的最大 epoch。
@@ -252,7 +252,7 @@ public class RunStore {
     private final AtomicLong recoveryReconcileOffset = new AtomicLong();
 
     /**
-     * 轻量 run 状态键前缀（{@code ai:runstate:{<tenantId>:<userId>:run:<runId>}}）。
+     * 轻量 run 状态键前缀（{@code ai:runstate:{c:<escaped-conversationId>}:<runId>}）。
      *
      * <p>与快照/待决/台账等 run 级键<b>同 hash tag</b>：因此能进同一条状态写 Lua（同槽，不
      * {@code CROSSSLOT}），也能随 {@link #deleteRun} 的原子 {@code DEL} 族一起消失。
@@ -351,7 +351,7 @@ public class RunStore {
      * <p>与 {@link #BEAT_PREFIX} 的分工：心跳只写 {@code ai:beat}，业务帧只写 {@code ai:activity}
      * （读取侧再看事件日志尾部）—— 于是"进程还在发心跳、业务已卡死"不会被当成活轮。
      *
-     * <p>键形是<b>裸前缀</b>（不带 {@code {run:<runId>}} tag），与 {@code ai:beat} 同类：只进单键
+     * <p>键形是<b>裸前缀</b>（不带 run 会话槽 tag），与 {@code ai:beat} 同类：只进单键
      * 命令、不进 {@link #deleteRun} 的原子 {@code DEL} 族，按 session-ttl 自清。
      */
     public static final String ACTIVITY_PREFIX = "ai:activity:";
@@ -427,7 +427,7 @@ public class RunStore {
     public static final String SEQ_PREFIX = "ai:seq:";
 
     /**
-     * UI 恢复快照键前缀（{@code ai:uisnap:{run:<runId>}}）。
+     * UI 恢复快照键前缀（{@code ai:uisnap:{c:<escaped-conversationId>}:<runId>}）。
      *
      * <p>与 {@code ai:run} <b>同 tag、同槽、同 TTL</b>：快照整体替换，读方只认这一份；
      * 写入与帧归档由原子落档脚本在同一次执行里完成（候选快照随帧号占位一起提交，失败不物化）。
@@ -435,14 +435,14 @@ public class RunStore {
     public static final String UI_SNAPSHOT_PREFIX = "ai:uisnap:";
 
     /**
-     * UI 快照版本键前缀（{@code ai:uiver:{run:<runId>}}）。
+     * UI 快照版本键前缀（{@code ai:uiver:{c:<escaped-conversationId>}:<runId>}）。
      *
      * <p>与快照同槽同寿：CAS/fence 对账读它，避免"快照已换、版本没动"的假新鲜。
      */
     public static final String UI_SNAPSHOT_VERSION_PREFIX = "ai:uiver:";
 
     /**
-     * 终态待转发 outbox 键（{@code ai:termout:{run:<runId>}}，HASH）。
+     * 终态待转发 outbox 键（{@code ai:termout:{c:<escaped-conversationId>}:<runId>}，HASH）。
      *
      * <p>字段：{@code payload}（{@link TerminalOutbox} JSON）、{@code state}
      * （{@link TerminalOutbox#PENDING} / {@link TerminalOutbox#HISTORY_WRITTEN}）、{@code runEpoch}。
@@ -1532,7 +1532,7 @@ public class RunStore {
      * <b>同槽批量续期</b>（RTT 收口）：一条 {@code EVAL} 续完整组键，替代逐键 {@code EXPIRE}。
      *
      * <p><b>为什么可以合批</b>：run 级续期面的键（含取消标志）都带同一个 hash tag
-     * （{@code {<tenantId>:<userId>:run:<runId>}} ⇒ 同一槽），Cluster 下多键脚本合法；
+     * （{@code {c:<escaped-conversationId>}} ⇒ 同一槽），Cluster 下多键脚本合法；
      * 其它不带 tag 的读取键仍按槽分组单独续期，不与这些键混用。
      *
      * <p><b>逐键隔离</b>：脚本内每个键用 {@code redis.pcall} 包裹，单键失败（WRONGTYPE 等）只把该位标成
@@ -1631,47 +1631,23 @@ public class RunStore {
     }
 
     /**
-     * run 级键族的 <b>hash tag</b>（B23L1 批① Cluster 硬阻断 / R1-02·R1-03·R1-05）：
-     * {@code {run:<runId>}}。
+     * run 级键族的 <b>hash tag</b>（B3c·R31）：{@code {c:<escaped-conversationId>}}。
      *
      * <h2>为什么同一轮的键必须同槽</h2>
      * 原生 Redis Cluster 下一条 {@code EVAL} 的 KEYS 必须落在同一槽，否则整条命令回
-     * {@code CROSSSLOT}。本仓有两条多键脚本压在"一轮的几个键"上：
-     * <ul>
-     * <li>{@link #FENCED_SET_SCRIPT}（快照 + fence）—— 跨槽就是<b>持租后每次写快照都抛</b>（500）；</li>
-     * <li>{@link #IDEM_PUSH_SCRIPT}（台账 + 幂等索引）—— 跨槽炸在<b>不可撤销的副作用已经发生之后</b>。</li>
-     * </ul>
-     * 两者共用<b>同一个</b> tag，才不会引入第二套键名；{@link #deleteRun} 的多键 {@code DEL} 也随同一
-     * tag 落回一个槽（同槽 ⇒ 一条命令原子生效）。
+     * {@code CROSSSLOT}。本仓的多键脚本都压在"一轮的几个键"上（快照 + fence、台账 + 幂等索引、
+     * 租约 + 取号 + fence）；{@link #deleteRun} 的多键 {@code DEL} 也随同一 tag 落回一个槽
+     * （同槽 ⇒ 一条命令原子生效）。tag 只含会话槽，runId 放在 tag 之后；runId 自带会话
+     * （{@link com.example.configmgr.ai.run.RunIds}），不再把租户/用户身份编码进键。
      *
-     * <h2>同槽的第三个用处：取号</h2>
-     * run 租约的计数器（{@code ai:lease:epoch:{run:<runId>}}，见 {@link #runLeaseEpochKey(String)}）
-     * 也带这个 tag ⇒ {@code INCR} 与 {@code SET} 能回到同一条 Lua（号与占用必须同序，
-     * 否则迟到者会用比 fence 更小的号占住租约，让这一轮永久写不进去）。
-     *
-     * <h2>tag 形态（租户任务2：tag 同时含身份与 runId）</h2>
-     * {@code ai:run:{<tenantId>:<userId>:run:<runId>}} —— tag 放在前缀之后，前缀本身保持可 grep
-     * （{@link SessionKeyRegistry} 的登记锚点、运维面 {@code keys} 段都按前缀看）。
-     *
-     * <p><b>为什么 tag 里必须有身份</b>：runId 不是跨租户唯一性证明 —— 两个租户各自生成同形 runId
-     * 是合法且必然的。tag 只有 runId 时，后建的一方会读到别人的快照、{@link #deleteRun} 会删掉
-     * 别人那一轮的 16 键。身份进 tag 之后，同 id 不同身份落在两个键上，读写删天然分开。
-     *
-     * <p><b>无身份上下文</b>：拼键直接失败（不存在无身份 run 键）。
+     * <p><b>无会话 / 非法 runId</b>：拼键直接失败（不存在无归属 run 键）。
      */
     public static String runTag(String runId) {
         return RunKeyScope.tag(runId);
     }
 
     /**
-     * 显式身份的 run tag（按记录恢复身份的路径用；不读线程上下文）。
-     */
-    public static String runTag(long tenantId, long userId, String runId) {
-        return RunKeyScope.tag(tenantId, userId, runId);
-    }
-
-    /**
-     * run 级键名的<b>唯一拼接口</b>：{@code <prefix>{[<tenantId>:<userId>:]run:<runId>}}。
+     * run 级键名的<b>唯一拼接口</b>：{@code <prefix>{c:<cid>}:<runId>}。
      *
      * <p>所有"多键脚本/多键 DEL 会碰到"的 run 级键都从这里出（见 {@link #runTag(String)} 的清单）；
      * 只有单键命令使用的键才允许留在裸前缀上。
@@ -1680,19 +1656,12 @@ public class RunStore {
         return RunKeyScope.scoped(prefix, runId);
     }
 
-    /**
-     * 显式身份的 run 级键（系统恢复/续跑/取消收尾：身份来自记录，不来自线程）。
-     */
-    public static String runScopedKey(String prefix, long tenantId, long userId, String runId) {
-        return RunKeyScope.scoped(prefix, tenantId, userId, runId);
-    }
-
     public String runKey(String runId) {
         return runScopedKey(RUN_PREFIX, runId);
     }
 
     /**
-     * 轻量状态键名（{@code ai:runstate:{run:<runId>}}；与快照同 tag ⇒ 同槽）。
+     * 轻量状态键名（{@code ai:runstate:{c:<escaped-conversationId>}:<runId>}；与快照同 tag ⇒ 同槽）。
      *
      * <p>只装一个状态串，供判活/取消优先守卫读取：不必反序列化整份快照。读取一律走
      * {@link #runStatus(String)}（状态键缺失时回退快照），不要在别处直接 {@code GET}。
@@ -1732,7 +1701,7 @@ public class RunStore {
     }
 
     /**
-     * 幂等索引的 HASH 键名（{@code ai:idem:{run:<runId>}}；与台账同槽）。
+     * 幂等索引的 HASH 键名（{@code ai:idem:{c:<escaped-conversationId>}:<runId>}；与台账同槽）。
      */
     public String idemKey(String runId) {
         return runScopedKey(IDEM_PREFIX, runId);
@@ -1749,28 +1718,28 @@ public class RunStore {
     }
 
     /**
-     * 已发放最大业务序号的键名（{@code ai:seq:{run:<runId>}}；诊断/取证可直读）。
+     * 已发放最大业务序号的键名（{@code ai:seq:{c:<escaped-conversationId>}:<runId>}；诊断/取证可直读）。
      */
     public String seqKey(String runId) {
         return runScopedKey(SEQ_PREFIX, runId);
     }
 
     /**
-     * UI 恢复快照键名（{@code ai:uisnap:{run:<runId>}}；与 {@code ai:run} 同槽同寿）。
+     * UI 恢复快照键名（{@code ai:uisnap:{c:<escaped-conversationId>}:<runId>}；与 {@code ai:run} 同槽同寿）。
      */
     public String uiSnapshotKey(String runId) {
         return runScopedKey(UI_SNAPSHOT_PREFIX, runId);
     }
 
     /**
-     * UI 快照版本键名（{@code ai:uiver:{run:<runId>}}；与快照同槽同寿）。
+     * UI 快照版本键名（{@code ai:uiver:{c:<escaped-conversationId>}:<runId>}；与快照同槽同寿）。
      */
     public String uiSnapshotVersionKey(String runId) {
         return runScopedKey(UI_SNAPSHOT_VERSION_PREFIX, runId);
     }
 
     /**
-     * 终态 outbox 键名（{@code ai:termout:{run:<runId>}}；与 {@code ai:run} 同槽同寿）。
+     * 终态 outbox 键名（{@code ai:termout:{c:<escaped-conversationId>}:<runId>}；与 {@code ai:run} 同槽同寿）。
      */
     public String terminalOutboxKey(String runId) {
         return runScopedKey(TERMINAL_OUTBOX_PREFIX, runId);
@@ -2095,25 +2064,25 @@ public class RunStore {
     }
 
     /**
-     * 请求帧已发位的 HASH 键名（{@code ai:req:{run:<runId>}}）。
+     * 请求帧已发位的 HASH 键名（{@code ai:req:{c:<escaped-conversationId>}:<runId>}）。
      */
     public String reqKey(String runId) {
         return runScopedKey(REQ_PREFIX, runId);
     }
 
     /**
-     * 决策 guard / WAL 的 HASH 键名（{@code ai:decided:{run:<runId>}}）。
+     * 决策 guard / WAL 的 HASH 键名（{@code ai:decided:{c:<escaped-conversationId>}:<runId>}）。
      */
     public String decidedKey(String runId) {
         return runScopedKey(DECIDED_PREFIX, runId);
     }
 
     /**
-     * 续跑权租约键名（{@code ai:lease:run:{run:<runId>}}；批②b 的 ResumeService 接线用同一个入口）。
+     * 续跑权租约键名（{@code ai:lease:run:{c:<escaped-conversationId>}:<runId>}；批②b 的 ResumeService 接线用同一个入口）。
      *
      * <p>租约只进<b>单键</b>脚本（ACQUIRE/RENEW/VERIFY/RELEASE），本不需要同槽；带 tag 是因为它属于
      * {@link #deleteRun} 的"一轮 16 键"—— 同 tag 才能把轮次回收收成<b>一条</b>原子的 {@code DEL}。
-     * 键形里含 runId 之外的字符，反解必须走 {@link #runIdFromLeaseKey(String)}（只认带身份的当前键形），
+     * 键形里含 runId 之外的字符，反解必须走 {@link #runIdFromLeaseKey(String)}（只认会话槽当前键形），
      * 不要在别处 {@code substring} 猜。
      */
     public String runLeaseKey(String runId) {
@@ -2121,7 +2090,7 @@ public class RunStore {
     }
 
     /**
-     * 本轮<b>取号计数器</b>键名：{@code ai:lease:epoch:{run:<runId>}}（与租约键同槽）。
+     * 本轮<b>取号计数器</b>键名：{@code ai:lease:epoch:{c:<escaped-conversationId>}:<runId>}（与租约键同槽）。
      *
      * <p>为什么需要它：fencing 比较的是"这一轮的 epoch 与这一轮的 fence"，
      * 只有<b>与租约键同槽</b>的计数器才能被塞进抢租脚本的同一个原子步里；号与占用一旦分开，
@@ -2144,12 +2113,12 @@ public class RunStore {
     /**
      * 从续跑租约键反解 runId（{@code ConfirmGate#runIdOf} 的唯一取用口）。
      *
-     * <p>只认带身份的当前键形 {@code ai:lease:run:{<tenantId>:<userId>:run:<runId>}}
-     * （{@link RunKeyScope#parseScopedKey}）：不带身份 tag 的键一律返回 {@code null}
-     * —— 判据退化比猜一个 runId 安全（不会把未识别的键误判成别人的轮次）。
+     * <p>只认当前键形 {@code ai:lease:run:{c:<escaped-cid>}:<runId>}
+     * （{@link RunKeyScope#parseScopedKey}）：无 tag、旧身份 tag、tag 与 runId 不一致的键一律返回
+     * {@code null} —— 判据退化比猜一个 runId 安全（不会把未识别的键误判成别人的轮次）。
      *
-     * <p><b>身份口径</b>：本方法只回答 runId（调用方已经在自己的身份作用域里）。需要"键属于哪个身份"
-     * 的路径走 {@link #runRefFromLeaseKey(String)} —— 无身份 tag 的键在那里同样返回 {@code null}。
+     * <p><b>身份口径</b>：本方法只回答 runId（身份一律由 runId 对应的会话记录提供）。
+     * 需要会话槽的路径走 {@link #runRefFromLeaseKey(String)} —— 不匹配的键在那里同样返回 {@code null}。
      *
      * @return runId；键不匹配/为空返回 {@code null}（调用方按"没有可靠判据"处理）
      */
@@ -2159,16 +2128,17 @@ public class RunStore {
     }
 
     /**
-     * 从续跑租约键反解<b>身份 + runId</b>（系统恢复/跨实例接管按记录恢复身份的唯一入口）。
+     * 从续跑租约键反解<b>会话槽 + runId</b>（系统恢复/跨实例接管按记录恢复身份的唯一入口）。
      *
-     * @return 复合归属；不带身份 tag 的键返回 {@code null} —— 无归属键不得被猜成任何身份
+     * @return 会话槽归属；无 tag、旧身份 tag、tag 与 runId 不一致的键返回 {@code null}
+     * —— 无归属键不得被猜成任何会话
      */
     public static RunKeyScope.RunRef runRefFromLeaseKey(String key) {
         return key == null ? null : RunKeyScope.parseScopedKey(LEASE_RUN_PREFIX, key);
     }
 
     /**
-     * fence 键名（{@code ai:fence:run:{run:<runId>}}；与快照同槽 = FENCED_SET 的前提）。
+     * fence 键名（{@code ai:fence:run:{c:<escaped-conversationId>}:<runId>}；与快照同槽 = FENCED_SET 的前提）。
      */
     public String fenceKey(String runId) {
         return runScopedKey(FENCE_RUN_PREFIX, runId);
@@ -2189,17 +2159,12 @@ public class RunStore {
      *
      * <h2>失败语义</h2>
      * 首笔快照是这一轮<b>唯一的持久面</b>：写不进去就没有重挂、没有续跑、没有取消终态可落。
-     * 因此本方法<b>显式判定</b>那一笔写，失败即失败：
+     * 本方法用<b>原子 create-if-absent</b> 写首笔快照，失败即失败：
      * <ul>
-     * <li>被写口拒写（当前快照已是取消态 / 本实例对该轮无续跑权）⇒ 抛
-     *     {@link AiStateUnavailableException}；</li>
-     * <li>Redis 写异常（序列化/连接/脚本失败）⇒ 同一异常类型上抛（由 {@link #persist} 抛出）；</li>
-     * <li>首笔快照<b>之前</b>先原子登记会话→run 索引；该写失败 ⇒ 直接抛
-     *     {@link AiStateUnavailableException}，<b>没有快照</b>（不会留下"有快照但销毁发现不了"的轮）；</li>
-     * <li>索引已登记、首笔快照被拒写/写异常 ⇒ 同一异常类型上抛；索引成员可能指向既有取消态快照，
-     *     也可能成为无快照的死成员 —— 枚举按快照缺失/归属跳过，并随 TTL 收敛；</li>
-     * <li>全局 {@code ai:runs} 是恢复发现面：首笔快照落库后<b>在本方法内</b> best-effort 补写，
-     *     失败只 WARN，不升级成请求失败（下一次创建/恢复会再补）。</li>
+     * <li>runId 非法，或 runId 自带的会话与 sessionId 不一致 ⇒ {@link IllegalArgumentException}；</li>
+     * <li>快照已存在（并发创建者/他身份记录）⇒ {@link IllegalStateException}，<b>绝不覆盖</b>；</li>
+     * <li>Redis 写异常（序列化/连接/脚本失败）⇒ {@link AiStateUnavailableException}；</li>
+     * <li>只有 created=true 才补写 session→run / {@code ai:runs} 索引；created=false 不得用调用方快照盲补索引。</li>
      * </ul>
      *
      * <p>{@code create} 与 {@link #createWithRequestExtraBody} 都用于<b>新建</b>快照：冻结请求扩展
@@ -2212,8 +2177,9 @@ public class RunStore {
      * @param clientRequestId 前端在 /chat 发送前生成、并存于本页签镜像的请求 id
      * @param requestText     本轮用户请求原文（必须非空白）
      * @param turnStartedAtMs 本轮请求起点（epoch ms，&gt; 0）
-     * @throws AiStateUnavailableException 首笔快照未落库
-     * @throws IllegalArgumentException    缺身份/请求原文/请求起点，或未冻结参数
+     * @throws AiStateUnavailableException 首笔快照未落库（Redis 写失败）
+     * @throws IllegalStateException       快照已存在（原子条件创建未写入，绝不覆盖）
+     * @throws IllegalArgumentException    runId/sessionId 不一致、缺身份/请求原文/请求起点，或未冻结参数
      */
     public RunSnapshot create(String runId, String sessionId, AiContext context, List<Message> history,
                               MessageJsonCodec codec, Long providerId, String modelId, RunSnapshot.FrozenParams frozen,
@@ -2235,17 +2201,19 @@ public class RunStore {
                                                  Map<String, Object> requestExtraBody, String clientRequestId, String requestText, long turnStartedAtMs,
                                                  String reasoningEffort, boolean reasoningReplayEnabled) {
         validateInitialSnapshot(runId, modelId, requestText, turnStartedAtMs, frozen);
+        String conversationId = RunIds.conversationIdOf(runId);
+        if (!Objects.equals(conversationId, sessionId)) {
+            throw new IllegalArgumentException("runId conversation must equal sessionId runId=" + runId
+                    + " conversationId=" + conversationId + " sessionId=" + sessionId);
+        }
         TenantUser identity = RequestContextUtils.require();
         RunSnapshot snapshot = newInitialSnapshot(runId, sessionId, context, history, codec, providerId, modelId,
                 frozen, requestExtraBody, clientRequestId, requestText, turnStartedAtMs, identity);
         snapshot.freezeReasoningPolicies(reasoningEffort, reasoningReplayEnabled);
-        registerSessionRun(runId, sessionId, identity);
-        primeRunIndexRepair(snapshot, runId);
-        if (!isPersist(snapshot)) {
-            throw new AiStateUnavailableException("Failed to write run snapshot " + runId
-                    + " (initial snapshot write refused: current snapshot is cancelled or this instance lacks resume authority)");
+        if (!isCreatedIfAbsent(snapshot)) {
+            throw new IllegalStateException("Run snapshot already exists or was not created; refusing to overwrite runId="
+                    + runId);
         }
-        addRunIndexBestEffort(snapshot, runId);
         return snapshot;
     }
 
@@ -2286,20 +2254,6 @@ public class RunStore {
         snapshot.setCreatedBy(this.instanceId);
         snapshot.setCreatedAtMs(System.currentTimeMillis());
         return snapshot;
-    }
-
-    private void registerSessionRun(String runId, String sessionId, TenantUser identity) {
-        if (StringUtils.isBlank(sessionId)) {
-            return;
-        }
-        try {
-            this.redis.execute(SESSION_RUNS_REGISTER_SCRIPT,
-                    List.of(sessionRunsKey(sessionId, identity.tenantId(), identity.userId())), runId,
-                    String.valueOf(ttlFor(runId).toMillis()));
-        } catch (Exception ex) {
-            throw new AiStateUnavailableException("Failed to register session->run index sessionId=" + sessionId
-                    + " runId=" + runId, ex);
-        }
     }
 
     /**
@@ -2364,10 +2318,10 @@ public class RunStore {
      * 由调用方改读并发那一份（不得用信封快照覆盖）。
      *
      * <h2>与 {@link #save} 同一套守卫</h2>
-     * 身份键由<b>记录身份</b>拼（{@link #openSnapshotWriteScope}：错身份直接拒写，无记录身份同样拒写
-     * —— 没有无身份命名空间）；续跑权只读（LOST/UNAVAILABLE）、持租时 fence 陈旧、快照已存在 ⇒ 都不写。
-     * 创建成功后与 {@link #save} 走同一段联动（session→current、会话→run 索引原子补登记），
-     * 并<b>在本方法内</b> best-effort 补写全局 {@code ai:runs} 恢复索引（发现面的自愈入口）。
+     * 键由 runId 的会话槽拼（{@code {c:<escaped-conversationId>}:<runId>}）；写作用域由<b>记录身份</b>约束
+     * （{@link #openSnapshotWriteScope}：错身份直接拒写，无记录身份同样拒写 —— 没有无身份命名空间）。
+     * 续跑权只读（LOST/UNAVAILABLE）、持租时 fence 陈旧、快照已存在 ⇒ 都不写。
+     * 只有 created=true 才走 {@link #afterSnapshotWrite} 与索引补写；created=false 不得用调用方快照盲补索引。
      *
      * @return {@code true} = 本次创建并落库；{@code false} = 已有快照（不覆盖）或无写权限
      */
@@ -2423,9 +2377,8 @@ public class RunStore {
             return false;
         }
         if (created <= 0L) {
-            // 快照已存在（并发创建者/已恢复过）：不是本方法的写，但恢复发现面可能缺这一条
-            // （create 的 SADD 曾失败）。这里补一次 = 恢复路径的自愈入口（低频，不在热路径）。
-            addRunIndexBestEffort(snapshot, runId);
+            // 已有快照（并发创建者/已恢复过）：本方法没有写入，也<b>不得</b>用调用方快照盲补索引
+            // （调用方可能是另一身份；索引必须来自实际记录并校验 owner）。
             return false;
         }
         afterSnapshotWrite(snapshot, runId);
@@ -3893,7 +3846,11 @@ public class RunStore {
     }
 
     /**
-     * 读一轮快照（{@code ai:run:{run:<runId>}}）。
+     * 读一轮快照（{@code ai:run:{c:<escaped-conversationId>}:<runId>}）。
+     *
+     * <p><b>显式要求身份</b>（B3c·R31）：run 级键只按 runId 自带的会话槽拼，不再含身份；
+     * 无身份线程必须先建立身份作用域，否则直接失败，不得读共享会话槽记录。读到记录后仍按
+     * 记录身份复核（{@link #readSnapshot}）。
      *
      * <h2>异常分类（P1-1）</h2>
      * <ul>
@@ -3910,17 +3867,16 @@ public class RunStore {
      * {@link AiStateUnavailableException} is-a {@code IllegalStateException}，既有 catch 分支不受影响。
      */
     public RunSnapshot get(String runId) {
-        return readSnapshot(runKey(runId), runId, RequestContextUtils.currentOrNull());
+        TenantUser identity = RequestContextUtils.require();
+        return readSnapshot(runKey(runId), runId, identity);
     }
 
     /**
-     * <b>显式身份读口</b>（恢复型入口的唯一正确读法）：键由<b>给定身份</b>拼，不读线程上下文。
+     * <b>显式身份读口</b>：键由 runId 的会话槽拼，身份只用于记录归属复核，不读线程上下文。
      *
-     * <p>为什么需要它：{@link #get(String)} 的键名由<b>当前线程身份</b>决定，而恢复型入口（定时链、
-     * 启动扫描、取消收尾重试）在无身份线程上拼键直接失败 —— 对任何轮次都读不到。
-     * "先 store.get 再 useContext"因此在那些线程上是死循环的鸡生蛋：读记录要先有身份，
-     * 身份又要从记录里来。显式身份读口把身份变成<b>入参</b>（来自索引成员 / 交棒时的记录身份 /
-     * 信封），读与身份不再互相依赖。
+     * <p>为什么需要它：恢复型入口（定时链、启动扫描、取消收尾重试）在无身份线程上，
+     * {@link #get(String)} 会因缺少身份直接失败。显式身份读口把身份变成<b>入参</b>
+     * （来自索引成员 / 交棒时的记录身份 / 信封），读与身份不再互相依赖。
      *
      * <p>归属复核与 {@link #get(String)} 同口径（记录身份必须等于给定身份，否则按不存在处理）；
      * 但给定身份<b>不可用</b>时直接拒绝（{@link IllegalArgumentException}）—— 显式读口没有"无身份"
@@ -3931,7 +3887,7 @@ public class RunStore {
             throw new IllegalArgumentException("Explicit-identity reads require a valid recorded identity (tenantId>0 and userId>0, or system -1): "
                     + tenantId + "/" + userId + " runId=" + runId);
         }
-        return readSnapshot(runScopedKey(RUN_PREFIX, tenantId, userId, runId), runId,
+        return readSnapshot(runScopedKey(RUN_PREFIX, runId), runId,
                 new TenantUser(tenantId, userId));
     }
 
@@ -3962,11 +3918,11 @@ public class RunStore {
             // 值损坏 = 数据问题，不是依赖不可用：保持 IllegalStateException（不得转成 503）
             throw new IllegalStateException("Failed to read run snapshot " + runId, ex);
         }
-        // 归属复核（纵深防御）：键面已经按身份分开，这里再核一次记录里的身份，
+        // 归属复核（纵深防御）：键面只按会话槽共享，这里再按记录里的身份复核，
         // 拒绝"键对了但记录不是我的"与"无归属快照进入身份读路径"。
         if (expected != null && !Objects.equals(expected, recordIdentityOf(snapshot))) {
             log.warn("snapshot owner mismatch runId={} (recorded identity differs from expected): treating "
-                    + "as absent; unowned/foreign snapshots must not enter the new-identity read path", runId);
+                    + "as absent; unowned/foreign snapshots must not enter the identity read path", runId);
             return null;
         }
         return snapshot;
@@ -4056,12 +4012,12 @@ public class RunStore {
             }
         }
         try {
-            String stateKey = runScopedKey(RUN_STATE_PREFIX, identity.tenantId(), identity.userId(), runId);
+            String stateKey = runScopedKey(RUN_STATE_PREFIX, runId);
             String state = this.redis.opsForValue().get(stateKey);
             if (StringUtils.isNotBlank(state)) {
                 return !RunSnapshot.isTerminal(state);
             }
-            String snapshotKey = runScopedKey(RUN_PREFIX, identity.tenantId(), identity.userId(), runId);
+            String snapshotKey = runScopedKey(RUN_PREFIX, runId);
             String raw = this.redis.opsForValue().get(snapshotKey);
             if (raw == null) {
                 return false;
@@ -4250,11 +4206,11 @@ public class RunStore {
      * 池饱和回滚：删掉本轮<b>需要同生同死</b>的 16 个业务状态键。
      *
      * <p><b>不是"这一轮的全部键"</b>：{@code ai:beat:<runId>}（心跳戳）、
-     * {@code ai:activity:<runId>}（业务活动锚点）与 {@code ai:cancel:{<tenantId>:<userId>:run:<runId>}}（取消标志）刻意不在其中
+     * {@code ai:activity:<runId>}（业务活动锚点）与 {@code ai:cancel:{c:<escaped-conversationId>}:<runId>}（取消标志）刻意不在其中
      * —— 前两者是观测/判据面（裸前缀、单键命令）、后者要活到驱动线程看见它，各自按 TTL 走；
      * {@code ai:lock:* }（taskId 维度）更不在，资源锁的寿命与 run 的生死无关。
      *
-     * <p><b>删后语义 = 原子性恢复</b>：16 键全部带 {@code {<tenantId>:<userId>:run:<runId>}} tag ⇒ 同槽 ⇒
+     * <p><b>删后语义 = 原子性恢复</b>：16 键全部带 {@code {c:<escaped-conversationId>}} tag ⇒ 同槽 ⇒
      * 这一条 {@code DEL} 在真集群里是"一条命令、原子生效"。注意这不是"不加 tag 就会 CROSSSLOT"——
      * 真实 Lettuce 的 {@code del(Iterable)} 会按槽分区、<b>静默拆成 N 条</b>，故障形态是
      * <b>原子性丢失</b>（删到一半崩 = 半截状态），不是报错；测试替身对多键跨槽抛异常比真客户端更严，
@@ -4274,13 +4230,13 @@ public class RunStore {
     /**
      * 按<b>记录身份</b>删除这一轮的键族（系统路径：会话销毁、租户注销）。
      *
-     * <p>键名由身份拼出（16 键 + 全局索引成员），因此"传给谁"决定"删到谁"：用错身份时
-     * {@code DEL} 会打在不存在的键上、{@code SREM} 摘不存在的成员，<b>既不抛错也不打日志</b> ——
-     * 销毁报告成功而数据仍在。本重载把身份做成入参（来自记录/索引成员），并对不匹配<b>响亮失败</b>：
+     * <p>键名由 runId 的会话槽拼出（16 键），身份只用于<b>记录归属复核</b>。因此删除前必须读取
+     * 实际记录并比对记录身份：用错身份时不得 DEL 共享会话槽键，否则会删掉别人的轮次。
+     * 本重载把身份做成入参（来自记录/索引成员），并对不匹配<b>响亮失败</b>：
      * <ul>
      * <li>身份不可用（{@code 0/0}）⇒ {@link IllegalArgumentException}（缺身份 fail-closed，不得静默 no-op 或按其它身份删除）；</li>
-     * <li>记录存在但归属 ≠ 给定身份 ⇒ {@link IllegalStateException}（不得静默 no-op）；</li>
-     * <li>记录已不在（重复销毁/已过期）⇒ 按给定身份删自己命名空间的残留键（幂等）。</li>
+     * <li>记录存在但归属 ≠ 给定身份 ⇒ {@link IllegalStateException}（不得静默 no-op，更不得删共享槽键）；</li>
+     * <li>记录已不在（重复销毁/已过期）⇒ 按给定身份删自己槽位的残留键（幂等）。</li>
      * </ul>
      */
     public void deleteRun(String runId, long tenantId, long userId) {
@@ -4306,40 +4262,42 @@ public class RunStore {
             throw new IllegalArgumentException("Run deletion requires an identity runId=" + runId);
         }
         RunSnapshot snapshot = readForDelete(runId, identity);
-        if (snapshot != null && !Objects.equals(identity, recordIdentityOf(snapshot))) {
-            // 记录在（且是从调用线程身份那一侧读到的）却与给定删除身份不符 ⇒ 拒绝。
-            // 静默 no-op 会让销毁报告"成功"而这一轮的数据仍在。
-            throw new IllegalStateException("Refusing identity " + identity + " to delete a run it does not own runId=" + runId
-                    + " (recordOwner=" + recordIdentityOf(snapshot) + "): keys are derived from identity; deletion with the wrong identity is a silent no-op or deletes the wrong data");
-        }
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
             deleteRunKeys(runId, snapshot, identity);
         }
     }
 
     /**
-     * 删除前的归属读取：<b>先按调用线程身份</b>（若有）、再按给定身份读 —— 于是"记录存在但不属于给定身份"
-     * 可被识别并拒绝，而不是落到"删自己命名空间的空键"上。
+     * 删除前的归属读取：直接读共享会话槽里的实际记录（<b>不做 owner 过滤</b>），
+     * 再用记录身份与删除身份比对。
+     * <ul>
+     * <li>读取失败 ⇒ WARN+Throwable 后<b>原样重抛</b>，禁止进入删除（归属不可确认）；</li>
+     * <li>快照存在但无记录身份 ⇒ {@link IllegalStateException}（归属不可确认）；</li>
+     * <li>记录存在但归属 ≠ 删除身份 ⇒ {@link IllegalStateException}；</li>
+     * <li>只有实际读取结果为“快照不存在”才允许幂等清理残留键。</li>
+     * </ul>
      */
     private RunSnapshot readForDelete(String runId, TenantUser identity) {
-        RunSnapshot snapshot = null;
-        if (RequestContextUtils.currentOrNull() != null) {
-            try {
-                snapshot = get(runId);
-            } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("pre-delete-snapshot-read")) {
-                    log.warn("pre-delete snapshot read failed runId={} (session index members left to TTL/reconcile)", runId, ex);
-                }
-            }
+        RunSnapshot snapshot;
+        try {
+            snapshot = readSnapshot(runKey(runId), runId, null);
+        } catch (RuntimeException ex) {
+            log.warn("pre-delete snapshot read failed runId={} (refusing deletion: ownership cannot be confirmed)",
+                    runId, ex);
+            throw ex;
         }
-        if (snapshot == null && identity != null) {
-            try {
-                snapshot = get(runId, identity.tenantId(), identity.userId());
-            } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("pre-delete-identity-snapshot-read")) {
-                    log.warn("pre-delete snapshot read by recorded identity failed runId={} (treating as absent)", runId, ex);
-                }
-            }
+        if (snapshot == null) {
+            return null;
+        }
+        TenantUser owner = recordIdentityOf(snapshot);
+        if (owner == null) {
+            throw new IllegalStateException("Refusing to delete runId=" + runId
+                    + ": snapshot exists without a recorded identity; ownership cannot be confirmed");
+        }
+        if (!Objects.equals(identity, owner)) {
+            throw new IllegalStateException("Refusing identity " + identity + " to delete a run it does not own runId=" + runId
+                    + " (recordOwner=" + owner + "): run keys are conversation-scoped; deletion with the wrong identity "
+                    + "would delete the shared slot");
         }
         return snapshot;
     }
@@ -4359,7 +4317,7 @@ public class RunStore {
         // 不需要额外的键，也不会破坏 deleteRun 的"一条 DEL、同槽、原子"契约。
         // 注意：ai:lock:*（LeaseKeys，按 taskId 记）**不在这里** —— 资源锁的寿命与 run 的生死无关，
         // 由 app.ai.lease.resource-ttl 自清；在轮次回收里删锁会把别人的业务互斥一起放掉。
-        // 16 键全部带 {<tenantId>:<userId>:run:<runId>} tag ⇒ 同槽 ⇒ 这一条 DEL 在 Cluster 下
+        // 16 键全部带 {c:<escaped-conversationId>} tag ⇒ 同槽 ⇒ 这一条 DEL 在 Cluster 下
         // 仍是"一条命令、原子生效"（跨槽的 DEL 会被客户端拆成 N 条，原子性随之消失）。
         // 取号计数器与 fence 必须一起删：留下计数器而删掉 fence 只是浪费一个键；反过来（删计数器留 fence）
         // 才会让下一任租约从 1 起算、被残留的 fence 拒死 —— 所以两者在同一条命令里。
@@ -4448,7 +4406,7 @@ public class RunStore {
     // ── 续跑权租约（B23L1 批②a；ResumeService 接线归批②b） ──────────────────
 
     /**
-     * 抢本轮的续跑权租约（{@code ai:lease:run:{run:<runId>}}，TTL = {@code app.ai.lease.ttl}）。
+     * 抢本轮的续跑权租约（{@code ai:lease:run:{c:<escaped-conversationId>}:<runId>}，TTL = {@code app.ai.lease.ttl}）。
      *
      * <p>批②a 只建设施：先由 {@link RunStore#save} 的 fence 写与 {@link #claimExecution} 的 epoch 消费；
      * 批②b 把 {@code ConfirmGate.maybeTriggerResume} / {@code ResumeService} 的进程内锁与
@@ -4622,7 +4580,7 @@ public class RunStore {
     }
 
     /**
-     * 事件日志 Stream 键名（B23L1 批①；{@code ai:xevents:{run:<runId>}}）。
+     * 事件日志 Stream 键名（B23L1 批①；{@code ai:xevents:{c:<escaped-conversationId>}:<runId>}）。
      *
      * <p>写入/读取在 {@link RedisFrameStore}，它调的是同一个拼接口
      * （{@link #runScopedKey}({@code STREAM_PREFIX}, runId)）—— "写方（XADD/XRANGE）"与
@@ -4717,9 +4675,9 @@ public class RunStore {
     private boolean isRunListMemberRemoved(long tenantId, long userId, String runId, long expectedScore) {
         try {
             boolean snapshotGone = !BooleanUtils.isTrue(this.redis.hasKey(
-                    runScopedKey(RUN_PREFIX, tenantId, userId, runId)));
+                    runScopedKey(RUN_PREFIX, runId)));
             boolean stateGone = !BooleanUtils.isTrue(this.redis.hasKey(
-                    runScopedKey(RUN_STATE_PREFIX, tenantId, userId, runId)));
+                    runScopedKey(RUN_STATE_PREFIX, runId)));
             if (!snapshotGone || !stateGone) {
                 return false;
             }
@@ -7022,7 +6980,7 @@ public class RunStore {
         if (this.activityRenewal != null) {
             SessionActivityRenewal.Result result = this.activityRenewal.renewActivity(snapshot.getTenantId(),
                     snapshot.getUserId(), snapshot.getSessionId(), runId,
-                    runScopedKey(RUN_PREFIX, snapshot.getTenantId(), snapshot.getUserId(), runId));
+                    runScopedKey(RUN_PREFIX, runId));
             if (result == SessionActivityRenewal.Result.FAILED) {
                 return false;
             }

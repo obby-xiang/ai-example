@@ -64,9 +64,9 @@ import static org.mockito.Mockito.when;
 @ExtendWith(TenantContextExtension.class)
 class FailureTerminalFrameIdempotencyTest {
 
-	private static final String RUN_ID = "run-terminal-idempotent";
-
 	private static final String SESSION_ID = "s-terminal-idempotent";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "terminal-idempotent");
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 

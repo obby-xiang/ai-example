@@ -38,7 +38,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ExtendWith(OutputCaptureExtension.class)
 class RedisFrameStoreTest {
 
-	private static final String RUN_ID = "run-frames";
+	private static final String RUN_ID = TestRunIds.of("conv-frames", "frames");
 
 	private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 

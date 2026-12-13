@@ -7,6 +7,7 @@ import com.example.configmgr.ai.run.ClientRequestRegistry;
 import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.perf.redis.Manifest;
 
@@ -34,10 +35,11 @@ final class SessionRunScenario {
 			String lockKey = lockKey(support, dataset);
 			try {
 				support.stage(dataset, "gate_token_takeover_and_strict_read", () -> support.identity(() -> {
-					String runId = dataset.sessionId + "-run";
+					String runId = TestRunIds.of(dataset.sessionId, "gate");
 					support.require(dataset, "gate_initial_acquire", first.acquire(dataset.sessionId, runId, "old-token") == null,
 							"initial token acquires the real session gate");
-					SessionGate.Busy busy = second.acquire(dataset.sessionId, dataset.sessionId + "-other", "other-token");
+					SessionGate.Busy busy = second.acquire(dataset.sessionId, TestRunIds.of(dataset.sessionId, "other"),
+							"other-token");
 					support.require(dataset, "gate_other_run_rejected", busy != null && runId.equals(busy.runId()),
 							"another run is rejected with the current runId");
 					support.require(dataset, "gate_same_run_new_token", first.acquire(dataset.sessionId, runId, "new-token") == null,
@@ -81,7 +83,7 @@ final class SessionRunScenario {
 
 		@Override
 		public Manifest.Dataset generate(ProductionSupport support, Manifest.Dataset dataset) {
-			ProductionScenarioSupport.ownRun(support, dataset, dataset.sessionId + "-run");
+			ProductionScenarioSupport.ownRun(support, dataset, TestRunIds.of(dataset.sessionId, "snapshot"));
 			support.own(dataset, com.example.configmgr.perf.redis.KeyShapes.sessionRunsKey(
 					support.cfg.tenantId, support.cfg.userId, dataset.sessionId));
 			support.own(dataset, com.example.configmgr.perf.redis.KeyShapes.sessionActiveKey(
@@ -94,7 +96,7 @@ final class SessionRunScenario {
 
 		@Override
 		public void measure(ProductionSupport support, Manifest.Dataset dataset) {
-			String runId = dataset.sessionId + "-run";
+			String runId = TestRunIds.of(dataset.sessionId, "snapshot");
 			RunStore store = new RunStore(support.redis, support.aiProperties,
 					ProductionScenarioSupport.lease(support, "snapshot-hot"));
 			support.stage(dataset, "snapshot_hot_save_128", () -> support.identity(() -> {
@@ -138,7 +140,7 @@ final class SessionRunScenario {
 					ProductionScenarioSupport.lease(support, "recovery-large"));
 			support.stage(dataset, "recovery_seed_130", () -> support.identity(() -> {
 				for (int i = 0; i < 130; i++) {
-					String runId = dataset.sessionId + "-run-" + i;
+					String runId = TestRunIds.of(dataset.sessionId, "recovery-" + i);
 					ProductionScenarioSupport.ownRun(support, dataset, runId);
 					store.save(ProductionScenarioSupport.snapshot(support, dataset, runId, RunSnapshot.SUSPENDED));
 				}
@@ -274,10 +276,10 @@ final class SessionRunScenario {
 			for (String prefix : List.of("ai:run:", "ai:runstate:", "ai:pending:", "ai:claim:", "ai:ledger:",
 					"ai:idem:", "ai:seq:", "ai:xevents:", "ai:lease:run:", "ai:fence:run:", "ai:req:",
 					"ai:decided:", "ai:lease:epoch:", "ai:xack:", "ai:xtrim:")) {
-				support.own(dataset, RunStore.runScopedKey(prefix, support.cfg.tenantId, support.cfg.userId, runId));
+				support.own(dataset, RunStore.runScopedKey(prefix, runId));
 			}
 			support.own(dataset, RunStore.runScopedKey(com.example.configmgr.ai.run.CancellationRegistry.CANCEL_PREFIX,
-					support.cfg.tenantId, support.cfg.userId, runId));
+					runId));
 		}
 
 		static RunSnapshot snapshot(ProductionSupport support, Manifest.Dataset dataset, String runId, String status) {

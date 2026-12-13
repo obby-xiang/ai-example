@@ -51,7 +51,7 @@ class ClaimedFrontendResultDecideTest {
 	@BeforeEach
 	void setUp() {
 		this.identity = RequestContextUtils.useContext(1L, 101L);
-		this.runId = "claim-result-" + UUID.randomUUID();
+		this.runId = TestRunIds.of(SESSION_ID, "claim-result-" + UUID.randomUUID());
 		seedSuspendedRun(TOKEN);
 	}
 
@@ -178,7 +178,7 @@ class ClaimedFrontendResultDecideTest {
 	void wrongRunOrToolCallIdIsRejectedWithoutWrites() {
 		claimWon();
 		String before = rawPending();
-		String otherRun = this.runId + "-other";
+		String otherRun = TestRunIds.of(SESSION_ID, "claim-result-other");
 
 		RunStore.DecisionClaim wrongRun = this.store.tryApplyClaimedFrontendResult(otherRun, resultPending(),
 				CLAIMANT, TOKEN);

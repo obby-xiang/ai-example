@@ -22,9 +22,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class RunStoreCancelledTerminalRepairRealRedisIT {
 
-	private static final String RUN_ID = "run-cancelled-repair-real";
-
 	private static final String SESSION_ID = "session-cancelled-repair-real";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "cancelled-repair-real");
 
 	private static final String UI_SNAPSHOT_JSON = "{\"runId\":\"" + RUN_ID + "\",\"coveredSeq\":\"9\"}";
 

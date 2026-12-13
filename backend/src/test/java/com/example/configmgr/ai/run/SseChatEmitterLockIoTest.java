@@ -38,7 +38,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class SseChatEmitterLockIoTest {
 
-	private static final String RUN_ID = "run-lock-io";
+	private static final String SESSION_ID = "s-1";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "lock-io");
 
 	private static final ObjectMapper MAPPER = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 

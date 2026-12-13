@@ -33,7 +33,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class RunStoreWalConvergeTest {
 
-	private static final String RUN_ID = "run-wal";
+	private static final String RUN_ID = TestRunIds.of("conv-wal", "wal");
 
 	private static final String CALL_ID = "c-wal";
 

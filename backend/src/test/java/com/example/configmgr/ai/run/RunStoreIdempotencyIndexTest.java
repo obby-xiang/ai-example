@@ -41,7 +41,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class RunStoreIdempotencyIndexTest {
 
-	private static final String RUN_ID = "run-idem";
+	private static final String RUN_ID = TestRunIds.of("conv-idem", "idem");
 
 	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 

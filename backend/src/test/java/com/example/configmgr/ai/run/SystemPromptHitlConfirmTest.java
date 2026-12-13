@@ -59,9 +59,9 @@ import static org.mockito.Mockito.when;
  */
 class SystemPromptHitlConfirmTest {
 
-	private static final String RUN_ID = "run-hitl-confirm";
-
 	private static final String SESSION_ID = "s-hitl-confirm";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "hitl-confirm");
 
 	private static final long TASK_ID = 11L;
 

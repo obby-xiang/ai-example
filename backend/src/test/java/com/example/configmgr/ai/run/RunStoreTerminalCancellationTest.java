@@ -16,12 +16,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class RunStoreTerminalCancellationTest {
 
-	private static final String PLAIN = "w30-cas-plain";
-	private static final String FENCED = "w30-cas-fenced";
-	private static final String ORDINARY = "w30-cas-ordinary";
-	private static final String FLAGGED = "w30-cas-flagged";
-	private static final String FENCED_OK = "w30-cas-fenced-ok";
-	private static final String FENCED_FLAGGED = "w30-cas-fenced-flagged";
+	private static final String PLAIN = TestRunIds.of("conv-w30", "cas-plain");
+	private static final String FENCED = TestRunIds.of("conv-w30", "cas-fenced");
+	private static final String ORDINARY = TestRunIds.of("conv-w30", "cas-ordinary");
+	private static final String FLAGGED = TestRunIds.of("conv-w30", "cas-flagged");
+	private static final String FENCED_OK = TestRunIds.of("conv-w30", "cas-fenced-ok");
+	private static final String FENCED_FLAGGED = TestRunIds.of("conv-w30", "cas-fenced-flagged");
 
 	private static final String REDIS_HOST = System.getProperty("test.redis.host", "127.0.0.1");
 	private static final int REDIS_PORT = Integer.parseInt(System.getProperty("test.redis.port", "6379"));

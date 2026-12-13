@@ -62,9 +62,9 @@ import static org.mockito.Mockito.when;
 @ExtendWith(TenantContextExtension.class)
 class ReasoningOriginStampTest {
 
-	private static final String RUN_ID = "run-origin-stamp";
-
 	private static final String SESSION_ID = "s-origin-stamp";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "origin-stamp");
 
 	private static final Long PROVIDER_ID = 7L;
 

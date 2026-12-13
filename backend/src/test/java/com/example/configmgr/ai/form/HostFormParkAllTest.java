@@ -14,6 +14,7 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
@@ -55,9 +56,9 @@ import static org.mockito.Mockito.when;
  */
 class HostFormParkAllTest {
 
-	private static final String RUN_ID = "run-host-park-all";
-
 	private static final String SESSION_ID = "s-host-park-all";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "host-park-all");
 
 	private static final String CALL_1 = "call-draft-1";
 

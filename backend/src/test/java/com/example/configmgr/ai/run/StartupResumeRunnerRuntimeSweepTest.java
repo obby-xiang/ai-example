@@ -54,17 +54,17 @@ import static org.mockito.Mockito.when;
 @SuppressWarnings("unchecked")
 class StartupResumeRunnerRuntimeSweepTest {
 
-	private static final String RUN_ACTIVE = "run-sweep-active";
+	private static final String RUN_ACTIVE = TestRunIds.of("s-run-sweep-active", "sweep-active");
 
-	private static final String RUN_PARKED = "run-sweep-parked";
+	private static final String RUN_PARKED = TestRunIds.of("s-run-sweep-parked", "sweep-parked");
 
-	private static final String RUN_FAILED = "run-sweep-failed";
+	private static final String RUN_FAILED = TestRunIds.of("s-run-sweep-failed", "sweep-failed");
 
-	private static final String RUN_ZOMBIE = "run-sweep-zombie";
+	private static final String RUN_ZOMBIE = TestRunIds.of("s-run-sweep-zombie", "sweep-zombie");
 
-	private static final String RUN_CANCELLED = "run-sweep-cancelled";
+	private static final String RUN_CANCELLED = TestRunIds.of("s-run-sweep-cancelled", "sweep-cancelled");
 
-	private static final String RUN_PENDING = "run-sweep-pending";
+	private static final String RUN_PENDING = TestRunIds.of("s-run-sweep-pending", "sweep-pending");
 
 	private static final Duration STALE = Duration.ofMinutes(10);
 
@@ -349,13 +349,14 @@ class StartupResumeRunnerRuntimeSweepTest {
 	 */
 	private RunSnapshot seed(String runId, String status, Duration businessAge) {
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_ID, USER_ID)) {
-			RunSnapshot snapshot = this.store.create(runId, "s-" + runId, AiContext.empty(), List.of(),
+			String sessionId = RunIds.conversationIdOf(runId);
+			RunSnapshot snapshot = this.store.create(runId, sessionId, AiContext.empty(), List.of(),
 					this.codec, null, "sweep-test-model", new RunSnapshot.FrozenParams(null, null, 4096, false));
 			// 归属显式铺：扫描只会推进带身份的轮次（0/0 是 legacy，见 LEGACY_NO_IDENTITY）
 			snapshot.setTenantId(TENANT_ID);
 			snapshot.setUserId(USER_ID);
 			snapshot.setStatus(status);
-			this.fixture.seedHistory("s-" + runId, List.of(new UserMessage("继续")));
+			this.fixture.seedHistory(sessionId, List.of(new UserMessage("继续")));
 			// save() 会把 updatedAtMs 刷成当下 —— 超龄现场必须在保存<b>之后</b>铺
 			this.store.save(snapshot);
 			long atMs = System.currentTimeMillis() - businessAge.toMillis();

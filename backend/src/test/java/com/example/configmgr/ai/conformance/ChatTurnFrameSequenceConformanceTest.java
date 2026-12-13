@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.conformance;
 
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.TestRunRegistryFactory;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
@@ -83,9 +84,9 @@ import static org.mockito.Mockito.when;
  */
 class ChatTurnFrameSequenceConformanceTest {
 
-	private static final String RUN_ID = "run-chat-turn";
-
 	private static final String SESSION_ID = "s-chat-turn";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "chat-turn");
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 

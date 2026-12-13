@@ -43,7 +43,7 @@ class RedisFrameStoreTerminalAtomicityIT {
     @BeforeEach
     void setUp() {
         this.identity = RequestContextUtils.useContext(1L, 101L);
-        this.runId = "terminal-atomic-" + UUID.randomUUID();
+        this.runId = TestRunIds.of("conv-terminal-atomic", "terminal-atomic-" + UUID.randomUUID());
         this.connectionFactory = new LettuceConnectionFactory("127.0.0.1", 6379);
         this.connectionFactory.afterPropertiesSet();
         this.connectionFactory.start();

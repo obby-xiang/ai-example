@@ -8,6 +8,7 @@ import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import org.junit.jupiter.api.AfterEach;
@@ -59,9 +60,9 @@ import static org.mockito.Mockito.when;
  */
 class ConfirmGateDecisionAtomicTest {
 
-	private static final String RUN_ID = "run-atomic";
-
 	private static final String SESSION_ID = "s-atomic";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "atomic");
 
 	private static final String TOOL_CALL_ID = "call-atomic";
 

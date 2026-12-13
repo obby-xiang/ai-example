@@ -13,9 +13,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class RunStoreToolResultReadBackTest {
 
-    private static final String RUN_ID = "run-read-back";
-
     private static final String SESSION_ID = "s-read-back";
+
+    private static final String RUN_ID = TestRunIds.of(SESSION_ID, "read-back");
 
     private final FakeLeaseRedis fake = new FakeLeaseRedis();
 

@@ -9,6 +9,7 @@ import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
@@ -56,7 +57,9 @@ import static org.mockito.Mockito.when;
  */
 class SuspendDisconnectGateTest {
 
-	private static final String RUN_ID = "run-suspend-disconnect";
+	private static final String SESSION_ID = "sess-1";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "suspend-disconnect");
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 
@@ -98,7 +101,7 @@ class SuspendDisconnectGateTest {
 		when(this.toolRegistry.riskOf("start_export")).thenReturn(ToolMeta.RiskLevel.DANGER);
 		when(this.toolRegistry.channelOf("start_import")).thenReturn(ToolMeta.Channel.BACKEND);
 		when(this.toolRegistry.riskOf("start_import")).thenReturn(ToolMeta.RiskLevel.DANGER);
-		RunSnapshot snapshot = this.store.seedRun(RUN_ID, "sess-1");
+		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		// 工具执行会按记录身份（快照 tenant/user）打开作用域；快照缺身份 ⇒ 下游 fail-closed。
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
@@ -167,7 +170,7 @@ class SuspendDisconnectGateTest {
 		SpToolCallingManager deepManager = SpToolCallingManagerTestFactory.create(deepStore, deepRegistry, deepGate,
 				this.toolRegistry, mock(MessageJsonCodec.class), this.beacon, this.cancellations,
 				new ToolResultLimiter(new AiProperties()), List.of());
-		RunSnapshot deepSnapshot = deepStore.seedRun(RUN_ID, "sess-1");
+		RunSnapshot deepSnapshot = deepStore.seedRun(RUN_ID, SESSION_ID);
 		deepSnapshot.setTenantId(1L);
 		deepSnapshot.setUserId(101L);
 		deepStore.save(deepSnapshot);

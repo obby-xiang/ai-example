@@ -32,7 +32,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class ResumeDescribeLockKeysTest {
 
-	private static final String RUN_ID = "run-describe-locks";
+	private static final String SESSION_ID = "s-describe-locks";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "describe-locks");
 
 	private final InMemoryRunStore store = new InMemoryRunStore();
 

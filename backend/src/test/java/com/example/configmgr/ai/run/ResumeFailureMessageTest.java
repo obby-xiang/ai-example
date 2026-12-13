@@ -46,9 +46,9 @@ import static org.mockito.Mockito.when;
  */
 class ResumeFailureMessageTest {
 
-	private static final String RUN_ID = "run-resume-failed";
-
 	private static final String SESSION_ID = "s-resume-failed";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "resume-failed");
 
 	private static final String RAW = "HTTP 500 upstream body: secret-token-123";
 

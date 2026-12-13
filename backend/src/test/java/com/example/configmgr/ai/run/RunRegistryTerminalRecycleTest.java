@@ -45,7 +45,7 @@ import static org.mockito.Mockito.verify;
  */
 class RunRegistryTerminalRecycleTest {
 
-	private static final String RUN_ID = "run-terminal-recycle";
+	private static final String RUN_ID = TestRunIds.of("s-1", "terminal-recycle");
 
 	private static final long TENANT_ID = 1L;
 

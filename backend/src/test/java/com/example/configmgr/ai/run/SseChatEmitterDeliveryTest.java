@@ -73,7 +73,9 @@ import static org.mockito.Mockito.when;
  */
 class SseChatEmitterDeliveryTest {
 
-	private static final String RUN_ID = "run-delivery";
+	private static final String SESSION_ID = "s-1";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "delivery");
 
 	private final ThreadPoolExecutor pool = new ThreadPoolExecutor(4, 4, 60L, TimeUnit.SECONDS,
 			new LinkedBlockingQueue<>(), runnable -> {

@@ -7,6 +7,7 @@ import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.ErrorBodyFactory;
@@ -47,7 +48,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 class AiControllerEventsStateUnavailableTest {
 
-	private static final String RUN_ID = "run-events-down";
+	private static final String RUN_ID = TestRunIds.of("conv-events-down", "events-down");
 
 	private RequestContextUtils.SafeCloseable identityScope;
 

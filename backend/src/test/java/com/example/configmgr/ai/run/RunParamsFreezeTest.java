@@ -174,7 +174,7 @@ class RunParamsFreezeTest {
 
 	@Test
 	void createFreezesEffectiveParamsIncludingNulls() {
-		RunSnapshot frozen = this.store.create("run-frozen", SESSION_ID, AiContext.empty(), List.of(),
+		RunSnapshot frozen = this.store.create(TestRunIds.of(SESSION_ID, "frozen"), SESSION_ID, AiContext.empty(), List.of(),
 				this.codec, 7L, "model-x", new RunSnapshot.FrozenParams(0.1d, 0.3d, 256, true));
 
 		assertThat(frozen.frozenParams()).as("首笔快照冻结这四个值（含 null 语义）")
@@ -184,7 +184,7 @@ class RunParamsFreezeTest {
 		assertThat(frozen.getMaxTokens()).isEqualTo(256);
 		assertThat(frozen.getParamsLocked()).isTrue();
 
-		RunSnapshot nullFrozen = this.store.create("run-frozen-null", SESSION_ID, AiContext.empty(), List.of(),
+		RunSnapshot nullFrozen = this.store.create(TestRunIds.of(SESSION_ID, "frozen-null"), SESSION_ID, AiContext.empty(), List.of(),
 				this.codec, 7L, "model-x", new RunSnapshot.FrozenParams(null, null, null, false));
 		assertThat(nullFrozen.frozenParams()).as("全 null 也是一次冻结（不是'没冻结'）")
 			.isEqualTo(new RunSnapshot.FrozenParams(null, null, null, false));
@@ -197,7 +197,7 @@ class RunParamsFreezeTest {
 	/** 首笔快照必须冻结参数（当前契约：{@code frozen == null} 直接拒绝，不再有"未冻结旧签名"）。 */
 	@Test
 	void createWithoutFrozenParamsIsRejected() {
-		assertThatThrownBy(() -> this.store.create("run-legacy", SESSION_ID, AiContext.empty(), List.of(),
+		assertThatThrownBy(() -> this.store.create(TestRunIds.of(SESSION_ID, "legacy"), SESSION_ID, AiContext.empty(), List.of(),
 				this.codec, 7L, "model-x", null, "client-legacy", "请求文本", 1_000L))
 			.isInstanceOf(IllegalArgumentException.class)
 			.hasMessageContaining("frozen params");
@@ -209,7 +209,7 @@ class RunParamsFreezeTest {
 	 */
 	@Test
 	void jsonRoundTripKeepsFrozenValues() throws Exception {
-		RunSnapshot frozen = this.store.create("run-json", SESSION_ID, AiContext.empty(), List.of(),
+		RunSnapshot frozen = this.store.create(TestRunIds.of(SESSION_ID, "json"), SESSION_ID, AiContext.empty(), List.of(),
 				this.codec, 7L, "model-x", new RunSnapshot.FrozenParams(null, 0.4d, null, true));
 		String json = MAPPER.writeValueAsString(frozen);
 		RunSnapshot readBack = MAPPER.readValue(json, RunSnapshot.class);
@@ -224,9 +224,9 @@ class RunParamsFreezeTest {
 
 	@Test
 	void resumeUsesTheFrozenOverridesInsteadOfCurrentDefaults() throws Exception {
-		seedRun("run-frozen-resume", "model-x", new RunSnapshot.FrozenParams(0.1d, 0.3d, 256, false));
+		seedRun(TestRunIds.of(SESSION_ID, "frozen-resume"), "model-x", new RunSnapshot.FrozenParams(0.1d, 0.3d, 256, false));
 
-		driveTurn("run-frozen-resume");
+		driveTurn(TestRunIds.of(SESSION_ID, "frozen-resume"));
 
 		AiProviderRegistry.Overrides used = capturedFrozenOverrides("model-x");
 		assertThat(used.temperature()).isEqualTo(0.1d);
@@ -241,9 +241,9 @@ class RunParamsFreezeTest {
 	 */
 	@Test
 	void frozenNullParamsAreNotFilledByTheNewDefaults() throws Exception {
-		seedRun("run-frozen-null", "model-x", new RunSnapshot.FrozenParams(null, null, null, false));
+		seedRun(TestRunIds.of(SESSION_ID, "frozen-null"), "model-x", new RunSnapshot.FrozenParams(null, null, null, false));
 
-		driveTurn("run-frozen-null");
+		driveTurn(TestRunIds.of(SESSION_ID, "frozen-null"));
 
 		AiProviderRegistry.Overrides used = capturedFrozenOverrides("model-x");
 		assertThat(used.temperature()).isNull();
@@ -255,18 +255,18 @@ class RunParamsFreezeTest {
 	/** 快照没有冻结模型名 ⇒ 续跑必须失败（不得拿当前默认顶上）。 */
 	@Test
 	void snapshotWithoutFrozenModelFailsInsteadOfUsingCurrentDefaults() throws Exception {
-		RunSnapshot snapshot = this.store.create("run-old-resume", SESSION_ID, AiContext.empty(), List.of(),
+		RunSnapshot snapshot = this.store.create(TestRunIds.of(SESSION_ID, "old-resume"), SESSION_ID, AiContext.empty(), List.of(),
 				this.codec, 7L, "model-x", new RunSnapshot.FrozenParams(0.1d, null, null, false));
 		snapshot.setContext(AiContext.empty().toMap());
 		snapshot.setModelId(null);
 		this.store.save(snapshot);
-		this.store.seedArchive("run-old-resume",
-				FrameContract.fixture("start", 1L, "runId", "run-old-resume", "sessionId", SESSION_ID));
+		this.store.seedArchive(TestRunIds.of(SESSION_ID, "old-resume"),
+				FrameContract.fixture("start", 1L, "runId", TestRunIds.of(SESSION_ID, "old-resume"), "sessionId", SESSION_ID));
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(chunk("答案"), terminal("stop")));
 
-		SseChatEmitter out = this.registry.of("run-old-resume");
+		SseChatEmitter out = this.registry.of(TestRunIds.of(SESSION_ID, "old-resume"));
 
-		assertThatThrownBy(() -> this.service.driveResumed("run-old-resume", SESSION_ID, AiContext.empty(),
+		assertThatThrownBy(() -> this.service.driveResumed(TestRunIds.of(SESSION_ID, "old-resume"), SESSION_ID, AiContext.empty(),
 				List.of(new UserMessage("第一轮问题")), out))
 			.isInstanceOf(ProviderGoneException.class)
 			.hasMessageContaining("no frozen model name");
@@ -277,11 +277,11 @@ class RunParamsFreezeTest {
 	/** 多 run 不串：各自冻结、各自续跑。 */
 	@Test
 	void concurrentRunsKeepTheirOwnFrozenParams() throws Exception {
-		seedRun("run-a", "model-a", new RunSnapshot.FrozenParams(0.1d, null, 128, false));
-		seedRun("run-b", "model-b", new RunSnapshot.FrozenParams(0.9d, 0.5d, 4096, false));
+		seedRun(TestRunIds.of(SESSION_ID, "a"), "model-a", new RunSnapshot.FrozenParams(0.1d, null, 128, false));
+		seedRun(TestRunIds.of(SESSION_ID, "b"), "model-b", new RunSnapshot.FrozenParams(0.9d, 0.5d, 4096, false));
 
-		driveTurn("run-a");
-		driveTurn("run-b");
+		driveTurn(TestRunIds.of(SESSION_ID, "a"));
+		driveTurn(TestRunIds.of(SESSION_ID, "b"));
 
 		assertThat(capturedFrozenOverrides("model-a").temperature()).isEqualTo(0.1d);
 		assertThat(capturedFrozenOverrides("model-a").maxTokens()).isEqualTo(128);
@@ -294,9 +294,9 @@ class RunParamsFreezeTest {
 	 */
 	@Test
 	void frozenSnapshotIdentityIsResolvedByProviderIdNotByModelName() throws Exception {
-		seedRun("run-exact", "model-x", new RunSnapshot.FrozenParams(0.1d, null, null, false));
+		seedRun(TestRunIds.of(SESSION_ID, "exact"), "model-x", new RunSnapshot.FrozenParams(0.1d, null, null, false));
 
-		driveTurn("run-exact");
+		driveTurn(TestRunIds.of(SESSION_ID, "exact"));
 
 		verify(this.providerRegistry).target(eq(7L), eq("model-x"));
 		verify(this.providerRegistry, never()).target(any());
@@ -308,10 +308,10 @@ class RunParamsFreezeTest {
 	 */
 	@Test
 	void exactBindingFailureDoesNotFallBackToTheCurrentDefault() throws Exception {
-		seedRun("run-gone", "model-x", new RunSnapshot.FrozenParams(0.1d, null, null, false));
+		seedRun(TestRunIds.of(SESSION_ID, "gone"), "model-x", new RunSnapshot.FrozenParams(0.1d, null, null, false));
 		when(this.providerRegistry.target(eq(7L), eq("model-x"))).thenReturn(Optional.empty());
 
-		assertThatThrownBy(() -> driveTurn("run-gone"))
+		assertThatThrownBy(() -> driveTurn(TestRunIds.of(SESSION_ID, "gone")))
 			.isInstanceOf(ProviderGoneException.class)
 			.hasMessageContaining("Failed to bind resume to the exact provider");
 		verify(this.providerRegistry, never()).current();
@@ -320,9 +320,9 @@ class RunParamsFreezeTest {
 
 	/** 冻结的 {@code paramsLocked} 必须跟到终帧（续跑轮的 {@code done.paramsLocked} 不许改口）。 */	@Test
 	void frozenParamsLockedSurvivesIntoTheDoneFrame() throws Exception {
-		seedRun("run-locked", "model-x", new RunSnapshot.FrozenParams(0.1d, 0.3d, 256, true));
+		seedRun(TestRunIds.of(SESSION_ID, "locked"), "model-x", new RunSnapshot.FrozenParams(0.1d, 0.3d, 256, true));
 
-		List<Map<String, Object>> frames = driveTurn("run-locked");
+		List<Map<String, Object>> frames = driveTurn(TestRunIds.of(SESSION_ID, "locked"));
 
 		Map<String, Object> done = frames.stream()
 			.filter(frame -> "done".equals(frame.get("type")))
@@ -337,16 +337,16 @@ class RunParamsFreezeTest {
 	 */
 	@Test
 	void fiveArgResumeUsesTheFrozenSnapshotIdentity() throws Exception {
-		RunSnapshot snapshot = this.store.create("run-env", SESSION_ID, AiContext.empty(), List.of(),
+		RunSnapshot snapshot = this.store.create(TestRunIds.of(SESSION_ID, "env"), SESSION_ID, AiContext.empty(), List.of(),
 				this.codec, null, "model-env", new RunSnapshot.FrozenParams(0.2d, null, null, false));
 		snapshot.setContext(AiContext.empty().toMap());
 		this.store.save(snapshot);
-		this.store.seedArchive("run-env",
-				FrameContract.fixture("start", 1L, "runId", "run-env", "sessionId", SESSION_ID));
+		this.store.seedArchive(TestRunIds.of(SESSION_ID, "env"),
+				FrameContract.fixture("start", 1L, "runId", TestRunIds.of(SESSION_ID, "env"), "sessionId", SESSION_ID));
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(chunk("答案"), terminal("stop")));
-		SseChatEmitter out = this.registry.of("run-env");
+		SseChatEmitter out = this.registry.of(TestRunIds.of(SESSION_ID, "env"));
 
-		this.service.driveResumed("run-env", SESSION_ID, AiContext.empty(), List.of(new UserMessage("问题")), out);
+		this.service.driveResumed(TestRunIds.of(SESSION_ID, "env"), SESSION_ID, AiContext.empty(), List.of(new UserMessage("问题")), out);
 
 		assertThat(capturedFrozenOverrides("model-env").temperature()).isEqualTo(0.2d);
 	}
@@ -368,13 +368,13 @@ class RunParamsFreezeTest {
 		when(this.providerRegistry.allowUserParams()).thenReturn(false);
 		when(this.contextBuilder.buildContextMessage(any())).thenReturn("");
 		stubFluentChain();
-		this.store.seedRun("run-chat-freeze", SESSION_ID);
+		this.store.seedRun(TestRunIds.of(SESSION_ID, "chat-freeze"), SESSION_ID);
 
 		AiChatRequest request = new AiChatRequest(SESSION_ID, "你好", null,
 				null, null, new AiChatRequest.Params(0.9d, 0.2d, 1024), null, null, null);
-		this.service.chat("run-chat-freeze", request, this.registry.of("run-chat-freeze"));
+		this.service.chat(TestRunIds.of(SESSION_ID, "chat-freeze"), request, this.registry.of(TestRunIds.of(SESSION_ID, "chat-freeze")));
 
-		RunSnapshot snapshot = this.store.get("run-chat-freeze");
+		RunSnapshot snapshot = this.store.get(TestRunIds.of(SESSION_ID, "chat-freeze"));
 		assertThat(snapshot.frozenParams()).as("首轮创建即冻结（profile: chat 路径）")
 			.isEqualTo(new RunSnapshot.FrozenParams(0.4d, null, 300, true));
 		assertThat(snapshot.getTemperature()).as("冻结的是生效值：params 被策略锁住 ⇒ 未生效")
@@ -384,7 +384,7 @@ class RunParamsFreezeTest {
 		assertThat(snapshot.getParamsLocked()).as("参数被策略锁住 = 这一轮的事实，必须冻结").isTrue();
 
 		// 第二轮重新冻结（新 run 读新默认），旧 run 的冻结值不被改写
-		assertThat(this.store.get("run-chat-freeze").getTemperature()).isEqualTo(0.4d);
+		assertThat(this.store.get(TestRunIds.of(SESSION_ID, "chat-freeze")).getTemperature()).isEqualTo(0.4d);
 	}
 
 	// ── 辅助 ────────────────────────────────────────────────────────────────

@@ -78,9 +78,9 @@ import static org.mockito.Mockito.when;
  */
 class ResumeContextRefreshTest {
 
-	private static final String RUN_ID = "run-resume-ctx";
-
 	private static final String SESSION_ID = "s-resume-ctx";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "resume-ctx");
 
 	private static final String CALL_CREATE = "call-create";
 

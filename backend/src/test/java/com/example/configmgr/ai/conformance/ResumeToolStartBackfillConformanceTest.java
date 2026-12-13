@@ -1,5 +1,6 @@
 package com.example.configmgr.ai.conformance;
 
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.TestRunRegistryFactory;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.ConfirmGate;
@@ -65,9 +66,9 @@ import static org.mockito.Mockito.when;
  */
 class ResumeToolStartBackfillConformanceTest {
 
-	private static final String RUN_ID = "run-resume-start-backfill";
-
 	private static final String SESSION_ID = "s-resume-start-backfill";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "resume-start-backfill");
 
 	private static final String CALL_ID = "call-import-1";
 
