@@ -468,6 +468,26 @@
           "reason": "文档给出 6 个单点测试（正常补发、同 seq 去重、溢出摘除、降级顺序、关闭清理、HITL 唯一）与指标 21–27，要求每方法独立 RED→GREEN；K3 已 APPROVED（tasks/agent-6w4d2wql）；本仓未跑测试/E2E，PMD 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:214bef8f5a0d3b87d12e40dcb3ab6929d3472cfde2ec5c4cf0ccbda8aa4402e5",
+      "status": "reviewed",
+      "reason": "AGENTS.md 新增第11条：所有提交与推送统一使用 main，未经用户明确允许禁止创建、切换、合并、推送或使用其他分支；既有其他分支仅在用户明确指定时操作。",
+      "reviewedAt": "2026-12-13T07:27:39.783Z",
+      "reviewer": "DeepSeek agent-405；K3 agent-1724",
+      "specChanges": [],
+      "files": [
+        {"path": "AGENTS.md", "status": "checked", "reason": "新增 main 唯一提交推送分支约束及用户明确授权例外，覆盖主控与所有子智能体，未改其他开发规范。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "仅分支约束文档变更，不涉及依赖或工具选型。"},
+        "java-api-style": {"status": "checked", "reason": "未修改 Java 或前端代码，不影响编码风格。"},
+        "logging-exception-safety": {"status": "checked", "reason": "未修改日志、异常或错误处理逻辑。"},
+        "toc-interaction": {"status": "checked", "reason": "未修改用户文案、卡片或交互。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "未修改 Redis、并发、实例或协议实现。"},
+        "unicode-stream-parsing": {"status": "checked", "reason": "未修改编码、截断或流式解析。"},
+        "verification-review": {"status": "checked", "reason": "K3 已 APPROVED 第11条与现有门禁/worktree条款兼容；未运行测试/E2E，PMD NOT_RUN。"}
+      }
     }
   ]
 }
