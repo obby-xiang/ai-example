@@ -460,6 +460,33 @@
           "reason": "40 个测试方法分轮逐条单点 GREEN（fix5 新增 2 个）；DeepSeek 规格/质量 APPROVED、K3 最终 APPROVED；IDEA formatter 12 个生产文件；compile 与 checkstyle 通过；未跑真实 Cluster/E2E，PMD 为 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:669f53a11a88b4407d4fa5c7a98fe4f86ad15752edc31b60970ad1fd991e7d49",
+      "status": "reviewed",
+      "reason": "独立提交投影与预算计算类，未接入生产活动链，不形成第二事实源或第二活动链；B1已提交类型满足编译依赖。",
+      "reviewedAt": "2026-12-13T06:40:22.860Z",
+      "reviewer": "DeepSeek agent-405；K3 agent-1724",
+      "specChanges": [],
+      "files": [
+        {"path": "backend/src/main/java/com/example/configmgr/ai/context/BudgetPolicy.java", "status": "checked", "reason": "预算扣减、T=min(floor(0.8W),B)、q/h/m成本与缺锚点处理均为独立纯计算。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/projection/ModelProjection.java", "status": "checked", "reason": "仅承载投影消息与工具列表，无存储或活动调用。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionBuilder.java", "status": "checked", "reason": "负责稳定投影、待决轮保护、已完成工具调用及grapheme安全预览，无第二活动链。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionInput.java", "status": "checked", "reason": "仅定义投影输入、pending轮和工具顺序。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionMessage.java", "status": "checked", "reason": "仅定义投影消息与已完成toolCalls结构。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionMessages.java", "status": "checked", "reason": "统一ProjectionMessage到Spring AI消息转换，保留工具调用，避免分叉。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionToolCall.java", "status": "checked", "reason": "仅承载工具调用id/name/arguments。"},
+        {"path": "backend/src/main/java/com/example/configmgr/ai/projection/ToolResultView.java", "status": "checked", "reason": "仅承载工具结果fullText/summaryText投影字段。"}
+      ],
+      "domains": {
+        "dependency-reuse": {"status": "checked", "reason": "复用B1事实类型、Spring AI、GraphemeText与既有公共工具，未新增依赖。"},
+        "java-api-style": {"status": "checked", "reason": "使用record和不可变集合，公共转换复用，未改变既有API风格。"},
+        "logging-exception-safety": {"status": "checked", "reason": "纯投影与预算计算未新增异常吞没、日志或资源泄露。"},
+        "toc-interaction": {"status": "checked", "reason": "未接生产UI，未改变文案、卡片或交互。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "未访问Redis、数据库、线程池或拓扑分支，不形成第二活动链。"},
+        "unicode-stream-parsing": {"status": "checked", "reason": "预览使用GraphemeText边界，省略号计入2048字符上限，未改SSE协议。"},
+        "verification-review": {"status": "checked", "reason": "后端编译通过；相关投影/预算测试通过；DeepSeek与K3独立确认可独立提交；未运行全量测试/E2E，PMD NOT_RUN。"}
+      }
     }
   ]
 }
