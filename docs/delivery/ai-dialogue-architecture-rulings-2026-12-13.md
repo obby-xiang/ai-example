@@ -103,6 +103,40 @@
 - **影响**：B1–B7 每批完成即删对应旧链（R8 的顺序表）；B8 做全仓扫描确认无并存。
 - **出处**：K3 终审第 1 节第 3 条、第 3 节；B0 报告 §2。
 
+## R14 B1 修复轮结构裁决（2026-12-13）
+
+- **ai.fact 落位**：允许 `ai.fact` 作为唯一目标替换实现；B1 只交契约与测试，B2 才接生产。接入前旧链仍是唯一活动链，禁止新旧 Store 同时服务生产；B0 §6 已同步。
+- **无跨槽 card 索引**：删除 `ai:v1:card:<cardId>`；`closeCard(conversationId, cardId, status)` 只操作同槽 pending，并以 CAS 保证仅 PENDING 可被首次终态关闭。
+- **delete 语义**：定义为 B4 系统 purge，不要求用户请求上下文；只按 `meta.owner` 与 fence 授权。按 `stream→lease→compaction-lease→run→pending→summary→feedback→artifactRefs→turn:*→turns→meta→due` 分批；B1 负责事实键部分，部分失败保留 PURGING，不置 PURGED。
+- **feedback 富结构**：以 01 为准，field=messageId、value 含 feedbackId/messageId/rating/reasonCode/createdAt；支持改赞、取消、幂等，失败保留旧值；06 已同步。
+- **D03 全归 B1**：服务端按 `turnSeq→messageSeq→partSeq` 定序；`(conversationId, clientRequestId)` 幂等返回原实体或冲突；epoch 单调，旧 epoch 拒绝。
+- **load/delete 有界**：load 以 turns ZSET 每批 64 游标读取，记录 ZCARD/epoch 并在读后核对；delete 每轮取首页 64 个 turn，逐批核对 DEL 结果，不静默截断、不无界读取。
+
+## R15 B1 fix round 2 结构裁决（2026-12-13）
+
+- **purge 版本兼容**：目标 Redis 5.0.14；完成 guard 用 `PTTL` + `SET PURGED:<fence>:<tenantId> XX PX <ttl>`，禁止 `KEEPTTL`/`PEXPIRE GT`。
+- **purge 授权**：仅 B4 系统入口；调用方必须处于 `RunIdentityScope.open(tenantId, TenantUser.SYSTEM_USER_ID)`，fence 必须等于 `meta.fence`；guard 值记录 `PURGING:<fence>:<tenantId>`。
+- **guard 单胜者**：首次 `PURGING` 用 `SET NX PX`；已存在 PURGING 仅同 fence+tenant 可续，其他（含高 fence）返回 IN_PROGRESS；PURGED 仅同 fence+tenant 幂等完成。
+- **meta 已删恢复**：从 guard 取 fence+tenant，重建系统身份并继续同 fence 清理；due 核对成功后才 PURGED。
+- **创建与 append 分离**：`create` 建 meta；`append` 只写已存在会话；未知/他人 id 统一 NOT_FOUND，避免 append 成为存在性探针。
+- **schema/epoch/load/touch**：append/touch/listPending 全部 schema fail-closed；epoch=0 不得绕过；load 检查 guard 并对 meta 消失返回 typed EXPIRED/PURGING；touch 按 64 分批覆盖全部 turn。
+
+## R16 B1 fix round 3 代次与配对裁决（2026-12-13）
+
+- **唯一 epoch 链**：create epoch=1/version=0/序号=0；所有被接受的新事实写入在 Lua 内要求 `requestedEpoch == meta.epoch` 并原子 +1；幂等重放、读取、touch、失败写入不推进；0 永远非法；删除 `TurnFact` 五参构造。
+- **purge fence 复用 epoch**：`delete(conversationId, expectedEpoch)` 第二参数是当前 `meta.epoch`；系统身份 + epoch 精确匹配；purge 获取 guard 不推进 epoch；删除独立 `meta.fence`。
+- **guard 值** `PURGING:<epoch>:<tenantId>`；PURGING 同 epoch+tenant 可续，其他（含更高 epoch）IN_PROGRESS；PURGED 同 epoch+tenant 幂等。
+- **删除核对**：due 用 ZSCORE+ZREM+ZSCORE；turn ZREM 后逐个 ZSCORE 确认，已删除幂等、残留立即 partial。
+- **D03 全部 B1**：tool_call/tool_result 以 partId 配对，拒绝孤儿/重复/未配对/跨 turn 复用；clientRequestId 重放返回原 epoch 且不增加 turnSeq/version/tool part；两个客户端都从 epoch=1 开始，首个推进 2，第二个携 1 拒绝。
+
+## R17 B1 fix round 4 系统 epoch 与配对裁决（2026-12-13）
+
+- **currentEpochForSystem**：只读 meta.tenantId/epoch 或 guard 的 epoch/tenantId，不读正文；方法内部 `RunIdentityScope.open(tenantId, SYSTEM_USER_ID)` 并校验当前为系统账号；meta/PURGING/PURGED 可读，absent 返回 null；delete 二次核对 expectedEpoch、meta/guard 与系统身份。
+- **D03-002 相邻配对**：每个 tool_result 前一个 part 必须是同 partId 的 tool_call；`call A,result A,call B,result B` 合法，交错非法；未配对 tool_call 仅在有对应 PENDING pendingCard（meta `pendingTool:<id>`）时豁免结果要求。
+- **D03-004 重放**：同一 clientRequestId 返回原实体，turn/messages/tool parts/turnSeq/epoch/version 均不增加；业务任务/作业计数归 B3，不作为 B1 替代证据，B1 不读业务 DB。
+- **文档统一**：epoch 为唯一单调代次；purge fence 取 meta.epoch；delete 第二参数 expectedEpoch；不设独立 meta.fence；guard `PURGING/PURGED:<epoch>:<tenantId>`。
+- **模型约束**：项目约束 DeepSeek 施工、K3 独立审查优先；round4 未更换模型，实际 coder 仍为 agent-398/DeepSeek/deepseek-flash，不声称升级，不降低审查与验收标准。
+
 ---
 
 **追溯汇总**：用户授权与口径（2026-12-13 指令，“开始吧”）；B0 映射报告 `agents/main/tasks/agent-75v9ewxj/output.log`；K3 终审 `agents/main/tasks/agent-7nchei1d/output.log`；规范 `docs/delivery/development-standards.md` §6.3/§6.7/§6.8/§6.13；`AGENTS.md` 核心施工红线；B0 冻结 `docs/superpowers/plans/2026-12-13-ai-dialogue-target-b0-freeze.md`。

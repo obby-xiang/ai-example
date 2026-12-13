@@ -168,18 +168,22 @@ Expected: PASS——24 域、184 用例全部有批次归属，无孤儿用例�
 **Interfaces:**
 - Consumes: B0 的术语与矩阵。
 - Produces（后续批次只依赖这些签名）：
-  - `ConversationSnapshot load(String conversationId)`
-  - `void append(String conversationId, TurnFact turn)`
-  - `void putSummaryView(String conversationId, SummaryView view)`——摘要**派生视图**，独立键，不修改 `turn/message` 历史
-  - `void advanceSummaryCoveredSeq(String conversationId, long summaryCoveredSeq)`——单调前进，不得回退
-  - `void putFeedback(String conversationId, FeedbackFact feedback)`
-  - `void touch(String conversationId, Instant activityAt)`；`void delete(String conversationId, long fence)`
-  - `List<PendingCard> listPending(String conversationId)`；`void closeCard(String cardId, PendingStatus status)`，`PendingStatus ∈ {PENDING, APPROVED, REJECTED, CANCELLED, EXPIRED}`
-  - 键规范：所有会话键同槽 `{c:<conversationId>}`，创建即带 TTL；`fence` 为单调代次。
+  - `ConversationSnapshot load(String conversationId)`——按 turns ZSET 顺序游标每批 64 读取；先记 ZCARD/version，读完核 version，变化返回版本冲突，不静默截断
+  - `void create(String conversationId, Instant createdAt)`——只建 meta/owner/TTL，epoch=1/version=0/序号=0；创建与 append 分离
+  - `long append(String conversationId, TurnFact turn)`——只写已存在会话；`TurnFact` 必须显式携带当前 epoch（0 非法）；被接受的新事实在 Lua 内校验 requestedEpoch==meta.epoch 并原子+1，返回实际 epoch；`(conversationId, clientRequestId)` 幂等重放返回原 epoch，不推进；服务端按 `turnSeq→messageSeq→partSeq` 定序，并校验 tool_call/tool_result 配对
+  - `long putSummaryView(String conversationId, SummaryView view, long expectedEpoch)`——摘要**派生视图**，独立键；`summaryCoveredSeq` 只增，接受写入推进 epoch
+  - `long advanceSummaryCoveredSeq(String conversationId, long summaryCoveredSeq, long expectedEpoch)`——单调前进；summary view 不存在时拒绝；无变化不推进 epoch
+  - `long putFeedback(String conversationId, FeedbackFact feedback, long expectedEpoch)`；`long cancelFeedback(String conversationId, String messageId, long expectedEpoch)`——按 message 改赞/取消/幂等，失败保留旧值；幂等/无变化不推进 epoch
+  - `void touch(String conversationId, Instant activityAt)`——只延长不缩短，60s 节流；不推进 epoch
+  - `PurgeResult delete(String conversationId, long expectedEpoch)`——B4 系统 purge，不要求用户上下文；第二参数是当前 meta.epoch，系统身份 + epoch 授权；purge 不推进 epoch，分批删除，部分失败保留 PURGING
+  - `List<PendingCard> listPending(String conversationId)`；`long closeCard(String conversationId, String cardId, PendingStatus status, long expectedEpoch)`，`PendingStatus ∈ {PENDING, APPROVED, REJECTED, CANCELLED, EXPIRED}`；同槽 CAS，首个终态优先
+  - `long putPending(String conversationId, PendingCardFact card, long expectedEpoch)`；`long currentEpoch(String conversationId)`
+  - `void putPending(String conversationId, PendingCardFact card)`——待决卡创建入口，初始状态必须 PENDING
+  - 键规范：所有会话键同槽 `{c:<conversationId>}`，创建即带 TTL；`epoch` 为单调代次，purge fence 直接取 `meta.epoch`（不设独立 `meta.fence`）；不设跨槽 card 索引。
 
 - [ ] **Step 1: 写失败测试（契约）**
 
-断言：`load` 未知会话返回空快照；`append` 后 `load` 可见且顺序稳定；`putSummaryView` **不改变** 任何 turn/message，且 `summaryCoveredSeq` 只能前进；`putFeedback` 只进入 feedback HASH、不出现在 `messages`；`touch` 只延长不缩短；`delete` 后 `load` 为空且同 fence 的 `touch` 被拒绝。测试名：`fact_store_contract_*`。
+断言：`load` 未知会话返回空快照；`append` 后 `load` 可见且顺序稳定；`putSummaryView` **不改变** 任何 turn/message，且 `summaryCoveredSeq` 只能前进；`putFeedback` 只进入 feedback HASH、不出现在 `messages`；`touch` 只延长不缩短；`delete` 后 `load` 为 EXPIRED 且同 epoch 的 `touch` 被拒绝。测试名：`fact_store_contract_*`。
 
 - [ ] **Step 2: 运行，确认 RED**
 
@@ -260,7 +264,7 @@ Run: 测试域 `budget-policy`（逐用例单点）。Expected: PASS。
 - 测试域：`recovery-coordinator`、`claim-coordinator`
 
 **Interfaces:**
-- Consumes: B1 的 `load`/`listPending`/`closeCard`；B2 的 `build`（只读展示）。
+- Consumes: B1 的 `load`/`currentEpoch`/`listPending`/`closeCard(conversationId, cardId, status, expectedEpoch)`；B2 的 `build`（只读展示）。
 - Produces:
   - `RecoveryView resume(String conversationId, String runId, ResumeCommand cmd)`；`ResumeCommand = {cardId, decision, expectedVersion}`
   - `Optional<ClaimToken> tryClaim(ClaimRequest req)`；`ClaimRequest = {conversationId, runId, kind, ownerToken}`；`ClaimToken = {ownerToken, fence, expiresAt}`
@@ -308,7 +312,7 @@ Run: 测试域 `claim-coordinator`（逐用例单点，含并发）。Expected: 
 - Produces:
   - `Instant nextDeadline(Instant lastActivityAt)`
   - `SweepResult sweepOnce(int limit)`；结果含 `scanned/purged/skippedByGuard/failed`
-  - `boolean isPurgeAllowed(String conversationId, long fence)`
+  - `boolean isPurgeAllowed(String conversationId, long expectedEpoch)`——实现使用 B1 `currentEpochForSystem` 读取 meta/guard 的 epoch
 
 - [ ] **Step 1: 写失败测试（裸键，Review Focus #2）**
 

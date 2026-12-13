@@ -309,6 +309,157 @@
           "reason": "逐文件核对 6 个暂存文档与七域：D20 两条语义、TTL 分档、B7 依赖与 ToolResultClearing 类名、无限流/拓扑中性/整域删除重写均已落实；K3 对 B0 审查 APPROVED；本批未跑生产测试、E2E 与 PMD（NOT_RUN）。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:f5c8aff8bb409d44db7e5aab17cda7d6e40a497066139b5de661769395b2012c",
+      "status": "reviewed",
+      "reason": "B1 事实存储与待决卡契约：暂存 12 个生产 Java、2 个测试与 5 个方案/规范文档，共 19 个文件；指纹按 development-standards/v4 对 17 个纳管文件（12 生产+5 文档，排除 2 个测试）的状态、mode、blob、路径计算。实现 create/append 分离、meta.epoch 唯一代次链、summary/feedback/pending 原子 CAS、system purge 与 Redis 5.0.14 guard、D03 定序/幂等/配对；B2 才接生产，当前旧链仍是唯一活动链。证据：各轮逐方法单点日志（_b1-fix-logs、_b1-fix2-logs、_b1-fix3-logs、_b1-fix4-logs、_b1-fix5-logs）；DeepSeek 规格/质量 APPROVED 与 K3 最终 APPROVED；IDEA formatter 已格式化 12 个生产文件；compile 与 checkstyle:check 通过；未跑真实 Cluster/E2E，PMD 为 NOT_RUN。",
+      "reviewedAt": "2026-12-13T08:53:06+08:00",
+      "reviewer": "DeepSeek agent-398；K3 APPROVED",
+      "specChanges": [
+        {
+          "change": "新增 ai.fact 目标 Store 契约：create 与 append 分离，append 只写已存在会话；load/summary/advance/feedback/cancel/pending/close/touch/delete/currentEpochForSystem 形成单一事实存储。",
+          "reason": "B1 需要为 B2-B8 提供唯一事实契约，同时避免 append 成为跨会话存在性探针。",
+          "impact": "ai.fact 仅作目标替换实现，B2 才接生产；旧 RunStore/Transcript/Memory/Feedback 链在 B2 接线验收前仍是唯一活动链。"
+        },
+        {
+          "change": "只保留 meta.epoch 唯一代次链：create epoch=1/version=0/序号=0；每个被接受的新事实写入在 Lua 内要求 requestedEpoch==meta.epoch 并原子+1；幂等重放/读取/touch/失败不推进；0 永远非法；delete 第二参数为 expectedEpoch，不设独立 meta.fence。",
+          "reason": "旧 epoch 必须自然失效，B4 purge 必须复用同一代次链而不是测试造数。",
+          "impact": "TurnFact 五参构造删除；所有写方法显式携带 expectedEpoch 并返回新 epoch；purge guard 使用 PURGING/PURGED:<epoch>:<tenantId>。"
+        },
+        {
+          "change": "pending 卡同槽 CAS：put 仅接受 PENDING，close 仅允许 PENDING 首次转 APPROVED/REJECTED/CANCELLED/EXPIRED；终态写入后 HDEL meta.pendingTool:<toolCallId>，未配对 tool_call 仅 PENDING 卡可豁免。",
+          "reason": "关闭/取消/过期后的卡片不得继续豁免 DONE/FINAL 的工具配对要求。",
+          "impact": "D03-002 相邻配对、交错拒绝、四终态 CAS 与关闭态负向测试均由 B1 覆盖。"
+        },
+        {
+          "change": "feedback 采用 01 富结构：field=messageId，value 含 feedbackId/messageId/rating/reasonCode/createdAt；支持改赞、取消、重复幂等，失败保留旧值，无变化不推进 epoch。",
+          "reason": "06 旧的 value=1/-1 简化描述与 01 冲突，且改赞/取消需要按消息覆盖。",
+          "impact": "01/06 已同步；feedback 独立 HASH，不进入 messages。"
+        },
+        {
+          "change": "system purge：delete 仅 system 身份，currentEpochForSystem 从 meta/guard 最小字段建立 system 作用域；guard 值 PURGING/PURGED:<epoch>:<tenantId>，Redis 5.0.14 用 PTTL+SET XX PX；due/turn 删除用 ZSCORE+ZREM+ZSCORE，部分失败保留 PURGING。",
+          "reason": "B4 sweeper 无用户身份，必须仅靠 B1 读取 epoch 并完成可恢复 purge。",
+          "impact": "purge 不推进 epoch；PURGING 同 epoch 可续、其他 IN_PROGRESS；meta 已删从 guard 恢复；不引入无授权公共删除入口。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/ConversationFactStore.java",
+          "status": "checked",
+          "reason": "12 个生产文件的核心：create/append/load/summary/feedback/pending/close/touch/delete/currentEpochForSystem；epoch 唯一代次链、同槽 CAS、guard/purge、schema/expiry、Redis 5 兼容 PTTL+SET XX PX、ZSCORE/ZREM 核对均在此；IDEA formatter 已格式化。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/ConversationSnapshot.java",
+          "status": "checked",
+          "reason": "只读快照 record；含 conversationId/owner/时间/state/schemaVersion/epoch/turns/summaryView/feedback，空快照与 exists 语义明确。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/FactAccessException.java",
+          "status": "checked",
+          "reason": "统一 NOT_FOUND/EXPIRED/PURGING/CONFLICT/STALE_EPOCH/SCHEMA_UNSUPPORTED/UNAUTHORIZED typed 失败，未知/他人统一 NOT_FOUND 避免存在性泄露。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/FeedbackFact.java",
+          "status": "checked",
+          "reason": "feedback 富结构 record：feedbackId/messageId/rating/reasonCode/createdAt；不复制消息正文。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/MessageFact.java",
+          "status": "checked",
+          "reason": "message 事实 record：messageId/messageSeq/role/status/parts，服务端定序后不可变，提供 withMessageSeq。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/PartFact.java",
+          "status": "checked",
+          "reason": "part 事实 record：partId/partSeq/kind/payload，tool_call/tool_result 以 partId 配对并由 append 校验相邻关系。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/PendingCard.java",
+          "status": "checked",
+          "reason": "待决卡最小投影 record：仅 id/type/status，不含 runId/turnId/version/tool 参数。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/PendingCardFact.java",
+          "status": "checked",
+          "reason": "待决卡写入事实：schemaVersion/version/status/decision/toolCallId/createdAt；toolCallId 支撑 PENDING 卡的配对豁免与终态 HDEL。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/PendingStatus.java",
+          "status": "checked",
+          "reason": "PENDING/APPROVED/REJECTED/CANCELLED/EXPIRED 枚举与 isTerminal；四终态 CAS 测试覆盖。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/PurgeResult.java",
+          "status": "checked",
+          "reason": "系统 purge 分批结果 record：completed/stale/deletedKeys/failedKeys/phase，并含 IN_PROGRESS；部分失败保留 PURGING。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/SummaryView.java",
+          "status": "checked",
+          "reason": "摘要派生视图 record：summaryId/summaryCoveredSeq/model/promptVersion/degraded/createdAt/content；withCoveredSeq 保持只增。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/TurnFact.java",
+          "status": "checked",
+          "reason": "轮次事实 record：turnId/turnSeq/epoch/clientRequestId/startedAt/status/messages；epoch<=0 构造即拒绝，五参构造已删除。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-architecture-rulings-2026-12-13.md",
+          "status": "checked",
+          "reason": "追加 R14-R17：ai.fact 落位、无 card 索引、feedback 富结构、D03 全 B1、Redis5 purge、epoch 唯一链、系统 currentEpochForSystem、相邻配对与模型约束记录。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-12-ai-dialogue-target-implementation.md",
+          "status": "checked",
+          "reason": "B1 Produces 更新为 create/append/currentEpoch/expectedEpoch 方法；B3 closeCard 签名与 B4 isPurgeAllowed(expectedEpoch) 同步。"
+        },
+        {
+          "path": "docs/superpowers/plans/2026-12-13-ai-dialogue-target-b0-freeze.md",
+          "status": "checked",
+          "reason": "§6 ai.fact 目标替换与 B2 接线、§7 创建/append 分离、§10 删除触发改 B2、guard epoch/tenant 与无独立 fence 同步。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/01-领域模型与Redis生命周期.md",
+          "status": "checked",
+          "reason": "meta 键补 epoch/version/无独立 fence；创建与 append 分离；feedback field=messageId 富结构；guard 值、Redis5 PTTL+SET XX PX、due ZSCORE+ZREM+ZSCORE 同步。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/06-完整测试用例.md",
+          "status": "checked",
+          "reason": "D13-FB-001/002/003 与 D20-ISO-005 同步富结构、meta.owner 隔离、键名不含 tenant/user；D03 用例语义与 B1 实现一致。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增依赖；复用 Spring Data Redis、ProtocolJson、RunIdentityScope、TenantUser，无新库或新序列化栈。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "使用不可变 record、显式 typed exception、StringUtils/BooleanUtils；未引入新集合模式或超长方法，checkstyle 通过。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "JSON 读写仅捕获 JsonProcessingException 并 WARN；purge RuntimeException 记录 conversationId/epoch/tenant/phase；无静默吞错。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "本批后端存储契约与文档，不涉及用户文案、卡片、滚动或前端交互；06 仅测试语义同步。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "所有会话键同槽 ai:v1:{c:<cid>}；epoch CAS 与原子+1；guard PURGING/PURGED:<epoch>:<tenantId>；Redis 5 PTTL+SET XX PX；due/turn ZSCORE+ZREM+ZSCORE；无跨槽多键、无 KEYS/SCAN、无拓扑分支。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "事实 JSON 走 ProtocolJson，UTF-8 与 Instant 原样往返；本批未改 SSE 帧协议或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "40 个测试方法分轮逐条单点 GREEN（fix5 新增 2 个）；DeepSeek 规格/质量 APPROVED、K3 最终 APPROVED；IDEA formatter 12 个生产文件；compile 与 checkstyle 通过；未跑真实 Cluster/E2E，PMD 为 NOT_RUN。"
+        }
+      }
     }
   ]
 }

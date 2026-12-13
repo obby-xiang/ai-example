@@ -1,0 +1,780 @@
+package com.example.configmgr.ai.fact;
+
+import com.example.configmgr.ai.config.ProtocolJson;
+import org.springframework.data.redis.connection.RedisConnection;
+import org.springframework.data.redis.core.HashOperations;
+import org.springframework.data.redis.core.RedisCallback;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.ZSetOperations;
+import org.springframework.data.redis.core.script.RedisScript;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/**
+ * B1 事实存储的进程内 Redis 替身：只建模产品实际发出的 HASH / ZSET / STRING / TTL / pipeline 命令。
+ *
+ * <p>脚本按首行标记在 Java 侧执行同一语义；pipeline 只用于批量 HMGET。
+ */
+@SuppressWarnings({"unchecked", "rawtypes"})
+final class FakeFactRedis {
+
+    final Map<String, Map<String, String>> hashes = new ConcurrentHashMap<>();
+
+    final Map<String, Map<String, Double>> zsets = new ConcurrentHashMap<>();
+
+    final Map<String, String> strings = new ConcurrentHashMap<>();
+
+    final Map<String, Duration> ttls = new ConcurrentHashMap<>();
+
+    final List<String> commands = new ArrayList<>();
+
+    volatile String failDeleteContaining;
+
+    volatile Runnable beforeZCard;
+
+    volatile boolean failDueRemove;
+
+    volatile boolean dueRemoveReturnsZero;
+
+    final StringRedisTemplate redis = mock(StringRedisTemplate.class);
+
+    private final HashOperations<String, Object, Object> hashOps = mock(HashOperations.class);
+
+    private final ZSetOperations<String, String> zSetOps = mock(ZSetOperations.class);
+
+    private final ValueOperations<String, String> valueOps = mock(ValueOperations.class);
+
+    private final RedisConnection pipelineConnection = mock(RedisConnection.class);
+
+    private final List<Object> pipelineResults = new ArrayList<>();
+
+    FakeFactRedis() {
+        when(this.redis.opsForHash()).thenReturn(this.hashOps);
+        when(this.redis.opsForZSet()).thenReturn(this.zSetOps);
+        when(this.redis.opsForValue()).thenReturn(this.valueOps);
+
+        when(this.hashOps.entries(anyString())).thenAnswer(invocation ->
+                new LinkedHashMap<>(this.hashes.getOrDefault(
+                        String.valueOf((Object) invocation.getArgument(0)), Map.of())));
+        when(this.hashOps.get(anyString(), any())).thenAnswer(invocation ->
+                this.hashes.getOrDefault(String.valueOf((Object) invocation.getArgument(0)), Map.of())
+                        .get(String.valueOf((Object) invocation.getArgument(1))));
+        doAnswer(invocation -> {
+            hash(String.valueOf((Object) invocation.getArgument(0)))
+                    .put(String.valueOf((Object) invocation.getArgument(1)),
+                            String.valueOf((Object) invocation.getArgument(2)));
+            return null;
+        }).when(this.hashOps).put(anyString(), any(), any());
+        when(this.hashOps.hasKey(anyString(), any())).thenAnswer(invocation ->
+                this.hashes.getOrDefault(String.valueOf((Object) invocation.getArgument(0)), Map.of())
+                        .containsKey(String.valueOf((Object) invocation.getArgument(1))));
+
+        when(this.zSetOps.add(anyString(), any(), org.mockito.ArgumentMatchers.anyDouble()))
+                .thenAnswer(invocation -> {
+                    Map<String, Double> target = zset(String.valueOf((Object) invocation.getArgument(0)));
+                    String member = String.valueOf((Object) invocation.getArgument(1));
+                    double score = ((Number) invocation.getArgument(2)).doubleValue();
+                    synchronized (target) {
+                        return target.put(member, score) == null;
+                    }
+                });
+        when(this.zSetOps.range(anyString(), org.mockito.ArgumentMatchers.anyLong(),
+                org.mockito.ArgumentMatchers.anyLong())).thenAnswer(invocation -> {
+            Map<String, Double> target = this.zsets.getOrDefault(
+                    String.valueOf((Object) invocation.getArgument(0)), Map.of());
+            long start = ((Number) invocation.getArgument(1)).longValue();
+            long end = ((Number) invocation.getArgument(2)).longValue();
+            List<Map.Entry<String, Double>> ordered = new ArrayList<>(target.entrySet());
+            ordered.sort(Comparator.<Map.Entry<String, Double>>comparingDouble(Map.Entry::getValue)
+                    .thenComparing(Map.Entry::getKey));
+            int from = (int) Math.max(0, start);
+            int to = end < 0 ? ordered.size() + (int) end : (int) end;
+            Set<String> out = new LinkedHashSet<>();
+            for (int i = from; i <= to && i < ordered.size(); i++) {
+                out.add(ordered.get(i).getKey());
+            }
+            return out;
+        });
+        when(this.zSetOps.score(anyString(), any())).thenAnswer(invocation ->
+                this.zsets.getOrDefault(String.valueOf((Object) invocation.getArgument(0)), Map.of())
+                        .get(String.valueOf((Object) invocation.getArgument(1))));
+        when(this.zSetOps.zCard(anyString())).thenAnswer(invocation -> {
+            Runnable hook = this.beforeZCard;
+            if (hook != null) {
+                this.beforeZCard = null;
+                hook.run();
+            }
+            return (long) this.zsets.getOrDefault(
+                    String.valueOf((Object) invocation.getArgument(0)), Map.of()).size();
+        });
+        when(this.zSetOps.remove(anyString(), any())).thenAnswer(invocation -> {
+            String key = String.valueOf((Object) invocation.getArgument(0));
+            if (this.failDueRemove && "ai:v1:due".equals(key)) {
+                throw new IllegalStateException("simulated due removal failure");
+            }
+            Map<String, Double> target = zset(key);
+            if (this.dueRemoveReturnsZero && "ai:v1:due".equals(key)) {
+                target.remove(String.valueOf((Object) invocation.getArgument(1)));
+                return 0L;
+            }
+            Object[] members = invocation.getArguments();
+            int start = 1;
+            if (members.length == 2 && members[1] instanceof Object[] nested) {
+                members = nested;
+                start = 0;
+            }
+            long removed = 0L;
+            synchronized (target) {
+                for (int i = start; i < members.length; i++) {
+                    if (target.remove(String.valueOf(members[i])) != null) {
+                        removed++;
+                    }
+                }
+            }
+            return removed;
+        });
+
+        when(this.valueOps.get(anyString())).thenAnswer(invocation ->
+                this.strings.get(String.valueOf((Object) invocation.getArgument(0))));
+        when(this.valueOps.setIfAbsent(anyString(), anyString(), any(Duration.class)))
+                .thenAnswer(invocation -> {
+                    String key = String.valueOf((Object) invocation.getArgument(0));
+                    synchronized (this.strings) {
+                        if (this.strings.containsKey(key)) {
+                            return false;
+                        }
+                        this.strings.put(key, String.valueOf((Object) invocation.getArgument(1)));
+                        this.ttls.put(key, (Duration) invocation.getArgument(2));
+                        return true;
+                    }
+                });
+        doAnswer(invocation -> {
+            this.strings.put(String.valueOf((Object) invocation.getArgument(0)),
+                    String.valueOf((Object) invocation.getArgument(1)));
+            return null;
+        }).when(this.valueOps).set(anyString(), anyString());
+        doAnswer(invocation -> {
+            String key = String.valueOf((Object) invocation.getArgument(0));
+            this.strings.put(key, String.valueOf((Object) invocation.getArgument(1)));
+            this.ttls.put(key, (Duration) invocation.getArgument(2));
+            return null;
+        }).when(this.valueOps).set(anyString(), anyString(), any(Duration.class));
+
+        when(this.redis.hasKey(anyString())).thenAnswer(invocation ->
+                exists(String.valueOf((Object) invocation.getArgument(0))));
+        when(this.redis.countExistingKeys(anyCollection())).thenAnswer(invocation -> {
+            Collection<String> keys = invocation.getArgument(0);
+            long count = 0L;
+            for (String key : keys) {
+                if (exists(key)) {
+                    count++;
+                }
+            }
+            return count;
+        });
+        when(this.redis.delete(anyString())).thenAnswer(invocation -> {
+            String key = String.valueOf((Object) invocation.getArgument(0));
+            failIfRequested(key);
+            this.commands.add("DEL " + key);
+            return delete(key) ? Boolean.TRUE : Boolean.FALSE;
+        });
+        when(this.redis.delete(anyCollection())).thenAnswer(invocation -> {
+            Collection<String> keys = invocation.getArgument(0);
+            long removed = 0L;
+            for (String key : keys) {
+                failIfRequested(key);
+                this.commands.add("DEL " + key);
+                if (delete(key)) {
+                    removed++;
+                }
+            }
+            return removed;
+        });
+        when(this.redis.expire(anyString(), any(Duration.class))).thenAnswer(invocation -> {
+            String key = String.valueOf((Object) invocation.getArgument(0));
+            Duration ttl = invocation.getArgument(1);
+            this.commands.add("EXPIRE " + key + " " + ttl.toMillis());
+            if (!exists(key)) {
+                return Boolean.FALSE;
+            }
+            this.ttls.put(key, ttl);
+            return Boolean.TRUE;
+        });
+        when(this.redis.getExpire(anyString())).thenAnswer(invocation -> {
+            Duration ttl = this.ttls.get(String.valueOf((Object) invocation.getArgument(0)));
+            return ttl == null ? Duration.ofSeconds(-1) : ttl;
+        });
+        when(this.redis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
+                .thenAnswer(invocation -> {
+                    Object[] all = invocation.getArguments();
+                    Object[] args = java.util.Arrays.copyOfRange(all, 2, all.length);
+                    return executeScript(invocation.getArgument(0), invocation.getArgument(1), args);
+                });
+        when(this.redis.executePipelined(any(RedisCallback.class))).thenAnswer(invocation -> {
+            RedisCallback<?> callback = invocation.getArgument(0);
+            synchronized (this.pipelineResults) {
+                this.pipelineResults.clear();
+                callback.doInRedis(this.pipelineConnection);
+                return new ArrayList<>(this.pipelineResults);
+            }
+        });
+        when(this.pipelineConnection.hMGet(any(byte[].class), any(byte[][].class)))
+                .thenAnswer(invocation -> {
+                    String key = new String((byte[]) invocation.getArgument(0), StandardCharsets.UTF_8);
+                    Object[] all = invocation.getArguments();
+                    List<byte[]> values = new ArrayList<>(all.length - 1);
+                    Map<String, String> map = this.hashes.getOrDefault(key, Map.of());
+                    for (int i = 1; i < all.length; i++) {
+                        byte[] field = (byte[]) all[i];
+                        String value = map.get(new String(field, StandardCharsets.UTF_8));
+                        values.add(value == null ? null : value.getBytes(StandardCharsets.UTF_8));
+                    }
+                    this.pipelineResults.add(values);
+                    return null;
+                });
+    }
+
+    Map<String, String> hash(String key) {
+        return this.hashes.computeIfAbsent(key, ignored -> new ConcurrentHashMap<>());
+    }
+
+    Map<String, Double> zset(String key) {
+        return this.zsets.computeIfAbsent(key, ignored -> new ConcurrentHashMap<>());
+    }
+
+    boolean exists(String key) {
+        return this.strings.containsKey(key) || this.hashes.containsKey(key) || this.zsets.containsKey(key);
+    }
+
+    private void failIfRequested(String key) {
+        String marker = this.failDeleteContaining;
+        if (marker != null && key.contains(marker)) {
+            throw new IllegalStateException("simulated delete failure: " + key);
+        }
+    }
+
+    private boolean delete(String key) {
+        this.ttls.remove(key);
+        boolean removed = this.strings.remove(key) != null;
+        removed |= this.hashes.remove(key) != null;
+        removed |= this.zsets.remove(key) != null;
+        return removed;
+    }
+
+    Object executeScript(RedisScript<?> script, List<String> keys, Object[] args) {
+        String text = String.valueOf(script.getScriptAsString());
+        if (text.contains("FACT_ZSCORE_EXISTS")) {
+            return this.zsets.getOrDefault(keys.get(0), Map.of())
+                    .containsKey(String.valueOf(args[0])) ? "1" : "0";
+        }
+        if (text.contains("FACT_CREATE")) {
+            return factCreate(keys, args);
+        }
+        if (text.contains("FACT_APPEND")) {
+            return factAppend(keys, args);
+        }
+        if (text.contains("FACT_TOUCH")) {
+            return factTouch(keys, args);
+        }
+        if (text.contains("FACT_SUMMARY_PUT")) {
+            return factSummaryPut(keys, args);
+        }
+        if (text.contains("FACT_SUMMARY_ADVANCE")) {
+            return factSummaryAdvance(keys, args);
+        }
+        if (text.contains("FACT_FEEDBACK_PUT")) {
+            return factFeedbackPut(keys, args);
+        }
+        if (text.contains("FACT_FEEDBACK_REMOVE")) {
+            return factFeedbackRemove(keys, args);
+        }
+        if (text.contains("FACT_PENDING_PUT")) {
+            return factPendingPut(keys, args);
+        }
+        if (text.contains("FACT_PENDING_CLOSE")) {
+            return factPendingClose(keys, args);
+        }
+        if (text.contains("FACT_GUARD_ACQUIRE")) {
+            return factGuardAcquire(keys, args);
+        }
+        if (text.contains("FACT_GUARD_FINISH")) {
+            return factGuardFinish(keys, args);
+        }
+        throw new UnsupportedOperationException("unmodelled script");
+    }
+
+    private Long factCreate(List<String> keys, Object[] args) {
+        if (exists(keys.get(1))) {
+            return -1L;
+        }
+        Map<String, String> metaHash = hash(keys.get(0));
+        String owner = metaHash.get("tenantId");
+        if (owner != null) {
+            if (!owner.equals(String.valueOf(args[0]))
+                    || !String.valueOf(args[1]).equals(metaHash.get("userId"))) {
+                return -2L;
+            }
+            return "1".equals(metaHash.get("schemaVersion")) ? 0L : -3L;
+        }
+        long created = Long.parseLong(String.valueOf(args[2]));
+        metaHash.put("tenantId", String.valueOf(args[0]));
+        metaHash.put("userId", String.valueOf(args[1]));
+        metaHash.put("createdAt", Long.toString(created));
+        metaHash.put("lastUserActivityAt", Long.toString(created));
+        metaHash.put("expiresAt", String.valueOf(args[3]));
+        metaHash.put("state", "ACTIVE");
+        metaHash.put("schemaVersion", "1");
+        metaHash.put("epoch", "1");
+        metaHash.put("version", "0");
+        metaHash.put("turnSeq", "0");
+        metaHash.put("messageSeq", "0");
+        this.ttls.put(keys.get(0), Duration.ofMillis(Long.parseLong(String.valueOf(args[4]))));
+        return 1L;
+    }
+
+    private Long factAppend(List<String> keys, Object[] args) {
+        String meta = keys.get(0);
+        String turns = keys.get(1);
+        String turnKey = keys.get(2);
+        String guard = keys.get(3);
+        if (exists(guard)) {
+            return -1L;
+        }
+        Map<String, String> metaHash = hash(meta);
+        long now = Long.parseLong(String.valueOf(args[2]));
+        String currentExpires = metaHash.get("expiresAt");
+        if (currentExpires != null && now >= Long.parseLong(currentExpires)) {
+            return -5L;
+        }
+        String ownerTenant = metaHash.get("tenantId");
+        if (ownerTenant == null
+                || !ownerTenant.equals(String.valueOf(args[0]))
+                || !String.valueOf(args[1]).equals(metaHash.get("userId"))) {
+            return -2L;
+        }
+        if (!"1".equals(metaHash.get("schemaVersion"))) {
+            return -6L;
+        }
+        synchronized (metaHash) {
+            long expiresAt = Long.parseLong(currentExpires);
+            long currentEpoch = Long.parseLong(metaHash.getOrDefault("epoch", "1"));
+            String clientRequestId = String.valueOf(args[9]);
+            if (!clientRequestId.isEmpty()) {
+                String prior = metaHash.get("req:" + clientRequestId);
+                if (prior != null) {
+                    if (!prior.equals(String.valueOf(args[6]))) {
+                        return -3L;
+                    }
+                    return Long.parseLong(hash(turnKey).getOrDefault("epoch", "1"));
+                }
+            }
+            long requestedEpoch = Long.parseLong(String.valueOf(args[8]));
+            if (requestedEpoch <= 0 || requestedEpoch != currentEpoch) {
+                return -4L;
+            }
+            TurnFact fact = read(String.valueOf(args[7]), TurnFact.class);
+            java.util.Map<String, Boolean> calls = new java.util.HashMap<>();
+            java.util.Map<String, Boolean> results = new java.util.HashMap<>();
+            String previousKind = null;
+            String previousId = null;
+            for (MessageFact message : fact.messages()) {
+                for (PartFact part : message.parts()) {
+                    if ("tool_call".equals(part.kind())) {
+                        if (calls.put(part.partId(), Boolean.TRUE) != null) {
+                            return -10L;
+                        }
+                        String priorTurn = metaHash.get("tool:" + part.partId());
+                        if (priorTurn != null && !priorTurn.equals(fact.turnId())) {
+                            return -7L;
+                        }
+                    } else if ("tool_result".equals(part.kind())) {
+                        if (results.put(part.partId(), Boolean.TRUE) != null) {
+                            return -8L;
+                        }
+                        if (!calls.containsKey(part.partId())) {
+                            return -9L;
+                        }
+                        if (!"tool_call".equals(previousKind)
+                                || !part.partId().equals(previousId)) {
+                            return -12L;
+                        }
+                    }
+                    previousKind = part.kind();
+                    previousId = part.partId();
+                }
+            }
+            if ("DONE".equals(fact.status()) || "FINAL".equals(fact.status())) {
+                for (String callId : calls.keySet()) {
+                    if (!results.containsKey(callId)
+                            && !metaHash.containsKey("pendingTool:" + callId)) {
+                        return -11L;
+                    }
+                }
+            }
+            long nextEpoch = currentEpoch + 1;
+            long seq = Long.parseLong(metaHash.getOrDefault("turnSeq", "0")) + 1;
+            List<MessageFact> messages = new ArrayList<>();
+            long messageSeq = 0L;
+            for (MessageFact message : fact.messages()) {
+                messageSeq++;
+                List<PartFact> parts = new ArrayList<>();
+                int partSeq = 0;
+                for (PartFact part : message.parts()) {
+                    parts.add(part.withPartSeq(++partSeq));
+                }
+                messages.add(new MessageFact(message.messageId(), messageSeq,
+                        message.role(), message.status(), parts));
+            }
+            TurnFact stored = new TurnFact(fact.turnId(), seq, nextEpoch,
+                    fact.clientRequestId(), fact.startedAt(), fact.status(), messages);
+            metaHash.put("turnSeq", Long.toString(seq));
+            hash(turnKey).put("fact", write(stored));
+            hash(turnKey).put("turnSeq", Long.toString(seq));
+            hash(turnKey).put("epoch", Long.toString(nextEpoch));
+            zset(turns).put(String.valueOf(args[6]), (double) seq);
+            for (String callId : calls.keySet()) {
+                metaHash.put("tool:" + callId, fact.turnId());
+            }
+            if (!clientRequestId.isEmpty()) {
+                metaHash.put("req:" + clientRequestId, String.valueOf(args[6]));
+            }
+            metaHash.put("epoch", Long.toString(nextEpoch));
+            metaHash.put("version", Long.toString(Long.parseLong(
+                    metaHash.getOrDefault("version", "0")) + 1));
+            this.ttls.put(meta, Duration.ofMillis(expiresAt
+                    + Long.parseLong(String.valueOf(args[4])) - now));
+            this.ttls.put(turns, Duration.ofMillis(expiresAt
+                    + Long.parseLong(String.valueOf(args[5])) - now));
+            this.ttls.put(turnKey, Duration.ofMillis(expiresAt
+                    + Long.parseLong(String.valueOf(args[5])) - now));
+            return nextEpoch;
+        }
+    }
+
+    private Long factTouch(List<String> keys, Object[] args) {
+        if (exists(keys.get(2))) {
+            return -1L;
+        }
+        if (!"1".equals(hash(keys.get(0)).get("schemaVersion"))) {
+            return -3L;
+        }
+        long activity = Long.parseLong(String.valueOf(args[0]));
+        long now = Long.parseLong(String.valueOf(args[1]));
+        Map<String, String> metaHash = hash(keys.get(0));
+        String currentText = metaHash.get("expiresAt");
+        if (currentText == null || now >= Long.parseLong(currentText)) {
+            return -2L;
+        }
+        long proposed = activity + Long.parseLong(String.valueOf(args[2]));
+        long metaGrace = Long.parseLong(String.valueOf(args[3]));
+        int turnCount = Integer.parseInt(String.valueOf(args[4]));
+        long contentGrace = Long.parseLong(String.valueOf(args[5]));
+        synchronized (metaHash) {
+            long current = Long.parseLong(currentText);
+            long effective = Math.max(current, proposed);
+            if (proposed > current) {
+                metaHash.put("lastUserActivityAt", Long.toString(now));
+                metaHash.put("expiresAt", Long.toString(proposed));
+            }
+            long metaTtl = effective + metaGrace - now;
+            long contentTtl = effective + contentGrace - now;
+            this.ttls.put(keys.get(0), Duration.ofMillis(metaTtl));
+            this.ttls.put(keys.get(1), Duration.ofMillis(metaTtl));
+            for (int i = 3; i < 3 + turnCount; i++) {
+                if (exists(keys.get(i))) {
+                    this.ttls.put(keys.get(i), Duration.ofMillis(metaTtl));
+                }
+            }
+            for (int i = 3 + turnCount; i < keys.size(); i++) {
+                if (exists(keys.get(i))) {
+                    this.ttls.put(keys.get(i), Duration.ofMillis(contentTtl));
+                }
+            }
+            return 1L;
+        }
+    }
+
+    private Long factSummaryPut(List<String> keys, Object[] args) {
+        if (exists(keys.get(2))) {
+            return -1L;
+        }
+        Map<String, String> meta = hash(keys.get(0));
+        long now = Long.parseLong(String.valueOf(args[2]));
+        String expires = meta.get("expiresAt");
+        if (expires == null || now >= Long.parseLong(expires)) {
+            return -2L;
+        }
+        long epoch = Long.parseLong(meta.get("epoch"));
+        if (Long.parseLong(String.valueOf(args[4])) <= 0
+                || Long.parseLong(String.valueOf(args[4])) != epoch) {
+            return -4L;
+        }
+        Map<String, String> summary = hash(keys.get(1));
+        long requested = Long.parseLong(String.valueOf(args[1]));
+        String current = summary.get("coveredSeq");
+        if (current != null && requested < Long.parseLong(current)) {
+            return -3L;
+        }
+        summary.put("view", String.valueOf(args[0]));
+        summary.put("coveredSeq", Long.toString(requested));
+        this.ttls.put(keys.get(1), Duration.ofMillis(Long.parseLong(expires)
+                + Long.parseLong(String.valueOf(args[3])) - now));
+        meta.put("epoch", Long.toString(epoch + 1));
+        meta.put("version", Long.toString(Long.parseLong(meta.getOrDefault("version", "0")) + 1));
+        return epoch + 1;
+    }
+
+    private Long factSummaryAdvance(List<String> keys, Object[] args) {
+        if (exists(keys.get(2))) {
+            return -1L;
+        }
+        Map<String, String> meta = hash(keys.get(0));
+        long now = Long.parseLong(String.valueOf(args[1]));
+        String expires = meta.get("expiresAt");
+        if (expires == null || now >= Long.parseLong(expires)) {
+            return -2L;
+        }
+        long epoch = Long.parseLong(meta.get("epoch"));
+        if (Long.parseLong(String.valueOf(args[3])) <= 0
+                || Long.parseLong(String.valueOf(args[3])) != epoch) {
+            return -4L;
+        }
+        Map<String, String> summary = hash(keys.get(1));
+        if (!summary.containsKey("view")) {
+            return -3L;
+        }
+        long next = Long.parseLong(String.valueOf(args[0]));
+        long current = Long.parseLong(summary.getOrDefault("coveredSeq", "0"));
+        if (next <= current) {
+            return epoch;
+        }
+        summary.put("coveredSeq", Long.toString(next));
+        this.ttls.put(keys.get(1), Duration.ofMillis(Long.parseLong(expires)
+                + Long.parseLong(String.valueOf(args[2])) - now));
+        meta.put("epoch", Long.toString(epoch + 1));
+        meta.put("version", Long.toString(Long.parseLong(meta.getOrDefault("version", "0")) + 1));
+        return epoch + 1;
+    }
+
+    private Long factFeedbackPut(List<String> keys, Object[] args) {
+        if (exists(keys.get(2))) {
+            return -1L;
+        }
+        Map<String, String> meta = hash(keys.get(0));
+        long now = Long.parseLong(String.valueOf(args[5]));
+        String expires = meta.get("expiresAt");
+        if (expires == null || now >= Long.parseLong(expires)) {
+            return -2L;
+        }
+        long epoch = Long.parseLong(meta.get("epoch"));
+        if (Long.parseLong(String.valueOf(args[7])) <= 0
+                || Long.parseLong(String.valueOf(args[7])) != epoch) {
+            return -4L;
+        }
+        Map<String, String> feedback = hash(keys.get(1));
+        String messageId = String.valueOf(args[0]);
+        String existingRaw = feedback.get(messageId);
+        if (existingRaw != null) {
+            FeedbackFact existing = read(existingRaw, FeedbackFact.class);
+            if (existing.rating() == Integer.parseInt(String.valueOf(args[2]))
+                    && String.valueOf(args[3]).equals(StringUtilsDefault.of(existing.reasonCode()))) {
+                this.ttls.put(keys.get(1), Duration.ofMillis(Long.parseLong(expires)
+                        + Long.parseLong(String.valueOf(args[6])) - now));
+                return epoch;
+            }
+            FeedbackFact updated = new FeedbackFact(existing.feedbackId(), messageId,
+                    Integer.parseInt(String.valueOf(args[2])), String.valueOf(args[3]),
+                    existing.createdAt());
+            feedback.put(messageId, write(updated));
+        } else {
+            FeedbackFact created = new FeedbackFact(String.valueOf(args[1]), messageId,
+                    Integer.parseInt(String.valueOf(args[2])), String.valueOf(args[3]),
+                    java.time.Instant.ofEpochMilli(Long.parseLong(String.valueOf(args[4]))));
+            feedback.put(messageId, write(created));
+        }
+        this.ttls.put(keys.get(1), Duration.ofMillis(Long.parseLong(expires)
+                + Long.parseLong(String.valueOf(args[6])) - now));
+        meta.put("epoch", Long.toString(epoch + 1));
+        meta.put("version", Long.toString(Long.parseLong(meta.getOrDefault("version", "0")) + 1));
+        return epoch + 1;
+    }
+
+    private Long factFeedbackRemove(List<String> keys, Object[] args) {
+        if (exists(keys.get(2))) {
+            return -1L;
+        }
+        Map<String, String> meta = hash(keys.get(0));
+        long now = Long.parseLong(String.valueOf(args[1]));
+        String expires = meta.get("expiresAt");
+        if (expires == null || now >= Long.parseLong(expires)) {
+            return -2L;
+        }
+        long epoch = Long.parseLong(meta.get("epoch"));
+        if (Long.parseLong(String.valueOf(args[3])) <= 0
+                || Long.parseLong(String.valueOf(args[3])) != epoch) {
+            return -4L;
+        }
+        Map<String, String> feedback = hash(keys.get(1));
+        boolean removed = feedback.remove(String.valueOf(args[0])) != null;
+        if (exists(keys.get(1))) {
+            this.ttls.put(keys.get(1), Duration.ofMillis(Long.parseLong(expires)
+                    + Long.parseLong(String.valueOf(args[2])) - now));
+        }
+        if (!removed) {
+            return epoch;
+        }
+        meta.put("epoch", Long.toString(epoch + 1));
+        meta.put("version", Long.toString(Long.parseLong(meta.getOrDefault("version", "0")) + 1));
+        return epoch + 1;
+    }
+
+    private Long factPendingPut(List<String> keys, Object[] args) {
+        if (exists(keys.get(2))) {
+            return -1L;
+        }
+        Map<String, String> meta = hash(keys.get(0));
+        long now = Long.parseLong(String.valueOf(args[3]));
+        String expires = meta.get("expiresAt");
+        if (expires == null || now >= Long.parseLong(expires)) {
+            return -2L;
+        }
+        if (!"PENDING".equals(String.valueOf(args[2]))) {
+            return -3L;
+        }
+        long epoch = Long.parseLong(meta.get("epoch"));
+        if (Long.parseLong(String.valueOf(args[5])) <= 0
+                || Long.parseLong(String.valueOf(args[5])) != epoch) {
+            return -4L;
+        }
+        if (hash(keys.get(1)).containsKey(String.valueOf(args[0]))) {
+            return epoch;
+        }
+        hash(keys.get(1)).put(String.valueOf(args[0]), String.valueOf(args[1]));
+        if (args.length > 6 && !String.valueOf(args[6]).isEmpty()) {
+            meta.put("pendingTool:" + args[6], String.valueOf(args[0]));
+        }
+        this.ttls.put(keys.get(1), Duration.ofMillis(Long.parseLong(expires)
+                + Long.parseLong(String.valueOf(args[4])) - now));
+        meta.put("epoch", Long.toString(epoch + 1));
+        meta.put("version", Long.toString(Long.parseLong(meta.getOrDefault("version", "0")) + 1));
+        return epoch + 1;
+    }
+
+    private Long factPendingClose(List<String> keys, Object[] args) {
+        if (exists(keys.get(2))) {
+            return -1L;
+        }
+        Map<String, String> meta = hash(keys.get(0));
+        long now = Long.parseLong(String.valueOf(args[3]));
+        String expires = meta.get("expiresAt");
+        if (expires == null || now >= Long.parseLong(expires)) {
+            return -2L;
+        }
+        long epoch = Long.parseLong(meta.get("epoch"));
+        if (Long.parseLong(String.valueOf(args[5])) <= 0
+                || Long.parseLong(String.valueOf(args[5])) != epoch) {
+            return -4L;
+        }
+        Map<String, String> pending = hash(keys.get(1));
+        synchronized (pending) {
+            String raw = pending.get(String.valueOf(args[0]));
+            if (raw == null) {
+                return -3L;
+            }
+            PendingCardFact card = read(raw, PendingCardFact.class);
+            if (card.status() != PendingStatus.PENDING) {
+                return epoch;
+            }
+            PendingCardFact closed = card.withStatus(PendingStatus.valueOf(String.valueOf(args[1])),
+                    String.valueOf(args[2]));
+            pending.put(String.valueOf(args[0]), write(closed));
+            if (closed.toolCallId() != null && !closed.toolCallId().isEmpty()) {
+                meta.remove("pendingTool:" + closed.toolCallId());
+            }
+            this.ttls.put(keys.get(1), Duration.ofMillis(Long.parseLong(expires)
+                    + Long.parseLong(String.valueOf(args[4])) - now));
+            meta.put("epoch", Long.toString(epoch + 1));
+            meta.put("version", Long.toString(Long.parseLong(meta.getOrDefault("version", "0")) + 1));
+            return epoch + 1;
+        }
+    }
+
+    private Long factGuardAcquire(List<String> keys, Object[] args) {
+        String fence = String.valueOf(args[0]);
+        String tenant = String.valueOf(args[1]);
+        String existing = this.strings.get(keys.get(0));
+        if (existing != null) {
+            String[] parts = existing.split(":");
+            if (parts.length != 3) {
+                return -2L;
+            }
+            if ("PURGED".equals(parts[0])) {
+                return fence.equals(parts[1]) && tenant.equals(parts[2]) ? 0L : -2L;
+            }
+            return fence.equals(parts[1]) && tenant.equals(parts[2]) ? 1L : -1L;
+        }
+        this.strings.put(keys.get(0), "PURGING:" + fence + ":" + tenant);
+        this.ttls.put(keys.get(0), Duration.ofMillis(Long.parseLong(String.valueOf(args[2]))));
+        return 1L;
+    }
+
+    private Long factGuardFinish(List<String> keys, Object[] args) {
+        String fence = String.valueOf(args[0]);
+        String tenant = String.valueOf(args[1]);
+        String expected = "PURGING:" + fence + ":" + tenant;
+        if (!expected.equals(this.strings.get(keys.get(0)))) {
+            return 0L;
+        }
+        Duration ttl = this.ttls.get(keys.get(0));
+        if (ttl == null || ttl.toMillis() <= 0L) {
+            return 0L;
+        }
+        this.strings.put(keys.get(0), "PURGED:" + fence + ":" + tenant);
+        this.ttls.put(keys.get(0), ttl);
+        return 1L;
+    }
+
+    private <T> T read(String raw, Class<T> type) {
+        try {
+            return ProtocolJson.READER.forType(type).readValue(raw);
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private String write(Object value) {
+        try {
+            return ProtocolJson.WRITER.writeValueAsString(value);
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private static final class StringUtilsDefault {
+        private StringUtilsDefault() {
+        }
+
+        static String of(String value) {
+            return value == null ? "" : value;
+        }
+    }
+}

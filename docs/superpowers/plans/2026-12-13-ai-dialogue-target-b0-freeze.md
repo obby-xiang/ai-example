@@ -120,13 +120,13 @@
 
 | 逻辑模块 | 当前职责位置（worktree 相对路径） | 落位结论 |
 |---|---|---|
-| `conversation-fact-store` | `backend/src/main/java/com/example/configmgr/ai/run/RunStore.java`、`ai/history/ConversationTranscriptStore.java`、`ai/memory/RedisChatMemoryRepository.java`、`ai/feedback/RedisFeedbackStore.java` | 收敛为会话事实存储，键 `ai:v1:{c:<cid>}`；旧 run/transcript/memory/feedback 路径删除 |
+| `conversation-fact-store` | `backend/src/main/java/com/example/configmgr/ai/fact/ConversationFactStore.java`（B1 目标替换实现）；旧 `ai/run/RunStore.java`、`ai/history/ConversationTranscriptStore.java`、`ai/memory/RedisChatMemoryRepository.java`、`ai/feedback/RedisFeedbackStore.java` | B1 在 `ai.fact` 收敛单一契约并由 B2 接生产；接入前只能用于契约测试，旧链仍是唯一活动链，禁止新旧 Store 同时服务生产。键 `ai:v1:{c:<cid>}`；B2 接线并验收通过后按 §10 删除旧 run/transcript/memory/feedback 路径 |
 | `pending-card-registry` | `ai/run/PendingToolCall.java`、`ai/gate/ConfirmGate.java`、`RunStore` 的 pending/req/decided | 保留语义，重写为 conversation 级 pending HASH |
 | `projection-builder` | `ai/tool/ContextBuilder.java`、`ai/run/ResilientChatService.java` 的 prompt 组装、`ai/memory/MemoryWindow.java`、`ai/context/*` | 从事实构建单一投影；删除旧“历史数组 + 运行态”双源 |
 | `budget-policy` | `ai/context/ContextTrigger.java`、`ContextBreakdown.java`、`ContextEstimator.java`、`ContextMeter.java`、`AiProperties.Context/Memory` | 旧 L1/L2/L3、13k、40 条、48k 口径由 `W/O/B/T` 替换 |
 | `recovery-coordinator` | `ai/run/ResumeService.java`、`StartupResumeRunner.java`、`ai/web/AiController` resume/startup 端点、`RunStore` 快照/outbox | 展示恢复只读；执行恢复新 run + cardId/version；旧恢复链删除 |
 | `claim-coordinator` | `ai/run/LeaseService.java`、`ConfirmGate` claim/latch、`RunStore` claim/lease/fence | conversation 级 claim 60s/20s；旧 run 租约/latch 链删除 |
-| `ttl-policy` / `ttl-sweeper` / `purge-guard` | `ai/session/SessionActivityRenewal.java`、`SessionKeyRegistry.java`、`AiSessionPurgeService.java`、`SessionPurgePendingStore.java`、`SessionPurgeGuard.java`、`RunStore` TTL 路径 | 24h + 5/30min、due+guard、`EXPIRE GT`；旧 session 键/TTL 链删除 |
+| `ttl-policy` / `ttl-sweeper` / `purge-guard` | `ai/session/SessionActivityRenewal.java`、`SessionKeyRegistry.java`、`AiSessionPurgeService.java`、`SessionPurgePendingStore.java`、`SessionPurgeGuard.java`、`RunStore` TTL 路径 | 24h + 5/30min、due+guard、`EXPIRE GT`；guard 值 `PURGING/PURGED:<epoch>:<tenantId>`，purge fence 取 `meta.epoch`，不设独立 `meta.fence`；旧 session 键/TTL 链删除 |
 | `artifact-ref` | 业务 `task/service`、`job/service`、`export`、文件/下载服务；`ai/tool/ToolResultLimiter`/`ToolResultShrink` 仅参照 | 会话只存引用信封，不存产物正文；业务服务保留 |
 | `transport-stream` | `ai/run/SseChatEmitter.java`、`FrameStore.java`、`RedisFrameStore.java`、`RunRegistry.java`、`AiController` SSE | 会话级 Snapshot/eventSeq/coveredSeq；旧 run 级帧/snapshot 语义删除 |
 | `ui-flows` | `frontend/src/stores/ai.ts`、`AiPanel.vue`、`api/sse.ts`、`types/sse.ts`、`utils/parts.ts`、`blocks.ts` | 单会话快照 + 单消息投影；旧双数组/run 级恢复状态删除 |
@@ -153,6 +153,7 @@ B8 全量 184 用例 + 真实 DeepSeek + 性能基线（依赖 B1–B7）
 ```
 
 - 每批只依赖其箭头来源；跨批用例的支撑断言不得替代主责批次验收。
+- B1 只交 `ai.fact` 契约与测试，不接生产；B2 负责把调用链切到该实现。接入前旧链是唯一活动链，禁止双链同时服务生产。`create` 与 `append` 分离：`append` 只写已存在会话，未知 id 与他人 id 统一 NOT_FOUND，不作为存在性探针。
 - 资源约束（全批）：线程池/连接/队列/定时任务/超时/重试/轮询频率有界、可停止、可恢复；无请求限流与配额；`due` 是唯一跨槽索引；不引入用户会话索引、全库 `SCAN`、`KEYS`、`FLUSH*`。
 - 模型调用：不设并发配额；以单请求超时、重试次数、连接池与请求队列上限约束；摘要与主对话共享同一套资源规则，不允许因摘要挤占业务资源。
 
@@ -188,7 +189,7 @@ B8 全量 184 用例 + 真实 DeepSeek + 性能基线（依赖 B1–B7）
 
 | 顺序 | 触发条件 | 删除范围 |
 |---|---|---|
-| 1 | B1 验收通过 | 旧 `RunStore` run/transcript/memory/feedback 路径、旧键与 `ConversationTranscriptStore` 旧契约 |
+| 1 | B2 接线并验收通过（B1 只交 `ai.fact` 契约） | 旧 `RunStore` run/transcript/memory/feedback 路径、旧键与 `ConversationTranscriptStore` 旧契约 |
 | 2 | B3 验收通过 | `ConfirmGate` latch/resume 旧分支、`LeaseService` 旧 run 租约链、`ResumeService`/`StartupResumeRunner`/`CancelledRunFinalizer` 旧恢复链 |
 | 3 | B4 验收通过 | `SessionKeyRegistry`、`SessionActivityRenewal`、`SessionGate`、`AiSessionPurgeService`、`SessionPurgePendingStore`、`SessionPurgeGuard` 的旧 session 键/TTL 链 |
 | 4 | B6 验收通过 | `UiRunProjector`、`UiRunSnapshot`、`SseChatEmitter` run 级快照/replay/terminal grace、`FrameStore`/`RedisFrameStore` 旧 `xevents/seq/uisnap`、`TerminalOutbox` 与 relay、前端旧双数组/恢复状态机 |
