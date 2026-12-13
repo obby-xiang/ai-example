@@ -129,250 +129,173 @@
     {
       "date": "2026-12-12",
       "path": "docs/delivery/development-standards-review-archive/2026-12-12.json",
-      "count": 19
+      "count": 18
     }
   ],
   "reviews": [
     {
-      "fingerprint": "sha256:81de2b2bb01e48028fcf27009112f9074199eb79aa20507bb54d6f7bbddc767f",
+      "fingerprint": "sha256:324d2797735a1790e1a0e0ece5b268453984dea69c099a5abfe36deb5d26ff50",
       "status": "reviewed",
-      "reason": "本批仅改两份规范文档并归档历史账本：删除模型调用总并发 10 与一切请求频率控制、全局限额、单实例配额条款，不新增限流器或配额器（AGENTS 原并发条改为有界资源管理，§6.3 重写为模型调用资源边界，§1.5 硬门槛改为资源管理上限，§9.3 域表同步）；新增租户隔离要求——模型配置与知识库配置按租户隔离（读取、写入、缓存、选择均不得跨租户），AI 对话全部数据按租户加用户隔离；容量口径改为约十几个 Redis 节点、已有几十万至数百万 key、服务实例动态伸缩最低 20 最高上百、同时在线 AI 对话用户通常不超过 10，且仅用于容量与资源设计，不是限流依据；拓扑中性——单 Redis 单实例与 Redis Cluster 多实例必须同一套代码可运行，禁止 isCluster、isMultiInstance、节点数、实例数等判断与分支，禁止拓扑探测后选择实现或降级；资源管理（线程池、连接、队列、定时任务、超时、重试、轮询频率）必须有界、可停止、可恢复，AI 对话自身不可用可接受，业务与基础设施不可用不可接受。同时按日期规则把 2026-12-12 的 19 条记录归档到 development-standards-review-archive/2026-12-12.json 并追加 archiveIndex，当前文件仅保留本 2026-12-13 记录。未改生产代码与测试；K3 最终审查 APPROVED；未跑测试与 E2E，PMD 为 NOT_RUN。",
-      "reviewedAt": "2026-12-13T00:43:26+08:00",
-      "reviewer": "DeepSeek agent-405；K3 agent-1724",
-      "specChanges": [
-        {
-          "change": "删除模型调用总并发 10、请求频率控制、全局限额与单实例配额条款，不新增限流器/配额器；模型调用改为有界资源边界（超时、重试、连接与队列有上限，取消与超时释放资源）。",
-          "reason": "用户明确不做请求频率控制、不做全局限额或单实例配额，并发上限不是本项目的资源管理手段。",
-          "impact": "AGENTS 原并发条被替换；§6.3 由模型并发改为模型调用资源边界；§1.5 硬门槛由模型并发上限改为资源管理上限；§9.3 域表同步；压测可绕过限流的旧要求随之删除。"
-        },
-        {
-          "change": "新增租户隔离：模型配置与知识库配置按租户隔离（读取、写入、缓存、选择均不得跨租户）；AI 对话全部数据按租户加用户隔离。",
-          "reason": "用户要求模型与知识库配置按租户隔离，AI 对话数据按租户与用户双重隔离。",
-          "impact": "AGENTS 新增租户隔离红线；§6.8 增加两条租户条款；§6.13 增加租户隔离条；既有键、缓存、锁、幂等键与索引的租户边界要求不变。"
-        },
-        {
-          "change": "容量口径改为约十几个 Redis 节点、已有几十万至数百万 key、服务实例动态伸缩最低 20 最高上百、同时在线 AI 对话用户通常不超过 10，并明确只用于容量与资源设计，不是限流依据。",
-          "reason": "用户给出最新真实规模，并强调这些数字只用于容量和资源设计。",
-          "impact": "AGENTS 性能条、§6.8 容量条、§6.13 容量口径三处一致；删除原约十个 Redis 节点与约十个租户口径；§6.9 增加实例数由部署伸缩、代码不得感知实例数或节点数的条款。"
-        },
-        {
-          "change": "拓扑中性：同一套实现必须同时支持单 Redis 单实例与 Redis Cluster 多实例运行；禁止 isCluster、isMultiInstance、节点数、实例数等拓扑判断与分支，禁止拓扑探测后选择实现、单机兜底或降级。",
-          "reason": "用户明确两种拓扑都要能运行，且不得增加拓扑特例或通过探测选择实现。",
-          "impact": "AGENTS 多实例条与新拓扑条、§6.7 第 2 条、§6.13 拓扑中性条同步；跨实例协调、幂等、代次/fence 要求保留。"
-        },
-        {
-          "change": "资源管理与失败边界：线程池、连接、队列、定时任务、超时、重试、轮询频率必须有界、可停止、可恢复；AI 对话自身不可用可接受，业务与基础设施不可用不可接受。",
-          "reason": "用户要求做好资源管理，不能拖垮业务服务、Redis、DB 或其他基础设施。",
-          "impact": "AGENTS 并发条替换为资源管理条；§6.13 增加资源管理有界条并保留禁止高危操作条；§6.3 保留慢调用不得拖垮基础设施的约束。"
-        }
-      ],
+      "reason": "本批仅更新1个非测试文档 docs/delivery/htax-multi-instance-sse-stuck-remediation-plan-2026-12-12.md，把三项修复定稿为四项：新增第四项“订阅静默丢失的强制重订”，明确 resubscribe 唯一签名、监听器锁内单飞、旧 handle 先 close 后 subscribe、失败保留桶与目标；失效判据为有订阅者 + lastSeqIfKnown 非 null 且 head>from + 10s 无 wake，onWake 在身份/补帧前更新时间戳，重订完成后用 recoveredAt 计算 silentMs 再 markWakeEvidence，失效期 reconcile 5s、真实 wake 恢复 30s；不新增线程/Redis 键/NUMSUB/拓扑分支。前三项完整保留。K3 agent 已 APPROVED；本仓未跑测试/E2E，PMD NOT_RUN。",
+      "reviewedAt": "2026-12-13T12:54:55+08:00",
+      "reviewer": "DeepSeek agent-398；K3 agent APPROVED",
+      "specChanges": [],
       "files": [
-        {
-          "path": "AGENTS.md",
-          "status": "checked",
-          "reason": "多实例条改为单与多拓扑同代码可运行；删除模型调用总并发 10，替换为不设全局限额/配额/频率控制并改为线程池、连接、队列、定时任务、超时、重试、轮询频率的有界管理；拓扑条改为拓扑中性并禁止 isCluster/isMultiInstance/节点数/实例数判断与探测；性能条改为约十几个 Redis 节点、几十万至数百万 key、实例 20 至上百、在线 AI 用户不超过 10 且仅用于容量设计；新增租户隔离条（模型与知识库配置按租户、AI 数据按租户加用户）。"
-        },
-        {
-          "path": "docs/delivery/development-standards.md",
-          "status": "checked",
-          "reason": "§1.5 硬门槛由模型并发上限改为资源管理上限；§6.3 整节重写为模型调用资源边界（不设并发上限与配额、超时有界可停止、慢调用不得拖垮基础设施）；§6.7 第 2 条改为两种拓扑都必须可运行；§6.8 容量改为新规模并明确非限流依据，新增模型/知识库配置按租户与 AI 数据按租户加用户两条，配额表述改为公平调度；§6.9 增加实例数由部署伸缩且代码不得感知；§6.13 整节重写为拓扑中性、容量口径、不做限流或配额、资源有界、禁止高危操作、租户隔离、调度有界、无旧兼容八条；§9.3 域表同步。"
-        },
         {
           "path": "docs/delivery/development-standards-review-archive/2026-12-12.json",
           "status": "checked",
-          "reason": "按日期归档规则把 2026-12-12 的 19 条记录逐字移入归档（version 1、date 2026-12-12、reviews 与迁移前逐条一致），并在当前账本 archiveIndex 追加 {date,path,count:19}；归档内容未改写、未重排。"
+          "reason": "2026-12-12 的 18 条历史审查记录按日期归档；本批新增 2026-12-13 单条记录，archiveIndex 追加该文件，未改写既有归档。"
+        },
+        {
+          "path": "docs/delivery/htax-multi-instance-sse-stuck-remediation-plan-2026-12-12.md",
+          "status": "checked",
+          "reason": "方案文档由三项扩为四项：新增第四项订阅静默丢失强制重订（resubscribe 签名、先关旧 handle 再订新 handle、单飞与桶保留、失效判据含 null/head<=from 不重订、onWake 时间戳、重订完成后 recoveredAt 计算 silentMs、5s/30s 切换、七场景与回滚），前三项原文保留；未改生产代码。"
         }
       ],
       "domains": {
         "dependency-reuse": {
           "status": "checked",
-          "reason": "纯规范文档与账本归档变更，未新增依赖、未改工具选型；新增条款只约束既有成熟组件（Redis、线程池、调度）的使用边界。"
+          "reason": "纯文档更新，未新增依赖、import 或工具选型；方案复用既有 5s 节拍、有界 deliveryExecutor、RunIdentityScope、LogSampling、FrameStore.lastSeqIfKnown。"
         },
         "java-api-style": {
           "status": "checked",
-          "reason": "本批无 Java 代码；新增条款约束实现形态（无拓扑分支、无旧兼容补丁、资源有界），未放宽任何既有命名、集合或方法规模规则。"
+          "reason": "文档新增 FrameWakeListener.resubscribe(String, WakeTarget) 唯一签名，返回 boolean；FrameWakeBus.subscribeHandle 签名不变；本仓无 Java 代码改动。"
         },
         "logging-exception-safety": {
           "status": "checked",
-          "reason": "本批无日志与异常代码；新增条款未放宽 catch、日志与可观测性要求，并明确 AI 对话失败可接受、基础设施与业务不可用不可接受。"
+          "reason": "文档规定重订/订阅失败只 WARN 并保留 Throwable 与 runId，silentMs 使用 recoveredAt 计算，禁止重读新时间戳；本仓无日志代码改动。"
         },
         "toc-interaction": {
           "status": "checked",
-          "reason": "本批不涉及用户文案、卡片或交互，未改 ToC 规则。"
+          "reason": "文档不涉及用户文案、卡片或 i18n；仅说明静默重订不产生重复帧/HITL 卡。"
         },
         "protocol-redis-concurrency": {
           "status": "checked",
-          "reason": "删除模型并发 10 与限流/配额条款；拓扑中性要求单 Redis 单实例与 Cluster 多实例同代码可运行，禁止拓扑判断；跨实例协调、幂等、代次/fence、同槽与 TTL 要求保留；容量口径更新为非限流依据。"
+          "reason": "文档明确不改 SSE 协议、Redis 键与 TTL、频道名、30s 对账语义；不新增线程、NUMSUB、拓扑分支，旧句柄先关后订且桶内单飞。"
         },
         "unicode-stream-parsing": {
           "status": "checked",
-          "reason": "本批不涉及 Unicode、截断或流式解析，未改相关规则。"
+          "reason": "文档不涉及 UTF-8 解码、字素边界或流式帧解析，未改截断与解析口径。"
         },
         "verification-review": {
           "status": "checked",
-          "reason": "两份文档逐段核对：并发与限流条款已删除且无残留正面表述，容量口径三处一致，租户隔离与拓扑中性条款齐全；归档 19 条与迁移前逐条一致且 archiveIndex 计数正确；K3 最终审查 APPROVED；本批未跑测试与 E2E，PMD 为 NOT_RUN。"
+          "reason": "文档给出第四项七场景与单点断言：resubscribe 先关后订、失败保留桶、单飞无重复、null/head<=from 不重订、阻塞重订不立即重复、silentMs>0、恢复 30s 与 HITL 不重复；K3 APPROVED；未跑测试/E2E，PMD NOT_RUN。"
         }
       }
     },
     {
-      "fingerprint": "sha256:cb25eb9487061462fa59a53a73e9139d8bbe9bd4ab4cbb78f3e918157dece395",
+      "fingerprint": "sha256:711d6bab8e1c7a0abdfea02ca39281cbfb804994a456cbe4c3f8d983bfeef269",
       "status": "reviewed",
-      "reason": "B0 目标架构规格冻结：暂存 6 个纳管文档（AGENTS.md、实现计划、B0 冻结、架构裁决、06 用例、开发规范）并逐文件核对七域；指纹按 development-standards/v4 对 6 个文件的状态、mode、blob 与路径计算后写入本记录；specChanges 覆盖用户授权的目标架构、D20 两条用例修正、TTL 分档、B7 依赖与旧链类名修正、无限流/配额与拓扑中性及整域删除重写。K3 对 B0 最终审查 APPROVED；本批为文档冻结，未运行生产测试、E2E 与 PMD（NOT_RUN）。",
-      "reviewedAt": "2026-12-13T01:05:06+08:00",
-      "reviewer": "DeepSeek agent-398；K3 APPROVED",
+      "reason": "本批仅更新1个非测试文档 docs/delivery/htax-multi-instance-sse-stuck-remediation-plan-2026-12-12.md，收紧第四项“wake 订阅静默丢失”方案：force 必须同时满足曾真实收到 wake（lastWakeReceivedAtMs>0）、非 SUSPENDED、未读帧、10s 无 wake、60s 强制间隔；首订失败只走 5/10/20/40/60s 有界退避且永不 force，A 从未发 wake 不 force；checkWakeLiveness 在快照读取前解析 deliveryIdentity 并在身份作用域 store.get，身份缺失/快照缺失/读取异常不 force；A 侧 publish 增加每波最多 3 次、50/150ms 有界重试，第三次失败仅在 pendingSeq>attemptedSeq 时开新波次，相等则移除 state 停止；正常 SUSPENDED 不误判，真实 wake 才恢复 30s。K3 已 APPROVED；本仓未跑测试/E2E，PMD NOT_RUN。",
+      "reviewedAt": "2026-12-13T13:29:04+08:00",
+      "reviewer": "DeepSeek agent-398；K3 agent APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/delivery/htax-multi-instance-sse-stuck-remediation-plan-2026-12-12.md",
+          "status": "checked",
+          "reason": "方案第四项收紧：force 五条件（曾真实 wake、非 SUSPENDED、未读帧、10s 静默、60s 间隔）、首订 5/10/20/40/60s 有界退避且不 force、A 侧 publish 3 次/50-150ms 有界重试与 attemptedSeq 停止/新波次、checkWakeLiveness 身份作用域与未知不 force；同步伪代码、测试、矩阵与上线监控；未改生产代码。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "纯文档更新，未新增依赖/import；复用既有 5s 节拍、有界 deliveryExecutor、RunIdentityScope、RunStore.get、RedisFrameWakeBus 既有 dispatchExecutor。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "文档保持 FrameWakeListener.resubscribe(String, WakeTarget) 与 FrameWakeBus.publish 公共签名不变；仅允许 RedisFrameWakeBus 私有 publishNow 返回 boolean；本仓无 Java 代码改动。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "文档规定 publish/订阅失败 WARN 保留 Throwable 与 runId，silentMs 使用 onWake 记录的 lastWakeReceivedAtMs 计算；身份/快照读取异常不 force；本仓无日志代码改动。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "文档不涉及用户文案、卡片或 i18n；仅说明正常 SUSPENDED 不误重订、不合成终帧、HITL 卡不重复。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "不改 SSE 协议、Redis 键/TTL、频道名；不新增线程/NUMSUB/拓扑分支；强制重订单飞、旧句柄先关后订、60s 间隔、publish 有界重试均复用既有执行器。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "文档不涉及 UTF-8 解码、字素边界或流式帧解析，未改截断与解析口径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "文档给出十场景与矩阵：曾真实 wake 才 force、A 无 wake 不 force、SUSPENDED 不 force、首订退避、60s 上限、publish 第三次失败无新 seq 停止/更大 seq 新波次、身份未知不 force；K3 APPROVED；未跑测试/E2E，PMD NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:36b9bed877e69a64a07504b8af001253ce6f3f3e2f3a685aaf0df7ca759ca02d",
+      "status": "reviewed",
+      "reason": "feature/ai-conversation-architecture-20261212 以 --no-ff 合入 main：B0 目标架构冻结、B1 事实存储与待决卡契约、B2 投影与上下文预算策略及对应方案/规范文档进入 main；本记录只覆盖本次 merge 的纳管变更。按用户最终裁决，main 账本只保留自身历史并追加本合并记录，feature 分支的 4 条审查记录（81de2b2b、cb25eb94、f5c8aff8、669f53a1）仍保留在 feature 提交历史，不并入 main 账本；2026-12-12 归档与 archiveIndex 维持 main 原内容不变。合并后未重跑全量测试与 E2E，PMD 为 NOT_RUN；B1/B2 的逐方法测试与 compile/checkstyle 证据见 feature 提交历史中的审查记录。",
+      "reviewedAt": "2026-12-13T14:53:28+08:00",
+      "reviewer": "DeepSeek agent-398；用户最终裁决合入",
       "specChanges": [
         {
-          "change": "用户授权的目标架构以 B0 冻结文档与架构裁决落盘：实现计划状态改为“已授权开工（2026-12-13）”，新增 2026-12-13-ai-dialogue-target-b0-freeze.md 与 ai-dialogue-architecture-rulings-2026-12-13.md，以 184 用例矩阵、B1–B8 依赖和代码落位表作为施工基线。",
-          "reason": "用户明确授权按目标方案开工，并要求先把规格、批次依赖、TTL 与关键裁决冻结，避免施工中再解释。",
-          "impact": "实现计划从“待批准”改为“已授权开工”；B0/B7 等批次按冻结文档执行；后续施工不得偏离冻结矩阵与落位表。"
+          "change": "合入 B0 目标架构冻结与 B1/B2 施工基线：ai.fact 单一事实存储（create/append 分离、meta.epoch 唯一代次链、pending 同槽 CAS、system purge）、投影与上下文预算策略进入 main。",
+          "reason": "用户授权按冻结的目标架构开工，并要求账本冲突按 main 历史优先、feature 记录留在原提交历史。",
+          "impact": "新域代码与文档进入 main；后续批次按 B0 冻结矩阵和 B1/B2 契约继续，不再使用旧 messageJson/旧记忆链作为活动事实源。"
         },
         {
-          "change": "D20-ISO-001 改为“不得存在跨会话枚举，只能通过当前授权会话 ID 访问，越权 404/不可见”，主责批次由 B1 移至 B6；D20-ISO-005 改为验证 meta.owner + API 身份鉴权 + 跨租户/跨用户 404，键名不再要求含 tenant/user。",
-          "reason": "原用例要求按租户/用户列出会话、要求键前缀含 tenant/user，与本期“无用户会话索引、键为 ai:v1:{c:<cid>}”的目标架构冲突。",
-          "impact": "06 文档第 491/495 行同步；B0 矩阵 D20 分工改为 ISO-001 归 B6，其余仍按原批次；不改变用例总数 184。"
+          "change": "开发规范 §6.2 的“内容 TTL = 口子 + 固定 2 小时（默认 26 小时）”改为 B0 分档：meta/turn/turns +5 分钟，pending/summary/feedback/artifactRefs +30 分钟，guard +48 小时，run 记录与 stream 终态独立 1 小时；会话锚点仍 24 小时滑动。",
+          "reason": "固定 +2h 单一宽限掩盖短生命周期键与 guard 的不同回收边界，与 B0 冻结分档冲突。",
+          "impact": "口子最后续的纪律保留；旧 26 小时口径从开发规范删除，影响所有会话内容的续期与回收评估。"
         },
         {
-          "change": "开发规范 §6.2 的“内容 TTL = 口子 + 固定 2 小时（默认 26 小时）”改为 B0 分档：meta/turn/turns +5 分钟，pending/summary/feedback/artifactRefs +30 分钟，guard +48 小时，run 记录与 stream 终态独立 1 小时；第 339 行“不得机械延长为 26 小时”改为“不得机械延长为上述内容分档的上限”。",
-          "reason": "旧 +2h 单一宽限与 B0 冻结的按类分档冲突，会掩盖短生命周期键与 guard 的不同回收边界。",
-          "impact": "会话锚点仍 24 小时滑动且不叠加固定保留期；内容按类续期且口子最后续；旧 26 小时口径在开发规范中删除。"
+          "change": "删除模型调用总并发 10、请求频率控制、全局限额与单实例配额条款，§1.5 硬门槛改为资源管理上限，§6.3 重写为模型调用资源边界（超时/重试/连接/队列有界，可停止、可释放）。",
+          "reason": "用户明确不做请求限流与配额，并发上限不是本项目的资源管理手段。",
+          "impact": "AGENTS、§1.5、§6.3、§9.3 同步；压测绕过限流的旧要求删除，AI 对话自身不可用可接受。"
         },
         {
-          "change": "B0 §7 将 B7 压缩依赖由 B2+B3 修正为 B2+B3+B5；§10 旧链删除清单中的 ToolClearing 修正为实际类名 ToolResultClearing。",
-          "reason": "压缩需要 artifact 引用与业务边界（B5）已就绪；旧类名与实际 Java 类 ToolResultClearing 不一致会导致删除清单指错对象。",
-          "impact": "B7 施工必须等 B5 验收；删除顺序表指向 ToolResultClearing/ToolResultShrink；其他批次依赖不变。"
-        },
-        {
-          "change": "AGENTS.md 新增“整域删除重写，不做连续补丁”红线；实现计划删除“模型并发上限 10”，改为模型调用不设并发配额、只受超时/重试/连接与队列上限约束；冻结文档与裁决重申无限流、拓扑中性、整域删除重写。",
-          "reason": "用户已裁决不做请求限流/配额，要求单 Redis 与 Cluster、单实例与多实例同一套代码运行，并对旧实现整域删除重写而非叠加兼容层。",
-          "impact": "旧并发 10 与限流/配额表述不再作为施工依据；禁止 isCluster/isMultiInstance/节点数/实例数分支；新域验收后删除旧链，不保留双写或适配器。"
+          "change": "新增租户隔离（模型/知识库配置按租户，AI 数据按租户+用户）、拓扑中性（单 Redis 单实例与 Cluster 多实例同一套代码，禁止 isCluster/isMultiInstance/节点数/实例数分支）、容量口径（约十几个 Redis 节点、实例 20 至上百、仅用于容量设计）与 §6.13 架构性能硬约束。",
+          "reason": "用户要求两种拓扑同一实现、配置与数据按租户隔离，并给出最新真实容量口径。",
+          "impact": "AGENTS 红线与 §6.7/§6.8/§6.9/§6.13 同步；跨实例协调、幂等、代次/fence 与同槽要求保留。"
         }
       ],
       "files": [
         {
           "path": "AGENTS.md",
           "status": "checked",
-          "reason": "新增“整域删除重写，不做连续补丁”文件级红线：要求对不合理旧实现整域删除并按新规格重写，禁止连续补丁、兼容层、双写或适配器，新域验收后立即删除旧链；其余拓扑中性、租户隔离、容量口径与资源有界条款保持原文。"
+          "reason": "合入 feature 的架构施工约定：整域删除重写红线、拓扑中性、租户隔离、容量口径与资源有界条款；账本归档规则本身未改，仍要求当前文件只放同一 reviewedAt 日期记录并携带 archiveIndex。"
         },
         {
-          "path": "docs/superpowers/plans/2026-12-12-ai-dialogue-target-implementation.md",
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/BudgetPolicy.java",
           "status": "checked",
-          "reason": "状态行由“待批准，不是开工指令”改为“已授权开工（2026-12-13）”并引用 B0 冻结与架构裁决文件；约束条“模型并发上限 10”改为“模型调用不设并发配额”，只受超时、重试、连接与请求队列上限约束。"
+          "reason": "新增 B2 上下文预算策略：预算扣减、T=min(floor(0.8W),B)、q/h/m 成本与缺锚点处理，均为独立纯计算，不访问存储或活动链。"
         },
-        {
-          "path": "docs/superpowers/plans/2026-12-13-ai-dialogue-target-b0-freeze.md",
-          "status": "checked",
-          "reason": "新增冻结文档：184 用例矩阵（D20 修正后 B1–B8 合计 184）、D20-ISO-001/005 规格修正、TTL 与租约数值、B1–B8 依赖（B7 依赖 B2+B3+B5）、代码落位与旧链删除顺序（ToolResultClearing）。"
-        },
-        {
-          "path": "docs/delivery/ai-dialogue-architecture-rulings-2026-12-13.md",
-          "status": "checked",
-          "reason": "新增架构裁决台账：R1–R9 覆盖无限流/配额、配置按租户隔离、AI 数据租户+用户隔离、容量口径、拓扑中性、资源有界、整域删除重写与 D20 两条用例修正，并写明规格变化与证据边界。"
-        },
-        {
-          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/06-完整测试用例.md",
-          "status": "checked",
-          "reason": "D20 表格第 491 行改为禁止跨会话枚举、仅访问当前授权会话；第 495 行改为 meta.owner + API 身份鉴权 + 跨租户/跨用户 404，键名不必含 tenant/user；用例总数与其他用例不变。"
-        },
-        {
-          "path": "docs/delivery/development-standards.md",
-          "status": "checked",
-          "reason": "开发规范文件 §6.2 第 338 行把“口子 + 固定 2 小时（默认 26 小时）”改为 B0 分档（meta/turn/turns +5min、pending/summary/feedback/artifactRefs +30min、guard +48h、run/stream 1h）；第 339 行改为不得延长到上述内容分档上限；24h 滑动锚点与口子最后续纪律保留。"
-        }
-      ],
-      "domains": {
-        "dependency-reuse": {
-          "status": "checked",
-          "reason": "本批只改规范与计划文档，未新增或升级任何依赖，也未改工具选型；B0 落位表仅引用既有组件（Redis、线程池、调度）。"
-        },
-        "java-api-style": {
-          "status": "checked",
-          "reason": "本批无 Java 生产代码；B0 代码落位表约束新域模块边界与旧链删除类名（如 ToolResultClearing），未放宽命名、集合或方法规模规则。"
-        },
-        "logging-exception-safety": {
-          "status": "checked",
-          "reason": "本批无日志与异常代码；未改 catch、日志级别或可观测性要求，也未放宽失败边界。"
-        },
-        "toc-interaction": {
-          "status": "checked",
-          "reason": "本批不涉及用户文案、卡片或交互；06 文档只改测试步骤与预期，不改 ToC 呈现。"
-        },
-        "protocol-redis-concurrency": {
-          "status": "checked",
-          "reason": "TTL 由 +2h 改为 +5min/+30min/+48h/1h 分档；D20 改为 meta.owner + API 鉴权与跨租户/跨用户 404，键名不塞 tenant/user；无限流/配额、拓扑中性、整域删除重写与跨实例协调要求保持。"
-        },
-        "unicode-stream-parsing": {
-          "status": "checked",
-          "reason": "本批不涉及 Unicode、代理对、截断或流式解析；run/stream 仅作为 TTL 分档对象出现，未改帧协议。"
-        },
-        "verification-review": {
-          "status": "checked",
-          "reason": "逐文件核对 6 个暂存文档与七域：D20 两条语义、TTL 分档、B7 依赖与 ToolResultClearing 类名、无限流/拓扑中性/整域删除重写均已落实；K3 对 B0 审查 APPROVED；本批未跑生产测试、E2E 与 PMD（NOT_RUN）。"
-        }
-      }
-    },
-    {
-      "fingerprint": "sha256:f5c8aff8bb409d44db7e5aab17cda7d6e40a497066139b5de661769395b2012c",
-      "status": "reviewed",
-      "reason": "B1 事实存储与待决卡契约：暂存 12 个生产 Java、2 个测试与 5 个方案/规范文档，共 19 个文件；指纹按 development-standards/v4 对 17 个纳管文件（12 生产+5 文档，排除 2 个测试）的状态、mode、blob、路径计算。实现 create/append 分离、meta.epoch 唯一代次链、summary/feedback/pending 原子 CAS、system purge 与 Redis 5.0.14 guard、D03 定序/幂等/配对；B2 才接生产，当前旧链仍是唯一活动链。证据：各轮逐方法单点日志（_b1-fix-logs、_b1-fix2-logs、_b1-fix3-logs、_b1-fix4-logs、_b1-fix5-logs）；DeepSeek 规格/质量 APPROVED 与 K3 最终 APPROVED；IDEA formatter 已格式化 12 个生产文件；compile 与 checkstyle:check 通过；未跑真实 Cluster/E2E，PMD 为 NOT_RUN。",
-      "reviewedAt": "2026-12-13T08:53:06+08:00",
-      "reviewer": "DeepSeek agent-398；K3 APPROVED",
-      "specChanges": [
-        {
-          "change": "新增 ai.fact 目标 Store 契约：create 与 append 分离，append 只写已存在会话；load/summary/advance/feedback/cancel/pending/close/touch/delete/currentEpochForSystem 形成单一事实存储。",
-          "reason": "B1 需要为 B2-B8 提供唯一事实契约，同时避免 append 成为跨会话存在性探针。",
-          "impact": "ai.fact 仅作目标替换实现，B2 才接生产；旧 RunStore/Transcript/Memory/Feedback 链在 B2 接线验收前仍是唯一活动链。"
-        },
-        {
-          "change": "只保留 meta.epoch 唯一代次链：create epoch=1/version=0/序号=0；每个被接受的新事实写入在 Lua 内要求 requestedEpoch==meta.epoch 并原子+1；幂等重放/读取/touch/失败不推进；0 永远非法；delete 第二参数为 expectedEpoch，不设独立 meta.fence。",
-          "reason": "旧 epoch 必须自然失效，B4 purge 必须复用同一代次链而不是测试造数。",
-          "impact": "TurnFact 五参构造删除；所有写方法显式携带 expectedEpoch 并返回新 epoch；purge guard 使用 PURGING/PURGED:<epoch>:<tenantId>。"
-        },
-        {
-          "change": "pending 卡同槽 CAS：put 仅接受 PENDING，close 仅允许 PENDING 首次转 APPROVED/REJECTED/CANCELLED/EXPIRED；终态写入后 HDEL meta.pendingTool:<toolCallId>，未配对 tool_call 仅 PENDING 卡可豁免。",
-          "reason": "关闭/取消/过期后的卡片不得继续豁免 DONE/FINAL 的工具配对要求。",
-          "impact": "D03-002 相邻配对、交错拒绝、四终态 CAS 与关闭态负向测试均由 B1 覆盖。"
-        },
-        {
-          "change": "feedback 采用 01 富结构：field=messageId，value 含 feedbackId/messageId/rating/reasonCode/createdAt；支持改赞、取消、重复幂等，失败保留旧值，无变化不推进 epoch。",
-          "reason": "06 旧的 value=1/-1 简化描述与 01 冲突，且改赞/取消需要按消息覆盖。",
-          "impact": "01/06 已同步；feedback 独立 HASH，不进入 messages。"
-        },
-        {
-          "change": "system purge：delete 仅 system 身份，currentEpochForSystem 从 meta/guard 最小字段建立 system 作用域；guard 值 PURGING/PURGED:<epoch>:<tenantId>，Redis 5.0.14 用 PTTL+SET XX PX；due/turn 删除用 ZSCORE+ZREM+ZSCORE，部分失败保留 PURGING。",
-          "reason": "B4 sweeper 无用户身份，必须仅靠 B1 读取 epoch 并完成可恢复 purge。",
-          "impact": "purge 不推进 epoch；PURGING 同 epoch 可续、其他 IN_PROGRESS；meta 已删从 guard 恢复；不引入无授权公共删除入口。"
-        }
-      ],
-      "files": [
         {
           "path": "backend/src/main/java/com/example/configmgr/ai/fact/ConversationFactStore.java",
           "status": "checked",
-          "reason": "12 个生产文件的核心：create/append/load/summary/feedback/pending/close/touch/delete/currentEpochForSystem；epoch 唯一代次链、同槽 CAS、guard/purge、schema/expiry、Redis 5 兼容 PTTL+SET XX PX、ZSCORE/ZREM 核对均在此；IDEA formatter 已格式化。"
+          "reason": "新增 B1 单一事实存储：create/append 分离、meta.epoch 代次链、同槽 CAS、summary/feedback/pending、system purge 与 Redis 5 PTTL+SET XX PX；本次合并未改其实现。"
         },
         {
           "path": "backend/src/main/java/com/example/configmgr/ai/fact/ConversationSnapshot.java",
           "status": "checked",
-          "reason": "只读快照 record；含 conversationId/owner/时间/state/schemaVersion/epoch/turns/summaryView/feedback，空快照与 exists 语义明确。"
+          "reason": "只读快照 record（conversationId/owner/时间/state/schemaVersion/epoch/turns/summaryView/feedback），空快照与 exists 语义明确。"
         },
         {
           "path": "backend/src/main/java/com/example/configmgr/ai/fact/FactAccessException.java",
           "status": "checked",
-          "reason": "统一 NOT_FOUND/EXPIRED/PURGING/CONFLICT/STALE_EPOCH/SCHEMA_UNSUPPORTED/UNAUTHORIZED typed 失败，未知/他人统一 NOT_FOUND 避免存在性泄露。"
+          "reason": "统一 NOT_FOUND/EXPIRED/PURGING/CONFLICT/STALE_EPOCH/SCHEMA_UNSUPPORTED/UNAUTHORIZED typed 失败，未知或他人会话统一 NOT_FOUND，避免存在性泄露。"
         },
         {
           "path": "backend/src/main/java/com/example/configmgr/ai/fact/FeedbackFact.java",
           "status": "checked",
-          "reason": "feedback 富结构 record：feedbackId/messageId/rating/reasonCode/createdAt；不复制消息正文。"
+          "reason": "feedback 富结构 record：feedbackId/messageId/rating/reasonCode/createdAt，不复制消息正文。"
         },
         {
           "path": "backend/src/main/java/com/example/configmgr/ai/fact/MessageFact.java",
           "status": "checked",
-          "reason": "message 事实 record：messageId/messageSeq/role/status/parts，服务端定序后不可变，提供 withMessageSeq。"
+          "reason": "message 事实 record：messageId/messageSeq/role/status/parts，服务端定序后不可变并提供 withMessageSeq。"
         },
         {
           "path": "backend/src/main/java/com/example/configmgr/ai/fact/PartFact.java",
           "status": "checked",
-          "reason": "part 事实 record：partId/partSeq/kind/payload，tool_call/tool_result 以 partId 配对并由 append 校验相邻关系。"
+          "reason": "part 事实 record：partId/partSeq/kind/payload，tool_call 与 tool_result 以 partId 配对并由 append 校验相邻关系。"
         },
         {
           "path": "backend/src/main/java/com/example/configmgr/ai/fact/PendingCard.java",
@@ -382,110 +305,188 @@
         {
           "path": "backend/src/main/java/com/example/configmgr/ai/fact/PendingCardFact.java",
           "status": "checked",
-          "reason": "待决卡写入事实：schemaVersion/version/status/decision/toolCallId/createdAt；toolCallId 支撑 PENDING 卡的配对豁免与终态 HDEL。"
+          "reason": "待决卡写入事实：schemaVersion/version/status/decision/toolCallId/createdAt；toolCallId 支撑 PENDING 卡配对豁免与终态 HDEL。"
         },
         {
           "path": "backend/src/main/java/com/example/configmgr/ai/fact/PendingStatus.java",
           "status": "checked",
-          "reason": "PENDING/APPROVED/REJECTED/CANCELLED/EXPIRED 枚举与 isTerminal；四终态 CAS 测试覆盖。"
+          "reason": "PENDING/APPROVED/REJECTED/CANCELLED/EXPIRED 五态与 isTerminal，四终态 CAS 语义由 B1 测试覆盖。"
         },
         {
           "path": "backend/src/main/java/com/example/configmgr/ai/fact/PurgeResult.java",
           "status": "checked",
-          "reason": "系统 purge 分批结果 record：completed/stale/deletedKeys/failedKeys/phase，并含 IN_PROGRESS；部分失败保留 PURGING。"
+          "reason": "system purge 分批结果 record：completed/stale/deletedKeys/failedKeys/phase，部分失败保留 PURGING 可重入。"
         },
         {
           "path": "backend/src/main/java/com/example/configmgr/ai/fact/SummaryView.java",
           "status": "checked",
-          "reason": "摘要派生视图 record：summaryId/summaryCoveredSeq/model/promptVersion/degraded/createdAt/content；withCoveredSeq 保持只增。"
+          "reason": "摘要派生视图 record：summaryId/summaryCoveredSeq/model/promptVersion/degraded/createdAt/content，withCoveredSeq 保持只增。"
         },
         {
           "path": "backend/src/main/java/com/example/configmgr/ai/fact/TurnFact.java",
           "status": "checked",
-          "reason": "轮次事实 record：turnId/turnSeq/epoch/clientRequestId/startedAt/status/messages；epoch<=0 构造即拒绝，五参构造已删除。"
+          "reason": "轮次事实 record：turnId/turnSeq/epoch/clientRequestId/startedAt/status/messages，epoch<=0 构造即拒绝。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ModelProjection.java",
+          "status": "checked",
+          "reason": "投影结果载体：稳定 system、消息列表与工具列表，不含存储或活动调用。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionBuilder.java",
+          "status": "checked",
+          "reason": "从 B1 轮次构建模型投影：稳定 system、待决轮保护、仅投影已有同 id tool_result 的 tool_call、旧轮工具结果预览按 grapheme 边界截断且省略号计入 2048。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionInput.java",
+          "status": "checked",
+          "reason": "投影输入：system 规则、任务视图、pending 卡、最近轮次、工具结果视图与 pendingTurnIds。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionMessage.java",
+          "status": "checked",
+          "reason": "投影消息结构：role/content/toolCallId/toolCalls，供唯一转换口还原 Spring AI 消息。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionMessages.java",
+          "status": "checked",
+          "reason": "ProjectionMessage 到 Spring AI 消息的唯一转换口，保留已完成 assistant toolCalls，避免多处分叉。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionToolCall.java",
+          "status": "checked",
+          "reason": "仅承载工具调用 id/name/arguments 的不可变结构。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ToolResultView.java",
+          "status": "checked",
+          "reason": "仅承载工具结果 fullText/summaryText 两个投影字段，供最近轮全文与旧轮预览选择。"
         },
         {
           "path": "docs/delivery/ai-dialogue-architecture-rulings-2026-12-13.md",
           "status": "checked",
-          "reason": "追加 R14-R17：ai.fact 落位、无 card 索引、feedback 富结构、D03 全 B1、Redis5 purge、epoch 唯一链、系统 currentEpochForSystem、相邻配对与模型约束记录。"
+          "reason": "架构裁决台账 R1–R17：无限流/配额、租户隔离、容量口径、拓扑中性、资源有界、整域删除重写、D20 用例修正与 ai.fact 落位；与合并后的实现和规范一致。"
+        },
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "§1 新增第 9/10 条；§1.5 硬门槛改为资源管理上限；§6.2 内容 TTL 改 B0 分档；§6.3 重写为模型调用资源边界；§6.7 第 2 条与新增 §6.13 要求拓扑中性；§6.8 增加租户隔离两条并更新容量口径；§6.9 增加实例数动态伸缩。"
         },
         {
           "path": "docs/superpowers/plans/2026-12-12-ai-dialogue-target-implementation.md",
           "status": "checked",
-          "reason": "B1 Produces 更新为 create/append/currentEpoch/expectedEpoch 方法；B3 closeCard 签名与 B4 isPurgeAllowed(expectedEpoch) 同步。"
+          "reason": "实施计划状态改为已授权开工，B0/B1/B2 的 Produces、依赖与代码落位按冻结方案更新；删除模型并发上限 10 的表述。"
         },
         {
           "path": "docs/superpowers/plans/2026-12-13-ai-dialogue-target-b0-freeze.md",
           "status": "checked",
-          "reason": "§6 ai.fact 目标替换与 B2 接线、§7 创建/append 分离、§10 删除触发改 B2、guard epoch/tenant 与无独立 fence 同步。"
+          "reason": "新增 B0 冻结文档：184 用例矩阵、D20 两条修正、TTL/租约数值、B1–B8 依赖（B7 依赖 B2+B3+B5）与旧链删除顺序（ToolResultClearing）。"
         },
         {
           "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/01-领域模型与Redis生命周期.md",
           "status": "checked",
-          "reason": "meta 键补 epoch/version/无独立 fence；创建与 append 分离；feedback field=messageId 富结构；guard 值、Redis5 PTTL+SET XX PX、due ZSCORE+ZREM+ZSCORE 同步。"
+          "reason": "领域模型与 Redis 生命周期同步 B1：meta.epoch/version、创建与 append 分离、feedback 富结构、guard PURGING/PURGED、Redis5 PTTL+SET XX PX 与 due ZSCORE 清理。"
         },
         {
           "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/06-完整测试用例.md",
           "status": "checked",
-          "reason": "D13-FB-001/002/003 与 D20-ISO-005 同步富结构、meta.owner 隔离、键名不含 tenant/user；D03 用例语义与 B1 实现一致。"
+          "reason": "D20-ISO-001/005、D13-FB-001/002/003 与 D03 配对/幂等用例按目标架构同步；用例总数与主责批次按 B0 矩阵执行。"
         }
       ],
       "domains": {
         "dependency-reuse": {
           "status": "checked",
-          "reason": "未新增依赖；复用 Spring Data Redis、ProtocolJson、RunIdentityScope、TenantUser，无新库或新序列化栈。"
+          "reason": "合并未新增或升级依赖：B1 复用 Spring Data Redis、ProtocolJson、RunIdentityScope 与 TenantUser；B2 复用 Spring AI 与既有 GraphemeText，未引入新序列化栈或公共工具库。"
         },
         "java-api-style": {
           "status": "checked",
-          "reason": "使用不可变 record、显式 typed exception、StringUtils/BooleanUtils；未引入新集合模式或超长方法，checkstyle 通过。"
+          "reason": "新增类型以不可变 record 和显式 typed exception 为主，布尔方法命名与集合处理符合规范；公共消息转换收敛到 ProjectionMessages；未放宽方法行数或复杂度门槛。"
         },
         "logging-exception-safety": {
           "status": "checked",
-          "reason": "JSON 读写仅捕获 JsonProcessingException 并 WARN；purge RuntimeException 记录 conversationId/epoch/tenant/phase；无静默吞错。"
+          "reason": "B1 Redis/JSON 失败使用 typed 异常，WARN 保留 conversationId/runId/epoch 与 Throwable；B2 投影失败 fail-closed 并记录原因；未新增空 catch 或吞错包装。"
         },
         "toc-interaction": {
           "status": "checked",
-          "reason": "本批后端存储契约与文档，不涉及用户文案、卡片、滚动或前端交互；06 仅测试语义同步。"
+          "reason": "本次合并不改用户可见文案、卡片、HITL 交互或 SSE 帧契约；只替换模型历史读取与事实存储，前端契约保持。"
         },
         "protocol-redis-concurrency": {
           "status": "checked",
-          "reason": "所有会话键同槽 ai:v1:{c:<cid>}；epoch CAS 与原子+1；guard PURGING/PURGED:<epoch>:<tenantId>；Redis 5 PTTL+SET XX PX；due/turn ZSCORE+ZREM+ZSCORE；无跨槽多键、无 KEYS/SCAN、无拓扑分支。"
+          "reason": "B1 所有会话键同槽 ai:v1:{c:<cid>}，epoch CAS 原子+1，guard PURGING/PURGED:<epoch>:<tenantId>，Redis 5 用 PTTL+SET XX PX，due/turn 用 ZSCORE+ZREM+ZSCORE；无跨槽多键、KEYS/SCAN、拓扑分支或本地唯一事实源。"
         },
         "unicode-stream-parsing": {
           "status": "checked",
-          "reason": "事实 JSON 走 ProtocolJson，UTF-8 与 Instant 原样往返；本批未改 SSE 帧协议或流式解析。"
+          "reason": "工具结果预览使用 GraphemeText 前置边界，省略号计入 2048 字符上限；B1 事实 JSON 走 ProtocolJson 原样往返；未改 SSE 帧协议或流式解析。"
         },
         "verification-review": {
           "status": "checked",
-          "reason": "40 个测试方法分轮逐条单点 GREEN（fix5 新增 2 个）；DeepSeek 规格/质量 APPROVED、K3 最终 APPROVED；IDEA formatter 12 个生产文件；compile 与 checkstyle 通过；未跑真实 Cluster/E2E，PMD 为 NOT_RUN。"
+          "reason": "本合并只解决账本与代码冲突，合并前 B1/B2 已由 feature 分支持续 compile/checkstyle 与逐方法单点测试覆盖（证据与 K3 结论在 feature 提交历史）；合并后未重跑全量测试与 E2E，PMD 为 NOT_RUN，不能据此宣称产品级通过。"
         }
       }
     },
     {
-      "fingerprint": "sha256:669f53a11a88b4407d4fa5c7a98fe4f86ad15752edc31b60970ad1fd991e7d49",
+      "fingerprint": "sha256:d1db60557fed9395e7c1ec44a4f0531a64401a5927cda067281c8321e53d3a19",
       "status": "reviewed",
-      "reason": "独立提交投影与预算计算类，未接入生产活动链，不形成第二事实源或第二活动链；B1已提交类型满足编译依赖。",
-      "reviewedAt": "2026-12-13T06:40:22.860Z",
+      "reason": "本批仅更新 1 个非测试方案文档 docs/delivery/htax-multi-instance-sse-stuck-remediation-plan-2026-12-12.md：新增第五项 replay 期间实时帧缓冲与补发（Subscription.replayLivePending，ArrayDeque，容量复用 queueCapacity，guarded by emitLock；心跳直入原队列；replayActive 转 false 的同一拍按 seq 升序 + wakeFloor 去重补发后恢复直投；溢出显式 evict；降级先补业务帧再 typed error；取消/关闭/abort 清空缓冲；HITL tool_start 唯一），并把全文“四项”统一为“五项”，补 6 个单点测试与验收指标。不新增线程、Redis 键、配置项或拓扑分支；未改生产代码。K3 已 APPROVED（tasks/agent-6w4d2wql）；本仓未跑测试/E2E，PMD 为 NOT_RUN。",
+      "reviewedAt": "2026-12-13T15:23:22+08:00",
+      "reviewer": "DeepSeek agent-398；K3 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/delivery/htax-multi-instance-sse-stuck-remediation-plan-2026-12-12.md",
+          "status": "checked",
+          "reason": "新增 §5B 修改点 5：精确文件/方法（SseChatEmitter 的 fanOutToSubscribers/processWakePage/deliverReconciledPage/refreshReplayActive/finishDegradedReplay/abortReplayLocked/closeSubscription）、缓冲类型与字段（ArrayDeque<ReplayLiveFrame>、long seq/String payload/boolean terminal）、容量 queueCapacity、三条入缓冲路径、唯一补发收口与 wakeFloor 推进口径、降级/溢出/取消/关闭处理、不新增资源、实施步骤与回滚；§7.3 新增 6 个单点测试，§8 新增指标 21–27，§9/§10 同步五项。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "纯文档变更，未新增依赖、import 或工具选型；方案只复用既有 ArrayDeque、queueCapacity、emitLock、kickDrain 与 deliveryExecutor。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "文档给出的 ReplayLiveFrame 为 emitter 私有静态嵌套类，Subscription 增加包内可见诊断口 replayLiveBufferedCount()，不改公共 API；refreshReplayActive 改实例方法不新增公共签名。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "溢出与 abort 均要求显式 evict/close 并按既有 WARN 采样口径记录 dropped 数量与原因，不静默丢弃、不吞异常；降级保留既有 typed error 形态。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "文档明确不改 SSE 协议、HITL 卡协议与 tool_start 唯一性；用户可见帧只多不少，无文案或交互变化。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "缓冲是进程内 Subscription 内存字段，不新增 Redis 键/频道、不新增线程、不改 queueCapacity 与 seq 语义；补发与实时直投在同一 emitLock 内，无跨实例/拓扑分支。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "本批不涉及 UTF-8 解码、字素边界或流式解析；ReplayLiveFrame 原样保存既有 payload 字符串，不改帧协议与截断口径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "文档给出 6 个单点测试（正常补发、同 seq 去重、溢出摘除、降级顺序、关闭清理、HITL 唯一）与指标 21–27，要求每方法独立 RED→GREEN；K3 已 APPROVED（tasks/agent-6w4d2wql）；本仓未跑测试/E2E，PMD 为 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:214bef8f5a0d3b87d12e40dcb3ab6929d3472cfde2ec5c4cf0ccbda8aa4402e5",
+      "status": "reviewed",
+      "reason": "AGENTS.md 新增第11条：所有提交与推送统一使用 main，未经用户明确允许禁止创建、切换、合并、推送或使用其他分支；既有其他分支仅在用户明确指定时操作。",
+      "reviewedAt": "2026-12-13T07:27:39.783Z",
       "reviewer": "DeepSeek agent-405；K3 agent-1724",
       "specChanges": [],
       "files": [
-        {"path": "backend/src/main/java/com/example/configmgr/ai/context/BudgetPolicy.java", "status": "checked", "reason": "预算扣减、T=min(floor(0.8W),B)、q/h/m成本与缺锚点处理均为独立纯计算。"},
-        {"path": "backend/src/main/java/com/example/configmgr/ai/projection/ModelProjection.java", "status": "checked", "reason": "仅承载投影消息与工具列表，无存储或活动调用。"},
-        {"path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionBuilder.java", "status": "checked", "reason": "负责稳定投影、待决轮保护、已完成工具调用及grapheme安全预览，无第二活动链。"},
-        {"path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionInput.java", "status": "checked", "reason": "仅定义投影输入、pending轮和工具顺序。"},
-        {"path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionMessage.java", "status": "checked", "reason": "仅定义投影消息与已完成toolCalls结构。"},
-        {"path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionMessages.java", "status": "checked", "reason": "统一ProjectionMessage到Spring AI消息转换，保留工具调用，避免分叉。"},
-        {"path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionToolCall.java", "status": "checked", "reason": "仅承载工具调用id/name/arguments。"},
-        {"path": "backend/src/main/java/com/example/configmgr/ai/projection/ToolResultView.java", "status": "checked", "reason": "仅承载工具结果fullText/summaryText投影字段。"}
+        {"path": "AGENTS.md", "status": "checked", "reason": "新增 main 唯一提交推送分支约束及用户明确授权例外，覆盖主控与所有子智能体，未改其他开发规范。"}
       ],
       "domains": {
-        "dependency-reuse": {"status": "checked", "reason": "复用B1事实类型、Spring AI、GraphemeText与既有公共工具，未新增依赖。"},
-        "java-api-style": {"status": "checked", "reason": "使用record和不可变集合，公共转换复用，未改变既有API风格。"},
-        "logging-exception-safety": {"status": "checked", "reason": "纯投影与预算计算未新增异常吞没、日志或资源泄露。"},
-        "toc-interaction": {"status": "checked", "reason": "未接生产UI，未改变文案、卡片或交互。"},
-        "protocol-redis-concurrency": {"status": "checked", "reason": "未访问Redis、数据库、线程池或拓扑分支，不形成第二活动链。"},
-        "unicode-stream-parsing": {"status": "checked", "reason": "预览使用GraphemeText边界，省略号计入2048字符上限，未改SSE协议。"},
-        "verification-review": {"status": "checked", "reason": "后端编译通过；相关投影/预算测试通过；DeepSeek与K3独立确认可独立提交；未运行全量测试/E2E，PMD NOT_RUN。"}
+        "dependency-reuse": {"status": "checked", "reason": "仅分支约束文档变更，不涉及依赖或工具选型。"},
+        "java-api-style": {"status": "checked", "reason": "未修改 Java 或前端代码，不影响编码风格。"},
+        "logging-exception-safety": {"status": "checked", "reason": "未修改日志、异常或错误处理逻辑。"},
+        "toc-interaction": {"status": "checked", "reason": "未修改用户文案、卡片或交互。"},
+        "protocol-redis-concurrency": {"status": "checked", "reason": "未修改 Redis、并发、实例或协议实现。"},
+        "unicode-stream-parsing": {"status": "checked", "reason": "未修改编码、截断或流式解析。"},
+        "verification-review": {"status": "checked", "reason": "K3 已 APPROVED 第11条与现有门禁/worktree条款兼容；未运行测试/E2E，PMD NOT_RUN。"}
       }
     },
     {
