@@ -182,6 +182,51 @@
           "reason": "文档给出第四项七场景与单点断言：resubscribe 先关后订、失败保留桶、单飞无重复、null/head<=from 不重订、阻塞重订不立即重复、silentMs>0、恢复 30s 与 HITL 不重复；K3 APPROVED；未跑测试/E2E，PMD NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:711d6bab8e1c7a0abdfea02ca39281cbfb804994a456cbe4c3f8d983bfeef269",
+      "status": "reviewed",
+      "reason": "本批仅更新1个非测试文档 docs/delivery/htax-multi-instance-sse-stuck-remediation-plan-2026-12-12.md，收紧第四项“wake 订阅静默丢失”方案：force 必须同时满足曾真实收到 wake（lastWakeReceivedAtMs>0）、非 SUSPENDED、未读帧、10s 无 wake、60s 强制间隔；首订失败只走 5/10/20/40/60s 有界退避且永不 force，A 从未发 wake 不 force；checkWakeLiveness 在快照读取前解析 deliveryIdentity 并在身份作用域 store.get，身份缺失/快照缺失/读取异常不 force；A 侧 publish 增加每波最多 3 次、50/150ms 有界重试，第三次失败仅在 pendingSeq>attemptedSeq 时开新波次，相等则移除 state 停止；正常 SUSPENDED 不误判，真实 wake 才恢复 30s。K3 已 APPROVED；本仓未跑测试/E2E，PMD NOT_RUN。",
+      "reviewedAt": "2026-12-13T13:29:04+08:00",
+      "reviewer": "DeepSeek agent-398；K3 agent APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": "docs/delivery/htax-multi-instance-sse-stuck-remediation-plan-2026-12-12.md",
+          "status": "checked",
+          "reason": "方案第四项收紧：force 五条件（曾真实 wake、非 SUSPENDED、未读帧、10s 静默、60s 间隔）、首订 5/10/20/40/60s 有界退避且不 force、A 侧 publish 3 次/50-150ms 有界重试与 attemptedSeq 停止/新波次、checkWakeLiveness 身份作用域与未知不 force；同步伪代码、测试、矩阵与上线监控；未改生产代码。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "纯文档更新，未新增依赖/import；复用既有 5s 节拍、有界 deliveryExecutor、RunIdentityScope、RunStore.get、RedisFrameWakeBus 既有 dispatchExecutor。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "文档保持 FrameWakeListener.resubscribe(String, WakeTarget) 与 FrameWakeBus.publish 公共签名不变；仅允许 RedisFrameWakeBus 私有 publishNow 返回 boolean；本仓无 Java 代码改动。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "文档规定 publish/订阅失败 WARN 保留 Throwable 与 runId，silentMs 使用 onWake 记录的 lastWakeReceivedAtMs 计算；身份/快照读取异常不 force；本仓无日志代码改动。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "文档不涉及用户文案、卡片或 i18n；仅说明正常 SUSPENDED 不误重订、不合成终帧、HITL 卡不重复。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "不改 SSE 协议、Redis 键/TTL、频道名；不新增线程/NUMSUB/拓扑分支；强制重订单飞、旧句柄先关后订、60s 间隔、publish 有界重试均复用既有执行器。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "文档不涉及 UTF-8 解码、字素边界或流式帧解析，未改截断与解析口径。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "文档给出十场景与矩阵：曾真实 wake 才 force、A 无 wake 不 force、SUSPENDED 不 force、首订退避、60s 上限、publish 第三次失败无新 seq 停止/更大 seq 新波次、身份未知不 force；K3 APPROVED；未跑测试/E2E，PMD NOT_RUN。"
+        }
+      }
     }
   ]
 }

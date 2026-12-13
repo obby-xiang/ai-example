@@ -3,7 +3,7 @@
 > **文档性质**：方案定稿，不是施工记录，也不是验收证据。本仓基线 `HEAD = 67bba627`；当前仓只改本文档，未改任何生产代码、未运行测试、未提交。
 > **适用范围**：htax 环境的 `SseChatEmitter` / `ResilientChatService` / `ResumeService` / `ConfirmGate`（同名类、同名方法）。
 > **定位口径**：htax 源码根目录：`<HTAX_REPO>`（由施工人员在本机替换为实际路径），下文 htax 文件均以该根下的同名类/方法定位；主仓对应文件与行号**只作阅读参考**，htax 实际行号以对方源码为准。
-> **结论口径**：本方案是"四项最小修改 + 七场景 + 租约 8 个单点测试"的定稿；不承诺系统绝对不出错，防回归依靠第 8 节验收矩阵与第 7 节复跑，已知事实边界见第 10.3 节。
+> **结论口径**：本方案是"四项最小修改 + 十场景 + 租约 8 个单点测试"的定稿；不承诺系统绝对不出错，防回归依靠第 8 节验收矩阵与第 7 节复跑，已知事实边界见第 10.3 节。
 
 ---
 
@@ -16,7 +16,7 @@
 3. **租约续租缺少"本进程仍有续跑执行体"判据**：派发后进入续租的实例即使续跑执行体已退出，仍按快照非终态与 epoch 继续续租，形成"无 `resuming` 的死驱动仍续租"。
 4. **订阅静默丢失**：Redis 频道订阅在容器内部失效（`isRegistered` 仍为 true、桶状态仍为 `SUBSCRIBED`），但本实例不再收到 wake，业务帧只能等 30s 对账批量补；必须用"有订阅者 + 未读帧 + 10s 无 wake"识别并强制重订。
 
-目标状态：跨实例业务帧回到唤醒实时投递；曾经驱动的实例在驱动退出后恢复保活与对账；续租只在"快照非终态 + epoch 匹配 + 本进程确实仍有该 run 的续跑执行体"三者同时成立时继续；静默丢失的订阅在 10s 内被识别并强制重订，重订期间 5s 对账兜底，真实 wake 恢复后回到 30s；30s 对账与 30s TTL 继续作为既有兜底而非主路径。
+目标状态：跨实例业务帧回到唤醒实时投递；曾经驱动的实例在驱动退出后恢复保活与对账；续租只在"快照非终态 + epoch 匹配 + 本进程确实仍有该 run 的续跑执行体"三者同时成立时继续；静默丢失只在“曾真实收到 wake + 非 SUSPENDED + 有未读帧 + 10s 无 wake + 60s 间隔”时强制重订，首订失败走有界退避、A 发布失败走 A 侧有界重试，重订期间 5s 对账兜底，真实 wake 恢复后回到 30s；30s 对账与 30s TTL 继续作为既有兜底而非主路径。
 
 ---
 
@@ -36,6 +36,8 @@
 4. `ConfirmGate.markDrivingForDispatch` 的续租条件为 `dispatchInFlight || hasActiveLatch || isStillDriving`；其中 `isStillDriving` 只检查"快照非终态"与"heldRunEpoch 等于租约 epoch"，**不检查本进程是否仍有该 run 的续跑执行体**，因此执行体退出后仍可能继续续租。
 5. `ResumeService.resuming` 是本进程续跑执行体的既有登记表（键为身份 + runId，`resumeInternal` 准入时 `putIfAbsent`，交棒后保留，`driveResumedTask` 的 `cleanupAfterDrive` 清理，`finishResume` 只在未交棒时清理），具备做"本进程仍有执行体"判据的现成数据源。
 6. `FrameWakeListener.isRegistered` 的 `SUBSCRIBED` 分支只看桶状态，不看句柄是否仍有效；`FrameWakeBus.Subscription` 静默失效后桶仍为 `SUBSCRIBED`，`wakeRegistered=true` 阻止任何重订。`lastSeqIfKnown()` 可能返回 `null`，未知/读失败不得当作丢失。
+7. `RedisFrameWakeBus.publishNow` 失败当前只 WARN 丢弃，没有同一合流波次内的有界重试；A 侧发布失败会让 B 长期收不到 wake。
+8. `ensureWakeSubscribed` 首订失败当前没有退避，5s 节拍会每拍重试；需改为 5/10/20/40/60s 有界退避，且首订失败永不进入 force。
 
 ### 2.3 明确不在本方案范围
 
@@ -43,29 +45,32 @@
 
 ---
 
-## 3. 修改点 1：5s 节拍内重试唤醒订阅
+## 3. 修改点 1：首订失败的有界退避
 
-- **文件与方法**：htax `<HTAX_REPO>\…\SseChatEmitter.java` 的同名方法 `attachKeepaliveBeat()`（主仓参考：`backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java`）。
-- **位置**：`attachKeepaliveBeat()` 内，`flushWakeSyncIfUnlocked()` 之后、`reconcileArchiveIfDue()` 之前，且在 `emitLock` 外。
+- **文件与方法**：htax `<HTAX_REPO>\…\SseChatEmitter.java` 的 `attachKeepaliveBeat()` / `ensureWakeSubscribed()`。
+- **位置**：`attachKeepaliveBeat()` 内，`flushWakeSyncIfUnlocked()` 之后、`reconcileArchiveIfDue()` 之前，`emitLock` 外。
+- **新增字段**：`AtomicInteger wakeSubscribeFailures`、`AtomicLong nextWakeSubscribeRetryAtMs`。
 - **必改代码**：
 
 ```text
-if (!wakeRegistered.get()) {
+if (!wakeRegistered.get() && now() >= nextWakeSubscribeRetryAtMs.get()) {
   try { ensureWakeSubscribed(); }
   catch (RuntimeException e) {
     wakeRegistered.set(false);
-    // 稳定 key 固定为 sse-wake-retry；runId + 异常对象作为最后参数
-    if (logSampling.canAcquire("sse-wake-retry")) { log.warn("wake resubscribe failed runId={}", runId, e); }
+    failures = wakeSubscribeFailures.incrementAndGet();
+    nextWakeSubscribeRetryAtMs.set(now() + min(5000 << min(failures-1, 4), 60000));
+    // 稳定 key sse-wake-retry；runId + 异常对象最后参数
+    warnSampled("sse-wake-retry", runId, e);
   }
 }
 reconcileArchiveIfDue();   // 异常后仍执行，节拍不得终止
 ```
 
-- **异常处理**：捕获 `RuntimeException` 后必须 ① 稳定 key `sse-wake-retry` 采样 WARN，参数含 `runId`，异常对象为最后一个参数；② `wakeRegistered.set(false)` 允许下一拍重试；③ **继续执行** `reconcileArchiveIfDue()`，不得终止节拍、不得让定时任务自我取消。采样器复用 htax 现有的固定窗口限频能力（与主仓 `LogSampling` 同形）。
-- **幂等性**：`ensureWakeSubscribed()` 自带 CAS 与 `isRegistered` 复查，重复调用不会产生重复订阅；身份不可确认时回退 `false`，交给下一拍。
-- **禁止修改点**：不改 `ensureWakeSubscribed` / `isRegistered` 的登记与回滚逻辑，不改订阅/退订句柄与频道名，不新增线程、配置项、退避框架，不缩短 30s 对账周期，不改身份与 SSE 协议。
-- **调用链**：`attachSubscription / replayAndAttachWithStatus → ensureWakeSubscribed()` 首次登记；失败后 `attachKeepaliveBeat() → ensureWakeSubscribed()` 每 5s 重试；成功后跨实例业务帧走唤醒，不再依赖 30s 对账。
-- **测试**：第 7 节场景 1（覆盖"登记返回 false"与"登记抛异常"两种），单点断言见第 8 节指标 1–4。
+- `ensureWakeSubscribed` 成功：`wakeSubscribeFailures=0`、`nextWakeSubscribeRetryAtMs=0`；**不得更新 `lastWakeReceivedAtMs`**。
+- 失败/异常/身份不可确认：`failures++`；`next = now + min(5s << min(failures-1,4), 60s)`；`wakeRegistered=false`。序列固定 5/10/20/40/60s 封顶，不新增线程/配置/退避框架。
+- 首订失败**只**走 `ensureWakeSubscribed` 与 reconcile，不得调用 `resubscribe`、不得进入 force。
+- 显式 attach/replay 直接调用 `ensureWakeSubscribed` 时不受 `nextWakeSubscribeRetryAtMs` 限制；退避只约束 5s 节拍重试。
+- **测试**：第 7.1A 场景 8、第 8 节指标 2。
 
 ---
 
@@ -183,66 +188,116 @@ holder.markDriving(lease, () -> dispatchInFlight.get() || hasActiveLatch(runId)
 
 ## 5A. 修改点 4：订阅静默丢失的强制重订
 
-- **文件与方法**：htax `<HTAX_REPO>\…\FrameWakeListener.java` 新增 `public boolean resubscribe(String runId, WakeTarget target)`；`<HTAX_REPO>\…\SseChatEmitter.java` 新增 `checkWakeLivenessIfDue/checkWakeLiveness/forceWakeResubscribe/enterFastReconcile/leaveFastReconcile/markWakeEvidence`。
-- **唯一签名**：`public boolean resubscribe(String runId, WakeTarget target)`。返回 `true` 表示新句柄已安装、旧句柄已清理、桶仍为 `SUBSCRIBED`；返回 `false` 表示未安装新句柄，但桶/目标/登记保留、`Bucket.subscription = null`，等待下一拍或 reconcile。
-- **前置校验（锁内）**：登记存在且 `runId` 匹配、桶存在且目标仍在、`bucket.state == SUBSCRIBED`、`!bucket.resubscribing`；否则返回 `false` 且不改任何状态。通过后置 `bucket.resubscribing = true`、`previous = bucket.subscription`、`bucket.subscription = null`、`generation++`。
+- **文件与方法**：htax `<HTAX_REPO>\…\FrameWakeListener.java` 新增 `public boolean resubscribe(String runId, WakeTarget target)`；`<HTAX_REPO>\…\SseChatEmitter.java` 新增 `checkWakeLivenessIfDue/checkWakeLiveness/forceWakeResubscribe/enterFastReconcile/leaveFastReconcile`；`<HTAX_REPO>\…\RedisFrameWakeBus.java` 的私有 `PublishState/drainPublish/publishNow` 增加有界重试。
+- **唯一签名**：`public boolean resubscribe(String runId, WakeTarget target)`。`true` = 新句柄已安装、旧句柄已清理、桶仍 `SUBSCRIBED`；`false` = 未安装新句柄，桶/目标/登记保留、`Bucket.subscription = null`，由 60s force 闸或 reconcile 重试。
+- **前置校验（锁内）**：登记存在且 `runId` 匹配、桶存在且目标仍在、`bucket.state == SUBSCRIBED`、`!bucket.resubscribing`；否则返回 `false` 且不改状态。通过后 `resubscribing=true`、`previous=subscription`、`subscription=null`、`generation++`。
+
+### 5A.0 强制重订的唯一闸门（顺序不可变）
+
+| 顺序 | 条件 | 不满足 |
+|---|---|---|
+| 1 | `isAttachKeepaliveNeeded()` | 返回 |
+| 2 | `from = minDeliveredSeq()` 且 `from >= 0` | 返回 |
+| 3 | `OptionalLong head = frames.lastSeqIfKnown(runId)`；`head != null && !head.isEmpty() && head.getAsLong() > from` | 返回；读失败/未知不是丢失 |
+| 4 | `wakeRegistered.get() == true` | `enterFastReconcile(now)` 后返回；首订/登记失败只走 `ensureWakeSubscribed`，不 force |
+| 5 | `lastWakeReceivedAtMs.get() > 0` | `enterFastReconcile(now)` 后返回；A 从未发 wake、B 从未收到 wake，不 force |
+| 6 | `now - lastWakeReceivedAtMs.get() >= 10_000L` | 返回（订阅可能正常，只是暂时无帧） |
+| 7 | `enterFastReconcile(now)` | — |
+| 8 | `TenantUser identity = deliveryIdentity();` 非 null；在 `RunIdentityScope.open(identity)` 内 `snapshot = store.get(runId, identity.tenantId(), identity.userId())`；`snapshot != null` 且状态**既非 `SUSPENDED` 也非终态** | `identity == null`、`snapshot == null`、读取异常按未知：保持 5s reconcile 后返回，不 force；`SUSPENDED` 保持 5s reconcile 后返回，不 force；终态返回 |
+| 9 | `now - lastForceResubscribeAtMs.get() >= 60_000L` | 返回；5s reconcile 继续 |
+| 10 | `forceWakeResubscribe(now, from, head.getAsLong())` | — |
+
+- 字段：`lastWakeReceivedAtMs`、`lastForceResubscribeAtMs`；删除 `lastWakeEvidenceAtMs/markWakeEvidence`。`lastWakeReceivedAtMs` **只在 `onWake` 更新**；订阅成功、首订成功、force 成功都不更新。
+- `lastForceResubscribeAtMs` 在 `forceWakeResubscribe` 实际进入时置 `now`；失败也占用 60s 窗口。身份不可确认时不置，下一拍身份恢复后可立即判。
 
 ### 5A.1 旧 handle 先关后订（唯一顺序）
 
-- 锁外先 `closeSubscription(previous, runId, identity)`，再在 `RunIdentityScope` 内 `bus.subscribeHandle(runId, nextGeneration, …)`；**不得先订后关**，否则容器可能复用僵死订阅而不重新 `SUBSCRIBE`。
-- 重新进锁安装：仅当桶仍是同一对象、目标仍在、状态仍 `SUBSCRIBED` 时写入 `subscription = fresh`；否则 close 新句柄并返回 `false`。
-- `Bucket.resubscribing` 是单飞闸：并发第二方立即返回 `false`，不产生第二次 subscribe；`unregister` 摘桶时新句柄会被 close，不泄漏。
-- 失败只 WARN，**保留桶与目标**；`Bucket.subscription = null` 使 `isRegistered` 返回 `false`，下一拍可重试。`isRegistered` 的 `SUBSCRIBED` 分支必须同时要求 `subscription != null && !resubscribing`；`subscribedRuns()` 只统计有效句柄。
+- 锁外先 `closeSubscription(previous)`，再在登记身份作用域内 `bus.subscribeHandle(runId, nextGeneration, …)`；**不得先订后关**。
+- 重新进锁仅当桶仍是同一对象、目标仍在、状态 `SUBSCRIBED` 时安装 `fresh`；否则 close `fresh` 并返回 `false`。
+- `Bucket.resubscribing` 单飞；`unregister` 摘桶时 close 新句柄，不泄漏。
+- 失败保留桶/目标，`subscription=null`，`isRegistered` 返回 `false`，但 **emitter 侧 `wakeRegistered` 保持 true**；置 false 会让 5s ensure 只看到“桶存在但句柄为空”而无法重建。`isRegistered` 的 `SUBSCRIBED` 分支要求 `subscription != null && !resubscribing`；`subscribedRuns()` 只统计有效句柄。
 
-### 5A.2 失效判据与 5s 检查
+### 5A.2 5s 检查的位置与线程
 
-- 在既有 5s `attachKeepaliveBeat()` 内、`reconcileArchiveIfDue()` **之前**调用 `checkWakeLivenessIfDue()`；`from = minDeliveredSeq()` 在节拍线程捕获，Redis I/O 与重订跑在既有有界 `deliveryExecutor`，加 `wakeLivenessCheckInFlight` 单飞；不新增线程。
-- 三个条件同时成立才重订：
-  1. `isAttachKeepaliveNeeded()` 为真（有订阅者、非终态、本实例非驱动方、调度器已装配）。
-  2. `from >= 0`，且 `OptionalLong head = frames.lastSeqIfKnown(runId)`；**`head == null || head.isEmpty() || head.getAsLong() <= from` 直接 return，不重订**。读失败/未知不是丢失证据。
-  3. `now - lastWakeEvidenceAtMs >= 10_000L`；锚点为 0 时先 `compareAndSet(0, now)` 并返回，避免 attach 后第一拍误判。
-- 常量：`ARCHIVE_RECONCILE_FAST_INTERVAL_MILLIS = 5_000L`、`WAKE_SILENCE_TIMEOUT_MILLIS = 10_000L`；新增 `lastWakeEvidenceAtMs`、`wakeFastReconcile`、`wakeLivenessCheckInFlight`、`archiveReconcileIntervalMs` 字段。不改 30s 常量语义。
+- `attachKeepaliveBeat()` 内、`flushWakeSyncIfUnlocked()` 后、`reconcileArchiveIfDue()` 前调用 `checkWakeLivenessIfDue()`。
+- 节拍线程只取 `from=minDeliveredSeq()`；`lastSeqIfKnown`、`deliveryIdentity`、`RunIdentityScope`、`store.get`、`resubscribe` 全在既有有界 `deliveryExecutor`，`wakeLivenessCheckInFlight` 单飞。不新增线程/调度器/Redis 键。
 
 ### 5A.3 onWake 时间戳与恢复
 
-- `onWake(String runId, long upperBoundSeq)` 在 `runId` 匹配之后、`deliveryIdentity()` 与补帧之前执行：`long now = System.currentTimeMillis(); markWakeEvidence(now); leaveFastReconcile(now);`。wake 已到达即证明链路活着，即使后续身份不可确认也不得当作未收到。
-- 重订成功时**在重订完成后**取时间：`long recoveredAt = System.currentTimeMillis(); long silentMs = recoveredAt - anchor; markWakeEvidence(recoveredAt);`；日志使用预先保存的 `silentMs`，**不得在 markWakeEvidence 之后重读新时间戳**（否则恒为 0）。
-- 成功：`wakeRegistered=true`、`markWakeEvidence(recoveredAt)`、`leaveFastReconcile` 把 interval 恢复 30s、next = `recoveredAt + 30s`；失败：`wakeRegistered=false`、不更新时间戳、不调用 `ensureWakeSubscribed`，桶保留，下一拍重试。
-- `ensureWakeSubscribed()` 成功分支补 `markWakeEvidence(System.currentTimeMillis())`，作为首次 attach/重建后的宽限起点。
+- `onWake` 在 `runId` 匹配后、`deliveryIdentity()` 与补帧前执行：`long now=System.currentTimeMillis(); lastWakeReceivedAtMs.set(now); leaveFastReconcile(now);`。真实 wake 是唯一恢复 30s 的入口；force/ensure 成功不得调用 `leaveFastReconcile`。
+- `SUSPENDED` 稳态是 5s；真实 wake 先回 30s，下一拍若仍 `SUSPENDED` 且有未读帧，再按 5A.0 第 7 步切回 5s。
 
-### 5A.4 边界
+### 5A.4 force 流程
 
-- 不使用 `PUBSUB NUMSUB`、不读容器内部状态、不新增健康探针、不新增 Redis 键/频道/线程/配置/feature flag，不做 `isCluster`/实例数分支。
-- 不改 `RedisFrameWakeBus`/`FrameWakeBus` 的 `publish/drainPublish/publishNow/subscribeHandle` 签名与返回；不改 `reconcileArchive*`/`deliverReconciledPage`/`minDeliveredSeq`/前端/SSE 协议/HITL 卡协议。
+```java
+private void forceWakeResubscribe(long now, long from, long head) {
+    TenantUser identity = deliveryIdentity();
+    if (identity == null) { warnOnce(..., "frame wake force skipped runId={} (identity unconfirmed)", this.runId); return; }
+    this.lastForceResubscribeAtMs.set(now);
+    enterFastReconcile(now);
+    boolean installed;
+    try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+        installed = this.wakeListener != null
+                && this.wakeListener.resubscribe(this.runId, this.wakeTarget);
+    } catch (Exception ex) {
+        warnOnce(this.wakeSubscriptionWarned, "frame wake force failed runId={}", this.runId, ex);
+        installed = false;
+    }
+    if (installed) {
+        log.warn("frame wake resubscribed after silence runId={} from={} head={} silentMs={}",
+                this.runId, from, head, now - this.lastWakeReceivedAtMs.get());
+        return;
+    }
+    log.warn("frame wake force not installed runId={} from={} head={} "
+            + "(wakeRegistered kept true; 60s force gate + 5s reconcile)", this.runId, from, head);
+}
+```
 
-### 5A.5 测试
+### 5A.5 A 侧 publish 有界重试（`RedisFrameWakeBus` 私有）
 
-1. `FrameWakeListenerResubscribeTest.resubscribeReplacesSilentlyLostHandleAndDeliversWake`：旧句柄先 `unsubscribe:1` 后 `subscribe:2`，新句柄收到注入 wake。
-2. `resubscribeFailureKeepsBucketAndNextAttemptRecovers`：订阅失败返回 `false`，桶/目标/登记仍在，下一次重试成功。
-3. `resubscribeIsSingleFlightAndDoesNotDuplicateWakes`：并发第二方立即 `false`，`subscribeCalls` 不增加，wake 只投一次。
-4. `SseChatEmitterWakeSilenceTest.nullHeadDoesNotResubscribe`：`lastSeqIfKnown()` 返回 `null` 时 `subscribeCalls` 不变、interval 仍 30s。
-5. `noUndeliveredFrameDoesNotResubscribe`：`head <= from` 时不重订。
-6. `wakeSilenceWithUndeliveredFrameResubscribesAndUsesFiveSecondReconcile`：阻塞重订时下一拍不立即重复，`silentMs > 0` 且日志使用该值；成功后 interval=5s。
-7. `recoveredWakeRestoresThirtySecondReconcileWithoutDuplicatingHitlCard`：真实 wake 后 interval=30s，HITL 卡不重复。
+- 公共 `FrameWakeBus.publish` 签名不变；`publishNow` 改返回 `boolean`；`PublishState` 增加 `attempts`、`retryAtMs`、`attemptedSeq`。
+- `drainPublish`：锁内取 `pendingSeq/terminal`；到 `retryAtMs` 后调 `publishNow(channel, seq, attempts+1)`；成功清 `attempts/retryAtMs/terminal`；失败且 `attempts < 2` 时 `attempts++`、`pendingSeq=max(pendingSeq,seq)`、`terminal|=term`、`retryAtMs=now+BACKOFF[attempts-1]`，继续；失败且 `attempts == 3` 时，**仅当 `pendingSeq > attemptedSeq`** 才重置 `attempts/retryAtMs` 并作为新波次继续，否则清除 `running`、移除 `publishStates` 条目并停止。
+- 每次成功/失败都把本次 `seq` 保存为 `attemptedSeq`；禁止用 `pendingSeq > 0` 判断是否开新波次（失败恢复会把本次 seq 写回 `pendingSeq`，条件恒真，会无限重试）。
+- 每波最多 3 次（首次 + 2 重试），退避 50/150ms，总等待 ≤200ms；连续业务帧合流到同一波次；`closed`/心跳/`identity==null`/`wakeBus==null` 不进入重试。B 的 force 不是 A 的发布修复。
 
-### 5A.6 实施与回滚
+### 5A.6 测试
 
-1. 先落 `FrameWakeListener` 的 `resubscribing/generation/resubscribe` 与 `isRegistered/subscribedRuns`，跑测试 1–3。
-2. 再落 `SseChatEmitter` 常量/字段/检查/force/enter/leave/mark，`attachKeepaliveBeat` 插入检查，`onWake` 更新时间戳，`reconcileArchiveIfDue` 改用字段，`ensureWakeSubscribed` 成功补时间戳，跑测试 4–7。
-3. 回归 `FrameWakeListener*`、`SseChatEmitter*Wake*`、`SseChatEmitterCrossInstanceWakeTest`、`SseChatEmitterWakeFloorTest`、`SseChatEmitterDeliveryTest`。
-4. 回滚只回退 `FrameWakeListener`/`SseChatEmitter` 与对应测试；无 Redis 键/数据清理，重启即消失；回滚后回到 30s reconcile + 客户端 `?lastSeq` 兜底。
+1. `FrameWakeListenerResubscribeTest.resubscribeReplacesSilentlyLostHandleAndDeliversWake`：旧 `unsubscribe:1` 后 `subscribe:2`，新句柄收到 wake。
+2. `resubscribeFailureKeepsBucketAndWakesRegisteredForSixtySecondRetry`：失败返回 false，桶/目标/登记仍在，`wakeRegistered` 保持 true；60s 内不再 force，60s 后允许再次 `resubscribe`。
+3. `resubscribeIsSingleFlightAndDoesNotDuplicateWakes`：并发第二方立即 false，`subscribeCalls` 不增加，wake 只投一次。
+4. `SseChatEmitterWakeSilenceTest.neverReceivedWakeNeverForcesResubscribe`：A 发帧但 publish 失败/从未发 wake；B `lastWakeReceivedAtMs=0`、`head>from`；`resubscribe` 调用 0，reconcile 5s，只有 ensure/reconcile。
+5. `normalSuspendDoesNotForceResubscribe`：`SUSPENDED`、10s 无 wake、`head>from`；`resubscribe` 0，reconcile 5s；真实 `onWake` 后 30s。
+6. `firstSubscribeFailureBacksOffCappedAndNeverForces`：`subscribeHandle` 持续失败；ensure 重试 5/10/20/40/60s 封顶，`resubscribe` 0，reconcile 5s。
+7. `forceResubscribeIsAtMostOncePerSixtySeconds`：首次 force 后 59s 内不再 force，60s 后才允许第二次。
+8. `RedisFrameWakeBusPublishRetryTest.publishRetriesTwiceThenDelivers`：前两次抛异常、第三次成功；调用 3 次、同一波次、无新线程。
+9. `RedisFrameWakeBusPublishRetryTest.thirdFailureWithoutNewSeqStopsState`：连续 3 次失败且 `pendingSeq == attemptedSeq`，state 被移除、不再调用；测试断言无新帧时停止。
+10. `RedisFrameWakeBusPublishRetryTest.thirdFailureWithLargerSeqStartsNewWave`：第三次失败后出现更大 `seq`（`pendingSeq > attemptedSeq`），开启新波次并继续；断言不是无限重试、有界。
+11. `recoveredWakeRestoresThirtySecondReconcileWithoutDuplicatingHitlCard`：真实 wake 后 30s；HITL `tool_start` 只出现一次。
+
+### 5A.7 实施与回滚
+
+1. 先落 `FrameWakeListener.resubscribe`/`isRegistered/subscribedRuns` 与测试 1–3。
+2. 再落 `SseChatEmitter` 闸门（`lastWakeReceivedAtMs>0`、非 `SUSPENDED`、60s、identity 作用域）、首订退避、`onWake` 时间戳、5s/30s；跑测试 4–7、11。
+3. 落 `RedisFrameWakeBus` 有界重试与 `attemptedSeq`；跑测试 8–10。
+4. 回归 `FrameWakeListener*`、`SseChatEmitter*Wake*`、`SseChatEmitterCrossInstanceWakeTest`、`SseChatEmitterWakeFloorTest`、`SseChatEmitterDeliveryTest`、`RedisFrameWakeBus*`。
+5. 回滚只回退 `FrameWakeListener`/`SseChatEmitter`/`RedisFrameWakeBus` 及测试；无 Redis 键/数据清理，重启即消失；回滚后回到 30s reconcile + 客户端 `?lastSeq` 兜底。
 
 ---
 
 ## 6. 伪代码（每项 ≤10 行）
 
 ```text
-// 修改 1：5s 节拍（emitLock 外）
-if (!wakeRegistered.get()) {
+// 修改 1：首订有界退避（5s 节拍，emitLock 外）
+if (!wakeRegistered.get() && now() >= nextWakeSubscribeRetryAtMs.get()) {
   try { ensureWakeSubscribed(); }
-  catch (RuntimeException e) { wakeRegistered.set(false); warnSampled("sse-wake-retry", runId, e); }
+  catch (RuntimeException e) {
+    wakeRegistered.set(false);
+    failures = wakeSubscribeFailures.incrementAndGet();
+    nextWakeSubscribeRetryAtMs.set(now() + min(5000 << min(failures-1,4), 60000));
+    warnSampled("sse-wake-retry", runId, e);
+  }
 }
-reconcileArchiveIfDue();                        // 30s 周期不变，异常后仍执行
+reconcileArchiveIfDue();
 
 // 修改 2：驱动边界
 long token = out.beginDrive();                  // lock: drivingHere=true; gen++; return gen
@@ -255,20 +310,38 @@ try { finishTurn(...); } finally { out.endDrive(token); }
 // 否则 return resumeService.isResuming(runId, identity)；异常 -> true
 // markDrivingForDispatch 条件不变：dispatchInFlight || hasActiveLatch || isStillDriving
 
-// 修改 4：静默丢失（5s 节拍，reconcile 之前）
+// 修改 4：5s 节拍，reconcile 之前
 flushWakeSyncIfUnlocked(); checkWakeLivenessIfDue(); reconcileArchiveIfDue();
-// checkWakeLiveness(from): head=frames.lastSeqIfKnown(runId);
-//   if (head == null || head.isEmpty() || head.getAsLong() <= from) return;
-//   if (now - lastWakeEvidenceAtMs < 10_000) return;
-//   forceWakeResubscribe: enterFastReconcile(now); listener.resubscribe(runId, target);
-//   成功: long recoveredAt=now(); long silentMs=recoveredAt-anchor; markWakeEvidence(recoveredAt);
-//         leaveFastReconcile(recoveredAt); log(..., silentMs);  // 不再读新时间戳
-// onWake: markWakeEvidence(now); leaveFastReconcile(now);  // 在身份/补帧之前
+// checkWakeLiveness(from)
+if (!isAttachKeepaliveNeeded() || from < 0) return;
+head = frames.lastSeqIfKnown(runId);
+if (head == null || head.isEmpty() || head.getAsLong() <= from) return;
+if (!wakeRegistered.get()) { enterFastReconcile(now); return; }
+if (lastWakeReceivedAtMs.get() <= 0) { enterFastReconcile(now); return; }
+if (now - lastWakeReceivedAtMs.get() < 10000) return;
+enterFastReconcile(now);
+identity = deliveryIdentity();
+if (identity == null) return;                  // 不 force，保持 5s reconcile
+try (scope = RunIdentityScope.open(identity)) {
+  snapshot = store.get(runId, identity.tenantId(), identity.userId());
+} catch (Exception e) { return; }               // 未知，不 force
+if (snapshot == null || SUSPENDED.equals(snapshot.getStatus())
+        || RunSnapshot.isTerminal(snapshot.getStatus())) return;
+if (now - lastForceResubscribeAtMs.get() < 60000) return;
+forceWakeResubscribe(now, from, head.getAsLong());
+// force: identity null -> return; lastForceResubscribeAtMs.set(now); enterFastReconcile;
+//        listener.resubscribe; 失败保持 wakeRegistered=true，60s 后再试
+// onWake: lastWakeReceivedAtMs.set(now); leaveFastReconcile(now);  // 只认真实 wake 回 30s
+
+// A 侧 publish 重试（RedisFrameWakeBus.drainPublish）
+MAX=3; BACKOFF={50,150}; attemptedSeq=seq on each attempt;
+publishNow -> boolean; 失败 attempts++、pendingSeq=max、retryAt=now+BACKOFF[attempts-1];
+attempts==3: if (pendingSeq > attemptedSeq) reset as new wave; else remove state and stop.
 ```
 
 ---
 
-## 7. 验收：七个必验场景 + 租约 8 个单点测试
+## 7. 验收：十个必验场景 + 租约 8 个单点测试
 
 ### 7.1 前两项的四个必验场景
 
@@ -296,23 +369,43 @@ run 挂起、驱动退出；同一实例多次刷新/重挂；confirm 恢复新�
 
 预期：驱动活跃期间 `drivingHere=true`，真实退出后为 false；SUSPENDED 期间 5s 本地心跳恢复、confirm 后由驱动侧心跳接管；SUSPENDED 不被伪造成终态；seq 无洞无重；重复刷新不残留 `drivingHere=true` 或重复唤醒订阅。
 
-### 7.1A 订阅静默丢失的三个必验场景
+### 7.1A 订阅静默丢失的六个必验场景
 
-### 场景 5：订阅静默丢失后 10s 内强制重订
+### 场景 5：曾收到真实 wake 的订阅静默丢失
 
-A 驱动、B attach；B 的订阅在容器内部失效（桶仍 `SUBSCRIBED`、`wakeRegistered=true`），A 继续发业务帧。B 的 5s 节拍在“有订阅者 + 归档头 > `minDeliveredSeq` + 10s 无 wake”时强制重订。
+A 驱动、B attach；B 曾收到真实 wake（`lastWakeReceivedAtMs>0`），随后订阅在容器内部失效；A 继续发业务帧。
 
-预期：10–15s 内出现 `frame wake silence detected`、`frame wake resubscribed`；重订期间 reconcile=5s；新 wake 到达后 `frame wake recovered`、reconcile 回 30s；业务帧不重复、seq 无洞。
+预期：B 在“`head > minDeliveredSeq` + 10s 无 wake + 非 `SUSPENDED` + 60s 间隔”后 10–15s 内出现一次 `frame wake resubscribed after silence`；reconcile 切 5s；新 wake 到达后 `frame wake recovered`、reconcile 回 30s；业务帧不重复、seq 无洞。
 
-### 场景 6：未知/无未读帧不重订
+### 场景 6：A 发帧但从未成功发出 wake
 
-B attach 后 `lastSeqIfKnown()` 返回 `null`，或归档头 `<= minDeliveredSeq()`；把 `lastWakeEvidenceAtMs` 拨到 10s 前。
+A 持续发业务帧，但 `publish` 全部失败/从未执行；B 的 `lastWakeReceivedAtMs==0`。A 侧每波最多 3 次、50/150ms 退避重试。
 
-预期：`subscribeCalls` 不增加、`wakeRegistered` 不变、reconcile 仍 30s；不得把读失败或未知当作丢失。
+预期：B **不**出现 `forceWakeResubscribe`、`resubscribe` 调用数为 0；B 以 5s reconcile 交付未读帧；A 的 publish 重试成功或下一帧恢复后，B 收到真实 wake，reconcile 回 30s。不得把 B 的重订当作 A 的发布修复。
 
-### 场景 7：重订阻塞不立即重复，恢复后 HITL 不重复
+### 场景 7：正常 SUSPENDED 不误重订
 
-构造第 2 次 `subscribeHandle` 阻塞；B 第一次重订未完成时下一拍不得再次进入重订（单飞/`resubscribing`）；释放后成功，日志 `silentMs > 0` 且使用重订完成后的 `recoveredAt` 计算，不重读新时间戳。随后 A 发 HITL `tool_start`，B 恢复 30s，卡只出现一次。
+run 状态为 `SUSPENDED`，存在未读的挂起/HITL 帧，10s 内没有新 wake。
+
+预期：`resubscribe` 为 0；reconcile 为 5s；真实 wake 到达后先回 30s，下一拍若仍 `SUSPENDED` 且有未读帧再切 5s；快照仍为 `SUSPENDED`，无合成终帧。
+
+### 场景 8：首订从未成功的有界退避
+
+`subscribeHandle` 持续返回 `false` 或抛异常，`wakeRegistered=false`。
+
+预期：只走 `ensureWakeSubscribed`，重试间隔 5/10/20/40/60s 封顶；`resubscribe` 调用数为 0；5s reconcile 持续交付；身份/异常每次采样 WARN，5s 节拍不死。
+
+### 场景 9：强制重订 60s 上限
+
+首次 force 成功或失败后，仍存在未读帧且 10s 无 wake。
+
+预期：59s 内不再调用 `resubscribe`；60s 后最多再调用一次；期间 reconcile 保持 5s；不因每 5s 检查而反复重订。
+
+### 场景 10：A 侧 publish 失败恢复
+
+`RedisFrameWakeBus.publishNow` 前两次抛异常、第三次成功；或连续三次失败后下一帧重新发布。
+
+预期：同一波次最多 3 次调用、退避 50/150ms、总等待 ≤200ms；成功后 wake 正常到达；第三次失败后若 `pendingSeq == attemptedSeq`，state 被移除并停止，不无限重试；若出现更大 `seq`（`pendingSeq > attemptedSeq`），开启新波次；无新增线程/键。
 
 ### 7.2 租约修复的 8 个单点测试
 
@@ -334,7 +427,7 @@ B attach 后 `lastSeqIfKnown()` 返回 `null`，或归档头 `<= minDeliveredSeq
 | # | 指标 | 判定 |
 |---|---|---|
 | 1 | 跨实例业务帧延迟（唤醒正常时） | p95 ≤ 5s；不得依赖 30s 对账 |
-| 2 | 首订失败后的恢复时延 | ≤ 下一 5s 拍；`wakeRegistered` 仅在实际登记成功时为 true |
+| 2 | 首订失败后的恢复 | 5s 首次重试，随后 10/20/40/60s 封顶；`wakeRegistered` 仅在实际登记成功时为 true；`resubscribe` 调用数 = 0 |
 | 3 | 重复订阅 | 同 run 同实例同时刻监听器数 = 1 |
 | 4 | 节拍存活 | 注入一次 `RuntimeException` 后，5s 心跳与 30s 对账继续运行；WARN 采样数 ≥ 1 且含 runId |
 | 5 | `drivingHere` 生命周期 | 仅在真实驱动期间为 true；complete/suspend/error/cancel/异常退出后为 false |
@@ -346,10 +439,13 @@ B attach 后 `lastSeqIfKnown()` 返回 `null`，或归档头 `<= minDeliveredSeq
 | 11 | 真实 latch 保护 | `hasActiveLatch == true` 且 `isResuming == false` 时续租仍继续（外层条件原样生效） |
 | 12 | A/B 接管 | 旧驱动停止续租后由另一实例接管：派发 1 次、resume 1 次、无第二次重试/重派、epoch 递增、无重复执行 |
 | 13 | 变更面 | 新增线程 0、新增配置 0、新增 Redis 键 0、新增状态机 0、跨实例 pending 通知 0；租约 TTL 仍为 30s；30s 对账周期不变；latch 未清理；`PENDING_UNRESOLVED` 未改 |
-| 14 | 静默丢失识别 | 有订阅者 + `head > from` + 10s 无 wake 时 10–15s 内出现 `frame wake silence detected`；`lastSeqIfKnown()==null` 或 `head<=from` 不重订 |
+| 14 | 静默丢失识别 | 必须同时满足：`wakeRegistered=true`、`lastWakeReceivedAtMs>0`、`head>from`、10s 无 wake、非 `SUSPENDED`；首订失败/A 从未 wake 不重订；`lastSeqIfKnown()` null/空/读失败不重订；快照读取前 `deliveryIdentity()` 非 null 并在该身份作用域 `store.get` |
 | 15 | 重订单飞 | 同一桶并发重订第二方立即 false；`subscribeCalls` 不重复；旧句柄先 `unsubscribe` 后 `subscribe` |
-| 16 | 恢复时延 | 重订成功后 reconcile 5s；真实 wake 到达后 30s；日志 `silentMs > 0` 且使用重订完成后的 `recoveredAt` |
-| 17 | 无新资源 | 静默丢失修复新增线程 0、Redis 键 0、NUMSUB 0、拓扑分支 0；HITL 卡不重复 |
+| 16 | 恢复时延 | 真实 wake 后 reconcile=30s；`SUSPENDED`、首订失败、从未 wake 且有未读帧时 reconcile=5s；force 成功不改变 30s，只有真实 wake 恢复 30s |
+| 17 | 无新资源 | 新增线程 0、Redis 键 0、NUMSUB 0、拓扑分支 0、新状态机 0；HITL 卡不重复 |
+| 18 | 强制重订频率 | 任意两次 `forceWakeResubscribe` 间隔 ≥60s；59s 内即使条件再次满足也不调用 `resubscribe` |
+| 19 | A 侧 publish 重试 | 每波最多 3 次，退避 50/150ms，总等待 ≤200ms；第三次失败且 `pendingSeq == attemptedSeq` 时移除 state 停止；`pendingSeq > attemptedSeq` 时开新波次；无新增线程 |
+| 20 | SUSPENDED 真实性 | `SUSPENDED` 期间 `resubscribe` 调用数 = 0；快照仍为 `SUSPENDED`；无合成终帧 |
 
 ---
 
@@ -357,13 +453,13 @@ B attach 后 `lastSeqIfKnown()` 返回 `null`，或归档头 `<= minDeliveredSeq
 
 **上线（后续施工时，按此顺序）**
 
-1. **先落修改点 1（wake 5s 重试）**：补单点用例覆盖"登记返回 false"与"登记抛异常"；验证 `wakeRegistered` 由 false 转 true、节拍存活、无重复订阅。
+1. **先落修改点 1（首订有界退避）**：补单点用例覆盖"登记返回 false"与"登记抛异常"；验证重试间隔 5/10/20/40/60s 封顶、`wakeRegistered` 由 false 转 true、节拍存活、无重复订阅、`resubscribe` 调用数为 0。
 2. **再落修改点 2（`drivingHere` 令牌复位）**：补单点用例覆盖旧代次不复位新代次、`finishTurn` 抛异常仍复位；验证五类出口后 `drivingHere` 为 false。
 3. **最后落修改点 3（续租判据）**：先落 `ResumeService.isResuming`，再替换 `ConfirmGate.isStillDriving` 方法体，`markDrivingForDispatch` 条件原样保留；逐个运行第 7.2 节 8 个单点测试。
-4. **落修改点 4（订阅静默丢失）**：先落 `FrameWakeListener.resubscribe`/`isRegistered`/`subscribedRuns` 与测试 1–3；再落 `SseChatEmitter` 失效判据/force/5s-30s/`onWake` 时间戳与测试 4–7（含 `null` 不重订、阻塞重订不立即重复、`silentMs > 0`）。
-5. **联合验收**：单实例 + 双实例 A/B 环境跑完第 7.1/7.1A 节七个场景，并复跑第 7.2 节 8 个单点测试；观察唤醒重试、`drivingHere`、attach 保活、静默重订、续租停止、A/B 接管（派发与 resume 各 1 次）、30s 对账、seq、租约键与 epoch。
+4. **落修改点 4（订阅静默丢失）**：先落 `FrameWakeListener.resubscribe`/`isRegistered`/`subscribedRuns` 与测试 1–3；再落 `SseChatEmitter` 强制闸门（`lastWakeReceivedAtMs>0`、非 `SUSPENDED`、60s 间隔、`deliveryIdentity` + 身份作用域 `store.get`）、首订退避、`onWake` 时间戳与 5s/30s，跑测试 4–7、11；再落 `RedisFrameWakeBus` 有界重试与 `attemptedSeq`，跑测试 8–10。
+5. **联合验收**：单实例 + 双实例 A/B 环境跑完第 7.1/7.1A 节十个场景，并复跑第 7.2 节 8 个单点测试；观察唤醒重试、`drivingHere`、attach 保活、静默重订、首订退避、A 侧发布重试、续租停止、A/B 接管（派发与 resume 各 1 次）、30s 对账、seq、租约键与 epoch。
 6. **发布**：先 canary 一个实例，再滚动；无配置、无 Redis 键、无数据库变更，新旧实例协议兼容。滚动期间旧实例仍可能表现原缺陷，属预期短暂窗口。
-7. **发布后监控**：唤醒重试成功率、`drivingHere` 长时间为 true 的实例数、attach 保活活跃数、`frame wake silence detected/resubscribed/recovered`、reconcile 5s/30s 切换、续租调用数与停止时延、A/B 重复派发计数（应为 0）、跨实例帧延迟、合成终帧计数（应为 0）、seq 缺口/重复。
+7. **发布后监控**：首订退避 5/10/20/40/60s、`frame wake force skipped`、`frame wake resubscribed after silence`、`frame wake force not installed`、`frame wake publish failed ... attempt`、`forceResubscribe` 间隔是否 ≥60s、`attemptedSeq` 停止/新波次、reconcile 5s/30s 切换、A/B 重复派发计数（应为 0）、跨实例帧延迟、合成终帧计数（应为 0）、seq 缺口/重复。
 
 **回滚**
 
@@ -379,21 +475,22 @@ B attach 后 `lastSeqIfKnown()` 返回 `null`，或归档头 `<= minDeliveredSeq
 
 ### 10.1 四项各自关闭一条独立路径
 
-1. **wake 重试**：首订失败后无周期重试 ⇒ 非驱动连接只能靠 30s 对账；5s 节拍内重试把恢复时延压到一拍。
+1. **首订退避**：首订失败后无周期重试 ⇒ 非驱动连接只能靠 30s 对账；5s 节拍内按 5/10/20/40/60s 有界退避重试，首订失败永不 force。
 2. **`drivingHere` 复位**：曾驱动实例在真实退出后仍为 true ⇒ 5s 保活与 30s 对账同时被抑制；令牌复位让该实例恢复两条兜底（修改 1 在该实例上才有执行机会）。
 3. **续租判据**：`isStillDriving` 只看快照与 epoch ⇒ 续跑执行体退出后仍续租，形成死驱动占租约、其他实例无法干净接管或重复驱动；补 `isResuming` 后，续租与"本进程是否仍有执行体"绑定，`hasActiveLatch` 仍保护真实等待方。
-4. **订阅静默丢失**：`isRegistered` 只看桶状态 ⇒ 句柄失效后仍返回 true，`wakeRegistered` 阻止重试；失效判据 + `resubscribe` 在桶/目标保留的前提下先关旧句柄再订新句柄，10s 内自愈，5s 对账兜底。
+4. **订阅静默丢失**：`isRegistered` 只看桶状态 ⇒ 句柄失效后仍返回 true。force 只处理“曾真实收到 wake + 非 `SUSPENDED` + 有未读帧 + 10s 无 wake + 60s 间隔”的已建立订阅；首订失败只走 ensure 有界退避，A 从未发 wake 不 force；A 侧 publish 失败在 `RedisFrameWakeBus` 内做有界重试。
 
 ### 10.2 明确不改
 
 - 不增加跨实例 pending 通知；不新增 Redis 键、线程、状态机；租约 TTL 保持 30s；不增加第二次 35s 重试（`scheduleLeaseRetry` 不动）；不清理 latch；不改 `PENDING_UNRESOLVED`。
-- 归档/回放/seq 正常 → 不改 replay、归档与序号；30s 对账正常且是兜底 → 不缩短周期；5s 心跳机制正常 → 不新增心跳。
+- 归档/回放/seq 正常 → 不改 replay、归档与序号；正常 30s 对账周期不变，仅静默、首订失败/从未 wake、`SUSPENDED` 且有未读帧时切 5s，真实 wake 后回 30s；5s 心跳机制正常 → 不新增心跳。
+- 公共 `FrameWakeBus.publish` 签名不变；允许 `RedisFrameWakeBus` 内部 `PublishState/drainPublish/publishNow` 增加有界重试（private 方法可返回 boolean），不改频道、键、线程、容器生命周期。
 - 身份、终态合成、SSE 协议、Redis 键均无证据指向问题 → 不改；不引入业务静默超时，不合成终帧。
 - 不在终态方法分散复位 `drivingHere`；不区分真实 latch 与残留 latch。
 
 ### 10.3 已知事实边界（不作为新增工作）
 
-1. `wakeRegistered=true` 但底层注册静默丢失：本方案用"有订阅者 + 未读帧 + 10s 无 wake"识别并强制重订，恢复期 5s 对账；不使用 NUMSUB，不保证 Redis 容器内部状态可见。
+1. `wakeRegistered=true` 但底层注册静默丢失：只有曾真实收到 wake 的订阅才进入 force；首订失败和 A 从未发 wake 不会 force。B 无法仅凭本地证据区分“B 订阅丢失”和“A 发布失败”，因此 60s force 间隔是有界安全网，A 侧 publish 有界重试才是发布修复。不使用 NUMSUB，不保证容器内部状态可见。
 2. 驱动线程永不返回：`finally` 不执行，`endDrive` 不会复位。
 3. 残留 latch：`hasActiveLatch` 保留意味着残留 latch 仍按活跃保护，可能多续租若干拍，直到 latch 自然消失。
 4. 服务缺席、`identity == null` 或状态读取异常：`isStillDriving` 保守返回 true，可能延长"无执行体仍续租"的窗口，直到上述条件恢复。
