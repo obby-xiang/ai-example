@@ -460,27 +460,33 @@ start_redis_cluster() {
 		log "Redis Cluster 创建失败（见 $ARTIFACT_DIR/cluster-create.txt）"
 		return 2
 	fi
-	local info=""
+	local info="" nodes_info="" nodes_counts=""
 	for i in $(seq 1 90); do
 		info="$(docker exec "${REDIS_CONTAINERS[0]}" redis-cli -p 6379 CLUSTER INFO 2>/dev/null | tr -d '\r')"
+		nodes_info="$(docker exec "${REDIS_CONTAINERS[0]}" redis-cli -p 6379 CLUSTER NODES 2>/dev/null | tr -d '\r')"
+		nodes_counts="$(printf '%s\n' "$nodes_info" | awk '{ if ($3 ~ /(^|,)master(,|$)/) m++; if ($3 ~ /(^|,)(slave|replica)(,|$)/) r++ } END { printf "%d|%d", m+0, r+0 }')"
 		if printf '%s' "$info" | grep -q 'cluster_state:ok' \
 			&& printf '%s' "$info" | grep -q 'cluster_slots_assigned:16384' \
-			&& printf '%s' "$info" | grep -q 'cluster_known_nodes:6'; then
+			&& printf '%s' "$info" | grep -q 'cluster_known_nodes:6' \
+			&& [ "$nodes_counts" = "3|3" ]; then
 			break
 		fi
 		sleep 1
 	done
-	if ! printf '%s' "$info" | grep -q 'cluster_state:ok' \
-		|| ! printf '%s' "$info" | grep -q 'cluster_slots_assigned:16384' \
-		|| ! printf '%s' "$info" | grep -q 'cluster_known_nodes:6'; then
-		log "Redis Cluster 90s 内未就绪（需同时满足 cluster_state:ok / cluster_slots_assigned:16384 / cluster_known_nodes:6）：${info}"
+	if ! printf '%s' "$info" | grep -q 'cluster_state:ok'; then
+		log "Redis Cluster 90s 内未就绪：cluster_state:ok 未达成（info=${info}；nodes=${nodes_info}）"
 		return 2
 	fi
-	local nodes_info nodes_counts
-	nodes_info="$(docker exec "${REDIS_CONTAINERS[0]}" redis-cli -p 6379 CLUSTER NODES 2>/dev/null | tr -d '\r')"
-	nodes_counts="$(printf '%s\n' "$nodes_info" | awk '{ if ($3 ~ /(^|,)master(,|$)/) m++; if ($3 ~ /(^|,)(slave|replica)(,|$)/) r++ } END { printf "%d|%d", m+0, r+0 }')"
+	if ! printf '%s' "$info" | grep -q 'cluster_slots_assigned:16384'; then
+		log "Redis Cluster 90s 内未就绪：cluster_slots_assigned:16384 未达成（info=${info}；nodes=${nodes_info}）"
+		return 2
+	fi
+	if ! printf '%s' "$info" | grep -q 'cluster_known_nodes:6'; then
+		log "Redis Cluster 90s 内未就绪：cluster_known_nodes:6 未达成（info=${info}；nodes=${nodes_info}）"
+		return 2
+	fi
 	if [ "$nodes_counts" != "3|3" ]; then
-		log "Redis Cluster 角色拓扑不符（需 master|replica=3|3，实得 ${nodes_counts}）：${nodes_info}"
+		log "Redis Cluster 90s 内角色拓扑未就绪（需 master|replica=3|3，实得 ${nodes_counts}）：${nodes_info}"
 		return 2
 	fi
 	log "Redis Cluster 拓扑核对：master=3 replica=3（CLUSTER NODES）"

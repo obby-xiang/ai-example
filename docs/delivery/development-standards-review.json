@@ -1931,6 +1931,57 @@
           "reason": "K3 agent-1783、1785、1787 均 APPROVED；stub 全量自检、前端 typecheck 与全部配置收集、node/PowerShell/Bash 语法通过；真实 E2E、性能负载、旧 jar 回滚和 Redis Cluster 均 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:7fa3a015e5ec9d36d1cd31770aa9eeaedd958c2670e94b74d4a5ddda8bd52774",
+      "status": "reviewed",
+      "reason": "对当前暂存的 Cluster 就绪逻辑逐 hunk 复核：在同一个 seq 1 90、sleep 1 的有界循环内同时检查 cluster_state:ok、16384 槽、6 个已知节点及 master/replica=3|3，循环后再分别校验，任何条件未达成都返回 2 并保留诊断。真实 CI 曾证明 cluster create 后瞬间只有 6|0，故不能把该中间态记为失败拓扑或成功拓扑，必须等待副本挂接。K3 agent-1783 APPROVED；真实复跑 NOT_RUN。",
+      "reviewedAt": "2026-12-14T19:12:29.872Z",
+      "reviewer": "Kimi Code 主控；K3 agent-1783 APPROVED",
+      "specChanges": [
+        {
+          "change": "Cluster 的就绪条件由仅检查 INFO 三项扩展为同拍等待 INFO 三项与 3 主 3 从角色。",
+          "reason": "副本挂接是异步过程，创建后立即读取可能出现 6|0，单点角色检查不能代表最终状态。",
+          "impact": "在同一个 90 秒窗口内等待完整拓扑；超时或任一条件不符仍失败，不放宽验收。"
+        }
+      ],
+      "files": [
+        {
+          "path": "scripts/ci/cluster3-run.sh",
+          "status": "checked",
+          "reason": "同一个有界循环同时检查 state/slots/nodes/roles，循环后分别 fail-closed；无新增等待循环、无界任务或产品拓扑分支。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "not-affected",
+          "reason": "仅复用现有 Bash、Docker 与 Redis CLI，未新增依赖。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批仅 Bash 验收脚本，无 Java 源码。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "超时或任一条件未满足均返回 2，并保留 CLUSTER INFO/NODES 诊断，不把中间态或未知状态写成成功。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批只改隔离验收脚本，不改变用户交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "要求真实 3 主 3 从、16384 槽和 6 节点同拍就绪，保持 Cluster 创建参数与故障边界，未放宽同槽/拓扑要求。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批仅 Cluster 就绪检查，不涉及文本、JSON 或 SSE 解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 agent-1783 APPROVED；真实 CI 的 6|0 中间态作为修复依据保留，修复后的真实 Cluster 复跑 NOT_RUN。"
+        }
+      }
     }
   ]
 }
