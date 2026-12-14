@@ -1794,6 +1794,72 @@
           "reason": "证据链完整：真实单机 Redis+ClusterSlot 69 项 PASS、后端 B6/B7/e7b3/存储/控制器回归 326 项 PASS、前端全量 217 文件 1945 项 PASS；后端 compile+Checkstyle 0+test-compile 736 源文件 BUILD SUCCESS，前端 typecheck/lint EXIT=0；Cluster 跨槽与半初始化已有真实 RED→GREEN 日志；K3 agent-1781 APPROVED；真实 Redis Cluster、浏览器 E2E、真实模型、PMD、IDEA Reformat 均明确 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:e1b4a45d1819beac37677e18f118e5cdde65563cd90126f7ccc3af6e2bd36f5c",
+      "status": "reviewed",
+      "reason": "对当前暂存的 Cluster 三实例验收脚本逐 hunk 复核：探针迁移到会话 Snapshot/Events/Stream、confirm v2、frontend-tool-claim/result 和新 run 槽键；执行台账使用 confirm.newRunId，首次批准/重复决策/并发/UNKNOWN 均按当前精确状态码断言；接管必须具有非终态基线与 resumedBy 或 lease owner/epoch/fence 的真实变化，滚动后全量回放连续且唯一终帧；回放仅规范化明确归档附加字段，保留其他服务端字段逐字段比较；run.sh 可启动 3 主 3 从真实 Redis Cluster，最终同时校验 cluster_state、16384 槽、6 节点与 master/replica 各 3，清理本次 HAProxy。K3 agent-1783 最终 APPROVED；本地自检 PASS 40/FAIL 1，唯一失败为 Windows core.autocrlf=true 造成的 CRLF 工作区行尾，Git blob 为 LF，留待 Linux CI 复核。真实 Redis Cluster、三 JVM 与滚动替换均 NOT_RUN。",
+      "reviewedAt": "2026-12-14T18:13:07.000Z",
+      "reviewer": "Kimi Code 主控；K3 agent-1783 APPROVED",
+      "specChanges": [
+        {
+          "change": "Cluster 验收从旧 per-run 路由与帧协议迁移到会话 Snapshot/ReplayPage/ConversationDelta 和 confirm v2。",
+          "reason": "旧路由与旧帧已删除，继续使用会产生 404 或假绿。",
+          "impact": "刷新/回放只读，事件按 eventSeq 连续校验；执行台账归属新 run，旧 run 只用于结算与回放。"
+        },
+        {
+          "change": "接管证据增加非终态基线、权威变化证明和滚动后连续回放，严格区分自然完成与 Sweeper 接管。",
+          "reason": "仅读最终 DONE 会把自然完成误记为自动接管。",
+          "impact": "缺少权威键、解析失败或无 resumedBy/owner/epoch/fence 变化均判失败，不输出 AUTO_SWEEP 假结论。"
+        },
+        {
+          "change": "验收拓扑由单 Redis 容器改为 3 主 3 从 Redis Cluster，并保留 standalone 对照。",
+          "reason": "原 cluster3 只能证明多实例+单 Redis，不能证明 Cluster 同槽、failover 与节点故障行为。",
+          "impact": "拓扑分支仅存在于测试 harness；产品统一使用 h2tcp,cluster 与 AI_REDIS_CLUSTER_NODES，无 isCluster/isMultiInstance 分支。"
+        }
+      ],
+      "files": [
+        {
+          "path": "scripts/ci/cluster3-probe.mjs",
+          "status": "checked",
+          "reason": "新会话协议适配、严格 confirm/claim、权威接管证明、全字段回放、严格状态码与新键族均已逐 hunk 审查；删除 identityScopedRunKey 兼容别名，新增反假绿自证。"
+        },
+        {
+          "path": "scripts/ci/cluster3-run.sh",
+          "status": "checked",
+          "reason": "3 主 3 从 Cluster 创建、三条件与角色就绪门槛、实例集群参数、逐容器故障边界及本次 HAProxy/Redis/网络清理已复核。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "仅使用 Node.js 内置模块、Bash、Docker/Redis CLI 与既有 HAProxy/H2 设施，未新增依赖或第二套产品恢复实现。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批无 Java 源码或 Java API 变化；脚本辅助函数保持明确参数与返回值，旧身份别名已删除。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "权威读取、JSON 解析、快照/租约缺失或非法均直接失败并保留证据；UNKNOWN 严格 503，禁止吞错后按空值通过。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅独立验收脚本，不改变用户界面、提示或确认交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "使用新会话槽键与 runId 反解，Cluster 3 主 3 从及 16384 槽校验；接管要求 owner/epoch/fence 真实变化，故障只作用于 harness 自有 PID 和容器，无共享环境故障注入。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "ConversationDelta 仅规范化明确归档附加字段，其他服务端字段逐字段比较；tool_start runId 正例、缺失与篡改反例均保留，不跳过坏帧。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 agent-1783 最终 APPROVED；node --check 与 bash -n 通过；自检 PASS 40/FAIL 1，唯一 CRLF 环境项未放宽并留 Linux CI 复核；真实 Cluster、三 JVM 与滚动替换 NOT_RUN。"
+        }
+      }
     }
   ]
 }

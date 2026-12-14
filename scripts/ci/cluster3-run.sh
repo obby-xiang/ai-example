@@ -7,8 +7,11 @@
 #     不启动 Java、不启动容器、不连任何端口。
 #   - 端口段 231xx：Redis 23179、HAProxy 23180、实例 A/B/C 23181/23182/23183、
 #     HAProxy stats 23189、H2 TCP 23190、桩上游 23199。与产品默认端口/前端端口无交集。
-#   - 共享面：H2 TCP 单进程（三 JVM 通过 TCP 连同一个库）+ 同一个 Redis 容器 +
-#     同一个共享文件目录（`app.file.storage-path`）。
+#   - 共享面：H2 TCP 单进程（三 JVM 通过 TCP 连同一个库）+ 真实 Redis Cluster
+#     （3 主 3 从，redis5-cluster-smoke.sh 同款 user-defined network + CLUSTER CREATE）+
+#     同一个共享文件目录（`app.file.storage-path`）。产品实例统一使用 `h2tcp,cluster` profile 与
+#     `AI_REDIS_CLUSTER_NODES`，用例逻辑不按拓扑分支；`CLUSTER3_REDIS_TOPOLOGY=standalone`
+#     仅保留单机 Redis 作为对照拓扑，不改任何产品分支。
 #   - 反向代理：HAProxy 容器（host 网络），按**请求**轮询，配置里没有任何会话粘滞；
 #     readiness 用 `GET /health/ready` 的 HTTP 200 判定（硬依赖 DOWN 或 draining 时 503；
 #     Redis 是降级维度，不摘流）。AI key 只决定 capability，不影响实例 ready。
@@ -25,6 +28,7 @@
 #
 # 环境变量（可选）：
 #   CLUSTER3_JAR / CLUSTER3_ARTIFACT_DIR / CLUSTER3_RUN_DIR / CLUSTER3_KEEP=1
+#   CLUSTER3_REDIS_TOPOLOGY（默认 cluster；可选 standalone 作为对照拓扑）
 #   REDIS_IMAGE（默认 redis:7.2.16，最后一个 BSD-3-Clause 线）/ HAPROXY_IMAGE（默认 haproxy:2.9-alpine）
 
 set -u -o pipefail
@@ -47,9 +51,13 @@ PORT_STUB=23199
 
 REDIS_IMAGE="${REDIS_IMAGE:-redis:7.2.16}"
 HAPROXY_IMAGE="${HAPROXY_IMAGE:-haproxy:2.9-alpine}"
+REDIS_TOPOLOGY="${CLUSTER3_REDIS_TOPOLOGY:-cluster}"
 
 RUN_ID="$(date -u +%Y%m%d%H%M%S)-$$"
 REDIS_NAME="cluster3-${RUN_ID}-redis"
+REDIS_NET="cluster3-${RUN_ID}-net"
+REDIS_CONTAINERS=()
+REDIS_CLUSTER_NODES=""
 HAPROXY_NAME="cluster3-${RUN_ID}-haproxy"
 
 JAR="${CLUSTER3_JAR:-$REPO_ROOT/backend/target/config-mgr.jar}"
@@ -259,6 +267,17 @@ self_check() {
 	file_hygiene "scripts/ci/cluster3-run.sh"
 	file_hygiene "scripts/ci/cluster3-probe.mjs"
 	file_hygiene ".github/workflows/cluster-3node.yml"
+	# 真实 Cluster 拓扑与产品 profile（只做静态自证，不启动 Docker/Java）
+	sc_assert "Redis Cluster：3 主 3 从创建参数" grep -q -- '--cluster-replicas 1' "$SELF"
+	sc_assert "Redis Cluster：6 节点网络启动" grep -q 'for i in 1 2 3 4 5 6' "$SELF"
+	local probe_src
+	probe_src="$(cat "$PROBE")"
+	sc_contains "产品实例：h2tcp,cluster profile" "$probe_src" 'h2tcp,cluster'
+	sc_contains "产品实例：AI_REDIS_CLUSTER_NODES" "$probe_src" 'AI_REDIS_CLUSTER_NODES'
+	sc_contains "探针：会话 Snapshot/Events/Stream" "$probe_src" '/conversations/'
+	sc_contains "探针：confirm v2 expectedVersion" "$probe_src" 'expectedVersion'
+	sc_contains "探针：frontend-tool-claim" "$probe_src" '/frontend-tool-claim'
+	sc_contains "探针：OrphanRecoverySweeper 自动接管" "$probe_src" 'orphan-sweep-enabled'
 	tree_clean
 
 	printf '\n自证结果：PASS %s / FAIL %s\n' "$SC_PASS" "$SC_FAIL"
@@ -302,8 +321,17 @@ cleanup() {
 	if [ "$RUN_MODE" = "1" ]; then
 		mkdir -p "$ARTIFACT_DIR/haproxy" "$ARTIFACT_DIR/redis"
 		docker logs "$HAPROXY_NAME" >"$ARTIFACT_DIR/haproxy/haproxy.log" 2>&1 || true
-		docker logs "$REDIS_NAME" >"$ARTIFACT_DIR/redis/redis.log" 2>&1 || true
-		docker rm -f "$HAPROXY_NAME" "$REDIS_NAME" >/dev/null 2>&1 || true
+		docker rm -f "$HAPROXY_NAME" >/dev/null 2>&1 || true
+		local rname ridx=0
+		if [ "${#REDIS_CONTAINERS[@]}" -eq 0 ] && [ -n "$REDIS_NAME" ]; then
+			REDIS_CONTAINERS=("$REDIS_NAME")
+		fi
+		for rname in "${REDIS_CONTAINERS[@]}"; do
+			ridx=$((ridx + 1))
+			docker logs "$rname" >"$ARTIFACT_DIR/redis/redis-${ridx}.log" 2>&1 || true
+			docker rm -f "$rname" >/dev/null 2>&1 || true
+		done
+		docker network rm "$REDIS_NET" >/dev/null 2>&1 || true
 		if [ -n "$STUB_PID_FILE" ] && [ -f "$STUB_PID_FILE" ]; then
 			kill "$(cat "$STUB_PID_FILE")" >/dev/null 2>&1 || true
 		fi
@@ -352,8 +380,10 @@ start_stub() {
 	return 2
 }
 
-start_redis() {
-	log "启动共享 Redis：${REDIS_NAME}（127.0.0.1:${PORT_REDIS}，${REDIS_IMAGE}）"
+start_redis_standalone() {
+	REDIS_NAME="cluster3-${RUN_ID}-redis"
+	REDIS_CONTAINERS=("$REDIS_NAME")
+	log "启动共享 Redis（standalone 对照）：${REDIS_NAME}（127.0.0.1:${PORT_REDIS}，${REDIS_IMAGE}）"
 	docker run -d \
 		--name "$REDIS_NAME" \
 		--label "cluster3.run=${RUN_ID}" \
@@ -371,6 +401,103 @@ start_redis() {
 	done
 	log "Redis 30s 内未就绪"
 	return 2
+}
+
+redis_container_ip() {
+	docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$1" 2>/dev/null | tr -d '\r'
+}
+
+start_redis_cluster() {
+	log "启动真实 Redis Cluster（3 主 3 从）：${REDIS_NET}（${REDIS_IMAGE}）"
+	docker network create --label "cluster3.run=${RUN_ID}" "$REDIS_NET" >/dev/null || return 2
+	local i name
+	REDIS_CONTAINERS=()
+	for i in 1 2 3 4 5 6; do
+		name="cluster3-${RUN_ID}-redis-${i}"
+		docker run -d \
+			--name "$name" \
+			--hostname "$name" \
+			--network "$REDIS_NET" \
+			--label "cluster3.run=${RUN_ID}" \
+			"$REDIS_IMAGE" \
+			--port 6379 \
+			--bind 0.0.0.0 \
+			--protected-mode no \
+			--cluster-enabled yes \
+			--cluster-config-file nodes.conf \
+			--cluster-node-timeout 5000 \
+			--maxmemory-policy noeviction \
+			--appendonly no >/dev/null || return 2
+		REDIS_CONTAINERS+=("$name")
+	done
+	local ok
+	for name in "${REDIS_CONTAINERS[@]}"; do
+		ok=0
+		for i in $(seq 1 60); do
+			if [ "$(docker exec "$name" redis-cli -p 6379 ping 2>/dev/null | tr -d '\r')" = "PONG" ]; then
+				ok=1
+				break
+			fi
+			sleep 0.5
+		done
+		if [ "$ok" != "1" ]; then
+			log "Redis Cluster 节点 ${name} 30s 内未响应 PING"
+			return 2
+		fi
+	done
+	local addrs=() ip
+	for name in "${REDIS_CONTAINERS[@]}"; do
+		ip="$(redis_container_ip "$name")"
+		if [ -z "$ip" ]; then
+			log "无法解析 Redis Cluster 节点 IP：$name"
+			return 2
+		fi
+		addrs+=("${ip}:6379")
+	done
+	log "创建 Redis Cluster：${addrs[*]}（--cluster-replicas 1）"
+	if ! docker exec "${REDIS_CONTAINERS[0]}" redis-cli --cluster create "${addrs[@]}" \
+		--cluster-replicas 1 --cluster-yes >"$ARTIFACT_DIR/cluster-create.txt" 2>&1; then
+		log "Redis Cluster 创建失败（见 $ARTIFACT_DIR/cluster-create.txt）"
+		return 2
+	fi
+	local info=""
+	for i in $(seq 1 90); do
+		info="$(docker exec "${REDIS_CONTAINERS[0]}" redis-cli -p 6379 CLUSTER INFO 2>/dev/null | tr -d '\r')"
+		if printf '%s' "$info" | grep -q 'cluster_state:ok' \
+			&& printf '%s' "$info" | grep -q 'cluster_slots_assigned:16384' \
+			&& printf '%s' "$info" | grep -q 'cluster_known_nodes:6'; then
+			break
+		fi
+		sleep 1
+	done
+	if ! printf '%s' "$info" | grep -q 'cluster_state:ok' \
+		|| ! printf '%s' "$info" | grep -q 'cluster_slots_assigned:16384' \
+		|| ! printf '%s' "$info" | grep -q 'cluster_known_nodes:6'; then
+		log "Redis Cluster 90s 内未就绪（需同时满足 cluster_state:ok / cluster_slots_assigned:16384 / cluster_known_nodes:6）：${info}"
+		return 2
+	fi
+	local nodes_info nodes_counts
+	nodes_info="$(docker exec "${REDIS_CONTAINERS[0]}" redis-cli -p 6379 CLUSTER NODES 2>/dev/null | tr -d '\r')"
+	nodes_counts="$(printf '%s\n' "$nodes_info" | awk '{ if ($3 ~ /(^|,)master(,|$)/) m++; if ($3 ~ /(^|,)(slave|replica)(,|$)/) r++ } END { printf "%d|%d", m+0, r+0 }')"
+	if [ "$nodes_counts" != "3|3" ]; then
+		log "Redis Cluster 角色拓扑不符（需 master|replica=3|3，实得 ${nodes_counts}）：${nodes_info}"
+		return 2
+	fi
+	log "Redis Cluster 拓扑核对：master=3 replica=3（CLUSTER NODES）"
+	REDIS_CLUSTER_NODES="$(IFS=,; printf '%s' "${addrs[*]}")"
+	log "Redis Cluster 就绪：nodes=${REDIS_CLUSTER_NODES}"
+	return 0
+}
+
+start_redis() {
+	case "$REDIS_TOPOLOGY" in
+	cluster) start_redis_cluster ;;
+	standalone) start_redis_standalone ;;
+	*)
+		log "未知 CLUSTER3_REDIS_TOPOLOGY=${REDIS_TOPOLOGY}（可选 cluster/standalone）"
+		return 2
+		;;
+	esac
 }
 
 start_haproxy() {
@@ -469,6 +596,8 @@ run_cluster() {
 	start_redis || exit 2
 	start_haproxy || exit 2
 
+	local redis_containers_csv
+	redis_containers_csv="$(IFS=,; printf '%s' "${REDIS_CONTAINERS[*]}")"
 	local rc
 	set +e
 	node "$PROBE" --run \
@@ -479,7 +608,10 @@ run_cluster() {
 		--db-base "$DB_BASE" \
 		--shared-files "$SHARED_FILES" \
 		--java "$JAVA_BIN" \
+		--redis-topology "$REDIS_TOPOLOGY" \
 		--redis-container "$REDIS_NAME" \
+		--redis-containers "$redis_containers_csv" \
+		--redis-cluster-nodes "$REDIS_CLUSTER_NODES" \
 		--haproxy-container "$HAPROXY_NAME" \
 		--haproxy-config "$HAPROXY_CFG" \
 		--stub-url "http://127.0.0.1:${PORT_STUB}" \

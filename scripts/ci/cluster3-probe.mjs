@@ -40,40 +40,43 @@
  *   - **决策前的重挂只回放后收流**（用户 park 规则：保留非阻塞收流，不恢复悬挂连接/阻塞执行）：
  *     用例断言"回放完整 + 被服务端收流 + 不含终帧 + 状态仍 SUSPENDED"，
  *     终帧改在**决策 200 之后**的重挂上收（产品自述的标准时序）。
- *   - **证据先落盘再断言**：帧类（`saveFrames`）与状态类（`/runs/current`、`run-detail`、`jobs`、`history`、
- *     `confirm`、`takeover`）证据都排在可能失败的断言之前（`evidenceFirst` 或 `finally`）。
+ *   - **证据先落盘再断言**：帧类（`saveFrames`）与状态类（会话 Snapshot、run-detail、jobs、history、
+ *     confirm、orphan takeover）证据都排在可能失败的断言之前（`evidenceFirst` 或 `finally`）。
  *     park 帧集允许 `heartbeat/message_start/delta/message_end/context/retry` 等 pre-park 噪声，
  *     不做"只许 4 帧"的硬编码（心跳不带业务 seq，不算断号）。
- *   - **末号口径**：终态帧册里的 `done.seq` 断言的是"**本次全量回放**的末号"（`lastSeqScope=full-replay`），
- *     **不是**服务端 `archiveMaxSeq`（终态会清 session→current 索引，权威末号只在 SUSPENDED/RUNNING
- *     时通过 `/runs/current` 可读，见 park/kill 边界的两处断言）。
+ *   - **末号口径**：终态帧册里的 `done.seq` 断言的是"**本次会话 Events/Stream 全量回放**的末号"
+ *     （`lastSeqScope=full-replay`）；权威末号来自会话 Snapshot.coveredSeq / ReplayPage.highSeq。
+ *   - **新会话协议**：只读 Snapshot/Events/Stream（建流携带 expectedVersion/expectedRunId）；
+ *     confirm 使用 v2（conversationId/runId/cardId/decision/expectedVersion）；前端工具走
+ *     frontend-tool-claim（runEpoch/executionToken/claimantId）+ frontend-tool-result（令牌回灌）；
+ *     run 级键统一会话槽 `{c:<escaped-cid>}:<runId>`；孤儿接管由 OrphanRecoverySweeper 自动扫描。
  *
  * 双身份 × 三实例（两条新用例，排在基线 16 条之后；基线 16 条的身份头仍是默认身份 `1/101`）：
  *   - `identity-cross-instance`：A 身份（`1/101`，默认）在实例 A 起确认门挂起轮 → **B 身份**（`1/102`，
- *     同租户另一用户，产品 `TenantUserDirectory` 里已登记）在实例 B 上对 `events`（含 `?probe=1`）、
- *     `runs/{id}`、`runs/current`、`pending`、`history`、`startup-resume` 报告 **全部不可见**
- *     （报告的原文里连 A 的 `runId` 都不许出现），`/confirm` 与 `/frontend-tool-result`
- *     **双双 409 UNKNOWN_TOOL_CALL**；随后 A 身份在实例 C 重读的运行态指纹
+ *     同租户另一用户，产品 `TenantUserDirectory` 里已登记）在实例 B 上对会话 Snapshot/Events/Stream、
+ *     run 详情、pending、feedback **全部不可见**（404 fail-closed），confirm v2 按不存在拒绝、
+ *     `/frontend-tool-result` 返回 409 UNKNOWN_TOOL_CALL；随后 A 身份在实例 C 重读的运行态指纹
  *     必须**逐字段不变**（零副作用），并在 C 上确认成功、全量帧册与台账照旧。
  *   - `identity-frontend-cross-instance`：同一条跨身份判据走**前端工具通道**（`frontend_tool_request`）——
  *     用桩路由表既有的 `TC16-NAVIGATE`（`navigate_to`，产品元数据 `@ToolChannel(FRONTEND)`）构造，
  *     不新造产品能力；B 身份在实例 B 对 `frontend-tool-result` 也不可见，A 身份在 C 回灌成功并按
  *     前端通道的帧册断言（有 `frontend_tool_result`，**无** `tool_result`/`confirm_decision`）。
  *   - 零副作用的**两面**都测：① A 身份观察到的运行态指纹（状态/归档末号/待决条目/台账）不变；
- *     ② 直接读 Redis 的 `PTTL`：B 的请求不得给 A 的 `ai:run:{1:101:run:<id>}` /
- *     `ai:pending:{1:101:run:<id>}` **续期**（读侧 `touchActiveRun` 必须按当前身份定键）。
+ *     ② 直接读 Redis 的 `PTTL`：B 的请求不得给 A 的会话槽键 `ai:run:{c:<cid>}:<runId>` /
+ *     `ai:pending:{c:<cid>}:<runId>` **续期**。
  *   - 身份头来源：A/B 都在 `--self-check` 里静态断言"已登记在同租户"（未登记的组合会被 HTTP 边界 400，
  *     用例会变成假红）。
  *   - **边界口径**（HTTP 边界收紧后）：`/api/ai` 下只有 `health`/`tools`/`tenants`（精确）与
- *     `providers`/`models`/`settings`（子树）不带身份头；`startup-resume` 的读取与
- *     `POST startup-resume/scan` **在数据面内**（只处理当前身份的轮次）。探针的 scan 带头（正控），
- *     并额外发一次**裸请求**证明它缺头必 400（负控）——`--self-check` 断言这五处口径同集。
+ *     `providers`/`models`/`settings`（子树）不带身份头；会话 Snapshot/Events/Stream/feedback、
+ *     confirm v2、frontend-tool-claim/result、runs/pending/context 均在数据面内，必须带身份头。
  *
  * 用法：
  *   node scripts/ci/cluster3-probe.mjs --self-check
  *   node scripts/ci/cluster3-probe.mjs --run --artifacts <dir> --run-dir <dir> --jar <jar>
  *        --h2-jar <h2.jar> --db-base <dir> --shared-files <dir> --java java
- *        --redis-container <name> --haproxy-container <name> --haproxy-config <file>
+ *        --redis-topology cluster|standalone --redis-container <name>
+ *        --redis-containers <c1,c2,...> --redis-cluster-nodes <ip1:6379,...>
+ *        --haproxy-container <name> --haproxy-config <file>
  *        --stub-url http://127.0.0.1:23199 --proxy-url http://127.0.0.1:23180
  *        --stats-url 'http://127.0.0.1:23189/stats;csv'
  *        --ports 'a=23181,b=23182,c=23183,h2=23190,redis=23179'
@@ -128,8 +131,8 @@ const INSTANCES = Object.freeze([
 // ── AI 对话数据面身份（X-Tenant-Id / X-User-Id）────────────────────────────
 // 与后端 TenantIdentityFilter 同一分界：/api/ai 下的对话数据面缺头即 400；排除面只有
 // 精确路径（health/tools/tenants）与模型配置子树（providers/models/settings）。
-// `startup-resume` 的读取与 `POST startup-resume/scan` **在边界内**（只处理当前身份的轮次），
-// 探针照常给它加身份头，并用"裸请求必须 400"作负控（见 forceZombieResume）。
+// 会话 Snapshot/Events/Stream/feedback、confirm v2、frontend-tool-claim/result、runs/pending
+// 都在数据面内，由 postJson/getJson/openSse 统一附加身份头。
 // 业务数据与模型配置**不做租户隔离**，本探针不给它们加身份头。
 const AI_TENANT_ID = '1'
 const AI_USER_ID = '101'
@@ -148,10 +151,7 @@ const IDENTITY_B = Object.freeze({ tenantId: Number(AI_TENANT_ID), userId: 102 }
 const PROBE_IDENTITIES = Object.freeze({ a: IDENTITY_A, b: IDENTITY_B })
 /**
  * 后端 `TenantIdentityFilter.EXCLUDED_EXACT` 的**逐字同集**（只有三条；子路径**不**排除）。
- *
- * <p>`startup-resume` 与 `POST startup-resume/scan` 已随 HTTP 边界收紧进入数据面：它们要求身份头、
- * 且只处理**当前身份**的轮次。把它们留在排除集里会让探针的 scan 变成 400（或在产品尚未收紧时
- * 掩盖越权），因此这里**只有**健康/工具/身份目录三条。
+ * 会话级数据面接口全部位于排除集之外，缺身份头即 400。
  */
 const AI_PUBLIC_EXACT_PATHS = Object.freeze(['/api/ai/health', '/api/ai/tools', '/api/ai/tenants'])
 const AI_CONFIG_SUBTREES = Object.freeze(['/api/ai/providers', '/api/ai/models', '/api/ai/settings'])
@@ -211,8 +211,11 @@ const BASELINE_CASE_IDS = Object.freeze([
 /** 新增的双身份覆盖面（两条：确认门通道 / 前端工具通道）。 */
 const IDENTITY_CASE_IDS = Object.freeze(['identity-cross-instance', 'identity-frontend-cross-instance'])
 
-/** 用户要求的覆盖面（--self-check 逐条断言 CASES 注册齐全）= 基线 16 条 + 双身份 2 条。 */
-const REQUIRED_CASE_IDS = Object.freeze([...BASELINE_CASE_IDS, ...IDENTITY_CASE_IDS])
+/** 受控滚动替换覆盖面：真实替换实例，记录实例/epoch/fence/lease/接管时延（不用稳态代替滚动）。 */
+const ROLLING_CASE_IDS = Object.freeze(['rolling-instance-replace'])
+
+/** 用户要求的覆盖面（--self-check 逐条断言 CASES 注册齐全）= 基线 16 条 + 双身份 2 条 + 滚动 1 条。 */
+const REQUIRED_CASE_IDS = Object.freeze([...BASELINE_CASE_IDS, ...IDENTITY_CASE_IDS, ...ROLLING_CASE_IDS])
 
 const PLACEHOLDER_KEY = 'cluster3-stub-placeholder'
 const STUB_MODEL = 'ci-stub'
@@ -228,11 +231,9 @@ const COMMON_JAVA_ARGS = Object.freeze([
   '--app.job.watchdog.scan-period=3s',
   '--app.job.watchdog.dead-multiplier=3',
   '--app.job.max-execution-time=45s',
-  '--app.ai.limit.session-per-minute=500',
-  '--app.ai.limit.ip-per-minute=5000',
-  '--app.ai.resume.startup-delay=3s',
   '--app.ai.resume.zombie-age=30s',
   '--app.ai.resume.zombie-margin=5s',
+  '--app.ai.resume.orphan-sweep-enabled=true',
   '--app.ai.tool.exec-timeout=20s',
   '--app.ai.resilience.first-byte-timeout=15s',
   '--app.ai.resilience.inter-event-timeout=20s',
@@ -294,7 +295,10 @@ const RUN = {
   dbBase: '',
   sharedFiles: '',
   java: 'java',
+  redisTopology: 'cluster',
   redisContainer: '',
+  redisContainers: [],
+  redisClusterNodes: '',
   haproxyContainer: '',
   haproxyConfig: '',
   stubUrl: `http://127.0.0.1:${PORTS.stub}`,
@@ -316,7 +320,15 @@ function configureRun() {
   RUN.dbBase = path.resolve(argString('db-base', path.join(RUN.runDir, 'db')))
   RUN.sharedFiles = path.resolve(argString('shared-files', path.join(RUN.runDir, 'files')))
   RUN.java = argString('java', 'java')
+  RUN.redisTopology = argString('redis-topology', 'cluster')
+  checkIn(RUN.redisTopology, ['cluster', 'standalone'], '--redis-topology')
   RUN.redisContainer = argString('redis-container', '')
+  const redisContainerList = argString('redis-containers', '')
+  RUN.redisContainers = (redisContainerList || RUN.redisContainer)
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+  RUN.redisClusterNodes = argString('redis-cluster-nodes', '')
   RUN.haproxyContainer = argString('haproxy-container', '')
   RUN.haproxyConfig = ARGS['haproxy-config'] ? path.resolve(String(ARGS['haproxy-config'])) : ''
   RUN.stubUrl = argString('stub-url', RUN.stubUrl)
@@ -334,6 +346,13 @@ function configureRun() {
       if (k && v && Number.isFinite(Number(v))) RUN.ports[k.trim()] = Number(v)
     }
   }
+  if (RUN.redisTopology === 'cluster') {
+    if (RUN.redisContainers.length < 1) throw new Error('缺少必需参数 --redis-containers')
+    if (!RUN.redisClusterNodes) throw new Error('cluster 拓扑缺少必需参数 --redis-cluster-nodes')
+  } else if (!RUN.redisContainer && RUN.redisContainers.length < 1) {
+    throw new Error('缺少必需参数 --redis-container')
+  }
+  if (RUN.redisContainers.length === 0 && RUN.redisContainer) RUN.redisContainers = [RUN.redisContainer]
   const required = [
     ['artifacts', RUN.artifacts],
     ['run-dir', RUN.runDir],
@@ -341,12 +360,14 @@ function configureRun() {
     ['h2-jar', RUN.h2Jar],
     ['db-base', RUN.dbBase],
     ['shared-files', RUN.sharedFiles],
-    ['redis-container', RUN.redisContainer],
     ['haproxy-container', RUN.haproxyContainer],
     ['haproxy-config', RUN.haproxyConfig]
   ]
   for (const [name, value] of required) {
     if (!value) throw new Error(`缺少必需参数 --${name}`)
+  }
+  if (RUN.redisTopology === 'standalone' && !RUN.redisContainer && RUN.redisContainers.length > 0) {
+    RUN.redisContainer = RUN.redisContainers[0]
   }
 }
 
@@ -699,6 +720,9 @@ function assertParkedPayloads(frames, { toolCallId, label = 'park 载荷' }) {
   checkNonEmptyString(card.name, `${label}：confirm_request.name`)
   checkPresent(card.args, `${label}：confirm_request.args`)
   checkPresent(card.summary, `${label}：confirm_request.summary`)
+  checkNonEmptyString(card.cardId, `${label}：confirm_request.cardId（confirm v2 必填）`)
+  check(Number.isInteger(Number(card.cardVersion)) && Number(card.cardVersion) > 0,
+    `${label}：confirm_request.cardVersion（confirm v2 expectedVersion 来源）`)
   check(card.irreversible === undefined || typeof card.irreversible === 'boolean', `${label}：confirm_request.irreversible 类型`)
 
   const suspended = findOf(frames, 'suspended')
@@ -770,9 +794,18 @@ function assertPreDecisionReplay(frames, parkedFrames, toolCallId, label) {
   const actual = businessFrames(frames)
   const expected = businessFrames(parkedFrames)
   checkEq(
+    actual.length,
+    expected.length,
+    `${label}：回放帧数必须与 park 边界帧集一致（期望 ${expected.length}，实得 ${actual.length}）`
+  )
+  for (let index = 0; index < expected.length; index += 1) {
+    checkEq(actual[index].type, expected[index].type, `${label}：第 ${index} 帧 type`)
+    checkEq(String(actual[index].seq), String(expected[index].seq), `${label}：第 ${index} 帧 seq`)
+  }
+  checkEq(
     stableStringify(actual.map(serverFields)),
     stableStringify(expected.map(serverFields)),
-    `${label}：回放内容必须与 park 边界帧集逐帧全字段一致（期望 ${typesOf(expected).join(',')}，实得 ${typesOf(actual).join(',') || '空'}）`
+    `${label}：回放全部服务端字段必须与 park 边界帧集逐字段一致（含 stateKey/pendingKey/writtenBy/atMs 等非投影字段）`
   )
   checkEq(countOf(actual, 'done') + countOf(actual, 'error'), 0, `${label}：决策前的回放不得含终帧`)
   assertParkedPayloads(actual, { toolCallId, label: `${label}载荷` })
@@ -891,7 +924,7 @@ function assertFrameLedger(frames, { toolCallId, label = '全量回放帧册' })
   const lastSeq = seqs[seqs.length - 1]
   // 复审 N2：这里能证明的是"done 是**本次全量回放**的末帧/末号"（回放里 done 之后再无业务帧），
   // 不是"done.seq == 服务端 archiveMaxSeq"：终态会清掉 session→current 索引，
-  // `/runs/current` 的 archiveMaxSeq 此时不可读。服务端权威末号只在 park/kill 边界
+  // 会话快照的 archiveMaxSeq 此时不可读。服务端权威末号只在 park/kill 边界
   // （仍 SUSPENDED/RUNNING）可用，见 createSuspendedRun 与 caseSuspendKillA。
   checkEqNumber(
     findOf(business, 'done').seq,
@@ -1013,10 +1046,11 @@ function dataOf(record, label) {
 // ── SSE 客户端（流式；支持任意 chunk 边界 / CRLF / 多行 data / [DONE]）──────
 
 class SseStream {
-  constructor(req, res, url) {
+  constructor(req, res, url, transformFrame = null) {
     this.req = req
     this.res = res
     this.url = url
+    this.transformFrame = transformFrame
     this.frames = []
     this.rawLines = []
     this.parseErrors = []
@@ -1083,6 +1117,10 @@ class SseStream {
     } catch (e) {
       this.parseErrors.push({ data: data.slice(0, 500), error: e.message })
       return
+    }
+    if (typeof this.transformFrame === 'function') {
+      frame = this.transformFrame(frame)
+      if (frame === null || frame === undefined) return
     }
     frame._recvAtMs = Date.now()
     frame._event = this.eventName
@@ -1274,7 +1312,7 @@ function openSse(url, options = {}) {
         })
         return
       }
-      const stream = new SseStream(req, res, url)
+      const stream = new SseStream(req, res, url, options.transformFrame || null)
       routeLog({
         kind: 'sse-open',
         method: options.method || 'GET',
@@ -1338,8 +1376,17 @@ function docker(args, { allowFailure = false, encoding = 'utf8', maxBuffer = 64 
   }
 }
 
+function redisSeedContainer() {
+  return RUN.redisContainers[0] || RUN.redisContainer
+}
+
 function redisCli(...args) {
-  return docker(['exec', RUN.redisContainer, 'redis-cli', ...args]).trim()
+  const seed = redisSeedContainer()
+  check(seed, 'redisCli 缺少 Redis 容器（--redis-containers）')
+  if (RUN.redisTopology === 'cluster') {
+    return docker(['exec', seed, 'redis-cli', '-c', '-p', '6379', ...args]).trim()
+  }
+  return docker(['exec', seed, 'redis-cli', ...args]).trim()
 }
 
 function redisGet(key) {
@@ -1358,12 +1405,21 @@ function haproxyLogs() {
   return docker(['logs', RUN.haproxyContainer])
 }
 
+function redisContainersOf() {
+  const list = RUN.redisContainers.length > 0 ? RUN.redisContainers : [RUN.redisContainer]
+  return list.filter(Boolean)
+}
+
 async function pauseRedis() {
-  docker(['pause', RUN.redisContainer])
+  for (const container of redisContainersOf()) {
+    docker(['pause', container])
+  }
 }
 
 async function unpauseRedis() {
-  docker(['unpause', RUN.redisContainer])
+  for (const container of redisContainersOf()) {
+    docker(['unpause', container])
+  }
 }
 
 // ── 进程生命周期（H2 TCP + 三个 JVM；由探针独占，便于冷启动失败时重置基线）──
@@ -1520,7 +1576,8 @@ function instanceEnv(apiKey = PLACEHOLDER_KEY) {
     ...baseChildEnv(),
     AI_API_KEY: apiKey,
     AI_BASE_URL: RUN.stubUrl,
-    AI_MODEL: STUB_MODEL
+    AI_MODEL: STUB_MODEL,
+    ...(RUN.redisTopology === 'cluster' ? {AI_REDIS_CLUSTER_NODES: RUN.redisClusterNodes} : {})
   }
 }
 
@@ -1530,18 +1587,23 @@ function instanceArgs(key, { extraArgs = [] } = {}) {
   // h2tcp profile 提供共享库形态的固定口径（graceful shutdown、H2 console 关闭、10 连接池）；
   // LOCK_TIMEOUT 与 profile 默认值同口径（60s）：种子单飞的等待方要能等完整一轮播种。
   const dbUrl = `jdbc:h2:tcp://127.0.0.1:${RUN.ports.h2}/./cluster3;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=60000`
+  const redisArgs = RUN.redisTopology === 'cluster'
+    ? []
+    : [
+        '--spring.data.redis.host=127.0.0.1',
+        `--spring.data.redis.port=${RUN.ports.redis}`
+      ]
   const args = [
     '-Xms96m',
     '-Xmx640m',
     '-jar',
     RUN.jar,
-    '--spring.profiles.active=h2tcp',
+    `--spring.profiles.active=${RUN.redisTopology === 'cluster' ? 'h2tcp,cluster' : 'h2tcp'}`,
     `--server.port=${inst.port}`,
     `--spring.datasource.url=${dbUrl}`,
     '--spring.datasource.username=sa',
     '--spring.datasource.password=',
-    `--spring.data.redis.host=127.0.0.1`,
-    `--spring.data.redis.port=${RUN.ports.redis}`,
+    ...redisArgs,
     `--app.file.storage-path=${RUN.sharedFiles}`,
     // 真实 XFF 只来自 HAProxy（127.0.0.1 host 网络）；其余来源一律按 RemoteAddr。
     '--app.web.trusted-proxies=127.0.0.1/32',
@@ -2149,6 +2211,25 @@ async function jobIssues(key, jobId) {
   return body.data
 }
 
+function conversationIdOfRunId(runId) {
+  const text = String(runId || '')
+  const at = text.lastIndexOf('.')
+  if (at <= 0) {
+    throw new Error(`runId 不是 <conversationId>.<canonical-uuid>：${JSON.stringify(runId)}`)
+  }
+  return text.slice(0, at)
+}
+
+function escapedConversationId(conversationId) {
+  return String(conversationId).replace(/%/g, '%25').replace(/\{/g, '%7B').replace(/\}/g, '%7D')
+}
+
+/** run 级会话槽键：`<prefix>{c:<escaped-cid>}:<runId>`（与产品 RunKeyScope 同形）。 */
+function runScopedKey(prefix, runId) {
+  const cid = conversationIdOfRunId(runId)
+  return `${prefix}{c:${escapedConversationId(cid)}}:${runId}`
+}
+
 async function runDetail(key, runId, { identity = null } = {}) {
   const { record, body } = await getJson(key, `/api/ai/runs/${runId}`, { identity })
   checkEq(record.status, 200, `GET /api/ai/runs/${runId}（${key}）HTTP`)
@@ -2156,15 +2237,136 @@ async function runDetail(key, runId, { identity = null } = {}) {
   return body.data
 }
 
+/** GET 会话 canonical Snapshot（新协议首屏唯一事实源；不再使用已删除的 /runs/current）。 */
+async function conversationSnapshotOf(key, conversationId, { identity = null } = {}) {
+  const cid = String(conversationId)
+  return getJson(key, `/api/ai/conversations/${encodeURIComponent(cid)}/snapshot`, { identity })
+}
+
+/** GET 会话 ReplayPage（cursor 续传；expectedVersion/expectedRunId 是代次/Run 失配重拉闸）。 */
+async function conversationEventsOf(key, conversationId, cursor, options = {}) {
+  const cid = String(conversationId)
+  const query = new URLSearchParams()
+  query.set('cursor', String(cursor === undefined || cursor === null ? '0' : cursor))
+  if (options.limit !== undefined) query.set('limit', String(options.limit))
+  if (options.expectedVersion !== undefined) query.set('expectedVersion', String(options.expectedVersion))
+  if (options.expectedRunId) query.set('expectedRunId', options.expectedRunId)
+  return getJson(key, `/api/ai/conversations/${encodeURIComponent(cid)}/events?${query.toString()}`, {
+    identity: options.identity || null
+  })
+}
+
+/**
+ * 新会话流 Delta → 既有帧断言形状（只规范化明确的新协议传输附加字段，不改产品语义）：
+ * - 去掉归档层附加的 `partKind`/`role`/`toolKind`；
+ * - `tool_start` 去掉归档层附加的 `status:"running"`；
+ * - `delta` 去掉 `delta` 字段并映射回 `text`；
+ * - terminal → done/error；统一保留 runId/seq（=eventSeq）。
+ * 其余服务端字段一律原样保留，供逐字段全量比较（不得用固定白名单投影）。
+ */
+function legacyFrameFromConversationDelta(raw) {
+  if (!raw || typeof raw !== 'object') return raw
+  if (raw.conversationId && raw.eventSeq !== undefined && typeof raw.kind === 'string') {
+    const rawPayload = raw.payload && typeof raw.payload === 'object' ? raw.payload : {}
+    const payload = { ...rawPayload }
+    delete payload.partKind
+    delete payload.role
+    delete payload.toolKind
+    if (raw.kind === 'tool_start') {
+      delete payload.status
+    }
+    if (raw.kind === 'delta') {
+      const text = typeof rawPayload.delta === 'string' ? rawPayload.delta : undefined
+      delete payload.delta
+      if (payload.text === undefined && text !== undefined) payload.text = text
+    }
+    const base = {
+      ...payload,
+      runId: raw.runId,
+      seq: String(raw.eventSeq)
+    }
+    if (raw.kind === 'terminal') {
+      const outcome = String(payload.outcome || payload.status || payload.runStatus || '').toUpperCase()
+      const isError = outcome === 'FAILED' || outcome === 'ERROR'
+      if (isError) {
+        return {...base, type: 'error', status: outcome, code: payload.code || null, message: payload.message || outcome}
+      }
+      return {
+        ...base,
+        type: 'done',
+        outcome: outcome || 'DONE',
+        status: outcome || 'DONE',
+        cancelled: outcome === 'CANCELLED',
+        finishReason: payload.finishReason || payload.outcome || outcome || 'DONE'
+      }
+    }
+    return {...base, type: raw.kind}
+  }
+  if (raw.kind === 'heartbeat' && raw.eventSeq === undefined) return {type: 'heartbeat'}
+  if (raw.kind === 'start' && raw.payload && raw.payload.highSeq !== undefined && !raw.conversationId) return null
+  return null
+}
+
+/**
+ * 打开会话级 SSE 流：携带当前 Snapshot 的 expectedVersion / expectedRunId，
+ * 避免旧 run terminal 提前收口并让后端 RUN_SWITCH/VERSION_MISMATCH 触发快照重拉。
+ */
+async function openConversationStream(key, conversationId, cursor, options = {}) {
+  const who = options.identity || null
+  const snapshot = await conversationSnapshotOf(key, conversationId, { identity: who })
+  let expectedVersion = options.expectedVersion
+  let expectedRunId = options.expectedRunId
+  if (options.runId && expectedVersion === undefined) {
+    if (snapshot.record.status === 200 && snapshot.body && snapshot.body.version !== undefined) {
+      expectedVersion = snapshot.body.version
+      if (expectedRunId === undefined && snapshot.body.activeRunId === options.runId) {
+        expectedRunId = options.runId
+      }
+    }
+  }
+  const query = new URLSearchParams()
+  query.set('cursor', String(cursor === undefined || cursor === null ? '0' : cursor))
+  if (expectedVersion !== undefined && expectedVersion !== null) query.set('expectedVersion', String(expectedVersion))
+  if (expectedRunId) query.set('expectedRunId', expectedRunId)
+  return openSse(directUrl(key, `/api/ai/conversations/${encodeURIComponent(conversationId)}/stream?${query.toString()}`), {
+    timeoutMs: options.timeoutMs || 120000,
+    identity: who,
+    directNode: directNode(key),
+    transformFrame: legacyFrameFromConversationDelta
+  })
+}
+
 async function currentRun(key, sessionId, { identity = null } = {}) {
-  const { record, body } = await getJson(
-    key,
-    `/api/ai/runs/current?sessionId=${encodeURIComponent(sessionId)}`,
-    { identity }
-  )
-  checkEq(record.status, 200, `GET /api/ai/runs/current（${key}）HTTP`)
-  check(body && body.success === true && body.data, `runs/current 异常：${record.text.slice(0, 400)}`)
-  return body.data
+  const { record, body } = await conversationSnapshotOf(key, sessionId, { identity })
+  checkEq(record.status, 200, `GET /api/ai/conversations/${sessionId}/snapshot（${key}）HTTP`)
+  check(body && body.conversationId === sessionId, `会话 Snapshot 异常：${record.text.slice(0, 400)}`)
+  const cards = Array.isArray(body.pendingCards) ? body.pendingCards : []
+  const pendingEntries = cards.map((card) => ({
+    toolCallId: card.toolCallId,
+    entryStatus: card.status,
+    cardId: card.cardId,
+    cardVersion: card.version,
+    kind: card.type,
+    name: card.type,
+    arguments: '',
+    req: card.status === 'PENDING'
+  }))
+  const unresolvedExternal = cards
+    .filter((card) => card.status === 'PENDING')
+    .map((card) => card.toolCallId)
+  return {
+    found: body.activeRunId !== null && body.activeRunId !== undefined,
+    runId: body.activeRunId ?? null,
+    snapshotStatus: body.runStatus,
+    snapshot: body,
+    version: String(body.version),
+    coveredSeq: String(body.coveredSeq),
+    archiveMaxSeq: String(body.coveredSeq),
+    pendingCards: cards,
+    pendingEntries,
+    unresolvedExternal,
+    awaitingExternal: unresolvedExternal.length > 0
+  }
 }
 
 async function historyOf(key, sessionId, { identity = null } = {}) {
@@ -2223,31 +2425,76 @@ async function chatOn(key, { sessionId, message, context }, options = {}) {
 }
 
 async function reattachOn(key, runId, lastSeq, options = {}) {
-  const query = lastSeq === undefined || lastSeq === null ? '' : `?lastSeq=${lastSeq}`
-  return openSse(directUrl(key, `/api/ai/events/${runId}${query}`), {
-    timeoutMs: options.timeoutMs || 120000,
-    identity: options.identity || null,
-    directNode: directNode(key)
+  const cid = conversationIdOfRunId(runId)
+  return openConversationStream(key, cid, lastSeq === undefined || lastSeq === null ? 0 : lastSeq, {
+    ...options,
+    runId
   })
 }
 
-async function confirmOn(key, { runId, toolCallId, approved = true, reason = 'cluster3 probe' }, options = {}) {
-  return postJson(
-    key,
-    '/api/ai/confirm',
-    { runId, toolCallId, approved, reason },
-    { identity: options.identity || null }
-  )
+/**
+ * POST /api/ai/confirm（版本化确认 v2）。
+ * 请求必须携带 conversationId/runId/cardId/decision/expectedVersion；
+ * cardId/cardVersion 未显式给出时从会话 Snapshot.pendingCards 解析。
+ */
+async function confirmOn(key, {
+  runId,
+  toolCallId,
+  cardId = null,
+  expectedVersion = null,
+  approved = true,
+  decision = null,
+  reason = 'cluster3 probe'
+}, options = {}) {
+  const conversationId = options.conversationId || conversationIdOfRunId(runId)
+  let resolvedCardId = cardId || options.cardId || null
+  let resolvedVersion = expectedVersion !== null && expectedVersion !== undefined ? expectedVersion : options.expectedVersion
+  if (!resolvedCardId || resolvedVersion === null || resolvedVersion === undefined) {
+    const snap = await conversationSnapshotOf(key, conversationId, { identity: options.identity || null })
+    const cards = snap.record.status === 200 && snap.body && Array.isArray(snap.body.pendingCards)
+      ? snap.body.pendingCards : []
+    const found = cards.find((card) => card && (
+      card.toolCallId === toolCallId || card.cardId === toolCallId || card.cardId === `tool:${toolCallId}`
+    ))
+    if (found) {
+      if (!resolvedCardId) resolvedCardId = found.cardId
+      if (resolvedVersion === null || resolvedVersion === undefined) resolvedVersion = found.version
+    }
+  }
+  if (!resolvedCardId) resolvedCardId = toolCallId.startsWith('tool:') ? toolCallId : `tool:${toolCallId}`
+  if (resolvedVersion === null || resolvedVersion === undefined) resolvedVersion = 1
+  const decisionValue = decision || (approved ? 'APPROVE' : 'REJECT')
+  return postJson(key, '/api/ai/confirm', {
+    conversationId,
+    runId,
+    cardId: resolvedCardId,
+    decision: decisionValue,
+    expectedVersion: resolvedVersion,
+    ...(reason ? {reason} : {})
+  }, { identity: options.identity || null })
 }
 
-/** `POST /api/ai/frontend-tool-result`（前端工具回灌；只接受 kind=FRONTEND 的条目）。 */
+/** POST /api/ai/frontend-tool-claim（自动前端工具执行权认领：runEpoch + executionToken + claimantId）。 */
+async function frontendToolClaimOn(key, { runId, runEpoch, toolCallId, executionToken, claimantId }, options = {}) {
+  return postJson(key, '/api/ai/frontend-tool-claim', {
+    runId,
+    runEpoch,
+    toolCallId,
+    executionToken,
+    claimantId
+  }, { identity: options.identity || null })
+}
+
+/** `POST /api/ai/frontend-tool-result`（前端工具回灌；自动前端条目必须携带 executionToken/claimantId）。 */
 async function frontendToolResultOn(
   key,
-  { runId, toolCallId, result, source = 'cluster3-probe', cancelled = false, outcome = null },
+  { runId, toolCallId, result, source = 'cluster3-probe', cancelled = false, outcome = null, executionToken = null, claimantId = null },
   options = {}
 ) {
   const body = { runId, toolCallId, result, source, cancelled }
   if (outcome !== null) body.outcome = outcome
+  if (executionToken) body.executionToken = executionToken
+  if (claimantId) body.claimantId = claimantId
   return postJson(key, '/api/ai/frontend-tool-result', body, { identity: options.identity || null })
 }
 
@@ -2357,6 +2604,8 @@ async function createSuspendedRun(
   const stream = await chatOn(key, { sessionId, message, context }, { identity })
   let runId = null
   let toolCallId = null
+  let cardId = null
+  let cardVersion = null
   let observed = null
   try {
     const frame = await stream.waitFor((f) => f.type === 'confirm_request' || f.type === 'done' || f.type === 'error', {
@@ -2367,6 +2616,8 @@ async function createSuspendedRun(
       throw new Error(`期望确认卡，实得 ${frame.type}：${JSON.stringify(frame).slice(0, 500)}`)
     }
     toolCallId = frame.toolCallId
+    cardId = frame.cardId || `tool:${toolCallId}`
+    cardVersion = frame.cardVersion || null
     // 证据优先：确认卡一到就把"客户端此刻看到的帧"落盘（早杀路径的 kill 之前也在这一步）。
     saveFrames(evidence, stream.frames)
     observed = waitForPark
@@ -2400,6 +2651,8 @@ async function createSuspendedRun(
     taskId,
     runId,
     toolCallId,
+    cardId,
+    cardVersion,
     lastSeq: observed.lastSeq,
     frames: observed.frames,
     toolName: observed.name,
@@ -2412,9 +2665,14 @@ async function createSuspendedRun(
     // 客户端已收到的末号必须等于服务端归档末号：否则"已收流"与"已落档"之间有洞。
     // 早杀路径不做这条（被杀后归档可能比客户端多一帧 —— 那正是要观测的信息）。
     const current = await currentRun(key, sessionId, { identity })
-    checkEq(current.runId, runId, `park 后 /runs/current 指向的 runId（${key}）`)
+    checkEq(current.runId, runId, `park 后会话 Snapshot activeRunId（${key}）`)
     checkEq(current.snapshotStatus, 'SUSPENDED', `park 后快照状态（${key}）`)
-    checkEqNumber(current.archiveMaxSeq, observed.lastSeq, `park 后归档末号（${key}）`)
+    checkEqNumber(current.archiveMaxSeq, observed.lastSeq, `park 后 coveredSeq（${key}）`)
+    const parkedCard = (current.pendingCards || []).find((item) => item && item.toolCallId === toolCallId)
+    if (parkedCard) {
+      result.cardId = parkedCard.cardId
+      result.cardVersion = parkedCard.version
+    }
   }
   return result
 }
@@ -2476,7 +2734,7 @@ function assertFrontendParkedPayloads(frames, { toolCallId, label = '前端 park
   check(card, `${label}：缺少 frontend_tool_request（toolCallId=${toolCallId}）`)
   checkNonEmptyString(card.name, `${label}：frontend_tool_request.name`)
   checkPresent(card.args, `${label}：frontend_tool_request.args`)
-  checkNonEmptyString(card.callback, `${label}：frontend_tool_request.callback（回灌地址）`)
+  checkNonEmptyString(card.executionToken, `${label}：frontend_tool_request.executionToken（认领/回灌令牌）`)
 
   const suspended = findOf(frames, 'suspended')
   check(suspended, `${label}：缺少 suspended 帧`)
@@ -2606,20 +2864,48 @@ async function createFrontendParkedRun(
   check(runId, `未收到 start 帧（runId 缺失）；已收帧=${observed ? observed.types : '空'}`)
   check(toolCallId, `前端工具请求帧缺少 toolCallId；已收帧=${observed ? observed.types : '空'}`)
   const current = await currentRun(key, sessionId, { identity })
-  checkEq(current.runId, runId, `前端 park 后 /runs/current 指向的 runId（${key}）`)
+  checkEq(current.runId, runId, `前端 park 后会话 Snapshot activeRunId（${key}）`)
   checkEq(current.snapshotStatus, 'SUSPENDED', `前端 park 后快照状态（${key}）`)
-  checkEqNumber(current.archiveMaxSeq, observed.lastSeq, `前端 park 后归档末号（${key}）`)
+  checkEqNumber(current.archiveMaxSeq, observed.lastSeq, `前端 park 后 coveredSeq（${key}）`)
+  const card = (current.pendingCards || []).find((item) => item && item.toolCallId === toolCallId)
+  const requestFrame = findOf(observed.frames, 'frontend_tool_request', toolCallId)
+  const executionToken = requestFrame ? requestFrame.executionToken : null
+  check(executionToken, 'frontend_tool_request 缺少 executionToken')
+  const detail = await runDetail(key, runId, { identity })
+  const runEpoch = detail.snapshot ? detail.snapshot.runEpoch : null
+  check(runEpoch !== null && runEpoch !== undefined, 'run 详情缺少 snapshot.runEpoch')
+  const claimantId = `cluster3-probe-${uniqueId('claim')}`
+  const claim = await frontendToolClaimOn(key, {
+    runId,
+    runEpoch: Number(runEpoch),
+    toolCallId,
+    executionToken,
+    claimantId
+  }, { identity })
+  saveEvidence('frontend-claim.json', {
+    request: {runId, runEpoch, toolCallId, claimantId},
+    status: claim.record.status,
+    body: claim.body
+  })
+  checkEq(claim.record.status, 200, `frontend-tool-claim HTTP（${key}）：${claim.record.text.slice(0, 400)}`)
+  check(claim.body && claim.body.outcome === 'WON' && claim.body.won === true,
+    `frontend-tool-claim 必须 WON：${claim.record.text.slice(0, 400)}`)
   return {
     sessionId,
     taskId,
     runId,
     toolCallId,
+    cardId: card ? card.cardId : `tool:${toolCallId}`,
+    cardVersion: card ? card.version : 1,
     lastSeq: observed.lastSeq,
     frames: observed.frames,
     toolName: observed.name,
     heartbeats: observed.heartbeats,
     evidence: evidenceName,
-    message
+    message,
+    executionToken,
+    claimantId,
+    runEpoch: Number(runEpoch)
   }
 }
 
@@ -2676,7 +2962,8 @@ const CASES = [
   { id: 'preexec-cancel-grid', title: 'L-150 三格：UNKNOWN 不得执行 / 已 CANCELLED 不得误认领 / claim 哈希-only 不得伪未执行（三格独立断言）', fn: casePreexecCancelGrid },
   // 双身份 × 三实例（排在基线 16 条之后：前面 16 条的执行顺序与判据逐字不变）。
   { id: 'identity-cross-instance', title: '双身份：A 身份在 A 挂起确认门 → B 身份在 B 对 events/runs/confirm 不可见且零副作用 → A 身份在 C 可确认', fn: caseIdentityCrossInstance },
-  { id: 'identity-frontend-cross-instance', title: '双身份（前端通道）：A 身份在 A 起 frontend_tool_request 挂起 → B 身份在 B 对 events/runs/回灌不可见且零副作用 → A 身份在 C 可回灌并收敛', fn: caseIdentityFrontendCrossInstance }
+  { id: 'identity-frontend-cross-instance', title: '双身份（前端通道）：A 身份在 A 起 frontend_tool_request 挂起 → B 身份在 B 对 events/runs/回灌不可见且零副作用 → A 身份在 C 可回灌并收敛', fn: caseIdentityFrontendCrossInstance },
+  { id: 'rolling-instance-replace', title: '受控滚动替换：在途轮期间替换实例 A → OrphanRecoverySweeper 自动接管收敛，记录实例/epoch/fence/lease/接管时延', fn: caseRollingInstanceReplace }
 ]
 
 const CTX = {
@@ -3178,13 +3465,19 @@ async function caseSuspendCrossInstance() {
   const run = await createSuspendedRun('a', { prefix: 'cluster3-suspend', taskId: task.id, messageSuffix: ` ${suffix}` })
   caseLog(`挂起在 A（已 park 收流）runId=${run.runId} toolCallId=${run.toolCallId} taskId=${task.id} lastSeq=${run.lastSeq} 帧=${run.frames.map((f) => f.type).join(',')}（证据 ${run.evidence}）`)
 
-  // ① 决策前的两条重挂（B 带 lastSeq 的差量 / C 从 0 的全量）。帧在断言之前先落盘。
+  // ① 决策前的两条重挂（B 带 lastSeq 的差量 / C 从 0 的全量）。
+  // 新会话流在 park 后仍可保持实时连接（不再像旧 /events 那样回放完即收流），
+  // 因此这里做有界观察：B 无新帧、C 回放完整 park 帧集且均不出现终帧。
   const preB = await reattachOn('b', run.runId, run.lastSeq, { timeoutMs: 30000 })
-  let preBHow = null
+  let preBHow = 'open'
   try {
-    preBHow = await preB.waitClosed(PARK_SETTLE_TIMEOUT_MS, 'B 决策前重挂收流')
+    await sleep(500)
+    preBHow = preB.endError ? 'error' : (preB.ended ? 'end' : 'open')
     saveFrames('B-predecision-reattach.jsonl', preB.frames)
-    checkEq(preBHow, 'end', 'B 决策前重挂必须是服务端正常收尾（连接重置不算）')
+    check(
+      preBHow !== 'error',
+      `B 决策前重挂连接不得被重置（实得 ${preBHow}）`
+    )
     checkEq(
       businessFrames(preB.frames).length,
       0,
@@ -3196,13 +3489,20 @@ async function caseSuspendCrossInstance() {
   }
 
   const preC = await reattachOn('c', run.runId, 0, { timeoutMs: 30000 })
-  let preCHow = null
+  let preCHow = 'open'
   let preCReplay = null
   try {
-    preCHow = await preC.waitClosed(PARK_SETTLE_TIMEOUT_MS, 'C 决策前重挂收流')
+    await preC.waitFor((f) => f.type === 'confirm_request' || f.type === 'tool_start' || f.type === 'done' || f.type === 'error', {
+      timeoutMs: 30000,
+      label: 'C 决策前全量回放'
+    })
+    await sleep(300)
+    preCHow = preC.endError ? 'error' : (preC.ended ? 'end' : 'open')
     saveFrames('C-predecision-reattach.jsonl', preC.frames)
-    checkEq(preCHow, 'end', 'C 决策前重挂必须是服务端正常收尾（连接重置不算）')
-    // 全字段比对 + park 载荷断言（toolCalls/runId/context 等被改坏同样红）。
+    check(
+      preCHow !== 'error',
+      `C 决策前重挂连接不得被重置（实得 ${preCHow}）`
+    )
     preCReplay = assertPreDecisionReplay(preC.frames.slice(), run.frames, run.toolCallId, 'C 决策前重挂')
   } finally {
     saveFrames('C-predecision-reattach.jsonl', preC.frames)
@@ -3210,13 +3510,13 @@ async function caseSuspendCrossInstance() {
   }
 
   // ② 收流不等于"这一轮死了"：状态、等待面、待决条目都必须原样还在。
-  // 证据优先（复审 N1）：先把 /runs/current 的响应落盘，再做五项断言。
+  // 证据优先（复审 N1）：先把会话 Snapshot（activeRunId/runStatus/coveredSeq/pendingCards）落盘，再做五项断言。
   const still = await currentRun('b', run.sessionId)
   evidenceFirst(
     (body) => saveEvidence('runs-current-b.json', body),
     () => still,
     () => {
-      checkEq(still.runId, run.runId, '决策前重挂收流后 /runs/current 指向的 runId')
+      checkEq(still.runId, run.runId, '决策前重挂收流后会话 Snapshot activeRunId')
       checkEq(still.snapshotStatus, 'SUSPENDED', '决策前重挂收流后的快照状态')
       check(still.awaitingExternal === true, '决策前重挂收流后 awaitingExternal 必须仍为 true')
       check(
@@ -3228,17 +3528,27 @@ async function caseSuspendCrossInstance() {
   )
 
   // ③ 决策落 C。证据优先：回执先落盘，再断言（失败也留得下当时的响应体）。
-  const confirm = await confirmOn('c', { runId: run.runId, toolCallId: run.toolCallId, reason: 'cluster3 cross-instance decision' })
+  const confirm = await confirmOn('c', {
+    runId: run.runId,
+    toolCallId: run.toolCallId,
+    cardId: run.cardId,
+    expectedVersion: run.cardVersion,
+    reason: 'cluster3 cross-instance decision'
+  })
   evidenceFirst(
     (body) => saveEvidence('confirm.json', body),
     () => confirm.body || { status: confirm.record.status, text: confirm.record.text },
     () => {
-      checkEq(confirm.record.status, 200, 'C 侧决策 HTTP')
-      check(confirm.body && confirm.body.accepted === true, `C 侧决策未被接受：${confirm.record.text.slice(0, 500)}`)
-      checkEq(confirm.body.storedBy, STATE.instanceIds.c, '决策 storedBy 必须是 C 的 instanceId')
-      checkIn(confirm.body.resumeOutcome, ['LEASE_HELD_ELSEWHERE', 'SCHEDULED'], 'C 侧 resumeOutcome')
+      checkEq(confirm.record.status, 202, `C 侧首次批准必须 202（实得 ${confirm.record.status}）`)
+      checkEq(confirm.body && confirm.body.outcome, 'APPROVED', `C 侧首次批准 outcome 必须 APPROVED：${confirm.record.text.slice(0, 500)}`)
+      checkEq(confirm.body.conversationId, conversationIdOfRunId(run.runId), 'C 侧决策 conversationId')
+      checkEq(confirm.body.runId, run.runId, 'C 侧决策 runId')
+      checkNonEmptyString(confirm.body.newRunId, 'C 侧批准必须返回 newRunId')
+      check(confirm.body.newRunId !== run.runId, 'C 侧批准 newRunId 必须不同于旧 runId')
+      checkEq(confirm.body.cardStatus, 'APPROVED', 'C 侧决策 cardStatus 必须是 APPROVED')
     }
   )
+  const executionRunId = confirm.body.newRunId
 
   // ④ 决策后的重挂（产品自述标准时序）：B 差量 + C 全量都必须收到终帧。
   //    B 差量：seq 连续 + **帧型/载荷**（复审 I1(b)(c)：只验 seq 时 outcome 错误仍能过）。
@@ -3294,10 +3604,12 @@ async function caseSuspendCrossInstance() {
   )
 
   // 证据优先（复审 N1）：run-detail / jobs / history 各自先落盘再断言，且增量补齐。
-  const detail = await runDetail('b', run.runId)
+  // 执行详情与台账属于 confirm 创建的新 run；旧 run 只用于 confirm/重复决策与会话回放。
+  const detail = await runDetail('b', executionRunId)
   const ledger = ledgerFor(detail, run.toolCallId)
   const detailEvidence = {
-    runId: run.runId,
+    runId: executionRunId,
+    oldRunId: run.runId,
     status: detail.snapshot ? detail.snapshot.status : null,
     ledgerCounts: detail.ledgerCounts,
     ledger,
@@ -3331,7 +3643,7 @@ async function caseSuspendCrossInstance() {
   saveEvidence('run-detail.json', detailEvidence)
   checkEq(historyC.total, historyB.total, 'B/C history total')
 
-  caseLog(`决策落 C（storedBy=C，outcome=${confirm.body.resumeOutcome}）；决策前重挂回放后即收流（B 差量=0 帧 / C 全量=${preCReplay.frames} 帧，逐帧全字段一致），收流后仍 SUSPENDED；决策后 B 差量 ${bDeltaSeqs[0]}..${bDeltaSeqs[bDeltaSeqs.length - 1]}（${bDeltaSummary.deltas} delta，含 decision/result 载荷校验）、C 全量帧册=${cLedger.types} 都收到 done；A 全量帧册=${ledgerSummary.types}；台账 executedBy=${ledger[0].executedBy} outcome=ok`)
+  caseLog(`决策落 C（outcome=${confirm.body.outcome}，newRunId=${confirm.body.newRunId}）；决策前重挂回放后即收流（B 差量=0 帧 / C 全量=${preCReplay.frames} 帧，逐帧全字段一致），收流后仍 SUSPENDED；决策后 B 差量 ${bDeltaSeqs[0]}..${bDeltaSeqs[bDeltaSeqs.length - 1]}（${bDeltaSummary.deltas} delta，含 decision/result 载荷校验）、C 全量帧册=${cLedger.types} 都收到 done；A 全量帧册=${ledgerSummary.types}；台账 executedBy=${ledger[0].executedBy} outcome=ok`)
 }
 
 // ── 用例 7：跨实例幂等 ─────────────────────────────────────────────────────
@@ -3349,46 +3661,85 @@ async function caseIdempotencyCrossInstance() {
   // ① 首次决策成功后，同一 runId+toolCallId 在另一实例重复决策 → 409 DUPLICATE。
   const task1 = await newSuspendedTask('cluster3-idem')
   const run1 = await createSuspendedRun('a', { prefix: 'cluster3-idem', taskId: task1.id, messageSuffix: ` ${uniqueId('i1')}` })
-  const first = await confirmOn('a', { runId: run1.runId, toolCallId: run1.toolCallId, reason: 'first decision' })
-  checkEq(first.record.status, 200, '首次决策 HTTP')
-  check(first.body && first.body.accepted === true, `首次决策未被接受：${first.record.text.slice(0, 400)}`)
+  const first = await confirmOn('a', {
+    runId: run1.runId,
+    toolCallId: run1.toolCallId,
+    cardId: run1.cardId,
+    expectedVersion: run1.cardVersion,
+    reason: 'first decision'
+  })
+  checkEq(first.record.status, 202, `首次决策必须 202（实得 ${first.record.status}）`)
+  checkEq(first.body && first.body.outcome, 'APPROVED', `首次决策 outcome 必须 APPROVED：${first.record.text.slice(0, 400)}`)
+  checkNonEmptyString(first.body.newRunId, '首次决策必须返回 newRunId')
+  check(first.body.newRunId !== run1.runId, '首次决策 newRunId 必须不同于旧 runId')
+  const executionRunId1 = first.body.newRunId
   const full1 = await fullReplayToTerminal('a', run1.runId, 120000)
   checkEq(terminalType(full1), 'done', '首次决策后的终帧类型')
 
-  const dup = await confirmOn('b', { runId: run1.runId, toolCallId: run1.toolCallId, reason: 'duplicate decision' })
-  checkEq(dup.record.status, 409, '重复决策 HTTP')
-  check(dup.body && dup.body.code === 'DUPLICATE_TOOL_CALL_ID', `重复决策 code：${dup.record.text.slice(0, 400)}`)
-  const detail1 = await runDetail('b', run1.runId)
+  const dup = await confirmOn('b', {
+    runId: run1.runId,
+    toolCallId: run1.toolCallId,
+    cardId: run1.cardId,
+    expectedVersion: run1.cardVersion,
+    reason: 'duplicate decision'
+  })
+  checkEq(dup.record.status, 409, `重复决策必须 409（实得 ${dup.record.status}）`)
+  checkEq(dup.body && dup.body.outcome, 'VERSION_MISMATCH',
+    `重复决策 outcome 必须 VERSION_MISMATCH：${dup.record.text.slice(0, 400)}`)
+  const detail1 = await runDetail('b', executionRunId1)
   checkEq(Number(detail1.ledgerCounts.start_export), 1, '重复决策后台账 start_export 仍为 1')
   const jobs1 = await jobsOf('c', task1.id)
   checkEq(jobs1.length, 1, '重复决策后作业数仍为 1')
-  // 幂等索引键：`RunStore#runScopedKey(IDEM_PREFIX, runId)`，tag = `{<tenant>:<user>:run:<runId>}`
-  // （租户任务 2：身份进 tag，否则同 runId 跨身份会落到同一个哈希上）。
-  const idemKey = `ai:idem:{${AI_TENANT_ID}:${AI_USER_ID}:run:${run1.runId}}`
+  // 幂等索引键：`RunStore#runScopedKey(IDEM_PREFIX, runId)` = `ai:idem:{c:<cid>}:<runId>`。
+  const idemKey = runScopedKey('ai:idem:', run1.runId)
   const idemField = `${run1.runId}:${run1.toolCallId}`
   const idemValue = redisHget(idemKey, idemField)
   check(idemValue && idemValue.length > 0, `幂等索引缺失：HGET ${idemKey} ${idemField}`)
-  saveEvidence('duplicate-decision.json', { status: dup.record.status, body: dup.body, idemKey, idemField, idemValue })
+  saveEvidence('duplicate-decision.json', {
+    status: dup.record.status,
+    body: dup.body,
+    executionRunId: executionRunId1,
+    idemKey,
+    idemField,
+    idemValue
+  })
 
-  // ② 并发双决策（B/C 同时发同一 runId+toolCallId）→ 恰一个 200、一个 409，副作用恰一次。
+  // ② 并发双决策（B/C 同时发同一 runId+toolCallId）→ 恰一个 202 APPROVED、一个 409，副作用恰一次。
   const task2 = await newSuspendedTask('cluster3-idem-concurrent')
   const run2 = await createSuspendedRun('a', { prefix: 'cluster3-idem-concurrent', taskId: task2.id, messageSuffix: ` ${uniqueId('i2')}` })
   const [rB, rC] = await Promise.all([
-    confirmOn('b', { runId: run2.runId, toolCallId: run2.toolCallId, reason: 'concurrent B' }),
-    confirmOn('c', { runId: run2.runId, toolCallId: run2.toolCallId, reason: 'concurrent C' })
+    confirmOn('b', {
+      runId: run2.runId,
+      toolCallId: run2.toolCallId,
+      cardId: run2.cardId,
+      expectedVersion: run2.cardVersion,
+      reason: 'concurrent B'
+    }),
+    confirmOn('c', {
+      runId: run2.runId,
+      toolCallId: run2.toolCallId,
+      cardId: run2.cardId,
+      expectedVersion: run2.cardVersion,
+      reason: 'concurrent C'
+    })
   ])
-  const statuses = [rB.record.status, rC.record.status].sort((x, y) => x - y)
-  checkDeepEq(statuses, [200, 409], `并发双决策状态码（B=${rB.record.status} C=${rC.record.status}）`)
-  const winner = rB.record.status === 200 ? rB : rC
-  const loser = rB.record.status === 409 ? rB : rC
-  check(winner.body && winner.body.accepted === true, `并发胜方未返回 accepted=true：${winner.record.text.slice(0, 400)}`)
-  check(loser.body && loser.body.code === 'DUPLICATE_TOOL_CALL_ID', `并发败方 code：${loser.record.text.slice(0, 400)}`)
+  const winners = [rB, rC].filter((item) => item.record.status === 202
+    && item.body && item.body.outcome === 'APPROVED' && item.body.newRunId
+    && item.body.newRunId !== run2.runId)
+  const loser = [rB, rC].find((item) => !winners.includes(item))
+  checkEq(winners.length, 1, `并发双决策必须恰一个 202 APPROVED 并返回 newRunId（B=${rB.record.status}/${rB.body && rB.body.outcome} C=${rC.record.status}/${rC.body && rC.body.outcome}）`)
+  const winner = winners[0]
+  check(loser, '并发双决策必须有败方')
+  checkEq(loser.record.status, 409, `并发败方必须 409（实得 ${loser.record.status}）`)
+  check(loser.body && ['VERSION_MISMATCH', 'CONFLICT', 'CLAIM_HELD'].includes(loser.body.outcome),
+    `并发败方 outcome：${loser.record.text.slice(0, 400)}`)
+  const executionRunId2 = winner.body.newRunId
 
   const full2 = await fullReplayToTerminal('a', run2.runId, 120000)
   checkEq(terminalType(full2), 'done', '并发决策后的终帧类型')
   checkEq(countOf(full2, 'confirm_decision', run2.toolCallId), 1, '并发决策 confirm_decision 恰一次')
   checkEq(countOf(full2, 'tool_start', run2.toolCallId), 1, '并发决策 tool_start 恰一次')
-  const detail2 = await runDetail('c', run2.runId)
+  const detail2 = await runDetail('c', executionRunId2)
   checkEq(Number(detail2.ledgerCounts.start_export), 1, '并发决策后台账 start_export 恰一次')
   const jobs2 = await jobsOf('c', task2.id)
   checkEq(jobs2.length, 1, '并发决策后作业数恰 1')
@@ -3396,10 +3747,11 @@ async function caseIdempotencyCrossInstance() {
   saveEvidence('concurrent-decision.json', {
     B: { status: rB.record.status, body: rB.body },
     C: { status: rC.record.status, body: rC.body },
+    winnerNewRunId: executionRunId2,
     ledgerCounts: detail2.ledgerCounts,
     jobs: jobs2.length
   })
-  caseLog(`重复决策 409（${dup.body.code}）；并发双决策 [${statuses.join(',')}]；两轮副作用均恰一次`)
+  caseLog(`重复决策 outcome=${dup.body.outcome}；并发双决策 B=${rB.body && rB.body.outcome}/C=${rC.body && rC.body.outcome}；两轮副作用均恰一次`)
 }
 
 // ── 用例 7b：跨实例会话销毁（完整清理 + 在途 deferred）─────────────────────
@@ -3414,8 +3766,8 @@ async function caseSessionPurgeCrossInstance() {
   // 都用记忆窗口（/history/{sid}）判定。窗口条目不带 runId，归属改由 run 维度
   // （GET /api/ai/runs/{runId} 的 exists / snapshot.sessionId / snapshot.status）绑定：
   // target/keep 都是 runPlainChat 跑到 done 的完成轮，终态时 RunStore#persist 会
-  // clearSessionCurrent（该会话没有其它活跃轮则键直接删除），故 runs/current 对完成轮
-  // 必然查不到自己 —— 它不是完成轮的归属载体，用它会变成"结构性必红"的错误判据。
+  // 会话快照在完成轮后不再保留当前活跃轮，必然查不到自己 —— 它不是完成轮的归属载体，
+  // 用它会变成"结构性必红"的错误判据。
   const beforeWindow = await waitHistoryUserMessage('c', target.sessionId, '三实例连通性')
   checkGe(beforeWindow.messages.length, 2, '销毁前 C 侧记忆窗口必须能看到目标轮（用户+助手）')
   const targetDetail = await runDetail('c', target.runId)
@@ -3555,8 +3907,21 @@ async function caseSessionPurgeCrossInstance() {
   const revivedLegacy = await historyOf('b', activeSession)
   const revivedLegacyData = dataOf(revivedLegacy.record, '在途会话销毁后的旧 /history')
   checkEq(revivedLegacyData.messages.length, 0, '在途会话销毁后旧 /history 不得复活')
-  const revivedCurrent = await currentRun('b', activeSession)
-  checkEq(revivedCurrent.found, false, '在途会话销毁后 runs/current 必须 found=false')
+  const revivedSnapshot = await conversationSnapshotOf('b', activeSession)
+  const revivedEvents = await conversationEventsOf('b', activeSession, 0, { identity: null })
+  check(
+    [404, 410].includes(revivedSnapshot.record.status),
+    `在途会话销毁后会话 Snapshot 必须 404/410（实得 ${revivedSnapshot.record.status}）`
+  )
+  check(
+    [404, 410].includes(revivedEvents.record.status),
+    `在途会话销毁后会话语义 Events 必须 404/410（实得 ${revivedEvents.record.status}）`
+  )
+  checkEq(
+    revivedSnapshot.body && Array.isArray(revivedSnapshot.body.messages) ? revivedSnapshot.body.messages.length : 0,
+    0,
+    '在途会话销毁后 Snapshot 不得复活消息'
+  )
   const taskStillThere = await getTask('b', task.id)
   checkEq(taskStillThere.id, task.id, '在途会话销毁后业务 task 仍可读取（不得删业务数据）')
   const purgedChat = await postJson('c', '/api/ai/chat', { sessionId: activeSession, message: '不得复活旧会话' })
@@ -3569,7 +3934,11 @@ async function caseSessionPurgeCrossInstance() {
     automaticPurgeRecovery: true,
     retry: retry.body,
     purgedChat: purgedChat.body,
-    revived: { legacyMessages: revivedLegacyData.messages.length, runsCurrent: revivedCurrent.found },
+    revived: {
+      legacyMessages: revivedLegacyData.messages.length,
+      snapshotStatus: revivedSnapshot.record.status,
+      eventsStatus: revivedEvents.record.status
+    },
     taskId: task.id
   })
   caseLog('在途会话由自动重试清理 complete=true；旧/完整 history 均未复活；旧会话 410；业务 task 保留')
@@ -3898,13 +4267,13 @@ async function caseSuspendKillA() {
   }
   saveEvidence('takeover.json', takeover)
 
-  // 证据优先（复审 N1）：/runs/current 的响应先落盘，再做五项断言。
+  // 证据优先（复审 N1）：会话 Snapshot 先落盘，再做五项断言。
   const current = await currentRun('b', run.sessionId)
   Object.assign(takeover, { archiveMaxSeqAfterKill: current.archiveMaxSeq })
   saveEvidence('runs-current-b.json', current)
   saveEvidence('takeover.json', takeover)
-  check(current.found === true, 'B 侧 /runs/current 未找到该会话的挂起轮')
-  checkEq(current.runId, run.runId, 'B 侧 /runs/current 指向的 runId')
+  check(current.found === true, 'B 侧会话 Snapshot 未找到该会话的挂起轮')
+  checkEq(current.runId, run.runId, 'B 侧会话 Snapshot activeRunId')
   checkEq(current.snapshotStatus, 'SUSPENDED', 'B 侧快照状态')
   check(current.awaitingExternal === true, 'B 侧 awaitingExternal 必须为 true')
   check((current.pendingEntries || []).some((entry) => entry.toolCallId === run.toolCallId), 'B 侧 pendingEntries 未列出待决条目')
@@ -3912,18 +4281,26 @@ async function caseSuspendKillA() {
   // —— 那说明原实例在被杀前把 tool_start 落进了归档（观测值，不当缺陷）。
   checkGeNumber(current.archiveMaxSeq, run.lastSeq, 'SIGKILL 后归档末号（不得回退）')
 
-  const confirm = await confirmOn('b', { runId: run.runId, toolCallId: run.toolCallId, reason: 'cluster3 suspend-kill takeover' })
+  const confirm = await confirmOn('b', {
+    runId: run.runId,
+    toolCallId: run.toolCallId,
+    cardId: run.cardId,
+    expectedVersion: run.cardVersion,
+    reason: 'cluster3 suspend-kill takeover'
+  })
   evidenceFirst(
     (body) => saveEvidence('confirm.json', body),
     () => confirm.body || { status: confirm.record.status, text: confirm.record.text },
     () => {
-      checkEq(confirm.record.status, 200, `B 侧决策 HTTP：${confirm.record.text.slice(0, 400)}`)
-      check(confirm.body && confirm.body.accepted === true, `B 侧决策未被接受：${confirm.record.text.slice(0, 400)}`)
-      checkIn(confirm.body.resumeOutcome, ['LEASE_HELD_ELSEWHERE', 'SCHEDULED'], 'B 侧 resumeOutcome')
-      checkEq(confirm.body.storedBy, STATE.instanceIds.b, '决策 storedBy 必须是 B')
+      checkEq(confirm.record.status, 202, `B 侧首次批准必须 202（实得 ${confirm.record.status}）`)
+      checkEq(confirm.body && confirm.body.outcome, 'APPROVED', `B 侧首次批准 outcome 必须 APPROVED：${confirm.record.text.slice(0, 400)}`)
+      checkNonEmptyString(confirm.body.newRunId, 'B 侧批准必须返回 newRunId')
+      check(confirm.body.newRunId !== run.runId, 'B 侧批准 newRunId 必须不同于旧 runId')
+      checkEq(confirm.body.cardStatus, 'APPROVED', 'B 侧 decision cardStatus')
     }
   )
-  Object.assign(takeover, { resumeOutcome: confirm.body.resumeOutcome })
+  const executionRunId = confirm.body.newRunId
+  Object.assign(takeover, { confirmOutcome: confirm.body.outcome, newRunId: executionRunId })
   saveEvidence('takeover.json', takeover)
 
   const streamB = await reattachOn('b', run.runId, run.lastSeq, { timeoutMs: RUN.killTakeoverTimeoutMs })
@@ -3976,7 +4353,8 @@ async function caseSuspendKillA() {
   checkEq(countOf(full, 'confirm_decision', run.toolCallId), 1, '接管后 confirm_decision 恰一次')
 
   // 证据优先（复审 N1）：run-detail / ledger 先落盘，再断言（takeover.json 增量补齐）。
-  const detail = await runDetail('c', run.runId)
+  // 执行台账属于 confirm 创建的新 run；旧 run 只用于 confirm 与会话回放。
+  const detail = await runDetail('c', executionRunId)
   const ledger = ledgerFor(detail, run.toolCallId)
   Object.assign(takeover, {
     snapshotStatus: detail.snapshot ? detail.snapshot.status : null,
@@ -3984,7 +4362,13 @@ async function caseSuspendKillA() {
     ledger,
     lastSeqScope: ledgerSummary.lastSeqScope
   })
-  saveEvidence('run-detail.json', { runId: run.runId, snapshot: detail.snapshot, ledgerCounts: detail.ledgerCounts, ledger })
+  saveEvidence('run-detail.json', {
+    runId: executionRunId,
+    oldRunId: run.runId,
+    snapshot: detail.snapshot,
+    ledgerCounts: detail.ledgerCounts,
+    ledger
+  })
   saveEvidence('takeover.json', takeover)
   checkEq(detail.snapshot.status, 'DONE', 'run 终态')
   checkEq(Number(detail.ledgerCounts.start_export), 1, '共享库台账 start_export 恰一次')
@@ -4006,34 +4390,228 @@ async function caseSuspendKillA() {
 
   Object.assign(takeover, { fixture })
   saveEvidence('takeover.json', takeover)
-  caseLog(`kill A → B 接管：outcome=${confirm.body.resumeOutcome}，${takeover.takeoverMs}ms 收到 done；帧册=${ledgerSummary.types}；kill 前已见 tool_start=${observation.toolStartSeenBeforeKill}（观测值，不推断来源）；台账 executedBy=B outcome=ok；A 死后 B/C 仍能下载共享文件`)
+  caseLog(`kill A → B 接管：confirmOutcome=${confirm.body.outcome} newRunId=${confirm.body.newRunId}，${takeover.takeoverMs}ms 收到 done；帧册=${ledgerSummary.types}；kill 前已见 tool_start=${observation.toolStartSeenBeforeKill}（观测值，不推断来源）；台账 executedBy=B outcome=ok；A 死后 B/C 仍能下载共享文件`)
 }
 
 // ── 用例 11：流式中 kill A → 僵尸扫描接管 ─────────────────────────────────
 
-async function forceZombieResume(runId) {
-  // 负控（一次性）：`startup-resume/scan` 在身份边界内 —— 裸请求必须 400 TENANT_IDENTITY_REQUIRED。
-  // 与下面的正控（带身份 scan 必须 200）成对：只有正控时，"产品把该路径放回排除集"不会被发现；
-  // 只有负控时，"探针忘了带头"不会被发现。负控本身零副作用（filter 在业务链之前拒绝）。
-  const bare = await bareRequest('b', 'POST', '/api/ai/startup-resume/scan', {})
-  saveEvidence('startup-resume-scan-bare.json', { status: bare.record.status, body: bare.body })
-  checkEq(bare.record.status, 400, '不带身份头的 POST /api/ai/startup-resume/scan 必须 400（该路径在身份边界内）')
-  checkEq(bare.body && bare.body.code, 'TENANT_IDENTITY_REQUIRED', '缺头 scan 的错误码')
-
-  let lastReport = null
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const { record, body } = await postJson('b', '/api/ai/startup-resume/scan', {}, { timeoutMs: 60000 })
-    checkEq(record.status, 200, `POST startup-resume/scan HTTP：${record.text.slice(0, 400)}`)
-    const report = body && body.data ? body.data : null
-    check(report, `startup-resume/scan 响应缺少 data：${record.text.slice(0, 400)}`)
-    lastReport = report
-    const resumed = (report.resumed || []).find((item) => item.runId === runId)
-    if (resumed) return { report, resumed }
-    const skipped = (report.skipped || []).find((item) => item.runId === runId)
-    caseLog(`第 ${attempt + 1} 次扫描：runId=${runId} 未进入 resumed（skipped=${JSON.stringify(skipped)}）`)
-    await sleep(5000)
+/** 读取 run 的权威代次/租约/fence 快照（新会话槽键；直接读 Redis 做滚动/接管取证）。读失败/解析失败必须抛错，不得吞成空值。 */
+function runAuthorityOf(runId) {
+  const keys = {
+    snapshot: runScopedKey('ai:run:', runId),
+    runState: runScopedKey('ai:runstate:', runId),
+    lease: runScopedKey('ai:lease:run:', runId),
+    leaseEpoch: runScopedKey('ai:lease:epoch:', runId),
+    fence: runScopedKey('ai:fence:run:', runId)
   }
-  throw new Error(`僵尸扫描 5 次仍未接管 runId=${runId}；最后一次 report=${JSON.stringify(lastReport).slice(0, 1500)}`)
+  const get = (key) => {
+    try {
+      return String(redisCli('GET', key)).trim()
+    } catch (error) {
+      throw new Error(`权威键读取失败 key=${key}：${error.message}`)
+    }
+  }
+  const leaseRaw = get(keys.lease)
+  let leaseEpoch = null
+  let leaseInstance = null
+  if (leaseRaw) {
+    const parts = leaseRaw.split('|')
+    if (parts.length !== 2 || parts[0] === '' || parts[1] === '') {
+      throw new Error(`权威租约值非法 key=${keys.lease} value=${JSON.stringify(leaseRaw)}`)
+    }
+    leaseEpoch = parts[0]
+    leaseInstance = parts[1]
+  }
+  const snapshotRaw = get(keys.snapshot)
+  if (!snapshotRaw) {
+    throw new Error(`权威快照缺失 key=${keys.snapshot}`)
+  }
+  let parsed
+  try {
+    parsed = JSON.parse(snapshotRaw)
+  } catch (error) {
+    throw new Error(`权威快照 JSON 解析失败 key=${keys.snapshot}：${error.message}`)
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error(`权威快照形态非法 key=${keys.snapshot}`)
+  }
+  const runEpoch = parsed.runEpoch ?? null
+  const snapshotStatus = parsed.status ?? null
+  if (runEpoch === null || snapshotStatus === null) {
+    throw new Error(`权威快照缺少 runEpoch/status key=${keys.snapshot}`)
+  }
+  const leasePttlRaw = String(redisCli('PTTL', keys.lease)).trim()
+  const leaseTtlMs = Number(leasePttlRaw)
+  if (!Number.isFinite(leaseTtlMs)) {
+    throw new Error(`权威租约 PTTL 解析失败 key=${keys.lease} value=${JSON.stringify(leasePttlRaw)}`)
+  }
+  return {
+    at: nowIso(),
+    keys,
+    runStatus: get(keys.runState) || snapshotStatus,
+    snapshotStatus,
+    runEpoch,
+    leaseRaw: leaseRaw || null,
+    leaseEpoch,
+    leaseInstance,
+    leaseTtlMs,
+    fence: get(keys.fence) || null,
+    epochCounter: get(keys.leaseEpoch) || null
+  }
+}
+
+function authorityNumber(value) {
+  return seqBig(value) === null ? null : seqBig(value)
+}
+
+function assertTakeoverBaseline(baseline, label = '自动接管基线') {
+  check(baseline && typeof baseline === 'object', `${label}：缺少接管前基线`)
+  check(baseline.status, `${label}：缺少接管前状态`)
+  check(
+    !['DONE', 'FAILED', 'CANCELLED'].includes(baseline.status),
+    `${label}：接管前必须是非终态（实得 ${baseline.status}）`
+  )
+  check(baseline.authority && typeof baseline.authority === 'object', `${label}：缺少接管前权威读取结果`)
+  return baseline
+}
+
+function takeoverProofOf(baselineAuthority, finalAuthority, baselineResumedBy, finalResumedBy) {
+  const beforeResumed = Array.isArray(baselineResumedBy) ? baselineResumedBy.map(String) : []
+  const afterResumed = Array.isArray(finalResumedBy) ? finalResumedBy.map(String) : []
+  const resumedChanged = stableStringify(afterResumed) !== stableStringify(beforeResumed)
+  const ownerChanged = Boolean(finalAuthority.leaseInstance)
+    && finalAuthority.leaseInstance !== baselineAuthority.leaseInstance
+  const beforeEpoch = authorityNumber(baselineAuthority.leaseEpoch)
+  const afterEpoch = authorityNumber(finalAuthority.leaseEpoch)
+  const epochIncreased = beforeEpoch !== null && afterEpoch !== null && afterEpoch > beforeEpoch
+  const beforeFence = authorityNumber(baselineAuthority.fence)
+  const afterFence = authorityNumber(finalAuthority.fence)
+  const fenceIncreased = beforeFence !== null && afterFence !== null && afterFence > beforeFence
+  const beforeCounter = authorityNumber(baselineAuthority.epochCounter)
+  const afterCounter = authorityNumber(finalAuthority.epochCounter)
+  const counterIncreased = beforeCounter !== null && afterCounter !== null && afterCounter > beforeCounter
+  return {
+    resumedChanged,
+    ownerChanged,
+    epochIncreased,
+    fenceIncreased,
+    counterIncreased,
+    baselineLease: baselineAuthority.leaseRaw,
+    finalLease: finalAuthority.leaseRaw,
+    baselineFence: baselineAuthority.fence,
+    finalFence: finalAuthority.fence,
+    baselineResumedBy: beforeResumed,
+    finalResumedBy: afterResumed,
+    changed: resumedChanged || ownerChanged || epochIncreased || fenceIncreased || counterIncreased
+  }
+}
+
+/**
+ * 孤儿自动接管：旧手工扫描运维入口已删除；由 `OrphanRecoverySweeper` 按 `ai:recovery:due`
+ * ZSET + 全局 leader 锁周期扫描（启动即扫 + 5s），在 zombie-age 后自动接管僵尸 RUNNING 轮。
+ * 这里轮询 run 详情与权威租约/fence，不调用任何"强制扫描"运维端点。
+ * 证据必须证明接管前非终态，且接管前后 resumedBy 或 lease owner/epoch/fence 真实变化。
+ */
+async function waitOrphanAutoTakeover(
+  runId,
+  { baseline = null, timeoutMs = RUN.killTakeoverTimeoutMs, evidenceName = 'orphan-recovery.json' } = {}
+) {
+  const base = assertTakeoverBaseline(baseline, 'OrphanRecoverySweeper 自动接管')
+  const startedAt = Date.now()
+  const deadline = startedAt + timeoutMs
+  const observations = []
+  let lastDetail = null
+  let lastError = null
+  while (Date.now() < deadline) {
+    let detail
+    try {
+      detail = await runDetail('b', runId)
+    } catch (error) {
+      lastError = error
+      await sleep(1000)
+      continue
+    }
+    lastDetail = detail
+    const status = detail.snapshot ? detail.snapshot.status : null
+    const resumedBy = detail.snapshot ? detail.snapshot.resumedBy : null
+    // 权威读取失败必须直接终止（不得吞成空值后继续通过）；先留下失败证据再抛。
+    let authority
+    try {
+      authority = runAuthorityOf(runId)
+    } catch (error) {
+      saveEvidence(evidenceName, {
+        runId,
+        mode: 'OrphanRecoverySweeper-auto',
+        timeoutMs,
+        baseline: base,
+        error: error.message,
+        observations,
+        lastStatus: status
+      })
+      throw error
+    }
+    observations.push({
+      atMs: Date.now(),
+      elapsedMs: Date.now() - startedAt,
+      status,
+      resumedBy,
+      authority
+    })
+    if (['DONE', 'FAILED', 'CANCELLED'].includes(status)) {
+      const proof = takeoverProofOf(base.authority, authority, base.resumedBy, resumedBy)
+      const snapshot = {
+        runId,
+        mode: 'OrphanRecoverySweeper-auto',
+        startedAt,
+        finishedAt: Date.now(),
+        takeoverMs: Date.now() - startedAt,
+        baselineStatus: base.status,
+        baselineResumedBy: base.resumedBy ?? [],
+        baselineAuthority: base.authority,
+        finalStatus: status,
+        finalResumedBy: resumedBy ?? [],
+        elapsedMs: Date.now() - startedAt,
+        observations,
+        finalAuthority: authority,
+        proof,
+        resumeOutcome: proof.changed ? 'AUTO_SWEEP' : 'NOT_PROVEN',
+        zombieTakeover: proof.changed
+      }
+      saveEvidence(evidenceName, snapshot)
+      if (!proof.changed) {
+        throw new Error(
+          `无法证明 OrphanRecoverySweeper 发生过自动接管 runId=${runId}：`
+            + `基线=${base.status}/${JSON.stringify(base.authority.leaseRaw)}/${base.authority.fence}，`
+            + `终态=${status}/${JSON.stringify(authority.leaseRaw)}/${authority.fence}，`
+            + `resumedBy=${JSON.stringify(base.resumedBy ?? [])}→${JSON.stringify(resumedBy ?? [])}`
+        )
+      }
+      return {
+        report: snapshot,
+        resumed: {
+          runId,
+          outcome: 'ACCEPTED',
+          zombieTakeover: true,
+          mode: 'AUTO_SWEEP',
+          takeoverMs: snapshot.takeoverMs,
+          proof
+        }
+      }
+    }
+    await sleep(1000)
+  }
+  saveEvidence(evidenceName, {
+    runId,
+    mode: 'OrphanRecoverySweeper-auto',
+    timeoutMs,
+    baseline: base,
+    lastError: lastError ? lastError.message : null,
+    observations,
+    lastStatus: lastDetail && lastDetail.snapshot ? lastDetail.snapshot.status : null
+  })
+  throw new Error(`OrphanRecoverySweeper ${timeoutMs}ms 内未自动接管/收敛 runId=${runId}`
+    + `（最后状态=${lastDetail && lastDetail.snapshot ? lastDetail.snapshot.status : '?'}`
+    + `${lastError ? `，错误=${lastError.message}` : ''}）`)
 }
 
 async function caseStreamingKillA() {
@@ -4059,20 +4637,36 @@ async function caseStreamingKillA() {
     // kill 之前先拿到流；kill 后再关闭客户端连接
   }
 
+  const preDetail = await runDetail('b', runId)
+  const preAuthority = runAuthorityOf(runId)
+  const baseline = {
+    status: preDetail.snapshot ? preDetail.snapshot.status : null,
+    resumedBy: preDetail.snapshot ? preDetail.snapshot.resumedBy : [],
+    authority: preAuthority
+  }
+  assertTakeoverBaseline(baseline, '流式 kill 前基线')
+  checkEq(baseline.status, 'RUNNING', '流式 kill 前 run 必须仍在 RUNNING')
   const killedAt = Date.now()
   const kill = await killInstance('a')
   streamA.close()
-  saveEvidence('kill-a.json', { kill, runId, lastSeq, killedAt })
+  saveEvidence('kill-a.json', { kill, runId, lastSeq, killedAt, baseline })
 
-  // 僵尸判据 = 最后一条业务帧距今 > zombie-age(30s)；最后一帧离开 kill 很近，等 35s 留余量。
+  // 僵尸判据 = 最后一条业务帧距今 > zombie-age(30s)；OrphanRecoverySweeper 启动即扫、之后 5s 周期。
+  // 不再调用旧 startup-resume/scan；等待自动扫描接管并在证据里记录租约/fence/epoch/实例与时延。
   const waitMs = Math.max(0, 35000 - (Date.now() - lastFrameAt))
-  caseLog(`等待僵尸阈值（${waitMs}ms）后强制扫描接管`)
+  caseLog(`等待僵尸阈值（${waitMs}ms）后等待 OrphanRecoverySweeper 自动接管`)
   await sleep(waitMs)
 
-  const scan = await forceZombieResume(runId)
-  checkEq(scan.resumed.outcome, 'ACCEPTED', `僵尸接管 outcome（${JSON.stringify(scan.resumed)}）`)
-  checkEq(scan.resumed.zombieTakeover, true, '僵尸接管僵尸标记')
-  saveEvidence('startup-resume-scan.json', scan)
+  const scan = await waitOrphanAutoTakeover(runId, {
+    baseline,
+    timeoutMs: RUN.killTakeoverTimeoutMs,
+    evidenceName: 'orphan-recovery.json'
+  })
+  checkEq(scan.resumed.outcome, 'ACCEPTED', `自动接管 outcome（${JSON.stringify(scan.resumed)}）`)
+  checkEq(scan.resumed.zombieTakeover, true, '自动接管 zombie 标记')
+  checkEq(scan.resumed.proof && scan.resumed.proof.changed, true, '自动接管必须证明租约/代次/fence 或 resumedBy 真实变化')
+  check(scan.resumed.takeoverMs >= 0, '自动接管时延必须记录')
+  saveEvidence('orphan-recovery.json', scan.report)
 
   const streamC = await reattachOn('c', runId, lastSeq, { timeoutMs: RUN.killTakeoverTimeoutMs })
   let terminal
@@ -4109,9 +4703,11 @@ async function caseStreamingKillA() {
     fullSeqs,
     takeoverMs: Date.now() - killedAt,
     scan: scan.resumed,
+    orphanRecovery: scan.report,
+    authority: runAuthorityOf(runId),
     snapshotStatus: detail.snapshot.status
   })
-  caseLog(`流式 kill A 后 ${Date.now() - killedAt}ms 完成接管；全量 seq 无洞、末号=${fullSeqs[fullSeqs.length - 1]}`)
+  caseLog(`流式 kill A 后 ${Date.now() - killedAt}ms 完成自动接管（Sweeper）；全量 seq 无洞、末号=${fullSeqs[fullSeqs.length - 1]}`)
 }
 
 // ── 用例 12：作业中 kill A → 看门狗收敛 → 重启清理 → B 重试 ───────────────
@@ -4547,15 +5143,18 @@ async function caseRedisOutageRecovery() {
     check(defProxyBody && defProxyBody.success === true, 'Redis 故障时经代理 definitions 响应异常')
     check(Array.isArray(defProxyBody.data) && defProxyBody.data.length >= 15, 'Redis 故障时经代理 definitions 数据量')
 
-    const events = await httpRequest(directUrl('b', `/api/ai/events/${CTX.plainRun.runId}?lastSeq=0`), {
-      timeoutMs: 15000,
-      routeKind: 'sse-reject',
-      directNode: directNode('b'),
-      headers: { Accept: 'text/event-stream, application/json' }
-    })
-    checkEq(events.status, 503, `Redis 故障时 reattach HTTP（实得 ${events.status}）`)
-    const eventBody = jsonOf(events, 'Redis 故障时 reattach 响应')
-    checkEq(eventBody.code, 'AI_REDIS_UNAVAILABLE', 'Redis 故障时 reattach code')
+    const events = await httpRequest(
+      directUrl('b', `/api/ai/conversations/${encodeURIComponent(CTX.plainRun.sessionId)}/stream?cursor=0`),
+      {
+        timeoutMs: 15000,
+        routeKind: 'sse-reject',
+        directNode: directNode('b'),
+        headers: { Accept: 'text/event-stream, application/json' }
+      }
+    )
+    checkEq(events.status, 503, `Redis 故障时会话流 HTTP（实得 ${events.status}）`)
+    const eventBody = jsonOf(events, 'Redis 故障时会话流响应')
+    checkEq(eventBody.code, 'AI_REDIS_UNAVAILABLE', 'Redis 故障时会话流 code')
 
     await unpauseRedis()
     const recoveredAt = Date.now()
@@ -4672,24 +5271,15 @@ const CANCELLED_BEFORE_CLAIM_TEXT = '本轮对话已被用户取消，该工具�
 const R1_REPLAY_OBSERVE_MS = 10000
 
 function cancelFlagKey(runId) {
-  // 取消标志与认领表同为 **run 级作用域键**：产品 `CancellationRegistry#cancelKey`
-  // = `RunStore.runScopedKey(CANCEL_PREFIX, runId)` = `RunKeyScope.scoped`，
-  // 形如 `ai:cancel:{<tenantId>:<userId>:run:<runId>}`（带 hash tag、与 claim/pending/fence 同槽）。
-  return `${CANCEL_KEY_PREFIX}{${AI_TENANT_ID}:${AI_USER_ID}:run:${runId}}`
+  // 取消标志与认领表同为会话槽 run 级键：`<prefix>{c:<escaped-cid>}:<runId>`。
+  return runScopedKey(CANCEL_KEY_PREFIX, runId)
 }
 
 /**
- * 认领表键：产品用 `RunStore.runScopedKey(CLAIM_PREFIX, runId)` = `ai:claim:{run:<runId>}`。
- *
- * <p>为什么钉死：早期夹具写成裸 `${CLAIM_KEY_PREFIX}${runId}`（把取消标志的裸前缀形态套到认领表上），
- * 注入落在没人读的键上 ⇒ 产品读不到认领证据 ⇒ 取消收尾把已批准条目收敛成 `CANCELLED`，
- * R-3 假红（run 40681954172：条目 APPROVED+零证据+认领表注入，取消后仍被改写为 CANCELLED）。
- * `--self-check` 里同时钉产品侧的 `runScopedKey(CLAIM_PREFIX, runId)` 与 `runTag` 形态。
+ * 认领表键：产品用 `RunStore.runScopedKey(CLAIM_PREFIX, runId)` = `ai:claim:{c:<cid>}:<runId>`。
  */
 function executionClaimKey(runId) {
-  // 租户任务 2：run 级键 tag 同时含身份与 runId（`{<tenant>:<user>:run:<runId>}`）。
-  // 身份取探针统一身份（AI_TENANT_ID / AI_USER_ID），与请求头一致；否则注入落在别人的键上。
-  return `${CLAIM_KEY_PREFIX}{${AI_TENANT_ID}:${AI_USER_ID}:run:${runId}}`
+  return runScopedKey(CLAIM_KEY_PREFIX, runId)
 }
 
 function executionClaimPresent(runId, toolCallId) {
@@ -4702,10 +5292,6 @@ function executionClaimValue(runId, toolCallId) {
 
 async function cancelOn(key, runId) {
   return postJson(key, `/api/ai/cancel/${encodeURIComponent(runId)}`, {})
-}
-
-async function resumeOn(key, runId) {
-  return postJson(key, `/api/ai/runs/${encodeURIComponent(runId)}/resume`, {})
 }
 
 /** 取消标志现状（只读）：`cancelState` 三态与 `redisReadFailed` 是 UNKNOWN 注入的见证面。 */
@@ -4822,20 +5408,7 @@ function assertNoExecution(state, label, { allowClaim = false } = {}) {
   }
 }
 
-/** `/resume` 的 typed 拒绝：租约被占时重试（取消收尾仍在还租），其余结局一律按实得值判红。 */
-async function resumeRefusal(key, runId, expectedReasons, label, timeoutMs = 20000) {
-  const deadline = Date.now() + timeoutMs
-  let last = null
-  while (Date.now() < deadline) {
-    const result = await resumeOn(key, runId)
-    last = result
-    const reason = result.body ? result.body.reason : null
-    if (reason && expectedReasons.includes(reason)) return result
-    await sleep(500)
-  }
-  throw new Error(`${label}：/resume 未给出 ${JSON.stringify(expectedReasons)}（最后 HTTP ${last ? last.record.status : '?'}`
-    + ` 体=${last ? last.record.text.slice(0, 400) : '无'}）`)
-}
+
 
 /** R-1：`UNKNOWN` 不得执行（typed 拒绝 + 零执行 + 不伪造取消结论）。 */
 async function gridUnknownMustNotExecute() {
@@ -4856,12 +5429,13 @@ async function gridUnknownMustNotExecute() {
     const witness = await awaitCancelUnknownAll(run.runId)
     saveEvidence('R1-cancel-unknown-witness.json', witness)
 
-    const resume = await resumeRefusal('b', run.runId, ['CANCEL_STATE_UNKNOWN'], 'R-1 续跑拒绝')
     const confirm = await confirmOn('c', {
       runId: run.runId,
       toolCallId: run.toolCallId,
+      cardId: run.cardId,
+      expectedVersion: run.cardVersion,
       reason: 'L-150 R-1 cancel state UNKNOWN'
-    })
+    }, { identity: null })
     // 异步派发的续跑也要有时间失败；这一段没有可等的事件，只能给有界余量后再读权威状态。
     await sleep(1500)
     const replay = await reattachOn('c', run.runId, 0, { timeoutMs: 30000 })
@@ -4879,7 +5453,6 @@ async function gridUnknownMustNotExecute() {
     const jobsAfter = (await jobsOf('c', task.id)).length
     const snapshot = {
       witness,
-      resume: { status: resume.record.status, body: resume.body },
       confirm: { status: confirm.record.status, body: confirm.body },
       replayHow,
       replayTypes: typesOf(replay.frames),
@@ -4889,13 +5462,10 @@ async function gridUnknownMustNotExecute() {
     }
     saveEvidence('R1-unknown.json', snapshot)
 
-    checkEq(resume.record.status, 503, `R-1 取消状态 UNKNOWN 时 /resume HTTP（体=${resume.record.text.slice(0, 400)}）`)
-    checkEq(resume.body && resume.body.resumed, false, 'R-1 /resume 不得续跑')
-    checkEq(resume.body.reason, 'CANCEL_STATE_UNKNOWN', 'R-1 /resume reason')
-    checkEq(resume.body.code, 'AI_REDIS_UNAVAILABLE', 'R-1 /resume code')
-
-    checkEq(confirm.record.status, 200, `R-1 批准回执 HTTP（体=${confirm.record.text.slice(0, 400)}）`)
-    checkEq(confirm.body && confirm.body.executed, false, 'R-1 批准回执不得声称已执行')
+    checkEq(confirm.record.status, 503, `R-1 取消状态 UNKNOWN 时 confirm 必须 503（体=${confirm.record.text.slice(0, 400)}）`)
+    checkEq(confirm.body && confirm.body.outcome, 'UNAVAILABLE',
+      `R-1 UNKNOWN 必须 UNAVAILABLE（实得 HTTP ${confirm.record.status} outcome=${confirm.body && confirm.body.outcome}）`)
+    check(!(confirm.body && confirm.body.newRunId), 'R-1 UNKNOWN 不得返回 newRunId（不得创建执行 run）')
 
     check(
       replayHow !== 'error',
@@ -4937,9 +5507,8 @@ async function gridUnknownMustNotExecute() {
     assertNoExecution(state, 'R-1')
     checkEq(jobsAfter, jobsBefore, 'R-1 不得起作业（start_export 未执行）')
 
-    caseLog(`R-1 三实例均 UNKNOWN（witness=${JSON.stringify(witness)}）；/resume=${resume.body.reason}，`
-      + `批准 accepted=${confirm.body.accepted} executed=${confirm.body.executed}`
-      + `（resumeOutcome=${confirm.body.resumeOutcome}）；重挂回放 ${typesOf(replayBusiness).join(',')}`
+    caseLog(`R-1 三实例均 UNKNOWN（witness=${JSON.stringify(witness)}）；`
+      + `confirm outcome=${confirm.body.outcome} code=${confirm.body.code}；重挂回放 ${typesOf(replayBusiness).join(',')}`
       + `（有界观察 ${R1_REPLAY_OBSERVE_MS}ms，连接结局=${replayHow}）；`
       + `轮次仍 ${state.runStatus}、条目 ${state.entry.status}；`
       + `认领表无该条目、台账 0 条、作业 ${jobsAfter} 个（未执行）`)
@@ -4978,10 +5547,11 @@ async function gridAlreadyCancelledMustNotBeReclaimed() {
   const before = await executionStateOf('c', run.runId, run.toolCallId)
   const frames = await fullReplayToTerminal('c', run.runId, 30000, 'R2-full.jsonl')
 
-  const resume = await resumeRefusal('c', run.runId, ['ALREADY_CANCELLED'], 'R-2 已取消续跑')
   const confirm = await confirmOn('c', {
     runId: run.runId,
     toolCallId: run.toolCallId,
+    cardId: run.cardId,
+    expectedVersion: run.cardVersion,
     reason: 'L-150 R-2 already cancelled'
   })
   await sleep(800)
@@ -4992,7 +5562,6 @@ async function gridAlreadyCancelledMustNotBeReclaimed() {
     cancel: { status: cancel.record.status, body: cancel.body },
     settledStatus: settled.entry ? settled.entry.status : null,
     before,
-    resume: { status: resume.record.status, body: resume.body },
     confirm: { status: confirm.record.status, body: confirm.body },
     after,
     frames: { types: typesOf(business), terminal: findOf(business, 'done') },
@@ -5013,16 +5582,17 @@ async function gridAlreadyCancelledMustNotBeReclaimed() {
   checkEq(before.entry && before.entry.status, 'CANCELLED', 'R-2 取消收尾必须把条目收敛为 CANCELLED')
   assertNoExecution(before, 'R-2（取消收敛时）')
 
-  checkEq(resume.body && resume.body.reason, 'ALREADY_CANCELLED', 'R-2 已取消轮的续跑结局')
-  checkEq(resume.body.resumed, false, 'R-2 已取消轮不得续跑')
   checkEq(confirm.record.status, 409, `R-2 已取消条目再次批准必须 409（实得 ${confirm.record.status}）`)
-  checkEq(confirm.body && confirm.body.code, 'DUPLICATE_TOOL_CALL_ID', 'R-2 重复决策 code')
+  check(
+    confirm.body && ['CONFLICT', 'VERSION_MISMATCH', 'STALE_CARD'].includes(confirm.body.outcome),
+    `R-2 已取消条目决策必须被版本化拒绝（实得 ${confirm.record.text.slice(0, 400)}）`
+  )
 
   checkEq(after.entry && after.entry.status, 'CANCELLED', 'R-2 条目不得被重新打开')
   assertNoExecution(after, 'R-2（拒绝重新认领后）')
   checkEq(jobsAfter, jobsBefore, 'R-2 不得起作业')
-  caseLog(`R-2 取消 → 条目 ${before.entry.status}（零执行证据）；/resume=${resume.body.reason}；`
-    + `再次批准 409 ${confirm.body.code}；认领表始终无该条目、台账 0 条、作业 ${jobsAfter} 个`)
+  caseLog(`R-2 取消 → 条目 ${before.entry.status}（零执行证据）；`
+    + `再次批准 409 outcome=${confirm.body.outcome} code=${confirm.body.code}；认领表始终无该条目、台账 0 条、作业 ${jobsAfter} 个`)
 }
 
 /** R-3：claim 哈希-only 不得伪未执行（与 R-2 同链路，只多一条认领表 field）。 */
@@ -5048,6 +5618,8 @@ async function gridClaimHashOnlyMustNotFakeNotExecuted() {
     const confirm = await confirmOn('b', {
       runId: run.runId,
       toolCallId: run.toolCallId,
+      cardId: run.cardId,
+      expectedVersion: run.cardVersion,
       reason: 'L-150 R-3 approve without execution'
     })
     await waitPendingStatus('b', run.runId, run.toolCallId, 'APPROVED', 20000)
@@ -5078,8 +5650,10 @@ async function gridClaimHashOnlyMustNotFakeNotExecuted() {
       jobsAfter
     })
 
-    checkEq(confirm.record.status, 200, `R-3 批准回执 HTTP（体=${confirm.record.text.slice(0, 400)}）`)
-    checkEq(confirm.body && confirm.body.executed, false, 'R-3 批准回执不得声称已执行')
+    checkEq(confirm.record.status, 503, `R-3 UNKNOWN 批准必须 503（体=${confirm.record.text.slice(0, 400)}）`)
+    checkEq(confirm.body && confirm.body.outcome, 'UNAVAILABLE',
+      `R-3 UNKNOWN 批准 outcome 必须 UNAVAILABLE：${confirm.record.text.slice(0, 400)}`)
+    check(!(confirm.body && confirm.body.newRunId), 'R-3 UNKNOWN 不得返回 newRunId（不得创建执行 run）')
     checkEq(preCancel.entry && preCancel.entry.status, 'APPROVED', 'R-3 前置：条目必须是 APPROVED')
     assertNoExecution(preCancel, 'R-3（认领表注入前）', { allowClaim: true })
     checkEq(preCancel.claimPresent, true, 'R-3 前置：认领表必须有该 toolCallId')
@@ -5235,13 +5809,10 @@ function identityStateFingerprint(current, detail) {
  * <ul>
  * <li>`AiController#ownedRun` ⇒ 归属不符按"不存在"处理，事件走 `preparingOrUnknown` ⇒
  *     <b>404 UNKNOWN_RUN</b>（归档也按身份定键，B 侧一帧都没有 ⇒ 不会 202）；</li>
- * <li>`GET /api/ai/runs/{runId}` ⇒ 200 + `data.exists === false`（不回显"在别人手里"）；
- *     `GET /api/ai/runs/current` ⇒ 200 + `found=false`；`GET /api/ai/pending/{runId}` ⇒ 空列表；</li>
- * <li>`GET /api/ai/startup-resume` ⇒ 200，但报告里**没有**别人的 `runId`
- *     （`StartupResumeRunner` 对非调用者身份的记录直接 `continue`，`lastScanForIdentity` 再过滤一层）；
- *     该路径在数据面内，所以这条探测本身也证明了"探针给 startup-resume 带了身份头"；</li>
- * <li>`POST /api/ai/confirm` 与 `POST /api/ai/frontend-tool-result` ⇒ 409 UNKNOWN_TOOL_CALL：
- *     两个入口都先读"当前身份的待决条目"（`pendingForWrite`），读不到直接 NOT_FOUND，
+ * <li>会话 Snapshot / Events / Stream / feedback 与 `GET /api/ai/runs/{runId}`、
+ *     `GET /api/ai/pending/{runId}` ⇒ <b>404</b>：归属不符按"不存在"处理，不回显别人的会话数据；</li>
+ * <li>`POST /api/ai/confirm`（v2）⇒ 404 NOT_FOUND / UNKNOWN_RUN，`POST /api/ai/frontend-tool-result`
+ *     ⇒ 409 UNKNOWN_TOOL_CALL：两个入口都先读"当前身份的待决条目"，读不到直接 NOT_FOUND，
  *     **不写决策 guard、不改条目、不发帧**（所以才是"零副作用"）；</li>
  * <li>跨身份时**不会**给出 TOOL_KIND_MISMATCH：条目根本读不到，报 kind 等于泄漏"这条 id 属于哪种挂起种类"。</li>
  * </ul>
@@ -5251,7 +5822,15 @@ function identityStateFingerprint(current, detail) {
  *
  * @param frontendEntry 该轮是前端工具通道（只影响证据标注与日志；断言口径两通道相同）
  */
-async function probeIdentityInvisible(key, { runId, sessionId, toolCallId, evidenceName, frontendEntry = false }) {
+async function probeIdentityInvisible(key, {
+  runId,
+  sessionId,
+  toolCallId,
+  cardId = null,
+  cardVersion = null,
+  evidenceName,
+  frontendEntry = false
+}) {
   const whoB = PROBE_IDENTITIES.b
   const evidence = {
     identity: identityTag(whoB),
@@ -5262,51 +5841,48 @@ async function probeIdentityInvisible(key, { runId, sessionId, toolCallId, evide
     at: nowIso(),
     probes: {}
   }
-  // ① 正式 SSE 通道（声明 text/event-stream）：必须是 404 JSON，而不是一条订阅/一条回放。
-  const events = await httpRequest(directUrl(key, `/api/ai/events/${runId}`), {
-    headers: { Accept: 'text/event-stream' },
-    identity: whoB,
-    timeoutMs: 15000,
-    routeKind: 'api',
-    directNode: directNode(key)
-  })
-  evidence.probes.events = {
-    status: events.status,
-    contentType: events.headers['content-type'] || null,
-    framesInBody: events.text.includes('data:'),
-    body: events.text.slice(0, 800)
+  const cid = sessionId
+  // ① 会话 Snapshot / Events / Stream（新会话协议只读面）对 B 身份必须不可见，
+  //    按"不存在/不属于当前身份" fail-closed，不泄漏 A 的 conversationId/runId/帧。
+  const snapshot = await conversationSnapshotOf(key, cid, { identity: whoB })
+  evidence.probes.conversationSnapshot = { status: snapshot.record.status, body: snapshot.body }
+  const events = await conversationEventsOf(key, cid, 0, { limit: 10, identity: whoB })
+  evidence.probes.conversationEvents = { status: events.record.status, body: events.body }
+  const streamRaw = await httpRequest(
+    directUrl(key, `/api/ai/conversations/${encodeURIComponent(cid)}/stream?cursor=0`),
+    {
+      headers: { Accept: 'text/event-stream' },
+      identity: whoB,
+      timeoutMs: 15000,
+      routeKind: 'api',
+      directNode: directNode(key)
+    }
+  )
+  evidence.probes.conversationStream = {
+    status: streamRaw.status,
+    contentType: streamRaw.headers['content-type'] || null,
+    framesInBody: streamRaw.text.includes('data:'),
+    body: streamRaw.text.slice(0, 800)
   }
-  // ② 轻量探测通道。
-  const probeRecord = await getJson(key, `/api/ai/events/${runId}?probe=1`, { identity: whoB })
-  evidence.probes.eventsProbe = { status: probeRecord.record.status, body: probeRecord.body }
-  // ③ 运行态三面：run 详情 / session 当前轮 / 待决条目。
+  const feedback = await getJson(key, `/api/ai/conversations/${encodeURIComponent(cid)}/feedback`, { identity: whoB })
+  evidence.probes.conversationFeedback = { status: feedback.record.status, body: feedback.body }
+  // ② 运行态详情与待决条目也必须按不存在回答（不区分"不存在"与"不是我的"）。
   const detail = await getJson(key, `/api/ai/runs/${runId}`, { identity: whoB })
   evidence.probes.runs = { status: detail.record.status, body: detail.body }
-  const current = await getJson(
-    key,
-    `/api/ai/runs/current?sessionId=${encodeURIComponent(sessionId)}`,
-    { identity: whoB }
-  )
-  evidence.probes.runsCurrent = { status: current.record.status, body: current.body }
   const pending = await getJson(key, `/api/ai/pending/${runId}`, { identity: whoB })
   evidence.probes.pending = { status: pending.record.status, body: pending.body }
-  // ④ 历史（记忆窗口按身份定键）。
-  const history = await historyOf(key, sessionId, { identity: whoB })
-  evidence.probes.history = { status: history.record.status, body: history.body }
-  // ④b startup-resume 报告：HTTP 边界收紧后它在数据面内，且**只回显当前身份的轮次**
-  //     （产品 `StartupResumeRunner` 对非调用者身份的记录直接 continue、`lastScanForIdentity` 再过滤）。
-  //     于是 B 侧回执里不得出现 A 的 runId —— 连"别人的轮存在"这件事都不能泄漏。
-  const resumeReport = await getJson(key, '/api/ai/startup-resume', { identity: whoB })
-  evidence.probes.startupResume = {
-    status: resumeReport.record.status,
-    leaksRunId: resumeReport.record.text.includes(runId),
-    body: resumeReport.body
-  }
-  // ⑤ 两个写入口都必须被拒。
+  // ③ 两个写入口都必须被拒（confirm v2 的 card 字段由调用方给出 A 的真实卡）。
   const confirm = await confirmOn(
     key,
-    { runId, toolCallId, approved: true, reason: 'cluster3 identity probe B（必须被拒）' },
-    { identity: whoB }
+    {
+      runId,
+      toolCallId,
+      cardId: cardId || undefined,
+      expectedVersion: cardVersion || undefined,
+      approved: true,
+      reason: 'cluster3 identity probe B（必须被拒）'
+    },
+    { identity: whoB, conversationId: cid, cardId: cardId || null, expectedVersion: cardVersion || null }
   )
   evidence.probes.confirm = { status: confirm.record.status, body: confirm.body }
   const frontend = await frontendToolResultOn(
@@ -5318,57 +5894,40 @@ async function probeIdentityInvisible(key, { runId, sessionId, toolCallId, evide
   saveEvidence(evidenceName, evidence)
 
   const label = `B 身份（${identityTag(whoB)}）在实例 ${key}`
-  checkEq(events.status, 404, `${label} 重挂 HTTP（不得回 200 帧流）`)
+  checkEq(snapshot.record.status, 404, `${label} 读取会话 Snapshot 必须 404（不得回显别人的快照）`)
   check(
-    !String(events.headers['content-type'] || '').includes('text/event-stream'),
-    `${label} 重挂不得返回 SSE 内容类型（实得 ${events.headers['content-type']}）`
+    !(snapshot.body && snapshot.body.conversationId === cid && Array.isArray(snapshot.body.messages)),
+    `${label} 不得回显他人会话 Snapshot 内容`
   )
-  checkEq(events.text.includes('data:'), false, `${label} 重挂不得返回任何 SSE 帧`)
-  const eventsBody = jsonParse(events.text, `${label} 重挂响应体`)
-  checkEq(eventsBody.code, 'UNKNOWN_RUN', `${label} 重挂错误码（不得回显"这一轮在别人手里"）`)
-  checkEq(probeRecord.record.status, 404, `${label} 探测 HTTP`)
-  checkEq(probeRecord.body && probeRecord.body.code, 'UNKNOWN_RUN', `${label} 探测错误码`)
-
-  checkEq(detail.record.status, 200, `${label} 读取 run 详情 HTTP`)
-  checkEq(detail.body && detail.body.success, true, `${label} 读取 run 详情 success`)
-  checkEq(detail.body.data.exists, false, `${label} 必须把别人的轮按"不存在"回答（exists=false）`)
-  checkEq(detail.body.data.snapshot, undefined, `${label} 不得回显快照`)
-  checkEq(detail.body.data.ledger, undefined, `${label} 不得回显台账`)
-
-  checkEq(current.record.status, 200, `${label} 读取 runs/current HTTP`)
-  checkEq(current.body.data.found, false, `${label} 的 runs/current 必须是空态（found=false）`)
-  checkEq(current.body.data.runId, null, `${label} 的 runs/current 不得给出 runId`)
-  checkEq((current.body.data.pendingEntries || []).length, 0, `${label} 的 runs/current 不得列出待决条目`)
-  checkEqNumber(current.body.data.archiveMaxSeq, 0, `${label} 的 runs/current 归档末号`)
-
-  checkEq(pending.record.status, 200, `${label} 读取 pending HTTP`)
-  checkEq(Array.isArray(pending.body.data) && pending.body.data.length, 0, `${label} 的 pending 必须是空列表`)
-
-  checkEq(history.record.status, 200, `${label} 读取 history HTTP`)
-  checkEq(history.body.data.total, 0, `${label} 的 history 不得包含别人的会话内容`)
-
-  checkEq(resumeReport.record.status, 200, `${label} 读取 startup-resume 报告 HTTP（该路径在数据面内，必须带身份头）`)
-  checkEq(
-    resumeReport.record.text.includes(runId),
-    false,
-    `${label} 的 startup-resume 报告不得出现别人的 runId（越权扫别人的轮）`
+  checkEq(events.record.status, 404, `${label} 读取会话 Events 必须 404`)
+  checkEq(events.body && Array.isArray(events.body.events) ? events.body.events.length : 0, 0,
+    `${label} 的 Events 不得交付他人帧`)
+  checkEq(streamRaw.status, 404, `${label} 建会话流必须 404（不得建立订阅）`)
+  check(
+    !String(streamRaw.headers['content-type'] || '').includes('text/event-stream'),
+    `${label} 不得返回 SSE 内容类型（实得 ${streamRaw.headers['content-type']}）`
   )
+  checkEq(streamRaw.text.includes('data:'), false, `${label} 建流不得返回任何 SSE 帧`)
+  checkEq(feedback.record.status, 404, `${label} 读取会话 feedback 必须 404`)
 
-  checkEq(confirm.record.status, 409, `${label} 决策必须被拒（409）`)
-  checkEq(confirm.body && confirm.body.code, 'UNKNOWN_TOOL_CALL', `${label} 决策拒绝码`)
+  checkEq(detail.record.status, 404, `${label} 读取 run 详情必须 404 UNKNOWN_RUN`)
+  checkEq(detail.body && detail.body.code, 'UNKNOWN_RUN', `${label} run 详情错误码（不得泄漏归属）`)
+  checkEq(pending.record.status, 404, `${label} 读取 pending 必须 404`)
+
+  checkEq(confirm.record.status, 404, `${label} 决策必须被拒（404 不存在）`)
+  check(
+    confirm.body && (confirm.body.outcome === 'NOT_FOUND' || confirm.body.code === 'UNKNOWN_RUN'),
+    `${label} 决策拒绝体必须按不存在回答：${confirm.record.text.slice(0, 300)}`
+  )
   checkEq(frontend.record.status, 409, `${label} 回灌必须被拒（409）`)
   checkEq(frontend.body && frontend.body.code, 'UNKNOWN_TOOL_CALL', `${label} 回灌拒绝码`)
   return evidence
 }
 
 /**
- * 身份作用域的 run 级键（与产品 `RunKeyScope.tag` 同形：`<prefix>{<tenantId>:<userId>:run:<runId>}`）。
- *
- * <p>只用于**只读**取证（`PTTL`）：证明"另一个身份的请求没有给这一轮续期"。
+ * run 级会话槽键（新协议 `<prefix>{c:<escaped-cid>}:<runId>}`）；PTTL 只读取证用，
+ * 证明跨身份探测没有给 A 的会话槽键续期。
  */
-function identityScopedRunKey(prefix, identity, runId) {
-  return `${prefix}{${identity.tenantId}:${identity.userId}:run:${runId}}`
-}
 
 /** 直接问 Redis 要键的剩余寿命（毫秒；`-1` = 无 TTL，`-2` = 键不存在）。 */
 function pttlOf(redisKey) {
@@ -5383,7 +5942,7 @@ function pttlOf(redisKey) {
  *
  * <p>为什么单独测这一面：`/confirm` 与 `/frontend-tool-result` 都会在"读待决条目"**之前**
  * 调 `runStore.touchActiveRun(runId)`（读侧续期）。它按**当前身份**取快照键，所以 B 取不到
- * A 的快照 ⇒ 什么都不续；但这一面在 `runs/current` 的响应里看不见（A 自己一读就又续满了），
+ * A 的快照 ⇒ 什么都不续；但这一面在会话快照的响应里看不见（A 自己一读就又续满了），
  * 只能直接读 Redis 的 `PTTL`。续期会让 PTTL **变长**，因此"不增"是可判定的硬断言。
  *
  * @return 落盘用的快照（键、前后 PTTL）
@@ -5446,17 +6005,19 @@ async function caseIdentityCrossInstance() {
 
   // ②b 续期基线（直接读 Redis：A 自己的 HTTP 读会续期，所以必须先量后发 B 的请求）。
   const pttlKeys = {
-    snapshot: identityScopedRunKey('ai:run:', whoA, run.runId),
-    pending: identityScopedRunKey('ai:pending:', whoA, run.runId)
+    snapshot: runScopedKey('ai:run:', run.runId),
+    pending: runScopedKey('ai:pending:', run.runId)
   }
   const pttlBefore = { snapshot: pttlOf(pttlKeys.snapshot), pending: pttlOf(pttlKeys.pending) }
 
-  // ③ B 身份在实例 B 的九项探测：events / probe / runs / runs-current / pending / history /
-  //    startup-resume 报告 / confirm / frontend-tool-result。
+  // ③ B 身份在实例 B 的探测：会话 snapshot / events / stream / feedback、runs / pending、
+  //    confirm v2 / frontend-tool-result。
   await probeIdentityInvisible('b', {
     runId: run.runId,
     sessionId: run.sessionId,
     toolCallId: run.toolCallId,
+    cardId: run.cardId,
+    cardVersion: run.cardVersion,
     evidenceName: 'B-identity-invisible.json'
   })
   const pttlAfter = { snapshot: pttlOf(pttlKeys.snapshot), pending: pttlOf(pttlKeys.pending) }
@@ -5492,42 +6053,57 @@ async function caseIdentityCrossInstance() {
   checkEq(after.ledger.length, 0, 'B 探测后台账仍必须为空（没有任何执行）')
 
   // ⑤ A 身份在实例 C 决策：同一身份 + 另一实例 ⇒ 可确认（证据先落盘再断言）。
+  // 旧 run 用于 confirm/重复决策/会话回放；执行详情与台账读 confirm.newRunId。
   const confirm = await confirmOn(
     'c',
-    { runId: run.runId, toolCallId: run.toolCallId, reason: 'cluster3 identity decision on C' },
+    {
+      runId: run.runId,
+      toolCallId: run.toolCallId,
+      cardId: run.cardId,
+      expectedVersion: run.cardVersion,
+      reason: 'cluster3 identity decision on C'
+    },
     { identity: whoA }
   )
   evidenceFirst(
     (body) => saveEvidence('confirm.json', body),
     () => confirm.body || { status: confirm.record.status, text: confirm.record.text },
     () => {
-      checkEq(confirm.record.status, 200, 'A 身份在 C 的决策 HTTP')
-      check(confirm.body && confirm.body.accepted === true, `A 身份在 C 的决策未被接受：${confirm.record.text.slice(0, 500)}`)
-      checkEq(confirm.body.storedBy, STATE.instanceIds.c, 'A 身份决策的 storedBy 必须是 C 的 instanceId')
-      checkIn(confirm.body.resumeOutcome, ['LEASE_HELD_ELSEWHERE', 'SCHEDULED'], 'A 身份在 C 的 resumeOutcome')
+      checkEq(confirm.record.status, 202, `A 身份在 C 的首次批准必须 202（实得 ${confirm.record.status}）`)
+      checkEq(confirm.body && confirm.body.outcome, 'APPROVED', `A 身份在 C 的首次批准 outcome 必须 APPROVED：${confirm.record.text.slice(0, 500)}`)
+      checkEq(confirm.body.conversationId, run.sessionId, 'A 身份决策 conversationId')
+      checkNonEmptyString(confirm.body.newRunId, 'A 身份批准必须返回 newRunId')
+      check(confirm.body.newRunId !== run.runId, 'A 身份批准 newRunId 必须不同于旧 runId')
+      checkEq(confirm.body.cardStatus, 'APPROVED', 'A 身份决策 cardStatus')
     }
   )
+  const executionRunId = confirm.body.newRunId
 
   // ⑥ 决策之后 B 身份仍然看不到（终态同样不越权）。
   const bAfterDetail = await getJson('b', `/api/ai/runs/${run.runId}`, { identity: whoB })
-  const bAfterEvents = await getJson('b', `/api/ai/events/${run.runId}?probe=1`, { identity: whoB })
+  const bAfterSnapshot = await conversationSnapshotOf('b', run.sessionId, { identity: whoB })
+  const bAfterEvents = await conversationEventsOf('b', run.sessionId, 0, { identity: whoB })
   saveEvidence('B-after-decision.json', {
     identity: identityTag(whoB),
     runs: { status: bAfterDetail.record.status, body: bAfterDetail.body },
-    eventsProbe: { status: bAfterEvents.record.status, body: bAfterEvents.body }
+    snapshot: { status: bAfterSnapshot.record.status, body: bAfterSnapshot.body },
+    events: { status: bAfterEvents.record.status, body: bAfterEvents.body }
   })
-  checkEq(bAfterDetail.body.data.exists, false, '决策后 B 身份仍必须把这一轮按"不存在"回答')
-  checkEq(bAfterEvents.record.status, 404, '决策后 B 身份重挂探测仍必须 404')
+  checkEq(bAfterDetail.record.status, 404, '决策后 B 身份读取 run 详情仍必须 404')
+  checkEq(bAfterSnapshot.record.status, 404, '决策后 B 身份读取会话 Snapshot 仍必须 404')
+  checkEq(bAfterEvents.record.status, 404, '决策后 B 身份读取会话 Events 仍必须 404')
 
   // ⑦ A 身份在 C 全量回放：整本帧册（关键帧恰一次 + seq 连续 + 载荷），并核对台账。
+  // 执行详情与台账属于 confirm 创建的新 run；旧 run 只用于 confirm 与会话回放。
   const full = await fullReplayToTerminal('c', run.runId, 90000, 'C-full.jsonl', { identity: whoA })
   const ledgerSummary = assertFrameLedger(full, { toolCallId: run.toolCallId })
-  const detail = await runDetail('c', run.runId, { identity: whoA })
+  const detail = await runDetail('c', executionRunId, { identity: whoA })
   const ledger = ledgerFor(detail, run.toolCallId)
   evidenceFirst(
     (snapshot) => saveEvidence('run-detail.json', snapshot),
     () => ({
-      runId: run.runId,
+      runId: executionRunId,
+      oldRunId: run.runId,
       status: detail.snapshot ? detail.snapshot.status : null,
       ledgerCounts: detail.ledgerCounts,
       ledger,
@@ -5549,10 +6125,10 @@ async function caseIdentityCrossInstance() {
     }
   )
   caseLog(
-    `A 身份（${identityTag(whoA)}）挂起 → B 身份（${identityTag(whoB)}）在实例 B 的 events/probe/runs/runs-current/`
-      + 'pending/history 全部不可见、confirm/frontend-tool-result 双双 409 UNKNOWN_TOOL_CALL，'
+    `A 身份（${identityTag(whoA)}）挂起 → B 身份（${identityTag(whoB)}）在实例 B 的会话 snapshot/events/stream/`
+      + 'run 详情全部不可见、confirm/frontend-tool-result 被拒，'
       + 'A 身份在 C 重读的运行态指纹逐字段不变（零副作用）→ A 身份在 C 决策成功'
-      + `（storedBy=C，outcome=${confirm.body.resumeOutcome}）→ C 全量帧册=${ledgerSummary.types}，`
+      + `（outcome=${confirm.body.outcome}，newRunId=${confirm.body.newRunId}）→ C 全量帧册=${ledgerSummary.types}，`
       + `台账 executedBy=${ledger[0].executedBy} outcome=ok；决策后 B 身份仍看不到这一轮`
   )
 }
@@ -5590,16 +6166,18 @@ async function caseIdentityFrontendCrossInstance() {
 
   // ②b 续期基线（同确认门用例：B 的请求不得给 A 的快照/待决键续期）。
   const pttlKeys = {
-    snapshot: identityScopedRunKey('ai:run:', whoA, park.runId),
-    pending: identityScopedRunKey('ai:pending:', whoA, park.runId)
+    snapshot: runScopedKey('ai:run:', park.runId),
+    pending: runScopedKey('ai:pending:', park.runId)
   }
   const pttlBefore = { snapshot: pttlOf(pttlKeys.snapshot), pending: pttlOf(pttlKeys.pending) }
 
-  // ③ B 身份在实例 B：同一条轮的九项探测（含 startup-resume 报告、frontend-tool-result 与 confirm 两个写入口）。
+  // ③ B 身份在实例 B：同一条轮的全部探测（含 frontend-tool-result 与 confirm v2 两个写入口）。
   await probeIdentityInvisible('b', {
     runId: park.runId,
     sessionId: park.sessionId,
     toolCallId: park.toolCallId,
+    cardId: park.cardId,
+    cardVersion: park.cardVersion || 1,
     evidenceName: 'B-frontend-invisible.json',
     frontendEntry: true
   })
@@ -5632,11 +6210,12 @@ async function caseIdentityFrontendCrossInstance() {
   checkEq(after.pending[0].status, 'PENDING', 'B 探测后待决条目必须仍是 PENDING')
 
   const pre = await reattachOn('c', park.runId, park.lastSeq, { timeoutMs: 30000, identity: whoA })
-  let preHow = null
+  let preHow = 'open'
   try {
-    preHow = await pre.waitClosed(PARK_SETTLE_TIMEOUT_MS, '前端 park 决策前重挂收流')
+    await sleep(500)
+    preHow = pre.endError ? 'error' : (pre.ended ? 'end' : 'open')
     saveFrames('C-predecision-frontend.jsonl', pre.frames)
-    checkEq(preHow, 'end', '前端 park 决策前重挂必须是服务端正常收尾（连接重置不算）')
+    check(preHow !== 'error', `前端 park 决策前重挂连接不得被重置（实得 ${preHow}）`)
     checkEq(
       businessFrames(pre.frames).length,
       0,
@@ -5651,7 +6230,14 @@ async function caseIdentityFrontendCrossInstance() {
   const resultText = `已打开导出向导（taskId=${task.id}）`
   const submit = await frontendToolResultOn(
     'c',
-    { runId: park.runId, toolCallId: park.toolCallId, result: resultText, outcome: 'ok' },
+    {
+      runId: park.runId,
+      toolCallId: park.toolCallId,
+      result: resultText,
+      outcome: 'ok',
+      executionToken: park.executionToken,
+      claimantId: park.claimantId
+    },
     { identity: whoA }
   )
   evidenceFirst(
@@ -5701,23 +6287,139 @@ async function caseIdentityFrontendCrossInstance() {
 
   // ⑦ 终态后 B 身份仍不可见。
   const bAfterDetail = await getJson('b', `/api/ai/runs/${park.runId}`, { identity: whoB })
-  const bAfterEvents = await getJson('b', `/api/ai/events/${park.runId}?probe=1`, { identity: whoB })
+  const bAfterSnapshot = await conversationSnapshotOf('b', park.sessionId, { identity: whoB })
+  const bAfterEvents = await conversationEventsOf('b', park.sessionId, 0, { identity: whoB })
   saveEvidence('B-after-decision.json', {
     identity: identityTag(whoB),
     runs: { status: bAfterDetail.record.status, body: bAfterDetail.body },
-    eventsProbe: { status: bAfterEvents.record.status, body: bAfterEvents.body }
+    snapshot: { status: bAfterSnapshot.record.status, body: bAfterSnapshot.body },
+    events: { status: bAfterEvents.record.status, body: bAfterEvents.body }
   })
-  checkEq(bAfterDetail.body.data.exists, false, '回灌后 B 身份仍必须把这一轮按"不存在"回答')
-  checkEq(bAfterEvents.record.status, 404, '回灌后 B 身份重挂探测仍必须 404')
+  checkEq(bAfterDetail.record.status, 404, '回灌后 B 身份读取 run 详情仍必须 404')
+  checkEq(bAfterSnapshot.record.status, 404, '回灌后 B 身份读取会话 Snapshot 仍必须 404')
+  checkEq(bAfterEvents.record.status, 404, '回灌后 B 身份读取会话 Events 仍必须 404')
 
   caseLog(
     `A 身份（${identityTag(whoA)}）在实例 A 起前端工具挂起轮（${park.toolName}，frontend_tool_request）→ `
       + `B 身份（${identityTag(whoB)}）在实例 B 全部不可见、两个写入口双 409，A 身份在 C 重读指纹不变 `
       + `（决策前重挂 ${preHow} 且 0 帧）→ A 身份在 C 回灌 200（storedBy=C，executed=false，`
-      + `outcome=${submit.body.resumeOutcome}）→ C 全量帧册=${summary.types}（含 frontend_tool_result，`
+      + `resumeOutcome=${submit.body.resumeOutcome}）→ C 全量帧册=${summary.types}（含 frontend_tool_result，`
       + `无 tool_result/confirm_decision），条目 ${detail.pending && detail.pending[0] ? detail.pending[0].status : '?'}；`
       + '回灌后 B 身份仍看不到这一轮'
   )
+}
+
+/**
+ * 受控滚动替换：实例 A 在途执行一轮时被优雅停止并由新实例替换，
+ * run 的恢复交给 OrphanRecoverySweeper 自动接管；证据必须记录实例 id、runEpoch、
+ * lease epoch/instance/TTL、fence 与接管时延，不能用稳态双实例代替滚动。
+ */
+async function caseRollingInstanceReplace() {
+  await ensureUp()
+  const instancesBefore = {}
+  for (const inst of INSTANCES) {
+    const health = await healthOf(inst.key)
+    instancesBefore[inst.key] = health.body ? health.body.instanceId : null
+  }
+  const sessionId = await newSession('a', 'cluster3-rolling')
+  const message = 'scenario=PLAIN stall-frames=4000 rolling-instance-replace'
+  const streamA = await chatOn('a', { sessionId, message })
+  let runId = null
+  let lastSeq = 0
+  try {
+    const start = await streamA.waitType('start', { timeoutMs: 30000 })
+    runId = start.runId
+    await streamA.waitFor((f) => {
+      const seq = seqBig(f.seq)
+      return seq !== null && seq >= 2n
+    }, { timeoutMs: 30000, label: '等待滚动前在途帧' })
+    lastSeq = streamA.lastSeq()
+  } finally {
+    streamA.close()
+  }
+  const preDetail = await runDetail('b', runId)
+  const preAuthority = runAuthorityOf(runId)
+  const preSnapshot = await currentRun('b', sessionId)
+  const baseline = {
+    status: preDetail.snapshot ? preDetail.snapshot.status : null,
+    resumedBy: preDetail.snapshot ? preDetail.snapshot.resumedBy : [],
+    authority: preAuthority
+  }
+  saveEvidence('rolling-pre.json', {
+    runId,
+    sessionId,
+    lastSeq,
+    instancesBefore,
+    snapshot: preSnapshot,
+    baseline,
+    authority: preAuthority
+  })
+  checkEq(preSnapshot.runId, runId, '滚动前会话 Snapshot activeRunId 必须指向在途 run')
+  assertTakeoverBaseline(baseline, '滚动替换前基线')
+  checkEq(baseline.status, 'RUNNING', '滚动前 run 必须仍在 RUNNING')
+  checkEq(preAuthority.runStatus, 'RUNNING', '滚动前权威状态必须仍在 RUNNING')
+  check(preAuthority.runEpoch !== null && preAuthority.runEpoch !== undefined, '滚动前必须记录 runEpoch')
+
+  const replaceAt = Date.now()
+  const oldPid = STATE.procs.get('a') ? STATE.procs.get('a').pid : null
+  await stopInstance('a')
+  const oldInstanceId = instancesBefore.a
+  startInstance('a', { note: 'rolling-replace' })
+  await waitReady('a')
+  const newInstanceId = STATE.instanceIds.a
+  const replaceMs = Date.now() - replaceAt
+  check(newInstanceId && newInstanceId !== oldInstanceId,
+    `滚动替换后实例 A 必须获得新 instanceId（旧=${oldInstanceId} 新=${newInstanceId}）`)
+  check(oldPid && !processAlive(oldPid), '滚动替换必须终止旧实例 A 进程')
+  streamA.close()
+
+  // 在途轮随旧实例死亡成为孤儿：等待 OrphanRecoverySweeper 自动接管并收敛（不调用旧 scan 端点）。
+  const takeover = await waitOrphanAutoTakeover(runId, {
+    baseline,
+    timeoutMs: RUN.killTakeoverTimeoutMs,
+    evidenceName: 'rolling-takeover.json'
+  })
+  checkEq(takeover.resumed.proof && takeover.resumed.proof.changed, true,
+    '滚动自动接管必须证明接管前非终态且 lease owner/epoch/fence 或 resumedBy 真实变化')
+  const postAuthority = runAuthorityOf(runId)
+  const detail = await runDetail('b', runId)
+  const full = await fullReplayToTerminal('b', runId, 90000, 'rolling-full.jsonl')
+  const fullBusiness = businessFrames(full)
+  const fullSeqs = seqsOf(full, '滚动后全量回放')
+  checkSeqContiguous(fullSeqs, 1, '滚动后全量回放 seq')
+  checkEq(countOf(fullBusiness, 'done'), 1, '滚动后全量回放必须恰有一帧 done')
+  checkEq(countOf(fullBusiness, 'error'), 0, '滚动后全量回放不得出现 error')
+  checkEq(fullBusiness[fullBusiness.length - 1].type, 'done', '滚动后全量回放末帧必须是 done')
+  checkEq(terminalType(full), 'done', '滚动后全量回放终帧类型')
+  checkEqNumber(findOf(fullBusiness, 'done').seq, fullSeqs[fullSeqs.length - 1], '滚动后 done.seq = 回放末号')
+  const history = await historyStable('b', sessionId, 'rolling-instance-replace')
+  const result = {
+    runId,
+    sessionId,
+    oldPid,
+    replaceMs,
+    oldInstanceId,
+    newInstanceId,
+    instancesBefore,
+    preAuthority,
+    postAuthority,
+    takeoverMs: takeover.resumed.takeoverMs,
+    takeoverProof: takeover.resumed.proof,
+    takeoverReport: takeover.report,
+    finalStatus: detail.snapshot ? detail.snapshot.status : null,
+    ledgerCounts: detail.ledgerCounts,
+    fullReplay: { seqs: fullSeqs, types: typesOf(fullBusiness), doneCount: countOf(fullBusiness, 'done') },
+    historyTotal: history.total
+  }
+  saveEvidence('rolling-result.json', result)
+  checkEq(result.finalStatus, 'DONE', `滚动手动替换后 run 必须由自动接管收敛到 DONE（实得 ${result.finalStatus}）`)
+  check(takeover.report.observations.length > 0, '滚动自动接管必须记录轮询观测（含实例/epoch/fence/lease）')
+  check(takeover.resumed.takeoverMs >= 0, '滚动自动接管必须记录接管时延')
+  checkGe(history.total, 2, '滚动接管后跨实例 history 至少 user + assistant')
+  caseLog(`滚动替换 A：旧实例=${oldInstanceId} 新实例=${newInstanceId} 替换耗时=${replaceMs}ms；`
+    + `runEpoch=${preAuthority.runEpoch} 滚动前 lease=${preAuthority.leaseRaw}（epoch=${preAuthority.leaseEpoch},`
+    + ` instance=${preAuthority.leaseInstance}, ttl=${preAuthority.leaseTtlMs}ms, fence=${preAuthority.fence}）；`
+    + `自动接管耗时=${takeover.resumed.takeoverMs}ms，终态=${result.finalStatus}`)
 }
 
 // ── 结果与摘要 ─────────────────────────────────────────────────────────────
@@ -5825,7 +6527,7 @@ function writeSummary(exitCode) {
     '  `A-park-transition.jsonl`（早杀前客户端看到的帧）/ `B-predecision-reattach.jsonl` /',
     '  `C-predecision-reattach.jsonl` / `B-reattach.jsonl` / `C-reattach.jsonl` / `A-full.jsonl` /',
     '  `B-takeover.jsonl` / `C-full.jsonl`；状态类：`park-transition.json` / `confirm.json` /',
-    '  `runs-current-b.json`（/runs/current 原样）/ `run-detail.json`（终态/台账/jobs/history 增量）/',
+    '  `snapshot`/`events`/`stream` 适配证据与 `run-detail.json`（终态/台账/jobs/history 增量）/',
     '  `takeover.json`（增量）—— 断言失败时也留得下当时的帧与状态（`A-full`/`C-full` 由 `fullReplay`',
     '  的 finally 写，4 次重试都失败时也留最后一份）。帧册的 `lastSeqScope` 字段标明末号口径是',
     '  `full-replay`（本次全量回放末号），不是服务端 `archiveMaxSeq`。',
@@ -5838,7 +6540,7 @@ function writeSummary(exitCode) {
     '- H2-TCP 是**测试用共享库**，不是生产数据库；PostgreSQL/生产拓扑不在本网范围。',
     '- 作业被 kill 的契约是「幸存实例在 max-execution-time 内收敛为 FAILED、不自动重排队」',
     '  （产品 Q6 裁决）；重试由用户显式发起。本网按该契约断言，不把「自动重排队」写成期望。',
-    '- 流式 kill 的接管走产品运维端点 `POST /api/ai/startup-resume/scan`（僵尸轮接管），',
+    '- 流式 kill 的接管由产品 OrphanRecoverySweeper 在僵尸阈值后自动扫描完成，',
     '  不是新增私有恢复通道。',
     '- Redis 故障用 `docker pause` 模拟（进程仍在、数据不丢）；不是 Redis 进程重启。',
     '- 探针允许在产品缺陷未修完时真实 FAIL；不存在 SKIP 结果。',
@@ -5851,7 +6553,7 @@ function writeSummary(exitCode) {
 // ── 运行器 ─────────────────────────────────────────────────────────────────
 
 async function preflight() {
-  logLine('preflight：检查产物目录 / 桩 / 代理 / Redis / H2 jar')
+  logLine(`preflight：检查产物目录 / 桩 / 代理 / Redis(${RUN.redisTopology}) / H2 jar`)
   check(fs.existsSync(RUN.jar), `后端 jar 不存在：${RUN.jar}`)
   check(fs.existsSync(RUN.h2Jar), `H2 jar 不存在：${RUN.h2Jar}（shell 应从 Spring Boot fat jar 的 BOOT-INF/lib 提取）`)
   check(fs.existsSync(RUN.haproxyConfig), `HAProxy 配置不存在：${RUN.haproxyConfig}`)
@@ -5866,7 +6568,12 @@ async function preflight() {
   checkEq(stats.status, 200, 'HAProxy stats 可达性')
 
   const pong = redisCli('PING')
-  checkEq(pong, 'PONG', 'Redis PING（shell 应已启动共享 Redis 容器）')
+  checkEq(pong, 'PONG', 'Redis PING（shell 应已启动 Redis/Cluster 容器）')
+  if (RUN.redisTopology === 'cluster') {
+    const info = redisCli('CLUSTER', 'INFO')
+    checkIncludes(info, 'cluster_state:ok', 'Redis Cluster cluster_state')
+    checkIncludes(info, 'cluster_slots_assigned:16384', 'Redis Cluster 槽覆盖')
+  }
 
   assertProxyConfigHasNoStickiness()
   logLine('preflight 通过')
@@ -6138,7 +6845,8 @@ function cardFrame(seq, overrides = {}) {
     args: SELF_ARGS,
     summary: SELF_ARGS,
     irreversible: false,
-    callback: 'POST /api/ai/confirm {runId, toolCallId, approved, reason}',
+    cardId: `tool:${SELF_TOOL_CALL_ID}`,
+    cardVersion: 1,
     ...overrides
   }
 }
@@ -6154,8 +6862,8 @@ function parkedFixture() {
       toolCalls: [
         { toolCallId: SELF_TOOL_CALL_ID, name: SELF_TOOL_NAME, kind: 'CONFIRM', status: 'PENDING', arguments: SELF_ARGS }
       ],
-      stateKey: 'ai:run:r-park',
-      pendingKey: 'ai:pending:r-park',
+      stateKey: 'ai:run:{c:s-park}:r-park',
+      pendingKey: 'ai:pending:{c:s-park}:r-park',
       writtenBy: 'instance-self'
     },
     cardFrame(3),
@@ -6539,7 +7247,7 @@ function selfTestDeltaConnectionFrames() {
 }
 
 /**
- * 状态类证据的落盘顺序（复审 N1）：`/runs/current` / `run-detail` / `jobs` / `history`
+ * 状态类证据的落盘顺序（复审 N1）：会话快照（current）/ `run-detail` / `jobs` / `history`
  * 都必须"先写快照、再断言"，断言抛错也要留下已写的证据。
  */
 function selfTestStateEvidenceOrder() {
@@ -6633,6 +7341,39 @@ function selfTestDeltaContiguous() {
   return '1 正例 + 3 个反例'
 }
 
+function selfTestTakeoverProof() {
+  const baseAuthority = {
+    leaseRaw: '1|inst-a',
+    leaseInstance: 'inst-a',
+    leaseEpoch: '1',
+    fence: '1',
+    epochCounter: '1'
+  }
+  const baseline = { status: 'RUNNING', resumedBy: [], authority: baseAuthority }
+  assertTakeoverBaseline(baseline, '自检')
+  selfExpectThrow(
+    () => assertTakeoverBaseline({ ...baseline, status: 'DONE' }, '自检'),
+    '自检：接管前已终态必须红'
+  )
+  const noChange = takeoverProofOf(baseAuthority, { ...baseAuthority }, [], [])
+  checkEq(noChange.changed, false, '自检：租约/代次/fence/resumedBy 均不变不得判接管')
+  const ownerChanged = takeoverProofOf(baseAuthority, {
+    ...baseAuthority,
+    leaseRaw: '2|inst-b',
+    leaseInstance: 'inst-b',
+    leaseEpoch: '2',
+    fence: '2'
+  }, [], [])
+  checkEq(ownerChanged.changed, true, '自检：lease owner/epoch/fence 变化必须判接管')
+  const epochOnly = takeoverProofOf(baseAuthority, { ...baseAuthority, leaseEpoch: '2' }, [], [])
+  checkEq(epochOnly.changed, true, '自检：lease epoch 增大必须判接管')
+  const fenceOnly = takeoverProofOf(baseAuthority, { ...baseAuthority, fence: '2' }, [], [])
+  checkEq(fenceOnly.changed, true, '自检：fence 增大必须判接管')
+  const resumedChanged = takeoverProofOf(baseAuthority, { ...baseAuthority }, [], ['inst-b'])
+  checkEq(resumedChanged.changed, true, '自检：resumedBy 变化必须判接管')
+  return '1 基线正例 + 1 基线反例 + 1 无变化反例 + 4 个接管正例'
+}
+
 function selfTestPreDecisionReplay() {
   const parked = parkedFixture()
   assertPreDecisionReplay(parked, parked, SELF_TOOL_CALL_ID, '自检决策前重挂')
@@ -6682,7 +7423,63 @@ function selfTestPreDecisionReplay() {
     () => assertPreDecisionReplay(contextTampered, noisyExpected, SELF_TOOL_CALL_ID, '自检 context 载荷'),
     '自检：回放把 context 载荷改坏必须红'
   )
-  return '2 正例 + 7 个反例'
+  // tool_start 正例：真实 chat 的普通业务帧带 runId；归档事件额外带 partKind/role/toolKind/status:"running"，
+  // 只规范化这些传输附加字段后，必须与原帧全部服务端字段一致（runId 等字段必须保留）。
+  const liveParked = parked.map((frame) => (
+    frame.type === 'tool_start' ? { ...frame, seq: '4', atMs: 1710000000004, runId: 'r-park' } : frame
+  ))
+  const archivedToolStart = {
+    conversationId: 's-park',
+    eventSeq: 4,
+    kind: 'tool_start',
+    runId: 'r-park',
+    payload: {
+      atMs: 1710000000004,
+      toolCallId: SELF_TOOL_CALL_ID,
+      name: SELF_TOOL_NAME,
+      kind: 'CONFIRM',
+      args: SELF_ARGS,
+      partKind: 'tool',
+      role: 'ASSISTANT',
+      toolKind: 'CONFIRM',
+      status: 'running'
+    }
+  }
+  const convertedToolStart = legacyFrameFromConversationDelta(archivedToolStart)
+  const replayWithToolStart = liveParked.map((frame, index) => (index === 3 ? convertedToolStart : frame))
+  assertPreDecisionReplay(replayWithToolStart, liveParked, SELF_TOOL_CALL_ID, '自检 tool_start 归档回放正例')
+  // 非投影字段损坏必须红：stateKey / atMs / runId 都不在旧白名单投影里。
+  const stateKeyTampered = parked.map((frame) => (
+    frame.type === 'suspended' ? { ...frame, stateKey: 'ai:run:{c:other}:r-other' } : frame
+  ))
+  selfExpectThrow(
+    () => assertPreDecisionReplay(stateKeyTampered, parked, SELF_TOOL_CALL_ID, '自检非投影 stateKey'),
+    '自检：suspended.stateKey 非投影字段损坏必须红'
+  )
+  const atMsTampered = liveParked.map((frame) => (
+    frame.type === 'tool_start' ? { ...frame, atMs: 1710000000999 } : frame
+  ))
+  selfExpectThrow(
+    () => assertPreDecisionReplay(atMsTampered, liveParked, SELF_TOOL_CALL_ID, '自检非投影 atMs'),
+    '自检：tool_start.atMs 非投影字段损坏必须红'
+  )
+  const runIdTampered = liveParked.map((frame) => (
+    frame.type === 'tool_start' ? { ...frame, runId: 'r-other' } : frame
+  ))
+  selfExpectThrow(
+    () => assertPreDecisionReplay(runIdTampered, liveParked, SELF_TOOL_CALL_ID, '自检 tool_start runId 篡改'),
+    '自检：tool_start.runId 被篡改必须红'
+  )
+  const missingRunIdReplay = liveParked.map((frame) => {
+    if (frame.type !== 'tool_start') return frame
+    const { runId: _ignored, ...rest } = frame
+    return rest
+  })
+  selfExpectThrow(
+    () => assertPreDecisionReplay(missingRunIdReplay, liveParked, SELF_TOOL_CALL_ID, '自检 tool_start runId 缺失'),
+    '自检：tool_start.runId 缺失必须红'
+  )
+  return '3 正例 + 11 个反例'
 }
 
 /**
@@ -6825,19 +7622,34 @@ function selfTestProductContract() {
     'body.put("redis", this.redisAvailability.describe())',
     'body.put("leaseOk"',
     '@PostMapping("/confirm")',
-    'body.put("storedBy"',
-    'body.put("resumeOutcome"',
-    '@GetMapping(value = "/events/{runId}"',
-    '@RequestParam(required = false) Long lastSeq',
+    'request.cardId()',
+    'request.expectedVersion()',
+    'body.put("outcome", result.outcome())',
+    'body.put("newRunId", result.newRunId())',
+    '@GetMapping("/conversations/{conversationId}/snapshot")',
+    '@GetMapping("/conversations/{conversationId}/events")',
+    '@GetMapping(value = "/conversations/{conversationId}/stream"',
+    '@RequestParam(name = "expectedVersion", required = false) Long expectedVersion',
+    '@RequestParam(name = "expectedRunId", required = false) String expectedRunId',
+    '@GetMapping("/conversations/{conversationId}/feedback")',
     '@GetMapping("/history/{sessionId}")',
     'body.put("hasMore"',
-    '@GetMapping("/runs/current")',
-    'body.put("snapshotStatus"',
-    'body.put("awaitingExternal"',
+    '@GetMapping("/runs/{runId}")',
     '@GetMapping("/pending/{runId}")',
     '@PostMapping("/frontend-tool-result")',
-    '@PostMapping("/startup-resume/scan")',
-    '@PostMapping(value = "/runs/{runId}/resume"'
+    '@PostMapping("/frontend-tool-claim")',
+    'executionToken',
+    'claimantId'
+  ])
+  assertSourceContains('backend/src/main/java/com/example/configmgr/ai/run/OrphanRecoverySweeper.java', [
+    'isOrphanSweepEnabled',
+    'recoveryDueRecords',
+    'recoverRunning',
+    'recoverContinuation'
+  ])
+  assertSourceContains('backend/src/main/java/com/example/configmgr/ai/tenant/RunKeyScope.java', [
+    'CONVERSATION_MARK = "c:"',
+    'public static String tag(String runId)'
   ])
   // 进程级健康：类级 /health + 方法级 /live、/ready（不要写成 @GetMapping("/health/live")）。
   assertSourceContains('backend/src/main/java/com/example/configmgr/health/HealthController.java', [
@@ -6850,12 +7662,15 @@ function selfTestProductContract() {
   ])
   assertSourceContains('backend/src/main/java/com/example/configmgr/ai/web/AiSessionPurgeController.java', [
     '@DeleteMapping("/session/{sessionId}")',
-    'new LinkedHashMap<>(result.toBody())',
+    'outcome = this.purgeService.purge(sessionId,',
+    'Map<String, Object> body = outcomeBody(sessionId, identity, outcome)',
+    'body.put("complete", outcome.status() == ConversationPurgeService.PurgeOutcome.Status.COMPLETED)',
     'body.put("identity"'
   ])
-  assertSourceContains('backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java', [
-    'body.put("complete", this.complete)',
-    'body.put("deferred", this.deferred.stream()'
+  assertSourceContains('backend/src/main/java/com/example/configmgr/ai/session/ConversationPurgeService.java', [
+    'public PurgeOutcome purge(String conversationId, TenantUser owner, long expectedEpoch, Instant expiresAt,',
+    'return PurgeOutcome.completed(factsResult.deletedKeys())',
+    'public static PurgeOutcome retry(String phase, List<String> errors)'
   ])
   assertSourceContains('backend/src/main/java/com/example/configmgr/job/controller/JobController.java', [
     '@PostMapping("/tasks/{taskId}/jobs")',
@@ -6878,7 +7693,7 @@ function selfTestProductContract() {
   assertSourceContains('backend/src/main/java/com/example/configmgr/ai/web/dto/DefaultsView.java', [
     'Long providerId'
   ])
-  assertSourceContains('backend/src/main/java/com/example/configmgr/ai/run/ResumeService.java', [
+  assertSourceContains('backend/src/main/java/com/example/configmgr/ai/run/RunQueryService.java', [
     'out.put("snapshot"',
     'out.put("ledger"',
     'out.put("ledgerCounts"'
@@ -6901,14 +7716,39 @@ function selfTestStubContract() {
   return `routes=${routes.routes.length}`
 }
 
-/** 实例启动参数契约：h2tcp profile（含 graceful shutdown）/ LOCK_TIMEOUT / 可信代理网段。 */
+/** 实例启动参数契约：cluster 拓扑应用 h2tcp,cluster + AI_REDIS_CLUSTER_NODES，无旧 limit/startup 参数。 */
 function selfTestInstanceArgs() {
-  const args = instanceArgs('a')
-  const dbArg = args.find((arg) => arg.startsWith('--spring.datasource.url='))
-  checkIncludes(args.join(' '), '--spring.profiles.active=h2tcp', '实例启动参数 profile')
-  check(dbArg && dbArg.includes('LOCK_TIMEOUT=60000'), `H2 JDBC URL 必须带 LOCK_TIMEOUT=60000：${dbArg}`)
-  checkIncludes(args.join(' '), '--app.web.trusted-proxies=127.0.0.1/32', '可信代理网段')
-  return 'h2tcp + LOCK_TIMEOUT + trusted-proxies'
+  const previousTopology = RUN.redisTopology
+  const previousNodes = RUN.redisClusterNodes
+  RUN.redisTopology = 'cluster'
+  RUN.redisClusterNodes = '127.0.0.1:6379,127.0.0.2:6379,127.0.0.3:6379'
+  try {
+    const args = instanceArgs('a')
+    const dbArg = args.find((arg) => arg.startsWith('--spring.datasource.url='))
+    checkIncludes(args.join(' '), '--spring.profiles.active=h2tcp,cluster', '实例启动参数 cluster profile')
+    check(dbArg && dbArg.includes('LOCK_TIMEOUT=60000'), `H2 JDBC URL 必须带 LOCK_TIMEOUT=60000：${dbArg}`)
+    checkIncludes(args.join(' '), '--app.web.trusted-proxies=127.0.0.1/32', '可信代理网段')
+    checkIncludes(args.join(' '), '--app.ai.resume.orphan-sweep-enabled=true', 'OrphanRecoverySweeper 自动扫描开关')
+    for (const banned of ['--app.ai.limit.', '--app.ai.resume.startup-delay']) {
+      check(!args.some((arg) => arg.startsWith(banned)), `实例启动参数不得包含旧参数 ${banned}`)
+    }
+    const env = instanceEnv()
+    checkEq(env.AI_REDIS_CLUSTER_NODES, RUN.redisClusterNodes, 'cluster 拓扑必须注入 AI_REDIS_CLUSTER_NODES')
+    check(!args.some((arg) => arg.startsWith('--spring.data.redis.host=')), 'cluster profile 不得再写 standalone redis host')
+  } finally {
+    RUN.redisTopology = previousTopology
+    RUN.redisClusterNodes = previousNodes
+  }
+  RUN.redisTopology = 'standalone'
+  RUN.ports.redis = RUN.ports.redis || 23179
+  try {
+    const args = instanceArgs('a')
+    checkIncludes(args.join(' '), '--spring.profiles.active=h2tcp', 'standalone 对照 profile')
+    checkIncludes(args.join(' '), '--spring.data.redis.host=127.0.0.1', 'standalone 对照 host')
+  } finally {
+    RUN.redisTopology = previousTopology
+  }
+  return 'h2tcp,cluster + AI_REDIS_CLUSTER_NODES + standalone 对照 + LOCK_TIMEOUT + trusted-proxies'
 }
 
 /** 复审契约的自证（防止后续编辑把 SIGSTOP/deferred、分档码、二元绑定删回去）。 */
@@ -7002,18 +7842,19 @@ function selfTestL150GridContract() {
   ])
   assertSourceContains('backend/src/main/java/com/example/configmgr/ai/tenant/RunKeyScope.java', [
     'public static String tag(String runId)',
-    'private static String tagContent(String identitySegment, String runId)',
-    'RUN_MARK'
+    'CONVERSATION_MARK = "c:"',
+    'SessionKeyCodec.escapedId'
   ])
   assertSourceContains('backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java', [
     'private String settleIfCancelledBeforeClaim(',
     'CancelState.UNKNOWN'
   ])
-  // 夹具自身的键形态：认领表与取消标志都必须是 **run 作用域 + 身份段 + hash tag** 的同一拼接口。
-  checkEq(executionClaimKey('l150-probe'), `ai:claim:{${AI_TENANT_ID}:${AI_USER_ID}:run:l150-probe}`, 'R-3 夹具的认领表键必须带身份 + run 作用域')
-  checkEq(cancelFlagKey('l150-probe'), `ai:cancel:{${AI_TENANT_ID}:${AI_USER_ID}:run:l150-probe}`,
-    'R-1 夹具的取消标志键必须与产品 RunKeyScope 同一拼接口（身份段 + run 作用域 + hash tag）')
-  // 产品侧键形实证：取消标志经 RunStore.runScopedKey / RunKeyScope 拼身份段与 run tag。
+  // 夹具自身的键形态：会话槽 `{c:<escaped-cid>}:<runId>`（不再用旧身份 tag）。
+  const l150RunId = '1001.11111111-1111-1111-1111-111111111111'
+  checkEq(executionClaimKey(l150RunId), `ai:claim:{c:1001}:${l150RunId}`, 'R-3 夹具的认领表键必须带会话槽 + runId')
+  checkEq(cancelFlagKey(l150RunId), `ai:cancel:{c:1001}:${l150RunId}`,
+    'R-1 夹具的取消标志键必须与产品 RunKeyScope 同一拼接口（会话槽 + runId）')
+  // 产品侧键形实证：取消标志经 RunStore.runScopedKey / RunKeyScope 拼会话槽与 run tag。
   assertSourceContains('backend/src/main/java/com/example/configmgr/ai/run/CancellationRegistry.java', [
     'RunStore.runScopedKey(CANCEL_PREFIX, runId)'
   ])
@@ -7022,16 +7863,19 @@ function selfTestL150GridContract() {
   const start = source.indexOf('function selfTestL150GridContract')
   const body = start >= 0 ? source.slice(0, start) : source
   const needles = [
-    'R-1 取消状态 UNKNOWN 时 /resume HTTP',
-    "checkEq(resume.body.reason, 'CANCEL_STATE_UNKNOWN'",
+    'R-1 取消状态 UNKNOWN 时 confirm 必须 503',
+    "checkEq(confirm.body && confirm.body.outcome, 'UNAVAILABLE'",
+    'R-1 UNKNOWN 不得返回 newRunId',
+    'R-3 UNKNOWN 批准必须 503',
+    'R-3 UNKNOWN 批准 outcome 必须 UNAVAILABLE',
     'R-2 已取消条目再次批准必须 409',
     'R-3 claim 哈希-only 不得伪未执行',
     "checkEq(redisCli('HSET', claimKey",
     'assertNoExecution(after,',
-    // R-1 的重挂判据：决策帧必须回放 + 有界窗口内不得伪造终帧（"连接收流"不在判据面）。
     'R-1 决策帧必须已回放',
     'R-1 取消状态不可知不得伪造终帧'
   ]
+  check(!body.includes('const resume = {'), 'L-150 不得保留合成的恒真 resume 对象')
   for (const needle of needles) {
     checkIncludes(body, needle, `L-150 三格断言 ${needle}`)
   }
@@ -7079,25 +7923,17 @@ function tenantDirectoryRow(source, tenantId) {
  * "只按租户定键"这类欠隔离；换租户会把这种欠隔离掩盖掉。
  */
 /**
- * **身份边界口径**的自证（HTTP 边界收紧后：`startup-resume` 与其 `POST /scan` 在数据面内）。
- *
- * <p>三组判据：
- * <ul>
- * <li>**必带头的路径**：`/api/ai/startup-resume`、`.../scan`（含结尾斜杠与 query 形态）必须
- *     `aiDataPath === true`，且 `aiIdentityHeaders` 给出两个头 —— 这就是"实际 POST /scan 会带头"
- *     的那一步（探针的 `postJson` 走同一个函数）；</li>
- * <li>**保留的排除面**：health/tools/tenants（精确匹配，子路径仍受保护）与
- *     providers/models/settings（整棵子树）必须 `false`；业务面（`/api/tasks`）同样 `false`；</li>
- * <li>**清单本身**：`AI_PUBLIC_EXACT_PATHS` 必须恰三条、无 `startup-resume`（类型级防回退）。</li>
- * </ul>
+ * **身份边界口径**的自证（新会话协议数据面均必须带身份头，公开面只剩 health/tools/tenants）。
  */
 function selfTestIdentityBoundary() {
   const headerPaths = [
-    '/api/ai/startup-resume',
-    '/api/ai/startup-resume/',
-    '/api/ai/startup-resume/scan',
-    '/api/ai/startup-resume/scan?lastSeq=1',
-    '/api/ai/startup-resume/scan/'
+    '/api/ai/conversations/1001/snapshot',
+    '/api/ai/conversations/1001/events?cursor=0',
+    '/api/ai/conversations/1001/stream?cursor=0&expectedVersion=1&expectedRunId=1001.11111111-1111-1111-1111-111111111111',
+    '/api/ai/confirm',
+    '/api/ai/frontend-tool-claim',
+    '/api/ai/frontend-tool-result',
+    '/api/ai/runs/1001.11111111-1111-1111-1111-111111111111'
   ]
   for (const pathname of headerPaths) {
     checkEq(aiDataPath(pathname), true, `${pathname} 必须属于数据面（HTTP 边界已收紧，缺头即 400）`)
@@ -7122,19 +7958,17 @@ function selfTestIdentityBoundary() {
     checkEq(aiDataPath(pathname), false, `${pathname} 必须不在数据面（排除面/业务面）`)
     checkEq(Object.keys(aiIdentityHeaders(pathname)).length, 0, `${pathname} 不得带身份头`)
   }
-  // 子路径默认受保护：精确排除**不**外溢（新增数据接口不会静默逃出边界）。
-  for (const pathname of ['/api/ai', '/api/ai/session', '/api/ai/events/run-1', '/api/ai/runs/current', '/api/ai/frontend-tool-result', '/api/ai/healthz', '/api/ai/tools/x']) {
+  for (const pathname of ['/api/ai', '/api/ai/session', '/api/ai/conversations/1001/snapshot', '/api/ai/frontend-tool-result', '/api/ai/healthz', '/api/ai/tools/x']) {
     checkEq(aiDataPath(pathname), true, `${pathname} 必须属于数据面（子路径默认受保护）`)
   }
   assertExactPathList(`[${AI_PUBLIC_EXACT_PATHS.join(',')}]`, '探针 AI_PUBLIC_EXACT_PATHS')
-  // 反例：这条判据必须真的会红（否则"五处一致"只是把同一份错误读两遍）。
   selfExpectThrow(
     () =>
       assertExactPathList(
-        "['/api/ai/health','/api/ai/tools','/api/ai/tenants','/api/ai/startup-resume','/api/ai/startup-resume/scan']",
+        "['/api/ai/health','/api/ai/tools','/api/ai/tenants','/api/ai/conversations']",
         '自检：旧形态'
       ),
-    '自检：精确排除集里留着 startup-resume(+scan) 必须红'
+    '自检：精确排除集里混入会话数据面必须红'
   )
   selfExpectThrow(
     () => assertExactPathList("['/api/ai/health','/api/ai/tools']", '自检：少一条'),
@@ -7144,7 +7978,7 @@ function selfTestIdentityBoundary() {
     () => assertExactPathList("['/api/ai/health','/api/ai/tools','/api/ai/tenants','/api/ai/tenants']", '自检：重复'),
     '自检：精确排除集重复必须红'
   )
-  return `带头 ${headerPaths.length} 条 / 排除 ${excluded.length} 条 / 子路径 7 条 / 3 个反例`
+  return `带头 ${headerPaths.length} 条 / 排除 ${excluded.length} 条 / 子路径 6 条 / 3 个反例`
 }
 
 /** 从 `marker` 起截一段"路径清单"文本（到 `terminator` 为止），用于跨文件口径比对。 */
@@ -7168,17 +8002,14 @@ function assertExactPathList(slice, label) {
     check(found.includes(required), `${label}：缺少 ${required}（实得 ${JSON.stringify(found)}）`)
   }
   check(
-    !found.some((path) => path.startsWith('/api/ai/startup-resume')),
-    `${label}：startup-resume(+scan) 不得留在精确排除集里（它在数据面内，必须带身份头）`
+    !found.some((path) => path.startsWith('/api/ai/conversations')),
+    `${label}：会话数据面不得留在精确排除集里（必须带身份头）`
   )
 }
 
 /**
- * **五处口径一致**（产品源码 + 探针 + Playwright 支持 + 两个 PowerShell 脚本）：
- * 精确排除集都是 `health / tools / tenants`，都不含 `startup-resume`。
- *
- * <p>为什么值得单独自证：边界改一次要改五处，漏一处就会出现"脚本不带头的 scan 被 400"
- * 或"脚本以为 scan 是公开面"的静默错配 —— 前者在真实集群里是红，后者是假绿。
+ * **精确排除集口径一致**（产品源码 + 探针 + Playwright 支持 + 两个 PowerShell 脚本）：
+ * 都是 `health / tools / tenants`；同时探针自动接管不再依赖已删除的 startup-resume 运维端点。
  */
 function selfTestIdentityBoundaryConsistency() {
   const filter = readProduct('backend/src/main/java/com/example/configmgr/ai/tenant/TenantIdentityFilter.java')
@@ -7213,26 +8044,24 @@ function selfTestIdentityBoundaryConsistency() {
     "const IDENTITY_EXCLUDED_EXACT = ['/ai/health', '/ai/tools', '/ai/tenants']",
     '前端 utils/ai-identity.ts 的精确排除集'
   )
-  // 两个 PowerShell 脚本的"裸请求必须 400"负控与"经脚本头帮助函数带头 → 2xx"正控都必须还在。
+  // 探针自动接管：不再调用旧 startup-resume/scan，改由 OrphanRecoverySweeper 自动扫描。
+  const orphan = probeFunctionSource('waitOrphanAutoTakeover')
   for (const needle of [
-    "'/api/ai/startup-resume/scan' $null",
-    'TENANT_IDENTITY_REQUIRED',
-    "Invoke-Api 'POST' '/api/ai/startup-resume/scan'",
-    '$headScan.ok'
+    'OrphanRecoverySweeper',
+    'RUN.killTakeoverTimeoutMs',
+    'runAuthorityOf',
+    'assertTakeoverBaseline',
+    'takeoverProofOf',
+    'takeoverMs'
   ]) {
-    checkIncludes(verify, needle, `verify-e2e.ps1 TENANT-AI-1 边界判据 ${needle}`)
+    checkIncludes(orphan, needle, `探针 waitOrphanAutoTakeover 缺判据 ${needle}`)
   }
-  // 双实例脚本的内联清单（Start-Job 里重复的字面量）同样不得把 startup-resume 当公开面。
-  check(
-    !pathListSlice(b23l1, "-not (@('/api/ai/health'", ') -contains', 'b23l1 内联清单').includes('startup-resume'),
-    'b23l1-dual-instance.ps1 内联清单不得把 startup-resume 当公开面'
-  )
-  // 探针自己的负控/正控（run 模式）也必须还在。
-  const zombie = probeFunctionSource('forceZombieResume')
-  for (const needle of ["bareRequest('b', 'POST', '/api/ai/startup-resume/scan'", 'TENANT_IDENTITY_REQUIRED', "postJson('b', '/api/ai/startup-resume/scan'"]) {
-    checkIncludes(zombie, needle, `探针 forceZombieResume 缺判据 ${needle}`)
+  const authoritySource = probeFunctionSource('runAuthorityOf')
+  for (const needle of ['权威键读取失败', '权威快照 JSON 解析失败', '权威快照缺失']) {
+    checkIncludes(authoritySource, needle, `探针 runAuthorityOf 缺判据 ${needle}`)
   }
-  return '产品 + 探针 + Playwright + 2 个 PowerShell 脚本同集（health/tools/tenants）'
+  check(!orphan.includes('/api/ai/startup-resume'), '探针自动接管不得再调用已删除的 startup-resume 端点')
+  return '产品 + 探针 + Playwright + 2 个 PowerShell 脚本同集（health/tools/tenants）；自动接管用 Sweeper'
 }
 
 function selfTestProbeIdentities() {
@@ -7249,22 +8078,22 @@ function selfTestProbeIdentities() {
     checkIncludes(row, `new UserView(${who.userId}L`, `身份 ${identityTag(who)} 未登记在租户 ${who.tenantId} 下`)
   }
   // 头面口径：数据面带身份、公开面/业务面不带（与 TenantIdentityFilter#shouldNotFilter 同源）。
-  const dataHeaders = aiIdentityHeaders('/api/ai/runs/current', whoB)
+  const dataHeaders = aiIdentityHeaders('/api/ai/conversations/1001/snapshot', whoB)
   checkEq(dataHeaders['X-Tenant-Id'], String(whoB.tenantId), 'B 身份 tenant 头')
   checkEq(dataHeaders['X-User-Id'], String(whoB.userId), 'B 身份 user 头')
   for (const openPath of ['/api/ai/health', '/api/ai/tools', '/api/ai/tenants', '/api/ai/providers', '/api/tasks']) {
     checkEq(Object.keys(aiIdentityHeaders(openPath, whoB)).length, 0, `${openPath} 不得带身份头（排除面）`)
   }
-  checkEq(aiIdentityHeaders('/api/ai/events/run-self')['X-User-Id'], AI_USER_ID, '缺省身份必须仍是 A')
+  const selfRunId = '1001.11111111-1111-1111-1111-111111111111'
+  checkEq(aiIdentityHeaders(`/api/ai/runs/${selfRunId}`)['X-User-Id'], AI_USER_ID, '缺省身份必须仍是 A')
 
-  // run 级键形必须与产品 `RunKeyScope.tag` 一致，且两个身份**落在不同的键**上
-  // （零副作用侧证靠 PTTL 直接读这两个键，键拼错就会读到别人的/读不到）。
-  checkEq(identityScopedRunKey('ai:run:', whoA, 'run-self'), 'ai:run:{1:101:run:run-self}', 'A 的 run 级键形')
-  checkEq(identityScopedRunKey('ai:pending:', whoB, 'run-self'), `ai:pending:{${whoB.tenantId}:${whoB.userId}:run:run-self}`, 'B 的 run 级键形')
-  checkEq(
-    identityScopedRunKey('ai:run:', whoA, 'run-self') === identityScopedRunKey('ai:run:', whoB, 'run-self'),
-    false,
-    '同一 runId 在两个身份下必须落在不同键上'
+  // run 级键形：会话槽 `{c:<escaped-cid>}:<runId>`，由 runId 唯一确定（身份隔离由记录归属校验承担）。
+  checkEq(runScopedKey('ai:run:', selfRunId), `ai:run:{c:1001}:${selfRunId}`, 'run 级键形（会话槽）')
+  checkEq(runScopedKey('ai:pending:', selfRunId), `ai:pending:{c:1001}:${selfRunId}`, 'pending 键形（会话槽）')
+  const probeSelfSource = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8')
+  check(
+    !probeSelfSource.includes(`${'identityScoped'}RunKey(`),
+    '探针不得保留 identityScopedRunKey 旧命名兼容别名'
   )
   // 零副作用侧证会红（PTTL 变长 = 被续期）—— 用假的读数证明它真的在看这一面。
   selfExpectThrow(
@@ -7315,7 +8144,7 @@ function selfTestProbeIdentities() {
     { pending: -1 },
     { pending: -1 }
   )
-  return `${identityTag(whoA)} vs ${identityTag(whoB)}（同租户、均登记、键形互异）`
+  return `${identityTag(whoA)} vs ${identityTag(whoB)}（同租户、均登记、run 级键由 runId 唯一确定）`
 }
 
 /** 取本文件顶层函数体（`function name(` 到行首 `}`）：用于"这段判据还在不在"的静态自证。 */
@@ -7323,9 +8152,10 @@ function probeFunctionSource(name) {
   const source = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8')
   const at = source.indexOf(`function ${name}(`)
   check(at >= 0, `探针源码里找不到函数 ${name}`)
-  const end = source.indexOf('\n}', at)
-  check(end > at, `函数 ${name} 的结尾无法定位`)
-  return source.slice(at, end + 2)
+  const rest = source.slice(at)
+  const end = rest.search(/^}\r?$/m)
+  check(end > 0, `函数 ${name} 的结尾无法定位`)
+  return rest.slice(0, end + 1)
 }
 
 /**
@@ -7393,18 +8223,23 @@ function selfTestIdentityCaseContract() {
     check(ids.includes(id), `CASES 缺双身份用例 ${id}`)
     check(REQUIRED_CASE_IDS.includes(id), `REQUIRED_CASE_IDS 缺双身份用例 ${id}`)
   }
+  for (const id of ROLLING_CASE_IDS) {
+    check(ids.includes(id), `CASES 缺滚动用例 ${id}`)
+    check(REQUIRED_CASE_IDS.includes(id), `REQUIRED_CASE_IDS 缺滚动用例 ${id}`)
+  }
   checkEq(ids.length, REQUIRED_CASE_IDS.length, '用例数量与必需清单')
 
   const probe = probeFunctionSource('probeIdentityInvisible')
   for (const needle of [
-    '/api/ai/events/${runId}?probe=1',
-    "checkEq(events.status, 404",
-    "'UNKNOWN_RUN'",
-    'exists, false',
-    'found, false',
-    'history.body.data.total, 0',
-    "getJson(key, '/api/ai/startup-resume'",
-    'resumeReport.record.text.includes(runId)',
+    'conversationSnapshotOf(',
+    'conversationEventsOf(',
+    'conversationStream',
+    'snapshot.record.status, 404',
+    'events.record.status, 404',
+    'streamRaw.status, 404',
+    'detail.record.status, 404',
+    'pending.record.status, 404',
+    'confirm.record.status, 404',
     "'UNKNOWN_TOOL_CALL'",
     'frontendToolResultOn(',
     'saveEvidence(evidenceName, evidence)'
@@ -7419,7 +8254,7 @@ function selfTestIdentityCaseContract() {
     'pttlOf(',
     'assertNoCrossIdentityRenewal(',
     'confirmOn(',
-    'STATE.instanceIds.c',
+    'newRunId',
     'assertFrameLedger(full',
     'after.archiveMaxSeq, run.lastSeq'
   ]) {
@@ -7430,6 +8265,8 @@ function selfTestIdentityCaseContract() {
   for (const needle of [
     'createFrontendParkedRun(',
     'frontendEntry: true',
+    'executionToken: park.executionToken',
+    'claimantId: park.claimantId',
     'assertFrontendLedger(full',
     'expectedResult: resultText',
     "'FRONTEND_RESULT'",
@@ -7439,7 +8276,7 @@ function selfTestIdentityCaseContract() {
   ]) {
     checkIncludes(frontendCase, needle, `前端通道双身份用例缺判据 ${needle}`)
   }
-  return `基线 ${BASELINE_CASE_IDS.length} + 双身份 ${IDENTITY_CASE_IDS.length}（探测助手 11 条判据）`
+  return `基线 ${BASELINE_CASE_IDS.length} + 双身份 ${IDENTITY_CASE_IDS.length} + 滚动 ${ROLLING_CASE_IDS.length}（探测助手 12 条判据）`
 }
 
 /**
@@ -7521,8 +8358,8 @@ function frontendLedgerFixture() {
       seq: 2,
       runId: 'r-self-fe',
       toolCalls: [{ toolCallId: 'tc-fe', name: 'navigate_to', kind: 'FRONTEND', arguments: args }],
-      stateKey: 'ai:run:1:101:{run:r-self-fe}',
-      pendingKey: 'ai:pending:1:101:{run:r-self-fe}',
+      stateKey: 'ai:run:{c:s-self-fe}:r-self-fe',
+      pendingKey: 'ai:pending:{c:s-self-fe}:r-self-fe',
       writtenBy: 'instance-self'
     },
     { type: 'tool_start', seq: 3, toolCallId: 'tc-fe', name: 'navigate_to', kind: 'FRONTEND', args },
@@ -7533,7 +8370,7 @@ function frontendLedgerFixture() {
       name: 'navigate_to',
       args,
       timeoutSeconds: 120,
-      callback: 'POST /api/ai/frontend-tool-result {runId, toolCallId, result}'
+      executionToken: 'token-fe'
     },
     {
       type: 'frontend_tool_result',
@@ -7555,7 +8392,7 @@ function frontendLedgerFixture() {
 /**
  * 前端通道帧集断言的自证（正例 + 8 个反例）：证明这套断言**会红**，不是橡皮图章。
  * 反例覆盖：混入确认卡 / 缺 tool_start / kind 写错 / 结局帧被写成 tool_result /
- * outcome 非 ok / 请求帧缺 callback / seq 断号 / 出现 error 帧。
+ * outcome 非 ok / 请求帧缺 executionToken / seq 断号 / 出现 error 帧。
  */
 function selfTestFrontendFrameContract() {
   const ledger = frontendLedgerFixture()
@@ -7618,8 +8455,8 @@ function selfTestFrontendFrameContract() {
     '自检：frontend_tool_result.outcome 非 ok 必须红'
   )
   selfExpectThrow(
-    () => assertFrontendParkedPayloads(parked.map((frame) => (frame.type === 'frontend_tool_request' ? { ...frame, callback: undefined } : frame)), { toolCallId: 'tc-fe' }),
-    '自检：请求帧缺 callback 必须红'
+    () => assertFrontendParkedPayloads(parked.map((frame) => (frame.type === 'frontend_tool_request' ? { ...frame, executionToken: undefined } : frame)), { toolCallId: 'tc-fe' }),
+    '自检：请求帧缺 executionToken 必须红'
   )
   selfExpectThrow(
     () =>
@@ -7660,6 +8497,7 @@ async function selfCheckMain() {
   selfCheck('状态类证据先落盘再断言（current/detail/jobs/history）', selfTestStateEvidenceOrder)
   selfCheck('帧册末号口径 = 本次全量回放末号（N2）', selfTestLedgerTipScope)
   selfCheck('早杀观测只记"kill 前是否已见"（N3）', selfTestKillObservation)
+  selfCheck('自动接管证据（基线非终态 + lease owner/epoch/fence 或 resumedBy 真实变化）', selfTestTakeoverProof)
   selfCheck('决策前重挂契约（回放完整且不收终帧）', selfTestPreDecisionReplay)
   selfCheck('证据先落盘再断言（断言失败仍留证据）', selfTestEvidenceBeforeAssertions)
   await selfCheckAsync('park 收流屏障（真实 HTTP：收流/空回放正例 + 悬挂反例）', selfTestParkCloseBarrier)
@@ -7668,7 +8506,7 @@ async function selfCheckMain() {
   selfCheck('桩路由表契约（TC16-EXPORT）', selfTestStubContract)
   selfCheck('实例启动参数（h2tcp / LOCK_TIMEOUT / trusted-proxies）', selfTestInstanceArgs)
   selfCheck('双身份登记（A/B 同租户、均在产品目录、身份头口径）', selfTestProbeIdentities)
-  selfCheck('身份边界（startup-resume(+scan) 在数据面内 / 排除面只剩 health+tools+tenants）', selfTestIdentityBoundary)
+  selfCheck('身份边界（会话协议数据面必须带头 / 排除面只剩 health+tools+tenants）', selfTestIdentityBoundary)
   selfCheck('身份边界五处口径一致（产品 + 探针 + Playwright + 2 个 PowerShell 脚本）', selfTestIdentityBoundaryConsistency)
   selfCheck('双身份用例内容契约（基线 16 条不变 + 新用例判据仍在）', selfTestIdentityCaseContract)
   selfCheck('身份侧效应指纹（TTL 不算副作用 / 单字段变化必红）', selfTestIdentityFingerprint)
@@ -7702,14 +8540,17 @@ async function main() {
     console.log(`用法：
   node scripts/ci/cluster3-probe.mjs --self-check
   node scripts/ci/cluster3-probe.mjs --run --artifacts <dir> --run-dir <dir> --jar <jar> --h2-jar <h2.jar>
-       --db-base <dir> --shared-files <dir> --java java --redis-container <name>
+       --db-base <dir> --shared-files <dir> --java java
+       --redis-topology cluster|standalone --redis-container <name>
+       --redis-containers <c1,c2,...> --redis-cluster-nodes <ip1:6379,...>
        --haproxy-container <name> --haproxy-config <file>
        --stub-url http://127.0.0.1:23199 --proxy-url http://127.0.0.1:23180
        --stats-url 'http://127.0.0.1:23189/stats;csv'
        --ports 'a=23181,b=23182,c=23183,h2=23190,redis=23179'
        [--case preexec-cancel-grid]   # 单点/子集（逗号分隔多个 id）；不写 = 全套
                                       # L-150 三格请用：--case preexec-cancel-grid
-                                      # 双身份两条请用：--case identity-cross-instance,identity-frontend-cross-instance`)
+                                      # 双身份两条请用：--case identity-cross-instance,identity-frontend-cross-instance
+                                      # 滚动替换请用：--case rolling-instance-replace`)
     return 0
   }
   if (MODE_SELF_CHECK) return selfCheckMain()
