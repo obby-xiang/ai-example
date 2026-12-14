@@ -3,6 +3,8 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -34,6 +36,20 @@ class RunStoreContinuationClaimTest {
     private final RunStore first = new RunStore(this.fake.redis, this.properties);
 
     private final RunStore second = new RunStore(this.fake.redis, this.properties);
+
+    private RequestContextUtils.SafeCloseable scope;
+
+    @BeforeEach
+    void setUp() {
+        this.scope = RequestContextUtils.useContext(1L, 101L);
+    }
+
+    @AfterEach
+    void tearDown() {
+        if (this.scope != null) {
+            this.scope.close();
+        }
+    }
 
     @Test
     void twoInstancesClaimingSameEntryOnlyOneWins() throws Exception {
@@ -98,16 +114,99 @@ class RunStoreContinuationClaimTest {
         assertThat(this.first.claimContinuation(RUN_ID, CALL_ID, "dispatch-1", now, null).outcome())
                 .isEqualTo(RunStore.ContinuationClaimOutcome.WON);
 
+        assertThat(this.first.consumeContinuation(RUN_ID, CALL_ID, "dispatch-1", now))
+                .as("仅认领未 start+driven 不得消费").isFalse();
+        assertThat(this.first.startContinuation(RUN_ID, List.of(CALL_ID), "dispatch-1", now, null).isStarted())
+                .isTrue();
+        assertThat(this.first.markContinuationDriven(RUN_ID, List.of(CALL_ID), "dispatch-1", now, null).isDriven())
+                .as("started owner 可写 driven").isTrue();
         assertThat(this.first.consumeContinuation(RUN_ID, CALL_ID, "dispatch-2", now)).isFalse();
         assertThat(this.first.consumeContinuation(RUN_ID, CALL_ID, "dispatch-1", now)).isTrue();
         assertThat(this.first.pendingRaw(RUN_ID, CALL_ID).getContinuationConsumedId())
                 .isEqualTo("dispatch-1");
 
-        assertThat(this.first.releaseContinuation(RUN_ID, CALL_ID, "dispatch-1")).isTrue();
+        assertThat(this.first.releaseContinuation(RUN_ID, CALL_ID, "dispatch-1"))
+                .as("started/driven 后释放必须拒绝").isFalse();
         assertThat(this.first.pendingRaw(RUN_ID, CALL_ID).getContinuationConsumedId())
                 .as("释放活跃认领不得清 consumed").isEqualTo("dispatch-1");
         assertThat(this.first.claimContinuation(RUN_ID, CALL_ID, "dispatch-2", now + 61_000L, null).outcome())
                 .isEqualTo(RunStore.ContinuationClaimOutcome.CONSUMED);
+    }
+
+    @Test
+    void markDrivenRequiresStartedOwnerAndSameDispatchIsIdempotent() {
+        long now = System.currentTimeMillis();
+        seedFrontendResultWithId("call-a", "dispatch-1");
+        seedFrontendResultWithId("call-b", "dispatch-2");
+
+        assertThat(this.first.markContinuationDriven(RUN_ID, List.of("call-a"), "dispatch-1", now, null).outcome())
+                .isEqualTo(RunStore.ContinuationDrivenOutcome.NOT_STARTED);
+        assertThat(this.first.pendingRaw(RUN_ID, "call-a").getContinuationDrivenId()).isNull();
+
+        assertThat(this.first.startContinuation(RUN_ID, List.of("call-a"), "dispatch-1", now, null).isStarted())
+                .isTrue();
+        assertThat(this.first.markContinuationDriven(RUN_ID, List.of("call-a", "call-b"), "dispatch-1", now, null)
+                .outcome()).as("整批校验：call-b 未 started 则整批不写")
+                .isEqualTo(RunStore.ContinuationDrivenOutcome.NOT_STARTED);
+        assertThat(this.first.pendingRaw(RUN_ID, "call-a").getContinuationDrivenId()).isNull();
+
+        assertThat(this.first.markContinuationDriven(RUN_ID, List.of("call-a"), "dispatch-2", now, null).outcome())
+                .isEqualTo(RunStore.ContinuationDrivenOutcome.NOT_OWNER);
+        assertThat(this.first.pendingRaw(RUN_ID, "call-a").getContinuationDrivenId()).isNull();
+
+        assertThat(this.first.markContinuationDriven(RUN_ID, List.of("call-a"), "dispatch-1", now, null).isDriven())
+                .isTrue();
+        assertThat(this.first.pendingRaw(RUN_ID, "call-a").getContinuationDrivenId()).isEqualTo("dispatch-1");
+        assertThat(this.first.markContinuationDriven(RUN_ID, List.of("call-a"), "dispatch-1", now, null).isDriven())
+                .as("同 dispatch 重复写 driven 幂等").isTrue();
+
+        assertThat(this.first.startContinuation(RUN_ID, List.of("call-b"), "dispatch-2", now, null).isStarted())
+                .isTrue();
+        assertThat(this.first.markContinuationDriven(RUN_ID, List.of("call-b"), "dispatch-1", now, null).outcome())
+                .isEqualTo(RunStore.ContinuationDrivenOutcome.NOT_OWNER);
+
+        assertThat(this.first.consumeContinuation(RUN_ID, "call-a", "dispatch-1", now)).isTrue();
+        assertThat(this.first.markContinuationDriven(RUN_ID, List.of("call-a"), "dispatch-1", now, null).outcome())
+                .as("已 consumed 后不得再写 driven").isEqualTo(RunStore.ContinuationDrivenOutcome.CONSUMED);
+    }
+
+    @Test
+    void timeoutEntryUsesSameClaimStartDrivenConsumeGate() {
+        long now = System.currentTimeMillis();
+        PendingToolCall pending = pending();
+        pending.setStatus(PendingToolCall.TIMEOUT);
+        this.first.putPending(RUN_ID, pending);
+
+        assertThat(this.first.claimContinuation(RUN_ID, CALL_ID, "dispatch-1", now, null).outcome())
+                .isEqualTo(RunStore.ContinuationClaimOutcome.WON);
+        assertThat(this.first.startContinuation(RUN_ID, List.of(CALL_ID), "dispatch-1", now, null).isStarted())
+                .isTrue();
+        assertThat(this.first.markContinuationDriven(RUN_ID, List.of(CALL_ID), "dispatch-1", now, null).isDriven())
+                .isTrue();
+        assertThat(this.first.consumeContinuation(RUN_ID, CALL_ID, "dispatch-1", now)).isTrue();
+        assertThat(this.first.pendingRaw(RUN_ID, CALL_ID).getContinuationConsumedId()).isEqualTo("dispatch-1");
+
+        assertThat(this.first.claimContinuation(RUN_ID, CALL_ID, "dispatch-2", now + 61_000L, null).outcome())
+                .isEqualTo(RunStore.ContinuationClaimOutcome.CONSUMED);
+    }
+
+    @Test
+    void drivenWithoutStartedIsRejectedAndNotClaimable() {
+        long now = System.currentTimeMillis();
+        PendingToolCall pending = pending();
+        pending.setStatus(PendingToolCall.FRONTEND_RESULT);
+        pending.setContinuationDrivenId("ghost-dispatch");
+        this.first.putPending(RUN_ID, pending);
+
+        assertThat(this.first.claimContinuation(RUN_ID, CALL_ID, "dispatch-1", now, null).outcome())
+                .isEqualTo(RunStore.ContinuationClaimOutcome.UNAVAILABLE);
+        assertThat(this.first.pendingRaw(RUN_ID, CALL_ID).getContinuationId()).isNull();
+        assertThat(this.first.startContinuation(RUN_ID, List.of(CALL_ID), "ghost-dispatch", now, null)
+                .isStarted()).isFalse();
+        assertThat(this.first.markContinuationDriven(RUN_ID, List.of(CALL_ID), "ghost-dispatch", now, null)
+                .outcome()).isEqualTo(RunStore.ContinuationDrivenOutcome.NOT_STARTED);
+        assertThat(this.first.consumeContinuation(RUN_ID, CALL_ID, "ghost-dispatch", now)).isFalse();
+        assertThat(this.first.releaseContinuation(RUN_ID, CALL_ID, "ghost-dispatch")).isFalse();
     }
 
     @Test
@@ -172,6 +271,20 @@ class RunStoreContinuationClaimTest {
         assertThat(this.first.releaseContinuation(RUN_ID, CALL_ID, "dispatch-1")).isTrue();
         assertThat(this.first.claimContinuation(RUN_ID, CALL_ID, "dispatch-2", now, null).outcome())
                 .isEqualTo(RunStore.ContinuationClaimOutcome.WON);
+    }
+
+    @Test
+    void startedEntryWithoutDrivenIsNotConsumable() {
+        long now = System.currentTimeMillis();
+        seedFrontendResult(null, 0L);
+        assertThat(this.first.claimContinuation(RUN_ID, CALL_ID, "dispatch-1", now, null).outcome())
+                .isEqualTo(RunStore.ContinuationClaimOutcome.WON);
+        assertThat(this.first.startContinuation(RUN_ID, List.of(CALL_ID), "dispatch-1", now, null).isStarted())
+                .isTrue();
+
+        assertThat(this.first.consumeContinuation(RUN_ID, CALL_ID, "dispatch-1", now))
+                .as("started 但未写 driven 时不得消费").isFalse();
+        assertThat(this.first.pendingRaw(RUN_ID, CALL_ID).getContinuationConsumedId()).isNull();
     }
 
     @Test

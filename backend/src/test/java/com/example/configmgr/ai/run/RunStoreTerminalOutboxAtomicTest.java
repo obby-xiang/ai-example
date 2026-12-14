@@ -101,24 +101,25 @@ class RunStoreTerminalOutboxAtomicTest {
 	}
 
 	@Test
-	void terminalCommitRegistersOutboxOnTheBoundedRecoveryIndexUntilCleared() {
+	void terminalCommitRegistersOutboxOnTheBoundedRecoveryIndexUntilScoreCasCleared() {
 		FakeLeaseRedis fake = new FakeLeaseRedis();
 		RunStore store = new RunStore(fake.redis, this.properties);
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
 			TerminalOutbox outbox = outbox();
 			assertThat(store.commitTerminal(doneSnapshot(), UI_SNAPSHOT_JSON, outbox.snapshotVersion(),
 					outbox.toJson())).isEqualTo(RunStore.TerminalCommitResult.COMMITTED);
-
-			assertThat(store.recoveryDueRecords(System.currentTimeMillis() + 1L, 10))
-				.extracting(candidate -> candidate.ref().runId())
-				.contains(RUN_ID);
-
-			store.clearTerminalOutboxDue(RUN_ID, 1L, 101L);
-
-			assertThat(store.recoveryDueRecords(System.currentTimeMillis() + 1L, 10))
-				.extracting(candidate -> candidate.ref().runId())
-				.doesNotContain(RUN_ID);
 		}
+
+		var candidates = store.recoveryDueRecords(System.currentTimeMillis() + 1L, 10).stream()
+			.filter(candidate -> RUN_ID.equals(candidate.ref().runId()))
+			.toList();
+		assertThat(candidates).hasSize(1);
+
+		assertThat(store.isRecoveryCandidateRemoved(candidates.getFirst())).isTrue();
+
+		assertThat(store.recoveryDueRecords(System.currentTimeMillis() + 1L, 10))
+			.extracting(candidate -> candidate.ref().runId())
+			.doesNotContain(RUN_ID);
 	}
 
 	@Test

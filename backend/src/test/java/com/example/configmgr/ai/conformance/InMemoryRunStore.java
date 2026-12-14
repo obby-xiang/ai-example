@@ -1087,7 +1087,8 @@ public class InMemoryRunStore extends RunStore {
 			}
 			String status = pending.getStatus();
 			if (!PendingToolCall.FRONTEND_RESULT.equals(status)
-					&& !PendingToolCall.FRONTEND_CANCELLED.equals(status)) {
+					&& !PendingToolCall.FRONTEND_CANCELLED.equals(status)
+					&& !PendingToolCall.TIMEOUT.equals(status)) {
 				return new ContinuationClaim(ContinuationClaimOutcome.UNAVAILABLE, "NOT_CONSUMABLE");
 			}
 			if (pending.isContinuationConsumed()) {
@@ -1095,6 +1096,9 @@ public class InMemoryRunStore extends RunStore {
 			}
 			if (pending.hasContinuationStarted()) {
 				return new ContinuationClaim(ContinuationClaimOutcome.STARTED, "STARTED");
+			}
+			if (pending.hasContinuationDriven()) {
+				return new ContinuationClaim(ContinuationClaimOutcome.UNAVAILABLE, "DRIVEN_WITHOUT_STARTED");
 			}
 			if (!pending.isContinuationClaimable(nowMs, CONTINUATION_STALE_MS)) {
 				return new ContinuationClaim(ContinuationClaimOutcome.ALREADY_CLAIMED, "ALREADY_CLAIMED");
@@ -1111,6 +1115,7 @@ public class InMemoryRunStore extends RunStore {
 		synchronized (runLock(runId)) {
 			PendingToolCall pending = pendingRaw(runId, toolCallId);
 			if (pending == null || pending.hasContinuationStarted()
+					|| pending.hasContinuationDriven()
 					|| !Objects.equals(dispatchId, pending.getContinuationId())) {
 				return false;
 			}
@@ -1133,7 +1138,8 @@ public class InMemoryRunStore extends RunStore {
 				}
 				String status = pending.getStatus();
 				if (!PendingToolCall.FRONTEND_RESULT.equals(status)
-						&& !PendingToolCall.FRONTEND_CANCELLED.equals(status)) {
+						&& !PendingToolCall.FRONTEND_CANCELLED.equals(status)
+						&& !PendingToolCall.TIMEOUT.equals(status)) {
 					return new ContinuationStart(ContinuationStartOutcome.UNAVAILABLE, "NOT_CONSUMABLE");
 				}
 				if (pending.isContinuationConsumed()) {
@@ -1148,7 +1154,14 @@ public class InMemoryRunStore extends RunStore {
 						return new ContinuationStart(ContinuationStartOutcome.STARTED_BY_OTHER,
 								"STARTED_BY_OTHER");
 					}
+					if (pending.hasContinuationDriven()
+							&& !Objects.equals(dispatchId, pending.getContinuationDrivenId())) {
+						return new ContinuationStart(ContinuationStartOutcome.UNAVAILABLE, "DRIVEN_BY_OTHER");
+					}
 					continue;
+				}
+				if (pending.hasContinuationDriven()) {
+					return new ContinuationStart(ContinuationStartOutcome.UNAVAILABLE, "DRIVEN_WITHOUT_STARTED");
 				}
 				if (!Objects.equals(dispatchId, pending.getContinuationId())) {
 					return new ContinuationStart(ContinuationStartOutcome.NOT_OWNER, "NOT_OWNER");
@@ -1166,6 +1179,50 @@ public class InMemoryRunStore extends RunStore {
 	}
 
 	@Override
+	public ContinuationDriven markContinuationDriven(String runId, List<String> toolCallIds, String dispatchId,
+	                                                 long nowMs, ClaimToken claim) {
+		if (toolCallIds == null || toolCallIds.isEmpty()) {
+			return new ContinuationDriven(ContinuationDrivenOutcome.DRIVEN, "EMPTY");
+		}
+		synchronized (runLock(runId)) {
+			List<PendingToolCall> toMark = new ArrayList<>();
+			for (String toolCallId : toolCallIds) {
+				PendingToolCall pending = pendingRaw(runId, toolCallId);
+				if (pending == null) {
+					return new ContinuationDriven(ContinuationDrivenOutcome.UNAVAILABLE, "MISSING");
+				}
+				String status = pending.getStatus();
+				if (!PendingToolCall.FRONTEND_RESULT.equals(status)
+						&& !PendingToolCall.FRONTEND_CANCELLED.equals(status)
+						&& !PendingToolCall.TIMEOUT.equals(status)) {
+					return new ContinuationDriven(ContinuationDrivenOutcome.NOT_CONSUMABLE, "NOT_CONSUMABLE");
+				}
+				if (pending.isContinuationConsumed()) {
+					return new ContinuationDriven(ContinuationDrivenOutcome.CONSUMED, "CONSUMED");
+				}
+				if (!pending.hasContinuationStarted()) {
+					return new ContinuationDriven(ContinuationDrivenOutcome.NOT_STARTED, "NOT_STARTED");
+				}
+				if (!Objects.equals(dispatchId, pending.getContinuationStartedId())) {
+					return new ContinuationDriven(ContinuationDrivenOutcome.NOT_OWNER, "NOT_OWNER");
+				}
+				if (pending.hasContinuationDriven()) {
+					if (!Objects.equals(dispatchId, pending.getContinuationDrivenId())) {
+						return new ContinuationDriven(ContinuationDrivenOutcome.DRIVEN_BY_OTHER, "DRIVEN_BY_OTHER");
+					}
+					continue;
+				}
+				toMark.add(pending);
+			}
+			for (PendingToolCall pending : toMark) {
+				pending.setContinuationDrivenId(dispatchId);
+				putPending(runId, pending);
+			}
+			return new ContinuationDriven(ContinuationDrivenOutcome.DRIVEN, "DRIVEN");
+		}
+	}
+
+	@Override
 	public boolean consumeContinuation(String runId, String toolCallId, String dispatchId, long nowMs) {
 		synchronized (runLock(runId)) {
 			PendingToolCall pending = pendingRaw(runId, toolCallId);
@@ -1175,11 +1232,12 @@ public class InMemoryRunStore extends RunStore {
 			if (pending.isContinuationConsumed()) {
 				return Objects.equals(dispatchId, pending.getContinuationConsumedId());
 			}
-			if (pending.hasContinuationStarted()) {
-				if (!Objects.equals(dispatchId, pending.getContinuationStartedId())) {
-					return false;
-				}
-			} else if (!Objects.equals(dispatchId, pending.getContinuationId())) {
+			if (!pending.hasContinuationStarted()
+					|| !Objects.equals(dispatchId, pending.getContinuationStartedId())) {
+				return false;
+			}
+			if (!pending.hasContinuationDriven()
+					|| !Objects.equals(dispatchId, pending.getContinuationDrivenId())) {
 				return false;
 			}
 			pending.setContinuationConsumedId(dispatchId);

@@ -42,6 +42,7 @@ import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
@@ -287,7 +288,7 @@ public class ConfirmGate {
 
     private record InflightContinuation(String conversationId, String runId, TenantUser identity,
                                         RecoveryCoordinator.ContinuationCause cause, String dispatchId,
-                                        AtomicInteger attempts, boolean repairEligible) {
+                                        AtomicInteger attempts) {
     }
 
     /**
@@ -2428,12 +2429,23 @@ public class ConfirmGate {
      * 在 drive 完成且 claim 释放后回调，本类据此清理/保留触发。
      */
     void continueViaRecovery(String runId, RecoveryCoordinator.ContinuationCause cause) {
+        recoverContinuation(runId, cause, null);
+    }
+
+    /**
+     * 扫描器/外部输入共用的 continuation 接入口：HTTP/超时普通路径传 {@code preferredDispatchId=null}
+     * 生成新代次；扫描器跨进程 repair 传持久 {@code continuationDrivenId} 以复用原 dispatchId。
+     * repair 资格完全由 coordinator 从 pending 的 started/driven/consumed 事实派生。
+     */
+    public void recoverContinuation(String runId, RecoveryCoordinator.ContinuationCause cause,
+                                    @Nullable String preferredDispatchId) {
         RecoveryCoordinator coordinator = this.recoveryCoordinator;
         if (coordinator == null) {
             log.info("recovery continuation skipped (coordinator not wired) runId={} cause={}", runId, cause);
             return;
         }
         coordinator.setDriveCompletionListener(this::onDriveCompleted);
+        String preferred = StringUtils.isBlank(preferredDispatchId) ? null : preferredDispatchId;
         DispatchPlan plan;
         synchronized (submitLockFor(runId)) {
             RunSnapshot snapshot = this.store.get(runId);
@@ -2455,28 +2467,33 @@ public class ConfirmGate {
             if (Strings.CS.equals(RunSnapshot.RUNNING, snapshot.getStatus())) {
                 // 当前驱动仍持有 claim：只保留待触发，不排任何定时重查；由完成回调在 cleanup 后排空。
                 this.pendingContinuations.put(retryKey,
-                        new PendingContinuation(conversationId, identity, cause, null, null));
+                        new PendingContinuation(conversationId, identity, cause, null, preferred));
                 log.info("recovery continuation deferred while RUNNING runId={} cause={}", runId, cause);
                 return;
             }
             if (!Strings.CS.equals(RunSnapshot.SUSPENDED, snapshot.getStatus())) {
-                this.pendingContinuations.remove(retryKey);
-                if (!this.inflightContinuations.containsKey(retryKey)) {
-                    this.dispatchRetries.remove(retryKey);
-                    this.latestDispatchIds.remove(retryKey);
-                }
-                log.info("recovery continuation settled/dropped (terminal snapshot) runId={} cause={} status={}",
-                        runId, cause, snapshot.getStatus());
+                dropTerminalContinuation(retryKey, runId, cause, snapshot);
                 return;
             }
             PendingContinuation pending = this.pendingContinuations.remove(retryKey);
             AtomicInteger attempts = this.dispatchRetries.computeIfAbsent(retryKey, ignored -> new AtomicInteger());
             plan = installDispatchLocked(coordinator, conversationId, runId, cause, identity, attempts, retryKey,
-                    pending);
+                    pending, preferred);
         }
         if (plan != null) {
             submitDispatch(plan);
         }
+    }
+
+    private void dropTerminalContinuation(String retryKey, String runId, RecoveryCoordinator.ContinuationCause cause,
+                                          RunSnapshot snapshot) {
+        this.pendingContinuations.remove(retryKey);
+        if (!this.inflightContinuations.containsKey(retryKey)) {
+            this.dispatchRetries.remove(retryKey);
+            this.latestDispatchIds.remove(retryKey);
+        }
+        log.info("recovery continuation settled/dropped (terminal snapshot) runId={} cause={} status={}",
+                runId, cause, snapshot.getStatus());
     }
 
     /**
@@ -2571,7 +2588,7 @@ public class ConfirmGate {
         }
         AtomicInteger attempts = this.dispatchRetries.computeIfAbsent(retryKey, ignored -> new AtomicInteger());
         DispatchPlan next = installDispatchLocked(this.recoveryCoordinator, pending.conversationId(), runId,
-                pending.cause(), pending.identity(), attempts, retryKey, pending);
+                pending.cause(), pending.identity(), attempts, retryKey, pending, null);
         return new ContinuationAction(next, null);
     }
 
@@ -2615,7 +2632,7 @@ public class ConfirmGate {
         this.pendingContinuations.remove(retryKey);
         AtomicInteger attempts = this.dispatchRetries.computeIfAbsent(retryKey, ignored -> new AtomicInteger());
         DispatchPlan next = installDispatchLocked(this.recoveryCoordinator, pending.conversationId(), runId,
-                pending.cause(), pending.identity(), attempts, retryKey, pending);
+                pending.cause(), pending.identity(), attempts, retryKey, pending, null);
         if (next == null) {
             return ContinuationAction.NONE;
         }
@@ -2673,21 +2690,21 @@ public class ConfirmGate {
     private DispatchPlan installDispatchLocked(RecoveryCoordinator coordinator, String conversationId, String runId,
                                                RecoveryCoordinator.ContinuationCause cause, TenantUser identity,
                                                AtomicInteger attempts, String retryKey,
-                                               PendingContinuation pending) {
-        // 只有 pending 明确来源于上一拍 CONTINUED/PARKED 后 consume 失败才授予补写资格。
-        String preferredDispatchId = pending == null ? null : pending.dispatchId();
-        boolean repairEligible = isRepairEligiblePending(pending);
-        String dispatchId = StringUtils.isBlank(preferredDispatchId) ? UUID.randomUUID().toString()
-                : preferredDispatchId;
+                                               PendingContinuation pending,
+                                               @Nullable String preferredDispatchId) {
+        String pendingDispatchId = pending == null ? null : pending.dispatchId();
+        String preferred = StringUtils.isNotBlank(preferredDispatchId) ? preferredDispatchId : pendingDispatchId;
+        String dispatchId = StringUtils.isBlank(preferred) ? UUID.randomUUID().toString()
+                : preferred;
         InflightContinuation info = new InflightContinuation(conversationId, runId, identity, cause,
-                dispatchId, attempts, repairEligible);
+                dispatchId, attempts);
         InflightContinuation inFlight = this.inflightContinuations.putIfAbsent(retryKey, info);
         if (inFlight != null) {
             // 外层快照可能落后于真实驱动：已有 inflight 时不得覆盖它（否则原 dispatchId 回调失效）。
             // 本次输入只保留待触发，由当前驱动的完成回调在 cleanup 后按最新状态排空；不虚增 attempts。
             this.pendingContinuations.put(retryKey,
                     new PendingContinuation(conversationId, identity, cause,
-                            pending == null ? null : pending.lastOutcome(), preferredDispatchId));
+                            pending == null ? null : pending.lastOutcome(), preferred));
             log.info("recovery continuation coalesced into in-flight dispatch runId={} cause={} dispatchId={} "
                     + "(no new dispatch; trigger retained)", runId, cause, inFlight.dispatchId());
             return null;
@@ -2718,10 +2735,7 @@ public class ConfirmGate {
     private void executeDispatch(DispatchPlan plan) {
         RecoveryExecutionResult result;
         try (RunIdentityScope.Scope ignored = RunIdentityScope.open(plan.identity())) {
-            result = plan.info().repairEligible()
-                    ? plan.coordinator().executeContinuation(plan.conversationId(), plan.runId(), plan.cause(),
-                    plan.info().dispatchId(), true)
-                    : plan.coordinator().executeContinuation(plan.conversationId(), plan.runId(), plan.cause(),
+            result = plan.coordinator().executeContinuation(plan.conversationId(), plan.runId(), plan.cause(),
                     plan.info().dispatchId());
         } catch (RuntimeException ex) {
             completeDispatch(plan, null, "UNAVAILABLE", ex);
@@ -2833,7 +2847,7 @@ public class ConfirmGate {
             // plan.dispatchId() 只做上一代 fence；实际安装必须取 pending.dispatchId()：
             // UNKNOWN 复用原 dispatchId，CLAIM_HELD/POOL_REJECTED 的 null 生成新 UUID。
             next = installDispatchLocked(plan.coordinator(), pending.conversationId(), plan.runId(),
-                    pending.cause(), pending.identity(), plan.attempts(), plan.retryKey(), pending);
+                    pending.cause(), pending.identity(), plan.attempts(), plan.retryKey(), pending, null);
         }
         if (next != null) {
             submitDispatch(next);
@@ -2885,10 +2899,6 @@ public class ConfirmGate {
 
     private static boolean isUnknownContinuationOutcome(String outcome) {
         return isUnavailableContinuationOutcome(outcome);
-    }
-
-    private static boolean isRepairEligiblePending(PendingContinuation pending) {
-        return pending != null && Strings.CS.equals("CONSUME_UNAVAILABLE", pending.lastOutcome());
     }
 
     /**

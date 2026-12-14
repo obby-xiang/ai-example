@@ -243,6 +243,9 @@ app:
       #   锚点/帧 atMs 是出帧节点墙钟：多实例部署须保证 NTP，偏差远小于 zombie-margin。
       zombie-age: 180s
       zombie-margin: 60s
+      # 滚动恢复孤儿扫描开关（缺省 true）。设为 false 只停止本实例注册周期扫描（回滚 drain），
+      # 不删除/重置 ai:recovery:due、pending/decided/outbox 等持久事实；重新启用后按原 score 续扫。
+      orphan-sweep-enabled: true
       # 续跑触发池：只做持久化结算与有界派发，实际 drive 交 aiRunExecutor（不跑模型）。
       # 容量小 + 队列有界 + 饱和拒绝；执行器缺失或饱和返回 UNAVAILABLE（DRIVE_EXECUTOR_UNAVAILABLE），
       # 由触发侧有界重试，不做同步回退。不得与 aiRunExecutor 合并（恢复入口会再提交 drive）。

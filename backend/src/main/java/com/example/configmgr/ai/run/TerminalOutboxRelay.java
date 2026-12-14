@@ -14,11 +14,15 @@ import org.springframework.stereotype.Component;
  *
  * <p>顺序固定：<b>本轮 B1 turn 事实存在 → {@code HISTORY_WRITTEN} →
  * 严格条件清理/回指 {@code session:current} → 删除 outbox</b>。每一步失败都保留 outbox；
- * 下一次真实终态同步快路径或 RecoveryCoordinator continuation 原样重入。
+ * 下一次真实终态同步快路径、RecoveryCoordinator continuation 或
+ * {@code OrphanRecoverySweeper} 后台重入原样推进。
  *
- * <p><b>不新增线程/不新增无界扫描</b>：触发面只有真实终态快路径与 RecoveryCoordinator
- * continuation 入口；本类只做一次有界推进。异步入口完成时不发第二 {@code done} ——
- * 终帧仍由原终态出口唯一发出。
+ * <p><b>不新增线程/不新增无界扫描</b>：后台触发统一由 {@code OrphanRecoverySweeper} 在
+ * 恢复批次内同步推进一次（不跑模型、不新建 executor）；本类只做一次有界推进。异步入口完成时
+ * 不发第二 {@code done} —— 终帧仍由原终态出口唯一发出。
+ *
+ * <p>本类不清理恢复 due 索引：outbox 删除成功只代表 relay 完成，发现面 member 的清理由后台
+ * {@code OrphanRecoverySweeper} 按原 candidate 的 score-CAS 唯一裁决。
  */
 @Slf4j
 @Component
@@ -133,7 +137,6 @@ public class TerminalOutboxRelay {
         if (!this.store.deleteTerminalOutbox(outbox.runId(), outbox.runEpoch())) {
             return Result.pendingHistory(total, "OUTBOX_DELETE_REFUSED");
         }
-        this.store.clearTerminalOutboxDue(outbox.runId(), outbox.tenantId(), outbox.userId());
         return Result.complete(total);
     }
 

@@ -6,14 +6,18 @@ import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -37,6 +41,15 @@ class RunStoreSaveSuspendedTest {
 
 	@Test
 	void settledEntriesKeepTheirRequestedAtMs() throws Exception {
+		doAnswer(invocation -> {
+			RedisScript<?> script = invocation.getArgument(0);
+			String text = script.getScriptAsString();
+			if (text.contains("RECOVERY_MARK_DUE") || text.contains("PENDING_PUT_CLAIM")
+					|| text.contains("TERMINAL_SET_IF_NOT_CANCELLED") || text.contains("RECOVERY_REMOVE")) {
+				return 1L;
+			}
+			return null;
+		}).when(this.redis).execute(any(RedisScript.class), anyList(), any(Object[].class));
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
 			RunSnapshot snapshot = new RunSnapshot();
 			snapshot.setRunId(RUN_ID);
@@ -57,8 +70,12 @@ class RunStoreSaveSuspendedTest {
 			assertThat(settled.getRequestedAtMs()).as("已结算条目的请求时刻不得被覆写").isEqualTo(100L);
 			assertThat(settled.getResolvedAtMs()).isEqualTo(200L);
 			assertThat(waiting.getRequestedAtMs()).isPositive();
-			verify(this.redis.opsForHash(), times(1)).put(eq(RunStore.runScopedKey(RunStore.PENDING_PREFIX, RUN_ID)), eq("c-waiting"), anyString());
-			verify(this.redis.opsForHash(), never()).put(eq(RunStore.runScopedKey(RunStore.PENDING_PREFIX, RUN_ID)), eq("c-settled"), any());
+			org.mockito.ArgumentCaptor<Object[]> args = org.mockito.ArgumentCaptor.forClass(Object[].class);
+			verify(this.redis, times(1)).execute(
+					argThat((RedisScript<?> script) -> script.getScriptAsString().contains("PENDING_PUT_CLAIM")),
+					anyList(), args.capture());
+			assertThat(String.valueOf(args.getValue()[0])).as("只有真正挂起的条目写入 pending HASH")
+					.isEqualTo("c-waiting");
 		}
 	}
 

@@ -11,6 +11,8 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -18,10 +20,11 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 
 /**
  * 恢复到期索引（{@code ai:recovery:due}）的<b>有界核对</b>：每拍最多 64 项、按偏移轮转，
- * 死成员（快照不存在）从到期索引与本人身份 run 索引一起摘除；终态成员只摘到期索引。
+ * 清理只允许 TERMINAL_SETTLED（权威终态且无未完成 outbox）；快照缺失/非法成员保留并 defer，
+ * 终态但 outbox 未 relay completed 的成员不得清理。
  *
  * <p>证红：去掉 score 条件 CAS ⇒ 并发更新会被旧读者误删；去掉"按成员身份读快照"⇒ 系统线程
- * 读不到任何带身份的轮次、全部误删；去掉批大小/偏移 ⇒ 一次全量扫描（无界）。
+ * 读不到任何带身份的轮次、全部误清；去掉批大小/偏移 ⇒ 一次全量扫描（无界）。
  */
 @ExtendWith(OutputCaptureExtension.class)
 class RunStoreRunIndexPruneTest {
@@ -53,18 +56,26 @@ class RunStoreRunIndexPruneTest {
 	// ── 死成员收敛 / 活成员保留 ──────────────────────────────────────────────
 
 	@Test
-	void deadCandidateLeavesBothIndexesWhileLiveOnesStay() throws Exception {
+	void missingSnapshotIsKeptAndDeferredWithoutRemovingEitherIndex() throws Exception {
 		seedDue(TENANT_A, USER_A, LIVE, 500L);
 		seedDue(TENANT_A, USER_A, STALE, 500L);
 		seedRunList(TENANT_A, USER_A, LIVE);
 		seedRunList(TENANT_A, USER_A, STALE);
 		seedSnapshot(TENANT_A, USER_A, LIVE, RunSnapshot.RUNNING);
+		long before = System.currentTimeMillis();
 
 		int removed = this.store.pruneRunIndex();
+		long after = System.currentTimeMillis();
 
-		assertThat(removed).as("只有快照不存在的死成员被剔除").isEqualTo(1);
-		assertThat(dueMembers()).as("到期索引只剩活轮").containsExactly(member(TENANT_A, USER_A, LIVE));
-		assertThat(runList(TENANT_A, USER_A)).as("死成员同时从本人身份的 run 索引摘除").containsExactly(LIVE);
+		assertThat(removed).as("快照缺失不是 TERMINAL_SETTLED，不得清理").isZero();
+		assertThat(dueMembers()).as("缺失快照 member 保留")
+			.containsExactlyInAnyOrder(member(TENANT_A, USER_A, LIVE), member(TENANT_A, USER_A, STALE));
+		assertThat(dueScore(member(TENANT_A, USER_A, LIVE))).as("活轮 score 不被改写").isEqualTo(500.0);
+		assertThat(dueScore(member(TENANT_A, USER_A, STALE)))
+			.as("缺失快照按临时项 defer 30s 且推进 score")
+			.isBetween((double) (before + 30_000L), (double) (after + 30_000L));
+		assertThat(runList(TENANT_A, USER_A)).as("prune 不再按快照缺失摘除 run 列表成员")
+			.containsExactlyInAnyOrder(LIVE, STALE);
 		assertThat(this.fake.strings).as("活轮快照不得被清理顺手删掉")
 			.containsKey(RunStore.runScopedKey(RunStore.RUN_PREFIX, LIVE));
 	}
@@ -75,10 +86,28 @@ class RunStoreRunIndexPruneTest {
 		seedRunList(TENANT_A, USER_A, LIVE);
 		seedSnapshot(TENANT_A, USER_A, LIVE, RunSnapshot.DONE);
 
-		assertThat(this.store.pruneRunIndex()).as("终态轮不再需要恢复对账").isEqualTo(1);
+		assertThat(this.store.pruneRunIndex()).as("TERMINAL_SETTLED（终态且无 outbox）按 score CAS 清理").isEqualTo(1);
 
 		assertThat(dueMembers()).isEmpty();
 		assertThat(runList(TENANT_A, USER_A)).as("run 列表索引是历史发现面，终态不摘").containsExactly(LIVE);
+	}
+
+	@Test
+	void terminalRunWithUnfinishedOutboxIsKeptUntilRelayCompleted() throws Exception {
+		String history = TestRunIds.of(SESSION_ID, "history-written");
+		seedDue(TENANT_A, USER_A, LIVE, 500L);
+		seedDue(TENANT_A, USER_A, history, 500L);
+		seedSnapshot(TENANT_A, USER_A, LIVE, RunSnapshot.DONE);
+		seedSnapshot(TENANT_A, USER_A, history, RunSnapshot.DONE);
+		seedTerminalOutbox(TENANT_A, USER_A, LIVE, TerminalOutbox.PENDING);
+		seedTerminalOutbox(TENANT_A, USER_A, history, TerminalOutbox.HISTORY_WRITTEN);
+
+		assertThat(this.store.pruneRunIndex()).as("outbox 未 relay completed 不得清理").isZero();
+
+		assertThat(dueMembers()).containsExactlyInAnyOrder(member(TENANT_A, USER_A, LIVE),
+			member(TENANT_A, USER_A, history));
+		assertThat(this.store.readTerminalOutbox(LIVE)).as("PENDING outbox 保留给 relay").isNotNull();
+		assertThat(this.store.readTerminalOutbox(history)).as("HISTORY_WRITTEN outbox 保留给 relay").isNotNull();
 	}
 
 	/** score 已变化 = 有更新写者：旧读者不得删除该成员（CAS 语义）。 */
@@ -95,8 +124,9 @@ class RunStoreRunIndexPruneTest {
 	}
 
 	@Test
-	void emptyDueIndexDisappearsWithItsLastMember() {
+	void emptyDueIndexDisappearsWithItsLastMember() throws Exception {
 		seedDue(TENANT_A, USER_A, STALE, 500L);
+		seedSnapshot(TENANT_A, USER_A, STALE, RunSnapshot.DONE);
 
 		assertThat(this.store.pruneRunIndex()).isEqualTo(1);
 		assertThat(this.fake.zsetsByKey).doesNotContainKey(RunStore.RECOVERY_DUE_INDEX);
@@ -114,29 +144,38 @@ class RunStoreRunIndexPruneTest {
 		seedDue(TENANT_A, USER_A, LIVE, 500L);
 		seedSnapshot(TENANT_A, USER_A, LIVE, RunSnapshot.RUNNING);
 		seedDue(TENANT_B, USER_B, LIVE, 500L);
+		seedSnapshot(TENANT_B, USER_B, LIVE, RunSnapshot.DONE);
 		assertThat(RequestContextUtils.currentOrNull()).as("前置：无请求身份（系统线程视图）").isNull();
 
 		int removed = this.store.pruneRunIndex();
 
-		assertThat(removed).as("只剔除 B 的死成员；A 的同名活轮保留").isEqualTo(1);
+		assertThat(removed).as("按成员自身身份判活：只清理 B 的 TERMINAL_SETTLED；A 的同名活轮保留").isEqualTo(1);
 		assertThat(dueMembers()).containsExactly(member(TENANT_A, USER_A, LIVE));
 	}
 
-	/** 无身份段的 legacy 成员：无法判归属 ⇒ 按 score CAS 摘除，不猜身份。 */
+	/** 无身份段的非法成员：无法判归属 ⇒ 保留并按 score CAS defer 60s，不猜身份。 */
 	@Test
-	void legacyBareMemberIsRemovedWithoutGuessingAnIdentity() {
+	void legacyBareMemberIsKeptAndDeferredWithoutGuessingAnIdentity() {
 		seedDueMember("run-legacy", 500L);
+		long before = System.currentTimeMillis();
 
-		assertThat(this.store.pruneRunIndex()).isEqualTo(1);
-		assertThat(dueMembers()).isEmpty();
+		assertThat(this.store.pruneRunIndex()).as("非法 member 不作为清理对象").isZero();
+		long after = System.currentTimeMillis();
+
+		assertThat(dueMembers()).containsExactly("run-legacy");
+		assertThat(dueScore("run-legacy"))
+			.as("非法 member defer 60s 且推进 score")
+			.isBetween((double) (before + 60_000L), (double) (after + 60_000L));
 	}
 
 	// ── 有界 + 轮转 ─────────────────────────────────────────────────────────
 
 	@Test
-	void reconciliationIsBoundedTo64PerTickAndRotatesThroughTheRest() {
+	void reconciliationIsBoundedTo64PerTickAndRotatesThroughTheRest() throws Exception {
 		for (int i = 0; i < 70; i++) {
-			seedDue(TENANT_A, USER_A, TestRunIds.of(SESSION_ID, "dead-" + i), 500L);
+			String runId = TestRunIds.of(SESSION_ID, "dead-" + i);
+			seedDue(TENANT_A, USER_A, runId, 500L);
+			seedSnapshot(TENANT_A, USER_A, runId, RunSnapshot.DONE);
 		}
 
 		assertThat(this.store.pruneRunIndex()).as("单拍最多 64 项").isEqualTo(64);
@@ -201,24 +240,27 @@ class RunStoreRunIndexPruneTest {
 	// ── 节流（由恢复扫描触发；create 路径不再做清理） ─────────────────────────
 
 	@Test
-	void reconcileThrottleHonoursTheConfiguredInterval() {
+	void reconcileThrottleHonoursTheConfiguredInterval() throws Exception {
 		this.properties.getStream().setIndexPruneInterval(Duration.ofMinutes(10));
 		seedDue(TENANT_A, USER_A, STALE, 500L);
+		seedSnapshot(TENANT_A, USER_A, STALE, RunSnapshot.DONE);
 
 		this.store.reconcileRecoveryIndexThrottled();
 		assertThat(dueMembers()).as("首次调用执行核对").isEmpty();
 
 		String staleAgain = TestRunIds.of(SESSION_ID, "stale-2");
 		seedDue(TENANT_A, USER_A, staleAgain, 500L);
+		seedSnapshot(TENANT_A, USER_A, staleAgain, RunSnapshot.DONE);
 		this.store.reconcileRecoveryIndexThrottled();
 		assertThat(dueMembers()).as("间隔内不再清理（留到下一拍）")
 			.containsExactly(member(TENANT_A, USER_A, staleAgain));
 	}
 
 	@Test
-	void zeroIntervalDisablesTheThrottledReconcileOnly() {
+	void zeroIntervalDisablesTheThrottledReconcileOnly() throws Exception {
 		this.properties.getStream().setIndexPruneInterval(Duration.ZERO);
 		seedDue(TENANT_A, USER_A, STALE, 500L);
+		seedSnapshot(TENANT_A, USER_A, STALE, RunSnapshot.DONE);
 
 		this.store.reconcileRecoveryIndexThrottled();
 		assertThat(dueMembers()).as("0 = 关闭机会式核对").containsExactly(member(TENANT_A, USER_A, STALE));
@@ -263,6 +305,20 @@ class RunStoreRunIndexPruneTest {
 		snapshot.setUserId(userId);
 		this.fake.strings.put(RunStore.runScopedKey(RunStore.RUN_PREFIX, runId),
 				this.mapper.writeValueAsString(snapshot));
+	}
+
+	private void seedTerminalOutbox(long tenantId, long userId, String runId, String state) {
+		TerminalOutbox outbox = new TerminalOutbox(runId, SESSION_ID, tenantId, userId, 0L,
+			RunSnapshot.DONE, 3L, List.of(), false, 1L);
+		Map<String, String> table = new ConcurrentHashMap<>();
+		table.put("payload", outbox.toJson());
+		table.put("state", state);
+		table.put("runEpoch", "0");
+		this.fake.hashTables.put(this.store.terminalOutboxKey(runId), table);
+	}
+
+	private Double dueScore(String member) {
+		return this.fake.zsetsByKey.getOrDefault(RunStore.RECOVERY_DUE_INDEX, Map.of()).get(member);
 	}
 
 	private java.util.Set<String> dueMembers() {

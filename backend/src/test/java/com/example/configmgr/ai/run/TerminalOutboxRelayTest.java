@@ -1,13 +1,20 @@
 package com.example.configmgr.ai.run;
 
+import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.history.TranscriptEntry;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.RunKeyScope;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -17,7 +24,7 @@ import static org.mockito.Mockito.when;
  */
 class TerminalOutboxRelayTest {
 
-	private static final String RUN_ID = "run-relay";
+	private static final String RUN_ID = TestRunIds.of("session-relay", "relay");
 
 	private static final String SESSION_ID = "session-relay";
 
@@ -97,6 +104,55 @@ class TerminalOutboxRelayTest {
 		assertThat(result.reason()).isEqualTo("EMPTY_OUTBOX");
 		verify(store, never()).markTerminalOutboxHistoryWritten(RUN_ID);
 		verify(store, never()).deleteTerminalOutbox(RUN_ID, 0L);
+	}
+
+	@Test
+	void completedRelayDoesNotClearRecoveryDueUpdatedByConcurrentRepair() {
+		FakeLeaseRedis fake = new FakeLeaseRedis();
+		AiProperties properties = new AiProperties();
+		RunStore real = new RunStore(fake.redis, properties);
+		RunStore store = spy(real);
+		TerminalOutboxRelay relay = new TerminalOutboxRelay(store);
+		OutboxRelayTestSupport.bindFactTurn(relay, SESSION_ID, RUN_ID);
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_ID, USER_ID)) {
+			TerminalOutbox outbox = outbox(entries("e1"));
+			assertThat(real.commitTerminal(doneSnapshot(),
+					"{\"runId\":\"" + RUN_ID + "\",\"coveredSeq\":\"3\"}", outbox.snapshotVersion(),
+					outbox.toJson())).isEqualTo(RunStore.TerminalCommitResult.COMMITTED);
+			real.markRecoveryDue(TENANT_ID, USER_ID, RUN_ID, 500L);
+			String member = RunKeyScope.indexMember(TENANT_ID, USER_ID, RUN_ID);
+			doAnswer(invocation -> {
+				boolean deleted = (boolean) invocation.callRealMethod();
+				if (deleted) {
+					Map<String, String> replacement = new ConcurrentHashMap<>();
+					replacement.put("payload", outbox.toJson());
+					replacement.put("state", TerminalOutbox.PENDING);
+					replacement.put("runEpoch", String.valueOf(outbox.runEpoch()));
+					fake.hashTables.put(real.terminalOutboxKey(RUN_ID), replacement);
+					real.markRecoveryDue(TENANT_ID, USER_ID, RUN_ID, 900L);
+				}
+				return deleted;
+			}).when(store).deleteTerminalOutbox(RUN_ID, outbox.runEpoch());
+
+			TerminalOutboxRelay.Result result = relay.relay(RUN_ID);
+
+			assertThat(result.completed()).isTrue();
+			assertThat(fake.zsetsByKey.get(RunStore.RECOVERY_DUE_INDEX))
+					.as("relay 完成后不得无条件清除并发 repair 推进的新 score/member")
+					.containsEntry(member, 900.0);
+			assertThat(real.readTerminalOutbox(RUN_ID)).as("repair 创建的新 outbox 必须保留").isNotNull();
+		}
+	}
+
+	private RunSnapshot doneSnapshot() {
+		RunSnapshot snapshot = new RunSnapshot();
+		snapshot.setRunId(RUN_ID);
+		snapshot.setSessionId(SESSION_ID);
+		snapshot.setTenantId(TENANT_ID);
+		snapshot.setUserId(USER_ID);
+		snapshot.setCreatedAtMs(1L);
+		snapshot.setStatus(RunSnapshot.DONE);
+		return snapshot;
 	}
 
 	private TerminalOutbox outbox(List<TranscriptEntry> entries) {

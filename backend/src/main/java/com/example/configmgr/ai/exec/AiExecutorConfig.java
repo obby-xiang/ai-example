@@ -184,6 +184,18 @@ public class AiExecutorConfig {
         return raw;
     }
 
+    /**
+     * 滚动恢复孤儿扫描的单线程调度器：启动即扫（0 延迟），之后 fixed-delay 5s。
+     * 与 30s purge sweeper 分池，避免两类扫描互相阻塞。
+     */
+    @Bean(name = "aiRecoverySweepScheduler", destroyMethod = "shutdownNow")
+    public ScheduledExecutorService aiRecoverySweepScheduler() {
+        ScheduledThreadPoolExecutor raw = new ScheduledThreadPoolExecutor(1,
+                daemonThreadFactory("ai-recovery-sweep-"));
+        configureScheduler(raw);
+        return raw;
+    }
+
     private static CustomizableThreadFactory daemonThreadFactory(String threadNamePrefix) {
         CustomizableThreadFactory factory = new CustomizableThreadFactory(threadNamePrefix);
         factory.setDaemon(true);

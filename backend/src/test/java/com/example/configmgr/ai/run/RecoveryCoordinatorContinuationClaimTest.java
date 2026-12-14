@@ -62,6 +62,8 @@ class RecoveryCoordinatorContinuationClaimTest {
 
     private volatile boolean parkFirstDrive;
 
+    private ResilientChatService chat;
+
     private RecoveryCoordinator coordinator;
 
     private RequestContextUtils.SafeCloseable scope;
@@ -80,7 +82,7 @@ class RecoveryCoordinatorContinuationClaimTest {
         when(this.claims.release(anyString(), any(ClaimToken.class))).thenReturn(true);
         doReturn(true).when(this.runs).isWritePermitted(anyString(), any(ClaimToken.class), anyString());
         SseChatEmitter emitter = mock(SseChatEmitter.class);
-        ResilientChatService chat = mock(ResilientChatService.class, invocation -> {
+        this.chat = mock(ResilientChatService.class, invocation -> {
             String method = invocation.getMethod().getName();
             if ("buildProjection".equals(method)) {
                 return new ModelProjection("", List.of(), List.of());
@@ -97,12 +99,16 @@ class RecoveryCoordinatorContinuationClaimTest {
             }
             return null;
         });
+        this.coordinator = buildCoordinator();
+    }
+
+    private RecoveryCoordinator buildCoordinator() {
         RecoveryCoordinator real = new RecoveryCoordinator(this.facts, this.runs, new RecoveryViewMapper(),
-                RecoveryViewMapper.NO_RESULT_VIEW, this.claims, mock(SpToolCallingManager.class), chat);
+                RecoveryViewMapper.NO_RESULT_VIEW, this.claims, mock(SpToolCallingManager.class), this.chat);
         real.setDriveExecutor(this.drives::add);
         real.setDriveCompletionListener((conversationId, runId, tenantId, userId, cause, dispatchId, outcome) ->
                 this.outcomes.add(outcome));
-        this.coordinator = real;
+        return real;
     }
 
     @AfterEach
@@ -139,6 +145,9 @@ class RecoveryCoordinatorContinuationClaimTest {
 
         assertThat(this.driveCalls.get()).as("A PARKED 后 B 不得再次驱动模型").isEqualTo(1);
         assertThat(this.outcomes).containsExactly("PARKED", "ALREADY_CLAIMED");
+        PendingToolCall after = this.memory.pendingRaw(RUN_ID, "call-a");
+        assertThat(after.getContinuationDrivenId()).isEqualTo("dispatch-a");
+        assertThat(after.getContinuationConsumedId()).isEqualTo("dispatch-a");
     }
 
     @Test
@@ -230,7 +239,7 @@ class RecoveryCoordinatorContinuationClaimTest {
         assertThat(this.driveCalls.get()).isEqualTo(1);
         assertThat(this.memory.pendingRaw(RUN_ID, "call-a").getContinuationConsumedId()).isNull();
 
-        assertThat(startRepair("dispatch-a").outcome()).isEqualTo("DISPATCHED");
+        assertThat(start("dispatch-a").outcome()).isEqualTo("DISPATCHED");
         this.drives.get(1).run();
         assertThat(this.outcomes).as("同 dispatch 只补写，不重报 CONTINUED/PARKED")
                 .containsExactly("CONSUME_UNAVAILABLE", "REPAIRED");
@@ -261,7 +270,7 @@ class RecoveryCoordinatorContinuationClaimTest {
                 .isEqualTo("dispatch-a");
         assertThat(this.memory.pendingRaw(RUN_ID, "call-b").getContinuationConsumedId()).isNull();
 
-        assertThat(startRepair("dispatch-a").outcome()).isEqualTo("DISPATCHED");
+        assertThat(start("dispatch-a").outcome()).isEqualTo("DISPATCHED");
         this.drives.get(1).run();
         assertThat(this.outcomes).containsExactly("CONSUME_UNAVAILABLE", "REPAIRED");
         assertThat(this.driveCalls.get()).isEqualTo(1);
@@ -273,10 +282,10 @@ class RecoveryCoordinatorContinuationClaimTest {
 
     @Test
     void ownStartedAndNewWonRepairsOldThenDrivesNewEntry() {
-        seedOwnStarted("call-old", "dispatch-a");
+        seedOwnStartedDriven("call-old", "dispatch-a");
         seedFrontend("call-new", null, 0L);
 
-        assertThat(startRepair("dispatch-a").outcome()).isEqualTo("DISPATCHED");
+        assertThat(start("dispatch-a").outcome()).isEqualTo("DISPATCHED");
         this.drives.getFirst().run();
 
         assertThat(this.outcomes).containsExactly("CONTINUED");
@@ -299,22 +308,107 @@ class RecoveryCoordinatorContinuationClaimTest {
                 .containsExactly("UNAVAILABLE");
         assertThat(this.driveCalls.get()).as("无资格不得驱动模型").isZero();
         assertThat(this.memory.pendingRaw(RUN_ID, "call-old").getContinuationConsumedId()).isNull();
+        assertThat(this.memory.pendingRaw(RUN_ID, "call-old").getContinuationDrivenId()).isNull();
         assertThat(this.memory.pendingRaw(RUN_ID, "call-new").hasContinuationStarted()).isFalse();
+        assertThat(this.memory.pendingRaw(RUN_ID, "call-new").getContinuationConsumedId()).isNull();
     }
 
     @Test
     void ownStartedRepairFailureDoesNotDriveNewEntry() {
-        seedOwnStarted("call-old", "dispatch-a");
+        seedOwnStartedDriven("call-old", "dispatch-a");
         seedFrontend("call-new", null, 0L);
         doReturn(false).when(this.runs)
                 .consumeContinuation(eq(RUN_ID), eq("call-old"), eq("dispatch-a"), anyLong());
 
-        assertThat(startRepair("dispatch-a").outcome()).isEqualTo("DISPATCHED");
+        assertThat(start("dispatch-a").outcome()).isEqualTo("DISPATCHED");
         this.drives.getFirst().run();
 
         assertThat(this.outcomes).containsExactly("CONSUME_UNAVAILABLE");
         assertThat(this.driveCalls.get()).as("旧补写失败不得驱动新条目").isZero();
         assertThat(this.memory.pendingRaw(RUN_ID, "call-new").hasContinuationStarted()).isFalse();
+    }
+
+    @Test
+    void timeoutEntryUsesSameGateAndNeverDoubleDrives() {
+        PendingToolCall pending = pending("call-timeout");
+        pending.setStatus(PendingToolCall.TIMEOUT);
+        this.memory.putPending(RUN_ID, pending);
+
+        assertThat(startTimeout("dispatch-a").outcome()).isEqualTo("DISPATCHED");
+        this.drives.getFirst().run();
+
+        assertThat(this.driveCalls.get()).isEqualTo(1);
+        assertThat(this.outcomes).containsExactly("CONTINUED");
+        PendingToolCall after = this.memory.pendingRaw(RUN_ID, "call-timeout");
+        assertThat(after.getContinuationId()).isEqualTo("dispatch-a");
+        assertThat(after.getContinuationStartedId()).isEqualTo("dispatch-a");
+        assertThat(after.getContinuationDrivenId()).isEqualTo("dispatch-a");
+        assertThat(after.getContinuationConsumedId()).isEqualTo("dispatch-a");
+
+        advanceStale("call-timeout");
+        assertThat(startTimeout("dispatch-b").outcome()).isEqualTo("DISPATCHED");
+        this.drives.get(1).run();
+        assertThat(this.driveCalls.get()).as("TIMEOUT 已消费后不得再次驱动模型").isEqualTo(1);
+        assertThat(this.outcomes).containsExactly("CONTINUED", "ALREADY_CLAIMED");
+        assertThat(this.memory.pendingRaw(RUN_ID, "call-timeout").getContinuationConsumedId())
+                .isEqualTo("dispatch-a");
+    }
+
+    @Test
+    void crossProcessDrivenRepairConsumesWithoutRedrive() {
+        seedOwnStartedDriven("call-a", "dispatch-a");
+
+        assertThat(start("dispatch-a").outcome()).isEqualTo("DISPATCHED");
+        this.drives.getFirst().run();
+
+        assertThat(this.outcomes).containsExactly("REPAIRED");
+        assertThat(this.driveCalls.get()).as("跨进程 driven 补写不得重驱模型").isZero();
+        assertThat(this.memory.pendingRaw(RUN_ID, "call-a").getContinuationConsumedId())
+                .isEqualTo("dispatch-a");
+    }
+
+    @Test
+    void crossProcessDriverRepairByFreshCoordinatorKeepsSingleModelCall() {
+        seedFrontend("call-a", null, 0L);
+        doReturn(false).doCallRealMethod().when(this.runs)
+                .consumeContinuation(eq(RUN_ID), eq("call-a"), eq("dispatch-a"), anyLong());
+
+        assertThat(start("dispatch-a").outcome()).isEqualTo("DISPATCHED");
+        this.drives.getFirst().run();
+
+        assertThat(this.outcomes).containsExactly("CONSUME_UNAVAILABLE");
+        assertThat(this.driveCalls.get()).isEqualTo(1);
+        PendingToolCall afterDriver = this.memory.pendingRaw(RUN_ID, "call-a");
+        assertThat(afterDriver.getContinuationStartedId()).isEqualTo("dispatch-a");
+        assertThat(afterDriver.getContinuationDrivenId()).isEqualTo("dispatch-a");
+        assertThat(afterDriver.getContinuationConsumedId()).isNull();
+
+        RecoveryCoordinator fresh = buildCoordinator();
+        assertThat(fresh.executeContinuation(SESSION, RUN_ID,
+                RecoveryCoordinator.ContinuationCause.FRONTEND_RESULT, "dispatch-a").outcome())
+                .isEqualTo("DISPATCHED");
+        this.drives.get(1).run();
+
+        assertThat(this.outcomes).containsExactly("CONSUME_UNAVAILABLE", "REPAIRED");
+        assertThat(this.driveCalls.get()).as("跨进程 repair 不得再次调用模型").isEqualTo(1);
+        assertThat(this.memory.pendingRaw(RUN_ID, "call-a").getContinuationConsumedId())
+                .isEqualTo("dispatch-a");
+    }
+
+    @Test
+    void mixedDrivenOldAndNewWonRepairsOldThenDrivesNew() {
+        seedOwnStartedDriven("call-old", "dispatch-a");
+        seedFrontend("call-new", null, 0L);
+
+        assertThat(start("dispatch-a").outcome()).isEqualTo("DISPATCHED");
+        this.drives.getFirst().run();
+
+        assertThat(this.outcomes).containsExactly("CONTINUED");
+        assertThat(this.driveCalls.get()).isEqualTo(1);
+        assertThat(this.memory.pendingRaw(RUN_ID, "call-old").getContinuationConsumedId())
+                .isEqualTo("dispatch-a");
+        assertThat(this.memory.pendingRaw(RUN_ID, "call-new").getContinuationConsumedId())
+                .isEqualTo("dispatch-a");
     }
 
     @Test
@@ -339,6 +433,37 @@ class RecoveryCoordinatorContinuationClaimTest {
         pending.setContinuationStartedId(dispatchId);
         pending.setContinuationStartedAtMs(System.currentTimeMillis());
         this.memory.putPending(RUN_ID, pending);
+    }
+
+    private void seedOwnStartedDriven(String toolCallId, String dispatchId) {
+        seedOwnStarted(toolCallId, dispatchId);
+        PendingToolCall seeded = this.memory.pendingRaw(RUN_ID, toolCallId);
+        seeded.setContinuationDrivenId(dispatchId);
+        this.memory.putPending(RUN_ID, seeded);
+    }
+
+    @Test
+    void drivenWriteFailureKeepsUnknownWithoutConsumeOrRedrive() {
+        seedFrontend("call-a", null, 0L);
+        doReturn(new RunStore.ContinuationDriven(RunStore.ContinuationDrivenOutcome.UNAVAILABLE, "TEST"))
+                .when(this.runs).markContinuationDriven(eq(RUN_ID), anyList(), eq("dispatch-a"), anyLong(), any());
+
+        assertThat(start("dispatch-a").outcome()).isEqualTo("DISPATCHED");
+        this.drives.getFirst().run();
+
+        assertThat(this.outcomes).containsExactly("CONSUME_UNAVAILABLE");
+        assertThat(this.driveCalls.get()).as("drive 已成功一次但 driven 未落库").isEqualTo(1);
+        PendingToolCall after = this.memory.pendingRaw(RUN_ID, "call-a");
+        assertThat(after.getContinuationStartedId()).isEqualTo("dispatch-a");
+        assertThat(after.getContinuationDrivenId()).isNull();
+        assertThat(after.getContinuationConsumedId()).isNull();
+
+        assertThat(start("dispatch-a").outcome()).isEqualTo("DISPATCHED");
+        this.drives.get(1).run();
+        assertThat(this.outcomes).as("无 driven 只能 UNKNOWN，不 consume 不 REPAIRED 不重驱")
+                .containsExactly("CONSUME_UNAVAILABLE", "UNAVAILABLE");
+        assertThat(this.driveCalls.get()).isEqualTo(1);
+        assertThat(this.memory.pendingRaw(RUN_ID, "call-a").getContinuationConsumedId()).isNull();
     }
 
     private void advanceStale(String toolCallId) {
@@ -380,9 +505,9 @@ class RecoveryCoordinatorContinuationClaimTest {
                 RecoveryCoordinator.ContinuationCause.FRONTEND_RESULT, dispatchId);
     }
 
-    private RecoveryExecutionResult startRepair(String dispatchId) {
+    private RecoveryExecutionResult startTimeout(String dispatchId) {
         return this.coordinator.executeContinuation(SESSION, RUN_ID,
-                RecoveryCoordinator.ContinuationCause.FRONTEND_RESULT, dispatchId, true);
+                RecoveryCoordinator.ContinuationCause.FRONTEND_TIMEOUT, dispatchId);
     }
 
     private void seedConsumed(String toolCallId) {

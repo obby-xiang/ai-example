@@ -193,6 +193,16 @@ public class RunStore {
     private static final int RECOVERY_RECONCILE_BATCH = 64;
 
     /**
+     * 全局恢复索引的 run 级容量上限：满时只拒绝新增 member，既有 member 更新与 score-CAS 清理仍允许。
+     */
+    public static final int RECOVERY_DUE_CAPACITY = 10000;
+
+    /**
+     * 后台扫描单批最多读取的恢复候选数。
+     */
+    public static final int RECOVERY_DUE_BATCH_MAX = 100;
+
+    /**
      * 持久化快照的严格读取器：字段拼错（出现未知键）必须解析失败，不得静默忽略。
      */
     private static final ObjectReader SNAPSHOT_READER = AiJsonUtils.OBJECT_MAPPER
@@ -238,11 +248,34 @@ public class RunStore {
             return 0
             """, Long.class);
 
+    /**
+     * 恢复索引登记：ZSCORE 先行；只有新增 member 才检查容量上限；TTL 只增不缩。
+     * ARGV: member, dueAt, ttlMs, capacity。返回 1 成功、-1 容量满。
+     */
+    private static final RedisScript<Long> RECOVERY_MARK_DUE_SCRIPT = new DefaultRedisScript<>("""
+            -- RECOVERY_MARK_DUE
+            local existing = redis.call('ZSCORE', KEYS[1], ARGV[1])
+            if not existing then
+              local count = redis.call('ZCARD', KEYS[1])
+              if count >= tonumber(ARGV[4]) then return -1 end
+            end
+            redis.call('ZADD', KEYS[1], ARGV[2], ARGV[1])
+            local currentTtl = redis.call('PTTL', KEYS[1])
+            local targetTtl = tonumber(ARGV[3])
+            if currentTtl < targetTtl then redis.call('PEXPIRE', KEYS[1], targetTtl) end
+            return 1
+            """, Long.class);
+
+    /**
+     * 后台 defer：仅当 member 当前 score 等于读取值、新 score 严格更晚且 member 仍存在（ZADD XX）；
+     * 不修改键 TTL，后台扫描不得延长业务生命周期。
+     */
     private static final RedisScript<Long> RECOVERY_DEFER_SCRIPT = new DefaultRedisScript<>("""
+            -- RECOVERY_DEFER
             local current = redis.call('ZSCORE', KEYS[1], ARGV[3])
             if not current or tonumber(current) ~= tonumber(ARGV[1]) then return 0 end
-            redis.call('ZADD', KEYS[1], ARGV[2], ARGV[3])
-            if tonumber(ARGV[4]) > 0 then redis.call('PEXPIRE', KEYS[1], ARGV[4]) end
+            if tonumber(ARGV[2]) <= tonumber(current) then return 0 end
+            redis.call('ZADD', KEYS[1], 'XX', ARGV[2], ARGV[3])
             return 1
             """, Long.class);
 
@@ -252,6 +285,10 @@ public class RunStore {
             redis.call('ZREM', KEYS[1], ARGV[2])
             return 1
             """, Long.class);
+
+    private static final long RECOVERY_DEFER_TRANSIENT_MS = 30_000L;
+
+    private static final long RECOVERY_DEFER_UNKNOWN_MS = 60_000L;
 
     private final AtomicLong recoveryReconcileOffset = new AtomicLong();
 
@@ -1131,12 +1168,13 @@ public class RunStore {
             """, List.class);
 
     /**
-     * 前端结局的 continuation 认领（跨实例唯一）：只接受 FRONTEND_RESULT/FRONTEND_CANCELLED，
+     * 前端结局/超时的 continuation 认领（跨实例唯一）：只接受 FRONTEND_RESULT/FRONTEND_CANCELLED/TIMEOUT，
      * 且 continuationId 为空或已超过 {@link #CONTINUATION_STALE_MS}；写认领并刷新 pending TTL。
+     * started 存在返回 STARTED；started 空但 driven 非空按数据异常拒绝。
      * <p>KEYS：pending、会话 claim；ARGV：field、dispatchId、nowMs、ttlMs、staleMs、期望会话 claim（{@code -} = 不校验）。
      */
     private static final RedisScript<List> CLAIM_CONTINUATION_SCRIPT = new DefaultRedisScript<>("""
-            -- CONTINUATION_CLAIM: frontend 结局的跨实例唯一 continuation 认领
+            -- CONTINUATION_CLAIM: frontend 结局/超时的跨实例唯一 continuation 认领
             local field = ARGV[1]
             if ARGV[6] ~= '-' and redis.call('GET', KEYS[2]) ~= ARGV[6] then return {0, 'CLAIM_LOST'} end
             local raw = redis.call('HGET', KEYS[1], field)
@@ -1144,11 +1182,15 @@ public class RunStore {
             local ok, obj = pcall(cjson.decode, raw)
             if not ok or type(obj) ~= 'table' then return {0, 'BAD_PENDING'} end
             local status = obj['status']
-            if status ~= 'FRONTEND_RESULT' and status ~= 'FRONTEND_CANCELLED' then return {0, 'NOT_CONSUMABLE'} end
+            if status ~= 'FRONTEND_RESULT' and status ~= 'FRONTEND_CANCELLED' and status ~= 'TIMEOUT' then
+              return {0, 'NOT_CONSUMABLE'}
+            end
             local consumed = obj['continuationConsumedId']
             if consumed ~= nil and consumed ~= cjson.null and consumed ~= '' then return {0, 'CONSUMED'} end
             local started = obj['continuationStartedId']
             if started ~= nil and started ~= cjson.null and started ~= '' then return {0, 'STARTED'} end
+            local driven = obj['continuationDrivenId']
+            if driven ~= nil and driven ~= cjson.null and driven ~= '' then return {0, 'DRIVEN_WITHOUT_STARTED'} end
             local cid = obj['continuationId']
             local at = tonumber(obj['continuationAtMs']) or 0
             if cid ~= nil and cid ~= cjson.null and cid ~= '' then
@@ -1162,7 +1204,7 @@ public class RunStore {
             """, List.class);
 
     /**
-     * 释放 continuation 认领：仅当持久化 continuationId 仍等于本 dispatchId 时清除。
+     * 释放 continuation 认领：仅当持久化 continuationId 仍等于本 dispatchId 且尚未 started/driven 时清除。
      * <p>KEYS：pending；ARGV：field、dispatchId、ttlMs。
      */
     private static final RedisScript<List> RELEASE_CONTINUATION_SCRIPT = new DefaultRedisScript<>("""
@@ -1173,6 +1215,8 @@ public class RunStore {
             if not ok or type(obj) ~= 'table' then return {0, 'BAD_PENDING'} end
             local started = obj['continuationStartedId']
             if started ~= nil and started ~= cjson.null and started ~= '' then return {0, 'STARTED'} end
+            local driven = obj['continuationDrivenId']
+            if driven ~= nil and driven ~= cjson.null and driven ~= '' then return {0, 'DRIVEN'} end
             if tostring(obj['continuationId']) ~= ARGV[2] then return {0, 'NOT_OWNER'} end
             obj['continuationId'] = cjson.null
             obj['continuationAtMs'] = 0
@@ -1182,7 +1226,7 @@ public class RunStore {
             """, List.class);
 
     /**
-     * 按 dispatchId 原子写“已消费”事实：仅当活跃认领仍是本 dispatchId 且尚未消费时写入；
+     * 按 dispatchId 原子写“已消费”事实：必须满足 started == dispatch 且 driven == dispatch 且尚未消费；
      * 已由本 dispatch 消费时幂等成功，已由他人消费时拒绝（不覆盖）。释放脚本不清除该事实。
      * <p>KEYS：pending；ARGV：field、dispatchId、nowMs、ttlMs。
      */
@@ -1198,11 +1242,13 @@ public class RunStore {
               return {0, 'CONSUMED_BY_OTHER'}
             end
             local started = obj['continuationStartedId']
-            local owner = tostring(obj['continuationId']) == ARGV[2]
-            if started ~= nil and started ~= cjson.null and started ~= '' then
-              owner = tostring(started) == ARGV[2]
+            if started == nil or started == cjson.null or started == '' or tostring(started) ~= ARGV[2] then
+              return {0, 'NOT_OWNER'}
             end
-            if not owner then return {0, 'NOT_OWNER'} end
+            local driven = obj['continuationDrivenId']
+            if driven == nil or driven == cjson.null or driven == '' or tostring(driven) ~= ARGV[2] then
+              return {0, 'NOT_DRIVEN'}
+            end
             obj['continuationConsumedId'] = ARGV[2]
             obj['continuationConsumedAtMs'] = tonumber(ARGV[3])
             redis.call('HSET', KEYS[1], ARGV[1], cjson.encode(obj))
@@ -1212,7 +1258,8 @@ public class RunStore {
 
     /**
      * 一次性 drive started 门：对本次实际赢得的全部 toolCallIds，在同一 pending HASH 内原子校验后统一写入。
-     * 任一条缺失/损坏/非前端结局/已他人 started/已他人 consumed/活跃认领不属于本 dispatch，则整批不写。
+     * 任一条缺失/损坏/非可消费状态/已他人 started/已他人 consumed/活跃认领不属于本 dispatch，
+     * 或数据异常（started 空 driven 非空、同 dispatch started 但 driven 异主），则整批不写。
      * 同 dispatch 重复写幂等成功。KEYS：pending、会话 claim；
      * ARGV：dispatchId、nowMs、ttlMs、期望会话 claim（{@code -} = 不校验）、toolCallId...
      */
@@ -1230,7 +1277,7 @@ public class RunStore {
               local ok, obj = pcall(cjson.decode, raw)
               if not ok or type(obj) ~= 'table' then return {0, 'BAD_PENDING', field} end
               local status = obj['status']
-              if status ~= 'FRONTEND_RESULT' and status ~= 'FRONTEND_CANCELLED' then
+              if status ~= 'FRONTEND_RESULT' and status ~= 'FRONTEND_CANCELLED' and status ~= 'TIMEOUT' then
                 return {0, 'NOT_CONSUMABLE', field}
               end
               local consumed = obj['continuationConsumedId']
@@ -1240,7 +1287,15 @@ public class RunStore {
                 local started = obj['continuationStartedId']
                 if started ~= nil and started ~= cjson.null and started ~= '' then
                   if tostring(started) ~= dispatchId then return {0, 'STARTED_BY_OTHER', field} end
+                  local driven = obj['continuationDrivenId']
+                  if driven ~= nil and driven ~= cjson.null and driven ~= '' and tostring(driven) ~= dispatchId then
+                    return {0, 'DRIVEN_BY_OTHER', field}
+                  end
                 else
+                  local driven = obj['continuationDrivenId']
+                  if driven ~= nil and driven ~= cjson.null and driven ~= '' then
+                    return {0, 'DRIVEN_WITHOUT_STARTED', field}
+                  end
                   if tostring(obj['continuationId']) ~= dispatchId then return {0, 'NOT_OWNER', field} end
                   obj['continuationStartedId'] = dispatchId
                   obj['continuationStartedAtMs'] = nowMs
@@ -1253,6 +1308,53 @@ public class RunStore {
             end
             redis.call('PEXPIRE', KEYS[1], ttl)
             return {1, 'STARTED', ''}
+            """, List.class);
+
+    /**
+     * drive driven 门：对本次实际赢得且 drive 已返回 CONTINUED/PARKED 的全部 toolCallIds，
+     * 在同一 pending HASH 内原子校验后统一写 continuationDrivenId。
+     * 任一条缺失/损坏/非可消费状态/已 consumed/started 为空/started 异主/driven 异主则整批不写；
+     * 同 dispatch 重复写幂等成功。KEYS：pending、会话 claim；
+     * ARGV：dispatchId、nowMs、ttlMs、期望会话 claim（{@code -} = 不校验）、toolCallId...
+     */
+    private static final RedisScript<List> MARK_CONTINUATION_DRIVEN_SCRIPT = new DefaultRedisScript<>("""
+            -- CONTINUATION_DRIVEN: 真实 drive 成功后的 driven 持久事实，整批校验通过后统一写
+            local dispatchId = ARGV[1]
+            local ttl = ARGV[3]
+            if ARGV[4] ~= '-' and redis.call('GET', KEYS[2]) ~= ARGV[4] then return {0, 'CLAIM_LOST', ''} end
+            local updates = {}
+            for i = 5, #ARGV do
+              local field = ARGV[i]
+              local raw = redis.call('HGET', KEYS[1], field)
+              if not raw then return {0, 'MISSING', field} end
+              local ok, obj = pcall(cjson.decode, raw)
+              if not ok or type(obj) ~= 'table' then return {0, 'BAD_PENDING', field} end
+              local status = obj['status']
+              if status ~= 'FRONTEND_RESULT' and status ~= 'FRONTEND_CANCELLED' and status ~= 'TIMEOUT' then
+                return {0, 'NOT_CONSUMABLE', field}
+              end
+              local consumed = obj['continuationConsumedId']
+              if consumed ~= nil and consumed ~= cjson.null and consumed ~= '' then
+                return {0, 'CONSUMED', field}
+              end
+              local started = obj['continuationStartedId']
+              if started == nil or started == cjson.null or started == '' then
+                return {0, 'NOT_STARTED', field}
+              end
+              if tostring(started) ~= dispatchId then return {0, 'NOT_OWNER', field} end
+              local driven = obj['continuationDrivenId']
+              if driven ~= nil and driven ~= cjson.null and driven ~= '' then
+                if tostring(driven) ~= dispatchId then return {0, 'DRIVEN_BY_OTHER', field} end
+              else
+                obj['continuationDrivenId'] = dispatchId
+                updates[#updates + 1] = {field, cjson.encode(obj)}
+              end
+            end
+            for _, update in ipairs(updates) do
+              redis.call('HSET', KEYS[1], update[1], update[2])
+            end
+            redis.call('PEXPIRE', KEYS[1], ttl)
+            return {1, 'DRIVEN', ''}
             """, List.class);
 
     /**
@@ -2144,42 +2246,16 @@ public class RunStore {
     }
 
     /**
-     * 把终态 outbox 纳入<b>现有</b> {@code ai:recovery:due} 有界发现面：下一次恢复发现面
-     * （{@code ai:recovery:due} 分页）会看到它，由 RecoveryCoordinator continuation 推进 relay；
-     * 不新增周期扫描或线程。
+     * 终态提交前把 outbox 纳入全局恢复索引；全局索引失败/容量满必须阻断提交（失败关闭），
+     * 身份窄索引由 {@link #markRecoveryDue} 尽力登记。
      */
-    private void markTerminalOutboxDue(RunSnapshot snapshot, Duration ttl) {
+    private void markTerminalOutboxDue(RunSnapshot snapshot) {
         long tenantId = snapshot.getTenantId();
         long userId = snapshot.getUserId();
         if (!TenantKeyScope.hasIdentity(tenantId, userId)) {
             return;
         }
-        String member = RunKeyScope.indexMember(tenantId, userId, snapshot.getRunId());
-        String ttlMs = String.valueOf(ttl.toMillis());
-        String dueAt = String.valueOf(Math.max(0L, snapshot.getUpdatedAtMs()));
-        try {
-            this.redis.execute(ZSET_INDEX_REGISTER_SCRIPT, List.of(RECOVERY_DUE_INDEX), dueAt, member, ttlMs);
-            this.redis.execute(ZSET_INDEX_REGISTER_SCRIPT, List.of(identityRecoveryDueKey(tenantId, userId)),
-                    dueAt, snapshot.getRunId(), ttlMs);
-        } catch (RuntimeException ex) {
-            log.warn("terminal outbox discovery index write failed runId={} (relay still retried by resume entry)",
-                    snapshot.getRunId(), ex);
-        }
-    }
-
-    /**
-     * relay 完成后把终态轮从发现面摘除（幂等；失败只 WARN）。
-     */
-    public void clearTerminalOutboxDue(String runId, long tenantId, long userId) {
-        if (StringUtils.isBlank(runId) || !TenantKeyScope.hasIdentity(tenantId, userId)) {
-            return;
-        }
-        try {
-            this.redis.opsForZSet().remove(RECOVERY_DUE_INDEX, RunKeyScope.indexMember(tenantId, userId, runId));
-            this.redis.opsForZSet().remove(identityRecoveryDueKey(tenantId, userId), runId);
-        } catch (RuntimeException ex) {
-            log.warn("terminal outbox discovery index cleanup failed runId={} (TTL bounds it)", runId, ex);
-        }
+        markRecoveryDue(tenantId, userId, snapshot.getRunId(), Math.max(0L, snapshot.getUpdatedAtMs()));
     }
 
     /**
@@ -2208,7 +2284,7 @@ public class RunStore {
             snapshot.setUpdatedAtMs(System.currentTimeMillis());
             Duration ttl = ttlFor(runId);
             // 先登记发现面再提交：即使提交成功后进程崩溃，恢复发现面仍能看到待 relay 的轮次。
-            markTerminalOutboxDue(snapshot, ttl);
+            markTerminalOutboxDue(snapshot);
             Long result = executeTerminalCommit(snapshot, uiSnapshotJson, snapshotVersion, outboxJson, epoch, ttl, false);
             if (result < 0L) {
                 return TerminalCommitResult.STALE_EPOCH;
@@ -2261,7 +2337,7 @@ public class RunStore {
         snapshot.setUpdatedAtMs(System.currentTimeMillis());
         Duration ttl = ttlFor(runId);
         // 与普通提交同序：先登记发现面，再执行脚本；拒写/冲突留下的 ABSENT due 由恢复发现面观察。
-        markTerminalOutboxDue(snapshot, ttl);
+        markTerminalOutboxDue(snapshot);
         Long result;
         try {
             result = executeTerminalCommit(snapshot, uiSnapshotJson, snapshotVersion, outboxJson, epoch, ttl, true);
@@ -2670,6 +2746,12 @@ public class RunStore {
                 && !isClaimWritePermitted(runId, effectiveClaim, "run snapshot (conditional create)")) {
             return false;
         }
+        if (!RunSnapshot.isTerminal(snapshot.getStatus())
+                && TenantKeyScope.hasIdentity(snapshot.getTenantId(), snapshot.getUserId())
+                && readRunSnapshotRaw(runId) == null) {
+            markRecoveryDue(snapshot.getTenantId(), snapshot.getUserId(), runId,
+                    recoveryDueAt(snapshot.getUpdatedAtMs()));
+        }
         long epoch = heldRunEpoch(runId);
         if (epoch > 0L) {
             snapshot.setRunEpoch(epoch);
@@ -2680,18 +2762,7 @@ public class RunStore {
         // 条件创建同样预留创建节点的节流位：afterSnapshotWrite 的 RUNNING 节流拍据此跳过，
         // 由下面的创建节点补写统一执行（避免同一笔写两次）。
         primeRunIndexRepair(snapshot, runId);
-        Long created;
-        try {
-            created = epoch > 0L
-                    ? this.redis.execute(FENCED_CREATE_IF_ABSENT_SCRIPT,
-                    List.of(runKey(runId), fenceKey(runId), runStateKey(runId), claimKeyForRun(runId)), json,
-                    String.valueOf(epoch), String.valueOf(ttl.toMillis()), state, claimExpected(effectiveClaim))
-                    : this.redis.execute(CREATE_IF_ABSENT_SCRIPT,
-                    List.of(runKey(runId), runStateKey(runId), claimKeyForRun(runId)), json,
-                    String.valueOf(ttl.toMillis()), state, claimExpected(effectiveClaim));
-        } catch (Exception ex) {
-            throw new AiStateUnavailableException("Failed to write run snapshot " + runId, ex);
-        }
+        Long created = executeCreateIfAbsent(runId, json, ttl, state, epoch, effectiveClaim);
         if (created == null) {
             // 生产脚本恒回 0/1；null 只可能来自"脚本没被执行"（替身未建模）。条件语义此时不可判定 ⇒
             // 按未创建处理：调用方改读并发那一份，读不到就失败关闭（绝不退回无条件写）。
@@ -2701,7 +2772,9 @@ public class RunStore {
         }
         if (created <= 0L) {
             // 已有快照（并发创建者/已恢复过）：本方法没有写入，也<b>不得</b>用调用方快照盲补索引
-            // （调用方可能是另一身份；索引必须来自实际记录并校验 owner）。
+            // （调用方可能是另一身份；索引必须来自实际记录并校验 owner）。先行登记的 member 不回滚：
+            // 该 score 不证明本次调用拥有该 run，删除会误删并发成功者的有效发现面；多余 member 由其他
+            // 写入更新，或由 Sweeper 按权威快照安全 defer/清理。
             return false;
         }
         afterSnapshotWrite(snapshot, runId);
@@ -2711,6 +2784,21 @@ public class RunStore {
             addRunIndexBestEffort(snapshot, runId);
         }
         return true;
+    }
+
+    private Long executeCreateIfAbsent(String runId, String json, Duration ttl, String state, long epoch,
+                                       ClaimToken effectiveClaim) {
+        try {
+            return epoch > 0L
+                    ? this.redis.execute(FENCED_CREATE_IF_ABSENT_SCRIPT,
+                    List.of(runKey(runId), fenceKey(runId), runStateKey(runId), claimKeyForRun(runId)), json,
+                    String.valueOf(epoch), String.valueOf(ttl.toMillis()), state, claimExpected(effectiveClaim))
+                    : this.redis.execute(CREATE_IF_ABSENT_SCRIPT,
+                    List.of(runKey(runId), runStateKey(runId), claimKeyForRun(runId)), json,
+                    String.valueOf(ttl.toMillis()), state, claimExpected(effectiveClaim));
+        } catch (Exception ex) {
+            throw new AiStateUnavailableException("Failed to write run snapshot " + runId, ex);
+        }
     }
 
     /**
@@ -2918,6 +3006,11 @@ public class RunStore {
         if (effectiveClaim != null && !isClaimWritePermitted(runId, effectiveClaim, "run snapshot")) {
             return false;
         }
+        if (Objects.equals(RunSnapshot.SUSPENDED, snapshot.getStatus())
+                && TenantKeyScope.hasIdentity(snapshot.getTenantId(), snapshot.getUserId())) {
+            markRecoveryDue(snapshot.getTenantId(), snapshot.getUserId(), runId,
+                    recoveryDueAt(snapshot.getUpdatedAtMs()));
+        }
         long epoch = heldRunEpoch(runId);
         if (epoch > 0L) {
             snapshot.setRunEpoch(epoch);
@@ -2940,23 +3033,8 @@ public class RunStore {
             }
         } else {
             // 无租约（NEVER_HELD）：保留 plain 写与取消守卫；lease-less 观测只属于这一支。
-            warnIfFenceIsAhead(runId);
-            try {
-                if (guardedStatus) {
-                    if (!isTerminalSetIfNotCancelled(runId, json, state, effectiveClaim)) {
-                        log.warn("{} refused snapshot write runId={} (snapshot already "
-                                + "cancelled: not overwriting CANCELLED, no index/lease change)", snapshot.getStatus(), runId);
-                        return false;
-                    }
-                } else {
-                    // CANCELLED 自己的写：先落轻量状态键、再落快照。
-                    // 顺序刻意是"状态键在前"：若快照写失败而状态键已写，残留的是 CANCELLED ——
-                    // 守卫会继续拒绝所有非取消写（安全方向）；反过来（快照 CANCELLED、状态键还是旧
-                    // 的非取消值）会让后续写把取消翻案。快照失败时回滚状态键，异常照旧上抛。
-                    writeCancelStateThenSnapshot(runId, json, state);
-                }
-            } catch (Exception ex) {
-                throw new AiStateUnavailableException("Failed to write run snapshot " + runId, ex);
+            if (!isPlainPersisted(runId, snapshot, guardedStatus, json, state, effectiveClaim)) {
+                return false;
             }
         }
         // T2b-D#1：快照持久化成功后联动 session → current 轮索引（全部走本方法这一唯一通道，
@@ -2965,6 +3043,29 @@ public class RunStore {
         // （否则整条回答静默消失）。终态照旧清除（取消后不留索引）。
         // 终态分支统一走判定函数（不散点比对字面量）。
         afterSnapshotWrite(snapshot, runId);
+        return true;
+    }
+
+    private boolean isPlainPersisted(String runId, RunSnapshot snapshot, boolean guardedStatus, String json,
+                                     String state, ClaimToken effectiveClaim) {
+        warnIfFenceIsAhead(runId);
+        try {
+            if (guardedStatus) {
+                if (!isTerminalSetIfNotCancelled(runId, json, state, effectiveClaim)) {
+                    log.warn("{} refused snapshot write runId={} (snapshot already "
+                            + "cancelled: not overwriting CANCELLED, no index/lease change)", snapshot.getStatus(), runId);
+                    return false;
+                }
+            } else {
+                // CANCELLED 自己的写：先落轻量状态键、再落快照。
+                // 顺序刻意是"状态键在前"：若快照写失败而状态键已写，残留的是 CANCELLED ——
+                // 守卫会继续拒绝所有非取消写（安全方向）；反过来（快照 CANCELLED、状态键还是旧
+                // 的非取消值）会让后续写把取消翻案。快照失败时回滚状态键，异常照旧上抛。
+                writeCancelStateThenSnapshot(runId, json, state);
+            }
+        } catch (Exception ex) {
+            throw new AiStateUnavailableException("Failed to write run snapshot " + runId, ex);
+        }
         return true;
     }
 
@@ -3174,12 +3275,12 @@ public class RunStore {
             this.redis.execute(ZSET_INDEX_REGISTER_SCRIPT, List.of(listKey),
                     String.valueOf(Math.max(0L, snapshot.getUpdatedAtMs())), runId, ttlMs);
             if (RunSnapshot.isTerminal(snapshot.getStatus())) {
-                this.redis.opsForZSet().remove(RECOVERY_DUE_INDEX, member);
-                this.redis.opsForZSet().remove(identityDueKey, runId);
+                if (readTerminalOutbox(runId) == null) {
+                    this.redis.opsForZSet().remove(RECOVERY_DUE_INDEX, member);
+                    this.redis.opsForZSet().remove(identityDueKey, runId);
+                }
             } else {
-                String dueAt = String.valueOf(recoveryDueAt(snapshot.getUpdatedAtMs()));
-                this.redis.execute(ZSET_INDEX_REGISTER_SCRIPT, List.of(RECOVERY_DUE_INDEX), dueAt, member, ttlMs);
-                this.redis.execute(ZSET_INDEX_REGISTER_SCRIPT, List.of(identityDueKey), dueAt, runId, ttlMs);
+                markRecoveryDue(tenantId, userId, runId, recoveryDueAt(snapshot.getUpdatedAtMs()));
             }
         } catch (Exception ex) {
             log.warn("run recovery/list index backfill failed runId={} (later writes self-heal)", runId, ex);
@@ -3199,7 +3300,128 @@ public class RunStore {
     }
 
     /**
-     * 只有成员仍以本次读取的 score 存在才推迟；全局与身份恢复索引都在各自 Lua 内续期。
+     * 恢复索引先行登记：单键 Lua 完成容量检查、ZADD 与 TTL 只增；全局索引失败/容量满直接失败关闭。
+     * 身份窄索引只作请求侧派生发现面，写失败仅 WARN（全局索引才是后台恢复权威）。
+     */
+    public void markRecoveryDue(long tenantId, long userId, String runId, long dueAtMs) {
+        if (!TenantKeyScope.hasIdentity(tenantId, userId) || StringUtils.isBlank(runId)) {
+            throw new IllegalArgumentException("Recovery due requires valid identity and runId");
+        }
+        String member = RunKeyScope.indexMember(tenantId, userId, runId);
+        String due = String.valueOf(Math.max(0L, dueAtMs));
+        String ttlMs = String.valueOf(ttlFor(runId).toMillis());
+        try {
+            Long result = this.redis.execute(RECOVERY_MARK_DUE_SCRIPT, List.of(RECOVERY_DUE_INDEX),
+                    member, due, ttlMs, String.valueOf(RECOVERY_DUE_CAPACITY));
+            if (result == null || result <= 0L) {
+                throw new AiStateUnavailableException("Recovery due index rejected runId=" + runId
+                        + " result=" + result);
+            }
+        } catch (AiStateUnavailableException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            throw new AiStateUnavailableException("Failed to mark recovery due runId=" + runId, ex);
+        }
+        try {
+            Long identity = this.redis.execute(RECOVERY_MARK_DUE_SCRIPT,
+                    List.of(identityRecoveryDueKey(tenantId, userId)), runId, due, ttlMs,
+                    String.valueOf(RECOVERY_DUE_CAPACITY));
+            if (identity == null || identity <= 0L) {
+                log.warn("identity recovery due write rejected runId={} result={}", runId, identity);
+            }
+        } catch (RuntimeException ex) {
+            log.warn("identity recovery due write failed runId={}", runId, ex);
+        }
+    }
+
+    /**
+     * 当前写者的 pending/decision/前端结果/TIMEOUT 写前索引先行：索引失败/容量满直接失败关闭。
+     */
+    private void markRecoveryDueForStateWrite(String runId) {
+        TenantUser identity = RequestContextUtils.currentOrNull();
+        if (identity == null || !TenantKeyScope.hasIdentity(identity.tenantId(), identity.userId())) {
+            throw new AiStateUnavailableException("Cannot mark recovery due without owner identity runId=" + runId);
+        }
+        markRecoveryDue(identity.tenantId(), identity.userId(), runId, System.currentTimeMillis());
+    }
+
+    /**
+     * 后台 defer：score-CAS + 严格前移 + ZADD XX；不复活、不回退、不写 TTL。
+     */
+    public boolean isRecoveryCandidateDeferred(RecoveryCandidate candidate, long nextDueAtMs) {
+        if (candidate == null || StringUtils.isBlank(candidate.rawMember())
+                || nextDueAtMs <= candidate.dueAtMs()) {
+            return false;
+        }
+        try {
+            Long result = this.redis.execute(RECOVERY_DEFER_SCRIPT, List.of(RECOVERY_DUE_INDEX),
+                    String.valueOf(candidate.dueAtMs()), String.valueOf(nextDueAtMs), candidate.rawMember());
+            return result != null && result > 0L;
+        } catch (RuntimeException ex) {
+            log.warn("recovery candidate defer failed member={}", candidate.rawMember(), ex);
+            return false;
+        }
+    }
+
+    /**
+     * score-CAS 清理：只允许 TERMINAL_SETTLED 调用；score 已变化或 member 已删返回 false，
+     * 不复活、不延寿。
+     */
+    public boolean isRecoveryCandidateRemoved(RecoveryCandidate candidate) {
+        if (candidate == null || StringUtils.isBlank(candidate.rawMember())) {
+            return false;
+        }
+        try {
+            Long removed = this.redis.execute(RECOVERY_REMOVE_SCRIPT, List.of(RECOVERY_DUE_INDEX),
+                    String.valueOf(candidate.dueAtMs()), candidate.rawMember());
+            if (removed == null || removed <= 0L) {
+                return false;
+            }
+            if (candidate.ref() != null) {
+                try {
+                    this.redis.execute(RECOVERY_REMOVE_SCRIPT,
+                            List.of(identityRecoveryDueKey(candidate.ref().tenantId(), candidate.ref().userId())),
+                            String.valueOf(candidate.dueAtMs()), candidate.ref().runId());
+                } catch (RuntimeException ex) {
+                    log.warn("identity recovery candidate cleanup failed runId={}", candidate.ref().runId(), ex);
+                }
+            }
+            return true;
+        } catch (RuntimeException ex) {
+            log.warn("recovery candidate cleanup failed member={}", candidate.rawMember(), ex);
+            return false;
+        }
+    }
+
+    /**
+     * 恢复扫描的 lease 复核时刻：无 lease 返回 now；有效 PTTL 返回 now+PTTL；
+     * 无 TTL 或读取异常失败关闭，不伪造活跃。
+     */
+    public long runLeaseReviewAtMs(String runId, long nowMs) {
+        if (StringUtils.isBlank(runId)) {
+            throw new IllegalArgumentException("runId is required");
+        }
+        Long pttl;
+        try {
+            pttl = this.redis.getExpire(runLeaseKey(runId), TimeUnit.MILLISECONDS);
+        } catch (RuntimeException ex) {
+            throw new AiStateUnavailableException("Failed to read run lease PTTL runId=" + runId, ex);
+        }
+        if (pttl == null) {
+            throw new AiStateUnavailableException("Run lease PTTL returned no result runId=" + runId);
+        }
+        if (pttl == -2L) {
+            return nowMs;
+        }
+        if (pttl < 0L) {
+            throw new AiStateUnavailableException("Run lease has no TTL runId=" + runId);
+        }
+        long review = nowMs + pttl;
+        return review < nowMs ? Long.MAX_VALUE : review;
+    }
+
+    /**
+     * 只有成员仍以本次读取的 score 存在才推迟；不写 TTL。
      */
     public boolean isRecoveryCandidateDeferred(String runId, long tenantId, long userId, long expectedDueAtMs,
                                                long nextDueAtMs) {
@@ -5135,20 +5357,30 @@ public class RunStore {
 
     }
 
-    public record RecoveryCandidate(RunKeyScope.IndexRef ref, long dueAtMs) {
+    /**
+     * 恢复候选：rawMember 保留原始 ZSET 成员（非法成员 ref=null，仍可 score-CAS defer）；
+     * dueAtMs 是本次读取的 score，后续 defer/remove 必须用它做 CAS。
+     */
+    public record RecoveryCandidate(String rawMember, RunKeyScope.IndexRef ref, long dueAtMs) {
+
+        public RecoveryCandidate(RunKeyScope.IndexRef ref, long dueAtMs) {
+            this(ref == null ? null : RunKeyScope.indexMember(ref.tenantId(), ref.userId(), ref.runId()),
+                    ref, dueAtMs);
+        }
     }
 
     /**
-     * 候选连同本次 score 返回，后续 defer/remove 必须以它做 CAS。
+     * 候选连同本次 score 返回；limit 归一为 1..{@value #RECOVERY_DUE_BATCH_MAX}。
      */
     public List<RecoveryCandidate> recoveryDueRecords(long nowMs, int limit) {
-        if (this.redis == null || limit <= 0) {
+        if (this.redis == null) {
             return List.of();
         }
+        int effective = Math.min(RECOVERY_DUE_BATCH_MAX, Math.max(1, limit));
         TenantUser current = RequestContextUtils.currentOrNull();
         String key = current == null ? RECOVERY_DUE_INDEX : identityRecoveryDueKey(current.tenantId(), current.userId());
         Set<ZSetOperations.TypedTuple<String>> members = this.redis.opsForZSet().rangeByScoreWithScores(key,
-                Double.NEGATIVE_INFINITY, nowMs, 0, limit);
+                Double.NEGATIVE_INFINITY, nowMs, 0, effective);
         if (CollectionUtils.isEmpty(members)) {
             return List.of();
         }
@@ -5156,11 +5388,12 @@ public class RunStore {
         for (ZSetOperations.TypedTuple<String> tuple : members) {
             String member = tuple.getValue();
             Double score = tuple.getScore();
+            if (member == null || score == null) {
+                continue;
+            }
             RunKeyScope.IndexRef ref = current == null ? RunKeyScope.parseIndexMember(member)
                     : new RunKeyScope.IndexRef(current.tenantId(), current.userId(), member);
-            if (ref != null && score != null) {
-                out.add(new RecoveryCandidate(ref, score.longValue()));
-            }
+            out.add(new RecoveryCandidate(member, ref, score.longValue()));
         }
         return out;
     }
@@ -5197,11 +5430,9 @@ public class RunStore {
                 }
                 RunKeyScope.IndexRef ref = current == null ? RunKeyScope.parseIndexMember(member)
                         : new RunKeyScope.IndexRef(current.tenantId(), current.userId(), member);
-                if (ref != null) {
-                    out.add(new RecoveryCandidate(ref, score.longValue()));
-                    if (CollectionUtils.size(out) == pageLimit) {
-                        return out;
-                    }
+                out.add(new RecoveryCandidate(member, ref, score.longValue()));
+                if (CollectionUtils.size(out) == pageLimit) {
+                    return out;
                 }
             }
             if (CollectionUtils.size(members) < 256) {
@@ -5225,20 +5456,30 @@ public class RunStore {
         for (ZSetOperations.TypedTuple<String> tuple : members) {
             String member = tuple.getValue();
             Double score = tuple.getScore();
+            if (member == null || score == null) {
+                continue;
+            }
             RunKeyScope.IndexRef ref = current == null ? RunKeyScope.parseIndexMember(member)
                     : new RunKeyScope.IndexRef(current.tenantId(), current.userId(), member);
-            if (ref != null && score != null) {
-                out.add(new RecoveryCandidate(ref, score.longValue()));
-                if (CollectionUtils.size(out) == limit) {
-                    break;
-                }
+            out.add(new RecoveryCandidate(member, ref, score.longValue()));
+            if (CollectionUtils.size(out) == limit) {
+                break;
             }
         }
         return out;
     }
 
     /**
-     * 每拍最多 64 项，并以 ZSET 偏移轮转；state 缺失必须回读快照确认。
+     * TERMINAL_SETTLED 唯一清理判据：权威快照已终态且不存在未 relay completed 的 terminal outbox。
+     * 快照缺失、非终态或 outbox 仍存在都不得清理；后台 Sweeper 与有界 prune 共用本判据。
+     */
+    public static boolean isTerminalSettled(RunSnapshot snapshot, TerminalOutboxState outbox) {
+        return snapshot != null && RunSnapshot.isTerminal(snapshot.getStatus()) && outbox == null;
+    }
+
+    /**
+     * 每拍最多 64 项，并以 ZSET 偏移轮转；只有 TERMINAL_SETTLED 才按 score CAS 清理，
+     * 快照缺失/非法 member 保留并 defer，终态但 outbox 未 relay completed 的成员保留不动。
      */
     public int pruneRunIndex() {
         if (this.redis == null) {
@@ -5273,52 +5514,48 @@ public class RunStore {
 
     private int pruneRecoveryMembers(Set<ZSetOperations.TypedTuple<String>> members) {
         int removed = 0;
+        long now = System.currentTimeMillis();
         for (ZSetOperations.TypedTuple<String> tuple : members) {
             String member = tuple.getValue();
             Double score = tuple.getScore();
             if (member == null || score == null) {
                 continue;
             }
-            long expectedScore = score.longValue();
-            RunKeyScope.IndexRef ref = RunKeyScope.parseIndexMember(member);
-            if (ref == null) {
-                Long result = this.redis.execute(RECOVERY_REMOVE_SCRIPT, List.of(RECOVERY_DUE_INDEX),
-                        String.valueOf(expectedScore), member);
-                if (result != null && result > 0L) {
-                    removed++;
-                }
-                continue;
-            }
-            RunSnapshot snapshot = get(ref.runId(), ref.tenantId(), ref.userId());
-            if (snapshot == null || RunSnapshot.isTerminal(snapshot.getStatus())) {
-                if (isRecoveryCandidateRemoved(ref.runId(), ref.tenantId(), ref.userId(), expectedScore)) {
-                    if (snapshot == null) {
-                        removeDeadRunListMember(ref.tenantId(), ref.userId(), ref.runId());
-                    }
-                    removed++;
-                }
+            if (isRecoveryMemberPruned(member, score.longValue(), now)) {
+                removed++;
             }
         }
         return removed;
     }
 
-    /**
-     * 摘除列表索引里的死成员：先读成员当前 score 再按 score CAS（{@code ZSCORE == expected} 才
-     * {@code ZREM}），并发重写/多实例重复对账都不会误删被刷新过的成员。
-     */
-    private void removeDeadRunListMember(long tenantId, long userId, String runId) {
-        String key = runListIndexKey(tenantId, userId);
-        try {
-            Double score = this.redis.opsForZSet().score(key, runId);
-            if (score == null) {
-                return;
-            }
-            this.redis.execute(RECOVERY_REMOVE_SCRIPT, List.of(key), String.valueOf(score.longValue()), runId);
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("run-list-dead-member")) {
-                log.warn("run list dead-member removal failed tenantId={} userId={} runId={} (left to TTL/later page)",
-                        tenantId, userId, runId, ex);
-            }
+    private boolean isRecoveryMemberPruned(String member, long expectedScore, long now) {
+        RunKeyScope.IndexRef ref = RunKeyScope.parseIndexMember(member);
+        if (ref == null) {
+            log.warn("recovery due member invalid deferred member={}", member);
+            deferRecoveryMember(member, null, expectedScore, now + RECOVERY_DEFER_UNKNOWN_MS);
+            return false;
+        }
+        RunSnapshot snapshot = get(ref.runId(), ref.tenantId(), ref.userId());
+        if (snapshot == null) {
+            log.warn("recovery due snapshot missing kept and deferred runId={}", ref.runId());
+            deferRecoveryMember(member, ref, expectedScore, now + RECOVERY_DEFER_TRANSIENT_MS);
+            return false;
+        }
+        if (!RunSnapshot.isTerminal(snapshot.getStatus())) {
+            return false;
+        }
+        if (!isTerminalSettled(snapshot, readTerminalOutbox(ref.runId()))) {
+            return false;
+        }
+        return isRecoveryCandidateRemoved(ref.runId(), ref.tenantId(), ref.userId(), expectedScore);
+    }
+
+    private void deferRecoveryMember(String member, RunKeyScope.IndexRef ref, long expectedScore,
+                                     long nextDueAtMs) {
+        long next = Math.max(nextDueAtMs, expectedScore + 1L);
+        RecoveryCandidate candidate = new RecoveryCandidate(member, ref, expectedScore);
+        if (!isRecoveryCandidateDeferred(candidate, next)) {
+            log.info("recovery due member defer skipped (score changed) member={} expected={}", member, expectedScore);
         }
     }
 
@@ -5415,6 +5652,7 @@ public class RunStore {
             throw new AiStateUnavailableException("Cannot confirm conversation claim; refusing to write pending entry "
                     + pending.getToolCallId());
         }
+        markRecoveryDueForStateWrite(runId);
         try {
             Long result = this.redis.execute(PENDING_PUT_CLAIM_SCRIPT,
                     List.of(pendingKey(runId), claimKeyForRun(runId)),
@@ -5956,7 +6194,21 @@ public class RunStore {
     }
 
     /**
-     * 前端结局的跨实例唯一 continuation 认领：只接受 FRONTEND_RESULT/FRONTEND_CANCELLED，
+     * driven 门结论：只有 {@link ContinuationDrivenOutcome#DRIVEN} 允许继续写 consumed。
+     */
+    public enum ContinuationDrivenOutcome {
+        DRIVEN, NOT_STARTED, NOT_OWNER, DRIVEN_BY_OTHER, CONSUMED, NOT_CONSUMABLE, UNAVAILABLE
+    }
+
+    public record ContinuationDriven(ContinuationDrivenOutcome outcome, String detail) {
+
+        public boolean isDriven() {
+            return this.outcome == ContinuationDrivenOutcome.DRIVEN;
+        }
+    }
+
+    /**
+     * 前端结局/超时的跨实例唯一 continuation 认领：只接受 FRONTEND_RESULT/FRONTEND_CANCELLED/TIMEOUT，
      * 且 continuationId 为空或已超过 {@link #CONTINUATION_STALE_MS}；同槽 Lua 写认领并续期。
      * 禁止以普通 SET 兜底 —— 读/脚本失败一律 {@link ContinuationClaimOutcome#UNAVAILABLE}。
      */
@@ -6000,8 +6252,8 @@ public class RunStore {
 
     /**
      * 一次性 drive started 门（同一 pending HASH 整批原子）：只允许本 dispatch 已赢得的条目；
-     * 任一条缺失/损坏/非前端结局/已他人 started/已他人 consumed/认领不属于本 dispatch，则整批不写。
-     * 同 dispatch 重复写幂等；门失败时调用方不得进入模型。
+     * 任一条缺失/损坏/非可消费状态/已他人 started/已他人 consumed/认领不属于本 dispatch，
+     * 或 started/driven 数据异常，则整批不写。同 dispatch 重复写幂等；门失败时调用方不得进入模型。
      */
     public ContinuationStart startContinuation(String runId, List<String> toolCallIds, String dispatchId,
                                                long nowMs, ClaimToken claim) {
@@ -6044,7 +6296,54 @@ public class RunStore {
     }
 
     /**
-     * 释放 continuation 认领：同槽 Lua 只在持久化 continuationId 等于本 dispatchId 且尚未 started 时清除。
+     * 真实 drive 已返回 CONTINUED/PARKED 后写 driven 事实（同一 pending HASH 整批原子）：
+     * 任一条缺失/损坏/非可消费状态/已 consumed/未 started/started 异主/driven 异主则整批不写；
+     * 同 dispatch 重复写幂等；门失败时调用方不得写 consumed 或报告成功。
+     */
+    public ContinuationDriven markContinuationDriven(String runId, List<String> toolCallIds, String dispatchId,
+                                                     long nowMs, ClaimToken claim) {
+        if (CollectionUtils.isEmpty(toolCallIds)) {
+            return new ContinuationDriven(ContinuationDrivenOutcome.DRIVEN, "EMPTY");
+        }
+        ClaimToken effectiveClaim = resolveClaimToken(runId, claim);
+        if (effectiveClaim != null && !isClaimWritePermitted(runId, effectiveClaim, "continuation driven")) {
+            log.warn("continuation driven rejected: session claim lost runId={} dispatchId={}", runId, dispatchId);
+            return new ContinuationDriven(ContinuationDrivenOutcome.UNAVAILABLE, "CLAIM_LOST");
+        }
+        List<Object> args = new ArrayList<>();
+        args.add(dispatchId);
+        args.add(String.valueOf(nowMs));
+        args.add(String.valueOf(ttlFor(runId).toMillis()));
+        args.add(claimExpected(effectiveClaim));
+        args.addAll(toolCallIds);
+        List<?> result;
+        try {
+            result = this.redis.execute(MARK_CONTINUATION_DRIVEN_SCRIPT,
+                    List.of(pendingKey(runId), claimKeyForRun(runId)), args.toArray());
+        } catch (RuntimeException ex) {
+            log.warn("continuation driven failed runId={} dispatchId={}", runId, dispatchId, ex);
+            return new ContinuationDriven(ContinuationDrivenOutcome.UNAVAILABLE, "SCRIPT_ERROR");
+        }
+        if (result == null || CollectionUtils.size(result) < 2) {
+            log.warn("continuation driven returned null runId={} dispatchId={}", runId, dispatchId);
+            return new ContinuationDriven(ContinuationDrivenOutcome.UNAVAILABLE, "NULL_RESULT");
+        }
+        String code = String.valueOf(result.get(1));
+        if (((Number) result.get(0)).longValue() == 1L && Objects.equals("DRIVEN", code)) {
+            return new ContinuationDriven(ContinuationDrivenOutcome.DRIVEN, code);
+        }
+        return switch (code) {
+            case "NOT_STARTED" -> new ContinuationDriven(ContinuationDrivenOutcome.NOT_STARTED, code);
+            case "NOT_OWNER" -> new ContinuationDriven(ContinuationDrivenOutcome.NOT_OWNER, code);
+            case "DRIVEN_BY_OTHER" -> new ContinuationDriven(ContinuationDrivenOutcome.DRIVEN_BY_OTHER, code);
+            case "CONSUMED" -> new ContinuationDriven(ContinuationDrivenOutcome.CONSUMED, code);
+            case "NOT_CONSUMABLE" -> new ContinuationDriven(ContinuationDrivenOutcome.NOT_CONSUMABLE, code);
+            default -> new ContinuationDriven(ContinuationDrivenOutcome.UNAVAILABLE, code);
+        };
+    }
+
+    /**
+     * 释放 continuation 认领：同槽 Lua 只在持久化 continuationId 等于本 dispatchId 且尚未 started/driven 时清除。
      */
     public boolean releaseContinuation(String runId, String toolCallId, String dispatchId) {
         try {
@@ -6059,7 +6358,8 @@ public class RunStore {
     }
 
     /**
-     * 按 dispatchId 原子写“已消费”事实；consumed 永久于该 pending 生命周期，不随 stale 重新可认领。
+     * 按 dispatchId 原子写“已消费”事实：要求 started == driven == dispatch 且未消费；
+     * consumed 永久于该 pending 生命周期，不随 stale 重新可认领。
      * 释放认领不清除该事实；已由他人消费时拒绝覆盖。
      */
     public boolean consumeContinuation(String runId, String toolCallId, String dispatchId, long nowMs) {
@@ -7869,6 +8169,7 @@ public class RunStore {
      * @param status 决策后的条目状态（{@link PendingToolCall#APPROVED} / {@code REJECTED} / ...）
      */
     public DecisionClaim tryRecordDecision(String runId, String toolCallId, String status) {
+        markRecoveryDueForStateWrite(runId);
         String value = status + "|" + System.currentTimeMillis() + "|" + this.instanceId;
         try {
             Boolean first = this.redis.opsForHash().putIfAbsent(decidedKey(runId), toolCallId, value);
@@ -7962,6 +8263,7 @@ public class RunStore {
         if (effectiveClaim != null && !isClaimWritePermitted(runId, effectiveClaim, "pending decision")) {
             return new DecisionClaim(false, null);
         }
+        markRecoveryDueForStateWrite(runId);
         String value = pending.getStatus() + "|" + System.currentTimeMillis() + "|" + this.instanceId;
         try {
             List<?> result = this.redis.execute(DECIDE_PENDING_SCRIPT,
@@ -8043,6 +8345,17 @@ public class RunStore {
      */
     public long lastActivityAtMs(String runId) {
         return Math.max(activityAnchorAtMs(runId), streamActivityTailAtMs(runId));
+    }
+
+    /**
+     * 僵尸判定阈值（{@code app.ai.resume.zombie-age} 毫秒）：恢复接管入口只读该配置值。
+     */
+    public long resumeZombieAgeMs() {
+        if (this.properties == null || this.properties.getResume() == null
+                || this.properties.getResume().getZombieAge() == null) {
+            return 0L;
+        }
+        return this.properties.getResume().getZombieAge().toMillis();
     }
 
     /**

@@ -2,6 +2,7 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.RunKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -80,6 +81,32 @@ class RunStoreCreateIfAbsentTest {
 		assertThat(created).isNotNull();
 		assertThat(created.getRound()).isEqualTo(1);
 		assertThat(this.store.createIfAbsent(fresh)).as("第二次条件创建不再写").isFalse();
+	}
+
+	@Test
+	void failedConcurrentCreateDoesNotRemoveMemberRegisteredByWinner() {
+		RunSnapshot winner = snapshot(RUN_ID, 3, 4, RECORD_IDENTITY);
+		RunSnapshot loser = snapshot(RUN_ID, 1, 0, RECORD_IDENTITY);
+		String member = RunKeyScope.indexMember(RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId(), RUN_ID);
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
+				RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId())) {
+			this.fake.beforeSnapshotWrite(() -> {
+				Double loserScore = this.fake.zsetsByKey
+					.getOrDefault(RunStore.RECOVERY_DUE_INDEX, java.util.Map.of()).get(member);
+				assertThat(loserScore).as("前置：B 已先行登记 due").isNotNull();
+				assertThat(this.store.createIfAbsent(winner)).as("前置：A 并发创建成功").isTrue();
+				this.store.markRecoveryDue(RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId(), RUN_ID,
+					loserScore.longValue());
+			});
+
+			assertThat(this.store.createIfAbsent(loser)).as("B 条件创建返回未创建").isFalse();
+		}
+
+		assertThat(this.store.get(RUN_ID, RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId()))
+			.as("并发创建者的快照必须存在").isNotNull();
+		assertThat(this.fake.zsetsByKey.getOrDefault(RunStore.RECOVERY_DUE_INDEX, java.util.Map.of()))
+			.as("失败方不得删除已存在快照对应的恢复 member")
+			.containsKey(member);
 	}
 
 	private RunSnapshot snapshot(String runId, int round, int toolSteps, TenantUser identity) {

@@ -153,6 +153,7 @@ class ConfirmGateContinuationRepairTest {
         assertThat(this.driveCalls.get()).isEqualTo(1);
         assertThat(pending()).containsKey(KEY);
         assertThat(String.valueOf(pending().get(KEY))).contains("CONSUME_UNAVAILABLE");
+        assertThat(this.memory.pendingRaw(RUN_ID, "call-a").getContinuationDrivenId()).isEqualTo(original);
         assertThat(this.retries).hasSize(1);
         assertThat(retries()).containsKey(KEY);
         assertThat(latest()).containsEntry(KEY, original);
@@ -274,6 +275,7 @@ class ConfirmGateContinuationRepairTest {
         assertThat(inflight()).doesNotContainKey(KEY);
         assertThat(this.retries).hasSize(1);
         assertThat(this.memory.pendingRaw(RUN_ID, "call-a").hasContinuationStarted()).isTrue();
+        assertThat(this.memory.pendingRaw(RUN_ID, "call-a").getContinuationDrivenId()).isNull();
         assertThat(this.memory.pendingRaw(RUN_ID, "call-a").getContinuationConsumedId()).isNull();
 
         this.retries.get(0).run();
@@ -391,6 +393,62 @@ class ConfirmGateContinuationRepairTest {
                 .isEqualTo(nextDispatchId);
     }
 
+    @Test
+    void recoverContinuationPreferredDispatchRepairsCrossProcessWithoutModel() {
+        seedRepairable("call-a", "dispatch-dead");
+
+        this.gate.recoverContinuation(RUN_ID, RecoveryCoordinator.ContinuationCause.FRONTEND_RESULT,
+                "dispatch-dead");
+
+        assertThat(this.drives).hasSize(1);
+        assertThat(dispatchId()).as("跨进程 repair 复用持久 driven dispatchId").isEqualTo("dispatch-dead");
+        this.drives.getFirst().run();
+
+        assertThat(this.driveCalls.get()).as("只补写 consumed，不调用模型").isZero();
+        assertThat(pending()).isEmpty();
+        assertThat(inflight()).doesNotContainKey(KEY);
+        assertThat(latest()).doesNotContainKey(KEY);
+        PendingToolCall after = this.memory.pendingRaw(RUN_ID, "call-a");
+        assertThat(after.getContinuationDrivenId()).isEqualTo("dispatch-dead");
+        assertThat(after.getContinuationConsumedId()).isEqualTo("dispatch-dead");
+    }
+
+    @Test
+    void recoverContinuationBlankPreferredDrivesFreshResultOnce() {
+        seedFrontend("call-a");
+
+        this.gate.recoverContinuation(RUN_ID, RecoveryCoordinator.ContinuationCause.FRONTEND_RESULT, "   ");
+
+        String dispatch = dispatchId();
+        assertThat(dispatch).isNotBlank();
+        this.drives.getFirst().run();
+
+        assertThat(this.driveCalls.get()).isEqualTo(1);
+        assertThat(pending()).isEmpty();
+        PendingToolCall after = this.memory.pendingRaw(RUN_ID, "call-a");
+        assertThat(after.getContinuationId()).isEqualTo(dispatch);
+        assertThat(after.getContinuationStartedId()).isEqualTo(dispatch);
+        assertThat(after.getContinuationDrivenId()).isEqualTo(dispatch);
+        assertThat(after.getContinuationConsumedId()).isEqualTo(dispatch);
+    }
+
+    @Test
+    void recoverContinuationWhileRunningRetainsPreferredDispatch() {
+        seedFrontend("call-a");
+        RunSnapshot running = this.memory.get(RUN_ID);
+        running.setStatus(RunSnapshot.RUNNING);
+        this.memory.save(running);
+
+        this.gate.recoverContinuation(RUN_ID, RecoveryCoordinator.ContinuationCause.FRONTEND_RESULT,
+                "dispatch-preferred");
+
+        assertThat(this.drives).isEmpty();
+        Object stored = pending().get(KEY);
+        assertThat(stored).isNotNull();
+        assertThat((String) ReflectionTestUtils.invokeMethod(stored, "dispatchId"))
+                .isEqualTo("dispatch-preferred");
+    }
+
     private static void await(CountDownLatch latch) {
         try {
             latch.await();
@@ -407,6 +465,21 @@ class ConfirmGateContinuationRepairTest {
         pending.setKind(PendingToolCall.KIND_FRONTEND);
         pending.setArguments("{}");
         pending.setStatus(PendingToolCall.FRONTEND_RESULT);
+        this.memory.putPending(RUN_ID, pending);
+    }
+
+    private void seedRepairable(String toolCallId, String dispatchId) {
+        PendingToolCall pending = new PendingToolCall();
+        pending.setToolCallId(toolCallId);
+        pending.setName("generative_form");
+        pending.setKind(PendingToolCall.KIND_FRONTEND);
+        pending.setArguments("{}");
+        pending.setStatus(PendingToolCall.FRONTEND_RESULT);
+        pending.setContinuationId(dispatchId);
+        pending.setContinuationAtMs(System.currentTimeMillis());
+        pending.setContinuationStartedId(dispatchId);
+        pending.setContinuationStartedAtMs(System.currentTimeMillis());
+        pending.setContinuationDrivenId(dispatchId);
         this.memory.putPending(RUN_ID, pending);
     }
 

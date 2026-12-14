@@ -441,7 +441,7 @@ public class PendingToolCall {
 
     /**
      * 一次性 drive started 门（跨实例）：非空 = 某 dispatch 已经开始真实驱动。
-     * started 后任何 stale/release 都不得重新开放认领；只有同一 dispatch 可幂等补写 consumed。
+     * started 后任何 stale/release 都不得重新开放认领；只有同一 dispatch 且 driven 确认后可补写 consumed。
      */
     @JsonProperty("continuationStartedId")
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -453,6 +453,14 @@ public class PendingToolCall {
     @JsonProperty("continuationStartedAtMs")
     @JsonFormat(shape = JsonFormat.Shape.STRING)
     private long continuationStartedAtMs;
+
+    /**
+     * 真实 drive 已返回 CONTINUED/PARKED 的持久事实（跨实例）：非空且与 started 同属一个 dispatch
+     * 时，只允许该 dispatch 补写 consumed；empty = 尚未确认驱动成功，按 UNKNOWN 保留。
+     */
+    @JsonProperty("continuationDrivenId")
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String continuationDrivenId;
 
     /**
      * 是否已被 continuation 消费；consumed 不随时间过期重新变为可认领。
@@ -471,12 +479,31 @@ public class PendingToolCall {
     }
 
     /**
-     * 该前端结局是否可被新的 continuation 认领：未消费、未 started，
+     * 是否已确认真实驱动成功（drive 返回 CONTINUED/PARKED）。
+     */
+    @JsonIgnore
+    public boolean hasContinuationDriven() {
+        return StringUtils.isNotBlank(this.continuationDrivenId);
+    }
+
+    /**
+     * 该条目是否处于可补写 consumed 的 repairable 状态：未消费且 started 与 driven 同为该 dispatch。
+     */
+    @JsonIgnore
+    public boolean isContinuationRepairable(String dispatchId) {
+        return !isContinuationConsumed() && hasContinuationStarted() && hasContinuationDriven()
+                && StringUtils.isNotBlank(dispatchId)
+                && Objects.equals(dispatchId, this.continuationStartedId)
+                && Objects.equals(this.continuationStartedId, this.continuationDrivenId);
+    }
+
+    /**
+     * 该前端结局是否可被新的 continuation 认领：未消费、未 started、未 driven，
      * 且无活跃认领或活跃认领已 stale。
      */
     @JsonIgnore
     public boolean isContinuationClaimable(long nowMs, long staleMs) {
-        if (isContinuationConsumed() || hasContinuationStarted()) {
+        if (isContinuationConsumed() || hasContinuationStarted() || hasContinuationDriven()) {
             return false;
         }
         return StringUtils.isBlank(this.continuationId) || nowMs - this.continuationAtMs >= staleMs;

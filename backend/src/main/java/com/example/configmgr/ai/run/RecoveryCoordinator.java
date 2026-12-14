@@ -12,11 +12,13 @@ import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.projection.ModelProjection;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.common.AiStateUnavailableException;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
@@ -34,12 +36,14 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 
 /**
  * 恢复协调器：{@code resume} 只读重建消息、现场与待决卡；{@code execute} 处理 APPROVE/REJECT/CANCEL，
- * {@code executeContinuation} 处理前端结果/超时，{@code stop}/{@code expire} 收敛终态与卡。
- * 所有写入先取会话 claim，并按卡、原 turn、旧 run 与（APPROVE）新 run 的完整事实收口。
+ * {@code executeContinuation} 处理前端结果/超时，{@code recoverRunning} 接管僵尸 RUNNING 轮，
+ * {@code stop}/{@code expire} 收敛终态与卡。所有写入先取会话 claim，并按卡、原 turn、旧 run 与
+ * （APPROVE）新 run 的完整事实收口。
  */
 @Slf4j
 public class RecoveryCoordinator {
@@ -79,6 +83,8 @@ public class RecoveryCoordinator {
     private RunRegistry runRegistry;
 
     private static final int DRIVE_MAX_ATTEMPTS = 2;
+
+    private static final long DEFAULT_ZOMBIE_AGE_MS = 180_000L;
 
     /**
      * continuation 只允许两个来源；其它刷新/重连/历史路径不得调用。
@@ -335,21 +341,11 @@ public class RecoveryCoordinator {
      * 非 HTTP continuation：仅前端结果/超时两个来源；同步只做持久化受理与有界派发并返回
      * {@code DISPATCHED}；真实 {@code CONTINUED/PARKED/CONSUME_UNAVAILABLE/UNAVAILABLE} 由异步 drive
      * 完成后经 {@link DriveCompletionListener} 回调（携带完整身份与本次 dispatchId）；claim 由本方法自己的
-     * finally（未转异步）或异步 {@code cleanupDrive} 释放。
+     * finally（未转异步）或异步 {@code cleanupDrive} 释放。repair 资格仅由 pending 持久事实
+     * （started == driven 且未 consumed）派生，同一 dispatch 补写 consumed 是唯一恢复动作。
      */
     public RecoveryExecutionResult executeContinuation(String conversationId, String runId,
                                                        ContinuationCause cause, String dispatchId) {
-        return executeContinuation(conversationId, runId, cause, dispatchId, false);
-    }
-
-    /**
-     * 带补写资格的同 dispatch 恢复：只有上一拍明确 {@code CONTINUED/PARKED} 且 post-drive consume 失败
-     * 才允许 {@code repairEligible=true}；drive 自身失败触发的 UNKNOWN 重试必须保持 {@code false}，
-     * 不得仅凭 started 记录补写 consumed 或报告 REPAIRED。
-     */
-    public RecoveryExecutionResult executeContinuation(String conversationId, String runId,
-                                                       ContinuationCause cause, String dispatchId,
-                                                       boolean repairEligible) {
         RunLoad loaded = continuationPreflight(conversationId, runId, cause, dispatchId);
         if (loaded.failure() != null) {
             return loaded.failure();
@@ -375,8 +371,7 @@ public class RecoveryCoordinator {
             String outcome = "DISPATCHED";
             RunExecutionContext context = new RunExecutionContext(conversationId, runId, run.getTurnId(), claim);
             this.runs.registerExecutionContext(context);
-            boolean dispatched = dispatchContinuationDriveAsync(context, conversationId, run, cause, dispatchId,
-                    repairEligible);
+            boolean dispatched = dispatchContinuationDriveAsync(context, conversationId, run, cause, dispatchId);
             if (!dispatched) {
                 clearExecutionContext(runId, claim);
                 return RecoveryExecutionResult.of("UNAVAILABLE", "DRIVE_EXECUTOR_UNAVAILABLE", conversationId, runId);
@@ -392,6 +387,235 @@ public class RecoveryCoordinator {
                 releaseClaim(conversationId, claim);
             }
         }
+    }
+
+    /**
+     * RUNNING 僵尸轮窄接管：严格归属/状态校验 → 同实例驱动复核 → zombie-age 复核 → 仅一次
+     * {@link RunStore#acquireRunLease} → 取得租约后复核 → 会话 claim/写门 → 续租绑定异步任务 →
+     * 复用 {@code dispatchDriveAsync(requireSuspended=false)}；不接受外部 lease/fence/dispatchId，
+     * 不处理 SUSPENDED。
+     */
+    public RecoveryExecutionResult recoverRunning(String conversationId, String runId) {
+        if (this.chat == null) {
+            return RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId);
+        }
+        RunningCandidate initial = checkRunningCandidate(conversationId, runId);
+        if (initial.failure() != null) {
+            return initial.failure();
+        }
+        LeaseService.AcquireResult acquired;
+        try {
+            acquired = this.runs.acquireRunLease(runId);
+        } catch (RuntimeException ex) {
+            log.warn("recovery running lease acquire failed conversationId={} runId={}", conversationId, runId, ex);
+            return RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId);
+        }
+        RecoveryExecutionResult leaseFailure = runningLeaseFailure(acquired, conversationId, runId);
+        if (leaseFailure != null) {
+            return leaseFailure;
+        }
+        RunningLeaseState leaseState = new RunningLeaseState(runId, this.runs.leaseService(), acquired.lease(),
+                acquired.created(), new AtomicBoolean(true));
+        return dispatchRunningTakeover(conversationId, runId, leaseState);
+    }
+
+    private RecoveryExecutionResult dispatchRunningTakeover(String conversationId, String runId,
+                                                            RunningLeaseState leaseState) {
+        RunExecutionContext context = null;
+        ClaimToken claim = null;
+        boolean asyncOwned = false;
+        try {
+            RunningCandidate rechecked = checkRunningCandidate(conversationId, runId);
+            if (rechecked.failure() != null) {
+                return rechecked.failure();
+            }
+            Optional<ClaimToken> acquiredClaim = acquireRunningClaim(conversationId, runId);
+            if (acquiredClaim.isEmpty()) {
+                return RecoveryExecutionResult.of("UNAVAILABLE", "CLAIM_HELD", conversationId, runId);
+            }
+            claim = acquiredClaim.get();
+            RunSnapshot run = rechecked.run();
+            if (!this.runs.isWritePermitted(runId, claim, "recovery running")) {
+                return RecoveryExecutionResult.of("UNAVAILABLE", "WRITE_GATE_REJECTED", conversationId, runId);
+            }
+            context = new RunExecutionContext(conversationId, runId, run.getTurnId(), claim);
+            this.runs.registerExecutionContext(context);
+            startRunningDriveRenewal(leaseState, run);
+            if (!dispatchDriveAsync(context, conversationId, run, false, leaseState)) {
+                return RecoveryExecutionResult.of("UNAVAILABLE", "DRIVE_EXECUTOR_UNAVAILABLE", conversationId, runId);
+            }
+            asyncOwned = true;
+            return new RecoveryExecutionResult("DISPATCHED", null, conversationId, runId, null, null, null);
+        } catch (RuntimeException ex) {
+            log.warn("recovery running takeover failed conversationId={} runId={}", conversationId, runId, ex);
+            return RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId);
+        } finally {
+            if (!asyncOwned) {
+                cleanupRunningTakeover(conversationId, context, claim, leaseState);
+            }
+        }
+    }
+
+    private RunningCandidate checkRunningCandidate(String conversationId, String runId) {
+        RunLoad loaded = loadOwnedRun(conversationId, runId);
+        if (loaded.failure() != null) {
+            return new RunningCandidate(null, loaded.failure());
+        }
+        RunSnapshot run = loaded.run();
+        if (run == null) {
+            return new RunningCandidate(null,
+                    RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId));
+        }
+        if (RunSnapshot.isTerminal(run.getStatus())) {
+            return new RunningCandidate(null, RecoveryExecutionResult.of("ALREADY_TERMINAL", run.getStatus(),
+                    conversationId, runId));
+        }
+        if (!Objects.equals(RunSnapshot.RUNNING, run.getStatus())) {
+            return new RunningCandidate(null,
+                    RecoveryExecutionResult.of("UNAVAILABLE", "NOT_RUNNING", conversationId, runId));
+        }
+        RecoveryExecutionResult driver = runningDriverActive(conversationId, runId);
+        if (driver != null) {
+            return new RunningCandidate(null, driver);
+        }
+        return runningStaleness(conversationId, runId, run);
+    }
+
+    @Nullable
+    private RecoveryExecutionResult runningDriverActive(String conversationId, String runId) {
+        try {
+            if (this.chat.isDriving(runId)) {
+                return RecoveryExecutionResult.of("DRIVER_ACTIVE", null, conversationId, runId);
+            }
+            return null;
+        } catch (RuntimeException ex) {
+            log.warn("recovery running driver check failed conversationId={} runId={}", conversationId, runId, ex);
+            return RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId);
+        }
+    }
+
+    private RunningCandidate runningStaleness(String conversationId, String runId, RunSnapshot run) {
+        long activity;
+        try {
+            activity = Math.max(this.runs.lastActivityAtMs(runId), run.getUpdatedAtMs());
+        } catch (RuntimeException ex) {
+            log.warn("recovery running activity read failed conversationId={} runId={}", conversationId, runId, ex);
+            return new RunningCandidate(null,
+                    RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId));
+        }
+        long zombieAgeMs = this.runs.resumeZombieAgeMs();
+        if (zombieAgeMs <= 0L) {
+            zombieAgeMs = DEFAULT_ZOMBIE_AGE_MS;
+        }
+        if (System.currentTimeMillis() < activity + zombieAgeMs) {
+            return new RunningCandidate(null,
+                    RecoveryExecutionResult.of("NOT_STALE", null, conversationId, runId));
+        }
+        return new RunningCandidate(run, null);
+    }
+
+    @Nullable
+    private static RecoveryExecutionResult runningLeaseFailure(LeaseService.AcquireResult acquired,
+                                                               String conversationId, String runId) {
+        if (acquired == null || acquired.outcome() == null
+                || acquired.outcome() == LeaseService.AcquireOutcome.UNAVAILABLE) {
+            return RecoveryExecutionResult.of("UNAVAILABLE", "LEASE_UNAVAILABLE", conversationId, runId);
+        }
+        if (acquired.outcome() == LeaseService.AcquireOutcome.HELD_ELSEWHERE) {
+            return RecoveryExecutionResult.of("LEASE_HELD", null, conversationId, runId);
+        }
+        if (acquired.lease() == null) {
+            return RecoveryExecutionResult.of("UNAVAILABLE", "LEASE_MISSING", conversationId, runId);
+        }
+        return null;
+    }
+
+    private Optional<ClaimToken> acquireRunningClaim(String conversationId, String runId) {
+        if (this.claims == null) {
+            return Optional.empty();
+        }
+        try {
+            return acquireClaim(conversationId, runId);
+        } catch (AiStateUnavailableException ex) {
+            log.warn("recovery running claim unavailable conversationId={} runId={}", conversationId, runId, ex);
+            return Optional.empty();
+        }
+    }
+
+    private void startRunningDriveRenewal(RunningLeaseState leaseState, RunSnapshot run) {
+        if (leaseState.leases == null || leaseState.lease == null) {
+            return;
+        }
+        TenantUser identity = new TenantUser(run.getTenantId(), run.getUserId());
+        leaseState.leases.markDriving(leaseState.lease, leaseState.alive::get, identity);
+    }
+
+    private void cleanupRunningTakeover(String conversationId, @Nullable RunExecutionContext context,
+                                        @Nullable ClaimToken claim, RunningLeaseState leaseState) {
+        leaseState.stopAliveAndRenewal();
+        if (context != null) {
+            cleanupDrive(conversationId, context);
+        } else if (claim != null) {
+            releaseClaim(conversationId, claim);
+        }
+        leaseState.releaseCreated();
+    }
+
+    private final class RunningLeaseState {
+
+        private final String runId;
+
+        private final LeaseService leases;
+
+        private final LeaseService.Lease lease;
+
+        private final boolean created;
+
+        private final AtomicBoolean alive;
+
+        private RunningLeaseState(String runId, @Nullable LeaseService leases,
+                                  @Nullable LeaseService.Lease lease, boolean created, AtomicBoolean alive) {
+            this.runId = runId;
+            this.leases = leases;
+            this.lease = lease;
+            this.created = created;
+            this.alive = alive;
+        }
+
+        private void stopAliveAndRenewal() {
+            this.alive.set(false);
+            if (this.lease == null || this.leases == null) {
+                return;
+            }
+            try {
+                this.leases.stopDriving(this.lease);
+            } catch (RuntimeException ex) {
+                log.warn("recovery running stop renewal failed runId={} epoch={}", this.runId,
+                        this.lease.epoch(), ex);
+            }
+        }
+
+        private void releaseCreated() {
+            if (this.lease == null || !this.created) {
+                return;
+            }
+            try {
+                if (this.leases != null) {
+                    if (!this.leases.release(this.lease)) {
+                        log.debug("recovery running lease already released runId={} epoch={}", this.runId,
+                                this.lease.epoch());
+                    }
+                    return;
+                }
+                runs.releaseRunLease(this.runId);
+            } catch (RuntimeException ex) {
+                log.warn("recovery running lease release failed runId={} epoch={}", this.runId,
+                        this.lease.epoch(), ex);
+            }
+        }
+    }
+
+    private record RunningCandidate(@Nullable RunSnapshot run, @Nullable RecoveryExecutionResult failure) {
     }
 
     /**
@@ -541,6 +765,12 @@ public class RecoveryCoordinator {
 
     private boolean dispatchDriveAsync(RunExecutionContext context, String conversationId, RunSnapshot run,
                                        boolean requireSuspended) {
+        return dispatchDriveAsync(context, conversationId, run, requireSuspended, null);
+    }
+
+    private boolean dispatchDriveAsync(RunExecutionContext context, String conversationId, RunSnapshot run,
+                                       boolean requireSuspended,
+                                       @Nullable RunningLeaseState runningLeaseState) {
         Executor executor = this.driveExecutor;
         if (executor == null) {
             log.warn("recovery drive executor unavailable conversationId={} runId={}", conversationId,
@@ -548,10 +778,20 @@ public class RecoveryCoordinator {
             return false;
         }
         Runnable task = () -> {
-            try {
-                driveWithRetry(conversationId, context, run, requireSuspended);
-            } finally {
-                cleanupDrive(conversationId, context);
+            if (runningLeaseState == null) {
+                try {
+                    driveWithRetry(conversationId, context, run, requireSuspended);
+                } finally {
+                    cleanupDrive(conversationId, context);
+                }
+                return;
+            }
+            try (RunIdentityScope.Scope ignored = RunIdentityScope.open(run.getTenantId(), run.getUserId())) {
+                try {
+                    driveWithRetry(conversationId, context, run, requireSuspended, true);
+                } finally {
+                    cleanupRunningTakeover(conversationId, context, context.claimToken(), runningLeaseState);
+                }
             }
         };
         try {
@@ -560,14 +800,15 @@ public class RecoveryCoordinator {
         } catch (RejectedExecutionException ex) {
             log.warn("recovery drive executor saturated conversationId={} runId={}", conversationId,
                     context.runId(), ex);
-            clearExecutionContext(context.runId(), context.claimToken());
+            if (runningLeaseState == null) {
+                clearExecutionContext(context.runId(), context.claimToken());
+            }
             return false;
         }
     }
 
     private boolean dispatchContinuationDriveAsync(RunExecutionContext context, String conversationId,
-                                                   RunSnapshot run, ContinuationCause cause, String dispatchId,
-                                                   boolean repairEligible) {
+                                                   RunSnapshot run, ContinuationCause cause, String dispatchId) {
         Executor executor = this.driveExecutor;
         if (executor == null) {
             log.warn("recovery drive executor unavailable conversationId={} runId={}", conversationId,
@@ -577,7 +818,7 @@ public class RecoveryCoordinator {
         Runnable task = () -> {
             String outcome;
             try {
-                outcome = claimAndDriveContinuation(context, conversationId, run, dispatchId, repairEligible);
+                outcome = claimAndDriveContinuation(context, conversationId, run, dispatchId);
             } catch (RuntimeException ex) {
                 log.warn("recovery continuation drive crashed conversationId={} runId={}", conversationId,
                         context.runId(), ex);
@@ -599,19 +840,20 @@ public class RecoveryCoordinator {
     }
 
     /**
-     * 首次实际续跑前认领所有待消费的前端结局；只记录本 dispatch 实际赢得的条目、外来 fresh 活跃认领
-     * 与已消费条目。只有外来活跃认领（或全部已消费）且本 dispatch 零新消费权时不驱动；
-     * 旧 consumed 与新未消费并存时仍续跑新条目。成功/PARKED 按 dispatchId 原子写 consumed，
-     * 失败（UNAVAILABLE/NOT_SUSPENDED）只释放本 dispatch 的活跃认领。
+     * 首次实际续跑前认领所有待消费的前端结局/TIMEOUT；只记录本 dispatch 实际赢得的条目、
+     * 可补写条目、UNKNOWN 异常态、外来 fresh 活跃认领与已消费条目。只有外来活跃认领
+     * （或全部已消费）且本 dispatch 零新消费权时不驱动；旧 consumed 与新未消费并存时仍续跑新条目。
+     * drive 成功后先按 dispatchId 整批写 driven，再写 consumed；失败（UNAVAILABLE/NOT_SUSPENDED）
+     * 只释放本 dispatch 的活跃认领。
      */
     private String claimAndDriveContinuation(RunExecutionContext context, String conversationId,
-                                             RunSnapshot run, String dispatchId, boolean repairEligible) {
+                                             RunSnapshot run, String dispatchId) {
         ContinuationClaimScan scan = claimContinuationEntries(context.runId(), dispatchId, context.claimToken());
         if (scan.failure() != null) {
             releaseContinuationEntries(context.runId(), dispatchId);
             return scan.failure();
         }
-        String gate = preDriveRepairOrSkip(context.runId(), dispatchId, scan, repairEligible);
+        String gate = preDriveRepairOrSkip(context.runId(), dispatchId, scan);
         if (gate != null) {
             return gate;
         }
@@ -622,20 +864,20 @@ public class RecoveryCoordinator {
     }
 
     /**
-     * 驱动前判定：只有具备补写资格（上一拍明确 CONTINUED/PARKED 且仅 consume 失败）时才补写本 dispatch
-     * 已 started 的条目；无资格时保持 UNKNOWN，不得 consume、不得驱动、不得报告 ALREADY_CLAIMED。
+     * 驱动前判定：UNKNOWN（started 无 driven/driven 异主/无 started 有 driven）保持不可消费、
+     * 不可补写、不可驱动；repairable（started == driven 且未 consumed）只按原 dispatch 补写 consumed。
      * 补写失败同样返回 CONSUME_UNAVAILABLE 以保留下一次补写资格；再处理零新权出口。
      */
-    private String preDriveRepairOrSkip(String runId, String dispatchId, ContinuationClaimScan scan,
-                                        boolean repairEligible) {
+    private String preDriveRepairOrSkip(String runId, String dispatchId, ContinuationClaimScan scan) {
+        if (!scan.unknownToolCallIds().isEmpty()) {
+            log.warn("recovery continuation unknown state runId={} dispatchId={} toolCallIds={} "
+                            + "(keeping entries non-claimable without consume or redrive)", runId, dispatchId,
+                    scan.unknownToolCallIds());
+            return "UNAVAILABLE";
+        }
         boolean repaired = false;
-        if (!scan.ownStartedToolCallIds().isEmpty()) {
-            if (!repairEligible) {
-                log.warn("recovery continuation repair not eligible runId={} dispatchId={} (drive outcome unknown; "
-                        + "keeping entries non-claimable without consume or redrive)", runId, dispatchId);
-                return "UNAVAILABLE";
-            }
-            if (!consumeContinuationEntries(runId, scan.ownStartedToolCallIds(), dispatchId)) {
+        if (!scan.repairableToolCallIds().isEmpty()) {
+            if (!consumeContinuationEntries(runId, scan.repairableToolCallIds(), dispatchId)) {
                 log.warn("recovery continuation repair incomplete runId={} dispatchId={} (reporting "
                         + "CONSUME_UNAVAILABLE; started gate keeps entries non-claimable)", runId, dispatchId);
                 return "CONSUME_UNAVAILABLE";
@@ -682,6 +924,12 @@ public class RecoveryCoordinator {
             outcome = "UNAVAILABLE";
         }
         if (isConsumedContinuationOutcome(outcome)) {
+            if (!isContinuationDrivenMarked(context, dispatchId, wonToolCallIds)) {
+                log.warn("recovery continuation driven incomplete runId={} dispatchId={} (reporting "
+                                + "CONSUME_UNAVAILABLE; started gate keeps entries non-claimable)", context.runId(),
+                        dispatchId);
+                return "CONSUME_UNAVAILABLE";
+            }
             if (!consumeContinuationEntries(context.runId(), wonToolCallIds, dispatchId)) {
                 log.warn("recovery continuation consume incomplete runId={} dispatchId={} (reporting "
                                 + "CONSUME_UNAVAILABLE; started gate keeps entries non-claimable)", context.runId(),
@@ -694,14 +942,36 @@ public class RecoveryCoordinator {
         return outcome;
     }
 
+    private boolean isContinuationDrivenMarked(RunExecutionContext context, String dispatchId,
+                                               List<String> wonToolCallIds) {
+        if (CollectionUtils.isEmpty(wonToolCallIds)) {
+            return true;
+        }
+        try {
+            RunStore.ContinuationDriven driven = this.runs.markContinuationDriven(context.runId(), wonToolCallIds,
+                    dispatchId, System.currentTimeMillis(), context.claimToken());
+            if (driven != null && driven.isDriven()) {
+                return true;
+            }
+            log.warn("recovery continuation driven refused runId={} dispatchId={} outcome={} detail={}",
+                    context.runId(), dispatchId, driven == null ? null : driven.outcome(),
+                    driven == null ? null : driven.detail());
+            return false;
+        } catch (RuntimeException ex) {
+            log.warn("recovery continuation driven failed runId={} dispatchId={}", context.runId(), dispatchId, ex);
+            return false;
+        }
+    }
+
     private record ContinuationClaimScan(int won, int foreignActive, int consumed, List<String> wonToolCallIds,
-                                         List<String> ownStartedToolCallIds, String failure) {
+                                         List<String> repairableToolCallIds, List<String> unknownToolCallIds,
+                                         String failure) {
     }
 
     /**
-     * 对 FRONTEND_RESULT/FRONTEND_CANCELLED 条目分类：已消费、本 dispatch 已 started（待补写）、
-     * 外来 started/活跃认领、可认领；可认领的逐一原子认领，任一脚本失败即失败出口
-     * （调用方释放本 dispatch 已取得的认领）。
+     * 对 FRONTEND_RESULT/FRONTEND_CANCELLED/TIMEOUT 条目分类：已消费、本 dispatch 可补写
+     * （started == driven）、UNKNOWN 异常态、外来 started/活跃认领、可认领；可认领的逐一原子认领，
+     * 任一脚本失败即失败出口（调用方释放本 dispatch 已取得的认领）。
      */
     private ContinuationClaimScan claimContinuationEntries(String runId, String dispatchId, ClaimToken claim) {
         List<PendingToolCall> entries;
@@ -709,7 +979,7 @@ public class RecoveryCoordinator {
             entries = this.runs.pendings(runId);
         } catch (RuntimeException ex) {
             log.warn("recovery continuation pending read failed runId={}", runId, ex);
-            return new ContinuationClaimScan(0, 0, 0, List.of(), List.of(), "UNAVAILABLE");
+            return new ContinuationClaimScan(0, 0, 0, List.of(), List.of(), List.of(), "UNAVAILABLE");
         }
         long now = System.currentTimeMillis();
         ScanAccumulator acc = new ScanAccumulator();
@@ -727,7 +997,8 @@ public class RecoveryCoordinator {
 
     private static boolean isDecisionFrontendStatus(String status) {
         return Objects.equals(PendingToolCall.FRONTEND_RESULT, status)
-                || Objects.equals(PendingToolCall.FRONTEND_CANCELLED, status);
+                || Objects.equals(PendingToolCall.FRONTEND_CANCELLED, status)
+                || Objects.equals(PendingToolCall.TIMEOUT, status);
     }
 
     private static final class ScanAccumulator {
@@ -738,11 +1009,14 @@ public class RecoveryCoordinator {
 
         private final List<String> wonIds = new ArrayList<>();
 
-        private final List<String> ownStartedIds = new ArrayList<>();
+        private final List<String> repairableIds = new ArrayList<>();
+
+        private final List<String> unknownIds = new ArrayList<>();
 
         private ContinuationClaimScan scan(String failure) {
             return new ContinuationClaimScan(this.wonIds.size(), this.foreignActive, this.consumed,
-                    List.copyOf(this.wonIds), List.copyOf(this.ownStartedIds), failure);
+                    List.copyOf(this.wonIds), List.copyOf(this.repairableIds), List.copyOf(this.unknownIds),
+                    failure);
         }
     }
 
@@ -753,11 +1027,19 @@ public class RecoveryCoordinator {
             return null;
         }
         if (pending.hasContinuationStarted()) {
-            if (Objects.equals(dispatchId, pending.getContinuationStartedId())) {
-                acc.ownStartedIds.add(pending.getToolCallId());
-            } else {
+            if (!Objects.equals(dispatchId, pending.getContinuationStartedId())) {
                 acc.foreignActive++;
+                return null;
             }
+            if (pending.isContinuationRepairable(dispatchId)) {
+                acc.repairableIds.add(pending.getToolCallId());
+            } else {
+                acc.unknownIds.add(pending.getToolCallId());
+            }
+            return null;
+        }
+        if (pending.hasContinuationDriven()) {
+            acc.unknownIds.add(pending.getToolCallId());
             return null;
         }
         if (Objects.equals(dispatchId, pending.getContinuationId())) {
@@ -853,9 +1135,17 @@ public class RecoveryCoordinator {
      */
     private String driveWithRetry(String conversationId, RunExecutionContext context, RunSnapshot run,
                                   boolean requireSuspended) {
+        return driveWithRetry(conversationId, context, run, requireSuspended, false);
+    }
+
+    private String driveWithRetry(String conversationId, RunExecutionContext context, RunSnapshot run,
+                                  boolean requireSuspended, boolean requireRunningWritable) {
         for (int attempt = 1; attempt <= DRIVE_MAX_ATTEMPTS; attempt++) {
             if (requireSuspended && !isSuspendedForDrive(conversationId, context.runId())) {
                 return "NOT_SUSPENDED";
+            }
+            if (requireRunningWritable && !isRunningWritableForDrive(conversationId, context)) {
+                return "UNAVAILABLE";
             }
             try {
                 driveRun(conversationId, context.runId(), run);
@@ -877,6 +1167,38 @@ public class RecoveryCoordinator {
             }
         }
         return "UNAVAILABLE";
+    }
+
+    /**
+     * RUNNING 接管每次真实尝试前复核：权威快照仍为 RUNNING 且组合写门（run lease/fence + 会话 claim）
+     * 仍允许写入；旧 epoch/异 fence 或写门丢失一律停止驱动。
+     */
+    private boolean isRunningWritableForDrive(String conversationId, RunExecutionContext context) {
+        RunSnapshot current;
+        try {
+            current = this.runs.get(context.runId());
+        } catch (RuntimeException ex) {
+            log.warn("recovery running drive status read failed conversationId={} runId={}", conversationId,
+                    context.runId(), ex);
+            return false;
+        }
+        if (current == null || !Objects.equals(RunSnapshot.RUNNING, current.getStatus())) {
+            log.warn("recovery running drive skipped: run is not running conversationId={} runId={} status={}",
+                    conversationId, context.runId(), current == null ? null : current.getStatus());
+            return false;
+        }
+        try {
+            if (!this.runs.isWritePermitted(context.runId(), context.claimToken(), "recovery running drive")) {
+                log.warn("recovery running drive skipped: write gate rejected conversationId={} runId={}",
+                        conversationId, context.runId());
+                return false;
+            }
+            return true;
+        } catch (RuntimeException ex) {
+            log.warn("recovery running drive write gate failed conversationId={} runId={}", conversationId,
+                    context.runId(), ex);
+            return false;
+        }
     }
 
     /**

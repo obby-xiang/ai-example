@@ -110,7 +110,9 @@ class RunStoreIdentityPortTest {
 		pending.setToolCallId("c-delete-read");
 		pending.setName("start_import");
 		pending.setKind(PendingToolCall.KIND_BACKEND);
-		this.store.putPending(RUN_ID, pending);
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A, USER_A)) {
+			this.store.putPending(RUN_ID, pending);
+		}
 		String runKey = this.store.runKey(RUN_ID);
 		String listKeyA = RunStore.RUN_LIST_INDEX_PREFIX + TENANT_A + ":" + USER_A;
 		String memberA = TENANT_A + "/" + USER_A + "/" + RUN_ID;
@@ -157,19 +159,24 @@ class RunStoreIdentityPortTest {
 	}
 
 	@Test
-	void pruneRunIndexRemovesLegacyBareMembersButKeepsLiveDiscovery() {
-		// pre-deploy 遗留：恢复 due 索引里是裸 runId（无身份复合成员，无法还原身份）⇒ 机会式清理摘掉。
+	void pruneRunIndexKeepsLegacyBareMembersAndDefersWithoutGuessingIdentity() {
+		// pre-deploy 遗留：恢复 due 索引里是裸 runId（无身份复合成员，无法还原身份）⇒ 保留并 defer，不猜身份。
 		this.fake.zsetsByKey.computeIfAbsent(RunStore.RECOVERY_DUE_INDEX,
 				ignored -> new java.util.concurrent.ConcurrentHashMap<>()).put(RUN_ID, 0.0);
 		createRun(TENANT_A, USER_A);
 		String member = TENANT_A + "/" + USER_A + "/" + RUN_ID;
 
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A, USER_A)) {
-			assertThat(this.store.pruneRunIndex()).as("只摘无法还原身份的裸成员").isEqualTo(1);
+			long before = System.currentTimeMillis();
+			assertThat(this.store.pruneRunIndex()).as("非法裸成员不作为清理对象").isZero();
+			long after = System.currentTimeMillis();
 			assertThat(this.fake.zsetsByKey.getOrDefault(RunStore.RECOVERY_DUE_INDEX, Map.of()))
 				.as("活轮次的恢复成员不得被删（调用线程有身份不改变判活口径）")
 				.containsKey(member)
-				.doesNotContainKey(RUN_ID);
+				.containsKey(RUN_ID);
+			assertThat(this.fake.zsetsByKey.get(RunStore.RECOVERY_DUE_INDEX).get(RUN_ID))
+				.as("非法裸成员 defer 60s 且推进 score")
+				.isBetween((double) (before + 60_000L), (double) (after + 60_000L));
 		}
 	}
 

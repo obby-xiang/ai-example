@@ -944,6 +944,35 @@ public final class FakeLeaseRedis {
 			touchTtl(key, Duration.ofMillis(Long.parseLong(str(args.get(2)))));
 			return 1L;
 		}
+		if (body.contains("RECOVERY_MARK_DUE")) {
+			String key = str(keys.get(0));
+			String member = str(args.get(0));
+			double dueAt = Double.parseDouble(str(args.get(1)));
+			long ttlMs = Long.parseLong(str(args.get(2)));
+			long capacity = Long.parseLong(str(args.get(3)));
+			if (zscore(key, member) == null
+					&& this.zsetsByKey.getOrDefault(key, Map.of()).size() >= capacity) {
+				return -1L;
+			}
+			zadd(key, member, dueAt);
+			Duration current = this.expiries.get(key);
+			if (current == null || current.toMillis() < ttlMs) {
+				touchTtl(key, Duration.ofMillis(ttlMs));
+			}
+			return 1L;
+		}
+		if (body.contains("RECOVERY_DEFER")) {
+			String key = str(keys.get(0));
+			long expected = Long.parseLong(str(args.get(0)));
+			double next = Double.parseDouble(str(args.get(1)));
+			String member = str(args.get(2));
+			Double current = zscore(key, member);
+			if (current == null || current.longValue() != expected || next <= current) {
+				return 0L;
+			}
+			zadd(key, member, next);
+			return 1L;
+		}
 		if (body.contains("ZSCORE") && body.contains("ZREM")) {
 			String key = str(keys.get(0));
 			long expected = Long.parseLong(str(args.get(0)));
@@ -1138,7 +1167,8 @@ public final class FakeLeaseRedis {
 					return List.of(0L, "BAD_PENDING");
 				}
 				String status = String.valueOf(obj.get("status"));
-				if (!"FRONTEND_RESULT".equals(status) && !"FRONTEND_CANCELLED".equals(status)) {
+				if (!"FRONTEND_RESULT".equals(status) && !"FRONTEND_CANCELLED".equals(status)
+						&& !"TIMEOUT".equals(status)) {
 					return List.of(0L, "NOT_CONSUMABLE");
 				}
 				Object consumed = obj.get("continuationConsumedId");
@@ -1148,6 +1178,10 @@ public final class FakeLeaseRedis {
 				Object started = obj.get("continuationStartedId");
 				if (started != null && !String.valueOf(started).isEmpty()) {
 					return List.of(0L, "STARTED");
+				}
+				Object driven = obj.get("continuationDrivenId");
+				if (driven != null && !String.valueOf(driven).isEmpty()) {
+					return List.of(0L, "DRIVEN_WITHOUT_STARTED");
 				}
 				Object currentId = obj.get("continuationId");
 				long claimedAt = longValue(obj.get("continuationAtMs"));
@@ -1191,13 +1225,14 @@ public final class FakeLeaseRedis {
 							: List.of(0L, "CONSUMED_BY_OTHER");
 				}
 				Object started = obj.get("continuationStartedId");
-				Object currentId = obj.get("continuationId");
-				boolean owner = dispatchId.equals(String.valueOf(currentId));
-				if (started != null && !String.valueOf(started).isEmpty()) {
-					owner = dispatchId.equals(String.valueOf(started));
-				}
-				if (!owner) {
+				if (started == null || String.valueOf(started).isEmpty()
+						|| !dispatchId.equals(String.valueOf(started))) {
 					return List.of(0L, "NOT_OWNER");
+				}
+				Object driven = obj.get("continuationDrivenId");
+				if (driven == null || String.valueOf(driven).isEmpty()
+						|| !dispatchId.equals(String.valueOf(driven))) {
+					return List.of(0L, "NOT_DRIVEN");
 				}
 				obj.put("continuationConsumedId", dispatchId);
 				obj.put("continuationConsumedAtMs", nowMs);
@@ -1209,6 +1244,69 @@ public final class FakeLeaseRedis {
 				}
 				touchTtl(pendingKey, ttl);
 				return List.of(1L, "CONSUMED");
+			}
+		}
+		if (body.contains("CONTINUATION_DRIVEN")) {
+			String pendingKey = str(keys.get(0));
+			String claimKey = str(keys.get(1));
+			String dispatchId = str(args.get(0));
+			Duration ttl = Duration.ofMillis(Long.parseLong(str(args.get(2))));
+			String expectedClaim = str(args.get(3));
+			if (!"-".equals(expectedClaim) && !expectedClaim.equals(this.strings.get(claimKey))) {
+				return List.of(0L, "CLAIM_LOST", "");
+			}
+			synchronized (this) {
+				Map<String, String> pending = table(pendingKey);
+				Map<String, Map<String, Object>> updates = new java.util.LinkedHashMap<>();
+				for (int i = 4; i < args.size(); i++) {
+					String field = str(args.get(i));
+					String raw = pending.get(field);
+					if (raw == null) {
+						return List.of(0L, "MISSING", field);
+					}
+					Map<String, Object> obj;
+					try {
+						obj = MAPPER.readValue(raw, Map.class);
+					}
+					catch (Exception ex) {
+						return List.of(0L, "BAD_PENDING", field);
+					}
+					String status = String.valueOf(obj.get("status"));
+					if (!"FRONTEND_RESULT".equals(status) && !"FRONTEND_CANCELLED".equals(status)
+							&& !"TIMEOUT".equals(status)) {
+						return List.of(0L, "NOT_CONSUMABLE", field);
+					}
+					Object consumed = obj.get("continuationConsumedId");
+					if (consumed != null && !String.valueOf(consumed).isEmpty()) {
+						return List.of(0L, "CONSUMED", field);
+					}
+					Object started = obj.get("continuationStartedId");
+					if (started == null || String.valueOf(started).isEmpty()) {
+						return List.of(0L, "NOT_STARTED", field);
+					}
+					if (!dispatchId.equals(String.valueOf(started))) {
+						return List.of(0L, "NOT_OWNER", field);
+					}
+					Object driven = obj.get("continuationDrivenId");
+					if (driven != null && !String.valueOf(driven).isEmpty()) {
+						if (!dispatchId.equals(String.valueOf(driven))) {
+							return List.of(0L, "DRIVEN_BY_OTHER", field);
+						}
+						continue;
+					}
+					obj.put("continuationDrivenId", dispatchId);
+					updates.put(field, obj);
+				}
+				for (Map.Entry<String, Map<String, Object>> entry : updates.entrySet()) {
+					try {
+						pending.put(entry.getKey(), MAPPER.writeValueAsString(entry.getValue()));
+					}
+					catch (Exception ex) {
+						throw new IllegalStateException(ex);
+					}
+				}
+				touchTtl(pendingKey, ttl);
+				return List.of(1L, "DRIVEN", "");
 			}
 		}
 		if (body.contains("CONTINUATION_START")) {
@@ -1238,7 +1336,8 @@ public final class FakeLeaseRedis {
 						return List.of(0L, "BAD_PENDING", field);
 					}
 					String status = String.valueOf(obj.get("status"));
-					if (!"FRONTEND_RESULT".equals(status) && !"FRONTEND_CANCELLED".equals(status)) {
+					if (!"FRONTEND_RESULT".equals(status) && !"FRONTEND_CANCELLED".equals(status)
+							&& !"TIMEOUT".equals(status)) {
 						return List.of(0L, "NOT_CONSUMABLE", field);
 					}
 					Object consumed = obj.get("continuationConsumedId");
@@ -1253,7 +1352,16 @@ public final class FakeLeaseRedis {
 						if (!dispatchId.equals(String.valueOf(started))) {
 							return List.of(0L, "STARTED_BY_OTHER", field);
 						}
+						Object driven = obj.get("continuationDrivenId");
+						if (driven != null && !String.valueOf(driven).isEmpty()
+								&& !dispatchId.equals(String.valueOf(driven))) {
+							return List.of(0L, "DRIVEN_BY_OTHER", field);
+						}
 						continue;
+					}
+					Object driven = obj.get("continuationDrivenId");
+					if (driven != null && !String.valueOf(driven).isEmpty()) {
+						return List.of(0L, "DRIVEN_WITHOUT_STARTED", field);
 					}
 					Object currentId = obj.get("continuationId");
 					if (currentId == null || !dispatchId.equals(String.valueOf(currentId))) {
@@ -1296,6 +1404,10 @@ public final class FakeLeaseRedis {
 				Object started = obj.get("continuationStartedId");
 				if (started != null && !String.valueOf(started).isEmpty()) {
 					return List.of(0L, "STARTED");
+				}
+				Object driven = obj.get("continuationDrivenId");
+				if (driven != null && !String.valueOf(driven).isEmpty()) {
+					return List.of(0L, "DRIVEN");
 				}
 				Object currentId = obj.get("continuationId");
 				if (currentId == null || !dispatchId.equals(String.valueOf(currentId))) {

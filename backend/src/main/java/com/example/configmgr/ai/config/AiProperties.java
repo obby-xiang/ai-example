@@ -867,6 +867,13 @@ public class AiProperties {
         private Duration zombieMargin = Duration.ofSeconds(60);
 
         /**
+         * 滚动恢复孤儿扫描开关（{@code app.ai.resume.orphan-sweep-enabled}，缺省 true）。
+         * 仅控制本实例是否注册 {@code OrphanRecoverySweeper} 周期任务；关闭用于回滚 drain，
+         * 不删除/重置任何持久恢复索引与 TTL。
+         */
+        private boolean orphanSweepEnabled = true;
+
+        /**
          * 僵尸阈值相对"配置允许的合法静默"必须留出的余量（缺省 60s）。
          *
          * <p>
