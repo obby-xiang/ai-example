@@ -3,7 +3,7 @@
 > **文档性质**：方案定稿，不是施工记录，也不是验收证据。本仓基线 `HEAD = 67bba627`；当前仓只改本文档，未改任何生产代码、未运行测试、未提交。
 > **适用范围**：htax 环境的 `SseChatEmitter` / `ResilientChatService` / `ResumeService` / `ConfirmGate`（同名类、同名方法）。
 > **定位口径**：htax 源码根目录：`<HTAX_REPO>`（由施工人员在本机替换为实际路径），下文 htax 文件均以该根下的同名类/方法定位；主仓对应文件与行号**只作阅读参考**，htax 实际行号以对方源码为准。
-> **结论口径**：本方案是"五项最小修改 + 十个必验场景 + 租约 8 个单点测试 + replay 缓冲 6 个单点测试"的定稿；不承诺系统绝对不出错，防回归依靠第 8 节验收矩阵与第 7 节复跑，已知事实边界见第 10.3 节。
+> **结论口径**：本方案是"原五项帧投递修复 + 第六项跨实例续跑通知与快速接管"的定稿；原十个必验场景、租约 8 个单点测试、replay 缓冲 6 个单点测试继续有效，第六项新增第 11 节的通知、epoch、防重与有界接管验收。不承诺系统绝对不出错，防回归依靠第 8、11 节验收矩阵与第 7、11.6 节复跑，已知事实边界见第 10.3 节。
 
 ---
 
@@ -43,7 +43,7 @@
 
 ### 2.3 明确不在本方案范围
 
-现有证据不指向回放分页、seq 与归档裁剪、身份体系、终态合成、全局 reconcile 周期或 latch 语义；这些一律不改（理由见第 10 节）。第五项只关闭“replay 期间实时帧不入队”这一条路径，不改 `replayPending`/`replayMorePages`/`replayCursor` 分页语义、不改回放内容与页边界。本方案不引入跨实例 pending 通知、不新增 Redis 键/线程/状态机、不改变 30s TTL、不增加第二次 35s 重试、不清理 latch、不改 `PENDING_UNRESOLVED`。不使用 `PUBSUB NUMSUB`、不读 `RedisMessageListenerContainer` 内部订阅状态、不新增健康探针或拓扑分支。
+现有证据不指向回放分页、seq 与归档裁剪、身份体系、终态合成、全局 reconcile 周期或 latch 语义；这些一律不改（理由见第 10 节）。第五项只关闭“replay 期间实时帧不入队”这一条路径，不改 `replayPending`/`replayMorePages`/`replayCursor` 分页语义、不改回放内容与页边界。原五项不引入跨实例 pending 通知、不改变 30s TTL、不增加第二次 35s 重试、不清理 latch、不改 `PENDING_UNRESOLVED`；第六项则根据新证据单独引入 resume-notify、10s TTL 和有界接管，详见第 11 节，不得套回原五项禁令。全方案不使用 `PUBSUB NUMSUB`、不读 `RedisMessageListenerContainer` 内部订阅状态、不新增健康探针或拓扑分支。
 
 ---
 
@@ -183,7 +183,7 @@ holder.markDriving(lease, () -> dispatchInFlight.get() || hasActiveLatch(runId)
 ### 5.5 必改代码边界
 
 - 只新增一个 public 只读方法 `isResuming`，只替换 `isStillDriving` 方法体，其他文件与方法零改动。
-- **不新增**跨实例 pending 通知，**不新增** Redis 键，**不新增**线程，**不新增**状态机；租约 TTL 保持 30s；**不增加**第二次 35s 重试；**不清理** latch；**不改** `PENDING_UNRESOLVED`。
+- 第三项自身**不新增**跨实例 pending 通知、Redis 键、线程或状态机；其租约 TTL 保持 30s，不增加第二次 35s 重试，不清理 latch，不改 `PENDING_UNRESOLVED`。第六项的 resume-notify、10s TTL 和有界重试属于独立后续修正，按第 11 节执行，不受本项边界限制。
 - **测试**：第 7.2 节的 8 个单点测试（每个方法单独运行）。
 
 ---
@@ -538,7 +538,7 @@ run 状态为 `SUSPENDED`，存在未读的挂起/HITL 帧，10s 内没有新 wa
 | 10 | 保守回退 | 服务缺席、`identity == null` 或状态读取抛异常时 `isStillDriving` 为 true（继续续租）；读异常记录 WARN |
 | 11 | 真实 latch 保护 | `hasActiveLatch == true` 且 `isResuming == false` 时续租仍继续（外层条件原样生效） |
 | 12 | A/B 接管 | 旧驱动停止续租后由另一实例接管：派发 1 次、resume 1 次、无第二次重试/重派、epoch 递增、无重复执行 |
-| 13 | 变更面 | 新增线程 0、新增配置 0、新增 Redis 键 0、新增状态机 0、跨实例 pending 通知 0；租约 TTL 仍为 30s；30s 对账周期不变；latch 未清理；`PENDING_UNRESOLVED` 未改 |
+| 13 | 原五项变更面 | 原五项新增线程 0、新增配置 0、新增 Redis 键 0、新增状态机 0、跨实例 pending 通知 0；原五项租约 TTL 为 30s、对账周期不变、latch 未清理、`PENDING_UNRESOLVED` 未改；第六项变更面单独按第 11 节验收 |
 | 14 | 静默丢失识别 | 必须同时满足：`wakeRegistered=true`、`lastWakeReceivedAtMs>0`、`head>from`、10s 无 wake、非 `SUSPENDED`；首订失败/A 从未 wake 不重订；`lastSeqIfKnown()` null/空/读失败不重订；快照读取前 `deliveryIdentity()` 非 null 并在该身份作用域 `store.get` |
 | 15 | 重订单飞 | 同一桶并发重订第二方立即 false；`subscribeCalls` 不重复；旧句柄先 `unsubscribe` 后 `subscribe` |
 | 16 | 恢复时延 | 真实 wake 后 reconcile=30s；`SUSPENDED`、首订失败、从未 wake 且有未读帧时 reconcile=5s；force 成功不改变 30s，只有真实 wake 恢复 30s |
@@ -553,6 +553,7 @@ run 状态为 `SUSPENDED`，存在未读的挂起/HITL 帧，10s 内没有新 wa
 | 25 | 关闭清理 | 取消/关闭/abort 后 `replayLiveBufferedCount()==0`、`queue` 为空、订阅者摘除；释放后不再写出任何帧 |
 | 26 | HITL 唯一 | replay 缓冲 + 补发后 `tool_start` 只一条，`toolCallId` 不变，HITL 卡不被回放与缓冲各投一次 |
 | 27 | replay 缓冲资源面 | 新增线程 0、Redis 键 0、配置项 0、拓扑分支 0；容量复用 `queueCapacity`；不改 `QueuedFrame` 与 `Subscription.queue` 单 FIFO |
+| 28 | 第六项续跑接管 | 正常通知秒级；首次后按 2/4/6/8/10/12s 最多 6 次重试；TTL=10s、renew=2s；旧 epoch 不驱动；重复通知恰好一次；重试表 ≤1024 且成功/终态/耗尽/关闭全清理 |
 
 ---
 
@@ -566,8 +567,9 @@ run 状态为 `SUSPENDED`，存在未读的挂起/HITL 帧，10s 内没有新 wa
 4. **落修改点 4（订阅静默丢失）**：先落 `FrameWakeListener.resubscribe`/`isRegistered`/`subscribedRuns` 与测试 1–3；再落 `SseChatEmitter` 强制闸门（`lastWakeReceivedAtMs>0`、非 `SUSPENDED`、60s 间隔、`deliveryIdentity` + 身份作用域 `store.get`）、首订退避、`onWake` 时间戳与 5s/30s，跑测试 4–7、11；再落 `RedisFrameWakeBus` 有界重试与 `attemptedSeq`，跑测试 8–10。
 5. **落修改点 5（replay 实时帧缓冲）**：按 5B.5 的顺序先落 `replayLivePending`/`ReplayLiveFrame`/`replayLiveBufferedCount()`，再改三条入缓冲路径、`refreshReplayActive`/`flushReplayLiveLocked`、`finishDegradedReplay`、`abortReplayLocked`/`closeSubscription`；逐个运行第 7.3 节 6 个单点测试，再回归 5B.5 列出的 5 个既有类。
 6. **联合验收**：单实例 + 双实例 A/B 环境跑完第 7.1/7.1A 节十个场景，并复跑第 7.2 节 8 个单点测试与第 7.3 节 6 个单点测试；观察唤醒重试、`drivingHere`、attach 保活、静默重订、首订退避、A 侧发布重试、续租停止、A/B 接管（派发与 resume 各 1 次）、replay 缓冲计数与补发顺序、30s 对账、seq、租约键与 epoch。
-7. **发布**：先 canary 一个实例，再滚动；无配置、无 Redis 键、无数据库变更，新旧实例协议兼容。滚动期间旧实例仍可能表现原缺陷，属预期短暂窗口。
-8. **发布后监控**：首订退避 5/10/20/40/60s、`frame wake force skipped`、`frame wake resubscribed after silence`、`frame wake force not installed`、`frame wake publish failed ... attempt`、`forceResubscribe` 间隔是否 ≥60s、`attemptedSeq` 停止/新波次、`replayLiveBufferedCount`、`replay live buffer overflow`/`replay live flush overflow`、补发 seq 是否升序且无重复、reconcile 5s/30s 切换、A/B 重复派发计数（应为 0）、跨实例帧延迟、合成终帧计数（应为 0）、seq 缺口/重复。
+7. **落第六项（跨实例续跑通知与快速接管）**：严格按第 11.6 节四步实施，逐方法验证通知、epoch、single-flight、恰好一次和 TTL 接管；真实多实例至少 20 次落到非持租实例，不得再出现固定约 35s 空白或双驱动。
+8. **发布**：先 canary 一个实例，再滚动；无 Redis 数据迁移、无数据库变更，新旧实例协议兼容。滚动期间旧实例仍可能表现原缺陷，属预期短暂窗口。
+9. **发布后监控**：首订退避 5/10/20/40/60s、`frame wake force skipped`、`frame wake resubscribed after silence`、`frame wake force not installed`、`frame wake publish failed ... attempt`、`forceResubscribe` 间隔是否 ≥60s、`attemptedSeq` 停止/新波次、`replayLiveBufferedCount`、`replay live buffer overflow`/`replay live flush overflow`、补发 seq 是否升序且无重复、reconcile 5s/30s 切换、A/B 重复派发计数（应为 0）、跨实例帧延迟、合成终帧计数（应为 0）、seq 缺口/重复，以及 resume-notify 失败、旧 epoch 退订、重试耗尽、租约接管耗时和重试表容量。
 
 **回滚**
 
@@ -592,7 +594,7 @@ run 状态为 `SUSPENDED`，存在未读的挂起/HITL 帧，10s 内没有新 wa
 
 ### 10.2 明确不改
 
-- 不增加跨实例 pending 通知；不新增 Redis 键、线程、状态机；租约 TTL 保持 30s；不增加第二次 35s 重试（`scheduleLeaseRetry` 不动）；不清理 latch；不改 `PENDING_UNRESOLVED`。
+- 原五项不增加跨实例 pending 通知，不新增 Redis 键、线程、状态机，租约 TTL 保持 30s，不增加第二次 35s 重试，不清理 latch，不改 `PENDING_UNRESOLVED`。第六项的新证据要求新增独立 resume-notify、10s TTL 和有界接管，具体修改只能落在第 11.6 节列出的文件与步骤，不得借此改动其他领域。
 - 归档/回放分页/seq/归档裁剪正常 → 不改 `replayPending`/`replayMorePages`/`replayCursor` 分页语义、归档与序号；第五项只增加 replay 期间的实时帧缓冲与补发，不改回放内容与页边界。正常 30s 对账周期不变，仅静默、首订失败/从未 wake、`SUSPENDED` 且有未读帧时切 5s，真实 wake 后回 30s；5s 心跳机制正常 → 不新增心跳。
 - 公共 `FrameWakeBus.publish` 签名不变；允许 `RedisFrameWakeBus` 内部 `PublishState/drainPublish/publishNow` 增加有界重试（private 方法可返回 boolean），不改频道、键、线程、容器生命周期。
 - 身份、终态合成、SSE 协议、Redis 键均无证据指向问题 → 不改；不引入业务静默超时，不合成终帧。
@@ -627,3 +629,164 @@ sequenceDiagram
   Note over B: replayActive 期间业务帧进 replayLivePending；心跳直入队列；回放结束按 seq 升序 + wakeFloor 去重补发后恢复直投
   Note over A: 驱动退出后 endDrive 清 drivingHere；续租仅在快照非终态 + epoch 匹配 + isResuming=true 时继续
 ```
+
+
+---
+
+## 11. 第六项：跨实例续跑通知与快速接管（2026-12-14 定稿）
+
+> 本节是原五项之后的独立第六项，解决另一类 35s 空白。原五项只修帧订阅、回放、驱动标志和续租判据，不能覆盖“结果落到非持租实例后只能等待租约重试”的路径。新增内容不得解释为原五项的替代或回滚。
+
+### 11.1 证据与根因
+
+样本 `runId=0b29bda2-a12b-4e99-acae-910ea4b88d7d`：
+
+- `seq79 → seq80 = 35209ms`，挂起实例 `txvxv` 与续跑实例 `mlbfr` 不同。
+- 空白期间 A 侧没有业务帧可发，因此不是 wake 未订阅、未发布、未送达，也不是模型生成慢或 reconcile 批补。
+- `ConfirmGate.maybeTriggerResume` 在 `LEASE_HELD_ELSEWHERE` 下只执行一次性 `scheduleLeaseRetry`，默认 `lease.retry-delay=35s`。
+- 生产 `park.enabled=true`，挂起后没有等待线程做 2s 轮询；SSE wake 只补帧，不读取 pending、不触发续跑。
+
+结论：根因是**缺少 pending 变更后通知持租实例立即续跑的通道**，不是原五项失效。
+
+### 11.2 不可变设计约束
+
+1. 决策和结果必须先原子落 Redis，再发通知；通知只负责加速，绝不能成为消费凭据。
+2. decided guard、执行 claim、fence、ledger、idem 继续负责恰好一次，禁止新增第二份 pending 消费事实。
+3. 单 Redis/单实例和 Redis Cluster/多实例共用同一实现，禁止 `isCluster/isMultiInstance` 等分支、会话亲和假设、限流和无界任务。
+4. 不新增线程池，复用现有有界发布/订阅执行器、`aiResumeTrigger` 与 `retryScheduler`。
+5. 通知载荷只含 `toolCallId`，禁止携带结果正文、参数、URL、token 或敏感信息。
+6. 发布失败不得把已持久化的 POST 改成失败；必须 WARN 留痕并保留兜底。发布成功也不代表订阅者已经收到，兜底不得取消。
+
+### 11.3 通知协议与唯一顺序
+
+新增独立频道，原 SSE wake 频道及语义完全不变：
+
+```text
+tax-config-assistant-ai:resume-notify:<tenantId>:<userId>:<runId>
+```
+
+唯一顺序：
+
+```text
+原子写决策/pending
+  -> 写回执帧
+  -> PUBLISH resume-notify(toolCallId)
+  -> 当前实例本地续跑尝试
+  -> 持租实例收到通知后重读 pending 并续跑
+```
+
+新增 API：
+
+```java
+void RedisFrameWakeBus.publishResumeNotification(String runId, String toolCallId)
+void ResumeNotifyListener.register(String runId, long ownerEpoch, ResumeNotificationHandler handler)
+void ResumeNotifyListener.unregister(String runId)
+```
+
+`ResumeNotificationHandler` 收到通知后必须按以下顺序执行：
+
+1. 复核本实例仍持有该 run 的同一 `ownerEpoch/fence`；不匹配则直接退订并返回，禁止旧代次 signal/trigger。
+2. 执行 `ConfirmGate.signal(runId, toolCallId)` 唤醒本进程 latch。
+3. 执行 `triggerResume(runId, false, true)`，以 Redis pending、快照、租约和 fence 为准，不得直接消费通知载荷中的结果。
+4. 现有 `hasActiveLatch`、`dispatchInFlight`、`resuming` 必须合并为 single-flight，禁止 latch 与显式触发形成两路驱动。
+
+通知按 `tenantId/userId/runId/toolCallId` 有界去重，记录最长保留 60s；即使去重记录被淘汰，仍由 decided/claim/fence/idem 保证恰好一次。
+
+### 11.4 订阅生命周期（逐项绑定）
+
+| 时机 | 必须动作 |
+|---|---|
+| `markDrivingGuarded` | 注册或复用绑定当前 epoch 的订阅 |
+| `markDrivingForDispatch` | 同上，重复调用不得重复订阅 |
+| `handOffLease` | 代次不变则复用；代次变化先退旧再注册新 |
+| `renewLost/fenceLost` | 立即退订，禁止旧代次回调 |
+| `releaseLeaseQuietly` | 精确退订 |
+| `stopQueuedRenewal` | 精确退订 |
+| `clearRunState` | 精确退订并清理通知去重记录 |
+| 进程 `@PreDestroy` | 关闭全部订阅和重试状态 |
+
+回调线程必须按现有 `RunIdentityScope` 重建租户+用户身份，不得把 ThreadLocal 当作跨请求事实源。无有效租约时直接由现有 `acquireFenced` 接管，**不新增 owner 查询 API**。
+
+### 11.5 TTL 与有界重试的确定数值
+
+| 配置 | 定稿值 | 用途 |
+|---|---:|---|
+| `lease.ttl` | 10s | 持有者死亡后的接管上界，不是正常等待 |
+| `lease.renew-interval` | 2s | 存活持有者续租 |
+| `lease.retry-delay` | 2s | 兜底重试间隔 |
+| 延迟重试次数 | 6 次 | 时点 2/4/6/8/10/12s，最后一次明确晚于 TTL |
+| 重试表容量 | 1024 | 满时拒绝新增并 WARN，不驱逐活跃事件 |
+| 通知去重保留 | 60s | 超时后仍由现有幂等机制防重 |
+
+每个非持有实例上的已落库结果都必须建立独立有界重试，**发布成功也不能取消**。首次尝试后按上述 6 个时点重试，每次仍复核权威快照、pending、租约和 fence，回调不得重置 `dispatchRetries`。
+
+正常通知目标为秒级。持有者死亡时，在调度器存活且无明显排队条件下，接管目标为 **10–12s**，另加获取租约和启动执行耗时。重试进程同时死亡或 Redis 持续不可用时，由既有 2 分钟 runtime sweep 最终对账，sweep 不得成为正常等待路径。
+
+成功、终态、预算耗尽和进程关闭必须精确清理重试状态；成功/终态后也删除通知去重记录。
+
+### 11.6 施工文件与明确步骤
+
+#### 第 1 步：独立通知基础设施
+
+文件：
+
+- `htax-tax-infrastructure/src/main/java/com/huawei/erp/htax/tax/infrastructure/configassistant/ai/run/RedisFrameWakeBus.java`
+- 新建同包 `ResumeNotifyListener.java`
+- 新建 `ResumeNotifyListenerTest`
+
+操作：
+
+1. 增加 `RESUME_NOTIFY_CHANNEL_PREFIX` 与 `publishResumeNotification`，复用现有 container、发布池和 `convertAndSend`，不新增线程池。
+2. 实现带 epoch 的注册、精确退订、末目标关闭和 `@PreDestroy`。
+3. 先写失败测试：重复注册只有一条订阅、代次不符不回调、unregister 只移除当前实例目标、末目标关闭句柄、发布失败可观测；逐方法 RED→GREEN。
+
+#### 第 2 步：决策与前端结果即时续跑
+
+文件：`.../gate/ConfirmGate.java`
+
+操作：
+
+1. 在 `doSubmitDecision`、`submitAcceptedFrontendResult`、`dismiss` 的“原子写决策 + 回执帧”之后接入发布，禁止在 guard 之前发布。
+2. 在 `markDrivingGuarded`、`markDrivingForDispatch`、`handOffLease` 注册订阅，在第 11.4 节列出的出口退订。
+3. 回调按第 11.3 节顺序验证 epoch、signal、trigger；禁止直接执行通知结果。
+4. 验证 latch 存在时先唤醒本地等待方，无 latch 时才派发续跑；现有 single-flight 不得被绕过。
+5. 测试“A 持租、B 收到结果”：A 在同一有界执行拍内续跑，未调用 35s `scheduleLeaseRetry`。
+
+#### 第 3 步：有界 TTL 与接管
+
+文件：`.../config/AiProperties.java`、`.../gate/ConfirmGate.java`
+
+操作：
+
+1. 把一次性 35s `scheduleLeaseRetry` 改为第 11.5 节的 6 次有界重试，不允许只改数值而保留悬挂。
+2. 发布成功也保留独立兜底；发布异常只 WARN，不额外放大任务数。
+3. 实现通知去重、重试表容量、成功/终态/耗尽/关闭清理。
+4. 验证通知丢失但持有者存活时不抢租、不双驱；TTL 到期后才由 fence 接管。
+
+#### 第 4 步：防重与联合验收
+
+新增 `ConfirmGateResumeNotificationTest`、`LeaseRetryPolicyTest`，每个测试方法单独执行，禁止整类/批量/循环调用：
+
+1. 非持租实例收到结果，持租实例秒级续跑。
+2. 无有效租约时发布方立即接管，不新增 owner 查询。
+3. 通知丢失时 TTL 内不抢占，死亡后 fence 接管，最后一次重试覆盖第 12s。
+4. 重复、乱序、跨实例重复通知仍恰好一次。
+5. 旧 epoch 回调直接退订，不 signal、不 trigger。
+6. latch 与显式 trigger 不形成双驱动。
+7. 发布失败不改变已持久化 POST 成功，WARN 与兜底均存在。
+8. 执行器饱和不同步跑完整模型，进入有界重试并保留真实结局。
+9. 正常 park、释放、终态、进程关闭后无残留订阅或重试状态。
+10. 同 `toolCallId` 不同 run/租户/用户完全隔离。
+11. 既有 decided/claim/fence/idem 回归通过。
+
+真实多实例验收：连续至少 20 次将结果经 LB 落到非持租实例，下一动作不得再出现固定约 35s 空白；观察 xevents、run 快照、claim 与 ledger，确认没有重复执行、重复卡片或双驱动。
+
+### 11.7 上线与回滚
+
+上线顺序固定为：通知基础设施 → 决策/结果接线 → TTL 与重试 → 单点回归 → 双实例联合验收 → canary → 滚动。先确认原五项测试仍通过，再进入第六项验收。
+
+回滚只回退第六项代码和配置：删除 `resume-notify` 发布/订阅与新增重试逻辑，恢复原 `lease.ttl=30s`、`renew-interval=10s`、`retry-delay=35s`。删除订阅与重试表并重启实例即可，无 Redis 数据迁移或清理。原五项不得随第六项回滚。
+
+### 11.8 独立复核结论
+
+K3 初审提出两项必须修正：兜底必须覆盖 TTL 后的第 12 秒；订阅必须绑定 `ownerEpoch/fence` 并防止旧代次驱动。两项均已纳入本定稿。K3 同时确认：在现有 fenced acquire/write 前提下，`TTL=10s、renew=2s` 不破坏正确性；无需新增 owner 查询 API。
