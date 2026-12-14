@@ -2099,6 +2099,57 @@
           "reason": "K3 agent-1783 APPROVED；新增过滤用例先 RED，修复后 11 项 GREEN；真实 HTTP 与 Cluster 复跑 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:e31d28246ff001124501085441747489def74e881ebd2a039ea8210aebe2ab56",
+      "status": "reviewed",
+      "reason": "对当前暂存的摘要发布入口逐 hunk 复核：publishSummary 在序列化前将 createdAt 截断到毫秒，避免纳秒 epoch 秒值经 Redis Lua cjson decode/encode 后精度丢失，导致同一 SummaryView 重放被误判为 summary immutable fields differ。createdAt==null 与已是毫秒精度的对象保持原样，其他 DTO 字段、expectedVersion/expectedEpoch、不可变冲突、CAS、epoch/version 与 lease/fence 校验顺序均未改变。K3 agent-1792 APPROVED；真实 Redis 纳秒重放先返回 -7，修复后通过，B7 场景 38/38 断言通过且清理无残留。",
+      "reviewedAt": "2026-12-14T19:43:17.064Z",
+      "reviewer": "Kimi Code 主控；K3 agent-1792 APPROVED",
+      "specChanges": [
+        {
+          "change": "摘要 createdAt 统一为毫秒精度。",
+          "reason": "Redis Lua cjson 对高精度 epoch 秒小数的编码精度有限，原始纳秒值与存储值不相等会破坏精确重放。",
+          "impact": "同一输入在首次发布与重放时得到同一存储值；其他摘要字段、状态机和失败关闭语义不变。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/ConversationFactStore.java",
+          "status": "checked",
+          "reason": "仅发布前归一化 createdAt，未改 Lua 脚本、字段类型、CAS、不可变冲突或 lease/fence 语义。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用 java.time.ChronoUnit 与现有 SummaryView 不可变载体，未新增依赖或第二套摘要协议。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "使用不可变 SummaryView 归一化方法，空值与原毫秒对象保持原路径；未改公开方法签名或其他 Java API。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "幂等重放与真实不可变冲突仍按原错误码区分，不因归一化掩盖版本、epoch、哈希或内容冲突。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅内部摘要存储精度，不改变用户可见文本或交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "候选值与 Redis cjson 往返值一致，精确重放不推进版本/epoch；其余 CAS/fence/lease 与不可变校验保持。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "仅 createdAt 数值精度归一，未改变 JSON 字段、正文 Unicode、工具结果或 SSE 结构。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 agent-1792 APPROVED；真实 Redis 纳秒重放 RED→GREEN，B7 场景 38/38 与 cleanup 完整，子集 PARTIAL 如实保留。"
+        }
+      }
     }
   ]
 }

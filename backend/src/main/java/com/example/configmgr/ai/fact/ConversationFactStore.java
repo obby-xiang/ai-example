@@ -28,6 +28,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -1148,12 +1149,13 @@ public class ConversationFactStore {
             throw FactAccessException.staleEpoch();
         }
         TenantUser owner = RequestContextUtils.require();
+        SummaryView candidate = withMillisecondCreatedAt(view);
         List<?> result;
         try {
             result = this.redis.execute(SUMMARY_PUBLISH_SCRIPT,
                     List.of(metaKey(conversationId), summaryKey(conversationId), guardKey(conversationId),
                             compactionLeaseKey(conversationId), compactionLeaseFenceKey(conversationId)),
-                    write(view), view.summaryId(), String.valueOf(expectedVersion),
+                    write(candidate), view.summaryId(), String.valueOf(expectedVersion),
                     String.valueOf(expectedEpoch), String.valueOf(owner.tenantId()),
                     String.valueOf(owner.userId()), String.valueOf(SCHEMA_VERSION),
                     String.valueOf(this.clock.instant().toEpochMilli()),
@@ -1166,6 +1168,20 @@ public class ConversationFactStore {
             throw new AiStateUnavailableException("summary publish returned no result");
         }
         return toPublishResult(result, expectedVersion);
+    }
+
+    private static SummaryView withMillisecondCreatedAt(SummaryView view) {
+        Instant createdAt = view.createdAt();
+        if (createdAt == null) {
+            return view;
+        }
+        Instant truncated = createdAt.truncatedTo(ChronoUnit.MILLIS);
+        if (truncated.equals(createdAt)) {
+            return view;
+        }
+        return new SummaryView(view.summaryId(), view.version(), view.summaryCoveredSeq(), view.coveredHash(),
+                view.model(), view.promptVersion(), view.status(), view.inputTokens(), view.outputTokens(),
+                truncated, view.reason(), view.content());
     }
 
     private SummaryPublishResult toPublishResult(List<?> result, long expectedVersion) {
