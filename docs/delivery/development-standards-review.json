@@ -951,6 +951,97 @@
           "reason": "证据为 main-final-compile-checkstyle.log/main-final-test-compile.log（-q 空日志，施工退出码 0）、B4 160 项 PASS（A 组 5 类一次批量 95 项 + B 组 5 类逐方法 65 项）及 K3 agent-1772 APPROVED；AGENTS.md/development-standards.md 的批量测试新规（按项目标准命令可按方法/类/包/全量执行、记录真实范围并逐项核对失败与错误）与服务全生命周期规则已纳入本记录审查；真实 Cluster/多实例 E2E/服务启动/PMD/全量测试均 NOT_RUN 已如实标注。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:076d47ccfc0db00701d124812cab4f02f37e6edac3a231c38e7eaa6d543b870c",
+      "status": "reviewed",
+      "reason": "对当前暂存区唯一纳管文档 docs/delivery/htax-multi-instance-sse-stuck-remediation-plan-2026-12-12.md 逐 hunk 复核：按 2026-12-14 fix7-evidence.md 只读取证把第七项整域重写为可执行定稿（legacy/v2 50/50 公平索引与迁移、所有保留出口 score 有界退避、TTL 单调与 newTTL<=0 拒绝、兼容先行且受控切换同时开启 v2 写扫、回滚 drain 至 ZCARD=0、stale claim 转当前权威 lease/fence 复核、TIMEOUT 与 unconfirmed 终帧、fixed-delay 与 max readyAt 时间口径、容量既有 member 幂等更新、真实 Redis Cluster 20 次滚动、测试按项目标准命令允许批量并记录实际范围）；同步第 8/9/10/11 节矛盾口径，保留第五、六项主体不动；K3 agent-1773 复审 APPROVED（k3-fix7-plan-approved.md）。证据仅为只读取证与静态文档审查：代码实施、测试、真实 Redis Cluster、E2E、PMD 均 NOT_RUN；不声称代码已修复或测试已通过。",
+      "reviewedAt": "2026-12-14T11:33:51Z",
+      "reviewer": "DeepSeek agent-1740；K3 agent-1773 APPROVED",
+      "specChanges": [
+        {
+          "change": "第七项索引改为 legacy/v2 双索引公平消化：每批 legacy≤50 + v2≤50、合计≤100、不足互补；v2 独立容量 10000 与 canonical JSON member；旧 2 分钟 sweep 保留至 legacy 清空。",
+          "reason": "旧索引 ZCARD=470 且前 200 旧三字段 member 饿死新 member，必须兼容旧存量并避免类内饿死。",
+          "impact": "兼容阶段继续 legacy 写扫；全量替换后受控切换同时开启 v2 写+扫，任何时刻无 v2 只写不扫；旧 member 有序迁移且不丢。"
+        },
+        {
+          "change": "所有保留/等待出口改写下一 score：活跃 lease=leaseExpiry、未决前端=pending expiresAt（缺失 now+60s）、临时读取/不可迁移/无法解析=10/30/60/300s（cap300），不消耗 retry INCR；deferMember 同键 Lua 条件 ZADD XX/仅预期 score 后移/TTL 单调，member 不存在返回未更新不复活。",
+          "reason": "原 score 留队首会使 100 条坏 member 永久阻塞第 101 条；普通 defer 可能复活已清理 member 或覆盖新 score。",
+          "impact": "坏 member 有界退避后第 101 条在后续批次实际处理；旧 defer 晚到不复活/不回退；活跃容量满仍失败关闭并告警。"
+        },
+        {
+          "change": "TTL 只增不减与 newTTL<=0 拒绝：所有旧写点（save/touch/defer、addRunIndexBestEffort、renewZsetIndexMember、isRecoveryCandidateDeferred）与 legacy/v2 mark/prepare Lua 统一单调续期；legacy 与 v2 均在写前拒绝 newTTL<=0，失败不写 pending/decision/回执/通知，成功前同 Lua 内确认 member 存在；pruneRecoveryMembers 保留新 JSON。",
+          "reason": "旧写点约 26h PEXPIRE 可覆盖 runDeadline+48h；空索引加过期 deadline 会写删键却返回成功，造成无索引 pending。",
+          "impact": "TTL 不被缩短；空 legacy/空 v2 叠加过期 deadline 反例拒绝且无 pending 孤儿；回滚兼容版本 prune 不删除新 member。"
+        },
+        {
+          "change": "兼容先行发布顺序：测试环境全部验收→兼容版本 canary→兼容版本全量替换（仅 legacy 写扫、不写 v2）→受控开启 v2 写扫→全量观察；回滚先停 v2 新写切回 legacy，保持 v2 扫描/消化至 v2 ZCARD=0 后才停扫，drain 失败继续扫描并告警。",
+          "reason": "避免 v2 只写不扫的恢复暗窗，以及回滚立即停扫导致既有 v2 due member 失去自动消费者。",
+          "impact": "任何时刻存在活跃恢复消费者；回滚期间持租 pod 死亡仍由 v2 扫描在 takeoverReadyAt 后下一合格批次有界接管，无需再次上线或用户刷新。"
+        },
+        {
+          "change": "stale claim 真值表：completed 不驱动；缺 claimedEpoch/claimedAtMs 或读取失败=UNKNOWN defer；旧 epoch/异 fence 不按旧 claim 直接执行但转当前权威 lease/fence 复核（活跃→defer 到 lease expiry；缺失/过期→stale 仅一次 acquireFenced 由新 fence 接管恰好一次）；epoch/fence 匹配按 claimedAtMs+当前 run.lease.ttl 与 Redis TIME 判定。",
+          "reason": "把旧 epoch/异 fence 永久 defer 会重新引入陈旧 claim 永久阻塞接管（U3）。",
+          "impact": "旧 claim 不直接驱动；当前 lease 到期或缺失后恰好一次接管；mismatch 不再是永久保留原因。"
+        },
+        {
+          "change": "TIMEOUT 与终帧：同一 recoverDue 承接 convergeExpiredParkedFrontend 形成幂等 TIMEOUT；仅 stale RUNNING 按权威时间 expire，SUSPENDED/HITL >1h 不误杀；耗尽彻底删除 triggerResume 旁路，仅幂等持久化非成功 unconfirmed 终帧+关流+真值表清理；指标为伪造业务成功终帧=0、真实 unconfirmed 按实际计数且必须唯一，SUSPENDED 不得被伪造终态单列。",
+          "reason": "原耗尽无终帧、超龄误杀、TIMEOUT 不可消费，且“合成终帧=0”与必需 unconfirmed 终帧冲突。",
+          "impact": "耗尽产生唯一真实 unconfirmed 终帧并终态吸收，无第二终帧/done/成功帧/模型工具调用；用户 >1h 确认仍可续跑。"
+        },
+        {
+          "change": "调度与时间口径：scheduleWithFixedDelay(0,5s) 无 back-to-back；takeoverReadyAt=max(now,runLeaseExpiry)、timeoutReadyAt=max(pendingExpiresAt,runLeaseExpiry)；接管/TIMEOUT=readyAt 后下一合格批次开始（含 fixed-delay 5s 与当前批剩余耗时）+leader 等待+实际处理，max 不相加；N 批=Σ各批耗时+(批次数-1)×5s。",
+          "reason": "fixed-rate 补跑、无条件 ≤10s 及把 pending/lease 独立等待相加均不成立。",
+          "impact": "监控、测试与验收共用同一公式；积压公式仅约束首次权威处理完成时间，合法保留项单列。"
+        },
+        {
+          "change": "容量与重试语义：v2 Lua 先 ZSCORE，仅新增 member 超容量拒绝，既有 member 幂等更新允许；共享 retry 仅扫描实际 acquireFenced 后派发失败才 INCR≤6；count>=6 返回 tombstone 不再 INCR（无 8/9/10）；健康/HELD_ELSEWHERE 不 INCR，活跃 lease 仅 defer。",
+          "reason": "满容量拒绝既有 member 幂等更新会阻碍崩溃恢复；耗尽后继续 INCR 或重建 retry 链会产生 8/9/10 与假恢复。",
+          "impact": "满容量时既有 member 仍可完成 score/TTL 更新与源清理且容量不增；耗尽计数恒为 6 且仅收流。"
+        },
+        {
+          "change": "验收与测试执行：20 次真实 Redis Cluster 多实例受控滚动，逐脚本记录 key/slot 并断言无 CROSSSLOT，覆盖 legacy/v2 迁移崩溃与 remove 失败、回滚 v2 仍有 due+持租 pod 死亡等场景；测试按项目标准命令允许按方法/类/包/全量批量执行，记录实际范围并逐项检查失败/错误，仍须真实 RED→GREEN。",
+          "reason": "原单机验证无法证明同槽/Cluster 与回滚接管；用户已取消逐方法执行限制。",
+          "impact": "验收矩阵与第 12.5/12.6 节一致；发布门禁仍要求测试环境全部通过后才进入生产顺序。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/delivery/htax-multi-instance-sse-stuck-remediation-plan-2026-12-12.md",
+          "status": "checked",
+          "reason": "第七项整域重写为 2026-12-14 取证修订定稿：12.1 取证与部署阻塞；12.2 索引/公平/score 退避/TTL/失败关闭/超时/retry/调度与时间口径；12.3 文件职责；12.4 键/API（RecoveryMember、deferMember 条件 Lua、ensureEventVersion）/真值表；12.5 六个施工任务与单点测试矩阵；12.6 监控与回滚（保持 v2 扫描 drain）；同步第 8/9/10/11 节矛盾口径；仅文档，不声称代码已改或测试通过。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "方案复用现有 Redis/LeaseService/RunStore/ConfirmGate/SseChatEmitter 与既有 retry/leader 机制，不新增依赖、第二套 mapper 或工具库；索引容量、退避、调度 5s 等为固定配置，未引入拓扑分支。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "方案明确 RecoveryMember record、RecoveryIndex 枚举、DeferResult、deferMember(expectedScore,nextScore) 与 ensureEventVersion(UUID candidate) 接口，member/retryKey 使用 AiJsonUtils.OBJECT_MAPPER canonical JSON 数组；仅文档，未改 Java 源码。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "所有失败/保留出口要求 WARN/ERROR 留痕、保留索引并按 score 退避、不伪造成功；newTTL<=0、容量满、脚本失败、pending 写失败均失败关闭；耗尽落档失败保留索引并 ERROR；告警区分伪造业务成功终帧=0 与真实 unconfirmed 唯一计数。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "方案不新增用户技术话术、确认步骤或卡片，TIMEOUT/unconfirmed 仍走既有业务卡与错误展示契约，恢复保持静默原地收口；仅文档修订。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "同槽 Lua 明确：v2 mark ZSCORE→仅新增容量校验→ZADD→PEXPIRE（newTTL<=0 拒绝、member 存在确认）、deferMember 条件 ZADD XX/仅预期 score 后移/TTL 单调、ensureEventVersion 缺失则写存在返回既有、retry INCR<=6 且 tombstone 不自增；legacy/v2 50+50 公平、leader 5s、fixed-delay 5s、回滚保持 v2 扫描至 ZCARD=0、真实 Cluster 20 次滚动逐脚本断言无 CROSSSLOT。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "本批只修订恢复索引、调度、终帧与验收方案，不改 SSE 帧结构、UTF-8 解码或文本截断；unconfirmed 终帧沿用既有协议帧格式，未引入新的流式解析规则。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "复核方式为逐 hunk 静态文档审查与 fix7-evidence.md 只读取证；引用 K3 fix7 复审与 k3-fix7-plan-approved.md（K3 agent-1773 APPROVED）；代码实施、单测、Maven、真实 Redis Cluster、E2E、PMD 均 NOT_RUN；不把静态审查当实测，不声称代码已修复。"
+        }
+      }
     }
   ]
 }
