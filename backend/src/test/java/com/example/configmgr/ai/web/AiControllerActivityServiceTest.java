@@ -3,14 +3,22 @@ package com.example.configmgr.ai.web;
 import com.example.configmgr.ai.config.AiAvailability;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.RedisAvailability;
+import com.example.configmgr.ai.fact.PendingStatus;
 import com.example.configmgr.ai.gate.ConfirmGate;
+import com.example.configmgr.ai.gate.InputSanitizer;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.ClientRequestRegistry;
+import com.example.configmgr.ai.run.FrameStore;
+import com.example.configmgr.ai.run.RecoveryCoordinator;
+import com.example.configmgr.ai.run.RecoveryExecutionResult;
+import com.example.configmgr.ai.run.ResumeCommand;
+import com.example.configmgr.ai.run.ResumeDecision;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
-import com.example.configmgr.ai.run.SessionActivityRenewal;
 import com.example.configmgr.ai.run.TestRunIds;
+import com.example.configmgr.ai.session.SessionActivityService;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,19 +30,20 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.core.env.Environment;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
-import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.OptionalLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -44,40 +53,49 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * R1-T5：取消（两处）与 resume 成功后的统一活动续期接线；失败不改主响应；probe 不续期。
+ * 控制器活动续期接线（迁移自旧 AiControllerActivityRenewalTest）与 /confirm 成功/失败语义。
  */
 @ExtendWith(OutputCaptureExtension.class)
-class AiControllerActivityRenewalTest {
+class AiControllerActivityServiceTest {
 
     private static final String SESSION = "1001";
+
     private static final String RUN = TestRunIds.of(SESSION, "activity-renewal");
 
-    private final AiAvailability availability = mock(AiAvailability.class);
-    private final RedisAvailability redisAvailability = mock(RedisAvailability.class);
-    private final RunStore runStore = mock(RunStore.class);
-    private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
-    private final ClientRequestRegistry clientRequests = mock(ClientRequestRegistry.class);
-    private final SessionActivityRenewal renewal = mock(SessionActivityRenewal.class);
-    private final com.example.configmgr.ai.run.FrameStore frameStore =
-            mock(com.example.configmgr.ai.run.FrameStore.class);
+    private static final String CARD = "card-1";
 
-    private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
+    private final AiAvailability availability = mock(AiAvailability.class);
+
+    private final RedisAvailability redisAvailability = mock(RedisAvailability.class);
+
+    private final RunStore runStore = mock(RunStore.class);
+
+    private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
+
+    private final ClientRequestRegistry clientRequests = mock(ClientRequestRegistry.class);
+
+    private final RecoveryCoordinator coordinator = mock(RecoveryCoordinator.class);
+
+    private final SessionActivityService activity = mock(SessionActivityService.class);
+
+    private final FrameStore frameStore = mock(FrameStore.class);
+
+    private RequestContextUtils.SafeCloseable identity;
 
     private AiController controller;
 
     @BeforeEach
     void setUp() {
-        when(this.frameStore.lastSeqIfKnown(RUN)).thenReturn(java.util.OptionalLong.of(1L));
-        this.controller = controller();
-        this.identity = com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
+        when(this.frameStore.lastSeqIfKnown(RUN)).thenReturn(OptionalLong.of(1L));
         when(this.availability.isAvailable()).thenReturn(true);
         when(this.redisAvailability.isAvailable()).thenReturn(true);
         when(this.runStore.instanceId()).thenReturn("inst");
         when(this.runStore.get(RUN)).thenReturn(snapshot(RunSnapshot.SUSPENDED));
-        this.cancellations.status(RUN);
         when(this.cancellations.status(anyString())).thenReturn(Map.of("cancelled", false));
         when(this.cancellations.cancel(anyString(), anyString()))
                 .thenReturn(new CancellationRegistry.CancelResult(true, false, RUN));
+        this.controller = controller();
+        this.identity = RequestContextUtils.useContext(1L, 101L);
     }
 
     @AfterEach
@@ -92,7 +110,7 @@ class AiControllerActivityRenewalTest {
     void cancelRunRenewsSessionActivityOnce() throws Exception {
         mockMvc().perform(post("/api/ai/cancel/" + RUN)).andExpect(status().isOk());
 
-        verify(this.renewal).renewActivity(eq(1L), eq(101L), eq(SESSION), eq(RUN), anyString());
+        verify(this.activity).recordUserActivity(eq(SESSION));
     }
 
     @Test
@@ -105,42 +123,16 @@ class AiControllerActivityRenewalTest {
                         .content("{\"sessionId\":\"" + SESSION + "\",\"clientRequestId\":\"req-1\"}"))
                 .andExpect(status().isOk());
 
-        verify(this.renewal).renewActivity(eq(1L), eq(101L), eq(SESSION), isNull(), anyString());
+        verify(this.activity).recordUserActivity(eq(SESSION));
     }
 
     @Test
-    void renewalFailureDoesNotChangeTheAuthoritativeResponse() throws Exception {
-        when(this.renewal.renewActivity(eq(1L), eq(101L), eq(SESSION), eq(RUN), anyString()))
-                .thenThrow(new IllegalStateException("renewal boom"));
-
-        mockMvc().perform(post("/api/ai/cancel/" + RUN)).andExpect(status().isOk());
-    }
-
-    /**
-     * 续期被明确判失败（返回 FAILED，不是抛异常）：主响应不变，但失败必须留可观测日志。
-     */
-    @Test
-    void renewalResultFailedKeepsTheResponseAndIsLogged(CapturedOutput output) throws Exception {
-        when(this.renewal.renewActivity(eq(1L), eq(101L), eq(SESSION), eq(RUN), anyString()))
-                .thenReturn(SessionActivityRenewal.Result.FAILED);
+    void renewalFailureDoesNotChangeResponseAndLogsWarn(CapturedOutput output) throws Exception {
+        when(this.activity.recordUserActivity(eq(SESSION))).thenThrow(new IllegalStateException("renewal boom"));
 
         mockMvc().perform(post("/api/ai/cancel/" + RUN)).andExpect(status().isOk());
 
-        assertThat(output.getAll()).contains("session activity renewal after user action did not renew")
-                .contains("result=FAILED");
-    }
-
-    /**
-     * 续期被跳过（别人持有 60s 窗口）：主响应不变，且不得报失败告警。
-     */
-    @Test
-    void renewalResultSkippedKeepsTheResponseAndStaysQuiet(CapturedOutput output) throws Exception {
-        when(this.renewal.renewActivity(eq(1L), eq(101L), eq(SESSION), eq(RUN), anyString()))
-                .thenReturn(SessionActivityRenewal.Result.SKIPPED);
-
-        mockMvc().perform(post("/api/ai/cancel/" + RUN)).andExpect(status().isOk());
-
-        assertThat(output.getAll()).doesNotContain("session activity renewal after user action did not renew");
+        assertThat(output.getAll()).contains("session activity renewal after user action failed");
     }
 
     @Test
@@ -149,8 +141,77 @@ class AiControllerActivityRenewalTest {
                         .accept(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk());
 
-        verify(this.renewal, never()).renewActivity(any(Long.class), any(Long.class), anyString(), anyString(),
-                anyString());
+        verify(this.activity, never()).recordUserActivity(anyString());
+    }
+
+    @Test
+    void confirmApprovedRenewsSessionActivityOnce() {
+        stubDecision("APPROVED", PendingStatus.APPROVED);
+
+        ResponseEntity<?> response = confirm();
+
+        assertThat(response.getStatusCode().value()).isEqualTo(202);
+        verify(this.activity).recordUserActivity(eq(SESSION));
+    }
+
+    @Test
+    void confirmAlreadySettledRenewsSessionActivityOnce() {
+        stubDecision("ALREADY_SETTLED", null);
+
+        ResponseEntity<?> response = confirm();
+
+        assertThat(response.getStatusCode().value()).isEqualTo(200);
+        verify(this.activity).recordUserActivity(eq(SESSION));
+    }
+
+    @Test
+    void confirmRejectedDoesNotRenewSessionActivity() {
+        stubDecision("REJECTED", null);
+
+        ResponseEntity<?> response = confirm();
+
+        assertThat(response.getStatusCode().value()).isEqualTo(200);
+        verify(this.activity, never()).recordUserActivity(anyString());
+    }
+
+    @Test
+    void confirmConflictDoesNotRenewSessionActivity() {
+        stubDecision("VERSION_MISMATCH", null);
+
+        ResponseEntity<?> response = confirm();
+
+        assertThat(response.getStatusCode().value()).isEqualTo(409);
+        verify(this.activity, never()).recordUserActivity(anyString());
+    }
+
+    @Test
+    void confirmUnavailableDoesNotRenewSessionActivity() {
+        stubDecision("UNAVAILABLE", null);
+
+        ResponseEntity<?> response = confirm();
+
+        assertThat(response.getStatusCode().value()).isEqualTo(503);
+        verify(this.activity, never()).recordUserActivity(anyString());
+    }
+
+    @Test
+    void confirmPendingReadFailureDoesNotRenewSessionActivity() {
+        when(this.runStore.pending(eq(RUN), anyString())).thenThrow(new RuntimeException("read boom"));
+
+        ResponseEntity<?> response = confirm();
+
+        assertThat(response.getStatusCode().value()).isEqualTo(503);
+        verify(this.activity, never()).recordUserActivity(anyString());
+    }
+
+    private void stubDecision(String outcome, PendingStatus cardStatus) {
+        doReturn(new RecoveryExecutionResult(outcome, null, SESSION, RUN, "new-run", CARD, cardStatus))
+                .when(this.coordinator).execute(eq(SESSION), eq(RUN), any(ResumeCommand.class));
+    }
+
+    private ResponseEntity<?> confirm() {
+        return this.controller.confirm(new ConfirmRequest(SESSION, RUN, CARD, ResumeDecision.APPROVE, 3,
+                null, null, null));
     }
 
     private MockMvc mockMvc() {
@@ -163,10 +224,11 @@ class AiControllerActivityRenewalTest {
                 mock(ConfirmGate.class), this.runStore, mock(RunRegistry.class), this.cancellations,
                 this.redisAvailability, mock(ThreadPoolTaskExecutor.class), new AiProperties(),
                 mock(Environment.class), mock(com.example.configmgr.job.service.JobWatchdog.class));
-        ReflectionTestUtils.setField(built, "inputSanitizer", new com.example.configmgr.ai.gate.InputSanitizer());
+        ReflectionTestUtils.setField(built, "inputSanitizer", new InputSanitizer());
         ReflectionTestUtils.setField(built, "frameStore", this.frameStore);
         ReflectionTestUtils.setField(built, "clientRequests", this.clientRequests);
-        ReflectionTestUtils.setField(built, "sessionActivityRenewal", this.renewal);
+        ReflectionTestUtils.setField(built, "sessionActivityService", this.activity);
+        ReflectionTestUtils.setField(built, "recoveryCoordinator", this.coordinator);
         return built;
     }
 

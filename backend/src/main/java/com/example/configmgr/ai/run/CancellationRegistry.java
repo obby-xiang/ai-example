@@ -466,7 +466,7 @@ public class CancellationRegistry {
      * 取消标志只保证"10 分钟内可见"，而会话内容本身默认 26h —— 一次挂起 15 分钟后取消的轮次，其取消标志可能已
      * 先于会话消失（续跑/重挂在 10min~26h 之间读到的是"未取消"，会把已取消的轮重新捡起来）。
      * 取消标志与 run 快照/待决条目/帧归档同寿；它同时登记在
-     * {@link SessionKeyRegistry} 的读侧续期面（{@code touchActiveRun} 会像其他会话级键一样整额续期）。
+     * {@link RunStore} 的读侧续期面（{@code touchActiveRun} 会像其他会话级键一样整额续期）。
      */
     @NonNull
     private Duration cancelFlagTtl() {

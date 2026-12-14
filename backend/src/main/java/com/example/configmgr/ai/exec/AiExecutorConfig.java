@@ -170,10 +170,10 @@ public class AiExecutorConfig {
     }
 
     /**
-     * 会话销毁自动重试的单线程调度器：每 30s 一轮，单轮候选有界（最多 10 条）。
+     * 会话销毁 sweeper 的单线程调度器：每 30s 一轮，单轮 due 有界（最多 100 条）。
      *
-     * <p>任务按持久化台账逐条恢复租户/用户身份（{@code SessionPurgeRetryRunner}），不依赖提交
-     * 线程的 ThreadLocal 上下文，因此不需要 TtlExecutors 包装。队列由调度器内部的
+     * <p>sweeper 每轮重新读取 meta/guard 的租户与 epoch（{@code ConversationPurgeSweeper}），
+     * 不依赖提交线程的 ThreadLocal 上下文，因此不需要 TtlExecutors 包装。队列由调度器内部的
      * DelayedWorkQueue 承载，生产者只有这一个周期任务。
      */
     @Bean(name = "aiSessionPurgeRetryScheduler", destroyMethod = "shutdownNow")

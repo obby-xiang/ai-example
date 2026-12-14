@@ -18,15 +18,17 @@ import static org.mockito.Mockito.when;
 
 class RedisClusterScanBudgetTest {
 
+	private static final String PENDING_PREFIX = "ai:purge:pending:";
+
 	private final PurgeFakeRedis fake = new PurgeFakeRedis();
 
 	private void pending(String sessionId) {
-		this.fake.strings.put(SessionPurgePendingStore.PENDING_PREFIX + sessionId, sessionId);
+		this.fake.strings.put(PENDING_PREFIX + sessionId, sessionId);
 	}
 
 	private List<String> scan(RedisClusterScanSupport.ScanBudget budget) {
 		return RedisClusterScanSupport.scan(this.fake.redis,
-				ScanOptions.scanOptions().match(SessionPurgePendingStore.PENDING_PREFIX + "*").count(256).build(), budget);
+				ScanOptions.scanOptions().match(PENDING_PREFIX + "*").count(256).build(), budget);
 	}
 
 	@Test
@@ -55,11 +57,11 @@ class RedisClusterScanBudgetTest {
 	@Test
 	void exactMaxKeysWithOnlyDuplicateResultsOnSameNodeIsAccepted() {
 		pending("s-1");
-		this.fake.standaloneScanDuplicates.add(SessionPurgePendingStore.PENDING_PREFIX + "s-1");
+		this.fake.standaloneScanDuplicates.add(PENDING_PREFIX + "s-1");
 
 		List<String> scanned = scan(RedisClusterScanSupport.ScanBudget.of(1, 10, Duration.ofSeconds(2)));
 
-		assertThat(scanned).containsExactly(SessionPurgePendingStore.PENDING_PREFIX + "s-1");
+		assertThat(scanned).containsExactly(PENDING_PREFIX + "s-1");
 		assertThat(this.fake.hasNextCalls).hasValue(3);
 		assertThat(this.fake.standaloneCursorCloses).isEqualTo(1);
 		assertThat(this.fake.standaloneConnectionCloses).hasValue(1);
@@ -70,12 +72,12 @@ class RedisClusterScanBudgetTest {
 		this.fake.clusterMode = true;
 		RedisClusterNode first = this.fake.addClusterMaster("10.0.0.1", 7001);
 		RedisClusterNode second = this.fake.addClusterMaster("10.0.0.2", 7001);
-		this.fake.assignToMaster(first, SessionPurgePendingStore.PENDING_PREFIX + "s-1");
-		this.fake.assignToMaster(second, SessionPurgePendingStore.PENDING_PREFIX + "s-1");
+		this.fake.assignToMaster(first, PENDING_PREFIX + "s-1");
+		this.fake.assignToMaster(second, PENDING_PREFIX + "s-1");
 
 		List<String> scanned = scan(RedisClusterScanSupport.ScanBudget.of(1, 10, Duration.ofSeconds(2)));
 
-		assertThat(scanned).containsExactly(SessionPurgePendingStore.PENDING_PREFIX + "s-1");
+		assertThat(scanned).containsExactly(PENDING_PREFIX + "s-1");
 		assertThat(this.fake.closedNodeCursors).containsExactlyInAnyOrder(first, second);
 		assertThat(this.fake.clusterConnectionCloses).hasValue(1);
 	}

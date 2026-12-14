@@ -710,6 +710,247 @@
           "reason": "K3 agent-1768 最终APPROVED，覆盖写入清理竞态、身份隔离、leader时序、容量/TTL、retry重置、第101条和反假绿验收；实现测试、真实Cluster、E2E、PMD均NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:fc76fd04bef69d8cde2fc1737632b285bb7a08db1841d9efe0f639fff7e59c0f",
+      "status": "reviewed",
+      "reason": "对当前暂存区 B4 集成（74 项，其中纳管非测试 34 项：32 个后端生产文件 + AGENTS.md + docs/delivery/development-standards.md，测试 40 项按规则排除）逐文件复核。整域切换为唯一 B4 链：SessionActivityService 统一活动入口并接入 chat/前端结果/取消/确认成功/反馈/history/context，读取路径不续期；ConversationFactStore.create 成功后写权威 expiresAt 并注册 SessionDueIndex，缺失/失败 WARN 且失败关闭；ConversationPurgeService + ConversationPurgeGuard + ConversationPurgeSweeper 取代旧 AiSessionPurgeService/SessionPurgeGuard/SessionPurgePendingStore/SessionPurgeRetryRunner，显式 DELETE 先校验 owner 再 system purge，PURGED 快捷路径重删并核验残留，ABSENT 走 score-CAS 且 completed=false，sweeper 单批 100、续期失租即停；删除 SessionActivityRenewal/SessionKeyRegistry/SessionTtlPolicy 与旧 touch/TOUCH_SCRIPT；RunStore 登记会话键族续期面与 read 面，有界枚举 100；AiSessionPurgeController 使用共享 Redis 时钟快照并 503 失败关闭；AiController /confirm 成功（APPROVED/ALREADY_SETTLED）续期活动且异常不改主响应；AGENTS.md 与 development-standards.md 增补服务全生命周期规则（启动即共享协调有界对账、优雅关闭有界释放、崩溃按持久事实/TTL/fence 接管、滚动部署受控验收）并同步批量测试新规（按项目标准命令可按方法/类/包/全量批量执行，证据仍须真实并逐项核对失败与错误）。证据：main-final-compile-checkstyle.log 与 main-final-test-compile.log 为 -q 空日志且施工记录退出码 0；B4 160 项测试全部 PASS（A 组五类 Batch 95：ConversationFactStoreActivityTest 15、ConversationFactStoreCreateDueTest 4、ConversationFactStorePurgeTest 16、ConversationFactStoreTest 48、SessionActivityServiceTest 12；B 组五类逐方法 65：ConversationPurgeServiceTest 25、ConversationPurgeGuardTest 7、ConversationPurgeSweeperTest 11、AiSessionPurgeControllerTest 11、RunStoreKeyRegistryTest 11）；K3 agent-1772 最终 APPROVED。真实 Redis Cluster、多实例 E2E、服务启动、PMD、全量测试套件均 NOT_RUN。",
+      "reviewedAt": "2026-12-14T11:26:49.077Z",
+      "reviewer": "DeepSeek agent-1739；K3 agent-1772 APPROVED",
+      "specChanges": [
+        {
+          "change": "AGENTS.md 与 development-standards.md §6.7/§6.13 新增服务全生命周期可恢复规则：覆盖首次启动、就绪、运行、优雅关闭、崩溃、滚动部署、扩缩容、替换与回滚；启动立即经共享协调有界孤儿对账，关闭有界释放任务/订阅/续期/租约，崩溃由持久事实/TTL/fence 接管，滚动期间禁止永久孤儿、重复执行、终态复活与帧丢失。",
+          "reason": "稳态多实例与重启后单点验证无法覆盖滚动部署、崩溃和关闭窗口的真实无人驱动风险。",
+          "impact": "设计与审查必须同时给出生命周期各阶段证据；稳态多实例测试不能替代受控滚动验收。"
+        },
+        {
+          "change": "AGENTS.md 与 development-standards.md 同步批量测试新规：测试按项目标准命令执行，可按方法、类、包或全量批量运行，不再要求逐方法单独调用；仍须真实、不得缩小实际验证范围或降低断言，批量执行须逐项核对失败与错误。",
+          "reason": "统一测试执行口径，避免把命令形态当作证据真实性门槛，同时保留对真实运行结果的逐项核对要求。",
+          "impact": "B4 验收采用 A 组五类一次批量（95 项）与 B 组五类逐方法（65 项）两种方式，均以真实日志计数为证据。"
+        },
+        {
+          "change": "活动续期收敛到唯一 SessionActivityService.recordUserActivity：删除 SessionActivityRenewal、SessionKeyRegistry 旧链；/chat、前端结果、取消、/confirm 成功（APPROVED/ALREADY_SETTLED）、反馈、history、context 成功后接入，读取与 probe 不续期；活动异常仅 WARN 不改变主响应。",
+          "reason": "旧活动/续期双链并存会导致续期口径不一致和读取路径冒充用户活动。",
+          "impact": "所有用户动作共用同一 60s 分布式节流与 24h 滑动 TTL；读取侧不再续期；取消/确认状态码保持 200/202/409/503。"
+        },
+        {
+          "change": "会话销毁整域切换为 ConversationFactStore + ConversationPurgeGuard + ConversationPurgeService + ConversationPurgeSweeper：删除 AiSessionPurgeService/SessionPurgeGuard/SessionPurgePendingStore/SessionPurgeRetryRunner/SessionTtlPolicy；显式 DELETE 先 owner 校验再 system purge，PURGED 快捷路径重删并核验残留，ABSENT 走 score-CAS 且 completed=false，失败保留 due 并重试。",
+          "reason": "旧 purge pending/retry 台账与新 facts/meta 事实双写会造成残留、误删和不可恢复的孤儿。",
+          "impact": "purge 以 meta/guard/facts/run/due 为唯一事实源；sweeper 单批 100 且续期失租即停；显式删除对缺失会话幂等 200、越权不 purge、未知/Redis 不可用 503。"
+        },
+        {
+          "change": "ConversationFactStore.create 成功后读取权威 expiresAt 并注册 SessionDueIndex；SessionDueIndex.removeIfScore 公开供 ABSENT score-CAS；RunStore 新增会话键续期面/读面登记表，PurgeResult ABSENT 不再标记 completed。",
+          "reason": "创建后无 touch 也必须进入 due 索引，且清理必须用 score-CAS 避免删掉新 due。",
+          "impact": "create 后自动可被 sweeper 发现；除持久事实外不新增独立 pending 台账；ABSENT 明确为未完成并允许重试。"
+        },
+        {
+          "change": "存储与注册表读取去活动续期并迁移 guard：RedisContextStateStore、ConversationTranscriptStore、RedisChatMemoryRepository 改用 ConversationPurgeGuard.isArmed(tenantId) 二参判断；CancellationRegistry/ClientRequestRegistry/LeaseService/TenantKeyScope 注释同步为 B4 键族与清理语义。",
+          "reason": "读取路径续期既会掩盖真实用户活动，也会在 purge 后复活数据；guard 必须以 tenant+bounded 事实判断。",
+          "impact": "读写路径不再隐式延长 TTL；guard 读失败仍 fail-closed；会话销毁由 facts/runs/due 链承担，客户端请求键按自身 TTL 回收。"
+        }
+      ],
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "status": "checked",
+          "reason": "新增服务全生命周期可恢复红线，覆盖启动即对账、关闭有界释放、崩溃接管和滚动验收；并在测试执行说明中明确允许按标准命令批量执行且须真实核对失败与错误。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiModelConfig.java",
+          "status": "checked",
+          "reason": "构造装配从 SessionPurgeGuard 切换到 ConversationPurgeGuard，未改变模型配置读写与租户隔离语义。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProperties.java",
+          "status": "checked",
+          "reason": "只更新 purge-retry 配置注释为 B4 due 扫描闭环（30s、单批 100、ConversationPurgeSweeper#runOnce），键名与默认值不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/RedisContextStateStore.java",
+          "status": "checked",
+          "reason": "删除 SessionActivityRenewal 注入与读侧 touchQuietly，上下文读取不再续 TTL；事件读取本身保持原上限与顺序。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/exec/AiExecutorConfig.java",
+          "status": "checked",
+          "reason": "调度器注释由 SessionPurgeRetryRunner 10 条改为 ConversationPurgeSweeper 单轮 due 100 条，单线程有界调度配置不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/ConversationFactConfig.java",
+          "status": "checked",
+          "reason": "Spring 装配切换为 B4 ConversationPurgeGuard/Activity 依赖，移除旧 SessionPurgeGuard/ActivityRenewal Bean，配置键与 TTL 来源不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/ConversationFactStore.java",
+          "status": "checked",
+          "reason": "create 成功后注册 SessionDueIndex 并失败关闭；delete 在 PURGED/ABSENT 分支重删核验残留、score-CAS 删 due、保留 guard 与失败重试；有界枚举 run 页码。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/ConversationPurgeGuard.java",
+          "status": "checked",
+          "reason": "新增同槽 guard 解析/获取/续期与 isArmed(tenantId) fail-closed 校验，状态仅允许 PENDING/PURGING/PURGED 且损坏/未知按失败处理。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/PurgeResult.java",
+          "status": "checked",
+          "reason": "ABSENT 工厂结果改为 completed=false，避免未找到事实被当作清理完成。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/ConversationTranscriptStore.java",
+          "status": "checked",
+          "reason": "删除活动续期注入；guard 改为 ConversationPurgeGuard.isArmed(sessionId, tenantId)，读路径不再续 TTL，写入 guard 失败关闭语义保留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/RedisChatMemoryRepository.java",
+          "status": "checked",
+          "reason": "依赖由 SessionPurgeGuard 改为 ConversationPurgeGuard，构造/写前守卫与活跃 run 检查逻辑不变，注释同步 fail-closed 说明。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/CancellationRegistry.java",
+          "status": "checked",
+          "reason": "仅注释把 SessionKeyRegistry 读侧续期面更正为 RunStore 登记的会话键续期面，取消语义未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ClientRequestRegistry.java",
+          "status": "checked",
+          "reason": "仅注释更新：会话销毁不再精确删除客户端请求键，改由 B4 facts/runs/claim/due 链与自身 TTL 回收；claim/cancel/complete 续期逻辑不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java",
+          "status": "checked",
+          "reason": "仅注释把 SessionPurgeGuard/SessionPurgeRetryRunner 示例改为 ConversationPurgeGuard/ConversationPurgeSweeper，租约 Lua 与 fencing 语义未变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "删除 SessionActivityRenewal 注入，新增会话键族续期面/读面枚举与登记，按身份做有界 SCAN（单页/总量 100）枚举 run 供 purge 使用，不改 run 状态机与 fence。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionActivityRenewal.java",
+          "status": "checked",
+          "reason": "删除旧活动续期链（已由 SessionActivityService 唯一承接），无兼容委托。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SessionKeyRegistry.java",
+          "status": "checked",
+          "reason": "删除旧会话键注册表，键族所有权收敛到 RunStore.Renewal/Read 登记表。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionPurgeService.java",
+          "status": "checked",
+          "reason": "删除旧 purge 服务链，由 ConversationPurgeService + ConversationPurgeSweeper 替代，避免双删除语义。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionService.java",
+          "status": "checked",
+          "reason": "改用 ConversationPurgeGuard.isArmed 读取 guard；移除 Servlet 请求事件活动续期，register/exists/ensureExisting 不再续期，status 只读 guard 与 TTL。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/ConversationPurgeConfig.java",
+          "status": "checked",
+          "reason": "新增 purge sweeper 配置绑定（周期 30s、单批 100、全局 lease TTL 300s 等固定上限），无动态拓扑计算。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/ConversationPurgeService.java",
+          "status": "checked",
+          "reason": "新增唯一 purge 服务：按阶段顺序执行、guard winner/resume、system 作用域删除 facts、核验残留、score-CAS 删 due、失败保留 due 与租约释放，不吞错。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/ConversationPurgeSweeper.java",
+          "status": "checked",
+          "reason": "新增有界 due 扫描器：leader lease 共享去重、单批 100、续期失租即停、ABSENT score-CAS 失败关闭、release 失败可观测且不掩盖完成后状态。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionActivityConfig.java",
+          "status": "checked",
+          "reason": "新增活动节流与 TTL 配置绑定（60s 节流窗、默认 24h/内容 TTL 口子），暴露为固定配置项。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionActivityService.java",
+          "status": "checked",
+          "reason": "新增唯一用户活动入口：同槽 Lua 节流 + 只增不改短 TTL 续期 + 分页续扫游标推进，失败只 WARN 并不吞主流程，读取不接入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionDueIndex.java",
+          "status": "checked",
+          "reason": "removeIfScore 由私有改公开供 sweeper ABSENT 分支做 score-CAS；既有 ZSET 成员与上限逻辑不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgeGuard.java",
+          "status": "checked",
+          "reason": "删除旧会话 purge guard，功能并入 ConversationPurgeGuard（fixture 0 与 tenant 绑定）。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgePendingStore.java",
+          "status": "checked",
+          "reason": "删除旧 pending 台账，待清理事实改由持久 meta/guard/due 表达，不保留第二份 pending。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionPurgeRetryRunner.java",
+          "status": "checked",
+          "reason": "删除旧重试 runner，由 ConversationPurgeSweeper 周期扫描与入口重试替代。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/SessionTtlPolicy.java",
+          "status": "checked",
+          "reason": "删除旧 TTL 分档策略类，TTL 口径统一由 SessionActivityConfig/FactConfig 与 touchActivity 承载。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/TenantKeyScope.java",
+          "status": "checked",
+          "reason": "仅注释把身份来源示例从 SessionPurgePendingStore 改为 ConversationFactStore meta 记录，键拼接口径不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "活动续期统一接 SessionActivityService（含 /confirm 成功 APPROVED/ALREADY_SETTLED 且异常不改主响应），history 删除走 purge 链且 owner 校验，状态码映射不变。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiSessionController.java",
+          "status": "checked",
+          "reason": "注释同步为只读投影不触发活动续期，接口字段与只读行为未改。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiSessionPurgeController.java",
+          "status": "checked",
+          "reason": "切到 ConversationPurgeService + ConversationFactStore + 共享 Redis 时钟快照：owner 校验先于 system purge，缺失幂等 200、越权/未知/时钟或 Redis 异常 503 失败关闭。"
+        },
+        {
+          "path": "docs/delivery/development-standards.md",
+          "status": "checked",
+          "reason": "§6.7 新增服务全生命周期四条规定（覆盖范围、启动即恢复、关闭/崩溃/替换接管、滚动部署专门验收），§6.13 增补生命周期可恢复硬约束，并同步批量测试执行口径。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "B4 未新增第三方依赖或 ObjectMapper；复用既有 commons-lang3/collections4、Spring 装配、LeaseService、RedisSlotSupport 与有界 SCAN；删除旧类而非保留兼容委托，无手写集合判空/字符串拼接新增。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增 ConversationPurgeGuard/Service/Sweeper、SessionActivityService、RunStore.Renewal/Read 均使用枚举与不可变结果；判空用 StringUtils/CollectionUtils/MapUtils，Optional 仅单值返回，Jackson 字段显式，无废弃 API；方法拆分控制规模。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "guard/meta/PTTL/删除/续期失败路径均 WARN/ERROR 保留 Throwable 并失败关闭；ABSENT/残留/未完成不冒充完成；活动续期异常不改变主响应仅记 WARN；没有静默 catch 或把未知写成功。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "活动续期与 purge 均为后台静默行为，未新增技术提示、确认卡或轮询文案；/confirm 成功续期对用户不可见；文档只补服务生命周期与测试执行规则，不改 ToC 交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "同槽 guard Lua 获取/续期/完成、score-CAS 删除 due、无界删除改为单页 100 枚举、sweeper 全局 lease 与失租即停、touchActivity 仅增 TTL 与 60s 节流、owner 校验先于 purge、共享 Redis 时钟快照；无跨槽事务或拓扑分支。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批只删除读侧活动续期并替换 purge guard/TTL 与活动链路，未修改 SSE 帧结构、JSON 解码、UTF-8 转码或文本截断/字素处理；transcript 读写格式未变。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "证据为 main-final-compile-checkstyle.log/main-final-test-compile.log（-q 空日志，施工退出码 0）、B4 160 项 PASS（A 组 5 类一次批量 95 项 + B 组 5 类逐方法 65 项）及 K3 agent-1772 APPROVED；AGENTS.md/development-standards.md 的批量测试新规（按项目标准命令可按方法/类/包/全量执行、记录真实范围并逐项核对失败与错误）与服务全生命周期规则已纳入本记录审查；真实 Cluster/多实例 E2E/服务启动/PMD/全量测试均 NOT_RUN 已如实标注。"
+        }
+      }
     }
   ]
 }

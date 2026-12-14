@@ -20,17 +20,19 @@ import static org.mockito.Mockito.verify;
 
 class RedisClusterScanSupportTest {
 
+	private static final String PENDING_PREFIX = "ai:purge:pending:";
+
 	private final PurgeFakeRedis fake = new PurgeFakeRedis();
 
 	private void pending(String sessionId) {
-		this.fake.strings.put(SessionPurgePendingStore.PENDING_PREFIX + sessionId,
+		this.fake.strings.put(PENDING_PREFIX + sessionId,
 				"{\"sessionId\":\"" + sessionId + "\",\"purgeId\":\"p-" + sessionId
 						+ "\",\"requestedBy\":\"t\",\"attempts\":0,\"nextAtMs\":0,\"createdAtMs\":0}");
 	}
 
 	private List<String> scanPending(int maxKeys) {
 		return RedisClusterScanSupport.scan(this.fake.redis,
-				ScanOptions.scanOptions().match(SessionPurgePendingStore.PENDING_PREFIX + "*").count(256).build(),
+				ScanOptions.scanOptions().match(PENDING_PREFIX + "*").count(256).build(),
 				maxKeys);
 	}
 
@@ -41,16 +43,16 @@ class RedisClusterScanSupportTest {
 		RedisClusterNode m2 = this.fake.addClusterMaster("10.0.0.2", 7001);
 		pending("s-1");
 		pending("s-2");
-		this.fake.assignToMaster(m1, SessionPurgePendingStore.PENDING_PREFIX + "s-1",
+		this.fake.assignToMaster(m1, PENDING_PREFIX + "s-1",
 				"ai:ctx:archive:b:1");
-		this.fake.assignToMaster(m2, SessionPurgePendingStore.PENDING_PREFIX + "s-2",
+		this.fake.assignToMaster(m2, PENDING_PREFIX + "s-2",
 				"ai:ctx:archive:b:2");
 
 		List<String> scanned = scanPending(0);
 
 		assertThat(scanned).containsExactlyInAnyOrder(
-				SessionPurgePendingStore.PENDING_PREFIX + "s-1",
-				SessionPurgePendingStore.PENDING_PREFIX + "s-2");
+				PENDING_PREFIX + "s-1",
+				PENDING_PREFIX + "s-2");
 		assertThat(this.fake.closedNodeCursors).as("每个 master 的 cursor 都要关闭").containsExactlyInAnyOrder(m1, m2);
 		assertThat(this.fake.clusterConnectionCloses).as("cluster 连接关闭一次").hasValue(1);
 		assertThat(this.fake.standaloneConnectionCloses).hasValue(0);
@@ -65,8 +67,8 @@ class RedisClusterScanSupportTest {
 		List<String> scanned = scanPending(0);
 
 		assertThat(scanned).containsExactlyInAnyOrder(
-				SessionPurgePendingStore.PENDING_PREFIX + "s-1",
-				SessionPurgePendingStore.PENDING_PREFIX + "s-2");
+				PENDING_PREFIX + "s-1",
+				PENDING_PREFIX + "s-2");
 		assertThat(this.fake.standaloneConnectionCloses).as("standalone 连接关闭一次").hasValue(1);
 		assertThat(this.fake.standaloneCursorCloses).as("standalone cursor 关闭一次").isEqualTo(1);
 		assertThat(this.fake.clusterConnectionCloses).hasValue(0);
@@ -80,8 +82,8 @@ class RedisClusterScanSupportTest {
 		RedisClusterNode m2 = this.fake.addClusterMaster("10.0.0.2", 7001);
 		pending("s-1");
 		pending("s-2");
-		this.fake.assignToMaster(m1, SessionPurgePendingStore.PENDING_PREFIX + "s-1");
-		this.fake.assignToMaster(m2, SessionPurgePendingStore.PENDING_PREFIX + "s-2");
+		this.fake.assignToMaster(m1, PENDING_PREFIX + "s-1");
+		this.fake.assignToMaster(m2, PENDING_PREFIX + "s-2");
 		this.fake.failNode = m2;
 
 		assertThatThrownBy(() -> scanPending(0))
@@ -99,8 +101,8 @@ class RedisClusterScanSupportTest {
 		RedisClusterNode m2 = this.fake.addClusterMaster("10.0.0.2", 7001);
 		pending("s-1");
 		pending("s-2");
-		this.fake.assignToMaster(m1, SessionPurgePendingStore.PENDING_PREFIX + "s-1");
-		this.fake.assignToMaster(m2, SessionPurgePendingStore.PENDING_PREFIX + "s-2");
+		this.fake.assignToMaster(m1, PENDING_PREFIX + "s-1");
+		this.fake.assignToMaster(m2, PENDING_PREFIX + "s-2");
 
 		assertThatThrownBy(() -> scanPending(1)).isInstanceOf(AiStateUnavailableException.class);
 		assertThat(this.fake.closedNodeCursors).containsExactly(m1, m2);

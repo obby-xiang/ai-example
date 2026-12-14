@@ -1,13 +1,15 @@
 package com.example.configmgr.ai.web;
 
 import com.example.configmgr.ai.config.RedisAvailability;
-import com.example.configmgr.ai.run.InstanceId;
-import com.example.configmgr.ai.session.AiSessionPurgeService;
+import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.session.AiSessionService;
+import com.example.configmgr.ai.session.ConversationPurgeService;
+import com.example.configmgr.ai.session.RedisSessionClock;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.common.ErrorCodes;
+import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
-import org.apache.commons.collections4.CollectionUtils;
+import com.example.configmgr.common.ErrorCodes;
+import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -18,36 +20,26 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
 /**
- * 完整会话销毁端点（{@code DELETE /api/ai/session/{sessionId}}）。
+ * 会话销毁端点（{@code DELETE /api/ai/session/{sessionId}}）。
  *
- * <p>删除该会话全部 AI 数据，统一委托 {@link AiSessionPurgeService}，不存在第二套删除语义。
+ * <p>显式 DELETE 与到期 sweeper 共用 {@link ConversationPurgeService}。入口先按当前用户身份
+ * 做 meta-only owner 校验，再以记录身份执行系统 purge；跨租户/跨用户同一 sessionId 互不可见。
  *
  * <h2>HTTP 契约</h2>
  * <ul>
- * <li><b>幂等 200</b>：删除不存在的会话、重复删除都返回 200；{@code complete=true} 时无残留；</li>
- * <li><b>部分成功/活跃 run 延后</b>：仍 200，{@code complete=false} + {@code errors}/{@code deferred}
- * 明细（可重试；所有删除幂等）。<b>不恒 true</b>；</li>
- * <li><b>枚举失败/守卫失败</b>：200 + {@code aborted=true} + {@code phase}
- * （枚举失败时一个键都没删）；</li>
- * <li><b>Redis 不可用</b>：503 {@code AI_REDIS_UNAVAILABLE}（与全仓 AI 端点同口径）；</li>
- * <li>响应是<b>裸对象</b>（与 {@code /cancel} 同族），不套 {@code ApiResponse} 信封；</li>
- * <li>不查 AI key（销毁是纯存储面操作，无 key 时也必须能删干净）。</li>
+ * <li><b>幂等 200</b>：会话不存在、重复删除都返回 200；{@code complete=true}；</li>
+ * <li><b>活跃 run 延后/失败可重试</b>：200 + {@code complete=false} + {@code phase}/{@code errors}；</li>
+ * <li><b>状态不可确认</b>：503 {@code AI_REDIS_UNAVAILABLE}，不冒充成功；</li>
+ * <li>响应是裸对象，保留 {@code clientCleanup} 供前端删除浏览器镜像/草稿。</li>
  * </ul>
  *
- * <p><b>本地镜像/草稿</b>：浏览器 {@code sessionStorage} 不归服务端管，响应里的
- * {@code clientCleanup} 给出精确键（带身份：{@code ai-mirror:<tenantId>:<userId>:<sessionId>}、
- * {@code cm.ai.form.draft.<tenantId>:<userId>.<toolCallId>}；无身份上下文时是旧键形
- * {@code ai-mirror:<sid>}、{@code cm.ai.form.draft.<toolCallId>}），由前端在收到 200 后删除；
- * 服务端不伪造"已删"。
- *
- * <p><b>身份</b>：本端点自己不解析身份头 —— 身份由 {@code TenantIdentityFilter} 建立的上下文提供，
- * {@link AiSessionPurgeService} 在入口固定它并贯穿全部键族（跨租户同 sessionId 互不可见），
- * <b>包括反馈 HASH</b>：{@code ai:fb:<tenantId>:<userId>:<sessionId>} 按同一身份精确删除（R2）。
- * 响应里的 {@code identity} 是这次身份的快照。
+ * <p>本端点不删除浏览器 {@code sessionStorage}；{@code clientCleanup} 只回报精确键。
+ * {@code identity} 是本次请求的身份快照。
  */
 @RestController
 @RequestMapping("/api/ai")
@@ -55,20 +47,28 @@ public class AiSessionPurgeController {
 
     private static final Logger log = LoggerFactory.getLogger(AiSessionPurgeController.class);
 
-    private final AiSessionPurgeService purgeService;
+    private static final String CLIENT_MIRROR_PREFIX = "ai-mirror:";
+
+    private static final String CLIENT_DRAFT_PREFIX = "cm.ai.form.draft.";
+
+    private final ConversationPurgeService purgeService;
+
+    private final ConversationFactStore facts;
 
     private final RedisAvailability redisAvailability;
 
-    public AiSessionPurgeController(AiSessionPurgeService purgeService, RedisAvailability redisAvailability) {
+    private final RedisSessionClock clock;
+
+    public AiSessionPurgeController(ConversationPurgeService purgeService, ConversationFactStore facts,
+                                    RedisAvailability redisAvailability, RedisSessionClock clock) {
         this.purgeService = purgeService;
+        this.facts = facts;
         this.redisAvailability = redisAvailability;
+        this.clock = clock;
     }
 
     /**
-     * 完整会话销毁：{@code DELETE /session/{sid}}。
-     *
-     * <p>响应字段即 {@link AiSessionPurgeService.PurgeResult#toBody()} 的当前契约
-     * （{@code complete/deferred/errors/clientCleanup/...}），另附 {@code identity} 身份快照。
+     * 会话销毁：{@code DELETE /session/{sid}}。
      */
     @DeleteMapping("/session/{sessionId}")
     public ResponseEntity<Map<String, Object>> purge(@PathVariable String sessionId) {
@@ -79,30 +79,117 @@ public class AiSessionPurgeController {
         if (!this.redisAvailability.isAvailable()) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(redisUnavailable());
         }
-        // 无身份 fail-closed：销毁是身份内的操作（键族带身份段、反馈行按三元组删）。
-        // 没有身份上下文时"删谁的会话"没有答案 ⇒ 拒绝，不回落"默认租户"、更不按 sessionId 全量删。
-        // 生产入口由 TenantIdentityFilter 保证有身份；这里兜住任何绕过过滤器的直达调用。
-        if (RequestContextUtils.currentOrNull() == null) {
+        TenantUser identity = RequestContextUtils.currentOrNull();
+        if (identity == null) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                    .body(errorBody(ErrorCodes.TENANT_IDENTITY_REQUIRED, "缺少租户/用户身份上下文，会话销毁不可跨身份执行"));
+                    .body(errorBody(ErrorCodes.TENANT_IDENTITY_REQUIRED,
+                            "缺少租户/用户身份上下文，会话销毁不可跨身份执行"));
         }
-        AiSessionPurgeService.PurgeResult result;
+        return purgeAsOwner(sessionId, identity);
+    }
+
+    private ResponseEntity<Map<String, Object>> purgeAsOwner(String sessionId, TenantUser identity) {
+        ConversationFactStore.OwnerAccess access;
         try {
-            result = this.purgeService.purge(sessionId, InstanceId.get());
+            access = this.facts.ownerAccess(sessionId, this.clock.now());
         } catch (IllegalArgumentException ex) {
             log.warn("session purge rejected sessionId={}", sessionId, ex);
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                     .body(errorBody("BAD_REQUEST", "会话销毁请求无效，请检查请求后重试"));
+        } catch (RuntimeException ex) {
+            log.warn("session purge owner check failed sessionId={}", sessionId, ex);
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(redisUnavailable());
         }
-        Map<String, Object> body = new LinkedHashMap<>(result.toBody());
-        // 身份快照（纯 additive）：反馈行的删除面 = sessionId + tenantId + userId（V11），
-        // 调用方据此可核对"这次销毁动的是哪个身份的会话数据"。
-        TenantUser identity = RequestContextUtils.currentOrNull();
-        body.put("identity", identity == null ? null
-                : Map.of("tenantId", identity.tenantId(), "userId", identity.userId()));
-        log.info("session purge endpoint sessionId={} complete={} deferred={} errors={}", sessionId,
-                result.complete(), CollectionUtils.size(result.deferred()), CollectionUtils.size(result.errors()));
+        if (access == ConversationFactStore.OwnerAccess.NOT_FOUND) {
+            return ResponseEntity.ok(idempotentBody(sessionId, identity));
+        }
+        ConversationFactStore.PurgeTarget target;
+        try {
+            target = this.facts.purgeTargetForSystem(sessionId, null);
+        } catch (RuntimeException ex) {
+            log.warn("session purge target read failed sessionId={}", sessionId, ex);
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(redisUnavailable());
+        }
+        if (!target.isFound()) {
+            if (target.status() == ConversationFactStore.PurgeTarget.Status.ABSENT) {
+                return ResponseEntity.ok(idempotentBody(sessionId, identity));
+            }
+            log.warn("session purge target unknown sessionId={}", sessionId);
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(redisUnavailable());
+        }
+        if (!owns(target, identity)) {
+            return ResponseEntity.ok(idempotentBody(sessionId, identity));
+        }
+        return executePurge(sessionId, identity, target);
+    }
+
+    private ResponseEntity<Map<String, Object>> executePurge(String sessionId, TenantUser identity,
+                                                             ConversationFactStore.PurgeTarget target) {
+        ConversationPurgeService.PurgeOutcome outcome;
+        try {
+            outcome = this.purgeService.purge(sessionId,
+                    new TenantUser(target.tenantId(), target.userId()),
+                    target.epoch(), target.expiresAt(), true);
+        } catch (IllegalArgumentException ex) {
+            log.warn("session purge rejected sessionId={}", sessionId, ex);
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(errorBody("BAD_REQUEST", "会话销毁请求无效，请检查请求后重试"));
+        } catch (RuntimeException ex) {
+            log.warn("session purge failed sessionId={}", sessionId, ex);
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(redisUnavailable());
+        }
+        Map<String, Object> body = outcomeBody(sessionId, identity, outcome);
+        log.info("session purge endpoint sessionId={} complete={} status={} phase={} errors={}",
+                sessionId, body.get("complete"), outcome.status(), outcome.phase(),
+                outcome.errors().size());
         return ResponseEntity.ok(body);
+    }
+
+    private static boolean owns(ConversationFactStore.PurgeTarget target, TenantUser identity) {
+        return target.tenantId() == identity.tenantId() && target.userId() == identity.userId();
+    }
+
+    private Map<String, Object> idempotentBody(String sessionId, TenantUser identity) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("sessionId", sessionId);
+        body.put("complete", true);
+        body.put("found", false);
+        body.put("phase", "ABSENT");
+        body.put("deletedKeys", 0);
+        body.put("inProgress", false);
+        body.put("deferred", List.of());
+        body.put("errors", List.of());
+        body.put("clientCleanup", clientCleanup(sessionId, identity));
+        body.put("identity", identityBody(identity));
+        return body;
+    }
+
+    private Map<String, Object> outcomeBody(String sessionId, TenantUser identity,
+                                            ConversationPurgeService.PurgeOutcome outcome) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("sessionId", sessionId);
+        body.put("complete", outcome.status() == ConversationPurgeService.PurgeOutcome.Status.COMPLETED);
+        body.put("found", true);
+        body.put("phase", outcome.phase());
+        body.put("deletedKeys", outcome.deletedKeys());
+        body.put("inProgress", outcome.status() == ConversationPurgeService.PurgeOutcome.Status.IN_PROGRESS);
+        body.put("deferred", List.of());
+        body.put("errors", outcome.errors());
+        body.put("clientCleanup", clientCleanup(sessionId, identity));
+        body.put("identity", identityBody(identity));
+        return body;
+    }
+
+    private static Map<String, Object> identityBody(TenantUser identity) {
+        return Map.of("tenantId", identity.tenantId(), "userId", identity.userId());
+    }
+
+    private static Map<String, Object> clientCleanup(String sessionId, TenantUser identity) {
+        String segment = TenantKeyScope.segmentOf(identity);
+        String draftPrefix = CLIENT_DRAFT_PREFIX
+                + StringUtils.left(segment, StringUtils.length(segment) - 1) + ".";
+        return Map.of("mirrorKey", CLIENT_MIRROR_PREFIX + segment + sessionId,
+                "draftPrefix", draftPrefix, "draftToolCallIds", List.of());
     }
 
     private static Map<String, Object> errorBody(String code, String message) {

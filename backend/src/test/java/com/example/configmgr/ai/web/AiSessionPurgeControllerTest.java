@@ -1,216 +1,275 @@
 package com.example.configmgr.ai.web;
 
+import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.RedisAvailability;
-import com.example.configmgr.ai.session.AiSessionPurgeService;
-import com.example.configmgr.ai.session.AiSessionPurgeService.ClientCleanup;
-import com.example.configmgr.ai.session.AiSessionPurgeService.ContextView;
-import com.example.configmgr.ai.session.AiSessionPurgeService.DeferredView;
-import com.example.configmgr.ai.session.AiSessionPurgeService.MemoryView;
-import com.example.configmgr.ai.session.AiSessionPurgeService.PurgeResult;
-import com.example.configmgr.ai.session.AiSessionPurgeService.RunView;
-import com.example.configmgr.ai.session.AiSessionPurgeService.SessionView;
-import com.example.configmgr.ai.session.AiSessionPurgeService.TranscriptView;
+import com.example.configmgr.ai.fact.ConversationFactStore;
+import com.example.configmgr.ai.fact.ConversationFactStore.OwnerAccess;
+import com.example.configmgr.ai.fact.ConversationFactStore.PurgeTarget;
+import com.example.configmgr.ai.session.ConversationPurgeService;
+import com.example.configmgr.ai.session.ConversationPurgeService.PurgeOutcome;
+import com.example.configmgr.ai.session.RedisSessionClock;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.TenantUser;
+import com.example.configmgr.common.AiStateUnavailableException;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.core.HashOperations;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * {@code DELETE /api/ai/session/{sessionId}} 的 HTTP 契约。
- *
- * <p>响应即 {@link PurgeResult#toBody()} 的当前形状：顶层 {@code complete/found/aborted/deferred/
- * errors}，各删除面嵌在 {@code memory/transcript/context/session} 对象里，另附
- * {@code identity} 身份快照。成功与“部分成功/活跃 run 延后”都是 200，但 {@code complete} 不恒 true；
- * Redis 不可用才 503；{@code clientCleanup} 交给前端删 sessionStorage 镜像/草稿。
+ * {@code DELETE /api/ai/session/{sessionId}}：先用户 owner 校验，再走唯一 ConversationPurgeService。
  */
 class AiSessionPurgeControllerTest {
 
-	private final AiSessionPurgeService service = mock(AiSessionPurgeService.class);
+    private static final String SID = "1001";
 
-	private final RedisAvailability redisAvailability = mock(RedisAvailability.class);
+    private static final long TENANT = 1L;
 
-	private final AiSessionPurgeController controller = new AiSessionPurgeController(this.service, this.redisAvailability);
+    private static final long USER = 101L;
 
-	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(this.controller).build();
+    private static final Instant EXPIRES = Instant.parse("2026-12-14T00:00:00Z");
 
-	@Test
-	void completePurgeReturns200WithPerSurfaceDetailAndClientCleanup() throws Exception {
-		when(this.redisAvailability.isAvailable()).thenReturn(true);
-		when(this.service.purge(eq("1001"), anyString())).thenReturn(result(true, List.of()));
+    private static final Instant NOW = Instant.parse("2026-12-13T23:00:00Z");
 
-		purgeWithIdentity(delete("/api/ai/session/1001"))
-			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.sessionId").value("1001"))
-			.andExpect(jsonPath("$.complete").value(true))
-			.andExpect(jsonPath("$.found").value(true))
-			.andExpect(jsonPath("$.aborted").value(false))
-			.andExpect(jsonPath("$.memory.deleted").value(true))
-			.andExpect(jsonPath("$.memory.existed").value(true))
-			.andExpect(jsonPath("$.memory.messages").value(2))
-			.andExpect(jsonPath("$.transcript.deleted").value(true))
-			.andExpect(jsonPath("$.transcript.entries").value(7))
-			.andExpect(jsonPath("$.context.deletedKeys").value(5))
-			.andExpect(jsonPath("$.session.recordDeleted").value(true))
-			.andExpect(jsonPath("$.runs[0].runId").value("r-1"))
-			.andExpect(jsonPath("$.runs[0].deleted").value(true))
-			.andExpect(jsonPath("$.clientCleanup.mirrorKey").value("ai-mirror:1001"))
-			.andExpect(jsonPath("$.clientCleanup.draftToolCallIds[0]").value("call-1"))
-			.andExpect(jsonPath("$.identity.tenantId").value(1))
-			.andExpect(jsonPath("$.identity.userId").value(101));
-	}
+    private final ConversationPurgeService service = mock(ConversationPurgeService.class);
 
-	@Test
-	void redisUnavailableReasonKeepsNullDefaultAndBlankDistinct() throws Exception {
-		when(this.redisAvailability.isAvailable()).thenReturn(false);
-		when(this.redisAvailability.reason()).thenReturn(null);
-		this.mockMvc.perform(delete("/api/ai/session/1001"))
-				.andExpect(status().isServiceUnavailable())
-				.andExpect(jsonPath("$.message").value("Redis 不可用"));
+    private final ConversationFactStore facts = mock(ConversationFactStore.class);
 
-		when(this.redisAvailability.reason()).thenReturn("");
-		this.mockMvc.perform(delete("/api/ai/session/1001"))
-				.andExpect(status().isServiceUnavailable())
-				.andExpect(jsonPath("$.message").value(""));
+    private final RedisAvailability redisAvailability = mock(RedisAvailability.class);
 
-		when(this.redisAvailability.reason()).thenReturn("redis down");
-		this.mockMvc.perform(delete("/api/ai/session/1001"))
-				.andExpect(status().isServiceUnavailable())
-				.andExpect(jsonPath("$.message").value("redis down"));
-	}
+    private final RedisSessionClock clock = mock(RedisSessionClock.class);
 
-	@Test
-	void legacyHistoryDeletePathIsGoneAndNeverCallsTheService() throws Exception {
-		when(this.redisAvailability.isAvailable()).thenReturn(true);
+    private final AiSessionPurgeController controller =
+            new AiSessionPurgeController(this.service, this.facts, this.redisAvailability, this.clock);
 
-		purgeWithIdentity(delete("/api/ai/history/1001"))
-			// 旧别名入口已下线：只剩 DELETE /session/{sid} 一条销毁路径
-			.andExpect(status().isNotFound());
+    @Test
+    void ownedSessionRunsPurgeAndReturnsComplete() {
+        available();
+        when(this.facts.ownerAccess(SID, NOW)).thenReturn(OwnerAccess.OWNED);
+        when(this.facts.purgeTargetForSystem(eq(SID), isNull())).thenReturn(found(TENANT, USER));
+        when(this.service.purge(eq(SID), any(TenantUser.class), eq(7L), eq(EXPIRES), eq(true)))
+                .thenReturn(PurgeOutcome.completed(3));
 
-		verify(this.service, never()).purge(anyString(), anyString());
-	}
+        ResponseEntity<Map<String, Object>> response = purgeAs(TENANT, USER);
 
-	@Test
-	void deferredActiveRunIs200ButCompleteIsFalseAndTheReasonIsReported() throws Exception {
-		when(this.redisAvailability.isAvailable()).thenReturn(true);
-		when(this.service.purge(eq("1001"), anyString()))
-			.thenReturn(result(false, List.of(new DeferredView("r-2", "RUNNING", "RUN_ACTIVE"))));
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).containsEntry("complete", true);
+        assertThat(response.getBody()).containsEntry("deletedKeys", 3);
+        assertThat(response.getBody()).containsEntry("inProgress", false);
+        assertThat(response.getBody().get("clientCleanup").toString())
+                .contains("ai-mirror:1:101:" + SID);
+    }
 
-		purgeWithIdentity(delete("/api/ai/session/1001"))
-			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.complete").value(false))
-			.andExpect(jsonPath("$.deferred[0].runId").value("r-2"))
-			.andExpect(jsonPath("$.deferred[0].status").value("RUNNING"))
-			.andExpect(jsonPath("$.deferred[0].reason").value("RUN_ACTIVE"));
-	}
+    @Test
+    void missingSessionIsIdempotentOkWithoutPurge() {
+        available();
+        when(this.facts.ownerAccess(SID, NOW)).thenReturn(OwnerAccess.NOT_FOUND);
 
-	/**
-	 * <b>purge 响应与身份同步</b>（租户任务 2 收尾组）：响应回报这次销毁的身份快照 ——
-	 * H2 面的反馈行就是按 {@code sessionId + tenantId + userId} 删的（跨租户同 sessionId 不误删）。
-	 */
-	@Test
-	void purgeResponseEchoesTheCurrentIdentity() throws Exception {
-		when(this.redisAvailability.isAvailable()).thenReturn(true);
-		when(this.service.purge(eq("1001"), anyString())).thenReturn(result(true, List.of()));
+        ResponseEntity<Map<String, Object>> response = purgeAs(TENANT, USER);
 
-		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
-			this.mockMvc.perform(delete("/api/ai/session/1001"))
-				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.identity.tenantId").value(1))
-				.andExpect(jsonPath("$.identity.userId").value(101));
-		}
-	}
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).containsEntry("complete", true);
+        assertThat(response.getBody()).containsEntry("found", false);
+        verify(this.service, never()).purge(anyString(), any(TenantUser.class), anyLong(),
+                any(Instant.class), anyBoolean());
+    }
 
-	@Test
-	void redisUnavailableFailsFastWithoutCallingTheService() throws Exception {
-		when(this.redisAvailability.isAvailable()).thenReturn(false);
+    @Test
+    void targetOwnedByAnotherIdentityIsNotPurged() {
+        available();
+        when(this.facts.ownerAccess(SID, NOW)).thenReturn(OwnerAccess.OWNED);
+        when(this.facts.purgeTargetForSystem(eq(SID), isNull())).thenReturn(found(2L, 202L));
 
-		this.mockMvc.perform(delete("/api/ai/session/1001"))
-			.andExpect(status().isServiceUnavailable())
-			.andExpect(jsonPath("$.code").value("AI_REDIS_UNAVAILABLE"));
+        ResponseEntity<Map<String, Object>> response = purgeAs(TENANT, USER);
 
-		verify(this.service, never()).purge(anyString(), anyString());
-	}
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).containsEntry("complete", true);
+        verify(this.service, never()).purge(anyString(), any(TenantUser.class), anyLong(),
+                any(Instant.class), anyBoolean());
+    }
 
-	@Test
-	void blankSessionIdIsBadRequest() {
-		when(this.redisAvailability.isAvailable()).thenReturn(true);
+    @Test
+    void unknownTargetFailsClosedWith503() {
+        available();
+        when(this.facts.ownerAccess(SID, NOW)).thenReturn(OwnerAccess.EXPIRED);
+        when(this.facts.purgeTargetForSystem(eq(SID), isNull())).thenReturn(PurgeTarget.unknown());
 
-		ResponseEntity<Map<String, Object>> response = this.controller.purge(" ");
+        ResponseEntity<Map<String, Object>> response = purgeAs(TENANT, USER);
 
-		assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
-		assertEquals("BAD_REQUEST", response.getBody().get("code"));
-		verify(this.service, never()).purge(any(), any());
-	}
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+    }
 
-	@Test
-	void invalidSessionIdIsBadRequestBeforeServiceAndRedis() {
-		ResponseEntity<Map<String, Object>> response = this.controller.purge("{}");
+    @Test
+    void retryOutcomeIs200ButNotComplete() {
+        available();
+        when(this.facts.ownerAccess(SID, NOW)).thenReturn(OwnerAccess.OWNED);
+        when(this.facts.purgeTargetForSystem(eq(SID), isNull())).thenReturn(found(TENANT, USER));
+        when(this.service.purge(eq(SID), any(TenantUser.class), eq(7L), eq(EXPIRES), eq(true)))
+                .thenReturn(PurgeOutcome.retry("RUN", List.of(SID)));
 
-		assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
-		assertEquals("BAD_REQUEST", response.getBody().get("code"));
-		verify(this.service, never()).purge(any(), any());
-		verify(this.redisAvailability, never()).isAvailable();
-	}
+        ResponseEntity<Map<String, Object>> response = purgeAs(TENANT, USER);
 
-	@Test
-	void serviceIllegalArgumentIsBadRequest() throws Exception {
-		when(this.redisAvailability.isAvailable()).thenReturn(true);
-		when(this.service.purge(eq("1001"), anyString())).thenThrow(new IllegalArgumentException("sessionId 非法"));
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).containsEntry("complete", false);
+        assertThat(response.getBody()).containsEntry("phase", "RUN");
+    }
 
-		purgeWithIdentity(delete("/api/ai/session/1001"))
-			.andExpect(status().isBadRequest())
-			.andExpect(jsonPath("$.code").value("BAD_REQUEST"));
-	}
+    @Test
+    void invalidSessionIdIsBadRequestBeforeFactsRead() {
+        available();
 
-	/**
-	 * <b>无身份 fail-closed</b>（租户任务 2 收尾组）：销毁是身份内的操作，没有身份上下文时
-	 * 不执行任何删除（不回落"默认租户"，也不按 sessionId 全量删），直接 400 {@code TENANT_IDENTITY_REQUIRED}。
-	 */
-	@Test
-	void purgeWithoutIdentityFailsClosed() throws Exception {
-		when(this.redisAvailability.isAvailable()).thenReturn(true);
+        ResponseEntity<Map<String, Object>> response = this.controller.purge("{}");
 
-		this.mockMvc.perform(delete("/api/ai/session/1001"))
-			.andExpect(status().isBadRequest())
-			.andExpect(jsonPath("$.code").value("TENANT_IDENTITY_REQUIRED"));
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        verify(this.facts, never()).ownerAccess(anyString());
+        verify(this.facts, never()).ownerAccess(anyString(), any(Instant.class));
+    }
 
-		verify(this.service, never()).purge(anyString(), anyString());
-	}
+    @Test
+    void missingIdentityIsBadRequest() {
+        available();
 
-	/** 带身份执行请求（MockMvc 在 {@code perform} 内即执行，断言可在作用域外继续）。 */
-	private org.springframework.test.web.servlet.ResultActions purgeWithIdentity(
-			org.springframework.test.web.servlet.RequestBuilder request) throws Exception {
-		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
-			return this.mockMvc.perform(request);
-		}
-	}
+        ResponseEntity<Map<String, Object>> response = this.controller.purge(SID);
 
-	private static PurgeResult result(boolean complete, List<DeferredView> deferred) {
-		return new PurgeResult("1001", "purge-1", complete, true, null,
-				new MemoryView(true, 2, true),
-				new TranscriptView(true, 7L, true),
-				List.of(new RunView("r-1", "DONE", false, true, false)), deferred,
-				new ContextView(true, true, true, 5),
-				new SessionView(true, true),
-				new ClientCleanup("ai-mirror:1001", "cm.ai.form.draft.", List.of("call-1")),
-				List.of(), List.of());
-	}
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        verify(this.facts, never()).ownerAccess(anyString());
+        verify(this.facts, never()).ownerAccess(anyString(), any(Instant.class));
+    }
 
+    @Test
+    void redisUnavailableIs503WithoutFactsRead() {
+        when(this.redisAvailability.isAvailable()).thenReturn(false);
+
+        ResponseEntity<Map<String, Object>> response = this.controller.purge(SID);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        verify(this.facts, never()).ownerAccess(anyString());
+        verify(this.facts, never()).ownerAccess(anyString(), any(Instant.class));
+    }
+
+    @Test
+    void ownerAccessUsesSharedRedisTimeSnapshot() {
+        available();
+        when(this.facts.ownerAccess(SID, NOW)).thenReturn(OwnerAccess.OWNED);
+        when(this.facts.purgeTargetForSystem(eq(SID), isNull())).thenReturn(found(TENANT, USER));
+        when(this.service.purge(anyString(), any(TenantUser.class), anyLong(), any(Instant.class),
+                anyBoolean())).thenReturn(PurgeOutcome.completed(1));
+
+        ResponseEntity<Map<String, Object>> response = purgeAs(TENANT, USER);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        verify(this.facts).ownerAccess(SID, NOW);
+        verify(this.facts, never()).ownerAccess(SID);
+    }
+
+    @Test
+    void redisTimeSnapshotWinsWhenInstanceClockIsSkewed() {
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        @SuppressWarnings("unchecked")
+        HashOperations<String, Object, Object> hashes = mock(HashOperations.class);
+        @SuppressWarnings("unchecked")
+        ValueOperations<String, String> values = mock(ValueOperations.class);
+        Map<Object, Object> meta = new LinkedHashMap<>();
+        meta.put("tenantId", "1");
+        meta.put("userId", "101");
+        meta.put("schemaVersion", "1");
+        meta.put("epoch", "7");
+        meta.put("expiresAt", String.valueOf(Instant.parse("2027-01-01T00:00:00Z").toEpochMilli()));
+        when(redis.opsForHash()).thenReturn(hashes);
+        when(redis.opsForValue()).thenReturn(values);
+        when(hashes.entries(ConversationFactStore.metaKey(SID))).thenReturn(meta);
+        when(values.get(ConversationFactStore.guardKey(SID))).thenReturn(null);
+        ConversationFactStore skewedStore = new ConversationFactStore(redis, new AiProperties(),
+                Clock.fixed(Instant.parse("2030-01-01T00:00:00Z"), ZoneOffset.UTC));
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT, USER)) {
+            assertThat(skewedStore.ownerAccess(SID)).isEqualTo(OwnerAccess.EXPIRED);
+            assertThat(skewedStore.ownerAccess(SID, NOW)).isEqualTo(OwnerAccess.OWNED);
+        }
+        ConversationFactStore spyStore = spy(skewedStore);
+        available();
+        when(this.service.purge(anyString(), any(TenantUser.class), anyLong(), any(Instant.class),
+                anyBoolean())).thenReturn(PurgeOutcome.completed(1));
+        AiSessionPurgeController skewedController = new AiSessionPurgeController(this.service, spyStore,
+                this.redisAvailability, this.clock);
+
+        ResponseEntity<Map<String, Object>> response;
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT, USER)) {
+            response = skewedController.purge(SID);
+        }
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).containsEntry("complete", true);
+        verify(spyStore).ownerAccess(SID, NOW);
+        verify(spyStore, never()).ownerAccess(SID);
+    }
+
+    @Test
+    void redisClockFailureIs503WithoutOwnerRead() {
+        available();
+        when(this.clock.now()).thenThrow(new AiStateUnavailableException("Redis TIME failed"));
+
+        ResponseEntity<Map<String, Object>> response = purgeAs(TENANT, USER);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        verify(this.facts, never()).ownerAccess(anyString());
+        verify(this.facts, never()).ownerAccess(anyString(), any(Instant.class));
+        verify(this.service, never()).purge(anyString(), any(TenantUser.class), anyLong(),
+                any(Instant.class), anyBoolean());
+    }
+
+    @Test
+    void legacyHistoryDeletePathIsGoneAndNeverCallsPurge() throws Exception {
+        available();
+        MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(this.controller).build();
+
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT, USER)) {
+            mvc.perform(delete("/api/ai/history/" + SID))
+                    .andExpect(status().isNotFound());
+        }
+
+        verifyNoInteractions(this.service, this.facts);
+    }
+
+    private void available() {
+        when(this.clock.now()).thenReturn(NOW);
+        when(this.redisAvailability.isAvailable()).thenReturn(true);
+        when(this.redisAvailability.reason()).thenReturn("redis down");
+        when(this.redisAvailability.describeForResponse()).thenReturn(Map.of("available", false));
+    }
+
+    private ResponseEntity<Map<String, Object>> purgeAs(long tenantId, long userId) {
+        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(tenantId, userId)) {
+            return this.controller.purge(SID);
+        }
+    }
+
+    private static PurgeTarget found(long tenantId, long userId) {
+        return PurgeTarget.found(tenantId, userId, 7L, EXPIRES, true);
+    }
 }

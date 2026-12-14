@@ -30,7 +30,7 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.session.RedisClusterScanSupport;
-import com.example.configmgr.ai.session.SessionPurgeGuard;
+import com.example.configmgr.ai.fact.ConversationPurgeGuard;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 
 /**
@@ -261,7 +261,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
      * 会话会在几秒后“复活”。读/删除不受影响 —— 销毁流程自己必须能删、重复销毁必须幂等。
      * 单测/非 Spring 装配保持三参构造（守卫为 null），语义不变。
      */
-    private final SessionPurgeGuard purgeGuard;
+    private final ConversationPurgeGuard purgeGuard;
 
     private volatile Duration ttl;
 
@@ -272,12 +272,12 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
     }
 
     public RedisChatMemoryRepository(StringRedisTemplate redis, MessageJsonCodec codec, Duration ttl,
-                                     SessionPurgeGuard purgeGuard) {
+                                     ConversationPurgeGuard purgeGuard) {
         this(redis, codec, ttl, purgeGuard, null);
     }
 
     public RedisChatMemoryRepository(StringRedisTemplate redis, MessageJsonCodec codec, Duration ttl,
-                                     SessionPurgeGuard purgeGuard, Function<String, Set<String>> activeRunLookup) {
+                                     ConversationPurgeGuard purgeGuard, Function<String, Set<String>> activeRunLookup) {
         this.redis = redis;
         this.codec = codec;
         this.ttl = AiProperties.effectiveSessionContentTtl(ttl);
@@ -493,7 +493,7 @@ public class RedisChatMemoryRepository implements RunUpsertChatMemoryRepository 
     public void saveAll(String conversationId, List<Message> messages) {
         String finalKey = key(conversationId); // 先校验 id：空白 id 在序列化/Redis 之前失败
         // 会话销毁后的写回守卫：在跑轮次终局的整窗收敛会走到这里，命中即拒绝（否则刚销毁的会话复活）。
-        // 守卫读失败会抛出（fail-closed，见 SessionPurgeGuard）：宁可本次记忆写失败并 WARN，
+        // 守卫读失败会抛出（fail-closed，见 ConversationPurgeGuard）：宁可本次记忆写失败并 WARN，
         // 也不能在"守卫状态不可知"时把已销毁会话的历史悄悄写回来。
         if (this.purgeGuard != null && this.purgeGuard.isArmed(conversationId)) {
             log.warn("session purged (purge guard active), refusing memory write-back conversationId={} key={} (purged session must not revive)",

@@ -1141,7 +1141,7 @@ public class LeaseService {
      * <p><b>证据口径（勿过度引用）</b>：CI 日志里<b>租约降级那一行只有顶层 message</b>
      * （{@code RedisSystemException: Redis command interrupted}），<b>没有</b>逐层 cause；内层两级
      * 是按上述包装形态推断 + 用例复刻的，不是"从 CI 日志逐层核对到"的。同一次 CI 里其它 Redis 命令
-     * （如 {@code SessionPurgeGuard} 的 {@code hasKey}）的堆栈才打印了完整链 —— 那是另一条命令，
+     * （如 {@code ConversationPurgeGuard} 的 guard 读）的堆栈才打印了完整链 —— 那是另一条命令，
      * 只能佐证包装形态，不能当作本行的日志事实。
      *
      * <p><b>为什么不能用"catch 现场 interrupt 位还在"</b>：Lettuce 的同步等待就是
@@ -1233,7 +1233,7 @@ public class LeaseService {
      *
      * <p>为什么需要它：{@link #markDriving(Lease, BooleanSupplier, TenantUser)} 用
      * {@code app.ai.lease.ttl}（默认 30s）续期。有的调用方<b>抢锁时用的是更长的 TTL</b>
-     * （如 {@code SessionPurgeRetryRunner} 的 300s 全局锁）—— 用默认 TTL 续期等于把锁的寿命
+     * （如 {@code ConversationPurgeSweeper} 的 300s 全局 lease）—— 用默认 TTL 续期等于把锁的寿命
      * <b>直接缩短</b>（下一次续租就 {@code PEXPIRE} 到 30s），与"加续租是为了不丢锁"的目的相反。
      * 本重载要求续租 TTL 与抢锁 TTL 一致；{@code renewTtl == null} 保持默认口径。
      *

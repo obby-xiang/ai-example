@@ -209,9 +209,9 @@ public final class SessionDueIndex {
     }
 
     /**
-     * 孤儿回收专用：查询后 score 被其他实例前移时不删除新 due。
+     * 按读取时的 score 做 CAS：查询后 score 被其他实例前移时不删除新 due。
      */
-    private boolean removeIfScore(String conversationId, long expectedScore) {
+    public boolean removeIfScore(String conversationId, long expectedScore) {
         String id = requireConversationId(conversationId);
         try {
             Long result = this.redis.execute(REMOVE_IF_SCORE, List.of(DUE_KEY), id,

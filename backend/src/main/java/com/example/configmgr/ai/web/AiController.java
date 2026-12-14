@@ -28,7 +28,7 @@ import com.example.configmgr.ai.run.UiRunSnapshot;
 import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.web.dto.UiSnapshotView;
 import com.example.configmgr.ai.session.AiSessionService;
-import com.example.configmgr.ai.session.SessionPurgeGuard;
+import com.example.configmgr.ai.fact.ConversationPurgeGuard;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.ContextFieldGate;
 import com.example.configmgr.ai.gate.InputSanitizer;
@@ -57,7 +57,7 @@ import com.example.configmgr.ai.run.RunIds;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SecurityEvents;
-import com.example.configmgr.ai.run.SessionActivityRenewal;
+import com.example.configmgr.ai.session.SessionActivityService;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.TerminalOutbox;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
@@ -286,7 +286,7 @@ public class AiController {
      * 守卫读失败<b>不</b>放行（fail-closed），按 Redis 不可用 503 处理。
      */
     @Autowired(required = false)
-    private SessionPurgeGuard sessionPurgeGuard;
+    private ConversationPurgeGuard sessionPurgeGuard;
 
     /**
      * 停止闭环：{@code clientRequestId} ↔ run 的关联/取消墓碑。
@@ -298,12 +298,12 @@ public class AiController {
     private ClientRequestRegistry clientRequests;
 
     /**
-     * R1 会话内容 TTL：取消/续跑成功后的统一活动续期入口（字段注入保持构造器签名不变）。
+     * R1 会话内容 TTL：取消/续跑/聊天/历史/上下文成功后的唯一活动续期入口（字段注入保持构造器签名不变）。
      *
-     * <p>只在这些"真实用户操作"成功后调用；续期结果 {@code SKIPPED/FAILED} 一律不影响主操作响应。
+     * <p>只在真实用户操作成功后调用；续期失败不影响主操作响应。
      */
     @Autowired(required = false)
-    private SessionActivityRenewal sessionActivityRenewal;
+    private SessionActivityService sessionActivityService;
 
     /**
      * 模型配置专项批①：配置快照（{@code /health} 的 additive 扩展面）。同为**字段注入**：
@@ -763,6 +763,7 @@ public class AiController {
         } finally {
             AiTrace.clear();
         }
+        renewSessionActivity(sessionId, runId);
         return ResponseEntity.ok(emitter);
     }
 
@@ -1300,7 +1301,18 @@ public class AiController {
                     request.conversationId(), request.runId(), request.cardId(), ex);
             result = RecoveryExecutionResult.of("UNAVAILABLE", null, request.conversationId(), request.runId());
         }
-        return confirmExecutionResponse(result);
+        ResponseEntity<?> response = confirmExecutionResponse(result);
+        if (isConfirmAccepted(result.outcome())) {
+            renewSessionActivity(request.conversationId(), request.runId());
+        }
+        return response;
+    }
+
+    /**
+     * 被权威接受的确认成功结局：仅这两种结局视为真实用户决策成功，需要续期会话活动。
+     */
+    private static boolean isConfirmAccepted(String outcome) {
+        return "APPROVED".equals(outcome) || "ALREADY_SETTLED".equals(outcome);
     }
 
     /**
@@ -1545,6 +1557,7 @@ public class AiController {
         body.put("resumeTriggered", submission.resumeTrigger().triggered());
         body.put("resumeOutcome", submission.resumeTrigger().outcome());
         body.put("storedBy", this.runStore.instanceId());
+        renewSessionActivityForRun(request.runId());
         body.put("truncated", payload.truncated());
         if (payload.truncated()) {
             body.put(TruncationContract.STRATEGY_FIELD, TruncationContract.STRATEGY_HEAD);
@@ -2214,28 +2227,18 @@ public class AiController {
     }
 
     /**
-     * 取消/续跑成功后的统一活动续期（R1）：只对<b>已成功的权威主操作</b>补一次"真实用户活动"。
+     * 取消/续跑/聊天/历史/上下文成功后的统一活动续期（R1）：只对<b>已成功的权威主操作</b>补一次"真实用户活动"。
      *
-     * <p>{@code SKIPPED}（别人持有 60s 窗口，属正常并发）与 {@code FAILED}（记 WARN，不静默）、
-     * 以及任何异常都只影响续期本身，不改变调用方已确定的 HTTP 结果。
+     * <p>唯一活动入口是 {@link SessionActivityService#recordUserActivity(String)}；续期失败只记 WARN，
+     * 不改变调用方已确定的 HTTP 结果。
      */
     private void renewSessionActivity(String sessionId, String runId) {
-        SessionActivityRenewal renewal = this.sessionActivityRenewal;
-        if (renewal == null || StringUtils.isBlank(sessionId) || !AiSessionService.isValidSessionId(sessionId)) {
-            return;
-        }
-        TenantUser identity = RequestContextUtils.currentOrNull();
-        if (identity == null) {
+        SessionActivityService activity = this.sessionActivityService;
+        if (activity == null || StringUtils.isBlank(sessionId) || !AiSessionService.isValidSessionId(sessionId)) {
             return;
         }
         try {
-            SessionActivityRenewal.Result result = renewal.renewActivity(identity.tenantId(), identity.userId(),
-                    sessionId, StringUtils.trimToNull(runId), AiSessionService.keyFor(sessionId, identity));
-            if (result == SessionActivityRenewal.Result.FAILED
-                    && LogSampling.canAcquire("ai-controller-activity-renew-result")) {
-                log.warn("session activity renewal after user action did not renew sessionId={} runId={} result={}",
-                        sessionId, runId, result);
-            }
+            activity.recordUserActivity(sessionId);
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("ai-controller-activity-renew")) {
                 log.warn("session activity renewal after user action failed sessionId={} runId={}", sessionId, runId, ex);
@@ -3033,6 +3036,7 @@ public class AiController {
         }
         body.put("events", historyCompactionEvents(sessionId));
         body.put("feedbacks", historyFeedbacks(snapshot));
+        renewSessionActivity(sessionId, null);
         return ResponseEntity.ok(ApiResponse.ok(body));
     }
 
@@ -3379,6 +3383,7 @@ public class AiController {
             log.warn("context B1 projection read failed sessionId={}", sessionId, ex);
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
+        renewSessionActivity(sessionId, null);
         return ResponseEntity.ok(this.contextBreakdownService.snapshot(sessionId, memory, BooleanUtils.isTrue(ledger)));
     }
 
@@ -3852,7 +3857,7 @@ public class AiController {
         boolean armed;
         try {
             armed = this.sessionPurgeGuard != null
-                    && this.sessionPurgeGuard.isArmed(sessionId, identity.tenantId(), identity.userId());
+                    && this.sessionPurgeGuard.isArmed(sessionId, identity.tenantId());
         } catch (AiStateUnavailableException ex) {
             log.warn("feedback purge guard read failed sessionId={}", sessionId, ex);
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());

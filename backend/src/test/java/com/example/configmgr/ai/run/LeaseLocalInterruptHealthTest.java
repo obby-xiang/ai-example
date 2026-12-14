@@ -201,7 +201,7 @@ class LeaseLocalInterruptHealthTest {
 	 * <b>m1：局部中断的墓碑只属于 run 租约（有 fence 的那条路径）</b>。
 	 *
 	 * <p>资源锁（{@code ai:lock:task|job:*}，无 tag、无 fence）的调用方
-	 * （{@code ToolResourceLocks}、{@code SessionPurgeRetryRunner}）<b>不读</b> {@code authority}，
+	 * （{@code ToolResourceLocks}）<b>不读</b> {@code authority}，
 	 * 失败的 {@code acquire} 也没有 release/verify 去清墓碑 ⇒ 若在这里也
 	 * {@code markEnded}，每次"取消恰好打断资源锁抢用"都会往无 TTL、无容量淘汰的
 	 * {@code ended} 里留一条永久条目。

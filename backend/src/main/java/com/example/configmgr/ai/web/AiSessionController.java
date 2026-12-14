@@ -92,7 +92,7 @@ public class AiSessionController {
      * 只读会话状态：{@code ALIVE | EXPIRED | PURGED}；Redis/服务异常 503，不得冒充过期。
      *
      * <p>
-     * 只读投影：不 ensure/register/refreshUserActivity/touchActiveRun，不续 TTL。
+     * 只读投影：不 ensure/register/活动续期/touchActiveRun，不续 TTL。
      */
     @GetMapping("/session/{sessionId}/status")
     public ResponseEntity<ApiResponse<Map<String, Object>>> status(@PathVariable String sessionId) {

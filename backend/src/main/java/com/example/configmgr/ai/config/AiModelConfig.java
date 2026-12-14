@@ -6,7 +6,7 @@ import com.example.configmgr.ai.memory.PerRunChatMemory;
 import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
 import com.example.configmgr.ai.memory.RunUpsertChatMemoryRepository;
 import com.example.configmgr.ai.run.RunStore;
-import com.example.configmgr.ai.session.SessionPurgeGuard;
+import com.example.configmgr.ai.fact.ConversationPurgeGuard;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.client.advisor.api.BaseChatMemoryAdvisor;
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -74,7 +74,8 @@ public class AiModelConfig {
     @Bean
     @ConditionalOnMissingBean
     public ChatMemoryRepository chatMemoryRepository(StringRedisTemplate redisTemplate, MessageJsonCodec codec,
-                                                     AiProperties properties, SessionPurgeGuard purgeGuard, RunStore runStore) {
+                                                     AiProperties properties, ConversationPurgeGuard purgeGuard,
+                                                     RunStore runStore) {
         return new RedisChatMemoryRepository(redisTemplate, codec, properties.getEffectiveSessionTtl(), purgeGuard,
                 runStore::activeRunIds);
     }

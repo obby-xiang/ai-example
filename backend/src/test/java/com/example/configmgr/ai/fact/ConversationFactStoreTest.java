@@ -163,55 +163,31 @@ class ConversationFactStoreTest {
     }
 
     @Test
-    void touchOnlyExtendsAndNeverShortens() {
-        Instant t0 = CLOCK.instant();
-        append("conv-t", new TurnFact("turn-t", 0L, 1L, null, t0, "DONE",
-                List.of(new MessageFact("m1", 1L, "user", "FINAL",
-                        List.of(new PartFact("p1", 1, "text", "hi"))))));
-        String meta = ConversationFactStore.metaKey("conv-t");
-        long expiresBefore = Long.parseLong(this.redis.hash(meta).get("expiresAt"));
-        Duration ttlBefore = this.redis.ttls.get(meta);
-
-        this.store.touch("conv-t", t0.minusSeconds(60));
-        assertThat(Long.parseLong(this.redis.hash(meta).get("expiresAt")))
-                .isEqualTo(expiresBefore);
-        assertThat(this.redis.ttls.get(meta)).isGreaterThanOrEqualTo(ttlBefore);
-        this.redis.strings.remove(ConversationFactStore.throttleKey("conv-t"));
-
-        ConversationFactStore later = new ConversationFactStore(this.redis.redis,
-                new AiProperties(), Clock.fixed(t0.plusSeconds(60), ZoneOffset.UTC));
-        later.touch("conv-t", t0.plusSeconds(30));
-        assertThat(Long.parseLong(this.redis.hash(meta).get("expiresAt")))
-                .isEqualTo(t0.plusSeconds(30).plus(Duration.ofHours(24)).toEpochMilli());
-        assertThat(this.redis.ttls.get(meta)).isGreaterThan(Duration.ofHours(24));
-    }
-
-    @Test
-    void deleteClearsSnapshotAndRejectsTouchAtSameFence() {
+    void deleteRemovesFactsWithoutTouchingGuardOrDue() {
         Instant t0 = CLOCK.instant();
         append("conv-d", new TurnFact("turn-d", 0L, 1L, null, t0, "DONE",
                 List.of(new MessageFact("m1", 1L, "user", "FINAL",
                         List.of(new PartFact("p1", 1, "text", "bye"))))));
+        this.redis.zsets.computeIfAbsent("ai:v1:due", ignored -> new ConcurrentHashMap<>())
+                .put("conv-d", 1.0);
 
         long epoch = systemEpoch("conv-d");
         try (RunIdentityScope.Scope ignored =
                      RunIdentityScope.open(1L, TenantUser.SYSTEM_USER_ID)) {
             PurgeResult result = this.store.delete("conv-d", epoch);
             assertThat(result.completed()).isTrue();
+            assertThat(result.deletedKeys()).isPositive();
         }
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> this.store.load("conv-d"))
-                .isInstanceOfSatisfying(FactAccessException.class,
-                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.EXPIRED));
-        String guard = this.redis.strings.get(ConversationFactStore.guardKey("conv-d"));
-        assertThat(guard).isEqualTo("PURGED:" + epoch + ":1");
-        assertThat(this.redis.ttls.get(ConversationFactStore.guardKey("conv-d")))
-                .isGreaterThan(Duration.ofHours(48));
         assertThat(this.redis.exists(ConversationFactStore.metaKey("conv-d"))).isFalse();
         assertThat(this.redis.exists(ConversationFactStore.turnsKey("conv-d"))).isFalse();
         assertThat(this.redis.exists(ConversationFactStore.turnKey("conv-d", "turn-d"))).isFalse();
+        assertThat(this.redis.strings.get(ConversationFactStore.guardKey("conv-d"))).isNull();
+        assertThat(this.redis.zsets.get("ai:v1:due")).containsKey("conv-d");
 
-        this.store.touch("conv-d", t0.plusSeconds(60));
+        ConversationFactStore.TouchResult touched = this.store.touchActivity("conv-d",
+                t0.plusSeconds(60), t0.plusSeconds(60));
+        assertThat(touched.outcome()).isEqualTo(ConversationFactStore.TouchOutcome.NOT_FOUND);
         assertThat(this.redis.exists(ConversationFactStore.metaKey("conv-d"))).isFalse();
     }
 
@@ -256,7 +232,7 @@ class ConversationFactStoreTest {
     }
 
     @Test
-    void concurrentAppendAndTouchKeepUniqueSeqAndTtl() throws Exception {
+    void concurrentAppendKeepsUniqueSeqAndTtl() throws Exception {
         Instant t0 = CLOCK.instant();
         append("conv-c", new TurnFact("base", 0L, 1L, null, t0, "DONE", List.of()));
         String meta = ConversationFactStore.metaKey("conv-c");
@@ -272,7 +248,6 @@ class ConversationFactStoreTest {
                     start.await();
                     append("conv-c", new TurnFact("t" + index, 0L, 1L, null,
                             t0.plusSeconds(index + 1), "DONE", List.of()));
-                    this.store.touch("conv-c", t0.plusSeconds(index + 1));
                 }
                 return null;
             }));
@@ -386,7 +361,9 @@ class ConversationFactStoreTest {
                 .isInstanceOfSatisfying(FactAccessException.class,
                         ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.EXPIRED));
 
-        expired.touch("conv-e", t0.plus(Duration.ofHours(25)));
+        ConversationFactStore.TouchResult touched = expired.touchActivity("conv-e",
+                t0.plus(Duration.ofHours(25)), t0.plus(Duration.ofHours(25)));
+        assertThat(touched.outcome()).isEqualTo(ConversationFactStore.TouchOutcome.EXPIRED);
         assertThat(Long.parseLong(this.redis.hash(meta).get("expiresAt"))).isEqualTo(expiresBefore);
     }
 
@@ -662,7 +639,7 @@ class ConversationFactStoreTest {
     }
 
     @Test
-    void purgeGuardFenceOnlyMovesForward() {
+    void deleteAfterMetaGoneRequiresMatchingPurgingGuard() {
         Instant t0 = CLOCK.instant();
         append("conv-gf", new TurnFact("turn-gf", 0L, 1L, null, t0, "DONE", List.of()));
         long epoch = systemEpoch("conv-gf");
@@ -670,15 +647,23 @@ class ConversationFactStoreTest {
         try (RunIdentityScope.Scope ignored =
                      RunIdentityScope.open(1L, TenantUser.SYSTEM_USER_ID)) {
             assertThat(this.store.delete("conv-gf", epoch).completed()).isTrue();
-            assertThat(this.redis.strings.get(ConversationFactStore.guardKey("conv-gf")))
-                    .isEqualTo("PURGED:" + epoch + ":1");
-            assertThat(this.redis.ttls.get(ConversationFactStore.guardKey("conv-gf")))
-                    .isGreaterThan(Duration.ofHours(48));
-            assertThat(this.store.delete("conv-gf", epoch - 1L).stale()).isTrue();
-            assertThat(this.store.delete("conv-gf", epoch).completed()).isTrue();
+            PurgeResult withoutGuard = this.store.delete("conv-gf", epoch);
+            assertThat(withoutGuard.completed()).isFalse();
+            assertThat(withoutGuard.phase()).isEqualTo("ABSENT");
+
+            this.redis.strings.put(ConversationFactStore.guardKey("conv-gf"),
+                    "PURGING:" + epoch + ":1");
+            this.redis.ttls.put(ConversationFactStore.guardKey("conv-gf"), Duration.ofHours(1));
+            PurgeResult resumed = this.store.delete("conv-gf", epoch);
+            assertThat(resumed.completed()).isTrue();
+            assertThat(resumed.deletedKeys()).isZero();
+
+            PurgeResult otherFence = this.store.delete("conv-gf", epoch - 1L);
+            assertThat(otherFence.completed()).isFalse();
+            assertThat(otherFence.phase()).isEqualTo("ABSENT");
         }
         assertThat(this.redis.strings.get(ConversationFactStore.guardKey("conv-gf")))
-                .isEqualTo("PURGED:" + epoch + ":1");
+                .isEqualTo("PURGING:" + epoch + ":1");
     }
 
     @Test
@@ -698,7 +683,7 @@ class ConversationFactStoreTest {
     }
 
     @Test
-    void purgePartialFailureKeepsPurgingAndCanResume() {
+    void partialFactDeleteKeepsMetaAndResumesWithoutGuardMutation() {
         Instant t0 = CLOCK.instant();
         append("conv-pf", new TurnFact("turn-pf", 0L, 1L, null, t0, "DONE", List.of()));
         putPendingCurrent("conv-pf", new PendingCardFact("card-pf", "CONFIRM", "r", "turn-pf",
@@ -710,37 +695,66 @@ class ConversationFactStoreTest {
                      RunIdentityScope.open(1L, TenantUser.SYSTEM_USER_ID)) {
             PurgeResult partial = this.store.delete("conv-pf", epoch);
             assertThat(partial.completed()).isFalse();
-            assertThat(this.redis.strings.get(ConversationFactStore.guardKey("conv-pf")))
-                    .isEqualTo("PURGING:" + epoch + ":1");
+            assertThat(partial.phase()).isEqualTo("pending");
+            assertThat(this.redis.strings.get(ConversationFactStore.guardKey("conv-pf"))).isNull();
             assertThat(this.redis.exists(ConversationFactStore.metaKey("conv-pf"))).isTrue();
 
             this.redis.failDeleteContaining = null;
             PurgeResult completed = this.store.delete("conv-pf", epoch);
             assertThat(completed.completed()).isTrue();
         }
-        assertThat(this.redis.strings.get(ConversationFactStore.guardKey("conv-pf")))
-                .isEqualTo("PURGED:" + epoch + ":1");
+        assertThat(this.redis.strings.get(ConversationFactStore.guardKey("conv-pf"))).isNull();
+        assertThat(this.redis.exists(ConversationFactStore.metaKey("conv-pf"))).isFalse();
     }
 
     @Test
-    void touchIsThrottledForSixtySeconds() {
+    void guardOnlyRecoveryDeletesResidualContentKeysBeforeCompleted() {
         Instant t0 = CLOCK.instant();
-        append("conv-th", new TurnFact("turn-th", 0L, 1L, null, t0, "DONE", List.of()));
-        String meta = ConversationFactStore.metaKey("conv-th");
-        ConversationFactStore at60 = new ConversationFactStore(this.redis.redis,
-                new AiProperties(), Clock.fixed(t0.plusSeconds(60), ZoneOffset.UTC));
-        at60.touch("conv-th", t0.plusSeconds(60));
-        long afterFirst = Long.parseLong(this.redis.hash(meta).get("expiresAt"));
+        append("conv-go", new TurnFact("turn-go", 0L, 1L, null, t0, "DONE", List.of()));
+        putPendingCurrent("conv-go", new PendingCardFact("card-go", "CONFIRM", "r", "turn-go",
+                1, PendingStatus.PENDING, t0));
+        putSummary("conv-go", new SummaryView("s", 0L, "m", "v1", false, t0, "x"));
+        putFeedbackCurrent("conv-go", new FeedbackFact("f", "m1", 1, "x", t0));
+        this.redis.hash(ConversationFactStore.artifactRefsKey("conv-go")).put("file-1", "{}");
+        long epoch = this.store.currentEpoch("conv-go");
+        this.redis.hashes.remove(ConversationFactStore.metaKey("conv-go"));
+        this.redis.strings.put(ConversationFactStore.guardKey("conv-go"), "PURGING:" + epoch + ":1");
 
-        at60.touch("conv-th", t0.plusSeconds(60));
-        assertThat(Long.parseLong(this.redis.hash(meta).get("expiresAt"))).isEqualTo(afterFirst);
+        try (RunIdentityScope.Scope ignored =
+                     RunIdentityScope.open(1L, TenantUser.SYSTEM_USER_ID)) {
+            PurgeResult result = this.store.delete("conv-go", epoch);
+            assertThat(result.completed()).isTrue();
+            assertThat(result.deletedKeys()).as("guard-only 恢复必须真实删除残留内容与 turn/turns")
+                    .isGreaterThanOrEqualTo(6);
+        }
+        assertThat(this.redis.exists(ConversationFactStore.pendingKey("conv-go"))).isFalse();
+        assertThat(this.redis.exists(ConversationFactStore.summaryKey("conv-go"))).isFalse();
+        assertThat(this.redis.exists(ConversationFactStore.feedbackKey("conv-go"))).isFalse();
+        assertThat(this.redis.exists(ConversationFactStore.artifactRefsKey("conv-go"))).isFalse();
+        assertThat(this.redis.exists(ConversationFactStore.turnKey("conv-go", "turn-go"))).isFalse();
+        assertThat(this.redis.exists(ConversationFactStore.turnsKey("conv-go"))).isFalse();
+        assertThat(this.redis.strings.get(ConversationFactStore.guardKey("conv-go"))).isNotNull();
+    }
 
-        this.redis.strings.remove(ConversationFactStore.throttleKey("conv-th"));
-        ConversationFactStore at121 = new ConversationFactStore(this.redis.redis,
-                new AiProperties(), Clock.fixed(t0.plusSeconds(121), ZoneOffset.UTC));
-        at121.touch("conv-th", t0.plusSeconds(121));
-        assertThat(Long.parseLong(this.redis.hash(meta).get("expiresAt")))
-                .isEqualTo(t0.plusSeconds(121).plus(Duration.ofHours(24)).toEpochMilli());
+    @Test
+    void guardOnlyRecoveryDeleteFailureIsNotCompleted() {
+        Instant t0 = CLOCK.instant();
+        append("conv-gf", new TurnFact("turn-gf", 0L, 1L, null, t0, "DONE", List.of()));
+        putPendingCurrent("conv-gf", new PendingCardFact("card-gf", "CONFIRM", "r", "turn-gf",
+                1, PendingStatus.PENDING, t0));
+        long epoch = this.store.currentEpoch("conv-gf");
+        this.redis.hashes.remove(ConversationFactStore.metaKey("conv-gf"));
+        this.redis.strings.put(ConversationFactStore.guardKey("conv-gf"), "PURGING:" + epoch + ":1");
+        this.redis.failDeleteContaining = ":pending";
+
+        try (RunIdentityScope.Scope ignored =
+                     RunIdentityScope.open(1L, TenantUser.SYSTEM_USER_ID)) {
+            PurgeResult result = this.store.delete("conv-gf", epoch);
+            assertThat(result.completed()).isFalse();
+            assertThat(result.phase()).isEqualTo("pending");
+        }
+        this.redis.failDeleteContaining = null;
+        assertThat(this.redis.exists(ConversationFactStore.pendingKey("conv-gf"))).isTrue();
     }
 
     @Test
@@ -809,10 +823,18 @@ class ConversationFactStoreTest {
             Long epoch = expired.currentEpochForSystem("conv-exp-sys");
             assertThat(epoch).isNotNull();
             assertThat(expired.delete("conv-exp-sys", epoch).completed()).isTrue();
-            assertThat(expired.delete("conv-exp-sys", epoch).completed()).isTrue();
+            assertThat(expired.delete("conv-exp-sys", epoch).completed()).isFalse();
+
+            this.redis.strings.put(ConversationFactStore.guardKey("conv-exp-sys"),
+                    "PURGING:" + epoch + ":1");
+            this.redis.ttls.put(ConversationFactStore.guardKey("conv-exp-sys"),
+                    Duration.ofHours(1));
+            PurgeResult resumed = expired.delete("conv-exp-sys", epoch);
+            assertThat(resumed.completed()).isTrue();
+            assertThat(resumed.deletedKeys()).isZero();
         }
         assertThat(this.redis.strings.get(ConversationFactStore.guardKey("conv-exp-sys")))
-                .startsWith("PURGED:");
+                .startsWith("PURGING:");
         assertThat(this.redis.exists(ConversationFactStore.metaKey("conv-exp-sys"))).isFalse();
     }
 
@@ -867,27 +889,30 @@ class ConversationFactStoreTest {
     }
 
     @Test
-    void purgeInProgressBlocksHigherFenceAndResumesSameFence() {
+    void deleteWithStaleFenceKeepsFactsUntouched() {
         Instant t0 = CLOCK.instant();
         append("conv-in", new TurnFact("turn-in", 0L, 1L, null, t0, "DONE", List.of()));
         putPendingCurrent("conv-in", new PendingCardFact("card-in", "CONFIRM", "r", "turn-in",
                 1, PendingStatus.PENDING, t0));
         long epoch = systemEpoch("conv-in");
-        this.redis.failDeleteContaining = ":pending";
+
         try (RunIdentityScope.Scope ignored =
                      RunIdentityScope.open(1L, TenantUser.SYSTEM_USER_ID)) {
-            assertThat(this.store.delete("conv-in", epoch).completed()).isFalse();
-            this.redis.hash(ConversationFactStore.metaKey("conv-in")).clear();
-            assertThat(this.store.delete("conv-in", epoch + 1L).phase()).isEqualTo("IN_PROGRESS");
-            this.redis.failDeleteContaining = null;
+            PurgeResult stale = this.store.delete("conv-in", epoch + 1L);
+            assertThat(stale.stale()).isTrue();
+            assertThat(stale.completed()).isFalse();
+            assertThat(this.redis.exists(ConversationFactStore.metaKey("conv-in"))).isTrue();
+            assertThat(this.redis.exists(ConversationFactStore.pendingKey("conv-in"))).isTrue();
+            assertThat(this.redis.strings.get(ConversationFactStore.guardKey("conv-in"))).isNull();
+
             assertThat(this.store.delete("conv-in", epoch).completed()).isTrue();
         }
-        assertThat(this.redis.strings.get(ConversationFactStore.guardKey("conv-in")))
-                .isEqualTo("PURGED:" + epoch + ":1");
+        assertThat(this.redis.strings.get(ConversationFactStore.guardKey("conv-in"))).isNull();
+        assertThat(this.redis.exists(ConversationFactStore.metaKey("conv-in"))).isFalse();
     }
 
     @Test
-    void purgeResumesFromGuardAfterMetaDeleted() {
+    void metaGoneWithMatchingPurgingGuardReDeletesResidualFacts() {
         Instant t0 = CLOCK.instant();
         append("conv-mg", new TurnFact("turn-mg", 0L, 1L, null, t0, "DONE", List.of()));
         long epoch = systemEpoch("conv-mg");
@@ -897,47 +922,53 @@ class ConversationFactStoreTest {
 
         try (RunIdentityScope.Scope ignored =
                      RunIdentityScope.open(1L, TenantUser.SYSTEM_USER_ID)) {
-            assertThat(this.store.delete("conv-mg", epoch).completed()).isTrue();
+            PurgeResult result = this.store.delete("conv-mg", epoch);
+            assertThat(result.completed()).isTrue();
+            assertThat(result.deletedKeys()).as("meta 已删但仍有残留事实：guard-only 必须幂等重删").isEqualTo(3);
         }
-        assertThat(this.redis.strings.get(ConversationFactStore.guardKey("conv-mg")))
-                .isEqualTo("PURGED:" + epoch + ":1");
+        assertThat(this.redis.exists(ConversationFactStore.turnKey("conv-mg", "turn-mg"))).isFalse();
         assertThat(this.redis.exists(ConversationFactStore.turnsKey("conv-mg"))).isFalse();
+        assertThat(this.redis.exists(ConversationFactStore.metaKey("conv-mg"))).isFalse();
+        assertThat(this.redis.strings.get(ConversationFactStore.guardKey("conv-mg")))
+                .isEqualTo("PURGING:" + epoch + ":1");
     }
 
     @Test
-    void purgeVerifiesDueRemovalBeforePurged() {
+    void deleteNeverRemovesDueOrWritesGuard() {
         Instant t0 = CLOCK.instant();
         append("conv-due", new TurnFact("turn-due", 0L, 1L, null, t0, "DONE", List.of()));
         this.redis.zsets.computeIfAbsent("ai:v1:due", ignored -> new ConcurrentHashMap<>())
                 .put("conv-due", 1.0);
         long epoch = systemEpoch("conv-due");
-        this.redis.failDueRemove = true;
         try (RunIdentityScope.Scope ignored =
                      RunIdentityScope.open(1L, TenantUser.SYSTEM_USER_ID)) {
-            PurgeResult partial = this.store.delete("conv-due", epoch);
-            assertThat(partial.completed()).isFalse();
-            assertThat(partial.phase()).isEqualTo("due");
-            assertThat(this.redis.strings.get(ConversationFactStore.guardKey("conv-due")))
-                    .isEqualTo("PURGING:" + epoch + ":1");
-            this.redis.failDueRemove = false;
             assertThat(this.store.delete("conv-due", epoch).completed()).isTrue();
         }
-        assertThat(this.redis.zsets.get("ai:v1:due")).doesNotContainKey("conv-due");
+        assertThat(this.redis.zsets.get("ai:v1:due")).containsKey("conv-due");
+        assertThat(this.redis.strings.get(ConversationFactStore.guardKey("conv-due"))).isNull();
     }
 
     @Test
-    void purgeTreatsDueZremZeroAsIdempotentWhenMemberGone() {
+    void metaGoneWithMatchingPurgedGuardCompletesZero() {
         Instant t0 = CLOCK.instant();
         append("conv-dz", new TurnFact("turn-dz", 0L, 1L, null, t0, "DONE", List.of()));
-        this.redis.zsets.computeIfAbsent("ai:v1:due", ignored -> new ConcurrentHashMap<>())
-                .put("conv-dz", 1.0);
         long epoch = systemEpoch("conv-dz");
-        this.redis.dueRemoveReturnsZero = true;
         try (RunIdentityScope.Scope ignored =
                      RunIdentityScope.open(1L, TenantUser.SYSTEM_USER_ID)) {
             assertThat(this.store.delete("conv-dz", epoch).completed()).isTrue();
         }
-        assertThat(this.redis.zsets.get("ai:v1:due")).doesNotContainKey("conv-dz");
+
+        this.redis.strings.put(ConversationFactStore.guardKey("conv-dz"),
+                "PURGED:" + epoch + ":1");
+        this.redis.ttls.put(ConversationFactStore.guardKey("conv-dz"), Duration.ofHours(1));
+        try (RunIdentityScope.Scope ignored =
+                     RunIdentityScope.open(1L, TenantUser.SYSTEM_USER_ID)) {
+            PurgeResult result = this.store.delete("conv-dz", epoch);
+            assertThat(result.completed()).isTrue();
+            assertThat(result.deletedKeys()).isZero();
+        }
+        assertThat(this.redis.strings.get(ConversationFactStore.guardKey("conv-dz")))
+                .isEqualTo("PURGED:" + epoch + ":1");
     }
 
     @Test
@@ -960,7 +991,7 @@ class ConversationFactStoreTest {
     }
 
     @Test
-    void schemaVersionIsEnforcedOnAppendTouchAndList() {
+    void schemaVersionIsEnforcedOnAppendActivityAndList() {
         Instant t0 = CLOCK.instant();
         append("conv-si", new TurnFact("turn-si", 0L, 1L, null, t0, "DONE", List.of()));
         this.redis.hash(ConversationFactStore.metaKey("conv-si")).put("schemaVersion", "99");
@@ -970,7 +1001,8 @@ class ConversationFactStoreTest {
                 .isInstanceOfSatisfying(FactAccessException.class,
                         ex -> assertThat(ex.reason())
                                 .isEqualTo(FactAccessException.Reason.SCHEMA_UNSUPPORTED));
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> this.store.touch("conv-si", t0))
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> this.store.touchActivity("conv-si", t0, t0))
                 .isInstanceOfSatisfying(FactAccessException.class,
                         ex -> assertThat(ex.reason())
                                 .isEqualTo(FactAccessException.Reason.SCHEMA_UNSUPPORTED));
@@ -1024,23 +1056,6 @@ class ConversationFactStoreTest {
         assertThat(appendUnknown.reason()).isEqualTo(FactAccessException.Reason.NOT_FOUND);
         assertThat(appendForeign.reason()).isEqualTo(FactAccessException.Reason.NOT_FOUND);
         assertThat(appendUnknown.getMessage()).isEqualTo(appendForeign.getMessage());
-    }
-
-    @Test
-    void touchRenewsAllTurnBatches() {
-        Instant t0 = CLOCK.instant();
-        for (int i = 0; i < 65; i++) {
-            append("conv-tb", new TurnFact("turn-tb-" + i, 0L, 1L, null, t0,
-                    "DONE", List.of()));
-        }
-        String lastTurn = ConversationFactStore.turnKey("conv-tb", "turn-tb-64");
-        this.redis.ttls.remove(lastTurn);
-        ConversationFactStore later = new ConversationFactStore(this.redis.redis,
-                new AiProperties(), Clock.fixed(t0.plusSeconds(60), ZoneOffset.UTC));
-        later.touch("conv-tb", t0.plusSeconds(60));
-
-        assertThat(this.redis.ttls.get(lastTurn)).isNotNull();
-        assertThat(this.redis.ttls.get(lastTurn)).isGreaterThan(Duration.ofHours(24));
     }
 
     @Test

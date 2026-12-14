@@ -354,7 +354,7 @@ class RecoveryCoordinatorTest {
     }
 
     @Test
-    void userRefreshTouchesOnlyAfterSuccess() {
+    void resumeNeverExtendsConversationExpiry() {
         String conversationId = "conv-user-refresh";
         String runId = TestRunIds.of(conversationId, "user-refresh");
         this.fixture.seedConversation(conversationId, 3);
@@ -370,12 +370,6 @@ class RecoveryCoordinatorTest {
         RecoveryView ready = this.fixture.coordinator.resume(conversationId, runId, null);
         assertThat(String.valueOf(ready.outcome())).isEqualTo("READY");
         assertThat(this.fixture.facts.load(conversationId).expiresAt()).isEqualTo(expiresBefore);
-
-        ConversationFactStore later = new ConversationFactStore(this.fixture.redis.redis,
-                this.fixture.properties, Clock.offset(CLOCK, Duration.ofSeconds(60)));
-        later.touch(conversationId, CLOCK.instant().plusSeconds(60));
-
-        assertThat(this.fixture.facts.load(conversationId).expiresAt()).isAfter(expiresBefore);
     }
 
     /**

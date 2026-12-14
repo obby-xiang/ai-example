@@ -189,30 +189,24 @@ class ConversationFactStoreArtifactRefTest {
     }
 
     @Test
-    void artifactRefsFollowTouchAndPurgeLifecycle() {
+    void artifactRefsFollowPurgeLifecycle() {
         ArtifactRef ref = ref(1L, "s");
         this.store.putArtifactRef(CONVERSATION, ref, 1L);
         String refsKey = ConversationFactStore.artifactRefsKey(CONVERSATION);
 
-        Instant touchedAt = CLOCK.instant().plusSeconds(30);
-        ConversationFactStore later = new ConversationFactStore(this.redis.redis, new AiProperties(),
-                Clock.fixed(touchedAt, ZoneOffset.UTC));
-        later.touch(CONVERSATION, touchedAt);
-
         assertThat(this.redis.ttls.get(refsKey))
                 .isEqualTo(Duration.ofHours(24).plusMinutes(30));
         assertThat(this.redis.hash(ConversationFactStore.metaKey(CONVERSATION)).get("expiresAt"))
-                .isEqualTo(String.valueOf(touchedAt.plus(Duration.ofHours(24)).toEpochMilli()));
+                .isEqualTo(String.valueOf(CLOCK.instant().plus(Duration.ofHours(24)).toEpochMilli()));
 
-        long epoch = later.currentEpoch(CONVERSATION);
+        long epoch = this.store.currentEpoch(CONVERSATION);
         try (RunIdentityScope.Scope ignored =
                      RunIdentityScope.open(1L, TenantUser.SYSTEM_USER_ID)) {
-            PurgeResult result = later.delete(CONVERSATION, epoch);
+            PurgeResult result = this.store.delete(CONVERSATION, epoch);
             assertThat(result.completed()).isTrue();
         }
         assertThat(this.redis.exists(refsKey)).isFalse();
-        assertThat(this.redis.strings.get(ConversationFactStore.guardKey(CONVERSATION)))
-                .startsWith("PURGED:");
+        assertThat(this.redis.strings.get(ConversationFactStore.guardKey(CONVERSATION))).isNull();
     }
 
     @Test

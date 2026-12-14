@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.session;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.fact.ConversationPurgeGuard;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.SessionPurgedException;
@@ -8,6 +9,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Duration;
 
@@ -36,6 +38,8 @@ class AiSessionServiceStatusTest {
 
 	private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
 
+	private final ConversationPurgeGuard guard = mock(ConversationPurgeGuard.class);
+
 	private final AiSessionService service = new AiSessionService(this.redis, new AiProperties());
 
 	private RequestContextUtils.SafeCloseable identity;
@@ -43,6 +47,7 @@ class AiSessionServiceStatusTest {
 	@BeforeEach
 	void bindIdentity() {
 		this.identity = RequestContextUtils.useContext(TENANT, USER);
+		ReflectionTestUtils.setField(this.service, "purgeGuard", this.guard);
 	}
 
 	@AfterEach
@@ -70,7 +75,7 @@ class AiSessionServiceStatusTest {
 
 	@Test
 	void purgeGuardIsPurgedEvenWhenSessionKeyStillExists() {
-		when(this.redis.hasKey(SessionPurgeGuard.keyFor(SESSION_ID, TENANT, USER))).thenReturn(true);
+		when(this.guard.isArmed(SESSION_ID, TENANT)).thenReturn(true);
 		when(this.redis.hasKey(AiSessionService.keyFor(SESSION_ID, TENANT, USER))).thenReturn(true);
 
 		assertThat(this.service.status(SESSION_ID)).isEqualTo(AiSessionService.SessionState.PURGED);
@@ -112,7 +117,7 @@ class AiSessionServiceStatusTest {
 	@Test
 	void purgeDuringRefreshIsClosed() {
 		when(this.redis.hasKey(AiSessionService.keyFor(SESSION_ID, TENANT, USER))).thenReturn(true);
-		when(this.redis.hasKey(SessionPurgeGuard.keyFor(SESSION_ID, TENANT, USER))).thenReturn(true);
+		when(this.guard.isArmed(SESSION_ID, TENANT)).thenReturn(true);
 
 		assertThatThrownBy(() -> this.service.ensureExisting(SESSION_ID))
 			.as("续期期间开始 purge ⇒ 以 purge 原因失败关闭")
@@ -122,23 +127,10 @@ class AiSessionServiceStatusTest {
 	@Test
 	void refreshInternalGuardReadFailureIsUnavailable() {
 		when(this.redis.hasKey(AiSessionService.keyFor(SESSION_ID, TENANT, USER))).thenReturn(true);
-		when(this.redis.hasKey(SessionPurgeGuard.keyFor(SESSION_ID, TENANT, USER)))
-			.thenThrow(new IllegalStateException("guard down"));
+		when(this.guard.isArmed(SESSION_ID, TENANT))
+			.thenThrow(new AiStateUnavailableException("guard down"));
 
 		assertThatThrownBy(() -> this.service.ensureExisting(SESSION_ID))
-			.isInstanceOf(AiStateUnavailableException.class);
-	}
-
-	@Test
-	void secondPurgeGuardReadFailureIsUnavailable() {
-		when(this.redis.hasKey(AiSessionService.keyFor(SESSION_ID, TENANT, USER))).thenReturn(true);
-		when(this.redis.expire(anyString(), any(Duration.class))).thenReturn(true);
-		when(this.redis.hasKey(SessionPurgeGuard.keyFor(SESSION_ID, TENANT, USER)))
-			.thenReturn(false)
-			.thenThrow(new IllegalStateException("second guard read down"));
-
-		assertThatThrownBy(() -> this.service.ensureExisting(SESSION_ID))
-			.as("第一次 guard 正常、第二次 guard 读失败 ⇒ 503 失败关闭")
 			.isInstanceOf(AiStateUnavailableException.class);
 	}
 
@@ -172,13 +164,6 @@ class AiSessionServiceStatusTest {
 
 		assertThat(this.service.ensureExisting(SESSION_ID)).as("正常存在并续期 ⇒ true").isTrue();
 		verify(this.redis).expire(eq(key), any(Duration.class));
-	}
-
-	@Test
-	void pendingOnlyPurgeMarkerIsPurged() {
-		when(this.redis.hasKey(SessionPurgeGuard.pendingKey(SESSION_ID, TENANT, USER))).thenReturn(true);
-
-		assertThat(this.service.status(SESSION_ID)).isEqualTo(AiSessionService.SessionState.PURGED);
 	}
 
 }

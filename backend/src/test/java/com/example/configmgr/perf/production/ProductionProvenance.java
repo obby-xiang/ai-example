@@ -12,8 +12,6 @@ import com.example.configmgr.ai.run.CreateTaskDraftStore;
 import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.RedisFrameStore;
 import com.example.configmgr.ai.run.RunStore;
-import com.example.configmgr.ai.session.AiSessionPurgeService;
-import com.example.configmgr.ai.session.SessionPurgePendingStore;
 import com.example.configmgr.ai.config.AiModelCatalog;
 import com.example.configmgr.job.service.JobHeartbeatRegistry;
 import com.example.configmgr.perf.redis.Manifest;
@@ -40,9 +38,9 @@ final class ProductionProvenance {
 	private static final List<Class<?>> PRODUCTION_CLASSES = List.of(
 			ConversationTranscriptStore.class, LeaseService.class, RedisFrameStore.class, TaskSseService.class,
 			RedisChatMemoryRepository.class, RunStore.class, CachedKbSource.class, RedisClusterTopologyGuard.class,
-			AiModelCatalog.class, CreateTaskDraftStore.class, JobHeartbeatRegistry.class, SessionPurgePendingStore.class,
+			AiModelCatalog.class, CreateTaskDraftStore.class, JobHeartbeatRegistry.class,
 			CancellationRegistry.class, RedisKbCacheStore.class, KbService.class,
-			AiSessionPurgeService.class, RedisTaskEventBus.class, RedisContextStateStore.class);
+			RedisTaskEventBus.class, RedisContextStateStore.class);
 
 	private static final List<ScriptRef> LUA_SCRIPTS = List.of(
 			new ScriptRef(ConversationTranscriptStore.class, "READ_PAGE_SCRIPT"),

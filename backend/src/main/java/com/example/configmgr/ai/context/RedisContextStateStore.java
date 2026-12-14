@@ -2,11 +2,7 @@ package com.example.configmgr.ai.context;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.observe.LogSampling;
-import com.example.configmgr.ai.run.SessionActivityRenewal;
-import com.example.configmgr.ai.tenant.RequestContextUtils;
-import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
-import org.springframework.beans.factory.annotation.Autowired;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.example.configmgr.ai.config.AiJsonUtils;
@@ -143,13 +139,6 @@ public class RedisContextStateStore implements ContextStateStore {
     private final StringRedisTemplate redis;
     private final AiProperties properties;
 
-    private SessionActivityRenewal activityRenewal;
-
-    @Autowired(required = false)
-    void setActivityRenewal(SessionActivityRenewal activityRenewal) {
-        this.activityRenewal = activityRenewal;
-    }
-
     @Override
     public ContextState read(String sessionId) {
         return readStrict(sessionId);
@@ -161,9 +150,6 @@ public class RedisContextStateStore implements ContextStateStore {
         Map<Object, Object> raw = this.redis.opsForHash().entries(key);
         if (MapUtils.isEmpty(raw)) {
             return ContextState.EMPTY;
-        }
-        if (this.activityRenewal == null) {
-            touchQuietly(key);
         }
         Map<String, String> fields = new LinkedHashMap<>();
         for (Map.Entry<Object, Object> entry : raw.entrySet()) {
@@ -312,7 +298,7 @@ public class RedisContextStateStore implements ContextStateStore {
 
     @Override
     public List<Map<String, Object>> contextLedger(String sessionId) {
-        return readEvents(sessionId, contextLedgerKey(sessionId), CONTEXT_LEDGER_MAX, false);
+        return readEvents(sessionId, contextLedgerKey(sessionId), CONTEXT_LEDGER_MAX);
     }
 
     @Override
@@ -327,10 +313,10 @@ public class RedisContextStateStore implements ContextStateStore {
 
     @Override
     public List<Map<String, Object>> events(String sessionId) {
-        return readEvents(sessionId, contextEventsKey(sessionId), CONTEXT_EVENTS_MAX, true);
+        return readEvents(sessionId, contextEventsKey(sessionId), CONTEXT_EVENTS_MAX);
     }
 
-    private List<Map<String, Object>> readEvents(String sessionId, String key, int limit, boolean touch) {
+    private List<Map<String, Object>> readEvents(String sessionId, String key, int limit) {
         List<Map<String, Object>> out = new ArrayList<>();
         try {
             List<String> raw = this.redis.opsForList().range(key, 0, limit - 1L);
@@ -339,14 +325,6 @@ public class RedisContextStateStore implements ContextStateStore {
                     out.add(AiJsonUtils.OBJECT_MAPPER.readValue(item, new TypeReference<Map<String, Object>>() {
                     }));
                 }
-            }
-            if (touch && !CollectionUtils.isEmpty(out) && this.activityRenewal != null) {
-                TenantUser identity = RequestContextUtils.currentOrNull();
-                if (identity != null) {
-                    this.activityRenewal.isActivityRenewed(identity.tenantId(), identity.userId(), sessionId, null, key);
-                }
-            } else if (touch && this.activityRenewal == null) {
-                touchQuietly(key);
             }
         } catch (Exception ex) {
             if (LogSampling.canAcquire("context-history-read")) {
@@ -370,17 +348,6 @@ public class RedisContextStateStore implements ContextStateStore {
 
     private long ttlMillis() {
         return this.properties.getEffectiveSessionContentTtl().toMillis();
-    }
-
-    private void touchQuietly(String key) {
-        try {
-            this.redis.expire(key, this.properties.getEffectiveSessionContentTtl());
-        } catch (RuntimeException ex) {
-            // 续期失败不影响本次读取；后续真实活动会重试续期。
-            if (LogSampling.canAcquire("context-ttl-touch")) {
-                log.warn("context state ttl refresh failed (ignored; later activity retries)", ex);
-            }
-        }
     }
 
     private static int parseInt(Object raw) {

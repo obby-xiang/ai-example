@@ -12,13 +12,13 @@ import java.util.function.Function;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 会话级键族登记表（超时面治理批① 第 11 项）。
+ * 会话级键族登记表（所有权：{@link RunStore}）。
  *
- * <p>锁三件事：<b>清点不缺项</b>（run 级 19 + session 级 7）、<b>续期面口径不变</b>
- * （心跳 exactly 8〔含 {@code ai:xtrim} 与 UI 快照/版本；读侧在此之外追加 5 个面〕）、
- * <b>取消信号的 TTL 与会话同寿</b>（600s → 会话内容 TTL，默认 26h）。
+ * <p>锁三件事：<b>清点不缺项</b>（run 级 20 + session 级 6，会话活动续期游标已废弃不登记）、
+ * <b>续期面口径不变</b>（心跳 exactly 9〔含 {@code ai:xtrim} 与 UI 快照/版本；
+ * 读侧在此之外追加 5 个面〕）、<b>取消信号的 TTL 与会话同寿</b>（600s → 会话内容 TTL，默认 26h）。
  */
-class SessionKeyRegistryTest {
+class RunStoreKeyRegistryTest {
 
 	private static final String CID = "conv-session-registry";
 
@@ -48,19 +48,21 @@ class SessionKeyRegistryTest {
 
 	@Test
 	void registryCoversRunAndSessionScopesWithoutGaps() {
-		assertThat(SessionKeyRegistry.entries()).hasSize(27);
-		assertThat(SessionKeyRegistry.entries()).filteredOn(e -> e.scope() == SessionKeyRegistry.Scope.RUN)
+		assertThat(RunStore.entries()).hasSize(26);
+		assertThat(RunStore.entries()).filteredOn(e -> e.scope() == RunStore.Scope.RUN)
 			.as("run 级 20 条（含轻量状态键、claim、xtrim 低水位、per-run 取号计数器、业务活动锚点、UI 快照/版本与终态 outbox）")
 			.hasSize(20);
-		assertThat(SessionKeyRegistry.entries()).filteredOn(e -> e.scope() == SessionKeyRegistry.Scope.SESSION)
-			.as("session 级 7 条（session:current + ctx 两件套 + safety + create_task 草案 + 活动续期游标 + 反馈 HASH）")
-			.hasSize(7);
-		assertThat(SessionKeyRegistry.entries()).extracting(SessionKeyRegistry.Entry::prefix)
+		assertThat(RunStore.entries()).filteredOn(e -> e.scope() == RunStore.Scope.SESSION)
+			.as("session 级 6 条（session:current + ctx 两件套 + safety + create_task 草案 + 反馈 HASH）")
+			.hasSize(6);
+		assertThat(RunStore.entries()).extracting(RunStore.Entry::prefix)
 			.contains("ai:run:", "ai:runstate:", "ai:pending:", "ai:seq:", "ai:xevents:", "ai:xtrim:", "ai:req:",
 					"ai:decided:", "ai:fence:run:", "ai:lease:epoch:", "ai:cancel:", "ai:beat:", "ai:activity:",
 					"ai:ledger:", "ai:idem:", "ai:claim:", "ai:observed:", "ai:uisnap:", "ai:uiver:", "ai:termout:",
 					"ai:session:current:", "ai:ctx:",
-					"ai:ctx:ledger:", "ai:safety:", "ai:ctdraft:", "ai:session:user-activity-shard:", "ai:fb:");
+					"ai:ctx:ledger:", "ai:safety:", "ai:ctdraft:", "ai:fb:")
+			.as("会话活动续期游标已废弃，不再进入登记表")
+			.doesNotContain("ai:session:user-activity-shard:");
 	}
 
 	@Test
@@ -68,36 +70,36 @@ class SessionKeyRegistryTest {
 		// 红线：RunStoreSlidingTtlTest 断言 renewSuspensionTtl 的 5 个键都续到；R1 追加 ai:xtrim（内容键）；
 		// UI 恢复批追加 ai:uisnap/ai:uiver（快照与版本随会话同寿）
 		// （L-139 后逐键 try，不再锁"恰好 5 次调用"的形态）
-		assertThat(SessionKeyRegistry.renewalPrefixes(SessionKeyRegistry.Renewal.HEARTBEAT)).containsExactly(
+		assertThat(RunStore.renewalPrefixes(RunStore.Renewal.HEARTBEAT)).containsExactly(
 				"ai:run:", "ai:runstate:", "ai:pending:", "ai:seq:", "ai:xevents:", "ai:xtrim:",
 				"ai:uisnap:", "ai:uiver:", "ai:termout:");
-		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.HEARTBEAT)).hasSize(9);
+		assertThat(RunStore.renewalKeys(RunStore.Renewal.HEARTBEAT)).hasSize(9);
 	}
 
 	@Test
 	void terminalOutboxJoinsTheHeartbeatFace() {
-		assertThat(SessionKeyRegistry.renewalPrefixes(SessionKeyRegistry.Renewal.HEARTBEAT))
+		assertThat(RunStore.renewalPrefixes(RunStore.Renewal.HEARTBEAT))
 			.contains("ai:termout:");
-		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.HEARTBEAT))
+		assertThat(RunStore.renewalKeys(RunStore.Renewal.HEARTBEAT))
 			.as("终态 outbox 与 run 同寿：心跳面 9 键").hasSize(9);
 	}
 
 	@Test
 	void readFaceAddsTheContractSlotsTheCancelSignalAndTheEpochCounter() {
-		assertThat(SessionKeyRegistry.renewalPrefixes(SessionKeyRegistry.Renewal.READ)).containsExactly(
+		assertThat(RunStore.renewalPrefixes(RunStore.Renewal.READ)).containsExactly(
 				"ai:req:", "ai:decided:", "ai:fence:run:", "ai:lease:epoch:", "ai:cancel:");
 	}
 
 	@Test
 	void heartbeatAndReadFacesTogetherCoverTheElevenTouchKeys() {
 		// touchActiveRun = 心跳 9（含 xtrim、UI 快照/版本、终态 outbox）+ 读侧 5
-		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.HEARTBEAT)).hasSize(9);
-		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.READ)).hasSize(5);
+		assertThat(RunStore.renewalKeys(RunStore.Renewal.HEARTBEAT)).hasSize(9);
+		assertThat(RunStore.renewalKeys(RunStore.Renewal.READ)).hasSize(5);
 	}
 
 	@Test
 	void globalAndShortLivedKeysAreExplicitlyOutOfTheRegistry() {
-		assertThat(SessionKeyRegistry.entries()).extracting(SessionKeyRegistry.Entry::prefix)
+		assertThat(RunStore.entries()).extracting(RunStore.Entry::prefix)
 			.as("全局键/租约/锁不进会话级登记表")
 			.doesNotContain("ai:cfg:ver", "ai:rate:session:", "ai:rate:ip:", "ai:lease:run:", "ai:lock:");
 	}
@@ -106,11 +108,11 @@ class SessionKeyRegistryTest {
 	void keyBuildersAgreeWithTheStorePublicKeyMethods() {
 		RunStore store = new RunStore(new FakeLeaseRedis().redis,
 				this.properties);
-		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.READ))
+		assertThat(RunStore.renewalKeys(RunStore.Renewal.READ))
 			.extracting(builder -> builder.apply(RUN_ID))
 			.containsExactly(store.reqKey(RUN_ID), store.decidedKey(RUN_ID), store.fenceKey(RUN_ID),
 					store.runLeaseEpochKey(RUN_ID), CancellationRegistry.cancelKey(RUN_ID));
-		assertThat(SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.HEARTBEAT))
+		assertThat(RunStore.renewalKeys(RunStore.Renewal.HEARTBEAT))
 			.extracting(builder -> builder.apply(RUN_ID))
 			.containsExactly(store.runKey(RUN_ID), store.runStateKey(RUN_ID), store.pendingKey(RUN_ID),
 					store.seqKey(RUN_ID), store.xeventsKey(RUN_ID),
@@ -127,7 +129,7 @@ class SessionKeyRegistryTest {
 	@Test
 	void epochEntryIsPerRun() {
 		RunStore store = new RunStore(new FakeLeaseRedis().redis, this.properties);
-		Function<String, String> epochBuilder = SessionKeyRegistry.renewalKeys(SessionKeyRegistry.Renewal.READ)
+		Function<String, String> epochBuilder = RunStore.renewalKeys(RunStore.Renewal.READ)
 			.stream()
 			.filter(builder -> builder.apply(RUN_ID).startsWith(LeaseService.EPOCH_PREFIX))
 			.findFirst()
@@ -145,12 +147,12 @@ class SessionKeyRegistryTest {
 
 	@Test
 	void activityAnchorIsRegisteredOnTheWriteFaceOnly() {
-		assertThat(SessionKeyRegistry.renewalPrefixes(SessionKeyRegistry.Renewal.WRITE))
+		assertThat(RunStore.renewalPrefixes(RunStore.Renewal.WRITE))
 			.as("ai:activity 与 ai:beat 同属随写续期，不挤占心跳/读侧续期面")
 			.contains("ai:activity:");
-		assertThat(SessionKeyRegistry.renewalPrefixes(SessionKeyRegistry.Renewal.HEARTBEAT))
+		assertThat(RunStore.renewalPrefixes(RunStore.Renewal.HEARTBEAT))
 			.doesNotContain("ai:activity:");
-		assertThat(SessionKeyRegistry.renewalPrefixes(SessionKeyRegistry.Renewal.READ))
+		assertThat(RunStore.renewalPrefixes(RunStore.Renewal.READ))
 			.doesNotContain("ai:activity:");
 	}
 

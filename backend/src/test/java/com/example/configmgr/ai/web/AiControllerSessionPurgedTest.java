@@ -10,7 +10,7 @@ import com.example.configmgr.ai.run.ResilientChatService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
-import com.example.configmgr.ai.session.SessionPurgeGuard;
+import com.example.configmgr.ai.fact.ConversationPurgeGuard;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -69,7 +69,7 @@ class AiControllerSessionPurgedTest {
 
 	@Test
 	void purgedSessionGets410AndDoesNotAcquireOrCreateRun() throws Exception {
-		SessionPurgeGuard guard = mock(SessionPurgeGuard.class);
+		ConversationPurgeGuard guard = mock(ConversationPurgeGuard.class);
 		when(guard.isArmed("1001")).thenReturn(true);
 		AiController controller = controller(guard);
 
@@ -88,7 +88,7 @@ class AiControllerSessionPurgedTest {
 
 	@Test
 	void guardReadFailureIs503FailClosed() throws Exception {
-		SessionPurgeGuard guard = mock(SessionPurgeGuard.class);
+		ConversationPurgeGuard guard = mock(ConversationPurgeGuard.class);
 		when(guard.isArmed("1001")).thenThrow(new AiStateUnavailableException("守卫不可读", null));
 		AiController controller = controller(guard);
 
@@ -103,7 +103,7 @@ class AiControllerSessionPurgedTest {
 
 	@Test
 	void notPurgedSessionIsNotBlockedByTheGuard() throws Exception {
-		SessionPurgeGuard guard = mock(SessionPurgeGuard.class);
+		ConversationPurgeGuard guard = mock(ConversationPurgeGuard.class);
 		when(guard.isArmed("1001")).thenReturn(false);
 		AiController controller = controller(guard);
 
@@ -119,7 +119,7 @@ class AiControllerSessionPurgedTest {
 
 	@Test
 	void invalidSessionIdIsRejectedBeforeAnyRedisSideEffect() throws Exception {
-		SessionPurgeGuard guard = mock(SessionPurgeGuard.class);
+		ConversationPurgeGuard guard = mock(ConversationPurgeGuard.class);
 		AiController controller = controller(guard);
 
 		com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build()
@@ -135,7 +135,7 @@ class AiControllerSessionPurgedTest {
 		verify(guard, never()).isArmed(anyString());
 	}
 
-	private AiController controller(SessionPurgeGuard guard) {
+	private AiController controller(ConversationPurgeGuard guard) {
 		when(this.availability.isAvailable()).thenReturn(true);
 		when(this.redisAvailability.isAvailable()).thenReturn(true);
 		when(this.redisAvailability.reason()).thenReturn("Redis 不可用");

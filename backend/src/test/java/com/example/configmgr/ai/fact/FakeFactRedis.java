@@ -51,11 +51,9 @@ public final class FakeFactRedis {
 
     volatile String failDeleteContaining;
 
+    volatile boolean failDueRegister;
+
     volatile Runnable beforeZCard;
-
-    volatile boolean failDueRemove;
-
-    volatile boolean dueRemoveReturnsZero;
 
     /**
      * 脚本<b>入口</b>的一次性注入点：在替身按标记执行脚本语义之前运行。
@@ -155,14 +153,7 @@ public final class FakeFactRedis {
         });
         when(this.zSetOps.remove(anyString(), any())).thenAnswer(invocation -> {
             String key = String.valueOf((Object) invocation.getArgument(0));
-            if (this.failDueRemove && "ai:v1:due".equals(key)) {
-                throw new IllegalStateException("simulated due removal failure");
-            }
             Map<String, Double> target = zset(key);
-            if (this.dueRemoveReturnsZero && "ai:v1:due".equals(key)) {
-                target.remove(String.valueOf((Object) invocation.getArgument(1)));
-                return 0L;
-            }
             Object[] members = invocation.getArguments();
             int start = 1;
             if (members.length == 2 && members[1] instanceof Object[] nested) {
@@ -296,6 +287,18 @@ public final class FakeFactRedis {
         return this.hashes.computeIfAbsent(key, ignored -> new ConcurrentHashMap<>());
     }
 
+    public void putStringValue(String key, String value) {
+        this.strings.put(key, value);
+    }
+
+    public void putHashValue(String key, String field, String value) {
+        hash(key).put(field, value);
+    }
+
+    public void setFailDeleteContaining(String marker) {
+        this.failDeleteContaining = marker;
+    }
+
     Map<String, Double> zset(String key) {
         return this.zsets.computeIfAbsent(key, ignored -> new ConcurrentHashMap<>());
     }
@@ -325,6 +328,12 @@ public final class FakeFactRedis {
             return this.zsets.getOrDefault(keys.get(0), Map.of())
                     .containsKey(String.valueOf(args[0])) ? "1" : "0";
         }
+        if (text.contains("DUE_PUT_FORWARD")) {
+            if (this.failDueRegister) {
+                throw new IllegalStateException("simulated due register failure");
+            }
+            return duePutForward(keys, args);
+        }
         if (text.contains("FACT_ARTIFACT_PUT")) {
             return factArtifactPut(keys, args);
         }
@@ -336,9 +345,6 @@ public final class FakeFactRedis {
         }
         if (text.contains("FACT_APPEND")) {
             return factAppend(keys, args);
-        }
-        if (text.contains("FACT_TOUCH")) {
-            return factTouch(keys, args);
         }
         if (text.contains("FACT_SUMMARY_PUT")) {
             return factSummaryPut(keys, args);
@@ -368,6 +374,19 @@ public final class FakeFactRedis {
             return factGuardFinish(keys, args);
         }
         throw new UnsupportedOperationException("unmodelled script");
+    }
+
+    private Long duePutForward(List<String> keys, Object[] args) {
+        String conversationId = String.valueOf(args[0]);
+        double target = Double.parseDouble(String.valueOf(args[1]));
+        Map<String, Double> due = zset(keys.get(0));
+        Double current = due.get(conversationId);
+        if (current == null || current < target) {
+            due.put(conversationId, target);
+            this.ttls.put(keys.get(0), Duration.ofHours(48));
+            return 1L;
+        }
+        return 0L;
     }
 
     private Long factCreate(List<String> keys, Object[] args) {
@@ -691,49 +710,6 @@ public final class FakeFactRedis {
         }
     }
 
-    private Long factTouch(List<String> keys, Object[] args) {
-        if (exists(keys.get(2))) {
-            return -1L;
-        }
-        if (!"1".equals(hash(keys.get(0)).get("schemaVersion"))) {
-            return -3L;
-        }
-        long activity = Long.parseLong(String.valueOf(args[0]));
-        long now = Long.parseLong(String.valueOf(args[1]));
-        Map<String, String> metaHash = hash(keys.get(0));
-        String currentText = metaHash.get("expiresAt");
-        if (currentText == null || now >= Long.parseLong(currentText)) {
-            return -2L;
-        }
-        long proposed = activity + Long.parseLong(String.valueOf(args[2]));
-        long metaGrace = Long.parseLong(String.valueOf(args[3]));
-        int turnCount = Integer.parseInt(String.valueOf(args[4]));
-        long contentGrace = Long.parseLong(String.valueOf(args[5]));
-        synchronized (metaHash) {
-            long current = Long.parseLong(currentText);
-            long effective = Math.max(current, proposed);
-            if (proposed > current) {
-                metaHash.put("lastUserActivityAt", Long.toString(now));
-                metaHash.put("expiresAt", Long.toString(proposed));
-            }
-            long metaTtl = effective + metaGrace - now;
-            long contentTtl = effective + contentGrace - now;
-            this.ttls.put(keys.get(0), Duration.ofMillis(metaTtl));
-            this.ttls.put(keys.get(1), Duration.ofMillis(metaTtl));
-            for (int i = 3; i < 3 + turnCount; i++) {
-                if (exists(keys.get(i))) {
-                    this.ttls.put(keys.get(i), Duration.ofMillis(metaTtl));
-                }
-            }
-            for (int i = 3 + turnCount; i < keys.size(); i++) {
-                if (exists(keys.get(i))) {
-                    this.ttls.put(keys.get(i), Duration.ofMillis(contentTtl));
-                }
-            }
-            return 1L;
-        }
-    }
-
     private Long factSummaryPut(List<String> keys, Object[] args) {
         if (exists(keys.get(2))) {
             return -1L;
@@ -1011,13 +987,16 @@ public final class FakeFactRedis {
         String existing = this.strings.get(keys.get(0));
         if (existing != null) {
             String[] parts = existing.split(":");
-            if (parts.length != 3) {
+            if (parts.length != 3 || !parts[1].matches("\\d+") || !parts[2].matches("\\d+")) {
                 return -2L;
             }
             if ("PURGED".equals(parts[0])) {
                 return fence.equals(parts[1]) && tenant.equals(parts[2]) ? 0L : -2L;
             }
-            return fence.equals(parts[1]) && tenant.equals(parts[2]) ? 1L : -1L;
+            if ("PURGING".equals(parts[0])) {
+                return fence.equals(parts[1]) && tenant.equals(parts[2]) ? 1L : -1L;
+            }
+            return -2L;
         }
         this.strings.put(keys.get(0), "PURGING:" + fence + ":" + tenant);
         this.ttls.put(keys.get(0), Duration.ofMillis(Long.parseLong(String.valueOf(args[2]))));

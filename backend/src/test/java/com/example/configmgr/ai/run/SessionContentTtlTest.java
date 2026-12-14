@@ -7,8 +7,8 @@ import com.example.configmgr.ai.history.ConversationTranscriptConfig;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
+import com.example.configmgr.ai.fact.ConversationPurgeGuard;
 import com.example.configmgr.ai.observe.SettlementObservationStore;
-import com.example.configmgr.ai.session.SessionPurgeGuard;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -145,7 +145,7 @@ class SessionContentTtlTest {
     private static Duration memoryRepositoryTtl(AiModelConfig config, AiProperties properties) {
         RedisChatMemoryRepository repository = (RedisChatMemoryRepository) config.chatMemoryRepository(
                 mock(StringRedisTemplate.class), new MessageJsonCodec(), properties,
-                mock(SessionPurgeGuard.class), mock(RunStore.class));
+                mock(ConversationPurgeGuard.class), mock(RunStore.class));
         return repository.getTtl();
     }
 

@@ -5,6 +5,8 @@ import com.example.configmgr.ai.config.ProtocolJson;
 import com.example.configmgr.ai.memory.SessionKeyCodec;
 import com.example.configmgr.ai.run.ClaimCoordinator;
 import com.example.configmgr.ai.run.ClaimToken;
+import com.example.configmgr.ai.session.RedisSessionClock;
+import com.example.configmgr.ai.session.SessionDueIndex;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
@@ -15,6 +17,8 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
+import org.apache.commons.lang3.math.NumberUtils;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -58,17 +62,78 @@ public class ConversationFactStore {
 
     }
 
+    /**
+     * 活动续期的真实结局：{@code expiresAt} 是 meta 的权威值，{@code advanced} 表示本次是否前移。
+     */
+    public record TouchResult(TouchOutcome outcome, Instant expiresAt, boolean advanced,
+                              String throttleToken, boolean scriptExecuted) {
+
+        public TouchResult(TouchOutcome outcome, Instant expiresAt, boolean advanced) {
+            this(outcome, expiresAt, advanced, null, false);
+        }
+    }
+
+    /**
+     * 活动续期的确定状态；未知脚本结果一律抛异常，不映射为成功/节流。
+     */
+    public enum TouchOutcome {
+
+        RENEWED, THROTTLED, NOT_FOUND, EXPIRED, PURGING
+
+    }
+
+    /**
+     * touch 失败携带本次 throttle token，供服务层 compare-and-delete 后立即重试。
+     */
+    public static final class ActivityTouchException extends AiStateUnavailableException {
+
+        private final String throttleToken;
+
+        public ActivityTouchException(String message, Throwable cause, String throttleToken) {
+            super(message, cause);
+            this.throttleToken = throttleToken;
+        }
+
+        public String throttleToken() {
+            return this.throttleToken;
+        }
+    }
+
+    /**
+     * system-only 销毁目标。ABSENT 表示确认不存在；UNKNOWN 表示结果不可确认，调用方必须失败关闭。
+     */
+    public record PurgeTarget(Status status, long tenantId, long userId, long epoch, Instant expiresAt,
+                              boolean metaPresent) {
+
+        public enum Status {
+            FOUND, ABSENT, UNKNOWN
+        }
+
+        public static PurgeTarget found(long tenantId, long userId, long epoch, Instant expiresAt,
+                                        boolean metaPresent) {
+            return new PurgeTarget(Status.FOUND, tenantId, userId, epoch, expiresAt, metaPresent);
+        }
+
+        public static PurgeTarget absent() {
+            return new PurgeTarget(Status.ABSENT, 0L, 0L, 0L, Instant.EPOCH, false);
+        }
+
+        public static PurgeTarget unknown() {
+            return new PurgeTarget(Status.UNKNOWN, 0L, 0L, 0L, Instant.EPOCH, false);
+        }
+
+        public boolean isFound() {
+            return this.status == Status.FOUND;
+        }
+    }
+
     static final int BATCH_SIZE = 64;
 
     static final Duration META_GRACE = Duration.ofMinutes(5);
 
     static final Duration CONTENT_GRACE = Duration.ofMinutes(30);
 
-    static final Duration GUARD_TTL = Duration.ofHours(48);
-
     static final Duration THROTTLE_TTL = Duration.ofSeconds(60);
-
-    private static final String DUE_KEY = PREFIX + "due";
 
     /**
      * KEYS: meta, turns, turn, guard。
@@ -268,31 +333,59 @@ public class ConversationFactStore {
             """, Long.class);
 
     /**
-     * KEYS: meta, turns, guard, turn:*（≤64）, summary, feedback, pending, artifactRefs。
-     * ARGV: now, sessionTtl, metaGrace, turnCount, contentGrace。
+     * 活动续期专用脚本：逐键校验 PTTL/PEXPIRE 结果，返回
+     * {@code {code, effectiveExpiresAt, advanced}}。
      */
-    private static final RedisScript<Long> TOUCH_SCRIPT = new DefaultRedisScript<>("""
-            -- FACT_TOUCH
-            if redis.call('EXISTS', KEYS[3]) == 1 then return -1 end
-            if redis.call('HGET', KEYS[1], 'schemaVersion') ~= '1' then return -3 end
-            local activity = tonumber(ARGV[1])
+    private static final RedisScript<List> ACTIVITY_TOUCH_SCRIPT = new DefaultRedisScript<>("""
+            -- FACT_ACTIVITY_TOUCH
+            if redis.call('EXISTS', KEYS[3]) == 1 then return {-1, 0, 0} end
+            if redis.call('HGET', KEYS[1], 'schemaVersion') ~= '1' then return {-3, 0, 0} end
             local now = tonumber(ARGV[2])
             local current = tonumber(redis.call('HGET', KEYS[1], 'expiresAt'))
-            if not current or now >= current then return -2 end
-            local effective = current
+            if not current then return {-2, 0, 0} end
+            if now >= current then return {-2, current, 0} end
+            local activity = tonumber(ARGV[1])
             local proposed = activity + tonumber(ARGV[3])
+            local effective = current
+            local advanced = 0
             if proposed > current then
               redis.call('HSET', KEYS[1], 'lastUserActivityAt', ARGV[1], 'expiresAt', proposed)
               effective = proposed
+              advanced = 1
             end
             local metaTtl = effective + tonumber(ARGV[4]) - now
-            redis.call('PEXPIRE', KEYS[1], metaTtl)
-            redis.call('PEXPIRE', KEYS[2], metaTtl)
-            local turnCount = tonumber(ARGV[5])
-            for i = 4, 3 + turnCount do redis.call('PEXPIRE', KEYS[i], metaTtl) end
-            local contentTtl = effective + tonumber(ARGV[6]) - now
-            for i = 4 + turnCount, #KEYS do redis.call('PEXPIRE', KEYS[i], contentTtl) end
-            return 1
+            local contentTtl = effective + tonumber(ARGV[5]) - now
+            local turnCount = tonumber(ARGV[6])
+            for i = 1, #KEYS do
+              if i ~= 3 then
+                local optional = i > 3 + turnCount
+                local pttl = redis.call('PTTL', KEYS[i])
+                if pttl == -2 then
+                  if not optional then return {-4, effective, advanced} end
+                elseif pttl == -1 then
+                  return {-5, effective, advanced}
+                else
+                  local target = metaTtl
+                  if optional then target = contentTtl end
+                  if target > pttl then
+                    local set = redis.call('PEXPIRE', KEYS[i], target)
+                    if set ~= 1 then return {-6, effective, advanced} end
+                  end
+                end
+              end
+            end
+            return {0, effective, advanced}
+            """, List.class);
+
+    /**
+     * KEYS[1]=throttle；ARGV[1]=token。仅 token 匹配才删除，失败页可立即重试。
+     */
+    private static final RedisScript<Long> THROTTLE_RELEASE_SCRIPT = new DefaultRedisScript<>("""
+            -- FACT_THROTTLE_RELEASE
+            if redis.call('GET', KEYS[1]) == ARGV[1] then
+              return redis.call('DEL', KEYS[1])
+            end
+            return 0
             """, Long.class);
 
     /**
@@ -537,48 +630,24 @@ public class ConversationFactStore {
             return redis.call('ZSCORE', KEYS[1], ARGV[1]) and '1' or '0'
             """, String.class);
 
-    private static final RedisScript<Long> GUARD_ACQUIRE_SCRIPT = new DefaultRedisScript<>("""
-            -- FACT_GUARD_ACQUIRE
-            local fence = ARGV[1]
-            local tenant = ARGV[2]
-            local existing = redis.call('GET', KEYS[1])
-            if existing then
-              local state, valueFence, valueTenant = string.match(existing, '^([A-Z]+):(%d+):(%d+)$')
-              if not state then return -2 end
-              if state == 'PURGED' then
-                if valueFence == fence and valueTenant == tenant then return 0 end
-                return -2
-              end
-              if valueFence == fence and valueTenant == tenant then return 1 end
-              return -1
-            end
-            redis.call('SET', KEYS[1], 'PURGING:' .. fence .. ':' .. tenant, 'PX', ARGV[3], 'NX')
-            return 1
-            """, Long.class);
-
-    /**
-     * KEYS: guard。ARGV: fence, tenantId。Redis 5.0 兼容：PTTL + SET XX PX。
-     */
-    private static final RedisScript<Long> GUARD_FINISH_SCRIPT = new DefaultRedisScript<>("""
-            -- FACT_GUARD_FINISH
-            local expected = 'PURGING:' .. ARGV[1] .. ':' .. ARGV[2]
-            if redis.call('GET', KEYS[1]) ~= expected then return 0 end
-            local ttl = redis.call('PTTL', KEYS[1])
-            if ttl <= 0 then return 0 end
-            redis.call('SET', KEYS[1], 'PURGED:' .. ARGV[1] .. ':' .. ARGV[2], 'XX', 'PX', ttl)
-            return 1
-            """, Long.class);
-
     private final StringRedisTemplate redis;
 
     private final Duration sessionTtl;
 
     private final Clock clock;
 
+    private final SessionDueIndex due;
+
     public ConversationFactStore(StringRedisTemplate redis, AiProperties properties, Clock clock) {
+        this(redis, properties, clock, new SessionDueIndex(redis, new RedisSessionClock(redis)));
+    }
+
+    public ConversationFactStore(StringRedisTemplate redis, AiProperties properties, Clock clock,
+                                 SessionDueIndex due) {
         this.redis = redis;
         this.sessionTtl = AiProperties.effectiveSessionTtl(properties.getSessionTtl());
         this.clock = clock;
+        this.due = Objects.requireNonNull(due, "due");
     }
 
     public ConversationSnapshot load(String conversationId) {
@@ -715,6 +784,36 @@ public class ConversationFactStore {
         }
         if (result == -3L) {
             throw FactAccessException.schemaUnsupported(SCHEMA_VERSION + 1);
+        }
+        registerDueAfterCreate(conversationId);
+    }
+
+    /**
+     * create 成功后把会话登记进到期索引：expiresAt 取权威 meta 字段，due 失败可观测且不回滚 meta。
+     */
+    private void registerDueAfterCreate(String conversationId) {
+        Object raw;
+        try {
+            raw = this.redis.opsForHash().get(metaKey(conversationId), "expiresAt");
+        } catch (RuntimeException ex) {
+            log.warn("conversation fact create due expiresAt read failed conversationId={}", conversationId, ex);
+            throw new AiStateUnavailableException("conversation fact meta expiresAt read failed conversationId="
+                    + conversationId, ex);
+        }
+        long expiresAtMs = raw == null ? Long.MIN_VALUE
+                : NumberUtils.toLong(String.valueOf(raw), Long.MIN_VALUE);
+        if (expiresAtMs <= 0L) {
+            log.warn("conversation fact create meta expiresAt unavailable conversationId={}", conversationId);
+            throw new AiStateUnavailableException("conversation fact meta expiresAt unavailable conversationId="
+                    + conversationId);
+        }
+        Instant expiresAt = Instant.ofEpochMilli(expiresAtMs);
+        try {
+            this.due.register(conversationId, expiresAt);
+        } catch (RuntimeException ex) {
+            log.warn("conversation fact create due register failed conversationId={} expiresAt={}",
+                    conversationId, expiresAt, ex);
+            throw ex;
         }
     }
 
@@ -865,7 +964,15 @@ public class ConversationFactStore {
      * 仍抛 {@link FactAccessException#schemaUnsupported(int)}，由调用方按不可用处理。
      */
     public OwnerAccess ownerAccess(String conversationId) {
-        OwnerMeta meta = ownerMeta(conversationId);
+        return ownerAccess(conversationId, this.clock.instant());
+    }
+
+    /**
+     * 活动链入口：使用同一 Redis TIME 快照判断到期，不回退实例时钟。
+     */
+    public OwnerAccess ownerAccess(String conversationId, Instant now) {
+        Objects.requireNonNull(now, "now");
+        OwnerMeta meta = ownerMeta(conversationId, now.toEpochMilli());
         return meta.access() == OwnerAccess.OWNED ? guardAccess(conversationId) : meta.access();
     }
 
@@ -887,6 +994,10 @@ public class ConversationFactStore {
     }
 
     private OwnerMeta ownerMeta(String conversationId) {
+        return ownerMeta(conversationId, this.clock.instant().toEpochMilli());
+    }
+
+    private OwnerMeta ownerMeta(String conversationId, long nowMillis) {
         TenantUser owner = RequestContextUtils.require();
         Map<Object, Object> meta = this.redis.opsForHash().entries(metaKey(conversationId));
         if (MapUtils.isEmpty(meta) || !owns(meta, owner)) {
@@ -896,7 +1007,7 @@ public class ConversationFactStore {
         if (schemaVersion != SCHEMA_VERSION) {
             throw FactAccessException.schemaUnsupported(schemaVersion);
         }
-        if (this.clock.instant().toEpochMilli() >= Long.parseLong(string(meta.get("expiresAt")))) {
+        if (nowMillis >= Long.parseLong(string(meta.get("expiresAt")))) {
             return new OwnerMeta(OwnerAccess.EXPIRED, meta);
         }
         return new OwnerMeta(OwnerAccess.OWNED, meta);
@@ -907,8 +1018,8 @@ public class ConversationFactStore {
         if (guard == null) {
             return OwnerAccess.OWNED;
         }
-        GuardState state = parseGuard(guard);
-        if (state == null) {
+        ConversationPurgeGuard.GuardState state = ConversationPurgeGuard.parse(guard);
+        if (state == null || state.corrupt()) {
             return OwnerAccess.EXPIRED;
         }
         if (Objects.equals(state.state(), "PURGING")) {
@@ -935,8 +1046,9 @@ public class ConversationFactStore {
         if (guard == null) {
             return null;
         }
-        GuardState state = parseGuard(guard);
-        if (state == null || (!state.state().equals("PURGING") && !state.state().equals("PURGED"))) {
+        ConversationPurgeGuard.GuardState state = ConversationPurgeGuard.parse(guard);
+        if (state == null || state.corrupt()
+                || (!state.state().equals("PURGING") && !state.state().equals("PURGED"))) {
             return null;
         }
         return epochUnderSystemScope(state.tenantId(), state.fence());
@@ -1271,89 +1383,124 @@ public class ConversationFactStore {
     }
 
     /**
-     * B4 系统 purge：不依赖用户请求上下文，只按 meta.owner 与当前 meta.epoch 授权。
-     * 第二参数是当前 meta.epoch；purge 不推进 epoch。B1 负责事实键顺序
-     * {@code pending→summary→feedback→artifactRefs→turn:*→turns→meta→due}；
-     * B4 在此前处理 stream/lease/compaction-lease/run。分批删除同槽会话键；
-     * 任何一批失败都保留 PURGING，返回 partial。
+     * B4 编排唯一 B1 事实删除入口：只删
+     * {@code pending→summary→feedback→artifactRefs→turn:*→turns→meta}，
+     * 不获取/完成 guard，不操作 due/claim/run。meta 已被同一 PURGING/PURGED guard 删除时
+     * 在有效 fence/tenant/SYSTEM 作用域下继续删除并核验 pending/summary/feedback/artifactRefs/
+     * turn/turns，只有确认无残留才返回 completed；删除失败返回 partial，不得以 ABSENT 卡死。
      */
     public PurgeResult delete(String conversationId, long expectedEpoch) {
         if (expectedEpoch <= 0L) {
             return PurgeResult.staleFence();
         }
         Map<Object, Object> meta = this.redis.opsForHash().entries(metaKey(conversationId));
-        if (meta == null || meta.isEmpty()) {
-            return resumeFromGuard(conversationId, expectedEpoch);
+        if (meta == null) {
+            log.warn("conversation fact purge meta read returned no result conversationId={} epoch={}",
+                    conversationId, expectedEpoch);
+            return PurgeResult.partial("meta", 0, List.of(conversationId));
+        }
+        if (meta.isEmpty()) {
+            return deleteAfterMetaGone(conversationId, expectedEpoch);
         }
         if (StringUtils.isAnyBlank(string(meta.get("tenantId")), string(meta.get("userId")))) {
             return PurgeResult.absent();
         }
         long tenantId = Long.parseLong(string(meta.get("tenantId")));
         authorizeSystem(tenantId);
-        long metaEpoch = Long.parseLong(string(meta.get("epoch")));
-        if (expectedEpoch != metaEpoch) {
+        if (expectedEpoch != Long.parseLong(string(meta.get("epoch")))) {
             return PurgeResult.staleFence();
         }
-        long fence = expectedEpoch;
-        Instant now = this.clock.instant();
-        long expiresAt = Long.parseLong(string(meta.get("expiresAt")));
-        long guardTtl = Math.max(1L, expiresAt + GUARD_TTL.toMillis() - now.toEpochMilli());
-        Long acquired = this.redis.execute(GUARD_ACQUIRE_SCRIPT,
-                List.of(guardKey(conversationId)),
-                String.valueOf(fence), String.valueOf(tenantId), String.valueOf(guardTtl));
-        if (acquired == null || acquired == -2L) {
-            return PurgeResult.staleFence();
-        }
-        if (acquired == -1L) {
-            return PurgeResult.inProgress();
-        }
-        if (acquired == 0L) {
-            return PurgeResult.completed(0);
-        }
+        PurgeProgress progress = new PurgeProgress();
         try (RunIdentityScope.Scope ignored =
                      RunIdentityScope.open(tenantId, TenantUser.SYSTEM_USER_ID)) {
-            return runPurge(conversationId, fence, tenantId);
-        }
-    }
-
-    private PurgeResult resumeFromGuard(String conversationId, long fence) {
-        String guard = this.redis.opsForValue().get(guardKey(conversationId));
-        if (guard == null) {
-            return PurgeResult.absent();
-        }
-        GuardState state = parseGuard(guard);
-        if (state == null) {
-            return PurgeResult.staleFence();
-        }
-        authorizeSystem(state.tenantId());
-        if (state.state().equals("PURGED")) {
-            return state.fence() == fence ? PurgeResult.completed(0) : PurgeResult.staleFence();
-        }
-        if (state.fence() != fence) {
-            return PurgeResult.inProgress();
-        }
-        try (RunIdentityScope.Scope ignored =
-                     RunIdentityScope.open(state.tenantId(), TenantUser.SYSTEM_USER_ID)) {
-            return runPurge(conversationId, fence, state.tenantId());
-        }
-    }
-
-    private PurgeResult runPurge(String conversationId, long fence, long tenantId) {
-        PurgeProgress progress = new PurgeProgress();
-        try {
             purgeFactKeys(conversationId, progress);
-            progress.phase = "guard";
-            Long finished = this.redis.execute(GUARD_FINISH_SCRIPT,
-                    List.of(guardKey(conversationId)),
-                    String.valueOf(fence), String.valueOf(tenantId));
-            if (finished == null || finished == 0L) {
-                return PurgeResult.partial(progress.phase, progress.deleted,
-                        List.of(guardKey(conversationId)));
-            }
             return PurgeResult.completed(progress.deleted);
         } catch (RuntimeException ex) {
-            log.warn("conversation purge failed conversationId={} fence={} tenantId={} phase={}",
-                    conversationId, fence, tenantId, progress.phase, ex);
+            log.warn("conversation fact purge failed conversationId={} epoch={} phase={}",
+                    conversationId, expectedEpoch, progress.phase, ex);
+            return PurgeResult.partial(progress.phase, progress.deleted, List.of(conversationId));
+        }
+    }
+
+    /**
+     * system-only、meta-only 的销毁目标读取：不读取 turn/message/part 正文。
+     *
+     * <p>meta 存在时返回记录身份、epoch 与 expiresAt；meta 已删除但仍有同 fence/tenant 的
+     * PURGING/PURGED guard 时返回 guard 的租户/fence 并以 {@code SYSTEM_USER_ID} 作为删除身份；
+     * 其余情况返回 ABSENT 或 UNKNOWN。null 结果一律 UNKNOWN，不按缺失推断。
+     *
+     * @param fallbackExpiresAt guard-only 目标的到期时间（sweeper 传 due score；可为 null）
+     */
+    public PurgeTarget purgeTargetForSystem(String conversationId, Instant fallbackExpiresAt) {
+        Map<Object, Object> meta = this.redis.opsForHash().entries(metaKey(conversationId));
+        if (meta == null) {
+            log.warn("conversation purge target meta read returned no result conversationId={}",
+                    conversationId);
+            return PurgeTarget.unknown();
+        }
+        if (meta.isEmpty()) {
+            return guardOnlyTarget(conversationId, fallbackExpiresAt);
+        }
+        return metaTarget(conversationId, meta);
+    }
+
+    private PurgeTarget guardOnlyTarget(String conversationId, Instant fallbackExpiresAt) {
+        ConversationPurgeGuard.GuardState state = new ConversationPurgeGuard(this.redis).state(conversationId);
+        if (state == null) {
+            return PurgeTarget.absent();
+        }
+        if (state.corrupt()) {
+            log.warn("conversation purge target guard is corrupt conversationId={}", conversationId);
+            return PurgeTarget.unknown();
+        }
+        if (!Strings.CS.equals("PURGING", state.state()) && !Strings.CS.equals("PURGED", state.state())) {
+            log.warn("conversation purge target guard state is unsupported conversationId={} state={}",
+                    conversationId, state.state());
+            return PurgeTarget.unknown();
+        }
+        Instant expiresAt = fallbackExpiresAt == null ? Instant.EPOCH : fallbackExpiresAt;
+        epochUnderSystemScope(state.tenantId(), state.fence());
+        return PurgeTarget.found(state.tenantId(), TenantUser.SYSTEM_USER_ID, state.fence(),
+                expiresAt, false);
+    }
+
+    private PurgeTarget metaTarget(String conversationId, Map<Object, Object> meta) {
+        String tenant = string(meta.get("tenantId"));
+        String user = string(meta.get("userId"));
+        String epoch = string(meta.get("epoch"));
+        String expiresAt = string(meta.get("expiresAt"));
+        if (StringUtils.isAnyBlank(tenant, user, epoch, expiresAt)) {
+            log.warn("conversation purge target meta is incomplete conversationId={}", conversationId);
+            return PurgeTarget.unknown();
+        }
+        long tenantId = NumberUtils.toLong(tenant, Long.MIN_VALUE);
+        long userId = NumberUtils.toLong(user, Long.MIN_VALUE);
+        long fence = NumberUtils.toLong(epoch, Long.MIN_VALUE);
+        long expiresAtMs = NumberUtils.toLong(expiresAt, Long.MIN_VALUE);
+        if (tenantId <= 0L || (userId <= 0L && userId != TenantUser.SYSTEM_USER_ID)
+                || fence <= 0L || expiresAtMs <= 0L) {
+            log.warn("conversation purge target meta is invalid conversationId={}", conversationId);
+            return PurgeTarget.unknown();
+        }
+        epochUnderSystemScope(tenantId, fence);
+        return PurgeTarget.found(tenantId, userId, fence, Instant.ofEpochMilli(expiresAtMs), true);
+    }
+
+    private PurgeResult deleteAfterMetaGone(String conversationId, long expectedEpoch) {
+        ConversationPurgeGuard.GuardState state = new ConversationPurgeGuard(this.redis).state(conversationId);
+        if (state == null || state.corrupt() || state.fence() != expectedEpoch
+                || (!Strings.CS.equals("PURGING", state.state()) && !Strings.CS.equals("PURGED", state.state()))) {
+            return PurgeResult.absent();
+        }
+        authorizeSystem(state.tenantId());
+        PurgeProgress progress = new PurgeProgress();
+        try (RunIdentityScope.Scope ignored =
+                     RunIdentityScope.open(state.tenantId(), TenantUser.SYSTEM_USER_ID)) {
+            purgeFactKeys(conversationId, progress);
+            return PurgeResult.completed(progress.deleted);
+        } catch (RuntimeException ex) {
+            log.warn("conversation fact purge after meta gone failed conversationId={} epoch={} phase={}",
+                    conversationId, expectedEpoch, progress.phase, ex);
             return PurgeResult.partial(progress.phase, progress.deleted, List.of(conversationId));
         }
     }
@@ -1373,23 +1520,16 @@ public class ConversationFactStore {
         progress.deleted += deleteKey(turnsKey(conversationId));
         progress.phase = "meta";
         progress.deleted += deleteKey(metaKey(conversationId));
-        progress.phase = "due";
-        if (zScoreExists(DUE_KEY, conversationId)) {
-            Long removed = this.redis.opsForZSet().remove(DUE_KEY, conversationId);
-            if ((removed == null || removed == 0L) && zScoreExists(DUE_KEY, conversationId)) {
-                throw new IllegalStateException("due removal failed");
-            }
-        }
-        if (zScoreExists(DUE_KEY, conversationId)) {
-            throw new IllegalStateException("due still present after removal");
-        }
     }
 
     private void deleteTurnBatches(String conversationId, PurgeProgress progress) {
         String turnsKey = turnsKey(conversationId);
         while (true) {
             Set<String> ids = this.redis.opsForZSet().range(turnsKey, 0, BATCH_SIZE - 1);
-            if (ids == null || ids.isEmpty()) {
+            if (ids == null) {
+                throw new IllegalStateException("turn index range did not return a result");
+            }
+            if (ids.isEmpty()) {
                 return;
             }
             List<String> keys = new ArrayList<>(ids.size());
@@ -1398,7 +1538,10 @@ public class ConversationFactStore {
             }
             int existing = existingCount(keys);
             Long removed = this.redis.delete(keys);
-            int actual = removed == null ? 0 : removed.intValue();
+            if (removed == null) {
+                throw new IllegalStateException("turn batch delete did not return a result");
+            }
+            int actual = removed.intValue();
             if (actual != existing || existingCount(keys) != 0) {
                 throw new IllegalStateException("turn batch delete verification failed");
             }
@@ -1416,75 +1559,178 @@ public class ConversationFactStore {
     }
 
     private boolean zScoreExists(String key, String member) {
-        return "1".equals(this.redis.execute(ZSCORE_EXISTS_SCRIPT, List.of(key), member));
+        Object result = this.redis.execute(ZSCORE_EXISTS_SCRIPT, List.of(key), member);
+        if (result == null) {
+            throw new IllegalStateException("turn index check did not return a result");
+        }
+        return "1".equals(result);
     }
 
-    public void touch(String conversationId, Instant activityAt) {
-        TenantUser owner = RequestContextUtils.require();
-        Map<Object, Object> meta = this.redis.opsForHash().entries(metaKey(conversationId));
-        if (meta == null || meta.isEmpty() || !owns(meta, owner)) {
-            return;
+    public TouchResult touchActivity(String conversationId, Instant activityAt, Instant now) {
+        Objects.requireNonNull(activityAt, "activityAt");
+        Objects.requireNonNull(now, "now");
+        OwnerMeta meta = ownerMeta(conversationId, now.toEpochMilli());
+        Instant currentExpiry = expiry(meta.meta());
+        if (meta.access() == OwnerAccess.NOT_FOUND) {
+            return new TouchResult(TouchOutcome.NOT_FOUND, null, false);
         }
-        requireSchema(meta);
-        Instant now = this.clock.instant();
-        if (now.toEpochMilli() >= Long.parseLong(string(meta.get("expiresAt")))) {
-            return;
+        if (meta.access() != OwnerAccess.OWNED) {
+            return new TouchResult(TouchOutcome.valueOf(meta.access().name()), currentExpiry, false);
         }
-        if (BooleanUtils.isTrue(this.redis.hasKey(guardKey(conversationId)))) {
-            return;
+        OwnerAccess guard = guardAccess(conversationId);
+        if (guard != OwnerAccess.OWNED) {
+            return new TouchResult(TouchOutcome.valueOf(guard.name()), currentExpiry, false);
         }
         String throttle = throttleKey(conversationId);
         String token = UUID.randomUUID().toString();
-        if (!BooleanUtils.isTrue(this.redis.opsForValue()
-                .setIfAbsent(throttle, token, THROTTLE_TTL))) {
-            return;
+        Boolean acquired = this.redis.opsForValue()
+                .setIfAbsent(throttle, token, THROTTLE_TTL);
+        if (acquired == null) {
+            throw activityFailure(conversationId, "throttle acquisition returned null");
+        }
+        if (!BooleanUtils.isTrue(acquired)) {
+            return new TouchResult(TouchOutcome.THROTTLED, currentExpiry, false, null, false);
         }
         Instant effectiveActivity = activityAt.isAfter(now) ? now : activityAt;
+        try {
+            return touchActivityBatches(conversationId, effectiveActivity, now, token);
+        } catch (ActivityTouchException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            throw new ActivityTouchException("activity touch failed conversationId=" + conversationId,
+                    ex, token);
+        }
+    }
+
+    /**
+     * 释放本次活动 throttle；null 结果必须 WARN 并失败关闭。仅按 token 精确删除。
+     */
+    public boolean releaseActivityThrottle(String conversationId, String token) {
+        if (StringUtils.isBlank(token)) {
+            return false;
+        }
+        try {
+            Long released = this.redis.execute(THROTTLE_RELEASE_SCRIPT,
+                    List.of(throttleKey(conversationId)), token);
+            if (released == null) {
+                log.warn("activity throttle release returned null conversationId={}", conversationId);
+                throw new AiStateUnavailableException("activity throttle release returned null conversationId="
+                        + conversationId);
+            }
+            return released > 0L;
+        } catch (AiStateUnavailableException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            log.warn("activity throttle release failed conversationId={}", conversationId, ex);
+            throw new AiStateUnavailableException("activity throttle release failed conversationId="
+                    + conversationId, ex);
+        }
+    }
+
+    private TouchResult touchActivityBatches(String conversationId, Instant activity, Instant now,
+                                             String token) {
         int offset = 0;
         boolean firstBatch = true;
+        TouchResult first = null;
+        TouchResult renewed = null;
         while (true) {
-            int touched = touchBatch(conversationId, offset, effectiveActivity, now, firstBatch);
-            if (touched == 0) {
-                return;
+            Set<String> turnIds = this.redis.opsForZSet()
+                    .range(turnsKey(conversationId), offset, offset + BATCH_SIZE - 1);
+            if (turnIds == null) {
+                throw activityFailure(conversationId, "turns range returned null", token);
             }
-            offset += touched;
+            int turnCount = turnIds.size();
+            List<String> keys = new ArrayList<>(4 + turnCount + 4);
+            keys.add(metaKey(conversationId));
+            keys.add(turnsKey(conversationId));
+            keys.add(guardKey(conversationId));
+            for (String turnId : turnIds) {
+                keys.add(turnKey(conversationId, turnId));
+            }
+            if (firstBatch) {
+                keys.add(summaryKey(conversationId));
+                keys.add(feedbackKey(conversationId));
+                keys.add(pendingKey(conversationId));
+                keys.add(artifactRefsKey(conversationId));
+            }
+            List<?> raw = this.redis.execute(ACTIVITY_TOUCH_SCRIPT, keys,
+                    String.valueOf(activity.toEpochMilli()),
+                    String.valueOf(now.toEpochMilli()), String.valueOf(this.sessionTtl.toMillis()),
+                    String.valueOf(META_GRACE.toMillis()), String.valueOf(CONTENT_GRACE.toMillis()),
+                    String.valueOf(turnCount));
+            TouchResult result = activityResult(conversationId, raw, token);
+            if (first == null) {
+                first = result;
+            }
+            if (result.outcome() == TouchOutcome.RENEWED && renewed == null) {
+                renewed = result;
+            }
+            if (turnCount == 0) {
+                return renewed != null ? renewed : first;
+            }
+            offset += turnCount;
             firstBatch = false;
         }
     }
 
-    private int touchBatch(String conversationId, int offset, Instant activity, Instant now,
-                           boolean firstBatch) {
-        Set<String> turnIds = this.redis.opsForZSet()
-                .range(turnsKey(conversationId), offset, offset + BATCH_SIZE - 1);
-        int turnCount = turnIds == null ? 0 : turnIds.size();
-        List<String> keys = new ArrayList<>(4 + turnCount + 4);
-        keys.add(metaKey(conversationId));
-        keys.add(turnsKey(conversationId));
-        keys.add(guardKey(conversationId));
-        if (turnIds != null) {
-            for (String turnId : turnIds) {
-                keys.add(turnKey(conversationId, turnId));
-            }
+    private TouchResult activityResult(String conversationId, List<?> raw, String token) {
+        if (raw == null || raw.size() < 3) {
+            throw activityFailure(conversationId,
+                    "activity touch script returned incomplete result", token);
         }
-        if (firstBatch) {
-            keys.add(summaryKey(conversationId));
-            keys.add(feedbackKey(conversationId));
-            keys.add(pendingKey(conversationId));
-            keys.add(artifactRefsKey(conversationId));
+        long code = longValue(raw.get(0));
+        long expiresAt = longValue(raw.get(1));
+        long advancedValue = longValue(raw.get(2));
+        if (advancedValue != 0L && advancedValue != 1L) {
+            throw activityFailure(conversationId,
+                    "activity touch returned invalid advanced=" + advancedValue, token);
         }
-        Long result = this.redis.execute(TOUCH_SCRIPT, keys,
-                String.valueOf(activity.toEpochMilli()),
-                String.valueOf(now.toEpochMilli()), String.valueOf(this.sessionTtl.toMillis()),
-                String.valueOf(META_GRACE.toMillis()), String.valueOf(turnCount),
-                String.valueOf(CONTENT_GRACE.toMillis()));
-        if (result != null && result == -3L) {
-            throw FactAccessException.schemaUnsupported(SCHEMA_VERSION + 1);
+        boolean advanced = advancedValue == 1L;
+        if (code == -3L) {
+            throw activityFailure(conversationId, "activity touch unsupported schema", token);
         }
-        return turnCount;
+        if (code != 0L) {
+            throw activityFailure(conversationId, "activity touch failed code=" + code, token);
+        }
+        if (expiresAt <= 0L) {
+            throw activityFailure(conversationId, "activity touch returned no expiresAt", token);
+        }
+        return new TouchResult(advanced ? TouchOutcome.RENEWED : TouchOutcome.THROTTLED,
+                Instant.ofEpochMilli(expiresAt), advanced, token, true);
+    }
+
+    private static long longValue(Object value) {
+        if (!(value instanceof Number number)) {
+            throw new AiStateUnavailableException("activity touch result is not numeric");
+        }
+        return number.longValue();
+    }
+
+    private AiStateUnavailableException activityFailure(String conversationId, String detail) {
+        return activityFailure(conversationId, detail, null);
+    }
+
+    private AiStateUnavailableException activityFailure(String conversationId, String detail, String token) {
+        log.warn("activity touch failed conversationId={} detail={}", conversationId, detail);
+        String message = "activity touch failed conversationId=" + conversationId + " detail=" + detail;
+        return token == null ? new AiStateUnavailableException(message)
+                : new ActivityTouchException(message, null, token);
+    }
+
+    private static Instant expiry(Map<Object, Object> meta) {
+        Object raw = meta.get("expiresAt");
+        return raw == null ? null : Instant.ofEpochMilli(Long.parseLong(raw.toString()));
     }
 
     public static String baseKey(String conversationId) {
         return PREFIX + "{c:" + SessionKeyCodec.escapedId(conversationId) + "}";
+    }
+
+    /**
+     * 会话压缩租约键（与 baseKey 同槽，B4 purge 与 B7 共用）。
+     */
+    public static String compactionLeaseKey(String conversationId) {
+        return baseKey(conversationId) + ":compaction-lease";
     }
 
     public static String metaKey(String conversationId) {
@@ -1576,6 +1822,9 @@ public class ConversationFactStore {
     private int deleteKey(String key) {
         int existing = existingCount(List.of(key));
         Boolean removed = this.redis.delete(key);
+        if (removed == null) {
+            throw new IllegalStateException("delete did not return a result for " + key);
+        }
         int actual = BooleanUtils.isTrue(removed) ? 1 : 0;
         if (actual != existing || existingCount(List.of(key)) != 0) {
             throw new IllegalStateException("delete failed for " + key);
@@ -1585,7 +1834,10 @@ public class ConversationFactStore {
 
     private int existingCount(List<String> keys) {
         Long count = this.redis.countExistingKeys(keys);
-        return count == null ? 0 : count.intValue();
+        if (count == null) {
+            throw new IllegalStateException("existence count did not return a result");
+        }
+        return count.intValue();
     }
 
     private void checkWriteResult(Long result, String conflictMessage) {
@@ -1675,8 +1927,8 @@ public class ConversationFactStore {
         if (guard == null) {
             return;
         }
-        GuardState state = parseGuard(guard);
-        if (state == null) {
+        ConversationPurgeGuard.GuardState state = ConversationPurgeGuard.parse(guard);
+        if (state == null || state.corrupt()) {
             throw FactAccessException.expired();
         }
         if (state.state().equals("PURGING")) {
@@ -1693,21 +1945,6 @@ public class ConversationFactStore {
                 || current.tenantId() != tenantId) {
             throw FactAccessException.unauthorized();
         }
-    }
-
-    private static GuardState parseGuard(String value) {
-        String[] parts = value.split(":");
-        if (parts.length != 3) {
-            return null;
-        }
-        try {
-            return new GuardState(parts[0], Long.parseLong(parts[1]), Long.parseLong(parts[2]));
-        } catch (NumberFormatException ex) {
-            return null;
-        }
-    }
-
-    private record GuardState(String state, long fence, long tenantId) {
     }
 
     private static final class PurgeProgress {

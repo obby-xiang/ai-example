@@ -10,7 +10,6 @@ import java.util.Map;
 import java.util.UUID;
 
 import com.example.configmgr.ai.run.RunStore;
-import com.example.configmgr.ai.session.SessionPurgePendingStore;
 import com.example.configmgr.perf.redis.BackgroundBatchWriter;
 import com.example.configmgr.perf.redis.CountingRedis;
 import com.example.configmgr.perf.redis.HarnessConfig;
@@ -352,11 +351,6 @@ public final class ProductionHarnessMain {
 		KeyCleanup owned = deleteKeysPipelined(support, dataset.keys);
 		deleted += owned.deleted;
 		failures.addAll(owned.failures);
-		for (String key : dataset.keys) {
-			if (key.startsWith(SessionPurgePendingStore.PENDING_PREFIX)) {
-				support.redis.opsForZSet().remove(SessionPurgePendingStore.DUE_KEY, key);
-			}
-		}
 		for (String runId : dataset.runIds) {
 			String recoveryDueMember = support.cfg.tenantId + "/" + support.cfg.userId + "/" + runId;
 			Long recoveryDueReply = support.redis.opsForZSet().remove(RunStore.RECOVERY_DUE_INDEX, recoveryDueMember);
@@ -469,12 +463,6 @@ public final class ProductionHarnessMain {
 				backgroundKeys.add(KeyShapes.backgroundKey(support.cfg.namespace, dataset.backgroundBucket, i));
 			}
 			present.addAll(presentKeysPipelined(support, backgroundKeys));
-		}
-		for (String key : dataset.keys) {
-			if (key.startsWith(SessionPurgePendingStore.PENDING_PREFIX)
-					&& support.redis.opsForZSet().score(SessionPurgePendingStore.DUE_KEY, key) != null) {
-				present.add("purge-due:" + key);
-			}
 		}
 		for (String runId : dataset.runIds) {
 			String recoveryDueMember = support.cfg.tenantId + "/" + support.cfg.userId + "/" + runId;

@@ -11,6 +11,7 @@ import com.example.configmgr.ai.run.RecoveryCoordinator;
 import com.example.configmgr.ai.run.RecoveryViewMapper;
 import com.example.configmgr.ai.run.ResilientChatService;
 import com.example.configmgr.ai.run.RunStore;
+import com.example.configmgr.ai.session.SessionDueIndex;
 import com.example.configmgr.ai.web.HistoryResultViewResolver;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -28,8 +29,9 @@ public class ConversationFactConfig {
 
     @Bean
     public ConversationFactStore conversationFactStore(StringRedisTemplate redisTemplate,
-                                                       AiProperties properties) {
-        return new ConversationFactStore(redisTemplate, properties, Clock.systemUTC());
+                                                       AiProperties properties,
+                                                       SessionDueIndex due) {
+        return new ConversationFactStore(redisTemplate, properties, Clock.systemUTC(), due);
     }
 
     @Bean

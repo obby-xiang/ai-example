@@ -44,8 +44,7 @@ import java.util.regex.Pattern;
  * <li>所有操作都是<b>单键</b> HGET/HSET/HDEL/PEXPIRE/HSCAN 或单键 Lua（KEYS 恰好一个）—— Redis
  *     Cluster 下天然同槽，不存在跨键脚本；取消旗标 {@code ai:cancel:{c:<escaped-cid>}:<runId>} 由调用方另做
  *     一次单键写，不放进本脚本（避免 CROSSSLOT）；</li>
- * <li>TTL = 会话内容 TTL（{@code app.ai.session-ttl} 口子 + 2h 宽限，默认 26h），每次 claim/cancel/complete 整键续期；会话销毁时由
- *     {@code AiSessionPurgeService} 按同一键拼接口精确 DEL（见 {@link #sessionKey(String)}）；</li>
+ * <li>TTL = 会话内容 TTL（{@code app.ai.session-ttl} 口子 + 2h 宽限，默认 26h），每次 claim/cancel/complete 整键续期；会话销毁走 B4 facts/runs/claim/due 链，不精确删除本键，本键按自身 TTL 回收；</li>
  * <li><b>没有新键族、没有后台任务</b>：终态由 {@code ResilientChatService#clearTerminalRunState}
  *     （统一终态出口）用 {@link RunSnapshot#getClientRequestId()} / {@link RunSnapshot#getSessionId()}
  *     写一次；过期字段的回收搭在后续 claim/cancel 的同一次脚本里，按"每次至多检查 256 个字段、

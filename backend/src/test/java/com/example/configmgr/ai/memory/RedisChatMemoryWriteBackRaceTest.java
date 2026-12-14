@@ -3,7 +3,8 @@ package com.example.configmgr.ai.memory;
 import java.time.Duration;
 import java.util.List;
 
-import com.example.configmgr.ai.session.SessionPurgeGuard;
+import com.example.configmgr.ai.fact.ConversationPurgeGuard;
+import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.ai.tenant.TenantContextExtension;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -15,7 +16,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * <b>销毁与记忆写回的交错窗口：入口守卫通过后落地的 RENAME 不得让会话复活</b>。
@@ -48,7 +51,7 @@ class RedisChatMemoryWriteBackRaceTest {
 	private final RacingGuard guard = new RacingGuard();
 
 	private final RedisChatMemoryRepository repository = new RedisChatMemoryRepository(this.fake.redis, this.codec,
-			Duration.ofHours(6), this.guard);
+			Duration.ofHours(6), this.guard.guard);
 
 	@Test
 	void renameThatLandsAfterThePurgeArmedTheGuardIsUndone() {
@@ -134,7 +137,9 @@ class RedisChatMemoryWriteBackRaceTest {
 	}
 
 	/** 可编程的销毁守卫：只替换 {@code isArmed}（Redis 侧不参与本用例）。 */
-	private static final class RacingGuard extends SessionPurgeGuard {
+	private static final class RacingGuard {
+
+		private final ConversationPurgeGuard guard = mock(ConversationPurgeGuard.class);
 
 		volatile boolean armed;
 
@@ -144,18 +149,15 @@ class RedisChatMemoryWriteBackRaceTest {
 		volatile boolean crashOnRead;
 
 		RacingGuard() {
-			super(mock(StringRedisTemplate.class));
-		}
-
-		@Override
-		public boolean isArmed(String sessionId) {
-			if (this.crashOnRead) {
-				throw new OutOfMemoryError("模拟 JVM 崩溃（复检前进程死）");
-			}
-			if (this.throwOnRead) {
-				throw new com.example.configmgr.common.AiStateUnavailableException("守卫读失败（模拟）");
-			}
-			return this.armed;
+			when(this.guard.isArmed(anyString())).thenAnswer(invocation -> {
+				if (this.crashOnRead) {
+					throw new OutOfMemoryError("模拟 JVM 崩溃（复检前进程死）");
+				}
+				if (this.throwOnRead) {
+					throw new AiStateUnavailableException("守卫读失败（模拟）");
+				}
+				return this.armed;
+			});
 		}
 
 	}

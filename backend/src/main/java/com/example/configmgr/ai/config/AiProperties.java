@@ -903,16 +903,16 @@ public class AiProperties {
     public static class Session {
 
         /**
-         * 会话销毁 pending 的自动重试闭环（{@code app.ai.session.purge-retry.*}）。
+         * 会话到期销毁的周期扫描闭环（{@code app.ai.session.purge-retry.*}）。
          */
         private PurgeRetry purgeRetry = new PurgeRetry();
 
         /**
-         * 自动重试的<b>周期注册</b>开关（缺省 {@code true} = 生产原样）。
+         * 自动扫描的<b>周期注册</b>开关（缺省 {@code true} = 生产原样）。
          *
-         * <p>只管"是否按周期（30s）把 pending 收敛到 complete"，不碰同步入口
-         * {@code SessionPurgeRetryRunner#runOnce()}；到期项本身持久在
-         * {@code ai:purge:retry:due} ZSET 里，关掉周期不会丢台账。
+         * <p>只管"是否按周期（30s）从 B4 due 索引扫描到期会话并执行 purge"，不碰同步入口
+         * {@code ConversationPurgeSweeper#runOnce()}；到期项本身在 B4 due 索引里，
+         * 关掉周期不会丢待清理事实。
          *
          * <p>关闭的用途只有一类：单测（{@code src/test/resources/application.properties}）。周期线程在
          * Spring 上下文缓存后跨测试类续跑，而倒排录制按"测试类墙钟窗口"归因（线程无关）⇒ 清理触达会被

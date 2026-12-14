@@ -10,17 +10,14 @@ final class ProductionScenarioCatalog {
 	private static final Map<String, ProductionScenario> ALL = new LinkedHashMap<>();
 
 	static {
-		// P0：删除主事故面与核心写协议（6）。
+		// P0：删除主事故面与核心写协议（5）。
 		register(new StartupRunnerActiveScenario());
 		register(new RunHitlDecisionScenario());
 		register(new MemoryConcurrentCasScenario());
 		register(new KbGenerationPruneScenario());
-		register(new PurgeScenarios.FullLifecycle());
 		register(new LeaseFencedTakeoverScenario());
 
-		// P1：高放大接口、跨实例一致性与持续资源治理（29）。
-		register(new PurgeScenarios.RetryFairness());
-		register(new PurgeScenarios.ActiveDeferred());
+		// P1：高放大接口、跨实例一致性与持续资源治理（26）。
 		register(new JobWatchdogSingleflightScenario());
 		register(new TaskDeleteSlowRedisLockHoldScenario());
 		register(new TaskEventScenario.PubsubFanout());
@@ -31,9 +28,6 @@ final class ProductionScenarioCatalog {
 		register(new TranscriptPaginationScenario());
 		register(new ContextCompactionLedgerScenario());
 		register(new LedgerIdemLargeProjectionScenario());
-		register(new PurgeFailureScenario.MemoryPurgeGeneration());
-		register(new PurgeFailureScenario.MemoryWritebackCrash());
-		register(new PurgeFailureScenario.ClusterSlotAndErrorCleanup());
 		register(new KbCorpusScenario());
 		register(new RedisAvailabilityScenario());
 

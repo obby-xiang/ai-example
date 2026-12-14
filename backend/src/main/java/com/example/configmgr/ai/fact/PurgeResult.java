@@ -3,7 +3,8 @@ package com.example.configmgr.ai.fact;
 import java.util.List;
 
 /**
- * 系统 purge 的分批结果。部分失败时 {@code completed=false} 且 guard 保持 PURGING。
+ * B1 facts 删除的分批结果。{@code completed=true} 只表示 facts 已删净；
+ * guard/due/run/claim 的编排与 PURGED 由上层 {@code ConversationPurgeService} 负责。
  */
 public record PurgeResult(boolean completed, boolean stale, int deletedKeys,
                           List<String> failedKeys, String phase) {
@@ -17,7 +18,7 @@ public record PurgeResult(boolean completed, boolean stale, int deletedKeys,
     }
 
     public static PurgeResult absent() {
-        return new PurgeResult(true, false, 0, List.of(), "ABSENT");
+        return new PurgeResult(false, false, 0, List.of(), "ABSENT");
     }
 
     public static PurgeResult staleFence() {

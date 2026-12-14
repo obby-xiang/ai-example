@@ -2,9 +2,8 @@ package com.example.configmgr.ai.history;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.memory.SessionKeyCodec;
-import com.example.configmgr.ai.run.SessionActivityRenewal;
 import com.example.configmgr.ai.observe.LogSampling;
-import com.example.configmgr.ai.session.SessionPurgeGuard;
+import com.example.configmgr.ai.fact.ConversationPurgeGuard;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
@@ -303,16 +302,9 @@ public class ConversationTranscriptStore {
 
 
     @Autowired(required = false)
-    private SessionPurgeGuard purgeGuard;
+    private ConversationPurgeGuard purgeGuard;
 
     private final Duration ttl;
-
-    private SessionActivityRenewal activityRenewal;
-
-    @Autowired(required = false)
-    void setActivityRenewal(SessionActivityRenewal activityRenewal) {
-        this.activityRenewal = activityRenewal;
-    }
 
     private final int maxEntries;
 
@@ -352,7 +344,7 @@ public class ConversationTranscriptStore {
             return true;
         }
         try {
-            if (this.purgeGuard != null && this.purgeGuard.isArmed(sessionId, tenantId, userId)) {
+            if (this.purgeGuard != null && this.purgeGuard.isArmed(sessionId, tenantId)) {
                 return false;
             }
             List<String> args = new ArrayList<>(CollectionUtils.size(filtered) * 3 + 3);
@@ -391,7 +383,7 @@ public class ConversationTranscriptStore {
             return true;
         }
         try {
-            if (this.purgeGuard != null && this.purgeGuard.isArmed(sessionId, tenantId, userId)) {
+            if (this.purgeGuard != null && this.purgeGuard.isArmed(sessionId, tenantId)) {
                 return false;
             }
             List<String> args = new ArrayList<>(CollectionUtils.size(ids) + 2);
@@ -454,9 +446,6 @@ public class ConversationTranscriptStore {
                 }
             }
         }
-        if (this.activityRenewal != null) {
-            this.activityRenewal.isActivityRenewed(tenantId, userId, sessionId, null, dataKey(sessionId, tenantId, userId));
-        }
         return new ReadPage(List.copyOf(entries), longValue(raw.get(1)), longValue(raw.getFirst()),
                 StringUtils.isBlank(String.valueOf(raw.get(3))) ? null : String.valueOf(raw.get(3)), longValue(raw.get(2)) == 1L,
                 longValue(raw.get(4)) == 1L);
@@ -502,7 +491,7 @@ public class ConversationTranscriptStore {
         Long result = this.redis.execute(APPEND_SCRIPT,
                 List.of(dataKey(sessionId, tenantId, userId), orderKey(sessionId, tenantId, userId),
                         metaKey(sessionId, tenantId, userId), truncatedKey(sessionId, tenantId, userId)), args.toArray());
-        if (this.purgeGuard != null && this.purgeGuard.isArmed(sessionId, tenantId, userId)) {
+        if (this.purgeGuard != null && this.purgeGuard.isArmed(sessionId, tenantId)) {
             this.redis.delete(List.of(dataKey(sessionId, tenantId, userId), orderKey(sessionId, tenantId, userId),
                     metaKey(sessionId, tenantId, userId), truncatedKey(sessionId, tenantId, userId)));
             return false;
