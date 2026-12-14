@@ -583,6 +583,133 @@
           "reason": "证据：主仓 compile+Checkstyle（含 IDEA Reformat 后）<B3D_LOGS>/final9-main-compile-checkstyle-reformat.log 退出 0；test-compile <B3D_LOGS>/final9-main-test-compile.log 退出 0；final9 57 个完整测试方法逐方法 GREEN（green1..7、r1..r4、c1..c15、t1..t8、l1..l8、x1..x9、x11..x16），另有此前独立副本逐方法 GREEN；RED 基线见 final9-red1..red7 与独立副本报告；真实 Redis Cluster、真实多实例 E2E、真实模型、PMD NOT_RUN；日志占位 <B3D_LOGS>，未写本机绝对路径；K3 agent-1770 复审 APPROVED。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:1a981003efb38f85eec44f4b236b770a68a20132be07f0ddcfb1f28ee78e026b",
+      "status": "reviewed",
+      "reason": "本次仅更新 htax SSE 整改方案及新增 2026-12-13 历史归档。保留原五项，新增第六项跨实例续跑通知与快速接管：独立 resume-notify 频道、决策落库后发布、ownerEpoch/fence 回调验证与 single-flight、精确退订、无有效租约时由 acquireFenced 接管；TTL=10s、renew=2s、retry=2s，首次后按 2/4/6/8/10/12s 最多 6 次重试，重试表上限 1024 并精确清理。正常通知秒级，死亡接管目标 10–12s（调度器无明显排队，另加取租与启动耗时），sweep 仅最终对账。文档明确施工文件、顺序、16 个验收动作和真实多实例至少 20 次验收。K3 初审两项加严已落实；本批仅方案，未实施生产代码、未运行测试。",
+      "reviewedAt": "2026-12-14T03:23:58.686Z",
+      "reviewer": "Kimi Code 主控；K3 agent-1762 初审问题已修正",
+      "specChanges": [
+        {
+          "change": "新增独立 resume-notify 频道及 ownerEpoch/fence 订阅回调、去重和 single-flight。",
+          "reason": "非持租实例收到结果后需要立即通知持租实例重读 pending，不能继续依赖一次性 35s 重试。",
+          "impact": "正常路径由定时等待改为事件驱动；decided/claim/fence/idem 仍是唯一消费与防重依据，SSE wake 语义不变。"
+        },
+        {
+          "change": "run lease TTL 30s→10s、renew 10s→2s、retry 35s→2s；首次后按 2/4/6/8/10/12s 最多 6 次有界重试。",
+          "reason": "通知可能丢失，必须保留接管兜底，同时把死亡接管从约 35s 收敛到明确的 10–12s 目标。",
+          "impact": "持有者存活时不抢租、不双驱；TTL 到期后由 fence 接管，最后一次重试明确晚于 TTL。"
+        },
+        {
+          "change": "原文原五项不新增 pending 通知、TTL 不变等约束改为仅适用于原五项，并补充第六项量化指标和上线监控。",
+          "reason": "新证据证明第六项是另一类租约接管问题，必须避免原文前后矛盾。",
+          "impact": "原五项历史结论保留，第六项独立实施与回滚，不回滚原五项。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/delivery/development-standards-review-archive/2026-12-13.json",
+          "status": "checked",
+          "reason": "完整保留 2026-12-13 的 14 条历史审查记录，不修改历史内容；archiveIndex 同步 count=14。"
+        },
+        {
+          "path": "docs/delivery/htax-multi-instance-sse-stuck-remediation-plan-2026-12-12.md",
+          "status": "checked",
+          "reason": "新增第 11 节，明确通知协议、API、订阅生命周期、TTL/重试数值、四步施工、验收矩阵和回滚；同步修正原五项边界、量化指标及上线监控，前后无冲突。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "方案复用现有 RedisFrameWakeBus、ConfirmGate、LeaseService、aiResumeTrigger、retryScheduler 和 decided/claim/fence/idem，不新增依赖或第二份 pending 消费事实。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "明确 publishResumeNotification(runId,toolCallId)、register(runId,ownerEpoch,handler)、unregister(runId) 签名和回调顺序；本批无 Java 实现代码。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "发布失败 WARN 并保留兜底，重试耗尽、旧 epoch、容量满和进程关闭均要求可观测；不把已持久化 POST 改为失败。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "正常续跑秒级，消除固定 35s 用户空白；不增加技术提示、重复确认或新卡片，死亡接管有明确有界目标。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "通知按 tenant/user/run/toolCallId 隔离并绑定 epoch/fence；重试表与去重记录有界，single-flight 和 decided/claim/fence/idem 防重，无拓扑分支或无界任务。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批为架构方案文档，不涉及 Unicode 截断、JSON/SSE 解码或流式解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 agent-1762 初审要求覆盖第 12 秒及 epoch 绑定，已逐项落实；本批仅方案文档和归档，未实施生产代码，所有实现测试、真实 Cluster、E2E、PMD 均 NOT_RUN。"
+        }
+      }
+    },
+    {
+      "fingerprint": "sha256:9a0cc9a23f74832f6a1437b393ba388a5081f10746433a109865b85a166536ad",
+      "status": "reviewed",
+      "reason": "本批仅更新 htax 整改方案，新增第七项部署滚动孤儿恢复：启动即扫、5s 固定频率共享扫描、leader 5s、单批100、恢复索引先行、完整 tenant/user/run/toolCallId/eventVersion 身份与 canonical JSON、共享 Redis INCR≤6 与 tombstone、单键原子容量/TTL、1h EXPIRED、latch复核、执行器饱和有界重试和缺失事实不提前清理。RUNNING接管时序包含原run lease剩余，>100逐member分别验证首次处理与最终清理。K3 agent-1768 已 APPROVED；本批仅方案文档，未实施生产代码、未运行实现测试、真实Cluster、E2E或PMD。",
+      "reviewedAt": "2026-12-14T08:04:39.139Z",
+      "reviewer": "Kimi Code 主控；K3 agent-1768 APPROVED",
+      "specChanges": [
+        {
+          "change": "新增第七项滚动孤儿恢复：启动即扫与5s共享恢复扫描，leader 5s、单批100，RUNNING按原lease剩余+下一拍+取租/身份重建接管。",
+          "reason": "滚动实例替换会造成决策已落库但无人续跑，既有2分钟sweep与本地重试无法覆盖死亡和启动空窗。",
+          "impact": "新实例就绪后可确定性接管；存活实例重复通知、重试和扫描仍由decided/claim/fence/idem保证恰好一次，无拓扑分支。"
+        },
+        {
+          "change": "恢复索引采用索引先行、完整身份+eventVersion的canonical JSON member、容量10000和单键原子ZADD/TTL；缺失/未知事实不提前清理，仅TERMINAL/PARKED_CONSUMED按完整member删除。",
+          "reason": "避免跨槽事务和写入/清理竞态导致pending无恢复索引，或旧fence误删新结果。",
+          "impact": "所有崩溃点都保留可恢复线索；合法RUNNING/未知项可保留，>100按实际批耗时分批处理而非假清空。"
+        },
+        {
+          "change": "共享retry使用同槽Redis INCR≤6与tombstone，retryKey不含fence且与RecoveryKey同一canonical JSON；latch先signal再复核，EXECUTOR_SATURATED/DISPATCH_FAILED进入统一有界重试。",
+          "reason": "防止跨pod/fence重置预算、跨身份键碰撞和latch/执行器失败造成的无人续跑。",
+          "impact": "通知、扫描和回调共享同一预算，重试耗尽仍有持久恢复索引，未决或已消费旧结果不重复驱动模型。"
+        }
+      ],
+      "files": [
+        {
+          "path": "docs/delivery/htax-multi-instance-sse-stuck-remediation-plan-2026-12-12.md",
+          "status": "checked",
+          "reason": "新增第12节完整施工方案，明确类/方法/API、Redis键、索引、身份、调度、失败语义、20次滚动验收矩阵与回滚；同步文首七项范围、上线顺序和监控，无生产实现。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "方案复用现有 StartupResumeRunner/sweepExecutor、RunStore、ConfirmGate、ResumeService.expire 和 decided/claim/fence/idem，不新增依赖、线程池或第二份pending事实。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "明确 OrphanRecoveryService.recoverDue、RunStore.mark/remove/listRecoveryDue 及 RecoveryKey/expectedEventVersion UUID字符串类型；未修改Java实现。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "索引失败、pending未知、leader失效、重试耗尽、身份/读取失败均要求WARN/ERROR并保留恢复索引，不伪造成功或删除未知状态。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "静默接管滚动孤儿，SUSPENDED快路径≤10s，RUNNING按剩余lease+下一拍+取租，未增加技术提示、重复确认或新卡片。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "完整身份+eventVersion canonical JSON防碰撞，leader 5s、固定5s扫描、100批次、10000索引、1024重试、单键原子容量/TTL、共享INCR≤6、fence/claim/idem防重，无跨槽事务和无界任务。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批为恢复架构方案文档，不涉及Unicode截断、JSON/SSE解码或流式正文解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 agent-1768 最终APPROVED，覆盖写入清理竞态、身份隔离、leader时序、容量/TTL、retry重置、第101条和反假绿验收；实现测试、真实Cluster、E2E、PMD均NOT_RUN。"
+        }
+      }
     }
   ]
 }
