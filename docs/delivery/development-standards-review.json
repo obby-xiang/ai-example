@@ -1982,6 +1982,62 @@
           "reason": "K3 agent-1783 APPROVED；真实 CI 的 6|0 中间态作为修复依据保留，修复后的真实 Cluster 复跑 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:430dbc5473005855f51ca93dcde6462b2dc07a743be2b6e2e85fd0c63512e185",
+      "status": "reviewed",
+      "reason": "对当前暂存的 OrphanRecoverySweeper 逐 hunk 复核：构造器调度器显式限定为 aiRecoverySweepScheduler，避免 7 个同类型 ScheduledExecutorService 候选导致 Spring 上下文启动失败；selectContinuation 拆分为 scanPending/isSkippedPending/decidePending/earlierDeadline，保持 consumed 静默、未知 continuation 只 WARN 不派发、repairable 优先原 driven、fresh 取最早 stale 截止等语义，未知状态延期 60s，布尔访问器使用 isSkipped。K3 agent-1786 APPROVED；新增 7 个 continuation 选择测试通过，B3dProductionWiringSpringTest 通过，生产 compile/Checkstyle/test-compile/PMD 通过。真实 Cluster 启动复跑 NOT_RUN。",
+      "reviewedAt": "2026-12-14T19:18:50.103Z",
+      "reviewer": "Kimi Code 主控；K3 agent-1786 APPROVED",
+      "specChanges": [
+        {
+          "change": "OrphanRecoverySweeper 构造器注入改为显式 aiRecoverySweepScheduler。",
+          "reason": "容器内存在 7 个同类型调度器，未限定时无法启动，真实 CI 已复现。",
+          "impact": "恢复扫描仍使用原独立单线程调度器，其他调度器和恢复业务语义不变。"
+        },
+        {
+          "change": "selectContinuation 按单条 pending 的跳过/选择/最早截止拆分。",
+          "reason": "降低 PMD 认知复杂度且保持恢复选择顺序。",
+          "impact": "未知 started/driven 不驱动，repairable 优先原 dispatch，fresh continuation 取最早 stale 截止，未知延期 60s。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/OrphanRecoverySweeper.java",
+          "status": "checked",
+          "reason": "调度器限定、continuation 选择顺序、日志与延期常量均保持当前恢复契约；IDEA Reformat 前已逐 hunk 审核。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用现有 aiRecoverySweepScheduler、RunStore、LeaseService 与 RecoveryCoordinator，未新增依赖或第二套恢复链。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "使用 Spring @Qualifier、私有 record 与合规 isSkipped 布尔访问器；仅类内方法提取，无废弃 API 或包装类型 ==。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "未知 continuation 只 WARN 并延期，不派发；consumed 静默跳过；权威读取/租约失败保持失败关闭与可观测。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批仅后台恢复扫描与装配，不改变用户提示或交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "继续使用全局 leader、续租、失租停止和恢复索引；选择/延期语义不变，无双驱动、无拓扑分支。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批不涉及文本、JSON 或 SSE 解析变化。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 agent-1786 APPROVED；7 个 continuation 测试、B3dProductionWiringSpringTest、compile/Checkstyle/test-compile/PMD 均通过；真实 Cluster 启动复跑 NOT_RUN。"
+        }
+      }
     }
   ]
 }

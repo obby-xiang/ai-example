@@ -7,6 +7,7 @@ import com.example.configmgr.ai.tenant.RunIdentityScope;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
@@ -65,7 +66,7 @@ public class OrphanRecoverySweeper {
     public OrphanRecoverySweeper(RunStore runs, LeaseService leases,
                                  RecoveryCoordinator recoveryCoordinator, ConfirmGate confirmGate,
                                  RedisSessionClock clock, AiProperties properties,
-                                 ScheduledExecutorService scheduler) {
+                                 @Qualifier("aiRecoverySweepScheduler") ScheduledExecutorService scheduler) {
         this.runs = runs;
         this.leases = leases;
         this.recoveryCoordinator = recoveryCoordinator;
@@ -266,47 +267,94 @@ public class OrphanRecoverySweeper {
     private ContinuationSelection selectContinuation(String runId, List<PendingToolCall> pendings, long now) {
         Long freshReviewAtMs = null;
         for (PendingToolCall pending : pendings) {
-            if (pending == null || StringUtils.isBlank(pending.getStatus())) {
+            PendingScan scan = scanPending(runId, pending, now);
+            if (scan.isSkipped()) {
                 continue;
             }
-            if (pending.isContinuationConsumed()) {
-                continue;
+            if (scan.selection().target() != null) {
+                return scan.selection();
             }
-            String started = pending.getContinuationStartedId();
-            String driven = pending.getContinuationDrivenId();
-            if (StringUtils.isNotBlank(started) && StringUtils.isNotBlank(driven)
-                    && !Objects.equals(started, driven)) {
-                log.warn("orphan recovery continuation unknown started/driven mismatch runId={} toolCallId={}",
-                        runId, pending.getToolCallId());
-                continue;
-            }
-            if (StringUtils.isNotBlank(started) && StringUtils.isBlank(driven)) {
-                log.warn("orphan recovery continuation unknown started without driven runId={} toolCallId={}",
-                        runId, pending.getToolCallId());
-                continue;
-            }
-            boolean repairable = StringUtils.isNotBlank(started) && Objects.equals(started, driven);
-            if (repairable) {
-                return new ContinuationSelection(new ContinuationTarget(causeFor(pending), driven), null);
-            }
-            if (pending.hasContinuationDriven()) {
-                log.warn("orphan recovery continuation unknown driven without started runId={} toolCallId={}",
-                        runId, pending.getToolCallId());
-                continue;
-            }
-            if (!isActionableStatus(pending.getStatus())) {
-                continue;
-            }
-            if (!pending.isContinuationClaimable(now, RunStore.CONTINUATION_STALE_MS)) {
-                long staleAt = pending.getContinuationAtMs() + RunStore.CONTINUATION_STALE_MS;
-                if (freshReviewAtMs == null || staleAt < freshReviewAtMs) {
-                    freshReviewAtMs = staleAt;
-                }
-                continue;
-            }
-            return new ContinuationSelection(new ContinuationTarget(causeFor(pending), null), null);
+            freshReviewAtMs = earlierDeadline(freshReviewAtMs, scan.selection().freshReviewAtMs());
         }
         return new ContinuationSelection(null, freshReviewAtMs);
+    }
+
+    /**
+     * 判定单条待决条目：跳过（含未知 continuation 状态，日志按类别输出）、选中目标、或仅给出下次复查时刻。
+     */
+    private PendingScan scanPending(String runId, PendingToolCall pending, long now) {
+        if (isSkippedPending(runId, pending)) {
+            return PendingScan.skipped();
+        }
+        return PendingScan.selected(decidePending(pending, now));
+    }
+
+    /**
+     * 跳过条件（保持原判定顺序）：空/无状态、已消费（静默）、三种未知 continuation 状态（告警）、
+     * 非可执行状态。repairable（started 与 driven 一致）不算未知，必须先于"driven without started"放行。
+     */
+    private boolean isSkippedPending(String runId, PendingToolCall pending) {
+        if (pending == null || StringUtils.isBlank(pending.getStatus())) {
+            return true;
+        }
+        if (pending.isContinuationConsumed()) {
+            return true;
+        }
+        String started = pending.getContinuationStartedId();
+        String driven = pending.getContinuationDrivenId();
+        if (StringUtils.isNotBlank(started) && StringUtils.isNotBlank(driven)
+                && !Objects.equals(started, driven)) {
+            log.warn("orphan recovery continuation unknown started/driven mismatch runId={} toolCallId={}",
+                    runId, pending.getToolCallId());
+            return true;
+        }
+        if (StringUtils.isNotBlank(started) && StringUtils.isBlank(driven)) {
+            log.warn("orphan recovery continuation unknown started without driven runId={} toolCallId={}",
+                    runId, pending.getToolCallId());
+            return true;
+        }
+        boolean repairable = StringUtils.isNotBlank(started) && Objects.equals(started, driven);
+        if (repairable) {
+            return false;
+        }
+        if (pending.hasContinuationDriven()) {
+            log.warn("orphan recovery continuation unknown driven without started runId={} toolCallId={}",
+                    runId, pending.getToolCallId());
+            return true;
+        }
+        return !isActionableStatus(pending.getStatus());
+    }
+
+    private ContinuationSelection decidePending(PendingToolCall pending, long now) {
+        String started = pending.getContinuationStartedId();
+        String driven = pending.getContinuationDrivenId();
+        boolean repairable = StringUtils.isNotBlank(started) && Objects.equals(started, driven);
+        if (repairable) {
+            return new ContinuationSelection(new ContinuationTarget(causeFor(pending), driven), null);
+        }
+        if (!pending.isContinuationClaimable(now, RunStore.CONTINUATION_STALE_MS)) {
+            long staleAt = pending.getContinuationAtMs() + RunStore.CONTINUATION_STALE_MS;
+            return new ContinuationSelection(null, staleAt);
+        }
+        return new ContinuationSelection(new ContinuationTarget(causeFor(pending), null), null);
+    }
+
+    private static Long earlierDeadline(Long current, Long candidate) {
+        if (candidate == null) {
+            return current;
+        }
+        return current == null || candidate < current ? candidate : current;
+    }
+
+    private record PendingScan(boolean isSkipped, ContinuationSelection selection) {
+
+        private static PendingScan skipped() {
+            return new PendingScan(true, null);
+        }
+
+        private static PendingScan selected(ContinuationSelection selection) {
+            return new PendingScan(false, selection);
+        }
     }
 
     private static RecoveryCoordinator.ContinuationCause causeFor(PendingToolCall pending) {
