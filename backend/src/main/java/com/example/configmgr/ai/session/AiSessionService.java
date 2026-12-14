@@ -1,8 +1,11 @@
 package com.example.configmgr.ai.session;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.fact.ConversationPurgeGuard;
+import com.example.configmgr.ai.run.ConversationEventStore;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantKeyScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.common.AiStateUnavailableException;
@@ -106,6 +109,15 @@ public class AiSessionService {
     @Autowired(required = false)
     private ConversationPurgeGuard purgeGuard;
 
+    /**
+     * 初始会话事实与空 Snapshot 物化依赖；缺失时仅保留会话 anchor 登记（空态读取仍按 anchor/purge guard 判定）。
+     */
+    @Autowired(required = false)
+    private ConversationFactStore conversationFactStore;
+
+    @Autowired(required = false)
+    private ConversationEventStore conversationEventStore;
+
     @Autowired
     public AiSessionService(StringRedisTemplate redis, AiProperties properties) {
         this.redis = redis;
@@ -204,10 +216,10 @@ public class AiSessionService {
                 return Registration.EXISTED;
             }
             // 原子"不存在才创建"（SET NX EX）：两个实例拿到同一个号时，只有先到者写入。
-            if (BooleanUtils.isTrue(this.redis.opsForValue().setIfAbsent(key, valueOf(sessionId, identity), ttl))) {
-                return Registration.CREATED;
-            }
-            return Registration.EXISTED;
+            boolean created = BooleanUtils.isTrue(
+                    this.redis.opsForValue().setIfAbsent(key, valueOf(sessionId, identity), ttl));
+            materializeInitialConversation(sessionId, identity);
+            return created ? Registration.CREATED : Registration.EXISTED;
         } catch (Exception ex) {
             // 会话登记失败不应阻断本轮对话：记忆与挂起态各自有键，AI 能力不因此降级。
             // 但"没登记"是事实，必须能传给发号入口（不得当创建成功）。
@@ -230,6 +242,22 @@ public class AiSessionService {
         Duration effective = configured == null || configured.isZero() || configured.isNegative()
                 ? DEFAULT_SESSION_DATA_TTL : configured;
         return effective.compareTo(DEFAULT_SESSION_DATA_TTL) > 0 ? DEFAULT_SESSION_DATA_TTL : effective;
+    }
+
+    private void materializeInitialConversation(String sessionId, TenantUser identity) {
+        if (this.conversationFactStore == null || this.conversationEventStore == null) {
+            return;
+        }
+        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
+            ConversationFactStore.OwnerAccess access = this.conversationFactStore.ownerAccess(sessionId);
+            if (access == ConversationFactStore.OwnerAccess.NOT_FOUND) {
+                this.conversationFactStore.create(sessionId, Instant.now());
+            } else if (access != ConversationFactStore.OwnerAccess.OWNED) {
+                throw new AiStateUnavailableException(
+                        "initial conversation materialization refused session state=" + access);
+            }
+            this.conversationEventStore.materializeEmptySnapshot(sessionId);
+        }
     }
 
     private String valueOf(String sessionId, TenantUser identity) throws Exception {

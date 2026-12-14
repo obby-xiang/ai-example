@@ -109,7 +109,6 @@ class ClaimedFrontendResultRealRedisIT {
 			RunStore.FrontendClaim claim = this.store.claimFrontendExecution(runId, RUN_EPOCH, CALL_ID, CLAIMANT,
 					TOKEN);
 			assertThat(claim.isWon()).as("真 CLAIM 脚本必须 WON（%s）", claim.outcome()).isTrue();
-			assertThat(this.store.readUiSnapshotVersion(runId)).as("认领推进 uiver").isEqualTo(1L);
 
 			RunStore.DecisionClaim applied = this.store.tryApplyClaimedFrontendResult(runId, resultPending(runId),
 					CLAIMANT, TOKEN);
@@ -227,7 +226,6 @@ class ClaimedFrontendResultRealRedisIT {
 		pending.put("claimedEpoch", 0L);
 		pending.put("executed", false);
 		this.redis.opsForHash().put(this.store.pendingKey(runId), CALL_ID, pending.toString());
-		this.redis.opsForValue().set(this.store.uiSnapshotVersionKey(runId), "0");
 	}
 
 	private ObjectNode readPending(String runId) {
@@ -256,8 +254,6 @@ class ClaimedFrontendResultRealRedisIT {
 		keys.add(this.store.pendingKey(runId));
 		keys.add(this.store.claimKey(runId));
 		keys.add(this.store.decidedKey(runId));
-		keys.add(this.store.uiSnapshotKey(runId));
-		keys.add(this.store.uiSnapshotVersionKey(runId));
 		keys.add(this.store.reqKey(runId));
 		keys.add(this.store.fenceKey(runId));
 		keys.add(CancellationRegistry.cancelKey(runId));

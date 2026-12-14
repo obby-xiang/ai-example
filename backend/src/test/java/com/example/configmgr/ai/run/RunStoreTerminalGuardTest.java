@@ -156,28 +156,6 @@ class RunStoreTerminalGuardTest {
 		assertThat(this.store.get(PLAIN).getStatus()).isEqualTo(RunSnapshot.CANCELLED);
 	}
 
-	/**
-	 * AR-10 第 3 条（批次2）：<b>armed 跨 park 持久化</b> —— 武装事实与"武装后被拦下的批次数"
-	 * 写进已有的轮次快照（同一键族 / 同一 TTL，不新增键、不碰 DB），且<b>只升不降</b>。
-	 */
-	@Test
-	void turnBudgetArmedStateIsPersistedAndMonotonic() {
-		this.store.save(snapshot(ORDINARY, RunSnapshot.RUNNING, false, null));
-
-		this.store.markTurnBudget(ORDINARY, 1_700_000_000_000L, 1);
-
-		RunSnapshot armed = this.store.get(ORDINARY);
-		assertThat(armed.getBudgetArmedAtMs()).as("武装时刻落快照").isEqualTo(1_700_000_000_000L);
-		assertThat(armed.getBudgetSkippedBatches()).isEqualTo(1);
-		assertThat(armed.asMap()).containsEntry("budgetArmedAtMs", "1700000000000");
-
-		// 迟到/并发的较小值不得把已武装改回未武装、也不得把已拦下的批次改小
-		this.store.markTurnBudget(ORDINARY, 0L, 0);
-		RunSnapshot stillArmed = this.store.get(ORDINARY);
-		assertThat(stillArmed.getBudgetArmedAtMs()).isEqualTo(1_700_000_000_000L);
-		assertThat(stillArmed.getBudgetSkippedBatches()).isEqualTo(1);
-	}
-
 	private static RunSnapshot snapshot(String runId, String status, boolean cancelled, String error) {
 		RunSnapshot snapshot = new RunSnapshot();
 		snapshot.setRunId(runId);

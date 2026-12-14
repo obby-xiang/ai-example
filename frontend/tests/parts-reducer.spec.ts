@@ -998,47 +998,25 @@ describe('2A 挂账修复：①超时口径（decision/status 优先 + first-win
     expect(cardStatusOf(part)).toMatchObject({ key: 'approved', label: '已批准', tone: 'success' })
   })
 
-  it('④ 历史恢复（NIT-4 + MINOR-2）：outcome=failed + decision=approved ⇒「已批准」；decision=timeout 回读 ⇒「已失效」', async () => {
-    // Task 4：/history 是对话域请求，带后端发号的会话；无号则整段跳过 ⇒ 历史回读现场不成立
-    installIdentityFixture()
+  it('④ 历史条目映射（NIT-4 + MINOR-2）：outcome=failed + decision=approved ⇒「已批准」；decision=timeout 回读 ⇒「已失效」', () => {
     const store = useAiStore()
-    const sid = store.sessionId
-    api.history.mockResolvedValue({
-      sessionId: sid,
-      count: 2,
-      messages: [
-        {
-          type: 'ASSISTANT',
-          text: '历史确认轮',
-          toolCalls: [
-            { id: 'hist-f1', type: 'function', name: 'danger_tool', arguments: '{"x":1}' },
-            { id: 'hist-t1', type: 'function', name: 'slow_tool', arguments: '{}' }
-          ],
-          toolCallStates: {
-            'hist-f1': { status: 'EXECUTED', kind: 'CONFIRM', decision: 'approved', outcome: 'failed', code: 'TOOL_EXECUTION_FAILED' },
-            'hist-t1': { status: 'TIMEOUT', kind: 'CONFIRM', decision: 'timeout' }
-          },
-          segments: [
-            { seq: '0', kind: 'text', text: '历史确认轮' },
-            { seq: '1', kind: 'tool', toolCallId: 'hist-f1' },
-            { seq: '2', kind: 'tool', toolCallId: 'hist-t1' }
-          ]
-        }
+    const message = store.buildHistoryMessages([{
+      type: 'ASSISTANT',
+      text: '历史确认轮',
+      toolCalls: [
+        { id: 'hist-f1', type: 'function', name: 'danger_tool', arguments: '{"x":1}' },
+        { id: 'hist-t1', type: 'function', name: 'slow_tool', arguments: '{}' }
+      ],
+      toolCallStates: {
+        'hist-f1': { status: 'EXECUTED', kind: 'CONFIRM', decision: 'approved', outcome: 'failed', code: 'TOOL_EXECUTION_FAILED' },
+        'hist-t1': { status: 'TIMEOUT', kind: 'CONFIRM', decision: 'timeout' }
+      },
+      segments: [
+        { seq: '0', kind: 'text', text: '历史确认轮' },
+        { seq: '1', kind: 'tool', toolCallId: 'hist-f1' },
+        { seq: '2', kind: 'tool', toolCallId: 'hist-t1' }
       ]
-    })
-    api.runsCurrent.mockResolvedValue({
-      found: false,
-      runId: null,
-      snapshotStatus: null,
-      pendingEntries: [],
-      unresolvedExternal: [],
-      awaitingExternal: false,
-      coveredSeq: null
-    })
-
-    await store.loadHistory()
-
-    const message = store.messages[0] as ChatMessage
+    } as never], 0)[0] as ChatMessage
     // MINOR-2：timeout 决策元数据历史回读（刷新后不丢「已超时」的决策口径）
     expect(toolPart(message, 'hist-t1')).toMatchObject({
       status: 'expired', kind2: 'CONFIRM', requiresAction: false

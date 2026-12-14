@@ -50,8 +50,6 @@ public final class ResumeTestFixture {
         when(chatService.capabilityRulesText(any(AiContext.class), anyBoolean())).thenReturn("");
         when(chatService.buildResumedPrompt(anyString(), anyString(), any(AiContext.class), anyList()))
                 .thenAnswer(invocation -> new Prompt(new ArrayList<>(invocation.getArgument(3))));
-        when(chatService.relayTerminalOutbox(anyString()))
-                .thenReturn(new ResilientChatService.TerminalTranscriptRecovery(false, false));
     }
 
     public ResilientChatService chatService() {

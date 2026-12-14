@@ -5,12 +5,7 @@ import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ClaimToken;
 import com.example.configmgr.ai.run.RunSnapshot;
-import com.example.configmgr.ai.run.RunStore.TerminalCommitResult;
-import com.example.configmgr.ai.run.RunStore.TerminalOutboxState;
-import com.example.configmgr.ai.run.RunStore.TerminalRepair;
-import com.example.configmgr.ai.run.RunStore.TerminalRepairResult;
 import com.example.configmgr.ai.run.RunStore;
-import com.example.configmgr.ai.run.TerminalOutbox;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -62,126 +57,17 @@ public class InMemoryRunStore extends RunStore {
 
 	private final Map<String, Long> uiVersions = new ConcurrentHashMap<>();
 
-	private final Map<String, com.example.configmgr.ai.run.RunStore.TerminalOutboxState> terminalOutboxes =
-			new ConcurrentHashMap<>();
-
-	/** 测试替身：铺权威 UI 快照（hydration 用；版本与 coveredSeq 由调用方给定）。 */
 	public void seedUiSnapshot(String runId, String json, long version) {
 		this.uiSnapshots.put(runId, json);
 		this.uiVersions.put(runId, version);
 	}
 
-	@Override
 	public String readUiSnapshot(String runId) {
 		return this.uiSnapshots.get(runId);
 	}
 
-	@Override
 	public Long readUiSnapshotVersion(String runId) {
 		return this.uiVersions.get(runId);
-	}
-
-	@Override
-	public TerminalOutboxState readTerminalOutbox(String runId) {
-		return this.terminalOutboxes.get(runId);
-	}
-
-	@Override
-	public boolean markTerminalOutboxHistoryWritten(String runId) {
-		TerminalOutboxState state = this.terminalOutboxes.get(runId);
-		if (state == null) {
-			return false;
-		}
-		this.terminalOutboxes.put(runId, new TerminalOutboxState(state.payload(),
-				com.example.configmgr.ai.run.TerminalOutbox.HISTORY_WRITTEN, state.runEpoch()));
-		return true;
-	}
-
-	@Override
-	public boolean deleteTerminalOutbox(String runId, long runEpoch) {
-		TerminalOutboxState state = this.terminalOutboxes.get(runId);
-		if (state == null) {
-			return true;
-		}
-		if (state.runEpoch() != runEpoch) {
-			return false;
-		}
-		this.terminalOutboxes.remove(runId);
-		return true;
-	}
-
-	@Override
-	public TerminalCommitResult commitTerminal(RunSnapshot snapshot, String uiSnapshotJson, long snapshotVersion,
-											   String outboxJson) {
-		RunSnapshot current = this.runs.get(snapshot.getRunId());
-		String state = current == null ? null : current.getStatus();
-		if (RunSnapshot.CANCELLED.equals(state) || RunSnapshot.DONE.equals(state)
-				|| RunSnapshot.FAILED.equals(state)) {
-			return RunSnapshot.CANCELLED.equals(state) && !RunSnapshot.CANCELLED.equals(snapshot.getStatus())
-					? TerminalCommitResult.CANCELLED_PRIORITY : TerminalCommitResult.ALREADY_TERMINAL;
-		}
-		snapshot.setUpdatedAtMs(System.currentTimeMillis());
-		this.runs.put(snapshot.getRunId(), snapshot);
-		this.uiSnapshots.put(snapshot.getRunId(), uiSnapshotJson);
-		this.uiVersions.put(snapshot.getRunId(), snapshotVersion);
-		this.terminalOutboxes.put(snapshot.getRunId(), new TerminalOutboxState(
-				com.example.configmgr.ai.run.TerminalOutbox.fromJson(outboxJson),
-				com.example.configmgr.ai.run.TerminalOutbox.PENDING, snapshot.getRunEpoch()));
-		return TerminalCommitResult.COMMITTED;
-	}
-
-	private final Map<String, Object> repairLocks = new ConcurrentHashMap<>();
-
-	/**
-	 * 同终态缺终帧的窄修复镜像：current/outbox/epoch 在同一把 per-run 锁内判定，不在 Java 侧
-	 * 预读短路。只写 UI 投影与 outbox，不写 run/runstate/fence/lease。
-	 */
-	@Override
-	public TerminalRepair commitCancelledTerminalRepair(RunSnapshot snapshot, String uiSnapshotJson,
-														long snapshotVersion, String outboxJson) {
-		if (snapshot == null || !RunSnapshot.CANCELLED.equals(snapshot.getStatus())) {
-			return new TerminalRepair(TerminalRepairResult.STATE_MISMATCH, null);
-		}
-		if (uiSnapshotJson == null || uiSnapshotJson.isBlank() || outboxJson == null || outboxJson.isBlank()) {
-			return new TerminalRepair(TerminalRepairResult.UNAVAILABLE, null);
-		}
-		String runId = snapshot.getRunId();
-		synchronized (this.repairLocks.computeIfAbsent(runId, key -> new Object())) {
-			RunSnapshot current = this.runs.get(runId);
-			if (current == null || !RunSnapshot.CANCELLED.equals(current.getStatus())) {
-				return new TerminalRepair(TerminalRepairResult.STATE_MISMATCH, null);
-			}
-			long epoch = this.heldEpochs.getOrDefault(this.runLeaseKey(runId), 0L);
-			long fence = this.fenceEpochs.getOrDefault(runId, 0L);
-			if (epoch > 0L && fence > epoch) {
-				return new TerminalRepair(TerminalRepairResult.STALE_EPOCH, null);
-			}
-			TerminalOutbox incoming = TerminalOutbox.fromJson(outboxJson);
-			TerminalOutboxState existing = this.terminalOutboxes.get(runId);
-			if (existing != null) {
-				if (!sameCancelledRepair(existing.payload(), incoming)) {
-					return new TerminalRepair(TerminalRepairResult.OUTBOX_CONFLICT, null);
-				}
-				return new TerminalRepair(TerminalRepairResult.RESUMED, existing);
-			}
-			if (this.uiVersions.getOrDefault(runId, 0L) <= snapshotVersion) {
-				this.uiSnapshots.put(runId, uiSnapshotJson);
-				this.uiVersions.put(runId, snapshotVersion);
-			}
-			TerminalOutboxState state = new TerminalOutboxState(incoming, TerminalOutbox.PENDING, incoming.runEpoch());
-			this.terminalOutboxes.put(runId, state);
-			return new TerminalRepair(TerminalRepairResult.CLAIMED, state);
-		}
-	}
-
-	private static boolean sameCancelledRepair(TerminalOutbox stored, TerminalOutbox incoming) {
-		return stored != null && incoming != null
-				&& "CANCELLED".equals(stored.status()) && "CANCELLED".equals(incoming.status())
-				&& Objects.equals(stored.runId(), incoming.runId())
-				&& Objects.equals(stored.sessionId(), incoming.sessionId())
-				&& stored.tenantId() == incoming.tenantId()
-				&& stored.userId() == incoming.userId()
-				&& stored.runEpoch() == incoming.runEpoch();
 	}
 
 	private final Map<String, Map<String, PendingToolCall>> pendings = new ConcurrentHashMap<>();
@@ -347,19 +233,8 @@ public class InMemoryRunStore extends RunStore {
 		return LEDGER_PREFIX + runId;
 	}
 
-	@Override
-	public String xeventsKey(String runId) {
-		return XEVENTS_PREFIX + runId;
-	}
-
-	@Override
 	public String beatKey(String runId) {
 		return BEAT_PREFIX + runId;
-	}
-
-	@Override
-	public String seqKey(String runId) {
-		return SEQ_PREFIX + runId;
 	}
 
 	// ── 快照 ────────────────────────────────────────────────────────────────
@@ -430,6 +305,30 @@ public class InMemoryRunStore extends RunStore {
 		// 一次性构造完整快照后单次 save：updatedAt 只刷一次（对齐真实 RunStore 的单笔创建）。
 		RunSnapshot snapshot = newInitialSnapshot(runId, sessionId, context, history, codec, providerId, modelId,
 				frozen);
+		snapshot.setClientRequestId(clientRequestId);
+		snapshot.setRequestText(requestText);
+		snapshot.setTurnStartedAtMs(turnStartedAtMs);
+		snapshot.freezeRequestExtraBody(requestExtraBody);
+		snapshot.freezeReasoningPolicies(reasoningEffort, reasoningReplayEnabled);
+		save(snapshot);
+		if (identity != null) {
+			this.sessionCurrent.put(sessionId, runId);
+		}
+		return snapshot;
+	}
+
+	@Override
+	public RunSnapshot createWithTurnId(String turnId, String runId, String sessionId, AiContext context,
+			List<Message> history, MessageJsonCodec codec, Long providerId, String modelId,
+			RunSnapshot.FrozenParams frozen, Map<String, Object> requestExtraBody, String clientRequestId,
+			String requestText, long turnStartedAtMs, String reasoningEffort, boolean reasoningReplayEnabled) {
+		validateInitialSnapshot(runId, sessionId, modelId, requestText, turnStartedAtMs, frozen);
+		com.example.configmgr.ai.tenant.TenantUser identity =
+				com.example.configmgr.ai.tenant.RequestContextUtils.currentOrNull();
+		RunSnapshot snapshot = newInitialSnapshot(runId, sessionId, context, history, codec, providerId, modelId,
+				frozen);
+		snapshot.setTurnId(org.apache.commons.lang3.StringUtils.defaultIfBlank(turnId,
+				java.util.UUID.randomUUID().toString()));
 		snapshot.setClientRequestId(clientRequestId);
 		snapshot.setRequestText(requestText);
 		snapshot.setTurnStartedAtMs(turnStartedAtMs);
@@ -648,17 +547,6 @@ public class InMemoryRunStore extends RunStore {
 			releaseRunLease(snapshot.getRunId());
 		}
 		return true;
-	}
-
-	/** 轮内预算 armed 的进程内持久化（AR-10 第 3 条）：直接挂在快照对象上，语义与真实实现一致。 */
-	@Override
-	public void markTurnBudget(String runId, long armedAtMs, int skippedBatches) {
-		RunSnapshot snapshot = this.runs.get(runId);
-		if (snapshot == null) {
-			return;
-		}
-		snapshot.setBudgetArmedAtMs(Math.max(snapshot.getBudgetArmedAtMs(), armedAtMs));
-		snapshot.setBudgetSkippedBatches(Math.max(snapshot.getBudgetSkippedBatches(), skippedBatches));
 	}
 
 	// ── B23L1 批②a：租约 / req 位 / 决策 guard 的进程内替身 ────────────────────
@@ -1607,7 +1495,6 @@ public class InMemoryRunStore extends RunStore {
 		return new ArrayList<>(eventList(runId));
 	}
 
-	@Override
 	public long lastIssuedSeq(String runId) {
 		return this.issuedSeqs.getOrDefault(runId, 0L);
 	}
@@ -1619,7 +1506,6 @@ public class InMemoryRunStore extends RunStore {
 		this.issuedSeqs.merge(runId, seq, Math::max);
 	}
 
-	@Override
 	public void ensureIssuedSeqAtLeast(String runId, long floor) {
 		if (runId == null || floor <= 0L) {
 			return;

@@ -1,4 +1,4 @@
-import type { AiRunCurrentContext, AiRunCurrentEntry, ToolPart } from '@/types/ai'
+import type { ToolPart } from '@/types/ai'
 import { toTaskIdText } from '@/utils/task-id'
 import { logCaughtError } from '@/utils/log-caught-error'
 import { isEmpty, isNil, isObjectLike, isString, trim } from 'lodash'
@@ -37,9 +37,13 @@ function pendingTaskId(candidate: PendingOwnerEvidence | null | undefined): stri
   return null
 }
 
+interface WorkspaceOwnerSnapshot {
+  taskId?: unknown
+}
+
 export function workspaceOwnerEvidence(
-  snapshot: AiRunCurrentContext | undefined,
-  ...candidates: Array<PendingOwnerEvidence | ToolPart | AiRunCurrentEntry | null | undefined>
+  snapshot: WorkspaceOwnerSnapshot | undefined,
+  ...candidates: Array<PendingOwnerEvidence | ToolPart | null | undefined>
 ): WorkspaceOwnerEvidence {
   const snapshotTaskId = toTaskIdText(snapshot?.taskId)
   if (snapshotTaskId !== null) {

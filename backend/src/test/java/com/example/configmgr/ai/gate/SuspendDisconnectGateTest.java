@@ -116,27 +116,21 @@ class SuspendDisconnectGateTest {
 	// ── ③ 断连后 emit 无副作用：零订阅者照旧取号落档，重连可见 ───────────────
 
 	@Test
-	void emitWithZeroSubscribersKeepsArchivingAndNewSubscriptionsCanAttach() {
+	void emitWithZeroSubscribersKeepsEmittingAndNewSubscriptionsCanAttach() {
 		assertThat(this.out.subscriberCount()).isZero();
-		assertThat(this.out.completeSubscriptions()).as("零订阅者 = no-op").isZero();
+		this.out.completeSubscriptions();
+		assertThat(this.out.subscriberCount()).isZero();
 
 		this.out.start("sess-1");
 		this.out.delta("挂起窗口内的正文");
 		this.out.suspended(List.of(pending("call-9")), this.store.runKey(RUN_ID), this.store.pendingKey(RUN_ID),
 				this.store.instanceId());
-		// 心跳：不占业务号、不入档（T7 口径不动）
-		long seqBeforeHeartbeat = this.store.lastEventSeq(RUN_ID);
 		this.out.heartbeat(Map.of("phase", "suspend", "waitedSeconds", 2));
-		assertThat(this.store.lastEventSeq(RUN_ID)).as("心跳不占业务号").isEqualTo(seqBeforeHeartbeat);
 
-		// delta 入档（B1 裁决 3）：正文可经差量补回
-		assertThat(this.store.archivedTypes(RUN_ID)).containsExactly("start", "delta", "suspended");
-
-		// 新订阅仍可接入：回放全部 + 续收实时帧
 		FrameWire late = new FrameWire();
-		this.out.replayAndAttach(late.emitter(), null, false);
+		this.out.attach(late.emitter());
 		this.out.delta("重连之后");
-		assertThat(late.types()).containsExactly("start", "delta", "suspended", "delta");
+		assertThat(late.types()).containsExactly("delta");
 		assertThat(this.out.subscriberCount()).isEqualTo(1);
 	}
 

@@ -1,6 +1,8 @@
 package com.example.configmgr.ai.tool;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
+import com.example.configmgr.ai.context.ContextEstimator;
+import com.example.configmgr.ai.fact.PendingCard;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.slot.TaskSlots;
 import com.example.configmgr.task.entity.Task;
@@ -11,6 +13,7 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -210,6 +213,157 @@ public class ContextBuilder {
      * 值级定界让模型能一眼分清"哪里是标题、哪里是提示词正文"。全局声明（覆盖任务标题 / 工具返回结果 /
      * 用户上传内容）在主提示的数据安全规则里，见 {@code ResilientChatService.SYSTEM_PROMPT}。
      */
+    /**
+     * 业务现场投影的 token 上限（B7 冻结初值 `C_biz=8192`）。
+     */
+    public static final int BUSINESS_MAX_TOKENS = 8192;
+
+    /**
+     * 结构化收缩后的业务投影：超限时按整项丢弃可选段，不对字符串/JSON/Markdown 硬切；
+     * pendingCard 状态文本始终完整追加在末尾；若 pending 自身超限或最终仍超限则明确失败。
+     */
+    public record BoundedBusiness(String text, boolean shrunk, int estimatedTokens) {
+    }
+
+    public BoundedBusiness buildBoundedBusiness(AiContext ctx, List<PendingCard> pendingCards) {
+        return buildBoundedBusiness(ctx, pendingCards, BUSINESS_MAX_TOKENS);
+    }
+
+    public BoundedBusiness buildBoundedBusiness(AiContext ctx, List<PendingCard> pendingCards, int maxTokens) {
+        if (maxTokens <= 0) {
+            throw new IllegalArgumentException("maxTokens must be positive");
+        }
+        String pending = renderPendingCards(pendingCards);
+        if (ContextEstimator.estimate(pending) > maxTokens) {
+            throw new IllegalStateException("pending cards exceed business token limit maxTokens=" + maxTokens
+                    + " pendingTokens=" + ContextEstimator.estimate(pending));
+        }
+        String base = buildContextMessage(ctx);
+        String full = appendPending(base, pending);
+        int tokens = ContextEstimator.estimate(full);
+        if (tokens <= maxTokens) {
+            return new BoundedBusiness(full, false, tokens);
+        }
+        String shrunkBase = shrinkBusiness(base, pending, maxTokens);
+        if (!fits(shrunkBase, pending, maxTokens)) {
+            throw new IllegalStateException("business projection cannot fit within maxTokens=" + maxTokens);
+        }
+        String shrunk = appendPending(shrunkBase, pending);
+        return new BoundedBusiness(shrunk, true, ContextEstimator.estimate(shrunk));
+    }
+
+    private String shrinkBusiness(String base, String pending, int maxTokens) {
+        String candidate = removeLines(base, line -> line.startsWith("额外上下文:"));
+        if (fits(candidate, pending, maxTokens)) {
+            return candidate;
+        }
+        candidate = removeTaskSlots(candidate);
+        if (fits(candidate, pending, maxTokens)) {
+            return candidate;
+        }
+        candidate = minimalBusiness(candidate);
+        if (fits(candidate, pending, maxTokens)) {
+            return candidate;
+        }
+        for (String prefix : List.of("已选配置项:", "当前步骤:", "状态:", "页面：", "任务:")) {
+            candidate = dropLine(candidate, prefix);
+            if (fits(candidate, pending, maxTokens)) {
+                return candidate;
+            }
+        }
+        return candidate;
+    }
+
+    private static String minimalBusiness(String text) {
+        StringBuilder out = new StringBuilder();
+        for (String line : text.split("\n", -1)) {
+            String kept = null;
+            if (line.startsWith("任务:")) {
+                kept = StringUtils.contains(line, " 标题「")
+                        ? StringUtils.substringBefore(line, " 标题「") : line;
+            } else if (line.startsWith("页面：") || line.startsWith("状态:")
+                    || line.startsWith("当前步骤:") || line.startsWith("已选配置项:")) {
+                kept = line;
+            }
+            if (kept != null) {
+                if (out.length() > 0) {
+                    out.append('\n');
+                }
+                out.append(kept);
+            }
+        }
+        return out.toString();
+    }
+
+    private static String dropLine(String text, String prefix) {
+        return removeLines(text, line -> line.startsWith(prefix));
+    }
+
+    private static boolean fits(String business, String pending, int maxTokens) {
+        return ContextEstimator.estimate(appendPending(business, pending)) <= maxTokens;
+    }
+
+    private static String removeLines(String text, java.util.function.Predicate<String> predicate) {
+        StringBuilder out = new StringBuilder();
+        String[] lines = text.split("\n", -1);
+        for (String line : lines) {
+            if (!predicate.test(line)) {
+                if (out.length() > 0) {
+                    out.append('\n');
+                }
+                out.append(line);
+            }
+        }
+        return out.toString();
+    }
+
+    private static String removeTaskSlots(String text) {
+        StringBuilder out = new StringBuilder();
+        boolean skipping = false;
+        for (String line : text.split("\n", -1)) {
+            if (line.startsWith("任务槽位（")) {
+                skipping = true;
+                continue;
+            }
+            if (skipping && line.startsWith("</workspace_state>")) {
+                skipping = false;
+            }
+            if (skipping) {
+                continue;
+            }
+            if (out.length() > 0) {
+                out.append('\n');
+            }
+            out.append(line);
+        }
+        return out.toString();
+    }
+
+    private static String renderPendingCards(List<PendingCard> pendingCards) {
+        if (CollectionUtils.isEmpty(pendingCards)) {
+            return "";
+        }
+        StringBuilder pending = new StringBuilder();
+        for (PendingCard card : pendingCards) {
+            if (pending.length() > 0) {
+                pending.append('\n');
+            }
+            pending.append("[pending] ").append(card.id()).append('|')
+                    .append(card.type()).append('|').append(card.status().name());
+        }
+        return pending.toString();
+    }
+
+    private static String appendPending(String business, String pending) {
+        if (StringUtils.isEmpty(pending)) {
+            return business;
+        }
+        if (StringUtils.isEmpty(business)) {
+            return pending;
+        }
+        return Strings.CS.endsWith(business, "\n") ? business + pending : business + "\n" + pending;
+    }
+
     public String buildContextMessage(AiContext ctx) {
         StringBuilder sb = new StringBuilder();
         sb.append(WORKSPACE_SECTION_HEADING);

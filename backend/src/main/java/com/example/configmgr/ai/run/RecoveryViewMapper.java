@@ -4,7 +4,6 @@ import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.fact.MessageFact;
 import com.example.configmgr.ai.fact.PartFact;
 import com.example.configmgr.ai.fact.TurnFact;
-import com.example.configmgr.ai.history.SyntheticMessages;
 import com.example.configmgr.ai.history.TranscriptEntries;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
@@ -25,7 +24,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 
 /**
  * B1 turn 事实 → 既有 UI history 载荷形状的唯一展示映射。
@@ -154,8 +152,8 @@ public class RecoveryViewMapper {
     }
 
     /**
-     * assistant metadata 按旧载荷契约 additive 透出；压缩摘要（origin=COMPACTION_SUMMARY）不带 reasoning，
-     * 空正文但带 reasoning/stopped/errorCode 的失败事实仍保留为 ASSISTANT 条目。
+     * assistant metadata 按旧载荷契约 additive 透出；空正文但带 reasoning/stopped/errorCode 的失败事实
+     * 仍保留为 ASSISTANT 条目。
      */
     private static void addHistoryAssistantMetadata(Map<String, Object> item, Map<String, Object> metadata) {
         if (MapUtils.isEmpty(metadata)) {
@@ -165,10 +163,8 @@ public class RecoveryViewMapper {
         if (states instanceof Map<?, ?> map && MapUtils.isNotEmpty(map)) {
             item.put("toolCallStates", map);
         }
-        Object origin = metadata.get("origin");
         Object reasoning = metadata.get(ResilientChatService.REASONING_METADATA_KEY);
-        if (!Objects.equals(SyntheticMessages.ORIGIN_COMPACTION_SUMMARY, origin)
-                && reasoning instanceof String value && StringUtils.isNotBlank(value)) {
+        if (reasoning instanceof String value && StringUtils.isNotBlank(value)) {
             item.put(ResilientChatService.REASONING_METADATA_KEY, value);
         }
         if (BooleanUtils.isTrue(bool(metadata.get("stopped")))) {

@@ -4,14 +4,17 @@ import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.fact.ConversationPurgeGuard;
 import com.example.configmgr.ai.fact.PurgeResult;
 import com.example.configmgr.ai.run.ClaimCoordinator;
+import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.RecoveryCoordinator;
 import com.example.configmgr.ai.run.RecoveryExecutionResult;
+import com.example.configmgr.ai.run.RedisConversationEventStore;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -160,12 +163,46 @@ public class ConversationPurgeService {
 
     private boolean deleteRuntimeKeys(String conversationId) {
         Set<String> runIds = this.runs.sessionRunIds(conversationId, RUN_BATCH_LIMIT);
+        Set<String> keys = new java.util.LinkedHashSet<>();
         for (String runId : CollectionUtils.emptyIfNull(runIds)) {
-            if (!deleteOne(this.runs.xeventsKey(runId)) || !deleteOne(this.runs.runLeaseKey(runId))) {
-                return false;
+            keys.add(this.runs.runLeaseKey(runId));
+            keys.add(RedisConversationEventStore.ackKey(conversationId, runId));
+            keys.add(RedisConversationEventStore.terminalAttemptKey(conversationId, runId));
+            keys.add(RedisConversationEventStore.terminalReceiptKey(conversationId, runId));
+        }
+        keys.addAll(RedisConversationEventStore.perRunKernelKeys(this.redis, conversationId));
+        keys.add(RedisConversationEventStore.eventsKey(conversationId));
+        keys.add(RedisConversationEventStore.snapshotKey(conversationId));
+        keys.add(RedisConversationEventStore.eventTrimKey(conversationId));
+        keys.add(ConversationFactStore.compactionLeaseKey(conversationId));
+        keys.add(ConversationFactStore.compactionLeaseFenceKey(conversationId));
+        String epochKey = LeaseService.epochKeyFor(ConversationFactStore.compactionLeaseKey(conversationId));
+        if (epochKey != null) {
+            keys.add(epochKey);
+        }
+        boolean cleaned = true;
+        for (String key : keys) {
+            if (!deleteVerified(key)) {
+                cleaned = false;
             }
         }
-        return deleteOne(ConversationFactStore.compactionLeaseKey(conversationId));
+        return cleaned;
+    }
+
+    private boolean deleteVerified(String key) {
+        Boolean removed = this.redis.delete(key);
+        if (removed == null) {
+            throw new IllegalStateException("redis delete returned no result key=" + key);
+        }
+        Boolean remains = this.redis.hasKey(key);
+        if (remains == null) {
+            throw new IllegalStateException("redis exists returned no result key=" + key);
+        }
+        if (BooleanUtils.isTrue(remains)) {
+            log.warn("conversation purge residual key remains key={}", key);
+            return false;
+        }
+        return true;
     }
 
     private boolean deleteOne(String key) {

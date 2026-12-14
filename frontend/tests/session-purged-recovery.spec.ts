@@ -35,7 +35,8 @@ const api = vi.hoisted(() => ({
   deleteHistory: vi.fn(),
   frontendToolResult: vi.fn(),
   feedbackSubmit: vi.fn(),
-  confirm: vi.fn()
+  confirm: vi.fn(),
+  conversationSnapshot: vi.fn()
 }))
 
 vi.mock('@/api/ai', () => ({ aiApi: api }))
@@ -111,6 +112,10 @@ beforeEach(() => {
     fn.mockReset()
   }
   api.history.mockResolvedValue({ sessionId: OLD_SESSION, count: 0, messages: [] })
+  api.conversationSnapshot.mockImplementation(async (conversationId: string) => ({
+    conversationId, version: 1, coveredSeq: 0, activeRunId: null, runStatus: 'IDLE',
+    messages: [], pendingCards: []
+  }))
   api.deleteHistory.mockResolvedValue({})
   api.cancel.mockResolvedValue({})
   installIdentityFixture()
@@ -233,7 +238,7 @@ describe('purge 提示后即时人工重发', () => {
     const store = seedPurgedTab()
     api.runsCurrent.mockResolvedValue(emptyCurrent())
     const nextId = await purgeOnce(store, '旧句')
-    const historyBefore = api.history.mock.calls.length
+    const historyBefore = api.conversationSnapshot.mock.calls.length
 
     api.chat.mockResolvedValueOnce(undefined)
     const second = await store.send('新句')
@@ -250,7 +255,7 @@ describe('purge 提示后即时人工重发', () => {
 
     // 作废后的旧 purged attempt 不得在 400ms 到点后运行
     await vi.advanceTimersByTimeAsync(AUTO_RECOVERY_DELAY_MS + 50)
-    expect(api.history.mock.calls.length).toBe(historyBefore)
+    expect(api.conversationSnapshot.mock.calls.length).toBe(historyBefore)
     expect(store.messages.filter((message) => message.role === 'user').map((message) => message.content))
       .toEqual(['新句'])
   })
@@ -288,13 +293,13 @@ describe('purge 提示后即时人工重发', () => {
 
     // A 完成后 claim 必须已释放：普通发送 C 成功且只新增一次 /chat
     ensureSpy.mockRestore()
-    const historyBefore = api.history.mock.calls.length
+    const historyBefore = api.conversationSnapshot.mock.calls.length
     const third = await store.send('C')
     expect(third.outcome).toBe('ok')
     expect(api.chat).toHaveBeenCalledTimes(3)
     expect(api.chat.mock.calls[2]![0]).toMatchObject({ sessionId: nextId, message: 'C' })
     await vi.advanceTimersByTimeAsync(AUTO_RECOVERY_DELAY_MS + 50)
-    expect(api.history.mock.calls.length).toBe(historyBefore)
+    expect(api.conversationSnapshot.mock.calls.length).toBe(historyBefore)
   })
 
   it('history 等其他恢复 operation 在场：仍 not-sent 且不取消 purged', async () => {
@@ -322,7 +327,7 @@ describe('purge 提示后即时人工重发', () => {
     await purgeOnce(store, '旧句')
 
     let releaseHistory: ((value: unknown) => void) | null = null
-    api.history.mockImplementation(() => new Promise((resolve) => {
+    api.conversationSnapshot.mockImplementation(() => new Promise((resolve) => {
       releaseHistory = resolve
     }))
     await vi.advanceTimersByTimeAsync(AUTO_RECOVERY_DELAY_MS)
@@ -333,7 +338,7 @@ describe('purge 提示后即时人工重发', () => {
     expect(api.chat).toHaveBeenCalledTimes(1)
     expect(store.restoringRecovery).toBe(true)
 
-    releaseHistory!({ sessionId: store.sessionId, count: 0, messages: [] })
+    releaseHistory!({ conversationId: store.sessionId, version: 1, coveredSeq: 0, activeRunId: null, runStatus: 'IDLE', messages: [], pendingCards: [] })
     await flushPromises()
     await vi.advanceTimersByTimeAsync(0)
     expect(store.noticeCode).toBeNull()
@@ -351,7 +356,7 @@ describe('purge 提示后即时人工重发', () => {
     const store = seedPurgedTab()
     api.runsCurrent.mockResolvedValue(emptyCurrent())
     const staleSession = await purgeOnce(store, '旧句')
-    const historyBefore = api.history.mock.calls.length
+    const historyBefore = api.conversationSnapshot.mock.calls.length
 
     store.adoptFreshSession()
     api.chat.mockResolvedValueOnce(undefined)
@@ -365,7 +370,7 @@ describe('purge 提示后即时人工重发', () => {
     expect(api.chat.mock.calls[1]![0].sessionId).not.toBe(staleSession)
 
     await vi.advanceTimersByTimeAsync(AUTO_RECOVERY_DELAY_MS + 50)
-    expect(api.history.mock.calls.length).toBe(historyBefore)
+    expect(api.conversationSnapshot.mock.calls.length).toBe(historyBefore)
   })
 
   it('manualRecovery 在场：not-sent、不取消 purged、无新提示', async () => {
@@ -403,10 +408,10 @@ describe('purge 提示后即时人工重发', () => {
     await purgeOnce(store, '旧句')
 
     let rejectHistory: ((error: unknown) => void) | null = null
-    api.history.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+    api.conversationSnapshot.mockImplementationOnce(() => new Promise((_resolve, reject) => {
       rejectHistory = reject
     }))
-    api.history.mockRejectedValue(new Error('history down'))
+    api.conversationSnapshot.mockRejectedValue(new Error('history down'))
     await vi.advanceTimersByTimeAsync(AUTO_RECOVERY_DELAY_MS)
 
     const blocked = await store.send('新句')

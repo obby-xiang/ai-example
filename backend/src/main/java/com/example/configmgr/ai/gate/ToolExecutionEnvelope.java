@@ -35,8 +35,7 @@ import java.util.Objects;
  * 别的实例写的信封一律不认（它的续跑权、租约与 seq 空间都不在本实例手上）；</li>
  * <li><b>只恢复"运行事实"，不伪造审批/台账/认领</b>：信封里没有、也不承载
  * {@code PendingToolCall} 的任何决策态；恢复出的快照不会产生已批准、已执行或已认领的条目；</li>
- * <li><b>不重置序号 / 预算 / 步数</b>：{@link #toolSteps()}、{@link #round()}、
- * {@link #budgetArmedAtMs()}、{@link #budgetSkippedBatches()} 原值带回；{@link #seqFloor()} 只作
+ * <li><b>不重置序号 / 步数</b>：{@link #toolSteps()}、{@link #round()} 原值带回；{@link #seqFloor()} 只作
  * 诊断与续号下界证据，执行点<b>不写</b> {@code ai:seq}（序号只由帧存储发放）。</li>
  * </ol>
  *
@@ -53,8 +52,6 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
                                     @JsonProperty("frozen") RunSnapshot.FrozenParams frozen,
                                     @JsonProperty("round") int round,
                                     @JsonProperty("toolSteps") int toolSteps,
-                                    @JsonProperty("budgetArmedAtMs") @JsonFormat(shape = JsonFormat.Shape.STRING) long budgetArmedAtMs,
-                                    @JsonProperty("budgetSkippedBatches") int budgetSkippedBatches,
                                     @JsonProperty("createdAtMs") @JsonFormat(shape = JsonFormat.Shape.STRING) long createdAtMs,
                                     @JsonProperty("createdBy") String createdBy,
                                     @JsonProperty("seqFloor") @JsonFormat(shape = JsonFormat.Shape.STRING) long seqFloor,
@@ -89,8 +86,8 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
         return new ToolExecutionEnvelope(snapshot.getRunId(), snapshot.getSessionId(), snapshot.getTenantId(),
                 snapshot.getUserId(), snapshot.getProviderId(), snapshot.getModelId(),
                 copyOf(snapshot.getContext()), snapshot.frozenParams(), snapshot.getRound(),
-                snapshot.getToolSteps(), snapshot.getBudgetArmedAtMs(), snapshot.getBudgetSkippedBatches(),
-                snapshot.getCreatedAtMs(), snapshot.getCreatedBy(), Math.max(0L, ObjectUtils.getIfNull(seqFloor, 0L)),
+                snapshot.getToolSteps(), snapshot.getCreatedAtMs(), snapshot.getCreatedBy(),
+                Math.max(0L, ObjectUtils.getIfNull(seqFloor, 0L)),
                 snapshot.getRequestExtraBody(), snapshot.isRequestExtraBodyPresent());
     }
 
@@ -138,18 +135,16 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
         RunSnapshot.FrozenParams frozen = frozenOf(map.get("frozen"));
         int round = intOrZero(map.get("round"));
         int toolSteps = intOrZero(map.get("toolSteps"));
-        long budgetArmedAtMs = longOrZero(map.get("budgetArmedAtMs"));
-        int budgetSkippedBatches = intOrZero(map.get("budgetSkippedBatches"));
         long createdAtMs = longOrZero(map.get("createdAtMs"));
         long seqFloor = longOrZero(map.get("seqFloor"));
         Map<String, Object> requestExtraBody = copyOf(asMap(map.get("requestExtraBody")));
         return new ToolExecutionEnvelope(runId, sessionId, tenantId, userId, providerId, modelId, context, frozen,
-                round, toolSteps, budgetArmedAtMs, budgetSkippedBatches, createdAtMs, createdBy,
-                Math.max(0L, seqFloor), requestExtraBody, requestExtraBodyPresent);
+                round, toolSteps, createdAtMs, createdBy, Math.max(0L, seqFloor), requestExtraBody,
+                requestExtraBodyPresent);
     }
 
     /**
-     * 恢复成一份轮次快照（只含运行事实：身份/上下文/冻结参数与请求扩展/轮次/步数/预算/创建者/创建时刻）。
+     * 恢复成一份轮次快照（只含运行事实：身份/上下文/冻结参数与请求扩展/轮次/步数/创建者/创建时刻）。
      *
      * <p>{@code requestExtraBodyPresent=false} 不是可恢复状态（当前协议在创建快照时恒冻结 presence）：
      * 直接拒绝，绝不恢复成一份"未冻结扩展 ⇒ 续跑继承当前配置"的快照。
@@ -176,8 +171,6 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
         snapshot.setContext(copyOf(this.context));
         snapshot.setRound(this.round);
         snapshot.setToolSteps(this.toolSteps);
-        snapshot.setBudgetArmedAtMs(this.budgetArmedAtMs);
-        snapshot.setBudgetSkippedBatches(this.budgetSkippedBatches);
         snapshot.setCreatedBy(this.createdBy);
         snapshot.setStatus(RunSnapshot.RUNNING);
         // 创建时刻是本轮事实：原值带回（缺省 = 0 时只能落到当前钟，用于诊断）。
@@ -204,8 +197,7 @@ public record ToolExecutionEnvelope(@JsonProperty("runId") String runId,
         return "ToolExecutionEnvelope[runId=" + this.runId + ", sessionId=" + this.sessionId
                 + ", tenantId=" + this.tenantId + ", userId=" + this.userId + ", providerId=" + this.providerId
                 + ", modelId=" + this.modelId + ", contextCount=" + MapUtils.size(this.context) + ", round=" + this.round
-                + ", toolSteps=" + this.toolSteps + ", budgetArmedAtMs=" + this.budgetArmedAtMs
-                + ", budgetSkippedBatches=" + this.budgetSkippedBatches + ", createdAtMs=" + this.createdAtMs
+                + ", toolSteps=" + this.toolSteps + ", createdAtMs=" + this.createdAtMs
                 + ", createdBy=" + this.createdBy + ", seqFloor=" + this.seqFloor + "]";
     }
 

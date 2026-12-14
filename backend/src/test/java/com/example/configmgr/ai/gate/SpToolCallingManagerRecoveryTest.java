@@ -277,7 +277,6 @@ class SpToolCallingManagerRecoveryTest {
 		snapshot.setContext(AiContext.of("import", "IMPORT", "IMPORT", 7L, null).toMap());
 		snapshot.setRound(2);
 		snapshot.setToolSteps(3);
-		snapshot.setBudgetSkippedBatches(2);
 		this.store.save(snapshot);
 		return snapshot;
 	}

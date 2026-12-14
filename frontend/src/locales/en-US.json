@@ -595,6 +595,8 @@
       "compactionFinishedAria": "Context compaction complete",
       "historyLoadFailed": "Earlier messages could not be loaded",
       "recoveryFailed": "The conversation could not continue",
+      "finalizing": "Still wrapping up. Please refresh later.",
+      "finalizingHint": "Content is being saved. Refresh the page later to see the latest result.",
       "reviewRecovery": "Recheck",
       "retryRecovery": "Retry",
       "loadErrorNetwork": "The network is unreachable, so this session could not be read from the server.",

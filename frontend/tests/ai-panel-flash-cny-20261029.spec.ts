@@ -104,6 +104,8 @@ function gatePart(status: ToolPart['status'], requiresAction: boolean): ToolPart
     kind: 'tool',
     seg: 0,
     toolCallId: 'c1',
+    cardId: 'card:c1',
+    cardVersion: 1,
     name: 'start_export',
     kind2: 'CONFIRM',
     status,

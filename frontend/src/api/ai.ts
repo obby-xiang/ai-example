@@ -8,9 +8,23 @@
 import type {AxiosRequestConfig} from 'axios'
 import {defaultTo, isBoolean, isEmpty, isNumber, isObjectLike, isString} from 'lodash'
 import {ApiError, del, get, post} from './http'
-import {reattach, streamChat} from './sse'
+import {streamChat, streamConversationEvents as openConversationEventStream} from './sse'
 import {logCaughtError} from '@/utils/log-caught-error'
-import type {SseFrameHandlers, SseStreamOptions} from './sse'
+import type {
+    ConversationStreamCloseInfo,
+    ConversationStreamHandlers,
+    ConversationStreamOptions,
+    SseFrameHandlers,
+    SseStreamOptions
+} from './sse'
+import {
+    toConversationReplayPage,
+    toConversationSnapshot,
+    type ConversationDelta,
+    type ConversationReplayPage,
+    type ConversationSnapshot
+} from '@/types/sse'
+import {normalizeFeedbackRatings, type FeedbackRating} from '@/utils/feedback'
 import {getActivePinia} from 'pinia'
 import {useWorkspaceStore} from '@/stores/workspace'
 import type {TenantUsersEntry} from '@/utils/ai-identity'
@@ -24,17 +38,13 @@ import type {
     ContextSnapshot,
     AiHistory,
     SessionPurgeResponse,
-    AiRunCurrent,
     ConfirmRequest,
     ConfirmResult,
     FrontendToolClaimAck,
     FrontendToolClaimRequest,
-    FrontendToolReissueAck,
-    FrontendToolReissueRequest,
     FrontendToolResultAck,
     FrontendToolResultRequest,
-    StreamCloseInfo,
-    UiSnapshotView
+    StreamCloseInfo
 } from '@/types/ai'
 
 /** POST /api/ai/chat（SSE 一轮对话；409→SESSION_BUSY 携 runId，503→池饱和/无 key/无 Redis）。 */
@@ -44,15 +54,6 @@ export function chat(
     options?: SseStreamOptions
 ): Promise<StreamCloseInfo> {
     return streamChat(request, handlers, options)
-}
-
-/** GET /api/ai/events/{runId}（reattach：回放状态类帧 + 续收实时帧）。 */
-export function reattachRun(
-    runId: string,
-    handlers?: SseFrameHandlers,
-    options?: SseStreamOptions
-): Promise<StreamCloseInfo> {
-    return reattach(runId, handlers, options)
 }
 
 /**
@@ -241,41 +242,7 @@ export async function health(): Promise<AiHealth> {
 }
 
 /**
- * GET /api/ai/runs/current?sessionId=（T2b-D#3：刷新后挂起快照重建的数据源）。
- * 空态（索引缺失/进程已死/快照已清）为 found=false 的同一个体。
- */
-export function runsCurrent(sessionId: string): Promise<AiRunCurrent> {
-    return get<AiRunCurrent>(`/ai/runs/current?sessionId=${encodeURIComponent(sessionId)}`)
-}
-
-/**
- * GET /api/ai/runs/{runId}/ui-snapshot（唯一恢复快照）。
- *
- * <p>只返回完整快照；读不出/版本不一致由后端回 503 `AI_SNAPSHOT_UNAVAILABLE`，
- * 调用方必须保留现场并明确缺口 —— 不得回退到 history 或 0 锚点。
- */
-export function uiSnapshot(runId: string): Promise<UiSnapshotView> {
-    return get<UiSnapshotView>(`/ai/runs/${encodeURIComponent(runId)}/ui-snapshot`)
-}
-
-/**
- * POST /api/ai/runs/{runId}/frontend-tool-requests/reissue（自动前端工具请求重发）。
- *
- * <p>只对“快照之后仍需执行”的自动工具归档新的 `frontend_tool_request`；
- * `runEpoch`/`snapshotVersion` 是代次事实，服务端据此拒绝过期快照。
- */
-export function reissueFrontendToolRequests(
-    runId: string,
-    request: FrontendToolReissueRequest
-): Promise<FrontendToolReissueAck> {
-    return post<FrontendToolReissueAck>(
-        `/ai/runs/${encodeURIComponent(runId)}/frontend-tool-requests/reissue`,
-        request
-    )
-}
-
-/**
- * POST /api/ai/frontend-tool-claim（自动前端工具认领）。
+ * POST /api/ai/frontend-tool-claim（前端工具认领）。
  *
  * <p>只有 `WON` 允许执行；`LOST`/`STALE`/`CANCELLED` 一律不执行。
  */
@@ -287,7 +254,6 @@ export const aiApi = {
     createSession,
     tenantUsers,
     chat,
-    reattachRun,
     confirm,
     frontendToolResult,
     cancel,
@@ -296,12 +262,17 @@ export const aiApi = {
     getContext,
     deleteHistory,
     health,
-    runsCurrent,
-    uiSnapshot,
-    reissueFrontendToolRequests,
     frontendToolClaim,
     feedbackSubmit,
-    sessionStatus
+    sessionStatus,
+    conversationSnapshot,
+    getConversationSnapshot: conversationSnapshot,
+    conversationEvents,
+    getConversationEvents: conversationEvents,
+    replayConversationEvents: conversationEvents,
+    conversationFeedback,
+    getConversationFeedback: conversationFeedback,
+    conversationStream
 }
 
 /** 会话权威状态（只读，不续 TTL）：EXPIRED/PURGED 需要用户显式新建，UNKNOWN 不得当作过期。 */
@@ -326,17 +297,94 @@ export function sessionStatus(sessionId: string): Promise<SessionStatus | 'UNKNO
     })
 }
 
-/** R-163 T5：赞踩上报（rating ∈ 1/-1/0，0=取消；后端幂等 upsert）。 */
+/** R-163 T5 / B6：赞踩上报（rating ∈ 1/-1/0，0=取消；后端幂等 upsert；不再携带正文 excerpt）。 */
 export interface AiFeedbackRequest {
     messageId: string
     sessionId: string
     rating: 1 | -1 | 0
+    reasonCode?: string
     reason?: string
-    /** 被评价消息正文前 200 字符快照（人工复盘可读摘要）。 */
-    excerpt?: string
 }
 
 /** POST /api/ai/feedback（幂等 upsert；message_id 唯一）。 */
 export function feedbackSubmit(request: AiFeedbackRequest): Promise<{ saved: boolean; cancelled: boolean }> {
     return post<{ saved: boolean; cancelled: boolean }>('/ai/feedback', request)
 }
+
+/** GET /api/ai/conversations/{conversationId}/snapshot（只读 canonical 全量快照）。 */
+export async function conversationSnapshot(conversationId: string): Promise<ConversationSnapshot> {
+    const body = await get<unknown>(`/ai/conversations/${encodeURIComponent(conversationId)}/snapshot`)
+    const snapshot = toConversationSnapshot(body)
+    if (snapshot === null) {
+        throw new ApiError('Invalid conversation snapshot', 0, 'INVALID_CONVERSATION_SNAPSHOT', body)
+    }
+    return snapshot
+}
+
+export interface ConversationEventsOptions {
+    limit?: number
+    expectedVersion?: string | number
+    expectedRunId?: string
+}
+
+/**
+ * GET /api/ai/conversations/{conversationId}/events?cursor=&limit=（只读 ReplayPage）。
+ *
+ * <p>兼容 `(id, cursor, options)` 与 `(id, {cursor, limit, ...})` 两种调用形态。
+ */
+export async function conversationEvents(
+    conversationId: string,
+    cursorOrOptions: string | number | ({cursor?: string | number} & ConversationEventsOptions) = '0',
+    maybeOptions: ConversationEventsOptions = {}
+): Promise<ConversationReplayPage> {
+    const options: {cursor?: string | number} & ConversationEventsOptions = isObjectLike(cursorOrOptions)
+        ? cursorOrOptions as ({cursor?: string | number} & ConversationEventsOptions)
+        : maybeOptions
+    const cursor = isObjectLike(cursorOrOptions) ? options.cursor ?? '0' : cursorOrOptions
+    const query = new URLSearchParams()
+    query.set('cursor', String(cursor))
+    if (isNumber(options.limit) && options.limit > 0) {
+        query.set('limit', String(Math.floor(options.limit)))
+    }
+    if (options.expectedVersion !== undefined && options.expectedVersion !== null) {
+        query.set('expectedVersion', String(options.expectedVersion))
+    }
+    if (isString(options.expectedRunId) && !isEmpty(options.expectedRunId)) {
+        query.set('expectedRunId', options.expectedRunId)
+    }
+    const body = await get<unknown>(
+        `/ai/conversations/${encodeURIComponent(conversationId)}/events?${query.toString()}`
+    )
+    const page = toConversationReplayPage(body)
+    if (page === null) {
+        throw new ApiError('Invalid conversation replay page', 0, 'INVALID_CONVERSATION_REPLAY_PAGE', body)
+    }
+    return page
+}
+
+export type ConversationFeedbackRatings = Record<string, 1 | -1>
+
+/** GET /api/ai/conversations/{conversationId}/feedback（只读 messageId→rating，不读整份 history）。 */
+export async function conversationFeedback(conversationId: string): Promise<ConversationFeedbackRatings> {
+    const body = await get<unknown>(`/ai/conversations/${encodeURIComponent(conversationId)}/feedback`)
+    const normalized = normalizeFeedbackRatings(body)
+    const result: ConversationFeedbackRatings = {}
+    normalized.forEach((rating: FeedbackRating, messageId: string) => {
+        if (rating === 1 || rating === -1) {
+            result[messageId] = rating
+        }
+    })
+    return result
+}
+
+/** GET /api/ai/conversations/{conversationId}/stream?cursor=（SSE 实时 Delta）。 */
+export function conversationStream(
+    conversationId: string,
+    handlers?: ConversationStreamHandlers,
+    options?: ConversationStreamOptions
+): Promise<ConversationStreamCloseInfo> {
+    return openConversationEventStream(conversationId, handlers, options)
+}
+
+/** 便捷别名：会话事件流中的单帧 Delta 工具类型。 */
+export type ConversationEventDelta = ConversationDelta

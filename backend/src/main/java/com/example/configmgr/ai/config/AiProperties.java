@@ -389,17 +389,7 @@ public class AiProperties {
     }
 
     /**
-     * 启动期校验 {@code app.ai.context.*}（与上面两个守卫同一姿态）。
-     *
-     * <p>
-     * 这里的每个坏值都不是"性能降级"，而是<b>判定被静默改写</b>：
-     * <ul>
-     * <li>{@code reserve <= 0} ⇒ 触发线与上下文上限重合，输出空间被压缩判定吃掉；</li>
-     * <li>{@code l1/l2/l3} 非单调 ⇒ 谱系倒挂（L2 比 L1 先到 = 最轻的一级永远不触发）；</li>
-     * <li>{@code chunk-tokens >= reserve} ⇒ 摘要请求自身就可能越窗；</li>
-     * <li>{@code fuse-threshold <= 0} ⇒ 第一次失败即永久熔断（L2/L3 再也不会尝试）。</li>
-     * </ul>
-     * 因此启动即失败并点名键与值。
+     * 启动期校验 {@code app.ai.context.*}（预算冻结值与摘要超时）。
      */
     @PostConstruct
     void verifyContext() {
@@ -407,72 +397,52 @@ public class AiProperties {
         if (context == null) {
             throw new IllegalStateException("app.ai.context section is missing (bound as null); context metering cannot be assembled");
         }
-        if (context.getReserveTokens() <= 0) {
-            throw new IllegalStateException("app.ai.context.reserve-tokens must be > 0 (current = "
-                    + context.getReserveTokens() + "); a zero reserve aligns the trigger with the context limit"
-                    + " and leaves no output space after compaction");
-        }
-        checkPercent("l1-percent", context.getL1Percent());
-        checkPercent("l2-percent", context.getL2Percent());
-        checkPercent("l3-percent", context.getL3Percent());
-        checkPercent("hysteresis-percent", context.getHysteresisPercent());
-        if (!(context.getL1Percent() < context.getL2Percent() && context.getL2Percent() < context.getL3Percent())) {
-            throw new IllegalStateException("app.ai.context l1/l2/l3-percent must be strictly increasing (current = "
-                    + context.getL1Percent() + "/" + context.getL2Percent() + "/" + context.getL3Percent()
-                    + "); inverted thresholds break the level progression and can prevent lighter levels from triggering");
-        }
-        if (context.getHysteresisPercent() > context.getL1Percent()) {
-            throw new IllegalStateException("app.ai.context.hysteresis-percent (" + context.getHysteresisPercent()
-                    + ") must not exceed l1-percent (" + context.getL1Percent()
-                    + "); otherwise compaction immediately satisfies the trigger again and causes oscillation");
-        }
-        if (context.getKeepToolPairs() < 0 || context.getKeepRecentTurns() < 0) {
-            throw new IllegalStateException("app.ai.context.keep-tool-pairs / keep-recent-turns must not be negative (current = "
-                    + context.getKeepToolPairs() + " / " + context.getKeepRecentTurns() + ")");
-        }
+        verifyContextBudget(context);
         verifyContextSummary(context);
     }
 
+    private void verifyContextBudget(Context context) {
+        if (context.getOutputReserveTokens() != 8192 || context.getSafeTokens() != 8192
+                || context.getBusinessMaxTokens() != 8192) {
+            throw new IllegalStateException("app.ai.context frozen budget values changed: outputReserveTokens="
+                    + context.getOutputReserveTokens() + " safeTokens=" + context.getSafeTokens()
+                    + " businessMaxTokens=" + context.getBusinessMaxTokens() + " (frozen 8192/8192/8192)");
+        }
+        if (!Double.isFinite(context.getQ()) || context.getQ() < 0.0d) {
+            throw new IllegalStateException("app.ai.context.q must be finite and >= 0 (current = " + context.getQ() + ")");
+        }
+        if (!Double.isFinite(context.getH()) || context.getH() < 0.0d || context.getH() > 1.0d) {
+            throw new IllegalStateException("app.ai.context.h must be finite and in [0,1] (current = " + context.getH() + ")");
+        }
+        if (context.getM() < 0) {
+            throw new IllegalStateException("app.ai.context.m must be >= 0 (current = " + context.getM() + ")");
+        }
+        if (hasAnyPrice(context) && StringUtils.isBlank(context.getCostPriceSource())) {
+            throw new IllegalStateException("app.ai.context.costPriceSource is required when explicit compaction prices are configured");
+        }
+        for (Double price : new Double[]{context.getCacheReadMultiplier(), context.getCacheWriteMultiplier(),
+                context.getSummaryOutputPriceRatio(), context.getFixedCost()}) {
+            if (price != null && (!Double.isFinite(price) || price < 0.0d)) {
+                throw new IllegalStateException("app.ai.context compaction price values must be finite and >= 0");
+            }
+        }
+    }
+
+    private static boolean hasAnyPrice(Context context) {
+        return context.getCacheReadMultiplier() != null || context.getCacheWriteMultiplier() != null
+                || context.getSummaryOutputPriceRatio() != null || context.getFixedCost() != null;
+    }
+
     private void verifyContextSummary(Context context) {
-        if (context.getChunkTokens() <= 0) {
-            throw new IllegalStateException("app.ai.context.chunk-tokens must be > 0 (current = " + context.getChunkTokens()
-                    + "); zero-sized summary chunks cause unbounded recursion");
-        }
-        if (context.getChunkTokens() >= context.getReserveTokens()) {
-            // 类注与 NUMSPEC 都承诺"分块 < 预留"，无闸则承诺与实现不一致。
-            // 摘要本身也是一次模型请求：分块 ≥ 预留时，摘要请求会挤掉输出空间（越窗 ⇒ 失败 ⇒ 熔断）。
-            throw new IllegalStateException("app.ai.context.chunk-tokens (" + context.getChunkTokens()
-                    + ") must be smaller than reserve-tokens (" + context.getReserveTokens()
-                    + "); summary input chunks must not consume the output reserve and overflow the context window");
-        }
         if (context.getSummaryTimeout() == null || context.getSummaryTimeout().isZero()
                 || context.getSummaryTimeout().isNegative()) {
             throw new IllegalStateException("app.ai.context.summary-timeout must be > 0 (current = "
-                    + context.getSummaryTimeout() + "); zero/negative values disable summary timeouts and starve the circuit-breaker criterion");
-        }
-        if (context.getFuseThreshold() <= 0) {
-            throw new IllegalStateException("app.ai.context.fuse-threshold must be > 0 (current = " + context.getFuseThreshold()
-                    + "); 0 opens the circuit on the first failure and prevents all later L2/L3 attempts");
-        }
-        if (context.getFuseCooldown() == null || context.getFuseCooldown().isZero()
-                || context.getFuseCooldown().isNegative()) {
-            throw new IllegalStateException("app.ai.context.fuse-cooldown must be > 0 (current = " + context.getFuseCooldown()
-                    + "); a zero cooldown keeps the circuit half-open and defeats the breaker");
+                    + context.getSummaryTimeout() + "); zero/negative values disable summary timeouts");
         }
     }
 
     /**
-     * 启动期校验 {@code app.ai.memory.*}（与 {@link #verifyContext()} 同一姿态）。
-     *
-     * <p>
-     * 这里的每个坏值都不是"性能降级"，而是<b>窗口判定被静默改写</b>：
-     * <ul>
-     * <li>{@code min-messages > max-messages} ⇒ 两套兜底互相打穿：上限想裁到 40、下限要求留 60，
-     * 结果是"配了上限但永远不生效"；</li>
-     * <li>{@code token-budget < 0} ⇒ 每一轮都判"越线"，历史被钉死在最近几条上；</li>
-     * <li>{@code min-messages <= 0} ⇒ 没有下限，预算可以把窗口压到只剩最后一个 turn（失忆）。</li>
-     * </ul>
-     * {@code token-budget = 0} 是<b>合法</b>的逃生门：关闭预算、只按条数。
+     * 启动期校验 {@code app.ai.memory.*}。
      */
     @PostConstruct
     void verifyMemory() {
@@ -480,36 +450,9 @@ public class AiProperties {
         if (memory == null) {
             throw new IllegalStateException("app.ai.memory section is missing (bound as null); the memory window cannot be assembled");
         }
-        if (memory.getTokenBudget() < 0) {
-            throw new IllegalStateException("app.ai.memory.token-budget must not be negative (current = " + memory.getTokenBudget()
-                    + "); 0 disables the token budget and uses only message counts, while negative values exceed the budget on every turn");
-        }
-        if (memory.getMinMessages() <= 0) {
-            throw new IllegalStateException("app.ai.memory.min-messages must be > 0 (current = " + memory.getMinMessages()
-                    + "); a zero lower bound lets the budget reduce the window to only the last turn");
-        }
         if (memory.getMaxMessages() <= 0) {
             throw new IllegalStateException("app.ai.memory.max-messages must be > 0 (current = " + memory.getMaxMessages()
                     + "); a zero message limit leaves the standard window empty");
-        }
-        if (memory.getMinMessages() > memory.getMaxMessages()) {
-            throw new IllegalStateException("app.ai.memory.min-messages (" + memory.getMinMessages()
-                    + ") must not exceed max-messages (" + memory.getMaxMessages()
-                    + "); conflicting bounds disable the upper limit and leave only the token budget");
-        }
-        if (memory.getMinMessages() == memory.getMaxMessages()) {
-            // 默认 min = max = 40 不是坏配置（条数钉死是明确口径），但必须诚实告知它的实际语义：
-            // token 预算只能推动工具结果清理（ContextCompactor 的 L1），按 turn 整轮淘汰不可达。
-            // 不在这里擅自降低下限（那会改变用户可见工作上下文的轮数）。
-            log.warn("app.ai.memory.min-messages == max-messages ({}): message count is pinned, so the token budget can only reach"
-                    + " tool-result cleanup (ContextCompactor L1) and whole-turn eviction is unreachable; set min-messages below"
-                    + " max-messages to enable turn trimming", memory.getMinMessages());
-        }
-    }
-
-    private static void checkPercent(String key, int value) {
-        if (value < 0 || value > 100) {
-            throw new IllegalStateException("app.ai.context." + key + " must be within 0-100 (current = " + value + ")");
         }
     }
 
@@ -608,42 +551,9 @@ public class AiProperties {
     public static class Memory {
 
         /**
-         * 条数上限（官方 {@code MessageWindowChatMemory} 的窗口大小；默认 40）。
-         *
-         * <p>它作为<b>兜底</b>：主判据是 {@link #tokenBudget}，本键负责"预算没越线时
-         * 也别无限长"这一半（40 与调研区间 40–60 的下沿一致，取小 = 省 token 优先且不放大既有窗口）。
+         * 官方 {@code MessageWindowChatMemory} 的窗口条数上限（默认 40）。
          */
         private int maxMessages = 40;
-
-        /**
-         * 历史 token 预算（默认 48000；{@code 0} = 关闭，只按条数）。
-         *
-         * <p>只算<b>记忆窗口里的历史</b>（system 人设/工作区快照与工具 schema 不在内 —— 它们在请求侧
-         * 单列，见 {@code ContextEstimator#estimateMessages} 跳过 SYSTEM 的口径）。取值依据 =
-         * 调研《调研-上下文统计与压缩业界惯例-2026-10-21》：历史预算区间 32k–48k，取上限（本仓工具结果
-         * 偏大、单轮回环多，取下沿会频繁淘汰）；与模型行的 {@code ai_model.max_context} 不是一个东西：
-         * 后者是整请求上限、压缩谱系的分母，本键是"读进来的历史该有多长"。
-         */
-        private int tokenBudget = 48000;
-
-        /**
-         * 条数下限（默认 40，与 {@link #maxMessages} 同值）：token 预算淘汰时至少要留住的消息条数。
-         *
-         * <p>防的是"预算把窗口压到只剩最后一轮"—— 那不是省 token，是失忆。最后一轮本身永不被淘汰
-         * （见 {@code MemoryWindow}），故下限只在"前缀还有可淘汰的轮次"时起作用。
-         *
-         * <p><b>为什么是 40 且与上限同值</b>（2026-10-22 用户裁「业界主流的来吧，40」）：口径 = 条数
-         * 40 条不动、超预算靠<b>清旧工具结果</b>消化；turn 淘汰只在"清完仍超 <b>且</b>条数 &gt; 40"时
-         * 发生（min = max = 40 的实际语义 —— 窗口是"40 条的滑动历史"，预算只决定这 40 条里有多少工具
-         * 结果还留着原文）。业界调研区间"保留最近 3–8 轮"是按轮算，本仓按条计（一轮提问+回答 = 2 条），
-         * 40 条 ≈ 20 轮 ≈ 调研区间上限的 2–6 倍 —— 48k 预算才是真正起作用的那个维度。
-         *
-         * <p>工具结果清理已经收敛到 {@code ContextCompactor}（唯一的
-         * mutator），{@code MemoryWindow} 不再清内容、只做整轮淘汰；因此 min = max 时 token 预算
-         * <b>只能触发一次 L1 清理</b>，按轮淘汰确实不可达。默认值保持不变（不降 12、
-         * 不新开放额外裁轮行为），启动期由 {@link #verifyMemory()} WARN 一次。
-         */
-        private int minMessages = 40;
 
     }
 
@@ -1286,19 +1196,11 @@ public class AiProperties {
     }
 
     /**
-     * 上下文计量与压缩。
-     *
-     * <p>
-     * <b>键名纪律（NUMSPEC）</b>：本段每个数字都在 {@code docs/evidence/补档-NUMSPEC-清单总账.md}
-     * 逐行登记了依据 —— "为什么是 13000 / 70-80-95 / 60"这些结论不能只活在代码注释里。
+     * 上下文预算与摘要配置。
      *
      * <p>
      * <b>分母不是本段配置</b>：上下文上限只有一个来源 {@code ai_model.max_context}；模型行未声明
-     * （或调用方没有 provider 身份）时上限为"未知"，不做比例判定。本段只调预留缓冲与谱系阈值。
-     *
-     * <p>
-     * <b>启动期校验</b>见 {@link AiProperties#verifyContext()}：与 SSE 段同一姿态 ——
-     * 0/负值不是"性能降级"而是语义被静默改写。
+     * （或调用方没有 provider 身份）时上限为"未知"。
      *
      * <p>
      * <b>摘要模型</b>：压缩只使用本轮同一供应商、同一模型（{@code ProviderRuntime}），不存在独立摘要模型配置。
@@ -1309,73 +1211,64 @@ public class AiProperties {
     public static class Context {
 
         /**
-         * 预留缓冲（默认 13000 token）。
-         *
-         * <p>依据 = 调研 §① Claude Code 的 13K 预留缓冲；覆盖 {@code max-tokens 8192} 输出空间
-         * + 一轮工具回环余量。比例阈值对 {@code limit − reserve} 取比；128K 下 L3@95% 在 13K
-         * 预留之外仍余 5.75K，预留本身覆盖默认输出空间。
-         *
-         * <p><b>实际生效值是"按窗口收口后"的值</b> —— 判定侧一律经
-         * {@code ContextTrigger#effectiveReserve(limit, reserve)} 取 {@code min(本值, 窗口/2)}。
-         * 理由：本值是<b>绝对额度</b>，在窗口只比它大一点的小模型上（如 15000）会把分母压成 2000，
-         * 任何请求都判成越线（退化分母）。128K 下收口前后逐字相同（{@code min(13000, 64000)}）。
-         */
-        private int reserveTokens = 13000;
-
-        /**
-         * L1（工具结果清除）触发线（对 {@code limit − reserve} 的百分比）。
-         */
-        private int l1Percent = 70;
-
-        /**
-         * L2（滑窗 + 递归摘要）触发线。
-         */
-        private int l2Percent = 80;
-
-        /**
-         * L3（硬截断兜底）触发线。
-         */
-        private int l3Percent = 95;
-
-        /**
-         * 滞回线（默认 60）：压缩完成后<b>可压缩历史</b>占 {@code limit − 有效预留} 的比例 &lt; 60%
-         * 才允许再次触发（先扣掉不可压缩的 system + tools，且分母与触发同一口径 ——
-         * 否则大固定前缀会把 L2/L3 永久锁死，见 {@code ContextTrigger#hysteresisUnlocked}）。
-         *
-         * <p>依据 = 调研 Q4"压缩到 60% 以下才允许再次触发"；防的是"压一次不够、立刻再压"的抖动链
-         * （每次压缩都要改写前缀 ⇒ 缓存整段重建）。
-         */
-        private int hysteresisPercent = 60;
-
-        /**
-         * 最近多少对工具结果不清理（L1 的 pin；调研"保留最近 3–5 对"取上限 = 保守）。
-         */
-        private int keepToolPairs = 5;
-
-        /**
-         * 最近多少轮逐字保留（L2 的 pin；调研"保留最近 6–8 轮"取下限 = 省 token 优先）。
-         */
-        private int keepRecentTurns = 6;
-
-        /**
-         * 摘要分块大小（token）。必须小于 {@link #reserveTokens}，保证摘要请求自身不越窗。
-         */
-        private int chunkTokens = 8000;
-
-        /**
-         * 一次摘要请求的硬上限（失败即熔断路径，不回退到截断）。
+         * 一次摘要请求的硬上限。
          */
         private Duration summaryTimeout = Duration.ofSeconds(60);
 
         /**
-         * 连续失败多少次熔断（调研 §①"连续失败 3 次熔断"）。
+         * B7 冻结输出预留 O（显式 max_tokens=8192，不得改）。
          */
-        private int fuseThreshold = 3;
+        private int outputReserveTokens = 8192;
 
         /**
-         * 熔断冷却窗（到点半开重试一次，失败重新计数 —— 不升指数，避免长尾锁死）。
+         * B7 冻结安全余量 C_safe=8192（不得改）。
          */
-        private Duration fuseCooldown = Duration.ofMinutes(10);
+        private int safeTokens = 8192;
+
+        /**
+         * B7 冻结业务现场初始上限 C_biz=8192（实际扣减按投影 token，不得改初始上限）。
+         */
+        private int businessMaxTokens = 8192;
+
+        /**
+         * B7 压缩成本输入 q：摘要输入价相对主模型输入价倍率（double，>=0，冻结初值 1.0）。
+         */
+        private double q = 1.0d;
+
+        /**
+         * B7 压缩成本输入 h：未来 m 轮缓存命中期望比例（0..1，冻结初值 0.0）。
+         */
+        private double h = 0.0d;
+
+        /**
+         * B7 压缩成本输入 m：压缩后剩余轮次（int，冻结初值 10）。
+         */
+        private int m = 10;
+
+        /**
+         * 缓存读倍率 rho_r；必须来自显式可审计配置/实测，未配置为 null（缺价格走 RECALIBRATION）。
+         */
+        private Double cacheReadMultiplier;
+
+        /**
+         * 缓存写倍率 rho_w；未显式配置为 null。
+         */
+        private Double cacheWriteMultiplier;
+
+        /**
+         * 摘要输出价相对摘要输入价倍率；未显式配置为 null。
+         */
+        private Double summaryOutputPriceRatio;
+
+        /**
+         * 固定成本 λ（以主模型输入价为 1 的相对单位）；未显式配置为 null。
+         */
+        private Double fixedCost;
+
+        /**
+         * 价格配置来源说明（官方价格页 URL+抓取日期或实测依据），配置价格时必填。
+         */
+        private String costPriceSource;
 
     }
 

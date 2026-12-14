@@ -121,6 +121,22 @@ export function writeFeedbackCache(
   }
 }
 
+/** 身份/会话切换时清空旧现场的赞踩缓存（只删精确现场键，不整份 clear）。 */
+export function clearFeedbackCache(
+  identity: Pick<AiIdentity, 'tenantId' | 'userId'> | null | undefined,
+  sessionId: string | null | undefined
+): void {
+  const key = feedbackStorageKey(identity, sessionId)
+  if (key === null) {
+    return
+  }
+  try {
+    window.sessionStorage.removeItem(key)
+  } catch (error) {
+    console.warn('[ui] feedback cache clear failed', error instanceof Error ? error.name : typeof error)
+  }
+}
+
 /**
  * 失败回滚：仅当旧缓存里该消息仍是本次点击写入的乐观值，才把它改回点击前值（或删除）。
  *
@@ -148,6 +164,59 @@ export function rollbackFeedbackCache(
     cached.set(messageId, previous)
   }
   writeFeedbackCache(identity, sessionId, cached)
+}
+
+/**
+ * 归一化服务端只读 feedback 响应（`messageId→rating`）为本地覆盖层。
+ *
+ * <p>兼容裸对象、Map、`{feedbacks}`/`{data}` 信封与 `{messageId,rating}` 数组；只接受 1/-1，
+ * 其它值（含取消 0、脏数据）一律丢弃，避免把未知值写进缓存或面板。
+ */
+export function normalizeFeedbackRatings(raw: unknown): Map<string, FeedbackRating> {
+  const normalized = new Map<string, FeedbackRating>()
+  const absorb = (value: unknown): void => {
+    if (value instanceof Map) {
+      value.forEach((rating, messageId) => {
+        if (typeof messageId === 'string' && !isEmpty(messageId) && (rating === 1 || rating === -1)) {
+          normalized.set(messageId, rating)
+        }
+      })
+      return
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (!isPlainObject(item)) {
+          continue
+        }
+        const itemRecord = item as Record<string, unknown>
+        const messageId = itemRecord.messageId
+        const rating = itemRecord.rating
+        if (typeof messageId === 'string' && !isEmpty(messageId) && (rating === 1 || rating === -1)) {
+          normalized.set(messageId, rating as FeedbackRating)
+        }
+      }
+      return
+    }
+    if (!isPlainObject(value)) {
+      return
+    }
+    const record = value as Record<string, unknown>
+    if (isPlainObject(record.feedbacks)) {
+      absorb(record.feedbacks)
+      return
+    }
+    if (isPlainObject(record.data)) {
+      absorb(record.data)
+      return
+    }
+    for (const [messageId, rating] of Object.entries(record)) {
+      if (!isEmpty(messageId) && (rating === 1 || rating === -1)) {
+        normalized.set(messageId, rating as FeedbackRating)
+      }
+    }
+  }
+  absorb(raw)
+  return normalized
 }
 
 /**

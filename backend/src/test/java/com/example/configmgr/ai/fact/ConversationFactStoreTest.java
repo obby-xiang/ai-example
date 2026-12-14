@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.fact;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.run.ClaimToken;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
@@ -60,13 +61,34 @@ class ConversationFactStoreTest {
         throw last;
     }
 
-    private void putSummary(String conversationId, SummaryView view) {
-        this.store.putSummaryView(conversationId, view, this.store.currentEpoch(conversationId));
+    private static SummaryView view(String id, long seq, String content) {
+        return new SummaryView(id, 0L, seq, "hash-" + id, "m", "v1", SummaryView.ACTIVE,
+                1L, 1L, CLOCK.instant(), "AUTO", content);
     }
 
-    private void advanceSummary(String conversationId, long seq) {
-        this.store.advanceSummaryCoveredSeq(conversationId, seq,
-                this.store.currentEpoch(conversationId));
+    private void putSummary(String conversationId, SummaryView view) {
+        long epoch = this.store.currentEpoch(conversationId);
+        java.util.Map<String, String> summary = this.redis.hashes.getOrDefault(
+                ConversationFactStore.summaryKey(conversationId), java.util.Map.of());
+        long expectedVersion = 0L;
+        String activeId = summary.get("activeId");
+        if (activeId != null) {
+            try {
+                java.util.Map<?, ?> active = com.example.configmgr.ai.config.ProtocolJson.READER
+                        .forType(java.util.Map.class).readValue(summary.get("v:" + activeId));
+                expectedVersion = ((Number) active.get("version")).longValue();
+            } catch (Exception ex) {
+                throw new IllegalStateException(ex);
+            }
+        }
+        this.redis.strings.put(ConversationFactStore.compactionLeaseKey(conversationId), "1|test");
+        this.redis.strings.put(ConversationFactStore.compactionLeaseFenceKey(conversationId), "1");
+        SummaryView candidate = new SummaryView(view.summaryId(), expectedVersion + 1L,
+                view.summaryCoveredSeq(), view.coveredHash(), view.model(), view.promptVersion(),
+                SummaryView.ACTIVE, view.inputTokens(), view.outputTokens(), view.createdAt(),
+                view.reason(), view.content());
+        this.store.publishSummary(conversationId, candidate, expectedVersion, epoch,
+                new ClaimToken("test", 1L, CLOCK.instant()));
     }
 
     private void putFeedbackCurrent(String conversationId, FeedbackFact feedback) {
@@ -125,19 +147,15 @@ class ConversationFactStoreTest {
         append("conv-s", new TurnFact("turn-s", 0L, 1L, null, t0, "DONE",
                 List.of(new MessageFact("m1", 1L, "user", "FINAL",
                         List.of(new PartFact("p1", 1, "text", "hello"))))));
-        SummaryView view = new SummaryView("s1", 1L, "deepseek", "v1", false, t0, "summary-text");
-
-        putSummary("conv-s", view);
+        putSummary("conv-s", view("s1", 1L, "summary-text"));
         assertThat(this.store.load("conv-s").turns()).hasSize(1);
         assertThat(this.store.load("conv-s").turns().get(0).messages().get(0).parts().get(0).payload())
                 .isEqualTo("hello");
         assertThat(this.store.load("conv-s").summaryView().summaryCoveredSeq()).isEqualTo(1L);
 
-        advanceSummary("conv-s", 1L);
-        assertThat(this.store.load("conv-s").summaryView().summaryCoveredSeq()).isEqualTo(1L);
-        advanceSummary("conv-s", 2L);
-
+        putSummary("conv-s", view("s2", 2L, "summary-2"));
         assertThat(this.store.load("conv-s").summaryView().summaryCoveredSeq()).isEqualTo(2L);
+        assertThat(this.store.load("conv-s").summaryView().summaryId()).isEqualTo("s2");
         assertThat(this.store.load("conv-s").turns().get(0).messages().get(0).parts().get(0).payload())
                 .isEqualTo("hello");
     }
@@ -290,7 +308,7 @@ class ConversationFactStoreTest {
     void sessionKeysShareSlotAndCarryTieredTtl() {
         Instant t0 = CLOCK.instant();
         append("conv-k", new TurnFact("turn-k", 0L, 1L, null, t0, "DONE", List.of()));
-        putSummary("conv-k", new SummaryView("s-k", 0L, "m", "v1", false, t0, "x"));
+        putSummary("conv-k", view("s-k", 1L, "x"));
         putFeedbackCurrent("conv-k", new FeedbackFact("f-k", "m1", 1, "r", t0));
         putPendingCurrent("conv-k", new PendingCardFact("card-k", "CONFIRM", "run-1",
                 "turn-k", 1, PendingStatus.PENDING, t0));
@@ -319,12 +337,11 @@ class ConversationFactStoreTest {
     void putSummaryViewCannotMoveCoveredSeqBackward() {
         Instant t0 = CLOCK.instant();
         append("conv-sb", new TurnFact("turn-sb", 0L, 1L, null, t0, "DONE", List.of()));
-        putSummary("conv-sb",
-                new SummaryView("s1", 3L, "m", "v1", false, t0, "new"));
+        putSummary("conv-sb", view("s1", 3L, "new"));
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> putSummary("conv-sb",
-                        new SummaryView("s2", 2L, "m", "v1", false, t0, "old")))
-                .isInstanceOf(IllegalArgumentException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> putSummary("conv-sb", view("s2", 2L, "old")))
+                .isInstanceOfSatisfying(FactAccessException.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.CONFLICT));
         assertThat(this.store.load("conv-sb").summaryView().summaryCoveredSeq()).isEqualTo(3L);
     }
 
@@ -343,8 +360,8 @@ class ConversationFactStoreTest {
                         new TurnFact("turn-e2", 0L, 1L, null, t0, "DONE", List.of())))
                 .isInstanceOfSatisfying(FactAccessException.class,
                         ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.EXPIRED));
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> expired.putSummaryView("conv-e",
-                        new SummaryView("s", 1L, "m", "v1", false, t0, "x"), 1L))
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> expired.publishSummary("conv-e",
+                        view("s", 1L, "x"), 0L, 1L, new ClaimToken("test", 1L, t0)))
                 .isInstanceOfSatisfying(FactAccessException.class,
                         ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.EXPIRED));
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> expired.putFeedback("conv-e",
@@ -371,7 +388,7 @@ class ConversationFactStoreTest {
     void guardBlocksEveryWriteAndKeepsOldFeedback() {
         Instant t0 = CLOCK.instant();
         append("conv-g", new TurnFact("turn-g", 0L, 1L, null, t0, "DONE", List.of()));
-        putSummary("conv-g", new SummaryView("s", 1L, "m", "v1", false, t0, "old"));
+        putSummary("conv-g", view("s", 1L, "old"));
         putFeedbackCurrent("conv-g", new FeedbackFact("f", "m1", 1, "old", t0));
         putPendingCurrent("conv-g", new PendingCardFact("card-g", "CONFIRM", "r", "turn-g",
                 1, PendingStatus.PENDING, t0));
@@ -383,8 +400,7 @@ class ConversationFactStoreTest {
                         new TurnFact("turn-g2", 0L, 1L, null, t0, "DONE", List.of())))
                 .isInstanceOfSatisfying(FactAccessException.class,
                         ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.PURGING));
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> putSummary("conv-g",
-                        new SummaryView("s2", 2L, "m", "v1", false, t0, "new")))
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> putSummary("conv-g", view("s2", 2L, "new")))
                 .isInstanceOfSatisfying(FactAccessException.class,
                         ex -> assertThat(ex.reason()).isEqualTo(FactAccessException.Reason.PURGING));
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> putFeedbackCurrent("conv-g",
@@ -415,8 +431,7 @@ class ConversationFactStoreTest {
                 .isInstanceOfSatisfying(FactAccessException.class,
                         ex -> assertThat(ex.reason())
                                 .isEqualTo(FactAccessException.Reason.SCHEMA_UNSUPPORTED));
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> putSummary("conv-sv",
-                        new SummaryView("s", 1L, "m", "v1", false, t0, "x")))
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> putSummary("conv-sv", view("s", 1L, "x")))
                 .isInstanceOfSatisfying(FactAccessException.class,
                         ex -> assertThat(ex.reason())
                                 .isEqualTo(FactAccessException.Reason.SCHEMA_UNSUPPORTED));
@@ -713,7 +728,7 @@ class ConversationFactStoreTest {
         append("conv-go", new TurnFact("turn-go", 0L, 1L, null, t0, "DONE", List.of()));
         putPendingCurrent("conv-go", new PendingCardFact("card-go", "CONFIRM", "r", "turn-go",
                 1, PendingStatus.PENDING, t0));
-        putSummary("conv-go", new SummaryView("s", 0L, "m", "v1", false, t0, "x"));
+        putSummary("conv-go", view("s", 1L, "x"));
         putFeedbackCurrent("conv-go", new FeedbackFact("f", "m1", 1, "x", t0));
         this.redis.hash(ConversationFactStore.artifactRefsKey("conv-go")).put("file-1", "{}");
         long epoch = this.store.currentEpoch("conv-go");

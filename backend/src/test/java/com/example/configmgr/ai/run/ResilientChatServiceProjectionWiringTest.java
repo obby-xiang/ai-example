@@ -45,9 +45,7 @@ class ResilientChatServiceProjectionWiringTest {
         when(contextBuilder.buildContextMessage(org.mockito.ArgumentMatchers.any()))
                 .thenReturn("task-view");
         ConversationFactStore factStore = mock(ConversationFactStore.class);
-        when(factStore.loadTail(org.mockito.ArgumentMatchers.anyString(),
-                org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anySet()))
-                .thenReturn(ConversationSnapshot.empty("conv-1"));
+        when(factStore.load("conv-1")).thenReturn(ConversationSnapshot.empty("conv-1"));
         when(factStore.listPending("conv-1")).thenReturn(List.of(
                 new PendingCard("card-1", "CONFIRM", PendingStatus.PENDING)));
         ResilientChatService service = new ResilientChatService(null, null, null, null, null,
@@ -58,8 +56,7 @@ class ResilientChatServiceProjectionWiringTest {
         String text = service.workspaceStateText(new AiContext(), "conv-1");
 
         assertThat(text).contains("task-view", "card-1|CONFIRM|PENDING");
-        verify(factStore).loadTail(org.mockito.ArgumentMatchers.eq("conv-1"),
-                org.mockito.ArgumentMatchers.eq(11), org.mockito.ArgumentMatchers.eq(java.util.Set.of()));
+        verify(factStore).load("conv-1");
         verify(factStore).listPending("conv-1");
     }
 
@@ -69,9 +66,7 @@ class ResilientChatServiceProjectionWiringTest {
         when(contextBuilder.buildContextMessage(org.mockito.ArgumentMatchers.any()))
                 .thenReturn("task-view");
         ConversationFactStore factStore = mock(ConversationFactStore.class);
-        when(factStore.loadTail(org.mockito.ArgumentMatchers.anyString(),
-                org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anySet()))
-                .thenThrow(new IllegalStateException("store down"));
+        when(factStore.load("conv-1")).thenThrow(new IllegalStateException("store down"));
         ResilientChatService service = new ResilientChatService(null, null, null, null, null,
                 contextBuilder, null, new AiProperties(), null, null, null);
         ReflectionTestUtils.setField(service, "conversationFactStore", factStore);
@@ -92,8 +87,7 @@ class ResilientChatServiceProjectionWiringTest {
                 Instant.parse("2026-12-13T00:00:00Z"), "DONE",
                 List.of(new MessageFact("m1", 1L, "user", "FINAL",
                         List.of(new PartFact("p1", 1, "text", "hello")))));
-        when(factStore.loadTail(org.mockito.ArgumentMatchers.eq("conv-1"),
-                org.mockito.ArgumentMatchers.eq(11), org.mockito.ArgumentMatchers.eq(java.util.Set.of("turn-1"))))
+        when(factStore.load("conv-1"))
                 .thenReturn(new ConversationSnapshot("conv-1", 1L, 101L,
                 Instant.now(), Instant.now(), Instant.now(), "ACTIVE", 1, 2L,
                 List.of(turn), null, List.of()));
@@ -119,7 +113,7 @@ class ResilientChatServiceProjectionWiringTest {
         assertThat(projection.messages().getLast().content()).isEqualTo("now");
         assertThat(projection.messages().getLast().role()).isEqualTo("user");
         assertThat(projection.tools()).containsExactly("tool-a", "tool-b");
-        verify(factStore).loadTail("conv-1", 11, java.util.Set.of("turn-1"));
+        verify(factStore).load("conv-1");
         verify(factStore).listPending("conv-1");
         verifyNoInteractions(chatMemory);
     }
@@ -130,9 +124,7 @@ class ResilientChatServiceProjectionWiringTest {
         when(contextBuilder.buildContextMessage(org.mockito.ArgumentMatchers.any()))
                 .thenReturn("task-view");
         ConversationFactStore factStore = mock(ConversationFactStore.class);
-        when(factStore.loadTail(org.mockito.ArgumentMatchers.anyString(),
-                org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anySet()))
-                .thenThrow(new IllegalStateException("store down"));
+        when(factStore.load("conv-1")).thenThrow(new IllegalStateException("store down"));
         ResilientChatService service = new ResilientChatService(null, null, null, null,
                 null, contextBuilder, null, new AiProperties(), null, null, null);
         ReflectionTestUtils.setField(service, "conversationFactStore", factStore);
@@ -185,7 +177,7 @@ class ResilientChatServiceProjectionWiringTest {
                 org.mockito.ArgumentMatchers.any(TurnFact.class))).thenReturn(2L);
         when(factStore.putPending(org.mockito.ArgumentMatchers.eq("conv-1"),
                 org.mockito.ArgumentMatchers.any(com.example.configmgr.ai.fact.PendingCardFact.class),
-                org.mockito.ArgumentMatchers.eq(2L))).thenReturn(3L);
+                org.mockito.ArgumentMatchers.eq(2L), org.mockito.ArgumentMatchers.isNull())).thenReturn(3L);
         RunStore runStore = mock(RunStore.class);
         RunSnapshot snapshot = new RunSnapshot();
         snapshot.setTenantId(1L);
@@ -209,7 +201,7 @@ class ResilientChatServiceProjectionWiringTest {
         org.mockito.ArgumentCaptor<com.example.configmgr.ai.fact.PendingCardFact> captor =
                 org.mockito.ArgumentCaptor.forClass(com.example.configmgr.ai.fact.PendingCardFact.class);
         verify(factStore).putPending(org.mockito.ArgumentMatchers.eq("conv-1"), captor.capture(),
-                org.mockito.ArgumentMatchers.eq(2L));
+                org.mockito.ArgumentMatchers.eq(2L), org.mockito.ArgumentMatchers.isNull());
         assertThat(captor.getValue().toolCallId()).isEqualTo("call-x");
         assertThat(captor.getValue().cardId()).isEqualTo("tool:call-x");
     }
@@ -224,8 +216,7 @@ class ResilientChatServiceProjectionWiringTest {
                 Instant.parse("2026-12-13T00:00:00Z"), "DONE",
                 List.of(new MessageFact("m1", 1L, "user", "FINAL",
                         List.of(new PartFact("p1", 1, "text", "hello")))));
-        when(factStore.loadTail(org.mockito.ArgumentMatchers.anyString(),
-                org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anySet()))
+        when(factStore.load(org.mockito.ArgumentMatchers.anyString()))
                 .thenReturn(new ConversationSnapshot("conv-1", 1L, 101L,
                 Instant.now(), Instant.now(), Instant.now(), "ACTIVE", 1, 2L,
                 List.of(turn), null, List.of()));
@@ -240,7 +231,6 @@ class ResilientChatServiceProjectionWiringTest {
         snapshot.setProviderId(1L);
         snapshot.setModelId("model-a");
         when(runStore.get("run-1")).thenReturn(snapshot);
-        when(runStore.lastIssuedSeq("run-1")).thenReturn(0L);
         org.springframework.ai.chat.model.ChatModel chatModel =
                 mock(org.springframework.ai.chat.model.ChatModel.class);
         when(chatModel.getDefaultOptions()).thenReturn(

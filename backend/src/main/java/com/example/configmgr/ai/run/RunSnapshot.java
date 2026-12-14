@@ -161,6 +161,20 @@ public class RunSnapshot {
     private int attempts;
 
     /**
+     * 常规阈值压缩的持久尝试次数（每 run 最多 1 次，跨实例/接管同一计数）。
+     */
+    @JsonProperty("autoCompactionAttempts")
+    @ToString.Include
+    private int autoCompactionAttempts;
+
+    /**
+     * 溢出压缩的持久尝试次数（每 run 最多 1 次，与常规互不混计）。
+     */
+    @JsonProperty("overflowCompactionAttempts")
+    @ToString.Include
+    private int overflowCompactionAttempts;
+
+    /**
      * 本轮已消耗的工具调用步数（超时面治理批② 第 2 项；决策看板 {@code :14}）。
      *
      * <p><b>累计、跨挂起不重置</b>（LangGraph 口径）：上限 = {@code app.ai.resilience.max-tool-steps}
@@ -350,29 +364,6 @@ public class RunSnapshot {
     @JsonProperty("runEpoch")
     @JsonFormat(shape = JsonFormat.Shape.STRING)
     private long runEpoch;
-
-    /**
-     * 本轮上下文预算<b>武装时刻</b>（AR-10 第 3 条 / 批次2：armed <b>跨 park 持久化</b>；0 = 未武装）。
-     *
-     * <p>为什么必须进快照：armed 若只活在 {@code ToolActivityBeacon}（进程内加速态），而 park 退出与
-     * 续跑入口都会清信标 ⇒ 挂起恢复后"收尾中"的事实被清零，模型可以再要一批工具、再清一次结果，
-     * 甚至再追加一条收尾 user 消息 —— 与"本轮预算"（不是会话预算、不是重置式）的语义相反。
-     *
-     * <p>语义口径：挂起<b>不清零</b>、恢复<b>继续累计</b>（{@link #budgetSkippedBatches} 一并带回），
-     * 恢复后到顶仍按既有 {@code MAX_ARMED_BATCHES} 收尾。它不是新的持久面：键族/TTL 与
-     * {@code ai:run:<runId>} 完全同寿（{@code app.ai.session-ttl}），不新增列、不碰 DB。
-     */
-    @JsonProperty("budgetArmedAtMs")
-    @JsonFormat(shape = JsonFormat.Shape.STRING)
-    private long budgetArmedAtMs;
-
-    /**
-     * armed 之后已被拦下的工具批次数（{@code TurnBudgetPlan#MAX_ARMED_BATCHES} 的输入；AR-10 第 3 条）。
-     *
-     * <p>与 {@link #budgetArmedAtMs} 同寿同源：随快照落库 ⇒ 跨 park 不重置，恢复后继续累计。
-     */
-    @JsonProperty("budgetSkippedBatches")
-    private int budgetSkippedBatches;
 
     /**
      * 冻结本轮生效参数：<b>只在首轮创建快照时调用</b>，续跑不得再写。
@@ -574,9 +565,6 @@ public class RunSnapshot {
         out.put("reasoningEffort", this.reasoningEffort);
         out.put("reasoningReplayEnabled", this.reasoningReplayEnabled);
         out.put("paramsLocked", this.paramsLocked);
-        // AR-10 第 3 条：armed 跨 park 持久化的两个事实；0 = 未武装
-        out.put("budgetArmedAtMs", Long.toString(this.budgetArmedAtMs));
-        out.put("budgetSkippedBatches", this.budgetSkippedBatches);
         // B2：请求原文只报字符数（取证够用，不回显正文）
         out.put("requestTextChars", StringUtils.length(this.requestText));
         return out;

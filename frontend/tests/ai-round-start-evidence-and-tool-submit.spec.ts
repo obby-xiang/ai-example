@@ -13,7 +13,6 @@
  * </ul>
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import type { ChatMessage, ToolPart } from '@/types/ai'
 import type { SseFrame } from '@/types/sse'
@@ -68,14 +67,6 @@ function requestFrame(toolCallId: string, runId: string): ToolRequestFrame {
   }
 }
 
-function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
-  let resolve: (value: T) => void = () => undefined
-  const promise = new Promise<T>((done) => {
-    resolve = done
-  })
-  return { promise, resolve }
-}
-
 beforeEach(() => {
   sessionStorage.clear()
   setActivePinia(createPinia())
@@ -97,79 +88,6 @@ beforeEach(() => {
 
 afterEach(() => {
   useAiStore().adoptFreshSession()
-})
-
-/**
- * 驱动一段"真轮"：start → delta → 终帧。返回宿主消息。
- *
- * <p>刻意**不走 send()**：这里要的正是"取数窗口内开流并收尾"的最短形态，帧路就是权威证据。
- */
-function runFastRound(
-  store: ReturnType<typeof useAiStore>,
-  runId: string,
-  terminal: 'done' | 'error' = 'done'
-): ChatMessage {
-  store.loading = true
-  const host = store.appendAssistantMessage('')
-  store.handleFrame({ type: 'start', runId, sessionId: store.sessionId, seq: '1' })
-  store.handleFrame({ type: 'delta', runId, text: '刚完成的回答', seq: '2' })
-  store.handleFrame(terminal === 'done'
-    ? { type: 'done', runId, seq: '3' }
-    : { type: 'error', runId, code: 'MODEL_FAILED', message: '模型调用失败', seq: '3' })
-  return host
-}
-
-describe('F3 取数窗口内开流并收尾的一轮：历史不得整替', () => {
-  it('窗口内 start→delta→done（现场判据全部复位）⇒ 历史整份丢弃，刚完成的问答保留', async () => {
-    const store = useAiStore()
-    store.sessionId = 's-f3'
-    const history = deferred<{ sessionId: string; count: number; messages: unknown[] }>()
-    api.history.mockImplementation(() => history.promise)
-
-    const loading = store.loadHistory()
-    await flushPromises()
-
-    runFastRound(store, 'run-fast-done')
-    expect(store.loading).toBe(false)
-    await flushPromises()
-
-    history.resolve({
-      sessionId: 's-f3',
-      count: 1,
-      messages: [{ type: 'USER', text: '上一轮的老问题' }]
-    })
-    await loading
-    await flushPromises()
-
-    expect(store.messages.some((message) => message.content.includes('刚完成的回答'))).toBe(true)
-    expect(store.messages.some((message) => message.content === '上一轮的老问题')).toBe(false)
-  })
-
-  it('窗口内开流后以 error 收尾 ⇒ 错误卡不被历史整替抹掉', async () => {
-    const store = useAiStore()
-    store.sessionId = 's-f3b'
-    const history = deferred<{ sessionId: string; count: number; messages: unknown[] }>()
-    api.history.mockImplementation(() => history.promise)
-
-    const loading = store.loadHistory()
-    await flushPromises()
-
-    const host = runFastRound(store, 'run-fast-error', 'error')
-    expect(host.errorCard).not.toBeNull()
-    await flushPromises()
-
-    history.resolve({
-      sessionId: 's-f3b',
-      count: 1,
-      messages: [{ type: 'USER', text: '上一轮的老问题' }]
-    })
-    await loading
-    await flushPromises()
-
-    const kept = store.messages.find((message) => message.id === host.id)
-    expect(kept?.errorCard).not.toBeNull()
-    expect(store.messages.some((message) => message.content === '上一轮的老问题')).toBe(false)
-  })
 })
 
 describe('F4 执行器异常：落 failed 且回灌失败事实（不等 120s）', () => {

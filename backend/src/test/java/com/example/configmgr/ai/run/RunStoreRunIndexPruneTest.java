@@ -92,24 +92,6 @@ class RunStoreRunIndexPruneTest {
 		assertThat(runList(TENANT_A, USER_A)).as("run 列表索引是历史发现面，终态不摘").containsExactly(LIVE);
 	}
 
-	@Test
-	void terminalRunWithUnfinishedOutboxIsKeptUntilRelayCompleted() throws Exception {
-		String history = TestRunIds.of(SESSION_ID, "history-written");
-		seedDue(TENANT_A, USER_A, LIVE, 500L);
-		seedDue(TENANT_A, USER_A, history, 500L);
-		seedSnapshot(TENANT_A, USER_A, LIVE, RunSnapshot.DONE);
-		seedSnapshot(TENANT_A, USER_A, history, RunSnapshot.DONE);
-		seedTerminalOutbox(TENANT_A, USER_A, LIVE, TerminalOutbox.PENDING);
-		seedTerminalOutbox(TENANT_A, USER_A, history, TerminalOutbox.HISTORY_WRITTEN);
-
-		assertThat(this.store.pruneRunIndex()).as("outbox 未 relay completed 不得清理").isZero();
-
-		assertThat(dueMembers()).containsExactlyInAnyOrder(member(TENANT_A, USER_A, LIVE),
-			member(TENANT_A, USER_A, history));
-		assertThat(this.store.readTerminalOutbox(LIVE)).as("PENDING outbox 保留给 relay").isNotNull();
-		assertThat(this.store.readTerminalOutbox(history)).as("HISTORY_WRITTEN outbox 保留给 relay").isNotNull();
-	}
-
 	/** score 已变化 = 有更新写者：旧读者不得删除该成员（CAS 语义）。 */
 	@Test
 	void staleReaderCannotRemoveACandidateWhoseScoreMoved() {
@@ -305,16 +287,6 @@ class RunStoreRunIndexPruneTest {
 		snapshot.setUserId(userId);
 		this.fake.strings.put(RunStore.runScopedKey(RunStore.RUN_PREFIX, runId),
 				this.mapper.writeValueAsString(snapshot));
-	}
-
-	private void seedTerminalOutbox(long tenantId, long userId, String runId, String state) {
-		TerminalOutbox outbox = new TerminalOutbox(runId, SESSION_ID, tenantId, userId, 0L,
-			RunSnapshot.DONE, 3L, List.of(), false, 1L);
-		Map<String, String> table = new ConcurrentHashMap<>();
-		table.put("payload", outbox.toJson());
-		table.put("state", state);
-		table.put("runEpoch", "0");
-		this.fake.hashTables.put(this.store.terminalOutboxKey(runId), table);
 	}
 
 	private Double dueScore(String member) {

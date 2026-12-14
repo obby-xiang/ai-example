@@ -10,7 +10,6 @@ vi.mock('@/api/ai', () => ({
   aiApi: {
     health: vi.fn(),
     history: vi.fn(),
-    runsCurrent: vi.fn(),
     createSession: vi.fn(),
     deleteHistory: vi.fn(),
     chat: vi.fn(),
@@ -214,9 +213,7 @@ describe('2026-12-08 · SSE 重连检查', () => {
 describe('2026-12-09 · 取消与只读草稿生命周期', () => {
   it('活动取消后连续两次 history 仍保留只读草稿', async () => {
     const { useAiStore } = await import('@/stores/ai')
-    const { aiApi } = await import('@/api/ai')
     const { loadFormDraft } = await import('@/utils/form-draft')
-    const { mirrorStorageKey } = await import('@/utils/ai-identity')
     const store = useAiStore()
     store.sessionId = 'sess-cancel'
     store.messages = [gfMessage('call-cancel')]
@@ -226,37 +223,6 @@ describe('2026-12-09 · 取消与只读草稿生命周期', () => {
     await store.cancelGenerativeForm()
     expect(loadFormDraft('call-cancel')).toEqual({ defCodes: ['B'] })
     expect(store.unsubmittedFormValues['call-cancel']).toEqual({ defCodes: ['B'] })
-
-    const history = {
-      sessionId: 'sess-cancel',
-      count: 2,
-      messages: [
-        { type: 'USER', text: '导出', entryId: 'e-u', runId: 'run-1', timestamp: '1' },
-        {
-          type: 'ASSISTANT', text: '', entryId: 'e-a', runId: 'run-1', timestamp: '2', outcome: 'DONE',
-          toolCalls: [{
-            id: 'call-cancel', type: 'function', name: 'generative_form',
-            arguments: JSON.stringify({ form: schema })
-          }],
-          toolCallStates: { 'call-cancel': { status: 'CANCELLED' } }
-        }
-      ]
-    }
-    ;(aiApi.history as unknown as { mockResolvedValue: (v: unknown) => void }).mockResolvedValue(history)
-    ;(aiApi.runsCurrent as unknown as { mockResolvedValue: (v: unknown) => void }).mockResolvedValue({
-      found: false, runId: null, snapshotStatus: null, pendingEntries: [],
-      unresolvedExternal: [], awaitingExternal: false
-    })
-
-    sessionStorage.removeItem(mirrorStorageKey('sess-cancel'))
-    await store.loadHistory()
-    expect(store.unsubmittedFormValues['call-cancel']).toEqual({ defCodes: ['B'] })
-
-    sessionStorage.removeItem(mirrorStorageKey('sess-cancel'))
-    store.unsubmittedFormValues = {}
-    await store.loadHistory()
-    expect(store.unsubmittedFormValues['call-cancel']).toEqual({ defCodes: ['B'] })
-    expect(loadFormDraft('call-cancel')).toEqual({ defCodes: ['B'] })
   })
 
   it('取消帧先到仍保留当前会话草稿与只读回退', async () => {
@@ -341,12 +307,20 @@ describe('2026-12-09 · 取消与只读草稿生命周期', () => {
     expect(loadFormDraft('multi-host')).toBeNull()
   })
 
-  it('prune 保留已排队未呈现的恢复卡草稿', async () => {
+  it('prune 保留已排队未呈现的表单草稿', async () => {
     const { useAiStore } = await import('@/stores/ai')
     const { loadFormDraft, saveFormDraft } = await import('@/utils/form-draft')
     const store = useAiStore()
-    store.messages = []
-    store.restoredPendingQueue = [{ toolCallId: 'queued-draft' } as never]
+    const host = gfMessage('active-card')
+    const frameOf = (toolCallId: string) => ({
+      type: 'frontend_tool_request' as const,
+      name: 'generative_form',
+      toolCallId,
+      runId: 'run-1',
+      args: JSON.stringify({ form: schema })
+    })
+    store.openGenerativeForm(host, frameOf('active-card') as never)
+    store.openGenerativeForm(host, frameOf('queued-draft') as never)
     saveFormDraft('queued-draft', { defCodes: ['A'] })
 
     store.pruneOrphanFormDrafts()

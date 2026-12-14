@@ -93,43 +93,7 @@ class EmptyReplyTerminalTest {
 
 		private final CountDownLatch failedWritten = new CountDownLatch(1);
 
-		/**
-		 * 已落库状态（生产 commitTerminal 读 Redis 里的旧状态；替身共享同一对象引用，
-		 * 调用方在提交前已把状态改成终态，这里用落库状态还原生产语义）。
-		 */
-		private final Map<String, String> persistedStatus = new java.util.concurrent.ConcurrentHashMap<>();
-
 		private boolean pendingReadFails;
-
-		@Override
-		public void save(RunSnapshot snapshot) {
-			super.save(snapshot);
-			this.persistedStatus.put(snapshot.getRunId(), snapshot.getStatus());
-		}
-
-		@Override
-		public RunStore.TerminalCommitResult commitTerminal(RunSnapshot snapshot, String uiSnapshotJson,
-															long snapshotVersion, String outboxJson) {
-			String incoming = snapshot.getStatus();
-			String stored = this.persistedStatus.get(snapshot.getRunId());
-			if (stored == null) {
-				return super.commitTerminal(snapshot, uiSnapshotJson, snapshotVersion, outboxJson);
-			}
-			snapshot.setStatus(stored);
-			RunStore.TerminalCommitResult result;
-			try {
-				result = super.commitTerminal(snapshot, uiSnapshotJson, snapshotVersion, outboxJson);
-			} finally {
-				snapshot.setStatus(incoming);
-			}
-			if (result == RunStore.TerminalCommitResult.COMMITTED) {
-				this.persistedStatus.put(snapshot.getRunId(), incoming);
-				if (RunSnapshot.FAILED.equals(incoming)) {
-					this.failedWritten.countDown();
-				}
-			}
-			return result;
-		}
 
 		@Override
 		public List<PendingToolCall> pendings(String runId) {
@@ -1301,11 +1265,9 @@ class EmptyReplyTerminalTest {
 	}
 
 	private FrameWire runTurn() {
-		this.store.seedArchive(RUN_ID,
-				FrameContract.fixture("start", 1L, "runId", RUN_ID, "sessionId", SESSION_ID));
-		UiSnapshotTestWiring.seedSnapshotForArchive(this.store, RUN_ID, 1L, 101L);
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
+		out.start(SESSION_ID);
 		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("你好")), out);
 		return wire;
 	}

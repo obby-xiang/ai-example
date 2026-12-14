@@ -192,11 +192,9 @@ class RunStoreTenantIsolationTest {
 			Set<Integer> slots = new java.util.LinkedHashSet<>();
 			List<String> keys = List.of(this.store.runKey(RUN_B), this.store.runStateKey(RUN_B),
 					this.store.pendingKey(RUN_B), this.store.claimKey(RUN_B), this.store.ledgerKey(RUN_B),
-					this.store.idemKey(RUN_B), this.store.seqKey(RUN_B), this.store.xeventsKey(RUN_B),
+					this.store.idemKey(RUN_B),
 					this.store.runLeaseKey(RUN_B), this.store.fenceKey(RUN_B), this.store.reqKey(RUN_B),
-					this.store.decidedKey(RUN_B), this.store.runLeaseEpochKey(RUN_B),
-					this.store.uiSnapshotKey(RUN_B), this.store.uiSnapshotVersionKey(RUN_B),
-					this.store.terminalOutboxKey(RUN_B));
+					this.store.decidedKey(RUN_B), this.store.runLeaseEpochKey(RUN_B));
 			assertThat(keys).allSatisfy(key -> assertThat(key).as("键形必须带会话槽")
 				.contains("{c:" + CONVERSATION_B + "}:" + RUN_B));
 			for (String key : keys) {

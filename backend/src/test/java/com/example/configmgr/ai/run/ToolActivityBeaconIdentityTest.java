@@ -15,7 +15,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 旧表全部用裸 runId：A 的工具执行会让 B 的同名轮次<b>被判成"有工具在跑"</b>（看门狗因此不判静默，
  * 卡死的 B 永远不被收），A 的收尾武装会让 B 也"只结算未执行"，A 的轮终态清理会清掉 B 的计数与段锚点。
  *
- * <p>本类钉住：工具活跃/计数/挂起等待/段起点/收尾武装/清理，六者都互不串身份。
+ * <p>本类钉住：工具活跃/计数/挂起等待/段起点/清理，五者都互不串身份。
  */
 class ToolActivityBeaconIdentityTest {
 
@@ -33,7 +33,6 @@ class ToolActivityBeaconIdentityTest {
 			this.beacon.enter(RUN_ID, "tool-a", PendingToolCall.KIND_CONFIRM);
 			this.beacon.markSegmentStart(RUN_ID, 1_000L);
 			this.beacon.beginGateWait(RUN_ID);
-			this.beacon.armBudget(RUN_ID);
 			return null;
 		});
 		as(B, () -> {
@@ -54,9 +53,6 @@ class ToolActivityBeaconIdentityTest {
 		assertThat(as(A, () -> this.beacon.isActive(RUN_ID))).isFalse();
 		assertThat(as(B, () -> this.beacon.isActive(RUN_ID))).as("A 的工具退出不得清掉 B 的活跃").isTrue();
 
-		assertThat(as(B, () -> this.beacon.isBudgetArmed(RUN_ID))).as("A 的收尾武装不得让 B 也进入收尾")
-			.isFalse();
-		assertThat(as(A, () -> this.beacon.isBudgetArmed(RUN_ID))).isTrue();
 		assertThat(as(B, () -> this.beacon.isInGateWait(RUN_ID))).as("A 的挂起等待不得让 B 也暂停段预算")
 			.isFalse();
 		assertThat(as(A, () -> this.beacon.isInGateWait(RUN_ID))).isTrue();

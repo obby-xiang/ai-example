@@ -60,9 +60,6 @@ class LeaseLossReadOnlyTest {
 
 	private final RunStore noFacility = new RunStore(this.fake.redis, this.properties);
 
-	/** 事件日志替身：当前归档由 FrameStore 拥有（RunStore 不再持有 events），写门仍读真实 RunStore。 */
-	private final InMemoryFrameStore frames = new InMemoryFrameStore();
-
 	/**
 	 * run 级键在租户改造后由<b>身份</b>拼出（{@code ai:run:{1:101:run:<id>}}）：本组用例直调真实
 	 * {@link RunStore}，必须显式进入身份作用域 —— 否则 {@code create} 缺身份 fail-closed，
@@ -113,13 +110,9 @@ class LeaseLossReadOnlyTest {
 		assertThat(claim.outcome()).isEqualTo(RunStore.ClaimOutcome.STALE_FENCE);
 		assertThat(this.storeA.claimedBy(RUN_ID, "call-lost")).isNull();
 
-		// ③ 取号落档：终帧不落档、不占业务号
-		SseChatEmitter emitter = new SseChatEmitter(RUN_ID, this.storeA, this.frames, Runnable::run, 256,
-				AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES, com.example.configmgr.common.sse.SseWriteBudget.direct(),
-				null, null, null);
+		// ③ 终态出口：丢租后本地写出器只发实时帧，不再走事件落档
+		SseChatEmitter emitter = new SseChatEmitter(RUN_ID, this.storeA, null, null, null);
 		emitter.done(Map.of(), "test-model", Map.of());
-		assertThat(this.frames.readFrom(RUN_ID, 0L, 0)).as("丢租后不得再落任何业务帧").isEmpty();
-		assertThat(this.storeA.lastIssuedSeq(RUN_ID)).as("丢租后不得再取业务号").isZero();
 
 		// ④ 台账落档：不得追加（B 的台账才是判据）
 		PendingToolCall pending = new PendingToolCall();
@@ -266,14 +259,9 @@ class LeaseLossReadOnlyTest {
 		this.storeB.save(byB);
 		assertThat(this.storeA.fenceEpoch(RUN_ID)).isGreaterThan(a.epoch());
 		assertThat(this.storeA.runLeaseAuthority(RUN_ID)).isEqualTo(LeaseService.LeaseAuthority.HELD);
-		RedisFrameStore productionFrames = new RedisFrameStore(this.fake.redis, this.properties);
-		SseChatEmitter oldDriver = new RunRegistry(this.storeA, null, productionFrames, null, null, null)
-			.of(RUN_ID);
+		SseChatEmitter oldDriver = new RunRegistry(this.storeA, null).of(RUN_ID);
 
 		oldDriver.delta("stale");
-
-		assertThat(this.fake.redis.opsForValue().get(productionFrames.seqKey(RUN_ID))).isNull();
-		assertThat(productionFrames.readFrom(RUN_ID, 0L, 10)).isEmpty();
 	}
 
 	private void seedRun() {

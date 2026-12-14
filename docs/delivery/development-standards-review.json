@@ -1163,6 +1163,637 @@
           "reason": "滚动恢复相关 232 项批量测试 PASS（26 类，含真实 RED→GREEN 与新增/迁移回归，未删断言）及命名修复相关 49 项测试 PASS；compile + Checkstyle 0 violations + test-compile BUILD SUCCESS；K3 agent-1778 最终 APPROVED（relay/ createIfAbsent/ prune/fresh continuation/命名五项全部关闭）；真实 Redis Cluster、多实例受控滚动/回滚 E2E、真实模型、PMD、IDEA Reformat、全仓全量测试均 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:12b6a61c439902e5dc89c8921d019d1d85258d52411fe2d3da74184f6e759024",
+      "status": "reviewed",
+      "reason": "对当前暂存区 B6+B7 联合集成的 111 个纳管非测试文件（后端生产/配置、4 个规格文档、前端源码；307 个测试文件按规则排除）逐文件复核：B6 会话事件内核以会话级 eventSeq/ReplayPage/ConversationViewSnapshot/TerminalCommit 统一实时流、归档与终态，删除 FrameStore/RedisFrameStore/FrameWakeBus/UiRunProjector/UiRunSnapshot/TerminalOutbox/TerminalOutboxRelay/RedisFeedbackStore 与旧 per-run 路由/reissue；活动 run 代次 version 仅切换推进、coveredSeq 与 eventSeq 同拍、每页签独立 (version, activeRunId, cursor)、archive/live 边界与 15s 保活、空会话 INITIAL_SWITCH_SCRIPT 首轮激活、旧 run 终态不得截断新 run；终态经 FINALIZING(terminalAttempt) 持久标记与唯一同槽 TerminalCommit（取消优先、卡收口、B1 expectedFactEpoch/version CAS、Delta 与 Snapshot 同拍）；SNAPSHOT_SCRIPT 仅 5 个 {c:<cid>} 同槽键，anchor 单键只读在 Lua 外；register/ensure 幂等物化可重试且半初始化返回 UNAVAILABLE；B6 前端完成 Snapshot/Delta 校验应用、X-High-Seq 建流、503 Retry-After、heartbeat 与最多 3 次重连，删除旧 per-run 恢复/expiry。B7 以 SummaryView 摘要 CAS/版本/coveredHash、prepareModelCall/ModelCallPreparer 与 BudgetPolicy 计算 P/T/B/q/h/m/worthCompacting/needsRecalibration、全量历史 reasoning 保留与 turn 骨架、步骤 1 普通结果有界 preview/已有 B5 ArtifactRef 八字段、稳定 systemRules+业务现场+pendingCard+摘要+全量历史+tools schema 快照、摘要请求复用稳定 system+tools 与旧 ACTIVE+delta 合并、预算成本校验显式配置失败关闭、compaction 租约三键/fence/epoch 与旧 context 链整域删除、/context 去掉 ledger 查询并走有界结构化日志；R36/R37 规格裁决及 02/03/06 文档同步。证据：真实单机 Redis + ClusterSlot 69 项 PASS、后端相关回归 326 项 PASS（0 failures/errors）、前端全量 217 文件 1945 项全 PASS；后端 compile + Checkstyle 0 violations + test-compile（736 测试源文件）BUILD SUCCESS，前端 typecheck/lint EXIT=0；K3 agent-1781 最终 APPROVED（Cluster 跨槽 Critical 与半初始化 Important 均 CLOSED，空会话/跨 run 无回退）。真实 Redis Cluster、浏览器 E2E、真实模型、PMD、IDEA Reformat 均 NOT_RUN。",
+      "reviewedAt": "2026-12-14T17:04:46.511Z",
+      "reviewer": "DeepSeek agent-1739；K3 agent-1781 APPROVED",
+      "specChanges": [
+        {
+          "change": "B6 新会话事件内核：新增 ConversationEventStore/RedisConversationEventStore、append/replay/snapshot、会话级 meta.eventSeq/runVersion/eventTrim、Snapshot.coveredSeq/version（version 仅活动 run 切换推进）、ReplayPage 状态（OK/ARCHIVE_GAP/CURSOR_AHEAD/VERSION_MISMATCH/RUN_SWITCH/UNAVAILABLE）、空会话 INITIAL_SWITCH_SCRIPT、TIMEOUT 状态与每页签独立 (version, activeRunId, cursor)；删除 per-run FrameStore/WakeBus/UiRunProjector/UiRunSnapshot。",
+          "reason": "旧 per-run 恢复/展示链存在跨 run 终态锁死、跳号/重号与旧 Snapshot+新 Delta 混合视图风险。",
+          "impact": "实时 SSE、归档回放与首屏统一以会话事件/快照为准；读侧失配 fail-closed 503/ARCHIVE_GAP；既有 /chat 实时交付与取消/确认语义保持。"
+        },
+        {
+          "change": "B6 唯一终态提交：TerminalCommit/ConversationTerminalKernel 以同槽 terminalAttempt(FINALIZING) 标记 + 同 Lua 完成终态迁移（取消优先）、卡收口、B1 expectedFactEpoch/version CAS 与 FACT_REPLACE 校验、终态 Delta/Snapshot 同拍；读侧遇 FINALIZING 返回 503+Retry-After；删除 TerminalOutbox/TerminalOutboxRelay 与旧 commitTerminal/取消修复链。",
+          "reason": "两阶段 outbox 终态提交跨可见点且失败回退旧链，无法保证终态四件原子与可恢复。",
+          "impact": "未知结局保留 FINALIZING 并以同一 terminalEventId 对账；同终态幂等、不同终态冲突；旧 outbox 链完全退出。"
+        },
+        {
+          "change": "B6 控制器与客户端协议：新增 /conversations/{id}/snapshot、/events、/stream（X-High-Seq、archive/live、15s 保活、503 Retry-After）、/feedback（去 excerpt，Redis HASH ai:v1:{c:<cid>}:feedback，只读查询），删除旧 /events/{runId}、/runs/current、ui-snapshot、frontend-tool-requests/reissue 与 RedisFeedbackStore；GlobalExceptionHandler/WebConfig 增加 503+Retry-After 与 X-High-Seq 暴露。",
+          "reason": "新会话协议替换旧 per-run 协议，避免双链与刷新期写副作用。",
+          "impact": "刷新/回放只读，不触发 reissue/claim/业务 POST；ownership 404、身份隔离与错误体契约保持；前端首屏与重连按 Snapshot.coveredSeq 追赶。"
+        },
+        {
+          "change": "B6 Cluster/半初始化修复：SNAPSHOT_SCRIPT 仅传 meta/guard/snapshot/events/eventTrim 5 个同槽键，meta 缺失返回 NO_META 后由 Java 侧单键 hasKey 判定 only-anchor；register/ensure 在 CREATED/EXISTED 均幂等物化，ownerAccess 分派 NOT_FOUND/OWNED/EXPIRED/PURGING，物化异常返回 Registration.UNAVAILABLE 且不回滚已写 anchor/meta，二次 ensure 补缺失 Snapshot，purged 仍拒绝不伪造空会话。",
+          "reason": "anchor 键与 {c:<cid>} 不同槽导致真实 Cluster CROSSSLOT；首次物化失败会形成永久半初始化。",
+          "impact": "only-anchor 返回只读空态且不写键/不续 TTL；meta 存在但 Snapshot 缺失仍 UNAVAILABLE；空会话首轮激活与旧 run 终态语义保持。"
+        },
+        {
+          "change": "B7 摘要与投影：新增 SummaryView 摘要版本/CAS/coveredHash、summaryCoveredSeq 定义为最后一个被覆盖 TurnFact.turnSeq 高水位、ACTIVE 摘要+新增 delta 增量合并与旧版 SUPERSEDED；ProjectionBuilder 纯函数读取全量 B1 turns（每批 64 分页），保留全部 turn reasoning/骨架与 tool 配对、稳定 systemRules 首位、业务现场+pendingCard 独立段、摘要块位于业务后全量历史前、tools 有序快照；普通超限结果仅有界 preview+toolCallId，不伪造 B5 ArtifactRef。",
+          "reason": "只读最近 10 轮或只发 delta 会丢失 reasoning/历史；动态业务并入 system 会击穿缓存前缀；伪造引用会破坏产物边界。",
+          "impact": "模型调用与压缩候选使用同一投影真值；coveredHash/摘要损坏或读取失败 fail-closed，不回退旧原文+摘要；旧摘要覆盖区间不重复摘要。"
+        },
+        {
+          "change": "B7 预算/模型调用/租约：BudgetPolicy 输出 P/T/B/q/h/m/worthCompacting/shouldCompact/needsRecalibration（T=min(floor(0.8W),B)，无 S，缺锚点或价格记录 RECALIBRATION_REQUIRED/NOT_WORTH 不猜测压缩），ContextConfig 校验 W/O/B>0、T>=0.3W 与 q/h/m 取值；ModelCallPreparer/prepareModelCall 接入压缩执行并保留 compaction lease/fence/epoch 三键、B1/B6 键清理兼容；ContextSummaryClient 不清空 tools，返回正文/model/input/output/cache usage 并校验五段格式；/context 删除 ledger 查询改有界结构化日志；删除旧 ContextCompactor/ContextState/ContextStateStore/ContextTrigger/HardTrim/MemoryWindow/RollingSummarizer/ToolResult*/TurnBudgetPlan 等旧链。",
+          "reason": "旧压缩状态机与隐式默认成本无法审计且与新预算/摘要契约冲突；摘要不复用 tools 前缀会浪费缓存并可能产生非法请求。",
+          "impact": "压缩仅在显式配置与真实成本输入下触发；缺配置/锚点/价格失败关闭；/context 仍保留预算、窗口、分项与 compaction 标量观测。"
+        },
+        {
+          "change": "R36/R37 规格裁决与文档：rulings 新增 R36（B6 传输/版本代次/同槽终态/ReplayPage/低水位/feedback 去正文/刷新只读/reissue 删除）与 R37（summaryCoveredSeq 定义、普通结果引用边界、/context 台账删除、全量 reasoning、稳定 system/tools、预算质量输入）；02/03/06 同步 Snapshot/Delta/tabState/stream 契约、投影与预算口径、标准批量测试执行规则及用例映射。",
+          "reason": "多页签版本语义、Stream 重建低水位、终态原子性与 B7 摘要/投影边界必须由统一规格裁定，避免实现各自解释。",
+          "impact": "前后端与测试按同一契约实现和验收；NOT_RUN 边界在文档中明确标注（真实 Cluster/浏览器 E2E/真实模型/PMD 未执行）。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/config/AiProperties.java",
+          "status": "checked",
+          "reason": "叠加 B7 预算/窗口/压缩配置项并保留 B6 会话与 e7b3 orphanSweepEnabled 配置，默认值与绑定键保持。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/BudgetConfigFactory.java",
+          "status": "checked",
+          "reason": "新增预算配置工厂，显式校验 W/O/B>0、T>=0.3W 与 q/h/m 范围；缺失或非法直接拒绝，不使用演示默认成本。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/BudgetPolicy.java",
+          "status": "checked",
+          "reason": "实现 BudgetDecision P/T/B/q/h/m/worthCompacting/shouldCompact/needsRecalibration 与缺锚点不压缩语义，成本判断不承担限流。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/CompactionFuse.java",
+          "status": "checked",
+          "reason": "删除旧熔断式压缩链，压缩统一由 B7 规划与摘要版本控制。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/CompactionPlan.java",
+          "status": "checked",
+          "reason": "新增压缩候选计划记录，携带 dry-run 的 Δ/S_in/S_out 与选中 turn 集合供成本评估。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/CompactionPlanner.java",
+          "status": "checked",
+          "reason": "按全量历史从最老闭合 turn 选择非 reasoning 可选 parts，保留最近 R 轮与 reasoning/tool 配对，不删半个 turn。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextBreakdown.java",
+          "status": "checked",
+          "reason": "上下文分项模型对齐稳定 system/tools/业务/摘要/历史/预留口径，供 /context 只读观测。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextBreakdownService.java",
+          "status": "checked",
+          "reason": "删除旧分项计算服务，分项由 ContextMeter/ContextBreakdown 统一计算。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextCompactor.java",
+          "status": "checked",
+          "reason": "删除旧两阶段压缩器，改写/摘要/占位职责由 ModelCallPreparer、CompactionPlanner 与摘要链承担。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextConfig.java",
+          "status": "checked",
+          "reason": "绑定 B7 上下文与压缩配置并做边界校验（预算、窗口、阈值），失败拒绝而非静默降级。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextMeter.java",
+          "status": "checked",
+          "reason": "按 usage 锚点计量提示/缓存 token 并区分估算与未知，未知不伪造成实测。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextOverflow.java",
+          "status": "checked",
+          "reason": "实现 P/T 溢出与 needsRecalibration 判定，为压缩决策提供无副作用输入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextState.java",
+          "status": "checked",
+          "reason": "删除旧上下文状态类，压缩状态改由摘要版本与租约/fence 事实表达。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextStateStore.java",
+          "status": "checked",
+          "reason": "删除旧上下文状态存储接口；摘要与事实统一由 ConversationFactStore 承载。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextSummaryClient.java",
+          "status": "checked",
+          "reason": "摘要请求保留与主请求相同的稳定 system+tools schema/options、关闭内部执行，返回正文/model/usage/cache 并校验五段格式。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ContextTrigger.java",
+          "status": "checked",
+          "reason": "删除旧压缩触发枚举，触发条件统一由 BudgetPolicy/ModelCallPreparer 判定。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ConversationTurns.java",
+          "status": "checked",
+          "reason": "删除旧轮次收敛助手，全量轮次直接来自 B1 ConversationFactStore 分页。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/HardTrim.java",
+          "status": "checked",
+          "reason": "删除旧硬截断链，历史内容只按步骤 1 占位/摘要覆盖且不硬截断 reasoning。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/MemoryWindow.java",
+          "status": "checked",
+          "reason": "删除旧内存窗口压缩链，窗口/摘要改由 B7 投影与 MemoryWindowSnapshot 表达。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ModelCallPreparer.java",
+          "status": "checked",
+          "reason": "新增 prepareModelCall 统一入口：构建投影、评估预算、按需执行租约/fence 受控压缩并调用摘要，禁止绕过稳定前缀。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/RedisContextStateStore.java",
+          "status": "checked",
+          "reason": "删除旧 Redis 上下文状态存储，旧键不再写入也不保留兼容读。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/RollingSummarizer.java",
+          "status": "checked",
+          "reason": "删除旧滚动摘要器，摘要改由旧 ACTIVE+新增 delta 增量合并且只覆盖非 reasoning 内容。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/SummaryRequest.java",
+          "status": "checked",
+          "reason": "新增摘要请求 DTO，携带旧 ACTIVE 摘要、新增非 reasoning 输入、稳定 system/tools 前缀与末尾摘要指令。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/SummaryResult.java",
+          "status": "checked",
+          "reason": "新增摘要结果记录，含正文、实际 model、input/output tokens、cache usage 与 originallyCached 来源。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/SystemMessages.java",
+          "status": "checked",
+          "reason": "删除旧 system 消息组装，稳定 systemRules 由 ContextBuilder/ProjectionBuilder 生成。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ToolResultClearing.java",
+          "status": "checked",
+          "reason": "删除旧工具结果清空实现，步骤 1 改由 ToolResultPlaceholders 有界 preview/ArtifactRef 表达。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ToolResultShrink.java",
+          "status": "checked",
+          "reason": "删除旧工具结果截断实现，避免破坏 grapheme/配对语义。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/ToolSchemaSnapshot.java",
+          "status": "checked",
+          "reason": "新增本次请求有序 tools 快照及 toolsVersion 依据，主请求与摘要请求复用同一快照。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/context/TurnBudgetPlan.java",
+          "status": "checked",
+          "reason": "删除旧轮次预算计划类，阈值 T=min(floor(0.8W),B) 由 BudgetPolicy 统一裁决。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/ConversationFactConfig.java",
+          "status": "checked",
+          "reason": "装配 B6 会话事件/快照/内核 Bean 与 B7 摘要/投影依赖，并保留 B4 活动/purge 配置。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/ConversationFactStore.java",
+          "status": "checked",
+          "reason": "扩展 B6 事件/快照/eventTrim/terminalAttempt/feedback 读取与 purge 清理，叠加 B7 摘要 CAS/版本/coveredHash 存储，保留 B5 artifactRefs 与 B1 事实 CAS。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/fact/SummaryView.java",
+          "status": "checked",
+          "reason": "摘要视图字段对齐 summaryId/version/summaryCoveredSeq/coveredHash/status/usage/reason 与 ACTIVE/SUPERSEDED 生命周期。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/feedback/RedisFeedbackStore.java",
+          "status": "checked",
+          "reason": "删除旧反馈 HASH store，反馈统一为会话级 ai:v1:{c:<cid>}:feedback 且不存正文摘录。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ConfirmGate.java",
+          "status": "checked",
+          "reason": "删除 reissueFrontendRequests 与仅服务 reissue 的分支，保留 B3d 实时 claim/result、continuation 与 TIMEOUT 语义。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/SpToolCallingManager.java",
+          "status": "checked",
+          "reason": "工具执行结果接入 B7 占位/投影与 B6 终态/事件写口，移除旧 per-run 恢复链依赖，保持恰好一次与身份隔离。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/gate/ToolExecutionEnvelope.java",
+          "status": "checked",
+          "reason": "信封字段与 B7 压缩/占位及 B6 会话事件字段同步，保持工具轮计数与预算字段来源。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/SyntheticMessages.java",
+          "status": "checked",
+          "reason": "合成消息保持稳定 system/业务段顺序与 reasoning/tool 配对，不注入动态业务到 system。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/history/TranscriptEntries.java",
+          "status": "checked",
+          "reason": "历史条目映射保留完整 reasoning、tool_call/tool_result 配对与消息顺序，供 B6 快照与 B7 投影复用。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/MemoryWindowSnapshot.java",
+          "status": "checked",
+          "reason": "记录窗口与摘要覆盖信息快照，供预算与投影读取，不成为第二事实源。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/RunMemoryMerge.java",
+          "status": "checked",
+          "reason": "运行记忆合并保持确定性顺序并保留 reasoning 内容，适配新投影/摘要语义。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/memory/RunUpsertChatMemoryRepository.java",
+          "status": "checked",
+          "reason": "记忆仓库读写接入 B6/B7 消息字段与活动/身份守卫，防止复活已清理会话与写错 run。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionBuilder.java",
+          "status": "checked",
+          "reason": "纯输入投影实现：全量 turns、稳定 systemRules、业务现场独立段、摘要块、完整 reasoning 与 tool 配对、占位/ArtifactRef 与 coveredHash fail-closed 校验。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionInput.java",
+          "status": "checked",
+          "reason": "投影输入扩展 ToolResultView(turnId/toolCallId/fullText/summaryText/artifactRef) 与预算/窗口事实。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/projection/ProjectionSummary.java",
+          "status": "checked",
+          "reason": "新增投影摘要记录，描述 ACTIVE 版本/覆盖范围/哈希与估算 token。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/AppendResult.java",
+          "status": "checked",
+          "reason": "新增会话事件追加结果记录（eventSeq/version/bytes/UNAVAILABLE 语义），供实时扇出与对账。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ClientRequestRegistry.java",
+          "status": "checked",
+          "reason": "同步 B6 会话键清理与 TTL 注释/接口，删除旧精确清理假设，保留 claim/cancel 幂等。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ConversationDelta.java",
+          "status": "checked",
+          "reason": "新增会话 Delta 契约（conversationId/version/eventSeq/runId/messageId/partId/open/closed/replay）。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ConversationEventCandidate.java",
+          "status": "checked",
+          "reason": "新增事件候选结构，携带 run 复核字段、baseCoveredSeq、eventId 与 replay 标记，服务端校验后才归档。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ConversationEventStore.java",
+          "status": "checked",
+          "reason": "定义唯一会话事件写/读口 append/replay/snapshot/materializeEmptySnapshot/feedback，失败关闭语义统一。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ConversationEventStreamService.java",
+          "status": "checked",
+          "reason": "实现 /stream：X-High-Seq、archive/live 边界、15s 保活、FINALIZING/版本冲突/不可用出口与有界连接生命周期。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ConversationFinalizingException.java",
+          "status": "checked",
+          "reason": "新增 FINALIZING 异常，由全局处理器转为 503+Retry-After，禁止伪装成功或空快照。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ConversationSnapshotProjector.java",
+          "status": "checked",
+          "reason": "新增会话 canonical 快照投影：B1 已完成轮 + 会话事件进行中 parts，pendingCards 仅取 B1 单源，同次物化 version/coveredSeq/messages/cards。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ConversationTerminalKernel.java",
+          "status": "checked",
+          "reason": "新增唯一终态内核入口 tryCommit，缺失或不可确认时失败关闭，不回退旧 outbox/repair 链。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ConversationViewSnapshot.java",
+          "status": "checked",
+          "reason": "新增会话视图快照记录（version/coveredSeq/activeRunId/runStatus/messages/pendingCards）与 JSON 契约。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/FrameStore.java",
+          "status": "checked",
+          "reason": "删除旧 per-run 帧存储接口，由 ConversationEventStore 替代。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/FrameWakeBus.java",
+          "status": "checked",
+          "reason": "删除旧进程内唤醒总线，跨实例唤醒改由会话事件/快照与恢复扫描承载。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/FrameWakeListener.java",
+          "status": "checked",
+          "reason": "删除旧帧唤醒监听接口，无兼容委托残留。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/LeaseService.java",
+          "status": "checked",
+          "reason": "适配 B7 压缩租约/ fencing 与 B6 会话清理键，保留 e7b3 恢复租约语义与 fail-closed 异常分支。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/OrphanRecoverySweeper.java",
+          "status": "checked",
+          "reason": "B6 后终态清理改为按 ConversationTerminalKernel/新事实判定，保留 e7b3 leader/fixed-delay/score-CAS 与 B7 压缩租约键。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RecoveryCoordinator.java",
+          "status": "checked",
+          "reason": "终态收口接 ConversationTerminalKernel，保留 e7b3 continuation/recoverRunning，并接入 B7 prepareModelCall 入口。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RecoveryViewMapper.java",
+          "status": "checked",
+          "reason": "历史恢复视图映射到会话快照消息/卡结构，复用既有 resultView/artifact/warn 规则。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisConversationEventStore.java",
+          "status": "checked",
+          "reason": "新增 B6 唯一同槽 Lua 事件/快照存储：eventSeq/eventTrim/ack/terminalAttempt/INITIAL_SWITCH/TIMEOUT，SNAPSHOT_SCRIPT 仅 5 个同槽键且 only-anchor 由 Java 只读判定。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameStore.java",
+          "status": "checked",
+          "reason": "删除旧 Redis per-run 帧存储实现及旧键写入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RedisFrameWakeBus.java",
+          "status": "checked",
+          "reason": "删除旧 Redis pub/sub 唤醒实现，不再维护第二恢复通道。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ReplayPage.java",
+          "status": "checked",
+          "reason": "新增固定 ReplayPage 状态/事件页/highSeq/lowSeq 契约，支持 ARCHIVE_GAP/CURSOR_AHEAD/版本与 run 切换判定。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ResilientChatService.java",
+          "status": "checked",
+          "reason": "聊天主流程接 B6 事件/终态内核与 B7 prepareModelCall/压缩，删除旧 commitTerminal/outbox 与旧上下文链。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunQueryService.java",
+          "status": "checked",
+          "reason": "运行查询与 B6 会话快照/activeRun 语义对齐，保持 owner 与只读边界。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunRegistry.java",
+          "status": "checked",
+          "reason": "装配 B6 会话事件版 SseChatEmitter 与终态内核依赖，移除旧 FrameStore/WakeBus 构造。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunSnapshot.java",
+          "status": "checked",
+          "reason": "补充 B6/B7 所需版本/运行字段，保持既有快照 JSON 与恢复字段兼容。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/RunStore.java",
+          "status": "checked",
+          "reason": "键注册表收敛为 run 14 + session 3，deleteRun 清理 14 键并移除旧 seq/xevents/ui/outbox/feedback 键；保留 e7b3 恢复索引脚本并叠加 B7 compaction attempt 脚本。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/SseChatEmitter.java",
+          "status": "checked",
+          "reason": "改为会话事件内核接线：业务帧映射归档失败仅 WARN 保留实时交付，终帧只实时并由 TerminalCommit 写终态，heartbeatSeq 不推进业务号。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/StreamViolationException.java",
+          "status": "checked",
+          "reason": "流违例错误码对齐 B6 版本/run 切换/终态收口语义，保持既有错误信封。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/TerminalCommit.java",
+          "status": "checked",
+          "reason": "新增终态提交记录/结果载体，作为唯一终态事实出口。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/TerminalCommitCommand.java",
+          "status": "checked",
+          "reason": "新增终态提交命令 DTO，含 terminalEventId/outcome/expectedFactEpoch/version/claimFence 等 CAS 输入。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/TerminalCommitResult.java",
+          "status": "checked",
+          "reason": "新增终态提交结果枚举/记录，区分提交、幂等重放、冲突、UNAVAILABLE/FINALIZING。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/TerminalOutbox.java",
+          "status": "checked",
+          "reason": "删除旧两阶段终态 outbox 模型，终态原子提交由 TerminalCommit 承接。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/TerminalOutboxRelay.java",
+          "status": "checked",
+          "reason": "删除旧 outbox relay 链，不再存在两阶段终态补发与回退。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/ToolActivityBeacon.java",
+          "status": "checked",
+          "reason": "工具活动锚点接入 B6/B7 身份与运行事实，保持事件驱动与未执行不冒充执行。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/TurnKeepalive.java",
+          "status": "checked",
+          "reason": "轮次保活与 reasoning/元数据保留适配 B7 投影与 B6 事件版本，不丢失 reasoning。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/UiRunProjector.java",
+          "status": "checked",
+          "reason": "删除旧 per-run UI 投影器，禁止复用为会话投影；由 ConversationSnapshotProjector 替代。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/run/UiRunSnapshot.java",
+          "status": "checked",
+          "reason": "删除旧 per-run UI 快照模型。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/AiSessionService.java",
+          "status": "checked",
+          "reason": "register/ensure 在 CREATED/EXISTED 均幂等物化并按 ownerAccess 分派，物化异常返回 UNAVAILABLE 且不回滚 anchor/meta，purged 不伪造空会话。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/session/ConversationPurgeService.java",
+          "status": "checked",
+          "reason": "purge 顺序覆盖 B6 events/snapshot/eventTrim/ack/terminalAttempt/terminalReceipt 与 per-run kernel 键，并保留 B7 compaction lease/fence/epoch。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ContextBuilder.java",
+          "status": "checked",
+          "reason": "构建逐字稳定 systemRules、独立业务现场与全量历史投影，使用有序 tool schema 快照且不把动态内容并入 system。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolOutcome.java",
+          "status": "checked",
+          "reason": "补充 B6/B7 所需结果码与 wire 字段，保持既有 outcome/code 兼容边界。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultEnvelope.java",
+          "status": "checked",
+          "reason": "工具结果信封保持模型/前端边界与 pairing 字段，适配 B7 占位与 B6 事件帧。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultLimiter.java",
+          "status": "checked",
+          "reason": "限制/截断按 grapheme 安全与配对保留执行，与 B7 步骤 1 阈值口径一致。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tool/ToolResultPlaceholders.java",
+          "status": "checked",
+          "reason": "新增普通超限结果占位：保留 toolCallId 与有界 preview，不伪造 ArtifactRef 或新建正文存储。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/AiController.java",
+          "status": "checked",
+          "reason": "新增 /conversations/{id}/snapshot、/events、/stream、/feedback，删除旧 /events/{runId}、/runs/current、ui-snapshot、reissue 与旧回调，保留 owner 404/身份隔离与只读刷新语义。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/FrontendToolReissueRequest.java",
+          "status": "checked",
+          "reason": "删除旧 reissue 请求 DTO，刷新/回放不再触发前端工具重发。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/web/dto/UiSnapshotView.java",
+          "status": "checked",
+          "reason": "删除旧 per-run UI 快照 DTO。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/common/GlobalExceptionHandler.java",
+          "status": "checked",
+          "reason": "新增 ConversationFinalizingException 映射为 503+Retry-After，并保持既有错误信封与 locale 兜底。"
+        },
+        {
+          "path": "backend/src/main/java/com/example/configmgr/config/WebConfig.java",
+          "status": "checked",
+          "reason": "CORS 暴露 X-High-Seq 等高序号响应头，供会话流断点续读。"
+        },
+        {
+          "path": "backend/src/main/resources/application.yml",
+          "status": "checked",
+          "reason": "叠加 B6/B7 事件流/预算/压缩/保活/摘要配置并保留 e7b3 orphan-sweep-enabled，缺省值与注释同步。"
+        },
+        {
+          "path": "docs/delivery/ai-dialogue-architecture-rulings-2026-12-13.md",
+          "status": "checked",
+          "reason": "新增 R36（B6 版本代次/eventSeq/同槽终态/ReplayPage/低水位/feedback 去正文/reissue 删除）与 R37（summaryCoveredSeq/引用边界//context 台账删除/全量 reasoning/稳定前缀/预算）裁决及复审修订。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/02-运行恢复与交互规格.md",
+          "status": "checked",
+          "reason": "同步 Snapshot/Delta/tabState 二分去重、version 仅切换推进、eventSeq 连续性与 archive/live、ReplayPage/低水位失败关闭、15s 保活与刷新只读契约。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/03-模型上下文与压缩规格.md",
+          "status": "checked",
+          "reason": "同步稳定 system/tools、业务现场与 pendingCard、摘要/全量历史/reasoning 保留、步骤 1 引用边界、预算 P/T/B/q/h/m 与成本校验口径。"
+        },
+        {
+          "path": "docs/superpowers/specs/2026-12-12-ai-dialogue-target/06-完整测试用例.md",
+          "status": "checked",
+          "reason": "同步 Snapshot/summary/summaryCoveredSeq/q/h 术语、标准批量测试执行与证据规则、用例映射及 D04/D05/D13/D22 等更新。"
+        },
+        {
+          "path": "frontend/src/api/ai.ts",
+          "status": "checked",
+          "reason": "新增 conversationSnapshot/conversationEvents/conversationFeedback 接口，删除 reattachRun/runsCurrent/uiSnapshot/reissueFrontendToolRequests，反馈请求去掉 excerpt。"
+        },
+        {
+          "path": "frontend/src/api/http.ts",
+          "status": "checked",
+          "reason": "ApiError 解析 Retry-After 为 retryAfterMs 并新增会话级错误判定，保留既有请求头/错误抽取路径。"
+        },
+        {
+          "path": "frontend/src/api/sse.ts",
+          "status": "checked",
+          "reason": "新增 streamConversationEvents（X-High-Seq/start/archive/live/503 Retry-After 分流/heartbeat/最多 3 次重连），删除旧 per-run SSE/reattach/看门狗逻辑。"
+        },
+        {
+          "path": "frontend/src/components/AiPanel/AiPanel.vue",
+          "status": "checked",
+          "reason": "增加 finalizing 提示分支与反馈按 revision 刷新，移除旧 grapheme 前缀恢复逻辑，正常渲染/确认/取消/发送路径保持。"
+        },
+        {
+          "path": "frontend/src/locales/en-US.json",
+          "status": "checked",
+          "reason": "新增 ai.panel.finalizing/finalizingHint 英文文案键，其余既有键保持不变。"
+        },
+        {
+          "path": "frontend/src/locales/zh-CN.json",
+          "status": "checked",
+          "reason": "新增 ai.panel.finalizing/finalizingHint 中文文案键，其余既有键保持不变。"
+        },
+        {
+          "path": "frontend/src/stores/ai.ts",
+          "status": "checked",
+          "reason": "接入 Snapshot 整表替换/Delta 按 seq 应用/严格连续 cursor/单飞 resnapshot 缓存后续 Delta/会话流与反馈刷新，删除旧 restore/mirror/preparing/runSeq/reattach/claim 恢复链。"
+        },
+        {
+          "path": "frontend/src/types/ai.ts",
+          "status": "checked",
+          "reason": "导出 Conversation 领域类型与无 excerpt 的 AiFeedbackRequest，删除旧 per-run reissue/runsCurrent/UiSnapshot/preparing/runSeq 类型。"
+        },
+        {
+          "path": "frontend/src/types/api.ts",
+          "status": "checked",
+          "reason": "仅同步 SessionBusyConflict 注释为会话 Snapshot/409 契约，类型字段与错误语义不变。"
+        },
+        {
+          "path": "frontend/src/types/sse.ts",
+          "status": "checked",
+          "reason": "新增 ConversationSnapshot/Delta/ReplayPage 类型与运行时校验（消息/part/turn/card/seq 单调与必填 replay），保留既有帧解析。"
+        },
+        {
+          "path": "frontend/src/utils/feedback.ts",
+          "status": "checked",
+          "reason": "新增 clearFeedbackCache 与 normalizeFeedbackRatings，适配无 excerpt 反馈请求与后端摘要。"
+        },
+        {
+          "path": "frontend/src/utils/run-expiry.ts",
+          "status": "checked",
+          "reason": "删除旧 /runs/current 过期倒计时工具，无调用方残留。"
+        },
+        {
+          "path": "frontend/src/utils/workspace-owner.ts",
+          "status": "checked",
+          "reason": "改为本地最小 WorkspaceOwnerSnapshot 类型，移除对已删旧恢复类型的依赖，owner 判定语义不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "未新增后端或前端依赖；后端复用既有 RedisSlotSupport/Lua、commons-lang3/collections4、Spring AI 与项目既有 grapheme/Jackson 工具，前端复用既有 fetch/SSE 封装与 lodash 能力；旧 FrameStore/UiRunProjector/TerminalOutbox/RedisFeedbackStore/ContextCompactor 等整域删除无兼容委托，未新增第二事实源或 ObjectMapper。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "新增 DTO/结果优先 record 并显式 @JsonProperty；可选值/集合判空复用 StringUtils/CollectionUtils/MapUtils，布尔方法 is/has 前缀（isConversationRepairable 等），无废弃 API/包装类型 ==/Optional 容器返回；前端仅用既有类型与原生/ lodash 适配，未手写解析器。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "事件归档失败只 WARN 并保留实时交付，终态/摘要/压缩/恢复失败走结构化错误与失败关闭（UNAVAILABLE/503/ARCHIVE_GAP/FAILING），不吞错、不伪造成功或空快照；FINALIZING 与 SseChatEmitter 失败保留 Throwable；敏感内容不进入日志，反馈不含正文/excerpt。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "前端仅新增 finalizing 等待提示与按会话 Snapshot/Delta 收敛的恢复流程，无技术话术、重复确认或新卡片；刷新/回放只读不触发写 POST，既有确认/停止/发送交互保持；错误按真实状态展示而非伪装成功。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "B6 同槽 Lua 统一 eventSeq/Snapshot/eventTrim/ack/terminalAttempt/TerminalCommit，SNAPSHOT_SCRIPT 仅 5 个 {c:<cid>} 键（anchor 单键只读在 Lua 外），archive/live 与 cursor 严格连续、version 仅切换推进、per-tab 独立状态、15s 保活与 FINALIZING 503 栅栏；B7 压缩租约/fence/epoch 与摘要 CAS/coveredHash；e7b3 恢复索引/score-CAS/leader 保留；跨实例无本地锁或拓扑分支。"
+        },
+        "unicode-stream-parsing": {
+          "status": "checked",
+          "reason": "Delta/Snapshot 帧带必填 replay 与 messageId/partId，完整帧不破坏 JSON/SSE 结构；工具结果占位与 preview 复用 grapheme 安全截断，文本截断只在解析后字段进行；前端严格校验消息/part/turn 关系且不二次转码，保留既有 UTF-8/帧边界处理。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "证据链完整：真实单机 Redis+ClusterSlot 69 项 PASS、后端 B6/B7/e7b3/存储/控制器回归 326 项 PASS、前端全量 217 文件 1945 项 PASS；后端 compile+Checkstyle 0+test-compile 736 源文件 BUILD SUCCESS，前端 typecheck/lint EXIT=0；Cluster 跨槽与半初始化已有真实 RED→GREEN 日志；K3 agent-1781 APPROVED；真实 Redis Cluster、浏览器 E2E、真实模型、PMD、IDEA Reformat 均明确 NOT_RUN。"
+        }
+      }
     }
   ]
 }

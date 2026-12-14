@@ -12,7 +12,7 @@ import java.util.List;
  * 租户/用户隔离由记录身份复核保证，不再由键面分身份。
  * 会话级 staging / 记忆 / purge 租约共享 {@code &#123;<sessionId>&#125;}。
  * legacy archive 键在生产里没有 hash tag（只能按前缀 SCAN 发现），候选协议增加同会话索引
- * {@code ai:ctx:archive:idx:...}，删除时读索引、对存档键走单键 pipeline（不假设同槽）。
+ * {@code ai:perf-archive:idx:...}，删除时读索引、对存档键走单键 pipeline（不假设同槽）。
  */
 public final class KeyShapes {
 
@@ -133,18 +133,18 @@ public final class KeyShapes {
 	/** 候选新增：legacy archive 精确索引（键带会话 tag；存档键本身无 tag）。 */
 	public static String archiveIndexKey(long tenantId, long userId, String sessionId) {
 		requireSafe(sessionId, "sessionId");
-		return "ai:ctx:archive:idx:" + segment(tenantId, userId) + "{" + sessionId + "}";
+		return "ai:perf-archive:idx:" + segment(tenantId, userId) + "{" + sessionId + "}";
 	}
 
 	public static String archiveKey(long tenantId, long userId, String sessionId, int turnNo) {
 		if (turnNo < 0) {
 			throw new IllegalArgumentException("turnNo 不能为负");
 		}
-		return "ai:ctx:archive:" + segment(tenantId, userId) + sessionId + ":" + turnNo;
+		return "ai:perf-archive:" + segment(tenantId, userId) + sessionId + ":" + turnNo;
 	}
 
 	public static String contextKey(long tenantId, long userId, String sessionId) {
-		return "ai:ctx:" + segment(tenantId, userId) + sessionId;
+		return "ai:perf-state:" + segment(tenantId, userId) + sessionId;
 	}
 
 	public static String transcriptKey(long tenantId, long userId, String sessionId) {

@@ -363,7 +363,12 @@ public class ConversationFactStore {
                 if pttl == -2 then
                   if not optional then return {-4, effective, advanced} end
                 elseif pttl == -1 then
-                  return {-5, effective, advanced}
+                  if optional then
+                    local set = redis.call('PEXPIRE', KEYS[i], contentTtl)
+                    if set ~= 1 then return {-6, effective, advanced} end
+                  else
+                    return {-5, effective, advanced}
+                  end
                 else
                   local target = metaTtl
                   if optional then target = contentTtl end
@@ -389,45 +394,94 @@ public class ConversationFactStore {
             """, Long.class);
 
     /**
-     * KEYS: meta, summary, guard。ARGV: viewJson, coveredSeq, now, contentGrace。
+     * 摘要唯一发布口。KEYS: meta, summary, guard, compaction-lease, compaction-lease:fence。
+     * ARGV: viewJson, summaryId, expectedVersion, expectedEpoch, tenantId, userId, schemaVersion,
+     * now, leaseToken, fence, contentGrace。
+     * 返回 [1, nextVersion, nextEpoch, replayed] 或负错误码。
      */
-    private static final RedisScript<Long> SUMMARY_PUT_SCRIPT = new DefaultRedisScript<>("""
-            -- FACT_SUMMARY_PUT
-            if redis.call('EXISTS', KEYS[3]) == 1 then return -1 end
-            local now = tonumber(ARGV[3])
-            local expiresAt = tonumber(redis.call('HGET', KEYS[1], 'expiresAt'))
-            if not expiresAt or now >= expiresAt then return -2 end
-            local epoch = tonumber(redis.call('HGET', KEYS[1], 'epoch'))
-            if tonumber(ARGV[5]) <= 0 or tonumber(ARGV[5]) ~= epoch then return -4 end
-            local current = tonumber(redis.call('HGET', KEYS[2], 'coveredSeq'))
-            if current and tonumber(ARGV[2]) < current then return -3 end
-            redis.call('HSET', KEYS[2], 'view', ARGV[1], 'coveredSeq', ARGV[2])
-            redis.call('PEXPIRE', KEYS[2], expiresAt + tonumber(ARGV[4]) - now)
-            redis.call('HSET', KEYS[1], 'epoch', epoch + 1)
-            redis.call('HINCRBY', KEYS[1], 'version', 1)
-            return epoch + 1
-            """, Long.class);
-
-    /**
-     * KEYS: meta, summary, guard。ARGV: coveredSeq, now, contentGrace。
-     */
-    private static final RedisScript<Long> SUMMARY_ADVANCE_SCRIPT = new DefaultRedisScript<>("""
-            -- FACT_SUMMARY_ADVANCE
-            if redis.call('EXISTS', KEYS[3]) == 1 then return -1 end
-            local now = tonumber(ARGV[2])
-            local expiresAt = tonumber(redis.call('HGET', KEYS[1], 'expiresAt'))
-            if not expiresAt or now >= expiresAt then return -2 end
-            local epoch = tonumber(redis.call('HGET', KEYS[1], 'epoch'))
-            if tonumber(ARGV[4]) <= 0 or tonumber(ARGV[4]) ~= epoch then return -4 end
-            if redis.call('HEXISTS', KEYS[2], 'view') == 0 then return -3 end
-            local current = tonumber(redis.call('HGET', KEYS[2], 'coveredSeq')) or 0
-            if tonumber(ARGV[1]) <= current then return epoch end
-            redis.call('HSET', KEYS[2], 'coveredSeq', ARGV[1])
-            redis.call('PEXPIRE', KEYS[2], expiresAt + tonumber(ARGV[3]) - now)
-            redis.call('HSET', KEYS[1], 'epoch', epoch + 1)
-            redis.call('HINCRBY', KEYS[1], 'version', 1)
-            return epoch + 1
-            """, Long.class);
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static final RedisScript<List> SUMMARY_PUBLISH_SCRIPT = new DefaultRedisScript<>("""
+            -- FACT_SUMMARY_PUBLISH
+            local meta, summary, guard = KEYS[1], KEYS[2], KEYS[3]
+            local lease, fenceKey = KEYS[4], KEYS[5]
+            if redis.call('EXISTS', guard) == 1 then return {-1} end
+            if redis.call('EXISTS', meta) == 0 then return {-2} end
+            local tenant = redis.call('HGET', meta, 'tenantId')
+            local user = redis.call('HGET', meta, 'userId')
+            local schema = redis.call('HGET', meta, 'schemaVersion')
+            if tenant ~= ARGV[5] or user ~= ARGV[6] then return {-3} end
+            if tonumber(schema) ~= tonumber(ARGV[7]) then return {-4} end
+            local expiresAt = tonumber(redis.call('HGET', meta, 'expiresAt'))
+            local now = tonumber(ARGV[8])
+            if not expiresAt or now >= expiresAt then return {-2} end
+            local epoch = tonumber(redis.call('HGET', meta, 'epoch')) or 0
+            local metaVersion = tonumber(redis.call('HGET', meta, 'version')) or 0
+            local leaseVal = redis.call('GET', lease)
+            local fenceVal = redis.call('GET', fenceKey)
+            if not leaseVal or leaseVal ~= ARGV[9] or not fenceVal
+               or tonumber(fenceVal) ~= tonumber(ARGV[10]) then return {-5} end
+            local okCand, candidate = pcall(cjson.decode, ARGV[1])
+            if not okCand or type(candidate) ~= 'table' then return {-10} end
+            if candidate.reason ~= 'AUTO' and candidate.reason ~= 'MANUAL'
+               and candidate.reason ~= 'OVERFLOW' then return {-11} end
+            local summaryId = ARGV[2]
+            local storedRaw = redis.call('HGET', summary, 'v:' .. summaryId)
+            if storedRaw then
+              local okStored, stored = pcall(cjson.decode, storedRaw)
+              if not okStored or type(stored) ~= 'table' then return {-8} end
+              if stored.status ~= 'ACTIVE' and stored.status ~= 'SUPERSEDED' then return {-8} end
+              if stored.reason ~= 'AUTO' and stored.reason ~= 'MANUAL'
+                 and stored.reason ~= 'OVERFLOW' then return {-11} end
+              local fields = {'summaryId','version','summaryCoveredSeq','coveredHash','model',
+                'promptVersion','inputTokens','outputTokens','createdAt','reason','content'}
+              for _, f in ipairs(fields) do
+                local a, b = stored[f], candidate[f]
+                local same
+                if a == nil and b == nil then same = true
+                elseif a == nil or b == nil then same = false
+                elseif type(a) == 'number' and type(b) == 'number' then same = (a == b)
+                else same = tostring(a) == tostring(b) end
+                if not same then return {-7} end
+              end
+              return {1, tonumber(stored.version) or 0, epoch, 1}
+            end
+            local candStatus = candidate.status
+            if candStatus ~= 'ACTIVE' then return {-8} end
+            if candidate.coveredHash == nil or tostring(candidate.coveredHash) == ''
+               or candidate.content == nil or tostring(candidate.content) == '' then return {-10} end
+            local expectedVersion = tonumber(ARGV[3])
+            local expectedEpoch = tonumber(ARGV[4])
+            if expectedEpoch == nil or expectedEpoch <= 0 or expectedEpoch ~= epoch then return {-9} end
+            if expectedVersion == nil or tonumber(candidate.version) ~= expectedVersion + 1 then return {-6} end
+            local activeId = redis.call('HGET', summary, 'activeId')
+            if activeId and activeId ~= '' then
+              local oldRaw = redis.call('HGET', summary, 'v:' .. activeId)
+              if not oldRaw then return {-8} end
+              local okOld, old = pcall(cjson.decode, oldRaw)
+              if not okOld or type(old) ~= 'table' then return {-8} end
+              if old.status ~= 'ACTIVE' then return {-8} end
+              local oldVersion = tonumber(old.version) or 0
+              local oldSeq = tonumber(old.summaryCoveredSeq) or 0
+              if oldVersion ~= expectedVersion then return {-6} end
+              if tonumber(candidate.summaryCoveredSeq) == nil
+                 or tonumber(candidate.summaryCoveredSeq) <= oldSeq then return {-9} end
+              old.status = 'SUPERSEDED'
+              redis.call('HSET', summary, 'v:' .. activeId, cjson.encode(old))
+            else
+              if expectedVersion ~= 0 then return {-6} end
+              if tonumber(candidate.summaryCoveredSeq) == nil
+                 or tonumber(candidate.summaryCoveredSeq) <= 0 then return {-9} end
+            end
+            candidate.status = 'ACTIVE'
+            redis.call('HSET', summary, 'v:' .. summaryId, cjson.encode(candidate), 'activeId', summaryId)
+            local ttl = expiresAt + tonumber(ARGV[11]) - now
+            if ttl < 1 then ttl = 1 end
+            redis.call('PEXPIRE', summary, ttl)
+            local newEpoch = epoch + 1
+            local newVersion = metaVersion + 1
+            redis.call('HSET', meta, 'epoch', newEpoch, 'version', newVersion)
+            return {1, expectedVersion + 1, newEpoch, 0}
+            """, List.class);
 
     /**
      * KEYS: meta, feedback, guard。
@@ -680,6 +734,7 @@ public class ConversationFactStore {
             turns.addAll(readTurns(conversationId, ids));
         }
         checkGuard(conversationId);
+        SummaryView summaryView = readSummaryView(conversationId);
         Object versionAfter = this.redis.opsForHash().get(metaKey(conversationId), "version");
         if (versionAfter == null) {
             checkGuard(conversationId);
@@ -689,7 +744,6 @@ public class ConversationFactStore {
             throw FactAccessException.conflict("conversation changed while loading");
         }
         turns.sort(Comparator.comparingLong(TurnFact::turnSeq));
-        SummaryView summaryView = readSummaryView(conversationId);
         List<FeedbackFact> feedback = readFeedback(conversationId);
         return new ConversationSnapshot(conversationId,
                 Long.parseLong(string(meta.get("tenantId"))),
@@ -744,14 +798,8 @@ public class ConversationFactStore {
         }
         List<TurnFact> turns = ids.isEmpty() ? new ArrayList<>() : readTurns(conversationId, ids);
         checkGuard(conversationId);
-        Object versionAfter = this.redis.opsForHash().get(metaKey(conversationId), "version");
-        if (versionAfter == null) {
-            checkGuard(conversationId);
-            throw FactAccessException.expired();
-        }
-        if (Long.parseLong(versionAfter.toString()) != version) {
-            throw FactAccessException.conflict("conversation changed while loading tail");
-        }
+        SummaryView summaryView = readSummaryView(conversationId);
+        verifyVersionAfter(conversationId, version, "conversation changed while loading tail");
         turns.sort(Comparator.comparingLong(TurnFact::turnSeq));
         return new ConversationSnapshot(conversationId,
                 Long.parseLong(string(meta.get("tenantId"))),
@@ -760,7 +808,18 @@ public class ConversationFactStore {
                 Instant.ofEpochMilli(Long.parseLong(string(meta.get("lastUserActivityAt")))),
                 Instant.ofEpochMilli(Long.parseLong(string(meta.get("expiresAt")))),
                 string(meta.get("state")), schemaVersion, epoch, turns,
-                readSummaryView(conversationId), readFeedback(conversationId));
+                summaryView, readFeedback(conversationId));
+    }
+
+    private void verifyVersionAfter(String conversationId, long version, String conflictMessage) {
+        Object versionAfter = this.redis.opsForHash().get(metaKey(conversationId), "version");
+        if (versionAfter == null) {
+            checkGuard(conversationId);
+            throw FactAccessException.expired();
+        }
+        if (Long.parseLong(versionAfter.toString()) != version) {
+            throw FactAccessException.conflict(conflictMessage);
+        }
     }
 
     public void create(String conversationId, Instant createdAt) {
@@ -1066,32 +1125,81 @@ public class ConversationFactStore {
         }
     }
 
-    public long putSummaryView(String conversationId, SummaryView view, long expectedEpoch) {
-        if (view == null) {
-            throw new IllegalArgumentException("summary view is required");
-        }
-        requireOwned(conversationId);
-        Long result = this.redis.execute(SUMMARY_PUT_SCRIPT,
-                List.of(metaKey(conversationId), summaryKey(conversationId), guardKey(conversationId)),
-                write(view), String.valueOf(view.summaryCoveredSeq()),
-                String.valueOf(this.clock.instant().toEpochMilli()),
-                String.valueOf(CONTENT_GRACE.toMillis()), String.valueOf(expectedEpoch));
-        checkWriteResult(result, "summary does not advance");
-        return result;
+    /**
+     * 摘要发布结果：新发布或精确重放后的下次代次/版本。
+     */
+    public record SummaryPublishResult(long nextEpoch, long nextVersion, boolean replayed) {
     }
 
-    public long advanceSummaryCoveredSeq(String conversationId, long summaryCoveredSeq,
-                                         long expectedEpoch) {
-        requireOwned(conversationId);
-        Long result = this.redis.execute(SUMMARY_ADVANCE_SCRIPT,
-                List.of(metaKey(conversationId), summaryKey(conversationId), guardKey(conversationId)),
-                String.valueOf(summaryCoveredSeq), String.valueOf(this.clock.instant().toEpochMilli()),
-                String.valueOf(CONTENT_GRACE.toMillis()), String.valueOf(expectedEpoch));
-        if (result == null) {
-            throw new IllegalStateException("summary advance did not return a result");
+    /**
+     * 摘要唯一发布口：先 owner/schema/expiry/guard/lease/fence，再按不可变字段精确幂等重放，
+     * 仅 summaryId 不存在时执行 expectedVersion/expectedEpoch/coveredSeq/version+1 新发布 CAS。
+     */
+    @SuppressWarnings("unchecked")
+    public SummaryPublishResult publishSummary(String conversationId, SummaryView view, long expectedVersion,
+                                               long expectedEpoch, ClaimToken leaseToken) {
+        if (view == null || StringUtils.isBlank(view.summaryId())) {
+            throw new IllegalArgumentException("summary view is required");
         }
-        checkWriteResult(result, "summary view is required");
-        return result;
+        if (!isValidSummaryReason(view.reason())) {
+            throw FactAccessException.conflict("summary reason invalid");
+        }
+        if (leaseToken == null || StringUtils.isBlank(leaseToken.ownerToken()) || leaseToken.fence() <= 0L) {
+            throw FactAccessException.staleEpoch();
+        }
+        TenantUser owner = RequestContextUtils.require();
+        List<?> result;
+        try {
+            result = this.redis.execute(SUMMARY_PUBLISH_SCRIPT,
+                    List.of(metaKey(conversationId), summaryKey(conversationId), guardKey(conversationId),
+                            compactionLeaseKey(conversationId), compactionLeaseFenceKey(conversationId)),
+                    write(view), view.summaryId(), String.valueOf(expectedVersion),
+                    String.valueOf(expectedEpoch), String.valueOf(owner.tenantId()),
+                    String.valueOf(owner.userId()), String.valueOf(SCHEMA_VERSION),
+                    String.valueOf(this.clock.instant().toEpochMilli()),
+                    leaseToken.fence() + "|" + leaseToken.ownerToken(),
+                    String.valueOf(leaseToken.fence()), String.valueOf(CONTENT_GRACE.toMillis()));
+        } catch (RuntimeException ex) {
+            throw new AiStateUnavailableException("summary publish failed", ex);
+        }
+        if (result == null || result.isEmpty()) {
+            throw new AiStateUnavailableException("summary publish returned no result");
+        }
+        return toPublishResult(result, expectedVersion);
+    }
+
+    private SummaryPublishResult toPublishResult(List<?> result, long expectedVersion) {
+        long code = number(result.getFirst());
+        if (code == 1L) {
+            long version = result.size() > 1 ? number(result.get(1)) : 0L;
+            long epoch = result.size() > 2 ? number(result.get(2)) : 0L;
+            boolean replayed = result.size() > 3 && number(result.get(3)) == 1L;
+            return new SummaryPublishResult(epoch, version, replayed);
+        }
+        throw switch ((int) code) {
+            case -1 -> FactAccessException.purging();
+            case -2 -> FactAccessException.expired();
+            case -3 -> FactAccessException.unauthorized();
+            case -4 -> FactAccessException.schemaUnsupported(SCHEMA_VERSION);
+            case -5 -> FactAccessException.staleEpoch();
+            case -6 -> FactAccessException.versionMismatch((int) expectedVersion);
+            case -7 -> FactAccessException.conflict("summary immutable fields differ");
+            case -8 -> FactAccessException.conflict("summary status invalid");
+            case -9 -> FactAccessException.conflict("summary coveredSeq/epoch not advancing");
+            case -10 -> FactAccessException.conflict("summary content/coveredHash invalid");
+            case -11 -> FactAccessException.conflict("summary reason invalid");
+            default -> new AiStateUnavailableException("summary publish unknown result " + code);
+        };
+    }
+
+    private static long number(Object raw) {
+        if (raw instanceof Number value) {
+            return value.longValue();
+        }
+        if (raw instanceof byte[] bytes) {
+            return Long.parseLong(new String(bytes, StandardCharsets.UTF_8));
+        }
+        return Long.parseLong(String.valueOf(raw));
     }
 
     public long putFeedback(String conversationId, FeedbackFact feedback, long expectedEpoch) {
@@ -1236,6 +1344,40 @@ public class ConversationFactStore {
         }
         checkWriteResult(result, "card already closed");
         return result;
+    }
+
+    /**
+     * 会话级只读 feedback 评分：只读 feedback HASH，不读取 turn 正文。
+     */
+    public Map<String, Integer> readFeedbackRatings(String conversationId) {
+        TenantUser owner = RequestContextUtils.require();
+        checkGuard(conversationId);
+        Map<Object, Object> meta = this.redis.opsForHash().entries(metaKey(conversationId));
+        if (MapUtils.isEmpty(meta) || !owns(meta, owner)) {
+            return Map.of();
+        }
+        requireSchema(meta);
+        if (this.clock.instant().toEpochMilli() >= Long.parseLong(string(meta.get("expiresAt")))) {
+            throw FactAccessException.expired();
+        }
+        Map<String, Integer> ratings = new LinkedHashMap<>();
+        for (Object raw : this.redis.opsForHash().entries(feedbackKey(conversationId)).values()) {
+            FeedbackFact feedback = read(raw.toString(), FeedbackFact.class);
+            ratings.put(feedback.messageId(), feedback.rating());
+        }
+        return Map.copyOf(ratings);
+    }
+
+    /**
+     * 当前 B1 事实 meta.version 快照值（供新 TerminalCommit 的 expectedFactVersion CAS）。
+     */
+    public long currentFactVersion(String conversationId) {
+        OwnerMeta meta = ownerMeta(conversationId);
+        if (meta.access() != OwnerAccess.OWNED) {
+            throw accessFailure(meta.access());
+        }
+        Object version = meta.meta().get("version");
+        return version == null ? 0L : Long.parseLong(version.toString());
     }
 
     /**
@@ -1520,6 +1662,15 @@ public class ConversationFactStore {
         progress.deleted += deleteKey(turnsKey(conversationId));
         progress.phase = "meta";
         progress.deleted += deleteKey(metaKey(conversationId));
+        progress.phase = "events";
+        progress.deleted += deleteKey(com.example.configmgr.ai.run.RedisConversationEventStore.eventsKey(conversationId));
+        progress.deleted += deleteKey(com.example.configmgr.ai.run.RedisConversationEventStore.snapshotKey(conversationId));
+        progress.deleted += deleteKey(com.example.configmgr.ai.run.RedisConversationEventStore.eventTrimKey(conversationId));
+        progress.phase = "runKeys";
+        for (String key : com.example.configmgr.ai.run.RedisConversationEventStore
+                .perRunKernelKeys(this.redis, conversationId)) {
+            progress.deleted += deleteKey(key);
+        }
     }
 
     private void deleteTurnBatches(String conversationId, PurgeProgress progress) {
@@ -1652,6 +1803,8 @@ public class ConversationFactStore {
                 keys.add(feedbackKey(conversationId));
                 keys.add(pendingKey(conversationId));
                 keys.add(artifactRefsKey(conversationId));
+                keys.add(com.example.configmgr.ai.run.RedisConversationEventStore.snapshotKey(conversationId));
+                keys.add(com.example.configmgr.ai.run.RedisConversationEventStore.eventTrimKey(conversationId));
             }
             List<?> raw = this.redis.execute(ACTIVITY_TOUCH_SCRIPT, keys,
                     String.valueOf(activity.toEpochMilli()),
@@ -1733,6 +1886,14 @@ public class ConversationFactStore {
         return baseKey(conversationId) + ":compaction-lease";
     }
 
+    public static String compactionLeaseFenceKey(String conversationId) {
+        return compactionLeaseKey(conversationId) + ":fence";
+    }
+
+    public static final Duration COMPACTION_LEASE_TTL = Duration.ofSeconds(60);
+
+    public static final Duration COMPACTION_LEASE_RENEW_INTERVAL = Duration.ofSeconds(20);
+
     public static String metaKey(String conversationId) {
         return baseKey(conversationId) + ":meta";
     }
@@ -1770,13 +1931,37 @@ public class ConversationFactStore {
     }
 
     private SummaryView readSummaryView(String conversationId) {
-        Object summaryRaw = this.redis.opsForHash().get(summaryKey(conversationId), "view");
-        if (summaryRaw == null) {
+        Object activeRaw = this.redis.opsForHash().get(summaryKey(conversationId), "activeId");
+        if (activeRaw == null) {
             return null;
         }
-        SummaryView view = read(summaryRaw.toString(), SummaryView.class);
-        Object covered = this.redis.opsForHash().get(summaryKey(conversationId), "coveredSeq");
-        return covered == null ? view : view.withCoveredSeq(Long.parseLong(covered.toString()));
+        String activeId = string(activeRaw);
+        if (StringUtils.isBlank(activeId)) {
+            return null;
+        }
+        Object raw = this.redis.opsForHash().get(summaryKey(conversationId), "v:" + activeId);
+        if (raw == null) {
+            throw new AiStateUnavailableException("active summary content is missing summaryId=" + activeId);
+        }
+        SummaryView view;
+        try {
+            view = read(raw.toString(), SummaryView.class);
+        } catch (RuntimeException ex) {
+            throw new AiStateUnavailableException("active summary is corrupt summaryId=" + activeId, ex);
+        }
+        if (view == null || !SummaryView.ACTIVE.equals(view.status())
+                || !activeId.equals(view.summaryId()) || view.version() <= 0L
+                || view.summaryCoveredSeq() < 0L || !isValidSummaryReason(view.reason())
+                || StringUtils.isAnyBlank(view.coveredHash(), view.content(),
+                view.model(), view.promptVersion())) {
+            throw new AiStateUnavailableException("active summary invariant violated summaryId=" + activeId);
+        }
+        return view;
+    }
+
+    private static boolean isValidSummaryReason(String reason) {
+        return Strings.CS.equals("AUTO", reason) || Strings.CS.equals("MANUAL", reason)
+                || Strings.CS.equals("OVERFLOW", reason);
     }
 
     private List<FeedbackFact> readFeedback(String conversationId) {

@@ -26,7 +26,11 @@ const api = vi.hoisted(() => ({
     deleteHistory: vi.fn(),
     frontendToolResult: vi.fn(),
     confirm: vi.fn(),
-    feedbackSubmit: vi.fn()
+    feedbackSubmit: vi.fn(),
+    conversationSnapshot: vi.fn(),
+    conversationEvents: vi.fn(),
+    conversationFeedback: vi.fn(),
+    conversationStream: vi.fn()
 }))
 
 vi.mock('@/api/ai', async (importOriginal) => {
@@ -66,6 +70,18 @@ beforeEach(() => {
     http.put.mockReset()
     installIdentityFixture({ sessionId: 7001 })
     api.tenantUsers.mockResolvedValue([{ tenantId: 7, users: [{ userId: 71, displayName: 'u' }] }])
+    api.conversationSnapshot.mockImplementation(async (conversationId: string) => ({
+        conversationId,
+        version: 1,
+        coveredSeq: 0,
+        activeRunId: null,
+        runStatus: 'IDLE',
+        messages: [],
+        pendingCards: []
+    }))
+    api.conversationFeedback.mockResolvedValue({})
+    api.conversationEvents.mockResolvedValue({ status: 'OK', events: [], highSeq: 0, lowSeq: 1 })
+    api.conversationStream.mockImplementation(() => new Promise(() => {}))
 })
 
 describe('sessionStatus 信封', () => {

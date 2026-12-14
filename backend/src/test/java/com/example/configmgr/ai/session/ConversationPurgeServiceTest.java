@@ -16,6 +16,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 import org.springframework.data.redis.core.HashOperations;
+import org.springframework.data.redis.connection.RedisConnection;
+import org.springframework.data.redis.connection.RedisConnectionFactory;
+import org.springframework.data.redis.connection.RedisKeyCommands;
+import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.ZSetOperations;
@@ -86,13 +91,14 @@ class ConversationPurgeServiceTest {
                         new ConversationPurgeGuard.GuardState("PURGING", EPOCH, 1L)));
         when(this.guard.finish(CID, EPOCH, 1L)).thenReturn(true);
         when(this.redis.delete(anyString())).thenReturn(true);
+        when(this.redis.hasKey(anyString())).thenReturn(false);
         when(this.redis.delete(any(Collection.class))).thenReturn(3L);
+        stubEmptyScan(this.redis);
         when(this.zsets.score(SessionDueIndex.DUE_KEY, CID)).thenReturn(null);
         when(this.due.remove(CID)).thenReturn(true);
         when(this.runs.activeRunIdsStrict(CID, 100)).thenReturn(Set.of(RUN));
         when(this.runs.sessionRunIds(CID, 100)).thenReturn(Set.of(RUN));
         when(this.runs.get(RUN)).thenReturn(run(RunSnapshot.RUNNING));
-        when(this.runs.xeventsKey(RUN)).thenReturn("stream-key");
         when(this.runs.runLeaseKey(RUN)).thenReturn("lease-key");
         when(this.recovery.expire(CID, RUN)).thenReturn(RecoveryExecutionResult.of("EXPIRED", null, CID, RUN));
         when(this.facts.delete(CID, EPOCH)).thenReturn(PurgeResult.completed(10));
@@ -115,7 +121,6 @@ class ConversationPurgeServiceTest {
         InOrder order = inOrder(this.recovery, this.guard, this.redis, this.runs, this.facts, this.due);
         order.verify(this.recovery).expire(CID, RUN);
         order.verify(this.guard).acquire(eq(CID), eq(EPOCH), eq(1L), any(Duration.class));
-        order.verify(this.redis).delete("stream-key");
         order.verify(this.redis).delete("lease-key");
         order.verify(this.redis).delete(ConversationFactStore.compactionLeaseKey(CID));
         order.verify(this.runs).deleteRun(RUN, 1L, 101L);
@@ -244,6 +249,7 @@ class ConversationPurgeServiceTest {
             return false;
         });
         when(factZsets.range(anyString(), anyLong(), anyLong())).thenReturn(Set.of());
+        stubEmptyScan(factsRedis);
         ConversationFactStore realFacts = new ConversationFactStore(factsRedis, new AiProperties(),
                 Clock.fixed(Instant.parse("2026-12-14T01:00:00Z"), ZoneOffset.UTC));
         ConversationPurgeService scoped = new ConversationPurgeService(this.redis, realFacts, this.guard,
@@ -318,6 +324,7 @@ class ConversationPurgeServiceTest {
         when(factsRedis.countExistingKeys(any())).thenReturn(0L);
         when(factsRedis.delete(anyString())).thenReturn(false);
         when(factZsets.range(anyString(), anyLong(), anyLong())).thenReturn(Set.of());
+        stubEmptyScan(factsRedis);
         ConversationFactStore realFacts = new ConversationFactStore(factsRedis, new AiProperties(),
                 Clock.fixed(Instant.parse("2026-12-14T01:00:00Z"), ZoneOffset.UTC));
         return new ConversationPurgeService(this.redis, realFacts, this.guard, this.runs, this.recovery,
@@ -493,11 +500,37 @@ class ConversationPurgeServiceTest {
 
     @Test
     void compactionLeaseUsesFactStoreKey() {
+        String leaseKey = ConversationFactStore.compactionLeaseKey(CID);
+        String fenceKey = ConversationFactStore.compactionLeaseFenceKey(CID);
+        String epochKey = com.example.configmgr.ai.run.LeaseService.epochKeyFor(leaseKey);
+        when(this.redis.hasKey(anyString())).thenReturn(false);
+
         this.service.purge(CID, OWNER, EPOCH, EXPIRED_AT, false);
 
-        verify(this.redis).delete(ConversationFactStore.compactionLeaseKey(CID));
-        assertThat(ConversationFactStore.compactionLeaseKey(CID))
-                .isEqualTo(ConversationFactStore.baseKey(CID) + ":compaction-lease");
+        verify(this.redis).delete(leaseKey);
+        verify(this.redis).delete(fenceKey);
+        verify(this.redis).delete(epochKey);
+        verify(this.redis).hasKey(leaseKey);
+        verify(this.redis).hasKey(fenceKey);
+        verify(this.redis).hasKey(epochKey);
+        assertThat(leaseKey).isEqualTo(ConversationFactStore.baseKey(CID) + ":compaction-lease");
+    }
+
+    @Test
+    void compactionResidualKeyRetriesWithoutDueRemoval() {
+        when(this.redis.hasKey(anyString())).thenReturn(false);
+        String leaseKey = ConversationFactStore.compactionLeaseKey(CID);
+        String fenceKey = ConversationFactStore.compactionLeaseFenceKey(CID);
+        when(this.redis.hasKey(fenceKey)).thenReturn(true);
+
+        ConversationPurgeService.PurgeOutcome outcome = this.service.purge(CID, OWNER, EPOCH, EXPIRED_AT, false);
+
+        verify(this.redis).delete(leaseKey);
+        verify(this.redis).delete(fenceKey);
+        verify(this.redis).delete(com.example.configmgr.ai.run.LeaseService.epochKeyFor(leaseKey));
+        verify(this.guard, never()).finish(anyString(), anyLong(), anyLong());
+        verify(this.due, never()).remove(anyString());
+        assertThat(outcome.status()).isEqualTo(ConversationPurgeService.PurgeOutcome.Status.RETRY);
     }
 
     @Test
@@ -514,5 +547,18 @@ class ConversationPurgeServiceTest {
         snapshot.setRunId(RUN);
         snapshot.setStatus(status);
         return snapshot;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void stubEmptyScan(StringRedisTemplate template) {
+        RedisConnectionFactory connectionFactory = mock(RedisConnectionFactory.class);
+        RedisConnection connection = mock(RedisConnection.class);
+        RedisKeyCommands keyCommands = mock(RedisKeyCommands.class);
+        Cursor<byte[]> emptyScan = mock(Cursor.class);
+        when(emptyScan.hasNext()).thenReturn(false);
+        when(template.getConnectionFactory()).thenReturn(connectionFactory);
+        when(connectionFactory.getConnection()).thenReturn(connection);
+        when(connection.keyCommands()).thenReturn(keyCommands);
+        when(keyCommands.scan(any(ScanOptions.class))).thenReturn(emptyScan);
     }
 }

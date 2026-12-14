@@ -138,7 +138,7 @@ class RunStoreIdentityPortTest {
 		unowned.setSessionId(SESSION_ID);
 		unowned.setStatus(RunSnapshot.RUNNING);
 		this.fake.strings.put(this.store.runKey(RUN_ID), this.mapper.writeValueAsString(unowned));
-		this.fake.strings.put(this.store.uiSnapshotKey(RUN_ID), "{}");
+		this.fake.strings.put(this.store.pendingKey(RUN_ID), "{}");
 		String listKeyA = RunStore.RUN_LIST_INDEX_PREFIX + TENANT_A + ":" + USER_A;
 		String memberA = TENANT_A + "/" + USER_A + "/" + RUN_ID;
 		this.fake.zsetsByKey.computeIfAbsent(listKeyA, ignored -> new java.util.concurrent.ConcurrentHashMap<>())
@@ -152,7 +152,7 @@ class RunStoreIdentityPortTest {
 			.hasMessageContaining("recorded identity");
 
 		assertThat(this.fake.strings).containsKey(this.store.runKey(RUN_ID));
-		assertThat(this.fake.strings).containsKey(this.store.uiSnapshotKey(RUN_ID));
+		assertThat(this.fake.strings).containsKey(this.store.pendingKey(RUN_ID));
 		assertThat(this.fake.zsetsByKey.getOrDefault(listKeyA, Map.of())).containsKey(RUN_ID);
 		assertThat(this.fake.zsetsByKey.getOrDefault(RunStore.RECOVERY_DUE_INDEX, Map.of()))
 			.containsKey(memberA);

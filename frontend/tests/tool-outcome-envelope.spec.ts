@@ -15,7 +15,7 @@
  */
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import type { AiRunCurrent, ChatMessage, ToolPart } from '@/types/ai'
+import type { ChatMessage, ToolPart } from '@/types/ai'
 import { applyFrameToParts, deriveProjections, frontendResultStatus, historyToolCallStatus, outcomeStatus } from '@/utils/parts'
 import { cardStatusOf } from '@/utils/blocks'
 import { frameStatusToPendingStatus, useAiStore } from '@/stores/ai'
@@ -66,18 +66,6 @@ beforeEach(() => {
 afterEach(() => {
   useAiStore().adoptFreshSession()
 })
-
-function noSuspension(): AiRunCurrent {
-  return {
-    found: false,
-    runId: null,
-    snapshotStatus: null,
-    pendingEntries: [],
-    unresolvedExternal: [],
-    awaitingExternal: false,
-    coveredSeq: null
-  }
-}
 
 /** 生产同形的助手消息（以流式空文本段起头）。 */
 function makeMessage(): ChatMessage {
@@ -178,7 +166,7 @@ describe('治理 P0-1 ①：tool_result 帧 outcome 优先（业务失败不被�
     })
     expect(toolPart(viaStatus, 'b1')).toMatchObject({
       status: 'blocked',
-      reason: '该工具不在当前工作区上下文的披露范围内，未执行'
+      reason: '当前页面或步骤不支持这个操作，本次未执行。'
     })
 
     const viaOutcome = makeMessage()
@@ -193,7 +181,7 @@ describe('治理 P0-1 ①：tool_result 帧 outcome 优先（业务失败不被�
     })
     expect(toolPart(viaOutcome, 'b2')).toMatchObject({
       status: 'blocked',
-      reason: '该工具不在当前工作区上下文的披露范围内，未执行'
+      reason: '当前页面或步骤不支持这个操作，本次未执行。'
     })
   })
 })
@@ -233,32 +221,22 @@ describe('治理 P0-1 ③：缺 outcome 即按失败降级（回归锁）', () =
 })
 
 describe('治理 P0-1 ④：历史 toolCallStates.outcome 优先、缺省回落 status 旧表', () => {
-  it('outcome=failed（status=EXECUTED 同帧）⇒ 刷新后段状态 failed；无 outcome ⇒ status 词表照旧', async () => {
+  it('outcome=failed（status=EXECUTED 同帧）⇒ 历史条目段状态 failed；无 outcome ⇒ status 词表照旧', () => {
     const store = useAiStore()
-    const sid = store.sessionId
-    api.history.mockResolvedValue({
-      sessionId: sid,
-      count: 2,
-      messages: [
-        {
-          type: 'ASSISTANT',
-          text: '历史工具轮',
-          toolCalls: [
-            { id: 'h1', type: 'function', name: 'create_task', arguments: '{}' },
-            { id: 'h2', type: 'function', name: 'danger_tool', arguments: '{}' }
-          ],
-          toolCallStates: {
-            h1: { status: 'EXECUTED', kind: 'BACKEND', outcome: 'failed', code: 'INVALID_ARGUMENT' },
-            h2: { status: 'REJECTED', kind: 'CONFIRM' }
-          }
+    const message = store.buildHistoryMessages([
+      {
+        type: 'ASSISTANT',
+        text: '历史工具轮',
+        toolCalls: [
+          { id: 'h1', type: 'function', name: 'create_task', arguments: '{}' },
+          { id: 'h2', type: 'function', name: 'danger_tool', arguments: '{}' }
+        ],
+        toolCallStates: {
+          h1: { status: 'EXECUTED', kind: 'BACKEND', outcome: 'failed', code: 'INVALID_ARGUMENT' },
+          h2: { status: 'REJECTED', kind: 'CONFIRM' }
         }
-      ]
-    })
-    api.runsCurrent.mockResolvedValue(noSuspension())
-
-    await store.loadHistory()
-
-    const message = store.messages[0] as ChatMessage
+      } as never
+    ], 0)[0] as ChatMessage
     expect(toolPart(message, 'h1')).toMatchObject({ status: 'failed', kind2: 'BACKEND', requiresAction: false })
     // 无 outcome 的条目回落 status 旧表（REJECTED → rejected），旧载荷行为不变
     expect(toolPart(message, 'h2')).toMatchObject({ status: 'rejected', kind2: 'CONFIRM' })
@@ -368,33 +346,23 @@ describe('治理 P0-1 I1：frontend_tool_result 帧带 outcome 时 outcome 优�
 })
 
 describe('治理 P0-1 M1：历史非终态条目不被 outcome=unknown 覆写', () => {
-  it('status=PENDING ⇒ 保持 pending；status=APPROVED ⇒ 恢复 running + approved（不落 unknown/failed）', async () => {
+  it('status=PENDING ⇒ 保持 pending；status=APPROVED ⇒ 恢复 running + approved（不落 unknown/failed）', () => {
     const store = useAiStore()
-    const sid = store.sessionId
-    api.history.mockResolvedValue({
-      sessionId: sid,
-      count: 2,
-      messages: [
-        {
-          type: 'ASSISTANT',
-          text: '等待人工的历史轮',
-          toolCalls: [
-            { id: 'm1', type: 'function', name: 'danger_tool', arguments: '{}' },
-            { id: 'm2', type: 'function', name: 'danger_tool', arguments: '{}' }
-          ],
-          toolCallStates: {
-            m1: { status: 'PENDING', kind: 'CONFIRM', outcome: 'unknown' },
-            // 真实载荷的 APPROVED 条目带 decision=approved（后端由条目态派生），历史面必须一并还原。
-            m2: { status: 'APPROVED', kind: 'CONFIRM', outcome: 'unknown', decision: 'approved' }
-          }
+    const message = store.buildHistoryMessages([
+      {
+        type: 'ASSISTANT',
+        text: '等待人工的历史轮',
+        toolCalls: [
+          { id: 'm1', type: 'function', name: 'danger_tool', arguments: '{}' },
+          { id: 'm2', type: 'function', name: 'danger_tool', arguments: '{}' }
+        ],
+        toolCallStates: {
+          m1: { status: 'PENDING', kind: 'CONFIRM', outcome: 'unknown' },
+          // 真实载荷的 APPROVED 条目带 decision=approved（后端由条目态派生），历史面必须一并还原。
+          m2: { status: 'APPROVED', kind: 'CONFIRM', outcome: 'unknown', decision: 'approved' }
         }
-      ]
-    })
-    api.runsCurrent.mockResolvedValue(noSuspension())
-
-    await store.loadHistory()
-
-    const message = store.messages[0] as ChatMessage
+      } as never
+    ], 0)[0] as ChatMessage
     expect(toolPart(message, 'm1')).toMatchObject({ status: 'pending', kind2: 'CONFIRM' })
     // 已批准 = 执行中（running + approved 决策事实），不是等待人工，也不是 unknown/failed。
     expect(toolPart(message, 'm2')).toMatchObject({
@@ -471,32 +439,22 @@ describe('契约增量：SKIPPED 一等状态（上游确定性失败 ⇒ 本工
     expect(part.decision).toBeUndefined()
   })
 
-  it('历史 toolCallStates 的 SKIPPED status / outcome=skipped ⇒ 刷新后段状态 skipped', async () => {
+  it('历史 toolCallStates 的 SKIPPED status / outcome=skipped ⇒ 历史段状态 skipped', () => {
     const store = useAiStore()
-    const sid = store.sessionId
-    api.history.mockResolvedValue({
-      sessionId: sid,
-      count: 2,
-      messages: [
-        {
-          type: 'ASSISTANT',
-          text: '上游失败批次',
-          toolCalls: [
-            { id: 's1', type: 'function', name: 'start_import', arguments: '{}' },
-            { id: 's2', type: 'function', name: 'start_publish', arguments: '{}' }
-          ],
-          toolCallStates: {
-            s1: { status: 'SKIPPED', kind: 'BACKEND' },
-            s2: { status: 'EXECUTED', kind: 'BACKEND', outcome: 'skipped', code: 'UPSTREAM_FAILED' }
-          }
+    const message = store.buildHistoryMessages([
+      {
+        type: 'ASSISTANT',
+        text: '上游失败批次',
+        toolCalls: [
+          { id: 's1', type: 'function', name: 'start_import', arguments: '{}' },
+          { id: 's2', type: 'function', name: 'start_publish', arguments: '{}' }
+        ],
+        toolCallStates: {
+          s1: { status: 'SKIPPED', kind: 'BACKEND' },
+          s2: { status: 'EXECUTED', kind: 'BACKEND', outcome: 'skipped', code: 'UPSTREAM_FAILED' }
         }
-      ]
-    })
-    api.runsCurrent.mockResolvedValue(noSuspension())
-
-    await store.loadHistory()
-
-    const message = store.messages[0] as ChatMessage
+      } as never
+    ], 0)[0] as ChatMessage
     expect(toolPart(message, 's1')).toMatchObject({ status: 'skipped', kind2: 'BACKEND', requiresAction: false })
     expect(toolPart(message, 's2')).toMatchObject({ status: 'skipped', kind2: 'BACKEND', requiresAction: false })
     expect(cardStatusOf(toolPart(message, 's1')).label).toBe('已跳过')
@@ -504,30 +462,21 @@ describe('契约增量：SKIPPED 一等状态（上游确定性失败 ⇒ 本工
 })
 
 describe('契约增量：PRECHECK_FAILED 历史终态（outcome 缺失时不得误显示成功）', () => {
-  it('历史 toolCallStates 的 PRECHECK_FAILED（无 outcome）⇒ 刷新后段状态 failed，而非占位 succeeded', async () => {
+  it('历史 toolCallStates 的 PRECHECK_FAILED（无 outcome）⇒ 历史段状态 failed，而非占位 succeeded', () => {
     const store = useAiStore()
-    api.history.mockResolvedValue({
-      sessionId: store.sessionId,
-      count: 2,
-      messages: [
-        {
-          type: 'ASSISTANT',
-          text: '预检未通过，本次未进入确认门',
-          toolCalls: [
-            { id: 'pf1', type: 'function', name: 'start_publish', arguments: '{"taskId":5}' }
-          ],
-          // 真实载荷可能不带 outcome（旧写入 / 回灌重建）—— 只有 status 可依
-          toolCallStates: {
-            pf1: { status: 'PRECHECK_FAILED', kind: 'CONFIRM' }
-          }
+    const message = store.buildHistoryMessages([
+      {
+        type: 'ASSISTANT',
+        text: '预检未通过，本次未进入确认门',
+        toolCalls: [
+          { id: 'pf1', type: 'function', name: 'start_publish', arguments: '{"taskId":5}' }
+        ],
+        // 真实载荷可能不带 outcome（旧写入 / 回灌重建）—— 只有 status 可依
+        toolCallStates: {
+          pf1: { status: 'PRECHECK_FAILED', kind: 'CONFIRM' }
         }
-      ]
-    })
-    api.runsCurrent.mockResolvedValue(noSuspension())
-
-    await store.loadHistory()
-
-    const message = store.messages[0] as ChatMessage
+      } as never
+    ], 0)[0] as ChatMessage
     expect(toolPart(message, 'pf1')).toMatchObject({ status: 'failed', kind2: 'CONFIRM', requiresAction: false })
     // 现行契约：PRECHECK_FAILED 归普通 failed 词表（「失败」）；从未批准、未进确认门，
     // 不显示任何批准态文案（如「已批准 · 执行失败」）。
@@ -550,7 +499,7 @@ describe('治理 P0-1 M2：blocked 卡面 reason 按 code 选择', () => {
     })
     expect(toolPart(claimed, 'k1')).toMatchObject({
       status: 'blocked',
-      reason: '该操作已由另一实例执行，本次未重复执行'
+      reason: '系统正在处理该操作，本次没有重复执行。'
     })
 
     const scope = makeMessage()
@@ -566,7 +515,7 @@ describe('治理 P0-1 M2：blocked 卡面 reason 按 code 选择', () => {
     })
     expect(toolPart(scope, 'k2')).toMatchObject({
       status: 'blocked',
-      reason: '该工具不在当前工作区上下文的披露范围内，未执行'
+      reason: '当前页面或步骤不支持这个操作，本次未执行。'
     })
 
     const noCode = makeMessage()
@@ -581,7 +530,7 @@ describe('治理 P0-1 M2：blocked 卡面 reason 按 code 选择', () => {
     })
     expect(toolPart(noCode, 'k3')).toMatchObject({
       status: 'blocked',
-      reason: '该工具不在当前工作区上下文的披露范围内，未执行'
+      reason: '当前页面或步骤不支持这个操作，本次未执行。'
     })
   })
 
@@ -601,7 +550,7 @@ describe('治理 P0-1 M2：blocked 卡面 reason 按 code 选择', () => {
     })
     expect(toolPart(locked, 'k4')).toMatchObject({
       status: 'blocked',
-      reason: '该任务已有作业在执行，本次未执行'
+      reason: '该任务已有作业在执行，本次未执行；请等待作业结束后再试。'
     })
 
     const invalid = makeMessage()
@@ -618,7 +567,7 @@ describe('治理 P0-1 M2：blocked 卡面 reason 按 code 选择', () => {
     })
     expect(toolPart(invalid, 'k5')).toMatchObject({
       status: 'blocked',
-      reason: '目标资源不存在或不在当前任务内，本次未执行'
+      reason: '目标任务不存在或不再可用，本次未执行；请核对或更换目标任务。'
     })
 
     // 只升不降：两支都仍是阻断口径（不是 failed/succeeded），且既有两支在上面那例原样通过
@@ -643,7 +592,7 @@ describe('治理 P0-1 M2：blocked 卡面 reason 按 code 选择', () => {
     expect(part.status).toBe('blocked')
     expect(part.reason).toContain('这一步没有执行')
     expect(part.reason).not.toContain('披露范围')
-    expect(part.reason).not.toContain('当前页面')
+    expect(part.reason).toContain('该操作需要由当前页面完成')
     expect(part.reason).not.toContain('/api/ai/frontend-tool-result')
     expect(part.reason).not.toContain('TOOL_KIND_MISMATCH')
   })

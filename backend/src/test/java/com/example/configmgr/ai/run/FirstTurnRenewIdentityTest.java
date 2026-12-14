@@ -87,9 +87,7 @@ class FirstTurnRenewIdentityTest {
 
 	private final RunStore store = new RunStore(this.fake.redis, this.properties, this.leases);
 
-	private final FrameStore frames = new InMemoryFrameStore();
-
-	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null, this.frames);
+	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 
 	private final MessageJsonCodec codec = new MessageJsonCodec();
 
@@ -163,7 +161,7 @@ class FirstTurnRenewIdentityTest {
 	void theRenewalPredicateReadsTheSnapshotThroughTheCapturedRequestIdentity() throws Exception {
 		CountDownLatch modelEntered = new CountDownLatch(1);
 		CountDownLatch releaseModel = new CountDownLatch(1);
-		when(this.streamSpec.chatResponse()).thenAnswer(invocation -> {
+		when(this.chatModel.stream(any(org.springframework.ai.chat.prompt.Prompt.class))).thenAnswer(invocation -> {
 			modelEntered.countDown();
 			releaseModel.await(10, TimeUnit.SECONDS);
 			return Flux.just(chunk("好了"), terminal());

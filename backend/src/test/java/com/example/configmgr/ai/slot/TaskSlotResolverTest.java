@@ -239,13 +239,11 @@ class TaskSlotResolverTest {
     }
 
     @Test
-    void syntheticSummaryIsNotTreatedAsUserText() {
-        Message summary = UserMessage.builder()
-                .text("用户要求导出 CURRENCY，筛选 code = CNY")
-                .metadata(Map.of(SyntheticMessages.COMPACTED_FROM, "turn-1"))
-                .build();
+    void syntheticInternalMessageIsNotTreatedAsUserText() {
+        Message synthetic = SyntheticMessages.internalUser("用户要求导出 CURRENCY，筛选 code = CNY",
+                SyntheticMessages.Kind.CORRECTION, "export-wrap-up");
 
-        AiContext enriched = this.resolver.enrich(AiContext.empty(), "", List.of(summary));
+        AiContext enriched = this.resolver.enrich(AiContext.empty(), "", List.of(synthetic));
         TaskSlots slots = TaskSlots.fromExtra(enriched.getExtra());
 
         assertThat(slots.defCodes()).isEmpty();

@@ -86,12 +86,6 @@ public enum ToolOutcome {
      */
     public static final String CODE_TOOL_STEP_LIMIT = ErrorCodes.TOOL_STEP_LIMIT;
 
-    /**
-     * 轮内上下文预算耗尽（工具轮内上下文预算批）：本轮已进入收尾（armed）后模型仍请求工具，
-     * 调用未执行、结局 {@link #SKIPPED}。
-     */
-    public static final String CODE_TOOL_BUDGET_EXHAUSTED = ErrorCodes.TOOL_BUDGET_EXHAUSTED;
-
     public static final String CODE_RUN_CANCELLED = ErrorCodes.RUN_CANCELLED;
 
     /**

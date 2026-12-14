@@ -7,6 +7,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.HashOperations;
+import org.springframework.data.redis.connection.RedisConnection;
+import org.springframework.data.redis.connection.RedisConnectionFactory;
+import org.springframework.data.redis.connection.RedisKeyCommands;
+import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.ZSetOperations;
@@ -58,6 +63,16 @@ class ConversationFactStorePurgeTest {
         when(this.redis.delete(anyString())).thenReturn(false);
         when(this.redis.countExistingKeys(anyCollection())).thenReturn(0L);
         when(this.zsets.range(anyString(), anyLong(), anyLong())).thenReturn(Set.of());
+        RedisConnectionFactory connectionFactory = mock(RedisConnectionFactory.class);
+        RedisConnection connection = mock(RedisConnection.class);
+        RedisKeyCommands keyCommands = mock(RedisKeyCommands.class);
+        @SuppressWarnings("unchecked")
+        Cursor<byte[]> emptyScan = mock(Cursor.class);
+        when(emptyScan.hasNext()).thenReturn(false);
+        when(this.redis.getConnectionFactory()).thenReturn(connectionFactory);
+        when(connectionFactory.getConnection()).thenReturn(connection);
+        when(connection.keyCommands()).thenReturn(keyCommands);
+        when(keyCommands.scan(any(ScanOptions.class))).thenReturn(emptyScan);
     }
 
     @AfterEach

@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { ApiError } from '@/api/http'
-import { reattach } from '@/api/sse'
 import { OWNERSHIP_CHANNEL_NAME, RETURN_INTENT_KEY, heldSessionLockName, useAiStore } from '@/stores/ai'
 import { formDraftStorageKey, resetAiIdentityCache, sessionLockName, writeAiIdentity } from '@/utils/ai-identity'
 import { installIdentityFixture } from './ai-identity-fixture'
@@ -169,7 +168,7 @@ function assistantMessage(extra: Partial<ChatMessage> = {}): ChatMessage {
 function pendingConfirmHost(toolCallId: string): ChatMessage {
   const message = assistantMessage({})
   message.parts = [
-    { kind: 'tool', seg: 0, toolCallId, name: 'start_export', kind2: 'CONFIRM', status: 'pending', requiresAction: true }
+    { kind: 'tool', seg: 0, toolCallId, cardId: `card:${toolCallId}`, cardVersion: 1, name: 'start_export', kind2: 'CONFIRM', status: 'pending', requiresAction: true }
   ]
   message.pendingCall = { toolCallId, name: 'start_export', kind: 'CONFIRM', args: null, status: 'pending' }
   return message
@@ -412,83 +411,6 @@ describe('Task 3 · 发号与停止的落地归属', () => {
 })
 
 describe('Task 3 · 恢复挂起轮', () => {
-  it('恢复挂起轮复用 findInFlightHost：没有本轮宿主时新建，不污染上一轮的回答', async () => {
-    const store = useAiStore()
-    await store.loadTenantDirectory()
-    api.history.mockResolvedValue({
-      sessionId: '7001',
-      count: 3,
-      messages: [
-        { type: 'USER', text: '第一问' },
-        { type: 'ASSISTANT', text: '第一答' },
-        { type: 'USER', text: '第二问' }
-      ]
-    })
-    api.runsCurrent.mockResolvedValue({
-      found: true,
-      runId: 'run-2',
-      snapshotStatus: 'SUSPENDED',
-      // 同批里请求帧还没轮到的条目：不建卡（不出现新挂起卡），但仍要挂流收后续帧。
-      pendingEntries: [{ toolCallId: 'tc-late', entryStatus: 'PENDING', kind: 'CONFIRM', name: 'start_export', req: false }],
-      unresolvedExternal: [],
-      awaitingExternal: true,
-      coveredSeq: '4'
-    })
-    api.uiSnapshot.mockResolvedValue({
-      runId: 'run-2',
-      sessionId: '7001',
-      runEpoch: '1',
-      snapshotVersion: '1',
-      coveredSeq: '4',
-      status: 'SUSPENDED',
-      parts: [{
-        kind: 'tool',
-        toolCallId: 'tc-late',
-        seq: '4',
-        tool: {
-          name: 'start_export',
-          kind: 'CONFIRM',
-          args: '{}',
-          status: 'PENDING',
-          executed: false,
-          result: null
-        }
-      }],
-      pending: [{
-        batchIndex: 0,
-        toolCallId: 'tc-late',
-        name: 'start_export',
-        kind: 'CONFIRM',
-        args: '{}',
-        status: 'PENDING',
-        req: false,
-        executed: false,
-        claimedAtMs: '0',
-        claimedEpoch: '0'
-      }],
-      terminal: null
-    })
-    api.reattachRun.mockImplementation((runId: string, handlers: { onFrame: (frame: unknown) => void }) => {
-      handlers.onFrame({ type: 'start', runId, sessionId: '7001', seq: '1' })
-      handlers.onFrame({ type: 'delta', runId, seq: '5', text: '第二答' })
-      return new Promise(() => {})
-    })
-
-    await store.loadHistory()
-    await flushPromises()
-
-    // 上一轮回答原样保留（正文/收尾态都不被本轮帧改写），本轮回答落在自己的宿主上。
-    expect(store.messages.map((item) => `${item.role}:${item.content}`)).toEqual([
-      'user:第一问',
-      'assistant:第一答',
-      'user:第二问',
-      'assistant:第二答'
-    ])
-    const first = store.messages.find((item) => item.content === '第一答')
-    expect(first?.done).toBe(true)
-    expect(first?.streaming).toBe(false)
-  })
-
   it('ownership 广播固定捕获会话身份：全局身份漂移不改写 claim 的身份', async () => {
     const locks = new FakeLockManager()
     Object.defineProperty(navigator, 'locks', { value: locks, configurable: true })
@@ -510,65 +432,6 @@ describe('Task 3 · 恢复挂起轮', () => {
     expect(claim).toMatchObject({ sessionId: '7001', tenantId: '7', userId: '71' })
   })
 })
-
-describe('Task 3 · 归档裁剪只认后端明确状态', () => {
-  it('续收首帧正常跳号（多实例发号）不得误报归档裁剪缺口', async () => {
-    const store = useAiStore()
-    await store.loadTenantDirectory()
-    const host = assistantMessage({
-      id: 'a-host',
-      runId: 'run-9',
-      done: false,
-      streaming: true,
-      appliedSeqs: []
-    })
-    store.messages = [{ ...assistantMessage({ id: 'u-1', role: 'user', content: '第二问', runId: undefined }) }, host]
-    store.historyLoaded = true
-    store.activeRunId = 'run-9'
-
-    api.reattachRun.mockImplementation((runId: string, handlers: { onFrame: (frame: unknown) => void }) => {
-      // 锚点 lastSeq=3，首帧 seq=7：多实例发号允许的正常跳号，不是"归档被裁掉"的证据。
-      handlers.onFrame({ type: 'delta', runId, seq: '7', text: '续写' })
-      return new Promise(() => {})
-    })
-    void store.resumeSnapshotStream('run-9', '3', 'a-host')
-    await flushPromises()
-
-    expect(host.content).toContain('续写')
-    expect(store.recoveryGap).toBeNull()
-    expect(host.recoveryGap).toBeUndefined()
-  })
-
-  it('reattach 响应头明确标记归档裁剪：经 onArchiveTrim 通报一次（心跳不参与判定）', async () => {
-    const encoder = new TextEncoder()
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        // 首块是 SSE 注释/心跳：它不得消耗任何"检查位"（判定只认响应头）。
-        controller.enqueue(encoder.encode(': heartbeat\n\n'))
-        controller.enqueue(encoder.encode('data: {"type":"delta","runId":"run-h","seq":9,"text":"后半段"}\n\n'))
-        controller.enqueue(encoder.encode('data: {"type":"done","runId":"run-h","seq":10,"cancelled":false}\n\n'))
-        controller.close()
-      }
-    })
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, {
-      status: 200,
-      headers: {
-        'content-type': 'text/event-stream',
-        'archive-trimmed': 'true',
-        'archive-from': '6',
-        'archive-to': '8'
-      }
-    })))
-
-    const onArchiveTrim = vi.fn()
-    const info = await reattach('run-h', { onArchiveTrim, onFrame: () => undefined })
-
-    expect(info.terminal).toBe(true)
-    expect(onArchiveTrim).toHaveBeenCalledTimes(1)
-    expect(onArchiveTrim).toHaveBeenCalledWith({ fromSeq: 6, toSeq: 8 })
-  })
-})
-
 
 describe('定稿：表单卡内错误与顶部通知去重', () => {
   it('表单提交失败只写卡内错误，非表单路径仍保留顶部错误出口', async () => {

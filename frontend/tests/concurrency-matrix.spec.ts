@@ -12,7 +12,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import type { ChatMessage } from '@/types/ai'
 import type { SseFrame } from '@/types/sse'
 import { useAiStore } from '@/stores/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
@@ -71,17 +70,6 @@ function hangRound(runId: string): void {
   })
 }
 
-/** reattach 的挂起形态：被 abort 时静默返回（与 `streamChat` 的 abort 收尾同形）。 */
-function hangReattach(): void {
-  api.reattachRun.mockImplementation((
-    _runId: string,
-    _handlers: unknown,
-    options?: { signal?: AbortSignal }
-  ) => new Promise((resolve) => {
-    options?.signal?.addEventListener('abort', () => resolve({ terminal: false, reason: 'aborted' }))
-  }))
-}
-
 beforeEach(() => {
   sessionStorage.clear()
   setActivePinia(createPinia())
@@ -123,10 +111,6 @@ async function until(condition: () => boolean, label: string): Promise<void> {
     await Promise.resolve()
   }
   throw new Error(`等待超时：${label}`)
-}
-
-function assistantTexts(messages: ChatMessage[]): string[] {
-  return messages.filter((message) => message.role === 'assistant').map((message) => message.content)
 }
 
 describe('C8-01 双击发送：同 tick 两次点击只发一次', () => {
@@ -176,64 +160,5 @@ describe('C8-02 发送与停止同 tick', () => {
     expect(assistants).toHaveLength(1)
     expect(assistants[0]?.done).toBe(true)
     expect(store.notice ?? '').not.toContain('重挂') // 停止轮不报"连接中断/重挂"
-  })
-})
-
-describe('C8-03 同一 runId 的并发 reattach：单飞并入（M08）', () => {
-  it('同 runId 并发接管 ⇒ 后到者并入（只 1 条连接）、只 1 条宿主气泡、重复 seq 帧不重复累加', async () => {
-    hangReattach()
-    const store = useAiStore()
-    store.activeRunId = 'run-c3'
-    store.messages = [{
-      id: 'a-host', role: 'assistant', content: '', parts: [], reasoning: '', toolRuns: [],
-      pendingCall: null, streaming: true, done: false
-    }]
-
-    const first = store.reattachActive('run-c3')
-    const second = store.reattachActive('run-c3')
-    await Promise.resolve()
-
-    // M08 单飞：后到的恢复入口并入现连接，不新建第二条 SSE —— 旧口径"两条连接并存"
-    // 正是双倍连接与双倍重连预算的来源；并入也不换轮次身份，故那条连接不该被中止。
-    expect(api.reattachRun).toHaveBeenCalledTimes(1)
-    const onlySignal = (api.reattachRun.mock.calls[0]?.[2] as { signal?: AbortSignal } | undefined)?.signal
-    expect(onlySignal?.aborted).toBe(false)
-    expect(store.messages.filter((message) => message.role === 'assistant')).toHaveLength(1)
-
-    // 同一连接回放同一批帧（相同 seq）：文本只累加一次（帧幂等）
-    const handlers = api.reattachRun.mock.calls[0]?.[1] as { onFrame: (frame: SseFrame) => void }
-    handlers.onFrame({ type: 'delta', text: '重放正文', seq: '1', runId: 'run-c3' } as SseFrame)
-    handlers.onFrame({ type: 'delta', text: '重放正文', seq: '1', runId: 'run-c3' } as SseFrame)
-
-    expect(assistantTexts(store.messages)).toEqual(['重放正文'])
-    expect(store.messages[0]?.parts.filter((part) => part.kind === 'text')).toHaveLength(1)
-
-    // 并入的调用立刻返回；宿主连接仍挂着（hangReattach 的连接 Promise 永不 settle）
-    await expect(second).resolves.toBeUndefined()
-    let firstSettled = false
-    void first.then(() => { firstSettled = true })
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(firstSettled).toBe(false)
-  })
-})
-
-describe('C8-04 reattach 与停止同 tick', () => {
-  it('接管中立刻停止 ⇒ 只 1 次 cancel、只有 1 条宿主气泡、本地收口为已取消', async () => {
-    hangReattach()
-    const store = useAiStore()
-    store.activeRunId = 'run-c4'
-
-    const attaching = store.reattachActive('run-c4')
-    const stopping = store.stop()
-    await Promise.all([attaching, stopping])
-
-    expect(api.reattachRun).toHaveBeenCalledTimes(1)
-    expect(api.cancel).toHaveBeenCalledTimes(1)
-    expect(api.cancel.mock.calls[0]?.[0]).toBe('run-c4')
-    expect(store.messages.filter((message) => message.role === 'assistant')).toHaveLength(1)
-    expect(store.loading).toBe(false)
-    expect(store.stopped).toBe(true)
-    expect(store.lastRoundOutcome).toBe('cancelled')
   })
 })

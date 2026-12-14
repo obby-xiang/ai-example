@@ -14,7 +14,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 会话级键族登记表（所有权：{@link RunStore}）。
  *
- * <p>锁三件事：<b>清点不缺项</b>（run 级 20 + session 级 6，会话活动续期游标已废弃不登记）、
+ * <p>锁三件事：<b>清点不缺项</b>（run 级 20 + session 级 4，会话活动续期游标已废弃不登记）、
  * <b>续期面口径不变</b>（心跳 exactly 9〔含 {@code ai:xtrim} 与 UI 快照/版本；
  * 读侧在此之外追加 5 个面〕）、<b>取消信号的 TTL 与会话同寿</b>（600s → 会话内容 TTL，默认 26h）。
  */
@@ -48,40 +48,28 @@ class RunStoreKeyRegistryTest {
 
 	@Test
 	void registryCoversRunAndSessionScopesWithoutGaps() {
-		assertThat(RunStore.entries()).hasSize(26);
+		assertThat(RunStore.entries()).hasSize(17);
 		assertThat(RunStore.entries()).filteredOn(e -> e.scope() == RunStore.Scope.RUN)
-			.as("run 级 20 条（含轻量状态键、claim、xtrim 低水位、per-run 取号计数器、业务活动锚点、UI 快照/版本与终态 outbox）")
-			.hasSize(20);
+			.as("run 级 14 条（含轻量状态键、claim、per-run 取号计数器、业务活动锚点）")
+			.hasSize(14);
 		assertThat(RunStore.entries()).filteredOn(e -> e.scope() == RunStore.Scope.SESSION)
-			.as("session 级 6 条（session:current + ctx 两件套 + safety + create_task 草案 + 反馈 HASH）")
-			.hasSize(6);
+			.as("session 级 3 条（session:current + safety + create_task 草案）")
+			.hasSize(3);
 		assertThat(RunStore.entries()).extracting(RunStore.Entry::prefix)
-			.contains("ai:run:", "ai:runstate:", "ai:pending:", "ai:seq:", "ai:xevents:", "ai:xtrim:", "ai:req:",
+			.contains("ai:run:", "ai:runstate:", "ai:pending:", "ai:req:",
 					"ai:decided:", "ai:fence:run:", "ai:lease:epoch:", "ai:cancel:", "ai:beat:", "ai:activity:",
-					"ai:ledger:", "ai:idem:", "ai:claim:", "ai:observed:", "ai:uisnap:", "ai:uiver:", "ai:termout:",
-					"ai:session:current:", "ai:ctx:",
-					"ai:ctx:ledger:", "ai:safety:", "ai:ctdraft:", "ai:fb:")
+					"ai:ledger:", "ai:idem:", "ai:claim:", "ai:observed:",
+					"ai:session:current:", "ai:safety:", "ai:ctdraft:")
+			.contains("ai:session:current:", "ai:safety:", "ai:ctdraft:")
 			.as("会话活动续期游标已废弃，不再进入登记表")
 			.doesNotContain("ai:session:user-activity-shard:");
 	}
 
 	@Test
-	void heartbeatFaceIncludesXtrimAndUiSnapshotKeys() {
-		// 红线：RunStoreSlidingTtlTest 断言 renewSuspensionTtl 的 5 个键都续到；R1 追加 ai:xtrim（内容键）；
-		// UI 恢复批追加 ai:uisnap/ai:uiver（快照与版本随会话同寿）
-		// （L-139 后逐键 try，不再锁"恰好 5 次调用"的形态）
+	void heartbeatFaceCoversOnlySurvivingRunKeys() {
 		assertThat(RunStore.renewalPrefixes(RunStore.Renewal.HEARTBEAT)).containsExactly(
-				"ai:run:", "ai:runstate:", "ai:pending:", "ai:seq:", "ai:xevents:", "ai:xtrim:",
-				"ai:uisnap:", "ai:uiver:", "ai:termout:");
-		assertThat(RunStore.renewalKeys(RunStore.Renewal.HEARTBEAT)).hasSize(9);
-	}
-
-	@Test
-	void terminalOutboxJoinsTheHeartbeatFace() {
-		assertThat(RunStore.renewalPrefixes(RunStore.Renewal.HEARTBEAT))
-			.contains("ai:termout:");
-		assertThat(RunStore.renewalKeys(RunStore.Renewal.HEARTBEAT))
-			.as("终态 outbox 与 run 同寿：心跳面 9 键").hasSize(9);
+				"ai:run:", "ai:runstate:", "ai:pending:");
+		assertThat(RunStore.renewalKeys(RunStore.Renewal.HEARTBEAT)).hasSize(3);
 	}
 
 	@Test
@@ -91,9 +79,8 @@ class RunStoreKeyRegistryTest {
 	}
 
 	@Test
-	void heartbeatAndReadFacesTogetherCoverTheElevenTouchKeys() {
-		// touchActiveRun = 心跳 9（含 xtrim、UI 快照/版本、终态 outbox）+ 读侧 5
-		assertThat(RunStore.renewalKeys(RunStore.Renewal.HEARTBEAT)).hasSize(9);
+	void heartbeatAndReadFacesTogetherCoverTheTouchKeys() {
+		assertThat(RunStore.renewalKeys(RunStore.Renewal.HEARTBEAT)).hasSize(3);
 		assertThat(RunStore.renewalKeys(RunStore.Renewal.READ)).hasSize(5);
 	}
 
@@ -114,10 +101,7 @@ class RunStoreKeyRegistryTest {
 					store.runLeaseEpochKey(RUN_ID), CancellationRegistry.cancelKey(RUN_ID));
 		assertThat(RunStore.renewalKeys(RunStore.Renewal.HEARTBEAT))
 			.extracting(builder -> builder.apply(RUN_ID))
-			.containsExactly(store.runKey(RUN_ID), store.runStateKey(RUN_ID), store.pendingKey(RUN_ID),
-					store.seqKey(RUN_ID), store.xeventsKey(RUN_ID),
-					RunStore.runScopedKey(RedisFrameStore.XTRIM_PREFIX, RUN_ID), store.uiSnapshotKey(RUN_ID),
-					store.uiSnapshotVersionKey(RUN_ID), store.terminalOutboxKey(RUN_ID));
+			.containsExactly(store.runKey(RUN_ID), store.runStateKey(RUN_ID), store.pendingKey(RUN_ID));
 	}
 
 	/**

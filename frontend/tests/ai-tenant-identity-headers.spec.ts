@@ -46,6 +46,12 @@ beforeEach(() => {
     if (url === '/ai/tenants') {
       return respond(internal, { success: true, data: [] })
     }
+    if (url === '/ai/conversations/1001/snapshot') {
+      return respond(internal, {
+        conversationId: '1001', version: 1, coveredSeq: 0, activeRunId: null, runStatus: 'IDLE',
+        messages: [], pendingCards: []
+      })
+    }
     return respond(internal, { success: true, data: {} })
   }
 })
@@ -59,8 +65,7 @@ describe('Task 4 返修 C2/I3：身份头与长号发号', () => {
   it('AI 对话请求带身份头；模型配置/健康/目录不带', async () => {
     writeAiIdentity({ tenantId: 7, userId: 71 })
 
-    await aiApi.history('1001')
-    await aiApi.runsCurrent('1001')
+    await aiApi.conversationSnapshot('1001')
     await aiApi.feedbackSubmit({ messageId: 'm-1', sessionId: '1001', rating: 1 })
     await aiApi.health()
     await aiApi.tenantUsers()
@@ -77,7 +82,7 @@ describe('Task 4 返修 C2/I3：身份头与长号发号', () => {
     const userHeader = (config: InternalAxiosRequestConfig): string | null =>
       (config.headers as { get?: (name: string) => string | null }).get?.('X-User-Id') ?? null
 
-    for (const url of ['/ai/history/', '/ai/runs/current', '/ai/feedback']) {
+    for (const url of ['/ai/conversations/1001/snapshot', '/ai/feedback']) {
       const config = byUrl(url)
       expect(tenantHeader(config)).toBe('7')
       expect(userHeader(config)).toBe('71')

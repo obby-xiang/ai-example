@@ -313,7 +313,7 @@ class AiControllerPreStreamLocaleTest {
 		this.mockMvc.perform(get("/api/ai/context/" + SESSION))
 			.andExpect(status().isServiceUnavailable())
 			.andExpect(jsonPath("$.message").value(containsString("上下文计量")))
-			.andExpect(jsonPath("$.message").value(not(containsString("ContextBreakdownService"))));
+			.andExpect(jsonPath("$.message").value(not(containsString("Service"))));
 	}
 
 	// ── reset / no-leak：工作线程 locale 不得留在池里 ────────────────────────

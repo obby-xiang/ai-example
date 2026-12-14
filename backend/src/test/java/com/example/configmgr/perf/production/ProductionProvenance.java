@@ -1,7 +1,6 @@
 package com.example.configmgr.perf.production;
 
 import com.example.configmgr.config.RedisClusterTopologyGuard;
-import com.example.configmgr.ai.context.RedisContextStateStore;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.kb.CachedKbSource;
 import com.example.configmgr.ai.kb.KbService;
@@ -10,7 +9,6 @@ import com.example.configmgr.ai.memory.RedisChatMemoryRepository;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.CreateTaskDraftStore;
 import com.example.configmgr.ai.run.LeaseService;
-import com.example.configmgr.ai.run.RedisFrameStore;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.config.AiModelCatalog;
 import com.example.configmgr.job.service.JobHeartbeatRegistry;
@@ -36,16 +34,15 @@ import java.util.concurrent.TimeUnit;
 final class ProductionProvenance {
 
 	private static final List<Class<?>> PRODUCTION_CLASSES = List.of(
-			ConversationTranscriptStore.class, LeaseService.class, RedisFrameStore.class, TaskSseService.class,
+			ConversationTranscriptStore.class, LeaseService.class, TaskSseService.class,
 			RedisChatMemoryRepository.class, RunStore.class, CachedKbSource.class, RedisClusterTopologyGuard.class,
 			AiModelCatalog.class, CreateTaskDraftStore.class, JobHeartbeatRegistry.class,
 			CancellationRegistry.class, RedisKbCacheStore.class, KbService.class,
-			RedisTaskEventBus.class, RedisContextStateStore.class);
+			RedisTaskEventBus.class);
 
 	private static final List<ScriptRef> LUA_SCRIPTS = List.of(
 			new ScriptRef(ConversationTranscriptStore.class, "READ_PAGE_SCRIPT"),
 			new ScriptRef(LeaseService.class, "RELEASE_SCRIPT"),
-			new ScriptRef(RedisFrameStore.class, "APPEND_SCRIPT"),
 			new ScriptRef(RedisChatMemoryRepository.class, "MERGE_CAS"),
 			new ScriptRef(RedisChatMemoryRepository.class, "MEMORY_CLEAR"),
 			new ScriptRef(RunStore.class, "CLAIM_EXECUTION_SCRIPT"),

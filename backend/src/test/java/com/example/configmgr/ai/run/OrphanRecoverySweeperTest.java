@@ -57,8 +57,6 @@ class OrphanRecoverySweeperTest {
 
     private final ConfirmGate gate = mock(ConfirmGate.class);
 
-    private final TerminalOutboxRelay relay = mock(TerminalOutboxRelay.class);
-
     private final RedisSessionClock clock = mock(RedisSessionClock.class);
 
     private final ScheduledExecutorService scheduler = mock(ScheduledExecutorService.class);
@@ -66,7 +64,7 @@ class OrphanRecoverySweeperTest {
     private final AiProperties properties = new AiProperties();
 
     private final OrphanRecoverySweeper sweeper = new OrphanRecoverySweeper(this.runs, this.leases,
-            this.recovery, this.gate, this.relay, this.clock, this.properties, this.scheduler);
+            this.recovery, this.gate, this.clock, this.properties, this.scheduler);
 
     @BeforeEach
     void setUp() {
@@ -128,7 +126,6 @@ class OrphanRecoverySweeperTest {
         List<RunStore.RecoveryCandidate> candidates = candidateBatch(100);
         when(this.runs.recoveryDueRecords(NOW, 100)).thenReturn(candidates);
         when(this.runs.get(any(RunKeyScope.IndexRef.class))).thenReturn(snapshot(RUN, RunSnapshot.DONE));
-        when(this.runs.readTerminalOutbox(anyString())).thenReturn(null);
         when(this.runs.isRecoveryCandidateRemoved(any())).thenReturn(true);
 
         OrphanRecoverySweeper.SweepReport report = this.sweeper.recoverDue("test");
@@ -148,47 +145,12 @@ class OrphanRecoverySweeperTest {
         when(this.leases.verifyHeld(anyString(), anyLong()))
                 .thenReturn(LeaseService.Hold.HELD, LeaseService.Hold.LOST);
         when(this.runs.get(first.ref())).thenReturn(snapshot("run-1", RunSnapshot.DONE));
-        when(this.runs.readTerminalOutbox("run-1")).thenReturn(null);
         when(this.runs.isRecoveryCandidateRemoved(first)).thenReturn(true);
 
         this.sweeper.recoverDue("test");
 
         verify(this.runs).get(first.ref());
         verify(this.runs, never()).get(second.ref());
-    }
-
-    @Test
-    void terminalOutboxIncompleteDefersWithoutCleanup() throws Exception {
-        when(this.leases.tryAcquire(anyString(), any(Duration.class))).thenReturn(lease());
-        RunStore.RecoveryCandidate candidate = candidate(RUN);
-        when(this.runs.recoveryDueRecords(NOW, 100)).thenReturn(List.of(candidate));
-        when(this.runs.get(candidate.ref())).thenReturn(snapshot(RUN, RunSnapshot.DONE));
-        RunStore.TerminalOutboxState state = mock(RunStore.TerminalOutboxState.class);
-        when(this.runs.readTerminalOutbox(RUN)).thenReturn(state);
-        when(this.relay.relay(RUN)).thenReturn(new TerminalOutboxRelay.Result(false, false, 1, 0, "PENDING"));
-        when(this.runs.isRecoveryCandidateDeferred(candidate, NOW + 30_000L)).thenReturn(true);
-
-        this.sweeper.recoverDue("test");
-
-        verify(this.runs, never()).isRecoveryCandidateRemoved(any());
-        verify(this.runs).isRecoveryCandidateDeferred(candidate, NOW + 30_000L);
-    }
-
-    @Test
-    void terminalOutboxCompletedCleansWithScoreCas() throws Exception {
-        when(this.leases.tryAcquire(anyString(), any(Duration.class))).thenReturn(lease());
-        RunStore.RecoveryCandidate candidate = candidate(RUN);
-        when(this.runs.recoveryDueRecords(NOW, 100)).thenReturn(List.of(candidate));
-        when(this.runs.get(candidate.ref())).thenReturn(snapshot(RUN, RunSnapshot.DONE));
-        RunStore.TerminalOutboxState state = mock(RunStore.TerminalOutboxState.class);
-        when(this.runs.readTerminalOutbox(RUN)).thenReturn(state);
-        when(this.relay.relay(RUN)).thenReturn(new TerminalOutboxRelay.Result(true, true, 1, 1, null));
-        when(this.runs.isRecoveryCandidateRemoved(candidate)).thenReturn(true);
-
-        this.sweeper.recoverDue("test");
-
-        verify(this.runs).isRecoveryCandidateRemoved(candidate);
-        verify(this.runs, never()).isRecoveryCandidateDeferred(any(), anyLong());
     }
 
     @Test
@@ -308,49 +270,6 @@ class OrphanRecoverySweeperTest {
         verify(this.gate).convergeExpiredParkedFrontend(RUN);
         verifyNoMoreInteractions(this.gate);
         verify(this.runs).isRecoveryCandidateDeferred(candidate, NOW + 20_000L);
-    }
-
-    @Test
-    void sweeperWithRealRelayKeepsMemberWhenConcurrentRepairAdvancesScore() {
-        FakeLeaseRedis fake = new FakeLeaseRedis();
-        RunStore real = new RunStore(fake.redis, this.properties);
-        RunStore spyStore = spy(real);
-        TerminalOutboxRelay realRelay = new TerminalOutboxRelay(spyStore);
-        OutboxRelayTestSupport.bindFactTurn(realRelay, SESSION, RUN);
-        long oldScore = NOW - 10L;
-        long newScore = NOW + 5000L;
-        String member = RunKeyScope.indexMember(TENANT, USER, RUN);
-        TerminalOutbox outbox = new TerminalOutbox(RUN, SESSION, TENANT, USER, 0L, RunSnapshot.DONE, 3L,
-                List.of(TranscriptEntries.user(RUN, TENANT, USER, "q")), false, 1L);
-        try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT, USER)) {
-            assertThat(real.commitTerminal(snapshot(RUN, RunSnapshot.DONE),
-                    "{\"runId\":\"" + RUN + "\",\"coveredSeq\":\"3\"}", 3L, outbox.toJson()))
-                .isEqualTo(RunStore.TerminalCommitResult.COMMITTED);
-            real.markRecoveryDue(TENANT, USER, RUN, oldScore);
-            doAnswer(invocation -> {
-                boolean deleted = (boolean) invocation.callRealMethod();
-                if (deleted) {
-                    Map<String, String> replacement = new ConcurrentHashMap<>();
-                    replacement.put("payload", outbox.toJson());
-                    replacement.put("state", TerminalOutbox.PENDING);
-                    replacement.put("runEpoch", String.valueOf(outbox.runEpoch()));
-                    fake.hashTables.put(real.terminalOutboxKey(RUN), replacement);
-                    real.markRecoveryDue(TENANT, USER, RUN, newScore);
-                }
-                return deleted;
-            }).when(spyStore).deleteTerminalOutbox(RUN, outbox.runEpoch());
-        }
-        when(this.leases.tryAcquire(anyString(), any(Duration.class))).thenReturn(lease());
-        OrphanRecoverySweeper realSweeper = new OrphanRecoverySweeper(spyStore, this.leases, this.recovery,
-                this.gate, realRelay, this.clock, this.properties, this.scheduler);
-
-        OrphanRecoverySweeper.SweepReport report = realSweeper.recoverDue("test");
-
-        assertThat(report.processed()).isEqualTo(1);
-        assertThat(fake.zsetsByKey.getOrDefault(RunStore.RECOVERY_DUE_INDEX, Map.of()))
-            .as("旧 candidate 的 score-CAS 不得清除并发 repair 推进的新 member")
-            .containsEntry(member, (double) newScore);
-        assertThat(real.readTerminalOutbox(RUN)).as("repair 创建的新 outbox 必须保留").isNotNull();
     }
 
     private static Optional<LeaseService.Lease> lease() {

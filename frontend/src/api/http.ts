@@ -32,19 +32,102 @@ export class ApiError extends Error {
   readonly status: number
   readonly code: string
   readonly body: unknown
+  /** `Retry-After` 头折算的毫秒数（缺失/非法 = null；只用于重试排期，不上屏）。 */
+  readonly retryAfterMs: number | null
 
-  constructor(message: string, status: number, code: string, body: unknown) {
+  constructor(message: string, status: number, code: string, body: unknown, retryAfterMs: number | null = null) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
     this.body = body
+    this.retryAfterMs = retryAfterMs
   }
 
   /** 响应体收窄为对象（供读取 runId 等附加字段）。 */
   bodyAs<T>(): T | null {
     return isObjectLike(this.body) ? (this.body as T) : null
   }
+}
+
+/** 会话级错误体收窄（只认普通对象响应体；数组/null 一律 null）。 */
+export function conversationErrorBodyOf(error: unknown): Record<string, unknown> | null {
+  if (error instanceof ApiError) {
+    return isObjectLike(error.body) && !Array.isArray(error.body)
+      ? error.body as Record<string, unknown>
+      : null
+  }
+  if (isObjectLike(error) && !Array.isArray(error)) {
+    const record = error as Record<string, unknown>
+    if (isObjectLike(record.body) && !Array.isArray(record.body)) {
+      return record.body as Record<string, unknown>
+    }
+    if (typeof record.status === 'number' && ('code' in record || 'message' in record || 'status' in record)) {
+      return record
+    }
+  }
+  return null
+}
+
+const SAFE_BUSINESS_CODE_RE = /^[A-Z][A-Z0-9_]{1,63}$/
+
+/** 安全业务码：仅接受大写字母/数字/下划线闭集形态，拒绝任意后端技术文本。 */
+export function conversationSafeBusinessCodeOf(error: unknown): string | null {
+  const body = conversationErrorBodyOf(error)
+  const candidates: unknown[] = []
+  if (body !== null) {
+    candidates.push(body.code)
+  }
+  if (error instanceof ApiError) {
+    candidates.push(error.code)
+  } else if (isObjectLike(error) && !Array.isArray(error)) {
+    candidates.push((error as {code?: unknown}).code)
+  }
+  for (const candidate of candidates) {
+    if (isString(candidate)) {
+      const code = candidate.trim()
+      if (SAFE_BUSINESS_CODE_RE.test(code)) {
+        return code
+      }
+    }
+  }
+  return null
+}
+
+const CONVERSATION_REPLAY_STATUS_SET: ReadonlySet<string> = new Set([
+  'OK', 'ARCHIVE_GAP', 'CURSOR_AHEAD', 'VERSION_MISMATCH', 'RUN_SWITCH', 'UNAVAILABLE'
+])
+
+/** 从会话 503 响应体读取 ReplayPage.status（仅接受白名单状态值）。 */
+export function conversationReplayStatusOf(error: unknown): string | null {
+  const body = conversationErrorBodyOf(error)
+  if (body === null) {
+    return null
+  }
+  const status = body.status
+  return isString(status) && CONVERSATION_REPLAY_STATUS_SET.has(status) ? status : null
+}
+
+/**
+ * 区分「正在收尾」终态 503 与普通服务不可用/失配：复用同一判据覆盖 HTTP 与 SSE 路径。
+ * 只认 503 + 安全业务码（含 FINALIZING）或正文明确“正在收尾”；其它 503 不得当收尾。
+ */
+export function isConversationFinalizingError(error: unknown): boolean {
+  const status = error instanceof ApiError
+    ? error.status
+    : (isObjectLike(error) && typeof (error as {status?: unknown}).status === 'number'
+      ? (error as {status: number}).status
+      : 0)
+  if (status !== 503) {
+    return false
+  }
+  const body = conversationErrorBodyOf(error)
+  const code = (conversationSafeBusinessCodeOf(error) ?? '').toUpperCase()
+  const bodyMessage = body !== null && isString(body.message) ? body.message : ''
+  const errorMessage = error instanceof Error ? error.message : ''
+  const message = bodyMessage !== '' ? bodyMessage : errorMessage
+  return code.includes('FINALIZING') || code === 'CONVERSATION_FINALIZING'
+    || message.includes('正在收尾')
 }
 
 /** 判断是否为业务信封（AI 裸对象没有 success 字段）。 */
@@ -68,6 +151,37 @@ function logDiagnostic(stage: string, detail: Record<string, unknown>, error?: u
   }
 }
 
+/** `Retry-After`（秒整数或 HTTP-date）→ 毫秒；缺失/非法 = null。 */
+export function parseRetryAfterMs(value: unknown, nowMs: number = Date.now()): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value >= 0 ? Math.round(value * 1000) : null
+  }
+  if (typeof value !== 'string') {
+    return null
+  }
+  const trimmed = value.trim()
+  if (/^\d+$/.test(trimmed)) {
+    return Number(trimmed) * 1000
+  }
+  const at = Date.parse(trimmed)
+  return Number.isFinite(at) ? Math.max(0, at - nowMs) : null
+}
+
+function retryAfterOfHeaders(headers: unknown): number | null {
+  if (headers === null || headers === undefined) {
+    return null
+  }
+  if (isObjectLike(headers) && typeof (headers as { get?: unknown }).get === 'function') {
+    const getter = (headers as { get: (name: string) => unknown }).get
+    return parseRetryAfterMs(getter.call(headers, 'retry-after'))
+  }
+  if (isObjectLike(headers)) {
+    const record = headers as Record<string, unknown>
+    return parseRetryAfterMs(record['retry-after'] ?? record['Retry-After'])
+  }
+  return null
+}
+
 /** 从任意响应体/异常中抽出可读错误文案与码。 */
 function normalizeError(error: unknown): ApiError {
   if (error instanceof ApiError) {
@@ -88,8 +202,9 @@ function normalizeError(error: unknown): ApiError {
     }
     const code = readBodyField(body, 'code') ?? String(status)
     const bodyMessage = readBodyField(body, 'message')
+    const retryAfterMs = retryAfterOfHeaders(error.response?.headers)
     if (bodyMessage) {
-      return new ApiError(bodyMessage, status, code, body)
+      return new ApiError(bodyMessage, status, code, body, retryAfterMs)
     }
     // 代理/网关类失败（如 vite 代理目标不可达 → 500 且无 JSON 体）不该把 axios 的英文原文抛给用户；
     // HTTP 状态码属于诊断信息，只进 console。
@@ -102,7 +217,8 @@ function normalizeError(error: unknown): ApiError {
       translate(status >= 500 ? 'api.error.server' : 'api.error.request'),
       status,
       code,
-      body
+      body,
+      retryAfterMs
     )
   }
   if (error instanceof Error) {
@@ -174,7 +290,13 @@ http.interceptors.response.use(
     const body: unknown = resp.data
     if (isApiResponse(body)) {
       if (!body.success) {
-        return Promise.reject(new ApiError(body.message ?? translate('api.error.request'), resp.status, body.code ?? String(resp.status), body))
+        return Promise.reject(new ApiError(
+          body.message ?? translate('api.error.request'),
+          resp.status,
+          body.code ?? String(resp.status),
+          body,
+          retryAfterOfHeaders(resp.headers)
+        ))
       }
       // 信封已拆：调用方拿到的即 data；原地改 data 保留 AxiosResponse 语义
       resp.data = body.data

@@ -595,6 +595,8 @@
       "compactionFinishedAria": "上下文压缩完成",
       "historyLoadFailed": "更早的对话未能加载",
       "recoveryFailed": "对话未能继续",
+      "finalizing": "正在收尾，可稍后刷新",
+      "finalizingHint": "内容正在保存，稍后刷新页面即可看到最新结果。",
       "reviewRecovery": "重新核对",
       "retryRecovery": "重试",
       "loadErrorNetwork": "网络不可达，没能从服务端读取本会话状态。",

@@ -36,7 +36,8 @@ public class B1TestFactStore extends ConversationFactStore {
     private final List<PendingCardFact> appendedPending = new ArrayList<>();
 
     public B1TestFactStore() {
-        super(null, new AiProperties(), Clock.systemUTC());
+        super(null, new AiProperties(), Clock.systemUTC(),
+                org.mockito.Mockito.mock(com.example.configmgr.ai.session.SessionDueIndex.class));
     }
 
     /**
@@ -75,6 +76,16 @@ public class B1TestFactStore extends ConversationFactStore {
     @Override
     public void create(String conversationId, Instant createdAt) {
         turns.putIfAbsent(conversationId, new ArrayList<>());
+    }
+
+    @Override
+    public long currentEpoch(String conversationId) {
+        return Math.max(1L, load(conversationId).epoch());
+    }
+
+    @Override
+    public long currentFactVersion(String conversationId) {
+        return Math.max(1L, load(conversationId).epoch());
     }
 
     @Override

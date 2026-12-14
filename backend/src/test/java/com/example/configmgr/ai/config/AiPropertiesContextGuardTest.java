@@ -8,13 +8,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * 上下文配置的启动期校验（上下文统计与压缩专项批① 收口 M-1）。
- *
- * <p>
- * 这组用例的存在理由：`verifyContext` 的每条闸都对应一个"配置面看起来正常、运行面语义已被改写"
- * 的坏值。M-1 补的 `chunk-tokens < reserve-tokens` 尤其隐蔽 —— 摘要是<b>另一次</b>模型请求，
- * 分块大于预留缓冲时，摘要请求自身就可能越窗，而失败路径要等真跑到批③ 的熔断才发现。
- * <b>类注与 NUMSPEC 都已承诺这条约束</b>，没有闸 = 承诺与实现不一致（本组即该承诺的锁）。
+ * 上下文配置的启动期校验（冻结预算 + 摘要配置）。
  */
 class AiPropertiesContextGuardTest {
 
@@ -29,68 +23,57 @@ class AiPropertiesContextGuardTest {
 		assertThatCode(properties::verifyContext).doesNotThrowAnyException();
 	}
 
-	/** M-1：chunk-tokens 必须小于 reserve-tokens（摘要请求自身不越窗）。 */
+	/** 冻结预算 8192/8192/8192 不得被配置改写。 */
 	@Test
-	void chunkTokensMustBeSmallerThanReserve() {
+	void frozenBudgetValuesMustNotChange() {
 		AiProperties properties = props();
-		properties.getContext().setChunkTokens(properties.getContext().getReserveTokens());
+		properties.getContext().setOutputReserveTokens(4096);
 
 		assertThatThrownBy(properties::verifyContext).isInstanceOf(IllegalStateException.class)
-			.hasMessageContaining("chunk-tokens")
-			.hasMessageContaining("reserve-tokens");
+			.hasMessageContaining("frozen budget values changed");
 	}
 
-	/** 边界：chunk = reserve − 1 合法（判据是严格小于，不是 ≤）。 */
+	/** q 必须有限且 >= 0。 */
 	@Test
-	void chunkJustBelowReserveIsAccepted() {
+	void qMustBeFiniteAndNonNegative() {
 		AiProperties properties = props();
-		properties.getContext().setChunkTokens(properties.getContext().getReserveTokens() - 1);
-
-		assertThatCode(properties::verifyContext).doesNotThrowAnyException();
-	}
-
-	/** 过渡键 limit 已退役：预留按窗口一半收口（不再靠"reserve ≥ limit 启动失败"防退化分母）。 */
-	@Test
-	void reserveIsClampedToHalfTheWindowByTheTrigger() {
-		AiProperties properties = props();
-		int reserve = properties.getContext().getReserveTokens();
-		org.assertj.core.api.Assertions.assertThat(com.example.configmgr.ai.context.ContextTrigger.effectiveReserve(15_000, reserve, 0))
-			.as("小窗口下预留收口到窗口/2，分母不会被压成 1").isEqualTo(7_500);
-		org.assertj.core.api.Assertions.assertThat(com.example.configmgr.ai.context.ContextTrigger.effectiveReserve(128_000, reserve, 0))
-			.isEqualTo(reserve);
-	}
-
-	/** 阈值倒挂：L2 比 L1 先到 ⇒ 最轻的一级永远不触发。 */
-	@Test
-	void thresholdsMustBeStrictlyIncreasing() {
-		AiProperties properties = props();
-		properties.getContext().setL2Percent(properties.getContext().getL1Percent());
+		properties.getContext().setQ(-0.1d);
 
 		assertThatThrownBy(properties::verifyContext).isInstanceOf(IllegalStateException.class)
-			.hasMessageContaining("l1/l2/l3-percent");
+			.hasMessageContaining("app.ai.context.q");
 	}
 
-	/** 滞回高于触发线 ⇒ 压缩后立刻满足再次触发（抖动链）。 */
+	/** h 必须有限且落在 [0,1]。 */
 	@Test
-	void hysteresisMustNotExceedL1() {
+	void hMustBeInUnitInterval() {
 		AiProperties properties = props();
-		properties.getContext().setHysteresisPercent(properties.getContext().getL1Percent() + 1);
+		properties.getContext().setH(1.1d);
 
 		assertThatThrownBy(properties::verifyContext).isInstanceOf(IllegalStateException.class)
-			.hasMessageContaining("hysteresis-percent");
+			.hasMessageContaining("app.ai.context.h");
 	}
 
-	/** 熔断阈值 0：第一次失败即永久熔断。 */
+	/** m 必须 >= 0。 */
 	@Test
-	void fuseThresholdMustBePositive() {
+	void mMustBeNonNegative() {
 		AiProperties properties = props();
-		properties.getContext().setFuseThreshold(0);
+		properties.getContext().setM(-1);
 
 		assertThatThrownBy(properties::verifyContext).isInstanceOf(IllegalStateException.class)
-			.hasMessageContaining("fuse-threshold");
+			.hasMessageContaining("app.ai.context.m");
 	}
 
-	/** 摘要超时 0：摘要永不超时（熔断判据失去输入）。 */
+	/** 配置了显式价格时必须给出来源，避免无法解释成本。 */
+	@Test
+	void explicitPricesRequireCostPriceSource() {
+		AiProperties properties = props();
+		properties.getContext().setFixedCost(0.01d);
+
+		assertThatThrownBy(properties::verifyContext).isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining("costPriceSource");
+	}
+
+	/** 摘要超时 0：摘要永不超时。 */
 	@Test
 	void summaryTimeoutMustBePositive() {
 		AiProperties properties = props();

@@ -194,25 +194,6 @@ export interface FrontendToolClaimAck {
   snapshotVersion?: string
 }
 
-/** `POST /api/ai/runs/{runId}/frontend-tool-requests/reissue` 请求体。 */
-export interface FrontendToolReissueRequest {
-  runEpoch: string
-  snapshotVersion: string
-}
-
-/** reissue 成功重发的单条自动前端工具：令牌是该条目的唯一执行权凭证。 */
-export interface FrontendToolReissueItem {
-  toolCallId: string
-  name: string
-  executionToken: string
-}
-
-/** reissue 回包：`reissued` 为成功重发的条目数组（`skipped` 项不提供执行权）。 */
-export interface FrontendToolReissueAck {
-  reissued: FrontendToolReissueItem[]
-  skipped?: Array<{toolCallId: string; outcome: string}>
-}
-
 /** 前端工具回灌结果（响应体同样是裸对象）。 */
 export interface FrontendToolResultAck {
   accepted: boolean
@@ -223,6 +204,15 @@ export interface FrontendToolResultAck {
   executed: boolean
   wokeInProcessGate?: boolean
   storedBy?: string
+}
+
+/** B6 赞踩上报 DTO：统一 messageId/rating/reasonCode（不再携带正文 excerpt）。 */
+export interface AiFeedbackRequest {
+  messageId: string
+  sessionId: string
+  rating: 1 | -1 | 0
+  reasonCode?: string
+  reason?: string
 }
 
 /** AI 可用性（GET /api/ai/health；不可用时 HTTP 503 + 同样的体）。 */
@@ -590,10 +580,9 @@ export interface ChatMessage {
    */
   timestamp?: unknown
   /**
-   * 已应用过的帧序号（`types/sse.ts` 的 `frameSeq`；R2-1 的重复投递幂等记账）。
+   * 已应用过的帧序号（`types/sse.ts` 的 `frameSeq`；实时流重复投递幂等记账）。
    *
-   * **内部幂等记账，不入镜像**：`writeMirror` 的 `Pick` 不含本字段（刷新后新消息从空集合起算，
-   * 旧帧的"已应用"事实不必跨刷新保留 —— 重挂以 `runSeq.lastSeq` 为准）。
+   * **内部幂等记账，不入镜像**：`writeMirror` 的 `Pick` 不含本字段（刷新后新消息从空集合起算）。
    */
   appliedSeqs?: string[]
   /**
@@ -655,6 +644,8 @@ export interface ChatMessage {
 /** 消息段序号：同一消息内单调递增（封口后另起的段不复用编号）。 */
 interface MessagePartBase {
   seg: number
+  /** B6 会话 part 稳定身份（Snapshot/Delta 定位与消息级 replay reset）。 */
+  partId?: string
   /** 持久化条目身份；与 seq 成对出现，缺省 = 实时新段或旧数据无跨来源身份。 */
   entryId?: string
   /** 该段首个展示帧的 run 内序号（Long 十进制字符串）；不是本地 seg，也不用于压缩事件。 */
@@ -929,7 +920,7 @@ export interface GateSubmission {
   submittedAt: number
   /**
    * true = 409 `DUPLICATE_TOOL_CALL_ID` 之后的**「已提交，同步中…」瞬态** ——
-   * 不写任何乐观裁决，等 SSE 结局帧落真实状态；3 秒未达则拉 `runs/current` 校正。
+   * 不写任何乐观裁决，等 SSE 结局帧落真实状态；3 秒未达则读取会话 Snapshot 校正。
    */
   syncing: boolean
 }
@@ -968,11 +959,7 @@ export interface AiSessionMirror {
    * 而"最后一条助手消息是不是流式"恰恰决定要不要静默续收。
    */
   inFlight?: boolean
-  /**
-   * 批G · G4：各 runId 已收到的最大帧序号（刷新后若走增量续收，服务端据此只补差量）。
-   * 缺省 = 序号未知（走全量重放）。
-   */
-  runSeq?: Record<string, string>
+
   /**
    * 本端已发出停止的那一轮（run 级停止墓碑）。取消请求可能因后端不可达而失败；
    * 刷新后靠它识别"这条 run 是本端停掉的"：权威状态已取消 ⇒ 正常收口；仍在运行 ⇒
@@ -1154,187 +1141,6 @@ export type PendingSnapshotKey = keyof PendingToolCallSnapshot
  */
 export const GENERATIVE_FORM_TOOL = 'generative_form'
 
-/** GET /api/ai/runs/current 单条挂起条目快照（后端 PendingToolCall 条目原文）。 */
-export interface AiRunCurrentEntry {
-  toolCallId: string
-  /** B1 待决卡 id（后端 PendingCardFact.cardId，通常为 tool:<toolCallId>）。 */
-  cardId?: string
-  /** B1 待决卡版本（确认请求 expectedVersion 的唯一权威）。 */
-  cardVersion?: number
-  /** 后端条目状态原文：PENDING / TIMEOUT / FRONTEND_RESULT / FRONTEND_CANCELLED /
-   * CANCELLED / REJECTED / BLOCKED / APPROVED / EXECUTED */
-  entryStatus: string
-  kind: string
-  name: string
-  /** 入参 JSON 字符串（原样，展示/解析由前端做） */
-  arguments?: string | null
-  /** 在快照 inFlightToolCalls 中的协议序号；缺省 = 没有可用的批次顺序。 */
-  batchIndex?: number
-  /**
-   * 该条目的请求帧（`confirm_request` / `frontend_tool_request`）**真的发过**。
-   *
-   * 一批多调用挂起时请求帧是逐条发的，`pendingEntries` 却是整批一起落库的 —— `req` 为 false
-   * 的条目（同批尚未轮到）刷新恢复时不建卡，等实时帧到达，否则会画出一张"后端还没走到、
-   * 请求帧还没发出"的卡并被提前点击。
-   * **缺键 = 无法判定的遗留轮**（按可建处理，无感恢复）；已决条目恒 false。
-   */
-  req?: boolean
-  /** 上述置位时刻（服务端钟；null/缺键 = 未发射或旧数据） */
-  reqAtMs?: number | null
-  /** R-160 M3：挂起到期口径（服务端钟，Long 为十进制字符串、兼容旧 number；保留作对账/回滚，前端不再据此折算任何倒计时） */
-  expiresAt?: number | string | null
-  /**
-   * R-160 M3：expiresAt 的构造时刻（帧内单点取值）。去超时裁决后本字段只作对账口径，
-   * 前端不再据此折算倒计时。
-   */
-  atMs?: number | null
-  /**
-   * H1 确认门预检摘要（可选增量；缺省 = 旧载荷/无预检的工具）。刷新恢复据此重建带摘要的
-   * 挂起卡 —— 与 `suspended` / `confirm_request` 帧同一形状（后端 `PendingToolCall.preflight`）。
-   */
-  preflight?: ToolPreflight | null
-  /**
-   * 条目不可撤销（`Category.P`）。刷新恢复据此重建门卡上的
-   * 复选框 —— 缺键 = 普通确认卡（不加复选框）。
-   */
-  irreversible?: boolean
-}
-
-export interface AiRunCurrentContext extends Omit<AiChatContext, 'taskId'> {
-  taskId?: number | string | null
-}
-
-/** GET /api/ai/runs/current?sessionId= 的 data：当前会话进行中的 run 挂起快照（T2b-D#3）。 */
-export interface AiRunCurrent {
-  /** 空态（索引缺失/进程已死/快照已清）：仅 found=false，其余为默认值 */
-  found: boolean
-  runId: string | null
-  snapshotStatus: string | null
-  context?: AiRunCurrentContext
-  pendingEntries: AiRunCurrentEntry[]
-  unresolvedExternal: string[]
-  awaitingExternal: boolean
-  /**
-   * 快照所属租约 epoch（Long 十进制字符串；`null` = 尚未物化/无租约）。
-   * reissue 与 claim 都必须原样带上，服务端据此判定代次。
-   */
-  runEpoch?: string | null
-  /** 权威快照版本（Long 十进制字符串；`null` = 尚未物化）。 */
-  snapshotVersion?: string | null
-  /** 快照已完整覆盖的包含式末帧序号（Long 十进制字符串；`null` = 尚未物化）。 */
-  coveredSeq?: string | null
-  /**
-   * `true` = 本轮**已 start（runId 已知）但快照尚未建立**（首轮压缩窗口）。
-   *
-   * 语义不是"轮不存在"，也不是"失败"：自动探活与恢复过程保持静默，**不得**封口镜像里的在途轮；
-   * 自动预算耗尽后才落 `currentError`，由统一恢复条提供重试入口。
-   * 判定只认显式 `preparing=true`；`snapshotStatus` 是快照状态（RUNNING/SUSPENDED/终态）。
-   */
-  preparing?: boolean
-  /** 准备开始时刻（epoch 毫秒，服务端钟）；缺省 = 用 `preparingElapsedMs` 反推或本地收到时刻。 */
-  preparingSinceMs?: number | null
-  /** 已准备毫秒数（服务端钟；存在时优先于 `preparingSinceMs` 用于内部恢复计时与对账）。 */
-  preparingElapsedMs?: number | null
-  /**
-   * 本轮运行态键的**权威**剩余毫秒 —— 后端对 `ai:run:<runId>` 做
-   * `PTTL` 的只读推导。只用于卡面可见化（剩余时间 / 已到期），**不改 TTL、不续期**。
-   * `null`/缺键 = 未知（键刚过期、服务端未提供、读失败）⇒ 前端不显示时间，也不折算成 0。
-   */
-  snapshotRemainingMs?: number | string | null
-  /** 上述剩余额对应的到期时刻（epoch 毫秒，服务端钟；Long 为十进制字符串）；与 `snapshotRemainingMs` 同一次取值。 */
-  snapshotExpiresAt?: number | string | null
-}
-
-/**
- * `GET /api/ai/runs/{runId}/ui-snapshot`：一轮对话的**唯一 UI 恢复快照**。
- * 字段与后端 `UiRunSnapshot` 同源，数字一律十进制字符串；没有“部分快照”形态。
- */
-export interface UiSnapshotTool {
-  name: string
-  kind: string
-  args?: string | null
-  result?: string | null
-  executed: boolean
-  preflight?: ToolPreflight | ToolPreflightSummary | null
-  status?: string | null
-  outcome?: ToolOutcome | null
-  code?: string | null
-}
-
-export interface UiSnapshotPart {
-  kind: string
-  text?: string | null
-  toolCallId?: string | null
-  seq?: string | number | null
-  startedAt?: string | number | null
-  endedAt?: string | number | null
-  lastFrameAt?: string | number | null
-  messageBoundary?: boolean
-  entryId?: string | null
-  tool?: UiSnapshotTool | null
-}
-
-export interface UiSnapshotPending {
-  batchIndex?: number
-  toolCallId: string
-  name: string
-  kind: string
-  args?: string | null
-  status: string
-  req?: boolean
-  decision?: 'approved' | 'rejected' | 'cancel' | null
-  decidedAt?: string | number | null
-  submittedValues?: string | null
-  outcome?: string | null
-  code?: string | null
-  result?: string | null
-  preflight?: ToolPreflight | ToolPreflightSummary | null
-  executed?: boolean
-  executedBy?: string | null
-  claimedAtMs?: string | number | null
-  claimedEpoch?: string | number | null
-  expiresAt?: string | number | null
-  irreversible?: boolean
-}
-
-export interface UiSnapshotTerminal {
-  type: string
-  cancelled?: boolean
-  code?: string | null
-  message?: string | null
-  model?: string | null
-  usage?: Record<string, unknown> | null
-}
-
-export interface UiSnapshotView {
-  runId: string
-  sessionId: string
-  tenantId?: string | number | null
-  userId?: string | number | null
-  runEpoch: string
-  snapshotVersion: string
-  coveredSeq: string
-  status: string
-  parts: UiSnapshotPart[]
-  pending: UiSnapshotPending[]
-  terminal?: UiSnapshotTerminal | null
-  materializedAtMs?: string | number | null
-}
-
-/**
- * 快照未建时的"准备中"现场。自动探活与恢复过程静默，不单独展示手动恢复 UI；
- * 自动预算耗尽后由 `currentError` 驱动统一恢复条及唯一重试入口。
- *
- * `runId` **绝不出现在用户可见文本**：只用于内部恢复与动作入参。
- */
-export interface AiPreparingRun {
-  runId: string
-  /** 准备开始时刻（客户端锚点：收到服务端 elapsed 时按"此刻 − elapsed"折算；未知 = null）。 */
-  startedAtMs: number | null
-  /** 最近一次服务端已用毫秒（缺省 = null，内部恢复计时回落本地 elapsed）。 */
-  elapsedMs: number | null
-}
-
 // ── 上下文占用（上下文统计与压缩专项批①：GET /api/ai/context/{sessionId}） ────────────
 
 /**
@@ -1342,6 +1148,17 @@ export interface AiPreparingRun {
  * 这里转出给 store/组件用 —— 避免 store 为了一个类型去 import 帧模块的整个判别联合）。
  */
 export type { ContextUsage } from './sse'
+export type {
+  ConversationDelta,
+  ConversationLong,
+  ConversationPendingCard,
+  ConversationReplayMode,
+  ConversationReplayPage,
+  ConversationReplayStatus,
+  ConversationSnapshot,
+  ConversationViewMessage,
+  ConversationViewPart
+} from './sse'
 
 /** 压缩态（批① 只有 `level=turns=lostTokens=0` 与 `circuit=closed`；字段先定形状，批③ 填值）。 */
 export interface ContextCompaction {

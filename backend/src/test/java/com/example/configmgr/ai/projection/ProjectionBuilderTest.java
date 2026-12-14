@@ -131,14 +131,16 @@ class ProjectionBuilderTest {
         ModelProjection projection = this.builder.build(input);
 
         assertThat(projection.system()).isEqualTo("system-rules");
-        assertThat(projection.messages()).hasSize(1);
+        assertThat(projection.messages()).hasSize(2);
         assertThat(projection.messages().get(0).role()).isEqualTo("system");
-        assertThat(projection.messages().get(0).content())
+        assertThat(projection.messages().get(0).content()).isEqualTo("system-rules");
+        assertThat(projection.messages().get(1).role()).isEqualTo("system");
+        assertThat(projection.messages().get(1).content())
                 .contains("task-view", "card-1", "CONFIRM", "PENDING");
     }
 
     @Test
-    void stableSystemRulesAndBusinessTextShareOneSystemMessage() {
+    void stableSystemRulesAndBusinessTextAreSeparateSystemMessages() {
         ProjectionInput input = new ProjectionInput(
                 "stable-rules",
                 "task-view",
@@ -147,10 +149,12 @@ class ProjectionBuilderTest {
 
         ModelProjection projection = this.builder.build(input);
 
-        assertThat(projection.messages()).hasSize(1);
+        assertThat(projection.messages()).hasSize(2);
         assertThat(projection.messages().get(0).role()).isEqualTo("system");
-        assertThat(projection.messages().get(0).content())
-                .startsWith("stable-rules")
-                .contains("task-view", "card-1", "CONFIRM", "PENDING");
+        assertThat(projection.messages().get(0).content()).isEqualTo("stable-rules");
+        assertThat(projection.messages().get(1).role()).isEqualTo("system");
+        assertThat(projection.messages().get(1).content())
+                .contains("task-view", "card-1", "CONFIRM", "PENDING")
+                .doesNotContain("stable-rules");
     }
 }

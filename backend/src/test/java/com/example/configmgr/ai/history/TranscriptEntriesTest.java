@@ -1,11 +1,10 @@
 package com.example.configmgr.ai.history;
 
-import com.example.configmgr.ai.context.RollingSummarizer;
-import com.example.configmgr.ai.context.ToolResultClearing;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.ai.tool.ToolResultEnvelope;
+import com.example.configmgr.ai.tool.ToolResultPlaceholders;
 import com.example.configmgr.ai.tool.TruncationContract;
 import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -58,7 +57,7 @@ class TranscriptEntriesTest {
 		pending.setResultText("工具原文");
 		List<Message> history = List.of(ToolResponseMessage.builder()
 			.responses(List.of(new ToolResponseMessage.ToolResponse("c-1", "list_tasks",
-					ToolResultClearing.placeholder("list_tasks", 1200, "c-1"))))
+					ToolResultPlaceholders.PLACEHOLDER_TEXT)))
 			.build());
 
 		List<TranscriptEntry> entries = TranscriptEntries.fromRunTerminal(history, Map.of("c-1", pending), "run-a", 100L, false, null, null);
@@ -71,29 +70,18 @@ class TranscriptEntriesTest {
 	void clearedPlaceholderIsNeverWrittenWithoutPendingOriginal() {
 		List<Message> history = List.of(ToolResponseMessage.builder()
 			.responses(List.of(new ToolResponseMessage.ToolResponse("c-1", "list_tasks",
-					ToolResultClearing.placeholder("list_tasks", 1200, "c-1"))))
+					ToolResultPlaceholders.PLACEHOLDER_TEXT)))
 			.build());
 
 		assertThat(TranscriptEntries.fromRunTerminal(history, Map.of(), "run-a", 100L, false, null, null)).isEmpty();
 	}
 
 	@Test
-	void compactionSummaryCarriesInternalOriginWithoutInternalReasoning() throws Exception {
-		UserMessage summary = UserMessage.builder()
-			.text(RollingSummarizer.SUMMARY_PREFIX + "\n<conversation_summary>旧事</conversation_summary>")
-			.metadata(Map.of("origin", "COMPACTION_SUMMARY", SyntheticMessages.COMPACTED_FROM, 3,
-					"reasoningContent", "压缩过程的内部思考"))
-			.build();
+	void syntheticInternalMessagesAreNotWrittenAsTranscriptEntries() {
+		Message internal = SyntheticMessages.internalUser("内部提示", SyntheticMessages.Kind.STEP_LIMIT, "step-limit");
 
-		List<TranscriptEntry> entries = TranscriptEntries.fromRunTerminal(
-				List.of(new UserMessage("原话"), summary), Map.of(), "run-a", 1L, false, null, null);
-
-		assertThat(entries).hasSize(1);
-		assertThat(entries.get(0).kind()).isEqualTo("assistant");
-		assertThat(entries.get(0).text()).isEqualTo(summary.getText());
-		assertThat(entries.get(0).reasoning()).isNull();
-		assertThat(com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.writeValueAsString(entries.get(0)))
-			.contains("\"origin\":\"COMPACTION_SUMMARY\"");
+		assertThat(TranscriptEntries.fromRunTerminal(
+				List.of(new UserMessage("原话"), internal), Map.of(), "run-a", 1L, false, null, null)).isEmpty();
 	}
 
 	@Test

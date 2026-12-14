@@ -1,7 +1,9 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -12,9 +14,13 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import com.example.configmgr.ai.tenant.TenantContextExtension;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -173,26 +179,17 @@ class ClusterSlotTest {
 	void sixteenRunKeysShareOneSlot() {
 		Set<String> keys = new LinkedHashSet<>(List.of(this.store.runKey(RUN_ID), this.store.pendingKey(RUN_ID),
 				this.store.claimKey(RUN_ID), this.store.ledgerKey(RUN_ID), this.store.idemKey(RUN_ID),
-				this.store.runStateKey(RUN_ID), this.store.seqKey(RUN_ID), this.store.xeventsKey(RUN_ID),
-				this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID), this.store.reqKey(RUN_ID),
-				this.store.decidedKey(RUN_ID), this.store.runLeaseEpochKey(RUN_ID),
-				this.store.uiSnapshotKey(RUN_ID), this.store.uiSnapshotVersionKey(RUN_ID),
-				this.store.terminalOutboxKey(RUN_ID)));
+				this.store.runStateKey(RUN_ID), this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID),
+				this.store.reqKey(RUN_ID), this.store.decidedKey(RUN_ID), this.store.runLeaseEpochKey(RUN_ID),
+				RedisConversationEventStore.ackKey(CONVERSATION_ID, RUN_ID),
+				RedisConversationEventStore.terminalAttemptKey(CONVERSATION_ID, RUN_ID),
+				RedisConversationEventStore.terminalReceiptKey(CONVERSATION_ID, RUN_ID)));
 
-		assertThat(keys).as("16 个键两两不同（拼接口没把两个键名合成一个）").hasSize(16);
+		assertThat(keys).as("14 个键两两不同（拼接口没把两个键名合成一个）").hasSize(14);
 		assertThat(keys).allSatisfy(key -> assertThat(key).as("键形必须带会话槽")
-			.contains("{c:" + CONVERSATION_ID + "}:" + RUN_ID));
+			.contains("{c:" + CONVERSATION_ID + "}"));
 		int slot = FakeLeaseRedis.slot(this.store.runKey(RUN_ID));
 		assertThat(keys).allSatisfy(key -> assertThat(FakeLeaseRedis.slot(key)).as("同槽：%s", key).isEqualTo(slot));
-
-		// 反证（为什么这条用例在改造前必红）：旧裸键形的四个"帧族/租约"键槽号各不相同 ——
-		// 改造前 deleteRun 的那条多键 DEL 正是跨这四个槽。
-		Set<Integer> legacySlots = new LinkedHashSet<>(List.of(
-				FakeLeaseRedis.slot(RunStore.LEASE_RUN_PREFIX + RUN_ID),
-				FakeLeaseRedis.slot(RunStore.PENDING_PREFIX + RUN_ID),
-				FakeLeaseRedis.slot(RunStore.SEQ_PREFIX + RUN_ID),
-				FakeLeaseRedis.slot(RunStore.XEVENTS_PREFIX + RUN_ID)));
-		assertThat(legacySlots).as("旧键形不在同一槽 ⇒ 多键 DEL 曾经跨槽").hasSizeGreaterThan(1);
 
 		// 取号计数器与租约键必须<b>是同一个键</b>：LeaseService 按租约键的 tag 推导，RunStore 按 runId 拼，
 		// 两条路径各拼一份就会漂移（后果是脚本带两个不同槽的键 ⇒ CROSSSLOT ⇒ 抢租静默 UNAVAILABLE）。
@@ -201,20 +198,6 @@ class ClusterSlotTest {
 			.isEqualTo(this.store.runLeaseEpochKey(RUN_ID));
 		assertThat(LeaseService.epochKeyFor(LeaseKeys.task(7L)))
 			.as("无 tag 的资源锁没有同槽计数器（走全局）").isNull();
-	}
-
-	/**
-	 * 帧日志三族的键名与 {@link RunStore} 的键方法<b>逐字相同</b>（写方在 FrameStore、删/续期方在 RunStore）。
-	 *
-	 * <p>这条是"16 键同槽"能否成立的前提：{@code RedisFrameStore} 若自己拼名字（裸前缀），
-	 * 写方与删方就落在两个键上 —— 事件日志永不回收、也永不续期，而且 16 键里那个"xevents"其实是空键。
-	 */
-	@Test
-	void frameStoreAndRunStoreAgreeOnKeyNames() {
-		RedisFrameStore frames = new RedisFrameStore(this.fake.redis, this.properties);
-
-		assertThat(frames.streamKey(RUN_ID)).isEqualTo(this.store.xeventsKey(RUN_ID));
-		assertThat(frames.seqKey(RUN_ID)).isEqualTo(this.store.seqKey(RUN_ID));
 	}
 
 	/**
@@ -276,11 +259,6 @@ class ClusterSlotTest {
 		this.store.markRequestEmitted(RUN_ID, "call-1", this.fake.nowMs());
 		this.store.tryRecordDecision(RUN_ID, "call-1", PendingToolCall.APPROVED);
 		this.store.appendLedger(RUN_ID, entry("call-1"), "已执行");
-		// 帧三族的写方是 RedisFrameStore（本替身不建模 Stream）：按它的键名铺"已写过"的痕迹，
-		// 用来证明删除方认的是同一个键（键名不同则删不掉，下面的断言会红）。
-		RedisFrameStore frames = new RedisFrameStore(this.fake.redis, this.properties);
-		this.fake.strings.put(frames.streamKey(RUN_ID), "stream-placeholder");
-		this.fake.strings.put(frames.seqKey(RUN_ID), "7");
 		this.fake.strings.put(this.store.runStateKey(RUN_ID), "state-placeholder");
 
 		// 读路径：全部读得回来（键形一致 ⇒ 读方看到写方）
@@ -288,24 +266,20 @@ class ClusterSlotTest {
 		assertThat(this.store.claimedBy(RUN_ID, "call-1")).isEqualTo(this.store.instanceId());
 		assertThat(this.store.idemFor(RUN_ID, "call-1")).as("幂等索引读得到").isNotNull();
 		assertThat(this.store.ledger(RUN_ID)).hasSize(1);
-		assertThat(this.store.seqKey(RUN_ID)).isEqualTo(frames.seqKey(RUN_ID));
-		this.fake.strings.put(this.store.uiSnapshotKey(RUN_ID), "{\"runId\":\"" + RUN_ID + "\"}");
-		this.fake.strings.put(this.store.uiSnapshotVersionKey(RUN_ID), "3");
-		assertThat(this.store.readUiSnapshot(RUN_ID)).as("UI 快照读口与写方同键形").isNotNull();
-		assertThat(this.store.readUiSnapshotVersion(RUN_ID)).isEqualTo(3L);
 
 		this.fake.resetCounters();
 		this.store.deleteRun(RUN_ID);
 
-		assertThat(this.fake.templateDeletes).as("16 键一条 DEL（不是 N 条单键删）").hasValue(1);
-		assertThat(this.fake.lastDeletedKeys).as("一条命令恰好带 16 个键").hasSize(16);
+		assertThat(this.fake.templateDeletes).as("14 键一条 DEL（不是 N 条单键删）").hasValue(1);
+		assertThat(this.fake.lastDeletedKeys).as("一条命令恰好带 14 个键").hasSize(14);
 		Set<String> expected = new LinkedHashSet<>(List.of(this.store.runKey(RUN_ID),
 				this.store.pendingKey(RUN_ID), this.store.claimKey(RUN_ID), this.store.ledgerKey(RUN_ID),
-				this.store.idemKey(RUN_ID), this.store.runStateKey(RUN_ID), this.store.seqKey(RUN_ID),
-				this.store.xeventsKey(RUN_ID), this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID),
-				this.store.reqKey(RUN_ID), this.store.decidedKey(RUN_ID), this.store.runLeaseEpochKey(RUN_ID),
-				this.store.uiSnapshotKey(RUN_ID), this.store.uiSnapshotVersionKey(RUN_ID),
-				this.store.terminalOutboxKey(RUN_ID)));
+				this.store.idemKey(RUN_ID), this.store.runStateKey(RUN_ID), this.store.runLeaseKey(RUN_ID),
+				this.store.fenceKey(RUN_ID), this.store.reqKey(RUN_ID), this.store.decidedKey(RUN_ID),
+				this.store.runLeaseEpochKey(RUN_ID),
+				RedisConversationEventStore.ackKey(CONVERSATION_ID, RUN_ID),
+				RedisConversationEventStore.terminalAttemptKey(CONVERSATION_ID, RUN_ID),
+				RedisConversationEventStore.terminalReceiptKey(CONVERSATION_ID, RUN_ID)));
 		assertThat(new LinkedHashSet<>(this.fake.lastDeletedKeys)).isEqualTo(expected);
 
 		assertThat(this.store.get(RUN_ID)).as("快照已删").isNull();
@@ -314,16 +288,64 @@ class ClusterSlotTest {
 		assertThat(this.fake.lists.get(this.store.ledgerKey(RUN_ID))).as("台账已删").isNull();
 		assertThat(this.fake.hashTables.get(this.store.idemKey(RUN_ID))).as("索引已删").isNull();
 		assertThat(this.fake.string(this.store.runStateKey(RUN_ID))).as("轻量状态键已删").isNull();
-		assertThat(this.fake.string(this.store.seqKey(RUN_ID))).as("seq 已删").isNull();
-		assertThat(this.fake.string(frames.streamKey(RUN_ID))).as("事件 Stream 已删").isNull();
 		assertThat(this.fake.string(this.store.runLeaseKey(RUN_ID))).as("租约已删").isNull();
 		assertThat(this.fake.string(this.store.fenceKey(RUN_ID))).as("fence 已删").isNull();
 		assertThat(this.fake.string(this.store.runLeaseEpochKey(RUN_ID))).as("取号计数器已删").isNull();
 		assertThat(this.fake.table(this.store.reqKey(RUN_ID))).as("req 位已删").isEmpty();
 		assertThat(this.fake.table(this.store.decidedKey(RUN_ID))).as("决策 guard 已删").isEmpty();
 		assertThat(this.store.idemFor(RUN_ID, "call-1")).as("读口同步收敛为空（索引与台账均已删）").isEmpty();
-		assertThat(this.store.readUiSnapshot(RUN_ID)).as("UI 快照已删").isNull();
-		assertThat(this.store.readUiSnapshotVersion(RUN_ID)).isNull();
+	}
+
+	@Test
+	void snapshotLuaKeysStayInConversationSlotIncludingOnlyAnchorPath() {
+		Clock clock = Clock.fixed(Instant.parse("2026-12-14T10:00:00Z"), ZoneOffset.UTC);
+		RedisConversationEventStore events = new RedisConversationEventStore(this.fake.redis, clock);
+		String anchorKey = AiSessionService.keyFor(CONVERSATION_ID, 1L, 101L);
+		this.fake.strings.put(anchorKey, "{\"sessionId\":\"" + CONVERSATION_ID + "\"}");
+
+		ConversationViewSnapshot empty = events.snapshot(CONVERSATION_ID);
+
+		assertThat(empty.version()).isZero();
+		assertThat(empty.coveredSeq()).isZero();
+		assertThat(empty.activeRunId()).isNull();
+		assertThat(empty.runStatus()).isEqualTo("IDLE");
+		assertThat(empty.messages()).isEmpty();
+		assertThat(empty.pendingCards()).isEmpty();
+		List<String> expectedKeys = List.of(ConversationFactStore.metaKey(CONVERSATION_ID),
+				ConversationFactStore.guardKey(CONVERSATION_ID),
+				RedisConversationEventStore.snapshotKey(CONVERSATION_ID),
+				RedisConversationEventStore.eventsKey(CONVERSATION_ID),
+				RedisConversationEventStore.eventTrimKey(CONVERSATION_ID));
+		assertThat(this.fake.lastScriptKeys()).extracting(String::valueOf).containsExactlyElementsOf(expectedKeys);
+		assertThat(this.fake.lastScriptKeys()).extracting(String::valueOf).doesNotContain(anchorKey);
+		assertThat(this.fake.lastScriptSlots).as("SNAPSHOT_SCRIPT 的全部 KEYS 必须同槽")
+				.hasSize(5).allMatch(slot -> slot == FakeLeaseRedis.slot(expectedKeys.getFirst()));
+		assertThat(this.fake.lastScriptKeys()).extracting(String::valueOf)
+				.allMatch(key -> key.contains("{c:" + CONVERSATION_ID + "}"));
+		assertThat(this.fake.strings).doesNotContainKey(RedisConversationEventStore.snapshotKey(CONVERSATION_ID));
+
+		Map<String, String> meta = this.fake.hashTables
+				.computeIfAbsent(ConversationFactStore.metaKey(CONVERSATION_ID), ignored -> new java.util.LinkedHashMap<>());
+		meta.put("tenantId", "1");
+		meta.put("userId", "101");
+		meta.put("schemaVersion", "1");
+		meta.put("expiresAt", String.valueOf(Instant.parse("2026-12-15T10:00:00Z").toEpochMilli()));
+		meta.put("runVersion", "0");
+		meta.put("eventSeq", "0");
+		meta.put("runStatus", "IDLE");
+		ConversationViewSnapshot initial = new ConversationViewSnapshot(CONVERSATION_ID, 0L, 0L, null, "IDLE",
+				List.of(), List.of());
+		this.fake.strings.put(RedisConversationEventStore.snapshotKey(CONVERSATION_ID),
+				RedisConversationEventStore.uiJson(initial));
+
+		ConversationViewSnapshot loaded = events.snapshot(CONVERSATION_ID);
+
+		assertThat(loaded.version()).isZero();
+		assertThat(loaded.activeRunId()).isNull();
+		assertThat(loaded.runStatus()).isEqualTo("IDLE");
+		assertThat(this.fake.lastScriptKeys()).extracting(String::valueOf).containsExactlyElementsOf(expectedKeys);
+		assertThat(this.fake.lastScriptSlots).hasSize(5)
+				.allMatch(slot -> slot == FakeLeaseRedis.slot(expectedKeys.getFirst()));
 	}
 
 	// ── 替身自身的非空断言（否则上面几条可能是"没检查"） ───────────────────

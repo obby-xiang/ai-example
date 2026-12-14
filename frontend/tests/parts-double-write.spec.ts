@@ -268,6 +268,9 @@ describe('parts 双写：文本 / 工具段的顺序与封口', () => {
     })
 
     await store.loadHistory()
+    store.composerDraftMirrorRead = true
+    store.startMirror()
+    store.writeMirrorNow()
 
     // 当前协议只接受 v2（每条消息带 parts）；v1 镜像整份忽略，随后按空现场回写 v2
     expect(store.messages).toEqual([])

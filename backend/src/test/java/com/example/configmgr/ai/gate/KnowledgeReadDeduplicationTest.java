@@ -152,17 +152,6 @@ class KnowledgeReadDeduplicationTest {
     }
 
     @Test
-    void exhaustedTurnBudgetDoesNotReuseKnowledgeRead() {
-        seedReusableResult();
-        when(this.beacon.isBudgetArmed(RUN_ID)).thenReturn(true);
-
-        ToolExecutionResult result = executeDuplicateKnowledgeRead();
-
-        assertSkipped(result, "kb-second", ToolOutcome.CODE_TOOL_BUDGET_EXHAUSTED);
-        assertThat(this.executions).isEmpty();
-    }
-
-    @Test
     void exhaustedToolStepsDoesNotReuseKnowledgeRead() {
         seedReusableResult();
         RunSnapshot snapshot = this.store.get(RUN_ID);

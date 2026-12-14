@@ -236,7 +236,7 @@ export interface SseFrameBase {
   runId?: string
   /**
    * 帧的单调序号（DC-14 T6，后端 Long 输出十进制字符串，后端每帧递增，重启续跑后接着归档里的最大值继续）。
-   * reattach 时回传 `?lastSeq=<原串>` 即只补差量；缺字段的帧按"照收"处理。
+   * 缺字段的帧按"照收"处理。
    */
   seq?: string
   /**
@@ -687,4 +687,469 @@ export function maxSeq(left: string | null | undefined, right: string | null | u
     return left
   }
   return compareSeq(left, right) >= 0 ? left : right
+}
+
+// ── B6 会话级 Snapshot / Delta / ReplayPage / Feedback 契约 ──────────────────────────
+
+/** 会话级 Long 序号/代次；wire 通常是 JSON number，也接受十进制字符串。 */
+export type ConversationLong = number | string
+
+/** 消息级 replay 模式：full = 仅清空该消息 parts 重建；delta = 续写已确认前缀 / 重置末尾未闭合临时段。 */
+export type ConversationReplayMode = 'full' | 'delta'
+
+/** 会话事件回放页状态（D04-SSE-007 / R36）。 */
+export type ConversationReplayStatus =
+  | 'OK'
+  | 'ARCHIVE_GAP'
+  | 'CURSOR_AHEAD'
+  | 'VERSION_MISMATCH'
+  | 'RUN_SWITCH'
+  | 'UNAVAILABLE'
+
+export interface ConversationViewPart {
+  partId: string
+  kind: string
+  payload: string
+  open: boolean
+  closed: boolean
+}
+
+export interface ConversationViewMessage {
+  messageId: string
+  role: string
+  status: string
+  parts: ConversationViewPart[]
+  metadata: Record<string, unknown>
+}
+
+export interface ConversationPendingCard {
+  cardId: string
+  type: string
+  runId: string
+  turnId: string
+  schemaVersion: number
+  version: number
+  status: string
+  decision?: string | null
+  toolCallId: string
+  createdAtMs: number | string
+}
+
+/** GET /api/ai/conversations/{conversationId}/snapshot 的 canonical 全量快照。 */
+export interface ConversationSnapshot {
+  conversationId: string
+  version: ConversationLong
+  coveredSeq: ConversationLong
+  activeRunId: string | null
+  runStatus: string
+  messages: ConversationViewMessage[]
+  pendingCards: ConversationPendingCard[]
+}
+
+/**
+ * 会话级事件增量。消息/part 语义帧必填 messageId/partId/open/closed/replay；
+ * 无消息/part 语义的帧不携带这些字段。
+ */
+export interface ConversationDelta {
+  conversationId: string
+  version: ConversationLong
+  eventSeq: ConversationLong
+  runId: string
+  kind: string
+  payload: Record<string, unknown>
+  messageId?: string | null
+  partId?: string | null
+  open?: boolean | null
+  closed?: boolean | null
+  replay?: ConversationReplayMode | null
+}
+
+/** GET /api/ai/conversations/{conversationId}/events 的回放页。 */
+export interface ConversationReplayPage {
+  status: ConversationReplayStatus
+  events: ConversationDelta[]
+  highSeq: ConversationLong
+  lowSeq: ConversationLong
+}
+
+export type Snapshot = ConversationSnapshot
+export type Delta = ConversationDelta
+export type ReplayPage = ConversationReplayPage
+export type ReplayStatus = ConversationReplayStatus
+export type ConversationMessage = ConversationViewMessage
+export type ConversationPart = ConversationViewPart
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return isObjectLike(value) && !Array.isArray(value)
+}
+
+/** 非负十进制 Long 的统一文本身份（number 必须是有限非负整数；非法返回 null）。 */
+export function conversationSeqText(value: unknown): string | null {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || !Number.isInteger(value) || value < 0) {
+      return null
+    }
+    return String(value)
+  }
+  if (isString(value) && /^\d+$/.test(value)) {
+    try {
+      return BigInt(value).toString()
+    } catch {
+      return null
+    }
+  }
+  return null
+}
+
+function hasOwn(record: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key)
+}
+
+function isReplayMode(value: unknown): value is ConversationReplayMode {
+  return value === 'full' || value === 'delta'
+}
+
+function toConversationPart(value: unknown): ConversationViewPart | null {
+  if (!isPlainRecord(value)) {
+    return null
+  }
+  if (!isString(value.partId) || value.partId.length === 0
+    || !isString(value.kind) || value.kind.length === 0
+    || !isString(value.payload)) {
+    return null
+  }
+  return {
+    partId: value.partId,
+    kind: value.kind,
+    payload: value.payload,
+    open: typeof value.open === 'boolean' ? value.open : false,
+    closed: typeof value.closed === 'boolean' ? value.closed : false
+  }
+}
+
+function toConversationMessage(value: unknown): ConversationViewMessage | null {
+  if (!isPlainRecord(value)) {
+    return null
+  }
+  if (!isString(value.messageId) || value.messageId.length === 0 || !isString(value.role)) {
+    return null
+  }
+  if (!Array.isArray(value.parts)) {
+    return null
+  }
+  const parts: ConversationViewPart[] = []
+  for (const rawPart of value.parts) {
+    const part = toConversationPart(rawPart)
+    if (part === null) {
+      return null
+    }
+    parts.push(part)
+  }
+  return {
+    messageId: value.messageId,
+    role: value.role,
+    status: isString(value.status) ? value.status : 'CLOSED',
+    parts,
+    metadata: isPlainRecord(value.metadata) ? {...value.metadata} : {}
+  }
+}
+
+function toConversationCard(value: unknown): ConversationPendingCard | null {
+  if (!isPlainRecord(value)) {
+    return null
+  }
+  if (!isString(value.cardId) || value.cardId.length === 0 || !isString(value.type)
+    || !isString(value.runId) || !isString(value.turnId)
+    || !isString(value.toolCallId) || value.toolCallId.length === 0
+    || !isString(value.status)) {
+    return null
+  }
+  const schemaVersion = Number(conversationSeqText(value.schemaVersion) ?? '')
+  const version = Number(conversationSeqText(value.version) ?? '')
+  if (!Number.isFinite(schemaVersion) || !Number.isFinite(version)) {
+    return null
+  }
+  const createdAt = conversationSeqText(value.createdAtMs)
+  if (createdAt === null) {
+    return null
+  }
+  const decision = value.decision === null || value.decision === undefined
+    ? null
+    : (isString(value.decision) ? value.decision : null)
+  return {
+    cardId: value.cardId,
+    type: value.type,
+    runId: value.runId,
+    turnId: value.turnId,
+    schemaVersion,
+    version,
+    status: value.status,
+    decision,
+    toolCallId: value.toolCallId,
+    createdAtMs: typeof value.createdAtMs === 'number' ? value.createdAtMs : createdAt
+  }
+}
+
+/** 运行时校验：会话 Snapshot 必填字段缺一即 null（不补造默认快照）。 */
+export function toConversationSnapshot(value: unknown): ConversationSnapshot | null {
+  if (!isPlainRecord(value)) {
+    return null
+  }
+  if (!isString(value.conversationId) || value.conversationId.length === 0
+    || !hasOwn(value, 'version') || conversationSeqText(value.version) === null
+    || !hasOwn(value, 'coveredSeq') || conversationSeqText(value.coveredSeq) === null
+    || !hasOwn(value, 'activeRunId')
+    || (value.activeRunId !== null && !isString(value.activeRunId))
+    || !isString(value.runStatus) || value.runStatus.length === 0
+    || !Array.isArray(value.messages) || !Array.isArray(value.pendingCards)) {
+    return null
+  }
+  const messages: ConversationViewMessage[] = []
+  for (const rawMessage of value.messages) {
+    const message = toConversationMessage(rawMessage)
+    if (message === null) {
+      return null
+    }
+    messages.push(message)
+  }
+  const pendingCards: ConversationPendingCard[] = []
+  for (const rawCard of value.pendingCards) {
+    const card = toConversationCard(rawCard)
+    if (card === null) {
+      return null
+    }
+    pendingCards.push(card)
+  }
+  return {
+    conversationId: value.conversationId,
+    version: value.version as ConversationLong,
+    coveredSeq: value.coveredSeq as ConversationLong,
+    activeRunId: value.activeRunId as string | null,
+    runStatus: value.runStatus,
+    messages,
+    pendingCards
+  }
+}
+
+/** 消息/part 语义帧的完整闭集（与后端 ConversationEventStore 校验口径对齐，并含旧帧名）。 */
+export const CONVERSATION_MESSAGE_SCOPED_KINDS: ReadonlySet<string> = new Set([
+  'message_start', 'message_delta', 'message_end',
+  'part_start', 'part_delta', 'part_end',
+  'text_delta', 'reasoning_delta',
+  'tool_call', 'tool_result', 'tool_start',
+  'delta', 'replay'
+])
+
+/** 无消息/part 语义的业务帧闭集（不得携带 messageId/partId/open/closed/replay）。 */
+export const CONVERSATION_NON_MESSAGE_KINDS: ReadonlySet<string> = new Set([
+  'start', 'context', 'confirm_request', 'confirm_decision',
+  'frontend_tool_request', 'frontend_tool_result', 'suspended',
+  'heartbeat', 'retry', 'done', 'error', 'terminal',
+  'pending_card', 'card_update', 'card', 'run_switch', 'snapshot'
+])
+
+export const CONVERSATION_KNOWN_KINDS: ReadonlySet<string> = new Set([
+  ...CONVERSATION_MESSAGE_SCOPED_KINDS,
+  ...CONVERSATION_NON_MESSAGE_KINDS
+])
+
+function hasAnyMessageField(value: Record<string, unknown>): boolean {
+  return (value.messageId !== undefined && value.messageId !== null)
+    || (value.partId !== undefined && value.partId !== null)
+    || (value.open !== undefined && value.open !== null)
+    || (value.closed !== undefined && value.closed !== null)
+    || (value.replay !== undefined && value.replay !== null)
+}
+
+function validNonMessagePayload(kind: string, payload: Record<string, unknown>): boolean {
+  if (kind === 'frontend_tool_request' || kind === 'confirm_request') {
+    return isString(payload.toolCallId) && payload.toolCallId.length > 0
+      && isString(payload.name) && payload.name.length > 0
+  }
+  if (kind === 'confirm_decision' || kind === 'frontend_tool_result') {
+    return isString(payload.toolCallId) && payload.toolCallId.length > 0
+  }
+  return true
+}
+
+/**
+ * 运行时校验：会话 Delta（完整 kind 闭集 + 消息/part 必填字段 + 业务帧最小载荷）。
+ *
+ * <p>消息/part 语义帧必须同时具备 messageId/partId/open/closed/replay；replay 必填且只能是
+ * full/delta。无消息/part 语义的帧不得携带这些字段。未知 kind、缺字段、非法 replay 一律 null，
+ * 由上层 fail-closed 进入单飞 resnapshot，不静默跳过。
+ */
+export function toConversationDelta(value: unknown): ConversationDelta | null {
+  if (!isPlainRecord(value)) {
+    return null
+  }
+  if (!isString(value.conversationId) || value.conversationId.length === 0
+    || !hasOwn(value, 'version') || conversationSeqText(value.version) === null
+    || !hasOwn(value, 'eventSeq') || conversationSeqText(value.eventSeq) === null
+    || !isString(value.runId) || value.runId.length === 0
+    || !isString(value.kind) || value.kind.length === 0
+    || !isPlainRecord(value.payload)) {
+    return null
+  }
+  const kind = value.kind
+  if (!CONVERSATION_KNOWN_KINDS.has(kind)) {
+    return null
+  }
+  let messageId: string | null = null
+  let partId: string | null = null
+  let open: boolean | null = null
+  let closed: boolean | null = null
+  let replay: ConversationReplayMode | null = null
+  if (CONVERSATION_MESSAGE_SCOPED_KINDS.has(kind)) {
+    if (!isString(value.messageId) || value.messageId.length === 0
+      || !isString(value.partId) || value.partId.length === 0
+      || typeof value.open !== 'boolean' || typeof value.closed !== 'boolean'
+      || !isReplayMode(value.replay)) {
+      return null
+    }
+    if (value.open && value.closed) {
+      return null
+    }
+    messageId = value.messageId
+    partId = value.partId
+    open = value.open
+    closed = value.closed
+    replay = value.replay
+  } else {
+    if (hasAnyMessageField(value)) {
+      return null
+    }
+    const payload = value.payload as Record<string, unknown>
+    if (!validNonMessagePayload(kind, payload)) {
+      return null
+    }
+  }
+  return {
+    conversationId: value.conversationId,
+    version: value.version as ConversationLong,
+    eventSeq: value.eventSeq as ConversationLong,
+    runId: value.runId,
+    kind,
+    payload: {...value.payload},
+    messageId,
+    partId,
+    open,
+    closed,
+    replay
+  }
+}
+
+const REPLAY_STATUSES: readonly ConversationReplayStatus[] = [
+  'OK', 'ARCHIVE_GAP', 'CURSOR_AHEAD', 'VERSION_MISMATCH', 'RUN_SWITCH', 'UNAVAILABLE'
+]
+
+export interface ConversationReplayPageValidation {
+  conversationId?: string
+  cursor?: string | number
+  expectedVersion?: string | number
+  expectedRunId?: string | null
+}
+
+/**
+ * 运行时校验：ReplayPage（整页校验后才允许应用）。
+ *
+ * <p>除字段形状外还验证：lowSeq <= highSeq + 1（空 Stream 有效 lowSeq=highSeq+1）；
+ * 非 OK 不得携带 events；OK 事件互相严格 +1、与请求 cursor+1 对齐、不超过 highSeq、空页只允许
+ * cursor==highSeq；事件 conversationId/version/runId 与当前现场一致。任一不满足即 null（零应用）。
+ */
+export function toConversationReplayPage(
+  value: unknown,
+  validation: ConversationReplayPageValidation = {}
+): ConversationReplayPage | null {
+  if (!isPlainRecord(value)) {
+    return null
+  }
+  if (!isString(value.status) || !(REPLAY_STATUSES as readonly string[]).includes(value.status)
+    || !Array.isArray(value.events)
+    || !hasOwn(value, 'highSeq') || conversationSeqText(value.highSeq) === null
+    || !hasOwn(value, 'lowSeq') || conversationSeqText(value.lowSeq) === null) {
+    return null
+  }
+  const status = value.status as ConversationReplayStatus
+  const highSeqText = conversationSeqText(value.highSeq) as string
+  const lowSeqText = conversationSeqText(value.lowSeq) as string
+  if (BigInt(lowSeqText) > BigInt(highSeqText) + 1n) {
+    return null
+  }
+  if (status !== 'OK' && value.events.length > 0) {
+    return null
+  }
+  const events: ConversationDelta[] = []
+  for (const rawEvent of value.events) {
+    const event = toConversationDelta(rawEvent)
+    if (event === null) {
+      return null
+    }
+    events.push(event)
+  }
+  if (validation.conversationId !== undefined) {
+    if (events.some((event) => event.conversationId !== validation.conversationId)) {
+      return null
+    }
+  }
+  const expectedVersion = validation.expectedVersion === undefined
+    ? null
+    : conversationSeqText(validation.expectedVersion)
+  if (validation.expectedVersion !== undefined && expectedVersion === null) {
+    return null
+  }
+  const expectedRunId = validation.expectedRunId === undefined
+    ? undefined
+    : (validation.expectedRunId ?? null)
+  if (events.some((event) => expectedVersion !== null
+    && conversationSeqText(event.version) !== expectedVersion)) {
+    return null
+  }
+  if (events.some((event) => expectedRunId !== undefined && event.runId !== expectedRunId)) {
+    return null
+  }
+  if (status === 'OK') {
+    const cursorText = validation.cursor === undefined ? null : conversationSeqText(validation.cursor)
+    if (validation.cursor !== undefined && cursorText === null) {
+      return null
+    }
+    if (cursorText !== null) {
+      if (BigInt(cursorText) > BigInt(highSeqText)) {
+        return null
+      }
+      if (BigInt(cursorText) + 1n < BigInt(lowSeqText)) {
+        return null
+      }
+    }
+    if (events.length === 0) {
+      if (cursorText !== null && BigInt(cursorText) !== BigInt(highSeqText)) {
+        return null
+      }
+    } else {
+      let previous = cursorText === null ? null : BigInt(cursorText)
+      for (const event of events) {
+        const seqText = conversationSeqText(event.eventSeq)
+        if (seqText === null) {
+          return null
+        }
+        const seq = BigInt(seqText)
+        if (previous !== null && seq !== previous + 1n) {
+          return null
+        }
+        previous = seq
+        if (seq > BigInt(highSeqText)) {
+          return null
+        }
+      }
+      if (cursorText !== null && BigInt(conversationSeqText(events[0]?.eventSeq) as string) !== BigInt(cursorText) + 1n) {
+        return null
+      }
+    }
+  }
+  return {
+    status,
+    events,
+    highSeq: value.highSeq as ConversationLong,
+    lowSeq: value.lowSeq as ConversationLong
+  }
 }

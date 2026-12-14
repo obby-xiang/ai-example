@@ -10,7 +10,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
-import { probeReattach } from '@/api/sse'
 import ExportFilterLaunchDialog from '@/components/export/ExportFilterLaunchDialog.vue'
 import { useAiStore } from '@/stores/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
@@ -56,38 +55,6 @@ afterEach(() => {
 })
 
 describe('R1 双读清理', () => {
-  it('R1-probe：elapsedMs 缺失/非法为 null，合法 0 保留', async () => {
-    const responses = [
-      { preparing: true, runId: 'run-missing' },
-      { preparing: true, runId: 'run-bad', elapsedMs: 'not-a-number' },
-      { preparing: true, runId: 'run-zero', elapsedMs: '0' }
-    ]
-    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => {
-      const body = responses.shift()
-      return Promise.resolve(new Response(JSON.stringify(body), {
-        status: 202,
-        headers: { 'Content-Type': 'application/json' }
-      }))
-    }))
-
-    const missing = await probeReattach('run-missing')
-    const bad = await probeReattach('run-bad')
-    const zero = await probeReattach('run-zero')
-
-    expect(missing.preparing?.elapsedMs).toBeNull()
-    expect(bad.preparing?.elapsedMs).toBeNull()
-    expect(zero.preparing?.elapsedMs).toBe(0)
-  })
-
-  it('R1-anchor：未知 elapsed 不伪造本地计时起点', () => {
-    const store = freshStore()
-    store.notePreparingHeartbeat('run-unknown', null)
-
-    expect(store.preparingRun).not.toBeNull()
-    expect(store.preparingRun?.startedAtMs).toBeNull()
-    expect(store.preparingRun?.elapsedMs).toBeNull()
-  })
-
   it('R1-dialog：revision 未取得权威值时禁止提交', async () => {
     const launchHandler = vi.fn().mockResolvedValue(undefined)
     const wrapper = mount(ExportFilterLaunchDialog, {
@@ -111,7 +78,7 @@ describe('R1 双读清理', () => {
     wrapper.unmount()
   })
 
-  it('R1-history：历史段字符串时刻在边界归一为内部安全 number', async () => {
+  it('R1-history：历史条目段字符串时刻在边界归一为内部安全 number', () => {
     api.history.mockResolvedValue({
       sessionId: 'sess-time',
       count: 1,
@@ -130,11 +97,20 @@ describe('R1 双读清理', () => {
       } as unknown as AiHistoryMessage]
     })
     const store = freshStore()
-    store.sessionId = 'sess-time'
+    const message = store.buildHistoryMessages([{
+      type: 'ASSISTANT',
+      text: '正文',
+      segments: [{
+        kind: 'reasoning',
+        text: '思考',
+        seq: '1',
+        startedAt: '1000',
+        endedAt: '6000',
+        lastFrameAt: '4000'
+      }]
+    } as unknown as AiHistoryMessage], 0)[0]!
 
-    await store.loadHistory()
-
-    const part = store.messages[0]!.parts.find(
+    const part = message.parts.find(
       (candidate): candidate is ReasoningPart => candidate.kind === 'reasoning'
     )
     expect(part?.startedAt).toBe(1_000)

@@ -1,15 +1,15 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiConfigService;
-import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.config.ProviderRuntime;
-import com.example.configmgr.ai.context.ContextBreakdownService;
-import com.example.configmgr.ai.context.ContextCompactor;
+import com.example.configmgr.ai.context.BudgetPolicy;
+import com.example.configmgr.ai.context.ContextBreakdown;
 import com.example.configmgr.ai.context.ContextEstimator;
+import com.example.configmgr.ai.context.ContextLimitResolver;
 import com.example.configmgr.ai.context.ContextMeter;
-import com.example.configmgr.ai.context.ContextState;
+import com.example.configmgr.ai.context.ModelCallPreparer;
 import com.example.configmgr.ai.fact.ArtifactRef;
 import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.fact.ConversationSnapshot;
@@ -99,6 +99,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 
@@ -288,16 +289,13 @@ public class ResilientChatService {
     private final ScheduledExecutorService cancelPollExecutor;
 
     /**
-     * 上下文压缩统一入口。
-     *
-     * <p>
-     * <b>字段注入</b>而非构造器参数：本类的构造器被三份既有 conformance/run 用例直接
-     * {@code new}（{@code ChatTurnFrameSequenceConformanceTest} 等），改签名等于要求它们跟改
-     * —— 而"既有断言零删改"是改造约束。未注入（局部上下文/单测直接 new）时压缩与计量整体缺席，
-     * 帧里也就不带 {@code done.context}（"未装配"与"计量为 0"必须可区分）。
+     * 字段注入保持既有构造器签名；未注入（轻装配单测）时上限按未知处理。
      */
     @Autowired(required = false)
-    private ContextCompactor contextCompactor;
+    private ContextLimitResolver contextLimitResolver;
+
+    @Autowired(required = false)
+    private ModelCallPreparer modelCallPreparer;
 
     /**
      * B1 目标事实 Store 与 B2 投影：字段注入保持既有构造器签名；未装配时（轻量单测）回退
@@ -309,12 +307,14 @@ public class ResilientChatService {
     @Autowired(required = false)
     private ProjectionBuilder projectionBuilder;
 
-    /**
-     * 终态 outbox relay。所有终态出口都先走 {@code commitTerminal}；relay 缺席只表示无法同步推进，
-     * 终态仍落库，{@code historyComplete=false + transcriptDegraded} 由终帧如实表达。
-     */
     @Autowired(required = false)
-    private TerminalOutboxRelay terminalRelay;
+    private ConversationTerminalKernel terminalKernel;
+
+    @Autowired(required = false)
+    private ConversationEventStore conversationEventStore;
+
+    @Autowired(required = false)
+    private ConversationSnapshotProjector conversationSnapshotProjector;
 
     /**
      * 业务知识库提示词后缀（业务知识问答 v1）。
@@ -582,7 +582,7 @@ public class ResilientChatService {
         FirstTurnMemory memory = prepareFirstTurnMemory(runId, request);
         FirstTurnRuntime selected = resolveFirstTurnRuntime(runId, request);
         ModelProjection projection = buildProjection(request.sessionId(), memory.context(),
-                selected.isToolsAllowed(), request.message());
+                selected.isToolsAllowed(), request.message(), selected.runtime());
         List<ToolCallback> tools = resolveToolCallbacks(projection.tools(), memory.context());
         if (!selected.isToolsAllowed()) {
             log.info("model does not support tool calls runId={} provider={} model={}: degrading to plain QA (no tools)",
@@ -674,11 +674,9 @@ public class ResilientChatService {
             keepalive.phase(TurnKeepalive.PHASE_STREAMING);
         }
         List<Message> full = toSpringMessages(setup.projection().messages());
-        int limit = this.contextCompactor == null ? 0
-                : this.contextCompactor.limitTokens(setup.runtime().providerId(), setup.runtime().modelId());
-        Compaction compaction = new Compaction(full, limit, null);
-        if (isCancelledDuringCompaction(runId, turnId, out, setup, compaction, full, full)) {
-            return new FirstTurnExecution(true, null, null, null);
+        int limit = resolveContextLimit(setup.runtime().providerId(), setup.runtime().modelId());
+        if (isCancelledDuringCompaction(runId, turnId, out, setup, limit, full)) {
+            return new FirstTurnExecution(true, null, List.of());
         }
         // turnId 是"这一轮"的身份（B1 事实归组），必须是这一轮建快照时落定的那一个；
         // 不能拿 clientRequestId 或 runId 冒充。null = 由 RunStore 为这一轮生成独立 turnId。
@@ -693,7 +691,44 @@ public class ResilientChatService {
         if (context != null) {
             this.store.registerExecutionContext(context.withTurnId(snapshot.getTurnId()));
         }
-        return new FirstTurnExecution(false, compaction, snapshot, full);
+        activateConversationRun(snapshot);
+        return new FirstTurnExecution(false, snapshot, full);
+    }
+
+    /**
+     * 激活会话事件内核的活动 run 代次（首轮或上一轮已终态切换后的新一轮）；失败时只记录 WARN，
+     * 具体帧写入仍按 ConversationEventStore 失败关闭逐条处理。
+     */
+    private void activateConversationRun(RunSnapshot snapshot) {
+        if (snapshot == null || this.conversationEventStore == null || this.conversationSnapshotProjector == null) {
+            return;
+        }
+        String conversationId = snapshot.getSessionId();
+        String runId = snapshot.getRunId();
+        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(snapshot.getTenantId(), snapshot.getUserId())) {
+            ConversationEventStore.ConversationHead head = this.conversationEventStore.head(conversationId);
+            if (head.version() > 0L && Objects.equals(runId, head.activeRunId())) {
+                return;
+            }
+            if (StringUtils.isNotBlank(head.activeRunId()) && !Objects.equals(runId, head.activeRunId())) {
+                log.warn("conversation active run belongs to another run conversationId={} runId={} activeRunId={}",
+                        conversationId, runId, head.activeRunId());
+                return;
+            }
+            ClaimToken claim = this.store.claimFor(runId);
+            if (claim == null) {
+                log.warn("conversation active run activation skipped: missing claim runId={}", runId);
+                return;
+            }
+            ConversationViewSnapshot base = this.conversationSnapshotProjector.project(conversationId);
+            ConversationViewSnapshot target = new ConversationViewSnapshot(conversationId, base.version(),
+                    base.coveredSeq(), runId, RunSnapshot.RUNNING, base.messages(), base.pendingCards());
+            this.conversationEventStore.switchActiveRun(conversationId, runId,
+                    this.store.heldRunEpoch(runId), claim.fence(), head.version(), RunSnapshot.RUNNING, target);
+        } catch (RuntimeException ex) {
+            log.warn("conversation active run activation failed runId={} (event archive remains best-effort)",
+                    runId, ex);
+        }
     }
 
     /**
@@ -727,39 +762,39 @@ public class ResilientChatService {
     }
 
     private boolean isCancelledDuringCompaction(String runId, @Nullable String turnId, SseChatEmitter out,
-                                                FirstTurnSetup setup, Compaction compaction, List<Message> memory,
-                                                List<Message> full) {
+                                                FirstTurnSetup setup, int limit, List<Message> memory) {
         if (!isCancellationRequested(runId) && !isClientRequestCancelled(setup.sessionId(), setup.request().clientRequestId())) {
             return false;
         }
-        log.info("cancel during first-turn compaction runId={} (minimal CANCELLED snapshot saved, no model call)", runId);
+        log.info("cancel during first-turn preparation runId={} (minimal CANCELLED snapshot saved, no model call)", runId);
         try {
-            this.store.createWithTurnId(turnId, runId, setup.sessionId(), setup.context(), full, this.codec,
-                    setup.runtime().providerId(),
+            RunSnapshot created = this.store.createWithTurnId(turnId, runId, setup.sessionId(), setup.context(),
+                    memory, this.codec, setup.runtime().providerId(),
                     setup.runtime().modelId(), frozenParams(setup.runtime(), setup.isParamsLocked()),
                     setup.request().clientRequestId(), setup.transcriptText(), setup.turnStartedAtMs());
+            activateConversationRun(created);
         } catch (RuntimeException ex) {
-            log.warn("minimal snapshot for compaction-time cancel failed runId={} "
+            log.warn("minimal snapshot for preparation-time cancel failed runId={} "
                     + "(cancel finalize without snapshot; terminal frame unchanged)", runId, ex);
         }
         cancelTerminal(runId, setup.sessionId(), null, 0, null, out,
                 new TurnContext(setup.systemTokens(), setup.toolsTokens(), setup.inputTokens(),
                         setup.systemTokens() + setup.toolsTokens() + ContextEstimator.estimateMessages(memory)
-                                + setup.inputTokens(), compaction.limitTokens(), setup.runtime().modelId(),
-                        compaction.levelWire(), setup.turnStartedAtMs(), setup.isParamsLocked(), setup.runtime().providerCode(),
+                                + setup.inputTokens(), limit, setup.runtime().modelId(), "none",
+                        setup.turnStartedAtMs(), setup.isParamsLocked(), setup.runtime().providerCode(),
                         queueMs(System.currentTimeMillis()), setup.runtime().providerId(), maxOutputTokensOf(setup.runtime())));
         return true;
     }
 
     private void driveFirstTurn(String runId, SseChatEmitter out, FirstTurnSetup setup,
                                 FirstTurnExecution execution, TurnKeepalive keepalive) {
-        execution.compaction().emitIfChanged(out);
-        long queueMs = traceFirstTurn(runId, setup, execution.compaction());
+        long queueMs = traceFirstTurn(runId, setup);
         this.beacon.markSegmentStart(runId, setup.turnStartedAtMs());
+        int limit = resolveContextLimit(setup.runtime().providerId(), setup.runtime().modelId());
         TurnContext turn = new TurnContext(setup.systemTokens(), setup.toolsTokens(), setup.inputTokens(),
                 setup.systemTokens() + setup.toolsTokens() + ContextEstimator.estimateMessages(
-                        execution.compaction().memory()) + setup.inputTokens(), execution.compaction().limitTokens(),
-                setup.runtime().modelId(), execution.compaction().levelWire(), setup.turnStartedAtMs(),
+                        execution.fullHistory()) + setup.inputTokens(), limit,
+                setup.runtime().modelId(), "none", setup.turnStartedAtMs(),
                 setup.isParamsLocked(), setup.runtime().providerCode(), queueMs, setup.runtime().providerId(),
                 maxOutputTokensOf(setup.runtime()));
         if (isCancelledBeforeHandoff(runId, out, setup, turn)) {
@@ -768,7 +803,7 @@ public class ResilientChatService {
         startFirstTurnAttempts(runId, out, setup, execution, keepalive, turn);
     }
 
-    private long traceFirstTurn(String runId, FirstTurnSetup setup, Compaction compaction) {
+    private long traceFirstTurn(String runId, FirstTurnSetup setup) {
         log.info("AI turn start runId={} sessionId={} sessionExists={} context={} disclosedTools={} "
                         + "firstPacketTimeout={} interPacketTimeout={} maxAttempts={} totalBudget={}", runId, setup.sessionId(),
                 setup.isExistingSession(), setup.context().getContextKey(),
@@ -782,7 +817,7 @@ public class ResilientChatService {
         long queueMs = queueMs(System.currentTimeMillis());
         AiTrace.event("turn_start", "model", setup.runtime().modelId(), "provider", setup.runtime().providerCode(),
                 "attempt", 1, "resumed", false, "resumeReason", "none", "context", setup.context().getContextKey(),
-                "tools", CollectionUtils.size(setup.tools()), "inputEst", setup.inputTokens(), "compact", compaction.levelWire(),
+                "tools", CollectionUtils.size(setup.tools()), "inputEst", setup.inputTokens(), "compact", "none",
                 "newSession", !setup.isExistingSession(), "maxAttempts", this.properties.getResilience().getMaxAttempts(),
                 "budgetMs", this.properties.getResilience().getTotalBudget().toMillis());
         return queueMs;
@@ -801,7 +836,8 @@ public class ResilientChatService {
                                         FirstTurnExecution execution, TurnKeepalive keepalive, TurnContext turn) {
         SpToolCallingManager.TurnTextCapture turnTextBody = new SpToolCallingManager.TurnTextCapture();
         runAttempts(runId, setup.sessionId(), setup.turnStartedAtMs(), out, turn, keepalive, setup.context(),
-                setup.request().message(), "", "", turnTextBody, (attempt, retryHistory) -> {
+                setup.request().message(), "", "", turnTextBody,
+                (attempt, retryHistory, overflow, anchor, requestEstimate, preparedSink) -> {
                     if (log.isDebugEnabled()) {
                         log.debug("assembling request for attempt {} runId={} sessionId={} (projection rebuilt each turn)",
                                 attempt, runId, setup.sessionId());
@@ -809,9 +845,29 @@ public class ResilientChatService {
                     return Flux.defer(() -> {
                         List<Message> messages = retryHistory == null
                                 ? execution.fullHistory() : retryHistory;
-                        Prompt prompt = buildResumedPrompt(setup.runtime(), runId, setup.sessionId(),
-                                setup.context(), setup.projection(), messages, execution.snapshot(),
-                                out.lastIssuedSeq(), turnTextBody);
+                        ModelProjection projection = setup.projection();
+                        List<ToolCallback> callbacks = resolveToolCallbacks(projection.tools(), setup.context());
+                        OpenAiChatOptions options = baseRequestOptions(setup.runtime(), callbacks);
+                        String currentUserMessage = setup.request().message();
+                        int currentPromptTokens = estimateCurrentPromptTokens(runId, setup.sessionId(),
+                                setup.context(), CollectionUtils.isNotEmpty(projection.tools()), currentUserMessage,
+                                setup.runtime(), projection, callbacks);
+                        int promptDelta = promptDeltaTokens(anchor, currentPromptTokens);
+                        ModelCallPreparer.PreparedModelCall prepared = prepareForAttempt(runId, setup.sessionId(),
+                                setup.context(), setup.runtime(), projection, currentUserMessage, promptDelta,
+                                overflow, anchor, options);
+                        if (prepared != null) {
+                            preparedSink.accept(prepared);
+                            messages = prepared.messages();
+                            projection = prepared.projection();
+                            requestEstimate.set(Math.max(0, prepared.estimatedPromptTokens()));
+                        } else {
+                            requestEstimate.set(currentPromptTokens);
+                        }
+                        options.setToolContext(toolContext(runId, setup.sessionId(), execution.snapshot(),
+                                out.lastIssuedSeq(), turnTextBody, setup.context(), setup.runtime(), projection,
+                                projection.tools(), requestEstimate, preparedSink));
+                        Prompt prompt = new Prompt(messages, options);
                         return setup.runtime().chatModel().stream(prompt);
                     });
                 });
@@ -835,7 +891,7 @@ public class ResilientChatService {
 
     }
 
-    private record FirstTurnExecution(boolean isCancelled, Compaction compaction, RunSnapshot snapshot,
+    private record FirstTurnExecution(boolean isCancelled, RunSnapshot snapshot,
                                       List<Message> fullHistory) {
     }
 
@@ -900,10 +956,10 @@ public class ResilientChatService {
         TurnKeepalive keepalive = null;
         boolean registered = false;
         try {
+            activateConversationRun(snapshot);
             // 续跑也要现取一次实例：在飞期间换了 base-url/key 的话，续跑落在新端点上（与首轮同口径）——
             // 但<b>模型名与生效参数来自快照</b>，不跟随默认变化。
             ProviderRuntime runtime = runtimeForSnapshot(runId, snapshot);
-            restoreTurnBudget(runId, snapshot);
             // 表单交棒（B3d）：按当前 settled pendings 刷新上下文/槽位；宿主表单接管时
             // 这一轮已转入人工等待，必须抛 RunParkedException 结束本次执行，绝不继续调模型。
             AiContext resumeContext = handoffContext(runId, context, history);
@@ -928,22 +984,53 @@ public class ResilientChatService {
             String archivedFullText = out == null ? "" : out.transcriptFullText();
             String resumeFullText = StringUtils.defaultIfEmpty(correctionResume.fullText(), archivedFullText);
             List<Message> modelHistory = CorrectionPrefixes.historyWithSingleCorrectionPrefix(history, correctionPrefix(snapshot));
-            ModelProjection projection = buildProjection(sessionId, resumeContext, isToolCallingAllowed(runId), null);
+            ModelProjection projection = buildProjection(sessionId, resumeContext, isToolCallingAllowed(runId), null,
+                    runtime);
             SpToolCallingManager.TurnTextCapture turnTextBody = new SpToolCallingManager.TurnTextCapture();
             runAttempts(runId, sessionId, turnStartedAtMs, out, turn, keepalive, resumeContext, lastUserText,
-                    resumeFullText, correctionResume.pendingSegment(), turnTextBody, (attempt, retryHistory) -> {
-                        List<Message> requestHistory = retryHistory == null ? modelHistory : retryHistory;
-                        if (log.isDebugEnabled()) {
-                            log.debug("rebuilding full history for attempt {} runId={} sessionId={} historyEntries={}", attempt, runId,
-                                    sessionId, CollectionUtils.size(requestHistory));
-                        }
-                        Prompt prompt = buildResumedPrompt(runtime, runId, sessionId, resumeContext, projection, requestHistory, snapshot,
-                                out == null ? this.store.lastIssuedSeq(runId) : out.lastIssuedSeq(), turnTextBody);
-                        return runtime.chatModel().stream(prompt);
-                    });
+                    resumeFullText, correctionResume.pendingSegment(), turnTextBody,
+                    resumedAttemptFactory(runId, sessionId, resumeContext, runtime, projection, modelHistory,
+                            snapshot, out, turnTextBody));
         } finally {
             finishTurn(runId, keepalive, null, registered);
         }
+    }
+
+    private AttemptStreamFactory resumedAttemptFactory(String runId, String sessionId, AiContext resumeContext,
+                                                       ProviderRuntime runtime, ModelProjection projection,
+                                                       List<Message> modelHistory, RunSnapshot snapshot,
+                                                       SseChatEmitter out,
+                                                       SpToolCallingManager.TurnTextCapture turnTextBody) {
+        return (attempt, retryHistory, overflow, anchor, requestEstimate, preparedSink) -> {
+            List<Message> requestHistory = retryHistory == null ? modelHistory : retryHistory;
+            ModelProjection attemptProjection = projection;
+            if (log.isDebugEnabled()) {
+                log.debug("rebuilding full history for attempt {} runId={} sessionId={} historyEntries={}", attempt,
+                        runId, sessionId, CollectionUtils.size(requestHistory));
+            }
+            List<ToolCallback> callbacks = resolveToolCallbacks(attemptProjection.tools(), resumeContext);
+            OpenAiChatOptions options = baseRequestOptions(runtime, callbacks);
+            int currentPromptTokens = estimateCurrentPromptTokens(runId, sessionId, resumeContext,
+                    CollectionUtils.isNotEmpty(attemptProjection.tools()), null, runtime, attemptProjection,
+                    callbacks);
+            int promptDelta = promptDeltaTokens(anchor, currentPromptTokens);
+            ModelCallPreparer.PreparedModelCall prepared = prepareForAttempt(runId, sessionId,
+                    resumeContext, runtime, attemptProjection, null, promptDelta, overflow, anchor, options);
+            if (prepared != null) {
+                preparedSink.accept(prepared);
+                requestHistory = prepared.messages();
+                attemptProjection = prepared.projection();
+                requestEstimate.set(Math.max(0, prepared.estimatedPromptTokens()));
+            } else {
+                requestEstimate.set(currentPromptTokens);
+            }
+            long seqFloor = out == null ? 0L : out.lastIssuedSeq();
+            options.setToolContext(toolContext(runId, sessionId, snapshot, seqFloor, turnTextBody,
+                    resumeContext, runtime, attemptProjection, attemptProjection.tools(), requestEstimate,
+                    preparedSink));
+            Prompt prompt = new Prompt(requestHistory, options);
+            return runtime.chatModel().stream(prompt);
+        };
     }
 
     /**
@@ -1009,8 +1096,7 @@ public class ResilientChatService {
      * 排一个<b>独立、可取消</b>的保活定时器（AR-06 / Task 5 Step 3）。
      *
      * @param phase    初始相位。首轮/续跑从这里开始都是 {@link TurnKeepalive#PHASE_STREAMING}
-     *                 （普通请求不改成任何压缩/准备相位）；真实 L2 摘要开始时由
-     *                 {@link ContextCompactor} 的 {@code onSummaryStart} 回调切到
+     *                 （普通请求不改成任何压缩/准备相位）；真实摘要调用开始时由编排方切到
      *                 {@link TurnKeepalive#PHASE_COMPACTING}，摘要结束立即切回
      * @param announce {@code true} = 立刻由<b>当前调用线程</b>发一条阶段帧（{@code elapsedMs=0}）。
      *                 首轮/续跑用它把"这一轮已经在跑"先落进帧线（相位仍是 streaming）；{@code false} = 只排节拍
@@ -1249,45 +1335,6 @@ public class ResilientChatService {
     }
 
     /**
-     * 续跑/重跑入口的 armed 恢复（AR-10 第 3 条）。
-     *
-     * <p>快照 {@code budgetArmedAtMs > 0} ⇒ 这一轮此前已经武装过（收尾中）：把信标点亮，并把
-     * {@code budgetSkippedBatches} 一并带回 —— 到顶仍按既有上界收尾，"本轮预算"因此跨 park 连续。
-     *
-     * <p>{@code snapshot == null} ⇒ 什么都不做：按真值/估算重判一次预算，
-     * 最坏是<b>多判一次</b>，不是漏判（与信标类注同一姿态）。
-     */
-    private void restoreTurnBudget(String runId, RunSnapshot snapshot) {
-        if (snapshot == null || snapshot.getBudgetArmedAtMs() <= 0L) {
-            return;
-        }
-        this.beacon.restoreBudgetArmed(runId, snapshot.getBudgetArmedAtMs());
-        this.beacon.restoreBudgetSkippedBatches(runId, snapshot.getBudgetSkippedBatches());
-        if (log.isDebugEnabled()) {
-            log.debug("turn budget re-armed runId={} armedAtMs={} skippedBatches={}", runId,
-                    snapshot.getBudgetArmedAtMs(), snapshot.getBudgetSkippedBatches());
-        }
-    }
-
-    /**
-     * 续跑压缩用的本轮运行态（与 {@link #driveResumed} 同一派生口径）。
-     *
-     * <p>取不到时返回 null 而不是抛错：摘要只是旁路增强，L2 会按「摘要不可用」失败并保持历史原样，
-     * 不能因为"取不到摘要模型"让整个续跑失败。真正的 PROVIDER_GONE 判定在 {@code RecoveryCoordinator} 前置完成。
-     */
-    public ProviderRuntime runtimeForCompaction(String runId) {
-        try {
-            return runtimeForSnapshot(runId, resumeSnapshot(runId));
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("resilient-chat-runtime-catch")) {
-                log.warn("resume compaction failed to read turn state runId={} "
-                        + "(summary unavailable, history unchanged)", runId, ex);
-            }
-            return null;
-        }
-    }
-
-    /**
      * 快照口径的运行态：<b>只按首笔快照冻结的 provider/model/params 续跑</b>。
      *
      * <ul>
@@ -1365,48 +1412,172 @@ public class ResilientChatService {
      * Prompt：结算挂起项不需要模型名，而这条路在控制器已按 availability 放行之后几乎不可达。
      */
     public Prompt buildResumedPrompt(String runId, String sessionId, AiContext context, List<Message> history) {
-        ModelProjection projection = buildProjection(sessionId, context, isToolCallingAllowed(runId), null);
-        return buildResumedPrompt(this.providerRegistry.tryCurrent().orElse(null), runId, sessionId, context,
-                projection, history, resumeSnapshot(runId), this.store.lastIssuedSeq(runId), null);
+        ProviderRuntime runtime = tryCurrentRuntime();
+        ModelProjection projection = buildProjection(sessionId, context, isToolCallingAllowed(runId), null, runtime);
+        return buildResumedPrompt(runtime, runId, sessionId, context,
+                projection, history, resumeSnapshot(runId), 0L, null);
     }
 
     private Prompt buildResumedPrompt(ProviderRuntime runtime, String runId, String sessionId, AiContext context,
                                       ModelProjection projection, List<Message> history, RunSnapshot snapshot,
                                       long seqFloor, SpToolCallingManager.TurnTextCapture turnTextBody) {
+        List<ToolCallback> callbacks = resolveToolCallbacks(projection.tools(), context);
+        OpenAiChatOptions options = baseRequestOptions(runtime, callbacks);
+        // A：续跑与首轮同构 —— runId/sessionId 原样保留，另带本轮权威执行信封。
+        options.setToolContext(toolContext(runId, sessionId, snapshot, seqFloor, turnTextBody, context, runtime,
+                projection, projection.tools(), null, null));
+        return new Prompt(history, options);
+    }
+
+    private static OpenAiChatOptions baseRequestOptions(ProviderRuntime runtime, List<ToolCallback> callbacks) {
         ChatOptions base = runtime == null ? null : runtime.chatModel().getDefaultOptions();
         OpenAiChatOptions options = base instanceof OpenAiChatOptions openAiOptions
                 ? OpenAiChatOptions.fromOptions(openAiOptions) : OpenAiChatOptions.builder().build();
-        options.setToolCallbacks(resolveToolCallbacks(projection.tools(), context));
+        if (options.getMaxTokens() == null) {
+            options.setMaxTokens(com.example.configmgr.ai.context.BudgetConfigFactory.FROZEN_OUTPUT_RESERVE);
+        }
+        options.setToolCallbacks(callbacks);
         options.setInternalToolExecutionEnabled(true);
-        // A：续跑与首轮同构 —— runId/sessionId 原样保留，另带本轮权威执行信封。
-        options.setToolContext(toolContext(runId, sessionId, snapshot, seqFloor, turnTextBody));
-        return new Prompt(history, options);
+        return options;
+    }
+
+    private ModelCallPreparer.PreparedModelCall prepareForAttempt(String runId, String sessionId, AiContext context,
+                                                                  ProviderRuntime runtime, ModelProjection projection,
+                                                                  String currentUserMessage, int promptDeltaTokens,
+                                                                  boolean overflow, BudgetPolicy.UsageAnchor anchor,
+                                                                  OpenAiChatOptions requestOptions) {
+        if (this.modelCallPreparer == null) {
+            return null;
+        }
+        boolean toolsAllowed = CollectionUtils.isNotEmpty(projection.tools());
+        String systemRules = systemInstructionText(context, toolsAllowed);
+        List<ToolCallback> callbacks = requestOptions.getToolCallbacks() == null
+                ? resolveToolCallbacks(projection.tools(), context)
+                : List.copyOf(requestOptions.getToolCallbacks());
+        ClaimToken claim = executionClaimOrNull(runId);
+        return this.modelCallPreparer.prepareModelCall(new ModelCallPreparer.PrepareRequest(runId, sessionId,
+                systemRules, context, runtime, callbacks, requestOptions, currentUserMessage, promptDeltaTokens,
+                anchor, claim, overflow));
+    }
+
+    private int estimateCurrentPromptTokens(String runId, String sessionId, AiContext context, boolean toolsAllowed,
+                                            String currentUserMessage, ProviderRuntime runtime,
+                                            ModelProjection fallbackProjection, List<ToolCallback> callbacks) {
+        ModelProjection current = fallbackProjection;
+        try {
+            if (this.conversationFactStore != null && this.projectionBuilder != null
+                    && StringUtils.isNotBlank(sessionId)) {
+                current = buildProjection(sessionId, context, toolsAllowed, currentUserMessage, runtime);
+            }
+        } catch (RuntimeException ex) {
+            log.warn("current prompt projection estimate rebuild failed runId={} sessionId={} (using fallback projection)",
+                    runId, sessionId, ex);
+        }
+        if (current == null) {
+            return 0;
+        }
+        int total = ContextEstimator.estimateToolSchemas(callbacks);
+        for (Message message : toSpringMessages(current.messages())) {
+            total += ContextEstimator.estimateMessage(message);
+        }
+        return Math.max(0, total);
+    }
+
+    private static int promptDeltaTokens(BudgetPolicy.UsageAnchor anchor, int currentPromptTokens) {
+        int current = Math.max(0, currentPromptTokens);
+        if (anchor == null || anchor.promptTokens() == null || anchor.promptTokens() < 0L) {
+            return current;
+        }
+        long oldEstimate = anchor.estimatedPromptTokens() != null
+                ? Math.max(0L, anchor.estimatedPromptTokens().longValue())
+                : anchor.promptTokens();
+        long delta = (long) current - oldEstimate;
+        return (int) Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, delta));
+    }
+
+    private ClaimToken executionClaimOrNull(String runId) {
+        try {
+            return this.store == null ? null : this.store.claimFor(runId);
+        } catch (RuntimeException ex) {
+            log.warn("compaction execution claim unavailable runId={}", runId, ex);
+            return null;
+        }
+    }
+
+    private ProviderRuntime tryCurrentRuntime() {
+        if (this.providerRegistry == null) {
+            return null;
+        }
+        try {
+            java.util.Optional<ProviderRuntime> current = this.providerRegistry.tryCurrent();
+            return current == null ? null : current.orElse(null);
+        } catch (RuntimeException ex) {
+            log.warn("current provider runtime unavailable for projection/options snapshot (continues)", ex);
+            return null;
+        }
+    }
+
+    private static OpenAiChatOptions projectionRequestOptions(ProviderRuntime runtime, List<ToolCallback> callbacks) {
+        OpenAiChatOptions options = baseRequestOptions(runtime, callbacks);
+        return OpenAiChatOptions.fromOptions(options);
+    }
+
+    private AiContext latestContextOr(AiContext fallback, String runId) {
+        try {
+            RunSnapshot snapshot = this.store == null || runId == null ? null : this.store.get(runId);
+            if (snapshot != null && snapshot.getContext() != null) {
+                return AiContext.fromMap(snapshot.getContext());
+            }
+        } catch (RuntimeException ex) {
+            log.warn("failed to read latest run context for tool-loop preparation runId={} (keeping fallback)", runId, ex);
+        }
+        return fallback;
     }
 
     /**
      * 工具执行的 {@code toolContext}（A）：{@code runId}/{@code sessionId} 原样保留，另带本轮
-     * <b>权威执行信封</b>（{@link ToolExecutionEnvelope#TOOL_CONTEXT_KEY}）—— 执行点据此在快照
-     * 读不到时原地恢复运行事实，而不是回落"绕过确认门"的官方默认执行。
-     *
-     * <p>{@code snapshot == null}（旧轮/读失败）或 envelope 构造不出时缺少的只是信封，不阻断请求。
+     * <b>权威执行信封</b>（{@link ToolExecutionEnvelope#TOOL_CONTEXT_KEY}）与工具 loop 每跳的
+     * 统一 prepareModelCall 钩子；执行点据此恢复运行事实而不是绕过确认门。
      */
-    private static Map<String, Object> toolContext(String runId, String sessionId, RunSnapshot snapshot, long seqFloor,
-                                                   SpToolCallingManager.TurnTextCapture turnTextBody) {
-        Map<String, Object> context = new LinkedHashMap<>();
-        context.put("runId", runId);
-        context.put("sessionId", sessionId);
-        context.put(PendingToolCall.CREATED_TASK_ID, new AtomicReference<Long>());
+    private Map<String, Object> toolContext(String runId, String sessionId, RunSnapshot snapshot, long seqFloor,
+                                            SpToolCallingManager.TurnTextCapture turnTextBody,
+                                            AiContext context, ProviderRuntime runtime, ModelProjection projection,
+                                            List<String> tools, AtomicInteger requestPromptEstimate,
+                                            java.util.function.Consumer<ModelCallPreparer.PreparedModelCall> preparedSink) {
+        Map<String, Object> contextMap = new LinkedHashMap<>();
+        contextMap.put("runId", runId);
+        contextMap.put("sessionId", sessionId);
+        contextMap.put(PendingToolCall.CREATED_TASK_ID, new AtomicReference<Long>());
         // 回答语言显式传播到工具线程（工具线程不继承请求上下文；与 ConfirmGate#dispatchResume 同口径）
-        context.put(SpToolCallingManager.TOOL_CONTEXT_REPLY_LOCALE, ReplyLanguage.current().tag());
+        contextMap.put(SpToolCallingManager.TOOL_CONTEXT_REPLY_LOCALE, ReplyLanguage.current().tag());
         // 本轮正文与 park 的跨线程通道：执行点补全流式工具跳正文，并标记人工等待正常收流。
         if (turnTextBody != null) {
-            context.put(SpToolCallingManager.TOOL_CONTEXT_TURN_TEXT, turnTextBody);
+            contextMap.put(SpToolCallingManager.TOOL_CONTEXT_TURN_TEXT, turnTextBody);
         }
         ToolExecutionEnvelope envelope = ToolExecutionEnvelope.fromSnapshot(snapshot, seqFloor);
         if (envelope != null) {
-            context.put(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, envelope);
+            contextMap.put(ToolExecutionEnvelope.TOOL_CONTEXT_KEY, envelope);
         }
-        return context;
+        if (this.modelCallPreparer != null) {
+            List<ToolCallback> callbacks = resolveToolCallbacks(tools == null ? List.of() : tools, context);
+            OpenAiChatOptions requestOptions = baseRequestOptions(runtime, callbacks);
+            ModelCallPreparer.PrepareHook hook = (overflow, anchor, promptDelta) -> {
+                ModelCallPreparer.PreparedModelCall prepared = prepareForAttempt(runId,
+                        sessionId, latestContextOr(context, runId), runtime, projection, null, promptDelta, overflow,
+                        anchor, requestOptions);
+                if (prepared != null) {
+                    if (preparedSink != null) {
+                        preparedSink.accept(prepared);
+                    }
+                    if (requestPromptEstimate != null) {
+                        requestPromptEstimate.set(Math.max(0, prepared.estimatedPromptTokens()));
+                    }
+                }
+                return prepared;
+            };
+            contextMap.put(ModelCallPreparer.TOOL_CONTEXT_PREPARE_HOOK, hook);
+        }
+        return contextMap;
     }
 
     // ── 尝试循环（双超时 + 三条件重试 + 完成帧校验 + 取消） ────────────────────
@@ -1414,7 +1585,9 @@ public class ResilientChatService {
     @FunctionalInterface
     private interface AttemptStreamFactory {
 
-        Flux<ChatResponse> apply(int attempt, List<Message> retryHistory);
+        Flux<ChatResponse> apply(int attempt, List<Message> retryHistory, boolean overflow,
+                                 BudgetPolicy.UsageAnchor anchor, AtomicInteger requestPromptEstimate,
+                                 java.util.function.Consumer<ModelCallPreparer.PreparedModelCall> preparedSink);
 
     }
 
@@ -1424,6 +1597,7 @@ public class ResilientChatService {
                              AttemptStreamFactory attemptStream) {
         AttemptLoopState state = new AttemptLoopState(runId, sessionId, turnStartedAtMs, out, turn, keepalive, context,
                 lastUserText, resumePrefix, resumePendingSegment, turnTextBody, attemptStream);
+        state.usageAnchor = this.latestUsageAnchors.get(sessionId);
         while (true) {
             if (isAttemptBudgetExhausted(state)) {
                 return;
@@ -1441,6 +1615,10 @@ public class ResilientChatService {
 
     private boolean isAttemptBudgetExhausted(AttemptLoopState state) {
         if (state.budgetedAttempts < state.maxAttempts) {
+            return false;
+        }
+        if (state.overflowRetryPending) {
+            state.overflowRetryPending = false;
             return false;
         }
         stopKeepalive(state.keepalive);
@@ -1502,7 +1680,11 @@ public class ResilientChatService {
     }
 
     private void subscribeAndAwait(AttemptLoopState state, AttemptRound round) {
-        Flux<ChatResponse> stream = state.attemptStream.apply(state.attempt, state.retryHistory);
+        boolean overflow = state.overflowRequested;
+        state.overflowRequested = false;
+        state.attemptPromptEstimate.set(-1);
+        Flux<ChatResponse> stream = state.attemptStream.apply(state.attempt, state.retryHistory, overflow,
+                state.usageAnchor, state.attemptPromptEstimate, state::recordPrepared);
         round.subscription = stream
                 .subscribe(response -> {
                     try (RunIdentityScope.Scope ignored = RunIdentityScope.open(state.upstreamIdentity)) {
@@ -1527,6 +1709,9 @@ public class ResilientChatService {
 
     private AttemptStep finishAttempt(AttemptLoopState state, AttemptRound round) {
         stopKeepalive(state.keepalive);
+        Integer promptEstimate = state.attemptPromptEstimate.get() >= 0
+                ? state.attemptPromptEstimate.get() : null;
+        rememberUsageAnchor(state.sessionId, round.accumulator, promptEstimate);
         boolean handled = isFinish(state.runId, state.sessionId, round.accumulator, state.budgetedAttempts,
                 round.watchdog, state.out, state.turn, round.startedAtMs, round.beaconBefore, state.emptyReplyRetried,
                 state.correctionHistoryPrefix);
@@ -1534,6 +1719,10 @@ public class ResilientChatService {
             return AttemptStep.RETURN;
         }
         state.retryHistory = round.accumulator.retryHistory();
+        BudgetPolicy.UsageAnchor measured = measuredUsageAnchor(round.accumulator, promptEstimate);
+        if (measured != null) {
+            state.usageAnchor = measured;
+        }
         rearmKeepalive(state.keepalive);
         state.emptyReplyRetried = true;
         boolean preserveLengthPrefix = round.accumulator.isFinish() == UpstreamErrorClassifier.Finish.LENGTH
@@ -1561,6 +1750,15 @@ public class ResilientChatService {
             cancelTerminal(state.runId, state.sessionId, round.accumulator, state.budgetedAttempts, round.watchdog,
                     state.out, state.turn, violation.isUserStopped());
             return AttemptStep.RETURN;
+        }
+        if (Objects.equals(ErrorCodes.CONTEXT_OVERFLOW, violation.getCode()) && !state.overflowAttempted
+                && this.modelCallPreparer != null) {
+            log.warn("provider context overflow; requesting overflow compaction once runId={} attempt={}",
+                    state.runId, state.budgetedAttempts);
+            state.overflowAttempted = true;
+            state.overflowRequested = true;
+            state.overflowRetryPending = true;
+            return AttemptStep.CONTINUE;
         }
         boolean parkedToolRound = isPersistedParkedToolRound(state.runId);
         AttemptFailure failure = evaluateAttemptFailure(state, round, outcome, violation, parkedToolRound);
@@ -1705,7 +1903,7 @@ public class ResilientChatService {
         private final String sessionId;
         private final long turnStartedAtMs;
         private final SseChatEmitter out;
-        private final TurnContext turn;
+        private volatile TurnContext turn;
         private final TurnKeepalive keepalive;
         private final AiContext context;
         private final String lastUserText;
@@ -1716,6 +1914,11 @@ public class ResilientChatService {
         private final int maxAttempts = Math.max(1, this.config.getMaxAttempts());
         private Long retryAfterMs;
         private List<Message> retryHistory;
+        private BudgetPolicy.UsageAnchor usageAnchor;
+        private final AtomicInteger attemptPromptEstimate = new AtomicInteger(-1);
+        private boolean overflowRequested;
+        private boolean overflowRetryPending;
+        private boolean overflowAttempted;
         private boolean emptyReplyRetried;
         private String prefixText;
         private String prefixSegment;
@@ -1742,6 +1945,17 @@ public class ResilientChatService {
             this.prefixText = StringUtils.defaultString(resumePrefix);
             this.prefixSegment = StringUtils.defaultString(resumePendingSegment);
             this.correctionHistoryPrefix = this.prefixText;
+        }
+
+        private synchronized void recordPrepared(ModelCallPreparer.PreparedModelCall prepared) {
+            if (prepared == null) {
+                return;
+            }
+            String level = StringUtils.defaultIfBlank(prepared.compactionLevel(), "none");
+            TurnContext current = this.turn;
+            if (!Objects.equals(current.compactionLevel(), level)) {
+                this.turn = current.withCompactionLevel(level);
+            }
         }
 
     }
@@ -2101,7 +2315,7 @@ public class ResilientChatService {
     private record TerminalCommitOutcome(boolean committed, Boolean historyComplete, String reason) {
     }
 
-    private record TerminalAttempt(SseChatEmitter.TerminalMaterial material, TerminalOutbox outbox) {
+    private record TerminalAttempt(String status, TurnFact finalTurn) {
     }
 
     /**
@@ -2157,130 +2371,51 @@ public class ResilientChatService {
         if (snapshot == null) {
             return new TerminalCommitOutcome(false, false, "NO_SNAPSHOT");
         }
-        TerminalAttempt attempt = terminalAttempt(snapshot, out, status, code, message, unconfirmed);
-        if (attempt == null) {
-            return new TerminalCommitOutcome(false, false, "PROJECTION_FAILED");
-        }
-        return commitTerminal(snapshot, attempt, out);
-    }
-
-    private TerminalAttempt terminalAttempt(RunSnapshot snapshot, SseChatEmitter out, String status,
-                                            String code, String message, boolean unconfirmed) {
-        return terminalAttempt(snapshot, out, status, code, message, unconfirmed, null);
-    }
-
-    private TerminalAttempt terminalAttempt(RunSnapshot snapshot, SseChatEmitter out, String status,
-                                            String code, String message, boolean unconfirmed, String stoppedText) {
-        SseChatEmitter.TerminalMaterial material = terminalMaterial(snapshot, out, status, code, message, unconfirmed,
-                stoppedText);
-        if (material == null) {
-            return null;
-        }
-        TerminalOutbox outbox = new TerminalOutbox(snapshot.getRunId(), snapshot.getSessionId(), snapshot.getTenantId(),
-                snapshot.getUserId(), snapshot.getRunEpoch(), status, material.snapshotVersion(), material.entries(),
-                false, System.currentTimeMillis());
-        return new TerminalAttempt(material, outbox);
+        return commitTerminal(snapshot, new TerminalAttempt(status, kernelFinalTurn(snapshot, status)), out);
     }
 
     private TerminalCommitOutcome commitTerminal(RunSnapshot snapshot, TerminalAttempt attempt, SseChatEmitter out) {
-        RunStore.TerminalCommitResult committed = isTerminalCommitted(snapshot, attempt.material(), attempt.outbox());
-        if (committed == null) {
-            return new TerminalCommitOutcome(false, false, "COMMIT_FAILED");
+        ConversationTerminalKernel kernel = this.terminalKernel;
+        if (kernel == null) {
+            log.warn("terminal kernel absent runId={} status={} (terminal unconfirmed)",
+                    snapshot.getRunId(), attempt.status());
+            return new TerminalCommitOutcome(false, false, "UNAVAILABLE");
         }
-        if (committed != RunStore.TerminalCommitResult.COMMITTED) {
-            return new TerminalCommitOutcome(false, false, committed.name());
+        ConversationTerminalKernel.Result result = kernel.tryCommit(snapshot,
+                this.store.claimFor(snapshot.getRunId()), attempt.status(), attempt.finalTurn());
+        if (!result.committed()) {
+            log.warn("terminal kernel commit not confirmed runId={} status={} reason={}",
+                    snapshot.getRunId(), attempt.status(), result.reason());
+            return new TerminalCommitOutcome(false, false, result.reason());
         }
-        if (this.terminalRelay == null) {
-            return new TerminalCommitOutcome(true, false, "RELAY_ABSENT");
-        }
-        TerminalOutboxRelay.Result relay = this.terminalRelay.relay(attempt.outbox(), false);
-        if (!relay.completed()) {
-            log.warn("terminal outbox relay incomplete runId={} reason={} confirmed={}/{} (kept for reentry)",
-                    snapshot.getRunId(), relay.reason(), relay.confirmedEntries(), relay.totalEntries());
-        }
-        return new TerminalCommitOutcome(true, relay.historyComplete(), relay.reason());
+        return new TerminalCommitOutcome(true, true, result.reason());
     }
 
-    private SseChatEmitter.TerminalMaterial terminalMaterial(RunSnapshot snapshot, SseChatEmitter out, String status,
-                                                             String code, String message, boolean unconfirmed) {
-        return terminalMaterial(snapshot, out, status, code, message, unconfirmed, null);
-    }
-
-    private SseChatEmitter.TerminalMaterial terminalMaterial(RunSnapshot snapshot, SseChatEmitter out, String status,
-                                                             String code, String message, boolean unconfirmed,
-                                                             String stoppedText) {
-        if (out != null) {
-            try {
-                UiRunProjector.TerminalEntryRequest request = new UiRunProjector.TerminalEntryRequest(
-                        status, code, message, unconfirmed, snapshot.getRequestText(), snapshot.getTurnStartedAtMs(),
-                        snapshot.transcriptUserTurnStartedAtMs());
-                return stoppedText == null ? out.terminalMaterial(request)
-                        : out.terminalMaterial(request, stoppedText);
-            } catch (RuntimeException ex) {
-                // emitter 已装配但 hydrate/投影失败：不得用空 parts 覆盖权威快照，也不得建空 outbox。
-                log.warn("terminal projection failed runId={} reason=PROJECTION_FAILED (no terminal commit)",
-                        snapshot.getRunId(), ex);
-                return null;
+    private TurnFact kernelFinalTurn(RunSnapshot snapshot, String status) {
+        String turnId = StringUtils.defaultIfBlank(snapshot.getTurnId(), snapshot.getRunId());
+        long epoch = 1L;
+        try {
+            if (this.conversationFactStore != null) {
+                epoch = Math.max(1L, this.conversationFactStore.currentEpoch(snapshot.getSessionId()));
             }
-        }
-        if (hasExistingUiSnapshot(snapshot.getRunId())) {
-            log.warn("terminal material refused runId={} reason=PROJECTION_FAILED "
-                    + "(no emitter and existing ui snapshot must not be overwritten)", snapshot.getRunId());
-            return null;
-        }
-        return minimalTerminalMaterial(snapshot, status, code, message);
-    }
-
-    private boolean hasExistingUiSnapshot(String runId) {
-        try {
-            return StringUtils.isNotBlank(this.store.readUiSnapshot(runId));
         } catch (RuntimeException ex) {
-            log.warn("ui snapshot readability unknown runId={} (refusing empty material)", runId, ex);
-            return true;
+            log.warn("terminal kernel epoch read failed runId={}", snapshot.getRunId(), ex);
         }
-    }
-
-    private SseChatEmitter.TerminalMaterial minimalTerminalMaterial(RunSnapshot snapshot, String status, String code,
-                                                                    String message) {
-        UiRunSnapshot.Terminal terminal = new UiRunSnapshot.Terminal(
-                Objects.equals(RunSnapshot.CANCELLED, status) || Objects.equals(RunSnapshot.DONE, status)
-                        ? "done" : "error",
-                Objects.equals(RunSnapshot.CANCELLED, status), code, message, null, null);
-        long version = nextUiVersion(snapshot.getRunId());
-        // 无 emitter/无帧路径没有可证明的归档末号：coveredSeq 置 0（0 = 尚无业务帧可覆盖），
-        // 不得复制 snapshotVersion，否则读方会跳过未覆盖的增量。
-        UiRunSnapshot ui = new UiRunSnapshot(snapshot.getRunId(), snapshot.getSessionId(), snapshot.getTenantId(),
-                snapshot.getUserId(), snapshot.getRunEpoch(), version, 0L, status, List.of(), List.of(), terminal,
-                System.currentTimeMillis());
-        try {
-            return new SseChatEmitter.TerminalMaterial(AiJsonUtils.OBJECT_MAPPER.writeValueAsString(ui), version,
-                    List.of());
-        } catch (Exception ex) {
-            throw new IllegalStateException("minimal terminal snapshot serialization failed " + snapshot.getRunId(), ex);
+        List<com.example.configmgr.ai.fact.MessageFact> messages = new ArrayList<>();
+        if (StringUtils.isNotBlank(snapshot.getRequestText())) {
+            messages.add(new com.example.configmgr.ai.fact.MessageFact(snapshot.getRunId() + ":user", 0L,
+                    "user", "FINAL", List.of(new com.example.configmgr.ai.fact.PartFact(
+                    snapshot.getRunId() + ":user-part", 1, "text", snapshot.getRequestText()))));
         }
-    }
-
-    private long nextUiVersion(String runId) {
-        try {
-            Long current = this.store.readUiSnapshotVersion(runId);
-            return current == null ? 1L : current + 1L;
-        } catch (RuntimeException ex) {
-            log.warn("ui snapshot version unreadable runId={} (minimal material uses version 1)", runId, ex);
-            return 1L;
+        String assistantText = StringUtils.defaultIfBlank(snapshot.getFinalText(), snapshot.getAssistantContent());
+        if (StringUtils.isNotBlank(assistantText)) {
+            messages.add(new com.example.configmgr.ai.fact.MessageFact(snapshot.getRunId() + ":assistant", 0L,
+                    "assistant", "FINAL", List.of(new com.example.configmgr.ai.fact.PartFact(
+                    snapshot.getRunId() + ":assistant-part", 1, "text", assistantText))));
         }
-    }
-
-    private RunStore.TerminalCommitResult isTerminalCommitted(RunSnapshot snapshot,
-                                                              SseChatEmitter.TerminalMaterial material,
-                                                              TerminalOutbox outbox) {
-        try {
-            return this.store.commitTerminal(snapshot, material.uiSnapshotJson(), material.snapshotVersion(),
-                    outbox.toJson());
-        } catch (RuntimeException ex) {
-            log.warn("terminal commit failed runId={} reason=COMMIT_FAILED (terminal frame still decided by caller)",
-                    snapshot.getRunId(), ex);
-            return null;
-        }
+        return new TurnFact(turnId, 0L, epoch,
+                StringUtils.defaultIfBlank(snapshot.getClientRequestId(), snapshot.getRunId()),
+                java.time.Instant.ofEpochMilli(snapshot.getCreatedAtMs()), status, messages);
     }
 
     private SuccessPersistence persistSuccessSnapshot(String runId, String sessionId, Accumulator accumulator,
@@ -2301,7 +2436,7 @@ public class ResilientChatService {
         historyComplete = outcome.historyComplete();
         persisted = readSnapshotQuietly(runId);
         if (Objects.equals("ALREADY_TERMINAL", outcome.reason())) {
-            historyComplete = isExistingOutboxHistoryComplete(runId);
+            historyComplete = true;
         }
         return resolveSuccessTerminal(runId, sessionId, accumulator, attempts, watchdog, out, turn, snapshot,
                 history, persisted, historyComplete);
@@ -2359,16 +2494,6 @@ public class ResilientChatService {
                 accumulator == null ? 0 : StringUtils.length(accumulator.text()));
         emitTurnEnd(runId, sessionId, "failed", code, attempts, accumulator, turn, null);
         clearTerminalRunState(runId, persisted);
-    }
-
-    private Boolean isExistingOutboxHistoryComplete(String runId) {
-        try {
-            RunStore.TerminalOutboxState state = this.store.readTerminalOutbox(runId);
-            return state == null ? null : state.historyWritten();
-        } catch (RuntimeException ex) {
-            log.warn("existing terminal outbox unreadable runId={} (historyComplete unknown)", runId, ex);
-            return null;
-        }
     }
 
     private static String errorCodeOf(RunSnapshot snapshot) {
@@ -2463,7 +2588,7 @@ public class ResilientChatService {
         putParamsLocked(extra, turn);
         // T5：正文段收尾（未开过段则不发 —— 纯工具轮没有正文）
         out.isTextEnded(StringUtils.length(text));
-        // 上下文专项批①：先记账（真值回填 ai:ctx:），再发终帧（done.context 与端点必须同源）
+        // 先记账（真值回填），再发终帧（done.context 与端点必须同源）
         Map<String, Object> context = contextTelemetry(sessionId, turn, accumulator);
         out.done(accumulator.usage(turn.promptEstimate()), doneModel(accumulator, turn), extra, context);
         emitTurnEnd(runId, sessionId, "done", null, attempts, accumulator, turn, watchdog, StringUtils.length(text));
@@ -3573,14 +3698,14 @@ public class ResilientChatService {
     }
 
     private record CancelledPersistence(RunSnapshot snapshot, List<Message> history, boolean persisted,
-                                        boolean transcriptWritten, TerminalOutbox repairOutbox) {
+                                        boolean transcriptWritten) {
     }
 
     private CancelledPersistence persistCancelledSnapshot(String runId, String sessionId, Accumulator accumulator,
                                                           int attempts, RunSnapshot snapshot, String partial,
                                                           boolean userStopped, SseChatEmitter out) {
         if (snapshot == null) {
-            return new CancelledPersistence(null, List.of(), false, false, null);
+            return new CancelledPersistence(null, List.of(), false, false);
         }
         long heldEpoch = this.store.heldRunEpoch(runId);
         if (heldEpoch > 0L) {
@@ -3602,6 +3727,7 @@ public class ResilientChatService {
         snapshot.setStatus(RunSnapshot.CANCELLED);
         snapshot.setCancelled(true);
         snapshot.setAttempts(attempts);
+        snapshot.setFinalText(partial);
         clearExportCorrectionPrefix(snapshot);
         snapshot.setError("AI_RUN_CANCELLED：本轮已取消");
         // RT-20：取消态快照/记忆同样是答案面 —— 旧驱动（丢租/fence 已被接管）不得写入。
@@ -3610,41 +3736,13 @@ public class ResilientChatService {
         // 调用方会把"根本没落库的本地快照"当成终态交给 clearTerminalRunState/completeClientRequest，
         // 把仍在跑的轮标成"已完成"。故改用 saveStatusUnlessCancelled：与 save 同一条写路径
         // （租约只读 / fence 陈旧 / 拒写判据逐字不变），但把这一笔到底有没有落库如实返回。
-        TerminalAttempt attempt = terminalAttempt(snapshot, out, RunSnapshot.CANCELLED,
-                ErrorCodes.AI_RUN_CANCELLED, "本轮已取消", false);
-        if (attempt == null) {
-            return new CancelledPersistence(null, history, false, false, null);
-        }
+        TerminalAttempt attempt = new TerminalAttempt(RunSnapshot.CANCELLED,
+                kernelFinalTurn(snapshot, RunSnapshot.CANCELLED));
         TerminalCommitOutcome outcome = commitTerminal(snapshot, attempt, out);
         if (!outcome.committed()) {
-            return cancelledRepairPersistence(snapshot, out, partial, history, outcome);
+            return new CancelledPersistence(null, history, false, false);
         }
-        return new CancelledPersistence(snapshot, history, true, outcome.historyComplete(), null);
-    }
-
-    /**
-     * 同终态缺终帧：用权威停止正文重建 outbox（不承接成功 accumulator），再交给专用 repair
-     * 在同一次 Lua 内按 fence → current → outbox 原子判定。
-     */
-    private CancelledPersistence cancelledRepairPersistence(RunSnapshot snapshot, SseChatEmitter out, String partial,
-                                                            List<Message> history, TerminalCommitOutcome outcome) {
-        if (Objects.equals("ALREADY_TERMINAL", outcome.reason())
-                && Objects.equals(RunSnapshot.CANCELLED, snapshot.getStatus())) {
-            TerminalAttempt repairAttempt = terminalAttempt(snapshot, out, RunSnapshot.CANCELLED,
-                    ErrorCodes.AI_RUN_CANCELLED, "本轮已取消", false, partial);
-            if (repairAttempt == null) {
-                return new CancelledPersistence(null, history, false, false, null);
-            }
-            RunStore.TerminalRepair repair = this.store.commitCancelledTerminalRepair(snapshot,
-                    repairAttempt.material().uiSnapshotJson(), repairAttempt.material().snapshotVersion(),
-                    repairAttempt.outbox().toJson());
-            if (repair.outbox() != null
-                    && (repair.result() == RunStore.TerminalRepairResult.CLAIMED
-                    || repair.result() == RunStore.TerminalRepairResult.RESUMED)) {
-                return new CancelledPersistence(snapshot, history, false, false, repair.outbox().payload());
-            }
-        }
-        return new CancelledPersistence(null, history, false, false, null);
+        return new CancelledPersistence(snapshot, history, true, outcome.historyComplete());
     }
 
     private void cancelTerminalLocked(String runId, String sessionId, Accumulator accumulator, int attempts,
@@ -3677,11 +3775,6 @@ public class ResilientChatService {
         CancelledPersistence persistence = persistCancelledSnapshot(runId, sessionId, accumulator, attempts, snapshot,
                 partial, userStopped, out);
         List<Message> history = persistence.history();
-        if (persistence.repairOutbox() != null) {
-            repairCancelledTerminal(runId, sessionId, accumulator, attempts, watchdog, out, turn, userStopped,
-                    partialChars, cancelledPendings, history, persistence.repairOutbox());
-            return;
-        }
         if (persistence.persisted()) {
             convergeMemory(runId, sessionId, history);
         } else if (this.cancelFinalizer != null) {
@@ -3779,49 +3872,6 @@ public class ResilientChatService {
             // F：统一终态出口的进程内清理（终帧之后；幂等，失败只 WARN）。落库过的取消态直接交出。
             clearTerminalRunState(runId, persistence.snapshot());
         }
-    }
-
-    /**
-     * 同终态缺终帧的窄修复：只有正确的 {@code done{cancelled:true}} 落档后才做幂等 park 结算、
-     * 按 run upsert 的记忆收敛与既有 relay；冲突/未落档不记忆、不清场、不伪装成功，outbox 保留供
-     * 下一次取消 repair 重入。
-     */
-    private void repairCancelledTerminal(String runId, String sessionId, Accumulator accumulator, int attempts,
-                                         StreamWatchdog watchdog, SseChatEmitter out, TurnContext turn,
-                                         boolean userStopped, int partialChars,
-                                         List<PendingToolCall> cancelledPendings, List<Message> history,
-                                         TerminalOutbox repairOutbox) {
-        Map<String, Object> extra = new LinkedHashMap<>();
-        extra.put("cancelled", true);
-        extra.put("userStopped", userStopped);
-        extra.put("attempts", attempts);
-        extra.put("upstreamEvents", watchdog == null ? 0 : watchdog.upstreamEvents());
-        extra.put("partialChars", partialChars);
-        putParamsLocked(extra, turn);
-        Map<String, Object> context = contextTelemetry(sessionId, turn, accumulator);
-        SseChatEmitter.TerminalEmitOutcome emitted = out.doneWithOutcome(
-                accumulator == null ? Map.of() : accumulator.usage(turn.promptEstimate()),
-                doneModel(accumulator, turn), extra, context);
-        if (emitted != SseChatEmitter.TerminalEmitOutcome.APPENDED
-                && emitted != SseChatEmitter.TerminalEmitOutcome.TERMINAL_IDEMPOTENT) {
-            log.warn("cancel repair terminal not archived runId={} outcome={} (no memory convergence, outbox kept for retry)",
-                    runId, emitted);
-            return;
-        }
-        settleCancelledFromPark(runId, cancelledPendings);
-        convergeMemory(runId, sessionId, history);
-        if (this.terminalRelay != null) {
-            TerminalOutboxRelay.Result relay = this.terminalRelay.relay(repairOutbox, false);
-            if (!relay.completed()) {
-                log.warn("cancel repair outbox relay incomplete runId={} reason={} confirmed={}/{} (kept for reentry)",
-                        runId, relay.reason(), relay.confirmedEntries(), relay.totalEntries());
-            }
-        }
-        AiTrace.event("turn_cancelled", "attempts", attempts, "partialChars", partialChars, "upstreamEvents",
-                watchdog == null ? 0 : watchdog.upstreamEvents());
-        emitTurnEnd(runId, sessionId, "cancelled", StreamViolationException.CANCELLED, attempts, accumulator, turn,
-                watchdog);
-        clearTerminalRunState(runId, null);
     }
 
     /**
@@ -4070,23 +4120,6 @@ public class ResilientChatService {
      * 历史载荷里段级工具状态映射的键名（R-144）：挂在带 {@code toolCalls} 的 ASSISTANT 消息 metadata 上。
      */
     public static final String TOOL_CALL_STATES_KEY = "toolCallStates";
-
-    /**
-     * 现有 resume 入口的 outbox 推进（无 outbox 时 {@code attempted=false}，不是失败）。
-     */
-    public TerminalTranscriptRecovery relayTerminalOutbox(String runId) {
-        if (this.terminalRelay == null || StringUtils.isBlank(runId)) {
-            return new TerminalTranscriptRecovery(false, false);
-        }
-        TerminalOutboxRelay.Result relay = this.terminalRelay.relay(runId);
-        if (Objects.equals("ABSENT", relay.reason())) {
-            return new TerminalTranscriptRecovery(false, false);
-        }
-        return new TerminalTranscriptRecovery(true, relay.historyComplete());
-    }
-
-    record TerminalTranscriptRecovery(boolean attempted, boolean historyComplete) {
-    }
 
     /**
      * 记忆收敛（规格 §3 末段）：以本轮完整历史整体替换 B1 turn 事实（去掉两条 system 提示 ——
@@ -4995,52 +5028,23 @@ public class ResilientChatService {
      * @param promptEstimate  本轮请求的整包估算（只在<b>无真值</b>时作为回退展示值）
      * @param limitTokens     分母（0 = 未知）
      * @param model           本轮模型名
-     * @param limitTokens     分母（0 = 未知）
-     * @param compactionLevel 本轮压缩级别（{@code none}/{@code L1}/{@code L2}/{@code L3}）：<b>由压缩方显式交接</b>，
-     *                        不靠时刻反推 —— 续跑的压缩发生在 {@code RecoveryCoordinator} 里（早于本方法），
-     *                        压完再驱动，"压缩时刻 ≥ 轮起点"这条比较必然为假 ⇒ 会恒报 {@code none}（I-1）
+     * @param compactionLevel 本轮压缩级别（{@code none}/{@code auto}/{@code overflow}）
      * @param turnStartedAtMs 轮起点（预算/超时口径用）
      * @param paramsLocked    本轮请求带了 params 但被策略锁住（{@code allow.userParams=false}）：
      *                        参数<b>未生效</b>，终帧 {@code done.extra.paramsLocked=true} 如实告知
      *                        （批③；载体取 {@code done.extra} 的 additive 键，帧型不变）
      * @param queueMs         排队耗时
      * @param providerId      本轮 provider id（B1：记账与端点解析分母成对使用；null = 无身份）
-     * @param maxOutputTokens 本轮生效 {@code max_tokens}（B1：与压缩/轮内预算同一预留来源；0 = 未声明）
+     * @param maxOutputTokens 本轮生效 {@code max_tokens}（B1：与上下文预算同一预留来源；0 = 未声明）
      */
     private record TurnContext(int systemTokens, int toolsTokens, int inputTokens, int promptEstimate, int limitTokens,
                                String model, String compactionLevel, long turnStartedAtMs, boolean paramsLocked,
                                String provider,
                                long queueMs, Long providerId, int maxOutputTokens) {
-    }
-
-    /**
-     * 压缩结果 + 后续动作（把"压没压、压成什么"与"发不发 context 帧"绑在一个值上，
-     * 避免调用方各自判断而漏发）。
-     */
-    private record Compaction(List<Message> memory, int limitTokens, ContextCompactor.Outcome outcome) {
-
-        boolean changed() {
-            return this.outcome != null && this.outcome.changed();
-        }
-
-        /**
-         * 本轮级别（未装配压缩设施 / 未压缩 ⇒ {@code none}）。
-         */
-        String levelWire() {
-            return changed() ? this.outcome.levelWire() : "none";
-        }
-
-        /**
-         * 压缩发生时另发一条 {@code context} 帧（帧类型 15 → 16 的唯一新增；未压缩则一帧不发）。
-         *
-         * <p>B1 / I5：只有<b>已提交</b>（记忆 CAS 成功 + 状态/台账写成功）的压缩才发帧；
-         * 归档/状态写失败时 {@code committed=false}，宁可这一轮不可见，也不广播假事实。
-         */
-        void emitIfChanged(SseChatEmitter out) {
-            if (!changed() || !this.outcome.committed()) {
-                return;
-            }
-            out.context(ContextCompactor.framePayload(this.outcome));
+        private TurnContext withCompactionLevel(String level) {
+            return new TurnContext(this.systemTokens, this.toolsTokens, this.inputTokens, this.promptEstimate,
+                    this.limitTokens, this.model, level, this.turnStartedAtMs, this.paramsLocked, this.provider,
+                    this.queueMs, this.providerId, this.maxOutputTokens);
         }
 
     }
@@ -5301,16 +5305,21 @@ public class ResilientChatService {
         }
         try {
             List<PendingCard> pending = this.conversationFactStore.listPending(sessionId);
-            java.util.Set<String> pendingTurnIds = pending.stream()
+            Set<String> pendingTurnIds = pending.stream()
                     .map(PendingCard::turnId).filter(StringUtils::isNotBlank)
                     .collect(java.util.stream.Collectors.toSet());
-            ConversationSnapshot snapshot = this.conversationFactStore.loadTail(
-                    sessionId, 10 + pending.size(), pendingTurnIds);
-            List<String> toolNames = this.toolRegistry == null ? List.of()
-                    : this.toolRegistry.forContext(effective).stream()
-                    .map(callback -> callback.getToolDefinition().name()).toList();
+            ConversationSnapshot snapshot = this.conversationFactStore.load(sessionId);
+            List<ToolCallback> toolCallbacks = this.toolRegistry == null ? List.of()
+                    : this.toolRegistry.forContext(effective);
+            OpenAiChatOptions requestOptions = projectionRequestOptions(tryCurrentRuntime(), toolCallbacks);
+            com.example.configmgr.ai.context.ToolSchemaSnapshot toolSnapshot =
+                    com.example.configmgr.ai.context.ToolSchemaSnapshot.of(toolCallbacks, requestOptions);
+            ContextBuilder.BoundedBusiness bounded = this.contextBuilder.buildBoundedBusiness(effective, pending);
+            String boundedView = bounded == null ? taskView : bounded.text();
+            List<PendingCard> projectionPending = bounded == null ? pending : List.of();
             ModelProjection projection = this.projectionBuilder.build(new ProjectionInput(
-                    "", taskView, pending, snapshot.turns(), List.of(), pendingTurnIds, toolNames));
+                    "", boundedView, projectionPending, snapshot.turns(), List.of(), pendingTurnIds, toolSnapshot,
+                    toProjectionSummary(snapshot.summaryView()), snapshot.turns()));
             return projection.messages().isEmpty() ? taskView
                     : projection.messages().get(0).content();
         } catch (RuntimeException ex) {
@@ -5319,6 +5328,15 @@ public class ResilientChatService {
             }
             throw new AiStateUnavailableException("B1/B2 workspace projection failed", ex);
         }
+    }
+
+    private static com.example.configmgr.ai.projection.ProjectionSummary toProjectionSummary(
+            com.example.configmgr.ai.fact.SummaryView view) {
+        if (view == null) {
+            return null;
+        }
+        return new com.example.configmgr.ai.projection.ProjectionSummary(view.summaryId(), view.version(),
+                view.summaryCoveredSeq(), view.coveredHash(), view.promptVersion(), view.status(), view.content());
     }
 
     private static final int PROJECTION_RECENT_TURNS = 10;
@@ -5385,6 +5403,11 @@ public class ResilientChatService {
      */
     ModelProjection buildProjection(String sessionId, AiContext context, boolean toolsAllowed,
                                     String currentUserMessage) {
+        return buildProjection(sessionId, context, toolsAllowed, currentUserMessage, tryCurrentRuntime());
+    }
+
+    ModelProjection buildProjection(String sessionId, AiContext context, boolean toolsAllowed,
+                                    String currentUserMessage, ProviderRuntime runtime) {
         if (this.conversationFactStore == null || this.projectionBuilder == null) {
             throw new AiStateUnavailableException("B1 store and B2 projection must be wired together");
         }
@@ -5397,18 +5420,21 @@ public class ResilientChatService {
             Set<String> pendingTurnIds = pending.stream()
                     .map(PendingCard::turnId).filter(StringUtils::isNotBlank)
                     .collect(java.util.stream.Collectors.toSet());
-            ConversationSnapshot snapshot = this.conversationFactStore.loadTail(
-                    sessionId, 10 + pending.size(), pendingTurnIds);
-            List<TurnFact> recentTurns = windowTurns(snapshot.turns(), pendingTurnIds);
-            List<ToolResultView> toolResults = toolResultViews(sessionId, recentTurns);
+            ConversationSnapshot snapshot = this.conversationFactStore.load(sessionId);
+            List<TurnFact> turns = snapshot.turns();
+            List<ToolResultView> toolResults = toolResultViews(sessionId, turns);
             List<ToolCallback> callbacks = toolsAllowed && this.toolRegistry != null
                     ? this.toolRegistry.forContext(effective) : List.of();
-            List<String> toolNames = callbacks.stream()
-                    .map(callback -> callback.getToolDefinition().name()).toList();
-            String taskView = this.contextBuilder.buildContextMessage(effective);
+            OpenAiChatOptions requestOptions = projectionRequestOptions(runtime, callbacks);
+            com.example.configmgr.ai.context.ToolSchemaSnapshot toolSnapshot =
+                    com.example.configmgr.ai.context.ToolSchemaSnapshot.of(callbacks, requestOptions);
+            ContextBuilder.BoundedBusiness bounded = this.contextBuilder.buildBoundedBusiness(effective, pending);
+            String taskView = bounded == null ? this.contextBuilder.buildContextMessage(effective) : bounded.text();
+            List<PendingCard> projectionPending = bounded == null ? pending : List.of();
             ModelProjection projection = this.projectionBuilder.build(new ProjectionInput(
-                    systemInstructionText(effective, toolsAllowed), taskView, pending,
-                    recentTurns, toolResults, pendingTurnIds, toolNames));
+                    systemInstructionText(effective, toolsAllowed), taskView, projectionPending,
+                    turns, toolResults, pendingTurnIds, toolSnapshot, toProjectionSummary(snapshot.summaryView()),
+                    turns));
             if (StringUtils.isBlank(currentUserMessage)) {
                 return projection;
             }
@@ -5434,19 +5460,9 @@ public class ResilientChatService {
     }
 
     /**
-     * 续跑侧的压缩级别交接（I-1）。
-     *
-     * <p>
-     * 为什么需要这张表：续跑的压缩发生在 {@code RecoveryCoordinator}（早于 {@code driveResumed}），
-     * 而"本轮压没压过"若用 {@code ai:ctx:} 的时刻去反推（压缩时刻 ≥ 轮起点）必然为假 ——
-     * 压完才交棒，轮起点比压缩时刻更晚。因此级别由压缩方<b>显式交接</b>，驱动侧读后即弃。
-     *
-     * <p>容量：一轮一个键、读完即删；即便某轮在交棒前失败，条目也只留到该轮结束（runId 不复用）。
-     *
-     * <p><b>键 = 身份 + runId</b>（{@link LocalRunKey}）：runId 不是跨身份唯一定性 —— 按裸 runId
-     * 交接会让 B 的同名轮次消费掉 A 的级别，{@code done.context.level} 于是说了一次没做过的压缩。
+     * 最近一次真实 prompt_tokens 锚点的进程内优化缓存（缺锚点/跨实例时按 RECALIBRATION 不猜测）。
      */
-    private final Map<String, String> compactionLevels = new ConcurrentHashMap<>();
+    private final Map<String, BudgetPolicy.UsageAnchor> latestUsageAnchors = new ConcurrentHashMap<>();
 
     /**
      * 本进程此刻<b>登记在册的驱动方</b>（<b>身份 + runId</b>）：首轮 {@code chat()} 在取得续跑权那一笔
@@ -5472,38 +5488,7 @@ public class ResilientChatService {
     private final Map<String, Object> drivingRuns = new ConcurrentHashMap<>();
 
     /**
-     * 记录续跑轮的压缩级别（由 {@code RecoveryCoordinator} 在压缩成功后、交棒前调用）。
-     *
-     * @param level 实际级别（{@code none}/{@code L1}/{@code L2}/{@code L3}）；{@code null} 按 {@code none}
-     */
-    public void noteCompaction(String runId, String level) {
-        this.compactionLevels.put(LocalRunKey.of(runId), ObjectUtils.getIfNull(level, "none"));
-    }
-
-    /**
-     * 丢弃某轮尚未被读取的压缩级别交接（由 {@code RecoveryCoordinator} 在<b>交棒失败</b>时调用）。
-     *
-     * <p>
-     * 与 {@link #noteCompaction} 的区别是"没有下一手"：交棒被拒（{@code POOL_SATURATED}）这一轮
-     * 不会被驱动，{@code resumedTurn} 永远不会来取，留着只会让"一轮一个键、读完即删"的容量
-     * 论证失真。{@code noteCompaction(runId, null)} 写的是 {@code "none"}（仍占位），不是清除。
-     */
-    public void clearCompaction(String runId) {
-        this.compactionLevels.remove(LocalRunKey.of(runId));
-    }
-
-    /**
-     * 尚未被驱动侧消费的压缩级别交接（{@code null} = 没有交接）。
-     *
-     * <p>包内可见：只给"交接不得跨身份串"的用例与排障面用 —— 生产读取点仍是
-     * {@link #resumedTurn}（<b>读后即弃</b>），本方法<b>不</b>摘除条目。
-     */
-    String pendingCompactionLevel(String runId) {
-        return this.compactionLevels.get(LocalRunKey.of(runId));
-    }
-
-    /**
-     * 续跑侧的装配锚点（历史里的 system 即是人设 + 工作区快照的合成体；级别来自一次性交接）。
+     * 续跑侧的装配锚点（历史里的 system 即是人设 + 工作区快照的合成体）。
      */
     private TurnContext resumedTurn(String runId, AiContext context, List<Message> history, String model,
                                     String provider, long turnStartedAtMs, RunSnapshot snapshot) {
@@ -5515,19 +5500,18 @@ public class ResilientChatService {
         }
         int toolsTokens = ContextEstimator.estimateToolSchemas(this.toolRegistry.forContext(context));
         int historyTokens = ContextEstimator.estimateMessages(history);
-        // B1：分母按快照里的 provider + model 成对解析（旧快照无 provider ⇒ 仍按全局匹配）
         Long providerId = snapshot == null ? null : snapshot.getProviderId();
-        int limit = this.contextCompactor == null ? 0 : this.contextCompactor.limitTokens(providerId, model);
-        String level = this.compactionLevels.remove(LocalRunKey.of(runId));
-        if (level == null) {
-            level = "none";
-        }
+        int limit = resolveContextLimit(providerId, model);
         // L-26：paramsLocked 冻结在快照里（首轮"参数被策略锁住"是这一轮的事实，续跑不许改口）。
         boolean paramsLocked = snapshot != null && BooleanUtils.isTrue(snapshot.getParamsLocked());
         int maxOutput = snapshot == null || snapshot.getMaxTokens() == null ? 0
                 : Math.max(0, snapshot.getMaxTokens());
         return new TurnContext(systemTokens, toolsTokens, 0, systemTokens + toolsTokens + historyTokens, limit, model,
-                level, turnStartedAtMs, paramsLocked, provider, -1L, providerId, maxOutput);
+                "none", turnStartedAtMs, paramsLocked, provider, -1L, providerId, maxOutput);
+    }
+
+    private int resolveContextLimit(Long providerId, String model) {
+        return this.contextLimitResolver == null ? 0 : this.contextLimitResolver.resolve(providerId, model);
     }
 
     /**
@@ -5566,34 +5550,107 @@ public class ResilientChatService {
      * 等价于"本轮压过"；没有压缩设施的进程返回空 Map（帧里不出现 {@code context} 键，
      * "未装配"与"计量为 0" 因此可区分）。
      */
+    private static BudgetPolicy.UsageAnchor measuredUsageAnchor(Accumulator accumulator,
+                                                                Integer estimatedPromptTokens) {
+        if (accumulator == null || !accumulator.meter().measured()) {
+            return null;
+        }
+        ContextMeter meter = accumulator.meter();
+        if (meter.promptTokens() <= 0) {
+            return null;
+        }
+        long cached = 0L;
+        Object raw = meter.usage(0).get("cachedTokens");
+        if (raw instanceof Number number) {
+            cached = Math.max(0L, number.longValue());
+        }
+        return new BudgetPolicy.UsageAnchor((long) meter.promptTokens(), cached, cached > 0L,
+                estimatedPromptTokens);
+    }
+
+    private void rememberUsageAnchor(String sessionId, Accumulator accumulator, Integer estimatedPromptTokens) {
+        if (StringUtils.isBlank(sessionId)) {
+            return;
+        }
+        BudgetPolicy.UsageAnchor measured = measuredUsageAnchor(accumulator, estimatedPromptTokens);
+        if (measured == null) {
+            return;
+        }
+        BudgetPolicy.UsageAnchor existing = this.latestUsageAnchors.get(sessionId);
+        if (measured.estimatedPromptTokens() == null && existing != null
+                && existing.estimatedPromptTokens() != null
+                && Objects.equals(existing.promptTokens(), measured.promptTokens())) {
+            measured = measured.withEstimatedPromptTokens(existing.estimatedPromptTokens());
+        }
+        this.latestUsageAnchors.put(sessionId, measured);
+    }
+
     private Map<String, Object> contextTelemetry(String sessionId, TurnContext turn, Accumulator accumulator) {
-        if (this.contextCompactor == null || turn == null) {
+        if (turn == null || this.conversationFactStore == null) {
             return Map.of();
         }
+        rememberUsageAnchor(sessionId, accumulator, null);
         ContextMeter meter = accumulator == null ? new ContextMeter() : accumulator.meter();
         boolean est = !meter.measured();
         int used = est ? Math.max(0, turn.promptEstimate()) : meter.promptTokens();
-        int completion = est ? 0 : meter.completionTokens();
-        ContextState before = this.contextCompactor.readState(sessionId);
-        // 级别由压缩方交接（见 TurnContext#compactionLevel）：时刻反推在续跑轮必然误判为 none（I-1）
         String level = turn.compactionLevel();
-        String model = ObjectUtils.getIfNull(meter.model(), turn::model);
         if (meter.dirty() > 0) {
-            // 脏 usage 要留痕：frames/dirty 是"这个数可信到什么程度"的唯一证据
             log.warn("usage has fallback frames sessionId={} frames={} dirty={} adoptedPrompt={}", sessionId,
                     meter.frames(), meter.dirty(), used);
         }
-        // B1：provider 与 model 成对记账（端点/触发按同一身份解析分母）
-        this.contextCompactor.recordTurn(sessionId, turn.providerId(), model, used, completion,
-                before.turnNo() + 1, est, turn.systemTokens(), turn.toolsTokens(), turn.inputTokens());
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("usedTokens", used);
         payload.put("limitTokens", turn.limitTokens() > 0 ? turn.limitTokens() : null);
-        payload.put("percent", turn.limitTokens() > 0 ? ContextBreakdownService.percent(used, turn.limitTokens()) : null);
+        payload.put("percent", turn.limitTokens() > 0 ? ContextBreakdown.percent(used, turn.limitTokens()) : null);
         payload.put("level", level);
         payload.put("est", est);
-        payload.put("circuit", ObjectUtils.getIfNull(before.circuit(), "closed"));
+        payload.put("circuit", "closed");
+        payload.put("budget", newBudgetScalars(turn, used, sessionId));
+        addSummaryScalars(payload, sessionId);
         return payload;
+    }
+
+    private Map<String, Object> newBudgetScalars(TurnContext turn, int used, String sessionId) {
+        Map<String, Object> budget = new LinkedHashMap<>();
+        AiProperties.Context context = this.properties.getContext();
+        int window = turn.limitTokens();
+        BudgetPolicy.BudgetDecision decision = null;
+        if (window > 0) {
+            try {
+                BudgetPolicy.BudgetConfig config = new BudgetPolicy.BudgetConfig(window,
+                        com.example.configmgr.ai.context.CompactionPlanner.OUTPUT_RESERVE, turn.systemTokens(),
+                        turn.toolsTokens(), 0, 0, com.example.configmgr.ai.context.CompactionPlanner.SAFE_TOKENS,
+                        0, context.getQ(), context.getH(), context.getM(), null);
+                decision = new BudgetPolicy().evaluate(new BudgetPolicy.UsageAnchor((long) used), config);
+            } catch (IllegalArgumentException ex) {
+                log.warn("done.context budget scalar rejected sessionId={}: {}", sessionId, ex.getMessage());
+            }
+        }
+        budget.put("P", decision == null ? used : decision.P());
+        budget.put("T", decision == null ? null : decision.T());
+        budget.put("B", decision == null ? null : decision.B());
+        budget.put("q", context.getQ());
+        budget.put("h", context.getH());
+        budget.put("m", context.getM());
+        budget.put("needsRecalibration", true);
+        return budget;
+    }
+
+    private void addSummaryScalars(Map<String, Object> payload, String sessionId) {
+        if (this.conversationFactStore == null || StringUtils.isBlank(sessionId)) {
+            return;
+        }
+        try {
+            ConversationSnapshot snapshot = this.conversationFactStore.loadTail(sessionId, 1);
+            com.example.configmgr.ai.fact.SummaryView summary = snapshot.summaryView();
+            payload.put("summaryId", summary == null ? null : summary.summaryId());
+            payload.put("summaryVersion", summary == null ? 0L : summary.version());
+            payload.put("summaryCoveredSeq", summary == null ? 0L : summary.summaryCoveredSeq());
+            payload.put("coveredHash", summary == null ? null : summary.coveredHash());
+            payload.put("summaryStatus", summary == null ? null : summary.status());
+        } catch (RuntimeException ex) {
+            log.warn("done.context summary scalar read failed sessionId={}", sessionId, ex);
+        }
     }
 
     private AiContext toContext(AiChatRequest.Context context) {

@@ -1,7 +1,6 @@
 package com.example.configmgr.ai.tenant;
 
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.ai.feedback.RedisFeedbackStore;
 import com.example.configmgr.ai.observe.SettlementObservationStore;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.TestRunIds;
@@ -48,7 +47,6 @@ class TenantCancelAndFeedbackIsolationTest {
 		SoftAssertions softly = new SoftAssertions();
 		assertCancelFlagIsNotShared(softly);
 		assertObservationSlotIsNotShared(softly);
-		assertFeedbackPurgeDoesNotCrossTenants(softly);
 		softly.assertAll();
 	}
 
@@ -84,23 +82,6 @@ class TenantCancelAndFeedbackIsolationTest {
 
 		softly.assertThat(claimedByA).isTrue();
 		softly.assertThat(claimedByB).as("B 的结算观测位不得被 A 占掉（同 runId + 同 toolCallId）").isTrue();
-	}
-
-	private void assertFeedbackPurgeDoesNotCrossTenants(SoftAssertions softly) {
-		String keyA = RedisFeedbackStore.keyFor(SESSION_ID, TENANT_A.tenantId(), TENANT_A.userId());
-		String keyB = RedisFeedbackStore.keyFor(SESSION_ID, TENANT_B.tenantId(), TENANT_B.userId());
-		softly.assertThat(keyA).as("跨租户同 sessionId 必须落在不同反馈键").isNotEqualTo(keyB);
-
-		Map<String, Boolean> present = new ConcurrentHashMap<>(Map.of(keyA, true, keyB, true));
-		StringRedisTemplate template = mock(StringRedisTemplate.class);
-		when(template.delete(anyString())).thenAnswer(invocation -> present.remove(invocation.getArgument(0)) != null);
-		RedisFeedbackStore store = new RedisFeedbackStore(template, new AiProperties());
-
-		boolean deleted = store.deleteSession(SESSION_ID, TENANT_A.tenantId(), TENANT_A.userId());
-
-		softly.assertThat(deleted).as("只删本身份的反馈 HASH").isTrue();
-		softly.assertThat(present).as("A 的键已删").doesNotContainKey(keyA);
-		softly.assertThat(present).as("B 的反馈键不得被跨租户同 sessionId 的销毁误删").containsKey(keyB);
 	}
 
 	@SuppressWarnings("unchecked")

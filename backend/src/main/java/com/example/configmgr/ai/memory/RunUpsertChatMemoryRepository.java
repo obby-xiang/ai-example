@@ -23,7 +23,7 @@ import org.springframework.ai.chat.memory.ChatMemoryRepository;
  * <ul>
  * <li>{@link #upsertRun}：<b>一轮自己的</b>历史（轮末/取消/失败收敛、记忆 advisor 的 before/after）
  *     —— 只动本 run 的块，别的块原样保留；</li>
- * <li>{@link #replaceWindow}：<b>压缩 / 记忆窗口</b>的跨 run 整窗改写（L1 占位、L2 摘要、L3 裁轮），
+ * <li>{@link #replaceWindow}：<b>记忆窗口</b>的跨 run 整窗改写（工具结果占位、摘要前缀、旧轮裁剪），
  *     以读到的 {@link MemoryWindowSnapshot} 为 CAS 基线一次落盘；基线变了就放弃（不重试）。</li>
  * </ul>
  * 两者混用会让"跨 run 的改写"被按 run 合并跳过（台账说压了、窗口没动），或让"本轮收敛"覆盖别的块，

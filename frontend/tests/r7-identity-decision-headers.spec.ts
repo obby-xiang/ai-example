@@ -46,6 +46,8 @@ function gateMessage(toolCallId: string, runId: string): ChatMessage {
       kind: 'tool',
       seg: 1,
       toolCallId,
+      cardId: `card:${toolCallId}`,
+      cardVersion: 1,
       name: 'start_export',
       kind2: 'CONFIRM',
       status: 'pending',

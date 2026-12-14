@@ -14,10 +14,10 @@
 
 import {defineStore, getActivePinia} from 'pinia'
 import {markRaw, watch} from 'vue'
-import {defaultTo, findLast, head, isEmpty, isArray, isBoolean, isFinite, isFunction, isNil, isNumber, isObjectLike, isString, join, last, replace, size, split, startsWith, toUpper, trim, uniq} from 'lodash'
+import {defaultTo, findLast, head, isEmpty, isArray, isBoolean, isFinite, isFunction, isNil, isNumber, isObjectLike, isString, join, last, size, split, startsWith, toLower, toUpper, trim, uniq} from 'lodash'
 import {isBlankText} from '@/utils/blocks'
-import {ApiError, FRONTEND_ERROR_CODES} from '@/api/http'
-import {aiApi, type AiHistoryPage} from '@/api/ai'
+import {ApiError, FRONTEND_ERROR_CODES, isConversationFinalizingError} from '@/api/http'
+import {aiApi} from '@/api/ai'
 import {
     AI_MIRROR_PREFIX,
     currentAiIdentity,
@@ -35,8 +35,6 @@ import {
 } from '@/utils/ai-identity'
 import {
     SSE_TIMEOUT_CODES,
-    probeReattach,
-    type ArchiveTrimSignal,
     type SseFrameHandlers,
     type SseStreamOptions
 } from '@/api/sse'
@@ -85,7 +83,6 @@ import {
     jobIdOfToolResult,
     markApplied,
     outcomeStatus,
-    reopenRecoveredStreamPart,
     sealTrailingStreamPart,
     upsertToolPart as writeToolPart,
     canWriteSubmittedValuesToMessage,
@@ -96,10 +93,17 @@ import {toTaskIdText} from '@/utils/task-id'
 import {toSafeEpochMs} from '@/utils/safe-time'
 import {
     compareSeq,
+    conversationSeqText,
     frameSeq,
     isTerminalFrame,
-    maxSeq,
     seqIdentityOf,
+    toConversationDelta,
+    toConversationReplayPage,
+    toConversationSnapshot,
+    type ConversationDelta,
+    type ConversationPendingCard,
+    type ConversationSnapshot,
+    type ConversationViewMessage,
     type SseConfirmDecisionFrame,
     type SseFrame,
     type SseFrontendToolResultFrame,
@@ -119,16 +123,12 @@ import {
     type AiHistoryMessage,
     type AiLoadErrorScope,
     type AiLoadErrorView,
-    type AiPreparingRun,
     type AiRecoveryGap,
     type AiRecoveryGapReason,
-    type AiRunCurrent,
-    type AiRunCurrentEntry,
     type AiSessionMirror,
     type AuthoritativeTerminalFacts,
     type ChatMessage,
     type ContextUsage,
-    type FrontendToolReissueItem,
     type FrontendToolResultAck,
     type GateStaleCode,
     type GateSubmission,
@@ -138,13 +138,10 @@ import {
     type SessionPurgeResponse,
     type ToolPart,
     type ToolPartPatch,
-    type ToolRunStatus,
-    type UiSnapshotPart,
-    type UiSnapshotPending,
-    type UiSnapshotView
+    type ToolRunStatus
 } from '@/types/ai'
 import type {FormSpec, FormValueIssue} from '@/types/form-schema'
-import type {ExportFilterItemInput, ExportJobInput} from '@/types/export-filter'
+import type {ExportJobInput} from '@/types/export-filter'
 import {
     FORM_DRAFT_PREFIX,
     clearFormDraft,
@@ -157,15 +154,16 @@ import {
 import {workspaceOwnerEvidence} from '@/utils/workspace-owner'
 import {DEFINITION_DISPLAY_SNAPSHOT_KEY, parseFormSchema, checkFormIssues} from '@/types/form-schema'
 import {baseErrorCode, buildErrorCard} from '@/utils/error-card'
-import {
-    runExpiryAnchorOf,
-    runExpiryRemainingMs,
-    type RunExpiryAnchor
-} from '@/utils/run-expiry'
 import {translate} from '@/composables/useCopy'
 import {userFacingErrorText} from '@/utils/ui-error'
 import {logCaughtError} from '@/utils/log-caught-error'
-import {feedbackMessageId} from '@/utils/feedback'
+import {
+    clearFeedbackCache,
+    feedbackMessageId,
+    normalizeFeedbackRatings,
+    writeFeedbackCache,
+    type FeedbackRating
+} from '@/utils/feedback'
 
 /** sessionStorage 键：会话 id 与镜像前缀（Task 4 起带身份时追加 `tenantId:userId` 指纹）。 */
 export const MIRROR_PREFIX = AI_MIRROR_PREFIX
@@ -203,15 +201,6 @@ export type NoticeSeverity = 'info' | 'success' | 'warning' | 'error'
 
 /** 当前轮的 AbortController（模块级：不进响应式状态）。 */
 let currentAbort: AbortController | null = null
-/**
- * 已在**同步入口**发起、但尚未完成建连登记的接管 runId（模块级，问题2）。
- *
- * <p>`reattachActive` / `resumeSnapshotStream` 的首个 await（`ensureSession`）之前，
- * `activeStreamRunId` 还没登记。若用户在这一刻点停止，旧判据看不到"正在接管的这一轮"，
- * 会误判为"没有可停的轮"。本值只在两个入口的最前面同步置位，建连/早退/停止/新轮/换会话时清除
- * —— 它不参与连接判活（那仍由 `activeStreamRunId` + `currentAbort` 决定）。
- */
-let pendingAttachRunId: string | null = null
 const historyRequestGenerations = new Map<string, number>()
 const contextRequestGenerations = new Map<string, number>()
 const historyDoneRequestGenerations = new Map<string, number>()
@@ -228,19 +217,6 @@ type TerminalHistoryResolution =
     | { kind: 'invalid' }
     | { kind: 'pending' }
     | { kind: 'ready'; followup: TerminalHistoryFollowup; message: ChatMessage }
-
-type RecoveryProbe = Awaited<ReturnType<typeof probeReattach>>
-
-interface SnapshotRecoveryPreload {
-    current: AiRunCurrent | null
-    error: unknown | null
-}
-
-interface HistoryCommitGuard {
-    isValid(): boolean
-
-    settle(): void
-}
 
 const terminalHistoryFollowups = new Map<string, TerminalHistoryFollowup>()
 const terminalHistoryFollowupWaiters = new WeakMap<AutoRecoveryOperation, string>()
@@ -310,22 +286,6 @@ function moveUnconfirmedHistoryFloor(sessionId: string, previousRunId: string, n
     const nextFloor = Math.max(floor, unconfirmedHistoryRequestFloors.get(nextKey) ?? 0)
     unconfirmedHistoryRequestFloors.set(nextKey, nextFloor)
     unconfirmedHistoryRequestFloors.delete(previousKey)
-}
-
-function noteHistoryDoneEvidence(
-    sessionId: string,
-    requestGeneration: number,
-    entries: readonly AiHistoryMessage[]
-): void {
-    for (const entry of entries) {
-        if (toUpper(entry.type) !== 'ASSISTANT' || !entry.runId
-            || entry.outcome !== 'DONE' || isTranscriptDegraded(entry)) {
-            continue
-        }
-        const key = historyRunKey(sessionId, entry.runId)
-        const applied = Math.max(historyDoneRequestGenerations.get(key) ?? 0, requestGeneration)
-        historyDoneRequestGenerations.set(key, applied)
-    }
 }
 
 /**
@@ -462,32 +422,6 @@ let authoritativeTerminalSealedRunId: string | null = null
 let roundEpoch = 0
 
 /**
- * 真轮**开流**的单调计数：只在收到 `start` 帧时 +1。
- *
- * <p>为什么不复用 `roundEpoch`：`send()` 在**开流之前**就递增纪元，一条撞 409 SESSION_BUSY 的
- * 发送（后端拒绝、本轮从未开始）也会让它变化 —— 拿纪元判"取数窗口内起过真轮"会误判。
- * `start` 帧是后端对"这一轮真的开始了"的正面证据，且只增不减：即使这一轮在窗口内**已收尾**
- * （loading/suspended/currentAbort 全部复位），计数也已前进，历史不得再整替。
- */
-let roundStartSeq = 0
-
-/**
- * R04（pre-start 409 票据）：入口时本端已有在途轮的历史读，看似"过期现场"；但若那条在途
- * send 实际以 HTTP 409 `SESSION_BUSY` 收尾（后端拒绝、从未收到 `start` 帧），它并没有占场。
- * 票据绑定**同一会话 + 同一 send 轮次代次**（`roundEpoch`），由 send 的 409 收尾形成；
- * 历史提交决策点只在现场已无宿主/可见轮/挂起/活连接、`roundStartSeq` 未变时一次性放行，
- * 其余情况仍走原 `inFlightAtEntry`/`isNewRoundOccupying()` 保护。新 send/停止/换会话推进代次、
- * `start` 帧推进 start 计数，票据随之失效（另在 send 起点与 `start` 帧显式清除）。
- */
-interface PreStartBusyTicket {
-    sessionId: string
-    attemptRoundEpoch: number
-    attemptStartSeq: number
-}
-
-let preStartBusyTicket: PreStartBusyTicket | null = null
-
-/**
  * 轮次现场快照（B2 共性代次）：异步动作**入队/发起时**取一份，回到现场再比一次。
  *
  * <p>三件一起判：会话身份（换会话后旧现场不得落进新会话）、轮次纪元（停止/换轮即失效）、
@@ -518,249 +452,13 @@ function isStillSameRound(guard: RoundGuard, sessionId: string | null, runId: st
 }
 
 /**
- * 记录某轮已见最大帧序号（B2 有界）：唯一写入口 —— 只增不减 + 只留最近 {@link RUN_SEQ_MAX_RUNS} 个 runId。
- *
- * <p>为什么有界：`runSeq` 按 runId 累积、随会话长期存活，长会话里每个 run 一条永不回收。
- * 键序即插入序，超窗时丢最旧的那个；未超窗时返回原对象（不制造无谓的响应式写入）。
- */
-const RUN_SEQ_MAX_RUNS = 16
-
-function recordRunSeq(runSeqs: Record<string, string>, runId: string, seq: string): Record<string, string> {
-    const previous = runSeqs[runId]
-    runSeqs[runId] = previous === undefined || compareSeq(seq, previous) > 0 ? seq : previous
-    const ids = Object.keys(runSeqs)
-    if (size(ids) <= RUN_SEQ_MAX_RUNS) {
-        return runSeqs
-    }
-    return Object.fromEntries(
-        ids.slice(-RUN_SEQ_MAX_RUNS).map((id) => [id, runSeqs[id] as string] as const)
-    )
-}
-
-/**
- * 权威快照锚点：恢复只认快照的 `coveredSeq`，**不得**与本地已应用序号取大。
- *
- * <p>`runSeq` 只在**当前连接**做帧去重；它在快照之前记下的号不代表快照已覆盖的内容
- * （快照可能落后于本地已收帧，也可能领先）。恢复时游标必须重置为 `coveredSeq`，
- * 再按 `lastSeq=coveredSeq` 续收增量 —— 重复帧由 `runSeq` 的去重口径吸收。
- */
-interface RunSnapshotAnchor {
-    coveredSeq: string
-    runEpoch: string
-    snapshotVersion: string
-}
-
-const runSnapshotAnchors = new Map<string, RunSnapshotAnchor>()
-
-function rememberSnapshotAnchor(runId: string, view: UiSnapshotView): void {
-    runSnapshotAnchors.set(runId, {
-        coveredSeq: view.coveredSeq,
-        runEpoch: view.runEpoch,
-        snapshotVersion: view.snapshotVersion
-    })
-}
-
-function snapshotAnchorOf(runId: string): RunSnapshotAnchor | null {
-    return runSnapshotAnchors.get(runId) ?? null
-}
-
-/**
- * 快照序号字段归一为十进制字符串：缺省/空串/非法一律 `null`（**不得**折成 `'0'` 当锚点）。
- */
-function seqTextOf(value: string | number | null | undefined): string | null {
-    if (isNumber(value)) {
-        return Number.isInteger(value) && value >= 0 ? String(value) : null
-    }
-    if (!isString(value)) {
-        return null
-    }
-    const text = trim(value)
-    // 只接受十进制序号身份；"abc"/"-1"/"1.5" 都不得被当成锚点。
-    return /^\d+$/.test(text) ? text : null
-}
-
-/** 快照条目态 → 工具段状态（快照是权威投影，只映射，不推断“可能执行过”）。 */
-function snapshotToolStatusOf(pending: UiSnapshotPending | undefined, executed: boolean): ToolRunStatus {
-    const status = pending?.status ?? ''
-    switch (status) {
-        case 'PENDING':
-            return 'pending'
-        case 'APPROVED':
-            return 'running'
-        case 'EXECUTED':
-            return 'succeeded'
-        case 'REJECTED':
-        case 'REJECTED_ARGUMENTS':
-            return 'rejected'
-        case 'BLOCKED':
-            return 'blocked'
-        case 'TIMEOUT':
-            return 'expired'
-        case 'CANCELLED':
-        case 'FRONTEND_CANCELLED':
-            return 'cancelled'
-        case 'FRONTEND_RESULT': {
-            const mapped = outcomeStatus(pending?.outcome)
-            return mapped ?? 'succeeded'
-        }
-        default: {
-            const mapped = outcomeStatus(pending?.outcome)
-            if (mapped !== null) {
-                return mapped
-            }
-            return executed ? 'succeeded' : 'pending'
-        }
-    }
-}
-
-/** 快照的待决条目是否仍需人工操作（确认门 / 生成式表单 / 上传交接）。 */
-function isRestorableSnapshotPending(pending: UiSnapshotPending): boolean {
-    if (pending.status !== 'PENDING' || pending.decision != null) {
-        return false
-    }
-    if (pending.kind === 'CONFIRM') {
-        return true
-    }
-    return pending.kind === 'FRONTEND'
-        && (pending.name === GENERATIVE_FORM_TOOL || UI_HANDOFF_TOOLS.has(pending.name))
-}
-
-/** 自动前端工具条目：无人工卡、需要浏览器执行后回灌。 */
-function isAutomatedSnapshotPending(pending: UiSnapshotPending): boolean {
-    if (pending.status !== 'PENDING' || pending.kind !== 'FRONTEND' || defaultTo(pending.executed, false)) {
-        return false
-    }
-    if (pending.name === GENERATIVE_FORM_TOOL || UI_HANDOFF_TOOLS.has(pending.name)) {
-        return false
-    }
-    return toSafeEpochMs(pending.claimedAtMs) === null || (toSafeEpochMs(pending.claimedAtMs) ?? 0) <= 0
-}
-
-/**
- * 快照段 → 消息段。工具段携带只读回执（decision/decidedAt/submittedValues/status/outcome/result），
- * 直接恢复，不从本地 overlay 或 history 拼接。
- */
-function snapshotPartOf(
-    part: UiSnapshotPart,
-    pending: UiSnapshotPending | undefined,
-    displaySeg: number,
-    canStream: boolean
-): MessagePart | null {
-    const seq = seqTextOf(part.seq) ?? undefined
-    if (part.kind === 'text') {
-        return {
-            kind: 'text',
-            // 快照局部展示下标，不是帧号：大 seq 不参与 seg，避免稀疏/精度失真。
-            seg: displaySeg,
-            text: isString(part.text) ? part.text : '',
-            // 权威消息边界/非末尾/非 RUNNING 一律封口；仅末尾未封口段供 live 续写。
-            streaming: canStream && !defaultTo(part.messageBoundary, false),
-            ...(seq === undefined ? {} : {seq}),
-            ...(isString(part.entryId) && !isEmpty(part.entryId) ? {entryId: part.entryId} : {})
-        }
-    }
-    if (part.kind === 'reasoning') {
-        const startedAt = toSafeEpochMs(part.startedAt)
-        const endedAt = toSafeEpochMs(part.endedAt)
-        const lastFrameAt = toSafeEpochMs(part.lastFrameAt)
-        // 封口按**原始字段 presence**：非法值只不写数值，不得当作“endedAt 缺失”重开。
-        const endedAtPresent = part.endedAt !== undefined && part.endedAt !== null
-        return {
-            kind: 'reasoning',
-            seg: displaySeg,
-            text: isString(part.text) ? part.text : '',
-            streaming: canStream && !endedAtPresent && !defaultTo(part.messageBoundary, false),
-            ...(seq === undefined ? {} : {seq}),
-            ...(startedAt !== null ? {startedAt} : {}),
-            ...(endedAt !== null ? {endedAt} : {}),
-            ...(lastFrameAt !== null ? {lastFrameAt} : {}),
-            ...(isString(part.entryId) && !isEmpty(part.entryId) ? {entryId: part.entryId} : {})
-        }
-    }
-    if (part.kind !== 'tool') {
-        return null
-    }
-    const tool = part.tool ?? null
-    const toolCallId = part.toolCallId ?? pending?.toolCallId ?? null
-    if (tool === null || toolCallId === null) {
-        return null
-    }
-    const status = snapshotToolStatusOf(pending, defaultTo(tool.executed, false))
-    const decidedAt = toSafeEpochMs(pending?.decidedAt)
-    const submittedValues = parseAuthoritativeSubmittedValues(pending?.submittedValues)
-    return {
-        kind: 'tool',
-        seg: displaySeg,
-        toolCallId,
-        name: tool.name,
-        kind2: toolKindOf(tool.kind),
-        status,
-        args: tool.args ?? pending?.args ?? '{}',
-        result: pending?.result ?? tool.result ?? '',
-        ...(pending?.decision != null ? {decision: pending.decision} : {}),
-        ...(decidedAt !== null ? {decidedAt} : {}),
-        ...(submittedValues !== null ? {submittedValues} : {}),
-        ...(pending?.outcome != null ? {outcome: pending.outcome as ToolOutcome} : {}),
-        ...(pending?.code != null ? {userTextCode: pending.code} : {}),
-        requiresAction: pending !== undefined && isRestorableSnapshotPending(pending),
-        ...(pending?.preflight != null
-            ? {preflight: pending.preflight}
-            : tool.preflight != null ? {preflight: tool.preflight} : {}),
-        ...(pending?.expiresAt != null ? {expiresAt: pending.expiresAt} : {}),
-        ...(defaultTo(pending?.irreversible, false) ? {irreversible: true} : {}),
-        ...(seq === undefined ? {} : {seq}),
-        ...(isString(part.entryId) && !isEmpty(part.entryId) ? {entryId: part.entryId} : {})
-    }
-}
-
-/** 快照里 `submittedValues` 为整段 JSON 对象文档；非对象/空值不生成回执。 */
-function parseAuthoritativeSubmittedValues(raw: string | null | undefined): Record<string, unknown> | null {
-    if (!isString(raw) || isEmpty(trim(raw))) {
-        return null
-    }
-    try {
-        const parsed: unknown = JSON.parse(raw)
-        return isObjectLike(parsed) && !isArray(parsed) ? parsed as Record<string, unknown> : null
-    } catch (error) {
-        logCaughtError(error, 'stores/ai.ts:snapshotSubmittedValues')
-        return null
-    }
-}
-
-function toolKindOf(kind: string | null | undefined): ToolPart['kind2'] {
-    return kind === 'CONFIRM' || kind === 'FRONTEND' || kind === 'BACKEND' ? kind : 'UNKNOWN'
-}
-
-/** 快照待决条目 → 既有恢复队列条目（仅用于串行补卡与对账，不是第二事实源）。 */
-function snapshotPendingEntryOf(pending: UiSnapshotPending): AiRunCurrentEntry {
-    return {
-        toolCallId: pending.toolCallId,
-        entryStatus: pending.status,
-        kind: pending.kind,
-        name: pending.name,
-        arguments: pending.args ?? '{}',
-        ...(isNumber(pending.batchIndex) ? {batchIndex: pending.batchIndex} : {}),
-        ...(pending.req !== undefined ? {req: pending.req} : {}),
-        ...(pending.expiresAt != null ? {expiresAt: pending.expiresAt} : {}),
-        ...(pending.preflight !== undefined ? {preflight: pending.preflight as AiRunCurrentEntry['preflight']} : {}),
-        ...(defaultTo(pending.irreversible, false) ? {irreversible: true} : {})
-    }
-}
-
-/**
- * 轮终态序号（M-d / fix2）：`done` / `error` 各递增一次，且只在**本轮**的终帧上递增
- * （帧归属守卫已在前置 `ownedByActiveRound` 分支返回旧轮帧）。
- *
- * <p>为什么需要它：决策 POST 在途时，本轮的结局帧可能先到（帧与决策同锁发出）——
- * `suspended` 会被结局帧清掉，此后 `reconnectSuspendedRun` 的"帧先于 POST"补救分支就
- * 必须能区分"帧只是清了挂起（本轮仍在服务端挂起，要续收）"与"本轮已经收口（绝不重连终态）"。
- * 决策入口捕获本值，送达后不等 ⇒ 不重连。不响应式、不落镜像。
+ * 轮终态序号：`done` / `error` 各递增一次，只在**本轮**的终帧上递增。
  */
 let roundTerminalSeq = 0
 
 /**
  * R-166（口径③）：409 幂等拒绝后**等待真实裁决**的宽限（毫秒）—— 到点仍未收到结局帧，
- * 就拉一次 `GET /api/ai/runs/current` 校正（见 `syncGateFromAuthority`）。
+ * 就读取会话 Snapshot 校正（见 `syncGateFromAuthority`）。
  * 取值 3s：挂起期心跳节拍 2s，结局帧与决策同锁发出（`ConfirmGate.submitDecision` 的
  * 「落库 → 发帧 → 唤醒」），故 3s 足够覆盖正常投递；再等只是让用户多看一会儿假态。
  */
@@ -879,7 +577,7 @@ export type AutoRecoveryKind = 'preparing' | 'first-frame' | 'history' | 'purged
 
 export interface AiManualRecoveryView {
     scope: 'history' | 'current'
-    reason: 'load' | 'unconfirmed' | 'interrupted' | 'first-frame' | 'archive-window' | 'transcript-degraded'
+    reason: 'load' | 'unconfirmed' | 'interrupted' | 'first-frame' | 'archive-window' | 'transcript-degraded' | 'finalizing'
     runId?: string
     error: AiLoadErrorView | null
 }
@@ -1110,16 +808,6 @@ export const STOP_SETTLE_MAX_WAIT_MS = 2_000
 export const STOP_INTENT_TTL_MS = 60_000
 
 /**
- * run 级停止墓碑**补取消**的去重集合（模块级，有界）。
- *
- * <p>刷新后墓碑仍指向一条在服务端还在跑的 run（cancel 当时没送达）：允许在既有取消通道上
- * **静默补一次**。同一 runId 只补一次、集合只留最近若干个 —— 不轮询、不无限重试，也绝不对
- * 别的 runId 发取消（旧 run 的墓碑不得误杀新轮）。
- */
-const STOP_TOMBSTONE_RECANCEL_MAX = 16
-const stopTombstoneRecancelled = new Set<string>()
-
-/**
  * start 帧之前停止的**意向登记**（按 /chat 传输句柄记账，模块级）。
  *
  * <p>为什么不能只放 store 的一个槽：停止后可能马上切身份 / 新建对话（`adoptFreshSession`
@@ -1206,47 +894,6 @@ function isConsumedStopTransport(transport: AbortController): boolean {
 }
 
 /**
- * 新连接顶替旧连接时的统一释放：旧连接若挂着**start 之前停止**的意向，不能直接 abort ——
- * 它是唯一能等到被停轮 runId 的通道；改成"只取消"让它继续等，其余情况照旧中止。
- */
-function releaseSupersededTransport(transport: AbortController | null): void {
-    if (transport === null) {
-        return
-    }
-    if (canMarkPendingStopIntentCancelOnly(transport, null)) {
-        return
-    }
-    try {
-        transport.abort()
-    } catch (error) {
-        logCaughtError(error, 'stores/ai.ts:703')
-        // 忽略：中止失败不影响新连接
-    }
-}
-
-/**
- * 切身份 / 换会话时把这条**待 start** 的停止意向改成"只取消"：
- * 保留传输等旧轮 start，命中后按保存的旧身份取消，且不写当前现场。
- *
- * @returns 是否确实有可保留的停止意向（false = 普通在途连接，调用方可按既有口径中止）
- */
-function canMarkPendingStopIntentCancelOnly(
-    transport: AbortController,
-    identity: AiIdentity | null
-): boolean {
-    const entry = pendingStopIntents.get(transport)
-    if (entry === undefined) {
-        return false
-    }
-    pendingStopIntents.set(transport, {
-        ...entry,
-        cancelOnly: true,
-        identity: identity ?? entry.identity
-    })
-    return true
-}
-
-/**
  * 每轮发送前的客户端请求 id（停止闭环 additive）。
  *
  * <p>为什么需要：新一轮 /chat 已发出但 start 未到就停止、随后刷新时，本端从未拿到 runId。
@@ -1279,20 +926,6 @@ function canBeginClientRequestCancel(clientRequestId: string): boolean {
         const oldest = clientRequestCancelSent.values().next().value
         if (isString(oldest)) {
             clientRequestCancelSent.delete(oldest)
-        }
-    }
-    return true
-}
-
-function canBeginTombstoneRecancel(runId: string): boolean {
-    if (stopTombstoneRecancelled.has(runId)) {
-        return false
-    }
-    stopTombstoneRecancelled.add(runId)
-    if (size(stopTombstoneRecancelled) > STOP_TOMBSTONE_RECANCEL_MAX) {
-        const oldest = stopTombstoneRecancelled.values().next().value
-        if (isString(oldest)) {
-            stopTombstoneRecancelled.delete(oldest)
         }
     }
     return true
@@ -1393,31 +1026,6 @@ function waitForStopSettlement(): Promise<void> {
         })
     })
 }
-
-/**
- * M08-R2（真机 40793937300）：同一 runId 的**续流驱动**预算 —— 一次 SSE 生命周期
- * （一次 `aiApi.reattachRun` 调用，其内部已自带 4 次退避重连，即原预算）。
- *
- * <p>为什么按"生命周期"而不是按"连接"计：连接一断就清登记（上一版的做法）会让另一个恢复
- * 入口下一拍再建一条，两条驱动各烧一份内部重试预算 —— 真机上同一 runId 出现 `?lastSeq=0`
- * 与无 query 各 5 次交替（5 = 1 次建连 + 4 次重连，两份预算 = 10）。现在所有权与预算都按
- * runId 固化到"驱动"上：连接存活、退避、重连都是同一个驱动；只有终态 / 停止 / 换会话 /
- * 显式动作（决策、用户重试）才释放或重置，连接结束本身不算放弃这一轮。
- */
-export const RUN_STREAM_DRIVE_BUDGET = 1
-
-/** M08-R2：某 run 的续流驱动现场（所有权 + 预算）。 */
-interface RunStreamDrive {
-    /** 驱动令牌（每次真正接管时递增；旧驱动的收尾据它判定"已被接管"） */
-    token: number
-    /** 已消耗的生命周期预算（只有**中断**收尾才消耗：终态/挂起/准备中/用户停止都不算） */
-    used: number
-    /** 是否有在途驱动（连接存活 / 退避 / 重连中） */
-    active: boolean
-}
-
-/** M08-R2：驱动令牌发号器（模块级：与 `currentAbort` 同为连接/驱动身份判据）。 */
-let runStreamDriveSeq = 0
 
 /** 这些码即使带 5xx 也是**确定性**失败（重试只会重复同一结果）。 */
 const NON_TRANSIENT_PRE_STREAM_CODES: ReadonlySet<string> = new Set([
@@ -2505,33 +2113,6 @@ function mirrorMessagesForWrite(mirror: AiSessionMirror): ChatMessage[] {
     }) as ChatMessage)
 }
 
-/**
- * 镜像读取侧的 requiresAction 残留收口。
- *
- * <p>只处理 done 的消息：把仍挂 requiresAction 的工具段降级（requiresAction=false；段 status
- * 仍 pending 的一并降为 expired，与空历史的 expired 降级惯例一致）。必须在 writeMirror 回写之前执行，
- * 幂等；返回是否有改动（供调用方决定是否需要回写镜像）。
- *
- * <p>入参契约 = 调用方须已归一 `done`（writeMirror 不落 done 字段）。直接传镜像原始数据
- * （done 为 undefined）会整段跳过，调用点必须先归一。
- */
-function canSanitizeMirrorResidues(messages: ChatMessage[]): boolean {
-    let changed = false
-    for (const message of messages) {
-        message.parts.forEach((part, index) => {
-            if (part.kind === 'tool' && part.requiresAction) {
-                message.parts.splice(index, 1, {
-                    ...part,
-                    requiresAction: false,
-                    status: part.status === 'pending' ? 'expired' : part.status
-                })
-                changed = true
-            }
-        })
-    }
-    return changed
-}
-
 /** 批2 前置 + 批3③a D5③：轮次收尾（done / error 帧）时，消息上仍在等动作的工具段收口——
  * pending 段落 `expired`；非 pending 段（含 unknown 违例段）保持原终态、只收 requiresAction。 */
 function expireResidueToolParts(message: ChatMessage): void {
@@ -2676,25 +2257,6 @@ function clearFrontendToolChains(): void {
 const frontendToolsInFlight = new Set<string>()
 /** start_export 成功后的 `export_started` 导航去重（同一工具调用只导航一次）。 */
 const exportStartedNavigated = new Set<string>()
-/**
- * 已完成的快照恢复（key = session|run|snapshotVersion|coveredSeq，value = 状态）。
- * **有界**：只保留最近 8 个键，避免页签长期运行后无界增长。
- */
-const completedSnapshotRestores = new Map<string, string>()
-const COMPLETED_SNAPSHOT_RESTORES_MAX = 8
-
-function rememberCompletedSnapshotRestore(key: string, value: string): void {
-    completedSnapshotRestores.delete(key)
-    completedSnapshotRestores.set(key, value)
-    while (size(completedSnapshotRestores) > COMPLETED_SNAPSHOT_RESTORES_MAX) {
-        const oldest = completedSnapshotRestores.keys().next().value
-        if (oldest === undefined) {
-            break
-        }
-        completedSnapshotRestores.delete(oldest)
-    }
-}
-
 const EXECUTOR_CRASH_TEXT = '前端工具执行异常，本次未完成。请提示用户手动重试'
 
 interface FrontendToolJournalEntry {
@@ -2916,32 +2478,6 @@ function isExpiredNonCurrentArtifact(
     return false
 }
 
-interface RecoveryEntries {
-    trusted: boolean
-    byToolCallId: Map<string, AiRunCurrentEntry>
-    advancedDecisions: Set<string>
-    context?: AiRunCurrent['context']
-}
-
-const recoveryEntriesByRun = new Map<string, RecoveryEntries>()
-
-function rememberRecoveryEntries(runId: string, current: AiRunCurrent): void {
-    recoveryEntriesByRun.set(runId, {
-        trusted: isArray(current.pendingEntries),
-        byToolCallId: new Map((current.pendingEntries ?? []).map((entry) => [entry.toolCallId, entry])),
-        advancedDecisions: recoveryEntriesByRun.get(runId)?.advancedDecisions ?? new Set<string>(),
-        context: current.context
-    })
-}
-
-function clearRecoveryEntries(runId?: string): void {
-    if (runId === undefined) {
-        recoveryEntriesByRun.clear()
-    } else {
-        recoveryEntriesByRun.delete(runId)
-    }
-}
-
 /**
  * 已认领的自动前端工具令牌（按 toolCallId 记账，仅内存）。
  *
@@ -2960,120 +2496,6 @@ function executionTokenOf(toolCallId: string): string | undefined {
 
 function forgetExecutionToken(toolCallId: string): void {
     frontendToolExecutionTokens.delete(toolCallId)
-}
-
-/**
- * 本次 reissue 回包签发的服务端令牌（`runId:toolCallId` → token）。
- *
- * <p>只有 `reissued[]` 里的成功项才进入本表；`skipped[]` 不提供执行权。恢复期消费帧令牌
- * 之前，这是唯一的补充通道；两处都没有令牌时必须失败关闭，不得自造。
- */
-const reissuedExecutionTokens = new Map<string, string>()
-
-/**
- * 回包令牌对应的最新 runEpoch（runId → epoch）。
- *
- * <p>与 {@link reissuedExecutionTokens} 同 key、同生命周期（同一 `clearReissuedExecutionTokens`
- * 清理点）：多实例接管会推进快照/租约代次，claim 使用回包令牌时必须用 reissue 时的新鲜 epoch；
- * 帧自带令牌仍按旧 anchor 口径。不引入第二套缓存。
- */
-const runReissueEpochs = new Map<string, string>()
-
-/**
- * B2：tokenless 恢复首帧触发的在途权威重读登记（runId → Promise）。
- *
- * <p>只保存 Promise、finally 删除，不做永久 Map/TTL；同一 run 并发的 tokenless 帧
- * 因此只产生一次快照重读 + reissue。终态/换会话由回调内的轮次守卫零副作用退出。
- */
-const tokenlessReissueInFlight = new Map<string, Promise<void>>()
-
-/**
- * B2 投递闭环：reissue 成功后待投递的带 token 帧（runId → 一次性登记）。
- *
- * <p>服务端在 park 时关闭了原连接，reissue 帧只会进归档；登记用于在旧连接 finally 清理后
- * （或回包时已无活连接时立即）按已应用 runSeq 做一次短重挂回放。claim 发起、终态、stop、
- * resetSession 都会清登记；不做永久 Map/TTL。
- */
-interface ReissueReplayPending {
-    sessionId: string
-    hostMessageId: string
-    toolCallId: string
-    token: string
-    runEpoch: string
-    terminalSeq: number
-}
-
-const reissueReplayPending = new Map<string, ReissueReplayPending>()
-
-function reissueTokenKey(runId: string, toolCallId: string): string {
-    return `${runId}:${toolCallId}`
-}
-
-/**
- * 清掉回包令牌：给定 runId 只清该 run；缺省清全部。
- *
- * <p>生命周期跟随 run 收尾与会话重置（复用 {@link forgetRunStreamDrive} 的既有分支），
- * 不引入 TTL、定时器或第二事实源；正常执行中的令牌不在此提前删除。
- */
-function clearReissuedExecutionTokens(runId?: string): void {
-    if (runId === undefined) {
-        reissuedExecutionTokens.clear()
-        runReissueEpochs.clear()
-        return
-    }
-    for (const key of reissuedExecutionTokens.keys()) {
-        if (startsWith(key, `${runId}:`)) {
-            reissuedExecutionTokens.delete(key)
-        }
-    }
-    runReissueEpochs.delete(runId)
-}
-
-function rememberReissuedExecutionTokens(
-    runId: string,
-    reissued: readonly FrontendToolReissueItem[],
-    runEpoch?: string
-): void {
-    if (isString(runEpoch) && !isEmpty(runEpoch)) {
-        runReissueEpochs.set(runId, runEpoch)
-    }
-    for (const item of reissued) {
-        if (isString(item?.executionToken) && !isObjectLike(item?.executionToken) && !isEmpty(item.executionToken)) {
-            reissuedExecutionTokens.set(reissueTokenKey(runId, item.toolCallId), item.executionToken)
-        }
-    }
-}
-
-/**
- * 恢复 claim 的服务端令牌：优先帧自带（post-snapshot 新请求），其次本次 reissue 回包。
- *
- * <p>缺省即 `undefined` —— 调用方必须失败关闭，不得回退到客户端自造令牌。
- */
-function serverExecutionTokenOf(runId: string, frame: Extract<SseFrame, { type: 'frontend_tool_request' }>): string | undefined {
-    if (isString(frame.executionToken) && !isObjectLike(frame.executionToken) && !isEmpty(frame.executionToken)) {
-        return frame.executionToken
-    }
-    return reissuedExecutionTokens.get(reissueTokenKey(runId, frame.toolCallId))
-}
-
-/**
- * 该请求帧是否为“快照之后的新请求”。
- *
- * <p>只有 `seq > coveredSeq` 的自动前端工具才走认领；`seq <= coveredSeq` 的帧已被快照覆盖，
- * 不得执行。没有快照锚点（从未恢复）时保持实时首轮路径不变。
- */
-function isAfterSnapshotAnchor(runId: string | null | undefined, seq: string | null | undefined): boolean {
-    if (!runId) {
-        return false
-    }
-    const anchor = snapshotAnchorOf(runId)
-    if (anchor === null) {
-        return false
-    }
-    if (!isString(seq) || isObjectLike(seq) || isEmpty(seq)) {
-        return false
-    }
-    return compareSeq(seq, anchor.coveredSeq) > 0
 }
 
 async function withFrontendToolFence<T>(
@@ -3336,7 +2758,6 @@ interface MirrorWriteMemo {
     messages: string[]
     lastRunId: string | null
     inFlight: boolean
-    runSeq: string
     stoppedRunId: string | null
     clientRequestId: string | null
     clientRequestStopped: boolean
@@ -3356,7 +2777,6 @@ function mirrorMemoOf(owner: object): MirrorWriteMemo {
             messages: [],
             lastRunId: null,
             inFlight: false,
-            runSeq: 'null',
             stoppedRunId: null,
             clientRequestId: null,
             clientRequestStopped: false,
@@ -3391,7 +2811,6 @@ function writeMirror(
     lastRunId: string | null,
     extra: {
         inFlight?: boolean
-        runSeq?: Record<string, string>
         /** run 级停止墓碑（刷新后识别"本端停掉的轮"，见 AiSessionMirror.stoppedRunId）。 */
         stoppedRunId?: string | null
         /** 当前轮客户端请求 id + 是否已被本端停止（停止闭环，见 AiSessionMirror）。 */
@@ -3409,17 +2828,14 @@ function writeMirror(
     const composerDraft = extra.composerDraft ?? ''
     const memo = mirrorMemoOf(sink)
     let messageJsons: string[] = []
-    let runSeqJson = 'null'
     let payload = ''
     try {
-        runSeqJson = JSON.stringify(extra.runSeq ?? null)
         messageJsons = mirrorBoundedMessages(messages)
         if (
             memo.sessionId === sessionId
             && memo.messageCount === size(messages)
             && memo.lastRunId === lastRunId
             && memo.inFlight === inFlight
-            && memo.runSeq === runSeqJson
             && memo.stoppedRunId === stoppedRunId
             && memo.clientRequestId === clientRequestId
             && memo.clientRequestStopped === clientRequestStopped
@@ -3438,7 +2854,6 @@ function writeMirror(
             savedAt: Date.now(),
             lastRunId,
             inFlight,
-            ...(extra.runSeq ? {runSeq: {...extra.runSeq}} : {}),
             ...(stoppedRunId !== null ? {stoppedRunId} : {}),
             ...(clientRequestId !== null ? {clientRequestId} : {}),
             ...(clientRequestStopped ? {clientRequestStopped: true} : {}),
@@ -3465,7 +2880,6 @@ function writeMirror(
         memo.messages = messageJsons
         memo.lastRunId = lastRunId
         memo.inFlight = inFlight
-        memo.runSeq = runSeqJson
         memo.stoppedRunId = stoppedRunId
         memo.clientRequestId = clientRequestId
         memo.clientRequestStopped = clientRequestStopped
@@ -3483,13 +2897,6 @@ function writeMirror(
         noteMirrorFailure(sink, sessionId)
         return 'error'
     }
-}
-
-/** 一条消息的全部正文（段是唯一真值；`content` 只是同一份数据的派生投影）。 */
-function messageText(message: ChatMessage): string {
-    return join(message.parts
-        .filter((part): part is Extract<ChatMessage['parts'][number], { kind: 'text' }> => part.kind === 'text')
-        .map((part) => part.text), '')
 }
 
 function assistantMessageId(runId: string): string {
@@ -3586,58 +2993,12 @@ function mergeMessageOutcomeFacts(target: ChatMessage, member: ChatMessage, pref
     }
 }
 
-/** 同 run 镜像成员投影为一个 UI 助手，不按位置丢弃任何唯一 part。 */
-function projectMirrorAssistantsPerRun(messages: ChatMessage[]): ChatMessage[] {
-    const projected: ChatMessage[] = []
-    const assistants = new Map<string, ChatMessage>()
-    const partGaps = new Set<string>()
-    for (const message of messages) {
-        if (message.role !== 'assistant' || !message.runId) {
-            projected.push(message)
-            continue
-        }
-        const runId = message.runId
-        const existing = assistants.get(runId)
-        if (!existing) {
-            const assistant = cloneMessage(message)
-            assistant.messageId = assistantMessageId(runId)
-            assistants.set(runId, assistant)
-            projected.push(assistant)
-            continue
-        }
-        mergeMessageOutcomeFacts(existing, message)
-        const outcomeGap = defaultTo(existing.recoveryGap, false)
-        delete existing.recoveryGap
-        canMergeMirrorRoundParts(existing, message, false)
-        if (defaultTo(existing.recoveryGap, false)) {
-            partGaps.add(runId)
-        }
-        if (outcomeGap || partGaps.has(runId)) {
-            existing.recoveryGap = true
-        }
-        existing.streaming = existing.streaming || message.streaming
-        existing.done = existing.done && message.done
-    }
-    return projected
-}
-
 const recoveryGapSources = new WeakMap<ChatMessage, Set<AiRecoveryGapReason>>()
 
 function noteRecoveryGapSource(message: ChatMessage, reason: AiRecoveryGapReason): void {
     const sources = recoveryGapSources.get(message) ?? new Set<AiRecoveryGapReason>()
     sources.add(reason)
     recoveryGapSources.set(message, sources)
-}
-
-function copyRecoveryGapSources(source: ChatMessage, target: ChatMessage): void {
-    const sources = recoveryGapSources.get(source)
-    if (sources) {
-        const merged = new Set(recoveryGapSources.get(target) ?? [])
-        for (const reason of sources) {
-            merged.add(reason)
-        }
-        recoveryGapSources.set(target, merged)
-    }
 }
 
 function clearRecoveryGapSource(message: ChatMessage, reason: AiRecoveryGapReason): boolean {
@@ -3654,19 +3015,6 @@ function clearRecoveryGapSource(message: ChatMessage, reason: AiRecoveryGapReaso
     return true
 }
 
-/** 跨镜像/历史搬运消息时的浅拷贝（段与投影各复制一层，避免两处共写同一对象）。 */
-function cloneMessage(message: ChatMessage): ChatMessage {
-    const cloned = {
-        ...message,
-        parts: message.parts.map((part) => ({...part})) as ChatMessage['parts'],
-        toolRuns: message.toolRuns.map((run) => ({...run})),
-        pendingCall: message.pendingCall ? {...message.pendingCall} : null,
-        appliedSeqs: []
-    }
-    copyRecoveryGapSources(message, cloned)
-    return cloned
-}
-
 /**
  * 镜像写出时剔除思考段的**本地接收锚**（AR-12：不为计时新增持久化字段）。
  * 锚只在运行时有效；刷新读回时由 `seedReasoningLocalAnchors` 用镜像 `savedAt` 重播。
@@ -3680,48 +3028,6 @@ function stripReasoningLocalAnchors(parts: MessagePart[]): MessagePart[] {
         delete (rest as { lastFrameLocalAt?: number }).lastFrameLocalAt
         return rest as MessagePart
     })
-}
-
-/**
- * 镜像读回时为思考段重播本地接收锚 = 镜像写入时刻（`savedAt`，本地钟）。
- *
- * <p>为什么用 `savedAt`：它是"最后一帧已包含在这份镜像里"的本地收帧时刻（镜像写盘由帧事件
- * 节流触发），与段的 `lastFrameAt`（服务端钟）成对，正好构成接收锚 —— 刷新/离线的那段
- * 因此计入真实已用时长，且不落任何新持久化字段。已有的运行时锚（同一次页面会话）不覆盖。
- */
-function seedReasoningLocalAnchors(messages: ChatMessage[], savedAtMs: unknown): void {
-    if (!isNumber(savedAtMs) || !isFinite(savedAtMs)) {
-        return
-    }
-    for (const message of messages) {
-        for (const part of message.parts) {
-            if (part.kind === 'reasoning' && part.lastFrameAt !== undefined && part.lastFrameLocalAt === undefined) {
-                part.lastFrameLocalAt = savedAtMs
-            }
-        }
-    }
-}
-
-/**
- * R5/R2：**提问判重的同口径归一化**。
- *
- * <p>
- * 历史侧的用户消息是后端 `InputSanitizer` 的产物 —— NFKC 折叠（全角标点/兼容字符 → 规范形态）
- * 后再落 ChatMemory；镜像侧是用户原文。逐字比原文时两边永远不等（`，` vs `,`），同一句提问就会
- * 在刷新后被补成两条气泡（真机 R2：4 气泡变 5、两条 head 只差标点）。
- *
- * <p>
- * 这里复刻后端的同一把尺：NFKC + 剥离不可见/控制字符（保留换行与制表，同 `stripInvisible`
- * 的例外），再折叠空白。只用于**判定"是不是同一句"**，不参与任何展示 —— 界面照旧显示各自原文。
- */
-function normalizeUserText(text: string): string {
-    const strip = (value: string): string => replace(replace(value,
-        // Cf = 格式字符（零宽/BOM/双向控制符）、Cs = 孤立代理项 —— 肉眼不可见，整类剥掉
-        /[\p{Cf}\p{Cs}]/gu, ''),
-        // Cc = 控制字符，保留换行与制表（与后端 stripInvisible 的例外一字对齐）
-        /\p{Cc}/gu, (char) => (char === '\n' || char === '\t' ? char : ''))
-    // 与后端同序：先剥再 NFKC，再收敛一次（剥字符可能让新的组合序列浮现）
-    return trim(replace(strip(strip(text).normalize('NFKC')), /\s+/g, ' '))
 }
 
 /**
@@ -3777,26 +3083,6 @@ function hasTerminalEvidence(part: ToolPart): boolean {
         || part.decision !== undefined
         || part.decidedAt !== undefined
         || part.submittedValues !== undefined
-}
-
-/**
- * 镜像侧"继承来的占位"：`unknown` 但没有结局/决策证据。
- *
- * <p>镜像可能由上一次刷新后的历史占位段落盘而来；这种段不能在合并时被当成真实终态写掉。
- * result/kind 不参与判定（历史占位也可能配到 TOOL 原文与 kind）。
- */
-function isInheritedPlaceholderLike(part: ToolPart): boolean {
-    return part.status === 'unknown' && !hasTerminalEvidence(part)
-}
-
-/**
- * 本地回灌/执行产生的 unknown/failed/cancelled，未带任何结局/决策证据 —— 不是后端权威终态。
- *
- * <p>这类段不得覆盖历史真实 pending/running，也不能在没胜出时删占位账。
- */
-function isUnprovenLocalTerminal(part: ToolPart): boolean {
-    return (part.status === 'unknown' || part.status === 'failed' || part.status === 'cancelled')
-        && !hasTerminalEvidence(part)
 }
 
 /**
@@ -3944,119 +3230,8 @@ function applyFrameToPartsAndClearPlaceholder(message: ChatMessage, frame: SseFr
     }
 }
 
-/**
- * 刷新合并：pending(0) < 历史占位(1) < running(2) < 服务端/镜像终态(3)。
- *
- * <p>占位档只在 `status === 'unknown'` 时生效；镜像的 running/真终态可覆盖占位，但镜像的
- * pending 不能凭占位值复活一张可能已经过期的 HITL 卡（真挂起由 runs/current 快照重建）。
- */
-function toolStatusRank(status: ToolRunStatus, placeholder = false): number {
-    if (placeholder && status === 'unknown') {
-        return 1
-    }
-    if (status === 'running') {
-        return 2
-    }
-    if (status === 'pending') {
-        return 0
-    }
-    return 3
-}
-
-function preferMergedValue<T>(
-    historyValue: T | null | undefined,
-    mirrorValue: T | null | undefined,
-    mirrorWins: boolean
-): T | undefined {
-    const primary = mirrorWins ? mirrorValue : historyValue
-    const secondary = mirrorWins ? historyValue : mirrorValue
-    if (!isNil(primary)) {
-        return primary
-    }
-    if (!isNil(secondary)) {
-        return secondary
-    }
-    return undefined
-}
-
-/**
- * 刷新合并：按 toolCallId 对账**同一张卡**的历史段与镜像段。
- *
- * <p>状态单调：历史/服务端已终态时旧镜像的 pending/running 不得盖回；镜像已终态（例如已执行完
- * 但历史快照还停在 pending）时保留镜像新态。镜像侧无 outcome/decision/decidedAt/submittedValues
- * 的 unknown/failed/cancelled 视为未受理/未决，不得覆盖历史真实 pending/running，
- * 未胜出时也不得清理占位账。其余字段（result/decision/decidedAt/submittedValues 等）跟随
- * **状态胜者**取值，胜者缺值才回落到另一侧；`requiresAction` 只在 pending 段上保留
- * （running 是执行中，终态一律不挂起）。
- */
-function syncHistoryPlaceholderStatus(
-    target: ToolPart,
-    sourceUnproven: boolean,
-    mirrorWins: boolean,
-    targetPlaceholder: boolean,
-    status: ToolPart['status']
-): void {
-    if (sourceUnproven) {
-        if (targetPlaceholder) {
-            if (status === 'unknown') {
-                historyPlaceholderStatusIds.add(target.toolCallId)
-            } else {
-                historyPlaceholderStatusIds.delete(target.toolCallId)
-            }
-        }
-    } else if (mirrorWins) {
-        historyPlaceholderStatusIds.delete(target.toolCallId)
-    } else if (targetPlaceholder && status === 'unknown') {
-        historyPlaceholderStatusIds.add(target.toolCallId)
-    } else {
-        historyPlaceholderStatusIds.delete(target.toolCallId)
-    }
-}
-
 /** 历史工具段缺 name 时的占位；合并时允许被镜像的真实 name 覆盖。 */
 const HISTORY_UNKNOWN_TOOL_NAME = '未知工具'
-
-function mergeToolPartFields(target: ToolPart, source: ToolPart, mirrorWins: boolean, status: ToolPart['status']): void {
-    // args 跟随状态胜者；空串/空白视为占位，不得用它反写对方的真实 args。
-    const mirrorArgs = isEmpty(trim(source.args)) ? undefined : source.args
-    const historyArgs = isEmpty(trim(target.args)) ? undefined : target.args
-    target.args = mirrorWins
-        ? (mirrorArgs ?? historyArgs ?? target.args)
-        : (historyArgs ?? mirrorArgs ?? target.args)
-    // name 同理：镜像的占位名（空/空白/“未知工具”）不得覆盖历史真实名；历史仍是占位时由镜像补真实名。
-    const sourceName = trim(source.name)
-    const mirrorName = isEmpty(sourceName) || sourceName === HISTORY_UNKNOWN_TOOL_NAME ? undefined : sourceName
-    const targetName = trim(target.name)
-    if ((mirrorWins || isEmpty(targetName) || targetName === HISTORY_UNKNOWN_TOOL_NAME) && !isNil(mirrorName)) {
-        target.name = mirrorName
-    }
-    if (target.kind2 === 'UNKNOWN' && source.kind2 !== 'UNKNOWN') {
-        target.kind2 = source.kind2
-    }
-    target.result = preferMergedValue(target.result, source.result, mirrorWins)
-    target.reason = preferMergedValue(target.reason, source.reason, mirrorWins)
-    target.userTextCode = preferMergedValue(target.userTextCode, source.userTextCode, mirrorWins)
-    target.userTextArgs = preferMergedValue(target.userTextArgs, source.userTextArgs, mirrorWins)
-    target.target = preferMergedValue(target.target, source.target, mirrorWins)
-    target.decision = preferMergedValue(target.decision, source.decision, mirrorWins)
-    target.decidedAt = preferMergedValue(target.decidedAt, source.decidedAt, mirrorWins)
-    target.submittedValues = preferMergedValue(target.submittedValues, source.submittedValues, mirrorWins)
-    target.exportFilterDraft = preferMergedValue(target.exportFilterDraft, source.exportFilterDraft, mirrorWins)
-    target.outcome = preferMergedValue(target.outcome, source.outcome, mirrorWins)
-    target.resultView = preferMergedValue(target.resultView, source.resultView, mirrorWins)
-    target.truncated = preferMergedValue(target.truncated, source.truncated, mirrorWins)
-    target.noticeCode = preferMergedValue(target.noticeCode, source.noticeCode, mirrorWins)
-    target.originalChars = preferMergedValue(target.originalChars, source.originalChars, mirrorWins)
-    target.returnedChars = preferMergedValue(target.returnedChars, source.returnedChars, mirrorWins)
-    target.strategy = preferMergedValue(target.strategy, source.strategy, mirrorWins)
-    target.preflight = preferMergedValue(target.preflight, source.preflight, mirrorWins)
-    target.irreversible = preferMergedValue(target.irreversible, source.irreversible, mirrorWins)
-    target.timeoutSeconds = preferMergedValue(target.timeoutSeconds, source.timeoutSeconds, mirrorWins)
-    target.expiresAt = preferMergedValue(target.expiresAt, source.expiresAt, mirrorWins)
-    target.atMs = preferMergedValue(target.atMs, source.atMs, mirrorWins)
-    target.messageId = target.messageId ?? source.messageId
-    target.requiresAction = status === 'pending' && (target.requiresAction || source.requiresAction)
-}
 
 function canApplyGenericToolTerminal(
     item: ChatMessage,
@@ -4093,565 +3268,6 @@ function canApplyGenerativeToolTerminal(
         : {...part, requiresAction: false, status: mapped})
     deriveProjections(item)
     return mapped !== null
-}
-
-function mergeToolPartState(target: ToolPart, source: ToolPart): void {
-    const targetPlaceholder = isHistoryPlaceholderStatus(target.toolCallId, target.status)
-    const sourceUnproven = isInheritedPlaceholderLike(source) || isUnprovenLocalTerminal(source)
-    const unprovenBlocks = sourceUnproven && (target.status === 'pending' || target.status === 'running')
-    const mirrorWins = !unprovenBlocks && toolStatusRank(source.status) > toolStatusRank(target.status, targetPlaceholder)
-    const status = mirrorWins ? source.status : target.status
-    target.status = status
-    syncHistoryPlaceholderStatus(target, sourceUnproven, mirrorWins, targetPlaceholder, status)
-    if (!sourceUnproven || mirrorWins) {
-        mergeToolPartFields(target, source, mirrorWins, status)
-    }
-}
-
-function hasOutcomeMarkers(message: ChatMessage): boolean {
-    return message.errorCard != null || message.code != null
-        || defaultTo(message.unconfirmed, false) || defaultTo(message.transcriptDegraded, false) || defaultTo(message.recoveryGap, false)
-}
-
-function isSameUserRound(historical: ChatMessage[], mirrorMessages: ChatMessage[]): boolean {
-    const mirrorUser = findLast(mirrorMessages, (item) => item.role === 'user')
-    const historyUser = findLast(historical, (item) => item.role === 'user')
-    return mirrorUser !== undefined && historyUser !== undefined
-        && normalizeUserText(messageText(mirrorUser)) === normalizeUserText(messageText(historyUser))
-}
-
-function mirrorOutcomePair(
-    historical: ChatMessage[],
-    mirrorMessages: ChatMessage[]
-): { tail: ChatMessage; target: ChatMessage } | null {
-    const tail = last(mirrorMessages)
-    if (!tail || tail.role !== 'assistant' || !isString(tail.runId) || isEmpty(tail.runId)) {
-        return null
-    }
-    if (!hasOutcomeMarkers(tail)) {
-        return null
-    }
-    const target = last(historical)
-    if (!target || target.role !== 'assistant') {
-        return null
-    }
-    const targetRunId = isString(target.runId) && !isEmpty(target.runId) ? target.runId : null
-    if (targetRunId !== null && targetRunId !== tail.runId) {
-        return null
-    }
-    return isSameUserRound(historical, mirrorMessages) ? {tail, target} : null
-}
-
-function copyMirrorOutcomeMarkers(target: ChatMessage, tail: ChatMessage): void {
-    if (tail.recoveryGapReason === 'archive-window') {
-        target.recoveryGap = true
-        target.recoveryGapReason = 'archive-window'
-    }
-    if (defaultTo(tail.transcriptDegraded, false)) {
-        target.transcriptDegraded = true
-        target.unconfirmed = false
-        clearTranscriptErrorPresentation(target)
-        if (isNil(target.errorCard) && tail.errorCard != null && !isTranscriptErrorCode(tail.errorCard.baseCode)) {
-            target.errorCard = tail.errorCard
-        }
-        if (isNil(target.code) && tail.code != null && !isTranscriptErrorCode(tail.code)) {
-            target.code = tail.code
-        }
-        if (defaultTo(tail.recoveryGap, false)) {
-            target.recoveryGap = true
-        }
-        return
-    }
-    if (defaultTo(tail.unconfirmed, false)) {
-        target.unconfirmed = true
-    }
-    if (hasOutcomeMarkers(target)) {
-        return
-    }
-    if (tail.errorCard != null) {
-        target.errorCard = tail.errorCard
-    }
-    if (tail.code != null) {
-        target.code = tail.code
-    }
-    if (defaultTo(tail.recoveryGap, false)) {
-        target.recoveryGap = true
-    }
-}
-
-type MirrorTextPart = Extract<MessagePart, { kind: 'text' } | { kind: 'reasoning' }>
-
-function partSeq(part: MessagePart): string | null {
-    return isString(part.seq) ? part.seq : null
-}
-
-function partEntryId(part: MessagePart): string | null {
-    return isString(part.entryId) && !isEmpty(part.entryId) ? part.entryId : null
-}
-
-/**
- * 新助手消息的**空流占位段**（`appendAssistantMessage` 的起手段）：无 seq、无内容、无身份。
- * 整体替换时丢弃它不构成"删掉已收到的内容"，不得据此把合并判成失败关闭。
- */
-function isBlankStreamPlaceholder(part: MessagePart): boolean {
-    return (part.kind === 'text' || part.kind === 'reasoning')
-        && isEmpty(part.text) && partSeq(part) === null
-}
-
-/**
- * 权威快照 parts 与本地 post-`coveredSeq` live 段的合并（纯函数，供快照恢复使用）。
- *
- * <p>口径（架构 §5.1/§5.2）：`coveredSeq` 以内以快照为唯一事实；该点之后只保留**当前 run**
- * 已按递增序号接收的 live 段，按 seq/toolCallId 与快照确定性去重（快照为权威，回执字段不被旧段覆盖）。
- * 任一旧段无序号、序号乱序、跨 run 或同身份内容冲突 ⇒ 返回 `null`，调用方保留原现场与连接并失败关闭，
- * 不允许猜测拼接，也不回退 history。新助手消息的空流占位段（无 seq、无内容）不算旧内容，整体替换时直接丢弃。
- */
-function mergeSnapshotPartsWithLive(nextParts: MessagePart[], oldParts: MessagePart[], coveredSeq: string,
-                                    runId: string, hostRunId: string | undefined): MessagePart[] | null {
-    if (hostRunId !== undefined && !isEmpty(hostRunId) && hostRunId !== runId) {
-        return null
-    }
-    const live: MessagePart[] = []
-    for (const part of oldParts) {
-        if (isBlankStreamPlaceholder(part)) {
-            continue
-        }
-        const seq = partSeq(part)
-        if (seq === null) {
-            return null
-        }
-        if (compareSeq(seq, coveredSeq) <= 0) {
-            continue
-        }
-        const previous = isEmpty(live) ? null : partSeq(live[size(live) - 1])
-        if (previous !== null && compareSeq(seq, previous) < 0) {
-            return null
-        }
-        const snapshotCounterpart = part.kind === 'tool'
-            ? nextParts.find((candidate) => candidate.kind === 'tool' && candidate.toolCallId === part.toolCallId)
-            : nextParts.find((candidate) => candidate.kind === part.kind && partSeq(candidate) === seq)
-        if (snapshotCounterpart !== null && snapshotCounterpart !== undefined) {
-            if (part.kind !== 'tool' && (snapshotCounterpart as {text: string}).text !== (part as {text: string}).text) {
-                return null
-            }
-            // 快照已覆盖同身份段（同序号重放 / 同 toolCallId 的工具更新）：快照为权威，跳过旧段。
-            continue
-        }
-        live.push(part)
-    }
-    return [...nextParts, ...live]
-}
-
-function isCompatiblePersistentEntry(left: MessagePart, right: MessagePart): boolean {
-    const leftEntryId = partEntryId(left)
-    const rightEntryId = partEntryId(right)
-    return leftEntryId === null || rightEntryId === null || leftEntryId === rightEntryId
-}
-
-function mirrorLegacyTextCandidates(pool: MirrorTextPart[], source: MirrorTextPart): MirrorTextPart[] {
-    if (partSeq(source) === null) {
-        return []
-    }
-    return pool.filter((part) => part.kind === source.kind && partSeq(part) === null
-        && part.text === source.text && isCompatiblePersistentEntry(part, source))
-}
-
-function mirrorTextFrameCandidates(pool: MirrorTextPart[], source: MirrorTextPart): MirrorTextPart[] {
-    const seq = partSeq(source)
-    return seq === null ? [] : pool.filter((part) => part.kind === source.kind && partSeq(part) === seq)
-}
-
-function mirrorTextCandidates(pool: MirrorTextPart[], source: MirrorTextPart): MirrorTextPart[] {
-    return mirrorTextFrameCandidates(pool, source).filter((part) => isCompatiblePersistentEntry(part, source))
-}
-
-function mergeMirrorTextPart(target: MirrorTextPart, source: MirrorTextPart): boolean {
-    const sourceExtendsTarget = startsWith(source.text, target.text)
-    if (!sourceExtendsTarget && !startsWith(target.text, source.text)) {
-        return false
-    }
-    if (partEntryId(target) === null && partEntryId(source) !== null) {
-        target.entryId = source.entryId
-    }
-    if (sourceExtendsTarget) {
-        target.text = source.text
-        target.streaming = source.streaming
-        if (target.kind === 'reasoning' && source.kind === 'reasoning') {
-            target.startedAt = source.startedAt ?? target.startedAt
-            target.endedAt = source.endedAt ?? target.endedAt
-            target.lastFrameAt = source.lastFrameAt ?? target.lastFrameAt
-            target.lastFrameLocalAt = source.lastFrameLocalAt ?? target.lastFrameLocalAt
-        }
-    }
-    return true
-}
-
-function insertMirrorPart(parts: MessagePart[], addition: MessagePart, previousAnchor: MessagePart | null): void {
-    const seq = partSeq(addition)
-    if (seq !== null) {
-        const nextIndex = parts.findIndex((part) => {
-            const candidateSeq = partSeq(part)
-            return candidateSeq !== null && compareSeq(candidateSeq, seq) > 0
-        })
-        if (nextIndex >= 0) {
-            parts.splice(nextIndex, 0, addition)
-        } else {
-            parts.push(addition)
-        }
-        return
-    }
-    const previousIndex = previousAnchor === null ? -1 : parts.indexOf(previousAnchor)
-    if (previousIndex >= 0) {
-        parts.splice(previousIndex + 1, 0, addition)
-        return
-    }
-    parts.push(addition)
-}
-
-/** 保留唯一 parts；镜像内部按 seq/锚点插入，history 只吸收顺序可证明的新段。 */
-function canMergeMirrorRoundParts(
-    target: ChatMessage,
-    source: ChatMessage,
-    historyAuthoritative = true,
-    roundToolIds?: ReadonlySet<string>
-): boolean {
-    if (isEmpty(target.parts) && isEmpty(source.parts)) {
-        return false
-    }
-    const targetTools = new Map<string, ToolPart>()
-    const mergedParts = [...target.parts]
-    const textPool = target.parts.filter((part): part is MirrorTextPart => part.kind === 'text' || part.kind === 'reasoning')
-    let latestTargetSeq: string | null = null
-    let latestIdentifiedPartIndex = -1
-    target.parts.forEach((part, index) => {
-        latestTargetSeq = maxSeq(latestTargetSeq, partSeq(part))
-        if (part.kind === 'tool' && !targetTools.has(part.toolCallId)) {
-            targetTools.set(part.toolCallId, part)
-        }
-        if (partSeq(part) !== null) {
-            latestIdentifiedPartIndex = index
-        }
-    })
-    const hasLegacyAfterLatestIdentified = target.parts.some((part, index) => index > latestIdentifiedPartIndex
-        && (part.kind === 'text' || part.kind === 'reasoning') && partSeq(part) === null)
-    const sourceLegacyCounts = {
-        text: size(source.parts.filter((part) => part.kind === 'text' && partSeq(part) === null)),
-        reasoning: size(source.parts.filter((part) => part.kind === 'reasoning' && partSeq(part) === null))
-    }
-    let previousAnchor: MessagePart | null = null
-    for (const sourcePart of source.parts) {
-        if (sourcePart.kind === 'event') {
-            const existing = mergedParts.find((part) => part.kind === 'event' && part.eventId === sourcePart.eventId)
-            if (existing) {
-                previousAnchor = existing
-            } else {
-                const addition = {...sourcePart}
-                insertMirrorPart(mergedParts, addition, previousAnchor)
-                previousAnchor = addition
-            }
-            continue
-        }
-        const seq = partSeq(sourcePart)
-        if (sourcePart.kind === 'tool') {
-            const existing = targetTools.get(sourcePart.toolCallId)
-            if (existing) {
-                mergeToolPartState(existing, sourcePart)
-                previousAnchor = existing
-            } else {
-                const addition = {...sourcePart}
-                // 同 run 的其他历史消息已带同一 toolCallId 时不再插卡，避免同轮跨消息重复。
-                if (roundToolIds?.has(addition.toolCallId)) {
-                    continue
-                }
-                if (addition.kind2 === 'UNKNOWN' && isInheritedPlaceholderLike(addition)) {
-                    historyPlaceholderStatusIds.add(addition.toolCallId)
-                } else {
-                    historyPlaceholderStatusIds.delete(addition.toolCallId)
-                }
-                const uncertain = seq === null
-                    || (latestTargetSeq !== null && compareSeq(seq, latestTargetSeq) < 0)
-                if (!historyAuthoritative || !uncertain || hasMirrorPartLocalFacts(sourcePart)) {
-                    insertMirrorPart(mergedParts, addition, previousAnchor)
-                    targetTools.set(addition.toolCallId, addition)
-                    previousAnchor = addition
-                }
-                if (uncertain) {
-                    target.recoveryGap = true
-                }
-            }
-            latestTargetSeq = maxSeq(latestTargetSeq, seq)
-            continue
-        }
-        if (seq === null) {
-            if (isEmpty(sourcePart.text)) {
-                continue
-            }
-            const legacyTargets = textPool.filter((part) => part.kind === sourcePart.kind && partSeq(part) === null)
-            if (size(legacyTargets) === 1 && sourceLegacyCounts[sourcePart.kind] === 1) {
-                const existing = legacyTargets[0] as MirrorTextPart
-                const merged = mergeMirrorTextPart(existing, sourcePart)
-                if (!merged) {
-                    target.recoveryGap = true
-                }
-                if (!merged && !historyAuthoritative) {
-                    const addition = {...sourcePart}
-                    insertMirrorPart(mergedParts, addition, previousAnchor)
-                    textPool.push(addition)
-                    previousAnchor = addition
-                } else {
-                    previousAnchor = existing
-                }
-            } else {
-                if (!historyAuthoritative) {
-                    const addition = {...sourcePart}
-                    insertMirrorPart(mergedParts, addition, previousAnchor)
-                    textPool.push(addition)
-                    previousAnchor = addition
-                }
-                target.recoveryGap = true
-            }
-            continue
-        }
-        const legacyCandidates = mirrorLegacyTextCandidates(textPool, sourcePart)
-        const duplicateMirrorCandidates = size(source.parts.filter((part) => part.kind === sourcePart.kind
-            && partSeq(part) === seq && isCompatiblePersistentEntry(part, sourcePart)))
-        if (size(legacyCandidates) === 1 && duplicateMirrorCandidates === 1) {
-            const existing = legacyCandidates[0] as MirrorTextPart
-            if (mergeMirrorTextPart(existing, sourcePart)) {
-                existing.seq = seq
-                previousAnchor = existing
-                latestTargetSeq = maxSeq(latestTargetSeq, seq)
-                continue
-            }
-        }
-        if (!isEmpty(legacyCandidates)) {
-            target.recoveryGap = true
-        }
-        const sameFrame = mirrorTextFrameCandidates(textPool, sourcePart)
-        const candidates = mirrorTextCandidates(textPool, sourcePart)
-        if (size(candidates) === 1) {
-            const existing = candidates[0] as MirrorTextPart
-            const merged = mergeMirrorTextPart(existing, sourcePart)
-            if (!merged) {
-                target.recoveryGap = true
-            }
-            if (!merged && !historyAuthoritative) {
-                const addition = {...sourcePart}
-                insertMirrorPart(mergedParts, addition, previousAnchor)
-                textPool.push(addition)
-                previousAnchor = addition
-            } else {
-                previousAnchor = existing
-            }
-        } else {
-            const uncertain = !isEmpty(sameFrame) || hasLegacyAfterLatestIdentified
-                || (latestTargetSeq !== null && compareSeq(seq, latestTargetSeq) < 0)
-            if (!historyAuthoritative || !uncertain) {
-                const addition = {...sourcePart}
-                insertMirrorPart(mergedParts, addition, previousAnchor)
-                textPool.push(addition)
-                previousAnchor = addition
-            }
-            if (uncertain) {
-                target.recoveryGap = true
-            }
-        }
-        latestTargetSeq = maxSeq(latestTargetSeq, seq)
-    }
-    target.parts = mergedParts.map((part, seg) => ({...part, seg})) as MessagePart[]
-    deriveProjections(target)
-    return true
-}
-
-/**
- * 刷新合并：历史窗口里是否已有**本轮**用户消息。
- *
- * <p>先按 runId 扫整个窗口。未命中时只认一条窄情形：历史**末条就是一条未答复的 USER**、
- * 它不带别的 runId、且归一化正文与镜像提问相同。历史末条是助手时不看正文；两侧 runId
- * 不同（连续同文的两轮）也不合并。
- */
-function findHistoryRoundUserIndex(
-    historical: ChatMessage[],
-    mirrorUser: ChatMessage,
-    roundRunId: string | null
-): number {
-    if (roundRunId !== null) {
-        for (let index = size(historical) - 1; index >= 0; index -= 1) {
-            const candidate = historical[index]
-            if (candidate?.role === 'user' && candidate.runId === roundRunId) {
-                return index
-            }
-        }
-    }
-    const tailIndex = size(historical) - 1
-    const tail = historical[tailIndex]
-    if (!tail || tail.role !== 'user') {
-        return -1
-    }
-    if (roundRunId !== null && tail.runId && tail.runId !== roundRunId) {
-        return -1
-    }
-    if (mirrorUser.runId && tail.runId && mirrorUser.runId !== tail.runId) {
-        return -1
-    }
-    const tailText = normalizeUserText(messageText(tail))
-    return !isEmpty(tailText) && tailText === normalizeUserText(messageText(mirrorUser))
-        ? tailIndex
-        : -1
-}
-
-/**
- * 镜像工具段是否带“历史不可能携带”的本地事实；这类段即使 seq 缺失也必须保留，不能以顺序不确定为由丢弃。
- */
-function hasMirrorPartLocalFacts(part: ToolPart): boolean {
-    return part.submittedValues !== undefined || part.exportFilterDraft !== undefined
-        || part.decision !== undefined || part.decidedAt !== undefined
-}
-
-/**
- * 镜像段上只在本地产生的已决/编辑事实（提交值、筛选草稿、决策与时刻）。
- *
- * <p>历史载荷只在 FRONTEND 条目投影 `submittedValues`，且结算前仍是旧 args —— 这些事实
- * 若因"历史已有同 toolCallId"就被判成已覆盖，刷新后筛选卡会丢提交值/草稿、确认卡会重新开放。
- */
-function hasMirrorPartExtraLocalFacts(mirrorPart: ToolPart, targetPart: ToolPart | undefined): boolean {
-    if (!targetPart) {
-        return true
-    }
-    return (mirrorPart.submittedValues !== undefined && targetPart.submittedValues === undefined)
-        || (mirrorPart.exportFilterDraft !== undefined && targetPart.exportFilterDraft === undefined)
-        || (mirrorPart.decision !== undefined && targetPart.decision === undefined)
-        || (mirrorPart.decidedAt !== undefined && targetPart.decidedAt === undefined)
-}
-
-/**
- * 工具段“已覆盖”判定：历史必须不落后于镜像 —— 状态秩不低于镜像、镜像有结果/参数时历史不得缺失或不同。
- *
- * <p>只看本地事实存在与否会把 pending/旧 args 的历史段误判成“已覆盖”，从而跳过合并，
- * 让旧状态压过镜像里更新的成功态。
- */
-function isMirrorToolCovered(targetTool: ToolPart | undefined, mirrorTool: ToolPart): boolean {
-    if (!targetTool) {
-        return false
-    }
-    if (hasMirrorPartExtraLocalFacts(mirrorTool, targetTool)) {
-        return false
-    }
-    const targetPlaceholder = isHistoryPlaceholderStatus(targetTool.toolCallId, targetTool.status)
-    if (toolStatusRank(targetTool.status, targetPlaceholder) < toolStatusRank(mirrorTool.status)) {
-        return false
-    }
-    if (!isNil(mirrorTool.result) && isNil(targetTool.result)) {
-        return false
-    }
-    if (!isNil(mirrorTool.args) && !isNil(targetTool.args) && mirrorTool.args !== targetTool.args) {
-        return false
-    }
-    return true
-}
-
-/**
- * 有 part 身份时按 part 判断覆盖；镜像没有 part 身份时仅用正文前缀判断版本新旧，且不据此创建 part。
- *
- * <p>工具段覆盖边界：本地事实（submittedValues/exportFilterDraft/decision/decidedAt）存在即未覆盖；
- * 否则还要求历史状态秩不低于镜像、镜像有 result 时历史不为空、双方 args 均非空时一致。
- * 文本段仍按 seq/正文前缀判断，不在此处重排。
- *
- * <p>例外：镜像工具段带历史不可能携带的本地事实（`submittedValues` / `exportFilterDraft` /
- * `decision` / `decidedAt`）而历史对应段缺失时判未覆盖 —— 结构覆盖不等于内容覆盖；直接走合并让
- * `mergeToolPartFields` 带走这些事实。否则刷新对账会跳过合并，随后镜像回写就把已提交值/草稿/裁决
- * 抹掉（#6）。已决段上的残留草稿同样按本地事实处理：合并按状态序 target-wins，不会覆盖权威值。
- */
-function hasHistoryCoveredMirrorRound(target: ChatMessage, mirror: ChatMessage): boolean {
-    if (!defaultTo(target.done, false) || target.streaming) {
-        return false
-    }
-    const toolParts = new Map<string, ToolPart>()
-    for (const part of target.parts) {
-        if (part.kind === 'tool' && !toolParts.has(part.toolCallId)) {
-            toolParts.set(part.toolCallId, part)
-        }
-    }
-    const textPool = target.parts.filter((part): part is MirrorTextPart => part.kind === 'text' || part.kind === 'reasoning')
-    const legacyTextCovered = startsWith(messageText(target), messageText(mirror))
-        && startsWith(target.reasoning, mirror.reasoning)
-    return mirror.parts.every((part) => {
-        if (part.kind === 'event') {
-            return true
-        }
-        if (part.kind === 'tool') {
-            return isMirrorToolCovered(toolParts.get(part.toolCallId), part)
-        }
-        if (partSeq(part) === null) {
-            return legacyTextCovered
-        }
-        const candidates = mirrorTextCandidates(textPool, part)
-        return size(candidates) === 1 && startsWith((candidates[0] as MirrorTextPart).text, part.text)
-    })
-}
-
-/** 刷新合并：同一 run 的全部历史助手，保持原消息与段落顺序。 */
-function isSameRoundAssistant(message: ChatMessage, roundRunId: string | null): boolean {
-    return message?.role === 'assistant' && (message.runId ?? null) === roundRunId
-}
-
-function roundAssistantMessages(
-    historical: ChatMessage[],
-    historyUserIndex: number,
-    roundRunId: string | null
-): ChatMessage[] {
-    const matched = historical.filter((message) => isSameRoundAssistant(message, roundRunId))
-    if (roundRunId === null || !isEmpty(matched) || historyUserIndex < 0) {
-        return matched
-    }
-    const legacy: ChatMessage[] = []
-    for (let index = historyUserIndex + 1; index < size(historical); index += 1) {
-        const message = historical[index]
-        if (!message) {
-            continue
-        }
-        if (message.role === 'user') {
-            break
-        }
-        if (isSameRoundAssistant(message, null)) {
-            legacy.push(message)
-        }
-    }
-    return legacy
-}
-
-/**
- * 刷新合并：没有 runId 命中时，用 toolCallId 反查同一轮的历史助手消息。
- *
- * <p>toolCallId 由后端生成且跨轮不复用 ⇒ 同 id 工具段是同一轮的强证据，不依赖回答正文。
- */
-function assistantMessageByToolCallId(
-    historical: ChatMessage[],
-    source: ChatMessage
-): ChatMessage | null {
-    const ids = new Set<string>()
-    for (const part of source.parts) {
-        if (part.kind === 'tool') {
-            ids.add(part.toolCallId)
-        }
-    }
-    if (isEmpty(ids)) {
-        return null
-    }
-    for (let index = size(historical) - 1; index >= 0; index -= 1) {
-        const message = historical[index]
-        if (message?.role === 'assistant'
-            && message.parts.some((part) => part.kind === 'tool' && ids.has(part.toolCallId))) {
-            return message
-        }
-    }
-    return null
-}
-
-/** 轮次快照状态是否已终态（`/runs/current` 的 `snapshotStatus` 口径）。 */
-function isTerminalRunStatus(status: string | null | undefined): boolean {
-    const normalized = toUpper(status ?? '')
-    return normalized === 'DONE' || normalized === 'FAILED' || normalized === 'CANCELLED' || normalized === 'REJECTED'
 }
 
 /** 历史消息 type → 展示角色。 */
@@ -4861,20 +3477,6 @@ function isFrameDecidedPendingStatus(status: PendingToolCall['status'] | ToolRun
     return status === 'succeeded' || status === 'rejected' || status === 'blocked'
         || status === 'expired' || status === 'cancelled'
         || status === 'unknown' || status === 'failed' || status === 'skipped'
-}
-
-/**
- * 快照条目是否证明「本轮仍在等**本页签**的动作」（= 服务端会按 park 收流）。
- *
- * <p>自动前端工具（`navigate_to` 等）没有可重建的卡，但请求帧已发、后端正等这一条的回灌 ——
- * 不算它，`resumeSnapshotStream` 就会按"无人在等"建连：服务端 park 收流后这条正常收尾被判成
- * 断流（误报"结果可能不完整"），且挂起态被判成空闲。
- *
- * <p>`req` 不为 true 不计入：请求帧还没发（或旧载荷缺键）时后端可能仍在跑工具，此时的断流要保留
- * 自动重连（sse 的 `awaitingInput` 会关掉重连）。BACKEND 条目后端直接执行，同样不计入。
- */
-function isAwaitingClientEntry(entry: AiRunCurrentEntry): boolean {
-    return entry.entryStatus === 'PENDING' && defaultTo(entry.req, false) && entry.kind !== 'BACKEND'
 }
 
 /**
@@ -5229,6 +3831,638 @@ function authoritativeTaskFromAck(ack: unknown, forTask: string): Task | null {
     return null
 }
 
+// ── B6 Batch2B：会话级只读首屏 / Snapshot / Delta 投影辅助 ──────────────────────────
+
+type ConversationDeltaSource = 'live' | 'archive'
+interface ConversationPartBufferState {
+    confirmed: string
+    buffer: string
+}
+const conversationResnapshotInFlight = new WeakMap<object, Promise<boolean>>()
+const conversationFullReplayMessages = new WeakMap<object, Set<string>>()
+const conversationFirstScreenInFlight = new WeakMap<object, {
+    sessionId: string
+    generation: number
+    promise: Promise<boolean>
+}>()
+const conversationPartBuffers = new WeakMap<object, Map<string, ConversationPartBufferState>>()
+const conversationBufferedDeltaSources = new WeakMap<object, Map<string, ConversationDeltaSource>>()
+
+function conversationPartKey(messageId: string, partId: string): string {
+    return `${messageId}\u0000${partId}`
+}
+
+function conversationPartBufferMap(store: object): Map<string, ConversationPartBufferState> {
+    let map = conversationPartBuffers.get(store)
+    if (map === undefined) {
+        map = new Map()
+        conversationPartBuffers.set(store, map)
+    }
+    return map
+}
+
+function clearConversationPartBuffersForMessage(store: object, messageId: string): void {
+    const map = conversationPartBuffers.get(store)
+    if (map === undefined) {
+        return
+    }
+    const prefix = `${messageId}\u0000`
+    for (const key of [...map.keys()]) {
+        if (startsWith(key, prefix)) {
+            map.delete(key)
+        }
+    }
+}
+
+function conversationDeltaBufferKey(delta: ConversationDelta): string {
+    return `${conversationSeqText(delta.version) ?? ''}:${conversationSeqText(delta.eventSeq) ?? ''}:${delta.runId}`
+}
+
+function rememberBufferedDeltaSource(store: object, delta: ConversationDelta, source: ConversationDeltaSource): void {
+    let map = conversationBufferedDeltaSources.get(store)
+    if (map === undefined) {
+        map = new Map()
+        conversationBufferedDeltaSources.set(store, map)
+    }
+    map.set(conversationDeltaBufferKey(delta), source)
+}
+
+function bufferedDeltaSourceOf(store: object, delta: ConversationDelta): ConversationDeltaSource {
+    return conversationBufferedDeltaSources.get(store)?.get(conversationDeltaBufferKey(delta)) ?? 'archive'
+}
+
+function clearConversationDeltaSources(store: object): void {
+    conversationBufferedDeltaSources.delete(store)
+}
+
+const CONVERSATION_LEGACY_FRAME_KINDS = new Set<string>([
+    'start', 'context', 'message_start', 'delta', 'message_end', 'tool_start', 'tool_result',
+    'confirm_request', 'confirm_decision', 'frontend_tool_request', 'frontend_tool_result',
+    'suspended', 'heartbeat', 'retry', 'done', 'error'
+])
+let conversationStreamHandle: {sessionId: string; close: () => void} | null = null
+let conversationStreamGeneration = 0
+
+function conversationSeqNext(seq: string): string {
+    try {
+        return (BigInt(seq) + 1n).toString()
+    } catch {
+        return seq
+    }
+}
+
+function conversationJsonRecord(raw: string): Record<string, unknown> | null {
+    if (isEmpty(trim(raw))) {
+        return null
+    }
+    try {
+        const parsed: unknown = JSON.parse(raw)
+        return isObjectLike(parsed) && !isArray(parsed) ? parsed as Record<string, unknown> : null
+    } catch (error) {
+        logCaughtError(error, 'stores/ai.ts:conversationJsonRecord')
+        return null
+    }
+}
+
+function conversationRoleOf(role: unknown): ChatMessage['role'] {
+    const upper = isString(role) ? toUpper(trim(role)) : ''
+    if (upper === 'USER') {
+        return 'user'
+    }
+    if (upper === 'SYSTEM') {
+        return 'system'
+    }
+    return 'assistant'
+}
+
+function conversationToolKindOf(value: unknown): ToolPart['kind2'] {
+    const upper = isString(value) ? toUpper(trim(value)) : ''
+    if (upper === 'CONFIRM') {
+        return 'CONFIRM'
+    }
+    if (upper === 'FRONTEND' || upper.includes('FORM') || upper.includes('SELECTION') || upper.includes('FILTER')) {
+        return 'FRONTEND'
+    }
+    if (upper === 'BACKEND') {
+        return 'BACKEND'
+    }
+    return 'UNKNOWN'
+}
+
+function conversationDecisionOf(value: unknown): ToolPart['decision'] | undefined {
+    const lower = isString(value) ? toLower(trim(value)) : ''
+    if (lower === 'approved' || lower === 'approve') {
+        return 'approved'
+    }
+    if (lower === 'rejected' || lower === 'reject') {
+        return 'rejected'
+    }
+    if (lower === 'cancel' || lower === 'cancelled' || lower === 'canceled') {
+        return 'cancel'
+    }
+    return undefined
+}
+
+function conversationToolStatusOf(
+    state: Record<string, unknown> | undefined,
+    outcome: unknown,
+    status: unknown,
+    fallback: ToolRunStatus | undefined
+): ToolRunStatus {
+    const statusDerived = state?.status !== undefined ? historyToolCallStatus(state.status) : null
+    const outcomeDerived = state?.outcome !== undefined ? outcomeStatus(state.outcome) : null
+    const keepEntryStatus = statusDerived === 'pending'
+        || (statusDerived === 'running' && outcomeDerived === 'unknown')
+    const mapped = keepEntryStatus ? statusDerived : outcomeDerived ?? statusDerived
+    if (mapped !== null) {
+        return mapped
+    }
+    const payloadOutcome = outcomeStatus(outcome)
+    if (payloadOutcome !== null) {
+        return payloadOutcome
+    }
+    const payloadStatus = historyToolCallStatus(status)
+    if (payloadStatus !== null) {
+        return payloadStatus
+    }
+    return fallback ?? 'unknown'
+}
+
+function conversationCardStatusOf(card: ConversationPendingCard): ToolRunStatus {
+    const raw = toUpper(trim(card.status))
+    const mapped = historyToolCallStatus(raw)
+    let status: ToolRunStatus
+    switch (raw) {
+        case 'PENDING':
+            status = 'pending'
+            break
+        case 'APPROVED':
+        case 'RUNNING':
+            status = 'running'
+            break
+        case 'EXECUTED':
+        case 'COMPLETED':
+        case 'DONE':
+            status = 'succeeded'
+            break
+        case 'REJECTED':
+        case 'REJECTED_ARGUMENTS':
+            status = 'rejected'
+            break
+        case 'CANCELLED':
+        case 'CANCELED':
+        case 'FRONTEND_CANCELLED':
+            status = 'cancelled'
+            break
+        case 'BLOCKED':
+            status = 'blocked'
+            break
+        case 'TIMEOUT':
+        case 'EXPIRED':
+            status = 'expired'
+            break
+        case 'FAILED':
+        case 'ERROR':
+            status = 'failed'
+            break
+        case 'SKIPPED':
+            status = 'skipped'
+            break
+        default:
+            status = mapped ?? 'pending'
+            break
+    }
+    const decision = conversationDecisionOf(card.decision)
+    if (decision === 'rejected' && status === 'pending') {
+        return 'rejected'
+    }
+    if (decision === 'cancel' && status === 'pending') {
+        return 'cancelled'
+    }
+    return status
+}
+
+function applyConversationToolState(part: ToolPart, state: Record<string, unknown> | undefined): void {
+    if (state === undefined) {
+        return
+    }
+    const decision = conversationDecisionOf(state.decision)
+    if (decision !== undefined) {
+        part.decision = decision
+    }
+    const decidedAt = toSafeEpochMs(state.decidedAt as number | string | null | undefined)
+    if (decidedAt !== null) {
+        part.decidedAt = decidedAt
+    }
+    if (isObjectLike(state.target) && !isArray(state.target)) {
+        part.target = state.target as Record<string, unknown>
+    }
+    if (state.preflight !== undefined && state.preflight !== null) {
+        part.preflight = state.preflight as ToolPart['preflight']
+    }
+    if (isString(state.userTextCode) || state.userTextCode === null) {
+        part.userTextCode = state.userTextCode as string | null
+    }
+    if (isObjectLike(state.userTextArgs) && !isArray(state.userTextArgs)) {
+        part.userTextArgs = state.userTextArgs as Record<string, unknown>
+    }
+    if (isString(state.outcome) && (outcomeStatus(state.outcome) !== null)) {
+        part.outcome = state.outcome as ToolOutcome
+    }
+    if (state.submittedValues !== undefined && state.submittedValues !== null) {
+        if (isString(state.submittedValues)) {
+            const parsed = submittedValuesFromResult(part.name, state.submittedValues)
+            if (parsed !== null) {
+                part.submittedValues = parsed
+            }
+        } else if (isObjectLike(state.submittedValues) && !isArray(state.submittedValues)) {
+            part.submittedValues = state.submittedValues as Record<string, unknown>
+        }
+    }
+}
+
+function applyConversationToolResultPayload(part: ToolPart, payload: Record<string, unknown>, rawPayload: string): void {
+    if (isString(payload.responseData)) {
+        part.result = payload.responseData
+    } else if (isString(payload.result)) {
+        part.result = payload.result
+    } else if (isEmpty(trim(rawPayload))) {
+        part.result = null
+    } else {
+        part.result = rawPayload
+    }
+    if (isString(payload.userTextCode) || payload.userTextCode === null) {
+        part.userTextCode = payload.userTextCode as string | null
+    }
+    if (isObjectLike(payload.userTextArgs) && !isArray(payload.userTextArgs)) {
+        part.userTextArgs = payload.userTextArgs as Record<string, unknown>
+    }
+    if (isObjectLike(payload.target) && !isArray(payload.target)) {
+        part.target = payload.target as Record<string, unknown>
+    }
+    if (payload.truncated === true) {
+        part.truncated = true
+    }
+    if (isString(payload.noticeCode)) {
+        part.noticeCode = payload.noticeCode as TruncationNoticeCode
+    }
+    if (isNumber(payload.originalChars)) {
+        part.originalChars = payload.originalChars
+    }
+    if (isNumber(payload.returnedChars)) {
+        part.returnedChars = payload.returnedChars
+    }
+    if (isString(payload.strategy) || payload.strategy === null) {
+        part.strategy = payload.strategy as string | null
+    }
+    if (isObjectLike(payload.resultView) && !isArray(payload.resultView)) {
+        part.resultView = payload.resultView as ToolPart['resultView']
+    }
+    if (isString(payload.outcome) && outcomeStatus(payload.outcome) !== null) {
+        part.outcome = payload.outcome as ToolOutcome
+    }
+}
+
+function conversationMessageToChat(view: ConversationViewMessage, snapshotActiveRunId: string | null): ChatMessage {
+    const metadata = isObjectLike(view.metadata) && !isArray(view.metadata) ? view.metadata : {}
+    const statesRaw = metadata.toolCallStates
+    const states = isObjectLike(statesRaw) && !isArray(statesRaw)
+        ? statesRaw as Record<string, Record<string, unknown>>
+        : {}
+    const role = conversationRoleOf(view.role)
+    const messageId = view.messageId
+    let runId: string | undefined
+    if (isString(metadata.runId) && !isEmpty(metadata.runId)) {
+        runId = metadata.runId
+    } else if (startsWith(messageId, 'assistant-') && messageId.length > 'assistant-'.length) {
+        runId = messageId.slice('assistant-'.length)
+    } else if (role === 'assistant' && toUpper(view.status) === 'STREAMING'
+        && isString(snapshotActiveRunId) && !isEmpty(snapshotActiveRunId)) {
+        runId = snapshotActiveRunId
+    }
+    const parts: MessagePart[] = []
+    let seg = 0
+    const reasoningContent = isString(metadata.reasoningContent) ? metadata.reasoningContent : ''
+    const hasReasoningPart = view.parts.some((part) => toLower(part.kind) === 'reasoning' || toLower(part.kind) === 'thinking')
+    if (!isEmpty(trim(reasoningContent)) && !hasReasoningPart) {
+        parts.push({
+            kind: 'reasoning',
+            seg: seg++,
+            partId: `${messageId}:reasoning`,
+            text: reasoningContent,
+            streaming: false
+        })
+    }
+    for (const viewPart of view.parts) {
+        const kind = toLower(viewPart.kind)
+        if (kind === 'text') {
+            parts.push({
+                kind: 'text',
+                seg: seg++,
+                partId: viewPart.partId,
+                text: viewPart.payload,
+                streaming: viewPart.open && !viewPart.closed
+            })
+            continue
+        }
+        if (kind === 'reasoning' || kind === 'thinking') {
+            parts.push({
+                kind: 'reasoning',
+                seg: seg++,
+                partId: viewPart.partId,
+                text: viewPart.payload,
+                streaming: viewPart.open && !viewPart.closed
+            })
+            continue
+        }
+        if (kind === 'event') {
+            const payload = conversationJsonRecord(viewPart.payload)
+            if (payload !== null && payload.eventType === 'compaction' && isString(payload.eventId)) {
+                parts.push({
+                    kind: 'event',
+                    seg: seg++,
+                    partId: viewPart.partId,
+                    eventType: 'compaction',
+                    eventId: payload.eventId,
+                    ...(isNumber(payload.atMs) ? {atMs: payload.atMs} : {}),
+                    ...(isString(payload.anchorToolCallId) ? {anchorToolCallId: payload.anchorToolCallId} : {})
+                })
+            }
+            continue
+        }
+        if (kind === 'tool_call' || kind === 'tool' || kind === 'tool_result') {
+            const payload = conversationJsonRecord(viewPart.payload) ?? {}
+            const rawId = kind === 'tool_result' ? (payload.id ?? payload.toolCallId) : (payload.id ?? payload.toolCallId)
+            let toolCallId = isString(rawId) && !isEmpty(rawId) ? rawId : viewPart.partId
+            if (startsWith(toolCallId, 'tool_result:')) {
+                toolCallId = toolCallId.slice('tool_result:'.length)
+            }
+            if (isEmpty(toolCallId)) {
+                continue
+            }
+            const state = isObjectLike(states[toolCallId])
+                ? states[toolCallId] as Record<string, unknown>
+                : undefined
+            const existingIndex = parts.findIndex(
+                (part) => part.kind === 'tool' && part.toolCallId === toolCallId
+            )
+            const existing = existingIndex >= 0 ? parts[existingIndex] as ToolPart : null
+            const name = isString(payload.name) && !isEmpty(payload.name)
+                ? payload.name
+                : (existing?.name ?? (isString(state?.name) && !isEmpty(state.name) ? state.name : 'tool'))
+            const kind2 = conversationToolKindOf(state?.kind ?? payload.kind ?? existing?.kind2)
+            const status = conversationToolStatusOf(state, payload.outcome, payload.status, existing?.status)
+            let args = existing?.args
+            if (kind !== 'tool_result') {
+                const rawArgs = payload.arguments ?? payload.args
+                if (isString(rawArgs)) {
+                    args = rawArgs
+                } else if (rawArgs !== undefined && rawArgs !== null) {
+                    try {
+                        args = JSON.stringify(rawArgs)
+                    } catch (error) {
+                        logCaughtError(error, 'stores/ai.ts:conversationToolArgs')
+                    }
+                }
+            }
+            const part: ToolPart = {
+                kind: 'tool',
+                seg: existing?.seg ?? seg,
+                partId: viewPart.partId,
+                toolCallId,
+                name,
+                kind2,
+                status,
+                ...(args !== undefined ? {args} : {}),
+                result: existing?.result ?? null,
+                requiresAction: existing?.requiresAction ?? false
+            }
+            applyConversationToolState(part, state)
+            if (kind === 'tool_result') {
+                applyConversationToolResultPayload(part, payload, viewPart.payload)
+            } else if (isString(payload.outcome) && outcomeStatus(payload.outcome) !== null) {
+                part.outcome = payload.outcome as ToolOutcome
+            }
+            if (existingIndex >= 0) {
+                parts[existingIndex] = part
+            } else {
+                parts.push(part)
+                seg += 1
+            }
+            continue
+        }
+    }
+    const streaming = toUpper(view.status) === 'STREAMING'
+        || parts.some((part) => (part.kind === 'text' || part.kind === 'reasoning') && part.streaming)
+    const errorCode = isString(metadata.errorCode) ? metadata.errorCode : ''
+    const errorMessage = isString(metadata.errorMessage) ? metadata.errorMessage : ''
+    const message: ChatMessage = {
+        id: messageId,
+        messageId,
+        role,
+        ...(runId !== undefined ? {runId} : {}),
+        content: '',
+        parts,
+        reasoning: '',
+        toolRuns: [],
+        pendingCall: null,
+        streaming,
+        done: !streaming,
+        ...(metadata.timestamp !== undefined ? {timestamp: metadata.timestamp} : {}),
+        ...(metadata.stopped === true ? {stopped: true} : {}),
+        ...(metadata.truncated === true ? {truncated: true} : {}),
+        ...(metadata.unconfirmed === true || metadata.outcome === 'UNCONFIRMED' ? {unconfirmed: true} : {}),
+        ...(metadata.transcriptDegraded === true ? {transcriptDegraded: true} : {}),
+        ...(errorCode !== '' || errorMessage !== '' ? {
+            code: errorCode !== '' ? errorCode : null,
+            errorCard: buildErrorCard(errorCode, errorMessage)
+        } : {})
+    }
+    deriveProjections(message)
+    return message
+}
+
+function applyConversationPendingCards(
+    messages: ChatMessage[],
+    cards: ConversationPendingCard[]
+): void {
+    for (const card of cards) {
+        if (isEmpty(card.toolCallId)) {
+            continue
+        }
+        let host: ChatMessage | undefined
+        let existingPart: ToolPart | null = null
+        for (const message of messages) {
+            const found = message.parts.find(
+                (part): part is ToolPart => part.kind === 'tool' && part.toolCallId === card.toolCallId
+            )
+            if (found) {
+                host = message
+                existingPart = found
+                break
+            }
+        }
+        if (host === undefined) {
+            host = messages.find((message) => message.role === 'assistant'
+                && (message.runId === card.runId || message.messageId === card.turnId || message.id === card.turnId))
+        }
+        if (host === undefined) {
+            const id = !isEmpty(card.turnId) ? card.turnId : assistantMessageId(card.runId)
+            host = {
+                id,
+                messageId: id,
+                role: 'assistant',
+                runId: card.runId,
+                content: '',
+                parts: [],
+                reasoning: '',
+                toolRuns: [],
+                pendingCall: null,
+                streaming: false,
+                done: false
+            }
+            messages.push(host)
+        }
+        const decision = conversationDecisionOf(card.decision)
+        const status = conversationCardStatusOf(card)
+        const inferredKind = conversationToolKindOf(card.type)
+        const kind2 = existingPart === null || existingPart.kind2 === 'UNKNOWN'
+            ? (inferredKind !== 'UNKNOWN' ? inferredKind : (existingPart?.kind2 ?? 'UNKNOWN'))
+            : existingPart.kind2
+        const requiresAction = status === 'pending' && decision === undefined && kind2 !== 'BACKEND'
+        const patch: ToolPart = {
+            kind: 'tool',
+            seg: existingPart?.seg ?? nextSegForConversation(host.parts),
+            partId: existingPart?.partId,
+            toolCallId: card.toolCallId,
+            cardId: card.cardId,
+            cardVersion: card.version > 0 ? card.version : undefined,
+            name: existingPart?.name ?? (card.type !== '' ? card.type : 'tool'),
+            kind2,
+            status,
+            args: existingPart?.args,
+            result: existingPart?.result ?? null,
+            ...(decision !== undefined ? {decision} : {}),
+            ...(existingPart?.decidedAt !== undefined ? {decidedAt: existingPart.decidedAt} : {}),
+            ...(existingPart?.submittedValues !== undefined ? {submittedValues: existingPart.submittedValues} : {}),
+            ...(existingPart?.userTextCode !== undefined ? {userTextCode: existingPart.userTextCode} : {}),
+            ...(existingPart?.userTextArgs !== undefined ? {userTextArgs: existingPart.userTextArgs} : {}),
+            ...(existingPart?.target !== undefined ? {target: existingPart.target} : {}),
+            ...(existingPart?.preflight !== undefined ? {preflight: existingPart.preflight} : {}),
+            ...(existingPart?.resultView !== undefined ? {resultView: existingPart.resultView} : {}),
+            ...(existingPart?.outcome !== undefined ? {outcome: existingPart.outcome} : {}),
+            ...(existingPart?.truncated !== undefined ? {truncated: existingPart.truncated} : {}),
+            ...(existingPart?.noticeCode !== undefined ? {noticeCode: existingPart.noticeCode} : {}),
+            ...(existingPart?.originalChars !== undefined ? {originalChars: existingPart.originalChars} : {}),
+            ...(existingPart?.returnedChars !== undefined ? {returnedChars: existingPart.returnedChars} : {}),
+            ...(existingPart?.strategy !== undefined ? {strategy: existingPart.strategy} : {}),
+            ...(existingPart?.timeoutSeconds !== undefined ? {timeoutSeconds: existingPart.timeoutSeconds} : {}),
+            ...(existingPart?.expiresAt !== undefined ? {expiresAt: existingPart.expiresAt} : {}),
+            ...(existingPart?.atMs !== undefined ? {atMs: existingPart.atMs} : {}),
+            ...(existingPart?.irreversible !== undefined ? {irreversible: existingPart.irreversible} : {}),
+            ...(existingPart?.reason !== undefined ? {reason: existingPart.reason} : {}),
+            ...(existingPart?.messageId !== undefined ? {messageId: existingPart.messageId} : {}),
+            requiresAction
+        }
+        if (existingPart !== null) {
+            const index = host.parts.findIndex(
+                (part) => part.kind === 'tool' && part.toolCallId === card.toolCallId
+            )
+            if (index >= 0) {
+                host.parts.splice(index, 1, patch)
+            }
+        } else {
+            host.parts.push(patch)
+        }
+        deriveProjections(host)
+    }
+}
+
+function nextSegForConversation(parts: MessagePart[]): number {
+    return parts.reduce((max, part) => Math.max(max, part.seg), -1) + 1
+}
+
+function conversationSnapshotMessages(
+    snapshot: ConversationSnapshot,
+    feedbacks: Map<string, FeedbackRating>
+): ChatMessage[] {
+    const messages = snapshot.messages.map(
+        (message) => conversationMessageToChat(message, snapshot.activeRunId)
+    )
+    applyConversationPendingCards(messages, snapshot.pendingCards)
+    for (const message of messages) {
+        const key = feedbackMessageId(message)
+        const rating = feedbacks.get(key) ?? feedbacks.get(message.id)
+        if (rating === 1 || rating === -1) {
+            message.feedback = rating
+        }
+    }
+    return messages
+}
+
+function conversationRetryAfterMs(error: unknown): number | null {
+    if (error instanceof ApiError && typeof error.retryAfterMs === 'number') {
+        return Math.max(0, error.retryAfterMs)
+    }
+    if (isObjectLike(error)) {
+        const record = error as Record<string, unknown>
+        if (isNumber(record.retryAfterMs) && record.retryAfterMs >= 0) {
+            return record.retryAfterMs
+        }
+        if (isNumber(record.retryAfter) && record.retryAfter >= 0) {
+            return Math.round(record.retryAfter * 1000)
+        }
+        const headers = record.headers
+        if (isObjectLike(headers) && !isArray(headers)) {
+            const raw = (headers as Record<string, unknown>)['retry-after']
+                ?? (headers as Record<string, unknown>)['Retry-After']
+            if (isNumber(raw) && raw >= 0) {
+                return Math.round(raw * 1000)
+            }
+            if (isString(raw) && /^\d+$/.test(trim(raw))) {
+                return Number(trim(raw)) * 1000
+            }
+        }
+        if (isObjectLike(record.body)) {
+            const body = record.body as Record<string, unknown>
+            if (isNumber(body.retryAfterMs) && body.retryAfterMs >= 0) {
+                return body.retryAfterMs
+            }
+            if (isNumber(body.retryAfter) && body.retryAfter >= 0) {
+                return Math.round(body.retryAfter * 1000)
+            }
+        }
+    }
+    return null
+}
+
+function isConversation503(error: unknown): boolean {
+    if (error instanceof ApiError) {
+        return error.status === 503
+    }
+    return isObjectLike(error) && (error as {status?: unknown}).status === 503
+}
+
+function waitConversationRetryMs(ms: number): Promise<void> {
+    if (ms <= 0) {
+        return Promise.resolve()
+    }
+    return new Promise((resolve) => {
+        setTimeout(resolve, ms)
+    })
+}
+
+function conversationPayloadText(payload: Record<string, unknown>): {
+    delta: string
+    content: string | null
+} {
+    const delta = isString(payload.delta) ? payload.delta : ''
+    const content = isString(payload.content)
+        ? payload.content
+        : (isString(payload.text) ? payload.text : null)
+    return {delta, content}
+}
+
 export const useAiStore = defineStore('ai', {
     state: () => ({
         /** 页签级会话 id（记忆窗口 CONVERSATION_ID；Task 4 起由后端发号，'' = 尚未发号） */
@@ -5266,15 +4500,6 @@ export const useAiStore = defineStore('ai', {
         loading: false,
         /** 当前轮 runId（来自 start 帧） */
         activeRunId: null as string | null,
-        /**
-         * 本轮运行态（Redis 24h 滑动保留期）的**只读**寿命锚点。
-         *
-         * <p>只在 `GET /api/ai/runs/current` 明确给出 `snapshotRemainingMs` 时落值（服务端
-         * `PTTL(ai:run:<runId>)` 的权威推导）。前端不拿 24h 常量另算一套：卡面只按
-         * "收到时刻 + 剩余毫秒"递减，到期后转「已失效 + 可达出口」。
-         * `null` = 未知（旧后端 / 键刚过期 / 无锚点）——此时不显示时间，也不猜测。
-         */
-        runExpiry: null as RunExpiryAnchor | null,
         /** 是否处于挂起等待（suspended / confirm_request 帧口径，N6 裁决） */
         suspended: false,
         /** 连接/降级提示（断流、重连、池饱和、无 key 等） */
@@ -5330,10 +4555,7 @@ export const useAiStore = defineStore('ai', {
         lastCommittedCompactionEventId: null as string | null,
         /**
          * 本轮是否已被用户停止。
-         * 只由 `stop()` 置位；复位点仅限「**新连接**建立处」—— `send()` / `reattachActive()` /
-         * `resumeSnapshotStream()`（新连接 ≠ 被停止的那条连接）—— 与 `resetSession()`。
-         * 自动恢复出口（`restoreInFlightRound` / `notePreparingState` / 两个接管入口的入口守卫）
-         * **不得**对被停止的轮复位它：那是"把已停的轮接回来"，不是新连接。
+         * 只由 `stop()` 置位；复位点为新轮 `send()` 与 `resetSession()`。
          * 用途**仅限**抑制"主动停止轮"的断流提示 —— abort 会让 `onClose(terminal=false)` 到达，
          * 那是停止的正常收尾而非断流。新增调用方直接改写它会稀释该语义，请勿在其它地方置位。
          */
@@ -5385,14 +4607,6 @@ export const useAiStore = defineStore('ai', {
         /** 被动检查发现过期后的单条提示（本页签按会话去重；不持久化、不跨页签共享）。 */
         sessionExpiryPrompted: [] as string[],
         /**
-         * 快照恢复时**尚未呈现**的同批待决条目。
-         *
-         * 串行呈现与实时路径一致（一次只出一张卡）：刷新恢复只建第一张，其余按快照顺序排在这里，
-         * 当前卡决完后由 {@link revealNextRestoredPendingCard} 就地补下一张。只活在内存、不落镜像，
-         * 换会话 / 起新轮 / 停止即清空。
-         */
-        restoredPendingQueue: [] as AiRunCurrentEntry[],
-        /**
          * AI 可视可操作专项：上传交接的活动态（设计稿 §3.9）。
          *
          * 交接只依赖「页面入口是否还在」，刷新后仍可继续（`status` 由区域是否仍注册决定）。
@@ -5401,11 +4615,23 @@ export const useAiStore = defineStore('ai', {
         activeUploadHandoff: null as ActiveUploadHandoff | null,
         /** 界面原语的一次性播报（面板 `aria-live` 区消费）。 */
         uiAnnouncement: null as string | null,
-        /**
-         * 已收到的最大帧序号（DC-14 T6）：reattach 时回传，服务端只补增量。
-         * 按 runId 记录 —— 换轮次（新 runId）即从零开始，不跨轮混用序号。
-         */
-        runSeq: {} as Record<string, string>,
+        /** B6 每页签独立会话代次/游标：cursor 只取 Snapshot.coveredSeq，Delta 严格 +1 推进。 */
+        conversationVersion: '0' as string,
+        conversationCursor: '0' as string,
+        conversationActiveRunId: null as string | null,
+        conversationRunStatus: 'IDLE' as string,
+        conversationPendingCards: [] as ConversationPendingCard[],
+        /** 最近一次已应用的 Snapshot 去重键 `(version, coveredSeq)`。 */
+        conversationSnapshotKey: null as string | null,
+        conversationResnapshotting: false,
+        conversationResnapshotAttempts: 0,
+        conversationBufferedDeltas: [] as ConversationDelta[],
+        conversationConnectionState: 'idle' as
+            'idle' | 'connecting' | 'open' | 'reconnecting' | 'closed' | 'finalizing' | 'failed',
+        conversationFinalizing: false,
+        conversationFeedback: {} as Record<string, FeedbackRating>,
+        conversationFeedbackRevision: 0,
+        conversationRecoveryGeneration: 0,
         /**
          * 批4④ A5'/D4：折叠块展开态（**会话内内存态**：不进镜像、不做 sessionStorage）。
          * 三态（D-C6）：true = 显式展开 / false = 显式收起 / 键缺省（undefined）= 未触碰 ——
@@ -5434,11 +4660,6 @@ export const useAiStore = defineStore('ai', {
          * 七项明细随 ContextPopover 一并退场；ContextPill 只消费本摘要。
          */
         contextUsage: null as ContextUsage | null,
-        /**
-         * 快照未建的"准备中"现场（可重试，不是错误、不是"轮不存在"）。
-         * `null` = 当前没有该阶段。
-         */
-        preparingRun: null as AiPreparingRun | null,
         /** 历史/快照失败的内部台账；自动恢复期间不直接用于用户提示。 */
         historyError: null as AiLoadErrorView | null,
         currentError: null as AiLoadErrorView | null,
@@ -5508,30 +4729,10 @@ export const useAiStore = defineStore('ai', {
             at: number
             transport: AbortController | null
         } | null,
-        /**
-         * M08：当前**活动续收连接**所在的 runId（single-flight 登记位，null = 没有活动连接）。
-         *
-         * <p>与 `currentAbort` 一起判活（{@link hasLiveRunStream}）：同一 runId 只允许一条 SSE，
-         * 后到的恢复入口并入现连接，不新建 —— 否则 `reattachActive` 与 `resumeSnapshotStream`
-         * 各起一条（全量回放 + 增量续收并存），连接与重连预算都翻倍。
-         */
+        /** 当前活动 /chat 连接所在的 runId（连接身份证明）。 */
         activeStreamRunId: null as string | null,
-        /**
-         * M08：上面那条活动连接是否**按"挂起等待"语义**建立的（服务端送达请求帧后会主动收流）。
-         *
-         * <p>这类连接不会带来决策之后的续跑帧 —— 决策送达时必须**重连**（既有 B1 口径），
-         * 所以它不参与 single-flight 的"并入"（否则续流会被静默吞掉）。判据见 {@link resumeSnapshotStream}。
-         */
+        /** 当前活动 /chat 连接是否按挂起语义建立。 */
         activeStreamParked: false,
-        /**
-         * M08-R2：按 runId 固化的**续流驱动**（所有权 + 已消耗预算）。
-         *
-         * <p>与 {@link activeStreamRunId} 的分工：后者只描述"此刻有一条连接活着"，连接一断就清；
-         * 本记录描述"这个 run 由谁驱动、还剩几份预算"，**跨连接存活期**有效（连接存活 / 退避 /
-         * 重连都属于同一次驱动）。记录只在终态 / 停止 / 换会话 / 显式动作时删除 —— 见
-         * {@link acquireRunStreamDrive} / {@link settleRunStreamDrive} / {@link restartRunStreamDrive}。
-         */
-        streamDrives: {} as Record<string, RunStreamDrive>,
         /**
          * 共用**有界自动恢复**的已用次数（按类别）。
          *
@@ -5700,79 +4901,6 @@ export const useAiStore = defineStore('ai', {
                     message.compactingStartedAtMs = undefined
                 }
             }
-        },
-
-        /**
-         * 消费 `heartbeat{phase:'preparing'}` / 快照准备中信号。
-         * 只存内部 runId 与真实起点；面板**不显示 runId**，也不把它当成错误。
-         */
-        notePreparingHeartbeat(runId: string, elapsedMs: number | null): void {
-            const current = this.preparingRun
-            const startedAtMs = elapsedMs !== null
-                ? Date.now() - elapsedMs
-                : current?.runId === runId
-                    ? current.startedAtMs
-                    : null
-            this.preparingRun = {
-                runId,
-                startedAtMs,
-                elapsedMs: elapsedMs ?? (current?.runId === runId ? current.elapsedMs : null)
-            }
-        },
-
-        /** 清掉"准备中"现场（快照建成 / 新轮 / 终态 / 换会话）。 */
-        clearPreparingRun(): void {
-            this.preparingRun = null
-        },
-
-        /** 准备中只走有界自动探活，耗尽后由统一恢复错误条提供重试。 */
-        notePreparingState(runId: string, elapsedMs: number | null): void {
-            // 问题3/8：已停止的轮不进入"准备中"（否则 loading 重新锁输入、自动恢复再把它接回来）。
-            if (this.stopped || this.stoppedRunId === runId
-                || hasStoppedRun(this.sessionId, runId, this.sessionIdentity)) {
-                return
-            }
-            this.restoredPendingQueue = []
-            this.notePreparingHeartbeat(runId, elapsedMs)
-            this.activeRunId = runId
-            this.currentError = null
-            this.loading = true
-            this.suspended = false
-            this.streamInterrupted = false
-            this.canStartAutoRecovery(
-                'preparing',
-                async () => {
-                    if (this.preparingRun === null) {
-                        return true
-                    }
-                    // 自动恢复的 attempt 与手动包装层同款 —— 恢复在途期间
-                    // `restoringRecovery` 必须为真，否则呈现层（`turnStillOpen`）会把"恢复期"当成
-                    // "本轮未终态"，末条已决只读卡照旧先展开、快照回来再折。
-                    const operation = beginRecoveryOperation(this)
-                    try {
-                        await this.restoreSnapshotGuarded()
-                        return this.preparingRun === null
-                    } finally {
-                        endRecoveryOperation(this, operation)
-                    }
-                },
-                () => this.notePreparingExhausted()
-            )
-        },
-
-        /** 准备中自动恢复耗尽后才发布唯一错误条；准备中本身不伪造终态。 */
-        notePreparingExhausted(): void {
-            if (this.preparingRun === null) {
-                return
-            }
-            if (this.currentError === null) {
-                this.currentError = toLoadErrorView(
-                    'current',
-                    new ApiError('preparing: auto recovery exhausted', 202, 'PREPARING_TIMEOUT', null)
-                )
-            }
-            this.sealRecordedRecovery()
-            this.publishManualRecovery({scope: 'current', reason: 'load', error: this.currentError})
         },
 
         /** 手动出口接管：清掉该类自动恢复的排期与预算（用户/其它入口已经自己动手了）。 */
@@ -6027,9 +5155,7 @@ export const useAiStore = defineStore('ai', {
                             : (this.loading || this.suspended || isLastAssistantInterrupted(this.messages)
                             || ((this.currentError !== null || this.historyError !== null)
                                 && this.messages.some((message) => message.role === 'assistant' && !message.done))
-                            || (this.activeForm !== null && this.activeForm.status !== 'cancelled')
-                            || pendingAttachRunId !== null) && !this.stopped,
-                    runSeq: preserved === null ? this.runSeq : preserved.runSeq,
+                            || (this.activeForm !== null && this.activeForm.status !== 'cancelled')) && !this.stopped,
                     // run 级停止墓碑：cancel 可能失败（后端不可达），刷新后靠它拒绝自动接回这一轮。
                     stoppedRunId: preserved === null ? this.stoppedRunId : preserved.stoppedRunId,
                     // 停止闭环：发送前生成的 clientRequestId 与"本端已停止"事实（即使 runId 未知）。
@@ -6198,6 +5324,1317 @@ export const useAiStore = defineStore('ai', {
             }
         },
 
+        // ── B6 Batch2B：会话级 Snapshot / Delta / 只读首屏 / feedback 校正 ─────────────
+
+        /** 换会话/换身份：清空新会话现场并中止当前会话事件流（旧 per-run 状态各自保留到 Batch3）。 */
+        resetConversationState(): void {
+            this.closeConversationStream()
+            conversationResnapshotInFlight.delete(this)
+            conversationFullReplayMessages.delete(this)
+            conversationFirstScreenInFlight.delete(this)
+            conversationPartBuffers.delete(this)
+            clearConversationDeltaSources(this)
+            this.conversationRecoveryGeneration += 1
+            this.conversationVersion = '0'
+            this.conversationCursor = '0'
+            this.conversationActiveRunId = null
+            this.conversationRunStatus = 'IDLE'
+            this.conversationPendingCards = []
+            this.conversationSnapshotKey = null
+            this.conversationResnapshotting = false
+            this.conversationResnapshotAttempts = 0
+            this.conversationBufferedDeltas = []
+            this.conversationConnectionState = 'idle'
+            this.conversationFinalizing = false
+            this.conversationFeedback = {}
+            this.conversationFeedbackRevision += 1
+        },
+
+        isConversationRecoveryCurrent(sessionId: string, generation: number): boolean {
+            return this.sessionId === sessionId
+                && this.conversationRecoveryGeneration === generation
+        },
+
+        markConversationRecoveryFailed(code: string = 'CONVERSATION_RECOVERY_FAILED'): void {
+            this.conversationConnectionState = 'failed'
+            this.conversationResnapshotting = false
+            this.conversationFinalizing = false
+            this.conversationBufferedDeltas = []
+            clearConversationDeltaSources(this)
+            const view = toLoadErrorView('history', new ApiError(
+                'Conversation recovery failed', 503, code, null
+            ))
+            this.historyError = view
+            this.manualRecovery = {scope: 'history', reason: 'load', error: view}
+        },
+
+        /** 主动收流（用户停止、换会话、resnapshot 重连前）；不触发失败提示。 */
+        closeConversationStream(): void {
+            conversationStreamGeneration += 1
+            const handle = conversationStreamHandle
+            conversationStreamHandle = null
+            if (handle !== null) {
+                try {
+                    handle.close()
+                } catch (error) {
+                    logCaughtError(error, 'stores/ai.ts:closeConversationStream')
+                }
+            }
+        },
+
+        /** 终态 503 自动重试仍失败：进入收尾态（不展示技术码/内部 id）。 */
+        markConversationFinalizing(): void {
+            this.conversationFinalizing = true
+            this.conversationConnectionState = 'finalizing'
+            this.conversationResnapshotting = false
+            this.conversationBufferedDeltas = []
+            this.historyLoaded = true
+            this.manualRecovery = {scope: 'history', reason: 'finalizing', error: null}
+        },
+
+        /** 归一化 feedback 评分对象（Map/Record 均可）为本地 Map。 */
+        normalizeConversationFeedback(input: unknown): Map<string, FeedbackRating> {
+            return normalizeFeedbackRatings(input)
+        },
+
+        /** 应用服务端只读 feedback 校正：覆盖缓存、回填消息选中态、推进面板校正代次。 */
+        applyConversationFeedback(feedbackInput: unknown, sessionId?: string): void {
+            const targetSessionId = sessionId ?? this.sessionId
+            if (targetSessionId !== this.sessionId) {
+                return
+            }
+            const map = normalizeFeedbackRatings(feedbackInput)
+            const record: Record<string, FeedbackRating> = {}
+            map.forEach((rating, messageId) => {
+                record[messageId] = rating
+            })
+            this.conversationFeedback = record
+            writeFeedbackCache(this.sessionIdentity ?? this.identity, this.sessionId, map)
+            for (const message of this.messages) {
+                const key = feedbackMessageId(message)
+                const rating = map.get(key) ?? map.get(message.id)
+                if (rating === 1 || rating === -1) {
+                    message.feedback = rating
+                } else {
+                    delete message.feedback
+                }
+            }
+            this.conversationFeedbackRevision += 1
+        },
+
+        /** 读取会话级只读 feedback（失败静默返回 null，保留缓存；按恢复代次丢弃旧响应）。 */
+        async loadConversationFeedback(
+            sessionId?: string,
+            apply: boolean = true,
+            expectedGeneration?: number
+        ): Promise<Record<string, FeedbackRating> | null> {
+            const targetSessionId = sessionId ?? this.sessionId
+            if (isEmpty(targetSessionId) || !isFunction(aiApi.conversationFeedback)) {
+                return null
+            }
+            const generationAtStart = expectedGeneration ?? this.conversationRecoveryGeneration
+            try {
+                const raw = await aiApi.conversationFeedback(targetSessionId)
+                if (!this.isConversationRecoveryCurrent(targetSessionId, generationAtStart)) {
+                    return null
+                }
+                const map = normalizeFeedbackRatings(raw)
+                const record: Record<string, FeedbackRating> = {}
+                map.forEach((rating, messageId) => {
+                    record[messageId] = rating
+                })
+                if (apply) {
+                    this.applyConversationFeedback(map, targetSessionId)
+                }
+                return record
+            } catch (error) {
+                logCaughtError(error, 'ai:conversation-feedback')
+                return null
+            }
+        },
+
+        /** GET 会话快照；终态 503 按 Retry-After 自动重试一次。 */
+        async fetchConversationSnapshot(sessionId: string): Promise<ConversationSnapshot> {
+            const request = async (): Promise<ConversationSnapshot> => {
+                const raw = await aiApi.conversationSnapshot(sessionId)
+                const snapshot = toConversationSnapshot(raw)
+                if (snapshot === null || snapshot.conversationId !== sessionId) {
+                    throw new ApiError('Invalid conversation snapshot', 0, 'INVALID_CONVERSATION_SNAPSHOT', raw)
+                }
+                return snapshot
+            }
+            try {
+                return await request()
+            } catch (error) {
+                if (!isConversation503(error)) {
+                    throw error
+                }
+                const delay = conversationRetryAfterMs(error) ?? 0
+                await waitConversationRetryMs(delay)
+                return await request()
+            }
+        },
+
+        /** GET 会话回放页；终态 503 按 Retry-After 自动重试一次。 */
+        async fetchConversationReplayPage(
+            sessionId: string,
+            cursor: string
+        ): Promise<ReturnType<typeof toConversationReplayPage>> {
+            if (!isFunction(aiApi.conversationEvents)) {
+                return null
+            }
+            const request = async (): Promise<ReturnType<typeof toConversationReplayPage>> => {
+                const raw = await aiApi.conversationEvents(sessionId, cursor, {
+                    limit: 100,
+                    expectedVersion: this.conversationVersion,
+                    ...(this.conversationActiveRunId !== null
+                        ? {expectedRunId: this.conversationActiveRunId}
+                        : {})
+                })
+                return toConversationReplayPage(raw)
+            }
+            try {
+                return await request()
+            } catch (error) {
+                if (!isConversation503(error)) {
+                    throw error
+                }
+                const delay = conversationRetryAfterMs(error) ?? 0
+                await waitConversationRetryMs(delay)
+                return await request()
+            }
+        },
+
+        /** 首屏固定只读链（按 session 单飞 Promise + 代次对账）：重复调用共享同一在飞结果。 */
+        loadConversationFirstScreen(): Promise<boolean> {
+            const sid = this.sessionId
+            if (isEmpty(sid)) {
+                this.historyLoaded = true
+                return Promise.resolve(false)
+            }
+            const existing = conversationFirstScreenInFlight.get(this)
+            if (existing !== undefined && existing.sessionId === sid) {
+                return existing.promise
+            }
+            const generation = this.conversationRecoveryGeneration + 1
+            this.conversationRecoveryGeneration = generation
+            const promise = this.runConversationFirstScreen(sid, generation)
+            conversationFirstScreenInFlight.set(this, {sessionId: sid, generation, promise})
+            void promise.finally(() => {
+                const current = conversationFirstScreenInFlight.get(this)
+                if (current?.promise === promise) {
+                    conversationFirstScreenInFlight.delete(this)
+                }
+            }).catch(() => undefined)
+            return promise
+        },
+
+        async runConversationFirstScreen(sid: string, generation: number): Promise<boolean> {
+            const operation = beginRecoveryOperation(this)
+            this.conversationFinalizing = false
+            this.manualRecovery = null
+            this.historyError = null
+            this.conversationResnapshotAttempts = 0
+            this.conversationResnapshotting = false
+            this.conversationBufferedDeltas = []
+            clearConversationDeltaSources(this)
+            conversationResnapshotInFlight.delete(this)
+            const current = (): boolean => this.isConversationRecoveryCurrent(sid, generation)
+            try {
+                if (isFunction(aiApi.sessionStatus)) {
+                    try {
+                        const status = await aiApi.sessionStatus(sid)
+                        if (!current()) {
+                            return false
+                        }
+                        if (status === 'ALIVE') {
+                            this.sessionExpiryState = 'alive'
+                        } else if (status === 'EXPIRED') {
+                            this.sessionExpiryState = 'expired'
+                        } else if (status === 'PURGED') {
+                            this.sessionExpiryState = 'purged'
+                        } else {
+                            this.sessionExpiryState = 'unknown'
+                        }
+                    } catch (error) {
+                        logCaughtError(error, 'ai:conversation-status')
+                        if (!current()) {
+                            return false
+                        }
+                        this.sessionExpiryState = 'unknown'
+                    }
+                }
+                const snapshotPromise = this.fetchConversationSnapshot(sid).then(
+                    (snapshot) => ({snapshot, error: null as unknown}),
+                    (error: unknown) => ({snapshot: null as ConversationSnapshot | null, error})
+                )
+                const feedbackPromise = this.loadConversationFeedback(sid, false, generation)
+                const [snapshotResult, feedbackMap] = await Promise.all([snapshotPromise, feedbackPromise])
+                if (!current()) {
+                    return false
+                }
+                if (feedbackMap !== null) {
+                    this.applyConversationFeedback(feedbackMap, sid)
+                }
+                if (snapshotResult.error !== null || snapshotResult.snapshot === null) {
+                    const error = snapshotResult.error
+                    this.historyLoaded = true
+                    if (isConversation503(error) && isConversationFinalizingError(error)) {
+                        this.markConversationFinalizing()
+                        return false
+                    }
+                    if (error instanceof ApiError && (error.status === 410
+                        || error.code === 'SESSION_EXPIRED' || error.code === 'SESSION_PURGED' || error.code === 'SESSION_PURGING')) {
+                        this.sessionExpiryState = error.code === 'SESSION_PURGED' || error.status === 410 && error.code === 'SESSION_PURGED'
+                            ? 'purged'
+                            : 'expired'
+                        this.historyLoaded = true
+                        this.noteSessionExpiredOnce()
+                        return false
+                    }
+                    const view = toLoadErrorView('history', error)
+                    this.historyError = view
+                    this.manualRecovery = {scope: 'history', reason: 'load', error: view}
+                    return false
+                }
+                this.applyConversationSnapshot(snapshotResult.snapshot, feedbackMap ?? undefined)
+                this.conversationResnapshotAttempts = 0
+                this.historyLoaded = true
+                if (isFunction(aiApi.getContext)) {
+                    void this.loadContext()
+                }
+                if (!current()) {
+                    return false
+                }
+                this.connectConversationEvents()
+                return true
+            } catch (error) {
+                logCaughtError(error, 'ai:conversation-first-screen')
+                if (current()) {
+                    this.historyLoaded = true
+                    if (isConversation503(error) && isConversationFinalizingError(error)) {
+                        this.markConversationFinalizing()
+                    } else {
+                        const view = toLoadErrorView('history', error)
+                        this.historyError = view
+                        this.manualRecovery = {scope: 'history', reason: 'load', error: view}
+                    }
+                }
+                return false
+            } finally {
+                endRecoveryOperation(this, operation)
+            }
+        },
+
+        /**
+         * 应用 canonical Snapshot：整体替换 messages/pendingCards；以 `(version, coveredSeq)` 去重，
+         * 旧 version / 同 version 更低 coveredSeq 丢弃，同 version 更高 coveredSeq 允许。
+         */
+        applyConversationSnapshot(snapshotInput: unknown, feedbacksInput?: unknown): boolean {
+            const snapshot = toConversationSnapshot(snapshotInput)
+            if (snapshot === null || snapshot.conversationId !== this.sessionId) {
+                return false
+            }
+            const version = conversationSeqText(snapshot.version)
+            const coveredSeq = conversationSeqText(snapshot.coveredSeq)
+            if (version === null || coveredSeq === null) {
+                return false
+            }
+            const lastKey = this.conversationSnapshotKey
+            if (lastKey !== null) {
+                const separator = lastKey.indexOf(':')
+                const lastVersion = separator >= 0 ? lastKey.slice(0, separator) : '0'
+                const lastCovered = separator >= 0 ? lastKey.slice(separator + 1) : '0'
+                if (version === lastVersion && coveredSeq === lastCovered) {
+                    return false
+                }
+                if (compareSeq(version, lastVersion) < 0) {
+                    return false
+                }
+                if (version === lastVersion && compareSeq(coveredSeq, lastCovered) < 0) {
+                    return false
+                }
+            }
+            const feedbacks = feedbacksInput !== undefined
+                ? normalizeFeedbackRatings(feedbacksInput)
+                : normalizeFeedbackRatings(this.conversationFeedback)
+            const nextMessages = conversationSnapshotMessages(snapshot, feedbacks)
+            this.messages = nextMessages
+            const buffers = new Map<string, ConversationPartBufferState>()
+            for (const message of nextMessages) {
+                for (const part of message.parts) {
+                    if (part.partId !== undefined && (part.kind === 'text' || part.kind === 'reasoning')) {
+                        buffers.set(conversationPartKey(message.id, part.partId), {
+                            confirmed: part.text,
+                            buffer: ''
+                        })
+                    }
+                }
+            }
+            conversationPartBuffers.set(this, buffers)
+            this.conversationVersion = version
+            this.conversationCursor = coveredSeq
+            this.conversationActiveRunId = snapshot.activeRunId
+            this.conversationRunStatus = snapshot.runStatus
+            this.conversationPendingCards = snapshot.pendingCards.map((card) => ({...card}))
+            this.conversationSnapshotKey = `${version}:${coveredSeq}`
+            conversationFullReplayMessages.delete(this)
+            this.activeRunId = snapshot.activeRunId
+            const runStatus = toUpper(snapshot.runStatus)
+            this.loading = snapshot.activeRunId !== null
+                && (runStatus === 'RUNNING' || runStatus === 'STREAMING')
+            this.suspended = runStatus === 'SUSPENDED'
+            const activeHost = snapshot.activeRunId === null
+                ? undefined
+                : findLast(nextMessages, (message) => message.role === 'assistant'
+                    && message.runId === snapshot.activeRunId)
+            activeRoundHostId = activeHost?.id ?? null
+            this.conversationFinalizing = false
+            if (this.manualRecovery?.reason === 'finalizing' || this.manualRecovery?.reason === 'load') {
+                this.manualRecovery = null
+            }
+            this.historyError = null
+            this.historyLoaded = true
+            return true
+        },
+
+        bufferConversationDelta(delta: ConversationDelta, source: ConversationDeltaSource = 'live'): void {
+            const key = conversationDeltaBufferKey(delta)
+            const already = this.conversationBufferedDeltas.some(
+                (item) => conversationDeltaBufferKey(item) === key
+            )
+            if (already) {
+                rememberBufferedDeltaSource(this, delta, source)
+                return
+            }
+            const next = [...this.conversationBufferedDeltas, delta]
+            this.conversationBufferedDeltas = next.length > 1000 ? next.slice(next.length - 1000) : next
+            rememberBufferedDeltaSource(this, delta, source)
+        },
+
+        clearConversationBufferedDeltas(): void {
+            this.conversationBufferedDeltas = []
+            clearConversationDeltaSources(this)
+        },
+
+        /**
+         * 仅当 cursor 仍等于 Snapshot.coveredSeq 且末尾文本类 part 未闭合时，丢弃其临时 buffer
+         * 并回退到已确认前缀；已推进 cursor 或已 closed 的 part 绝不清展示文本。
+         */
+        resetConversationTrailingPartBuffersToConfirmed(): void {
+            const buffers = conversationPartBuffers.get(this)
+            if (buffers === undefined) {
+                return
+            }
+            for (const message of this.messages) {
+                for (let index = message.parts.length - 1; index >= 0; index -= 1) {
+                    const part = message.parts[index]
+                    if (!part || (part.kind !== 'text' && part.kind !== 'reasoning')) {
+                        continue
+                    }
+                    if (part.partId === undefined) {
+                        break
+                    }
+                    if (part.streaming) {
+                        const state = buffers.get(conversationPartKey(message.id, part.partId))
+                        if (state !== undefined) {
+                            state.buffer = ''
+                            if (part.text !== state.confirmed) {
+                                message.parts.splice(index, 1, {...part, text: state.confirmed})
+                            }
+                        }
+                    }
+                    break
+                }
+                deriveProjections(message)
+            }
+        },
+
+        /** 非法 Delta：不静默跳过，进入单飞 resnapshot（重复非法帧共享同一请求）。 */
+        handleConversationInvalidFrame(): void {
+            void this.requestConversationResnapshot()
+        },
+
+        /**
+         * 回放 Snapshot 到达后的缓冲 Delta：只回放 version/run 匹配且位于当前 cursor 之后者，
+         * 严格按 +1 连续应用；仍有缺口时保留剩余项交由下一次有界重试。
+         */
+        replayConversationBufferedDeltas(): {progressed: boolean; gap: boolean} {
+            const sid = this.sessionId
+            const version = conversationSeqText(this.conversationVersion) ?? '0'
+            const activeRun = this.conversationActiveRunId
+            const buffered = this.conversationBufferedDeltas
+            if (buffered.length === 0) {
+                return {progressed: false, gap: false}
+            }
+            const dedup = new Map<string, ConversationDelta>()
+            for (const item of buffered) {
+                if (item.conversationId !== sid) {
+                    continue
+                }
+                if (conversationSeqText(item.version) !== version) {
+                    continue
+                }
+                if (activeRun === null || item.runId !== activeRun) {
+                    continue
+                }
+                const seq = conversationSeqText(item.eventSeq)
+                if (seq === null || compareSeq(seq, this.conversationCursor) <= 0) {
+                    continue
+                }
+                if (!dedup.has(seq)) {
+                    dedup.set(seq, item)
+                }
+            }
+            const ordered = [...dedup.entries()]
+                .sort((left, right) => compareSeq(left[0], right[0]))
+                .map((entry) => entry[1] as ConversationDelta)
+            let progressed = false
+            let gap = false
+            for (let index = 0; index < ordered.length; index += 1) {
+                const item = ordered[index] as ConversationDelta
+                const seq = conversationSeqText(item.eventSeq) as string
+                const cursor = this.conversationCursor
+                if (compareSeq(seq, cursor) <= 0) {
+                    continue
+                }
+                if (seq !== conversationSeqNext(cursor)) {
+                    gap = true
+                    this.conversationBufferedDeltas = ordered.slice(index)
+                    return {progressed, gap}
+                }
+                this.applyConversationDeltaCore(item, bufferedDeltaSourceOf(this, item))
+                this.conversationCursor = seq
+                progressed = true
+            }
+            this.clearConversationBufferedDeltas()
+            return {progressed, gap}
+        },
+
+        /** Delta 入口：只按 version/runId/eventSeq+1 严格连续应用；非法帧/缺口/失配走单飞 resnapshot。 */
+        applyConversationDelta(deltaInput: unknown, source: ConversationDeltaSource = 'archive'): boolean {
+            const delta = toConversationDelta(deltaInput)
+            if (delta === null || delta.conversationId !== this.sessionId) {
+                this.handleConversationInvalidFrame()
+                return false
+            }
+            const version = conversationSeqText(delta.version)
+            const eventSeq = conversationSeqText(delta.eventSeq)
+            if (version === null || eventSeq === null) {
+                this.handleConversationInvalidFrame()
+                return false
+            }
+            if (this.conversationSnapshotKey === null) {
+                this.bufferConversationDelta(delta, source)
+                void this.requestConversationResnapshot()
+                return false
+            }
+            if (this.conversationResnapshotting) {
+                this.bufferConversationDelta(delta, source)
+                return false
+            }
+            const currentVersion = conversationSeqText(this.conversationVersion) ?? '0'
+            if (version !== currentVersion) {
+                if (compareSeq(version, currentVersion) < 0) {
+                    return false
+                }
+                this.bufferConversationDelta(delta, source)
+                void this.requestConversationResnapshot()
+                return false
+            }
+            if (this.conversationActiveRunId !== delta.runId) {
+                this.bufferConversationDelta(delta, source)
+                void this.requestConversationResnapshot()
+                return false
+            }
+            const cursor = this.conversationCursor
+            if (compareSeq(eventSeq, cursor) <= 0) {
+                return false
+            }
+            if (eventSeq !== conversationSeqNext(cursor)) {
+                this.bufferConversationDelta(delta, source)
+                void this.requestConversationResnapshot()
+                return false
+            }
+            this.applyConversationDeltaCore(delta, source)
+            this.conversationCursor = eventSeq
+            this.conversationResnapshotAttempts = 0
+            return true
+        },
+
+        /**
+         * 单飞 resnapshot：拉 Snapshot 并回放连续缓存 Delta。
+         *
+         * <p>相同 `(version,coveredSeq)` 只阻止重复渲染，不中止恢复编排：仍尝试回放 buffer；
+         * 无进展/仍不连续则在单飞链内有界重试，真实总计最多 3 次，耗尽进入可操作恢复失败。
+         */
+        requestConversationResnapshot(options: {requireProgress?: boolean} = {}): Promise<boolean> {
+            const existing = conversationResnapshotInFlight.get(this)
+            if (existing !== undefined) {
+                return existing
+            }
+            const requireProgress = options.requireProgress !== false
+            const sid = this.sessionId
+            const generation = this.conversationRecoveryGeneration
+            const streamWasActive = conversationStreamHandle?.sessionId === sid
+                || this.conversationConnectionState === 'open'
+                || this.conversationConnectionState === 'connecting'
+                || this.conversationConnectionState === 'reconnecting'
+            this.conversationResnapshotting = true
+            this.conversationConnectionState = 'reconnecting'
+            let task: Promise<boolean> = Promise.resolve(false)
+            task = (async (): Promise<boolean> => {
+                try {
+                    for (;;) {
+                        if (!this.isConversationRecoveryCurrent(sid, generation)) {
+                            return false
+                        }
+                        if (this.conversationResnapshotAttempts >= 3) {
+                            this.clearConversationBufferedDeltas()
+                            this.markConversationRecoveryFailed('CONVERSATION_SNAPSHOT_RETRY_EXHAUSTED')
+                            return false
+                        }
+                        this.conversationResnapshotAttempts += 1
+                        const snapshot = await this.fetchConversationSnapshot(sid)
+                        if (!this.isConversationRecoveryCurrent(sid, generation)) {
+                            return false
+                        }
+                        const oldCursor = this.conversationCursor
+                        const oldVersion = this.conversationVersion
+                        const applied = this.applyConversationSnapshot(snapshot, undefined)
+                        const snapshotKey = `${conversationSeqText(snapshot.version) ?? ''}:${conversationSeqText(snapshot.coveredSeq) ?? ''}`
+                        const snapshotCoveredSeq = conversationSeqText(snapshot.coveredSeq) ?? ''
+                        if (!applied
+                            && this.conversationSnapshotKey === snapshotKey
+                            && this.conversationCursor === snapshotCoveredSeq) {
+                            this.resetConversationTrailingPartBuffersToConfirmed()
+                        }
+                        const replay = this.replayConversationBufferedDeltas()
+                        const progressed = applied || replay.progressed
+                        const needRetry = replay.gap || (requireProgress && !progressed)
+                        if (needRetry) {
+                            if (this.conversationResnapshotAttempts >= 3) {
+                                this.clearConversationBufferedDeltas()
+                                this.markConversationRecoveryFailed('CONVERSATION_SNAPSHOT_RETRY_EXHAUSTED')
+                                return false
+                            }
+                            continue
+                        }
+                        this.conversationResnapshotAttempts = 0
+                        this.conversationConnectionState = conversationStreamHandle?.sessionId === sid ? 'open' : 'idle'
+                        if ((streamWasActive
+                            || this.conversationCursor !== oldCursor
+                            || this.conversationVersion !== oldVersion)
+                            && !this.conversationFinalizing
+                            && this.sessionId === sid) {
+                            if (conversationStreamHandle?.sessionId === sid) {
+                                this.closeConversationStream()
+                            }
+                            this.connectConversationEvents()
+                        }
+                        return true
+                    }
+                } catch (error) {
+                    if (!this.isConversationRecoveryCurrent(sid, generation)) {
+                        return false
+                    }
+                    if (isConversation503(error) && isConversationFinalizingError(error)) {
+                        this.markConversationFinalizing()
+                    } else {
+                        this.conversationConnectionState = 'failed'
+                        this.conversationResnapshotting = false
+                        this.conversationFinalizing = false
+                        const view = toLoadErrorView('history', error)
+                        this.historyError = view
+                        this.manualRecovery = {scope: 'history', reason: 'load', error: view}
+                    }
+                    this.clearConversationBufferedDeltas()
+                    return false
+                } finally {
+                    if (conversationResnapshotInFlight.get(this) === task) {
+                        conversationResnapshotInFlight.delete(this)
+                    }
+                    this.conversationResnapshotting = false
+                }
+            })()
+            conversationResnapshotInFlight.set(this, task)
+            return task
+        },
+
+        /** 为旧式 payload 帧找宿主消息（优先 payload.messageId，其次同 run 助手，最后新建）。 */
+        conversationHostForDelta(delta: ConversationDelta): ChatMessage {
+            const payload = delta.payload
+            const messageId = isString(payload.messageId) && !isEmpty(payload.messageId)
+                ? payload.messageId
+                : null
+            if (messageId !== null) {
+                const existing = this.messages.find(
+                    (message) => message.id === messageId || message.messageId === messageId
+                )
+                if (existing) {
+                    return existing
+                }
+            }
+            const byRun = findLast(
+                this.messages,
+                (message) => message.role === 'assistant' && message.runId === delta.runId
+            )
+            if (byRun) {
+                return byRun
+            }
+            const id = messageId ?? `assistant-${delta.runId}`
+            const message: ChatMessage = {
+                id,
+                messageId: id,
+                role: 'assistant',
+                runId: delta.runId,
+                content: '',
+                parts: [],
+                reasoning: '',
+                toolRuns: [],
+                pendingCall: null,
+                streaming: true,
+                done: false
+            }
+            this.messages.push(message)
+            return message
+        },
+
+        /** 会话事件流实时卡片登记（只渲染；不自动执行/claim/回灌）。 */
+        noteConversationPendingCardFromPayload(delta: ConversationDelta): void {
+            const payload = delta.payload
+            const toolCallId = isString(payload.toolCallId) && !isEmpty(payload.toolCallId)
+                ? payload.toolCallId
+                : null
+            if (toolCallId === null) {
+                return
+            }
+            const cardId = isString(payload.cardId) && !isEmpty(payload.cardId)
+                ? payload.cardId
+                : `card:${toolCallId}`
+            const existingIndex = this.conversationPendingCards.findIndex(
+                (card) => card.toolCallId === toolCallId
+            )
+            const existing = existingIndex >= 0 ? this.conversationPendingCards[existingIndex] : undefined
+            const next: ConversationPendingCard = {
+                cardId,
+                type: isString(payload.kind) ? payload.kind : (existing?.type ?? 'CONFIRM'),
+                runId: delta.runId,
+                turnId: isString(payload.messageId) ? payload.messageId : (existing?.turnId ?? ''),
+                schemaVersion: existing?.schemaVersion ?? 1,
+                version: isNumber(payload.cardVersion) ? payload.cardVersion : (existing?.version ?? 1),
+                status: isString(payload.status) ? payload.status : 'PENDING',
+                decision: existing?.decision ?? null,
+                toolCallId,
+                createdAtMs: existing?.createdAtMs ?? Date.now()
+            }
+            if (existingIndex >= 0) {
+                this.conversationPendingCards.splice(existingIndex, 1, next)
+            } else {
+                this.conversationPendingCards = [...this.conversationPendingCards, next]
+            }
+        },
+
+        /** 应用单条已通过连续性闸门的 Delta（消息/part 级 replay reset + 轻量帧映射）。 */
+        applyConversationDeltaCore(delta: ConversationDelta, source: ConversationDeltaSource = 'archive'): void {
+            const payload = delta.payload
+            const kindLower = toLower(delta.kind)
+            if (isString(delta.messageId) && delta.messageId !== ''
+                && isString(delta.partId) && delta.partId !== '') {
+                const messageId = delta.messageId
+                let message = this.messages.find(
+                    (item) => item.id === messageId || item.messageId === messageId
+                )
+                if (!message) {
+                    const role = conversationRoleOf(payload.role)
+                    message = {
+                        id: messageId,
+                        messageId,
+                        role,
+                        runId: delta.runId,
+                        content: '',
+                        parts: [],
+                        reasoning: '',
+                        toolRuns: [],
+                        pendingCall: null,
+                        streaming: true,
+                        done: false
+                    }
+                    this.messages.push(message)
+                }
+                let fullReplaySet = conversationFullReplayMessages.get(this)
+                if (fullReplaySet === undefined) {
+                    fullReplaySet = new Set()
+                    conversationFullReplayMessages.set(this, fullReplaySet)
+                }
+                if (delta.replay === 'full') {
+                    if (!fullReplaySet.has(messageId)) {
+                        message.parts = []
+                        message.content = ''
+                        message.reasoning = ''
+                        message.toolRuns = []
+                        message.pendingCall = null
+                        message.streaming = true
+                        message.done = false
+                        clearConversationPartBuffersForMessage(this, messageId)
+                    }
+                    fullReplaySet.add(messageId)
+                } else {
+                    fullReplaySet.delete(messageId)
+                }
+                this.applyConversationPartDelta(message, delta)
+                return
+            }
+            if (kindLower === 'terminal' || kindLower === 'done' || kindLower === 'run_terminal'
+                || kindLower === 'error_terminal' || payload.terminal === true) {
+                const statusRaw = isString(payload.runStatus)
+                    ? payload.runStatus
+                    : (isString(payload.status) ? payload.status
+                        : (isString(payload.outcome) ? payload.outcome : ''))
+                if (statusRaw !== '') {
+                    this.conversationRunStatus = statusRaw
+                }
+                if (isString(payload.activeRunId) || payload.activeRunId === null) {
+                    this.conversationActiveRunId = payload.activeRunId as string | null
+                }
+                for (const message of this.messages) {
+                    if (message.runId !== delta.runId) {
+                        continue
+                    }
+                    message.streaming = false
+                    message.done = true
+                    sealTrailingStreamPart(message)
+                    deriveProjections(message)
+                }
+                this.loading = false
+                this.suspended = false
+                const outcome = toUpper(trim(statusRaw))
+                if (outcome === 'CANCELLED' || outcome === 'CANCELED' || outcome === 'STOPPED') {
+                    this.lastRoundOutcome = 'cancelled'
+                } else if (outcome.includes('FAIL') || outcome.includes('ERROR')) {
+                    this.lastRoundOutcome = 'error'
+                } else if (outcome !== '') {
+                    this.lastRoundOutcome = 'ok'
+                }
+                return
+            }
+            if (CONVERSATION_LEGACY_FRAME_KINDS.has(delta.kind)) {
+                const host = this.conversationHostForDelta(delta)
+                try {
+                    const framePayload: Record<string, unknown> = {...payload}
+                    if (delta.kind === 'frontend_tool_request' && !isString(framePayload.kind)) {
+                        framePayload.kind = 'FRONTEND'
+                    }
+                    if (delta.kind === 'confirm_request' && !isString(framePayload.kind)) {
+                        framePayload.kind = 'CONFIRM'
+                    }
+                    if (delta.kind === 'message_start' && framePayload.kind === undefined) {
+                        framePayload.kind = 'text'
+                    }
+                    const frame = {
+                        ...framePayload,
+                        type: delta.kind,
+                        runId: isString(framePayload.runId) ? framePayload.runId : delta.runId,
+                        seq: framePayload.seq ?? conversationSeqText(delta.eventSeq) ?? undefined
+                    } as unknown as SseFrame
+                    if (source === 'live' && delta.kind === 'frontend_tool_request') {
+                        // 新实时连接经 version/runId/eventSeq 闸门后复用既有恰好一次执行链。
+                        activeRoundHostId = host.id
+                        this.handleFrame(frame, host.id, false)
+                        this.noteConversationPendingCardFromPayload(delta)
+                        return
+                    }
+                    applyFrameToParts(host, frame)
+                    deriveProjections(host)
+                    if (delta.kind === 'frontend_tool_request' || delta.kind === 'confirm_request') {
+                        this.noteConversationPendingCardFromPayload(delta)
+                    }
+                } catch (error) {
+                    logCaughtError(error, 'stores/ai.ts:conversationLegacyDelta')
+                }
+                return
+            }
+            if (kindLower.includes('card') || kindLower.includes('pending')) {
+                this.noteConversationPendingCardFromPayload(delta)
+            }
+        },
+
+        /** 应用 part 级 Delta：full 已在消息级清空 parts；delta 保留已确认前缀、重置末尾未闭合临时段。 */
+        applyConversationPartDelta(message: ChatMessage, delta: ConversationDelta): void {
+            const payload = delta.payload
+            const partId = delta.partId as string
+            const existingIndex = message.parts.findIndex(
+                (part) => part.partId === partId
+                    || (part.kind === 'tool' && part.toolCallId === partId)
+                    || (part.kind !== 'tool' && part.entryId === partId)
+            )
+            const existing = existingIndex >= 0 ? message.parts[existingIndex] : null
+            const rawKind = isString(payload.partKind)
+                ? payload.partKind
+                : (isString(payload.partKind2) ? payload.partKind2 : (existing?.kind ?? 'text'))
+            const partKind = toLower(rawKind)
+            if (partKind.includes('tool')) {
+                const existingTool = existing?.kind === 'tool' ? existing : null
+                const rawToolId = payload.toolCallId ?? payload.id
+                const toolCallId = isString(rawToolId) && !isEmpty(rawToolId)
+                    ? rawToolId
+                    : (existingTool?.toolCallId ?? partId)
+                const name = isString(payload.name) && !isEmpty(payload.name)
+                    ? payload.name
+                    : (existingTool?.name ?? 'tool')
+                const kind2 = conversationToolKindOf(payload.toolKind ?? payload.kind2 ?? existingTool?.kind2)
+                const status = conversationToolStatusOf(undefined, payload.outcome, payload.status, existingTool?.status)
+                const next: ToolPart = {
+                    ...(existingTool ?? {
+                        kind: 'tool' as const,
+                        seg: nextSegForConversation(message.parts),
+                        toolCallId,
+                        name,
+                        kind2,
+                        status,
+                        result: null,
+                        requiresAction: false
+                    }),
+                    kind: 'tool',
+                    partId,
+                    toolCallId,
+                    name,
+                    kind2,
+                    status
+                }
+                const rawArgs = payload.arguments ?? payload.args
+                if (isString(rawArgs)) {
+                    next.args = rawArgs
+                } else if (rawArgs !== undefined && rawArgs !== null) {
+                    try {
+                        next.args = JSON.stringify(rawArgs)
+                    } catch (error) {
+                        logCaughtError(error, 'stores/ai.ts:conversationDeltaArgs')
+                    }
+                }
+                if (isString(payload.result) || isString(payload.responseData)) {
+                    next.result = isString(payload.responseData) ? payload.responseData : payload.result as string
+                }
+                if (isBoolean(payload.requiresAction)) {
+                    next.requiresAction = payload.requiresAction
+                }
+                if (isString(payload.cardId)) {
+                    next.cardId = payload.cardId
+                }
+                if (isNumber(payload.cardVersion)) {
+                    next.cardVersion = payload.cardVersion
+                }
+                if (delta.closed === true) {
+                    next.requiresAction = false
+                }
+                if (existingIndex >= 0) {
+                    message.parts.splice(existingIndex, 1, next)
+                } else {
+                    message.parts.push(next)
+                }
+                deriveProjections(message)
+                const anyStreaming = message.parts.some(
+                    (part) => (part.kind === 'text' || part.kind === 'reasoning') && part.streaming
+                )
+                message.streaming = anyStreaming || delta.closed !== true
+                return
+            }
+            const targetKind: 'text' | 'reasoning' = partKind === 'reasoning' || partKind === 'thinking'
+                ? 'reasoning'
+                : 'text'
+            const sameKindExisting = existing !== null && existing.kind === targetKind ? existing : null
+            const {delta: deltaText, content} = conversationPayloadText(payload)
+            const buffers = conversationPartBufferMap(this)
+            const bufferKey = conversationPartKey(message.id, partId)
+            let bufferState = buffers.get(bufferKey)
+            if (bufferState === undefined) {
+                bufferState = {confirmed: sameKindExisting?.text ?? '', buffer: ''}
+                buffers.set(bufferKey, bufferState)
+            }
+            const lastTextLikeIndex = message.parts.reduce(
+                (lastIndex, part, partIndex) => part.kind === 'text' || part.kind === 'reasoning'
+                    ? partIndex
+                    : lastIndex,
+                -1
+            )
+            const trailingUnclosed = existingIndex < 0
+                || (sameKindExisting !== null
+                    && existingIndex === lastTextLikeIndex
+                    && (sameKindExisting.streaming || (delta.open === true && delta.closed !== true)))
+            const suffix = deltaText !== '' ? deltaText : (content ?? '')
+            let nextText: string
+            if (delta.replay === 'full') {
+                // full message replay：从空 parts 按序重建，该消息新收到的内容成为新确认前缀。
+                nextText = sameKindExisting !== null ? sameKindExisting.text + suffix : suffix
+                bufferState.confirmed = nextText
+                bufferState.buffer = ''
+            } else if (trailingUnclosed) {
+                if (deltaText !== '' && content === null) {
+                    // 显式增量 delta：追加到末尾未闭合 part 的临时 buffer，保留确认前缀。
+                    bufferState.buffer = bufferState.buffer + deltaText
+                } else {
+                    // delta continuation：只重置末尾未闭合 part 的临时 buffer，保留已确认前缀。
+                    bufferState.buffer = suffix
+                }
+                nextText = bufferState.confirmed + bufferState.buffer
+            } else {
+                bufferState.buffer = bufferState.buffer + suffix
+                nextText = bufferState.confirmed + bufferState.buffer
+            }
+            buffers.set(bufferKey, bufferState)
+            const streaming = delta.closed === true
+                ? false
+                : (delta.open === false
+                    ? false
+                    : (delta.open === true ? true : (sameKindExisting?.streaming ?? true)))
+            const seg = sameKindExisting?.seg ?? nextSegForConversation(message.parts)
+            const noticeFields = {
+                ...(payload.truncated === true ? {truncated: true} : {}),
+                ...(isString(payload.noticeCode) ? {noticeCode: payload.noticeCode as TruncationNoticeCode} : {}),
+                ...(isNumber(payload.originalChars) ? {originalChars: payload.originalChars} : {}),
+                ...(isNumber(payload.returnedChars) ? {returnedChars: payload.returnedChars} : {}),
+                ...(isString(payload.strategy) || payload.strategy === null ? {strategy: payload.strategy as string | null} : {})
+            }
+            let nextPart: MessagePart
+            if (targetKind === 'reasoning') {
+                nextPart = {
+                    kind: 'reasoning',
+                    seg,
+                    partId,
+                    text: nextText,
+                    streaming,
+                    ...noticeFields,
+                    ...(sameKindExisting?.kind === 'reasoning' ? {
+                        ...(sameKindExisting.startedAt !== undefined ? {startedAt: sameKindExisting.startedAt} : {}),
+                        ...(sameKindExisting.endedAt !== undefined ? {endedAt: sameKindExisting.endedAt} : {}),
+                        ...(sameKindExisting.lastFrameAt !== undefined ? {lastFrameAt: sameKindExisting.lastFrameAt} : {}),
+                        ...(sameKindExisting.lastFrameLocalAt !== undefined
+                            ? {lastFrameLocalAt: sameKindExisting.lastFrameLocalAt} : {})
+                    } : {})
+                }
+            } else {
+                nextPart = {
+                    kind: 'text',
+                    seg,
+                    partId,
+                    text: nextText,
+                    streaming,
+                    ...noticeFields
+                }
+            }
+            if (existingIndex >= 0) {
+                message.parts.splice(existingIndex, 1, nextPart)
+            } else {
+                message.parts.push(nextPart)
+            }
+            deriveProjections(message)
+            const payloadStatus = isString(payload.status) ? toUpper(payload.status) : ''
+            const messageEnding = /message[_-]?end|part[_-]?end/i.test(delta.kind)
+                || payload.done === true
+                || payloadStatus === 'CLOSED' || payloadStatus === 'DONE' || payloadStatus === 'COMPLETED'
+            const anyStreaming = message.parts.some(
+                (part) => (part.kind === 'text' || part.kind === 'reasoning') && part.streaming
+            )
+            if (messageEnding && !anyStreaming) {
+                message.streaming = false
+            } else if (payloadStatus === 'STREAMING' || anyStreaming) {
+                message.streaming = true
+            } else if (delta.closed === true) {
+                message.streaming = message.parts.some(
+                    (part) => part.kind === 'tool' && (part.status === 'running' || part.status === 'pending')
+                )
+            }
+            if (payload.done === true || payloadStatus === 'DONE' || payloadStatus === 'COMPLETED') {
+                message.done = true
+            }
+        },
+
+        /** 显式动作（确认/拒绝/回灌）后的恢复：会话 Snapshot → coveredSeq → 仅会话事件流。 */
+        async refreshConversationAfterAction(): Promise<void> {
+            const sid = this.sessionId
+            if (isEmpty(sid)) {
+                return
+            }
+            this.closeConversationStream()
+            if (!this.conversationResnapshotting) {
+                this.conversationResnapshotAttempts = 0
+            }
+            const generation = this.conversationRecoveryGeneration
+            const ok = await this.requestConversationResnapshot({requireProgress: false})
+            if (this.sessionId !== sid || this.conversationRecoveryGeneration !== generation) {
+                return
+            }
+            if (ok && !this.conversationFinalizing && conversationStreamHandle?.sessionId !== sid) {
+                this.connectConversationEvents()
+            }
+        },
+
+        /** 409 权威校正：读取会话 Snapshot（不调用旧 runs/current），按 pendingCards/消息落真实裁决。 */
+        async syncGateFromConversationSnapshot(toolCallId: string): Promise<void> {
+            const sid = this.sessionId
+            if (isEmpty(sid)) {
+                this.retryOrGiveUpGateSync(toolCallId)
+                return
+            }
+            const generation = this.conversationRecoveryGeneration
+            let snapshot: ConversationSnapshot
+            try {
+                snapshot = await this.fetchConversationSnapshot(sid)
+            } catch (error) {
+                if (!this.isConversationRecoveryCurrent(sid, generation)) {
+                    return
+                }
+                if (isConversation503(error) && isConversationFinalizingError(error)) {
+                    this.markConversationFinalizing()
+                    return
+                }
+                this.retryOrGiveUpGateSync(toolCallId)
+                return
+            }
+            if (!this.isConversationRecoveryCurrent(sid, generation)) {
+                return
+            }
+            const applied = this.applyConversationSnapshot(snapshot, undefined)
+            const card = snapshot.pendingCards.find((item) => item.toolCallId === toolCallId)
+            let receipt: {decision?: 'approved' | 'rejected' | 'cancel'; status: ToolRunStatus; args?: string} | null = null
+            if (card !== undefined) {
+                const cardDecision = conversationDecisionOf(card.decision)
+                const statusText = toUpper(trim(card.status))
+                if (statusText === 'PENDING' && cardDecision === undefined) {
+                    this.retryOrGiveUpGateSync(toolCallId)
+                    return
+                }
+                const mappedReceipt = gateReceiptOfStatus(statusText)
+                if (mappedReceipt !== null) {
+                    const resolvedDecision = cardDecision ?? mappedReceipt.decision
+                    receipt = {
+                        ...(resolvedDecision !== undefined ? {decision: resolvedDecision} : {}),
+                        status: mappedReceipt.status
+                    }
+                } else {
+                    const status = conversationCardStatusOf(card)
+                    if (status === 'pending') {
+                        this.retryOrGiveUpGateSync(toolCallId)
+                        return
+                    }
+                    receipt = {
+                        ...(cardDecision !== undefined ? {decision: cardDecision} : {}),
+                        status
+                    }
+                }
+            } else {
+                const messages = applied
+                    ? this.messages
+                    : conversationSnapshotMessages(snapshot, new Map<string, FeedbackRating>())
+                let part: ToolPart | null = null
+                for (const message of messages) {
+                    part = findToolPart(message, toolCallId)
+                    if (part !== null) {
+                        break
+                    }
+                }
+                if (part !== null) {
+                    if (part.status === 'pending' && part.decision === undefined) {
+                        this.retryOrGiveUpGateSync(toolCallId)
+                        return
+                    }
+                    receipt = {
+                        ...(part.decision !== undefined ? {decision: part.decision} : {}),
+                        status: part.status,
+                        ...(part.args !== undefined ? {args: part.args} : {})
+                    }
+                }
+            }
+            if (receipt === null) {
+                this.retryOrGiveUpGateSync(toolCallId)
+                return
+            }
+            this.applyGateReceipt(toolCallId, receipt)
+            if (!this.conversationFinalizing && conversationStreamHandle?.sessionId !== sid) {
+                this.connectConversationEvents()
+            }
+        },
+
+        /** 首屏重试别名（面板重试入口统一走只读首屏链）。 */
+        refreshConversationFirstScreen(): Promise<boolean> {
+            return this.loadConversationFirstScreen()
+        },
+
+        /** 会话事件流连接别名。 */
+        connectConversationStream(): void {
+            this.connectConversationEvents()
+        },
+
+        /** 首屏/重连建立会话事件连接；每次建流/重连携带当前 Snapshot version/activeRunId（mock 无流函数时退化为 events 追赶一次）。 */
+        connectConversationEvents(): void {
+            const sid = this.sessionId
+            if (isEmpty(sid)) {
+                return
+            }
+            this.closeConversationStream()
+            const generation = conversationStreamGeneration
+            this.conversationConnectionState = 'connecting'
+            const streamFn = isFunction(aiApi.conversationStream) ? aiApi.conversationStream : null
+            if (streamFn === null) {
+                if (isFunction(aiApi.conversationEvents)) {
+                    void this.catchUpConversationEvents(generation)
+                }
+                return
+            }
+            const controller = new AbortController()
+            const handle = {
+                sessionId: sid,
+                close: () => {
+                    controller.abort()
+                }
+            }
+            conversationStreamHandle = handle
+            const streamPromise = streamFn.call(aiApi, sid, {
+                onDelta: (delta: ConversationDelta, context?: {source?: ConversationDeltaSource}) =>
+                    this.applyConversationDelta(delta, context?.source ?? 'archive'),
+                onInvalidFrame: () => this.handleConversationInvalidFrame(),
+                onOpen: () => {
+                    if (generation === conversationStreamGeneration) {
+                        this.conversationConnectionState = 'open'
+                    }
+                },
+                onReconnect: () => {
+                    if (generation === conversationStreamGeneration) {
+                        this.conversationConnectionState = 'reconnecting'
+                    }
+                },
+                onError: (error) => {
+                    logCaughtError(error, 'ai:conversation-stream')
+                },
+                onFinalizing: () => {
+                    if (generation === conversationStreamGeneration) {
+                        this.markConversationFinalizing()
+                    }
+                },
+                onResnapshotRequired: () => {
+                    if (generation === conversationStreamGeneration) {
+                        void this.requestConversationResnapshot()
+                    }
+                },
+                onRecoveryFailed: (error) => {
+                    if (generation !== conversationStreamGeneration) {
+                        return
+                    }
+                    this.conversationFinalizing = false
+                    this.conversationResnapshotting = false
+                    this.conversationConnectionState = 'failed'
+                    const view = toLoadErrorView('history', error)
+                    this.historyError = view
+                    this.manualRecovery = {scope: 'history', reason: 'load', error: view}
+                },
+                onClose: (info) => {
+                    if (generation !== conversationStreamGeneration) {
+                        return
+                    }
+                    if (conversationStreamHandle === handle) {
+                        conversationStreamHandle = null
+                    }
+                    if (info.finalizing) {
+                        this.markConversationFinalizing()
+                    } else if (info.cancelled || info.terminal || (info as {invalid?: boolean}).invalid) {
+                        if (!(info as {invalid?: boolean}).invalid) {
+                            this.conversationConnectionState = 'closed'
+                        }
+                    } else if (!this.conversationFinalizing && !this.conversationResnapshotting) {
+                        this.conversationConnectionState = 'failed'
+                    }
+                }
+            }, {
+                cursor: () => this.conversationCursor,
+                expectedVersion: () => this.conversationVersion,
+                expectedRunId: () => this.conversationActiveRunId,
+                signal: controller.signal
+            })
+            void Promise.resolve(streamPromise)
+                .catch((error) => {
+                    logCaughtError(error, 'ai:conversation-stream')
+                    if (generation === conversationStreamGeneration) {
+                        this.conversationConnectionState = 'failed'
+                    }
+                })
+                .finally(() => {
+                    if (conversationStreamHandle === handle) {
+                        conversationStreamHandle = null
+                    }
+                })
+        },
+
+        /** 回放页追赶（无流函数时的一次性只读追赶；状态失配一律 resnapshot / 收尾失败关闭）。 */
+        async catchUpConversationEvents(generation: number = conversationStreamGeneration): Promise<boolean> {
+            const sid = this.sessionId
+            if (isEmpty(sid) || !isFunction(aiApi.conversationEvents)) {
+                return false
+            }
+            for (let pageIndex = 0; pageIndex < 3; pageIndex += 1) {
+                let page: ReturnType<typeof toConversationReplayPage>
+                try {
+                    page = await this.fetchConversationReplayPage(sid, this.conversationCursor)
+                } catch (error) {
+                    if (this.sessionId !== sid || generation !== conversationStreamGeneration) {
+                        return false
+                    }
+                    const invalidPage = error instanceof ApiError
+                        && (error.code === 'INVALID_CONVERSATION_REPLAY_PAGE'
+                            || (isObjectLike(error.bodyAs<Record<string, unknown>>())
+                                && error.bodyAs<Record<string, unknown>>()?.status === 'UNAVAILABLE'))
+                    if (invalidPage) {
+                        if (error instanceof ApiError
+                            && error.bodyAs<Record<string, unknown>>()?.status === 'UNAVAILABLE') {
+                            this.markConversationRecoveryFailed('CONVERSATION_REPLAY_UNAVAILABLE')
+                            return false
+                        }
+                        return await this.requestConversationResnapshot()
+                    }
+                    if (isConversation503(error) && isConversationFinalizingError(error)) {
+                        this.markConversationFinalizing()
+                    } else {
+                        this.markConversationRecoveryFailed('CONVERSATION_REPLAY_UNAVAILABLE')
+                    }
+                    return false
+                }
+                if (this.sessionId !== sid || generation !== conversationStreamGeneration) {
+                    return false
+                }
+                if (page === null) {
+                    return await this.requestConversationResnapshot()
+                }
+                const validated = toConversationReplayPage(page, {
+                    conversationId: sid,
+                    cursor: this.conversationCursor,
+                    expectedVersion: this.conversationVersion,
+                    expectedRunId: this.conversationActiveRunId
+                })
+                if (validated === null) {
+                    return await this.requestConversationResnapshot()
+                }
+                if (validated.status === 'UNAVAILABLE') {
+                    this.markConversationRecoveryFailed('CONVERSATION_REPLAY_UNAVAILABLE')
+                    return false
+                }
+                if (validated.status !== 'OK') {
+                    return await this.requestConversationResnapshot()
+                }
+                const highSeq = conversationSeqText(validated.highSeq) ?? '0'
+                if (validated.events.length === 0) {
+                    return compareSeq(this.conversationCursor, highSeq) >= 0
+                }
+                for (const event of validated.events) {
+                    if (!this.applyConversationDelta(event, 'archive')) {
+                        return false
+                    }
+                }
+                if (compareSeq(this.conversationCursor, highSeq) >= 0) {
+                    return true
+                }
+            }
+            return true
+        },
+
         /**
          * 历史对账入口（活动恢复操作登记与必达释放）。
          *
@@ -6228,434 +6665,7 @@ export const useAiStore = defineStore('ai', {
                     return true
                 }
             }
-            void this.loadContext()
-            const requestGeneration = (historyRequestGenerations.get(sid) ?? 0) + 1
-            historyRequestGenerations.set(sid, requestGeneration)
-            historyRequestsInFlight.set(sid, (historyRequestsInFlight.get(sid) ?? 0) + 1)
-            const operation = beginRecoveryOperation(this)
-            try {
-                return await this.loadHistoryInner(requestGeneration)
-            } catch (error) {
-                logCaughtError(error, 'stores/ai.ts:4620')
-                if (this.sessionId !== sid || historyRequestGenerations.get(sid) !== requestGeneration) {
-                    return false // 会话已换或已有更新请求：过期异常不封口、不写旧错误
-                }
-                // 问题3：停止后的历史读取失败不写恢复失败现场（本轮已被放弃，不该再被恢复面收口）。
-                if (this.stopped) {
-                    this.historyLoaded = true
-                    return false
-                }
-                // 兜底异常同样先记账并走有界恢复，避免自动尝试期间提前发布错误。
-                if (!this.historyLoaded) {
-                    this.sealRecovery('history', error, true)
-                } else if (this.currentError === null) {
-                    this.sealRecovery('current', error, true)
-                }
-                this.scheduleHistoryRecovery()
-                return false
-            } finally {
-                endRecoveryOperation(this, operation)
-                const remaining = (historyRequestsInFlight.get(sid) ?? 1) - 1
-                if (remaining > 0) {
-                    historyRequestsInFlight.set(sid, remaining)
-                } else {
-                    historyRequestsInFlight.delete(sid)
-                }
-                this.flushTerminalHistoryFollowup(sid)
-            }
-        },
-
-        async loadHistoryInner(requestedGeneration?: number): Promise<boolean> {
-            const sid = this.sessionId
-            const requestGeneration = requestedGeneration ?? (historyRequestGenerations.get(sid) ?? 0) + 1
-            historyRequestGenerations.set(sid, requestGeneration)
-            const historyHost = activeRoundHostId === null ? null : this.messages.find((item) => item.id === activeRoundHostId)
-            const historyRunIdAtEntry = historyHost?.runId ?? ''
-            const historyHostIdAtEntry = activeRoundHostId ?? ''
-            let committed = false
-            const historyProjectionAtEntry = {
-                total: this.historyTotal,
-                offset: this.historyOffset,
-                hasMore: this.historyHasMore,
-                nextCursor: this.historyNextCursor,
-                revision: this.historyRevision,
-                events: this.historyEvents,
-                windowEntries: this.historyWindowEntries,
-                loaded: this.historyLoaded,
-                error: this.historyError,
-                recoveryGap: this.recoveryGap
-            }
-            const isHistoryProjectionCurrent = (): boolean => committed || (this.historyTotal === historyProjectionAtEntry.total
-                && this.historyOffset === historyProjectionAtEntry.offset
-                && this.historyHasMore === historyProjectionAtEntry.hasMore
-                && this.historyNextCursor === historyProjectionAtEntry.nextCursor
-                && this.historyRevision === historyProjectionAtEntry.revision
-                && this.historyEvents === historyProjectionAtEntry.events
-                && this.historyWindowEntries === historyProjectionAtEntry.windowEntries
-                && this.historyLoaded === historyProjectionAtEntry.loaded
-                && this.historyError === historyProjectionAtEntry.error
-                && (this.recoveryGap === null
-                    || this.recoveryGap.reason === historyProjectionAtEntry.recoveryGap?.reason))
-            // 取历史期间用户可能已发出新一轮。历史回来时会整体替换 `messages`
-            // —— 在途轮的宿主与半截正文被顶掉，后续帧只能新建第二条助手气泡（同一轮两条气泡）。
-            // 判据见下方"真轮是否占场"（不用轮次纪元判，理由在那里）。
-            // 入口时本端已有在途轮（用户在本轮里点"重新载入"就是这条路）⇒ 镜像
-            // 是**滞后现场**，不得先拿它把屏上本轮换掉；历史回来也只能"对账不替换"。判据放在这里而不是
-            // 只靠 await 后比对：镜像物化发生在 await **之前**，只比对轮次身份拦不住它。
-            // N3（R2）：`stopped` 之后保留的旧传输（为等 start 特意不 abort）不算"在途轮"—— 这一轮
-            // 已被放弃，历史重载必须能照常落盘，否则停止后再也刷不出历史。
-            const inFlightAtEntry = this.loading || (currentAbort !== null && !this.stopped)
-            // 真轮的**单调证据**在入口捕获 —— 只认 `start` 帧（开流成功）。
-            // 409 的未起轮永远没有 start 帧，不会被误判成"真轮占过场"；而"开轮并在窗口内收尾"的轮
-            // 三个现场判据（loading/suspended/currentAbort）都已复位，只有它还能证明"真轮占过场"。
-            const roundStartAtEntry = roundStartSeq
-            // R04：入口轮次代次 —— pre-start 409 票据必须与入口看到的同一次 send 尝试匹配。
-            const entryRoundEpoch = roundEpoch
-            this.startMirror()
-            ensureComposerDraftOwner(this)
-            const mirror = readMirror(this.sessionId)
-            this.composerDraftMirrorRead = true
-            if (!inFlightAtEntry && !this.composerDraftHydrated) {
-                if (!this.composerDraftDirty) {
-                    this.composerDraft = mirror?.composerDraft ?? ''
-                }
-                this.composerDraftHydrated = true
-            }
-            if (mirror?.contextUsage !== undefined) {
-                this.contextUsage = mirror.contextUsage
-            }
-            // G4：镜像里的在途标记与帧序号在**归一之前**取出 —— 归一会把消息一律标成 done
-            const mirrorInFlight = !inFlightAtEntry && defaultTo(mirror?.inFlight, false)
-            const mirrorRunSeq = mirror?.runSeq ?? {}
-            /**
-             * ⑦ 快捷动作的"镜像证据"：本页签镜像**被本次恢复采用**，且写它时**没有在途轮**
-             * （`inFlight` 为真 = 正在流式 / 挂起 / 断流）。镜像的读取侧会把消息一律归一成 `done`，
-             * 所以"done"本身不是完成证据 —— 只有"镜像口径非在途"才说明最后一轮是正常收尾。
-             * 镜像缺失/不采用（旧版本、隐私模式、读失败）⇒ 不出证据：宁可不出建议，也不误报
-             * （错误轮在无镜像时与正常轮在载荷上无法区分）。
-             */
-            const mirrorProvesCompleted = !inFlightAtEntry && mirror !== null
-                && isCurrentMirror(mirror) && !isEmpty(mirror.messages) && !defaultTo(mirror.inFlight, true)
-            /** 归一后的镜像消息快照（G3 合并要用 —— this.messages 随后会被历史整体替换） */
-            let mirrorMessages: ChatMessage[] = []
-            // 当前协议且结构完整才用镜像；旧版本 / 损坏镜像直接丢弃（服务端 history 会重建）。
-            if (!inFlightAtEntry && mirror && isCurrentMirror(mirror) && !isEmpty(mirror.messages)) {
-                // B5 读侧收口：旧镜像可能仍带 `synthetic=true`（压缩摘要等系统提示）—— 与历史侧同口径
-                // 逐条丢弃，绝不把摘要正文当普通消息渲染；新镜像已不再写该键。
-                this.messages = projectMirrorAssistantsPerRun(mirror.messages
-                    .filter((message) => !(isBoolean((message as { synthetic?: unknown }).synthetic) && (message as { synthetic?: unknown }).synthetic))
-                    .map((message) => ({
-                        ...message,
-                        streaming: false,
-                        done: true,
-                        ...(message.role === 'assistant' && message.runId && !message.messageId
-                            ? {messageId: assistantMessageId(message.runId)}
-                            : {}),
-                        // 批3③b D4（R-140①-4）：存量 v2 镜像把 message.parts 原样入镜像（writeMirror 不做
-                        // 段级归一），段级 streaming=true 假态随镜像存活；消费侧 openStreamPart /
-                        // sealTrailingStreamPart 读段 streaming（段边界假态）—— 与上一行消息级归一同口径，
-                        // 读取侧逐段归一。parts 是数组须逐段 map；**不收进** canSanitizeMirrorResidues（防职责扩大）。
-                        parts: message.parts.map((part) => ('streaming' in part && part.streaming ? {
-                            ...part,
-                            streaming: false
-                        } : part))
-                    })))
-                // 思考段计时用**帧接收锚**（服务器 lastFrameAt ↔ 本地收帧时刻）。
-                // 镜像不持久化该本地锚（AR-12），读回时用镜像写入时刻 `savedAt` 重播 —— 仍是本地钟，
-                // 与 lastFrameAt 成对，刷新/离线的那段计入真实已用时长。
-                seedReasoningLocalAnchors(this.messages, mirror.savedAt)
-                this.activeRunId = mirror.lastRunId ?? null
-                // run 级停止墓碑随镜像回来：刷新后要能识别"本端已停掉的那一轮"（取消请求可能没送达）。
-                // 只补空位 —— 不覆盖本次现场里已有的停止事实。
-                if (this.stoppedRunId === null && isString(mirror.stoppedRunId)
-                    && !isEmpty(mirror.stoppedRunId)) {
-                    this.stoppedRunId = mirror.stoppedRunId
-                }
-                // 停止闭环：恢复发送前生成的 clientRequestId（runId 未知的停止唯一可证明的关联键）
-                // 与"本端已停止"事实。只在本次现场没有当前轮 id 时补，不覆盖正在跑的新轮。
-                if (this.pendingClientRequestId === null && isString(mirror.clientRequestId)
-                    && !isEmpty(mirror.clientRequestId)) {
-                    this.pendingClientRequestId = mirror.clientRequestId
-                    this.clientRequestStopped = defaultTo(mirror.clientRequestStopped, false)
-                }
-                // G4：帧序号随镜像回来（增量续收的锚点）；刷新后本轮之前没有更新的序号，直接接管
-                this.runSeq = {...mirrorRunSeq}
-                if (mirrorInFlight) {
-                    // 写镜像时该轮还在途：末条助手消息保持"流式未收尾"，供静默续收就地续写
-                    // （否则 G2 找不到宿主，只能新起一条气泡）
-                    const host = findLast(this.messages, (item) => item.role === 'assistant')
-                    if (host) {
-                        host.done = false
-                        host.streaming = true
-                        reopenRecoveredStreamPart(host)
-                    }
-                }
-                // 读取侧收口存量镜像残留的 requiresAction=true，须在 writeMirror 回写之前完成 ——
-                // 否则刷新复活挂起语义。在途轮保留原样（它还没收尾，挂起语义可能是真的）。
-                const sanitized = mirrorInFlight ? false : canSanitizeMirrorResidues(this.messages)
-                // 只读 GF 卡从本机草稿回填展示值（过期/停止后草稿仍在；不写 submittedValues）。
-                this.hydrateReadOnlyFormDrafts(this.messages)
-                // 镜像里的投影一律按段重算（历史双写期的镜像可能仍留着旧口径的投影）
-                this.messages.forEach((message) => deriveProjections(message))
-                mirrorMessages = this.messages
-                if (sanitized) {
-                    // 只在"收口过"时回写：无变化时回写会让每次刷新都写盘
-                    // （既有幂等断言 `savedAt` 不变即锁这一口径），派生本身是幂等纯函数
-                    writeMirror(this, this.sessionId, this.messages, this.activeRunId, {
-                        inFlight: mirrorInFlight,
-                        runSeq: this.runSeq,
-                        stoppedRunId: this.stoppedRunId,
-                        clientRequestId: this.pendingClientRequestId,
-                        clientRequestStopped: this.clientRequestStopped,
-                        contextUsage: this.contextUsage,
-                        composerDraft: this.composerDraft
-                    })
-                }
-            }
-
-            const currentPreload: Promise<SnapshotRecoveryPreload> = aiApi.runsCurrent(sid).then(
-                (current) => ({current, error: null}),
-                (error: unknown) => ({current: null, error})
-            )
-            let history: AiHistoryPage
-            try {
-                history = await aiApi.history(this.sessionId, {latest: HISTORY_PAGE_SIZE})
-            } catch (error) {
-                const preloaded = await currentPreload
-                logCaughtError(error, 'stores/ai.ts:4741')
-                if (this.sessionId !== sid || historyRequestGenerations.get(sid) !== requestGeneration) {
-                    return false // 会话已换或已有更新请求：过期失败不落任何状态
-                }
-                this.historyLoaded = true
-                // 问题3：停止后的历史读取失败不写恢复失败现场（已停止轮保持本地事实，不挂恢复缺口）。
-                if (this.stopped) {
-                    return false
-                }
-                this.sealRecovery('history', error, true)
-                // current 权威终态优先收口，但 history 自身的有界重读与最终手动出口仍须保留。
-                await this.restoreSnapshotGuarded(preloaded)
-                this.scheduleHistoryRecovery()
-                return false
-            }
-
-            // 会话身份与请求代次对账：旧响应不得覆盖更新请求已经恢复的 messages / last-good。
-            if (this.sessionId !== sid || historyRequestGenerations.get(sid) !== requestGeneration) {
-                return false
-            }
-            // M-17 / I4：取数窗口内**真轮占场**，或**入口时本端就在途** ⇒ 这份历史属于过期现场，
-            // 只提交历史分页/投影，不替换实时 messages。保留屏上的在途现场（镜像 + 实时帧），`historyLoaded` 仍落定
-            // （对账已结束，镜像写入恢复正常），后续帧继续写原来的宿主。历史这一路**成功**了，故历史错误与
-            // "历史不可用"缺口一并作废（否则重试成功后错误条还挂着）。
-            // 真轮占场的结构性证据：`loading`（在跑）、`suspended`（卡在等人）、`currentAbort`
-            // （连接句柄未收）——三者都是**瞬时**现场，覆盖不了"窗口内开流并收尾"的那一轮
-            // （`loading` 已复位、句柄已收）。故再并入入口→出口的 **start 帧单调序号**：
-            // 只要窗口内真的开过流，这份历史就是过期现场，不得整替掉刚完成的问答/错误卡。
-            // `stopped` 之后的残留句柄不算（特意保留的 pre-start 传输是"被放弃的那一轮"的收尾）；
-            // 409 未起轮的发送不产生 start 帧，故仍不会误判。
-            const isNewRoundOccupying = (): boolean => this.loading || this.suspended
-                || (currentAbort !== null && !this.stopped)
-                || roundStartSeq !== roundStartAtEntry
-            /**
-             * R04（pre-start 409 一次性票据）：入口时的在途轮若正是那条 409 `SESSION_BUSY`
-             * 收尾且从未开流的 send，则这份历史不是过期现场。放行前再核现场：无
-             * loading/挂起/活连接/宿主，会话与 send 代次仍是入口那一次，`roundStartSeq` 未变；
-             * 用掉即作废。其余情况仍由 `isNewRoundOccupying()` 原样保护。
-             */
-            const consumePreStartBusyTicket = (): boolean => {
-                const ticket = preStartBusyTicket
-                if (ticket === null || !inFlightAtEntry
-                    || ticket.sessionId !== sid || ticket.attemptRoundEpoch !== entryRoundEpoch
-                    || ticket.attemptStartSeq !== roundStartAtEntry) {
-                    return false
-                }
-                if (roundEpoch !== entryRoundEpoch) {
-                    return false
-                }
-                if (this.loading || this.suspended || currentAbort !== null || activeRoundHostId !== null) {
-                    return false
-                }
-                if (this.sessionId !== sid || roundStartSeq !== roundStartAtEntry) {
-                    return false
-                }
-                preStartBusyTicket = null
-                return true
-            }
-            const pageEntries = [...(history.messages ?? [])]
-            const total = historyTotalOf(history.total) ?? size(pageEntries)
-            const pageOffset = Math.max(0, total - size(pageEntries))
-            const commitHistoryProjection = (): void => {
-                this.historyTotal = total
-                this.historyOffset = pageOffset
-                this.historyHasMore = defaultTo(history.hasMore, false)
-                this.historyNextCursor = history.nextCursor ?? null
-                this.historyRevision = history.revision ?? ''
-                this.historyEvents = history.events ?? []
-                this.historyWindowEntries = markRaw(pageEntries)
-            }
-            const completeHistoryWithoutMessageCommit = (): boolean => {
-                if (this.sessionId !== sid || historyRequestGenerations.get(sid) !== requestGeneration
-                    || !isHistoryProjectionCurrent()) {
-                    return false
-                }
-                commitHistoryProjection()
-                if (this.isHistoryRecoveryIdentityCurrent(sid, historyRunIdAtEntry, historyHostIdAtEntry)) {
-                    noteHistoryDoneEvidence(sid, requestGeneration, history.messages ?? [])
-                }
-                this.historyLoaded = true
-                this.historyError = null
-                this.clearHistoryRecoveryGap()
-                return true
-            }
-            const preStartBusyBypass = consumePreStartBusyTicket()
-            if ((inFlightAtEntry && !preStartBusyBypass) || isNewRoundOccupying()) {
-                const completed = completeHistoryWithoutMessageCommit()
-                // 真轮占场时消息不替换，但权威仍 PENDING 的未受理表单尝试必须就地复位（只动表单单例）。
-                this.reconcilePendingFormsFromSnapshot(await currentPreload, sid, requestGeneration)
-                return completed
-            }
-            let settled = false
-            let settledRoundEpoch = roundEpoch
-            let settledRoundStart = roundStartSeq
-            let settledAbort = currentAbort
-            const historyGuard: HistoryCommitGuard = {
-                isValid: (): boolean => {
-                    if (this.sessionId !== sid || historyRequestGenerations.get(sid) !== requestGeneration
-                        || !isHistoryProjectionCurrent()) {
-                        return false
-                    }
-                    if (settled) {
-                        return roundEpoch === settledRoundEpoch
-                            && roundStartSeq === settledRoundStart
-                            && currentAbort === settledAbort
-                    }
-                    return !isNewRoundOccupying()
-                },
-                settle: (): void => {
-                    settled = true
-                    settledRoundEpoch = roundEpoch
-                    settledRoundStart = roundStartSeq
-                    settledAbort = currentAbort
-                }
-            }
-            const preloaded = await currentPreload
-            if (!historyGuard.isValid()) {
-                return completeHistoryWithoutMessageCommit()
-            }
-            if (this.isHistoryRecoveryIdentityCurrent(sid, historyRunIdAtEntry, historyHostIdAtEntry)) {
-                noteHistoryDoneEvidence(sid, requestGeneration, pageEntries)
-            }
-            const commitHistory = (probe: RecoveryProbe | null = null): void => {
-                if (committed || !historyGuard.isValid()) {
-                    return
-                }
-                committed = true
-                this.historyError = null
-                this.clearHistoryRecoveryGap()
-                commitHistoryProjection()
-                this.historyLoaded = true
-                if (!history.messages || isEmpty(history.messages)) {
-                    const current = preloaded.current
-                    const hasActiveSnapshot = (current !== null && defaultTo(current.found, false) && current.runId !== null
-                            && !isTerminalRunStatus(current.snapshotStatus))
-                        || probe?.preparing != null
-                        || (probe?.status === 200 && !isTerminalRunStatus(probe.runStatus ?? probe.snapshotStatus))
-                    const hasReadFailure = preloaded.error !== null || probe?.status === 0 || (probe?.status ?? 0) >= 500
-                    if (!hasActiveSnapshot && !hasReadFailure) {
-                        for (const message of this.messages) {
-                            if (!message.parts.some((part) => part.kind === 'tool' && part.requiresAction)) {
-                                continue
-                            }
-                            expireResidueToolParts(message)
-                            deriveProjections(message)
-                        }
-                    }
-                    return
-                }
-                const mergedMessages = this.buildHistoryMessages(pageEntries, pageOffset, [], history.feedbacks)
-                this.messages = this.mergeMirrorInFlightRound(mergedMessages, mirrorMessages, mirrorInFlight,
-                    this.shouldPreserveStoppedRound(pageEntries, mirrorMessages)
-                    || this.shouldPreserveUnconfirmedRound(pageEntries, mirrorMessages)
-                    || this.shouldPreserveTranscriptRound(pageEntries, mirrorMessages),
-                    preloaded.error !== null)
-                this.carryMirrorOutcomeMarkers(this.messages, mirrorMessages)
-                // history-only（无镜像）恢复同样复用同一回填入口（只处理 expired 只读卡）。
-                this.hydrateReadOnlyFormDrafts(this.messages)
-                this.applyHistoryCompactionEvents(history.events)
-            }
-            await this.restoreSnapshotGuarded(preloaded, commitHistory, historyGuard)
-            if (!historyGuard.isValid()) {
-                return completeHistoryWithoutMessageCommit()
-            }
-            if (!committed) {
-                this.historyError = null
-                this.clearHistoryRecoveryGap()
-                this.historyLoaded = true
-            }
-            this.restoreManualRecovery()
-            this.restoreFollowupFromHistory(mirrorProvesCompleted, mirror?.lastRunId ?? null, mirrorMessages)
-            return true
-        },
-
-        /**
-         * ④⑦ 刷新后恢复"快捷动作可用"（{@link followupReady}）—— 该标记只活在内存，不落镜像。
-         *
-         * <p>判据（宁可不出，也不误导）：
-         * <ol>
-         * <li><b>证据</b>：`mirrorProvesCompleted` —— 本页签镜像被本次恢复采用且写盘时没有在途轮。
-         *   镜像读取侧会把消息一律归一成 `done`，所以"末条 done"不能当证据：`sealLeftoverInFlight`
-         *   封口的半截回答同样是 done。无镜像（隐私模式 / 旧版本 / 读失败 / 错误轮）一律不出建议。</li>
-         * <li><b>终态</b>：末条非 system 消息是 assistant 且 `done`，并排除停止（`stopped`）、
-         *   断流（`interrupted`）、状态未确认（`unconfirmed`）、缺口（`recoveryGap`）、错误
-         *   （`errorCard` / `code`）—— `sealLeftoverInFlight` 封的半截会带 `interrupted`，第二次刷新
-         *   也不会被当成正常完成。</li>
-         * <li><b>轮次现场干净</b>：不在运行（`loading`）、不在挂起等人（`suspended`）、没有接管/续收
-         *   在途（`pendingAttachRunId`）、未停止（`stopped`）、没有恢复失败现场（`currentError` /
-         *   `recoveryGap`）。</li>
-         * </ol>
-         *
-         * <p>调用点固定在 `restoreSnapshotGuarded()` **之后**：快照恢复会把挂起/在途事实写回这些位。
-         * 快捷动作的**内容**不在这里决定（面板的静态表），本方法只恢复"能不能出"。
-         */
-        restoreFollowupFromHistory(
-            mirrorProvesCompleted: boolean,
-            mirrorLastRunId: string | null = null,
-            mirrorMessages: ChatMessage[] = []
-        ): void {
-            if (!mirrorProvesCompleted) {
-                this.followupReady = false
-                return
-            }
-            const tail = findLast(this.messages, (item) => item.role !== 'system')
-            if (!tail || tail.role !== 'assistant') {
-                // 末条不是助手（本轮还没答复 / 只有提问）⇒ 没有可承接的完成轮
-                this.followupReady = false
-                return
-            }
-            const mirrorTail = findLast(mirrorMessages, (item) => item.role === 'assistant') ?? null
-            const mirrorUser = findLast(mirrorMessages, (item) => item.role === 'user') ?? null
-            const historyUser = findLast(this.messages, (item) => item.role === 'user') ?? null
-            const sameRoundWithoutRunId = tail.runId === undefined && mirrorTail?.runId === mirrorLastRunId
-                && mirrorUser !== null && historyUser !== null
-                && normalizeUserText(messageText(mirrorUser)) === normalizeUserText(messageText(historyUser))
-                && messageText(mirrorTail) === messageText(tail)
-            const completedNormally = defaultTo(tail.done, false)
-                && isString(mirrorLastRunId)
-                && (tail.runId === mirrorLastRunId || sameRoundWithoutRunId)
-                && !defaultTo(tail.stopped, false)
-                && !defaultTo(tail.interrupted, false)
-                && !defaultTo(tail.unconfirmed, false)
-                && !defaultTo(tail.recoveryGap, false)
-                && isNil(tail.errorCard)
-                && isNil(tail.code)
-            this.followupReady = completedNormally
-                && !this.stopped
-                && !this.loading
-                && !this.suspended
-                // 接管/续收已在建连路上（`resumeSnapshotStream` 同步登记）：这一轮还没收口，不出建议
-                && pendingAttachRunId === null
-                // 恢复失败现场（快照/历史不可用）不是"正常结束"，不出建议
-                && this.currentError === null
-                && this.recoveryGap === null
+            return await this.loadConversationFirstScreen()
         },
 
         /**
@@ -7140,476 +7150,6 @@ export const useAiStore = defineStore('ai', {
             this.messages = [...older, ...this.messages]
         },
 
-        /**
-         * 快照重建的**兜底出口** —— 未预期异常同样落 `currentError` 并保留现场。
-         *
-         * <p>`restoreSuspendedSnapshot` 只把 `runs/current` 的失败当错误处理；重建路径里若还有
-         * 未预期异常（例如载荷形态异常），不接住就会以 rejected promise 结束且没有可见错误。
-         * 这里把这两类失败合成同一个出口（不重复处理已登记的 `currentError`）。
-         */
-        async restoreSnapshotGuarded(
-            preloaded?: SnapshotRecoveryPreload,
-            commitHistory?: (probe?: RecoveryProbe | null) => void,
-            historyGuard?: HistoryCommitGuard
-        ): Promise<void> {
-            const sessionId = this.sessionId
-            const targetHost = activeRoundHostId === null ? null : this.messages.find((item) => item.id === activeRoundHostId)
-            const targetRunId = targetHost ? targetHost.runId ?? '' : this.activeRunId ?? ''
-            const targetMessageId = activeRoundHostId ?? ''
-            const isOwner = (): boolean => this.isSnapshotRecoveryOwned(sessionId, targetRunId, targetMessageId)
-            const operation = beginRecoveryOperation(this)
-            try {
-                await this.restoreSuspendedSnapshot(isOwner, preloaded, commitHistory, historyGuard)
-            } catch (error) {
-                logCaughtError(error, 'stores/ai.ts:5463')
-                // 问题3：停止后的恢复异常不写恢复失败现场（本轮已被放弃，不该再被恢复面收口）。
-                if (isOwner() && !this.stopped && this.currentError === null) {
-                    this.sealRecovery('current', error)
-                }
-            } finally {
-                endRecoveryOperation(this, operation)
-                if (!isOwner()) {
-                    return
-                }
-                const autoRecovering = hasActiveAutoRecovery(this)
-                if (this.currentError !== null && this.preparingRun === null && !autoRecovering
-                    && (historyGuard?.isValid() ?? true)
-                    && this.manualRecovery?.reason !== 'interrupted' && this.manualRecovery?.reason !== 'first-frame') {
-                    this.sealRecordedRecovery()
-                    this.publishManualRecovery({scope: 'current', reason: 'load', error: this.currentError})
-                }
-            }
-        },
-
-        /** 同 run 的 history 尚无终局时，保留 last-good 停止现场；真实终局到达后仍由 history 接管。 */
-        shouldPreserveStoppedRound(entries: AiHistoryMessage[], mirrorMessages: ChatMessage[]): boolean {
-            const tail = last(mirrorMessages)
-            if (!tail || tail.role !== 'assistant' || !defaultTo(tail.stopped, false)) {
-                return false
-            }
-            const runId = tail.runId
-            if (!runId) {
-                return false
-            }
-            return !entries.some((item) => toUpper(item.type) === 'ASSISTANT' && item.runId === runId
-                && isString(item.outcome) && !isEmpty(trim(item.outcome)))
-        },
-
-        /** 没有新的非降级 DONE 证据时保留 unconfirmed 宿主；后续只能由该证据 reconcile 清除。 */
-        shouldPreserveUnconfirmedRound(entries: AiHistoryMessage[], mirrorMessages: ChatMessage[]): boolean {
-            const tail = last(mirrorMessages)
-            if (!tail || tail.role !== 'assistant' || !defaultTo(tail.unconfirmed, false) || !tail.runId) {
-                return false
-            }
-            return !entries.some((item) => toUpper(item.type) === 'ASSISTANT' && item.runId === tail.runId
-                && item.outcome === 'DONE' && !isTranscriptDegraded(item))
-        },
-
-        /** transcript 同样只由新的非降级 DONE 证据清除，空历史不删除宿主。 */
-        shouldPreserveTranscriptRound(entries: AiHistoryMessage[], mirrorMessages: ChatMessage[]): boolean {
-            const tail = last(mirrorMessages)
-            if (!tail || tail.role !== 'assistant' || !defaultTo(tail.transcriptDegraded, false) || !tail.runId) {
-                return false
-            }
-            return !entries.some((item) => toUpper(item.type) === 'ASSISTANT' && item.runId === tail.runId
-                && item.outcome === 'DONE' && !isTranscriptDegraded(item))
-        },
-
-        /**
-         * G3 / 刷新回归：把镜像里**仍在途或历史尚未追上**的那一轮对账进历史。
-         *
-         * <p>runId/messageId 定位唯一 UI 助手，part seq/toolCallId 对账内容。历史已有本轮助手时
-         * 只更新这一条，未匹配的镜像版本不得克隆；历史没有本轮助手时，仅在“history 尚无任何轮次”
-         * 或“本轮的 USER 已在 history 中”时保留镜像 tail —— 否则（history 已有更新轮）保留 history，
-         * 不把旧轮复活到末尾。
-         */
-        mergeMirrorInFlightRound(
-            historical: ChatMessage[],
-            mirrorMessages: ChatMessage[],
-            inFlight: boolean,
-            preserveStoppedRound = false,
-            preserveUncertainMirror = false
-        ): ChatMessage[] {
-            if (isEmpty(mirrorMessages)) {
-                return historical
-            }
-            const source = last(mirrorMessages)
-            if (!source || source.role !== 'assistant') {
-                return historical
-            }
-            const mirrorUser = findLast(mirrorMessages, (item) => item.role === 'user') ?? null
-            const roundRunId = isString(source.runId) && !isEmpty(source.runId)
-                ? source.runId
-                : (mirrorUser?.runId ?? null)
-            if (roundRunId === null) {
-                return historical
-            }
-            const historyUserIndex = mirrorUser
-                ? findHistoryRoundUserIndex(historical, mirrorUser, roundRunId)
-                : -1
-            const merged = [...historical]
-            if (mirrorUser && historyUserIndex >= 0) {
-                const historyUser = merged[historyUserIndex]
-                if (historyUser && historyUser.timestamp === undefined && mirrorUser.timestamp !== undefined) {
-                    historyUser.timestamp = mirrorUser.timestamp
-                }
-            }
-            const roundTargets = roundAssistantMessages(merged, historyUserIndex, roundRunId)
-            const logicalMessageId = assistantMessageId(roundRunId)
-            const target = merged.find((message) => message.role === 'assistant'
-                    && (message.id === logicalMessageId || message.messageId === logicalMessageId
-                        || message.id === source.id
-                        || (source.messageId !== undefined && message.messageId === source.messageId)))
-                ?? assistantMessageByToolCallId(roundTargets, source)
-                ?? head(roundTargets)
-                ?? null
-            // 无宿主时的旧轮门禁只用于**非在途完成轮**：在途/挂起/未定镜像仍按 BASE 语义补用户气泡与宿主，
-            // 否则 pre-transcript（当前轮 USER 未落 transcript）与“不同提问照补”会被误伤。
-            const historyHasRounds = historical.some((message) => message.role !== 'system')
-            if (!inFlight && !preserveStoppedRound && !preserveUncertainMirror
-                && target === null && historyHasRounds && historyUserIndex < 0) {
-                return historical
-            }
-            // 完成轮不再一律让 history 整条胜出：只有 history 已完整覆盖本轮才保持历史权威；
-            // 历史尚未追上（缺本轮 assistant / 内容更短 / 工具状态更旧）时继续走统一合并。
-            if (!inFlight && !preserveStoppedRound && !preserveUncertainMirror
-                && target !== null && hasHistoryCoveredMirrorRound(target, source)) {
-                return historical
-            }
-            if (mirrorUser && historyUserIndex < 0 && !merged.some((message) => message.id === mirrorUser.id)) {
-                if (target) {
-                    const targetIndex = merged.indexOf(target)
-                    let hasPrecedingUser = false
-                    for (let index = targetIndex - 1; index >= 0; index -= 1) {
-                        const message = merged[index]
-                        if (message?.role === 'system') {
-                            continue
-                        }
-                        hasPrecedingUser = message?.role === 'user'
-                        break
-                    }
-                    if (!hasPrecedingUser) {
-                        merged.splice(targetIndex < 0 ? size(merged) : targetIndex, 0, cloneMessage(mirrorUser))
-                    }
-                } else {
-                    merged.push(cloneMessage(mirrorUser))
-                }
-            }
-            if (!target) {
-                const restored = cloneMessage(source)
-                restored.runId = roundRunId
-                restored.messageId = assistantMessageId(roundRunId)
-                restored.id = restored.messageId
-                merged.push(restored)
-                return merged
-            }
-
-            target.runId = roundRunId
-            target.messageId = assistantMessageId(roundRunId)
-            if (target.timestamp === undefined && source.timestamp !== undefined) {
-                target.timestamp = source.timestamp
-            }
-            copyRecoveryGapSources(source, target)
-            const completedByHistory = hasHistoryCoveredMirrorRound(target, source)
-            if (!completedByHistory) {
-                const roundToolIds = new Set<string>()
-                for (const message of merged) {
-                    if (message.role !== 'assistant' || (message.runId ?? null) !== roundRunId) {
-                        continue
-                    }
-                    for (const part of message.parts) {
-                        if (part.kind === 'tool') {
-                            roundToolIds.add(part.toolCallId)
-                        }
-                    }
-                }
-                canMergeMirrorRoundParts(target, source, !preserveUncertainMirror, roundToolIds)
-            }
-            if (preserveStoppedRound) {
-                target.stopped = true
-            }
-            if (last(merged) === target) {
-                target.streaming = isBoolean(source.streaming) ? source.streaming : true
-                target.done = isBoolean(source.done) ? source.done : false
-            }
-            return merged
-        },
-
-        /**
-         * 历史整体替换后，把**镜像侧**的结局标记补回同一轮的助手消息上。
-         *
-         * <p>为什么需要：`/history` 只带正文/工具/stopped/truncated，**不带** errorCard/code/
-         * unconfirmed/recoveryGap。一次失败轮在历史里就是一段 assistant 文本 —— 不加这一步，刷新
-         * 后它就变成"一条完整回答"，用户再也看不到"这轮其实失败了/状态未确认"。
-         *
-         * <p>判据（宁可少补、不可错配）：
-         * <ol>
-         * <li>镜像末条是 assistant 且带任一**失败/中性**结局标记（`interrupted` 不搬，见下）；</li>
-         * <li>历史末条 assistant 未带同类标记（历史口径优先，已有就不覆盖）；</li>
-         * <li>两侧最后一条用户消息**归一后同句**（同一轮才补；对不上即放弃）。</li>
-         * </ol>
-         * 只补标记，不改正文/段/状态。archive-window 原因优先于普通去重；unconfirmed 先保留，
-         * 后续只由同 runId 的 ASSISTANT DONE 清除。
-         *
-         * <p>`interrupted` 是断流（没有终态）的事实，与"历史里已有该轮完整 assistant"互斥：
-         * 后者证明该轮正常完成，不能把断流标记搬到完成回答上。
-         */
-        carryMirrorOutcomeMarkers(historical: ChatMessage[], mirrorMessages: ChatMessage[]): void {
-            const pair = mirrorOutcomePair(historical, mirrorMessages)
-            if (!pair) {
-                return
-            }
-            if (!pair.target.runId && pair.tail.runId) {
-                pair.target.runId = pair.tail.runId
-            }
-            copyMirrorOutcomeMarkers(pair.target, pair.tail)
-        },
-
-        /**
-         * 刷新后的恢复入口：只负责取 `runs/current` 与身份对账，随后交给
-         * {@link restoreRunFromSnapshot} 按权威快照整体重建（禁止全量回放/拼接 history）。
-         *
-         * 会话身份 / 轮次身份：本函数内部自带 await（runs/current），
-         * 故**入口自持身份**——取数用入口捕获的 sid（不用写回时的 this.sessionId），
-         * await 返回后、**任何写回之前必须二次对账**：会话已换（sid 不等）或同会话已起新轮
-         * （`currentAbort` 句柄已被新连接替换）时，旧快照一律不得写回。否则：旧会话的挂起卡 /
-         * activeForm / activeRunId 会落进新会话，并用旧快照 runId 覆盖在跑轮的 activeRunId
-         * ⇒ 紧接着的 resumeSnapshotStream 会 abort 掉在跑轮自己的连接（死锁链）。
-         *
-         * **规则：本函数内任何新增 await 之后、写回之前都必须重新对账**（对账口径见下方守卫）。
-         *
-         * 串行呈现：快照的第一张待人卡可操作，同批其余条目排进 `restoredPendingQueue`；当前卡决完后
-         * 由 {@link revealNextRestoredPendingCard} 就地补下一张。`suspended` 只按待人卡置位。
-         *
-         * 连接语义的 `awaitingInput` 另算：无卡的自动前端工具同样是 park
-         * （见 {@link isAwaitingClientEntry}），但**不**据此锁输入。
-         */
-        async restoreSuspendedSnapshot(
-            isOwner: () => boolean,
-            preloaded?: SnapshotRecoveryPreload,
-            commitHistory?: (probe?: RecoveryProbe | null) => void,
-            historyGuard?: HistoryCommitGuard
-        ): Promise<void> {
-            let historyGuardRejected = false
-            const canCommitHistory = (): boolean => {
-                const valid = historyGuard?.isValid() ?? true
-                if (!valid) {
-                    historyGuardRejected = true
-                }
-                return valid
-            }
-            try {
-                if (!canCommitHistory()) {
-                    return
-                }
-                if (!isOwner() && commitHistory === undefined) {
-                    return
-                }
-                // 停止只跳过快照重建；history 在 current 成功且完整后仍按独立提交权收口。
-                if (this.stopped && commitHistory === undefined) {
-                    return
-                }
-                if (this.clientRequestStopped && this.stoppedRunId === null && commitHistory === undefined) {
-                    void this.cancelStoppedClientRequest()
-                    this.sealLeftoverInFlight()
-                    return
-                }
-                // Task 4 引导门：runs/current 属于对话域，必须带后端发号的会话。
-                if (isEmpty(this.sessionId) && isEmpty(await this.ensureSession())) {
-                    return
-                }
-                // 问题3：发号 await 期间用户可能已停止 —— 任何 await 之后写回前都要重判，旧现场一律不落。
-                if (!canCommitHistory()) {
-                    return
-                }
-                if (!isOwner() && commitHistory === undefined) {
-                    return
-                }
-                if (this.stopped && commitHistory === undefined) {
-                    return
-                }
-                const sid = this.sessionId
-                const abortAtEntry = currentAbort
-                let current: AiRunCurrent
-                try {
-                    if (preloaded?.error != null) {
-                        throw preloaded.error
-                    }
-                    current = preloaded?.current ?? await aiApi.runsCurrent(sid)
-                } catch (error) {
-                    logCaughtError(error, 'stores/ai.ts:5804')
-                    if (!canCommitHistory()) {
-                        return
-                    }
-                    if (!isOwner() || this.sessionId !== sid) {
-                        return // 会话已换：过期失败不落进新会话
-                    }
-                    // 准备中读失败只记内部台账，保持现场并等待有界恢复收尾。
-                    if (this.preparingRun) {
-                        this.currentError = toLoadErrorView('current', error)
-                        return
-                    }
-                    // current 失败不挡住同事务 history 的权威终态；只收口当前恢复 run，避免旧终态误清新未决。
-                    if (commitHistory) {
-                        const recoveryRunId = this.activeRunId
-                        commitHistory()
-                        const terminal = this.historyWindowEntries.find((item) => toUpper(item.type) === 'ASSISTANT'
-                            && item.runId === recoveryRunId && isString(item.outcome) && !isEmpty(trim(item.outcome))
-                            && item.outcome !== 'UNCONFIRMED' && (!isTranscriptDegraded(item) || item.outcome === 'DONE'))
-                        if (terminal?.runId && terminal.outcome) {
-                            this.sealAuthoritativeTerminal(terminal.runId, {
-                                snapshotStatus: terminal.outcome,
-                                code: terminal.errorCode ?? null,
-                                message: terminal.errorMessage ?? null,
-                                cancelled: terminal.outcome === 'CANCELLED',
-                                transcriptDegraded: isTranscriptDegraded(terminal)
-                            })
-                        }
-                    }
-                    this.sealRecovery('current', error)
-                    return
-                }
-                // 取数窗口内的身份对账（R-130/R-132）：sid 不等 = 会话已换；abort 句柄已换 = 同会话已起
-                // 新轮 —— 两种都说明这份快照属于过期的现场，整体丢弃（含续收连接的建立）
-                if (!canCommitHistory() || this.sessionId !== sid || currentAbort !== abortAtEntry) {
-                    return
-                }
-                if (!isOwner() && !this.stopped && !this.clientRequestStopped) {
-                    return
-                }
-                if (current.found && current.runId
-                    && (!isArray(current.pendingEntries) || !isBoolean(current.awaitingExternal))) {
-                    this.sealRecovery('current', new ApiError('Run snapshot incomplete', 500, 'RUN_SNAPSHOT_INCOMPLETE', null))
-                    return
-                }
-                if (this.stopped || this.clientRequestStopped) {
-                    if (canCommitHistory()) {
-                        commitHistory?.()
-                    }
-                    return
-                }
-                const applySnapshotFacts = (): boolean => {
-                    if (!canCommitHistory()) {
-                        return false
-                    }
-                    const sharedStop = current.found && current.runId !== null
-                        && hasStoppedRun(sid, current.runId, this.sessionIdentity)
-                    if (sharedStop && current.runId) {
-                        this.stoppedRunId = current.runId
-                    }
-                    const tombstoneRunId = this.stoppedRunId
-                    if (tombstoneRunId !== null && current.found && current.runId === tombstoneRunId) {
-                        this.sealLeftoverInFlight()
-                        if (!isTerminalRunStatus(current.snapshotStatus) && canBeginTombstoneRecancel(tombstoneRunId)) {
-                            void this.cancelStoppedRun(tombstoneRunId, this.sessionIdentity)
-                        }
-                        return false
-                    }
-                    this.clearPreparingRun()
-                    // 权威快照整体替换由 restoreRunFromSnapshot 完成；草稿只存 sessionStorage，
-                    // 恢复本身不清草稿（取消/过期保留，权威提交值优先）。
-                    this.currentError = null
-                    if (current.found && current.runId) {
-                        this.clearRecoveryGap()
-                    }
-                    const expiryAnchor = runExpiryAnchorOf(current, Date.now())
-                    if (expiryAnchor === null && this.runExpiry !== null
-                        && runExpiryRemainingMs(this.runExpiry, Date.now()) <= 0) {
-                        this.runExpiry = {...this.runExpiry, remainingMs: 0, receivedAtMs: Date.now()}
-                    } else {
-                        this.runExpiry = expiryAnchor
-                    }
-                    return true
-                }
-                // history-only（无镜像）时提交前 messages 可能为空：先并入历史，再做模式判定。
-                // 模式判定必须在 commitHistory 之后、applySnapshotFacts/建卡/入队/建连之前。
-                if (current.found && current.runId
-                    && this.stoppedRunId !== current.runId
-                    && !hasStoppedRun(sid, current.runId, this.sessionIdentity)) {
-                    commitHistory?.(null)
-                }
-                if (preloaded === undefined && !applySnapshotFacts()) {
-                    return
-                }
-                let probe: RecoveryProbe | null = null
-                const preloadedInFlightHost = !current.found || !current.runId
-                    ? findLast(this.messages, (item) => item.role === 'assistant'
-                    && !item.done
-                    && item.runId !== undefined
-                    && !isEmpty(item.runId)) ?? null
-                    : null
-                const recoveryRunId = preloadedInFlightHost?.runId ?? this.activeRunId
-                if ((!current.found || !current.runId) && recoveryRunId && preloadedInFlightHost) {
-                    const recoveryStopped = (this.stoppedRunId !== null && recoveryRunId === this.stoppedRunId)
-                        || hasStoppedRun(sid, recoveryRunId, this.sessionIdentity)
-                    if (!recoveryStopped) {
-                        probe = await probeReattach(recoveryRunId)
-                        if (!canCommitHistory() || this.sessionId !== sid || currentAbort !== abortAtEntry) {
-                            return
-                        }
-                        if (this.stopped || this.clientRequestStopped) {
-                            if (canCommitHistory()) {
-                                commitHistory?.()
-                            }
-                            return
-                        }
-                        if (!isOwner() || this.stoppedRunId === recoveryRunId
-                            || hasStoppedRun(sid, recoveryRunId, this.sessionIdentity)) {
-                            return
-                        }
-                    }
-                }
-                if (canCommitHistory()) {
-                    commitHistory?.(probe)
-                }
-                if (preloaded !== undefined && !applySnapshotFacts()) {
-                    return
-                }
-                if (!current.found || !current.runId) {
-                    if (recoveryRunId && ((this.stoppedRunId !== null && recoveryRunId === this.stoppedRunId)
-                        || hasStoppedRun(sid, recoveryRunId, this.sessionIdentity))) {
-                        this.stoppedRunId = recoveryRunId
-                        this.sealLeftoverInFlight()
-                        return
-                    }
-                    if (probe?.preparing) {
-                        this.notePreparingState(probe.preparing.runId, probe.preparing.elapsedMs)
-                        return
-                    }
-                    if (probe?.status === 200 && isTerminalRunStatus(probe.runStatus ?? probe.snapshotStatus) && recoveryRunId && preloadedInFlightHost) {
-                        this.sealAuthoritativeTerminal(recoveryRunId, probe, preloadedInFlightHost.id)
-                        return
-                    }
-                    if (probe?.status === 200 && recoveryRunId && preloadedInFlightHost) {
-                        await this.restoreRunFromSnapshot(recoveryRunId, preloadedInFlightHost.id)
-                        return
-                    }
-                    if (probe != null && (probe.status === 0 || probe.status >= 500)) {
-                        this.sealRecovery('current', new ApiError('Reattach probe failed', probe.status, String(probe.status), null))
-                        return
-                    }
-                    // 权威对账确认该轮已不存在且本端锚点已到期 ⇒ 单次 runExpired 通知，锚点归零。
-                    if (this.runExpiry !== null && runExpiryRemainingMs(this.runExpiry, Date.now()) <= 0) {
-                        this.runExpiry = {...this.runExpiry, remainingMs: 0, receivedAtMs: Date.now()}
-                        setNotice(this, 'ai.notice.runExpired', undefined, 'warning')
-                    }
-                    this.sealLeftoverInFlight()
-                    return
-                }
-                // 唯一恢复算法：GET ui-snapshot → 整体替换 parts → 游标重置为 coveredSeq → reissue → 增量续收。
-                // 旧的“按已应用序号/物化边界选模式”“逐条重建卡”“恢复即执行自动工具”分支已删除。
-                if (!isOwner()) {
-                    return
-                }
-                await this.restoreRunFromSnapshot(current.runId, this.findInFlightHost()?.id)
-                return
-            } finally {
-                if (!historyGuardRejected) {
-                    historyGuard?.settle()
-                }
-            }
-        },
-
         /** 权威运行终态按事实封宿主并复用正常终帧清理；不伪造 terminal frame。 */
         sealAuthoritativeTerminal(
             runId: string,
@@ -7640,7 +7180,6 @@ export const useAiStore = defineStore('ai', {
             roundTerminalSeq += 1
             this.clearClientRequestRound()
             this.clearCompactingMessages()
-            this.clearPreparingRun()
             this.streamInterrupted = false
             this.currentError = null
             if (!unconfirmedRecoveryRegistered && !transcriptRecoveryRegistered) {
@@ -7720,52 +7259,9 @@ export const useAiStore = defineStore('ai', {
             this.clearGateSubmissions()
             this.clearBusyRunOnTerminal(runId)
             clearPendingToolPartSeqs(runId)
-            this.forgetRunStreamDrive(runId)
-            clearRecoveryEntries(runId)
             this.loading = false
             this.suspended = false
             this.writeMirrorNow()
-        },
-
-        /**
-         * 在途轮恢复只走权威快照：整体替换 parts、游标重置为 coveredSeq，再续收增量。
-         *
-         * <p>快照读取/缺段失败时保留现场并标记缺口，不建连、不回退 history、不用 0 锚点。
-         */
-        async restoreInFlightRound(current: AiRunCurrent): Promise<void> {
-            const runId = current.runId
-            if (!runId) {
-                return
-            }
-            if (this.stopped || this.stoppedRunId === runId
-                || hasStoppedRun(this.sessionId, runId, this.sessionIdentity)) {
-                this.stoppedRunId = runId
-                this.sealLeftoverInFlight()
-                return
-            }
-            const unconfirmedHost = findLast(this.messages, (item) => item.role === 'assistant'
-                && item.runId === runId && defaultTo(item.unconfirmed, false))
-            if (unconfirmedHost) {
-                this.activeRunId = runId
-                this.sealAuthoritativeTerminal(runId, {
-                    unconfirmed: true,
-                    code: unconfirmedHost.code
-                }, unconfirmedHost.id)
-                return
-            }
-            if (isTerminalRunStatus(current.snapshotStatus)) {
-                this.sealAuthoritativeTerminal(runId, {snapshotStatus: current.snapshotStatus})
-                return
-            }
-            const existingHost = this.findInFlightHost() ?? findLast(
-                this.messages,
-                (item) => item.role === 'assistant' && item.runId === runId
-            ) ?? null
-            this.activeRunId = runId
-            this.stopped = false
-            this.streamInterrupted = false
-            this.loading = true
-            await this.restoreRunFromSnapshot(runId, existingHost?.id)
         },
 
         /**
@@ -7798,56 +7294,6 @@ export const useAiStore = defineStore('ai', {
                 }
             }
             return null
-        },
-
-        /**
-         * 该宿主消息（省略 = 本轮在途宿主）上是否还挂着**待人卡**（`requiresAction` 工具段）。
-         *
-         * <p>用途：probe 的 200 体只给快照状态（`SUSPENDED`），不足以证明屏上还有待人卡 —— 没有卡时
-         * 按 park 建连就会变成"永久 park + 静默收流"（⑤）。这里只读既有段，不新建任何状态；判据与
-         * 面板的挂起投影同源（`requiresAction=true` 的工具段）。
-         */
-        hasHostPendingCard(hostMessageId?: string): boolean {
-            const host = hostMessageId
-                ? this.messages.find((item) => item.id === hostMessageId) ?? null
-                : this.findInFlightHost()
-            return host !== null && host.parts.some(
-                (part) => part.kind === 'tool' && defaultTo(part.requiresAction, false)
-            )
-        },
-
-        /**
-         * 把镜像留下的"未收尾"助手消息就地封口（后端已无在途轮时）。
-         *
-         * <p>
-         * 不封口的代价：刷新后光标一直"在流"、且镜像被下一次写入继续标成 inFlight，
-         * 于是每次刷新都去续收一个不存在的轮（空转）。
-         *
-         * <p><b>这是"未确认完整"的封口</b>（⑥）：被封的那一条没有收到终帧，只是权威侧证明不了它还在跑。
-         * 因此必须落消息级 `interrupted`（入镜像：`mirrorMessageOf` 白名单含它），否则刷新后它会被当成
-         * 一条正常完成的回答 —— 快捷动作、「继续」入口、缺口提示全部失真，而且第二次刷新依旧如此。
-         * 已标记停止（`stopped`）的轮不写：停止是用户决定，不是断流。
-         */
-        sealLeftoverInFlight(): void {
-            let sealed = false
-            for (const message of this.messages) {
-                if (message.role !== 'assistant' || message.done) {
-                    continue
-                }
-                message.streaming = false
-                message.done = true
-                if (!defaultTo(message.stopped, false)) {
-                    message.interrupted = true
-                }
-                sealTrailingStreamPart(message)
-                deriveProjections(message)
-                sealed = true
-            }
-            if (sealed) {
-                this.loading = false
-                this.suspended = false
-                this.writeMirrorNow()
-            }
         },
 
         /**
@@ -8023,32 +7469,6 @@ export const useAiStore = defineStore('ai', {
             }
         },
 
-        /**
-         * 登记**后端明确告知**的归档裁剪缺口（`archive-window` ⇒ 不可完整恢复）。
-         *
-         * <p>唯一事实源是 reattach 的**响应头**（`api/sse.ts#archiveTrimSignalOfHeaders`，经
-         * `SseFrameHandlers.onArchiveTrim` 交付）：生产允许多实例跳号，前端**不再**用
-         * "首帧 `seq > 锚点 + 1`"推断缺帧（正常跳号会被误报成缺口），也不看心跳。
-         * 判定只落缺口标记，不伪造轮失败。
-         *
-         * @returns 是否登记了缺口（调用方据此只报一次）
-         */
-        canNoteArchiveTrim(signal: ArchiveTrimSignal | null): boolean {
-            if (signal === null) {
-                return false
-            }
-            this.markRecoveryGap('archive-window', {fromSeq: signal.fromSeq, toSeq: signal.toSeq})
-            const host = this.messages.find((item) => item.id === activeRoundHostId)
-                ?? findLast(this.messages, (item) => item.role === 'assistant')
-            if (host) {
-                host.recoveryGap = true
-                host.recoveryGapReason = 'archive-window'
-                this.writeMirrorNow()
-            }
-            this.publishManualRecovery({scope: 'history', reason: 'archive-window', error: null})
-            return true
-        },
-
         /** 当前没有覆盖缺失区间且未降级的完整证据；永久 archive 一律保留。 */
         reconcileArchiveRecovery(): boolean {
             this.publishManualRecovery({scope: 'history', reason: 'archive-window', error: null})
@@ -8069,7 +7489,6 @@ export const useAiStore = defineStore('ai', {
             const targetRunId = pendingAtStart ? pendingAtStart.runId ?? '' : this.activeRunId ?? ''
             const targetMessageId = pendingAtStart?.id ?? activeRoundHostId ?? ''
             this.historyError = null
-            this.forgetRunStreamDrive()
             clearTerminalHistoryFollowups(sessionId)
             this.resetAutoRecovery('history')
             if (pendingAtStart) {
@@ -8551,36 +7970,20 @@ export const useAiStore = defineStore('ai', {
             return true
         },
 
-        /** 手动重试保留断流原因；只有实际接回或确定终局才清除。 */
+        /** 手动重试：重新走只读会话首屏（Snapshot + feedback → coveredSeq 续流），不重发用户消息。 */
         async retryRestoreSnapshot(): Promise<void> {
             const previous = this.manualRecovery
-            const sessionId = this.sessionId
-            const targetHost = activeRoundHostId === null ? null : this.messages.find((item) => item.id === activeRoundHostId)
-            const targetRunId = targetHost ? targetHost.runId ?? '' : this.activeRunId ?? ''
-            const targetMessageId = activeRoundHostId ?? ''
-            const isOwner = (): boolean => this.isSnapshotRecoveryOwned(sessionId, targetRunId, targetMessageId)
             this.currentError = null
-            const operation = beginRecoveryOperation(this)
-            this.forgetRunStreamDrive()
-            this.resetAutoRecovery('preparing')
-            try {
-                await this.restoreSnapshotGuarded()
-            } finally {
-                endRecoveryOperation(this, operation)
-                if (!isOwner()) {
-                    return
-                }
-                if (previous?.reason === 'interrupted' || previous?.reason === 'first-frame') {
-                    this.settleInterruptedRecovery(previous.reason)
-                } else if (this.manualRecovery?.reason === 'archive-window') {
-                    this.publishManualRecovery({scope: 'history', reason: 'archive-window', error: null})
-                } else if (this.currentError !== null) {
-                    if (!hasActiveAutoRecovery(this)) {
-                        this.sealRecordedRecovery()
-                        this.publishManualRecovery({scope: 'current', reason: 'load', error: this.currentError})
-                    }
-                } else {
-                    this.clearManualRecovery('load')
+            const ok = await this.loadConversationFirstScreen()
+            if (this.sessionId === '' || this.historyError !== null) {
+                return
+            }
+            if (ok) {
+                this.clearManualRecovery(previous?.reason)
+            } else if (!this.conversationFinalizing) {
+                const error = (this.historyError ?? this.currentError) as AiLoadErrorView | null
+                if (error !== null) {
+                    this.publishManualRecovery({scope: error.scope, reason: 'load', error})
                 }
             }
         },
@@ -8606,28 +8009,6 @@ export const useAiStore = defineStore('ai', {
             if (interrupted) {
                 this.settleInterruptedRecovery(interrupted.interruptedReason ?? 'interrupted')
             }
-        },
-
-        /**
-         * M08：该 runId 是否已有一条**活动**续收连接（single-flight 判据）。
-         *
-         * <p>判活三件一起：登记位一致、句柄仍是 `currentAbort`、且未被中止（`stop()` /
-         * `adoptFreshSession()` 之后立刻失效，不会把新连接误判成"已有连接"）。
-         */
-        hasLiveRunStream(runId: string): boolean {
-            return this.activeStreamRunId === runId && currentAbort !== null && !currentAbort.signal.aborted
-        },
-
-        /**
-         * M08：该 runId 的现连接能否**并入**（不再新建一条 SSE）。
-         *
-         * <p>= 有活动连接且底层尚未执行关闭清理。`activeStreamParked` 只记录"建连时
-         * `awaitingInput`"，<b>不是</b>"连接已关闭"：parked 连接仍可能送达决策后的续跑帧
-         * （K3 §4），可并入；真正关闭时 `finally` 会清 `currentAbort`/登记位，
-         * {@link hasLiveRunStream} 自然转假，恢复入口再按既有 restart/resume 新建一条。
-         */
-        canJoinRunStream(runId: string): boolean {
-            return this.hasLiveRunStream(runId)
         },
 
         /**
@@ -8668,107 +8049,9 @@ export const useAiStore = defineStore('ai', {
         },
 
         /**
-         * M08-R2：该 run 现在能否新起一次驱动（当前没有在途驱动，且还有预算）。
-         *
-         * <p>恢复入口在改轮次现场或新建连接之前判断；预算耗尽时保留既有内容并交回手动出口。
-         */
-        canDriveRunStream(runId: string): boolean {
-            const drive = this.streamDrives[runId]
-            if (drive === undefined) {
-                return true
-            }
-            return !drive.active && drive.used < RUN_STREAM_DRIVE_BUDGET
-        },
-
-        /**
-         * M08-R2：占用该 run 的续流驱动权（返回驱动令牌；null = 已有驱动在跑或预算已用尽）。
-         *
-         * <p>预算**跨连接**累计并共用：两个恢复入口不再各烧一份（真机交替重开就是两份预算）。
-         * 被拒绝的入口什么都不做 —— 现场由持有者负责，旁观者不得改写 `loading` / `suspended`。
-         */
-        acquireRunStreamDrive(runId: string): number | null {
-            if (!this.canDriveRunStream(runId)) {
-                return null
-            }
-            const drive = this.streamDrives[runId]
-            runStreamDriveSeq += 1
-            this.streamDrives = {
-                ...this.streamDrives,
-                [runId]: {token: runStreamDriveSeq, used: drive?.used ?? 0, active: true}
-            }
-            return runStreamDriveSeq
-        },
-
-        /**
-         * M08-R2：一次驱动收尾。**连接结束 ≠ 放弃该 run** —— 所有权与预算都按 run 留着，
-         * 只标记"当前没有在途驱动"；只有**中断**（非终态、非挂起、非准备中、非用户停止、
-         * 非探测判死）才消耗一份预算。
-         */
-        settleRunStreamDrive(runId: string, token: number, interrupted: boolean): void {
-            const drive = this.streamDrives[runId]
-            if (drive === undefined || drive.token !== token) {
-                return // 已被终态 / 停止 / 新驱动接管：不动别人的现场
-            }
-            const used = drive.used + (interrupted ? 1 : 0)
-            this.streamDrives = {
-                ...this.streamDrives,
-                [runId]: {...drive, active: false, used}
-            }
-            if (interrupted && used >= RUN_STREAM_DRIVE_BUDGET && this.streamInterrupted) {
-                this.publishInterruptedRecovery('interrupted')
-            }
-        },
-
-        /** M08-R2：释放该 run 的驱动所有权（终态 / 停止 / 换会话）。缺省 runId = 全部释放。 */
-        forgetRunStreamDrive(runId?: string): void {
-            if (runId === undefined) {
-                // 令牌随会话级重置一并清空（复用既有全量分支，不新增终态调用点）。
-                clearReissuedExecutionTokens()
-                tokenlessReissueInFlight.clear()
-                reissueReplayPending.clear()
-                completedSnapshotRestores.clear()
-                if (!isEmpty(this.streamDrives)) {
-                    this.streamDrives = {}
-                }
-                return
-            }
-            // 该 run 收尾：先清本 run 的回包令牌与在飞 reissue 登记，再走原有的登记清理（提前 return 也覆盖）。
-            clearReissuedExecutionTokens(runId)
-            tokenlessReissueInFlight.delete(runId)
-            reissueReplayPending.delete(runId)
-            for (const key of completedSnapshotRestores.keys()) {
-                const parsed = JSON.parse(key) as [string, string, number]
-                if (parsed[1] === runId) {
-                    completedSnapshotRestores.delete(key)
-                }
-            }
-            if (this.streamDrives[runId] === undefined) {
-                return
-            }
-            const next = {...this.streamDrives}
-            delete next[runId]
-            this.streamDrives = next
-        },
-
-        /**
-         * M08-R2：**显式动作**（决策送达 / 用户重试 / 回到进行中的回答）重新接管该 run 的驱动：
-         * 重置所有权与预算。仅在没有可并入的活连接时才走到新建连接路径；`parked` 不是 `closed`
-         * （K3 §4），仍 live 的连接由 {@link reconnectSuspendedRun} / {@link resumeSnapshotStream}
-         * 直接复用。这里只清登记位、不 abort：入口会先换身份再中止旧连接。
-         */
-        restartRunStreamDrive(runId: string): void {
-            this.forgetRunStreamDrive(runId)
-            if (this.activeStreamRunId === runId && this.activeStreamParked) {
-                this.activeStreamRunId = null
-                this.activeStreamParked = false
-            }
-        },
-
-        /**
          * 用户手动"回到进行中的回答"（409 带回 runId 时）。
          *
-         * <p>**一次性**动作：先做一次历史对账（把那一轮的用户消息与已有正文取回来），
-         * `loadHistory → restoreSuspendedSnapshot` 会按既有 G2 路径**静默续收**在途轮。
+         * <p>**一次性**动作：走只读会话首屏（Snapshot + feedback → coveredSeq 续流）。
          * 不做定时轮询、不自动重试；`runId` 不进入任何用户可见文本。
          */
         async reattachBusyRun(): Promise<void> {
@@ -8783,922 +8066,12 @@ export const useAiStore = defineStore('ai', {
             }
             this.busyRun = null
             this.activeRunId = busy.runId
-            // M08-R2：用户显式"回到进行中的回答" ⇒ 重置该 run 的驱动所有权与预算
-            this.restartRunStreamDrive(busy.runId)
             const operation = beginRecoveryOperation(this)
             try {
-                await this.loadHistory()
+                await this.loadConversationFirstScreen()
             } finally {
                 endRecoveryOperation(this, operation)
             }
-        },
-
-        /**
-         * 权威快照仍报 PENDING ⇒ 本地提交值/决策只是**未受理的尝试**，不得当已决事实。
-         *
-         * <p>清掉段上的 `submittedValues/decision/decidedAt` 与提交态，并把用户输入还原成草稿
-         * （GF 写回表单草稿、筛选卡写回 `exportFilterDraft`），让同一 toolCallId 恢复成
-         * 可安全重试/可取消的挂起卡；重复提交由后端按 toolCallId 幂等裁决。
-         *
-         * <p>本函数对**所有** PENDING 条目生效，只做段/草稿/提交态对账：`frontendToolsInFlight`
-         * 同时服务自动前端工具的单飞占位，不在这里读写（GF 的表单单例与锁见
-         * {@link reconcileUnconfirmedGenerativeForm}）。
-         */
-        reconcileUnconfirmedPendingEntry(toolCallId: string): void {
-            const hasLocalAttempt = this.gateSubmissions[toolCallId] !== undefined
-                || this.messages.some((message) => message.parts.some((part) => part.kind === 'tool'
-                    && part.toolCallId === toolCallId
-                    && (part.submittedValues !== undefined || part.decision !== undefined
-                        || part.decidedAt !== undefined)))
-            if (!hasLocalAttempt) {
-                return
-            }
-            for (const message of this.messages) {
-                const part = findToolPart(message, toolCallId)
-                if (!part || part.kind !== 'tool') {
-                    continue
-                }
-                if (part.name === GENERATIVE_FORM_TOOL && part.submittedValues !== undefined
-                    && loadFormDraft(toolCallId) === null) {
-                    saveFormDraft(toolCallId, part.submittedValues)
-                }
-                const submittedItems = part.submittedValues?.items
-                const restoredDraft = part.name === 'start_export' && isArray(submittedItems)
-                    && part.exportFilterDraft === undefined
-                    ? submittedItems as ExportFilterItemInput[]
-                    : null
-                this.upsertToolPart(message, {
-                    toolCallId,
-                    name: part.name,
-                    kind2: part.kind2,
-                    status: 'pending',
-                    decision: undefined,
-                    decidedAt: undefined,
-                    submittedValues: undefined,
-                    reason: null,
-                    requiresAction: true
-                })
-                const written = findToolPart(message, toolCallId)
-                if (written && restoredDraft !== null) {
-                    written.exportFilterDraft = restoredDraft
-                }
-                deriveProjections(message)
-            }
-            this.clearGateSubmission(toolCallId)
-        },
-
-        /**
-         * **GF-only** 的未受理表单单例对账：先区分「未决草稿」与「本地终局请求」，再决定是否复位。
-         *
-         * <p>为什么锁只在这一处管理：`frontendToolsInFlight` 与自动前端工具（`runFrontendTool` /
-         * 串行队列）共用，自动工具在执行/回灌期间持锁且段是 `running`。通用对账若凭锁触发，
-         * 会把它们的在途现场改回 `pending + requiresAction` 并提前清锁，导致重复入队/重复副作用。
-         * 生成式表单从不自动执行，持锁只来自未知结局的取消回灌，因此锁的释放仅限本函数。
-         *
-         * <p>状态口径（K3 §1.2）：
-         * <ul>
-         * <li>本地无提交/取消事实（活动表单仍 `filling`、段上无 `submittedValues/decision/decidedAt`、
-         * 无在途锁）⇒ 纯未决草稿：走通用段/草稿对账，随后恢复 `filling` 并采用草稿。</li>
-         * <li>本地已有终局请求（活动表单 `submitting`/`submitted`、段上已有提交证据，或仍有未知结局的
-         * 在途锁）⇒ 结局仍未知，权威仍报 PENDING 不足以证明未受理：保持只读待确认，不清证据、
-         * 不重开提交入口、不自动重发，也不释放锁；等结局帧或权威终态收敛。</li>
-         * </ul>
-         *
-         * <p>同 store 场景：未知提交后 `activeForm` 停在 `submitted`、未知取消后停在 `submitting`，
-         * 不得因再次载入而复位；只有纯未决草稿才归一回可填。
-         */
-        reconcileUnconfirmedGenerativeForm(toolCallId: string): void {
-            const part = this.messages
-                .map((message) => findToolPart(message, toolCallId))
-                .find((value): value is ToolPart => value !== null) ?? null
-            if (part === null || part.kind2 !== 'FRONTEND' || part.name !== GENERATIVE_FORM_TOOL) {
-                this.reconcileUnconfirmedPendingEntry(toolCallId)
-                return
-            }
-            const activeForm = this.activeForm?.toolCallId === toolCallId ? this.activeForm : null
-            // 本地终局请求的判据：活动表单已离开可填态、段上已有提交证据，或未知结局仍在途。
-            const localFinality = activeForm !== null
-                && (activeForm.status === 'submitting' || activeForm.status === 'submitted')
-            const partEvidence = part.submittedValues !== undefined
-                || part.decision !== undefined
-                || part.decidedAt !== undefined
-            if (localFinality || partEvidence || frontendToolsInFlight.has(toolCallId)) {
-                return
-            }
-            this.reconcileUnconfirmedPendingEntry(toolCallId)
-            if (activeForm !== null) {
-                activeForm.status = 'filling'
-                activeForm.error = null
-                activeForm.fieldErrors = []
-                activeForm.values = loadFormDraft(toolCallId) ?? activeForm.values
-            }
-            frontendToolsInFlight.delete(toolCallId)
-        },
-
-        /**
-         * 同 store 再次载入时的**表单单例**对账（历史不替换屏上现场，只收口纯未决草稿）。
-         *
-         * <p>取数窗口内真轮占场时 `loadHistory` 不替换消息，但权威仍报 PENDING 的生成式表单若本端
-         * 仍持未知结局（`submitted`/`submitting`、段上提交证据或在途锁），必须保持只读待确认；
-         * 只有纯未决草稿才就地复位为可填待决 —— 是否复位由
-         * {@link reconcileUnconfirmedGenerativeForm} 判定，不动消息/历史/其他卡。
-         * 非停轮（RUNNING）、非本人快照、已停止一律跳过。
-         */
-        reconcilePendingFormsFromSnapshot(
-            preloaded: SnapshotRecoveryPreload,
-            sid: string,
-            requestGeneration: number
-        ): void {
-            const current = preloaded.current
-            if (!current?.found || !defaultTo(current.awaitingExternal, false)) {
-                return
-            }
-            if (this.stopped || this.clientRequestStopped || this.loading
-                || this.sessionId !== sid || historyRequestGenerations.get(sid) !== requestGeneration) {
-                return
-            }
-            for (const entry of current.pendingEntries ?? []) {
-                if (entry.entryStatus !== 'PENDING' || entry.kind !== 'FRONTEND'
-                    || entry.name !== GENERATIVE_FORM_TOOL) {
-                    continue
-                }
-                const busy = (this.activeForm?.toolCallId === entry.toolCallId
-                        && this.activeForm.status !== 'filling')
-                    || this.queuedForms.some((queued) => queued.toolCallId === entry.toolCallId)
-                    || frontendToolsInFlight.has(entry.toolCallId)
-                if (busy) {
-                    // 本入口已限定 GF；仍走 GF-only 版本，锁与单例管理不落到通用对账。
-                    this.reconcileUnconfirmedGenerativeForm(entry.toolCallId)
-                }
-            }
-        },
-
-        /**
-         * 把一条快照待决条目重建为挂起卡（刷新恢复与「串行补下一张」共用）。
-         *
-         * 宿主消息：优先镜像/历史里已持该工具**段**的消息；否则最后一条助手消息；都没有才
-         * append 一条空助手消息作宿主 —— 唯一允许的新消息形态（历史/镜像皆无宿主），
-         * 不复制历史工具卡、无双渲染。返回宿主供续收连接锚定帧归属。
-         */
-        rebuildPendingCard(entry: AiRunCurrentEntry, runId: string): ChatMessage {
-            // 批2（权威翻转）：判据由 `toolRuns.some` 改读 `parts`（段是唯一真值，语义等价）
-            let host = this.messages.find((item) => item.parts.some(
-                    (part): boolean => part.kind === 'tool' && part.toolCallId === entry.toolCallId
-                ))
-                ?? this.findInFlightHost()
-                ?? findLast(this.messages, (item) => item.role === 'assistant' && item.runId === runId)
-                ?? null
-            if (!host) {
-                host = this.appendAssistantMessage('')
-            }
-            // 快照重建的宿主由该 run 的待决条目决定归属（恢复链路的 run 归属，不得留空/留旧）。
-            // 待决条目证明本轮仍有后续续跑；只恢复这个宿主的活动事实，不把历史助手一律标成流式。
-            host.runId = runId
-            host.messageId = assistantMessageId(runId)
-            host.streaming = true
-            host.done = false
-            // 批2：挂起卡不再是"就地写独立投影"，而是**落段再派生** —— 段侧 requiresAction=true
-            // 因为该条目正是"等人工/前端动作"的那一个（派生出唯一 pendingCall，不新增重复工具卡）
-            // 去超时裁决后快照里的 expiresAt/atMs 只作对账口径：仅前端工具段照原样携带
-            //（其 `frontend_tool_request` 仍可能带等待上限）；确认门不再携带这两字段，也不据此折算倒计时。
-            const kind = entry.kind === 'CONFIRM' ? 'CONFIRM' : 'FRONTEND'
-            const existing = findToolPart(host, entry.toolCallId)
-            // 本地已发生过的决策/提交事实（镜像落盘）同样是"不再开放动作"的证据：
-            // 快照这一刻仍报 PENDING 时，不能把用户已点的确认卡重建回可点态。
-            const hasSubmittedEvidence = existing?.submittedValues !== undefined
-                || existing?.decision !== undefined
-                || existing?.decidedAt !== undefined
-                || this.gateSubmissions[entry.toolCallId] !== undefined
-            const restoredStatus = hasSubmittedEvidence && existing && !isHistoryPlaceholderStatus(entry.toolCallId, existing.status)
-                ? existing.status
-                : 'pending'
-            this.upsertToolPart(host, {
-                toolCallId: entry.toolCallId,
-                name: entry.name,
-                kind2: kind,
-                status: restoredStatus,
-                args: entry.arguments ?? existing?.args,
-                requiresAction: !hasSubmittedEvidence,
-                ...(kind === 'FRONTEND' && entry.expiresAt != null
-                    ? {expiresAt: entry.expiresAt, atMs: entry.atMs ?? undefined}
-                    : {}),
-                // H1 预检摘要：快照载荷带则原样落段（与 suspended/confirm_request 帧同口径），
-                // 缺省不产生该键 —— 旧载荷重建出的门卡与既有形态一字不差。
-                ...(entry.preflight ? {preflight: entry.preflight} : {}),
-                // 批4-D：不可撤销位同口径落段 —— 刷新恢复要能把复选框重建出来（且勾选态从零开始：
-                // 恢复动作本身不得代替用户勾选，否则"刷新"就等于"已同意"）。
-                ...(defaultTo(entry.irreversible, false) ? {irreversible: true} : {})
-            })
-            if (existing === null) {
-                const created = findToolPart(host, entry.toolCallId)
-                if (created) {
-                    host.parts.splice(host.parts.indexOf(created), 1)
-                    let insertAt = size(host.parts)
-                    while (insertAt > 0 && host.parts[insertAt - 1]?.kind === 'event') {
-                        insertAt -= 1
-                    }
-                    if (isNumber(entry.batchIndex) && Number.isInteger(entry.batchIndex)) {
-                        const authorities = recoveryEntriesByRun.get(runId)?.byToolCallId
-                        let previous: ToolPart | null = null
-                        let next: ToolPart | null = null
-                        for (const part of host.parts) {
-                            if (part.kind !== 'tool') {
-                                continue
-                            }
-                            const batchIndex = authorities?.get(part.toolCallId)?.batchIndex
-                            if (!isNumber(batchIndex) || !Number.isInteger(batchIndex)) {
-                                continue
-                            }
-                            if (batchIndex < entry.batchIndex
-                                && (!previous || (authorities?.get(previous.toolCallId)?.batchIndex ?? -1) < batchIndex)) {
-                                previous = part
-                            }
-                            if (batchIndex > entry.batchIndex
-                                && (!next || batchIndex < (authorities?.get(next.toolCallId)?.batchIndex ?? Number.MAX_SAFE_INTEGER))) {
-                                next = part
-                            }
-                        }
-                        if (next) {
-                            insertAt = host.parts.indexOf(next)
-                        } else if (previous) {
-                            insertAt = host.parts.indexOf(previous) + 1
-                        }
-                    } else {
-                        // 旧快照没有协议序号：保守落在尾部事件之前，并留下可观测的恢复缺口。
-                        host.recoveryGap = true
-                        console.warn(`[ai] pending snapshot order unavailable: runId=${runId}, toolCallId=${entry.toolCallId}`)
-                    }
-                    host.parts.splice(insertAt, 0, created)
-                    host.parts.forEach((part, seg) => {
-                        part.seg = seg
-                    })
-                }
-            }
-            deriveProjections(host)
-            // AI 可视可操作专项：上传交接**天然可恢复**（不依赖浏览器中间态）—— 区域仍注册即可继续，
-            // 区域不在该页则落 missing（主按钮禁用、只能放弃）。与上面"预览已失效"是两种形态。
-            if (UI_HANDOFF_TOOLS.has(entry.name) && this.activeUploadHandoff?.toolCallId !== entry.toolCallId) {
-                const args = parseToolArgs(entry.arguments)
-                const validated = validateUploadArgs(args)
-                if (validated.ok) {
-                    const target = resolveUploadRegion(validated.value.ref)
-                    const status: ActiveUploadHandoff['status'] = target && defaultTo(target.region.root.isConnected, false)
-                        ? 'waiting'
-                        : 'missing'
-                    this.activeUploadHandoff = {
-                        toolCallId: entry.toolCallId,
-                        runId,
-                        ref: target?.entry ?? validated.value.ref ?? null,
-                        accept: validated.value.accept,
-                        status,
-                        reason: status === 'missing' ? translate('ai.notice.uploadNoRegion') : null,
-                        filename: null
-                    }
-                }
-            }
-            if (entry.name === GENERATIVE_FORM_TOOL) {
-                // 恢复路径与实时路径走**同一个闸门** —— 空位激活、占位排队（"实时与恢复同构"）。
-                // 不武装任何本地时限：表单一直可填，收口只认后端结局帧 / 用户取消。
-                // 同一 toolCallId 保留现有填写态；串行补下一张时（旧表已决/已取消）换成本卡的表单。
-                const spec = parseFormSchema(parseToolArgs(entry.arguments)?.form)
-                if (spec) {
-                    this.presentGenerativeForm(entry.toolCallId, runId, spec)
-                }
-                // schema 非法：只留挂起卡（用户可取消），不武装表单态
-            }
-            return host
-        },
-
-        backfillRestoredGenerativeForms(runId: string): void {
-            for (const entry of this.restoredPendingQueue) {
-                if (entry.name !== GENERATIVE_FORM_TOOL || !this.hasLiveForm()
-                    || this.hasDecidedPendingResidue(entry.toolCallId)) {
-                    continue
-                }
-                const spec = parseFormSchema(parseToolArgs(entry.arguments)?.form)
-                if (spec) {
-                    this.presentGenerativeForm(entry.toolCallId, runId, spec)
-                }
-            }
-        },
-
-        advanceRestoredDecision(runId: string, toolCallId: string): void {
-            if (this.activeRunId !== runId) {
-                return
-            }
-            if (isEmpty(this.restoredPendingQueue)) {
-                clearRecoveryEntries(runId)
-                return
-            }
-            if (!this.suspended) {
-                return
-            }
-            const recovery = recoveryEntriesByRun.get(runId)
-            if (!recovery || recovery.advancedDecisions.has(toolCallId)) {
-                return
-            }
-            recovery.advancedDecisions.add(toolCallId)
-            this.revealNextRestoredPendingCard(runId)
-            this.promoteNextForm()
-            if (isEmpty(this.restoredPendingQueue)) {
-                clearRecoveryEntries(runId)
-            }
-        },
-
-        /**
-         * 串行呈现 —— 当前卡决完后把快照里下一张补上。
-         *
-         * 只消费 `restoreSuspendedSnapshot` 留下的同批队列：**同步、不发请求、不加提示、不新建连接**
-         * （决策路径已按既有口径重连）。活轮里尚未发帧（`req=false`）的条目不在队列中，仍由实时帧
-         * 到达建卡 —— 与升级前完全一致。调用点在 `clearSuspendedIfNoOtherConfirms` 之前：新卡一出现，
-         * 挂起态与输入禁用语义自然延续（全部决完后才收口）。
-         */
-        revealNextRestoredPendingCard(runId: string): void {
-            if (!this.suspended || isEmpty(this.restoredPendingQueue)) {
-                return
-            }
-            if (this.activeRunId !== runId) {
-                // 轮次身份已变：旧队列整体作废（不得把旧轮的卡补进新轮）
-                this.restoredPendingQueue = []
-                return
-            }
-            const next = this.restoredPendingQueue.find((entry) => !this.hasDecidedPendingResidue(entry.toolCallId)) ?? null
-            if (!next) {
-                this.restoredPendingQueue = []
-                return
-            }
-            // 命中的这张出队；跳过的已决条目留在队里（下次扫描仍会跳过），不会复活
-            this.restoredPendingQueue = this.restoredPendingQueue.filter((entry) => entry !== next)
-            this.rebuildPendingCard(next, runId)
-            this.backfillRestoredGenerativeForms(runId)
-        },
-
-        /**
-         * 权威快照恢复的**唯一入口**。
-         *
-         * <p>顺序固定：使旧连接/回调失效 → `GET ui-snapshot` → 整体替换当前 run 宿主 `parts`
-         * → 游标重置为快照 `coveredSeq` → `reissue` → `GET events?lastSeq=coveredSeq`。
-         * 不得与本地已应用序号取大，不得用 history/镜像拼接恢复事实。
-         *
-         * <p>快照读取失败/缺段：只保留现场并标记 `snapshot-unavailable` 缺口，**不建连**、
-         * 不回退 history、不用 `0` 当锚点；可由用户/下一次恢复重新取快照。
-         *
-         * @returns true = 已按快照恢复（或已按快照终态收口）
-         */
-        async restoreRunFromSnapshot(runId: string, hostMessageId?: string | null): Promise<boolean> {
-            const sid = this.sessionId
-            // 入口代次：任何 await 之后写回前都必须仍是同一会话/同一轮次纪元。
-            // 快照读取前**不**中断已有连接：同键重复恢复必须原样保留活连接。
-            let guardEpoch = roundEpoch
-            const isStillValid = (): boolean => this.sessionId === sid && roundEpoch === guardEpoch
-            let view: UiSnapshotView
-            try {
-                view = await aiApi.uiSnapshot(runId)
-            } catch (error) {
-                logCaughtError(error, 'stores/ai.ts:restoreRunFromSnapshot')
-                if (isStillValid()) {
-                    this.noteSnapshotRestoreGap(runId, hostMessageId)
-                }
-                return false
-            }
-            // 代次失效：旧请求不得再写任何现场（含缺口/loading/镜像）。
-            if (!isStillValid()) {
-                return false
-            }
-            if (view?.runId !== runId
-                || (isString(view.sessionId) && view.sessionId !== sid)) {
-                this.noteSnapshotRestoreGap(runId, hostMessageId)
-                return false
-            }
-            const coveredSeq = seqTextOf(view.coveredSeq)
-            const runEpoch = seqTextOf(view.runEpoch)
-            const snapshotVersion = seqTextOf(view.snapshotVersion)
-            if (coveredSeq === null || runEpoch === null || snapshotVersion === null
-                || !isArray(view.parts) || !isArray(view.pending)) {
-                this.noteSnapshotRestoreGap(runId, hostMessageId)
-                return false
-            }
-            const restoreKey = JSON.stringify([sid, runId, snapshotVersion, coveredSeq])
-            const alreadyCompleted = completedSnapshotRestores.has(restoreKey)
-            // 同键已有活连接 ⇒ 幂等成功返回，不 abort、不推进代次。
-            if (alreadyCompleted && this.hasLiveRunStream(runId)) {
-                return true
-            }
-            // 只有确需物化新版本时才替换旧连接；同键无活连接无需 abort（不留假成功：继续按状态续收）。
-            // 连接替换移到合并判定**之后**：合并失败必须保留现有连接（K3 §3.1.5）。
-            const host = this.ensureRunHost(runId, hostMessageId)
-            // 同一轮只允许一份权威投影：最后一条 user 之后的助手消息（含未标 runId 的历史合并
-            // 视图）都是同源的旧视图，保留会与新快照并存成两张互相矛盾的卡。
-            let lastUserIndex = -1
-            for (let index = size(this.messages) - 1; index >= 0; index -= 1) {
-                if (this.messages[index]?.role === 'user') {
-                    lastUserIndex = index
-                    break
-                }
-            }
-            // 只清理**当前恢复 run** 的旧视图：显式 runId 必须是本 run；未标 runId 的只限
-            // “最后一条 user 之后”的窗口。其它 run 的助手消息一律保留。
-            this.messages = this.messages.filter((item, index) => item.id === host.id
-                || item.role !== 'assistant'
-                || (item.runId !== undefined && !isEmpty(item.runId)
-                    ? item.runId !== runId
-                    : index < lastUserIndex))
-            const pendingById = new Map(view.pending.map((entry) => [entry.toolCallId, entry]))
-            const restorable = view.pending.filter(isRestorableSnapshotPending)
-            const queuedIds = new Set(restorable.slice(1).map((entry) => entry.toolCallId))
-            // 段号是快照内局部展示下标（text/reasoning/tool 一致），与帧号/coveredSeq 解耦；
-            // 只有**整个 parts 最后一个** text/reasoning 段、run RUNNING 时才允许作为在途段
-            // （由 snapshotPartOf 再按 endedAt/messageBoundary 封口）。reasoning 后还有 tool
-            // 时它不是 parts 末段，不得 streaming。
-            const lastStreamableIndex = view.parts.reduce(
-                (last, part, index) => part.kind === 'text' || part.kind === 'reasoning' ? index : last,
-                -1
-            )
-            const canStreamLast = toUpper(view.status ?? '') === 'RUNNING'
-                && lastStreamableIndex === size(view.parts) - 1
-            const lastStreamablePart = lastStreamableIndex >= 0 ? view.parts[lastStreamableIndex] : undefined
-            const lastStreamableClosed = lastStreamablePart !== undefined
-                && (defaultTo(lastStreamablePart.messageBoundary, false)
-                    || (lastStreamablePart.kind === 'reasoning'
-                        && lastStreamablePart.endedAt !== undefined
-                        && lastStreamablePart.endedAt !== null))
-            const nextParts = view.parts
-                .map((part, index) => snapshotPartOf(
-                    part,
-                    part.toolCallId ? pendingById.get(part.toolCallId) : undefined,
-                    index,
-                    canStreamLast && index === lastStreamableIndex
-                ))
-                .filter((part): part is MessagePart => part !== null)
-            const snapshotTailPart = lastStreamableIndex >= 0
-                ? nextParts.find((part): part is MirrorTextPart =>
-                    part.seg === lastStreamableIndex && (part.kind === 'text' || part.kind === 'reasoning')) ?? null
-                : null
-            // 快照只覆盖到 coveredSeq：该点之后本地已收到的 live 段必须按序保留；
-            // 无 seq / 乱序 / 跨 run / 同身份冲突 ⇒ 失败关闭（保留原现场与连接，零推进）。
-            const mergedParts = mergeSnapshotPartsWithLive(nextParts, host.parts, coveredSeq, runId, host.runId)
-            if (mergedParts === null) {
-                this.noteSnapshotRestoreGap(runId, host.id)
-                return false
-            }
-            if (!alreadyCompleted) {
-                this.invalidateRunConnection(runId)
-            }
-            guardEpoch = roundEpoch
-            // 串行呈现：只有第一张待人卡可操作，其余进恢复队列（与实时路径一致）。
-            for (const part of mergedParts) {
-                if (part.kind === 'tool' && queuedIds.has(part.toolCallId)) {
-                    part.requiresAction = false
-                }
-            }
-            host.parts = mergedParts
-            host.runId = runId
-            host.messageId = assistantMessageId(runId)
-            host.done = isTerminalRunStatus(view.status)
-            delete host.interrupted
-            delete host.interruptedReason
-            // 缺口按**来源**清（只清 snapshot 来源）；archive-window / history-unavailable 的消息级
-            // 标记必须保留，由各自成功路径清理 —— 这里不得无条件抹掉。
-            deriveProjections(host)
-            // RUNNING = 仍在生成（光标照旧）；SUSPENDED/终态不再显示“在流”。必须在派生之后写，
-            // 否则会被段级 streaming=false 反推回 false。
-            host.streaming = !host.done && view.status !== 'SUSPENDED'
-            this.runSeq = {...this.runSeq, [runId]: coveredSeq}
-            rememberSnapshotAnchor(runId, {...view, coveredSeq, runEpoch, snapshotVersion})
-            rememberRecoveryEntries(runId, {
-                found: true,
-                runId,
-                snapshotStatus: view.status,
-                pendingEntries: view.pending.map(snapshotPendingEntryOf),
-                unresolvedExternal: [],
-                awaitingExternal: false,
-                runEpoch,
-                snapshotVersion,
-                coveredSeq
-            })
-            this.restoredPendingQueue = restorable.slice(1).map(snapshotPendingEntryOf)
-            // 第一张待人卡若是生成式表单，恢复即武装表单态（后续表单按到达序排队）。
-            const firstPending = restorable[0]
-            if (firstPending?.name === GENERATIVE_FORM_TOOL) {
-                const spec = parseFormSchema(parseToolArgs(firstPending.args)?.form)
-                if (spec) {
-                    this.presentGenerativeForm(firstPending.toolCallId, runId, spec)
-                }
-            } else if (firstPending !== undefined && UI_HANDOFF_TOOLS.has(firstPending.name)) {
-                // 上传交接与实时请求同源武装（区域存活/只读判据在 openUploadHandoff 内同步完成）。
-                void this.openUploadHandoff(host, {
-                    type: 'frontend_tool_request',
-                    runId,
-                    toolCallId: firstPending.toolCallId,
-                    name: firstPending.name,
-                    args: firstPending.args
-                } as Extract<SseFrame, { type: 'frontend_tool_request' }>, true)
-            }
-            this.backfillRestoredGenerativeForms(runId)
-            this.activeRunId = runId
-            this.suspended = !isEmpty(restorable)
-            this.clearRecoveryGap()
-            if (isTerminalRunStatus(view.status) || view.terminal != null) {
-                this.sealAuthoritativeTerminal(runId, {
-                    snapshotStatus: view.status,
-                    code: view.terminal?.code ?? null,
-                    message: view.terminal?.message ?? null,
-                    cancelled: defaultTo(view.terminal?.cancelled, false)
-                }, host.id)
-                rememberCompletedSnapshotRestore(restoreKey, view.status)
-                return true
-            }
-            if (!alreadyCompleted && view.pending.some(isAutomatedSnapshotPending)) {
-                try {
-                    // 上一次恢复签发的令牌不得跨轮残留（只清本 run）：本次回包就是唯一的回包令牌来源。
-                    clearReissuedExecutionTokens(runId)
-                    const ack = await aiApi.reissueFrontendToolRequests(runId, {runEpoch, snapshotVersion})
-                    // 只接受成功重发的条目：`skipped[]` 不提供执行权（没有令牌就无法 claim）。
-                    const reissued = isArray(ack?.reissued) ? ack.reissued : []
-                    rememberReissuedExecutionTokens(runId, reissued, runEpoch)
-                } catch (error) {
-                    logCaughtError(error, 'stores/ai.ts:reissueFrontendToolRequests')
-                    // 迟到的旧 reissue 失败不得污染新现场。
-                    if (!isStillValid()) {
-                        return false
-                    }
-                    this.noteSnapshotRestoreGap(runId, host.id)
-                    return false
-                }
-                // reissue 是写操作：回包后现场已换代则不得继续收尾/建连。
-                if (!isStillValid()) {
-                    return false
-                }
-            }
-            rememberCompletedSnapshotRestore(restoreKey, view.status)
-            if (this.stopped || this.stoppedRunId === runId
-                || hasStoppedRun(this.sessionId, runId, this.sessionIdentity)) {
-                return true
-            }
-            // 续收是长连接：恢复本身不等它结束（否则 loadHistory/恢复入口会被整轮拖住）。
-            void this.resumeSnapshotStream(runId, coveredSeq, host.id, this.suspended)
-            // resume 的同步段会重新打开宿主末段（供 live delta 续写）。权威快照的 tail 段若
-            // 后面拼了 live 段（不是 mergedParts 实际末段），或它已封口/非 RUNNING，都不得保持
-            // streaming=true；只有它仍是实际末段且可流、未 endedAt/messageBoundary 封口才保留。
-            const snapshotTailIsMergedTail = mergedParts[size(mergedParts) - 1] === snapshotTailPart
-            if (snapshotTailPart !== null
-                && (!snapshotTailIsMergedTail || !canStreamLast || lastStreamableClosed)) {
-                snapshotTailPart.streaming = false
-            }
-            return true
-        },
-
-        /** 快照恢复缺口：保留现场、可观测，不建连、不回退 history、不用 0 锚点。 */
-        noteSnapshotRestoreGap(runId: string, hostMessageId?: string | null): void {
-            const host = (hostMessageId ? this.messages.find((item) => item.id === hostMessageId) : undefined)
-                ?? findLast(this.messages, (item) => item.role === 'assistant' && item.runId === runId)
-            if (host) {
-                // 保留 parts/回执等只读现场，但必须收口“仍在流”的视觉态；是否 done 仍由后续
-                // 重试/终态决定，不在这里伪造完成。
-                host.streaming = false
-                host.recoveryGap = true
-                noteRecoveryGapSource(host, 'snapshot-unavailable')
-            }
-            this.loading = false
-            this.markRecoveryGap('snapshot-unavailable')
-            this.writeMirrorNow()
-        },
-
-        /** 本轮宿主：优先显式 id，否则最后一条同 run 的助手消息；都没有就新建（不覆盖上一轮）。 */
-        ensureRunHost(runId: string, hostMessageId?: string | null): ChatMessage {
-            const explicit = hostMessageId
-                ? this.messages.find((item) => item.id === hostMessageId && item.role === 'assistant'
-                    && (item.runId === runId || item.runId === undefined || isEmpty(item.runId)))
-                : undefined
-            // 只认同 run 或**尚未标记 runId** 的助手消息；不得回落到其它 run 的在途宿主
-            // （否则会整段覆盖上一轮回答）。镜像读回的在途宿主通常还没有 runId，必须复用。
-            const sameRun = explicit ?? findLast(
-                this.messages,
-                (item) => item.role === 'assistant' && item.runId === runId
-            )
-            const inFlight = this.findInFlightHost()
-            const reusableInFlight = inFlight !== null
-                && (inFlight.runId === undefined || isEmpty(inFlight.runId) || inFlight.runId === runId)
-                ? inFlight
-                : null
-            // 历史合并出来的“本轮答案位”可能已 done 且没有 runId：只要它排在最后一条用户消息
-            // 之后，就是本轮的宿主，复用而不是新起气泡（上一轮的助手在更早的 user 之前）。
-            let lastUserIndex = -1
-            for (let index = size(this.messages) - 1; index >= 0; index -= 1) {
-                if (this.messages[index]?.role === 'user') {
-                    lastUserIndex = index
-                    break
-                }
-            }
-            const tailAssistant = lastUserIndex < 0 ? null : findLast(
-                this.messages.slice(lastUserIndex + 1),
-                (item) => item.role === 'assistant'
-                    && (item.runId === undefined || isEmpty(item.runId) || item.runId === runId)
-            ) ?? null
-            const host = sameRun ?? reusableInFlight ?? tailAssistant ?? this.appendAssistantMessage('')
-            host.runId = runId
-            return host
-        },
-
-        /** 旧连接与旧回调一律失效：中止在途传输并推进轮次纪元（迟到回调不再写现场）。 */
-        invalidateRunConnection(runId: string): void {
-            if (this.activeStreamRunId !== runId && currentAbort === null) {
-                return
-            }
-            const controller = currentAbort
-            currentAbort = null
-            this.activeStreamRunId = null
-            this.activeStreamParked = false
-            activeRoundHostId = null
-            pendingAttachRunId = null
-            roundEpoch += 1
-            controller?.abort()
-            // 旧连接已失效：同时释放该 run 的驱动所有权，新版本恢复才能建立替换连接。
-            this.forgetRunStreamDrive(runId)
-        },
-
-        /** 同轮续收：保留持久历史/镜像，只应用连接交付的有序帧。 */
-        async resumeSnapshotStream(
-            runId: string,
-            lastSeq: string,
-            hostMessageId?: string,
-            awaitingInput = false
-        ): Promise<void> {
-            const entrySessionEpoch = sessionEpoch
-            const entryRoundEpoch = roundEpoch
-            // 问题2：同上 —— 首个 await 之前同步登记，stop 同 tick 才能停到这一轮。
-            pendingAttachRunId = runId
-            if (entrySessionEpoch !== sessionEpoch || entryRoundEpoch !== roundEpoch) {
-                if (pendingAttachRunId === runId) {
-                    pendingAttachRunId = null
-                }
-                return
-            }
-            // Task 4 引导门：续收是对话域 SSE（带身份头），无后端发号会话不建连。
-            if (isEmpty(this.sessionId)) {
-                const sessionId = await this.ensureSession()
-                if (entrySessionEpoch !== sessionEpoch || entryRoundEpoch !== roundEpoch) {
-                    if (pendingAttachRunId === runId) {
-                        pendingAttachRunId = null
-                    }
-                    return
-                }
-                if (isEmpty(sessionId)) {
-                    if (pendingAttachRunId === runId) {
-                        pendingAttachRunId = null
-                    }
-                    return
-                }
-            }
-            // 问题3/8：已停止的轮（内存停止态 / run 级墓碑）不得被续收复活 ——
-            // 不并入、不清 stopped、不重新锁输入。
-            if (this.stopped || this.stoppedRunId === runId
-                || hasStoppedRun(this.sessionId, runId, this.sessionIdentity)) {
-                this.stoppedRunId = runId
-                if (pendingAttachRunId === runId) {
-                    pendingAttachRunId = null
-                }
-                return
-            }
-            // 恢复锚点只由调用方传入的 coveredSeq 决定：不得与已应用序号/历史物化边界取大。
-            const effectiveLastSeq = lastSeq
-            // M08（single-flight）：同一 runId 只允许一条活动 SSE。已有连接正在写这一轮时**并入**它 ——
-            // 不新建连接、不换轮次身份（换身份会让在跑连接的登记与回调一起失效），锚点统一为
-            // 「已收最大序号」。两个恢复入口并发（reattachActive + resumeSnapshotStream）因此
-            // 不会再出现"全量回放 + 增量续收"两条并存、重连预算翻倍。
-            if (this.canJoinRunStream(runId)) {
-                if (pendingAttachRunId === runId) {
-                    pendingAttachRunId = null
-                }
-                this.loading = true
-                this.streamInterrupted = false
-                const joined = hostMessageId ? this.messages.find((item) => item.id === hostMessageId) : null
-                if (joined && (!joined.done || joined.runId === runId)) {
-                    joined.streaming = true
-                    joined.done = false
-                    reopenRecoveredStreamPart(joined)
-                }
-                return
-            }
-            // 本入口是**同一轮**的续收连接（挂起收流 → 决策后重连 / 刷新恢复），
-            // 慢前端工具的结局仍属于本轮 ⇒ 不递增 `roundEpoch`（否则工具回灌会在重连后被误丢）。
-            const driveToken = this.acquireRunStreamDrive(runId)
-            if (driveToken === null) {
-                // M08-R2：这一轮的驱动权已在别处（连接存活 / 退避 / 重连中），或预算已用尽 ⇒
-                // 不再另起一条驱动。旁观入口不改写现场（loading / suspended 归持有者）。
-                if (pendingAttachRunId === runId) {
-                    pendingAttachRunId = null
-                }
-                return
-            }
-            const previous = currentAbort
-            this.loading = true
-            this.streamInterrupted = false
-            // 新连接 ≠ 被停止的那条连接 —— `stop()` 留下的 stopped 置位只该
-            // 作用于被中止的那一轮，不能跨连接生效（否则本连接断流时 onClose 会误判"用户主动停止"
-            // 而不报"结果可能不完整"）。复位点与 send() / resetSession() 对齐。
-            this.stopped = false
-            const controller = new AbortController()
-            currentAbort = controller
-            this.activeStreamRunId = runId
-            // M08：记下这条连接是否按"挂起等待"语义建立 —— 这类连接不参与并入（见 canJoinRunStream）。
-            this.activeStreamParked = awaitingInput
-            // 无宿主（I-1「无卡挂流」）：置 null —— `handleFrame` 收到 `assistantId === undefined` 时
-            // 按"本轮"处理并惰性取用当前助手消息，故 null 与 undefined 在此等价。
-            activeRoundHostId = hostMessageId ?? null
-            // 建连登记已完成 ⇒ "待登记接管"的临时证明使命结束（此后以 activeStreamRunId 为准）。
-            if (pendingAttachRunId === runId) {
-                pendingAttachRunId = null
-            }
-            // 续收证明本轮仍有后续帧：只恢复已属于本轮的宿主活动事实，不触碰无关历史助手。
-            const host = hostMessageId ? this.messages.find((item) => item.id === hostMessageId) : null
-            if (host && (!host.done || host.runId === runId)) {
-                host.streaming = true
-                host.done = false
-                reopenRecoveredStreamPart(host)
-                // 续收 = 这一轮又有活的驱动：上一段断流事实作废
-                delete host.interrupted
-                delete host.interruptedReason
-            }
-            /**
-             * R6（issue#5）：续收连接是否仍是"当前轮"（旧连接的断流提示不写进新轮）。
-             * M08：连接身份 = 句柄引用 **+ 建连时的轮次纪元** —— 停止/换轮（`roundEpoch` 递增）
-             * 之后，被中止的旧连接即使还在派发回调，也一律失效（不写段、不写提示、不写轮次状态）。
-             */
-            const streamEpoch = roundEpoch
-            const isCurrentRound = (): boolean => currentAbort === controller && roundEpoch === streamEpoch
-            /** M08-R2：本次生命周期的收尾事实（判"是否消耗预算"只认它）。 */
-            const closeTrace: { info: { terminal: boolean; suspended?: boolean } | null } = {info: null}
-            // 防双连接：**先换身份再中止旧连接** —— 旧连接的收尾此时判定为"非本轮"，
-            // 其 onClose 的断流提示不会写脏新连接的现场。但旧连接若挂着 pre-start 停止意向，
-            // 保留它等被停轮 start（见 releaseSupersededTransport），不得掐掉唯一的补 cancel 通道。
-            releaseSupersededTransport(previous)
-            try {
-                await aiApi.reattachRun(
-                    runId,
-                    {
-                        onFrame: (frame) => {
-                            if (!isCurrentRound()) {
-                                return
-                            }
-                            this.handleFrame(frame, hostMessageId, true)
-                        },
-                        onReconnect: () => {
-                            if (isCurrentRound()) {
-                                this.streamInterrupted = false
-                            }
-                        },
-                        // 归档缺口只认**后端响应头**的明确标记（正常跳号/心跳一律不推断）。
-                        onArchiveTrim: (signal) => {
-                            if (!isCurrentRound()) {
-                                return
-                            }
-                            this.canNoteArchiveTrim(signal)
-                        },
-                        onClose: (info) => {
-                            if (!isCurrentRound()) {
-                                return
-                            }
-                            closeTrace.info = info
-                            // 苞 B 项 3：用户主动停止不报断流（同 send 的守卫；重挂/续收路径同样适用）
-                            // 挂起导致的服务端收流同样是正常收尾（多卡批次里第 2 张卡
-                            // 送达后就会再断一次；此时不提示"结果可能不完整"）。
-                            if (info.suspended) {
-                                return
-                            }
-                            // "准备中"不是断流 —— 准备中的自动恢复由 notePreparingState 排。
-                            if (this.preparingRun) {
-                                return
-                            }
-                            if (info.terminal) {
-                                this.sealAuthoritativeTerminal(runId, info, hostMessageId)
-                                return
-                            }
-                            if (!this.stopped) {
-                                this.streamInterrupted = true
-                                this.lastRoundOutcome = 'interrupted'
-                                // 续收耗尽同样要封口（断流 ≠ 仍在生成）。
-                                // 把本连接的 runId 一并给出 —— 无宿主 id 的"无卡挂流"
-                                // 只能封本 run 的宿主，不得回落到别的未收尾助手消息。
-                                this.sealInterruptedHost(hostMessageId, runId)
-                            }
-                        }
-                    },
-                    {signal: controller.signal, lastSeq: effectiveLastSeq, awaitingInput}
-                )
-            } finally {
-                if (pendingAttachRunId === runId) {
-                    pendingAttachRunId = null
-                }
-                if (isCurrentRound()) {
-                    // 不置 suspended = false：挂起卡状态由帧/投影决定，done 帧的 handler 会自己清
-                    this.loading = false
-                    currentAbort = null
-                    activeRoundHostId = null
-                    this.activeStreamRunId = null
-                    this.activeStreamParked = false
-                }
-                // M08-R2：驱动收尾 —— 连接结束不等于放弃这一轮。只有"中断"（真断流）才消耗预算；
-                // 终态 / 挂起收尾 / 准备中 / 用户停止 / 被新驱动接管都不消耗。
-                const closeInfo = closeTrace.info
-                this.settleRunStreamDrive(runId, driveToken, closeInfo !== null
-                    && !closeInfo.terminal
-                    && !closeInfo.suspended
-                    && !this.stopped
-                    && this.preparingRun === null)
-                // reissue 回包早于原连接关闭：登记要等本次清理完成后才补挂；onClose 不再单独触发，
-                // 避免同一收尾双重重挂。消费前会再次校验 live/claim/代次。
-                queueMicrotask(() => this.flushPendingReissueReplay(runId))
-            }
-        },
-
-        /**
-         * **决策 / 回灌之后带 lastSeq 重连收流**。
-         *
-         * <p>
-         * 挂起即断之后，人等人的那段时间没有连接 —— 决策送达后本轮的后续帧
-         * （`confirm_decision` / `delta` / `tool_start` / `done` …）只会进归档。这里以
-         * `runSeq[runId]`（前端已知的最大帧序号）为锚点重连，服务端只补 `seq > lastSeq`
-         * 的差量（delta 也入档），于是"决策 → 续跑"既不重复渲染也不缺口。
-         *
-         * <p>
-         * 复用 {@link resumeSnapshotStream}：**续写原宿主消息**（不新起助手消息、不引入任何新 UI），
-         * 失败提示沿用该路径既有的 `onClose` 口径（自动重连尝试本身静默，不新增元素）。
-         * 只在 `suspended` 为真时动作：非挂起轮的 POST（如 409 幂等收敛）不需要重连。
-         *
-         * <p><b>M-d（fix2）：帧先于 POST 时也要续收。</b>结局帧与决策同锁发出，`confirm_decision` /
-         * `frontend_tool_result` 可能**先于** POST 响应抵达并把 `suspended` 清掉（"这张卡不再等人"
-         * 是真话，但**本轮**仍在服务端挂起：后面还有 `req=false` 的卡要发请求帧、还有工具结果与终帧）。
-         * 此时若不续收，本轮再无连接 ⇒ 后续帧与下一张卡永远不到，用户下一条消息撞 409。
-         * <p><b>K3 §4：parked 不是 closed。</b>只要 `hasLiveRunStream(runId)` 仍为真（连接尚未执行
-         * 关闭清理），决策后的续跑帧就由原连接送达：复用它并按决策事实清 `activeStreamParked`，
-         * 不新建第二条。只有连接已关闭并清登记时才评估下面的新建判据。
-         *
-         * <p>补救分支的判据（任一不满足即不连，**绝不盲连**）：决策前确实处于挂起（`parkedAtDecision`）、
-         * 本轮没换（`activeRunId` 一致）、没被停止、没有可并入的活连接（`hasLiveRunStream` 为假；
-         * inline 前端工具回灌时流还开着，另开一条就是重复连接）、且 POST 期间没有收口
-         * （`roundTerminalSeq` 未变 —— 不对终态重连）。
-         *
-         * @param parkedAtDecision 提交那一刻是否处于挂起（`suspended`）—— 由调用方在 await **之前**捕获
-         * @param terminalSeqAtDecision 提交那一刻的 {@link roundTerminalSeq} 快照
-         */
-        reconnectSuspendedRun(
-            runId: string,
-            toolCallId: string,
-            parkedAtDecision: boolean,
-            terminalSeqAtDecision: number
-        ): void {
-            if (this.stopped || this.stoppedRunId === runId
-                || hasStoppedRun(this.sessionId, runId, this.sessionIdentity)) {
-                return
-            }
-            void this.checkSessionExpiryOnReconnect()
-            const host = this.messages.find((item) => item.parts.some(
-                (part): boolean => part.kind === 'tool' && part.toolCallId === toolCallId
-            )) ?? (recoveryEntriesByRun.get(runId)?.byToolCallId.has(toolCallId)
-                ? findLast(this.messages, (item) => item.role === 'assistant' && item.runId === runId)
-                : undefined)
-            if (!host) {
-                return
-            }
-            // K3 §4：parked 只表示建连时 `awaitingInput`，不是"连接已关闭"。决策送达时若底层
-            // 连接仍在（尚未执行 onClose/finally 清理），续跑帧由它送达 ⇒ 复用原连接并按决策
-            // 事实清挂起语义位，不得仅因 parked 另开第二条；真正关闭并清登记后才走新建路径。
-            if (this.hasLiveRunStream(runId)) {
-                this.activeStreamParked = false
-                this.streamInterrupted = false
-                // POST 期间本轮已收口（终态先到）⇒ 不得把已封口宿主重新打开成在流。
-                if (roundTerminalSeq === terminalSeqAtDecision && (!host.done || host.runId === runId)) {
-                    this.loading = true
-                    host.streaming = true
-                    host.done = false
-                    reopenRecoveredStreamPart(host)
-                }
-                return
-            }
-            if (!this.suspended) {
-                // `loading` 只代表"有一条连接在跑"，不代表它能送达续跑帧：按 park 语义建立的连接
-                // （`activeStreamParked`，服务端送达请求帧后即收流）在回灌/结局帧之后就不再属于这一轮 ——
-                // 此时不重连就会漏掉随后的 `done`（刷新恢复 + 自动工具补驱动的现场）。非 park 连接仍按
-                // 既有口径并入，不重复建连。
-                const streamCanContinue = this.loading && !this.activeStreamParked
-                if (!parkedAtDecision || this.stopped || streamCanContinue
-                    || this.activeRunId !== runId || roundTerminalSeq !== terminalSeqAtDecision) {
-                    return
-                }
-            }
-            const awaitingInput = this.hasOtherPendingCards(toolCallId)
-            // 决策后的续跑属于**同一连接轮次**：游标只认本连接已应用序号；连游标都没有时
-            // 由权威快照重建（不得用 0 当锚点）。
-            const appliedSeq = this.runSeq[runId]
-            if (!isString(appliedSeq) || isEmpty(appliedSeq)) {
-                void this.restoreRunFromSnapshot(runId, host.id)
-                return
-            }
-            // M08-R2：决策送达是**显式动作** —— 重新接管该 run 的驱动（重置预算；挂起语义连接
-            // 不再代表后续帧）。决不能让"单飞/预算"把决策后的合法续跑吞掉。
-            this.restartRunStreamDrive(runId)
-            void this.resumeSnapshotStream(runId, appliedSeq, host.id, awaitingInput)
         },
 
         /**
@@ -9763,19 +8136,10 @@ export const useAiStore = defineStore('ai', {
                 }
             }
             const workspace = useWorkspaceStore()
-            // 新消息 = 真正换轮：上一轮"正在接管但未登记"的 run 不再属于当前轮（问题2）。
-            pendingAttachRunId = null
             authoritativeTerminalSealedRunId = null
             clearPendingToolPartSeqs()
             // 新消息 = 真正换轮 —— 上一轮在途的前端工具结局自此一律丢弃
             roundEpoch += 1
-            // R04：本次 send 的轮次代次身份（pre-start 409 票据只允许绑定这同一尝试）；
-            // 旧票随新 send 作废，不跨尝试复用。
-            const attemptRoundEpoch = roundEpoch
-            const attemptStartSeq = roundStartSeq
-            preStartBusyTicket = null
-            // 上一轮快照恢复留下的串行队列随换轮作废（不得把旧卡补进新轮）
-            this.restoredPendingQueue = []
             // 同批排队的表单同理 —— 换轮即整队作废（连同各自草稿）
             this.clearQueuedForms()
             const userMessage = this.recordUserMessage(content)
@@ -9791,9 +8155,8 @@ export const useAiStore = defineStore('ai', {
             clearNotice(this)
             this.clearManualRecovery()
             this.streamInterrupted = false
-            // 新轮不继承上一轮的压缩/准备中阶段（首帧到达前也不残留旧提示）
+            // 新轮不继承上一轮的压缩阶段（首帧到达前也不残留旧提示）
             this.clearCompactingMessages()
-            this.clearPreparingRun()
             this.lastRoundOutcome = 'ok' // R-163 T4：新轮复位「继续」入口判据
             // 回执位是**轮次现场**：上一轮的 ui_event 回执不带到新轮（成功类导航本就不写，
             // 失败类也属于上一轮的事实 —— 见 SILENT_SUCCESS_UI_EVENTS 的边界）
@@ -9803,8 +8166,6 @@ export const useAiStore = defineStore('ai', {
             this.poolSaturated = null
             // 新一轮即作废上一轮的"回到进行中的回答"入口（它指的那一轮可能已经结束）
             this.busyRun = null
-            // M08-R2：新轮 = 上一轮已放弃 ⇒ 释放它的驱动所有权（预算记录不再有消费者）
-            this.forgetRunStreamDrive()
             // 新发送 = 新的轮次现场 —— 上一轮排着的自动恢复一律作废
             // （否则刷新后的首帧超时恢复可能把旧轮接回来盖到新轮上）。
             cancelAutoRecovery()
@@ -9835,57 +8196,7 @@ export const useAiStore = defineStore('ai', {
             let sawAnyFrame = false
             /** 本轮收尾是否为"挂起导致的服务端收流"（正常收尾）—— finally 据此保留 suspended。 */
             let suspendedClose = false
-            /**
-             * 首帧超时（**一帧都没有**）已排上自动恢复 ⇒ finally 让位。
-             *
-             * <p>为什么让位：恢复会把本轮宿主接回续收（同一条助手消息继续写）。若这里照旧复位
-             * `loading` 并封口宿主，刚接上的续收就被判成"已结束"，帧只能写进新气泡。
-             */
-            let firstFrameRecovery = false
-            /** 首帧超时（零帧 = 零副作用）的自动恢复：只按快照把**既有轮**接回来，绝不重发。 */
-            const canStartFirstFrameRecovery = (): boolean => this.canStartAutoRecovery(
-                'first-frame',
-                async () => {
-                    if (this.stopped || !isCurrentRound()) {
-                        return true
-                    }
-                    // 同 `notePreparingState` —— 恢复在途期间置位恢复期标志，
-                    // 否则这条自动恢复路径的呈现层判据（`turnStillOpen`）仍会把恢复当成"本轮未终态"。
-                    const operation = beginRecoveryOperation(this)
-                    try {
-                        await this.restoreSnapshotGuarded()
-                    } finally {
-                        endRecoveryOperation(this, operation)
-                    }
-                    // 成功只认真的接回连接、挂起或准备中现场，不用笼统 loading 冒充恢复成功。
-                    const attached = this.activeStreamRunId !== null
-                        || this.activeStreamParked
-                        || this.preparingRun !== null
-                    if (attached) {
-                        return true
-                    }
-                    // 没有可接回的轮：**不在这里**动连接登记 —— 那会把 `isCurrentRound()` 提前判假，
-                    // 让下一次尝试误读成"本轮已被替换"而报成功。收尾统一交给 `onExhausted`（结构保证）。
-                    return false
-                },
-                () => {
-                    // 耗尽必须有**结构保证**的收尾 —— 不依赖 `restoreSnapshotGuarded`
-                    // 内部恰好走了 `sealLeftoverInFlight`/`sealRecovery`：解禁输入（loading=false）+
-                    // 封口本轮宿主（不留"工作中无连接"），首帧超时提示保留为手动出口。
-                    if (!isCurrentRound()) {
-                        return
-                    }
-                    this.loading = false
-                    if (currentAbort === controller) {
-                        currentAbort = null
-                        activeRoundHostId = null
-                        this.activeStreamRunId = null
-                        this.activeStreamParked = false
-                    }
-                    this.sealInterruptedHost(assistant.id)
-                    this.publishInterruptedRecovery('first-frame')
-                }
-            )
+            let firstFrameTimedOut = false
             const handlers: SseFrameHandlers = {
                 onFrame: (frame) => {
                     /**
@@ -9948,15 +8259,11 @@ export const useAiStore = defineStore('ai', {
                         // 断流先只记内部事实；最终是否提示由恢复收尾决定。
                         this.streamInterrupted = true
                         this.lastRoundOutcome = 'interrupted'
-                        if (info.timeoutStage === 'first-frame') {
-                            // 零帧时只接回既有轮，绝不重发；已有恢复链时也让它继续接管。
-                            firstFrameRecovery = !sawAnyFrame
-                            if (firstFrameRecovery) {
-                                canStartFirstFrameRecovery()
-                            }
+                        if (info.timeoutStage === 'first-frame' && !sawAnyFrame) {
+                            firstFrameTimedOut = true
                         }
-                        // 断流不是结局：确认卡/表单仍在等用户动作，activeForm 与待决段必须原样保留
-                        //（重挂或刷新后由 restoreSuspendedSnapshot 按后端快照续上），只认终帧/取消才收口。
+                        // 断流不是结局：确认卡/表单仍在等用户动作，activeForm 与待决段必须原样保留，
+                        // 由会话首屏/Snapshot 恢复收敛，只认终帧/取消才收口。
                     }
                 }
             }
@@ -10039,17 +8346,16 @@ export const useAiStore = defineStore('ai', {
                                 outcome = 'cancelled'
                                 return {outcome, userMessageId}
                             }
-                            const duplicate = this.canAdoptDuplicateClientRequest(duplicateRunId, assistant.id)
-                            if (duplicate !== null) {
-                                // 同步接管已登记；send 等首次权威 probe，终态不得提前包装成 ok。
+                            if (this.activeRunId !== duplicateRunId) {
+                                this.activeRunId = duplicateRunId
+                            }
+                            const recovered = await this.loadConversationFirstScreen()
+                            if (recovered) {
                                 delegatedToDuplicate = true
-                                const duplicateOutcome = await duplicate.completion
-                                outcome = duplicateOutcome ?? 'ok'
+                                outcome = 'ok'
                                 return {outcome, userMessageId}
                             }
-                            // 接管未成立（宿主缺失/现场已换）：同样不回稿（避免用户把同一条消息再发一次）。
-                            // finally 正常清场；本轮已由后续 reattach/恢复或新轮负责。
-                            outcome = 'cancelled'
+                            outcome = 'error'
                             return {outcome, userMessageId}
                         }
                         const retryable = preStreamAttempt < PRE_STREAM_RETRY_MAX
@@ -10072,11 +8378,6 @@ export const useAiStore = defineStore('ai', {
             } catch (error) {
                 logCaughtError(error, 'stores/ai.ts:7307')
                 const busyConflict = error instanceof ApiError && error.code === ErrorCode.SESSION_BUSY
-                if (busyConflict && isCurrentRound() && roundStartSeq === attemptStartSeq) {
-                    // R04：后端明确拒绝、且这次发送从未收到 `start`（未开流）⇒ 给"入口时在途"的
-                    // 历史读一张一次性票据；票据只认这同一 send 代次，新 send/start/换会话即失效。
-                    preStartBusyTicket = {sessionId, attemptRoundEpoch, attemptStartSeq}
-                }
                 const sessionPurged = error instanceof ApiError && error.code === ErrorCode.SESSION_PURGED
                 const sessionExpired = error instanceof ApiError && error.code === ErrorCode.SESSION_EXPIRED
                 // 409 回执里的 runId 只作**手动**"回到进行中的回答"入口。
@@ -10157,7 +8458,7 @@ export const useAiStore = defineStore('ai', {
                 // 重复回执已交给既有 reattach：本轮现场（loading / 宿主流式态 / 连接句柄）
                 // 归 reattach 所有，这里不得复位或封口（否则刚接上的帧会写进一条已 done 的气泡）。
                 if (!delegatedToDuplicate) {
-                    if (isCurrentRound() && !firstFrameRecovery) {
+                    if (isCurrentRound()) {
                         // 只有"仍是本轮"时才复位轮次级状态 —— 否则旧轮的收尾会把新轮抹平
                         // （界面谎报空闲 + 新轮丢失本地取消句柄）
                         this.loading = false
@@ -10167,7 +8468,7 @@ export const useAiStore = defineStore('ai', {
                             this.suspended = false
                         }
                         if (this.streamInterrupted && !this.stopped) {
-                            this.publishInterruptedRecovery('interrupted')
+                            this.publishInterruptedRecovery(firstFrameTimedOut ? 'first-frame' : 'interrupted')
                         }
                         currentAbort = null
                         activeRoundHostId = null
@@ -10177,9 +8478,7 @@ export const useAiStore = defineStore('ai', {
                     const target = this.messages.find((message) => message.id === assistant.id)
                     // 挂起收流时本轮尚未结束（决策后还要续跑），不封口消息 —— 与流派 A 的观感一致：
                     // 气泡仍是流式态，终帧（done/error）一到由 handleFrame 的既有路径封口。
-                    // 首帧超时且已排上自动恢复时不封口 —— 恢复会把这条宿主接回续收，
-                    // 这里先封就等于把刚接上的那一轮判成结束（后续帧只能落到新气泡）。
-                    if (target && !target.done && !suspendedClose && !firstFrameRecovery) {
+                    if (target && !target.done && !suspendedClose) {
                         target.streaming = false
                         target.done = true
                         // 断流（ADR-6）落消息级事实：刷新/重载后「继续」入口据此判定（镜像可恢复）。
@@ -10311,285 +8610,6 @@ export const useAiStore = defineStore('ai', {
                     if (!cardAttached) {
                         setNotice(this, 'ai.notice.chatRequestFailed')
                     }
-            }
-        },
-
-        /**
-         * 静默接管一个既有轮：复用宿主消息，只续收差量，不清空后全量回放。
-         *
-         * <p>
-         * 旧形态是「一键重挂」：新建一条助手消息 + 永久占位文案「（正在重挂进行中的轮次…）」+
-         * 顶部横幅 + 带 runId 的提示。批G 起这条路只剩一个调用方 —— 刷新恢复（G2），
-         * 用户看不到"重挂"这个概念：宿主是镜像里那条还没收尾的助手消息，首帧直接续写它。
-         *
-         * <p>
-         * `runId` 参数做**类型防御**：UI 侧若把点击事件当参数传进来（形如 `[object PointerEvent]`），
-         * 会把 reattach 打到 404 上（S4.4c E6 实测发现的缺陷），故非字符串一律忽略。
-         *
-         * DC-14 T6：带上该 runId 已收到的最大帧序号（`options.lastSeq` 优先），服务端只补发
-         * `seq > lastSeq` 的增量；缺锚点的旧镜像保留现状并显式标记完整性未知。
-         *
-         * `options.awaitingInput`：调用方**已由 probe / 快照证明本轮仍 park**（SUSPENDED）时置真 ——
-         * 连接按 park 语义建立：服务端的主动收流是正常收尾（不误报断流、不做无意义自动重连）。
-         * 未证明时保持既有"接管 = 在跑"口径，绝不靠猜把 RUNNING 轮当成 park。
-         */
-        async reattachActive(
-            runId?: string,
-            options: { hostMessageId?: string; lastSeq?: string; awaitingInput?: boolean } = {}
-        ): Promise<void> {
-            const entrySessionEpoch = sessionEpoch
-            const entryRoundEpoch = roundEpoch
-            void this.checkSessionExpiryOnReconnect()
-            const explicit = isString(runId) && !isEmpty(trim(runId)) ? runId : null
-            const targetRunId = explicit ?? this.activeRunId
-            // 问题2：在首个 await 之前同步登记"正在接管的 run"—— 同一 tick 的 stop 才停得到它。
-            if (targetRunId) {
-                pendingAttachRunId = targetRunId
-            }
-            if (entrySessionEpoch !== sessionEpoch || entryRoundEpoch !== roundEpoch) {
-                if (pendingAttachRunId === targetRunId) {
-                    pendingAttachRunId = null
-                }
-                return
-            }
-            // Task 4 引导门：SSE 重挂带身份头与会话身份，没有后端发号的会话就不建连。
-            if (isEmpty(this.sessionId)) {
-                const sessionId = await this.ensureSession()
-                if (entrySessionEpoch !== sessionEpoch || entryRoundEpoch !== roundEpoch) {
-                    if (pendingAttachRunId === targetRunId) {
-                        pendingAttachRunId = null
-                    }
-                    return
-                }
-                if (isEmpty(sessionId)) {
-                    if (pendingAttachRunId === targetRunId) {
-                        pendingAttachRunId = null
-                    }
-                    return
-                }
-            }
-            if (!targetRunId) {
-                return // 没有可接管的轮：静默（不写任何技术提示）
-            }
-            /**
-             * 问题3/8：接管是"把既有轮接回来"的入口 —— 已停止的轮（内存停止态 / 墓碑）
-             * 一律不接管：下面的 `stopped = false`、段重建与再锁输入都不得发生。
-             */
-            if (this.stopped || this.stoppedRunId === targetRunId
-                || hasStoppedRun(this.sessionId, targetRunId, this.sessionIdentity)) {
-                this.stoppedRunId = targetRunId
-                if (pendingAttachRunId === targetRunId) {
-                    pendingAttachRunId = null
-                }
-                return
-            }
-            // M08（single-flight）：同一 runId 已有活动 SSE 时**并入**，不建第二条连接 ——
-            // 也不递增 `roundEpoch`、不作废快照/表单队列：那会让在跑连接的登记与回调一起失效
-            // （"接管"只是指回同一个轮，不是换轮次身份）。锚点统一为「已收最大序号」。
-            if (this.canJoinRunStream(targetRunId)) {
-                // 已有活动连接在写这一轮：接管并入现连接，不再有"待登记"的接管。
-                if (pendingAttachRunId === targetRunId) {
-                    pendingAttachRunId = null
-                }
-                this.loading = true
-                this.streamInterrupted = false
-                const joinedHost = options.hostMessageId
-                    ? this.messages.find((item) => item.id === options.hostMessageId)
-                    : null
-                if (joinedHost && !joinedHost.done) {
-                    joinedHost.runId = targetRunId
-                    joinedHost.streaming = true
-                    reopenRecoveredStreamPart(joinedHost)
-                }
-                return
-            }
-            // M08-R2：驱动权按 runId 独占（连接存活 / 退避 / 重连都算同一个驱动），预算跨连接累计。
-            // 拿不到 ⇒ 这一轮已在别处驱动或预算已用尽：**在动任何现场之前**退出（不换轮次身份、
-            // 不作废队列、不新建气泡），否则被拒绝的入口会把在跑驱动的现场改坏。
-            const driveToken = this.acquireRunStreamDrive(targetRunId)
-            if (driveToken === null) {
-                if (pendingAttachRunId === targetRunId) {
-                    pendingAttachRunId = null
-                }
-                return
-            }
-            // 接管 = 换轮次身份 —— 在途的旧轮前端工具结局丢弃
-            roundEpoch += 1
-            // 接管走实时帧重建，快照串行队列作废（防旧队列在重连后复读旧卡）
-            this.restoredPendingQueue = []
-            // 接管 = 换轮次身份 —— 同批表单队列一并作废（重建由实时帧/快照重新给出）
-            this.clearQueuedForms()
-            const previous = currentAbort
-            const lastSeq = options.lastSeq ?? this.runSeq[targetRunId]
-            const host = options.hostMessageId
-                ? this.messages.find((item) => item.id === options.hostMessageId)
-                : findLast(
-                    this.messages,
-                    (item) => item.role === 'assistant' && !item.done
-                        && (item.runId === undefined || item.runId === targetRunId)
-                )
-            const assistant = host ?? this.appendAssistantMessage('')
-            // 重挂的宿主就是这一 run 的消息 —— 归属必须钉住（后续重挂/恢复按 message.runId 定位）
-            assistant.runId = targetRunId
-            assistant.messageId = assistantMessageId(targetRunId)
-            // 接管 = 重新建立活连接：上一段断流事实作废（与 `stopped=false` 同处）
-            delete assistant.interrupted
-            delete assistant.interruptedReason
-            assistant.streaming = true
-            assistant.done = false
-            reopenRecoveredStreamPart(assistant)
-            this.loading = true
-            this.streamInterrupted = false
-            // 新连接 ≠ 被停止的那条连接 —— `stop()` 留下的 stopped 置位只该
-            // 作用于被中止的那一轮，不能跨连接生效
-            this.stopped = false
-            clearNotice(this)
-            const controller = new AbortController()
-            currentAbort = controller
-            this.activeStreamRunId = targetRunId
-            // 接管连接默认不是挂起等待语义（续跑帧会经它送达）；调用方已由 probe/快照**证明**
-            // 本轮仍 park（快照 SUSPENDED + 屏上确有待决卡）时才按 park 建连：服务端的收流属正常收尾，
-            // 不误报断流，也不做无意义重连。
-            this.activeStreamParked = defaultTo(options.awaitingInput, false)
-            // 仅设 activeStreamParked 不够：`suspended` 才是"这一轮在等人"的对外语义（面板的等待
-            // 提示、输入区、后续决策 POST 的 `parkedAtDecision` 都读它）。probe 已证明 park 时同步恢复；
-            // 结局帧 / 决策帧 / 停止 / 终态会由既有路径收口，这里不新增任何计时或重试。
-            if (defaultTo(options.awaitingInput, false)) {
-                this.suspended = true
-            }
-            activeRoundHostId = assistant.id
-            // 建连登记已完成 ⇒ "待登记接管"的临时证明使命结束（此后以 activeStreamRunId 为准）。
-            if (pendingAttachRunId === targetRunId) {
-                pendingAttachRunId = null
-            }
-            /**
-             * R1/R6（issue#5）：本次接管是否仍是"当前轮"（以 AbortController 身份为准）。
-             * M08：再加**建连时的轮次纪元** —— 停止/换轮之后，被中止的旧连接即使还在派发回调
-             * （帧可能已经读到内存里），也一律失效，不得写段、写提示或写轮次状态。
-             */
-            const streamEpoch = roundEpoch
-            const isCurrentRound = (): boolean => currentAbort === controller && roundEpoch === streamEpoch
-            /** 探测确认 runId 不存在 ⇒ 已封口，onClose 不得再报"断流"。 */
-            let unavailableNotified = false
-            /** M08-R2：本次生命周期的收尾事实（判"是否消耗预算"只认它）。 */
-            const closeTrace: { info: { terminal: boolean; suspended?: boolean } | null } = {info: null}
-            /**
-             * B1：本次收尾是否为"挂起导致的服务端收流"（正常收尾）—— finally 据此**保留**挂起态。
-             *
-             * <p>为什么不能无条件 `suspended = false`：刷新期间重放到 `suspended` / `confirm_request` 帧后
-             * 服务端 park 收流，屏上卡还在等人、`suspended` 却被清掉 ⇒ 用户批准时 `parkedAtDecision`
-             * 也已是 false，`reconnectSuspendedRun` 静默早退 ⇒ 决策后的续跑帧（如 `navigate_to` 请求帧
-             * 与终帧）永远到不了。
-             */
-            let suspendedClose = false
-            // 连点/重复接管先中止既有连接（与 resumeSnapshotStream#防双连接同款）。
-            // **先换身份再中止**：旧连接的收尾据此判定"非本轮"，不会把断流/取消提示写脏新连接现场。
-            // 挂着 pre-start 停止意向的旧连接保留（等被停轮 start 后补 cancel）。
-            releaseSupersededTransport(previous)
-            try {
-                await aiApi.reattachRun(
-                    targetRunId,
-                    {
-                        onPreparing: (probe) => {
-                            if (!isCurrentRound()) {
-                                return
-                            }
-                            // 202 准备中 —— 可恢复，不是断流；不暴露 runId。
-                            // 同一条落点排有界自动恢复 —— 这条连接若在准备中收掉，
-                            // 没有恢复链的话宿主会永远停在"在流"，而面板并没有可点的重试按钮。
-                            this.notePreparingState(probe.runId, probe.elapsedMs)
-                        },
-                        onUnavailable: () => {
-                            if (!isCurrentRound()) {
-                                return
-                            }
-                            unavailableNotified = true
-                            this.clearPreparingRun()
-                            this.sealLeftoverInFlight()
-                        },
-                        onFrame: (frame) => {
-                            if (!isCurrentRound()) {
-                                return
-                            }
-                            this.handleFrame(frame, assistant.id, true)
-                        },
-                        onReconnect: () => {
-                            if (isCurrentRound()) {
-                                this.streamInterrupted = false
-                            }
-                        },
-                        // 归档缺口只认**后端响应头**的明确标记（正常跳号/心跳一律不推断）。
-                        onArchiveTrim: (signal) => {
-                            if (!isCurrentRound()) {
-                                return
-                            }
-                            this.canNoteArchiveTrim(signal)
-                        },
-                        onClose: (info) => {
-                            if (!isCurrentRound()) {
-                                return
-                            }
-                            closeTrace.info = info
-                            // 苞 B 项 3：用户主动停止不报断流（同 send 的守卫；接管/续收路径同样适用）
-                            // 挂起即断导致的收流是正常收尾 —— 不报断流（决策后另有显式重连）。
-                            if (info.suspended) {
-                                suspendedClose = true
-                                return
-                            }
-                            // 准备中是可恢复阶段，不按断流提示（准备中的自动恢复由 notePreparingState 排）
-                            if (this.preparingRun) {
-                                return
-                            }
-                            // 探测已确认 runId 不存在 ⇒ 封口已完成，不再叠一条"断流"。
-                            if (unavailableNotified) {
-                                return
-                            }
-                            if (info.terminal) {
-                                this.sealAuthoritativeTerminal(targetRunId, info, assistant.id)
-                                return
-                            }
-                            if (!this.stopped) {
-                                this.streamInterrupted = true
-                                this.lastRoundOutcome = 'interrupted'
-                                // 断流 ≠ 仍在生成 —— 只提示不封口会让宿主一直
-                                // `done=false + streaming=true`（光标永远在闪、界面说"还在跑"）。
-                                // 表单/确认卡与待决段照旧保留（那仍是用户的动作面）。
-                                this.sealInterruptedHost(assistant.id)
-                            }
-                        }
-                    },
-                    {signal: controller.signal, lastSeq, awaitingInput: defaultTo(options.awaitingInput, false)}
-                )
-            } catch (error) {
-                logCaughtError(error, 'stores/ai.ts:7742')
-                // 静默：接管失败的现场由当前画面承担（refresh 后仍可再试），不写技术文案
-            } finally {
-                if (pendingAttachRunId === targetRunId) {
-                    pendingAttachRunId = null
-                }
-                if (isCurrentRound()) {
-                    // R1 同型（issue#5）：被后一次接管/新轮取代的旧连接，其收尾不得复位新轮状态
-                    // 准备中仍在等快照 ⇒ 保持"有在途轮"（输入区禁用），直到重试/终态。
-                    this.loading = this.preparingRun !== null
-                    // park 收流是正常收尾 —— 卡还在等人，挂起态由帧/投影决定，
-                    // 这里不得清（清掉后决策 POST 的 `parkedAtDecision` / `reconnectSuspendedRun` 全失据）。
-                    if (!suspendedClose) {
-                        this.suspended = false
-                    }
-                    currentAbort = null
-                    activeRoundHostId = null
-                    this.activeStreamRunId = null
-                    this.activeStreamParked = false
-                }
-                // M08-R2：驱动收尾 —— 连接结束不等于放弃这一轮（所有权与预算按 run 保留）。
-                // 只有真断流才消耗预算：终态 / 挂起收尾 / 准备中 / 判死 / 用户停止都不消耗。
-                const closeInfo = closeTrace.info
-                this.settleRunStreamDrive(targetRunId, driveToken, closeInfo !== null
-                    && !closeInfo.terminal
-                    && !closeInfo.suspended
-                    && !this.stopped
-                    && !unavailableNotified
-                    && this.preparingRun === null)
             }
         },
 
@@ -10784,54 +8804,10 @@ export const useAiStore = defineStore('ai', {
         },
 
         /**
-         * 拉权威状态校正门卡（口径③的唯一校正口）。
-         *
-         * 数据源 = `GET /api/ai/runs/current`，落**真实裁决回执**（APPROVED→已批准 / EXECUTED→
-         * 已批准（执行成功） / REJECTED→已拒绝 / TIMEOUT→已超时 / CANCELLED→已取消（S13：
-         * 用户停止是一次决策，与 confirm_decision(decision=cancel) 帧同口径） /
-         * BLOCKED→越界，不进审批只读卡 —— 门卡四态由此增为五态）。
-         *
-         * 条目仍未定（PENDING）、条目缺失、取数失败或轮次已不存在时 ⇒ **绝不伪造裁决**，
-         * 但也不无限等待：走 {@link retryOrGiveUpGateSync} 有界重试，用尽即解锁（FE-17）。
+         * 拉权威状态校正门卡（口径③的唯一校正口）：读取会话 Snapshot 的 pendingCards/消息落真实裁决。
          */
         async syncGateFromAuthority(toolCallId: string): Promise<void> {
-            // 409 校正计时器可能落在身份切换/发号失败窗口 —— 空号一律早退，
-            // 绝不给 `/runs/current?sessionId=` 发空 id 请求。
-            const sid = await this.ensureSession()
-            if (isEmpty(sid)) {
-                this.retryOrGiveUpGateSync(toolCallId)
-                return
-            }
-            let current: AiRunCurrent
-            try {
-                current = await aiApi.runsCurrent(sid)
-            } catch (error) {
-                logCaughtError(error, 'stores/ai.ts:7940')
-                // 取数不可用：不写任何推测性裁决（重试/解锁口径同"仍未定"）
-                this.retryOrGiveUpGateSync(toolCallId)
-                return
-            }
-            if (this.sessionId !== sid) {
-                // 取数窗口内换了会话：旧快照不得写回（同 restoreSuspendedSnapshot 的身份对账）
-                return
-            }
-            const entry = isArray(current?.pendingEntries)
-                ? current.pendingEntries.find((item) => item.toolCallId === toolCallId)
-                : undefined
-            const receipt = entry ? gateReceiptOfStatus(entry.entryStatus) : null
-            if (receipt) {
-                // M-a（fix2）：同一份 `pendingEntries` 一并交给校正口 —— 补下一张前必须先按它分流
-                this.applyGateReceipt(
-                    toolCallId,
-                    {
-                        ...receipt,
-                        ...(isString(entry?.arguments) ? {args: entry.arguments} : {})
-                    },
-                    isArray(current?.pendingEntries) ? current.pendingEntries : undefined
-                )
-                return
-            }
-            this.retryOrGiveUpGateSync(toolCallId)
+            await this.syncGateFromConversationSnapshot(toolCallId)
         },
 
         /**
@@ -10858,22 +8834,8 @@ export const useAiStore = defineStore('ai', {
         /**
          * 本轮是否还有**别人**在等人（人围栏判据的唯一实现）。
          *
-         * <p>为什么不能只数 `pendingConfirms`（CONFIRM 段）：一轮里同时有确认门 + 前端卡
-         * （生成式表单 / 上传交接 / 表格预览）时，决掉确认门就把 `suspended` 置 false ——
-         * ① 输入区在还有卡等人时被解锁；② 后续那张非 CONFIRM 卡提交后
-         * `reconnectSuspendedRun` 因 `suspended=false` 早退、`revealNextRestoredPendingCard`
-         * 同样早退 ⇒ 本轮再无连接、队列里的下一张永不出现，下一次发送撞 409。
-         *
          * <p>判据只看"是否仍在等动作"（`requiresAction` + `status='pending'` + 人围栏两类 kind），
          * 不新建任何投影：BACKEND 条目后端直接执行、从不弹卡，自然不计入。
-         *
-         * <p><b>I-1（审查）：还必须计入"尚未建段"的恢复队列。</b>`restoreSuspendedSnapshot` 只把
-         * 第一张建成段，其余进 `restoredPendingQueue` —— 在 `revealNextRestoredPendingCard` 之前
-         * 它们没有段，只看段会漏判。于是当 `confirm_decision` 帧**先于** confirm POST 响应到达
-         * （合法时序：帧与决策同锁发出）时，帧 handler 看到"没有别的段"就把 `suspended` 清掉，
-         * POST 返回后 `reconnectSuspendedRun` / `revealNextRestoredPendingCard` 双双早退 ⇒
-         * 不重连、第二张永不出现、输入区被解锁而后端这一轮仍 SUSPENDED。
-         * 队列里只剩已决条目时不计入（`revealNext` 会跳过并清队，不会造成永久锁）。
          */
         hasOtherPendingCards(toolCallId: string): boolean {
             const hasPendingPart = this.messages.some((message) => message.parts.some(
@@ -10886,11 +8848,6 @@ export const useAiStore = defineStore('ai', {
             if (hasPendingPart) {
                 return true
             }
-            // ② 计划已从快照恢复、但还没轮到建段的卡（串行呈现的队列）
-            if (this.restoredPendingQueue.some((entry) => !this.hasDecidedPendingResidue(entry.toolCallId))) {
-                return true
-            }
-            // ③ 同批排队、还没轮到的表单（"人在等"的第三类载体 —— 与段、恢复队列同判据）
             return this.queuedForms.some((entry) => !this.hasDecidedPendingResidue(entry.toolCallId))
         },
 
@@ -10908,14 +8865,10 @@ export const useAiStore = defineStore('ai', {
         /**
          * 把权威裁决落成段终态 + 回执元数据，并撤提交态。
          * 本地 pending/running/failed/unknown 都可被权威纠正；其它已终态段保持 first-wins。
-         *
-         * @param authorities 触发本次校正的**同一份** `runs/current.pendingEntries`（可选）——
-         *   用于在补下一张之前先校正恢复队列（M-a，见 {@link reconcileRestoredQueueWithAuthority}）
          */
         applyGateReceipt(
             toolCallId: string,
-            receipt: { decision?: 'approved' | 'rejected' | 'cancel'; status: ToolRunStatus; args?: string },
-            authorities?: readonly AiRunCurrentEntry[]
+            receipt: { decision?: 'approved' | 'rejected' | 'cancel'; status: ToolRunStatus; args?: string }
         ): void {
             for (const message of this.messages) {
                 const part = findToolPart(message, toolCallId)
@@ -10947,114 +8900,7 @@ export const useAiStore = defineStore('ai', {
                 deriveProjections(message)
             }
             this.clearGateSubmission(toolCallId)
-            // M-a（fix2）：先用**同一份**权威快照校正恢复队列（已非 PENDING 的条目按真实状态分流），
-            // 再补卡 —— 否则会把权威已决的那张补成可点卡（点下去必 409，再落到锁死链）。
-            if (authorities !== undefined) {
-                this.reconcileRestoredQueueWithAuthority(authorities)
-            }
-            // I-1 收容：409 → 权威校正拿到真实裁决（`syncGateFromAuthority` 是唯一调用点）时，
-            // 决策已经落地，与 confirm() 成功路径同口径把恢复队列里的下一张补上 ——
-            // 否则 `suspended` 会因"队列里还有人"而保持为真，却没有任何卡可点（输入区锁死无入口）。
-            // 这里不主动重连：本轮仍处于挂起语义，用户决策那一张时 `submitFrontendToolResult` 会续流；
-            // 人等人期间本来就没有连接（park 非阻塞语义）。
-            const runId = this.activeRunId
-            if (runId) {
-                this.advanceRestoredDecision(runId, toolCallId)
-            }
-            // 段已落终态后才计数：仅当无其它待决卡（含尚未建段的队列）时才撤挂起态
             this.clearSuspendedIfNoOtherConfirms(toolCallId)
-        },
-
-        /**
-         * M-a（fix2）：用**同一份** `runs/current.pendingEntries` 校正恢复队列，避免 409 校正补出一张
-         * 权威已决的卡（点下去必 409，再落到"锁死且无卡可点"）。
-         *
-         * <p>按权威条目的**真实状态**分流，不是简单丢弃：
-         * <ul>
-         * <li>`PENDING` / 快照未列该条目 / 无法识别的状态 ⇒ 原样保留（信息不足不猜，语义不变）；</li>
-         * <li>`APPROVED`（已裁决、尚未执行）⇒ **仍要展现**，但按帧同口径落 `running` + `requiresAction=false`
-         * —— 一张"已批准、执行中"的只读卡。`running` 在 `isFrameDecidedPendingStatus` 里**不是**已决，
-         * 故不能当"已决"丢掉（丢掉等于把一条正在执行的条目从界面抹掉）；</li>
-         * <li>真终态（`EXECUTED` / `REJECTED` / `TIMEOUT` / `BLOCKED` 经 `gateReceiptOfStatus`，
-         * `FRONTEND_RESULT` / `FRONTEND_CANCELLED` / `CANCELLED` 等经 `frameStatusToPendingStatus`）
-         * ⇒ 出队且**不重建**：该条目已收口，
-         * 没有任何需要用户动作的面（重建只会得到一张点了必 409 的卡）。</li>
-         * </ul>
-         *
-         * <p>本地已有段的条目一律不动：它归实时帧路径（`hasDecidedPendingResidue` / first-wins）管，
-         * 这里只处置"尚未建段"的队列条目。
-         */
-        reconcileRestoredQueueWithAuthority(authorities: readonly AiRunCurrentEntry[]): void {
-            if (isEmpty(this.restoredPendingQueue) || isEmpty(authorities)) {
-                return
-            }
-            const byId = new Map(authorities.map((entry) => [entry.toolCallId, entry] as const))
-            const remaining: AiRunCurrentEntry[] = []
-            for (const entry of this.restoredPendingQueue) {
-                const materialized = this.messages.some((message) => message.parts.some(
-                    (part): boolean => part.kind === 'tool' && part.toolCallId === entry.toolCallId
-                ))
-                if (materialized) {
-                    remaining.push(entry)
-                    continue
-                }
-                const authority = byId.get(entry.toolCallId)
-                if (!authority || authority.entryStatus === 'PENDING') {
-                    remaining.push(entry)
-                    continue
-                }
-                const receipt = gateReceiptOfStatus(authority.entryStatus)
-                const status = receipt?.status ?? frameStatusToPendingStatus(authority.entryStatus)
-                if (!status) {
-                    // 快照给了无法识别的状态：不猜（保留原语义，交给后到的帧/下次快照收敛）
-                    remaining.push(entry)
-                    continue
-                }
-                if (status === 'running') {
-                    // APPROVED：已裁决、执行中 —— 展现，但只能是不等动作的只读卡
-                    this.materializeRestoredDecidedCard(entry, {decision: receipt?.decision ?? 'approved', status})
-                    continue
-                }
-                if (isFrameDecidedPendingStatus(status)) {
-                    continue
-                }
-                remaining.push(entry)
-            }
-            this.restoredPendingQueue = remaining
-        },
-
-        /**
-         * M-a（fix2）：把一条**权威已裁决、尚未执行**的恢复条目落成只读卡（`running`）。
-         *
-         * <p>宿主口径与 `rebuildPendingCard` 一致（有段用段宿主，否则末条助手消息，都没有才新建），
-         * 但**不**武装表单 / 上传交接 / 预览 —— 那些单例只服务"等用户动作"的卡；这张卡不能点。
-         */
-        materializeRestoredDecidedCard(
-            entry: AiRunCurrentEntry,
-            receipt: { decision?: 'approved' | 'rejected' | 'cancel'; status: ToolRunStatus }
-        ): void {
-            let host = this.messages.find((item) => item.parts.some(
-                (part): boolean => part.kind === 'tool' && part.toolCallId === entry.toolCallId
-            )) ?? findLast(this.messages, (item) => item.role === 'assistant') ?? null
-            if (!host) {
-                host = this.appendAssistantMessage('')
-            }
-            // APPROVED 表示本轮仍在执行，宿主不能被恢复路径永久封成完成态。
-            host.streaming = true
-            host.done = false
-            this.upsertToolPart(host, {
-                toolCallId: entry.toolCallId,
-                name: entry.name,
-                kind2: entry.kind === 'CONFIRM' ? 'CONFIRM' : 'FRONTEND',
-                status: receipt.status,
-                ...(isString(entry.arguments) ? {args: entry.arguments} : {}),
-                ...(entry.preflight ? {preflight: entry.preflight} : {}),
-                ...(defaultTo(entry.irreversible, false) ? {irreversible: true} : {}),
-                ...(receipt.decision !== undefined ? {decision: receipt.decision} : {}),
-                decidedAt: Date.now(),
-                requiresAction: false
-            })
-            deriveProjections(host)
         },
 
         /**
@@ -11122,11 +8968,8 @@ export const useAiStore = defineStore('ai', {
                 setNotice(this, 'ai.notice.ackRequired')
                 return
             }
-            // 实时首张卡已把 B1 卡事实写进 ToolPart；恢复条目只作已有恢复来源的兜底，
-            // 未刷新页面（recoveryEntriesByRun 为空）也必须能用实时帧版本提交。
-            const recoveryCard = recoveryEntriesByRun.get(runId)?.byToolCallId.get(toolCallId)
-            const cardId = targetPart?.cardId ?? recoveryCard?.cardId
-            const expectedVersion = targetPart?.cardVersion ?? recoveryCard?.cardVersion
+            const cardId = targetPart?.cardId
+            const expectedVersion = targetPart?.cardVersion
             if (!cardId || typeof expectedVersion !== 'number' || expectedVersion <= 0) {
                 // 没有真实卡版本就不能编造 expectedVersion；让刷新/恢复补齐卡事实后重试。
                 this.clearGateSubmission(toolCallId)
@@ -11153,9 +8996,6 @@ export const useAiStore = defineStore('ai', {
                 })
                 deriveProjections(host)
             }
-            // M-d（fix2）：提交前的现场快照（帧可能先于 POST 响应抵达并清掉 suspended / 收口本轮）
-            const parkedAtDecision = this.suspended
-            const terminalSeqAtDecision = roundTerminalSeq
             // B2：提交在途期间的现场 —— 失败回退前要比一次，已取消/已换轮的卡不得被改回待决
             const roundAtDecision = captureRound(this.sessionId, runId)
             const identityAtDecision = this.sessionIdentity
@@ -11167,8 +9007,7 @@ export const useAiStore = defineStore('ai', {
             const isStillLive = (): boolean =>
                 isStillSameRound(roundAtDecision, this.sessionId, runId)
                 && isSameIdentity(identityAtDecision, this.sessionIdentity)
-            const recovery = recoveryEntriesByRun.get(runId)
-            const ownerEvidence = workspaceOwnerEvidence(recovery?.context, recovery?.byToolCallId.get(toolCallId), targetPart)
+            const ownerEvidence = workspaceOwnerEvidence(undefined, undefined, targetPart)
             try {
                 await aiApi.confirm(
                     {
@@ -11199,13 +9038,11 @@ export const useAiStore = defineStore('ai', {
                 }
                 // 决策送达 ⇒ 勾选态复位（该卡已收尾，不留"已同意"的残影）
                 this.clearGateAck(toolCallId)
-                // 决策送达 ⇒ 带 lastSeq 重连收流（挂起期连接已被服务端收掉）。
-                // 顺序先于 clearSuspendedIfNoOtherConfirms：后者在多卡批次里可能把 suspended 置 false，
-                // 而重连的触发判据正是"这轮仍在挂起语义里"。帧先到时 `suspended` 已被清掉，
-                // 由 `parkedAtDecision` + 轮次身份补回这条连接（终态/已停/已有连接一律不连）。
-                this.reconnectSuspendedRun(runId, toolCallId, parkedAtDecision, terminalSeqAtDecision)
-                // 快照恢复的多卡批次串行呈现 —— 先补下一张，再按"是否还有待决卡"决定挂起收口
-                this.advanceRestoredDecision(runId, toolCallId)
+                // 确认/拒绝走会话 Snapshot/coveredSeq 链续流。
+                await this.refreshConversationAfterAction()
+                if (!isStillLive()) {
+                    return
+                }
                 // 多卡并存：本轮还有别的确认门待决时保持挂起态（只清自己这张）
                 this.clearSuspendedIfNoOtherConfirms(toolCallId)
             } catch (error) {
@@ -11376,15 +9213,8 @@ export const useAiStore = defineStore('ai', {
                 || hasStoppedRun(this.sessionId, targetRunId, this.sessionIdentity)) {
                 return {ok: false}
             }
-            // 自动工具-only 恢复不置 suspended，但快照与 parked 连接同样证明本轮在等这次回灌。
-            const recovery = recoveryEntriesByRun.get(targetRunId)
-            const recoveryEntry = recovery?.byToolCallId.get(toolCallId)
             const hostPart = this.messages.map((message) => findToolPart(message, toolCallId)).find((part) => part !== null)
-            const ownerEvidence = workspaceOwnerEvidence(recovery?.context, recoveryEntry, hostPart)
-            const parkedAtDecision = this.suspended
-                || (this.activeStreamRunId === targetRunId && this.activeStreamParked)
-                || (recoveryEntry !== undefined && isAwaitingClientEntry(recoveryEntry))
-            const terminalSeqAtDecision = roundTerminalSeq
+            const ownerEvidence = workspaceOwnerEvidence(undefined, undefined, hostPart)
             // 回灌的**成功/失败出口共用**现场判据 —— 轮次（会话 + 纪元 + run）与会话身份。
             // 换身份 = 换会话：旧身份那次回灌的回包一律作废（不重连、不补卡、不写通知）。
             const roundAtSubmit = captureRound(this.sessionId, targetRunId)
@@ -11428,13 +9258,11 @@ export const useAiStore = defineStore('ai', {
                     // 但把"受理"这一事实交给调用方（表单据此保持已提交，不回退可编辑）。
                     return {ok: false, accepted: true}
                 }
-                // 回灌送达 ⇒ 带 lastSeq 重连收流（GF 提交/取消与即时前端工具共用）。
-                // 不 await：重连要活到本轮终帧，await 会把"表单已提交"的本地收尾拖到整轮结束之后。
-                // 帧先到时 `suspended` 已被清掉，由 `parkedAtDecision` + 轮次身份补回这条连接；
-                // inline 执行（流还开着）与终态/已停一律不连。
-                this.reconnectSuspendedRun(targetRunId, toolCallId, parkedAtDecision, terminalSeqAtDecision)
-                // GF / 上传 / 表格预览（放弃）等同族决策 — 快照批次里下一张接着出现
-                this.advanceRestoredDecision(targetRunId, toolCallId)
+                // 回灌后走会话 Snapshot/coveredSeq 链续流。
+                await this.refreshConversationAfterAction()
+                if (!isStillLive()) {
+                    return {ok: false, accepted: true}
+                }
                 return {ok: true, ack}
             } catch (error) {
                 // 换身份/换轮之后的旧回灌包 —— 整段作废（不写通知、不改新身份的卡/挂起态）。
@@ -11461,11 +9289,7 @@ export const useAiStore = defineStore('ai', {
                         // 通用 FRONTEND 工具就地收掉挂起投影
                         this.applyFrontendToolTerminal(toolCallId, mapped)
                     }
-                    // 409 = 这张卡**已有裁决**，本页签不会再收到它的结局帧。若只收敛
-                    // 这张卡：恢复队列里的下一张永不出现、`suspended` 也不按真实待决重算 ⇒ 输入区锁死且
-                    // 屏上无可点卡（只能刷新）。与成功路径同口径补出下一张，再只按**真实待决**（段 + 队列）
-                    // 决定挂起收口；**不重连**（本轮仍在挂起时由那张卡的决策续流，人等人期间没有连接）。
-                    this.advanceRestoredDecision(targetRunId, toolCallId)
+                    // 409 = 这张卡**已有裁决**：只按真实待决决定挂起收口。
                     this.clearSuspendedIfNoOtherConfirms(toolCallId)
                     setNotice(this, cancelled ? 'ai.notice.toolTerminal' : 'ai.notice.toolAlreadySubmitted')
                     return {ok: false, duplicate: true}
@@ -11658,10 +9482,6 @@ export const useAiStore = defineStore('ai', {
          */
         promoteNextForm(): void {
             if (this.hasLiveForm()) {
-                return
-            }
-            const next = head(this.queuedForms)
-            if (next && this.restoredPendingQueue.some((entry) => entry.toolCallId === next.toolCallId)) {
                 return
             }
             while (!isEmpty(this.queuedForms)) {
@@ -11858,10 +9678,6 @@ export const useAiStore = defineStore('ai', {
             for (const entry of this.queuedForms) {
                 present.add(entry.toolCallId)
             }
-            // 已排队但尚未呈现的恢复卡：草稿同样要留到它被呈现/决出为止。
-            for (const entry of this.restoredPendingQueue) {
-                present.add(entry.toolCallId)
-            }
             for (const message of this.messages) {
                 for (const part of message.parts) {
                     if (part.kind !== 'tool') {
@@ -11895,7 +9711,6 @@ export const useAiStore = defineStore('ai', {
                 this.dropActiveForm()
             }
             this.activeUploadHandoff = null
-            this.restoredPendingQueue = []
             this.lastUiEventResult = null
             // 界面播报按轮收口（模块侧与 state 侧同清，否则下一轮 `syncUiRuntimeState`
             // 又能把上一轮的播报读回来）
@@ -12615,8 +10430,6 @@ export const useAiStore = defineStore('ai', {
                 this.activeForm = null
             }
             this.queuedForms = this.queuedForms.filter((entry) => entry.toolCallId !== toolCallId)
-            this.restoredPendingQueue = this.restoredPendingQueue.filter(
-                (entry) => entry.toolCallId !== toolCallId)
             frontendToolsInFlight.delete(toolCallId)
             this.clearSuspendedIfNoOtherConfirms(toolCallId)
         },
@@ -12698,9 +10511,6 @@ export const useAiStore = defineStore('ai', {
                 // 结算完成 ⇒ 收掉这一张（同批下一张由此接上）；结局帧后到时与它无关（段已终态）
                 this.activeForm = null
             }
-            if (!outcome.ok && !outcome.duplicate && this.activeForm === null && this.activeRunId === form.runId) {
-                this.advanceRestoredDecision(form.runId, form.toolCallId)
-            }
             this.promoteNextForm()
         },
 
@@ -12750,7 +10560,6 @@ export const useAiStore = defineStore('ai', {
                     }))
                     return
                 }
-                this.restoredPendingQueue = this.restoredPendingQueue.filter((item) => item.toolCallId !== toolCallId)
                 const queuedDraft = loadFormDraft(toolCallId)
                 if (queuedDraft !== null && !isEmpty(queuedDraft)) {
                     this.unsubmittedFormValues[toolCallId] = queuedDraft
@@ -12889,22 +10698,16 @@ export const useAiStore = defineStore('ai', {
          *
          * <p>可证明的判据（按优先级）：
          * <ol>
-         * <li>`pendingAttachRunId`：接管入口在首个 await 之前同步登记、尚未完成建连的 run；</li>
          * <li>`activeStreamRunId`：当前活动连接登记的 run（连接身份证明）；</li>
          * <li>当前宿主消息的 `runId` 与 `activeRunId` 一致：这一轮自己的 start 帧钉在宿主上；</li>
-         * <li>`preparingRun`：权威快照/探测给出的准备中 run；</li>
-         * <li>没有当前宿主、且本端确实在途/挂起（send 收尾后的挂起轮、刷新接管窗口）：`activeRunId`。</li>
+         * <li>没有当前宿主、且本端确实在途/挂起：`activeRunId`。</li>
          * </ol>
          * 其余情形（尤其是 start 之前的第二轮、本轮已被换成新宿主）⇒ `null`：调用方走
          * `stopIntent`，等这一轮自己的 start 到达后再精确补 cancel。
          *
-         * <p><b>不修改 `activeRunId`</b>：它在恢复/重试路径仍有用途，这里只回答"能停谁"。
+         * <p><b>不修改 `activeRunId`</b>：只回答"能停谁"。
          */
         stoppableRunId(): string | null {
-            // 正在接管、尚未完成建连登记的那一轮（stop 与 reattach 同 tick 的窗口）。
-            if (pendingAttachRunId !== null) {
-                return pendingAttachRunId
-            }
             if (this.activeStreamRunId !== null && !isEmpty(this.activeStreamRunId)) {
                 return this.activeStreamRunId
             }
@@ -12915,11 +10718,6 @@ export const useAiStore = defineStore('ai', {
                     const hostRunId = host.runId ?? null
                     return hostRunId !== null && hostRunId === this.activeRunId ? hostRunId : null
                 }
-                // 宿主不在本实例的消息里（模块级宿主可能来自另一 store 实例 / 已换会话）——
-                // 不能据此判"无可停的轮"，继续按现场证据判断。
-            }
-            if (this.preparingRun !== null) {
-                return this.preparingRun.runId
             }
             if (this.suspended || this.loading) {
                 return this.activeRunId
@@ -13153,247 +10951,6 @@ export const useAiStore = defineStore('ai', {
         },
 
         /**
-         * 同一 `clientRequestId` 的重复回执接管（停止闭环兼容批）。
-         *
-         * <p>同步登记本轮现场后返回首次 probe 的完成 Promise（不 await 整条 SSE）：`pendingAttachRunId`
-         * 让 stop/其它判据立刻能认到这一轮；原 send 的 finally 由调用方跳过。首次 probe 完成前 send 不返回：
-         * <ul>
-         * <li>run 已就绪（200）⇒ 权威终态先 seal；仅 RUNNING/SUSPENDED 走 `reattachActive` 接回；</li>
-         * <li>已有 start 但快照未建（202）⇒ 交给既有 `notePreparingState` 的 preparing 有界自动恢复；</li>
-         * <li>连 start/归档都还没有（404/503/0）⇒ 本类的有界 readiness 链继续 probe，等 run 可读后接回；
-         * 耗尽统一走 `notePreparingExhausted`（既有手动恢复出口），不无限等待。</li>
-         * </ul>
-         *
-         * @returns null = 已停/墓碑/宿主缺失/会话已换；否则 completion 给出首次终态结局或 null（仍在途）
-         */
-        canAdoptDuplicateClientRequest(runId: string, hostMessageId: string): {
-            completion: Promise<AiSendOutcome | null>
-        } | null {
-            if (this.stopped || this.stoppedRunId === runId
-                || hasStoppedRun(this.sessionId, runId, this.sessionIdentity)) {
-                return null
-            }
-            if (this.activeStreamRunId === runId) {
-                return {completion: Promise.resolve(null)} // 已有同一 run 的活动驱动：直接并入既有收帧
-            }
-            const host = this.messages.find((item) => item.id === hostMessageId && item.role === 'assistant')
-            if (!host) {
-                return null
-            }
-            const sessionId = this.sessionId
-            const epoch = roundEpoch
-            this.activeRunId = runId
-            this.loading = true
-            this.suspended = false
-            this.stopped = false
-            this.streamInterrupted = false
-            this.clearPreparingRun()
-            this.activeStreamRunId = null
-            this.activeStreamParked = false
-            activeRoundHostId = host.id
-            pendingAttachRunId = runId
-            host.runId = runId
-            host.messageId = assistantMessageId(runId)
-            host.streaming = true
-            host.done = false
-            // 原 send 的 /chat 传输已经失败；先收掉，避免它继续充当 currentAbort 干扰判活/停止目标。
-            // 先置空再 abort：旧 onClose 因此判定"非本轮"，不会再写提示或清场。
-            const stale = currentAbort
-            currentAbort = null
-            try {
-                stale?.abort()
-            } catch (error) {
-                logCaughtError(error, 'stores/ai.ts:10356')
-                // 忽略：传输已失败，abort 仅清理句柄
-            }
-            return {completion: this.probeAndAttachDuplicateRun(runId, host.id, sessionId, epoch)}
-        },
-
-        /** 重复轮次的现场是否仍属于本次接管（停止/换轮/换会话/节点消失 ⇒ false）。 */
-        isDuplicateRoundStillCurrent(runId: string, hostMessageId: string, sessionId: string, epoch: number): boolean {
-            return !this.stopped
-                && this.stoppedRunId !== runId
-                && !hasStoppedRun(sessionId, runId, this.sessionIdentity)
-                && this.sessionId === sessionId
-                && roundEpoch === epoch
-                && this.activeRunId === runId
-                && this.messages.some((item) => item.id === hostMessageId && item.role === 'assistant')
-        },
-
-        /** 释放重复轮次的接管现场（停止/换会话后调用；只清**本 run**，不清后来新起的轮）。 */
-        releaseDuplicateScene(hostMessageId: string, runId: string): void {
-            if (pendingAttachRunId === runId) {
-                pendingAttachRunId = null
-            }
-            if (activeRoundHostId === hostMessageId) {
-                activeRoundHostId = null
-                // 只收本次接管的轮级进行态；新轮的 loading/host 已在别处登记，不会被这里清掉。
-                this.loading = false
-                this.suspended = false
-            }
-            if (this.activeStreamRunId === runId) {
-                this.activeStreamRunId = null
-                this.activeStreamParked = false
-            }
-        },
-
-        /** 首次 probe：终态返回真实结局；非终态返回 null 并把在途轮交给既有续收/恢复。 */
-        async probeAndAttachDuplicateRun(
-            runId: string,
-            hostMessageId: string,
-            sessionId: string,
-            epoch: number
-        ): Promise<AiSendOutcome | null> {
-            const probe = await probeReattach(runId)
-            if (this.stopped || this.stoppedRunId === runId) {
-                this.releaseDuplicateScene(hostMessageId, runId)
-                return 'cancelled'
-            }
-            if (!this.isDuplicateRoundStillCurrent(runId, hostMessageId, sessionId, epoch)) {
-                // 现场已被停止/新轮/其它同 run 接管：不在这里清 pendingAttachRunId（它可能已是
-                // 另一条同 run 接管入口的同步登记）；停止路径由 releaseDuplicateScene 精确清理。
-                return 'cancelled'
-            }
-            if (probe.status === 200 && isTerminalRunStatus(probe.runStatus ?? probe.snapshotStatus)) {
-                if (pendingAttachRunId === runId) {
-                    pendingAttachRunId = null
-                }
-                this.sealAuthoritativeTerminal(runId, probe, hostMessageId)
-                return this.lastRoundOutcome === 'ok' ? 'ok' : this.lastRoundOutcome === 'cancelled' ? 'cancelled' : 'error'
-            }
-            if (probe.status === 200) {
-                // 探测体带快照状态，但不带待决条目：只有"宿主上确实挂着待人卡"才按 park 建连
-                // （否则无卡轮会被永久 park、静默收流）；非 park 连接保持既有"在跑"口径。
-                // 没有本连接游标时不得从 0 起收（reattachActive 不清 parts，旧帧会重复追加）：
-                // 交棒权威快照（整体替换 + coveredSeq 游标）。
-                const appliedSeq = this.runSeq[runId]
-                if (isString(appliedSeq) && !isEmpty(appliedSeq)) {
-                    void this.reattachActive(runId, {
-                        hostMessageId,
-                        lastSeq: appliedSeq,
-                        awaitingInput: probe.snapshotStatus === 'SUSPENDED'
-                            && this.hasHostPendingCard(hostMessageId)
-                    })
-                } else {
-                    // 交接即本次 probe 的终态：不得再落 readiness 链（否则 400ms 后二次 probe/reissue）。
-                    pendingAttachRunId = runId
-                    void this.restoreRunFromSnapshot(runId, hostMessageId)
-                    this.clearPreparingRun()
-                    return null
-                }
-                if (this.activeStreamRunId === runId || pendingAttachRunId === runId || this.activeStreamParked) {
-                    this.clearPreparingRun()
-                    return null
-                }
-            }
-            if (pendingAttachRunId === runId) {
-                pendingAttachRunId = null
-            }
-            if (probe.status === 202 && probe.preparing !== null) {
-                // 已有 start/归档帧：复用既有 preparing 有界自动恢复（快照建成后走 restoreInFlightRound）。
-                this.notePreparingState(runId, probe.preparing?.elapsedMs ?? null)
-                return null
-            }
-            // 连 start/归档都还没有：保持"同一轮待就绪"，由有界 readiness 链继续 probe。
-            this.beginDuplicateReadiness(runId, hostMessageId, sessionId, epoch, probe.preparing?.elapsedMs ?? null)
-            return null
-        },
-
-        /**
-         * 尚无归档帧时的有界 readiness：复用 `canStartAutoRecovery('preparing')` 的预算/调度，
-         * 每拍 probe 既有 run；就绪即接回，耗尽走 `notePreparingExhausted`（既有手动恢复出口）。
-         */
-        beginDuplicateReadiness(
-            runId: string,
-            hostMessageId: string,
-            sessionId: string,
-            epoch: number,
-            elapsedMs: number | null
-        ): void {
-            if (!this.isDuplicateRoundStillCurrent(runId, hostMessageId, sessionId, epoch)) {
-                return
-            }
-            this.notePreparingHeartbeat(runId, elapsedMs)
-            this.activeRunId = runId
-            this.loading = true
-            this.suspended = false
-            this.streamInterrupted = false
-            this.resetAutoRecovery('preparing')
-            this.canStartAutoRecovery(
-                'preparing',
-                async () => {
-                    if (this.stopped || this.stoppedRunId === runId) {
-                        this.releaseDuplicateScene(hostMessageId, runId)
-                        return true
-                    }
-                    if (!this.isDuplicateRoundStillCurrent(runId, hostMessageId, sessionId, epoch)) {
-                        return true
-                    }
-                    const probe = await probeReattach(runId)
-                    if (this.stopped || this.stoppedRunId === runId) {
-                        this.releaseDuplicateScene(hostMessageId, runId)
-                        return true
-                    }
-                    if (!this.isDuplicateRoundStillCurrent(runId, hostMessageId, sessionId, epoch)) {
-                        return true
-                    }
-                    if (probe.status === 200 && isTerminalRunStatus(probe.runStatus ?? probe.snapshotStatus)) {
-                        if (pendingAttachRunId === runId) {
-                            pendingAttachRunId = null
-                        }
-                        this.sealAuthoritativeTerminal(runId, probe, hostMessageId)
-                        return true
-                    }
-                    if (probe.status === 200) {
-                        // 与首次 probe 同口径：有本连接游标才增量接管；没有则交棒权威快照，
-                        // 不得用 0 锚点向未清 parts 的宿主重灌旧帧。
-                        const appliedSeq = this.runSeq[runId]
-                        if (isString(appliedSeq) && !isEmpty(appliedSeq)) {
-                            void this.reattachActive(runId, {
-                                hostMessageId,
-                                lastSeq: appliedSeq,
-                                awaitingInput: probe.snapshotStatus === 'SUSPENDED'
-                                    && this.hasHostPendingCard(hostMessageId)
-                            })
-                        } else {
-                            // 交接即终态：登记本轮并结束 readiness，避免下一拍二次 probe/重复恢复。
-                            pendingAttachRunId = runId
-                            void this.restoreRunFromSnapshot(runId, hostMessageId)
-                            this.clearPreparingRun()
-                            return true
-                        }
-                        if (this.activeStreamRunId === runId || pendingAttachRunId === runId || this.activeStreamParked) {
-                            this.clearPreparingRun()
-                            return true
-                        }
-                        return false // 驱动暂被占用/预算未恢复：继续下一拍
-                    }
-                    if (probe.status === 202 && probe.preparing !== null) {
-                        // 已有 start/归档帧：本链只负责把"完全不可读"等到"可进入既有 preparing 恢复"。
-                        // 让出本链（返回 true）后切换到既有 notePreparingState（快照建成后 restoreInFlightRound
-                        // 接回）；用一次性定时器避开同类自动恢复的 in-flight 互斥。
-                        this.notePreparingHeartbeat(runId, probe.preparing?.elapsedMs ?? null)
-                        setTimeout(() => {
-                            if (this.stopped || this.stoppedRunId === runId) {
-                                return
-                            }
-                            if (!this.isDuplicateRoundStillCurrent(runId, hostMessageId, sessionId, epoch)) {
-                                return
-                            }
-                            this.notePreparingState(runId, probe.preparing?.elapsedMs ?? null)
-                        }, 0)
-                        return true
-                    }
-                    if (probe.preparing) {
-                        this.notePreparingHeartbeat(runId, probe.preparing.elapsedMs)
-                    }
-                    return false
-                },
-                () => this.notePreparingExhausted()
-            )
-        },
-
-        /**
          * 停止本轮。
          *
          * <p>
@@ -13428,7 +10985,7 @@ export const useAiStore = defineStore('ai', {
             const runId = this.stoppableRunId()
             // 幂等判据：有在途连接 / 挂起等待 / 准备中 / 有一轮尚未被停过的 runId。已停过的轮不重复 POST。
             // 轮末（loading/suspended 皆假、无准备中、无可证明 runId）点停止不得把正常完成轮改 canceled。
-            const hadRound = this.loading || this.suspended || this.preparingRun !== null
+            const hadRound = this.loading || this.suspended
                 || (runId !== null && !this.stopped)
             if (!hadRound) {
                 return // 幂等：没有可停的轮（不写任何提示）
@@ -13474,11 +11031,12 @@ export const useAiStore = defineStore('ai', {
             }
             // 停止闭环：把"本端已停止"随本轮 id 一起写镜像，刷新恢复据此补取消并拒绝自动重挂。
             this.clientRequestStopped = this.pendingClientRequestId !== null
-            // M08-R2：停止 = 放弃这一轮 ⇒ 释放驱动所有权与预算（停止是终态动作，不是"连接结束"）
-            this.forgetRunStreamDrive(runId ?? undefined)
             // 停止 = 现场作废 ⇒ 所有自动恢复排期与预算一并作废
             // （否则首帧超时/准备中的恢复链会在停止之后把这一轮接回来）
             cancelAutoRecovery()
+            // B6：停止即收掉会话事件流（不自动重连/不复活），保留本地已产出内容。
+            this.closeConversationStream()
+            this.conversationConnectionState = 'closed'
             clearTerminalHistoryState(this.sessionId, runId ?? undefined)
             this.autoRecoveryUsed = {}
             // 停止 = 本轮被放弃 —— 在途前端工具结局不得再写段/回灌
@@ -13486,10 +11044,7 @@ export const useAiStore = defineStore('ai', {
             // B2：停止也对**排队中**的工具生效 —— 队列项自带轮次现场判据（代次已变），
             // 轮到它们时零执行；这里只丢掉链表，不把新会话的新动作排到旧链尾。
             clearFrontendToolChains()
-            clearRecoveryEntries(runId ?? undefined)
             clearPendingToolPartSeqs(runId ?? undefined)
-            // 停止后不得再把快照队列里的旧卡补出来
-            this.restoredPendingQueue = []
             // AI 可视可操作专项：停止后**后续界面动词立即拒绝**（已执行的不回滚）；
             // 交接卡随本轮收起（后端取消会让挂起走取消收尾）。
             abortUiOperations()
@@ -13522,9 +11077,8 @@ export const useAiStore = defineStore('ai', {
             this.activeStreamParked = false
             this.loading = false
             this.suspended = false
-            // B4：停止后消息压缩过程态 / 准备中一并收口（否则紫色「压缩中…」会挂在已放弃的轮上）
+            // B4：停止后消息压缩过程态一并收口（否则紫色「压缩中…」会挂在已放弃的轮上）
             this.clearCompactingMessages()
-            this.clearPreparingRun()
             // 问题9：停止收敛本轮残留的恢复期与提示（不新增提示；已停止内容照旧保留）。
             clearRecoveryOperations(this)
             clearNotice(this)
@@ -13678,14 +11232,14 @@ export const useAiStore = defineStore('ai', {
         },
 
         /**
-         * 赞踩上报（本地态在面板）。携正文快照 excerpt。
+         * 赞踩上报（本地态在面板）。B6 起仅上报 messageId/rating/reasonCode（不携带正文 excerpt）。
          *
          * <p>返回值 = **是否真的记上了** —— 若 `catch {}` 吞错，面板的选中态
          * 停在"已赞"，用户以为服务端收到了。失败如实返回 `false`，由面板静默回退本地态
          * 并同步页签缓存（评价不是对话主链，不向用户展示失败提示）。不在这里写 notice：store
          * 的 notice 是**单槽**且与轮次结局同面，反馈失败不该覆盖对话主链的通知。
          */
-        async submitFeedback(messageId: string, rating: 1 | -1 | 0, excerpt?: string): Promise<boolean> {
+        async submitFeedback(messageId: string, rating: 1 | -1 | 0, reasonCode?: string): Promise<boolean> {
             if (rating !== 1 && rating !== -1 && rating !== 0) {
                 return false
             }
@@ -13702,7 +11256,19 @@ export const useAiStore = defineStore('ai', {
             const target = this.messages.find((message) => message.id === messageId)
             const feedbackTargetId = target !== undefined ? feedbackMessageId(target) : messageId
             try {
-                await aiApi.feedbackSubmit({messageId: feedbackTargetId, sessionId, rating, excerpt})
+                await aiApi.feedbackSubmit({
+                    messageId: feedbackTargetId,
+                    sessionId,
+                    rating,
+                    ...(isString(reasonCode) && !isEmpty(trim(reasonCode)) ? {reasonCode} : {})
+                })
+                const nextFeedback = {...this.conversationFeedback}
+                if (rating === 0) {
+                    delete nextFeedback[feedbackTargetId]
+                } else {
+                    nextFeedback[feedbackTargetId] = rating
+                }
+                this.conversationFeedback = nextFeedback
                 return true
             } catch (error) {
                 logCaughtError(error, 'ai:feedback')
@@ -14198,19 +11764,14 @@ export const useAiStore = defineStore('ai', {
             // （410 SESSION_PURGED 走的正是 adoptFreshSession：不清就会在这之后去接管原会话）。
             clearHandoffOrigin()
             clearReturnIntentPending()
-            // 换会话 = 真正换轮：旧会话"正在接管但未登记"的 run 不再属于当前轮（问题2）。
-            pendingAttachRunId = null
             // 换会话 = 真正换轮 —— 旧会话在途的前端工具结局不得写进新会话
             roundEpoch += 1
             // B2：旧会话排队中的工具随会话作废（判据见 `enqueueFrontendTool`）
             clearFrontendToolChains()
-            clearRecoveryEntries()
             // 换会话 = 选择同步的会话作用域已结束：旧代次不得再驱动新会话的镜像。
             clearSelectionSyncFences()
             // 历史占位账属于旧会话的段：换会话即清，跨会话不得撞 toolCallId。
             historyPlaceholderStatusIds.clear()
-            // 旧会话的快照串行队列不得落进新会话
-            this.restoredPendingQueue = []
             /**
              * R5①（issue#5）：在跑的轮次先中止 —— 否则 loading 不复位（输入区一直禁用到流结束），
              * 且后续帧会写进**已清空**的 messages（按 assistantId 找不到宿主 ⇒ 孤儿消息/孤儿帧）。
@@ -14265,6 +11826,7 @@ export const useAiStore = defineStore('ai', {
             sessionGateFingerprint = null
             this.sessionId = nextId
             this.sessionIdentity = scopeIdentity
+            clearFeedbackCache(oldIdentity, oldSessionId)
             // 换会话/换身份 ⇒ 上一次发号失败的结论不带走（新窗口重新判定）。
             this.sessionIssueFailed = false
             this.messages = []
@@ -14273,11 +11835,8 @@ export const useAiStore = defineStore('ai', {
             this.composerDraftOwnerKey = null
             ensureComposerDraftOwner(this)
             this.activeRunId = null
-            // B2：帧序号锚点属于旧会话的旧 run —— 换会话即清（否则长会话里 runId→seq 只增不减）
-            this.runSeq = {}
+            this.resetConversationState()
             clearPendingToolPartSeqs()
-            // AR-10：运行态寿命锚点属于旧会话/旧轮 —— 不带走（卡面寿命只对本轮成立）
-            this.runExpiry = null
             clearNotice(this)
             this.stopping = false
             this.poolSaturated = null
@@ -14297,8 +11856,6 @@ export const useAiStore = defineStore('ai', {
             // M-19：停止意向指针同属旧会话现场。**但**模块级 Map 里属于旧会话的条目会保留并
             // 转为"只取消"（问题2）：旧轮 start 到达后仍按旧身份补 cancel，且绝不写新会话现场。
             this.stopIntent = null
-            // M08-R2：驱动所有权/预算同样是旧会话现场
-            this.forgetRunStreamDrive()
             // 自动恢复的排期与预算同属旧会话现场（不得把旧会话的轮接进新会话）
             cancelAutoRecovery()
             clearTerminalHistoryState(oldSessionId)
@@ -14343,7 +11900,6 @@ export const useAiStore = defineStore('ai', {
             this.lastCommittedCompactionEventId = null
             // B4：压缩过程态是消息级内存态，跨会话不带走
             this.clearCompactingMessages()
-            this.clearPreparingRun()
             // 换会话 = 旧草稿全部失去引用 ⇒ 按 draft 前缀清孤儿键
             // （活动/排队表单已在上面的 dropActiveForm 收口；禁止整份 sessionStorage.clear()）。
             // 身份切换也走这里（`enterIdentity(forceNewSession)` 不再传 keepMirror）——
@@ -14877,14 +12433,8 @@ export const useAiStore = defineStore('ai', {
                 return
             }
 
-            // T6：按 runId 记录最大帧序号（reattach 时回传，服务端只补增量）
             const seq = frameSeq(frame)
             const seqRunId = frame.runId ?? message.runId ?? (ownedByActiveRound ? this.activeRunId : null)
-            const appliedAnchor = seqRunId ? this.runSeq[seqRunId] : undefined
-            if (seq !== null && seqRunId && appliedAnchor !== undefined
-                && compareSeq(seq, appliedAnchor) <= 0) {
-                return
-            }
 
             if (backendStopOutcome && frame.type === 'tool_result') {
                 if (findToolPart(message, frame.toolCallId)?.kind2 !== 'BACKEND'
@@ -14894,9 +12444,6 @@ export const useAiStore = defineStore('ai', {
                 applyFrameToPartsAndClearPlaceholder(message, frame)
                 deriveProjections(message)
                 if (seq !== null) {
-                    if (seqRunId) {
-                        this.runSeq = recordRunSeq(this.runSeq, seqRunId, seq)
-                    }
                     markApplied(message, seq)
                 }
                 return
@@ -14922,9 +12469,6 @@ export const useAiStore = defineStore('ai', {
                 this.clearGateAck(frame.toolCallId)
                 deriveProjections(message)
                 if (seq !== null) {
-                    if (seqRunId) {
-                        this.runSeq = recordRunSeq(this.runSeq, seqRunId, seq)
-                    }
                     markApplied(message, seq)
                 }
                 return
@@ -14936,12 +12480,6 @@ export const useAiStore = defineStore('ai', {
                  * （`loading`/`activeRunId`/`suspended`/`notice`/`activeForm`）——否则旧轮的 done/error
                  * 会把正在跑的新轮标记成空闲，旧轮的 retry/取消提示会覆盖新轮提示（G2/G3/G7）。
                  */
-                // N4（R2）：**先证明归属再记 seq**。这里只有"自带 runId"的迟到帧可以记 —— 它记的是
-                // **它自己那个 run** 的锚点（自证归属）；没有 runId 的旧帧一律不记：`frame.runId ?? activeRunId`
-                // 会把它借用成**新轮**的锚点，下一次 reattach 就以错误的 lastSeq 起收（缺帧）。
-                if (seq !== null && frame.runId !== undefined && !isEmpty(frame.runId)) {
-                    this.runSeq = recordRunSeq(this.runSeq, frame.runId, seq)
-                }
                 if (isTerminalFrame(frame)) {
                     if (frame.atMs !== undefined) {
                         message.timestamp = frame.atMs
@@ -14951,19 +12489,11 @@ export const useAiStore = defineStore('ai', {
                     // O02：即便这帧属于旧轮的宿主，只要它就是忙提示所指的那一轮，入口也必须作废
                     //（"回到进行中的回答"只对仍在进行的轮成立）——轮次级状态之外，busyRun 是纯指针。
                     this.clearBusyRunOnTerminal(frame.runId)
-                    // M08-R2：终态 = 该 run 的驱动使命结束，所有权与预算一并释放
-                    //（runId 缺失时**不得**当作"释放全部"——那会误伤其它在途轮）
                     if (frame.runId !== undefined) {
-                        this.forgetRunStreamDrive(frame.runId)
                         clearPendingToolPartSeqs(frame.runId)
                     }
                 }
                 return
-            }
-
-            // 已通过 lastAppliedSeq 单调闸；序号仍只用于展示去重，不用于授权工具执行。
-            if (seq !== null && seqRunId) {
-                this.runSeq = recordRunSeq(this.runSeq, seqRunId, seq)
             }
 
             // R2-1（批2）：seq 幂等 —— 同一帧被重复投递（reattach 全量回放 / 双连接竞态）时整帧跳过：
@@ -14989,10 +12519,6 @@ export const useAiStore = defineStore('ai', {
                 return
             }
 
-            // 业务帧一到就说明快照已建、本轮已过"准备中"阶段（心跳不在此列）。
-            if (frame.type !== 'heartbeat' && this.preparingRun) {
-                this.clearPreparingRun()
-            }
             if (frame.type === 'done' || frame.type === 'error') {
                 this.clearManualRecovery()
             }
@@ -15000,10 +12526,6 @@ export const useAiStore = defineStore('ai', {
             switch (frame.type) {
                 case 'start':
                     clearPendingToolPartSeqs()
-                    // F3：`start` 帧 = "这一轮真的开始了"的**单调**证据（409 的未起轮没有它）。
-                    // 刷新恢复的取数窗口用它区分"真轮在窗口内开流并收尾"与"只是撞了 409"。
-                    roundStartSeq += 1
-                    preStartBusyTicket = null
                     this.activeRunId = frame.runId
                     // M08：本轮 runId 一到就登记活动连接（single-flight 判据的一部分：send 开的流同样
                     // 占有这个 runId，恢复入口据此并入而不是另开一条）。
@@ -15022,7 +12544,6 @@ export const useAiStore = defineStore('ai', {
                     // start 仍是首帧（压缩已前移到它之后）—— 新轮的阶段态从零开始；
                     // 普通轮的 streaming 心跳不改任何过程态；只有真实 L2 的 compacting 心跳才给宿主落紫色「压缩中…」。
                     this.clearCompactingMessages()
-                    this.clearPreparingRun()
                     // 续收/重连拿到 start ⇒ 上一段断流事实作废（成功续跑不再算断流）
                     delete message.interrupted
                     delete message.interruptedReason
@@ -15098,9 +12619,6 @@ export const useAiStore = defineStore('ai', {
                     this.clearGateSubmission(frame.toolCallId)
                     // 批4-D：结局落定 ⇒ 勾选态复位（变更即复位：这一版卡的同意不外溢）
                     this.clearGateAck(frame.toolCallId)
-                    if (seqRunId) {
-                        this.advanceRestoredDecision(seqRunId, frame.toolCallId)
-                    }
                     // M2：段已落终态后才计数 —— 多卡并存时另一张仍待决 ⇒ 保持挂起态
                     this.clearSuspendedIfNoOtherConfirms(frame.toolCallId)
                     break
@@ -15175,11 +12693,7 @@ export const useAiStore = defineStore('ai', {
                     // 只结算**这一张**（活动表单一结局帧就收掉并按到达序补下一张；打给排队中的
                     // 那张则出队清草稿）—— 这里不能用 `dropActiveForm`，它会把整队一起清掉。
                     this.settleActiveForm(frame.toolCallId)
-                    if (seqRunId) {
-                        this.advanceRestoredDecision(seqRunId, frame.toolCallId)
-                    }
-                    // M2 / FE-22：只清**这张卡**的挂起语义 —— 同轮还有别的待人卡（确认门 / 另一张前端卡）
-                    // 时保持挂起，否则那一张的提交将失去重连判据（`reconnectSuspendedRun` 认 suspended）。
+                    // M2 / FE-22：只清**这张卡**的挂起语义 —— 同轮还有别的待人卡时保持挂起。
                     this.clearSuspendedIfNoOtherConfirms(frame.toolCallId)
                     this.writeMirrorNow()
                     break
@@ -15252,24 +12766,14 @@ export const useAiStore = defineStore('ai', {
                         // B4：真实 L2 压缩心跳 ⇒ 只给**当前宿主**消息落紫色过程态与真实起点。
                         // 服务端给了 elapsedMs 就按"此刻 − elapsedMs"回推；后续心跳只校正锚点，不重置计时。
                         // 过程态是内存态：不写镜像（刷新后不伪造"还在压缩"）。
-                        this.clearPreparingRun()
                         if (!message.done) {
                             const elapsed = heartbeatElapsedMs(frame)
                             message.compactingStartedAtMs = elapsed !== null
                                 ? Date.now() - elapsed
                                 : message.compactingStartedAtMs ?? Date.now()
                         }
-                    } else if (frame.phase === 'preparing') {
-                        const runId = isString(frame.runId) && !isEmpty(frame.runId)
-                            ? frame.runId
-                            : this.activeRunId
-                        if (runId) {
-                            this.notePreparingHeartbeat(runId, heartbeatElapsedMs(frame))
-                        }
                     } else if (frame.phase === 'streaming') {
-                        // 压缩后恢复上游流：紫色过程态**立即**退场（`context` 帧可能缺失）；
-                        // "准备中"也是同一段窗口的残留，两条一起清，之后只保留"工作中"。
-                        this.clearPreparingRun()
+                        // 压缩后恢复上游流：紫色过程态**立即**退场（`context` 帧可能缺失）。
                         message.compactingStartedAtMs = undefined
                     }
                     break
@@ -15288,7 +12792,6 @@ export const useAiStore = defineStore('ai', {
                     this.clearClientRequestRound()
                     // 轮末清掉阶段态（完成提示不跨轮残留；runId 不随阶段态外溢）
                     this.clearCompactingMessages()
-                    this.clearPreparingRun()
                     message.streaming = false
                     message.done = true
                     const transcriptDegraded = isCompletedTranscriptDegraded(frame)
@@ -15364,7 +12867,6 @@ export const useAiStore = defineStore('ai', {
                     this.clearClientRequestRound()
                     // 终态清掉阶段态；unconfirmed / 错误卡语义不受影响（本处不碰）
                     this.clearCompactingMessages()
-                    this.clearPreparingRun()
                     /**
                      * 问题4：已停止轮的后到 error 帧**不写错误卡、不写错误正文、不改轮次结局**。
                      * 主动 abort / cancel 竞态下后端仍可能发出 error（含 NETWORK_ERROR 类），
@@ -15491,16 +12993,8 @@ export const useAiStore = defineStore('ai', {
                 // O02：DONE / CANCELLED / FAILED / error 一到，忙提示立即作废 —— "回到进行中的回答"
                 // 指的那一轮已经结束，入口指过去只会落到一条收尾的回答上。
                 this.clearBusyRunOnTerminal(frame.runId)
-                // M08-R2：终态 = 该 run 的驱动使命结束（所有权与预算一并释放）；
-                // runId 与 activeRunId 都缺时保持不动（`forgetRunStreamDrive(undefined)` = 释放全部）
                 const terminalRunId = frame.runId ?? this.activeRunId
                 clearPendingToolPartSeqs(terminalRunId ?? undefined)
-                if (terminalRunId !== null) {
-                    this.forgetRunStreamDrive(terminalRunId)
-                }
-                if (terminalRunId !== null) {
-                    clearRecoveryEntries(terminalRunId)
-                }
             }
         },
 
@@ -15818,189 +13312,6 @@ export const useAiStore = defineStore('ai', {
             return fenced.value ?? false
         },
 
-        /**
-         * B2：恢复态新首帧缺服务端令牌 ⇒ 原帧永不执行，按最新权威快照的代次补一次 reissue。
-         *
-         * <p>只读 `ui-snapshot` 的 `runEpoch/snapshotVersion` 调既有 reissue，不重建 parts/连接/
-         * activeRunId（避免恢复旧 run 时覆盖另一 run 刚建立的现场）。恢复按 run 单飞（只保存在途
-         * Promise，finally 删除）：同一 run 并发的 tokenless 帧只触发一次快照重读 + reissue，
-         * 不串 toolCallId、不重复执行。代次/轮次已变或本轮已停止时零副作用。reissue 成功但本工具
-         * 仍无令牌（STALE/skipped/无 reissued token）⇒ 恢复缺口可观测并保持失败关闭；下一次合法
-         * 入口可重试。原 tokenless 帧本身绝不执行/回灌。
-         */
-        requestTokenlessFrontendReissue(
-            runId: string,
-            toolCallId: string,
-            hostMessageId: string,
-            round: RoundGuard
-        ): void {
-            if (!isStillSameRound(round, this.sessionId, this.activeRunId ?? null)
-                || this.stopped || this.stoppedRunId === runId
-                || hasStoppedRun(this.sessionId, runId, this.sessionIdentity)) {
-                return
-            }
-            if (tokenlessReissueInFlight.has(runId)) {
-                return
-            }
-            // reissue 在途期间可能发生显式换轮/新恢复（会推进 roundEpoch），不能用发起时的
-            // epoch 判现场；这里只要求：同一会话、仍是这个 run、未被停止、本轮未终态。
-            // 终态不推进 roundEpoch 也不清 activeRunId，必须显式捕获 roundTerminalSeq/宿主 done。
-            const terminalSeqAtEntry = roundTerminalSeq
-            const hostAtEntry = this.messages.find((item) => item.id === hostMessageId)
-            if (defaultTo(hostAtEntry?.done, false)) {
-                return
-            }
-            const isStillSameRun = (): boolean => this.sessionId === round.sessionId
-                && this.activeRunId === runId
-                && !this.stopped && this.stoppedRunId !== runId
-                && !hasStoppedRun(this.sessionId, runId, this.sessionIdentity)
-                && roundTerminalSeq === terminalSeqAtEntry
-                && !defaultTo(hostAtEntry?.done, false)
-            const task = (async (): Promise<void> => {
-                const sid = this.sessionId
-                try {
-                    // 只读最新权威代次用于 reissue：不重建 parts/连接/activeRunId，
-                    // 避免恢复一个旧 run 时覆盖另一 run 刚建立的现场。
-                    const view = await aiApi.uiSnapshot(runId)
-                    if (!isStillSameRun() || this.sessionId !== sid) {
-                        return
-                    }
-                    if (view?.runId !== runId
-                        || (isString(view.sessionId) && view.sessionId !== sid)) {
-                        this.noteSnapshotRestoreGap(runId, hostMessageId)
-                        return
-                    }
-                    const runEpoch = seqTextOf(view.runEpoch)
-                    const snapshotVersion = seqTextOf(view.snapshotVersion)
-                    if (runEpoch === null || snapshotVersion === null) {
-                        this.noteSnapshotRestoreGap(runId, hostMessageId)
-                        return
-                    }
-                    // 服务端在 reissue 处理中同步发帧，帧可能先于 HTTP 回包到达；代次必须在
-                    // 发请求前记录，claim 对所有服务端令牌优先用它。失败仅导致 claim 以旧/错代次
-                    // STALE（失败关闭），终态/reset 会清。
-                    runReissueEpochs.set(runId, runEpoch)
-                    const ack = await aiApi.reissueFrontendToolRequests(runId, {runEpoch, snapshotVersion})
-                    if (!isStillSameRun() || this.sessionId !== sid) {
-                        return
-                    }
-                    const reissued = isArray(ack?.reissued) ? ack.reissued : []
-                    rememberReissuedExecutionTokens(runId, reissued, runEpoch)
-                    const token = reissuedExecutionTokens.get(reissueTokenKey(runId, toolCallId))
-                    if (token === undefined) {
-                        // skip（STALE 等）或无本工具令牌：不得伪装成已恢复，必须留下可观测缺口。
-                        this.noteSnapshotRestoreGap(runId, hostMessageId)
-                    } else {
-                        // 服务端已把带 token 的新帧写入归档；park 期间原连接已关闭，必须补一次
-                        // 有界重挂回放，否则帧永远到不了页面（真实 E2E 失败形态）。
-                        this.deliverReissuedFrontendFrame(runId, toolCallId, hostMessageId, token, runEpoch)
-                    }
-                } catch (error) {
-                    logCaughtError(error, 'stores/ai.ts:tokenlessFrontendReissue')
-                    if (isStillSameRun() && this.sessionId === sid) {
-                        this.noteSnapshotRestoreGap(runId, hostMessageId)
-                    }
-                }
-            })()
-            tokenlessReissueInFlight.set(runId, task)
-            void task.finally(() => {
-                if (tokenlessReissueInFlight.get(runId) === task) {
-                    tokenlessReissueInFlight.delete(runId)
-                }
-            }).catch((error) => {
-                logCaughtError(error, 'stores/ai.ts:tokenlessFrontendReissue')
-            })
-        },
-
-        /**
-         * 登记一次 reissue 帧投递并在条件满足时消费：旧连接仍活则等其 finally，关闭后由
-         * {@link flushPendingReissueReplay} 按已应用 runSeq 做一次短重挂（awaitingInput=true）。
-         * 不调用完整 restore、不改 parts/coveredSeq/activeRunId，也不 `restartRunStreamDrive`
-         * （后者会清本次 token/epoch）。
-         */
-        deliverReissuedFrontendFrame(
-            runId: string,
-            toolCallId: string,
-            hostMessageId: string,
-            token: string,
-            runEpoch: string
-        ): void {
-            // 帧已由活连接交付并在执行/回灌在途，或本工具已 claim：不再登记投递。
-            if (frontendToolsInFlight.has(toolCallId)
-                || readFrontendToolJournal(this.sessionIdentity, this.sessionId, runId, toolCallId) !== null) {
-                return
-            }
-            reissueReplayPending.set(runId, {
-                sessionId: this.sessionId,
-                hostMessageId,
-                toolCallId,
-                token,
-                runEpoch,
-                terminalSeq: roundTerminalSeq
-            })
-            this.flushPendingReissueReplay(runId)
-        },
-
-        /**
-         * 一次性消费待投递登记；所有消费/失败出口先删登记，finally 自清，不做自动重试。
-         * 活连接仍在本 run 时不建第二条，等 claim（清除登记）或该连接 finally 后再 flush。
-         */
-        flushPendingReissueReplay(runId: string): void {
-            const pending = reissueReplayPending.get(runId)
-            if (pending === undefined) {
-                return
-            }
-            const drop = (): void => {
-                if (reissueReplayPending.get(runId) === pending) {
-                    reissueReplayPending.delete(runId)
-                }
-            }
-            if (this.sessionId !== pending.sessionId || this.activeRunId !== runId
-                || this.stopped || this.stoppedRunId === runId
-                || hasStoppedRun(this.sessionId, runId, this.sessionIdentity)
-                || roundTerminalSeq !== pending.terminalSeq) {
-                drop()
-                return
-            }
-            const host = this.messages.find((item) => item.id === pending.hostMessageId)
-            if (!host || defaultTo(host.done, false)
-                || (host.runId !== undefined && !isEmpty(host.runId) && host.runId !== runId)) {
-                drop()
-                return
-            }
-            if (reissuedExecutionTokens.get(reissueTokenKey(runId, pending.toolCallId)) !== pending.token
-                || runReissueEpochs.get(runId) !== pending.runEpoch) {
-                drop()
-                return
-            }
-            // 已进入 claim（claimed/completed 台账存在）：说明帧已送达，不再补挂。
-            if (readFrontendToolJournal(this.sessionIdentity, this.sessionId, runId, pending.toolCallId) !== null) {
-                drop()
-                return
-            }
-            // 帧已交付并在执行/回灌在途：不再建第二条；claim 发起处会清登记。
-            if (frontendToolsInFlight.has(pending.toolCallId)) {
-                return
-            }
-            // 形态 A：活连接仍在，交给它投递；其关闭后的 finally 会再次 flush。
-            if (this.hasLiveRunStream(runId)) {
-                return
-            }
-            const appliedSeq = this.runSeq[runId]
-            drop()
-            if (!isString(appliedSeq) || isEmpty(appliedSeq)) {
-                this.noteSnapshotRestoreGap(runId, pending.hostMessageId)
-                return
-            }
-            void this.resumeSnapshotStream(runId, appliedSeq, pending.hostMessageId, true).catch((error) => {
-                logCaughtError(error, 'stores/ai.ts:reissueFrameDelivery')
-                if (this.sessionId === pending.sessionId && this.activeRunId === runId
-                    && !this.stopped && roundTerminalSeq === pending.terminalSeq) {
-                    this.noteSnapshotRestoreGap(runId, pending.hostMessageId)
-                }
-            })
-        },
-
         async canExecuteFencedFrontendTool(
             message: ChatMessage,
             frame: Extract<SseFrame, { type: 'frontend_tool_request' }>,
@@ -16011,55 +13322,8 @@ export const useAiStore = defineStore('ai', {
             const sessionId = this.sessionId
             const journal = readFrontendToolJournal(identity, sessionId, runId, frame.toolCallId)
             const completed = journal?.state === 'completed' ? journal : null
-            // 快照覆盖范围内的重投帧不得执行（快照已是权威事实）；无序号无法证明“新请求”同样不执行。
-            const anchor = snapshotAnchorOf(runId)
-            const seq = frameSeq(frame)
-            if (anchor !== null && !isAfterSnapshotAnchor(runId, seq)) {
-                return false
-            }
-            // 快照之后的新请求：只有 claim 胜者执行；LOST/STALE/CANCELLED 一律不执行。
-            // 本地已完成台账只重发结果，不重复认领/执行。
-            // 恢复 claim 的令牌只能来自服务端交付的两个通道（帧 executionToken / 本次 reissue 回包
-            // reissued[]），客户端不得自造；两处都没有即不满足恢复 claim 前置条件，失败关闭。
-            // 实时路径（无 snapshot anchor）本就不 claim，仍沿用本地页签令牌写台账与回灌。
-            const serverToken = serverExecutionTokenOf(runId, frame)
-            const executionToken = completed?.token ?? (anchor === null ? createPageIdToken() : serverToken)
-            if (completed === null && anchor !== null) {
-                if (serverToken === undefined) {
-                    logCaughtError(
-                        new Error('frontend tool claim skipped: no server execution token'),
-                        'stores/ai.ts:claimMissingServerToken'
-                    )
-                    // B2：原 tokenless 帧永不执行/回灌；按最新权威快照补一次 reissue，
-                    // 由随后带服务端令牌的新帧走既有 claim 路径（同 run 单飞）。
-                    this.requestTokenlessFrontendReissue(runId, frame.toolCallId, message.id, round)
-                    return false
-                }
-                // 所有服务端令牌（回包表或 reissue 帧自带）都优先用最新已知 epoch；没有 reissue
-                // 记录时回退 anchor。多实例接管推进 epoch 时避免用旧 anchor 判 STALE。
-                const claimRunEpoch = runReissueEpochs.get(runId) ?? anchor.runEpoch
-                // 该工具已进入 claim：活连接或重挂已把带 token 帧送达，投递登记立即失效。
-                if (reissueReplayPending.get(runId)?.toolCallId === frame.toolCallId) {
-                    reissueReplayPending.delete(runId)
-                }
-                const claim = await aiApi.frontendToolClaim({
-                    runId,
-                    runEpoch: claimRunEpoch,
-                    toolCallId: frame.toolCallId,
-                    executionToken: serverToken,
-                    claimantId: currentClaimantId()
-                })
-                if (!isStillSameRound(round, this.sessionId, this.activeRunId ?? null)
-                    || hasStoppedRun(sessionId, runId, identity)) {
-                    return false
-                }
-                if (claim?.outcome !== 'WON' || !defaultTo(claim?.won, false)) {
-                    return false
-                }
-            }
-            if (executionToken === undefined) {
-                return false
-            }
+            // 实时连接只交付经 version/runId/eventSeq 闸门的新请求；本地已完成台账只重发结果，不重复执行。
+            const executionToken = completed?.token ?? createPageIdToken()
             rememberExecutionToken(frame.toolCallId, executionToken)
             if (completed === null) {
                 canWriteFrontendToolJournal({

@@ -325,9 +325,8 @@ public record ToolResultEnvelope(@JsonProperty("ok") boolean ok, @JsonProperty("
     /**
      * 模型侧形态（分档 + <b>剩余窗口</b>；C13）：窗口额度比配置档更紧时按窗口收缩。
      *
-     * <p>窗口来自本轮的上下文预算（{@code SpToolCallingManager#modelWriteBudget}）：配置档只知道
-     * "单份结果最大能有多少"，不知道"这一轮还剩多少"。小窗口上两者必须取更小者，否则一份结果就能
-     * 吃掉整窗（{@code keep-tool-pairs} 让轮内 L1 清不掉最近的几对，下一跳必然越窗）。
+     * <p>配置档只知道"单份结果最大能有多少"，不知道调用方还剩多少额度。小窗口上两者必须取更小者，
+     * 否则一份结果就能吃掉整窗。
      *
      * @param remainingChars 剩余窗口折算的字符额度（{@code <=0} = 没有窗口信息 ⇒ 只按配置档）
      */

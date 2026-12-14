@@ -1,13 +1,18 @@
 package com.example.configmgr.ai.web;
 
-import com.example.configmgr.common.jackson.JsonValues;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.ai.config.AiAvailability;
 import com.example.configmgr.ai.config.AiConfigService;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.RedisAvailability;
+import com.example.configmgr.ai.context.BudgetPolicy;
+import com.example.configmgr.ai.context.ContextBreakdown;
+import com.example.configmgr.ai.context.ContextEstimator;
 import com.example.configmgr.ai.context.ContextLimitResolver;
+import com.example.configmgr.ai.context.ToolSchemaSnapshot;
+import com.example.configmgr.ai.fact.SummaryView;
+import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.form.FormPurposes;
 import com.example.configmgr.ai.form.GenerativeFormRules;
 import com.example.configmgr.ai.fact.ConversationFactStore;
@@ -15,25 +20,22 @@ import com.example.configmgr.ai.fact.FactAccessException;
 import com.example.configmgr.ai.fact.ConversationSnapshot;
 import com.example.configmgr.ai.fact.FeedbackFact;
 import com.example.configmgr.ai.fact.PendingCard;
-import com.example.configmgr.ai.fact.PendingCardFact;
 import com.example.configmgr.ai.fact.TurnFact;
-import com.example.configmgr.ai.history.SyntheticMessages;
 import com.example.configmgr.ai.history.TranscriptEntries;
 import com.example.configmgr.ai.history.TranscriptEntry;
-import com.example.configmgr.ai.context.ContextStateStore;
-import com.example.configmgr.ai.context.ContextCompactor;
-import com.example.configmgr.ai.context.ContextBreakdownService;
-import com.example.configmgr.ai.run.ReplyLanguage;
-import com.example.configmgr.ai.run.UiRunSnapshot;
+import com.example.configmgr.ai.run.ConversationEventStore;
+import com.example.configmgr.ai.run.ConversationEventStreamService;
+import com.example.configmgr.ai.run.ConversationFinalizingException;
+import com.example.configmgr.ai.run.ConversationSnapshotProjector;
+import com.example.configmgr.ai.run.ConversationViewSnapshot;
+import com.example.configmgr.ai.run.ReplayPage;
 import com.example.configmgr.ai.run.LeaseService;
-import com.example.configmgr.ai.web.dto.UiSnapshotView;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.fact.ConversationPurgeGuard;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.ContextFieldGate;
 import com.example.configmgr.ai.gate.InputSanitizer;
 import com.example.configmgr.ai.gate.RunContextRefresher;
-import com.example.configmgr.ai.feedback.ExcerptGuard;
 import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.run.CancellationRegistry;
@@ -42,7 +44,6 @@ import com.example.configmgr.ai.run.ClaimRequest;
 import com.example.configmgr.ai.run.ClaimToken;
 import com.example.configmgr.ai.run.CancelledRunFinalizer;
 import com.example.configmgr.ai.run.ClientRequestRegistry;
-import com.example.configmgr.ai.run.FrameStore;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RecoveryCoordinator;
 import com.example.configmgr.ai.run.RecoveryExecutionResult;
@@ -59,7 +60,6 @@ import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SecurityEvents;
 import com.example.configmgr.ai.session.SessionActivityService;
 import com.example.configmgr.ai.run.SseChatEmitter;
-import com.example.configmgr.ai.run.TerminalOutbox;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
@@ -87,6 +87,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.env.Environment;
 import org.springframework.context.i18n.LocaleContextHolder;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -99,7 +100,6 @@ import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.math.NumberUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
-import org.springframework.web.HttpMediaTypeNotAcceptableException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -117,7 +117,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.OptionalLong;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.RejectedExecutionException;
@@ -178,6 +177,12 @@ public class AiController {
 
     public static final String HEADER_ARCHIVE_TO = "archive-to";
 
+    /**
+     * 会话事件流的 archive/live 传输边界：值为本次读取同拍权威 {@code meta.eventSeq} 高水位；
+     * {@code eventSeq <= 该值} 属于归档段，之后为实时段。仅在成功回放页（{@code OK}）返回。
+     */
+    public static final String HEADER_HIGH_SEQ = "X-High-Seq";
+
     private final AiAvailability availability;
 
     private final ObjectProvider<ResilientChatService> chatService;
@@ -198,9 +203,6 @@ public class AiController {
 
     @Autowired(required = false)
     private RunContextRefresher runContextRefresher;
-
-    @Autowired(required = false)
-    private ContextStateStore contextStateStore;
 
     private final RunRegistry runRegistry;
 
@@ -234,6 +236,15 @@ public class AiController {
     @Autowired(required = false)
     private ConversationFactStore conversationFactStore;
 
+    @Autowired(required = false)
+    private ConversationEventStore conversationEventStore;
+
+    @Autowired(required = false)
+    private ConversationEventStreamService conversationEventStreamService;
+
+    @Autowired(required = false)
+    private ConversationSnapshotProjector conversationSnapshotProjector;
+
     /**
      * 会话单飞 claim：/chat 先 create 再 tryClaim，成功/失败/入池拒绝均 finally release。
      */
@@ -248,15 +259,6 @@ public class AiController {
      */
     @Autowired(required = false)
     private AiSessionService aiSessionService;
-
-    /**
-     * B23L1 批①：事件日志（{@code archiveMaxSeq} 的真值源）。字段注入保持构造器签名不变；
-     * 生产装配恒为 {@link com.example.configmgr.ai.run.RedisFrameStore}。本类所有读取都已按
-     * "必有"使用（无空判），故这里是<b>必需注入</b>：缺失时启动失败，而不是把轻装配伪装成
-     * 404 / NPE 的语义漂移。
-     */
-    @Autowired
-    private FrameStore frameStore;
 
     /**
      * 安全防护专项批①：输入归一化（{@code /chat} 入口闸门 1）。**字段注入** —— 构造器签名不变 ⇒
@@ -314,15 +316,13 @@ public class AiController {
     private AiConfigService aiConfigService;
 
     /**
-     * 上下文统计与压缩专项批①：分母取数点 + 端点装配。同为**字段注入**（构造器签名不变 ⇒
-     * 既有 {@code new AiController(...)} 的用例零触碰）；未注入时端点回 503（"未装配"如实失败），
-     * {@code /health} 的 {@code compactionOn} 为 false。
+     * 上下文上限解析（字段注入保持构造器签名不变；未注入时按未知处理）。
      */
     @Autowired(required = false)
-    private ContextCompactor contextCompactor;
+    private ContextLimitResolver contextLimitResolver;
 
     @Autowired(required = false)
-    private ContextBreakdownService contextBreakdownService;
+    private ContextBuilder contextBuilder;
 
     /**
      * L-78（真机 E2E 批② NFEZUI 域 Z-06）：历史面与恢复面共用的结果视图投影器。
@@ -1573,55 +1573,6 @@ public class AiController {
     }
 
     /**
-     * <b>post-snapshot 自动前端请求重发</b>：快照整体替换后，客户端只从 {@code coveredSeq} 续传，
-     * 之前发出的 {@code frontend_tool_request} 不再重放，故由服务端按权威 pending 重新发帧。
-     *
-     * <p>只重发"仍 PENDING、请求帧已发、未认领未执行、无终态结果"的自动前端条目；HITL 表单
-     * 不重发。返回的每个条目都带新签发的 {@code executionToken}（同一份也随请求帧下发），
-     * 页签据此 claim。同一 {@code snapshotVersion} 只有一个重发赢家，重复调用返回 409
-     * {@code STALE}，客户端应重取快照。
-     */
-    @PostMapping("/runs/{runId}/frontend-tool-requests/reissue")
-    public ResponseEntity<?> reissueFrontendToolRequests(@PathVariable String runId,
-                                                         @RequestBody(required = false) FrontendToolReissueRequest request) {
-        if (request == null || request.runEpoch() == null || request.snapshotVersion() == null) {
-            return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST, "runEpoch 与 snapshotVersion 均为必填"));
-        }
-        ResponseEntity<?> sessionRejection = sessionExpiredRejectionForRun(runId);
-        if (sessionRejection != null) {
-            return sessionRejection;
-        }
-        RunSnapshot snapshot = ownedRun(runId);
-        if (snapshot == null) {
-            return json(HttpStatus.NOT_FOUND, errorBody(ErrorCodes.UNKNOWN_RUN, "未知的对话轮次"));
-        }
-        this.runStore.touchActiveRun(runId);
-        ConfirmGate.FrontendReissue reissue;
-        AiTrace.bind(runId, null);
-        try {
-            reissue = this.confirmGate.reissueFrontendRequests(runId, request.runEpoch(), request.snapshotVersion());
-        } catch (AiStateUnavailableException ex) {
-            // 读不出待决条目/版本就是"状态不可用"，绝不降级成"没有要重发的"。
-            log.warn("frontend tool reissue state unreadable runId={} reason=reissue_state_unreadable", runId, ex);
-            deny(HttpStatus.SERVICE_UNAVAILABLE, ErrorCodes.AI_REDIS_UNAVAILABLE, null, runId,
-                    "reason", "reissue_state_unreadable");
-            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
-        } finally {
-            AiTrace.clear();
-        }
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("accepted", reissue.accepted());
-        body.put("outcome", reissue.outcome());
-        body.put("runId", runId);
-        body.put("runEpoch", String.valueOf(reissue.runEpoch()));
-        body.put("snapshotVersion", String.valueOf(reissue.snapshotVersion()));
-        body.put("reissued", reissue.reissued());
-        body.put("skipped", reissue.skipped());
-        body.put("storedBy", this.runStore.instanceId());
-        return json(reissue.accepted() ? HttpStatus.OK : HttpStatus.CONFLICT, body);
-    }
-
-    /**
      * <b>自动前端工具执行认领</b>：多页签同时持有同一张 post-snapshot 请求卡时，只有服务端
      * 认领胜者（{@code WON}）可以执行；其余页签得到 {@code LOST}，不得执行。
      *
@@ -1671,177 +1622,6 @@ public class AiController {
     // ── reattach / 发现 / 续跑 ──────────────────────────────────────────────
 
     /**
-     * reattach 的<b>无响应句柄</b>重载（测试/内部直调）：等于"不写 archiveTrimmed 头"的那条路径。
-     *
-     * <p>为什么留这个重载：既有用例直接 {@code controller.events(runId, lastSeq)} 断言状态与语义
-     * （park 收流、准备中、未知轮），加响应头不应迫使它们全部改签名。响应头是<b>纯增量</b>：
-     * 直调路径不写头，HTTP 路径（带 {@link HttpServletResponse}）写头。
-     */
-    public ResponseEntity<?> events(String runId, Long lastSeq) {
-        return events(runId, lastSeq, null);
-    }
-
-    /**
-     * 重挂进行中（或刚结束）那一轮的流：先回放外置的状态类帧，再续接实时帧。
-     * 挂起态外置的直接收益 —— 进程死亡后重挂仍能看到"这一轮挂在哪、谁在等什么"。
-     *
-     * <p>
-     * <b>T6 差量补发</b>：可选 {@code ?lastSeq=N} —— 前端带上自己已收到的最大帧序号，
-     * 服务端只补发 {@code seq > N} 的帧（孤儿过滤：本地已有的帧不重发）；不传则全量回放
-     * （老客户端零改动，行为与 S4.2 时期一致）。
-     *
-     * <p>
-     * <b>S5c-2</b>：回放与挂订阅走 {@link SseChatEmitter#replayAndAttach}（同一把出帧锁内完成），
-     * 消掉"回放快照读完、订阅还没挂上"之间丢帧的交接窗口。
-     *
-     * <p>
-     * <b>B23L1 批①</b>：回放源是 {@link FrameStore}（生产 = Redis Stream {@code ai:xevents:}），
-     * 差量/孤儿过滤口径不变；连接层因此无状态 —— 任何实例都能 serve 任意 run 的 reattach。
-     *
-     * <p>
-     * <b>M08 探测</b>：{@code ?probe=1} <b>不</b>走本方法 —— 它由同路径的
-     * {@link #probeEvents} 承接（本方法的 {@code params = "probe!=1"} 明确排除它）。
-     * 两个 mapping 刻意分开：正式通道只产 {@code text/event-stream}、探测只产 {@code application/json}，
-     * 于是"声明 JSON Accept 但没带 probe=1"的请求拿 <b>406</b> 而不是一条真实订阅（订阅 + 回放 + 续期）。
-     */
-    @GetMapping(value = "/events/{runId}", params = "probe!=1", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public ResponseEntity<?> events(@PathVariable String runId,
-                                    @RequestParam(required = false) Long lastSeq, HttpServletResponse response) {
-        RunAccess access = accessRun(runId);
-        if (!access.accessible()) {
-            return unknownRun(runId);
-        }
-        RunSnapshot snapshot = access.snapshot();
-        ResponseEntity<?> early = prepareReattach(runId, snapshot);
-        if (early != null) {
-            return early;
-        }
-        if (this.frameStore.lastSeqIfKnown(runId).isEmpty()) {
-            Map<String, Object> body = new LinkedHashMap<>(errorBody(ErrorCodes.AI_REDIS_UNAVAILABLE,
-                    "AI 运行时依赖的 Redis 暂不可用，请稍后重试。"));
-            body.put("degraded", true);
-            return json(HttpStatus.SERVICE_UNAVAILABLE, body);
-        }
-        SseEmitter emitter = new SseEmitter(NO_TRANSPORT_DEADLINE);
-        SseChatEmitter out = this.runRegistry.of(runId);
-        SseChatEmitter.ReplayResult replay = out.replayAndAttachWithStatus(emitter, lastSeq,
-                snapshot == null || isTerminal(snapshot.getStatus()));
-        if (log.isDebugEnabled()) {
-            log.debug("reattach runId={} status={} lastSeq={} replayedFrames={} truncated={} gap={}..{}", runId,
-                    snapshot == null ? "none" : snapshot.getStatus(), lastSeq, replay.staged(), replay.truncated(),
-                    replay.trimmedFromSeq(), replay.trimmedToSeq());
-        }
-        handleParkedReattach(runId, snapshot, out);
-        writeArchiveTrimHeaders(response, replay);
-        return ResponseEntity.ok(emitter);
-    }
-
-    /**
-     * 快照未建时区分准备中/未知/仅余归档；已有快照则按原顺序续期。
-     */
-    private ResponseEntity<?> prepareReattach(String runId, RunSnapshot snapshot) {
-        if (snapshot == null) {
-            return this.preparingOrUnknown(runId);
-        }
-        this.runStore.touchActiveRun(snapshot);
-        return null;
-    }
-
-    /**
-     * park 重挂只在仍等待输入时收流；已决无驱动时走既有自愈。
-     */
-    private void handleParkedReattach(String runId, RunSnapshot snapshot, SseChatEmitter out) {
-        if (snapshot == null || !this.properties.getPark().isEnabled()
-                || !RunSnapshot.SUSPENDED.equals(snapshot.getStatus())) {
-            return;
-        }
-        boolean cancelledPending = isCancelledFlag(runId) && isWaitingForInput(runId);
-        if (cancelledPending) {
-            handOffCancelledPending(runId);
-            out.completeSubscriptions();
-            return;
-        }
-        boolean expired = convergeExpiredViaRecovery(runId, snapshot);
-        if (expired) {
-            log.info("reattach expired due parked entries via recovery (read-only, no resume dispatched) runId={}",
-                    runId);
-        } else if (isWaitingForInput(runId)) {
-            out.completeSubscriptions();
-        } else {
-            selfHealParkedRun(runId, out);
-        }
-    }
-
-    /**
-     * 到期只走 {@link RecoveryCoordinator#expire(String, String)}：关到期卡，不创建 run、不驱动模型或工具。
-     */
-    private boolean convergeExpiredViaRecovery(String runId, RunSnapshot snapshot) {
-        RecoveryCoordinator coordinator = this.recoveryCoordinator;
-        if (coordinator == null || snapshot == null || StringUtils.isBlank(snapshot.getSessionId())
-                || !hasDueParkedExpiry(runId)) {
-            return false;
-        }
-        try {
-            RecoveryExecutionResult expired = coordinator.expire(snapshot.getSessionId(), runId);
-            return "EXPIRED".equals(expired.outcome());
-        } catch (RuntimeException ex) {
-            log.warn("reattach expiry via recovery failed runId={} (read-only; no resume dispatched)", runId, ex);
-            return false;
-        }
-    }
-
-    /**
-     * 仅判断是否存在已到期的前端挂起条目；确认门/表单等无上限等待不算到期。
-     */
-    private boolean hasDueParkedExpiry(String runId) {
-        try {
-            long now = System.currentTimeMillis();
-            for (PendingToolCall pending : this.runStore.pendings(runId)) {
-                Long expiresAt = pending.getExpiresAt();
-                if (PendingToolCall.PENDING.equals(pending.getStatus())
-                        && PendingToolCall.KIND_FRONTEND.equals(pending.getKind())
-                        && expiresAt != null && expiresAt > 0L && expiresAt <= now) {
-                    return true;
-                }
-            }
-            return false;
-        } catch (RuntimeException ex) {
-            log.warn("reattach due-expiry read failed runId={} (treated as not due)", runId, ex);
-            return false;
-        }
-    }
-
-    private void handOffCancelledPending(String runId) {
-        if (this.cancelFinalizer == null) {
-            return;
-        }
-        try {
-            boolean handedOff = this.cancelFinalizer.handOff(runId, "CANCEL_REATTACH_PENDING");
-            log.info("reattach handed off cancelled pending run runId={} handedOff={}", runId, handedOff);
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("reattach-cancel-handoff")) {
-                log.warn("reattach cancel finalizer hand-off failed runId={}", runId, ex);
-            }
-        }
-    }
-
-    /**
-     * 重连/自愈只做<b>只读连接回放</b>：已决但无驱动的挂起轮不再触发续跑，
-     * 不创建 run、不调用模型或工具；保持连接由既有回放帧自然收敛。
-     */
-    private void selfHealParkedRun(String runId, SseChatEmitter out) {
-        log.debug("parked reattach is read-only; decided run without driver is not resumed runId={}", runId);
-    }
-
-    private static void writeArchiveTrimHeaders(HttpServletResponse response, SseChatEmitter.ReplayResult replay) {
-        if (response != null && replay.truncated()) {
-            response.setHeader(HEADER_ARCHIVE_TRIMMED, "true");
-            response.setHeader(HEADER_ARCHIVE_FROM, Long.toString(replay.trimmedFromSeq()));
-            response.setHeader(HEADER_ARCHIVE_TO, Long.toString(replay.trimmedToSeq()));
-        }
-    }
-
-    /**
      * <b>M08：轻量探测（{@code GET /api/ai/events/{runId}?probe=1}）</b> —— 只读状态，零连接。
      *
      * <p>为什么需要它：前端断流后要"先探一眼再决定重连还是判死"，而 EventSource 读不到非 200 的
@@ -1868,11 +1648,6 @@ public class AiController {
      * {@code completeSubscriptions}、或 {@code touchActiveRun}：探测不是"有人在看"，不该延长保留期、
      * 也不该抢占用正式连接的退避时间线。
      */
-    @GetMapping(value = "/events/{runId}", params = "probe=1", produces = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<?> probeEvents(@PathVariable String runId) {
-        return this.probe(runId);
-    }
-
     /**
      * 交叉产型的<b>统一 406 出口</b>：{@code /events/{runId}} 只有两种表示（正式 SSE / 探测 JSON）。
      *
@@ -1884,109 +1659,9 @@ public class AiController {
      *
      * <p>正常请求不会落到这里：带 {@code params} 条件的 mapping 在比较时更具体（同一路径下优先）。
      */
-    @GetMapping(value = "/events/{runId}")
-    public ResponseEntity<?> eventsNotAcceptable() throws HttpMediaTypeNotAcceptableException {
-        throw new HttpMediaTypeNotAcceptableException(
-                List.of(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_JSON));
-    }
-
     /**
      * 探测的响应体构造（只读；见 {@link #probeEvents} 的口径）。
      */
-    private ResponseEntity<?> probe(String runId) {
-        RunAccess access = accessRun(runId);
-        if (!access.accessible()) {
-            return unknownRun(runId);
-        }
-        RunSnapshot snapshot = access.snapshot();
-        if (snapshot == null) {
-            ResponseEntity<?> early = this.preparingOrUnknown(runId);
-            if (early != null) {
-                return early;
-            }
-        }
-        FrameStore frames = this.frameStore;
-        OptionalLong last = frames.lastSeqIfKnown(runId);
-        if (last.isEmpty()) {
-            Map<String, Object> body = new LinkedHashMap<>(errorBody(ErrorCodes.AI_REDIS_UNAVAILABLE,
-                    "AI 运行时依赖的 Redis 暂不可用，请稍后重试。"));
-            body.put("degraded", true);
-            return json(HttpStatus.SERVICE_UNAVAILABLE, body);
-        }
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("ready", true);
-        body.put("preparing", false);
-        body.put("runId", runId);
-        if (snapshot != null) {
-            body.put("status", snapshot.getStatus());
-            body.put("runStatus", snapshot.getStatus());
-            body.put("cancelled", snapshot.isCancelled());
-        }
-        Map<String, Object> terminal = this.terminalArchiveEnd(frames, runId, last.getAsLong());
-        if (MapUtils.isNotEmpty(terminal)) {
-            String terminalStatus = terminalRunStatus(terminal);
-            body.put("status", terminalStatus);
-            body.put("runStatus", terminalStatus);
-            putTerminalFacts(body, terminal);
-        }
-        body.put("degraded", false);
-        return json(HttpStatus.OK, body);
-    }
-
-    private static String terminalRunStatus(Map<String, Object> frame) {
-        Object explicit = frame.get("runStatus");
-        if (explicit instanceof String status && StringUtils.isNotBlank(status)) {
-            return status;
-        }
-        String code = stringField(frame, "code");
-        if (isCancellationCode(code)
-                || (frame.get("cancelled") instanceof Boolean cancelled && BooleanUtils.isTrue(cancelled))) {
-            return RunSnapshot.CANCELLED;
-        }
-        return "done".equals(frame.get("type")) ? RunSnapshot.DONE : RunSnapshot.FAILED;
-    }
-
-    private static String stringField(Map<String, Object> frame, String key) {
-        Object value = frame.get(key);
-        return value instanceof String text && StringUtils.isNotBlank(text) ? text : null;
-    }
-
-    private static boolean isCancellationCode(String code) {
-        return Strings.CS.equals(ErrorCodes.AI_RUN_CANCELLED, code)
-                || Strings.CS.startsWith(code, ErrorCodes.AI_RUN_CANCELLED + "_");
-    }
-
-    private static void putTerminalFacts(Map<String, Object> body, Map<String, Object> frame) {
-        String code = stringField(frame, "code");
-        String message = stringField(frame, "message");
-        boolean unconfirmed = (frame.get("unconfirmed") instanceof Boolean unconfirmedValue
-                && BooleanUtils.isTrue(unconfirmedValue))
-                || "TURN_UNCONFIRMED".equals(code) || "unconfirmed".equals(frame.get("turnEnd"));
-        boolean transcriptDegraded = frame.get("transcriptDegraded") instanceof Boolean degradedValue
-                && BooleanUtils.isTrue(degradedValue);
-        boolean cancelled = isCancellationCode(code)
-                || (frame.get("cancelled") instanceof Boolean frameCancelled
-                && BooleanUtils.isTrue(frameCancelled));
-        Object complete = frame.get("historyComplete");
-        if (code != null) {
-            body.put("code", code);
-        }
-        if (message != null) {
-            body.put("message", message);
-        }
-        body.put("transcriptDegraded", transcriptDegraded);
-        if (complete instanceof Boolean) {
-            body.put("historyComplete", complete);
-        }
-        body.put("unconfirmed", unconfirmed);
-        body.put("cancelled", cancelled);
-    }
-
-    /**
-     * "准备中"重挂的响应体字段：建议的重试间隔（毫秒）。
-     */
-    private static final long PREPARING_RETRY_AFTER_MS = 1000L;
-
     /**
      * <b>AR-06："已 start、快照未建"阶段的重挂判定</b>（{@code runId} 已有、快照还没建立）。
      *
@@ -2010,59 +1685,6 @@ public class AiController {
      *
      * @return 需要直接返回的响应；{@code null} = 交给常规回放路径
      */
-    private ResponseEntity<?> preparingOrUnknown(String runId) {
-        FrameStore frames = this.frameStore;
-        OptionalLong last = frames.lastSeqIfKnown(runId);
-        if (last.isEmpty()) {
-            Map<String, Object> body = new LinkedHashMap<>(errorBody(ErrorCodes.AI_REDIS_UNAVAILABLE,
-                    "AI 运行时依赖的 Redis 暂不可用，请稍后重试。"));
-            body.put("degraded", true);
-            return json(HttpStatus.SERVICE_UNAVAILABLE, body);
-        }
-        if (last.getAsLong() <= 0L) {
-            return json(HttpStatus.NOT_FOUND, Map.of("code", ErrorCodes.UNKNOWN_RUN, "runId", runId));
-        }
-        if (this.hasTerminalArchiveEnd(frames, runId, last.getAsLong())) {
-            return null;
-        }
-        return preparing(runId, this.firstArchivedAtMs(frames, runId));
-    }
-
-    /**
-     * "准备中"响应体（202）。
-     *
-     * <p>为什么是 202 而不是 4xx：这不是错误 —— 这一轮正在<b>正常</b>准备（请求前压缩），
-     * 客户端该做的是"带 {@code retryAfterMs} 再挂一次"。因此不占用错误码表（不新增
-     * {@code ErrorCodes} 项），客户端按 {@code preparing=true} 判定。
-     */
-    private ResponseEntity<?> preparing(String runId, long startedAtMs) {
-        long elapsedMs = startedAtMs > 0L ? Math.max(0L, System.currentTimeMillis() - startedAtMs) : 0L;
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("preparing", true);
-        body.put("runId", runId);
-        // 已用时间（服务端钟，自归档首帧的 atMs 起算）：客户端只显示真实已用，不伪造进度
-        body.put("elapsedMs", elapsedMs);
-        body.put("retryAfterMs", PREPARING_RETRY_AFTER_MS);
-        body.put("message", preparingMessage());
-        body.put("degraded", false);
-        if (isCancelledFlag(runId)) {
-            body.put("cancelled", true);
-        }
-        if (log.isDebugEnabled()) {
-            log.debug("reattach hit started-without-snapshot phase runId={} elapsedMs={}", runId, elapsedMs);
-        }
-        return json(HttpStatus.ACCEPTED, body);
-    }
-
-    /**
-     * "准备中"的用户面短句（双语各一份；不进 messages 键表 —— 它不是错误码）。
-     */
-    private static String preparingMessage() {
-        return ReplyLanguage.current().english()
-                ? "The reply is being prepared. Retry shortly."
-                : "这一轮正在准备中（压缩上下文），请稍后重试。";
-    }
-
     /**
      * 取消旗标是否明确为 CANCELLED；读不出来按未取消处理，不阻断调用方原有路径。
      */
@@ -2080,49 +1702,6 @@ public class AiController {
     /**
      * 归档首帧的 {@code atMs}（"准备中"的已用时间零点）；读不到返回 0。
      */
-    private long firstArchivedAtMs(FrameStore frames, String runId) {
-        try {
-            List<Map<String, Object>> head = frames.readFrom(runId, 0L, 1);
-            if (CollectionUtils.isEmpty(head)) {
-                return 0L;
-            }
-            Long atMs = com.example.configmgr.common.jackson.JsonValues.longValue(head.getFirst().get("atMs"));
-            return ObjectUtils.getIfNull(atMs, 0L);
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("archive-head-read")) {
-                log.warn("reading first archived frame failed runId={} (reporting elapsedMs=0)", runId, ex);
-            }
-            return 0L;
-        }
-    }
-
-    /**
-     * 归档末帧是否终帧（{@code done}/{@code error}）。
-     *
-     * <p>只读末<b>一</b>帧而不是全量扫描（{@code terminalFrameArchived} 会整段读）：终帧之后不得再有
-     * 业务帧是帧序不变量，所以"末帧不是终帧"就等于"没有终帧"。
-     */
-    private boolean hasTerminalArchiveEnd(FrameStore frames, String runId, long lastSeq) {
-        return MapUtils.isNotEmpty(this.terminalArchiveEnd(frames, runId, lastSeq));
-    }
-
-    private Map<String, Object> terminalArchiveEnd(FrameStore frames, String runId, long lastSeq) {
-        try {
-            List<Map<String, Object>> tail = frames.readFrom(runId, lastSeq - 1L, 1);
-            if (CollectionUtils.isEmpty(tail)) {
-                return Map.of();
-            }
-            Map<String, Object> frame = tail.getLast();
-            String type = String.valueOf(frame.get("type"));
-            return "done".equals(type) || "error".equals(type) ? new LinkedHashMap<>(frame) : Map.of();
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("archive-tail-read")) {
-                log.warn("reading last archived frame failed runId={} (treating as non-terminal, still preparing)", runId, ex);
-            }
-            return Map.of();
-        }
-    }
-
     /**
      * 该轮是否仍有<b>等人/等前端</b>的条目（PENDING）。{@code true} ⇒ park 可以安全收流；
      * {@code false} ⇒ 条目已全部结算、续跑即将/正在产出终帧，连接必须保留。
@@ -2583,7 +2162,6 @@ public class AiController {
             return ResponseEntity.ok(ApiResponse.ok(Map.of("exists", false)));
         }
         Map<String, Object> body = new LinkedHashMap<>(service.describe(runId));
-        putArchiveRecoverability(body, runId);
         return ResponseEntity.ok(ApiResponse.ok(body));
     }
 
@@ -2593,42 +2171,6 @@ public class AiController {
      * <p>不提供 {@code coveredSeq=0}、{@code complete=false} 或 history 回退形态：前端拿到本端点失败后
      * 必须重新取快照，不得把空投影当成恢复事实。身份隔离按"不存在"处理。
      */
-    @GetMapping("/runs/{runId}/ui-snapshot")
-    public ResponseEntity<?> uiSnapshot(@PathVariable String runId) {
-        if (!accessRun(runId).accessible()) {
-            return json(HttpStatus.NOT_FOUND, errorBody(ErrorCodes.UNKNOWN_RUN, "轮次不存在"));
-        }
-        try {
-            String json = this.runStore.readUiSnapshot(runId);
-            Long version = this.runStore.readUiSnapshotVersion(runId);
-            if (StringUtils.isBlank(json) || version == null) {
-                return snapshotUnavailable();
-            }
-            UiRunSnapshot snapshot = AiJsonUtils.OBJECT_MAPPER.readValue(json, UiRunSnapshot.class);
-            if (snapshot.snapshotVersion() != version) {
-                return snapshotUnavailable();
-            }
-            RunStore.TerminalOutboxState outbox;
-            try {
-                outbox = this.runStore.readTerminalOutbox(runId);
-            } catch (RuntimeException ex) {
-                // 读不出待办 = 不能证明历史完整：明确降级，不伪装 HISTORY_WRITTEN。
-                log.warn("ui snapshot outbox state unreadable runId={} (historyComplete=false)", runId, ex);
-                return ResponseEntity.ok(ApiResponse.ok(UiSnapshotView.from(snapshot,
-                        new RunStore.TerminalOutboxState(null, TerminalOutbox.PENDING, 0L))));
-            }
-            return ResponseEntity.ok(ApiResponse.ok(UiSnapshotView.from(snapshot, outbox)));
-        } catch (Exception ex) {
-            log.warn("ui snapshot unavailable runId={} (read/parse failed, no zero coveredSeq fallback)", runId, ex);
-            return snapshotUnavailable();
-        }
-    }
-
-    private ResponseEntity<?> snapshotUnavailable() {
-        return json(HttpStatus.SERVICE_UNAVAILABLE, errorBody(ErrorCodes.AI_SNAPSHOT_UNAVAILABLE,
-                "AI 恢复快照暂不可用，请重新加载会话。"));
-    }
-
     /**
      * <b>归档窗口完整性</b>（批次2 / Task 4 Step 3）—— 只读，<b>绝不</b>因缺口伪造轮失败。
      *
@@ -2649,41 +2191,6 @@ public class AiController {
      * <p><b>本方法不写任何状态</b>（不改快照、不写 FAILED、不发终帧）：缺口只影响"回放是否完整"，
      * 与"这一轮成没成"是两件事。
      */
-    private void putArchiveRecoverability(Map<String, Object> body, String runId) {
-        boolean readable = true;
-        boolean gap = false;
-        long firstSeq = 0L;
-        if (!(body.get("exists") instanceof Boolean exists && BooleanUtils.isTrue(exists))) {
-            return;
-        }
-        try {
-            FrameStore.ReadResult read = this.frameStore.readFromWithStatus(runId, 0L, 1);
-            readable = !read.degraded();
-            List<Map<String, Object>> frames = read.frames();
-            if (CollectionUtils.isNotEmpty(frames)) {
-                Map<String, Object> first = frames.getFirst();
-                Long seq = JsonValues.longValue(first.get("seq"));
-                if (seq != null) {
-                    firstSeq = seq;
-                }
-            }
-            // <b>权威位 = 后端读归档时是否真跳过了不可回放的区间</b>（Task 2 / I-3）。
-            // 旧口径用"首帧不是 start"猜测：跳号（降级重试 / 遗留墙钟 ID）会让它误报，
-            // 而窗口按条数裁（不是按号裁）时它又会漏报 —— 猜出来的缺口不能当权威。
-            gap = read.truncated();
-        } catch (RuntimeException ex) {
-            readable = false;
-            if (LogSampling.canAcquire("archive-integrity-probe")) {
-                log.warn("archive integrity probe failed runId={} (treated as not provably complete)", runId, ex);
-            }
-        }
-        body.put("archiveFirstSeq", firstSeq);
-        body.put("archiveReadable", readable);
-        body.put("archiveTrimmed", gap);
-        body.put("archiveGap", gap);
-        body.put("recoverable", readable && !gap ? "complete" : "partial");
-    }
-
     /**
      * session 当前挂起轮的快照（T2b-D#2）：{@code GET /api/ai/runs/current?sessionId=}。
      *
@@ -2713,186 +2220,6 @@ public class AiController {
      * 唯一权威来源：<b>不改 TTL、不续期、不新增持久化</b>，前端也不必用 session-ttl 常量自算另一套。
      * 未知（键刚过期 / 读失败 / 无 TTL）时为 {@code null}，前端按"不显示时间"处理。
      */
-    @GetMapping("/runs/current")
-    public ResponseEntity<?> runsCurrent(@RequestParam(required = false) String sessionId) {
-        if (!AiSessionService.isValidSessionId(sessionId)) {
-            return json(HttpStatus.BAD_REQUEST,
-                    errorBody(ErrorCodes.BAD_REQUEST, "sessionId 必须是正十进制 Long 字符串"));
-        }
-        String runId = this.runStore.sessionCurrentRunId(sessionId);
-        RunSnapshot snapshot = runId == null ? null : this.runStore.get(runId);
-        if (runId == null || snapshot == null) {
-            return ResponseEntity.ok(ApiResponse.ok(emptyCurrentRun()));
-        }
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("found", true);
-        body.put("runId", runId);
-        body.put("snapshotStatus", snapshot.getStatus());
-        body.put("context", snapshot.getContext());
-        this.runStore.touchActiveRun(snapshot);
-        Long snapshotRemainingMs = this.runStore.runKeyTtlRemainingMs(runId);
-        Long snapshotExpiresAt = snapshotRemainingMs == null ? null
-                : Long.valueOf(System.currentTimeMillis() + snapshotRemainingMs);
-        body.put("snapshotRemainingMs", snapshotRemainingMs);
-        body.put("snapshotExpiresAt", snapshotExpiresAt);
-        PendingEntriesProjection projection = pendingEntriesProjection(runId, snapshot);
-        body.put("pendingEntries", projection.entries());
-        body.put("unresolvedExternal", projection.unresolvedExternal());
-        body.put("awaitingExternal",
-                RunSnapshot.SUSPENDED.equals(snapshot.getStatus())
-                        && CollectionUtils.isNotEmpty(projection.unresolvedExternal()));
-        return currentRunSnapshotResponse(runId, snapshot, body);
-    }
-
-    private PendingEntriesProjection pendingEntriesProjection(String runId, RunSnapshot snapshot) {
-        List<PendingToolCall> pendings = this.runStore.pendings(runId);
-        Map<String, Integer> batchIndexes = batchIndexes(snapshot.getInFlightToolCalls());
-        Map<String, PendingCardFact> cards = pendingCardsByToolCallId(snapshot);
-        List<Map<String, Object>> entries = new ArrayList<>();
-        List<String> unresolvedExternal = new ArrayList<>();
-        for (PendingToolCall pending : pendings) {
-            entries.add(pendingEntry(pending, batchIndexes, cards.get(pending.getToolCallId())));
-            if (PendingToolCall.PENDING.equals(pending.getStatus())
-                    && !PendingToolCall.KIND_BACKEND.equals(pending.getKind())) {
-                unresolvedExternal.add(pending.getToolCallId());
-            }
-        }
-        return new PendingEntriesProjection(CollectionUtils.isEmpty(entries) ? List.of() : entries,
-                CollectionUtils.isEmpty(unresolvedExternal) ? List.of() : unresolvedExternal);
-    }
-
-    /**
-     * B1 待决卡版本（恢复/确认的唯一版本权威）按 toolCallId 投影到 runs/current。
-     */
-    private Map<String, PendingCardFact> pendingCardsByToolCallId(RunSnapshot snapshot) {
-        if (this.conversationFactStore == null || snapshot == null
-                || StringUtils.isBlank(snapshot.getSessionId())) {
-            return Map.of();
-        }
-        try {
-            Map<String, PendingCardFact> cards = new LinkedHashMap<>();
-            for (PendingCardFact card : this.conversationFactStore.listPendingFacts(snapshot.getSessionId())) {
-                if (StringUtils.isNotBlank(card.toolCallId())) {
-                    cards.put(card.toolCallId(), card);
-                }
-            }
-            return cards;
-        } catch (RuntimeException ex) {
-            log.warn("pending card versions unreadable sessionId={} runId={} (runs/current omits cardId/cardVersion)",
-                    snapshot.getSessionId(), snapshot.getRunId(), ex);
-            return Map.of();
-        }
-    }
-
-    private static Map<String, Integer> batchIndexes(List<PendingToolCall> batchOrder) {
-        Map<String, Integer> batchIndexes = new LinkedHashMap<>();
-        for (int i = 0; batchOrder != null && i < CollectionUtils.size(batchOrder); i++) {
-            PendingToolCall pending = batchOrder.get(i);
-            if (pending != null && pending.getToolCallId() != null) {
-                batchIndexes.putIfAbsent(pending.getToolCallId(), i);
-            }
-        }
-        return MapUtils.isEmpty(batchIndexes) ? Map.of() : batchIndexes;
-    }
-
-    /**
-     * req/expiresAt/preflight 等键的形状与空值语义均按恢复协议原样透出。
-     */
-    private static Map<String, Object> pendingEntry(PendingToolCall pending, Map<String, Integer> batchIndexes,
-                                                    PendingCardFact card) {
-        Map<String, Object> entry = new LinkedHashMap<>();
-        entry.put("toolCallId", pending.getToolCallId());
-        if (card != null) {
-            entry.put("cardId", card.cardId());
-            entry.put("cardVersion", card.version());
-        }
-        Integer batchIndex = batchIndexes.get(pending.getToolCallId());
-        if (batchIndex != null) {
-            entry.put("batchIndex", batchIndex);
-        }
-        entry.put("entryStatus", pending.getStatus());
-        entry.put("outcome", pending.effectiveOutcome().wire());
-        entry.put("executed", pending.isExecuted());
-        if (pending.getExecutedBy() != null) {
-            entry.put("executedBy", pending.getExecutedBy());
-        }
-        entry.put("claimedAtMs", pending.getClaimedAtMs() > 0L ? pending.getClaimedAtMs() : null);
-        entry.put("claimedEpoch", pending.getClaimedEpoch() > 0L ? pending.getClaimedEpoch() : null);
-        entry.put("kind", pending.getKind());
-        entry.put("name", pending.getName());
-        entry.put("arguments", pending.getArguments());
-        entry.put("req", BooleanUtils.isTrue(pending.getReq()));
-        entry.put("reqAtMs", pending.getReqAtMs() > 0L ? pending.getReqAtMs() : null);
-        entry.put("expiresAt", pending.getExpiresAt());
-        entry.put("atMs", pending.getAtMs());
-        entry.put("preflight", pending.getPreflight());
-        entry.put("irreversible", pending.isIrreversible());
-        return entry;
-    }
-
-    private ResponseEntity<?> currentRunSnapshotResponse(String runId, RunSnapshot runSnapshot,
-                                                         Map<String, Object> body) {
-        try {
-            String json = this.runStore.readUiSnapshot(runId);
-            Long version = this.runStore.readUiSnapshotVersion(runId);
-            OptionalLong last = this.frameStore == null ? OptionalLong.empty()
-                    : this.frameStore.lastSeqIfKnown(runId);
-            if (last == null) {
-                last = OptionalLong.empty();
-            }
-            if (last.isEmpty()) {
-                return snapshotUnavailable();
-            }
-            if (StringUtils.isBlank(json)) {
-                if (version != null || last.getAsLong() > 0L) {
-                    // 已有版本或 Stream 历史却缺快照：不能伪装成 coveredSeq=0 的可回放锚点。
-                    return snapshotUnavailable();
-                }
-                body.put("runEpoch", Long.toString(runSnapshot.getRunEpoch()));
-                body.put("snapshotVersion", null);
-                body.put("coveredSeq", null);
-                return ResponseEntity.ok(ApiResponse.ok(body));
-            }
-            if (version == null) {
-                return snapshotUnavailable();
-            }
-            UiRunSnapshot snapshot = AiJsonUtils.OBJECT_MAPPER.readValue(json, UiRunSnapshot.class);
-            if (snapshot.snapshotVersion() != version) {
-                return snapshotUnavailable();
-            }
-            body.put("runEpoch", Long.toString(snapshot.runEpoch()));
-            body.put("snapshotVersion", Long.toString(snapshot.snapshotVersion()));
-            body.put("coveredSeq", Long.toString(snapshot.coveredSeq()));
-            return ResponseEntity.ok(ApiResponse.ok(body));
-        } catch (Exception ex) {
-            log.warn("current run snapshot unavailable runId={} (no archiveMaxSeq fallback)", runId, ex);
-            return snapshotUnavailable();
-        }
-    }
-
-    private record PendingEntriesProjection(List<Map<String, Object>> entries, List<String> unresolvedExternal) {
-    }
-
-    /**
-     * 索引缺失/快照消失时的明确空态（进程已死分支）。
-     */
-    private static Map<String, Object> emptyCurrentRun() {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("found", false);
-        body.put("runId", null);
-        body.put("snapshotStatus", null);
-        body.put("pendingEntries", List.of());
-        body.put("unresolvedExternal", List.of());
-        body.put("awaitingExternal", false);
-        body.put("runEpoch", null);
-        body.put("snapshotVersion", null);
-        body.put("coveredSeq", null);
-        // AR-10（additive）：空态没有运行态可言 ⇒ 寿命键恒为 null（"未知"，不是 0）
-        body.put("snapshotRemainingMs", null);
-        body.put("snapshotExpiresAt", null);
-        return body;
-    }
-
     // ── 记忆与健康 ──────────────────────────────────────────────────────────
 
     /**
@@ -3034,7 +2361,6 @@ public class AiController {
         if (limit > 0 && from > 0 && !pageTurns.isEmpty()) {
             body.put("nextCursor", pageTurns.getFirst().turnSeq());
         }
-        body.put("events", historyCompactionEvents(sessionId));
         body.put("feedbacks", historyFeedbacks(snapshot));
         renewSessionActivity(sessionId, null);
         return ResponseEntity.ok(ApiResponse.ok(body));
@@ -3055,53 +2381,6 @@ public class AiController {
             ratings.put(feedback.messageId(), feedback.rating());
         }
         return ratings;
-    }
-
-    private List<Map<String, Object>> historyCompactionEvents(String sessionId) {
-        if (this.contextStateStore == null) {
-            return List.of();
-        }
-        List<Map<String, Object>> raw;
-        try {
-            raw = this.contextStateStore.events(sessionId);
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("history-compaction-read")) {
-                log.warn("history compaction facts read failed sessionId={} (returning empty events)", sessionId, ex);
-            }
-            return List.of();
-        }
-        if (CollectionUtils.isEmpty(raw)) {
-            return List.of();
-        }
-        List<Map<String, Object>> sorted = new ArrayList<>(raw);
-        // 有效 atMs 精确升序（Long.compare，不经 double）；非法/缺失 atMs 排最后（nullsLast），
-        // 组内仍按 eventId 稳定排序 —— 不把非法时间折成 0 混进真实时间序列。
-        sorted.sort((left, right) -> {
-            Long leftAt = JsonValues.longValueExact(left.get("atMs"));
-            Long rightAt = JsonValues.longValueExact(right.get("atMs"));
-            int byAt;
-            if (leftAt == null && rightAt == null) {
-                byAt = 0;
-            } else if (leftAt == null) {
-                byAt = 1;
-            } else if (rightAt == null) {
-                byAt = -1;
-            } else {
-                byAt = Long.compare(leftAt, rightAt);
-            }
-            return byAt != 0 ? byAt : String.valueOf(left.get("eventId"))
-                    .compareTo(String.valueOf(right.get("eventId")));
-        });
-        List<Map<String, Object>> out = new ArrayList<>(CollectionUtils.size(sorted));
-        for (Map<String, Object> event : sorted) {
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("eventId", event.get("eventId"));
-            item.put("runId", event.get("runId"));
-            item.put("atMs", event.get("atMs"));
-            item.put("anchorToolCallId", event.get("anchorToolCallId"));
-            out.add(item);
-        }
-        return out;
     }
 
     /**
@@ -3238,8 +2517,7 @@ public class AiController {
     }
 
     private void addAssistantStateFacts(Map<String, Object> item, TranscriptEntry entry) {
-        if (!SyntheticMessages.ORIGIN_COMPACTION_SUMMARY.equals(entry.origin())
-                && StringUtils.isNotBlank(entry.reasoning())) {
+        if (StringUtils.isNotBlank(entry.reasoning())) {
             item.put(ResilientChatService.REASONING_METADATA_KEY, entry.reasoning());
         }
         if (BooleanUtils.isTrue(entry.stopped())) {
@@ -3329,27 +2607,14 @@ public class AiController {
     }
 
     /**
-     * 会话上下文占用（上下文统计与压缩专项批①；设计稿 §3.4(b)）。
-     *
-     * <h2>为什么必须是一个端点（而不是把七项都塞进 done 帧）</h2>
-     * <ul>
-     * <li><b>刷新恢复</b>：本地 store 是内存态，刷新后 pill 必须由服务端重建；</li>
-     * <li><b>展开分项</b>：七项只在用户点开 popover 时才需要，没必要每轮都发；</li>
-     * <li><b>挂起态</b>：挂起期间没有新帧，占用仍要可读。</li>
-     * </ul>
+     * 会话上下文占用端点：按 B1 投影与 ACTIVE SummaryView 现算估算、预算与 compaction 标量。
      *
      * <p>
-     * 姿态与 {@code GET /history/{sessionId}} 同族：<b>只读</b>、<b>不查 AI key</b>（无 key 时记忆与
-     * {@code ai:ctx:} 依然可读）、<b>Redis 不可用 → 503</b>。响应体是<b>裸对象</b>（与 {@code /cancel}
-     * 同姿态），字段见设计稿 §3.4(b)。
-     *
-     * <p>
-     * {@code ?ledger=1} 时附带 {@code ai:ctx:ledger:} 最近 20 条压缩事件（运维面）；默认不带，
-     * 保持每轮/每次刷新都拉的载荷轻。
+     * 姿态与 {@code GET /history/{sessionId}} 同族：<b>只读</b>、<b>不查 AI key</b>、<b>Redis 不可用 → 503</b>。
+     * 响应体是<b>裸对象</b>；不接受也不再返回 ledger，未知 usage 以估算/unknown 如实表示。
      */
     @GetMapping("/context/{sessionId}")
-    public ResponseEntity<Map<String, Object>> context(@PathVariable String sessionId,
-                                                       @RequestParam(name = "ledger", required = false) Boolean ledger) {
+    public ResponseEntity<Map<String, Object>> context(@PathVariable String sessionId) {
         if (!AiSessionService.isValidSessionId(sessionId)) {
             return json(HttpStatus.BAD_REQUEST,
                     errorBody(ErrorCodes.BAD_REQUEST, "sessionId 必须是正十进制 Long 字符串"));
@@ -3357,34 +2622,122 @@ public class AiController {
         if (!this.redisAvailability.isAvailable()) {
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
-        if (this.contextBreakdownService == null) {
-            // R-16：用户面文案不得出现 Java 类名（"ContextBreakdownService 缺失"这类内部实现细节
-            // 只留在日志里）；message 与其它 503 同一本地化出口。
-            log.warn("/context metering not wired sessionId={} reason=context_breakdown_service_missing", sessionId);
+        if (this.conversationFactStore == null || this.projectionBuilder == null) {
+            log.warn("/context projection not wired sessionId={}", sessionId);
             return json(HttpStatus.SERVICE_UNAVAILABLE, errorBody(ErrorCodes.AI_CONTEXT_UNAVAILABLE,
                     "上下文计量暂不可用，请稍后重试"));
         }
-        List<Message> memory;
-        if (this.conversationFactStore == null || this.projectionBuilder == null) {
-            log.warn("/context projection not wired sessionId={}", sessionId);
-            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
-        }
+        Map<String, Object> body;
         try {
-            List<PendingCard> pending = this.conversationFactStore.listPending(sessionId);
-            java.util.Set<String> pendingTurnIds = pending.stream()
-                    .map(PendingCard::turnId).filter(StringUtils::isNotBlank)
-                    .collect(java.util.stream.Collectors.toSet());
-            ConversationSnapshot snapshot = this.conversationFactStore.loadTail(
-                    sessionId, 10 + pending.size(), pendingTurnIds);
-            var projection = this.projectionBuilder.build(new com.example.configmgr.ai.projection.ProjectionInput(
-                    "", "", pending, snapshot.turns(), List.of(), pendingTurnIds, List.of()));
-            memory = com.example.configmgr.ai.projection.ProjectionMessages.toSpringMessages(projection.messages());
+            body = buildContextPayload(sessionId);
         } catch (RuntimeException ex) {
             log.warn("context B1 projection read failed sessionId={}", sessionId, ex);
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
         renewSessionActivity(sessionId, null);
-        return ResponseEntity.ok(this.contextBreakdownService.snapshot(sessionId, memory, BooleanUtils.isTrue(ledger)));
+        return ResponseEntity.ok(body);
+    }
+
+    private Map<String, Object> buildContextPayload(String sessionId) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("sessionId", sessionId);
+        ConversationSnapshot snapshot = this.conversationFactStore.load(sessionId);
+        List<PendingCard> pending = this.conversationFactStore.listPending(sessionId);
+        ContextBuilder.BoundedBusiness bounded = this.contextBuilder == null ? null
+                : this.contextBuilder.buildBoundedBusiness(AiContext.empty(), pending);
+        String taskView = bounded == null ? "" : bounded.text();
+        List<PendingCard> projectionPending = bounded == null ? pending : List.of();
+        var projection = this.projectionBuilder.build(new com.example.configmgr.ai.projection.ProjectionInput(
+                "", taskView, projectionPending, snapshot.turns(), List.of(), java.util.Set.of(),
+                ToolSchemaSnapshot.empty(), toProjectionSummary(snapshot.summaryView()), snapshot.turns()));
+        List<Message> memory = com.example.configmgr.ai.projection.ProjectionMessages
+                .toSpringMessages(projection.messages());
+        int systemTokens = 0;
+        for (Message message : memory) {
+            if (message.getMessageType() == org.springframework.ai.chat.messages.MessageType.SYSTEM) {
+                systemTokens += ContextEstimator.estimate(message.getText());
+            }
+        }
+        ContextLimitResolver.ResolveResult resolved = resolveContextLimit();
+        int limit = resolved.limitTokens();
+        int estimated = systemTokens + ContextEstimator.estimateMessages(memory);
+        Map<String, Integer> categories = ContextBreakdown.estimateCategories(memory, systemTokens, 0);
+        body.put("model", null);
+        body.put("limitTokens", limit > 0 ? limit : null);
+        body.put("limitSource", resolved.source().wire());
+        body.put("usedTokens", estimated);
+        body.put("percent", limit > 0 ? ContextBreakdown.percent(estimated, limit) : null);
+        body.put("source", "estimate");
+        body.put("estimated", true);
+        body.put("breakdown", ContextBreakdown.parts(categories, estimated, limit));
+        body.put("budget", contextBudgetScalars(limit, estimated));
+        body.put("compaction", contextCompactionScalars(snapshot));
+        return body;
+    }
+
+    private Map<String, Object> contextBudgetScalars(int window, int estimated) {
+        Map<String, Object> budget = new LinkedHashMap<>();
+        AiProperties.Context context = this.properties.getContext();
+        BudgetPolicy.BudgetConfig config = new BudgetPolicy.BudgetConfig(Math.max(window, 0),
+                com.example.configmgr.ai.context.CompactionPlanner.OUTPUT_RESERVE, 0, 0, 0, 0,
+                com.example.configmgr.ai.context.CompactionPlanner.SAFE_TOKENS, 0,
+                context.getQ(), context.getH(), context.getM(), null);
+        BudgetPolicy.BudgetDecision decision = null;
+        if (window > 0) {
+            try {
+                decision = new BudgetPolicy().evaluate(null, config);
+            } catch (IllegalArgumentException ex) {
+                log.warn("context budget scalar evaluation rejected: {}", ex.getMessage());
+            }
+        }
+        budget.put("P", decision == null ? null : decision.P());
+        budget.put("T", decision == null ? null : decision.T());
+        budget.put("B", decision == null ? null : decision.B());
+        budget.put("q", context.getQ());
+        budget.put("h", context.getH());
+        budget.put("m", context.getM());
+        budget.put("needsRecalibration", true);
+        budget.put("estimatedPromptTokens", estimated);
+        return budget;
+    }
+
+    private Map<String, Object> contextCompactionScalars(ConversationSnapshot snapshot) {
+        Map<String, Object> compaction = new LinkedHashMap<>();
+        SummaryView summary = snapshot.summaryView();
+        compaction.put("level", summary == null ? "none" : "ACTIVE");
+        compaction.put("compacted", summary != null);
+        compaction.put("summaryId", summary == null ? null : summary.summaryId());
+        compaction.put("version", summary == null ? 0L : summary.version());
+        compaction.put("summaryCoveredSeq", summary == null ? 0L : summary.summaryCoveredSeq());
+        compaction.put("coveredHash", summary == null ? null : summary.coveredHash());
+        compaction.put("promptVersion", summary == null ? null : summary.promptVersion());
+        compaction.put("inputTokens", summary == null ? 0L : summary.inputTokens());
+        compaction.put("outputTokens", summary == null ? 0L : summary.outputTokens());
+        compaction.put("reason", summary == null ? null : summary.reason());
+        return compaction;
+    }
+
+    private ContextLimitResolver.ResolveResult resolveContextLimit() {
+        Long providerId = null;
+        String modelId = null;
+        if (this.aiConfigService != null) {
+            var resolved = this.aiConfigService.resolveDefault().orElse(null);
+            if (resolved != null) {
+                providerId = resolved.providerId();
+                modelId = resolved.modelId();
+            }
+        }
+        ContextLimitResolver resolver = this.contextLimitResolver;
+        return resolver == null ? new ContextLimitResolver.ResolveResult(0, ContextLimitResolver.Source.UNKNOWN)
+                : resolver.resolveDetailed(providerId, modelId);
+    }
+
+    private static com.example.configmgr.ai.projection.ProjectionSummary toProjectionSummary(SummaryView view) {
+        if (view == null) {
+            return null;
+        }
+        return new com.example.configmgr.ai.projection.ProjectionSummary(view.summaryId(), view.version(),
+                view.summaryCoveredSeq(), view.coveredHash(), view.promptVersion(), view.status(), view.content());
     }
 
     /**
@@ -3413,14 +2766,23 @@ public class AiController {
                 : this.environment.getProperty("spring.ai.openai.chat.options.model", "(unset)"));
         body.put("providerId", resolved == null || resolved.providerId() == null ? null : resolved.providerId().toString());
         body.put("defaultModelId", resolved != null ? resolved.modelId() : null);
-        ContextLimitResolver.ResolveResult contextLimit = this.contextCompactor == null
-                ? new ContextLimitResolver.ResolveResult(0, ContextLimitResolver.Source.UNKNOWN)
-                : this.contextCompactor.resolveLimit(resolved != null ? resolved.providerId() : null,
-                resolved != null ? resolved.modelId() : null);
+        ContextLimitResolver.ResolveResult contextLimit = resolveHealthContextLimit(resolved);
         int contextLimitTokens = contextLimit.limitTokens();
         body.put("contextLimitTokens", contextLimitTokens > 0 ? contextLimitTokens : null);
         body.put("contextLimitSource", contextLimit.source().wire());
-        body.put("compactionOn", this.contextCompactor != null && contextLimitTokens > 0);
+        body.put("compactionOn", contextLimitTokens > 0);
+        Map<String, Object> contextBudget = new LinkedHashMap<>();
+        contextBudget.put("outputReserve", com.example.configmgr.ai.context.CompactionPlanner.OUTPUT_RESERVE);
+        contextBudget.put("safeTokens", com.example.configmgr.ai.context.CompactionPlanner.SAFE_TOKENS);
+        contextBudget.put("businessMaxTokens", com.example.configmgr.ai.context.CompactionPlanner.BUSINESS_MAX_TOKENS);
+        contextBudget.put("q", this.properties.getContext().getQ());
+        contextBudget.put("h", this.properties.getContext().getH());
+        contextBudget.put("m", this.properties.getContext().getM());
+        contextBudget.put("costConfigured", this.properties.getContext().getCacheReadMultiplier() != null
+                && this.properties.getContext().getCacheWriteMultiplier() != null
+                && this.properties.getContext().getSummaryOutputPriceRatio() != null
+                && this.properties.getContext().getFixedCost() != null);
+        body.put("contextBudget", contextBudget);
         body.put("providers", this.aiConfigService == null ? List.of() : this.aiConfigService.describeProviders());
         AiConfigService.Defaults defaults = this.aiConfigService == null ? null : this.aiConfigService.defaults();
         body.put("allowedParams", defaults == null || BooleanUtils.isNotFalse(defaults.allowUserParams()));
@@ -3429,6 +2791,14 @@ public class AiController {
         defaultParams.put("topP", defaults == null ? null : defaults.topP());
         defaultParams.put("maxTokens", defaults == null ? null : defaults.maxTokens());
         body.put("defaultParams", defaultParams);
+    }
+
+    private ContextLimitResolver.ResolveResult resolveHealthContextLimit(AiConfigService.ResolvedProvider resolved) {
+        Long providerId = resolved == null ? null : resolved.providerId();
+        String modelId = resolved == null ? null : resolved.modelId();
+        ContextLimitResolver resolver = this.contextLimitResolver;
+        return resolver == null ? new ContextLimitResolver.ResolveResult(0, ContextLimitResolver.Source.UNKNOWN)
+                : resolver.resolveDetailed(providerId, modelId);
     }
 
     private void addHealthRuntime(Map<String, Object> body) {
@@ -3761,6 +3131,171 @@ public class AiController {
         return ResponseEntity.ok(ApiResponse.ok(CollectionUtils.isEmpty(items) ? List.of() : items));
     }
 
+    // ── B6 会话快照 / 事件回放 / feedback 只读接口 ──
+
+    @GetMapping("/conversations/{conversationId}/snapshot")
+    public ResponseEntity<?> conversationSnapshot(@PathVariable String conversationId) {
+        if (StringUtils.isBlank(conversationId)) {
+            return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST, "conversationId 不能为空"));
+        }
+        ConversationEventStore events = this.conversationEventStore;
+        if (events == null) {
+            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
+        }
+        try {
+            ConversationViewSnapshot snapshot = events.snapshot(conversationId);
+            renewSessionActivity(conversationId, null);
+            return ResponseEntity.ok(snapshot);
+        } catch (FactAccessException ex) {
+            return sessionFactRejection(conversationId, ex);
+        } catch (ConversationFinalizingException ex) {
+            return retryableUnavailable(true);
+        } catch (AiStateUnavailableException ex) {
+            return retryableUnavailable(false);
+        }
+    }
+
+    @GetMapping("/conversations/{conversationId}/events")
+    public ResponseEntity<?> conversationEvents(@PathVariable String conversationId,
+                                                @RequestParam(name = "cursor", defaultValue = "0") long cursor,
+                                                @RequestParam(name = "limit", defaultValue = "100") int limit,
+                                                @RequestParam(name = "expectedVersion", required = false) Long expectedVersion,
+                                                @RequestParam(name = "expectedRunId", required = false) String expectedRunId) {
+        if (StringUtils.isBlank(conversationId)) {
+            return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST, "conversationId 不能为空"));
+        }
+        ConversationEventStore events = this.conversationEventStore;
+        if (events == null) {
+            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
+        }
+        try {
+            ReplayPage page = events.replay(conversationId, cursor, limit, expectedVersion, expectedRunId);
+            if (page.status() == ReplayPage.ReplayStatus.UNAVAILABLE) {
+                return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                        .header(HttpHeaders.RETRY_AFTER,
+                                String.valueOf(ConversationFinalizingException.RETRY_AFTER_SECONDS))
+                        .body(page);
+            }
+            if (page.status() == ReplayPage.ReplayStatus.OK) {
+                return ResponseEntity.ok()
+                        .header(HEADER_HIGH_SEQ, Long.toString(page.highSeq()))
+                        .body(page);
+            }
+            return ResponseEntity.ok(page);
+        } catch (ConversationFinalizingException ex) {
+            return retryableUnavailable(true);
+        } catch (FactAccessException ex) {
+            return sessionFactRejection(conversationId, ex);
+        } catch (IllegalArgumentException ex) {
+            return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST, "查询参数不合法"));
+        } catch (AiStateUnavailableException ex) {
+            return retryableUnavailable(false);
+        }
+    }
+
+    @GetMapping(value = "/conversations/{conversationId}/stream",
+            produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public ResponseEntity<?> conversationStream(@PathVariable String conversationId,
+                                                @RequestParam(name = "cursor", defaultValue = "0") long cursor,
+                                                @RequestParam(name = "limit", defaultValue = "100") int limit,
+                                                @RequestParam(name = "expectedVersion", required = false) Long expectedVersion,
+                                                @RequestParam(name = "expectedRunId", required = false) String expectedRunId,
+                                                HttpServletResponse response) {
+        if (StringUtils.isBlank(conversationId)) {
+            return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST, "conversationId 不能为空"));
+        }
+        ConversationEventStore events = this.conversationEventStore;
+        ConversationEventStreamService streams = this.conversationEventStreamService;
+        if (events == null || streams == null) {
+            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
+        }
+        try {
+            ReplayPage page = events.replay(conversationId, cursor, limit, expectedVersion, expectedRunId);
+            ResponseEntity<?> rejection = conversationStreamRejection(page);
+            if (rejection != null) {
+                return rejection;
+            }
+            SseEmitter emitter = streams.open(conversationId, RequestContextUtils.currentOrNull(), cursor, limit,
+                    expectedVersion, expectedRunId, page);
+            if (response != null) {
+                response.setContentType(MediaType.TEXT_EVENT_STREAM_VALUE);
+                response.setHeader(HEADER_HIGH_SEQ, Long.toString(page.highSeq()));
+            }
+            return ResponseEntity.ok()
+                    .contentType(MediaType.TEXT_EVENT_STREAM)
+                    .header(HEADER_HIGH_SEQ, Long.toString(page.highSeq()))
+                    .body(emitter);
+        } catch (ConversationFinalizingException ex) {
+            return retryableUnavailable(true);
+        } catch (FactAccessException ex) {
+            return sessionFactRejection(conversationId, ex);
+        } catch (IllegalArgumentException ex) {
+            return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST, "查询参数不合法"));
+        } catch (AiStateUnavailableException ex) {
+            return retryableUnavailable(false);
+        }
+    }
+
+    /**
+     * 无响应句柄重载（测试/内部直调）；HTTP 路径仍通过带 {@link HttpServletResponse} 的方法写响应头。
+     */
+    public ResponseEntity<?> conversationStream(String conversationId, long cursor, int limit,
+                                                Long expectedVersion, String expectedRunId) {
+        return conversationStream(conversationId, cursor, limit, expectedVersion, expectedRunId, null);
+    }
+
+    /**
+     * 会话事件流建立前的 ReplayPage 状态协议：OK 建流；稳态失配/版本或 run 失配统一
+     * 503+Retry-After 且不返回 X-High-Seq；cursor 越界/归档缺口返回 409 冲突页（同样无头）。
+     */
+    private static ResponseEntity<?> conversationStreamRejection(ReplayPage page) {
+        if (page.status() == ReplayPage.ReplayStatus.OK) {
+            return null;
+        }
+        if (page.status() == ReplayPage.ReplayStatus.ARCHIVE_GAP
+                || page.status() == ReplayPage.ReplayStatus.CURSOR_AHEAD) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(page);
+        }
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.RETRY_AFTER,
+                        String.valueOf(ConversationFinalizingException.RETRY_AFTER_SECONDS))
+                .body(page);
+    }
+
+    @GetMapping("/conversations/{conversationId}/feedback")
+    public ResponseEntity<?> conversationFeedback(@PathVariable String conversationId) {
+        if (StringUtils.isBlank(conversationId)) {
+            return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST, "conversationId 不能为空"));
+        }
+        ConversationFactStore store = this.conversationFactStore;
+        if (store == null) {
+            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
+        }
+        try {
+            Map<String, Integer> ratings = store.readFeedbackRatings(conversationId);
+            renewSessionActivity(conversationId, null);
+            return ResponseEntity.ok(ratings);
+        } catch (FactAccessException ex) {
+            return sessionFactRejection(conversationId, ex);
+        } catch (AiStateUnavailableException ex) {
+            return retryableUnavailable(false);
+        }
+    }
+
+    private ResponseEntity<?> retryableUnavailable(boolean finalizing) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("code", ErrorCodes.AI_REDIS_UNAVAILABLE);
+        body.put("message", finalizing ? "正在收尾，可稍后刷新" : "AI 服务暂不可用，请稍后重试。");
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.RETRY_AFTER,
+                        String.valueOf(ConversationFinalizingException.RETRY_AFTER_SECONDS))
+                .body(body);
+    }
+
     // ── 对话内赞踩反馈（R2：每会话 Redis HASH；无列表/GET） ──
 
     private static final int FEEDBACK_ID_MAX_CHARS = 64;
@@ -3925,14 +3460,6 @@ public class AiController {
                 errorBody(ErrorCodes.BAD_REQUEST, "会话不存在或已过期，反馈未保存"));
     }
 
-    private static String safeFeedbackExcerpt(String excerpt) {
-        if (excerpt == null) {
-            return null;
-        }
-        String safe = ExcerptGuard.isSensitive(excerpt) ? "[已隐去]" : excerpt;
-        return graphemeLeft(safe, 200);
-    }
-
     /**
      * 取不超过 {@code maxCodeUnits} 的最近 grapheme 边界，避免截断代理对、组合字符或 ZWJ 序列。
      */
@@ -3961,7 +3488,7 @@ public class AiController {
         Object ratingRaw = body.get("rating");
         Integer rating = ratingOf(ratingRaw);
         return new FeedbackInput(stringOf(body.get("messageId")), stringOf(body.get("sessionId")), rating,
-                stringOf(body.get("reason")), stringOf(body.get("excerpt")));
+                stringOf(body.get("reason")));
     }
 
     /**
@@ -3983,7 +3510,7 @@ public class AiController {
         }
     }
 
-    private record FeedbackInput(String messageId, String sessionId, Integer rating, String reason, String excerpt) {
+    private record FeedbackInput(String messageId, String sessionId, Integer rating, String reason) {
     }
 
     private static String stringOf(Object value) {

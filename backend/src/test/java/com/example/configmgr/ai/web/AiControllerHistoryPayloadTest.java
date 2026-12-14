@@ -129,33 +129,6 @@ class AiControllerHistoryPayloadTest {
 	}
 
 	/**
-	 * 批次2 / AR-01 第 5 条：压缩摘要按“系统/助手消息”呈现，<b>不冒充用户原话</b>。
-	 * 夹具直接给 controller 原始 assistant entry（摘要文本 + reasoning + 内部 metadata），
-	 * 由生产读侧决定是否暴露；ToC 载荷不得出现 technical synthetic/reasoningContent/compactedFrom。
-	 */
-	@Test
-	void syntheticSummaryIsPresentedAsAssistantInsteadOfAUserMessage() throws Exception {
-		AssistantMessage summary = AssistantMessage.builder()
-			.content(com.example.configmgr.ai.context.RollingSummarizer.SUMMARY_PREFIX)
-			.properties(Map.of("origin", "COMPACTION_SUMMARY", SyntheticMessages.COMPACTED_FROM, 42,
-					ResilientChatService.REASONING_METADATA_KEY, "压缩过程的内部思考"))
-			.build();
-		UserMessage real = new UserMessage("真的问题");
-		seedB1(List.of(summary, real));
-
-		this.mockMvc.perform(get("/api/ai/history/1001"))
-			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.data.messages[0].type").value("ASSISTANT"))
-			.andExpect(jsonPath("$.data.messages[0].text").value(com.example.configmgr.ai.context.RollingSummarizer.SUMMARY_PREFIX))
-			.andExpect(jsonPath("$.data.messages[0].synthetic").doesNotExist())
-			.andExpect(jsonPath("$.data.messages[0].origin").doesNotExist())
-			.andExpect(jsonPath("$.data.messages[0].reasoningContent").doesNotExist())
-			.andExpect(jsonPath("$.data.messages[0].compactedFrom").doesNotExist())
-			.andExpect(jsonPath("$.data.messages[1].type").value("USER"))
-			.andExpect(jsonPath("$.data.messages[1].text").value("真的问题"));
-	}
-
-	/**
 	 * AR-12（只写不跑）：历史 assistant 已有的 {@code metadata.reasoningContent} 原样透出；
 	 * 只读展示，不透出计时（即使 metadata 里恰好有 {@code startedAt/endedAt} 也不下发）。
 	 */
@@ -173,30 +146,6 @@ class AiControllerHistoryPayloadTest {
 			.andExpect(jsonPath("$.data.messages[0].reasoningContent").value("先看任务再决定"))
 			.andExpect(jsonPath("$.data.messages[0].startedAt").doesNotExist())
 			.andExpect(jsonPath("$.data.messages[0].endedAt").doesNotExist());
-	}
-
-	/**
-	 * AR-12 synthetic 守卫（只写不跑）：压缩摘要/收尾提示按助手消息呈现，ToC 载荷不暴露
-	 * 技术 {@code synthetic} 字段；即使其 metadata 带 {@code reasoningContent}，也不得借本字段透出；
-	 * 其他内部 metadata（如 {@code compactedFrom}）同样不进入载荷。
-	 */
-	@Test
-	void syntheticEntryDoesNotExposeReasoningOrInternalMetadata() throws Exception {
-		AssistantMessage synthetic = AssistantMessage.builder()
-			.content(com.example.configmgr.ai.context.RollingSummarizer.SUMMARY_PREFIX)
-			.properties(Map.of("origin", "COMPACTION_SUMMARY", SyntheticMessages.COMPACTED_FROM, 42,
-					ResilientChatService.REASONING_METADATA_KEY, "压缩过程的内部思考"))
-			.build();
-		seedB1(List.of(synthetic));
-
-		this.mockMvc.perform(get("/api/ai/history/1001"))
-			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.data.messages[0].type").value("ASSISTANT"))
-			.andExpect(jsonPath("$.data.messages[0].text").value(com.example.configmgr.ai.context.RollingSummarizer.SUMMARY_PREFIX))
-			.andExpect(jsonPath("$.data.messages[0].synthetic").doesNotExist())
-			.andExpect(jsonPath("$.data.messages[0].origin").doesNotExist())
-			.andExpect(jsonPath("$.data.messages[0].reasoningContent").doesNotExist())
-			.andExpect(jsonPath("$.data.messages[0].compactedFrom").doesNotExist());
 	}
 
 	/**

@@ -16,7 +16,6 @@ import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import type { ChatMessage, ToolPart } from '@/types/ai'
 import {
-  HISTORY_PAGE_SIZE,
   LOCK_PROBE_ATTEMPTS,
   LOCK_PROBE_RETRY_MS,
   OWNERSHIP_CHANNEL_NAME,
@@ -48,7 +47,8 @@ const api = vi.hoisted(() => ({
   deleteHistory: vi.fn(),
   frontendToolResult: vi.fn(),
   feedbackSubmit: vi.fn(),
-  confirm: vi.fn()
+  confirm: vi.fn(),
+  conversationSnapshot: vi.fn()
 }))
 
 vi.mock('@/api/ai', () => ({ aiApi: api }))
@@ -606,7 +606,7 @@ describe('RC-4：复制页签三层握手（pageId + Web Locks + BroadcastChanne
     expect(store.sessionId).toBe('9404')
     expect(store.tabOwnership).toBe('owner')
     expect(sessionStorage.getItem(sessionIdStorageKey())).toBe('9404')
-    expect(api.history).toHaveBeenCalledWith('9404', { latest: HISTORY_PAGE_SIZE })
+    expect(api.conversationSnapshot).toHaveBeenCalledWith('9404')
     expect(locks.isHeld(sessionLockName('9404'))).toBe(true)
     // 静默接手：不新增提示，也不删原会话的后端记忆
     expect(store.notice).toBeNull()
@@ -631,7 +631,7 @@ describe('RC-4：复制页签三层握手（pageId + Web Locks + BroadcastChanne
 
     expect(store.sessionId).toBe(ownSession)
     expect(store.tabOwnership).toBe('owner')
-    expect(api.history.mock.calls.map((call) => call[0])).not.toContain('9405')
+    expect(api.conversationSnapshot.mock.calls.map((call) => call[0])).not.toContain('9405')
   })
 
   it('③ 复制页签已产生内容 ⇒ 不接手（不把用户眼前内容换掉）', async () => {

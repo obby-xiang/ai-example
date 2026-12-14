@@ -80,7 +80,7 @@ public class WebConfig implements WebMvcConfigurer {
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"));
         config.setAllowedHeaders(List.of("*"));
         config.setExposedHeaders(List.of(AiController.HEADER_ARCHIVE_TRIMMED, AiController.HEADER_ARCHIVE_FROM,
-                AiController.HEADER_ARCHIVE_TO));
+                AiController.HEADER_ARCHIVE_TO, AiController.HEADER_HIGH_SEQ));
         config.setAllowCredentials(true);
         config.setMaxAge(3600L);
         return config;

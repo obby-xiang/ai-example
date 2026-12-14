@@ -132,7 +132,6 @@ describe('B1 裁决 8：挂起收流 = 正常收尾（不判断流）', () => {
     const assistant = store.messages.find((message) => message.role === 'assistant') as ChatMessage
     expect(assistant.done).toBe(false)
     expect(store.pendingToolCall?.toolCallId).toBe('c1')
-    expect(store.runSeq['run-1']).toBe('2')
   }, 20_000)
 
   it('普通断流（无挂起）仍落断流事实：统一恢复条可见（负控制）', async () => {
@@ -160,135 +159,6 @@ describe('B1 裁决 8：挂起收流 = 正常收尾（不判断流）', () => {
     expect(assistant.done).toBe(true)
     expect(assistant.interrupted).toBe(true)
   }, 20_000)
-})
-
-describe('B1 裁决 9：决策 POST 成功后带 lastSeq 重连收流', () => {
-  async function suspendedStore() {
-    const { useAiStore } = await import('@/stores/ai')
-    const store = useAiStore()
-    api.chat.mockImplementation(async (
-      _request: unknown,
-      handlers?: {
-        onFrame?: (frame: unknown) => void
-        onClose?: (info: { terminal: boolean; suspended?: boolean; reconnects: number; reason?: string }) => void
-      }
-    ) => {
-      handlers?.onFrame?.({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
-      handlers?.onFrame?.({
-        type: 'confirm_request',
-        runId: 'run-1',
-        toolCallId: 'c1',
-        name: 'start_export',
-        args: '{"taskId":7}',
-        seq: '5'
-      })
-      handlers?.onClose?.(emitSuspendThenClose())
-    })
-    await store.send('导出')
-    return store
-  }
-
-  it('confirm() 成功 → 以 runSeq 锚点重连（续写原宿主消息，不新起气泡）', async () => {
-    const store = await suspendedStore()
-    const before = store.messages.length
-    expect(store.suspended).toBe(true)
-
-    await store.confirm(true, undefined, 'c1')
-
-    expect(api.confirm).toHaveBeenCalledWith(
-      expect.objectContaining({ runId: 'run-1', toolCallId: 'c1', approved: true }),
-      expect.objectContaining({ headers: expect.any(Object) })
-    )
-    expect(api.reattachRun).toHaveBeenCalledTimes(1)
-    const [runId, , options] = api.reattachRun.mock.calls[0] as [string, unknown, { lastSeq?: number }]
-    expect(runId).toBe('run-1')
-    expect(options.lastSeq).toBe('5') // lastSeq 锚定 = 已收到的最大帧序号
-    expect(store.messages.length).toBe(before) // 不新起助手气泡
-    expect(store.loading).toBe(true) // 重连期 loading 复置
-  })
-
-  it('submitGenerativeForm() 成功 → 同样带 lastSeq 重连', async () => {
-    const { useAiStore } = await import('@/stores/ai')
-    const store = useAiStore()
-    api.chat.mockImplementation(async (
-      _request: unknown,
-      handlers?: {
-        onFrame?: (frame: unknown) => void
-        onClose?: (info: { terminal: boolean; suspended?: boolean; reconnects: number; reason?: string }) => void
-      }
-    ) => {
-      handlers?.onFrame?.({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
-      handlers?.onFrame?.({
-        type: 'frontend_tool_request',
-        runId: 'run-1',
-        toolCallId: 'gf-1',
-        name: 'generative_form',
-        args: JSON.stringify({ form: {
-        purpose: 'SELECT_DEFINITIONS',
-        fields: [{
-          key: 'defCodes', label: '配置项', type: 'multi_select', required: true,
-          options: [{value: 'A', label: '甲'}]
-        }]
-      } }),
-        seq: '7'
-      })
-      handlers?.onClose?.(emitSuspendThenClose())
-    })
-    await store.send('填表')
-    expect(store.activeForm?.toolCallId).toBe('gf-1')
-    const before = store.messages.length
-
-    await store.submitGenerativeForm({ defCodes: ['A'] })
-
-    expect(api.frontendToolResult).toHaveBeenCalledWith(
-      expect.objectContaining({ runId: 'run-1', toolCallId: 'gf-1' }),
-      expect.objectContaining({ headers: expect.any(Object) })
-    )
-    expect(api.reattachRun).toHaveBeenCalledTimes(1)
-    const [runId, , options] = api.reattachRun.mock.calls[0] as [string, unknown, { lastSeq?: number }]
-    expect(runId).toBe('run-1')
-    expect(options.lastSeq).toBe('7')
-    expect(store.messages.length).toBe(before)
-  })
-
-  it('cancelGenerativeForm() 成功 → 同样带 lastSeq 重连（回灌共用入口）', async () => {
-    const { useAiStore } = await import('@/stores/ai')
-    const store = useAiStore()
-    api.chat.mockImplementation(async (
-      _request: unknown,
-      handlers?: {
-        onFrame?: (frame: unknown) => void
-        onClose?: (info: { terminal: boolean; suspended?: boolean; reconnects: number; reason?: string }) => void
-      }
-    ) => {
-      handlers?.onFrame?.({ type: 'start', runId: 'run-1', sessionId: store.sessionId, seq: '1' })
-      handlers?.onFrame?.({
-        type: 'frontend_tool_request',
-        runId: 'run-1',
-        toolCallId: 'gf-1',
-        name: 'generative_form',
-        args: JSON.stringify({ form: {
-        purpose: 'SELECT_DEFINITIONS',
-        fields: [{
-          key: 'defCodes', label: '配置项', type: 'multi_select', required: true,
-          options: [{value: 'A', label: '甲'}]
-        }]
-      } }),
-        seq: '3'
-      })
-      handlers?.onClose?.(emitSuspendThenClose())
-    })
-    await store.send('填表')
-
-    await store.cancelGenerativeForm()
-
-    expect(api.frontendToolResult).toHaveBeenCalledWith(
-      expect.objectContaining({ cancelled: true }),
-      expect.objectContaining({ headers: expect.any(Object) })
-    )
-    const [, , options] = api.reattachRun.mock.calls[0] as [string, unknown, { lastSeq?: number }]
-    expect(options.lastSeq).toBe('3')
-  })
 })
 
 describe('B1 裁决 10：挂起中停止按钮可见 + 停止收口', () => {
@@ -401,7 +271,7 @@ describe('B1：sse.ts 不再为挂起收流自动重连', () => {
     }
   })
 
-  it('普通断流（无卡面请求帧）仍走自动重挂（负控制）', async () => {
+  it('普通断流（无卡面请求帧）不再走旧 per-run 自动重挂（旧协议已删除）', async () => {
     const { streamChat } = await import('@/api/sse')
     const requestedUrls: string[] = []
     const originalFetch = globalThis.fetch
@@ -430,11 +300,10 @@ describe('B1：sse.ts 不再为挂起收流自动重连', () => {
         { signal: controller.signal }
       )
       await flushPromises()
-      const reattachUrls = requestedUrls.filter((url) => url.includes('/api/ai/events/') && !url.includes('probe=1'))
-      expect(reattachUrls).toHaveLength(1) // 断流 ⇒ 自动重挂（既有行为不变）
-      expect(reattachUrls[0]).toContain('/api/ai/events/run-1?lastSeq=1')
+      const reattachUrls = requestedUrls.filter((url) => url.includes('/api/ai/events/'))
+      expect(reattachUrls).toHaveLength(0)
       controller.abort()
-      void pending
+      await pending
     }
     finally {
       globalThis.fetch = originalFetch
@@ -554,10 +423,9 @@ describe('B1 收口修 C-1：慢前端工具晚于挂起收流返回仍回灌', 
     await flushPromises()
     expect(store.suspended).toBe(true)
 
-    // 决策成功 ⇒ 带 lastSeq 重连（resumeSnapshotStream 换了新的 AbortController）
+    // 决策成功后旧工具执行链仍保持同一轮现场（新协议不重挂旧 per-run 连接）
     await store.confirm(true, undefined, 'c1')
-    expect(api.reattachRun).toHaveBeenCalledTimes(1)
-    expect(store.loading).toBe(true)
+    expect(api.reattachRun).not.toHaveBeenCalled()
 
     deferred.resolve(OK_EXECUTION)
     await flushPromises()

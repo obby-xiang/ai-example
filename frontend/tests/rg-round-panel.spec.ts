@@ -26,7 +26,8 @@ const api = vi.hoisted(() => ({
   feedbackSubmit: vi.fn(),
   confirm: vi.fn(),
   cancel: vi.fn(),
-  deleteHistory: vi.fn()
+  deleteHistory: vi.fn(),
+  conversationSnapshot: vi.fn()
 }))
 
 vi.mock('@/api/ai', () => ({ aiApi: api }))
@@ -130,6 +131,8 @@ describe('批G · G5：删除「一键重挂」（横幅 / 占位文案 / runId 
     expect(text).not.toContain('正在重挂')
     expect(text).not.toContain('本轮未开始')
     expect(wrapper.find('[data-testid="alert-busy-conflict"]').exists()).toBe(false)
+    store.notice = null
+    await wrapper.vm.$nextTick()
     wrapper.unmount()
   })
 })
@@ -158,25 +161,24 @@ describe('批G · G6：在途轮输入框可输入、发送零响应（零提示
 })
 
 describe('批G · G8：刷新后在途轮恢复停止入口', () => {
-  it('RUNNING 快照恢复后（静默续收中）停止按钮出现，点击即取消该轮', async () => {
-    api.runsCurrent.mockResolvedValue({
-      found: true, runId: 'run-g8', snapshotStatus: 'RUNNING', pendingEntries: [],
-      unresolvedExternal: [], awaitingExternal: false, coveredSeq: '3'
-    })
-    // 权威恢复读 ui-snapshot（不再从 runs/current 条目重建）：RUNNING 快照给一段可续写正文。
-    api.uiSnapshot.mockResolvedValue({
-      runId: 'run-g8',
-      runEpoch: '1',
-      snapshotVersion: '1',
-      coveredSeq: '3',
-      status: 'RUNNING',
-      parts: [{ kind: 'text', text: '半截正文', seq: '3' }],
-      pending: []
-    })
+  it('RUNNING 会话快照恢复后（静默续收中）停止按钮出现，点击即取消该轮', async () => {
+    api.conversationSnapshot.mockImplementation(async (conversationId: string) => ({
+      conversationId,
+      version: 1,
+      coveredSeq: 3,
+      activeRunId: 'run-g8',
+      runStatus: 'RUNNING',
+      messages: [{
+        messageId: 'assistant-run-g8',
+        role: 'ASSISTANT',
+        status: 'STREAMING',
+        parts: [{ partId: 'p-1', kind: 'text', payload: '半截正文', open: true, closed: false }],
+        metadata: { runId: 'run-g8' }
+      }],
+      pendingCards: []
+    }))
 
     const { wrapper, store } = await mountPanel()
-    // 恢复链在 onMounted 里逐段 await（目录门 → 所有权 → 历史 → runs/current 快照）：
-    // 只等一拍 nextTick 会读到"恢复还没落地"的中间态，故按微任务全部落定的口径等待
     await flushPromises()
     await wrapper.vm.$nextTick()
 

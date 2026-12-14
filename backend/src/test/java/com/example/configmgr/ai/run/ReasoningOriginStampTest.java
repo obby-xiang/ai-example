@@ -245,7 +245,7 @@ class ReasoningOriginStampTest {
 		snapshot.setCreatedAtMs(now);
 		snapshot.setTurnStartedAtMs(now - 1L);
 		this.store.save(snapshot);
-		UiSnapshotTestWiring.seedSnapshotForArchive(this.store, RUN_ID, 1L, 101L);
+
 	}
 
 	/** metadata 里的 providerId 可能经 JSON 往返为 Integer 或字符串 —— 断言统一按数值比。 */

@@ -5,7 +5,6 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.RedisAvailability;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.run.CancellationRegistry;
-import com.example.configmgr.ai.run.FrameStore;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
@@ -77,8 +76,6 @@ class AiControllerRunOwnershipTest {
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
-	private final FrameStore frameStore = mock(FrameStore.class);
-
 	private AiController controller;
 
 	private MockMvc mvc;
@@ -92,9 +89,6 @@ class AiControllerRunOwnershipTest {
 				mock(ConfirmGate.class), this.store, mock(RunRegistry.class), this.cancellations,
 				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), new AiProperties(),
 				mock(Environment.class), mock(JobWatchdog.class));
-		// 未知/他人轮的 404 判定要读归档末号：生产由 Spring 注入，轻装配必须补非空帧面。
-		when(this.frameStore.lastSeqIfKnown(anyString())).thenReturn(OptionalLong.of(0L));
-		ReflectionTestUtils.setField(this.controller, "frameStore", this.frameStore);
 		when(this.cancellations.cancel(anyString(), anyString()))
 			.thenReturn(new CancellationRegistry.CancelResult(true, false, RUN_ID));
 		when(this.cancellations.status(anyString())).thenReturn(java.util.Map.of());
@@ -113,15 +107,6 @@ class AiControllerRunOwnershipTest {
 	}
 
 	@Test
-	void eventsEndpointTreatsAnotherIdentitiesRunAsUnknown() throws Exception {
-		when(this.store.get(RUN_ID)).thenReturn(snapshot(2L, 202L));
-
-		this.mvc.perform(get("/api/ai/events/{runId}", RUN_ID).accept(MediaType.TEXT_EVENT_STREAM))
-			.andExpect(status().isNotFound())
-			.andExpect(jsonPath("$.code").value(ErrorCodes.UNKNOWN_RUN));
-	}
-
-	@Test
 	void pendingEndpointTreatsAnotherIdentitiesRunAsUnknown() throws Exception {
 		when(this.store.get(RUN_ID)).thenReturn(snapshot(2L, 202L));
 
@@ -134,11 +119,6 @@ class AiControllerRunOwnershipTest {
 
 	@Test
 	void malformedRunIdReturnsNotFound() throws Exception {
-		when(this.frameStore.lastSeqIfKnown(MALFORMED_RUN_ID)).thenReturn(OptionalLong.of(1L));
-
-		this.mvc.perform(get("/api/ai/events/{runId}", MALFORMED_RUN_ID).accept(MediaType.TEXT_EVENT_STREAM))
-			.andExpect(status().isNotFound())
-			.andExpect(jsonPath("$.code").value(ErrorCodes.UNKNOWN_RUN));
 		this.mvc.perform(post("/api/ai/cancel/{runId}", MALFORMED_RUN_ID))
 			.andExpect(status().isNotFound())
 			.andExpect(jsonPath("$.code").value(ErrorCodes.UNKNOWN_RUN));

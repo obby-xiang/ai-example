@@ -98,8 +98,6 @@ class RunStoreTouchTest {
 
 		assertThat(this.fake.expiry(RUN_KEY)).as("快照").isEqualTo(SESSION_TTL);
 		assertThat(this.fake.expiry(this.store.pendingKey(RUN_ID))).as("待决条目").isEqualTo(SESSION_TTL);
-		assertThat(this.fake.expiry(this.store.seqKey(RUN_ID))).as("已发放序号").isEqualTo(SESSION_TTL);
-		assertThat(this.fake.expiry(this.store.xeventsKey(RUN_ID))).as("事件日志 Stream").isEqualTo(SESSION_TTL);
 		assertThat(this.fake.expiry(this.store.sessionCurrentKey(SESSION_ID))).as("session → current 索引").isEqualTo(SESSION_TTL);
 		assertThat(this.fake.expiry(this.store.reqKey(RUN_ID))).as("req 位（L0 契约位）").isEqualTo(SESSION_TTL);
 		assertThat(this.fake.expiry(this.store.decidedKey(RUN_ID))).as("decided guard").isEqualTo(SESSION_TTL);

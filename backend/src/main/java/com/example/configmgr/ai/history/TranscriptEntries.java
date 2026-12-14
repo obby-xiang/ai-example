@@ -1,8 +1,8 @@
 package com.example.configmgr.ai.history;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
-import com.example.configmgr.ai.context.ToolResultClearing;
 import com.example.configmgr.ai.observe.LogSampling;
+import com.example.configmgr.ai.tool.ToolResultPlaceholders;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.ToolOutcome;
@@ -37,12 +37,10 @@ import java.util.function.Predicate;
  * 把"一轮历史"投影成 transcript 条目（B2 的唯一投影口）。
  *
  * <p><b>工具原文的来源</b>：终态条目优先取 {@link PendingToolCall#getResultText()}（用户面原文），
- * 只有拿不到时才回落到历史里的 {@code responseData}，且<b>绝不</b>把 L1 占位符写进 transcript。
- * 这样即使 {@code chat:mem} 已被压缩/窗口改写成占位符，用户展示原文也不会被污染。
+ * 只有拿不到时才回落到历史里的 {@code responseData}，且<b>绝不</b>把清理占位符写进 transcript。
+ * 这样即使 {@code chat:mem} 已被清理/窗口改写成占位符，用户展示原文也不会被污染。
  *
- * <p><b>压缩摘要按内部来源保留</b>：只有 metadata 明确标记 {@code origin=COMPACTION_SUMMARY}
- * 才投影为 assistant，其他合成提示仍由 {@link SyntheticMessages#isSynthetic(Message)} 过滤。
- * 来源只存于转录条目，公开历史载荷不透出该来源或摘要的内部 reasoning。
+ * <p>合成内部提示由 {@link SyntheticMessages#isSynthetic(Message)} 过滤。
  */
 @Slf4j
 public final class TranscriptEntries {
@@ -167,10 +165,6 @@ public final class TranscriptEntries {
             if (message == null) {
                 continue;
             }
-            if (SyntheticMessages.isCompactionSummary(message)) {
-                out.add(compactionSummaryEntry(message, i, runId, turnStartedAtMs, atMs));
-                continue;
-            }
             if (SyntheticMessages.isSynthetic(message)) {
                 continue;
             }
@@ -214,14 +208,6 @@ public final class TranscriptEntries {
         String suffix = stableId == null || StringUtils.isBlank(String.valueOf(stableId))
                 ? String.valueOf(index) : String.valueOf(stableId);
         return entryId(runId, "assistant", "text-" + suffix);
-    }
-
-    private static TranscriptEntry compactionSummaryEntry(Message message, int index, String runId,
-                                                          long turnStartedAtMs, long atMs) {
-        return new TranscriptEntry(entryId(runId, "assistant", "text-" + index), "assistant", runId,
-                turnStartedAtMs, atMs, message.getText(), null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null)
-                .withOrigin(SyntheticMessages.ORIGIN_COMPACTION_SUMMARY);
     }
 
     public static String visibleReasoning(AssistantMessage assistant, List<TranscriptEntry.ToolCallView> calls,
@@ -742,10 +728,10 @@ public final class TranscriptEntries {
 
     private static String resultOf(PendingToolCall pending, String fallback) {
         if (pending != null && hasText(pending.getResultText())
-                && !ToolResultClearing.isAlreadyCleared(pending.getResultText())) {
+                && !ToolResultPlaceholders.isAlreadyCleared(pending.getResultText())) {
             return pending.getResultText();
         }
-        if (fallback == null || ToolResultClearing.isAlreadyCleared(fallback)) {
+        if (fallback == null || ToolResultPlaceholders.isAlreadyCleared(fallback)) {
             // 技术占位符不得进入用户展示历史；没有原文就宁可没有这一条（B3 会补节点，不补假原文）
             return null;
         }

@@ -88,8 +88,14 @@ public class GlobalExceptionHandler {
     public ResponseEntity<?> handleAiStateUnavailable(AiStateUnavailableException e, HttpServletRequest request) {
         log.warn("AI runtime dependency unavailable uri={}",
                 request == null ? null : request.getRequestURI(), e);
+        HttpHeaders headers = HttpHeaders.EMPTY;
+        if (e instanceof com.example.configmgr.ai.run.ConversationFinalizingException) {
+            headers = new HttpHeaders();
+            headers.set("Retry-After", String.valueOf(
+                    com.example.configmgr.ai.run.ConversationFinalizingException.RETRY_AFTER_SECONDS));
+        }
         return respond(HttpStatus.SERVICE_UNAVAILABLE, ErrorCodes.AI_REDIS_UNAVAILABLE,
-                "AI 服务暂不可用，请稍后重试。", null, request);
+                "AI 服务暂不可用，请稍后重试。", null, request, headers);
     }
 
     /**

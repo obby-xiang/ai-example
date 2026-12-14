@@ -85,7 +85,6 @@ async function freshStore() {
   store.stopping = false
   store.notice = null
   store.activeRunId = null
-  store.runSeq = {}
   store.historyLoaded = true
   store.lastRoundOutcome = 'ok'
   return store
@@ -183,22 +182,14 @@ describe('截断专项 · 实时流：done.truncated ⇒ 消息级标记', () =>
   })
 })
 
-describe('截断专项 · 历史恢复：additive truncated 保留且不与段级截断混淆', () => {
+describe('截断专项 · 历史条目映射：additive truncated 保留且不与段级截断混淆', () => {
   it('历史 ASSISTANT truncated=true ⇒ 消息级标记，文本段不带 truncated', async () => {
     const store = await freshStore()
-    store.sessionId = 's-trunc-history'
-    api.history.mockResolvedValue({
-      sessionId: 's-trunc-history',
-      count: 2,
-      messages: [
-        { type: 'USER', text: '写一段长回答' },
-        { type: 'ASSISTANT', text: '半截回答', truncated: true }
-      ]
-    })
-
-    await store.loadHistory()
-
-    const assistant = store.messages.find((message) => message.role === 'assistant') as ChatMessage
+    const messages = store.buildHistoryMessages([
+      { type: 'USER', text: '写一段长回答' },
+      { type: 'ASSISTANT', text: '半截回答', truncated: true }
+    ] as never, 0)
+    const assistant = messages.find((message) => message.role === 'assistant') as ChatMessage
     expect(assistant.truncated).toBe(true)
     const textPart = assistant.parts.find((part) => part.kind === 'text')
     expect(textPart?.kind === 'text' ? textPart.truncated : 'missing').toBeUndefined()
@@ -206,19 +197,11 @@ describe('截断专项 · 历史恢复：additive truncated 保留且不与段�
 
   it('历史旧载荷（无 truncated 键）⇒ 不产字段（"没说"不等于"没截断"）', async () => {
     const store = await freshStore()
-    store.sessionId = 's-trunc-history-old'
-    api.history.mockResolvedValue({
-      sessionId: 's-trunc-history-old',
-      count: 2,
-      messages: [
-        { type: 'USER', text: '问题' },
-        { type: 'ASSISTANT', text: '正常回答' }
-      ]
-    })
-
-    await store.loadHistory()
-
-    const assistant = store.messages.find((message) => message.role === 'assistant') as ChatMessage
+    const messages = store.buildHistoryMessages([
+      { type: 'USER', text: '问题' },
+      { type: 'ASSISTANT', text: '正常回答' }
+    ] as never, 0)
+    const assistant = messages.find((message) => message.role === 'assistant') as ChatMessage
     expect(assistant.truncated).toBeUndefined()
   })
 })

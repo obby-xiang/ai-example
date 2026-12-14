@@ -60,10 +60,7 @@ class TurnKeepaliveTest {
 		snapshot.setUserId(101L);
 		snapshot.setModelId("test-model");
 		this.store.save(snapshot);
-		this.out = new SseChatEmitter(RUN_ID, this.store, RunStoreFrameStore.of(this.store),
-				Runnable::run, com.example.configmgr.ai.config.AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
-				com.example.configmgr.ai.config.AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
-				com.example.configmgr.common.sse.SseWriteBudget.direct(), null, null, null);
+		this.out = new SseChatEmitter(RUN_ID, this.store, null, null, null);
 		this.wire = FrameWire.attachTo(this.out);
 		this.out.start(SESSION_ID);
 		this.scheduler = Executors.newScheduledThreadPool(1, runnable -> {
@@ -119,9 +116,6 @@ class TurnKeepaliveTest {
 		assertThat(beats).extracting(beat -> ((Number) beat.get("heartbeatSeq")).longValue())
 			.as("独立号空间自 1 起、逐拍递增")
 			.startsWith(1L);
-		assertThat(this.store.events(RUN_ID)).extracting(frame -> frame.get("type"))
-			.as("心跳不入业务归档")
-			.doesNotContain(FrameContract.HEARTBEAT);
 		// 业务帧仍是 1、2（start、done），心跳没有插进业务号
 		assertThat(frames.stream()
 			.filter(frame -> !FrameContract.HEARTBEAT.equals(FrameContract.type(frame)))

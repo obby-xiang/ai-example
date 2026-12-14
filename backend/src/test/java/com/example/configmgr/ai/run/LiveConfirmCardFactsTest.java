@@ -1,6 +1,7 @@
 package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.form.ExportStartForm;
@@ -50,8 +51,6 @@ class LiveConfirmCardFactsTest {
 
     private final RunStore store = mock(RunStore.class);
 
-    private final InMemoryFrameStore frames = new InMemoryFrameStore();
-
     private RequestContextUtils.SafeCloseable identity;
 
     private SseChatEmitter emitter;
@@ -59,11 +58,7 @@ class LiveConfirmCardFactsTest {
     @BeforeEach
     void setUp() {
         this.identity = RequestContextUtils.useContext(1L, 101L);
-        UiSnapshotTestWiring.readSnapshotsFrom(this.store, this.frames);
-        this.emitter = new SseChatEmitter(RUN_ID, this.store, this.frames, Runnable::run,
-                AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
-                AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
-                com.example.configmgr.common.sse.SseWriteBudget.direct(), new NoopWakeBus(), null, null);
+        this.emitter = new SseChatEmitter(RUN_ID, this.store, null, null, null);
     }
 
     @AfterEach
@@ -83,16 +78,17 @@ class LiveConfirmCardFactsTest {
         pending.setCardId("tool:call-live-7");
         pending.setCardVersion(7);
 
+        FrameWire wire = FrameWire.attachTo(this.emitter);
         this.emitter.confirmRequest(pending);
 
-        List<Map<String, Object>> archived = this.frames.readFrom(RUN_ID, 0L, 0);
-        assertThat(archived).hasSize(1);
-        assertThat(archived.getFirst())
+        List<Map<String, Object>> frames = wire.frames();
+        assertThat(frames).hasSize(1);
+        assertThat(frames.getFirst())
                 .as("实时首张确认卡必须携带真实 cardId/cardVersion（版本 7，不得固定为 1）")
                 .containsEntry("type", "confirm_request")
                 .containsEntry("toolCallId", "call-live-7")
                 .containsEntry("cardId", "tool:call-live-7")
-                .containsEntry("cardVersion", 7);
+                .containsEntry("cardVersion", 7L);
     }
 
     @Test
@@ -140,18 +136,16 @@ class LiveConfirmCardFactsTest {
         assertThat(pending.getCardVersion()).as("RunStore pending 必须由真实回填写入 cardVersion")
                 .isEqualTo(1);
 
-        SseChatEmitter realEmitter = new SseChatEmitter(RUN_ID, store, RunStoreFrameStore.of(store), Runnable::run,
-                AiProperties.Sse.DEFAULT_DELIVERY_QUEUE_CAPACITY,
-                AiProperties.ResultBudget.Ui.DEFAULT_MAX_FRAME_BYTES,
-                com.example.configmgr.common.sse.SseWriteBudget.direct(), new NoopWakeBus(), null, null);
+        SseChatEmitter realEmitter = new SseChatEmitter(RUN_ID, store, null, null, null);
+        FrameWire wire = FrameWire.attachTo(realEmitter);
         realEmitter.confirmRequest(pending);
 
-        List<Map<String, Object>> archived = RunStoreFrameStore.of(store).readFrom(RUN_ID, 0L, 0);
-        assertThat(archived).filteredOn(frame -> "confirm_request".equals(frame.get("type"))).singleElement()
+        List<Map<String, Object>> frames = wire.frames();
+        assertThat(frames).filteredOn(frame -> "confirm_request".equals(frame.get("type"))).singleElement()
                 .satisfies(frame -> assertThat(frame)
                         .containsEntry("toolCallId", toolCallId)
                         .containsEntry("cardId", "tool:" + toolCallId)
-                        .containsEntry("cardVersion", 1));
+                        .containsEntry("cardVersion", 1L));
     }
 
     private static void seedSuspendedRun(InMemoryRunStore store, MessageJsonCodec codec) {

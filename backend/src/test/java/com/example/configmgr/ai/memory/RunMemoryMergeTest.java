@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import com.example.configmgr.ai.context.ToolResultClearing;
+import com.example.configmgr.ai.tool.ToolResultPlaceholders;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -39,7 +39,7 @@ class RunMemoryMergeTest {
 
 	private static final int WINDOW = 40;
 
-	private static final String CLEARED_PLACEHOLDER = ToolResultClearing.PLACEHOLDER_TEXT;
+	private static final String CLEARED_PLACEHOLDER = ToolResultPlaceholders.PLACEHOLDER_TEXT;
 
 	@Test
 	void earlierRunConvergingAfterTheLaterOneKeepsBothBlocksInStartOrder() {
@@ -316,11 +316,11 @@ class RunMemoryMergeTest {
 		assertThat(texts(after)).containsExactly("旧会话问题", "T1", "", "B问", "B答");
 	}
 
-	/** 占位符前缀与清除生产方（{@code ToolResultClearing#PLACEHOLDER_PREFIX}）必须同源。 */
+	/** 占位符前缀与 {@code ToolResultPlaceholders} 必须同源。 */
 	@Test
 	void clearedPrefixMatchesTheProducerConstant() {
 		assertThat(RunMemoryMerge.CLEARED_TOOL_RESULT_PREFIX)
-			.isEqualTo(com.example.configmgr.ai.context.ToolResultClearing.PLACEHOLDER_PREFIX);
+			.isEqualTo(ToolResultPlaceholders.PLACEHOLDER_PREFIX);
 	}
 
 	/** 摘要的 metadata 键与压缩生产方（{@code ContextEstimator#COMPACTED_KEY}）必须同源。 */
@@ -515,7 +515,7 @@ class RunMemoryMergeTest {
 		return AssistantMessage.builder().content(text).build();
 	}
 
-	/** 压缩摘要（与 {@code RollingSummarizer} 写出的形态一致：UserMessage + {@code compacted=true}）。 */
+	/** 兼容的摘要前缀形态：UserMessage + {@code compacted=true}。 */
 	private static Message digest(String text) {
 		return UserMessage.builder().text(text).metadata(Map.of(RunMemoryMerge.COMPACTED_KEY, true)).build();
 	}

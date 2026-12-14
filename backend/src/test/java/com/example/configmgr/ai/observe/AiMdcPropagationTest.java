@@ -2,17 +2,31 @@ package com.example.configmgr.ai.observe;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.context.ContextSummaryClient;
+import com.example.configmgr.ai.context.SummaryRequest;
+import com.example.configmgr.ai.context.SummaryResult;
+import com.example.configmgr.ai.context.TestProviderRuntime;
+import com.example.configmgr.ai.context.ToolSchemaSnapshot;
 import com.example.configmgr.ai.exec.AiExecutorConfig;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.metadata.ChatResponseMetadata;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * MDC 跨线程传递用例（AI 可观测性专项·日志链路追踪批）。
@@ -20,7 +34,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>缺口来自两处真实边界，本类各用一条用例直证：
  * <ul>
  * <li>{@link AiMdcTaskDecorator} × {@code ThreadPoolTaskExecutor}（挂起池 / 续跑触发池）；</li>
- * <li>{@link ContextSummaryClient}：摘要请求跑在<b>虚拟线程池</b>里，MDC 同样不继承。</li>
+ * <li>{@link ContextSummaryClient}：摘要请求跑在<b>有界平台线程池</b>里，MDC 同样不继承。</li>
  * </ul>
  */
 class AiMdcPropagationTest {
@@ -86,20 +100,28 @@ class AiMdcPropagationTest {
 	}
 
 	@Test
-	void summaryCallRunsWithTheCallerAnchor() throws Exception {		AiProperties properties = new AiProperties();
+	void summaryCallRunsWithTheCallerAnchor() throws Exception {
+		AiProperties properties = new AiProperties();
 		AtomicReference<String> runIdSeenBySummary = new AtomicReference<>();
 		AtomicReference<String> sessionIdSeenBySummary = new AtomicReference<>();
-		ContextSummaryClient client = new ContextSummaryClient(properties, (system, user, runtime) -> {
+		ChatModel model = mock(ChatModel.class);
+		when(model.call(any(Prompt.class))).thenAnswer(invocation -> {
 			runIdSeenBySummary.set(MDC.get(AiTrace.RUN_ID));
 			sessionIdSeenBySummary.set(MDC.get(AiTrace.SESSION_ID));
-			return "<conversation_summary>摘要</conversation_summary>";
+			AssistantMessage output = new AssistantMessage(
+					"目标与约束：A\n已完成动作：B\n未完成与 pending：C\n关键事实与数字：D\n下一步建议：E");
+			return new ChatResponse(List.of(new Generation(output)),
+					ChatResponseMetadata.builder().model("turn-model").build());
 		});
+		ContextSummaryClient client = new ContextSummaryClient(properties);
 		try {
 			AiTrace.bind(RUN_ID, SESSION_ID);
+			SummaryRequest request = new SummaryRequest("系统", ToolSchemaSnapshot.empty(), "业务",
+					null, List.of("材料"), "五段摘要指令");
 
-			assertThat(client.summarize("系统", "请压缩", com.example.configmgr.ai.context.TestProviderRuntime.runtime()))
-				.isEqualTo("摘要");
+			SummaryResult result = client.summarize(request, TestProviderRuntime.runtime("turn-model", model));
 
+			assertThat(result.content()).contains("目标与约束");
 			assertThat(runIdSeenBySummary.get()).as("摘要旁路线程同样带着这一轮的锚点").isEqualTo(RUN_ID);
 			assertThat(sessionIdSeenBySummary.get()).isEqualTo(SESSION_ID);
 		}

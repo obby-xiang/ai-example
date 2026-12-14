@@ -46,7 +46,7 @@ class AiControllerErrorBodyLocaleTest {
     }
 
     private Map<String, Object> body() {
-        return (Map<String, Object>) this.controller.runsCurrent(null).getBody();
+        return (Map<String, Object>) this.controller.history("bad", null, null).getBody();
     }
 
     @Test

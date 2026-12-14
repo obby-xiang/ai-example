@@ -4,8 +4,6 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.tenant.LocalRunKey;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tool.ToolResultLimiter;
-import com.example.configmgr.common.sse.SseWriteBudget;
-import com.example.configmgr.common.sse.SseWriteResource;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ObjectUtils;
@@ -17,7 +15,6 @@ import org.springframework.stereotype.Component;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -87,51 +84,14 @@ public class RunRegistry {
 
     private final AiProperties properties;
 
-    /**
-     * 本注册表创建写出器时使用的投递执行器。
-     *
-     * <p>
-     * <b>口径（S2-1 修复批）</b>：Spring 装配注入 {@link AiSseDeliveryResource}，用其有界投递池
-     * （异步，快慢订阅者隔离）；未注入资源的非 Spring/单测路径<b>固定同步直执</b>，
-     * 不读任何进程级池 —— 进程级池一旦被 {@code @SpringBootTest} 装配，该路径就会由"同步直执"
-     * 悄悄变异步投递，同一 JVM 内出现测试顺序相关竞态（帧序用例要求"发完即到"）。
-     */
-    private final Executor deliveryExecutor;
+    private final ConversationEventStore conversationEvents;
 
-    /**
-     * 写出<b>超时预算</b>（包②：SSE 写侧超时预算）。
-     *
-     * <p>
-     * 口径与投递执行器一致（S2-1）：Spring 生产装配注入共享 {@link SseWriteResource}，
-     * 用其写池/调度器 + {@code app.ai.sse.write-timeout}；显式不传资源的非 Spring/单测路径固定
-     * {@link SseWriteBudget#direct()} —— 不引用任何进程级池，避免"同一 JVM 内测试顺序相关"。
-     */
-    private final SseWriteBudget writeBudget;
-
-    /**
-     * Spring 管理的 AI SSE 投递池 / attach 保活资源；{@code null} = 非 Spring 装配（同步直执、无保活）。
-     */
-    private final AiSseDeliveryResource sseDeliveryResource;
+    private final ConversationSnapshotProjector conversationProjector;
 
     /**
      * G5：模型侧裁剪器（null = 不标注模型侧视图）。
      */
     private final ToolResultLimiter resultLimiter;
-
-    /**
-     * B23L1 批①：事件日志（Spring 装配路径恒为 {@link RedisFrameStore}）。
-     */
-    private final FrameStore frames;
-
-    /**
-     * B23L1 批①：唤醒发布面。
-     */
-    private final FrameWakeBus wakeBus;
-
-    /**
-     * B23L1 批①：唤醒订阅面（按连接 subscribe/unsubscribe）。
-     */
-    private final FrameWakeListener wakeListener;
 
     /**
      * 生产装配（G5 起多注入模型侧裁剪器）：{@code tool_result} 帧据此挂上"模型视图是否被截断"。
@@ -145,41 +105,18 @@ public class RunRegistry {
      * 没有"装配期打开/关闭身份闸"的开关。
      */
     @Autowired
-    public RunRegistry(RunStore store, AiProperties properties, FrameStore frames,
-                       FrameWakeBus wakeBus, FrameWakeListener wakeListener, ToolResultLimiter resultLimiter,
-                       SseWriteResource writeResource, AiSseDeliveryResource sseDeliveryResource) {
+    public RunRegistry(RunStore store, AiProperties properties, ConversationEventStore conversationEvents,
+                       ConversationSnapshotProjector conversationProjector, ToolResultLimiter resultLimiter) {
         this.store = store;
         this.properties = properties;
-        this.frames = java.util.Objects.requireNonNull(frames, "Event log FrameStore must not be null");
-        this.wakeBus = wakeBus;
-        this.wakeListener = wakeListener;
-        // 轻装配/单测也要有模型侧标注：裁剪器是无状态、纯配置驱动的，
-        // 这里按同一份 AiProperties 现造一个，判定与 Spring 注入的 bean 完全一致。
+        this.conversationEvents = conversationEvents;
+        this.conversationProjector = conversationProjector;
         this.resultLimiter = resultLimiter != null || properties == null ? resultLimiter
                 : new ToolResultLimiter(properties);
-        this.sseDeliveryResource = sseDeliveryResource;
-        this.deliveryExecutor = sseDeliveryResource != null ? sseDeliveryResource.deliveryExecutor() : Runnable::run;
-        long writeTimeoutMillis = properties != null
-                ? properties.getSse().getWriteTimeout().toMillis()
-                : SseWriteBudget.DEFAULT_TIMEOUT_MILLIS;
-        this.writeBudget = writeResource != null ? writeResource.budget(writeTimeoutMillis) : SseWriteBudget.direct();
     }
 
-    /**
-     * 非 Spring/单测装配：不注入共享写资源，写预算固定 {@link SseWriteBudget#direct()}；投递同步直执。
-     */
-    public RunRegistry(RunStore store, AiProperties properties, FrameStore frames,
-                       FrameWakeBus wakeBus, FrameWakeListener wakeListener, ToolResultLimiter resultLimiter) {
-        this(store, properties, frames, wakeBus, wakeListener, resultLimiter, (AiSseDeliveryResource) null);
-    }
-
-    /**
-     * 显式注入 AI 投递资源的非 Spring 装配（单测/局部装配）；写预算仍为直执。
-     */
-    public RunRegistry(RunStore store, AiProperties properties, FrameStore frames,
-                       FrameWakeBus wakeBus, FrameWakeListener wakeListener, ToolResultLimiter resultLimiter,
-                       AiSseDeliveryResource sseDeliveryResource) {
-        this(store, properties, frames, wakeBus, wakeListener, resultLimiter, null, sseDeliveryResource);
+    public RunRegistry(RunStore store, AiProperties properties) {
+        this(store, properties, null, null, null);
     }
 
     /**
@@ -213,14 +150,8 @@ public class RunRegistry {
      * {@link AiSseDeliveryResource#attachKeepaliveScheduler()} 提供（单守护线程）。
      */
     private SseChatEmitter newEmitter(String runId, int queueCapacity, int maxFrameBytes) {
-        SseChatEmitter emitter = new SseChatEmitter(runId, this.store, this.frames,
-                this.deliveryExecutor, queueCapacity, maxFrameBytes, this.writeBudget, this.wakeBus,
-                this.wakeListener, this.resultLimiter);
-        if (this.sseDeliveryResource != null) {
-            emitter.enableAttachKeepalive(this.sseDeliveryResource.attachKeepaliveScheduler());
-        }
-        // 本轮身份始终必需：没有身份就不落档/不投递/不发布，由写出器按故障恢复处理。
-        return emitter;
+        return new SseChatEmitter(runId, this.store, this.conversationEvents, this.conversationProjector,
+                this.resultLimiter);
     }
 
     /**
@@ -238,18 +169,16 @@ public class RunRegistry {
      * 但仍返回完整键集，调用方无需判空。
      */
     public Map<String, Object> deliveryPoolMetrics() {
-        AiSseDeliveryResource resource = this.sseDeliveryResource;
         Map<String, Object> metrics = new LinkedHashMap<>();
-        metrics.put("poolSize", resource == null ? 0 : resource.getPoolSize());
-        metrics.put("active", resource == null ? 0 : resource.getActiveCount());
-        metrics.put("queueDepth", resource == null ? 0 : resource.getQueueDepth());
+        metrics.put("poolSize", 0);
+        metrics.put("active", 0);
+        metrics.put("queueDepth", 0);
         metrics.put("evicted", SseChatEmitter.evictedTotal());
-        metrics.put("writeTimeoutMs", resource == null
-                ? SseWriteBudget.DEFAULT_TIMEOUT_MILLIS : resource.getWriteTimeoutMillis());
-        metrics.put("writeTimeouts", SseWriteBudget.writeTimeouts());
-        metrics.put("writePoolMaxThreads", SseWriteBudget.DEFAULT_MAX_WRITER_THREADS);
-        metrics.put("writeSaturations", SseWriteBudget.saturations());
-        metrics.put("wakeDispatchSaturations", RedisFrameWakeBus.dispatchSaturations());
+        metrics.put("writeTimeoutMs", 0);
+        metrics.put("writeTimeouts", 0);
+        metrics.put("writePoolMaxThreads", 0);
+        metrics.put("writeSaturations", 0);
+        metrics.put("wakeDispatchSaturations", 0);
         return metrics;
     }
 
@@ -412,15 +341,6 @@ public class RunRegistry {
             }
             if (this.emitters.remove(key, entry)) {
                 emitter.complete();
-            }
-        }
-        if (this.frames != null) {
-            try {
-                this.frames.forget(runId);
-            } catch (RuntimeException ex) {
-                // 释放是"更好"，不是"更正确"的前提：簿记清不掉不能让终态出口失败。
-                log.warn("run archive bookkeeping release failed runId={} (terminal "
-                        + "state unaffected; expiry cleanup catches up)", runId, ex);
             }
         }
     }

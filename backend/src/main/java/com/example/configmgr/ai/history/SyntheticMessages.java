@@ -15,14 +15,9 @@ import java.util.Map;
 
 /**
  * synthetic 消息的统一元数据判据。内部指令使用明确的 origin、kind 和 messageId；
- * 正文只承载模型指令，不参与来源识别。压缩摘要使用当前生产的 compaction metadata。
+ * 正文只承载模型指令，不参与来源识别。
  */
 public final class SyntheticMessages {
-
-    /**
-     * RollingSummarizer 写在摘要消息 metadata 上的键。
-     */
-    public static final String COMPACTED_FROM = "compactedFrom";
 
     /**
      * 消息/转录条目的内部来源键，不进入公开历史载荷。
@@ -33,11 +28,6 @@ public final class SyntheticMessages {
      * 合成消息的内部来源值。
      */
     public static final String ORIGIN_SYNTHETIC = "SYNTHETIC";
-
-    /**
-     * 上下文压缩摘要的内部来源值。
-     */
-    public static final String ORIGIN_COMPACTION_SUMMARY = "COMPACTION_SUMMARY";
 
     /**
      * 合成消息类别键。
@@ -59,9 +49,7 @@ public final class SyntheticMessages {
      */
     public enum Kind {
 
-        COMPACTION("compaction"),
         STEP_LIMIT("step_limit"),
-        TURN_BUDGET("turn_budget"),
         CORRECTION("correction");
 
         private final String wire;
@@ -90,23 +78,12 @@ public final class SyntheticMessages {
     }
 
     /**
-     * 只按明确内部来源识别压缩摘要，不读取正文、标题或固定话术。
-     */
-    public static boolean isCompactionSummary(Message message) {
-        Map<String, Object> metadata = message == null ? null : message.getMetadata();
-        return metadata != null && Objects.equals(ORIGIN_COMPACTION_SUMMARY, metadata.get(ORIGIN));
-    }
-
-    /**
      * 返回明确标记的合成类别；缺少任一来源字段或只有相同正文的消息都不是新合成事实。
      */
     public static Kind kindOf(Message message) {
         Map<String, Object> metadata = message == null ? null : message.getMetadata();
         if (metadata == null) {
             return null;
-        }
-        if (isCompactionSummary(message) || metadata.containsKey(COMPACTED_FROM)) {
-            return Kind.COMPACTION;
         }
         if (ObjectUtils.notEqual(ORIGIN_SYNTHETIC, metadata.get(ORIGIN))
                 || !(metadata.get(MESSAGE_ID) instanceof String messageId) || StringUtils.isBlank(messageId)) {

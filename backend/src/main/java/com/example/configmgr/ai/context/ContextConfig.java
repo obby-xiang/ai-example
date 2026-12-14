@@ -10,17 +10,13 @@ import org.springframework.context.annotation.Configuration;
 import java.util.Objects;
 
 /**
- * 上下文能力的装配（计量 + 展示 + L1/L2/L3 + 熔断）。
+ * 上下文能力的装配（上限解析 + 摘要客户端）。
  *
  * <p>
  * <b>为什么单独一个 {@code @Configuration} 而不并进 {@code AiModelConfig}</b>：后者与模型配置
  * （逐请求模型选择）是<b>硬碰撞文件</b>。分母取数点
  * {@link ContextLimitResolver} 恰恰是"读对方 DB 列"的那一端，两边同时动同一个装配类必然 rebase 两次。
  * 因此这些 bean 全部落在这里，{@code AiModelConfig} 一行不改。
- *
- * <p>
- * 状态面使用同键形的 {@link RedisContextStateStore}，将写路径 strict read、version CAS 与字段级原子更新
- * 集中在一处；TTL 与身份键段保持既有语义。
  */
 @Configuration
 public class ContextConfig {
@@ -39,14 +35,8 @@ public class ContextConfig {
         });
     }
 
-    @Bean
-    public ContextCompactor contextCompactor(AiProperties properties, ContextLimitResolver contextLimitResolver,
-                                             ContextStateStore store, ObjectProvider<ContextSummaryClient> summaryClient) {
-        return new ContextCompactor(properties, contextLimitResolver, store, summaryClient.getIfAvailable());
-    }
-
     /**
-     * 摘要模型（L2 递归摘要用；摘要链最小统一：本轮同一供应商同一模型）。
+     * 摘要模型：本轮同一供应商同一模型。
      *
      * <p>
      * 走 {@link ContextSummaryClient#production}：每次调用的 provider/model/options 由本轮
@@ -56,11 +46,6 @@ public class ContextConfig {
     @Bean
     public ContextSummaryClient contextSummaryClient(AiProperties properties) {
         return ContextSummaryClient.production(properties);
-    }
-
-    @Bean
-    public ContextBreakdownService contextBreakdownService(ContextCompactor contextCompactor, ContextStateStore store) {
-        return new ContextBreakdownService(contextCompactor, store);
     }
 
     /**

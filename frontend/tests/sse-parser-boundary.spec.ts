@@ -14,12 +14,9 @@
  * 不改写既有断言。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createPinia, setActivePinia } from 'pinia'
-import { useAiStore } from '@/stores/ai'
-import { SseChunkParser, parseSseFrame, reconnectDelayMs, streamChat } from '@/api/sse'
+import { SseChunkParser, parseSseFrame, streamChat } from '@/api/sse'
 import type { SseStreamOptions } from '@/api/sse'
 import { frameSeq, type SseFrame } from '@/types/sse'
-import { frame, freshStore, textMessage } from './aie2e-helpers'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -244,75 +241,6 @@ describe('C2 帧序异常（跳号 / 回退 / 重复 / 双 runId 交错）', () 
     expect(frameSeq({ type: 'delta', seq: 5 } as unknown as SseFrame)).toBeNull()
   })
 
-  it('C2-02 seq 回退：lastSeq 取最大值（重挂只补最大号之后，不因回退重放）', async () => {
-    /**
-     * Task 4：reattach 从原生 `EventSource` 改为带身份头的 `fetch + ReadableStream`（原生
-     * EventSource 设不了身份头）⇒ 观测面随之从"EventSource 构造参数"换成"事件流请求的 URL"。
-     * 重连等待用 fake timers 压缩（口径同 `sse-watchdog.spec.ts`），不引入真实 sleep。
-     */
-    vi.useFakeTimers()
-    try {
-      const urls: string[] = []
-      vi.stubGlobal('fetch', vi.fn((input: string | URL) => {
-        const url = String(input)
-        urls.push(url)
-        if (url.startsWith('/api/ai/events/')) {
-          // 重挂连接：保持打开（本用例只断"补发锚点"，不断帧内容）
-          const response = {
-            ok: true,
-            status: 200,
-            headers: {
-              get: (name: string): string | null =>
-                name.toLowerCase() === 'content-type' ? 'text/event-stream' : null
-            },
-            body: new ReadableStream<Uint8Array>({ start() { /* 永不收流 */ } }),
-            json: async () => ({})
-          }
-          return Promise.resolve(response as unknown as Response)
-        }
-        return Promise.resolve({ ok: true, body: byteStream([
-          sseLine({ type: 'start', runId: 'run-r', seq: '5' })
-          + sseLine({ type: 'delta', runId: 'run-r', seq: '3', text: '回退' })
-        ]) })
-      }))
-      const controller = new AbortController()
-      const seen: SseFrame[] = []
-      const pending = streamChat(
-        { sessionId: 's-v3', message: 'q' } as never,
-        { onFrame: (incoming: SseFrame) => seen.push(incoming) },
-        { signal: controller.signal, random: () => 0 }
-      )
-      await vi.advanceTimersByTimeAsync(0) // 首连读完 2 帧、无终帧 ⇒ 排期退避
-      await vi.advanceTimersByTimeAsync(reconnectDelayMs(1, () => 0))
-      const events = urls.filter((url) => url.startsWith('/api/ai/events/'))
-      expect(events).toEqual(['/api/ai/events/run-r?lastSeq=5'])
-      controller.abort()
-      await vi.advanceTimersByTimeAsync(0)
-      await pending
-      expect(seen.map((item) => item.type)).toEqual(['start', 'delta'])
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('C2-03 重复 seq：store 层幂等（文本不重复累加、序号不回退）', () => {
-    // 本用例只验 store 状态机，不需要 freshStore 的 resetModules 模块图隔离；
-    // 新 Pinia 实例已提供独立 state。避免在 5s 用例超时内重付 stores/ai 的首次动态 import（2–5s）。
-    setActivePinia(createPinia())
-    const store = useAiStore()
-    store.sessionId = 's-dup'
-    store.messages = [textMessage('a-dup', 'assistant', '', { streaming: true, done: false })]
-
-    const delta = frame({ type: 'delta', runId: 'run-d', seq: '4', text: '不重复' })
-    store.handleFrame(delta)
-    store.handleFrame(delta)
-
-    expect(store.messages).toHaveLength(1)
-    expect(store.messages[0]?.content).toBe('不重复')
-    expect(store.runSeq['run-d']).toBe('4')
-    expect(store.messages[0]?.appliedSeqs).toEqual(['4'])
-  })
-
   it('C2-04 两个 runId 在同一连接交错：异轮帧不投递、异轮 done 不终结本轮', async () => {
     FakeEventSource.urls = []
     ;(globalThis as unknown as { EventSource: unknown }).EventSource = FakeEventSource
@@ -446,39 +374,4 @@ describe('集成位（streamChat + fetch mock ReadableStream）', () => {
     expect(info.terminal).toBe(true)
   })
 
-  it('I-02 低号迟到帧按有序增量闸门丢弃、重复 seq 幂等、后续增量照常应用、runSeq 取最大', async () => {
-    const store = await freshStore()
-    store.sessionId = 's-order'
-    store.messages = [textMessage('a-order', 'assistant', '', { streaming: true, done: false })]
-
-    store.handleFrame(frame({ type: 'delta', runId: 'run-o', seq: '5', text: 'A' }))
-    store.handleFrame(frame({ type: 'delta', runId: 'run-o', seq: '3', text: 'B3' }))
-    store.handleFrame(frame({ type: 'delta', runId: 'run-o', seq: '5', text: 'A' }))
-
-    // 解析层按到达序投递，store 只应用严格大于已应用锚点的 seq：
-    // 低号 3 被丢弃、重复 5 幂等；乱序覆盖或删除去重都会在这里失败。
-    expect(store.messages[0]?.content).toBe('A')
-    expect(store.messages[0]?.content).not.toContain('B3')
-    expect(store.messages[0]?.appliedSeqs).toEqual(['5'])
-    // 低号 3 与重复 5 均不得推进重挂锚点。
-    expect(store.runSeq['run-o']).toBe('5')
-
-    // 合法后续增量未被单调闸门误伤（允许跳号，不要求 +1）。
-    store.handleFrame(frame({ type: 'delta', runId: 'run-o', seq: '6', text: 'B6' }))
-    expect(store.messages[0]?.content).toBe('AB6')
-    expect(store.messages[0]?.appliedSeqs).toEqual(['5', '6'])
-    expect(store.runSeq['run-o']).toBe('6')
-  })
-
-  it('I-03 两个 runId 的序号账本相互独立（同一宿主上交错投递不串号）', async () => {
-    const store = await freshStore()
-    store.sessionId = 's-two'
-    store.messages = [textMessage('a-two', 'assistant', '', { streaming: true, done: false })]
-
-    store.handleFrame(frame({ type: 'delta', runId: 'run-A', seq: '5', text: 'A' }))
-    store.handleFrame(frame({ type: 'delta', runId: 'run-B', seq: '9', text: 'B' }))
-    store.handleFrame(frame({ type: 'delta', runId: 'run-A', seq: '6', text: 'A2' }))
-
-    expect(store.runSeq).toMatchObject({ 'run-A': '6', 'run-B': '9' })
-  })
 })

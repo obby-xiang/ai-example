@@ -112,6 +112,8 @@ function armGate(
   store.handleFrame({
     type: 'confirm_request',
     toolCallId,
+    cardId: `card:${toolCallId}`,
+    cardVersion: 1,
     name: 'start_export',
     args: '{"taskId":291}',
     atMs,

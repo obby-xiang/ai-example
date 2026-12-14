@@ -220,7 +220,6 @@ describe('2 · 准备中阶段条已退役', () => {
     store.loading = true
     store.sessionId = 'sess-toc'
     store.activeRunId = 'secret-run-id'
-    store.preparingRun = { runId: 'secret-run-id', startedAtMs: Date.now() - 4_000, elapsedMs: 4_000 }
 
     const wrapper = await mountPanel([buildMessage([{ kind: 'text', seg: 0, text: '', streaming: true }], null, true)])
     expect(wrapper.find('[data-testid="compaction-status"]').exists()).toBe(false)
@@ -433,7 +432,7 @@ describe('3 · 生成式表单提交后保留 submitting 只读态直到结局',
 describe('4 · 失效确认卡禁用批准与拒绝', () => {
   function pendingGate(): ChatMessage {
     return buildMessage(
-      [{ kind: 'tool', seg: 0, toolCallId: 'c1', name: 'start_export', kind2: 'CONFIRM', status: 'pending', args: '{"taskId":1}', requiresAction: true }],
+      [{ kind: 'tool', seg: 0, toolCallId: 'c1', cardId: 'card:c1', cardVersion: 1, name: 'start_export', kind2: 'CONFIRM', status: 'pending', args: '{"taskId":1}', requiresAction: true }],
       { toolCallId: 'c1', name: 'start_export', kind: 'CONFIRM', args: { taskId: 1 }, rawArgs: '{"taskId":1}', status: 'pending' }
     )
   }
@@ -509,7 +508,7 @@ describe('5 · 确认卡批准后保持展开', () => {
   it('确认卡批准后（决策在途/收口）保持展开，不折叠回弹', async () => {
     const store = useAiStore()
     const msg = buildMessage(
-      [{ kind: 'tool', seg: 0, toolCallId: 'c1', name: 'start_export', kind2: 'CONFIRM', status: 'pending', args: '{"taskId":1}', requiresAction: true }],
+      [{ kind: 'tool', seg: 0, toolCallId: 'c1', cardId: 'card:c1', cardVersion: 1, name: 'start_export', kind2: 'CONFIRM', status: 'pending', args: '{"taskId":1}', requiresAction: true }],
       { toolCallId: 'c1', name: 'start_export', kind: 'CONFIRM', args: { taskId: 1 }, rawArgs: '{"taskId":1}', status: 'pending' }
     )
     msg.id = 'a-park'

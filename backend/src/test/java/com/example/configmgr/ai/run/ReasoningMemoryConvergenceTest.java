@@ -320,8 +320,6 @@ class ReasoningMemoryConvergenceTest {
 	// ───────────────────────── 辅助 ─────────────────────────
 
 	private FrameWire runTurn() {
-		this.store.seedArchive(RUN_ID, FrameContract.fixture("start", 1L, "runId", RUN_ID, "sessionId", SESSION_ID));
-		UiSnapshotTestWiring.seedSnapshotForArchive(this.store, RUN_ID, TENANT_ID, USER_ID);
 		SseChatEmitter out = this.registry.of(RUN_ID);
 		FrameWire wire = FrameWire.attachTo(out);
 		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("1+1 为什么等于 2？")),

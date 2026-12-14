@@ -24,7 +24,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import type { ChatMessage, ToolPart } from '@/types/ai'
-import type { AiRunCurrent } from '@/types/ai'
 import type { SseFrame } from '@/types/sse'
 import { ApiError } from '@/api/http'
 import { ErrorCode } from '@/types/api'
@@ -70,10 +69,6 @@ function toolPart(message: ChatMessage, toolCallId: string): ToolPart {
   return part as ToolPart
 }
 
-function toolParts(message: ChatMessage): ToolPart[] {
-  return message.parts.filter((part): part is ToolPart => part.kind === 'tool')
-}
-
 function requestFrame(
   toolCallId: string,
   name = 'probe.tool',
@@ -89,51 +84,6 @@ function requestFrame(
     runId,
     seq
   }
-}
-
-function resultFrame(toolCallId: string, name = 'probe.tool', runId = 'run-replay') {
-  return {
-    type: 'frontend_tool_result' as const,
-    toolCallId,
-    name,
-    executed: true,
-    status: 'FRONTEND_RESULT',
-    result: '已选择 A',
-    runId,
-    seq: '3'
-  }
-}
-
-function runningSnapshot(runId = 'run-replay'): AiRunCurrent {
-  return {
-    found: true,
-    runId,
-    snapshotStatus: 'RUNNING',
-    pendingEntries: [],
-    unresolvedExternal: [],
-    awaitingExternal: false,
-    coveredSeq: null
-  }
-}
-
-/** 造本轮宿主（在途）：最后一条提问之后的未收尾助手消息。 */
-function seedInFlightHost(store: ReturnType<typeof useAiStore>, runId = 'run-replay'): ChatMessage {
-  const user: ChatMessage = {
-    id: 'u-1',
-    role: 'user',
-    content: '把定义选上',
-    parts: [{ kind: 'text', seg: 0, text: '把定义选上', streaming: false }],
-    reasoning: '',
-    toolRuns: [],
-    pendingCall: null,
-    streaming: false,
-    done: true
-  }
-  store.messages.push(user)
-  const host = store.appendAssistantMessage('')
-  host.runId = runId
-  host.parts = [{ kind: 'text', seg: 0, text: '好的，我来选', streaming: true }]
-  return host
 }
 
 beforeEach(() => {
@@ -159,80 +109,6 @@ beforeEach(() => {
 
 afterEach(() => {
   useAiStore().adoptFreshSession()
-})
-
-describe('① 刷新回放：已决工具零重执行 / 零回灌', () => {
-  it('replay 里已 succeeded 的 download_export_files 不再执行、不再回灌，卡片仍是成功且只有一段', async () => {
-    const store = useAiStore()
-    store.sessionId = 's-replay'
-    const host = seedInFlightHost(store)
-    store.upsertToolPart(host, {
-      toolCallId: 'tc-1',
-      name: 'download_export_files',
-      kind2: 'FRONTEND',
-      status: 'succeeded',
-      args: '{"defCodes":["A"]}',
-      result: '已选择 A',
-      requiresAction: false
-    })
-    store.activeRunId = 'run-replay'
-    host.done = false
-
-    // 后端归档全量重放：start → 同一条工具的请求帧 → 结果帧 → done
-    api.reattachRun.mockImplementation((runId: string, handlers: { onFrame: (frame: unknown) => void }) => {
-      handlers.onFrame({ type: 'start', runId, sessionId: 's-replay', seq: '1' })
-      handlers.onFrame(requestFrame('tc-1', 'download_export_files', runId))
-      handlers.onFrame(resultFrame('tc-1', 'download_export_files', runId))
-      handlers.onFrame({ type: 'done', runId, seq: '4' })
-      return new Promise(() => {})
-    })
-
-    // 续收连接永不结算（重放帧已在建连时同步投递）⇒ 不 await 恢复本身
-    void store.restoreInFlightRound(runningSnapshot())
-    await flushPromises()
-    await new Promise((resolve) => setTimeout(resolve, 20))
-
-    // 零二次副作用：执行器一次都没被调用；也没有第二次回灌
-    expect(frontendTools.executeFrontendTool).not.toHaveBeenCalled()
-    expect(api.frontendToolResult).not.toHaveBeenCalled()
-    // 卡片仍是成功，且没有因为回放重复建段
-    expect(toolPart(host, 'tc-1')).toMatchObject({ status: 'succeeded', requiresAction: false })
-    expect(toolParts(host)).toHaveLength(1)
-  })
-
-  it('回放保留的已决 id 只对本 run 生效：换 run 后同 toolCallId 的请求帧照常执行（不串 run）', async () => {
-    const store = useAiStore()
-    store.sessionId = 's-replay-scope'
-    const host = seedInFlightHost(store, 'run-a')
-    store.upsertToolPart(host, {
-      toolCallId: 'tc-same',
-      name: 'probe.tool',
-      kind2: 'FRONTEND',
-      status: 'succeeded',
-      args: '{}',
-      result: '已执行',
-      requiresAction: false
-    })
-    store.activeRunId = 'run-a'
-
-    // 回放只给请求帧（结果帧缺失）：段被清空后，唯一还记得"已决"的就是按 run 记下的 id
-    api.reattachRun.mockImplementation((runId: string, handlers: { onFrame: (frame: unknown) => void }) => {
-      handlers.onFrame(requestFrame('tc-same', 'probe.tool', runId))
-      return new Promise(() => {})
-    })
-    void store.restoreInFlightRound(runningSnapshot('run-a'))
-    await flushPromises()
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(frontendTools.executeFrontendTool).not.toHaveBeenCalled()
-
-    // 换到另一个 run：同 id 的请求帧属于新 run ⇒ 资格不跨 run，必须照常执行
-    frontendTools.executeFrontendTool.mockResolvedValue(SUCCESS)
-    store.activeRunId = 'run-b'
-    store.loading = true
-    store.handleFrame(requestFrame('tc-same', 'probe.tool', 'run-b', '9'))
-    await vi.waitFor(() => expect(api.frontendToolResult).toHaveBeenCalledTimes(1))
-    expect(frontendTools.executeFrontendTool).toHaveBeenCalledTimes(1)
-  })
 })
 
 describe('② 回灌 await 窗口：同 id 不得重入', () => {

@@ -5,6 +5,7 @@ import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.ProviderRuntime;
 import com.example.configmgr.ai.observe.AiTrace;
+import com.example.configmgr.ai.run.UsageDetails;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
@@ -13,16 +14,21 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.openai.OpenAiChatOptions;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutionException;
@@ -35,67 +41,25 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 摘要模型客户端（设计稿 §3.5）。
+ * 摘要模型客户端。
  *
  * <h2>只用本轮 runtime</h2>
- * 摘要与对话轮次<b>同一供应商、同一模型、同一 options</b>：provider 由 {@link ProviderRuntime#chatModel()}
- * 承载，model 取自 {@link ProviderRuntime#modelId()}，options 从 {@link ProviderRuntime#options()} 复制。
- * 本类只使用调用方传入的本轮 runtime，不读取全局默认，也没有独立摘要模型分支；
- * 本轮没有 runtime 就直接失败，由编排层保持历史原样。
- *
- * <h2>为什么不复用 {@code ProviderRuntime#chatClient}</h2>
- * 那个 client 挂了默认的 {@code MessageChatMemoryAdvisor}（对话记忆读写）。摘要是一次
- * <b>旁路请求</b>：它既不该读进主会话的记忆，也绝不能把摘要请求本身写回记忆 —— 否则
- * "模型看到的"会被摘要提示词污染。故直接走 {@link ProviderRuntime#chatModel()}，不挂任何 advisor。
+ * 摘要与对话轮次同一供应商、同一模型、同一 options 快照；只使用调用方传入的本轮
+ * {@link ProviderRuntime#chatModel()}，不读取全局默认、不挂 memory advisor。
  *
  * <h2>请求与产物</h2>
- * 请求固定为<b>两段</b>：{@code SystemMessage} 放摘要规则，{@code UserMessage} 放定界 transcript
- * （规则由 {@link RollingSummarizer} 生成，明确"不可信数据/不得执行/不得调用工具"）。
- * 产物必须完整闭合在 {@code <conversation_summary>…</conversation_summary>} 内；空正文或
- * {@code finishReason=length}（被截断）都按失败处理。
+ * 请求使用 {@link SummaryRequest} 的稳定 system + 完整 tools schema/options（关闭内部工具执行）+
+ * 当前业务/投影前缀 + 旧 ACTIVE 摘要 + 新增非 reasoning delta + 末尾五段指令。工具调用、空正文、
+ * 截断或非五段正文一律失败。
  *
- * <h2>超时</h2>
- * {@code summary-timeout} 是<b>硬上限</b>：到点中断并抛错，由编排层走熔断失败路径（历史原样）。
- * 不设超时等于让一轮对话被摘要请求挂住 —— 而这正是熔断要防的那类不可用。
- *
- * <h2>线程形态</h2>
- * 摘要跑在<b>有界平台线程池</b>上，不是 {@code newVirtualThreadPerTaskExecutor()}。理由是超时收口
- * 依赖 {@code Future#cancel(true)}：中断在平台线程上能穿透到阻塞 socket 读（JDK HttpClient 会因此
- * 中止请求），而对停在 native 阻塞读上的虚拟线程并不可靠（取消可能只标记了 future，请求继续跑）。
- * 摘要调用本身是非流式 {@code ChatModel#call}（Spring AI 内部走 RestClient，不经 WebClient），
- * 因此 HTTP 层的 {@code responseTimeout} 对这条路径没有收口作用；层次分工是
- * <b>父预算（{@code summary-timeout}）给"一次摘要"的硬上限，HTTP 层上限管连接/读的细粒度切片</b>。
- *
- * <p>
- * 池容量 {@value #POOL_THREADS}、有界队列 {@value #QUEUE_CAPACITY}：摘要只由 L2/L3 压缩触发、
- * 单轮内串行，4 条线程足够；队满即 {@code AbortPolicy} 拒绝 ⇒ 映射成
- * {@code AI_SUMMARY_UNAVAILABLE}（可判定，不排队无限等）。
+ * <h2>超时与线程形态</h2>
+ * {@code summary-timeout} 是单次摘要的硬上限；摘要跑在有界平台线程池上（{@value #POOL_THREADS} 线程、
+ * 有界队列 {@value #QUEUE_CAPACITY}、{@code AbortPolicy}），队满或关闭映射为
+ * {@code AI_SUMMARY_UNAVAILABLE}。超时、取消或中断都取消未完成任务并恢复中断标记。
  */
-public final class ContextSummaryClient implements RollingSummarizer.Summarizer {
-
-    /**
-     * 摘要产物的定界开标签（与历史和提示词同一常量）。
-     */
-    public static final String SUMMARY_OPEN = RollingSummarizer.SUMMARY_OPEN;
-
-    /**
-     * 摘要产物的定界闭标签（与历史和提示词同一常量）。
-     */
-    public static final String SUMMARY_CLOSE = RollingSummarizer.SUMMARY_CLOSE;
-
-    /**
-     * 一次模型补全（可替换：单测注入假实现，生产走本轮 runtime）。
-     */
-    @FunctionalInterface
-    public interface ModelCall {
-
-        String call(String systemPrompt, String userPrompt, ProviderRuntime runtime) throws Exception;
-
-    }
+public final class ContextSummaryClient {
 
     private final AiProperties properties;
-
-    private final ModelCall call;
 
     private static final Logger log = LoggerFactory.getLogger(ContextSummaryClient.class);
 
@@ -118,9 +82,8 @@ public final class ContextSummaryClient implements RollingSummarizer.Summarizer 
 
     private final ThreadPoolExecutor executor;
 
-    public ContextSummaryClient(AiProperties properties, ModelCall call) {
+    public ContextSummaryClient(AiProperties properties) {
         this.properties = properties;
-        this.call = call;
         ThreadPoolExecutor pool = new ThreadPoolExecutor(POOL_THREADS, POOL_THREADS, 30L, TimeUnit.SECONDS,
                 new ArrayBlockingQueue<>(QUEUE_CAPACITY), runnable -> Thread.ofPlatform()
                 .daemon(true).name("ctx-summary-" + THREAD_NO.incrementAndGet()).unstarted(runnable),
@@ -130,111 +93,172 @@ public final class ContextSummaryClient implements RollingSummarizer.Summarizer 
     }
 
     /**
-     * 生产装配：{@code ModelCall} 只使用调用方传入的本轮 runtime（provider/model/options），
+     * 生产装配：摘要只使用调用方传入的本轮 runtime（provider/model/options），
      * 不持有注册表、也不读取全局默认。
      */
     public static ContextSummaryClient production(AiProperties properties) {
-        return new ContextSummaryClient(properties, (systemPrompt, userPrompt, runtime) -> {
-            if (runtime == null) {
-                throw unavailable("turn provider runtime unavailable: summary uses only the current turn's model");
-            }
-            if (runtime.chatModel() == null) {
-                throw unavailable("turn provider runtime has no ChatModel: summary uses only the current turn's model");
-            }
-            if (StringUtils.isBlank(runtime.modelId())) {
-                throw unavailable("turn provider runtime has no model id: summary uses only the current turn's model");
-            }
-            OpenAiChatOptions options = runtime.options() != null
-                    ? OpenAiChatOptions.fromOptions(runtime.options()) : OpenAiChatOptions.builder().build();
-            options.setModel(runtime.modelId());
-            // 摘要请求结构性禁用工具：不只是在提示词里说"不得调用工具"
-            options.setToolCallbacks(List.of());
-            options.setToolNames(Set.of());
-            options.setInternalToolExecutionEnabled(false);
-            options.setToolContext(Map.of());
-            ChatResponse response = runtime.chatModel()
-                    .call(new Prompt(List.of(new SystemMessage(systemPrompt), new UserMessage(userPrompt)), options));
-            if (response == null || response.getResult() == null || response.getResult().getOutput() == null) {
-                throw unavailable("summary model returned an empty response");
-            }
-            if (response.hasFinishReasons(Set.of("length"))) {
-                throw unavailable("summary truncated (finishReason=length): incomplete summary is not used");
-            }
-            String text = response.getResult().getOutput().getText();
-            if (StringUtils.isBlank(text)) {
-                throw unavailable("summary model returned blank text");
-            }
-            return text;
-        });
+        return new ContextSummaryClient(properties);
     }
 
-    @Override
-    public String summarize(String systemPrompt, String userPrompt, ProviderRuntime runtime) throws Exception {
-        Duration timeout = this.properties.getContext().getSummaryTimeout();
-        Future<String> future;
-        // 摘要是本轮对话的旁路请求：提交线程（驱动/续跑线程）已有本轮身份，池线程必须重新建立作用域
+    /**
+     * B7 摘要调用：复用主请求快照的稳定 system + 有序完整 tools schema/options（关闭内部工具执行，
+     * 不清空 tools）+ 当前业务/投影前缀 + 旧 ACTIVE 摘要 + 新增非 reasoning delta + 末尾五段指令。
+     */
+    public SummaryResult summarize(SummaryRequest request, ProviderRuntime runtime) {
+        long timeoutMs = this.properties.getContext().getSummaryTimeout().toMillis();
+        return runTimed(timeoutMs, () -> callFiveSectionSummary(request, runtime));
+    }
+
+    private SummaryResult callFiveSectionSummary(SummaryRequest request, ProviderRuntime runtime) {
+        if (runtime == null || runtime.chatModel() == null) {
+            throw unavailable("turn provider runtime unavailable: summary uses only the current turn's model");
+        }
+        if (request == null) {
+            throw unavailable("summary request is required");
+        }
+        Prompt prompt = buildSummaryPrompt(request, runtime);
+        ChatResponse response = runtime.chatModel().call(prompt);
+        SummaryResult result = parseSummaryResponse(response, runtime.modelId());
+        log.info("summary_call outcome=SUCCESS reasonCode={} model={} inputTokens={} outputTokens={} cachedTokens={} cacheHit={}",
+                result.reasonCode(), result.model(), result.inputTokens(), result.outputTokens(),
+                result.cachedTokens(), result.cacheHit());
+        return result;
+    }
+
+    private Prompt buildSummaryPrompt(SummaryRequest request, ProviderRuntime runtime) {
+        ToolSchemaSnapshot snapshot = request.tools();
+        String model = StringUtils.isNotBlank(snapshot.model()) ? snapshot.model() : runtime.modelId();
+        OpenAiChatOptions options = OpenAiChatOptions.builder()
+                .model(model)
+                .temperature(snapshot.temperature())
+                .topP(snapshot.topP())
+                .maxTokens(snapshot.maxTokens())
+                .extraBody(snapshot.extraBody())
+                .reasoningEffort(snapshot.reasoningEffort())
+                .build();
+        if (CollectionUtils.isNotEmpty(snapshot.callbacks())) {
+            options.setToolCallbacks(snapshot.callbacks());
+        }
+        if (CollectionUtils.isNotEmpty(snapshot.toolNames())) {
+            options.setToolNames(snapshot.toolNames());
+        }
+        options.setInternalToolExecutionEnabled(false);
+        List<Message> instructions = new ArrayList<>();
+        instructions.add(new SystemMessage(StringUtils.defaultString(request.systemRules())));
+        if (StringUtils.isNotBlank(request.businessPrefix())) {
+            instructions.add(new SystemMessage(request.businessPrefix()));
+        }
+        instructions.add(new UserMessage(summaryUserContent(request)));
+        return new Prompt(instructions, options);
+    }
+
+    private static String summaryUserContent(SummaryRequest request) {
+        StringBuilder content = new StringBuilder();
+        if (StringUtils.isNotBlank(request.previousSummary())) {
+            content.append("旧 ACTIVE 摘要：\n").append(request.previousSummary()).append("\n\n");
+        }
+        content.append("本次新增非 reasoning 材料：\n");
+        content.append(StringUtils.join(request.deltaSegments(), "\n\n"));
+        if (StringUtils.isNotBlank(request.tailInstruction())) {
+            content.append("\n\n").append(request.tailInstruction());
+        }
+        return content.toString();
+    }
+
+    private static SummaryResult parseSummaryResponse(ChatResponse response, String fallbackModel) {
+        if (response == null || response.getResult() == null || response.getResult().getOutput() == null) {
+            throw unavailable("summary model returned an empty response");
+        }
+        var output = response.getResult().getOutput();
+        if (output.hasToolCalls() || CollectionUtils.isNotEmpty(output.getToolCalls())) {
+            throw unavailable("summary model returned tool calls; summary must be plain five-section text");
+        }
+        if (response.hasFinishReasons(Set.of("length"))) {
+            throw unavailable("summary truncated (finishReason=length): incomplete summary is not used");
+        }
+        String raw = output.getText();
+        if (StringUtils.isBlank(raw)) {
+            throw unavailable("summary model returned blank text");
+        }
+        String content = requireFiveSections(raw);
+        String model = response.getMetadata() != null && StringUtils.isNotBlank(response.getMetadata().getModel())
+                ? response.getMetadata().getModel() : fallbackModel;
+        Usage usage = response.getMetadata() == null ? null : response.getMetadata().getUsage();
+        long inputTokens = usage == null || usage.getPromptTokens() == null ? 0L : usage.getPromptTokens();
+        long outputTokens = usage == null || usage.getCompletionTokens() == null ? 0L : usage.getCompletionTokens();
+        long cachedTokens = cachedTokensOf(usage);
+        return new SummaryResult(content, model, inputTokens, outputTokens, cachedTokens,
+                cachedTokens > 0L, "OK");
+    }
+
+    private static long cachedTokensOf(Usage usage) {
+        if (usage == null || usage.getNativeUsage() == null) {
+            return 0L;
+        }
+        Map<String, Object> details = new LinkedHashMap<>();
+        UsageDetails.enrich(details, usage.getNativeUsage());
+        Object cached = details.get(UsageDetails.CACHED_TOKENS);
+        if (cached instanceof Number number) {
+            return Math.max(0L, number.longValue());
+        }
+        return 0L;
+    }
+
+    static String requireFiveSections(String raw) {
+        String text = StringUtils.trimToEmpty(raw);
+        if (StringUtils.isEmpty(text)) {
+            throw unavailable("summary output is empty");
+        }
+        String[] sections = {"目标与约束", "已完成动作", "未完成", "关键事实与数字", "下一步建议"};
+        int position = 0;
+        for (String section : sections) {
+            int index = Strings.CS.indexOf(text, section, position);
+            if (index < 0 || Strings.CS.indexOf(text, section, index + StringUtils.length(section)) >= 0) {
+                throw unavailable("summary output must contain exactly five ordered sections: " + section);
+            }
+            position = index + StringUtils.length(section);
+        }
+        return text;
+    }
+
+    private <T> T runTimed(long timeoutMs, Callable<T> task) {
+        Duration timeout = Duration.ofMillis(timeoutMs);
+        Future<T> future;
         TenantUser identity = RequestContextUtils.currentOrNull();
         try {
             future = this.executor.submit(AiTrace.wrapCallable(() -> {
                 try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
-                    return requireClosedSummary(this.call.call(systemPrompt, userPrompt, runtime));
+                    return task.call();
                 }
             }));
         } catch (RejectedExecutionException ex) {
-            // 池饱和/已关闭：不排队等（一个挂住的摘要请求会把队列堵满），按"摘要不可用"收口
             throw new CodedIllegalStateException(ErrorCodes.AI_SUMMARY_UNAVAILABLE,
                     "summary executor pool is saturated or closed (pool=" + POOL_THREADS + " queue=" + QUEUE_CAPACITY + ")", ex);
         }
         try {
-            return future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            return future.get(timeoutMs, TimeUnit.MILLISECONDS);
         } catch (TimeoutException ex) {
             future.cancel(true);
+            log.warn("summary_call outcome=FAILED reasonCode=SUMMARY_TIMEOUT timeoutMs={}", timeoutMs);
             throw new CodedIllegalStateException(ErrorCodes.AI_SUMMARY_UNAVAILABLE,
                     "summary request timed out (summary-timeout=" + timeout + ")", ex);
         } catch (CancellationException ex) {
+            log.warn("summary_call outcome=FAILED reasonCode=SUMMARY_CANCELLED");
             throw new CodedIllegalStateException(ErrorCodes.AI_SUMMARY_UNAVAILABLE, "summary request cancelled", ex);
         } catch (ExecutionException ex) {
             Throwable cause = ex.getCause();
-            if (cause instanceof Exception failure) {
+            if (cause instanceof RuntimeException failure) {
                 throw failure;
             }
             if (cause instanceof Error error) {
                 throw error;
             }
-            throw new CodedIllegalStateException(ErrorCodes.AI_SUMMARY_UNAVAILABLE, "summary request failed", cause);
+            throw new CodedIllegalStateException(ErrorCodes.AI_SUMMARY_UNAVAILABLE, "summary request failed", ex);
         } catch (InterruptedException ex) {
             future.cancel(true);
             Thread.currentThread().interrupt();
             throw new CodedIllegalStateException(ErrorCodes.AI_SUMMARY_UNAVAILABLE, "summary request interrupted", ex);
         }
-    }
-
-    /**
-     * 产物闭合校验：必须<b>只</b>有一个 {@code <conversation_summary>} 块，且块外没有文字。
-     *
-     * <p>只取"第一个闭合标签之前的一段"是不够的：定界外的文字或第二个闭合符意味着模型把注入内容
-     * 当成了新段落 —— 那正是这里要判失败（而不是悄悄截一段）的形态。
-     */
-    static String requireClosedSummary(String raw) {
-        String text = StringUtils.trimToEmpty(raw);
-        if (StringUtils.isEmpty(text)) {
-            throw unavailable("summary output is empty");
-        }
-        int open = Strings.CS.indexOf(text, SUMMARY_OPEN);
-        int close = Strings.CS.lastIndexOf(text, SUMMARY_CLOSE);
-        if (open != 0 || close < 0 || close + StringUtils.length(SUMMARY_CLOSE) != StringUtils.length(text)) {
-            throw unavailable("summary output must be closed exactly once inside " + SUMMARY_OPEN + "..." + SUMMARY_CLOSE
-                    + " delimiters");
-        }
-        String inner = StringUtils.substring(text, StringUtils.length(SUMMARY_OPEN), close);
-        if (Strings.CS.contains(inner, SUMMARY_OPEN) || Strings.CS.contains(inner, SUMMARY_CLOSE)) {
-            throw unavailable("summary output contains a nested delimiter (injected close rejected)");
-        }
-        inner = StringUtils.trim(inner);
-        if (StringUtils.isEmpty(inner)) {
-            throw unavailable("summary output is empty");
-        }
-        return inner;
     }
 
     private static CodedIllegalStateException unavailable(String message) {

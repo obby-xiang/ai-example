@@ -38,17 +38,17 @@ import org.springframework.ai.chat.messages.UserMessage;
  *     本 run 块尾；</li>
  * <li><b>无归属</b>的消息不属于任何一轮：本类<b>不</b>收养、也<b>不</b>合并它们
  *     （当前协议下每个写者都先盖章；窗口里的无归属非摘要消息直接跳过）；</li>
- * <li><b>压缩摘要（L2 的合成前缀）单独成块、永远排在最前且按 atMs 单调</b>：它不是任何一轮的消息，
+ * <li><b>兼容摘要前缀单独成块、永远排在最前且按 atMs 单调</b>：它不是任何一轮的消息，
  *     替换写或追加写都<b>不许</b>把它收养进某个 run 的块。较新的摘要可以整体替换前缀块；
  *     没带摘要或摘要较旧时保留当前前缀，避免迟到写回滚折叠范围；</li>
  * <li>历史里带着<b>别的 run</b> 的旧副本时直接忽略：它们的权威版本在窗口里由它们自己的写者维护；
- *     <b>唯一例外是 L1 占位符</b> —— 工具结果"已清除"是<b>会话级单调事实</b>，current 与 incoming
+ *     <b>唯一例外是工具结果清理占位符</b> —— 工具结果"已清除"是<b>会话级单调事实</b>，current 与 incoming
  *     任一侧的占位符都覆盖另一侧原文（包括本 run 块被替换时）。原文仍可从工具台账/归档回取，
  *     因此这是"只减不增"的无损动作，不构成对并发写者内容的覆盖；</li>
  * </ul>
  *
  * <h2>裁剪</h2>
- * 合并后再按 {@code maxMessages} 裁：压缩摘要（L2 合成前缀）<b>钉住且不计入条数</b>；其余消息只从头部丢，
+ * 合并后再按 {@code maxMessages} 裁：摘要前缀<b>钉住且不计入条数</b>；其余消息只从头部丢，
  * 切口优先对齐到后续第一个 {@code USER}（不落在轮中间）。没有后续 {@code USER} 时退回
  * "向后跳过 {@code TOOL}"的配对安全位置；若仍会出空窗、孤儿 {@code TOOL} 或拆配对，则<b>不裁</b>
  * （窗口如实超过 {@code maxMessages}，交由上层预算/上游报错）。活跃 run 的 pin 优先于条数上限。
@@ -66,7 +66,7 @@ public final class RunMemoryMerge {
     public static final String TURN_STARTED_AT_KEY = "turnStartedAtMs";
 
     /**
-     * 压缩摘要的 metadata 标记键（与 {@code ContextEstimator#COMPACTED_KEY} 同值）。
+     * 摘要前缀消息的 metadata 标记键（与 {@code ContextEstimator#COMPACTED_KEY} 同值，兼容历史标记）。
      *
      * <p>刻意不在 {@code ai.memory} 里引 {@code ai.context} 的类：摘要的<b>生产者</b>在 context 包，
      * 这里只认一个稳定的 metadata 键（有一条单测断言两处取值一致，改名会立刻红）。
@@ -74,26 +74,26 @@ public final class RunMemoryMerge {
     public static final String COMPACTED_KEY = "compacted";
 
     /**
-     * L1 工具结果占位符前缀（与 {@code ToolResultClearing#PLACEHOLDER_PREFIX} 同值；单测钉住）。
+     * 工具结果占位符前缀（与 {@link com.example.configmgr.ai.tool.ToolResultPlaceholders#PLACEHOLDER_PREFIX}
+     * 同源；单测钉住）。
      *
-     * <p>清除是<b>会话级单调事实</b>：占位符一旦落下，任何写者都不许把同一条结果还原成原文 ——
-     * 轮内的工具预算清除只改"本轮请求"的历史副本，被清的多是别的 run 的结果；若收敛时整块保留旧块，
-     * 清除就永远丢（窗口原文还在、下一轮再清一次、L3 永远"清一下就够了"，谱系停在 L2）。
+     * <p>占位符一旦落下，任何写者都不许把同一条结果还原成原文。
      */
-    public static final String CLEARED_TOOL_RESULT_PREFIX = "[较早的工具结果已清理]";
+    public static final String CLEARED_TOOL_RESULT_PREFIX =
+            com.example.configmgr.ai.tool.ToolResultPlaceholders.PLACEHOLDER_PREFIX;
 
     /**
-     * 占位符命中即"已清除"（会话级单调事实）。
+     * 占位符命中即"已清除"。
      */
     private static boolean isClearedPlaceholder(String data) {
-        return data != null && Strings.CS.startsWith(data, CLEARED_TOOL_RESULT_PREFIX);
+        return com.example.configmgr.ai.tool.ToolResultPlaceholders.isAlreadyCleared(data);
     }
 
     private RunMemoryMerge() {
     }
 
     /**
-     * 是否是压缩摘要（L2 写下的合成前缀消息）。
+     * 是否是兼容的摘要前缀消息。
      */
     public static boolean isCompactionDigest(Message message) {
         if (message == null || message.getMetadata() == null) {
@@ -386,7 +386,7 @@ public final class RunMemoryMerge {
         return true;
     }
 
-    // ── 清除单调（L1 占位符单向优先） ──────────────────────────────────────────
+    // ── 清除单调（工具结果清理占位符单向优先） ────────────────────────────────
 
     /**
      * incoming 里已清除的工具结果：{@code toolCallId → 占位符正文}。

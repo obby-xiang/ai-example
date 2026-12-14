@@ -546,11 +546,9 @@ class UpstreamErrorRetryPolicyTest {
 	}
 
 	private List<Map<String, Object>> runTurn(String runId, String sessionId) {
-		this.store.seedArchive(runId,
-				FrameContract.fixture("start", 1L, "runId", runId, "sessionId", sessionId));
-		UiSnapshotTestWiring.seedSnapshotForArchive(this.store, runId, 1L, 101L);
 		SseChatEmitter out = this.registry.of(runId);
 		FrameWire wire = FrameWire.attachTo(out);
+		out.start(sessionId);
 		this.service.driveResumed(runId, sessionId, AiContext.empty(), List.of(new UserMessage("你好")), out);
 		return clientView(runId, wire);
 	}

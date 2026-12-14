@@ -44,9 +44,9 @@ class RedisClusterScanSupportTest {
 		pending("s-1");
 		pending("s-2");
 		this.fake.assignToMaster(m1, PENDING_PREFIX + "s-1",
-				"ai:ctx:archive:b:1");
+				"ai:archive:b:1");
 		this.fake.assignToMaster(m2, PENDING_PREFIX + "s-2",
-				"ai:ctx:archive:b:2");
+				"ai:archive:b:2");
 
 		List<String> scanned = scanPending(0);
 
@@ -114,15 +114,15 @@ class RedisClusterScanSupportTest {
 		this.fake.clusterMode = true;
 		RedisClusterNode m1 = this.fake.addClusterMaster("10.0.0.1", 7001);
 		RedisClusterNode m2 = this.fake.addClusterMaster("10.0.0.2", 7001);
-		this.fake.strings.put("ai:ctx:archive:b:1", "[]");
-		this.fake.strings.put("ai:ctx:archive:b:2", "[]");
-		this.fake.assignToMaster(m1, "ai:ctx:archive:b:1");
-		this.fake.assignToMaster(m2, "ai:ctx:archive:b:2");
+		this.fake.strings.put("ai:archive:b:1", "[]");
+		this.fake.strings.put("ai:archive:b:2", "[]");
+		this.fake.assignToMaster(m1, "ai:archive:b:1");
+		this.fake.assignToMaster(m2, "ai:archive:b:2");
 
 		List<String> scanned = RedisClusterScanSupport.scan(this.fake.redis,
-				ScanOptions.scanOptions().match("ai:ctx:archive:b:*").count(256).build(), 0);
+				ScanOptions.scanOptions().match("ai:archive:b:*").count(256).build(), 0);
 
-		assertThat(scanned).containsExactlyInAnyOrder("ai:ctx:archive:b:1", "ai:ctx:archive:b:2");
+		assertThat(scanned).containsExactlyInAnyOrder("ai:archive:b:1", "ai:archive:b:2");
 		assertThat(this.fake.closedNodeCursors).containsExactlyInAnyOrder(m1, m2);
 	}
 
@@ -131,15 +131,15 @@ class RedisClusterScanSupportTest {
 		this.fake.clusterMode = true;
 		RedisClusterNode m1 = this.fake.addClusterMaster("10.0.0.1", 7001);
 		RedisClusterNode m2 = this.fake.addClusterMaster("10.0.0.2", 7001);
-		this.fake.strings.put("ai:ctx:archive:a*b:1", "[]");
-		this.fake.strings.put("ai:ctx:archive:axb:1", "[]");
-		this.fake.assignToMaster(m1, "ai:ctx:archive:a*b:1");
-		this.fake.assignToMaster(m2, "ai:ctx:archive:axb:1");
+		this.fake.strings.put("ai:archive:a*b:1", "[]");
+		this.fake.strings.put("ai:archive:axb:1", "[]");
+		this.fake.assignToMaster(m1, "ai:archive:a*b:1");
+		this.fake.assignToMaster(m2, "ai:archive:axb:1");
 
 		List<String> scanned = RedisClusterScanSupport.scan(this.fake.redis,
-				ScanOptions.scanOptions().match("ai:ctx:archive:a\\*b:*").count(256).build(), 0);
+				ScanOptions.scanOptions().match("ai:archive:a\\*b:*").count(256).build(), 0);
 
-		assertThat(scanned).containsExactly("ai:ctx:archive:a*b:1");
+		assertThat(scanned).containsExactly("ai:archive:a*b:1");
 		assertThat(this.fake.closedNodeCursors).containsExactlyInAnyOrder(m1, m2);
 	}
 

@@ -2,6 +2,7 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
+import com.example.configmgr.ai.fact.TurnFact;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.projection.ProjectionBuilder;
 import com.example.configmgr.ai.session.AiSessionService;
@@ -60,6 +61,20 @@ public final class TestChatServices {
         B1TestFactStore facts = new B1TestFactStore();
         ReflectionTestUtils.setField(service, "conversationFactStore", facts);
         ReflectionTestUtils.setField(service, "projectionBuilder", new ProjectionBuilder());
+        RunStore store = (RunStore) ReflectionTestUtils.getField(service, "store");
+        ConversationTerminalKernel kernel = new ConversationTerminalKernel(null, facts, null, null, null) {
+            @Override
+            public Result tryCommit(RunSnapshot run, ClaimToken claim, String status, TurnFact finalTurn) {
+                if (run != null) {
+                    run.setStatus(status);
+                    if (store != null) {
+                        store.save(run);
+                    }
+                }
+                return Result.success();
+            }
+        };
+        ReflectionTestUtils.setField(service, "terminalKernel", kernel);
         return service;
     }
 

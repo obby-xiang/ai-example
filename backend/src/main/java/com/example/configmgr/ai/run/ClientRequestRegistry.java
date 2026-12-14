@@ -28,7 +28,7 @@ import java.util.regex.Pattern;
  *
  * <h2>键与隔离</h2>
  * <b>一个会话一个 HASH</b>：{@code ai:creq:<tenantId>:<userId>:<sessionId>}
- * （{@link TenantKeyScope}，与 {@code ai:ctx:} 等同族身份段）。field = {@code clientRequestId}，
+ * （{@link TenantKeyScope}，与 {@code ai:safety:} 等同族身份段）。field = {@code clientRequestId}，
  * value 是<b>有限状态机</b>：
  * <ul>
  * <li>{@code RUN:<runId>} —— 本轮仍在驱动/挂起中（活跃，永不回收）；</li>

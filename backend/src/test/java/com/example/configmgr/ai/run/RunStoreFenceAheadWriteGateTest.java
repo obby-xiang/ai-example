@@ -93,16 +93,12 @@ class RunStoreFenceAheadWriteGateTest {
 		pending.setExecutedBy("inst-a");
 
 		this.storeA.appendLedger(RUN_ID, pending, "stale-result");
-		this.storeA.ensureIssuedSeqAtLeast(RUN_ID, 99L);
 
 		assertThat(this.storeA.ledger(RUN_ID)).as("fence 已过本实例 epoch ⇒ 不得写台账").isEmpty();
-		assertThat(this.storeA.lastIssuedSeq(RUN_ID)).as("fence 已过本实例 epoch ⇒ 不得抬业务号").isZero();
 
 		// 新主人照常写：拒绝必须只针对旧 epoch，不能把整条路径关掉。
 		this.storeB.appendLedger(RUN_ID, pending, "fresh-result");
-		this.storeB.ensureIssuedSeqAtLeast(RUN_ID, 5L);
 		assertThat(this.storeB.ledger(RUN_ID)).hasSize(1);
-		assertThat(this.storeB.lastIssuedSeq(RUN_ID)).isEqualTo(5L);
 	}
 
 	@Test
@@ -121,10 +117,8 @@ class RunStoreFenceAheadWriteGateTest {
 		pending.setName("start_export");
 		pending.setExecutedBy("inst-a");
 		this.storeA.appendLedger(RUN_ID, pending, "ok");
-		this.storeA.ensureIssuedSeqAtLeast(RUN_ID, 7L);
 
 		assertThat(this.storeA.ledger(RUN_ID)).hasSize(1);
-		assertThat(this.storeA.lastIssuedSeq(RUN_ID)).isEqualTo(7L);
 	}
 
 	/**
@@ -162,15 +156,11 @@ class RunStoreFenceAheadWriteGateTest {
 		pending.setName("start_export");
 		pending.setExecutedBy("inst-a");
 		this.storeA.appendLedger(RUN_ID, pending, "stale-result");
-		this.storeA.ensureIssuedSeqAtLeast(RUN_ID, 99L);
 
 		assertThat(this.storeA.ledger(RUN_ID)).as("迁移后旧 epoch 仍不得写台账").isEmpty();
-		assertThat(this.storeA.lastIssuedSeq(RUN_ID)).as("迁移后旧 epoch 仍不得抬业务号").isZero();
 
 		this.storeB.appendLedger(RUN_ID, pending, "fresh-result");
-		this.storeB.ensureIssuedSeqAtLeast(RUN_ID, 5L);
 		assertThat(this.storeB.ledger(RUN_ID)).as("拒绝只针对旧 epoch").hasSize(1);
-		assertThat(this.storeB.lastIssuedSeq(RUN_ID)).isEqualTo(5L);
 	}
 
 	/**
@@ -250,10 +240,8 @@ class RunStoreFenceAheadWriteGateTest {
 		pending.setExecutedBy("inst-x");
 		assertThat(noFacility.isWritePermitted(RUN_ID, "no facility")).isTrue();
 		noFacility.appendLedger(RUN_ID, pending, "ok");
-		noFacility.ensureIssuedSeqAtLeast(RUN_ID, 3L);
 
 		assertThat(noFacility.ledger(RUN_ID)).hasSize(1);
-		assertThat(noFacility.lastIssuedSeq(RUN_ID)).isEqualTo(3L);
 	}
 
 	private void seed() {

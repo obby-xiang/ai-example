@@ -3,11 +3,9 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.config.ProviderRuntime;
-import com.example.configmgr.ai.context.ContextCompactor;
 import com.example.configmgr.ai.context.ContextLimitResolver;
 import com.example.configmgr.ai.conformance.FrameContract;
 import com.example.configmgr.ai.conformance.FrameWire;
-import com.example.configmgr.ai.context.InMemoryContextStateStore;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
@@ -92,11 +90,6 @@ class ContextFrameWiringTest {
 
 	private final ToolActivityBeacon beacon = mock(ToolActivityBeacon.class);
 
-	private final InMemoryContextStateStore contextStore = new InMemoryContextStateStore();
-
-	private final ContextCompactor compactor = new ContextCompactor(this.properties,
-			new ContextLimitResolver((providerId, modelId) -> 128000), this.contextStore, null);
-
 	private ScheduledExecutorService watchdogExecutor;
 
 	private ResilientChatService service;
@@ -125,7 +118,8 @@ class ContextFrameWiringTest {
 		this.service = com.example.configmgr.ai.run.TestChatServices.create(this.providerRegistry, this.chatMemory, this.codec, this.store,
 				this.registry, this.toolRegistry, this.contextBuilder, this.sessionService, this.properties,
 				this.cancellations, this.beacon, this.watchdogExecutor);
-		ReflectionTestUtils.setField(this.service, "contextCompactor", this.compactor);
+		ReflectionTestUtils.setField(this.service, "contextLimitResolver",
+				new ContextLimitResolver((providerId, modelId) -> 128_000));
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
@@ -184,8 +178,7 @@ class ContextFrameWiringTest {
 		assertThat(((Number) context.get("limitTokens")).intValue()).isEqualTo(128000);
 		assertThat(((Number) context.get("usedTokens")).intValue()).isEqualTo(42000);
 		assertThat(((Number) context.get("percent")).doubleValue()).isEqualTo(32.8d);
-		// 计量真值同步回写 ai:ctx:（端点与 done 必须同源）
-		assertThat(this.contextStore.read(SESSION_ID).usedTokens()).isEqualTo(42000);
+		assertThat(context).containsKeys("budget", "summaryVersion", "summaryCoveredSeq");
 	}
 
 	/** 上游全程无 usage ⇒ {@code est=true}（前端 ≈ 的唯一来源），且 done.usage 也标 estimate。 */
@@ -224,14 +217,13 @@ class ContextFrameWiringTest {
 		FrameWire wire = FrameWire.attachTo(out);
 
 		out.start(SESSION_ID);
-		out.context(Map.of("level", "L1", "before", 90000, "after", 60000, "turns", 0, "lostTokens", 0, "reason",
-				"l1_tool_result_clearing", "est", false));
+		out.context(Map.of("level", "ACTIVE", "reason", "PLANNED", "est", false));
 		out.textStart();
 		out.delta("好的");
 		out.textEnd(2);
 		out.done(Map.of("promptTokens", 60000, "completionTokens", 10, "totalTokens", 60010, "est", false, "source",
 				"stream", "frames", 1, "dirty", 0), "test-model", Map.of("cancelled", false),
-				Map.of("usedTokens", 60000, "limitTokens", 128000, "percent", 46.9, "level", "L1", "est", false,
+				Map.of("usedTokens", 60000, "limitTokens", 128000, "percent", 46.9, "level", "ACTIVE", "est", false,
 						"circuit", "closed"));
 
 		List<Map<String, Object>> frames = framesOf(wire);
@@ -239,87 +231,27 @@ class ContextFrameWiringTest {
 		assertThat(FrameContract.types(frames)).containsExactly("start", "context", "message_start", "delta",
 				"message_end", "done");
 		Map<String, Object> contextFrame = FrameContract.oneOfType(frames, "context");
-		assertThat(contextFrame).containsEntry("level", "L1").containsEntry("reason", "l1_tool_result_clearing")
-			.containsKeys("before", "after", "turns", "lostTokens");
-		// 帧类型集 15 → 16：新帧走同一条取号/落档通道（seq 连续、进归档）
+		assertThat(contextFrame).containsEntry("level", "ACTIVE").containsEntry("reason", "PLANNED");
 		assertThat(contextFrame.get("seq")).isEqualTo(2L);
-		assertThat(this.store.events(RUN_ID)).extracting(frame -> frame.get("type")).contains("context");
 	}
 
-	/**
-	 * I-1：续跑轮的 {@code done.context.level} 必须是<b>真实级别</b>。
-	 *
-	 * <p>
-	 * 续跑的压缩发生在续跑驱动入口（{@code RecoveryCoordinator#executeContinuation} → {@code driveResumed}），故"本轮压没压过"
-	 * 不能靠 {@code ai:ctx:} 的时刻去猜（压完再交棒，时刻必然早于本轮的 {@code turnStartedAtMs}）——
-	 * 级别由压缩方显式交接（{@code noteCompaction}），驱动侧读后即弃（一次性）。
-	 * kill：删掉交接或用时刻比较 ⇒ 本条报 {@code level=none}。
-	 */
+	/** 缺少 B1 事实存储 ⇒ 驱动 fail-closed（绝不凭无投影历史继续跑或伪装计量为 0）。 */
 	@Test
-	void resumeCompactionLevelReachesDoneContext() {
-		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(response("好", 70000, 10)));
-		SseChatEmitter out = emitter();
-		FrameWire wire = FrameWire.attachTo(out);
-		out.start(SESSION_ID);
-
-		this.service.noteCompaction(RUN_ID, "L1");
-		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("继续")), out);
-
-		Map<String, Object> done = FrameContract.oneOfType(framesOf(wire), "done");
-		@SuppressWarnings("unchecked")
-		Map<String, Object> context = (Map<String, Object>) done.get("context");
-		assertThat(context).containsEntry("level", "L1");
-	}
-
-	/** I-1 续：交接是一次性的 —— 同一轮的第二次驱动不得再报上一轮的级别。 */
-	@Test
-	void compactionLevelHandoffIsOneShot() {
-		when(this.chatModel.stream(any(Prompt.class)))
-			.thenReturn(Flux.just(response("好", 70000, 10)), Flux.just(response("再", 71000, 10)));
-
-		SseChatEmitter first = emitter();
-		FrameWire firstWire = FrameWire.attachTo(first);
-		first.start(SESSION_ID);
-		this.service.noteCompaction(RUN_ID, "L1");
-		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("继续")), first);
-
-		SseChatEmitter second = TestRunRegistryFactory.create(this.store, null).of(RUN_ID);
-		FrameWire secondWire = FrameWire.attachTo(second);
-		second.start(SESSION_ID);
-		this.service.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("再问")), second);
-
-		Map<String, Object> firstDone = FrameContract.oneOfType(framesOf(firstWire), "done");
-		@SuppressWarnings("unchecked")
-		Map<String, Object> firstContext = (Map<String, Object>) firstDone.get("context");
-		// Task 2（2026-10-30）：第二条帧线 attach 时游标 = 0，本地扇出先把归档里的首轮帧（含 done）补齐
-		// 再投本轮 —— 断言只看本次驱动新落的 done（号更大）。
-		long firstDoneSeq = ((Number) firstDone.get("seq")).longValue();
-		List<Map<String, Object>> secondDones = FrameContract.ofType(framesOf(secondWire), "done")
-			.stream()
-			.filter(frame -> ((Number) frame.get("seq")).longValue() > firstDoneSeq)
-			.toList();
-		assertThat(secondDones).as("第二次驱动自己的 done 恰一条（更早的那条是归档补齐）").hasSize(1);
-		@SuppressWarnings("unchecked")
-		Map<String, Object> secondContext = (Map<String, Object>) secondDones.get(0).get("context");
-		assertThat(firstContext).containsEntry("level", "L1");
-		assertThat(secondContext).as("交接读过即弃，不得残留").containsEntry("level", "none");
-	}
-
-	/** 未注入压缩设施（既有单测直接 new 的场景）⇒ 不带 context 键：未装配 ≠ 计量为 0。 */
-	@Test
-	void unassembledServiceOmitsContextKey() {
+	void missingFactStoreFailsClosedInsteadOfOmittingContextKey() {
 		ResilientChatService bare = com.example.configmgr.ai.run.TestChatServices.create(this.providerRegistry, this.chatMemory, this.codec,
 				this.store, this.registry, this.toolRegistry, this.contextBuilder, this.sessionService, this.properties,
 				this.cancellations, this.beacon, this.watchdogExecutor);
+		ReflectionTestUtils.setField(bare, "conversationFactStore", null);
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(response("你好", 42000, 900)));
 		SseChatEmitter out = emitter();
 		FrameWire wire = FrameWire.attachTo(out);
 		out.start(SESSION_ID);
 
-		bare.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("你好")), out);
-
-		FrameContract.assertConformant(framesOf(wire));
-		assertThat(FrameContract.oneOfType(framesOf(wire), "done")).doesNotContainKey("context");
+		org.assertj.core.api.Assertions.assertThatThrownBy(
+				() -> bare.driveResumed(RUN_ID, SESSION_ID, AiContext.empty(), List.of(new UserMessage("你好")), out))
+			.isInstanceOf(com.example.configmgr.common.AiStateUnavailableException.class)
+			.hasMessageContaining("B1 store and B2 projection must be wired together");
+		assertThat(FrameContract.types(framesOf(wire))).doesNotContain("done", "error");
 	}
 
 	/**

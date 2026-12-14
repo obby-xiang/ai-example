@@ -33,13 +33,11 @@ class RunStoreActivityAnchorTest {
 
 	private static final String RUN_ID = TestRunIds.of("conv-anchor", "anchor");
 
-	private final FakeFrameRedis fake = new FakeFrameRedis();
+	private final FakeLeaseRedis fake = new FakeLeaseRedis();
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final AiProperties properties = new AiProperties();
-
-	private final RedisFrameStore frames = new RedisFrameStore(this.fake.redis, this.properties);
 
 	private final RunStore store = new RunStore(this.fake.redis, this.properties);
 
@@ -49,7 +47,6 @@ class RunStoreActivityAnchorTest {
 	@BeforeEach
 	void bindIdentity() {
 		this.identity = RequestContextUtils.useContext(1L, 101L);
-		this.fake.seedLeaseLessSnapshot(RUN_ID);
 	}
 
 	@AfterEach
@@ -59,40 +56,10 @@ class RunStoreActivityAnchorTest {
 		}
 	}
 
-	/** 新写口（Stream）里的业务帧必须被业务活动锚点看见。 */
-	@Test
-	void streamFramesAreVisibleToTheActivityAnchor() {
-		appendToStream("delta", 7L, 5_000L);
-
-		assertThat(this.store.lastActivityAtMs(RUN_ID))
-			.as("活动锚点必须看见事件日志 Stream 尾部的业务帧（R1-09）")
-			.isEqualTo(5_000L);
-	}
-
-	/** 活动锚点键与 Stream 尾部：取两者的最新时刻，不假设哪一边是当前写口。 */
-	@Test
-	void anchorKeyAndStreamTailTakeTheNewest() {
-		this.store.touchBusinessActivity(RUN_ID, 1_000L);
-		appendToStream("delta", 7L, 5_000L);
-
-		assertThat(this.store.lastActivityAtMs(RUN_ID))
-			.as("Stream 更新时取 Stream 的时刻")
-			.isEqualTo(5_000L);
-
-		String otherRun = TestRunIds.of("conv-anchor", "anchor-other");
-		this.fake.seedLeaseLessSnapshot(otherRun);
-		this.store.touchBusinessActivity(otherRun, 9_000L);
-		appendToStream(otherRun, "delta", 4L, 5_000L);
-
-		assertThat(this.store.lastActivityAtMs(otherRun))
-			.as("锚点键更新时取锚点的时刻（两侧取 max，而不是只认一个写口）")
-			.isEqualTo(9_000L);
-	}
-
 	/** 心跳单独存在时只是"进程还活着"，不能推进业务活动锚点。 */
 	@Test
 	void heartbeatAloneIsNotBusinessActivity() {
-		appendToStream("delta", 7L, 5_000L);
+		this.store.touchBusinessActivity(RUN_ID, 5_000L);
 		this.store.touchActivity(RUN_ID);
 
 		long beat = this.store.lastBeatAtMs(RUN_ID);
@@ -117,8 +84,8 @@ class RunStoreActivityAnchorTest {
 			.isEqualTo(7_000L);
 
 		assertThat(this.fake.expiry(this.store.activityKey(RUN_ID)))
-			.as("活动锚点与会话同寿（滑动续期）")
-			.isEqualTo(this.properties.getSessionTtl());
+			.as("活动锚点与会话内容同寿（滑动续期：session-ttl + 2h 宽限）")
+			.isEqualTo(this.properties.getSessionTtl().plus(java.time.Duration.ofHours(2)));
 	}
 
 	/** 坏值不能把锚点永久卡死：解析失败时按 0 处理并覆盖为本次 atMs。 */
@@ -176,18 +143,6 @@ class RunStoreActivityAnchorTest {
 		assertThat(this.store.lastActivityAtMs(RUN_ID))
 			.as("并发/乱序写入后锚点必须停在最大值（读-比-写会回拨）")
 			.isEqualTo(writers * 1_000L);
-	}
-
-	private void appendToStream(String type, long seq, long atMs) {
-		appendToStream(RUN_ID, type, seq, atMs);
-	}
-
-	private void appendToStream(String runId, String type, long seq, long atMs) {
-		Map<String, Object> frame = new LinkedHashMap<>();
-		frame.put("type", type);
-		frame.put("seq", seq);
-		frame.put("atMs", atMs);
-		this.frames.append(runId, frame);
 	}
 
 }

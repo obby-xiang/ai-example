@@ -36,8 +36,8 @@ describe('B3d-g1 版本化确认与旧恢复入口退出', () => {
     it('store sends the versioned confirm contract from real card facts', () => {
         const store = source('src/stores/ai.ts')
         expect(store).toContain('conversationId: this.sessionId')
-        expect(store).toContain('targetPart?.cardId ?? recoveryCard?.cardId')
-        expect(store).toContain('targetPart?.cardVersion ?? recoveryCard?.cardVersion')
+        expect(store).toContain('const cardId = targetPart?.cardId')
+        expect(store).toContain('const expectedVersion = targetPart?.cardVersion')
         expect(store).toContain("decision: approved ? 'APPROVE' : 'REJECT'")
         expect(store).not.toContain('expectedVersion: 1')
     })

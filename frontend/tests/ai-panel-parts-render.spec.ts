@@ -400,74 +400,6 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
     wrapper.unmount()
   })
 
-  it('卡面一致性：runs/current 快照带 preflight → 段保留 payload，卡面不出预检区（MAJOR-1 改写）', async () => {
-    api.reattachRun.mockImplementation(() => new Promise(() => {}))
-    api.history.mockResolvedValue({ sessionId: 'sess-pf', count: 0, messages: [] })
-    api.runsCurrent.mockResolvedValue({
-      found: true,
-      runId: 'run-pf',
-      snapshotStatus: 'PENDING',
-      pendingEntries: [
-        { toolCallId: 'rpf1', entryStatus: 'PENDING', kind: 'CONFIRM', name: 'start_publish', arguments: '{"taskId":5}', req: true, preflight: PREFLIGHT }
-      ],
-      unresolvedExternal: ['rpf1'],
-      awaitingExternal: true,
-      coveredSeq: '3'
-    })
-    api.uiSnapshot.mockResolvedValue({
-      runId: 'run-pf',
-      sessionId: 'sess-pf',
-      runEpoch: '1',
-      snapshotVersion: '1',
-      coveredSeq: '3',
-      status: 'SUSPENDED',
-      parts: [{
-        kind: 'tool',
-        toolCallId: 'rpf1',
-        seq: '3',
-        tool: {
-          name: 'start_publish',
-          kind: 'CONFIRM',
-          args: '{"taskId":5}',
-          status: 'PENDING',
-          executed: false,
-          result: null,
-          preflight: PREFLIGHT
-        }
-      }],
-      pending: [{
-        batchIndex: 0,
-        toolCallId: 'rpf1',
-        name: 'start_publish',
-        kind: 'CONFIRM',
-        args: '{"taskId":5}',
-        status: 'PENDING',
-        req: true,
-        executed: false,
-        claimedAtMs: '0',
-        claimedEpoch: '0',
-        preflight: PREFLIGHT
-      }],
-      terminal: null
-    })
-    const store = useAiStore()
-    store.sessionId = 'sess-pf'
-    // 空历史 + onMounted loadHistory：走「历史空态 → restoreSuspendedSnapshot」的刷新恢复路径
-    const wrapper = await mountPanel([])
-    await flushPromises()
-
-    expect(wrapper.find('[data-testid="preflight-summary"]').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('预检摘要')
-    // 恢复出的宿主应只含权威工具的段（诊断 kinds 与字段）
-    expect(store.messages.map((m) => m.role)).toEqual(['assistant'])
-    expect(store.messages[0]?.parts.map((p) => p.kind)).toEqual(['tool'])
-    const part = store.messages[0]?.parts.find((item) => item.kind === 'tool')
-    expect(part).toMatchObject({ toolCallId: 'rpf1', preflight: PREFLIGHT })
-    // 恢复出来的挂起卡仍走业务化标题（preflight.target 驱动），payload 本身不展示
-    expect(wrapper.find('[data-testid="card-title-rpf1"]').text()).toBe('待你确认：导入 任务 #5『订单配置导入』')
-    wrapper.unmount()
-  })
-
   it('B4：固定摘要不展示；未批准失败 / 批准后 blocked / 批准后 failed 的当前只读态可辨', async () => {
     // ① 即使后端带 preflight，普通确认卡也不展示固定三字段摘要。
     const facts = {
@@ -561,8 +493,8 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
       buildMessage(
         [
           { kind: 'text', seg: 0, text: '', streaming: false },
-          { kind: 'tool', seg: 1, toolCallId: 'p1', name: 'start_export', kind2: 'CONFIRM', status: 'pending', args: '{}', timeoutSeconds: 120, requiresAction: true },
-          { kind: 'tool', seg: 2, toolCallId: 'p2', name: 'delete_job', kind2: 'CONFIRM', status: 'pending', args: '{}', timeoutSeconds: 120, requiresAction: true }
+          { kind: 'tool', seg: 1, toolCallId: 'p1', cardId: 'card:p1', cardVersion: 1, name: 'start_export', kind2: 'CONFIRM', status: 'pending', args: '{}', timeoutSeconds: 120, requiresAction: true },
+          { kind: 'tool', seg: 2, toolCallId: 'p2', cardId: 'card:p2', cardVersion: 1, name: 'delete_job', kind2: 'CONFIRM', status: 'pending', args: '{}', timeoutSeconds: 120, requiresAction: true }
         ],
         // 旧单槽投影 = 末段（p2）：点 p1 时旧实现会误提 p2
         { toolCallId: 'p2', name: 'delete_job', kind: 'CONFIRM', args: {}, rawArgs: '{}', status: 'pending' }
@@ -577,7 +509,9 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
     await flushPromises()
 
     expect(api.confirm).toHaveBeenCalledTimes(1)
-    expect(api.confirm.mock.calls[0]![0]).toMatchObject({ runId: 'run-1', toolCallId: 'p1', approved: true })
+    expect(api.confirm.mock.calls[0]![0]).toMatchObject({
+      runId: 'run-1', cardId: 'card:p1', decision: 'APPROVE', expectedVersion: 1
+    })
     // 只落自己这张：另一张仍待决，挂起态不被误清
     expect(store.pendingConfirms.map((part) => part.toolCallId)).toEqual(['p2'])
     expect(store.suspended).toBe(true)
@@ -588,8 +522,8 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
     const wrapper = await mountPanel([
       buildMessage(
         [
-          { kind: 'tool', seg: 0, toolCallId: 'c1', name: 'start_export', kind2: 'CONFIRM', status: 'pending', args: '{"taskId":1}', timeoutSeconds: 120, requiresAction: true },
-          { kind: 'tool', seg: 1, toolCallId: 'f1', name: 'probe.tool', kind2: 'FRONTEND', status: 'pending', args: '{}', timeoutSeconds: 120, requiresAction: true }
+          { kind: 'tool', seg: 0, toolCallId: 'c1', cardId: 'card:c1', cardVersion: 1, name: 'start_export', kind2: 'CONFIRM', status: 'pending', args: '{"taskId":1}', timeoutSeconds: 120, requiresAction: true },
+          { kind: 'tool', seg: 1, toolCallId: 'f1', cardId: 'card:f1', cardVersion: 1, name: 'probe.tool', kind2: 'FRONTEND', status: 'pending', args: '{}', timeoutSeconds: 120, requiresAction: true }
         ],
         // 最近 requiresAction 段是 FRONTEND：旧 confirm() 取 pendingToolCall 会把 f1 发到 /api/ai/confirm
         { toolCallId: 'f1', name: 'probe.tool', kind: 'FRONTEND', args: {}, rawArgs: '{}', status: 'pending' }
@@ -604,8 +538,10 @@ describe('AiPanel 按 parts 渲染（批2 权威翻转 → 批4④ 块分派）'
     await flushPromises()
 
     expect(api.confirm).toHaveBeenCalledTimes(1)
-    expect(api.confirm.mock.calls[0]![0]).toMatchObject({ runId: 'run-1', toolCallId: 'c1', approved: false, reason: '用户拒绝执行' })
-    expect(api.confirm.mock.calls[0]![0].toolCallId).not.toBe('f1')
+    expect(api.confirm.mock.calls[0]![0]).toMatchObject({
+      runId: 'run-1', cardId: 'card:c1', decision: 'REJECT', expectedVersion: 1, reason: '用户拒绝执行'
+    })
+    expect(api.confirm.mock.calls[0]![0].cardId).not.toBe('card:f1')
     // FRONTEND 段仍在待前端执行，未被这次拒绝波及
     const frontendPart = store.messages[0]!.parts.find((part) => part.kind === 'tool' && part.toolCallId === 'f1')
     expect(frontendPart).toMatchObject({ status: 'pending', requiresAction: true })
@@ -968,63 +904,6 @@ describe('批3③b：一卡全生命周期 —— 重投 / 新宿主 / 历史整
     wrapper.unmount()
   })
 
-  it('新宿主路：re-attach 回放（挂起语义帧 + 终态帧）⇒ 全消息域仍只有旧卡一张（D6 已决面）', async () => {
-    const store = useAiStore()
-    store.messages = [messageWithDecidedTool()]
-    store.historyLoaded = true
-    api.reattachRun.mockImplementation((_runId: string, options: { onFrame: (frame: never) => void }) => {
-      // 全量回放现场：request / suspended / 终态帧都到达新宿主
-      options.onFrame({
-        type: 'frontend_tool_request', toolCallId: 'r1', name: 'probe.tool', args: '{}',
-        timeoutSeconds: 120, runId: 'run-x', seq: '11'
-      } as never)
-      options.onFrame({
-        type: 'suspended', runId: 'run-x', seq: '12',
-        toolCalls: [{ toolCallId: 'r1', name: 'probe.tool', type: 'function', kind: 'FRONTEND', arguments: '{}', status: 'PENDING', executed: false }]
-      } as never)
-      options.onFrame({
-        type: 'frontend_tool_result', toolCallId: 'r1', name: 'probe.tool',
-        executed: true, status: 'FRONTEND_RESULT', result: 'ok', runId: 'run-x', seq: '13'
-      } as never)
-      return new Promise(() => {})
-    })
-
-    void store.reattachActive('run-x')
-    const wrapper = await mountPanel(store.messages)
-
-    expect(wrapper.findAll('[data-testid^="pending-card-"]')).toHaveLength(0)
-    const segments = store.messages.flatMap((m) => m.parts.filter((p) => p.kind === 'tool' && p.toolCallId === 'r1'))
-    expect(segments).toHaveLength(1)
-    expect(segments[0]).toMatchObject({ status: 'unknown' })
-    wrapper.unmount()
-  })
-
-  it('历史整替路（§6(c) 口径）：整替后同 id 单卡、无挂起卡 —— 锁单卡不锁状态', async () => {
-    const store = useAiStore()
-    api.history.mockResolvedValue({
-      sessionId: store.sessionId,
-      count: 1,
-      messages: [
-        {
-          type: 'ASSISTANT',
-          text: '历史正文',
-          toolCalls: [{ id: 'h1', name: 'probe.tool', arguments: '{}' }],
-          toolResponses: [],
-          timestamp: '2026-01-01T00:00:00Z'
-        }
-      ]
-    })
-    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [] })
-
-    await store.loadHistory()
-    const wrapper = await mountPanel(store.messages)
-
-    // D7(B)：h1 的 succeeded 是载荷缺状态的占位值（R-144 承接）——本锁只数卡数
-    expect(wrapper.findAll('[data-testid^="pending-card-"]')).toHaveLength(0)
-    const segments = store.messages.flatMap((m) => m.parts.filter((p) => p.kind === 'tool' && p.toolCallId === 'h1'))
-    expect(segments).toHaveLength(1)
-    wrapper.unmount()
-  })
 })
 
 /**
@@ -1404,129 +1283,6 @@ describe('R-154：截断角标 / 跟随暂停 / 生成中 / 编辑回填 / 建�
     wrapper.unmount()
   })
 
-  it('#17 历史路：loadHistory 整替映射透传后端条目 timestamp', async () => {
-    const store = useAiStore()
-    api.history.mockResolvedValue({
-      sessionId: store.sessionId,
-      count: 2,
-      messages: [
-        { type: 'USER', text: '历史提问', timestamp: 1_700_000_000_000 },
-        { type: 'ASSISTANT', text: '历史回答', timestamp: '2026-01-01T00:00:00Z' }
-      ]
-    })
-    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [] })
-
-    await store.loadHistory()
-    expect(store.messages[0].timestamp).toBe(1_700_000_000_000)
-    expect(store.messages[1].timestamp).toBe('2026-01-01T00:00:00Z')
-  })
-
-  it('A10 R-15 历史重建：截断字段落到 ToolPart/TextPart ⇒ 刷新后角标与 locale hover 不丢', async () => {
-    const store = useAiStore()
-    api.history.mockResolvedValue({
-      sessionId: store.sessionId,
-      count: 2,
-      messages: [
-        {
-          type: 'ASSISTANT',
-          text: '被截断的正文',
-          // 文本侧 additive 字段（实际后端目前只在工具响应侧产；此处锁"载荷带则保留"）
-          truncated: true,
-          noticeCode: 'frame_truncated',
-          originalChars: 9_000,
-          returnedChars: 3_195,
-          strategy: 'head',
-          truncatedReason: '旧帧原因',
-          toolCalls: [{ id: 'h1', name: 'get_row_count', arguments: '{}' }]
-        },
-        {
-          type: 'TOOL',
-          text: '',
-          toolResponses: [
-            {
-              id: 'h1',
-              name: 'get_row_count',
-              responseData: '前 64KB…',
-              truncated: true,
-              noticeCode: 'model_view_truncated',
-              originalChars: 25_000,
-              returnedChars: 19_000,
-              strategy: 'head',
-              truncatedReason: 'Result truncated for model view.'
-            }
-          ]
-        }
-      ]
-    })
-    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [] })
-
-    await store.loadHistory()
-    const text = store.messages[0]!.parts.find((part) => part.kind === 'text')
-    const tool = store.messages[0]!.parts.find((part) => part.kind === 'tool') as ToolPart
-    expect(text).toMatchObject({
-      kind: 'text', truncated: true, noticeCode: 'frame_truncated',
-      originalChars: 9_000, returnedChars: 3_195, strategy: 'head'
-    })
-    expect(tool).toMatchObject({
-      toolCallId: 'h1', truncated: true, noticeCode: 'model_view_truncated',
-      originalChars: 25_000, returnedChars: 19_000, strategy: 'head'
-    })
-
-    const wrapper = await mountPanel(store.messages)
-    const toolTitle = wrapper.find('[data-testid="truncated-badge"]').attributes('title') ?? ''
-    expect(toolTitle).toBe('内容较长，AI 仅收到部分内容。')
-    expect(toolTitle).not.toContain('完整结果')
-    const textTitle = wrapper.find('[data-testid="text-truncated-badge"]').attributes('title') ?? ''
-    expect(textTitle).toContain('3195')
-    expect(textTitle).toContain('9000')
-    wrapper.unmount()
-
-    const { default: i18n } = await import('@/locales')
-    i18n.global.locale.value = 'en-US'
-    try {
-      const english = await mountPanel(store.messages)
-      const enTitle = english.find('[data-testid="truncated-badge"]').attributes('title') ?? ''
-      expect(enTitle).toBe('The content is long, so the AI received only part of it.')
-      expect(enTitle).not.toMatch(/[\u4e00-\u9fff]/)
-      english.unmount()
-    } finally {
-      i18n.global.locale.value = 'zh-CN'
-    }
-  })
-
-  it('A10 R-15 旧历史无截断字段：段形状与角标回退不变', async () => {
-    const store = useAiStore()
-    api.history.mockResolvedValue({
-      sessionId: store.sessionId,
-      count: 2,
-      messages: [
-        {
-          type: 'ASSISTANT',
-          text: '旧历史正文',
-          toolCalls: [{ id: 'h2', name: 'get_row_count', arguments: '{}' }]
-        },
-        {
-          type: 'TOOL',
-          text: '',
-          toolResponses: [{ id: 'h2', name: 'get_row_count', responseData: '完整结果' }]
-        }
-      ]
-    })
-    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [] })
-
-    await store.loadHistory()
-    const text = store.messages[0]!.parts.find((part) => part.kind === 'text')
-    const tool = store.messages[0]!.parts.find((part) => part.kind === 'tool') as ToolPart
-    expect(text?.truncated).toBeUndefined()
-    expect(tool.truncated).toBeUndefined()
-    expect(tool.noticeCode).toBeUndefined()
-    expect(tool.originalChars).toBeUndefined()
-
-    const wrapper = await mountPanel(store.messages)
-    expect(wrapper.find('[data-testid="truncated-badge"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="text-truncated-badge"]').exists()).toBe(false)
-    wrapper.unmount()
-  })
 })
 
 /**
@@ -3082,206 +2838,6 @@ describe('R-161：阈值拆分滞回 / RO 内容重钉 / 平滑回底 / reduced-
  * M4 方案 A 容器层 / M5 删 RO 单一 measure。
  */
 describe('R-160：HITL 三缺陷（回读恢复 / 回执独立块 / 倒计时续走 / 溢出方案 A / 删 RO）', () => {
-  /** 历史整替夹具：一条 ASSISTANT 带 toolCalls + toolCallStates（R-144 载荷面）。 */
-  function historyWith(states: Record<string, unknown>, calls: Array<{ id: string; name: string; arguments: string }>) {
-    const store = useAiStore()
-    api.history.mockResolvedValue({
-      sessionId: store.sessionId,
-      count: 1,
-      messages: [
-        {
-          type: 'ASSISTANT',
-          text: '历史正文',
-          toolCalls: calls,
-          toolResponses: [],
-          toolCallStates: states,
-          segments: [
-            { kind: 'text', text: '历史正文', seq: '1' },
-            ...calls.map((call, index) => ({ kind: 'tool', toolCallId: call.id, seq: String(index + 2) }))
-          ]
-        }
-      ]
-    })
-    api.runsCurrent.mockResolvedValue({ found: false, runId: null, snapshotStatus: null, pendingEntries: [], unresolvedExternal: [] })
-    return store
-  }
-
-  it('M2/M1→S6：loadHistory 回读决策元数据 ⇒ 原卡只读态（卡头恒显行，不展开即见）+ 三字段落段', async () => {
-    const store = historyWith(
-      { 'tc-1': { status: 'EXECUTED', kind: 'CONFIRM', decision: 'approved', decidedAt: 1_700_000_000_000 } },
-      [{ id: 'tc-1', name: 'start_export', arguments: '{"taskId":3}' }]
-    )
-    await store.loadHistory()
-    const part = store.messages[0]!.parts.find((p) => p.kind === 'tool' && p.toolCallId === 'tc-1') as ToolPart
-    expect(part).toMatchObject({ decision: 'approved', decidedAt: 1_700_000_000_000, kind2: 'CONFIRM', status: 'succeeded' })
-
-    const wrapper = await mountPanel(store.messages)
-    // 原卡只读态：卡头恒显行（徽标 + 摘要）即可见 —— R-160 兼容条件；**卡面不渲染 decidedAt**（M1）
-    const receipt = wrapper.find('[data-testid="hitl-receipt"]')
-    expect(receipt.exists()).toBe(true)
-    expect(receipt.text()).toContain('已批准')
-    expect(receipt.text()).not.toMatch(/\d{4}年\d{1,2}月\d{1,2}日 \d{2}:\d{2}/)
-    expect(receipt.text()).not.toMatch(/\d{2}:\d{2}/)
-    expect(wrapper.find('[data-testid="ro-summary-tc-1"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="card-title-tc-1"]').text().trim()).not.toBe('')
-    // 成功终态默认折叠（历史卡回合已结束）
-    expect(wrapper.find('[data-testid="ro-body-tc-1"]').attributes('style') ?? '').toContain('display: none')
-    // 回执独立块退役：DOM 里只有这一张卡（不再有 tool-card + 紧随的第二张回执卡）
-    expect(wrapper.findAll('[data-testid="hitl-receipt"]')).toHaveLength(1)
-    expect(wrapper.find('[data-testid="tool-card-tc-1"]').exists()).toBe(false)
-    wrapper.unmount()
-  })
-
-  it('M1：submittedValues 回读 —— GF 提交值可回溯；坏 JSON 兜底不伪造；start_export 宿主卡允许回读', async () => {
-    const gfArgs = JSON.stringify({
-      form: {
-        purpose: 'SELECT_DEFINITIONS',
-        fields: [{
-          key: 'defCodes',
-          label: '导出范围',
-          type: 'multi_select',
-          required: true,
-          options: [{ value: 'HB', label: '华北' }]
-        }]
-      }
-    })
-    const store = historyWith(
-      {
-        'g1': { status: 'FRONTEND_RESULT', kind: 'FRONTEND', decision: 'approved', submittedValues: '{"defCodes":["HB"]}' },
-        'g2': { status: 'FRONTEND_RESULT', kind: 'FRONTEND', submittedValues: 'not-json{' },
-        'c1': { status: 'EXECUTED', kind: 'CONFIRM', decision: 'approved', submittedValues: '{"taskId":3}' }
-      },
-      [
-        { id: 'g1', name: 'generative_form', arguments: gfArgs },
-        { id: 'g2', name: 'generative_form', arguments: gfArgs },
-        { id: 'c1', name: 'start_export', arguments: '{"taskId":3}' }
-      ]
-    )
-    await store.loadHistory()
-    const parts = store.messages[0]!.parts.filter((p) => p.kind === 'tool') as ToolPart[]
-    const g1 = parts.find((p) => p.toolCallId === 'g1')!
-    const g2 = parts.find((p) => p.toolCallId === 'g2')!
-    const c1 = parts.find((p) => p.toolCallId === 'c1')!
-    expect(g1.submittedValues).toEqual({ defCodes: ['HB'] }) // JSON.parse 成功
-    expect(g2.submittedValues).toBeUndefined() // 坏 JSON 兜底（不伪造提交值）
-    expect(c1.submittedValues).toEqual({ taskId: 3 }) // start_export 宿主筛选卡允许回读提交值
-
-    const wrapper = await mountPanel(store.messages, { realForm: true })
-    expect(wrapper.findAll('[data-testid="hitl-receipt"]')).toHaveLength(3)
-    // g1：有提交值 ⇒ 同一张表单值回填（只读多选选中 HB）
-    await wrapper.find('[data-testid="ro-toggle-g1"]').trigger('click')
-    const g1Body = wrapper.find('[data-testid="ro-body-g1"]')
-    const g1Boxes = g1Body.findAll('tbody input[type="checkbox"]')
-    expect(g1Boxes).toHaveLength(1)
-    expect((g1Boxes[0]!.element as HTMLInputElement).checked).toBe(true)
-    expect(g1Boxes[0]!.attributes('disabled')).toBeDefined()
-    // g2：提交值解析失败 ⇒ 仍渲同一张表单（回落初始态），不伪造提交值
-    await wrapper.find('[data-testid="ro-toggle-g2"]').trigger('click')
-    const g2Body = wrapper.find('[data-testid="ro-body-g2"]')
-    expect(g2Body.find('[data-testid="gf-fields"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="ro-toggle-g2"]').attributes('disabled')).toBeUndefined()
-    // c1：CONFIRM 只读体渲业务化字段行；成功终态默认折叠 ⇒ 点击展开
-    await wrapper.find('[data-testid="ro-toggle-c1"]').trigger('click')
-    expect(wrapper.find('[data-testid="ro-body-c1"]').text()).toContain('任务')
-    expect(wrapper.find('[data-testid="ro-body-c1"]').text()).toContain('3')
-    expect(wrapper.find('[data-testid="ro-body-c1"]').text()).not.toContain('HB')
-    wrapper.unmount()
-  })
-
-  // 2026-10-20 去超时裁决（原 R-166 口径① 三例改写）：
-  // 快照里的 expiresAt/atMs 仍照原样透出（对账口径不丢），但**不再驱动任何倒计时** ——
-  // 卡面既无倒计时读数、也无「等待人工确认」静态兜底；心跳帧到达同样不改卡面。
-  it('快照透出 expiresAt（CONFIRM 不再携带 atMs），卡面无倒计时读数 / 无静态兜底', async () => {
-    const store = useAiStore()
-    store.historyLoaded = true
-    const atMs = Date.now()
-    const expiresAt = atMs + 60_000
-    api.runsCurrent.mockResolvedValue({
-      found: true, runId: 'run-1', snapshotStatus: 'SUSPENDED',
-      pendingEntries: [{ toolCallId: 'c1', entryStatus: 'PENDING', kind: 'CONFIRM', name: 'start_export', arguments: '{"taskId":1}', req: true, expiresAt, atMs }],
-      unresolvedExternal: ['c1'], awaitingExternal: true
-    })
-    api.uiSnapshot.mockResolvedValue({
-      runId: 'run-1', sessionId: store.sessionId, runEpoch: '1', snapshotVersion: '1',
-      coveredSeq: '12', status: 'SUSPENDED',
-      parts: [{ kind: 'tool', toolCallId: 'c1', seq: '12', tool: { name: 'start_export', kind: 'CONFIRM', args: '{"taskId":1}', status: 'PENDING', executed: false, result: null } }],
-      pending: [{ batchIndex: 0, toolCallId: 'c1', name: 'start_export', kind: 'CONFIRM', args: '{"taskId":1}', status: 'PENDING', req: true, executed: false, claimedAtMs: '0', claimedEpoch: '0', expiresAt, atMs }],
-      terminal: null
-    })
-    api.reattachRun.mockImplementation(() => new Promise(() => {}))
-    await store.restoreSuspendedSnapshot(() => true)
-    const part = store.messages.flatMap((m) => m.parts).find((p) => p.kind === 'tool' && p.toolCallId === 'c1') as ToolPart
-    expect(part).toMatchObject({ requiresAction: true, status: 'pending', expiresAt })
-    expect(part.atMs).toBeUndefined() // CONFIRM 快照只带 expiresAt（atMs 仅 FRONTEND 段携带）
-    // 挂起投影按段形状派生（toolCallId/name/kind/args/atMs），不复制 expiresAt；
-    // 卡面不驱动倒计时 ⇒ 投影里也不带过期时间读数。
-    expect(store.pendingConfirm).toMatchObject({ toolCallId: 'c1', name: 'start_export', kind: 'CONFIRM' })
-    expect(store.pendingConfirm?.atMs).toBeUndefined()
-
-    const wrapper = await mountPanel(store.messages)
-    const card = wrapper.find('[data-testid="pending-card-c1"]')
-    expect(card.exists()).toBe(true)
-    expect(card.text()).not.toContain('剩余确认时间')
-    expect(card.text()).not.toContain('等待人工确认')
-    expect(card.find('[data-testid="hitl-gate"] svg').exists()).toBe(false)
-    wrapper.unmount()
-  })
-
-  it('快照恢复 + 挂起期心跳：心跳不写任何卡面状态（DOM 逐帧不变）', async () => {
-    const store = useAiStore()
-    store.historyLoaded = true
-    api.runsCurrent.mockResolvedValue({
-      found: true, runId: 'run-1', snapshotStatus: 'SUSPENDED',
-      pendingEntries: [{ toolCallId: 'c1', entryStatus: 'PENDING', kind: 'CONFIRM', name: 'start_export', arguments: '{"taskId":1}', req: true, expiresAt: 1_700_000_240_000, atMs: 1_700_000_000_000 }],
-      unresolvedExternal: ['c1'], awaitingExternal: true
-    })
-    api.uiSnapshot.mockResolvedValue({
-      runId: 'run-1', sessionId: store.sessionId, runEpoch: '1', snapshotVersion: '1',
-      coveredSeq: '12', status: 'SUSPENDED',
-      parts: [{ kind: 'tool', toolCallId: 'c1', seq: '12', tool: { name: 'start_export', kind: 'CONFIRM', args: '{"taskId":1}', status: 'PENDING', executed: false, result: null } }],
-      pending: [{ batchIndex: 0, toolCallId: 'c1', name: 'start_export', kind: 'CONFIRM', args: '{"taskId":1}', status: 'PENDING', req: true, executed: false, claimedAtMs: '0', claimedEpoch: '0', expiresAt: 1_700_000_240_000, atMs: 1_700_000_000_000 }],
-      terminal: null
-    })
-    api.reattachRun.mockImplementation(() => new Promise(() => {}))
-    await store.restoreSuspendedSnapshot(() => true)
-
-    const wrapper = await mountPanel(store.messages)
-    const before = wrapper.find('[data-testid="pending-card-c1"]').html()
-    store.handleFrame({ type: 'heartbeat', runId: 'run-1', toolCallId: 'c1', suspendKind: 'confirm', timeoutSeconds: 240, waitedSeconds: 60, heartbeatSeq: 1 })
-    await wrapper.vm.$nextTick()
-    expect(wrapper.find('[data-testid="pending-card-c1"]').html()).toBe(before)
-    expect(wrapper.find('[data-testid="pending-card-c1"]').text()).not.toContain('剩余确认时间')
-    wrapper.unmount()
-  })
-
-  it('旧数据无 expiresAt ⇒ 卡面同样无倒计时（与有口径时一字不差）', async () => {
-    const store = useAiStore()
-    store.historyLoaded = true
-    api.runsCurrent.mockResolvedValue({
-      found: true, runId: 'run-1', snapshotStatus: 'SUSPENDED',
-      pendingEntries: [{ toolCallId: 'c1', entryStatus: 'PENDING', kind: 'CONFIRM', name: 'start_export', arguments: '{"taskId":1}', req: true }],
-      unresolvedExternal: ['c1'], awaitingExternal: true
-    })
-    api.uiSnapshot.mockResolvedValue({
-      runId: 'run-1', sessionId: store.sessionId, runEpoch: '1', snapshotVersion: '1',
-      coveredSeq: '12', status: 'SUSPENDED',
-      parts: [{ kind: 'tool', toolCallId: 'c1', seq: '12', tool: { name: 'start_export', kind: 'CONFIRM', args: '{"taskId":1}', status: 'PENDING', executed: false, result: null } }],
-      pending: [{ batchIndex: 0, toolCallId: 'c1', name: 'start_export', kind: 'CONFIRM', args: '{"taskId":1}', status: 'PENDING', req: true, executed: false, claimedAtMs: '0', claimedEpoch: '0' }],
-      terminal: null
-    })
-    api.reattachRun.mockImplementation(() => new Promise(() => {}))
-    await store.restoreSuspendedSnapshot(() => true)
-    const part = store.messages.flatMap((m) => m.parts).find((p) => p.kind === 'tool' && p.toolCallId === 'c1') as ToolPart
-    expect(part.requiresAction).toBe(true)
-    expect(part.expiresAt).toBeUndefined() // 旧数据：不写入口径
-
-    const wrapper = await mountPanel(store.messages)
-    const card = wrapper.find('[data-testid="pending-card-c1"]')
-    expect(card.text()).not.toContain('剩余确认时间')
-    expect(card.text()).not.toContain('等待人工确认')
-    wrapper.unmount()
-  })
-
   it('M4：方案 A 容器层一刀切 —— 气泡 overflow:hidden + min-w-0；参数行容器 anywhere 断行', async () => {
     const wrapper = await mountPanel([
       buildMessage([
@@ -6621,7 +6177,7 @@ describe('批4-D：不可撤销确认卡的复选框（可逆卡一字不动）'
   /** 不可撤销门卡段（后端 start_publish = 唯一 Category.P）。 */
   function irreversiblePart(toolCallId = 'pub1', name = 'start_publish'): ToolPart {
     return {
-      kind: 'tool', seg: 0, toolCallId, name, kind2: 'CONFIRM', status: 'pending',
+      kind: 'tool', seg: 0, toolCallId, cardId: `card:${toolCallId}`, cardVersion: 1, name, kind2: 'CONFIRM', status: 'pending',
       args: '{"taskId":9}', timeoutSeconds: 120, requiresAction: true, irreversible: true
     }
   }
@@ -6680,7 +6236,9 @@ describe('批4-D：不可撤销确认卡的复选框（可逆卡一字不动）'
     await buttons[1]!.trigger('click')
     await flushPromises()
     expect(api.confirm).toHaveBeenCalledTimes(1)
-    expect(api.confirm.mock.calls[0]![0]).toMatchObject({ runId: 'run-1', toolCallId: 'pub1', approved: true })
+    expect(api.confirm.mock.calls[0]![0]).toMatchObject({
+      runId: 'run-1', cardId: 'card:pub1', decision: 'APPROVE', expectedVersion: 1
+    })
     wrapper.unmount()
   })
 
@@ -6700,43 +6258,6 @@ describe('批4-D：不可撤销确认卡的复选框（可逆卡一字不动）'
     expect(kids[1]!.querySelectorAll('button')).toHaveLength(2)
     const buttons = gate.findAll('button')
     expect(buttons[1]!.attributes('disabled')).toBeUndefined()
-    wrapper.unmount()
-  })
-
-  it('刷新恢复：runs/current 带 irreversible → 重建复选框且仍未勾选（批准禁用）', async () => {
-    api.reattachRun.mockImplementation(() => new Promise(() => {}))
-    api.history.mockResolvedValue({ sessionId: 'sess-pub', count: 0, messages: [] })
-    api.runsCurrent.mockResolvedValue({
-      found: true,
-      runId: 'run-pub',
-      snapshotStatus: 'PENDING',
-      pendingEntries: [
-        { toolCallId: 'rpub1', entryStatus: 'PENDING', kind: 'CONFIRM', name: 'start_publish', arguments: '{"taskId":9}', req: true, irreversible: true }
-      ],
-      unresolvedExternal: ['rpub1'],
-      awaitingExternal: true,
-      coveredSeq: '2'
-    })
-    api.uiSnapshot.mockResolvedValue({
-      runId: 'run-pub', sessionId: 'sess-pub', runEpoch: '1', snapshotVersion: '1',
-      coveredSeq: '2', status: 'SUSPENDED',
-      parts: [{ kind: 'tool', toolCallId: 'rpub1', seq: '2', tool: { name: 'start_publish', kind: 'CONFIRM', args: '{"taskId":9}', status: 'PENDING', executed: false, result: null } }],
-      pending: [{ batchIndex: 0, toolCallId: 'rpub1', name: 'start_publish', kind: 'CONFIRM', args: '{"taskId":9}', status: 'PENDING', req: true, executed: false, claimedAtMs: '0', claimedEpoch: '0', irreversible: true }],
-      terminal: null
-    })
-    const store = useAiStore()
-    store.sessionId = 'sess-pub'
-    const wrapper = await mountPanel([])
-    await flushPromises()
-
-    const gate = wrapper.find('[data-testid="pending-card-rpub1"]').find('[data-testid="hitl-gate"]')
-    expect(gate.exists()).toBe(true)
-    const box = gate.find('[data-testid="gate-ack-box"]')
-    expect(box.exists()).toBe(true)
-    expect((box.element as HTMLInputElement).checked).toBe(false)
-    const buttons = gate.findAll('button')
-    expect(buttons[1]!.attributes('disabled')).toBeDefined()
-    expect(gate.find('[data-testid="gate-ack-hint"]').exists()).toBe(true)
     wrapper.unmount()
   })
 
@@ -6776,7 +6297,7 @@ describe('批4-D：不可撤销确认卡的复选框（可逆卡一字不动）'
     store.ackGate('pub2')
     await store.confirm(true, undefined, 'pub2')
     expect(api.confirm).toHaveBeenCalledTimes(1)
-    expect(api.confirm.mock.calls[0]![0]).toMatchObject({ toolCallId: 'pub2', approved: true })
+    expect(api.confirm.mock.calls[0]![0]).toMatchObject({ cardId: 'card:pub2', decision: 'APPROVE' })
   })
 
   it('变更即复位：confirm_decision 到达后勾选态清空（同 toolCallId 再审不会带着旧勾选）', async () => {
@@ -6903,48 +6424,7 @@ describe('批次6A：诊断分层、空态口径与无障碍（只写不跑，�
     wrapper.unmount()
   })
 
-  it('AR-12：历史 reasoningContent 映射为无计时思考段；通道无字段则不出卡（不伪造）', async () => {
-    const store = useAiStore()
-    const noSuspension = {
-      found: false, runId: null, snapshotStatus: null, pendingEntries: [],
-      unresolvedExternal: []
-    }
-    api.runsCurrent.mockResolvedValue(noSuspension)
-    api.history.mockResolvedValue({
-      sessionId: store.sessionId,
-      count: 1,
-      messages: [
-        { type: 'ASSISTANT', text: '历史答案', reasoningContent: '历史里已有的思考正文' }
-      ]
-    })
-    await store.loadHistory()
-
-    const message = store.messages[0] as ChatMessage
-    const reasoningPart = message.parts.find((part) => part.kind === 'reasoning')
-    expect(reasoningPart).toMatchObject({ kind: 'reasoning', text: '历史里已有的思考正文', streaming: false })
-    // 历史已完成轮：不带任何计时字段（无起点 ⇒ 面板不显示耗时、不回算）
-    expect(reasoningPart?.kind === 'reasoning' ? reasoningPart.startedAt : 'unexpected-kind').toBeUndefined()
-    expect(reasoningPart?.kind === 'reasoning' ? reasoningPart.endedAt : 'unexpected-kind').toBeUndefined()
-    expect(message.reasoning).toBe('历史里已有的思考正文')
-
-    const wrapper = await mountPanel(store.messages)
-    expect(wrapper.findAll('[data-testid^="reasoning-toggle-"]')).toHaveLength(1)
-    expect(wrapper.find('[data-testid^="reasoning-timer-"]').exists()).toBe(false)
-    wrapper.unmount()
-
-    // 通道没有该键（当前 /history 尚未透出）⇒ 不出思考卡，也不补造
-    api.history.mockResolvedValue({
-      sessionId: store.sessionId,
-      count: 1,
-      messages: [{ type: 'ASSISTANT', text: '只有正文' }]
-    })
-    await store.loadHistory()
-    const plain = await mountPanel(store.messages)
-    expect(plain.findAll('[data-testid^="reasoning-toggle-"]')).toHaveLength(0)
-    plain.unmount()
-  })
-
-  it('反馈摘要按完整字素截取前 200 个 UTF-16 码元', async () => {
+  it('反馈上报不再携带正文 excerpt（B6：仅 messageId/rating/reasonCode）', async () => {
     const family = '👨‍👩‍👧‍👦'
     const content = `${'a'.repeat(199)}${family}`
     const wrapper = await mountPanel([buildMessage([{ kind: 'text', seg: 0, text: content, streaming: false }])])
@@ -6952,9 +6432,9 @@ describe('批次6A：诊断分层、空态口径与无障碍（只写不跑，�
     await wrapper.find('[data-testid="feedback-up-a-1"]').trigger('click')
     await flushPromises()
 
-    expect(api.feedbackSubmit).toHaveBeenCalledWith(expect.objectContaining({
-      excerpt: 'a'.repeat(199)
-    }))
+    expect(api.feedbackSubmit).toHaveBeenCalledWith(expect.objectContaining({messageId: 'a-1', rating: 1}))
+    const request = api.feedbackSubmit.mock.calls.at(-1)?.[0] as Record<string, unknown>
+    expect(request).not.toHaveProperty('excerpt')
     wrapper.unmount()
   })
 })
@@ -7130,7 +6610,8 @@ describe('Task 5 fixed export filter confirmation', () => {
   it('renders editable pending export filters and confirms complete edited input', async () => {
     const wrapper = await mountPanel([
       buildMessage([{
-        kind: 'tool', seg: 0, toolCallId: 'export-1', name: 'start_export', kind2: 'CONFIRM',
+        kind: 'tool', seg: 0, toolCallId: 'export-1', cardId: 'card:export-1', cardVersion: 1,
+        name: 'start_export', kind2: 'CONFIRM',
         status: 'pending', args: pendingArgs, requiresAction: true
       }])
     ], { realForm: true })
@@ -7147,8 +6628,9 @@ describe('Task 5 fixed export filter confirmation', () => {
     expect(api.confirm).toHaveBeenCalledTimes(1)
     expect(api.confirm.mock.calls[0]![0]).toMatchObject({
       runId: 'run-1',
-      toolCallId: 'export-1',
-      approved: true,
+      cardId: 'card:export-1',
+      decision: 'APPROVE',
+      expectedVersion: 1,
       input: {
         taskId: '7',
         items: [{ defCode: 'CURRENCY', conditions: { code: 'EUR', name: 'Euro' } }],
@@ -7166,7 +6648,8 @@ describe('Task 5 fixed export filter confirmation', () => {
     api.confirm.mockRejectedValueOnce(new ApiError('Request failed', 400, 'INVALID_PARAM', null))
     const wrapper = await mountPanel([
       buildMessage([{
-        kind: 'tool', seg: 0, toolCallId: 'export-2', name: 'start_export', kind2: 'CONFIRM',
+        kind: 'tool', seg: 0, toolCallId: 'export-2', cardId: 'card:export-2', cardVersion: 1,
+        name: 'start_export', kind2: 'CONFIRM',
         status: 'pending', args: pendingArgs, requiresAction: true
       }])
     ], { realForm: true })
@@ -7193,8 +6676,10 @@ describe('Task 5 fixed export filter confirmation', () => {
     await wrapper.get('[data-testid="gf-cancel"]').trigger('click')
     await flushPromises()
     expect(api.confirm).toHaveBeenCalledTimes(2)
-    // 拒绝是用户显式动作：只带 approved=false + toolCallId，不携带编辑草稿
-    expect(api.confirm.mock.calls[1]![0]).toMatchObject({ approved: false, toolCallId: 'export-2' })
+    // 拒绝是用户显式动作：只带 REJECT 决策与卡身份，不携带编辑草稿
+    expect(api.confirm.mock.calls[1]![0]).toMatchObject({
+      cardId: 'card:export-2', decision: 'REJECT', expectedVersion: 1
+    })
     expect(api.confirm.mock.calls[1]![0].input).toBeUndefined()
     expect(store.messages[0]!.stopped).not.toBe(true)
     consoleError.mockRestore()
@@ -7209,7 +6694,8 @@ describe('Task 5 fixed export filter confirmation', () => {
     api.confirm.mockRejectedValueOnce(new ApiError('Request failed', 500, 'SERVER', null))
     const wrapper = await mountPanel([
       buildMessage([{
-        kind: 'tool', seg: 0, toolCallId: 'export-3', name: 'start_export', kind2: 'CONFIRM',
+        kind: 'tool', seg: 0, toolCallId: 'export-3', cardId: 'card:export-3', cardVersion: 1,
+        name: 'start_export', kind2: 'CONFIRM',
         status: 'pending', args: pendingArgs, requiresAction: true
       }])
     ], { realForm: true })

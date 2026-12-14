@@ -2,7 +2,6 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiModelConfig;
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.ai.context.RedisContextStateStore;
 import com.example.configmgr.ai.history.ConversationTranscriptConfig;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
@@ -34,8 +33,7 @@ import static org.mockito.Mockito.when;
 /**
  * R1：三处"无独立 TTL 用例"的内容 store 的写时 TTL 必须是内容口径 26h。
  *
- * <p>覆盖：{@link RedisContextStateStore#appendLedger}（Lua ARGV 的 ttl 毫秒）、
- * {@link ClientRequestRegistry#claim}（CLAIM_SCRIPT 的 ttl 毫秒）、
+ * <p>覆盖：{@link ClientRequestRegistry#claim}（CLAIM_SCRIPT 的 ttl 毫秒）、
  * {@link SettlementObservationStore#claim}（OBSERVE_SCRIPT 的 ttl 秒 + {@code ensureTtl} 的 PEXPIRE）。
  */
 class SessionContentTtlTest {
@@ -57,20 +55,6 @@ class SessionContentTtlTest {
             this.identity.close();
             this.identity = null;
         }
-    }
-
-    @Test
-    void contextLedgerAppendPassesContentTtlToItsLuaScript() {
-        StringRedisTemplate redis = mock(StringRedisTemplate.class);
-        when(redis.execute(any(RedisScript.class), anyList(), any(), any(), any())).thenReturn(1L);
-        RedisContextStateStore store = new RedisContextStateStore(redis, this.properties);
-
-        store.appendLedger("s-1", Map.of("kind", "compact"));
-
-        ArgumentCaptor<Object> ttl = ArgumentCaptor.forClass(Object.class);
-        verify(redis).execute(any(RedisScript.class), anyList(), any(), any(), ttl.capture());
-        assertThat(ttl.getValue()).as("ctx ledger 写时 TTL = 内容 26h")
-                .isEqualTo(String.valueOf(CONTENT_TTL_MILLIS));
     }
 
     @Test

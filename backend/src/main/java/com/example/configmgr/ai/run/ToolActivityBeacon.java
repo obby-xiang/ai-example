@@ -90,23 +90,6 @@ public class ToolActivityBeacon {
     private final Map<String, Map<String, Object>> lastFinished = new ConcurrentHashMap<>();
 
     /**
-     * 本地键 → 轮内上下文预算进入"收尾"（armed）的时刻（毫秒；0/缺失 = 未武装）。
-     *
-     * <p>为什么放在信标：武装的判据在<b>工具循环线程</b>上读、又在<b>同一线程</b>的上一批写；
-     * 与段预算同一族"进程内加速态"。它<b>不</b>承载可恢复状态：跨进程续跑读不到 armed 时，
-     * 下一批会按真值/估算重新判一次预算（最坏情况是重判一次，不会漏判）。
-     */
-    private final ConcurrentMap<String, AtomicLong> budgetArmedAtMs = new ConcurrentHashMap<>();
-
-    /**
-     * 本地键 → armed 之后被拦下的工具批次数（{@code TurnBudgetPlan#MAX_ARMED_BATCHES} 的输入）。
-     *
-     * <p>收尾指令是软约束：模型可以不理。计数让"反复请求工具"有确定的上界 ——
-     * 到顶按 {@code CONTEXT_OVERFLOW} 收尾（先落定、后报错），而不是交给 300s 看门狗。
-     */
-    private final ConcurrentMap<String, AtomicLong> budgetSkippedBatches = new ConcurrentHashMap<>();
-
-    /**
      * 工具开始执行：置活跃 + 记锚点 + 计数。
      */
     public void enter(String runId, String toolName, String kind) {
@@ -277,68 +260,6 @@ public class ToolActivityBeacon {
     }
 
     /**
-     * 武装本轮（轮内上下文预算达收尾线）：此后工具调用只结算"未执行"，不再产生新副作用。
-     */
-    public void armBudget(String runId) {
-        this.budgetArmedAtMs.computeIfAbsent(key(runId), ignored -> new AtomicLong())
-                .set(System.currentTimeMillis());
-    }
-
-    /**
-     * 本轮是否已武装（收尾中）。
-     */
-    public boolean isBudgetArmed(String runId) {
-        AtomicLong armedAt = this.budgetArmedAtMs.get(key(runId));
-        return armedAt != null && armedAt.get() > 0L;
-    }
-
-    /**
-     * <b>恢复</b>已武装事实（AR-10 第 3 条 / 批次2：armed 跨 park 持久化）。
-     *
-     * <p>调用点只有续跑/重跑入口（{@code ResilientChatService#driveResumed}）：它从轮次快照
-     * （{@code budgetArmedAtMs}）读到"本轮已进入收尾"，把进程内信标重新点亮 —— 于是挂起恢复后
-     * <b>不会</b>从"未武装"重新开始（不再清一次结果、不再追加一条收尾 user 消息）。
-     *
-     * <p>{@code armedAtMs} 只作观测：判据始终是"是否已武装"，恢复语义是<b>继续累计</b>（不是重置计时）。
-     */
-    public void restoreBudgetArmed(String runId, long armedAtMs) {
-        if (runId == null || armedAtMs <= 0L) {
-            return;
-        }
-        this.budgetArmedAtMs.computeIfAbsent(key(runId), ignored -> new AtomicLong()).set(armedAtMs);
-    }
-
-    /**
-     * <b>恢复</b>武装后被拦下的批次计数（与 {@link #restoreBudgetArmed} 同源同寿命）。
-     *
-     * <p>只升不降：恢复值不得把进程内已累计的更大值改小（同一进程内的真实累计优先）。
-     */
-    public void restoreBudgetSkippedBatches(String runId, int skipped) {
-        if (runId == null || skipped <= 0) {
-            return;
-        }
-        this.budgetSkippedBatches.computeIfAbsent(key(runId), ignored -> new AtomicLong())
-                .updateAndGet(current -> Math.max(current, skipped));
-    }
-
-    /**
-     * armed 之后已被拦下的工具批次数（未武装返回 0）。
-     */
-    public int budgetSkippedBatches(String runId) {
-        AtomicLong count = this.budgetSkippedBatches.get(key(runId));
-        return count == null ? 0 : count.intValue();
-    }
-
-    /**
-     * 记一批"武装后仍请求工具"（返回累计批次数）。
-     */
-    public int markBudgetSkippedBatch(String runId) {
-        long count = this.budgetSkippedBatches.computeIfAbsent(key(runId), ignored -> new AtomicLong())
-                .incrementAndGet();
-        return count > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) count;
-    }
-
-    /**
      * 轮终态的<b>活动锚点</b>清理（N5）：只清 {@link #lastActivityAtMs(String)}。
      *
      * <p>为什么单独一个口而不是扩 {@link #clear(String)}：{@code clear} 刻意保留活动锚点
@@ -367,8 +288,6 @@ public class ToolActivityBeacon {
         this.gateWaitSinceMs.remove(key);
         this.segmentStartedAtMs.remove(key);
         // lastActivityAtMs 故意保留：重试判定要看退出时刻（TTL 由轮的生命周期兜住）
-        this.budgetArmedAtMs.remove(key);
-        this.budgetSkippedBatches.remove(key);
     }
 
     public Map<String, Object> snapshot() {

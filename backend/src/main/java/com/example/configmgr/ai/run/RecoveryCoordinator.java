@@ -66,6 +66,9 @@ public class RecoveryCoordinator {
 
     private final ResilientChatService chat;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ConversationTerminalKernel terminalKernel;
+
     /**
      * 实际驱动使用的有界执行器（生产注入 {@code aiRunExecutor}；未注入时同步回退，供单测）。
      */
@@ -1443,23 +1446,33 @@ public class RecoveryCoordinator {
 
     private RecoveryExecutionResult persistTerminal(RunSnapshot run, ClaimToken claim, String conversationId,
                                                     String runId, String status) {
-        run.setStatus(status);
-        if (Objects.equals(RunSnapshot.CANCELLED, status)) {
-            run.setCancelled(true);
+        ConversationTerminalKernel kernel = this.terminalKernel;
+        if (kernel == null || claim == null) {
+            log.warn("recovery terminal kernel unavailable conversationId={} runId={} status={}",
+                    conversationId, runId, status);
+            return RecoveryExecutionResult.of("UNAVAILABLE", "UNAVAILABLE", conversationId, runId);
         }
+        TurnFact finalTurn = kernelFinalTurn(run, status);
+        ConversationTerminalKernel.Result result = kernel.tryCommit(run, claim, status, finalTurn);
+        if (!result.committed()) {
+            log.warn("recovery terminal kernel commit not confirmed conversationId={} runId={} status={} reason={}",
+                    conversationId, runId, status, result.reason());
+            return RecoveryExecutionResult.of("UNAVAILABLE", result.reason(), conversationId, runId);
+        }
+        return null;
+    }
+
+    private TurnFact kernelFinalTurn(RunSnapshot run, String status) {
         try {
-            if (!this.runs.save(run, claim)) {
-                return RecoveryExecutionResult.of("UNAVAILABLE", "RUN_WRITE_REFUSED", conversationId, runId);
-            }
-            RunSnapshot persisted = this.runs.get(runId);
-            if (persisted == null || !Objects.equals(status, persisted.getStatus())) {
-                return RecoveryExecutionResult.of("UNAVAILABLE", "RUN_WRITE_NOT_VISIBLE", conversationId, runId);
-            }
-            return null;
+            TurnFact original = loadOriginalTurn(run.getSessionId(), run.getTurnId());
+            long epoch = this.facts.currentEpoch(run.getSessionId());
+            return new TurnFact(original.turnId(), original.turnSeq(), epoch, original.clientRequestId(),
+                    original.startedAt(), status, original.messages());
         } catch (RuntimeException ex) {
-            log.warn("recovery run persistence failed conversationId={} runId={} status={}",
-                    conversationId, runId, status, ex);
-            return RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId);
+            log.warn("recovery terminal kernel turn unavailable runId={} status={}", run.getRunId(), status, ex);
+            return new TurnFact(StringUtils.defaultIfBlank(run.getTurnId(), run.getRunId()), 0L, 1L,
+                    StringUtils.defaultIfBlank(run.getClientRequestId(), run.getRunId()),
+                    java.time.Instant.ofEpochMilli(run.getCreatedAtMs()), status, List.of());
         }
     }
 

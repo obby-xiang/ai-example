@@ -96,11 +96,7 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 
 	private final RunStore store = new RunStore(this.fake.redis, this.properties);
 
-	private final com.example.configmgr.ai.run.FrameStore frames =
-			new com.example.configmgr.ai.run.RedisFrameStore(this.fake.redis, this.properties);
-
-	private final RunRegistry registry = new RunRegistry(this.store, this.properties, this.frames,
-			null, null, null);
+	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.properties);
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
@@ -214,7 +210,6 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 		assertThat(otherAfter.getRound()).isEqualTo(7);
 		assertThat(otherAfter.getToolSteps()).isEqualTo(2);
 		assertThat(pendingAs(RESIDUAL_IDENTITY, CALL_ID)).as("待决条目不得落到残留身份的轮上").isNull();
-		assertThat(FrameContract.types(framesAs(RESIDUAL_IDENTITY))).as("残留身份的那一轮不得出现本轮帧").isEmpty();
 		assertThat(signal).isInstanceOf(RunParkedException.class);
 	}
 
@@ -317,12 +312,6 @@ class SpToolCallingManagerRecordIdentityRecoveryTest {
 	private PendingToolCall pendingAs(TenantUser identity, String callId) {
 		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
 			return this.store.pending(runIdFor(identity), callId);
-		}
-	}
-
-	private List<Map<String, Object>> framesAs(TenantUser identity) {
-		try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
-			return FrameWire.normalize(this.frames.readFrom(runIdFor(identity), 0L, 1000));
 		}
 	}
 

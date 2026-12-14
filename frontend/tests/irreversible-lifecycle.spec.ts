@@ -64,7 +64,7 @@ function buildMessage(parts: MessagePart[]): ChatMessage {
 /** 不可撤销门卡段（后端 start_publish = 唯一 Category.P）。 */
 function irreversiblePart(toolCallId = 'pub1', name = 'start_publish'): ToolPart {
   return {
-    kind: 'tool', seg: 0, toolCallId, name, kind2: 'CONFIRM', status: 'pending',
+    kind: 'tool', seg: 0, toolCallId, cardId: `card:${toolCallId}`, cardVersion: 1, name, kind2: 'CONFIRM', status: 'pending',
     args: '{"taskId":9}', requiresAction: true, irreversible: true
   }
 }
@@ -130,7 +130,9 @@ describe('B10-02 提交：拒绝不受勾选限制，批准必须已勾选', () 
 
     await store.confirm(false, '用户拒绝执行', 'pub2')
     expect(api.confirm).toHaveBeenCalledTimes(1)
-    expect(api.confirm.mock.calls[0]![0]).toMatchObject({ runId: 'run-2', toolCallId: 'pub2', approved: false })
+    expect(api.confirm.mock.calls[0]![0]).toMatchObject({
+      runId: 'run-2', cardId: 'card:pub2', decision: 'REJECT', expectedVersion: 1
+    })
   })
 
   it('勾选后批准：在途表入表、勾选态保留（等结局帧），结局帧到达后两者一起复位', async () => {
@@ -209,27 +211,5 @@ describe('B10-03 变更即复位：新请求帧 / 结局帧 / 换会话 / 停止
 
     await store.stop()
     expect(store.gateAckOf('pub7')).toBe(false)
-  })
-})
-
-describe('B10-04 恢复：快照重建的卡独立于本地勾选', () => {
-  it('rebuildPendingCard：irreversible 落段；勾选态按 toolCallId 隔离（旧卡的勾选不外溢到恢复卡）', () => {
-    const store = useAiStore()
-    store.historyLoaded = true
-    store.ackGate('another-card')
-
-    store.rebuildPendingCard({
-      toolCallId: 'rpub1', entryStatus: 'PENDING', kind: 'CONFIRM', name: 'start_publish',
-      arguments: '{"taskId":9}', req: true, irreversible: true
-    } as never, 'run-restored')
-
-    const part = store.messages
-      .flatMap((message) => message.parts)
-      .find((candidate): candidate is ToolPart => candidate.kind === 'tool' && candidate.toolCallId === 'rpub1')
-    expect(part?.irreversible).toBe(true)
-    expect(part?.requiresAction).toBe(true)
-    // 恢复动作本身不得把"上一张卡的勾选"带进来（勾选按 toolCallId 粒度隔离）
-    expect(store.gateAckOf('rpub1')).toBe(false)
-    expect(store.gateAckOf('another-card')).toBe(true)
   })
 })

@@ -411,7 +411,7 @@ class RunParamsFreezeTest {
 		snapshot.setTurnStartedAtMs(1000L);
 		this.store.save(snapshot);
 		this.store.seedArchive(runId, FrameContract.fixture("start", 1L, "runId", runId, "sessionId", SESSION_ID));
-		UiSnapshotTestWiring.seedSnapshotForArchive(this.store, runId, 1L, 101L);
+
 		when(this.chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(chunk("答案"), terminal("stop")));
 	}
 

@@ -56,7 +56,6 @@ class AiControllerSessionIdBoundaryTest {
     @BeforeEach
     void wireOptionalStores() {
         ReflectionTestUtils.setField(this.controller, "conversationFactStore", this.factStore);
-        ReflectionTestUtils.setField(this.controller, "contextBreakdownService", null);
     }
 
     @Test

@@ -77,6 +77,13 @@ class RunStoreSlidingTtlTest {
 			return null;
 		}).when(this.valueOps).set(anyString(), anyString(), any(Duration.class));
 		when(this.valueOps.get(anyString())).thenAnswer(invocation -> this.strings.get(invocation.getArgument(0)));
+		doAnswer(invocation -> {
+			RedisScript<?> script = invocation.getArgument(0);
+			if (script.getScriptAsString().contains("RENEW_SAME_SLOT")) {
+				return null;
+			}
+			return 1L;
+		}).when(this.redis).execute(any(RedisScript.class), anyList(), any(Object[].class));
 	}
 
 	@Test
@@ -106,9 +113,14 @@ class RunStoreSlidingTtlTest {
 
 		this.store.save(snapshot);
 
-		assertThat(capturedTtl(this.store.runKey(runId)))
+		ArgumentCaptor<Object[]> args = ArgumentCaptor.forClass(Object[].class);
+		verify(this.redis).execute(
+				org.mockito.ArgumentMatchers.argThat((RedisScript<?> script) -> script.getScriptAsString()
+						.contains("TERMINAL_SET_IF_NOT_CANCELLED")),
+				anyList(), args.capture());
+		assertThat(args.getValue()[1])
 				.as("轮快照每次写入整额续期（内容 TTL 26h；已过 24h 的旧轮也不回落成最小正 TTL）")
-				.isEqualTo(Duration.ofHours(26));
+				.isEqualTo(String.valueOf(Duration.ofHours(26).toMillis()));
 	}
 
 	@Test
@@ -125,11 +137,14 @@ class RunStoreSlidingTtlTest {
 		this.store.putPending(runId, pending);
 		this.store.appendLedger(runId, pending, "ok");
 
-		ArgumentCaptor<Duration> pendingTtl = ArgumentCaptor.forClass(Duration.class);
-		verify(this.redis).expire(org.mockito.ArgumentMatchers.eq(this.store.pendingKey(runId)), pendingTtl.capture());
+		ArgumentCaptor<Object[]> pendingArgs = ArgumentCaptor.forClass(Object[].class);
+		verify(this.redis).execute(
+				org.mockito.ArgumentMatchers.argThat((RedisScript<?> script) -> script.getScriptAsString()
+						.contains("PENDING_PUT_CLAIM")),
+				anyList(), pendingArgs.capture());
+		assertThat(pendingArgs.getValue()[2]).isEqualTo(String.valueOf(Duration.ofHours(26).toMillis()));
 		ArgumentCaptor<Duration> ledgerTtl = ArgumentCaptor.forClass(Duration.class);
 		verify(this.redis).expire(org.mockito.ArgumentMatchers.eq(this.store.ledgerKey(runId)), ledgerTtl.capture());
-		assertThat(pendingTtl.getValue()).isEqualTo(Duration.ofHours(26));
 		assertThat(ledgerTtl.getValue()).isEqualTo(Duration.ofHours(26));
 	}
 
@@ -144,11 +159,6 @@ class RunStoreSlidingTtlTest {
 		verify(this.redis).expire(this.store.runKey(runId), Duration.ofHours(26));
 		verify(this.redis).expire(this.store.runStateKey(runId), Duration.ofHours(26));
 		verify(this.redis).expire(this.store.pendingKey(runId), Duration.ofHours(26));
-		verify(this.redis).expire(this.store.seqKey(runId), Duration.ofHours(26));
-		// B23L1 批①：事件日志 Stream 与其余卡的后台数据同寿（挂起期无 append，靠心跳续期）
-		// （旧 LIST 事件键 ai:events 已退役，心跳面 = 8 键：快照/状态/待决/seq/xevents/xtrim/uisnap/uiver）
-		verify(this.redis).expire(this.store.xeventsKey(runId), Duration.ofHours(26));
-		verify(this.redis).expire(this.store.terminalOutboxKey(runId), Duration.ofHours(26));
 	}
 
 	/**
@@ -166,8 +176,6 @@ class RunStoreSlidingTtlTest {
 
 		verify(this.redis).expire(this.store.runKey(runId), Duration.ofHours(26));
 		verify(this.redis).expire(this.store.runStateKey(runId), Duration.ofHours(26));
-		verify(this.redis).expire(this.store.seqKey(runId), Duration.ofHours(26));
-		verify(this.redis).expire(this.store.xeventsKey(runId), Duration.ofHours(26));
 		assertThat(RedisDegradation.count(RedisDegradation.L139_RENEW_KEY))
 			.as("单键失败必须计数（否则静默丢续期）")
 			.isGreaterThan(before);
@@ -187,8 +195,8 @@ class RunStoreSlidingTtlTest {
 		verify(this.redis, org.mockito.Mockito.never())
 			.expire(this.store.pendingKey(runId), Duration.ofHours(26));
 		assertThat(RedisDegradation.count(RedisDegradation.L139_RENEW_NOT_ATTEMPTED) - notAttemptedBefore)
-			.as("连接类失败后心跳面 9 键里首键失败、其余 8 键不尝试（不逐个等超时）")
-			.isEqualTo(8L);
+			.as("连接类失败后心跳面 3 键里首键失败、其余 2 键不尝试（不逐个等超时）")
+			.isEqualTo(2L);
 	}
 
 	/** I-3 / Minor4：连接类异常被包装时也要沿 cause 链快速停止。 */
@@ -203,7 +211,7 @@ class RunStoreSlidingTtlTest {
 
 		verify(this.redis, org.mockito.Mockito.never())
 			.expire(this.store.pendingKey(runId), Duration.ofHours(26));
-		assertThat(RedisDegradation.count(RedisDegradation.L139_RENEW_NOT_ATTEMPTED) - before).isEqualTo(8L);
+		assertThat(RedisDegradation.count(RedisDegradation.L139_RENEW_NOT_ATTEMPTED) - before).isEqualTo(2L);
 	}
 
 	/**
@@ -220,7 +228,7 @@ class RunStoreSlidingTtlTest {
 		this.store.renewSuspensionTtl(runId);
 
 		assertThat(RedisDegradation.count(RedisDegradation.L139_RENEW_NOT_ATTEMPTED) - before)
-			.as("脚本是一条命令，整组 9 键都未尝试").isEqualTo(9L);
+			.as("脚本是一条命令，整组 3 键都未尝试").isEqualTo(3L);
 		verify(this.redis, org.mockito.Mockito.never())
 			.expire(this.store.runKey(runId), Duration.ofHours(26));
 	}

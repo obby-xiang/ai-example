@@ -86,6 +86,8 @@ describe('B2-02 confirm：提交失败不得把已提交的卡改回待决', () 
     store.handleFrame({
       type: 'confirm_request',
       toolCallId: 'c1',
+      cardId: 'tool:c1',
+      cardVersion: 1,
       name: 'start_export',
       args: '{"taskId":291}',
       timeoutSeconds: 240,
@@ -190,23 +192,6 @@ describe('B2-05 序号台账有界', () => {
     expect(message.appliedSeqs).toHaveLength(APPLIED_SEQ_WINDOW)
   })
 
-  it('runSeq：只保留最近 16 个 runId，换会话清空', () => {
-    const store = useAiStore()
-    const assistant = store.appendAssistantMessage()
-    for (let index = 1; index <= 20; index += 1) {
-      store.handleFrame(
-        { type: 'delta', text: `t${index}`, seq: String(index), runId: `run-${index}` },
-        assistant.id
-      )
-    }
-    const ids = Object.keys(store.runSeq)
-    expect(ids).toHaveLength(16)
-    expect(ids).toContain('run-20')
-    expect(ids).not.toContain('run-1')
-
-    store.adoptFreshSession()
-    expect(store.runSeq).toEqual({})
-  })
 })
 
 describe('F33 换会话回收请求代次（旧在途响应不得落入新会话）', () => {
@@ -233,24 +218,26 @@ describe('F33 换会话回收请求代次（旧在途响应不得落入新会话
     }
   }
 
-  it('历史代次：旧会话在途响应不写入新会话', async () => {
+  it('会话代次：旧会话在途首屏响应不写入新会话', async () => {
     const store = useAiStore()
     store.sessionId = 'b07-h1'
     const gate = defer()
-    api.history.mockImplementationOnce(async () => {
-      await gate.promise
-      return { messages: [] }
-    })
-    api.runsCurrent.mockResolvedValue({ found: false })
+    const snapshot = { conversationId: 'b07-h1', version: 1, coveredSeq: 0, activeRunId: null, runStatus: 'IDLE', messages: [], pendingCards: [] }
+    const apiMock = api as Record<string, unknown>
+    apiMock.conversationSnapshot = vi.fn()
+      .mockImplementationOnce(async () => {
+        await gate.promise
+        return snapshot
+      })
+      .mockResolvedValue({ ...snapshot, conversationId: 'b07-h2' })
 
-    const old = store.loadHistory()
-    await vi.waitFor(() => expect(api.history).toHaveBeenCalledTimes(1))
+    const old = store.loadConversationFirstScreen()
+    await vi.waitFor(() => expect(apiMock.conversationSnapshot).toHaveBeenCalledTimes(1))
 
     store.adoptFreshSession()
     expect(store.sessionId).toBe('')
     store.sessionId = 'b07-h2'
-    api.history.mockResolvedValueOnce({ messages: [] })
-    await store.loadHistory()
+    await store.loadConversationFirstScreen()
     expect(store.historyLoaded).toBe(true)
 
     gate.release()

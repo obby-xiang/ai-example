@@ -14,7 +14,6 @@ import {
   DEFAULT_FIRST_FRAME_TIMEOUT_MS,
   DEFAULT_IDLE_TIMEOUT_MS,
   SSE_TIMEOUT_CODES,
-  probeReattach,
   streamChat
 } from '@/api/sse'
 import type { StreamCloseInfo } from '@/types/ai'
@@ -109,25 +108,6 @@ describe('批次3 · POST /chat 分阶段超时', () => {
     expect(info.timeoutStage).toBe('first-frame')
     expect(closed).toMatchObject({ timeoutStage: 'first-frame' })
     expect(info.reason).toContain('首帧超时')
-  })
-
-  it('probeReattach：202+preparing 返回真实 elapsedMs；200 只探测、不消费流', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
-      preparing: true,
-      runId: 'run-prep',
-      elapsedMs: 4_500,
-      retryAfterMs: 2_000
-    }), { status: 202, headers: { 'Content-Type': 'application/json' } })))
-
-    const probe = await probeReattach('run-prep')
-    expect(probe.status).toBe(202)
-    expect(probe.preparing).toMatchObject({ runId: 'run-prep', elapsedMs: 4_500, retryAfterMs: 2_000 })
-
-    const body = controlledStream()
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(body.stream, { status: 200 })))
-    const normal = await probeReattach('run-live')
-    expect(normal.status).toBe(200)
-    expect(normal.preparing).toBeNull()
   })
 
   it('start 后 45s 内无帧才判 idle；compacting 心跳每 20s 一次可无限续命', async () => {

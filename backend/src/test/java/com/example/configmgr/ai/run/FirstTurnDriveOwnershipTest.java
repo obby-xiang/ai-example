@@ -65,7 +65,7 @@ import static org.mockito.Mockito.when;
  * </ul>
  *
  * <h2>本批口径</h2>
- * 任何压缩、快照创建或模型调用之前取得租约，并按 {@code lease.renew-interval} <b>续租</b>
+ * 任何快照创建或模型调用之前取得租约，并按 {@code lease.renew-interval} <b>续租</b>
  * （与续跑同一条心跳）；终态写（{@code RunStore#persist}）释放，进程内驱动标记兜底停续租。
  */
 class FirstTurnDriveOwnershipTest {
@@ -143,9 +143,6 @@ class FirstTurnDriveOwnershipTest {
 	private ScheduledExecutorService watchdogExecutor;
 
 	private ResilientChatService service;
-
-	private final java.util.concurrent.atomic.AtomicReference<com.example.configmgr.ai.context.ContextCompactor.Plan> compactionPlan =
-			new java.util.concurrent.atomic.AtomicReference<>();
 
 	private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
 
@@ -252,64 +249,6 @@ class FirstTurnDriveOwnershipTest {
 
 		verify(this.chatClient, never()).prompt();
 		assertThat(this.service.isDriving(RUN_ID)).isFalse();
-	}
-
-	@Test
-	void unavailableLeaseFailsBeforeTheL2SummaryModelCall() {
-		installL2Compactor();
-		this.fake.goDown();
-		SseChatEmitter out = this.registry.of(RUN_ID);
-
-		org.assertj.core.api.Assertions.assertThatThrownBy(
-				() -> this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null, null), out))
-			.isInstanceOf(com.example.configmgr.common.AiStateUnavailableException.class);
-
-		verify(this.chatModel, never()).call(any(org.springframework.ai.chat.prompt.Prompt.class));
-		verify(this.chatModel, never()).stream(any(org.springframework.ai.chat.prompt.Prompt.class));
-	}
-
-	@Test
-	void firstTurnModelCallBeforeSnapshotKeepsTheNewLeaseWithoutL2Plan() {
-		installL2Compactor();
-		AtomicInteger renewalsAtModelCall = new AtomicInteger(-1);
-		when(this.chatModel.stream(any(org.springframework.ai.chat.prompt.Prompt.class))).thenAnswer(invocation -> {
-			this.renewScheduler.tick();
-			renewalsAtModelCall.set((int) this.renewScheduler.activeCount());
-			return Flux.just(chunk("好了"), terminal());
-		});
-		SseChatEmitter out = this.registry.of(RUN_ID);
-
-		this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null, null), out);
-
-		assertThat(this.compactionPlan.get()).as("B2 首轮不再在快照创建前跑 L2 plan").isNull();
-		assertThat(renewalsAtModelCall.get()).as("快照未建立时不得因存活判据误还新租约").isEqualTo(1);
-		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.DONE);
-	}
-
-	private com.example.configmgr.ai.context.InMemoryContextStateStore installL2Compactor() {
-		com.example.configmgr.ai.context.InMemoryContextStateStore contextStore =
-				new com.example.configmgr.ai.context.InMemoryContextStateStore();
-		contextStore.write(SESSION_ID, com.example.configmgr.ai.context.ContextState.EMPTY
-				.withCompaction(com.example.configmgr.ai.context.ContextTrigger.Level.L1, 1, 0, "fixture", 1L));
-		com.example.configmgr.ai.context.ContextCompactor compactor = org.mockito.Mockito.spy(
-				new com.example.configmgr.ai.context.ContextCompactor(this.properties,
-						new com.example.configmgr.ai.context.ContextLimitResolver((providerId, modelId) -> 65536),
-						contextStore, com.example.configmgr.ai.context.ContextSummaryClient.production(this.properties)));
-		org.mockito.Mockito.doAnswer(invocation -> {
-			com.example.configmgr.ai.context.ContextCompactor.Plan plan =
-					(com.example.configmgr.ai.context.ContextCompactor.Plan) invocation.callRealMethod();
-			this.compactionPlan.set(plan);
-			return plan;
-		}).when(compactor).plan(any(com.example.configmgr.ai.context.ContextCompactor.Request.class), any(), any());
-		org.springframework.test.util.ReflectionTestUtils.setField(this.service, "contextCompactor", compactor);
-		String longTurn = "旧对话内容".repeat(1500);
-		List<org.springframework.ai.chat.messages.Message> history = new ArrayList<>();
-		for (int index = 0; index < 8; index++) {
-			history.add(new UserMessage(longTurn));
-			history.add(new AssistantMessage(longTurn));
-		}
-		com.example.configmgr.ai.run.TestChatServices.seedHistory(this.service, SESSION_ID, history);
-		return contextStore;
 	}
 
 	// ───────────────────────── 辅助 ─────────────────────────

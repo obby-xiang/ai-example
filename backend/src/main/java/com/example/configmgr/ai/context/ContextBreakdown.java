@@ -222,6 +222,16 @@ public final class ContextBreakdown {
         return sum;
     }
 
+    /**
+     * 百分比（一位小数；{@code limit <= 0} 返回 0）。
+     */
+    public static double percent(int used, int limit) {
+        if (limit <= 0) {
+            return 0d;
+        }
+        return Math.round((double) Math.max(0, used) * 1000d / limit) / 10d;
+    }
+
     private static Map<String, Object> part(String key, int tokens) {
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("key", key);

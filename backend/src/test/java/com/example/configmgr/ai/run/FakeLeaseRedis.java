@@ -779,6 +779,28 @@ public final class FakeLeaseRedis {
 		this.lastScriptBody = body;
 		this.scriptBodies.add(body);
 		this.lastScriptKeys = new ArrayList<>(keys);
+		if (body.contains("B6_CONV_SNAPSHOT")) {
+			String guardKey = str(keys.get(1));
+			if (this.strings.containsKey(guardKey) || this.hashTables.containsKey(guardKey)) {
+				return List.of("PURGING", "");
+			}
+			Map<String, String> meta = this.hashTables.get(str(keys.get(0)));
+			if (meta == null || meta.isEmpty()) {
+				return List.of("NO_META", "");
+			}
+			if (!str(args.get(0)).equals(meta.get("tenantId"))
+					|| !str(args.get(1)).equals(meta.get("userId"))) {
+				return List.of("NOT_FOUND", "");
+			}
+			if (!"1".equals(meta.get("schemaVersion"))) {
+				return List.of("SCHEMA", "");
+			}
+			String raw = this.strings.get(str(keys.get(2)));
+			if (raw == null) {
+				return List.of("UNAVAILABLE", "");
+			}
+			return List.of("OK", raw);
+		}
 		if (body.contains("CLAIM_GATE")) {
 			String expected = str(args.get(args.size() - 1));
 			String claimKey = str(keys.get(keys.size() - 1));
@@ -943,6 +965,43 @@ public final class FakeLeaseRedis {
 			zadd(key, str(args.get(0)), Double.parseDouble(str(args.get(1))));
 			touchTtl(key, Duration.ofMillis(Long.parseLong(str(args.get(2)))));
 			return 1L;
+		}
+		if (body.contains("CONSUME_COMPACTION_ATTEMPT")) {
+			String key = str(keys.get(0));
+			String fenceKey = str(keys.get(1));
+			String claimKey = str(keys.get(2));
+			String expectedClaim = str(args.get(1));
+			if (!"-".equals(expectedClaim) && !expectedClaim.equals(this.strings.get(claimKey))) {
+				return 0L;
+			}
+			String fence = this.strings.get(fenceKey);
+			long epoch = Long.parseLong(str(args.get(0)));
+			if (fence == null || Long.parseLong(fence) > epoch || epoch <= 0L) {
+				return 0L;
+			}
+			String raw = this.strings.get(key);
+			if (raw == null) {
+				return 0L;
+			}
+			java.time.Duration ttl = this.expiries.get(key);
+			if (ttl == null || ttl.isZero() || ttl.isNegative()) {
+				return -2L;
+			}
+			try {
+				Map<String, Object> snapshot = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER
+						.readValue(raw, new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+				String field = str(args.get(2));
+				int current = snapshot.get(field) instanceof Number n ? n.intValue() : 0;
+				if (current >= 1) {
+					return -1L;
+				}
+				snapshot.put(field, current + 1);
+				this.strings.put(key, com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER
+						.writeValueAsString(snapshot));
+				return 1L;
+			} catch (Exception ex) {
+				throw new IllegalStateException("failed to emulate compaction attempt consume", ex);
+			}
 		}
 		if (body.contains("RECOVERY_MARK_DUE")) {
 			String key = str(keys.get(0));
@@ -2122,11 +2181,11 @@ public final class FakeLeaseRedis {
 		if (table == null) {
 			return -1L;
 		}
-		if (TerminalOutbox.HISTORY_WRITTEN.equals(table.get("state"))) {
+		if ("HISTORY_WRITTEN".equals(table.get("state"))) {
 			touchTtl(key, ttl);
 			return 1L;
 		}
-		table.put("state", TerminalOutbox.HISTORY_WRITTEN);
+		table.put("state", "HISTORY_WRITTEN");
 		touchTtl(key, ttl);
 		return 1L;
 	}

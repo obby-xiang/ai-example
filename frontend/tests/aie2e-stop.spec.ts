@@ -80,24 +80,16 @@ describe('P-02（P0）：停止后刷新 —— 正文不得整条消失', () =>
    * 后端侧对应的帧/落库事实（`stopped` 元数据 + 半截正文）已由 `CancelLedgerConformanceTest`
    * （后端）锁住；本条锁**前端读回**：`stopped` 透出且正文仍在。
    */
-  it('历史回读带 stopped 的半截正文：正文保留且标记为已停止', async () => {
+  it('历史条目带 stopped 的半截正文：正文保留且标记为已停止', async () => {
     const store = await freshStore()
-    store.sessionId = SESSION
-    api.history.mockResolvedValue({
-      sessionId: SESSION,
-      count: 2,
-      messages: [
-        { type: 'USER', text: '解释一下区域费率' },
-        { type: 'ASSISTANT', text: '区域费率是按区域配置的分档价格，', stopped: true }
-      ]
-    })
-
-    await store.loadHistory()
-
-    const assistant = store.messages.at(-1)
+    const messages = store.buildHistoryMessages([
+      { type: 'USER', text: '解释一下区域费率' },
+      { type: 'ASSISTANT', text: '区域费率是按区域配置的分档价格，', stopped: true }
+    ] as never, 0)
+    const assistant = messages.at(-1)
     expect(assistant?.role).toBe('assistant')
-    expect(assistant?.content).toBe('区域费率是按区域配置的分档价格，') // 不整条消失
-    expect(assistant?.stopped).toBe(true) // 「已停止」标识的判据
+    expect(assistant?.content).toBe('区域费率是按区域配置的分档价格，')
+    expect(assistant?.stopped).toBe(true)
   }, 20_000)
 })
 
@@ -392,30 +384,22 @@ describe('P-12（P1）：停止后刷新 —— 执行中的卡显示「已取�
    * 刷新后的权威载荷是后端历史（停止落库时条目已 `CANCELLED`，见后端 `cancelPendings`），
    * 前端按 `toolCallStates` 的词表单表读真态。
    */
-  it('历史载荷带 CANCELLED 状态：卡仍在且为 cancelled（不回落成 succeeded）', async () => {
+  it('历史条目带 CANCELLED 状态：卡仍在且为 cancelled（不回落成 succeeded）', async () => {
     const store = await freshStore()
-    store.sessionId = SESSION
-    api.history.mockResolvedValue({
-      sessionId: SESSION,
-      count: 3,
-      messages: [
-        { type: 'USER', text: '导出' },
-        {
-          type: 'ASSISTANT',
-          text: '正在导出…',
-          stopped: true,
-          toolCalls: [{ id: 'h1', type: 'function', name: 'start_export', arguments: '{}' }],
-          toolCallStates: { h1: { status: 'CANCELLED', kind: 'CONFIRM' } }
-        },
-        { type: 'TOOL', text: '', toolResponses: [{ id: 'h1', name: 'start_export', responseData: '已取消' }] }
-      ]
-    })
-
-    await store.loadHistory()
-
-    const assistant = store.messages[1]
+    const messages = store.buildHistoryMessages([
+      { type: 'USER', text: '导出' },
+      {
+        type: 'ASSISTANT',
+        text: '正在导出…',
+        stopped: true,
+        toolCalls: [{ id: 'h1', type: 'function', name: 'start_export', arguments: '{}' }],
+        toolCallStates: { h1: { status: 'CANCELLED', kind: 'CONFIRM' } }
+      },
+      { type: 'TOOL', text: '', toolResponses: [{ id: 'h1', name: 'start_export', responseData: '已取消' }] }
+    ] as never, 0)
+    const assistant = messages[1]
     const card = assistant?.parts.find((part) => part.kind === 'tool' && part.toolCallId === 'h1')
-    expect(card).toBeDefined() // 卡不消失
+    expect(card).toBeDefined()
     expect(card?.kind === 'tool' ? card.status : null).toBe('cancelled')
     expect(assistant?.stopped).toBe(true)
     expect(assistant?.content).toBe('正在导出…')

@@ -159,7 +159,7 @@ describe('R01 · 确认门收到 410 过期丢包', () => {
     store.sessionId = 'sess'
     store.handleFrame({ type: 'start', runId: 'run-9', sessionId: store.sessionId, seq: '1' })
     store.appendAssistantMessage()
-    store.handleFrame({ type: 'confirm_request', toolCallId: 'c-exp', name: 'danger_tool', args: '{"x":1}', seq: '2' })
+    store.handleFrame({ type: 'confirm_request', toolCallId: 'c-exp', cardId: 'card:c-exp', cardVersion: 1, name: 'danger_tool', args: '{"x":1}', seq: '2' })
     api.confirm.mockRejectedValue(
       new ApiError('expired', 410, ErrorCode.SESSION_EXPIRED, { code: ErrorCode.SESSION_EXPIRED }))
 
@@ -228,28 +228,6 @@ describe('R01 · 表单提交/取消途中会话过期', () => {
     expect(wrapper.find('[data-testid="ro-form-gf-1"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="gf-submit"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="gf-cancel"]').exists()).toBe(false)
-  })
-
-  it('刷新后只读恢复：镜像卡保持过期只读，草稿回填展示值', async () => {
-    const { useAiStore } = await import('@/stores/ai')
-    const store = useAiStore()
-    armGenerativeForm(store, 'gf-1')
-    store.updateFormDraft({ defCodes: ['A'] })
-    vi.spyOn(store, 'submitFrontendToolResult').mockResolvedValue({ ok: false, expired: true })
-    await store.submitGenerativeForm({ defCodes: ['A'] })
-    store.writeMirrorNow()
-
-    setActivePinia(createPinia())
-    api.history.mockResolvedValue({ sessionId: '7001', count: 0, messages: [] })
-    api.runsCurrent.mockResolvedValue({ found: false, runId: null, awaitingExternal: false, pendingEntries: [] })
-    const fresh = useAiStore()
-    await fresh.loadHistory()
-
-    const part = toolPartOf(fresh, 'gf-1')
-    expect(part?.status).toBe('expired')
-    expect(part !== null && isReadOnlyCard(part)).toBe(true)
-    expect(fresh.unsubmittedFormValues['gf-1']).toEqual({ defCodes: ['A'] })
-    expect(loadFormDraft('gf-1')).toEqual({ defCodes: ['A'] })
   })
 
   it('已知过期时取消活动表单：零请求、不收取消失败、草稿保留', async () => {
@@ -327,7 +305,7 @@ describe('R01 · 表单提交/取消途中会话过期', () => {
 })
 
 describe('R01 round2 · 草稿持久化 / 旧失败清理 / 边界', () => {
-  it('提交默认值未走 updateFormDraft：410 后草稿写实，刷新只读展示不丢', async () => {
+  it('提交默认值未走 updateFormDraft：410 后草稿写实', async () => {
     const { useAiStore } = await import('@/stores/ai')
     const store = useAiStore()
     armGenerativeForm(store, 'gf-default')
@@ -338,16 +316,6 @@ describe('R01 round2 · 草稿持久化 / 旧失败清理 / 边界', () => {
 
     expect(store.unsubmittedFormValues['gf-default']).toEqual({ defCodes: ['A'] })
     expect(loadFormDraft('gf-default')).toEqual({ defCodes: ['A'] })
-
-    store.writeMirrorNow()
-    setActivePinia(createPinia())
-    api.history.mockResolvedValue({ sessionId: '7001', count: 0, messages: [] })
-    api.runsCurrent.mockResolvedValue({ found: false, runId: null, awaitingExternal: false, pendingEntries: [] })
-    const fresh = useAiStore()
-    await fresh.loadHistory()
-
-    expect(toolPartOf(fresh, 'gf-default')?.status).toBe('expired')
-    expect(fresh.unsubmittedFormValues['gf-default']).toEqual({ defCodes: ['A'] })
   })
 
   it('过期 patch 清旧失败字段：confirm 与 GF 都不再显示旧 reason/result', async () => {
@@ -356,7 +324,7 @@ describe('R01 round2 · 草稿持久化 / 旧失败清理 / 边界', () => {
     store.sessionId = 'sess'
     store.handleFrame({ type: 'start', runId: 'run-9', sessionId: store.sessionId, seq: '1' })
     store.appendAssistantMessage()
-    store.handleFrame({ type: 'confirm_request', toolCallId: 'c-old', name: 'danger_tool', args: '{"x":1}', seq: '2' })
+    store.handleFrame({ type: 'confirm_request', toolCallId: 'c-old', cardId: 'card:c-old', cardVersion: 1, name: 'danger_tool', args: '{"x":1}', seq: '2' })
     const confirmPart = toolPartOf(store, 'c-old')!
     confirmPart.reason = '决策提交失败'
     confirmPart.userTextCode = 'SUBMIT_FAILED'

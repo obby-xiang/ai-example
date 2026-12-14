@@ -95,7 +95,6 @@ async function freshStore() {
   store.stopping = false
   store.notice = null
   store.activeRunId = null
-  store.runSeq = {}
   store.historyLoaded = true
   store.lastRoundOutcome = 'ok'
   return store

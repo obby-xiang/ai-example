@@ -258,7 +258,6 @@ describe('批次3 · 阶段条口径（2026-10-29 ToC 呈现减负批改写）',
     ai.historyLoaded = true
     ai.loading = true
     ai.messages = [host()]
-    ai.preparingRun = { runId: 'secret-run-id', startedAtMs: Date.now() - 5_000, elapsedMs: null }
 
     const wrapper = await mountPanel()
     expect(wrapper.find('[data-testid="compaction-status"]').exists()).toBe(false)
@@ -283,27 +282,6 @@ describe('批次3 · 阶段条口径（2026-10-29 ToC 呈现减负批改写）',
     expect(wrapper.text()).not.toContain('正在压缩上下文')
     expect(wrapper.find('[data-testid="loading-breath"]').text()).toContain('工作中')
     expect(wrapper.find('[data-testid="compaction-message"]').exists()).toBe(false)
-    expect(ai.preparingRun).toBeNull()
-    wrapper.unmount()
-  })
-
-  it('准备中现场随 streaming 心跳退场（无阶段条可退，internal state 清空）', async () => {
-    const ai = useAiStore()
-    ai.expanded = true
-    ai.historyLoaded = true
-    ai.loading = true
-    ai.messages = [host()]
-    ai.handleFrame(asFrame({ type: 'start', runId: 'run-prep', sessionId: 'sess' }))
-    ai.notePreparingHeartbeat('run-prep', 1_000)
-
-    const wrapper = await mountPanel()
-    expect(wrapper.find('[data-testid="compaction-status"]').exists()).toBe(false)
-
-    ai.handleFrame(asFrame({ type: 'heartbeat', phase: 'streaming', elapsedMs: 0 }))
-    await nextTick()
-    expect(ai.preparingRun).toBeNull()
-    expect(wrapper.find('[data-testid="compaction-status"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="loading-breath"]').text()).toContain('工作中')
     wrapper.unmount()
   })
 })

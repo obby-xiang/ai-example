@@ -298,8 +298,6 @@ class ModelLoopHopToolDisclosureTest {
         copy.setModelId(source.getModelId());
         copy.setCreatedBy(source.getCreatedBy());
         copy.setCreatedAtMs(source.getCreatedAtMs());
-        copy.setBudgetArmedAtMs(source.getBudgetArmedAtMs());
-        copy.setBudgetSkippedBatches(source.getBudgetSkippedBatches());
         return copy;
     }
 

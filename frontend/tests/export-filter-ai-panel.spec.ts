@@ -105,6 +105,8 @@ function message(status: ToolPart['status'] = 'pending'): ChatMessage {
     kind: 'tool',
     seg: 0,
     toolCallId: 'export-terminal',
+    cardId: 'card:export-terminal',
+    cardVersion: 1,
     name: 'start_export',
     kind2: 'CONFIRM',
     status,
@@ -164,6 +166,8 @@ describe('AI export filter terminal rendering', () => {
     store.handleFrame({
       type: 'confirm_request',
       toolCallId: 'export-terminal',
+      cardId: 'card:export-terminal',
+      cardVersion: 1,
       name: 'start_export',
       args: args(),
       runId: 'run-export',
@@ -178,18 +182,6 @@ describe('AI export filter terminal rendering', () => {
     store.messages = []
     workspace.step = 'SELECT_DEFS'
     await flushPromises()
-    store.rebuildPendingCard({
-      toolCallId: 'export-restored',
-      entryStatus: 'PENDING',
-      kind: 'CONFIRM',
-      name: 'start_export',
-      arguments: args(),
-      req: true,
-      batchIndex: 0
-    } as never, 'run-export')
-    await flushPromises()
-    expect(store.pendingConfirms).toHaveLength(1)
-    expect(workspace.step).toBe('SELECT_DEFS')
 
     workspace.enterPage({
       pageId: 'export', taskType: 'EXPORT', step: 'SELECT_DEFS', taskId: 99, taskStatus: 'ACTIVE'
@@ -228,6 +220,8 @@ describe('AI export filter terminal rendering', () => {
     store.handleFrame({
       type: 'confirm_request',
       toolCallId: 'export-terminal',
+      cardId: 'card:export-terminal',
+      cardVersion: 1,
       name: 'start_export',
       args: args(),
       runId: 'run-export',
@@ -514,6 +508,8 @@ describe('2026-12-09 · inline 筛选草稿提交收口', () => {
     store.handleFrame({
       type: 'confirm_request',
       toolCallId: 'export-terminal',
+      cardId: 'card:export-terminal',
+      cardVersion: 1,
       name: 'start_export',
       args: args(),
       runId: 'run-export',
@@ -582,6 +578,8 @@ describe('R03 · 筛选卡取消只传决策', () => {
     store.handleFrame({
       type: 'confirm_request',
       toolCallId: 'export-terminal',
+      cardId: 'card:export-terminal',
+      cardVersion: 1,
       name: 'start_export',
       args: args(),
       runId: 'run-export',
@@ -594,7 +592,7 @@ describe('R03 · 筛选卡取消只传决策', () => {
 
     expect(api.confirm).toHaveBeenCalledTimes(1)
     const payload = api.confirm.mock.calls[0]![0] as Record<string, unknown>
-    expect(payload.approved).toBe(false)
+    expect(payload.decision).toBe('REJECT')
     expect(payload.input).toBeUndefined()
   })
 
@@ -613,6 +611,8 @@ describe('R03 · 筛选卡取消只传决策', () => {
     store.handleFrame({
       type: 'confirm_request',
       toolCallId: 'export-terminal',
+      cardId: 'card:export-terminal',
+      cardVersion: 1,
       name: 'start_export',
       args: args(),
       runId: 'run-export',
@@ -634,6 +634,8 @@ describe('R03 · 筛选卡取消只传决策', () => {
     store.handleFrame({
       type: 'confirm_request',
       toolCallId: 'export-terminal',
+      cardId: 'card:export-terminal',
+      cardVersion: 1,
       name: 'start_export',
       args: args(),
       runId: 'run-export',

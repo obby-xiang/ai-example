@@ -22,12 +22,7 @@ final class ProductionScenarioCatalog {
 		register(new TaskDeleteSlowRedisLockHoldScenario());
 		register(new TaskEventScenario.PubsubFanout());
 		register(new TaskEventScenario.SlowEmitterSaturation());
-		register(new FrameWakeScenario.AppendHotLarge());
-		register(new FrameWakeScenario.ReplayGapAndTrim());
-		register(new FrameWakeScenario.WakeCoalesceAndReconnect());
 		register(new TranscriptPaginationScenario());
-		register(new ContextCompactionLedgerScenario());
-		register(new LedgerIdemLargeProjectionScenario());
 		register(new KbCorpusScenario());
 		register(new RedisAvailabilityScenario());
 

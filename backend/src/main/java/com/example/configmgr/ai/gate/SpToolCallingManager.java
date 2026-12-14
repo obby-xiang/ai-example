@@ -4,25 +4,15 @@ import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.ai.context.CompactionFuse;
+import com.example.configmgr.ai.context.BudgetPolicy;
 import com.example.configmgr.ai.context.ContextEstimator;
-import com.example.configmgr.ai.context.ContextLimitResolver;
-import com.example.configmgr.ai.context.ContextMeter;
-import com.example.configmgr.ai.context.ContextState;
-import com.example.configmgr.ai.context.ContextStateStore;
-import com.example.configmgr.ai.context.ContextTrigger;
-import com.example.configmgr.ai.context.HardTrim;
-import com.example.configmgr.ai.context.ToolResultClearing;
-import com.example.configmgr.ai.context.ToolResultShrink;
-import com.example.configmgr.ai.context.ContextCompactor;
-import com.example.configmgr.ai.context.TurnBudgetPlan;
+import com.example.configmgr.ai.context.ModelCallPreparer;
 import com.example.configmgr.ai.form.ExportStartForm;
 import com.example.configmgr.ai.form.FormIssue;
 import com.example.configmgr.ai.history.SyntheticMessages;
 import com.example.configmgr.ai.form.GenerativeFormRules;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.memory.ReasoningOrigin;
-import com.example.configmgr.ai.memory.RunMemoryMerge;
 import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.observe.SettlementObservationStore;
@@ -71,7 +61,6 @@ import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
-import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -150,11 +139,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * （即任何 {@code tool_start}/{@code frontend_tool_request}/{@code confirm_request} 帧之前）先过一道
  * 入参安全闸 —— 不合法就<b>不挂起、不下发</b>，只把结构化错误结果回填模型；生成式表单的<b>系统拒绝</b>
  * （schema 白名单 / 槽位放行）连"未执行"结局帧也不发，用户面零卡片（见 {@link #awaitFrontend}）。</li>
- * <li><b>轮内上下文预算</b>（工具轮内上下文预算批）：每批工具结束、下一次上游调用之前，
- * 用 {@link TurnBudgetPlan} 判一次"下一发请求会不会越窗" —— 达 L1 线只清旧工具结果
- * （本地动作，无模型调用），达收尾线追加收尾指令并<b>武装</b>本轮（此后工具一律不执行），
- * 估算已吃掉整窗时<b>先 settle 已执行记录、再报 {@code CONTEXT_OVERFLOW}</b>，不发注定失败的那一发。
- * 轮首的压缩语义不变（{@code ContextCompactor} 仍是唯一的轮首入口）。</li>
+ * <li><b>下一跳准备</b>：每批工具结束、下一次上游调用之前，通过 {@link ModelCallPreparer.PrepareHook}
+ * 统一准备下一跳投影、预算与摘要。</li>
  * </ul>
  *
  * <h2>批间动态披露（多步工作流批）</h2>
@@ -238,17 +224,6 @@ public class SpToolCallingManager implements ToolCallingManager {
      * <p>到顶<b>不判整轮失败</b>：把指令追加到历史末尾，让模型用已有信息收尾（部分完成也要说清缺什么）。
      */
     public static final String STEP_LIMIT_WRAP_UP = "已达到本轮工具调用步数上限（app.ai.resilience.max-tool-steps）。"
-            + "请不要再次调用工具，直接用已经获得的信息给出结论；如有未完成的部分，如实说明哪些未完成以及原因。";
-
-    /**
-     * 轮内上下文预算达收尾线时的指令（工具轮内上下文预算批）。
-     *
-     * <p>与 {@link #STEP_LIMIT_WRAP_UP} 同形（不判整轮失败：让模型用已有信息作答并说明缺什么），
-     * 但触发条件不同 —— 步数是"调用次数"，本指令是"下一发请求会越窗"。措辞里的
-     * "不要再次调用工具"同时是给模型的软约束；硬约束由 {@code ToolActivityBeacon#budgetArmed}
-     * 承担（armed 后工具一律不执行）。
-     */
-    public static final String TURN_BUDGET_WRAP_UP = "本轮上下文预算已接近上限。"
             + "请不要再次调用工具，直接用已经获得的信息给出结论；如有未完成的部分，如实说明哪些未完成以及原因。";
 
     /**
@@ -384,36 +359,6 @@ public class SpToolCallingManager implements ToolCallingManager {
      * {@code app.ai.tool.exec-timeout}（工具独立超时）。
      */
     private final AiProperties properties;
-
-    /**
-     * 轮内上下文预算的分母取数点（工具轮内上下文预算批）。null = 不判轮内预算（轻装配面 / 单测）。
-     *
-     * <p>与轮首压缩<b>同一个</b> {@link ContextLimitResolver}（唯一取数点），因此"显示的上限"
-     * 与"轮内判定的上限"不会各用一套分母（L-89 的教训）。生产由容器注入唯一实例。
-     */
-    private ContextLimitResolver contextLimitResolver;
-
-    /**
-     * 可选注入：轮内预算的分母。缺失 = 轮内不判（既有单测/轻装配面行为一字不变）。
-     */
-    @Autowired(required = false)
-    public void setContextLimitResolver(ContextLimitResolver resolver) {
-        this.contextLimitResolver = resolver;
-    }
-
-    /**
-     * 轮内 L1 的记账面（压缩台账 / 会话状态），生产由容器注入唯一
-     * {@code RedisContextStateStore}。轻装配面未注入时只清结果、不记账。
-     */
-    private ContextStateStore contextStateStore;
-
-    /**
-     * 可选注入：轮内 L1 的台账/状态。缺失 = 只清结果、不记账（轻装配面）。
-     */
-    @Autowired(required = false)
-    public void setContextStateStore(ContextStateStore store) {
-        this.contextStateStore = store;
-    }
 
     /**
      * B1 事实存储：挂起/结算的待决卡事实写入；缺失时只跳过展示面事实，不影响 park/执行。
@@ -913,14 +858,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         List<PendingToolCall> pendings = newPendings(assistant);
         AiContext context = AiContext.fromMap(snapshot.getContext());
         bindPendingArguments(runId, context, pendings);
-        ModelWriteBudget modelBudget = modelWriteBudget(snapshot, prompt, assistant, CollectionUtils.size(pendings));
-        boolean budgetArmed = this.beacon.isBudgetArmed(runId);
-        if (budgetArmed) {
-            int skipped = this.beacon.markBudgetSkippedBatch(runId);
-            this.store.markTurnBudget(runId, 0L, skipped);
-        }
-        ToolBatchState state = new ToolBatchState(runId, snapshot, prompt, assistant, context, out, modelBudget,
-                budgetArmed);
+        ToolBatchState state = new ToolBatchState(runId, snapshot, prompt, assistant, context, out);
         state.pendings = pendings;
         prepareBatch(state, pendings);
         prepareSuspension(state, pendings);
@@ -1056,7 +994,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             state.preflightBlocked.add(pending.getToolCallId());
             return true;
         }
-        if (state.budgetArmed || this.preflight == null || !Strings.CS.equals(PendingToolCall.KIND_CONFIRM, pending.getKind())
+        if (this.preflight == null || !Strings.CS.equals(PendingToolCall.KIND_CONFIRM, pending.getKind())
                 || !ToolPreflightService.isSupported(pending.getName())
                 || !this.toolRegistry.isContextMatched(pending.getName(), state.context)) {
             return false;
@@ -1096,7 +1034,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private boolean isCreateTaskBlocked(ToolBatchState state, PendingToolCall pending) {
-        if (state.budgetArmed || !Strings.CS.equals(TOOL_CREATE_TASK, pending.getName())
+        if (!Strings.CS.equals(TOOL_CREATE_TASK, pending.getName())
                 || !Strings.CS.equals(PendingToolCall.KIND_CONFIRM, pending.getKind())) {
             return false;
         }
@@ -1114,7 +1052,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private boolean isFrontendSkipped(ToolBatchState state, PendingToolCall pending) {
-        if (state.budgetArmed || !Strings.CS.equals(PendingToolCall.KIND_FRONTEND, pending.getKind())) {
+        if (!Strings.CS.equals(PendingToolCall.KIND_FRONTEND, pending.getKind())) {
             return false;
         }
         FrontendToolGuard.Verdict verdict = inspectFrontendArguments(pending, state.context);
@@ -1127,9 +1065,6 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private void prepareSuspension(ToolBatchState state, List<PendingToolCall> pendings) {
-        if (state.budgetArmed) {
-            return;
-        }
         long suspendedAtMs = System.currentTimeMillis();
         for (PendingToolCall pending : state.suspended) {
             Integer waitSeconds = this.gate.suspendWaitSeconds(pending);
@@ -1295,10 +1230,6 @@ public class SpToolCallingManager implements ToolCallingManager {
             return;
         }
         checkCancelled(state.runId);
-        if (state.budgetArmed) {
-            skipBudgetPending(state, pending);
-            return;
-        }
         if (state.frontendRejected.contains(pending.getToolCallId())) {
             addFrontendRejectedResponse(state, pending);
             return;
@@ -1333,14 +1264,6 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
     }
 
-    private void skipBudgetPending(ToolBatchState state, PendingToolCall pending) {
-        emitToolStartOnce(state.runId, state.toolStarted, pending);
-        state.responses.add(skipAsBudgetExhausted(state.runId, pending));
-        traceToolSkipped(state.runId, state.snapshot.getSessionId(), pending, ToolOutcome.CODE_TOOL_BUDGET_EXHAUSTED);
-        log.warn("in-turn context budget exhausted; call not executed runId={} tool={} toolCallId={}", state.runId,
-                pending.getName(), pending.getToolCallId());
-    }
-
     private void addFrontendRejectedResponse(ToolBatchState state, PendingToolCall pending) {
         String text = frameText(pending.getResultText());
         if (pending.isTranscriptSegmentRequired()) {
@@ -1348,7 +1271,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             state.out.frontendToolResult(pending, text);
         }
         state.responses.add(new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
-                modelData(pending, text, state.modelBudget)));
+                modelData(pending, text)));
         traceToolSkipped(state.runId, state.snapshot.getSessionId(), pending, pending.effectiveCode());
     }
 
@@ -1356,14 +1279,14 @@ public class SpToolCallingManager implements ToolCallingManager {
         String text = frameText(pending.getResultText());
         if (isInternalCreateTaskReferenceRejection(state, pending)) {
             state.responses.add(new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
-                    modelData(pending, text, state.modelBudget)));
+                    modelData(pending, text)));
             traceToolSkipped(state.runId, state.snapshot.getSessionId(), pending, pending.effectiveCode());
             return;
         }
         emitToolStartOnce(state.runId, state.toolStarted, pending);
         state.out.toolResult(pending, false, text);
         state.responses.add(new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
-                modelData(pending, text, state.modelBudget)));
+                modelData(pending, text)));
         traceToolSkipped(state.runId, state.snapshot.getSessionId(), pending, pending.effectiveCode());
     }
 
@@ -1427,7 +1350,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         return switch (pending.getKind()) {
             case PendingToolCall.KIND_FRONTEND -> awaitFrontend(state.runId, pending, state.context);
             case PendingToolCall.KIND_CONFIRM -> awaitConfirm(state.runId, state.prompt, pending, state.context);
-            default -> executeOnce(state.runId, state.prompt, pending, state.context, false, state.modelBudget);
+            default -> executeOnce(state.runId, state.prompt, pending, state.context, false);
         };
     }
 
@@ -1440,7 +1363,7 @@ public class SpToolCallingManager implements ToolCallingManager {
                 execMsOf(source, totalToolMs), text);
         refreshRunContext(state.runId, source);
         state.responses.add(new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
-                modelData(source, text, state.modelBudget)));
+                modelData(source, text)));
         if (isBatchHalted(source)) {
             state.haltedBy = source;
             log.warn("batch policy fail-fast (stop on first error) runId={} upstreamTool={} outcome={} code={} remainingSkipped={}",
@@ -1478,10 +1401,8 @@ public class SpToolCallingManager implements ToolCallingManager {
             modelHistory.add(SyntheticMessages.internalUser(STEP_LIMIT_WRAP_UP, SyntheticMessages.Kind.STEP_LIMIT, "step-limit"));
             persistedHistory.add(SyntheticMessages.internalUser(STEP_LIMIT_WRAP_UP, SyntheticMessages.Kind.STEP_LIMIT, "step-limit"));
         }
-        TurnBudgetOutcome budget = applyTurnBudget(state.runId, state.snapshot, state.prompt, chatResponse,
-                state.assistant, modelHistory, persistedHistory, state.budgetArmed, stepWrapped);
         persistToolSteps(state.runId, state.stepsUsed);
-        boolean settled = isSettle(state.runId, budget.persistedHistory());
+        boolean settled = isSettle(state.runId, persistedHistory);
         if (settled) {
             commitTurnText(state.prompt);
         }
@@ -1490,14 +1411,9 @@ public class SpToolCallingManager implements ToolCallingManager {
             throw new StreamViolationException(StreamViolationException.STATE_UNAVAILABLE,
                     "Tool executed, but snapshot sequence advancement/run state is unconfirmed; stopping before the next hop (runId=" + state.runId + ")");
         }
-        if (budget.overflow()) {
-            throw new StreamViolationException(budget.decision().failureCode(),
-                    "In-turn context budget: the next request would exceed the context window (nextEst="
-                            + budget.decision().nextEst() + " >= limit=" + budget.decision().limitTokens() + ", reason="
-                            + budget.decision().reason() + "): executed records were settled before terminating the run");
-        }
-        List<Message> nextModelHistory = CorrectionPrefixes.historyWithSingleCorrectionPrefix(budget.modelHistory(),
+        List<Message> nextModelHistory = CorrectionPrefixes.historyWithSingleCorrectionPrefix(modelHistory,
                 CorrectionPrefixes.correctionPrefix(state.snapshot));
+        nextModelHistory = prepareNextHop(state, nextModelHistory, chatResponse, toolMessage);
         boolean blockedCreateTask = pendings.stream().anyMatch(SpToolCallingManager::isCreateTaskReferenceBlocked);
         TurnTextCapture turnText = turnTextOf(state.prompt);
         if (blockedCreateTask && turnText != null) {
@@ -1505,6 +1421,34 @@ public class SpToolCallingManager implements ToolCallingManager {
         }
         return ToolExecutionResult.builder().conversationHistory(nextModelHistory)
                 .returnDirect(blockedCreateTask).build();
+    }
+
+    private List<Message> prepareNextHop(ToolBatchState state, List<Message> fallbackHistory,
+                                         ChatResponse chatResponse, ToolResponseMessage toolMessage) {
+        Object rawHook = toolContextOf(state.prompt).get(ModelCallPreparer.TOOL_CONTEXT_PREPARE_HOOK);
+        if (!(rawHook instanceof ModelCallPreparer.PrepareHook hook)) {
+            return fallbackHistory;
+        }
+        int promptDelta = ContextEstimator.estimateMessage(state.assistant)
+                + ContextEstimator.estimateMessage(toolMessage);
+        ModelCallPreparer.PreparedModelCall prepared = hook.prepare(false, usageAnchorOf(chatResponse), promptDelta);
+        return prepared == null ? fallbackHistory : new ArrayList<>(prepared.messages());
+    }
+
+    private static BudgetPolicy.UsageAnchor usageAnchorOf(ChatResponse response) {
+        if (response == null || response.getMetadata() == null || response.getMetadata().getUsage() == null) {
+            return null;
+        }
+        var usage = response.getMetadata().getUsage();
+        Integer prompt = usage.getPromptTokens();
+        if (prompt == null || prompt < 0) {
+            return null;
+        }
+        Map<String, Object> details = new LinkedHashMap<>();
+        com.example.configmgr.ai.run.UsageDetails.enrich(details, usage.getNativeUsage());
+        Object cachedValue = details.get(com.example.configmgr.ai.run.UsageDetails.CACHED_TOKENS);
+        long cached = cachedValue instanceof Number number ? Math.max(0L, number.longValue()) : 0L;
+        return new BudgetPolicy.UsageAnchor(prompt.longValue(), cached, cached > 0L);
     }
 
     private final class ToolBatchState {
@@ -1515,8 +1459,6 @@ public class SpToolCallingManager implements ToolCallingManager {
         private final AssistantMessage assistant;
         private final AiContext context;
         private final SseChatEmitter out;
-        private final ModelWriteBudget modelBudget;
-        private final boolean budgetArmed;
         private final int maxToolSteps;
         private int stepsUsed;
         private final List<PendingToolCall> suspended = new ArrayList<>();
@@ -1532,15 +1474,13 @@ public class SpToolCallingManager implements ToolCallingManager {
         private List<PendingToolCall> pendings;
 
         private ToolBatchState(String runId, RunSnapshot snapshot, Prompt prompt, AssistantMessage assistant,
-                               AiContext context, SseChatEmitter out, ModelWriteBudget modelBudget, boolean budgetArmed) {
+                               AiContext context, SseChatEmitter out) {
             this.runId = runId;
             this.snapshot = snapshot;
             this.prompt = prompt;
             this.assistant = assistant;
             this.context = context;
             this.out = out;
-            this.modelBudget = modelBudget;
-            this.budgetArmed = budgetArmed;
             this.maxToolSteps = Math.max(1, SpToolCallingManager.this.properties.getResilience().getMaxToolSteps());
             this.stepsUsed = snapshot.getToolSteps();
         }
@@ -1764,725 +1704,6 @@ public class SpToolCallingManager implements ToolCallingManager {
         public static CreateTaskInRun unknown() {
             return new CreateTaskInRun(true, null, true);
         }
-    }
-
-    /**
-     * 轮内上下文预算 armed 之后的调用：结算成 {@code skipped/TOOL_BUDGET_EXHAUSTED}
-     * （未执行、不占认领、不记台账），帧照发。
-     *
-     * <p>为什么是 {@link ToolOutcome#SKIPPED} 而不是 {@code FAILED}：与步数笼同一条理由 ——
-     * 这不是"执行出错"，而是"上下文放不下了"。用 failed 会触发批次首错即停，把
-     * "部分完成收尾"变成"整批作废"。
-     */
-    public ToolResponseMessage.ToolResponse skipAsBudgetExhausted(String runId, PendingToolCall pending) {
-        String message = "未执行：本轮上下文预算已耗尽（工具轮内上下文预算）。"
-                + "请直接用已经获得的信息给出结论，并说明哪些部分未完成。";
-        pending.setStatus(PendingToolCall.SKIPPED);
-        pending.setOutcome(ToolOutcome.SKIPPED.wire());
-        pending.setCode(ToolOutcome.CODE_TOOL_BUDGET_EXHAUSTED);
-        pending.setReason(ToolOutcome.CODE_TOOL_BUDGET_EXHAUSTED);
-        pending.setExecuted(false);
-        pending.setExecutedBy(null);
-        pending.setResolvedAtMs(System.currentTimeMillis());
-        pending.setResultText(message);
-        this.store.putPending(runId, pending);
-        this.registry.of(runId).toolResult(pending, false, message);
-        return new ToolResponseMessage.ToolResponse(pending.getToolCallId(), pending.getName(),
-                modelData(pending, message));
-    }
-
-    // ── 轮内上下文预算（工具轮内上下文预算批） ───────────────────────────────
-
-    /**
-     * 轮内预算的执行面：判一次 → 按动作执行本地 L1 / 收尾 → 变更后<b>重新估算</b>再判。
-     *
-     * <p><b>为什么变更后要重新估算</b>：真值 {@code usage} 描述的是"上一发请求"，
-     * 清掉工具结果或追加指令之后，上一发的 usage 已不再代表下一发。故每次本地变更都按
-     * <b>省下/新增的估算量</b>递推判据值（而不是丢掉真值重算整包）：清掉 3000 token 的旧结果，
-     * 下一发就少 3000 —— 真值仍是同一个基线的真值。
-     *
-     * <p>至多两轮变更（清一次 + 收尾一次），构造上不会死循环。
-     */
-    private TurnBudgetOutcome applyTurnBudget(String runId, RunSnapshot snapshot, Prompt prompt,
-                                              ChatResponse chatResponse, AssistantMessage assistant,
-                                              List<Message> modelHistory, List<Message> persistedHistory, boolean armed,
-                                              boolean stepWrapped) {
-        int limit = turnBudgetLimit(snapshot);
-        if (limit <= 0) {
-            return new TurnBudgetOutcome(modelHistory, persistedHistory, false, null);
-        }
-        AiProperties.Context config = this.properties.getContext();
-        ContextMeter meter = new ContextMeter();
-        meter.accept(chatResponse);
-        int before = estimateRequestTokens(prompt, modelHistory);
-        int delta = Math.max(0, ContextEstimator.estimateMessages(modelHistory)
-                - ContextEstimator.estimateMessages(prompt.getInstructions())
-                - ContextEstimator.estimateMessage(assistant));
-        PendingToolCallIds pendingIds = pendingToolCallIds(runId);
-        Set<String> protectedIds = pendingIds.isReadable() ? pendingIds.ids() : null;
-        Set<String> activeRunIds = activeRunIds(runId, snapshot);
-        Set<String> otherActiveRuns = new HashSet<>(activeRunIds);
-        otherActiveRuns.remove(runId);
-        TurnBudgetState state = new TurnBudgetState(snapshot, config, modelHistory, persistedHistory, protectedIds,
-                activeRunIds, otherActiveRuns, systemTokensOf(prompt), toolsTokensOf(prompt), armed);
-        state.decision = TurnBudgetPlan.plan(turnBudgetRequest(limit, config, meter, prompt, modelHistory, delta,
-                state.armedNow, runId, state.maxOutput));
-        state.nextEst = state.decision.nextEst();
-        TurnBudgetState validation = state.forValidation();
-        applyTurnBudgetPasses(runId, limit, stepWrapped, validation, false);
-        if (validation.needRejudge) {
-            rejudgeTurnBudget(runId, limit, validation);
-        }
-        applyTurnBudgetPasses(runId, limit, stepWrapped, state, true);
-        if (state.needRejudge) {
-            rejudgeTurnBudget(runId, limit, state);
-        }
-        traceTurnBudget(runId, snapshot, prompt, limit, meter, before, state);
-        return new TurnBudgetOutcome(state.current, state.persistedCurrent,
-                state.decision.action() == TurnBudgetPlan.Action.OVERFLOW, state.decision);
-    }
-
-    private void applyTurnBudgetPasses(String runId, int limit, boolean stepWrapped, TurnBudgetState state,
-                                       boolean commit) {
-        for (int pass = 0; pass < 6; pass++) {
-            if (pass > 0) {
-                rejudgeTurnBudget(runId, limit, state);
-            }
-            state.needRejudge = false;
-            boolean overflow = state.decision.action() == TurnBudgetPlan.Action.OVERFLOW
-                    && Strings.CS.equals(TurnBudgetPlan.REASON_OVERFLOW, state.decision.reason());
-            if ((state.decision.action() == TurnBudgetPlan.Action.CLEAR_TOOL_RESULTS || overflow)
-                    && state.cleared == 0 && !state.clearAttempted && state.protectedIds != null
-                    && applyTurnClear(runId, state, commit)) {
-                continue;
-            }
-            if (state.decision.action() == TurnBudgetPlan.Action.CLEAR_TOOL_RESULTS) {
-                break;
-            }
-            if (overflow) {
-                if (state.shrinkRounds < 2 && state.protectedIds != null && applyTurnShrink(limit, state)) {
-                    continue;
-                }
-                if (state.trimmedTurns == 0 && applyTurnTrim(runId, limit, state, commit)) {
-                    continue;
-                }
-                break;
-            }
-            if (state.decision.action() == TurnBudgetPlan.Action.WRAP_UP && !state.armedNow && !stepWrapped) {
-                applyTurnWrapUp(runId, state, commit);
-                continue;
-            }
-            break;
-        }
-    }
-
-    private boolean applyTurnClear(String runId, TurnBudgetState state, boolean commit) {
-        List<Message> beforeClear = state.current;
-        ToolResultClearing.Plan plan = ToolResultClearing.plan(state.current, state.config.getKeepToolPairs(),
-                state.protectedIds, state.otherActiveRuns);
-        ToolResultClearing.Plan persistedPlan = ToolResultClearing.plan(state.persistedCurrent,
-                state.config.getKeepToolPairs(), state.protectedIds, state.otherActiveRuns);
-        requireMatchingBudgetIds(plan.clearedIds(), persistedPlan.clearedIds(), "L1 clearing");
-        if (plan.changed()) {
-            state.clearAttempted = true;
-        }
-        if (!plan.changed() || commit && !isRecordTurnClear(runId, state.snapshot, beforeClear, plan, state.systemTokens,
-                state.toolsTokens)) {
-            return false;
-        }
-        state.current = plan.messages();
-        state.persistedCurrent = persistedPlan.messages();
-        state.cleared += CollectionUtils.size(plan.cleared());
-        state.nextEst = Math.max(0, state.nextEst - plan.savedTokens());
-        state.needRejudge = true;
-        return true;
-    }
-
-    private boolean applyTurnShrink(int limit, TurnBudgetState state) {
-        ToolResultShrink.Plan shrink = ToolResultShrink.plan(state.current, state.nextEst, limit, state.protectedIds,
-                this.limiter);
-        ToolResultShrink.Plan persistedShrink = ToolResultShrink.plan(state.persistedCurrent, state.nextEst, limit,
-                state.protectedIds, this.limiter);
-        requireMatchingBudgetIds(shrink.shrunkIds(), persistedShrink.shrunkIds(), "overflow shrink");
-        if (!shrink.changed()) {
-            return false;
-        }
-        state.current = shrink.messages();
-        state.persistedCurrent = persistedShrink.messages();
-        state.shrunkResults += CollectionUtils.size(shrink.shrunk());
-        state.shrinkRounds++;
-        state.nextEst = Math.max(0, state.nextEst - shrink.savedTokens());
-        state.needRejudge = true;
-        return true;
-    }
-
-    private boolean applyTurnTrim(String runId, int limit, TurnBudgetState state, boolean commit) {
-        HardTrim.Plan trim = HardTrim.plan(state.current, state.config.getKeepRecentTurns(), state.protectedIds,
-                state.activeRunIds);
-        HardTrim.Plan persistedTrim = HardTrim.plan(state.persistedCurrent, state.config.getKeepRecentTurns(),
-                state.protectedIds, state.activeRunIds);
-        requireMatchingTrim(trim, persistedTrim);
-        if (trim.changed() && state.nextEst - trim.lostTokens()
-                + ContextTrigger.effectiveReserve(limit, state.config.getReserveTokens(), state.maxOutput) > limit) {
-            return false;
-        }
-        if (!trim.changed() || commit && !isRecordTurnTrim(runId, state.snapshot, state.current, trim, state.systemTokens,
-                state.toolsTokens)) {
-            return false;
-        }
-        state.current = trim.messages();
-        state.persistedCurrent = persistedTrim.messages();
-        state.trimmedTurns = trim.droppedTurns();
-        state.nextEst = Math.max(0, state.nextEst - trim.lostTokens());
-        state.needRejudge = true;
-        return true;
-    }
-
-    private static void requireMatchingBudgetIds(List<String> modelIds, List<String> persistedIds, String action) {
-        if (!Objects.equals(modelIds, persistedIds)) {
-            throw new StreamViolationException(StreamViolationException.STATE_UNAVAILABLE,
-                    "In-turn budget " + action + " could not be mapped to the persisted history");
-        }
-    }
-
-    private static void requireMatchingTrim(HardTrim.Plan modelTrim, HardTrim.Plan persistedTrim) {
-        if (modelTrim.changed() != persistedTrim.changed()) {
-            throw new StreamViolationException(StreamViolationException.STATE_UNAVAILABLE,
-                    "In-turn budget hard trim could not be mapped to the persisted history");
-        }
-        if (modelTrim.changed() && (modelTrim.droppedTurns() != persistedTrim.droppedTurns()
-                || !Objects.equals(budgetTurnStructure(modelTrim.messages()), budgetTurnStructure(persistedTrim.messages())))) {
-            throw new StreamViolationException(StreamViolationException.STATE_UNAVAILABLE,
-                    "In-turn budget hard trim could not be mapped to the persisted history");
-        }
-    }
-
-    private static List<String> budgetTurnStructure(List<Message> messages) {
-        List<String> structure = new ArrayList<>();
-        for (Message message : messages) {
-            String runId = String.valueOf(RunMemoryMerge.runIdOf(message));
-            if (message instanceof UserMessage && SyntheticMessages.kindOf(message) != SyntheticMessages.Kind.CORRECTION) {
-                structure.add("user:" + runId + ":" + message.getText());
-            }
-            if (message instanceof AssistantMessage assistant && assistant.hasToolCalls()) {
-                for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
-                    structure.add("call:" + runId + ":" + call.id());
-                }
-            }
-            if (message instanceof ToolResponseMessage toolResponse) {
-                for (ToolResponseMessage.ToolResponse response : toolResponse.getResponses()) {
-                    structure.add("tool:" + runId + ":" + response.id());
-                }
-            }
-        }
-        return structure;
-    }
-
-    private void applyTurnWrapUp(String runId, TurnBudgetState state, boolean commit) {
-        List<Message> wrapped = new ArrayList<>(state.current);
-        wrapped.add(SyntheticMessages.internalUser(TURN_BUDGET_WRAP_UP, SyntheticMessages.Kind.TURN_BUDGET, "turn-budget"));
-        state.current = wrapped;
-        List<Message> persistedWrapped = new ArrayList<>(state.persistedCurrent);
-        persistedWrapped.add(SyntheticMessages.internalUser(TURN_BUDGET_WRAP_UP, SyntheticMessages.Kind.TURN_BUDGET, "turn-budget"));
-        state.persistedCurrent = persistedWrapped;
-        if (commit) {
-            this.beacon.armBudget(runId);
-            this.store.markTurnBudget(runId, System.currentTimeMillis(), this.beacon.budgetSkippedBatches(runId));
-        }
-        state.armedNow = true;
-        state.nextEst += ContextEstimator.estimate(TURN_BUDGET_WRAP_UP);
-        state.needRejudge = true;
-    }
-
-    private void rejudgeTurnBudget(String runId, int limit, TurnBudgetState state) {
-        state.decision = TurnBudgetPlan.plan(new TurnBudgetPlan.Request(limit, state.config.getReserveTokens(),
-                state.config.getL1Percent(), state.config.getL3Percent(), false, 0, 0, state.nextEst, 0,
-                state.armedNow, this.beacon.budgetSkippedBatches(runId), state.maxOutput));
-    }
-
-    private void traceTurnBudget(String runId, RunSnapshot snapshot, Prompt prompt, int limit, ContextMeter meter,
-                                 int before, TurnBudgetState state) {
-        int after = estimateRequestTokens(prompt, state.current);
-        if ((!state.decision.triggered() || state.decision.action() == TurnBudgetPlan.Action.CLEAR_TOOL_RESULTS
-                && state.cleared == 0) && state.cleared == 0 && state.shrunkResults == 0 && state.trimmedTurns == 0) {
-            return;
-        }
-        AiTrace.eventOn(runId, snapshot.getSessionId(), "turn_budget", "action", state.decision.action().name(),
-                "reason", state.decision.reason(), "ratio", String.format(Locale.ROOT, "%.3f", state.decision.ratio()),
-                "nextEst", state.decision.nextEst(), "limit", state.decision.limitTokens(), "reserve",
-                state.decision.reserveTokens(), "before", before, "after", after, "clearedPairs", state.cleared,
-                "shrunkResults", state.shrunkResults, "trimmedTurns", state.trimmedTurns, "armed", state.armedNow,
-                "usage", meter.measured());
-        log.info("in-turn context budget runId={} action={} reason={} ratio={} nextEst={} limit={} clearedPairs={} shrunkResults={} trimmedTurns={} armed={}", runId, state.decision.action(), state.decision.reason(),
-                String.format(Locale.ROOT, "%.3f", state.decision.ratio()), state.decision.nextEst(), limit,
-                state.cleared, state.shrunkResults, state.trimmedTurns, state.armedNow);
-    }
-
-    private static final class TurnBudgetState {
-
-        private final RunSnapshot snapshot;
-        private final AiProperties.Context config;
-        private final Set<String> protectedIds;
-        private final Set<String> activeRunIds;
-        private final Set<String> otherActiveRuns;
-        private final int systemTokens;
-        private final int toolsTokens;
-        private final int maxOutput;
-        private List<Message> current;
-        private List<Message> persistedCurrent;
-        private int cleared;
-        private boolean armedNow;
-        private TurnBudgetPlan.Decision decision;
-        private int nextEst;
-        private boolean needRejudge;
-        private boolean clearAttempted;
-        private int shrunkResults;
-        private int shrinkRounds;
-        private int trimmedTurns;
-
-        private TurnBudgetState(RunSnapshot snapshot, AiProperties.Context config,
-                                List<Message> current, List<Message> persistedCurrent, Set<String> protectedIds,
-                                Set<String> activeRunIds, Set<String> otherActiveRuns, int systemTokens, int toolsTokens,
-                                boolean armed) {
-            this.snapshot = snapshot;
-            this.config = config;
-            this.current = current;
-            this.persistedCurrent = persistedCurrent;
-            this.protectedIds = protectedIds;
-            this.activeRunIds = activeRunIds;
-            this.otherActiveRuns = otherActiveRuns;
-            this.systemTokens = systemTokens;
-            this.toolsTokens = toolsTokens;
-            this.armedNow = armed;
-            this.maxOutput = snapshot == null || snapshot.getMaxTokens() == null ? 0
-                    : Math.max(0, snapshot.getMaxTokens());
-        }
-
-        private TurnBudgetState forValidation() {
-            TurnBudgetState validation = new TurnBudgetState(this.snapshot, this.config, this.current,
-                    this.persistedCurrent, this.protectedIds, this.activeRunIds, this.otherActiveRuns,
-                    this.systemTokens, this.toolsTokens, this.armedNow);
-            validation.decision = this.decision;
-            validation.nextEst = this.nextEst;
-            return validation;
-        }
-
-    }
-
-    /**
-     * B3：轮内 L1/L3 真实提交后的压缩事实 + {@code context} 帧。
-     *
-     * <p>只有状态/台账已经写成功才调用；写事实失败只 WARN，不出帧 ——
-     * 宁可少一条可见节点，也不伪造"已压缩"。事件与帧同一份 eventId/atMs/anchor，刷新后由
-     * {@code /history.events} 恢复同一节点。
-     *
-     * <p>帧键集与 {@code ContextCompactor#framePayload} 同口径：{@code savedTokens}/{@code clearedPairs}
-     * 无前端消费者，轮内帧也不写（台账/日志仍保留这两项）。{@code est} 取写回的 {@link ContextState#est()}
-     * （轮内 L1/L3 的基线本就是估算），不在这里硬编码。
-     */
-    private void emitTurnCompactionEvent(String runId, RunSnapshot snapshot, ContextTrigger.Level level, int before,
-                                         int after, int turns, int lostTokens, String reason, List<Message> beforeMessages, ContextState state) {
-        if (this.contextStateStore == null || this.registry == null || snapshot == null || runId == null
-                || snapshot.getSessionId() == null) {
-            return;
-        }
-        String sessionId = snapshot.getSessionId();
-        long atMs = System.currentTimeMillis();
-        try {
-            String eventId = runId + ":turn:" + atMs + ":" + level.wire();
-            String anchor = ContextCompactor.lastToolCallId(beforeMessages);
-            Map<String, Object> event = new LinkedHashMap<>();
-            event.put("eventId", eventId);
-            event.put("runId", runId);
-            event.put("atMs", String.valueOf(atMs));
-            event.put("cause", "turn_loop");
-            event.put("level", level.wire());
-            event.put("anchorToolCallId", anchor);
-            event.put("turns", turns);
-            event.put("lostTokens", lostTokens);
-            this.contextStateStore.appendEvent(sessionId, event);
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("level", level.wire());
-            payload.put("before", before);
-            payload.put("after", after);
-            payload.put("turns", turns);
-            payload.put("lostTokens", lostTokens);
-            payload.put("reason", reason);
-            // P3-1：与写回状态同源（轮内 L1/L3 的基线是估算，不能声明 est=false）。
-            payload.put("est", state != null && state.est());
-            // B5：savedTokens/clearedPairs 无前端消费者，与 ContextCompactor#framePayload 同口径不写帧。
-            payload.put("eventId", eventId);
-            payload.put("committed", true);
-            payload.put("cause", "turn_loop");
-            payload.put("anchorToolCallId", anchor);
-            payload.put("runId", runId);
-            payload.put("atMs", String.valueOf(atMs));
-            try {
-                this.registry.of(runId).context(payload);
-            } catch (RuntimeException ex) {
-                log.warn("failed to send in-turn compaction context frame (ignored; turn unaffected) runId={}", runId, ex);
-            }
-        } catch (RuntimeException ex) {
-            log.warn("failed to write in-turn compaction fact (no context frame this time) runId={} sessionId={}", runId, sessionId, ex);
-        }
-    }
-
-    /**
-     * 轮内 L1 的记账（与轮首压缩 {@code ContextCompactor#compact} 的 L1 收尾<b>同账</b>）。
-     *
-     * <h2>为什么必须记</h2>
-     * 轮内预算先于轮首压缩命中 L1 是常态（{@code keep-tool-pairs} 把最近 N 对都 pin 住，可清的那一对
-     * 往往正好是"本批工具结果"落到历史之后才离开 pin 窗口）。只清不记账的结果是：<b>模型看到的上下文
-     * 真的变了，运维面 {@code ?ledger=1} 与快照 {@code compaction.level} 却仍说"从未压缩"</b> ——
-     * 同一件事两套口径。
-     *
-     * <h2>与轮首的逐项对齐（唯一的差异：谱系已高于 L1 时只记台账、不改状态）</h2>
-     * <ul>
-     * <li>顺序同轮首：<b>先写真值 → 再写台账</b>；任一步失败 ⇒ 本批<b>不清</b>（history 原样）。</li>
-     * <li><b>不宣称原子</b>：两步是独立的 Redis 写，没有事务、也没有回滚 —— 状态成功而台账失败时
-     * {@code ai:ctx:<sid>} 已落 {@code level=L1/atMs} 而台账缺这一条（{@code /context} 说"压过"、
-     * {@code ?ledger=1} 说"没压过"）。这是已知的部分失败窗口，靠下一次清除/轮首压缩收敛；不为此新增
-     * 锁、回滚或新的键协议；</li>
-     * <li>{@code before/after} 用<b>消息估算</b>（{@code ContextEstimator.estimateMessages}），不是含
-     * system/tools 的整包估算 —— 与轮首 {@code ledgerEvent} 同一口径；</li>
-     * <li>{@code level=L1}、{@code turns=0}、{@code lostTokens=0}：L1 只清结果、不折叠轮次（"省了多少"
-     * 看 before−after，不记在 lostTokens 里）；</li>
-     * <li><b>只升不降</b>：{@code level} 同时是谱系当前位置（{@code ContextTrigger#advanceTo} 从这里
-     * 往上推一格）。已到 L2/L3 的会话不因一次轮内 L1 回退成 L1（否则下一轮会重爬 L1→L2、摘要重做），
-     * 此时只写台账、不改状态；</li>
-     * <li><b>usage 基线同轮首</b>：写完 {@code level} 立刻把基线置为"清除后规模估算"
-     * （{@code withUsage(after, …, est=true)}，同 {@code ContextCompactor} 的成功路径）。这不是伪造真值：
-     * 它是有 {@code est=true} 标记的临时估算，轮末 {@code recordTurn} 仍用上游真值整份覆盖。
-     * <b>必须写</b>：{@code level} 是 {@code hasEverCompacted()} 的唯一来源，若留着清除前的大的 used，
-     * 下一轮的轮首压缩会被滞回锁（可压缩历史 / (窗口 − 有效预留) ≥ 60%）整轮挡掉 ——
-     * 连只有轮首能做的 L2/L3 也停摆。</li>
-     * </ul>
-     *
-     * <h2>幂等与无法保证的窗口（如实登记）</h2>
-     * 同一批重复调用不会重复记账：清除后的历史里已是占位符，{@link ToolResultClearing#plan} 不再产出
-     * 可清条目（{@code plan.changed()=false}）⇒ 根本进不到本方法（前提是调用方喂的是清除后的历史）。
-     * 同一 run 的并发驱动通常被 run 租约挡住；但上下文台账（{@code appendLedger(sessionId,…)}）没有
-     * run 围栏，已失去租约的僵尸实例仍可能补写一条。同轮<b>多次</b> L1 清除（后续批次又清掉别的对）
-     * 会各记一条事件，这是两件真事；B5 起不再写 archive，原文由台账与 B1 turn 事实（{@code tool_result}）承担。
-     * 本方法不引入任何新锁，也不承诺跨进程 exactly-once。
-     *
-     * @return 是否允许把清除结果落到历史（{@code false} = 记账失败，本批不清）
-     */
-    private boolean isRecordTurnClear(String runId, RunSnapshot snapshot, List<Message> beforeClear,
-                                      ToolResultClearing.Plan plan, int systemTokens, int toolsTokens) {
-        for (int attempt = 0; attempt < 3; attempt++) {
-            if (isRecordTurnClearAttempt(runId, snapshot, beforeClear, plan, systemTokens, toolsTokens)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private boolean isRecordTurnClearAttempt(String runId, RunSnapshot snapshot, List<Message> beforeClear,
-                                             ToolResultClearing.Plan plan, int systemTokens, int toolsTokens) {
-        ContextStateStore store = this.contextStateStore;
-        if (store == null || snapshot == null || snapshot.getSessionId() == null) {
-            // 轻装配面（单测直接 new）：保持"只清结果"的旧口径；生产由容器注入 RunStore
-            return true;
-        }
-        String sessionId = snapshot.getSessionId();
-        long now = System.currentTimeMillis();
-        try {
-            ContextState state = store.read(sessionId);
-            if (state == null) {
-                state = ContextState.EMPTY;
-            }
-            int before = ContextEstimator.estimateMessages(beforeClear);
-            int after = ContextEstimator.estimateMessages(plan.messages());
-            int turnNo = state.turnNo() + 1;
-            // B5：不再写 ai:ctx:archive（只写不读、turnNo 会复用）；原文在台账/B1 turn 事实。
-            // ① 真值：level 必须被快照看到（否则"清了但显示没压过"）；turns/lostTokens 与轮首 L1 同口径。
-            // 只升不降：`level` 同时是谱系的"当前位置"（ContextTrigger#advanceTo 从这里往上推一格），
-            // 已经到 L2/L3 的会话不能被一次轮内 L1 回退成 L1 —— 那会让下一轮重新爬 L1→L2（摘要重做、
-            // 档位看起来"降级"）。故仅在当前级 ≤ L1 时改写状态；更高的谱系保持原样（台账照记这次 L1 事件）。
-            ContextTrigger.Level lineage = ContextTrigger.Level.fromWire(state.level());
-            ContextState clearedState = state;
-            if (lineage.ordinal() <= ContextTrigger.Level.L1.ordinal()) {
-                // 与轮首 ContextCompactor 的成功路径同一口径：level + "清除后规模估算"基线一起写。
-                // est=true 明确这是估算；轮末 recordTurn 会用真值覆盖。缺了这一步，下一次轮首压缩会因为
-                // 沿用的旧 used 撞上滞回线（hysteresis_locked）而整轮不做（含 L2/L3）。
-                // C13 / I3：与轮首压缩的新基线同口径 —— 含 system + tools（上游真值本就含这两项）。
-                // 相加的必须是<b>本轮请求</b>的 prefix（附录入参），不是 state 里上一轮的锚点：
-                // 工具集/工作区快照变了之后，旧锚点会让基线算错，而锚点自己也一直不刷新。
-                int baseline = after + Math.max(0, systemTokens) + Math.max(0, toolsTokens);
-                clearedState = state.withCompaction(ContextTrigger.Level.L1, 0, 0, TurnBudgetPlan.REASON_L1, now)
-                        .withUsage(baseline, state.completionTokens(), state.turnNo(), true, now, snapshot.getModelId(),
-                                snapshot.getProviderId(), Math.max(0, systemTokens), Math.max(0, toolsTokens),
-                                state.inputTokens());
-                store.write(sessionId, clearedState);
-            }
-            // ③ 台账：键集与 ContextCompactor#ledgerEvent 逐键一致
-            store.appendLedger(sessionId, turnClearLedgerEvent(before, after, plan, snapshot, now,
-                    clearedState.circuit()));
-            log.info("in-turn L1 clearing recorded runId={} sessionId={} turnNo={} before={} after={} clearedPairs={}",
-                    runId, sessionId, turnNo, before, after, CollectionUtils.size(plan.cleared()));
-            emitTurnCompactionEvent(runId, snapshot, ContextTrigger.Level.L1, before, after, 0, 0,
-                    TurnBudgetPlan.REASON_L1, beforeClear, clearedState);
-            return true;
-        } catch (RuntimeException ex) {
-            // 两步各自独立写、无事务：此刻 ai:ctx:<sid>（level=L1/atMs）可能已落盘，而台账缺一条。
-            // 本批不清（history 原样）；残留靠下一次清除/轮首压缩收敛 —— 不在这里做回滚。
-            log.warn("in-turn L1 clearing not recorded (batch not cleared; state may be written without a ledger row: two steps, no transaction) runId={}",
-                    runId, ex);
-            return false;
-        }
-    }
-
-    /**
-     * 轮内<b>硬截断</b>的记账（C13 / I5；与轮首 {@code ContextCompactor} 的 L3 同账）。
-     *
-     * <h2>为什么必须记</h2>
-     * 越窗恢复会真的丢最旧几轮（模型看到的上下文变了）。只发一条 trace 的结果是：{@code ?ledger=1}
-     * 说"从未压缩"，{@code /context} 的 {@code compaction.level/turns/lostTokens} 也不动，
-     * 台账/事件里没有记录 —— 同一件事多套口径，且用户/运维无法追溯"哪些轮没了"。
-     *
-     * <h2>顺序与失败语义（与轮内 L1 逐项对齐）</h2>
-     * <b>先写真值/档位 → 再写台账</b>；任一步抛错 ⇒ 本批<b>不应用</b>这次截断
-     * （{@code false}）。与 L1 一样<b>不宣称原子</b>：两步是独立的 Redis 写，状态成功而台账失败时
-     * {@code ai:ctx:<sid>} 已是 {@code level=L3} 而台账缺这一条（已知的部分失败窗口，靠下一次
-     * 轮首压缩收敛）；不为此新增锁或回滚协议。
-     *
-     * @return 是否允许把截断结果落到历史（{@code false} = 记账失败，历史原样）
-     */
-    private boolean isRecordTurnTrim(String runId, RunSnapshot snapshot, List<Message> beforeTrim, HardTrim.Plan plan,
-                                     int systemTokens, int toolsTokens) {
-        for (int attempt = 0; attempt < 3; attempt++) {
-            if (isRecordTurnTrimAttempt(runId, snapshot, beforeTrim, plan, systemTokens, toolsTokens)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private boolean isRecordTurnTrimAttempt(String runId, RunSnapshot snapshot, List<Message> beforeTrim,
-                                            HardTrim.Plan plan, int systemTokens, int toolsTokens) {
-        ContextStateStore store = this.contextStateStore;
-        if (store == null || snapshot == null || snapshot.getSessionId() == null) {
-            // 轻装配面（单测直接 new）：保持"只丢轮"的旧口径；生产由容器注入 RunStore
-            return true;
-        }
-        String sessionId = snapshot.getSessionId();
-        long now = System.currentTimeMillis();
-        // 原状态留一份引用：失败时 best-effort 回写（N1：失败不得留档位）
-        ContextState previous = null;
-        try {
-            ContextState state = store.read(sessionId);
-            if (state == null) {
-                state = ContextState.EMPTY;
-            }
-            previous = state;
-            int before = ContextEstimator.estimateMessages(beforeTrim);
-            int after = ContextEstimator.estimateMessages(plan.messages());
-            int turnNo = state.turnNo() + 1;
-            // B5：不再写 ai:ctx:archive（只写不读、turnNo 会复用）；原文在台账/B1 turn 事实。
-            // ① 真值/档位：基线同轮首（含本轮 system + tools）。
-            // N1：<b>至多升一级</b> —— 当前 NONE/L1 ⇒ 最多写 L2，已到 L2/L3 保持原级。
-            // 为什么不是无条件 L3：`level` 同时是谱系当前位置（advanceTo 从这里往上推一格、只升不降），
-            // 写死 L3 之后每轮目标都被钳在 L3（L2 摘要再也不会被选中，摘要能力等于永久关掉）；
-            // ② 一次"临时救场"的轮内截断被永久记成"这个会话已经硬截断过"。台账仍如实记本次 L3。
-            int baseline = after + Math.max(0, systemTokens) + Math.max(0, toolsTokens);
-            ContextTrigger.Level lineage = ContextTrigger.Level.fromWire(state.level());
-            ContextTrigger.Level written = lineage.ordinal() <= ContextTrigger.Level.L1.ordinal()
-                    ? ContextTrigger.Level.L2 : lineage;
-            ContextState trimmed = state
-                    .withCompaction(written, plan.droppedTurns(), plan.lostTokens(), TurnBudgetPlan.REASON_TRIM, now)
-                    .withUsage(baseline, state.completionTokens(), state.turnNo(), true, now, snapshot.getModelId(),
-                            snapshot.getProviderId(), Math.max(0, systemTokens), Math.max(0, toolsTokens),
-                            state.inputTokens());
-            store.write(sessionId, trimmed);
-            // ③ 台账：键集与 ContextCompactor#ledgerEvent 逐键一致（L3 带 turns/lostTokens）
-            store.appendLedger(sessionId,
-                    turnTrimLedgerEvent(before, after, plan, snapshot, now, trimmed.circuit()));
-            log.info("in-turn L3 hard truncation recorded runId={} sessionId={} turnNo={} before={} after={} turns={} lostTokens={}",
-                    runId, sessionId, turnNo, before, after, plan.droppedTurns(), plan.lostTokens());
-            emitTurnCompactionEvent(runId, snapshot, ContextTrigger.Level.L3, before, after, plan.droppedTurns(),
-                    plan.lostTokens(), TurnBudgetPlan.REASON_TRIM, beforeTrim, trimmed);
-            return true;
-        } catch (RuntimeException ex) {
-            // N1：失败不得把"压过"留在状态里 —— 否则这个会话被永久记成"已截断/已到 L2-L3"（且基线被改小），
-            // 而历史其实没动。这里 best-effort 把状态写回原值；写回也失败才退化成已知的部分失败窗口。
-            try {
-                if (previous != null) {
-                    store.write(sessionId, previous);
-                }
-            } catch (RuntimeException rollback) {
-                log.warn("in-turn L3 hard truncation failed and the state write-back also failed (level may linger; next turn-start compaction converges) runId={}",
-                        runId, rollback);
-            }
-            log.warn("in-turn L3 hard truncation not recorded (no truncation this time; state write-back attempted) runId={}", runId, ex);
-            return false;
-        }
-    }
-
-    /**
-     * 轮内 L3 的台账事件（字段与 {@code ContextCompactor#ledgerEvent} 同键同义）。
-     */
-    private static Map<String, Object> turnTrimLedgerEvent(int before, int after, HardTrim.Plan plan,
-                                                           RunSnapshot snapshot, long now, String circuit) {
-        Map<String, Object> event = new LinkedHashMap<>();
-        event.put("level", ContextTrigger.Level.L3.wire());
-        event.put("before", before);
-        event.put("after", after);
-        event.put("turns", plan.droppedTurns());
-        event.put("lostTokens", plan.lostTokens());
-        event.put("summaryChars", 0);
-        event.put("model", snapshot.getModelId());
-        event.put("est", false);
-        event.put("atMs", String.valueOf(now));
-        event.put("reason", TurnBudgetPlan.REASON_TRIM);
-        event.put("clearedPairs", 0);
-        event.put("clearedToolCallIds", List.of());
-        event.put("circuit", ObjectUtils.getIfNull(circuit, CompactionFuse.CLOSED));
-        return event;
-    }
-
-    /**
-     * 轮内 L1 的台账事件（字段与 {@code ContextCompactor#ledgerEvent} 同键同义）。
-     */
-    private static Map<String, Object> turnClearLedgerEvent(int before, int after, ToolResultClearing.Plan plan,
-                                                            RunSnapshot snapshot, long now, String circuit) {
-        Map<String, Object> event = new LinkedHashMap<>();
-        event.put("level", ContextTrigger.Level.L1.wire());
-        event.put("before", before);
-        event.put("after", after);
-        event.put("turns", 0);
-        event.put("lostTokens", 0);
-        event.put("summaryChars", 0);
-        event.put("model", snapshot.getModelId());
-        event.put("est", false);
-        event.put("atMs", String.valueOf(now));
-        event.put("reason", TurnBudgetPlan.REASON_L1);
-        event.put("clearedPairs", CollectionUtils.size(plan.cleared()));
-        event.put("clearedToolCallIds", plan.clearedIds());
-        event.put("circuit", ObjectUtils.getIfNull(circuit, CompactionFuse.CLOSED));
-        return event;
-    }
-
-    /**
-     * 首轮判定输入：真值 {@code usage}（若本跳有）与整包估算一起交给 {@link TurnBudgetPlan}，
-     * 由它按"真值优先"选判据值。
-     */
-    private TurnBudgetPlan.Request turnBudgetRequest(int limit, AiProperties.Context config, ContextMeter meter,
-                                                     Prompt prompt, List<Message> history, int delta, boolean armed, String runId, int maxOutputTokens) {
-        return new TurnBudgetPlan.Request(limit, config.getReserveTokens(), config.getL1Percent(),
-                config.getL3Percent(), meter.measured(), meter.promptTokens(), meter.completionTokens(),
-                estimateRequestTokens(prompt, history), delta, armed, this.beacon.budgetSkippedBatches(runId),
-                maxOutputTokens);
-    }
-
-    /**
-     * 本轮分母（唯一取数点：与轮首压缩、{@code /context}、健康检查同一个 resolver）。
-     *
-     * <p>未注入 resolver ⇒ 返回 0（降级态，不判轮内预算）：既有单测/轻装配面因此行为一字不变；
-     * 生产由容器注入，不存在"漏装配就不判"的静默降级（bean 恒存在）。
-     */
-    private int turnBudgetLimit(RunSnapshot snapshot) {
-        if (this.contextLimitResolver == null || snapshot == null) {
-            return 0;
-        }
-        try {
-            return this.contextLimitResolver.resolve(snapshot.getProviderId(), snapshot.getModelId());
-        } catch (RuntimeException ex) {
-            log.warn("failed to resolve the in-turn context budget limit (batch not judged) runId={}", snapshot.getRunId(), ex);
-            return 0;
-        }
-    }
-
-    /**
-     * 下一发请求的整包估算：system + tools schema + 历史含本批。
-     */
-    private static int estimateRequestTokens(Prompt prompt, List<Message> history) {
-        return systemTokensOf(prompt) + toolsTokensOf(prompt) + ContextEstimator.estimateMessages(history);
-    }
-
-    /**
-     * 本轮 system（人设 + 工作区快照）估算 —— 取自 instructions 里的 {@link SystemMessage}。
-     */
-    private static int systemTokensOf(Prompt prompt) {
-        int system = 0;
-        for (Message message : prompt.getInstructions()) {
-            if (message instanceof SystemMessage systemMessage) {
-                system += ContextEstimator.estimate(systemMessage.getText());
-            }
-        }
-        return system;
-    }
-
-    /**
-     * 本轮披露工具 schema 估算（与 {@link #estimateRequestTokens} 同一份判定）。
-     */
-    private static int toolsTokensOf(Prompt prompt) {
-        return prompt.getOptions() instanceof ToolCallingChatOptions options
-                ? ContextEstimator.estimateToolSchemas(options.getToolCallbacks()) : 0;
-    }
-
-    /**
-     * 本会话的活跃 run（含本轮；B1：L1 不清、L3 不裁其他活跃 run 的上下文）。
-     *
-     * <p>读失败按"只有本轮是活跃的"处理：宁可不裁/不清，也不把别的活跃轮当成已结束。
-     */
-    private Set<String> activeRunIds(String runId, RunSnapshot snapshot) {
-        Set<String> ids = new HashSet<>();
-        if (snapshot != null && snapshot.getSessionId() != null) {
-            try {
-                ids.addAll(this.store.activeRunIds(snapshot.getSessionId()));
-            } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("active-run-ids-read")) {
-                    log.warn("could not read active runs (protecting this turn only) runId={}", runId, ex);
-                }
-            }
-        }
-        if (StringUtils.isNotBlank(runId)) {
-            ids.add(runId);
-        }
-        return ids;
-    }
-
-    /**
-     * 未决 HITL 条目的 toolCallId（工具结果永不清除：用户还要在卡片上复核"批的是什么"）。
-     */
-    private PendingToolCallIds pendingToolCallIds(String runId) {
-        try {
-            Set<String> ids = new HashSet<>();
-            for (PendingToolCall pending : this.store.pendingsLenient(runId)) {
-                // 与轮首同一"未决"口径：待处理，或已批准但尚未执行（用户可能正在复核）
-                boolean unresolved = Strings.CS.equals(PendingToolCall.PENDING, pending.getStatus())
-                        || (Strings.CS.equals(PendingToolCall.APPROVED, pending.getStatus()) && !pending.isExecuted());
-                if (unresolved && pending.getToolCallId() != null) {
-                    ids.add(pending.getToolCallId());
-                }
-            }
-            return new PendingToolCallIds(true, ids);
-        } catch (RuntimeException ex) {
-            // 读不出来 ⇒ 本次不清（宁可不省 token，也不清掉用户可能正在复核的那一条）
-            if (LogSampling.canAcquire("pending-tool-call-ids-read")) {
-                log.warn("could not read pending entries (skipping L1 clearing this time) runId={}", runId, ex);
-            }
-            return PendingToolCallIds.unreadable();
-        }
-    }
-
-    private record PendingToolCallIds(boolean isReadable, Set<String> ids) {
-
-        private PendingToolCallIds {
-            ids = Set.copyOf(CollectionUtils.emptyIfNull(ids));
-        }
-
-        private static PendingToolCallIds unreadable() {
-            return new PendingToolCallIds(false, Set.of());
-        }
-    }
-
-    /**
-     * 一次轮内预算的结局（模型/持久双视图 + 是否越窗 + 判定）。
-     */
-    private record TurnBudgetOutcome(List<Message> modelHistory, List<Message> persistedHistory, boolean overflow,
-                                     TurnBudgetPlan.Decision decision) {
     }
 
     /**
@@ -3023,11 +2244,6 @@ public class SpToolCallingManager implements ToolCallingManager {
      */
     private String executeOnce(String runId, Prompt prompt, PendingToolCall pending, AiContext context,
                                boolean settleObservation) {
-        return executeOnce(runId, prompt, pending, context, settleObservation, ModelWriteBudget.unlimited());
-    }
-
-    private String executeOnce(String runId, Prompt prompt, PendingToolCall pending, AiContext context,
-                               boolean settleObservation, ModelWriteBudget budget) {
         // ⓪-a kind 缺失硬闸：无法证明该走确认门/前端通道，既不批准也不执行（不认领、不写台账）。
         if (!pending.hasKind()) {
             log.warn("refused backend execution for entry without kind (explicitly blocked, no ledger row) runId={} toolCallId={} name={} status={}",
@@ -3086,7 +2302,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             return settleBlocked(runId, pending, ToolOutcome.CODE_PRECHECK_UNAVAILABLE, RESOURCE_LOCK_UNAVAILABLE_TEXT);
         }
         try {
-            return claimAndExecute(runId, prompt, pending, settleObservation, budget);
+            return claimAndExecute(runId, prompt, pending, settleObservation);
         } finally {
             // 终态与异常路径都必须归还（只放本次创建的那一任；重入没有释放权）
             locks.close();
@@ -3330,8 +2546,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * {@code tool_call_end}（{@code settleObservation=true} 时）。重挂/重试走到认领失败——
      * 那时不补，否则"重挂一次"就等于"多记一次工具调用"。
      */
-    private String claimAndExecute(String runId, Prompt prompt, PendingToolCall pending, boolean settleObservation,
-                                   ModelWriteBudget budget) {
+    private String claimAndExecute(String runId, Prompt prompt, PendingToolCall pending, boolean settleObservation) {
         ClaimStep step = claimExecution(runId, pending);
         if (step.finished()) {
             return step.result();
@@ -3350,7 +2565,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             jobScope.takeCreatedJobId();
             return settleToolUnknown(runId, pending, execution.text(), settleObservation, claimedEpoch, claimedBy);
         }
-        PendingToolCall fresh = freshForSettlement(runId, jobScope.prompt(), pending, execution, jobScope, budget);
+        PendingToolCall fresh = freshForSettlement(runId, jobScope.prompt(), pending, execution, jobScope);
         // start_export 已退出工具注册：riskOf 对未登记工具回落 READ，必须显式排除宿主启动，
         // 保证作业启动后的非 READ 结算不会被取消丢弃（respectCancel=false）。
         boolean respectCancel = !Strings.CS.equals(AiToolNames.START_EXPORT, pending.getName())
@@ -3761,8 +2976,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     private PendingToolCall freshForSettlement(String runId, Prompt prompt, PendingToolCall pending,
-                                               ToolExecution execution, JobExecutionScope jobScope,
-                                               ModelWriteBudget budget) {
+                                               ToolExecution execution, JobExecutionScope jobScope) {
         PendingToolCall fresh;
         try {
             fresh = this.store.pendingLenient(runId, pending.getToolCallId());
@@ -3786,7 +3000,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         if (createdJobId != null) {
             fresh.setCreatedJobId(createdJobId);
         }
-        ToolResultLimiter.Truncation truncation = modelTruncation(pending, execution.text(), budget);
+        ToolResultLimiter.Truncation truncation = modelTruncation(pending, execution.text());
         fresh.setResultTruncated(truncation.truncated());
         fresh.setResultText(execution.text());
         fresh.setExecuted(true);
@@ -4262,120 +3476,18 @@ public class SpToolCallingManager implements ToolCallingManager {
                 .orElse(null);
     }
 
-    /**
-     * 模型侧的统一信封 JSON（C13 窗口版）：在配置档之外再按<b>剩余窗口</b>收缩。
-     *
-     * <p>截断判定仍是同一个 {@link ToolResultLimiter}（窗口额度作为第二个上限传入
-     * {@link ToolResultLimiter#forModel(String, String, int)}）：于是 {@code truncated/strategy/
-     * originalChars/returnedChars/notice} 五个字段照旧写进信封，模型仍能看见"这份结果不是全部"；
-     * SSE 帧与执行台账里的 {@code resultText} 仍是全文（双通道口径不动）。
-     *
-     * @param budget 本批剩余窗口（{@code unlimited()} = 不按窗口收缩）
-     */
-    private String modelData(PendingToolCall pending, String text, ModelWriteBudget budget) {
-        ToolResultLimiter.Truncation truncation = modelTruncation(pending, text, budget);
-        pending.setResultTruncated(truncation.truncated());
-        String modelJson = ToolResultEnvelope
-                .of(pending.effectiveOutcome(), pending.effectiveCode(), text, pending.getArguments(),
-                        pending.getCreatedTaskId(), pending.getCreatedJobId())
-                .toModelJsonWith(truncation);
-        budget.consume(modelJson);
-        return modelJson;
-    }
-
-    private ToolResultLimiter.Truncation modelTruncation(PendingToolCall pending, String text,
-                                                         ModelWriteBudget budget) {
-        int cap = budget == null ? 0 : budget.nextCapChars();
-        return this.limiter == null
-                ? ToolResultLimiter.Truncation.untouched(text)
-                : this.limiter.forModel(pending.getName(), text, cap);
-    }
-
-    /**
-     * 本批模型侧写入的剩余窗口（C13）。
-     *
-     * <p>算式：{@code 实际窗口 − 有效预留 − system/tools − 已固定的历史 − 本批 assistant(tool_calls)}。
-     * 上限未知（轻装配面/未注入 resolver）⇒ {@link ModelWriteBudget#unlimited()}（行为一字不变）。
-     */
-    private ModelWriteBudget modelWriteBudget(RunSnapshot snapshot, Prompt prompt, AssistantMessage assistant,
-                                              int calls) {
-        int limit = turnBudgetLimit(snapshot);
-        if (limit <= 0 || calls <= 0) {
-            return ModelWriteBudget.unlimited();
-        }
-        int reserve = ContextTrigger.effectiveReserve(limit, this.properties.getContext().getReserveTokens());
-        int fixedPrefix = estimateRequestTokens(prompt, prompt.getInstructions())
-                + ContextEstimator.estimateMessage(assistant);
-        int remaining = limit - reserve - fixedPrefix;
-        if (remaining <= 0) {
-            // 窗口已经被固定历史吃满：收缩单份结果救不回来（交给轮内收缩/恢复路径），此处不裁
-            return ModelWriteBudget.unlimited();
-        }
-        return ModelWriteBudget.of(remaining, calls);
-    }
-
-    /**
-     * 一批工具结果写进模型侧时的剩余窗口（C13）。
-     *
-     * <p>每份结果按 {@code 剩余 / 本批剩余调用数} 均分：一份结果独占整窗就等于"下一跳必然越窗"，
-     * 而 {@code keep-tool-pairs} 又让轮内 L1 清不掉最近的几对。写入后按实际写出的文本扣减，
-     * 于是同一批里靠后的结果自动拿到更小的额度（顺序确定 ⇒ 可重放）。
-     */
-    private static final class ModelWriteBudget {
-
-        private static final ModelWriteBudget UNLIMITED = new ModelWriteBudget(0, 0);
-
-        private int remainingTokens;
-
-        private int callsLeft;
-
-        private ModelWriteBudget(int remainingTokens, int callsLeft) {
-            this.remainingTokens = remainingTokens;
-            this.callsLeft = callsLeft;
-        }
-
-        /**
-         * 无窗口信息（不收缩）。
-         */
-        static ModelWriteBudget unlimited() {
-            return UNLIMITED;
-        }
-
-        static ModelWriteBudget of(int remainingTokens, int calls) {
-            return remainingTokens <= 0 || calls <= 0 ? UNLIMITED
-                    : new ModelWriteBudget(remainingTokens, calls);
-        }
-
-        /**
-         * 本次写入的字符额度（{@code 0} = 不按窗口收缩）。
-         */
-        int nextCapChars() {
-            if (this.callsLeft <= 0) {
-                return 0;
-            }
-            int share = Math.max(1, this.remainingTokens / this.callsLeft);
-            return ToolResultLimiter.charsForRemainingTokens(share);
-        }
-
-        /**
-         * 扣减已写出的模型侧文本（token 估算，与判据同一把尺子）。
-         */
-        void consume(String modelJson) {
-            if (this.callsLeft <= 0) {
-                return;
-            }
-            this.remainingTokens = Math.max(0, this.remainingTokens - ContextEstimator.estimate(modelJson));
-            this.callsLeft--;
-        }
-
-    }
-
     private String modelData(PendingToolCall pending, String text) {
-        ToolResultLimiter.Truncation truncation = modelTruncation(pending, text, null);
+        ToolResultLimiter.Truncation truncation = modelTruncation(pending, text);
         pending.setResultTruncated(truncation.truncated());
         return ToolResultEnvelope.of(pending.effectiveOutcome(), pending.effectiveCode(), text,
                         pending.getArguments(), pending.getCreatedTaskId(), pending.getCreatedJobId())
                 .toModelJsonWith(truncation);
+    }
+
+    private ToolResultLimiter.Truncation modelTruncation(PendingToolCall pending, String text) {
+        return this.limiter == null
+                ? ToolResultLimiter.Truncation.untouched(text)
+                : this.limiter.forModel(pending.getName(), text);
     }
 
     // ── 辅助 ────────────────────────────────────────────────────────────────
@@ -5113,8 +4225,8 @@ public class SpToolCallingManager implements ToolCallingManager {
      * <li><b>只认本实例创建者</b>：{@code createdBy} 必须等于本实例 id，runId 也必须对得上 ——
      * 别的实例的信封不构成"这一轮归我驱动"的证据；</li>
      * <li><b>只恢复运行事实</b>：不写任何审批/认领/台账；恢复出的快照没有已批准条目；</li>
-     * <li><b>不重置序号/预算/步数/创建时刻</b>：步数、轮次、创建时刻原值入快照；armed/已跳过批次数
-     * 同时回填进程内信标；{@code ai:seq} 只抬到信封的 {@code seqFloor}（只升不降，绝不回拨并发新号）。
+     * <li><b>不重置序号/步数/创建时刻</b>：步数、轮次、创建时刻原值入快照；
+     * {@code ai:seq} 只抬到信封的 {@code seqFloor}（只升不降，绝不回拨并发新号）。
      * 抬号是必须的：快照与序号键可能同时丢失，不抬号会让恢复后的 {@code suspended}/{@code confirm_request}
      * 从 1 重发，前端带 {@code lastSeq} 重挂时把这些帧当孤儿丢掉（确认卡消失）。</li>
      * </ul>
@@ -5162,21 +4274,9 @@ public class SpToolCallingManager implements ToolCallingManager {
             if (restored == null) {
                 return null;
             }
-            // 序号下界：ai:run 与 ai:seq/归档可能同时丢失；抬到信封的 seqFloor（只升不降）后，
-            // 下一帧由 max(归档末帧, ai:seq)+1 / INCR ai:seq 得出，必然 > seqFloor，重挂不会丢卡。
-            // 位置在落库复读之后、任何后续帧之前（本方法只在 emit 之前被调用）；键按记录身份拼。
-            this.store.ensureIssuedSeqAtLeast(restored.getRunId(), envelope.seqFloor());
-            if (envelope.seqFloor() > 0L && this.store.lastIssuedSeq(restored.getRunId()) < envelope.seqFloor()) {
-                log.warn("business sequence floor not applied after recovery (failing closed: no duplicate-numbered frames) runId={} seqFloor={} current={}",
-                        restored.getRunId(), envelope.seqFloor(), this.store.lastIssuedSeq(restored.getRunId()));
-                return null;
-            }
-            // 预算口径跨 park/恢复不重置：进程内信标按信封原值重新点亮（armed 与已跳过批次数）。
-            this.beacon.restoreBudgetArmed(restored.getRunId(), envelope.budgetArmedAtMs());
-            this.beacon.restoreBudgetSkippedBatches(restored.getRunId(), envelope.budgetSkippedBatches());
-            log.warn("turn snapshot missing; recovered from this instance's authoritative execution envelope runId={} createdAtMs={} round={} steps={} budgetArmedAtMs={} skipped={} seqFloor={} (seq raised to the floor; no approval/ledger/claim fabricated)",
+            log.warn("turn snapshot missing; recovered from this instance's authoritative execution envelope runId={} createdAtMs={} round={} steps={} seqFloor={} (conversation event store owns sequence; no approval/ledger/claim fabricated)",
                     restored.getRunId(), restored.getCreatedAtMs(), envelope.round(), envelope.toolSteps(),
-                    envelope.budgetArmedAtMs(), envelope.budgetSkippedBatches(), envelope.seqFloor());
+                    envelope.seqFloor());
             return restored;
         }
     }

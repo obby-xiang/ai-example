@@ -196,7 +196,6 @@ public class RunQueryService {
         keys.put("state", this.store.runKey(runId));
         keys.put("pending", this.store.pendingKey(runId));
         keys.put("ledger", this.store.ledgerKey(runId));
-        keys.put("xevents", this.store.xeventsKey(runId));
         keys.put("claim", this.store.claimKey(runId));
         keys.put("lease", this.store.runLeaseKey(runId));
         keys.put("fence", this.store.fenceKey(runId));

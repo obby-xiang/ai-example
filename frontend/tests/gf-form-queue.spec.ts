@@ -19,7 +19,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useAiStore } from '@/stores/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
 import { loadFormDraft, saveFormDraft } from '@/utils/form-draft'
-import type { AiRunCurrent, AiRunCurrentEntry, ChatMessage } from '@/types/ai'
+import type { ChatMessage } from '@/types/ai'
 
 const api = vi.hoisted(() => ({
   history: vi.fn(),
@@ -90,30 +90,6 @@ function frame(form: unknown, toolCallId: string) {
     toolCallId,
     runId: 'run-1',
     args: JSON.stringify({ form })
-  }
-}
-
-/** 一轮"挂起等待人"的快照（同批两张表单）。 */
-function suspendedSnapshot(entries: AiRunCurrentEntry[]): AiRunCurrent {
-  return {
-    found: true,
-    runId: 'run-1',
-    snapshotStatus: 'PENDING',
-    pendingEntries: entries,
-    unresolvedExternal: [],
-    awaitingExternal: true,
-    coveredSeq: '4'
-  }
-}
-
-function formEntry(toolCallId: string, form: unknown = FORM_A): AiRunCurrentEntry {
-  return {
-    toolCallId,
-    entryStatus: 'PENDING',
-    kind: 'FRONTEND',
-    name: 'generative_form',
-    arguments: JSON.stringify({ form }),
-    req: true
   }
 }
 
@@ -215,61 +191,6 @@ describe('AR-07 单活动表单 + 同批排队', () => {
     // 活动那张仍可取消；收口后不留任何待呈现的表单
     await store.cancelGenerativeForm()
     expect(store.activeForm).toBeNull()
-    expect(queuedIds(store)).toEqual([])
-  })
-
-  it('恢复路径同构：快照两张表单只重建第一张，第一张结算后第二张按序补上', async () => {
-    const store = useAiStore()
-    store.sessionId = 'sess'
-    api.runsCurrent.mockResolvedValue(suspendedSnapshot([formEntry('g1'), formEntry('g2', FORM_B)]))
-    const entries = [formEntry('g1'), formEntry('g2', FORM_B)]
-    api.uiSnapshot.mockResolvedValue({
-      runId: 'run-1',
-      sessionId: 'sess',
-      runEpoch: '1',
-      snapshotVersion: '1',
-      coveredSeq: '5',
-      status: 'SUSPENDED',
-      parts: entries.map((entry, index) => ({
-        kind: 'tool',
-        toolCallId: entry.toolCallId,
-        seq: String(2 + index),
-        tool: {
-          name: 'generative_form',
-          kind: 'FRONTEND',
-          args: entry.arguments ?? '{}',
-          status: 'PENDING',
-          executed: false,
-          result: null
-        }
-      })),
-      pending: entries.map((entry, index) => ({
-        batchIndex: index,
-        toolCallId: entry.toolCallId,
-        name: 'generative_form',
-        kind: 'FRONTEND',
-        args: entry.arguments ?? '{}',
-        status: 'PENDING',
-        req: true,
-        executed: false,
-        claimedAtMs: '0',
-        claimedEpoch: '0'
-      })),
-      terminal: null
-    })
-
-    await store.restoreSuspendedSnapshot(() => true)
-
-    // 串行呈现：只重建第一张，第二张排队（不多建一张活动表单）
-    expect(store.activeForm?.toolCallId).toBe('g1')
-    expect(store.restoredPendingQueue).toHaveLength(1)
-    // 第二张已在同批队列中就位（第一张结算后按序呈现），不会同时成为活动表单。
-    expect(queuedIds(store)).toEqual(['g2'])
-
-    await store.cancelGenerativeForm()
-
-    expect(store.activeForm?.toolCallId).toBe('g2')
-    expect(store.restoredPendingQueue).toHaveLength(0)
     expect(queuedIds(store)).toEqual([])
   })
 

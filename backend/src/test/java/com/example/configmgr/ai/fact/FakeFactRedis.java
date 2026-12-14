@@ -2,8 +2,12 @@ package com.example.configmgr.ai.fact;
 
 import com.example.configmgr.ai.config.ProtocolJson;
 import org.springframework.data.redis.connection.RedisConnection;
+import org.springframework.data.redis.connection.RedisConnectionFactory;
+import org.springframework.data.redis.connection.RedisKeyCommands;
+import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.RedisCallback;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.ZSetOperations;
@@ -49,6 +53,8 @@ public final class FakeFactRedis {
 
     final List<String> hMGetFields = new ArrayList<>();
 
+    final List<String> entryKeysRead = new java.util.concurrent.CopyOnWriteArrayList<>();
+
     volatile String failDeleteContaining;
 
     volatile boolean failDueRegister;
@@ -80,9 +86,11 @@ public final class FakeFactRedis {
         when(this.redis.opsForZSet()).thenReturn(this.zSetOps);
         when(this.redis.opsForValue()).thenReturn(this.valueOps);
 
-        when(this.hashOps.entries(anyString())).thenAnswer(invocation ->
-                new LinkedHashMap<>(this.hashes.getOrDefault(
-                        String.valueOf((Object) invocation.getArgument(0)), Map.of())));
+        when(this.hashOps.entries(anyString())).thenAnswer(invocation -> {
+            String key = String.valueOf((Object) invocation.getArgument(0));
+            this.entryKeysRead.add(key);
+            return new LinkedHashMap<>(this.hashes.getOrDefault(key, Map.of()));
+        });
         when(this.hashOps.get(anyString(), any())).thenAnswer(invocation ->
                 this.hashes.getOrDefault(String.valueOf((Object) invocation.getArgument(0)), Map.of())
                         .get(String.valueOf((Object) invocation.getArgument(1))));
@@ -281,6 +289,49 @@ public final class FakeFactRedis {
                     this.pipelineResults.add(values);
                     return null;
                 });
+
+        RedisConnectionFactory connectionFactory = mock(RedisConnectionFactory.class);
+        RedisConnection connection = mock(RedisConnection.class);
+        RedisKeyCommands keyCommands = mock(RedisKeyCommands.class);
+        when(this.redis.getConnectionFactory()).thenReturn(connectionFactory);
+        when(connectionFactory.getConnection()).thenReturn(connection);
+        when(connection.keyCommands()).thenReturn(keyCommands);
+        when(keyCommands.scan(any(ScanOptions.class))).thenAnswer(invocation -> {
+            ScanOptions options = invocation.getArgument(0);
+            String glob = options == null ? null : options.getPattern();
+            List<byte[]> matched = new ArrayList<>();
+            for (String key : new LinkedHashSet<>(allKeys())) {
+                if (glob == null || globMatches(glob, key)) {
+                    matched.add(key.getBytes(StandardCharsets.UTF_8));
+                }
+            }
+            Cursor<byte[]> cursor = mock(Cursor.class);
+            java.util.concurrent.atomic.AtomicInteger index = new java.util.concurrent.atomic.AtomicInteger();
+            when(cursor.hasNext()).thenAnswer(next -> index.get() < matched.size());
+            when(cursor.next()).thenAnswer(next -> matched.get(index.getAndIncrement()));
+            return cursor;
+        });
+    }
+
+    private Set<String> allKeys() {
+        Set<String> keys = new LinkedHashSet<>();
+        keys.addAll(this.strings.keySet());
+        keys.addAll(this.hashes.keySet());
+        keys.addAll(this.zsets.keySet());
+        return keys;
+    }
+
+    private static boolean globMatches(String glob, String key) {
+        StringBuilder regex = new StringBuilder();
+        for (int i = 0; i < glob.length(); i++) {
+            char ch = glob.charAt(i);
+            if (ch == '*') {
+                regex.append(".*");
+            } else {
+                regex.append(java.util.regex.Pattern.quote(String.valueOf(ch)));
+            }
+        }
+        return key.matches(regex.toString());
     }
 
     Map<String, String> hash(String key) {
@@ -345,6 +396,9 @@ public final class FakeFactRedis {
         }
         if (text.contains("FACT_APPEND")) {
             return factAppend(keys, args);
+        }
+        if (text.contains("FACT_SUMMARY_PUBLISH")) {
+            return factSummaryPublish(keys, args);
         }
         if (text.contains("FACT_SUMMARY_PUT")) {
             return factSummaryPut(keys, args);
@@ -708,6 +762,144 @@ public final class FakeFactRedis {
                     + Long.parseLong(String.valueOf(args[5])) - now));
             return nextEpoch;
         }
+    }
+
+    private Object factSummaryPublish(List<String> keys, Object[] args) {
+        if (exists(keys.get(2))) {
+            return List.of(-1L);
+        }
+        Map<String, String> meta = hash(keys.get(0));
+        if (meta.isEmpty()) {
+            return List.of(-2L);
+        }
+        if (!String.valueOf(args[4]).equals(meta.get("tenantId"))
+                || !String.valueOf(args[5]).equals(meta.get("userId"))) {
+            return List.of(-3L);
+        }
+        if (!String.valueOf(args[6]).equals(meta.get("schemaVersion"))) {
+            return List.of(-4L);
+        }
+        long now = Long.parseLong(String.valueOf(args[7]));
+        String expires = meta.get("expiresAt");
+        if (expires == null || now >= Long.parseLong(expires)) {
+            return List.of(-2L);
+        }
+        long epoch = Long.parseLong(meta.getOrDefault("epoch", "0"));
+        long metaVersion = Long.parseLong(meta.getOrDefault("version", "0"));
+        String leaseVal = this.strings.get(keys.get(3));
+        String fenceVal = this.strings.get(keys.get(4));
+        if (leaseVal == null || !leaseVal.equals(String.valueOf(args[8]))
+                || fenceVal == null || Long.parseLong(fenceVal) != Long.parseLong(String.valueOf(args[9]))) {
+            return List.of(-5L);
+        }
+        Map<String, Object> candidate;
+        try {
+            candidate = ProtocolJson.READER.forType(Map.class).readValue(String.valueOf(args[0]));
+        } catch (Exception ex) {
+            return List.of(-10L);
+        }
+        Object candidateReason = candidate.get("reason");
+        if (!"AUTO".equals(candidateReason) && !"MANUAL".equals(candidateReason)
+                && !"OVERFLOW".equals(candidateReason)) {
+            return List.of(-11L);
+        }
+        String summaryId = String.valueOf(args[1]);
+        Map<String, String> summary = hash(keys.get(1));
+        String storedRaw = summary.get("v:" + summaryId);
+        String[] fields = {"summaryId", "version", "summaryCoveredSeq", "coveredHash", "model",
+                "promptVersion", "inputTokens", "outputTokens", "createdAt", "reason", "content"};
+        if (storedRaw != null) {
+            Map<String, Object> stored;
+            try {
+                stored = ProtocolJson.READER.forType(Map.class).readValue(storedRaw);
+            } catch (Exception ex) {
+                return List.of(-8L);
+            }
+            String status = String.valueOf(stored.get("status"));
+            if (!"ACTIVE".equals(status) && !"SUPERSEDED".equals(status)) {
+                return List.of(-8L);
+            }
+            Object storedReason = stored.get("reason");
+            if (!"AUTO".equals(storedReason) && !"MANUAL".equals(storedReason)
+                    && !"OVERFLOW".equals(storedReason)) {
+                return List.of(-11L);
+            }
+            for (String field : fields) {
+                Object a = stored.get(field);
+                Object b = candidate.get(field);
+                if (!java.util.Objects.equals(a, b)) {
+                    return List.of(-7L);
+                }
+            }
+            long version = ((Number) stored.getOrDefault("version", 0)).longValue();
+            return List.of(1L, version, epoch, 1L);
+        }
+        if (!"ACTIVE".equals(String.valueOf(candidate.get("status")))) {
+            return List.of(-8L);
+        }
+        if (String.valueOf(candidate.getOrDefault("coveredHash", "")).isEmpty()
+                || String.valueOf(candidate.getOrDefault("content", "")).isEmpty()) {
+            return List.of(-10L);
+        }
+        long expectedVersion = Long.parseLong(String.valueOf(args[2]));
+        long expectedEpoch = Long.parseLong(String.valueOf(args[3]));
+        if (expectedEpoch <= 0L || expectedEpoch != epoch) {
+            return List.of(-9L);
+        }
+        long candidateVersion = ((Number) candidate.get("version")).longValue();
+        if (candidateVersion != expectedVersion + 1L) {
+            return List.of(-6L);
+        }
+        long candidateSeq = ((Number) candidate.get("summaryCoveredSeq")).longValue();
+        String activeId = summary.get("activeId");
+        if (activeId != null && !activeId.isEmpty()) {
+            String oldRaw = summary.get("v:" + activeId);
+            if (oldRaw == null) {
+                return List.of(-8L);
+            }
+            Map<String, Object> old;
+            try {
+                old = ProtocolJson.READER.forType(Map.class).readValue(oldRaw);
+            } catch (Exception ex) {
+                return List.of(-8L);
+            }
+            if (!"ACTIVE".equals(String.valueOf(old.get("status")))) {
+                return List.of(-8L);
+            }
+            long oldVersion = ((Number) old.get("version")).longValue();
+            long oldSeq = ((Number) old.get("summaryCoveredSeq")).longValue();
+            if (oldVersion != expectedVersion) {
+                return List.of(-6L);
+            }
+            if (candidateSeq <= oldSeq) {
+                return List.of(-9L);
+            }
+            old.put("status", "SUPERSEDED");
+            try {
+                summary.put("v:" + activeId, ProtocolJson.WRITER.writeValueAsString(old));
+            } catch (Exception ex) {
+                return List.of(-8L);
+            }
+        } else {
+            if (expectedVersion != 0L) {
+                return List.of(-6L);
+            }
+            if (candidateSeq <= 0L) {
+                return List.of(-9L);
+            }
+        }
+        candidate.put("status", "ACTIVE");
+        try {
+            summary.put("v:" + summaryId, ProtocolJson.WRITER.writeValueAsString(candidate));
+        } catch (Exception ex) {
+            return List.of(-10L);
+        }
+        summary.put("activeId", summaryId);
+        this.ttls.put(keys.get(1), Duration.ofMillis(Long.parseLong(expires)
+                + Long.parseLong(String.valueOf(args[10])) - now));
+        meta.put("epoch", Long.toString(epoch + 1));
+        meta.put("version", Long.toString(metaVersion + 1));
+        return List.of(1L, expectedVersion + 1L, epoch + 1L, 0L);
     }
 
     private Long factSummaryPut(List<String> keys, Object[] args) {

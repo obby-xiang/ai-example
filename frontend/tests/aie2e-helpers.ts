@@ -52,7 +52,6 @@ export async function freshStore(): Promise<AiStore> {
   store.stopping = false
   store.notice = null
   store.activeRunId = null
-  store.runSeq = {}
   store.historyLoaded = false
   store.lastRoundOutcome = 'ok'
   store.followupReady = false

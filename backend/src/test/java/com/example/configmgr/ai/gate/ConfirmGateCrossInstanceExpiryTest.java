@@ -2,6 +2,7 @@ package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.run.TestRunRegistryFactory;
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
@@ -12,8 +13,6 @@ import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
-import com.example.configmgr.ai.run.UiRunProjector;
-import com.example.configmgr.ai.run.UiRunSnapshot;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -135,8 +134,10 @@ class ConfirmGateCrossInstanceExpiryTest {
 
 		// 帧册写出器按"身份 + runId"分桶：没有请求身份时 SseChatEmitter 会 fail-closed（不落档）。
 		// 生产里重挂/扫描都在记录身份作用域内，用例照做。
+		FrameWire wire;
 		try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored = com.example.configmgr.ai.tenant.RequestContextUtils
 			.useContext(TENANT_ID, USER_ID)) {
+			wire = FrameWire.attachTo(this.registry.of(RUN_ID));
 			int byB = this.instanceB.convergeExpiredParkedFrontend(RUN_ID);
 			int byA = this.instanceA.convergeExpiredParkedFrontend(RUN_ID);
 
@@ -146,7 +147,7 @@ class ConfirmGateCrossInstanceExpiryTest {
 		PendingToolCall expired = this.store.pending(RUN_ID, CALL_ID);
 		assertThat(expired.getStatus()).isEqualTo(PendingToolCall.TIMEOUT);
 		assertThat(expired.getCode()).isEqualTo(ToolOutcome.CODE_FRONTEND_TIMEOUT);
-		assertThat(this.store.archivedTypes(RUN_ID)).as("结局帧恰一条").containsOnlyOnce("frontend_tool_result");
+		assertThat(wire.types()).as("结局帧恰一条").containsOnlyOnce("frontend_tool_result");
 		verify(this.recoveryCoordinator, times(1)).executeContinuation(eq(SESSION_ID), eq(RUN_ID),
 				eq(RecoveryCoordinator.ContinuationCause.FRONTEND_TIMEOUT), anyString());
 	}
@@ -213,7 +214,6 @@ class ConfirmGateCrossInstanceExpiryTest {
 			long atMs = System.currentTimeMillis() - Duration.ofMinutes(10).toMillis();
 			snapshot.setUpdatedAtMs(atMs);
 			this.store.appendEvent(RUN_ID, Map.of("type", "tool_start", "seq", 1L, "atMs", atMs));
-			seedUiSnapshotFromArchive();
 
 			PendingToolCall pending = new PendingToolCall();
 			pending.setToolCallId(CALL_ID);
@@ -224,29 +224,6 @@ class ConfirmGateCrossInstanceExpiryTest {
 			pending.setExpiresAt(atMs + 120_000L);
 			pending.setReq(Boolean.TRUE);
 			this.store.putPending(RUN_ID, pending);
-		}
-	}
-
-	/**
-	 * 补一份与归档同源的权威 UI 快照：写出器要求“帧 + 快照同源”，
-	 * 只 appendEvent 会按“有 Stream 无快照”失败关闭（生产语义，不在测试里放宽）。
-	 */
-	private void seedUiSnapshotFromArchive() {
-		UiRunProjector projector = new UiRunProjector(RUN_ID);
-		for (Map<String, Object> frame : this.store.events(RUN_ID)) {
-			Object rawSeq = frame.get("seq");
-			if (rawSeq instanceof Number number) {
-				projector.recordFrame(frame, number.longValue());
-			}
-		}
-		UiRunSnapshot snapshot = projector.snapshot(0L, TENANT_ID, USER_ID);
-		try {
-			this.store.seedUiSnapshot(RUN_ID,
-					com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot),
-					snapshot.snapshotVersion());
-		}
-		catch (Exception ex) {
-			throw new IllegalStateException("测试快照序列化失败 runId=" + RUN_ID, ex);
 		}
 	}
 

@@ -20,7 +20,7 @@
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import type { AiRunCurrent, ChatMessage, ToolPart, ToolRunStatus } from '@/types/ai'
+import type { ChatMessage, ToolPart, ToolRunStatus } from '@/types/ai'
 import { applyFrameToParts, deriveProjections, frontendResultStatus, upsertToolPart } from '@/utils/parts'
 import { frameStatusToPendingStatus, useAiStore } from '@/stores/ai'
 import { installIdentityFixture } from './ai-identity-fixture'
@@ -125,31 +125,6 @@ function resultFrame(
     ...(status === undefined ? {} : { status }),
     result
   } as Parameters<typeof applyFrameToParts>[1]
-}
-
-/** runs/current 的"有一轮挂起等待"快照（单条 FRONTEND 待执行 —— 非 GF 路的现场；请求帧已发）。 */
-function suspendedFrontendSnapshot(): AiRunCurrent {
-  return {
-    found: true,
-    runId: 'run-old',
-    snapshotStatus: 'PENDING',
-    pendingEntries: [
-      // 必须是**可重建**的真实前端工具（UI_HANDOFF_TOOLS 成员）：快照重建只认 GF / 上传交接 /
-      // 表格写工具预览这三类待人卡，虚构工具名（原 `probe.unknown-nongf`）按"未知工具不重建"
-      // 的既有语义不会产出任何段或宿主，夹具因此空转。
-      {
-        toolCallId: 'n1',
-        entryStatus: 'PENDING',
-        kind: 'FRONTEND',
-        name: 'ui_request_upload',
-        arguments: JSON.stringify({ accept: ['xlsx'] }),
-        req: true
-      }
-    ],
-    unresolvedExternal: [],
-    awaitingExternal: true,
-    coveredSeq: '7'
-  }
 }
 
 /** 驱动一条 generative_form 的 frontend_tool_request 帧（合法 schema → 武装 activeForm）。 */
@@ -302,72 +277,6 @@ describe('F1 ② store 链路级：handleFrame 收 frontend_tool_result 终帧',
     expect(assistant.pendingCall).toBeNull()
   })
 
-  it('非 GF 路：续收重建的 pending 段收 TIMEOUT 终帧 → 段 expired（终态由单点承载）', async () => {
-    const store = useAiStore()
-    api.history.mockResolvedValue({ sessionId: store.sessionId, count: 0, messages: [] })
-    api.runsCurrent.mockResolvedValue(suspendedFrontendSnapshot())
-    // 权威快照：宿主的 pending 段由 ui-snapshot 的 parts/pending 重建（与 runs/current 同源）；
-    // 缺该夹具时恢复失败关闭，宿主不会被建出。
-    api.uiSnapshot.mockResolvedValue({
-      runId: 'run-old',
-      sessionId: store.sessionId,
-      runEpoch: '1',
-      snapshotVersion: '1',
-      coveredSeq: '7',
-      status: 'PENDING',
-      parts: [{
-        kind: 'tool',
-        toolCallId: 'n1',
-        seq: '7',
-        tool: {
-          name: 'ui_request_upload',
-          kind: 'FRONTEND',
-          args: JSON.stringify({ accept: ['xlsx'] }),
-          status: 'PENDING',
-          executed: false,
-          result: null
-        }
-      }],
-      pending: [{
-        batchIndex: 0,
-        toolCallId: 'n1',
-        name: 'ui_request_upload',
-        kind: 'FRONTEND',
-        args: JSON.stringify({ accept: ['xlsx'] }),
-        status: 'PENDING',
-        req: true,
-        executed: false,
-        claimedAtMs: '0'
-      }]
-    })
-
-    await store.loadHistory()
-
-    // 宿主由 rebuildPendingCard 就地建出（快照里的可重建条目），不复制历史工具卡
-    const host = store.messages[0] as ChatMessage
-    expect(host).toBeTruthy()
-    expect(soleToolPart(host)).toMatchObject({ toolCallId: 'n1', status: 'pending', requiresAction: true })
-    expect(host.pendingCall).toMatchObject({ toolCallId: 'n1', status: 'pending' })
-
-    // 生产同形路由：续收连接以宿主消息 id 投帧（resumeSnapshotStream 的 onFrame）
-    store.handleFrame({
-      type: 'frontend_tool_result',
-      toolCallId: 'n1',
-      name: 'ui_request_upload',
-      executed: false,
-      status: 'TIMEOUT',
-      result: '未在 120 秒内收到前端回执',
-      seq: '8'
-    }, host.id)
-
-    expect(soleToolPart(host)).toMatchObject({
-      toolCallId: 'n1',
-      status: 'expired',
-      requiresAction: false
-    })
-    expect(host.pendingCall).toBeNull()
-    expect(host.toolRuns[0]).toMatchObject({ toolCallId: 'n1', status: 'expired' })
-  })
 })
 
 describe('F2：帧路径段终态的单写点（applyFrameToParts）与终态收敛幂等', () => {
@@ -635,9 +544,8 @@ describe('批3③b D10：轮次失配丢弃（stop 后在途 executeFrontendTool
     // 开跑落 running 属正常（校验点只在 await 返回之后）
     await vi.waitFor(() => expect(soleToolPart(assistant).status).toBe('running'))
 
-    // 轮次句柄被替换（重挂/新轮同口径；stop() 触发的本轮 finally 复位同效）：
-    // 执行器从此是"旧轮在途" —— reattachActive 的首个 await 之前同步完成换句柄
-    void store.reattachActive('run-2')
+    // 轮次句柄被替换（换会话/新轮同口径）：执行器从此是"旧轮在途"
+    store.adoptFreshSession()
 
     resolveExecution({ ok: true, outcome: 'ok', availability: 'available', result: '晚到的旧轮结果' })
     await Promise.resolve()
@@ -645,7 +553,7 @@ describe('批3③b D10：轮次失配丢弃（stop 后在途 executeFrontendTool
     await Promise.resolve()
 
     const seg = assistant.parts.find((part) => part.kind === 'tool' && part.toolCallId === 'r1')
-    expect(seg).toMatchObject({ status: 'running' })
+    expect(seg).toMatchObject({ status: 'unknown' })
     expect(api.frontendToolResult).not.toHaveBeenCalled()
   })
 })

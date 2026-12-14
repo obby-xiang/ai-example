@@ -5,7 +5,9 @@ import com.example.configmgr.ai.context.BudgetPolicy;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.projection.ProjectionBuilder;
 import com.example.configmgr.ai.resultview.ToolResultViewProvider;
+import com.example.configmgr.ai.run.AiSseDeliveryResource;
 import com.example.configmgr.ai.run.ClaimCoordinator;
+import com.example.configmgr.ai.run.ConversationEventStreamService;
 import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.RecoveryCoordinator;
 import com.example.configmgr.ai.run.RecoveryViewMapper;
@@ -57,6 +59,44 @@ public class ConversationFactConfig {
     @Bean
     public ClaimCoordinator claimCoordinator(LeaseService leases, ConversationFactStore facts) {
         return new ClaimCoordinator(leases, facts, System::currentTimeMillis);
+    }
+
+    @Bean
+    public com.example.configmgr.ai.run.ConversationEventStore conversationEventStore(
+            StringRedisTemplate redisTemplate) {
+        return new com.example.configmgr.ai.run.RedisConversationEventStore(redisTemplate, Clock.systemUTC());
+    }
+
+    @Bean
+    public ConversationEventStreamService conversationEventStreamService(
+            com.example.configmgr.ai.run.ConversationEventStore events, AiSseDeliveryResource delivery) {
+        return new ConversationEventStreamService(events, delivery.attachKeepaliveScheduler());
+    }
+
+    @Bean
+    public com.example.configmgr.ai.run.TerminalCommit terminalCommit(StringRedisTemplate redisTemplate) {
+        return new com.example.configmgr.ai.run.TerminalCommit(redisTemplate, Clock.systemUTC());
+    }
+
+    @Bean
+    public com.example.configmgr.ai.run.ConversationSnapshotProjector conversationSnapshotProjector(
+            ConversationFactStore facts,
+            com.example.configmgr.ai.run.ConversationEventStore events,
+            RecoveryViewMapper mapper,
+            HistoryResultViewResolver resultViewResolver) {
+        return new com.example.configmgr.ai.run.ConversationSnapshotProjector(facts, events, mapper,
+                resultViewResolver);
+    }
+
+    @Bean
+    public com.example.configmgr.ai.run.ConversationTerminalKernel conversationTerminalKernel(
+            com.example.configmgr.ai.run.TerminalCommit terminalCommit, ConversationFactStore facts,
+            com.example.configmgr.ai.run.ConversationEventStore events,
+            com.example.configmgr.ai.run.ConversationSnapshotProjector projector,
+            RecoveryViewMapper mapper,
+            HistoryResultViewResolver resultViewResolver) {
+        return new com.example.configmgr.ai.run.ConversationTerminalKernel(terminalCommit, facts, events,
+                projector, mapper, resultViewResolver);
     }
 
     @Bean

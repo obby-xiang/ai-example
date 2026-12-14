@@ -1575,7 +1575,7 @@ public class LeaseService {
      * tag 后没有后缀则无法区分计数器用途，直接抛 {@link IllegalArgumentException}，
      * 不允许退化成会话级共享计数器。
      */
-    static String epochKeyFor(String leaseKey) {
+    public static String epochKeyFor(String leaseKey) {
         String tag = hashTagOf(leaseKey);
         if (tag == null) {
             return null;

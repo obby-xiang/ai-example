@@ -185,22 +185,15 @@ describe('AR-12 无 segments fallback：保留所有非空 reasoning/text', () =
   })
 })
 
-describe('AR-12 loadHistory 展示路径', () => {
-  it('无 segments 的旧历史同时展示思考与正文，且不触发额外恢复请求', async () => {
+describe('AR-12 历史条目展示路径', () => {
+  it('无 segments 的旧历史同时展示思考与正文，且不触发额外请求', () => {
     const store = useAiStore()
-    api.history.mockResolvedValue({
-      sessionId: store.sessionId,
-      count: 1,
-      messages: [{ type: 'ASSISTANT', text: '历史答案', reasoningContent: '历史思考' }]
-    })
-
-    await store.loadHistory()
-
-    const message = store.messages[0] as ChatMessage
+    const message = store.buildHistoryMessages([
+      { type: 'ASSISTANT', text: '历史答案', reasoningContent: '历史思考' }
+    ] as AiHistoryMessage[], 0)[0] as ChatMessage
     expect(message.parts.map((part) => part.kind)).toEqual(['reasoning', 'text'])
     expect(message.content).toBe('历史答案')
     expect(message.reasoning).toBe('历史思考')
-    expect(api.history).toHaveBeenCalledTimes(1)
     expect(api.reattachRun).not.toHaveBeenCalled()
   })
 })

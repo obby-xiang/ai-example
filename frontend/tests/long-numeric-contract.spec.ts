@@ -13,7 +13,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { formatProgressiveTs } from '@/utils/format'
-import { probeReattach } from '@/api/sse'
 import { useAiStore } from '@/stores/ai'
 import { exportFilterPendingOf } from '@/utils/blocks'
 import { reasoningElapsedMs } from '@/utils/parts'
@@ -69,20 +68,6 @@ describe('前端 Long 数值契约', () => {
     expect(formatProgressiveTs(String(epochMs), now)).not.toBe('')
   })
 
-  it('S2：probeReattach 接受字符串 elapsedMs / retryAfterMs', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
-      preparing: true,
-      runId: 'run-str',
-      elapsedMs: '4500',
-      retryAfterMs: '2000'
-    }), { status: 202, headers: { 'Content-Type': 'application/json' } })))
-
-    const probe = await probeReattach('run-str')
-
-    expect(probe.status).toBe(202)
-    expect(probe.preparing).toMatchObject({ runId: 'run-str', elapsedMs: 4500, retryAfterMs: 2000 })
-  })
-
   it('S3：compacting 心跳按字符串 elapsedMs 回推真实起点', () => {
     const store = freshStore()
     const host = store.appendAssistantMessage('')
@@ -93,31 +78,22 @@ describe('前端 Long 数值契约', () => {
     expect(Date.now() - (host.compactingStartedAtMs as number)).toBeGreaterThanOrEqual(11_000)
   })
 
-  it('S4a：历史回读接受字符串 decidedAt', async () => {
-    api.history.mockResolvedValue({
-      sessionId: 'sess-decided',
-      count: 1,
-      total: 1,
-      messages: [{
-        type: 'ASSISTANT',
-        text: '历史正文',
-        segments: [
-          { kind: 'text', text: '历史正文', seq: '0' },
-          { kind: 'tool', toolCallId: 'tc-decided', seq: '1' }
-        ],
-        toolCalls: [{ id: 'tc-decided', name: 'start_export', arguments: '{"taskId":3}' }],
-        toolResponses: [],
-        toolCallStates: {
-          'tc-decided': { status: 'EXECUTED', kind: 'CONFIRM', decision: 'approved', decidedAt: '1791234567890' }
-        }
-      }]
-    })
+  it('S4a：历史条目映射接受字符串 decidedAt', () => {
     const store = freshStore()
-    store.sessionId = 'sess-decided'
-
-    await store.loadHistory()
-
-    const part = store.messages[0]!.parts.find(
+    const message = store.buildHistoryMessages([{
+      type: 'ASSISTANT',
+      text: '历史正文',
+      segments: [
+        { kind: 'text', text: '历史正文', seq: '0' },
+        { kind: 'tool', toolCallId: 'tc-decided', seq: '1' }
+      ],
+      toolCalls: [{ id: 'tc-decided', name: 'start_export', arguments: '{"taskId":3}' }],
+      toolResponses: [],
+      toolCallStates: {
+        'tc-decided': { status: 'EXECUTED', kind: 'CONFIRM', decision: 'approved', decidedAt: '1791234567890' }
+      }
+    } as never], 0)[0]!
+    const part = message.parts.find(
       (candidate): candidate is ToolPart => candidate.kind === 'tool' && candidate.toolCallId === 'tc-decided'
     )
     expect(part?.decidedAt).toBe(1_791_234_567_890)
@@ -138,33 +114,14 @@ describe('前端 Long 数值契约', () => {
     expect(elapsed).toBe(lastFrameAt - startedAt)
   })
 
-  it('S6b：/history 的 number total 不再属于入站契约（按缺失回落本页条数）', async () => {
-    api.history.mockResolvedValue({
-      sessionId: 'sess-old-total',
-      count: 2,
-      total: 42,
-      messages: [
-        { type: 'USER', text: 'q-0' },
-        { type: 'ASSISTANT', text: 'a-1' }
-      ]
-    })
-    const store = freshStore()
-    store.sessionId = 'sess-old-total'
-
-    await store.loadHistory()
-
-    expect(store.historyTotal).toBe(2)
-    expect(store.historyOffset).toBe(0)
-  })
-
-  it('S6：/history 的字符串 total / revision 严格归一', async () => {
+  it('S6：/history 分页的字符串 total / revision 严格归一', async () => {
     api.history.mockResolvedValue({
       sessionId: 'sess-long',
       count: 2,
       total: '42',
       revision: '17',
-      hasMore: true,
-      nextCursor: '40',
+      hasMore: false,
+      nextCursor: null,
       messages: [
         { type: 'USER', text: 'q-0' },
         { type: 'ASSISTANT', text: 'a-1' }
@@ -172,8 +129,12 @@ describe('前端 Long 数值契约', () => {
     })
     const store = freshStore()
     store.sessionId = 'sess-long'
+    store.historyHasMore = true
+    store.historyNextCursor = 'cursor-1'
+    store.historyRevision = '17'
+    store.historyOffset = 42
 
-    await store.loadHistory()
+    await store.loadEarlierHistory()
 
     expect(store.historyTotal).toBe(42)
     expect(store.historyOffset).toBe(40)

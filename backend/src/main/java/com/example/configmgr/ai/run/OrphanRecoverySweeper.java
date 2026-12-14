@@ -26,8 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <p>全局 leader {@code ai:recovery:sweep:lock}（30s + LeaseService 续租）保证多实例只有一台扫描；
  * 每项处理前 verifyHeld，失租/关闭在项目边界停止。扫描不直接运行模型：SUSPENDED 走
  * {@link ConfirmGate#recoverContinuation} 同一 continuation 入口，RUNNING 走
- * {@link RecoveryCoordinator#recoverRunning}，终态只按 TERMINAL_SETTLED 清理或经
- * {@link TerminalOutboxRelay#relay} 推进；其余出口只做 score-CAS defer，不清理、不延寿。
+ * {@link RecoveryCoordinator#recoverRunning}，终态按终态事实清理；其余出口只做 score-CAS defer，不清理、不延寿。
  */
 @Slf4j
 @Component
@@ -51,8 +50,6 @@ public class OrphanRecoverySweeper {
 
     private final ConfirmGate confirmGate;
 
-    private final TerminalOutboxRelay outboxRelay;
-
     private final RedisSessionClock clock;
 
     private final AiProperties properties;
@@ -67,13 +64,12 @@ public class OrphanRecoverySweeper {
 
     public OrphanRecoverySweeper(RunStore runs, LeaseService leases,
                                  RecoveryCoordinator recoveryCoordinator, ConfirmGate confirmGate,
-                                 TerminalOutboxRelay outboxRelay, RedisSessionClock clock,
-                                 AiProperties properties, ScheduledExecutorService scheduler) {
+                                 RedisSessionClock clock, AiProperties properties,
+                                 ScheduledExecutorService scheduler) {
         this.runs = runs;
         this.leases = leases;
         this.recoveryCoordinator = recoveryCoordinator;
         this.confirmGate = confirmGate;
-        this.outboxRelay = outboxRelay;
         this.clock = clock;
         this.properties = properties;
         this.scheduler = scheduler;
@@ -227,37 +223,6 @@ public class OrphanRecoverySweeper {
 
     private Outcome processTerminal(RunStore.RecoveryCandidate candidate, RunSnapshot snapshot, long now) {
         String runId = snapshot.getRunId();
-        RunStore.TerminalOutboxState outbox;
-        try {
-            outbox = this.runs.readTerminalOutbox(runId);
-        } catch (RuntimeException ex) {
-            log.warn("orphan recovery outbox read failed runId={} (kept, deferred)", runId, ex);
-            defer(candidate, now + DEFER_TRANSIENT_MS);
-            return Outcome.FAILED;
-        }
-        RunStore.TerminalOutboxState remaining = outbox;
-        if (remaining != null) {
-            TerminalOutboxRelay.Result result;
-            try {
-                result = this.outboxRelay.relay(runId);
-            } catch (RuntimeException ex) {
-                log.warn("orphan recovery outbox relay failed runId={} (kept, deferred)", runId, ex);
-                defer(candidate, now + DEFER_TRANSIENT_MS);
-                return Outcome.FAILED;
-            }
-            if (result == null || !result.completed()) {
-                log.info("orphan recovery outbox relay incomplete runId={} reason={}",
-                        runId, result == null ? "NULL" : result.reason());
-                defer(candidate, now + DEFER_TRANSIENT_MS);
-                return Outcome.DEFERRED;
-            }
-            remaining = null;
-        }
-        if (!RunStore.isTerminalSettled(snapshot, remaining)) {
-            log.warn("orphan recovery terminal not settled runId={} (kept, deferred)", runId);
-            defer(candidate, now + DEFER_TRANSIENT_MS);
-            return Outcome.DEFERRED;
-        }
         boolean removed = this.runs.isRecoveryCandidateRemoved(candidate);
         if (!removed) {
             log.info("orphan recovery terminal candidate already changed runId={} (kept)", runId);

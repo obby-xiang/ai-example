@@ -1470,7 +1470,6 @@ import type {FormSpec} from '@/types/form-schema'
 import type {ExportFilterItemInput, ExportJobInput} from '@/types/export-filter'
 import type {ErrorCardVariant} from '@/utils/error-card'
 import {logCaughtError} from '@/utils/log-caught-error'
-import {takeGraphemePrefix} from '@/utils/graphemes'
 import {feedbackMessageId, feedbackSiteKey, readFeedbackCache, rollbackFeedbackCache, writeFeedbackCache, type FeedbackRating} from '@/utils/feedback'
 
 const {t, locale} = useI18n()
@@ -1662,6 +1661,9 @@ function recoveryLoadError(): RecoveryLoadError | null {
   }
   if (recovery.reason === 'transcript-degraded') {
     return {scope: 'history', label: t('ai.notice.transcriptDegraded'), detail: t('ai.panel.transcriptDegradedHint')}
+  }
+  if (recovery.reason === 'finalizing') {
+    return {scope: 'history', label: t('ai.panel.finalizing'), detail: t('ai.panel.finalizingHint')}
   }
   if (recovery.reason === 'first-frame') {
     return {scope: 'current', label: t('ai.panel.recoveryFailed'), detail: t('ai.notice.firstFrameTimeout')}
@@ -2789,6 +2791,14 @@ watch(
       feedbackState.value = readFeedbackCache(ai.identity, ai.sessionId)
     },
     {immediate: true}
+)
+
+// B6：首屏只读 feedback 校正覆盖缓存后，同步本地选中覆盖层（以服务端 messageId→rating 为准）。
+watch(
+    () => ai.conversationFeedbackRevision,
+    () => {
+      feedbackState.value = readFeedbackCache(ai.identity, ai.sessionId)
+    }
 )
 
 /**
@@ -5071,8 +5081,8 @@ async function rateMessage(m: ChatMessage, rating: 1 | -1): Promise<void> {
   next.set(key, finalRating)
   feedbackState.value = next
   writeFeedbackCache(cacheIdentity, cacheSessionId, next)
-  // 上报携被评价消息正文前 200 字符快照（人工复盘可读摘要）
-  const saved = await ai.submitFeedback(m.id, finalRating, takeGraphemePrefix(m.content, 200).text)
+  // B6：反馈只上报 messageId/rating/reasonCode，不再携带正文 excerpt。
+  const saved = await ai.submitFeedback(m.id, finalRating)
   if (!saved) {
     // 本次点击仍是该现场该消息的最新操作，才允许回滚（旧迟到失败不得覆盖后续操作）。
     const opLatest = feedbackOpSeq.get(opKey) === opSeq

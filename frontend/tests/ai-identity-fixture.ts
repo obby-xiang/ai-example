@@ -162,6 +162,51 @@ function patchApi(options: IdentityFixtureOptions): void {
       return value
     })
   }
+  const isMissingMock = (name: string): boolean => {
+    const value = api[name]
+    if (typeof value !== 'function') {
+      return true
+    }
+    return vi.isMockFunction(value) && value.getMockImplementation() === undefined
+  }
+  if (isMissingMock('conversationFeedback')) {
+    api.conversationFeedback = vi.fn(async () => ({}))
+  }
+  if (isMissingMock('conversationEvents')) {
+    api.conversationEvents = vi.fn(async () => ({ status: 'OK', events: [], highSeq: 0, lowSeq: 1 }))
+  }
+  if (isMissingMock('conversationSnapshot')) {
+    api.conversationSnapshot = vi.fn(async (conversationId: string) => {
+      let loading = false
+      let suspended = false
+      try {
+        const storeMod = await import('@/stores/ai')
+        const store = storeMod.useAiStore()
+        loading = store.loading
+        suspended = store.suspended
+        if (store.messages.length > 0 || store.activeRunId !== null || loading || suspended) {
+          throw new Error('conversation snapshot unavailable (test fixture)')
+        }
+      } catch (error) {
+        if (error instanceof Error && error.message.includes('test fixture')) {
+          throw error
+        }
+        // 无 active pinia 时按空会话处理
+      }
+      return {
+        conversationId,
+        version: 1,
+        coveredSeq: 0,
+        activeRunId: loading || suspended ? 'run-test-active' : null,
+        runStatus: suspended ? 'SUSPENDED' : loading ? 'RUNNING' : 'IDLE',
+        messages: [],
+        pendingCards: []
+      }
+    })
+  }
+  if (isMissingMock('conversationStream')) {
+    api.conversationStream = vi.fn(() => new Promise(() => {}))
+  }
 }
 
 /**
