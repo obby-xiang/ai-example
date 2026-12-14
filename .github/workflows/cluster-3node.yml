@@ -79,7 +79,7 @@ jobs:
 
       - name: 打包后端（跳过单测：单测由 CI 主门禁负责）
         working-directory: backend
-        run: mvn -B -DskipTests package
+        run: mvn -B -s maven-settings.xml -DskipTests package
 
       # 真实三实例：H2 TCP 单进程 + 3 主 3 从 Redis Cluster 容器 + HAProxy 容器 + 3 个 JVM。
       # 探针负责 JVM/H2 生命周期与全部用例，shell 负责 Redis Cluster/代理与桩生命周期；

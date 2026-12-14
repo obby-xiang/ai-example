@@ -254,7 +254,7 @@ self_check() {
 		sc_assert "工作流：只读权限" grep -q 'contents: read' "$WORKFLOW"
 		sc_assert "工作流：先跑 --self-check" grep -q 'cluster3-run.sh --self-check' "$WORKFLOW"
 		sc_assert "工作流：再跑真实集群" grep -q 'bash scripts/ci/cluster3-run.sh$' "$WORKFLOW"
-		sc_assert "工作流：打包 jar（跳过单测）" grep -q 'mvn -B -DskipTests package' "$WORKFLOW"
+		sc_assert "工作流：打包 jar（项目镜像配置，跳过单测）" grep -qF 'mvn -B -s maven-settings.xml -DskipTests package' "$WORKFLOW"
 		sc_assert "工作流：失败也归档" grep -q 'upload-artifact@v5' "$WORKFLOW"
 		sc_assert "工作流：归档保留期" grep -q 'retention-days:' "$WORKFLOW"
 		sc_assert "工作流：整 job 超时" grep -q 'timeout-minutes:' "$WORKFLOW"

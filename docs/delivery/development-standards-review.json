@@ -2150,6 +2150,56 @@
           "reason": "K3 agent-1792 APPROVED；真实 Redis 纳秒重放 RED→GREEN，B7 场景 38/38 与 cleanup 完整，子集 PARTIAL 如实保留。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:7c0a4a8d53a1277a63863926df4e4935012880ae0c480428289cb7c69693a483",
+      "status": "reviewed",
+      "reason": "对当前暂存的 Cluster CI 打包命令与自检断言逐 hunk 复核：原工作流未使用项目 Maven settings，默认 central 无法解析 Spring Boot 3.5.14 父 POM；现改为在 backend 工作目录显式使用既有 maven-settings.xml，并将自检改为固定字符串精确约束完整命令。K3 agent-1794 APPROVED；新自检断言先 RED 后 PASS，bash -n 通过。本地完整自检仍仅有已知 CRLF 与脏工作树两项环境失败，真实 GitHub Cluster 复跑在本记录时尚未执行，不记为通过。",
+      "reviewedAt": "2026-12-14T20:00:50.564Z",
+      "reviewer": "Kimi Code 主控；K3 agent-1794 APPROVED",
+      "specChanges": [],
+      "files": [
+        {
+          "path": ".github/workflows/cluster-3node.yml",
+          "status": "checked",
+          "reason": "仅给既有打包命令增加 -s maven-settings.xml，保留批处理、跳过单测和 package 生命周期，使用仓库既有镜像配置。"
+        },
+        {
+          "path": "scripts/ci/cluster3-run.sh",
+          "status": "checked",
+          "reason": "自检同步使用 grep -qF 精确约束新命令，避免旧入口或无镜像入口被误判通过，其他探针逻辑不变。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用仓库已纳管的 backend/maven-settings.xml，不新增镜像、依赖或第二套构建配置。"
+        },
+        "java-api-style": {
+          "status": "not-affected",
+          "reason": "本批仅 CI 与 Bash 自检命令，不涉及 Java API、命名、空值或代码格式。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "依赖解析失败仍由 Maven 非零退出真实暴露，自检仍失败关闭，不吞错、不降级。"
+        },
+        "toc-interaction": {
+          "status": "not-affected",
+          "reason": "本批只修 CI 依赖解析，不改变任何用户界面、提示或交互。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "not-affected",
+          "reason": "未改变 Redis 键、Lua、租约、代次、拓扑或并发行为。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "未改变 JSON、SSE、Unicode 或文本解析逻辑。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 agent-1794 APPROVED；完整命令断言 RED→GREEN、bash -n 通过；真实 Cluster 与完整动态流程 NOT_RUN。"
+        }
+      }
     }
   ]
 }
