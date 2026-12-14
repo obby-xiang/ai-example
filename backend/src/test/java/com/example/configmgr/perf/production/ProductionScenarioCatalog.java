@@ -21,10 +21,6 @@ final class ProductionScenarioCatalog {
 		// P1：高放大接口、跨实例一致性与持续资源治理（29）。
 		register(new PurgeScenarios.RetryFairness());
 		register(new PurgeScenarios.ActiveDeferred());
-		register(new StartupResumeCandidateStormScenario());
-		register(new StartupDependencyFailureMatrixScenario());
-		register(new JobHeartbeatTickerHotScenario());
-		register(new JobCancelVersionAndDbFallbackScenario());
 		register(new JobWatchdogSingleflightScenario());
 		register(new TaskDeleteSlowRedisLockHoldScenario());
 		register(new TaskEventScenario.PubsubFanout());
@@ -35,15 +31,9 @@ final class ProductionScenarioCatalog {
 		register(new TranscriptPaginationScenario());
 		register(new ContextCompactionLedgerScenario());
 		register(new LedgerIdemLargeProjectionScenario());
-		register(new SessionRunScenario.RegistrationAndGateToken());
-		register(new SessionRunScenario.SnapshotHotSave());
-		register(new SessionRunScenario.RecoveryIndexLarge());
-		register(new SessionRunScenario.ClientRequestSweepLarge());
 		register(new PurgeFailureScenario.MemoryPurgeGeneration());
 		register(new PurgeFailureScenario.MemoryWritebackCrash());
 		register(new PurgeFailureScenario.ClusterSlotAndErrorCleanup());
-		register(new ResourceLockTwoPhaseReleaseScenario());
-		register(new ScanLeaseLongAndStalledScenario());
 		register(new KbCorpusScenario());
 		register(new RedisAvailabilityScenario());
 

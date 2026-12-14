@@ -130,7 +130,7 @@ public final class AiTrace {
     /**
      * 记下续跑原因（{@code startup}/{@code manual}/{@code deadcard}/{@code reattach}）。
      *
-     * <p>同样借 MDC 过线程边界：{@code ResumeService.resume} 在提交驱动任务<b>之前</b>置位，
+     * <p>同样借 MDC 过线程边界：{@code RecoveryCoordinator#execute} 在提交驱动任务<b>之前</b>置位，
      * 驱动线程的 {@code turn_start} 读到它 —— 于是"这一轮为什么又跑起来了"不必靠时间戳推断。
      */
     public static void markResumeReason(String reason) {

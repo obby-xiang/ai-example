@@ -5,15 +5,12 @@ import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.config.ProviderRuntime;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.gate.ConfirmGate;
-import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
-import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolRegistry;
-import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,12 +25,10 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
-import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.publisher.Flux;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -56,7 +51,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * 取消 repair 的受控 AppendOutcome 门控：只有 APPENDED / 两类幂等允许 settle→收敛记忆→relay→清场；
- * CONFLICT / AFTER / SKIPPED / 异常一律不记忆、不清场、不 relay、不 FINALIZED，且 outbox 原样保留。
+ * CONFLICT / AFTER / SKIPPED / 异常一律不记忆、不清场、不 relay、不声称收尾完成，且 outbox 原样保留。
  */
 class CancelRepairOutcomeTest {
 
@@ -99,15 +94,11 @@ class CancelRepairOutcomeTest {
 
 	private final TerminalOutboxRelay relay = mock(TerminalOutboxRelay.class);
 
-	private final SessionGate sessionGate = mock(SessionGate.class);
-
 	private final List<List<Message>> memoryWrites = new CopyOnWriteArrayList<>();
 
 	private ScheduledExecutorService watchdogExecutor;
 
 	private ResilientChatService service;
-
-	private ResumeService resumeService;
 
 	private RequestContextUtils.SafeCloseable identity;
 
@@ -129,8 +120,6 @@ class CancelRepairOutcomeTest {
 			this.memoryWrites.add(List.copyOf((List<Message>) invocation.getArgument(1)));
 			return null;
 		}).when(this.chatMemory).add(anyString(), anyList());
-		when(this.sessionGate.acquire(anyString(), anyString(), anyString())).thenReturn(null);
-		when(this.sessionGate.release(anyString(), anyString(), anyString())).thenReturn(true);
 		when(this.relay.relay(any(TerminalOutbox.class), eq(false)))
 			.thenReturn(new TerminalOutboxRelay.Result(true, true, 1, 1, null));
 		this.service = com.example.configmgr.ai.run.TestChatServices.create(this.providerRegistry, this.chatMemory, this.codec, this.store,
@@ -138,10 +127,6 @@ class CancelRepairOutcomeTest {
 				this.cancellations, this.beacon, this.watchdogExecutor);
 		this.service.setParkSettlement(this.parkSettlement);
 		ReflectionTestUtils.setField(this.service, "terminalRelay", this.relay);
-		this.resumeService = new ResumeService(this.store, this.registry, this.codec, this.service,
-				mock(SpToolCallingManager.class), mock(ThreadPoolTaskExecutor.class), this.properties,
-				this.cancellations, new ToolResultLimiter(this.properties));
-		ReflectionTestUtils.setField(this.resumeService, "sessionGate", this.sessionGate);
 		seedCancelledRun();
 	}
 
@@ -161,8 +146,6 @@ class CancelRepairOutcomeTest {
 			.allSatisfy(frame -> assertThat(frame).containsEntry("cancelled", true));
 		assertThat(this.service.cancelDoneArchived(RUN_ID)).isTrue();
 		assertPositiveEffects();
-		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
-		assertThat(this.resumeService.cancelConfirmed(RUN_ID)).isEqualTo(ResumeService.CancelFinalize.ALREADY_TERMINAL);
 	}
 
 	@Test
@@ -258,9 +241,6 @@ class CancelRepairOutcomeTest {
 			.as(label + "：不得把成功正文写进 B1 历史").isTrue();
 		assertThat(this.service.cancelDoneArchived(RUN_ID)).as(label + "：不得声称取消终帧已归档").isFalse();
 		String payloadBefore = this.store.readTerminalOutbox(RUN_ID).payload().toJson();
-		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
-		assertThat(this.resumeService.cancelConfirmed(RUN_ID))
-			.as(label + "：不得返回 FINALIZED").isEqualTo(ResumeService.CancelFinalize.PERSIST_DENIED);
 		assertThat(this.store.readTerminalOutbox(RUN_ID).payload().toJson())
 			.as(label + "：outbox 原 payload 必须保留供重入").isEqualTo(payloadBefore);
 		assertThat(this.memoryWrites).as(label + "：不得收敛记忆").isEmpty();

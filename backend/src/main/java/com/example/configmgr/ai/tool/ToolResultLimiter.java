@@ -18,7 +18,7 @@ import java.util.function.Supplier;
  * <ul>
  * <li><b>给模型看的</b>：{@code role:tool} 消息的 {@code responseData} —— 经本类裁剪；
  * 调用点只有两处：{@code gate/SpToolCallingManager}（本轮循环内回填）与
- * {@code run/ResumeService}（续跑重建历史时按台账 {@code resultText} 重建），
+ * {@code run/RecoveryCoordinator}（续跑重建历史时按台账 {@code resultText} 重建），
  * 两处同源，不会出现"续跑后的历史比首轮长/短"的口径分叉；</li>
  * <li><b>给前端看的</b>：SSE {@code tool_result} 帧与 Redis 台账的 {@code resultText} ——
  * 帧里的 {@code result} 仍是<b>全文</b>；但帧必须能回答"模型看到的是不是全文"，

@@ -19,7 +19,9 @@ import com.example.configmgr.ai.fact.PendingCardFact;
 import com.example.configmgr.ai.fact.PendingStatus;
 import com.example.configmgr.ai.fact.TurnFact;
 import com.example.configmgr.ai.feedback.ExcerptGuard;
+import com.example.configmgr.ai.form.DefinitionSelectionForm;
 import com.example.configmgr.ai.gate.ConfirmGate;
+import com.example.configmgr.ai.gate.RunContextRefresher;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.gate.ToolExecutionEnvelope;
 import com.example.configmgr.ai.history.SyntheticMessages;
@@ -74,6 +76,7 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.MessageSource;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.Disposable;
@@ -349,7 +352,7 @@ public class ResilientChatService {
      * <p><b>为什么字段注入（可选 setter）</b>：本类构造器被多份 conformance/run 用例直接 {@code new}
      * （改签名等于要求它们跟改），轻装配面本来也没有闸门。缺席时取消面与引入之前逐字同形：只是少
      * 一条结算行，判定/帧/记忆一个都不变。方向也不成环：闸门不引用本类（续跑经
-     * {@code ObjectProvider<ResumeService>} 惰性解环）。
+     * {@code ObjectProvider<RecoveryCoordinator>} 惰性解环）。
      */
     private ConfirmGate parkSettlement;
 
@@ -393,6 +396,28 @@ public class ResilientChatService {
     }
 
     /**
+     * 续跑交棒的可选上下文刷新器：按当前 settled pendings 推进页面/任务权威值。
+     * 未注入时不改变上下文（与引入前同形）。
+     */
+    private RunContextRefresher contextRefresher;
+
+    /**
+     * 续跑交棒的可选宿主表单：定义选择卡与筛选/启动卡在驱动模型前接管挂起。
+     * 未注入时不做任何表单挂起（与引入前同形）。
+     */
+    private DefinitionSelectionForm definitionSelectionForm;
+
+    @Autowired(required = false)
+    public void setContextRefresher(RunContextRefresher refresher) {
+        this.contextRefresher = refresher;
+    }
+
+    @Autowired(required = false)
+    public void setDefinitionSelectionForm(DefinitionSelectionForm form) {
+        this.definitionSelectionForm = form;
+    }
+
+    /**
      * 可选注入（取消收尾的接管通路；缺失时退化为"拒写即退出"的旧口径）。
      */
     @Autowired(required = false)
@@ -406,7 +431,7 @@ public class ResilientChatService {
      * <p>取消收尾（{@code cancelTerminal}）、成功终局（{@code finishSuccess}）、失败出口
      * （{@code fail} / {@code emptyReply}）以及环外异常 / 续跑失败的收尾都取这一把，保证
      * "读状态 → 写终态 → 发终帧"彼此原子；{@code null} = 轻装配/未注入交棒器（单线程语义）。
-     * 同包/控制器侧复用（{@code AiController#writeOutsideTurnFailure}、{@code ResumeService}），
+     * 同包/控制器侧复用（{@code AiController#writeOutsideTurnFailure}、{@code RecoveryCoordinator}），
      * 避免各自另起一套终态互斥。
      */
     public Object finalizeMonitor(String runId) {
@@ -484,6 +509,12 @@ public class ResilientChatService {
     /**
      * B3d 显式执行上下文入口：claimToken 随调用链传入；驱动开始前用组合写门复核，
      * claim 由调用方持有到本次驱动返回（不在服务内部提前释放）。
+     *
+     * <p><b>上下文不在这里被丢弃</b>：入口预检之后先把上下文注册到 {@link RunStore}，
+     * 驱动期间的快照 / B1 事实 / 帧 / 工具认领 / 台账 / 结算因此都从同一张 claim 取判据；
+     * 首轮创建快照后再用真实 {@code snapshot.turnId} 收敛一次。正常返回时本方法清理上下文；
+     * <b>异常路径保留上下文</b>，由最外层 owner（{@code AiController#runChatTurn}）在
+     * 失败事实与失败终帧全部写完后 clear/release。
      */
     public void chatWithContext(RunExecutionContext context, AiChatRequest request, SseChatEmitter out) {
         if (context == null) {
@@ -492,10 +523,31 @@ public class ResilientChatService {
         if (this.store == null || !this.store.isWritePermitted(context.runId(), context.claimToken(), "chat drive")) {
             throw new AiStateUnavailableException("conversation claim lost before chat drive runId=" + context.runId());
         }
-        chat(context.runId(), request, out);
+        this.store.registerExecutionContext(context);
+        boolean completed = false;
+        try {
+            runFirstTurn(context.runId(), context, request, out);
+            completed = true;
+        } finally {
+            if (completed) {
+                this.store.clearExecutionContext(context.runId(), context.claimToken());
+            }
+        }
     }
 
+    /**
+     * 直接驱动一轮首轮流程。
+     *
+     * <p>已注册执行上下文时（生产路径：控制器先注册）复用它的 claim 与 turnId；
+     * 没有上下文时按"无会话 claim 的驱动"执行（仅 run lease，turnId 由快照创建时生成）。
+     */
     public void chat(String runId, AiChatRequest request, SseChatEmitter out) {
+        RunExecutionContext context = this.store == null ? null : this.store.contextFor(runId);
+        runFirstTurn(runId, context, request, out);
+    }
+
+    private void runFirstTurn(String runId, @Nullable RunExecutionContext context, AiChatRequest request,
+                              SseChatEmitter out) {
         out.beginDrive();
         AiTrace.bind(runId, request.sessionId());
         TurnKeepalive keepalive = null;
@@ -516,7 +568,7 @@ public class ResilientChatService {
                         + "another instance (avoid double drive; terminal state/frame owned by holder)", runId);
                 return;
             }
-            FirstTurnExecution execution = prepareFirstTurnExecution(runId, out, setup, keepalive);
+            FirstTurnExecution execution = prepareFirstTurnExecution(context, runId, out, setup, keepalive);
             if (execution.isCancelled()) {
                 return;
             }
@@ -614,8 +666,10 @@ public class ResilientChatService {
         return true;
     }
 
-    private FirstTurnExecution prepareFirstTurnExecution(String runId, SseChatEmitter out, FirstTurnSetup setup,
+    private FirstTurnExecution prepareFirstTurnExecution(@Nullable RunExecutionContext context, String runId,
+                                                         SseChatEmitter out, FirstTurnSetup setup,
                                                          TurnKeepalive keepalive) {
+        String turnId = context == null ? null : context.turnId();
         if (keepalive != null) {
             keepalive.phase(TurnKeepalive.PHASE_STREAMING);
         }
@@ -623,15 +677,22 @@ public class ResilientChatService {
         int limit = this.contextCompactor == null ? 0
                 : this.contextCompactor.limitTokens(setup.runtime().providerId(), setup.runtime().modelId());
         Compaction compaction = new Compaction(full, limit, null);
-        if (isCancelledDuringCompaction(runId, out, setup, compaction, full, full)) {
+        if (isCancelledDuringCompaction(runId, turnId, out, setup, compaction, full, full)) {
             return new FirstTurnExecution(true, null, null, null);
         }
-        RunSnapshot snapshot = this.store.createWithReasoningPolicy(runId, setup.sessionId(), setup.context(), full, this.codec,
+        // turnId 是"这一轮"的身份（B1 事实归组），必须是这一轮建快照时落定的那一个；
+        // 不能拿 clientRequestId 或 runId 冒充。null = 由 RunStore 为这一轮生成独立 turnId。
+        RunSnapshot snapshot = this.store.createWithTurnId(turnId, runId, setup.sessionId(),
+                setup.context(), full, this.codec,
                 setup.runtime().providerId(), setup.runtime().modelId(), frozenParams(setup.runtime(), setup.isParamsLocked()),
                 setup.runtime().options().getExtraBody(), setup.request().clientRequestId(), setup.transcriptText(),
                 setup.turnStartedAtMs(), setup.runtime().options().getReasoningEffort(),
                 setup.runtime().chatModel() instanceof org.springframework.ai.openai.ReasoningAwareOpenAiChatModel reasoningModel
                         && reasoningModel.isReasoningReplayEnabled());
+        // 以落库后的真实 turnId 收敛执行上下文：事实写入与幂等键只认快照上的 turn 身份。
+        if (context != null) {
+            this.store.registerExecutionContext(context.withTurnId(snapshot.getTurnId()));
+        }
         return new FirstTurnExecution(false, compaction, snapshot, full);
     }
 
@@ -665,14 +726,16 @@ public class ResilientChatService {
         return com.example.configmgr.ai.projection.ProjectionMessages.toSpringMessages(messages);
     }
 
-    private boolean isCancelledDuringCompaction(String runId, SseChatEmitter out, FirstTurnSetup setup,
-                                                Compaction compaction, List<Message> memory, List<Message> full) {
+    private boolean isCancelledDuringCompaction(String runId, @Nullable String turnId, SseChatEmitter out,
+                                                FirstTurnSetup setup, Compaction compaction, List<Message> memory,
+                                                List<Message> full) {
         if (!isCancellationRequested(runId) && !isClientRequestCancelled(setup.sessionId(), setup.request().clientRequestId())) {
             return false;
         }
         log.info("cancel during first-turn compaction runId={} (minimal CANCELLED snapshot saved, no model call)", runId);
         try {
-            this.store.create(runId, setup.sessionId(), setup.context(), full, this.codec, setup.runtime().providerId(),
+            this.store.createWithTurnId(turnId, runId, setup.sessionId(), setup.context(), full, this.codec,
+                    setup.runtime().providerId(),
                     setup.runtime().modelId(), frozenParams(setup.runtime(), setup.isParamsLocked()),
                     setup.request().clientRequestId(), setup.transcriptText(), setup.turnStartedAtMs());
         } catch (RuntimeException ex) {
@@ -776,20 +839,28 @@ public class ResilientChatService {
                                       List<Message> fullHistory) {
     }
 
-    // ── 续跑：重建的完整历史 + 官方 ChatModel 路径（由 ResumeService 驱动） ──
+    // ── 续跑：重建的完整历史 + 官方 ChatModel 路径（由 RecoveryCoordinator 驱动） ──
+
+    /**
+     * 恢复协调器的真实 emitter 解析口：同一 runId 的订阅器由 RunRegistry 唯一持有。
+     * 未装配 registry 时返回 null，由调用方失败关闭。
+     */
+    public SseChatEmitter emitterFor(String runId) {
+        return this.registry == null ? null : this.registry.of(runId);
+    }
 
     /**
      * 用重建好的<b>完整历史</b>继续官方循环（硬规范②）。
      *
      * <p>
      * 这里刻意不经 {@code ChatClient}/{@code MessageChatMemoryAdvisor}：历史已经由
-     * {@link ResumeService} 从 B1 事实投影重建好，再过一遍 advisor 会把记忆窗口重复拼一遍。
+     * {@link RecoveryCoordinator} 从 B1 事实投影重建好，再过一遍 advisor 会把记忆窗口重复拼一遍。
      * 工具执行仍必须走同一个官方扩展点（options 里带 toolCallbacks + toolContext），
      * 这样续跑后模型新发的工具调用照旧经过确认门/前端挂起（SM-06 / TC-AI-03b）。
      *
      * <p><b>模型身份与参数只认快照冻结值</b>（{@link RunSnapshot#getProviderId()} /
      * {@link RunSnapshot#getModelId()}）；不接受调用方传入"当前默认"。provider 已删/停用的
-     * HTTP 409 由 {@code ResumeService} 前置判定，驱动阶段的窄窗口由
+     * HTTP 409 由 {@code RecoveryCoordinator} 前置判定，驱动阶段的窄窗口由
      * {@link ProviderGoneException} 落成明确终态。
      */
     public void driveResumed(String runId, String sessionId, AiContext context, List<Message> history,
@@ -800,7 +871,7 @@ public class ResilientChatService {
             out.beginDrive();
         }
         long turnStartedAtMs = System.currentTimeMillis();
-        // 日志链路：续跑落在挂起池线程上（ResumeService 提交），入口重绑锚点
+        // 日志链路：续跑落在挂起池线程上（RecoveryCoordinator 提交），入口重绑锚点
         AiTrace.bind(runId, sessionId);
         try {
             // 续跑读取快照的<b>冻结生效参数</b>；缺失即失败（不允许采用当前默认模型/参数）。
@@ -833,12 +904,15 @@ public class ResilientChatService {
             // 但<b>模型名与生效参数来自快照</b>，不跟随默认变化。
             ProviderRuntime runtime = runtimeForSnapshot(runId, snapshot);
             restoreTurnBudget(runId, snapshot);
+            // 表单交棒（B3d）：按当前 settled pendings 刷新上下文/槽位；宿主表单接管时
+            // 这一轮已转入人工等待，必须抛 RunParkedException 结束本次执行，绝不继续调模型。
+            AiContext resumeContext = handoffContext(runId, context, history);
             // 段级预算（决策看板 :14）：续跑 = 一次恢复点 ⇒ 新段从这里起算
             this.beacon.markSegmentStart(runId, turnStartedAtMs);
-            TurnContext turn = resumedTurn(runId, context, history, runtime.modelId(), runtime.providerCode(),
+            TurnContext turn = resumedTurn(runId, resumeContext, history, runtime.modelId(), runtime.providerCode(),
                     turnStartedAtMs, snapshot);
             AiTrace.event("turn_start", "model", runtime.modelId(), "provider", runtime.providerCode(), "attempt", 1,
-                    "resumed", true, "resumeReason", resumeReason(), "context", context.getContextKey(), "history",
+                    "resumed", true, "resumeReason", resumeReason(), "context", resumeContext.getContextKey(), "history",
                     CollectionUtils.size(history), "compact", turn.compactionLevel(), "maxAttempts",
                     this.properties.getResilience().getMaxAttempts(),
                     "budgetMs", this.properties.getResilience().getTotalBudget().toMillis());
@@ -854,22 +928,81 @@ public class ResilientChatService {
             String archivedFullText = out == null ? "" : out.transcriptFullText();
             String resumeFullText = StringUtils.defaultIfEmpty(correctionResume.fullText(), archivedFullText);
             List<Message> modelHistory = CorrectionPrefixes.historyWithSingleCorrectionPrefix(history, correctionPrefix(snapshot));
-            ModelProjection projection = buildProjection(sessionId, context, isToolCallingAllowed(runId), null);
+            ModelProjection projection = buildProjection(sessionId, resumeContext, isToolCallingAllowed(runId), null);
             SpToolCallingManager.TurnTextCapture turnTextBody = new SpToolCallingManager.TurnTextCapture();
-            runAttempts(runId, sessionId, turnStartedAtMs, out, turn, keepalive, context, lastUserText,
+            runAttempts(runId, sessionId, turnStartedAtMs, out, turn, keepalive, resumeContext, lastUserText,
                     resumeFullText, correctionResume.pendingSegment(), turnTextBody, (attempt, retryHistory) -> {
                         List<Message> requestHistory = retryHistory == null ? modelHistory : retryHistory;
                         if (log.isDebugEnabled()) {
                             log.debug("rebuilding full history for attempt {} runId={} sessionId={} historyEntries={}", attempt, runId,
                                     sessionId, CollectionUtils.size(requestHistory));
                         }
-                        Prompt prompt = buildResumedPrompt(runtime, runId, sessionId, context, projection, requestHistory, snapshot,
+                        Prompt prompt = buildResumedPrompt(runtime, runId, sessionId, resumeContext, projection, requestHistory, snapshot,
                                 out == null ? this.store.lastIssuedSeq(runId) : out.lastIssuedSeq(), turnTextBody);
                         return runtime.chatModel().stream(prompt);
                     });
         } finally {
             finishTurn(runId, keepalive, null, registered);
         }
+    }
+
+    /**
+     * 续跑表单交棒：按当前 settled pendings 逐条刷新上下文、同步任务权威值、补槽位，
+     * 再把同一份上下文/历史交给宿主表单决定是否挂起。
+     *
+     * <p>任一表单返回 {@code true} 即抛 {@link RunParkedException}：本轮已转入人工等待，
+     * 调用方不得继续投影或驱动模型。协作者全部可选；未注入时原样返回上下文。
+     */
+    private AiContext handoffContext(String runId, AiContext context, List<Message> history) {
+        List<Message> effectiveHistory = history == null ? List.of() : history;
+        AiContext refreshed = context == null ? AiContext.empty() : context;
+        List<PendingToolCall> settled = settledPendings(runId);
+        if (this.contextRefresher != null) {
+            for (PendingToolCall pending : settled) {
+                try {
+                    refreshed = this.contextRefresher.next(runId, refreshed, pending).orElse(refreshed);
+                } catch (RuntimeException ex) {
+                    log.warn("resumed context refresh failed runId={} toolCallId={} (keep previous context)",
+                            runId, pending.getToolCallId(), ex);
+                }
+            }
+            try {
+                refreshed = this.contextRefresher.syncTask(refreshed).orElse(refreshed);
+            } catch (RuntimeException ex) {
+                log.warn("resumed task context sync failed runId={} (keep previous context)", runId, ex);
+            }
+        }
+        if (this.taskSlotResolver != null) {
+            try {
+                refreshed = this.taskSlotResolver.enrich(refreshed, lastRealUserText(effectiveHistory),
+                        effectiveHistory);
+            } catch (RuntimeException ex) {
+                log.warn("resumed task-slot enrich failed runId={} (keep previous context)", runId, ex);
+            }
+        }
+        if (this.definitionSelectionForm != null) {
+            if (this.definitionSelectionForm.parkSelectDefinitionsIfDue(runId, refreshed, settled, effectiveHistory)) {
+                throw new RunParkedException(runId, null, PendingToolCall.KIND_FRONTEND);
+            }
+            if (this.definitionSelectionForm.parkIfDue(runId, refreshed, settled, effectiveHistory)) {
+                throw new RunParkedException(runId, null, PendingToolCall.KIND_FRONTEND);
+            }
+        }
+        return refreshed;
+    }
+
+    private List<PendingToolCall> settledPendings(String runId) {
+        return CollectionUtils.emptyIfNull(this.store.pendingsLenient(runId)).stream()
+                .filter(pending -> pending != null && pending.resolved())
+                .toList();
+    }
+
+    private static String lastRealUserText(List<Message> history) {
+        return history.stream()
+                .filter(message -> message instanceof UserMessage && !SyntheticMessages.isSynthetic(message))
+                .reduce((first, second) -> second)
+                .map(Message::getText)
+                .orElse(null);
     }
 
     /**
@@ -970,7 +1103,7 @@ public class ResilientChatService {
     /**
      * 首轮取得本轮的<b>驱动所有权</b>（续跑权租约）并按 {@code lease.renew-interval} 续租。
      *
-     * <p>语义与续跑完全同源（{@code ResumeService.resumeWithReason} 的自抢 + {@code markDriving}）：
+     * <p>语义与续跑完全同源（{@code RecoveryCoordinator#execute} 的自抢 + {@code markDriving}）：
      * <ul>
      * <li>抢到 / 同主重入 ⇒ 记入进程内驱动登记 + 起续租心跳；</li>
      * <li>{@link LeaseService.AcquireOutcome#HELD_ELSEWHERE} ⇒ <b>不驱动</b>
@@ -1088,7 +1221,7 @@ public class ResilientChatService {
     /**
      * 本进程此刻是否仍登记着这一轮的驱动方（首轮 {@code chat}）。
      *
-     * <p>暴露给 {@code ResumeService} 的僵尸接管做"<b>接管前复核</b>"：租约可重入，
+     * <p>暴露给 {@code RecoveryCoordinator} 的僵尸接管做"<b>接管前复核</b>"：租约可重入，
      * 同实例里"抢到租约"并不能证明原驱动已死（见 {@link #drivingRuns}）。
      */
     public boolean isDriving(String runId) {
@@ -1140,7 +1273,7 @@ public class ResilientChatService {
      * 续跑压缩用的本轮运行态（与 {@link #driveResumed} 同一派生口径）。
      *
      * <p>取不到时返回 null 而不是抛错：摘要只是旁路增强，L2 会按「摘要不可用」失败并保持历史原样，
-     * 不能因为"取不到摘要模型"让整个续跑失败。真正的 PROVIDER_GONE 判定在 {@code ResumeService} 前置完成。
+     * 不能因为"取不到摘要模型"让整个续跑失败。真正的 PROVIDER_GONE 判定在 {@code RecoveryCoordinator} 前置完成。
      */
     public ProviderRuntime runtimeForCompaction(String runId) {
         try {
@@ -1227,7 +1360,7 @@ public class ResilientChatService {
      * 续跑请求与首轮同构：同一模型默认选项 + 同一披露子集 + 同一 toolContext。
      *
      * <p>
-     * 也供 {@code ResumeService} 在重建阶段结算挂起项时复用（工具的委托执行需要一个带
+     * 也供 {@code RecoveryCoordinator} 在重建阶段结算挂起项时复用（工具的委托执行需要一个带
      * toolCallbacks 的 Prompt）。此处取不到实例（无可用 provider）时退化为"只有工具选项"的
      * Prompt：结算挂起项不需要模型名，而这条路在控制器已按 availability 放行之后几乎不可达。
      */
@@ -2383,7 +2516,7 @@ public class ResilientChatService {
         }
         try {
             if (this.parkSettlement != null) {
-                this.parkSettlement.clearRunState(runId);
+                clearGateRunState(runId, terminalSnapshot);
             }
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("resilient-chat-runtime-catch")) {
@@ -2400,6 +2533,23 @@ public class ResilientChatService {
             }
         }
         completeClientRequest(runId, terminalSnapshot);
+    }
+
+    /**
+     * 终态清理按<b>本轮快照身份</b>收口确认门进程内表：快照缺归属时退回当前线程身份，
+     * 两者都不可用时由 {@link ConfirmGate#clearRunState(String)} 跳过并 WARN —— 绝不按 runId 后缀
+     * 误删其他身份的同名轮次。
+     */
+    private void clearGateRunState(String runId, RunSnapshot terminalSnapshot) {
+        Long tenantId = terminalSnapshot == null ? null : terminalSnapshot.getTenantId();
+        Long userId = terminalSnapshot == null ? null : terminalSnapshot.getUserId();
+        if (tenantId == null || userId == null) {
+            this.parkSettlement.clearRunState(runId);
+            return;
+        }
+        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(tenantId, userId)) {
+            this.parkSettlement.clearRunState(runId);
+        }
     }
 
     /**
@@ -3105,7 +3255,7 @@ public class ResilientChatService {
      * <p>新口径（与批G S4「写半截 + {@code stopped} 标记」同一句式，只是补齐了工具段）：
      * <ol>
      * <li>快照的 in-flight 条目就是"挂起那一轮的 assistant(tool_calls)"（挂起时由
-     *     {@code RunStore#saveSuspended} 落盘、续跑侧 {@code ResumeService#rebuildAssistant} 同源重建），
+     *     {@code RunStore#saveSuspended} 落盘、续跑侧 {@code RecoveryCoordinator} 同源重建），
      *     这里按同一映射重建一条 assistant 消息（正文 = 半截正文，可为空）；仅主动停止整轮时带
      *     {@code stopped}，HITL 拒绝或放弃当前动作不得伪装成主动停止；</li>
      * <li>工具段按 <b>call 与 response 各自的落历史情况</b>补齐：调用已在历史里、只缺响应的先补响应
@@ -3353,7 +3503,7 @@ public class ResilientChatService {
      * 归档里是否已有终帧（{@code done}/{@code error}）—— 取消收尾的<b>幂等判据</b>（见
      * {@link SseChatEmitter#terminalFrameArchived()}）。
      *
-     * <p>给 {@link ResumeService#cancelConfirmed(String)} 用：交棒入口必须靠"归档有没有终帧"判
+     * <p>给 {@code RecoveryCoordinator} 的取消收口用：交棒入口必须靠"归档有没有终帧"判
      * 幂等，而不是"快照是否 CANCELLED"（两个存储不同步时后者会说谎）。
      *
      * @return {@code TRUE}/{@code FALSE}/{@code null}=不可知（读降级）—— 调用方不得把 null 折叠成任一侧
@@ -3376,7 +3526,7 @@ public class ResilientChatService {
      * 归档里是否存在<b>正确的取消终帧</b>（{@code done{cancelled:true}}）。
      *
      * <p>与 {@link #cancelTerminalArchived(String)} 的分工：后者回答"整轮有没有任意终帧"（取消收尾幂等），
-     * 本方法只服务 `cancelConfirmed` 的最终复查 —— 异终态不得被误判 FINALIZED。
+     * 本方法只服务 {@code RecoveryCoordinator} 取消收口的最终复查 —— 异终态不得被误判 FINALIZED。
      */
     public Boolean cancelDoneArchived(String runId) {
         if (runId == null) {
@@ -3977,6 +4127,8 @@ public class ResilientChatService {
         }
         String turnId = run.getTurnId();
         String clientRequestId = StringUtils.defaultIfBlank(run.getClientRequestId(), runId);
+        // B3d：事实写口与执行链共用同一张 claim（来自已注册执行上下文）；丢失/被接管由事实存储与 Redis 现值拒写。
+        ClaimToken claim = this.store.claimFor(runId);
         for (int attempt = 1; attempt <= 3; attempt++) {
             try (RunIdentityScope.Scope ignored = RunIdentityScope.open(run.getTenantId(), run.getUserId())) {
                 // 只取 epoch/exists 做 CAS 基线：1 条 tail 足以读 meta，不拉整份会话 turn。
@@ -3988,11 +4140,11 @@ public class ResilientChatService {
                 List<Message> currentTurn = MessageTurnFactAdapter.currentTurn(history, run.getRequestText());
                 MessageTurnFactAdapter.AdaptedTurn adapted = new MessageTurnFactAdapter().adapt(turnId, epoch,
                         clientRequestId, status, java.time.Instant.ofEpochMilli(run.getCreatedAtMs()), currentTurn);
-                long nextEpoch = this.conversationFactStore.replaceTurn(sessionId, adapted.turn());
+                long nextEpoch = replaceTurnFact(sessionId, adapted.turn(), claim);
                 for (String toolCallId : adapted.unresolvedToolCallIds()) {
                     PendingCardFact card = new PendingCardFact("tool:" + toolCallId, "TOOL", runId, turnId,
                             1, 1, PendingStatus.PENDING, null, toolCallId, java.time.Instant.now());
-                    nextEpoch = this.conversationFactStore.putPending(sessionId, card, nextEpoch);
+                    nextEpoch = this.conversationFactStore.putPending(sessionId, card, nextEpoch, claim);
                 }
                 return;
             } catch (FactAccessException ex) {
@@ -4008,6 +4160,16 @@ public class ResilientChatService {
                 throw new AiStateUnavailableException("B1 turn fact append failed runId=" + runId, ex);
             }
         }
+    }
+
+    /**
+     * B1 turn 替换的唯一调用口：执行链有 claim 时走 claim 校验的写口（丢失/被接管由事实存储拒写），
+     * 没有 claim（未注册执行上下文）时才走无 claim 写口。
+     */
+    private long replaceTurnFact(String sessionId, TurnFact turn, ClaimToken claim) {
+        return claim == null
+                ? this.conversationFactStore.replaceTurn(sessionId, turn)
+                : this.conversationFactStore.replaceTurn(sessionId, turn, claim);
     }
 
     /**
@@ -4835,7 +4997,7 @@ public class ResilientChatService {
      * @param model           本轮模型名
      * @param limitTokens     分母（0 = 未知）
      * @param compactionLevel 本轮压缩级别（{@code none}/{@code L1}/{@code L2}/{@code L3}）：<b>由压缩方显式交接</b>，
-     *                        不靠时刻反推 —— 续跑的压缩发生在 {@code ResumeService} 里（早于本方法），
+     *                        不靠时刻反推 —— 续跑的压缩发生在 {@code RecoveryCoordinator} 里（早于本方法），
      *                        压完再驱动，"压缩时刻 ≥ 轮起点"这条比较必然为假 ⇒ 会恒报 {@code none}（I-1）
      * @param turnStartedAtMs 轮起点（预算/超时口径用）
      * @param paramsLocked    本轮请求带了 params 但被策略锁住（{@code allow.userParams=false}）：
@@ -4961,7 +5123,7 @@ public class ResilientChatService {
             Map<String, Object> restored = new LinkedHashMap<>(metadata);
             restored.put(REASONING_METADATA_KEY, reasoning);
             snapshot.setAssistantMetadata(restored);
-            this.store.save(snapshot);
+            this.store.save(snapshot, this.store.claimFor(state.runId));
         } catch (RuntimeException ex) {
             log.warn("failed to restore parked assistant reasoning runId={}", state.runId, ex);
         }
@@ -5264,7 +5426,7 @@ public class ResilientChatService {
     /**
      * 本轮披露 schema 的估算（上下文专项批①）。
      *
-     * <p>暴露给 {@code ResumeService}：续跑侧没有 {@code ToolRegistry}，但它必须与首轮用<b>同一个</b>
+     * <p>暴露给 {@code RecoveryCoordinator}：续跑侧没有 {@code ToolRegistry}，但它必须与首轮用<b>同一个</b>
      * {@code tools} 口径 —— 否则两条路径的 {@code done.context} 分项会在同一会话里跳变。
      */
     public int disclosedToolTokens(AiContext context) {
@@ -5275,7 +5437,7 @@ public class ResilientChatService {
      * 续跑侧的压缩级别交接（I-1）。
      *
      * <p>
-     * 为什么需要这张表：续跑的压缩发生在 {@code ResumeService}（早于 {@code driveResumed}），
+     * 为什么需要这张表：续跑的压缩发生在 {@code RecoveryCoordinator}（早于 {@code driveResumed}），
      * 而"本轮压没压过"若用 {@code ai:ctx:} 的时刻去反推（压缩时刻 ≥ 轮起点）必然为假 ——
      * 压完才交棒，轮起点比压缩时刻更晚。因此级别由压缩方<b>显式交接</b>，驱动侧读后即弃。
      *
@@ -5292,11 +5454,11 @@ public class ResilientChatService {
      *
      * <h2>为什么需要这张表（2026-10-29）</h2>
      * 续跑权租约能拦<b>跨实例</b>的接管，但<b>同实例</b>是拦不住的：{@code LeaseService} 的抢租对同一
-     * owner 是可重入的（同一进程里的启动扫描/运行期扫描拿到的就是原主人的那一任，{@code created=false}），
+     * owner 是可重入的（同一进程里的 RecoveryCoordinator 恢复/续跑扫描拿到的就是原主人的那一任，{@code created=false}），
      * 于是 {@code forceTakeover} 的僵尸接管在同实例里"抢租成功 ⇒ 一路接管"—— 而首轮线程其实还在跑。
-     * 续跑驱动方有 {@code ResumeService.resuming} 兜着，首轮没有；这张表就是首轮的那一份"驱动还活着"。
+     * 续跑驱动方有会话 claim 兜着，首轮没有；这张表就是首轮的那一份"驱动还活着"。
      *
-     * <p>它同时是续租的<b>存活判据</b>（与续跑的 {@code resuming} 同口径）：驱动方收尾后下一拍即停续租并还租，
+     * <p>它同时是续租的<b>存活判据</b>（与续跑的会话 claim 同口径）：驱动方收尾后下一拍即停续租并还租，
      * 于是"驱动线程悄悄死掉、快照停在 RUNNING"不会留下一个永远续租的僵尸租约。
      *
      * <p><b>键必须带身份</b>：按裸 runId 登记会让另一身份的同名轮次被"本进程还有驱动方"驳回
@@ -5310,7 +5472,7 @@ public class ResilientChatService {
     private final Map<String, Object> drivingRuns = new ConcurrentHashMap<>();
 
     /**
-     * 记录续跑轮的压缩级别（由 {@code ResumeService} 在压缩成功后、交棒前调用）。
+     * 记录续跑轮的压缩级别（由 {@code RecoveryCoordinator} 在压缩成功后、交棒前调用）。
      *
      * @param level 实际级别（{@code none}/{@code L1}/{@code L2}/{@code L3}）；{@code null} 按 {@code none}
      */
@@ -5319,7 +5481,7 @@ public class ResilientChatService {
     }
 
     /**
-     * 丢弃某轮尚未被读取的压缩级别交接（由 {@code ResumeService} 在<b>交棒失败</b>时调用）。
+     * 丢弃某轮尚未被读取的压缩级别交接（由 {@code RecoveryCoordinator} 在<b>交棒失败</b>时调用）。
      *
      * <p>
      * 与 {@link #noteCompaction} 的区别是"没有下一手"：交棒被拒（{@code POOL_SATURATED}）这一轮
@@ -5386,10 +5548,10 @@ public class ResilientChatService {
     }
 
     /**
-     * 续跑原因（{@code startup}/{@code manual}/{@code deadcard}/{@code reattach}）。
+     * 续跑原因（可选的 MDC 标注；未标注按 {@code reattach} 记）。
      *
-     * <p>由 {@code ResumeService} 在提交驱动任务前经 MDC 标注；未标注（直接驱动 / 单测）按
-     * {@code reattach} 记 —— 口径见手册：四个值里 {@code reattach} 是"其余续跑入口"的兜底。
+     * <p>当前 continuation 由 {@code RecoveryCoordinator} 派发，未单独标注时统一按
+     * {@code reattach} 记录；直接驱动/单测同样走该兜底。
      */
     private static String resumeReason() {
         String reason = AiTrace.currentResumeReason();

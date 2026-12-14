@@ -58,8 +58,6 @@ class AiSessionPurgeMemoryResidueTest {
 
 	private final AiProperties properties = new AiProperties();
 
-	private final SessionGate gate = mock(SessionGate.class);
-
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
 	private final SessionPurgeGuard guard = new SessionPurgeGuard(this.fake.redis);
@@ -80,7 +78,6 @@ class AiSessionPurgeMemoryResidueTest {
 	void setUp() {
 		this.identity = RequestContextUtils.useContext(1L, 101L);
 		this.memory = new RedisChatMemoryRepository(this.fake.redis, this.codec, Duration.ofHours(24), this.guard);
-		when(this.gate.currentRunId(anyString())).thenReturn(null);
 		when(this.cancellations.keyFor(anyString())).thenAnswer(invocation -> "ai:cancel:" + invocation.getArgument(0));
 		this.service = serviceWith(this.memory);
 	}
@@ -228,7 +225,7 @@ class AiSessionPurgeMemoryResidueTest {
 	}
 
 	private AiSessionPurgeService serviceWith(RedisChatMemoryRepository repository) {
-		return new AiSessionPurgeService(this.fake.redis, this.store, this.gate, this.cancellations, repository,
+		return new AiSessionPurgeService(this.fake.redis, this.store, this.cancellations, repository,
 				this.guard, this.pendingStore, this.properties, Duration.ZERO);
 	}
 

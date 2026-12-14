@@ -21,7 +21,7 @@ import java.util.Locale;
  * <h2>为什么单独成类</h2>
  * 键名一旦散落在调用点，两条路径拼出 {@code ai:lock:job:7:import} 与 {@code ai:lock:job:7:IMPORT}
  * 就互相看不见 —— 互斥静默失效，且排障时只看到"锁没生效"。本类把"键长什么样"收成一处，
- * 用例（{@code LeaseKeysTest}）与运维面（{@code ResumeService#describe} 的 {@code keys} 段）
+ * 用例（{@code LeaseKeysTest}）与运维面（{@code RunQueryService#describe(String)} 的 {@code keys} 段）
  * 都从同一个入口取键。
  *
  * <h2>与续跑权租约的区别</h2>

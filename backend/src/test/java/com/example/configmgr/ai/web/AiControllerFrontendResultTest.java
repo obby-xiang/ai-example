@@ -9,9 +9,13 @@ import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
-import com.example.configmgr.ai.session.SessionGate;
+import com.example.configmgr.ai.run.RunSnapshot;
+import com.example.configmgr.ai.run.TestRunIds;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.FrontendToolGuard;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
@@ -49,6 +53,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 class AiControllerFrontendResultTest {
 
+	private static final String SESSION = "s-frontend-result";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION, "frontend-result-test");
+
+	private static final String OTHER_RUN_ID = TestRunIds.of(SESSION, "frontend-result-other");
+
 	private final ConfirmGate gate = mock(ConfirmGate.class);
 
 	private final RunStore runStore = mock(RunStore.class);
@@ -57,6 +67,25 @@ class AiControllerFrontendResultTest {
 
 	private final MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller()).build();
 
+	private RequestContextUtils.SafeCloseable identity;
+
+	@BeforeEach
+	void setUp() {
+		this.identity = RequestContextUtils.useContext(1L, 101L);
+		RunSnapshot snapshot = new RunSnapshot();
+		snapshot.setRunId(RUN_ID);
+		snapshot.setSessionId(SESSION);
+		snapshot.setTenantId(1L);
+		snapshot.setUserId(101L);
+		snapshot.setStatus(RunSnapshot.SUSPENDED);
+		when(this.runStore.get(RUN_ID)).thenReturn(snapshot);
+	}
+
+	@AfterEach
+	void tearDown() {
+		this.identity.close();
+	}
+
 	@Test
 	void rejectedResubmissionIs400WithCodeAndReasons() throws Exception {
 		PendingToolCall pending = pending(PendingToolCall.PENDING);
@@ -64,12 +93,12 @@ class AiControllerFrontendResultTest {
 				"回灌的表单结果未通过类型复核，本次回灌被拒（挂起仍在等待，可修正后重试）",
 				List.of("字段 keyword 期望 text（字符串），实际是数字"));
 		when(this.runStore.instanceId()).thenReturn("test-instance");
-		when(this.gate.submitFrontendResult("r-1", "c-1", "{\"keyword\":7}", "frontend-form", false, null, null, null, null))
+		when(this.gate.submitFrontendResult(RUN_ID, "c-1", "{\"keyword\":7}", "frontend-form", false, null, null, null, null))
 			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.REJECTED, pending, false, verdict));
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result")
 			.contentType(MediaType.APPLICATION_JSON)
-			.content(body("r-1", "c-1", "{\"keyword\":7}", "frontend-form", false)))
+			.content(body(RUN_ID, "c-1", "{\"keyword\":7}", "frontend-form", false)))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value(GenerativeFormRules.RESULT_REJECTED))
 			.andExpect(jsonPath("$.accepted").value(false))
@@ -84,12 +113,12 @@ class AiControllerFrontendResultTest {
 	void cancellationIsForwardedAndReportedAsTerminalState() throws Exception {
 		PendingToolCall pending = pending(PendingToolCall.FRONTEND_CANCELLED);
 		when(this.runStore.instanceId()).thenReturn("test-instance");
-		when(this.gate.submitFrontendResult("r-1", "c-1", null, "frontend-form", true, null, null, null, null))
+		when(this.gate.submitFrontendResult(RUN_ID, "c-1", null, "frontend-form", true, null, null, null, null))
 			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED, pending, true, null));
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result")
 			.contentType(MediaType.APPLICATION_JSON)
-			.content(body("r-1", "c-1", null, "frontend-form", true)))
+			.content(body(RUN_ID, "c-1", null, "frontend-form", true)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.accepted").value(true))
 			.andExpect(jsonPath("$.cancelled").value(true))
@@ -100,19 +129,19 @@ class AiControllerFrontendResultTest {
 	@Test
 	void unknownAndDuplicateSubmissionsKeepThe409Semantics() throws Exception {
 		when(this.runStore.instanceId()).thenReturn("test-instance");
-		when(this.gate.submitFrontendResult("r-1", "c-1", "{\"keyword\":\"CNY\"}", null, false, null, null, null, null))
+		when(this.gate.submitFrontendResult(RUN_ID, "c-1", "{\"keyword\":\"CNY\"}", null, false, null, null, null, null))
 			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.DUPLICATE,
 					pending(PendingToolCall.FRONTEND_RESULT), false, null));
-		when(this.gate.submitFrontendResult("r-2", "c-2", "{\"keyword\":\"CNY\"}", null, false, null, null, null, null))
+		when(this.gate.submitFrontendResult(OTHER_RUN_ID, "c-2", "{\"keyword\":\"CNY\"}", null, false, null, null, null, null))
 			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.NOT_FOUND, null, false, null));
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-			.content(body("r-1", "c-1", "{\"keyword\":\"CNY\"}", null, false)))
+			.content(body(RUN_ID, "c-1", "{\"keyword\":\"CNY\"}", null, false)))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("DUPLICATE_TOOL_CALL_ID"));
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-			.content(body("r-2", "c-2", "{\"keyword\":\"CNY\"}", null, false)))
+			.content(body(OTHER_RUN_ID, "c-2", "{\"keyword\":\"CNY\"}", null, false)))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("UNKNOWN_TOOL_CALL"));
 	}
@@ -121,16 +150,16 @@ class AiControllerFrontendResultTest {
 	void outcomeIsForwardedToTheGate() throws Exception {
 		PendingToolCall pending = pending(PendingToolCall.FRONTEND_RESULT);
 		when(this.runStore.instanceId()).thenReturn("test-instance");
-		when(this.gate.submitFrontendResult("r-1", "c-1", "{\"error\":\"下载被拦截\"}", "frontend", false, "failed", null, null, null))
+		when(this.gate.submitFrontendResult(RUN_ID, "c-1", "{\"error\":\"下载被拦截\"}", "frontend", false, "failed", null, null, null))
 			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED, pending, true, null));
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result")
 			.contentType(MediaType.APPLICATION_JSON)
-			.content(body("r-1", "c-1", "{\"error\":\"下载被拦截\"}", "frontend", false, "failed")))
+			.content(body(RUN_ID, "c-1", "{\"error\":\"下载被拦截\"}", "frontend", false, "failed")))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.accepted").value(true));
 
-		verify(this.gate).submitFrontendResult("r-1", "c-1", "{\"error\":\"下载被拦截\"}", "frontend", false,
+		verify(this.gate).submitFrontendResult(RUN_ID, "c-1", "{\"error\":\"下载被拦截\"}", "frontend", false,
 				"failed", null, null, null);
 	}
 
@@ -152,7 +181,7 @@ class AiControllerFrontendResultTest {
 		String huge = "行内容".repeat(3000);
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-			.content(body("r-1", "c-1", huge, "frontend", false)))
+			.content(body(RUN_ID, "c-1", huge, "frontend", false)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.accepted").value(true))
 			.andExpect(jsonPath("$.truncated").value(true))
@@ -177,31 +206,31 @@ class AiControllerFrontendResultTest {
 	void nullResultReportsZeroOriginalChars() throws Exception {
 		PendingToolCall pending = pending(PendingToolCall.FRONTEND_RESULT);
 		when(this.runStore.instanceId()).thenReturn("test-instance");
-		when(this.gate.submitFrontendResult("r-1", "c-1", null, "frontend", false, null, null, null, null))
+		when(this.gate.submitFrontendResult(RUN_ID, "c-1", null, "frontend", false, null, null, null, null))
 				.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED, pending, true, null));
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-			.content(body("r-1", "c-1", null, "frontend", false)))
+			.content(body(RUN_ID, "c-1", null, "frontend", false)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.truncated").value(false))
 			.andExpect(jsonPath("$.originalChars").doesNotExist());
 
-		verify(this.gate).submitFrontendResult("r-1", "c-1", null, "frontend", false, null, null, null, null);
+		verify(this.gate).submitFrontendResult(RUN_ID, "c-1", null, "frontend", false, null, null, null, null);
 	}
 
 	@Test
 	void shortResultIsPassedThroughUntruncated() throws Exception {
 		PendingToolCall pending = pending(PendingToolCall.FRONTEND_RESULT);
 		when(this.runStore.instanceId()).thenReturn("test-instance");
-		when(this.gate.submitFrontendResult("r-1", "c-1", "{\"ok\":true}", "frontend", false, null, null, null, null))
+		when(this.gate.submitFrontendResult(RUN_ID, "c-1", "{\"ok\":true}", "frontend", false, null, null, null, null))
 			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED, pending, true, null));
 
 		mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-			.content(body("r-1", "c-1", "{\"ok\":true}", "frontend", false)))
+			.content(body(RUN_ID, "c-1", "{\"ok\":true}", "frontend", false)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.truncated").value(false));
 
-		verify(this.gate).submitFrontendResult("r-1", "c-1", "{\"ok\":true}", "frontend", false, null, null, null, null);
+		verify(this.gate).submitFrontendResult(RUN_ID, "c-1", "{\"ok\":true}", "frontend", false, null, null, null, null);
 	}
 
 	@Test
@@ -234,8 +263,8 @@ class AiControllerFrontendResultTest {
 
 	/** 只装配被测端点用得到的依赖（其余为桩：本用例不发模型请求、不读 Redis）。 */
 	private AiController controller() {
-		return new AiController(mock(AiAvailability.class), provider(), provider(), provider(), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), mock(SessionGate.class), this.gate, this.runStore,
+		return new AiController(mock(AiAvailability.class), provider(), mock(ChatMemory.class),
+				mock(ChatMemoryRepository.class), this.gate, this.runStore,
 				mock(RunRegistry.class), mock(CancellationRegistry.class), mock(RedisAvailability.class),
 				mock(ThreadPoolTaskExecutor.class), new AiProperties(), mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));

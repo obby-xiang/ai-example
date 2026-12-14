@@ -1026,14 +1026,14 @@ class EmptyReplyTerminalTest {
 		when(retryExecutor.schedule(any(Runnable.class), anyLong(), any(TimeUnit.class)))
 			.thenReturn(mock(ScheduledFuture.class));
 		CancelledRunFinalizer finalizer = new CancelledRunFinalizer(
-				new org.springframework.beans.factory.ObjectProvider<ResumeService>() {
+				new org.springframework.beans.factory.ObjectProvider<RecoveryCoordinator>() {
 					@Override
-					public ResumeService getObject() {
+					public RecoveryCoordinator getObject() {
 						return null;
 					}
 
 					@Override
-					public ResumeService getObject(Object... args) {
+					public RecoveryCoordinator getObject(Object... args) {
 						return null;
 					}
 				}, Runnable::run, this.properties, retryExecutor);

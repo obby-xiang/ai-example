@@ -3,6 +3,7 @@ package com.example.configmgr.ai.conformance;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.PendingToolCall;
+import com.example.configmgr.ai.run.ClaimToken;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore.TerminalCommitResult;
 import com.example.configmgr.ai.run.RunStore.TerminalOutboxState;
@@ -754,6 +755,15 @@ public class InMemoryRunStore extends RunStore {
 		return applyDecisionInMemory(runId, pending, null);
 	}
 
+	/**
+	 * 显式 claim 重载：替身没有 Redis claim 设施，委托真实二参实现（保留 decided guard），
+	 * 避免落到 RunStore 的 null Redis 写路径。
+	 */
+	@Override
+	public DecisionClaim tryApplyDecision(String runId, PendingToolCall pending, ClaimToken claim) {
+		return tryApplyDecision(runId, pending);
+	}
+
 	@Override
 	public DecisionClaim tryRepairDecision(String runId, PendingToolCall pending, String expectedGuard) {
 		if (expectedGuard == null || expectedGuard.isBlank()) {
@@ -1042,6 +1052,14 @@ public class InMemoryRunStore extends RunStore {
 		pendingTable(runId).put(pending.getToolCallId(), pending);
 	}
 
+	/**
+	 * 显式 claim 重载：委托二参写入，避免落到 RunStore 的 null Redis claim gate。
+	 */
+	@Override
+	public void putPending(String runId, PendingToolCall pending, ClaimToken claim) {
+		putPending(runId, pending);
+	}
+
 	@Override
 	public List<PendingToolCall> pendings(String runId) {
 		List<PendingToolCall> out = new ArrayList<>();
@@ -1057,6 +1075,118 @@ public class InMemoryRunStore extends RunStore {
 	public List<PendingToolCall> pendingsLenient(String runId) {
 		// 进程内替身没有"guard 读失败"这一态；非抛读口与强一致读口同语义。
 		return pendings(runId);
+	}
+
+	@Override
+	public ContinuationClaim claimContinuation(String runId, String toolCallId, String dispatchId, long nowMs,
+	                                           ClaimToken claim) {
+		synchronized (runLock(runId)) {
+			PendingToolCall pending = pendingRaw(runId, toolCallId);
+			if (pending == null) {
+				return new ContinuationClaim(ContinuationClaimOutcome.UNAVAILABLE, "MISSING");
+			}
+			String status = pending.getStatus();
+			if (!PendingToolCall.FRONTEND_RESULT.equals(status)
+					&& !PendingToolCall.FRONTEND_CANCELLED.equals(status)) {
+				return new ContinuationClaim(ContinuationClaimOutcome.UNAVAILABLE, "NOT_CONSUMABLE");
+			}
+			if (pending.isContinuationConsumed()) {
+				return new ContinuationClaim(ContinuationClaimOutcome.CONSUMED, "CONSUMED");
+			}
+			if (pending.hasContinuationStarted()) {
+				return new ContinuationClaim(ContinuationClaimOutcome.STARTED, "STARTED");
+			}
+			if (!pending.isContinuationClaimable(nowMs, CONTINUATION_STALE_MS)) {
+				return new ContinuationClaim(ContinuationClaimOutcome.ALREADY_CLAIMED, "ALREADY_CLAIMED");
+			}
+			pending.setContinuationId(dispatchId);
+			pending.setContinuationAtMs(nowMs);
+			putPending(runId, pending);
+			return new ContinuationClaim(ContinuationClaimOutcome.WON, "WON");
+		}
+	}
+
+	@Override
+	public boolean releaseContinuation(String runId, String toolCallId, String dispatchId) {
+		synchronized (runLock(runId)) {
+			PendingToolCall pending = pendingRaw(runId, toolCallId);
+			if (pending == null || pending.hasContinuationStarted()
+					|| !Objects.equals(dispatchId, pending.getContinuationId())) {
+				return false;
+			}
+			pending.setContinuationId(null);
+			pending.setContinuationAtMs(0L);
+			putPending(runId, pending);
+			return true;
+		}
+	}
+
+	@Override
+	public ContinuationStart startContinuation(String runId, List<String> toolCallIds, String dispatchId,
+	                                           long nowMs, ClaimToken claim) {
+		synchronized (runLock(runId)) {
+			List<String> toStart = new ArrayList<>();
+			for (String toolCallId : toolCallIds) {
+				PendingToolCall pending = pendingRaw(runId, toolCallId);
+				if (pending == null) {
+					return new ContinuationStart(ContinuationStartOutcome.UNAVAILABLE, "MISSING");
+				}
+				String status = pending.getStatus();
+				if (!PendingToolCall.FRONTEND_RESULT.equals(status)
+						&& !PendingToolCall.FRONTEND_CANCELLED.equals(status)) {
+					return new ContinuationStart(ContinuationStartOutcome.UNAVAILABLE, "NOT_CONSUMABLE");
+				}
+				if (pending.isContinuationConsumed()) {
+					if (!Objects.equals(dispatchId, pending.getContinuationConsumedId())) {
+						return new ContinuationStart(ContinuationStartOutcome.CONSUMED_BY_OTHER,
+								"CONSUMED_BY_OTHER");
+					}
+					continue;
+				}
+				if (pending.hasContinuationStarted()) {
+					if (!Objects.equals(dispatchId, pending.getContinuationStartedId())) {
+						return new ContinuationStart(ContinuationStartOutcome.STARTED_BY_OTHER,
+								"STARTED_BY_OTHER");
+					}
+					continue;
+				}
+				if (!Objects.equals(dispatchId, pending.getContinuationId())) {
+					return new ContinuationStart(ContinuationStartOutcome.NOT_OWNER, "NOT_OWNER");
+				}
+				toStart.add(toolCallId);
+			}
+			for (String toolCallId : toStart) {
+				PendingToolCall pending = pendingRaw(runId, toolCallId);
+				pending.setContinuationStartedId(dispatchId);
+				pending.setContinuationStartedAtMs(nowMs);
+				putPending(runId, pending);
+			}
+			return new ContinuationStart(ContinuationStartOutcome.STARTED, "STARTED");
+		}
+	}
+
+	@Override
+	public boolean consumeContinuation(String runId, String toolCallId, String dispatchId, long nowMs) {
+		synchronized (runLock(runId)) {
+			PendingToolCall pending = pendingRaw(runId, toolCallId);
+			if (pending == null) {
+				return false;
+			}
+			if (pending.isContinuationConsumed()) {
+				return Objects.equals(dispatchId, pending.getContinuationConsumedId());
+			}
+			if (pending.hasContinuationStarted()) {
+				if (!Objects.equals(dispatchId, pending.getContinuationStartedId())) {
+					return false;
+				}
+			} else if (!Objects.equals(dispatchId, pending.getContinuationId())) {
+				return false;
+			}
+			pending.setContinuationConsumedId(dispatchId);
+			pending.setContinuationConsumedAtMs(nowMs);
+			putPending(runId, pending);
+			return true;
+		}
 	}
 
 	// ── session → current 轮索引（T2b-D#1 的进程内替身，语义与真实实现一致） ──

@@ -8,13 +8,11 @@ import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.CancelledRunFinalizer;
 import com.example.configmgr.ai.run.FrameStore;
 import com.example.configmgr.ai.run.PendingToolCall;
-import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
-import com.example.configmgr.ai.run.StartupResumeRunner;
-import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.job.service.JobWatchdog;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -58,7 +56,7 @@ import static org.mockito.Mockito.when;
  */
 class AiControllerParkWiringTest {
 
-	private static final String RUN_ID = "run-park-wiring";
+	private static final String RUN_ID = TestRunIds.of("s-park-wiring", "park-wiring");
 
 	private static final String SESSION_ID = "s-park-wiring";
 
@@ -140,19 +138,17 @@ class AiControllerParkWiringTest {
 	}
 
 	@Test
-	void cancelOfAParkedRunTriggersTheResumePath() {
+	void cancelOfAParkedRunDoesNotDispatchResume() {
 		RunSnapshot snapshot = snapshot(RunSnapshot.SUSPENDED);
 		when(this.runStore.get(RUN_ID)).thenReturn(snapshot);
-		when(this.confirmGate.triggerResumeForParked(RUN_ID))
-			.thenReturn(new ConfirmGate.ResumeTrigger(true, "DISPATCHED", null));
 
 		ResponseEntity<?> response = this.controller.cancel(RUN_ID);
 
+		assertThat(response.getStatusCode().value()).isEqualTo(200);
 		assertThat(response.getBody()).isInstanceOf(Map.class);
 		@SuppressWarnings("unchecked")
 		Map<String, Object> body = (Map<String, Object>) response.getBody();
-		assertThat(body).containsEntry("parkedResume", "DISPATCHED");
-		verify(this.confirmGate).triggerResumeForParked(RUN_ID);
+		assertThat(body).doesNotContainKey("parkedResume");
 	}
 
 	/**
@@ -236,9 +232,9 @@ class AiControllerParkWiringTest {
 		executor.initialize();
 		FrameStore frameStore = mock(FrameStore.class);
 		when(frameStore.lastSeqIfKnown(RUN_ID)).thenReturn(java.util.OptionalLong.of(3L));
-		AiController controller = new AiController(availability, providerOf(null), providerOf((ResumeService) null),
-				providerOf((StartupResumeRunner) null), mock(ChatMemory.class), mock(ChatMemoryRepository.class),
-				mock(SessionGate.class), this.confirmGate, this.runStore, this.runRegistry,
+		AiController controller = new AiController(availability, providerOf(null),
+				mock(ChatMemory.class), mock(ChatMemoryRepository.class),
+				this.confirmGate, this.runStore, this.runRegistry,
 				this.cancellations, redisAvailability, executor, this.properties,
 				mock(Environment.class), mock(JobWatchdog.class));
 		// 重挂读口（末号探测）由生产 Spring 注入；轻装配必须补非空 FrameStore。

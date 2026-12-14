@@ -5,12 +5,9 @@ import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.InputSanitizer;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.ResilientChatService;
-import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
-import com.example.configmgr.ai.run.StartupResumeRunner;
-import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.web.AiChatRequest;
 import com.example.configmgr.ai.web.AiController;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -96,11 +93,7 @@ class AiAvailabilityDynamicTest {
 
 	// ── 控制器装配（照抄 AiControllerSseLifetimeTest 的固定参数表） ──────────────
 
-	/**
-	 * 合流后 {@code /chat} 多了 {@code HttpServletRequest} 形参（防护批① 取来源 IP 做限流）。
-	 * 本用例只关心可用性翻转，来源 IP 与它无关 ⇒ 固定传 {@code null}（{@code clientIp} 归为
-	 * {@code "unknown"} 桶，20 次/分对本用例的 3 次请求不构成瓶颈）。
-	 */
+	/** 本用例只关心可用性翻转，与请求来源无关。 */
 	private static ResponseEntity<?> chat(AiController controller, AiChatRequest request) {
 		return controller.chat(request);
 	}
@@ -108,17 +101,14 @@ class AiAvailabilityDynamicTest {
 	private AiController controller() {
 		RedisAvailability redisAvailability = mock(RedisAvailability.class);
 		when(redisAvailability.isAvailable()).thenReturn(true);
-		SessionGate sessionGate = mock(SessionGate.class);
-		when(sessionGate.acquire(any(), any())).thenReturn(null);
 		when(this.runRegistry.of(any())).thenReturn(this.out);
 		RunStore runStore = mock(RunStore.class);
 		AiProperties properties = new AiProperties();
 
 		AiController built = new AiController(this.availability, providerOf(mock(ResilientChatService.class)),
-				providerOf((ResumeService) null), providerOf((StartupResumeRunner) null), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), sessionGate, mock(ConfirmGate.class), runStore, this.runRegistry,
-				mock(CancellationRegistry.class), redisAvailability, mock(ThreadPoolTaskExecutor.class),
-				properties, mock(Environment.class),
+				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(ConfirmGate.class), runStore,
+				this.runRegistry, mock(CancellationRegistry.class), redisAvailability,
+				mock(ThreadPoolTaskExecutor.class), properties, mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));
 		// 合流面：防护批① 的两道闸门是字段注入（构造器签名不动），此处按同一口径灌入实件 ——
 		// 不灌会 NPE，而灌成 mock 会让"限流器真的判了一次"这件事失去意义。

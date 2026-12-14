@@ -1,6 +1,5 @@
 package com.example.configmgr.common;
 
-import com.example.configmgr.ai.run.ResumeService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -89,10 +88,10 @@ class MessageSourceI18nSpringTest {
     }
 
     @Test
-    void contextLevelResumeFailureEnglishTextMatchesWhitelistConstant() {
+    void resumeFailureEnglishTextComesFromTheMessageBundle() {
         assertThat(this.messageSource.getMessage("error." + ErrorCodes.AI_RESUME_FAILED, null, Locale.US))
-                .as("上下文注入的 MessageSource 命中 messages_en，且与白名单常量逐字一致")
-                .isEqualTo(ResumeService.AI_RESUME_FAILED_MESSAGE_EN);
+                .as("上下文注入的 MessageSource 命中 messages_en 的续跑失败文案")
+                .isEqualTo("Could not resume the previous response. Please try again.");
     }
 
     @Test

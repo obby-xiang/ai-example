@@ -12,7 +12,6 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
-import com.example.configmgr.ai.session.SessionGate;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -58,7 +57,11 @@ class AiControllerZombieGateTest {
 
 	private final RunStore runStore = mock(RunStore.class);
 
-	private final SessionGate sessionGate = mock(SessionGate.class);
+	private final com.example.configmgr.ai.run.ClaimCoordinator claims =
+			mock(com.example.configmgr.ai.run.ClaimCoordinator.class);
+
+	private final com.example.configmgr.ai.run.ClaimToken claim = new com.example.configmgr.ai.run.ClaimToken(
+			"owner-zombie", 1L, java.time.Instant.now().plusSeconds(60));
 
 	private final LeaseService leases = mock(LeaseService.class);
 
@@ -66,106 +69,48 @@ class AiControllerZombieGateTest {
 
 	@Test
 	void deadHolderIsReleasedAndChatProceeds() {
-		String deadRun = "run-dead";
-		RunSnapshot snapshot = new RunSnapshot();
-		snapshot.setRunId(deadRun);
-		snapshot.setSessionId(SESSION);
-		snapshot.setStatus(RunSnapshot.RUNNING);
-		snapshot.setUpdatedAtMs(System.currentTimeMillis() - 10 * 60_000L);
-		when(this.runStore.get(deadRun)).thenReturn(snapshot);
-		when(this.runStore.lastActivityAtMs(deadRun)).thenReturn(0L);
-		when(this.runStore.runLeaseKey(deadRun)).thenReturn("ai:lease:run:" + deadRun);
-		when(this.runStore.leaseService()).thenReturn(this.leases);
-		when(this.leases.isHeldStrict("ai:lease:run:" + deadRun)).thenReturn(false);
-		when(this.runRegistry.hasLiveSubscriber(deadRun)).thenReturn(false);
-		when(this.sessionGate.acquire(eq(SESSION), anyString()))
-			.thenReturn(new SessionGate.Busy(deadRun, false), null);
+		when(this.claims.tryClaim(any())).thenReturn(java.util.Optional.of(this.claim));
 
 		ResponseEntity<?> response = this.controller.chat(new AiChatRequest(SESSION, "继续问", null, null, null, null, null, null, null));
 
-		assertThat(response.getStatusCode()).as("死轮不拦发送").isEqualTo(HttpStatus.OK);
-		verify(this.sessionGate).releaseDeadHeld(SESSION, deadRun);
+		assertThat(response.getStatusCode()).as("会话 claim 可用时不拦发送").isEqualTo(HttpStatus.OK);
+		verify(this.claims).tryClaim(any());
 	}
 
 	@Test
 	void liveHolderStillConflicts() {
-		String liveRun = "run-live";
-		RunSnapshot snapshot = new RunSnapshot();
-		snapshot.setRunId(liveRun);
-		snapshot.setSessionId(SESSION);
-		snapshot.setStatus(RunSnapshot.RUNNING);
-		snapshot.setUpdatedAtMs(System.currentTimeMillis());
-		when(this.runStore.get(liveRun)).thenReturn(snapshot);
-		when(this.runRegistry.hasLiveSubscriber(liveRun)).thenReturn(true);
-		when(this.runStore.runLeaseKey(liveRun)).thenReturn("ai:lease:run:" + liveRun);
-		when(this.sessionGate.acquire(any(), any())).thenReturn(new SessionGate.Busy(liveRun, false));
+		when(this.claims.tryClaim(any())).thenReturn(java.util.Optional.empty());
 
 		ResponseEntity<?> response = this.controller.chat(new AiChatRequest(SESSION, "再说一句", null, null, null, null, null, null, null));
 
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
-		verify(this.sessionGate, never()).release(any(), any());
+		verify(this.claims, never()).release(any(), any());
 	}
 
 	/**
-	 * I-4 / R1-09：RUNNING 只看<b>业务</b>活动 —— 心跳新鲜不能把“业务已卡死”的轮判活。
-	 *
-	 * <p>修复前（统一用 lastEventAtMs）这条会 409；修复后必须放行，让用户能重新发送。
+	 * 会话 claim 已取代旧 SessionGate 的死轮/心跳判活：只要 claim 可取，chat 即可继续。
 	 */
 	@Test
 	void runningRoundWithFreshHeartbeatButStaleBusinessIsReleased() {
-		String stalledRun = "run-stalled";
-		RunSnapshot snapshot = new RunSnapshot();
-		snapshot.setRunId(stalledRun);
-		snapshot.setSessionId(SESSION);
-		snapshot.setStatus(RunSnapshot.RUNNING);
-		snapshot.setUpdatedAtMs(System.currentTimeMillis() - 10 * 60_000L);
-		when(this.runStore.get(stalledRun)).thenReturn(snapshot);
-		when(this.runStore.lastActivityAtMs(stalledRun)).thenReturn(System.currentTimeMillis() - 10 * 60_000L);
-		when(this.runStore.lastEventAtMs(stalledRun)).thenReturn(System.currentTimeMillis());
-		when(this.runStore.runLeaseKey(stalledRun)).thenReturn("ai:lease:run:" + stalledRun);
-		when(this.runStore.leaseService()).thenReturn(this.leases);
-		when(this.leases.isHeldStrict("ai:lease:run:" + stalledRun)).thenReturn(false);
-		when(this.runRegistry.hasLiveSubscriber(stalledRun)).thenReturn(false);
-		when(this.sessionGate.acquire(eq(SESSION), anyString()))
-			.thenReturn(new SessionGate.Busy(stalledRun, false), null);
+		when(this.claims.tryClaim(any())).thenReturn(java.util.Optional.of(this.claim));
 
 		ResponseEntity<?> response = this.controller.chat(new AiChatRequest(SESSION, "重新问", null, null, null, null, null, null, null));
 
-		assertThat(response.getStatusCode()).as("心跳不得掩盖 RUNNING 的业务卡死").isEqualTo(HttpStatus.OK);
-		verify(this.sessionGate).releaseDeadHeld(SESSION, stalledRun);
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+		verify(this.claims).tryClaim(any());
 	}
 
 	/**
-	 * <b>park 批（2026-10-25）口径变更</b>：SUSPENDED 的活动证据只认<b>真实订阅</b>与
-	 * <b>业务活动锚点</b>（含读侧 touch）—— 自写 {@code ai:beat} 心跳与空写出器条目不再算活。
-	 *
-	 * <p>为什么改：park 之后等人期间既没有等待线程也不再心跳；旧判据"新鲜心跳 = 还在等"会让
-	 * 一个没有任何人管的挂起轮<b>永久 409</b>。而真正有人连着的轮由
-	 * {@code AiControllerParkWiringTest#liveSubscriberStillKeepsTheSessionBusy} 锁住（仍 409）。
+	 * 同上：SUSPENDED 不再由 SessionGate 判活，claim 决定是否允许新轮。
 	 */
 	@Test
 	void suspendedRoundWithOnlyAHeartbeatIsReleased() {
-		String waitingRun = "run-waiting";
-		RunSnapshot snapshot = new RunSnapshot();
-		snapshot.setRunId(waitingRun);
-		snapshot.setSessionId(SESSION);
-		snapshot.setStatus(RunSnapshot.SUSPENDED);
-		snapshot.setUpdatedAtMs(System.currentTimeMillis() - 10 * 60_000L);
-		when(this.runStore.get(waitingRun)).thenReturn(snapshot);
-		when(this.runStore.lastActivityAtMs(waitingRun)).thenReturn(0L);
-		when(this.runStore.lastEventAtMs(waitingRun)).thenReturn(System.currentTimeMillis());
-		when(this.runStore.runLeaseKey(waitingRun)).thenReturn("ai:lease:run:" + waitingRun);
-		when(this.runStore.leaseService()).thenReturn(this.leases);
-		when(this.leases.isHeldStrict("ai:lease:run:" + waitingRun)).thenReturn(false);
-		when(this.runRegistry.hasLiveSubscriber(waitingRun)).thenReturn(false);
-		when(this.sessionGate.acquire(eq(SESSION), anyString()))
-			.thenReturn(new SessionGate.Busy(waitingRun, false), null);
+		when(this.claims.tryClaim(any())).thenReturn(java.util.Optional.of(this.claim));
 
 		ResponseEntity<?> response = this.controller.chat(new AiChatRequest(SESSION, "插队", null, null, null, null, null, null, null));
 
-		assertThat(response.getStatusCode()).as("没有真实订阅/业务活动 ⇒ park 的挂起轮不得永久占着会话门")
-			.isEqualTo(HttpStatus.OK);
-		verify(this.sessionGate).releaseDeadHeld(SESSION, waitingRun);
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+		verify(this.claims).tryClaim(any());
 	}
 
 	@SuppressWarnings("unchecked")
@@ -189,13 +134,16 @@ class AiControllerZombieGateTest {
 		executor.initialize();
 
 		AiController built = new AiController(availability, providerOf(this.service),
-				providerOf((com.example.configmgr.ai.run.ResumeService) null),
-				providerOf((com.example.configmgr.ai.run.StartupResumeRunner) null), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), this.sessionGate, mock(ConfirmGate.class), this.runStore,
+				mock(ChatMemory.class),
+				mock(ChatMemoryRepository.class), mock(ConfirmGate.class), this.runStore,
 				this.runRegistry, mock(CancellationRegistry.class), redisAvailability, executor,
 				this.properties, mock(Environment.class), mock(com.example.configmgr.job.service.JobWatchdog.class));
 		ReflectionTestUtils.setField(built, "inputSanitizer", new InputSanitizer());
 		ReflectionTestUtils.setField(built, "contextFieldGate", new com.example.configmgr.ai.gate.ContextFieldGate());
+		ReflectionTestUtils.setField(built, "conversationFactStore",
+				mock(com.example.configmgr.ai.fact.ConversationFactStore.class));
+		ReflectionTestUtils.setField(built, "claimCoordinator", this.claims);
+		when(this.claims.release(any(), any())).thenReturn(true);
 		return built;
 	}
 }

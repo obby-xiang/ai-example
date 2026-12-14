@@ -20,18 +20,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 /**
- * <b>确认门的进程内表按「身份 + runId（+ toolCallId）」分条</b>。
+ * <b>确认门的进程内表按「身份 + runId」分条</b>。
  *
- * <h2>缺陷形态</h2>
- * 旧键是裸 {@code runId|toolCallId}（以及裸 runId 的挂起起点/重派发计数）：
- * <ul>
- * <li>A 挂起等卡时，B 的同名轮次被 {@code hasActiveLatch} 判成"本进程有人在等" ⇒ B 的死卡兜底
- *     <b>永不触发</b>（{@code ACTIVE_LATCH_IN_PROCESS}），B 永久停在 SUSPENDED；</li>
- * <li>B 的 {@code disarm}/{@code signal} 会命中 A 的闸门（回收或唤醒别人的等待）；</li>
- * <li>挂起起点与重派发预算共用一份（A 的 {@code suspendMs} 记到 B 头上，A 的失败次数吃光 B 的预算）。</li>
- * </ul>
- *
- * <p>本类钉住：闸门的前缀扫描、预登记回收、唤醒、挂起起点、重派发计数都只在本身份内生效。
+ * <p>挂起起点与重派发预算必须只在本身份内生效：A 的失败次数不能吃光 B 的预算，
+ * B 的轮终态清理也不能清掉 A 的重派发计数。
  */
 class ConfirmGateIdentityIsolationTest {
 
@@ -55,59 +47,57 @@ class ConfirmGateIdentityIsolationTest {
 			this.beacon, List.of());
 
 	@Test
-	void latchesAndSuspensionTablesAreScopedToIdentityPlusRunId() {
-		as(A, () -> {
-			this.gate.arm(RUN_ID, List.of(TOOL_CALL_ID));
-			return null;
-		});
-
-		assertThat(as(A, () -> this.gate.hasActiveLatch(RUN_ID))).isTrue();
-		assertThat(as(B, () -> this.gate.hasActiveLatch(RUN_ID)))
-			.as("A 的等待闸门不得让 B 的同名轮次被判成'本进程有人在等'（B 的死卡兜底会被永久挡住）")
-			.isFalse();
-		assertThat(this.gate.pendingGates()).as("诊断面仍是本进程总闸门数").isEqualTo(1);
-
-		as(B, () -> {
-			this.gate.disarm(RUN_ID, List.of(TOOL_CALL_ID));
-			return null;
-		});
-		assertThat(as(A, () -> this.gate.hasActiveLatch(RUN_ID))).as("B 的 disarm 不得回收 A 的预登记闸门")
-			.isTrue();
-		assertThat(as(B, () -> this.gate.signal(RUN_ID, TOOL_CALL_ID))).as("B 的信号不得命中 A 的闸门")
-			.isFalse();
-
-		assertThat(suspensionKeys()).as("A 的挂起起点记在 A 自己的键下").hasSize(1)
-			.allSatisfy(key -> assertThat(key).contains("1:101").contains(RUN_ID));
-		as(B, () -> {
-			this.gate.arm(RUN_ID, List.of(TOOL_CALL_ID));
-			return null;
-		});
-		assertThat(suspensionKeys()).as("B 的挂起起点是另一条，不覆盖 A 的").hasSize(2);
-	}
-
-	@Test
-	void dispatchRetryBudgetIsClearedOnlyForTheCallingIdentity() {
+	void runScopedMapsAreClearedOnlyForTheCallingIdentityAndIdempotent() {
 		@SuppressWarnings("unchecked")
 		Map<String, AtomicInteger> retries = (Map<String, AtomicInteger>) internal("dispatchRetries");
+		@SuppressWarnings("unchecked")
+		Map<String, Object> pending = (Map<String, Object>) internal("pendingContinuations");
+		@SuppressWarnings("unchecked")
+		Map<String, Object> inflight = (Map<String, Object>) internal("inflightContinuations");
 		String keyA = LocalRunKey.of(A, RUN_ID);
-		retries.put(keyA, new AtomicInteger(3));
-
-		as(B, () -> {
-			this.gate.clearRunState(RUN_ID);
-			return null;
-		});
-		assertThat(retries).as("B 的轮终态清理不得清掉 A 的重派发计数").containsKey(keyA);
+		String keyB = LocalRunKey.of(B, RUN_ID);
+		seed(retries, pending, inflight, keyA);
+		seed(retries, pending, inflight, keyB);
 
 		as(A, () -> {
 			this.gate.clearRunState(RUN_ID);
 			return null;
 		});
-		assertThat(retries).as("A 的清理只摘 A 的那条").doesNotContainKey(keyA);
+		assertThat(retries).as("A 的清理只摘 A 的重派发计数").doesNotContainKey(keyA);
+		assertThat(pending).as("A 的清理只摘 A 的待触发").doesNotContainKey(keyA);
+		assertThat(inflight).as("A 的清理只摘 A 的已受理驱动").doesNotContainKey(keyA);
+		assertThat(retries).as("A 的清理不得清掉 B 的重派发计数").containsKey(keyB);
+		assertThat(pending).as("A 的清理不得清掉 B 的待触发").containsKey(keyB);
+		assertThat(inflight).as("A 的清理不得清掉 B 的已受理驱动").containsKey(keyB);
+
+		as(A, () -> {
+			this.gate.clearRunState(RUN_ID);
+			return null;
+		});
+		assertThat(retries).as("重复清理必须幂等").containsKey(keyB);
+
+		as(B, () -> {
+			this.gate.clearRunState(RUN_ID);
+			return null;
+		});
+		assertThat(retries).as("B 的清理只摘 B 的三张表条目").doesNotContainKey(keyB);
+		assertThat(pending).doesNotContainKey(keyB);
+		assertThat(inflight).doesNotContainKey(keyB);
+
+		as(B, () -> {
+			this.gate.clearRunState(RUN_ID);
+			return null;
+		});
+		assertThat(retries).as("B 重复清理幂等").isEmpty();
+		assertThat(pending).isEmpty();
+		assertThat(inflight).isEmpty();
 	}
 
-	@SuppressWarnings("unchecked")
-	private java.util.Set<String> suspensionKeys() {
-		return ((Map<String, Long>) internal("suspensionStartedAtMs")).keySet();
+	private static void seed(Map<String, AtomicInteger> retries, Map<String, Object> pending,
+			Map<String, Object> inflight, String key) {
+		retries.put(key, new AtomicInteger(3));
+		pending.put(key, new Object());
+		inflight.put(key, new Object());
 	}
 
 	private Object internal(String field) {

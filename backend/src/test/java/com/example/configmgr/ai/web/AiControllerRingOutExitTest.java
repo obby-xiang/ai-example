@@ -13,7 +13,6 @@ import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SecurityEvents;
 import com.example.configmgr.ai.run.SseChatEmitter;
-import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.common.ErrorCodes;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -73,7 +72,7 @@ class AiControllerRingOutExitTest {
 	void ringOutFailureEmitsSseErrorWithAiRunFailed() {
 		doThrow(new IllegalStateException("环外异常（模拟），例如压缩/记忆写/取模型抛错"))
 			.when(this.service)
-			.chat(anyString(), any(AiChatRequest.class), eq(this.out));
+			.chatWithContext(any(), any(AiChatRequest.class), eq(this.out));
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 
 		var response = this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null, null));
@@ -88,7 +87,7 @@ class AiControllerRingOutExitTest {
 	void ringOutStateUnavailableKeepsTheStableRedisErrorCode() {
 		doThrow(new com.example.configmgr.common.AiStateUnavailableException("lease unavailable"))
 			.when(this.service)
-			.chat(anyString(), any(AiChatRequest.class), eq(this.out));
+			.chatWithContext(any(), any(AiChatRequest.class), eq(this.out));
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 
 		var response = this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null, null));
@@ -101,7 +100,7 @@ class AiControllerRingOutExitTest {
 	@Test
 	void ringOutFailureIsSkippedWhenThisDriveAlreadyArchivedATerminal() {
 		doThrow(new IllegalStateException("环外异常（模拟）")).when(this.service)
-			.chat(anyString(), any(AiChatRequest.class), eq(this.out));
+			.chatWithContext(any(), any(AiChatRequest.class), eq(this.out));
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.out.terminalFrameArchivedSinceDriveStart()).thenReturn(Boolean.TRUE);
 
@@ -115,7 +114,7 @@ class AiControllerRingOutExitTest {
 	@Test
 	void outsideTurnErrorCarriesOutboxHistoryFlags() {
 		doThrow(new IllegalStateException("环外异常（模拟）")).when(this.service)
-			.chat(anyString(), any(AiChatRequest.class), eq(this.out));
+			.chatWithContext(any(), any(AiChatRequest.class), eq(this.out));
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 		RunSnapshot running = new RunSnapshot();
 		running.setRunId("run-outside-flags");
@@ -139,7 +138,7 @@ class AiControllerRingOutExitTest {
 	@Test
 	void outsideTurnErrorIsStillSentWhenCommitFails() {
 		doThrow(new IllegalStateException("环外异常（模拟）")).when(this.service)
-			.chat(anyString(), any(AiChatRequest.class), eq(this.out));
+			.chatWithContext(any(), any(AiChatRequest.class), eq(this.out));
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 		RunSnapshot running = new RunSnapshot();
 		running.setRunId("run-outside-commit-fail");
@@ -174,8 +173,6 @@ class AiControllerRingOutExitTest {
 		when(availability.isAvailable()).thenReturn(true);
 		RedisAvailability redisAvailability = mock(RedisAvailability.class);
 		when(redisAvailability.isAvailable()).thenReturn(true);
-		SessionGate sessionGate = mock(SessionGate.class);
-		when(sessionGate.acquire(any(), any())).thenReturn(null);
 		when(this.runRegistry.of(any())).thenReturn(this.out);
 
 		ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
@@ -185,14 +182,23 @@ class AiControllerRingOutExitTest {
 		executor.initialize();
 
 		AiController built = new AiController(availability, providerOf(this.service),
-				providerOf((com.example.configmgr.ai.run.ResumeService) null),
-				providerOf((com.example.configmgr.ai.run.StartupResumeRunner) null), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), sessionGate, mock(ConfirmGate.class), this.runStore,
+				mock(ChatMemory.class),
+				mock(ChatMemoryRepository.class), mock(ConfirmGate.class), this.runStore,
 				this.runRegistry, this.cancellations, redisAvailability, executor, this.properties,
 				mock(Environment.class), mock(com.example.configmgr.job.service.JobWatchdog.class));
 		ReflectionTestUtils.setField(built, "inputSanitizer", new InputSanitizer());
 		ReflectionTestUtils.setField(built, "contextFieldGate", new ContextFieldGate());
 		ReflectionTestUtils.setField(built, "securityEvents", new SecurityEvents());
+		com.example.configmgr.ai.fact.ConversationFactStore facts =
+				mock(com.example.configmgr.ai.fact.ConversationFactStore.class);
+		com.example.configmgr.ai.run.ClaimCoordinator claims =
+				mock(com.example.configmgr.ai.run.ClaimCoordinator.class);
+		ReflectionTestUtils.setField(built, "conversationFactStore", facts);
+		ReflectionTestUtils.setField(built, "claimCoordinator", claims);
+		when(claims.tryClaim(any())).thenReturn(java.util.Optional.of(
+				new com.example.configmgr.ai.run.ClaimToken("owner-ring", 1L,
+						java.time.Instant.now().plusSeconds(60))));
+		when(claims.release(any(), any())).thenReturn(true);
 		return built;
 	}
 

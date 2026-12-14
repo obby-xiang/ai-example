@@ -8,12 +8,22 @@ import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.gate.SpToolCallingManagerTestFactory;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
 import com.example.configmgr.ai.history.TranscriptEntry;
+import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.projection.ModelProjection;
+import com.example.configmgr.ai.projection.ProjectionMessage;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.ClaimCoordinator;
+import com.example.configmgr.ai.run.FakeLeaseRedis;
+import com.example.configmgr.ai.run.FakeRenewScheduler;
+import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ResilientChatService;
-import com.example.configmgr.ai.run.ResumeService;
+import com.example.configmgr.ai.run.RecoveryCoordinator;
+import com.example.configmgr.ai.run.RecoveryExecutionResult;
+import com.example.configmgr.ai.run.RecoveryViewMapper;
 import com.example.configmgr.ai.run.RunParkedException;
+import com.example.configmgr.ai.run.UiSnapshotTestWiring;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
@@ -39,6 +49,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -46,7 +57,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -75,13 +89,45 @@ class ParkToolStartOrderConformanceTest {
 
 	private static final String[] CALLS = { "call-form-1", "call-form-2" };
 
-	private final InMemoryRunStore store = new InMemoryRunStore();
+	private final InMemoryRunStore store = new InMemoryRunStore() {
+		@Override
+		public void putPending(String runId, PendingToolCall pending,
+				com.example.configmgr.ai.run.ClaimToken claim) {
+			putPending(runId, pending);
+		}
+
+		@Override
+		public com.example.configmgr.ai.run.RunStore.DecisionClaim tryApplyDecision(String runId,
+				PendingToolCall pending, com.example.configmgr.ai.run.ClaimToken claim) {
+			return tryApplyDecision(runId, pending);
+		}
+
+		@Override
+		public com.example.configmgr.ai.run.RunStore.DecisionClaim tryRepairDecision(String runId,
+				PendingToolCall pending, String expectedGuard,
+				com.example.configmgr.ai.run.ClaimToken claim) {
+			return tryRepairDecision(runId, pending, expectedGuard);
+		}
+
+		@Override
+		public com.example.configmgr.ai.run.RunStore.DecisionClaim tryApplyClaimedFrontendResult(
+				String runId, PendingToolCall pending, String claimantId, String executionToken,
+				com.example.configmgr.ai.run.ClaimToken claim) {
+			return tryApplyDecision(runId, pending);
+		}
+	};
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
 	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 
 	private final AiProperties properties = new AiProperties();
+
+	private final ClaimCoordinator gateClaims = mock(ClaimCoordinator.class);
+
+	private final com.example.configmgr.ai.run.ClaimToken gateToken =
+			new com.example.configmgr.ai.run.ClaimToken("gate-owner", 1L,
+					java.time.Instant.now().plusSeconds(60));
 
 	private final ToolRegistry toolRegistry = mock(ToolRegistry.class);
 
@@ -90,6 +136,8 @@ class ParkToolStartOrderConformanceTest {
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
 	private RequestContextUtils.SafeCloseable identity;
+
+	private final AtomicReference<String> completionOutcome = new AtomicReference<>();
 
 	/** 真编解码（续跑要按快照 messageJson 重建历史；mock 会返回 null 让续跑链断掉）。 */
 	private final MessageJsonCodec codec = new MessageJsonCodec();
@@ -112,6 +160,11 @@ class ParkToolStartOrderConformanceTest {
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
+		when(this.gateClaims.tryClaim(org.mockito.ArgumentMatchers.any(
+				com.example.configmgr.ai.run.ClaimRequest.class)))
+				.thenReturn(java.util.Optional.of(this.gateToken));
+		when(this.gateClaims.release(anyString(),
+				any(com.example.configmgr.ai.run.ClaimToken.class))).thenReturn(true);
 		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.channelOf("generative_form")).thenReturn(ToolMeta.Channel.FRONTEND);
@@ -215,8 +268,8 @@ class ParkToolStartOrderConformanceTest {
 	 * <b>F7：park → 两张卡都回灌 → 真续跑链路不得再发一次 {@code tool_start}</b>。
 	 *
 	 * <p>帧序契约要求每张卡恰一条 {@code tool_start}。park 批把 start 前置到了挂起公告之后，
-	 * 续跑侧（{@link ResumeService} → {@code resolvePending}）只结算条目、不执行也不发 start ——
-	 * 本用例用<b>真</b> {@link SpToolCallingManager} + 真 {@link ResumeService} + 真写出器把这条
+	 * 续跑侧（{@link RecoveryCoordinator#executeContinuation} → {@code resolvePending}）只结算条目、
+	 * 不执行也不发 start —— 本用例用<b>真</b> {@link SpToolCallingManager} + 真写出器把这条
 	 * 不变量锁住（不是"按构造推断"）。
 	 */
 	@Test
@@ -245,12 +298,12 @@ class ParkToolStartOrderConformanceTest {
 		this.fixture.seedHistory(SESSION_ID,
 				List.of(new org.springframework.ai.chat.messages.UserMessage("park")));
 
-		ResumeService service = new ResumeService(this.store, this.registry, this.codec, this.chatService, manager,
-				this.executor, this.properties, this.cancellations,
-				new ToolResultLimiter(this.properties));
-		ResumeService.ResumeResult result = service.resume(RUN_ID);
+		RecoveryExecutionResult result = coordinator(manager)
+			.executeContinuation(SESSION_ID, RUN_ID, RecoveryCoordinator.ContinuationCause.FRONTEND_RESULT,
+					"dispatch-conformance");
 
-		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+		assertThat(result.outcome()).isEqualTo("DISPATCHED");
+		assertThat(this.completionOutcome.get()).as("真实完成回调").isEqualTo("CONTINUED");
 		verify(this.chatService).driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any(),
 				any(SseChatEmitter.class));
 		List<Map<String, Object>> events = this.store.events(RUN_ID);
@@ -262,14 +315,47 @@ class ParkToolStartOrderConformanceTest {
 				.as("续跑不得重发请求帧（卡 %s）", callId)
 				.isEqualTo(1);
 		}
-		assertThat(this.store.get(RUN_ID).getInFlightToolCalls())
-			.as("续跑结算后不再有 in-flight 条目")
-			.isEmpty();
+		assertThat(this.store.pendingsLenient(RUN_ID))
+			.extracting(PendingToolCall::getStatus)
+			.as("真实 resolvePending 后两张卡都是终态，续跑不得再改结算结局")
+			.containsOnly(PendingToolCall.FRONTEND_RESULT);
+	}
+
+	private RecoveryCoordinator coordinator(SpToolCallingManager tools) {
+		FakeLeaseRedis leaseRedis = new FakeLeaseRedis();
+		LeaseService leases = new LeaseService(leaseRedis.redis, this.properties, new FakeRenewScheduler(), "inst-c");
+		ConversationFactStore facts = mock(ConversationFactStore.class);
+		when(facts.ownerAccess(SESSION_ID)).thenReturn(ConversationFactStore.OwnerAccess.OWNED);
+		ClaimCoordinator claims = new ClaimCoordinator(leases, facts, System::currentTimeMillis);
+		com.example.configmgr.ai.run.RunStore runs = spy(this.store);
+		doReturn(true).when(runs).isWritePermitted(anyString(), any(com.example.configmgr.ai.run.ClaimToken.class),
+				anyString());
+		doReturn(null).when(runs).registerExecutionContext(any());
+		doNothing().when(runs).clearExecutionContext(anyString(), any());
+		when(this.chatService.emitterFor(RUN_ID)).thenReturn(this.registry.of(RUN_ID));
+		UiSnapshotTestWiring.stubProjection(this.chatService, new ModelProjection("SYSTEM",
+				List.of(new ProjectionMessage("user", "park")), List.of()));
+		doAnswer(invocation -> {
+			String runId = invocation.getArgument(0);
+			for (PendingToolCall pending : this.store.pendingsLenient(runId)) {
+				if (pending != null && pending.resolved()) {
+					tools.resolvePending(runId, prompt(), pending);
+				}
+			}
+			return null;
+		}).when(this.chatService).driveResumed(anyString(), anyString(), any(AiContext.class), any(), any());
+		RecoveryCoordinator coordinator = new RecoveryCoordinator(facts, runs, new RecoveryViewMapper(),
+				RecoveryViewMapper.NO_RESULT_VIEW, claims, tools, this.chatService);
+		coordinator.setDriveExecutor(Runnable::run);
+		coordinator.setDriveCompletionListener((conversationId, completedRunId, tenantId, userId, cause,
+				dispatchId, outcome) -> this.completionOutcome.set(outcome));
+		return coordinator;
 	}
 
 	private SpToolCallingManager manager() {
 		ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
 				List.of());
+		gate.setClaimCoordinator(this.gateClaims);
 		return SpToolCallingManagerTestFactory.create(this.store, this.registry, gate, this.toolRegistry, this.codec, this.beacon,
 				this.cancellations, new ToolResultLimiter(this.properties), List.of());
 	}

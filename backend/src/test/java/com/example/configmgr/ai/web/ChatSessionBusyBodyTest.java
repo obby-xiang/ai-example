@@ -11,7 +11,6 @@ import com.example.configmgr.ai.run.ResilientChatService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
-import com.example.configmgr.ai.session.SessionGate;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -49,7 +48,14 @@ class ChatSessionBusyBodyTest {
 
 	private final RunRegistry runRegistry = mock(RunRegistry.class);
 
-	private final SessionGate sessionGate = mock(SessionGate.class);
+	private final com.example.configmgr.ai.fact.ConversationFactStore facts =
+			mock(com.example.configmgr.ai.fact.ConversationFactStore.class);
+
+	private final com.example.configmgr.ai.run.ClaimCoordinator claims =
+			mock(com.example.configmgr.ai.run.ClaimCoordinator.class);
+
+	private final com.example.configmgr.ai.run.ClaimToken claim = new com.example.configmgr.ai.run.ClaimToken(
+			"owner-busy", 1L, java.time.Instant.now().plusSeconds(60));
 
 	private final AiAvailability availability = mock(AiAvailability.class);
 
@@ -64,14 +70,15 @@ class ChatSessionBusyBodyTest {
 		when(this.availability.isAvailable()).thenReturn(true);
 		when(this.redisAvailability.isAvailable()).thenReturn(true);
 		when(this.runRegistry.of(any())).thenReturn(this.out);
-		when(this.sessionGate.acquire(any(), any())).thenReturn(null);
+		when(this.claims.tryClaim(any())).thenReturn(java.util.Optional.of(this.claim));
+		when(this.claims.release(any(), any())).thenReturn(true);
 		this.controller = controller();
 	}
 
 	@Test
 	@SuppressWarnings("unchecked")
 	void busyResponseCarriesTheRunIdWithoutReattachPath() {
-		when(this.sessionGate.acquire(any(), any())).thenReturn(new SessionGate.Busy("run-holder", true));
+		when(this.claims.tryClaim(any())).thenReturn(java.util.Optional.empty());
 
 		ResponseEntity<?> response = this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null, null));
 
@@ -80,8 +87,6 @@ class ChatSessionBusyBodyTest {
 		assertThat(body).isNotNull();
 		assertThat(body).containsEntry("code", "SESSION_BUSY")
 				.containsEntry("sessionId", SESSION)
-				.containsEntry("runId", "run-holder")
-				.containsEntry("degraded", true)
 				.doesNotContainKey("reattach");
 	}
 
@@ -112,8 +117,6 @@ class ChatSessionBusyBodyTest {
 	@Test
 	@SuppressWarnings("unchecked")
 	void nonBusyRequestCarriesNoBusyHints() {
-		when(this.sessionGate.acquire(any(), any())).thenReturn(null);
-
 		ResponseEntity<?> response = this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null, null));
 
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -128,9 +131,8 @@ class ChatSessionBusyBodyTest {
 		executor.setQueueCapacity(256);
 		executor.initialize();
 		AiController built = new AiController(this.availability, providerOf(this.service),
-				providerOf((com.example.configmgr.ai.run.ResumeService) null),
-				providerOf((com.example.configmgr.ai.run.StartupResumeRunner) null), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), this.sessionGate, mock(ConfirmGate.class), mock(RunStore.class),
+				mock(ChatMemory.class),
+				mock(ChatMemoryRepository.class), mock(ConfirmGate.class), mock(RunStore.class),
 				this.runRegistry, mock(CancellationRegistry.class), this.redisAvailability, executor,
 				this.properties, mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));
@@ -138,6 +140,8 @@ class ChatSessionBusyBodyTest {
 		ReflectionTestUtils.setField(built, "contextFieldGate", new com.example.configmgr.ai.gate.ContextFieldGate());
 		ReflectionTestUtils.setField(built, "securityEvents", new com.example.configmgr.ai.run.SecurityEvents());
 		ReflectionTestUtils.setField(built, "aiConfigService", this.aiConfigService);
+		ReflectionTestUtils.setField(built, "conversationFactStore", this.facts);
+		ReflectionTestUtils.setField(built, "claimCoordinator", this.claims);
 		return built;
 	}
 

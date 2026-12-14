@@ -23,7 +23,7 @@ import java.util.Objects;
  * </ol>
  *
  * <p>
- * 判据必须与 {@code ResumeService} 的僵尸接管同源（都是"无活动 + 无租约"），否则会出现
+ * 判据必须与 {@code RecoveryCoordinator} 的僵尸收口同源（都是"无活动 + 无租约"），否则会出现
  * "会话门放行、续跑器又接管"的双跑。
  */
 public final class RunLiveness {

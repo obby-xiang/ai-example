@@ -61,7 +61,7 @@ import static org.mockito.Mockito.when;
  * <ol>
  * <li>已决的确认门条目 → <b>不发</b> {@code confirm_request}、<b>不收流</b>，直接返回既有决策；</li>
  * <li>已决的前端工具条目 → <b>不发</b> {@code frontend_tool_request}，直接用既有 {@code resultText}；</li>
- * <li>已决分支不把预登记闸门留在 {@code latches} 里（否则本进程死卡兜底被挡住）；</li>
+ * <li>已决分支不补发请求帧、不收流（进程内已无等待闸门）；</li>
  * <li><b>M-1（2026-10-21 收口修）</b>「读时 PENDING、置位写前被另一实例决策」的跨进程窗口：
  * 写后复判同样按已决消费（不发帧、不断流、归还闸门）。</li>
  * </ol>
@@ -113,8 +113,6 @@ class ConfirmGateResolvedSkipTest {
 		FrameWire wire = FrameWire.attachTo(this.out);
 		// 预置：该条目已被人决策（另一页签 / 旧客户端在请求帧之外提前提交），循环随后才走到它
 		this.store.putPending(RUN_ID, decided("call-1", PendingToolCall.KIND_CONFIRM, PendingToolCall.APPROVED, null));
-		// 预登记闸门（真实路径由 SpToolCallingManager 在 suspended 帧之前 arm）
-		this.gate.arm(RUN_ID, List.of("call-1"));
 
 		PendingToolCall resolved = this.gate.awaitDecision(RUN_ID, pending("call-1", PendingToolCall.KIND_CONFIRM));
 
@@ -123,8 +121,6 @@ class ConfirmGateResolvedSkipTest {
 		assertThat(this.store.archivedTypes(RUN_ID)).doesNotContain("confirm_request");
 		// 断连点也跟着跳过：本来就没有"待卡送达"的连接
 		assertThat(this.out.subscriberCount()).as("已决条目不得收流").isEqualTo(1);
-		// 闸门不残留（下一张卡的 arm/await 与死卡兜底判据不被污染）
-		assertThat(this.gate.hasActiveLatch(RUN_ID)).isFalse();
 	}
 
 	@Test
@@ -185,7 +181,6 @@ class ConfirmGateResolvedSkipTest {
 		ConfirmGate racingGate = new ConfirmGate(racingStore, this.registry, new AiProperties(), this.cancellations,
 				this.beacon, List.of());
 		FrameWire wire = FrameWire.attachTo(this.out);
-		racingGate.arm(RUN_ID, List.of("call-x"));
 
 		// 放在守护线程里跑：**回归形态是"挂死"而不是断言失败**（旧实现照常发帧后无限等一个永远不会
 		// 再来的决策），用 join 超时把它变回可判定的失败，避免 CI 挂住。
@@ -201,7 +196,6 @@ class ConfirmGateResolvedSkipTest {
 			.isEqualTo(PendingToolCall.APPROVED);
 		assertThat(wire.types()).as("写后复判：已决不得补发请求帧").doesNotContain("confirm_request");
 		assertThat(this.out.subscriberCount()).as("已决不得收流").isEqualTo(1);
-		assertThat(racingGate.hasActiveLatch(RUN_ID)).as("已决分支归还预登记闸门").isFalse();
 	}
 
 	// ── 辅助 ────────────────────────────────────────────────────────────────
@@ -249,7 +243,7 @@ class ConfirmGateResolvedSkipTest {
 		return new ChatResponse(List.of(new Generation(assistant)));
 	}
 
-	/** 已决条目：状态、结局文本与 resolvedAtMs 齐备（与 {@code submitDecision} 落库形态同形）。 */
+	/** 已决条目：状态、结局文本与 resolvedAtMs 齐备（与决策落库形态同形）。 */
 	private static PendingToolCall decided(String toolCallId, String kind, String status, String resultText) {
 		PendingToolCall pending = pending(toolCallId, kind);
 		pending.setStatus(status);

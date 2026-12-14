@@ -11,8 +11,9 @@ import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.ai.observe.RedisDegradation;
 import com.example.configmgr.ai.observe.SettlementObservationStore;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.ClaimCoordinator;
+import com.example.configmgr.ai.run.ClaimToken;
 import com.example.configmgr.ai.run.PendingToolCall;
-import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunParkedException;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
@@ -37,7 +38,6 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.core.HashOperations;
@@ -45,9 +45,11 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -127,13 +129,11 @@ class ParkSettlementOwnershipTest {
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
+	private final ClaimCoordinator claimCoordinator = mock(ClaimCoordinator.class);
+
+	private final ClaimToken claimToken = new ClaimToken("owner-park", 1L, Instant.now().plusSeconds(300));
+
 	private final FakeBlockingTool blockingTool = new FakeBlockingTool();
-
-	/** 派发面替身：本类不跑续跑，只钉"谁发结算行"。 */
-	private final ResumeService dispatchedResume = mock(ResumeService.class);
-
-	@SuppressWarnings("unchecked")
-	private final ObjectProvider<ResumeService> resumeProvider = mock(ObjectProvider.class);
 
 	/** 两个实例共享的"结算观测位"（= 共享一份 Redis 的跨实例仲裁面；进程内退化模式）。 */
 	private final SettlementObservationStore observations = new SettlementObservationStore();
@@ -158,6 +158,8 @@ class ParkSettlementOwnershipTest {
 		this.properties.getPark().setEnabled(true);
 		// 把前端回执超时推远：本类要测的是"park 之后谁结算"，不是"多久到期"
 		this.properties.getHitl().setFrontendToolTimeout(Duration.ofHours(1));
+		when(this.claimCoordinator.tryClaim(any())).thenReturn(Optional.of(this.claimToken));
+		when(this.claimCoordinator.release(anyString(), any(ClaimToken.class))).thenReturn(true);
 		when(this.cancellations.cancelState(anyString())).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
@@ -173,13 +175,11 @@ class ParkSettlementOwnershipTest {
 		snapshot.setUserId(1L);
 		snapshot.setContext(AiContext.of("export", "EXPORT", "EXPORT", 1L, Map.of()).toMap());
 		this.store.save(snapshot);
-		when(this.resumeProvider.getIfAvailable()).thenReturn(this.dispatchedResume);
-		when(this.dispatchedResume.resume(RUN_ID)).thenReturn(new ResumeService.ResumeResult(
-				ResumeService.Outcome.NOT_FOUND, Map.of("runId", RUN_ID)));
 		// 实例 A：一套 registry/gate/manager（首轮驱动方）
 		RunRegistry registryA = TestRunRegistryFactory.create(this.store, null);
 		this.gateA = new ConfirmGate(this.store, registryA, this.properties, this.cancellations, this.beacon,
-				List.of(), this.resumeProvider, Runnable::run);
+				List.of(), Runnable::run);
+		this.gateA.setClaimCoordinator(this.claimCoordinator);
 		this.gateA.setSettlementObservationStore(this.observations);
 		this.managerA = SpToolCallingManagerTestFactory.create(this.store, registryA, this.gateA, this.toolRegistry, this.codec,
 				this.beacon, this.cancellations, new ToolResultLimiter(this.properties), List.of());
@@ -187,7 +187,8 @@ class ParkSettlementOwnershipTest {
 		// 实例 B：共享同一份 store，但<b>没有</b> A 的进程内闸门 —— 与真实跨实例同形
 		RunRegistry registryB = TestRunRegistryFactory.create(this.store, null);
 		this.gateB = new ConfirmGate(this.store, registryB, this.properties, this.cancellations, this.beacon, List.of(),
-				this.resumeProvider, Runnable::run);
+				Runnable::run);
+		this.gateB.setClaimCoordinator(this.claimCoordinator);
 		this.gateB.setSettlementObservationStore(this.observations);
 	}
 
@@ -196,39 +197,6 @@ class ParkSettlementOwnershipTest {
 		this.identityScope.close();
 		this.traceLogger.detachAppender(this.appender);
 		AiTrace.clear();
-	}
-
-	/**
-	 * <b>I-1</b>：本批 {@code [backend_X, frontend_A]}；A 还在跑 backend_X 时，回灌落到<b>另一个实例</b>，
-	 * 随后 A 的批循环走到该卡并结算 —— 同一个 {@code toolCallId} 只能有一条 end、{@code readCalls} 只 +1。
-	 */
-	@Test
-	void crossInstanceDecisionDoesNotDoubleSettleWhenTheOriginLoopSettlesLater() throws Exception {
-		ExecutorService worker = Executors.newSingleThreadExecutor();
-		try {
-			Future<?> driving = submitWithIdentity(worker, () -> this.managerA.executeToolCalls(prompt(), response(
-					call(BACKEND_CALL, "blocking_tool"), call(FRONT_CALL_A, "download_export_files"))));
-			assertThat(this.blockingTool.entered.await(10, TimeUnit.SECONDS))
-				.as("复现前提：首轮已开始跑前序后端工具").isTrue();
-			assertThat(this.store.pending(RUN_ID, FRONT_CALL_A))
-				.as("复现前提：前端卡的请求帧已随整批前移公布（闸门已预登记）").isNotNull();
-
-			ConfirmGate.Submission submission = this.gateB.submitFrontendResult(RUN_ID, FRONT_CALL_A, AGG_TEXT,
-					"aie2e", false, "ok", null);
-			assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-			assertThat(submission.woke()).as("跨实例：B 没有 A 的闸门").isFalse();
-
-			this.blockingTool.release.countDown();
-			driving.get(20, TimeUnit.SECONDS);
-		}
-		finally {
-			this.blockingTool.release.countDown();
-			worker.shutdownNow();
-		}
-
-		assertThat(endsFor(FRONT_CALL_A)).as("同一个 toolCallId 只能一条 tool_call_end（跨实例不得两条）")
-			.hasSize(1);
-		assertThat(this.blockingTool.invocations.get()).as("前序后端工具恰执行一次").isEqualTo(1);
 	}
 
 	/**

@@ -121,66 +121,6 @@ class ConfirmGateFrontendTimeoutTextTest {
         }
     }
 
-    /**
-     * 确认门<b>不再超时</b>（裁决第 1 条）：观察窗口内一直未决（没有任何超时帧/决策帧），
-     * 人的决策一到就立即收敛为 {@code APPROVED}。
-     */
-    @Test
-    @DisplayName("确认门不再超时：长等不产生 timeout 帧，人一批准就收敛")
-    void confirmGateWaitsUntilHumanDecides() throws Exception {
-        ConfirmGate gate = gate(properties -> properties.getLease()
-                .setRenewInterval(Duration.ofMillis(1)));
-        PendingToolCall entry = pending(PendingToolCall.KIND_CONFIRM, "start_publish");
-        stubCommon(entry);
-
-        // 等待期续租按现行租约架构：等待方先 acquireFenced 取得租约，心跳拍再 isRenewed 续租。
-        LeaseService leases = mock(LeaseService.class);
-        // created=true：AcquireResult 的紧凑构造器会按 created 重写句柄；true 才能保持同一实例（same 断言）。
-        LeaseService.Lease waitingLease = new LeaseService.Lease("run-lease-key", 7L, "test-owner", true);
-        when(this.store.runLeaseKey(RUN_ID)).thenReturn("run-lease-key");
-        when(this.store.fenceKey(RUN_ID)).thenReturn("run-fence-key");
-        when(this.store.leaseService()).thenReturn(leases);
-        when(leases.acquireFenced(eq("run-lease-key"), eq("run-fence-key"), any(Duration.class), any()))
-                .thenReturn(new LeaseService.AcquireResult(LeaseService.AcquireOutcome.ACQUIRED, waitingLease, true));
-        when(leases.isRenewed(same(waitingLease), any(Duration.class))).thenReturn(true);
-
-        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newSingleThreadExecutor();
-        try {
-            java.util.concurrent.Future<PendingToolCall> awaited = pool.submit(() -> {
-                // pool 线程没有主线程身份；门内 LocalRunKey 需要 tenant/user，按测试统一身份补作用域。
-                try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
-                    return gate.awaitDecision(RUN_ID, entry);
-                }
-            });
-            Thread.sleep(CONFIRM_OBSERVE_MILLIS);
-            assertThat(awaited.isDone()).as("观察窗口内必须仍在等（确认门没有到期分支）").isFalse();
-            verify(this.emitter, org.mockito.Mockito.never())
-                    .confirmDecision(any(PendingToolCall.class), org.mockito.ArgumentMatchers.eq("timeout"),
-                            any(), org.mockito.ArgumentMatchers.anyLong());
-            // 心跳仍在跑，说明这是一条"活着的等待"而不是卡死；
-            // 续租走等待租约：同一份已获取的非空租约句柄至少被续一次。
-            verify(this.emitter, org.mockito.Mockito.atLeastOnce()).heartbeat(any());
-            verify(leases, org.mockito.Mockito.atLeastOnce())
-                    .acquireFenced(eq("run-lease-key"), eq("run-fence-key"), any(Duration.class), any());
-            verify(leases, org.mockito.Mockito.atLeastOnce()).isRenewed(same(waitingLease), any(Duration.class));
-
-            // 决策信号的 latch 键同样按 tenant/user 拼出：主线程提交也需同一测试身份作用域。
-            ConfirmGate.Submission submission;
-            try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
-                submission = gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "同意发布");
-            }
-            assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-
-            PendingToolCall resolved = awaited.get(5, java.util.concurrent.TimeUnit.SECONDS);
-            assertThat(resolved.getStatus()).isEqualTo(PendingToolCall.APPROVED);
-            // 确认卡帧不带到期时刻（前端因此不武装倒计时、不置灰按钮）
-            verify(this.emitter).confirmRequest(entry);
-        }
-        finally {
-            pool.shutdownNow();
-        }
-    }
-
     /** {@code generative_form}：同一路径、按工具名豁免 —— 即使前端工具上限只有 1s，表单也照样等。 */
     @Test
     @DisplayName("generative_form 不超时：前端工具上限 1s 也照样等用户填表")

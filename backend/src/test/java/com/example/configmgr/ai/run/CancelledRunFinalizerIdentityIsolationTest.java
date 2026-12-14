@@ -102,9 +102,9 @@ class CancelledRunFinalizerIdentityIsolationTest {
 			.isTrue();
 	}
 
-	private static ObjectProvider<ResumeService> provider() {
+	private static ObjectProvider<RecoveryCoordinator> provider() {
 		@SuppressWarnings("unchecked")
-		ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
+		ObjectProvider<RecoveryCoordinator> provider = mock(ObjectProvider.class);
 		return provider;
 	}
 

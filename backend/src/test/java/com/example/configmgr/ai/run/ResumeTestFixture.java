@@ -24,7 +24,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * ResumeService 测试的 B1/RCS 统一替身：mock RCS 的 projection/prompt/terminal 入口。
+ * 测试的 B1/RCS 统一替身：mock RCS 的 projection/prompt/terminal 入口。
  */
 public final class ResumeTestFixture {
 
@@ -59,7 +59,7 @@ public final class ResumeTestFixture {
     }
 
     /**
-     * 为外部包（如 ai.web）的 ResumeService 测试补 B1 投影替身；{@code buildProjection} 是
+     * 为外部包（如 ai.web）的 RecoveryCoordinator/ResilientChatService 测试补 B1 投影替身；{@code buildProjection} 是
      * {@code ai.run} 包内可见，只有本夹具能直接 stub。
      */
     public static void stubProjection(ResilientChatService chatService) {

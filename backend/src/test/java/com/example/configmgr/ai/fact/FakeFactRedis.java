@@ -57,6 +57,14 @@ public final class FakeFactRedis {
 
     volatile boolean dueRemoveReturnsZero;
 
+    /**
+     * 脚本<b>入口</b>的一次性注入点：在替身按标记执行脚本语义之前运行。
+     *
+     * <p>用途是把"Java 侧 claim 预检通过之后、Lua 真正执行之前"的接管确定性地插进来 ——
+     * 这条缝只能存在于两次 Redis 交互之间，真实环境靠网络/调度抖动复现。
+     */
+    volatile Runnable beforeScript;
+
     public final StringRedisTemplate redis = mock(StringRedisTemplate.class);
 
     private final HashOperations<String, Object, Object> hashOps = mock(HashOperations.class);
@@ -244,6 +252,11 @@ public final class FakeFactRedis {
         });
         when(this.redis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
                 .thenAnswer(invocation -> {
+                    Runnable hook = this.beforeScript;
+                    if (hook != null) {
+                        this.beforeScript = null;
+                        hook.run();
+                    }
                     Object[] all = invocation.getArguments();
                     Object[] args = java.util.Arrays.copyOfRange(all, 2, all.length);
                     return executeScript(invocation.getArgument(0), invocation.getArgument(1), args);
@@ -438,6 +451,10 @@ public final class FakeFactRedis {
     }
 
     private Long factAppend(List<String> keys, Object[] args) {
+        String expectedClaim = args.length > 10 ? String.valueOf(args[10]) : "-";
+        if (!"-".equals(expectedClaim) && !expectedClaim.equals(this.strings.get(keys.get(4)))) {
+            return -13L;
+        }
         String meta = keys.get(0);
         String turns = keys.get(1);
         String turnKey = keys.get(2);
@@ -558,6 +575,10 @@ public final class FakeFactRedis {
     }
 
     private Long factReplace(List<String> keys, Object[] args) {
+        String expectedClaim = args.length > 10 ? String.valueOf(args[10]) : "-";
+        if (!"-".equals(expectedClaim) && !expectedClaim.equals(this.strings.get(keys.get(4)))) {
+            return -13L;
+        }
         String meta = keys.get(0);
         String turns = keys.get(1);
         String turnKey = keys.get(2);
@@ -848,6 +869,10 @@ public final class FakeFactRedis {
     }
 
     private Long factPendingPut(List<String> keys, Object[] args) {
+        String expectedClaim = args.length > 7 ? String.valueOf(args[7]) : "-";
+        if (!"-".equals(expectedClaim) && !expectedClaim.equals(this.strings.get(keys.get(3)))) {
+            return -13L;
+        }
         if (exists(keys.get(2))) {
             return -1L;
         }
@@ -880,6 +905,10 @@ public final class FakeFactRedis {
     }
 
     private Long factPendingClose(List<String> keys, Object[] args) {
+        String expectedClaim = args.length > 6 ? String.valueOf(args[6]) : "-";
+        if (!"-".equals(expectedClaim) && !expectedClaim.equals(this.strings.get(keys.get(3)))) {
+            return -13L;
+        }
         if (exists(keys.get(2))) {
             return -1L;
         }
@@ -922,6 +951,10 @@ public final class FakeFactRedis {
      * 版本化卡关闭：与产品脚本同语义（owner/epoch/卡版本/PENDING/精确重放）。
      */
     private Long factPendingCloseVersioned(List<String> keys, Object[] args) {
+        String expectedClaim = args.length > 7 ? String.valueOf(args[7]) : "-";
+        if (!"-".equals(expectedClaim) && !expectedClaim.equals(this.strings.get(keys.get(3)))) {
+            return -13L;
+        }
         if (exists(keys.get(2))) {
             return -1L;
         }

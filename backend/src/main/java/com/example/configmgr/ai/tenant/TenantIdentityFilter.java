@@ -25,7 +25,7 @@ import java.util.Set;
  * <h2>纳入边界的范围</h2>
  * 覆盖<b>对话数据面</b>（{@code /api/ai} 与 {@code /api/ai/}）及任务业务面
  * （{@code /api/tasks} 与 {@code /api/tasks/}）。对话入口包括 chat/confirm/events/runs/history/session/
- * context/pending/feedback/cancel/表单，以及 startup-resume 的读取与手工扫描；任务入口包括人工导出启动。
+ * context/pending/feedback/cancel/表单，以及 runs/history 的读取；任务入口包括人工导出启动。
  * <b>默认受保护</b>，排除面只有两类：
  * <ul>
  * <li><b>精确路径</b>：{@code health}、{@code tools}、{@code tenants}。其<b>子路径不排除</b> ——
@@ -34,8 +34,8 @@ import java.util.Set;
  * （{@code AiConfigController} 的全部映射）。</li>
  * </ul>
  * 健康面/工具清单/身份目录不纳入，是因为它们不是对话数据，且前端必须在选身份之前就能读到目录。
- * {@code startup-resume}（读取报告 / 手工扫描）<b>在边界内</b>：两者都只处理<b>当前身份</b>的轮次，
- * 缺头即 400；应用启动时的自动扫描不经过 HTTP，仍在无身份线程上按每轮记录身份推进。
+ * runs/history/session 的读取与 confirm/continuation <b>在边界内</b>：它们只处理<b>当前身份</b>的轮次，
+ * 缺头即 400；恢复执行由会话 claim 与 run 记录身份约束，不经过无身份的 HTTP 扫描。
  *
  * <h2>为什么拒绝而不是补默认身份</h2>
  * "取不到就算 tenant=0"会让一次漏带请求头的调用读写到另一个身份的数据；这类跨身份错误
@@ -69,8 +69,8 @@ public class TenantIdentityFilter extends OncePerRequestFilter {
      * <b>数据</b>接口都会静默逃出身份边界。子路径默认仍受保护，新增路由必须显式分类。
      *
      * <p>
-     * {@code startup-resume}（读取报告 / 手工扫描）<b>不在这里</b>：它的语义是"当前身份的轮次"，
-     * 不是"全租户运维面"；身份来自请求头。
+     * {@code runs/history/session} 等读取与 {@code confirm/continuation} <b>不在这里</b>：
+     * 它们只处理"当前身份的轮次"，身份来自请求头，缺头即 400。
      */
     private static final Set<String> EXCLUDED_EXACT = Set.of("/api/ai/health", "/api/ai/tools",
             "/api/ai/tenants");

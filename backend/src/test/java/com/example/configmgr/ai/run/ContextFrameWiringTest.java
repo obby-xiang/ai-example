@@ -250,7 +250,7 @@ class ContextFrameWiringTest {
 	 * I-1：续跑轮的 {@code done.context.level} 必须是<b>真实级别</b>。
 	 *
 	 * <p>
-	 * 续跑的压缩发生在 {@code ResumeService} 里（早于 {@code driveResumed}），故"本轮压没压过"
+	 * 续跑的压缩发生在续跑驱动入口（{@code RecoveryCoordinator#executeContinuation} → {@code driveResumed}），故"本轮压没压过"
 	 * 不能靠 {@code ai:ctx:} 的时刻去猜（压完再交棒，时刻必然早于本轮的 {@code turnStartedAtMs}）——
 	 * 级别由压缩方显式交接（{@code noteCompaction}），驱动侧读后即弃（一次性）。
 	 * kill：删掉交接或用时刻比较 ⇒ 本条报 {@code level=none}。

@@ -10,9 +10,6 @@ import com.example.configmgr.ai.run.ResilientChatService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
-import com.example.configmgr.ai.run.StartupResumeRunner;
-import com.example.configmgr.ai.run.ResumeService;
-import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.session.SessionPurgeGuard;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -57,7 +54,14 @@ class AiControllerSessionPurgedTest {
 
 	private final SseChatEmitter out = mock(SseChatEmitter.class);
 
-	private final SessionGate sessionGate = mock(SessionGate.class);
+	private final com.example.configmgr.ai.fact.ConversationFactStore facts =
+			mock(com.example.configmgr.ai.fact.ConversationFactStore.class);
+
+	private final com.example.configmgr.ai.run.ClaimCoordinator claims =
+			mock(com.example.configmgr.ai.run.ClaimCoordinator.class);
+
+	private final com.example.configmgr.ai.run.ClaimToken claim = new com.example.configmgr.ai.run.ClaimToken(
+			"owner-purged", 1L, java.time.Instant.now().plusSeconds(60));
 
 	private final RedisAvailability redisAvailability = mock(RedisAvailability.class);
 
@@ -76,10 +80,10 @@ class AiControllerSessionPurgedTest {
 			.andExpect(jsonPath("$.code").value("SESSION_PURGED"))
 			.andExpect(jsonPath("$.sessionId").value("1001"));
 
-		verify(this.sessionGate, never()).acquire(anyString(), anyString());
+		verify(this.claims, never()).tryClaim(any());
 		verify(this.runStore, never()).create(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
 				org.mockito.ArgumentMatchers.anyLong());
-		verify(this.service, never()).chat(any(), any(), any());
+		verify(this.service, never()).chatWithContext(any(), any(), any());
 	}
 
 	@Test
@@ -94,7 +98,7 @@ class AiControllerSessionPurgedTest {
 			.andExpect(status().isServiceUnavailable())
 			.andExpect(jsonPath("$.code").value("AI_REDIS_UNAVAILABLE"));
 
-		verify(this.sessionGate, never()).acquire(anyString(), anyString());
+		verify(this.claims, never()).tryClaim(any());
 	}
 
 	@Test
@@ -109,8 +113,8 @@ class AiControllerSessionPurgedTest {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.code").doesNotExist());
 
-		// 证明力：守卫放行后确实进入了会话门（不是从别处提前返回 200）
-		verify(this.sessionGate).acquire(eq("1001"), anyString());
+		// 证明力：守卫放行后确实进入了会话 claim（不是从别处提前返回 200）
+		verify(this.claims).tryClaim(any());
 	}
 
 	@Test
@@ -126,8 +130,8 @@ class AiControllerSessionPurgedTest {
 			.andExpect(jsonPath("$.message").value(containsString("正十进制")));
 
 		verify(this.redisAvailability, never()).isAvailable();
-		verify(this.sessionGate, never()).acquire(anyString(), anyString());
-		verify(this.service, never()).chat(any(), any(), any());
+		verify(this.claims, never()).tryClaim(any());
+		verify(this.service, never()).chatWithContext(any(), any(), any());
 		verify(guard, never()).isArmed(anyString());
 	}
 
@@ -137,15 +141,18 @@ class AiControllerSessionPurgedTest {
 		when(this.redisAvailability.reason()).thenReturn("Redis 不可用");
 		when(this.redisAvailability.describeForResponse()).thenReturn(java.util.Map.of("available", false));
 		when(this.runRegistry.of(anyString())).thenReturn(this.out);
-		SessionGate gate = this.sessionGate;
 		AiController controller = new AiController(this.availability, providerOf(this.service),
-				providerOf((ResumeService) null), providerOf((StartupResumeRunner) null), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), gate, mock(ConfirmGate.class), this.runStore,
+				mock(ChatMemory.class),
+				mock(ChatMemoryRepository.class), mock(ConfirmGate.class), this.runStore,
 				this.runRegistry, mock(CancellationRegistry.class), this.redisAvailability,
 				mock(ThreadPoolTaskExecutor.class), this.properties, mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));
 		ReflectionTestUtils.setField(controller, "inputSanitizer", new InputSanitizer());
 		ReflectionTestUtils.setField(controller, "sessionPurgeGuard", guard);
+		ReflectionTestUtils.setField(controller, "conversationFactStore", this.facts);
+		ReflectionTestUtils.setField(controller, "claimCoordinator", this.claims);
+		when(this.claims.tryClaim(any())).thenReturn(java.util.Optional.of(this.claim));
+		when(this.claims.release(any(), any())).thenReturn(true);
 		return controller;
 	}
 

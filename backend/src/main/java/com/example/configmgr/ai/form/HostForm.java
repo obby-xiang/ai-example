@@ -303,7 +303,7 @@ abstract class HostForm {
             out.flushReasoningTail();
             String fullText = out.transcriptFullText();
             this.store.saveSuspended(runId, content, fullText, pendings, persistedHistory, this.codec, metadata);
-            persistParkedTurnFacts(runId, persistedHistory);
+            persistParkedTurnFacts(runId, persistedHistory, pendings);
             return true;
         } catch (RuntimeException ex) {
             // 写挂起态失败：<b>不得留下一条看不见的待决条目</b>（saveSuspended 先写条目再写快照，
@@ -322,7 +322,7 @@ abstract class HostForm {
      * 挂起跳的 turn 事实：当前请求 user + 带宿主表单 tool_call 的 assistant 一次写入；
      * 未决调用同时写 PENDING 卡（id 幂等）。写失败只 WARN，park 本身不受影响。
      */
-    private void persistParkedTurnFacts(String runId, List<Message> history) {
+    private void persistParkedTurnFacts(String runId, List<Message> history, List<PendingToolCall> pendings) {
         if (this.conversationFactStore == null) {
             return;
         }
@@ -337,14 +337,26 @@ abstract class HostForm {
             }
             long epoch = current.exists() ? current.epoch() : 1L;
             String clientRequestId = StringUtils.defaultIfBlank(snapshot.getClientRequestId(), runId);
+            String turnId = snapshot.getTurnId();
             List<Message> currentTurn = MessageTurnFactAdapter.currentTurn(history, snapshot.getRequestText());
-            MessageTurnFactAdapter.AdaptedTurn adapted = new MessageTurnFactAdapter().adapt(runId, epoch,
+            MessageTurnFactAdapter.AdaptedTurn adapted = new MessageTurnFactAdapter().adapt(turnId, epoch,
                     clientRequestId, "SUSPENDED", Instant.now(), currentTurn);
-            long nextEpoch = this.conversationFactStore.replaceTurn(snapshot.getSessionId(), adapted.turn());
+            long nextEpoch = this.conversationFactStore.replaceTurn(snapshot.getSessionId(), adapted.turn(),
+                    this.store.claimFor(runId));
             for (String toolCallId : adapted.unresolvedToolCallIds()) {
-                PendingCardFact card = new PendingCardFact("tool:" + toolCallId, "TOOL", runId, runId,
+                PendingCardFact card = new PendingCardFact("tool:" + toolCallId, "TOOL", runId, turnId,
                         1, 1, PendingStatus.PENDING, null, toolCallId, Instant.now());
-                nextEpoch = this.conversationFactStore.putPending(snapshot.getSessionId(), card, nextEpoch);
+                nextEpoch = this.conversationFactStore.putPending(snapshot.getSessionId(), card, nextEpoch,
+                        this.store.claimFor(runId));
+                for (PendingToolCall pending : ObjectUtils.getIfNull(pendings, List.<PendingToolCall>of())) {
+                    if (pending == null || !Strings.CS.equals(toolCallId, pending.getToolCallId())) {
+                        continue;
+                    }
+                    pending.setCardId(card.cardId());
+                    pending.setCardVersion(card.version());
+                    this.store.putPending(runId, pending);
+                    break;
+                }
             }
         } catch (RuntimeException ex) {
             log.warn("host form parked turn facts not persisted runId={} (park unaffected)", runId, ex);

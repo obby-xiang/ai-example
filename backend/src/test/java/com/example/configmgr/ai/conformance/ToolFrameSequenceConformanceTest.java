@@ -14,7 +14,6 @@ import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
-import com.example.configmgr.ai.run.StreamViolationException;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
@@ -44,7 +43,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -52,14 +50,13 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * 不变量 <b>③ 工具配对 / ⑥ 前端通道挂起→回灌→续跑 / ⑦ 确认门两路</b>的一致性用例。
+ * 不变量 <b>③ 工具配对 / ⑥ 前端通道挂起→回灌→续跑</b> 的帧序一致性用例。
  *
  * <p>
  * 这一层跑的是<b>真实</b>的 {@link SpToolCallingManager}（官方循环里的工具扩展点）+ 真实的
@@ -67,24 +64,20 @@ import static org.mockito.Mockito.when;
  * 外置状态（{@link InMemoryRunStore}）与取消标志做成替身；被测对象是<b>帧序本身</b>：
  * <ol>
  * <li>{@code tool_start} 必有配对结局帧（后端执行 {@code tool_result}、前端通道
- * {@code frontend_tool_result}），且每个工具调用<b>恰好一个</b>结局帧（多一个 = 重复执行）；用户拒绝
- * 则由管理器抛出 CANCELLED，不再产生模型结果帧；</li>
- * <li>确认门两路（放行/拒绝）：放行才认领+记台账（恰好执行一次），拒绝既不认领也不执行并终止本轮；</li>
+ * {@code frontend_tool_result}），且每个工具调用<b>恰好一个</b>结局帧（多一个 = 重复执行）；</li>
  * <li>前端通道：{@code tool_start} → {@code frontend_tool_request} →（回灌）{@code frontend_tool_result}
  * 且 {@code executed=false}；回灌后<b>重放同一 toolCallId 不产生第二帧</b>（幂等，绝不二次执行）；</li>
  * <li>{@code suspended}（挂起态已外置的公告）必须先于 {@code tool_start}（硬规范①在帧序上的投影）。</li>
  * </ol>
  *
  * <p>
- * 挂起是阻塞的，而决策来自"另一条线程"（生产里是 HTTP 线程）—— 本类用一条决策线程 +
+ * 前端回灌来自"另一条线程"（生产里是 HTTP 线程）—— 本类用一条决策线程 +
  * {@link FrameWire#awaitType} 把两个线程的帧序确定化，不靠 sleep 碰运气。
  *
- * <h2>为什么现在可以对挂起轮直接 {@code assertConformant}</h2>
- * {@code S5c-6} 修复后，{@code ConfirmGate} 的次序固定为"落库 → 发回执帧 → 唤醒"且三步同锁，
- * 等待方读待决状态的轮询也读同一把锁 —— 于是"回执帧"一定先于它唤起的后果帧，
- * 回执也不可能落到 {@code done} 之后。原先本类放行的两类竞态违规
- * （{@code tool_result} 早于 {@code confirm_decision}、到达顺序非严格递增）已不再可能，
- * 因此挂起轮的帧流一律跑满六条不变量，不再有"放行名单"。
+ * <p>
+ * 确认门的放行/拒绝、决策回执顺序与"不再超时"属于已删除的 latch 唤醒链，其新链覆盖在
+ * {@code RecoveryCoordinatorRepairCTest} / {@code RecoveryCoordinatorExecuteTest} /
+ * {@code LiveConfirmCardFactsTest}，本类不再复刻。
  */
 class ToolFrameSequenceConformanceTest {
 
@@ -146,172 +139,6 @@ class ToolFrameSequenceConformanceTest {
 	void tearDown() {
 		this.decisionThread.shutdownNow();
 		this.identity.close();
-	}
-
-	// ── ⑦ 确认门：放行 ──────────────────────────────────────────────────────
-
-	@Test
-	void approvedConfirmPathEmitsRequestThenDecisionThenResultAndExecutesExactlyOnce() throws Exception {
-		this.store.setDeepCopyPending(true);
-		try {
-		stubConfirmTool("start_import");
-		SseChatEmitter out = this.registry.of(RUN_ID);
-		FrameWire wire = FrameWire.attachTo(out);
-		out.start(SESSION_ID);
-
-		Future<ConfirmGate.Submission> decision = this.decisionThread.submit(() -> {
-			wire.awaitType("confirm_request", 5000L);
-			return this.gate.submitDecision(RUN_ID, CALL_ID, true, "用户在确认卡片上放行");
-		});
-
-		ToolExecutionResult result = this.manager.executeToolCalls(prompt("start_import", "{\"taskId\":7}"),
-				response("start_import", "{\"taskId\":7}"));
-		ConfirmGate.Submission submission = decision.get(10, TimeUnit.SECONDS);
-		// 工具落定后由服务层收尾（与 ResilientChatService.finish 同序）
-		out.done(Map.of(), "deepseek-flash", Map.of("cancelled", false));
-
-		List<Map<String, Object>> frames = clientView(wire);
-		List<String> types = FrameContract.types(frames);
-		// 全序确定性（S5c-6 修复后）：回执帧一定先于它唤起的后果帧
-		assertThat(types).containsExactly("start", "suspended", "tool_start", "confirm_request", "confirm_decision",
-				"tool_result", "done");
-		FrameContract.assertConformant(frames);
-
-		assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-		assertThat(FrameContract.oneOfType(frames, "confirm_decision")).containsEntry("decision", "approve")
-				.containsEntry("status", PendingToolCall.APPROVED);
-		assertThat(FrameContract.oneOfType(frames, "tool_result"))
-				.containsEntry("outcome", ToolOutcome.OK.wire())
-				.containsEntry("code", null)
-				.containsEntry("retryable", false)
-				.containsEntry("executed", true)
-				.containsEntry("messageId", "tool-" + CALL_ID);
-		assertThat(FrameContract.oneOfType(frames, "tool_result").get("target"))
-				.as("目标资源从参数 JSON 提取").isEqualTo(Map.of("taskId", "7"));
-		// 放行 ⇒ 认领 + 真实执行 + 记台账，恰好一次
-		assertThat(this.fakeStartImport.invocations.get()).isEqualTo(1);
-		assertThat(this.store.claimedBy(RUN_ID, CALL_ID)).isEqualTo(this.store.instanceId());
-		assertThat(this.store.ledger(RUN_ID)).hasSize(1);
-		ToolResultEnvelope envelope = modelEnvelope(result);
-		assertThat(envelope.outcome()).isEqualTo(ToolOutcome.OK.wire());
-		assertThat(envelope.code()).isNull();
-		assertThat(envelope.target()).isEqualTo(Map.of("taskId", "7"));
-		assertThat(envelope.message()).contains("导入作业已启动（作业 #4242）");
-		}
-		finally {
-			this.store.setDeepCopyPending(false);
-		}
-	}
-
-	/**
-	 * I2：真实 Redis 的 {@code pending()} 每次返回反序列化出的<b>新对象</b>；本替身默认返回同一引用，
-	 * 会掩盖"拿等待前那份旧 pending 取信封"的错误（旧对象停在 PENDING → 信封 unknown）。
-	 * 往返模式下首轮执行必须回读结算后的条目，模型信封与帧都得到 ok。
-	 *
-	 * <p>kill：把 {@code SpToolCallingManager} 里结算后的 {@code store.pending(...)} 重读删掉，
-	 * 本用例变红（而普通模式仍绿 —— 这正是需要副本模式的理由）。
-	 */
-	@Test
-	void approvedConfirmPathSettlesEnvelopeWhenStoreReturnsFreshCopies() throws Exception {
-		this.store.setDeepCopyPending(true);
-		try {
-			stubConfirmTool("start_import");
-			SseChatEmitter out = this.registry.of(RUN_ID);
-			FrameWire wire = FrameWire.attachTo(out);
-			out.start(SESSION_ID);
-
-			Future<ConfirmGate.Submission> decision = this.decisionThread.submit(() -> {
-				wire.awaitType("confirm_request", 5000L);
-				return this.gate.submitDecision(RUN_ID, CALL_ID, true, "放行");
-			});
-
-			ToolExecutionResult result = this.manager.executeToolCalls(prompt("start_import", "{\"taskId\":7}"),
-					response("start_import", "{\"taskId\":7}"));
-			assertThat(decision.get(10, TimeUnit.SECONDS).outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-			out.done(Map.of(), "deepseek-flash", Map.of("cancelled", false));
-
-			ToolResultEnvelope envelope = modelEnvelope(result);
-			assertThat(envelope.outcome()).isEqualTo(ToolOutcome.OK.wire());
-			assertThat(envelope.code()).isNull();
-			assertThat(envelope.message()).contains("导入作业已启动（作业 #4242）");
-			assertThat(FrameContract.oneOfType(clientView(wire), "tool_result"))
-					.containsEntry("outcome", ToolOutcome.OK.wire());
-			assertThat(this.store.pending(RUN_ID, CALL_ID).getOutcome()).isEqualTo(ToolOutcome.OK.wire());
-		}
-		finally {
-			this.store.setDeepCopyPending(false);
-		}
-	}
-
-	// ── ⑦ 确认门：拒绝 ──────────────────────────────────────────────────────
-
-	@Test
-	void rejectedConfirmPathCancelsWithoutExecutingOrModelResult() throws Exception {
-		this.store.setDeepCopyPending(true);
-		try {
-			stubConfirmTool("start_import");
-			SseChatEmitter out = this.registry.of(RUN_ID);
-			FrameWire wire = FrameWire.attachTo(out);
-			out.start(SESSION_ID);
-
-			Future<ConfirmGate.Submission> decision = this.decisionThread.submit(() -> {
-				wire.awaitType("confirm_request", 5000L);
-				return this.gate.submitDecision(RUN_ID, CALL_ID, false, "先不导出");
-			});
-
-			assertThatThrownBy(() -> this.manager.executeToolCalls(prompt("start_import", "{\"taskId\":7}"),
-					response("start_import", "{\"taskId\":7}")))
-				.isInstanceOf(StreamViolationException.class)
-				.satisfies(ex -> assertThat(((StreamViolationException) ex).getCode())
-					.isEqualTo(StreamViolationException.CANCELLED));
-			assertThat(decision.get(10, TimeUnit.SECONDS).outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-
-			List<Map<String, Object>> frames = clientView(wire);
-			List<String> types = FrameContract.types(frames);
-			assertThat(types).containsExactly("start", "suspended", "tool_start", "confirm_request", "confirm_decision");
-			assertThat(FrameContract.oneOfType(frames, "confirm_decision")).containsEntry("decision", "reject")
-					.containsEntry("status", PendingToolCall.REJECTED);
-			assertThat(types).doesNotContain("tool_result");
-			// 拒绝 ⇒ 零副作用：不认领、不执行、不记台账，也不再把拒绝文本交给模型
-			assertThat(this.fakeStartImport.invocations.get()).isZero();
-			assertThat(this.store.claimedBy(RUN_ID, CALL_ID)).isNull();
-			assertThat(this.store.ledger(RUN_ID)).isEmpty();
-		}
-		finally {
-			this.store.setDeepCopyPending(false);
-		}
-	}
-
-	/** 重复决策（前端双击/重发）必须被拒且<b>不产生第二帧</b>（HTTP 层对应 409 DUPLICATE_TOOL_CALL_ID）。 */
-	@Test
-	void duplicateDecisionIsRejectedWithoutASecondDecisionFrame() throws Exception {
-		this.store.setDeepCopyPending(true);
-		try {
-		stubConfirmTool("start_import");
-		SseChatEmitter out = this.registry.of(RUN_ID);
-		FrameWire wire = FrameWire.attachTo(out);
-		out.start(SESSION_ID);
-
-		Future<ConfirmGate.Submission> decision = this.decisionThread.submit(() -> {
-			wire.awaitType("confirm_request", 5000L);
-			this.gate.submitDecision(RUN_ID, CALL_ID, true, "放行");
-			return this.gate.submitDecision(RUN_ID, CALL_ID, true, "放行");
-		});
-
-		this.manager.executeToolCalls(prompt("start_import", "{\"taskId\":7}"),
-				response("start_import", "{\"taskId\":7}"));
-		ConfirmGate.Submission second = decision.get(10, TimeUnit.SECONDS);
-
-		assertThat(second.outcome()).isEqualTo(ConfirmGate.Outcome.DUPLICATE);
-		assertThat(FrameContract.ofType(clientView(wire), "confirm_decision")).as("确认回执恰好一帧（重复决策不再回执）")
-				.hasSize(1);
-		assertThat(FrameContract.ofType(clientView(wire), "tool_result")).hasSize(1);
-		assertThat(this.fakeStartImport.invocations.get()).as("重复决策不得二次执行").isEqualTo(1);
-		assertThat(this.store.ledger(RUN_ID)).hasSize(1);
-		}
-		finally {
-			this.store.setDeepCopyPending(false);
-		}
 	}
 
 	// ── ③ 配对：防线③拦截（越 scope）也要有结局帧 ──────────────────────────
@@ -507,201 +334,6 @@ class ToolFrameSequenceConformanceTest {
 			.containsExactly(ToolOutcome.FAILED.wire(), ToolOutcome.SKIPPED.wire());
 	}
 
-	// ── ⑦ 修复后回归（S5c-6）：决策回执帧先于它唤起的后果 ────────────────────
-
-	/**
-	 * <b>【S5c-6 回归】</b>回执帧先于其后果：回执帧卡在"慢订阅者/慢网络"上时，
-	 * 被它唤醒的等待方<b>不得</b>先产出后果帧（{@code tool_result}），更不得把回执挤到 {@code done} 之后。
-	 *
-	 * <p>
-	 * 事实链（修复前）：{@code ConfirmGate#submitDecision} 的顺序是
-	 * {@code putPending → signal(唤醒等待方) → 发回执帧}；唤醒早于发帧，运行线程可在回执帧写出去
-	 * 之前跑完后续动作 —— 轻则 {@code tool_result} 早于 {@code confirm_decision}，
-	 * 重则回执落到终帧之后（"终帧之后仍有业务帧"，客户端状态机可能错乱）。
-	 *
-	 * <p>
-	 * 修复后有两重保证：① 次序固定为"落库 → 发回执帧 → 唤醒"（回执先于后果）；
-	 * ② 三步与等待方的轮询同锁（{@code ConfirmGate#submitLock}），且出帧本身串行
-	 * （{@code SseChatEmitter#emitLock}）。
-	 *
-	 * <p>
-	 * kill：把 {@code submitDecision} 改回 {@code signal(...)} 在 {@code confirmDecision(...)} 之前，
-	 * 并去掉 {@code submitLock} ⇒ 卡住回执帧时等待方会先写出 {@code tool_result}，本用例变红。
-	 */
-	@Test
-	void decisionReceiptIsWrittenBeforeTheConsequenceItWakes() throws Exception {
-		this.store.setDeepCopyPending(true);
-		try {
-		stubConfirmTool("start_import");
-		CountDownLatch receiptInSend = new CountDownLatch(1);
-		CountDownLatch releaseReceipt = new CountDownLatch(1);
-		SseChatEmitter out = this.registry.of(RUN_ID);
-		// 首条连接：收挂起公告与卡面请求帧，随后被服务端主动收流（B1 裁决 1）
-		FrameWire first = FrameWire.attachTo(out);
-		out.start(SESSION_ID);
-		// 决策后重连那条连接：回执帧的写出在这里被拖住（模拟慢订阅者 / 慢网络）
-		FrameWire wire = new FrameWire(payload -> {
-			if (payload.contains("confirm_decision")) {
-				receiptInSend.countDown();
-				try {
-					releaseReceipt.await(5, TimeUnit.SECONDS);
-				}
-				catch (InterruptedException ex) {
-					Thread.currentThread().interrupt();
-				}
-			}
-		});
-
-		Future<ConfirmGate.Submission> decision = this.decisionThread.submit(() -> {
-			first.awaitType("confirm_request", 5000L);
-			// B1：前端的"决策后重连"——先挂回同一轮（带 lastSeq 只收差量），再提交决策
-			out.replayAndAttach(wire.emitter(), maxSeqOf(first), false);
-			return this.gate.submitDecision(RUN_ID, CALL_ID, true, "放行");
-		});
-		ExecutorService runThread = Executors.newSingleThreadExecutor(runnable -> {
-			Thread thread = new Thread(runnable, "conformance-run");
-			thread.setDaemon(true);
-			return thread;
-		});
-		try {
-			Future<ToolExecutionResult> run = runThread.submit(() -> this.manager.executeToolCalls(
-					prompt("start_import", "{\"taskId\":7}"), response("start_import", "{\"taskId\":7}")));
-
-			assertThat(receiptInSend.await(10, TimeUnit.SECONDS)).as("决策回执帧已进入写出").isTrue();
-			assertThat(FrameContract.ofType(wire.frames(), "tool_result"))
-					.as("回执帧还没到达，后果帧不得抢先（帧先于其后果）")
-					.isEmpty();
-
-			releaseReceipt.countDown();
-			assertThat(decision.get(10, TimeUnit.SECONDS).outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-			assertThat(run.get(10, TimeUnit.SECONDS)).isNotNull();
-			out.done(Map.of(), "deepseek-flash", Map.of("cancelled", false));
-		}
-		finally {
-			runThread.shutdownNow();
-		}
-
-		List<Map<String, Object>> frames = clientView(first, wire);
-		assertThat(FrameContract.types(frames)).as("回执帧先于后果帧，且终帧之后无帧")
-				.containsExactly("start", "suspended", "tool_start", "confirm_request", "confirm_decision",
-						"tool_result", "done");
-		FrameContract.assertConformant(frames);
-		assertThat(this.fakeStartImport.invocations.get()).isEqualTo(1);
-		}
-		finally {
-			this.store.setDeepCopyPending(false);
-		}
-	}
-
-	// ── ⑦ 失败出口：工具异常浮出为 failed 信封（P0-1） ──────────────────────
-
-	/**
-	 * {@code start_*}} 的业务冲突（{@link ConflictException}）不再被官方执行器吞成
-	 * {@code ok=true} 的文本：{@code alwaysThrow=true} 让它浮出到 executeOnce 的 catch，
-	 * 帧与模型信封同时得到 {@code outcome=failed / code=TASK_FINALIZED}。
-	 */
-	@Test
-	void toolConflictSurfacesAsFailedEnvelopeInFrameAndModelText() {
-		this.store.setDeepCopyPending(true);
-		try {
-		stubConfirmTool("start_import");
-		this.fakeStartImport.failure = new ConflictException("TASK_FINALIZED", "任务已终态，不能启动导入");
-		SseChatEmitter out = this.registry.of(RUN_ID);
-		FrameWire wire = FrameWire.attachTo(out);
-		out.start(SESSION_ID);
-
-		Future<ConfirmGate.Submission> decision = this.decisionThread.submit(() -> {
-			wire.awaitType("confirm_request", 5000L);
-			return this.gate.submitDecision(RUN_ID, CALL_ID, true, "放行");
-		});
-		ToolExecutionResult result;
-		try {
-			result = this.manager.executeToolCalls(prompt("start_import", "{\"taskId\":7}"),
-					response("start_import", "{\"taskId\":7}"));
-			assertThat(decision.get(10, TimeUnit.SECONDS).outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-		}
-		catch (Exception ex) {
-			throw new AssertionError(ex);
-		}
-		out.done(Map.of(), "deepseek-flash", Map.of("cancelled", false));
-
-		List<Map<String, Object>> frames = clientView(wire);
-		assertThat(FrameContract.types(frames)).containsExactly("start", "suspended", "tool_start", "confirm_request",
-				"confirm_decision", "tool_result", "done");
-		FrameContract.assertConformant(frames);
-		Map<String, Object> frame = FrameContract.oneOfType(frames, "tool_result");
-		assertThat(frame).containsEntry("outcome", ToolOutcome.FAILED.wire())
-				.containsEntry("code", "TASK_FINALIZED")
-				.containsEntry("retryable", false);
-		ToolResultEnvelope envelope = modelEnvelope(result);
-		assertThat(envelope.outcome()).isEqualTo(ToolOutcome.FAILED.wire());
-		assertThat(envelope.code()).isEqualTo("TASK_FINALIZED");
-		assertThat(envelope.message()).contains("工具执行失败（TASK_FINALIZED）").contains("需人工对账");
-		// 失败也记台账（结果文本是事实），且台账带信封
-		assertThat(this.store.ledger(RUN_ID)).hasSize(1);
-		assertThat(this.store.ledger(RUN_ID).get(0)).containsEntry("outcome", ToolOutcome.FAILED.wire())
-				.containsEntry("code", "TASK_FINALIZED");
-		}
-		finally {
-			this.store.setDeepCopyPending(false);
-		}
-	}
-
-	/**
-	 * 确认门<b>不再超时</b>（2026-10-20 用户裁决第 1 条）：
-	 * <ol>
-	 * <li>{@code confirm_request} 帧<b>不带</b> {@code timeoutSeconds}/{@code expiresAt}
-	 *     —— 前端据此不武装倒计时、不把按钮置灰；</li>
-	 * <li>跨过多个心跳节拍（2s/拍）期间<b>没有</b>任何收口帧：既无 {@code confirm_decision(timeout)}，
-	 *     也无 {@code tool_result}（旧逻辑在这里就会以 {@code CONFIRM_TIMEOUT} 收摊）；</li>
-	 * <li>人拒绝之后才收口：{@code confirm_decision(decision=reject)} 后管理器抛出 CANCELLED，
-	 *     零执行且没有模型结果帧。</li>
-	 * </ol>
-	 */
-	@Test
-	void confirmRequestCarriesNoDeadlineAndNeverTimesOut() throws Exception {
-		this.store.setDeepCopyPending(true);
-		try {
-			stubConfirmTool("start_import");
-			SseChatEmitter out = this.registry.of(RUN_ID);
-			FrameWire wire = FrameWire.attachTo(out);
-			out.start(SESSION_ID);
-
-			Future<ConfirmGate.Submission> decision = this.decisionThread.submit(() -> {
-				wire.awaitType("confirm_request", 5000L);
-				Map<String, Object> request = FrameContract.oneOfType(wire.frames(), "confirm_request");
-				assertThat(request).as("确认卡没有等待上限").doesNotContainKey("timeoutSeconds").doesNotContainKey("expiresAt");
-				// 跨过多个心跳节拍：旧逻辑在 1s 上限下早已收摊，新逻辑必须仍在等
-				Thread.sleep(2500L);
-				List<Map<String, Object>> sofar = wire.frames();
-				assertThat(FrameContract.ofType(sofar, "confirm_decision")).as("等待期不得有任何决策帧").isEmpty();
-				assertThat(FrameContract.ofType(sofar, "tool_result")).as("等待期不得有工具结局帧").isEmpty();
-				return this.gate.submitDecision(RUN_ID, CALL_ID, false, "先不导入");
-			});
-
-			assertThatThrownBy(() -> this.manager.executeToolCalls(prompt("start_import", "{\"taskId\":7}"),
-					response("start_import", "{\"taskId\":7}")))
-				.isInstanceOf(StreamViolationException.class)
-				.satisfies(ex -> assertThat(((StreamViolationException) ex).getCode())
-					.isEqualTo(StreamViolationException.CANCELLED));
-			assertThat(decision.get(10, TimeUnit.SECONDS).outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-
-			List<Map<String, Object>> frames = clientView(wire);
-			List<Map<String, Object>> business = frames.stream()
-				.filter(frame -> !FrameContract.HEARTBEAT.equals(frame.get("type")))
-				.toList();
-			assertThat(FrameContract.types(business)).containsExactly("start", "suspended", "tool_start",
-					"confirm_request", "confirm_decision");
-			assertThat(FrameContract.types(business)).doesNotContain("tool_result");
-			assertThat(this.fakeStartImport.invocations.get()).as("拒绝 ⇒ 零执行").isZero();
-			Map<String, Object> decisionFrame = FrameContract.oneOfType(frames, "confirm_decision");
-			assertThat(decisionFrame).containsEntry("decision", "reject");
-		}
-		finally {
-			this.store.setDeepCopyPending(false);
-		}
-	}
-
 	// ── 桩与辅助 ────────────────────────────────────────────────────────────
 
 	private Prompt promptWithTools(Object toolObject) {
@@ -776,17 +408,6 @@ class ToolFrameSequenceConformanceTest {
 			}
 		}
 		return new ArrayList<>(bySeq.values());
-	}
-
-	/** 某条帧线已收到的最大业务序号（前端的 lastSeq 锚点）。 */
-	private static long maxSeqOf(FrameWire wire) {
-		long max = 0L;
-		for (Map<String, Object> frame : wire.frames()) {
-			if (frame.get("seq") instanceof Number number) {
-				max = Math.max(max, number.longValue());
-			}
-		}
-		return max;
 	}
 
 	/** 等某类帧落档（B1：挂起收流后的帧只进归档，重连时差量补回）。 */

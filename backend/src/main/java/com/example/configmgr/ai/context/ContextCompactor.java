@@ -32,7 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * <p>
  * <b>一处入口、两个调用点同源</b>：首轮（{@code ResilientChatService#chat} 取记忆之后）与续跑
- * （{@code ResumeService#resume} 重建历史之后）都必须经本类 —— 否则首轮/续跑的口径会分叉，
+ * （{@code RecoveryCoordinator} 重建历史之后）都必须经本类 —— 否则首轮/续跑的口径会分叉，
  * 表现为"同一会话换个入口进来就不压了"。
  *
  * <h2>规划与提交分开（提交只发生在记忆 CAS 成功之后）</h2>
@@ -266,7 +266,7 @@ public final class ContextCompactor {
 
     /**
      * {@code context} 帧的载荷（<b>两个调用点共用这一份</b>：首轮 {@code chat()} 与续跑
-     * {@code ResumeService}）。载荷含稳定事实标识 {@code eventId/committed/cause/anchorToolCallId/runId/atMs}，
+     * {@code RecoveryCoordinator}）。载荷含稳定事实标识 {@code eventId/committed/cause/anchorToolCallId/runId/atMs}，
      * 不含 {@code savedTokens/clearedPairs}；{@code est} 使用真实基线来源。
      * {@code turns/lostTokens} 在 L1 如实为 0，在 L2/L3 为折叠/丢弃的轮数与移除的 token 估算。
      */

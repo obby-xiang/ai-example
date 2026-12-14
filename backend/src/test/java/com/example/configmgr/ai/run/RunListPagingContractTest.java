@@ -22,7 +22,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * {@code GET /api/ai/runs} 的分页契约（I-2）：服务端算出的 {@code nextOffset/complete} 必须穿过
- * {@link ResumeService} 到达调用方，且即使死成员对账失败，推进量也只能依据权威 {@code nextOffset}，
+ * {@link RunQueryService} 到达调用方，且即使死成员对账失败，推进量也只能依据权威 {@code nextOffset}，
  * 不能按 {@code items.size()} 猜。
  */
 class RunListPagingContractTest {
@@ -49,8 +49,8 @@ class RunListPagingContractTest {
 
 	private final RunStore store = new RunStore(this.fake.redis, this.properties);
 
-	private final ResumeService service = new ResumeService(this.store, null, this.codec, null, null, null,
-			this.properties, new CancellationRegistry(this.fake.redis, this.properties), null);
+	private final RunQueryService service = new RunQueryService(this.store,
+			new CancellationRegistry(this.fake.redis, this.properties), this.properties, null);
 
 	private RequestContextUtils.SafeCloseable identity;
 
@@ -72,15 +72,17 @@ class RunListPagingContractTest {
 		seedLiveRun(RUN_2, 2_000L);
 		seedLiveRun(RUN_3, 3_000L);
 
-		ResumeService.RunPage first = this.service.listRuns(0L, 2);
+		RunQueryService.RunPage first = this.service.listRuns(0L, 2);
 
 		assertThat(first.items()).extracting(item -> item.get("runId")).containsExactly(RUN_1, RUN_2);
+		assertThat(first.items()).extracting(item -> item.get("conversationId"))
+			.containsExactly(CONVERSATION_ID, CONVERSATION_ID);
 		assertThat(first.offset()).isZero();
 		assertThat(first.limit()).isEqualTo(2);
 		assertThat(first.nextOffset()).isEqualTo(2L);
 		assertThat(first.complete()).isFalse();
 
-		ResumeService.RunPage second = this.service.listRuns(first.nextOffset(), 2);
+		RunQueryService.RunPage second = this.service.listRuns(first.nextOffset(), 2);
 
 		assertThat(second.items()).extracting(item -> item.get("runId")).containsExactly(RUN_3);
 		assertThat(second.offset()).isEqualTo(2L);
@@ -99,14 +101,14 @@ class RunListPagingContractTest {
 		seedLiveRun(RUN_3, 3_000L);
 		when(this.fake.redis.hasKey(anyString())).thenThrow(new IllegalStateException("reconcile unavailable"));
 
-		ResumeService.RunPage first = this.service.listRuns(0L, 2);
+		RunQueryService.RunPage first = this.service.listRuns(0L, 2);
 
 		assertThat(first.items()).as("死成员没有快照，不产生列表项").extracting(item -> item.get("runId"))
 			.containsExactly(RUN_1);
 		assertThat(first.nextOffset()).as("推进量按读取的索引区间，不按条目数").isEqualTo(2L);
 		assertThat(first.complete()).isFalse();
 
-		ResumeService.RunPage second = this.service.listRuns(first.nextOffset(), 2);
+		RunQueryService.RunPage second = this.service.listRuns(first.nextOffset(), 2);
 
 		assertThat(second.items()).extracting(item -> item.get("runId")).containsExactly(RUN_3);
 		assertThat(second.complete()).isTrue();
@@ -121,7 +123,7 @@ class RunListPagingContractTest {
 		seedLiveRun(RUN_1, 1_000L);
 		seedListMember(DEAD_RUN, 2_000L);
 
-		ResumeService.RunPage page = this.service.listRuns(0L, 64);
+		RunQueryService.RunPage page = this.service.listRuns(0L, 64);
 
 		assertThat(page.items()).extracting(item -> item.get("runId")).containsExactly(RUN_1);
 		verify(this.fake.redis, atLeastOnce()).hasKey(RunStore.runScopedKey(RunStore.RUN_PREFIX, DEAD_RUN));
@@ -140,7 +142,7 @@ class RunListPagingContractTest {
 		seedLiveRun(RUN_1, 1_000L);
 		seedListMember(DEAD_RUN, 2_000L);
 
-		ResumeService.RunPage page = this.service.listRuns(0L, 64);
+		RunQueryService.RunPage page = this.service.listRuns(0L, 64);
 
 		assertThat(page.items()).extracting(item -> item.get("runId")).containsExactly(RUN_1);
 		assertThat(page.nextOffset()).isEqualTo(1L);
@@ -151,7 +153,7 @@ class RunListPagingContractTest {
 
 	@Test
 	void hugeOffsetReturnsAnEmptyTerminalPage() {
-		ResumeService.RunPage page = this.service.listRuns(Long.MAX_VALUE, 64);
+		RunQueryService.RunPage page = this.service.listRuns(Long.MAX_VALUE, 64);
 
 		assertThat(page.items()).isEmpty();
 		assertThat(page.offset()).isEqualTo(Long.MAX_VALUE);
@@ -166,8 +168,8 @@ class RunListPagingContractTest {
 	void nullItemsBecomeAnImmutableEmptyList() throws Exception {
 		List<Map<String, Object>> source = new ArrayList<>();
 		source.add(Map.of("runId", "run-1"));
-		ResumeService.RunPage page = new ResumeService.RunPage(source, 0L, 20, 1L, true);
-		ResumeService.RunPage empty = new ResumeService.RunPage(null, 0L, 20, 0L, true);
+		RunQueryService.RunPage page = new RunQueryService.RunPage(source, 0L, 20, 1L, true);
+		RunQueryService.RunPage empty = new RunQueryService.RunPage(null, 0L, 20, 0L, true);
 
 		source.add(Map.of("runId", "run-2"));
 

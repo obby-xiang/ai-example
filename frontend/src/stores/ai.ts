@@ -8075,9 +8075,6 @@ export const useAiStore = defineStore('ai', {
             if (pendingAtStart) {
                 recordUnconfirmedHistoryFloor(sessionId, pendingAtStart.runId ?? '')
             }
-            if (transcriptDegraded?.runId) {
-                await aiApi.resumeRun(transcriptDegraded.runId)
-            }
             if (!this.isHistoryRecoveryIdentityCurrent(sessionId, targetRunId, targetMessageId)) {
                 return
             }
@@ -8431,16 +8428,6 @@ export const useAiStore = defineStore('ai', {
             }
             let finalFailurePublished = false
             const scheduled = this.canStartAutoRecovery('history', async () => {
-                if (chain) {
-                    const pending = this.resolveTerminalHistoryFollowup(chain)
-                    if (pending.kind === 'ready' && defaultTo(pending.message.transcriptDegraded, false)
-                        && !isEmpty(pending.followup.runId)) {
-                        await aiApi.resumeRun(pending.followup.runId)
-                    }
-                    if (!this.isHistoryRecoveryIdentityCurrent(sessionId, targetRunId, targetMessageId)) {
-                        return true
-                    }
-                }
                 await this.loadHistory()
                 if (!this.isHistoryRecoveryIdentityCurrent(sessionId, targetRunId, targetMessageId)) {
                     return true
@@ -11135,6 +11122,17 @@ export const useAiStore = defineStore('ai', {
                 setNotice(this, 'ai.notice.ackRequired')
                 return
             }
+            // 实时首张卡已把 B1 卡事实写进 ToolPart；恢复条目只作已有恢复来源的兜底，
+            // 未刷新页面（recoveryEntriesByRun 为空）也必须能用实时帧版本提交。
+            const recoveryCard = recoveryEntriesByRun.get(runId)?.byToolCallId.get(toolCallId)
+            const cardId = targetPart?.cardId ?? recoveryCard?.cardId
+            const expectedVersion = targetPart?.cardVersion ?? recoveryCard?.cardVersion
+            if (!cardId || typeof expectedVersion !== 'number' || expectedVersion <= 0) {
+                // 没有真实卡版本就不能编造 expectedVersion；让刷新/恢复补齐卡事实后重试。
+                this.clearGateSubmission(toolCallId)
+                this.clearGateAck(toolCallId)
+                return
+            }
             this.gateSubmissions = {
                 ...this.gateSubmissions,
                 [toolCallId]: {decision: approved ? 'approved' : 'rejected', submittedAt: Date.now(), syncing: false}
@@ -11173,7 +11171,15 @@ export const useAiStore = defineStore('ai', {
             const ownerEvidence = workspaceOwnerEvidence(recovery?.context, recovery?.byToolCallId.get(toolCallId), targetPart)
             try {
                 await aiApi.confirm(
-                    {runId, toolCallId, approved, reason: reason ?? null, ...(input ? {input} : {})},
+                    {
+                        conversationId: this.sessionId,
+                        runId,
+                        cardId,
+                        decision: approved ? 'APPROVE' : 'REJECT',
+                        expectedVersion,
+                        reason: reason ?? null,
+                        ...(input ? {input} : {})
+                    },
                     // R7：身份头显式随请求发出（拦截器在微任务里跑，点击后立刻切身份时它读到的是新身份）。
                     {headers: identityHeaders(identityAtDecision), workspaceOwnerEvidence: ownerEvidence}
                 )

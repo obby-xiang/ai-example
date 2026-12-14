@@ -9,7 +9,6 @@ import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
-import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.job.service.JobWatchdog;
 import org.junit.jupiter.api.AfterEach;
@@ -49,8 +48,8 @@ class FrontendToolResultClaimTokenTest {
 
 	@BeforeEach
 	void setUp() {
-		AiController controller = new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
-				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class), this.gate, this.store,
+		AiController controller = new AiController(mock(AiAvailability.class), provider(),
+				mock(ChatMemory.class), mock(ChatMemoryRepository.class), this.gate, this.store,
 				mock(RunRegistry.class), mock(CancellationRegistry.class), mock(RedisAvailability.class),
 				mock(ThreadPoolTaskExecutor.class), new AiProperties(), mock(Environment.class),
 				mock(JobWatchdog.class));

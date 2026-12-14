@@ -9,7 +9,6 @@ import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
-import com.example.configmgr.ai.session.SessionGate;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -34,7 +33,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *
  * <p>三分支语义（红队 D1）：已超时 → 条目 {@code entryStatus=TIMEOUT}；他端已提交 →
  * {@code entryStatus=FRONTEND_RESULT}；进程已死 → 索引键 TTL 过期缺失 → 明确空态。
- * {@code awaitingExternal} 按 {@code ResumeService} 的 unresolvedExternal 口径
+ * {@code awaitingExternal} 按 {@code RecoveryCoordinator} 的 unresolvedExternal 口径
  * （PENDING 且非 BACKEND）计算 —— 快照 SUSPENDED 但条目全决的中间态必须为 false。
  */
 class AiControllerRunsCurrentTest {
@@ -144,7 +143,7 @@ class AiControllerRunsCurrentTest {
 
 	@Test
 	void backendPendingEntryDoesNotCountAsUnresolvedExternal() throws Exception {
-		// unresolvedExternal 口径（对齐 ResumeService）：BACKEND 条目即便 PENDING 也不计入
+		// unresolvedExternal 口径（对齐 RecoveryCoordinator）：BACKEND 条目即便 PENDING 也不计入
 		seedIndex("1001", "r-1", RunSnapshot.SUSPENDED, List.of(pending("c-1", PendingToolCall.PENDING,
 				PendingToolCall.KIND_BACKEND)));
 
@@ -387,8 +386,8 @@ class AiControllerRunsCurrentTest {
 
 	/** 只装配被测端点用得到的依赖（其余为桩：本用例不发模型请求、不读 Redis）。 */
 	private AiController controller() {
-		AiController built = new AiController(mock(AiAvailability.class), provider(), provider(), provider(), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), mock(SessionGate.class), mock(ConfirmGate.class), this.runStore,
+		AiController built = new AiController(mock(AiAvailability.class), provider(), mock(ChatMemory.class),
+				mock(ChatMemoryRepository.class), mock(ConfirmGate.class), this.runStore,
 				mock(RunRegistry.class), mock(CancellationRegistry.class), mock(RedisAvailability.class),
 				mock(ThreadPoolTaskExecutor.class), new AiProperties(), mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));

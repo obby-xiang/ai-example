@@ -653,12 +653,12 @@ public class AiProperties {
     public static class Suspend {
 
         /**
-         * 挂起专用有界平台线程池大小（禁用虚拟线程；池容量即挂起并发上限）。
+         * AI 运行/恢复驱动专用的有界平台线程池大小（禁用虚拟线程）。
          *
          * <p>
-         * BLOCKING 形态下每次挂起实际占用本池 1 条 + 官方硬编码的 {@code boundedElastic} 1 条；
-         * 容量联动约束为「专用池 × 2 + 投递池 ≤ boundedElastic 容量」（投递池
-         * {@link Sse#getDeliveryPoolSize()}，§13.2 #2 压测范围）。
+         * 统一 park 下人工等待不占用本池：首轮驱动与恢复 drive 都在本池执行，容量约束的是
+         * 同时执行的 AI 驱动数（不是挂起卡片数）。与投递池、{@code boundedElastic} 的容量
+         * 关系仍按 §13.2 #2 压测范围复核。
          */
         private int poolSize = 20;
     }
@@ -789,19 +789,18 @@ public class AiProperties {
      * 卡送达后 SSE 已收流（{@code completeSubscriptions}），人可能在几秒后、也可能在几天后
      * 才动。让一条 {@code aiRunExecutor} 线程<b>驻留</b>在 {@code ConfirmGate#await} 里会带来：
      * 同时每 2s 心跳、续期卡片数据、续租、看门狗继续判定 —— 挂起并发上限因此等于线程池容量，
-     * 而且"一直有心跳"会让会话门/僵尸判据把**没人管**的轮当活轮。
+     * 而且"一直有心跳"会让 claim/僵尸判据把**没人管**的轮当活轮。
      *
      * <p>本开关打开后：请求帧发出并收流之后，await 立即通过内部挂起控制信号
      * （{@link com.example.configmgr.ai.run.RunParkedException}）结束本次执行，
      * 交还驱动租约、不登记 latch、不心跳、不续租、不进看门狗等待；Redis 里的
-     * 快照/待决/req/decided/帧归档就是<b>合法恢复状态</b>。决策/回灌到达后由
-     * {@code ResumeService} 重建执行（与跨实例续跑同一条通路），池满时有界重派发。
+     * 快照/待决/req/decided/帧归档就是<b>合法恢复状态</b>。决策/回灌到达后由恢复入口
+     * 重建执行（与跨实例续跑同一条通路），池满时有界重派发。
      *
-     * <h2>两个缺省刻意不一致（与 {@code Resume#on-startup} 同一条纪律）</h2>
-     * <b>代码缺省 = false</b>：直接 {@code new AiProperties()} 的单测/非 Spring 装配保持
-     * "阻塞等待"的既有语义（大量 gate/tools 用例以"决策 → 等待方继续执行"为前提）；
-     * <b>出厂 {@code application.yml} = true</b>：生产（Spring 装配）走 park。
-     * 判别方法 = {@code app.ai.park.enabled} 是否被显式配置，而不是看字段初值。
+     * <h2>装配口径</h2>
+     * 当前生产与测试装配统一走 park：等待结束本次执行并交还线程，决策/回灌到达后由
+     * 恢复入口异步重建执行。代码缺省 false 仅是字段初值，不构成"非 Spring 阻塞等待"
+     * 分支；执行器缺失或饱和按 {@code UNAVAILABLE} 有界重试，不做同步回退。
      */
     @Getter
     @Setter
@@ -811,23 +810,24 @@ public class AiProperties {
         /**
          * 是否启用人工等待 park（代码缺省 false；出厂 yml true —— 见类注）。
          *
-         * <p>关闭 = 阻塞式等待（线程驻留、2s 心跳、续租、看门狗继续判定）。
+         * <p>当前装配统一走 park；关闭它不会恢复"线程驻留阻塞等待"，只会跳过依赖 park 的
+         * 批量请求帧公布/重挂判断。人工等待仍以 park 控制信号结束执行。
          */
         private boolean enabled = false;
 
         /**
-         * 派发失败（续跑池饱和 / 会话门被别的轮占着）时的<b>有界</b>重派发次数（缺省 15）。
+         * 交棒/到期决策派发失败时的<b>有界</b>重试次数（缺省 15）。
          *
-         * <p>为什么必须有：决策一旦落库，"推进这一轮"的责任就从等待方转给了派发方；
-         * 池饱和时如果只记一条日志，用户已经批准的卡会停在"已决 + 无人执行"。
+         * <p>用于前端回执到期决策重试、取消终态交棒重试；续跑 continuation 的独立预算由
+         * {@code ConfirmGate.MAX_CONTINUATION_ATTEMPTS=3} 管理，不使用本值。
          *
          * <p><b>次数必须覆盖一次正常轮的收尾窗口</b>。一轮可持续到
          * {@code app.ai.resilience.total-budget}（300s），固定 500ms×3 的窗口（1.5s）覆盖不到
          * 任何一次真实轮次的收尾 ⇒ 等于"批准了但永久不执行"。改用<b>指数退避</b>
          * （{@link #dispatchRetryDelay} 起、按 {@link #dispatchRetryMaxDelay} 封顶），
          * 缺省 15 次 = 2+4+8+16+30×11 ≈ 360s 窗口（覆盖 300s + 60s 余量；10 次只有 210s，
-         * 短于轮预算本身）；用尽后不再自动重排（死卡不占用调度线程），
-         * 但<b>可被下一次触发重新计数</b>（决策/重挂/启动扫描），并 ERROR 留痕。
+         * 短于轮预算本身）；用尽后不再自动重排（死卡不占用调度线程），并 ERROR 留痕，
+         * 由后续显式触发或共享恢复再试。
          */
         private int maxDispatchRetries = 15;
 
@@ -848,48 +848,6 @@ public class AiProperties {
     @ToString
     public static class Resume {
         /**
-         * 启动自动续跑：应用就绪后扫描 {@link com.example.configmgr.ai.run.RunStore}
-         * 里仍存活的轮次，把"已有人类决策/后端工具在飞"的那些自动续跑。
-         *
-         * <p>
-         * <b>两个缺省不一致是刻意的</b>：
-         * <b>代码缺省 = false</b>（保守：自动补执行破坏性工具需谨慎），而<b>出厂
-         * {@code application.yml} 显式配 true</b>（运维可在部署面关掉）。因此线上行为以 yml 为准：
-         * 未改配置 = 自动续跑<b>开启</b>；单测/非 Spring 装配（只 new 本类）= 关闭。
-         * 判别方法：看 {@code app.ai.resume.on-startup} 是否被显式配置，而不是看本字段初值。
-         *
-         * <p>打开后仍<b>只</b>续跑"已有结论"的条目（{@code APPROVED/EXECUTED/REJECTED/TIMEOUT/}
-         * {@code FRONTEND_RESULT/FRONTEND_CANCELLED/REJECTED_ARGUMENTS/BLOCKED}）—— 仍 {@code PENDING}
-         * （人工/前端未给结论）的一律跳过，因此不会绕开人审。
-         */
-        private boolean onStartup = false;
-
-        /**
-         * 启动扫描的延迟（等 Web 容器与 Redis 连接就绪，避免与启动路径抢资源）。
-         */
-        private Duration startupDelay = Duration.ofSeconds(8);
-
-        /**
-         * 启动扫描的<b>有界随机抖动</b>上界（缺省 5s；{@code 0} = 不抖动）。
-         *
-         * <p>滚动发布/多实例同时起来时，各实例的 {@code startup-delay} 几乎同拍，扫描单飞锁只能让
-         * 一个赢、其余在等待预算里空转。在 delay 之后再加 {@code [0, 本值]} 的均匀随机
-         * （实现侧再封顶 {@code 60s}，见 {@code StartupResumeRunner}）把启动扫描摊开：
-         * 抖动<b>只影响"什么时候扫"</b>，不影响判死窗口 {@link #zombieAge}，也不改变
-         * "一次启动只扫一拍"的语义。
-         */
-        private Duration startupJitter = Duration.ofSeconds(5);
-
-        /**
-         * 扫描单飞的租约 TTL（缺省 60s；扫描期间由续租调度保持，见
-         * {@link com.example.configmgr.ai.run.LeaseService#markDriving}）。
-         *
-         * <p>它只约束"持锁实例死掉后，别的实例多久能接手扫描"，<b>不是</b>单拍扫描的预算上限；
-         * 预算由 {@link #maxOnStartup} 与 {@link #scanMaxAttempts} 给出。
-         */
-        private Duration scanLeaseTtl = Duration.ofSeconds(60);
-
-        /**
          * 僵尸判定：状态 {@code RUNNING} 且<b>最后一条非心跳业务帧</b>超过本值 ⇒ 判为僵尸轮并接管。
          *
          * <p>
@@ -906,6 +864,8 @@ public class AiProperties {
          */
         private Duration zombieAge = Duration.ofSeconds(180);
 
+        private Duration zombieMargin = Duration.ofSeconds(60);
+
         /**
          * 僵尸阈值相对"配置允许的合法静默"必须留出的余量（缺省 60s）。
          *
@@ -917,71 +877,22 @@ public class AiProperties {
          * <p>
          * 与 {@code zombie-age} 一样由 {@link #verifyZombieAge()} 在启动期校验；负值即配置错误。
          */
-        private Duration zombieMargin = Duration.ofSeconds(60);
-
-        /**
-         * 单次启动扫描最多自动续跑多少轮（防止启动瞬间把挂起池占满）。
-         */
-        private int maxOnStartup = 10;
-
-        /**
-         * <b>单拍扫描的尝试上界</b>（缺省 20；含失败，且不小于 {@link #maxOnStartup}）。
-         *
-         * <p>与 {@code max-on-startup} 的分工：
-         * <ul>
-         * <li>{@code max-on-startup} 是<b>产出预算</b>（真正受理/收尾/收敛的轮数）—— 报告口径不变；</li>
-         * <li>本值是<b>动作尝试预算</b>：取消收尾、park 到期收敛、续跑每次都算一次，
-         *     <b>失败/无果也算</b>。没有它时"每轮试一次但 converged=0"这类路径不计预算，
-         *     单拍的动作数会随候选数无界增长（审计：单拍无界）。</li>
-         * </ul>
-         *
-         * <p>公平性不靠预算，靠轮转起点（{@code StartupResumeRunner} 记住上一拍最后一个尝试过的候选，
-         * 下一拍从它之后开始）：即使前几轮每次都失败把尝试预算用光，后面的轮次也会在下一拍轮到。
-         */
-        private int scanMaxAttempts = 20;
-
-        /**
-         * <b>运行期低频死轮扫描</b>的开关。
-         *
-         * <p>
-         * 启动扫描每实例只跑一拍；此后"进程死在模型调用中间"、"决策已落库但派发窗口整段错过"、
-         * "重挂自愈那一下 Redis 抖了"都会留下无人推进的 {@code RUNNING}/{@code SUSPENDED} 轮到下一次重启。
-         * 打开后按 {@link #runtimeSweepInterval} 周期把<b>无驾驶方</b>的那些轮次交给与启动扫描同一条
-         * 续跑路径（判据见 {@code StartupResumeRunner#sweep()}：候选 = {@code listRunsForRecovery()}，
-         * 活/死 = {@code RunLiveness.isDead}，窗口 = {@link #zombieAge}）。
-         *
-         * <p>
-         * <b>缺省不一致是刻意的（同 {@link #onStartup} 的纪律）</b>：代码缺省 {@code false}
-         * （非 Spring 装配/单测不起定时器），出厂 {@code application.yml} 显式 {@code true}；
-         * 单测 {@code src/test/resources/application.properties} 显式关掉，避免周期线程跨测试类续跑
-         * 污染倒排录制的归因窗口（{@code SessionPurgeRetryRunner} 同一处置）。关掉只停"按周期自动扫"，
-         * 同步入口 {@code StartupResumeRunner#sweep()} 仍可直接驱动。
-         */
-        private boolean runtimeSweepEnabled = false;
-
-        /**
-         * 运行期死轮扫描的周期（低频，缺省 2 分钟）。
-         *
-         * <p>
-         * <b>它不参与判死</b>：判死窗口永远是 {@link #zombieAge}（180s，由 {@link #verifyZombieAge()}
-         * 在启动期守着，不因本键缩短）。本键只决定"多久看一眼"，因此把间隔配大只增长"死轮无人接管"的
-         * 最长时延（≈ 间隔 + 僵尸窗口），不会把活轮判死。非正值不注册定时器（只 ERROR 留痕）。
-         */
-        private Duration runtimeSweepInterval = Duration.ofMinutes(2);
 
         /**
          * 续跑触发池（轻量执行器）工作线程数。
          *
-         * <p>承载的动作很短：一次 {@code ResumeService.resume} 调用（读快照/台账/待决 + 重建历史 +
-         * 转投挂起池）—— 它<b>不</b>跑模型、不阻塞等外部输入，故 2 条线程足够（同一时刻通常只有
-         * 一两次外部输入到来）。<b>不得</b>并入挂起池：{@code resume} 内部还要向挂起池提交一次，
-         * 同池提交即嵌套占用。
+         * <p>触发线程只做持久化结算与有界派发（读快照/台账/待决、写 claim/终态），实际 drive
+         * 交给注入的 {@code aiRunExecutor}；它<b>不</b>跑模型、不阻塞等外部输入。
+         * <b>不得</b>并入挂起池：恢复入口还会向 {@code aiRunExecutor} 提交 drive，同池提交即嵌套占用。
+         * 执行器缺失或饱和返回 {@code UNAVAILABLE}（{@code DRIVE_EXECUTOR_UNAVAILABLE}），
+         * 不做同步回退。
          */
         private int triggerPoolSize = 2;
 
         /**
-         * 续跑触发池的任务队列容量（有界）。满即 {@code AbortPolicy} 拒绝 ⇒ 调用方回
-         * {@code EXECUTOR_SATURATED}（外部输入本身已落库成功，绝不因此报错）。
+         * 续跑触发池的任务队列容量（有界）。满即 {@code AbortPolicy} 拒绝；触发侧按
+         * {@code POOL_REJECTED}/{@code UNAVAILABLE} 做有界重试，耗尽只保留真实未知结局。
+         * 外部输入本身已落库成功，不因派发失败把已决卡伪装成成功。
          */
         private int triggerQueueCapacity = 16;
     }
@@ -990,35 +901,6 @@ public class AiProperties {
     @Setter
     @ToString
     public static class Session {
-
-        private Lock lock = new Lock();
-
-        @Getter
-        @Setter
-        @ToString
-        public static class Lock {
-
-            /**
-             * 会话锁的有效期（缺省 10m）。
-             *
-             * <p>
-             * <b>语义</b>：这是<b>互斥窗口的上界</b>，不是"一轮的预算上限"，也不等于
-             * {@code app.ai.resilience.total-budget} 300s：
-             * <ul>
-             * <li>一轮的<b>机器预算</b>是 {@code total-budget}（300s，含流式/工具/重试，扣除挂起等待）；</li>
-             * <li>锁 TTL 约束的是"<b>持锁进程死了以后，别人多久能接管这条会话</b>"：watchdog 每
-             * {@link Lock#getWatchdog()}（30s）续期，轮终态主动释放；进程崩溃时最多等一个 TTL
-             * 就有新实例能拿到锁，不会被一轮的长耗时（挂起等人可无限期）拖成"事实永锁"。</li>
-             * </ul>
-             * 故 TTL 与轮预算<b>无等式关系</b>；挂起等人期间由 ConfirmGate 的心跳续期承担"锁还活着"的证明。
-             */
-            private Duration ttl = Duration.ofMinutes(10);
-
-            /**
-             * watchdog 续期间隔（锁须带续期）。
-             */
-            private Duration watchdog = Duration.ofSeconds(30);
-        }
 
         /**
          * 会话销毁 pending 的自动重试闭环（{@code app.ai.session.purge-retry.*}）。

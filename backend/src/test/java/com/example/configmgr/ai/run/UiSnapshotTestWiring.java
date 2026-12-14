@@ -21,6 +21,18 @@ public final class UiSnapshotTestWiring {
 	private UiSnapshotTestWiring() {
 	}
 
+	/**
+	 * 外部包测试替身无法直接调用包级 {@code buildProjection}；由本包测试工具统一接线，
+	 * 让 conformance 测试可以使用真实 {@link RecoveryCoordinator} 而不复制投影实现。
+	 */
+	public static void stubProjection(ResilientChatService chat,
+			com.example.configmgr.ai.projection.ModelProjection projection) {
+		when(chat.buildProjection(anyString(),
+				org.mockito.ArgumentMatchers.any(com.example.configmgr.ai.tool.AiContext.class),
+				org.mockito.ArgumentMatchers.anyBoolean(), org.mockito.ArgumentMatchers.any()))
+				.thenReturn(projection);
+	}
+
 	static void readSnapshotsFrom(RunStore store, InMemoryFrameStore frames) {
 		when(store.readUiSnapshot(anyString())).thenAnswer(invocation -> frames.uiSnapshot(invocation.getArgument(0)));
 		when(store.readUiSnapshotVersion(anyString()))

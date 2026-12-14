@@ -13,7 +13,9 @@ import com.example.configmgr.ai.run.ResilientChatService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
-import com.example.configmgr.ai.session.SessionGate;
+import com.example.configmgr.ai.fact.ConversationFactStore;
+import com.example.configmgr.ai.run.ClaimCoordinator;
+import com.example.configmgr.ai.run.ClaimToken;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.web.AiChatRequest;
 import com.example.configmgr.ai.web.AiController;
@@ -53,9 +55,10 @@ import static org.mockito.Mockito.when;
  * 不变量 <b>⑧ 409 SESSION_BUSY 时正在运行的会话帧流不受干扰</b>。
  *
  * <p>
- * 这一层跑<b>真实</b>的 {@link AiController}（唯一的 HTTP 入口）+ 真实的 {@link SessionGate}
- * （ADR-5 会话串行化）+ 真实的 {@link RunRegistry}，只把模型侧服务（{@link ResilientChatService}）
- * 换成"按脚本出帧并停在挂起点"的替身 —— 于是可以精确观测"同一 sessionId 的第二轮被 409 拒掉"
+ * 这一层跑<b>真实</b>的 {@link AiController}（唯一的 HTTP 入口）+ 真实的 {@link RunRegistry}，
+ * 并通过控制器真实的 {@code claimCoordinator} 装配注入按会话单飞语义应答的
+ * {@link ClaimCoordinator} 替身；只把模型侧服务（{@link ResilientChatService}）换成
+ * "按脚本出帧并停在挂起点"的替身 —— 于是可以精确观测"同一 sessionId 的第二轮被 409 拒掉"
  * 对第一轮帧流造成的<b>全部</b>影响。
  *
  * <p>
@@ -190,61 +193,28 @@ class SessionBusyFrameIsolationConformanceTest {
 		}
 	};
 
-	/** 会话门的局部锁状态：模拟现行单键 Lua 的 ACQUIRE/RENEW/RELEASE/RELEASE_DEAD（不扩 shared fake）。 */
-	private final Map<String, String> gateLocks = new ConcurrentHashMap<>();
+	private final ConversationFactStore facts = mock(ConversationFactStore.class);
 
-	private final SessionGate sessionGate;
+	private final ClaimCoordinator claims = mock(ClaimCoordinator.class);
+
+	private final ClaimToken claim = new ClaimToken("owner-session-busy", 1L, java.time.Instant.now().plusSeconds(60));
+
+	private final java.util.Set<String> heldConversations = ConcurrentHashMap.newKeySet();
 
 	private final AiController controller;
 
 	private volatile String lastStartedRunId;
 
 	SessionBusyFrameIsolationConformanceTest() {
-		StringRedisTemplate redis = mock(StringRedisTemplate.class);
-		@SuppressWarnings("unchecked")
-		ValueOperations<String, String> values = mock(ValueOperations.class);
-		when(redis.opsForValue()).thenReturn(values);
-		when(values.get(anyString())).thenAnswer(invocation -> this.gateLocks.get(invocation.getArgument(0)));
-		doAnswer(invocation -> {
-			RedisScript<?> script = invocation.getArgument(0);
-			String body = script.getScriptAsString();
-			List<?> keys = invocation.getArgument(1);
-			Object[] args = java.util.Arrays.copyOfRange(invocation.getArguments(), 2,
-					invocation.getArguments().length);
-			String key = String.valueOf(keys.getFirst());
-			synchronized (this.gateLocks) {
-				String current = this.gateLocks.get(key);
-				if (body.contains("SESSION_LOCK_ACQUIRE")) {
-					String value = String.valueOf(args[0]);
-					String runId = String.valueOf(args[2]);
-					if (current == null || current.equals(runId) || current.startsWith(runId + "|")) {
-						this.gateLocks.put(key, value);
-						return 1L;
-					}
-					return 0L;
-				}
-				if (body.contains("SESSION_LOCK_RENEW")) {
-					return String.valueOf(args[0]).equals(current) ? 1L : 0L;
-				}
-				if (body.contains("SESSION_LOCK_RELEASE_DEAD")) {
-					String runId = String.valueOf(args[0]);
-					if (runId.equals(current) || (current != null && current.startsWith(runId + "|"))) {
-						this.gateLocks.remove(key);
-						return 1L;
-					}
-					return 0L;
-				}
-				if (body.contains("SESSION_LOCK_RELEASE")) {
-					if (String.valueOf(args[0]).equals(current)) {
-						this.gateLocks.remove(key);
-						return 1L;
-					}
-					return 0L;
-				}
-				return 0L;
-			}
-		}).when(redis).execute(any(RedisScript.class), anyList(), any(Object[].class));
-		this.sessionGate = new SessionGate(redis, this.properties);
+		when(this.claims.tryClaim(any())).thenAnswer(invocation -> {
+			com.example.configmgr.ai.run.ClaimRequest request = invocation.getArgument(0);
+			return this.heldConversations.add(request.conversationId())
+					? java.util.Optional.of(this.claim) : java.util.Optional.empty();
+		});
+		when(this.claims.release(anyString(), any())).thenAnswer(invocation -> {
+			this.heldConversations.remove(invocation.getArgument(0));
+			return true;
+		});
 
 		AiAvailability availability = mock(AiAvailability.class);
 		when(availability.isAvailable()).thenReturn(true);
@@ -254,13 +224,14 @@ class SessionBusyFrameIsolationConformanceTest {
 		when(redisAvailability.isAvailable()).thenReturn(true);
 
 		this.controller = new AiController(availability, providerOf(this.chatService),
-				providerOf((com.example.configmgr.ai.run.ResumeService) null),
-				providerOf((com.example.configmgr.ai.run.StartupResumeRunner) null), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), this.sessionGate, mock(ConfirmGate.class), this.store, this.registry,
+				mock(ChatMemory.class),
+				mock(ChatMemoryRepository.class), mock(ConfirmGate.class), this.store, this.registry,
 				mock(CancellationRegistry.class), redisAvailability, this.aiRunExecutor, this.properties,
 				mock(Environment.class), mock(com.example.configmgr.job.service.JobWatchdog.class));
 		ReflectionTestUtils.setField(this.controller, "inputSanitizer", new InputSanitizer());
 		ReflectionTestUtils.setField(this.controller, "frameStore", this.frames);
+		ReflectionTestUtils.setField(this.controller, "conversationFactStore", this.facts);
+		ReflectionTestUtils.setField(this.controller, "claimCoordinator", this.claims);
 	}
 
 	@AfterEach
@@ -283,14 +254,14 @@ class SessionBusyFrameIsolationConformanceTest {
 		String runningRunId = this.lastStartedRunId;
 		assertThat(running.types()).containsExactly("start");
 
-		// 同一 sessionId 的第二轮：必须被拒，runId 足以让前端经既有 events 客户端重挂
+		// 同一 sessionId 的第二轮：必须被拒；claim 型 busy 体只带 code/sessionId，不暴露持有轮
 		ResponseEntity<?> second = this.controller.chat(new AiChatRequest(SESSION_ID, "第二轮", null, null, null, null, null, null, null));
 		assertThat(second.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
 		assertThat(second.getBody()).isInstanceOf(Map.class);
 		Map<String, Object> busy = bodyOf(second);
 		assertThat(busy).containsEntry("code", "SESSION_BUSY")
 				.containsEntry("sessionId", SESSION_ID)
-				.containsEntry("runId", runningRunId)
+				.doesNotContainKey("runId")
 				.doesNotContainKey("reattach");
 
 		// 干扰为零：第一轮帧线未多一帧、归档未多一帧、轮次索引未多一条、会话门仍在第一轮手里
@@ -298,7 +269,7 @@ class SessionBusyFrameIsolationConformanceTest {
 				.containsExactly("start");
 		assertThat(this.store.archivedTypes(runningRunId)).containsExactly("start");
 		assertThat(this.store.runListPage(1L, 101L, 0, 64).runIds()).containsExactly(runningRunId);
-		assertThat(this.sessionGate.currentRunId(SESSION_ID)).isEqualTo(runningRunId);
+		assertThat(this.heldConversations).as("会话 claim 仍在第一轮手里").contains(SESSION_ID);
 
 		// 放行第一轮：帧流照旧走到终帧，seq 连续（被拒的请求没有偷走任何序号）
 		releaseFirstTurn.countDown();
@@ -378,7 +349,8 @@ class SessionBusyFrameIsolationConformanceTest {
 	/** 替身服务：登记轮次快照 → 挂帧线 → start → 等放行 → 正文三段式 → done（与生产 chat() 同序）。 */
 	private void scriptTurns(CountDownLatch started, CountDownLatch release) {
 		doAnswer(invocation -> {
-			String runId = invocation.getArgument(0);
+			com.example.configmgr.ai.run.RunExecutionContext context = invocation.getArgument(0);
+			String runId = context.runId();
 			AiChatRequest request = invocation.getArgument(1);
 			SseChatEmitter out = invocation.getArgument(2);
 			// 与真实 ResilientChatService#chat 的第一步同效（轮次进索引，"被拒的请求不产生轮次"才有判据）
@@ -395,7 +367,8 @@ class SessionBusyFrameIsolationConformanceTest {
 			out.textEnd(2);
 			out.done(Map.of(), "deepseek-flash", Map.of("cancelled", false));
 			return null;
-		}).when(this.chatService).chat(anyString(), any(AiChatRequest.class), any(SseChatEmitter.class));
+		}).when(this.chatService).chatWithContext(any(com.example.configmgr.ai.run.RunExecutionContext.class),
+				any(AiChatRequest.class), any(SseChatEmitter.class));
 	}
 
 	/** 等第 {@code expectedCount} 轮的帧线登记上来（chat 在专用线程池里异步开跑）。 */
@@ -432,12 +405,12 @@ class SessionBusyFrameIsolationConformanceTest {
 	private void awaitSessionRelease() {
 		long deadline = System.currentTimeMillis() + 5000L;
 		while (System.currentTimeMillis() < deadline) {
-			if (this.sessionGate.currentRunId(SESSION_ID) == null) {
+			if (!this.heldConversations.contains(SESSION_ID)) {
 				return;
 			}
 			sleepBriefly();
 		}
-		throw new IllegalStateException("会话门未在 5s 内释放：" + this.sessionGate.currentRunId(SESSION_ID));
+		throw new IllegalStateException("会话 claim 未在 5s 内释放");
 	}
 
 	private static void sleepBriefly() {

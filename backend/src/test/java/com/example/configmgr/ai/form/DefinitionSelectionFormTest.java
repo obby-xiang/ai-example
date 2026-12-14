@@ -431,16 +431,17 @@ class DefinitionSelectionFormTest {
 	}
 
 	@Test
-	void catalogReadFailureNeverProducesAnEmptyForm() {
+	void catalogReadFailureAbortsDriveInsteadOfFallingBackToModel() {
 		this.form = new DefinitionSelectionForm(this.store, this.registry, this.gate, this.codec, this.properties,
 				() -> {
 					throw new IllegalStateException("catalog down");
 				});
 
-		boolean parked = this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
-				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history());
-
-		assertThat(parked).as("目录读取失败 ⇒ 不生成空表单").isFalse();
+		assertThatThrownBy(() -> this.form.parkIfDue(RUN_ID, selectionStepContext(Map.of()),
+				List.of(navigateTo(TASK_ID, ToolOutcome.OK)), history()))
+				.as("目录读取失败必须终止驱动，不得返回 false 交回模型")
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("catalog down");
 		verify(this.store, never()).saveSuspended(anyString(), any(), any(), any(), any(), any(), any());
 	}
 

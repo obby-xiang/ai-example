@@ -8,11 +8,8 @@ import com.example.configmgr.ai.gate.InputSanitizer;
 import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.ResilientChatService;
-import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
-import com.example.configmgr.ai.run.StartupResumeRunner;
-import com.example.configmgr.ai.session.SessionGate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -181,9 +178,8 @@ class AiControllerSessionIdBoundaryTest {
     }
 
     private AiController controller() {
-        return new AiController(this.availability, providerOf((ResilientChatService) null),
-                providerOf((ResumeService) null), providerOf((StartupResumeRunner) null), this.chatMemory,
-                mock(ChatMemoryRepository.class), mock(SessionGate.class), mock(ConfirmGate.class), this.runStore,
+        return new AiController(this.availability, providerOf((ResilientChatService) null), this.chatMemory,
+                mock(ChatMemoryRepository.class), mock(ConfirmGate.class), this.runStore,
                 mock(RunRegistry.class), mock(CancellationRegistry.class), this.redisAvailability,
                 mock(ThreadPoolTaskExecutor.class), new AiProperties(), mock(Environment.class),
                 mock(com.example.configmgr.job.service.JobWatchdog.class));

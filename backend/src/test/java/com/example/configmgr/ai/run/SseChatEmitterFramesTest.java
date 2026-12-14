@@ -464,6 +464,8 @@ class SseChatEmitterFramesTest {
     private static PendingToolCall pending(String toolCallId) {
         PendingToolCall pending = new PendingToolCall();
         pending.setToolCallId(toolCallId);
+        pending.setCardId("tool:" + toolCallId);
+        pending.setCardVersion(1);
         pending.setName("start_import");
         pending.setKind(PendingToolCall.KIND_CONFIRM);
         pending.setArguments("{\"taskId\":7}");

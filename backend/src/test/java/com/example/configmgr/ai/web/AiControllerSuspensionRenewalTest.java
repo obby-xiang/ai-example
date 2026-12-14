@@ -9,7 +9,7 @@ import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
-import com.example.configmgr.ai.session.SessionGate;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -43,6 +43,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 class AiControllerSuspensionRenewalTest {
 
+	private static final String RUN_ID = TestRunIds.of("1001", "renewal");
+
 	private final ConfirmGate gate = mock(ConfirmGate.class);
 
 	private final RunStore runStore = mock(RunStore.class);
@@ -75,14 +77,14 @@ class AiControllerSuspensionRenewalTest {
 	@Test
 	void runsCurrentRenewsTheSuspendedResourcesAlongWithThePendingEntry() throws Exception {
 		RunSnapshot snapshot = new RunSnapshot();
-		snapshot.setRunId("r-1");
+		snapshot.setRunId(RUN_ID);
 		snapshot.setSessionId("1001");
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
-		when(this.runStore.sessionCurrentRunId("1001")).thenReturn("r-1");
-		when(this.runStore.get("r-1")).thenReturn(snapshot);
-		when(this.runStore.runKeyTtlRemainingMs("r-1")).thenReturn(1_000L);
-		when(this.runStore.pendingsLenient("r-1")).thenReturn(List.of());
-		when(this.frameStore.lastSeqIfKnown("r-1")).thenReturn(java.util.OptionalLong.of(0L));
+		when(this.runStore.sessionCurrentRunId("1001")).thenReturn(RUN_ID);
+		when(this.runStore.get(RUN_ID)).thenReturn(snapshot);
+		when(this.runStore.runKeyTtlRemainingMs(RUN_ID)).thenReturn(1_000L);
+		when(this.runStore.pendingsLenient(RUN_ID)).thenReturn(List.of());
+		when(this.frameStore.lastSeqIfKnown(RUN_ID)).thenReturn(java.util.OptionalLong.of(0L));
 
 		this.mockMvc.perform(get("/api/ai/runs/current").param("sessionId", "1001")).andExpect(status().isOk());
 
@@ -93,31 +95,16 @@ class AiControllerSuspensionRenewalTest {
 	void frontendToolResultRenewsTheSuspendedResourcesAlongWithThePendingEntry() throws Exception {
 		PendingToolCall pending = pending();
 		when(this.runStore.instanceId()).thenReturn("test-instance");
-		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
-		when(this.gate.submitFrontendResult("r-1", "c-1", "{\"ok\":true}", "frontend", false, null, null, null, null))
+		when(this.runStore.pendingLenient(RUN_ID, "c-1")).thenReturn(pending);
+		when(this.gate.submitFrontendResult(RUN_ID, "c-1", "{\"ok\":true}", "frontend", false, null, null, null, null))
 			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED, pending, true, null));
 
 		this.mockMvc.perform(post("/api/ai/frontend-tool-result").contentType(MediaType.APPLICATION_JSON)
-			.content("{\"runId\":\"r-1\",\"toolCallId\":\"c-1\",\"result\":\"{\\\"ok\\\":true}\","
+			.content("{\"runId\":\"" + RUN_ID + "\",\"toolCallId\":\"c-1\",\"result\":\"{\\\"ok\\\":true}\","
 					+ "\"source\":\"frontend\",\"cancelled\":false}"))
 			.andExpect(status().isOk());
 
-		verify(this.runStore).touchActiveRun("r-1");
-	}
-
-	@Test
-	void confirmRenewsTheSuspendedResourcesAlongWithThePendingEntry() throws Exception {
-		PendingToolCall pending = pending();
-		pending.setKind(PendingToolCall.KIND_CONFIRM);
-		when(this.runStore.instanceId()).thenReturn("test-instance");
-		when(this.runStore.pendingLenient("r-1", "c-1")).thenReturn(pending);
-		when(this.gate.submitDecision(anyString(), anyString(), anyBoolean(), nullable(String.class)))
-			.thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED, pending, true, null));
-
-		this.mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
-			.content("{\"runId\":\"r-1\",\"toolCallId\":\"c-1\",\"approved\":true}")).andExpect(status().isOk());
-
-		verify(this.runStore).touchActiveRun("r-1");
+		verify(this.runStore).touchActiveRun(RUN_ID);
 	}
 
 	private static PendingToolCall pending() {
@@ -131,8 +118,8 @@ class AiControllerSuspensionRenewalTest {
 
 	/** 只装配被测端点用得到的依赖（其余为桩：本用例不发模型请求、不读 Redis）。 */
 	private AiController controller() {
-		AiController controller = new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
-				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class), this.gate,
+		AiController controller = new AiController(mock(AiAvailability.class), provider(),
+				mock(ChatMemory.class), mock(ChatMemoryRepository.class), this.gate,
 				this.runStore, mock(RunRegistry.class), mock(CancellationRegistry.class),
 				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class),
 				new AiProperties(), mock(Environment.class), mock(com.example.configmgr.job.service.JobWatchdog.class));

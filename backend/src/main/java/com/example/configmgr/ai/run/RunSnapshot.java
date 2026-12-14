@@ -71,7 +71,7 @@ public class RunSnapshot {
      * <h2>为什么必须唯一函数</h2>
      * 若把 {@code DONE|FAILED|CANCELLED} 这一组字面量散落在多处
      * （{@code AiController#isTerminal}、{@code RunStore#save} 的 session→current 索引分支、
-     * {@code ResumeService} 的早退比较），
+     * {@code RecoveryCoordinator} 的早退比较），
      * 任何一处漏改都会造成"一边认为终态、一边还在续跑"的分叉（例如终态轮被重新发现并驱动）。
      *
      * @param status 轮次状态串（可为 null / 未知串 → false）
@@ -85,9 +85,29 @@ public class RunSnapshot {
     @ToString.Include
     private String runId;
 
+    /**
+     * 本轮所属的逻辑 turn 身份（B3d）：B1 事实按它归组。
+     *
+     * <p>runId 仍是这一轮 Redis 键的身份；新 run 复用原 turn 时显式继承同一个 turnId，
+     * 事实写入据此收敛到原 turn，不得按新 runId 再造一条 user/tool_call。
+     * 未显式指定时默认跟随 runId（每轮至少有一个稳定的 turn 身份），创建路径会生成独立值。
+     */
+    @JsonProperty("turnId")
+    private String turnId;
+
     @JsonProperty("sessionId")
     @ToString.Include
     private String sessionId;
+
+    /**
+     * runId 落定时若尚未指定 turnId，则以 runId 作为默认 turn 身份；显式 turnId 永不被覆盖。
+     */
+    public void setRunId(String runId) {
+        this.runId = runId;
+        if (StringUtils.isBlank(this.turnId) && StringUtils.isNotBlank(runId)) {
+            this.turnId = runId;
+        }
+    }
 
     /**
      * 客户端请求 id（停止闭环）：前端在 {@code /chat} 发送前生成并由镜像持久化，
@@ -524,6 +544,7 @@ public class RunSnapshot {
     public Map<String, Object> asMap() {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("runId", this.runId);
+        out.put("turnId", this.turnId);
         out.put("sessionId", this.sessionId);
         // 身份归属
         out.put("tenantId", Long.toString(this.tenantId));

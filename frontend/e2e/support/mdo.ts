@@ -237,8 +237,6 @@ export interface HealthBody {
   resilience?: { maxAttempts?: number; firstByteTimeout?: string; interEventTimeout?: string }
   frontendToolTimeoutSeconds?: number
   leaseOk?: boolean
-  resumeOnStartup?: boolean
-  activeSuspendGates?: number
 }
 
 export async function health(base = API): Promise<{ status: number; body: HealthBody }> {

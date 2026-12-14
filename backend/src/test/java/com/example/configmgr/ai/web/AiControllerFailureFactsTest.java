@@ -55,8 +55,8 @@ class AiControllerFailureFactsTest {
         this.snapshot.setTenantId(1L);
         this.snapshot.setUserId(101L);
         this.snapshot.setClientRequestId("req-final");
-        this.controller = new AiController(null, null, null, null, null, null, null, null, null, null,
-                null, null, null, new AiProperties(), null, null);
+        this.controller = new AiController(null, null, null, null, null, null, null, null, null,
+                null, new AiProperties(), null, null);
         ReflectionTestUtils.setField(this.controller, "conversationFactStore", this.facts);
     }
 

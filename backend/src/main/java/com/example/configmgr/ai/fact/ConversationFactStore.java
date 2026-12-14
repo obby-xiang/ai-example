@@ -401,10 +401,13 @@ public class ConversationFactStore {
             """, Long.class);
 
     /**
-     * KEYS: meta, pending, guard。ARGV: cardId, cardJson, status, now, contentGrace。
+     * KEYS: meta, pending, guard, 会话claim。
+     * ARGV: cardId, cardJson, status, now, contentGrace, expectedEpoch, toolCallId, 期望会话claim。
      */
     private static final RedisScript<Long> PENDING_PUT_SCRIPT = new DefaultRedisScript<>("""
             -- FACT_PENDING_PUT
+            -- CLAIM_GATE: KEYS[4]=会话 claim 键, ARGV[8]=期望值（- = 不校验）
+            if ARGV[8] ~= '-' and redis.call('GET', KEYS[4]) ~= ARGV[8] then return -13 end
             if redis.call('EXISTS', KEYS[3]) == 1 then return -1 end
             local now = tonumber(ARGV[4])
             local expiresAt = tonumber(redis.call('HGET', KEYS[1], 'expiresAt'))
@@ -424,10 +427,12 @@ public class ConversationFactStore {
             """, Long.class);
 
     /**
-     * KEYS: meta, pending, guard。ARGV: cardId, status, decision, now, contentGrace。
+     * KEYS: meta, pending, guard, 会话claim。ARGV: cardId, status, decision, now, contentGrace, expectedEpoch, 期望claim。
      */
     private static final RedisScript<Long> PENDING_CLOSE_SCRIPT = new DefaultRedisScript<>("""
             -- FACT_PENDING_CLOSE
+            -- CLAIM_GATE: KEYS[4]=会话 claim 键, ARGV[7]=期望值（- = 不校验）
+            if ARGV[7] ~= '-' and redis.call('GET', KEYS[4]) ~= ARGV[7] then return -13 end
             if redis.call('EXISTS', KEYS[3]) == 1 then return -1 end
             local now = tonumber(ARGV[4])
             local expiresAt = tonumber(redis.call('HGET', KEYS[1], 'expiresAt'))
@@ -451,13 +456,15 @@ public class ConversationFactStore {
             """, Long.class);
 
     /**
-     * 版本化卡关闭（显式用户决策）：KEYS meta/pending/guard。
-     * ARGV: cardId, status, decision, now, contentGrace, expectedEpoch, expectedVersion。
+     * 版本化卡关闭（显式用户决策）：KEYS meta/pending/guard/会话claim。
+     * ARGV: cardId, status, decision, now, contentGrace, expectedEpoch, expectedVersion, 期望claim。
      * 返回新 epoch；-3 卡缺失（陈旧）、-5 版本不匹配、-6 已终态且非精确重放（陈旧）。
      * 精确重放返回首次关闭结果，不重复写、不推进 epoch。
      */
     private static final RedisScript<Long> PENDING_CLOSE_VERSIONED_SCRIPT = new DefaultRedisScript<>("""
             -- FACT_PENDING_CLOSE_VERSIONED
+            -- CLAIM_GATE: KEYS[4]=会话 claim 键, ARGV[8]=期望值（- = 不校验）
+            if ARGV[8] ~= '-' and redis.call('GET', KEYS[4]) ~= ARGV[8] then return -13 end
             if redis.call('EXISTS', KEYS[3]) == 1 then return -1 end
             local now = tonumber(ARGV[4])
             local expiresAt = tonumber(redis.call('HGET', KEYS[1], 'expiresAt'))
@@ -1011,7 +1018,20 @@ public class ConversationFactStore {
         return result;
     }
 
+    /**
+     * 无会话 claim 的挂起卡写口；新执行链必须走四参重载（见
+     * {@link #putPending(String, PendingCardFact, long, ClaimToken)}）。
+     */
     public long putPending(String conversationId, PendingCardFact card, long expectedEpoch) {
+        return putPending(conversationId, card, expectedEpoch, null);
+    }
+
+    /**
+     * 组合写门挂起卡写入：claim 期望值在 Java 预检（{@link #requireClaim}）与同槽 Lua 的
+     * {@code CLAIM_GATE} 双重把关；claim 丢失/被接管时抛 {@link AiStateUnavailableException}，
+     * 不写卡、不推进 epoch。
+     */
+    public long putPending(String conversationId, PendingCardFact card, long expectedEpoch, ClaimToken claim) {
         if (card == null || StringUtils.isBlank(card.cardId())) {
             throw new IllegalArgumentException("pending card and cardId are required");
         }
@@ -1021,13 +1041,19 @@ public class ConversationFactStore {
         if (card.schemaVersion() != SCHEMA_VERSION) {
             throw new IllegalArgumentException("unsupported pending schemaVersion");
         }
+        requireClaim(conversationId, claim);
         requireOwned(conversationId);
         Long result = this.redis.execute(PENDING_PUT_SCRIPT,
-                List.of(metaKey(conversationId), pendingKey(conversationId), guardKey(conversationId)),
+                List.of(metaKey(conversationId), pendingKey(conversationId), guardKey(conversationId),
+                        ClaimCoordinator.claimKey(conversationId)),
                 card.cardId(), write(card), card.status().name(),
                 String.valueOf(this.clock.instant().toEpochMilli()),
                 String.valueOf(CONTENT_GRACE.toMillis()), String.valueOf(expectedEpoch),
-                StringUtils.defaultString(card.toolCallId()));
+                StringUtils.defaultString(card.toolCallId()), claimExpected(claim));
+        if (result != null && result == -13L) {
+            throw new AiStateUnavailableException("conversation claim lost; refusing pending card write conversationId="
+                    + conversationId);
+        }
         checkWriteResult(result, "pending card must start as PENDING");
         return result;
     }
@@ -1066,18 +1092,33 @@ public class ConversationFactStore {
 
     public long closeCard(String conversationId, String cardId, PendingStatus status,
                           long expectedEpoch) {
+        return closeCard(conversationId, cardId, status, expectedEpoch, (ClaimToken) null);
+    }
+
+    /**
+     * 组合写门卡关闭：claim 期望值在 Java 预检与同槽 Lua 双重校验。
+     */
+    public long closeCard(String conversationId, String cardId, PendingStatus status,
+                          long expectedEpoch, ClaimToken claim) {
         if (StringUtils.isBlank(cardId)) {
             throw new IllegalArgumentException("cardId is required");
         }
         if (status == null || !status.isTerminal()) {
             throw new IllegalArgumentException("closeCard requires a terminal status");
         }
+        requireClaim(conversationId, claim);
         requireOwned(conversationId);
         Long result = this.redis.execute(PENDING_CLOSE_SCRIPT,
-                List.of(metaKey(conversationId), pendingKey(conversationId), guardKey(conversationId)),
+                List.of(metaKey(conversationId), pendingKey(conversationId), guardKey(conversationId),
+                        ClaimCoordinator.claimKey(conversationId)),
                 cardId, status.name(), StringUtils.defaultString(status.name()),
                 String.valueOf(this.clock.instant().toEpochMilli()),
-                String.valueOf(CONTENT_GRACE.toMillis()), String.valueOf(expectedEpoch));
+                String.valueOf(CONTENT_GRACE.toMillis()), String.valueOf(expectedEpoch),
+                claimExpected(claim));
+        if (result != null && result == -13L) {
+            throw new AiStateUnavailableException("conversation claim lost; refusing card close conversationId="
+                    + conversationId);
+        }
         if (result == null || result == -3L) {
             throw FactAccessException.notFound();
         }
@@ -1092,6 +1133,14 @@ public class ConversationFactStore {
      */
     public long closeCard(String conversationId, String cardId, PendingStatus status,
                           long expectedEpoch, int expectedVersion) {
+        return closeCard(conversationId, cardId, status, expectedEpoch, expectedVersion, null);
+    }
+
+    /**
+     * 组合写门版本化卡关闭：claim 期望值在 Java 预检与同槽 Lua 双重校验。
+     */
+    public long closeCard(String conversationId, String cardId, PendingStatus status,
+                          long expectedEpoch, int expectedVersion, ClaimToken claim) {
         if (StringUtils.isBlank(cardId)) {
             throw new IllegalArgumentException("cardId is required");
         }
@@ -1101,13 +1150,19 @@ public class ConversationFactStore {
         if (expectedVersion <= 0) {
             throw new IllegalArgumentException("expectedVersion must be positive");
         }
+        requireClaim(conversationId, claim);
         requireOwned(conversationId);
         Long result = this.redis.execute(PENDING_CLOSE_VERSIONED_SCRIPT,
-                List.of(metaKey(conversationId), pendingKey(conversationId), guardKey(conversationId)),
+                List.of(metaKey(conversationId), pendingKey(conversationId), guardKey(conversationId),
+                        ClaimCoordinator.claimKey(conversationId)),
                 cardId, status.name(), StringUtils.defaultString(status.name()),
                 String.valueOf(this.clock.instant().toEpochMilli()),
                 String.valueOf(CONTENT_GRACE.toMillis()), String.valueOf(expectedEpoch),
-                String.valueOf(expectedVersion));
+                String.valueOf(expectedVersion), claimExpected(claim));
+        if (result != null && result == -13L) {
+            throw new AiStateUnavailableException("conversation claim lost; refusing card close conversationId="
+                    + conversationId);
+        }
         if (result == null) {
             throw new IllegalStateException("versioned card close did not return a result");
         }

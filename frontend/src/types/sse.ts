@@ -375,6 +375,10 @@ export interface SseExportFilterPending {
 export interface SseConfirmRequestFrame extends SseFrameBase {
   type: 'confirm_request'
   toolCallId: string
+  /** B1 待决卡身份（`tool:<toolCallId>`）；实时首张卡随帧下发，不必等恢复条目。 */
+  cardId?: string
+  /** B1 待决卡版本（唯一权威，不得在前端固定为 1）。 */
+  cardVersion?: number
   name: string
   args?: string
   /** 与 args 同值（后端同时放了两份，供展示摘要用） */

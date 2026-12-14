@@ -7,17 +7,39 @@ import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.FakeStartImportTool;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.gate.SpToolCallingManagerTestFactory;
+import com.example.configmgr.ai.fact.ConversationFactStore;
+import com.example.configmgr.ai.fact.ConversationSnapshot;
+import com.example.configmgr.ai.fact.FakeFactRedis;
+import com.example.configmgr.ai.fact.MessageFact;
+import com.example.configmgr.ai.fact.PartFact;
+import com.example.configmgr.ai.fact.PendingCardFact;
+import com.example.configmgr.ai.fact.PendingStatus;
+import com.example.configmgr.ai.fact.TurnFact;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.projection.ModelProjection;
+import com.example.configmgr.ai.projection.ProjectionMessage;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.ClaimCoordinator;
+import com.example.configmgr.ai.run.ClaimRequest;
+import com.example.configmgr.ai.run.ClaimToken;
+import com.example.configmgr.ai.run.FakeLeaseRedis;
+import com.example.configmgr.ai.run.FakeRenewScheduler;
+import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.PendingToolCall;
+import com.example.configmgr.ai.run.RecoveryCoordinator;
+import com.example.configmgr.ai.run.RecoveryExecutionResult;
+import com.example.configmgr.ai.run.RecoveryViewMapper;
 import com.example.configmgr.ai.run.ResilientChatService;
-import com.example.configmgr.ai.run.ResumeService;
+import com.example.configmgr.ai.run.ResumeCommand;
+import com.example.configmgr.ai.run.ResumeDecision;
 import com.example.configmgr.ai.run.RunParkedException;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.FrameStore;
 import com.example.configmgr.ai.run.RunSnapshot;
+import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.run.UiSnapshotTestWiring;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
 import com.example.configmgr.ai.tool.ToolRegistry;
@@ -35,18 +57,30 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
 /**
@@ -56,7 +90,7 @@ import static org.mockito.Mockito.when;
  * <h2>被钉住的缺陷</h2>
  * {@code saveSuspended}（状态先对外成立）→ {@code suspended} 帧 → 本批 {@code tool_start} → 请求帧：
  * 原实例若死在 {@code tool_start} <b>落档之前</b>，归档里就<b>永远</b>没有这一帧；而接管/续跑
- * （{@code ResumeService#resolvePending} → {@code claimAndExecute}）只发 {@code tool_result}、
+ * （{@code RecoveryCoordinator#execute} → {@code resolvePending}）只发 {@code tool_result}、
  * 从不补 {@code tool_start} ⇒ 该轮帧册永久停在"有结局、没有开始"，前端无法把工具卡与结果帧配对。
  *
  * <h2>本批口径</h2>
@@ -72,6 +106,8 @@ class ResumeToolStartBackfillConformanceTest {
 
 	private static final String CALL_ID = "call-import-1";
 
+	private static final String TURN_ID = "turn-resume-start-backfill";
+
 	/** 让"原实例"死在 {@code tool_start} 落档之前：吞掉接下来的 N 次 {@code tool_start}。 */
 	private final AtomicInteger suppressedStarts = new AtomicInteger();
 
@@ -82,12 +118,61 @@ class ResumeToolStartBackfillConformanceTest {
 
 	private final InMemoryRunStore store = new InMemoryRunStore() {
 		@Override
+		public com.example.configmgr.ai.run.RunStore.ClaimResult tryClaimExecution(String runId,
+				String toolCallId, String executedBy, com.example.configmgr.ai.run.ClaimToken claim) {
+			return tryClaimExecution(runId, toolCallId, executedBy);
+		}
+
+		@Override
+		public boolean isExecutionCompletedWithLedger(String runId, PendingToolCall pending, String resultText,
+				long claimedEpoch, String claimedBy, boolean respectCancel,
+				com.example.configmgr.ai.run.ClaimToken claim) {
+			return isExecutionCompletedWithLedger(runId, pending, resultText, claimedEpoch, claimedBy, respectCancel);
+		}
+
+		@Override
+		public void putPending(String runId, PendingToolCall pending,
+				com.example.configmgr.ai.run.ClaimToken claim) {
+			putPending(runId, pending);
+		}
+
+		@Override
+		public com.example.configmgr.ai.run.RunStore.DecisionClaim tryApplyDecision(String runId,
+				PendingToolCall pending, com.example.configmgr.ai.run.ClaimToken claim) {
+			return tryApplyDecision(runId, pending);
+		}
+
+		@Override
+		public com.example.configmgr.ai.run.RunStore.DecisionClaim tryRepairDecision(String runId,
+				PendingToolCall pending, String expectedGuard,
+				com.example.configmgr.ai.run.ClaimToken claim) {
+			return tryRepairDecision(runId, pending, expectedGuard);
+		}
+
+		@Override
+		public com.example.configmgr.ai.run.RunStore.DecisionClaim tryApplyClaimedFrontendResult(
+				String runId, PendingToolCall pending, String claimantId, String executionToken,
+				com.example.configmgr.ai.run.ClaimToken claim) {
+			return tryApplyDecision(runId, pending);
+		}
+
+		@Override
 		public void appendLedger(String runId, PendingToolCall pending, String resultText) {
 			if (ResumeToolStartBackfillConformanceTest.this.ledgerCrashes
 				.getAndUpdate(value -> Math.max(0, value - 1)) > 0) {
 				throw new IllegalStateException("模拟进程死在续跑结算中途（tool_start 已落档、tool_result 未落档）");
 			}
 			super.appendLedger(runId, pending, resultText);
+		}
+
+		@Override
+		public boolean isWritePermitted(String runId, String action) {
+			return true;
+		}
+
+		@Override
+		public boolean isWritePermitted(String runId, com.example.configmgr.ai.run.ClaimToken claim, String action) {
+			return true;
 		}
 	};
 
@@ -214,9 +299,18 @@ class ResumeToolStartBackfillConformanceTest {
 
 	private ConfirmGate gate;
 
+	private final ClaimCoordinator gateClaims = mock(ClaimCoordinator.class);
+
+	private final ClaimToken gateToken = new ClaimToken("gate-owner", 1L,
+			java.time.Instant.now().plusSeconds(60));
+
 	private SpToolCallingManager manager;
 
-	private ResumeService service;
+	private RecoveryCoordinator coordinator;
+
+	private ConversationFactStore facts;
+
+	private FakeFactRedis factRedis;
 
 	private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
 
@@ -228,27 +322,42 @@ class ResumeToolStartBackfillConformanceTest {
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
+		when(this.gateClaims.tryClaim(org.mockito.ArgumentMatchers.any(ClaimRequest.class)))
+				.thenReturn(Optional.of(this.gateToken));
+		when(this.gateClaims.release(anyString(), any(ClaimToken.class))).thenReturn(true);
 		when(this.toolRegistry.matchesContext(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.isContextMatched(org.mockito.ArgumentMatchers.eq("start_import"),
 				any(AiContext.class))).thenReturn(true);
 		// 确认卡：后端可执行 + 高风险 ⇒ 首轮进确认门、放行后由后端委托执行
 		when(this.toolRegistry.channelOf("start_import")).thenReturn(ToolMeta.Channel.BACKEND);
 		when(this.toolRegistry.riskOf("start_import")).thenReturn(ToolMeta.RiskLevel.DANGER);
+		when(this.toolRegistry.allCallbacks()).thenReturn(List.of(MethodToolCallbackProvider.builder()
+				.toolObjects(this.tool)
+				.build()
+				.getToolCallbacks()));
 		this.emitter = buildEmitter();
 		this.registry = TestRunRegistryFactory.create(this.store, null, this.emitter);
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
+		snapshot.setTurnId(TURN_ID);
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		snapshot.setModelId("test-model");
+		snapshot.setRequestText("启动导入任务 7");
+		long now = System.currentTimeMillis();
+		snapshot.setCreatedAtMs(now);
+		snapshot.setTurnStartedAtMs(now - 1L);
 		snapshot.setContext(AiContext.of("tasks", null, null, null, null).toMap());
 		this.store.save(snapshot);
 		this.gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
 				List.of());
+		this.gate.setClaimCoordinator(this.gateClaims);
 		this.manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, this.gate, this.toolRegistry, this.codec,
 				this.beacon, this.cancellations, new ToolResultLimiter(this.properties), List.of());
-		this.service = new ResumeService(this.store, this.registry, this.codec, this.chatService, this.manager,
-				this.taskExecutor, this.properties, this.cancellations,
-				new ToolResultLimiter(this.properties));
+		this.factRedis = new FakeFactRedis();
+		this.facts = new ConversationFactStore(this.factRedis.redis, this.properties, Clock.systemUTC());
+		this.facts.create(SESSION_ID, Instant.now());
+		ReflectionTestUtils.setField(this.manager, "conversationFactStore", this.facts);
+		this.coordinator = realCoordinator(this.manager);
 		doAnswer(invocation -> {
 			invocation.getArgument(0, Runnable.class).run();
 			return null;
@@ -274,11 +383,11 @@ class ResumeToolStartBackfillConformanceTest {
 	@Test
 	void crossInstanceResumeBackfillsTheMissingToolStartBeforeTheResult() {
 		parkWithMissingToolStart();
-		this.gate.submitDecision(RUN_ID, CALL_ID, true, "批准");
 
-		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+		RecoveryExecutionResult result = this.coordinator.execute(SESSION_ID, RUN_ID,
+				new ResumeCommand("tool:" + CALL_ID, ResumeDecision.APPROVE, 1));
 
-		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+		assertThat(result.outcome()).isEqualTo("APPROVED");
 		List<Map<String, Object>> events = this.store.events(RUN_ID);
 		assertThat(countOf(events, "tool_start", CALL_ID))
 			.as("接管方必须补发原实例没来得及落档的 tool_start（帧册：每个被执行工具恰一条）")
@@ -298,11 +407,11 @@ class ResumeToolStartBackfillConformanceTest {
 	@Test
 	void resumeKeepsExactlyOneToolStartWhenTheOriginalOneIsAlreadyArchived() {
 		parkKeepingToolStart();
-		this.gate.submitDecision(RUN_ID, CALL_ID, true, "批准");
 
-		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+		RecoveryExecutionResult result = this.coordinator.execute(SESSION_ID, RUN_ID,
+				new ResumeCommand("tool:" + CALL_ID, ResumeDecision.APPROVE, 1));
 
-		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+		assertThat(result.outcome()).isEqualTo("APPROVED");
 		List<Map<String, Object>> events = this.store.events(RUN_ID);
 		assertThat(countOf(events, "tool_start", CALL_ID)).as("已有 start ⇒ 不重复补发").isEqualTo(1);
 		assertThat(countOf(events, "tool_result", CALL_ID)).isEqualTo(1);
@@ -317,18 +426,21 @@ class ResumeToolStartBackfillConformanceTest {
 	@Test
 	void aCrashBetweenBackfillAndResultDoesNotDuplicateTheStartOnTheNextResume() {
 		parkWithMissingToolStart();
-		this.gate.submitDecision(RUN_ID, CALL_ID, true, "批准");
 		this.ledgerCrashes.set(1);
 
-		assertThatThrownBy(() -> this.service.resume(RUN_ID)).isInstanceOf(IllegalStateException.class);
+		RecoveryExecutionResult crashed = this.coordinator.execute(SESSION_ID, RUN_ID,
+				new ResumeCommand("tool:" + CALL_ID, ResumeDecision.APPROVE, 1));
+		assertThat(crashed.outcome()).as("台账写失败 ⇒ 生产续跑返回 UNAVAILABLE，不伪造成功")
+			.isEqualTo("UNAVAILABLE");
 
 		List<Map<String, Object>> afterCrash = this.store.events(RUN_ID);
 		assertThat(countOf(afterCrash, "tool_start", CALL_ID)).as("补发已在崩溃前落档").isEqualTo(1);
 		assertThat(countOf(afterCrash, "tool_result", CALL_ID)).as("崩溃发生在结局帧之前").isZero();
 
-		ResumeService.ResumeResult second = this.service.resume(RUN_ID);
+		RecoveryExecutionResult second = this.coordinator.execute(SESSION_ID, RUN_ID,
+				new ResumeCommand("tool:" + CALL_ID, ResumeDecision.APPROVE, 1));
 
-		assertThat(second.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+		assertThat(second.outcome()).isEqualTo("APPROVED");
 		List<Map<String, Object>> events = this.store.events(RUN_ID);
 		assertThat(countOf(events, "tool_start", CALL_ID)).as("再次续跑不得重复补发").isEqualTo(1);
 		assertThat(countOf(events, "tool_result", CALL_ID)).as("结局帧恰一条（认领已失 ⇒ 不再执行）").isEqualTo(1);
@@ -340,13 +452,15 @@ class ResumeToolStartBackfillConformanceTest {
 	@Test
 	void repeatedResumeAfterACompletedRoundAddsNoFrames() {
 		parkWithMissingToolStart();
-		this.gate.submitDecision(RUN_ID, CALL_ID, true, "批准");
-		assertThat(this.service.resume(RUN_ID).outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+		assertThat(this.coordinator.execute(SESSION_ID, RUN_ID,
+				new ResumeCommand("tool:" + CALL_ID, ResumeDecision.APPROVE, 1)).outcome())
+			.isEqualTo("APPROVED");
 		int framesAfterFirst = this.store.events(RUN_ID).size();
 
-		ResumeService.ResumeResult again = this.service.resume(RUN_ID);
+		RecoveryExecutionResult again = this.coordinator.execute(SESSION_ID, RUN_ID,
+				new ResumeCommand("tool:" + CALL_ID, ResumeDecision.APPROVE, 1));
 
-		assertThat(again.outcome()).isEqualTo(ResumeService.Outcome.ALREADY_RUNNING);
+		assertThat(again.outcome()).isEqualTo("ALREADY_SETTLED");
 		assertThat(this.store.events(RUN_ID)).as("重复续跑不产生新帧").hasSize(framesAfterFirst);
 		assertThat(countOf(this.store.events(RUN_ID), "tool_start", CALL_ID)).isEqualTo(1);
 		assertThat(countOf(this.store.events(RUN_ID), "tool_result", CALL_ID)).isEqualTo(1);
@@ -366,6 +480,7 @@ class ResumeToolStartBackfillConformanceTest {
 		assertThat(countOf(this.store.events(RUN_ID), "confirm_request", CALL_ID))
 			.as("复现前提：卡已公布（决策可由另一实例落库）")
 			.isEqualTo(1);
+		seedTurn();
 	}
 
 	/** 首轮 park，保留原实例的 {@code tool_start}（对照组）。 */
@@ -374,6 +489,77 @@ class ResumeToolStartBackfillConformanceTest {
 		assertThatThrownBy(() -> this.manager.executeToolCalls(prompt(), response()))
 			.isInstanceOf(RunParkedException.class);
 		assertThat(countOf(this.store.events(RUN_ID), "tool_start", CALL_ID)).isEqualTo(1);
+		seedTurn();
+	}
+
+	private RecoveryCoordinator realCoordinator(SpToolCallingManager tools) {
+		FakeLeaseRedis leaseRedis = new FakeLeaseRedis();
+		LeaseService leases = new LeaseService(leaseRedis.redis, this.properties, new FakeRenewScheduler(), "inst-c");
+		ClaimCoordinator baseClaims = new ClaimCoordinator(leases, this.facts, System::currentTimeMillis);
+		ClaimCoordinator claims = spy(baseClaims);
+		doAnswer(invocation -> {
+			Optional<ClaimToken> token = baseClaims.tryClaim(invocation.getArgument(0));
+			token.ifPresent(issued -> this.factRedis.redis.opsForValue().set(
+					ClaimCoordinator.claimKey(SESSION_ID), issued.fence() + "|" + issued.ownerToken()));
+			return token;
+		}).when(claims).tryClaim(any());
+		RunStore runs = spy(this.store);
+		doReturn(true).when(runs).isWritePermitted(anyString(), any(ClaimToken.class), anyString());
+		doAnswer(invocation -> {
+			String runId = invocation.getArgument(0);
+			PendingToolCall pending = invocation.getArgument(1);
+			RunStore.DecisionClaim decision = this.store.tryApplyDecision(runId, pending);
+			if (!decision.won() && decision.recorded() == null) {
+				PendingToolCall stored = this.store.pending(runId, pending.getToolCallId());
+				if (stored != null && !PendingToolCall.PENDING.equals(stored.getStatus())) {
+					return new RunStore.DecisionClaim(false, stored.getStatus() + "|restored");
+				}
+			}
+			return decision;
+		}).when(runs).tryApplyDecision(anyString(), any(PendingToolCall.class), any(ClaimToken.class));
+		doAnswer(invocation -> {
+			this.store.save(invocation.getArgument(0, RunSnapshot.class));
+			return true;
+		}).when(runs).save(any(RunSnapshot.class), any(ClaimToken.class));
+		doAnswer(invocation -> {
+			String turnId = invocation.getArgument(0);
+			String newRunId = invocation.getArgument(1);
+			String sessionId = invocation.getArgument(2);
+			RunSnapshot created = this.store.seedRun(newRunId, sessionId);
+			created.setTurnId(turnId);
+			this.store.save(created);
+			return created;
+		}).when(runs).createWithTurnId(anyString(), anyString(), anyString(), any(), any(), any(), any(),
+				anyString(), any(), anyMap(), anyString(), anyString(), anyLong(), any(), anyBoolean());
+		when(this.chatService.emitterFor(anyString())).thenReturn(this.registry.of(RUN_ID));
+		UiSnapshotTestWiring.stubProjection(this.chatService, new ModelProjection("SYSTEM",
+				List.of(new ProjectionMessage("user", "启动导入任务 7")), List.of()));
+		doAnswer(invocation -> {
+			String drivenRunId = invocation.getArgument(0);
+			RunSnapshot driven = this.store.get(drivenRunId);
+			if (driven != null) {
+				driven.setStatus(RunSnapshot.DONE);
+				this.store.save(driven);
+			}
+			return null;
+		}).when(this.chatService).driveResumed(anyString(), anyString(), any(AiContext.class), any(), any());
+		RecoveryCoordinator real = new RecoveryCoordinator(this.facts, runs, new RecoveryViewMapper(),
+				RecoveryViewMapper.NO_RESULT_VIEW, claims, tools, this.chatService);
+		real.setDriveExecutor(Runnable::run);
+		return real;
+	}
+
+	private void seedTurn() {
+		long epoch = this.facts.currentEpoch(SESSION_ID);
+		Instant now = Instant.now();
+		TurnFact turn = new TurnFact(TURN_ID, 1L, epoch, "req", now, RunSnapshot.RUNNING, List.of(
+				new MessageFact("m-user", 1L, "user", "FINAL",
+						List.of(new PartFact("p-user", 1, "text", "启动导入任务 7"))),
+				new MessageFact("m-assistant", 2L, "assistant", "FINAL",
+						List.of(new PartFact(CALL_ID, 1, "tool_call", CALL_ID))),
+				new MessageFact("m-tool", 3L, "tool", "FINAL",
+						List.of(new PartFact(CALL_ID, 1, "tool_result", "占位结果")))));
+		this.facts.replaceTurn(SESSION_ID, turn);
 	}
 
 	private static int indexOf(List<Map<String, Object>> events, String type, String toolCallId) {

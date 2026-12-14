@@ -270,7 +270,7 @@ public class AiProviderRegistry {
      * <b>I3 精确绑定</b>：只按显式 {@code (providerId, modelId)} 解析；模型名为空时使用该 provider
      * 自己的默认模型，失败即空，不跨 provider、不换模型。
      *
-     * <p>续跑（{@code ResumeService} 的身份校验与 {@code ResilientChatService#runtimeForSnapshot} 的
+     * <p>续跑（{@code RecoveryCoordinator} 的身份校验与 {@code ResilientChatService#runtimeForSnapshot} 的
      * 运行态派生）必须用本重载：只按模型名解析在"同名模型挂两家"时会静默错配。
      */
     public Optional<AiConfigService.ChatTarget> target(Long providerId, String requestedModelId) {

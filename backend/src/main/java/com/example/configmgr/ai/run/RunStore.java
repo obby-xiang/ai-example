@@ -67,6 +67,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -262,6 +263,11 @@ public class RunStore {
     public static final String RUN_STATE_PREFIX = "ai:runstate:";
 
     public static final String PENDING_PREFIX = "ai:pending:";
+
+    /**
+     * 前端结局 continuation 认领的 stale 窗口（60s）：超过该时长未完成，其他实例才可接管。
+     */
+    public static final long CONTINUATION_STALE_MS = 60_000L;
 
     /**
      * 上下文真值 HASH 前缀（上下文统计与压缩专项批①；{@code ai:ctx:<sessionId>}）。
@@ -569,6 +575,101 @@ public class RunStore {
     private static final int FENCE_AHEAD_WARNED_CAP = 512;
 
     /**
+     * <b>执行上下文注册表</b>（B3d-d）：{@code runId → 本实例当前驱动这一轮的上下文}。
+     *
+     * <p>存在的理由：执行链的写口（快照 / B1 事实 / 帧 / 工具认领 / 台账 / 结算）分布在多个
+     * 协作者里，逐层透传 {@link RunExecutionContext} 只会把签名变成噪声；写门因此在<b>同一进程内</b>
+     * 按 run 作用域解析已注册 claim，入口预检之后不存在"不带 claim 就绕过"的写口。
+     *
+     * <p><b>不是跨实例事实源</b>：claim/fence 的权威仍在 Redis；本表只在进程内回答"这一轮由谁驱动"，
+     * 进程重启即空，不持久化、不参与恢复判定。注册范围严格等于一次驱动：驱动入口注册，
+     * {@code finally} 用同一 token 清理。
+     *
+     * <p>有界：达到 {@value #EXECUTION_CONTEXT_CAP} 个活跃 run 时拒绝新注册（只清理 claim 已过期的项），
+     * 不驱逐仍在驱动的上下文。活跃 run 的上下文只能由同一 claim 重入更新；不同 claim 注册直接失败，
+     * 避免旧驱动借用新 claim 或新驱动覆盖仍在执行的上下文。
+     */
+    private final Map<String, RunExecutionContext> executionContexts = new ConcurrentHashMap<>();
+
+    private static final int EXECUTION_CONTEXT_CAP = 512;
+
+    /**
+     * 注册（或更新）一轮的执行上下文；同一 runId + 同一 claim 重复注册以最新 turnId 为准
+     * （首轮创建快照后用真实 {@code snapshot.turnId} 收敛就是这条路径）。
+     *
+     * @return 该 runId 之前注册的上下文（没有则 {@code null}）
+     * @throws AiStateUnavailableException 已存在不同 claim 的活跃上下文，或容量已满
+     */
+    public RunExecutionContext registerExecutionContext(RunExecutionContext context) {
+        if (context == null) {
+            throw new IllegalArgumentException("run execution context is required");
+        }
+        synchronized (this.executionContexts) {
+            RunExecutionContext existing = this.executionContexts.get(context.runId());
+            if (existing != null) {
+                if (!isSameClaim(existing.claimToken(), context.claimToken())) {
+                    throw new AiStateUnavailableException(
+                            "run execution context is owned by another claim runId=" + context.runId());
+                }
+                this.executionContexts.put(context.runId(), context);
+                return existing;
+            }
+            removeExpiredExecutionContexts();
+            if (CollectionUtils.size(this.executionContexts) >= EXECUTION_CONTEXT_CAP) {
+                throw new AiStateUnavailableException(
+                        "run execution context capacity exhausted runId=" + context.runId());
+            }
+            this.executionContexts.put(context.runId(), context);
+            return null;
+        }
+    }
+
+    /**
+     * 该 run 在当前实例注册的执行上下文；没有（或 runId 为空）= {@code null}。
+     */
+    public RunExecutionContext contextFor(String runId) {
+        return StringUtils.isBlank(runId) ? null : this.executionContexts.get(runId);
+    }
+
+    /**
+     * 已注册执行上下文的 claim（没有上下文 = {@code null}）：执行链把它带进组合写门与同槽 Lua。
+     */
+    public ClaimToken claimFor(String runId) {
+        RunExecutionContext context = contextFor(runId);
+        return context == null ? null : context.claimToken();
+    }
+
+    /**
+     * 清理执行上下文：只清仍由<b>同一 claim</b> 注册的那一份。
+     *
+     * <p>迟到的 {@code finally} 因此不会清掉接管者刚注册的新上下文（stale token 的第二拍只影响
+     * 它自己那一笔写，不会让新主人失去组合写门）。
+     */
+    public void clearExecutionContext(String runId, ClaimToken claim) {
+        if (StringUtils.isBlank(runId)) {
+            return;
+        }
+        if (claim == null) {
+            this.executionContexts.remove(runId);
+            return;
+        }
+        this.executionContexts.computeIfPresent(runId,
+                (key, current) -> isSameClaim(current.claimToken(), claim) ? null : current);
+    }
+
+    private void removeExpiredExecutionContexts() {
+        Instant now = Instant.now();
+        this.executionContexts.values().removeIf(context -> context.claimToken() == null
+                || !context.claimToken().expiresAt().isAfter(now));
+    }
+
+    private static boolean isSameClaim(ClaimToken left, ClaimToken right) {
+        return left != null && right != null
+                && Objects.equals(left.ownerToken(), right.ownerToken())
+                && left.fence() == right.fence();
+    }
+
+    /**
      * 上次<b>机会式</b>恢复索引对账的时刻（毫秒；Redis 容量专项 A）。
      *
      * <p>0 = 本进程还没对过账 ⇒ 第一次恢复扫描会做一拍（顺手把崩溃前留下的残留剔掉）。
@@ -620,6 +721,10 @@ public class RunStore {
      */
     private static final RedisScript<Long> FENCED_SET_SCRIPT = new DefaultRedisScript<>("""
             -- LEASE_FENCE_SET
+            -- CLAIM_GATE: KEYS[4]=会话 claim 键, ARGV[5]=期望值（- = 不校验）
+            if ARGV[5] ~= '-' and redis.call('GET', KEYS[4]) ~= ARGV[5] then
+              return 0
+            end
             local fence = redis.call('GET', KEYS[2])
             if fence and tonumber(fence) > tonumber(ARGV[2]) then
               return 0
@@ -653,6 +758,10 @@ public class RunStore {
      */
     private static final RedisScript<Long> TERMINAL_SET_IF_NOT_CANCELLED_SCRIPT = new DefaultRedisScript<>("""
             -- TERMINAL_SET_IF_NOT_CANCELLED
+            -- CLAIM_GATE: KEYS[3]=会话 claim 键, ARGV[4]=期望值（- = 不校验）
+            if ARGV[4] ~= '-' and redis.call('GET', KEYS[3]) ~= ARGV[4] then
+              return 0
+            end
             local state = redis.call('GET', KEYS[2])
             if state == 'CANCELLED' then
               return 0
@@ -683,6 +792,10 @@ public class RunStore {
      */
     private static final RedisScript<Long> FENCED_TERMINAL_SET_SCRIPT = new DefaultRedisScript<>("""
             -- FENCED_TERMINAL_SET
+            -- CLAIM_GATE: KEYS[4]=会话 claim 键, ARGV[5]=期望值（- = 不校验）
+            if ARGV[5] ~= '-' and redis.call('GET', KEYS[4]) ~= ARGV[5] then
+              return 0
+            end
             local fence = redis.call('GET', KEYS[2])
             if fence and tonumber(fence) > tonumber(ARGV[2]) then
               return 0
@@ -890,11 +1003,16 @@ public class RunStore {
      *
      * <p>轻量状态键与快照同一步落库（同 TTL）：判活/取消优先读它，不必反序列化整份快照。
      *
-     * @param KEYS[1] 快照键 / {@code KEYS[2]} 轻量状态键
-     * @param ARGV[1] 快照 JSON / {@code ARGV[2]} TTL / {@code ARGV[3]} 状态串
+     * @param KEYS[1] 快照键 / {@code KEYS[2]} 轻量状态键 / {@code KEYS[3]} 会话 claim 键
+     * @param ARGV[1] 快照 JSON / {@code ARGV[2]} TTL / {@code ARGV[3]} 状态串 /
+     * {@code ARGV[4]} 期望 claim（{@code -} = 不校验）
      */
     private static final RedisScript<Long> CREATE_IF_ABSENT_SCRIPT = new DefaultRedisScript<>("""
             -- RUN_CREATE_IF_ABSENT
+            -- CLAIM_GATE: KEYS[3]=会话 claim 键, ARGV[4]=期望值（- = 不校验）
+            if ARGV[4] ~= '-' and redis.call('GET', KEYS[3]) ~= ARGV[4] then
+              return 0
+            end
             if redis.call('EXISTS', KEYS[1]) == 1 then
               return 0
             end
@@ -907,10 +1025,17 @@ public class RunStore {
      * 持租分支的<b>仅当不存在时创建</b>：同一原子段内先判存在性，再判 fence（陈旧 epoch 不建），
      * 创建成功才把 fence 推到本次 epoch —— fencing 语义与 {@link #FENCED_SET_SCRIPT} 一致。
      *
-     * @param KEYS[1] 快照键 / {@code KEYS[2]} fence / {@code KEYS[3]} 轻量状态键
+     * @param KEYS[1] 快照键 / {@code KEYS[2]} fence / {@code KEYS[3]} 轻量状态键 /
+     * {@code KEYS[4]} 会话 claim 键
+     * @param ARGV[1] 快照 JSON / {@code ARGV[2]} epoch / {@code ARGV[3]} TTL /
+     * {@code ARGV[4]} 状态串 / {@code ARGV[5]} 期望 claim（{@code -} = 不校验）
      */
     private static final RedisScript<Long> FENCED_CREATE_IF_ABSENT_SCRIPT = new DefaultRedisScript<>("""
             -- RUN_FENCED_CREATE_IF_ABSENT
+            -- CLAIM_GATE: KEYS[4]=会话 claim 键, ARGV[5]=期望值（- = 不校验）
+            if ARGV[5] ~= '-' and redis.call('GET', KEYS[4]) ~= ARGV[5] then
+              return 0
+            end
             if redis.call('EXISTS', KEYS[1]) == 1 then
               return 0
             end
@@ -926,10 +1051,11 @@ public class RunStore {
 
     private static final RedisScript<List> DECIDE_PENDING_SCRIPT = new DefaultRedisScript<>("""
             -- DECIDE_PENDING: decided guard 与完整 pending 同槽原子写
-            -- KEYS: pending, decided, claim
+            -- KEYS: pending, decided, claim, 会话claim
             -- ARGV: field, fullPendingJson, decidedValue, ttlMs, expectedGuard,
-            --       expectedClaimedEpoch, expectedClaimantId, expectedExecutionToken
+            --       expectedClaimedEpoch, expectedClaimantId, expectedExecutionToken, 期望会话claim
             local field = ARGV[1]
+            if ARGV[9] ~= '-' and redis.call('GET', KEYS[4]) ~= ARGV[9] then return {0, '', 'CLAIM_LOST'} end
             local raw = redis.call('HGET', KEYS[1], field)
             if not raw then return {0, '', 'MISSING'} end
             local ok, obj = pcall(cjson.decode, raw)
@@ -975,11 +1101,12 @@ public class RunStore {
 
     private static final RedisScript<List> CLAIM_EXECUTION_SCRIPT = new DefaultRedisScript<>("""
             -- CLAIM_EXECUTION: 取消、fence、状态、claim 与完整 pending 原子推进
-            -- KEYS: claim, pending, fence, cancel
-            -- ARGV: field, epoch, instance, claimedAtMs, ttlMs
+            -- KEYS: claim, pending, fence, cancel, 会话claim
+            -- ARGV: field, epoch, instance, claimedAtMs, ttlMs, 期望会话claim（- = 不校验）
             local field = ARGV[1]
             local epoch = tonumber(ARGV[2]) or 0
             local fence = tonumber(redis.call('GET', KEYS[3]) or '0') or 0
+            if ARGV[6] ~= '-' and redis.call('GET', KEYS[5]) ~= ARGV[6] then return {0, 'CLAIM_LOST', fence} end
             if epoch > 0 and fence > epoch then return {0, 'STALE_EPOCH', fence} end
             if redis.call('EXISTS', KEYS[4]) == 1 then return {0, 'CANCELLED', fence} end
             local raw = redis.call('HGET', KEYS[2], field)
@@ -1005,6 +1132,131 @@ public class RunStore {
             redis.call('PEXPIRE', KEYS[1], ARGV[5])
             redis.call('PEXPIRE', KEYS[2], ARGV[5])
             return {1, 'WON', fence}
+            """, List.class);
+
+    /**
+     * 前端结局的 continuation 认领（跨实例唯一）：只接受 FRONTEND_RESULT/FRONTEND_CANCELLED，
+     * 且 continuationId 为空或已超过 {@link #CONTINUATION_STALE_MS}；写认领并刷新 pending TTL。
+     * <p>KEYS：pending、会话 claim；ARGV：field、dispatchId、nowMs、ttlMs、staleMs、期望会话 claim（{@code -} = 不校验）。
+     */
+    private static final RedisScript<List> CLAIM_CONTINUATION_SCRIPT = new DefaultRedisScript<>("""
+            -- CONTINUATION_CLAIM: frontend 结局的跨实例唯一 continuation 认领
+            local field = ARGV[1]
+            if ARGV[6] ~= '-' and redis.call('GET', KEYS[2]) ~= ARGV[6] then return {0, 'CLAIM_LOST'} end
+            local raw = redis.call('HGET', KEYS[1], field)
+            if not raw then return {0, 'MISSING'} end
+            local ok, obj = pcall(cjson.decode, raw)
+            if not ok or type(obj) ~= 'table' then return {0, 'BAD_PENDING'} end
+            local status = obj['status']
+            if status ~= 'FRONTEND_RESULT' and status ~= 'FRONTEND_CANCELLED' then return {0, 'NOT_CONSUMABLE'} end
+            local consumed = obj['continuationConsumedId']
+            if consumed ~= nil and consumed ~= cjson.null and consumed ~= '' then return {0, 'CONSUMED'} end
+            local started = obj['continuationStartedId']
+            if started ~= nil and started ~= cjson.null and started ~= '' then return {0, 'STARTED'} end
+            local cid = obj['continuationId']
+            local at = tonumber(obj['continuationAtMs']) or 0
+            if cid ~= nil and cid ~= cjson.null and cid ~= '' then
+              if (tonumber(ARGV[3]) - at) < tonumber(ARGV[5]) then return {0, 'ALREADY_CLAIMED'} end
+            end
+            obj['continuationId'] = ARGV[2]
+            obj['continuationAtMs'] = tonumber(ARGV[3])
+            redis.call('HSET', KEYS[1], field, cjson.encode(obj))
+            redis.call('PEXPIRE', KEYS[1], ARGV[4])
+            return {1, 'WON'}
+            """, List.class);
+
+    /**
+     * 释放 continuation 认领：仅当持久化 continuationId 仍等于本 dispatchId 时清除。
+     * <p>KEYS：pending；ARGV：field、dispatchId、ttlMs。
+     */
+    private static final RedisScript<List> RELEASE_CONTINUATION_SCRIPT = new DefaultRedisScript<>("""
+            -- CONTINUATION_RELEASE: 只释放本 dispatchId 的认领
+            local raw = redis.call('HGET', KEYS[1], ARGV[1])
+            if not raw then return {0, 'MISSING'} end
+            local ok, obj = pcall(cjson.decode, raw)
+            if not ok or type(obj) ~= 'table' then return {0, 'BAD_PENDING'} end
+            local started = obj['continuationStartedId']
+            if started ~= nil and started ~= cjson.null and started ~= '' then return {0, 'STARTED'} end
+            if tostring(obj['continuationId']) ~= ARGV[2] then return {0, 'NOT_OWNER'} end
+            obj['continuationId'] = cjson.null
+            obj['continuationAtMs'] = 0
+            redis.call('HSET', KEYS[1], ARGV[1], cjson.encode(obj))
+            redis.call('PEXPIRE', KEYS[1], ARGV[3])
+            return {1, 'RELEASED'}
+            """, List.class);
+
+    /**
+     * 按 dispatchId 原子写“已消费”事实：仅当活跃认领仍是本 dispatchId 且尚未消费时写入；
+     * 已由本 dispatch 消费时幂等成功，已由他人消费时拒绝（不覆盖）。释放脚本不清除该事实。
+     * <p>KEYS：pending；ARGV：field、dispatchId、nowMs、ttlMs。
+     */
+    private static final RedisScript<List> CONSUME_CONTINUATION_SCRIPT = new DefaultRedisScript<>("""
+            -- CONTINUATION_CONSUME: 按 dispatchId 原子写永久 consumed 事实
+            local raw = redis.call('HGET', KEYS[1], ARGV[1])
+            if not raw then return {0, 'MISSING'} end
+            local ok, obj = pcall(cjson.decode, raw)
+            if not ok or type(obj) ~= 'table' then return {0, 'BAD_PENDING'} end
+            local consumed = obj['continuationConsumedId']
+            if consumed ~= nil and consumed ~= cjson.null and consumed ~= '' then
+              if tostring(consumed) == ARGV[2] then return {1, 'ALREADY_CONSUMED'} end
+              return {0, 'CONSUMED_BY_OTHER'}
+            end
+            local started = obj['continuationStartedId']
+            local owner = tostring(obj['continuationId']) == ARGV[2]
+            if started ~= nil and started ~= cjson.null and started ~= '' then
+              owner = tostring(started) == ARGV[2]
+            end
+            if not owner then return {0, 'NOT_OWNER'} end
+            obj['continuationConsumedId'] = ARGV[2]
+            obj['continuationConsumedAtMs'] = tonumber(ARGV[3])
+            redis.call('HSET', KEYS[1], ARGV[1], cjson.encode(obj))
+            redis.call('PEXPIRE', KEYS[1], ARGV[4])
+            return {1, 'CONSUMED'}
+            """, List.class);
+
+    /**
+     * 一次性 drive started 门：对本次实际赢得的全部 toolCallIds，在同一 pending HASH 内原子校验后统一写入。
+     * 任一条缺失/损坏/非前端结局/已他人 started/已他人 consumed/活跃认领不属于本 dispatch，则整批不写。
+     * 同 dispatch 重复写幂等成功。KEYS：pending、会话 claim；
+     * ARGV：dispatchId、nowMs、ttlMs、期望会话 claim（{@code -} = 不校验）、toolCallId...
+     */
+    private static final RedisScript<List> START_CONTINUATION_SCRIPT = new DefaultRedisScript<>("""
+            -- CONTINUATION_START: 一次性 drive started 门，整批校验通过后统一写
+            local dispatchId = ARGV[1]
+            local nowMs = tonumber(ARGV[2])
+            local ttl = ARGV[3]
+            if ARGV[4] ~= '-' and redis.call('GET', KEYS[2]) ~= ARGV[4] then return {0, 'CLAIM_LOST', ''} end
+            local updates = {}
+            for i = 5, #ARGV do
+              local field = ARGV[i]
+              local raw = redis.call('HGET', KEYS[1], field)
+              if not raw then return {0, 'MISSING', field} end
+              local ok, obj = pcall(cjson.decode, raw)
+              if not ok or type(obj) ~= 'table' then return {0, 'BAD_PENDING', field} end
+              local status = obj['status']
+              if status ~= 'FRONTEND_RESULT' and status ~= 'FRONTEND_CANCELLED' then
+                return {0, 'NOT_CONSUMABLE', field}
+              end
+              local consumed = obj['continuationConsumedId']
+              if consumed ~= nil and consumed ~= cjson.null and consumed ~= '' then
+                if tostring(consumed) ~= dispatchId then return {0, 'CONSUMED_BY_OTHER', field} end
+              else
+                local started = obj['continuationStartedId']
+                if started ~= nil and started ~= cjson.null and started ~= '' then
+                  if tostring(started) ~= dispatchId then return {0, 'STARTED_BY_OTHER', field} end
+                else
+                  if tostring(obj['continuationId']) ~= dispatchId then return {0, 'NOT_OWNER', field} end
+                  obj['continuationStartedId'] = dispatchId
+                  obj['continuationStartedAtMs'] = nowMs
+                  updates[#updates + 1] = {field, cjson.encode(obj)}
+                end
+              end
+            end
+            for _, update in ipairs(updates) do
+              redis.call('HSET', KEYS[1], update[1], update[2])
+            end
+            redis.call('PEXPIRE', KEYS[1], ttl)
+            return {1, 'STARTED', ''}
             """, List.class);
 
     /**
@@ -1224,12 +1476,36 @@ public class RunStore {
             return {1, 'CANCELLED'}
             """, List.class);
 
+    /**
+     * 待决条目写入的<b>同槽原子步</b>：会话 claim 校验与 {@code HSET + PEXPIRE} 在同一段脚本里。
+     *
+     * <p>为什么不能先 {@code HSET} 再 {@code EXPIRE}：两次往返之间丢包或崩溃会留下<b>没有 TTL</b> 的
+     * 待决 HASH（永久 Redis 数据）；夹在中间的 claim 校验也会让"预检通过、Lua 前被接管"的写落进去。
+     *
+     * @param KEYS[1] 待决 HASH 键 / {@code KEYS[2]} 会话 claim 键
+     * @param ARGV[1] toolCallId / {@code ARGV[2]} 条目 JSON / {@code ARGV[3]} TTL 毫秒 /
+     * {@code ARGV[4]} 期望 claim（{@code -} = 不校验）
+     * @return 1 = 已写；0 = claim 已失效（调用方按不可用失败关闭）
+     */
+    private static final RedisScript<Long> PENDING_PUT_CLAIM_SCRIPT = new DefaultRedisScript<>("""
+            -- PENDING_PUT_CLAIM
+            -- CLAIM_GATE: KEYS[2]=会话 claim 键, ARGV[4]=期望值（- = 不校验）
+            if ARGV[4] ~= '-' and redis.call('GET', KEYS[2]) ~= ARGV[4] then
+              return 0
+            end
+            redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+            redis.call('PEXPIRE', KEYS[1], ARGV[3])
+            return 1
+            """, Long.class);
+
     private static final RedisScript<List> COMPLETE_EXECUTION_SCRIPT = new DefaultRedisScript<>("""
             -- COMPLETE_EXECUTION: 执行回写必须匹配 claim 与 epoch
-            -- KEYS: pending, claim, fence
-            -- ARGV: field, expectedClaim, fullPendingJson, ttlMs, expectedEpoch
+            -- KEYS: pending, claim, fence, 会话claim
+            -- ARGV: field, expectedClaim, fullPendingJson, ttlMs, expectedEpoch, 期望会话claim
+            -- CLAIM_GATE: KEYS[4]=会话 claim 键, ARGV[6]=期望值（- = 不校验）
             local field = ARGV[1]
             local epoch = tonumber(ARGV[5]) or 0
+            if ARGV[6] ~= '-' and redis.call('GET', KEYS[4]) ~= ARGV[6] then return {0, 'CLAIM_LOST'} end
             local fence = tonumber(redis.call('GET', KEYS[3]) or '0') or 0
             if epoch > 0 and fence > epoch then return {0, 'STALE_EPOCH'} end
             if redis.call('HGET', KEYS[2], field) ~= ARGV[2] then return {0, 'CONFLICT_CLAIMED'} end
@@ -1249,11 +1525,12 @@ public class RunStore {
 
     private static final RedisScript<List> COMPLETE_EXECUTION_WITH_LEDGER_SCRIPT = new DefaultRedisScript<>("""
             -- COMPLETE_EXECUTION_WITH_LEDGER: 取消条件、完成态、台账与幂等索引原子推进
-            -- KEYS: pending, claim, fence, ledger, idem, cancel
+            -- KEYS: pending, claim, fence, ledger, idem, cancel, 会话claim
             -- ARGV: field, expectedClaim, fullPendingJson, ttlMs, expectedEpoch,
-            --       ledgerJson, idemField, indexTail, metaPrefix, metaJson, respectCancel
+            --       ledgerJson, idemField, indexTail, metaPrefix, metaJson, respectCancel, 期望会话claim
             local field = ARGV[1]
             local epoch = tonumber(ARGV[5]) or 0
+            if ARGV[12] ~= '-' and redis.call('GET', KEYS[7]) ~= ARGV[12] then return {0, 'CLAIM_LOST'} end
             local fence = tonumber(redis.call('GET', KEYS[3]) or '0') or 0
             if epoch > 0 and fence > epoch then return {0, 'STALE_EPOCH'} end
             if redis.call('HGET', KEYS[2], field) ~= ARGV[2] then return {0, 'CONFLICT_CLAIMED'} end
@@ -1305,6 +1582,10 @@ public class RunStore {
      */
     private static final RedisScript<Long> IDEM_PUSH_SCRIPT = new DefaultRedisScript<>("""
             -- IDEM_PUSH
+            -- CLAIM_GATE: KEYS[3]=会话 claim 键, ARGV[7]=期望值（- = 不校验）
+            if ARGV[7] ~= '-' and redis.call('GET', KEYS[3]) ~= ARGV[7] then
+              return -1
+            end
             local index = redis.call('LLEN', KEYS[1])
             redis.call('RPUSH', KEYS[1], ARGV[1])
             redis.call('HSETNX', KEYS[2], ARGV[2], tostring(index) .. '|' .. ARGV[3])
@@ -1867,8 +2148,9 @@ public class RunStore {
     }
 
     /**
-     * 把终态 outbox 纳入<b>现有</b> {@code ai:recovery:due} 有界发现面：下一次 startup/sweep 页会看到它，
-     * 由同一条 resume 入口推进 relay；不新增周期扫描或线程。
+     * 把终态 outbox 纳入<b>现有</b> {@code ai:recovery:due} 有界发现面：下一次恢复发现面
+     * （{@code ai:recovery:due} 分页）会看到它，由 RecoveryCoordinator continuation 推进 relay；
+     * 不新增周期扫描或线程。
      */
     private void markTerminalOutboxDue(RunSnapshot snapshot, Duration ttl) {
         long tenantId = snapshot.getTenantId();
@@ -1929,7 +2211,7 @@ public class RunStore {
             }
             snapshot.setUpdatedAtMs(System.currentTimeMillis());
             Duration ttl = ttlFor(runId);
-            // 先登记发现面再提交：即使提交成功后进程崩溃，startup 仍能看到待 relay 的轮次。
+            // 先登记发现面再提交：即使提交成功后进程崩溃，恢复发现面仍能看到待 relay 的轮次。
             markTerminalOutboxDue(snapshot, ttl);
             Long result = executeTerminalCommit(snapshot, uiSnapshotJson, snapshotVersion, outboxJson, epoch, ttl, false);
             if (result < 0L) {
@@ -1982,7 +2264,7 @@ public class RunStore {
         }
         snapshot.setUpdatedAtMs(System.currentTimeMillis());
         Duration ttl = ttlFor(runId);
-        // 与普通提交同序：先登记发现面，再执行脚本；拒写/冲突留下的 ABSENT due 由现有 sweep 观察。
+        // 与普通提交同序：先登记发现面，再执行脚本；拒写/冲突留下的 ABSENT due 由恢复发现面观察。
         markTerminalOutboxDue(snapshot, ttl);
         Long result;
         try {
@@ -2078,7 +2360,7 @@ public class RunStore {
     }
 
     /**
-     * 续跑权租约键名（{@code ai:lease:run:{c:<escaped-conversationId>}:<runId>}；批②b 的 ResumeService 接线用同一个入口）。
+     * 续跑权租约键名（{@code ai:lease:run:{c:<escaped-conversationId>}:<runId>}；{@code RecoveryCoordinator} 接线用同一个入口）。
      *
      * <p>租约只进<b>单键</b>脚本（ACQUIRE/RENEW/VERIFY/RELEASE），本不需要同槽；带 tag 是因为它属于
      * {@link #deleteRun} 的"一轮 16 键"—— 同 tag 才能把轮次回收收成<b>一条</b>原子的 {@code DEL}。
@@ -2200,6 +2482,21 @@ public class RunStore {
                                                  MessageJsonCodec codec, Long providerId, String modelId, RunSnapshot.FrozenParams frozen,
                                                  Map<String, Object> requestExtraBody, String clientRequestId, String requestText, long turnStartedAtMs,
                                                  String reasoningEffort, boolean reasoningReplayEnabled) {
+        return createWithTurnId(null, runId, sessionId, context, history, codec, providerId, modelId, frozen,
+                requestExtraBody, clientRequestId, requestText, turnStartedAtMs, reasoningEffort, reasoningReplayEnabled);
+    }
+
+    /**
+     * 新建一轮并<b>显式指定 turnId</b>（B3d-b）：新 run 复用原 turn 时传入原 turnId；
+     * {@code null} = 为这一轮生成独立 turnId。
+     *
+     * <p>runId 与 turnId 是两个身份：前者是 Redis 键/租约/快照，后者是 B1 事实归组。
+     */
+    public RunSnapshot createWithTurnId(String turnId, String runId, String sessionId, AiContext context,
+                                        List<Message> history, MessageJsonCodec codec, Long providerId, String modelId,
+                                        RunSnapshot.FrozenParams frozen, Map<String, Object> requestExtraBody,
+                                        String clientRequestId, String requestText, long turnStartedAtMs,
+                                        String reasoningEffort, boolean reasoningReplayEnabled) {
         validateInitialSnapshot(runId, modelId, requestText, turnStartedAtMs, frozen);
         String conversationId = RunIds.conversationIdOf(runId);
         if (!Objects.equals(conversationId, sessionId)) {
@@ -2207,14 +2504,25 @@ public class RunStore {
                     + " conversationId=" + conversationId + " sessionId=" + sessionId);
         }
         TenantUser identity = RequestContextUtils.require();
-        RunSnapshot snapshot = newInitialSnapshot(runId, sessionId, context, history, codec, providerId, modelId,
-                frozen, requestExtraBody, clientRequestId, requestText, turnStartedAtMs, identity);
+        RunSnapshot snapshot = newInitialSnapshot(turnId, runId, sessionId, context, history, codec, providerId,
+                modelId, frozen, requestExtraBody, clientRequestId, requestText, turnStartedAtMs, identity);
         snapshot.freezeReasoningPolicies(reasoningEffort, reasoningReplayEnabled);
         if (!isCreatedIfAbsent(snapshot)) {
             throw new IllegalStateException("Run snapshot already exists or was not created; refusing to overwrite runId="
                     + runId);
         }
         return snapshot;
+    }
+
+    /**
+     * 新建一轮并显式指定 turnId（默认冻结参数/无请求扩展）。
+     */
+    public RunSnapshot createWithTurnId(String turnId, String runId, String sessionId, AiContext context,
+                                        List<Message> history, MessageJsonCodec codec, Long providerId, String modelId,
+                                        RunSnapshot.FrozenParams frozen, String clientRequestId, String requestText,
+                                        long turnStartedAtMs) {
+        return createWithTurnId(turnId, runId, sessionId, context, history, codec, providerId, modelId, frozen,
+                null, clientRequestId, requestText, turnStartedAtMs, null, false);
     }
 
     private static void validateInitialSnapshot(String runId, String modelId, String requestText, long turnStartedAtMs,
@@ -2233,12 +2541,14 @@ public class RunStore {
         }
     }
 
-    private RunSnapshot newInitialSnapshot(String runId, String sessionId, AiContext context, List<Message> history,
-                                           MessageJsonCodec codec, Long providerId, String modelId, RunSnapshot.FrozenParams frozen,
-                                           Map<String, Object> requestExtraBody, String clientRequestId, String requestText,
-                                           long turnStartedAtMs, TenantUser identity) {
+    private RunSnapshot newInitialSnapshot(String turnId, String runId, String sessionId, AiContext context,
+                                           List<Message> history, MessageJsonCodec codec, Long providerId, String modelId,
+                                           RunSnapshot.FrozenParams frozen, Map<String, Object> requestExtraBody,
+                                           String clientRequestId, String requestText, long turnStartedAtMs,
+                                           TenantUser identity) {
         RunSnapshot snapshot = new RunSnapshot();
         snapshot.setRunId(runId);
+        snapshot.setTurnId(StringUtils.defaultIfBlank(turnId, UUID.randomUUID().toString()));
         snapshot.setSessionId(sessionId);
         snapshot.setClientRequestId(clientRequestId);
         snapshot.setRequestText(requestText);
@@ -2307,6 +2617,13 @@ public class RunStore {
     }
 
     /**
+     * 组合写门快照写：run lease + 会话 claim 同时校验；claim 丢失/不可用/被接管时返回 false 且不落库。
+     */
+    public boolean save(RunSnapshot snapshot, ClaimToken claim) {
+        return isPersist(snapshot, claim);
+    }
+
+    /**
      * <b>仅当该轮快照尚不存在时创建</b>（恢复路径的条件写口；<b>绝不覆盖活快照</b>）。
      *
      * <h2>为什么需要它</h2>
@@ -2335,6 +2652,14 @@ public class RunStore {
         return isCreatedIfAbsent(snapshot);
     }
 
+    private static String snapshotJson(RunSnapshot snapshot) {
+        try {
+            return AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot);
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to serialize run snapshot " + snapshot.getRunId(), ex);
+        }
+    }
+
     private boolean isCreateIfAbsentInScope(RunSnapshot snapshot) {
         snapshot.setUpdatedAtMs(System.currentTimeMillis());
         String runId = snapshot.getRunId();
@@ -2343,16 +2668,17 @@ public class RunStore {
             warnReadOnly(runId, authority, "run snapshot (conditional create)");
             return false;
         }
+        // B3d：首轮创建快照同样走组合写门 —— 执行上下文已在驱动入口注册，claim 丢失/被接管时不得建档。
+        ClaimToken effectiveClaim = resolveClaimToken(runId, null);
+        if (effectiveClaim != null
+                && !isClaimWritePermitted(runId, effectiveClaim, "run snapshot (conditional create)")) {
+            return false;
+        }
         long epoch = heldRunEpoch(runId);
         if (epoch > 0L) {
             snapshot.setRunEpoch(epoch);
         }
-        String json;
-        try {
-            json = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(snapshot);
-        } catch (Exception ex) {
-            throw new IllegalStateException("Failed to serialize run snapshot " + runId, ex);
-        }
+        String json = snapshotJson(snapshot);
         Duration ttl = ttlFor(runId);
         String state = stateOf(snapshot);
         // 条件创建同样预留创建节点的节流位：afterSnapshotWrite 的 RUNNING 节流拍据此跳过，
@@ -2362,10 +2688,11 @@ public class RunStore {
         try {
             created = epoch > 0L
                     ? this.redis.execute(FENCED_CREATE_IF_ABSENT_SCRIPT,
-                    List.of(runKey(runId), fenceKey(runId), runStateKey(runId)), json, String.valueOf(epoch),
-                    String.valueOf(ttl.toMillis()), state)
-                    : this.redis.execute(CREATE_IF_ABSENT_SCRIPT, List.of(runKey(runId), runStateKey(runId)), json,
-                    String.valueOf(ttl.toMillis()), state);
+                    List.of(runKey(runId), fenceKey(runId), runStateKey(runId), claimKeyForRun(runId)), json,
+                    String.valueOf(epoch), String.valueOf(ttl.toMillis()), state, claimExpected(effectiveClaim))
+                    : this.redis.execute(CREATE_IF_ABSENT_SCRIPT,
+                    List.of(runKey(runId), runStateKey(runId), claimKeyForRun(runId)), json,
+                    String.valueOf(ttl.toMillis()), state, claimExpected(effectiveClaim));
         } catch (Exception ex) {
             throw new AiStateUnavailableException("Failed to write run snapshot " + runId, ex);
         }
@@ -2414,7 +2741,7 @@ public class RunStore {
      * 终态出口用前者（语义是"终态不得翻案取消"），
      * <b>重跑/续跑的状态转换用本方法</b>（语义是"不得从 CANCELLED 转出"）。
      *
-     * <p>为什么重跑不能直接用 {@link #save}：入口的 {@code cancelStateOutcome} 检查与这笔记账之间
+     * <p>为什么重跑不能直接用 {@link #save}：入口的取消复核与这笔记账之间
      * 没有原子性，而 {@code save} 的返回值是 void —— 即使守卫拒写，调用方也无从知道，仍会继续
      * 交棒线程池驱动这一轮。本方法把拒写变成可分支的事实：{@code false} ⇒ 取消已先到，
      * 调用方必须返回取消语义、<b>不得</b>再驱动。
@@ -2567,12 +2894,20 @@ public class RunStore {
     }
 
     private boolean isPersist(RunSnapshot snapshot) {
+        return isPersist(snapshot, null);
+    }
+
+    private boolean isPersist(RunSnapshot snapshot, ClaimToken claim) {
         try (RunIdentityScope.Scope ignored = openSnapshotWriteScope(snapshot)) {
-            return isPersistInScope(snapshot);
+            return isPersistInScope(snapshot, claim);
         }
     }
 
     private boolean isPersistInScope(RunSnapshot snapshot) {
+        return isPersistInScope(snapshot, null);
+    }
+
+    private boolean isPersistInScope(RunSnapshot snapshot, ClaimToken claim) {
         snapshot.setUpdatedAtMs(System.currentTimeMillis());
         String runId = snapshot.getRunId();
         // 续租 fencing 收口批：写权限由 authority 判定，不再用 epoch==0 当"可写"。
@@ -2580,6 +2915,11 @@ public class RunStore {
         LeaseService.LeaseAuthority authority = runLeaseAuthority(runId);
         if (authority.isReadOnly()) {
             warnReadOnly(runId, authority, "run snapshot");
+            return false;
+        }
+        // B3d：执行链必须同时持有会话 claim（显式 claim 或已注册执行上下文）；丢失/不可用/被接管一律拒写。
+        ClaimToken effectiveClaim = resolveClaimToken(runId, claim);
+        if (effectiveClaim != null && !isClaimWritePermitted(runId, effectiveClaim, "run snapshot")) {
             return false;
         }
         long epoch = heldRunEpoch(runId);
@@ -2599,7 +2939,7 @@ public class RunStore {
         if (epoch > 0L) {
             // 持租：fenced 脚本已在同一步落快照 + fence + 状态键（取消态由脚本自身拒写），
             // 成功即完成本次写入 —— 不得再执行无 fence 的 plain 重写，否则旧视图会覆盖接管者的新 JSON。
-            if (!persistFenced(runId, snapshot, guardedStatus, json, epoch, state)) {
+            if (!persistFenced(runId, snapshot, guardedStatus, json, epoch, state, effectiveClaim)) {
                 return false;
             }
         } else {
@@ -2607,7 +2947,7 @@ public class RunStore {
             warnIfFenceIsAhead(runId);
             try {
                 if (guardedStatus) {
-                    if (!isTerminalSetIfNotCancelled(runId, json, state)) {
+                    if (!isTerminalSetIfNotCancelled(runId, json, state, effectiveClaim)) {
                         log.warn("{} refused snapshot write runId={} (snapshot already "
                                 + "cancelled: not overwriting CANCELLED, no index/lease change)", snapshot.getStatus(), runId);
                         return false;
@@ -2633,9 +2973,9 @@ public class RunStore {
     }
 
     private boolean persistFenced(String runId, RunSnapshot snapshot, boolean guardedStatus, String json, long epoch,
-                                  String state) {
-        boolean written = guardedStatus ? isFencedTerminalSet(runId, json, epoch, state)
-                : isFencedSet(runId, json, epoch, state);
+                                  String state, ClaimToken claim) {
+        boolean written = guardedStatus ? isFencedTerminalSet(runId, json, epoch, state, claim)
+                : isFencedSet(runId, json, epoch, state, claim);
         if (written) {
             return true;
         }
@@ -2803,20 +3143,6 @@ public class RunStore {
         } catch (RuntimeException rollbackEx) {
             log.warn("lightweight state key rollback failed runId={} (leftover "
                     + "CANCELLED only rejects non-cancel writes more strictly)", runId, rollbackEx);
-        }
-    }
-
-    /**
-     * 轻量状态键的 best-effort 写（只服务"快照已单独落库"的补偿路径）。
-     *
-     * <p>状态键是判活/守卫的加速面：缺失时读侧回退解析快照（见 {@link #runStatus(String)} 与
-     * Lua 守卫），所以这里失败只记 WARN —— 不能把一次已落库的终态伪报成写失败。
-     */
-    private void writeRunStateBestEffort(String runId, String state) {
-        try {
-            this.redis.opsForValue().set(runStateKey(runId), state, ttlFor(runId));
-        } catch (RuntimeException ex) {
-            log.warn("lightweight state key write failed runId={} state={} (liveness/guards fall back to snapshot)", runId, state, ex);
         }
     }
 
@@ -3003,11 +3329,15 @@ public class RunStore {
      * fence 写：{@code fence ≤ epoch} 才写（并把 fence 推到 epoch）；返回 false = 陈旧写被拒。
      */
     private boolean isFencedSet(String runId, String json, long epoch, String state) {
+        return isFencedSet(runId, json, epoch, state, null);
+    }
+
+    private boolean isFencedSet(String runId, String json, long epoch, String state, ClaimToken claim) {
         Duration ttl = ttlFor(runId);
         try {
             Long result = this.redis.execute(FENCED_SET_SCRIPT,
-                    List.of(runKey(runId), fenceKey(runId), runStateKey(runId)), json, String.valueOf(epoch),
-                    String.valueOf(ttl.toMillis()), state);
+                    List.of(runKey(runId), fenceKey(runId), runStateKey(runId), claimKeyForRun(runId)), json,
+                    String.valueOf(epoch), String.valueOf(ttl.toMillis()), state, claimExpected(claim));
             return result != null && result > 0L;
         } catch (Exception ex) {
             throw new AiStateUnavailableException("Failed to write run snapshot " + runId, ex);
@@ -3021,11 +3351,15 @@ public class RunStore {
      * @return false = 陈旧 epoch <b>或</b> 当前快照是取消态（两者都不落库、不改索引）
      */
     private boolean isFencedTerminalSet(String runId, String json, long epoch, String state) {
+        return isFencedTerminalSet(runId, json, epoch, state, null);
+    }
+
+    private boolean isFencedTerminalSet(String runId, String json, long epoch, String state, ClaimToken claim) {
         Duration ttl = ttlFor(runId);
         try {
             Long result = this.redis.execute(FENCED_TERMINAL_SET_SCRIPT,
-                    List.of(runKey(runId), fenceKey(runId), runStateKey(runId)), json, String.valueOf(epoch),
-                    String.valueOf(ttl.toMillis()), state);
+                    List.of(runKey(runId), fenceKey(runId), runStateKey(runId), claimKeyForRun(runId)), json,
+                    String.valueOf(epoch), String.valueOf(ttl.toMillis()), state, claimExpected(claim));
             return result != null && result > 0L;
         } catch (Exception ex) {
             throw new AiStateUnavailableException("Failed to write run snapshot " + runId, ex);
@@ -3040,17 +3374,22 @@ public class RunStore {
      * <p>也服务 FAILED（失败出口三条共用 {@link #saveTerminalUnlessCancelled}）。
      *
      * @return false = 当前快照是取消态（不落库、不改索引）
+     * @throws AiStateUnavailableException 脚本没有返回结果（无法证明这一笔已被守卫判定）
      */
     private boolean isTerminalSetIfNotCancelled(String runId, String json, String state) {
+        return isTerminalSetIfNotCancelled(runId, json, state, null);
+    }
+
+    private boolean isTerminalSetIfNotCancelled(String runId, String json, String state, ClaimToken claim) {
         Duration ttl = ttlFor(runId);
         Long result = this.redis.execute(TERMINAL_SET_IF_NOT_CANCELLED_SCRIPT,
-                List.of(runKey(runId), runStateKey(runId)), json, String.valueOf(ttl.toMillis()), state);
+                List.of(runKey(runId), runStateKey(runId), claimKeyForRun(runId)), json,
+                String.valueOf(ttl.toMillis()), state, claimExpected(claim));
         if (result == null) {
-            // 生产脚本恒回 0/1；null 只可能来自"脚本没被执行"（替身未建模 / 包装层无返回值）。
-            // 不把"没判"折成"取消"（那会让一次成功轮的终态写凭空消失），按普通写落库。
-            this.redis.opsForValue().set(runKey(runId), json, ttl);
-            writeRunStateBestEffort(runId, state);
-            return true;
+            // 生产脚本恒回 0/1；null = 脚本没有执行/没有结论。此时既不能证明取消守卫通过，
+            // 也不能把"没判"折成成功；禁止普通 SET 兜底，交给调用方按未知结局处理。
+            throw new AiStateUnavailableException(
+                    "Terminal set script returned no result runId=" + runId + " state=" + state);
         }
         return result > 0L;
     }
@@ -3833,9 +4172,9 @@ public class RunStore {
     /**
      * 索引 TTL = <b>会话内容 TTL</b>（口子 + 2h，默认 26h）—— 与快照/归档/待决同寿。
      *
-     * <p>取值不复用会话锁 watchdog 的 {@code app.ai.session.lock.ttl}
-     * （10m）：锁 TTL 只约束"一轮的互斥窗口"，不是"进程死后索引该活多久"。进程在挂起期崩溃后，
-     * 心跳随进程一起停摆；索引若只活 10m，就会比同轮的快照/归档（26h）先消失，
+     * <p>取值不复用 claim/run lease 等短互斥窗口的 TTL：这些 TTL 只约束"一轮的互斥窗口"，
+     * 不是"进程死后索引该活多久"。进程在挂起期崩溃后，心跳随进程一起停摆；
+     * 索引若只活一个短窗口，就会比同轮的快照/归档（26h）先消失，
      * 重启后的 {@code GET /api/ai/runs/current} 于是报"无当前轮"——正是"索引孤儿"。
      * 取值因此与会话同寿：仅明确用户读侧的续期路径调用
      * {@link #renewSessionCurrent(String, String)}，ConfirmGate 后台心跳不调用；轮落到终态由
@@ -3980,7 +4319,7 @@ public class RunStore {
     }
 
     /**
-     * 续租/判活用的<b>轻量非终态判据</b>（与 {@code ResilientChatService} / {@code ResumeService}
+     * 续租/判活用的<b>轻量非终态判据</b>（与 {@code ResilientChatService} / {@code RecoveryCoordinator}
      * 的同名私有判据同口径，但不再反序列化整份快照）。
      *
      * <ul>
@@ -4403,13 +4742,13 @@ public class RunStore {
     private record IndexRemoval(String key, String member) {
     }
 
-    // ── 续跑权租约（B23L1 批②a；ResumeService 接线归批②b） ──────────────────
+    // ── 续跑权租约（B23L1 批②a；RecoveryCoordinator 接线归批②b） ──────────────────
 
     /**
      * 抢本轮的续跑权租约（{@code ai:lease:run:{c:<escaped-conversationId>}:<runId>}，TTL = {@code app.ai.lease.ttl}）。
      *
      * <p>批②a 只建设施：先由 {@link RunStore#save} 的 fence 写与 {@link #claimExecution} 的 epoch 消费；
-     * 批②b 把 {@code ConfirmGate.maybeTriggerResume} / {@code ResumeService} 的进程内锁与
+     * 批②b 把 {@code ConfirmGate.maybeTriggerResume} / {@code RecoveryCoordinator} 的会话 claim 与
      * {@code ai:resume:lock:} 归并到这里（同一个键、同一套续租）。
      *
      * @return 拿到（含可重入）返回租约；被占用 / 无租约设施 / Redis 降级返回 empty
@@ -4513,8 +4852,44 @@ public class RunStore {
      * <p><b>唯一写门</b>：本方法同时被 {@link com.example.configmgr.ai.run.ResilientChatService}
      * 的"答案面"写口（快照终态 / 记忆整窗）复用（RT-20）—— 帧、台账、序号、快照、记忆因此共享
      * 同一套判据，不会出现"快照拒写、但答案已经写回"的半只读状态。
+     *
+     * <p><b>claim 来源（B3d-d）</b>：claim 不再由调用方决定"带不带"，而是解析
+     * {@link #claimFor(String)} 已注册的执行上下文 —— 入口预检之后，同一进程里的帧、快照、
+     * 事实、工具认领、台账与结算都落在同一张 claim 上。
      */
     public boolean isWritePermitted(String runId, String action) {
+        return isWritePermitted(runId, claimFor(runId), action);
+    }
+
+    /**
+     * <b>组合写门</b>（B3d）：run lease（owner/fence）+ 会话 claim（ownerToken/fence）同时有效才可写。
+     *
+     * <p>{@code claim == null} 时取已注册执行上下文的 claim（{@link #claimFor(String)}）；
+     * 两者都没有才退回"仅 run lease"的旧语义（取消/清理等无 claim 的写口）。
+     * claim 为 LOST/UNAVAILABLE、期望 owner 已不持有、fence 不匹配或设施缺失，一律拒写（fail-closed）。
+     */
+    public boolean isWritePermitted(String runId, ClaimToken claim, String action) {
+        if (!isRunLeaseWritePermitted(runId, action)) {
+            return false;
+        }
+        ClaimToken effective = resolveClaimToken(runId, claim);
+        if (effective == null) {
+            return true;
+        }
+        return isClaimWritePermitted(runId, effective, action);
+    }
+
+    /**
+     * 写口 claim 解析：调用方显式给的 claim 优先，其次取已注册执行上下文。
+     *
+     * <p>两者都为 {@code null} = 无会话 claim 的旧写口（仅 run lease）。claim 的正确性始终由
+     * Redis 现值判定（{@link #isClaimWritePermitted}），本方法只决定"这一次写该拿哪个 token"。
+     */
+    private ClaimToken resolveClaimToken(String runId, ClaimToken claim) {
+        return claim != null ? claim : claimFor(runId);
+    }
+
+    private boolean isRunLeaseWritePermitted(String runId, String action) {
         LeaseService.LeaseAuthority authority = runLeaseAuthority(runId);
         if (authority.isReadOnly()) {
             warnReadOnly(runId, authority, action);
@@ -4536,6 +4911,45 @@ public class RunStore {
             return false;
         }
         return true;
+    }
+
+    private boolean isClaimWritePermitted(String runId, ClaimToken claim, String action) {
+        LeaseService facility = leaseService();
+        if (facility == null) {
+            log.warn("claim write gate rejected: lease facility unavailable runId={} action={}", runId, action);
+            return false;
+        }
+        String conversationId;
+        try {
+            conversationId = RunIds.conversationIdOf(runId);
+        } catch (IllegalArgumentException ex) {
+            log.warn("claim write gate rejected: malformed runId={} action={}", runId, action);
+            return false;
+        }
+        String claimKey = ClaimCoordinator.claimKey(conversationId);
+        LeaseService.LeaseAuthority authority = facility.authority(claimKey, claim.ownerToken());
+        if (authority.isReadOnly() || authority == LeaseService.LeaseAuthority.NEVER_HELD) {
+            log.warn("claim write gate rejected: claim not owned runId={} action={} authority={}", runId, action, authority);
+            return false;
+        }
+        java.util.Optional<LeaseService.Lease> held = facility.heldLease(claimKey, claim.ownerToken());
+        if (held.isEmpty() || held.get().epoch() != claim.fence()) {
+            log.warn("claim write gate rejected: stale claim token runId={} action={} expectedFence={} heldFence={}",
+                    runId, action, claim.fence(), held.map(LeaseService.Lease::epoch).orElse(0L));
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * 组合写门在 Lua 侧的期望值：{@code <fence>|<ownerToken>}；无 claim 时为 {@code -}。
+     */
+    private static String claimExpected(ClaimToken claim) {
+        return claim == null ? "-" : claim.fence() + "|" + claim.ownerToken();
+    }
+
+    private static String claimKeyForRun(String runId) {
+        return ClaimCoordinator.claimKey(RunIds.conversationIdOf(runId));
     }
 
     public boolean permittedToWrite(String runId, String action) {
@@ -4946,7 +5360,7 @@ public class RunStore {
     /**
      * 硬规范①（推理元数据版）：把挂起中那条 assistant 的<b>完整 metadata</b> 一并外置。
      *
-     * <p>为什么必须带上：续跑侧 {@code ResumeService#rebuildAssistant} 重建的是
+     * <p>为什么必须带上：续跑侧 {@code RecoveryCoordinator} 重建的是
      * {@code assistant(tool_calls)}，只存正文/tool_calls 会让 {@code reasoningContent} 之外的
      * 推理字段（{@code encrypted_content} / {@code signature} / {@code thinking} / 厂商私有键）
      * 在这一轮续跑时全部丢失 —— 只认一个键就把协议绑死在某个 provider 上。
@@ -4986,11 +5400,36 @@ public class RunStore {
         save(snapshot);
     }
 
+    /**
+     * 挂起条目写口：claim 从已注册执行上下文解析（{@link #resolveClaimToken}），Java 侧复核
+     * run lease + 会话 claim 后，同槽 Lua 再用同一期望值校验一次，
+     * {@code HSET + PEXPIRE} 与 claim 判定在同一原子步内完成。claim 失效时失败关闭。
+     */
     public void putPending(String runId, PendingToolCall pending) {
+        putPending(runId, pending, null);
+    }
+
+    /**
+     * 显式 claim 的挂起条目写口：决策路径必须走这一口 —— claim 既做 Java 侧组合写门复核，
+     * 也作为同槽 Lua 的 {@code CLAIM_GATE} 期望值，缺失或失配一律失败关闭。
+     */
+    public void putPending(String runId, PendingToolCall pending, ClaimToken claim) {
+        ClaimToken effectiveClaim = resolveClaimToken(runId, claim);
+        if (effectiveClaim != null && !isClaimWritePermitted(runId, effectiveClaim, "pending entry write")) {
+            throw new AiStateUnavailableException("Cannot confirm conversation claim; refusing to write pending entry "
+                    + pending.getToolCallId());
+        }
         try {
-            this.redis.opsForHash().put(pendingKey(runId), pending.getToolCallId(),
-                    AiJsonUtils.OBJECT_MAPPER.writeValueAsString(pending));
-            this.redis.expire(pendingKey(runId), ttlFor(runId));
+            Long result = this.redis.execute(PENDING_PUT_CLAIM_SCRIPT,
+                    List.of(pendingKey(runId), claimKeyForRun(runId)),
+                    pending.getToolCallId(), AiJsonUtils.OBJECT_MAPPER.writeValueAsString(pending),
+                    String.valueOf(ttlFor(runId).toMillis()), claimExpected(effectiveClaim));
+            if (result == null || result != 1L) {
+                throw new AiStateUnavailableException("Conversation claim lost; pending entry not written "
+                        + pending.getToolCallId());
+            }
+        } catch (AiStateUnavailableException ex) {
+            throw ex;
         } catch (Exception ex) {
             throw new AiStateUnavailableException("Failed to write pending entry " + pending.getToolCallId(), ex);
         }
@@ -4998,14 +5437,24 @@ public class RunStore {
 
     /**
      * 执行结果只允许由原 claim owner 在原 epoch 内回写。
+     *
+     * <p><b>组合写门</b>（B3d-d）：claim 从已注册执行上下文解析（{@link #resolveClaimToken} /
+     * {@link #claimFor(String)}），Java 侧复核 run lease + 会话 claim，同槽 Lua 再用同一期望值
+     * 走 {@code CLAIM_GATE}；认领证据（{@code <epoch>|<owner>}）、fence、待决状态与 TTL 的判定顺序不变。
      */
     public void completeExecution(String runId, PendingToolCall pending, long claimedEpoch, String claimedBy) {
+        ClaimToken effectiveClaim = resolveClaimToken(runId, null);
+        if (!isWritePermitted(runId, effectiveClaim, "tool execution settlement")) {
+            throw new AiStateUnavailableException("Cannot confirm resume authority; refusing to settle execution result "
+                    + pending.getToolCallId());
+        }
         String expectedClaim = claimedEpoch + "|" + claimedBy;
         try {
             List<?> result = this.redis.execute(COMPLETE_EXECUTION_SCRIPT,
-                    List.of(pendingKey(runId), claimKey(runId), fenceKey(runId)), pending.getToolCallId(),
+                    List.of(pendingKey(runId), claimKey(runId), fenceKey(runId), claimKeyForRun(runId)),
+                    pending.getToolCallId(),
                     expectedClaim, AiJsonUtils.OBJECT_MAPPER.writeValueAsString(pending), String.valueOf(ttlFor(runId).toMillis()),
-                    String.valueOf(claimedEpoch));
+                    String.valueOf(claimedEpoch), claimExpected(effectiveClaim));
             if (result == null || CollectionUtils.size(result) < 2 || ((Number) result.getFirst()).longValue() != 1L) {
                 String outcome = result == null || CollectionUtils.size(result) < 2 ? "UNKNOWN" : String.valueOf(result.get(1));
                 throw new AiStateUnavailableException("Execution write-back condition mismatch " + pending.getToolCallId() + ": " + outcome);
@@ -5439,6 +5888,17 @@ public class RunStore {
      * claim 和完整 pending 一次推进；取消命中时不写新 claim，见 {@link ClaimOutcome#CANCELLED}。
      */
     public ClaimResult tryClaimExecution(String runId, String toolCallId, String executedBy) {
+        return tryClaimExecution(runId, toolCallId, executedBy, null);
+    }
+
+    /**
+     * 组合写门认领：会话 claim 校验与 fence/取消/pending 在同一脚本内完成。
+     */
+    public ClaimResult tryClaimExecution(String runId, String toolCallId, String executedBy, ClaimToken claim) {
+        ClaimToken effectiveClaim = resolveClaimToken(runId, claim);
+        if (effectiveClaim != null && !isClaimWritePermitted(runId, effectiveClaim, "new tool claim")) {
+            return new ClaimResult(ClaimOutcome.STALE_FENCE, heldRunEpoch(runId), 0L);
+        }
         LeaseService.LeaseAuthority authority = runLeaseAuthority(runId);
         if (authority.isReadOnly()) {
             warnReadOnly(runId, authority, "new tool claim");
@@ -5446,14 +5906,19 @@ public class RunStore {
         }
         long epoch = heldRunEpoch(runId);
         List<?> result = this.redis.execute(CLAIM_EXECUTION_SCRIPT,
-                List.of(claimKey(runId), pendingKey(runId), fenceKey(runId), CancellationRegistry.cancelKey(runId)),
+                List.of(claimKey(runId), pendingKey(runId), fenceKey(runId), CancellationRegistry.cancelKey(runId),
+                        claimKeyForRun(runId)),
                 toolCallId, String.valueOf(epoch), executedBy, String.valueOf(System.currentTimeMillis()),
-                String.valueOf(ttlFor(runId).toMillis()));
+                String.valueOf(ttlFor(runId).toMillis()), claimExpected(effectiveClaim));
         if (result == null || CollectionUtils.size(result) < 3) {
             throw new AiStateUnavailableException("Claim script returned null " + toolCallId);
         }
         long fence = ((Number) result.get(2)).longValue();
         String outcome = String.valueOf(result.get(1));
+        if (Objects.equals("CLAIM_LOST", outcome)) {
+            log.warn("CLAIM_LOST refused claim runId={} toolCallId={} fence={}", runId, toolCallId, fence);
+            return new ClaimResult(ClaimOutcome.STALE_FENCE, epoch, fence);
+        }
         if (Objects.equals("CANCELLED", outcome)) {
             return new ClaimResult(ClaimOutcome.CANCELLED, epoch, fence);
         }
@@ -5464,6 +5929,153 @@ public class RunStore {
         }
         boolean won = ((Number) result.getFirst()).longValue() == 1L && Objects.equals("WON", outcome);
         return new ClaimResult(won ? ClaimOutcome.WON : ClaimOutcome.LOST, epoch, fence);
+    }
+
+    /**
+     * continuation 认领结论：只有 {@link ContinuationClaimOutcome#WON} 允许本次驱动。
+     */
+    public enum ContinuationClaimOutcome {
+        WON, ALREADY_CLAIMED, CONSUMED, STARTED, STALE, UNAVAILABLE
+    }
+
+    public record ContinuationClaim(ContinuationClaimOutcome outcome, String detail) {
+
+        public boolean isWon() {
+            return this.outcome == ContinuationClaimOutcome.WON;
+        }
+    }
+
+    /**
+     * started 门结论：只有 {@link ContinuationStartOutcome#STARTED} 允许进入驱动。
+     */
+    public enum ContinuationStartOutcome {
+        STARTED, STARTED_BY_OTHER, CONSUMED_BY_OTHER, NOT_OWNER, UNAVAILABLE
+    }
+
+    public record ContinuationStart(ContinuationStartOutcome outcome, String detail) {
+
+        public boolean isStarted() {
+            return this.outcome == ContinuationStartOutcome.STARTED;
+        }
+    }
+
+    /**
+     * 前端结局的跨实例唯一 continuation 认领：只接受 FRONTEND_RESULT/FRONTEND_CANCELLED，
+     * 且 continuationId 为空或已超过 {@link #CONTINUATION_STALE_MS}；同槽 Lua 写认领并续期。
+     * 禁止以普通 SET 兜底 —— 读/脚本失败一律 {@link ContinuationClaimOutcome#UNAVAILABLE}。
+     */
+    public ContinuationClaim claimContinuation(String runId, String toolCallId, String dispatchId, long nowMs,
+                                               ClaimToken claim) {
+        ClaimToken effectiveClaim = resolveClaimToken(runId, claim);
+        if (effectiveClaim != null && !isClaimWritePermitted(runId, effectiveClaim, "continuation claim")) {
+            log.warn("continuation claim rejected: session claim lost runId={} toolCallId={} dispatchId={}",
+                    runId, toolCallId, dispatchId);
+            return new ContinuationClaim(ContinuationClaimOutcome.STALE, "CLAIM_LOST");
+        }
+        String expected = claimExpected(effectiveClaim);
+        List<?> result;
+        try {
+            result = this.redis.execute(CLAIM_CONTINUATION_SCRIPT,
+                    List.of(pendingKey(runId), claimKeyForRun(runId)),
+                    toolCallId, dispatchId, String.valueOf(nowMs), String.valueOf(ttlFor(runId).toMillis()),
+                    String.valueOf(CONTINUATION_STALE_MS), expected);
+        } catch (RuntimeException ex) {
+            log.warn("continuation claim failed runId={} toolCallId={} dispatchId={}", runId, toolCallId,
+                    dispatchId, ex);
+            return new ContinuationClaim(ContinuationClaimOutcome.UNAVAILABLE, "SCRIPT_ERROR");
+        }
+        if (result == null || CollectionUtils.size(result) < 2) {
+            log.warn("continuation claim returned null runId={} toolCallId={} dispatchId={}", runId, toolCallId,
+                    dispatchId);
+            return new ContinuationClaim(ContinuationClaimOutcome.UNAVAILABLE, "NULL_RESULT");
+        }
+        String code = String.valueOf(result.get(1));
+        if (((Number) result.get(0)).longValue() == 1L && Objects.equals("WON", code)) {
+            return new ContinuationClaim(ContinuationClaimOutcome.WON, code);
+        }
+        return switch (code) {
+            case "ALREADY_CLAIMED" -> new ContinuationClaim(ContinuationClaimOutcome.ALREADY_CLAIMED, code);
+            case "CONSUMED" -> new ContinuationClaim(ContinuationClaimOutcome.CONSUMED, code);
+            case "STARTED" -> new ContinuationClaim(ContinuationClaimOutcome.STARTED, code);
+            case "CLAIM_LOST" -> new ContinuationClaim(ContinuationClaimOutcome.STALE, code);
+            default -> new ContinuationClaim(ContinuationClaimOutcome.UNAVAILABLE, code);
+        };
+    }
+
+    /**
+     * 一次性 drive started 门（同一 pending HASH 整批原子）：只允许本 dispatch 已赢得的条目；
+     * 任一条缺失/损坏/非前端结局/已他人 started/已他人 consumed/认领不属于本 dispatch，则整批不写。
+     * 同 dispatch 重复写幂等；门失败时调用方不得进入模型。
+     */
+    public ContinuationStart startContinuation(String runId, List<String> toolCallIds, String dispatchId,
+                                               long nowMs, ClaimToken claim) {
+        if (CollectionUtils.isEmpty(toolCallIds)) {
+            return new ContinuationStart(ContinuationStartOutcome.STARTED, "EMPTY");
+        }
+        ClaimToken effectiveClaim = resolveClaimToken(runId, claim);
+        if (effectiveClaim != null && !isClaimWritePermitted(runId, effectiveClaim, "continuation start")) {
+            log.warn("continuation start rejected: session claim lost runId={} dispatchId={}", runId, dispatchId);
+            return new ContinuationStart(ContinuationStartOutcome.UNAVAILABLE, "CLAIM_LOST");
+        }
+        List<Object> args = new ArrayList<>();
+        args.add(dispatchId);
+        args.add(String.valueOf(nowMs));
+        args.add(String.valueOf(ttlFor(runId).toMillis()));
+        args.add(claimExpected(effectiveClaim));
+        args.addAll(toolCallIds);
+        List<?> result;
+        try {
+            result = this.redis.execute(START_CONTINUATION_SCRIPT,
+                    List.of(pendingKey(runId), claimKeyForRun(runId)), args.toArray());
+        } catch (RuntimeException ex) {
+            log.warn("continuation start failed runId={} dispatchId={}", runId, dispatchId, ex);
+            return new ContinuationStart(ContinuationStartOutcome.UNAVAILABLE, "SCRIPT_ERROR");
+        }
+        if (result == null || CollectionUtils.size(result) < 2) {
+            log.warn("continuation start returned null runId={} dispatchId={}", runId, dispatchId);
+            return new ContinuationStart(ContinuationStartOutcome.UNAVAILABLE, "NULL_RESULT");
+        }
+        String code = String.valueOf(result.get(1));
+        if (((Number) result.get(0)).longValue() == 1L && Objects.equals("STARTED", code)) {
+            return new ContinuationStart(ContinuationStartOutcome.STARTED, code);
+        }
+        return switch (code) {
+            case "STARTED_BY_OTHER" -> new ContinuationStart(ContinuationStartOutcome.STARTED_BY_OTHER, code);
+            case "CONSUMED_BY_OTHER" -> new ContinuationStart(ContinuationStartOutcome.CONSUMED_BY_OTHER, code);
+            case "NOT_OWNER" -> new ContinuationStart(ContinuationStartOutcome.NOT_OWNER, code);
+            default -> new ContinuationStart(ContinuationStartOutcome.UNAVAILABLE, code);
+        };
+    }
+
+    /**
+     * 释放 continuation 认领：同槽 Lua 只在持久化 continuationId 等于本 dispatchId 且尚未 started 时清除。
+     */
+    public boolean releaseContinuation(String runId, String toolCallId, String dispatchId) {
+        try {
+            List<?> result = this.redis.execute(RELEASE_CONTINUATION_SCRIPT, List.of(pendingKey(runId)),
+                    toolCallId, dispatchId, String.valueOf(ttlFor(runId).toMillis()));
+            return CollectionUtils.isNotEmpty(result) && ((Number) result.get(0)).longValue() == 1L;
+        } catch (RuntimeException ex) {
+            log.warn("continuation release failed runId={} toolCallId={} dispatchId={}", runId, toolCallId,
+                    dispatchId, ex);
+            return false;
+        }
+    }
+
+    /**
+     * 按 dispatchId 原子写“已消费”事实；consumed 永久于该 pending 生命周期，不随 stale 重新可认领。
+     * 释放认领不清除该事实；已由他人消费时拒绝覆盖。
+     */
+    public boolean consumeContinuation(String runId, String toolCallId, String dispatchId, long nowMs) {
+        try {
+            List<?> result = this.redis.execute(CONSUME_CONTINUATION_SCRIPT, List.of(pendingKey(runId)),
+                    toolCallId, dispatchId, String.valueOf(nowMs), String.valueOf(ttlFor(runId).toMillis()));
+            return CollectionUtils.isNotEmpty(result) && ((Number) result.get(0)).longValue() == 1L;
+        } catch (RuntimeException ex) {
+            log.warn("continuation consume failed runId={} toolCallId={} dispatchId={}", runId, toolCallId,
+                    dispatchId, ex);
+            return false;
+        }
     }
 
     /**
@@ -5721,17 +6333,30 @@ public class RunStore {
      * 容量只由 {@code app.ai.session-ttl} 的整键过期收敛。
      */
     public void appendLedger(String runId, PendingToolCall pending, String resultText) {
+        appendLedger(runId, pending, resultText, null);
+    }
+
+    /**
+     * 组合写门台账追加：claim 丢失/不可用时 Java 预检 + Lua 同槽 claim 校验双拒写。
+     */
+    public void appendLedger(String runId, PendingToolCall pending, String resultText, ClaimToken claim) {
         // 续租 fencing 收口批：台账是"已执行"的跨进程判据 —— 丢租后不得追加（B 的台账才是真值），
         // 否则 A 的迟到执行会让续跑回放出一个新主人没有执行过的结果。
         // RT-21：持租但 fence 已被推进（HELD-but-fence-ahead）同样是"没有续跑权"，一并拒写。
-        if (!isWritePermitted(runId, "tool execution ledger append")) {
+        ClaimToken effectiveClaim = resolveClaimToken(runId, claim);
+        if (!isWritePermitted(runId, effectiveClaim, "tool execution ledger append")) {
             return;
         }
         LedgerWrite write = ledgerWrite(runId, pending, resultText);
         try {
-            this.redis.execute(IDEM_PUSH_SCRIPT, List.of(ledgerKey(runId), idemKey(runId)), write.json(),
+            Long pushed = this.redis.execute(IDEM_PUSH_SCRIPT,
+                    List.of(ledgerKey(runId), idemKey(runId), claimKeyForRun(runId)), write.json(),
                     write.idemField(), write.indexTail(), String.valueOf(ttlFor(runId).toMillis()),
-                    IDEM_META_FIELD_PREFIX, write.metaJson());
+                    IDEM_META_FIELD_PREFIX, write.metaJson(), claimExpected(effectiveClaim));
+            if (pushed != null && pushed < 0L) {
+                log.warn("CLAIM_LOST refused ledger append runId={} toolCallId={}", runId, pending.getToolCallId());
+                return;
+            }
             // 台账键的"整额续期"仍是可观测的一次 EXPIRE（批②的滑动 TTL 契约；脚本内已有 PEXPIRE，
             // 这里只是把同一事实再落到模板面上，幂等、不在判据路径上）。
             this.redis.expire(ledgerKey(runId), ttlFor(runId));
@@ -5746,7 +6371,15 @@ public class RunStore {
      */
     public boolean isExecutionCompletedWithLedger(String runId, PendingToolCall pending, String resultText,
                                                   long claimedEpoch, String claimedBy, boolean respectCancel) {
-        if (!isWritePermitted(runId, "tool execution completion with ledger")) {
+        return isExecutionCompletedWithLedger(runId, pending, resultText, claimedEpoch, claimedBy, respectCancel,
+                null);
+    }
+
+    public boolean isExecutionCompletedWithLedger(String runId, PendingToolCall pending, String resultText,
+                                                  long claimedEpoch, String claimedBy, boolean respectCancel,
+                                                  ClaimToken claim) {
+        ClaimToken effectiveClaim = resolveClaimToken(runId, claim);
+        if (!isWritePermitted(runId, effectiveClaim, "tool execution completion with ledger")) {
             throw new AiStateUnavailableException("Cannot confirm resume authority; refusing to settle execution result " + pending.getToolCallId());
         }
         LedgerWrite write = ledgerWrite(runId, pending, resultText);
@@ -5754,14 +6387,20 @@ public class RunStore {
         try {
             List<?> result = this.redis.execute(COMPLETE_EXECUTION_WITH_LEDGER_SCRIPT,
                     List.of(pendingKey(runId), claimKey(runId), fenceKey(runId), ledgerKey(runId), idemKey(runId),
-                            CancellationRegistry.cancelKey(runId)),
+                            CancellationRegistry.cancelKey(runId), claimKeyForRun(runId)),
                     pending.getToolCallId(), expectedClaim, AiJsonUtils.OBJECT_MAPPER.writeValueAsString(pending),
                     String.valueOf(ttlFor(runId).toMillis()), String.valueOf(claimedEpoch), write.json(),
                     write.idemField(), write.indexTail(), IDEM_META_FIELD_PREFIX, write.metaJson(),
-                    respectCancel ? "1" : "0");
-            if (result != null && CollectionUtils.size(result) >= 2
-                    && Objects.equals("CANCELLED", String.valueOf(result.get(1)))) {
-                return false;
+                    respectCancel ? "1" : "0", claimExpected(effectiveClaim));
+            if (result != null && CollectionUtils.size(result) >= 2) {
+                String outcome = String.valueOf(result.get(1));
+                if (Objects.equals("CANCELLED", outcome)) {
+                    return false;
+                }
+                if (Objects.equals("CLAIM_LOST", outcome)) {
+                    throw new AiStateUnavailableException("Claim lost while settling execution result "
+                            + pending.getToolCallId() + ": CLAIM_LOST");
+                }
             }
             if (result == null || CollectionUtils.size(result) < 2 || ((Number) result.getFirst()).longValue() != 1L) {
                 String outcome = result == null || CollectionUtils.size(result) < 2 ? "UNKNOWN" : String.valueOf(result.get(1));
@@ -7062,14 +7701,37 @@ public class RunStore {
     }
 
     /**
+     * 组合写门决策：claim 丢失/不可用时 Java 预检 + 同槽 Lua claim 校验双拒写。
+     */
+    public DecisionClaim tryApplyDecision(String runId, PendingToolCall pending, ClaimToken claim) {
+        return applyDecision(runId, pending, "", 0L, null, null, claim);
+    }
+
+    /**
      * 修补"另一实例已落决策 guard、本实例条目仍为 PENDING"的 WAL 半状态；
      * 正常新决策走 {@link #tryApplyDecision}，不走此口。
      */
     public DecisionClaim tryRepairDecision(String runId, PendingToolCall pending, String expectedGuard) {
+        return tryRepairDecision(runId, pending, expectedGuard, null);
+    }
+
+    /**
+     * 组合写门 WAL 修补：显式 claim 优先于执行上下文，缺失/失配时失败关闭（返回未胜出且无 guard）。
+     */
+    public DecisionClaim tryRepairDecision(String runId, PendingToolCall pending, String expectedGuard,
+                                           ClaimToken claim) {
         if (StringUtils.isBlank(expectedGuard)) {
             return new DecisionClaim(false, null);
         }
-        return applyDecision(runId, pending, expectedGuard);
+        return applyDecision(runId, pending, expectedGuard, 0L, null, null, claim);
+    }
+
+    /**
+     * 认领者交回前端结果（沿用执行上下文解析 claim；决策路径应使用显式 claim 的重载）。
+     */
+    public DecisionClaim tryApplyClaimedFrontendResult(String runId, PendingToolCall pending, String claimantId,
+                                                       String executionToken) {
+        return tryApplyClaimedFrontendResult(runId, pending, claimantId, executionToken, null);
     }
 
     /**
@@ -7080,33 +7742,52 @@ public class RunStore {
      * 只对 {@code FRONTEND_RESULT} 且 claim 值/条目字段/未结算状态全部精确匹配时成立。
      * 人工审批、拒绝、超时、取消、重复决策与未认领结果仍走原证据保护。
      *
+     * <p>即便走认领豁免，{@code claim} 仍必须真实有效：Java 侧组合写门与同槽 Lua 的
+     * {@code CLAIM_GATE} 都会用同一期望值复核，缺失/失配失败关闭。
+     *
      * @param runId          run 作用域
      * @param pending        本次要写的完整条目（状态已是 FRONTEND_RESULT，认领字段来自认领写入）
      * @param claimantId     本次请求的页签标识（必须等于条目与 claim 值里的认领者）
      * @param executionToken 本次请求的执行令牌（必须等于条目与 claim 值里的令牌）
+     * @param claim          本次决策持有的会话 claim
      */
     public DecisionClaim tryApplyClaimedFrontendResult(String runId, PendingToolCall pending, String claimantId,
-                                                       String executionToken) {
-        return applyDecision(runId, pending, "", pending.getClaimedEpoch(), claimantId, executionToken);
+                                                       String executionToken, ClaimToken claim) {
+        return applyDecision(runId, pending, "", pending.getClaimedEpoch(), claimantId, executionToken, claim);
     }
 
     private DecisionClaim applyDecision(String runId, PendingToolCall pending, String expectedGuard) {
-        return applyDecision(runId, pending, expectedGuard, 0L, null, null);
+        return applyDecision(runId, pending, expectedGuard, 0L, null, null, null);
     }
 
     private DecisionClaim applyDecision(String runId, PendingToolCall pending, String expectedGuard,
                                         long expectedClaimedEpoch, String claimantId, String executionToken) {
+        return applyDecision(runId, pending, expectedGuard, expectedClaimedEpoch, claimantId, executionToken, null);
+    }
+
+    private DecisionClaim applyDecision(String runId, PendingToolCall pending, String expectedGuard,
+                                        long expectedClaimedEpoch, String claimantId, String executionToken,
+                                        ClaimToken claim) {
+        ClaimToken effectiveClaim = resolveClaimToken(runId, claim);
+        if (effectiveClaim != null && !isClaimWritePermitted(runId, effectiveClaim, "pending decision")) {
+            return new DecisionClaim(false, null);
+        }
         String value = pending.getStatus() + "|" + System.currentTimeMillis() + "|" + this.instanceId;
         try {
             List<?> result = this.redis.execute(DECIDE_PENDING_SCRIPT,
-                    List.of(pendingKey(runId), decidedKey(runId), claimKey(runId)), pending.getToolCallId(),
+                    List.of(pendingKey(runId), decidedKey(runId), claimKey(runId), claimKeyForRun(runId)),
+                    pending.getToolCallId(),
                     AiJsonUtils.OBJECT_MAPPER.writeValueAsString(pending), value, String.valueOf(ttlFor(runId).toMillis()),
                     expectedGuard, expectedClaimedEpoch <= 0L ? "" : String.valueOf(expectedClaimedEpoch),
-                    StringUtils.defaultString(claimantId), StringUtils.defaultString(executionToken));
+                    StringUtils.defaultString(claimantId), StringUtils.defaultString(executionToken),
+                    claimExpected(effectiveClaim));
             if (result == null || CollectionUtils.size(result) < 2) {
                 throw new AiStateUnavailableException("Decision script returned null " + pending.getToolCallId());
             }
             String recorded = String.valueOf(result.get(1));
+            if (Objects.equals("CLAIM_LOST", recorded)) {
+                return new DecisionClaim(false, null);
+            }
             return new DecisionClaim(((Number) result.getFirst()).longValue() == 1L,
                     StringUtils.isEmpty(recorded) ? null : recorded);
         } catch (AiStateUnavailableException ex) {

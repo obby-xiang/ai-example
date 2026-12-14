@@ -6,13 +6,17 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.RedisAvailability;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.InputSanitizer;
+import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.ClaimCoordinator;
+import com.example.configmgr.ai.run.ClaimRequest;
+import com.example.configmgr.ai.run.ClaimToken;
 import com.example.configmgr.ai.run.ResilientChatService;
+import com.example.configmgr.ai.run.RunExecutionContext;
 import com.example.configmgr.ai.run.RunIds;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
-import com.example.configmgr.ai.session.SessionGate;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -26,6 +30,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 
@@ -67,7 +72,11 @@ class AiControllerChatModelTest {
 
 	private final AiConfigService configService = mock(AiConfigService.class);
 
-	private final SessionGate sessionGate = mock(SessionGate.class);
+	private final ConversationFactStore facts = mock(ConversationFactStore.class);
+
+	private final ClaimCoordinator claims = mock(ClaimCoordinator.class);
+
+	private final ClaimToken claim = new ClaimToken("owner-chat-model", 1L, Instant.now().plusSeconds(60));
 
 	private final AiController controller = controller();
 
@@ -81,7 +90,7 @@ class AiControllerChatModelTest {
 
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
 		assertThat(body(response)).containsEntry("code", "MODEL_NOT_FOUND");
-		verify(this.service, org.mockito.Mockito.never()).chat(any(), any(), any());
+		verify(this.service, org.mockito.Mockito.never()).chatWithContext(any(), any(), any());
 	}
 
 	@Test
@@ -94,7 +103,8 @@ class AiControllerChatModelTest {
 
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
 		ArgumentCaptor<AiChatRequest> captor = ArgumentCaptor.forClass(AiChatRequest.class);
-		verify(this.service, timeout(2000)).chat(any(), captor.capture(), any(SseChatEmitter.class));
+		verify(this.service, timeout(2000)).chatWithContext(any(RunExecutionContext.class), captor.capture(),
+				any(SseChatEmitter.class));
 		assertThat(captor.getValue().modelId()).isEqualTo("deepseek-pro");
 	}
 
@@ -125,11 +135,11 @@ class AiControllerChatModelTest {
 				new AiChatRequest(SESSION, "你好", null, null, null, null, null, null, null));
 
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-		ArgumentCaptor<String> runId = ArgumentCaptor.forClass(String.class);
-		verify(this.sessionGate).acquire(org.mockito.ArgumentMatchers.eq(SESSION), runId.capture());
-		assertThat(RunIds.isValid(runId.getValue())).as("runId 必须是 <cid>.<canonical-uuid>：%s", runId.getValue())
-			.isTrue();
-		assertThat(RunIds.conversationIdOf(runId.getValue())).as("runId 必须自带会话").isEqualTo(SESSION);
+		ArgumentCaptor<ClaimRequest> request = ArgumentCaptor.forClass(ClaimRequest.class);
+		verify(this.claims).tryClaim(request.capture());
+		String runId = request.getValue().runId();
+		assertThat(RunIds.isValid(runId)).as("runId 必须是 <cid>.<canonical-uuid>：%s", runId).isTrue();
+		assertThat(RunIds.conversationIdOf(runId)).as("runId 必须自带会话").isEqualTo(SESSION);
 	}
 
 	@Test
@@ -164,14 +174,17 @@ class AiControllerChatModelTest {
 		RedisAvailability redisAvailability = mock(RedisAvailability.class);
 		when(redisAvailability.isAvailable()).thenReturn(true);
 		AiController built = new AiController(availability, providerOf(this.service),
-				providerOf((com.example.configmgr.ai.run.ResumeService) null),
-				providerOf((com.example.configmgr.ai.run.StartupResumeRunner) null), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), this.sessionGate, mock(ConfirmGate.class),
+				mock(ChatMemory.class),
+				mock(ChatMemoryRepository.class), mock(ConfirmGate.class),
 				mock(RunStore.class), this.runRegistry, mock(CancellationRegistry.class), redisAvailability,
 				directExecutor(), this.properties, mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));
 		ReflectionTestUtils.setField(built, "inputSanitizer", new InputSanitizer());
 		ReflectionTestUtils.setField(built, "aiConfigService", this.configService);
+		ReflectionTestUtils.setField(built, "conversationFactStore", this.facts);
+		ReflectionTestUtils.setField(built, "claimCoordinator", this.claims);
+		when(this.claims.tryClaim(any(ClaimRequest.class))).thenReturn(Optional.of(this.claim));
+		when(this.claims.release(any(), any(ClaimToken.class))).thenReturn(true);
 		return built;
 	}
 

@@ -122,36 +122,6 @@ class ConfirmGateRequestEmittedTest {
 	}
 
 	@Test
-	void requestFrameEmissionMarksEachCardIndividually() throws Exception {
-		FrameWire wire = FrameWire.attachTo(this.out);
-		Thread runner = new Thread(() -> this.manager.executeToolCalls(prompt(), twoConfirmCalls()), "request-emitted");
-		runner.setDaemon(true);
-		runner.start();
-		try {
-			wire.awaitType("confirm_request", 5000);
-
-			PendingToolCall card1 = this.store.pending(RUN_ID, "call-1");
-			assertThat(card1.getReq()).as("卡 1 的请求帧已发 ⇒ req 置位").isTrue();
-			assertThat(card1.getReqAtMs()).isPositive();
-			// 卡 2 的请求帧还没发（逐条 await：卡 1 决策之后才轮到它）—— 刷新恢复此刻不得给卡 2 画卡
-			PendingToolCall card2Before = this.store.pending(RUN_ID, "call-2");
-			assertThat(card2Before.getReq()).as("卡 2 的请求帧未发 ⇒ req 未置位").isNull();
-
-			// 拒绝卡 1 即终止本轮（awaitConfirm → throwIfUserDecision）：卡 2 不再走到 await，也就不会再发请求帧
-			this.gate.submitDecision(RUN_ID, "call-1", false, "unit-reject");
-		}
-		finally {
-			runner.join(5000);
-		}
-		assertThat(runner.isAlive()).as("拒绝卡 1 后本轮应当结束").isFalse();
-		PendingToolCall card2After = this.store.pending(RUN_ID, "call-2");
-		assertThat(card2After.getReq()).as("本轮在卡 2 之前终止 ⇒ 卡 2 不发请求帧、req 未置位").isNull();
-		assertThat(this.store.pending(RUN_ID, "call-1").getStatus()).as("卡 1 保留用户拒绝事实")
-				.isEqualTo(PendingToolCall.REJECTED);
-		assertThat(countArchived("confirm_request")).as("整轮只发出卡 1 的请求帧").isEqualTo(1);
-	}
-
-	@Test
 	void gateLevelAwaitOnTheSecondCardEmitsItsOwnRequestFrameAndStopsCleanly() throws Exception {
 		this.store.seedPending(RUN_ID, pending("call-1", PendingToolCall.KIND_CONFIRM));
 		this.store.seedPending(RUN_ID, pending("call-2", PendingToolCall.KIND_CONFIRM));
@@ -261,10 +231,6 @@ class ConfirmGateRequestEmittedTest {
 
 	// ── 辅助 ────────────────────────────────────────────────────────────────
 
-	private int countArchived(String type) {
-		return (int) this.store.archivedTypes(RUN_ID).stream().filter(type::equals).count();
-	}
-
 	private static Prompt prompt() {
 		ToolCallingChatOptions options = ToolCallingChatOptions.builder()
 				.toolCallbacks(List.of())
@@ -280,11 +246,6 @@ class ConfirmGateRequestEmittedTest {
 		pending.setKind(kind);
 		pending.setArguments("{\"taskId\":7}");
 		return pending;
-	}
-
-	private static ChatResponse twoConfirmCalls() {
-		return response(new AssistantMessage.ToolCall("call-1", "function", "start_export", "{\"taskId\":7}"),
-				new AssistantMessage.ToolCall("call-2", "function", "start_import", "{\"taskId\":9}"));
 	}
 
 	private static ChatResponse response(AssistantMessage.ToolCall... calls) {

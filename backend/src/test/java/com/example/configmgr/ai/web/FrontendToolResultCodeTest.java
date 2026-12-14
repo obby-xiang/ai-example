@@ -8,7 +8,6 @@ import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
-import com.example.configmgr.ai.session.SessionGate;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -104,8 +103,8 @@ class FrontendToolResultCodeTest {
 	}
 
 	private AiController controller() {
-		return new AiController(mock(AiAvailability.class), provider(), provider(), provider(), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), mock(SessionGate.class), this.gate, this.runStore,
+		return new AiController(mock(AiAvailability.class), provider(), mock(ChatMemory.class),
+				mock(ChatMemoryRepository.class), this.gate, this.runStore,
 				mock(RunRegistry.class), mock(CancellationRegistry.class), mock(RedisAvailability.class),
 				mock(ThreadPoolTaskExecutor.class), new AiProperties(), mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));

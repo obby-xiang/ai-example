@@ -2,29 +2,21 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
-import com.example.configmgr.ai.conformance.FrameContract;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
+import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.gate.ConfirmGate;
-import com.example.configmgr.ai.gate.SpToolCallingManager;
-import com.example.configmgr.ai.history.ConversationTranscriptStore;
-import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
-import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.tenant.LocalRunKey;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ContextBuilder;
-import com.example.configmgr.ai.tool.ToolMeta;
 import com.example.configmgr.ai.tool.ToolRegistry;
-import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -43,11 +35,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.timeout;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -71,8 +59,8 @@ import static org.mockito.Mockito.when;
  *
  * <h2>判据</h2>
  * 取消是<b>已确认的事实</b>：一次"写权限不可确认"不能把它变成"无人管"。交棒必须走到
- * <b>非调用线程</b>、<b>重新取租（走生产三键 acquireFenced，不绕过 fencing）</b>、只做取消收尾
- * （<b>不</b>发起模型/工具），并且在终态判定、幂等判据、并发准入上与既有续跑同纪律。
+ * <b>非调用线程</b>，并经 {@link RecoveryCoordinator#stop(String)} 按当前写门重新判定：
+ * 只做取消收尾（<b>不</b>发起模型/工具），未落定时按有界重试，不伪装成功。
  *
  * <p><b>与生产现实的差异（明示）</b>：{@code InMemoryRunStore.acquireRunLease} 默认走两键
  * {@code acquire}；本类在替身里显式改走生产的 {@code acquireFenced}（三键同槽自愈）。用例仍
@@ -91,8 +79,6 @@ class CancelFinalizeHandoffTest {
 
 	private static final String FAILED_RUN = TestRunIds.of(SESSION_ID, "cancel-finalize-failed");
 
-	private static final String OTHER_RUN = "run-other-turn";
-
 	private final AiProperties properties = new AiProperties();
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
@@ -104,10 +90,10 @@ class CancelFinalizeHandoffTest {
 	private final LeaseService leases = new LeaseService(this.fake.redis, this.properties,
 			new FakeRenewScheduler(), "inst-cancel");
 
-	/** 终帧 done 真正落档时放行（同时记下是哪个线程落档的）。 */
-	private final CountDownLatch doneArchived = new CountDownLatch(1);
+	/** 取消终态真正落档时放行（同时记下是哪个线程落档的）。 */
+	private final CountDownLatch cancelledWritten = new CountDownLatch(1);
 
-	private final AtomicReference<String> doneArchivedBy = new AtomicReference<>();
+	private final AtomicReference<String> cancelledWrittenBy = new AtomicReference<>();
 
 	/**
 	 * 往返模式 + 两个生产口径修正：{@code get} 返回副本（拒写的改动不"穿透"）、
@@ -147,11 +133,13 @@ class CancelFinalizeHandoffTest {
 		}
 
 		@Override
-		public void appendEvent(String runId, Map<String, Object> frame) {
-			super.appendEvent(runId, frame);
-			if (RUN_ID.equals(runId) && "done".equals(String.valueOf(frame.get("type")))) {
-				doneArchivedBy.set(Thread.currentThread().getName());
-				doneArchived.countDown();
+		public void save(RunSnapshot snapshot) {
+			super.save(snapshot);
+			RunSnapshot stored = super.get(snapshot.getRunId());
+			if (RUN_ID.equals(snapshot.getRunId()) && stored != null
+					&& RunSnapshot.CANCELLED.equals(stored.getStatus())) {
+				cancelledWrittenBy.set(Thread.currentThread().getName());
+				cancelledWritten.countDown();
 			}
 		}
 
@@ -160,8 +148,6 @@ class CancelFinalizeHandoffTest {
 	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, null);
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
-
-	private final SessionGate sessionGate = mock(SessionGate.class);
 
 	private final ToolActivityBeacon beacon = mock(ToolActivityBeacon.class);
 
@@ -189,11 +175,11 @@ class CancelFinalizeHandoffTest {
 
 	private final CountDownLatch retryScheduled = new CountDownLatch(1);
 
-	private final AtomicReference<Duration> lastRetryDelay = new AtomicReference<>();
+	private final ConversationFactStore coordinatorFacts = mock(ConversationFactStore.class);
 
 	private ResilientChatService service;
 
-	private ResumeService resumeService;
+	private RecoveryCoordinator coordinator;
 
 	private CancelledRunFinalizer finalizer;
 
@@ -214,7 +200,7 @@ class CancelFinalizeHandoffTest {
 
 	/**
 	 * <b>W-30 形态的闭环</b>：这一拍写权限不可确认 → 驱动侧收尾被拒 → 交棒到<b>非调用线程</b> →
-	 * 写权限恢复后落 CANCELLED + 恰一条终帧；条目未执行、会话索引清空、重复交棒幂等。
+	 * 写权限恢复后由 {@link RecoveryCoordinator#stop(String)} 落 CANCELLED；条目未执行、会话索引清空。
 	 */
 	@Test
 	void deniedCancelFinalizationHandsOffToANonCallingThreadAndConverges() throws Exception {
@@ -225,7 +211,7 @@ class CancelFinalizeHandoffTest {
 		});
 		try {
 			setUpService(handoffPool);
-			RunSnapshot seeded = seedSuspendedRunWithPending();
+			seedSuspendedRunWithPending();
 
 			// 复现前提：线程内一条在飞的 Redis 命令被打断 ⇒ 全局健康位 + 1s 节流，这一拍不可确认。
 			// 用一次失败的抢租制造（不持有任何租约视图，与 W-30 的工具线程一致）。
@@ -246,50 +232,23 @@ class CancelFinalizeHandoffTest {
 
 			// 恢复（真实语义：三键抢租成功即清墓碑/清健康位）+ 交棒重试
 			this.fake.heal();
-			// 终态投影的 user 条目来源：没有 requestText 时 outbox 为空，relay 会按 EMPTY_OUTBOX 拒绝推进。
-			seeded.setRequestText("执行导出");
-			// 拒写已证明后再补时间锚与同源 UI 快照：交棒恢复时需要它完成终态投影。
-			anchorRun(seeded);
-			anchorAndSeedUiSnapshot(RUN_ID, SESSION_ID);
+			assertThat(this.leases
+				.acquireFenced(this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID), null).outcome())
+				.isEqualTo(LeaseService.AcquireOutcome.ACQUIRED);
 			Runnable retry = this.retries.poll();
 			assertThat(retry).isNotNull();
 			handoffPool.execute(retry);
-			assertThat(this.doneArchived.await(5, TimeUnit.SECONDS)).isTrue();
+			assertThat(this.cancelledWritten.await(5, TimeUnit.SECONDS)).isTrue();
 
-			// finalizer 事实已成立；随后显式驱动生产既有 relay（不替代首次 finalize 被测路径）。
-			RunStore.TerminalOutboxState outboxState = this.store.readTerminalOutbox(RUN_ID);
-			assertThat(outboxState).as("终态提交必须留下可 relay 的终态 outbox").isNotNull();
-			List<TranscriptEntry> outboxEntries = outboxState.payload().entries();
-			assertThat(outboxEntries).as("空 outbox 会被 relay 判 EMPTY_OUTBOX，不能验证 index 清理").isNotEmpty();
-			ConversationTranscriptStore transcript = mock(ConversationTranscriptStore.class);
-			when(transcript.readPage(eq(SESSION_ID), eq(1L), eq(101L), isNull(), eq(500)))
-				.thenReturn(new ConversationTranscriptStore.ReadPage(outboxEntries, outboxEntries.size(), 1L, null,
-						false, false));
-			TerminalOutboxRelay.Result relayed = new TerminalOutboxRelay(this.store).relay(RUN_ID);
-			assertThat(relayed.completed()).as("relay 必须完成（含 current 清理）").isTrue();
-
-			assertThat(this.doneArchivedBy.get())
+			assertThat(this.cancelledWrittenBy.get())
 				.as("交棒必须在非调用线程执行（W-30 的驱动线程已被 dispose/打断）")
 				.isEqualTo("cancel-finalize-handoff")
 				.isNotEqualTo(Thread.currentThread().getName());
 			assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.CANCELLED);
-			assertThat(archivedTypes()).as("终帧恰一次").containsOnlyOnce("done");
 			assertThat(this.store.pending(RUN_ID, CALL_ID).getStatus()).isEqualTo(PendingToolCall.CANCELLED);
 			assertThat(this.store.pending(RUN_ID, CALL_ID).isExecuted()).as("取消不得把工具执行掉").isFalse();
 			assertThat(this.store.claimedBy(RUN_ID, CALL_ID)).isNull();
 			assertThat(this.store.sessionCurrentRunId(SESSION_ID)).as("终态清 session→current").isNull();
-
-			// 会话门：一次性 token 取门、按同一 token 精确释放（与续跑同纪律）
-			ArgumentCaptor<String> token = ArgumentCaptor.forClass(String.class);
-			verify(this.sessionGate, org.mockito.Mockito.atLeastOnce()).acquire(eq(SESSION_ID), eq(RUN_ID),
-					token.capture());
-			verify(this.sessionGate, timeout(5000)).release(eq(SESSION_ID), eq(RUN_ID), eq(token.getValue()));
-			assertThat(token.getValue()).as("一次性 token（不是 runId）").isNotEqualTo(RUN_ID);
-
-			// 幂等：交棒重试撞上已成功的收尾 ⇒ 只读跳过，不再造第二条终帧
-			assertThat(this.resumeService.cancelConfirmed(RUN_ID))
-				.isEqualTo(ResumeService.CancelFinalize.ALREADY_TERMINAL);
-			assertThat(archivedTypes()).containsOnlyOnce("done");
 		}
 		finally {
 			handoffPool.shutdownNow();
@@ -297,26 +256,25 @@ class CancelFinalizeHandoffTest {
 	}
 
 	/**
-	 * <b>I-1：延迟交棒绝不能把 DONE/FAILED 改写成 CANCELLED</b>（也不得补第二条 done）。
+	 * <b>I-1：延迟交棒绝不能把 DONE/FAILED 改写成 CANCELLED</b>（也不得补取消终帧）。
 	 *
-	 * <p>窗口是真实存在的：{@code LEASE_HELD_ELSEWHERE} 时按租约 TTL 反复重排，期间另一实例
-	 * 合法接管并跑成 DONE（终态 save 会释放租约）⇒ 下一次重试能全新抢到租约并通过 verifyHeld。
+	 * <p>窗口是真实存在的：交棒重试期间另一实例合法接管并跑成 DONE/FAILED；下一次 stop
+	 * 读到终态必须返回 {@code ALREADY_TERMINAL}，不得改写成 CANCELLED。
 	 */
 	@Test
 	void cancelFinalizationNeverRewritesADoneOrFailedRun() {
 		setUpService(this.tasks::add);
-		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.CANCELLED);
 		seedRunWithStatus(DONE_RUN, RunSnapshot.DONE);
 		seedRunWithStatus(FAILED_RUN, RunSnapshot.FAILED);
 
-		assertThat(this.resumeService.cancelConfirmed(DONE_RUN))
-			.as("DONE 不是取消：交棒入口直接判终态")
-			.isEqualTo(ResumeService.CancelFinalize.ALREADY_TERMINAL);
-		assertThat(this.resumeService.cancelConfirmed(FAILED_RUN))
+		assertThat(this.coordinator.stop(DONE_RUN).outcome())
+			.as("DONE 不是取消：recovery stop 直接判终态")
+			.isEqualTo("ALREADY_TERMINAL");
+		assertThat(this.coordinator.stop(FAILED_RUN).outcome())
 			.as("FAILED 同口径")
-			.isEqualTo(ResumeService.CancelFinalize.ALREADY_TERMINAL);
+			.isEqualTo("ALREADY_TERMINAL");
 
-		// 防御性：即便调用方直接把终态交进 cancelParked，也不得改写（其它调用方/旧路径）
+		// 防御性：即便调用方直接把终态交进 cancelParked，也不得改写（其它调用方/兜底路径）
 		this.service.cancelParked(DONE_RUN);
 		this.service.cancelParked(FAILED_RUN);
 
@@ -327,132 +285,98 @@ class CancelFinalizeHandoffTest {
 	}
 
 	/**
-	 * <b>I-2：终帧幂等判据 = 归档里有没有 done，不是快照状态。</b>
-	 * 快照已 CANCELLED 但 done 未落档（save 成功、帧被写门/投递丢弃）必须能被补上，且只补一次。
+	 * <b>stop 未落定时不得宣告"完成"，也不得驱动</b>：写权限不可确认 ⇒ 交棒按未知<b>有界重试</b>，
+	 * 恢复后由重试收敛。
 	 */
 	@Test
-	void aCancelledSnapshotWithNoArchivedDoneIsRepairedExactlyOnce() {
-		setUpService(this.tasks::add);
-		RunSnapshot snapshot = seedRunWithStatus(RUN_ID, RunSnapshot.CANCELLED);
-		seedPending(snapshot);
-		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
-		// B5：先补时间锚与同源 UI 快照，让取消终态投影可完成（隔离 PROJECTION_FAILED）。
-		anchorRun(snapshot);
-		anchorAndSeedUiSnapshot(RUN_ID, SESSION_ID);
-
-		assertThat(this.resumeService.cancelConfirmed(RUN_ID))
-			.as("快照终态不等于终帧已发：必须补收尾")
-			.isEqualTo(ResumeService.CancelFinalize.FINALIZED);
-		assertThat(archivedTypes()).containsOnlyOnce("done");
-		assertThat(this.store.pending(RUN_ID, CALL_ID).getStatus()).isEqualTo(PendingToolCall.CANCELLED);
-
-		assertThat(this.resumeService.cancelConfirmed(RUN_ID))
-			.as("终帧已归档 ⇒ 幂等跳过")
-			.isEqualTo(ResumeService.CancelFinalize.ALREADY_TERMINAL);
-		assertThat(archivedTypes()).containsOnlyOnce("done");
-	}
-
-	/**
-	 * <b>取消事实不可见时不得宣告"完成"，也不得驱动</b>（M-6）：{@code NOT_CANCELLED} +
-	 * 快照非终态 ⇒ {@code CANCEL_FACT_UNCONFIRMED}，交棒按未知<b>有界重试</b>。
-	 */
-	@Test
-	void theFinalizerKeepsRetryingWhenTheCancelFactIsNotVisible() {
-		setUpService(this.tasks::add);
+	void theFinalizerKeepsRetryingWhenTheStopIsNotSettled() {
+		setUpService(Runnable::run);
 		seedSuspendedRunWithPending();
-		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
+		this.fake.goDown();
+		assertThat(this.leases
+			.acquireFenced(this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID), null).outcome())
+			.isEqualTo(LeaseService.AcquireOutcome.UNAVAILABLE);
 
-		assertThat(this.resumeService.cancelConfirmed(RUN_ID))
-			.isEqualTo(ResumeService.CancelFinalize.CANCEL_FACT_UNCONFIRMED);
+		assertThat(this.finalizer.handOff(RUN_ID, "test")).isTrue();
+		assertThat(this.retries)
+			.as("写权限不可确认 ⇒ 有界重试（不是宣告完成，更不是调用模型）")
+			.isNotEmpty();
 		assertThat(this.store.get(RUN_ID).getStatus()).as("不得因交棒而驱动/改写").isEqualTo(RunSnapshot.SUSPENDED);
 		assertThat(archivedTypes()).isEmpty();
 
-		assertThat(this.finalizer.handOff(RUN_ID, "test")).isTrue();
-		this.tasks.poll().run();
-		assertThat(this.retries)
-			.as("取消事实不可见 ⇒ 有界重试（不是宣告完成，更不是调用模型）")
-			.isNotEmpty();
-		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
+		// 恢复后重试收敛：成功抢租恢复设施自证，重试任务重跑同一条 stop。
+		this.fake.heal();
+		assertThat(this.leases
+			.acquireFenced(this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID), null).outcome())
+			.isEqualTo(LeaseService.AcquireOutcome.ACQUIRED);
+		Runnable retry = this.retries.poll();
+		assertThat(retry).isNotNull();
+		retry.run();
+		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.CANCELLED);
 
-		// 终态 + 非取消：没有什么可做，直接收敛（不再重试）
+		// 终态：没有什么可做，直接收敛（不再重试）
 		this.retries.clear();
 		seedRunWithStatus(DONE_RUN, RunSnapshot.DONE);
-		when(this.cancellations.cancelState(DONE_RUN)).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
-		assertThat(this.resumeService.cancelConfirmed(DONE_RUN))
-			.isEqualTo(ResumeService.CancelFinalize.ALREADY_TERMINAL);
+		assertThat(this.coordinator.stop(DONE_RUN).outcome()).isEqualTo("ALREADY_TERMINAL");
 	}
 
-	/** <b>I-3：与续跑共用进程内 {@code resuming} 准入</b> —— 占用中不得并发推进。 */
+	/** <b>I-3：在飞执行体已占住写权限（续租状态不可确认）时不得并发推进。</b> */
 	@Test
-	@SuppressWarnings("unchecked")
 	void anInProgressResumeBlocksTheCancelHandoff() {
 		setUpService(this.tasks::add);
 		seedSuspendedRunWithPending();
-		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
+		LeaseService.Lease lease = this.store.tryAcquireRunLease(RUN_ID).orElseThrow();
+		this.fake.failRenew(true);
+		this.leases.renewState(lease, this.properties.getLease().getTtl());
 
-		Map<String, Boolean> resuming = (Map<String, Boolean>) ReflectionTestUtils.getField(this.resumeService,
-				"resuming");
-		assertThat(resuming).isNotNull();
-		// 表键是 {@code LocalRunKey.of(runId)}（身份 + runId 的 hash tag），不是裸 runId ——
-		// 用裸键占用，`cancelConfirmed` 的 putIfAbsent 撞不到，互斥形同不存在（假红）。
-		String resumeKey = LocalRunKey.of(RUN_ID);
-		resuming.put(resumeKey, Boolean.TRUE);
-		try {
-			assertThat(this.resumeService.cancelConfirmed(RUN_ID))
-				.as("同进程已有执行体在推进这一轮 ⇒ 本拍不并发")
-				.isEqualTo(ResumeService.CancelFinalize.IN_PROGRESS);
-		}
-		finally {
-			resuming.remove(resumeKey);
-		}
+		assertThat(this.coordinator.stop(RUN_ID).outcome())
+			.as("同实例的在飞续跑已不可确认写权 ⇒ 本拍不并发")
+			.isEqualTo("UNAVAILABLE");
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
 		assertThat(archivedTypes()).isEmpty();
 	}
 
-	/** <b>I-3：会话门被另一轮占着 ⇒ 可重试结局，不写不推进。</b> */
+	/** <b>I-3：写权限被占/不可确认 ⇒ 可重试结局，不写不推进。</b> */
 	@Test
 	void aBusySessionLeavesTheRunForARetry() {
 		setUpService(this.tasks::add);
 		seedSuspendedRunWithPending();
-		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
-		when(this.sessionGate.acquire(anyString(), anyString(), anyString()))
-			.thenReturn(new SessionGate.Busy(OTHER_RUN, false));
+		LeaseService.Lease lease = this.store.tryAcquireRunLease(RUN_ID).orElseThrow();
+		this.fake.failRenew(true);
+		this.leases.renewState(lease, this.properties.getLease().getTtl());
 
-		assertThat(this.resumeService.cancelConfirmed(RUN_ID))
-			.isEqualTo(ResumeService.CancelFinalize.SESSION_BUSY);
+		assertThat(this.finalizer.handOff(RUN_ID, "test")).isTrue();
+		this.tasks.poll().run();
+
+		assertThat(this.retries).as("写权不可确认 ⇒ 延后重试，而不是终态").isNotEmpty();
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
 		assertThat(archivedTypes()).isEmpty();
-		// 准入必须释放（否则这一轮永远 IN_PROGRESS）
-		@SuppressWarnings("unchecked")
-		Map<String, Boolean> resuming = (Map<String, Boolean>) ReflectionTestUtils.getField(this.resumeService,
-				"resuming");
-		assertThat(resuming).doesNotContainKey(RUN_ID);
 	}
 
-	/** 归属校验不可知不是 LOST，也不是可执行准入：取消收尾必须等待恢复。 */
+	/** 写权限不可确认不是 LOST，也不是可执行准入：取消收尾必须等待恢复。 */
 	@Test
 	void unavailableOwnershipCheckDefersCancelFinalizationWithoutSideEffects() {
 		setUpService(this.tasks::add);
-		RunSnapshot seeded = seedSuspendedRunWithPending();
-		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
-		this.fake.verifyUnavailable = true;
+		seedSuspendedRunWithPending();
+		this.fake.goDown();
+		assertThat(this.leases
+			.acquireFenced(this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID), null).outcome())
+			.isEqualTo(LeaseService.AcquireOutcome.UNAVAILABLE);
 
-		assertThat(this.resumeService.cancelConfirmed(RUN_ID))
-			.isEqualTo(ResumeService.CancelFinalize.UNAVAILABLE);
+		assertThat(this.coordinator.stop(RUN_ID).outcome()).isEqualTo("UNAVAILABLE");
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
 		assertThat(archivedTypes()).as("不可确认时不得写取消终帧").isEmpty();
 		assertThat(this.store.pending(RUN_ID, CALL_ID).isExecuted()).isFalse();
 		assertThat(this.store.claimedBy(RUN_ID, CALL_ID)).isNull();
 
-		this.fake.verifyUnavailable = false;
-		// 不可确认已证明后再补时间锚与同源 UI 快照：恢复可确认时需要它完成终态投影。
-		anchorRun(seeded);
-		anchorAndSeedUiSnapshot(RUN_ID, SESSION_ID);
-		assertThat(this.resumeService.cancelConfirmed(RUN_ID))
-			.as("归属恢复可确认后允许完成取消收尾")
-			.isEqualTo(ResumeService.CancelFinalize.FINALIZED);
+		this.fake.heal();
+		assertThat(this.leases
+			.acquireFenced(this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID), null).outcome())
+			.isEqualTo(LeaseService.AcquireOutcome.ACQUIRED);
+		assertThat(this.coordinator.stop(RUN_ID).outcome())
+			.as("写权限恢复可确认后允许完成取消收尾")
+			.isEqualTo("CANCELLED");
 		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.CANCELLED);
-		assertThat(archivedTypes()).containsOnlyOnce("done");
 	}
 
 	/**
@@ -465,7 +389,6 @@ class CancelFinalizeHandoffTest {
 			throw new RejectedExecutionException("saturated");
 		});
 		seedSuspendedRunWithPending();
-		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
 
 		assertThat(this.finalizer.handOff(RUN_ID, "test")).isTrue();
 		assertThat(this.retries).as("上限 0 ⇒ 提交被拒也不得无界重排").isEmpty();
@@ -482,19 +405,20 @@ class CancelFinalizeHandoffTest {
 	void forgetReleasesTheHandoffSlotAndRetryBudget() {
 		setUpService(this.tasks::add);
 		seedSuspendedRunWithPending();
-		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
+		String slot = LocalRunKey.of(RUN_ID);
 
 		assertThat(this.finalizer.handOff(RUN_ID, "test")).isTrue();
 		assertThat(this.finalizer.handOff(RUN_ID, "test")).as("在飞去重").isFalse();
+		assertThat(attemptCounts()).containsKey(slot);
 
 		this.finalizer.forget(RUN_ID);
-		assertThat(attemptCounts()).as("forget 清掉尝试计数").doesNotContainKey(RUN_ID);
+		assertThat(attemptCounts()).as("forget 清掉尝试计数").doesNotContainKey(slot);
 		assertThat(this.finalizer.handOff(RUN_ID, "test")).as("交棒位已释放，可再次交棒").isTrue();
 
 		// 幂等 + null 安全：不报错、不改变其它状态
 		this.finalizer.forget(RUN_ID);
 		this.finalizer.forget(null);
-		assertThat(attemptCounts()).doesNotContainKey(RUN_ID);
+		assertThat(attemptCounts()).doesNotContainKey(slot);
 	}
 
 	/**
@@ -511,7 +435,6 @@ class CancelFinalizeHandoffTest {
 			task.run();
 		});
 		seedSuspendedRunWithPending();
-		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
 
 		assertThatThrownBy(() -> this.finalizer.handOff(RUN_ID, "test")).isInstanceOf(AssertionError.class);
 		assertThat(this.finalizer.handOff(RUN_ID, "test")).as("Error 路径之后交棒位必须已释放").isTrue();
@@ -564,30 +487,23 @@ class CancelFinalizeHandoffTest {
 
 	private void setUpService(Executor handoffExecutor) {
 		this.store.useLeaseFacility(this.leases);
-		when(this.sessionGate.acquire(anyString(), anyString(), anyString())).thenReturn(null);
-		when(this.sessionGate.release(anyString(), anyString(), anyString())).thenReturn(true);
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
-		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.CANCELLED);
-		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.CANCELLED);
+		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.CANCELLED);
 		when(this.toolRegistry.forContext(any(AiContext.class))).thenReturn(List.of());
+		when(this.coordinatorFacts.listPendingFacts(anyString())).thenReturn(List.of());
 		this.service = com.example.configmgr.ai.run.TestChatServices.create(this.providerRegistry, this.chatMemory, this.codec, this.store,
 				this.registry, this.toolRegistry, this.contextBuilder, this.sessionService, this.properties,
 				this.cancellations, this.beacon, this.watchdogExecutor);
-		this.resumeService = new ResumeService(this.store, this.registry, this.codec, this.service,
-				mock(SpToolCallingManager.class),
-				mock(org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor.class),
-				this.properties,
-				this.cancellations, new ToolResultLimiter(this.properties));
-		ReflectionTestUtils.setField(this.resumeService, "sessionGate", this.sessionGate);
+		this.coordinator = new RecoveryCoordinator(this.coordinatorFacts, this.store, new RecoveryViewMapper(),
+				RecoveryViewMapper.NO_RESULT_VIEW);
 
-		ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
-		when(provider.getIfAvailable()).thenReturn(this.resumeService);
+		ObjectProvider<RecoveryCoordinator> provider = mock(ObjectProvider.class);
+		when(provider.getIfAvailable()).thenReturn(this.coordinator);
 		ScheduledExecutorService retryExecutor = mock(ScheduledExecutorService.class);
 		when(retryExecutor.schedule(any(Runnable.class), org.mockito.ArgumentMatchers.anyLong(),
 				any(TimeUnit.class))).thenAnswer(invocation -> {
 					this.retries.add(invocation.getArgument(0));
-					this.lastRetryDelay.set(Duration.ofNanos(invocation.getArgument(1)));
 					this.retryScheduled.countDown();
 					return mock(java.util.concurrent.ScheduledFuture.class);
 				});
@@ -596,10 +512,8 @@ class CancelFinalizeHandoffTest {
 	}
 
 	private ConfirmGate parkGate() {
-		ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
-		when(provider.getIfAvailable()).thenReturn(this.resumeService);
 		ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations,
-				this.beacon, List.of(), provider, Runnable::run);
+				this.beacon, List.of(), Runnable::run);
 		gate.setCancelFinalizer(this.finalizer);
 		return gate;
 	}
@@ -610,21 +524,6 @@ class CancelFinalizeHandoffTest {
 		return snapshot;
 	}
 
-	/**
-	 * 归档与权威 UI 快照同源：只补需要取消终态投影的用例，避免影响“无归档”断言。
-	 * 时间锚与快照一起补在首次拒写/不可确认断言之后，不改变首次写门判定。
-	 */
-	private void anchorAndSeedUiSnapshot(String runId, String sessionId) {
-		this.store.seedArchive(runId, FrameContract.fixture("start", 1L, "runId", runId, "sessionId", sessionId));
-		UiSnapshotTestWiring.seedSnapshotForArchive(this.store, runId, 1L, 101L);
-	}
-
-	/** 直接在已存快照上补时间锚（租约降级期间 save 会被写门拒绝，不能走 save）。 */
-	private static void anchorRun(RunSnapshot snapshot) {
-		snapshot.setCreatedAtMs(2L);
-		snapshot.setTurnStartedAtMs(1L);
-	}
-
 	private RunSnapshot seedRunWithStatus(String runId, String status) {
 		String sessionId = RUN_ID.equals(runId) ? SESSION_ID : SESSION_ID + "-" + runId;
 		RunSnapshot snapshot = this.store.seedRun(runId, sessionId);
@@ -633,7 +532,6 @@ class CancelFinalizeHandoffTest {
 		snapshot.setContext(AiContext.of("definitions", null, null, null, null).toMap());
 		snapshot.setStatus(status);
 		this.store.save(snapshot);
-		// 返回已存引用：本类需要在其后补时间锚（租约降级时 save 会被写门拒绝）。
 		return snapshot;
 	}
 

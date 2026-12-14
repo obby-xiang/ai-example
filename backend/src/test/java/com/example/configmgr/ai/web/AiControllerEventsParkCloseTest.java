@@ -12,7 +12,6 @@ import com.example.configmgr.ai.run.FrameStore;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
-import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.job.service.JobWatchdog;
@@ -42,7 +41,8 @@ import static org.mockito.Mockito.when;
  * <h2>被钉住的缺陷</h2>
  * park 分支曾对<b>所有</b> SUSPENDED 轮在回放后无条件 {@code completeSubscriptions()}。E2E 的标准
  * 时序是「POST /confirm 或 /frontend-tool-result 得到 200 → 立刻 GET /events?lastSeq=N 收终帧」：
- * 此刻决策已落库、续跑已派发，但快照<b>仍是 SUSPENDED</b>（ResumeService 还没把它翻成 RUNNING），
+ * 此刻决策已落库、RecoveryCoordinator 已派发 continuation，但快照<b>仍是 SUSPENDED</b>
+ * （续跑驱动还没把它翻成 RUNNING），
  * 于是连接被当场收掉，续跑几十毫秒后产出的 {@code done} 永远到不了这条连接 ——
  * GF4 / GF5 / W-01..W-22 / H-10 / S-11 / T-13 / TC23⑥ 的"done 缺失"由此而来。
  *
@@ -86,8 +86,8 @@ class AiControllerEventsParkCloseTest {
 		this.properties.getPark().setEnabled(true);
 		// 重挂是 HTTP 数据面入口：请求线程必须有身份（无上下文时归属复核 fail-closed）
 		this.identityScope = RequestContextUtils.useContext(1L, 101L);
-		this.controller = new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
-				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class),
+		this.controller = new AiController(mock(AiAvailability.class), provider(),
+				mock(ChatMemory.class), mock(ChatMemoryRepository.class),
 				this.confirmGate, this.store, this.registry, mock(CancellationRegistry.class),
 				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), this.properties,
 				mock(Environment.class), mock(JobWatchdog.class));
@@ -120,9 +120,8 @@ class AiControllerEventsParkCloseTest {
 		this.controller.events(RUN_ID, null);
 
 		assertThat(this.registry.of(RUN_ID).subscriberCount())
-			.as("条目已结算 ⇒ 续跑在即：调用方连接 + 控制器新建连接都必须保留（否则续跑的 done 丢失）")
+			.as("条目已结算 ⇒ 重连保持只读回放：调用方连接 + 控制器新建连接都保留")
 			.isEqualTo(2);
-		verify(this.confirmGate).triggerResumeForParked(RUN_ID);
 	}
 
 	@Test
@@ -136,30 +135,24 @@ class AiControllerEventsParkCloseTest {
 		assertThat(this.registry.of(RUN_ID).subscriberCount())
 			.as("仍在等人 ⇒ 回放后收流，不悬挂连接（park 的本意）")
 			.isZero();
-		verify(this.confirmGate, never()).triggerResumeForParked(anyString());
 	}
 
 	@Test
-	void selfHealFailureAfterAttachClosesTheStreamInsteadOfLeakingTheSubscriber() {
-		// 条目已结算 ⇒ 走"已决但无驱动方"的自愈对账；对账要读快照，
-		// RunStore.get 在 Redis 故障时抛 AiStateUnavailableException（此处由 ConfirmGate 复现）。
+	void decidedParkedRunReattachStaysReadOnlyWithoutDispatchingResume() {
+		// 条目已结算但无驱动方：重连只做连接回放，不再自愈触发续跑（不得创建 run/调用模型或工具）。
 		this.store.putPending(RUN_ID, pending(PendingToolCall.FRONTEND_RESULT));
 		SseEmitter attached = new SseEmitter(-1L);
 		this.registry.of(RUN_ID).attach(attached);
-		when(this.confirmGate.triggerResumeForParked(RUN_ID))
-			.thenThrow(new AiStateUnavailableException("Redis 不可用：快照读失败"));
 
 		ResponseEntity<?> response = this.controller.events(RUN_ID, null);
 
 		assertThat(response.getStatusCode().value())
-			.as("对账异常时订阅已挂上（replayAndAttach 在前）：抛出即成 500，emitter 不交给容器、清理回调永不触发")
+			.as("只读重连仍返回已挂上的 SSE 连接")
 			.isEqualTo(200);
 		assertThat(response.getBody()).isInstanceOf(SseEmitter.class);
-		verify(this.confirmGate).triggerResumeForParked(RUN_ID);
 		assertThat(this.registry.of(RUN_ID).subscriberCount())
-			.as("对账失败 ⇒ 就地收流：订阅不得留在表里（否则 hasLiveSubscriber 常真、recycleIfIdle 永不放行，"
-					+ "唤醒/回放继续往死订阅排队）")
-			.isZero();
+			.as("只读重连保留既有订阅，不额外触发续跑或清理")
+			.isEqualTo(2);
 	}
 
 	private static PendingToolCall pending(String status) {

@@ -73,10 +73,8 @@ beforeEach(() => {
     sessionTtl: '24h',
     frontendToolTimeoutSeconds: 120,
     suspendPoolSize: 4,
-    activeSuspendGates: 0,
     heldSessions: 0,
     sessionLockRenewals: 0,
-    resumeOnStartup: false,
     instanceId: 'i',
     checkedAt: '2026-10-26T08:00:00Z'
   })

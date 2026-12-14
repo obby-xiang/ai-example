@@ -792,7 +792,7 @@ public class AiConfigService {
             return BindingState.RESOLVED;
         }
         // 只有"声明了密文却解不开"才是不可知；"从来没声明 key"是确定的配置状态（与既有口径一致：
-        // ResumeService.Outcome#PROVIDER_GONE 的注释把"密钥不可用"列为确定不可用）。
+        // ProviderGoneException 的注释把"密钥不可用"列为确定不可用）。
         return key.status() == KeyStatus.UNREADABLE ? BindingState.KEY_UNREADABLE : BindingState.ABSENT;
     }
 

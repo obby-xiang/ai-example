@@ -465,7 +465,7 @@ class SseChatEmitterDeliveryTest {
 		out.delta("尾二");
 		out.done(Map.of(), "deepseek-flash", Map.of("cancelled", false));
 
-		// 轮终态：生产调用点在轮终态线程的 finally（AiController / ResumeService），
+		// 轮终态：生产调用点在轮终态线程的 finally（AiController / RecoveryCoordinator），
 		// 此刻慢订阅者队列里还压着尾二 + done
 		out.complete();
 		slow.release();

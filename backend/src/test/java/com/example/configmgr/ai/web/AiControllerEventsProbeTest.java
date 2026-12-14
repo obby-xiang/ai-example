@@ -11,7 +11,6 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
-import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ErrorBodyFactory;
@@ -101,8 +100,8 @@ class AiControllerEventsProbeTest {
 
 	@BeforeEach
 	void setUp() {
-		AiController controller = new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
-				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class),
+		AiController controller = new AiController(mock(AiAvailability.class), provider(),
+				mock(ChatMemory.class), mock(ChatMemoryRepository.class),
 				mock(ConfirmGate.class), this.store, this.registry, this.cancellations,
 				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), new AiProperties(),
 				mock(Environment.class), mock(JobWatchdog.class));

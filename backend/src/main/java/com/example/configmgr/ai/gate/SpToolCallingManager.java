@@ -27,8 +27,10 @@ import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.observe.SettlementObservationStore;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.ClaimToken;
 import com.example.configmgr.ai.run.CorrectionPrefixes;
 import com.example.configmgr.ai.run.PendingToolCall;
+import com.example.configmgr.ai.run.RunExecutionContext;
 import com.example.configmgr.ai.run.RunParkedException;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
@@ -86,7 +88,6 @@ import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProces
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
-
 import com.example.configmgr.ai.projection.ModelProjection;
 import com.example.configmgr.ai.projection.ProjectionBuilder;
 import com.example.configmgr.ai.projection.ProjectionInput;
@@ -94,6 +95,7 @@ import com.example.configmgr.ai.projection.ProjectionInput;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
+
 import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.fact.ConversationSnapshot;
 import com.example.configmgr.ai.fact.PendingCardFact;
@@ -922,15 +924,9 @@ public class SpToolCallingManager implements ToolCallingManager {
         state.pendings = pendings;
         prepareBatch(state, pendings);
         prepareSuspension(state, pendings);
-        List<String> gateWaitIds = budgetArmed ? List.of() : gateWaitToolCallIds(state.suspended);
-        this.gate.arm(runId, gateWaitIds);
-        try {
-            executeBatch(state, pendings);
-            recordSettledBatchFacts(runId, snapshot, pendings);
-            return settleBatch(state, chatResponse, pendings);
-        } finally {
-            this.gate.disarm(runId, gateWaitIds);
-        }
+        executeBatch(state, pendings);
+        recordSettledBatchFacts(runId, snapshot, pendings);
+        return settleBatch(state, chatResponse, pendings);
     }
 
     private void bindPendingArguments(String runId, AiContext context, List<PendingToolCall> pendings) {
@@ -1569,18 +1565,6 @@ public class SpToolCallingManager implements ToolCallingManager {
      * 本批会进入 {@link ConfirmGate} 等待的 toolCallId（{@code CONFIRM} 与 {@code FRONTEND} 都经
      * {@code ConfirmGate.await} 登记闸门，故两者都要预登记 —— F8）。
      */
-    private static List<String> gateWaitToolCallIds(List<PendingToolCall> pendings) {
-        List<String> ids = new ArrayList<>(CollectionUtils.size(pendings));
-        for (PendingToolCall pending : pendings) {
-            String kind = pending.getKind();
-            if ((Strings.CS.equals(PendingToolCall.KIND_CONFIRM, kind) || Strings.CS.equals(PendingToolCall.KIND_FRONTEND, kind))
-                    && pending.getToolCallId() != null) {
-                ids.add(pending.getToolCallId());
-            }
-        }
-        return ids;
-    }
-
     // ── 批策略（P1-10） ─────────────────────────────────────────────────────
 
     /**
@@ -3110,6 +3094,94 @@ public class SpToolCallingManager implements ToolCallingManager {
     }
 
     /**
+     * 恢复链的唯一 Prompt 入口：裸 {@code new Prompt(user)} 不带 callbacks/toolContext，官方 delegate
+     * 会报 {@code No ToolCallback found}。这里按首轮工具执行的 options 形态装配注册表全量回调与 runId；
+     * 只负责装配，不改变工具披露或 {@link #resolvePending} 的结算语义。
+     */
+    public Prompt recoveryPrompt(String runId, String requestText) {
+        ToolCallingChatOptions options = ToolCallingChatOptions.builder()
+                .toolCallbacks(this.toolRegistry.allCallbacks())
+                .toolContext(Map.of("runId", runId))
+                .build();
+        return new Prompt(List.of(new UserMessage(StringUtils.defaultString(requestText))), options);
+    }
+
+    public String resolvePending(String runId, Prompt prompt, PendingToolCall pending, ExportJobInput input) {
+        if (input != null) {
+            String rejection = applyEditedExportInput(runId, pending, input);
+            if (rejection != null) {
+                return rejection;
+            }
+        }
+        return resolvePending(runId, prompt, pending);
+    }
+
+    /**
+     * 用户编辑后的 start_export 配置：写入并确认草案，校验同一 taskId，再刷新 pending 参数/预检。
+     */
+    private String applyEditedExportInput(String runId, PendingToolCall pending, ExportJobInput input) {
+        if (!Strings.CS.equals(AiToolNames.START_EXPORT, pending.getName())) {
+            return null;
+        }
+        try {
+            if (this.exportFilterDraftStore == null) {
+                throw new IllegalStateException("Confirmed export filter store is not configured");
+            }
+            RunSnapshot snapshot = this.store.get(runId);
+            String sessionId = snapshot == null ? null : snapshot.getSessionId();
+            if (StringUtils.isBlank(sessionId)) {
+                throw new IllegalStateException("Run snapshot/session is missing");
+            }
+            Long pendingTaskId = ToolTargetResolver.taskIdOf(pending.getArguments());
+            if (pendingTaskId == null || pendingTaskId.longValue() != input.taskId()) {
+                throw new AiStateUnavailableException("Edited export input taskId does not match the pending card runId="
+                        + runId + " pendingTaskId=" + pendingTaskId + " inputTaskId=" + input.taskId());
+            }
+            verifyEditedExportInput(runId, input, sessionId);
+            this.exportFilterDraftStore.write(sessionId, runId, input.items());
+            ExportFilterDraftStore.Draft confirmed = this.exportFilterDraftStore.confirm(sessionId, runId,
+                    pending.getToolCallId());
+            if (confirmed == null) {
+                throw new AiStateUnavailableException("Confirmed export draft is missing runId=" + runId);
+            }
+            ToolPreflightService.confirmedExportInput(input.taskId(), confirmed);
+            if (this.preflight == null) {
+                pending.setArguments(ToolPreflightService.confirmedExportArguments(pending.getArguments(), confirmed));
+            } else {
+                this.preflight.refreshConfirmedExport(pending, contextOf(runId), confirmed,
+                        exportStepPolicy(runId, pending));
+            }
+            return null;
+        } catch (AiStateUnavailableException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            log.warn("edited export input is invalid or unreadable; execution refused runId={} toolCallId={}", runId,
+                    pending.getToolCallId(), ex);
+            return settleBlocked(runId, pending, ToolOutcome.CODE_PRECHECK_UNAVAILABLE,
+                    PRECHECK_REVERIFY_UNAVAILABLE_TEXT);
+        }
+    }
+
+    /**
+     * 当前草案必须与用户输入属于同一 revision/fingerprint；任一不一致都明确抛可用性异常。
+     */
+    private void verifyEditedExportInput(String runId, ExportJobInput input, String sessionId) {
+        ExportFilterDraftStore.Draft current = this.exportFilterDraftStore.read(sessionId, runId);
+        if (current == null) {
+            throw new AiStateUnavailableException("Edited export input has no current draft runId=" + runId);
+        }
+        if (current.revision() != input.revision()) {
+            throw new AiStateUnavailableException("Edited export input revision is stale runId=" + runId
+                    + " currentRevision=" + current.revision() + " inputRevision=" + input.revision());
+        }
+        String currentFingerprint = ToolPreflightService.confirmedExportInput(input.taskId(), current).fingerprint();
+        if (!Strings.CS.equals(currentFingerprint, input.fingerprint())) {
+            throw new AiStateUnavailableException("Edited export input fingerprint does not match the current draft runId="
+                    + runId);
+        }
+    }
+
+    /**
      * 只有服务端 RunStore 中身份精确匹配的宿主启动卡，才允许配置选择后仍停留 {@code SELECT_DEFS}
      * 直接进入筛选/启动；其余（含模型直调）一律只认执行步骤。
      */
@@ -3171,8 +3243,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      * <b>认领前的取消复核</b>（R1）：取消标志已在 ⇒ 放弃执行，并在"可证明未认领未执行"时把条目
      * 如实收敛为 {@code CANCELLED}。
      *
-     * <p>为什么放在这里：批准只写决策、执行在续跑；上游的执行前检查（{@code ResumeService} 的
-     * {@code cancelStateOutcome}）与真正的 {@code HSETNX} 之间还隔着台账重放、目标校验、资源锁。
+     * <p>为什么放在这里：批准只写决策、执行在续跑；上游的执行前取消复核与真正的 {@code HSETNX} 之间还隔着台账重放、目标校验、资源锁。
      * 只修上游检查会留下这个窗口 —— 用户在"已批准、还没跑"时按停止，不可逆工具照样执行。
      *
      * <p><b>不碰已认领/已执行</b>：判据交 {@link RunStore#cancellableBeforeExecution}（含跨实例的
@@ -3285,7 +3356,7 @@ public class SpToolCallingManager implements ToolCallingManager {
         boolean respectCancel = !Strings.CS.equals(AiToolNames.START_EXPORT, pending.getName())
                 && this.toolRegistry.riskOf(pending.getName()) == ToolMeta.RiskLevel.READ;
         if (!this.store.isExecutionCompletedWithLedger(runId, fresh, execution.text(), claimedEpoch, claimedBy,
-                respectCancel)) {
+                respectCancel, executionClaim(runId))) {
             checkCancelled(runId);
             throw new StreamViolationException(StreamViolationException.CANCELLED,
                     "Run cancelled; read-only result was discarded before atomic settlement (runId=" + runId + ")");
@@ -3294,13 +3365,24 @@ public class SpToolCallingManager implements ToolCallingManager {
         return execution.text();
     }
 
+    /**
+     * 工具执行链的会话 claim：来自本实例已注册的执行上下文（由首轮入口或恢复协调器注册）。
+     *
+     * <p>认领、台账与结算必须与入口预检使用同一张 claim；没有上下文（非执行链写口）返回
+     * {@code null}，由 {@link RunStore} 退回仅 run lease 的旧语义。
+     */
+    private ClaimToken executionClaim(String runId) {
+        RunExecutionContext context = this.store.contextFor(runId);
+        return context == null ? null : context.claimToken();
+    }
+
     private ClaimStep claimExecution(String runId, PendingToolCall pending) {
         String cancelledBeforeClaim = settleIfCancelledBeforeClaim(runId, pending);
         if (cancelledBeforeClaim != null) {
             return ClaimStep.finished(cancelledBeforeClaim);
         }
         RunStore.ClaimResult claim = this.store.tryClaimExecution(runId, pending.getToolCallId(),
-                this.store.instanceId());
+                this.store.instanceId(), executionClaim(runId));
         if (claim.outcome() == RunStore.ClaimOutcome.CANCELLED) {
             String cancelled = settleIfCancelledBeforeClaim(runId, pending);
             if (cancelled != null) {
@@ -4299,7 +4381,7 @@ public class SpToolCallingManager implements ToolCallingManager {
     // ── 辅助 ────────────────────────────────────────────────────────────────
 
     /**
-     * 续跑阶段结算一个挂起条目（{@code ResumeService} 的重建路径专用，SP-02 §5.5）。
+     * 续跑阶段结算一个挂起条目（{@code RecoveryCoordinator} 的重建路径专用，SP-02 §5.5）。
      *
      * <ul>
      * <li>{@code PENDING} + {@code BACKEND}：后端工具不需要外部输入，直接补执行（进程死在
@@ -4367,7 +4449,8 @@ public class SpToolCallingManager implements ToolCallingManager {
             log.debug("resume settlement reuses result runId={} toolCallId={} status={} executedBy={}", runId, pending.getToolCallId(),
                     status, pending.getExecutedBy());
         }
-        return text;
+        // 已结算条目与真实执行结果同口径：写给模型的是完整 ToolResultEnvelope（不执行工具，不改 resultText）。
+        return modelData(pending, text);
     }
 
     /**
@@ -4375,7 +4458,7 @@ public class SpToolCallingManager implements ToolCallingManager {
      *
      * <p>缺陷形态（真实集群 {@code suspend-kill-a}）：首轮"状态先落、帧后发"，原实例死在
      * {@code tool_start} 落档之前，归档里就永远没有这一帧；续跑（本方法只被
-     * {@link com.example.configmgr.ai.run.ResumeService} 调用）只发结局帧 ⇒ 永久"有 result、没有 start"。
+     * {@link com.example.configmgr.ai.run.RecoveryCoordinator} 调用）只发结局帧 ⇒ 永久"有 result、没有 start"。
      *
      * <p>为什么挂在这里而不是 {@link #executeOnce}：后者也是<b>首轮</b>执行路径的出口，而首轮
      * 发帧顺序（{@code suspended → tool_start → 请求帧 → 执行}）由 {@code emitToolStartOnce} 保证、
@@ -4637,9 +4720,14 @@ public class SpToolCallingManager implements ToolCallingManager {
                     continue;
                 }
                 PendingCardFact card = new PendingCardFact("tool:" + pending.getToolCallId(), "TOOL",
-                        snapshot.getRunId(), snapshot.getRunId(), 1, 1, PendingStatus.PENDING,
+                        snapshot.getRunId(), snapshot.getTurnId(), 1, 1, PendingStatus.PENDING,
                         null, pending.getToolCallId(), Instant.now());
-                epoch = this.conversationFactStore.putPending(snapshot.getSessionId(), card, epoch);
+                pending.setCardId(card.cardId());
+                pending.setCardVersion(card.version());
+                epoch = this.conversationFactStore.putPending(snapshot.getSessionId(), card, epoch,
+                        executionClaim(snapshot.getRunId()));
+                // 挂起快照先于 B1 卡写入，回写一次使 Redis pending JSON 同样携带真实卡事实。
+                this.store.putPending(snapshot.getRunId(), pending);
             }
         } catch (RuntimeException ex) {
             if (LogSampling.canAcquire("fact-pending-write")) {
@@ -4746,7 +4834,7 @@ public class SpToolCallingManager implements ToolCallingManager {
             return;
         }
         boolean currentRunHasUser = facts.turns().stream()
-                .filter(turn -> Objects.equals(turn.turnId(), run.getRunId()))
+                .filter(turn -> Objects.equals(turn.turnId(), run.getTurnId()))
                 .flatMap(turn -> turn.messages().stream())
                 .anyMatch(message -> Objects.equals("user", message.role()));
         if (currentRunHasUser) {
@@ -4770,16 +4858,19 @@ public class SpToolCallingManager implements ToolCallingManager {
             }
             long epoch = current.exists() ? current.epoch() : 1L;
             String clientRequestId = StringUtils.defaultIfBlank(snapshot.getClientRequestId(), runId);
+            String turnId = snapshot.getTurnId();
             List<Message> currentTurn = com.example.configmgr.ai.run.MessageTurnFactAdapter
                     .currentTurn(history, snapshot.getRequestText());
             com.example.configmgr.ai.run.MessageTurnFactAdapter.AdaptedTurn adapted =
-                    new com.example.configmgr.ai.run.MessageTurnFactAdapter().adapt(runId, epoch, clientRequestId,
+                    new com.example.configmgr.ai.run.MessageTurnFactAdapter().adapt(turnId, epoch, clientRequestId,
                             status, Instant.now(), currentTurn);
-            long nextEpoch = this.conversationFactStore.replaceTurn(snapshot.getSessionId(), adapted.turn());
+            long nextEpoch = this.conversationFactStore.replaceTurn(snapshot.getSessionId(), adapted.turn(),
+                    executionClaim(runId));
             for (String toolCallId : adapted.unresolvedToolCallIds()) {
-                PendingCardFact card = new PendingCardFact("tool:" + toolCallId, "TOOL", runId, runId,
+                PendingCardFact card = new PendingCardFact("tool:" + toolCallId, "TOOL", runId, turnId,
                         1, 1, PendingStatus.PENDING, null, toolCallId, Instant.now());
-                nextEpoch = this.conversationFactStore.putPending(snapshot.getSessionId(), card, nextEpoch);
+                nextEpoch = this.conversationFactStore.putPending(snapshot.getSessionId(), card, nextEpoch,
+                        executionClaim(runId));
             }
         } catch (RuntimeException ex) {
             log.warn("B1 history append failed runId={} status={}", runId, status, ex);

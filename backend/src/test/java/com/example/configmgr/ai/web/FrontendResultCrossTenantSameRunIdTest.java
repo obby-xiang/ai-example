@@ -3,21 +3,23 @@ package com.example.configmgr.ai.web;
 import com.example.configmgr.ai.config.AiAvailability;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.RedisAvailability;
+import com.example.configmgr.ai.fact.ConversationFactStore;
+import com.example.configmgr.ai.fact.FakeFactRedis;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.ClaimCoordinator;
 import com.example.configmgr.ai.run.FakeLeaseRedis;
 import com.example.configmgr.ai.run.FakeRenewScheduler;
 import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.PendingToolCall;
-import com.example.configmgr.ai.run.ResumeService;
+import com.example.configmgr.ai.run.RecoveryCoordinator;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
-import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.common.ErrorCodes;
@@ -33,6 +35,9 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 
@@ -88,6 +93,14 @@ class FrontendResultCrossTenantSameRunIdTest {
 	private final LeaseService leases = new LeaseService(this.fake.redis, this.properties, new FakeRenewScheduler(),
 			"inst-a");
 
+	private final FakeFactRedis factFake = new FakeFactRedis();
+
+	private final ConversationFactStore facts = new ConversationFactStore(this.factFake.redis, this.properties,
+			Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC));
+
+	private final ClaimCoordinator claimCoordinator = new ClaimCoordinator(this.leases, this.facts,
+			System::currentTimeMillis);
+
 	private final RunStore store = new RunStore(this.fake.redis, this.properties, this.leases);
 
 	private final CancellationRegistry cancellations = new CancellationRegistry(this.fake.redis, this.properties);
@@ -98,24 +111,24 @@ class FrontendResultCrossTenantSameRunIdTest {
 
 	private final SseChatEmitter emitter = mock(SseChatEmitter.class);
 
-	private final ResumeService resumeService = mock(ResumeService.class);
+	private final RecoveryCoordinator coordinator = mock(RecoveryCoordinator.class);
 
 	private final ConfirmGate gate;
 
 	FrontendResultCrossTenantSameRunIdTest() {
-		@SuppressWarnings("unchecked")
-		ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
-		when(provider.getIfAvailable()).thenReturn(this.resumeService);
 		this.gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations,
-				mock(ToolActivityBeacon.class), List.of(), provider, Runnable::run, this.leases);
+				mock(ToolActivityBeacon.class), List.of(), Runnable::run, this.leases);
+		this.gate.setClaimCoordinator(this.claimCoordinator);
+		org.springframework.test.util.ReflectionTestUtils.setField(this.gate, "recoveryCoordinator",
+				this.coordinator);
 	}
 
 	@BeforeEach
 	void setUp() {
+		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A, USER_A)) {
+			this.facts.create(SESSION_A, Instant.parse("2026-01-01T00:00:00Z"));
+		}
 		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
-		when(this.resumeService.resume(eq(RUN_ID), anyBoolean(), any(LeaseService.Lease.class)))
-			.thenReturn(new ResumeService.ResumeResult(ResumeService.Outcome.ACCEPTED,
-					Map.of("runId", RUN_ID, "resumed", true)));
 	}
 
 	@Test
@@ -143,7 +156,7 @@ class FrontendResultCrossTenantSameRunIdTest {
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_B, USER_B)) {
 			assertThat(this.store.get(RUN_ID)).as("B 没有这一轮").isNull();
 		}
-		verify(this.resumeService, never()).resume(anyString(), anyBoolean(), any(LeaseService.Lease.class));
+		verify(this.coordinator, never()).executeContinuation(anyString(), anyString(), any(), anyString());
 	}
 
 	@Test
@@ -168,7 +181,7 @@ class FrontendResultCrossTenantSameRunIdTest {
 			assertThat(this.store.decisionOf(RUN_ID, TOOL_CALL_ID)).as("不得替 A 抢决策 guard").isNull();
 			assertThat(this.fake.string(this.store.runLeaseKey(RUN_ID))).as("不得碰 A 的续跑权租约").isNull();
 		}
-		verify(this.resumeService, never()).resume(anyString(), anyBoolean(), any(LeaseService.Lease.class));
+		verify(this.coordinator, never()).executeContinuation(anyString(), anyString(), any(), anyString());
 	}
 
 	@Test
@@ -190,7 +203,7 @@ class FrontendResultCrossTenantSameRunIdTest {
 					new FrontendToolResultRequest(RUN_ID, TOOL_CALL_ID, null, "frontend-form", true, null, null, null));
 		}
 		assertThat(foreignCancel.getStatusCode().value()).as("放弃同样改变状态：无归属必须拒绝").isEqualTo(409);
-		verify(this.resumeService, never()).resume(anyString(), anyBoolean(), any(LeaseService.Lease.class));
+		verify(this.coordinator, never()).executeContinuation(anyString(), anyString(), any(), anyString());
 
 		ResponseEntity<?> forA;
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(TENANT_A, USER_A)) {
@@ -207,9 +220,8 @@ class FrontendResultCrossTenantSameRunIdTest {
 			assertThat(pendingA.getResultText()).isEqualTo(RESULT_A);
 			assertThat(this.store.decisionOf(RUN_ID, TOOL_CALL_ID)).startsWith(PendingToolCall.FRONTEND_RESULT);
 		}
-		// 归属收窄不得把正常路径一起关掉：A 的回灌仍派发一次续跑
-		verify(this.resumeService, times(1)).resume(eq(RUN_ID), anyBoolean(), any(LeaseService.Lease.class));
-		assertThat(this.fake.string(this.store.runLeaseKey(RUN_ID))).as("A 的续跑租约在会话槽键上").isNotNull();
+		// 归属收窄不得把正常路径一起关掉：A 的回灌仍派发一次 continuation（租约/claim 由协调器执行）
+		verify(this.coordinator, times(1)).executeContinuation(eq(SESSION_A), eq(RUN_ID), any(), anyString());
 	}
 
 	// ───────────────────────── helpers ─────────────────────────
@@ -235,8 +247,8 @@ class FrontendResultCrossTenantSameRunIdTest {
 	}
 
 	private AiController controller() {
-		AiController built = new AiController(mock(AiAvailability.class), provider(null), provider(null), provider(null),
-				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class), this.gate, this.store,
+		AiController built = new AiController(mock(AiAvailability.class), provider(null),
+				mock(ChatMemory.class), mock(ChatMemoryRepository.class), this.gate, this.store,
 				this.registry, this.cancellations, mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class),
 				this.properties, mock(Environment.class), mock(JobWatchdog.class));
 		return built;

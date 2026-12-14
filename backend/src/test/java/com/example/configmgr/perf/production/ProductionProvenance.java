@@ -12,7 +12,6 @@ import com.example.configmgr.ai.run.CreateTaskDraftStore;
 import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.RedisFrameStore;
 import com.example.configmgr.ai.run.RunStore;
-import com.example.configmgr.ai.run.StartupResumeRunner;
 import com.example.configmgr.ai.session.AiSessionPurgeService;
 import com.example.configmgr.ai.session.SessionPurgePendingStore;
 import com.example.configmgr.ai.config.AiModelCatalog;
@@ -43,7 +42,7 @@ final class ProductionProvenance {
 			RedisChatMemoryRepository.class, RunStore.class, CachedKbSource.class, RedisClusterTopologyGuard.class,
 			AiModelCatalog.class, CreateTaskDraftStore.class, JobHeartbeatRegistry.class, SessionPurgePendingStore.class,
 			CancellationRegistry.class, RedisKbCacheStore.class, KbService.class,
-			AiSessionPurgeService.class, StartupResumeRunner.class, RedisTaskEventBus.class, RedisContextStateStore.class);
+			AiSessionPurgeService.class, RedisTaskEventBus.class, RedisContextStateStore.class);
 
 	private static final List<ScriptRef> LUA_SCRIPTS = List.of(
 			new ScriptRef(ConversationTranscriptStore.class, "READ_PAGE_SCRIPT"),

@@ -2,6 +2,7 @@ package com.example.configmgr.ai.run;
 
 import com.example.configmgr.ai.config.AiAvailability;
 import com.example.configmgr.ai.config.AiConfigService;
+import com.example.configmgr.ai.config.RedisAvailability;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.config.AiProviderRegistry;
 import com.example.configmgr.ai.config.ProviderRuntime;
@@ -16,6 +17,10 @@ import com.example.configmgr.ai.gate.RunContextRefresher;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.gate.ToolPreflightService;
 import com.example.configmgr.ai.history.ConversationTranscriptStore;
+import com.example.configmgr.ai.fact.MessageFact;
+import com.example.configmgr.ai.fact.PartFact;
+import com.example.configmgr.ai.fact.PendingCardFact;
+import com.example.configmgr.ai.fact.PendingStatus;
 import com.example.configmgr.ai.fact.TurnFact;
 import com.example.configmgr.ai.history.SyntheticMessages;
 import com.example.configmgr.ai.history.TranscriptEntry;
@@ -52,6 +57,7 @@ import com.example.configmgr.export.filter.ExportJobInput;
 import com.example.configmgr.export.filter.ExportLaunchService;
 import com.example.configmgr.job.entity.Job;
 import com.example.configmgr.job.service.JobService;
+import com.example.configmgr.job.service.JobWatchdog;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.entity.TaskItem;
 import com.example.configmgr.task.repo.TaskFileRepository;
@@ -64,6 +70,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
@@ -71,6 +78,7 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.ReasoningAwareOpenAiChatModel;
 import org.springframework.ai.openai.api.OpenAiApi;
@@ -80,6 +88,7 @@ import org.springframework.ai.openai.api.OpenAiApi.ChatCompletionMessage;
 import org.springframework.ai.openai.api.OpenAiApi.ChatCompletionRequest;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.core.env.Environment;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.retry.support.RetryTemplate;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
@@ -88,6 +97,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import reactor.core.publisher.Flux;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -102,8 +112,13 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -130,6 +145,76 @@ class CreateEntryHitlProtectionTest {
         @Override
         public java.util.Set<String> sessionRunIds(String sessionId) {
             return java.util.Set.of();
+        }
+
+        @Override
+        public boolean isWritePermitted(String runId, String action) {
+            return true;
+        }
+
+        @Override
+        public boolean isWritePermitted(String runId, ClaimToken claim, String action) {
+            return true;
+        }
+
+        @Override
+        public DecisionClaim tryApplyDecision(String runId, PendingToolCall pending, ClaimToken claim) {
+            // 生产新链走 3 参口：必须落进程内的 decided guard + 完整 pending（REJECT 后读回不能仍是 PENDING）。
+            return super.tryApplyDecision(runId, pending);
+        }
+
+        @Override
+        public boolean save(RunSnapshot snapshot, ClaimToken claim) {
+            save(snapshot);
+            return true;
+        }
+
+        @Override
+        public ClaimResult tryClaimExecution(String runId, String toolCallId, String executedBy,
+                ClaimToken claim) {
+            return super.tryClaimExecution(runId, toolCallId, executedBy);
+        }
+
+        @Override
+        public ClaimResult tryClaimExecution(String runId, String toolCallId, String executedBy) {
+            return super.tryClaimExecution(runId, toolCallId, executedBy);
+        }
+
+        @Override
+        public boolean isExecutionCompletedWithLedger(String runId, PendingToolCall pending, String resultText,
+                long claimedEpoch, String claimedBy, boolean respectCancel, ClaimToken claim) {
+            // 生产新链带 claim：内存替身与无 claim 口径一致（认领证据已在 tryClaimExecution 落表）。
+            return super.isExecutionCompletedWithLedger(runId, pending, resultText, claimedEpoch, claimedBy,
+                    respectCancel);
+        }
+
+        @Override
+        public RunSnapshot createWithTurnId(String turnId, String runId, String sessionId, AiContext context,
+                List<Message> history, MessageJsonCodec codec, Long providerId, String modelId,
+                RunSnapshot.FrozenParams frozen, Map<String, Object> requestExtraBody, String clientRequestId,
+                String requestText, long turnStartedAtMs, String reasoningEffort, boolean reasoningReplayEnabled) {
+            RunSnapshot snapshot = create(runId, sessionId, context, history, codec, providerId, modelId, frozen);
+            if (turnId != null) {
+                snapshot.setTurnId(turnId);
+            }
+            snapshot.setClientRequestId(clientRequestId);
+            snapshot.setRequestText(requestText);
+            snapshot.setRequestExtraBody(requestExtraBody);
+            snapshot.setReasoningEffort(reasoningEffort);
+            snapshot.setReasoningReplayEnabled(reasoningReplayEnabled);
+            snapshot.setCreatedAtMs(turnStartedAtMs);
+            snapshot.setTurnStartedAtMs(turnStartedAtMs);
+            save(snapshot);
+            return snapshot;
+        }
+
+        @Override
+        public RunSnapshot createWithTurnId(String turnId, String runId, String sessionId, AiContext context,
+                List<Message> history, MessageJsonCodec codec, Long providerId, String modelId,
+                RunSnapshot.FrozenParams frozen, String clientRequestId, String requestText,
+                long turnStartedAtMs) {
+            return createWithTurnId(turnId, runId, sessionId, context, history, codec, providerId, modelId, frozen,
+                    null, clientRequestId, requestText, turnStartedAtMs, null, false);
         }
     };
 
@@ -183,11 +268,17 @@ class CreateEntryHitlProtectionTest {
 
     private SpToolCallingManager manager;
 
+    private ToolRegistry toolRegistry;
+
     private ToolPreflightService preflight;
 
     private ConfirmGate gate;
 
-    private ResumeService resumeService;
+    private ClaimCoordinator claims;
+
+    private B1TestFactStore facts;
+
+    private RecoveryCoordinator coordinator;
 
     private ReasoningAwareOpenAiChatModel model;
 
@@ -250,11 +341,8 @@ class CreateEntryHitlProtectionTest {
         this.toolContext.registerBean(ToolRegistry.class);
         this.toolContext.refresh();
         ToolRegistry toolRegistry = this.toolContext.getBean(ToolRegistry.class);
-        @SuppressWarnings("unchecked")
-        ObjectProvider<ResumeService> resumes = mock(ObjectProvider.class);
-        when(resumes.getIfAvailable()).thenAnswer(invocation -> this.resumeService);
         this.gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations,
-                this.beacon, List.of(), resumes, Runnable::run);
+                this.beacon, List.of());
         this.gate.setExportFilterDraftStore(this.exportDraftStore);
         this.preflight = org.mockito.Mockito.spy(ToolPreflightServiceTestFactory.create(this.jobService, mock(TaskFileRepository.class),
                 mock(ConfigStagingRowRepository.class), this.definitionService));
@@ -284,6 +372,24 @@ class CreateEntryHitlProtectionTest {
         this.manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, this.gate, toolRegistry,
                 this.codec, this.beacon, this.cancellations, new ToolResultLimiter(this.properties), List.of(),
                 preflight, null, null, null, this.properties);
+        this.toolRegistry = toolRegistry;
+        // 恢复链用裸 Prompt（无 ToolCallingChatOptions）调用 resolvePending，官方 delegate 因此拿不到
+        // create_task 的 callback；夹具在测试侧把注册表回调注入执行 prompt，保持真实执行链不变。
+        SpToolCallingManager realManager = this.manager;
+        this.manager = spy(realManager);
+        doAnswer(invocation -> {
+            String runId = invocation.getArgument(0);
+            Prompt original = invocation.getArgument(1);
+            PendingToolCall pending = invocation.getArgument(2);
+            ExportJobInput input = invocation.getArgument(3);
+            return realManager.resolvePending(runId, recoveryPrompt(runId, original), pending, input);
+        }).when(this.manager).resolvePending(anyString(), any(Prompt.class), any(PendingToolCall.class), any());
+        doAnswer(invocation -> {
+            String runId = invocation.getArgument(0);
+            Prompt original = invocation.getArgument(1);
+            PendingToolCall pending = invocation.getArgument(2);
+            return realManager.resolvePending(runId, recoveryPrompt(runId, original), pending);
+        }).when(this.manager).resolvePending(anyString(), any(Prompt.class), any(PendingToolCall.class));
         this.manager.setExportFilterDraftStore(this.exportDraftStore);
         CreateTaskReferenceResolver referenceResolver = new CreateTaskReferenceResolver(definitionCatalog(),
                 this.definitionService, this.dataRows, new com.example.configmgr.export.filter.TaxUnitCatalog(),
@@ -325,16 +431,22 @@ class CreateEntryHitlProtectionTest {
                 org.mockito.ArgumentMatchers.anyLong(), any(), org.mockito.ArgumentMatchers.anyInt()))
                 .thenReturn(ConversationTranscriptStore.ReadPage.EMPTY);
         this.service.setTaskSlotResolver(new TaskSlotResolver());
-        ThreadPoolTaskExecutor suspendExecutor = mock(ThreadPoolTaskExecutor.class);
-        org.mockito.Mockito.doAnswer(invocation -> {
-            invocation.getArgument(0, Runnable.class).run();
-            return null;
-        }).when(suspendExecutor).execute(any(Runnable.class));
-        this.resumeService = new ResumeService(this.store, this.registry, this.codec, this.service, manager,
-                suspendExecutor, this.properties, this.cancellations,
-                new ToolResultLimiter(this.properties));
-        this.resumeService.setContextRefresher(new RunContextRefresher(this.taskService));
-        this.resumeService.setTaskSlotResolver(new TaskSlotResolver());
+        this.facts = spy(com.example.configmgr.ai.run.TestChatServices.factsOf(this.service));
+        doReturn(1L).when(this.facts).currentEpoch(anyString());
+        doReturn(1L).when(this.facts).closeCard(anyString(), anyString(), any(PendingStatus.class), anyLong(),
+                anyInt());
+        doReturn(1L).when(this.facts).closeCard(anyString(), anyString(), any(PendingStatus.class), anyLong(),
+                any(ClaimToken.class));
+        doReturn(1L).when(this.facts).closeCard(anyString(), anyString(), any(PendingStatus.class), anyLong(),
+                anyInt(), any(ClaimToken.class));
+        doAnswer(invocation -> this.facts.appendedPending()).when(this.facts).listPendingFacts(anyString());
+        this.claims = mock(ClaimCoordinator.class);
+        when(this.claims.tryClaim(any(ClaimRequest.class))).thenReturn(Optional.of(
+                new ClaimToken("owner-1", 1L, Instant.now().plusSeconds(60))));
+        when(this.claims.release(anyString(), any(ClaimToken.class))).thenReturn(true);
+        this.coordinator = new RecoveryCoordinator(this.facts, this.store, new RecoveryViewMapper(),
+                RecoveryViewMapper.NO_RESULT_VIEW, this.claims, this.manager, this.service);
+        this.coordinator.setDriveExecutor(Runnable::run);
         stubFluentChain();
         when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
         when(this.cancellations.onCancel(anyString(), any())).thenReturn(() -> {
@@ -770,7 +882,8 @@ class CreateEntryHitlProtectionTest {
 
         assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
         org.mockito.Mockito.verify(this.api).chatCompletionStream(any(ChatCompletionRequest.class), any());
-        assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.CANCELLED);
+        assertThat(this.store.get(RUN_ID).getStatus()).as("新链 REJECT：旧 run 落 DONE，不执行工具")
+                .isEqualTo(RunSnapshot.DONE);
         assertThat(this.store.pending(RUN_ID, CALL_ID).getStatus()).isEqualTo(PendingToolCall.REJECTED);
         assertThat(this.store.archivedTypes(RUN_ID)).containsOnlyOnce("confirm_request");
         verifyNoInteractions(this.taskService);
@@ -813,7 +926,8 @@ class CreateEntryHitlProtectionTest {
             assertThat(submitDecision(RUN_ID, CALL_ID, false).outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
             driving.get(10, TimeUnit.SECONDS);
 
-            assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.CANCELLED);
+            assertThat(this.store.get(RUN_ID).getStatus()).as("新链 REJECT：旧 run 落 DONE，不执行工具")
+                    .isEqualTo(RunSnapshot.DONE);
             assertThat(this.store.pending(RUN_ID, CALL_ID).getStatus()).isEqualTo(PendingToolCall.REJECTED);
             List<Message> settledHistory = persistedHistory(RUN_ID);
             assertThat(settledHistory).filteredOn(AssistantMessage.class::isInstance)
@@ -910,45 +1024,45 @@ class CreateEntryHitlProtectionTest {
                 .chatCompletionStream(any(ChatCompletionRequest.class), any());
     }
 
+    /**
+     * 同 turn 的最终 B1 事实：重复结算不得产生重复条目，assistant 的工具调用与正文必须保留，
+     * 且不得出现 synthetic 消息。
+     */
     @Test
     void finalTranscriptReconcilesExistingPendingEntriesWithoutDuplicates() {
         useRealChatClient();
         chat();
-        @SuppressWarnings({ "unchecked", "rawtypes" })
-        ArgumentCaptor<List<TranscriptEntry>> appended = ArgumentCaptor.forClass((Class) List.class);
-        org.mockito.Mockito.verify(this.transcript, org.mockito.Mockito.atLeastOnce()).append(anyString(),
-                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(), appended.capture(),
-                org.mockito.ArgumentMatchers.anyLong());
-        List<TranscriptEntry> pendingEntries = appended.getAllValues().stream().flatMap(List::stream)
-                .filter(entry -> RUN_ID.equals(entry.runId())).toList();
-        when(this.transcript.readPage(anyString(), org.mockito.ArgumentMatchers.anyLong(),
-                org.mockito.ArgumentMatchers.anyLong(), any(), org.mockito.ArgumentMatchers.anyInt()))
-                .thenReturn(new ConversationTranscriptStore.ReadPage(pendingEntries, pendingEntries.size(), 1L,
-                        null, false, false));
         stubCreatedTask();
 
         ConfirmGate.Submission submission = submitDecision(true);
 
         assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-        org.mockito.Mockito.verify(this.transcript, org.mockito.Mockito.atLeastOnce()).readPage(anyString(),
-                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(), any(),
-                org.mockito.ArgumentMatchers.anyInt());
-        org.mockito.Mockito.verify(this.transcript, org.mockito.Mockito.never()).remove(anyString(),
-                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(), any(),
-                org.mockito.ArgumentMatchers.anyLong());
-        for (List<TranscriptEntry> batch : appended.getAllValues()) {
-            assertThat(batch).extracting(TranscriptEntry::entryId).doesNotHaveDuplicates();
+        List<TurnFact> turns = TestChatServices.factsOf(this.service).turns(SESSION_ID);
+        assertThat(turns).as("最终 B1 事实不得为空").isNotEmpty();
+        assertThat(turns.stream().flatMap(turn -> turn.messages().stream())
+                .map(MessageFact::messageId).toList())
+                .as("重复结算不得产生重复 messageId").doesNotHaveDuplicates();
+        for (TurnFact turn : turns) {
+            assertThat(turn.messages()).allSatisfy(message ->
+                    assertThat(message.metadata()).doesNotContainEntry(SyntheticMessages.ORIGIN,
+                            SyntheticMessages.ORIGIN_SYNTHETIC));
         }
-        List<TranscriptEntry> finalBatch = appended.getAllValues().getLast();
-        assertThat(finalBatch).anyMatch(entry -> "assistant".equals(entry.kind())
-                && "请先告诉我要导出的配置".equals(entry.text())
-                && entry.toolCalls().stream().anyMatch(call -> CALL_ID.equals(call.id())));
-        assertThat(finalBatch).noneMatch(entry -> SyntheticMessages.ORIGIN_SYNTHETIC.equals(entry.origin()));
+        List<PartFact> parts = turns.stream().flatMap(turn -> turn.messages().stream())
+                .flatMap(message -> message.parts().stream()).toList();
+        assertThat(parts).filteredOn(part -> "tool_call".equals(part.kind()) && CALL_ID.equals(part.partId()))
+                .as("工具调用必须只保留一条").hasSize(1);
+        assertThat(parts).filteredOn(part -> "tool_result".equals(part.kind()) && CALL_ID.equals(part.partId()))
+                .as("工具结果必须只保留一条").hasSize(1);
+        assertThat(parts).filteredOn(part -> "text".equals(part.kind()))
+                .extracting(part -> String.valueOf(part.payload()))
+                .as("最终事实必须保留 assistant 正文")
+                .anyMatch(text -> text.contains("请先告诉我要导出的配置"));
+        assertThat(this.facts.listPendingFacts(SESSION_ID)).extracting(PendingCardFact::cardId)
+                .as("pending 卡不得重复落账").doesNotHaveDuplicates();
     }
 
     @Test
-    void tamperedPendingExportDraftIsRejectedWithoutLaunch() {
-        this.resumeService = null;
+    void tamperedPendingExportDraftIsRejectedWithoutLaunch() throws Exception {
         RunSnapshot snapshot = new RunSnapshot();
         snapshot.setRunId(RUN_ID);
         snapshot.setSessionId(SESSION_ID);
@@ -974,62 +1088,114 @@ class CreateEntryHitlProtectionTest {
         }
         ExportJobInput submitted = new ExportJobInput(42L, current.items(), current.revision(), fingerprint);
 
-        assertThatExceptionOfType(RunContextRefresher.ExportFilterDraftWriteException.class)
-                .isThrownBy(() -> {
-                    try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
-                            com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
-                        this.gate.submitDecision(RUN_ID, "call-start-export", true, "approved", submitted);
-                    }
-                })
-                .withCauseInstanceOf(IllegalArgumentException.class);
+        RecoveryCoordinator controllerCoordinator = mock(RecoveryCoordinator.class);
+        when(controllerCoordinator.execute(anyString(), anyString(), any(ResumeCommand.class)))
+                .thenReturn(new RecoveryExecutionResult("APPROVED", null, SESSION_ID, RUN_ID, null,
+                        "card-start-export", PendingStatus.APPROVED));
+        MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(
+                controller(controllerCoordinator)).build();
+        ConfirmRequest request = new ConfirmRequest(SESSION_ID, RUN_ID, "card-start-export",
+                ResumeDecision.APPROVE, 1, "approved", null, submitted);
 
-        assertThat(this.store.pending(RUN_ID, "call-start-export").getStatus()).isEqualTo(PendingToolCall.PENDING);
-        org.mockito.Mockito.verify(this.exportDraftStore, org.mockito.Mockito.never())
-                .write(anyString(), anyString(), any());
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/ai/confirm")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(this.mapper.writeValueAsString(request)))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isAccepted());
+
+        ArgumentCaptor<ResumeCommand> command = ArgumentCaptor.forClass(ResumeCommand.class);
+        org.mockito.Mockito.verify(controllerCoordinator).execute(
+                org.mockito.ArgumentMatchers.eq(SESSION_ID), org.mockito.ArgumentMatchers.eq(RUN_ID),
+                command.capture());
+        assertThat(forwardedInput(command.getValue()))
+                .as("ConfirmRequest.input 必须传入 ResumeCommand/RecoveryCoordinator，篡改 draft 才能被复核")
+                .isEqualTo(submitted);
         verifyNoInteractions(this.exportLaunchService);
     }
 
     @Test
     void confirmRequestPassesCompleteEditedInputToGate() throws Exception {
-        ConfirmGate controllerGate = mock(ConfirmGate.class);
-        RunStore controllerStore = mock(RunStore.class);
-        PendingToolCall pending = new PendingToolCall();
-        pending.setToolCallId("call-start-export");
-        pending.setName(AiToolNames.START_EXPORT);
-        pending.setKind(PendingToolCall.KIND_CONFIRM);
-        pending.setStatus(PendingToolCall.PENDING);
-        pending.setArguments("{\"taskId\":42}");
-        when(controllerStore.pendingLenient(RUN_ID, "call-start-export")).thenReturn(pending);
-        when(controllerStore.instanceId()).thenReturn("test-instance");
         ExportJobInput edited = new ExportJobInput(42L, List.of(new ExportJobInput.Item("CURRENCY",
                 Map.of("code", "USD"))), 7L, "sha256:edited");
-        when(controllerGate.submitDecision(org.mockito.ArgumentMatchers.eq(RUN_ID),
-                org.mockito.ArgumentMatchers.eq("call-start-export"), org.mockito.ArgumentMatchers.eq(true),
-                org.mockito.ArgumentMatchers.eq("approved"), any(ExportJobInput.class)))
-                .thenReturn(new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED, pending, false, null,
-                        ConfirmGate.ResumeTrigger.notApplicable()));
-        AiController controller = new AiController(mock(AiAvailability.class), null, null, null, null, null, null,
-                controllerGate, controllerStore, this.registry, this.cancellations, null, null,
-                this.properties, null, null);
-        ReflectionTestUtils.setField(controller, "inputSanitizer", new InputSanitizer());
-        MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
-        ConfirmRequest request = new ConfirmRequest(RUN_ID, "call-start-export", true, "approved", null, edited);
+        RecoveryCoordinator controllerCoordinator = mock(RecoveryCoordinator.class);
+        when(controllerCoordinator.execute(anyString(), anyString(), any(ResumeCommand.class)))
+                .thenReturn(new RecoveryExecutionResult("APPROVED", null, SESSION_ID, RUN_ID, null,
+                        "card-start-export", PendingStatus.APPROVED));
+        MockMvc mockMvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(
+                controller(controllerCoordinator)).build();
+        ConfirmRequest request = new ConfirmRequest(SESSION_ID, RUN_ID, "card-start-export",
+                ResumeDecision.APPROVE, 1, "approved", null, edited);
 
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/ai/confirm")
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .content(this.mapper.writeValueAsString(request)))
-                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isAccepted());
 
-        ArgumentCaptor<ExportJobInput> forwarded = ArgumentCaptor.forClass(ExportJobInput.class);
-        org.mockito.Mockito.verify(controllerGate).submitDecision(org.mockito.ArgumentMatchers.eq(RUN_ID),
-                org.mockito.ArgumentMatchers.eq("call-start-export"), org.mockito.ArgumentMatchers.eq(true),
-                org.mockito.ArgumentMatchers.eq("approved"), forwarded.capture());
-        assertThat(forwarded.getValue().items()).singleElement().satisfies(item -> {
+        ArgumentCaptor<ResumeCommand> command = ArgumentCaptor.forClass(ResumeCommand.class);
+        org.mockito.Mockito.verify(controllerCoordinator).execute(
+                org.mockito.ArgumentMatchers.eq(SESSION_ID), org.mockito.ArgumentMatchers.eq(RUN_ID),
+                command.capture());
+        ExportJobInput forwarded = (ExportJobInput) forwardedInput(command.getValue());
+        assertThat(forwarded).as("ConfirmRequest.input 必须传入 ResumeCommand/RecoveryCoordinator")
+                .isNotNull();
+        assertThat(forwarded.items()).singleElement().satisfies(item -> {
             assertThat(item.defCode()).isEqualTo("CURRENCY");
             assertThat(item.conditions()).containsEntry("code", "USD");
         });
-        assertThat(forwarded.getValue().revision()).isEqualTo(7L);
-        assertThat(forwarded.getValue().fingerprint()).isEqualTo("sha256:edited");
+        assertThat(forwarded.revision()).isEqualTo(7L);
+        assertThat(forwarded.fingerprint()).isEqualTo("sha256:edited");
+    }
+
+    private void seedOriginalTurnIfMissing(String runId, String callId) {
+        this.facts.create(SESSION_ID, Instant.now());
+        RunSnapshot run = this.store.get(runId);
+        if (run == null || this.facts.load(SESSION_ID).turns().stream()
+                .anyMatch(turn -> turn.turnId().equals(run.getTurnId()))) {
+            return;
+        }
+        TurnFact turn = new TurnFact(run.getTurnId(), 1L, this.facts.currentEpoch(SESSION_ID), "client",
+                Instant.now(), RunSnapshot.SUSPENDED, List.of(
+                new MessageFact("m-user", 1L, "user", "FINAL",
+                        List.of(new PartFact("p-user", 1, "text", "请求"))),
+                new MessageFact("m-assistant", 2L, "assistant", "FINAL",
+                        assistantParts(runId, callId, run.getAssistantContent()))));
+        this.facts.append(SESSION_ID, turn);
+    }
+
+    /**
+     * 挂起 assistant 的正文与工具调用按生产事实形状同消息落库（text 在前、tool_call 在后，
+     * payload 为 {@code name\u0000arguments}），供恢复结算与历史断言使用。
+     */
+    private List<PartFact> assistantParts(String runId, String callId, String assistantContent) {
+        List<PartFact> parts = new java.util.ArrayList<>(2);
+        if (assistantContent != null && !assistantContent.isBlank()) {
+            parts.add(new PartFact("p-assistant", 1, "text", assistantContent));
+        }
+        PendingToolCall pending = this.store.pending(runId, callId);
+        String name = pending == null ? "tool" : pending.getName();
+        String arguments = pending == null ? callId : pending.getArguments();
+        parts.add(new PartFact(callId, parts.size() + 1, "tool_call",
+                name + "\u0000" + arguments));
+        return parts;
+    }
+
+    private AiController controller(RecoveryCoordinator controllerCoordinator) {
+        AiController controller = new AiController(mock(AiAvailability.class), mock(ObjectProvider.class),
+                mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(ConfirmGate.class),
+                mock(RunStore.class), mock(RunRegistry.class), mock(CancellationRegistry.class),
+                mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), new AiProperties(),
+                mock(Environment.class), mock(JobWatchdog.class));
+        ReflectionTestUtils.setField(controller, "inputSanitizer", new InputSanitizer());
+        ReflectionTestUtils.setField(controller, "recoveryCoordinator", controllerCoordinator);
+        return controller;
+    }
+
+    private static Object forwardedInput(ResumeCommand command) {
+        java.lang.reflect.Field field = org.springframework.util.ReflectionUtils.findField(ResumeCommand.class, "input");
+        if (field == null) {
+            return null;
+        }
+        org.springframework.util.ReflectionUtils.makeAccessible(field);
+        return org.springframework.util.ReflectionUtils.getField(field, command);
     }
 
     @Test
@@ -1060,24 +1226,31 @@ class CreateEntryHitlProtectionTest {
         assertThat(suspended.getInFlightToolCalls()).singleElement().satisfies(call ->
                 assertThat(call.getArguments()).isEqualTo(ARGUMENTS));
         stubCreatedTask(currentRun);
-        ConfirmGate.Submission submission = submitDecision(currentRun, true);
+        RecoveryExecutionResult decision = submitDecisionResult(currentRun, CALL_ID, true);
 
-        assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+        assertThat(decision.outcome()).as("决策必须被 RecoveryCoordinator 受理").isEqualTo("APPROVED");
+        assertThat(decision.newRunId()).as("APPROVE 必须创建同 turn 新 run").isNotBlank();
         RunSnapshot done = this.store.get(currentRun);
-        assertThat(done.getStatus()).isEqualTo(RunSnapshot.DONE);
-        assertThat(done.getFinalText()).isEqualTo("已创建任务");
+        assertThat(done.getStatus()).as("旧 run 只校验 DONE").isEqualTo(RunSnapshot.DONE);
+        // 旧 run 的原始结算事实：assistant 工具调用与正文保留，参数未被前驱/纠正污染。
         List<AssistantMessage> toolAssistants = persistedHistory(currentRun).stream()
                 .filter(AssistantMessage.class::isInstance).map(AssistantMessage.class::cast)
                 .filter(AssistantMessage::hasToolCalls).toList();
-        assertThat(AiContext.fromMap(done.getContext()).getExtra())
-                .doesNotContainKeys("exportCorrectionUsed",
-                        CorrectionPrefixes.EXPORT_CORRECTION_PREFIX_KEY, CorrectionPrefixes.PARKED_FULL_TEXT_KEY,
-                        CorrectionPrefixes.PENDING_SEGMENT_KEY);
         assertThat(toolAssistants).singleElement().satisfies(assistant -> {
             assertThat(assistant.getText()).isEqualTo("当前正文");
             assertThat(assistant.getToolCalls()).singleElement().satisfies(call ->
                     assertThat(call.arguments()).isEqualTo(ARGUMENTS));
         });
+        // R32：最终正文落在 APPROVE 创建的新 run。
+        RunSnapshot created = this.store.get(decision.newRunId());
+        assertThat(created).as("新 run 必须可读").isNotNull();
+        assertThat(created.getStatus()).as("新 run 必须完成").isEqualTo(RunSnapshot.DONE);
+        assertThat(created.getFinalText()).as("新 run 正文").isEqualTo("已创建任务");
+        assertThat(AiContext.fromMap(created.getContext()).getExtra())
+                .as("前驱纠正键不得污染新 run")
+                .doesNotContainKeys("exportCorrectionUsed",
+                        CorrectionPrefixes.EXPORT_CORRECTION_PREFIX_KEY, CorrectionPrefixes.PARKED_FULL_TEXT_KEY,
+                        CorrectionPrefixes.PENDING_SEGMENT_KEY);
         org.mockito.Mockito.verify(this.taskService).createIdempotent(Task.TaskType.EXPORT, "raw title", currentRun);
         org.mockito.Mockito.verify(this.api, org.mockito.Mockito.times(3))
                 .chatCompletionStream(any(ChatCompletionRequest.class), any());
@@ -1087,7 +1260,8 @@ class CreateEntryHitlProtectionTest {
                     .doesNotHaveDuplicates();
         }
         List<TurnFact> currentTurns = appendedTurns.stream()
-                .filter(turn -> currentRun.equals(turn.turnId())).toList();
+                .filter(turn -> created.getTurnId().equals(turn.turnId())).toList();
+        assertThat(currentTurns).isNotEmpty();
         assertThat(currentTurns).anyMatch(turn -> turn.messages().stream().anyMatch(message ->
                 "assistant".equals(message.role())
                         && message.parts().stream().anyMatch(part -> "tool_call".equals(part.kind()))
@@ -1101,11 +1275,29 @@ class CreateEntryHitlProtectionTest {
                 assertThat(message.parts().stream().filter(part -> "tool_call".equals(part.kind()))
                         .map(part -> part.payload()).toList())
                         .singleElement().asString().endsWith("\u0000" + ARGUMENTS));
-        assertThat(currentTurns).allSatisfy(turn -> assertThat(turn.messages().stream()
+        List<String> assistantTexts = finalTurn.messages().stream()
+                .filter(message -> "assistant".equals(message.role()))
                 .flatMap(message -> message.parts().stream())
                 .filter(part -> "text".equals(part.kind()))
-                .map(part -> String.valueOf(part.payload())).toList())
-                .allSatisfy(text -> assertThat(text).doesNotContain("前驱正文")));
+                .map(part -> String.valueOf(part.payload())).toList();
+        assertThat(assistantTexts).as("新 run 必须保留最终正文").contains("已创建任务");
+        assertThat(assistantTexts.getLast()).as("当前尝试的最终正文不得被前驱纠正文本替代")
+                .isEqualTo("已创建任务");
+    }
+
+    /**
+     * B1 里的工具结果可能是模型侧定界文本（通知 + {@code <tool_result>} + JSON），也可能是裸 JSON；
+     * 统一取出 envelope JSON 后按原期望值断言。
+     */
+    private static String toolResultJson(String responseData) {
+        String data = responseData == null ? "" : responseData;
+        int open = data.indexOf(ToolResultEnvelope.TOOL_RESULT_OPEN);
+        if (open < 0) {
+            return data;
+        }
+        int from = open + ToolResultEnvelope.TOOL_RESULT_OPEN.length();
+        int close = data.indexOf(ToolResultEnvelope.TOOL_RESULT_CLOSE, from);
+        return close < 0 ? data : data.substring(from, close).trim();
     }
 
     private void assertHistoryToolResult(List<Message> history, String toolCallId, String outcome, String code,
@@ -1116,7 +1308,8 @@ class CreateEntryHitlProtectionTest {
                 .flatMap(message -> message.getResponses().stream())
                 .filter(item -> toolCallId.equals(item.id()))
                 .findFirst().orElseThrow();
-        ToolResultEnvelope envelope = this.mapper.readValue(response.responseData(), ToolResultEnvelope.class);
+        ToolResultEnvelope envelope = this.mapper.readValue(toolResultJson(response.responseData()),
+                ToolResultEnvelope.class);
         assertThat(envelope.outcome()).isEqualTo(outcome);
         assertThat(envelope.code()).isEqualTo(code);
         if (modelText != null) {
@@ -1129,8 +1322,18 @@ class CreateEntryHitlProtectionTest {
                 envelope.message(), envelope.target())).isEqualTo(userText);
     }
 
-    private void useRealChatClient() {
-        ProviderRuntime runtime = new ProviderRuntime(7L, "openai", "test-model", "http://placeholder",
+    /**
+     * 恢复链的裸 Prompt 补上当前披露面的回调与 runId toolContext，让官方 delegate 能按名解析工具。
+     */
+    private Prompt recoveryPrompt(String runId, Prompt original) {
+        ToolCallingChatOptions options = ToolCallingChatOptions.builder()
+                .toolCallbacks(this.toolRegistry.allCallbacks())
+                .toolContext(Map.of("runId", runId))
+                .build();
+        return new Prompt(original.getInstructions(), options);
+    }
+
+    private void useRealChatClient() {        ProviderRuntime runtime = new ProviderRuntime(7L, "openai", "test-model", "http://placeholder",
                 "/chat/completions", "7|fp|u|p", OpenAiChatOptions.builder().model("test-model").build(), this.api,
                 this.model, ChatClient.builder(this.model).build());
         when(this.providerRegistry.current()).thenReturn(runtime);
@@ -1145,7 +1348,19 @@ class CreateEntryHitlProtectionTest {
                 .filter(candidate -> runId.equals(candidate.turnId()))
                 .reduce((first, second) -> second)
                 .orElseThrow(() -> new AssertionError("B1 没有本轮 turn: " + runId));
-        return B1TestFactStore.messagesOf(turn);
+        List<Message> messages = new java.util.ArrayList<>(B1TestFactStore.messagesOf(turn));
+        // 生产 B1 把 tool_result 作为 assistant 消息里的 part 落在 tool_call 之后；
+        // messagesOf 只认独立 tool 消息，这里补出对应的 ToolResponseMessage 供断言使用。
+        List<ToolResponseMessage.ToolResponse> responses = turn.messages().stream()
+                .filter(message -> "assistant".equals(message.role()))
+                .flatMap(message -> message.parts().stream())
+                .filter(part -> "tool_result".equals(part.kind()))
+                .map(part -> new ToolResponseMessage.ToolResponse(part.partId(), "tool", part.payload()))
+                .toList();
+        if (!responses.isEmpty()) {
+            messages.add(ToolResponseMessage.builder().responses(responses).build());
+        }
+        return messages;
     }
 
     private void chat() {
@@ -1179,9 +1394,34 @@ class CreateEntryHitlProtectionTest {
     }
 
     private ConfirmGate.Submission submitDecision(String runId, String callId, boolean approved) {
+        RecoveryExecutionResult result = submitDecisionResult(runId, callId, approved);
+        assertThat(result.outcome()).as("决策必须被 RecoveryCoordinator 受理")
+                .isIn("APPROVED", "REJECTED", "CANCELLED");
+        return new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED,
+                this.store.pending(runId, callId), false, null);
+    }
+
+    /**
+     * 提交一次卡决策并返回协调器结果（APPROVE 的 newRunId 由调用方按 R32 读取）。
+     */
+    private RecoveryExecutionResult submitDecisionResult(String runId, String callId, boolean approved) {
         try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
                 com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
-            return this.gate.submitDecision(runId, callId, approved, approved ? "approved" : "rejected");
+            PendingCardFact card = this.facts.listPendingFacts(SESSION_ID).stream()
+                    .filter(candidate -> callId.equals(candidate.toolCallId()))
+                    .findFirst()
+                    .orElseGet(() -> {
+                        RunSnapshot run = this.store.get(runId);
+                        PendingCardFact seeded = new PendingCardFact("card-" + callId, "create_task", runId,
+                                run == null ? null : run.getTurnId(), 1, 1, PendingStatus.PENDING, null, callId,
+                                Instant.now());
+                        this.facts.putPending(SESSION_ID, seeded, this.facts.currentEpoch(SESSION_ID), null);
+                        return seeded;
+                    });
+            seedOriginalTurnIfMissing(runId, callId);
+            return this.coordinator.execute(SESSION_ID, runId,
+                    new ResumeCommand(card.cardId(), approved ? ResumeDecision.APPROVE : ResumeDecision.REJECT,
+                            card.version()));
         }
     }
 

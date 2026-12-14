@@ -6,12 +6,11 @@ import com.example.configmgr.ai.config.RedisAvailability;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.ClientRequestRegistry;
-import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SessionActivityRenewal;
-import com.example.configmgr.ai.session.SessionGate;
+import com.example.configmgr.ai.run.TestRunIds;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -50,15 +49,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ExtendWith(OutputCaptureExtension.class)
 class AiControllerActivityRenewalTest {
 
-    private static final String RUN = "r-1";
     private static final String SESSION = "1001";
+    private static final String RUN = TestRunIds.of(SESSION, "activity-renewal");
 
     private final AiAvailability availability = mock(AiAvailability.class);
     private final RedisAvailability redisAvailability = mock(RedisAvailability.class);
     private final RunStore runStore = mock(RunStore.class);
     private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
     private final ClientRequestRegistry clientRequests = mock(ClientRequestRegistry.class);
-    private final ResumeService resumeService = mock(ResumeService.class);
     private final SessionActivityRenewal renewal = mock(SessionActivityRenewal.class);
     private final com.example.configmgr.ai.run.FrameStore frameStore =
             mock(com.example.configmgr.ai.run.FrameStore.class);
@@ -111,16 +109,6 @@ class AiControllerActivityRenewalTest {
     }
 
     @Test
-    void resumeAcceptedRenewsSessionActivityOnce() throws Exception {
-        when(this.resumeService.resume(eq(RUN), any()))
-                .thenReturn(new ResumeService.ResumeResult(ResumeService.Outcome.ACCEPTED, Map.of("runId", RUN)));
-
-        mockMvc().perform(post("/api/ai/runs/" + RUN + "/resume")).andExpect(status().isAccepted());
-
-        verify(this.renewal).renewActivity(eq(1L), eq(101L), eq(SESSION), eq(RUN), anyString());
-    }
-
-    @Test
     void renewalFailureDoesNotChangeTheAuthoritativeResponse() throws Exception {
         when(this.renewal.renewActivity(eq(1L), eq(101L), eq(SESSION), eq(RUN), anyString()))
                 .thenThrow(new IllegalStateException("renewal boom"));
@@ -170,10 +158,8 @@ class AiControllerActivityRenewalTest {
     }
 
     private AiController controller() {
-        ObjectProvider<ResumeService> resumes = mock(ObjectProvider.class);
-        when(resumes.getIfAvailable()).thenReturn(this.resumeService);
-        AiController built = new AiController(this.availability, provider(), resumes, provider(),
-                mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class),
+        AiController built = new AiController(this.availability, provider(),
+                mock(ChatMemory.class), mock(ChatMemoryRepository.class),
                 mock(ConfirmGate.class), this.runStore, mock(RunRegistry.class), this.cancellations,
                 this.redisAvailability, mock(ThreadPoolTaskExecutor.class), new AiProperties(),
                 mock(Environment.class), mock(com.example.configmgr.job.service.JobWatchdog.class));

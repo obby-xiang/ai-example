@@ -116,7 +116,12 @@ public class B1TestFactStore extends ConversationFactStore {
     }
 
     @Override
-    public long putPending(String conversationId, PendingCardFact card, long expectedEpoch) {
+    public long replaceTurn(String conversationId, TurnFact turn, ClaimToken claim) {
+        return replaceTurn(conversationId, turn);
+    }
+
+    @Override
+    public long putPending(String conversationId, PendingCardFact card, long expectedEpoch, ClaimToken claim) {
         List<PendingCard> current = pending.computeIfAbsent(conversationId, key -> new ArrayList<>());
         current.removeIf(existing -> existing.id().equals(card.cardId()));
         current.add(new PendingCard(card.cardId(), card.type(), card.status(), card.turnId()));

@@ -1,368 +1,345 @@
 package com.example.configmgr.ai.run;
 
-import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.ai.config.AiProviderRegistry;
-import com.example.configmgr.ai.conformance.InMemoryRunStore;
+import com.example.configmgr.ai.fact.ConversationFactStore;
+import com.example.configmgr.ai.fact.ConversationSnapshot;
+import com.example.configmgr.ai.fact.MessageFact;
+import com.example.configmgr.ai.fact.PartFact;
+import com.example.configmgr.ai.fact.PendingCardFact;
+import com.example.configmgr.ai.fact.PendingStatus;
+import com.example.configmgr.ai.fact.TurnFact;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
-import com.example.configmgr.ai.memory.MessageJsonCodec;
-import com.example.configmgr.ai.session.AiSessionService;
-import com.example.configmgr.ai.tool.AiContext;
-import com.example.configmgr.ai.tool.ContextBuilder;
-import com.example.configmgr.ai.tool.ToolOutcome;
-import com.example.configmgr.ai.tool.ToolRegistry;
-import com.example.configmgr.ai.tool.ToolResultLimiter;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.configmgr.ai.projection.ModelProjection;
+import com.example.configmgr.ai.projection.ProjectionMessage;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.ai.chat.memory.ChatMemory;
-import org.springframework.ai.chat.messages.Message;
-import org.springframework.ai.chat.messages.ToolResponseMessage;
-import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.prompt.Prompt;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
-import java.util.ArrayList;
+import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.concurrent.ScheduledExecutorService;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doNothing;
-import static org.mockito.Mockito.doReturn;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * <b>C1 多卡 park 之后的重建执行</b>：一批两张卡都在 park 前公布、都被批准之后，
- * 续跑必须<b>每张卡各执行一次</b>（不重、不漏、不再卡死），且
- * {@code PENDING_UNRESOLVED} 判据仍然生效（另一张卡没决定时不驱动 —— 不能靠删判据绕过死锁）。
+ * <b>多卡 park 之后的新版本化链</b>：每张卡各自走一次
+ * {@link RecoveryCoordinator#execute}，每张只结算一次；未决卡保持 PENDING 且不被结算或驱动；
+ * 取消只收敛目标卡与 run，不驱动模型，也不"提升"同批另一张卡。
+ *
+ * <p>旧 {@code ResumeService.resume} 的一次性批结算已被删除；本类按新入口重写，
+ * 保留"多卡恰好一次 / 未决保持 / 取消不驱动"三个核心断言。
  */
 class MultiCardParkResumeTest {
 
-	private static final String SESSION_ID = "s-multi-card";
+    private static final String SESSION_ID = "s-multi-card";
 
-	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "multi-card");
+    private static final String RUN_ID = TestRunIds.of(SESSION_ID, "multi-card");
 
-	private static final String CALL_1 = "call-1";
+    private static final String TURN = "turn-multi-card";
 
-	private static final String CALL_2 = "call-2";
+    private static final String CALL_1 = "call-1";
 
-	private final InMemoryRunStore store = new InMemoryRunStore();
+    private static final String CALL_2 = "call-2";
 
-	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
+    private static final String CARD_1 = "tool:" + CALL_1;
 
-	private final AiProperties properties = new AiProperties();
+    private static final String CARD_2 = "tool:" + CALL_2;
 
-	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
+    private final ConversationFactStore facts = mock(ConversationFactStore.class);
 
-	private final MessageJsonCodec codec = new MessageJsonCodec();
+    private final RunStore runs = mock(RunStore.class);
 
-	private final com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity =
-			com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L);
+    private final ClaimCoordinator claims = mock(ClaimCoordinator.class);
 
-	private final SseChatEmitter emitter = TestRunRegistryFactory.create(this.store, this.properties)
-		.of(RUN_ID);
+    private final SpToolCallingManager tools = mock(SpToolCallingManager.class);
 
-	private final RunRegistry registry = TestRunRegistryFactory.create(this.store, this.properties,
-			this.emitter);
+    private final ResilientChatService chat = mock(ResilientChatService.class);
 
-	private final ResilientChatService chatService = spy(com.example.configmgr.ai.run.TestChatServices.create(mock(AiProviderRegistry.class),
-			mock(ChatMemory.class), this.codec, this.store, this.registry, mock(ToolRegistry.class),
-			mock(ContextBuilder.class), mock(AiSessionService.class), this.properties, this.cancellations,
-			mock(ToolActivityBeacon.class), mock(ScheduledExecutorService.class)));
+    private final SseChatEmitter emitter = mock(SseChatEmitter.class);
 
-	private final SpToolCallingManager toolCallingManager = mock(SpToolCallingManager.class);
+    private final AtomicReference<RunSnapshot> storedRun = new AtomicReference<>();
 
-	private final ThreadPoolTaskExecutor executor = mock(ThreadPoolTaskExecutor.class);
+    private final ClaimToken token = new ClaimToken("owner-multi", 5L, Instant.now());
 
-	private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
+    private final PendingToolCall pending1 = pending(CALL_1);
 
-	private final ToolResultLimiter limiter = new ToolResultLimiter(this.properties);
+    private final PendingToolCall pending2 = pending(CALL_2);
 
-	private final ResumeService service = new ResumeService(this.store, this.registry, this.codec, this.chatService,
-			this.toolCallingManager, this.executor, this.properties, this.cancellations, this.limiter);
+    private RecoveryCoordinator coordinator;
 
-	@org.junit.jupiter.api.BeforeEach
-	void bindIdentity() {
-		this.properties.getPark().setEnabled(true);
-		doReturn("SYSTEM").when(this.chatService).systemPromptText(org.mockito.ArgumentMatchers.any(),
-				org.mockito.ArgumentMatchers.anyBoolean());
-		doNothing().when(this.chatService).driveResumed(any(), any(), any(), any(), any());
-	}
+    private RequestContextUtils.SafeCloseable identity;
 
-	@org.junit.jupiter.api.AfterEach
-	void releaseIdentity() {
-		if (this.identity != null) {
-			this.identity.close();
-		}
-	}
+    @BeforeEach
+    void setUp() {
+        this.identity = RequestContextUtils.useContext(1L, 101L);
+        this.coordinator = new RecoveryCoordinator(this.facts, this.runs, new RecoveryViewMapper(),
+                RecoveryViewMapper.NO_RESULT_VIEW, this.claims, this.tools, this.chat);
+        this.coordinator.setDriveExecutor(Runnable::run);
+        this.storedRun.set(run(RunSnapshot.SUSPENDED));
+        when(this.runs.instanceId()).thenReturn("inst-multi");
+        when(this.runs.get(anyString())).thenAnswer(invocation -> {
+            String requested = invocation.getArgument(0);
+            if (RUN_ID.equals(requested)) {
+                return this.storedRun.get();
+            }
+            RunSnapshot existing = run(RunSnapshot.RUNNING);
+            existing.setRunId(requested);
+            existing.setTurnId(TURN);
+            return existing;
+        });
+        when(this.runs.isWritePermitted(eq(RUN_ID), eq(this.token), anyString())).thenReturn(true);
+        when(this.runs.save(any(RunSnapshot.class), eq(this.token))).thenAnswer(invocation -> {
+            this.storedRun.set(invocation.getArgument(0));
+            return true;
+        });
+        when(this.runs.pending(RUN_ID, CALL_1)).thenReturn(this.pending1);
+        when(this.runs.pending(RUN_ID, CALL_2)).thenReturn(this.pending2);
+        when(this.runs.tryApplyDecision(eq(RUN_ID), any(PendingToolCall.class), eq(this.token)))
+                .thenReturn(new RunStore.DecisionClaim(true, PendingToolCall.APPROVED));
+        when(this.runs.createWithTurnId(anyString(), anyString(), anyString(), any(), any(), any(), any(),
+                anyString(), any(), anyMap(), anyString(), anyString(), anyLong(), any(), anyBoolean()))
+                .thenAnswer(invocation -> {
+                    String newRunId = invocation.getArgument(1);
+                    RunSnapshot created = run(RunSnapshot.RUNNING);
+                    created.setRunId(newRunId);
+                    created.setTurnId(TURN);
+                    return created;
+                });
+        when(this.claims.tryClaim(any())).thenReturn(Optional.of(this.token));
+        when(this.claims.release(eq(SESSION_ID), eq(this.token))).thenReturn(true);
+        when(this.facts.load(SESSION_ID)).thenReturn(snapshot(originalTurn()));
+        when(this.facts.listPendingFacts(SESSION_ID)).thenReturn(List.of(
+                card(CARD_1, CALL_1, PendingStatus.PENDING, 1),
+                card(CARD_2, CALL_2, PendingStatus.PENDING, 1)));
+        when(this.facts.currentEpoch(SESSION_ID)).thenReturn(3L);
+        when(this.facts.closeCard(eq(SESSION_ID), anyString(), any(PendingStatus.class), eq(3L), anyInt()))
+                .thenReturn(4L);
+        when(this.facts.closeCard(eq(SESSION_ID), anyString(), any(PendingStatus.class), eq(3L), anyInt(),
+                eq(this.token))).thenReturn(4L);
+        when(this.facts.replaceTurn(eq(SESSION_ID), any())).thenReturn(4L);
+        when(this.facts.replaceTurn(eq(SESSION_ID), any(), eq(this.token))).thenReturn(4L);
+        when(this.tools.resolvePending(eq(RUN_ID), any(), any(PendingToolCall.class), isNull()))
+                .thenReturn("已执行");
+        when(this.chat.buildProjection(eq(SESSION_ID), any(), eq(true), org.mockito.ArgumentMatchers.isNull()))
+                .thenReturn(new ModelProjection("", List.of(new ProjectionMessage("user", "启动两个导入")),
+                        List.of()));
+        when(this.chat.emitterFor(anyString())).thenReturn(this.emitter);
+    }
 
-	@Test
-	void bothApprovedCardsExecuteExactlyOnceEach() {
-		seedSuspendedRun(PendingToolCall.APPROVED, PendingToolCall.APPROVED);
-		doReturn(new Prompt(List.of())).when(this.chatService).buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID),
-				any(AiContext.class), any());
-		when(this.toolCallingManager.resolvePending(eq(RUN_ID), any(Prompt.class), any(PendingToolCall.class)))
-			.thenReturn("已执行");
-		doAnswer(invocation -> {
-			invocation.getArgument(0, Runnable.class).run();
-			return null;
-		}).when(this.executor).execute(any(Runnable.class));
+    @AfterEach
+    void tearDown() {
+        this.identity.close();
+    }
 
-		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+    @Test
+    void bothApprovedCardsExecuteExactlyOnceEach() {
+        execute(CARD_1, ResumeDecision.APPROVE);
+        execute(CARD_2, ResumeDecision.APPROVE);
 
-		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
-		assertThat(result.body()).doesNotContainEntry("reason", "PENDING_UNRESOLVED");
-		// 每张卡各一次（既不重复执行，也不漏掉任何一张）
-		ArgumentCaptor<PendingToolCall> resolved = ArgumentCaptor.forClass(PendingToolCall.class);
-		verify(this.toolCallingManager, times(2)).resolvePending(eq(RUN_ID), any(Prompt.class), resolved.capture());
-		assertThat(resolved.getAllValues().stream().map(PendingToolCall::getToolCallId))
-			.containsExactlyInAnyOrder(CALL_1, CALL_2);
+        ArgumentCaptor<PendingToolCall> resolved = ArgumentCaptor.forClass(PendingToolCall.class);
+        verify(this.tools, times(2)).resolvePending(eq(RUN_ID), any(), resolved.capture(), isNull());
+        assertThat(resolved.getAllValues().stream().map(PendingToolCall::getToolCallId))
+                .as("每张卡各执行一次（既不重复执行，也不漏掉任何一张）")
+                .containsExactlyInAnyOrder(CALL_1, CALL_2);
+        verify(this.chat, times(2)).driveResumed(anyString(), eq(SESSION_ID), any(), any(), any());
+        assertThat(this.pending1.getStatus()).isEqualTo(PendingToolCall.APPROVED);
+        assertThat(this.pending2.getStatus()).isEqualTo(PendingToolCall.APPROVED);
+    }
 
-		@SuppressWarnings("unchecked")
-		ArgumentCaptor<List<Message>> history = ArgumentCaptor.forClass(List.class);
-		verify(this.chatService).driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), history.capture(),
-				eq(this.emitter));
-		ToolResponseMessage toolMessage = toolMessage(history.getValue());
-		assertThat(toolMessage.getResponses()).as("assistant(tool_calls) 的每个 id 都有配对的 role:tool")
-			.hasSize(2);
-		assertThat(toolMessage.getResponses().stream().map(ToolResponseMessage.ToolResponse::id))
-			.containsExactlyInAnyOrder(CALL_1, CALL_2);
-	}
+    @Test
+    void oneStillPendingCardIsNotSettledOrDriven() {
+        execute(CARD_1, ResumeDecision.APPROVE);
 
-	/** 不能为了修多卡死锁而删掉 {@code PENDING_UNRESOLVED}：另一张卡没决定时仍不驱动。 */
-	@Test
-	void oneStillPendingCardKeepsTheRunSuspended() {
-		seedSuspendedRun(PendingToolCall.APPROVED, PendingToolCall.PENDING);
-		doAnswer(invocation -> {
-			invocation.getArgument(0, Runnable.class).run();
-			return null;
-		}).when(this.executor).execute(any(Runnable.class));
+        verify(this.tools, times(1)).resolvePending(eq(RUN_ID), any(),
+                argThat(pending -> CALL_1.equals(pending.getToolCallId())), isNull());
+        verify(this.facts, never()).closeCard(eq(SESSION_ID), eq(CARD_2), any(PendingStatus.class),
+                anyLong(), anyInt());
+        verify(this.chat, times(1)).driveResumed(anyString(), eq(SESSION_ID), any(), any(), any());
+        assertThat(this.pending2.getStatus()).as("未决卡必须保持 PENDING，不得被顺带结算")
+                .isEqualTo(PendingToolCall.PENDING);
+    }
 
-		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+    @Test
+    void rejectedStartExportDoesNotExecuteOrDrive() {
+        when(this.runs.tryApplyDecision(eq(RUN_ID), any(PendingToolCall.class), eq(this.token)))
+                .thenReturn(new RunStore.DecisionClaim(true, PendingToolCall.REJECTED));
 
-		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.PENDING_UNRESOLVED);
-		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.SUSPENDED);
-		verify(this.chatService, org.mockito.Mockito.never()).driveResumed(any(), any(), any(), any(), any());
-	}
+        RecoveryExecutionResult result = execute(CARD_1, ResumeDecision.REJECT);
 
-	@Test
-	void taskTypeFormCancellationCancelsRunBeforeTheUnresolvedGate() {
-		seedTools(frontendEntry(CALL_1, "generative_form",
-				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\",\"type\":\"multi_select\",\"required\":true,\"options\":[{\"value\":\"A\"}]}]}}",
-				PendingToolCall.FRONTEND_CANCELLED), entry(CALL_2, "{\"taskId\":9}", PendingToolCall.PENDING));
+        assertThat(result.outcome()).isEqualTo("REJECTED");
+        assertThat(this.pending1.getStatus()).isEqualTo(PendingToolCall.REJECTED);
+        assertThat(this.pending1.isExecuted()).as("拒绝不得执行工具").isFalse();
+        verify(this.chat, never()).driveResumed(anyString(), anyString(), any(), any(), any());
+        verify(this.runs).save(argThat(run -> RunSnapshot.DONE.equals(run.getStatus())), eq(this.token));
+    }
 
-		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+    @Test
+    void cancellingOneCardDoesNotPromoteAnother() {
+        RecoveryExecutionResult result = execute(CARD_2, ResumeDecision.CANCEL);
 
-		assertCancelledWithoutModel(result);
-		assertThat(this.store.pendingsLenient(RUN_ID)).hasSize(2);
-		assertThat(this.store.pending(RUN_ID, CALL_1).getStatus()).isEqualTo(PendingToolCall.FRONTEND_CANCELLED);
-		assertThat(this.store.pending(RUN_ID, CALL_2).getStatus()).isEqualTo(PendingToolCall.CANCELLED);
-	}
+        assertThat(result.outcome()).isEqualTo("CANCELLED");
+        assertThat(result.cardId()).isEqualTo(CARD_2);
+        verify(this.facts, never()).closeCard(eq(SESSION_ID), eq(CARD_1), any(PendingStatus.class),
+                anyLong(), anyInt());
+        verify(this.tools, never()).resolvePending(any(), any(), any(), any());
+        verify(this.chat, never()).driveResumed(anyString(), anyString(), any(), any(), any());
+        verify(this.runs).save(argThat(run -> RunSnapshot.CANCELLED.equals(run.getStatus())), eq(this.token));
+    }
 
-	@Test
-	void rejectedStartExportCancelsRunWithoutStartingOrDriving() {
-		PendingToolCall startExport = entry(CALL_1, "{\"taskId\":7}", PendingToolCall.REJECTED);
-		startExport.setName("start_export");
-		seedTools(startExport);
+    @Test
+    void frontendCancelledCardIsAlreadySettledWithoutDriving() {
+        when(this.facts.listPendingFacts(SESSION_ID)).thenReturn(List.of(
+                card(CARD_1, CALL_1, PendingStatus.CANCELLED, 1)));
 
-		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+        RecoveryExecutionResult result = execute(CARD_1, ResumeDecision.CANCEL);
 
-		assertCancelledWithoutModel(result);
-		assertThat(this.store.pending(RUN_ID, CALL_1).getStatus()).isEqualTo(PendingToolCall.REJECTED);
-		assertThat(this.store.pending(RUN_ID, CALL_1).isExecuted()).isFalse();
-	}
+        assertThat(result.outcome()).isEqualTo("ALREADY_SETTLED");
+        verify(this.claims, never()).tryClaim(any());
+        verify(this.chat, never()).driveResumed(anyString(), anyString(), any(), any(), any());
+        verify(this.tools, never()).resolvePending(any(), any(), any(), any());
+    }
 
-	@Test
-	void frontendCancellationUsesTheSameRunTermination() {
-		seedTools(frontendEntry(CALL_1, "generative_form", "{}", PendingToolCall.FRONTEND_CANCELLED));
+    @Test
+    void selectDefinitionsCancellationIsAlreadySettledWithoutDriving() {
+        when(this.facts.listPendingFacts(SESSION_ID)).thenReturn(List.of(
+                new PendingCardFact(CARD_1, "TOOL", RUN_ID, TURN, 1, 1, PendingStatus.CANCELLED, null, CALL_1,
+                        Instant.now())));
 
-		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+        RecoveryExecutionResult result = execute(CARD_1, ResumeDecision.CANCEL);
 
-		assertCancelledWithoutModel(result);
-		assertThat(this.store.pendingsLenient(RUN_ID)).hasSize(1);
-		assertThat(this.store.pending(RUN_ID, CALL_1).getStatus()).isEqualTo(PendingToolCall.FRONTEND_CANCELLED);
-	}
+        assertThat(result.outcome()).isEqualTo("ALREADY_SETTLED");
+        verify(this.chat, never()).driveResumed(anyString(), anyString(), any(), any(), any());
+        verify(this.tools, never()).resolvePending(any(), any(), any(), any());
+    }
 
-	@Test
-	void selectDefinitionsCancellationUsesTheSameRealTerminalConvergence() {
-		seedTools(frontendEntry(CALL_1, "generative_form",
-				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\",\"type\":\"multi_select\",\"required\":true,\"options\":[{\"value\":\"A\"}]}]}}",
-				PendingToolCall.FRONTEND_CANCELLED), entry(CALL_2, "{\"taskId\":9}", PendingToolCall.PENDING));
+    @Test
+    void uploadCancellationIsAlreadySettledWithoutDriving() {
+        when(this.facts.listPendingFacts(SESSION_ID)).thenReturn(List.of(
+                card(CARD_1, CALL_1, PendingStatus.CANCELLED, 1)));
 
-		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+        RecoveryExecutionResult result = execute(CARD_1, ResumeDecision.CANCEL);
 
-		assertCancelledWithoutModel(result);
-		assertThat(this.store.pending(RUN_ID, CALL_1).getStatus()).isEqualTo(PendingToolCall.FRONTEND_CANCELLED);
-		assertThat(this.store.pending(RUN_ID, CALL_2).getStatus()).isEqualTo(PendingToolCall.CANCELLED);
-	}
+        assertThat(result.outcome()).isEqualTo("ALREADY_SETTLED");
+        verify(this.chat, never()).driveResumed(anyString(), anyString(), any(), any(), any());
+    }
 
-	@Test
-	void uploadCancellationUsesTheSameRealTerminalConvergence() {
-		seedTools(frontendEntry(CALL_1, "generative_form", "{}", PendingToolCall.FRONTEND_CANCELLED));
+    @Test
+    void timeoutContinuationDrivesSameRunWithRealEmitter() {
+        ArgumentCaptor<SseChatEmitter> out = ArgumentCaptor.forClass(SseChatEmitter.class);
 
-		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+        RecoveryExecutionResult result = this.coordinator.executeContinuation(SESSION_ID, RUN_ID,
+                RecoveryCoordinator.ContinuationCause.FRONTEND_TIMEOUT, "dispatch-timeout");
 
-		assertCancelledWithoutModel(result);
-		assertThat(this.store.pending(RUN_ID, CALL_1).getStatus()).isEqualTo(PendingToolCall.FRONTEND_CANCELLED);
-	}
+        assertThat(result.outcome()).isEqualTo("DISPATCHED");
+        verify(this.chat).driveResumed(eq(RUN_ID), eq(SESSION_ID), any(), any(), out.capture());
+        assertThat(out.getValue()).as("FRONTEND_TIMEOUT 也必须使用真实 emitter").isNotNull();
+        verify(this.facts, never()).closeCard(anyString(), anyString(), any(), anyLong(), anyInt());
+        verify(this.tools, never()).resolvePending(any(), any(), any(), any());
+    }
 
-	@Test
-	void timeoutStillRebuildsAndDrivesTheModel() {
-		PendingToolCall timeout = entry(CALL_1, "{\"taskId\":7}", PendingToolCall.TIMEOUT);
-		timeout.setName("start_export");
-		timeout.setOutcome(ToolOutcome.TIMEOUT.wire());
-		timeout.setResultText("系统超时，工具未执行");
-		seedTools(timeout);
-		stubDrive();
+    @Test
+    void frontendResultContinuationDrivesSameRunWithRealEmitter() {
+        ArgumentCaptor<SseChatEmitter> out = ArgumentCaptor.forClass(SseChatEmitter.class);
 
-		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+        RecoveryExecutionResult result = this.coordinator.executeContinuation(SESSION_ID, RUN_ID,
+                RecoveryCoordinator.ContinuationCause.FRONTEND_RESULT, "dispatch-result");
 
-		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
-		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.RUNNING);
-		assertThat(this.store.pending(RUN_ID, CALL_1).getStatus()).isEqualTo(PendingToolCall.TIMEOUT);
-		verify(this.chatService, times(1)).driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any(),
-				eq(this.emitter));
-		verify(this.chatService, org.mockito.Mockito.never()).cancelParked(RUN_ID);
-		verify(this.toolCallingManager).resolvePending(eq(RUN_ID), any(Prompt.class), any(PendingToolCall.class));
-	}
+        assertThat(result.outcome()).isEqualTo("DISPATCHED");
+        verify(this.chat).driveResumed(eq(RUN_ID), eq(SESSION_ID), any(), any(), out.capture());
+        assertThat(out.getValue()).as("FRONTEND_RESULT 必须使用真实 emitter").isNotNull();
+    }
 
-	@Test
-	void rejectedArgumentsStillRebuildsAndDrivesTheModel() {
-		PendingToolCall rejected = frontendEntry(CALL_1, "generative_form", "{\"form\":{}}",
-				PendingToolCall.REJECTED_ARGUMENTS);
-		rejected.setOutcome(ToolOutcome.REJECTED.wire());
-		rejected.setCode("FORM_SCHEMA_REJECTED");
-		rejected.setResultText("schema rejected");
-		seedTools(rejected);
-		stubDrive();
+    @Test
+    void cancellingTheLastQueuedFormDoesNotDriveOrPromoteAnotherCard() {
+        when(this.facts.listPendingFacts(SESSION_ID)).thenReturn(List.of(
+                card(CARD_1, CALL_1, PendingStatus.PENDING, 1),
+                new PendingCardFact(CARD_2, "TOOL", RUN_ID, TURN, 1, 1, PendingStatus.PENDING, null, CALL_2,
+                        Instant.now())));
 
-		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+        RecoveryExecutionResult result = execute(CARD_2, ResumeDecision.CANCEL);
 
-		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
-		assertThat(this.store.get(RUN_ID).getStatus()).isEqualTo(RunSnapshot.RUNNING);
-		verify(this.chatService, times(1)).driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any(),
-				eq(this.emitter));
-		verify(this.chatService, org.mockito.Mockito.never()).cancelParked(RUN_ID);
-		verify(this.toolCallingManager).resolvePending(eq(RUN_ID), any(Prompt.class), any(PendingToolCall.class));
-	}
+        assertThat(result.outcome()).isEqualTo("CANCELLED");
+        assertThat(result.cardId()).isEqualTo(CARD_2);
+        verify(this.facts, never()).closeCard(eq(SESSION_ID), eq(CARD_1), any(PendingStatus.class),
+                anyLong(), anyInt());
+        verify(this.tools, never()).resolvePending(any(), any(), any(), any());
+        verify(this.chat, never()).driveResumed(anyString(), anyString(), any(), any(), any());
+    }
 
-	@Test
-	void cancellingTheLastQueuedFormDoesNotDriveOrPromoteAnotherCard() {
-		seedTools(entry(CALL_1, "{\"taskId\":7}", PendingToolCall.APPROVED), frontendEntry(CALL_2, "generative_form",
-				"{\"form\":{\"purpose\":\"SELECT_DEFINITIONS\",\"fields\":[{\"key\":\"defCodes\",\"label\":\"配置项\",\"type\":\"multi_select\",\"required\":true,\"options\":[{\"value\":\"A\"}]}]}}",
-				PendingToolCall.FRONTEND_CANCELLED));
+    private RecoveryExecutionResult execute(String cardId, ResumeDecision decision) {
+        return this.coordinator.execute(SESSION_ID, RUN_ID, new ResumeCommand(cardId, decision, 1));
+    }
 
-		ResumeService.ResumeResult result = this.service.resume(RUN_ID);
+    private static RunSnapshot run(String status) {
+        RunSnapshot run = new RunSnapshot();
+        run.setRunId(RUN_ID);
+        run.setTurnId(TURN);
+        run.setSessionId(SESSION_ID);
+        run.setTenantId(1L);
+        run.setUserId(101L);
+        run.setStatus(status);
+        run.setRequestText("启动两个导入");
+        run.setClientRequestId("req-multi");
+        run.setCreatedAtMs(1_000L);
+        run.setProviderId(7L);
+        run.setModelId("model-x");
+        run.freezeParams(new RunSnapshot.FrozenParams(null, null, 4096, false));
+        return run;
+    }
 
-		assertCancelledWithoutModel(result);
-		assertThat(this.store.pendingsLenient(RUN_ID)).hasSize(2);
-		assertThat(this.store.pending(RUN_ID, CALL_1).getStatus()).isEqualTo(PendingToolCall.APPROVED);
-		assertThat(this.store.pending(RUN_ID, CALL_2).getStatus()).isEqualTo(PendingToolCall.FRONTEND_CANCELLED);
-	}
+    private static ConversationSnapshot snapshot(TurnFact turn) {
+        Instant now = Instant.now();
+        return new ConversationSnapshot(SESSION_ID, 1L, 101L, now, now, now, "ACTIVE", 1, 3L,
+                List.of(turn), null, List.of());
+    }
 
-	private void assertCancelledWithoutModel(ResumeService.ResumeResult result) {
-		assertThat(result.outcome()).isEqualTo(ResumeService.Outcome.ALREADY_CANCELLED);
-		RunSnapshot latest = this.store.get(RUN_ID);
-		assertThat(latest.getStatus()).isEqualTo(RunSnapshot.CANCELLED);
-		assertThat(latest.getInFlightToolCalls()).isEmpty();
-		assertThat(this.store.pendingsLenient(RUN_ID)).noneMatch(pending ->
-				PendingToolCall.PENDING.equals(pending.getStatus()));
-		assertThat(this.store.archivedTypes(RUN_ID)).doesNotContain("confirm_request", "frontend_tool_request");
-		verify(this.chatService).cancelParkedForDecision(RUN_ID);
-		verify(this.chatService, org.mockito.Mockito.never()).cancelParked(RUN_ID);
-		verify(this.chatService, org.mockito.Mockito.never()).driveResumed(any(), any(), any(), any(), any());
-		verify(this.toolCallingManager, org.mockito.Mockito.never()).resolvePending(any(), any(), any());
-	}
+    private static TurnFact originalTurn() {
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("reasoning", "reasoning-body");
+        return new TurnFact(TURN, 1L, 3L, "req-multi", Instant.now(), RunSnapshot.DONE, List.of(
+                new MessageFact("m-user", 1L, "user", "FINAL",
+                        List.of(new PartFact("p-user", 1, "text", "启动两个导入"))),
+                new MessageFact("m-assistant", 2L, "assistant", "FINAL", List.of(
+                        new PartFact("p-reasoning", 1, "reasoning", "reasoning-body"),
+                        new PartFact(CALL_1, 2, "tool_call", CALL_1),
+                        new PartFact(CALL_2, 3, "tool_call", CALL_2)), metadata),
+                new MessageFact("m-tool", 3L, "tool", "FINAL", List.of(
+                        new PartFact(CALL_1, 1, "tool_result", "old-result-1"),
+                        new PartFact(CALL_2, 2, "tool_result", "old-result-2")))));
+    }
 
-	private void stubDrive() {
-		doReturn(new Prompt(List.of())).when(this.chatService).buildResumedPrompt(eq(RUN_ID), eq(SESSION_ID),
-				any(AiContext.class), any());
-		when(this.toolCallingManager.resolvePending(eq(RUN_ID), any(Prompt.class), any(PendingToolCall.class)))
-			.thenReturn("已执行");
-		doAnswer(invocation -> {
-			invocation.getArgument(0, Runnable.class).run();
-			return null;
-		}).when(this.executor).execute(any(Runnable.class));
-	}
+    private static PendingCardFact card(String cardId, String callId, PendingStatus status, int version) {
+        return new PendingCardFact(cardId, "TOOL", RUN_ID, TURN, 1, version, status, null, callId, Instant.now());
+    }
 
-	// ── 辅助 ────────────────────────────────────────────────────────────────
-
-	private void seedSuspendedRun(String firstStatus, String secondStatus) {
-		seedTools(entry(CALL_1, "{\"taskId\":7}", firstStatus), entry(CALL_2, "{\"taskId\":9}", secondStatus));
-	}
-
-	private void seedTools(PendingToolCall... pendings) {
-		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
-		snapshot.setTenantId(1L);
-		snapshot.setUserId(101L);
-		snapshot.setModelId("test-model");
-		snapshot.setStatus(RunSnapshot.SUSPENDED);
-		snapshot.setContext(AiContext.empty().toMap());
-		com.example.configmgr.ai.run.TestChatServices.seedHistory(this.chatService, SESSION_ID,
-			List.of(new UserMessage("启动两个导入")));
-		snapshot.setInFlightToolCalls(new ArrayList<>(List.of(pendings).stream()
-			.map(MultiCardParkResumeTest::snapshotPending)
-			.toList()));
-		this.store.save(snapshot);
-		for (PendingToolCall pending : pendings) {
-			this.store.putPending(RUN_ID, pending);
-		}
-	}
-
-	private static PendingToolCall snapshotPending(PendingToolCall latest) {
-		PendingToolCall snapshot = new PendingToolCall();
-		snapshot.setToolCallId(latest.getToolCallId());
-		snapshot.setName(latest.getName());
-		snapshot.setType(latest.getType());
-		snapshot.setKind(latest.getKind());
-		snapshot.setArguments(latest.getArguments());
-		snapshot.setStatus(PendingToolCall.PENDING);
-		snapshot.setReq(latest.getReq());
-		return snapshot;
-	}
-
-	private static PendingToolCall frontendEntry(String callId, String name, String arguments, String status) {
-		PendingToolCall pending = entry(callId, arguments, status);
-		pending.setName(name);
-		pending.setKind(PendingToolCall.KIND_FRONTEND);
-		pending.setOutcome(ToolOutcome.CANCELLED.wire());
-		pending.setResultText("用户取消");
-		return pending;
-	}
-
-	private static PendingToolCall entry(String callId, String arguments, String status) {
-		PendingToolCall pending = new PendingToolCall();
-		pending.setToolCallId(callId);
-		pending.setName("start_import");
-		pending.setType("function");
-		pending.setArguments(arguments);
-		// 多卡 park 的现实形态：一批确认卡（人工决策）。BACKEND 的 PENDING 是"待执行"，
-		// 按设计不参与 PENDING_UNRESOLVED 判据（见 ResumeSkipCascadeTest）。
-		pending.setKind(PendingToolCall.KIND_CONFIRM);
-		pending.setStatus(status);
-		if (PendingToolCall.APPROVED.equals(status)) {
-			pending.setOutcome(ToolOutcome.OK.wire());
-			pending.setExecuted(true);
-			pending.setExecutedBy("instance-old");
-			pending.setResultText("已执行");
-		}
-		pending.setReq(Boolean.TRUE);
-		return pending;
-	}
-
-	private static ToolResponseMessage toolMessage(List<Message> history) {
-		return history.stream()
-			.filter(ToolResponseMessage.class::isInstance)
-			.map(ToolResponseMessage.class::cast)
-			.findFirst()
-			.orElseThrow(() -> new AssertionError("续跑历史里没有 role:tool：" + history));
-	}
-
+    private static PendingToolCall pending(String callId) {
+        PendingToolCall pending = new PendingToolCall();
+        pending.setToolCallId(callId);
+        pending.setName("start_import");
+        pending.setType("function");
+        pending.setArguments("{\"taskId\":7}");
+        pending.setKind(PendingToolCall.KIND_CONFIRM);
+        pending.setStatus(PendingToolCall.PENDING);
+        pending.setReq(Boolean.TRUE);
+        return pending;
+    }
 }

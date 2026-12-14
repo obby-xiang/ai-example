@@ -24,8 +24,7 @@ import java.util.Optional;
  *
  * <h2>为什么是 ApplicationRunner 而不是 Condition</h2>
  * 条件求值早于 Flyway —— 首次启动时表还不存在，"DB 有没有 provider"这种判据只能在容器就绪后问。
- * 另外 ApplicationRunner 先于 {@code ApplicationReadyEvent}（{@link com.example.configmgr.ai.run.StartupResumeRunner}
- * 的触发点）执行，于是启动续跑看不到"种子还没写"的中间态。
+ * 另外 ApplicationRunner 先于 {@code ApplicationReadyEvent} 执行，启动扫描看不到"种子还没写"的中间态。
  *
  * <h2>写什么</h2>
  * 1 行 provider（{@code code=deepseek}、{@code source=ENV_SEED}、{@code key_ref=ENV}、

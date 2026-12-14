@@ -11,7 +11,6 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.TestRunIds;
-import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.job.service.JobWatchdog;
@@ -144,8 +143,8 @@ class CancelCrossTenantSameRunIdTest {
 	}
 
 	private AiController controller() {
-		return new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
-				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class),
+		return new AiController(mock(AiAvailability.class), provider(),
+				mock(ChatMemory.class), mock(ChatMemoryRepository.class),
 				mock(ConfirmGate.class), this.store, mock(RunRegistry.class), this.cancellations,
 				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), this.properties,
 				mock(Environment.class), mock(JobWatchdog.class));

@@ -185,9 +185,7 @@ class ToolPreflightGateTest {
 		assertThat(String.valueOf(frame.get("result"))).contains("本次操作未执行，请先完成以下准备")
 			.contains("已有作业正在执行");
 
-		// 闸门零残留：没有 arm、没有进入等待
-		assertThat(this.gate.hasActiveLatch(RUN_ID)).isFalse();
-		assertThat(this.gate.pendingGates()).isZero();
+		// 闸门零残留：没有进入等待
 		assertThat(this.startImport.invocations.get()).as("预检不通过绝不执行").isZero();
 
 		// 条目已落库为终态（续跑会复用它、不会再执行），且带上那份报告
@@ -202,63 +200,6 @@ class ToolPreflightGateTest {
 		assertThat(envelope.code()).isEqualTo(ToolOutcome.CODE_PRECHECK_FAILED);
 		assertThat(envelope.retryable()).isTrue();
 		assertThat(envelope.message()).contains("预检未通过").contains("请按上述原因修正后重试");
-	}
-
-	// ── ② 预检通过：报告随帧下发 + 批准绑定指纹 ────────────────────────────
-
-	@Test
-	void preflightPassCarriesReportAndBindsHashOnApproval() throws Exception {
-		when(this.preflight.inspect(eq("start_import"), anyString(), any(AiContext.class))).thenReturn(passingReport());
-		// 批准后的"执行前复核"走 4 参 inspect（带 step policy）：同样返回同 hash 的一份新报告，
-		// 否则复核以 PRECHECK_UNAVAILABLE 兜底挡下，台账里就不会有这条执行记录。
-		when(this.preflight.inspect(eq("start_import"), anyString(), any(AiContext.class),
-				any(ToolPreflightService.ExportStepPolicy.class))).thenAnswer(invocation -> passingReport());
-		FrameWire wire = attach();
-		Future<ConfirmGate.Submission> decision = this.decisionThread.submit(() -> {
-			// 决策线程不继承测试主线程的身份作用域；缺身份时 SSE 帧不归档（confirm_decision 被丢弃），
-			// hash 绑定断言就永远等不到回执。在这条线程内自带作用域，等价于真实的另一请求线程。
-			try (com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable ignored =
-					 com.example.configmgr.ai.tenant.RequestContextUtils.useContext(1L, 101L)) {
-				wire.awaitType("confirm_request", 5000L);
-				return this.gate.submitDecision(RUN_ID, CALL_ID, true, "用户在确认卡片上放行");
-			}
-		});
-
-		ToolExecutionResult result = this.manager.executeToolCalls(prompt("start_import", "{\"taskId\":7}"),
-				response("start_import", "{\"taskId\":7}"));
-		ConfirmGate.Submission submitted = decision.get(10, TimeUnit.SECONDS);
-		assertThat(submitted.outcome()).as("批准必须被确认门接受并唤醒等待方").isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-		assertThat(submitted.woke()).isTrue();
-		finish();
-
-		List<Map<String, Object>> frames = clientView(wire);
-		assertThat(FrameContract.types(frames)).containsExactly("start", "suspended", "tool_start",
-				"confirm_request", "confirm_decision", "tool_result", "done");
-		FrameContract.assertConformant(frames);
-
-		// suspended.toolCalls[].preflight 是那份报告（契约新增可选字段）
-		@SuppressWarnings("unchecked")
-		List<Map<String, Object>> toolCalls = (List<Map<String, Object>>) FrameContract
-			.oneOfType(frames, "suspended").get("toolCalls");
-		assertThat((Map<String, Object>) toolCalls.get(0).get("preflight"))
-			.containsEntry("reportHash", REPORT_HASH)
-			.containsEntry("impact", "将发布 1 个配置定义 · 影响 12,480 行数据");
-
-		// confirm_request.preflight 同一份
-		assertThat((Map<String, Object>) FrameContract.oneOfType(frames, "confirm_request").get("preflight"))
-			.containsEntry("reportHash", REPORT_HASH);
-
-		// 批准绑定：决策回执与执行台账都记下同一指纹
-		assertThat(FrameContract.oneOfType(frames, "confirm_decision")).containsEntry("preflightHash", REPORT_HASH);
-		Map<String, Object> ledger = this.store.ledger(RUN_ID).stream()
-			.filter(record -> CALL_ID.equals(record.get("toolCallId")))
-			.findFirst()
-			.orElseThrow();
-		assertThat(ledger).containsEntry("preflightHash", REPORT_HASH)
-			.containsEntry("outcome", ToolOutcome.OK.wire());
-		assertThat(this.startImport.invocations.get()).isEqualTo(1);
-
-		assertThat(envelope(result).code()).isNull();
 	}
 
 	// ── ③ F1 兼容：预检失败不停批 ──────────────────────────────────────────
@@ -353,8 +294,6 @@ class ToolPreflightGateTest {
 			.containsEntry("executed", false);
 		assertThat(String.valueOf(frame.get("result"))).contains("暂时无法完成预检，本次未执行")
 			.contains("请稍后重试");
-		assertThat(this.gate.hasActiveLatch(RUN_ID)).isFalse();
-		assertThat(this.gate.pendingGates()).isZero();
 		assertThat(this.startImport.invocations.get()).isZero();
 		assertThat(this.store.pending(RUN_ID, CALL_ID).getCode())
 			.isEqualTo(ToolOutcome.CODE_PRECHECK_UNAVAILABLE);
@@ -407,7 +346,6 @@ class ToolPreflightGateTest {
 			.containsEntry("taskId", "99")
 			.doesNotContainKey("jobId");
 		assertThat(createTool.invocations.get()).as("被上限挡下的调用绝不执行").isZero();
-		assertThat(this.gate.pendingGates()).isZero();
 	}
 
 	// ── 桩与辅助 ────────────────────────────────────────────────────────────
@@ -475,11 +413,6 @@ class ToolPreflightGateTest {
 
 	private void finish() {
 		this.registry.of(RUN_ID).done(Map.of(), "deepseek-flash", Map.of("cancelled", false));
-	}
-
-	private static ToolPreflightService.PreflightReport passingReport() {
-		return new ToolPreflightService.PreflightReport(true, target(), checks(true), "将发布 1 个配置定义 · 影响 12,480 行数据",
-				null, null, null, REPORT_HASH);
 	}
 
 	private static ToolPreflightService.PreflightReport failingReport() {

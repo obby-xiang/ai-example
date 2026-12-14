@@ -58,11 +58,9 @@ class AiSessionPurgeServiceUiSnapshotTest {
 		this.fake = new PurgeFakeRedis();
 		AiProperties properties = new AiProperties();
 		SessionPurgeGuard guard = new SessionPurgeGuard(this.fake.redis);
-		SessionGate gate = mock(SessionGate.class);
-		when(gate.currentRunId(anyString())).thenReturn(null);
 		this.store = new RunStore(this.fake.redis, properties);
 		this.memory = new RedisChatMemoryRepository(this.fake.redis, new MessageJsonCodec(), Duration.ofHours(24), guard);
-		this.service = new AiSessionPurgeService(this.fake.redis, this.store, gate,
+		this.service = new AiSessionPurgeService(this.fake.redis, this.store,
 				new CancellationRegistry(this.fake.redis, properties), this.memory, guard,
 				new SessionPurgePendingStore(this.fake.redis, properties), properties, Duration.ZERO);
 	}

@@ -11,7 +11,6 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.TestRunIds;
-import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.common.ErrorBodyFactory;
 import com.example.configmgr.common.ErrorCodes;
@@ -78,8 +77,6 @@ class AiControllerRunOwnershipTest {
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
-	private final SessionGate sessionGate = mock(SessionGate.class);
-
 	private final FrameStore frameStore = mock(FrameStore.class);
 
 	private AiController controller;
@@ -90,8 +87,8 @@ class AiControllerRunOwnershipTest {
 
 	@BeforeEach
 	void setUp() {
-		this.controller = new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
-				mock(ChatMemory.class), mock(ChatMemoryRepository.class), this.sessionGate,
+		this.controller = new AiController(mock(AiAvailability.class), provider(),
+				mock(ChatMemory.class), mock(ChatMemoryRepository.class),
 				mock(ConfirmGate.class), this.store, mock(RunRegistry.class), this.cancellations,
 				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class), new AiProperties(),
 				mock(Environment.class), mock(JobWatchdog.class));
@@ -154,44 +151,10 @@ class AiControllerRunOwnershipTest {
 	}
 
 	@Test
-	void preparingRunUsesSessionGateOwnership() {
-		when(this.sessionGate.currentRunIdStrict(SESSION_ID)).thenReturn(RUN_ID);
-
-		ResponseEntity<?> response = this.controller.cancel(RUN_ID);
-
-		assertThat(response.getStatusCode().value()).as("准备窗口的归属证明来自会话门，不是归档").isEqualTo(200);
-		assertThat(response.getBody()).isInstanceOf(Map.class);
-		@SuppressWarnings("unchecked")
-		Map<String, Object> body = (Map<String, Object>) response.getBody();
-		assertThat(body).containsEntry("cancelled", true).containsEntry("runExists", false);
-		verify(this.cancellations).cancel(eq(RUN_ID), eq("test-instance"));
-	}
-
-	@Test
-	void preparingRunRejectsWhenSessionGateMissing() {
-		when(this.frameStore.lastSeqIfKnown(RUN_ID)).thenReturn(OptionalLong.of(1L));
-		when(this.sessionGate.currentRunIdStrict(SESSION_ID)).thenReturn(null);
-
-		ResponseEntity<?> cancel = this.controller.cancel(RUN_ID);
-
-		assertThat(cancel.getStatusCode().value()).as("归档有帧但会话门没有这一轮 ⇒ 无归属").isEqualTo(404);
-		verify(this.cancellations, never()).cancel(anyString(), anyString());
-
-		ResponseEntity<?> events = this.controller.events(RUN_ID, null);
-
-		assertThat(events.getStatusCode().value()).isEqualTo(404);
-		assertThat(events.getBody()).isInstanceOf(Map.class);
-		@SuppressWarnings("unchecked")
-		Map<String, Object> body = (Map<String, Object>) events.getBody();
-		assertThat(body).containsEntry("code", ErrorCodes.UNKNOWN_RUN);
-	}
-
-	@Test
-	void pendingRequiresOwnedSnapshotOrPreparingProof() throws Exception {
+	void pendingRequiresOwnedSnapshot() throws Exception {
 		when(this.store.pendingsLenient(RUN_ID)).thenReturn(List.of(pending()));
 
-		// 1) 快照不存在且会话门没有这一轮 ⇒ 404，不得读取待决条目
-		when(this.sessionGate.currentRunIdStrict(SESSION_ID)).thenReturn(null);
+		// 1) 快照不存在 ⇒ 404，不得读取待决条目
 		this.mvc.perform(get("/api/ai/pending/{runId}", RUN_ID))
 			.andExpect(status().isNotFound())
 			.andExpect(jsonPath("$.code").value(ErrorCodes.UNKNOWN_RUN));
@@ -199,13 +162,6 @@ class AiControllerRunOwnershipTest {
 
 		// 2) 快照存在且归属当前身份 ⇒ 正常返回
 		when(this.store.get(RUN_ID)).thenReturn(snapshot(1L, 101L));
-		this.mvc.perform(get("/api/ai/pending/{runId}", RUN_ID))
-			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.data[0].toolCallId").value("call-ownership"));
-
-		// 3) 快照未建但会话门证明这一轮正在准备 ⇒ 允许
-		when(this.store.get(RUN_ID)).thenReturn(null);
-		when(this.sessionGate.currentRunIdStrict(SESSION_ID)).thenReturn(RUN_ID);
 		this.mvc.perform(get("/api/ai/pending/{runId}", RUN_ID))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.data[0].toolCallId").value("call-ownership"));

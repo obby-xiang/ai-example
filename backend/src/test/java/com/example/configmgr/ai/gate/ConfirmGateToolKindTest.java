@@ -76,24 +76,6 @@ class ConfirmGateToolKindTest {
 		this.identity.close();
 	}
 
-	// ── 错入口：确认门 ← FRONTEND ──────────────────────────────────────────
-
-	@Test
-	void decisionOnAFrontendEntryIsRejectedWithoutTouchingIt() {
-		PendingToolCall seeded = entry(PendingToolCall.KIND_FRONTEND, PendingToolCall.PENDING);
-		this.store.putPending(RUN, seeded);
-
-		ConfirmGate.Submission submission = this.gate.submitDecision(RUN, CALL, true, null);
-
-		assertThat(submission.outcome().name()).isEqualTo("TOOL_KIND_MISMATCH");
-		assertThat(submission.woke()).isFalse();
-		PendingToolCall after = this.store.pending(RUN, CALL);
-		assertThat(after.getStatus()).as("条目原样（仍是 PENDING）").isEqualTo(PendingToolCall.PENDING);
-		assertThat(after.isExecuted()).isFalse();
-		assertThat(after.getResolvedAtMs()).isZero();
-		assertThat(this.store.archivedTypes(RUN)).as("错入口不发回执帧").doesNotContain("confirm_decision");
-	}
-
 	// ── 错入口：回灌 ← CONFIRM ─────────────────────────────────────────────
 
 	@Test
@@ -122,15 +104,10 @@ class ConfirmGateToolKindTest {
 		assertThat(this.store.pending(RUN, CALL).getStatus()).isEqualTo(PendingToolCall.PENDING);
 	}
 
-	// ── 收紧：缺 kind 的条目既不批准也不回灌 ─────────────────────────────────
+	// ── 收紧：缺 kind 的条目不得被回灌改写 ─────────────────────────────────
 
 	@Test
-	void entryWithoutKindIsRejectedByBothPaths() {
-		this.store.putPending(RUN, entry(null, PendingToolCall.PENDING));
-		ConfirmGate.Submission decision = this.gate.submitDecision(RUN, CALL, true, null);
-		assertThat(decision.outcome()).as("kind=null 不得批准").isEqualTo(ConfirmGate.Outcome.TOOL_KIND_MISMATCH);
-		assertThat(this.store.pending(RUN, CALL).getStatus()).isEqualTo(PendingToolCall.PENDING);
-
+	void entryWithoutKindIsRejectedByFrontendResult() {
 		this.store.putPending(RUN, entry(CALL2, null, PendingToolCall.PENDING));
 		ConfirmGate.Submission result = GateCalls.submit(this.gate, RUN, CALL2, "ok", "http-post", false, null);
 		assertThat(result.outcome()).as("kind=null 也不得被回灌改写").isEqualTo(ConfirmGate.Outcome.TOOL_KIND_MISMATCH);
@@ -141,22 +118,13 @@ class ConfirmGateToolKindTest {
 
 	@Test
 	void correctKindDuplicatesStayDuplicate() {
-		this.store.putPending(RUN, entry(PendingToolCall.KIND_CONFIRM, PendingToolCall.APPROVED));
-		assertThat(this.gate.submitDecision(RUN, CALL, true, null).outcome())
-			.isEqualTo(ConfirmGate.Outcome.DUPLICATE);
-
 		this.store.putPending(RUN, entry(CALL2, PendingToolCall.KIND_FRONTEND, PendingToolCall.FRONTEND_RESULT));
 		assertThat(GateCalls.submit(this.gate, RUN, CALL2, "ok", "http-post", false, null).outcome())
 			.isEqualTo(ConfirmGate.Outcome.DUPLICATE);
 	}
 
 	@Test
-	void correctKindDecisionAndFrontendCancelStillWork() {
-		this.store.putPending(RUN, entry(PendingToolCall.KIND_CONFIRM, PendingToolCall.PENDING));
-		assertThat(this.gate.submitDecision(RUN, CALL, false, "不需要").outcome())
-			.isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-		assertThat(this.store.pending(RUN, CALL).getStatus()).isEqualTo(PendingToolCall.REJECTED);
-
+	void correctKindFrontendCancelStillWorks() {
 		this.store.putPending(RUN, entry(CALL2, PendingToolCall.KIND_FRONTEND, PendingToolCall.PENDING));
 		assertThat(GateCalls.submit(this.gate, RUN, CALL2, null, "http-post", true, null).outcome())
 			.isEqualTo(ConfirmGate.Outcome.ACCEPTED);
@@ -164,18 +132,8 @@ class ConfirmGateToolKindTest {
 		assertThat(this.store.pending(RUN, CALL2).isExecuted()).isFalse();
 	}
 
-	/** 错入口 + 已决：报 mismatch（入口归属是比"重复提交"更根本的事实）。 */
-	@Test
-	void wrongKindBeatsDuplicate() {
-		this.store.putPending(RUN, entry(PendingToolCall.KIND_FRONTEND, PendingToolCall.FRONTEND_RESULT));
-		assertThat(this.gate.submitDecision(RUN, CALL, true, null).outcome().name())
-			.isEqualTo("TOOL_KIND_MISMATCH");
-	}
-
 	@Test
 	void unknownEntryStillReportsNotFound() {
-		assertThat(this.gate.submitDecision("no-such-run", CALL, true, null).outcome())
-			.isEqualTo(ConfirmGate.Outcome.NOT_FOUND);
 		assertThat(GateCalls.submit(this.gate, "no-such-run", CALL, "ok", "http-post", false, null).outcome())
 			.isEqualTo(ConfirmGate.Outcome.NOT_FOUND);
 	}

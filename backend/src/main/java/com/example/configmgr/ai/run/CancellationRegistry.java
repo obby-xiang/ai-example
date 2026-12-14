@@ -28,7 +28,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <li><b>权威态</b>：{@code ai:cancel:{c:<escaped-cid>}:<runId>}（STRING，值 = 发起取消的实例标识，
  * 带 TTL；键形见 {@link #cancelKey(String)} 与 {@link RunStore#runScopedKey(String, String)}）。取消端点只写这一个键 ——
  * 于是"取消那一轮的是另一个进程/另一个实例"同样成立，且进程重启后取消意图仍在（续跑会拒绝已取消的
- * 轮次，见 {@link ResumeService}）；tag 只承接 runId 自带的会话槽，身份不再进入 Redis 键，
+ * 轮次，见 {@link RecoveryCoordinator}）；tag 只承接 runId 自带的会话槽，身份不再进入 Redis 键，
  * 跨身份访问由记录归属校验拒绝，进程内的 {@code flags}/{@code listeners} 也按同一把键分槽；</li>
  * <li><b>加速态</b>：进程内的 {@link AtomicBoolean} + 监听者集合。取消方与运行方同进程时，
  * 监听者立即被唤起（{@link StreamWatchdog} 据此当场断开上游、{@code ConfirmGate} 据此立刻解开

@@ -1,30 +1,40 @@
 package com.example.configmgr.ai.web;
 
+import com.example.configmgr.ai.run.ResumeDecision;
 import com.example.configmgr.export.filter.ExportJobInput;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 /**
- * POST /api/ai/confirm 请求体（确认门的人工决策）。
+ * POST /api/ai/confirm 请求体（B3d 版本化决策）。
  *
- * @param runId      进行中那一轮的 runId（SSE {@code confirm_request} 帧携带）
- * @param toolCallId 待决工具调用 id
- * @param approved   true=放行（执行），false=拒绝（不执行、原因回填）
- * @param reason     拒绝原因（放行时可空），经输入归一化后回填给模型
- * @param context    挂起期的最新工作区上下文（<b>可选</b>；旧客户端不带 = 不更新快照）：
- *                   用户在挂起期间可能已在向导里改了步骤/勾选，续跑前按它更新快照，
- *                   由 {@code TaskSlotResolver} 重算槽位。同一套 {@code ContextFieldGate} 消毒。
- * @param input      start_export 确认时用户刚编辑的完整任务配置、筛选值、revision 与指纹；
- *                   由确认门对照服务端 pending/草案复核，不作为直接授权依据。
+ * @param conversationId  会话 id（与 runId 自带会话一致）
+ * @param runId           进行中那一轮的 runId
+ * @param cardId          待决卡 id（B1 PendingCardFact.cardId）
+ * @param decision        APPROVE / REJECT / CANCEL
+ * @param expectedVersion 调用方读到的卡版本；必须为正
+ * @param reason          REJECT/CANCEL 原因（可空）
+ * @param context         挂起期最新工作区上下文（可选）
+ * @param input           start_export 的完整任务配置/筛选值（仅 APPROVE，可空）
  */
-public record ConfirmRequest(@JsonProperty("runId") String runId,
-                             @JsonProperty("toolCallId") String toolCallId, @JsonProperty("approved") Boolean approved,
+public record ConfirmRequest(@JsonProperty("conversationId") String conversationId,
+                             @JsonProperty("runId") String runId,
+                             @JsonProperty("cardId") String cardId,
+                             @JsonProperty("decision") ResumeDecision decision,
+                             @JsonProperty("expectedVersion") Integer expectedVersion,
                              @JsonProperty("reason") String reason,
                              @JsonProperty("context") AiChatRequest.Context context,
                              @JsonProperty("input") ExportJobInput input) {
 
+    public ConfirmRequest {
+        if (expectedVersion == null || expectedVersion <= 0) {
+            throw new IllegalArgumentException("expectedVersion must be positive");
+        }
+    }
+
     @Override
     public String toString() {
-        return "ConfirmRequest[runId=" + this.runId + ", toolCallId=" + this.toolCallId
-                + ", approved=" + this.approved + "]";
+        return "ConfirmRequest[conversationId=" + this.conversationId + ", runId=" + this.runId
+                + ", cardId=" + this.cardId + ", decision=" + this.decision
+                + ", expectedVersion=" + this.expectedVersion + "]";
     }
 }

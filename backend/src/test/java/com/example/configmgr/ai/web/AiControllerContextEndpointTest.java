@@ -12,7 +12,6 @@ import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
-import com.example.configmgr.ai.session.SessionGate;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -46,8 +45,6 @@ class AiControllerContextEndpointTest {
 	private final ChatMemory chatMemory = mock(ChatMemory.class);
 
 	private final ChatMemoryRepository chatMemoryRepository = mock(ChatMemoryRepository.class);
-
-	private final SessionGate sessionGate = mock(SessionGate.class);
 
 	private final RedisAvailability redisAvailability = mock(RedisAvailability.class);
 
@@ -205,8 +202,8 @@ class AiControllerContextEndpointTest {
 
 	@SuppressWarnings("unchecked")
 	private AiController controller(boolean withContext, ContextBreakdownService breakdown, ContextCompactor service) {
-		AiController controller = new AiController(this.availability, provider(), provider(), provider(),
-				this.chatMemory, this.chatMemoryRepository, this.sessionGate, mock(ConfirmGate.class), this.runStore,
+		AiController controller = new AiController(this.availability, provider(),
+				this.chatMemory, this.chatMemoryRepository, mock(ConfirmGate.class), this.runStore,
 				mock(RunRegistry.class), mock(CancellationRegistry.class), this.redisAvailability,
 				mock(ThreadPoolTaskExecutor.class), this.properties, mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));

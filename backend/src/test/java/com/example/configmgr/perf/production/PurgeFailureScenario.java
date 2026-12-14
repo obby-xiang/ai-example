@@ -28,7 +28,6 @@ import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.session.AiSessionPurgeService;
-import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.session.SessionPurgeGuard;
 import com.example.configmgr.ai.session.SessionPurgeGuard;
 import com.example.configmgr.ai.session.SessionPurgePendingStore;
@@ -221,7 +220,6 @@ final class PurgeFailureScenario {
 				}
 			}
 			finally {
-				PurgeScenarioSupport.shutdownGate(fixture.gate);
 			}
 			dataset.state = "measured";
 		}
@@ -324,7 +322,7 @@ final class PurgeFailureScenario {
 	}
 
 	private record PurgeFixture(RunStore runStore, AiSessionPurgeService purge, SessionPurgePendingStore pending,
-			SessionPurgeGuard guard, RedisChatMemoryRepository memory, LeaseService leases, SessionGate gate) {
+			SessionPurgeGuard guard, RedisChatMemoryRepository memory, LeaseService leases) {
 	}
 
 	private static final class PurgeScenarioSupport {
@@ -393,11 +391,10 @@ final class PurgeFailureScenario {
 					support.aiProperties);
 			RedisChatMemoryRepository memory = new RedisChatMemoryRepository(support.redis,
 					new MessageJsonCodec(), support.ttl(), guard);
-			SessionGate gate = new SessionGate(support.redis, support.aiProperties);
-			AiSessionPurgeService purge = new AiSessionPurgeService(support.redis, runStore, gate,
+			AiSessionPurgeService purge = new AiSessionPurgeService(support.redis, runStore,
 					new CancellationRegistry(support.redis, support.aiProperties), memory,
 					guard, pending, support.aiProperties, Duration.ZERO);
-			return new PurgeFixture(runStore, purge, pending, guard, memory, leases, gate);
+			return new PurgeFixture(runStore, purge, pending, guard, memory, leases);
 		}
 
 		static void seed(ProductionSupport support, Manifest.Dataset dataset, PurgeFixture fixture, String sessionId,
@@ -431,17 +428,6 @@ final class PurgeFailureScenario {
 			}
 			if (repository.stagingKeys(sessionId).isEmpty()) {
 				throw new IllegalStateException("production write did not reach staging");
-			}
-		}
-
-		static void shutdownGate(SessionGate gate) {
-			try {
-				java.lang.reflect.Method method = SessionGate.class.getDeclaredMethod("shutdown");
-				method.setAccessible(true);
-				method.invoke(gate);
-			}
-			catch (Exception ex) {
-				throw new IllegalStateException("unable to stop purge session gate", ex);
 			}
 		}
 	}

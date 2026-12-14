@@ -11,7 +11,6 @@ import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.session.AiSessionPurgeService;
-import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.session.SessionPurgeGuard;
 import com.example.configmgr.ai.session.SessionPurgeGuard;
 import com.example.configmgr.ai.session.SessionPurgePendingStore;
@@ -288,7 +287,7 @@ final class PurgeScenarios {
 		RedisChatMemoryRepository memory = new RedisChatMemoryRepository(support.redis,
 				new MessageJsonCodec(), support.ttl(), guard);
 		AiSessionPurgeService purge = new AiSessionPurgeService(support.redis, runStore,
-				new SessionGate(support.redis, support.aiProperties), new CancellationRegistry(support.redis,
+				new CancellationRegistry(support.redis,
 						support.aiProperties), memory, guard, pending,
 				support.aiProperties, Duration.ZERO);
 		return new Fixture(runStore, purge, pending, guard, memory, leases);

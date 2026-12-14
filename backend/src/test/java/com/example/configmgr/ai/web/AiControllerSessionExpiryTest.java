@@ -7,13 +7,10 @@ import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.InputSanitizer;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.ResilientChatService;
-import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
-import com.example.configmgr.ai.run.StartupResumeRunner;
 import com.example.configmgr.ai.session.AiSessionService;
-import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.common.AiStateUnavailableException;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.common.SessionExpiredException;
@@ -47,7 +44,14 @@ class AiControllerSessionExpiryTest {
 
 	private final RedisAvailability redisAvailability = mock(RedisAvailability.class);
 
-	private final SessionGate sessionGate = mock(SessionGate.class);
+	private final com.example.configmgr.ai.fact.ConversationFactStore facts =
+			mock(com.example.configmgr.ai.fact.ConversationFactStore.class);
+
+	private final com.example.configmgr.ai.run.ClaimCoordinator claims =
+			mock(com.example.configmgr.ai.run.ClaimCoordinator.class);
+
+	private final com.example.configmgr.ai.run.ClaimToken claim = new com.example.configmgr.ai.run.ClaimToken(
+			"owner-expiry", 1L, java.time.Instant.now().plusSeconds(60));
 
 	private final RunStore runStore = mock(RunStore.class);
 
@@ -66,19 +70,21 @@ class AiControllerSessionExpiryTest {
 	void setUp() {
 		ObjectProvider<ResilientChatService> chatProvider = mock(ObjectProvider.class);
 		when(chatProvider.getIfAvailable()).thenReturn(this.chatService);
-		ObjectProvider<ResumeService> resumeProvider = mock(ObjectProvider.class);
-		ObjectProvider<StartupResumeRunner> startupProvider = mock(ObjectProvider.class);
 		when(this.availability.isAvailable()).thenReturn(true);
 		when(this.availability.code()).thenReturn("AI_AVAILABLE");
 		when(this.redisAvailability.isAvailable()).thenReturn(true);
 		when(this.runRegistry.of(anyString())).thenReturn(mock(SseChatEmitter.class));
-		this.controller = new AiController(this.availability, chatProvider, resumeProvider, startupProvider,
-				mock(ChatMemory.class), mock(ChatMemoryRepository.class), this.sessionGate, mock(ConfirmGate.class),
+		this.controller = new AiController(this.availability, chatProvider,
+				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(ConfirmGate.class),
 				this.runStore, this.runRegistry, mock(CancellationRegistry.class), this.redisAvailability,
 				this.executor, new AiProperties(), mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));
 		ReflectionTestUtils.setField(this.controller, "inputSanitizer", new InputSanitizer());
 		ReflectionTestUtils.setField(this.controller, "aiSessionService", this.sessionService);
+		ReflectionTestUtils.setField(this.controller, "conversationFactStore", this.facts);
+		ReflectionTestUtils.setField(this.controller, "claimCoordinator", this.claims);
+		when(this.claims.tryClaim(any())).thenReturn(java.util.Optional.of(this.claim));
+		when(this.claims.release(any(), any())).thenReturn(true);
 	}
 
 	@Test
@@ -90,7 +96,7 @@ class AiControllerSessionExpiryTest {
 
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.GONE);
 		assertThat(response.getBody().toString()).contains("SESSION_EXPIRED").contains("NEW_SESSION");
-		verify(this.sessionGate, never()).acquire(anyString(), anyString());
+		verify(this.claims, never()).tryClaim(any());
 		verify(this.runRegistry, never()).of(anyString());
 		verify(this.executor, never()).execute(any(Runnable.class));
 	}
@@ -103,7 +109,7 @@ class AiControllerSessionExpiryTest {
 				new AiChatRequest("1001", "继续", null, null, null, null, null, null, true));
 
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
-		verify(this.sessionGate, never()).acquire(anyString(), anyString());
+		verify(this.claims, never()).tryClaim(any());
 	}
 
 	@Test
@@ -111,7 +117,7 @@ class AiControllerSessionExpiryTest {
 		this.controller.chat(new AiChatRequest("1001", "你好", null, null, null, null, null, null, null));
 
 		verifyNoInteractions(this.sessionService);
-		verify(this.sessionGate).acquire(anyString(), anyString());
+		verify(this.claims).tryClaim(any());
 	}
 
 	@Test
@@ -173,7 +179,7 @@ class AiControllerSessionExpiryTest {
 
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.GONE);
 		assertThat(response.getBody().toString()).contains("SESSION_PURGED");
-		verify(this.sessionGate, never()).acquire(anyString(), anyString());
+		verify(this.claims, never()).tryClaim(any());
 	}
 
 }

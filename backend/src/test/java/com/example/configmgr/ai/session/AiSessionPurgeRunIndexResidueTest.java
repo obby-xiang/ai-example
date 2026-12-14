@@ -56,8 +56,6 @@ class AiSessionPurgeRunIndexResidueTest {
 
 	private final AiProperties properties = new AiProperties();
 
-	private final SessionGate gate = mock(SessionGate.class);
-
 	private static final String RUN_A = TestRunIds.of(SESSION_A, "a");
 
 	private static final String RUN_B = TestRunIds.of(SESSION_A, "b");
@@ -82,7 +80,7 @@ class AiSessionPurgeRunIndexResidueTest {
 	private final RedisChatMemoryRepository memory = new RedisChatMemoryRepository(this.fake.redis, this.codec,
 			Duration.ofHours(24), this.guard);
 
-	private final AiSessionPurgeService service = new AiSessionPurgeService(this.fake.redis, this.store, this.gate,
+	private final AiSessionPurgeService service = new AiSessionPurgeService(this.fake.redis, this.store,
 			this.cancellations, this.memory, this.guard,
 			this.pendingStore, this.properties, Duration.ZERO);
 
@@ -91,7 +89,6 @@ class AiSessionPurgeRunIndexResidueTest {
 	@BeforeEach
 	void setUp() {
 		this.identity = RequestContextUtils.useContext(ALICE.tenantId(), ALICE.userId());
-		when(this.gate.currentRunId(anyString())).thenReturn(null);
 		when(this.cancellations.keyFor(anyString())).thenAnswer(invocation -> "ai:cancel:test:" + invocation.getArgument(0));
 		when(this.cancellations.cancelState(anyString()))
 			.thenReturn(CancellationRegistry.CancelState.CANCELLED);
@@ -461,7 +458,7 @@ class AiSessionPurgeRunIndexResidueTest {
 	// ── 种子 ────────────────────────────────────────────────────────────────
 
 	private AiSessionPurgeService serviceWith(RunStore runStore) {
-		return new AiSessionPurgeService(this.fake.redis, runStore, this.gate, this.cancellations, this.memory,
+		return new AiSessionPurgeService(this.fake.redis, runStore, this.cancellations, this.memory,
 				this.guard, this.pendingStore, this.properties, Duration.ZERO);
 	}
 

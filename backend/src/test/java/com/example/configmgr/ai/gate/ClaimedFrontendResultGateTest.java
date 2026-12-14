@@ -2,9 +2,15 @@ package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.config.AiJsonUtils;
 import com.example.configmgr.ai.config.AiProperties;
+import com.example.configmgr.ai.fact.ConversationFactStore;
+import com.example.configmgr.ai.fact.FakeFactRedis;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.ClaimCoordinator;
 import com.example.configmgr.ai.run.FakeLeaseRedis;
+import com.example.configmgr.ai.run.FakeRenewScheduler;
+import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.PendingToolCall;
+import com.example.configmgr.ai.run.RecoveryCoordinator;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
@@ -17,8 +23,12 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 
@@ -58,13 +68,26 @@ class ClaimedFrontendResultGateTest {
 
 	private final AiProperties properties = new AiProperties();
 
-	private final RunStore store = new RunStore(this.fake.redis, this.properties);
+	private final LeaseService leases = new LeaseService(this.fake.redis, this.properties,
+			new FakeRenewScheduler(), "inst-claimed");
+
+	private final RunStore store = new RunStore(this.fake.redis, this.properties, this.leases);
+
+	private final FakeFactRedis factFake = new FakeFactRedis();
+
+	private final ConversationFactStore facts = new ConversationFactStore(this.factFake.redis, this.properties,
+			Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC));
+
+	private final ClaimCoordinator claimCoordinator = new ClaimCoordinator(this.leases, this.facts,
+			System::currentTimeMillis);
 
 	private final RunRegistry registry = mock(RunRegistry.class);
 
 	private final SseChatEmitter emitter = mock(SseChatEmitter.class);
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
+
+	private final RecoveryCoordinator recoveryCoordinator = mock(RecoveryCoordinator.class);
 
 	private final ToolActivityBeacon beacon = mock(ToolActivityBeacon.class);
 
@@ -75,8 +98,9 @@ class ClaimedFrontendResultGateTest {
 	private RequestContextUtils.SafeCloseable identity;
 
 	@BeforeEach
-	void setUp() throws Exception {
+	void setUp() {
 		this.identity = RequestContextUtils.useContext(1L, 101L);
+		this.facts.create(SESSION_ID, Instant.parse("2026-01-01T00:00:00Z"));
 		this.runId = TestRunIds.of(SESSION_ID, "claim-gate-" + UUID.randomUUID());
 		seedSuspendedRun();
 		when(this.registry.of(this.runId)).thenReturn(this.emitter);
@@ -85,8 +109,24 @@ class ClaimedFrontendResultGateTest {
 			.thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any(Runnable.class))).thenReturn(() -> {
 		});
+		when(this.recoveryCoordinator.executeContinuation(anyString(), anyString(), any(), anyString()))
+			.thenReturn(com.example.configmgr.ai.run.RecoveryExecutionResult.of("CONTINUED", null, SESSION_ID,
+					this.runId));
 		this.gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
-				List.of());
+				List.of(), null, this.leases, (task, delay) -> () -> {
+				});
+		this.gate.setClaimCoordinator(this.claimCoordinator);
+		ReflectionTestUtils.setField(this.gate, "recoveryCoordinator", this.recoveryCoordinator);
+	}
+
+	@Test
+	void acceptedResultTriggersRecoveryContinuationOnce() {
+		claimWon();
+		ConfirmGate.Submission submission = submitResult(CLAIMANT, TOKEN);
+
+		assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+		verify(this.recoveryCoordinator, times(1)).executeContinuation(eq(SESSION_ID), eq(this.runId),
+				eq(RecoveryCoordinator.ContinuationCause.FRONTEND_RESULT), anyString());
 	}
 
 	@AfterEach
@@ -112,10 +152,10 @@ class ClaimedFrontendResultGateTest {
 		assertThat(stored.getResultText()).isEqualTo(RESULT);
 		assertThat(this.store.decisionOf(this.runId, CALL_ID)).startsWith(PendingToolCall.FRONTEND_RESULT + "|");
 		assertThat(claimValueOf()).isEqualTo(RUN_EPOCH + "|" + CLAIMANT + "|" + TOKEN);
-		// 轻装配无续跑通路：续跑判定必须真实呈现（而不是被吞），派发本体的行为未改。
+		// B3d：用户/前端决策不再在写路径自动派发续跑；continuation 由 confirmed 前端结果/超时单独触发。
 		assertThat(submission.resumeTrigger()).isNotNull();
 		assertThat(submission.resumeTrigger().triggered()).isFalse();
-		assertThat(submission.resumeTrigger().outcome()).isEqualTo("NO_RESUME_SERVICE");
+		assertThat(submission.resumeTrigger().outcome()).isEqualTo("NOT_APPLICABLE");
 	}
 
 	@Test

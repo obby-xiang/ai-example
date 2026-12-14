@@ -17,7 +17,6 @@ import com.example.configmgr.ai.observe.SettlementObservationStore;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
 import com.example.configmgr.ai.run.ResilientChatService;
-import com.example.configmgr.ai.run.RunParkedException;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
@@ -405,55 +404,6 @@ class CancelLedgerConformanceTest {
 
 		assertThat(endsFor("c-backend-cancelled")).as("BACKEND 不在取消侧的结算集合里").isEmpty();
 		assertThat(endsFor("c-confirm-cancelled")).as("CONFIRM 照常结一条").hasSize(1);
-	}
-
-	/**
-	 * <b>R1-A：已批准、尚未认领/执行时被停止</b> ⇒ 条目必须从 {@code APPROVED} 收敛为
-	 * {@code CANCELLED}（{@code outcome=cancelled}/{@code code=RUN_CANCELLED}/{@code executed=false}），
-	 * 工具<b>绝不执行</b>，且该 toolCallId <b>恰 1 条</b> end。
-	 *
-	 * <p>缺陷形态：`cancelPendings` 只碰 {@code PENDING}，批准后的条目留在 {@code APPROVED}；
-	 * 取消侧只结 {@code CANCELLED} ⇒ 这张卡既没被执行、也没有结算行，`APPROVED` 还会让下一次
-	 * 续跑（若取消标志丢失/被清）把它执行掉。真正的工具保护在 {@code ResumeService} 的执行前
-	 * {@code cancelStateOutcome}（本例不驱动续跑，故工具必然未执行），本条锁的是**收敛与结算**。
-	 */
-	@Test
-	void approvedButNeverClaimedIsCancelledAndSettledExactlyOnce() {
-		this.properties.getPark().setEnabled(true);
-		seedPreRun();
-		stubConfirmTool();
-		SettlementObservationStore observations = new SettlementObservationStore();
-		ConfirmGate gate = parkedGate(observations);
-		this.service.setParkSettlement(gate);
-		SpToolCallingManager manager = manager(gate, observations);
-		// 决策守卫的写入判据同样是"调用方改副本、库内原值复核"（真实 Redis 往返语义）；
-		// 浅引用替身下 guard 复核读到已被调用方改成 APPROVED 的同一对象，会误判为非 PENDING。
-		this.store.setDeepCopyPending(true);
-
-		// 1) 首轮 park 一张确认卡：tool_start 已前移公布，条目 PENDING，请求帧已发出
-		assertThatThrownBy(() -> manager.executeToolCalls(prompt(PRE_RUN), response(PRE_CALL, "start_import")))
-			.isInstanceOf(RunParkedException.class);
-		// 2) 用户批准：决策落库为 APPROVED，仍未认领、未执行
-		assertThat(gate.submitDecision(PRE_RUN, PRE_CALL, true, "批准").outcome())
-			.isEqualTo(ConfirmGate.Outcome.ACCEPTED);
-		PendingToolCall approved = this.store.pending(PRE_RUN, PRE_CALL);
-		assertThat(approved.getStatus()).isEqualTo(PendingToolCall.APPROVED);
-		assertThat(approved.isExecuted()).as("复现前提：批准 ≠ 已执行").isFalse();
-
-		// 3) 执行方认领之前，用户按停止
-		this.service.cancelParked(PRE_RUN);
-
-		// 4) 条目可靠收敛（不是继续挂着 APPROVED）+ 恰一条取消语义的 end
-		PendingToolCall cancelled = this.store.pending(PRE_RUN, PRE_CALL);
-		assertThat(cancelled.getStatus()).as("已批准但未认领的条目必须收敛为 CANCELLED").isEqualTo(PendingToolCall.CANCELLED);
-		assertThat(cancelled.effectiveOutcome()).isEqualTo(ToolOutcome.CANCELLED);
-		assertThat(cancelled.effectiveCode()).isEqualTo(ToolOutcome.CODE_RUN_CANCELLED);
-		assertThat(cancelled.isExecuted()).isFalse();
-		List<String> ends = endsFor(PRE_CALL);
-		assertThat(ends).as("取消收尾必须给这张卡补上唯一一条结算行").hasSize(1);
-		assertThat(ends.get(0)).contains("outcome=cancelled")
-			.contains("code=RUN_CANCELLED")
-			.contains("executed=false");
 	}
 
 	/**

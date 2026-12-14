@@ -56,19 +56,20 @@ class CancelledRunFinalizerIdentityTest {
 	private final MessageJsonCodec codec = new MessageJsonCodec();
 
 	@Test
-	void handOffAndItsRetryRunCancelFinalizeUnderTheRecordIdentity() throws Exception {
+	void cancelFinalizeUsesStopAndKeepsBoundedRetry() throws Exception {
 		seedSuspendedRun();
-		ResumeService resumeService = mock(ResumeService.class);
+		RecoveryCoordinator coordinator = mock(RecoveryCoordinator.class);
 		List<TenantUser> observed = new CopyOnWriteArrayList<>();
-		// 第一次让收尾"这拍没落定"（触发有界重试），第二次成功 —— 两条路径都必须看到记录身份。
-		when(resumeService.cancelConfirmed(eq(RUN_ID))).thenAnswer(invocation -> {
+		// 第一次让收尾"这拍没落定"（触发有界重试），第二次成功 —— 两条路径都必须走 stop。
+		when(coordinator.stop(eq(RUN_ID))).thenAnswer(invocation -> {
 			observed.add(RequestContextUtils.currentOrNull());
-			return observed.size() == 1 ? ResumeService.CancelFinalize.PERSIST_DENIED
-					: ResumeService.CancelFinalize.FINALIZED;
+			return observed.size() == 1
+					? RecoveryExecutionResult.of("UNAVAILABLE", "PERSIST_DENIED", SESSION_ID, RUN_ID)
+					: RecoveryExecutionResult.of("CANCELLED", null, SESSION_ID, RUN_ID);
 		});
 		@SuppressWarnings("unchecked")
-		ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
-		when(provider.getIfAvailable()).thenReturn(resumeService);
+		ObjectProvider<RecoveryCoordinator> provider = mock(ObjectProvider.class);
+		when(provider.getIfAvailable()).thenReturn(coordinator);
 
 		List<Runnable> scheduled = new ArrayList<>();
 		ScheduledExecutorService retryExecutor = mock(ScheduledExecutorService.class);

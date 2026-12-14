@@ -10,7 +10,6 @@ import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.ResilientChatService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
-import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.task.entity.Task;
 import com.example.configmgr.task.service.TaskService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -81,8 +80,6 @@ class AiControllerHistoryPayloadTest {
 	/** B1 事实存储：/history 的唯一读源；每个用例按消息序列 seed。 */
 	private final com.example.configmgr.ai.run.B1TestFactStore facts =
 			new com.example.configmgr.ai.run.B1TestFactStore();
-
-	private final SessionGate sessionGate = mock(SessionGate.class);
 
 	private final RedisAvailability redisAvailability = mock(RedisAvailability.class);
 
@@ -528,8 +525,8 @@ class AiControllerHistoryPayloadTest {
 		when(taskService.findAll()).thenReturn(List.of());
 
 		AiController controller = controller(this.availability);
-		ReflectionTestUtils.setField(controller, "resultViewProviders",
-				List.of(new ListTasksResultViewProvider(taskService, new AiProperties())));
+		ReflectionTestUtils.setField(controller, "historyResultViewResolver",
+				new HistoryResultViewResolver(List.of(new ListTasksResultViewProvider(taskService, new AiProperties()))));
 		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
 
 		ToolResponseMessage ok = ToolResponseMessage.builder()
@@ -572,8 +569,8 @@ class AiControllerHistoryPayloadTest {
 		when(taskService.findAll()).thenReturn(List.of(renamedToday));
 
 		AiController controller = controller(this.availability);
-		ReflectionTestUtils.setField(controller, "resultViewProviders",
-				List.of(new ListTasksResultViewProvider(taskService, new AiProperties())));
+		ReflectionTestUtils.setField(controller, "historyResultViewResolver",
+				new HistoryResultViewResolver(List.of(new ListTasksResultViewProvider(taskService, new AiProperties()))));
 		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
 
 		String historicalText = "- #7 [IMPORT] 当时的标题 步骤:PRECHECK 状态:ACTIVE\n"
@@ -608,8 +605,8 @@ class AiControllerHistoryPayloadTest {
 		when(taskService.findAll()).thenReturn(List.of());
 
 		AiController controller = controller(this.availability);
-		ReflectionTestUtils.setField(controller, "resultViewProviders",
-				List.of(new ListTasksResultViewProvider(taskService, new AiProperties())));
+		ReflectionTestUtils.setField(controller, "historyResultViewResolver",
+				new HistoryResultViewResolver(List.of(new ListTasksResultViewProvider(taskService, new AiProperties()))));
 		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
 
 		ToolResponseMessage ok = ToolResponseMessage.builder()
@@ -631,8 +628,8 @@ class AiControllerHistoryPayloadTest {
 		TaskService taskService = mock(TaskService.class);
 		when(taskService.findAll()).thenReturn(List.of());
 		AiController controller = controller(this.availability);
-		ReflectionTestUtils.setField(controller, "resultViewProviders",
-				List.of(new ListTasksResultViewProvider(taskService, new AiProperties())));
+		ReflectionTestUtils.setField(controller, "historyResultViewResolver",
+				new HistoryResultViewResolver(List.of(new ListTasksResultViewProvider(taskService, new AiProperties()))));
 		MockMvc mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
 
 		ToolResponseMessage failed = ToolResponseMessage.builder()
@@ -884,8 +881,8 @@ class AiControllerHistoryPayloadTest {
 	}
 
 	private AiController controller(AiAvailability availability) {
-		AiController built = new AiController(availability, provider(), provider(), provider(), this.chatMemory,
-				this.chatMemoryRepository, this.sessionGate, mock(ConfirmGate.class), this.runStore,
+		AiController built = new AiController(availability, provider(), this.chatMemory,
+				this.chatMemoryRepository, mock(ConfirmGate.class), this.runStore,
 				mock(RunRegistry.class), mock(CancellationRegistry.class), this.redisAvailability,
 				mock(ThreadPoolTaskExecutor.class), displayProperties(), mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));

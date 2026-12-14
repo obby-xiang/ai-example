@@ -33,8 +33,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 		"spring.datasource.url=jdbc:h2:mem:ai-config-empty;DB_CLOSE_DELAY=-1",
 		// 显式清空 env key（覆盖 application.yml 的 ${AI_API_KEY:...} 占位）
 		"spring.ai.openai.api-key=",
-		"app.ai.config.reload-interval=0s",
-		"app.ai.resume.on-startup=false" })
+		"app.ai.config.reload-interval=0s" })
 class AiConfigUnavailableSpringTest {
 
 	@Autowired
@@ -96,14 +95,15 @@ class AiConfigUnavailableSpringTest {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.success").value(true))
 			.andExpect(jsonPath("$.data").isEmpty());
+	}
 
-		// 2026-10-30 身份边界修复：startup-resume 两个入口纳入身份边界（缺头 400），
-		// 它报告的/触发的都只是当前身份的轮次；这里仍走到"AI 不可用"分支，响应体不变。
+	@Test
+	void removedStartupResumeEndpointsReturn404() throws Exception {
 		this.mockMvc.perform(get("/api/ai/startup-resume").header("X-Tenant-Id", "1").header("X-User-Id", "101"))
-			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.success").value(true))
-			.andExpect(jsonPath("$.data.scanned").value(false))
-			.andExpect(jsonPath("$.data.reason").value("AI_UNAVAILABLE"));
+			.andExpect(status().isNotFound());
+		this.mockMvc
+			.perform(post("/api/ai/startup-resume/scan").header("X-Tenant-Id", "1").header("X-User-Id", "101"))
+			.andExpect(status().isNotFound());
 	}
 
 }

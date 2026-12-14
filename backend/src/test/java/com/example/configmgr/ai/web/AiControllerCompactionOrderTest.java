@@ -8,7 +8,6 @@ import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
-import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.job.service.JobWatchdog;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -71,8 +70,8 @@ class AiControllerCompactionOrderTest {
     }
 
     private static AiController controller() {
-        return new AiController(mock(AiAvailability.class), provider(), provider(), provider(),
-                mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class),
+        return new AiController(mock(AiAvailability.class), provider(),
+                mock(ChatMemory.class), mock(ChatMemoryRepository.class),
                 mock(ConfirmGate.class), mock(RunStore.class), mock(RunRegistry.class),
                 mock(CancellationRegistry.class), mock(RedisAvailability.class),
                 mock(ThreadPoolTaskExecutor.class), new AiProperties(), mock(Environment.class),

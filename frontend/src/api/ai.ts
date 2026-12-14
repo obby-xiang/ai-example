@@ -283,14 +283,6 @@ export function frontendToolClaim(request: FrontendToolClaimRequest): Promise<Fr
     return post<FrontendToolClaimAck>('/ai/frontend-tool-claim', request)
 }
 
-export function resumeRun(runId: string): Promise<{
-    resumed: boolean
-    historyComplete?: boolean
-    reason?: string
-}> {
-    return post(`/ai/runs/${encodeURIComponent(runId)}/resume`, undefined)
-}
-
 export const aiApi = {
     createSession,
     tenantUsers,
@@ -308,7 +300,6 @@ export const aiApi = {
     uiSnapshot,
     reissueFrontendToolRequests,
     frontendToolClaim,
-    resumeRun,
     feedbackSubmit,
     sessionStatus
 }

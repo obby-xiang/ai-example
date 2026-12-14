@@ -6,7 +6,6 @@ import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.PendingToolCall;
-import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.SseChatEmitter;
@@ -17,7 +16,6 @@ import com.example.configmgr.ai.tenant.TenantUser;
 import com.example.configmgr.ai.tool.AiContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -36,16 +34,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * <b>交棒兜底路径也必须按记录身份登记续租</b>。
- *
- * <h2>被钉住的缺陷</h2>
- * {@code ConfirmGate#handOffLease} 在"租约键形不认得"（{@code runIdFromLeaseKey} 返回 {@code null}）
- * 时退回两参 {@code markDriving(lease)}。两参重载把<b>调用线程</b>的当前身份当成记录身份，
- * 而身份定键的键面（快照/待决/租约）要求"记录身份"：恢复型入口（交棒线程由续跑池/挂起池承载）
- * 上常常没有身份 ⇒ 续租回调以空身份执行 ⇒ 读 legacy 键 ⇒ 判"驱动者已不在" ⇒ 提前还租。
- *
- * <p>本条路径没有可靠的存活判据（键形不认得），所以判据仍是恒真；要修的是<b>身份来源</b>：
- * 用 {@code recordIdentityNow(runId)} 显式取记录身份，三参登记，不读线程。
+ * 确认门在无身份线程上的入口拒绝：{@code awaitDecision} 不得在缺身份时进入等待。
  */
 class ConfirmGateHandOffIdentityTest {
 
@@ -77,62 +66,21 @@ class ConfirmGateHandOffIdentityTest {
 
 	private final ConfirmGate gate;
 
-	@SuppressWarnings("unchecked")
 	ConfirmGateHandOffIdentityTest() {
-		ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
 		this.gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
-				List.of(), provider, Runnable::run, this.leases, this.retry);
+				List.of(), Runnable::run, this.leases, this.retry);
 	}
 
 	@Test
-	void anonymousWaiterIsRejectedBeforeLatchRegistration() {
+	void anonymousWaiterIsRejectedBeforePark() {
 		seedSuspendedUnderRecordIdentity();
 
 		assertThat(RequestContextUtils.currentOrNull()).as("前置：本线程无身份").isNull();
 		org.assertj.core.api.Assertions.assertThatThrownBy(
 				() -> this.gate.awaitDecision(RUN_ID, pendingEntry()))
-			.as("无身份不得登记闸门（LocalRunKey 身份分段的前置拒绝）")
+			.as("无身份不得进入等待（LocalRunKey 身份分段的前置拒绝）")
 			.isInstanceOf(IllegalStateException.class)
 			.hasMessageContaining("identity");
-		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
-				RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId())) {
-			assertThat(this.gate.hasActiveLatch(RUN_ID)).as("被拒绝的等待不得留下闸门").isFalse();
-		}
-	}
-
-	@Test
-	void handOffOnAnUnrecognisedLeaseKeyRegistersRenewalWithTheRecordIdentity() throws Exception {
-		seedSuspendedUnderRecordIdentity();
-		// 键形不认得的租约（不是本类拼的键）：交棒只能退回"无存活判据"的兜底分支。
-		LeaseService.Lease lease = new LeaseService.Lease("ai:lease:opaque:" + RUN_ID, 11L, "inst-a", false);
-		when(this.leases.acquireFenced(anyString(), anyString(), any(Duration.class), isNull()))
-			.thenReturn(new LeaseService.AcquireResult(LeaseService.AcquireOutcome.ACQUIRED, lease));
-		when(this.registry.of(RUN_ID)).thenReturn(this.emitter);
-		when(this.cancellations.cancelState(RUN_ID)).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
-		when(this.cancellations.onCancel(eq(RUN_ID), any())).thenReturn(() -> {
-		});
-
-		// 等待线程按记录身份进入（生产：流线程必带身份）；交棒仍必须用记录身份登记续期。
-		Thread waiter = new Thread(() -> {
-			try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
-					RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId())) {
-				this.gate.awaitDecision(RUN_ID, pendingEntry());
-			}
-		}, "handoff-identity-record");
-		waiter.setDaemon(true);
-		waiter.start();
-		awaitLatchRegistered(RUN_ID);
-
-		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
-				RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId())) {
-			this.gate.submitDecision(RUN_ID, TOOL_CALL_ID, true, "同意");
-		}
-		waiter.join(5_000L);
-		assertThat(waiter.isAlive()).as("决策到达后等待方退出").isFalse();
-		assertThat(RequestContextUtils.currentOrNull()).as("调用线程不得残留身份").isNull();
-
-		verify(this.leases).markDriving(same(lease), isNull(), eq(RECORD_IDENTITY));
-		verify(this.leases, never()).markDriving(any(LeaseService.Lease.class), any(BooleanSupplier.class));
 	}
 
 	// ───────────────────────── helpers ─────────────────────────
@@ -160,17 +108,6 @@ class ConfirmGateHandOffIdentityTest {
 		pending.setKind(PendingToolCall.KIND_CONFIRM);
 		pending.setStatus(PendingToolCall.PENDING);
 		return pending;
-	}
-
-	private void awaitLatchRegistered(String runId) throws InterruptedException {
-		// 闸门键按身份分段：查询侧以该轮记录身份观测（等待线程本身仍是在无身份下创建的）。
-		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(
-				RECORD_IDENTITY.tenantId(), RECORD_IDENTITY.userId())) {
-			for (int i = 0; i < 300 && !this.gate.hasActiveLatch(runId); i++) {
-				Thread.sleep(10L);
-			}
-			assertThat(this.gate.hasActiveLatch(runId)).as("等待侧闸门已登记").isTrue();
-		}
 	}
 
 	/** 一次性延迟重试的替身（本用例不涉及真实等待）。 */

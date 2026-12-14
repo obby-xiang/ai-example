@@ -6,13 +6,12 @@ import com.example.configmgr.ai.config.ProviderRuntime;
 import com.example.configmgr.ai.conformance.FrameContract;
 import com.example.configmgr.ai.conformance.FrameWire;
 import com.example.configmgr.ai.conformance.InMemoryRunStore;
-import com.example.configmgr.ai.gate.SpToolCallingManager;
+import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.session.AiSessionService;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ContextBuilder;
 import com.example.configmgr.ai.tool.ToolRegistry;
-import com.example.configmgr.ai.tool.ToolResultLimiter;
 import com.example.configmgr.ai.web.AiChatRequest;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
@@ -28,7 +27,6 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.metadata.ChatGenerationMetadata;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import reactor.core.publisher.Flux;
 
 import java.util.ArrayList;
@@ -89,7 +87,26 @@ class FirstTurnDriveOwnershipTest {
 	private final LeaseService otherInstance = new LeaseService(this.fake.redis, this.properties,
 			new FakeRenewScheduler(), "inst-b");
 
-	private final InMemoryRunStore store = new InMemoryRunStore();
+	private final InMemoryRunStore store = new InMemoryRunStore() {
+		@Override
+		public RunSnapshot createWithTurnId(String turnId, String runId, String sessionId,
+				com.example.configmgr.ai.tool.AiContext context,
+				List<org.springframework.ai.chat.messages.Message> history,
+				MessageJsonCodec codec, Long providerId, String modelId, RunSnapshot.FrozenParams frozen,
+				java.util.Map<String, Object> requestExtraBody, String clientRequestId, String requestText,
+				long turnStartedAtMs, String reasoningEffort, boolean reasoningReplayEnabled) {
+			RunSnapshot snapshot = create(runId, sessionId, context, history, codec, providerId, modelId, frozen);
+			snapshot.setTurnId(org.apache.commons.lang3.StringUtils.defaultIfBlank(turnId,
+					java.util.UUID.randomUUID().toString()));
+			snapshot.setClientRequestId(clientRequestId);
+			snapshot.setRequestText(requestText);
+			snapshot.setTurnStartedAtMs(turnStartedAtMs);
+			snapshot.freezeRequestExtraBody(requestExtraBody);
+			snapshot.freezeReasoningPolicies(reasoningEffort, reasoningReplayEnabled);
+			save(snapshot);
+			return snapshot;
+		}
+	};
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
@@ -302,8 +319,6 @@ class FirstTurnDriveOwnershipTest {
 	 * （这里用上游 {@code chatResponse()} 首包那一笔把时间钉住）。预检期间：
 	 * <ol>
 	 * <li>另一实例抢不到这一轮的续跑权（跨实例的唯一接管入口被堵住）；</li>
-	 * <li>同实例的 {@code forceTakeover} 僵尸接管被"驱动还活着"复核驳回（租约可重入，
-	 *     光靠持租挡不住同实例）；</li>
 	 * <li>整轮只有<b>一次</b>模型调用、<b>一条</b>终帧 —— 没有第二个驱动方。</li>
 	 * </ol>
 	 */
@@ -328,15 +343,7 @@ class FirstTurnDriveOwnershipTest {
 			assertThat(this.store.heldRunEpoch(RUN_ID)).as("预检期本实例持租").isPositive();
 			assertThat(this.otherInstance.tryAcquireFenced(this.store.runLeaseKey(RUN_ID), this.store.fenceKey(RUN_ID),
 					this.properties.getLease().getTtl())).as("预检期另一实例抢不到（僵尸扫描无从接管）").isEmpty();
-
-			ResumeService takeover = new ResumeService(this.store, this.registry, this.codec, this.service,
-					mock(SpToolCallingManager.class), mock(ThreadPoolTaskExecutor.class),
-					this.properties, this.cancellations,
-					mock(ToolResultLimiter.class));
-			ResumeService.ResumeResult result = takeover.resume(RUN_ID, true);
-			assertThat(result.outcome()).as("同实例的僵尸接管必须被'驱动还活着'驳回（否则一轮两个驱动方）")
-				.isEqualTo(ResumeService.Outcome.ALREADY_RUNNING);
-			assertThat(result.body()).containsEntry("reason", "DRIVER_ALIVE_IN_PROCESS");
+			assertContinuationRejectedByHeldClaim();
 
 			preflightRelease.countDown();
 			turn.get(15, TimeUnit.SECONDS);
@@ -353,7 +360,7 @@ class FirstTurnDriveOwnershipTest {
 	}
 
 	@Test
-	void legacyModeKeepsLocalDriverRegisteredUntilTheTurnEndsAndBlocksZombieTakeover() throws Exception {
+	void legacyModeKeepsLocalDriverRegisteredUntilTheTurnEnds() throws Exception {
 		this.properties.getResume().setZombieAge(java.time.Duration.ZERO);
 		this.store.useLeaseFacility(null);
 		CountDownLatch modelEntered = new CountDownLatch(1);
@@ -370,15 +377,7 @@ class FirstTurnDriveOwnershipTest {
 					() -> this.service.chat(RUN_ID, new AiChatRequest(SESSION_ID, "你好", null, null, null, null, null, null, null), out));
 			assertThat(modelEntered.await(10, TimeUnit.SECONDS)).isTrue();
 			assertThat(this.service.isDriving(RUN_ID)).as("legacy 模型期间必须保留本地驱动登记").isTrue();
-
-			ResumeService takeover = new ResumeService(this.store, this.registry, this.codec, this.service,
-					mock(SpToolCallingManager.class), mock(ThreadPoolTaskExecutor.class),
-					this.properties, this.cancellations,
-					mock(ToolResultLimiter.class));
-			ResumeService.ResumeResult result = takeover.resume(RUN_ID, true);
-			assertThat(result.outcome()).as("legacy 活跃首轮不得被僵尸复核重复驱动")
-				.isEqualTo(ResumeService.Outcome.ALREADY_RUNNING);
-			assertThat(result.body()).containsEntry("reason", "DRIVER_ALIVE_IN_PROCESS");
+			assertContinuationRejectedByHeldClaim();
 
 			releaseModel.countDown();
 			turn.get(15, TimeUnit.SECONDS);
@@ -487,6 +486,32 @@ class FirstTurnDriveOwnershipTest {
 		when(this.streamSpec.chatResponse()).thenReturn(Flux.just(chunk("好了"), terminal()));
 		when(this.chatModel.stream(any(org.springframework.ai.chat.prompt.Prompt.class)))
 			.thenAnswer(invocation -> this.streamSpec.chatResponse());
+	}
+
+	/**
+	 * 新的单飞入口：会话 claim 已被本进程的在飞首轮持有 ⇒ continuation 只能得到 CLAIM_HELD，
+	 * 不得再驱动一次（替代已删除的旧僵尸接管入口）。
+	 */
+	private void assertContinuationRejectedByHeldClaim() {
+		ConversationFactStore facts = mock(ConversationFactStore.class);
+		when(facts.ownerAccess(SESSION_ID)).thenReturn(ConversationFactStore.OwnerAccess.OWNED);
+		ClaimCoordinator claims = new ClaimCoordinator(this.leases, facts, System::currentTimeMillis);
+		ClaimToken held = claims.tryClaim(new ClaimRequest(SESSION_ID, RUN_ID, "first-turn", "owner-drive"))
+			.orElseThrow();
+		try {
+			ResilientChatService chat = mock(ResilientChatService.class);
+			RecoveryCoordinator coordinator = new RecoveryCoordinator(facts, this.store,
+					new RecoveryViewMapper(), RecoveryViewMapper.NO_RESULT_VIEW, claims,
+					mock(com.example.configmgr.ai.gate.SpToolCallingManager.class), chat);
+			RecoveryExecutionResult result = coordinator.executeContinuation(SESSION_ID, RUN_ID,
+					RecoveryCoordinator.ContinuationCause.FRONTEND_RESULT, "dispatch-ownership");
+			assertThat(result.outcome()).as("首轮仍在 RUNNING ⇒ continuation 前置即拒绝，不得再驱动")
+				.isEqualTo("NOT_SUSPENDED");
+			verify(chat, never()).driveResumed(anyString(), anyString(), any(), any(), any());
+		}
+		finally {
+			claims.release(SESSION_ID, held);
+		}
 	}
 
 	private static ChatResponse chunk(String text) {

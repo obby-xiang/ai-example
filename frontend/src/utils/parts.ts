@@ -1016,6 +1016,11 @@ export function applyFrameToParts(message: ChatMessage, frame: SseFrame): void {
         kind2: 'CONFIRM',
         status: 'pending',
         args: frame.args,
+        // 实时首张卡的 B1 卡事实随帧落段；缺失时不产生键，恢复通道仍可后续补齐。
+        ...(typeof frame.cardId === 'string' && frame.cardId !== '' ? { cardId: frame.cardId } : {}),
+        ...(typeof frame.cardVersion === 'number' && frame.cardVersion > 0
+          ? { cardVersion: frame.cardVersion }
+          : {}),
         atMs: toSafeEpochMs(frame.atMs) ?? undefined,
         // H1 预检摘要（可选增量）：仅帧带该字段时落段 —— 旧帧不产生 undefined 键，
         // 已落段的预检摘要也不会被后续无该字段的帧抹掉。

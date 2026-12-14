@@ -54,7 +54,7 @@ import java.util.function.BooleanSupplier;
  * （它们的 epoch 不参与 fencing）；</li>
  * <li><b>续</b>（{@link #renew}）与<b>放</b>（{@link #release}）：Lua 内 {@code GET} 比对
  * {@code <epoch>|<owner>} 后再 {@code PEXPIRE} / {@code DEL}。这正是
- * {@code ResumeService#releaseResumeLock}（GET → Java 比对 → DEL）缺陷的根治点：
+ * 旧 {@code GET → Java 比对 → DEL} 释放缺陷的根治点：
  * 比对与删除之间租约可能已过期并被别的实例重抢，非原子实现会<b>删掉别人的租约</b>；</li>
  * <li><b>不可确认</b>：Redis 不可用时 {@code tryAcquire} 返回 {@link AcquireOutcome#UNAVAILABLE}
  * 并让 {@code leaseOk=false}，保留与 HELD_ELSEWHERE 的可区分语义；消费者必须失败关闭，
@@ -1474,8 +1474,7 @@ public class LeaseService {
      * <ul>
      * <li>{@link #isHeld} 是对账口径（{@code ToolUnknownReconciler} / {@code ToolResourceLocks}）：
      *     "锁还在不在"只影响文案，失败按"没有锁"降级，不抛；</li>
-     * <li>本方法是<b>判死口径</b>（{@code AiController#isDeadRound} /
-     *     {@code StartupResumeRunner#deadWithoutDriver}）：调用方的错误方向是"并发双跑"，
+     * <li>本方法是<b>判死口径</b>（{@code AiController#isDeadRound} / 启动扫描）：调用方的错误方向是"并发双跑"，
      *     "读不出来"必须能被 catch 成"可能有人持有"（fail-closed）。吞异常的 {@code false}
      *     会让一次 MOVED/TRYAGAIN/单节点故障把仍有租约的活轮判死并接管。</li>
      * </ul>

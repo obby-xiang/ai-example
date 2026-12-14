@@ -11,7 +11,8 @@ import com.example.configmgr.ai.run.ClientRequestRegistry;
 import com.example.configmgr.ai.run.CreateTaskDraftStore;
 import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.PendingToolCall;
-import com.example.configmgr.ai.run.ResumeService;
+import com.example.configmgr.ai.run.RecoveryCoordinator;
+import com.example.configmgr.ai.run.RecoveryExecutionResult;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SessionActivityRenewal;
@@ -457,7 +458,7 @@ class AiSessionPurgeServiceTest {
 		seedRun(RUN_A, SESSION_A, RunSnapshot.RUNNING);
 		seedPending(RUN_A, "call-a");
 		seedMemory(SESSION_A);
-		when(this.fixture.gate.currentRunId(SESSION_A)).thenReturn(RUN_A);
+		this.fixture.store.markSessionCurrent(SESSION_A, RUN_A);
 
 		AiSessionPurgeService.PurgeResult first = this.fixture.service.purge(SESSION_A, "test");
 
@@ -508,7 +509,7 @@ class AiSessionPurgeServiceTest {
 	 * {@code deferred}，而 {@code ai:purge:pending} 无 TTL ⇒ <b>会话永久 410 且删不掉</b>。
 	 *
 	 * <h2>本批口径</h2>
-	 * 已确认取消（旗标存在）的活跃 run 调既有 {@link ResumeService#cancelConfirmed(String)}
+	 * 已确认取消（旗标存在）的活跃 run 调 {@link RecoveryCoordinator#stop(String)}
 	 * （抢租约 + 校验取消事实 + 按归档终帧幂等，绝不驱动模型）；收敛成终态后按既有路径删键。
 	 */
 	@Test
@@ -516,35 +517,53 @@ class AiSessionPurgeServiceTest {
 		seedRun(RUN_A, SESSION_A, RunSnapshot.RUNNING);
 		seedPending(RUN_A, "call-a");
 		seedMemory(SESSION_A);
-		when(this.fixture.gate.currentRunId(SESSION_A)).thenReturn(RUN_A);
+		this.fixture.store.markSessionCurrent(SESSION_A, RUN_A);
 
-		ResumeService resume = mock(ResumeService.class);
-		when(resume.cancelConfirmed(RUN_A)).thenAnswer(invocation -> {
-			// 复刻 cancelConfirmed 的可判定后果：取消事实成立 ⇒ 快照落 CANCELLED（终帧归档判据另测）。
+		RecoveryCoordinator coordinator = mock(RecoveryCoordinator.class);
+		when(coordinator.stop(RUN_A)).thenAnswer(invocation -> {
+			// 复刻 stop 的可判定后果：run 落 CANCELLED（卡收口另测）。
 			writeSnapshot(RUN_A, SESSION_A, RunSnapshot.CANCELLED);
-			return ResumeService.CancelFinalize.FINALIZED;
+			return RecoveryExecutionResult.of("CANCELLED", null, SESSION_A, RUN_A);
 		});
-		wireResumeService(this.fixture.service, resume);
+		wireRecoveryCoordinator(this.fixture.service, coordinator);
 
 		AiSessionPurgeService.PurgeResult result = this.fixture.service.purge(SESSION_A, "test");
 
 		assertThat(result.deferred()).as("无驱动方的取消轮不得再被当成活跃 run 延后").isEmpty();
 		assertThat(result.complete()).as("取消收尾落终态后，销毁必须能完成（不再永久重试）").isTrue();
-		verify(resume).cancelConfirmed(RUN_A);
+		verify(coordinator).stop(RUN_A);
 		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.runKey(RUN_A));
 		assertThat(this.fixture.fake.strings).doesNotContainKey(this.fixture.store.pendingKey(RUN_A));
 	}
 
+	@Test
+	void purgeCancelFinalizeUsesStopWithoutSessionGate() throws Exception {
+		seedRun(RUN_A, SESSION_A, RunSnapshot.RUNNING);
+		seedPending(RUN_A, "call-gate-free");
+		seedMemory(SESSION_A);
+
+		RecoveryCoordinator coordinator = mock(RecoveryCoordinator.class);
+		when(coordinator.stop(RUN_A)).thenAnswer(invocation -> {
+			writeSnapshot(RUN_A, SESSION_A, RunSnapshot.CANCELLED);
+			return RecoveryExecutionResult.of("CANCELLED", null, SESSION_A, RUN_A);
+		});
+		wireRecoveryCoordinator(this.fixture.service, coordinator);
+
+		AiSessionPurgeService.PurgeResult result = this.fixture.service.purge(SESSION_A, "test");
+
+		assertThat(result.complete()).isTrue();
+		verify(coordinator).stop(RUN_A);
+	}
+
 	/**
-	 * 装配"取消收尾窄入口"；旧实现没有这条接线时保持未注入 —— 上面的用例随后必须因
-	 * "活跃 run 被延后、销毁不 complete"而红（RED 证据见交付报告）。
+	 * 装配取消收尾协调器；未注入时上面的用例必须因"活跃 run 被延后、销毁不 complete"而红。
 	 */
-	private static void wireResumeService(AiSessionPurgeService service, ResumeService resume) {
+	private static void wireRecoveryCoordinator(AiSessionPurgeService service, RecoveryCoordinator coordinator) {
 		if (org.springframework.util.ReflectionUtils.findField(AiSessionPurgeService.class,
-				"resumeServiceProvider") != null) {
-			ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
-			when(provider.getIfAvailable()).thenReturn(resume);
-			ReflectionTestUtils.setField(service, "resumeServiceProvider", provider);
+				"recoveryCoordinatorProvider") != null) {
+			ObjectProvider<RecoveryCoordinator> provider = mock(ObjectProvider.class);
+			when(provider.getIfAvailable()).thenReturn(coordinator);
+			ReflectionTestUtils.setField(service, "recoveryCoordinatorProvider", provider);
 		}
 	}
 
@@ -566,7 +585,7 @@ class AiSessionPurgeServiceTest {
 	// ── 会话→runId 索引：枚举只信本会话索引 ─────────────────────────────────
 
 	private AiSessionPurgeService serviceWithStore(RunStore runStore) {
-		return new AiSessionPurgeService(this.fixture.fake.redis, runStore, this.fixture.gate,
+		return new AiSessionPurgeService(this.fixture.fake.redis, runStore,
 				this.fixture.cancellations, this.fixture.memory,
 				this.fixture.guard, this.fixture.pendingStore, this.fixture.properties,
 				Duration.ZERO);
@@ -753,7 +772,7 @@ class AiSessionPurgeServiceTest {
 		seedRun(RUN_A, SESSION_A, RunSnapshot.RUNNING);
 		seedPending(RUN_A, "call-a");
 		seedMemory(SESSION_A);
-		when(this.fixture.gate.currentRunId(SESSION_A)).thenReturn(RUN_A);
+		this.fixture.store.markSessionCurrent(SESSION_A, RUN_A);
 
 		AiSessionPurgeService.PurgeResult first = this.fixture.service.purge(SESSION_A, "test");
 		String firstPurgeId = this.fixture.pendingStore.current(SESSION_A).purgeId();
@@ -1406,8 +1425,6 @@ class AiSessionPurgeServiceTest {
 
 		final AiProperties properties = new AiProperties();
 
-		final SessionGate gate = mock(SessionGate.class);
-
 		final CancellationRegistry cancellations;
 
 		final SessionPurgeGuard guard;
@@ -1437,11 +1454,10 @@ class AiSessionPurgeServiceTest {
 			this.memory = new RedisChatMemoryRepository(this.fake.redis, new MessageJsonCodec(),
 					Duration.ofHours(24), this.guard);
 
-			when(this.gate.currentRunId(anyString())).thenReturn(null);
 			this.cancellations = org.mockito.Mockito.spy(
 					new CancellationRegistry(this.fake.redis, this.properties));
 
-			this.service = new AiSessionPurgeService(this.fake.redis, this.store, this.gate, this.cancellations,
+			this.service = new AiSessionPurgeService(this.fake.redis, this.store, this.cancellations,
 					this.memory, this.guard, this.pendingStore,
 					this.properties, Duration.ZERO);
 		}

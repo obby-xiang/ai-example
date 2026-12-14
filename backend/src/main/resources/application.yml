@@ -21,7 +21,8 @@ spring:
     virtual:
       # 禁用虚拟线程：全局翻转 ⇒ 业务 @Async（作业执行）
       # 与 AI 运行时都跑平台线程：作业侧见 config/AsyncConfig（有界池 4/8 + 队列 200），
-      # AI 侧见 ai/exec/AiExecutorConfig（挂起专用有界池，饱和 503 SUSPEND_POOL_SATURATED）。
+      # AI 侧见 ai/exec/AiExecutorConfig（AI 运行/恢复驱动有界池；首轮饱和 503 SUSPEND_POOL_SATURATED，
+      # 恢复 drive 缺失/饱和按 UNAVAILABLE 有界重试）。
       enabled: false
 
   messages:
@@ -211,7 +212,8 @@ app:
       # 长任务（作业型工具）不支持 opt-in 免超时。
       exec-timeout: 120s
     suspend:
-      # 挂起专用有界平台线程池（DC-12 禁虚拟线程）；容量即挂起并发上限，队列为 0 ⇒ 饱和快速失败 503
+      # AI 运行/恢复驱动有界平台线程池（DC-12 禁虚拟线程）；统一 park 下人工等待不占用本池，
+      # 容量约束同时执行的 AI 驱动数；队列为 0 ⇒ 首轮饱和 503、恢复 drive 缺失/饱和 UNAVAILABLE 有界重试。
       pool-size: 20
     resilience:
       # 双超时 + 有界重试 + 总预算（run/StreamWatchdog）。
@@ -233,10 +235,6 @@ app:
       total-budget: 300s
       max-tool-steps: 25
     resume:
-      # N3/N8：应用启动自动续跑（扫描 RunStore 后自动 resume）。
-      # 仅续"已有人类结论/无外部输入需求"的轮次；仍 PENDING 的确认门/前端工具一律跳过（不绕开人审）。
-      on-startup: true
-      startup-delay: 8s
       # R1-09：僵尸判据只看"最后一条非心跳业务帧"（RunStore#lastActivityAtMs），心跳不得掩盖卡死。
       #   阈值必须 >= 两类合法静默的最大值 + zombie-margin：
       #   exec-timeout 120s（工具跑着时无业务帧）/ inter-event-timeout 90s。
@@ -245,56 +243,28 @@ app:
       #   锚点/帧 atMs 是出帧节点墙钟：多实例部署须保证 NTP，偏差远小于 zombie-margin。
       zombie-age: 180s
       zombie-margin: 60s
-      max-on-startup: 10
-      # 扫描单飞（启动/运行期/手工共用一套，带续租）：
-      #   系统面（启动扫描 + 运行期兜底）共用 ai:lock:resume-scan；手工扫描按调用身份记
-      #   （ai:lock:resume-scan:<tenantId>:<userId>）—— 只处理当前身份，也不被别人的手工扫描挡住。
-      #   扫描期间由续租调度保持；本 TTL 只约束"持锁实例死掉后多久别人能接手"。
-      scan-lease-ttl: 60s
-      # 启动错峰：startup-delay 之后再加 [0, 本值] 的有界随机抖动（实现侧封顶 60s），
-      #   避免多实例滚动发布时同拍抢扫描单飞。只影响"什么时候扫"，不影响 zombie-age。
-      startup-jitter: 5s
-      # 单拍扫描的尝试上界（含失败；取消收尾/到期收敛/续跑每次动作算一次，且不小于 max-on-startup）。
-      #   产出预算仍是 max-on-startup；公平性靠轮转起点（下一拍从上一拍停下的位置之后开始）。
-      scan-max-attempts: 20
-      # 批次8B（Task 12 Step 3）：运行期低频死轮扫描。
-      #   启动扫描每实例只跑一拍；此后"进程死在模型调用中间 / 决策已落库却没人执行 / 重挂自愈那一下抖动"
-      #   都会留下无人推进的 RUNNING/SUSPENDED 轮到下次重启。打开后按间隔扫一拍，判据与启动扫描同一份：
-      #   候选 = ResumeService#listRunsForRecovery()，活/死 = RunLiveness.isDead（租约 + 本进程活订阅 + 业务活动锚点），
-      #   窗口 = 上面 zombie-age（180s，**不因本键缩短**）。终态（DONE/FAILED/CANCELLED）不复活，
-      #   仍 PENDING 的外部项不碰（不绕开人审）。间隔只决定"多久看一眼"，不影响判死。
-      #   关掉 = 只保留启动扫描与重挂自愈；同步入口 sweep() 仍可直接驱动。
-      runtime-sweep-enabled: true
-      runtime-sweep-interval: 120s
-      # T3-6a：死卡兜底的"轻量执行器"（确认门 woke=false 且快照 SUSPENDED 时触发续跑）。
-      # 容量小 + 队列有界 + 饱和拒绝：resume 内部还会向挂起池提交一次，同池提交即嵌套占用。
+      # 续跑触发池：只做持久化结算与有界派发，实际 drive 交 aiRunExecutor（不跑模型）。
+      # 容量小 + 队列有界 + 饱和拒绝；执行器缺失或饱和返回 UNAVAILABLE（DRIVE_EXECUTOR_UNAVAILABLE），
+      # 由触发侧有界重试，不做同步回退。不得与 aiRunExecutor 合并（恢复入口会再提交 drive）。
       trigger-pool-size: 2
       trigger-queue-capacity: 16
     # ── 人工等待 park ────────────────────────────────────────────
     # 确认门 / generative_form / 上传交接这类"等人或等前端"的等待：
     #   请求帧发出 + 本轮订阅收流（B1）之后，**不再驻留工作线程**，也不心跳/续租/看门狗等待 ——
-    #   await 用内部挂起控制信号结束本次执行，交还驱动租约与会话门；
-    #   Redis 快照/pending/req/decided/帧归档 = 合法恢复状态；决策/回灌到达后由 ResumeService 重建执行。
-    # 代码缺省 false、本文件 true 是**刻意不一致**（同 app.ai.resume.on-startup 的纪律）：
-    #   直接 new AiProperties() 的非 Spring/单测装配保持"阻塞等待"的既有语义（大量 gate/tools 用例
-    #   以"决策 → 等待方继续执行"为前提）；生产（Spring 装配）走 park。
+    #   await 用内部挂起控制信号结束本次执行，交还驱动租约与会话 claim；
+    #   Redis 快照/pending/req/decided/帧归档 = 合法恢复状态；决策/回灌到达后由恢复入口重建执行。
+    # 代码缺省 false 仅为字段初值，不表示存在非 Spring 阻塞等待分支；
+    # 当前生产与测试装配统一走 park，等待不驻留工作线程。
     park:
       enabled: true
-      # 续跑池饱和 / 会话门被另一轮占着时的有界重派发（决策已落库 ⇒ 不能停在"已决无人执行"）。
+      # 续跑执行器饱和 / 会话 claim 被另一轮占着时的有界重派发（决策已落库 ⇒ 不能停在"已决无人执行"）。
       # I3：必须覆盖一次正常轮的收尾窗口（total-budget 300s），固定 500ms×3（1.5s）等于"批准了但永久不执行"。
       # 指数退避：2s→4s→…→30s 封顶，15 次 = 2+4+8+16+30×11 ≈ 360s（覆盖 300s + 60s 余量；
       # 10 次只有 210s，短于轮预算本身）；用尽只 ERROR 留痕，卡保持 SUSPENDED，
-      # 下一次触发（决策/重挂/启动扫描）重新计数。
+      # 下一次触发（决策/重挂）重新计数。
       max-dispatch-retries: 15
       dispatch-retry-delay: 2s
       dispatch-retry-max-delay: 30s
-    session:
-      lock:
-        # 会话锁的有效期：这是**互斥窗口上界**，不是"轮上限"——
-        #   轮预算 = app.ai.resilience.total-budget(300s)；锁 TTL 约束的是"持锁进程死后多久别人能接管"，
-        #   由 watchdog(30s) 续期、轮终态主动释放，两者无等式关系。
-        ttl: 10m
-        watchdog: 30s
     # ── 代码缺省键（本文件**不显式写出**：值取 @ConfigurationProperties 字段初值；改键须同改出处）──
     # 键                                  缺省值  出处（backend/src/main/java/.../ai/config/AiProperties.java）
     # app.ai.lease.ttl                     30s     Lease#ttl   续跑权有效期 = 续租间隔 ×3

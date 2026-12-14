@@ -36,7 +36,7 @@ describe('HITL 请求按挂起归属携带工作区上下文（可选字段）',
       selectedDefs: []
     })
 
-    await confirm({ runId: 'r-1', toolCallId: 'c-1', approved: true }, owner(42))
+    await confirm({ conversationId: 'conv-1', runId: 'r-1', cardId: 'c-1', decision: 'APPROVE', expectedVersion: 1 }, owner(42))
 
     const [path, body] = post.mock.calls[0] as unknown as [string, Record<string, unknown>]
     expect(path).toBe('/ai/confirm')
@@ -66,7 +66,7 @@ describe('HITL 请求按挂起归属携带工作区上下文（可选字段）',
     const workspace = useWorkspaceStore()
     workspace.enterPage({ pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'PRECHECK', taskId: 7 })
 
-    await confirm({ runId: 'r-a', toolCallId: 'c-a', approved: true }, owner(42))
+    await confirm({ conversationId: 'conv-a', runId: 'r-a', cardId: 'c-a', decision: 'APPROVE', expectedVersion: 1 }, owner(42))
 
     const [, body] = post.mock.calls[0] as unknown as [string, Record<string, unknown>]
     expect(body.context).toBeUndefined()
@@ -86,7 +86,7 @@ describe('HITL 请求按挂起归属携带工作区上下文（可选字段）',
     const workspace = useWorkspaceStore()
     workspace.enterPage({ pageId: 'import', page: 'import', taskType: 'IMPORT', step: 'PRECHECK', taskId: 7 })
 
-    await confirm({ runId: 'r-unknown', toolCallId: 'c-unknown', approved: true }, {
+    await confirm({ conversationId: 'conv-u', runId: 'r-unknown', cardId: 'c-unknown', decision: 'APPROVE', expectedVersion: 1 }, {
       workspaceOwnerEvidence: { known: false, taskId: null }
     } as any)
 
@@ -98,7 +98,7 @@ describe('HITL 请求按挂起归属携带工作区上下文（可选字段）',
     const workspace = useWorkspaceStore()
     workspace.enterPage({ pageId: 'export', page: 'export', taskType: 'EXPORT', step: 'SELECT_DEFS', taskId: 42 })
 
-    await confirm({ runId: 'r-create', toolCallId: 'c-create', approved: true }, owner(null))
+    await confirm({ conversationId: 'conv-c', runId: 'r-create', cardId: 'c-create', decision: 'APPROVE', expectedVersion: 1 }, owner(null))
 
     const [, body] = post.mock.calls[0] as unknown as [string, Record<string, unknown>]
     expect((body.context as Record<string, unknown>).taskId).toBe('42')
@@ -113,7 +113,7 @@ describe('HITL 请求按挂起归属携带工作区上下文（可选字段）',
     })
     expect(evidence).toEqual({ known: true, taskId: '42' })
 
-    await confirm({ runId: 'r-a', toolCallId: 'c-a', approved: true }, {
+    await confirm({ conversationId: 'conv-a', runId: 'r-a', cardId: 'c-a', decision: 'APPROVE', expectedVersion: 1 }, {
       workspaceOwnerEvidence: evidence
     } as any)
 

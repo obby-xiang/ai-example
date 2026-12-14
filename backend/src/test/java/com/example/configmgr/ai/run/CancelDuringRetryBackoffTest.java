@@ -568,7 +568,7 @@ class CancelDuringRetryBackoffTest {
 	/** 真实交棒器（生产同款：{@link CancelledRunFinalizer#finalizeMonitor} 条带化、per-run 恒定）。 */
 	private CancelledRunFinalizer newFinalizer() {
 		@SuppressWarnings("unchecked")
-		ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
+		ObjectProvider<RecoveryCoordinator> provider = mock(ObjectProvider.class);
 		return new CancelledRunFinalizer(provider, Runnable::run, this.properties);
 	}
 

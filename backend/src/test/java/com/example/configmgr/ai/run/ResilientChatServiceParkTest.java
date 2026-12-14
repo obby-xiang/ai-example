@@ -44,7 +44,7 @@ import static org.mockito.Mockito.when;
  * 不把快照写成终态。
  *
  * <p>为什么不能按普通异常处理：那会把"合法的挂起态（等人）"变成"这一轮失败了"，
- * 决策到达后 ResumeService 的重建依据（SUSPENDED + pending）就没了。
+ * 决策到达后 RecoveryCoordinator 的重建依据（SUSPENDED + pending）就没了。
  *
  * <p>证红：把 {@code runAttempts} 里的 park 分支删掉 ⇒ 本用例变成 error 帧 + FAILED（红）。
  */

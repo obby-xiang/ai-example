@@ -8,7 +8,6 @@ import com.example.configmgr.ai.form.GenerativeFormRules;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
-import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.TestRunIds;
@@ -30,7 +29,6 @@ import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.model.tool.ToolExecutionResult;
-import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.List;
 import java.util.Map;
@@ -184,9 +182,8 @@ class GenerativeFormSchemaRejectSilenceTest {
 	// ── 桩与辅助 ────────────────────────────────────────────────────────────
 
 	private SpToolCallingManager manager() {
-		ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
 		ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
-				List.of(), provider, Runnable::run, null, ToolExecutionExecutors.retryScheduler());
+				List.of(), Runnable::run, null, ToolExecutionExecutors.retryScheduler());
 		return SpToolCallingManagerTestFactory.create(this.store, this.registry, gate, this.toolRegistry,
 				mock(MessageJsonCodec.class), this.beacon, this.cancellations,
 				new ToolResultLimiter(this.properties), List.of((FrontendToolGuard) this.guard),

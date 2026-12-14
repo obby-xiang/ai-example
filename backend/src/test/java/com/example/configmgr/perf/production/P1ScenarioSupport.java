@@ -13,7 +13,6 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.LeaseService;
-import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.config.AppProperties;
@@ -236,17 +235,6 @@ final class P1ScenarioSupport {
 
 	static RunStore runStore(ProductionSupport support, AiProperties properties, LeaseService leases) {
 		return new RunStore(support.redis, properties, leases);
-	}
-
-	static ResumeService resumeService(ProductionSupport support, RunStore store, AiProperties properties) {
-		return resumeService(support, store, properties, support.redis);
-	}
-
-	static ResumeService resumeService(ProductionSupport support, RunStore store, AiProperties properties,
-			StringRedisTemplate redis) {
-		CancellationRegistry cancellations = new CancellationRegistry(redis, properties);
-		return new ResumeService(store, null, new MessageJsonCodec(), null, null, null,
-				properties, cancellations, null);
 	}
 
 	static AiAvailability available() {

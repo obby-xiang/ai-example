@@ -28,7 +28,7 @@ import java.util.concurrent.TimeUnit;
  * <li><b>队列容量 0</b>：池满即拒绝，而不是排队 —— 形态为
  * {@code ThreadPoolExecutor(..., SynchronousQueue, AbortPolicy)}，语义是"快速失败"
  * （排队会让请求在无上限时长里等一个不知何时到来的槽位）；</li>
- * <li>拒绝由 {@code AiController}/{@code ResumeService} 转成 <b>503
+ * <li>拒绝由 {@code AiController}/{@code RecoveryCoordinator} 转成 <b>503
  * {@code SUSPEND_POOL_SATURATED}</b>（503 = 全局挂起容量用尽；与
  * <b>409</b> 会话并发区分：409 = 同一 sessionId 已有轮次）。</li>
  * </ul>
@@ -207,7 +207,7 @@ public class AiExecutorConfig {
 
     /**
      * 续跑触发的<b>轻量执行器</b>：承载 {@code ConfirmGate} 的
-     * "死卡兜底 → ResumeService.resume"动作，让 HTTP 线程（{@code POST /api/ai/confirm}）立即返回。
+     * "死卡兜底 → RecoveryCoordinator.execute"动作，让 HTTP 线程（{@code POST /api/ai/confirm}）立即返回。
      *
      * <h2>为什么必须独立于挂起池</h2>
      * {@code resume} 内部还会再向挂起池（{@code aiRunExecutor}）提交一次真正的驱动任务；

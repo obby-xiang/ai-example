@@ -7,7 +7,6 @@
  * - S3 compacting 心跳接受字符串 elapsedMs；
  * - S4 历史 decidedAt / 快照 claimedAtMs 接受字符串；
  * - S6 /history 的字符串 total / revision 严格归一；
- * - S7 AiHealth 会话锁计数按字符串；
  * - S8 @Version 字段按字符串；
  * - S35 exportFilterPendingOf 保留超 2^53 的 revision 十进制串。
  */
@@ -19,7 +18,7 @@ import { useAiStore } from '@/stores/ai'
 import { exportFilterPendingOf } from '@/utils/blocks'
 import { reasoningElapsedMs } from '@/utils/parts'
 import { installIdentityFixture } from './ai-identity-fixture'
-import type { AiHealth, ReasoningPart, ToolPart } from '@/types/ai'
+import type { ReasoningPart, ToolPart } from '@/types/ai'
 import type { SseFrame } from '@/types/sse'
 import type { ConfigDataRow, ConfigStagingRow } from '@/types/data'
 import type { Task, TaskFile } from '@/types/task'
@@ -179,14 +178,6 @@ describe('前端 Long 数值契约', () => {
     expect(store.historyTotal).toBe(42)
     expect(store.historyOffset).toBe(40)
     expect(store.historyRevision).toBe('17')
-  })
-
-  it('S7：AiHealth 会话锁计数按 Long 字符串契约', () => {
-    const health: Pick<AiHealth, 'sessionLockRenewals' | 'sessionLockLost'> = {
-      sessionLockRenewals: '0',
-      sessionLockLost: '12'
-    }
-    expect(health).toEqual({ sessionLockRenewals: '0', sessionLockLost: '12' })
   })
 
   it('S8：Task / TaskFile / ConfigDataRow / ConfigStagingRow 的 @Version 按 Long 字符串契约', () => {

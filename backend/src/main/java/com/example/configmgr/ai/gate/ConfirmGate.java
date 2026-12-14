@@ -1,18 +1,21 @@
 package com.example.configmgr.ai.gate;
 
 import com.example.configmgr.ai.config.AiProperties;
-import com.example.configmgr.ai.form.ExportStartForm;
 import com.example.configmgr.ai.form.GenerativeFormRules;
 import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.observe.SettlementObservationStore;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.CancelledRunFinalizer;
+import com.example.configmgr.ai.run.ClaimCoordinator;
+import com.example.configmgr.ai.run.ClaimRequest;
+import com.example.configmgr.ai.run.ClaimToken;
 import com.example.configmgr.ai.run.DispatchRetryBackoff;
 import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.PendingToolCall;
-import com.example.configmgr.ai.run.ReplyLanguage;
-import com.example.configmgr.ai.run.ResumeService;
+import com.example.configmgr.ai.run.RecoveryCoordinator;
+import com.example.configmgr.ai.run.RecoveryExecutionResult;
+import com.example.configmgr.ai.run.RunIds;
 import com.example.configmgr.ai.run.RunParkedException;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
@@ -23,43 +26,35 @@ import com.example.configmgr.ai.tenant.LocalRunKey;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
-import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.AiToolNames;
 import com.example.configmgr.ai.tool.FrontendToolGuard;
 import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.common.AiStateUnavailableException;
-import com.example.configmgr.common.ErrorBodyFactory;
-import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.export.filter.ExportFilterDraftStore;
-import com.example.configmgr.export.filter.ExportJobInput;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
-import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
-import java.util.Locale;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -92,7 +87,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * {@link ToolActivityBeacon#gateWaitMs}）。
  *
  * <h2>状态在哪、唤醒在哪（硬规范①）</h2>
- * 决策状态一律先写 Redis（{@link RunStore}），进程内的 {@link Latch} 只承担"唤醒"职责 ——
+ * 决策状态一律先写 Redis（{@link RunStore}），进程内不再持有唤醒闸门 —— 未决等待始终 park。
  * 因此跨进程决策（旧实例已死、新实例续跑）也能被可靠发现：等待循环在心跳节拍上重新读 Redis，
  * 而不是只等本地闸门。SP-02 §5.2 原文即"外部输入只写 Redis，再唤醒同进程的门"。
  * <b>S5c-6 补充</b>：三件事的次序固定为 <b>落库 → 发回执帧 → 唤醒</b>（且同一把锁内），
@@ -132,13 +127,13 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 两道闸门都<b>按工具名自认领</b>（{@code supports}），本类对具体工具名零知识。
  *
  * <h2>续跑权 fencing（B23L1 批②b）</h2>
- * 多实例下"谁在等这张卡 / 谁能推进这一轮"必须有<b>跨进程</b>的答案，进程内的 {@code latches}
+ * 多实例下"谁在等这张卡 / 谁能推进这一轮"必须有<b>跨进程</b>的答案，进程内不保存等待状态。
  * 与提交锁（{@link #submitLockFor(String)} 的 run 条带）都只是实例内事实。两条接线的落点：
  * <ul>
  * <li><b>等待方持租</b>（{@link #await}）：进入挂起等待即抢 {@code ai:lease:run:{c:<escaped-cid>}:<runId>}，
  * 心跳按 {@code lease.renew-interval} 续租；决策到达时<b>交棒不释放</b>（原循环接手驱动），
  * 取消/中断/前端超时等"本轮不驱动"的出口才释放（epoch scoped，错 epoch 不删别人的租约）；</li>
- * <li><b>触发方抢租</b>（{@link #maybeTriggerResume}）：死卡兜底派发前先抢同一把租约，
+ * <li><b>触发方抢租</b>：死卡兜底派发前先抢同一把租约，抢不到就不派发并排队重试；
  * 抢不到就<b>不派发</b>（{@code LEASE_HELD_ELSEWHERE}）+ 排一次延迟重试 —— 决策本身早已落库，
  * "续跑没派出去"不是请求失败；</li>
  * <li><b>决策 guard</b>（{@code ai:decided:} 的 {@code HSETNX}）：两个实例并发提交同一张卡时
@@ -181,50 +176,36 @@ public class ConfirmGate {
     private final List<FrontendToolGuard> frontendGuards;
 
     /**
-     * 续跑服务的<b>惰性</b>引用（T3-6a 第 4 方案解环①）。
-     *
-     * <p>依赖环 {@code ConfirmGate → ResumeService → SpToolCallingManager → ConfirmGate} 在 R4 诊断里
-     * 是硬事实，Spring 默认拒绝构造器环。故此处只持 {@link ObjectProvider}（与
-     * {@code AiController} 同一先例），在<b>触发时</b>才 {@code getIfAvailable()} ——
-     * 无 key 的降级装配下返回 null，本类静默跳过（AI 不可用时本就不存在续跑）。
+     * B3d-g2：结算胜者的唯一 continuation 入口。字段注入保持既有构造器与用例签名不变。
      */
-    private final ObjectProvider<ResumeService> resumeServiceProvider;
+    @Autowired(required = false)
+    private RecoveryCoordinator recoveryCoordinator;
+
+    /**
+     * 会话单飞 claim（B3d claim gate 旁路修复）：前端结果与 dismiss 的决策写必须在真实 claim
+     * 之下完成。缺失（未装配）时失败关闭 —— 不得退化成 lease-only 写口。
+     */
+    private ClaimCoordinator claimCoordinator;
+
+    /**
+     * 可选注入会话 claim。字段注入保持既有构造器与用例签名不变；生产上下文由
+     * {@code ConversationFactConfig} 提供的 {@link ClaimCoordinator} Bean 注入。
+     */
+    @Autowired(required = false)
+    public void setClaimCoordinator(ClaimCoordinator claimCoordinator) {
+        this.claimCoordinator = claimCoordinator;
+    }
 
     /**
      * 续跑触发的<b>轻量执行器</b>（T3-6a / A9）。
      *
-     * <p>为什么不能用 {@code suspendExecutor}：{@code ResumeService#resume} 内部
+     * <p>为什么不能用 {@code suspendExecutor}：{@code RecoveryCoordinator#execute} 内部
      * <b>还会再向 suspendExecutor 提交一次</b>（真正的驱动任务），在 suspendExecutor 的线程里
      * 再提交一次 = 嵌套占用，挂起池容量被同一次续跑吃掉两条线程，饱和时自锁。
      * 故触发动作由本执行器（短任务：一次 Redis 读 + 重建 + 转投）承载，HTTP 线程立即返回。
      */
     private final Executor resumeTriggerExecutor;
 
-    /**
-     * <b>本地键（身份 + runId + toolCallId）</b> → 进程内唤醒闸门（不承载状态）。
-     *
-     * <p>键里带身份：runId 不是跨身份唯一定性，toolCallId 也是模型给的、跨租户可能同形。按裸
-     * {@code runId|toolCallId} 定键会让 A 的等待闸门让 B 被判成"本进程有人在等"
-     * （B 的死卡兜底因此永不触发），B 的 {@code disarm}/{@code signal} 还会命中 A 的闸门。
-     *
-     * <p><b>F8</b>：闸门可以由 {@link #arm} 在 {@code suspended} 帧<b>之前</b>预登记 —— 帧一到前端
-     * 用户就能点击，那条路径上的 {@code signal} 必须能找到闸门；{@link #await} 复用同一把
-     * （{@code computeIfAbsent}），不再无条件新建（新建会丢掉预登记之后、等待之前发生的唤醒）。
-     */
-    private final Map<String, Latch> latches = new ConcurrentHashMap<>();
-
-    /**
-     * {@link #arm} 预登记、尚未被 {@link #await} 消费的键（{@link #disarm} 只回收这些，不误删他人的闸门）。
-     */
-    private final Set<String> armedKeys = ConcurrentHashMap.newKeySet();
-
-    /**
-     * 本地键（身份 + runId）→ 本批挂起的起点（{@link #arm} 置位、{@link #disarm} 清除）。
-     *
-     * <p>用途只有一个：{@code approval_decided.suspendMs}（挂起开始 → 决策）。为什么不落 Redis：
-     * 它是<b>本实例视角</b>的时钟（谁驱动这一轮谁记），跨实例决策读不到时写 {@code -1} 而不是编一个数。
-     */
-    private final Map<String, Long> suspensionStartedAtMs = new ConcurrentHashMap<>();
 
     /**
      * 提交侧互斥的<b>条带数</b>（2 的幂 ⇒ 位与取模；64 条足以覆盖实例内并发，且<b>不按 run 建监视器</b>
@@ -274,18 +255,13 @@ public class ConfirmGate {
      * 时，如果只记一条日志，用户已经批准的卡会停在"已决 + 无人执行"（W-21 就是后者：已结算的前端
      * 工具没有物化路径）。这里按 {@code app.ai.park.max-dispatch-retries} 有界重派发。
      *
-     * <h2>生命周期（唯一允许清零的地方是外部触发入口）</h2>
+     * <h2>生命周期（按 retryKey 精确清理）</h2>
      * <ul>
-     * <li><b>清零</b>：只有<b>外部</b>触发才开新周期并清零 —— {@link #triggerResume} 的
-     *     {@code allowRetry=true} 调用方（决策/放弃/回灌、前端回执到期裁决、重挂自愈对账）。
-     *     这就是既有"下一次明确交互可重新触发"的语义。<b>启动扫描不是</b>这类调用方：
-     *     {@code StartupResumeRunner} 直接调 {@code ResumeService.resume}，不经本入口，也不重置预算；</li>
-     * <li><b>耗尽</b>：{@link #retryDispatch} 到 {@code max+1} 后把计数<b>钉死</b>（不 remove），
-     *     于是同一个周期内的其它链、以及已排期任务的后续拍都看见同一份"已耗尽"，既不新建预算也不
-     *     再排期。耗尽若 remove，晚醒的链会各自拿到一整套新预算（一个周期内 15 × 链数）；</li>
-     * <li><b>不清零</b>：调度器内部的续派（{@code allowRetry=false}）与任何 {@code runResume} 结局
-     *     都不清 —— 否则"有界"只成立到"下一条链醒过来"。代价是计数会留到下一次外部触发（每个
-     *     身份 + runId 一个小 AtomicInteger），这是有意的：宁可多留一行状态，也不要在故障期悄悄续命。</li>
+     * <li><b>共享</b>：同一外部触发周期内的续派共用同一计数，保证最多 3 次（含首次）；</li>
+     * <li><b>耗尽/调度失败</b>：按 {@code retryKey + attempts} 精确 {@code remove}，不把计数永久留在 Map；
+     *     新的外部结算触发经 {@code computeIfAbsent} 得到一份全新的 3 次预算；</li>
+     * <li><b>终态</b>：{@link #clearRunState(String)} 只清<b>当前身份</b>下本 run 的计数；并发替换后的新计数不会被
+     *     旧周期按值删除（{@code remove(key, value)} 的语义）。</li>
      * </ul>
      *
      * <p><b>键 = 身份 + runId</b>（{@link LocalRunKey}）：A 的重派发失败次数不得吃光 B 的同名轮次预算。
@@ -293,8 +269,40 @@ public class ConfirmGate {
     private final Map<String, AtomicInteger> dispatchRetries = new ConcurrentHashMap<>();
 
     /**
+     * RUNNING 期间到达的 continuation 触发：保留到当前驱动 cleanup 后按最新权威状态排空。
+     * 键 = 身份 + runId；值保存最新触发（conversationId/identity/cause）；
+     * {@code dispatchId} 非空表示 UNKNOWN 收尾必须由该原 dispatch 进入补写路径。
+     */
+    private final Map<String, PendingContinuation> pendingContinuations = new ConcurrentHashMap<>();
+
+    private record PendingContinuation(String conversationId, TenantUser identity,
+                                       RecoveryCoordinator.ContinuationCause cause, String lastOutcome,
+                                       String dispatchId) {
+    }
+
+    /**
+     * 已受理、等待真实驱动完成回调的 continuation；DISPATCHED 后只保留它，不记 settled。
+     */
+    private final Map<String, InflightContinuation> inflightContinuations = new ConcurrentHashMap<>();
+
+    private record InflightContinuation(String conversationId, String runId, TenantUser identity,
+                                        RecoveryCoordinator.ContinuationCause cause, String dispatchId,
+                                        AtomicInteger attempts, boolean repairEligible) {
+    }
+
+    /**
+     * 每个 retryKey 最近一次成功安装的 dispatchId（inflight 移除后仍保留到代次收口）。
+     *
+     * <p>定时重试与迟到回调在执行前核验"仍是这个代次"；外部新 dispatch 一旦安装就更新此值，
+     * 旧代次的定时任务/回调因此直接失效，不得再写 pending 或删除新代次预算。
+     */
+    private final Map<String, String> latestDispatchIds = new ConcurrentHashMap<>();
+
+    private static final int MAX_CONTINUATION_ATTEMPTS = 3;
+
+    /**
      * 续跑权租约设施。<b>可为 null</b>：轻装配/单测构造器不注入它 —— 此时走"无租约降级"：
-     * 派发不带租约、由 {@code ResumeService} 的进程内互斥兜底
+     * 派发不带租约、由 {@code RecoveryCoordinator} 的会话 claim 与进程内互斥兜底
      * （单实例仍然正确；跨实例由批②a 的 {@code RunStore} fence 写与认领兜底）。
      *
      * <p>与 {@code RunStore} 注入的是<b>同一个 bean</b>：fence 写（{@code RunStore#save}）读
@@ -349,37 +357,35 @@ public class ConfirmGate {
      */
     public ConfirmGate(RunStore store, RunRegistry registry, AiProperties properties,
                        CancellationRegistry cancellations, ToolActivityBeacon beacon, List<FrontendToolGuard> frontendGuards) {
-        this(store, registry, properties, cancellations, beacon, frontendGuards, null, null, null,
+        this(store, registry, properties, cancellations, beacon, frontendGuards, null, null,
                 (RetryScheduler) null);
     }
 
     /**
      * 轻装配构造（8 参）：有续跑通路、<b>无</b>租约设施 ⇒ 无租约降级
-     * （派发走 {@code resume(runId)}，由 {@code ResumeService} 自抢或进程内互斥）。
+     * （派发走 {@link #continueViaRecovery} → {@code RecoveryCoordinator#executeContinuation}，
+     * 由协调器的会话 claim/写门兜底）。
      */
     public ConfirmGate(RunStore store, RunRegistry registry, AiProperties properties,
                        CancellationRegistry cancellations, ToolActivityBeacon beacon, List<FrontendToolGuard> frontendGuards,
-                       ObjectProvider<ResumeService> resumeServiceProvider,
                        @Qualifier("aiResumeTrigger") Executor resumeTriggerExecutor) {
-        this(store, registry, properties, cancellations, beacon, frontendGuards, resumeServiceProvider,
+        this(store, registry, properties, cancellations, beacon, frontendGuards,
                 resumeTriggerExecutor, null, (RetryScheduler) null);
     }
 
     public ConfirmGate(RunStore store, RunRegistry registry, AiProperties properties,
                        CancellationRegistry cancellations, ToolActivityBeacon beacon, List<FrontendToolGuard> frontendGuards,
-                       ObjectProvider<ResumeService> resumeServiceProvider,
                        @Qualifier("aiResumeTrigger") Executor resumeTriggerExecutor, LeaseService leaseService) {
-        this(store, registry, properties, cancellations, beacon, frontendGuards, resumeServiceProvider,
+        this(store, registry, properties, cancellations, beacon, frontendGuards,
                 resumeTriggerExecutor, leaseService, null, null);
     }
 
     @Autowired
     public ConfirmGate(RunStore store, RunRegistry registry, AiProperties properties,
                        CancellationRegistry cancellations, ToolActivityBeacon beacon, List<FrontendToolGuard> frontendGuards,
-                       ObjectProvider<ResumeService> resumeServiceProvider,
                        @Qualifier("aiResumeTrigger") Executor resumeTriggerExecutor, LeaseService leaseService,
                        @Qualifier("aiResumeLeaseRetryScheduler") ScheduledExecutorService retryExecutor) {
-        this(store, registry, properties, cancellations, beacon, frontendGuards, resumeServiceProvider,
+        this(store, registry, properties, cancellations, beacon, frontendGuards,
                 resumeTriggerExecutor, leaseService, null, retryExecutor);
     }
 
@@ -388,23 +394,21 @@ public class ConfirmGate {
      */
     ConfirmGate(RunStore store, RunRegistry registry, AiProperties properties, CancellationRegistry cancellations,
                 ToolActivityBeacon beacon, List<FrontendToolGuard> frontendGuards,
-                ObjectProvider<ResumeService> resumeServiceProvider, Executor resumeTriggerExecutor,
-                LeaseService leaseService, RetryScheduler retryScheduler) {
-        this(store, registry, properties, cancellations, beacon, frontendGuards, resumeServiceProvider,
+                Executor resumeTriggerExecutor, LeaseService leaseService, RetryScheduler retryScheduler) {
+        this(store, registry, properties, cancellations, beacon, frontendGuards,
                 resumeTriggerExecutor, leaseService, retryScheduler, null);
     }
 
     private ConfirmGate(RunStore store, RunRegistry registry, AiProperties properties, CancellationRegistry cancellations,
                         ToolActivityBeacon beacon, List<FrontendToolGuard> frontendGuards,
-                        ObjectProvider<ResumeService> resumeServiceProvider, Executor resumeTriggerExecutor,
-                        LeaseService leaseService, RetryScheduler retryScheduler, ScheduledExecutorService retryExecutor) {
+                        Executor resumeTriggerExecutor, LeaseService leaseService, RetryScheduler retryScheduler,
+                        ScheduledExecutorService retryExecutor) {
         this.store = store;
         this.registry = registry;
         this.properties = properties;
         this.cancellations = cancellations;
         this.beacon = beacon;
         this.frontendGuards = List.copyOf(CollectionUtils.emptyIfNull(frontendGuards));
-        this.resumeServiceProvider = resumeServiceProvider;
         this.resumeTriggerExecutor = resumeTriggerExecutor;
         this.leaseService = leaseService;
         ScheduledExecutorService effectiveExecutor = retryExecutor;
@@ -449,13 +453,6 @@ public class ConfirmGate {
     }
 
     private ExportFilterDraftStore exportFilterDraftStore;
-
-    private ToolPreflightService preflight;
-
-    @Autowired(required = false)
-    public void setPreflight(ToolPreflightService preflight) {
-        this.preflight = preflight;
-    }
 
     @Autowired(required = false)
     public void setExportFilterDraftStore(ExportFilterDraftStore draftStore) {
@@ -560,73 +557,10 @@ public class ConfirmGate {
     // ── 等待侧（在官方循环内阻塞） ──────────────────────────────────────────
 
     /**
-     * 预登记闸门（F8）：在 {@code saveSuspended} / {@code suspended} 帧<b>之前</b>，把本批将进入等待的
-     * 条目（{@code CONFIRM} 与 {@code FRONTEND}，两者都经 {@link #await} 登记闸门）先登记好。
-     *
-     * <p><b>为什么必须在帧之前</b>：挂起帧一到前端，确认卡就能被点击 —— 用户在"帧已到、等待还没进入"
-     * 的窗口里提交决策时，若闸门尚未登记，{@code signal} 返回 false，死卡兜底会判定"本进程无人等待"
-     * 并派发 {@code ResumeService.resume}，与原循环并发驱动同一轮（重复帧/settle/历史分叉）。
-     *
-     * <p><b>幂等</b>：同 key 多次 arm 复用同一把闸门（{@code computeIfAbsent}）—— 重复登记不能把
-     * 已经发生的唤醒丢掉。未被 {@link #await} 消费的键由 {@link #disarm} 回收。
-     */
-    public void arm(String runId, List<String> toolCallIds) {
-        if (runId == null || toolCallIds == null) {
-            return;
-        }
-        // 挂起起点（AI 日志最小补齐批）：一批多卡时"挂起开始 → 每张卡决策"的间隔各不相同，
-        // 而卡送达 → 决策（waitedMs）只覆盖单张卡。suspendMs 用它当减数。
-        this.suspensionStartedAtMs.putIfAbsent(LocalRunKey.of(runId), System.currentTimeMillis());
-        for (String toolCallId : toolCallIds) {
-            if (toolCallId == null) {
-                continue;
-            }
-            String key = key(runId, toolCallId);
-            this.latches.computeIfAbsent(key, ignored -> new Latch());
-            this.armedKeys.add(key);
-        }
-    }
-
-    /**
-     * 回收 {@link #arm} 预登记但<b>未进入等待</b>的闸门（异常/提前返回路径），防止
-     * {@link #hasActiveLatch} 永远为真而不触发死卡兜底。
-     *
-     * <p><b>幂等</b>：键不存在、已被 {@link #await} 的 {@code finally} 消费、或从未 arm 过，都不报错也不
-     * 误删 —— 只回收仍带"预登记"标记的键。
-     */
-    public void disarm(String runId, List<String> toolCallIds) {
-        if (runId == null || toolCallIds == null) {
-            return;
-        }
-        this.suspensionStartedAtMs.remove(LocalRunKey.of(runId));
-        for (String toolCallId : toolCallIds) {
-            if (toolCallId == null) {
-                continue;
-            }
-            String key = key(runId, toolCallId);
-            if (this.armedKeys.contains(key)) {
-                // F8 收口（M1）：先摘闸门、后摘预登记标记。两步之间到达的 signal 会扑空（woke=false），
-                // 交由死卡兜底续跑恢复；若反过来先摘标记，signal 会命中已无人接力的闸门 ⇒
-                // woke=true 但无驱动，挂起永久卡死。残余窗口方向刻意选可恢复的一侧。
-                Latch latch = this.latches.get(key);
-                if (latch != null) {
-                    this.latches.remove(key, latch);
-                }
-                this.armedKeys.remove(key);
-            }
-        }
-    }
-
-    /**
-     * 本批请求帧是否会在执行循环之前被<b>整批</b>公布（= park 开启）。
-     *
-     * <p>帧序契约要求每张卡先 {@code tool_start} 再 {@code frontend_tool_request}/{@code confirm_request}。
-     * 请求帧被前移时，{@code tool_start} 必须同样前移（见 {@code SpToolCallingManager}）；
-     * 判定统一以本方法为准 —— 单一事实源就是 {@link #publishRequestsForParkedBatch} 的同一条件，
-     * 避免"管理器自己的 properties 实例"与闸门的实例不一致时帧序错位。
+     * 未决 await 始终 park，本批请求帧始终前移公布。保留此方法作为帧序单一事实源。
      */
     public boolean canPublishRequestsAheadOfLoop() {
-        return this.properties.getPark().isEnabled();
+        return true;
     }
 
     /**
@@ -696,8 +630,7 @@ public class ConfirmGate {
     }
 
     private PendingToolCall await(String runId, PendingToolCall pending, boolean confirm) {
-        boolean prePublished = this.properties.getPark().isEnabled()
-                && BooleanUtils.isTrue(pending.getReq());
+        boolean prePublished = BooleanUtils.isTrue(pending.getReq());
         PendingToolCall decided = decidedRequestSlot(runId, pending);
         if (decided != null) {
             return decided;
@@ -716,10 +649,7 @@ public class ConfirmGate {
             abortAwait(runId, pending, preparation);
             throw ex;
         }
-        if (this.properties.getPark().isEnabled()) {
-            return parkAwait(state);
-        }
-        return waitForDecision(state);
+        return parkAwait(state);
     }
 
     private AwaitPreparation prepareAwait(String runId, PendingToolCall pending, boolean confirm,
@@ -738,20 +668,13 @@ public class ConfirmGate {
             lease = acquired.lease();
             leaseCreated = acquired.created();
         }
-        Latch latch = null;
-        AutoCloseable cancelHandle = null;
         try {
             PendingToolCall decided = reserveRequestSlot(runId, pending);
             if (decided != null) {
-                AwaitPreparation preparation = new AwaitPreparation(timeoutSeconds, lease, leaseCreated, null, null, null,
-                        decided);
+                AwaitPreparation preparation = new AwaitPreparation(timeoutSeconds, lease, leaseCreated, null, decided);
                 abortAwait(runId, pending, preparation);
                 return preparation;
             }
-            String key = key(runId, pending.getToolCallId());
-            Latch awaitLatch = this.latches.computeIfAbsent(key, ignored -> new Latch());
-            latch = awaitLatch;
-            cancelHandle = this.cancellations.onCancel(runId, awaitLatch::signal);
             SseChatEmitter out = this.registry.of(runId);
             if (!prePublished) {
                 if (confirm) {
@@ -760,9 +683,9 @@ public class ConfirmGate {
                     out.frontendToolRequest(pending, timeoutSeconds);
                 }
             }
-            return new AwaitPreparation(timeoutSeconds, lease, leaseCreated, latch, cancelHandle, out, null);
+            return new AwaitPreparation(timeoutSeconds, lease, leaseCreated, out, null);
         } catch (RuntimeException ex) {
-            abortAwait(runId, pending, lease, leaseCreated, latch, cancelHandle);
+            abortAwait(runId, pending, lease, leaseCreated);
             throw ex;
         }
     }
@@ -775,20 +698,10 @@ public class ConfirmGate {
     }
 
     private void abortAwait(String runId, PendingToolCall pending, AwaitPreparation preparation) {
-        abortAwait(runId, pending, preparation.lease(), preparation.leaseCreated(), preparation.latch(),
-                preparation.cancelHandle());
+        abortAwait(runId, pending, preparation.lease(), preparation.leaseCreated());
     }
 
-    private void abortAwait(String runId, PendingToolCall pending, LeaseService.Lease lease, boolean leaseCreated,
-                            Latch latch, AutoCloseable cancelHandle) {
-        if (latch != null) {
-            String key = key(runId, pending.getToolCallId());
-            this.latches.remove(key, latch);
-            this.armedKeys.remove(key);
-        }
-        if (cancelHandle != null) {
-            closeCancelHandle(cancelHandle, runId);
-        }
+    private void abortAwait(String runId, PendingToolCall pending, LeaseService.Lease lease, boolean leaseCreated) {
         if (leaseCreated && lease != null) {
             releaseWaitingLease(lease, runId);
         }
@@ -802,11 +715,9 @@ public class ConfirmGate {
         }
         PendingToolCall settled = switchParkedLifecycle(state.runId, state.pending, state.lease);
         if (settled != null) {
-            closeCancelHandle(state.cancelHandle, state.runId);
             handOffLease(state.lease, state.runId);
             return settled;
         }
-        closeCancelHandle(state.cancelHandle, state.runId);
         AiTrace.eventOn(state.runId, state.sessionId, "approval_park", "toolCallId", state.pending.getToolCallId(),
                 "tool", state.pending.getName(), "kind", state.confirm ? "confirm" : "frontend");
         log.info("park: waiting for human runId={} toolCallId={} tool={} kind={} (request frame delivered and stream closed; thread returned, resume rebuilds execution after the decision)", state.runId, state.pending.getToolCallId(), state.pending.getName(),
@@ -833,128 +744,8 @@ public class ConfirmGate {
         }
     }
 
-    private PendingToolCall waitForDecision(AwaitState state) {
-        this.beacon.beginGateWait(state.runId);
-        if (state.sessionId != null) {
-            AiTrace.bind(state.runId, state.sessionId);
-        }
-        AiTrace.eventOn(state.runId, state.sessionId, "approval_suspend", "toolCallId", state.pending.getToolCallId(),
-                "tool", state.pending.getName(), "kind", state.confirm ? "confirm" : "frontend",
-                "timeoutS", state.timeoutSeconds == null ? "none" : state.timeoutSeconds,
-                "preflight", state.pending.getPreflight() != null);
-        try {
-            return waitLoop(state);
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            log.warn("park wait interrupted (entry stays pending; no timeout outcome written) runId={} toolCallId={}",
-                    state.runId, state.pending.getToolCallId(), ex);
-            PendingToolCall fresh = this.store.pendingLenient(state.runId, state.pending.getToolCallId());
-            return ObjectUtils.getIfNull(fresh, state.pending);
-        } finally {
-            finishAwait(state);
-        }
-    }
-
-    private PendingToolCall waitLoop(AwaitState state) throws InterruptedException {
-        while (true) {
-            WaitStep step = pollDecision(state);
-            if (step.finished()) {
-                return step.result();
-            }
-            if (step.retry()) {
-                continue;
-            }
-            if (!state.latch.await(step.sliceMs())) {
-                heartbeatAwait(state);
-            }
-        }
-    }
-
-    private WaitStep pollDecision(AwaitState state) throws InterruptedException {
-        CancellationRegistry.CancelState cancelState = this.cancellations.cancelState(state.runId);
-        if (cancelState == CancellationRegistry.CancelState.CANCELLED) {
-            return WaitStep.finished(cancel(state.runId, state.pending, state.confirm, state.startedAt));
-        }
-        if (cancelState == CancellationRegistry.CancelState.UNKNOWN) {
-            if (!state.cancelUnknownWarned) {
-                log.warn("confirm gate cancel state unknown (Redis read failed; keep waiting, do not finish as cancelled) runId={}", state.runId);
-                state.cancelUnknownWarned = true;
-            }
-        } else {
-            state.cancelUnknownWarned = false;
-        }
-        PendingToolCall fresh;
-        synchronized (submitLockFor(state.runId)) {
-            fresh = this.store.pendingLenient(state.runId, state.pending.getToolCallId());
-        }
-        if (fresh != null && fresh.resolved()) {
-            state.handedOff = true;
-            handOffLease(state.lease, state.runId);
-            return WaitStep.finished(fresh);
-        }
-        return expiryStep(state);
-    }
-
-    private WaitStep expiryStep(AwaitState state) throws InterruptedException {
-        long sliceMs = HEARTBEAT_SECONDS * 1000L;
-        if (state.timeoutSeconds == null) {
-            return WaitStep.ongoing(sliceMs);
-        }
-        long remain = state.startedAt + state.timeoutSeconds * 1000L - System.currentTimeMillis();
-        if (remain > 0) {
-            return WaitStep.ongoing(Math.min(sliceMs, remain));
-        }
-        state.handedOff = true;
-        handOffLease(state.lease, state.runId);
-        try {
-            return WaitStep.finished(expireFrontend(state.runId, state.pending, state.timeoutSeconds));
-        } catch (RuntimeException ex) {
-            log.warn("decision guard unavailable for frontend receipt expiry (stays PENDING, retry next tick; nothing persisted, no frame sent) runId={} toolCallId={}", state.runId,
-                    state.pending.getToolCallId(), ex);
-            state.latch.await(HEARTBEAT_SECONDS * 1000L);
-            return WaitStep.retryLater();
-        }
-    }
-
-    private void heartbeatAwait(AwaitState state) {
-        state.heartbeatTicks++;
-        this.beacon.pulse(state.runId);
-        if (state.lease != null && state.heartbeatTicks % state.renewEveryTicks == 0L) {
-            renewWaitingLease(state.lease, state.runId);
-        }
-        state.out.heartbeat(heartbeatData(state.runId, state.pending, state.confirm, state.timeoutSeconds,
-                (System.currentTimeMillis() - state.startedAt) / 1000));
-    }
-
-    private void finishAwait(AwaitState state) {
-        this.beacon.endGateWait(state.runId);
-        String key = key(state.runId, state.pending.getToolCallId());
-        this.latches.remove(key, state.latch);
-        this.armedKeys.remove(key);
-        if (state.lease != null && !state.handedOff) {
-            releaseWaitingLease(state.lease, state.runId);
-        }
-        closeCancelHandle(state.cancelHandle, state.runId);
-    }
-
-    private record AwaitPreparation(Integer timeoutSeconds, LeaseService.Lease lease, boolean leaseCreated, Latch latch,
-                                    AutoCloseable cancelHandle, SseChatEmitter out, PendingToolCall decided) {
-    }
-
-    private record WaitStep(boolean finished, PendingToolCall result, boolean retry, long sliceMs) {
-
-        private static WaitStep finished(PendingToolCall result) {
-            return new WaitStep(true, result, false, 0L);
-        }
-
-        private static WaitStep ongoing(long sliceMs) {
-            return new WaitStep(false, null, false, sliceMs);
-        }
-
-        private static WaitStep retryLater() {
-            return new WaitStep(false, null, true, 0L);
-        }
-
+    private record AwaitPreparation(Integer timeoutSeconds, LeaseService.Lease lease, boolean leaseCreated,
+                                    SseChatEmitter out, PendingToolCall decided) {
     }
 
     private final class AwaitState {
@@ -964,15 +755,10 @@ public class ConfirmGate {
         private final boolean confirm;
         private final Integer timeoutSeconds;
         private final LeaseService.Lease lease;
-        private final Latch latch;
-        private final AutoCloseable cancelHandle;
         private final SseChatEmitter out;
         private final int renewEveryTicks;
         private final long startedAt;
         private final String sessionId;
-        private long heartbeatTicks;
-        private boolean handedOff;
-        private boolean cancelUnknownWarned;
 
         private AwaitState(String runId, PendingToolCall pending, boolean confirm, AwaitPreparation preparation,
                            long startedAt, String sessionId) {
@@ -981,8 +767,6 @@ public class ConfirmGate {
             this.confirm = confirm;
             this.timeoutSeconds = preparation.timeoutSeconds();
             this.lease = preparation.lease();
-            this.latch = preparation.latch();
-            this.cancelHandle = preparation.cancelHandle();
             this.out = preparation.out();
             this.renewEveryTicks = leaseRenewEveryTicks();
             this.startedAt = startedAt;
@@ -992,47 +776,17 @@ public class ConfirmGate {
     }
 
     /**
-     * 注销取消监听者（幂等；失败只留痕，不影响正在收尾的这一轮）。
-     */
-    private static void closeCancelHandle(AutoCloseable cancelHandle, String runId) {
-        try {
-            cancelHandle.close();
-        } catch (Exception ex) {
-            if (LogSampling.canAcquire("confirm-cancel-listener-close")) {
-                log.warn("could not deregister cancel listener runId={}", runId, ex);
-            }
-        }
-    }
-
-    /**
-     * <b>park 退出的原子生命周期切换</b>：与 {@code submitDecision}/{@code submitFrontendResult} 的
-     * "落库 → 回执帧 → 唤醒"共用<b>同一把 run 条带锁</b>（{@link #submitLockFor(String)}）。
-     *
-     * <p>为什么必须原子：把"还租"留在锁外会形成"闸门已预登记、但没人 {@code await}"的窗口。
-     * 决策落在窗口内时 {@code signal} 返回 true（唤醒的是预登记闸门），决策侧据此不再派发续跑；
-     * 随后 park 线程摘闸门退出 ⇒ 一轮没有任何驱动方。
-     *
-     * <p>两个出口：
-     * <ul>
-     * <li>锁内复读<b>已决</b> ⇒ 返回该条目：调用方按"决策到达"口径交棒并继续驱动 ——
-     *     恰一个驱动方，决策侧 {@code woke=true} 的跳过因此是正确的；</li>
-     * <li>锁内复读<b>未决</b> ⇒ 先归还这一任（按 {@code key + owner + epoch} 取回<b>创建者句柄</b>）、
-     *     再摘本 run 全部闸门，返回 {@code null}，调用方 park。
-     *     顺序不可交换：先摘闸门再还租，决策方会以同 owner 重入抢到本线程手里的租约并派发，
-     *     随后本线程的还租又把这任租约删掉（fencing 被削弱）。两步同在锁内，决策要么看到
-     *     "闸门还在"（signal 命中 ⇒ 本线程接手），要么看到"闸门已摘"（signal 必 miss ⇒
-     *     死卡兜底派发）；不存在"命中却无人接力"的第三种。</li>
-     * </ul>
+     * <b>park 退出的原子生命周期切换</b>：与 {@code submitFrontendResult} 的"落库 → 回执帧"
+     * 共用<b>同一把 run 条带锁</b>（{@link #submitLockFor(String)}）。
      */
     private PendingToolCall switchParkedLifecycle(String runId, PendingToolCall pending, LeaseService.Lease lease) {
         synchronized (submitLockFor(runId)) {
-            // C2：非抛读口 —— 读失败不得把"还租 + 摘闸门 + park"整条路变成异常出口。
+            // C2：非抛读口 —— 读失败不得把"还租 + park"整条路变成异常出口。
             PendingToolCall fresh = this.store.pendingLenient(runId, pending.getToolCallId());
             if (fresh != null && fresh.resolved()) {
                 return fresh;
             }
             releaseCreatorLease(lease, runId);
-            clearWaiterLatches(runId);
             return null;
         }
     }
@@ -1072,25 +826,6 @@ public class ConfirmGate {
         if (!leases.isReleased(creator)) {
             throw new AiStateUnavailableException("Cannot release the resume lease created for the parked run runId="
                     + runId + " epoch=" + creator.epoch());
-        }
-    }
-
-    /**
-     * 摘掉本 run 的<b>全部</b>等待闸门（先摘闸门、后摘预登记标记，与 {@link #disarm} / {@code await.finally}
-     * 同序）。只摘单张卡不够：同批其余卡也不会再被 {@code await}，留下的闸门会让
-     * {@link #hasActiveLatch} 恒真，挡住死卡兜底。
-     */
-    private void clearWaiterLatches(String runId) {
-        String prefix = latchPrefix(runId);
-        for (String key : this.latches.keySet()) {
-            if (!Strings.CS.startsWith(key, prefix)) {
-                continue;
-            }
-            Latch latch = this.latches.get(key);
-            if (latch != null) {
-                this.latches.remove(key, latch);
-            }
-            this.armedKeys.remove(key);
         }
     }
 
@@ -1142,7 +877,7 @@ public class ConfirmGate {
     }
 
     /**
-     * 排队期续租：in-flight 标记覆盖“已入池但 runResume 尚未收尾”；ACCEPTED 后不能只靠该标记，
+     * 排队期续租：in-flight 标记覆盖“已入池但 continuation 尚未收尾”；ACCEPTED 后不能只靠该标记，
      * 否则任务 finally 清 false 会误停已交棒的驱动续租，故用 OR 组合既有交棒判据。
      */
     private void markDrivingForDispatch(LeaseService.Lease lease, String runId, AtomicBoolean dispatchInFlight) {
@@ -1151,7 +886,7 @@ public class ConfirmGate {
             return;
         }
         TenantUser identity = recordIdentityNow(runId);
-        holder.markDriving(lease, () -> dispatchInFlight.get() || hasActiveLatch(runId)
+        holder.markDriving(lease, () -> dispatchInFlight.get()
                 || isStillDriving(runId, lease, identity), identity);
     }
 
@@ -1236,7 +971,7 @@ public class ConfirmGate {
     /**
      * L0：请求帧的"发车位"。
      *
-     * <p>两件事在<b>同一把提交锁内</b>完成（与 {@link #submitDecision} / {@link #submitFrontendResult}
+     * <p>两件事在<b>同一把提交锁内</b>完成（与 {@link #submitFrontendResult}
      * 的"落库 → 发回执帧 → 唤醒"共享同一互斥，因此"读到的已决"一定伴随已经写出去的回执帧）：
      * <ol>
      * <li><b>已决则不发</b>：条目状态已非 {@code PENDING} ⇒ 返回该条目，调用方直接消费既有决策
@@ -1247,7 +982,7 @@ public class ConfirmGate {
      * </ol>
      *
      * <p>预登记闸门（{@link #arm}）在已决分支一并归还：本方法不会进入等待，闸门留着会让
-     * {@link #hasActiveLatch} 在整批结算前恒真，挡住本进程的死卡兜底。归还动作与 {@code await}
+     * 未决 park 出口只归还创建者租约，返回 {@code null}。
      * 的 {@code finally} 同序（先摘闸门、后摘预登记标记）。
      *
      * <p><b>置位后要再判一次。</b>{@link RunStore#markRequestEmitted} 是
@@ -1278,16 +1013,9 @@ public class ConfirmGate {
     }
 
     /**
-     * 已决分支的统一收尾：归还 {@link #arm} 预登记但不会进入等待的闸门（先摘闸门、后摘预登记标记，
-     * 与 {@code disarm} / {@code await.finally} 同序），留日志后把条目交给调用方消费。
+     * 已决分支的统一收尾：留日志后把条目交给调用方消费。
      */
     private PendingToolCall consumeDecided(String runId, String toolCallId, PendingToolCall decided) {
-        String key = key(runId, toolCallId);
-        Latch latch = this.latches.get(key);
-        if (latch != null) {
-            this.latches.remove(key, latch);
-        }
-        this.armedKeys.remove(key);
         log.info("entry already decided; skipping request frame (consuming the existing decision) runId={} toolCallId={} status={}", runId, toolCallId,
                 decided.getStatus());
         return decided;
@@ -1409,6 +1137,7 @@ public class ConfirmGate {
                     PendingToolCall repaired = applyFrontendTimeout(raw, timeoutSeconds);
                     RunStore.DecisionClaim repair = this.store.tryRepairDecision(runId, repaired, claim.recorded());
                     if (repair != null && repair.won()) {
+                        continueViaRecovery(runId, RecoveryCoordinator.ContinuationCause.FRONTEND_TIMEOUT);
                         return new ExpiryResult(repaired, true, ExpiryEmission.NOT_ATTEMPTED,
                                 ExpiryEmission.NOT_ATTEMPTED);
                     }
@@ -1470,6 +1199,7 @@ public class ConfirmGate {
     private ExpiryResult completeFrontendTimeoutDecision(String runId, PendingToolCall timedOut) {
         ExpiryEmission frame = emitFrontendTimeoutFrame(runId, timedOut);
         ExpiryEmission trace = traceFrontendTimeoutDecision(runId, timedOut);
+        continueViaRecovery(runId, RecoveryCoordinator.ContinuationCause.FRONTEND_TIMEOUT);
         return new ExpiryResult(timedOut, true, frame, trace);
     }
 
@@ -1615,28 +1345,10 @@ public class ConfirmGate {
         PendingToolCall expired = result.entry();
         settleParkedToolCall(runId, expired, expired.getResultText());
         traceParkedFrontendExpiry(runId, toolCallId, toolName, timeoutSeconds, null);
-        log.info("frontend receipt expired after park; entry converged runId={} toolCallId={} tool={} timeoutS={} frameState={} traceState={} (resume compensation follows; no decision, result frame or decision trace is repeated)",
+        log.info("frontend receipt expired after park; entry converged runId={} toolCallId={} tool={} timeoutS={} frameState={} traceState={} (recovery continuation follows; no decision, result frame or decision trace is repeated)",
                 runId, toolCallId, toolName, timeoutSeconds, result.frameState(), result.traceState());
-        dispatchParkedFrontendResume(runId, toolCallId, identity, 0);
     }
 
-    private void dispatchParkedFrontendResume(String runId, String toolCallId, TenantUser identity, int retryAttempt) {
-        ResumeTrigger trigger;
-        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
-            trigger = triggerResume(runId, false, retryAttempt == 0);
-        } catch (RuntimeException ex) {
-            retryParkedFrontendResume(runId, toolCallId, identity, retryAttempt + 1, "EXCEPTION", ex);
-            return;
-        }
-        if (!trigger.triggered() && isRetriableParkedFrontendResume(trigger)) {
-            retryParkedFrontendResume(runId, toolCallId, identity, retryAttempt + 1, trigger.outcome(), null);
-        }
-    }
-
-    private static boolean isRetriableParkedFrontendResume(ResumeTrigger trigger) {
-        return Strings.CS.equals("EXECUTOR_SATURATED", trigger.outcome())
-                || Strings.CS.equals("DISPATCH_FAILED", trigger.outcome());
-    }
 
     private void retryParkedFrontendExpiryDecision(String runId, String toolCallId, String toolName,
                                                    int timeoutSeconds, TenantUser identity, int retryAttempt,
@@ -1654,45 +1366,6 @@ public class ConfirmGate {
                 retryAttempt);
     }
 
-    private void retryParkedFrontendResume(String runId, String toolCallId, TenantUser identity, int retryAttempt,
-                                           String outcome, RuntimeException failure) {
-        int maxRetries = this.properties.getPark().getMaxDispatchRetries();
-        if (retryAttempt > maxRetries) {
-            logResumeCompensationExhausted(runId, toolCallId, maxRetries, outcome, failure);
-            return;
-        }
-        Duration delay = dispatchRetryDelay(retryAttempt);
-        if (failure == null) {
-            log.warn("frontend expiry resume dispatch was not accepted; scheduling bounded compensation retry {}/{} runId={} toolCallId={} outcome={} delayMs={} (decision already converged; no decision or result frame will be repeated)",
-                    retryAttempt, maxRetries, runId, toolCallId, outcome, delay.toMillis());
-        } else {
-            log.warn("frontend expiry resume dispatch failed; scheduling bounded compensation retry {}/{} runId={} toolCallId={} delayMs={} (decision already converged; no decision or result frame will be repeated)",
-                    retryAttempt, maxRetries, runId, toolCallId, delay.toMillis(), failure);
-        }
-        scheduleParkedFrontendResume(runId, toolCallId, identity, retryAttempt, delay);
-    }
-
-    private void scheduleParkedFrontendResume(String runId, String toolCallId, TenantUser identity, int retryAttempt,
-                                              Duration delay) {
-        try {
-            this.retryScheduler.schedule(() -> dispatchParkedFrontendResume(runId, toolCallId, identity, retryAttempt),
-                    delay);
-        } catch (RuntimeException ex) {
-            log.warn("frontend expiry resume compensation retry was not scheduled runId={} toolCallId={} retryAttempt={} (decision already converged; no decision or result frame was repeated)",
-                    runId, toolCallId, retryAttempt, ex);
-        }
-    }
-
-    private void logResumeCompensationExhausted(String runId, String toolCallId, int maxRetries, String outcome,
-                                                RuntimeException failure) {
-        if (failure == null) {
-            log.error("frontend expiry resume compensation failed after {} bounded retries runId={} toolCallId={} lastOutcome={} (decision is already converged; no decision or result frame was repeated)",
-                    maxRetries, runId, toolCallId, outcome);
-            return;
-        }
-        log.error("frontend expiry resume compensation failed after {} bounded retries runId={} toolCallId={} lastOutcome={} (decision is already converged; no decision or result frame was repeated)",
-                maxRetries, runId, toolCallId, outcome, failure);
-    }
 
     private void traceParkedFrontendExpiry(String runId, String toolCallId, String toolName, int timeoutSeconds,
                                            String source) {
@@ -1752,11 +1425,8 @@ public class ConfirmGate {
             }
         }
         if (converged > 0) {
-            // 到期是系统裁决：条目已收敛，这一轮必须继续。同一轮的多张卡共用一次派发
-            // （租约/会话门会挡住重复驱动，但没必要多打几拍）。
-            log.info("park expiry convergence done runId={} entries={} (resume compensation follows; no decision is repeated)",
+            log.info("park expiry convergence done runId={} entries={} (cards closed only; no resume dispatched)",
                     runId, converged);
-            dispatchParkedFrontendResume(runId, null, recordIdentityNow(runId), 0);
         }
         return converged;
     }
@@ -1870,13 +1540,12 @@ public class ConfirmGate {
      * 续跑触发的结果（T3-6a）。
      *
      * <p><b>为什么 outcome 是"投递结论"而不是"续跑结论"</b>（A9）：触发动作是<b>异步</b>的
-     * （HTTP 线程必须立即返回），此刻 {@code ResumeService.resume} 的真实结局还不存在。
-     * 真实的续跑结局（{@code ACCEPTED}/{@code ALREADY_RUNNING}/{@code PENDING_UNRESOLVED}/
-     * {@code POOL_SATURATED}/异常）由触发任务在执行时打 INFO 日志留痕；
+     * （HTTP 线程必须立即返回），此刻 {@code RecoveryCoordinator} 的真实结局还不存在。
+     * 真实的续跑结局由触发任务在执行时按 {@code RecoveryExecutionResult} 的 outcome 留痕；
      * 本记录只回答"这次外部输入有没有把续跑派出去、没派出是因为什么"，这正是调用方与排障需要知道的。
      *
      * @param triggered 是否已把续跑动作派给轻量执行器
-     * @param outcome   投递结论（机器可读；见 {@link #maybeTriggerResume} 的取值表）
+     * @param outcome   投递结论（机器可读）
      * @param detail    人读补充（可空）
      */
     public record ResumeTrigger(@JsonProperty("triggered") boolean triggered,
@@ -1893,240 +1562,6 @@ public class ConfirmGate {
         private static ResumeTrigger dispatched() {
             return new ResumeTrigger(true, "SCHEDULED", null);
         }
-    }
-
-    /**
-     * 人工决策（写入 + 结构化留痕）：语义与 {@link #doSubmitDecision} 逐字相同，
-     * 本方法只多一件事 —— 无论结局（含 {@code NOT_FOUND}/{@code DUPLICATE}）都落一行
-     * {@code event=approval_decided}，让"有人点过、但没生效"这类形态在日志里也有痕迹。
-     */
-    public Submission submitDecision(String runId, String toolCallId, boolean approved, String reason) {
-        return submitDecision(runId, toolCallId, approved, reason, null);
-    }
-
-    public Submission submitDecision(String runId, String toolCallId, boolean approved, String reason,
-                                     ExportJobInput input) {
-        Submission submission = doSubmitDecision(runId, toolCallId, approved, reason, input);
-        traceDecision(runId, toolCallId, approved ? "approve" : "reject", submission.pending(),
-                String.valueOf(submission.outcome()), "user");
-        return submission;
-    }
-
-    /**
-     * 人工决策：<b>抢决策 guard</b> → 先写 Redis，再发回执帧，最后唤醒（帧先于它唤起的后果）。
-     * 重复提交按状态幂等拒绝（SP-01d V-d2B）。
-     *
-     * <p><b>入口 kind（入口 kind 校验批）</b>：本入口只改写 {@code kind=CONFIRM} 的条目。
-     * 前端工具的 toolCallId 发到这里 ⇒ {@link Outcome#TOOL_KIND_MISMATCH}，条目不变
-     * （详见 {@link #kindMismatch}）；判定在 PENDING 之前，故"错入口 + 已决"报 mismatch，
-     * "正确 kind + 已决"仍是 DUPLICATE。
-     *
-     * <h2>R4：全集群唯一写者</h2>
-     * {@code decided} guard 与完整 pending 载荷由同槽 Lua 原子写入；脚本复核当前条目仍为
-     * {@code PENDING} 且没有 claim/执行证据，因此本地 {@code submitLock} 只负责后续帧序，
-     * 不再承担跨实例决策互斥。
-     *
-     * <p><b>失败/已决分支不写 guard</b>：{@code NOT_FOUND} 与"条目已非 PENDING"（旧客户端/取消/
-     * 超时先到）都不该占用 guard，否则一条本不该被决的卡会被永久判成"已决"。
-     *
-     * <p><b>{@code claim == null} 的处理</b>：真实 {@link RunStore} 永远返回结论或抛异常；
-     * 只有<b>未实现该口的替身</b>（既有 {@code mock(RunStore.class)} 用例）会返回 null。
-     * 此时按"本次抢到"继续 —— 语义回落到批②b 之前的"实例内互斥"口径，而不是把一次合法提交
-     * 打成 NPE。这是刻意的降级分支，不是给生产路径留的后门。
-     */
-    private Submission doSubmitDecision(String runId, String toolCallId, boolean approved, String reason,
-                                        ExportJobInput input) {
-        PendingToolCall pending = pendingForWrite(runId, toolCallId);
-        if (pending == null) {
-            return new Submission(Outcome.NOT_FOUND, null, false, null);
-        }
-        if (isKindMismatch(pending, PendingToolCall.KIND_CONFIRM, "confirm")) {
-            return new Submission(Outcome.TOOL_KIND_MISMATCH, pending, false, null);
-        }
-        if (!Strings.CS.equals(PendingToolCall.PENDING, pending.getStatus())) {
-            return new Submission(Outcome.DUPLICATE, pending, false, null);
-        }
-        if (approved && Strings.CS.equals(AiToolNames.START_EXPORT, pending.getName())) {
-            Submission rejected = prepareExportConfirmation(runId, pending, input);
-            if (rejected != null) {
-                return rejected;
-            }
-        }
-        String decidedStatus = approved ? PendingToolCall.APPROVED : PendingToolCall.REJECTED;
-        pending.setStatus(decidedStatus);
-        pending.setReason(StringUtils.isBlank(reason)
-                ? (approved ? "用户在确认门中批准" : "用户在确认门中拒绝") : reason);
-        pending.setExecuted(false);
-        pending.setExecutedBy(null);
-        pending.setResolvedAtMs(System.currentTimeMillis());
-        if (!approved) {
-            pending.setOutcome(ToolOutcome.REJECTED.wire());
-            pending.setCode(null);
-            pending.setResultText("用户拒绝了该操作，工具未执行。拒绝原因：" + pending.getReason());
-        } else {
-            pending.setOutcome(null);
-            pending.setCode(null);
-        }
-        RunStore.DecisionClaim claim = this.store.tryApplyDecision(runId, pending);
-        if (claim != null && !claim.won()) {
-            return convergeOnDecided(runId, toolCallId, claim.recorded());
-        }
-        boolean woke;
-        // S5c-6：落库 → 发回执帧 → 唤醒，一次不可分割（顺序不可交换：唤醒会让等待方立刻产出
-        // "后果帧"，回执若晚于它就变成"工具结局先到、人的决策后到"，极端时晚于 done）。
-        synchronized (submitLockFor(runId)) {
-            if (claim == null) {
-                this.store.putPending(runId, pending);
-            }
-            this.registry.of(runId).confirmDecision(pending, approved ? "approve" : "reject", pending.getReason(), 0L);
-            woke = signal(runId, toolCallId);
-        }
-        // ===== park 结算：拒绝也是"这张卡的结论"（独立复审 M-2′）=====
-        // park 开启时整批 tool_start 已前移公布，而首张确认卡在 await 处直接穿出批循环
-        // （RunParkedException）—— 循环末尾的 emitOnce 永远不会执行。用户拒绝落在另一个请求/实例上，
-        // 若这里不结算，这条调用就永久停在"有 start、没有 end"，与"进程死在 start 与 end 之间"
-        // 在日志里不可区分，ai:observed 的对应 field 也永远空着。
-        // ① <b>只拒绝</b>：放行后由续跑的认领胜者（claimExecution）结算，决策侧补会双发；
-        // ② <b>只 park</b>：park 关闭时等待线程在场，它接手后自会结算（同 submitFrontendResult /
-        //    dismiss 的判据）；
-        // ③ 必须在 submitLock <b>之外</b>（锁内不做 Redis 往返，理由同 submitFrontendResult）；
-        // ④ 与批循环/续跑认领的那一条由 ai:observed 的首写者仲裁（决策恰落在交接窗口时只发一条）。
-        if (!approved && canPublishRequestsAheadOfLoop()) {
-            settleParkedToolCall(runId, pending, pending.getResultText());
-        }
-        return new Submission(Outcome.ACCEPTED, pending, woke, null, maybeTriggerResume(runId, woke));
-    }
-
-    private Submission prepareExportConfirmation(String runId, PendingToolCall pending, ExportJobInput input) {
-        try {
-            ExportSubmission prepared = writeExportSubmission(runId, pending, input);
-            ExportFilterDraftStore.Draft confirmed = this.exportFilterDraftStore.confirm(prepared.sessionId(), runId,
-                    pending.getToolCallId());
-            assertConfirmedDraft(prepared.taskId(), prepared.written(), confirmed);
-            refreshExportDraft(runId, pending, confirmed);
-            return null;
-        } catch (RuntimeException ex) {
-            RunSnapshot snapshot = null;
-            try {
-                snapshot = this.store.get(runId);
-            } catch (RuntimeException snapshotFailure) {
-                ex.addSuppressed(snapshotFailure);
-            }
-            AiContext context = snapshot == null ? AiContext.empty() : AiContext.fromMap(snapshot.getContext());
-            RunContextRefresher.ExportFilterDraftWriteException failure =
-                    RunContextRefresher.exportFilterDraftWriteFailure(context, ex);
-            boolean blockedContextWritten = false;
-            if (snapshot != null) {
-                try {
-                    blockedContextWritten = this.store.isContextUpdatedIfSuspended(snapshot, failure.context().toMap());
-                } catch (RuntimeException casFailure) {
-                    failure.addSuppressed(casFailure);
-                    if (LogSampling.canAcquire("confirm-blocked-context-cas")) {
-                        log.warn("export filter draft write failed; blocked context CAS failed runId={} toolCallId={}",
-                                runId, pending.getToolCallId(), casFailure);
-                    }
-                }
-            }
-            if (blockedContextWritten) {
-                log.warn("export filter draft write failed; blocked context saved runId={} toolCallId={}", runId,
-                        pending.getToolCallId(), failure);
-            } else if (LogSampling.canAcquire("confirm-blocked-context-skip")) {
-                log.warn("export filter draft write failed; blocked context not saved (snapshot changed or context CAS failed) runId={} toolCallId={}",
-                        runId, pending.getToolCallId(), failure);
-            }
-            throw failure;
-        }
-    }
-
-    private ExportSubmission writeExportSubmission(String runId, PendingToolCall pending, ExportJobInput input) {
-        Long taskId = ToolTargetResolver.taskIdOf(pending.getArguments());
-        String sessionId = snapshotSessionId(runId);
-        ExportFilterDraftStore.Draft current = this.exportFilterDraftStore == null ? null
-                : this.exportFilterDraftStore.read(sessionId, runId);
-        ExportJobInput pendingInput = ToolPreflightService.readExportInput(pending.getArguments());
-        assertExportSubmission(taskId, current, input, pendingInput);
-        validateExportSubmission(runId, pending, input);
-        ExportFilterDraftStore.Draft written = this.exportFilterDraftStore.write(sessionId, runId, input.items());
-        if (written == null || written.revision() != current.revision() + 1L
-                || !isSameDefinitions(current.items(), written.items())) {
-            throw new IllegalStateException("Export filter draft revision changed during confirmation");
-        }
-        return new ExportSubmission(taskId, sessionId, written);
-    }
-
-    private void validateExportSubmission(String runId, PendingToolCall pending, ExportJobInput input) {
-        if (this.preflight == null) {
-            return;
-        }
-        String candidate = ToolPreflightService.confirmedExportArguments(pending.getArguments(),
-                new ExportFilterDraftStore.Draft(input.items(), input.revision()));
-        RunSnapshot snapshot = this.store.get(runId);
-        AiContext context = snapshot == null ? AiContext.empty() : AiContext.fromMap(snapshot.getContext());
-        ToolPreflightService.PreflightReport report = this.preflight.inspect(pending.getName(), candidate, context,
-                exportStepPolicy(runId, pending));
-        if (report == null || !report.pass()) {
-            throw new IllegalArgumentException("Export filter submission values are invalid");
-        }
-    }
-
-    private void refreshExportDraft(String runId, PendingToolCall pending, ExportFilterDraftStore.Draft written) {
-        if (this.preflight == null) {
-            pending.setArguments(ToolPreflightService.confirmedExportArguments(pending.getArguments(), written));
-            return;
-        }
-        RunSnapshot snapshot = this.store.get(runId);
-        AiContext context = snapshot == null ? AiContext.empty() : AiContext.fromMap(snapshot.getContext());
-        this.preflight.refreshConfirmedExport(pending, context, written, exportStepPolicy(runId, pending));
-    }
-
-    /**
-     * 只有服务端 RunStore 中身份精确匹配的宿主启动卡，才允许配置选择后仍停留 {@code SELECT_DEFS}
-     * 直接进入筛选/启动；其余（含模型直调）一律只认执行步骤。
-     */
-    private ToolPreflightService.ExportStepPolicy exportStepPolicy(String runId, PendingToolCall pending) {
-        return ExportStartForm.isHostLaunchPending(this.store, runId, pending)
-                ? ToolPreflightService.ExportStepPolicy.HOST_AFTER_DEFINITION_SELECTION
-                : ToolPreflightService.ExportStepPolicy.EXPORT_ONLY;
-    }
-
-    private record ExportSubmission(long taskId, String sessionId, ExportFilterDraftStore.Draft written) {
-    }
-
-    private static void assertExportSubmission(Long taskId, ExportFilterDraftStore.Draft current,
-                                               ExportJobInput input, ExportJobInput pendingInput) {
-        if (taskId == null || current == null || input == null || pendingInput.taskId() != taskId
-                || input.taskId() != taskId || input.revision() != current.revision()
-                || pendingInput.revision() != current.revision()
-                || !isSameDefinitions(current.items(), input.items())
-                || !isSameDefinitions(current.items(), pendingInput.items())
-                || !Strings.CS.equals(ToolPreflightService.exportFingerprint(taskId, current.items()),
-                pendingInput.fingerprint())
-                || !Strings.CS.equals(ToolPreflightService.exportFingerprint(taskId, current.items()),
-                input.fingerprint())) {
-            throw new IllegalArgumentException("Export filter submission does not match the pending draft");
-        }
-    }
-
-    private static void assertConfirmedDraft(long taskId, ExportFilterDraftStore.Draft written,
-                                             ExportFilterDraftStore.Draft confirmed) {
-        if (confirmed == null || confirmed.revision() != written.revision()
-                || !Strings.CS.equals(ToolPreflightService.exportFingerprint(taskId, written.items()),
-                ToolPreflightService.exportFingerprint(taskId, confirmed.items()))) {
-            throw new IllegalStateException("Confirmed export filter draft does not match the submitted values");
-        }
-    }
-
-    private static boolean isSameDefinitions(List<ExportJobInput.Item> expected, List<ExportJobInput.Item> actual) {
-        if (CollectionUtils.isEmpty(expected) || CollectionUtils.isEmpty(actual)
-                || CollectionUtils.size(expected) != CollectionUtils.size(actual)) {
-            return false;
-        }
-        for (int index = 0; index < CollectionUtils.size(expected); index++) {
-            if (!Strings.CS.equals(expected.get(index).defCode(), actual.get(index).defCode())) {
-                return false;
-            }
-        }
-        return true;
     }
 
     /**
@@ -2153,7 +1588,7 @@ public class ConfirmGate {
         long resolvedAtMs = pending == null ? 0L : pending.getResolvedAtMs();
         // suspendMs = 挂起开始（arm，即 suspended 帧之前）→ 决策；与 waitedMs（单张卡送达 → 决策）区分：
         // 一批多卡时后面的卡 suspendMs 明显更长（它在前几张卡的等待里排过队）
-        long suspendStartedAtMs = this.suspensionStartedAtMs.getOrDefault(LocalRunKey.of(runId), 0L);
+        long suspendStartedAtMs = 0L;
         // 同一毫秒内决策 = 0ms（用 >= 而不是 >：毫秒粒度下"同一毫秒"是常态，不能因此写成 -1）
         long suspendMs = suspendStartedAtMs > 0L && resolvedAtMs >= suspendStartedAtMs
                 ? resolvedAtMs - suspendStartedAtMs : -1L;
@@ -2231,7 +1666,7 @@ public class ConfirmGate {
      * "它死了"与"它正在写" —— 发了就会在正常的双写竞争里出现两帧（R4 锁的正是"帧恰一次"）。
      * 帧的发送权只属于 guard 的持有者；条目补齐后，后果帧（{@code tool_result} 等）照常由驱动方产出。
      */
-    private Submission convergeOnDecided(String runId, String toolCallId, String recorded) {
+    private Submission convergeOnDecided(String runId, String toolCallId, String recorded, ClaimToken claim) {
         String decidedStatus = statusOfDecision(recorded);
         // 用"原始"条目：pending() 已经把 guard 结论合进返回值（I2① 的读侧收敛），
         // 拿合并后的视图判断"要不要补齐"就永远看不到该补的那一态。
@@ -2265,10 +1700,10 @@ public class ConfirmGate {
             pending.setOutcome(ToolOutcome.CANCELLED.wire());
             pending.setCode(ToolOutcome.CODE_RUN_CANCELLED);
         }
-        RunStore.DecisionClaim repair = this.store.tryRepairDecision(runId, pending, recorded);
+        RunStore.DecisionClaim repair = this.store.tryRepairDecision(runId, pending, recorded, claim);
         if (repair == null) {
             synchronized (submitLockFor(runId)) {
-                this.store.putPending(runId, pending);
+                this.store.putPending(runId, pending, claim);
             }
         } else if (!repair.won()) {
             PendingToolCall current = this.store.pendingRaw(runId, toolCallId);
@@ -2278,9 +1713,7 @@ public class ConfirmGate {
                 runId, toolCallId, recorded);
         // I2②：补出来的结论必须有驱动者 —— 否则这张卡停在"已决 + 没人推进"（尤其确认门没有超时兜底）。
         // 走的就是死卡兜底同一条判定（woke=false：本进程确实没有等待方，否则会走到 WOKE/ACTIVE_LATCH 分支）。
-        Submission converged = new Submission(Outcome.DUPLICATE, pending, false, null,
-                maybeTriggerResume(runId, false));
-        return converged;
+        return new Submission(Outcome.DUPLICATE, pending, false, null, ResumeTrigger.notApplicable());
     }
 
     /**
@@ -2541,11 +1974,75 @@ public class ConfirmGate {
                 && Strings.CS.equals(pending.getClaimantId(), claimantId);
     }
 
+    /**
+     * 前端结果 / dismiss 决策结算前的会话 claim（claim gate 旁路修复）。
+     *
+     * <p>取得失败（未装配、被其它实例持有、状态不可确认、runId 不合法、身份不可用）一律抛
+     * {@link AiStateUnavailableException} 失败关闭：调用方不会写 decided guard、不会改 pending、
+     * 不会发回执帧，也绝不把"没拿到 claim"报成 {@code ACCEPTED}。
+     *
+     * <p>请求线程通常自带身份；没有请求身份的驱动线程按 run 记录身份建立
+     * {@link RunIdentityScope}（与恢复/续跑入口同一口径），不伪造默认租户。
+     */
+    private ClaimToken acquireDecisionClaim(String runId, String kind) {
+        ClaimCoordinator claims = this.claimCoordinator;
+        if (claims == null) {
+            log.warn("frontend decision refused: conversation claim coordinator not wired runId={} kind={}",
+                    runId, kind);
+            throw new AiStateUnavailableException("conversation claim coordinator unavailable runId=" + runId);
+        }
+        if (RequestContextUtils.currentOrNull() != null) {
+            return tryClaimDecision(claims, runId, kind);
+        }
+        RunSnapshot snapshot = this.store.get(runId);
+        if (snapshot == null || !RunIdentityScope.isUsable(snapshot.getTenantId(), snapshot.getUserId())) {
+            log.warn("frontend decision refused: run identity unavailable runId={} kind={}", runId, kind);
+            throw new AiStateUnavailableException("run identity unavailable for conversation claim runId=" + runId);
+        }
+        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(snapshot.getTenantId(), snapshot.getUserId())) {
+            return tryClaimDecision(claims, runId, kind);
+        }
+    }
+
+    private ClaimToken tryClaimDecision(ClaimCoordinator claims, String runId, String kind) {
+        String conversationId;
+        try {
+            conversationId = RunIds.conversationIdOf(runId);
+        } catch (IllegalArgumentException ex) {
+            log.warn("frontend decision refused: malformed runId={} kind={}", runId, kind);
+            throw new AiStateUnavailableException("malformed runId for conversation claim runId=" + runId, ex);
+        }
+        String owner = StringUtils.defaultIfBlank(this.store.instanceId(), "gate") + "-" + kind + "-"
+                + UUID.randomUUID();
+        Optional<ClaimToken> acquired = claims.tryClaim(new ClaimRequest(conversationId, runId, kind, owner));
+        if (acquired.isEmpty()) {
+            log.warn("frontend decision refused: conversation claim held elsewhere runId={} kind={}", runId, kind);
+            throw new AiStateUnavailableException("conversation claim held elsewhere runId=" + runId);
+        }
+        return acquired.get();
+    }
+
+    /**
+     * 释放决策 claim（恰一次、先于 continuation）：释放失败只 WARN —— 决策已落库，
+     * 不得让清理异常改变调用方看到的结局；TTL 到期会回收残留 claim。
+     */
+    private void releaseDecisionClaim(String runId, ClaimToken claim) {
+        ClaimCoordinator claims = this.claimCoordinator;
+        if (claim == null || claims == null) {
+            return;
+        }
+        try {
+            claims.release(RunIds.conversationIdOf(runId), claim);
+        } catch (RuntimeException ex) {
+            log.warn("frontend decision claim release failed runId={} (decision already persisted)", runId, ex);
+        }
+    }
+
     private boolean emitFrontendDecision(String runId, String toolCallId, PendingToolCall pending,
-                                         RunStore.DecisionClaim claim, String resultText) {
+                                         RunStore.DecisionClaim claim, ClaimToken sessionClaim, String resultText) {
         synchronized (submitLockFor(runId)) {
             if (claim == null) {
-                this.store.putPending(runId, pending);
+                this.store.putPending(runId, pending, sessionClaim);
             }
             // ===== 决策侧帧册收口（suspend-kill-a 的 FRONTEND_RESULT 残支）=====
             // 前端卡的结局帧由本方法发出、<b>早于</b>续跑 —— 续跑侧再补只会排在 result 之后，
@@ -2564,7 +2061,7 @@ public class ConfirmGate {
                 log.warn("decision side failed to re-send tool_start (decision unaffected) runId={} toolCallId={}", runId, toolCallId, ex);
             }
             out.frontendToolResult(pending, resultText);
-            return signal(runId, toolCallId);
+            return false;
         }
     }
 
@@ -2578,12 +2075,14 @@ public class ConfirmGate {
         if (pending == null) {
             return new Submission(Outcome.NOT_FOUND, null, false, null);
         }
-        // 入口 kind 校验（与 submitDecision 同一把尺）：错入口在"取消/复核/写 guard"之前就返回 ——
+        // 入口 kind 校验：错入口在"取消/复核/写 guard"之前就返回 ——
         // 放弃（cancelled=true）也一样，否则确认门条目会被写成"用户放弃了前端表单"。
         if (isKindMismatch(pending, PendingToolCall.KIND_FRONTEND, "frontend-tool-result")) {
             return new Submission(Outcome.TOOL_KIND_MISMATCH, pending, false, null);
         }
         if (!Strings.CS.equals(PendingToolCall.PENDING, pending.getStatus())) {
+            // 已持久化的 FRONTEND_RESULT/FRONTEND_CANCELLED 仍需要模型消费：重复回灌自身幂等补触发。
+            continueForRecoverableFrontendOutcome(runId, toolCallId, pending.getStatus());
             return new Submission(Outcome.DUPLICATE, pending, false, null);
         }
         if (isExecutionTokenMismatch(pending, executionToken, claimantId)) {
@@ -2609,9 +2108,27 @@ public class ConfirmGate {
                                                     String result, String source, String outcome, String code,
                                                     FrontendToolGuard.Verdict verdict, String executionToken,
                                                     String claimantId) {
+        String resultText = applyFrontendResultPayload(pending, outcome, code, source, result, verdict);
+        FrontendDecisionRoute route = writeFrontendDecision(runId, toolCallId, pending, resultText,
+                executionToken, claimantId);
+        // ===== 校验与消费分离（2026-10-29 修复批）=====
+        // 已持久化且需模型消费的前端结局（含收敛/重复路径）在 claim 释放后幂等补触发。
+        continueForRecoverableFrontendOutcome(runId, toolCallId, route.decidedStatus());
+        if (route.converged() != null) {
+            return route.converged();
+        }
+        return new Submission(Outcome.ACCEPTED, pending, route.woke(), null, ResumeTrigger.notApplicable());
+    }
+
+    /**
+     * 物化受理的前端结果字段（outcome/code/reason/resultText/时间），返回 resultText。
+     */
+    private static String applyFrontendResultPayload(PendingToolCall pending, String outcome, String code,
+                                                     String source, String result,
+                                                     FrontendToolGuard.Verdict verdict) {
         pending.setStatus(PendingToolCall.FRONTEND_RESULT);
         ToolOutcome declared = ToolOutcome.fromWire(outcome);
-        // 表单已经通过结构化复核并被本入口受理；空对象与留空提交同样是确定结果。
+        // 表单已通过结构化复核并被本入口受理；空对象与留空提交同样是确定结果。
         // 其它工具及显式 UNKNOWN 仍不得推断成功。
         if (declared == null && verdict != null && verdict.accepted()
                 && Strings.CS.equals(AiToolNames.GENERATIVE_FORM, pending.getName())) {
@@ -2627,26 +2144,50 @@ public class ConfirmGate {
         String resultText = StringUtils.defaultString(result);
         pending.setResultText(resultText);
         pending.setResolvedAtMs(System.currentTimeMillis());
-        // 认领者交回结果：条目已有服务端令牌与认领者（claim WON 写入）时走 claim-aware 写口，
-        // 精确匹配 run/tool/epoch/claimant/token 才绕过 claim 证据；未认领的实时/HITL 结果仍走原口。
-        RunStore.DecisionClaim claim = isClaimedFrontendResultEligible(pending, claimantId, executionToken)
-                ? this.store.tryApplyClaimedFrontendResult(runId, pending, claimantId, executionToken)
-                : this.store.tryApplyDecision(runId, pending);
-        if (claim != null && !claim.won()) {
-            return convergeOnDecided(runId, toolCallId, claim.recorded());
+        return resultText;
+    }
+
+    private record FrontendDecisionRoute(boolean woke, String decidedStatus, Submission converged) {
+    }
+
+    /**
+     * 在会话 claim 下写前端决策：非胜出且已有真实 guard 时收敛为幂等结论；claim 恰一次释放。
+     */
+    private FrontendDecisionRoute writeFrontendDecision(String runId, String toolCallId, PendingToolCall pending,
+                                                        String resultText, String executionToken,
+                                                        String claimantId) {
+        ClaimToken sessionClaim = acquireDecisionClaim(runId, "frontend-result");
+        boolean woke = false;
+        String decidedStatus = PendingToolCall.FRONTEND_RESULT;
+        Submission converged = null;
+        try {
+            RunStore.DecisionClaim claim = isClaimedFrontendResultEligible(pending, claimantId, executionToken)
+                    ? this.store.tryApplyClaimedFrontendResult(runId, pending, claimantId, executionToken,
+                    sessionClaim)
+                    : this.store.tryApplyDecision(runId, pending, sessionClaim);
+            if (claim != null && !claim.won()) {
+                if (claim.recorded() == null) {
+                    // 非幂等已决：claim 丢失 / 组合写门拒绝没有真实 decided guard，
+                    // 不得包装成 DUPLICATE 或 ACCEPTED —— 明确报不可用，guard 与 pending 均不变。
+                    log.warn("frontend result decision refused: conversation claim lost or write gate rejected runId={} toolCallId={}",
+                            runId, toolCallId);
+                    throw new AiStateUnavailableException("conversation claim lost before decision write runId="
+                            + runId);
+                }
+                decidedStatus = statusOfDecision(claim.recorded());
+                converged = convergeOnDecided(runId, toolCallId, claim.recorded(), sessionClaim);
+            } else {
+                woke = emitFrontendDecision(runId, toolCallId, pending, claim, sessionClaim, resultText);
+                // park 结算候选发点：不判 woke（实例内事实），由 ai:observed 首写者仲裁；必须在提交锁之外。
+                if (canPublishRequestsAheadOfLoop()) {
+                    settleParkedToolCall(runId, pending, resultText);
+                }
+            }
+        } finally {
+            // 恰一次释放，且必须先于 continuation —— 续跑入口自己重新取 claim。
+            releaseDecisionClaim(runId, sessionClaim);
         }
-        boolean woke = emitFrontendDecision(runId, toolCallId, pending, claim, resultText);
-        // ===== park 结算：决策写胜者也是候选发点（在提交锁之外）=====
-        // ① 不判 woke（那是实例内事实，见 settleParkedToolCall 的方法注）：park 开启时本行与源实例
-        //    批循环可能先后都到，由 ai:observed 的首写者仲裁；非 park 时结算权始终在等待线程手上。
-        // ② 必须在锁外：提交锁按 run 条带化后不再跨 run 排队，但持锁做 Redis/删盘往返仍会推迟
-        //    <b>同一轮</b>的决策可见性（等待侧也读这把锁，见 await）。次序不变：落库 → 结局帧 → 唤醒
-        //    之后才发这一行，再往后才是续跑派发（maybeTriggerResume），因此"帧先于 end、end 先于续跑"仍成立。
-        if (canPublishRequestsAheadOfLoop()) {
-            settleParkedToolCall(runId, pending, resultText);
-        }
-        // ===== 校验与消费分离（2026-10-29 修复批）=====
-        return new Submission(Outcome.ACCEPTED, pending, woke, null, maybeTriggerResume(runId, woke));
+        return new FrontendDecisionRoute(woke, decidedStatus, converged);
     }
 
     /**
@@ -2680,24 +2221,70 @@ public class ConfirmGate {
         pending.setResolvedAtMs(System.currentTimeMillis());
         String text = cancellationText();
         pending.setResultText(text);
-        RunStore.DecisionClaim claim = this.store.tryApplyDecision(runId, pending);
-        if (claim != null && !claim.won()) {
-            return convergeOnDecided(runId, pending.getToolCallId(), claim.recorded());
-        }
-        boolean woke;
-        synchronized (submitLockFor(runId)) {
-            if (claim == null) {
-                this.store.putPending(runId, pending);
+        // 与回灌同一口径：dismiss 的决策写也必须持有真实会话 claim；拿不到就失败关闭
+        // （不改 pending、不占 guard、不发结局帧），绝不以 lease-only 写口落库。
+        ClaimToken sessionClaim = acquireDecisionClaim(runId, "dismiss");
+        String decidedStatus = PendingToolCall.FRONTEND_CANCELLED;
+        Submission routed;
+        try {
+            RunStore.DecisionClaim claim = this.store.tryApplyDecision(runId, pending, sessionClaim);
+            if (claim != null && !claim.won()) {
+                if (claim.recorded() == null) {
+                    // 与回灌同口径：claim 丢失 / 写门拒绝没有真实 decided guard ⇒ 明确不可用，
+                    // 不能以 DUPLICATE 掩盖；pending 与 guard 均不变。
+                    log.warn("dismiss refused: conversation claim lost or write gate rejected runId={} toolCallId={}",
+                            runId, pending.getToolCallId());
+                    throw new AiStateUnavailableException("conversation claim lost before decision write runId="
+                            + runId);
+                }
+                decidedStatus = statusOfDecision(claim.recorded());
+                routed = convergeOnDecided(runId, pending.getToolCallId(), claim.recorded(), sessionClaim);
+            } else {
+                synchronized (submitLockFor(runId)) {
+                    if (claim == null) {
+                        this.store.putPending(runId, pending, sessionClaim);
+                    }
+                    this.registry.of(runId).frontendToolResult(pending, text);
+                }
+                // 与回灌同一口径：锁外发、按 ai:observed 仲裁、次序在结局帧与唤醒之后、续跑派发之前
+                if (canPublishRequestsAheadOfLoop()) {
+                    settleParkedToolCall(runId, pending, text);
+                }
+                routed = new Submission(Outcome.ACCEPTED, pending, false, null, ResumeTrigger.notApplicable());
             }
-            this.registry.of(runId).frontendToolResult(pending, text);
-            woke = signal(runId, pending.getToolCallId());
+        } finally {
+            // 恰一次释放；释放后才允许 continuation —— 续跑入口自己重新取 claim。
+            releaseDecisionClaim(runId, sessionClaim);
         }
-        // 与回灌同一口径：锁外发、按 ai:observed 仲裁、次序在结局帧与唤醒之后、续跑派发之前
-        if (canPublishRequestsAheadOfLoop()) {
-            settleParkedToolCall(runId, pending, text);
-        }
+        continueForRecoverableFrontendOutcome(runId, pending.getToolCallId(), decidedStatus);
         log.info("frontend tool cancelled by user [contract=frontend tool cancelled by user] runId={} toolCallId={} name={}", runId, pending.getToolCallId(), pending.getName());
-        return new Submission(Outcome.ACCEPTED, pending, woke, null, maybeTriggerResume(runId, woke));
+        return routed;
+    }
+
+    /**
+     * 已持久化且需模型消费的前端结局必须有 continuation owner：claim 释放后幂等触发恢复入口。
+     * 只在持久化结局尚未被认领（continuationId 为空或已 stale）时补触发；已消费/已 PARKED 的旧结果
+     * 直接 DUPLICATE，不再进入模型。无 coordinator、终态或 RUNNING 时由入口自身安全收敛。
+     */
+    private void continueForRecoverableFrontendOutcome(String runId, String toolCallId, String decidedStatus) {
+        if (!Strings.CS.equals(PendingToolCall.FRONTEND_RESULT, decidedStatus)
+                && !Strings.CS.equals(PendingToolCall.FRONTEND_CANCELLED, decidedStatus)) {
+            return;
+        }
+        PendingToolCall persisted;
+        try {
+            persisted = this.store.pendingRaw(runId, toolCallId);
+        } catch (RuntimeException ex) {
+            log.warn("frontend continuation claim check failed runId={} toolCallId={}", runId, toolCallId, ex);
+            return;
+        }
+        if (persisted == null
+                || !persisted.isContinuationClaimable(System.currentTimeMillis(), RunStore.CONTINUATION_STALE_MS)) {
+            log.info("frontend continuation already claimed; duplicate does not re-drive runId={} toolCallId={}",
+                    runId, toolCallId);
+            return;
+        }
+        continueViaRecovery(runId, RecoveryCoordinator.ContinuationCause.FRONTEND_RESULT);
     }
 
     private String cancellationText() {
@@ -2710,7 +2297,7 @@ public class ConfirmGate {
      *
      * <h2>为什么发在这里</h2>
      * park 之后"等人/等前端"这件事不再占用线程，工具的结算可能发生在决策落库之后的<b>续跑</b>里
-     * （{@code ResumeService} 重建历史 → 该条目走"复用结果"分支）。那条分支是重挂/重试的公共通道，
+     * （{@code RecoveryCoordinator} 重建历史 → 该条目走"复用结果"分支）。那条分支是重挂/重试的公共通道，
      * 在它那里记账会被放大成"重挂次数"，故<b>不是</b>发点。真正的发点由
      * {@link com.example.configmgr.ai.observe.SettlementObservationStore} 的首写者仲裁选出：
      * 本类（决策 / 放弃 / 整轮取消 / 前端回执到期收敛的胜者）、{@code SpToolCallingManager}
@@ -2730,7 +2317,7 @@ public class ConfirmGate {
      * <li>I-1：源实例把整批请求帧前移公布后仍在跑前序后端工具；回灌落到另一个实例
      * （那边 {@code woke=false}）发了一行，源实例随后走到该卡又发一行 ⇒ 两条 end；</li>
      * <li>I-2：整批 {@code arm} 预登记让"先答第二张卡"命中（{@code woke=true}）因而本侧不发；
-     * 随后循环在第一张卡处 park，{@code clearWaiterLatches} 把那张<b>已唤醒、尚无人 await</b>
+     * 随后循环在第一张卡处 park，该卡已唤醒但尚无人 await。
      * 的闸门一并摘掉 ⇒ 该卡永久 0 条 end。</li>
      * </ul>
      * 两条都说明"发不发"必须由<b>持久、跨实例</b>的首写者裁决 —— 即
@@ -2818,371 +2405,532 @@ public class ConfirmGate {
     }
 
     /**
-     * 死卡兜底（T3-6a 第 4 方案）：{@code woke=false} 且该轮快照仍是 {@code SUSPENDED} 时，
-     * 触发一次 {@link ResumeService#resume(String)} 把"死卡"收敛为真实续跑。
+     * 外部输入到达后的唯一 continuation 入口：快照 {@code SUSPENDED} 时异步调用
+     * {@link RecoveryCoordinator#executeContinuation}；{@code RUNNING} 时只<b>deferred</b>（保留待触发），
+     * 由当前驱动 cleanup/claim 释放后的完成回调按最新权威状态排空；终态直接清理。
      *
-     * <h2>为什么这条路径上一定安全</h2>
-     * {@code StartupResumeRunner} 对 {@code resumeable=false} 的轮<b>只 skip</b>（不落终态、不重建等待循环），
-     * {@code ResumeService} 对仍 {@code PENDING} 的外部项返回 {@code PENDING_UNRESOLVED} 也不驱动 ——
-     * 于是"快照 SUSPENDED + 已无进程等待"在重启后是一个<b>稳态</b>。而此刻外部输入刚到，
-     * 条目已经 {@code APPROVED}/{@code REJECTED}/{@code FRONTEND_RESULT}/{@code FRONTEND_CANCELLED}
-     * （都不是 PENDING）。用户拒绝/取消由恢复准入直接终止当前 run；其余已决条目走正常重建路径，
-     * 死闸门组合天然消失，不需要任何"活闸门检测"（原 S3-7 方案作废）。
-     *
-     * <h2>五个前置判据（缺一不触发）</h2>
+     * <h2>前置判据（缺一不触发）</h2>
      * <ol>
-     * <li>{@code woke=true} → 本进程的等待方已被唤醒，正常续跑路径已成立（{@code WOKE_IN_PROCESS_GATE}）；</li>
-     * <li>{@link #hasActiveLatch(String)} → 本进程仍有该 runId 的活跃等待
-     *     （R4③ 的毫秒窗：{@code saveSuspended} 写完、latch 还没登记时同进程 confirm 也会看到
-     *     {@code woke=false}）—— 触发会双驱动同一轮（{@code ACTIVE_LATCH_IN_PROCESS}）；</li>
-     * <li>快照存在且状态为 {@code SUSPENDED}（{@code SNAPSHOT_NOT_SUSPENDED}）；</li>
-     * <li>{@link ResumeService} 可用（无 key 的降级装配下 provider 返回 null，{@code NO_RESUME_SERVICE}）；</li>
-     * <li><b>抢到续跑权租约</b>（B23L1 批②b）：等价于"全集群没有别的实例在等/在驱动这一轮"。
-     *     抢不到 ⇒ 不派发（{@code LEASE_HELD_ELSEWHERE}）+ 排一次延迟重试；
-     *     无租约设施（兼容构造/降级装配）⇒ 走原逻辑，不带租约派发。</li>
+     * <li>{@link RecoveryCoordinator} 已装配（未装配/降级时跳过）；</li>
+     * <li>快照存在且有 {@code sessionId}；</li>
+     * <li>快照 owner（tenant/user）可用；</li>
+     * <li>快照状态：{@code SUSPENDED} 立即派发；{@code RUNNING} 保留待触发；终态清理。</li>
      * </ol>
      *
      * <p><b>触发点是异步的（A9）</b>：动作交给 {@link #resumeTriggerExecutor}（轻量池，
      * 容量与拒绝策略见 {@code AiProperties.Resume}），HTTP 线程<b>立即返回</b>；
-     * 池饱和时抛 {@code RejectedExecutionException}，此处<b>吞掉</b>并回
-     * {@code EXECUTOR_SATURATED}（外部输入本身已经落库成功，不该因为"续跑没派出去"而报错）。
+     * 池饱和时抛 {@code RejectedExecutionException}，按 {@code POOL_REJECTED} 进入有界重试
+     * （最多 3 次，含首次），不向调用方报错（外部输入本身已经落库成功）。
      * {@link RunStore#claimExecution} 的原子认领仍是"工具恰好一次"的最终兜底。
      *
-     * <p>真实续跑结局由 {@link #runResume} 在执行时打 INFO 日志（ACCEPTED /
-     * ALREADY_RUNNING / LEASE_HELD_ELSEWHERE / PENDING_UNRESOLVED / POOL_SATURATED / 异常都留痕）。
+     * <p>{@code executeContinuation} 受理成功返回 {@code DISPATCHED}；真实
+     * {@code CONTINUED}/{@code PARKED}/{@code UNAVAILABLE} 由 {@link RecoveryCoordinator.DriveCompletionListener}
+     * 在 drive 完成且 claim 释放后回调，本类据此清理/保留触发。
      */
-    private ResumeTrigger maybeTriggerResume(String runId, boolean woke) {
-        return triggerResume(runId, woke, true);
-    }
-
-    /**
-     * 触发判定与派发（{@link #maybeTriggerResume} 与"抢租失败后的延迟重试"共用）。
-     *
-     * @param allowRetry 抢租失败时是否排一次延迟重试。<b>外部触发路径 true</b>（决策/放弃/回灌、
-     *                   前端回执到期裁决、重挂自愈对账 —— 启动扫描不走这里，它直接调 {@code ResumeService}）；
-     *                   <b>重试任务自身 false</b> —— 一次性重试不会自我
-     *                   续命（holder 活着就一直重排会让一个死卡永久占用重试线程），也<b>不 rearm</b> 重派发预算
-     *                   （{@code allowRetry=true} 是 {@link #dispatchRetries} 唯一的清零点：一个外部触发 = 一个周期）
-     */
-    private ResumeTrigger triggerResume(String runId, boolean woke, boolean allowRetry) {
-        if (allowRetry) {
-            // 外部触发入口：开一个新的重派发周期。放在最前面（即便下面因 woke/latch/状态被跳过），
-            // 语义仍是"用户/系统的这次明确动作重新拥有完整预算"。调度器内部续派不会走到这里。
-            this.dispatchRetries.remove(LocalRunKey.of(runId));
-        }
-        if (woke) {
-            return ResumeTrigger.skipped("WOKE_IN_PROCESS_GATE", null);
-        }
-        if (hasActiveLatch(runId)) {
-            if (log.isDebugEnabled()) {
-                log.debug("dead-card fallback skipped: this process still has an active wait for the runId runId={}", runId);
-            }
-            return ResumeTrigger.skipped("ACTIVE_LATCH_IN_PROCESS", null);
-        }
-        RunSnapshot snapshot = this.store.get(runId);
-        if (snapshot == null || !Strings.CS.equals(RunSnapshot.SUSPENDED, snapshot.getStatus())) {
-            return ResumeTrigger.skipped("SNAPSHOT_NOT_SUSPENDED",
-                    snapshot == null ? "快照不存在" : "快照状态 " + snapshot.getStatus());
-        }
-        if (this.resumeServiceProvider == null || this.resumeTriggerExecutor == null) {
-            return ResumeTrigger.skipped("NO_RESUME_SERVICE", "本实例未装配续跑通路");
-        }
-        if (this.resumeServiceProvider.getIfAvailable() == null) {
-            return ResumeTrigger.skipped("NO_RESUME_SERVICE", "续跑服务不可用（无 AI key 的降级装配）");
-        }
-        // ===== B23L1 批②b：抢续跑权租约（方案第 2 条）=====
-        // 只有抢到租约的实例才派发续跑：另一实例在同一轮上已经在驱动（或正在等这张卡）时，
-        // 这里的第二次派发会双驱动同一轮。抢不到<b>不影响决策落库</b> —— 决策、回执帧、唤醒
-        // 都已在本方法之前完成，这里只决定"要不要把续跑派出去"。
-        LeaseService leases = leases();
-        if (leases == null) {
-            // 无租约设施（轻装配/单测、无 Redis 降级装配）：原逻辑派发，不带租约。
-            // 单实例仍然正确（进程内互斥）；跨实例由批②a 的 fence 写与 claimExecution 兜底。
-            return dispatchResume(runId, snapshot, null, false);
-        }
-        String leaseKey = this.store.runLeaseKey(runId);
-        // 可重入：本进程可能在等待期（或上一次派发/上一次续跑）已持租 —— 此时"释放/交调度器"的职责
-        // 不属于本次调用，释放会把正在等/正在驱动的那一任租约删掉。判据取 {@code created}
-        // （脚本告诉我们"这一任是不是我建的"），不再用"抢占前是否持租"去猜：后者在并发下发同时
-        // 两边都会读到"未持租"（与 ResumeService 同型的缺陷，见该处的注释）。
-        LeaseService.AcquireResult acquired = leases.acquireFenced(leaseKey, this.store.fenceKey(runId),
-                this.properties.getLease().getTtl(), null);
-        if (acquired.outcome() == LeaseService.AcquireOutcome.UNAVAILABLE
-                || acquired.outcome() == LeaseService.AcquireOutcome.ACQUIRED && acquired.lease() == null) {
-            log.warn("resume lease unavailable; resume dispatch deferred runId={}", runId);
-            retryDispatch(runId);
-            return ResumeTrigger.skipped("LEASE_UNAVAILABLE", "续跑权暂不可确认，将在有界重试中恢复");
-        }
-        LeaseService.Lease lease = acquired.lease();
-        if (lease == null) {
-            log.info("dead-card fallback not dispatched outcome=LEASE_HELD_ELSEWHERE (another instance holds the resume lease; the decision is persisted and it will resume) runId={}", runId);
-            if (allowRetry) {
-                scheduleLeaseRetry(runId);
-            }
-            return ResumeTrigger.skipped("LEASE_HELD_ELSEWHERE", "另一实例持有续跑租约");
-        }
-        return dispatchResume(runId, snapshot, lease, acquired.created());
-    }
-
-    /**
-     * 把续跑动作交给轻量执行器；池饱和时<b>先还租约</b>再如实回报（A9 口径不变）。
-     */
-    private ResumeTrigger dispatchResume(String runId, RunSnapshot snapshot, LeaseService.Lease lease,
-                                         boolean fresh) {
-        // I-5 / 4B：在提交线程（决策回灌的 HTTP 线程；租约重试则是调度线程）取好 locale。
-        // 工作线程不继承请求上下文 —— 不显式搬运，en 用户的确认门续跑仍会落到 zh 白名单。
-        Locale replyLocale = ErrorBodyFactory.requestLocale();
-        AtomicBoolean dispatchInFlight = new AtomicBoolean(fresh && lease != null);
-        if (fresh && lease != null) {
-            try {
-                // 入池前登记：排队可能超过租约 TTL，执行完才登记会把这一任等丢。
-                markDrivingForDispatch(lease, runId, dispatchInFlight);
-            } catch (RuntimeException ex) {
-                dispatchInFlight.set(false);
-                releaseLeaseQuietly(lease, runId, fresh);
-                log.warn("dead-card resume queue renewal registration failed runId={}", runId, ex);
-                return ResumeTrigger.skipped("DISPATCH_FAILED", "Resume dispatch failed");
-            }
-        }
-        try {
-            this.resumeTriggerExecutor.execute(() -> {
-                // 触发池线程没有请求身份（决策来自 HTTP/定时重试两条入口）：按本轮记录身份建立作用域。
-                try (RunIdentityScope.Scope ignored = RunIdentityScope.open(
-                        snapshot == null ? 0L : snapshot.getTenantId(),
-                        snapshot == null ? 0L : snapshot.getUserId())) {
-                    LocaleContextHolder.setLocale(replyLocale);
-                    try {
-                        runResume(runId, lease, fresh);
-                    } finally {
-                        LocaleContextHolder.resetLocaleContext();
-                    }
-                } catch (RuntimeException ex) {
-                    releaseLeaseQuietly(lease, runId, fresh);
-                    throw ex;
-                } finally {
-                    dispatchInFlight.set(false);
-                }
-            });
-        } catch (RejectedExecutionException ex) {
-            dispatchInFlight.set(false);
-            releaseLeaseQuietly(lease, runId, fresh);
-            log.warn("dead-card resume not dispatched (trigger pool saturated) runId={}", runId, ex);
-            return ResumeTrigger.skipped("EXECUTOR_SATURATED", "续跑触发池已饱和，本次未派发");
-        } catch (RuntimeException ex) {
-            dispatchInFlight.set(false);
-            releaseLeaseQuietly(lease, runId, fresh);
-            log.warn("dead-card resume dispatch failed runId={}", runId, ex);
-            return ResumeTrigger.skipped("DISPATCH_FAILED", "Resume dispatch failed");
-        }
-        log.info("dead-card fallback triggered resume (woke=false and snapshot SUSPENDED; dispatched, HTTP returns immediately) runId={}", runId);
-        return ResumeTrigger.dispatched();
-    }
-
-    /**
-     * 该结局是否值得<b>有界重派发</b>：都属于"这一拍没有可确认的驱动者，但既不是终态、
-     * 也不是有人接管"。
-     *
-     * <ul>
-     * <li>{@code POOL_SATURATED} / {@code SESSION_BUSY}：驱动权暂时拿不到（续跑池满 / 同会话另一轮在跑）；</li>
-     * <li>{@code CANCEL_STATE_UNKNOWN}：死卡兜底续跑的入口复查读不出取消标志。{@code CancellationRegistry}
-     *     读失败后进入<b>进程级 5s 退避窗</b>，窗内每一拍都返回 {@code UNKNOWN}（A5：不把"没读 Redis"
-     *     伪装成"未取消"）⇒ 续跑 fail-closed 拒绝。窗口自愈，所以"等下一拍"是有意义的；一次失败就永久
-     *     搁置，会让已结算的前端工具（{@code FRONTEND_RESULT}）没有物化路径（W-21）。</li>
-     * </ul>
-     *
-     * <p><b>为什么不需要改延迟</b>：既有节拍 2s→4s→8s…（累计 2s / 6s / 14s…）的第 2 拍（6s）就已越过
-     * 那个 5s 窗，所以这里只扩结局集合，不动 {@link #dispatchRetryDelay} 与上限。
-     *
-     * <p><b>为什么 {@code STATE_UNKNOWN} 不在此列</b>：它看着同义，但产地是 {@code ResumeService}
-     * 入口那个 {@code catch (RuntimeException)}，同时包住"待决条目读失败（瞬时）"与"条目 JSON 反序列化
-     * 失败（{@code IllegalStateException}，永久数据损坏）"—— 后者重试必然全废，只会刷一串 ERROR 与
-     * 无意义续跑。不可确认 ≠ 等一拍就好；W-21 也不需要它。
-     *
-     * <p>不在此列：{@code PROVIDER_GONE}（换模型重跑会让历史说谎）、{@code NOT_FOUND} /
-     * {@code ALREADY_DONE} / {@code ALREADY_CANCELLED}（已收尾）、{@code ALREADY_RUNNING} /
-     * {@code PENDING_UNRESOLVED} / {@code LEASE_HELD_ELSEWHERE}（已有人管）、{@code ACCEPTED}（成功）、
-     * {@code STATE_UNKNOWN}（可能是永久性条目损坏）。
-     */
-    private static boolean isRetriableDispatchOutcome(ResumeService.Outcome outcome) {
-        return outcome == ResumeService.Outcome.POOL_SATURATED || outcome == ResumeService.Outcome.SESSION_BUSY
-                || outcome == ResumeService.Outcome.CANCEL_STATE_UNKNOWN;
-    }
-
-    /**
-     * 派发失败的一次<b>有界</b>重试（{@link #isRetriableDispatchOutcome}：池满 / 会话占用 /
-     * 取消状态不可确认；以及已确认取消时的 {@code IN_PROGRESS}），间隔按<b>指数退避</b>（I3）。
-     *
-     * <p>与 {@link #scheduleLeaseRetry} 的区别：那条救的是"holder 死了但没释放租约"（等 TTL），
-     * 本条救的是"决策已落库、驱动权暂时拿不到"（池满 / 同会话另一轮在跑）—— 两者都用同一个
-     * 一次性调度器，但计数独立、目的不同。
-     *
-     * <p><b>为什么必须指数退避</b>：一次正常轮可以跑到 {@code app.ai.resilience.total-budget}
-     * （300s），固定 {@code 500ms × 3}（1.5s）覆盖不到任何一次真实轮的收尾 ⇒ 用户已批准的卡
-     * 等于"批准了但永久不执行"。本方法按 {@code dispatch-retry-delay} 起、每次翻倍、
-     * {@code dispatch-retry-max-delay} 封顶（缺省 2s→…→30s，15 次 ≈ 360s，覆盖 300s 轮预算）。
-     *
-     * <p><b>边界（按外部触发周期）</b>：{@code max} 次用尽后把计数钉在 {@code max+1} 并<b>只打一次</b>
-     * ERROR，本周期内不再排期、不再新建预算 —— 包括同一 run 上并发派发出去的其它链，以及已经排在
-     * 调度器里的后续拍。计数<b>不在这里清零</b>：那是外部触发入口（{@link #triggerResume} 的
-     * {@code allowRetry=true} 调用方）的职责，所以"下一次明确交互/重挂会重新计数"仍然成立
-     * （启动扫描直接调 {@code ResumeService}，不经过本入口、不重置预算，但会重新驱动这一轮）。
-     *
-     * <p><b>耗尽即给中性降级结局</b>：这一刻同时调 {@link #endUnresolvedStream} —— 给仍挂着的连接
-     * 发一帧可区分的"结局未确认"（{@code unconfirmed=true} / {@code recoverable=true}）并收流。
-     * 在此之前，重挂的 SSE 会一直挂着等一个永远不会到来的终帧（服务端 emitter 无传输超时）。
-     *
-     * <p><b>临时读不出来不算结局</b>：{@link AiStateUnavailableException}（Redis 断连/超时）在重试拍里
-     * 仍然计入同一份预算并继续下一拍（见调度任务里的 catch），否则一次抖动就会把
-     * {@code CANCEL_STATE_UNKNOWN} 的预算链提前终结。
-     */
-    private void retryDispatch(String runId) {
-        retryDispatch(runId, false);
-    }
-
-    private void retryDispatch(String runId, boolean cancelFinalizeInProgress) {
-        int max = this.properties.getPark().getMaxDispatchRetries();
-        if (max <= 0) {
+    void continueViaRecovery(String runId, RecoveryCoordinator.ContinuationCause cause) {
+        RecoveryCoordinator coordinator = this.recoveryCoordinator;
+        if (coordinator == null) {
+            log.info("recovery continuation skipped (coordinator not wired) runId={} cause={}", runId, cause);
             return;
         }
-        AtomicInteger counter = this.dispatchRetries
-                .computeIfAbsent(LocalRunKey.of(runId), ignored -> new AtomicInteger());
-        int attempt = counter.incrementAndGet();
-        if (attempt > max) {
-            // 钉死（不 remove）：并发链/后续拍看到的是同一份"已耗尽"，不会 computeIfAbsent 出
-            // 一整套新预算。只有外部新触发才会清掉这条记录。
-            counter.set(max + 1);
-            if (attempt == max + 1) {
-                log.error("resume dispatch still failed after {} bounded retries in this trigger cycle (decision persisted; card stays SUSPENDED and the next explicit interaction/reattach resets the count; startup scan calls ResumeService directly and does not reset this budget) runId={}",
-                        max, runId);
-                endUnresolvedStream(runId, max, cancelFinalizeInProgress);
-            }
-            return;
-        }
-        Duration delay = dispatchRetryDelay(attempt);
-        // 身份随任务携带（提交时刻的记录身份）：重试跑在定时线程上，那里没有请求身份。
-        TenantUser identity = recordIdentityNow(runId);
-        try {
-            this.retryScheduler.schedule(() -> {
-                try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
-                    // 身份读取与重派发同属这一拍：快照读不出来也必须落在下面的 catch 里
-                    // （否则异常会穿到调度线程，有界周期断链）。
-                    ResumeTrigger trigger = triggerResume(runId, false, false);
-                    if (!trigger.triggered()) {
-                        // 常见于快照已 DONE / 已有人接管：本链到此为止，但不清计数（清零点只在外部触发）。
-                        if (log.isDebugEnabled()) {
-                            log.debug("resume re-dispatch not dispatched runId={} reason={} detail={}", runId, trigger.outcome(),
-                                    trigger.detail());
-                        }
-                    }
-                } catch (AiStateUnavailableException ex) {
-                    // 这一拍连"快照是什么状态"都读不出来（Redis 断连/超时）：不是结局，是暂时不可确认。
-                    // 必须留在同一个有界周期里继续下一拍，否则一次抖动就把 CANCEL_STATE_UNKNOWN 的
-                    // 预算链提前终结，轮次永久停在 SUSPENDED（W-21 的收尾形态）。
-                    // 只认这一个类型：值损坏等永久故障仍是 IllegalStateException，落到下面的分支不重试。
-                    log.warn("resume re-dispatch hit a transient state read failure; continuing with the next tick of this cycle runId={}", runId, ex);
-                    retryDispatch(runId, cancelFinalizeInProgress);
-                } catch (Exception ex) {
-                    log.warn("resume re-dispatch threw runId={}", runId, ex);
-                }
-            }, delay);
-            log.info("resume dispatch failed (pool full / session busy / state unconfirmed); bounded retry {}/{} scheduled runId={} delayMs={}",
-                    attempt, max, runId, delay.toMillis());
-        } catch (Exception ex) {
-            log.warn("bounded resume retry was not scheduled runId={}", runId, ex);
-        }
-    }
-
-    /**
-     * 预算耗尽的<b>中性降级结局</b>：给仍挂在本轮上的连接发<b>一次</b>可区分的"结局未确认"帧，然后收流。
-     *
-     * <h2>为什么要发（而不是只收流）</h2>
-     * 走到这里的事实是：决策/回灌<b>已落库</b>，但这一轮没有任何可确认的驱动方（取消状态读不出来
-     * ⇒ 续跑 fail-closed，或已确认取消却持续 {@code IN_PROGRESS}），有界重派发已经用尽。
-     * 连接若只是静静挂着，客户端既拿不到终帧，也拿不到"这一轮为什么停在这里"的任何信号 ——
-     * 只能等自己的超时（服务端 emitter 无传输超时）。
-     *
-     * <h2>为什么不是 done / 不是新的错误体系</h2>
-     * <ul>
-     * <li><b>不是终态</b>：不发 {@code done}（含 {@code cancelled:true}）、不写快照、不改条目 ——
-     *     工具是否执行仍然<b>未知</b>（条目原样：{@code APPROVED} / {@code executed=false} /
-     *     {@code outcome=null}）；</li>
-     * <li><b>不入归档</b>：只投递给当下挂着的连接（{@link SseChatEmitter#unresolvedEnding}）。
-     *     归档里写终帧会把这一轮的帧流判死（回放即收尾、取消收尾跳过 {@code done{cancelled:true}}），
-     *     而这一轮其实仍可被显式恢复；</li>
-     * <li><b>复用既有词汇</b>：帧语义 = 中性的"未确认"（{@code unconfirmed=true}）。普通耗尽仍用
-     *     {@code AI_REDIS_UNAVAILABLE} + {@code reason=CANCEL_STATE_UNKNOWN}；已确认取消的持续
-     *     {@code IN_PROGRESS} 耗尽改用 {@code AI_RESUME_FAILED} +
-     *     {@code reason=CANCEL_FINALIZE_IN_PROGRESS}，不再把明确取消误报成取消状态未知。</li>
-     * </ul>
-     *
-     * <p><b>一次</b>由调用方的 {@code attempt == max+1} 保证：同一周期的其它链、以及已排期任务的
-     * 后续拍都只看到"已耗尽"，不会再发第二帧。
-     *
-     * <p>没有连接时什么都不做（没有要解开的等待，也不留归档痕迹）；下一次重挂/显式恢复会重新拥有
-     * 完整预算并重新派发。
-     */
-    private void endUnresolvedStream(String runId, int attempts, boolean cancelFinalizeInProgress) {
-        SseChatEmitter out = this.registry.find(runId);
-        if (out == null || out.subscriberCount() == 0) {
-            return;
-        }
-        try {
-            if (BooleanUtils.isTrue(out.terminalFrameArchived())) {
-                // 归档里已有终帧（另一条路径已收尾）：交给它，不补第二帧
-                out.completeSubscriptions();
+        coordinator.setDriveCompletionListener(this::onDriveCompleted);
+        DispatchPlan plan;
+        synchronized (submitLockFor(runId)) {
+            RunSnapshot snapshot = this.store.get(runId);
+            if (snapshot == null || StringUtils.isBlank(snapshot.getSessionId())) {
+                log.warn("recovery continuation skipped (snapshot/sessionId unavailable) runId={} cause={}",
+                        runId, cause);
                 return;
             }
-            String code = cancelFinalizeInProgress ? ErrorCodes.AI_RESUME_FAILED : ErrorCodes.AI_REDIS_UNAVAILABLE;
-            String reason = cancelFinalizeInProgress ? "CANCEL_FINALIZE_IN_PROGRESS" : "CANCEL_STATE_UNKNOWN";
-            Map<String, Object> extra = new LinkedHashMap<>();
-            extra.put("reason", reason);
-            extra.put("unconfirmed", true);
-            extra.put("retryable", true);
-            extra.put("degraded", true);
-            extra.put("recoverable", true);
-            extra.put("status", RunSnapshot.SUSPENDED);
-            extra.put("attempts", attempts);
-            int delivered = out.unresolvedEnding(code, resumeUnresolvedMessage(), extra);
-            log.info("resume dispatch budget exhausted: neutral degraded outcome sent to {} connections and streams closed runId={} reason={} (snapshot stays {}; explicit resume still possible)",
-                    delivered, runId, reason, RunSnapshot.SUSPENDED);
-        } catch (RuntimeException ex) {
-            log.warn("failed to deliver degraded outcome after resume budget exhaustion (stream still closed; no dangling connection) runId={}", runId, ex);
-            out.completeSubscriptions();
+            String conversationId = snapshot.getSessionId();
+            TenantUser identity;
+            try {
+                identity = new TenantUser(snapshot.getTenantId(), snapshot.getUserId());
+            } catch (IllegalArgumentException ex) {
+                log.warn("recovery continuation skipped (snapshot owner unusable) runId={} cause={}",
+                        runId, cause, ex);
+                return;
+            }
+            String retryKey = LocalRunKey.of(snapshot.getTenantId(), snapshot.getUserId(), runId);
+            if (Strings.CS.equals(RunSnapshot.RUNNING, snapshot.getStatus())) {
+                // 当前驱动仍持有 claim：只保留待触发，不排任何定时重查；由完成回调在 cleanup 后排空。
+                this.pendingContinuations.put(retryKey,
+                        new PendingContinuation(conversationId, identity, cause, null, null));
+                log.info("recovery continuation deferred while RUNNING runId={} cause={}", runId, cause);
+                return;
+            }
+            if (!Strings.CS.equals(RunSnapshot.SUSPENDED, snapshot.getStatus())) {
+                this.pendingContinuations.remove(retryKey);
+                if (!this.inflightContinuations.containsKey(retryKey)) {
+                    this.dispatchRetries.remove(retryKey);
+                    this.latestDispatchIds.remove(retryKey);
+                }
+                log.info("recovery continuation settled/dropped (terminal snapshot) runId={} cause={} status={}",
+                        runId, cause, snapshot.getStatus());
+                return;
+            }
+            PendingContinuation pending = this.pendingContinuations.remove(retryKey);
+            AtomicInteger attempts = this.dispatchRetries.computeIfAbsent(retryKey, ignored -> new AtomicInteger());
+            plan = installDispatchLocked(coordinator, conversationId, runId, cause, identity, attempts, retryKey,
+                    pending);
+        }
+        if (plan != null) {
+            submitDispatch(plan);
         }
     }
 
     /**
-     * 预算耗尽时用户面的中性短句（双语各一份；不声称成功/失败/取消，也不新增错误码）。
+     * 真实驱动完成回调（claim 已释放、上下文已清理）：按完整身份 key + 本次 dispatchId 收口。
+     *
+     * <p>“校验/移除 inflight → settle → pending 排空 → 新 dispatch 安装”整段与
+     * {@link #installDispatchLocked} 的安装共用同一把 run 条带锁（{@link #submitLockFor(String)}），
+     * 旧代次不能与新一代交错改写预算/pending；锁内只做状态迁移，真正的
+     * {@code executeContinuation} 在锁外执行（不得持锁跑完整模型）。
      */
-    private static String resumeUnresolvedMessage() {
-        return ReplyLanguage.current().english()
-                ? "Your decision was recorded, but this turn could not be resumed just now. The outcome is not "
-                + "confirmed yet and the turn can still be recovered."
-                : "决定已记录，但这一轮此刻未能继续执行；结果尚未确认，本轮仍可恢复。";
+    void onDriveCompleted(String conversationId, String runId, Long tenantId, Long userId,
+                          RecoveryCoordinator.ContinuationCause cause, String dispatchId, String outcome) {
+        if (tenantId == null || userId == null || StringUtils.isAnyBlank(runId, dispatchId)) {
+            log.warn("recovery continuation completion ignored (incomplete identity/dispatch) conversationId={} "
+                    + "runId={}", conversationId, runId);
+            return;
+        }
+        TenantUser identity;
+        try {
+            identity = new TenantUser(tenantId, userId);
+        } catch (IllegalArgumentException ex) {
+            log.warn("recovery continuation completion ignored (owner unusable) conversationId={} runId={}",
+                    conversationId, runId, ex);
+            return;
+        }
+        String retryKey = LocalRunKey.of(identity, runId);
+        ContinuationAction action;
+        synchronized (submitLockFor(runId)) {
+            InflightContinuation expected = this.inflightContinuations.get(retryKey);
+            if (expected == null || !Strings.CS.equals(expected.dispatchId(), dispatchId)
+                    || !Objects.equals(expected.cause(), cause)) {
+                log.warn("recovery continuation completion ignored (stale or foreign dispatch) conversationId={} "
+                        + "runId={} dispatchId={}", conversationId, runId, dispatchId);
+                return;
+            }
+            if (!isLatestGeneration(retryKey, dispatchId)) {
+                log.warn("recovery continuation completion ignored (superseded generation) conversationId={} "
+                        + "runId={} dispatchId={}", conversationId, runId, dispatchId);
+                return;
+            }
+            if (!this.inflightContinuations.remove(retryKey, expected)) {
+                log.warn("recovery continuation completion lost race conversationId={} runId={} dispatchId={}",
+                        conversationId, runId, dispatchId);
+                return;
+            }
+            action = settleDriveCompletionLocked(expected, retryKey, runId, outcome);
+        }
+        runAction(action);
     }
 
     /**
-     * 轮终态的进程内清理（N5）：只清本 run 的<b>派发重试计数</b>（{@link #dispatchRetries}）。
+     * 锁内的完成收口：UNKNOWN（UNAVAILABLE）保留原 dispatchId 与预算并做有界重试（只补写不 drive）；
+     * REPAIRED 成功后清 pending/latest/attempts；其余结局预算清理、pending 保留/排空、下一代的安装。
+     */
+    private ContinuationAction settleDriveCompletionLocked(InflightContinuation expected, String retryKey,
+                                                           String runId, String outcome) {
+        String conversationId = expected.conversationId();
+        TenantUser identity = expected.identity();
+        RecoveryCoordinator.ContinuationCause cause = expected.cause();
+        if (isDeferredContinuationOutcome(outcome)) {
+            if (identity != null) {
+                this.pendingContinuations.put(retryKey,
+                        new PendingContinuation(conversationId, identity, cause, outcome, null));
+            }
+            log.info("recovery continuation drive deferred outcome={} conversationId={} runId={} cause={} "
+                            + "(trigger retained; re-dispatched on next external trigger, not polled)", outcome,
+                    conversationId, runId, cause);
+            return ContinuationAction.NONE;
+        }
+        if (Strings.CS.equals("REPAIRED", outcome)) {
+            return settleDriveRepairedLocked(expected, retryKey, conversationId, runId, cause);
+        }
+        if (isUnavailableContinuationOutcome(outcome)) {
+            return settleDriveUnavailableLocked(expected, retryKey, conversationId, runId, cause, outcome);
+        }
+        this.dispatchRetries.remove(retryKey, expected.attempts());
+        log.info("recovery continuation real drive settled outcome={} conversationId={} runId={} cause={}",
+                outcome, conversationId, runId, cause);
+        RunSnapshot latest = this.store.get(runId);
+        if (latest == null || RunSnapshot.isTerminal(latest.getStatus())) {
+            this.pendingContinuations.remove(retryKey);
+            this.dispatchRetries.remove(retryKey, expected.attempts());
+            this.latestDispatchIds.remove(retryKey, expected.dispatchId());
+            return ContinuationAction.NONE;
+        }
+        if (!Strings.CS.equals(RunSnapshot.SUSPENDED, latest.getStatus())) {
+            return ContinuationAction.NONE;
+        }
+        PendingContinuation pending = this.pendingContinuations.remove(retryKey);
+        if (pending == null || this.recoveryCoordinator == null) {
+            return ContinuationAction.NONE;
+        }
+        AtomicInteger attempts = this.dispatchRetries.computeIfAbsent(retryKey, ignored -> new AtomicInteger());
+        DispatchPlan next = installDispatchLocked(this.recoveryCoordinator, pending.conversationId(), runId,
+                pending.cause(), pending.identity(), attempts, retryKey, pending);
+        return new ContinuationAction(next, null);
+    }
+
+    /**
+     * 补写成功（REPAIRED）：只收口已补写的旧代次事实，不再增加模型调用。完成时必须复核权威 run 与
+     * 补写期间到达的新 pending：新触发仍 SUSPENDED 时保留并按新代次、新 attempts 周期安装后续 dispatch；
+     * run 仍 RUNNING 时恢复 pending 不丢失；只有无后续触发或权威终态才清理。
+     */
+    private ContinuationAction settleDriveRepairedLocked(InflightContinuation expected, String retryKey,
+                                                         String conversationId, String runId,
+                                                         RecoveryCoordinator.ContinuationCause cause) {
+        PendingContinuation pending = this.pendingContinuations.get(retryKey);
+        if (pending == null) {
+            this.latestDispatchIds.remove(retryKey, expected.dispatchId());
+            this.dispatchRetries.remove(retryKey, expected.attempts());
+            log.info("recovery continuation repaired workspace conversationId={} runId={} cause={} "
+                    + "dispatchId={} pending=false", conversationId, runId, cause, expected.dispatchId());
+            return ContinuationAction.NONE;
+        }
+        RunSnapshot latest;
+        try {
+            latest = this.store.get(runId);
+        } catch (RuntimeException ex) {
+            log.warn("recovery continuation repaired run re-read failed conversationId={} runId={} "
+                    + "(pending retained)", conversationId, runId, ex);
+            return ContinuationAction.NONE;
+        }
+        this.latestDispatchIds.remove(retryKey, expected.dispatchId());
+        this.dispatchRetries.remove(retryKey, expected.attempts());
+        log.info("recovery continuation repaired workspace conversationId={} runId={} cause={} "
+                        + "dispatchId={} pending=true status={}", conversationId, runId, cause, expected.dispatchId(),
+                latest == null ? null : latest.getStatus());
+        if (latest == null || RunSnapshot.isTerminal(latest.getStatus())) {
+            this.pendingContinuations.remove(retryKey);
+            return ContinuationAction.NONE;
+        }
+        if (!Strings.CS.equals(RunSnapshot.SUSPENDED, latest.getStatus())
+                || this.recoveryCoordinator == null) {
+            return ContinuationAction.NONE;
+        }
+        this.pendingContinuations.remove(retryKey);
+        AtomicInteger attempts = this.dispatchRetries.computeIfAbsent(retryKey, ignored -> new AtomicInteger());
+        DispatchPlan next = installDispatchLocked(this.recoveryCoordinator, pending.conversationId(), runId,
+                pending.cause(), pending.identity(), attempts, retryKey, pending);
+        if (next == null) {
+            return ContinuationAction.NONE;
+        }
+        return new ContinuationAction(next, null);
+    }
+
+    /**
+     * UNKNOWN（UNAVAILABLE）：保留原 dispatchId 与预算，安排有界重试继续只补写；不按 settled 清理。
+     */
+    private ContinuationAction settleDriveUnavailableLocked(InflightContinuation expected, String retryKey,
+                                                            String conversationId, String runId,
+                                                            RecoveryCoordinator.ContinuationCause cause,
+                                                            String outcome) {
+        TenantUser identity = expected.identity();
+        if (identity != null) {
+            this.pendingContinuations.put(retryKey, new PendingContinuation(conversationId, identity, cause,
+                    outcome, expected.dispatchId()));
+        }
+        log.warn("recovery continuation real drive ended {} conversationId={} runId={} cause={} "
+                        + "(unknown retained; bounded retry reuses dispatchId={})", outcome, conversationId, runId,
+                cause, expected.dispatchId());
+        return new ContinuationAction(null, new RetryPlan(this.recoveryCoordinator, conversationId, runId,
+                cause, identity, expected.attempts(), retryKey, expected.dispatchId(), outcome,
+                expected.attempts().get()));
+    }
+
+    /**
+     * 一次已安装派发的执行计划。安装（inflight + latest dispatchId + attempts 递增）在 run 条带锁内完成；
+     * {@code executeContinuation} 在锁外执行，避免持锁跑完整模型。
+     */
+    private record DispatchPlan(RecoveryCoordinator coordinator, String conversationId, String runId,
+                                RecoveryCoordinator.ContinuationCause cause, TenantUser identity,
+                                AtomicInteger attempts, String retryKey, InflightContinuation info, int attempt) {
+    }
+
+    /**
+     * 一次有界重试计划：dispatchId 固定为本周期代次，执行前必须复核仍是最新代次。
+     */
+    private record RetryPlan(RecoveryCoordinator coordinator, String conversationId, String runId,
+                             RecoveryCoordinator.ContinuationCause cause, TenantUser identity,
+                             AtomicInteger attempts, String retryKey, String dispatchId, String outcome,
+                             int attempt) {
+    }
+
+    private record ContinuationAction(DispatchPlan dispatch, RetryPlan retry) {
+
+        private static final ContinuationAction NONE = new ContinuationAction(null, null);
+
+    }
+
+    /**
+     * 在 run 条带锁内安装新一代 dispatch：inflight 与 latestDispatchId 同一步推进；
+     * 已有 inflight 时只保留待触发（不覆盖、不虚增 attempts）。
+     */
+    private DispatchPlan installDispatchLocked(RecoveryCoordinator coordinator, String conversationId, String runId,
+                                               RecoveryCoordinator.ContinuationCause cause, TenantUser identity,
+                                               AtomicInteger attempts, String retryKey,
+                                               PendingContinuation pending) {
+        // 只有 pending 明确来源于上一拍 CONTINUED/PARKED 后 consume 失败才授予补写资格。
+        String preferredDispatchId = pending == null ? null : pending.dispatchId();
+        boolean repairEligible = isRepairEligiblePending(pending);
+        String dispatchId = StringUtils.isBlank(preferredDispatchId) ? UUID.randomUUID().toString()
+                : preferredDispatchId;
+        InflightContinuation info = new InflightContinuation(conversationId, runId, identity, cause,
+                dispatchId, attempts, repairEligible);
+        InflightContinuation inFlight = this.inflightContinuations.putIfAbsent(retryKey, info);
+        if (inFlight != null) {
+            // 外层快照可能落后于真实驱动：已有 inflight 时不得覆盖它（否则原 dispatchId 回调失效）。
+            // 本次输入只保留待触发，由当前驱动的完成回调在 cleanup 后按最新状态排空；不虚增 attempts。
+            this.pendingContinuations.put(retryKey,
+                    new PendingContinuation(conversationId, identity, cause,
+                            pending == null ? null : pending.lastOutcome(), preferredDispatchId));
+            log.info("recovery continuation coalesced into in-flight dispatch runId={} cause={} dispatchId={} "
+                    + "(no new dispatch; trigger retained)", runId, cause, inFlight.dispatchId());
+            return null;
+        }
+        this.latestDispatchIds.put(retryKey, info.dispatchId());
+        int attempt = attempts.incrementAndGet();
+        return new DispatchPlan(coordinator, conversationId, runId, cause, identity, attempts, retryKey, info,
+                attempt);
+    }
+
+    /**
+     * 锁外提交执行：resumeTriggerExecutor 只承载“一次 Redis 调用 + 转投”，不跑模型本身；
+     * 池拒绝按既有有界重试处理。
+     */
+    private void submitDispatch(DispatchPlan plan) {
+        Executor executor = this.resumeTriggerExecutor;
+        if (executor == null) {
+            executeDispatch(plan);
+            return;
+        }
+        try {
+            executor.execute(() -> executeDispatch(plan));
+        } catch (RejectedExecutionException ex) {
+            completeDispatch(plan, null, "POOL_REJECTED", ex);
+        }
+    }
+
+    private void executeDispatch(DispatchPlan plan) {
+        RecoveryExecutionResult result;
+        try (RunIdentityScope.Scope ignored = RunIdentityScope.open(plan.identity())) {
+            result = plan.info().repairEligible()
+                    ? plan.coordinator().executeContinuation(plan.conversationId(), plan.runId(), plan.cause(),
+                    plan.info().dispatchId(), true)
+                    : plan.coordinator().executeContinuation(plan.conversationId(), plan.runId(), plan.cause(),
+                    plan.info().dispatchId());
+        } catch (RuntimeException ex) {
+            completeDispatch(plan, null, "UNAVAILABLE", ex);
+            return;
+        }
+        completeDispatch(plan, result, null, null);
+    }
+
+    /**
+     * 结果收口：先复核本 dispatchId 仍是该 retryKey 的最新代次，再移除 inflight 并迁移状态。
+     * 旧代次（外部新 dispatch 已接管）直接失效，不写 pending、不动预算。
+     */
+    private void completeDispatch(DispatchPlan plan, RecoveryExecutionResult result, String failureOutcome,
+                                  RuntimeException failure) {
+        ContinuationAction action;
+        synchronized (submitLockFor(plan.runId())) {
+            if (!isLatestGeneration(plan.retryKey(), plan.info().dispatchId())) {
+                log.warn("recovery continuation outcome ignored (superseded generation) runId={} cause={} "
+                        + "dispatchId={}", plan.runId(), plan.cause(), plan.info().dispatchId());
+                return;
+            }
+            String outcome = failureOutcome != null ? failureOutcome
+                    : result == null ? "UNAVAILABLE"
+                    : StringUtils.defaultIfBlank(result.outcome(), "UNAVAILABLE");
+            if (failure == null && Strings.CS.equals("DISPATCHED", outcome)) {
+                log.info("recovery continuation dispatched runId={} cause={} attempt={}/{} (awaiting drive completion)",
+                        plan.runId(), plan.cause(), plan.attempt(), MAX_CONTINUATION_ATTEMPTS);
+                return;
+            }
+            if (failure != null) {
+                log.warn("recovery continuation outcome={} runId={} cause={} attempt={}/{}", outcome,
+                        plan.runId(), plan.cause(), plan.attempt(), MAX_CONTINUATION_ATTEMPTS, failure);
+            }
+            this.inflightContinuations.remove(plan.retryKey(), plan.info());
+            action = settleOutcomeLocked(plan, outcome);
+        }
+        runAction(action);
+    }
+
+    private ContinuationAction settleOutcomeLocked(DispatchPlan plan, String outcome) {
+        if (isDeferredContinuationOutcome(outcome)) {
+            // 外层快照落后于真实驱动：内层未受理不是终局。保留 pending 与重试上下文，
+            // 由当前真实驱动 cleanup 后的完成回调排空；不得定时轮询。
+            this.pendingContinuations.put(plan.retryKey(),
+                    new PendingContinuation(plan.conversationId(), plan.identity(), plan.cause(), outcome, null));
+            log.info("recovery continuation deferred outcome={} runId={} cause={} attempt={}/{} "
+                            + "(driver still running; completion callback drains)", outcome, plan.runId(),
+                    plan.cause(), plan.attempt(), MAX_CONTINUATION_ATTEMPTS);
+            return ContinuationAction.NONE;
+        }
+        if (isRetryableContinuationOutcome(outcome)) {
+            String pendingDispatchId = isUnknownContinuationOutcome(outcome) ? plan.info().dispatchId() : null;
+            this.pendingContinuations.put(plan.retryKey(), new PendingContinuation(plan.conversationId(),
+                    plan.identity(), plan.cause(), outcome, pendingDispatchId));
+            log.warn("recovery continuation outcome={} runId={} cause={} attempt={}/{} (bounded retry)",
+                    outcome, plan.runId(), plan.cause(), plan.attempt(), MAX_CONTINUATION_ATTEMPTS);
+            return new ContinuationAction(null, new RetryPlan(plan.coordinator(), plan.conversationId(),
+                    plan.runId(), plan.cause(), plan.identity(), plan.attempts(), plan.retryKey(),
+                    plan.info().dispatchId(), outcome, plan.attempt()));
+        }
+        this.dispatchRetries.remove(plan.retryKey(), plan.attempts());
+        this.pendingContinuations.remove(plan.retryKey());
+        this.latestDispatchIds.remove(plan.retryKey(), plan.info().dispatchId());
+        log.info("recovery continuation settled outcome={} runId={} cause={} attempt={}/{}",
+                outcome, plan.runId(), plan.cause(), plan.attempt(), MAX_CONTINUATION_ATTEMPTS);
+        return ContinuationAction.NONE;
+    }
+
+    private void runAction(ContinuationAction action) {
+        if (action == null) {
+            return;
+        }
+        if (action.retry() != null) {
+            scheduleContinuationRetry(action.retry());
+        }
+        if (action.dispatch() != null) {
+            submitDispatch(action.dispatch());
+        }
+    }
+
+    private boolean isLatestGeneration(String retryKey, String dispatchId) {
+        return Strings.CS.equals(this.latestDispatchIds.get(retryKey), dispatchId);
+    }
+
+    /**
+     * 定时重试：只承载本周期 dispatchId；执行前在 run 条带锁内复核
+     * “仍是最新代次 + 没有新 inflight + pending 确实仍要求重试”，否则旧任务直接失效。
+     */
+    private void runScheduledRetry(RetryPlan plan) {
+        DispatchPlan next;
+        synchronized (submitLockFor(plan.runId())) {
+            if (!isLatestGeneration(plan.retryKey(), plan.dispatchId())) {
+                log.info("recovery continuation retry invalidated by newer dispatch runId={} cause={} dispatchId={}",
+                        plan.runId(), plan.cause(), plan.dispatchId());
+                return;
+            }
+            if (this.inflightContinuations.containsKey(plan.retryKey())) {
+                log.info("recovery continuation retry coalesced with in-flight dispatch runId={} cause={}",
+                        plan.runId(), plan.cause());
+                return;
+            }
+            PendingContinuation pending = this.pendingContinuations.get(plan.retryKey());
+            if (pending == null || !isRetryableContinuationOutcome(pending.lastOutcome())) {
+                log.info("recovery continuation retry no longer needed runId={} cause={} dispatchId={}",
+                        plan.runId(), plan.cause(), plan.dispatchId());
+                return;
+            }
+            this.pendingContinuations.remove(plan.retryKey());
+            // plan.dispatchId() 只做上一代 fence；实际安装必须取 pending.dispatchId()：
+            // UNKNOWN 复用原 dispatchId，CLAIM_HELD/POOL_REJECTED 的 null 生成新 UUID。
+            next = installDispatchLocked(plan.coordinator(), pending.conversationId(), plan.runId(),
+                    pending.cause(), pending.identity(), plan.attempts(), plan.retryKey(), pending);
+        }
+        if (next != null) {
+            submitDispatch(next);
+        }
+    }
+
+    private void scheduleContinuationRetry(RetryPlan plan) {
+        if (plan.attempt() >= MAX_CONTINUATION_ATTEMPTS) {
+            synchronized (submitLockFor(plan.runId())) {
+                if (!isLatestGeneration(plan.retryKey(), plan.dispatchId())) {
+                    log.info("recovery continuation exhausted plan superseded by newer dispatch runId={} cause={} "
+                                    + "dispatchId={} (no budget cleanup)", plan.runId(), plan.cause(),
+                            plan.dispatchId());
+                    return;
+                }
+                this.dispatchRetries.remove(plan.retryKey(), plan.attempts());
+                this.latestDispatchIds.remove(plan.retryKey(), plan.dispatchId());
+            }
+            log.warn("recovery continuation exhausted outcome={} runId={} cause={} attempts={} (unknown结局, no fake success)",
+                    plan.outcome(), plan.runId(), plan.cause(), plan.attempt());
+            return;
+        }
+        try {
+            this.retryScheduler.schedule(() -> runScheduledRetry(plan), dispatchRetryDelay(plan.attempt()));
+        } catch (RuntimeException ex) {
+            synchronized (submitLockFor(plan.runId())) {
+                if (!isLatestGeneration(plan.retryKey(), plan.dispatchId())) {
+                    log.warn("recovery continuation retry scheduling failed for superseded plan runId={} cause={} "
+                                    + "attempt={}/{} (newer dispatch kept; no budget cleanup)", plan.runId(),
+                            plan.cause(), plan.attempt(), MAX_CONTINUATION_ATTEMPTS, ex);
+                    return;
+                }
+                this.dispatchRetries.remove(plan.retryKey(), plan.attempts());
+            }
+            log.warn("recovery continuation retry scheduling failed outcome={} runId={} cause={} attempt={}/{}",
+                    plan.outcome(), plan.runId(), plan.cause(), plan.attempt(), MAX_CONTINUATION_ATTEMPTS, ex);
+        }
+    }
+
+    private static boolean isRetryableContinuationOutcome(String outcome) {
+        return Strings.CS.equals("CLAIM_HELD", outcome) || Strings.CS.equals("UNAVAILABLE", outcome)
+                || Strings.CS.equals("CONSUME_UNAVAILABLE", outcome)
+                || Strings.CS.equals("POOL_REJECTED", outcome);
+    }
+
+    private static boolean isUnavailableContinuationOutcome(String outcome) {
+        return Strings.CS.equals("UNAVAILABLE", outcome) || Strings.CS.equals("CONSUME_UNAVAILABLE", outcome);
+    }
+
+    private static boolean isUnknownContinuationOutcome(String outcome) {
+        return isUnavailableContinuationOutcome(outcome);
+    }
+
+    private static boolean isRepairEligiblePending(PendingContinuation pending) {
+        return pending != null && Strings.CS.equals("CONSUME_UNAVAILABLE", pending.lastOutcome());
+    }
+
+    /**
+     * 内层/驱动报告“仍在跑”：不是终局，保留触发与重试上下文，由当前真实驱动 cleanup 后回调排空。
+     */
+    private static boolean isDeferredContinuationOutcome(String outcome) {
+        return Strings.CS.equals("RUNNING", outcome) || Strings.CS.equals("NOT_SUSPENDED", outcome);
+    }
+
+    /**
+     * 轮终态的进程内清理（N5）：只清<b>当前身份</b>下本 run 的 continuation 状态条目。
      *
-     * <p>为什么需要：计数按"外部触发周期"保留（耗尽后钉死，见该字段注释），终态之后没有任何
-     * 外部触发会再来清它 —— 不清理就是一个按 runId 常驻的 {@code AtomicInteger}。
-     *
-     * <p><b>幂等且边界刻意很窄</b>：
+     * <p>清理面（键 = 身份 + runId）：
      * <ul>
-     * <li>未清理过 / 已清理 / {@code runId=null} 都不报错、不改变其它状态；</li>
-     * <li>只动这一个计数 —— <b>不碰</b>租约（{@code LeaseService} 的 ended 墓碑/epoch）、
-     *     不碰 Redis 帧册、不碰挂起条目与 {@code latches}：终态的权威事实仍是 Redis 那一份，
-     *     进程内清理不得改写"这一轮是否已结束"的判定；</li>
-     * <li>清理只意味着"下一次外部触发重新拥有完整重派发预算"，不会派发、不会唤醒、不会发帧。</li>
+     * <li>{@link #dispatchRetries}：删除当前身份的派发重试计数；</li>
+     * <li>{@link #pendingContinuations}：删除当前身份的待触发；</li>
+     * <li>{@link #inflightContinuations}：删除当前身份的已受理驱动；</li>
+     * <li>{@link #latestDispatchIds}：删除当前身份的最新代次标记。</li>
      * </ul>
      *
-     * <p>调用时机由终态收尾方（{@code CancelFinalizer} / 终态写成功之后）决定，本类不做触发。
+     * <p><b>幂等且边界刻意很窄</b>：未清理过/已清理/{@code runId=null} 都不报错；当前线程无身份时
+     * 跳过并 WARN（不得按 runId 后缀误删其他身份的同名轮次）。只动这四类进程内表 —— <b>不碰</b>
+     * 租约、Redis 帧册、挂起条目：终态权威事实仍是 Redis 那一份。
+     *
+     * <p>调用时机由终态收尾方决定，本类不做触发。
      */
     public void clearRunState(String runId) {
         if (StringUtils.isBlank(runId)) {
             return;
         }
-        this.dispatchRetries.remove(LocalRunKey.of(runId));
+        TenantUser identity = RequestContextUtils.currentOrNull();
+        if (identity == null) {
+            log.warn("confirmation gate run state cleanup skipped (no identity) runId={}", runId);
+            return;
+        }
+        String key = LocalRunKey.of(identity, runId);
+        synchronized (submitLockFor(runId)) {
+            this.dispatchRetries.remove(key);
+            this.pendingContinuations.remove(key);
+            this.inflightContinuations.remove(key);
+            this.latestDispatchIds.remove(key);
+        }
     }
 
     /**
@@ -3225,303 +2973,6 @@ public class ConfirmGate {
             }
         }
         return current;
-    }
-
-    /**
-     * 抢租失败后的一次性延迟重试（{@code app.ai.lease.retry-delay}，默认 35s = TTL + 5s 余量）。
-     *
-     * <p>救的是"holder 已经死了但它没来得及释放"的场景：TTL 到期后本实例就能接管。
-     * holder 还活着时重试同样无害 —— 抢租仍失败，走 {@code allowRetry=false} 的静默分支，
-     * 不再排下一次（否则一张死卡会永久占用重试线程）。
-     */
-    private void scheduleLeaseRetry(String runId) {
-        // 身份随任务携带：租约重试跑在定时线程上（无身份），而租约/快照读口要求当前身份复核。
-        TenantUser identity = recordIdentityNow(runId);
-        try {
-            this.retryScheduler.schedule(() -> {
-                try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
-                    triggerResume(runId, false, false);
-                } catch (Exception ex) {
-                    log.warn("resume lease retry threw runId={}", runId, ex);
-                }
-            }, this.properties.getLease().getRetryDelay());
-        } catch (Exception ex) {
-            log.warn("resume lease retry was not scheduled runId={}", runId, ex);
-        }
-    }
-
-    /**
-     * 触发任务本体：调 {@link ResumeService#resume(String, boolean, LeaseService.Lease)} 并把结局打
-     * INFO 日志留痕（A9 的"饱和/结局可见"）。
-     *
-     * <p><b>租约职责</b>：{@code fresh=true}（本次抢到的）才由这里收尾 —— 结局 {@code ACCEPTED}
-     * 交续租调度器（终态由 {@code RunStore.save} 释放）；其余结局按 {@link ResumeService.Outcome#releasesLease()}
-     * 的<b>归还白名单</b>决定（L-19：{@code IN_PROGRESS} / {@code LEASE_HELD_ELSEWHERE} 有人正在用这一任 ⇒
-     * 不还，其余"确认无人接管"的结局当场还）。{@code fresh=false} 表示租约本来就在本进程手里
-     * （等待方/上一次派发），本次不动它。
-     */
-    private void handleResumeOutcome(String runId, LeaseService.Lease lease, boolean fresh,
-                                     ResumeService.ResumeResult result) {
-        // park 批：池饱和 / 会话被占 = "决策已落库但这一拍没有驱动者" ⇒ 有界重派发。
-        // W-21：取消状态"此刻不可确认"同属这一类（不是终态、也不是有人接管）——
-        // 一次失败就永久搁置会让已结算的前端工具没有物化路径。其他 STATE_UNKNOWN 可能是永久性条目损坏，
-        // 仍不重试；只有 reason=LEASE_UNAVAILABLE 明确代表本拍写权不可确认，进入同一有界预算。
-        // 已确认取消的 IN_PROGRESS 也只表示这一拍互斥未抢到，进入同一份有界预算；普通批准不变。
-        // 该标记随重试链传递，耗尽时选择取消收尾未获驱动出口，而非 CANCEL_STATE_UNKNOWN。
-        // 注意：这里<b>不清零</b>计数（成功/终态也不清）—— 清零点只有外部触发入口，
-        // 否则耗尽的链会被"某个结局"悄悄续命（见 dispatchRetries 字段注释）。
-        boolean cancelledInProgress = result != null && result.outcome() == ResumeService.Outcome.IN_PROGRESS
-                && isCancelConfirmed(runId);
-        boolean leaseUnavailable = hasLeaseUnavailableReason(result);
-        if (result != null && (isRetriableDispatchOutcome(result.outcome()) || cancelledInProgress || leaseUnavailable)) {
-            retryDispatch(runId, cancelledInProgress);
-        }
-        if (lease == null) {
-            return;
-        }
-        if (result != null && result.outcome() == ResumeService.Outcome.ACCEPTED) {
-            if (fresh) {
-                // R2：与 handOffLease 同形的存活判据（快照非终态 ∧ 本进程仍是该 epoch 主人）。
-                // 恒真续租在"驱动任务死了却没写终态"时会永久攥着租约，接管方只能干等。
-                markDrivingGuarded(lease, runId);
-            }
-        } else if (shouldReleaseLease(result)) {
-            // L-19：与 ResumeService 同一条<b>归还白名单</b>（{@link ResumeService.Outcome#releasesLease}）。
-            // IN_PROGRESS = 本进程有胜方在用<b>同一 token</b>，LEASE_HELD_ELSEWHERE = 租约已归别人 ——
-            // 两者都<b>不还</b>。派发失败（EXECUTOR_SATURATED）与执行异常仍还租：
-            // 那是"确认没人接管"的两条路径（与 ResumeService 池饱和同口径的红线）。
-            releaseLeaseQuietly(lease, runId, fresh);
-        } else if (result == null) {
-            stopQueuedRenewal(lease, runId, fresh);
-            log.warn("dead-card resume returned no outcome (treated as taken over: lease not returned, wait at most the TTL) runId={}", runId);
-        } else if (result.outcome() != ResumeService.Outcome.IN_PROGRESS) {
-            // 未交棒且不能归还的结局（典型为 LEASE_HELD_ELSEWHERE）：停续租等 TTL，
-            // 不把 fresh 租约留给本 dispatch 永久续着。
-            stopQueuedRenewal(lease, runId, fresh);
-        }
-    }
-
-    /**
-     * 是否属于“租约不可确认”的暂时失败（同一有界重派发预算）。
-     */
-    private static boolean hasLeaseUnavailableReason(ResumeService.ResumeResult result) {
-        return result != null && result.outcome() == ResumeService.Outcome.STATE_UNKNOWN
-                && result.body() != null && Objects.equals("LEASE_UNAVAILABLE", result.body().get("reason"));
-    }
-
-    /**
-     * 是否应按归还白名单释放租约（LEASE_REARMED=true 时由续租方持有，不释放）。
-     */
-    private static boolean shouldReleaseLease(ResumeService.ResumeResult result) {
-        if (result == null || !result.outcome().isLeaseReleasable()) {
-            return false;
-        }
-        Object rearmed = result.body() == null ? null : result.body().get(ResumeService.LEASE_REARMED_KEY);
-        return !(rearmed instanceof Boolean flag && BooleanUtils.isTrue(flag));
-    }
-
-    /**
-     * 停止本 dispatch 在入池前登记的续租，不释放租约：让未交棒的 fresh 租约按 TTL 自然过期。
-     */
-    private void stopQueuedRenewal(LeaseService.Lease lease, String runId, boolean fresh) {
-        if (!fresh || lease == null) {
-            return;
-        }
-        LeaseService leases = leases();
-        if (leases == null) {
-            return;
-        }
-        try {
-            leases.stopDriving(lease);
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("confirm-resume-lease-stop")) {
-                log.warn("dispatch path failed to stop resume lease renewal runId={} epoch={}", runId, lease.epoch(), ex);
-            }
-        }
-    }
-
-    private void runResume(String runId, LeaseService.Lease lease, boolean fresh) {
-        try {
-            ResumeService service = this.resumeServiceProvider.getIfAvailable();
-            if (service == null) {
-                log.info("dead-card resume outcome runId={} outcome=NO_RESUME_SERVICE", runId);
-                releaseLeaseQuietly(lease, runId, fresh);
-                return;
-            }
-            // F8 第 3 步：派发（HTTP 线程）与执行（触发池）之间仍有排队窗口 —— 此处再复查一次，
-            // 本进程已有活跃等待就放弃，避免与"帧发出后才进入等待"的原循环双驱动同一轮。
-            if (hasActiveLatch(runId)) {
-                // L-19 同族：这里<b>不还租</b>。排队窗口里出现的等待方（帧已发、await 刚登记）
-                // 刚刚以可重入方式拿到了同一任租约 —— 它才是现在管这一轮的人。还了就等于在
-                // "等待方持租"的时刻把它的租约删掉（它随后交棒时 fencing 写会退化成 plain SET）。
-                // 已确认取消不能再按"等待方会收尾"放弃：交棒给既有取消执行体，由它有界重试并复用
-                // ResumeService.cancelConfirmed 的租约、写门与终帧幂等；普通续跑仍直接放弃。
-                if (this.cancelFinalizer != null && isCancelConfirmed(runId)) {
-                    try {
-                        boolean handedOff = this.cancelFinalizer.handOff(runId, "CANCEL_RESUME_ACTIVE_LATCH");
-                        log.info("cancel resume handed off after active-latch recheck runId={} handedOff={}", runId, handedOff);
-                    } catch (RuntimeException ex) {
-                        log.warn("cancel resume hand-off failed after active-latch recheck runId={}", runId, ex);
-                    }
-                }
-                log.info("dead-card resume abandoned runId={} outcome=ACTIVE_LATCH_IN_PROCESS (recheck found an active wait in this process; lease left to the waiter, not returned)", runId);
-                return;
-            }
-            // 续跑原因经 MDC 标注（不改 resume(...) 的调用形状：既有用例的 verify(resume(runId)) 零改动）
-            AiTrace.markResumeReason(ResumeService.RESUME_REATTACH);
-            ResumeService.ResumeResult result;
-            try {
-                result = lease == null ? service.resume(runId) : service.resume(runId, false, lease);
-            } finally {
-                AiTrace.clearResumeReason();
-            }
-            log.info("dead-card resume outcome runId={} outcome={} body={}", runId,
-                    result == null ? null : result.outcome(), result == null ? null : result.body());
-            handleResumeOutcome(runId, lease, fresh, result);
-        } catch (AiStateUnavailableException ex) {
-            // ResumeService 内部同类临时读取失败（审批条目/快照/fence）：同样只是"这一拍不可确认"，
-            // 不是结局。放租后留在同一个有界周期里继续 —— 否则轮次停在 SUSPENDED 且无人再驱动。
-            log.warn("dead-card resume hit a transient state read failure (scheduled for the next tick of this cycle) runId={}", runId, ex);
-            releaseLeaseQuietly(lease, runId, fresh);
-            retryDispatch(runId);
-        } catch (Exception ex) {
-            log.error("dead-card resume threw runId={}", runId, ex);
-            releaseLeaseQuietly(lease, runId, fresh);
-        }
-    }
-
-    /**
-     * 只有权威旗标明确为 CANCELLED 才启用取消补偿；UNKNOWN/读失败均保持普通续跑语义。
-     */
-    private boolean isCancelConfirmed(String runId) {
-        try {
-            return this.cancellations.cancelState(runId) == CancellationRegistry.CancelState.CANCELLED;
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("confirm-cancel-state-read")) {
-                log.warn("cancel state unreadable during resume compensation runId={}", runId, ex);
-            }
-            return false;
-        }
-    }
-
-    /**
-     * 还没交棒时归还租约（{@code fresh=false} = 租约不归本次调用管，不动它）。
-     */
-    private void releaseLeaseQuietly(LeaseService.Lease lease, String runId, boolean fresh) {
-        if (lease == null || !fresh) {
-            return;
-        }
-        LeaseService leases = leases();
-        if (leases == null) {
-            return;
-        }
-        boolean released = false;
-        RuntimeException failure = null;
-        try {
-            released = leases.isReleased(lease);
-        } catch (RuntimeException ex) {
-            log.warn("could not verify whether the resume lease was released; stopping this epoch's renewal "
-                    + "runId={}", runId, ex);
-            failure = ex;
-        }
-        if (!released) {
-            // 释放未确认时 held 视图可能仍在，续租判据会持续为真；必须显式停本 epoch 的续租，
-            // Redis 键按 TTL 收敛，不能靠 supplier 转假（renewTick false 会直接 release）。
-            leases.stopDriving(lease);
-            if (failure != null) {
-                log.warn("dispatch path resume lease release not confirmed (renewal stopped; wait TTL) runId={} epoch={}",
-                        runId, lease.epoch(), failure);
-            } else {
-                log.warn("dispatch path resume lease release not confirmed (renewal stopped; wait TTL) runId={} epoch={}",
-                        runId, lease.epoch());
-            }
-        }
-    }
-
-    /**
-     * 本进程是否有该 runId 的活跃等待闸门（T3-6a / A8；只读、不加锁外状态、不改 {@code latches} 语义）。
-     *
-     * <p>判据是<b>前缀</b>而不是 toolCallId：一次挂起可能有多个工具调用（多闸门），
-     * 且"防双驱动"关心的是"这一轮还有人在等"，与具体是哪个 toolCallId 无关。
-     */
-    public boolean hasActiveLatch(String runId) {
-        if (runId == null) {
-            return false;
-        }
-        String prefix = latchPrefix(runId);
-        for (String key : this.latches.keySet()) {
-            if (Strings.CS.startsWith(key, prefix)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * 唤醒本进程内正在等待该 toolCallId 的闸门；无等待方返回 false（不报错）。
-     */
-    public boolean signal(String runId, String toolCallId) {
-        Latch latch = this.latches.get(key(runId, toolCallId));
-        if (latch == null) {
-            return false;
-        }
-        latch.signal();
-        return true;
-    }
-
-    /**
-     * <b>park 批</b>：人工等待 park 之后本进程没有等待方，主动 stop / 运维催办必须能推动收敛。
-     *
-     * <p>走的就是死卡兜底同一条判定（{@code woke=false}）：快照仍 SUSPENDED 才派发续跑；
-     * 续跑侧会先看到取消标志（{@code ResumeService} 的早退分支）把快照收敛成
-     * {@code CANCELLED} 并取消未决条目 —— 于是"停"不必等下一次用户交互才生效。
-     *
-     * <p>幂等/安全：没有可派发对象（非 SUSPENDED / 无续跑服务 / 租约在别处）时只返回 skipped，
-     * 不改任何状态。
-     */
-    public ResumeTrigger triggerResumeForParked(String runId) {
-        return triggerResume(runId, false, true);
-    }
-
-    /**
-     * 供诊断/取证：当前进程内有几个挂起闸门。
-     */
-    public int pendingGates() {
-        return MapUtils.size(this.latches);
-    }
-
-    /**
-     * 闸门键 = <b>身份 + runId + toolCallId</b>（{@link LocalRunKey}）。
-     *
-     * <p>三段都用 {@code |} 分隔：前缀扫描（{@link #hasActiveLatch} / {@code clearWaiterLatches}）
-     * 只看"身份 + runId"，与具体哪张卡无关；身份段在前，别的身份的同名轮次永远不会命中本前缀。
-     */
-    private static String key(String runId, String toolCallId) {
-        return latchPrefix(runId) + toolCallId;
-    }
-
-    /**
-     * 闸门键的前缀（身份 + runId + 分隔符）：同身份同名轮次的多张卡共享它。
-     */
-    private static String latchPrefix(String runId) {
-        return LocalRunKey.of(runId) + "|";
-    }
-
-    /**
-     * 进程内闸门：只做唤醒，不承载状态。
-     */
-    private static final class Latch {
-
-        private final CountDownLatch latch = new CountDownLatch(1);
-
-        boolean await(long millis) throws InterruptedException {
-            return this.latch.await(millis, TimeUnit.MILLISECONDS);
-        }
-
-        void signal() {
-            this.latch.countDown();
-        }
-
     }
 
 }

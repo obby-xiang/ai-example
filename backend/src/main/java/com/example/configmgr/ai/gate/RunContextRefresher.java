@@ -196,7 +196,7 @@ public class RunContextRefresher {
      *
      * <p><b>为什么必须有</b>：挂起期内用户可以在向导里手动改步骤/状态；而续跑批里可能没有任何
      * {@code navigate_to / create_task} 结算（{@link #isSupported(String)} 全不命中）
-     * ⇒ 批间刷新什么都不做，下一跳永远带挂起那一刻的旧步骤。调用方（{@code ResumeService}）
+     * ⇒ 批间刷新什么都不做，下一跳永远带挂起那一刻的旧步骤。调用方（{@code RecoveryCoordinator}）
      * 只在<b>交棒前</b>用它，批内判定用的上下文仍冻结在批首。
      *
      * @param current 当前上下文（无 taskId = 无事可同步）

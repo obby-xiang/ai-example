@@ -13,7 +13,7 @@ import java.util.List;
  * <p>终态提交时与 {@code ai:run}/{@code ai:runstate}/{@code ai:uisnap}/{@code ai:uiver} 在同一个
  * run 槽 Lua 内一次写入；之后由 {@link TerminalOutboxRelay} 按
  * “transcript 全部 entryId 确认 → {@code HISTORY_WRITTEN} → 条件清理 session:current → 删除 outbox”
- * 推进。任何一步失败都保留 outbox，下一次终态快路径或启动/续跑入口可原样重入。
+ * 推进。任何一步失败都保留 outbox，下一次真实终态快路径或 RecoveryCoordinator continuation 可原样重入。
  *
  * <p>条目只来自 {@link UiRunProjector} 的唯一投影，不再扫描 Stream 反推；{@code historyWritten}
  * 只表示全部条目已在展示历史中按 entryId 确认。

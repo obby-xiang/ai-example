@@ -108,32 +108,28 @@ export interface AiChatRequest {
   params?: AiChatParams
 }
 
-/** HITL 确认/拒绝请求体（POST /api/ai/confirm）。 */
+/** HITL 版本化决策请求体（POST /api/ai/confirm，B3d）。 */
 export interface ConfirmRequest {
+  conversationId: string
   runId: string
-  toolCallId: string
-  /** true=放行执行，false=拒绝 */
-  approved: boolean
-  /** 拒绝原因，会原样回填给模型（放行时可空） */
+  cardId: string
+  decision: 'APPROVE' | 'REJECT' | 'CANCEL'
+  expectedVersion: number
   reason?: string | null
   /** start_export 批准时提交用户刚编辑的完整配置、筛选值与草案身份。 */
   input?: ExportJobInput
+  context?: AiChatContext
 }
 
-/** 确认结果（POST /api/ai/confirm 的响应体，**裸对象**，不套 ApiResponse）。 */
+/** 确认执行结果（POST /api/ai/confirm 的响应体，统一 RecoveryExecutionResult）。 */
 export interface ConfirmResult {
-  accepted: boolean
-  duplicate: boolean
-  runId: string
-  toolCallId: string
-  status: PendingStatus | string
-  approved?: boolean
-  reason?: string | null
-  executed?: boolean
-  wokeInProcessGate?: boolean
-  /** 写入者实例标识 */
-  storedBy?: string
-  note?: string
+  outcome: string
+  code?: string | null
+  conversationId?: string | null
+  runId?: string | null
+  newRunId?: string | null
+  cardId?: string | null
+  cardStatus?: PendingStatus | string | null
 }
 
 /** 前端工具结果回灌请求体（POST /api/ai/frontend-tool-result）。 */
@@ -241,22 +237,6 @@ export interface AiHealth {
   /** 前端工具挂起上限（秒；`app.ai.hitl.frontend-tool-timeout` 的折算值） */
   frontendToolTimeoutSeconds: number
   suspendPoolSize: number
-  activeSuspendGates: number
-  heldSessions: number
-  /** Long 十进制字符串（计数只展示，不做算术）。 */
-  sessionLockRenewals: string
-  /**
-   * 会话锁**累计丢锁**次数（续期失败：脚本返 0 或异常）—— additive 观测键。
-   * 计数是进程内累计值（不随轮次释放回落）；Long 十进制字符串。
-   */
-  sessionLockLost?: string
-  /**
-   * 会话锁已降级（跨实例互斥失效，仅剩进程内单值门）—— additive 观测键。
-   * 两条来源：①累计丢锁 > 0；②取门时锁服务不可确认（只置持有者降级、不累加丢锁计数）。
-   * 缺省 = 该实例未上报此键（旧装配）⇒ 按未知处理，**不得**据此判为健康。
-   */
-  sessionLockDegraded?: boolean
-  resumeOnStartup: boolean
   instanceId: string
   /** ISO 时刻 */
   checkedAt: string
@@ -733,6 +713,9 @@ export interface ReasoningPart extends MessagePartBase, MessageTruncationFields 
 export interface ToolPart extends MessagePartBase {
   kind: 'tool'
   toolCallId: string
+  /** 确认门卡的 B1 cardId/version（若帧或恢复视图下发；与 toolCallId 不同，不得混用）。 */
+  cardId?: string
+  cardVersion?: number
   name: string
   kind2: ToolKind | 'UNKNOWN'
   status: ToolRunStatus
@@ -1174,6 +1157,10 @@ export const GENERATIVE_FORM_TOOL = 'generative_form'
 /** GET /api/ai/runs/current 单条挂起条目快照（后端 PendingToolCall 条目原文）。 */
 export interface AiRunCurrentEntry {
   toolCallId: string
+  /** B1 待决卡 id（后端 PendingCardFact.cardId，通常为 tool:<toolCallId>）。 */
+  cardId?: string
+  /** B1 待决卡版本（确认请求 expectedVersion 的唯一权威）。 */
+  cardVersion?: number
   /** 后端条目状态原文：PENDING / TIMEOUT / FRONTEND_RESULT / FRONTEND_CANCELLED /
    * CANCELLED / REJECTED / BLOCKED / APPROVED / EXECUTED */
   entryStatus: string

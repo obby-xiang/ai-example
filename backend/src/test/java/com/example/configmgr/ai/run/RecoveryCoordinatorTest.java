@@ -77,7 +77,8 @@ class RecoveryCoordinatorTest {
         assertThat(view.runId()).isEqualTo(runId);
         assertThat(view.epoch()).isEqualTo(this.fixture.facts.currentEpoch(conversationId));
         assertThat(view.messages()).hasSize(12);
-        assertThat(String.valueOf(view.scene())).contains(runId, RunSnapshot.RUNNING);
+        assertThat(view.scene()).containsEntry("status", RunSnapshot.RUNNING).containsKey("turnId");
+        assertThat(view.scene()).doesNotContainKeys("runId", "sessionId", "assistantContent", "finalText", "error");
         assertThat(view.pendingCards()).hasSize(1);
 
         RecoveryCardView card = view.pendingCards().getFirst();
@@ -88,6 +89,173 @@ class RecoveryCoordinatorTest {
         assertThat(card.version()).isEqualTo(3);
         String cardJson = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(card);
         assertThat(cardJson).contains(runId).doesNotContain("call-card-1", "toolCallId");
+    }
+
+    @Test
+    void resumeIncludesResolvedResultView() {
+        String conversationId = "conv-result-view";
+        String runId = TestRunIds.of(conversationId, "result-view");
+        RecoveryViewMapper.ResultViewResolver resolver =
+                (toolCallId, toolName, resultText) -> Map.of("kind", "LIST_TASKS", "id", "rv-" + toolCallId);
+        try (RecoveryFixture fixture = new RecoveryFixture(CLOCK, resolver)) {
+            fixture.seedConversation(conversationId, 0);
+            fixture.appendToolTurn(conversationId, "call-view", "原始结果");
+            fixture.seedRun(conversationId, runId, RunSnapshot.RUNNING);
+
+            RecoveryView view = fixture.coordinator.resume(conversationId, runId, null);
+
+            Map<String, Object> toolItem = view.messages().stream()
+                    .filter(item -> item.get("toolResponses") instanceof List)
+                    .findFirst()
+                    .orElseThrow();
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> responses = (List<Map<String, Object>>) toolItem.get("toolResponses");
+            assertThat(responses).hasSize(1);
+            assertThat(responses.getFirst()).containsKey("resultView");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> resultView = (Map<String, Object>) responses.getFirst().get("resultView");
+            assertThat(resultView)
+                    .containsEntry("kind", "LIST_TASKS")
+                    .containsEntry("id", "rv-call-view");
+        }
+    }
+
+    @Test
+    void resumeActiveRunWithoutFactsReturnsReady() {
+        String conversationId = "conv-active-no-facts";
+        String runId = TestRunIds.of(conversationId, "active-no-facts");
+        this.fixture.seedRun(conversationId, runId, RunSnapshot.RUNNING);
+
+        RecoveryView view = this.fixture.coordinator.resume(conversationId, runId, null);
+
+        assertThat(String.valueOf(view.outcome())).isEqualTo("READY");
+        assertThat(view.code()).isNull();
+        assertThat(view.messages()).isEmpty();
+        assertThat(view.pendingCards()).isEmpty();
+        assertThat(view.epoch()).isZero();
+        assertThat(view.scene()).containsEntry("status", RunSnapshot.RUNNING);
+    }
+
+    @Test
+    void resumeSceneIsBoundedAndExcludesMessageContent() {
+        String conversationId = "conv-bounded-scene";
+        String runId = TestRunIds.of(conversationId, "bounded-scene");
+        this.fixture.seedConversation(conversationId, 1);
+        this.fixture.seedRunWithContent(conversationId, runId, RunSnapshot.RUNNING,
+                "secret-assistant", "secret-final", "secret-error");
+
+        RecoveryView view = this.fixture.coordinator.resume(conversationId, runId, null);
+
+        assertThat(view.scene().keySet()).isSubsetOf("turnId", "status", "attempt", "epoch", "errorCode",
+                "runDeadline", "pageKey", "taskId", "step");
+        assertThat(view.scene()).containsEntry("status", RunSnapshot.RUNNING)
+                .containsEntry("pageKey", "EXPORT")
+                .containsEntry("taskId", 7L);
+        assertThat(view.scene()).doesNotContainKeys("assistantContent", "finalText", "error");
+        assertThat(String.valueOf(view.scene()))
+                .doesNotContain("secret-assistant", "secret-final", "secret-error");
+    }
+
+    @Test
+    void resumeTerminalRunWithoutFactsReturnsUnavailable() {
+        String conversationId = "conv-terminal-no-facts";
+        String runId = TestRunIds.of(conversationId, "terminal-no-facts");
+        this.fixture.seedConversation(conversationId, 0);
+        this.fixture.seedRun(conversationId, runId, RunSnapshot.DONE);
+
+        RecoveryView view = this.fixture.coordinator.resume(conversationId, runId, null);
+
+        assertThat(String.valueOf(view.outcome())).isEqualTo("UNAVAILABLE");
+        assertThat(view.messages()).isEmpty();
+        assertThat(view.pendingCards()).isEmpty();
+    }
+
+    @Test
+    void stopWritesCancelledKeepsContentAndClosesCards() {
+        String conversationId = "conv-stop";
+        String runId = TestRunIds.of(conversationId, "stop");
+        this.fixture.seedConversation(conversationId, 1);
+        this.fixture.seedCard(conversationId, "card-stop", runId, 1);
+        this.fixture.seedRunWithContent(conversationId, runId, RunSnapshot.SUSPENDED,
+                "assistant-body", "final-body", "error-body");
+
+        RecoveryExecutionResult result = this.fixture.coordinator.stop(conversationId, runId);
+
+        assertThat(result.outcome()).isEqualTo("CANCELLED");
+        assertThat(result.conversationId()).isEqualTo(conversationId);
+        assertThat(result.runId()).isEqualTo(runId);
+        assertThat(result.cardId()).isEqualTo("card-stop");
+        assertThat(result.cardStatus()).isEqualTo(PendingStatus.CANCELLED);
+        RunSnapshot stored = this.fixture.runs.get(runId);
+        assertThat(stored.getStatus()).isEqualTo(RunSnapshot.CANCELLED);
+        assertThat(stored.isCancelled()).isTrue();
+        assertThat(stored.getAssistantContent()).isEqualTo("assistant-body");
+        assertThat(stored.getFinalText()).isEqualTo("final-body");
+        assertThat(stored.getError()).isEqualTo("error-body");
+        assertThat(this.fixture.facts.listPendingFacts(conversationId))
+                .filteredOn(card -> "card-stop".equals(card.cardId()))
+                .extracting(PendingCardFact::status)
+                .containsExactly(PendingStatus.CANCELLED);
+    }
+
+    @Test
+    void stopIsIdempotentAndNeverRevives() {
+        String conversationId = "conv-stop-idempotent";
+        String runId = TestRunIds.of(conversationId, "stop-idempotent");
+        this.fixture.seedConversation(conversationId, 1);
+        this.fixture.seedCard(conversationId, "card-idem", runId, 1);
+        this.fixture.seedRun(conversationId, runId, RunSnapshot.SUSPENDED);
+
+        assertThat(this.fixture.coordinator.stop(conversationId, runId).outcome()).isEqualTo("CANCELLED");
+        assertThat(this.fixture.coordinator.stop(conversationId, runId).outcome()).isEqualTo("CANCELLED");
+        assertThat(this.fixture.runs.get(runId).getStatus()).isEqualTo(RunSnapshot.CANCELLED);
+
+        String doneRun = TestRunIds.of(conversationId, "stop-done");
+        this.fixture.seedRunWithContent(conversationId, doneRun, RunSnapshot.DONE,
+                "done-assistant", "done-final", null);
+        RecoveryExecutionResult done = this.fixture.coordinator.stop(conversationId, doneRun);
+        assertThat(done.outcome()).isEqualTo("ALREADY_TERMINAL");
+        assertThat(this.fixture.runs.get(doneRun).getStatus()).isEqualTo(RunSnapshot.DONE);
+        assertThat(this.fixture.runs.get(doneRun).getFinalText()).isEqualTo("done-final");
+    }
+
+    @Test
+    void expireWritesExpiredDistinctOutcome() {
+        String conversationId = "conv-expire";
+        String runId = TestRunIds.of(conversationId, "expire");
+        long now = System.currentTimeMillis();
+        this.fixture.seedConversation(conversationId, 1);
+        this.fixture.seedCard(conversationId, "card-expire", runId, 1);
+        this.fixture.seedCard(conversationId, "card-live", runId, 1);
+        this.fixture.seedCard(conversationId, "card-no-timeout", runId, 1);
+        this.fixture.seedCard(conversationId, "card-already-cancelled", runId, 1);
+        this.fixture.facts.closeCard(conversationId, "card-already-cancelled", PendingStatus.CANCELLED,
+                this.fixture.facts.currentEpoch(conversationId));
+        this.fixture.seedPending(runId, "call-card-expire", now - 1_000L);
+        this.fixture.seedPending(runId, "call-card-live", now + 60_000L);
+        this.fixture.seedPending(runId, "call-card-no-timeout", null);
+        this.fixture.seedRun(conversationId, runId, RunSnapshot.RUNNING);
+
+        RecoveryExecutionResult result = this.fixture.coordinator.expire(conversationId, runId);
+
+        assertThat(result.outcome()).isEqualTo("EXPIRED");
+        assertThat(result.cardId()).isEqualTo("card-expire");
+        assertThat(result.cardStatus()).isEqualTo(PendingStatus.EXPIRED);
+        assertThat(this.fixture.runs.get(runId).getStatus()).as("expire 不改 run 状态").isEqualTo(RunSnapshot.RUNNING);
+        assertThat(cardStatuses(conversationId, "card-expire")).containsExactly(PendingStatus.EXPIRED);
+        assertThat(cardStatuses(conversationId, "card-live")).as("未到期卡不得关闭")
+                .containsExactly(PendingStatus.PENDING);
+        assertThat(cardStatuses(conversationId, "card-no-timeout")).as("无超时卡不得关闭")
+                .containsExactly(PendingStatus.PENDING);
+        assertThat(cardStatuses(conversationId, "card-already-cancelled"))
+                .containsExactly(PendingStatus.CANCELLED);
+    }
+
+    private List<PendingStatus> cardStatuses(String conversationId, String cardId) {
+        return this.fixture.facts.listPendingFacts(conversationId).stream()
+                .filter(card -> cardId.equals(card.cardId()))
+                .map(PendingCardFact::status)
+                .toList();
     }
 
     @Test
@@ -216,14 +384,17 @@ class RecoveryCoordinatorTest {
      */
     @Test
     void resumeFactReadFailureReturnsUnavailableAndWarns() {
+        String conversationId = "conv-read-failure";
+        String runId = TestRunIds.of(conversationId, "read-failure");
+        this.fixture.seedRun(conversationId, runId, RunSnapshot.RUNNING);
         ConversationFactStore broken = mock(ConversationFactStore.class);
         when(broken.load(anyString()))
                 .thenThrow(new DataAccessResourceFailureException("redis unavailable"));
         RecoveryCoordinator coordinator = new RecoveryCoordinator(broken, this.fixture.runs,
-                this.fixture.mapper);
+                this.fixture.mapper, RecoveryViewMapper.NO_RESULT_VIEW);
 
         try (WarnCapture warn = new WarnCapture(RecoveryCoordinator.class)) {
-            RecoveryView view = coordinator.resume("conv-read-failure", "run-read-failure", null);
+            RecoveryView view = coordinator.resume(conversationId, runId, null);
 
             assertThat(String.valueOf(view.outcome())).isEqualTo("UNAVAILABLE");
             assertThat(view.messages()).isEmpty();
@@ -316,14 +487,21 @@ class RecoveryCoordinatorTest {
 
         private final RecoveryViewMapper mapper = new RecoveryViewMapper();
 
+        private final RecoveryViewMapper.ResultViewResolver resolver;
+
         private final RecoveryCoordinator coordinator;
 
         private final RequestContextUtils.SafeCloseable identity;
 
         private RecoveryFixture(Clock clock) {
+            this(clock, RecoveryViewMapper.NO_RESULT_VIEW);
+        }
+
+        private RecoveryFixture(Clock clock, RecoveryViewMapper.ResultViewResolver resolver) {
             this.identity = RequestContextUtils.useContext(TENANT_ID, USER_ID);
             this.facts = new ConversationFactStore(this.redis.redis, this.properties, clock);
-            this.coordinator = new RecoveryCoordinator(this.facts, this.runs, this.mapper);
+            this.resolver = resolver;
+            this.coordinator = new RecoveryCoordinator(this.facts, this.runs, this.mapper, resolver);
         }
 
         private void seedConversation(String conversationId, int turns) {
@@ -352,6 +530,19 @@ class RecoveryCoordinatorTest {
         }
 
         private void seedRun(String conversationId, String runId, String status) {
+            this.runs.save(runSnapshot(conversationId, runId, status));
+        }
+
+        private void seedRunWithContent(String conversationId, String runId, String status,
+                                        String assistantContent, String finalText, String error) {
+            RunSnapshot snapshot = runSnapshot(conversationId, runId, status);
+            snapshot.setAssistantContent(assistantContent);
+            snapshot.setFinalText(finalText);
+            snapshot.setError(error);
+            this.runs.save(snapshot);
+        }
+
+        private RunSnapshot runSnapshot(String conversationId, String runId, String status) {
             RunSnapshot snapshot = new RunSnapshot();
             snapshot.setRunId(runId);
             snapshot.setSessionId(conversationId);
@@ -364,7 +555,27 @@ class RecoveryCoordinatorTest {
             context.put("page", "EXPORT");
             context.put("taskId", 7L);
             snapshot.setContext(context);
-            this.runs.save(snapshot);
+            return snapshot;
+        }
+
+        private void appendToolTurn(String conversationId, String toolCallId, String resultText) {
+            List<MessageFact> messages = List.of(
+                    new MessageFact("m-assistant-" + toolCallId, 1L, "assistant", "FINAL",
+                            List.of(new PartFact(toolCallId, 1, "tool_call", "list_tasks\u0000{}"))),
+                    new MessageFact("m-tool-" + toolCallId, 2L, "tool", "FINAL",
+                            List.of(new PartFact(toolCallId, 1, "tool_result", resultText))));
+            for (int attempt = 1; attempt <= 5; attempt++) {
+                long epoch = this.facts.currentEpoch(conversationId);
+                try {
+                    this.facts.append(conversationId, new TurnFact("turn-" + toolCallId, 0L, epoch, null,
+                            CLOCK.instant(), "DONE", messages));
+                    return;
+                } catch (FactAccessException ex) {
+                    if (ex.reason() != FactAccessException.Reason.STALE_EPOCH || attempt == 5) {
+                        throw ex;
+                    }
+                }
+            }
         }
 
         private void seedCard(String conversationId, String cardId, String runId, int version) {
@@ -372,6 +583,17 @@ class RecoveryCoordinatorTest {
             this.facts.putPending(conversationId, new PendingCardFact(cardId, "TOOL", runId,
                     runId, 1, version, PendingStatus.PENDING, null, "call-" + cardId, CLOCK.instant()),
                     epoch);
+        }
+
+        private void seedPending(String runId, String toolCallId, Long expiresAt) {
+            PendingToolCall pending = new PendingToolCall();
+            pending.setToolCallId(toolCallId);
+            pending.setName("tool-" + toolCallId);
+            pending.setStatus(PendingToolCall.PENDING);
+            pending.setKind(PendingToolCall.KIND_BACKEND);
+            pending.setArguments("{}");
+            pending.setExpiresAt(expiresAt);
+            this.runs.putPending(runId, pending);
         }
 
         private void closeCard(String conversationId, String cardId, PendingStatus status) {
@@ -382,7 +604,7 @@ class RecoveryCoordinatorTest {
         private RecoveryCoordinator coordinatorAt(Clock clock) {
             return new RecoveryCoordinator(
                     new ConversationFactStore(this.redis.redis, this.properties, clock),
-                    this.runs, this.mapper);
+                    this.runs, this.mapper, this.resolver);
         }
 
         private void markPurging(String conversationId) {

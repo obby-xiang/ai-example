@@ -15,7 +15,6 @@ import com.example.configmgr.ai.run.ResilientChatService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
-import com.example.configmgr.ai.session.SessionGate;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -71,8 +70,6 @@ class AiControllerDeniedLogTraceTest {
 
 	private final RunRegistry runRegistry = mock(RunRegistry.class);
 
-	private final SessionGate sessionGate = mock(SessionGate.class);
-
 	private final AiAvailability availability = mock(AiAvailability.class);
 
 	private final RedisAvailability redisAvailability = mock(RedisAvailability.class);
@@ -97,7 +94,6 @@ class AiControllerDeniedLogTraceTest {
 		when(this.redisAvailability.reason()).thenReturn("Redis 不可用");
 		when(this.redisAvailability.describe()).thenReturn(java.util.Map.of("ping", "fail"));
 		when(this.runRegistry.of(any())).thenReturn(this.out);
-		when(this.sessionGate.acquire(any(), any())).thenReturn(null);
 		this.controller = controller();
 	}
 
@@ -107,17 +103,19 @@ class AiControllerDeniedLogTraceTest {
 		AiTrace.clear();
 	}
 
-	// ── D2：409 会话忙（runId = 占位轮的 runId，而不是本次请求） ──
+	// ── D2：409 会话忙（claim 已被同会话另一轮持有） ──
 
 	@Test
 	void sessionBusyDenialNamesTheRunThatHoldsTheSession() {
-		when(this.sessionGate.acquire(any(), any())).thenReturn(new SessionGate.Busy("run-holder", false));
+		com.example.configmgr.ai.run.ClaimCoordinator claims =
+			(com.example.configmgr.ai.run.ClaimCoordinator) ReflectionTestUtils.getField(this.controller, "claimCoordinator");
+		when(claims.tryClaim(any())).thenReturn(java.util.Optional.empty());
 
 		ResponseEntity<?> response = this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null, null));
 
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
 		assertThat(line("turn_denied")).contains("status=409").contains("code=SESSION_BUSY")
-			.contains("runId=run-holder").contains("sessionId=" + SESSION);
+			.contains("sessionId=" + SESSION);
 	}
 
 	// ── D3：400 MODEL_NOT_FOUND ──
@@ -166,7 +164,8 @@ class AiControllerDeniedLogTraceTest {
 	@Test
 	void uncaughtExceptionOutsideTheAttemptLoopLeavesATurnExceptionLine() throws Exception {
 		doThrow(new IllegalStateException("memory write blew up")).when(this.service)
-			.chat(anyString(), any(AiChatRequest.class), any(SseChatEmitter.class));
+			.chatWithContext(any(com.example.configmgr.ai.run.RunExecutionContext.class),
+				any(AiChatRequest.class), any(SseChatEmitter.class));
 
 		this.controller.chat(new AiChatRequest(SESSION, "你好", null, null, null, null, null, null, null));
 
@@ -181,9 +180,8 @@ class AiControllerDeniedLogTraceTest {
 	private AiController controller() {
 		ThreadPoolTaskExecutorStub stub = executor();
 		AiController built = new AiController(this.availability, providerOf(this.service),
-				providerOf((com.example.configmgr.ai.run.ResumeService) null),
-				providerOf((com.example.configmgr.ai.run.StartupResumeRunner) null), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), this.sessionGate, mock(ConfirmGate.class), mock(RunStore.class),
+				mock(ChatMemory.class),
+				mock(ChatMemoryRepository.class), mock(ConfirmGate.class), mock(RunStore.class),
 				this.runRegistry, mock(CancellationRegistry.class), this.redisAvailability, stub.executor,
 				this.properties, mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));
@@ -191,6 +189,7 @@ class AiControllerDeniedLogTraceTest {
 		ReflectionTestUtils.setField(built, "contextFieldGate", new com.example.configmgr.ai.gate.ContextFieldGate());
 		ReflectionTestUtils.setField(built, "securityEvents", new com.example.configmgr.ai.run.SecurityEvents());
 		ReflectionTestUtils.setField(built, "aiConfigService", this.aiConfigService);
+		ChatClaimTestMocks.install(built);
 		return built;
 	}
 

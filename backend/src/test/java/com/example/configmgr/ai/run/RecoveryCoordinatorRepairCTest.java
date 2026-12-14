@@ -1,0 +1,473 @@
+package com.example.configmgr.ai.run;
+
+import com.example.configmgr.ai.fact.ConversationFactStore;
+import com.example.configmgr.ai.fact.ConversationSnapshot;
+import com.example.configmgr.ai.fact.FactAccessException;
+import com.example.configmgr.ai.fact.MessageFact;
+import com.example.configmgr.ai.fact.PartFact;
+import com.example.configmgr.ai.fact.PendingCardFact;
+import com.example.configmgr.ai.fact.PendingStatus;
+import com.example.configmgr.ai.fact.TurnFact;
+import com.example.configmgr.ai.gate.SpToolCallingManager;
+import com.example.configmgr.ai.projection.ModelProjection;
+import com.example.configmgr.ai.projection.ProjectionMessage;
+import com.example.configmgr.ai.tenant.RequestContextUtils;
+import com.example.configmgr.ai.tool.AiContext;
+import com.example.configmgr.common.AiStateUnavailableException;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.ai.chat.prompt.Prompt;
+
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anySet;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockingDetails;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * B3d 修复 C 的独立失败测试：只钉住最终行为，不迎合当前错误实现。
+ *
+ * <p>当前实现会在保存失败后继续建新 run、把已写决策的重试报成 ALREADY_SETTLED、
+ * 用三条合成消息覆盖原 turn、吞投影异常与任意 IllegalStateException、continuation
+ * 传 null emitter/超时直接返回、expire 关闭同 run 全部卡、以及新 run 丢失冻结协议参数。
+ * 这些测试预期在当前代码上为 RED。
+ */
+class RecoveryCoordinatorRepairCTest {
+
+    private static final String CID = "conv-b3d-repair-c";
+
+    private static final String OLD_RUN = TestRunIds.of(CID, "old-run");
+
+    private static final String TURN = "turn-b3d-repair-c";
+
+    private static final String CARD = "tool:call-1";
+
+    private static final String CALL_ID = "call-1";
+
+    private static final String NEW_RUN = CID + "." + java.util.UUID.nameUUIDFromBytes(
+            ("b3d-f:" + OLD_RUN + ":" + CARD).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+    private final ConversationFactStore facts = mock(ConversationFactStore.class);
+
+    private final RunStore runs = mock(RunStore.class);
+
+    private final ClaimCoordinator claims = mock(ClaimCoordinator.class);
+
+    private final SpToolCallingManager tools = mock(SpToolCallingManager.class);
+
+    private final ResilientChatService chat = mock(ResilientChatService.class);
+
+    private final ClaimToken token = new ClaimToken("owner-c", 5L, Instant.now());
+
+    private final SseChatEmitter emitter = mock(SseChatEmitter.class);
+
+    private final AtomicReference<RunSnapshot> storedRun = new AtomicReference<>();
+
+    private RecoveryCoordinator coordinator;
+
+    private RequestContextUtils.SafeCloseable identity;
+
+    @BeforeEach
+    void setUp() {
+        this.identity = RequestContextUtils.useContext(1L, 101L);
+        this.coordinator = new RecoveryCoordinator(this.facts, this.runs, new RecoveryViewMapper(),
+                RecoveryViewMapper.NO_RESULT_VIEW, this.claims, this.tools, this.chat);
+        this.coordinator.setDriveExecutor(Runnable::run);
+
+        this.storedRun.set(run(OLD_RUN, RunSnapshot.SUSPENDED));
+        when(this.runs.instanceId()).thenReturn("inst-c");
+        when(this.runs.get(OLD_RUN)).thenAnswer(invocation -> this.storedRun.get());
+        when(this.runs.isWritePermitted(eq(OLD_RUN), eq(this.token), anyString())).thenReturn(true);
+        when(this.runs.isStatusSavedUnlessCancelled(any(RunSnapshot.class))).thenReturn(true);
+        when(this.runs.save(any(RunSnapshot.class), eq(this.token))).thenAnswer(invocation -> {
+            this.storedRun.set(invocation.getArgument(0));
+            return true;
+        });
+        when(this.runs.pending(OLD_RUN, CALL_ID)).thenReturn(pending(CALL_ID, null));
+        when(this.runs.tryApplyDecision(eq(OLD_RUN), any(PendingToolCall.class), eq(this.token)))
+                .thenReturn(new RunStore.DecisionClaim(true, "APPROVED"));
+        when(this.runs.createWithTurnId(anyString(), anyString(), anyString(), any(), any(), any(), any(),
+                anyString(), any(), anyString(), anyString(), anyLong())).thenAnswer(invocation ->
+                run(invocation.getArgument(1), RunSnapshot.RUNNING));
+        when(this.runs.createWithTurnId(anyString(), anyString(), anyString(), any(), any(), any(), any(),
+                anyString(), any(), anyMap(), anyString(), anyString(), anyLong(), anyString(), anyBoolean()))
+                .thenAnswer(invocation -> run(invocation.getArgument(1), RunSnapshot.RUNNING));
+
+        when(this.claims.tryClaim(any())).thenReturn(Optional.of(this.token));
+        when(this.claims.release(eq(CID), eq(this.token))).thenReturn(true);
+
+        when(this.facts.load(CID)).thenReturn(snapshot(originalTurn()));
+        when(this.facts.loadTail(eq(CID), anyInt())).thenReturn(snapshot(originalTurn()));
+        when(this.facts.loadTail(eq(CID), anyInt(), anySet())).thenReturn(snapshot(originalTurn()));
+        when(this.facts.listPendingFacts(CID)).thenReturn(List.of(card(CARD, CALL_ID, PendingStatus.PENDING, 3)));
+        when(this.facts.currentEpoch(CID)).thenReturn(3L);
+        when(this.facts.closeCard(eq(CID), anyString(), any(PendingStatus.class), eq(3L), anyInt()))
+                .thenReturn(4L);
+        when(this.facts.closeCard(eq(CID), anyString(), any(PendingStatus.class), eq(3L), anyInt(), eq(this.token)))
+                .thenReturn(4L);
+        when(this.facts.replaceTurn(eq(CID), any())).thenReturn(4L);
+        when(this.facts.replaceTurn(eq(CID), any(), eq(this.token))).thenReturn(4L);
+
+        when(this.tools.resolvePending(eq(OLD_RUN), any(Prompt.class), any(PendingToolCall.class), any()))
+                .thenReturn("tool-result");
+        when(this.chat.buildProjection(eq(CID), any(AiContext.class), eq(true), isNull()))
+                .thenReturn(new ModelProjection("", List.of(new ProjectionMessage("user", "original user")),
+                        List.of()));
+        when(this.chat.emitterFor(anyString())).thenReturn(this.emitter);
+    }
+
+    @AfterEach
+    void tearDown() {
+        this.identity.close();
+    }
+
+    @Test
+    void saveFalseReturnsUnavailableAndDoesNotCreateRun() {
+        when(this.runs.save(any(RunSnapshot.class), eq(this.token))).thenReturn(false);
+
+        RecoveryExecutionResult result = executeApprove();
+
+        assertThat(result.outcome()).isEqualTo("UNAVAILABLE");
+        assertThat(createdRun()).as("旧 run 保存失败后不得创建新 run").isFalse();
+        verify(this.chat, never()).driveResumed(anyString(), anyString(), any(), any(), any());
+    }
+
+    @Test
+    void resolvePendingFailureAfterDecisionCanRetry() {
+        when(this.runs.tryApplyDecision(eq(OLD_RUN), any(PendingToolCall.class), eq(this.token)))
+                .thenReturn(new RunStore.DecisionClaim(true, "APPROVED"),
+                        new RunStore.DecisionClaim(false, "APPROVED"));
+        when(this.tools.resolvePending(eq(OLD_RUN), any(Prompt.class), any(PendingToolCall.class), any()))
+                .thenThrow(new AiStateUnavailableException("tool settlement unavailable"))
+                .thenReturn("tool-result");
+
+        RecoveryExecutionResult first = executeApprove();
+        RecoveryExecutionResult retry = executeApprove();
+
+        assertThat(first.outcome()).isEqualTo("UNAVAILABLE");
+        assertThat(retry.outcome()).as("决策 guard 已写但卡仍 PENDING 时必须重试，不得 ALREADY_SETTLED")
+                .isNotEqualTo("ALREADY_SETTLED");
+        verify(this.tools, times(2)).resolvePending(eq(OLD_RUN), any(Prompt.class), any(PendingToolCall.class), any());
+    }
+
+    @Test
+    void oldRunNotDoneDoesNotCreateNewRunOrApprove() {
+        when(this.runs.get(OLD_RUN)).thenReturn(run(OLD_RUN, RunSnapshot.SUSPENDED), run(OLD_RUN, RunSnapshot.RUNNING));
+
+        RecoveryExecutionResult result = executeApprove();
+
+        assertThat(result.outcome()).isEqualTo("UNAVAILABLE");
+        assertThat(createdRun()).as("旧 run 未落定 DONE 时不得创建新 run").isFalse();
+        verify(this.chat, never()).driveResumed(anyString(), anyString(), any(), any(), any());
+    }
+
+    @Test
+    void existingNewRunWithCompleteFactsIsIdempotentSuccess() {
+        when(this.runs.createWithTurnId(anyString(), anyString(), anyString(), any(), any(), any(), any(),
+                anyString(), any(), anyString(), anyString(), anyLong()))
+                .thenThrow(new IllegalStateException("already exists"));
+        when(this.runs.createWithTurnId(anyString(), anyString(), anyString(), any(), any(), any(), any(),
+                anyString(), any(), anyMap(), anyString(), anyString(), anyLong(), anyString(), anyBoolean()))
+                .thenThrow(new IllegalStateException("already exists"));
+        when(this.runs.get(anyString())).thenAnswer(invocation ->
+                OLD_RUN.equals(invocation.getArgument(0))
+                        ? this.storedRun.get() : run(NEW_RUN, RunSnapshot.RUNNING));
+
+        RecoveryExecutionResult result = executeApprove();
+
+        assertThat(result.outcome()).isEqualTo("APPROVED");
+        verify(this.chat).driveResumed(anyString(), eq(CID), any(), any(), any());
+    }
+
+    @Test
+    void existingNewRunWithIncompleteFactsIsNotIdempotentSuccess() {
+        when(this.runs.createWithTurnId(anyString(), anyString(), anyString(), any(), any(), any(), any(),
+                anyString(), any(), anyString(), anyString(), anyLong()))
+                .thenThrow(new IllegalStateException("already exists"));
+        when(this.runs.createWithTurnId(anyString(), anyString(), anyString(), any(), any(), any(), any(),
+                anyString(), any(), anyMap(), anyString(), anyString(), anyLong(), anyString(), anyBoolean()))
+                .thenThrow(new IllegalStateException("already exists"));
+        when(this.runs.get(anyString())).thenAnswer(invocation ->
+                OLD_RUN.equals(invocation.getArgument(0))
+                        ? this.storedRun.get() : run(NEW_RUN, RunSnapshot.RUNNING));
+        when(this.facts.load(CID)).thenReturn(snapshotWithoutTurns());
+        when(this.facts.loadTail(eq(CID), anyInt())).thenReturn(snapshotWithoutTurns());
+        when(this.facts.loadTail(eq(CID), anyInt(), anySet())).thenReturn(snapshotWithoutTurns());
+
+        RecoveryExecutionResult result = executeApprove();
+
+        assertThat(result.outcome()).as("新 run 已存在但事实不完整不得幂等成功").isEqualTo("UNAVAILABLE");
+    }
+
+    @Test
+    void arbitraryIllegalStateExceptionIsNotSwallowed() {
+        when(this.runs.createWithTurnId(anyString(), anyString(), anyString(), any(), any(), any(), any(),
+                anyString(), any(), anyString(), anyString(), anyLong()))
+                .thenThrow(new IllegalStateException("boom"));
+        when(this.runs.createWithTurnId(anyString(), anyString(), anyString(), any(), any(), any(), any(),
+                anyString(), any(), anyMap(), anyString(), anyString(), anyLong(), anyString(), anyBoolean()))
+                .thenThrow(new IllegalStateException("boom"));
+        when(this.runs.get(anyString())).thenAnswer(invocation ->
+                OLD_RUN.equals(invocation.getArgument(0))
+                        ? this.storedRun.get() : null);
+
+        RecoveryExecutionResult result = executeApprove();
+
+        assertThat(result.outcome()).as("没有已存在事实时任意 IllegalStateException 不得被吞成成功")
+                .isEqualTo("UNAVAILABLE");
+    }
+
+    @Test
+    void preservesOriginalTurnBodyReasoningAndOtherToolFacts() {
+        ArgumentCaptor<TurnFact> captor = ArgumentCaptor.forClass(TurnFact.class);
+
+        executeApprove();
+
+        verify(this.facts).replaceTurn(eq(CID), captor.capture(), eq(this.token));
+        TurnFact saved = captor.getValue();
+        assertThat(saved.turnId()).isEqualTo(TURN);
+        assertThat(saved.messages()).anySatisfy(message ->
+                assertThat(message.metadata()).containsEntry("reasoning", "reasoning-body"));
+        List<PartFact> parts = saved.messages().stream().flatMap(message -> message.parts().stream()).toList();
+        assertThat(parts).filteredOn(part -> "tool_call".equals(part.kind())).hasSize(2);
+        assertThat(parts).filteredOn(part -> "tool_result".equals(part.kind()))
+                .extracting(PartFact::payload)
+                .anySatisfy(payload -> assertThat(payload).contains("tool-result"))
+                .anySatisfy(payload -> assertThat(payload).contains("old-result-2"));
+    }
+
+    @Test
+    void insertsMissingToolResultAfterItsCallWithoutReplacingTheTurn() {
+        TurnFact pendingTurn = new TurnFact(TURN, 1L, 3L, "req-old", Instant.now(), RunSnapshot.SUSPENDED,
+                List.of(new MessageFact("m-user", 1L, "user", "FINAL",
+                                List.of(new PartFact("p-user", 1, "text", "original user"))),
+                        new MessageFact("m-assistant", 2L, "assistant", "FINAL", List.of(
+                                new PartFact("p-reasoning", 1, "reasoning", "reasoning-body"),
+                                new PartFact(CALL_ID, 2, "tool_call", CALL_ID)),
+                                Map.of("reasoning", "reasoning-body"))));
+        when(this.facts.load(CID)).thenReturn(snapshot(pendingTurn));
+        when(this.facts.replaceTurn(eq(CID), any())).thenAnswer(invocation -> {
+            TurnFact updated = invocation.getArgument(1);
+            when(this.facts.load(CID)).thenReturn(snapshot(updated));
+            return 4L;
+        });
+        ArgumentCaptor<TurnFact> captor = ArgumentCaptor.forClass(TurnFact.class);
+
+        RecoveryExecutionResult result = executeApprove();
+
+        assertThat(result.outcome()).isEqualTo("APPROVED");
+        verify(this.facts).replaceTurn(eq(CID), captor.capture(), eq(this.token));
+        List<PartFact> parts = captor.getValue().messages().stream()
+                .flatMap(message -> message.parts().stream()).toList();
+        assertThat(parts).filteredOn(part -> "tool_result".equals(part.kind())).singleElement()
+                .satisfies(part -> {
+                    assertThat(part.partId()).isEqualTo(CALL_ID);
+                    assertThat(part.payload()).isEqualTo("tool-result");
+                });
+        assertThat(parts).filteredOn(part -> "tool_call".equals(part.kind())).hasSize(1);
+        assertThat(parts).filteredOn(part -> "reasoning".equals(part.kind())).hasSize(1);
+    }
+
+    @Test
+    void projectionFailureDoesNotCreateOrDrive() {
+        when(this.chat.buildProjection(eq(CID), any(AiContext.class), eq(true), isNull()))
+                .thenThrow(new IllegalStateException("projection down"));
+
+        RecoveryExecutionResult result = executeApprove();
+
+        assertThat(result.outcome()).isEqualTo("UNAVAILABLE");
+        assertThat(createdRun()).as("投影失败不得创建新 run").isFalse();
+        verify(this.chat, never()).driveResumed(anyString(), anyString(), any(), any(), any());
+    }
+
+    @Test
+    void frontendResultDrivesSameRunTurnWithRealEmitter() {
+        ArgumentCaptor<SseChatEmitter> out = ArgumentCaptor.forClass(SseChatEmitter.class);
+
+        RecoveryExecutionResult result = this.coordinator.executeContinuation(CID, OLD_RUN,
+                RecoveryCoordinator.ContinuationCause.FRONTEND_RESULT, "dispatch-result");
+
+        assertThat(result.outcome()).isEqualTo("DISPATCHED");
+        verify(this.chat).driveResumed(eq(OLD_RUN), eq(CID), any(), any(), out.capture());
+        assertThat(out.getValue()).as("FRONTEND_RESULT continuation 必须使用真实 emitter").isNotNull();
+    }
+
+    @Test
+    void frontendTimeoutDrivesSameRunTurnDispatched() {
+        ArgumentCaptor<SseChatEmitter> out = ArgumentCaptor.forClass(SseChatEmitter.class);
+
+        RecoveryExecutionResult result = this.coordinator.executeContinuation(CID, OLD_RUN,
+                RecoveryCoordinator.ContinuationCause.FRONTEND_TIMEOUT, "dispatch-timeout");
+
+        assertThat(result.outcome()).isEqualTo("DISPATCHED");
+        verify(this.chat).driveResumed(eq(OLD_RUN), eq(CID), any(), any(), out.capture());
+        assertThat(out.getValue()).as("FRONTEND_TIMEOUT 也必须使用真实 emitter").isNotNull();
+    }
+
+    @Test
+    void mixedCardsOnlyExpireActuallyExpiredEntries() {
+        long now = System.currentTimeMillis();
+        PendingCardFact expired = card("card-expired", "call-expired", PendingStatus.PENDING, 1);
+        PendingCardFact live = card("card-live", "call-live", PendingStatus.PENDING, 1);
+        PendingCardFact confirm = card("card-confirm", "call-confirm", PendingStatus.PENDING, 1);
+        when(this.facts.listPendingFacts(CID)).thenReturn(List.of(expired, live, confirm));
+        when(this.runs.pending(OLD_RUN, "call-expired")).thenReturn(pending("call-expired", now - 1_000L));
+        when(this.runs.pending(OLD_RUN, "call-live")).thenReturn(pending("call-live", now + 60_000L));
+        when(this.runs.pending(OLD_RUN, "call-confirm")).thenReturn(pending("call-confirm", null));
+
+        RecoveryExecutionResult result = this.coordinator.expire(CID, OLD_RUN);
+
+        assertThat(result.outcome()).isEqualTo("EXPIRED");
+        assertThat(result.cardId()).isEqualTo("card-expired");
+        verify(this.facts, times(1))
+                .closeCard(eq(CID), eq("card-expired"), eq(PendingStatus.EXPIRED), eq(3L), eq(1));
+        verify(this.facts, never())
+                .closeCard(eq(CID), eq("card-live"), any(PendingStatus.class), anyLong(), anyInt());
+        verify(this.facts, never())
+                .closeCard(eq(CID), eq("card-confirm"), any(PendingStatus.class), anyLong(), anyInt());
+    }
+
+    @Test
+    void newRunInheritsRequestExtraBodyReasoningEffortAndReplay() {
+        RunSnapshot old = run(OLD_RUN, RunSnapshot.SUSPENDED);
+        old.freezeRequestExtraBody(Map.of("top_k", 42));
+        old.freezeReasoningPolicies("high", true);
+        when(this.runs.get(OLD_RUN)).thenReturn(old);
+
+        executeApprove();
+
+        verify(this.runs).createWithTurnId(eq(TURN), anyString(), eq(CID), any(), any(), any(), any(),
+                anyString(), any(), eq(Map.of("top_k", 42)), anyString(), anyString(), anyLong(),
+                eq("high"), eq(true));
+    }
+
+    private RecoveryExecutionResult executeApprove() {
+        return this.coordinator.execute(CID, OLD_RUN, new ResumeCommand(CARD, ResumeDecision.APPROVE, 3));
+    }
+
+    private boolean createdRun() {
+        return mockingDetails(this.runs).getInvocations().stream()
+                .anyMatch(invocation -> "createWithTurnId".equals(invocation.getMethod().getName()));
+    }
+
+    private static RunSnapshot run(String runId, String status) {
+        RunSnapshot run = new RunSnapshot();
+        run.setRunId(runId);
+        run.setTurnId(TURN);
+        run.setSessionId(CID);
+        run.setTenantId(1L);
+        run.setUserId(101L);
+        run.setStatus(status);
+        run.setRequestText("original request");
+        run.setClientRequestId("req-old");
+        run.setCreatedAtMs(1_000L);
+        run.setProviderId(7L);
+        run.setModelId("model-x");
+        run.freezeParams(new RunSnapshot.FrozenParams(null, null, 4096, false));
+        run.freezeReasoningPolicies("medium", false);
+        return run;
+    }
+
+    private static ConversationSnapshot snapshot(TurnFact turn) {
+        Instant now = Instant.now();
+        return new ConversationSnapshot(CID, 1L, 101L, now, now, now, "ACTIVE", 1, 3L,
+                List.of(turn), null, List.of());
+    }
+
+    private static ConversationSnapshot snapshotWithoutTurns() {
+        Instant now = Instant.now();
+        return new ConversationSnapshot(CID, 1L, 101L, now, now, now, "ACTIVE", 1, 3L,
+                List.of(), null, List.of());
+    }
+
+    private static TurnFact originalTurn() {
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("reasoning", "reasoning-body");
+        return new TurnFact(TURN, 1L, 3L, "req-old", Instant.now(), RunSnapshot.DONE, List.of(
+                new MessageFact("m-user", 1L, "user", "FINAL",
+                        List.of(new PartFact("p-user", 1, "text", "original user"))),
+                new MessageFact("m-assistant", 2L, "assistant", "FINAL", List.of(
+                        new PartFact("p-reasoning", 1, "reasoning", "reasoning-body"),
+                        new PartFact("call-1", 2, "tool_call", "call-1"),
+                        new PartFact("call-2", 3, "tool_call", "call-2")), metadata),
+                new MessageFact("m-tool", 3L, "tool", "FINAL", List.of(
+                        new PartFact("call-1", 1, "tool_result", "old-result-1"),
+                        new PartFact("call-2", 2, "tool_result", "old-result-2")))));
+    }
+
+    @Test
+    void expireReturnsUnavailableWhenCardReadFails() {
+        when(this.facts.listPendingFacts(CID)).thenThrow(new AiStateUnavailableException("card read failed"));
+
+        RecoveryExecutionResult result = this.coordinator.expire(CID, OLD_RUN);
+
+        assertThat(result.outcome()).as("读卡失败不得伪装成 EXPIRED").isEqualTo("UNAVAILABLE");
+    }
+
+    @Test
+    void expireReturnsUnavailableWhenCardCloseFails() {
+        when(this.facts.listPendingFacts(CID)).thenReturn(
+                List.of(card(CARD, CALL_ID, PendingStatus.PENDING, 3)));
+        when(this.facts.currentEpoch(CID)).thenThrow(FactAccessException.purging());
+
+        RecoveryExecutionResult result = this.coordinator.expire(CID, OLD_RUN);
+
+        assertThat(result.outcome()).as("关卡失败不得伪装成 EXPIRED").isEqualTo("UNAVAILABLE");
+    }
+
+    @Test
+    void stopReturnsUnavailableWhenCardReadFails() {
+        when(this.facts.listPendingFacts(CID)).thenThrow(new AiStateUnavailableException("card read failed"));
+
+        RecoveryExecutionResult result = this.coordinator.stop(CID, OLD_RUN);
+
+        assertThat(result.outcome()).as("读卡失败不得伪装成 CANCELLED").isEqualTo("UNAVAILABLE");
+    }
+
+    @Test
+    void stopReturnsUnavailableWhenCardCloseFails() {
+        when(this.facts.listPendingFacts(CID)).thenReturn(
+                List.of(card(CARD, CALL_ID, PendingStatus.PENDING, 3)));
+        when(this.facts.currentEpoch(CID)).thenThrow(FactAccessException.purging());
+
+        RecoveryExecutionResult result = this.coordinator.stop(CID, OLD_RUN);
+
+        assertThat(result.outcome()).as("关卡失败不得伪装成 CANCELLED").isEqualTo("UNAVAILABLE");
+    }
+
+    private static PendingCardFact card(String cardId, String toolCallId, PendingStatus status, int version) {
+        return new PendingCardFact(cardId, "TOOL", OLD_RUN, TURN, 1, version, status, null, toolCallId,
+                Instant.now());
+    }
+
+    private static PendingToolCall pending(String toolCallId, Long expiresAt) {
+        PendingToolCall pending = new PendingToolCall();
+        pending.setToolCallId(toolCallId);
+        pending.setName("tool-" + toolCallId);
+        pending.setStatus(PendingToolCall.PENDING);
+        pending.setKind(PendingToolCall.KIND_BACKEND);
+        pending.setArguments("{}");
+        pending.setExpiresAt(expiresAt);
+        return pending;
+    }
+}

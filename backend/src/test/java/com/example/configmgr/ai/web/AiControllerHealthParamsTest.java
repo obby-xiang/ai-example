@@ -8,7 +8,6 @@ import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
-import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.job.service.JobWatchdog;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -83,8 +82,8 @@ class AiControllerHealthParamsTest {
 		when(gate.frontendToolTimeoutSeconds()).thenReturn(120);
 		JobWatchdog jobWatchdog = mock(JobWatchdog.class);
 		when(jobWatchdog.metrics()).thenReturn(Map.of("tracked", 0));
-		AiController built = new AiController(availability, provider(), provider(), provider(),
-				mock(ChatMemory.class), mock(ChatMemoryRepository.class), mock(SessionGate.class), gate,
+		AiController built = new AiController(availability, provider(),
+				mock(ChatMemory.class), mock(ChatMemoryRepository.class), gate,
 				mock(RunStore.class), mock(RunRegistry.class), mock(CancellationRegistry.class),
 				mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class),
 				new AiProperties(), mock(Environment.class), jobWatchdog);

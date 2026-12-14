@@ -7,7 +7,8 @@ import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.FakeLeaseRedis;
 import com.example.configmgr.ai.run.FrameStore;
 import com.example.configmgr.ai.run.PendingToolCall;
-import com.example.configmgr.ai.run.ResumeService;
+import com.example.configmgr.ai.run.RecoveryCoordinator;
+import com.example.configmgr.ai.run.RecoveryExecutionResult;
 import com.example.configmgr.ai.run.RunParkedException;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
@@ -32,7 +33,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
-import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -52,6 +53,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
@@ -108,7 +110,9 @@ class ParkedFrontendExpiryIdentityTest {
 
 	private final ToolRegistry toolRegistry = mock(ToolRegistry.class);
 
-	private final ResumeService resumeService = mock(ResumeService.class);
+	private final RecoveryCoordinator recoveryCoordinator = mock(RecoveryCoordinator.class);
+
+	private final AtomicReference<TenantUser> continuationIdentity = new AtomicReference<>();
 
 	private final MessageJsonCodec codec = new MessageJsonCodec();
 
@@ -137,11 +141,16 @@ class ParkedFrontendExpiryIdentityTest {
 		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.channelOf("navigate_to")).thenReturn(ToolMeta.Channel.FRONTEND);
 		when(this.toolRegistry.riskOf("navigate_to")).thenReturn(ToolMeta.RiskLevel.READ);
-		ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
-		when(provider.getIfAvailable()).thenReturn(this.resumeService);
+		when(this.recoveryCoordinator.executeContinuation(anyString(), anyString(), any(), anyString()))
+			.thenAnswer(invocation -> {
+				this.continuationIdentity.set(RequestContextUtils.currentOrNull());
+				return RecoveryExecutionResult.of("CONTINUED", null,
+						invocation.getArgument(0), invocation.getArgument(1));
+			});
 		ConfirmGate.RetryScheduler retryScheduler = identityLessScheduler();
 		ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
-				List.of(), provider, Runnable::run, null, retryScheduler);
+				List.of(), Runnable::run, null, retryScheduler);
+		ReflectionTestUtils.setField(gate, "recoveryCoordinator", this.recoveryCoordinator);
 		SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, gate,
 				this.toolRegistry, this.codec, this.beacon, this.cancellations,
 				new ToolResultLimiter(this.properties), List.of());
@@ -172,7 +181,10 @@ class ParkedFrontendExpiryIdentityTest {
 		assertThat(expired.getStatus()).isEqualTo(PendingToolCall.TIMEOUT);
 		assertThat(expired.getOutcome()).isEqualTo(ToolOutcome.TIMEOUT.wire());
 		assertThat(expired.getReason()).isEqualTo("FRONTEND_TIMEOUT");
-		verify(this.resumeService, timeout(3000)).resume(RUN_ID);
+		verify(this.recoveryCoordinator, timeout(3000)).executeContinuation(eq(SESSION_ID), eq(RUN_ID),
+				eq(RecoveryCoordinator.ContinuationCause.FRONTEND_TIMEOUT), anyString());
+		assertThat(this.continuationIdentity.get()).as("到期派发在记录身份作用域内执行")
+			.isEqualTo(RECORD_IDENTITY);
 		assertThat(RequestContextUtils.currentOrNull()).as("到期裁决结束不得在调度线程残留身份").isNull();
 	}
 
@@ -210,15 +222,14 @@ class ParkedFrontendExpiryIdentityTest {
 			assertThat(schedulerIdentityAtBirth.get()).as("前置：到期裁决线程出生时带着另一个身份")
 				.isEqualTo(RESIDUAL_IDENTITY);
 
-			ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
-			when(provider.getIfAvailable()).thenReturn(this.resumeService);
 			ConfirmGate.RetryScheduler retryScheduler = (task, delay) -> {
 				long millis = delay == null ? 0L : Math.max(1L, delay.toMillis());
 				var future = executor.schedule(task, millis, TimeUnit.MILLISECONDS);
 				return () -> future.cancel(false);
 			};
 			ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations,
-					this.beacon, List.of(), provider, Runnable::run, null, retryScheduler);
+					this.beacon, List.of(), Runnable::run, null, retryScheduler);
+			ReflectionTestUtils.setField(gate, "recoveryCoordinator", this.recoveryCoordinator);
 			SpToolCallingManager manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, gate,
 					this.toolRegistry, this.codec, this.beacon, this.cancellations,
 					new ToolResultLimiter(this.properties), List.of());
@@ -242,7 +253,10 @@ class ParkedFrontendExpiryIdentityTest {
 			PendingToolCall owner = pendingAs(RECORD_IDENTITY, RESIDUAL_RUN_A, RESIDUAL_CALL_ID);
 			assertThat(owner.getStatus()).as("A 的条目照常收敛为 TIMEOUT").isEqualTo(PendingToolCall.TIMEOUT);
 			assertThat(owner.getReason()).isEqualTo("FRONTEND_TIMEOUT");
-			verify(this.resumeService, timeout(3000)).resume(RESIDUAL_RUN_A);
+			verify(this.recoveryCoordinator, timeout(3000)).executeContinuation(eq(RESIDUAL_SESSION_A),
+					eq(RESIDUAL_RUN_A), eq(RecoveryCoordinator.ContinuationCause.FRONTEND_TIMEOUT), anyString());
+			assertThat(this.continuationIdentity.get()).as("续跑派发使用 A 的记录身份，而非线程残留的 B")
+				.isEqualTo(RECORD_IDENTITY);
 
 			PendingToolCall foreign = pendingAs(RESIDUAL_IDENTITY, RESIDUAL_RUN_B, RESIDUAL_CALL_ID);
 			assertThat(foreign.getStatus()).as("残留身份 B 的同名条目不得被 A 的到期裁决打到")

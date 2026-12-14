@@ -14,10 +14,11 @@ import org.springframework.stereotype.Component;
  *
  * <p>顺序固定：<b>本轮 B1 turn 事实存在 → {@code HISTORY_WRITTEN} →
  * 严格条件清理/回指 {@code session:current} → 删除 outbox</b>。每一步失败都保留 outbox；
- * 下一次终态同步快路径或现有启动/续跑入口原样重入。
+ * 下一次真实终态同步快路径或 RecoveryCoordinator continuation 原样重入。
  *
- * <p><b>不新增线程/不新增无界扫描</b>：触发面只有终态快路径与既有 startup/resume 入口；
- * 本类只做一次有界推进。异步入口完成时不发第二 {@code done} —— 终帧仍由原终态出口唯一发出。
+ * <p><b>不新增线程/不新增无界扫描</b>：触发面只有真实终态快路径与 RecoveryCoordinator
+ * continuation 入口；本类只做一次有界推进。异步入口完成时不发第二 {@code done} ——
+ * 终帧仍由原终态出口唯一发出。
  */
 @Slf4j
 @Component

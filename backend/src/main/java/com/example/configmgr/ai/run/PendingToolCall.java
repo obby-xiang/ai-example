@@ -149,6 +149,20 @@ public class PendingToolCall {
     @ToString.Include
     private String toolCallId;
 
+    /**
+     * B1 待决卡身份（{@code tool:<toolCallId>}）：随 pending 条目持久化，确认帧直接下发。
+     */
+    @JsonProperty("cardId")
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String cardId;
+
+    /**
+     * B1 待决卡版本：卡版本的唯一权威来自 {@code PendingCardFact.version}，不得在帧构造处写死。
+     */
+    @JsonProperty("cardVersion")
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Integer cardVersion;
+
     @JsonProperty("name")
     @ToString.Include
     private String name;
@@ -394,6 +408,79 @@ public class PendingToolCall {
      */
     @JsonProperty("claimantId")
     private String claimantId;
+
+    /**
+     * 前端结局的 continuation 认领事实（跨实例唯一）：非空 = 已被某次真实续跑接管。
+     * 只有持有该 dispatchId 的驱动可消费；空 = 尚未被接管。
+     */
+    @JsonProperty("continuationId")
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String continuationId;
+
+    /**
+     * continuation 认领时刻（epoch ms；0 = 未认领）。超过 60s 未完成才允许其他实例接管。
+     */
+    @JsonProperty("continuationAtMs")
+    @JsonFormat(shape = JsonFormat.Shape.STRING)
+    private long continuationAtMs;
+
+    /**
+     * 前端结局的 continuation <b>已消费事实</b>（跨实例、永久于该 pending 生命周期）：
+     * 非空 = 已被某次真实续跑消费（CONTINUED/PARKED），任何 dispatch 都不得再次认领。
+     */
+    @JsonProperty("continuationConsumedId")
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String continuationConsumedId;
+
+    /**
+     * 消费时刻（epoch ms；0 = 未消费）。
+     */
+    @JsonProperty("continuationConsumedAtMs")
+    @JsonFormat(shape = JsonFormat.Shape.STRING)
+    private long continuationConsumedAtMs;
+
+    /**
+     * 一次性 drive started 门（跨实例）：非空 = 某 dispatch 已经开始真实驱动。
+     * started 后任何 stale/release 都不得重新开放认领；只有同一 dispatch 可幂等补写 consumed。
+     */
+    @JsonProperty("continuationStartedId")
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String continuationStartedId;
+
+    /**
+     * drive started 时刻（epoch ms；0 = 未开始）。
+     */
+    @JsonProperty("continuationStartedAtMs")
+    @JsonFormat(shape = JsonFormat.Shape.STRING)
+    private long continuationStartedAtMs;
+
+    /**
+     * 是否已被 continuation 消费；consumed 不随时间过期重新变为可认领。
+     */
+    @JsonIgnore
+    public boolean isContinuationConsumed() {
+        return StringUtils.isNotBlank(this.continuationConsumedId);
+    }
+
+    /**
+     * 是否已开始真实驱动；started 不随时间过期重新变为可认领。
+     */
+    @JsonIgnore
+    public boolean hasContinuationStarted() {
+        return StringUtils.isNotBlank(this.continuationStartedId);
+    }
+
+    /**
+     * 该前端结局是否可被新的 continuation 认领：未消费、未 started，
+     * 且无活跃认领或活跃认领已 stale。
+     */
+    @JsonIgnore
+    public boolean isContinuationClaimable(long nowMs, long staleMs) {
+        if (isContinuationConsumed() || hasContinuationStarted()) {
+            return false;
+        }
+        return StringUtils.isBlank(this.continuationId) || nowMs - this.continuationAtMs >= staleMs;
+    }
 
     public boolean isPreflightPresent() {
         return this.preflightPresent;

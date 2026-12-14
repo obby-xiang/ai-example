@@ -6,7 +6,7 @@ package com.example.configmgr.ai.run;
  * <h2>它不是失败、也不是取消</h2>
  * 确认门 / {@code generative_form} / 上传交接这类"等人或等前端"的等待，
  * 在请求帧已投递、订阅已收流之后，<b>本进程不再有任何该做的事</b>：
- * 决策会经 HTTP 落到 Redis，届时由 {@link ResumeService} 重建执行。因此 {@code ConfirmGate#await}
+ * 决策会经 HTTP 落到 Redis，届时由 {@link RecoveryCoordinator} 重建执行。因此 {@code ConfirmGate#await}
  * 用本异常<b>结束本次执行</b>（而不是返回一个"已决结果"让官方循环继续调模型，
  * 也不是阻塞线程）。{@code SpToolCallingManager} 在官方工具循环边界只捕获本异常，
  * 记录 park 标记并转换为不带工具结果的 {@code returnDirect} 正常收流；

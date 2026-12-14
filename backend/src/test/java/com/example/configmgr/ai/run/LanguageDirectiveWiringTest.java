@@ -29,6 +29,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.metadata.ChatGenerationMetadata;
 import org.springframework.ai.chat.metadata.ChatResponseMetadata;
+import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.context.i18n.LocaleContextHolder;
 
@@ -78,6 +79,8 @@ class LanguageDirectiveWiringTest {
 	private static final String RUN_ZH = TestRunIds.of(SESSION_ID, "language-zh");
 
 	private static final String RUN_EN = TestRunIds.of(SESSION_ID, "language-en");
+
+	private static final String RUN_EN_SECOND = TestRunIds.of(SESSION_ID, "language-en-2");
 
 	private static final String DIRECTIVE_HEADING = "回答语言（本轮）";
 
@@ -179,7 +182,7 @@ class LanguageDirectiveWiringTest {
 	void directiveIsHandedToTheRoundSnapshotForReplay() {
 		runTurnAndCaptureSystemText(RUN_EN, Locale.US);
 
-		// 快照拿到的就是"模型当时看到的那串消息"（ResumeService 据此重建续跑历史）；
+		// 快照拿到的就是"模型当时看到的那串消息"（续跑入口据此重建续跑历史）；
 		// InMemoryRunStore 不落 messageJson，故在装配点取证（同一份 full 列表）。
 		String systemText = capturedSnapshotSystemText(RUN_EN);
 		assertThat(systemText)
@@ -190,14 +193,14 @@ class LanguageDirectiveWiringTest {
 
 	@Test
 	void multiTurnReplayKeepsMemoryAndUsesTheCurrentTurnLanguage() {
-		when(this.chatMemory.get(SESSION_ID)).thenReturn(List.of(
+		TestChatServices.factsOf(this.service).seedHistory(SESSION_ID, "seed-language-memory", List.of(
 				new UserMessage("上一轮的问题"),
 				AssistantMessage.builder().content("上一轮的回答").build()));
 
 		runTurnAndCaptureSystemText(RUN_ZH, Locale.SIMPLIFIED_CHINESE);
 
 		List<Message> snapshotHistory = capturedSnapshotHistory(RUN_ZH);
-		assertThat(snapshotHistory).as("多轮回填：系统消息 + 记忆窗口 + 本轮用户消息").hasSize(4);
+		assertThat(snapshotHistory).as("多轮回填：系统消息 + B1 历史 + 本轮用户消息").hasSize(4);
 		assertThat(snapshotHistory.get(0)).isInstanceOf(SystemMessage.class);
 		assertThat(((SystemMessage) snapshotHistory.get(0)).getText())
 			.as("记忆回放轮仍用本轮声明的语言")
@@ -210,7 +213,7 @@ class LanguageDirectiveWiringTest {
 	@Test
 	void englishTurnsStayEnglishAcrossTwoRounds() {
 		String first = runTurnAndCaptureSystemText(RUN_EN, Locale.US);
-		String second = runTurnAndCaptureSystemText(RUN_EN + "-2", Locale.US);
+		String second = runTurnAndCaptureSystemText(RUN_EN_SECOND, Locale.US);
 
 		assertThat(first).contains("当前 UI locale：en-US");
 		assertThat(second).contains("当前 UI locale：en-US").doesNotContain("当前 UI locale：zh-CN");
@@ -222,7 +225,7 @@ class LanguageDirectiveWiringTest {
 		RunSnapshot snapshot = this.store.seedRun(runId, SESSION_ID);
 		snapshot.setContext(AiContext.empty().toMap());
 		this.store.save(snapshot);
-		clearInvocations(this.requestSpec);
+		clearInvocations(this.chatModel);
 
 		AiChatRequest request = new AiChatRequest(SESSION_ID, "你好",
 				new AiChatRequest.Context("chat", null, null, null, Map.of()), null, null, null, null, null, null);
@@ -238,9 +241,14 @@ class LanguageDirectiveWiringTest {
 			LocaleContextHolder.resetLocaleContext();
 		}
 
-		ArgumentCaptor<String> systemText = ArgumentCaptor.forClass(String.class);
-		verify(this.requestSpec).system(systemText.capture());
-		return systemText.getValue();
+		ArgumentCaptor<Prompt> prompt = ArgumentCaptor.forClass(Prompt.class);
+		verify(this.chatModel).stream(prompt.capture());
+		return prompt.getValue().getInstructions().stream()
+			.filter(SystemMessage.class::isInstance)
+			.map(SystemMessage.class::cast)
+			.map(SystemMessage::getText)
+			.findFirst()
+			.orElseThrow();
 	}
 
 	/** 取本轮 {@code store.createWithReasoningPolicy(..)} 收到的完整历史（与 {@code RunSnapshot#messageJson} 同一份）。 */
@@ -261,6 +269,8 @@ class LanguageDirectiveWiringTest {
 	}
 
 	private void stubFluentChain() {
+		when(this.chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> reactor.core.publisher.Flux.just(
+				chunk("好了"), terminal()));
 		when(this.chatClient.prompt()).thenReturn(this.requestSpec);
 		when(this.requestSpec.system(any(String.class))).thenReturn(this.requestSpec);
 		when(this.requestSpec.user(any(String.class))).thenReturn(this.requestSpec);

@@ -88,7 +88,7 @@ beforeEach(() => {
   api.confirm.mockReset()
   api.confirm.mockResolvedValue(undefined)
   api.feedbackSubmit.mockResolvedValue({ saved: true, cancelled: false })
-  api.health.mockResolvedValue({ available: true, code: 'OK', model: 'm', baseUrl: 'b', memoryBackend: 'redis', sessionTtl: '1h', frontendToolTimeoutSeconds: 120, suspendPoolSize: 4, activeSuspendGates: 0, heldSessions: 0, sessionLockRenewals: 0, resumeOnStartup: false, instanceId: 'i', checkedAt: '2026-01-01T00:00:00Z' })
+  api.health.mockResolvedValue({ available: true, code: 'OK', model: 'm', baseUrl: 'b', memoryBackend: 'redis', sessionTtl: '1h', frontendToolTimeoutSeconds: 120, suspendPoolSize: 4, heldSessions: 0, sessionLockRenewals: 0, instanceId: 'i', checkedAt: '2026-01-01T00:00:00Z' })
   api.uiSnapshot.mockRejectedValue(new Error('snapshot unavailable'))
   installIdentityFixture()
 })
@@ -4360,8 +4360,8 @@ describe('R-165 S3a：输入区 v7 结构 + GF 表单卡 v7 结构 + R6/R7/R11 �
       resolve({
         available: true, code: 'OK', model: 'm', baseUrl: 'b', memoryBackend: 'redis',
         sessionTtl: '1h', frontendToolTimeoutSeconds: 120, suspendPoolSize: 4,
-        activeSuspendGates: 0, heldSessions: 0, sessionLockRenewals: 0,
-        resumeOnStartup: false, instanceId: 'i', checkedAt: '2026-01-01T00:00:00Z'
+        heldSessions: 0, sessionLockRenewals: 0,
+        instanceId: 'i', checkedAt: '2026-01-01T00:00:00Z'
       })
     }
     await flushPromises()

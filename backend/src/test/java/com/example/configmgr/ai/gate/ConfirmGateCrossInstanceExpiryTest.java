@@ -6,7 +6,7 @@ import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
-import com.example.configmgr.ai.run.ResumeService;
+import com.example.configmgr.ai.run.RecoveryCoordinator;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
@@ -20,7 +20,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.UserMessage;
-import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Duration;
 import java.util.List;
@@ -28,6 +28,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -110,25 +111,22 @@ class ConfirmGateCrossInstanceExpiryTest {
 
 	private final ToolActivityBeacon beacon = mock(ToolActivityBeacon.class);
 
-	private final ResumeService resumeService = mock(ResumeService.class);
+	private final RecoveryCoordinator recoveryCoordinator = mock(RecoveryCoordinator.class);
 
 	private ConfirmGate instanceA;
 
 	private ConfirmGate instanceB;
 
 	@BeforeEach
-	@SuppressWarnings("unchecked")
 	void setUp() {
 		when(this.cancellations.cancelState(anyString())).thenReturn(CancellationRegistry.CancelState.NOT_CANCELLED);
-		when(this.resumeService.resume(anyString()))
-			.thenReturn(new ResumeService.ResumeResult(ResumeService.Outcome.ACCEPTED, Map.of()));
-		ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
-		when(provider.getIfAvailable()).thenReturn(this.resumeService);
 		// 两个实例共享同一份 Redis 替身（store/registry）；进程内状态（闸门/latch）各自独立。
 		this.instanceA = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
-				List.of(), provider, Runnable::run);
+				List.of(), Runnable::run);
 		this.instanceB = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
-				List.of(), provider, Runnable::run);
+				List.of(), Runnable::run);
+		ReflectionTestUtils.setField(this.instanceA, "recoveryCoordinator", this.recoveryCoordinator);
+		ReflectionTestUtils.setField(this.instanceB, "recoveryCoordinator", this.recoveryCoordinator);
 	}
 
 	@Test
@@ -149,7 +147,8 @@ class ConfirmGateCrossInstanceExpiryTest {
 		assertThat(expired.getStatus()).isEqualTo(PendingToolCall.TIMEOUT);
 		assertThat(expired.getCode()).isEqualTo(ToolOutcome.CODE_FRONTEND_TIMEOUT);
 		assertThat(this.store.archivedTypes(RUN_ID)).as("结局帧恰一条").containsOnlyOnce("frontend_tool_result");
-		verify(this.resumeService, times(1)).resume(RUN_ID);
+		verify(this.recoveryCoordinator, times(1)).executeContinuation(eq(SESSION_ID), eq(RUN_ID),
+				eq(RecoveryCoordinator.ContinuationCause.FRONTEND_TIMEOUT), anyString());
 	}
 
 	/**
@@ -172,7 +171,8 @@ class ConfirmGateCrossInstanceExpiryTest {
 			.as("败方不得覆盖条目（等待 guard 持有者落库）")
 			.isEqualTo(PendingToolCall.PENDING);
 		assertThat(this.store.archivedTypes(RUN_ID)).doesNotContain("frontend_tool_result");
-		verify(this.resumeService, times(0)).resume(anyString());
+		verify(this.recoveryCoordinator, times(0)).executeContinuation(anyString(), anyString(),
+				org.mockito.ArgumentMatchers.any(), anyString());
 	}
 
 	/**
@@ -196,7 +196,8 @@ class ConfirmGateCrossInstanceExpiryTest {
 			.as("不得落库：条目仍是 PENDING")
 			.isEqualTo(PendingToolCall.PENDING);
 		assertThat(this.store.archivedTypes(RUN_ID)).doesNotContain("frontend_tool_result");
-		verify(this.resumeService, times(0)).resume(anyString());
+		verify(this.recoveryCoordinator, times(0)).executeContinuation(anyString(), anyString(),
+				org.mockito.ArgumentMatchers.any(), anyString());
 	}
 
 	/** SUSPENDED、一个已到期（{@code expiresAt} 在过去）的即时前端工具条目。 */

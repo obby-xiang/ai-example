@@ -237,7 +237,7 @@ import java.util.concurrent.atomic.AtomicReference;
  *
  * <p>
  * 写出失败（客户端断开）只记日志、摘除该订阅者，不打断运行线程；终帧与
- * {@code emitter.complete()} 由调用方（{@code AiController} / {@code ResumeService}）保证。
+ * {@code emitter.complete()} 由调用方（{@code AiController} / {@code RecoveryCoordinator}）保证。
  */
 @Slf4j
 public class SseChatEmitter {
@@ -1723,7 +1723,7 @@ public class SseChatEmitter {
      * 归档里是否存在<b>正确的取消终帧</b>（{@code done{cancelled:true}}）。
      *
      * <p>与 {@link #terminalFrameArchived()} 的分工：后者回答"整轮有没有任意终帧"（取消收尾幂等），
-     * 本方法只服务 {@code ResumeService.cancelConfirmed} 的最终复查 —— 只有正确的取消 done 才能
+     * 本方法只服务 {@code RecoveryCoordinator} 的取消收口最终复查 —— 只有正确的取消 done 才能
      * 声称 FINALIZED；异终态（DONE/FAILED/{@code done{cancelled:false}}）不得被误判成功。
      *
      * @return {@code TRUE} 已落档 / {@code FALSE} 确认没有 / {@code null} 读不出来
@@ -3288,6 +3288,13 @@ public class SseChatEmitter {
     public void confirmRequest(PendingToolCall pending) {
         Map<String, Object> frame = frame("confirm_request");
         frame.put("toolCallId", pending.getToolCallId());
+        // 实时首张卡也带 B1 真实卡身份/版本：前端无需等 /runs/current 恢复即可建立可提交的 ToolPart。
+        if (StringUtils.isNotBlank(pending.getCardId())) {
+            frame.put("cardId", pending.getCardId());
+        }
+        if (pending.getCardVersion() != null && pending.getCardVersion() > 0) {
+            frame.put("cardVersion", pending.getCardVersion());
+        }
         frame.put("name", pending.getName());
         frame.put("args", pending.getArguments());
         frame.put("summary", pending.getArguments());
@@ -5946,7 +5953,7 @@ public class SseChatEmitter {
      * <li>逐个订阅者 {@link #completeWhenDrained}：有 drain 在跑就交给它（它排空后在队空分支
      * 收尾），没有就跑一个，队列已空则立即收尾；</li>
      * <li><b>不同步等待</b>：生产调用点是轮终态线程的 {@code finally}（{@code AiController} /
-     * {@code ResumeService}），等排空会拖住轮次收尾；"排空才 complete"的语义已由 drain 的
+     * {@code RecoveryCoordinator}），等排空会拖住轮次收尾；"排空才 complete"的语义已由 drain 的
      * 队空分支保证。</li>
      * </ol>
      */

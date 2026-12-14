@@ -14,11 +14,15 @@ class PendingToolCallJsonRoundTripTest {
         pending.setName("list_tasks");
         pending.setResultText("完整结果");
         pending.setResultTruncated(true);
+        pending.setCardId("tool:call-1");
+        pending.setCardVersion(3);
 
         String json = AiJsonUtils.OBJECT_MAPPER.writeValueAsString(pending);
         PendingToolCall restored = AiJsonUtils.OBJECT_MAPPER.readValue(json, PendingToolCall.class);
 
         assertThat(restored.isResultTruncated()).isTrue();
         assertThat(restored.getResultText()).isEqualTo("完整结果");
+        assertThat(restored.getCardId()).isEqualTo("tool:call-1");
+        assertThat(restored.getCardVersion()).isEqualTo(3);
     }
 }

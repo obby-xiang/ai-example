@@ -7,7 +7,8 @@ import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.ClientRequestRegistry;
 import com.example.configmgr.ai.run.CreateTaskDraftStore;
 import com.example.configmgr.ai.run.FrameStore;
-import com.example.configmgr.ai.run.ResumeService;
+import com.example.configmgr.ai.run.RecoveryCoordinator;
+import com.example.configmgr.ai.run.RecoveryExecutionResult;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SessionActivityRenewal;
@@ -191,8 +192,6 @@ public class AiSessionPurgeService {
 
     private final RunStore runStore;
 
-    private final SessionGate sessionGate;
-
     private final CancellationRegistry cancellations;
 
     /**
@@ -203,7 +202,7 @@ public class AiSessionPurgeService {
      * 保持旧行为：只写旗标 + 等一个短窗口。
      */
     @Autowired(required = false)
-    private org.springframework.beans.factory.ObjectProvider<ResumeService> resumeServiceProvider;
+    private org.springframework.beans.factory.ObjectProvider<RecoveryCoordinator> recoveryCoordinatorProvider;
 
     @Autowired(required = false)
     private org.springframework.beans.factory.ObjectProvider<FrameStore> frameStoreProvider;
@@ -222,23 +221,22 @@ public class AiSessionPurgeService {
     private final Duration activeWait;
 
     @Autowired
-    public AiSessionPurgeService(StringRedisTemplate redis, RunStore runStore, SessionGate sessionGate,
+    public AiSessionPurgeService(StringRedisTemplate redis, RunStore runStore,
                                  CancellationRegistry cancellations, ChatMemoryRepository chatMemoryRepository,
                                  SessionPurgeGuard guard, SessionPurgePendingStore pendingStore, AiProperties properties) {
-        this(redis, runStore, sessionGate, cancellations, chatMemoryRepository,
+        this(redis, runStore, cancellations, chatMemoryRepository,
                 guard, pendingStore, properties, DEFAULT_ACTIVE_WAIT);
     }
 
     /**
      * 测试/特殊装配：可把活跃 run 的等待窗口设为 0（不 sleep）。
      */
-    public AiSessionPurgeService(StringRedisTemplate redis, RunStore runStore, SessionGate sessionGate,
+    public AiSessionPurgeService(StringRedisTemplate redis, RunStore runStore,
                                  CancellationRegistry cancellations, ChatMemoryRepository chatMemoryRepository,
                                  SessionPurgeGuard guard, SessionPurgePendingStore pendingStore, AiProperties properties,
                                  Duration activeWait) {
         this.redis = redis;
         this.runStore = runStore;
-        this.sessionGate = sessionGate;
         this.cancellations = cancellations;
         this.chatMemoryRepository = chatMemoryRepository;
         this.guard = guard;
@@ -548,8 +546,9 @@ public class AiSessionPurgeService {
     // ── 枚举（只读；失败即中止） ─────────────────────────────────────────────
 
     private Enumeration enumerate(String sessionId) {
-        String gateRunId = this.sessionGate.currentRunIdStrict(sessionId);
         String currentRunId = currentRunId(sessionId);
+        // 取消收尾/候选归属改读现有 run 索引（session→current），不再依赖旧会话门的进程内/锁值。
+        String gateRunId = currentRunId;
         Set<String> candidates = enumerateCandidates(sessionId, gateRunId, currentRunId);
         RunEnumeration runEnumeration = enumerateRuns(sessionId, gateRunId, currentRunId, candidates);
         MemoryEnumeration memory = enumerateMemory(sessionId);
@@ -870,27 +869,24 @@ public class AiSessionPurgeService {
     }
 
     /**
-     * 对"已确认取消"的活跃轮执行一次取消收尾（F3）：走既有
-     * {@link ResumeService#cancelConfirmed(String)}（重取租约 + 校验取消事实 + 按归档终帧幂等），
-     * <b>不驱动模型/工具</b>。
+     * 对"已确认取消"的活跃轮执行一次取消收尾（F3）：走 {@link RecoveryCoordinator#stop(String)}
+     * （写 run CANCELLED + 收口该 run 的 PENDING 卡），<b>不驱动模型/工具</b>。
      *
      * <p>没在本次落定（租约在别处 / 会话门被占 / 这拍不可确认）不是错误：随后的
      * {@link #awaitTerminal} 与 {@code deferred} 重试照旧兜底；这里只负责把"无人收尾"这一种
      * 永久卡死消掉。
      */
     private void finalizeCancelledRun(RunTarget run, List<String> warnings) {
-        ResumeService resumeService = this.resumeServiceProvider == null ? null
-                : this.resumeServiceProvider.getIfAvailable();
-        if (resumeService == null) {
+        RecoveryCoordinator coordinator = this.recoveryCoordinatorProvider == null ? null
+                : this.recoveryCoordinatorProvider.getIfAvailable();
+        if (coordinator == null) {
             return;
         }
         try {
-            ResumeService.CancelFinalize outcome = resumeService.cancelConfirmed(run.runId());
-            if (outcome != ResumeService.CancelFinalize.FINALIZED
-                    && outcome != ResumeService.CancelFinalize.ALREADY_TERMINAL
-                    && outcome != ResumeService.CancelFinalize.NO_RUN) {
+            RecoveryExecutionResult outcome = coordinator.stop(run.runId());
+            if (!outcome.isSettled()) {
                 log.info("Session purge: cancel finalize not settled this time runId={} outcome={} (left to awaitTerminal/deferred retry)",
-                        run.runId(), outcome);
+                        run.runId(), outcome.outcome());
             }
         } catch (RuntimeException ex) {
             log.warn("purge cancel finalize failed runId={} (warning recorded)", run.runId(), ex);

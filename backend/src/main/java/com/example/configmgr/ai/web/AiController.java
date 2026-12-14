@@ -11,9 +11,11 @@ import com.example.configmgr.ai.context.ContextLimitResolver;
 import com.example.configmgr.ai.form.FormPurposes;
 import com.example.configmgr.ai.form.GenerativeFormRules;
 import com.example.configmgr.ai.fact.ConversationFactStore;
+import com.example.configmgr.ai.fact.FactAccessException;
 import com.example.configmgr.ai.fact.ConversationSnapshot;
 import com.example.configmgr.ai.fact.FeedbackFact;
 import com.example.configmgr.ai.fact.PendingCard;
+import com.example.configmgr.ai.fact.PendingCardFact;
 import com.example.configmgr.ai.fact.TurnFact;
 import com.example.configmgr.ai.history.SyntheticMessages;
 import com.example.configmgr.ai.history.TranscriptEntries;
@@ -21,8 +23,6 @@ import com.example.configmgr.ai.history.TranscriptEntry;
 import com.example.configmgr.ai.context.ContextStateStore;
 import com.example.configmgr.ai.context.ContextCompactor;
 import com.example.configmgr.ai.context.ContextBreakdownService;
-import com.example.configmgr.ai.resultview.ToolResultViewProvider;
-import com.example.configmgr.ai.resultview.ResultView;
 import com.example.configmgr.ai.run.ReplyLanguage;
 import com.example.configmgr.ai.run.UiRunSnapshot;
 import com.example.configmgr.ai.run.LeaseService;
@@ -37,15 +37,22 @@ import com.example.configmgr.ai.feedback.ExcerptGuard;
 import com.example.configmgr.ai.observe.AiTrace;
 import com.example.configmgr.ai.observe.LogSampling;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.ClaimCoordinator;
+import com.example.configmgr.ai.run.ClaimRequest;
+import com.example.configmgr.ai.run.ClaimToken;
 import com.example.configmgr.ai.run.CancelledRunFinalizer;
 import com.example.configmgr.ai.run.ClientRequestRegistry;
 import com.example.configmgr.ai.run.FrameStore;
 import com.example.configmgr.ai.run.PendingToolCall;
+import com.example.configmgr.ai.run.RecoveryCoordinator;
+import com.example.configmgr.ai.run.RecoveryExecutionResult;
 import com.example.configmgr.ai.run.RecoveryViewMapper;
+import com.example.configmgr.ai.run.ResumeCommand;
 import com.example.configmgr.ai.run.ResilientChatService;
-import com.example.configmgr.ai.run.ResumeService;
+import com.example.configmgr.ai.run.RunQueryService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunLiveness;
+import com.example.configmgr.ai.run.RunExecutionContext;
 import com.example.configmgr.ai.run.RunIds;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
@@ -53,8 +60,6 @@ import com.example.configmgr.ai.run.SecurityEvents;
 import com.example.configmgr.ai.run.SessionActivityRenewal;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.TerminalOutbox;
-import com.example.configmgr.ai.run.StartupResumeRunner;
-import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.ai.tenant.TenantUser;
@@ -77,7 +82,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.ai.chat.messages.Message;
-import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -140,7 +144,6 @@ import java.util.concurrent.RejectedExecutionException;
  * （ADR-5 补记 CH-P4）</td></tr>
  * <tr><td>{@code GET /api/ai/runs} / {@code GET /api/ai/runs/{runId}}</td><td>重启后的
  * "发现待续跑轮次"与单轮明细（台账/待决/历史角色）</td></tr>
- * <tr><td>{@code POST /api/ai/runs/{runId}/resume}</td><td>续跑（重建完整历史 → 官方循环）</td></tr>
  * <tr><td>{@code GET /api/ai/history/{sessionId}}</td><td>用户展示历史（B1 turn 事实投影）</td></tr>
  * <tr><td>{@code DELETE /api/ai/session/{sessionId}}</td>
  * <td><b>完整会话销毁</b>：删除该会话全部 AI 数据（记忆/run 16 键/
@@ -150,7 +153,7 @@ import java.util.concurrent.RejectedExecutionException;
  * </table>
  *
  * <p>
- * Q2：无 key 时模型侧 bean 不存在，{@code /chat} 与 {@code /resume} 在<b>开流之前</b>返回
+ * Q2：无 key 时模型侧 bean 不存在，{@code /chat} 在<b>开流之前</b>返回
  * 503 {@code AI_UNAVAILABLE}；{@code /health} 亦然。历史的读与删除、确认/回灌的写入不依赖 key，
  * 因此保持可用（它们只读写 Redis）。
  */
@@ -179,15 +182,15 @@ public class AiController {
 
     private final ObjectProvider<ResilientChatService> chatService;
 
-    private final ObjectProvider<ResumeService> resumeService;
-
-    private final ObjectProvider<StartupResumeRunner> startupResumeRunner;
+    /**
+     * 轮次读模型（B3d）：{@code /runs} 与单轮描述的唯一数据面。字段注入保持构造器签名不变。
+     */
+    @Autowired(required = false)
+    private RunQueryService runQueryService;
 
     private final ChatMemory chatMemory;
 
     private final ChatMemoryRepository chatMemoryRepository;
-
-    private final SessionGate sessionGate;
 
     private final ConfirmGate confirmGate;
 
@@ -211,6 +214,9 @@ public class AiController {
     @Autowired(required = false)
     private CancelledRunFinalizer cancelFinalizer;
 
+    @Autowired(required = false)
+    private RecoveryCoordinator recoveryCoordinator;
+
     private final RedisAvailability redisAvailability;
 
     private final ThreadPoolTaskExecutor aiRunExecutor;
@@ -227,6 +233,12 @@ public class AiController {
      */
     @Autowired(required = false)
     private ConversationFactStore conversationFactStore;
+
+    /**
+     * 会话单飞 claim：/chat 先 create 再 tryClaim，成功/失败/入池拒绝均 finally release。
+     */
+    @Autowired(required = false)
+    private ClaimCoordinator claimCoordinator;
 
     @Autowired(required = false)
     private com.example.configmgr.ai.projection.ProjectionBuilder projectionBuilder;
@@ -313,17 +325,15 @@ public class AiController {
     private ContextBreakdownService contextBreakdownService;
 
     /**
-     * L-78（真机 E2E 批② NFEZUI 域 Z-06）：历史面的**结果视图投影器**（与帧面同一批 Bean）。
+     * L-78（真机 E2E 批② NFEZUI 域 Z-06）：历史面与恢复面共用的结果视图投影器。
      *
      * <p>`resultView` 分两种通道：实时帧仍由结构化数据源确定性构造；归档历史保留当时的结果原文，
-     * 可解析时才重建视图，解析失败则保留原文，绝不改用当前数据库重算历史。这样不必往
-     * 任何持久面（含 Redis 对话面）补数据，也不会用今天的任务状态改写过去。
+     * 可解析时才重建视图，解析失败则保留原文，绝不改用当前数据库重算历史。
      *
-     * <p>字段注入的理由同既有各组件：构造器签名不变 ⇒ 既有 {@code new AiController(...)} 用例零触碰；
-     * 未注入时历史载荷**不产** {@code resultView} 键（旧形态逐字不变）。
+     * <p>字段注入：构造器签名不变；未注入时历史载荷**不产** {@code resultView} 键（旧形态逐字不变）。
      */
     @Autowired(required = false)
-    private List<ToolResultViewProvider> resultViewProviders = List.of();
+    private HistoryResultViewResolver historyResultViewResolver = new HistoryResultViewResolver(List.of());
 
     /**
      * S6 尾项（批3二）：错误体的码级本地化。**字段注入**的理由同既有各组件 —— 构造器签名不变 ⇒
@@ -334,19 +344,15 @@ public class AiController {
 
     @Autowired
     public AiController(AiAvailability availability, ObjectProvider<ResilientChatService> chatService,
-                        ObjectProvider<ResumeService> resumeService, ObjectProvider<StartupResumeRunner> startupResumeRunner,
-                        ChatMemory chatMemory, ChatMemoryRepository chatMemoryRepository, SessionGate sessionGate,
+                        ChatMemory chatMemory, ChatMemoryRepository chatMemoryRepository,
                         ConfirmGate confirmGate, RunStore runStore, RunRegistry runRegistry, CancellationRegistry cancellations,
                         RedisAvailability redisAvailability,
                         @Qualifier("aiRunExecutor") ThreadPoolTaskExecutor aiRunExecutor,
                         AiProperties properties, Environment environment, JobWatchdog jobWatchdog) {
         this.availability = availability;
         this.chatService = chatService;
-        this.resumeService = resumeService;
-        this.startupResumeRunner = startupResumeRunner;
         this.chatMemory = chatMemory;
         this.chatMemoryRepository = chatMemoryRepository;
-        this.sessionGate = sessionGate;
         this.confirmGate = confirmGate;
         this.runStore = runStore;
         this.runRegistry = runRegistry;
@@ -398,15 +404,81 @@ public class AiController {
             return rejection;
         }
         String runId = RunIds.newRunId(effective.sessionId());
-        SessionGate.Busy busy = acquireSessionGate(effective.sessionId(), runId);
-        if (busy != null) {
-            return sessionBusy(effective.sessionId(), busy);
+        return startChatTurn(service, effective, input.text(), preRead.clientRequestId(), runId);
+    }
+
+    /**
+     * 首轮事实创建 → 会话 claim → 客户端请求绑定 → 异步提交；失败路径按原顺序释放 claim。
+     */
+    private ResponseEntity<?> startChatTurn(ResilientChatService service, AiChatRequest effective, String modelText,
+                                            String clientRequestId, String runId) {
+        ConversationFactStore facts = this.conversationFactStore;
+        ClaimCoordinator claims = this.claimCoordinator;
+        if (facts == null || claims == null) {
+            return json(HttpStatus.SERVICE_UNAVAILABLE, unavailable());
         }
-        rejection = claimClientRequest(effective.sessionId(), preRead.clientRequestId(), runId);
-        if (rejection != null) {
-            return rejection;
+        try {
+            // 首轮：先幂等 create（owner 缺失/错身份由 B1 失败关闭），再抢会话 claim。
+            facts.create(effective.sessionId(), Instant.now());
+        } catch (FactAccessException ex) {
+            return sessionFactRejection(effective.sessionId(), ex);
         }
-        return submitChat(service, effective, input.text(), preRead.clientRequestId(), runId);
+        ClaimToken claim;
+        try {
+            java.util.Optional<ClaimToken> acquired = claims.tryClaim(new ClaimRequest(effective.sessionId(), runId,
+                    "chat", UUID.randomUUID().toString()));
+            if (acquired.isEmpty()) {
+                return sessionBusy(effective.sessionId(), runId);
+            }
+            claim = acquired.get();
+        } catch (AiStateUnavailableException ex) {
+            log.warn("conversation claim unavailable sessionId={} runId={}", effective.sessionId(), runId, ex);
+            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
+        }
+        try {
+            ResponseEntity<?> rejection = claimClientRequest(effective.sessionId(), clientRequestId, runId);
+            if (rejection != null) {
+                releaseClaimSafely(effective.sessionId(), claim, runId, clientRequestId, false);
+                return rejection;
+            }
+            return submitChat(service, effective, modelText, clientRequestId, runId, claim);
+        } catch (RuntimeException ex) {
+            releaseClaimSafely(effective.sessionId(), claim, runId, clientRequestId, true);
+            throw ex;
+        }
+    }
+
+    /**
+     * claim release 的单一责任点：release 抛错也必须完成 registry/clientRequest 清理。
+     */
+    private void releaseClaimSafely(String sessionId, ClaimToken claim, String runId, String clientRequestId,
+                                    boolean closeRegistry) {
+        try {
+            this.claimCoordinator.release(sessionId, claim);
+        } catch (RuntimeException ex) {
+            log.warn("conversation claim release failed sessionId={} runId={} (cleanup continues)", sessionId, runId, ex);
+        }
+        if (closeRegistry) {
+            try {
+                this.runRegistry.close(runId);
+            } catch (RuntimeException ex) {
+                log.warn("run registry close failed sessionId={} runId={} (clientRequest cleanup continues)",
+                        sessionId, runId, ex);
+            }
+        }
+        if (clientRequestId != null) {
+            releaseUnstartedClientRequest(sessionId, clientRequestId, runId);
+        }
+    }
+
+    private ResponseEntity<?> sessionFactRejection(String sessionId, FactAccessException ex) {
+        return switch (ex.reason()) {
+            case EXPIRED -> json(HttpStatus.GONE, sessionExpired(sessionId));
+            case PURGING -> json(HttpStatus.GONE, sessionPurged(sessionId));
+            case NOT_FOUND, UNAUTHORIZED -> json(HttpStatus.NOT_FOUND,
+                    errorBody(ErrorCodes.BAD_REQUEST, "会话事实不存在或不属于当前身份"));
+            default -> json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
+        };
     }
 
     /**
@@ -622,41 +694,15 @@ public class AiController {
         return null;
     }
 
-    /**
-     * 持有者可知且已判死时才释放旧门；未知持有者不强释放。
-     */
-    private SessionGate.Busy acquireSessionGate(String sessionId, String runId) {
-        SessionGate.Busy busy = this.sessionGate.acquire(sessionId, runId);
-        if (busy != null && !busy.unknown() && isDeadRound(busy.runId())) {
-            if (LogSampling.canAcquire("dead-session-gate")) {
-                log.warn("session gate held by dead run, allowing new turn sessionId={} deadRunId={} newRunId={}",
-                        sessionId, busy.runId(), runId);
-            }
-            this.sessionGate.releaseDeadHeld(sessionId, busy.runId());
-            busy = this.sessionGate.acquire(sessionId, runId);
-        }
-        return busy;
-    }
-
-    private ResponseEntity<?> sessionBusy(String sessionId, SessionGate.Busy busy) {
+    private ResponseEntity<?> sessionBusy(String sessionId, String runId) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("code", ErrorCodes.SESSION_BUSY);
         body.put("message", localize(ErrorCodes.SESSION_BUSY, "该会话已有一轮对话在进行中，请先处理或重挂该轮"));
         body.put("sessionId", sessionId);
-        if (busy.unknown()) {
-            body.put("unknown", true);
-        } else {
-            body.put("runId", busy.runId());
-        }
-        body.put("degraded", busy.degraded());
-        deny(HttpStatus.CONFLICT, ErrorCodes.SESSION_BUSY, sessionId, busy.runId(), "heldBy",
-                busy.unknown() ? "unknown" : busy.runId(), "degraded", busy.degraded());
+        deny(HttpStatus.CONFLICT, ErrorCodes.SESSION_BUSY, sessionId, runId, "heldBy", "claim");
         return json(HttpStatus.CONFLICT, body);
     }
 
-    /**
-     * 原子绑定请求与 run；重复绑定、提前取消及注册表失败的语义保持原样。
-     */
     private ResponseEntity<?> claimClientRequest(String sessionId, String clientRequestId, String runId) {
         if (this.clientRequests == null || clientRequestId == null) {
             return null;
@@ -668,13 +714,11 @@ public class AiController {
             if (LogSampling.canAcquire("client-request-claim")) {
                 log.warn("clientRequestId binding failed (Redis unavailable) sessionId={} runId={}", sessionId, runId, ex);
             }
-            this.sessionGate.release(sessionId, runId);
             deny(HttpStatus.SERVICE_UNAVAILABLE, RedisAvailability.code(), sessionId, null, "reason",
                     "client_request_registry_unavailable");
             return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
         if (claim.state() == ClientRequestRegistry.ClaimState.ALREADY_BOUND) {
-            this.sessionGate.release(sessionId, runId);
             String existingRunId = claim.runId();
             if (StringUtils.isNotBlank(existingRunId)) {
                 deny(HttpStatus.CONFLICT, ErrorCodes.SESSION_BUSY, sessionId, existingRunId,
@@ -695,7 +739,7 @@ public class AiController {
     }
 
     private ResponseEntity<?> submitChat(ResilientChatService service, AiChatRequest effective, String modelText,
-                                         String clientRequestId, String runId) {
+                                         String clientRequestId, String runId, ClaimToken claim) {
         String sessionId = effective.sessionId();
         SseEmitter emitter = new SseEmitter(NO_TRANSPORT_DEADLINE);
         SseChatEmitter out = this.runRegistry.of(runId);
@@ -708,15 +752,13 @@ public class AiController {
                 StringUtils.length(modelText));
         Locale replyLocale = ErrorBodyFactory.requestLocale();
         try {
-            this.aiRunExecutor.execute(() -> runChatTurn(service, effective, out, replyLocale, runId));
+            this.aiRunExecutor.execute(() -> runChatTurn(service, effective, out, replyLocale, runId, claim));
         } catch (RejectedExecutionException ex) {
             if (LogSampling.canAcquire("turn-pool-saturated")) {
                 log.warn("suspension executor pool saturated, rejecting turn sessionId={} runId={}", sessionId, runId, ex);
             }
             AiTrace.event("turn_rejected", "code", "SUSPEND_POOL_SATURATED");
-            this.sessionGate.release(sessionId, runId);
-            this.runRegistry.close(runId);
-            releaseUnstartedClientRequest(sessionId, clientRequestId, runId);
+            releaseClaimSafely(sessionId, claim, runId, clientRequestId, true);
             return json(HttpStatus.SERVICE_UNAVAILABLE, poolSaturated(runId));
         } finally {
             AiTrace.clear();
@@ -725,17 +767,33 @@ public class AiController {
     }
 
     private void runChatTurn(ResilientChatService service, AiChatRequest effective, SseChatEmitter out,
-                             Locale replyLocale, String runId) {
+                             Locale replyLocale, String runId, ClaimToken claim) {
         String sessionId = effective.sessionId();
         LocaleContextHolder.setLocale(replyLocale);
+        boolean owned = false;
         try {
-            service.chat(runId, effective, out);
+            // turn 身份必须是这一轮真实的新 turn（canonical UUID），并在建快照时由驱动侧原样落定；
+            // clientRequestId 是请求幂等键，不能充当 turnId。
+            RunExecutionContext context = new RunExecutionContext(sessionId, runId, UUID.randomUUID().toString(), claim);
+            // 最外层所有权：控制器先注册上下文，成功后才允许失败事实/失败终态写；
+            // RCS 内部重复注册同一 claim/turnId 是幂等的。
+            this.runStore.registerExecutionContext(context);
+            owned = true;
+            service.chatWithContext(context, effective, out);
         } catch (Exception ex) {
-            handleOutsideTurnException(service, out, sessionId, runId, ex);
+            handleOutsideTurnException(service, out, sessionId, runId, ex, claim, owned);
         } finally {
             LocaleContextHolder.resetLocaleContext();
-            this.sessionGate.release(sessionId, runId);
-            this.runRegistry.close(runId);
+            // 失败事实/失败终帧已在 catch 内完成；此时才释放执行上下文，最后才 release claim。
+            try {
+                if (this.runStore != null) {
+                    this.runStore.clearExecutionContext(runId, claim);
+                }
+            } catch (RuntimeException ex) {
+                log.warn("run execution context cleanup failed sessionId={} runId={} (claim release continues)",
+                        sessionId, runId, ex);
+            }
+            releaseClaimSafely(sessionId, claim, runId, null, true);
         }
     }
 
@@ -743,7 +801,7 @@ public class AiController {
      * 环外异常仍走取消优先 CAS 与每驱动终帧判据。
      */
     private void handleOutsideTurnException(ResilientChatService service, SseChatEmitter out, String sessionId,
-                                            String runId, Exception ex) {
+                                            String runId, Exception ex, ClaimToken claim, boolean owned) {
         String errorCode = ex instanceof SessionPurgedException ? ErrorCodes.SESSION_PURGED
                 : ex instanceof SessionExpiredException ? ErrorCodes.SESSION_EXPIRED
                 : ex instanceof AiStateUnavailableException ? ErrorCodes.AI_REDIS_UNAVAILABLE : ErrorCodes.AI_RUN_FAILED;
@@ -759,7 +817,7 @@ public class AiController {
                 ? "本次对话已过期，请新建对话后重试"
                 : ErrorCodes.SESSION_PURGED.equals(errorCode)
                 ? "该会话已被销毁，请新建对话后重试" : "AI 服务暂时不可用，请稍后重试。";
-        writeOutsideTurnFailure(runId, errorCode, out, result -> {
+        writeOutsideTurnFailure(runId, errorCode, out, claim, owned, result -> {
             service.clearTerminalRunState(runId);
             if (BooleanUtils.isTrue(out.terminalFrameArchivedSinceDriveStart())) {
                 log.info("failure terminal frame already archived for this drive; skipping outside-turn error runId={}", runId);
@@ -815,7 +873,8 @@ public class AiController {
      *
      * @param emitError 失败终帧的发送动作（在<b>同一把</b> per-run 监视器内执行；{@code null} = 不发帧）
      */
-    private void writeOutsideTurnFailure(String runId, String code, SseChatEmitter out,
+    private void writeOutsideTurnFailure(String runId, String code, SseChatEmitter out, ClaimToken claim,
+                                         boolean owned,
                                          java.util.function.Consumer<ResilientChatService.OutsideTurnResult> emitError) {
         // 与取消收尾共用同一把 per-run 监视器（经
         // {@link ResilientChatService#finalizeMonitor(String)}），且<b>失败终帧也在锁内发出</b> ——
@@ -824,17 +883,18 @@ public class AiController {
         ResilientChatService service = this.chatService.getIfAvailable();
         Object monitor = service == null ? null : service.finalizeMonitor(runId);
         if (monitor == null) {
-            writeOutsideTurnFailureLocked(runId, code, out, emitError);
+            writeOutsideTurnFailureLocked(runId, code, out, claim, owned, emitError);
             return;
         }
         synchronized (monitor) {
-            writeOutsideTurnFailureLocked(runId, code, out, emitError);
+            writeOutsideTurnFailureLocked(runId, code, out, claim, owned, emitError);
         }
     }
 
-    private void writeOutsideTurnFailureLocked(String runId, String code, SseChatEmitter out,
+    private void writeOutsideTurnFailureLocked(String runId, String code, SseChatEmitter out, ClaimToken claim,
+                                               boolean owned,
                                                java.util.function.Consumer<ResilientChatService.OutsideTurnResult> emitError) {
-        ResilientChatService.OutsideTurnResult result = canWriteOutsideTurnFailureState(runId, code, out);
+        ResilientChatService.OutsideTurnResult result = canWriteOutsideTurnFailureState(runId, code, out, claim, owned);
         boolean yieldToExistingTerminal = "CANCELLED_PRIORITY".equals(result.reason())
                 || "ALREADY_TERMINAL".equals(result.reason());
         if (!yieldToExistingTerminal && emitError != null) {
@@ -846,8 +906,14 @@ public class AiController {
      * 写失败状态并收敛失败历史（返回"调用方可否发失败终帧"与 relay 完整性），调用方必须已持有 per-run 监视器。
      */
     private ResilientChatService.OutsideTurnResult canWriteOutsideTurnFailureState(String runId, String code,
-                                                                                   SseChatEmitter out) {
+                                                                                   SseChatEmitter out,
+                                                                                   ClaimToken claim, boolean owned) {
         try {
+            if (!owned) {
+                log.warn("outside-turn failure state skipped: execution context was not registered by current claim runId={} code={}",
+                        runId, code);
+                return new ResilientChatService.OutsideTurnResult(false, null, "NO_OWNERSHIP");
+            }
             RunSnapshot snapshot = this.runStore.get(runId);
             if (snapshot == null) {
                 boolean canEmit = canEmitOutsideTurnFailureWithoutSnapshot(runId, code);
@@ -866,7 +932,7 @@ public class AiController {
             List<Message> failureHistory = service == null ? null
                     : service.failureHistory(snapshot, snapshot.getAssistantContent(), "", code, failureMessage);
             if (failureHistory != null) {
-                this.appendFailureFacts(snapshot, code, failureHistory);
+                this.appendFailureFacts(snapshot, code, failureHistory, claim);
             }
             snapshot.setStatus(RunSnapshot.FAILED);
             snapshot.setInFlightToolCalls(new ArrayList<>());
@@ -944,7 +1010,7 @@ public class AiController {
      * <h2>为什么把页面事实放在这两条写入口</h2>
      * 挂起期间用户可以在向导里手动改步骤/勾选，而续跑只读<b>快照</b>里的上下文 —— 这两条入口是
      * 决策落地前唯一还能拿到"用户此刻看到的页面"的地方。写回发生在
-     * {@link ConfirmGate#submitDecision} 之前，因此同一请求触发的续跑一定读到新值。
+     * {@code RecoveryCoordinator#execute} 之前，因此同一请求触发的续跑一定读到新值。
      *
      * <h2>写入口径</h2>
      * <ul>
@@ -1001,11 +1067,34 @@ public class AiController {
             return json(HttpStatus.CONFLICT, errorBody(ErrorCodes.TASK_CONTEXT_MISMATCH,
                     "当前任务已切换，请返回原任务后再处理"));
         }
+        writeWorkspaceContext(runId, snapshot, server, effective);
+        return null;
+    }
+
+    /**
+     * /confirm 的上下文写回：只有严格读取到真实待决条目时才做 entry 证据校验与 CAS 写回；
+     * 未知卡不写工作区（保持既有 execute 的未知卡语义）。严格读取失败由调用方在 CAS/execute
+     * 之前返回 503。
+     */
+    private ResponseEntity<?> applyConfirmWorkspaceContext(String runId, AiChatRequest.Context raw,
+                                                           PendingToolCall entry) {
+        if (entry == null) {
+            return null;
+        }
+        return applyWorkspaceContext(runId, raw, entry, PendingToolCall.KIND_CONFIRM);
+    }
+
+    /**
+     * 工作区上下文的合并与 CAS 写回；写失败只 WARN，不阻断确认/回灌。
+     */
+    private void writeWorkspaceContext(String runId, RunSnapshot snapshot, AiContext server,
+                                       AiChatRequest.Context effective) {
         try {
             AiContext merged = mergeWorkspaceFacts(runId, server, effective);
             Map<String, Object> mergedContext = merged.toMap();
             if (ObjectUtils.notEqual(mergedContext, snapshot.getContext())) {
                 if (this.runStore.isContextUpdatedIfSuspended(snapshot, mergedContext)) {
+                    snapshot.setContext(mergedContext);
                     log.info("workspace context written back to snapshot during suspension runId={} page={} taskId={} step={}",
                             runId, merged.getPage(), merged.getTaskId(), merged.getStep());
                 } else if (LogSampling.canAcquire("workspace-context-cas-miss")) {
@@ -1019,7 +1108,6 @@ public class AiController {
                         runId, ex);
             }
         }
-        return null;
     }
 
     /**
@@ -1171,43 +1259,100 @@ public class AiController {
 
     @PostMapping("/confirm")
     public ResponseEntity<?> confirm(@RequestBody(required = false) ConfirmRequest request) {
-        if (request == null || StringUtils.isBlank(request.runId())
-                || StringUtils.isBlank(request.toolCallId())) {
-            return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST, "runId 与 toolCallId 均为必填"));
+        if (request == null || StringUtils.isAnyBlank(request.conversationId(), request.runId(), request.cardId())
+                || request.decision() == null || request.expectedVersion() == null
+                || request.expectedVersion() <= 0) {
+            return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST,
+                    "conversationId、runId、cardId、decision 与正数 expectedVersion 均为必填"));
         }
         ConfirmationReason confirmationReason = confirmationReason(request);
         if (confirmationReason.rejection() != null) {
             return confirmationReason.rejection();
         }
-        if (!RunIds.isValid(request.runId())) {
-            return unknownRun(request.runId());
+        RecoveryCoordinator coordinator = this.recoveryCoordinator;
+        if (coordinator == null) {
+            return json(HttpStatus.SERVICE_UNAVAILABLE, unavailable());
         }
-        if (!accessRun(request.runId()).accessible()) {
-            // 知道他人 cid+runId 也不能进入真实待决/执行写入。
-            return json(HttpStatus.CONFLICT, unknownToolCall(request.runId(), request.toolCallId()));
+        PendingToolCall entry;
+        try {
+            entry = pendingForCard(request.conversationId(), request.runId(), request.cardId());
+        } catch (RuntimeException ex) {
+            log.warn("confirm pending evidence read failed conversationId={} runId={} cardId={}",
+                    request.conversationId(), request.runId(), request.cardId(), ex);
+            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
         }
-        ResponseEntity<?> sessionRejection = sessionExpiredRejectionForRun(request.runId());
-        if (sessionRejection != null) {
-            return sessionRejection;
-        }
-        this.runStore.touchActiveRun(request.runId());
-        PendingToolCall entry = this.runStore.pendingLenient(request.runId(), request.toolCallId());
-        PendingToolCall wrongKind = wrongKindEntry(entry, PendingToolCall.KIND_CONFIRM);
-        if (wrongKind != null) {
-            deny(HttpStatus.CONFLICT, ErrorCodes.TOOL_KIND_MISMATCH, null, request.runId(),
-                    "kind", wrongKind.getKind(), "expected", PendingToolCall.KIND_CONFIRM, "name", wrongKind.getName());
-            return json(HttpStatus.CONFLICT, toolKindMismatch(request.runId(), request.toolCallId(), wrongKind,
-                    PendingToolCall.KIND_CONFIRM));
-        }
-        ResponseEntity<?> contextRejection = applyWorkspaceContext(request.runId(), request.context(), entry,
-                PendingToolCall.KIND_CONFIRM);
+        ResponseEntity<?> contextRejection = applyConfirmWorkspaceContext(request.runId(), request.context(), entry);
         if (contextRejection != null) {
             return contextRejection;
         }
-        boolean approved = BooleanUtils.isTrue(request.approved());
-        ConfirmGate.Submission submission = submitConfirmation(request, approved, confirmationReason.reason());
-        ResponseEntity<?> rejection = confirmationRejection(request, submission);
-        return rejection != null ? rejection : confirmationResponse(request, submission, approved);
+        ResumeCommand command;
+        try {
+            command = new ResumeCommand(request.cardId(), request.decision(), request.expectedVersion(),
+                    confirmationReason.reason(), request.context(), request.input());
+        } catch (IllegalArgumentException ex) {
+            return json(HttpStatus.BAD_REQUEST, errorBody(ErrorCodes.BAD_REQUEST, ex.getMessage()));
+        }
+        RecoveryExecutionResult result;
+        try {
+            result = coordinator.execute(request.conversationId(), request.runId(), command);
+        } catch (AiStateUnavailableException ex) {
+            log.warn("recovery execute unavailable conversationId={} runId={} cardId={}",
+                    request.conversationId(), request.runId(), request.cardId(), ex);
+            result = RecoveryExecutionResult.of("UNAVAILABLE", null, request.conversationId(), request.runId());
+        }
+        return confirmExecutionResponse(result);
+    }
+
+    /**
+     * 按 B1 cardId 严格读取真实待决条目：优先 {@code tool:<toolCallId>}/直接 toolCallId，
+     * 再查 PendingCardFact；cardId 非显式 tool id 且只有一个 pending 时按该 pending 归属。
+     * 读取失败抛出 {@link AiStateUnavailableException}，由 /confirm 在 CAS/execute 前转 503。
+     */
+    private PendingToolCall pendingForCard(String conversationId, String runId, String cardId) {
+        String toolCallId = Strings.CS.removeStart(cardId, "tool:");
+        boolean explicitToolId = !Objects.equals(toolCallId, cardId);
+        PendingToolCall direct = this.runStore.pending(runId, toolCallId);
+        if (direct != null) {
+            return direct;
+        }
+        ConversationFactStore facts = this.conversationFactStore;
+        if (facts != null) {
+            PendingToolCall byCard = facts.listPendingFacts(conversationId).stream()
+                    .filter(card -> Objects.equals(cardId, card.cardId()))
+                    .map(card -> this.runStore.pending(runId, card.toolCallId()))
+                    .filter(Objects::nonNull)
+                    .findFirst().orElse(null);
+            if (byCard != null) {
+                return byCard;
+            }
+        }
+        if (explicitToolId) {
+            return null;
+        }
+        // 非显式 tool id 的卡片（兼容旧客户端/宿主卡）：只有唯一 pending 时才能无歧义归属。
+        List<PendingToolCall> pendings = this.runStore.pendings(runId);
+        return CollectionUtils.size(pendings) == 1 ? pendings.getFirst() : null;
+    }
+
+    private ResponseEntity<?> confirmExecutionResponse(RecoveryExecutionResult result) {
+        HttpStatus status = switch (result.outcome()) {
+            case "APPROVED" -> HttpStatus.ACCEPTED;
+            case "REJECTED", "CANCELLED", "ALREADY_SETTLED" -> HttpStatus.OK;
+            case "NOT_FOUND" -> HttpStatus.NOT_FOUND;
+            case "VERSION_MISMATCH", "STALE_CARD", "CLAIM_HELD" -> HttpStatus.CONFLICT;
+            case "EXPIRED", "PURGING" -> HttpStatus.GONE;
+            case "UNAVAILABLE" -> HttpStatus.SERVICE_UNAVAILABLE;
+            default -> HttpStatus.CONFLICT;
+        };
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("outcome", result.outcome());
+        body.put("code", result.code());
+        body.put("conversationId", result.conversationId());
+        body.put("runId", result.runId());
+        body.put("newRunId", result.newRunId());
+        body.put("cardId", result.cardId());
+        body.put("cardStatus", result.cardStatus() == null ? null : result.cardStatus().name());
+        return json(status, body);
     }
 
     /**
@@ -1216,8 +1361,8 @@ public class AiController {
     private ConfirmationReason confirmationReason(ConfirmRequest request) {
         InputSanitizer.Result sanitizedReason = this.inputSanitizer.sanitize(request.reason());
         if (sanitizedReason.isChanged()) {
-            log.info("confirmation reason normalized runId={} chars {}->{} (formatRemoved={} controlRemoved={})", request.runId(),
-                    sanitizedReason.originalLength(), StringUtils.length(sanitizedReason.text()),
+            log.info("confirmation reason normalized runId={} chars {}->{} (formatRemoved={} controlRemoved={})",
+                    request.runId(), sanitizedReason.originalLength(), StringUtils.length(sanitizedReason.text()),
                     sanitizedReason.removedFormat(), sanitizedReason.removedControl());
         }
         String reason = StringUtils.isNotBlank(sanitizedReason.text()) ? sanitizedReason.text() : null;
@@ -1226,57 +1371,6 @@ public class AiController {
             return new ConfirmationReason(null, json(HttpStatus.BAD_REQUEST, reasonTooLong(reasonLength)));
         }
         return new ConfirmationReason(reason, null);
-    }
-
-    private ConfirmGate.Submission submitConfirmation(ConfirmRequest request, boolean approved, String reason) {
-        AiTrace.bind(request.runId(), null);
-        try {
-            if (request.input() == null) {
-                return this.confirmGate.submitDecision(request.runId(), request.toolCallId(), approved, reason);
-            }
-            return this.confirmGate.submitDecision(request.runId(), request.toolCallId(), approved, reason,
-                    request.input());
-        } finally {
-            AiTrace.clear();
-        }
-    }
-
-    private ResponseEntity<?> confirmationRejection(ConfirmRequest request, ConfirmGate.Submission submission) {
-        if (submission.outcome() == ConfirmGate.Outcome.NOT_FOUND) {
-            return json(HttpStatus.CONFLICT, unknownToolCall(request.runId(), request.toolCallId()));
-        }
-        if (submission.outcome() == ConfirmGate.Outcome.TOOL_KIND_MISMATCH) {
-            return json(HttpStatus.CONFLICT, toolKindMismatch(request.runId(), request.toolCallId(),
-                    submission.pending(), PendingToolCall.KIND_CONFIRM));
-        }
-        if (submission.outcome() == ConfirmGate.Outcome.DUPLICATE) {
-            return json(HttpStatus.CONFLICT,
-                    duplicateToolCall(request.runId(), request.toolCallId(), submission.pending().getStatus()));
-        }
-        if (submission.outcome() == ConfirmGate.Outcome.REJECTED) {
-            return json(HttpStatus.CONFLICT, errorBody(ErrorCodes.PRECHECK_STALE,
-                    "导出筛选内容需要重新核对，请刷新后重试。"));
-        }
-        return null;
-    }
-
-    private ResponseEntity<?> confirmationResponse(ConfirmRequest request, ConfirmGate.Submission submission,
-                                                   boolean approved) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("accepted", true);
-        body.put("duplicate", false);
-        body.put("runId", request.runId());
-        body.put("toolCallId", request.toolCallId());
-        body.put("status", submission.pending().getStatus());
-        body.put("approved", approved);
-        body.put("reason", submission.pending().getReason());
-        body.put("executed", submission.pending().isExecuted());
-        body.put("wokeInProcessGate", submission.woke());
-        body.put("resumeTriggered", submission.resumeTrigger().triggered());
-        body.put("resumeOutcome", submission.resumeTrigger().outcome());
-        body.put("storedBy", this.runStore.instanceId());
-        body.put("note", "决策已写入 Redis；是否已执行见 executed / GET /api/ai/runs/{runId} 的台账");
-        return ResponseEntity.ok(body);
     }
 
     private record ConfirmationReason(String reason, ResponseEntity<?> rejection) {
@@ -1299,9 +1393,16 @@ public class AiController {
         if (sessionRejection != null) {
             return sessionRejection;
         }
-        this.runStore.touchActiveRun(request.runId());
         boolean cancelled = BooleanUtils.isTrue(request.cancelled());
-        PendingToolCall entry = this.runStore.pendingLenient(request.runId(), request.toolCallId());
+        PendingToolCall entry;
+        try {
+            entry = this.runStore.pending(request.runId(), request.toolCallId());
+        } catch (RuntimeException ex) {
+            log.warn("frontend pending evidence read failed runId={} toolCallId={}",
+                    request.runId(), request.toolCallId(), ex);
+            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
+        }
+        this.runStore.touchActiveRun(request.runId());
         PendingToolCall wrongKind = wrongKindEntry(entry, PendingToolCall.KIND_FRONTEND);
         if (wrongKind != null) {
             deny(HttpStatus.CONFLICT, ErrorCodes.TOOL_KIND_MISMATCH, null, request.runId(),
@@ -1644,17 +1745,56 @@ public class AiController {
         boolean cancelledPending = isCancelledFlag(runId) && isWaitingForInput(runId);
         if (cancelledPending) {
             handOffCancelledPending(runId);
-        }
-        int expired = cancelledPending ? 0 : convergeExpiredParkedFrontend(runId);
-        if (cancelledPending) {
             out.completeSubscriptions();
-        } else if (expired > 0 && !isWaitingForInput(runId)) {
-            log.info("reattach consumed {} expired frontend entries runId={} (resume dispatched, keeping connection for terminal frame)",
-                    expired, runId);
+            return;
+        }
+        boolean expired = convergeExpiredViaRecovery(runId, snapshot);
+        if (expired) {
+            log.info("reattach expired due parked entries via recovery (read-only, no resume dispatched) runId={}",
+                    runId);
         } else if (isWaitingForInput(runId)) {
             out.completeSubscriptions();
         } else {
             selfHealParkedRun(runId, out);
+        }
+    }
+
+    /**
+     * 到期只走 {@link RecoveryCoordinator#expire(String, String)}：关到期卡，不创建 run、不驱动模型或工具。
+     */
+    private boolean convergeExpiredViaRecovery(String runId, RunSnapshot snapshot) {
+        RecoveryCoordinator coordinator = this.recoveryCoordinator;
+        if (coordinator == null || snapshot == null || StringUtils.isBlank(snapshot.getSessionId())
+                || !hasDueParkedExpiry(runId)) {
+            return false;
+        }
+        try {
+            RecoveryExecutionResult expired = coordinator.expire(snapshot.getSessionId(), runId);
+            return "EXPIRED".equals(expired.outcome());
+        } catch (RuntimeException ex) {
+            log.warn("reattach expiry via recovery failed runId={} (read-only; no resume dispatched)", runId, ex);
+            return false;
+        }
+    }
+
+    /**
+     * 仅判断是否存在已到期的前端挂起条目；确认门/表单等无上限等待不算到期。
+     */
+    private boolean hasDueParkedExpiry(String runId) {
+        try {
+            long now = System.currentTimeMillis();
+            for (PendingToolCall pending : this.runStore.pendings(runId)) {
+                Long expiresAt = pending.getExpiresAt();
+                if (PendingToolCall.PENDING.equals(pending.getStatus())
+                        && PendingToolCall.KIND_FRONTEND.equals(pending.getKind())
+                        && expiresAt != null && expiresAt > 0L && expiresAt <= now) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (RuntimeException ex) {
+            log.warn("reattach due-expiry read failed runId={} (treated as not due)", runId, ex);
+            return false;
         }
     }
 
@@ -1672,34 +1812,12 @@ public class AiController {
         }
     }
 
-    private int convergeExpiredParkedFrontend(String runId) {
-        try {
-            return this.confirmGate.convergeExpiredParkedFrontend(runId);
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("reattach-expired-converge")) {
-                log.warn("reattach failed to consume expired park entries runId={} (treating as still waiting, subscription kept)",
-                        runId, ex);
-            }
-            return 0;
-        }
-    }
-
     /**
-     * 对账异常必须收流，避免尚未交给容器的 emitter 永久留存。
+     * 重连/自愈只做<b>只读连接回放</b>：已决但无驱动的挂起轮不再触发续跑，
+     * 不创建 run、不调用模型或工具；保持连接由既有回放帧自然收敛。
      */
     private void selfHealParkedRun(String runId, SseChatEmitter out) {
-        try {
-            ConfirmGate.ResumeTrigger healed = this.confirmGate.triggerResumeForParked(runId);
-            if (log.isDebugEnabled()) {
-                log.debug("reattach self-heal reconcile for decided run without driver runId={} outcome={}", runId,
-                        healed == null ? null : healed.outcome());
-            }
-        } catch (RuntimeException ex) {
-            if (LogSampling.canAcquire("reattach-self-heal")) {
-                log.warn("reattach self-heal reconcile failed runId={} (closing subscription, no leak)", runId, ex);
-            }
-            out.completeSubscriptions();
-        }
+        log.debug("parked reattach is read-only; decided run without driver is not resumed runId={}", runId);
     }
 
     private static void writeArchiveTrimHeaders(HttpServletResponse response, SseChatEmitter.ReplayResult replay) {
@@ -2268,6 +2386,25 @@ public class AiController {
         body.put("runExists", snapshot != null);
         body.put("statusBeforeCancel", snapshot == null ? null : snapshot.getStatus());
         body.put("storedBy", this.runStore.instanceId());
+        if (this.recoveryCoordinator != null) {
+            try {
+                RecoveryExecutionResult stopped = this.recoveryCoordinator.stop(runId);
+                body.put("outcome", stopped.outcome());
+                if (stopped.code() != null) {
+                    body.put("code", stopped.code());
+                }
+                if (stopped.cardId() != null) {
+                    body.put("cardId", stopped.cardId());
+                    body.put("cardStatus", stopped.cardStatus() == null ? null : stopped.cardStatus().name());
+                }
+                if (stopped.isSettled()) {
+                    body.put("cancelFinalize", "STOPPED");
+                    return body;
+                }
+            } catch (RuntimeException ex) {
+                log.warn("cancel stop failed runId={} (falling back to handoff/event-boundary finish)", runId, ex);
+            }
+        }
         appendCancelConvergence(body, runId, snapshot);
         return body;
     }
@@ -2276,12 +2413,10 @@ public class AiController {
      * 写取消后的收敛说明：park 挂起轮触发一次收敛派发，其余运行轮按需交棒取消收尾。
      */
     private void appendCancelConvergence(Map<String, Object> body, String runId, RunSnapshot snapshot) {
-        // park 的挂起轮没有等待线程：取消必须触发续跑收敛，而不是只留一个取消标志。
+        // 挂起轮取消：事实已由 Redis 标志与取消收尾承担；本入口不再派发续跑/模型调用。
         if (this.properties.getPark().isEnabled() && snapshot != null
                 && RunSnapshot.SUSPENDED.equals(snapshot.getStatus())) {
-            ConfirmGate.ResumeTrigger parked = this.confirmGate.triggerResumeForParked(runId);
-            body.put("parkedResume", parked == null ? null : parked.outcome());
-            body.put("note", "取消以 Redis 标志为准；挂起中的轮已触发一次收敛派发（parkedResume）");
+            body.put("note", "取消以 Redis 标志为准；挂起中的轮以只读回放与到期收口，不派发续跑");
             return;
         }
         boolean handedOff = false;
@@ -2364,28 +2499,8 @@ public class AiController {
                     runId, snapshot.getTenantId(), snapshot.getUserId(), current);
             return RunAccess.denied();
         }
-        if (isPreparingRunOwned(runId)) {
-            return RunAccess.preparing();
-        }
-        log.warn("run access rejected: no owned snapshot and session gate does not hold this run runId={}", runId);
+        log.warn("run access rejected: no owned snapshot runId={}", runId);
         return RunAccess.denied();
-    }
-
-    /**
-     * 快照未建时的准备窗口证明：当前身份的会话门里"当前这一轮"必须正是 runId。
-     */
-    private boolean isPreparingRunOwned(String runId) {
-        if (RequestContextUtils.currentOrNull() == null) {
-            return false;
-        }
-        // accessRun 已用 RunIds.isValid 校验过形态，这里直接反解；失败即编程错误，不得静默吞掉。
-        String conversationId = RunIds.conversationIdOf(runId);
-        try {
-            return Strings.CS.equals(this.sessionGate.currentRunIdStrict(conversationId), runId);
-        } catch (RuntimeException ex) {
-            log.warn("session gate ownership read failed runId={} (treated as unowned)", runId, ex);
-            return false;
-        }
     }
 
     private static ResponseEntity<Map<String, Object>> unknownRun(String runId) {
@@ -2428,62 +2543,7 @@ public class AiController {
         return access.accessible() ? access.snapshot() : null;
     }
 
-    // ── 启动自动续跑（N3/N8） ───────────────────────────────────────────────
-
-    /**
-     * 最近一次启动扫描的结果，<b>只含当前身份</b>的轮次（含跳过原因）；未开启开关时返回
-     * scanned=false + 原因（该分支不含任何轮次信息，与身份无关）。
-     *
-     * <p>系统面的启动扫描（无身份线程）看到的是全部租户；报告面按调用身份切片 ——
-     * 别人的 runId 既不回显、也不计入 {@code candidates}（见
-     * {@link StartupResumeRunner#lastScanForIdentity}）。缺身份在本端点不可达（身份边界先 400），
-     * runner 侧仍 fail-closed，绝不回全局事实。
-     */
-    @GetMapping("/startup-resume")
-    public ApiResponse<Map<String, Object>> startupResume() {
-        StartupResumeRunner runner = this.startupResumeRunner.getIfAvailable();
-        if (runner == null) {
-            return ApiResponse.ok(Map.of("scanned", false, "reason", "AI_UNAVAILABLE",
-                    "message", "无 AI key，模型侧未装配，启动自动续跑不参与"));
-        }
-        // runner 改为无条件装配 ⇒ "runner 在但 AI 不可用" 必须在这里也给出
-        // reason=AI_UNAVAILABLE。runner 自己的 lastScan 也有同一
-        // 分支（启动时跳过多），这里再判一次是为了"运行中 provider 被停用"的窗口。
-        if (!this.availability.isAvailable()) {
-            Map<String, Object> body = new LinkedHashMap<>();
-            body.put("scanned", false);
-            body.put("reason", this.availability.code());
-            body.put("message", this.availability.reason());
-            return ApiResponse.ok(body);
-        }
-        return ApiResponse.ok(runner.lastScanForIdentity(RequestContextUtils.currentOrNull()));
-    }
-
-    /**
-     * 手工触发一次启动口径的扫描：<b>只扫当前身份</b>的轮次（身份来自请求头，缺头在边界处 400）。
-     *
-     * <p>为什么仍然保留这个入口：自动扫描每实例只跑一次，于是"进程起来 20 秒后才发现某个轮次
-     * 超龄成僵尸"这种情形需要有人踢一脚。<b>强制重扫</b>（force）语义不变。
-     *
-     * <p>与系统面的分工：应用启动时的自动扫描不经过 HTTP，仍在无身份线程上按每轮记录身份推进；
-     * 本入口不是"全租户运维开关" —— 别人的候选既不续跑、也不进响应（不引入 ops token、
-     * 不扫描租户列表）。
-     */
-    @PostMapping("/startup-resume/scan")
-    public ApiResponse<Map<String, Object>> startupResumeScan() {
-        StartupResumeRunner runner = this.startupResumeRunner.getIfAvailable();
-        if (runner == null) {
-            return ApiResponse.ok(Map.of("scanned", false, "reason", "AI_UNAVAILABLE"));
-        }
-        if (!this.availability.isAvailable()) {
-            Map<String, Object> body = new LinkedHashMap<>();
-            body.put("scanned", false);
-            body.put("reason", this.availability.code());
-            body.put("message", this.availability.reason());
-            return ApiResponse.ok(body);
-        }
-        return ApiResponse.ok(runner.scan(true));
-    }
+    // ── 记忆与健康 ──────────────────────────────────────────────────────────
 
     /**
      * 当前身份的一页轮次列表（<b>有界分页 + 权威续页游标</b>）。
@@ -2498,13 +2558,13 @@ public class AiController {
      * 死成员（快照已不存在），权威快照仍存在的终态轮次保留在列表里。
      */
     @GetMapping("/runs")
-    public ApiResponse<ResumeService.RunPage> runs(
+    public ApiResponse<RunQueryService.RunPage> runs(
             @RequestParam(value = "offset", required = false, defaultValue = "0") long offset,
             @RequestParam(value = "limit", required = false, defaultValue = "64") int limit) {
-        ResumeService service = this.resumeService.getIfAvailable();
+        RunQueryService service = this.runQueryService;
         if (service == null) {
             long start = Math.max(0L, offset);
-            return ApiResponse.ok(new ResumeService.RunPage(List.of(), start,
+            return ApiResponse.ok(new RunQueryService.RunPage(List.of(), start,
                     RunStore.effectiveRunListPageSize(limit), start, true));
         }
         return ApiResponse.ok(service.listRuns(offset, limit));
@@ -2515,7 +2575,7 @@ public class AiController {
         if (!accessRun(runId).accessible()) {
             return unknownRun(runId);
         }
-        ResumeService service = this.resumeService.getIfAvailable();
+        RunQueryService service = this.runQueryService;
         if (service == null) {
             return ResponseEntity.ok(ApiResponse.ok(Map.of("exists", false)));
         }
@@ -2635,7 +2695,7 @@ public class AiController {
      * </ul>
      *
      * <p>
-     * {@code unresolvedExternal} 口径对齐 {@code ResumeService}（status==PENDING 且
+     * {@code unresolvedExternal} 口径对齐 {@code RecoveryCoordinator}（status==PENDING 且
      * kind!=BACKEND 的 toolCallId 列表），据此计算 {@code awaitingExternal}：
      * 快照 SUSPENDED 但条目全决的"中间态"（D1）不会误判为仍在等待。
      *
@@ -2684,10 +2744,11 @@ public class AiController {
     private PendingEntriesProjection pendingEntriesProjection(String runId, RunSnapshot snapshot) {
         List<PendingToolCall> pendings = this.runStore.pendings(runId);
         Map<String, Integer> batchIndexes = batchIndexes(snapshot.getInFlightToolCalls());
+        Map<String, PendingCardFact> cards = pendingCardsByToolCallId(snapshot);
         List<Map<String, Object>> entries = new ArrayList<>();
         List<String> unresolvedExternal = new ArrayList<>();
         for (PendingToolCall pending : pendings) {
-            entries.add(pendingEntry(pending, batchIndexes));
+            entries.add(pendingEntry(pending, batchIndexes, cards.get(pending.getToolCallId())));
             if (PendingToolCall.PENDING.equals(pending.getStatus())
                     && !PendingToolCall.KIND_BACKEND.equals(pending.getKind())) {
                 unresolvedExternal.add(pending.getToolCallId());
@@ -2695,6 +2756,29 @@ public class AiController {
         }
         return new PendingEntriesProjection(CollectionUtils.isEmpty(entries) ? List.of() : entries,
                 CollectionUtils.isEmpty(unresolvedExternal) ? List.of() : unresolvedExternal);
+    }
+
+    /**
+     * B1 待决卡版本（恢复/确认的唯一版本权威）按 toolCallId 投影到 runs/current。
+     */
+    private Map<String, PendingCardFact> pendingCardsByToolCallId(RunSnapshot snapshot) {
+        if (this.conversationFactStore == null || snapshot == null
+                || StringUtils.isBlank(snapshot.getSessionId())) {
+            return Map.of();
+        }
+        try {
+            Map<String, PendingCardFact> cards = new LinkedHashMap<>();
+            for (PendingCardFact card : this.conversationFactStore.listPendingFacts(snapshot.getSessionId())) {
+                if (StringUtils.isNotBlank(card.toolCallId())) {
+                    cards.put(card.toolCallId(), card);
+                }
+            }
+            return cards;
+        } catch (RuntimeException ex) {
+            log.warn("pending card versions unreadable sessionId={} runId={} (runs/current omits cardId/cardVersion)",
+                    snapshot.getSessionId(), snapshot.getRunId(), ex);
+            return Map.of();
+        }
     }
 
     private static Map<String, Integer> batchIndexes(List<PendingToolCall> batchOrder) {
@@ -2711,9 +2795,14 @@ public class AiController {
     /**
      * req/expiresAt/preflight 等键的形状与空值语义均按恢复协议原样透出。
      */
-    private static Map<String, Object> pendingEntry(PendingToolCall pending, Map<String, Integer> batchIndexes) {
+    private static Map<String, Object> pendingEntry(PendingToolCall pending, Map<String, Integer> batchIndexes,
+                                                    PendingCardFact card) {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("toolCallId", pending.getToolCallId());
+        if (card != null) {
+            entry.put("cardId", card.cardId());
+            entry.put("cardVersion", card.version());
+        }
         Integer batchIndex = batchIndexes.get(pending.getToolCallId());
         if (batchIndex != null) {
             entry.put("batchIndex", batchIndex);
@@ -2799,44 +2888,6 @@ public class AiController {
         body.put("snapshotRemainingMs", null);
         body.put("snapshotExpiresAt", null);
         return body;
-    }
-
-    @PostMapping(value = "/runs/{runId}/resume", produces = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<?> resume(@PathVariable String runId) {
-        if (!isOwnedOrAbsent(runId)) {
-            return json(HttpStatus.NOT_FOUND, errorBody(ErrorCodes.UNKNOWN_RUN, "轮次不存在"));
-        }
-        ResumeService service = this.resumeService.getIfAvailable();
-        if (!this.availability.isAvailable() || service == null) {
-            return json(HttpStatus.SERVICE_UNAVAILABLE, unavailable());
-        }
-        // R4：续跑同样必须"快速失败"（它读快照/台账/待决条目，全是 Redis 操作）
-        if (!this.redisAvailability.isAvailable()) {
-            return json(HttpStatus.SERVICE_UNAVAILABLE, redisUnavailable());
-        }
-        ResponseEntity<?> sessionRejection = sessionExpiredRejectionForRun(runId);
-        if (sessionRejection != null) {
-            return sessionRejection;
-        }
-        ResumeService.ResumeResult result = service.resume(runId, ErrorBodyFactory.requestLocale());
-        return switch (result.outcome()) {
-            case ACCEPTED -> {
-                renewSessionActivityForRun(runId);
-                yield ResponseEntity.accepted().contentType(MediaType.APPLICATION_JSON).body(result.body());
-            }
-            case ALREADY_DONE, ALREADY_CANCELLED ->
-                    ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(result.body());
-            case NOT_FOUND -> json(HttpStatus.NOT_FOUND, result.body());
-            case POOL_SATURATED, CANCEL_STATE_UNKNOWN, STATE_UNKNOWN ->
-                    json(HttpStatus.SERVICE_UNAVAILABLE, result.body());
-            // 409 家族（B23L1 批②b 显式列出）：续跑权在别的实例手里 = 这一轮已经有主，
-            // 不是"服务不可用"（不该 503 让运维误以为要扩容），也不是"没找到"。
-            case LEASE_HELD_ELSEWHERE, IN_PROGRESS, ALREADY_RUNNING -> json(HttpStatus.CONFLICT, result.body());
-            // 批③：快照的 provider 已删/停用/密钥不可解 —— 不静默换模型续跑（历史与 done.model 不许说谎），
-            // 也不 404（轮次存在）：409 + 稳定码 PROVIDER_GONE，前端据此引导"重新发一轮"。
-            case PROVIDER_GONE -> json(HttpStatus.CONFLICT, result.body());
-            default -> json(HttpStatus.CONFLICT, result.body());
-        };
     }
 
     // ── 记忆与健康 ──────────────────────────────────────────────────────────
@@ -2968,7 +3019,7 @@ public class AiController {
                 : snapshot.turns().stream().filter(turn -> turn.turnSeq() < before).toList();
         int from = limit == 0 ? eligible.size() : Math.max(0, eligible.size() - limit);
         List<TurnFact> pageTurns = limit == 0 ? List.of() : eligible.subList(from, eligible.size());
-        List<Map<String, Object>> page = HISTORY_MAPPER.mapTurns(pageTurns, this::historyResultView);
+        List<Map<String, Object>> page = HISTORY_MAPPER.mapTurns(pageTurns, this.historyResultViewResolver);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("sessionId", sessionId);
         body.put("count", CollectionUtils.size(page));
@@ -3223,80 +3274,13 @@ public class AiController {
             }
         }
         if (entryOutcome == null || entryOutcome == ToolOutcome.OK) {
-            Map<String, Object> view = historyResultView(entry.toolCallId(), entry.name(), entry.result());
+            Map<String, Object> view = this.historyResultViewResolver.resolve(entry.toolCallId(), entry.name(),
+                    entry.result());
             if (MapUtils.isNotEmpty(view)) {
                 item.put("resultView", view);
             }
         }
         return item;
-    }
-
-    /**
-     * L-78：历史面的结果视图（按工具名从注册表重新派生；未声明投影的工具不产该键）。
-     *
-     * <p>三条口径与帧路径（`SpToolCallingManager#resultViewOf`）逐条对齐：
-     * ① 只对**成功结局**出视图 —— 失败/取消的卡面不产视图（"视图是成功结果的投影"）；
-     * ② 认领按工具名，投影器异常一律吞掉（展示增强不得让 {@code /history} 500）；
-     * ③ 返回空 Map 时不写键。
-     *
-     * <p><b>与帧路径唯一的差别</b>（Task 6 / BZ-33）：这里显式标 {@code historical=true}。
-     * 归档是"重放"，不允许再查一次业务库 —— 否则刷新后卡面显示的是今天的任务/数据，
-     * 与同轮 assistant 文本和历史"共 N 条"口径自相矛盾（不能每次 {@code /history} 都为每条历史
-     * {@code list_tasks} 重跑一次 {@code taskService.findAll()}）。
-     */
-    private Map<String, Object> historyResultView(ToolResponseMessage.ToolResponse response) {
-        if (CollectionUtils.isEmpty(this.resultViewProviders) || response.name() == null || response.id() == null) {
-            return Map.of();
-        }
-        if (!isHistoryOutcomeOk(response.responseData())) {
-            return Map.of();
-        }
-        return historyResultView(response.id(), response.name(), historyMessageText(response.responseData()));
-    }
-
-    /**
-     * 按文本三参的归档投影：{@code historical=true}；空 Map 表示不写键，投影器异常只 WARN 一次。
-     */
-    private Map<String, Object> historyResultView(String toolCallId, String toolName, String resultText) {
-        if (CollectionUtils.isEmpty(this.resultViewProviders) || toolName == null || toolCallId == null) {
-            return Map.of();
-        }
-        for (ToolResultViewProvider provider : this.resultViewProviders) {
-            if (!provider.isSupported(toolName)) {
-                continue;
-            }
-            try {
-                // Task 6 / BZ-33：历史是"重放"，不是"重新查库"。投影器据此改用那次调用的结果原文，
-                // 不得用当前业务库改写归档卡面（不能每次 /history 都重跑 taskService.findAll()）。
-                ResultView view = provider.build(toolCallId, toolName, resultText, true);
-                return view == null ? Map.of() : view.toMap();
-            } catch (RuntimeException ex) {
-                if (LogSampling.canAcquire("history-result-view-build")) {
-                    log.warn("history resultView build failed (no view this time, card shape without view) tool={} toolCallId={}",
-                            toolName, toolCallId, ex);
-                }
-                return Map.of();
-            }
-        }
-        return Map.of();
-    }
-
-    /**
-     * 历史响应的结局是否成功：信封带 {@code ok=false} ⇒ 否；非信封 / 无该键 ⇒ 仅视为"无失败证据"。
-     * 本判据只决定是否产出 resultView，<b>不代表</b>工具结局为成功（工具结局只认 outcome）。
-     */
-    private boolean isHistoryOutcomeOk(String responseData) {
-        String json = ToolResultEnvelope.unwrapModelJson(responseData);
-        if (!Strings.CS.startsWith(StringUtils.trim(json), "{")) {
-            return true;
-        }
-        try {
-            JsonNode node = AiJsonUtils.OBJECT_MAPPER.readTree(json);
-            return node == null || !node.isObject() || node.path("ok").asBoolean(true);
-        } catch (Exception ex) {
-            log.warn("history tool result outcome is not parseable JSON; treating as ok", ex);
-            return true;
-        }
     }
 
     /**
@@ -3448,11 +3432,6 @@ public class AiController {
         body.put("frontendToolTimeoutSeconds", this.confirmGate.frontendToolTimeoutSeconds());
         body.put("suspendPoolSize", this.properties.getSuspend().getPoolSize());
         body.put("sseDelivery", sseDeliverySnapshot());
-        body.put("activeSuspendGates", this.confirmGate.pendingGates());
-        body.put("heldSessions", this.sessionGate.heldSessions());
-        body.put("sessionLockRenewals", this.sessionGate.renewals());
-        body.put("sessionLockLost", this.sessionGate.lockLost());
-        body.put("sessionLockDegraded", this.sessionGate.lockLost() > 0 || this.sessionGate.degradedSessions() > 0);
     }
 
     /**
@@ -3464,7 +3443,6 @@ public class AiController {
                 "interEventTimeout", String.valueOf(this.properties.getResilience().getInterEventTimeout()),
                 "maxAttempts", this.properties.getResilience().getMaxAttempts(),
                 "totalBudget", String.valueOf(this.properties.getResilience().getTotalBudget())));
-        body.put("resumeOnStartup", this.properties.getResume().isOnStartup());
         this.redisAvailability.isAvailable();
         body.put("redis", this.redisAvailability.describe());
         body.put("cancellations", Map.of("registeredRuns", this.cancellations.registeredRuns(),
@@ -3665,8 +3643,8 @@ public class AiController {
      * "能解析成 JSON 对象/数组"的形状。普通超长文本（含以 <code>{</code> 开头但不是 JSON 的）
      * 仍走既有的截断 + 标记路径。
      *
-     * <p>读条目的是<b>非抛读口</b>（{@code pendingLenient}）：Redis 抖动时退回"只看形状"的旧路径，
-     * 不把一次读失败升级成回灌失败（真正写路径上的 fail-closed 仍在确认门里）。
+     * <p>条目已由 {@code /frontend-tool-result} 入口严格读取；本方法只按条目形状判断，
+     * 读取失败已在入口 CAS/提交之前按 503 失败关闭，不再退回 lenient 路径。
      */
     private boolean isStructuredOversize(PendingToolCall pending, String result) {
         if (pending == null || !PendingToolCall.KIND_FRONTEND.equals(pending.getKind())
@@ -3903,7 +3881,7 @@ public class AiController {
         return armed ? json(HttpStatus.GONE, sessionPurged(sessionId)) : feedbackMissingSession();
     }
 
-    private void appendFailureFacts(RunSnapshot snapshot, String code, List<Message> history) {
+    private void appendFailureFacts(RunSnapshot snapshot, String code, List<Message> history, ClaimToken claim) {
         ConversationFactStore store = this.conversationFactStore;
         if (store == null) {
             log.warn("outside-turn failure facts not written: B1 store absent runId={} code={}",
@@ -3919,17 +3897,18 @@ public class AiController {
             long epoch = current.exists() ? current.epoch() : 1L;
             String clientRequestId = org.apache.commons.lang3.StringUtils.defaultIfBlank(
                     snapshot.getClientRequestId(), snapshot.getRunId());
+            String turnId = snapshot.getTurnId();
             com.example.configmgr.ai.run.MessageTurnFactAdapter.AdaptedTurn adapted =
                     new com.example.configmgr.ai.run.MessageTurnFactAdapter().adapt(
-                            snapshot.getRunId(), epoch, clientRequestId, "FAILED", Instant.now(), history);
-            long nextEpoch = store.replaceTurn(snapshot.getSessionId(), adapted.turn());
+                            turnId, epoch, clientRequestId, "FAILED", Instant.now(), history);
+            long nextEpoch = store.replaceTurn(snapshot.getSessionId(), adapted.turn(), claim);
             for (String toolCallId : adapted.unresolvedToolCallIds()) {
                 com.example.configmgr.ai.fact.PendingCardFact card =
                         new com.example.configmgr.ai.fact.PendingCardFact("tool:" + toolCallId, "TOOL",
-                                snapshot.getRunId(), snapshot.getRunId(), 1, 1,
+                                snapshot.getRunId(), turnId, 1, 1,
                                 com.example.configmgr.ai.fact.PendingStatus.PENDING, null, toolCallId,
                                 Instant.now());
-                nextEpoch = store.putPending(snapshot.getSessionId(), card, nextEpoch);
+                nextEpoch = store.putPending(snapshot.getSessionId(), card, nextEpoch, claim);
             }
         } catch (RuntimeException ex) {
             log.warn("outside-turn failure facts write failed runId={} code={}", snapshot.getRunId(), code, ex);

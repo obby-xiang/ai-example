@@ -119,6 +119,12 @@ public final class FakeLeaseRedis {
 	/** 前端认领（{@code RunStore#CLAIM_FRONTEND_EXECUTION_SCRIPT}）。 */
 	static final String CLAIM_FRONTEND_EXECUTION_MARK = "CLAIM_FRONTEND_EXECUTION";
 
+	/** 前端结局 continuation 认领（{@code RunStore#CLAIM_CONTINUATION_SCRIPT}）。 */
+	static final String CONTINUATION_CLAIM_MARK = "CONTINUATION_CLAIM";
+
+	/** continuation 认领释放（{@code RunStore#RELEASE_CONTINUATION_SCRIPT}）。 */
+	static final String CONTINUATION_RELEASE_MARK = "CONTINUATION_RELEASE";
+
 	/** 取消收敛：原 epoch 内未认领未执行的 PENDING/APPROVED 同槽写取消结局。 */
 	static final String CANCEL_PENDING_MARK = "CANCEL_PENDING";
 
@@ -156,6 +162,22 @@ public final class FakeLeaseRedis {
 
 	/** 挂起 context 条件写（状态/代次/时间戳 + 原始 JSON 哈希）。 */
 	static final String CONTEXT_CAS_MARK = "RUN_CONTEXT_CAS_IF_SUSPENDED";
+
+	/** 待决条目写入（claim 校验与 HSET + PEXPIRE 同一原子步）。 */
+	static final String PENDING_PUT_CLAIM_MARK = "PENDING_PUT_CLAIM";
+
+	/**
+	 * 脚本<b>入口</b>的一次性注入点：在 claim 门与脚本语义之前运行。
+	 *
+	 * <p>用途是把"Java 侧预检通过之后、Lua 真正执行之前"的 claim 接管确定性地插进来 ——
+	 * 这条缝只存在于两次 Redis 交互之间，真实环境靠网络/调度抖动复现。
+	 */
+	volatile Runnable beforeScript;
+
+	/** 装配脚本入口的一次性交错缝（见 {@link #beforeScript}）。 */
+	public void beforeScript(Runnable hook) {
+		this.beforeScript = hook;
+	}
 
 	/** STRING 键面（快照 JSON、租约现值、全局 epoch 计数）。 */
 	final Map<String, String> strings = new ConcurrentHashMap<>();
@@ -748,10 +770,28 @@ public final class FakeLeaseRedis {
 		this.scriptCalls.incrementAndGet();
 		checkAlive();
 		assertSameSlot(keys);
+		Runnable hook = this.beforeScript;
+		if (hook != null) {
+			this.beforeScript = null;
+			hook.run();
+		}
 		String body = script.getScriptAsString();
 		this.lastScriptBody = body;
 		this.scriptBodies.add(body);
 		this.lastScriptKeys = new ArrayList<>(keys);
+		if (body.contains("CLAIM_GATE")) {
+			String expected = str(args.get(args.size() - 1));
+			String claimKey = str(keys.get(keys.size() - 1));
+			if (!"-".equals(expected) && !expected.equals(this.strings.get(claimKey))) {
+				return script.getResultType() == Long.class ? Long.valueOf(0L) : List.of(0L, "CLAIM_LOST");
+			}
+		}
+		if (body.contains(PENDING_PUT_CLAIM_MARK)) {
+			String key = str(keys.get(0));
+			table(key).put(str(args.get(0)), str(args.get(1)));
+			touchTtl(key, Duration.ofMillis(Long.parseLong(str(args.get(2)))));
+			return 1L;
+		}
 		if (body.contains(CREATE_IF_ABSENT_MARK) || body.contains(FENCED_CREATE_IF_ABSENT_MARK)
 				|| body.contains(TERMINAL_SET_IF_NOT_CANCELLED_MARK) || body.contains(FENCED_TERMINAL_SET_MARK)) {
 			runSnapshotWriteHook();
@@ -956,11 +996,55 @@ public final class FakeLeaseRedis {
 		if (body.contains(DECIDE_PENDING_MARK)) {
 			// 决策脚本（{@code RunStore.DECIDE_PENDING_SCRIPT}）：pending 必须仍为 PENDING 且无执行证据，
 			// decided guard 同槽落档；repair 只补"guard 已在、pending 未改"的半状态。ARGV6..8 是
-			// 认领者交回结果的精确三元组（普通决策传空）。
+			// 认领者交回结果的精确三元组（普通决策传空）；ARGV9 是会话 claim 期望值（复合写门）。
+			String expectedClaim = args.size() > 8 ? str(args.get(8)) : "-";
+			if (!"-".equals(expectedClaim) && !expectedClaim.equals(this.strings.get(str(keys.get(3))))) {
+				return List.of(0L, "CLAIM_LOST");
+			}
 			return decidePending(str(keys.get(0)), str(keys.get(1)), str(keys.get(2)), str(args.get(0)),
 					str(args.get(1)), str(args.get(2)), Duration.ofMillis(Long.parseLong(str(args.get(3)))),
 					str(args.get(4)), args.size() > 5 ? str(args.get(5)) : "",
 					args.size() > 6 ? str(args.get(6)) : "", args.size() > 7 ? str(args.get(7)) : "");
+		}
+		if (body.contains("COMPLETE_EXECUTION:")) {
+			// 执行回写脚本（{@code RunStore.COMPLETE_EXECUTION_SCRIPT}）：fence → 认领证据 → 待决状态
+			// → 同槽覆写待决条目并续 pending/claim 两键 TTL。返回形状与 Lua 一致：
+			// {written, code}（STALE_EPOCH/CONFLICT_CLAIMED/MISSING/BAD_PENDING/CONFLICT_STATUS）。
+			String pendingKey = str(keys.get(0));
+			String claimKey = str(keys.get(1));
+			String fenceKey = str(keys.get(2));
+			String field = str(args.get(0));
+			String expectedClaim = str(args.get(1));
+			String fullPendingJson = str(args.get(2));
+			Duration ttl = Duration.ofMillis(Long.parseLong(str(args.get(3))));
+			long epoch = Long.parseLong(str(args.get(4)));
+			long fence = parseOrZero(this.strings.get(fenceKey));
+			if (epoch > 0L && fence > epoch) {
+				return List.of(0L, "STALE_EPOCH");
+			}
+			if (!expectedClaim.equals(table(claimKey).get(field))) {
+				return List.of(0L, "CONFLICT_CLAIMED");
+			}
+			Map<String, String> pending = table(pendingKey);
+			String raw = pending.get(field);
+			if (raw == null) {
+				return List.of(0L, "MISSING");
+			}
+			Map<String, Object> obj;
+			try {
+				obj = MAPPER.readValue(raw, Map.class);
+			}
+			catch (Exception ex) {
+				return List.of(0L, "BAD_PENDING");
+			}
+			String status = String.valueOf(obj.get("status"));
+			if (!"APPROVED".equals(status) && !"PENDING".equals(status) && !"EXECUTED".equals(status)) {
+				return List.of(0L, "CONFLICT_STATUS");
+			}
+			pending.put(field, fullPendingJson);
+			touchTtl(pendingKey, ttl);
+			touchTtl(claimKey, ttl);
+			return List.of(1L, "APPLIED");
 		}
 		if (body.contains("CLAIM_EXECUTION")) {
 			// 认领脚本（{@code RunStore.CLAIM_EXECUTION_SCRIPT}）：fence → 取消 → pending 状态/证据
@@ -1027,6 +1111,207 @@ public final class FakeLeaseRedis {
 			touchTtl(claimKey, ttl);
 			touchTtl(pendingKey, ttl);
 			return List.of(1L, "WON", fence);
+		}
+		if (body.contains("CONTINUATION_CLAIM")) {
+			String pendingKey = str(keys.get(0));
+			String claimKey = str(keys.get(1));
+			String field = str(args.get(0));
+			String dispatchId = str(args.get(1));
+			long nowMs = Long.parseLong(str(args.get(2)));
+			Duration ttl = Duration.ofMillis(Long.parseLong(str(args.get(3))));
+			long staleMs = Long.parseLong(str(args.get(4)));
+			String expectedClaim = str(args.get(5));
+			if (!"-".equals(expectedClaim) && !expectedClaim.equals(this.strings.get(claimKey))) {
+				return List.of(0L, "CLAIM_LOST");
+			}
+			synchronized (this) {
+				Map<String, String> pending = table(pendingKey);
+				String raw = pending.get(field);
+				if (raw == null) {
+					return List.of(0L, "MISSING");
+				}
+				Map<String, Object> obj;
+				try {
+					obj = MAPPER.readValue(raw, Map.class);
+				}
+				catch (Exception ex) {
+					return List.of(0L, "BAD_PENDING");
+				}
+				String status = String.valueOf(obj.get("status"));
+				if (!"FRONTEND_RESULT".equals(status) && !"FRONTEND_CANCELLED".equals(status)) {
+					return List.of(0L, "NOT_CONSUMABLE");
+				}
+				Object consumed = obj.get("continuationConsumedId");
+				if (consumed != null && !String.valueOf(consumed).isEmpty()) {
+					return List.of(0L, "CONSUMED");
+				}
+				Object started = obj.get("continuationStartedId");
+				if (started != null && !String.valueOf(started).isEmpty()) {
+					return List.of(0L, "STARTED");
+				}
+				Object currentId = obj.get("continuationId");
+				long claimedAt = longValue(obj.get("continuationAtMs"));
+				if (currentId != null && !String.valueOf(currentId).isEmpty() && nowMs - claimedAt < staleMs) {
+					return List.of(0L, "ALREADY_CLAIMED");
+				}
+				obj.put("continuationId", dispatchId);
+				obj.put("continuationAtMs", nowMs);
+				try {
+					pending.put(field, MAPPER.writeValueAsString(obj));
+				}
+				catch (Exception ex) {
+					throw new IllegalStateException(ex);
+				}
+				touchTtl(pendingKey, ttl);
+				return List.of(1L, "WON");
+			}
+		}
+		if (body.contains("CONTINUATION_CONSUME")) {
+			String pendingKey = str(keys.get(0));
+			String field = str(args.get(0));
+			String dispatchId = str(args.get(1));
+			long nowMs = Long.parseLong(str(args.get(2)));
+			Duration ttl = Duration.ofMillis(Long.parseLong(str(args.get(3))));
+			synchronized (this) {
+				Map<String, String> pending = table(pendingKey);
+				String raw = pending.get(field);
+				if (raw == null) {
+					return List.of(0L, "MISSING");
+				}
+				Map<String, Object> obj;
+				try {
+					obj = MAPPER.readValue(raw, Map.class);
+				}
+				catch (Exception ex) {
+					return List.of(0L, "BAD_PENDING");
+				}
+				Object consumed = obj.get("continuationConsumedId");
+				if (consumed != null && !String.valueOf(consumed).isEmpty()) {
+					return dispatchId.equals(String.valueOf(consumed)) ? List.of(1L, "ALREADY_CONSUMED")
+							: List.of(0L, "CONSUMED_BY_OTHER");
+				}
+				Object started = obj.get("continuationStartedId");
+				Object currentId = obj.get("continuationId");
+				boolean owner = dispatchId.equals(String.valueOf(currentId));
+				if (started != null && !String.valueOf(started).isEmpty()) {
+					owner = dispatchId.equals(String.valueOf(started));
+				}
+				if (!owner) {
+					return List.of(0L, "NOT_OWNER");
+				}
+				obj.put("continuationConsumedId", dispatchId);
+				obj.put("continuationConsumedAtMs", nowMs);
+				try {
+					pending.put(field, MAPPER.writeValueAsString(obj));
+				}
+				catch (Exception ex) {
+					throw new IllegalStateException(ex);
+				}
+				touchTtl(pendingKey, ttl);
+				return List.of(1L, "CONSUMED");
+			}
+		}
+		if (body.contains("CONTINUATION_START")) {
+			String pendingKey = str(keys.get(0));
+			String claimKey = str(keys.get(1));
+			String dispatchId = str(args.get(0));
+			long nowMs = Long.parseLong(str(args.get(1)));
+			Duration ttl = Duration.ofMillis(Long.parseLong(str(args.get(2))));
+			String expectedClaim = str(args.get(3));
+			if (!"-".equals(expectedClaim) && !expectedClaim.equals(this.strings.get(claimKey))) {
+				return List.of(0L, "CLAIM_LOST", "");
+			}
+			synchronized (this) {
+				Map<String, String> pending = table(pendingKey);
+				Map<String, Map<String, Object>> updates = new java.util.LinkedHashMap<>();
+				for (int i = 4; i < args.size(); i++) {
+					String field = str(args.get(i));
+					String raw = pending.get(field);
+					if (raw == null) {
+						return List.of(0L, "MISSING", field);
+					}
+					Map<String, Object> obj;
+					try {
+						obj = MAPPER.readValue(raw, Map.class);
+					}
+					catch (Exception ex) {
+						return List.of(0L, "BAD_PENDING", field);
+					}
+					String status = String.valueOf(obj.get("status"));
+					if (!"FRONTEND_RESULT".equals(status) && !"FRONTEND_CANCELLED".equals(status)) {
+						return List.of(0L, "NOT_CONSUMABLE", field);
+					}
+					Object consumed = obj.get("continuationConsumedId");
+					if (consumed != null && !String.valueOf(consumed).isEmpty()) {
+						if (!dispatchId.equals(String.valueOf(consumed))) {
+							return List.of(0L, "CONSUMED_BY_OTHER", field);
+						}
+						continue;
+					}
+					Object started = obj.get("continuationStartedId");
+					if (started != null && !String.valueOf(started).isEmpty()) {
+						if (!dispatchId.equals(String.valueOf(started))) {
+							return List.of(0L, "STARTED_BY_OTHER", field);
+						}
+						continue;
+					}
+					Object currentId = obj.get("continuationId");
+					if (currentId == null || !dispatchId.equals(String.valueOf(currentId))) {
+						return List.of(0L, "NOT_OWNER", field);
+					}
+					obj.put("continuationStartedId", dispatchId);
+					obj.put("continuationStartedAtMs", nowMs);
+					updates.put(field, obj);
+				}
+				for (Map.Entry<String, Map<String, Object>> entry : updates.entrySet()) {
+					try {
+						pending.put(entry.getKey(), MAPPER.writeValueAsString(entry.getValue()));
+					}
+					catch (Exception ex) {
+						throw new IllegalStateException(ex);
+					}
+				}
+				touchTtl(pendingKey, ttl);
+				return List.of(1L, "STARTED", "");
+			}
+		}
+		if (body.contains("CONTINUATION_RELEASE")) {
+			String pendingKey = str(keys.get(0));
+			String field = str(args.get(0));
+			String dispatchId = str(args.get(1));
+			Duration ttl = Duration.ofMillis(Long.parseLong(str(args.get(2))));
+			synchronized (this) {
+				Map<String, String> pending = table(pendingKey);
+				String raw = pending.get(field);
+				if (raw == null) {
+					return List.of(0L, "MISSING");
+				}
+				Map<String, Object> obj;
+				try {
+					obj = MAPPER.readValue(raw, Map.class);
+				}
+				catch (Exception ex) {
+					return List.of(0L, "BAD_PENDING");
+				}
+				Object started = obj.get("continuationStartedId");
+				if (started != null && !String.valueOf(started).isEmpty()) {
+					return List.of(0L, "STARTED");
+				}
+				Object currentId = obj.get("continuationId");
+				if (currentId == null || !dispatchId.equals(String.valueOf(currentId))) {
+					return List.of(0L, "NOT_OWNER");
+				}
+				obj.put("continuationId", null);
+				obj.put("continuationAtMs", 0L);
+				try {
+					pending.put(field, MAPPER.writeValueAsString(obj));
+				}
+				catch (Exception ex) {
+					throw new IllegalStateException(ex);
+				}
+				touchTtl(pendingKey, ttl);
+				return List.of(1L, "RELEASED");
+			}
 		}
 		if (body.contains("local now = redis.call('TIME')")) {
 			String key = str(keys.get(0));
@@ -2045,6 +2330,22 @@ public final class FakeLeaseRedis {
 	/** 记录里的数值（缺字段/坏值 ⇒ 0）。 */
 	private static long number(Object value) {
 		return value instanceof Number number ? number.longValue() : 0L;
+	}
+
+	/** 可能以 JSON 字符串落库的长整型（{@code @JsonFormat(STRING)} 字段）。 */
+	private static long longValue(Object value) {
+		if (value instanceof Number number) {
+			return number.longValue();
+		}
+		if (value == null) {
+			return 0L;
+		}
+		try {
+			return Long.parseLong(String.valueOf(value));
+		}
+		catch (NumberFormatException ex) {
+			return 0L;
+		}
 	}
 
 	/**

@@ -162,8 +162,6 @@ test.describe('@stub M 多实例与跨实例重连', () => {
     const onB = await waitPending(runId, toolCallId, (entry) => entry.status === 'PENDING', 20_000,
       'B 侧读到 PENDING 条目', API_B)
     expect(onB.req).toBe(true)
-    await waitFor(async () => (await health(API)).body.activeSuspendGates === 0, 20_000,
-      'A 侧已 park 并交还等待线程')
 
     // 决策**打在 B**（不是发起挂起的 A）
     const decided = await confirmOn(API_B, runId, toolCallId, true)

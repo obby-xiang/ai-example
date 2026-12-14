@@ -96,10 +96,10 @@ import java.util.Set;
  * （park=false）意味着"等人在同一个工作线程里"，把它用在这条<b>新增</b>的流程上就是新的中断路径，
  * 因此这里直接跳过（模型侧既有行为不变）。
  *
- * <h2>唯一的接入点：{@code ResumeService} 的批间交棒点</h2>
+ * <h2>唯一的接入点：{@code RecoveryCoordinator} 的续跑继续点</h2>
  * {@code navigate_to} 是前端工具 —— 生产 {@code park=true} 时它在等待处就结束了首轮执行
  * （{@code RunParkedException}），结算、批间上下文刷新与"下一跳"全部发生在
- * {@code ResumeService#resume}。于是"任务到达选择步骤之后、模型再被问之前"的确定点只有一个：
+ * {@code RecoveryCoordinator} 的 execute/executeContinuation。于是"任务到达选择步骤之后、模型再被问之前"的确定点只有一个：
  * 续跑侧<b>整批结算 + 权威同步 + 工作区段重写之后、记忆窗口/压缩与交棒之前</b>（那里的
  * {@code nextHopContext} 才是"下一跳那份上下文"，槽位也已按新任务的权威值重算过）。
  * 首轮执行循环的尾部因此<b>不</b>另挂一处：park 下那条路只在"前端抢在 park 判定之前回灌"的
@@ -508,10 +508,10 @@ public class DefinitionSelectionForm extends HostForm {
             }
             return shouldPark(runId, history, frontendForm(toolCallId(runId, context.getTaskId()), arguments.get()));
         } catch (RuntimeException ex) {
-            // fail-safe：这是"让交互确定"的增强，不是这一轮的判定面 —— 任何读库/写库/发帧异常
-            // 都只 WARN，交回既有路径（模型照常决定），绝不把一轮正常续跑变成失败。
-            log.warn("host definition selection form was not parked (continue on existing path) runId={}", runId, ex);
-            return false;
+            // 判据异常不是"这次不挂"：返回 false 会让调用方继续驱动模型，形成
+            // "表单本应挂起但模型又在跑"的双驱动。记录上下文后向上传播，终止本拍驱动。
+            log.warn("host definition selection form failed; aborting current drive runId={}", runId, ex);
+            throw ex;
         }
     }
 
@@ -648,8 +648,8 @@ public class DefinitionSelectionForm extends HostForm {
         try {
             definitions = this.catalog == null ? List.of() : this.catalog.list();
         } catch (RuntimeException ex) {
-            log.warn("could not read definition catalog; host skips the definition selection form taskId={}", taskId, ex);
-            return Optional.empty();
+            log.warn("could not read definition catalog; aborting host form decision taskId={}", taskId, ex);
+            throw ex;
         }
         if (CollectionUtils.isEmpty(definitions)) {
             log.info("definition catalog is empty; host skips the empty form taskId={} (fall back to failure recovery and the model path)", taskId);

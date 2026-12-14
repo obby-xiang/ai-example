@@ -8,7 +8,6 @@ import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.ResilientChatService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
-import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.job.service.JobWatchdog;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -133,8 +132,8 @@ class AiControllerHealthSseDeliveryTest {
 		if (leases != null) {
 			when(store.leaseService()).thenReturn(leases);
 		}
-		return new AiController(this.availability, provider(), provider(), provider(), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), mock(SessionGate.class), gate, store,
+		return new AiController(this.availability, provider(), mock(ChatMemory.class),
+				mock(ChatMemoryRepository.class), gate, store,
 				mock(RunRegistry.class), mock(CancellationRegistry.class), mock(RedisAvailability.class),
 				mock(ThreadPoolTaskExecutor.class), new AiProperties(), mock(Environment.class),
 				jobWatchdog);

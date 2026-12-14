@@ -231,7 +231,7 @@ const IDENTITY_CONFIG_SUBTREES = ['/ai/providers', '/ai/models', '/ai/settings']
  *
  * <p>与后端 `TenantIdentityFilter` 的边界逐条对齐：`/tasks` 子树，以及 `/ai` 根路径及其下除
  * {@link IDENTITY_EXCLUDED_EXACT}（仅精确路径）与 {@link IDENTITY_CONFIG_SUBTREES}（整棵子树）
- * 之外的全部入口都带身份头 —— 包括 `startup-resume` 的读取/扫描，以及 `tools/...` 子路径。
+ * 之外的全部入口都带身份头 —— 包括 `runs`/`confirm`/`continuation`，以及 `tools/...` 子路径。
  */
 export function isAiConversationPath(url: string): boolean {
   let path = startsWith(url, '/api/') ? url.slice(4) : url

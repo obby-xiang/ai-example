@@ -11,7 +11,7 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
-import com.example.configmgr.ai.session.SessionGate;
+import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
@@ -61,9 +61,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 class AiControllerSuspendedTouchTest {
 
-	private static final String RUN_ID = "r-touch";
-
 	private static final String SESSION_ID = "1001";
+
+	private static final String RUN_ID = TestRunIds.of(SESSION_ID, "touch");
 
 	private static final String TOOL_CALL_ID = "c-touch";
 
@@ -133,17 +133,6 @@ class AiControllerSuspendedTouchTest {
 	// ── T2 决策写入 ────────────────────────────────────────────────────────
 
 	@Test
-	void confirmTouchesBeforePersistingTheDecision() throws Exception {
-		stubAcceptedDecision();
-
-		this.mockMvc.perform(post("/api/ai/confirm").contentType(MediaType.APPLICATION_JSON)
-			.content("{\"runId\":\"" + RUN_ID + "\",\"toolCallId\":\"" + TOOL_CALL_ID + "\",\"approved\":true}"))
-			.andExpect(status().isOk());
-
-		verify(this.runStore, times(1)).touchActiveRun(RUN_ID);
-	}
-
-	@Test
 	void frontendToolResultTouchesBeforePersistingTheResult() throws Exception {
 		stubAcceptedDecision();
 
@@ -190,7 +179,6 @@ class AiControllerSuspendedTouchTest {
 		pending.setReason("同意");
 		ConfirmGate.Submission accepted = new ConfirmGate.Submission(ConfirmGate.Outcome.ACCEPTED, pending, false,
 				null, ConfirmGate.ResumeTrigger.notApplicable());
-		when(this.confirmGate.submitDecision(any(), any(), any(Boolean.class), any())).thenReturn(accepted);
 		when(this.confirmGate.submitFrontendResult(any(), any(), any(), any(), any(Boolean.class), any(), any(),
 				isNull(), isNull()))
 			.thenReturn(accepted);
@@ -208,8 +196,8 @@ class AiControllerSuspendedTouchTest {
 	}
 
 	private AiController controller() {
-		AiController built = new AiController(mock(AiAvailability.class), provider(), provider(), provider(), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), mock(SessionGate.class), this.confirmGate, this.runStore,
+		AiController built = new AiController(mock(AiAvailability.class), provider(), mock(ChatMemory.class),
+				mock(ChatMemoryRepository.class), this.confirmGate, this.runStore,
 				this.runRegistry, mock(CancellationRegistry.class), mock(RedisAvailability.class),
 				mock(ThreadPoolTaskExecutor.class), new AiProperties(), mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));

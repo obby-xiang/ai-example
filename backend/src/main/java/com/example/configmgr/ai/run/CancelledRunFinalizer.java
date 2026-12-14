@@ -30,34 +30,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * <b>取消收尾的接管者</b>：把"已确认取消、但写权限这一拍不可确认"的收尾交棒给一个
- * <b>不被本轮驱动线程（Reactor 上游已 dispose）牵连</b>的执行体，由它<b>重新取租</b>后走
- * 既有的 {@link ResumeService#cancelConfirmed(String)}（→ {@code cancelParked} → 取消终态）。
+ * 已确认取消的有界收尾：取消事实仍可见但本轮写权限暂不可确认时，通过独立执行体重试
+ * {@link RecoveryCoordinator#stop(String)}，不写历史、不发起模型或工具。
  *
- * <h2>为什么需要独立执行体</h2>
- * 用户在首个 {@code FRONTEND} 工具刚收到请求帧时取消，
- * 取消从 {@code ConfirmGate#await} 的等待循环出来（该轮<b>没有</b> {@code approval_park}/
- * {@code tool_call_park}）。日志只证明一件事：<b>一次在飞的 Redis 命令被打断</b>
- * （{@code Redis command interrupted}，工具线程），它把 {@code LeaseService} 的
- * <b>整实例</b>健康位打假，而自证恢复探针有 1s 节流 —— 4ms 之后的驱动线程
- * {@code cancelTerminal} 因此必然读到 {@link LeaseService.LeaseAuthority#UNAVAILABLE}
- * 而被写门拒绝，终帧被同一判据丢弃；之后<b>没有任何执行体再试一次</b>
- * ⇒ 快照停在 SUSPENDED、前端没有终帧。
- *
- * <p><b>不要把它读成"Redis 故障"</b>：同一进程 7ms 前的另一轮刚打过
- * {@code 租约设施自证恢复（PING 成功）}。本类不假设 Redis 坏掉，也不改通用健康检查；
- * 只把"一次不可确认的拒写被当成最终结论"改成<b>有界重试的交棒</b>。
- *
- * <h2>红线（不允许被本类放宽）</h2>
- * <ul>
- * <li>只做取消收尾：入口 {@link ResumeService#cancelConfirmed(String)} 在取消事实不成立或
- *     不可见时<b>直接返回</b>（交回本类按未知重试），不读历史、不重建、<b>不发起模型/工具</b>；</li>
- * <li>租约在别的实例手里（{@code LEASE_HELD_ELSEWHERE}）⇒ 不抢、不覆盖，按 TTL 之后再试；</li>
- * <li>有界：次数沿用 {@code app.ai.park.max-dispatch-retries}；指数退避走
- *     {@code app.ai.park.dispatch-retry-delay}，租约在别处时走 {@code app.ai.lease.retry-delay}
- *     （缺省 35s ⇒ 15 次上限的实际窗口约 525s；有终态保护，这段窗口不会造成改写）。用尽只 ERROR 留痕；</li>
- * <li>同一 run 同时只有一次交棒在飞（{@link #inFlight}），避免重试风暴与双终帧。</li>
- * </ul>
+ * <p>同一 run 同时只有一个收尾任务；其他实例持租时不覆盖，终局不明只记录并保留重试证据。</p>
  */
 @Slf4j
 @Component
@@ -74,9 +50,8 @@ public class CancelledRunFinalizer {
     public static final String CAUSE_PARK_EXIT = "PARK_CANCEL_UNWRITABLE";
 
     /**
-     * {@code POST /api/ai/cancel/{runId}} 的交棒原因：取消旗标已写，但这一轮<b>不存在</b>进程内
-     * 触发点（驱动线程已死/在别的实例）—— 必须由交棒执行体重新取租后走
-     * {@link ResumeService#cancelConfirmed(String)} 收敛，不能只留一个旗标。
+     * {@code POST /api/ai/cancel/{runId}} 的交棒原因：取消旗标已写，但当前没有可收尾的驱动执行体，
+     * 由本类调用 {@link RecoveryCoordinator#stop(String)} 收敛。
      */
     public static final String CAUSE_REQUEST = "REQUEST_CANCEL";
 
@@ -100,7 +75,7 @@ public class CancelledRunFinalizer {
 
     private final Object[] finalizeMonitors = new Object[MONITOR_STRIPES];
 
-    private final ObjectProvider<ResumeService> resumeServiceProvider;
+    private final ObjectProvider<RecoveryCoordinator> coordinatorProvider;
 
     private final Executor executor;
 
@@ -138,16 +113,16 @@ public class CancelledRunFinalizer {
      */
     private volatile boolean closed;
 
-    public CancelledRunFinalizer(ObjectProvider<ResumeService> resumeServiceProvider,
+    public CancelledRunFinalizer(ObjectProvider<RecoveryCoordinator> coordinatorProvider,
                                  @Qualifier("aiResumeTrigger") Executor executor, AiProperties properties) {
-        this(resumeServiceProvider, executor, properties, null);
+        this(coordinatorProvider, executor, properties, null);
     }
 
     @Autowired
-    public CancelledRunFinalizer(ObjectProvider<ResumeService> resumeServiceProvider,
+    public CancelledRunFinalizer(ObjectProvider<RecoveryCoordinator> coordinatorProvider,
                                  @Qualifier("aiResumeTrigger") Executor executor, AiProperties properties,
                                  @Qualifier("aiCancelFinalizeRetryScheduler") ScheduledExecutorService retryExecutor) {
-        this.resumeServiceProvider = resumeServiceProvider;
+        this.coordinatorProvider = coordinatorProvider;
         this.executor = executor;
         this.properties = properties;
         if (retryExecutor == null) {
@@ -343,18 +318,18 @@ public class CancelledRunFinalizer {
     }
 
     private void runAttempt(String runId, String key, String cause, TenantUser identity) {
-        ResumeService service = this.resumeServiceProvider == null ? null
-                : this.resumeServiceProvider.getIfAvailable();
-        if (service == null) {
-            log.info("cancel finalize handoff abandoned runId={} (no resume service: degraded wiring without AI keys)", runId);
+        RecoveryCoordinator coordinator = this.coordinatorProvider == null ? null
+                : this.coordinatorProvider.getIfAvailable();
+        if (coordinator == null) {
+            log.info("cancel finalize handoff abandoned runId={} (no recovery coordinator: degraded wiring)", runId);
             finish(runId, key);
             return;
         }
-        ResumeService.CancelFinalize outcome;
+        RecoveryExecutionResult outcome;
         try {
             // 身份 = 交棒时刻从显式作用域抓到的 tenant/user（随任务携带），不在执行线程上读快照猜归属。
             try (RunIdentityScope.Scope ignored = RunIdentityScope.open(identity)) {
-                outcome = service.cancelConfirmed(runId);
+                outcome = coordinator.stop(runId);
             }
         } catch (RuntimeException ex) {
             log.warn("cancel finalize handoff execution failed runId={} cause={}", runId, cause, ex);
@@ -365,13 +340,13 @@ public class CancelledRunFinalizer {
             rescheduleOrGiveUp(runId, key, cause, false, identity);
             return;
         }
-        switch (outcome) {
-            case FINALIZED, ALREADY_TERMINAL, NO_RUN -> {
-                log.info("cancel finalize handoff completed runId={} outcome={} cause={}", runId, outcome, cause);
+        switch (outcome.outcome()) {
+            case "CANCELLED", "ALREADY_TERMINAL", "NOT_FOUND" -> {
+                log.info("cancel finalize handoff completed runId={} outcome={} cause={}", runId, outcome.outcome(), cause);
                 finish(runId, key);
             }
             // 租约在别的实例手里：不抢、不覆盖；按租约 TTL 之后再确认一次（holder 死了也能接管）。
-            case LEASE_HELD_ELSEWHERE -> rescheduleOrGiveUp(runId, key, cause, true, identity);
+            case "LEASE_HELD_ELSEWHERE" -> rescheduleOrGiveUp(runId, key, cause, true, identity);
             // 其余结局都表示"这拍没落定"：有界重试，绝不宣告完成，也不驱动。
             default -> rescheduleOrGiveUp(runId, key, cause, false, identity);
         }
@@ -391,7 +366,7 @@ public class CancelledRunFinalizer {
         if (max <= 0 || attempt > max) {
             finish(runId, key);
             log.error("cancel finalize not settled after {} handoffs runId={} cause={} (cancel "
-                    + "fact still in ai:cancel key; next cancel/resume/startup scan retriggers)", max, runId, cause);
+                    + "fact still in ai:cancel key; a later explicit stop may retry)", max, runId, cause);
             return;
         }
         reschedule(runId, key, cause, leaseHeldElsewhere ? leaseRetryDelay() : delayFor(attempt), identity);

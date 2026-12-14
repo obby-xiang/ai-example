@@ -20,8 +20,7 @@ const api = vi.hoisted(() => ({
   deleteHistory: vi.fn(),
   frontendToolResult: vi.fn(),
   confirm: vi.fn(),
-  getContext: vi.fn(),
-  resumeRun: vi.fn()
+  getContext: vi.fn()
 }))
 
 vi.mock('@/api/ai', () => ({ aiApi: api }))
@@ -235,13 +234,6 @@ describe('AI store 恢复与重试收口', () => {
     store.lastRoundOutcome = 'error'
     store.messages = [host]
     const calls: string[] = []
-    let finishResume: (() => void) | undefined
-    api.resumeRun.mockImplementation(() => {
-      calls.push('resume')
-      return new Promise((resolve) => {
-        finishResume = () => resolve({ resumed: true, historyComplete: true, reason: 'TRANSCRIPT_RECOVERED' })
-      })
-    })
     api.history.mockImplementation(async () => {
       calls.push('history')
       return {
@@ -266,21 +258,14 @@ describe('AI store 恢复与重试收口', () => {
     expect(host.errorCard).not.toBeNull()
     expect(store.lastRoundOutcome).toBe('error')
     await vi.waitFor(() => {
-      expect(calls).toEqual(['resume'])
-    })
-    expect(store.manualRecovery).toMatchObject({ reason: 'transcript-degraded' })
-    expect(host.transcriptDegraded).toBe(true)
-    expect(api.resumeRun).toHaveBeenCalledTimes(1)
-    finishResume?.()
-    await vi.waitFor(() => {
-      expect(calls).toEqual(['resume', 'history'])
+      expect(calls).toEqual(['history'])
     })
     await vi.waitFor(() => {
       expect(store.manualRecovery).toBeNull()
     })
 
-    expect(calls).toEqual(['resume', 'history'])
-    expect(api.resumeRun).toHaveBeenCalledWith('run-recovery')
+    expect(calls).toEqual(['history'])
+    expect(api.history).toHaveBeenCalledTimes(1)
     expect(store.messages.find((item) => item.runId === 'run-recovery')?.transcriptDegraded).toBeUndefined()
   })
 
@@ -290,10 +275,6 @@ describe('AI store 恢复与重试收口', () => {
     store.historyLoaded = true
     const host = historicalHost()
     store.messages = [host]
-    let finishResume: (() => void) | undefined
-    api.resumeRun.mockImplementation(() => new Promise((resolve) => {
-      finishResume = () => resolve({ resumed: false, historyComplete: false, reason: 'ALREADY_DONE' })
-    }))
     api.history.mockResolvedValue({
       sessionId: store.sessionId,
       count: 1,
@@ -312,15 +293,10 @@ describe('AI store 恢复与重试收口', () => {
     store.publishTranscriptDegradedRecovery()
     store.recoverTranscriptDegradedTerminal(host)
     await vi.waitFor(() => {
-      expect(api.resumeRun).toHaveBeenCalledTimes(1)
+      expect(api.history).toHaveBeenCalled()
     })
     expect(store.manualRecovery).toMatchObject({ reason: 'transcript-degraded' })
     expect(host.transcriptDegraded).toBe(true)
-    finishResume?.()
-    await vi.waitFor(() => {
-      expect(api.resumeRun).toHaveBeenCalledTimes(2)
-      expect(store.manualRecovery).toMatchObject({ reason: 'transcript-degraded' })
-    }, { timeout: 3000 })
 
     const degraded = store.messages.find((item) => item.runId === 'run-recovery')
     expect(degraded?.transcriptDegraded).toBe(true)

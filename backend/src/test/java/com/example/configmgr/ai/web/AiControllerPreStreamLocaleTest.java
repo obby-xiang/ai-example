@@ -12,7 +12,6 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SecurityEvents;
 import com.example.configmgr.ai.run.SseChatEmitter;
-import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.common.ErrorBodyFactory;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.common.WebI18nConfig;
@@ -79,7 +78,14 @@ class AiControllerPreStreamLocaleTest {
 
 	private final RedisAvailability redisAvailability = mock(RedisAvailability.class);
 
-	private final SessionGate sessionGate = mock(SessionGate.class);
+	private final com.example.configmgr.ai.fact.ConversationFactStore facts =
+			mock(com.example.configmgr.ai.fact.ConversationFactStore.class);
+
+	private final com.example.configmgr.ai.run.ClaimCoordinator claims =
+			mock(com.example.configmgr.ai.run.ClaimCoordinator.class);
+
+	private final com.example.configmgr.ai.run.ClaimToken claim = new com.example.configmgr.ai.run.ClaimToken(
+			"owner-locale", 1L, java.time.Instant.now().plusSeconds(60));
 
 	private final RunRegistry runRegistry = mock(RunRegistry.class);
 
@@ -319,13 +325,13 @@ class AiControllerPreStreamLocaleTest {
 		org.mockito.Mockito.doAnswer(invocation -> {
 			workerLanguage.set(ErrorBodyFactory.requestLocale().getLanguage());
 			return null;
-		}).when(this.chatService).chat(anyString(), any(AiChatRequest.class), any(SseChatEmitter.class));
+		}).when(this.chatService).chatWithContext(any(), any(AiChatRequest.class), any(SseChatEmitter.class));
 
 		// 语言级范围 `en`（M-3）：resolver → LocaleContextHolder（HTTP 线程）→ 控制器搬运 → 工作线程。
 		this.mockMvc.perform(chatRequest().header("Accept-Language", "en"))
 			.andExpect(status().isOk());
 
-		verify(this.chatService, timeout(2000)).chat(anyString(), any(AiChatRequest.class),
+		verify(this.chatService, timeout(2000)).chatWithContext(any(), any(AiChatRequest.class),
 				any(SseChatEmitter.class));
 		assertThat(workerLanguage.get()).as("工作线程必须看到 en（语言段即由它决定）").isEqualTo("en");
 	}
@@ -377,9 +383,8 @@ class AiControllerPreStreamLocaleTest {
 
 	private AiController controller(ThreadPoolTaskExecutor runExecutor) {
 		AiController built = new AiController(this.availability, providerOf(this.chatService),
-				providerOf((com.example.configmgr.ai.run.ResumeService) null),
-				providerOf((com.example.configmgr.ai.run.StartupResumeRunner) null), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), this.sessionGate, mock(ConfirmGate.class), mock(RunStore.class),
+				mock(ChatMemory.class),
+				mock(ChatMemoryRepository.class), mock(ConfirmGate.class), mock(RunStore.class),
 				this.runRegistry, mock(CancellationRegistry.class), this.redisAvailability, runExecutor,
 				this.properties, mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));
@@ -388,7 +393,10 @@ class AiControllerPreStreamLocaleTest {
 		ReflectionTestUtils.setField(built, "contextFieldGate", new ContextFieldGate());
 		ReflectionTestUtils.setField(built, "securityEvents", new SecurityEvents());
 		when(this.runRegistry.of(any())).thenReturn(this.out);
-		when(this.sessionGate.acquire(any(), any())).thenReturn(null);
+		ReflectionTestUtils.setField(built, "conversationFactStore", this.facts);
+		ReflectionTestUtils.setField(built, "claimCoordinator", this.claims);
+		when(this.claims.tryClaim(any())).thenReturn(java.util.Optional.of(this.claim));
+		when(this.claims.release(any(), any())).thenReturn(true);
 		return built;
 	}
 

@@ -11,7 +11,6 @@ import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
-import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -22,6 +21,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.time.Duration;
@@ -85,23 +85,24 @@ class AiControllerSseLifetimeTest {
 
 	@Test
 	void reattachEmitterAlsoHasNoTransportDeadline() {
+		String runId = com.example.configmgr.ai.run.TestRunIds.of("s-reattach", "reattach");
 		RunSnapshot snapshot = new RunSnapshot();
-		snapshot.setRunId("r-reattach");
+		snapshot.setRunId(runId);
 		snapshot.setSessionId("s-reattach");
 		snapshot.setTenantId(1L);
 		snapshot.setUserId(101L);
 		snapshot.setStatus(RunSnapshot.SUSPENDED);
-		when(this.runStore.get("r-reattach")).thenReturn(snapshot);
-		when(this.runRegistry.of("r-reattach")).thenReturn(this.out);
+		when(this.runStore.get(runId)).thenReturn(snapshot);
+		when(this.runRegistry.of(runId)).thenReturn(this.out);
 		// 回放源是字段注入（构造器签名不变）：入口先探测已落档序号，未注入即 NPE。
-		when(this.frameStore.lastSeqIfKnown("r-reattach")).thenReturn(OptionalLong.of(0L));
+		when(this.frameStore.lastSeqIfKnown(runId)).thenReturn(OptionalLong.of(0L));
 		// 控制器走回放+挂接的带状态出口（回放帧数/截断位由 ReplayResult 承载），替身也要给同一个出口。
 		when(this.out.replayAndAttachWithStatus(any(SseEmitter.class), any(), anyBoolean()))
 			.thenReturn(new SseChatEmitter.ReplayResult(0, false, false));
 
 		// 重挂是 HTTP 数据面入口：生产里必然带身份（无上下文时归属复核 fail-closed）
 		try (RequestContextUtils.SafeCloseable ignored = RequestContextUtils.useContext(1L, 101L)) {
-			ResponseEntity<?> response = this.controller.events("r-reattach", null);
+			ResponseEntity<?> response = this.controller.events(runId, null);
 
 			assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
 			assertThat(((SseEmitter) response.getBody()).getTimeout()).isEqualTo(-1L);
@@ -113,20 +114,27 @@ class AiControllerSseLifetimeTest {
 		when(availability.isAvailable()).thenReturn(true);
 		RedisAvailability redisAvailability = mock(RedisAvailability.class);
 		when(redisAvailability.isAvailable()).thenReturn(true);
-		SessionGate sessionGate = mock(SessionGate.class);
-		when(sessionGate.acquire(any(), any())).thenReturn(null);
 		when(this.runRegistry.of(any())).thenReturn(this.out);
 
 		AiController controller = new AiController(availability, providerOf(mock(ResilientChatService.class)),
-				providerOf((com.example.configmgr.ai.run.ResumeService) null),
-				providerOf((com.example.configmgr.ai.run.StartupResumeRunner) null), mock(ChatMemory.class),
-				mock(ChatMemoryRepository.class), sessionGate, mock(ConfirmGate.class), this.runStore, this.runRegistry,
+				mock(ChatMemory.class),
+				mock(ChatMemoryRepository.class), mock(ConfirmGate.class), this.runStore, this.runRegistry,
 				mock(CancellationRegistry.class), redisAvailability, mock(ThreadPoolTaskExecutor.class),
 				props, mock(Environment.class),
 				mock(com.example.configmgr.job.service.JobWatchdog.class));
 		// 批① 入口闸门是字段注入（构造器签名不变）：本类要过 chat() 的闸门，故灌入两个组件。
-		org.springframework.test.util.ReflectionTestUtils.setField(controller, "inputSanitizer",
+		ReflectionTestUtils.setField(controller, "inputSanitizer",
 				new com.example.configmgr.ai.gate.InputSanitizer());
+		com.example.configmgr.ai.fact.ConversationFactStore facts =
+				mock(com.example.configmgr.ai.fact.ConversationFactStore.class);
+		com.example.configmgr.ai.run.ClaimCoordinator claims =
+				mock(com.example.configmgr.ai.run.ClaimCoordinator.class);
+		ReflectionTestUtils.setField(controller, "conversationFactStore", facts);
+		ReflectionTestUtils.setField(controller, "claimCoordinator", claims);
+		when(claims.tryClaim(any())).thenReturn(java.util.Optional.of(
+				new com.example.configmgr.ai.run.ClaimToken("owner-sse", 1L,
+						java.time.Instant.now().plusSeconds(60))));
+		when(claims.release(any(), any())).thenReturn(true);
 		org.springframework.test.util.ReflectionTestUtils.setField(controller, "frameStore", this.frameStore);
 		return controller;
 	}

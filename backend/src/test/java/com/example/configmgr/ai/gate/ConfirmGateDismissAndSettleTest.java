@@ -6,7 +6,11 @@ import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.form.FormIssue;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.ClaimCoordinator;
+import com.example.configmgr.ai.run.ClaimToken;
 import com.example.configmgr.ai.run.PendingToolCall;
+import com.example.configmgr.ai.run.RecoveryCoordinator;
+import com.example.configmgr.ai.run.RecoveryExecutionResult;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
@@ -19,15 +23,21 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -72,6 +82,10 @@ class ConfirmGateDismissAndSettleTest {
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
+	private final ClaimCoordinator claimCoordinator = mock(ClaimCoordinator.class);
+
+	private final ClaimToken claimToken = new ClaimToken("owner-dismiss", 1L, Instant.now().plusSeconds(300));
+
 	private final ToolActivityBeacon beacon = new ToolActivityBeacon();
 
 	private final ConfirmGate gate = new ConfirmGate(this.store, this.registry, new AiProperties(), this.cancellations,
@@ -81,6 +95,9 @@ class ConfirmGateDismissAndSettleTest {
 	void seedPendingFrontendForm() {
 		// 真实 RunStore 每次 pending 读都是 Redis 反序列化出的新副本；替身默认返回同一引用，
 		// 会让 ConfirmGate 先改副本状态再 tryApplyDecision 时被替身误判为“已决”。
+		when(this.claimCoordinator.tryClaim(any())).thenReturn(Optional.of(this.claimToken));
+		when(this.claimCoordinator.release(anyString(), any(ClaimToken.class))).thenReturn(true);
+		this.gate.setClaimCoordinator(this.claimCoordinator);
 		this.store.setDeepCopyPending(true);
 		when(this.cancellations.cancelState(RUN_ID)).thenReturn(com.example.configmgr.ai.run.CancellationRegistry.CancelState.NOT_CANCELLED);
 		when(this.cancellations.onCancel(anyString(), any())).thenAnswer(invocation -> (AutoCloseable) () -> {
@@ -88,6 +105,7 @@ class ConfirmGateDismissAndSettleTest {
 		RunSnapshot snapshot = this.store.seedRun(RUN_ID, SESSION_ID);
 		snapshot.setTenantId(TENANT_ID);
 		snapshot.setUserId(USER_ID);
+		snapshot.setStatus(RunSnapshot.SUSPENDED);
 		this.store.save(snapshot);
 		this.store.putPending(RUN_ID, pendingForm());
 	}
@@ -115,6 +133,7 @@ class ConfirmGateDismissAndSettleTest {
 		});
 		ConfirmGate copied = new ConfirmGate(this.store, this.registry, new AiProperties(), this.cancellations,
 				this.beacon, guards);
+		copied.setClaimCoordinator(this.claimCoordinator);
 		guards.clear();
 
 		ConfirmGate.Submission rejected = GateCalls.submit(copied, RUN_ID, CALL_ID, "{}", "http-post", false);
@@ -123,15 +142,16 @@ class ConfirmGateDismissAndSettleTest {
 
 		ConfirmGate noGuards = new ConfirmGate(this.store, this.registry, new AiProperties(), this.cancellations,
 				this.beacon, null);
+		noGuards.setClaimCoordinator(this.claimCoordinator);
 		assertThat(GateCalls.submit(noGuards, RUN_ID, CALL_ID, "{}", "http-post", true).outcome())
 				.as("null 守卫表可正常走完一次回灌").isEqualTo(ConfirmGate.Outcome.ACCEPTED);
 	}
 
 	@Test
-	void dismissAfterLosingToAGuardlessWriterKeepsTheWrittenOutcomeAndEmitsNoFrame() {
+	void dismissAfterLosingToAnotherWriterKeepsTheWrittenOutcomeAndEmitsNoFrame() {
 		FrameWire wire = FrameWire.attachTo(this.out);
-		// LateWriterStore 在原子决策写入前模拟"不带 guard 的写者"把条目写成 REJECTED（超时收敛）
-		this.store.injectGuardlessWriter = true;
+		// LateWriterStore 在原子决策写入前模拟另一写者把条目写成 REJECTED 并留下 decided guard（超时收敛）
+		this.store.injectConcurrentWriter = true;
 		ConfirmGate.Submission submission = GateCalls.submit(this.gate, RUN_ID, CALL_ID, "{}", "http-post", true);
 
 		assertThat(submission.outcome()).as("抢 guard 之后复读发现已决 ⇒ 幂等拒绝").isEqualTo(ConfirmGate.Outcome.DUPLICATE);
@@ -197,6 +217,40 @@ class ConfirmGateDismissAndSettleTest {
 		assertThat(this.store.pendingRaw(RUN_ID, CALL_ID).getResultText()).isEqualTo("{\"a\":1}");
 	}
 
+	@Test
+	void duplicateWithFreshContinuationClaimDoesNotTriggerAnotherDrive() {
+		RecoveryCoordinator coordinator = mock(RecoveryCoordinator.class);
+		ReflectionTestUtils.setField(this.gate, "recoveryCoordinator", coordinator);
+		PendingToolCall settled = pendingForm();
+		settled.setStatus(PendingToolCall.FRONTEND_RESULT);
+		settled.setContinuationId("dispatch-1");
+		settled.setContinuationAtMs(System.currentTimeMillis());
+		this.store.putPending(RUN_ID, settled);
+
+		ConfirmGate.Submission duplicate = GateCalls.submit(this.gate, RUN_ID, CALL_ID, "{\"a\":1}", "http-post",
+				false, "ok");
+
+		assertThat(duplicate.outcome()).isEqualTo(ConfirmGate.Outcome.DUPLICATE);
+		verify(coordinator, never()).executeContinuation(anyString(), anyString(), any(), anyString());
+	}
+
+	@Test
+	void duplicateWithoutContinuationClaimStillTriggersRecovery() {
+		RecoveryCoordinator coordinator = mock(RecoveryCoordinator.class);
+		when(coordinator.executeContinuation(anyString(), anyString(), any(), anyString()))
+				.thenReturn(RecoveryExecutionResult.of("DISPATCHED", null, SESSION_ID, RUN_ID));
+		ReflectionTestUtils.setField(this.gate, "recoveryCoordinator", coordinator);
+		PendingToolCall settled = pendingForm();
+		settled.setStatus(PendingToolCall.FRONTEND_RESULT);
+		this.store.putPending(RUN_ID, settled);
+
+		ConfirmGate.Submission duplicate = GateCalls.submit(this.gate, RUN_ID, CALL_ID, "{\"a\":1}", "http-post",
+				false, "ok");
+
+		assertThat(duplicate.outcome()).isEqualTo(ConfirmGate.Outcome.DUPLICATE);
+		verify(coordinator).executeContinuation(eq(SESSION_ID), eq(RUN_ID), any(), anyString());
+	}
+
 	private static PendingToolCall pendingForm() {
 		PendingToolCall pending = new PendingToolCall();
 		pending.setToolCallId(CALL_ID);
@@ -239,27 +293,33 @@ class ConfirmGateDismissAndSettleTest {
 
 	}
 
-	/** 在"抢 guard 那一刻"注入一个不带 guard 的写者（模拟超时/取消侧先落库）。 */
+	/** 在决策写入前注入另一写者已落库的结局（含 decided guard；模拟超时/取消侧先落库）。 */
 	private static final class LateWriterStore extends InMemoryRunStore {
 
 		private final Set<String> injected = ConcurrentHashMap.newKeySet();
 
-		private volatile boolean injectGuardlessWriter;
+		private volatile boolean injectConcurrentWriter;
 
 		@Override
 		public DecisionClaim tryRecordDecision(String runId, String toolCallId, String status) {
-			injectGuardlessWriter(runId, toolCallId);
+			injectConcurrentWriter(runId, toolCallId);
 			return super.tryRecordDecision(runId, toolCallId, status);
 		}
 
 		@Override
 		public DecisionClaim tryApplyDecision(String runId, PendingToolCall pending) {
-			injectGuardlessWriter(runId, pending.getToolCallId());
-			return super.tryApplyDecision(runId, pending);
+			injectConcurrentWriter(runId, pending.getToolCallId());
+			DecisionClaim result = super.tryApplyDecision(runId, pending);
+			if (result.won()) {
+				return result;
+			}
+			// 替身按真实 store 口径返回已落库 guard：条目已决但没有 guard 时上层必须失败关闭。
+			String recorded = decisionOf(runId, pending.getToolCallId());
+			return recorded == null ? result : new DecisionClaim(false, recorded);
 		}
 
-		private void injectGuardlessWriter(String runId, String toolCallId) {
-			if (!this.injectGuardlessWriter || !this.injected.add(toolCallId)) {
+		private void injectConcurrentWriter(String runId, String toolCallId) {
+			if (!this.injectConcurrentWriter || !this.injected.add(toolCallId)) {
 				return;
 			}
 			PendingToolCall concurrent = pendingRaw(runId, toolCallId);
@@ -268,6 +328,8 @@ class ConfirmGateDismissAndSettleTest {
 				concurrent.setResolvedAtMs(System.currentTimeMillis());
 				concurrent.setResultText("另一写者写下的结局：超时收敛");
 				putPending(runId, concurrent);
+				// 另一写者已落库时必须同时留下 decided guard；无 guard 的 CLAIM_LOST 按不可用失败关闭。
+				super.tryRecordDecision(runId, toolCallId, PendingToolCall.REJECTED);
 			}
 		}
 

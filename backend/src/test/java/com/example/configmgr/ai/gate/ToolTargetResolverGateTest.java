@@ -211,7 +211,7 @@ class ToolTargetResolverGateTest {
 
 	/**
 	 * 批准不是执行授权：卡是"目标还在时"挂起的，批准前目标被删（E2E 里就是用例自己删 fixture），
-	 * 续跑结算（{@link SpToolCallingManager#resolvePending}，ResumeService 的唯一入口）必须再过一次
+	 * 续跑结算（{@link SpToolCallingManager#resolvePending}，RecoveryCoordinator 的执行入口）必须再过一次
 	 * F2 ⇒ {@code blocked/TARGET_INVALID}，且不认领、不记台账、不执行。
 	 *
 	 * <p>与 F1 的分工：F1 走的是**开卡前**的批次路径（预检 TARGET_CONSISTENT 先拦）；本条走的是
@@ -282,7 +282,7 @@ class ToolTargetResolverGateTest {
 	}
 
 	/**
-	 * 造一张"已批准、尚未执行"的确认门条目：正是 ResumeService 在用户点「批准」之后读到的那份状态
+	 * 造一张"已批准、尚未执行"的确认门条目：正是 RecoveryCoordinator 在用户点「批准」之后读到的那份状态
 	 * （{@code APPROVED} + {@code KIND_CONFIRM}）。写入待决表是必须的 —— 结算会读回同一条目。
 	 */
 	private PendingToolCall approvedPending(String toolName, String argumentsJson) {

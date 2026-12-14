@@ -4,18 +4,31 @@ import com.example.configmgr.ai.config.AiProperties;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.gate.SpToolCallingManager;
 import com.example.configmgr.ai.gate.SpToolCallingManagerTestFactory;
+import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.projection.ModelProjection;
+import com.example.configmgr.ai.projection.ProjectionMessage;
 import com.example.configmgr.ai.run.CancellationRegistry;
+import com.example.configmgr.ai.run.ClaimCoordinator;
+import com.example.configmgr.ai.run.ClaimToken;
+import com.example.configmgr.ai.run.FakeLeaseRedis;
+import com.example.configmgr.ai.run.FakeRenewScheduler;
 import com.example.configmgr.ai.run.FrameStore;
+import com.example.configmgr.ai.run.LeaseService;
 import com.example.configmgr.ai.run.PendingToolCall;
+import com.example.configmgr.ai.run.RecoveryCoordinator;
+import com.example.configmgr.ai.run.RecoveryExecutionResult;
+import com.example.configmgr.ai.run.RunParkedException;
+import com.example.configmgr.ai.run.RecoveryViewMapper;
 import com.example.configmgr.ai.run.ResilientChatService;
-import com.example.configmgr.ai.run.ResumeService;
 import com.example.configmgr.ai.run.RunParkedException;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
+import com.example.configmgr.ai.run.RunStore;
 import com.example.configmgr.ai.run.SseChatEmitter;
 import com.example.configmgr.ai.run.TestRunIds;
 import com.example.configmgr.ai.run.ToolActivityBeacon;
+import com.example.configmgr.ai.run.UiSnapshotTestWiring;
 import com.example.configmgr.ai.tool.AiContext;
 import com.example.configmgr.ai.tool.ToolMeta;
 import com.example.configmgr.ai.tool.ToolRegistry;
@@ -31,10 +44,12 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -42,7 +57,13 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -80,8 +101,36 @@ class FrontendResultToolStartConformanceTest {
 	/** 模拟"补发 start 之后、结局帧之前"的进程死亡：让下一次结局帧抛出。 */
 	private final AtomicInteger resultCrashes = new AtomicInteger();
 
+	private final AtomicReference<String> completionOutcome = new AtomicReference<>();
+
 	// 与生产存储同语义：pending 读出的是副本；否则 submit 的就地改写会先污染存储态，决策口误判 DUPLICATE。
-	private final InMemoryRunStore store = new InMemoryRunStore(true);
+	private final InMemoryRunStore store = new InMemoryRunStore(true) {
+		@Override
+		public void putPending(String runId, PendingToolCall pending,
+				com.example.configmgr.ai.run.ClaimToken claim) {
+			putPending(runId, pending);
+		}
+
+		@Override
+		public com.example.configmgr.ai.run.RunStore.DecisionClaim tryApplyDecision(String runId,
+				PendingToolCall pending, com.example.configmgr.ai.run.ClaimToken claim) {
+			return tryApplyDecision(runId, pending);
+		}
+
+		@Override
+		public com.example.configmgr.ai.run.RunStore.DecisionClaim tryRepairDecision(String runId,
+				PendingToolCall pending, String expectedGuard,
+				com.example.configmgr.ai.run.ClaimToken claim) {
+			return tryRepairDecision(runId, pending, expectedGuard);
+		}
+
+		@Override
+		public com.example.configmgr.ai.run.RunStore.DecisionClaim tryApplyClaimedFrontendResult(
+				String runId, PendingToolCall pending, String claimantId, String executionToken,
+				com.example.configmgr.ai.run.ClaimToken claim) {
+			return tryApplyDecision(runId, pending);
+		}
+	};
 
 	private final ObjectMapper mapper = com.example.configmgr.ai.config.AiJsonUtils.OBJECT_MAPPER;
 
@@ -189,11 +238,16 @@ class FrontendResultToolStartConformanceTest {
 
 	private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
 
+	private final ClaimCoordinator gateClaims = mock(ClaimCoordinator.class);
+
+	private final ClaimToken gateToken = new ClaimToken("gate-owner", 1L,
+			java.time.Instant.now().plusSeconds(60));
+
 	private ConfirmGate gate;
 
 	private SpToolCallingManager manager;
 
-	private ResumeService service;
+	private RecoveryCoordinator coordinator;
 
 	private com.example.configmgr.ai.tenant.RequestContextUtils.SafeCloseable identity;
 
@@ -248,11 +302,27 @@ class FrontendResultToolStartConformanceTest {
 	};
 		this.gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
 				List.of());
+		when(this.gateClaims.tryClaim(org.mockito.ArgumentMatchers.any(
+				com.example.configmgr.ai.run.ClaimRequest.class)))
+				.thenReturn(java.util.Optional.of(this.gateToken));
+		when(this.gateClaims.release(anyString(), any(ClaimToken.class))).thenReturn(true);
+		this.gate.setClaimCoordinator(this.gateClaims);
 		this.manager = SpToolCallingManagerTestFactory.create(this.store, this.registry, this.gate, this.toolRegistry, this.codec,
 				this.beacon, this.cancellations, new ToolResultLimiter(this.properties), List.of());
-		this.service = new ResumeService(this.store, this.registry, this.codec, this.chatService, this.manager,
-				this.taskExecutor, this.properties, this.cancellations,
-				new ToolResultLimiter(this.properties));
+		this.coordinator = realCoordinator(this.manager);
+		ReflectionTestUtils.setField(this.gate, "recoveryCoordinator", this.coordinator);
+		UiSnapshotTestWiring.stubProjection(this.chatService, new ModelProjection("SYSTEM",
+				List.of(new ProjectionMessage("user", "出一张筛选表单")), List.of()));
+		when(this.chatService.emitterFor(RUN_ID)).thenReturn(this.registry.of(RUN_ID));
+		doAnswer(invocation -> {
+			String runId = invocation.getArgument(0);
+			for (PendingToolCall pending : this.store.pendingsLenient(runId)) {
+				if (pending != null && pending.resolved()) {
+					this.manager.resolvePending(runId, prompt(), pending);
+				}
+			}
+			return null;
+		}).when(this.chatService).driveResumed(anyString(), anyString(), any(AiContext.class), any(), any());
 		doAnswer(invocation -> {
 			invocation.getArgument(0, Runnable.class).run();
 			return null;
@@ -294,7 +364,8 @@ class FrontendResultToolStartConformanceTest {
 			.as("挂起公告仍先于工具帧")
 			.isLessThan(indexOf(events, "tool_start", CALL_ID));
 
-		assertThat(this.service.resume(RUN_ID).outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+		assertThat(continueRun().outcome()).isEqualTo("DISPATCHED");
+		assertThat(this.completionOutcome.get()).as("真实完成回调").isEqualTo("CONTINUED");
 		List<Map<String, Object>> afterResume = this.store.events(RUN_ID);
 		assertThat(countOf(afterResume, "tool_start", CALL_ID)).as("续跑不得重复补发").isEqualTo(1);
 		assertThat(countOf(afterResume, "frontend_tool_result", CALL_ID)).as("续跑不重发结局帧").isEqualTo(1);
@@ -356,7 +427,7 @@ class FrontendResultToolStartConformanceTest {
 		assertThat(submitResult().outcome()).as("决策已落库 ⇒ 重复回灌按幂等处理")
 			.isEqualTo(ConfirmGate.Outcome.DUPLICATE);
 
-		assertThat(this.service.resume(RUN_ID).outcome()).isEqualTo(ResumeService.Outcome.ACCEPTED);
+		verify(this.chatService).driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any(), any());
 		List<Map<String, Object>> events = this.store.events(RUN_ID);
 		assertThat(countOf(events, "tool_start", CALL_ID)).as("重复回灌 + 续跑都不得重复补发").isEqualTo(1);
 		assertThat(countOf(events, "frontend_tool_result", CALL_ID))
@@ -364,7 +435,114 @@ class FrontendResultToolStartConformanceTest {
 			.isZero();
 	}
 
+	/**
+	 * dismiss 落库并发帧后必须由端点自身触发真实续跑（模型消费 FRONTEND_CANCELLED），
+	 * 不得依赖等待线程或测试手工调用 {@code executeContinuation}。
+	 */
+	@Test
+	void dismissTriggersRealContinuationAfterClaimRelease() {
+		parkKeepingToolStart();
+
+		ConfirmGate.Submission submission = this.gate.submitFrontendResult(RUN_ID, CALL_ID, null, "http-post",
+				true, null, null);
+
+		assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+		assertThat(this.store.pending(RUN_ID, CALL_ID).getStatus())
+			.isEqualTo(PendingToolCall.FRONTEND_CANCELLED);
+		verify(this.chatService).driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any(), any());
+		assertThat(countOf(this.store.events(RUN_ID), "frontend_tool_result", CALL_ID))
+			.as("dismiss 自身一帧；续跑不得重发").isEqualTo(1);
+	}
+
+	/**
+	 * 决策 guard 已被别的写者持有（pending 仍是 PENDING 的 WAL 半状态）：收敛为 FRONTEND_CANCELLED
+	 * 也必须由端点补触发 continuation，不能只返回 DUPLICATE 后无人消费。
+	 */
+	@Test
+	void convergedDecidedCancellationAlsoTriggersContinuation() {
+		parkKeepingToolStart();
+		assertThat(this.store.tryRecordDecision(RUN_ID, CALL_ID, PendingToolCall.FRONTEND_CANCELLED).won())
+			.as("fixture 前提：另一写者的 decided guard 已落库").isTrue();
+
+		ConfirmGate.Submission submission = submitResult();
+
+		assertThat(submission.outcome()).isEqualTo(ConfirmGate.Outcome.DUPLICATE);
+		assertThat(this.store.pending(RUN_ID, CALL_ID).getStatus())
+			.isEqualTo(PendingToolCall.FRONTEND_CANCELLED);
+		verify(this.chatService).driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any(), any());
+	}
+
+	/**
+	 * 第一次真实 continuation 已 PARKED 到新卡后，重复旧结果只能 DUPLICATE，不得再次进入模型。
+	 */
+	@Test
+	void duplicateAfterParkedContinuationDoesNotRedriveTheModel() {
+		parkKeepingToolStart();
+		doThrow(new RunParkedException(RUN_ID, CALL_ID, PendingToolCall.KIND_FRONTEND))
+			.when(this.chatService).driveResumed(anyString(), anyString(), any(AiContext.class), any(), any());
+
+		assertThat(submitResult().outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+		verify(this.chatService, times(1)).driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any(),
+				any());
+
+		ConfirmGate.Submission duplicate = submitResult();
+
+		assertThat(duplicate.outcome()).isEqualTo(ConfirmGate.Outcome.DUPLICATE);
+		verify(this.chatService, times(1)).driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any(),
+				any());
+	}
+
+	/**
+	 * 第一次 continuation 已 PARKED 后把活跃认领推进到 stale 之外，重复旧结果仍不得再驱动模型。
+	 */
+	@Test
+	void duplicateAfterParkedContinuationBeyondStaleWindowStillDoesNotRedriveModel() {
+		parkKeepingToolStart();
+		doThrow(new RunParkedException(RUN_ID, CALL_ID, PendingToolCall.KIND_FRONTEND))
+			.when(this.chatService).driveResumed(anyString(), anyString(), any(AiContext.class), any(), any());
+
+		assertThat(submitResult().outcome()).isEqualTo(ConfirmGate.Outcome.ACCEPTED);
+		verify(this.chatService, times(1)).driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any(),
+				any());
+
+		PendingToolCall parked = this.store.pendingRaw(RUN_ID, CALL_ID);
+		parked.setContinuationAtMs(System.currentTimeMillis() - 61_000L);
+		this.store.putPending(RUN_ID, parked);
+
+		ConfirmGate.Submission duplicate = submitResult();
+
+		assertThat(duplicate.outcome()).isEqualTo(ConfirmGate.Outcome.DUPLICATE);
+		verify(this.chatService, times(1)).driveResumed(eq(RUN_ID), eq(SESSION_ID), any(AiContext.class), any(),
+				any());
+	}
+
 	// ── 辅助 ────────────────────────────────────────────────────────────────
+
+	private RecoveryExecutionResult continueRun() {
+		this.completionOutcome.set(null);
+		this.coordinator.setDriveCompletionListener((conversationId, completedRunId, tenantId, userId, cause,
+				dispatchId, outcome) -> this.completionOutcome.set(outcome));
+		return this.coordinator.executeContinuation(SESSION_ID, RUN_ID,
+				RecoveryCoordinator.ContinuationCause.FRONTEND_RESULT, "dispatch-conformance");
+	}
+
+	private RecoveryCoordinator realCoordinator(SpToolCallingManager tools) {
+		FakeLeaseRedis leaseRedis = new FakeLeaseRedis();
+		LeaseService leases = new LeaseService(leaseRedis.redis, this.properties, new FakeRenewScheduler(), "inst-c");
+		ConversationFactStore facts = mock(ConversationFactStore.class);
+		when(facts.ownerAccess(SESSION_ID)).thenReturn(ConversationFactStore.OwnerAccess.OWNED);
+		ClaimCoordinator claims = new ClaimCoordinator(leases, facts, System::currentTimeMillis);
+		RunStore runs = spy(this.store);
+		doReturn(true).when(runs).isWritePermitted(anyString(), any(ClaimToken.class), anyString());
+		doReturn(null).when(runs).registerExecutionContext(any());
+		doNothing().when(runs).clearExecutionContext(anyString(), any());
+		RecoveryCoordinator real = new RecoveryCoordinator(facts, runs, new RecoveryViewMapper(),
+				RecoveryViewMapper.NO_RESULT_VIEW, claims, tools, this.chatService);
+		real.setDriveExecutor(Runnable::run);
+		real.setDriveCompletionListener((conversationId, completedRunId, tenantId, userId, cause, dispatchId,
+				outcome) -> this.completionOutcome.set(outcome));
+		return real;
+	}
 
 	private ConfirmGate.Submission submitResult() {
 		return this.gate.submitFrontendResult(RUN_ID, CALL_ID, "{\"keyword\":\"E2E\"}", "http-post", false, null, null);

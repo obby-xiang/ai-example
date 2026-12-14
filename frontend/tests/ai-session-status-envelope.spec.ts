@@ -83,8 +83,8 @@ describe('sessionStatus 信封', () => {
         const { default: AiPanel } = await import('@/components/AiPanel/AiPanel.vue')
         api.health.mockResolvedValue({
             available: true, code: 'OK', model: 'm', baseUrl: 'b', memoryBackend: 'redis', sessionTtl: '1h',
-            frontendToolTimeoutSeconds: 120, suspendPoolSize: 4, activeSuspendGates: 0, heldSessions: 0,
-            sessionLockRenewals: 0, resumeOnStartup: false, instanceId: 'i', checkedAt: '2026-01-01T00:00:00Z'
+            frontendToolTimeoutSeconds: 120, suspendPoolSize: 4, heldSessions: 0,
+            sessionLockRenewals: 0, instanceId: 'i', checkedAt: '2026-01-01T00:00:00Z'
         })
         api.history.mockResolvedValue({ sessionId: '7001', count: 0, messages: [] })
         api.runsCurrent.mockResolvedValue({ found: false, runId: null, awaitingExternal: false, pendingEntries: [] })

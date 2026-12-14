@@ -6,7 +6,7 @@ import com.example.configmgr.ai.conformance.InMemoryRunStore;
 import com.example.configmgr.ai.memory.MessageJsonCodec;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.PendingToolCall;
-import com.example.configmgr.ai.run.ResumeService;
+import com.example.configmgr.ai.run.RecoveryCoordinator;
 import com.example.configmgr.ai.run.RunParkedException;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
@@ -26,7 +26,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
-import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Duration;
 import java.util.List;
@@ -37,6 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
@@ -91,12 +92,11 @@ class ParkedFrontendExpiryTest {
 
 	private final ToolRegistry toolRegistry = mock(ToolRegistry.class);
 
-	private final ResumeService resumeService = mock(ResumeService.class);
+	private final RecoveryCoordinator recoveryCoordinator = mock(RecoveryCoordinator.class);
 
 	private final AiProperties properties = new AiProperties();
 
 	@BeforeEach
-	@SuppressWarnings("unchecked")
 	void setUp() {
 		this.properties.getPark().setEnabled(true);
 		this.properties.getHitl().setFrontendToolTimeout(Duration.ofSeconds(1));
@@ -107,10 +107,9 @@ class ParkedFrontendExpiryTest {
 		when(this.toolRegistry.isContextMatched(anyString(), any(AiContext.class))).thenReturn(true);
 		when(this.toolRegistry.channelOf("navigate_to")).thenReturn(ToolMeta.Channel.FRONTEND);
 		when(this.toolRegistry.riskOf("navigate_to")).thenReturn(ToolMeta.RiskLevel.READ);
-		ObjectProvider<ResumeService> provider = mock(ObjectProvider.class);
-		when(provider.getIfAvailable()).thenReturn(this.resumeService);
 		ConfirmGate gate = new ConfirmGate(this.store, this.registry, this.properties, this.cancellations, this.beacon,
-				List.of(), provider, Runnable::run, null, ToolExecutionExecutors.retryScheduler());
+				List.of(), Runnable::run, null, ToolExecutionExecutors.retryScheduler());
+		ReflectionTestUtils.setField(gate, "recoveryCoordinator", this.recoveryCoordinator);
 		SpToolCallingManager manager = new SpToolCallingManager(this.store, this.registry, gate, this.toolRegistry,
 				mock(MessageJsonCodec.class), this.beacon, this.cancellations, new ToolResultLimiter(this.properties),
 				List.of(), null, null, null, null, this.properties,
@@ -143,7 +142,8 @@ class ParkedFrontendExpiryTest {
 		assertThat(this.store.get(RUN_ID).getStatus()).as("派发不改变快照状态（驱动方负责翻 RUNNING）")
 			.isEqualTo(RunSnapshot.SUSPENDED);
 		// 到期是系统裁决：条目已收敛，这一轮必须继续收尾（E2E S-09 的"轮次继续到 done"）
-		verify(this.resumeService, timeout(3000)).resume(RUN_ID);
+		verify(this.recoveryCoordinator, timeout(3000)).executeContinuation(eq(SESSION_ID), eq(RUN_ID),
+				eq(RecoveryCoordinator.ContinuationCause.FRONTEND_TIMEOUT), anyString());
 	}
 
 	// ── 辅助 ────────────────────────────────────────────────────────────────

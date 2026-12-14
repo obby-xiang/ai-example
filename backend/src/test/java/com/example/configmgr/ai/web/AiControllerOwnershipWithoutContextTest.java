@@ -6,13 +6,11 @@ import com.example.configmgr.ai.config.RedisAvailability;
 import com.example.configmgr.ai.gate.ConfirmGate;
 import com.example.configmgr.ai.run.CancellationRegistry;
 import com.example.configmgr.ai.run.ResilientChatService;
-import com.example.configmgr.ai.run.ResumeService;
+import com.example.configmgr.ai.run.RunQueryService;
 import com.example.configmgr.ai.run.RunRegistry;
 import com.example.configmgr.ai.run.RunSnapshot;
 import com.example.configmgr.ai.run.RunStore;
-import com.example.configmgr.ai.run.StartupResumeRunner;
 import com.example.configmgr.ai.run.TestRunIds;
-import com.example.configmgr.ai.session.SessionGate;
 import com.example.configmgr.ai.tenant.RunIdentityScope;
 import com.example.configmgr.common.ErrorCodes;
 import com.example.configmgr.job.service.JobWatchdog;
@@ -63,23 +61,23 @@ class AiControllerOwnershipWithoutContextTest {
 
 	private final CancellationRegistry cancellations = mock(CancellationRegistry.class);
 
-	private final ResumeService resumeService = mock(ResumeService.class);
+	private final RunQueryService queryService = mock(RunQueryService.class);
 
 	private MockMvc mvc;
 
 	@BeforeEach
 	void setUp() {
 		when(this.store.instanceId()).thenReturn("test-instance");
-		when(this.resumeService.describe(RUN_ID)).thenReturn(Map.of("exists", true, "runId", RUN_ID));
+		when(this.queryService.describe(RUN_ID)).thenReturn(Map.of("exists", true, "runId", RUN_ID));
 		when(this.cancellations.status(RUN_ID)).thenReturn(Map.of());
 		when(this.cancellations.cancel(RUN_ID, "test-instance"))
 			.thenReturn(new CancellationRegistry.CancelResult(true, false, RUN_ID));
 		AiController controller = new AiController(mock(AiAvailability.class),
-				providerOf((ResilientChatService) null), providerOf(this.resumeService),
-				providerOf((StartupResumeRunner) null), mock(ChatMemory.class), mock(ChatMemoryRepository.class),
-				mock(SessionGate.class), mock(ConfirmGate.class), this.store, mock(RunRegistry.class),
+				providerOf((ResilientChatService) null), mock(ChatMemory.class), mock(ChatMemoryRepository.class),
+				mock(ConfirmGate.class), this.store, mock(RunRegistry.class),
 				this.cancellations, mock(RedisAvailability.class), mock(ThreadPoolTaskExecutor.class),
 				new AiProperties(), mock(Environment.class), mock(JobWatchdog.class));
+		org.springframework.test.util.ReflectionTestUtils.setField(controller, "runQueryService", this.queryService);
 		this.mvc = com.example.configmgr.testutil.AiJsonMockMvc.standaloneSetup(controller).build();
 	}
 
@@ -94,7 +92,7 @@ class AiControllerOwnershipWithoutContextTest {
 		}
 
 		verify(this.store, never()).get(anyString());
-		verify(this.resumeService, never()).describe(anyString());
+		verify(this.queryService, never()).describe(anyString());
 	}
 
 	@Test

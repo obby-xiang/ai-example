@@ -3,23 +3,43 @@ package com.example.configmgr.ai.run;
 import com.example.configmgr.ai.fact.ConversationFactStore;
 import com.example.configmgr.ai.fact.ConversationSnapshot;
 import com.example.configmgr.ai.fact.FactAccessException;
+import com.example.configmgr.ai.fact.MessageFact;
+import com.example.configmgr.ai.fact.PartFact;
 import com.example.configmgr.ai.fact.PendingCardFact;
 import com.example.configmgr.ai.fact.PendingStatus;
+import com.example.configmgr.ai.fact.TurnFact;
+import com.example.configmgr.ai.gate.SpToolCallingManager;
+import com.example.configmgr.ai.memory.MessageJsonCodec;
+import com.example.configmgr.ai.projection.ModelProjection;
 import com.example.configmgr.ai.tenant.RequestContextUtils;
 import com.example.configmgr.ai.tenant.TenantUser;
+import com.example.configmgr.ai.tool.AiContext;
+import com.example.configmgr.ai.tool.ToolOutcome;
 import com.example.configmgr.common.AiStateUnavailableException;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.dao.DataAccessException;
 import org.springframework.lang.Nullable;
 
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.function.Predicate;
 
 /**
- * B3a 只读恢复协调器：{@code resume} 只读重建消息、现场与待决卡，并按命令做版本/陈旧卡校验；
- * 永不 touch、claim、写事实、创建 run/作业或调用工具。副作用入口（execute/stop/expire）不在本批。
+ * 恢复协调器：{@code resume} 只读重建消息、现场与待决卡；{@code execute} 处理 APPROVE/REJECT/CANCEL，
+ * {@code executeContinuation} 处理前端结果/超时，{@code stop}/{@code expire} 收敛终态与卡。
+ * 所有写入先取会话 claim，并按卡、原 turn、旧 run 与（APPROVE）新 run 的完整事实收口。
  */
 @Slf4j
 public class RecoveryCoordinator {
@@ -34,28 +54,82 @@ public class RecoveryCoordinator {
 
     private final RecoveryViewMapper mapper;
 
-    public RecoveryCoordinator(ConversationFactStore facts, RunStore runs, RecoveryViewMapper mapper) {
-        this.facts = facts;
-        this.runs = runs;
-        this.mapper = mapper;
+    private final RecoveryViewMapper.ResultViewResolver resultViewResolver;
+
+    private final ClaimCoordinator claims;
+
+    private final SpToolCallingManager tools;
+
+    private final ResilientChatService chat;
+
+    /**
+     * 实际驱动使用的有界执行器（生产注入 {@code aiRunExecutor}；未注入时同步回退，供单测）。
+     */
+    private Executor driveExecutor;
+
+    private volatile DriveCompletionListener driveCompletionListener;
+
+    public void setDriveCompletionListener(DriveCompletionListener listener) {
+        this.driveCompletionListener = listener;
     }
 
     /**
-     * 只读恢复：{@code cmd == null} 为纯展示；非 null 只校验版本与陈旧卡，不执行。
+     * 异步完成后的订阅清理（可选）。
+     */
+    private RunRegistry runRegistry;
+
+    private static final int DRIVE_MAX_ATTEMPTS = 2;
+
+    /**
+     * continuation 只允许两个来源；其它刷新/重连/历史路径不得调用。
+     */
+    public enum ContinuationCause {
+        FRONTEND_RESULT,
+        FRONTEND_TIMEOUT
+    }
+
+    /**
+     * 异步驱动真实完成回调（在 cleanupDrive 且 claim 释放后调用）；由 ConfirmGate 注册。
+     */
+    public interface DriveCompletionListener {
+        void onDriveCompleted(String conversationId, String runId, Long tenantId, Long userId,
+                              ContinuationCause cause, String dispatchId, String outcome);
+    }
+
+    public RecoveryCoordinator(ConversationFactStore facts, RunStore runs, RecoveryViewMapper mapper,
+                               RecoveryViewMapper.ResultViewResolver resultViewResolver) {
+        this(facts, runs, mapper, resultViewResolver, null, null, null);
+    }
+
+    public RecoveryCoordinator(ConversationFactStore facts, RunStore runs, RecoveryViewMapper mapper,
+                               RecoveryViewMapper.ResultViewResolver resultViewResolver,
+                               ClaimCoordinator claims, SpToolCallingManager tools, ResilientChatService chat) {
+        this.facts = facts;
+        this.runs = runs;
+        this.mapper = mapper;
+        this.resultViewResolver = resultViewResolver == null
+                ? RecoveryViewMapper.NO_RESULT_VIEW : resultViewResolver;
+        this.claims = claims;
+        this.tools = tools;
+        this.chat = chat;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDriveExecutor(
+            @org.springframework.beans.factory.annotation.Qualifier("aiRunExecutor") Executor driveExecutor) {
+        this.driveExecutor = driveExecutor;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRunRegistry(RunRegistry runRegistry) {
+        this.runRegistry = runRegistry;
+    }
+
+    /**
+     * 只读恢复：先校验 run，再读 B1 事实；{@code cmd == null} 为纯展示，非 null 只校验版本与陈旧卡，不执行。
      */
     public RecoveryView resume(String conversationId, String runId, @Nullable ResumeCommand cmd) {
         if (StringUtils.isBlank(conversationId) || StringUtils.isBlank(runId)) {
-            return notFound(conversationId, runId);
-        }
-        ConversationSnapshot factsSnapshot;
-        try {
-            factsSnapshot = this.facts.load(conversationId);
-        } catch (FactAccessException ex) {
-            return accessFailure(conversationId, runId, ex);
-        } catch (DataAccessException | AiStateUnavailableException ex) {
-            return unavailableAndWarn(conversationId, runId, "load", ex);
-        }
-        if (!factsSnapshot.exists()) {
             return notFound(conversationId, runId);
         }
         RunSnapshot run;
@@ -66,6 +140,22 @@ public class RecoveryCoordinator {
         }
         if (run == null || !Objects.equals(conversationId, run.getSessionId()) || !isOwnedByCurrentIdentity(run)) {
             return notFound(conversationId, runId);
+        }
+        ConversationSnapshot factsSnapshot;
+        try {
+            factsSnapshot = this.facts.load(conversationId);
+        } catch (FactAccessException ex) {
+            if (ex.reason() == FactAccessException.Reason.NOT_FOUND) {
+                return isTerminal(run) ? unavailable(conversationId, runId)
+                        : readyWithoutFacts(conversationId, runId, run);
+            }
+            return accessFailure(conversationId, runId, ex);
+        } catch (DataAccessException | AiStateUnavailableException ex) {
+            return unavailableAndWarn(conversationId, runId, "load", ex);
+        }
+        if (!factsSnapshot.exists() || factsSnapshot.turns().isEmpty()) {
+            return isTerminal(run) ? unavailable(conversationId, runId)
+                    : readyWithoutFacts(conversationId, runId, run);
         }
         List<PendingCardFact> cardFacts;
         try {
@@ -78,6 +168,1423 @@ public class RecoveryCoordinator {
         return render(conversationId, runId, cmd, factsSnapshot, run, cardFacts);
     }
 
+    private RecoveryView readyWithoutFacts(String conversationId, String runId, RunSnapshot run) {
+        return new RecoveryView(RecoveryOutcome.READY, null, conversationId, runId, 0L,
+                List.of(), sceneOf(run, null), List.of());
+    }
+
+    /**
+     * 执行一张卡的显式决策（B3d-f 核心）：先做卡/版本/run 归属校验并取会话 claim，
+     * 再在组合写门（run lease + claim）下结算；无论成功失败 finally 释放 claim。
+     */
+    public RecoveryExecutionResult execute(String conversationId, String runId, ResumeCommand cmd) {
+        ExecutePreflight preflight = preflightExecute(conversationId, runId, cmd);
+        if (preflight.failure() != null) {
+            return preflight.failure();
+        }
+        RunSnapshot run = preflight.run();
+        PendingCardFact card = preflight.card();
+        Optional<ClaimToken> acquired;
+        try {
+            acquired = acquireClaim(conversationId, runId);
+        } catch (AiStateUnavailableException ex) {
+            log.warn("recovery claim unavailable conversationId={} runId={}", conversationId, runId, ex);
+            return RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId);
+        }
+        if (acquired.isEmpty()) {
+            return RecoveryExecutionResult.of("CLAIM_HELD", null, conversationId, runId);
+        }
+        ClaimToken claim = acquired.get();
+        boolean asyncOwned = false;
+        try {
+            this.runs.registerExecutionContext(
+                    new RunExecutionContext(conversationId, runId, run.getTurnId(), claim));
+            ClaimedResult claimed = executeWithClaim(conversationId, runId, run, card, cmd, claim);
+            asyncOwned = claimed.asyncOwned();
+            return claimed.result();
+        } finally {
+            clearExecutionContext(runId, claim);
+            if (!asyncOwned) {
+                releaseClaim(conversationId, claim);
+            }
+        }
+    }
+
+    private ExecutePreflight preflightExecute(String conversationId, String runId, ResumeCommand cmd) {
+        if (!hasRequiredCollaborators()) {
+            return new ExecutePreflight(null, null,
+                    RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId));
+        }
+        if (StringUtils.isAnyBlank(conversationId, runId) || cmd == null) {
+            return new ExecutePreflight(null, null,
+                    RecoveryExecutionResult.of("NOT_FOUND", null, conversationId, runId));
+        }
+        RunLoad loaded = loadOwnedRun(conversationId, runId);
+        if (loaded.failure() != null) {
+            return new ExecutePreflight(null, null, loaded.failure());
+        }
+        RunSnapshot run = loaded.run();
+        if (run == null) {
+            return new ExecutePreflight(null, null,
+                    RecoveryExecutionResult.of("NOT_FOUND", null, conversationId, runId));
+        }
+        CardLookup lookup = lookupCard(conversationId, runId, cmd);
+        if (lookup.failure() != null) {
+            return new ExecutePreflight(run, null, lookup.failure());
+        }
+        PendingCardFact card = lookup.card();
+        if (card == null || !Objects.equals(runId, card.runId())) {
+            return new ExecutePreflight(run, null,
+                    RecoveryExecutionResult.of("STALE_CARD", CODE_CARD_REASK_REQUIRED, conversationId, runId));
+        }
+        if (card.status() != PendingStatus.PENDING && cmd.decision() == ResumeDecision.CANCEL) {
+            return new ExecutePreflight(run, card, alreadySettled(conversationId, runId, cmd, card));
+        }
+        if (card.version() != cmd.expectedVersion()) {
+            return new ExecutePreflight(run, card,
+                    RecoveryExecutionResult.of("VERSION_MISMATCH", CODE_SCENE_CHANGED, conversationId, runId));
+        }
+        return new ExecutePreflight(run, card, null);
+    }
+
+    private record ExecutePreflight(RunSnapshot run, PendingCardFact card, RecoveryExecutionResult failure) {
+    }
+
+    private record ClaimedResult(RecoveryExecutionResult result, boolean asyncOwned) {
+    }
+
+    private CardLookup lookupCard(String conversationId, String runId, ResumeCommand cmd) {
+        try {
+            PendingCardFact card = this.facts.listPendingFacts(conversationId).stream()
+                    .filter(item -> Objects.equals(cmd.cardId(), item.cardId()))
+                    .findFirst().orElse(null);
+            return new CardLookup(card, null);
+        } catch (FactAccessException ex) {
+            return new CardLookup(null, accessExecutionFailure(conversationId, runId, ex));
+        } catch (DataAccessException | AiStateUnavailableException ex) {
+            log.warn("recovery execute card list failed conversationId={} runId={}", conversationId, runId, ex);
+            return new CardLookup(null, RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId));
+        }
+    }
+
+    private ClaimedResult executeWithClaim(String conversationId, String runId, RunSnapshot run,
+                                           PendingCardFact card, ResumeCommand cmd, ClaimToken claim) {
+        try {
+            if (!this.runs.isWritePermitted(runId, claim, "recovery execute")) {
+                return new ClaimedResult(
+                        RecoveryExecutionResult.of("UNAVAILABLE", "WRITE_GATE_REJECTED", conversationId, runId),
+                        false);
+            }
+            return switch (cmd.decision()) {
+                case APPROVE -> approve(conversationId, runId, run, card, cmd, claim);
+                case REJECT -> new ClaimedResult(reject(conversationId, runId, run, card, cmd, claim), false);
+                case CANCEL -> new ClaimedResult(cancel(conversationId, runId, run, card, claim), false);
+            };
+        } catch (FactAccessException ex) {
+            return new ClaimedResult(accessExecutionFailure(conversationId, runId, ex), false);
+        } catch (DataAccessException | AiStateUnavailableException ex) {
+            log.warn("recovery execute failed conversationId={} runId={}", conversationId, runId, ex);
+            return new ClaimedResult(RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId), false);
+        }
+    }
+
+    private record CardLookup(PendingCardFact card, RecoveryExecutionResult failure) {
+    }
+
+    /**
+     * 严格读取待决条目：读失败（Redis/状态不可用）→ UNAVAILABLE；只有返回 null 才是"确定缺失"，
+     * 由调用方映射 NOT_FOUND。APPROVE/REJECT 共用同一口径。
+     */
+    private PendingRead loadPending(String conversationId, String runId, String toolCallId, String action) {
+        try {
+            return new PendingRead(this.runs.pending(runId, toolCallId), null);
+        } catch (DataAccessException | AiStateUnavailableException ex) {
+            log.warn("recovery {} pending read failed conversationId={} runId={}", action, conversationId, runId, ex);
+            return new PendingRead(null,
+                    RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId));
+        }
+    }
+
+    private record PendingRead(@Nullable PendingToolCall pending, @Nullable RecoveryExecutionResult failure) {
+    }
+
+    /**
+     * 决策前统一校验：APPROVE 仅接受 PENDING/APPROVED，REJECT 仅接受 PENDING/REJECTED。
+     * 必须在任何 completeness 早退与落定写之前调用，冲突时不产生任何读写。
+     */
+    private RecoveryExecutionResult pendingDecisionConflict(String conversationId, String runId,
+                                                            PendingToolCall pending, String action,
+                                                            String sameOutcome) {
+        String status = pending.getStatus();
+        if (Objects.equals(PendingToolCall.PENDING, status) || Objects.equals(sameOutcome, status)) {
+            return null;
+        }
+        log.warn("recovery {} rejected: pending status conflicts runId={} status={}", action, runId, status);
+        return RecoveryExecutionResult.of("CONFLICT", "DECISION_CONFLICT", conversationId, runId);
+    }
+
+    /**
+     * 输入校验未能确认（SpTool 把异常收敛成 {@code blocked/PRECHECK_UNAVAILABLE}）时，批准不得推进：
+     * 卡保持 PENDING、旧 run 保持原状、不创建也不驱动新 run，结果按不可用返回。
+     */
+    private static boolean isInputVerificationUnavailable(PendingToolCall pending) {
+        return Objects.equals(ToolOutcome.CODE_PRECHECK_UNAVAILABLE, pending.effectiveCode());
+    }
+
+    /**
+     * 非 HTTP continuation：仅前端结果/超时两个来源；同步只做持久化受理与有界派发并返回
+     * {@code DISPATCHED}；真实 {@code CONTINUED/PARKED/CONSUME_UNAVAILABLE/UNAVAILABLE} 由异步 drive
+     * 完成后经 {@link DriveCompletionListener} 回调（携带完整身份与本次 dispatchId）；claim 由本方法自己的
+     * finally（未转异步）或异步 {@code cleanupDrive} 释放。
+     */
+    public RecoveryExecutionResult executeContinuation(String conversationId, String runId,
+                                                       ContinuationCause cause, String dispatchId) {
+        return executeContinuation(conversationId, runId, cause, dispatchId, false);
+    }
+
+    /**
+     * 带补写资格的同 dispatch 恢复：只有上一拍明确 {@code CONTINUED/PARKED} 且 post-drive consume 失败
+     * 才允许 {@code repairEligible=true}；drive 自身失败触发的 UNKNOWN 重试必须保持 {@code false}，
+     * 不得仅凭 started 记录补写 consumed 或报告 REPAIRED。
+     */
+    public RecoveryExecutionResult executeContinuation(String conversationId, String runId,
+                                                       ContinuationCause cause, String dispatchId,
+                                                       boolean repairEligible) {
+        RunLoad loaded = continuationPreflight(conversationId, runId, cause, dispatchId);
+        if (loaded.failure() != null) {
+            return loaded.failure();
+        }
+        RunSnapshot run = loaded.run();
+        Optional<ClaimToken> acquired;
+        try {
+            acquired = acquireClaim(conversationId, runId);
+        } catch (AiStateUnavailableException ex) {
+            log.warn("recovery claim unavailable conversationId={} runId={} cause={}", conversationId, runId,
+                    cause, ex);
+            return RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId);
+        }
+        if (acquired.isEmpty()) {
+            return RecoveryExecutionResult.of("CLAIM_HELD", null, conversationId, runId);
+        }
+        ClaimToken claim = acquired.get();
+        boolean asyncOwned = false;
+        try {
+            if (!this.runs.isWritePermitted(runId, claim, "recovery continuation")) {
+                return RecoveryExecutionResult.of("UNAVAILABLE", "WRITE_GATE_REJECTED", conversationId, runId);
+            }
+            String outcome = "DISPATCHED";
+            RunExecutionContext context = new RunExecutionContext(conversationId, runId, run.getTurnId(), claim);
+            this.runs.registerExecutionContext(context);
+            boolean dispatched = dispatchContinuationDriveAsync(context, conversationId, run, cause, dispatchId,
+                    repairEligible);
+            if (!dispatched) {
+                clearExecutionContext(runId, claim);
+                return RecoveryExecutionResult.of("UNAVAILABLE", "DRIVE_EXECUTOR_UNAVAILABLE", conversationId, runId);
+            }
+            asyncOwned = true;
+            return new RecoveryExecutionResult(outcome, null, conversationId, runId, null, null, null);
+        } catch (DataAccessException | AiStateUnavailableException ex) {
+            log.warn("recovery continuation failed conversationId={} runId={} cause={}",
+                    conversationId, runId, cause, ex);
+            return RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId);
+        } finally {
+            if (!asyncOwned) {
+                releaseClaim(conversationId, claim);
+            }
+        }
+    }
+
+    /**
+     * continuation 的只读前置：协作者、入参、归属读取与终态判定；返回的 failure 直接作为结果出口。
+     */
+    private RunLoad continuationPreflight(String conversationId, String runId, ContinuationCause cause,
+                                          String dispatchId) {
+        if (!hasRequiredCollaborators()) {
+            return new RunLoad(null, RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId));
+        }
+        if (StringUtils.isAnyBlank(conversationId, runId, dispatchId) || cause == null) {
+            return new RunLoad(null, RecoveryExecutionResult.of("NOT_FOUND", null, conversationId, runId));
+        }
+        RunLoad loaded = loadOwnedRun(conversationId, runId);
+        if (loaded.failure() != null) {
+            return loaded;
+        }
+        RunSnapshot run = loaded.run();
+        if (run == null) {
+            return new RunLoad(null, RecoveryExecutionResult.of("NOT_FOUND", null, conversationId, runId));
+        }
+        if (RunSnapshot.isTerminal(run.getStatus())) {
+            return new RunLoad(null,
+                    RecoveryExecutionResult.of("ALREADY_TERMINAL", run.getStatus(), conversationId, runId));
+        }
+        if (!Objects.equals(RunSnapshot.SUSPENDED, run.getStatus())) {
+            return new RunLoad(null,
+                    RecoveryExecutionResult.of("NOT_SUSPENDED", run.getStatus(), conversationId, runId));
+        }
+        return loaded;
+    }
+
+    private ClaimedResult approve(String conversationId, String runId, RunSnapshot run,
+                                  PendingCardFact card, ResumeCommand cmd, ClaimToken claim) {
+        PendingRead read = loadPending(conversationId, runId, card.toolCallId(), "approve");
+        if (read.failure() != null) {
+            return new ClaimedResult(read.failure(), false);
+        }
+        PendingToolCall pending = read.pending();
+        if (pending == null) {
+            return new ClaimedResult(RecoveryExecutionResult.of("NOT_FOUND", null, conversationId, runId), false);
+        }
+        RecoveryExecutionResult conflict = pendingDecisionConflict(conversationId, runId, pending, "approve",
+                PendingToolCall.APPROVED);
+        if (conflict != null) {
+            return new ClaimedResult(conflict, false);
+        }
+        String newRunId = newRunIdFor(conversationId, runId, card.cardId());
+        boolean oldSettled = isOldSettlementComplete(conversationId, runId, run, card);
+        if (oldSettled && isApproveComplete(conversationId, runId, run, card)) {
+            return new ClaimedResult(alreadySettled(conversationId, runId, null, card), false);
+        }
+        if (!oldSettled) {
+            RecoveryExecutionResult failure = settleApprove(conversationId, runId, run, pending, cmd, card, claim);
+            if (failure != null) {
+                return new ClaimedResult(failure, false);
+            }
+        }
+        return dispatchApprovedNewRun(conversationId, runId, run, card, newRunId, claim);
+    }
+
+    /**
+     * 批准的一次性结算：决策 guard → 工具解析（输入校验）→ 旧 turn/卡/旧 run 落定。
+     * 返回非 null 即失败出口，调用方不得再创建或驱动新 run。
+     */
+    private RecoveryExecutionResult settleApprove(String conversationId, String runId, RunSnapshot run,
+                                                  PendingToolCall pending, ResumeCommand cmd,
+                                                  PendingCardFact card, ClaimToken claim) {
+        RecoveryExecutionResult failure = applyApproveDecision(conversationId, runId, pending, claim);
+        if (failure != null) {
+            return failure;
+        }
+        String result;
+        try {
+            result = this.tools.resolvePending(runId, this.tools.recoveryPrompt(runId, run.getRequestText()), pending,
+                    cmd.input());
+        } catch (RunParkedException | StreamViolationException ex) {
+            // 挂起/流违规是控制信号，不是输入校验失败：原样上抛，不得折叠成 UNAVAILABLE。
+            throw ex;
+        } catch (RuntimeException ex) {
+            log.warn("recovery approve tool resolution failed conversationId={} runId={}",
+                    conversationId, runId, ex);
+            return RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId);
+        }
+        if (isInputVerificationUnavailable(pending)) {
+            log.warn("recovery approve input verification unavailable conversationId={} runId={} code={}",
+                    conversationId, runId, pending.effectiveCode());
+            return RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId);
+        }
+        return persistApprove(conversationId, runId, run, pending, result, card, claim);
+    }
+
+    /**
+     * 批准后的同 turn 新 run：先注册上下文再创建；事实不完整或派发失败一律清理上下文并 UNAVAILABLE。
+     */
+    private ClaimedResult dispatchApprovedNewRun(String conversationId, String runId, RunSnapshot run,
+                                                 PendingCardFact card, String newRunId, ClaimToken claim) {
+        RunExecutionContext newContext = new RunExecutionContext(conversationId, newRunId,
+                run.getTurnId(), claim);
+        try {
+            this.runs.registerExecutionContext(newContext);
+            RunSnapshot newRun = createOrLoadSameTurnRun(run, newRunId);
+            if (!newRunFactsComplete(conversationId, newRunId, run.getTurnId(), newRun)) {
+                log.warn("recovery approved new run facts incomplete conversationId={} runId={} newRunId={}",
+                        conversationId, runId, newRunId);
+                clearExecutionContext(newRunId, claim);
+                return new ClaimedResult(
+                        RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId), false);
+            }
+            boolean dispatched = dispatchDriveAsync(newContext, conversationId, newRun);
+            if (!dispatched) {
+                clearExecutionContext(newRunId, claim);
+                return new ClaimedResult(
+                        RecoveryExecutionResult.of("UNAVAILABLE", "DRIVE_EXECUTOR_UNAVAILABLE", conversationId, runId),
+                        false);
+            }
+            return new ClaimedResult(new RecoveryExecutionResult("APPROVED", null, conversationId, runId, newRunId,
+                    card.cardId(), PendingStatus.APPROVED), true);
+        } catch (RuntimeException ex) {
+            // 新上下文注册后任一步失败都要清掉它；旧上下文与 claim 由 execute 的 finally 收口（只释放一次）。
+            clearExecutionContext(newRunId, claim);
+            throw ex;
+        }
+    }
+
+    private boolean isOldSettlementComplete(String conversationId, String runId, RunSnapshot run,
+                                            PendingCardFact card) {
+        try {
+            RunSnapshot old = this.runs.get(runId);
+            return card.status() == PendingStatus.APPROVED && old != null
+                    && Objects.equals(RunSnapshot.DONE, old.getStatus())
+                    && hasTargetToolResult(conversationId, run.getTurnId(), card.toolCallId());
+        } catch (RuntimeException ex) {
+            log.warn("recovery old settlement completeness check failed conversationId={} runId={}",
+                    conversationId, runId, ex);
+            return false;
+        }
+    }
+
+    /**
+     * 触发线程只做持久化结算与有界派发；实际 drive 交到注入的有界执行器，claim/上下文/订阅
+     * 清理在异步完成时做。未注入执行器或执行器饱和时返回 false（fail-closed）。
+     */
+    private boolean dispatchDriveAsync(RunExecutionContext context, String conversationId, RunSnapshot run) {
+        return dispatchDriveAsync(context, conversationId, run, false);
+    }
+
+    private boolean dispatchDriveAsync(RunExecutionContext context, String conversationId, RunSnapshot run,
+                                       boolean requireSuspended) {
+        Executor executor = this.driveExecutor;
+        if (executor == null) {
+            log.warn("recovery drive executor unavailable conversationId={} runId={}", conversationId,
+                    context.runId());
+            return false;
+        }
+        Runnable task = () -> {
+            try {
+                driveWithRetry(conversationId, context, run, requireSuspended);
+            } finally {
+                cleanupDrive(conversationId, context);
+            }
+        };
+        try {
+            executor.execute(task);
+            return true;
+        } catch (RejectedExecutionException ex) {
+            log.warn("recovery drive executor saturated conversationId={} runId={}", conversationId,
+                    context.runId(), ex);
+            clearExecutionContext(context.runId(), context.claimToken());
+            return false;
+        }
+    }
+
+    private boolean dispatchContinuationDriveAsync(RunExecutionContext context, String conversationId,
+                                                   RunSnapshot run, ContinuationCause cause, String dispatchId,
+                                                   boolean repairEligible) {
+        Executor executor = this.driveExecutor;
+        if (executor == null) {
+            log.warn("recovery drive executor unavailable conversationId={} runId={}", conversationId,
+                    context.runId());
+            return false;
+        }
+        Runnable task = () -> {
+            String outcome;
+            try {
+                outcome = claimAndDriveContinuation(context, conversationId, run, dispatchId, repairEligible);
+            } catch (RuntimeException ex) {
+                log.warn("recovery continuation drive crashed conversationId={} runId={}", conversationId,
+                        context.runId(), ex);
+                outcome = "UNAVAILABLE";
+            } finally {
+                cleanupDrive(conversationId, context);
+            }
+            notifyDriveCompleted(conversationId, context, run, cause, dispatchId, outcome);
+        };
+        try {
+            executor.execute(task);
+            return true;
+        } catch (RejectedExecutionException ex) {
+            log.warn("recovery drive executor saturated conversationId={} runId={}", conversationId,
+                    context.runId(), ex);
+            clearExecutionContext(context.runId(), context.claimToken());
+            return false;
+        }
+    }
+
+    /**
+     * 首次实际续跑前认领所有待消费的前端结局；只记录本 dispatch 实际赢得的条目、外来 fresh 活跃认领
+     * 与已消费条目。只有外来活跃认领（或全部已消费）且本 dispatch 零新消费权时不驱动；
+     * 旧 consumed 与新未消费并存时仍续跑新条目。成功/PARKED 按 dispatchId 原子写 consumed，
+     * 失败（UNAVAILABLE/NOT_SUSPENDED）只释放本 dispatch 的活跃认领。
+     */
+    private String claimAndDriveContinuation(RunExecutionContext context, String conversationId,
+                                             RunSnapshot run, String dispatchId, boolean repairEligible) {
+        ContinuationClaimScan scan = claimContinuationEntries(context.runId(), dispatchId, context.claimToken());
+        if (scan.failure() != null) {
+            releaseContinuationEntries(context.runId(), dispatchId);
+            return scan.failure();
+        }
+        String gate = preDriveRepairOrSkip(context.runId(), dispatchId, scan, repairEligible);
+        if (gate != null) {
+            return gate;
+        }
+        if (scan.won() > 0 && !startDriveGate(context, dispatchId, scan.wonToolCallIds())) {
+            return "UNAVAILABLE";
+        }
+        return driveAndConsume(context, conversationId, run, dispatchId, scan.wonToolCallIds());
+    }
+
+    /**
+     * 驱动前判定：只有具备补写资格（上一拍明确 CONTINUED/PARKED 且仅 consume 失败）时才补写本 dispatch
+     * 已 started 的条目；无资格时保持 UNKNOWN，不得 consume、不得驱动、不得报告 ALREADY_CLAIMED。
+     * 补写失败同样返回 CONSUME_UNAVAILABLE 以保留下一次补写资格；再处理零新权出口。
+     */
+    private String preDriveRepairOrSkip(String runId, String dispatchId, ContinuationClaimScan scan,
+                                        boolean repairEligible) {
+        boolean repaired = false;
+        if (!scan.ownStartedToolCallIds().isEmpty()) {
+            if (!repairEligible) {
+                log.warn("recovery continuation repair not eligible runId={} dispatchId={} (drive outcome unknown; "
+                        + "keeping entries non-claimable without consume or redrive)", runId, dispatchId);
+                return "UNAVAILABLE";
+            }
+            if (!consumeContinuationEntries(runId, scan.ownStartedToolCallIds(), dispatchId)) {
+                log.warn("recovery continuation repair incomplete runId={} dispatchId={} (reporting "
+                        + "CONSUME_UNAVAILABLE; started gate keeps entries non-claimable)", runId, dispatchId);
+                return "CONSUME_UNAVAILABLE";
+            }
+            repaired = true;
+        }
+        if (scan.won() > 0) {
+            return null;
+        }
+        if (repaired) {
+            log.info("recovery continuation repaired previously started entries runId={} dispatchId={}",
+                    runId, dispatchId);
+            return "REPAIRED";
+        }
+        if (scan.foreignActive() > 0 || scan.consumed() > 0) {
+            log.warn("recovery continuation claim skipped: no new consumption right runId={} dispatchId={} "
+                            + "foreignActive={} consumed={}", runId, dispatchId, scan.foreignActive(),
+                    scan.consumed());
+            return "ALREADY_CLAIMED";
+        }
+        return null;
+    }
+
+    private boolean startDriveGate(RunExecutionContext context, String dispatchId, List<String> wonToolCallIds) {
+        RunStore.ContinuationStart start = this.runs.startContinuation(context.runId(), wonToolCallIds,
+                dispatchId, System.currentTimeMillis(), context.claimToken());
+        if (start.isStarted()) {
+            return true;
+        }
+        log.warn("recovery continuation start gate refused runId={} dispatchId={} outcome={}",
+                context.runId(), dispatchId, start.outcome());
+        releaseContinuationEntries(context.runId(), dispatchId);
+        return false;
+    }
+
+    private String driveAndConsume(RunExecutionContext context, String conversationId, RunSnapshot run,
+                                   String dispatchId, List<String> wonToolCallIds) {
+        String outcome;
+        try {
+            outcome = driveWithRetry(conversationId, context, run, true);
+        } catch (RuntimeException ex) {
+            log.warn("recovery continuation drive failed conversationId={} runId={}", conversationId,
+                    context.runId(), ex);
+            outcome = "UNAVAILABLE";
+        }
+        if (isConsumedContinuationOutcome(outcome)) {
+            if (!consumeContinuationEntries(context.runId(), wonToolCallIds, dispatchId)) {
+                log.warn("recovery continuation consume incomplete runId={} dispatchId={} (reporting "
+                                + "CONSUME_UNAVAILABLE; started gate keeps entries non-claimable)", context.runId(),
+                        dispatchId);
+                return "CONSUME_UNAVAILABLE";
+            }
+        } else if (isUnconsumedContinuationOutcome(outcome)) {
+            releaseContinuationEntries(context.runId(), dispatchId);
+        }
+        return outcome;
+    }
+
+    private record ContinuationClaimScan(int won, int foreignActive, int consumed, List<String> wonToolCallIds,
+                                         List<String> ownStartedToolCallIds, String failure) {
+    }
+
+    /**
+     * 对 FRONTEND_RESULT/FRONTEND_CANCELLED 条目分类：已消费、本 dispatch 已 started（待补写）、
+     * 外来 started/活跃认领、可认领；可认领的逐一原子认领，任一脚本失败即失败出口
+     * （调用方释放本 dispatch 已取得的认领）。
+     */
+    private ContinuationClaimScan claimContinuationEntries(String runId, String dispatchId, ClaimToken claim) {
+        List<PendingToolCall> entries;
+        try {
+            entries = this.runs.pendings(runId);
+        } catch (RuntimeException ex) {
+            log.warn("recovery continuation pending read failed runId={}", runId, ex);
+            return new ContinuationClaimScan(0, 0, 0, List.of(), List.of(), "UNAVAILABLE");
+        }
+        long now = System.currentTimeMillis();
+        ScanAccumulator acc = new ScanAccumulator();
+        for (PendingToolCall pending : entries) {
+            if (!isDecisionFrontendStatus(pending.getStatus())) {
+                continue;
+            }
+            String failure = classifyOrClaimEntry(runId, dispatchId, now, claim, pending, acc);
+            if (failure != null) {
+                return acc.scan(failure);
+            }
+        }
+        return acc.scan(null);
+    }
+
+    private static boolean isDecisionFrontendStatus(String status) {
+        return Objects.equals(PendingToolCall.FRONTEND_RESULT, status)
+                || Objects.equals(PendingToolCall.FRONTEND_CANCELLED, status);
+    }
+
+    private static final class ScanAccumulator {
+
+        private int foreignActive;
+
+        private int consumed;
+
+        private final List<String> wonIds = new ArrayList<>();
+
+        private final List<String> ownStartedIds = new ArrayList<>();
+
+        private ContinuationClaimScan scan(String failure) {
+            return new ContinuationClaimScan(this.wonIds.size(), this.foreignActive, this.consumed,
+                    List.copyOf(this.wonIds), List.copyOf(this.ownStartedIds), failure);
+        }
+    }
+
+    private String classifyOrClaimEntry(String runId, String dispatchId, long now, ClaimToken claim,
+                                        PendingToolCall pending, ScanAccumulator acc) {
+        if (pending.isContinuationConsumed()) {
+            acc.consumed++;
+            return null;
+        }
+        if (pending.hasContinuationStarted()) {
+            if (Objects.equals(dispatchId, pending.getContinuationStartedId())) {
+                acc.ownStartedIds.add(pending.getToolCallId());
+            } else {
+                acc.foreignActive++;
+            }
+            return null;
+        }
+        if (Objects.equals(dispatchId, pending.getContinuationId())) {
+            // 本 dispatch 之前已取得的活跃认领（同一 dispatch 重试/补写）：直接视为本批赢得条目。
+            acc.wonIds.add(pending.getToolCallId());
+            return null;
+        }
+        if (!pending.isContinuationClaimable(now, RunStore.CONTINUATION_STALE_MS)) {
+            acc.foreignActive++;
+            return null;
+        }
+        RunStore.ContinuationClaim claimed = this.runs.claimContinuation(runId, pending.getToolCallId(),
+                dispatchId, now, claim);
+        switch (claimed.outcome()) {
+            case WON -> acc.wonIds.add(pending.getToolCallId());
+            case CONSUMED -> acc.consumed++;
+            case STARTED, ALREADY_CLAIMED -> acc.foreignActive++;
+            default -> {
+                log.warn("recovery continuation claim refused runId={} toolCallId={} dispatchId={} outcome={}",
+                        runId, pending.getToolCallId(), dispatchId, claimed.outcome());
+                return "UNAVAILABLE";
+            }
+        }
+        return null;
+    }
+
+    private boolean consumeContinuationEntries(String runId, List<String> toolCallIds, String dispatchId) {
+        long now = System.currentTimeMillis();
+        boolean allConsumed = true;
+        for (String toolCallId : toolCallIds) {
+            try {
+                if (!this.runs.consumeContinuation(runId, toolCallId, dispatchId, now)) {
+                    allConsumed = false;
+                    log.warn("recovery continuation consume refused runId={} toolCallId={} dispatchId={}", runId,
+                            toolCallId, dispatchId);
+                }
+            } catch (RuntimeException ex) {
+                allConsumed = false;
+                log.warn("recovery continuation consume failed runId={} toolCallId={} dispatchId={}", runId,
+                        toolCallId, dispatchId, ex);
+            }
+        }
+        return allConsumed;
+    }
+
+    private void releaseContinuationEntries(String runId, String dispatchId) {
+        try {
+            for (PendingToolCall pending : this.runs.pendings(runId)) {
+                if (Objects.equals(dispatchId, pending.getContinuationId())
+                        && !this.runs.releaseContinuation(runId, pending.getToolCallId(), dispatchId)) {
+                    log.warn("recovery continuation claim release refused runId={} toolCallId={} dispatchId={}",
+                            runId, pending.getToolCallId(), dispatchId);
+                }
+            }
+        } catch (RuntimeException ex) {
+            log.warn("recovery continuation claim release read failed runId={} dispatchId={}", runId,
+                    dispatchId, ex);
+        }
+    }
+
+    private static boolean isConsumedContinuationOutcome(String outcome) {
+        return Strings.CS.equals("CONTINUED", outcome) || Strings.CS.equals("PARKED", outcome);
+    }
+
+    private static boolean isUnconsumedContinuationOutcome(String outcome) {
+        return Strings.CS.equals("UNAVAILABLE", outcome) || Strings.CS.equals("NOT_SUSPENDED", outcome);
+    }
+
+    private void notifyDriveCompleted(String conversationId, RunExecutionContext context, RunSnapshot run,
+                                      ContinuationCause cause, String dispatchId, String outcome) {
+        DriveCompletionListener listener = this.driveCompletionListener;
+        String runId = context.runId();
+        if (listener == null) {
+            log.warn("recovery drive completed without listener conversationId={} runId={} cause={} outcome={}",
+                    conversationId, runId, cause, outcome);
+            return;
+        }
+        try {
+            listener.onDriveCompleted(conversationId, runId, run.getTenantId(), run.getUserId(), cause,
+                    dispatchId, outcome);
+        } catch (RuntimeException ex) {
+            log.warn("recovery drive completion listener failed conversationId={} runId={} cause={} outcome={}",
+                    conversationId, runId, cause, outcome, ex);
+        }
+    }
+
+    /**
+     * 有界重试：续跑来源（{@code requireSuspended}）在每次尝试前都复核权威快照仍为 SUSPENDED；
+     * 人工等待（{@link RunParkedException}）是正常控制信号，直接返回不重试不告警；
+     * 其它失败最多 {@value #DRIVE_MAX_ATTEMPTS} 次并在末次告警。
+     *
+     * @return 真实结局：CONTINUED / PARKED / NOT_SUSPENDED / UNAVAILABLE
+     */
+    private String driveWithRetry(String conversationId, RunExecutionContext context, RunSnapshot run,
+                                  boolean requireSuspended) {
+        for (int attempt = 1; attempt <= DRIVE_MAX_ATTEMPTS; attempt++) {
+            if (requireSuspended && !isSuspendedForDrive(conversationId, context.runId())) {
+                return "NOT_SUSPENDED";
+            }
+            try {
+                driveRun(conversationId, context.runId(), run);
+                return "CONTINUED";
+            } catch (RunParkedException parked) {
+                if (log.isDebugEnabled()) {
+                    log.debug("recovery drive parked conversationId={} runId={} toolCallId={} kind={}",
+                            conversationId, context.runId(), parked.toolCallId(), parked.kind());
+                }
+                return "PARKED";
+            } catch (RuntimeException ex) {
+                if (attempt >= DRIVE_MAX_ATTEMPTS) {
+                    log.warn("recovery drive failed after {} bounded attempts conversationId={} runId={}",
+                            DRIVE_MAX_ATTEMPTS, conversationId, context.runId(), ex);
+                    return "UNAVAILABLE";
+                }
+                log.warn("recovery drive failed; retrying within bounded executor conversationId={} runId={}",
+                        conversationId, context.runId(), ex);
+            }
+        }
+        return "UNAVAILABLE";
+    }
+
+    /**
+     * 续跑驱动的状态前置：只接受权威快照仍为 SUSPENDED。读不出或已被推进为其它状态一律不驱动
+     * （不可重试；SUSPENDED 前置由 ConfirmGate 的另一组检查先行保障）。
+     */
+    private boolean isSuspendedForDrive(String conversationId, String runId) {
+        RunSnapshot current;
+        try {
+            current = this.runs.get(runId);
+        } catch (RuntimeException ex) {
+            log.warn("recovery drive status read failed conversationId={} runId={}", conversationId, runId, ex);
+            return false;
+        }
+        if (current != null && Objects.equals(RunSnapshot.SUSPENDED, current.getStatus())) {
+            return true;
+        }
+        log.warn("recovery drive skipped: run is not suspended conversationId={} runId={} status={}",
+                conversationId, runId, current == null ? null : current.getStatus());
+        return false;
+    }
+
+    /**
+     * 异步任务收口：执行上下文、订阅、claim 逐项清理，各自失败只 WARN 不阻断后续。
+     */
+    private void cleanupDrive(String conversationId, RunExecutionContext context) {
+        try {
+            this.runs.clearExecutionContext(context.runId(), context.claimToken());
+        } catch (RuntimeException ex) {
+            log.warn("recovery execution context cleanup failed runId={}", context.runId(), ex);
+        }
+        try {
+            if (this.runRegistry != null) {
+                this.runRegistry.close(context.runId());
+            }
+        } catch (RuntimeException ex) {
+            log.warn("recovery registry cleanup failed runId={}", context.runId(), ex);
+        }
+        releaseClaim(conversationId, context.claimToken());
+    }
+
+    private void clearExecutionContext(String runId, ClaimToken claim) {
+        try {
+            this.runs.clearExecutionContext(runId, claim);
+        } catch (RuntimeException ex) {
+            log.warn("recovery execution context cleanup failed runId={}", runId, ex);
+        }
+    }
+
+    private void releaseClaim(String conversationId, ClaimToken claim) {
+        if (this.claims == null) {
+            return;
+        }
+        try {
+            this.claims.release(conversationId, claim);
+        } catch (RuntimeException ex) {
+            log.warn("recovery claim release failed conversationId={}", conversationId, ex);
+        }
+    }
+
+    private RecoveryExecutionResult applyApproveDecision(String conversationId, String runId,
+                                                         PendingToolCall pending, ClaimToken claim) {
+        pending.setStatus(PendingToolCall.APPROVED);
+        pending.setResolvedAtMs(System.currentTimeMillis());
+        try {
+            RunStore.DecisionClaim decision = this.runs.tryApplyDecision(runId, pending, claim);
+            if (decision == null) {
+                log.warn("recovery approve decision result unavailable runId={}", runId);
+                return RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId);
+            }
+            if (!decision.won() && !Strings.CS.startsWith(
+                    StringUtils.defaultString(decision.recorded()), PendingToolCall.APPROVED)) {
+                log.warn("recovery approve decision guard holds another outcome runId={} recorded={}",
+                        runId, decision.recorded());
+                return RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId);
+            }
+            return null;
+        } catch (RuntimeException ex) {
+            log.warn("recovery approve decision write failed runId={}", runId, ex);
+            return RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId);
+        }
+    }
+
+    private RecoveryExecutionResult persistApprove(String conversationId, String runId, RunSnapshot run,
+                                                   PendingToolCall pending, String result,
+                                                   PendingCardFact card, ClaimToken claim) {
+        try {
+            persistSettledTurn(run, pending, result, claim);
+            if (card.status() != PendingStatus.APPROVED) {
+                closeCard(conversationId, card.cardId(), PendingStatus.APPROVED, card.version(), claim);
+            }
+            return persistTerminal(run, claim, conversationId, runId, RunSnapshot.DONE);
+        } catch (FactAccessException | DataAccessException | AiStateUnavailableException ex) {
+            log.warn("recovery approve persistence failed conversationId={} runId={}", conversationId, runId, ex);
+            return RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId);
+        }
+    }
+
+    private RecoveryExecutionResult reject(String conversationId, String runId, RunSnapshot run,
+                                           PendingCardFact card, ResumeCommand cmd, ClaimToken claim) {
+        PendingRead read = loadPending(conversationId, runId, card.toolCallId(), "reject");
+        if (read.failure() != null) {
+            return read.failure();
+        }
+        PendingToolCall pending = read.pending();
+        if (pending == null) {
+            return RecoveryExecutionResult.of("NOT_FOUND", null, conversationId, runId);
+        }
+        RecoveryExecutionResult conflict = pendingDecisionConflict(conversationId, runId, pending, "reject",
+                PendingToolCall.REJECTED);
+        if (conflict != null) {
+            return conflict;
+        }
+        if (isRejectComplete(conversationId, runId, card)) {
+            RecoveryExecutionResult frameFailure = archiveRejectDone(runId, run, conversationId);
+            if (frameFailure != null) {
+                return frameFailure;
+            }
+            return alreadySettled(conversationId, runId, null, card);
+        }
+        RecoveryExecutionResult decisionFailure = applyRejectDecision(conversationId, runId, pending, cmd, claim);
+        if (decisionFailure != null) {
+            return decisionFailure;
+        }
+        String result = this.tools.resolvePending(runId, this.tools.recoveryPrompt(runId, run.getRequestText()), pending);
+        try {
+            persistSettledTurn(run, pending, result, claim);
+            if (card.status() != PendingStatus.REJECTED) {
+                closeCard(conversationId, card.cardId(), PendingStatus.REJECTED, card.version(), claim);
+            }
+            RecoveryExecutionResult persisted = persistTerminal(run, claim, conversationId, runId,
+                    RunSnapshot.DONE);
+            if (persisted != null) {
+                return persisted;
+            }
+            RecoveryExecutionResult frameFailure = archiveRejectDone(runId, run, conversationId);
+            if (frameFailure != null) {
+                return frameFailure;
+            }
+        } catch (FactAccessException | DataAccessException | AiStateUnavailableException ex) {
+            log.warn("recovery reject persistence failed conversationId={} runId={}", conversationId, runId, ex);
+            return RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId);
+        }
+        return new RecoveryExecutionResult("REJECTED", null, conversationId, runId, null,
+                card.cardId(), PendingStatus.REJECTED);
+    }
+
+    /**
+     * REJECT 的 done 终帧补齐：extra 至少 userStopped=false/cancelled=false；只接受
+     * APPENDED/TERMINAL_IDEMPOTENT。emitter 缺失或获取异常返回 EMITTER_UNAVAILABLE；
+     * 终帧未归档或发射异常返回 TERMINAL_NOT_ARCHIVED；两者都是 UNAVAILABLE 且不外抛。
+     */
+    private RecoveryExecutionResult archiveRejectDone(String runId, RunSnapshot run, String conversationId) {
+        if (this.chat == null) {
+            return RecoveryExecutionResult.of("UNAVAILABLE", "EMITTER_UNAVAILABLE", conversationId, runId);
+        }
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put("userStopped", false);
+        extra.put("cancelled", false);
+        SseChatEmitter out;
+        try {
+            out = this.chat.emitterFor(runId);
+        } catch (RuntimeException ex) {
+            log.warn("recovery reject emitter unavailable runId={}", runId, ex);
+            return RecoveryExecutionResult.of("UNAVAILABLE", "EMITTER_UNAVAILABLE", conversationId, runId);
+        }
+        if (out == null) {
+            return RecoveryExecutionResult.of("UNAVAILABLE", "EMITTER_UNAVAILABLE", conversationId, runId);
+        }
+        try {
+            SseChatEmitter.TerminalEmitOutcome emitted = out.doneWithOutcome(Map.of(), run.getModelId(), extra, null);
+            if (emitted != SseChatEmitter.TerminalEmitOutcome.APPENDED
+                    && emitted != SseChatEmitter.TerminalEmitOutcome.TERMINAL_IDEMPOTENT) {
+                log.warn("recovery reject terminal frame not archived runId={} outcome={}", runId, emitted);
+                return RecoveryExecutionResult.of("UNAVAILABLE", "TERMINAL_NOT_ARCHIVED", conversationId, runId);
+            }
+            return null;
+        } catch (RuntimeException ex) {
+            log.warn("recovery reject terminal frame failed runId={}", runId, ex);
+            return RecoveryExecutionResult.of("UNAVAILABLE", "TERMINAL_NOT_ARCHIVED", conversationId, runId);
+        }
+    }
+
+    /**
+     * 拒绝决策：PENDING 写入 REJECTED 与 decided guard，REJECTED 为同结局幂等重试；
+     * 其它状态已在 {@link #reject} 入口判为 CONFLICT。返回非 null 即失败出口。
+     */
+    private RecoveryExecutionResult applyRejectDecision(String conversationId, String runId,
+                                                        PendingToolCall pending, ResumeCommand cmd,
+                                                        ClaimToken claim) {
+        pending.setStatus(PendingToolCall.REJECTED);
+        pending.setReason(StringUtils.defaultIfBlank(cmd.reason(), "用户在恢复视图拒绝"));
+        pending.setOutcome(ToolOutcome.REJECTED.wire());
+        pending.setResultText("用户拒绝了该操作，工具未执行。");
+        pending.setExecuted(false);
+        pending.setResolvedAtMs(System.currentTimeMillis());
+        try {
+            RunStore.DecisionClaim decision = this.runs.tryApplyDecision(runId, pending, claim);
+            if (decision == null || (!decision.won() && !Strings.CS.startsWith(
+                    StringUtils.defaultString(decision.recorded()), PendingToolCall.REJECTED))) {
+                log.warn("recovery reject decision guard holds another outcome runId={} recorded={}",
+                        runId, decision == null ? null : decision.recorded());
+                return RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId);
+            }
+            return null;
+        } catch (RuntimeException ex) {
+            log.warn("recovery reject decision write failed runId={}", runId, ex);
+            return RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId);
+        }
+    }
+
+    private RecoveryExecutionResult cancel(String conversationId, String runId, RunSnapshot run,
+                                           PendingCardFact card, ClaimToken claim) {
+        try {
+            if (card.status() == PendingStatus.PENDING) {
+                closeCard(conversationId, card.cardId(), PendingStatus.CANCELLED, card.version(), claim);
+            }
+            RecoveryExecutionResult persisted = persistTerminal(run, claim, conversationId, runId,
+                    RunSnapshot.CANCELLED);
+            if (persisted != null) {
+                return persisted;
+            }
+        } catch (FactAccessException | DataAccessException | AiStateUnavailableException ex) {
+            log.warn("recovery cancel persistence failed conversationId={} runId={}", conversationId, runId, ex);
+            return RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId);
+        }
+        return new RecoveryExecutionResult("CANCELLED", null, conversationId, runId, null,
+                card.cardId(), PendingStatus.CANCELLED);
+    }
+
+    private void closeCard(String conversationId, String cardId, PendingStatus status, int version,
+                           @Nullable ClaimToken claim) {
+        long epoch = this.facts.currentEpoch(conversationId);
+        long closed = claim == null
+                ? this.facts.closeCard(conversationId, cardId, status, epoch, version)
+                : this.facts.closeCard(conversationId, cardId, status, epoch, version, claim);
+        if (closed <= 0L) {
+            throw new AiStateUnavailableException("recovery card close returned no epoch conversationId="
+                    + conversationId + " cardId=" + cardId);
+        }
+    }
+
+    private RecoveryExecutionResult persistTerminal(RunSnapshot run, ClaimToken claim, String conversationId,
+                                                    String runId, String status) {
+        run.setStatus(status);
+        if (Objects.equals(RunSnapshot.CANCELLED, status)) {
+            run.setCancelled(true);
+        }
+        try {
+            if (!this.runs.save(run, claim)) {
+                return RecoveryExecutionResult.of("UNAVAILABLE", "RUN_WRITE_REFUSED", conversationId, runId);
+            }
+            RunSnapshot persisted = this.runs.get(runId);
+            if (persisted == null || !Objects.equals(status, persisted.getStatus())) {
+                return RecoveryExecutionResult.of("UNAVAILABLE", "RUN_WRITE_NOT_VISIBLE", conversationId, runId);
+            }
+            return null;
+        } catch (RuntimeException ex) {
+            log.warn("recovery run persistence failed conversationId={} runId={} status={}",
+                    conversationId, runId, status, ex);
+            return RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId);
+        }
+    }
+
+    private void persistSettledTurn(RunSnapshot run, PendingToolCall pending, String resultText, ClaimToken claim) {
+        TurnFact original = loadOriginalTurn(run.getSessionId(), run.getTurnId());
+        long epoch = this.facts.currentEpoch(run.getSessionId());
+        List<MessageFact> messages = updateToolResult(original.messages(), pending.getToolCallId(), resultText);
+        TurnFact updated = new TurnFact(original.turnId(), original.turnSeq(), epoch,
+                original.clientRequestId(), original.startedAt(), RunSnapshot.DONE, messages);
+        long replaced = this.facts.replaceTurn(run.getSessionId(), updated, claim);
+        if (replaced <= 0L) {
+            throw new AiStateUnavailableException("recovery settled turn write returned no epoch conversationId="
+                    + run.getSessionId() + " turnId=" + run.getTurnId());
+        }
+    }
+
+    private TurnFact loadOriginalTurn(String conversationId, String turnId) {
+        ConversationSnapshot snapshot = this.facts.load(conversationId);
+        if (snapshot == null || snapshot.turns().isEmpty()) {
+            throw new AiStateUnavailableException("recovery original turn facts unavailable conversationId="
+                    + conversationId);
+        }
+        for (TurnFact turn : snapshot.turns()) {
+            if (Objects.equals(turnId, turn.turnId())) {
+                return turn;
+            }
+        }
+        throw new AiStateUnavailableException("recovery original turn not found conversationId="
+                + conversationId + " turnId=" + turnId);
+    }
+
+    private static List<MessageFact> updateToolResult(List<MessageFact> messages, String toolCallId,
+                                                      String resultText) {
+        boolean resultExists = messages.stream().flatMap(message -> message.parts().stream())
+                .anyMatch(part -> Objects.equals("tool_result", part.kind())
+                        && Objects.equals(toolCallId, part.partId()));
+        boolean callExists = messages.stream().flatMap(message -> message.parts().stream())
+                .anyMatch(part -> Objects.equals("tool_call", part.kind())
+                        && Objects.equals(toolCallId, part.partId()));
+        if (!resultExists && !callExists) {
+            throw new AiStateUnavailableException("recovery target tool call not found toolCallId=" + toolCallId);
+        }
+        List<MessageFact> updated = new ArrayList<>(messages.size());
+        for (MessageFact message : messages) {
+            List<PartFact> parts = new ArrayList<>(message.parts().size() + 1);
+            int sequenceDelta = 0;
+            for (PartFact part : message.parts()) {
+                boolean targetResult = Objects.equals("tool_result", part.kind())
+                        && Objects.equals(toolCallId, part.partId());
+                parts.add(new PartFact(part.partId(), part.partSeq() + sequenceDelta, part.kind(),
+                        targetResult ? StringUtils.defaultString(resultText) : part.payload()));
+                if (!resultExists && Objects.equals("tool_call", part.kind())
+                        && Objects.equals(toolCallId, part.partId())) {
+                    sequenceDelta++;
+                    parts.add(new PartFact(toolCallId, part.partSeq() + sequenceDelta, "tool_result",
+                            StringUtils.defaultString(resultText)));
+                }
+            }
+            updated.add(new MessageFact(message.messageId(), message.messageSeq(), message.role(),
+                    message.status(), parts, message.metadata()));
+        }
+        return updated;
+    }
+
+    private RunSnapshot createSameTurnRun(RunSnapshot old, String newRunId) {
+        AiContext context = AiContext.fromMap(old.getContext());
+        List<Message> history = projectionHistory(old.getSessionId(), context);
+        return this.runs.createWithTurnId(old.getTurnId(), newRunId, old.getSessionId(), context, history,
+                new MessageJsonCodec(), old.getProviderId(), old.getModelId(), frozenOf(old),
+                old.getRequestExtraBody(), StringUtils.defaultIfBlank(old.getClientRequestId(), old.getRunId()),
+                old.getRequestText(), System.currentTimeMillis(), old.getReasoningEffort(),
+                old.isReasoningReplayEnabled());
+    }
+
+    private RunSnapshot createOrLoadSameTurnRun(RunSnapshot old, String newRunId) {
+        try {
+            return createSameTurnRun(old, newRunId);
+        } catch (AiStateUnavailableException ex) {
+            throw ex;
+        } catch (IllegalStateException ex) {
+            log.warn("recovery new run may already exist; reading back before treating as idempotent newRunId={}",
+                    newRunId, ex);
+            try {
+                RunSnapshot loaded = this.runs.get(newRunId);
+                if (loaded == null) {
+                    log.warn("recovery existing new run could not be confirmed newRunId={}", newRunId);
+                }
+                return loaded;
+            } catch (RuntimeException getFailure) {
+                log.warn("recovery existing new run read failed newRunId={}", newRunId, getFailure);
+                return null;
+            }
+        }
+    }
+
+    private boolean newRunFactsComplete(String conversationId, String newRunId, String turnId,
+                                        @Nullable RunSnapshot newRun) {
+        if (newRun == null || !Objects.equals(newRunId, newRun.getRunId())
+                || !Objects.equals(conversationId, newRun.getSessionId())
+                || !Objects.equals(turnId, newRun.getTurnId())) {
+            return false;
+        }
+        try {
+            ConversationSnapshot snapshot = this.facts.load(conversationId);
+            if (snapshot == null) {
+                return false;
+            }
+            for (TurnFact turn : snapshot.turns()) {
+                if (Objects.equals(turnId, turn.turnId())) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (RuntimeException ex) {
+            log.warn("recovery new run facts read failed conversationId={} newRunId={}", conversationId,
+                    newRunId, ex);
+            return false;
+        }
+    }
+
+    private boolean isApproveComplete(String conversationId, String runId, RunSnapshot run,
+                                      PendingCardFact card) {
+        if (card.status() != PendingStatus.APPROVED) {
+            return false;
+        }
+        try {
+            RunSnapshot old = this.runs.get(runId);
+            if (old == null || !Objects.equals(RunSnapshot.DONE, old.getStatus())
+                    || !hasTargetToolResult(conversationId, run.getTurnId(), card.toolCallId())) {
+                return false;
+            }
+            String newRunId = newRunIdFor(conversationId, runId, card.cardId());
+            RunSnapshot newRun = this.runs.get(newRunId);
+            if (!newRunFactsComplete(conversationId, newRunId, run.getTurnId(), newRun)) {
+                return false;
+            }
+            // 已创建但未驱动（无执行上下文、仍 RUNNING）不算完成；否则重试会把新 run 静默判成已结算。
+            boolean accepted = this.runs.contextFor(newRunId) != null;
+            boolean completed = RunSnapshot.isTerminal(newRun.getStatus());
+            return accepted || completed;
+        } catch (RuntimeException ex) {
+            log.warn("recovery approve completeness check failed conversationId={} runId={}", conversationId,
+                    runId, ex);
+            return false;
+        }
+    }
+
+    private boolean isRejectComplete(String conversationId, String runId, PendingCardFact card) {
+        if (card.status() != PendingStatus.REJECTED) {
+            return false;
+        }
+        try {
+            RunSnapshot old = this.runs.get(runId);
+            return old != null && Objects.equals(RunSnapshot.DONE, old.getStatus())
+                    && hasTargetToolResult(conversationId, card.turnId(), card.toolCallId());
+        } catch (RuntimeException ex) {
+            log.warn("recovery reject completeness check failed conversationId={} runId={}", conversationId,
+                    runId, ex);
+            return false;
+        }
+    }
+
+    private boolean hasTargetToolResult(String conversationId, String turnId, String toolCallId) {
+        if (StringUtils.isAnyBlank(turnId, toolCallId)) {
+            return false;
+        }
+        try {
+            TurnFact original = loadOriginalTurn(conversationId, turnId);
+            for (MessageFact message : original.messages()) {
+                for (PartFact part : message.parts()) {
+                    if (Objects.equals("tool_result", part.kind())
+                            && Objects.equals(toolCallId, part.partId())) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        } catch (RuntimeException ex) {
+            log.warn("recovery target tool result check failed conversationId={} turnId={}", conversationId,
+                    turnId, ex);
+            return false;
+        }
+    }
+
+    private void driveRun(String conversationId, String runId, RunSnapshot run) {
+        AiContext context = AiContext.fromMap(run.getContext());
+        List<Message> history = projectionHistory(conversationId, context);
+        SseChatEmitter out = this.chat.emitterFor(runId);
+        if (out == null) {
+            throw new AiStateUnavailableException("recovery emitter unavailable runId=" + runId);
+        }
+        this.chat.driveResumed(runId, conversationId, context, history, out);
+    }
+
+    private List<Message> projectionHistory(String conversationId, AiContext context) {
+        if (this.chat == null) {
+            throw new AiStateUnavailableException("recovery projection requires chat collaborator");
+        }
+        try {
+            ModelProjection projection = this.chat.buildProjection(conversationId, context, true, null);
+            if (projection == null) {
+                throw new AiStateUnavailableException("recovery projection returned no result conversationId="
+                        + conversationId);
+            }
+            return ResilientChatService.toSpringMessages(projection.messages());
+        } catch (AiStateUnavailableException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            throw new AiStateUnavailableException("recovery projection failed conversationId=" + conversationId, ex);
+        }
+    }
+
+    private static RunSnapshot.FrozenParams frozenOf(RunSnapshot run) {
+        return new RunSnapshot.FrozenParams(run.getTemperature(), run.getTopP(), run.getMaxTokens(),
+                BooleanUtils.isTrue(run.getParamsLocked()));
+    }
+
+    private boolean hasRequiredCollaborators() {
+        return this.claims != null && this.tools != null && this.chat != null;
+    }
+
+    private Optional<ClaimToken> acquireClaim(String conversationId, String runId) {
+        String owner = StringUtils.defaultIfBlank(this.runs.instanceId(), "recovery")
+                + "-recovery-" + UUID.randomUUID();
+        return this.claims.tryClaim(new ClaimRequest(conversationId, runId, "recovery", owner));
+    }
+
+    private static RecoveryExecutionResult alreadySettled(String conversationId, String runId,
+                                                          @Nullable ResumeCommand cmd, PendingCardFact card) {
+        String newRunId = cmd != null && cmd.decision() == ResumeDecision.APPROVE
+                ? newRunIdFor(conversationId, runId, card.cardId()) : null;
+        return new RecoveryExecutionResult("ALREADY_SETTLED", null, conversationId, runId, newRunId,
+                card.cardId(), card.status());
+    }
+
+    private static String newRunIdFor(String conversationId, String oldRunId, String cardId) {
+        return conversationId + "." + UUID.nameUUIDFromBytes(
+                ("b3d-f:" + oldRunId + ":" + cardId).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static RecoveryExecutionResult accessExecutionFailure(String conversationId, String runId,
+                                                                  FactAccessException ex) {
+        return switch (ex.reason()) {
+            case NOT_FOUND, UNAUTHORIZED -> RecoveryExecutionResult.of("NOT_FOUND", null, conversationId, runId);
+            case VERSION_MISMATCH -> RecoveryExecutionResult.of("VERSION_MISMATCH", CODE_SCENE_CHANGED,
+                    conversationId, runId);
+            case STALE_CARD -> RecoveryExecutionResult.of("STALE_CARD", CODE_CARD_REASK_REQUIRED,
+                    conversationId, runId);
+            case EXPIRED, PURGING, SCHEMA_UNSUPPORTED, STALE_EPOCH, CONFLICT ->
+                    RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId);
+        };
+    }
+
+    /**
+     * 用户停止：run 写 CANCELLED，并把该 run 的 PENDING 卡收敛为 CANCELLED；保留正文/产物。
+     * 已 CANCELLED 幂等；DONE/FAILED 等其它终态绝不改写。
+     */
+    public RecoveryExecutionResult stop(String runId) {
+        RunSnapshot run;
+        try {
+            run = this.runs.get(runId);
+        } catch (DataAccessException | AiStateUnavailableException ex) {
+            log.warn("recovery stop run read failed runId={}", runId, ex);
+            return RecoveryExecutionResult.of("UNAVAILABLE", "RUN_READ_FAILED", null, runId);
+        }
+        if (run == null) {
+            return RecoveryExecutionResult.of("NOT_FOUND", null, null, runId);
+        }
+        return stop(run.getSessionId(), runId);
+    }
+
+    /**
+     * 用户停止（显式会话）：只写取消终态与卡，不删除任何正文/产物。
+     */
+    public RecoveryExecutionResult stop(String conversationId, String runId) {
+        RunLoad loaded = loadOwnedRun(conversationId, runId);
+        if (loaded.failure() != null) {
+            return loaded.failure();
+        }
+        RunSnapshot run = loaded.run();
+        if (run == null) {
+            return RecoveryExecutionResult.of("NOT_FOUND", null, conversationId, runId);
+        }
+        String status = run.getStatus();
+        if (RunSnapshot.isTerminal(status)) {
+            if (Objects.equals(RunSnapshot.CANCELLED, status)) {
+                CardCloseResult cards = closePendingCards(conversationId, runId, PendingStatus.CANCELLED,
+                        ignored -> true);
+                if (cards.unavailable()) {
+                    return RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId);
+                }
+                return cardResult("CANCELLED", conversationId, runId, cards.card());
+            }
+            return RecoveryExecutionResult.of("ALREADY_TERMINAL", status, conversationId, runId);
+        }
+        run.setStatus(RunSnapshot.CANCELLED);
+        run.setCancelled(true);
+        if (!this.runs.isStatusSavedUnlessCancelled(run)) {
+            return RecoveryExecutionResult.of("UNAVAILABLE", "RUN_WRITE_REFUSED", conversationId, runId);
+        }
+        CardCloseResult cards = closePendingCards(conversationId, runId, PendingStatus.CANCELLED,
+                ignored -> true);
+        if (cards.unavailable()) {
+            return RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId);
+        }
+        return cardResult("CANCELLED", conversationId, runId, cards.card());
+    }
+
+    /**
+     * 系统到期：只把该 run 的 PENDING 卡写 EXPIRED，不改 run 状态、不碰 REJECTED/CANCELLED 卡。
+     */
+    public RecoveryExecutionResult expire(String conversationId, String runId) {
+        RunLoad loaded = loadOwnedRun(conversationId, runId);
+        if (loaded.failure() != null) {
+            return loaded.failure();
+        }
+        RunSnapshot run = loaded.run();
+        if (run == null) {
+            return RecoveryExecutionResult.of("NOT_FOUND", null, conversationId, runId);
+        }
+        CardCloseResult cards = closePendingCards(conversationId, runId, PendingStatus.EXPIRED,
+                candidate -> isExpiredCard(runId, candidate));
+        if (cards.unavailable()) {
+            return RecoveryExecutionResult.of("UNAVAILABLE", null, conversationId, runId);
+        }
+        return cardResult("EXPIRED", conversationId, runId, cards.card());
+    }
+
+    /**
+     * 归属校验后的 run 读取：读取失败是 {@code UNAVAILABLE}，不属于本次调用方（或不存在）才交给
+     * 调用方按 {@code NOT_FOUND} 处理 —— 两种结局不得折叠。
+     */
+    private RunLoad loadOwnedRun(String conversationId, String runId) {
+        if (StringUtils.isBlank(conversationId) || StringUtils.isBlank(runId)) {
+            return new RunLoad(null, null);
+        }
+        RunSnapshot run;
+        try {
+            run = this.runs.get(runId);
+        } catch (DataAccessException | AiStateUnavailableException ex) {
+            log.warn("recovery execution run read failed conversationId={} runId={}", conversationId, runId, ex);
+            return new RunLoad(null,
+                    RecoveryExecutionResult.of("UNAVAILABLE", "RUN_READ_FAILED", conversationId, runId));
+        }
+        if (run == null || !Objects.equals(conversationId, run.getSessionId()) || !isOwnedByCurrentIdentity(run)) {
+            return new RunLoad(null, null);
+        }
+        return new RunLoad(run, null);
+    }
+
+    private record RunLoad(@Nullable RunSnapshot run, @Nullable RecoveryExecutionResult failure) {
+    }
+
+    /**
+     * 关闭匹配卡：无匹配卡 = 幂等成功（card=null）；读卡或任一匹配卡关闭失败 = unavailable。
+     */
+    private CardCloseResult closePendingCards(String conversationId, String runId, PendingStatus target,
+                                              Predicate<PendingCardFact> filter) {
+        List<PendingCardFact> cards;
+        try {
+            // 先探测事实存储的读/写基线：连 epoch 都读不出 = 不可用，不能按“无匹配卡”幂等成功。
+            this.facts.currentEpoch(conversationId);
+            cards = this.facts.listPendingFacts(conversationId);
+        } catch (FactAccessException ex) {
+            if (ex.reason() != FactAccessException.Reason.NOT_FOUND) {
+                log.warn("recovery card list failed conversationId={} runId={} reason={}",
+                        conversationId, runId, ex.reason(), ex);
+            }
+            return new CardCloseResult(true, null);
+        } catch (DataAccessException | AiStateUnavailableException ex) {
+            log.warn("recovery card list unavailable conversationId={} runId={}", conversationId, runId, ex);
+            return new CardCloseResult(true, null);
+        }
+        PendingCardFact closed = null;
+        for (PendingCardFact card : cards) {
+            if (!Objects.equals(runId, card.runId()) || card.status() != PendingStatus.PENDING) {
+                continue;
+            }
+            boolean matches;
+            try {
+                matches = filter.test(card);
+            } catch (RuntimeException ex) {
+                log.warn("recovery card filter unavailable conversationId={} runId={} cardId={}",
+                        conversationId, runId, card.cardId(), ex);
+                return new CardCloseResult(true, null);
+            }
+            if (!matches) {
+                continue;
+            }
+            closed = closeCardWithEpochRetry(conversationId, card, target);
+            if (closed == null) {
+                log.warn("recovery card close unavailable conversationId={} runId={} cardId={} target={}",
+                        conversationId, runId, card.cardId(), target);
+                return new CardCloseResult(true, null);
+            }
+        }
+        return new CardCloseResult(false, closed);
+    }
+
+    private record CardCloseResult(boolean unavailable, @Nullable PendingCardFact card) {
+    }
+
+    /**
+     * 到期判据：严格读取待决条目（{@link RunStore#pending}），读失败必须抛给
+     * {@link #closePendingCards} 折算为 UNAVAILABLE —— 只有“确定读到条目且已到期”才关闭，
+     * 只有“确定没有匹配条目”才是幂等成功。
+     */
+    private boolean isExpiredCard(String runId, PendingCardFact card) {
+        if (StringUtils.isBlank(card.toolCallId())) {
+            return false;
+        }
+        PendingToolCall pending = this.runs.pending(runId, card.toolCallId());
+        Long expiresAt = pending == null ? null : pending.getExpiresAt();
+        return expiresAt != null && expiresAt <= System.currentTimeMillis();
+    }
+
+    private PendingCardFact closeCardWithEpochRetry(String conversationId, PendingCardFact card, PendingStatus target) {
+        for (int attempt = 1; attempt <= 5; attempt++) {
+            try {
+                long epoch = this.facts.currentEpoch(conversationId);
+                this.facts.closeCard(conversationId, card.cardId(), target, epoch, card.version());
+                return card.withStatus(target, null);
+            } catch (FactAccessException ex) {
+                if (ex.reason() == FactAccessException.Reason.STALE_EPOCH && attempt < 5) {
+                    continue;
+                }
+                if (ex.reason() != FactAccessException.Reason.STALE_CARD
+                        && ex.reason() != FactAccessException.Reason.CONFLICT) {
+                    log.warn("recovery card close failed conversationId={} cardId={} target={} reason={}",
+                            conversationId, card.cardId(), target, ex.reason(), ex);
+                }
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static RecoveryExecutionResult cardResult(String outcome, String conversationId, String runId,
+                                                      PendingCardFact card) {
+        return new RecoveryExecutionResult(outcome, null, conversationId, runId, null,
+                card == null ? null : card.cardId(), card == null ? null : card.status());
+    }
+
+    private static boolean isTerminal(RunSnapshot run) {
+        return RunSnapshot.isTerminal(run.getStatus());
+    }
+
     private RecoveryView render(String conversationId, String runId, @Nullable ResumeCommand cmd,
                                 ConversationSnapshot factsSnapshot, RunSnapshot run,
                                 List<PendingCardFact> cardFacts) {
@@ -85,8 +1592,8 @@ public class RecoveryCoordinator {
                 .map(fact -> new RecoveryCardView(fact.cardId(), fact.type(), fact.status(),
                         fact.runId(), fact.version()))
                 .toList();
-        List<Map<String, Object>> messages = this.mapper.mapTurns(factsSnapshot.turns());
-        Map<String, Object> scene = run.asMap();
+        List<Map<String, Object>> messages = this.mapper.mapTurns(factsSnapshot.turns(), this.resultViewResolver);
+        Map<String, Object> scene = sceneOf(run, factsSnapshot);
         long epoch = factsSnapshot.epoch();
         if (cmd == null) {
             return new RecoveryView(RecoveryOutcome.READY, null, conversationId, runId, epoch,
@@ -107,6 +1614,50 @@ public class RecoveryCoordinator {
         }
         return new RecoveryView(RecoveryOutcome.READY, null, conversationId, runId, epoch,
                 messages, scene, cards);
+    }
+
+    private static Map<String, Object> sceneOf(RunSnapshot run, @Nullable ConversationSnapshot facts) {
+        Map<String, Object> scene = new java.util.LinkedHashMap<>();
+        putIfNotBlank(scene, "turnId", run.getTurnId());
+        putIfNotBlank(scene, "status", run.getStatus());
+        scene.put("attempt", run.getAttempts());
+        if (facts != null && facts.exists()) {
+            scene.put("epoch", facts.epoch());
+        }
+        putIfNotBlank(scene, "errorCode", errorCodeOf(facts));
+        Map<String, Object> context = org.apache.commons.collections4.MapUtils.emptyIfNull(run.getContext());
+        putIfNotBlank(scene, "runDeadline", context.get("runDeadline"));
+        Object pageKey = context.containsKey("pageKey") ? context.get("pageKey") : context.get("page");
+        putIfNotBlank(scene, "pageKey", pageKey);
+        putIfNotBlank(scene, "taskId", context.get("taskId"));
+        putIfNotBlank(scene, "step", context.get("step"));
+        return scene;
+    }
+
+    private static String errorCodeOf(@Nullable ConversationSnapshot facts) {
+        if (facts == null || facts.turns().isEmpty()) {
+            return null;
+        }
+        var messages = facts.turns().getLast().messages();
+        for (int index = messages.size() - 1; index >= 0; index--) {
+            Object code = messages.get(index).metadata().get("errorCode");
+            if (code instanceof String text && StringUtils.isNotBlank(text)) {
+                return text;
+            }
+        }
+        return null;
+    }
+
+    private static void putIfNotBlank(Map<String, Object> scene, String key, Object value) {
+        if (value instanceof CharSequence text) {
+            if (StringUtils.isNotBlank(text)) {
+                scene.put(key, text.toString());
+            }
+            return;
+        }
+        if (value != null) {
+            scene.put(key, value);
+        }
     }
 
     private static boolean isOwnedByCurrentIdentity(RunSnapshot run) {

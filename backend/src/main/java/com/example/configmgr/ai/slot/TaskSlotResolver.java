@@ -156,7 +156,7 @@ public class TaskSlotResolver {
     /**
      * 页面实时勾选（三态，与 {@code ContextBuilder#pageSelectedDefs} 同一口径）。
      *
-     * <p><b>为什么对外可见</b>：续跑交棒前的槽位重算（{@code ResumeService}）要用"页面有没有给出
+     * <p><b>为什么对外可见</b>：续跑交棒前的槽位重算（{@code RecoveryCoordinator}）要用"页面有没有给出
      * 权威勾选"来决定能不能用用户原话补初始槽位；表单预填（{@code DefinitionSelectionForm}）也要用
      * 同一三态决定默认值来源 —— 这个判据只能有一份，否则"页面读法"多处各写一遍必然漂移
      * （一边当成权威空、另一边当成未同步）。
