@@ -128,12 +128,12 @@ const INSTANCES = Object.freeze([
   { key: 'c', node: 'node-c', port: PORTS.c }
 ])
 
-// ── AI 对话数据面身份（X-Tenant-Id / X-User-Id）────────────────────────────
-// 与后端 TenantIdentityFilter 同一分界：/api/ai 下的对话数据面缺头即 400；排除面只有
-// 精确路径（health/tools/tenants）与模型配置子树（providers/models/settings）。
+// ── 对话/任务业务身份（X-Tenant-Id / X-User-Id）─────────────────────────────
+// 与后端 TenantIdentityFilter 同一分界：/api/ai 下的对话数据面与 /api/tasks 任务业务面
+// 缺头即 400；排除面只有精确路径（health/tools/tenants）与模型配置子树（providers/models/settings）。
 // 会话 Snapshot/Events/Stream/feedback、confirm v2、frontend-tool-claim/result、runs/pending
-// 都在数据面内，由 postJson/getJson/openSse 统一附加身份头。
-// 业务数据与模型配置**不做租户隔离**，本探针不给它们加身份头。
+// 以及任务/作业归属读取都在身份域内，由 postJson/getJson/putJson/openSse 统一附加身份头。
+// 任务业务 helper 显式使用 PROBE_IDENTITIES.a；模型配置不附加身份头。
 const AI_TENANT_ID = '1'
 const AI_USER_ID = '101'
 /**
@@ -156,11 +156,12 @@ const PROBE_IDENTITIES = Object.freeze({ a: IDENTITY_A, b: IDENTITY_B })
 const AI_PUBLIC_EXACT_PATHS = Object.freeze(['/api/ai/health', '/api/ai/tools', '/api/ai/tenants'])
 const AI_CONFIG_SUBTREES = Object.freeze(['/api/ai/providers', '/api/ai/models', '/api/ai/settings'])
 
-/** 该路径是否属于"必须带身份头"的对话数据面（与后端 shouldNotFilter 同口径，子路径默认受保护）。 */
+/** 该路径是否属于"必须带身份头"的对话数据面/任务业务面（与后端 shouldNotFilter 同口径，子路径默认受保护）。 */
 function aiDataPath(pathname) {
   if (!pathname) return false
   let p = pathname.split('?')[0]
   if (p.length > 1 && p.endsWith('/')) p = p.slice(0, -1)
+  if (p === '/api/tasks' || p.startsWith('/api/tasks/') || p === '/api/jobs' || p.startsWith('/api/jobs/')) return true
   if (p !== '/api/ai' && !p.startsWith('/api/ai/')) return false
   if (AI_PUBLIC_EXACT_PATHS.includes(p)) return false
   for (const sub of AI_CONFIG_SUBTREES) {
@@ -2043,13 +2044,14 @@ async function bareRequest(key, method, apiPath, body = null) {
   return { record, body: parsed }
 }
 
-async function putJson(key, apiPath, body, { timeoutMs = 20000 } = {}) {
+async function putJson(key, apiPath, body, { timeoutMs = 20000, identity = null } = {}) {
   const payload = Buffer.from(JSON.stringify(body), 'utf8')
   const record = await httpRequest(directUrl(key, apiPath), {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: payload,
     timeoutMs,
+    identity,
     routeKind: 'api',
     directNode: directNode(key)
   })
@@ -2154,14 +2156,14 @@ async function newSession(key, tag, { identity = null } = {}) {
 }
 
 async function createTask(key, type, title) {
-  const { record, body } = await postJson(key, '/api/tasks', { type, title })
+  const { record, body } = await postJson(key, '/api/tasks', { type, title }, { identity: PROBE_IDENTITIES.a })
   checkEq(record.status, 201, `POST /api/tasks（${key}）HTTP`)
   check(body && body.success === true && body.data && body.data.id, `创建任务失败：${record.text.slice(0, 400)}`)
   return body.data
 }
 
 async function selectDefs(key, taskId, defCodes) {
-  const { record, body } = await postJson(key, `/api/tasks/${taskId}/select-defs`, { defCodes })
+  const { record, body } = await postJson(key, `/api/tasks/${taskId}/select-defs`, { defCodes }, { identity: PROBE_IDENTITIES.a })
   checkEq(record.status, 200, `POST select-defs（${key}）HTTP`)
   check(body && body.success === true, `选择配置项失败：${record.text.slice(0, 400)}`)
   return body.data
@@ -2176,7 +2178,7 @@ async function selectDefs(key, taskId, defCodes) {
  * 否则 start_export 只回预检失败文本，连确认卡都到不了 —— 那不是本网要验的语义。
  */
 async function readyToExport(key, taskId) {
-  const { record, body } = await putJson(key, `/api/tasks/${taskId}/step`, { step: 'EXPORT' })
+  const { record, body } = await putJson(key, `/api/tasks/${taskId}/step`, { step: 'EXPORT' }, { identity: PROBE_IDENTITIES.a })
   checkEq(record.status, 200, `PUT step=EXPORT（${key}）HTTP`)
   check(body && body.success === true && body.data, `推进到 EXPORT 失败：${record.text.slice(0, 400)}`)
   checkEq(body.data.currentStep, 'EXPORT', `任务 ${taskId} 的权威步骤`)
@@ -2184,28 +2186,28 @@ async function readyToExport(key, taskId) {
 }
 
 async function getTask(key, taskId) {
-  const { record, body } = await getJson(key, `/api/tasks/${taskId}`)
+  const { record, body } = await getJson(key, `/api/tasks/${taskId}`, { identity: PROBE_IDENTITIES.a })
   checkEq(record.status, 200, `GET /api/tasks/${taskId}（${key}）HTTP`)
   check(body && body.success === true && body.data, `任务 ${taskId} 读取失败：${record.text.slice(0, 400)}`)
   return body.data
 }
 
 async function jobsOf(key, taskId) {
-  const { record, body } = await getJson(key, `/api/tasks/${taskId}/jobs`)
+  const { record, body } = await getJson(key, `/api/tasks/${taskId}/jobs`, { identity: PROBE_IDENTITIES.a })
   checkEq(record.status, 200, `GET jobs（${key}）HTTP`)
   check(body && body.success === true && Array.isArray(body.data), `作业列表异常：${record.text.slice(0, 400)}`)
   return body.data
 }
 
 async function jobOf(key, jobId) {
-  const { record, body } = await getJson(key, `/api/jobs/${jobId}`)
+  const { record, body } = await getJson(key, `/api/jobs/${jobId}`, { identity: PROBE_IDENTITIES.a })
   checkEq(record.status, 200, `GET /api/jobs/${jobId}（${key}）HTTP`)
   check(body && body.success === true && body.data, `作业 ${jobId} 读取失败：${record.text.slice(0, 400)}`)
   return body.data
 }
 
 async function jobIssues(key, jobId) {
-  const { record, body } = await getJson(key, `/api/jobs/${jobId}/issues?page=0&size=50`)
+  const { record, body } = await getJson(key, `/api/jobs/${jobId}/issues?page=0&size=50`, { identity: PROBE_IDENTITIES.a })
   checkEq(record.status, 200, `GET jobs issues（${key}）HTTP`)
   check(body && body.success === true, `作业 issue 列表异常：${record.text.slice(0, 400)}`)
   return body.data
@@ -7933,7 +7935,10 @@ function selfTestIdentityBoundary() {
     '/api/ai/confirm',
     '/api/ai/frontend-tool-claim',
     '/api/ai/frontend-tool-result',
-    '/api/ai/runs/1001.11111111-1111-1111-1111-111111111111'
+    '/api/ai/runs/1001.11111111-1111-1111-1111-111111111111',
+    '/api/tasks',
+    '/api/tasks/1001/select-defs',
+    '/api/jobs/1001'
   ]
   for (const pathname of headerPaths) {
     checkEq(aiDataPath(pathname), true, `${pathname} 必须属于数据面（HTTP 边界已收紧，缺头即 400）`)
@@ -7951,11 +7956,10 @@ function selfTestIdentityBoundary() {
     '/api/ai/models',
     '/api/ai/models/1',
     '/api/ai/settings/x',
-    '/api/tasks',
     '/api/ai-health'
   ]
   for (const pathname of excluded) {
-    checkEq(aiDataPath(pathname), false, `${pathname} 必须不在数据面（排除面/业务面）`)
+    checkEq(aiDataPath(pathname), false, `${pathname} 必须不在身份域（排除面）`)
     checkEq(Object.keys(aiIdentityHeaders(pathname)).length, 0, `${pathname} 不得带身份头`)
   }
   for (const pathname of ['/api/ai', '/api/ai/session', '/api/ai/conversations/1001/snapshot', '/api/ai/frontend-tool-result', '/api/ai/healthz', '/api/ai/tools/x']) {
@@ -8077,11 +8081,16 @@ function selfTestProbeIdentities() {
   for (const who of [whoA, whoB]) {
     checkIncludes(row, `new UserView(${who.userId}L`, `身份 ${identityTag(who)} 未登记在租户 ${who.tenantId} 下`)
   }
-  // 头面口径：数据面带身份、公开面/业务面不带（与 TenantIdentityFilter#shouldNotFilter 同源）。
+  // 头面口径：对话数据面与任务/作业业务面带身份、公开面/配置面不带（与 TenantIdentityFilter#shouldNotFilter 同源）。
   const dataHeaders = aiIdentityHeaders('/api/ai/conversations/1001/snapshot', whoB)
   checkEq(dataHeaders['X-Tenant-Id'], String(whoB.tenantId), 'B 身份 tenant 头')
   checkEq(dataHeaders['X-User-Id'], String(whoB.userId), 'B 身份 user 头')
-  for (const openPath of ['/api/ai/health', '/api/ai/tools', '/api/ai/tenants', '/api/ai/providers', '/api/tasks']) {
+  for (const taskPath of ['/api/tasks', '/api/tasks/1001/select-defs', '/api/jobs/1001']) {
+    const taskHeaders = aiIdentityHeaders(taskPath, whoB)
+    checkEq(taskHeaders['X-Tenant-Id'], String(whoB.tenantId), `${taskPath} 业务面 B 身份 tenant 头`)
+    checkEq(taskHeaders['X-User-Id'], String(whoB.userId), `${taskPath} 业务面 B 身份 user 头`)
+  }
+  for (const openPath of ['/api/ai/health', '/api/ai/tools', '/api/ai/tenants', '/api/ai/providers']) {
     checkEq(Object.keys(aiIdentityHeaders(openPath, whoB)).length, 0, `${openPath} 不得带身份头（排除面）`)
   }
   const selfRunId = '1001.11111111-1111-1111-1111-111111111111'

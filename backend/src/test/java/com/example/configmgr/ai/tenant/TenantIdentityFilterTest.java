@@ -144,6 +144,25 @@ class TenantIdentityFilterTest {
 	}
 
 	@Test
+	void jobReadWithoutIdentityHeadersIsRejectedBeforeTheChain() throws Exception {
+		for (String path : new String[] {"/api/jobs/42", "/api/jobs/42/issues"}) {
+			MockHttpServletRequest request = new MockHttpServletRequest("GET", path);
+			MockHttpServletResponse response = new MockHttpServletResponse();
+			AtomicBoolean chainCalled = new AtomicBoolean(false);
+			FilterChain chain = (req, res) -> chainCalled.set(true);
+
+			new TenantIdentityFilter().doFilter(request, response, chain);
+
+			assertThat(chainCalled).as("作业读取缺身份不得进入业务链：%s", path).isFalse();
+			assertThat(response.getStatus()).as("作业读取缺身份必须 400：%s", path).isEqualTo(400);
+			JsonNode body = this.mapper.readTree(response.getContentAsByteArray());
+			assertThat(body.path("code").asText()).isEqualTo(ErrorCodes.TENANT_IDENTITY_REQUIRED);
+			assertThat(body.path("message").asText()).isEqualTo("Tenant identity required");
+			assertThat(RequestContextUtils.currentOrNull()).isNull();
+		}
+	}
+
+	@Test
 	void modelConfigEndpointsAreOutsideTheTenantBoundary() throws Exception {
 		MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/ai/providers");
 		MockHttpServletResponse response = new MockHttpServletResponse();

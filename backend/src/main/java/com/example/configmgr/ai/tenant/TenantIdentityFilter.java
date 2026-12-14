@@ -19,13 +19,15 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * AI 对话请求的<b>身份边界</b>：读取 {@code X-Tenant-Id}/{@code X-User-Id}，校验后建立
+ * 对话与任务/作业请求的<b>身份边界</b>：读取 {@code X-Tenant-Id}/{@code X-User-Id}，校验后建立
  * {@link RequestContextUtils} 上下文，请求结束（{@code finally}）清理。
  *
  * <h2>纳入边界的范围</h2>
- * 覆盖<b>对话数据面</b>（{@code /api/ai} 与 {@code /api/ai/}）及任务业务面
- * （{@code /api/tasks} 与 {@code /api/tasks/}）。对话入口包括 chat/confirm/events/runs/history/session/
- * context/pending/feedback/cancel/表单，以及 runs/history 的读取；任务入口包括人工导出启动。
+ * 覆盖<b>对话数据面</b>（{@code /api/ai} 与 {@code /api/ai/}）、任务业务面
+ * （{@code /api/tasks} 与 {@code /api/tasks/}）及作业业务面（{@code /api/jobs} 与
+ * {@code /api/jobs/}）。对话入口包括 chat/confirm/events/runs/history/session/
+ * context/pending/feedback/cancel/表单，以及 runs/history 的读取；任务入口包括人工导出启动；
+ * 作业入口包括作业读取/取消/校验问题与差异，作业归属校验仍由业务服务执行。
  * <b>默认受保护</b>，排除面只有两类：
  * <ul>
  * <li><b>精确路径</b>：{@code health}、{@code tools}、{@code tenants}。其<b>子路径不排除</b> ——
@@ -60,6 +62,10 @@ public class TenantIdentityFilter extends OncePerRequestFilter {
     private static final String TASK_ROOT = "/api/tasks";
 
     private static final String TASK_PREFIX = TASK_ROOT + "/";
+
+    private static final String JOB_ROOT = "/api/jobs";
+
+    private static final String JOB_PREFIX = JOB_ROOT + "/";
 
     /**
      * 不纳入租户边界的<b>精确路径</b>（不做子路径匹配）：健康面、静态工具清单、身份目录。
@@ -104,7 +110,8 @@ public class TenantIdentityFilter extends OncePerRequestFilter {
         if (StringUtils.isNotBlank(contextPath)) {
             path = Strings.CS.removeStart(path, contextPath);
         }
-        if (Strings.CS.equals(path, TASK_ROOT) || Strings.CS.startsWith(path, TASK_PREFIX)) {
+        if (Strings.CS.equals(path, TASK_ROOT) || Strings.CS.startsWith(path, TASK_PREFIX)
+                || Strings.CS.equals(path, JOB_ROOT) || Strings.CS.startsWith(path, JOB_PREFIX)) {
             return false;
         }
         // /api/ai 本身也明确纳入边界（缺头 = 400），不静默跳过。

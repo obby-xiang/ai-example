@@ -2038,6 +2038,67 @@
           "reason": "K3 agent-1786 APPROVED；7 个 continuation 测试、B3dProductionWiringSpringTest、compile/Checkstyle/test-compile/PMD 均通过；真实 Cluster 启动复跑 NOT_RUN。"
         }
       }
+    },
+    {
+      "fingerprint": "sha256:2596e47d33e81659d5f7762013dccb3ad91980626b9f2543a51afd671f6e393b",
+      "status": "reviewed",
+      "reason": "对当前暂存的作业身份边界与探针业务 helper 逐 hunk 复核：TenantIdentityFilter 新增 JOB_ROOT/JOB_PREFIX，/api/jobs 与 /api/tasks 一样进入身份过滤，缺身份 400 且业务链不执行，合法身份仅在请求期存在；JobService 既有 requireOwnedTaskRaw 归属校验不变。探针 createTask/selectDefs/readyToExport/getTask/jobsOf/jobOf/jobIssues 显式使用 PROBE_IDENTITIES.a，putJson 透传，A/B 显式隔离保持。K3 agent-1783 APPROVED；新增 /api/jobs/42 与 /issues 缺身份用例先 RED，修复后 11 项过滤器测试 GREEN。真实 HTTP A 可读/B 404 与 Cluster 复跑 NOT_RUN。",
+      "reviewedAt": "2026-12-14T19:41:28.265Z",
+      "reviewer": "Kimi Code 主控；K3 agent-1783 APPROVED",
+      "specChanges": [
+        {
+          "change": "作业读取与 issue 查询纳入 TenantIdentityFilter 身份边界。",
+          "reason": "JobService 需要 RequestContextUtils 身份执行归属校验，旧实现跳过 /api/jobs 导致上下文缺失。",
+          "impact": "缺身份直接 400，合法身份在请求期建立并清理；业务归属 404 规则不变。"
+        },
+        {
+          "change": "Cluster 业务 helper 显式传递 A 身份并保留 A/B 隔离。",
+          "reason": "探针需要与生产所有权和过滤链一致，不能匿名创建任务或读取作业。",
+          "impact": "任务创建、步骤、任务/作业与 issue 读取均按真实身份执行，B 仍按不可见语义验证。"
+        }
+      ],
+      "files": [
+        {
+          "path": "backend/src/main/java/com/example/configmgr/ai/tenant/TenantIdentityFilter.java",
+          "status": "checked",
+          "reason": "JOB_ROOT/JOB_PREFIX 与现有 TASK 根路径同构，Javadoc 明确过滤与业务归属职责分离，无其他路径变化。"
+        },
+        {
+          "path": "scripts/ci/cluster3-probe.mjs",
+          "status": "checked",
+          "reason": "7 个业务 helper 显式传 PROBE_IDENTITIES.a，putJson 透传，A/B 隔离不被统一身份覆盖。"
+        }
+      ],
+      "domains": {
+        "dependency-reuse": {
+          "status": "checked",
+          "reason": "复用现有 TenantIdentityFilter、RequestContextUtils 和 probe 身份常量，未新增依赖或第二套身份机制。"
+        },
+        "java-api-style": {
+          "status": "checked",
+          "reason": "以根路径/前缀常量扩展现有过滤器，未改公开服务 API、异常类型或归属语义；仅新增必要的路径常量和 Javadoc。"
+        },
+        "logging-exception-safety": {
+          "status": "checked",
+          "reason": "缺身份 fail-closed 400，合法身份请求结束清理，未用默认身份或吞掉归属异常。"
+        },
+        "toc-interaction": {
+          "status": "checked",
+          "reason": "仅统一后台身份边界，不新增用户提示、确认或技术话术。"
+        },
+        "protocol-redis-concurrency": {
+          "status": "checked",
+          "reason": "业务创建/读取按真实 tenant/user 归属执行，A/B 隔离保持，未改变 Redis 数据、锁或拓扑。"
+        },
+        "unicode-stream-parsing": {
+          "status": "not-affected",
+          "reason": "本批只改身份过滤与请求 helper，不涉及 Unicode、JSON 或 SSE 解析。"
+        },
+        "verification-review": {
+          "status": "checked",
+          "reason": "K3 agent-1783 APPROVED；新增过滤用例先 RED，修复后 11 项 GREEN；真实 HTTP 与 Cluster 复跑 NOT_RUN。"
+        }
+      }
     }
   ]
 }
